@@ -3,8 +3,9 @@
 本文件规定 mliruno 每个阶段的**目标**和**验收方法**。一个阶段只有在验收脚本全部通过后才算完成；
 没有写进验收的东西不算承诺，写进了验收的东西不能靠"大致通过"交差。
 
-当前写了三个阶段：第一阶段 mlirformat（解析、打印、校验）；第二阶段 mlirpass（变换）；第三阶段 mlirllvm（LLVM IR 到机器码）与
-mlirtarget（导出），两条线互相独立，并删除 mlirbytecode。
+当前写了四个阶段：第一阶段 mlirformat（解析、打印、校验）；第二阶段 mlirpass（变换）；第三阶段 mlirllvm（LLVM IR 到机器码）与
+mlirtarget（导出），两条线互相独立，并删除 mlirbytecode；第四阶段新增 mlircontext（`SSA` 与 op 集合），把分散在 mlirformat、
+mlirpass 中的 IR 表示和注册表收成一份，并去掉动态派发。
 
 ---
 
@@ -41,7 +42,15 @@ mlirformat = { version = "=0.13.0", default-features = false, features = ["std",
 - 不写 `xxx.workspace = true`，也不写 `path = "../xxx"`。根 `Cargo.toml` 的 `[workspace.dependencies]` 中不再列出本仓库的 crate；
   各 crate 的 `version`、`edition`、`license` 写在自己的 `Cargo.toml` 中，不用 `*.workspace = true`。
 - 例外 1：一个 crate 和它自己的过程宏子 crate（`mlirformat` ↔ `mlirformat-macros`、`mlirpass` ↔ `mlirpass-macros`、
-  `moremath` ↔ `moremath-macros`）一起发布，用 `path` 加精确版本（`version = "=0.13.0"`）。
+  `moremath` ↔ `moremath-macros`）一起发布，用 `path` 加精确版本（`version = "=0.13.0"`），
+  由主包重导出（用户 2026-12-04：每个 crate 有自己的宏子 crate，不把全部宏聚到一个包里；曾经建过的 `crates/macros`
+  （`mliruno-macros`）已删除）。
+  - **引用宏只经主包**（用户 2026-12-04）：使用方的 `Cargo.toml`（含 dev-dependencies）只依赖主包，不写 `*-macros`；代码里
+    只写 `mlirformat::mlir::op`、`mlirformat::mlir::dialect`、`moremath::bit!` 这样的主包路径，不出现 `*_macros::` 路径或
+    `use *_macros`，唯一例外是主包自己 `lib.rs` 里重导出它的那一行 `pub use`；宏生成的代码里的路径也写主包的
+    （`::mlircontext::...`）。
+  - 验收脚本检查：除各主包 `lib.rs` 的那一行重导出和主包对自己宏子 crate 的依赖外，任何 `Cargo.toml` 与 `.rs` 文件都不引用
+    `*-macros` / `*_macros`。
 - 例外 2：不发布的 crate 只有根目录的 `fuzz/`（模糊测试），它依赖哪个版本由它自己决定，可以用 `path` 指向本地的 crate。
 - 一个 crate 改了对外接口，先发布新版本；下游 crate 升级依赖的版本号是一次单独的修改，在那次修改里适配。
 - 因此各阶段的“下游不回退”指：下游 crate **升级到本阶段发布的新版本之后**，它的验收仍然通过；本阶段进行中，下游继续用旧版本，
@@ -60,6 +69,7 @@ mlirformat = { version = "=0.13.0", default-features = false, features = ["std",
 | mlirpass-macros | 0.6.0 | 0.6.x |
 | mlirllvm | 0.1.0 | 0.1.x |
 | mlirtarget | 0.1.0 | 0.1.x |
+| mlircontext（第四阶段新增，没有宏子 crate） | 0.1.0（首次发布） | 0.1.x |
 
 对 `0.y.z` 的 crate，按 Cargo 的语义第三位的前进本应是兼容修改，而这里的修改大多不兼容；正因如此，下游必须用精确版本（`=0.13.1`），
 升级由下游显式完成。验收脚本检查每个 crate 的版本与上表的起点相比只有第三位变大。
@@ -72,7 +82,7 @@ mlirformat = { version = "=0.13.0", default-features = false, features = ["std",
   原样保留的兜底。
 - 一个 crate 不用 `pub use` 重新导出别的 crate 的东西。
 - **不增加新的 crate**：各阶段只在现有 crate（moremath、mlirformat、mlirpass、mlirllvm、mlirtarget、根包 `mliruno`，以及根目录的
-  `fuzz/`）之内移动、合并、删除代码。
+  `fuzz/`）之内移动、合并、删除代码。唯一的例外是第四阶段新增的 **mlircontext**（用户 2026-12-04 同意）。
 - **`tests/` 里没有 crate**：根目录和各 crate 的 `tests/` 下只有测试文件（`*.rs` 及其子模块目录）和数据（语料、fixture），
   不出现 `Cargo.toml`，也不作为 workspace 成员。测试要用的方言、插件、工具代码写成测试文件的模块（`mod test_dialect;`），
   放在用它的那个 crate 的 `tests/` 下。现有的 `tests/test_dialect`、`tests/test_passes`、`crates/mlirformat/tests/nostd`
@@ -81,6 +91,10 @@ mlirformat = { version = "=0.13.0", default-features = false, features = ["std",
   （随机生成合法 IR 与 `mlir-opt` 对拍，现在的 `crates/mlirpass/fuzz/` 搬来）；`benches/` 是性能测量。各 crate 中不再有
   `fuzz/`、`benches/`。
 - 构造 op 用 `X { 必需字段, ..Default::default() }` 或者先 default 再赋值，不写超长的位置参数 `new`。
+- **不用动态派发和反射**（用户 2026-12-04；不含 mlirllvm，它不依赖 MLIR，不在此列）：不用 `dyn Op` 这类 trait object 来存放或分派 op，不用 `TypeId`、`Any`、downcast，
+  也不用按类型查的注册表。op 集合是 enum，interface 在 enum 这一层用生成的 `match` 派发（见第四阶段）。按名字运行时选择的
+  只有 pass 管线（`--pass-pipeline`），用函数指针表。
+- **插件只做静态组合**：不支持在运行时加载插件库（dlopen）。外部方言由使用方写自己的 op 集合 enum 包住上游的，编译进去。
 
 ### 测试目录
 
@@ -193,9 +207,15 @@ interface 自带的校验（④，规则来自各 op 自己的实现）→ op �
 - 现在按 op 名字查的约束表 `src/verifier/ods.gen.rs`，用脚本迁到各 op 的字段标记上，然后删除这张表。
 - 结构体表达不了的，写成 op 自己的校验函数，放在该方言的文件里，用 Rust 写，不从 td 抄 C++ 字符串。
   现在 `src/verifier/` 下按方言分的文件（`acc.rs`、`llvm.rs`、`spirv.rs`……）并入对应方言的文件。
+  op 自己的校验函数以 `impl VerifyOp` 写在该 op 的文件里，见下文“校验的分层”。
 - 过程宏检查声明与结构体是否一致：例如声明了 `SameOperandsAndResultType`，但字段没有共用一个类型变量，就编译报错。
 
 **④ interface 与 memory effect**
+
+> **第四阶段取代说明（2026-12-04）**：下文的 `as_interface`、`Option<&dyn 该 interface>`、`cast::<dyn ..>`、以 `OpInterface` 为超
+> trait，以及“校验的分层”中 `&dyn Op` 再 downcast 的写法，都属于动态派发，第四阶段改为 op 集合 enum 加生成的 `match`。
+> 本阶段已经完成的部分不必返工，迁移在第四阶段第 2 步统一做；本阶段尚未开始的部分，直接按第四阶段的写法做。
+> “实现放在哪里”的分工（op“是什么”在 mlirformat）不变。
 
 - **目录**：`src/interfaces/`，原来由 tblgen 生成的 `*.gen.rs` 改为手工维护的普通源码。
   - `mod.rs`：基类 trait `OpInterface` 与它的核心方法 `as_interface`，以及各 interface 共用的东西（interface 的类型键、
@@ -222,6 +242,122 @@ interface 自带的校验（④，规则来自各 op 自己的实现）→ op �
     注释说明是哪一个跨 crate 的问题。
 - memory effect 在 td 里是声明式的（操作数上的 `MemRead` / `MemWrite`，结果上的 `MemAlloc`），所以也由过程宏声明：
   `#[mlir::op(..., effects(...))]`。由脚本从 `traits.gen.rs` 的 `effects` 迁过来，不再有按 op 名字查的 effect 表。
+
+### 校验的分层：谁负责什么
+
+原则仍是“每条规则跟着它约束的东西走”：mlirformat 回答 IR 合法与否，规则分散在被约束的东西身上，
+`MlirOpt::verify` 只是入口，按 MLIR 的顺序把它们串起来（ODS 约束 → trait → interface → op 自己 → region）。
+校验不单独成目录。
+
+| 层 | 负责方 | 位置 | 校验什么 |
+|---|---|---|---|
+| IR | IR 本身 | `ir.rs` | 遍历整个 IR；SSA 定义和使用、作用域、`IsolatedFromAbove`、region 与 block 结构、终止符位置 |
+| ③ ODS 约束 | op 结构体 | 字段标记，由过程宏生成到 `OpSpec` | 类型共用、dtype、属性类型、类型种类；能在 parse 时拒绝的就在 parse 时拒绝 |
+| ①② trait | 每种 trait | `op.rs`，`OpTraits` 旁边 | 一段对所有挂了它的 op 通用的规则 |
+| ④ interface | 每个 interface | `interfaces/<x>.rs` | interface 自带的校验，调用各 op 自己的 interface 实现 |
+| op 自己 | 类型化 op 结构体 | `dialects/<d>/<op>.rs`，`impl VerifyOp` | 结构体和 trait 都表达不了的、这个 op 独有的规则 |
+| 方言 | 方言 | 方言结构体的 `impl VerifyDialect`，方言目录内 | 本方言的类型、属性；`dense<..>` 的元素能否属于本方言的元素类型 |
+| 跨方言 | `VerifyGroup` | 被约束一方的方言目录，`_groups.rs` | 点名了另一个方言的规则；依赖的方言都注册了才生效 |
+
+**校验 trait：按被校验的东西分开，`VerifyOp`、`VerifyDialect`**
+
+- 属于校验的东西都进校验 trait，不按“现在在哪里实现”决定位置。不同的东西校验的内容不同，所以分成几个 trait，
+  各自只有自己用得到的方法，没有给别人准备的空默认方法：
+
+  ```rust
+  /// op 自己的校验（MLIR 的 hasVerifier / hasRegionVerifier）
+  pub trait VerifyOp {
+      /// 进 region 之前（MLIR 的 verify()）
+      fn verify(&self, cx: &VerifyCx<'_, '_>) -> Result<(), Invalid> { Ok(()) }
+      /// 子 op 都校验完之后（MLIR 的 verifyRegions()）
+      fn verify_regions(&self, cx: &VerifyCx<'_, '_>) -> Result<(), Invalid> { Ok(()) }
+  }
+
+  /// 方言的校验：本方言的类型和属性
+  pub trait VerifyDialect {
+      fn verify_type(&self, cx: &VerifyCx<'_, '_>, t: &Type<'_>) -> Result<(), Invalid> { Ok(()) }
+      fn verify_attr(&self, cx: &VerifyCx<'_, '_>, a: &Attribute<'_>) -> Result<(), Invalid> { Ok(()) }
+      /// `a` 能否是本方言元素类型 `elem` 的 `dense<..>` 元素（`None`：不知道）
+      fn dense_element(&self, elem: &Type<'_>, a: &Attribute<'_>) -> Option<bool> { None }
+  }
+  ```
+
+- 命名统一为 `Verify` + 被校验的东西（`VerifyOp`、`VerifyDialect`），以后再有别的被校验对象照此命名。
+  现在 `ir.rs` 中遍历 IR 节点用的 `pub trait Verify<'x>` 改为私有并改名，不与这一族混淆。
+- trait（①②）和 interface（④）的规则不需要新 trait：前者是写在 `OpTraits` 旁边的通用函数，后者是各 interface
+  trait 自己的方法。
+- **`VerifyOp`**：声明方式与 interface 相同，`#[mlir::op(..., verifier)]`，过程宏在 `Op` 上生成可以动态分派的方法，
+  转发到 `VerifyOp`；声明了 `verifier` 却没写 `impl VerifyOp` 就编译报错。没有声明的 op，宏生成的方法直接返回
+  `Ok(())`。（`Op` 是由宏写出 impl 的 `unsafe trait`，手写代码无法覆盖它的方法，所以 op 的校验必须是单独的 trait。）
+  `impl VerifyOp` 的 `self` 是类型化 op（`func::Call`），直接读字段，不经过 `prop(op, "callee")` 之类按名字取属性。
+- **`VerifyDialect`**：是 `Dialect` 的超 trait，`MlirOpt::load` 注册方言时一并注册它的校验，不再有第二次注册。
+  删除 `DialectRules`、`MlirOpt::rules`、`MlirOpt::dialect_rules`；`DialectRules::namespace` 由 `Dialect::namespace` 代替；
+  builtin 的校验（现在的 `Builtin`）同样实现 `VerifyDialect`。
+- 校验上下文 `VerifyCx` 提供：外层 op 链、值的定义 op、最近符号表中的符号查找、IR 的 region 与 block。
+  这些就是现在 `Verifier` 上 `parents()`、`producer()`、`nearest_symbol()`、`ir()` 提供的东西。
+- 校验入口拿到的是 `Operation`，要经过 `build` 得到 `Box<dyn Op>` 再分派。`build` 现在会取走 `Operation` 的所有权：
+  实现时在“每次校验克隆一份”和“给 `Op` 加借用版的构造”之间二选一，结论写进“第一阶段记录”。
+
+**`DialectRules` 中各项的去向**
+
+| 现在 | 去向 |
+|---|---|
+| `namespace` | `Dialect::namespace` |
+| `ty`、`attr`、`dense_element` | 方言的 `impl VerifyDialect`（`verify_type`、`verify_attr`、`dense_element`） |
+| `op`（各方言 `_verify.rs` 中按 op 名字字符串分派的大 match，`"func.call" => …`） | 逐个分支用脚本迁到对应 op 文件的 `impl VerifyOp`；方言内多个 op 共用的校验辅助函数放 `_syntax.rs` 或 `_types.rs`，不再保留 `_verify.rs` |
+| `attr_constraints`、`value_kinds` | 删除。它们只为 test 方言的 `infos.gen.rs`（按 op 名字查的 `static` 表 `infos::OPS`、`infos::KINDS`）服务，与 `OpSpec` 的 `ods`、`operand_kinds` / `result_kinds` 重复。test 方言的 op 本来就由 `#[mlir::op]` 声明，改为在各自的 `#[mlir::op(.., ods(..), kinds(..))]` 中声明，然后删除 `infos.gen.rs` |
+
+**只有 test 方言在用的接口是错误的架构**
+
+test 方言是用来检验插件体系的：插件能做的事，上游方言用什么机制，它就用什么机制。mlirformat 的公开接口如果只有
+test 方言在调用，说明它是给 test 方言开的后门，后门会掩盖插件体系的缺口。遇到这种接口一律删除，并让 test 方言改走
+正式的路径；正式路径做不到的，补正式路径，而不是保留后门。
+
+**跨方言：`VerifyGroup` 结构体**
+
+`VerifyOp` 只看一个 op，`VerifyDialect` 只看一个方言自己的类型和属性；规则一旦要同时认识两个方言（`gpu.module`
+上的 `#nvvm.target` 决定其中 nvvm op 能否使用，`NVVMRequiresSM`），就不属于其中任何一方，由 `VerifyGroup` 负责。
+
+- `VerifyGroup` 是一个结构体，不是 trait：一组跨方言的规则，加上它的依赖。
+
+  ```rust
+  pub struct VerifyGroup {
+      /// 诊断里用的名字（"nvvm-target"）
+      name: String,
+      /// 依赖的方言，按方言类型记录（`TypeId`）
+      dependencies: Vec<TypeId>,
+      /// 依赖方言的每个 op 校验完自己（`VerifyOp::verify`）之后调用
+      verify_op: fn(&VerifyCx<'_, '_>, &dyn Op<'_>) -> Result<(), Invalid>,
+      /// 同上，在 `VerifyOp::verify_regions` 之后调用
+      verify_regions: fn(&VerifyCx<'_, '_>, &dyn Op<'_>) -> Result<(), Invalid>,
+  }
+
+  // 依赖按方言类型声明，不写方言名字符串
+  VerifyGroup::new("nvvm-target")
+      .depends::<GpuDialect>()
+      .depends::<NvvmDialect>()
+      .verify_op(nvvm_target)
+  ```
+
+  字段的具体形态由实现确定，但必须有“依赖”和“规则”两部分；规则拿到的是类型化 op（`&dyn Op`，再 downcast），不是 `Operation`。
+- **依赖按方言类型声明**：`depends::<D: Dialect>()`，不用方言名字符串，也不用 `&'static` 的名字表。写错方言类型编译就报错；
+  方言的 feature 没打开时它的类型不存在，组不加 `cfg` 就编译不过，编译条件因此不会漏写。
+  `MlirOpt::load` 注册方言时记下它的类型（`load` 本来就是泛型，拿得到 `TypeId::of::<D>()`），用来判断依赖是否齐全。
+- **生效条件就是依赖**：`MlirOpt` 中依赖的方言没有全部注册，这一组整个不执行；全部注册了才执行。
+  所以跨方言规则不会因为少开一个方言而误报，插件方言也能和上游方言组成一组。
+- **编译条件同样来自依赖**：上游的组只在依赖方言的 feature 全部打开时编译
+  （`#[cfg(all(feature = "dialect.gpu", feature = "dialect.nvvm"))]`），与降级 pass 按源、目标两个方言的 feature 编译的规则一致。
+- **注册**：`MlirOpt` 持有已注册的组（`MlirOpt::verify_group(g)`），不用全局表。上游的组在 `MlirOpt::upstream()` 中注册；
+  插件在 `Plugin::register` 中注册自己的组。
+- **位置**：组跟着被约束的一方走，写在被约束的 op 所在方言的目录里，文件名 `_groups.rs`（nvvm op 受 `gpu.module` 约束，
+  就写在 `dialects/nvvm/_groups.rs`）。
+- **哪些不需要组**：经过 interface 的跨方言关系（`func.call` 引用 `llvm.func`，由 CallOpInterface / FunctionOpInterface /
+  SymbolUserOpInterface 自带的校验负责）不点名具体方言，归 ④；只读本方言属性的规则（`spirv.GroupNonUniformBroadcast`
+  在外层 op 上找 `spirv.target_env`）归该 op 的 `VerifyOp`。规则里点名了另一个方言的 op、类型或属性，才放进组。
+- **本阶段的范围**：本阶段实现 `VerifyGroup` 机制本身，并用 test 方言经插件注册一个组来检验（依赖不全时不执行、
+  依赖齐全时执行、能拒绝违规的输入）。上游具体的组（如 `NVVMRequiresSM`）属于补全校验，不在本阶段。
+
+现在已经声明、但没有规则的 trait（`HasAncestor`、`AtMostOneChildOf`、`NVVMRequiresSM`）属于补全校验，不在本阶段。
 
 ### 不是 MLIR 方言的：直接删除
 
@@ -501,7 +637,12 @@ src/dialects/
 - 迁移前后逐项对照：迁移前 `traits.gen.rs` 中每个 op 的 ①② 项与 effect、`ods.gen.rs` 中每个 op 的约束，与迁移后
   该 op 生成的结果逐项相同。由迁移脚本一次性比对，结果写进"第一阶段记录"。
 - 过程宏的一致性检查有对应的编译失败测试（例如声明了 `SameOperandsAndResultType` 但字段没有共用类型变量；声明了
-  `interfaces(X)` 却没有 `impl X`）。
+  `interfaces(X)` 却没有 `impl X`；声明了 `verifier` 却没有 `impl VerifyOp`）。
+- 校验只经过 `VerifyOp` / `VerifyDialect`：不存在 `DialectRules`、`MlirOpt::rules`、`MlirOpt::dialect_rules`，方言目录下没有 `_verify.rs`；
+  没有以 op 名字字符串为分支的校验分派（op 的校验在该 op 的 `impl VerifyOp` 里）。
+- `VerifyGroup` 按依赖生效：测试中用 test 方言经插件注册的组，覆盖依赖缺一个时不执行、依赖齐全时执行并拒绝违规输入；
+  组只经 `MlirOpt` 注册，没有全局表。
+- 没有只给 test 方言用的接口：脚本列出 mlirformat 的公开项中，在整个仓库里只被 test 方言引用的那些，条数为 0。
 - mlirformat 中没有按 `(op, interface)` 查的注册表（现在的 `Implementations`、`implement!`）；取 interface 只经过
   `as_interface`，没有实现的 op 返回 `None`（测试覆盖：一个没有实现某 interface 的 op，以及测试中新定义的一个 interface）。
 - interface 自带的校验用到的方法，凡是上游 op 声明了该 interface 的，都在 mlirformat 有实现（对照 P2-2 的参照清单）。
@@ -620,6 +761,9 @@ src/dialects/
 ---
 
 ## 第二阶段：mlirpass 是变换包
+
+> **顺序（用户 2026-12-04）**：第四阶段（mlircontext）先做，本阶段在它完成后进行。本阶段中关于 `Body`、`Ctx`、interface 注册的
+> 内容由第四阶段取代；其余内容不变，在 `SSA<O>` 上实现。
 
 ### 目标
 
@@ -829,7 +973,8 @@ crates/mlirpass/
 
 1. ~~interface 里校验用的方法放在哪~~：已定，见第一阶段“④ interface 与 memory effect”——op“是什么”的实现在 mlirformat，
    涉及 pass 过程的在 mlirpass。mlirpass 为 mlirformat 的 op 实现的 interface 如何分派
-   （`as_interface` 在 mlirformat 一侧看不到它们），第二阶段遇到时再定，现在不管。
+   （`as_interface` 在 mlirformat 一侧看不到它们）：由第四阶段定：涉及 pass 过程的 interface 由 mlirpass 自己定义 trait 并实现，enum 层用生成的 `match` 派发（见第四阶段“interface”）。
+   本阶段中 `ir.rs` 的 `Body`、`Ctx`，`Interfaces`、mlirpass 自己的 `Dialect`、`Registry` 在第四阶段由 mlircontext 取代。
 2. `scripts/bench/` 目前由另一个会话负责（整体 bench），并入 `benches/` 时需要与它协调。
 3. **test 方言的 mlirformat 一侧有两份**：`crates/mlirformat/tests/test_dialect/` 对着本地 mlirformat，`crates/mlirpass/tests/test_dialect/`
    对着 mlirpass 依赖的发布版。两份如何保持一致（例如由脚本从前者同步、`--check` 比对），待定。
@@ -992,7 +1137,7 @@ GLSL 输出改为 `src/targets/glsl/`：spirv 方言 → GLSL 源码。
 | 内容 | 现在 | 去处 |
 |---|---|---|
 | 命令行程序 `mlirpass`（`src/main.rs`，跑 pass） | mlirtarget | mliruno 根包的 `src/main.rs`（见下一节） |
-| 动态加载插件（`plugin::load`、`--load-plugin`、`build.rs` 的 `PLUGIN_ABI`） | mlirtarget | 随命令行程序到根包 |
+| 动态加载插件（`plugin::load`、`--load-plugin`、`build.rs` 的 `PLUGIN_ABI`、`HostAlloc`） | mlirtarget | **删除**（用户 2026-12-04：只保留静态组合，见第四阶段） |
 | `Backend` / `Backends`、`object/`（ELF、Mach-O、COFF） | mlirtarget | mlirllvm 的 `src/object/`（3A） |
 | `passes()`、`interfaces()`、`registry.gen.rs` | mlirtarget | 删除 |
 | `GlslReader`（读 GLSL 源码成 IR） | mlirtarget | 删除（反向读取不在设计范围内） |
@@ -1003,8 +1148,8 @@ GLSL 输出改为 `src/targets/glsl/`：spirv 方言 → GLSL 源码。
 现在的命令行程序是 mlirtarget 的 `src/main.rs`（二进制名 `mlirpass`），身兼 `mlir-opt`、`mlir-translate`、`llc` 三职，
 还认 `.ll`、`.bc`、`.mlirbc` 输入。按新边界改为：
 
-- **位置**：mliruno 根包的 `src/main.rs`（`[[bin]]`）。根包本来就依赖全部 crate；动态加载插件（`--load-plugin`、`PLUGIN_ABI`）和
-  jemalloc 随它搬来。
+- **位置**：mliruno 根包的 `src/main.rs`（`[[bin]]`）。根包本来就依赖全部 crate；jemalloc 随它搬来。动态加载插件
+  （`--load-plugin`、`--load-pass-plugin`、`--load-dialect-plugin`、`PLUGIN_ABI`）删除，不搬。
 - **只做两件事**，分别对应上游的两个工具（用子命令或程序名区分）：
   - `mlir-opt`：读 MLIR 文本，跑 pass（mlirpass 的 `Invocation`），输出 MLIR 文本。参数与 `mlir-opt` 23.1.5 一致
     （`--pass-pipeline`、`--split-input-file`、`-verify-diagnostics`、`--mlir-print-op-generic` 等）。
@@ -1109,6 +1254,352 @@ GLSL 输出改为 `src/targets/glsl/`：spirv 方言 → GLSL 源码。
 
 ---
 
-## 第四阶段及以后
+## 第四阶段：mlircontext 是 IR 核心（`SSA` 与 op 集合）
+
+### 目标
+
+新增 crate `crates/mlircontext`，对应上游的 `mlir/IR`（Operation / Value / Block / Region、op 的定义、方言的组织）。它提供两样东西：
+
+- **`SSA`**：唯一的一份 IR，可读可改，带 use-def。解析直接建 `SSA`，打印、校验、变换、导出都直接用 `SSA`。
+- **op 集合**：一个 enum，列出一个程序认识的全部 op。它就是“注册表”：认识哪些方言、每个 op 有哪些能力，都由这个类型在
+  编译期决定。不同的 op 集合类型，就是 Context 的不同实现。
+
+**不用动态派发和反射**（总则）：没有 `dyn Op`，没有 `TypeId` / `Any` / downcast，没有按类型或按名字查的运行时注册表，也没有
+运行时加载的插件。
+
+mlirformat、mlirpass、mlirtarget 都建在它上面；mlirllvm 不涉及（它不依赖 MLIR）。
+
+### 现在的问题
+
+**IR 有三份，只有一份带 use-def：**
+
+| 表示 | 位置 | 定义（def） | 使用（use） | 可变 | 谁在用 |
+|---|---|---|---|---|---|
+| `Module` + `Ir` + `Operation` | mlirformat `ir.rs` | 只有 id | 无 | 否 | parser 产出，printer 读取 |
+| `Index`（`DenseOp/Value/Block/Region`） | mlirformat `ir.rs` | 有 | 无 | 否 | mlirtarget 的导出器 |
+| `Body` | mlirpass `ir.rs`（3111 行） | 有 | 有 | 是 | 所有 pass |
+
+读一个文件要经过 文本 → `Module` → `Body::import` → `Body`，打印时再 `to_module` 转回去。
+
+**`Body` 里 operand 存了两份**：一份在 op 结构体的字段里，一份在 `ValueData.uses` / `OpNode.slots` 里。每次修改都要靠
+`relink`、`regrouped`、`remade`、`remade_with`、`reset_op`、`set_operand_groups` 来同步两边。另外，撤销日志（`Journal`）、
+分段并行（`Seg` 的 `born/saved/outer`、`lend/unlend`、`Outside`）、符号表缓存、诊断、`Ctx`、方言专用的辅助函数
+（`const_int`、`fold_memref_cast`）也都挂在 `Body` 上。
+
+**op 的存放和分派全是动态的**（写本节时的统计）：
+
+| 用法 | mlirformat | mlirpass |
+|---|---|---|
+| `Box<dyn Op>` / `dyn Op<` | 8 / 21 | 174 / 185 |
+| 按类型 downcast（`typed::<T>`、`typed_mut::<T>`、`is::<T>`） | — | 665 |
+| interface 查询（`iface::<>`、`with_iface::<>`、`implements::<>`） | — | 79 |
+| 往 `(op TypeId, interface TypeId)` 表里注册（`implement!`） | — | 233 |
+| `TypeId`、`type_key`、`static_key` | 32 | 82 |
+
+此外 mlirtarget 有 dlopen 动态加载插件。
+
+**注册表拆在四处**：
+
+- mlirformat 的 `MlirOpt`：方言、op 模板（函数指针表）、format 缓存、`custom<>` 指令、`DialectRules`；
+- mlirpass 的 `Interfaces`：mlirpass 自己的 `Dialect` 列表、`Implementations`、`Any` 扩展槽；
+- mlirpass 的 `Ctx { opt, interfaces }`；
+- mlirpass 的 `Registry { format, passes, interfaces }`。
+
+最终由 mlirtarget 的 `Host` 拼起来。两个 `Dialect` trait 之间只靠 namespace 字符串对应。
+
+**interface 接不上**：mlirformat 0.13.1 只剩 `as_interface`，它只能由定义 op 的 crate 生成；mlirpass 的 233 个实现靠
+interface trait 上的 `C: Context` 参数加局部类型 `BodyCx` 才绕过孤儿规则。这个参数存在，只是因为 IR 在 mlirpass，
+mlirformat 看不到它。
+
+### 依赖方向
+
+```text
+moremath ← mlircontext ← mlirformat ← mlirpass
+                      ↖──────────────── mlirtarget（读 SSA 导出）
+mlirllvm：独立
+```
+
+- mlircontext 只依赖 moremath 和第三方 crate（smallvec 等），**不依赖 mlirformat**。
+- mlirllvm 不在本阶段范围内（用户 2026-12-04：不管它），它内部的 trait object 照旧。
+- mlirformat、mlirpass、mlirtarget 依赖 mlircontext 的发布版本（`=0.1.x`），规则同总则。
+
+### mlircontext 里有什么
+
+| 内容 | 来自 | 对应上游 |
+|---|---|---|
+| id（`OpId`、`ValueId`、`BlockId`、`RegionId`）、`Str`、`Type`、`Attribute`、`NamedAttr`、`FunctionType` 等 IR 数据 | mlirformat `ir.rs` | `mlir/IR` 的 Types / Attributes |
+| **`SSA<O>`** | mlirpass `Body` 的核心部分，加上 mlirformat 的 `Ir` / `Index` | `Operation`、`Value`、`Block`、`Region` |
+| `Op` trait（静态：关联常量和普通方法，不做 trait object）、`OpSpec`、`Traits`、`Effects` | mlirformat `op.rs` | `OpDefinition`、`OperationName` |
+| **`Registry` trait 与 `Contains<T>`**：注册表（op 集合）要满足的接口，`SSA` 用到的只有这些 | 新增，取代 `MlirOpt`、`Interfaces`、`Ctx` | `MLIRContext`、`DialectRegistry` |
+| （mlircontext 没有宏：op、方言、注册表三个宏都在 mlirformat，用户 2026-12-04） | — | — |
+
+各个 interface trait 的声明不在 mlircontext，而是在定义它的 crate（见下文“interface”）。
+
+### op 集合
+
+**一个方言一个 enum，所有叶子变体统一用 `Box`**。方言只在一处声明：mlircontext 的 `#[dialect("ns", ops = [...])]`（用户
+2026-12-04：只留一个 dialect 宏）。它生成的 enum 就是方言本身，命名为 `<名字>Dialect`，并带上命名空间（`Dialect::NAMESPACE`）；
+列出的 op 名字不在该命名空间下时编译不过。mlirformat 的 `#[mlir::dialect]` 和方言结构体在第 2 步删除，方言级校验改为在
+这个 enum 上 `impl VerifyDialect`：
+
+```rust
+#[mlir::dialect("cf", ops = [Br<'a>, CondBr<'a>, Switch<'a>, Assert<'a>])]   // mlirformat 的宏，声明方言的唯一地方
+pub enum CfDialect {}
+// 生成：enum CfDialect { Br(Box<Br>), CondBr(Box<CondBr>), Switch(Box<Switch>), Assert(Box<Assert>) }
+```
+
+**注册表是由方言 enum 组成的 enum，只有一层**（`#[mlir::registry]`；用户 2026-12-04：只有 op、方言、注册表三个概念，没有“方言集合”，trait 叫 `Registry`）。**没有 `UpstreamOp` 这个类型**
+（用户 2026-12-04：“它只是一个便利宏”）：上游的方言由便利宏（`mlirformat::mlir::upstream`；哪些方言打开了，由 mlirformat 的 `dialect.<name>` feature 转发给 mlirformat-macros 的同名 feature 决定）逐个写成使用方 enum 的变体，每个变体只在
+对应的 `dialect.<name>` feature 打开时写出；集合里只放方言 enum，不放另一个集合。
+
+```rust
+#[mlirformat::mlir::upstream]             // 便利宏：写出 Cf(CfDialect)、Arith(ArithDialect) …… 打开了的上游方言
+#[mlir::registry]
+enum Ops { Mine(MyDialect) }          // 没有自己的方言时就是空的
+```
+
+- 叶子统一 `Box`：方言 enum 是 tag 加一个 `Box`，两个机器字；op 集合再加一个 tag，三个机器字（用户 2026-12-04：保持叶子
+  `Box`，放宽大小）。大小不随最大的 op 结构体变大；移动 op 不复制结构体。
+- `Registry` 提供：op 名、`OpSpec`（含 traits、effects）、克隆、比较，以及集合中全部 op 的 `OpSpec` 列表（`specs()`）。
+  按名字取 op 的地方（解析）由读的一方从 `specs()` 建自己的索引；构造对应变体由 mlirformat 的 `Ops` 派生按索引生成 `match`。
+  （方言 enum 由 `ops = [...]` 的类型列表生成，宏看不到各 op 的名字，所以不能生成按名字字符串的 `match`。）
+- `Contains<T>`：`O` 里有 op `T`。`ssa.get::<T>(op)`、`ssa.get_mut::<T>(op)`、`ssa.create(T { .. }, ..)` 都靠它，内部是
+  `match`。方言 enum 直接实现它；注册表经 mlirformat 的 `Leaf`（op 所属的方言 enum）和 `Embed<D>`（注册表里有方言 `D`）由一个
+  blanket 实现得到，不需要知道方言里有哪些 op。pattern 用到的 op 不在集合里时，**编译不过**；feature 的边界因此由类型系统检查。
+- **方言依赖**（`dependents`，如 nvgpu → nvvm → llvm）由 Cargo feature 的依赖表达；`DialectTraits.dependents` 删除，
+  改由一个测试检查 feature 依赖与上游 td 的 `dependentDialects` 一致。
+- **外部方言只做静态组合**：使用方在自己的 op 集合里加上自己方言的变体（见上），派生宏生成各 trait 的委托；上游的
+  parser、printer、verifier 和 pass 在这个集合上照常可用。
+- 不再有 `MlirOpt`、`Template`（op 的函数指针表）、`Plugin`、`Registry`、`Host` 这一类运行时注册表。
+
+### `SSA<O>`
+
+**核心**：值有定义点和使用列表；op 有序地放在 block 里，block 在 region 里，region 属于 op。`O` 是 op 集合，op 按值存在
+`SSA` 里（叶子已经是 `Box`）。
+
+- **operand、result、successor、region 只存在 `SSA` 里。** op 结构体只保存属性和 property；`#[mlir::op]` 生成的带类型
+  访问器从 `SSA` 读写 operand 等（例如 `CondBr` 的 `true_dest`），op 结构体不再有 `ValueId` / `BlockId` / `RegionId`
+  字段。改 operand 不再需要重建 op 结构体。
+- **建立和修改**：建 op、插入、移出、splice、删除、`set_operand`、替换所有使用（RAUW）、加 block 和参数、克隆（带映射）。
+- **查询**：定义 op、使用列表、父 op/block/region、block 内的前后关系、遍历（前序、后序）。
+- **并行**：
+  - 可以把一个 isolated op 的子树拆成独立的 `SSA`，处理完再合并回来（现在的 `lend/unlend`）；
+  - 并行解析出来的几块也用同样的办法合并；
+  - 不论用哪个执行器，结果都相同。
+- **撤销和增量校验不进 `SSA`**：所有修改经过 mlirpass 的 rewriter，由 rewriter 自己记录（与上游一致）。`SSA` 不提供回调
+  接口，也就不需要 trait object。
+- **不在 `SSA` 里的东西**：诊断（由调用方传入的收集器负责，类型在 mlircontext 中定义）、符号表缓存（在 mlirpass）、
+  方言专用的辅助函数（放到对应的 interface 或方言）、alias 和文件级 metadata。
+  - alias 只是语法：解析时展开，打印时按 `mlir-opt` 的规则重新生成；
+  - dialect resource 由 `SSA` 自己保存（上游放在 context 里，这里没有运行时 context）。
+- 没有“未注册 op”的兜底：名字不在 `O` 里就是解析错误。通用形式（`"x.y"(...)`）只是打印的一种写法，不是另一种 op 表示。
+
+### interface
+
+**interface 是普通 trait，谁定义 trait 谁实现**：
+
+- **描述 op“是什么”的**（`BranchOpInterface` 的读方法、`RegionBranchOpInterface`、`InferTypeOpInterface`、memory effect、
+  符号等）：trait 在 mlirformat 定义，也在 mlirformat 实现，写在 op 文件里（第一阶段的分工不变）。
+- **涉及 pass 过程的**（fold、canonicalization pattern、常量物化、bufferize、inline 的改写、ConvertToLLVM / ConvertToEmitC
+  等）：trait **由 mlirpass 定义**，在 mlirpass 给 mlirformat 的 op 实现。本地 trait 给外部类型实现，孤儿规则允许。
+
+**enum 这一层的派发由宏生成 `match`**：
+
+```rust
+// op 这一层：普通的 trait 实现，写在 op 文件里
+impl BranchOpInterface for CondBr { fn successor_operands<O: Registry>(&self, ssa: &SSA<O>, op: OpId, i: u32) -> SuccessorOperands { .. } }
+
+// enum 这一层：生成的，返回 Option；没有实现的 op 走 `_ => None`
+impl BranchOps for CfDialect { fn successor_operands<O: Registry>(&self, ssa: &SSA<O>, op: OpId, i: u32) -> Option<SuccessorOperands> { .. } }
+```
+
+- 每个方言在自己的 `mod.rs` 里列出“哪个 op 实现了哪个 interface”，由过程宏生成 enum 层的 `match`。mlirformat 的列表由
+  mlirformat 的宏生成，mlirpass 的列表由 mlirpass 的宏生成。列了但没写 `impl` 就编译报错；写了 `impl` 但没列，由验收脚本查出。
+  不用 `macro_rules!` 包这些过程宏（总则）。
+- op 集合上的实现由派生宏委托给各个方言 enum。
+- **只读的方法**取 `&self` 和 `&SSA<O>`；**修改 IR 的方法**是关联函数，取 `&mut SSA<O>`（或 rewriter）和 `OpId`，自己用
+  `get::<Self>` 读 op。这样不会出现“借着 `SSA` 里的 op 又去改 `SSA`”的借用冲突，也不用现在 `with_iface` 那种先克隆 op 的做法。
+- pass 需要哪些能力，写在泛型约束上：`fn run<O: Registry + BranchOps + Effects>(ssa: &mut SSA<O>, ..)`。
+- 不再有 `OpInterface` 基类、`as_interface`、`Want`、`cast`、`Implementations`、`implement!`、`C: Context` 参数、`BodyCx`。
+
+### pass 管线
+
+> 用户 2026-12-04：interface 和 pass 都不用函数指针派发（函数指针也是动态派发）；mlirpass 不在 registry 上加派生宏。
+
+- **pass 是类型**：`trait Pass<'a, O, X>`，常量 `NAME`、`ANCHOR`、`OPTIONS`，方法 `run(&mut SSA<'a, O>, OpId, &Options, &X)`。
+- **pass 集合也是类型**：`()`、`(P, Rest)`、`BothPasses<A, B>`（`trait PassSet`）。上游与方言无关的 pass 是 `Transforms`，
+  使用方的集合写成 `BothPasses<上游的, 自己的>`，不需要宏。
+- **集合与顺序无关**：`--pass-pipeline` 是运行时的字符串，pass 按名字在集合里查找；集合里名字唯一（`check_unique`），
+  所以集合怎么排列、怎么组合，结果都一样。这是唯一一处运行时按名字选择，查找是对静态类型列表逐个比较，编译期单态化，
+  不存函数指针，也不需要反射。
+- `PassManager<O, X, P, V>` 只记 pipeline 写的 pass 名和选项，运行时经 `P` 派发；每个 pass 之后的校验也是类型（`trait Verify`）。
+- **pattern 同理**：`trait Pattern`（`NAME`、`BENEFIT`、`matches`、`apply`），集合 `()`、`(P, Rest)`、`BothPatterns<A, B>`；
+  驱动尝试的顺序由 `Selection` 决定：按 benefit、再按名字，与集合的书写顺序无关。
+
+### 各 crate 的变化
+
+| crate | 删除 | 改为 |
+|---|---|---|
+| mlirformat | `MlirOpt`、`Template`、`Plugin`、mlirformat 自己的 `Dialect`、`Module`、`Ir`、`BlockNode`、`Index` 与 `Dense*`、`Operation`（作为 IR 表示）、`Op` 上为 trait object 准备的方法（`build`、`interfaces`、`type_key`、`clone_box`、`eq_dyn` 等）、`OpInterface` / `Want` / `cast` / `Interface`、`Context` trait 与 interface 的 `C` 参数 | parse 直接产出 `SSA<O>`，print 和 verify 读 `SSA<O>`；方言 enum 与写出上游方言变体的便利宏；语法和校验是 `O` 上的 trait（`Ops` 派生）；`#[mlir::op]` 生成的结构体不含 operand / successor / region 字段 |
+| mlirpass | `Body`、`Ctx`、`BodyCx`、`Interfaces`、mlirpass 自己的 `Dialect`、`Plugin` / `Registry`、`import` / `to_module` / `Export`、`relink` 一类同步代码、`implement!`、`typed::<>` / `iface::<>` 等动态查询 | pass 是对 `O` 泛型的函数；涉及 pass 过程的 interface 由 mlirpass 定义 trait 并实现；撤销日志、符号表缓存在 rewriter 一侧 |
+| mlirtarget | 对 `Index` 的使用、`Host`、`Plugin` / `Registry`、dlopen | 导出器直接读 `SSA<O>` |
+| 根包 | `--load-plugin` 一类参数 | `mlir-opt` / `mlir-translate` 在根包自己的 op 集合上运行（便利宏写出全部上游方言） |
+
+搬代码规则同前：665 处 `typed::<>`、79 处 interface 查询、233 个注册的替换，都用 `scripts/restructure/` 下的脚本完成，
+提交只含脚本输出。
+
+### 迁移顺序
+
+每一步结束时发布新版本，下游显式升级（总则）：
+
+1. **mlircontext 0.1.0**：`SSA<O>`、`Registry` / `Contains`、`Op`、IR 数据类型（宏后来移到 mlirformat）。附带单元测试，
+   以及一个随机修改的不变式测试（用测试里定义的小 op 集合）。
+2. **mlirformat**：改为基于 mlircontext，第一阶段的验收保持不变。
+3. **mlirpass**：改为基于新的 mlirformat 和 mlircontext（同时补上从 0.13.0 到新版本欠下的迁移），第二阶段的验收保持不变。
+4. **mlirtarget 与根包**：升级依赖，第三阶段的验收保持不变。
+
+### 验收
+
+验收脚本：`scripts/accept/p4.sh`。
+
+**P4-1 结构与依赖**
+
+- `crates/mlircontext` 存在，是 workspace 成员；`Cargo.toml` 中不依赖 mlirformat、mlirpass、mlirtarget、mlirllvm。
+- mlirformat、mlirpass、mlirtarget 依赖 mlircontext 的精确发布版本，没有 `path` 或 `workspace = true`（总则）。
+- 不存在以下类型：mlirformat 的 `MlirOpt`、`Template`、`Module`、`Ir`、`Index`、`DenseOp` / `DenseValue` / `DenseBlock` /
+  `DenseRegion`、`OpInterface`、`Want`、`Implementations`；mlirpass 的 `Body`、`Ctx`、`BodyCx`、`Interfaces`；
+  mlirtarget 的 `Host`。
+- 没有 `pub mod`（mlirformat 方言层的已知例外除外）；没有全局变量；没有 `implement!`。
+- mlircontext 没有宏子 crate；`#[mlir::op]`、`#[mlir::dialect]`、`#[mlir::registry]` 在 mlirformat-macros，每个宏一个文件，`lib.rs` 只有入口。
+
+**P4-2 没有动态派发和反射**
+
+- mlircontext、mlirformat、mlirpass、mlirtarget、根包的 `src/` 中不出现：`dyn Op`、以 interface trait 为对象的 `dyn`、
+  `TypeId`、`core::any` / `std::any`、`downcast`、`dlopen`。
+- 每个方言 enum 的叶子变体都是 `Box<..>`；方言 enum 不超过两个机器字，op 集合不超过三个机器字（一个测试）。
+- 没有 `UpstreamOp` 这类由上游方言组成的类型；op 集合的变体只有方言 enum。
+
+**P4-3 `SSA` 是唯一的 IR**
+
+- `#[mlir::op]` 生成的结构体中没有 `ValueId`、`BlockId`、`RegionId` 类型的字段（一个测试遍历所有 `OpSpec` 检查）。
+- 不变式测试：对随机生成的 IR 做随机修改序列（插入、删除、RAUW、splice、拆分与合并），每一步之后检查 use-def 的一致性；
+  至少 10000 步，在 `ThreadSingle` 和 `ThreadMulti` 下都通过。
+- 拆分与合并：把 isolated op 拆出去处理再合并回来，与原地处理结果逐字节相同。
+
+**P4-4 op 集合**
+
+- **只含部分方言的集合**：测试中定义一个只含 builtin、func、arith、cf 的 op 集合，parser、printer、verifier 和与方言无关的
+  pass 在它上面运行；这些方言的用例结果与含全部上游方言的集合下相同，其他方言的 op 报“未注册”。
+- **静态组合**：test 方言（`crates/mlirformat/tests/test_dialect/`、`crates/mlirpass/tests/test_dialect/`）改为用组合 enum
+  接入，上游的 pass 在组合后的集合上照常运行（取代原来经 `Plugin` 注册的检验方式）。
+- feature 依赖与上游 td 的 `dependentDialects` 一致（一个测试）。
+
+**P4-5 interface**
+
+- 每个 `impl <interface> for <op>` 都出现在对应方言的派发列表里，反之亦然（验收脚本检查）。
+- 第二阶段 P2-2 的（op，interface）参照清单仍然全部覆盖（或在排除清单中）。
+- 涉及 pass 过程的 interface trait 都定义在 mlirpass；mlirformat 中没有它们。
+
+**P4-6 不回退**
+
+- `scripts/accept/p1.sh`、`p2.sh`、`p3.sh` 的每一项结果不低于本阶段开始时的基线；基线和结束时的数字写进“第四阶段记录”。
+- `cargo check --workspace --all-targets` 零错误、零警告；mlircontext 单独以 `--no-default-features`（no_std + alloc）能构建。
+
+### 不在本阶段范围
+
+- 类型和属性的唯一化（interning）：`Type` / `Attribute` 仍然是值语义。
+- 性能优化：去掉 `import` / `to_module` 之后的速度变化、单态化带来的编译时间和体积变化，只记录，不作为验收条件。
+- 调试工具（print-ir-after、bisect、reduce），由另一个会话负责。
+
+### 待确认
+
+1. ~~与第二阶段的先后~~：已定（用户 2026-12-04）——**先做本阶段，再做第二阶段**。第二阶段剩下的工作（目录结构、注册、测试等）
+   在本阶段第 3 步完成后，直接在 `SSA<O>` 和新的 interface 写法上进行。
+2. ~~带类型访问器的写法~~：已定（第 1 步原型）——`#[mlir::op]` 生成关联函数，按 `OpSpec` 的分组读 `SSA`：
+   `CondBr::true_dest(&ssa, op) -> BlockId`、`CondBr::true_dest_operands(&ssa, op) -> &[ValueId]`，对 `O` 泛型；
+   底层是 mlircontext 的 `ssa.operand_group(op, g)`、`successor_group`、`result_group`、`region_group`。
+3. mlirformat 由第一阶段的会话负责，本阶段第 2 步需要和它协调。
+4. ~~mlirllvm 的动态派发~~：不处理（用户 2026-12-04）。mlirllvm 不依赖 MLIR，它的 `Box<dyn Intrinsic>`、`Box<dyn FunctionPass>`
+   不在本阶段和总则“不用动态派发”的检查范围内。
+
+### 第四阶段记录
+
+（基线数字、各步发布的版本、验收结果，在本阶段过程中填写。）
+
+**第 1 步：mlircontext 0.1.0**（提交 `bbd59263`、`0a7b1754`、`27318579`；尚未发布到 crates.io）
+
+- IR 数据（id、`Str`、`Type`、`Attribute` 等）与 trait / effect 声明由 `scripts/restructure/mlircontext_data.py` 从
+  mlirformat `b3b8d62f` 复制（`--check b3b8d62f` 通过）；mlirformat 在第 2 步改用这里的、删掉自己的。
+- `SSA<'a, O>`：多了一个生命周期 `'a`（值的类型、属性、位置借用读入的文本，与 mlirformat 的 `Type<'a>` 一致）。
+- `OpSpec` 只放结构上的东西：名字、操作数 / 结果 / 后继 / region 的分组（`Group`：`One` / `Optional` / `Variadic`）、`Traits`。
+  format、ODS 约束、asm 名字仍是 mlirformat 的，第 2 步在 mlirformat 一侧另放。
+- 组合（0.1.5 起宏都在 mlirformat）：`#[mlir::dialect("ns", ops = [..])]` 生成方言 enum `<名字>Dialect`（叶子 `Box`）、`Registry`、`Contains<T>`、
+  mlirformat 的 `Dialect`、`Leaf` 与派发；`#[mlir::registry]` 生成注册表的 `Registry`、`Embed<D>`、经 `Leaf` 的 blanket `Contains<T>` 与派发。只有一层。
+- id 按段：`fork` / `absorb`（并行解析的各块合并）、`lend` / `unlend`（isolated op 拆出去处理再合并），合并时 id 不变；
+  段号由一个共享的原子计数器分配（随 `Arc` 传给 fork 出的 `SSA`，不是全局变量）。
+- 测试（`cargo test -p mlircontext`）：op 集合组合 5 项；随机修改 10000 步、每步检查 use-def，`ThreadSingle` 与 `ThreadMulti`
+  结果相同；lend 后在 `ThreadMulti` 上修改再合并，与原地修改的结果相同；fork 后并行建立再 absorb，与原地建立相同。
+- 尺寸（64 位）：方言 enum 16 字节，op 集合 24 字节。
+
+**第 2 步（进行中）**：分 2a–2d 做，每一小步结束时 mlirformat 都能构建，P1 的数字不倒退。
+
+- 2a：IR 的值层搬进 mlircontext 0.1.1（`scripts/restructure/mlircontext_values.py 6c28be43`，脚本提交 `1a06bafc`、
+  手工修改 `9d87cc91`）：values/（quant 除外，它要用 Parser）、`Error`、值的 `Display`、`IntoStatic` / `Reborrow`、
+  `owned` 与属性构造函数。mlirformat 删掉自己的那份，在 crate 根私有导入（`crate::Type` 照旧可用，不重导出）；从文本读
+  类型、属性改为 mlirformat 的 trait（`Read::from_text`、`ParseExtended`、`ParseAttr`）。结果：P1-4 全部、P1-5 11833/11834、
+  P1-6 parse 162/417 与 verify 694/1047、单元测试 8274/8343，与之前相同。mlircontext 0.1.1 尚未发布，根 `Cargo.toml` 暂以
+  `[patch.crates-io]` 指向本地。
+- 2b + 2c（一起做，用户 2026-12-04 选方案 A：结构体只留 property，不在读写时临时拼“胖”结构体）：
+  - **声明不改写**：op 文件里 `#[mlir::op]` 结构体的写法保持原样；宏把 `#[slot(T)]`（操作数）、`#[successor]`、`#[region]`、
+    `#[dtype(..)]`（类型变量与推导规则，`results(..)` 中的是结果）读成声明，不进生成的结构体。生成的结构体只有 property 字段
+    （`#[attr]` 与普通字段），没有 `ValueId` / `BlockId` / `RegionId` / `Type` 字段，也没有 `attrs` / `loc`（它们在 `SSA` 节点上）。
+  - 宏生成：`mlircontext::Op`（`SPEC`：名字、分组、`Traits`，用 mlircontext 的 `Traits`，删掉 mlirformat 的那份）；
+    访问器 `X::<分组名>(&ssa, op)`（单个返回 `ValueId` / `BlockId` / `RegionId`，可变长返回切片；结果同理）；mlirformat 的
+    静态 trait（`Syntax`：字段表 `Schema` 含全部声明、property 的读写、按名取设 property），不再有 `dyn Op`、`TypeId`、
+    `build`、`clone_box`、`eq_dyn`、`parts`、`to_operation`。
+  - **格式引擎**仍按名字工作：读一个 op 时得到“名字 → 内容”的临时表，按 `Schema` 的角色拆成 property（建结构体）、
+    操作数 / 后继 / region 分组与结果类型（`OperationState`），交给 `SSA::create_op`；写一个 op 时反过来，从结构体的 property 和 `SSA`
+    的分组、值的类型拼出这张临时表。临时表只活在读写一个 op 的过程中，不存。
+  - **Parser 直接建 `SSA`**：名字作用域表只在 Parser 里（`NameTable` 不再属于 IR）；前向引用用 `SSA::forward` / `define`，
+    先出现的后继用 `create_block`，op 之前读到的 region 用 `create_region`，读完 `splice_region` 到 op 上。并行读：每块读进
+    `fork` 出来的 `SSA`，再 `absorb`。
+  - **Printer 读 `SSA`**：名字（`%0`、`%arg0`、asm 名字、别名）由打印器按 `mlir-opt` 的规则生成。
+  - **校验读 `SSA`**：`VerifyOp` 取 `&SSA` 与 `OpId`，经访问器读操作数，经 `ssa.value_type` 读类型。
+  - 手写的 parse / print（170 个 op 文件）与 `impl VerifyOp`（113 个）逐个改为读写 `SSA`。
+  - 删除：`Module`、`Ir`、`BlockNode`、`Index` 与 `Dense*`、`Operation`（通用形式只是打印的一种写法，由 `SSA` 直接打印）、
+    `Template`、`MlirOpt`（由注册表取代；读写的入口对 `O: mlirformat::Registry` 泛型）。
+  - 核心 API（草图，实现中可调整，定稿后改写本条）：
+
+    ```rust
+    // 旧 mlirformat::OpSpec 中格式相关的部分改名 FormatSpec（字段表、format、custom、segments、ODS 约束、asm 名字）
+    pub trait Op<'a>: mlircontext::Op + Default + 'a {          // #[op] 写出
+        const FORMAT: &'static FormatSpec;
+        fn from_props(f: &mut Fields) -> Result<Self, Error>;       // property 的读
+        fn props(&self) -> Result<Vec<(&'static str, Content)>, Error>;
+        fn prop(&self, name: &str) -> Option<Attribute<'a>>;
+        fn set_prop(&mut self, name: &str, a: Option<Attribute<'a>>) -> Result<bool, Error>;
+        fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)>;   // 自定义形式，默认按 format
+        fn print<O: Registry<'a>>(ssa: &SSA<'a, O>, op: OpId, p: &mut Printer<'_, '_>) -> fmt::Result;
+        fn verify<O: Registry<'a>>(cx: &VerifyCx<'_, 'a, O>, op: OpId) -> Result<(), Invalid>;  // `verifier` 时转到 VerifyOp
+    }
+    pub trait Registry<'a>: mlircontext::Registry { .. }   // 方言 enum 与注册表上的 match 派发（#[mlir::dialect] / #[mlir::registry] 写出），按名字读、打印、校验
+    pub trait Dialect<'a>: Registry<'a> { const NAMESPACE: &'static str; }
+    pub struct Parser<'a, 'd, O> { .., ssa: &'d mut SSA<'a, O> }   // 读文本直接建 SSA
+    ```
+- 2d：删掉 `MlirOpt`、`Template`、`dyn Op`、`as_interface` 等。
+- **`#[mlir::op]` 是核心，手写代码不绕开它**（用户 2026-12-04）：op 的分组顺序、类型变量、property 只由宏掌握。
+  - 宏为每个 op 写出 `<Op>Parts<'a>`（结构体不再持有的 operand / 结果类型 / successor / region / 类型变量字段）和
+    `Op::state(p, parts, attrs, loc) -> OperationState`（按声明顺序排好分组，按 `#[slot(T)]` 给前向引用的操作数补类型），
+    以及 `Op::take_inherent(&mut self, dict)`（字典里属于本 op property 的经宏生成的 `set_prop` 设上，其余为可丢弃属性）。
+  - 手写的 `Parse` 只写字段名：`let state = For::state(p, ForParts { lower_bound, .. }, attrs, loc);`，不手写
+    `.operand(..).operands(..)` 的顺序，也不走“拼出通用形式零件、再按名字建 op”的旁路。
+  - 原来挂在 `Template` 上的手写语法（`by_hand(X::template(), parse_x, print_x)`）改为在 op 的声明里写 `custom`、在 op 文件里
+    `impl Parse`（只被一个 op 用的语法放进该 op 文件）。
+  - 自定义形式写在 region 之前的入口块参数（`scf.for %iv`、`func.func @f(%arg0: i32)`）用 `Parser::region_with_entry(args)` /
+    `region_with_entry_in(ns, args)` 读：参数先进 region 的作用域，再读 region。
+
+---
+
+## 第五阶段及以后
 
 待写。
