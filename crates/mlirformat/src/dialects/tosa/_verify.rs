@@ -328,6 +328,193 @@ impl Tosa {
         Ok(())
     }
 
+    /// The integers of the `tosa.const_shape` / `tosa.const` defining a value (one for a splat;
+    /// `None`: not one, or not known)
+    fn const_ints(v: &Verifier<'_>, value: crate::ValueId) -> Option<Vec<i64>> {
+        let p = v.producer(value)??;
+        if !matches!(&*p.name, "tosa.const_shape" | "tosa.const") {
+            return None;
+        }
+        let Some(Attribute::Builtin { name, body, ty }) = crate::op::prop(p, "values") else { return None };
+        (name == "dense").then_some(())?;
+        let inner = body.trim().strip_prefix('<')?.strip_suffix('>')?;
+        let xs: alloc::vec::Vec<i64> = inner.split(',').map(|x| x.trim().trim_matches(['[', ']']).trim().parse().ok()).collect::<Option<_>>()?;
+        // a splat: its value for each element
+        match (xs.as_slice(), ty.as_ref().and_then(|t| t.element_count())) {
+            ([x], Some(n)) if !inner.contains('[') => Some(alloc::vec![*x; n]),
+            _ => Some(xs),
+        }
+    }
+
+    /// A shape as MLIR's tosa diagnostics print it: `2, ?, 6`
+    fn shape_text(d: &[Option<i64>]) -> String {
+        let parts: alloc::vec::Vec<String> = d.iter().map(|x| x.map_or(String::from("?"), |k| alloc::format!("{k}"))).collect();
+        parts.join(", ")
+    }
+
+    /// `verifyOutputShapeCompatibleWithExpected`
+    fn out_compatible(out: Option<&Type<'_>>, want: &[Option<i64>]) -> Result<(), String> {
+        let Some(got) = out.and_then(Self::dims) else { return Ok(()) };
+        let ok = got.len() == want.len() && got.iter().zip(want).all(|(a, b)| a.is_none() || b.is_none() || a == b);
+        if ok { Ok(()) } else { Err(format!("expected output shape {} to be compatible with inferred shape {}", Self::shape_text(&got), Self::shape_text(want))) }
+    }
+
+    /// `OpTrait::util::getBroadcastedShape` (`None`: not broadcastable)
+    fn broadcast(a: &[Option<i64>], b: &[Option<i64>]) -> Option<alloc::vec::Vec<Option<i64>>> {
+        let n = a.len().max(b.len());
+        let at = |s: &[Option<i64>], i: usize| if i + s.len() >= n { Some(s[i + s.len() - n]) } else { Some(Some(1)) };
+        (0..n)
+            .map(|i| {
+                let (x, y) = (at(a, i)?, at(b, i)?);
+                match (x, y) {
+                    (None, _) | (_, None) => Some(match (x, y) {
+                        (Some(k), _) if k > 1 => Some(k),
+                        (_, Some(k)) if k > 1 => Some(k),
+                        (Some(1), o) | (o, Some(1)) => o,
+                        _ => None,
+                    }),
+                    (Some(p), Some(q)) if p == q || q == 1 => Some(Some(p)),
+                    (Some(1), Some(q)) => Some(Some(q)),
+                    _ => None,
+                }
+            })
+            .collect()
+    }
+
+    /// Shape checks of `tosa.matmul`, `tosa.matmul_t`, `tosa.mul`, `tosa.rescale`, `tosa.slice`,
+    /// `tosa.slice_shape` and `tosa.pad`
+    fn shapes(v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), String> {
+        if op.ty.inputs.len() != op.operands.len() || op.ty.results.len() != op.results.len() {
+            return Ok(());
+        }
+        let (ins, out) = (&op.ty.inputs, op.ty.results.first());
+        let dims = |i: usize| ins.get(i).and_then(Self::dims);
+        match &*op.name {
+            "tosa.matmul" | "tosa.matmul_t" => {
+                let (a, b) = (dims(0).filter(|d| d.len() == 3), dims(1).filter(|d| d.len() == 3));
+                let (mut n, mut h, mut c, mut w) = (None, None, None, None);
+                if let Some(a) = &a {
+                    (n, h, c) = (a[0], a[1], a[2]);
+                }
+                if op.name == "tosa.matmul" {
+                    if let Some(b) = &b {
+                        Self::unify(&mut n, b[0]).map_err(|got| format!("expected batch of b to match size {}, got {got}", n.unwrap_or(0)))?;
+                        Self::unify(&mut c, b[1]).map_err(|got| format!("expected channels of b to match size {}, got {got}", c.unwrap_or(0)))?;
+                        w = b[2];
+                    }
+                } else if let Some(b) = &b {
+                    let d = b[0];
+                    w = b[1];
+                    Self::unify(&mut c, b[2]).map_err(|got| format!("expected channels of b to match size {}, got {got}", c.unwrap_or(0)))?;
+                    if let (Some(nn), Some(dd)) = (n, d)
+                        && nn != dd
+                        && dd != 1
+                    {
+                        return Err(format!("expect B matrix batch size to be broadcast compatible with A, got D={dd} vs N={nn}"));
+                    }
+                    if n.is_none() && d.is_some_and(|dd| dd != 1) {
+                        n = d;
+                    }
+                }
+                Self::out_compatible(out, &[n, h, w])?;
+            }
+            "tosa.mul" => {
+                let (a, b) = (dims(0), dims(1));
+                let mut want = None;
+                if let (Some(a), Some(b)) = (&a, &b) {
+                    if a.len() != b.len() {
+                        return Err(format!("a and b operands don't have matching ranks, got {} and {}", a.len(), b.len()));
+                    }
+                    let Some(w) = Self::broadcast(a, b) else {
+                        return Err(format!("a and b operands don't have broadcast-compatible shapes, got '{}' and '{}'", ins[0], ins[1]));
+                    };
+                    want = Some(w);
+                }
+                let Some(r) = out.and_then(Self::dims) else { return Ok(()) };
+                if let Some(a) = &a
+                    && a.len() != r.len()
+                {
+                    return Err(format!("result type has different rank than a, got {} vs {}", r.len(), a.len()));
+                }
+                if let Some(b) = &b
+                    && b.len() != r.len()
+                {
+                    return Err(format!("result type has different rank than b, got {} vs {}", r.len(), b.len()));
+                }
+                if let Some(w) = want {
+                    Self::out_compatible(out, &w)?;
+                }
+            }
+            "tosa.rescale" => {
+                if let Some(i) = dims(0) {
+                    Self::out_compatible(out, &i)?;
+                }
+            }
+            "tosa.slice" => {
+                let starts = op.operands.get(1).and_then(|x| Self::const_ints(v, *x));
+                let sizes = op.operands.get(2).and_then(|x| Self::const_ints(v, *x));
+                if let (Some(i), Some(st), Some(sz)) = (dims(0), starts, sizes)
+                    && st.len() == i.len()
+                    && sz.len() == i.len()
+                {
+                    for (k, ((a, b), d)) in st.iter().zip(&sz).zip(&i).enumerate() {
+                        let (Some(d), true, true) = (d, *a != -1, *b != -1) else { continue };
+                        if a + b > *d {
+                            return Err(format!("start + size must be less than or equal to input dimension size, got start={a}, size={b} vs input dim size={d} at dimension {k}"));
+                        }
+                    }
+                }
+            }
+            "tosa.slice_shape" => {
+                let start = op.operands.get(1).and_then(|x| Self::const_ints(v, *x)).and_then(|x| x.first().copied());
+                let size = op.operands.get(2).and_then(|x| Self::const_ints(v, *x)).and_then(|x| x.first().copied());
+                if let Some(st) = start
+                    && st < 0
+                {
+                    return Err(format!("expected non-negative start index, got {st}"));
+                }
+                let Some(sz) = size else { return Ok(()) };
+                if sz <= 0 {
+                    return Err(format!("expected positive size, got {sz}"));
+                }
+                let rank_of = |t: Option<&Type<'_>>| t.and_then(Self::shape_rank);
+                if let Some(r) = rank_of(out)
+                    && r as i64 != sz
+                {
+                    return Err(format!("expected output type size to be equal to size attribute, got {r} vs {sz}"));
+                }
+                if let (Some(st), Some(r)) = (start, rank_of(ins.first()))
+                    && st + sz > r as i64
+                {
+                    return Err(format!("expected start + size to be less than or equal to input shape rank ({r}), got {}", st + sz));
+                }
+            }
+            "tosa.pad" => {
+                let (Some(i), Some(o)) = (dims(0), out.and_then(Self::dims)) else { return Ok(()) };
+                if i.len() != o.len() {
+                    return Ok(());
+                }
+                let Some(pads) = op.operands.get(1).and_then(|x| Self::const_ints(v, *x)) else { return Ok(()) };
+                if pads.len() != i.len() * 2 {
+                    return Err(format!("padding tensor must have {} * 2 = {} elements, but got {}", i.len(), i.len() * 2, pads.len()));
+                }
+                for k in 0..i.len() {
+                    let (a, b) = (pads[2 * k], pads[2 * k + 1]);
+                    if (a < 0 && a != -1) || (b < 0 && b != -1) {
+                        return Err(format!("invalid padding values at dimension {k}: values must be non-negative or -1 for dynamic padding, got [{a}, {b}]"));
+                    }
+                    if let (Some(x), Some(y)) = (i[k], o[k])
+                        && y != x + a + b
+                    {
+                        return Err(format!("mismatch in output shape at dimension {k}: expected {x} + {a} + {b} = {}, but got {y}", x + a + b));
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
     fn op_why(v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), String> {
         if SAME_RANKS.contains(&&*op.name) {
             Self::same_ranks(op)?;
@@ -335,6 +522,7 @@ impl Tosa {
         Self::windows(op)?;
         Self::ranks(op)?;
         Self::more(v, op)?;
+        Self::shapes(v, op)?;
         Self::control(v, op)
     }
 }
