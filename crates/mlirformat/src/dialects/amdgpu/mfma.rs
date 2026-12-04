@@ -132,5 +132,29 @@ mod cases {
 
 "#,
         }
+        accept mfma_variant_hand_cover_0 {
+            input: r#"func.func @f(%a: f64, %c: vector<4xf64>) -> vector<4xf64> {
+  %0 = amdgpu.mfma 16x16x4 %a * %a + %c {blocks = 1 : i32, abid = 0 : i32, cbsz = 0 : i32, negateA, negateB, negateC} blgp = none : f64, f64, vector<4xf64>
+  return %0 : vector<4xf64>
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: f64, %arg1: vector<4xf64>) -> vector<4xf64> {
+    %0 = amdgpu.mfma 16x16x4 %arg0 * %arg0 + %arg1 {negateA, negateB, negateC} blgp = none : f64, f64, vector<4xf64>
+    return %0 : vector<4xf64>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f64, vector<4xf64>) -> vector<4xf64>, sym_name = "f"}> ({
+  ^bb0(%arg0: f64, %arg1: vector<4xf64>):
+    %0 = "amdgpu.mfma"(%arg0, %arg0, %arg1) <{abid = 0 : i32, blgp = #rocdl<mfma_perm_b none>, blocks = 1 : i32, cbsz = 0 : i32, k = 4 : i32, m = 16 : i32, n = 16 : i32, negateA, negateB, negateC}> : (f64, f64, vector<4xf64>) -> vector<4xf64>
+    "func.return"(%0) : (vector<4xf64>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

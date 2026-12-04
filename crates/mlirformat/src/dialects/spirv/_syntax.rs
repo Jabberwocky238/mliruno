@@ -404,3 +404,11 @@ impl<'a> From<SpirvType<'a>> for Type<'a> {
         Type::Extended(alloc::boxed::Box::new(Extended { name: Str::Owned(format!("spirv.{}", t.parts().0)), body, params: Vec::new() }))
     }
 }
+
+/// `!spirv.<mnemonic><body>` as MLIR prints that type (`< 32 x vector<4xf32> >` as
+/// `<32 x vector<4xf32>>`), `None` where it is not one this dialect reads
+pub(crate) fn reprint_type(mnemonic: &str, body: &str) -> Option<String> {
+    let t = Type::Extended(Box::new(Extended { name: Str::Owned(format!("spirv.{mnemonic}")), body: Some(Str::Owned(String::from(body))), params: Vec::new() }));
+    let t: Type<'_> = SpirvType::try_from(&t).ok()?.into();
+    Some(format!("!{t}"))
+}

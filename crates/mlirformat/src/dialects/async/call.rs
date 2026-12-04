@@ -158,5 +158,39 @@ async.func @async_func_nested_assert() -> !async.token {
 
 "#,
         }
+        accept call_variant_hand_cover_0 {
+            input: r#"async.func @g(%x: i32) -> !async.token {
+  async.return
+}
+func.func @f(%x: i32) {
+  %0 = async.call @g(%x) : (i32) -> !async.token
+  return
+}
+"#,
+            custom: r#"module {
+  async.func @g(%arg0: i32) -> !async.token {
+    return
+  }
+  func.func @f(%arg0: i32) {
+    %0 = async.call @g(%arg0) : (i32) -> !async.token
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "async.func"() <{function_type = (i32) -> !async.token, sym_name = "g"}> ({
+  ^bb0(%arg1: i32):
+    "async.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (i32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: i32):
+    %0 = "async.call"(%arg0) <{callee = @g}> : (i32) -> !async.token
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

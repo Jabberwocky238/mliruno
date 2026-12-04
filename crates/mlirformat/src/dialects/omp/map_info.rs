@@ -403,5 +403,44 @@ mod tests {
 
 "#,
         }
+        accept map_info_variant_hand_cover_0 {
+            input: r#"omp.declare_mapper @m : !llvm.struct<(i32)> {
+^bb0(%p: !llvm.ptr):
+  %0 = omp.map.info var_ptr(%p : !llvm.ptr, !llvm.struct<(i32)>) map_clauses(tofrom) capture(ByRef) -> !llvm.ptr
+  omp.declare_mapper.info map_entries(%0 : !llvm.ptr)
+}
+func.func @f(%p: !llvm.ptr) {
+  %0 = omp.map.info var_ptr(%p : !llvm.ptr, !llvm.struct<(i32)>) map_clauses(tofrom) capture(ByRef) mapper(@m) -> !llvm.ptr
+  return
+}
+"#,
+            custom: r#"module {
+  omp.declare_mapper @m : !llvm.struct<(i32)> {
+  ^bb0(%arg0: !llvm.ptr):
+    %0 = omp.map.info var_ptr(%arg0 : !llvm.ptr, !llvm.struct<(i32)>) map_clauses(tofrom) capture(ByRef) -> !llvm.ptr
+    omp.declare_mapper.info map_entries(%0 : !llvm.ptr)
+  }
+  func.func @f(%arg0: !llvm.ptr) {
+    %0 = omp.map.info var_ptr(%arg0 : !llvm.ptr, !llvm.struct<(i32)>) map_clauses(tofrom) capture(ByRef) mapper(@m) -> !llvm.ptr
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "omp.declare_mapper"() <{sym_name = "m", type = !llvm.struct<(i32)>}> ({
+  ^bb0(%arg1: !llvm.ptr):
+    %1 = "omp.map.info"(%arg1) <{map_capture_type = #omp<variable_capture_kind(ByRef)>, map_type = #omp<clause_map_flags to|from>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, partial_map = false, var_ptr_type = !llvm.struct<(i32)>}> : (!llvm.ptr) -> !llvm.ptr
+    "omp.declare_mapper.info"(%1) <{operandSegmentSizes = array<i32: 1, 0>}> : (!llvm.ptr) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (!llvm.ptr) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    %0 = "omp.map.info"(%arg0) <{map_capture_type = #omp<variable_capture_kind(ByRef)>, map_type = #omp<clause_map_flags to|from>, mapper_id = @m, operandSegmentSizes = array<i32: 1, 0, 0, 0>, partial_map = false, var_ptr_type = !llvm.struct<(i32)>}> : (!llvm.ptr) -> !llvm.ptr
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

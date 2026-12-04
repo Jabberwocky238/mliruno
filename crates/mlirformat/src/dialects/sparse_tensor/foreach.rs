@@ -218,5 +218,41 @@ func.func @foreach_scalar_with_reduc(%arg0: tensor<i32>, %arg1: i32) -> i32 {
 
 "#,
         }
+        accept foreach_variant_hand_cover_0 {
+            input: r#"#CSR = #sparse_tensor.encoding<{ map = (d0, d1) -> (d0 : dense, d1 : compressed) }>
+func.func @f(%t: tensor<4x4xf32, #CSR>) {
+  sparse_tensor.foreach in %t {order = affine_map<(d0, d1) -> (d1, d0)>} : tensor<4x4xf32, #CSR> do {
+  ^bb0(%i: index, %j: index, %v: f32):
+  }
+  return
+}
+"#,
+            custom: r#"#map = affine_map<(d0, d1) -> (d1, d0)>
+#sparse = #sparse_tensor.encoding<{ map = (d0, d1) -> (d0 : dense, d1 : compressed) }>
+module {
+  func.func @f(%arg0: tensor<4x4xf32, #sparse>) {
+    sparse_tensor.foreach in %arg0 {order = #map} : tensor<4x4xf32, #sparse> do {
+    ^bb0(%arg1: index, %arg2: index, %arg3: f32):
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1) -> (d1, d0)>
+#sparse = #sparse_tensor.encoding<{ map = (d0, d1) -> (d0 : dense, d1 : compressed) }>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<4x4xf32, #sparse>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: tensor<4x4xf32, #sparse>):
+    "sparse_tensor.foreach"(%arg0) <{order = #map}> ({
+    ^bb0(%arg1: index, %arg2: index, %arg3: f32):
+      "sparse_tensor.yield"() : () -> ()
+    }) : (tensor<4x4xf32, #sparse>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

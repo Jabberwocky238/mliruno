@@ -608,5 +608,42 @@ mod cases {
 
 "#,
         }
+        accept loop_variant_hand_cover_0 {
+            input: r#"func.func @f(%lb: index, %ub: index, %step: index) {
+  omp.loop order(reproducible:concurrent) {
+    omp.loop_nest (%iv) : index = (%lb) to (%ub) step (%step) {
+      omp.yield
+    }
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: index, %arg1: index, %arg2: index) {
+    omp.loop order(reproducible:concurrent) {
+      omp.loop_nest (%arg3) : index = (%arg0) to (%arg1) step (%arg2) {
+        omp.yield
+      }
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index, index, index) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: index, %arg1: index, %arg2: index):
+    "omp.loop"() <{operandSegmentSizes = array<i32: 0, 0>, order = #omp<orderkind concurrent>, order_mod = #omp<order_mod reproducible>}> ({
+      "omp.loop_nest"(%arg0, %arg1, %arg2) ({
+      ^bb0(%arg3: index):
+        "omp.yield"() : () -> ()
+      }) : (index, index, index) -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

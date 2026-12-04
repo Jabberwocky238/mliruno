@@ -223,5 +223,35 @@ func.func @complete_prefetch_nd_inst_data(%arg0: memref<8x32xf32>) {
 "#,
             error: r#"'xegpu.create_nd_tdesc' op operand #1 must be variadic of index, but got 'memref<4096x4096xf16>'"#,
         }
+        accept create_nd_tdesc_variant_hand_cover_0 {
+            input: r#"gpu.module @m {
+  gpu.func @f(%s: memref<24x32xf32>) {
+    %0 = xegpu.create_nd_tdesc %s : memref<24x32xf32> -> !xegpu.tensor_desc<8x16xf32>
+    gpu.return
+  }
+}
+"#,
+            custom: r#"module {
+  gpu.module @m {
+    gpu.func @f(%arg0: memref<24x32xf32>) {
+      %0 = xegpu.create_nd_tdesc %arg0 : memref<24x32xf32> -> !xegpu.tensor_desc<8x16xf32>
+      gpu.return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "m"}> ({
+    "gpu.func"() <{function_type = (memref<24x32xf32>) -> ()}> ({
+    ^bb0(%arg0: memref<24x32xf32>):
+      %0 = "xegpu.create_nd_tdesc"(%arg0) <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (memref<24x32xf32>) -> !xegpu.tensor_desc<8x16xf32>
+      "gpu.return"() : () -> ()
+    }) {sym_name = "f"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

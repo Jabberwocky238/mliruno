@@ -72,5 +72,35 @@ mod tests {
 
 "#,
         }
+        accept operand_variant_hand_cover_0 {
+            input: r#"pdl.pattern @p : benefit(1) {
+  %t = pdl.type : i32
+  %v = pdl.operand : %t
+  %root = pdl.operation "foo.op"(%v : !pdl.value)
+  pdl.rewrite %root with "R"
+}
+"#,
+            custom: r#"module {
+  pdl.pattern @p : benefit(1) {
+    %0 = type : i32
+    %1 = operand : %0
+    %2 = operation "foo.op"(%1 : !pdl.value) 
+    rewrite %2 with "R"
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "pdl.pattern"() <{benefit = 1 : i16, sym_name = "p"}> ({
+    %0 = "pdl.type"() <{constantType = i32}> : () -> !pdl.type
+    %1 = "pdl.operand"(%0) : (!pdl.type) -> !pdl.value
+    %2 = "pdl.operation"(%1) <{attributeValueNames = [], opName = "foo.op", operandSegmentSizes = array<i32: 1, 0, 0>}> : (!pdl.value) -> !pdl.operation
+    "pdl.rewrite"(%2) <{name = "R", operandSegmentSizes = array<i32: 1, 0>}> ({
+    }) : (!pdl.operation) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

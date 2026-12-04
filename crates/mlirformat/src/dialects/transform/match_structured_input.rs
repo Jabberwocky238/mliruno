@@ -704,5 +704,43 @@ mod cases {
 
 "#,
         }
+        accept match_structured_input_variant_hand_cover_0 {
+            input: r#"module attributes {transform.with_named_sequence} {
+  transform.named_sequence @m(%op: !transform.any_op {transform.readonly}) -> !transform.any_op {
+    %0 = transform.match.structured failures(propagate) %op : (!transform.any_op) -> !transform.any_op {
+    ^bb0(%s: !transform.any_op):
+      transform.match.structured.input %s[all] : !transform.any_op
+      transform.match.structured.yield %s : !transform.any_op
+    }
+    transform.yield %0 : !transform.any_op
+  }
+}
+"#,
+            custom: r#"module attributes {transform.with_named_sequence} {
+  transform.named_sequence @m(%arg0: !transform.any_op {transform.readonly}) -> !transform.any_op {
+    %0 = transform.match.structured failures(propagate) %arg0 : (!transform.any_op) -> !transform.any_op {
+    ^bb0(%arg1: !transform.any_op):
+      transform.match.structured.input %arg1[all] : !transform.any_op
+      transform.match.structured.yield %arg1 : !transform.any_op
+    }
+    transform.yield %0 : !transform.any_op
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> !transform.any_op, sym_name = "m"}> ({
+  ^bb0(%arg0: !transform.any_op):
+    %0 = "transform.match.structured"(%arg0) <{failure_propagation_mode = 1 : i32}> ({
+    ^bb0(%arg1: !transform.any_op):
+      "transform.match.structured.input"(%arg1) <{is_all, raw_position_list = array<i64>}> : (!transform.any_op) -> ()
+      "transform.match.structured.yield"(%arg1) : (!transform.any_op) -> ()
+    }) : (!transform.any_op) -> !transform.any_op
+    "transform.yield"(%0) : (!transform.any_op) -> ()
+  }) : () -> ()
+}) {transform.with_named_sequence} : () -> ()
+
+"#,
+        }
     }
 }

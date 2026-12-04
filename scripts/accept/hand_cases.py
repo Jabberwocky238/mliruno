@@ -224,6 +224,21 @@ VARIANTS = {
  "wasmssa.block": "wasmssa.func @f() -> i32 {\n  %c = wasmssa.const 1 : i32\n  wasmssa.block(%c) : i32 : {\n  ^bb0(%a: i32):\n    wasmssa.block_return %a : i32\n  }> ^bb1\n^bb1(%r: i32):\n  wasmssa.return %r : i32\n}\n",
  "wasmssa.loop": "wasmssa.func @f() -> i32 {\n  %c = wasmssa.const 1 : i32\n  wasmssa.loop(%c) : i32 : {\n  ^bb0(%a: i32):\n    wasmssa.block_return %a : i32\n  }> ^bb1\n^bb1(%r: i32):\n  wasmssa.return %r : i32\n}\n",
 }
+VARIANTS.update({
+ "llvm.return": "llvm.func @f(%x: i32) -> i32 {\n  llvm.return %x : i32\n}\n",
+ "llvm.call": "llvm.func @g(i32, ...) -> i32\nllvm.func @f(%x: i32) -> i32 {\n  %0 = llvm.call @g(%x, %x) vararg(!llvm.func<i32 (i32, ...)>) : (i32, i32) -> i32\n  llvm.return %0 : i32\n}\n",
+ "amdgpu.mfma": "func.func @f(%a: f64, %c: vector<4xf64>) -> vector<4xf64> {\n  %0 = amdgpu.mfma 16x16x4 %a * %a + %c {blocks = 1 : i32, abid = 0 : i32, cbsz = 0 : i32, negateA, negateB, negateC} blgp = none : f64, f64, vector<4xf64>\n  return %0 : vector<4xf64>\n}\n",
+ "async.call": "async.func @g(%x: i32) -> !async.token {\n  async.return\n}\nfunc.func @f(%x: i32) {\n  %0 = async.call @g(%x) : (i32) -> !async.token\n  return\n}\n",
+ "omp.atomic.update": "func.func @f(%p: !llvm.ptr, %x: i32) {\n  omp.atomic.update memory_order(relaxed) %p : !llvm.ptr {\n  ^bb0(%v: i32):\n    %n = llvm.add %v, %x : i32\n    omp.yield(%n : i32)\n  }\n  return\n}\n",
+ "omp.loop": "func.func @f(%lb: index, %ub: index, %step: index) {\n  omp.loop order(reproducible:concurrent) {\n    omp.loop_nest (%iv) : index = (%lb) to (%ub) step (%step) {\n      omp.yield\n    }\n  }\n  return\n}\n",
+ "omp.map.info": "omp.declare_mapper @m : !llvm.struct<(i32)> {\n^bb0(%p: !llvm.ptr):\n  %0 = omp.map.info var_ptr(%p : !llvm.ptr, !llvm.struct<(i32)>) map_clauses(tofrom) capture(ByRef) -> !llvm.ptr\n  omp.declare_mapper.info map_entries(%0 : !llvm.ptr)\n}\nfunc.func @f(%p: !llvm.ptr) {\n  %0 = omp.map.info var_ptr(%p : !llvm.ptr, !llvm.struct<(i32)>) map_clauses(tofrom) capture(ByRef) mapper(@m) -> !llvm.ptr\n  return\n}\n",
+ "pdl.operand": "pdl.pattern @p : benefit(1) {\n  %t = pdl.type : i32\n  %v = pdl.operand : %t\n  %root = pdl.operation \"foo.op\"(%v : !pdl.value)\n  pdl.rewrite %root with \"R\"\n}\n",
+ "pdl.replace": "pdl.pattern @p : benefit(1) {\n  %root = pdl.operation \"foo.op\"\n  %v = pdl.result 0 of %root\n  %a = pdl.operation \"foo.a\"(%v : !pdl.value)\n  pdl.rewrite %root {\n    pdl.replace %root with %a\n  }\n}\n",
+ "sparse_tensor.foreach": "#CSR = #sparse_tensor.encoding<{ map = (d0, d1) -> (d0 : dense, d1 : compressed) }>\nfunc.func @f(%t: tensor<4x4xf32, #CSR>) {\n  sparse_tensor.foreach in %t {order = affine_map<(d0, d1) -> (d1, d0)>} : tensor<4x4xf32, #CSR> do {\n  ^bb0(%i: index, %j: index, %v: f32):\n  }\n  return\n}\n",
+ "transform.match.structured.result": "module attributes {transform.with_named_sequence} {\n  transform.named_sequence @m(%op: !transform.any_op {transform.readonly}) -> !transform.any_op {\n    %0 = transform.match.structured failures(propagate) %op : (!transform.any_op) -> !transform.any_op {\n    ^bb0(%s: !transform.any_op):\n      %r = transform.match.structured.result %s[0] {any} : (!transform.any_op) -> !transform.any_op\n      transform.match.structured.yield %r : !transform.any_op\n    }\n    transform.yield %0 : !transform.any_op\n  }\n}\n",
+ "transform.match.structured.input": "module attributes {transform.with_named_sequence} {\n  transform.named_sequence @m(%op: !transform.any_op {transform.readonly}) -> !transform.any_op {\n    %0 = transform.match.structured failures(propagate) %op : (!transform.any_op) -> !transform.any_op {\n    ^bb0(%s: !transform.any_op):\n      transform.match.structured.input %s[all] : !transform.any_op\n      transform.match.structured.yield %s : !transform.any_op\n    }\n    transform.yield %0 : !transform.any_op\n  }\n}\n",
+ "xegpu.create_nd_tdesc": "gpu.module @m {\n  gpu.func @f(%s: memref<24x32xf32>) {\n    %0 = xegpu.create_nd_tdesc %s : memref<24x32xf32> -> !xegpu.tensor_desc<8x16xf32>\n    gpu.return\n  }\n}\n",
+})
 
 def op_files():
     out = {}

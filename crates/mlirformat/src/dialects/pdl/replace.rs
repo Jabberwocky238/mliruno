@@ -437,5 +437,40 @@ mod cases {
 
 "#,
         }
+        accept replace_variant_hand_cover_0 {
+            input: r#"pdl.pattern @p : benefit(1) {
+  %root = pdl.operation "foo.op"
+  %v = pdl.result 0 of %root
+  %a = pdl.operation "foo.a"(%v : !pdl.value)
+  pdl.rewrite %root {
+    pdl.replace %root with %a
+  }
+}
+"#,
+            custom: r#"module {
+  pdl.pattern @p : benefit(1) {
+    %0 = operation "foo.op" 
+    %1 = result 0 of %0
+    %2 = operation "foo.a"(%1 : !pdl.value) 
+    rewrite %0 {
+      replace %0 with %2
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "pdl.pattern"() <{benefit = 1 : i16, sym_name = "p"}> ({
+    %0 = "pdl.operation"() <{attributeValueNames = [], opName = "foo.op", operandSegmentSizes = array<i32: 0, 0, 0>}> : () -> !pdl.operation
+    %1 = "pdl.result"(%0) <{index = 0 : i32}> : (!pdl.operation) -> !pdl.value
+    %2 = "pdl.operation"(%1) <{attributeValueNames = [], opName = "foo.a", operandSegmentSizes = array<i32: 1, 0, 0>}> : (!pdl.value) -> !pdl.operation
+    "pdl.rewrite"(%0) <{operandSegmentSizes = array<i32: 1, 0>}> ({
+      "pdl.replace"(%0, %2) <{operandSegmentSizes = array<i32: 1, 1, 0>}> : (!pdl.operation, !pdl.operation) -> ()
+    }) : (!pdl.operation) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

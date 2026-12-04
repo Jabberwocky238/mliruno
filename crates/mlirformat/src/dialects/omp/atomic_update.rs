@@ -198,5 +198,41 @@ mod tests {
 
 "#,
         }
+        accept atomic_update_variant_hand_cover_0 {
+            input: r#"func.func @f(%p: !llvm.ptr, %x: i32) {
+  omp.atomic.update memory_order(relaxed) %p : !llvm.ptr {
+  ^bb0(%v: i32):
+    %n = llvm.add %v, %x : i32
+    omp.yield(%n : i32)
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !llvm.ptr, %arg1: i32) {
+    omp.atomic.update memory_order(relaxed) %arg0 : !llvm.ptr {
+    ^bb0(%arg2: i32):
+      %0 = llvm.add %arg2, %arg1 : i32
+      omp.yield(%0 : i32)
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr, i32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !llvm.ptr, %arg1: i32):
+    "omp.atomic.update"(%arg0) <{memory_order = #omp<memoryorderkind relaxed>}> ({
+    ^bb0(%arg2: i32):
+      %0 = "llvm.add"(%arg2, %arg1) <{overflowFlags = 0 : i32}> : (i32, i32) -> i32
+      "omp.yield"(%0) : (i32) -> ()
+    }) : (!llvm.ptr) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

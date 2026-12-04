@@ -1098,5 +1098,33 @@ llvm.func @no_inline_call() {
 "#,
             error: r#"'llvm.call' op calling function with void result must not produce values"#,
         }
+        accept call_variant_hand_cover_0 {
+            input: r#"llvm.func @g(i32, ...) -> i32
+llvm.func @f(%x: i32) -> i32 {
+  %0 = llvm.call @g(%x, %x) vararg(!llvm.func<i32 (i32, ...)>) : (i32, i32) -> i32
+  llvm.return %0 : i32
+}
+"#,
+            custom: r#"module {
+  llvm.func @g(i32, ...) -> i32
+  llvm.func @f(%arg0: i32) -> i32 {
+    %0 = llvm.call @g(%arg0, %arg0) vararg(!llvm.func<i32 (i32, ...)>) : (i32, i32) -> i32
+    llvm.return %0 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<i32 (i32, ...)>, linkage = #llvm.linkage<external>, sym_name = "g", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<i32 (i32)>, linkage = #llvm.linkage<external>, sym_name = "f", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: i32):
+    %0 = "llvm.call"(%arg0, %arg0) <{CConv = #llvm.cconv<ccc>, TailCallKind = #llvm.tailcallkind<none>, callee = @g, fastmathFlags = #llvm.fastmath<none>, op_bundle_sizes = array<i32>, operandSegmentSizes = array<i32: 2, 0>, var_callee_type = !llvm.func<i32 (i32, ...)>}> : (i32, i32) -> i32
+    "llvm.return"(%0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }
