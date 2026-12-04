@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -91,6 +91,18 @@ pub enum Verdict {
 }
 
 impl Fixtures {
+    /// `tests/fixtures/excluded.txt`: `<generic|upstream>/<file>` → its excluded chunks
+    pub fn excluded() -> BTreeMap<String, BTreeSet<usize>> {
+        let text = fs::read_to_string(Fixtures::dir().join("excluded.txt")).expect("tests/fixtures/excluded.txt (scripts/accept/excluded.py)");
+        let mut out: BTreeMap<String, BTreeSet<usize>> = BTreeMap::new();
+        for line in text.lines() {
+            let mut f = line.split('\t');
+            let (file, k) = (f.next().unwrap(), f.next().unwrap().parse().unwrap());
+            out.entry(file.into()).or_default().insert(k);
+        }
+        out
+    }
+
     /// This crate's own fixtures: `custom/` (mlir-opt's custom form) and `rejected/`
     pub fn dir() -> PathBuf {
         Self::home().join("tests/fixtures")

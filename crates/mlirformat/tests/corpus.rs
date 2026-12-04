@@ -12,7 +12,7 @@
 
 mod common;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -29,17 +29,6 @@ fn outputs(text: &str) -> Vec<&str> {
     text.split("// -----").enumerate().map(|(k, s)| if k == 0 { s } else { s.strip_prefix('\n').unwrap_or(s) }).collect()
 }
 
-/// `tests/fixtures/excluded.txt`: `<generic|upstream>/<file>` → its excluded chunks
-fn excluded() -> BTreeMap<String, BTreeSet<usize>> {
-    let text = fs::read_to_string(Fixtures::dir().join("excluded.txt")).expect("tests/fixtures/excluded.txt (scripts/accept/excluded.py)");
-    let mut out: BTreeMap<String, BTreeSet<usize>> = BTreeMap::new();
-    for line in text.lines() {
-        let mut f = line.split('\t');
-        let (file, k) = (f.next().unwrap(), f.next().unwrap().parse().unwrap());
-        out.entry(file.into()).or_default().insert(k);
-    }
-    out
-}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Rejected {
@@ -137,7 +126,7 @@ fn report(name: &str, label: &str, compared: usize, failures: &[String]) {
 #[test]
 fn p1_4_generic_form_bytes() {
     let opt = MlirOpt::upstream();
-    let excluded = excluded();
+    let excluded = Fixtures::excluded();
     let compared = AtomicUsize::new(0);
     let failures = each_file(&files("generic"), |path, fail| {
         let file = path.file_name().unwrap().to_string_lossy().into_owned();
@@ -165,7 +154,7 @@ fn p1_4_generic_form_bytes() {
 #[test]
 fn p1_5_custom_form_bytes() {
     let opt = MlirOpt::upstream();
-    let excluded = excluded();
+    let excluded = Fixtures::excluded();
     let compared = AtomicUsize::new(0);
     let failures = each_file(&files("upstream"), |path, fail| {
         let file = path.file_name().unwrap().to_string_lossy().into_owned();
@@ -213,7 +202,7 @@ fn p1_5_custom_form_bytes() {
 #[test]
 fn p1_6_rejections() {
     let opt = MlirOpt::upstream();
-    let excluded = excluded();
+    let excluded = Fixtures::excluded();
     let (parse_total, verify_total, verify_refused) = (AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0));
     let failures = each_file(&files("upstream"), |path, fail| {
         let file = path.file_name().unwrap().to_string_lossy().into_owned();
@@ -249,7 +238,7 @@ fn p1_6_rejections() {
 #[test]
 fn p1_7_exclusion_list() {
     let mut n = 0;
-    for (file, ks) in excluded() {
+    for (file, ks) in Fixtures::excluded() {
         let text = fs::read_to_string(Fixtures::corpus().join(&file)).unwrap_or_else(|_| panic!("excluded.txt names {file}, not in the corpus"));
         let chunks = text.split("// -----").count();
         for k in ks {

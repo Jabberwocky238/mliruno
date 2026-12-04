@@ -19,7 +19,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use common::{Elided, Fixtures, Verdict};
-use mlirformat::{MlirOpt, Module, ParseError};
+use mlirformat::{MlirOpt, Module};
 use moremath::ThreadSingle;
 
 /// The upstream dialects and the plugin's `test`
@@ -41,19 +41,8 @@ fn files(sub: &str) -> Vec<PathBuf> {
     files
 }
 
-/// A chunk that holds an op of no dialect here is not read: the corpus's own ops
-/// (`--allow-unregistered-dialect`) and the `test.*` ops `TestOps.td` does not define, which
-/// only MLIR's `allowUnknownOperations()` reads and mliruno has none of
-fn unregistered(e: &ParseError) -> bool {
-    e.msg.starts_with("unregistered op `")
-}
-
-fn read<'s>(opt: &MlirOpt, src: &'s str) -> Result<Option<Module<'s>>, String> {
-    match opt.parse(src, &ThreadSingle) {
-        Ok(m) => Ok(Some(m)),
-        Err(e) if unregistered(&e) => Ok(None),
-        Err(e) => Err(at_line(&e.to_string(), src)),
-    }
+fn read<'s>(opt: &MlirOpt, src: &'s str) -> Result<Module<'s>, String> {
+    opt.parse(src, &ThreadSingle).map_err(|e| at_line(&e.to_string(), src))
 }
 
 /// `msg` (`line:col: ..`) with the line of `src` it is at
@@ -67,7 +56,7 @@ fn at_line(msg: &str, src: &str) -> String {
 
 /// Printed and read back, the same ops
 fn roundtrip(opt: &MlirOpt, src: &str) -> Result<(), String> {
-    let Some(m) = read(opt, src)? else { return Ok(()) };
+    let m = read(opt, src)?;
     let text = opt.print(&m, None, &[], &ThreadSingle).unwrap();
     let again = opt.parse(&text, &ThreadSingle).map_err(|e| format!("reparse: {}", at_line(&e.to_string(), &text)))?;
     let trees = |m: &Module<'_>| {
@@ -99,13 +88,18 @@ fn rejected_on_parse(path: &Path, i: usize) -> bool {
     })
 }
 
-/// `check` on each chunk of each file of `sub` with a `test.*` op, the failures together
+/// `check` on each chunk of each file of `sub` with a `test.*` op, the failures together; the
+/// chunks P1-7 excludes (`fixtures/excluded.txt`: ops of no dialect, the `test.*` ops `TestOps.td`
+/// does not define) left out
 fn each_chunk(sub: &str, check: impl Fn(&Path, usize, &str) -> Result<(), String>) {
+    let excluded = Fixtures::excluded();
+    let key = if sub == "custom" { "generic" } else { sub };
     let (mut total, mut failures) = (0, Vec::new());
     for path in files(sub) {
         let src = fs::read_to_string(&path).unwrap();
+        let skip = excluded.get(&format!("{key}/{}", path.file_name().unwrap().to_string_lossy()));
         for (i, chunk) in src.split("// -----").enumerate() {
-            if !has_test_op(chunk) {
+            if !has_test_op(chunk) || skip.is_some_and(|s| s.contains(&i)) {
                 continue;
             }
             total += 1;
