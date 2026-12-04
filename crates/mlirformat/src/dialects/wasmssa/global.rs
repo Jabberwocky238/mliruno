@@ -15,9 +15,9 @@ pub struct GlobalOp<'a> {
     pub initializer: crate::RegionId,
 }
 
-impl crate::common::Print for GlobalOp<'_> {
+impl crate::op::Print for GlobalOp<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
-        use crate::common::Op;
+        use crate::op::Op;
         use core::fmt::Write;
         let (Some(sym), Attribute::Type(t), true) = (str_of(&self.sym_name), &self.type_, self.attrs.is_empty()) else {
             return self.print_generic(p);
@@ -39,9 +39,9 @@ impl crate::common::Print for GlobalOp<'_> {
     }
 }
 
-impl crate::common::Parse for GlobalOp<'_> {
+impl crate::op::Parse for GlobalOp<'_> {
     fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
-        use crate::common::Op;
+        use crate::op::Op;
         let exported = p.eat_kw("exported");
         let sym_name = Attribute::Str { lit: p.sym_name()?.into(), ty: None };
         let type_ = Attribute::Type(p.ty()?);

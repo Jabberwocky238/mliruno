@@ -19,7 +19,7 @@ pub struct GlobalVariableOp<'a> {
     pub linkage_attributes: Option<Attribute<'a>>,
 }
 
-impl crate::common::Print for GlobalVariableOp<'_> {
+impl crate::op::Print for GlobalVariableOp<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
         let (Some(name), Attribute::Type(ty)) = (symbol_text(&self.sym_name), &self.type_) else { return self.print_generic(p) };
         let initializer = match &self.initializer {
@@ -36,7 +36,7 @@ impl crate::common::Print for GlobalVariableOp<'_> {
             _ => None,
         };
         // the rest in the attribute dictionary, by name
-        let mut rest: Vec<crate::common::NamedAttr<'_>> = self.attrs.iter().filter(|a| a.name != "storage_class").cloned().collect();
+        let mut rest: Vec<crate::ir::NamedAttr<'_>> = self.attrs.iter().filter(|a| a.name != "storage_class").cloned().collect();
         let none = None;
         let kept = [
             ("location", &self.location),
@@ -47,7 +47,7 @@ impl crate::common::Print for GlobalVariableOp<'_> {
         ];
         for (name, a) in kept {
             if let Some(a) = a {
-                rest.push(crate::common::NamedAttr { name: name.into(), value: Some(a.clone()) });
+                rest.push(crate::ir::NamedAttr { name: name.into(), value: Some(a.clone()) });
             }
         }
         rest.sort_by(|a, b| a.name.cmp(&b.name));
@@ -71,7 +71,7 @@ impl crate::common::Print for GlobalVariableOp<'_> {
     }
 }
 
-impl crate::common::Parse for GlobalVariableOp<'_> {
+impl crate::op::Parse for GlobalVariableOp<'_> {
     fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
         let sym_name = Attribute::str(&p.sym_name()?);
         let mut initializer = None;

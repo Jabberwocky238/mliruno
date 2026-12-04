@@ -8,7 +8,7 @@ pub struct SpecConstantOp<'a> {
     pub default_value: Attribute<'a>,
 }
 
-impl crate::common::Print for SpecConstantOp<'_> {
+impl crate::op::Print for SpecConstantOp<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
         let spec_id = self.attrs.iter().find(|a| a.name == "spec_id").and_then(|a| a.value.as_ref());
         let others = self.attrs.iter().any(|a| a.name != "spec_id");
@@ -27,7 +27,7 @@ impl crate::common::Print for SpecConstantOp<'_> {
     }
 }
 
-impl crate::common::Parse for SpecConstantOp<'_> {
+impl crate::op::Parse for SpecConstantOp<'_> {
     fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
         let sym_name = Attribute::str(&p.sym_name()?);
         let mut attrs = Vec::new();
@@ -39,7 +39,7 @@ impl crate::common::Parse for SpecConstantOp<'_> {
                 a => a,
             };
             p.expect(")")?;
-            attrs.push(crate::common::NamedAttr { name: "spec_id".into(), value: Some(id) });
+            attrs.push(crate::ir::NamedAttr { name: "spec_id".into(), value: Some(id) });
         }
         p.expect("=")?;
         let default_value = p.attr()?;

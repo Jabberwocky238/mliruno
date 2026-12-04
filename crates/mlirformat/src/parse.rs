@@ -29,11 +29,12 @@ use crate::Name;
 use crate::RegionId;
 use crate::Str;
 use crate::ValueId;
-use crate::common::*;
-use crate::common::Attribute;
-use crate::common::Error;
-use crate::common::Type;
-use crate::mliropt::MlirOpt;
+use crate::ir::*;
+use crate::op::*;
+use crate::ir::Attribute;
+use crate::ir::Error;
+use crate::ir::Type;
+use crate::op::MlirOpt;
 use crate::print::IntoStatic;
 use serde::Deserialize;
 use serde::Serialize;
@@ -2650,7 +2651,7 @@ impl Format<'_> {
                             p.expect_lit("ref")?;
                             p.expect_lit("to")?;
                             let t = p.ty()?;
-                            Ok(vec![Type::Extended(alloc::boxed::Box::new(crate::common::Extended { name: crate::Str::Borrowed("wasmssa"), body: Some(crate::Str::Owned(format!("<local ref to {t}>"))), params: Vec::new() }))])
+                            Ok(vec![Type::Extended(alloc::boxed::Box::new(crate::ir::Extended { name: crate::Str::Borrowed("wasmssa"), body: Some(crate::Str::Owned(format!("<local ref to {t}>"))), params: Vec::new() }))])
                         }
                         _ => self.types(&var, p),
                     };
@@ -2845,7 +2846,7 @@ impl Format<'_> {
                 // a string, a symbol reference or a dialect attribute: an attribute, where it is
                 // one the field takes (not the symbol after a visibility, not a string where a
                 // symbol reference goes)
-                Role::Prop { int: None, .. } if p.at(b'"') || p.at(b'@') || p.at(b'#') => p.bare_attr().is_ok_and(|a| crate::verifier::admits_attr(p.opt, self.schema.name, n, &a)),
+                Role::Prop { int: None, .. } if p.at(b'"') || p.at(b'@') || p.at(b'#') => p.bare_attr().is_ok_and(|a| crate::ir::admits_attr(p.opt, self.schema.name, n, &a)),
                 // an integer property: its number
                 Role::Prop { int: Some(_), .. } if { p.ws(); p.peek().is_some_and(|c| c.is_ascii_digit() || c == b'-') } => true,
                 // a bare word, not the name of the op on the next line (`pdl.rewrite`)
@@ -2984,7 +2985,7 @@ impl Format<'_> {
                 (None, Role::Type { infer: Some(Infer::Same(var)), .. }) => r.bound(var).ok_or_else(undetermined)?.to_vec(),
                 (None, Role::Type { infer: Some(Infer::IfTensor(var)), .. }) => {
                     let t = r.bound(var).and_then(|t| t.first()).ok_or_else(undetermined)?;
-                    let tensor = matches!(t, Type::Shaped(sh) if sh.kind == crate::common::ShapedKind::Tensor);
+                    let tensor = matches!(t, Type::Shaped(sh) if sh.kind == crate::ir::ShapedKind::Tensor);
                     if tensor { vec![t.clone()] } else { Vec::new() }
                 }
                 (None, Role::Type { infer: Some(Infer::TypeOf(attr)), .. }) => {

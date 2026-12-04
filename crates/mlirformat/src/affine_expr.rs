@@ -1,4 +1,4 @@
-use crate::common::Error;
+use crate::ir::Error;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::fmt::{self, Display, Formatter, Write};

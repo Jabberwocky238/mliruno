@@ -21,7 +21,7 @@ pub struct BranchConditionalOp<'a> {
     pub false_target_operands_ty: Vec<crate::Type<'a>>,
 }
 
-impl crate::common::Print for BranchConditionalOp<'_> {
+impl crate::op::Print for BranchConditionalOp<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
         let weights: Option<Option<Vec<&str>>> = match &self.branch_weights {
             None => Some(None),
@@ -43,7 +43,7 @@ impl crate::common::Print for BranchConditionalOp<'_> {
     }
 }
 
-impl crate::common::Parse for BranchConditionalOp<'_> {
+impl crate::op::Parse for BranchConditionalOp<'_> {
     fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
         let condition = p.value()?;
         let mut branch_weights = None;

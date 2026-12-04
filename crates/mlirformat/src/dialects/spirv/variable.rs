@@ -12,7 +12,7 @@ pub struct VariableOp<'a> {
     pub pointer: crate::Type<'a>,
 }
 
-impl crate::common::Print for VariableOp<'_> {
+impl crate::op::Print for VariableOp<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
         let Some((class, pointee)) = pointer(&self.pointer) else { return self.print_generic(p) };
         let stored = matches!(&self.storage_class, Attribute::Extended { ext, .. } if ext.inner() == Some(&*class));
@@ -31,7 +31,7 @@ impl crate::common::Print for VariableOp<'_> {
     }
 }
 
-impl crate::common::Parse for VariableOp<'_> {
+impl crate::op::Parse for VariableOp<'_> {
     fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
         let mut initializer = Vec::new();
         if p.eat_kw("init") {

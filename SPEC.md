@@ -42,8 +42,7 @@ mlirformat = { version = "=0.13.0", default-features = false, features = ["std",
   各 crate 的 `version`、`edition`、`license` 写在自己的 `Cargo.toml` 中，不用 `*.workspace = true`。
 - 例外 1：一个 crate 和它自己的过程宏子 crate（`mlirformat` ↔ `mlirformat-macros`、`mlirpass` ↔ `mlirpass-macros`、
   `moremath` ↔ `moremath-macros`）一起发布，用 `path` 加精确版本（`version = "=0.13.0"`）。
-- 例外 2：只为测试存在、不发布的 crate（`tests/test_dialect`、`tests/test_passes`、`fuzz`）依赖哪个版本，跟随使用它的那个 crate：
-  被 mlirformat 自己的测试使用时用 `path` 指向本地 mlirformat，以免出现两个不同的 mlirformat。
+- 例外 2：不发布的 crate 只有根目录的 `fuzz/`（模糊测试），它依赖哪个版本由它自己决定，可以用 `path` 指向本地的 crate。
 - 一个 crate 改了对外接口，先发布新版本；下游 crate 升级依赖的版本号是一次单独的修改，在那次修改里适配。
 - 因此各阶段的“下游不回退”指：下游 crate **升级到本阶段发布的新版本之后**，它的验收仍然通过；本阶段进行中，下游继续用旧版本，
   不受影响。
@@ -72,9 +71,39 @@ mlirformat = { version = "=0.13.0", default-features = false, features = ["std",
 - 不接受未注册的 op：没有 `allowUnknownOperations` / `allow-unregistered-dialect` 模式，也没有把未知文本
   原样保留的兜底。
 - 一个 crate 不用 `pub use` 重新导出别的 crate 的东西。
-- **不增加新的 crate**：各阶段只在现有 crate（moremath、mlirformat、mlirpass、mlirllvm、mlirtarget、根包 `mliruno`，以及现有的
-  `tests/test_dialect`、`tests/test_passes`、fuzz）之内移动、合并、删除代码。
+- **不增加新的 crate**：各阶段只在现有 crate（moremath、mlirformat、mlirpass、mlirllvm、mlirtarget、根包 `mliruno`，以及根目录的
+  `fuzz/`）之内移动、合并、删除代码。
+- **`tests/` 里没有 crate**：根目录和各 crate 的 `tests/` 下只有测试文件（`*.rs` 及其子模块目录）和数据（语料、fixture），
+  不出现 `Cargo.toml`，也不作为 workspace 成员。测试要用的方言、插件、工具代码写成测试文件的模块（`mod test_dialect;`），
+  放在用它的那个 crate 的 `tests/` 下。现有的 `tests/test_dialect`、`tests/test_passes`、`crates/mlirformat/tests/nostd`
+  三个 crate 按此改写，见下文“测试目录”。
+- **根目录的分工**：`tests/` 是集成测试（根包 `mliruno` 的 `[[test]]`，用到多个 crate 的测试）；`fuzz/` 是模糊测试
+  （随机生成合法 IR 与 `mlir-opt` 对拍，现在的 `crates/mlirpass/fuzz/` 搬来）；`benches/` 是性能测量。各 crate 中不再有
+  `fuzz/`、`benches/`。
 - 构造 op 用 `X { 必需字段, ..Default::default() }` 或者先 default 再赋值，不写超长的位置参数 `new`。
+
+### 测试目录
+
+| 位置 | 内容 |
+|---|---|
+| `crates/<crate>/tests/` | 这个 crate 自己的集成测试，只用这个 crate 的公开接口 |
+| `mliruno/tests/` | 跨 crate 的集成测试（根包的 `[[test]]`） |
+| `mliruno/fuzz/` | 模糊测试；唯一一个不发布的 crate，独立 workspace |
+
+现有 crate 的改写：
+
+- `tests/test_dialect`（test 方言的 op、类型、属性与 `mlirformat::Plugin`）→ `crates/mlirformat/tests/test_dialect/`，作为
+  mlirformat 集成测试的模块；它自己的测试（`main.rs`）成为 `crates/mlirformat/tests/test_dialect.rs`。插件机制仍然在进程内
+  经 `Plugin` 注册来验证，只用 mlirformat 的公开接口。
+- `tests/test_passes`（test 方言在 mlirpass 一侧的 interface、ConvertToEmitC 类型与 `mlirpass::Plugin`）→
+  `crates/mlirpass/tests/test_dialect/`，作为 mlirpass 集成测试的模块。mlirpass 依赖的是发布版的 mlirformat，不能用
+  `crates/mlirformat/tests/` 里的那份，所以它需要的 test 方言 mlirformat 一侧也放在这里（见第二阶段“待确认”）。
+- 用到 test 方言的 pass 参照用例（现在 mlirtarget 的 `tests/passes.rs`）只用 mlirpass 的 pass，放在 `crates/mlirpass/tests/`。
+- `crates/mlirformat/tests/nostd`（no_std 构建）→ 不再是 crate：no_std 构建用
+  `cargo build -p mlirformat --no-default-features --target <无 std 的目标>` 检查；用单线程执行器读写一个模块的测试写成
+  `crates/mlirformat/tests/nostd.rs`，以 `--no-default-features` 运行。
+- 根 `Cargo.toml` 的 workspace 成员、`exclude` 和 dev-dependencies 中去掉这三个 crate；`crates/mlirpass/fuzz` 的 `exclude`
+  随 fuzz 搬走改为 `fuzz`。
 
 ---
 
@@ -198,7 +227,7 @@ interface 自带的校验（④，规则来自各 op 自己的实现）→ op �
 - 由 tblgen 生成的测试：`tests/generated/` 及 `gen-tests` feature。`tests/op_trait.rs` 改为测试过程宏生成的
   `OpTraits`。
 - `examples/`（`bench.rs`）和 `sampleplugin/`：它们看起来像测试，却不在任何验收里，会误导人以为相关功能已被验证。
-  插件机制由 `tests/test_dialect`（经 `Plugin` 注册的 test 方言）来验证。随之删除：根 `Cargo.toml` 中
+  插件机制由 `crates/mlirformat/tests/test_dialect/`（经 `Plugin` 注册的 test 方言）来验证。随之删除：根 `Cargo.toml` 中
   `exclude` 里的 `crates/mlirformat/sampleplugin`、mlirformat `Cargo.toml` 中 `exclude` 里的 `examples`、
   `CONTRIBUTING.md` 中构建 sampleplugin 的步骤；`BENCHMARK.md` 的数字都是用 `examples/bench.rs` 测的，
   删掉之后无法复现，一并删除（整体性能对比由 `scripts/bench/` 负责）。
@@ -357,7 +386,7 @@ src/dialects/
 |---|---|---|
 | op 级单元测试 | 每个 op 文件末尾的 `#[cfg(test)] mod tests`，1 到 N 个 | 这一个 op 的所有情况 |
 | 方言级单元测试 | 方言的 `mod.rs` 末尾的 `#[cfg(test)] mod tests` | 方言内的 op、类型、属性组合在一起的情况 |
-| 集成测试 | `crates/mlirformat/tests/` | 跨方言、上游语料（P1-4 到 P1-7）、插件（`tests/test_dialect`）、feature 关闭 |
+| 集成测试 | `crates/mlirformat/tests/` | 跨方言、上游语料（P1-4 到 P1-7）、插件（`tests/test_dialect/`）、feature 关闭 |
 
 **用例的写法统一**，以便脚本提取：所有单元测试都用 mlirformat 提供的同一个测试宏（例如 `mlir_cases!`）书写，
 每个用例是以下两种之一：
@@ -391,7 +420,7 @@ src/dialects/
 - 自定义形式和泛型形式都要有，并且读自己打印出来的文本得到相同结果。
 
 **集成测试**放在 `crates/mlirformat/tests/`：多个方言混合的模块、上游语料（P1-4 到 P1-7）、经 `Plugin` 注册的
-`tests/test_dialect`、关掉某个方言 feature 后的行为。test 方言只在 `tests/` 里，不进 `src`。
+`tests/test_dialect/`（测试文件的模块，不是 crate）、关掉某个方言 feature 后的行为。test 方言只在 `tests/` 里，不进 `src`。
 
 ### 验收
 
@@ -415,6 +444,8 @@ src/dialects/
 - 整个 crate 的源码和脚本里不出现 `tblgen`、`dump-json`、`#[path =`。
 - `crates/mlirformat/Cargo.toml` 中没有 `[[bin]]`，也没有 `clap`、`serde_json`、`tikv-jemallocator`
   这几个依赖。
+- `crates/mlirformat/tests/` 下没有 `Cargo.toml`（`nostd` 不再是 crate）；test 方言在 `crates/mlirformat/tests/test_dialect/`，
+  根目录的 `tests/test_dialect`、`tests/test_passes` 不存在。
 
 **P1-2 声明都在 op 上，没有按名字查的表**
 
@@ -465,7 +496,7 @@ src/dialects/
   `cargo check -p mlirformat --no-default-features --features std,dialect.<name>`；只开 `std`（只有 builtin）也能构建。
 - 关掉某个方言后，读到它的 op 报 `unregistered op`（每个方言一个测试用例）。
 - mlirformat 的 `Cargo.toml` 中不出现 `mlirpass`；mlirpass 的 feature 中不出现 `mlirformat/dialect.`。
-- `cargo build -p mlirformat --no-default-features`（`tests/nostd`）通过。
+- `cargo build -p mlirformat --no-default-features --target <无 std 的目标>` 通过。
 - 整个仓库中不再有 glsl 方言、nir 方言及依赖它们的 pass、feature、测试和脚本。
 
 **P1-9 下游不回退**
@@ -502,7 +533,7 @@ src/dialects/
 - 结果与执行器无关：对 P1-4、P1-5 的全部语料，分别用 `ThreadSingle` 和 `ThreadMulti`（1、2、4、16 个线程）读写，输出逐字节相同；
   P1-6 中被拒绝的 chunk，报出的第一个错误相同。
 - 确实拆成了任务：测试用一个记录调用的执行器，读、写一个含多个顶层 op 且超过阈值的模块时，`execute` 收到的任务数大于 1。
-- no_std：`tests/nostd` 中用单线程执行器读写一个模块。
+- no_std：`tests/nostd.rs` 以 `--no-default-features` 运行，用单线程执行器读写一个模块。
 - 下游（mlirbytecode、mlirpass、mlirllvm、mlirtarget）改为新签名后，P1-9 仍然通过。
 
 ### 不在本阶段范围
@@ -583,7 +614,8 @@ interface 的**声明**在 mlirformat（第一阶段），interface 的**实现*
 
 ### 搬到 mliruno 根目录：fuzz 和 benches
 
-- `crates/mlirpass/fuzz/` → `mliruno/fuzz/`：随机生成合法 IR，与 `mlir-opt` 对拍。它是现有的 crate，只是换位置，不发布。
+- `crates/mlirpass/fuzz/` → `mliruno/fuzz/`：随机生成合法 IR，与 `mlir-opt` 对拍。它是现有的 crate，只是换位置，不发布，
+  是仓库中唯一不发布的 crate（见总则）。
 - 所有性能测量集中到 `mliruno/benches/`，作为根包 `mliruno` 的 `[[bench]]` 和脚本目录，不新建 crate：
   - fuzz 的 `bench` 子命令（`fuzz/src/bench.rs`）拆出来，放进 `benches/`；fuzz 只负责对拍。
   - `crates/mlirpass/BENCHMARK.md` 移到 `benches/`，并写明每组数字用哪条命令、在哪个提交上测得，能重测。
@@ -674,6 +706,7 @@ crates/mlirpass/
 
 - `crates/mlirpass/` 下不存在 `fuzz/`、`BENCHMARK.md`、`src/registry.gen.rs`、`src/patterns/`、`src/passes/`、`src/convert/`；
   `mliruno/fuzz/`、`mliruno/benches/` 存在，`scripts/bench/` 已并入 `benches/`。
+- 整个仓库的 `tests/` 目录下（根目录和各 crate）没有 `Cargo.toml`；workspace 成员中没有 `tests/` 下的路径。
 - `src/` 下的直属 `.rs` 文件恰好是 `lib.rs`、`ir.rs`、`pass.rs`、`rewrite.rs`、`analysis.rs`；直属目录恰好是 `dialects/`、
   `conversion/`、`transforms/`。`lib.rs` 中没有 `pub mod`。
 - `src/dialects/<方言>/<op>.rs` 的每个文件都对应 mlirformat 中同名的 op 文件。
@@ -737,6 +770,8 @@ crates/mlirpass/
    mlirformat 时这部分校验跑不到。建议：interface 中校验要用的方法（如 `SymbolOpInterface` 的校验、`InferTypeOpInterface`
    推导类型）随 op 声明由过程宏在 mlirformat 实现；变换要用的方法在 mlirpass 实现。
 2. `scripts/bench/` 目前由另一个会话负责（整体 bench），并入 `benches/` 时需要与它协调。
+3. **test 方言的 mlirformat 一侧有两份**：`crates/mlirformat/tests/test_dialect/` 对着本地 mlirformat，`crates/mlirpass/tests/test_dialect/`
+   对着 mlirpass 依赖的发布版。两份如何保持一致（例如由脚本从前者同步、`--check` 比对），待定。
 
 ### 第二阶段记录
 

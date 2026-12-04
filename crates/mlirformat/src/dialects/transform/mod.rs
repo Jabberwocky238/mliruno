@@ -2,17 +2,17 @@
 
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 
-use crate::dialects::hand;
-use crate::common::Attribute;
-use crate::common::FunctionType;
-use crate::common::NamedAttr;
-use crate::common::Op;
-use crate::common::Operation;
-use crate::common::Parse;
-use crate::common::Print;
-use crate::common::Str;
-use crate::common::Template;
-use crate::common::Type;
+use crate::op as hand;
+use crate::ir::Attribute;
+use crate::ir::FunctionType;
+use crate::ir::NamedAttr;
+use crate::op::Op;
+use crate::ir::Operation;
+use crate::op::Parse;
+use crate::op::Print;
+use crate::op::Str;
+use crate::op::Template;
+use crate::ir::Type;
 use crate::mlir;
 use crate::ValueId;
 use crate::parse::Parser;

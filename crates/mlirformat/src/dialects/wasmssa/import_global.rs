@@ -17,9 +17,9 @@ pub struct GlobalImportOp<'a> {
     pub is_mutable: bool,
 }
 
-impl crate::common::Print for GlobalImportOp<'_> {
+impl crate::op::Print for GlobalImportOp<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
-        use crate::common::Op;
+        use crate::op::Op;
         use core::fmt::Write;
         let (Some(name), Some(module), Some(sym), Attribute::Type(t), true) = (str_of(&self.import_name), str_of(&self.module_name), str_of(&self.sym_name), &self.type_, self.attrs.is_empty()) else {
             return self.print_generic(p);
@@ -33,9 +33,9 @@ impl crate::common::Print for GlobalImportOp<'_> {
     }
 }
 
-impl crate::common::Parse for GlobalImportOp<'_> {
+impl crate::op::Parse for GlobalImportOp<'_> {
     fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
-        use crate::common::Op;
+        use crate::op::Op;
         let import_name = Attribute::Str { lit: p.string()?.into(), ty: None };
         p.expect_lit("from")?;
         let module_name = Attribute::Str { lit: p.string()?.into(), ty: None };

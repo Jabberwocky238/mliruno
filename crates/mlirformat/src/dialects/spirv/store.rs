@@ -16,7 +16,7 @@ pub struct StoreOp<'a> {
     pub value_ty: crate::Type<'a>,
 }
 
-impl crate::common::Print for StoreOp<'_> {
+impl crate::op::Print for StoreOp<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
         let Some((class, pointee)) = pointer(&self.ptr_ty) else { return self.print_generic(p) };
         if pointee != self.value_ty || self.attrs.iter().any(|a| a.name == "memory_access" || a.name == "alignment") {
@@ -35,7 +35,7 @@ impl crate::common::Print for StoreOp<'_> {
     }
 }
 
-impl crate::common::Parse for StoreOp<'_> {
+impl crate::op::Parse for StoreOp<'_> {
     fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
         let class = class_and_pointer(p)?;
         let ptr = p.value()?;

@@ -48,7 +48,7 @@ pub(super) fn int(a: Option<&Attribute<'_>>) -> i64 {
 /// What `llvm.mlir.global` and `llvm.mlir.alias` write before their symbol
 /// (`parseCommonGlobalAndAlias`): linkage, visibility, `thread_local`, unnamed address, and
 /// `constant` where `constant` may come; their properties
-pub(super) fn parse_common<'a>(p: &mut Parser<'a, '_>, props: &mut Vec<crate::common::NamedAttr<'a>>, constant: bool) -> R<()> {
+pub(super) fn parse_common<'a>(p: &mut Parser<'a, '_>, props: &mut Vec<crate::ir::NamedAttr<'a>>, constant: bool) -> R<()> {
     let mut linkage = "external";
     let (mut vis, mut unnamed) = (0i64, 0i64);
     loop {

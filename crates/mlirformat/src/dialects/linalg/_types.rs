@@ -52,7 +52,7 @@ impl<'o, 'a> RegionBuilder<'o, 'a> {
         let opt = p.opt();
         let (ir, seg) = p.ir_mut();
         let elem = |t: &Type<'a>| match t {
-            Type::Shaped(s) if matches!(s.kind, crate::common::ShapedKind::MemRef | crate::common::ShapedKind::Tensor) => (*s.elem).clone(),
+            Type::Shaped(s) if matches!(s.kind, crate::ir::ShapedKind::MemRef | crate::ir::ShapedKind::Tensor) => (*s.elem).clone(),
             t => t.clone(),
         };
         let args = operands.iter().enumerate().map(|(i, t)| (Self::named(ir, seg, alloc::format!("__a{i}")), elem(t))).collect();
@@ -81,7 +81,7 @@ impl<'o, 'a> RegionBuilder<'o, 'a> {
             operands: operands.iter().map(|o| o.0).collect(),
             properties: (!all.is_empty()).then_some(Attribute::Dict(all)),
             attributes,
-            ty: crate::common::FunctionType { inputs: operands.iter().map(|o| o.1.clone()).collect(), results: result.iter().cloned().collect() },
+            ty: crate::ir::FunctionType { inputs: operands.iter().map(|o| o.1.clone()).collect(), results: result.iter().cloned().collect() },
             ..Operation::default()
         });
         (v, result.unwrap_or(Type::NoneType))
@@ -399,7 +399,7 @@ impl<'o, 'a> RegionBuilder<'o, 'a> {
 
     #[inline]
     pub(super) fn finish(self) -> RegionId {
-        let args = self.args.into_iter().map(|(value, ty)| crate::common::BlockArg { value, ty, loc: None }).collect();
+        let args = self.args.into_iter().map(|(value, ty)| crate::ir::BlockArg { value, ty, loc: None }).collect();
         let r = self.ir.region(self.seg);
         let b = self.ir.block(r, crate::BlockNode { args, ops: self.ops });
         let head = self.ir.names.head(self.seg, "bb0");
@@ -434,7 +434,7 @@ impl Dst {
 
     #[inline]
     pub(super) fn results<'a>(outs: &[Type<'a>]) -> Vec<Type<'a>> {
-        outs.iter().filter(|t| matches!(t, Type::Shaped(s) if s.kind == crate::common::ShapedKind::Tensor)).cloned().collect()
+        outs.iter().filter(|t| matches!(t, Type::Shaped(s) if s.kind == crate::ir::ShapedKind::Tensor)).cloned().collect()
     }
 
     pub(super) fn short<'d>(p: &Printer<'_, 'd>, r: RegionId, init_first: bool, map_init: bool) -> Option<Operation<'d>> {

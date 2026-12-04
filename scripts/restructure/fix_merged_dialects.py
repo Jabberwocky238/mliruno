@@ -60,8 +60,14 @@ def fix(path):
     d = path.stem
     text = path.read_text()
     # every `use` at the start of a line, outside any block (column 0), with its attributes
-    uses = []
+    uses, kept_attrs = [], []
     def take(m):
+        if m[1]:
+            # a use under attributes (`#[cfg(..)]`) stays as it is
+            text = m[0].rstrip("\n")
+            if text not in kept_attrs:
+                kept_attrs.append(text)
+            return ""
         uses.append((m[2] or "", m[3]))
         return ""
     body = re.sub(r"(?m)^((?:#\[[^\]]*\]\n)*)(pub(?:\([^)]*\))? )?use ([^;]*);[ \t]*\n", take, text)
@@ -73,12 +79,16 @@ def fix(path):
             full = re.sub(r"\s+", "", full)
             if any(full.startswith(p) for p in selfpaths):
                 continue
-            if name in own and name != "_":
+            if name in own and name != "_" and not full.startswith("crate::dialects::"):
                 continue
-            if name in seen:
-                continue
-            seen[name] = full
             alias = "" if full.split("::")[-1] == name else f" as {name}"
+            if name in seen:
+                # the more visible of the two
+                at = seen[name]
+                if vis and not keep[at].startswith("pub"):
+                    keep[at] = f"{vis}use {full}{alias};"
+                continue
+            seen[name] = len(keep)
             keep.append(f"{vis}use {full}{alias};")
     # inner attributes and the module doc first
     inner = []
@@ -92,7 +102,7 @@ def fix(path):
     while i < len(lines) and (lines[i].startswith("//!") or lines[i].strip() == ""):
         i += 1
     head, rest = "\n".join(lines[:i]).strip("\n"), "\n".join(lines[i:]).strip("\n")
-    out = "\n\n".join(x for x in [head, "\n".join(inner), "\n".join(keep), rest] if x) + "\n"
+    out = "\n\n".join(x for x in [head, "\n".join(inner), "\n".join(keep), "\n".join(kept_attrs), rest] if x) + "\n"
     out = re.sub(r"\b(super|crate::dialects|crate)::async::", r"\1::r#async::", out)
     path.write_text(out)
 

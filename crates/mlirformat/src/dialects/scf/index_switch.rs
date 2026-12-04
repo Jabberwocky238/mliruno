@@ -6,7 +6,7 @@ pub struct IndexSwitch<'a> {
     #[slot(arg_ty)]
     pub arg: ValueId,
     #[attr(dense = "i64")]
-    pub cases: crate::common::Attribute<'a>,
+    pub cases: crate::ir::Attribute<'a>,
     #[region(name = "defaultRegion")]
     pub default_region: RegionId,
     #[region(name = "caseRegions")]
@@ -69,7 +69,7 @@ impl Parse for IndexSwitch<'_> {
         p.expect_lit("default")?;
         let default_region = p.region()?;
         p.close_region(default_region, "scf.yield");
-        let op = IndexSwitch { arg, cases: crate::common::Attribute::dense_i64(&values), default_region, case_regions, arg_ty: Type::Index, results, attrs, loc: p.opt_loc()? };
+        let op = IndexSwitch { arg, cases: crate::ir::Attribute::dense_i64(&values), default_region, case_regions, arg_ty: Type::Index, results, attrs, loc: p.opt_loc()? };
         Self::owned(op, p)
     }
 }

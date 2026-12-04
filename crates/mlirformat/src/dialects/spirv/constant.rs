@@ -15,7 +15,7 @@ impl ConstantOp<'_> {
     }
 }
 
-impl crate::common::Print for ConstantOp<'_> {
+impl crate::op::Print for ConstantOp<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
         // the custom form has no attributes; nor a type the value does not tell, but where the
         // type is an array or a struct
@@ -32,11 +32,11 @@ impl crate::common::Print for ConstantOp<'_> {
     }
 }
 
-impl crate::common::Parse for ConstantOp<'_> {
+impl crate::op::Parse for ConstantOp<'_> {
     fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
         let value = p.attr()?;
         let mut ty = attr_type(&value);
-        let tensor = |t: &Option<crate::Type<'_>>| matches!(t, Some(crate::Type::Shaped(s)) if s.kind == crate::common::ShapedKind::Tensor);
+        let tensor = |t: &Option<crate::Type<'_>>| matches!(t, Some(crate::Type::Shaped(s)) if s.kind == crate::ir::ShapedKind::Tensor);
         if ty.is_none() || tensor(&ty) {
             p.expect(":")?;
             ty = Some(p.ty()?);

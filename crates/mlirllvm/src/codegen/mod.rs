@@ -7,6 +7,8 @@ pub mod lir;
 mod legal;
 mod machine;
 mod stencil;
+#[cfg(feature = "target.aarch64")]
+mod aarch64;
 #[cfg(feature = "target.x86_64")]
 mod x86_64;
 
@@ -15,6 +17,8 @@ use alloc::vec::Vec;
 pub use legal::{legalize, DataKind, DataReloc, Layout, Legal, Linkage, MachineData, ModuleData, Pairs, Shape, VaList};
 pub use machine::{CodeModel, MachineCode, MachineReloc, Optimism, RelocKind};
 pub use stencil::{Hole, HoleKind, Stencil, StencilEmit, Stencils};
+#[cfg(feature = "target.aarch64")]
+pub use aarch64::AArch64Emit;
 #[cfg(feature = "target.x86_64")]
 pub use x86_64::X86_64Emit;
 

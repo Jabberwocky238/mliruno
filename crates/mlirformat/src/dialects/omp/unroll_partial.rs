@@ -13,20 +13,20 @@ pub struct UnrollPartialOp<'a> {
     pub applyee_ty: Type<'a>,
 }
 
-impl crate::common::Print for UnrollPartialOp<'_> {
+impl crate::op::Print for UnrollPartialOp<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
         p.op_name(Self::spec().name)?;
         p.write_char('(')?;
         p.value(self.applyee)?;
         p.write_char(')')?;
-        let mut all = alloc::vec![crate::common::NamedAttr::of("unroll_factor", self.unroll_factor.clone())];
+        let mut all = alloc::vec![crate::ir::NamedAttr::of("unroll_factor", self.unroll_factor.clone())];
         all.extend(self.attrs.iter().cloned());
         all.sort_by(|a, b| a.name.cmp(&b.name));
         p.attr_dict("", &all, &[])
     }
 }
 
-impl crate::common::Parse for UnrollPartialOp<'_> {
+impl crate::op::Parse for UnrollPartialOp<'_> {
     fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
         p.expect("(")?;
         let applyee = p.value()?;

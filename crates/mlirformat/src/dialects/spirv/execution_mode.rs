@@ -11,7 +11,7 @@ pub struct ExecutionModeOp<'a> {
     pub values: Attribute<'a>,
 }
 
-impl crate::common::Print for ExecutionModeOp<'_> {
+impl crate::op::Print for ExecutionModeOp<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
         let (Some(mode), Attribute::Array(values)) = (case_in(&self.execution_mode, "spirv.execution_mode"), &self.values) else { return self.print_generic(p) };
         let ints: Option<Vec<&str>> = values.iter().map(|v| if let Attribute::Int { lit, .. } = v { Some(&**lit) } else { None }).collect();
@@ -25,7 +25,7 @@ impl crate::common::Print for ExecutionModeOp<'_> {
     }
 }
 
-impl crate::common::Parse for ExecutionModeOp<'_> {
+impl crate::op::Parse for ExecutionModeOp<'_> {
     fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
         let fn_ = p.attr()?;
         let mode = p.string()?;

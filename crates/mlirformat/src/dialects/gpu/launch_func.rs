@@ -54,7 +54,7 @@ pub struct LaunchFunc<'a> {
 impl<'a> LaunchFunc<'a> {
     #[inline]
     pub(super) fn token() -> Type<'a> {
-        Type::Extended(alloc::boxed::Box::new(crate::common::Extended { name: "gpu.async.token".into(), body: None, params: Vec::new() }))
+        Type::Extended(alloc::boxed::Box::new(crate::ir::Extended { name: "gpu.async.token".into(), body: None, params: Vec::new() }))
     }
 
     pub(super) fn triple(p: &mut Parser<'a, '_>) -> R<[ValueId; 3]> {

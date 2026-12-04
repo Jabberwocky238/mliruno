@@ -9,9 +9,9 @@ pub struct LocalOp<'a> {
     pub result: Type<'a>,
 }
 
-impl crate::common::Print for LocalOp<'_> {
+impl crate::op::Print for LocalOp<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
-        use crate::common::Op;
+        use crate::op::Op;
         use core::fmt::Write;
         let Attribute::Type(t) = &self.type_ else { return self.print_generic(p) };
         p.op_name(Self::spec().name)?;
@@ -20,9 +20,9 @@ impl crate::common::Print for LocalOp<'_> {
     }
 }
 
-impl crate::common::Parse for LocalOp<'_> {
+impl crate::op::Parse for LocalOp<'_> {
     fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
-        use crate::common::Op;
+        use crate::op::Op;
         p.expect_lit("of")?;
         p.expect_lit("type")?;
         let t = p.ty()?;

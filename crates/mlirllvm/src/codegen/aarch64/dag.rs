@@ -1,20 +1,18 @@
-//! The AArch64 SelectionDAG selector of `O1` and up: a block's ops seen as the nodes
+//! The AArch64 SelectionDAG selector of `O1` and up: a block's instructions seen as the nodes
 //! `AArch64ISelLowering` leaves (`icmp` as `AArch64sub_flag` read by `AArch64csel` /
 //! `AArch64brcond`), the complex patterns of `AArch64ISelDAGToDAG` (addressing modes, shifted
 //! registers, add/sub immediates), the predicates and operand transforms of the patterns.
 
 use alloc::vec::Vec;
 
-use mlirformat::Error;
-use mlirformat::llvm::ICmpPredicate;
 use smallvec::SmallVec;
 
 use super::encode::A;
 use super::isel::{Class, Complex, Opcode, PATTERNS, Pred, Reg, SubReg, XForm};
 use super::{Lower, Pool};
-use crate::codegen::machine::{Cap, Kid, Lowering, Match as M, Pred as Predicate, Selector, View};
-use crate::codegen::{DagDst, DagPattern, Mvt, Sd};
-use crate::{BlockId, OpId, ValueId};
+use crate::codegen::lir::{BlockId, InstId, Math, Op, Val};
+use crate::codegen::machine::{Cap, DagDst, DagPattern, Kid, Lowering, Match as M, Mvt, Sd, Selector, View};
+use crate::ir::{BinOp, CastOp, Error, IPred, Type};
 
 type Dst<'t> = DagDst<'t, Opcode, Reg, SubReg, XForm>;
 pub type Match = M<Reg>;
@@ -33,15 +31,15 @@ const SHIFT_TYPE_AT: u32 = 6;
 
 impl AArch64 {
     /// The width of the integer a load reads or a store writes (64 for any other type).
-    fn memory_bits(s: &Selector<'_, '_, AArch64>, def: Option<OpId>) -> Option<u32> {
-        let d = &s.body[def?];
-        let v = match &*d.name() {
-            "llvm.load" => d.results[0],
-            "llvm.store" => d.operands()[0],
+    fn memory_bits(s: &Selector<'_, '_, AArch64>, def: Option<InstId>) -> Option<u32> {
+        let d = s.f.inst(def?);
+        let v = match d.op {
+            Op::Load { .. } => d.results[0],
+            Op::Store { .. } => d.args[0],
             _ => return None,
         };
-        Some(match &s.body[v].ty {
-            mlirformat::Type::Integer { width, .. } => *width,
+        Some(match s.f.ty(v) {
+            Type::Int(width) => *width,
             _ => 64,
         })
     }
@@ -88,38 +86,40 @@ impl Lowering for AArch64 {
     }
 
     fn view(s: &Selector<'_, '_, AArch64>, k: Kid) -> Option<View> {
-        let body = s.body;
+        let func = s.f;
         let kids = |ks: &[Kid]| ks.iter().copied().collect::<SmallVec<[Kid; 4]>>();
-        let cc = |op: OpId| Predicate::of::<ICmpPredicate>(body, op).ok().map(Lower::icmp_cond);
+        let pred = |op: InstId| match func.op(op) {
+            Op::ICmp(p) => Some(*p),
+            _ => None,
+        };
+        let cc = |op: InstId| pred(op).map(Lower::icmp_cond);
         // A compare's type: the operands', at least 32 bits (an `i8` compares as `i32`).
-        let cmp_vt = |v: ValueId| s.exact(v).filter(|t| matches!(t, Mvt::I32 | Mvt::I64));
+        let cmp_vt = |v: Val| s.exact(v).filter(|t| matches!(t, Mvt::I32 | Mvt::I64));
         // a narrower integer, zero-extended in its register: compared as the `i32` it is there
-        let narrow = |v: ValueId| s.mvt(v).is_some_and(|t| !t.is_float() && t.bits() < 32);
+        let narrow = |v: Val| s.mvt(v).is_some_and(|t| !t.is_float() && t.bits() < 32);
         // an `icmp`'s type and operands as the compare reads them: an equality or unsigned
         // compare of narrower integers as one of their zero-extensions
-        let cmp = |op: OpId| -> Option<(Mvt, Kid, Kid)> {
-            let (a, b) = (body[op].operands()[0], body[op].operands()[1]);
+        let cmp = |op: InstId| -> Option<(Mvt, Kid, Kid)> {
+            let (a, b) = (func.args(op)[0], func.args(op)[1]);
             if let Some(t) = cmp_vt(a) {
                 return Some((t, Kid::V(a), Kid::V(b)));
             }
-            let p = Predicate::of::<ICmpPredicate>(body, op).ok()?;
-            let unsigned = !matches!(p, ICmpPredicate::Slt | ICmpPredicate::Sle | ICmpPredicate::Sgt | ICmpPredicate::Sge);
+            let unsigned = !pred(op)?.is_signed();
             (narrow(a) && unsigned).then_some((Mvt::I32, Kid::Wide(a), Kid::Wide(b)))
         };
         match k {
             Kid::Root(op) => {
-                let d = &body[op];
-                match &*d.name() {
-                    "llvm.store" if !s.is_slot(d.operands()[1]) => {
-                        let x = d.operands()[0];
+                let args = func.args(op);
+                match *func.op(op) {
+                    Op::Store { .. } if !s.is_slot(args[1]) => {
+                        let x = args[0];
                         let x = if narrow(x) { Kid::Wide(x) } else { Kid::V(x) };
-                        Some(View { op: Sd::St, vt: None, kids: kids(&[x, Kid::V(d.operands()[1])]) })
+                        Some(View { op: Sd::St, vt: None, kids: kids(&[x, Kid::V(args[1])]) })
                     }
-                    "llvm.cond_br" => {
-                        let (c, t) = (d.operands()[0], d.successors()[0]);
-                        let i = s.single_icmp(c, op)?;
+                    Op::CondBr { then, .. } => {
+                        let i = s.single_icmp(args[0], op)?;
                         cmp(i)?;
-                        Some(View { op: Sd::AArch64brcond, vt: None, kids: kids(&[Kid::Bb(t), Kid::Cond(cc(i)? as u8), Kid::Cmp(i)]) })
+                        Some(View { op: Sd::AArch64brcond, vt: None, kids: kids(&[Kid::Bb(then), Kid::Cond(cc(i)? as u8), Kid::Cmp(i)]) })
                     }
                     _ => None,
                 }
@@ -133,93 +133,103 @@ impl Lowering for AArch64 {
                 if s.constant(v).is_some() {
                     return Some(View { op: Sd::Imm, vt: Some(Mvt::I32), kids: SmallVec::new() });
                 }
-                let d = &body[body.def_op(v)?];
-                let w = |i: usize| Kid::Wide(d.operands()[i]);
+                let d = func.def_of(v)?;
+                let w = |i: usize| Kid::Wide(func.args(d)[i]);
                 let vt = Some(Mvt::I32);
-                match &*d.name() {
-                    "llvm.and" => Some(View { op: Sd::And, vt, kids: kids(&[w(0), w(1)]) }),
-                    "llvm.or" => Some(View { op: Sd::Or, vt, kids: kids(&[w(0), w(1)]) }),
-                    "llvm.xor" => Some(View { op: Sd::Xor, vt, kids: kids(&[w(0), w(1)]) }),
+                match func.op(d) {
+                    Op::Bin(BinOp::And, _) => Some(View { op: Sd::And, vt, kids: kids(&[w(0), w(1)]) }),
+                    Op::Bin(BinOp::Or, _) => Some(View { op: Sd::Or, vt, kids: kids(&[w(0), w(1)]) }),
+                    Op::Bin(BinOp::Xor, _) => Some(View { op: Sd::Xor, vt, kids: kids(&[w(0), w(1)]) }),
                     _ => None,
                 }
             }
             Kid::Test(v) => Some(View { op: Sd::AArch64subFlag, vt: Some(cmp_vt(v)?), kids: kids(&[Kid::V(v), Kid::Const(0)]) }),
             Kid::V(v) => {
-                let op = body.def_op(v)?;
-                let d = &body[op];
-                let a = |i: usize| Kid::V(d.operands()[i]);
+                let op = func.def_of(v)?;
+                let args = func.args(op);
+                let a = |i: usize| Kid::V(args[i]);
                 let vt = Some(s.exact(v)?);
                 let bin = |sd: Sd| Some(View { op: sd, vt, kids: kids(&[a(0), a(1)]) });
                 // a shift's amount: the patterns' `i64` whatever its own type
-                let shift = |sd: Sd| Some(View { op: sd, vt, kids: kids(&[a(0), Kid::Amt(d.operands()[1])]) });
+                let shift = |sd: Sd| Some(View { op: sd, vt, kids: kids(&[a(0), Kid::Amt(args[1])]) });
                 let un = |sd: Sd| Some(View { op: sd, vt, kids: kids(&[a(0)]) });
                 let wide = vt.is_some_and(|t| matches!(t, Mvt::I32 | Mvt::I64 | Mvt::F32 | Mvt::F64) || t.is_vector());
-                match &*d.name() {
+                let o = func.op(op);
+                match o {
                     // a lane (a constant one): a narrower integer's as the `i32` `umov` zero-extends it to
-                    "llvm.extractelement" if s.constant(d.operands()[1]).is_some() => {
+                    Op::ExtractElement if s.constant(args[1]).is_some() => {
                         let vt = if narrow(v) { Some(Mvt::I32) } else { vt };
-                        Some(View { op: Sd::VectorExtract, vt, kids: kids(&[a(0), a(1)]) })
+                        return Some(View { op: Sd::VectorExtract, vt, kids: kids(&[a(0), a(1)]) });
                     }
-                    "llvm.insertelement" if s.constant(d.operands()[2]).is_some() => {
-                        let x = d.operands()[1];
+                    Op::InsertElement if s.constant(args[2]).is_some() => {
+                        let x = args[1];
                         let x = if narrow(x) { Kid::Wide(x) } else { Kid::V(x) };
-                        Some(View { op: Sd::VectorInsert, vt, kids: kids(&[a(0), x, a(2)]) })
+                        return Some(View { op: Sd::VectorInsert, vt, kids: kids(&[a(0), x, a(2)]) });
                     }
                     // A narrower integer that stays zero-extended: the `i32` op of its zero-extensions.
-                    "llvm.and" | "llvm.or" | "llvm.xor" if narrow(v) => Self::view(s, Kid::Wide(v)),
-                    "llvm.icmp" => {
+                    Op::Bin(BinOp::And | BinOp::Or | BinOp::Xor, _) if narrow(v) => return Self::view(s, Kid::Wide(v)),
+                    Op::ICmp(_) => {
                         let c = cc(op)?.invert();
                         cmp(op)?;
-                        Some(View { op: Sd::AArch64csel, vt: Some(Mvt::I32), kids: kids(&[Kid::Const(0), Kid::Const(1), Kid::Cond(c as u8), Kid::Cmp(op)]) })
+                        return Some(View { op: Sd::AArch64csel, vt: Some(Mvt::I32), kids: kids(&[Kid::Const(0), Kid::Const(1), Kid::Cond(c as u8), Kid::Cmp(op)]) });
                     }
-                    "llvm.select" if narrow(v) => {
-                        let i = s.single_icmp(d.operands()[0], op)?;
+                    Op::Select if narrow(v) => {
+                        let i = s.single_icmp(args[0], op)?;
                         cmp(i)?;
-                        let w = |i: usize| Kid::Wide(d.operands()[i]);
-                        Some(View { op: Sd::AArch64csel, vt: Some(Mvt::I32), kids: kids(&[w(1), w(2), Kid::Cond(cc(i)? as u8), Kid::Cmp(i)]) })
+                        let w = |i: usize| Kid::Wide(args[i]);
+                        return Some(View { op: Sd::AArch64csel, vt: Some(Mvt::I32), kids: kids(&[w(1), w(2), Kid::Cond(cc(i)? as u8), Kid::Cmp(i)]) });
                     }
                     // Other narrower integers are the 32-bit ones they are promoted to: not these nodes.
-                    _ if !wide && d.name() != "llvm.load" && d.name() != "llvm.trunc" => None,
-                    "llvm.add" => bin(Sd::Add),
-                    "llvm.sub" => bin(Sd::Sub),
-                    // a product by a power of two is a shift (`DAGCombiner::visitMUL`)
-                    "llvm.mul" => match (s.constant(d.operands()[0]), s.constant(d.operands()[1])) {
-                        (_, Some(c)) if c > 1 && c.count_ones() == 1 => Some(View { op: Sd::Shl, vt, kids: kids(&[a(0), Kid::Const(i64::from(c.trailing_zeros()))]) }),
-                        (Some(c), _) if c > 1 && c.count_ones() == 1 => Some(View { op: Sd::Shl, vt, kids: kids(&[a(1), Kid::Const(i64::from(c.trailing_zeros()))]) }),
-                        _ => bin(Sd::Mul),
+                    _ if !wide && !matches!(o, Op::Load { .. } | Op::Cast(CastOp::Trunc)) => return None,
+                    _ => {}
+                }
+                match o {
+                    Op::Bin(b, _) => match b {
+                        BinOp::Add => bin(Sd::Add),
+                        BinOp::Sub => bin(Sd::Sub),
+                        // a product by a power of two is a shift (`DAGCombiner::visitMUL`)
+                        BinOp::Mul => match (s.constant(args[0]), s.constant(args[1])) {
+                            (_, Some(c)) if c > 1 && c.count_ones() == 1 => Some(View { op: Sd::Shl, vt, kids: kids(&[a(0), Kid::Const(i64::from(c.trailing_zeros()))]) }),
+                            (Some(c), _) if c > 1 && c.count_ones() == 1 => Some(View { op: Sd::Shl, vt, kids: kids(&[a(1), Kid::Const(i64::from(c.trailing_zeros()))]) }),
+                            _ => bin(Sd::Mul),
+                        },
+                        BinOp::And => bin(Sd::And),
+                        BinOp::Or => bin(Sd::Or),
+                        BinOp::Xor => bin(Sd::Xor),
+                        BinOp::Shl => shift(Sd::Shl),
+                        BinOp::LShr => shift(Sd::Srl),
+                        BinOp::AShr => shift(Sd::Sra),
+                        BinOp::FAdd => bin(Sd::Fadd),
+                        BinOp::FSub => bin(Sd::Fsub),
+                        BinOp::FMul => bin(Sd::Fmul),
+                        BinOp::FDiv => bin(Sd::Fdiv),
+                        _ => None,
                     },
-                    "llvm.and" => bin(Sd::And),
-                    "llvm.or" => bin(Sd::Or),
-                    "llvm.xor" => bin(Sd::Xor),
-                    "llvm.shl" => shift(Sd::Shl),
-                    "llvm.lshr" => shift(Sd::Srl),
-                    "llvm.ashr" => shift(Sd::Sra),
-                    "llvm.load" if !s.is_slot(d.operands()[0]) && wide => un(Sd::Ld),
-                    "llvm.load" if !s.is_slot(d.operands()[0]) && narrow(v) => Some(View { op: Sd::Ld, vt: Some(Mvt::I32), kids: kids(&[a(0)]) }),
-                    "llvm.select" => {
-                        let i = s.single_icmp(d.operands()[0], op)?;
+                    Op::Load { volatile: false, .. } if !s.is_slot(args[0]) && wide => un(Sd::Ld),
+                    Op::Load { volatile: false, .. } if !s.is_slot(args[0]) && narrow(v) => Some(View { op: Sd::Ld, vt: Some(Mvt::I32), kids: kids(&[a(0)]) }),
+                    Op::Select => {
+                        let i = s.single_icmp(args[0], op)?;
                         cmp(i)?;
                         Some(View { op: Sd::AArch64csel, vt, kids: kids(&[a(1), a(2), Kid::Cond(cc(i)? as u8), Kid::Cmp(i)]) })
                     }
-                    "llvm.zext" => s.exact(d.operands()[0]).filter(|t| matches!(t, Mvt::I32)).and_then(|_| un(Sd::Zext)),
-                    "llvm.sext" => s.exact(d.operands()[0]).filter(|t| matches!(t, Mvt::I32)).and_then(|_| un(Sd::Sext)),
-                    "llvm.trunc" => (vt == Some(Mvt::I32) && s.exact(d.operands()[0]) == Some(Mvt::I64)).then(|| un(Sd::Trunc)).flatten(),
-                    "llvm.fadd" => bin(Sd::Fadd),
-                    "llvm.fsub" => bin(Sd::Fsub),
-                    "llvm.fmul" => bin(Sd::Fmul),
-                    "llvm.fdiv" => bin(Sd::Fdiv),
-                    "llvm.fneg" => un(Sd::Fneg),
-                    "llvm.intr.sqrt" => un(Sd::Fsqrt),
-                    "llvm.intr.fma" | "llvm.intr.fmuladd" => Some(View { op: Sd::Fma, vt, kids: kids(&[a(0), a(1), a(2)]) }),
-                    "llvm.sitofp" => s.exact(d.operands()[0]).filter(|t| matches!(t, Mvt::I32 | Mvt::I64)).and_then(|_| un(Sd::SintToFp)),
-                    "llvm.uitofp" => s.exact(d.operands()[0]).filter(|t| matches!(t, Mvt::I32 | Mvt::I64)).and_then(|_| un(Sd::UintToFp)),
-                    "llvm.fptosi" => un(Sd::FpToSint),
-                    "llvm.fptoui" => un(Sd::FpToUint),
-                    "llvm.fpext" => un(Sd::Fpextend),
-                    "llvm.fptrunc" => un(Sd::Fpround),
-                    "llvm.bitcast" => un(Sd::Bitconvert),
-                    "llvm.mlir.zero" if vt.is_some_and(|t| !t.is_float()) => Some(View { op: Sd::Imm, vt, kids: SmallVec::new() }),
-                    "llvm.mlir.constant" => Some(View { op: if vt.is_some_and(Mvt::is_float) { Sd::Fpimm } else { Sd::Imm }, vt, kids: SmallVec::new() }),
+                    Op::Cast(c) => match c {
+                        CastOp::ZExt => s.exact(args[0]).filter(|t| matches!(t, Mvt::I32)).and_then(|_| un(Sd::Zext)),
+                        CastOp::SExt => s.exact(args[0]).filter(|t| matches!(t, Mvt::I32)).and_then(|_| un(Sd::Sext)),
+                        CastOp::Trunc => (vt == Some(Mvt::I32) && s.exact(args[0]) == Some(Mvt::I64)).then(|| un(Sd::Trunc)).flatten(),
+                        CastOp::SIToFP => s.exact(args[0]).filter(|t| matches!(t, Mvt::I32 | Mvt::I64)).and_then(|_| un(Sd::SintToFp)),
+                        CastOp::UIToFP => s.exact(args[0]).filter(|t| matches!(t, Mvt::I32 | Mvt::I64)).and_then(|_| un(Sd::UintToFp)),
+                        CastOp::FPToSI => un(Sd::FpToSint),
+                        CastOp::FPToUI => un(Sd::FpToUint),
+                        CastOp::FPExt => un(Sd::Fpextend),
+                        CastOp::FPTrunc => un(Sd::Fpround),
+                        CastOp::BitCast => un(Sd::Bitconvert),
+                        _ => None,
+                    },
+                    Op::FNeg => un(Sd::Fneg),
+                    Op::Math(Math::Sqrt) => un(Sd::Fsqrt),
+                    Op::Math(Math::Fma) => Some(View { op: Sd::Fma, vt, kids: kids(&[a(0), a(1), a(2)]) }),
+                    Op::Zero if vt.is_some_and(|t| !t.is_float()) => Some(View { op: Sd::Imm, vt, kids: SmallVec::new() }),
+                    Op::Int(_) | Op::Float(_) => Some(View { op: if vt.is_some_and(Mvt::is_float) { Sd::Fpimm } else { Sd::Imm }, vt, kids: SmallVec::new() }),
                     _ => None,
                 }
             }
@@ -257,7 +267,7 @@ impl Lowering for AArch64 {
         }
     }
 
-    fn node(p: Pred, s: &Selector<'_, '_, AArch64>, def: Option<OpId>, _root: OpId) -> bool {
+    fn node(p: Pred, s: &Selector<'_, '_, AArch64>, def: Option<InstId>, _root: InstId) -> bool {
         match p {
             // Loads and stores are unindexed. A load or store of an integer narrower than 32
             // bits is the zero-extending load or truncating store of the `i32` its register
@@ -275,26 +285,27 @@ impl Lowering for AArch64 {
             // a constant below 2^32, a zero-extension of 32 bits or fewer, a mask, a shift right
             // by 32 or more
             Pred::Top32Zero => def.is_some_and(|d| {
-                let b = s.body;
-                let r = b[d].results[0];
+                let f = s.f;
+                let r = f.inst(d).results[0];
                 if let Some(c) = s.constant(r) {
                     return c.cast_unsigned() >> 32 == 0;
                 }
-                let k = |i: usize| b[d].operands().get(i).and_then(|&v| s.constant(v)).map(i64::cast_unsigned);
-                if b[d].is::<mlirformat::llvm::ZExtOp>() {
-                    return s.mvt(b[d].operands()[0]).is_some_and(|t| t.bits() <= 32);
+                let k = |i: usize| f.args(d).get(i).and_then(|&v| s.constant(v)).map(i64::cast_unsigned);
+                match f.op(d) {
+                    Op::Cast(CastOp::ZExt) => s.mvt(f.args(d)[0]).is_some_and(|t| t.bits() <= 32),
+                    Op::Bin(BinOp::And, _) => k(0).is_some_and(|c| c >> 32 == 0) || k(1).is_some_and(|c| c >> 32 == 0),
+                    Op::Bin(BinOp::LShr, _) => k(1).is_some_and(|c| (32..64).contains(&c)),
+                    _ => false,
                 }
-                (b[d].is::<mlirformat::llvm::AndOp>() && (k(0).is_some_and(|c| c >> 32 == 0) || k(1).is_some_and(|c| c >> 32 == 0)))
-                    || (b[d].is::<mlirformat::llvm::LShrOp>() && k(1).is_some_and(|c| (32..64).contains(&c)))
             }),
             Pred::OrDisjoint | Pred::Smullwithsignbits | Pred::Topbitsallzero32 | Pred::Topbitsallzero64 | Pred::TruncIsWorthFoldingALU => false,
             Pred::CopyFromSP | Pred::Simdimmtype10 | Pred::Anonymous14228 | Pred::Fpimm32SIMDModImmType4 => false,
             Pred::Fpimm32XForm | Pred::Fpimm64XForm | Pred::Fpimm32SIMDModImmType4XForm | Pred::LogicalImm32XFORM | Pred::LogicalImm64XFORM => false,
-            p => def.and_then(|d| s.constant(s.body[d].results[0])).is_some_and(|c| Self::imm(p, c)),
+            p => def.and_then(|d| s.constant(s.f.inst(d).results[0])).is_some_and(|c| Self::imm(p, c)),
         }
     }
 
-    fn complex(s: &Selector<'_, '_, AArch64>, pat: Complex, names: &[u8], k: Kid, root: OpId, m: &mut Match) -> bool {
+    fn complex(s: &Selector<'_, '_, AArch64>, pat: Complex, names: &[u8], k: Kid, root: InstId, m: &mut Match) -> bool {
         let v = match k {
             Kid::V(v) => v,
             // a narrower constant compared as `i32`: its zero-extension
@@ -325,7 +336,7 @@ impl Lowering for AArch64 {
                 let (base, off) = match (a.base, ok) {
                     (crate::codegen::machine::Base::Val(b), true) => (b, a.disp / size),
                     _ => {
-                        let g = s.body.def_op(v);
+                        let g = s.f.def_of(v);
                         m.folded.retain(|&f| Some(f) != g);
                         (v, 0)
                     }
@@ -345,17 +356,17 @@ impl Lowering for AArch64 {
                 let a = s.address(v, root, m);
                 match (a.base, a.index, a.disp) {
                     (crate::codegen::machine::Base::Val(b), Some((i, scale)), 0) if scale == size || scale == 1 => {
-                        let gep = s.body.def_op(v);
+                        let gep = s.f.def_of(v);
                         let mut scale = scale;
                         let mut i = i;
                         // a byte index that is an index times the access size (the legalizer's
                         // `getelementptr i8` of an array element): the index, shifted
                         if scale == 1 && size > 1
-                            && let (Some(g), Some(k)) = (gep, s.body.def_op(i))
-                            && s.body[k].name() == "llvm.mul"
+                            && let (Some(g), Some(k)) = (gep, s.f.def_of(i))
+                            && matches!(s.f.op(k), Op::Bin(BinOp::Mul, _))
                             && s.through(k, g, root)
                         {
-                            let (x, c) = (s.body[k].operands()[0], s.body[k].operands()[1]);
+                            let (x, c) = (s.f.args(k)[0], s.f.args(k)[1]);
                             if s.constant(c) == Some(i64::from(size)) {
                                 m.folded.push(k);
                                 scale = size;
@@ -364,16 +375,16 @@ impl Lowering for AArch64 {
                         }
                         // an index zero-extended from `i32` is its register as it is (every
                         // narrower integer lives zero-extended)
-                        if let Some(z) = s.body.def_op(i)
-                            && s.body[z].name() == "llvm.zext"
-                            && s.exact(s.body[z].operands()[0]) == Some(Mvt::I32)
+                        if let Some(z) = s.f.def_of(i)
+                            && matches!(s.f.op(z), Op::Cast(CastOp::ZExt))
+                            && s.exact(s.f.args(z)[0]) == Some(Mvt::I32)
                         {
-                            let user = s.body[s.body[z].results[0]].uses.single().map(|u| u.op);
+                            let user = s.f.single_use(s.f.inst(z).results[0]).map(|u| u.0);
                             // only when folded: the operand is then read here, where it
                             // still lives; otherwise the zext's own result is
                             if s.foldable(z, root) || user.is_some_and(|u| s.through(z, u, root) && m.folded.contains(&u)) {
                                 m.folded.push(z);
-                                i = s.body[z].operands()[0];
+                                i = s.f.args(z)[0];
                             }
                         }
                         m.set(names[0], Cap::Val(b));
@@ -390,15 +401,15 @@ impl Lowering for AArch64 {
                 None => false,
             },
             Complex::ArithShiftedReg32 | Complex::ArithShiftedReg64 | Complex::LogicalShiftedReg32 | Complex::LogicalShiftedReg64 => {
-                let Some(d) = s.body.def_op(v) else { return false };
-                let ty = match &*s.body[d].name() {
-                    "llvm.shl" => LSL,
-                    "llvm.lshr" => LSR,
-                    "llvm.ashr" => ASR,
+                let Some(d) = s.f.def_of(v) else { return false };
+                let ty = match s.f.op(d) {
+                    Op::Bin(BinOp::Shl, _) => LSL,
+                    Op::Bin(BinOp::LShr, _) => LSR,
+                    Op::Bin(BinOp::AShr, _) => ASR,
                     _ => return false,
                 };
                 let bits = s.exact(v).map_or(0, |t| i64::from(t.bits()));
-                let (x, amt) = (s.body[d].operands()[0], s.body[d].operands()[1]);
+                let (x, amt) = (s.f.args(d)[0], s.f.args(d)[1]);
                 match s.constant(amt) {
                     Some(c) if (0..bits).contains(&c) && s.foldable(d, root) => {
                         m.folded.push(d);
@@ -512,33 +523,33 @@ enum Out {
 impl Lower<'_, '_> {
     /// The value a `cond_br` of `m` tests against zero for equality, and whether it branches
     /// when equal: an `icmp eq` / `ne` folded into it whose right side is the constant zero.
-    fn zero_test(&self, root: OpId, m: &Match) -> Option<(ValueId, bool)> {
-        let body = self.body;
-        if body[root].name() != "llvm.cond_br" {
+    fn zero_test(&self, root: InstId, m: &Match) -> Option<(Val, bool)> {
+        let func = self.f;
+        if !matches!(func.op(root), Op::CondBr { .. }) {
             return None;
         }
-        let i = body.def_op(body[root].operands()[0])?;
-        if body[i].name() != "llvm.icmp" || !m.folded.contains(&i) {
+        let i = func.def_of(func.args(root)[0])?;
+        if !m.folded.contains(&i) {
             return None;
         }
-        let eq = match Predicate::of::<ICmpPredicate>(body, i).ok()? {
-            ICmpPredicate::Eq => true,
-            ICmpPredicate::Ne => false,
+        let eq = match func.op(i) {
+            Op::ICmp(IPred::Eq) => true,
+            Op::ICmp(IPred::Ne) => false,
             _ => return None,
         };
-        let (x, z) = (body[i].operands()[0], body[i].operands()[1]);
-        let c = body.def_op(z)?;
-        let t = Mvt::try_from(&body[z].ty).ok()?;
-        let zero = body[c].name() == "llvm.mlir.zero" || (body[c].name() == "llvm.mlir.constant" && crate::codegen::machine::Constant::bits(body, c, t).ok()? == 0);
+        let (x, z) = (func.args(i)[0], func.args(i)[1]);
+        let c = func.def_of(z)?;
+        let t = Mvt::try_from(func.ty(z)).ok()?;
+        let zero = crate::codegen::machine::Constant::bits(func, c, t) == Some(0);
         (zero && !t.is_float()).then_some((x, eq))
     }
 
-    pub fn emit_match(&mut self, root: OpId, m: &Match) -> Result<(), Error> {
-        let into = match self.body[root].results.first().map(|&r| self.slot(r)) {
+    pub fn emit_match(&mut self, root: InstId, m: &Match) -> Result<(), Error> {
+        let into = match self.f.inst(root).results.first().map(|&r| self.slot(r)) {
             Some(Ok(super::Loc::Gpr(u) | super::Loc::Fpr(u))) => Some(u),
             _ => None,
         };
-        let body = self.body;
+        let func = self.f;
         // a branch on a compare of a register with zero: `cbz` / `cbnz` (`AArch64ISelLowering`'s
         // `LowerBR_CC`), the compare not made
         if let Some((x, eq)) = self.zero_test(root, m) {
@@ -551,29 +562,27 @@ impl Lower<'_, '_> {
                 (false, _) => Opcode::CBNZW,
             };
             let p = self.inst(op, &[A::R(r), A::Rel]);
-            self.fixups.push((p, body[root].successors()[0]));
+            let Op::CondBr { then, .. } = *func.op(root) else { unreachable!("a zero test is a branch's") };
+            self.fixups.push((p, then));
         }
         let out = if self.zero_test(root, m).is_some() { Out::None } else { self.emit_pattern(m, into)? };
-        if body[root].results.len() == 1 {
-            let r = body[root].results[0];
+        if func.inst(root).results.len() == 1 {
+            let r = func.inst(root).results[0];
             match out {
                 Out::R(reg) => self.write(r, reg)?,
-                o => return Err(Error(alloc::format!("{}: a result {o:?}", body[root].name()))),
+                o => return Err(Error(alloc::format!("{:?}: a result {o:?}", func.op(root)))),
             }
         }
-        if body[root].name() == "llvm.cond_br" {
-            let (tt, f) = (body[root].successors()[0], body[root].successors()[1]);
-            let sizes: alloc::vec::Vec<usize> = crate::targets::operand_segments(body, root).unwrap_or_else(|| alloc::vec![1, 0, 0]);
-            let ops: alloc::vec::Vec<ValueId> = body[root].operands().iter().copied().collect();
-            let (nt, nf) = (sizes.get(1).copied().unwrap_or(0), sizes.get(2).copied().unwrap_or(0));
-            let (t_free, f_free) = (self.edge_free(&ops[1..=nt], tt), self.edge_free(&ops[1 + nt..1 + nt + nf], f));
+        if let Op::CondBr { then: tt, else_: f, .. } = *func.op(root) {
+            let (ta, fa) = (func.branch_args(root, 0), func.branch_args(root, 1));
+            let (t_free, f_free) = (self.edge_free(ta, tt), self.edge_free(fa, f));
             // the copies of a back edge before its header: the branch taken to them
             if let Some(&pad) = self.pad_at.get(&root) {
                 let ((to, _), (other, values)) = self.pad_edge(root)?;
                 if to == f && !self.flip_last(tt, f) {
                     // the branch to the true successor (its copies after the pad's), a jump to the
                     // pad after it
-                    let (p, _) = self.fixups.pop().ok_or_else(|| Error("llvm.cond_br: no branch emitted".into()))?;
+                    let (p, _) = self.fixups.pop().ok_or_else(|| Error("a conditional branch: no branch emitted".into()))?;
                     let j = self.inst(Opcode::B, &[A::Rel]);
                     self.asm.patch(j, pad);
                     let here = self.asm.here();
@@ -582,7 +591,7 @@ impl Lower<'_, '_> {
                     self.jump_last(other);
                     return Ok(());
                 }
-                let (p, _) = self.fixups.pop().ok_or_else(|| Error("llvm.cond_br: no branch emitted".into()))?;
+                let (p, _) = self.fixups.pop().ok_or_else(|| Error("a conditional branch: no branch emitted".into()))?;
                 self.asm.patch(p, pad);
                 self.pass(&values, other)?;
                 self.jump_last(other);
@@ -597,26 +606,26 @@ impl Lower<'_, '_> {
             // block arguments on the true edge alone: the opposite branch to the false successor,
             // the copies after it
             if f_free && self.flip_last(tt, f) {
-                self.pass(&ops[1..=nt], tt)?;
+                self.pass(ta, tt)?;
                 self.jump_last(tt);
                 return Ok(());
             }
             // moves on the false edge alone: the branch to the true successor as it is
             if t_free {
-                self.pass(&ops[1 + nt..1 + nt + nf], f)?;
+                self.pass(fa, f)?;
                 self.jump_last(f);
                 return Ok(());
             }
             // else the branch taken goes to the true edge's copies, placed after the false edge's
-            let (p, to) = self.fixups.pop().ok_or_else(|| Error("llvm.cond_br: no branch emitted".into()))?;
+            let (p, to) = self.fixups.pop().ok_or_else(|| Error("a conditional branch: no branch emitted".into()))?;
             if to != tt {
-                return Err(Error("llvm.cond_br: the branch is not to its true successor".into()));
+                return Err(Error("a conditional branch not to its true successor".into()));
             }
-            self.pass(&ops[1 + nt..1 + nt + nf], f)?;
+            self.pass(fa, f)?;
             self.jump_to(f);
             let here = self.asm.here();
             self.asm.patch(p, here);
-            self.pass(&ops[1..=nt], tt)?;
+            self.pass(ta, tt)?;
             self.jump_last(tt);
         }
         Ok(())
@@ -639,7 +648,7 @@ impl Lower<'_, '_> {
         Ok(temps.remove(0))
     }
 
-    fn reg_of(&mut self, v: ValueId, class: Class, temps: &mut Vec<Reg>, ftemps: &mut Vec<Reg>) -> Result<Reg, Error> {
+    fn reg_of(&mut self, v: Val, class: Class, temps: &mut Vec<Reg>, ftemps: &mut Vec<Reg>) -> Result<Reg, Error> {
         let t = if class.is_float() { Self::take(ftemps)? } else { Self::take(temps)? };
         self.read(v, t, class)
     }

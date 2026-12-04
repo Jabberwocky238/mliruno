@@ -10,7 +10,7 @@ pub struct EXTSpecConstantCompositeReplicateOp<'a> {
     pub constituent: Attribute<'a>,
 }
 
-impl crate::common::Print for EXTSpecConstantCompositeReplicateOp<'_> {
+impl crate::op::Print for EXTSpecConstantCompositeReplicateOp<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
         let (Some(name), Attribute::Type(ty), true) = (symbol_text(&self.sym_name), &self.type_, self.attrs.is_empty()) else { return self.print_generic(p) };
         p.op_name(Self::spec().name)?;
@@ -21,7 +21,7 @@ impl crate::common::Print for EXTSpecConstantCompositeReplicateOp<'_> {
     }
 }
 
-impl crate::common::Parse for EXTSpecConstantCompositeReplicateOp<'_> {
+impl crate::op::Parse for EXTSpecConstantCompositeReplicateOp<'_> {
     fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
         let sym_name = Attribute::str(&p.sym_name()?);
         p.expect("(")?;

@@ -10,7 +10,7 @@ pub struct SpecConstantCompositeOp<'a> {
     pub constituents: Attribute<'a>,
 }
 
-impl crate::common::Print for SpecConstantCompositeOp<'_> {
+impl crate::op::Print for SpecConstantCompositeOp<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
         let (Some(name), Attribute::Type(ty), Attribute::Array(parts)) = (symbol_text(&self.sym_name), &self.type_, &self.constituents) else { return self.print_generic(p) };
         if !self.attrs.is_empty() || parts.is_empty() {
@@ -24,7 +24,7 @@ impl crate::common::Print for SpecConstantCompositeOp<'_> {
     }
 }
 
-impl crate::common::Parse for SpecConstantCompositeOp<'_> {
+impl crate::op::Parse for SpecConstantCompositeOp<'_> {
     fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
         let sym_name = Attribute::str(&p.sym_name()?);
         p.expect("(")?;

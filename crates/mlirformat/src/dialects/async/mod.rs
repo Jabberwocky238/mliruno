@@ -2,11 +2,11 @@
 
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 
-use crate::common::Extended;
-use crate::common::Op;
-use crate::common::Parse;
-use crate::common::Print;
-use crate::common::Type;
+use crate::ir::Extended;
+use crate::op::Op;
+use crate::op::Parse;
+use crate::op::Print;
+use crate::ir::Type;
 use crate::mlir;
 use crate::parse::Parser;
 use crate::parse::R;

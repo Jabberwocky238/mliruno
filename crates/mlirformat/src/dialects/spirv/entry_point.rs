@@ -11,7 +11,7 @@ pub struct EntryPointOp<'a> {
     pub interface: Attribute<'a>,
 }
 
-impl crate::common::Print for EntryPointOp<'_> {
+impl crate::op::Print for EntryPointOp<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
         let (Some(model), Attribute::Array(vars)) = (case_in(&self.execution_model, "spirv.execution_model"), &self.interface) else { return self.print_generic(p) };
         if !self.attrs.is_empty() {
@@ -26,7 +26,7 @@ impl crate::common::Print for EntryPointOp<'_> {
     }
 }
 
-impl crate::common::Parse for EntryPointOp<'_> {
+impl crate::op::Parse for EntryPointOp<'_> {
     fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
         let model = p.string()?;
         let fn_ = p.attr()?;

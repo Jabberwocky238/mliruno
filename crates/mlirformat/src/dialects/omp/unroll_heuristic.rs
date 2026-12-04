@@ -10,7 +10,7 @@ pub struct UnrollHeuristicOp<'a> {
     pub applyee_ty: Type<'a>,
 }
 
-impl crate::common::Print for UnrollHeuristicOp<'_> {
+impl crate::op::Print for UnrollHeuristicOp<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
         p.op_name(Self::spec().name)?;
         p.write_char('(')?;
@@ -20,7 +20,7 @@ impl crate::common::Print for UnrollHeuristicOp<'_> {
     }
 }
 
-impl crate::common::Parse for UnrollHeuristicOp<'_> {
+impl crate::op::Parse for UnrollHeuristicOp<'_> {
     fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
         p.expect("(")?;
         let applyee = p.value()?;

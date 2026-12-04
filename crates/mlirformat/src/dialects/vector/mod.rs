@@ -2,14 +2,14 @@
 
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 
-use crate::common::Attribute;
-use crate::common::Dim;
-use crate::common::Op;
-use crate::common::Parse;
-use crate::common::Print;
-use crate::common::ShapedKind;
-use crate::common::Str;
-use crate::common::Type;
+use crate::ir::Attribute;
+use crate::ir::Dim;
+use crate::op::Op;
+use crate::op::Parse;
+use crate::op::Print;
+use crate::ir::ShapedKind;
+use crate::op::Str;
+use crate::ir::Type;
 use crate::ValueId;
 use crate::print::Printer;
 use crate::print::Sep;

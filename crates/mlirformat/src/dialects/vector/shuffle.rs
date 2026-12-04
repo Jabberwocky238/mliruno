@@ -26,7 +26,7 @@ impl Shuffle<'_> {
         }
         let mut shape = Vec::from([Dim::Static(mask.max(1) as i64)]);
         shape.extend(s.shape.iter().flatten().skip(1).cloned());
-        Some(Type::Shaped(Box::new(crate::common::Shaped { kind: ShapedKind::Vector, shape: Some(shape), elem: s.elem.clone(), extras: Vec::new() })))
+        Some(Type::Shaped(Box::new(crate::ir::Shaped { kind: ShapedKind::Vector, shape: Some(shape), elem: s.elem.clone(), extras: Vec::new() })))
     }
 }
 

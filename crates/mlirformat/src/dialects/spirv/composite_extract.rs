@@ -11,7 +11,7 @@ pub struct CompositeExtractOp<'a> {
     pub component: crate::Type<'a>,
 }
 
-impl crate::common::Print for CompositeExtractOp<'_> {
+impl crate::op::Print for CompositeExtractOp<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
         if !self.attrs.is_empty() || element_at(&self.composite_ty, &self.indices).as_ref() != Some(&self.component) {
             return self.print_generic(p);
@@ -24,7 +24,7 @@ impl crate::common::Print for CompositeExtractOp<'_> {
     }
 }
 
-impl crate::common::Parse for CompositeExtractOp<'_> {
+impl crate::op::Parse for CompositeExtractOp<'_> {
     fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
         let composite = p.value()?;
         let indices = p.attr()?;

@@ -11,7 +11,7 @@ pub struct ExecutionModeIdOp<'a> {
     pub values: Attribute<'a>,
 }
 
-impl crate::common::Print for ExecutionModeIdOp<'_> {
+impl crate::op::Print for ExecutionModeIdOp<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
         let (Some(mode), Attribute::Array(values)) = (case_in(&self.execution_mode, "spirv.execution_mode"), &self.values) else { return self.print_generic(p) };
         if !self.attrs.is_empty() || !values.iter().all(|v| matches!(v, Attribute::SymbolRef(s) if s.len() == 1)) {
@@ -26,7 +26,7 @@ impl crate::common::Print for ExecutionModeIdOp<'_> {
     }
 }
 
-impl crate::common::Parse for ExecutionModeIdOp<'_> {
+impl crate::op::Parse for ExecutionModeIdOp<'_> {
     fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
         let fn_ = p.attr()?;
         let mode = p.string()?;

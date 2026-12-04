@@ -23,7 +23,7 @@ impl Print for ExpressionOp<'_> {
         if self.do_not_inline {
             p.write_str(" noinline")?;
         }
-        let ty = crate::common::FunctionType { inputs: self.defs_ty.clone(), results: alloc::vec![self.result.clone()] };
+        let ty = crate::ir::FunctionType { inputs: self.defs_ty.clone(), results: alloc::vec![self.result.clone()] };
         write!(p, " : {ty} ")?;
         let distinct = self.defs.iter().enumerate().all(|(i, v)| !self.defs[..i].contains(v));
         if distinct { p.region_shadowing(self.region, &self.defs, None) } else { p.region(self.region, true) }?;

@@ -51,7 +51,7 @@ impl Parse for IntConstantOp<'_> {
         if negative {
             negate(&mut limbs, width);
         }
-        let value = Attribute::Int { lit: Str::Owned(limbs_text(&limbs)), ty: Some(Type::Integer { signedness: crate::common::Signedness::Unsigned, width }) };
+        let value = Attribute::Int { lit: Str::Owned(limbs_text(&limbs)), ty: Some(Type::Integer { signedness: crate::ir::Signedness::Unsigned, width }) };
         let attrs = p.opt_dict()?;
         let result = Type::try_from("!smt.int").or_else(|e| p.err(e.msg))?.owned();
         let op = IntConstantOp { value, result, attrs, loc: p.opt_loc()? };

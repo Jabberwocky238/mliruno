@@ -17,7 +17,7 @@ impl Print for TransposeOp<'_> {
         p.op_name(Self::spec().name)?;
         p.write_char(' ')?;
         p.value(self.in_)?;
-        let map = crate::dialects::hand::map_shown(p, &self.permutation).ok_or(fmt::Error)?;
+        let map = crate::op::map_shown(p, &self.permutation).ok_or(fmt::Error)?;
         write!(p, " {map}")?;
         p.attr_dict("", &self.attrs, &["permutation"])?;
         write!(p, " : {} to {}", self.in_ty, self.result)?;
@@ -33,7 +33,7 @@ impl Parse for TransposeOp<'_> {
         p.expect("->")?;
         p.ws();
         let results = p.group()?;
-        let permutation = crate::dialects::hand::map_attr(p, &alloc::format!("{dims} -> {results}"));
+        let permutation = crate::op::map_attr(p, &alloc::format!("{dims} -> {results}"));
         let attrs = p.opt_dict()?;
         p.expect(":")?;
         let in_ty = p.ty()?;

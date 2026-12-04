@@ -9,7 +9,7 @@ pub struct GraphEntryPointARMOp<'a> {
     pub interface: Attribute<'a>,
 }
 
-impl crate::common::Print for GraphEntryPointARMOp<'_> {
+impl crate::op::Print for GraphEntryPointARMOp<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
         let (Attribute::Array(vars), true) = (&self.interface, self.attrs.is_empty()) else { return self.print_generic(p) };
         p.op_name(Self::spec().name)?;
@@ -21,7 +21,7 @@ impl crate::common::Print for GraphEntryPointARMOp<'_> {
     }
 }
 
-impl crate::common::Parse for GraphEntryPointARMOp<'_> {
+impl crate::op::Parse for GraphEntryPointARMOp<'_> {
     fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
         let fn_ = p.attr()?;
         let mut vars = Vec::new();

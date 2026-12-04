@@ -21,7 +21,7 @@ pub struct CopyMemoryOp<'a> {
     pub source_ty: crate::Type<'a>,
 }
 
-impl crate::common::Print for CopyMemoryOp<'_> {
+impl crate::op::Print for CopyMemoryOp<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
         let (Some((target_class, pointee)), Some((source_class, _))) = (pointer(&self.target_ty), pointer(&self.source_ty)) else { return self.print_generic(p) };
         let Some(first) = memory_access_text(&self.memory_access, &self.alignment) else { return self.print_generic(p) };
@@ -39,7 +39,7 @@ impl crate::common::Print for CopyMemoryOp<'_> {
     }
 }
 
-impl crate::common::Parse for CopyMemoryOp<'_> {
+impl crate::op::Parse for CopyMemoryOp<'_> {
     fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
         let target_class = p.string()?;
         let target = p.value()?;

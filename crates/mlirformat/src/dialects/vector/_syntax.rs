@@ -5,8 +5,8 @@ use super::*;
 /// contraction, outer product and mask
 mod by_hand {
     use crate::affine_expr::{Expr, Map};
-    use crate::common::{Attribute, Dim, FunctionType, NamedAttr, Operation, Shaped, ShapedKind, Str, Template, Type};
-    use crate::dialects::hand::{self, by_hand, map_attr, map_shown, map_text, minor_identity, named, prop, segments, split, visible};
+    use crate::{ir::{Attribute, Dim, FunctionType, NamedAttr, Operation, Shaped, ShapedKind, Type}, op::{Str, Template}};
+    use crate::op::{self as hand, by_hand, map_attr, map_shown, map_text, minor_identity, named, prop, segments, split, visible};
     use crate::parse::{Parser, R};
     use crate::print::Printer;
     use crate::vector;
@@ -51,7 +51,7 @@ mod by_hand {
     /// dims of the source's elements where they are vectors (`getTransferMinorIdentityMap`)
     fn transfer_ranks(source: &Type<'_>, vector: &Type<'_>) -> Option<(usize, usize)> {
         let (n, k) = (rank(source)?, rank(vector)?);
-        let inner = source.shaped().filter(|s| matches!(*s.elem, Type::Shaped(ref e) if e.kind == crate::common::ShapedKind::Vector)).and_then(|s| rank(&s.elem)).unwrap_or(0);
+        let inner = source.shaped().filter(|s| matches!(*s.elem, Type::Shaped(ref e) if e.kind == crate::ir::ShapedKind::Vector)).and_then(|s| rank(&s.elem)).unwrap_or(0);
         Some((n, k.checked_sub(inner)?))
     }
 

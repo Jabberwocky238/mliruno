@@ -23,12 +23,12 @@ pub(super) fn parse_spec_operation<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a
     let yielded = Operation {
         name: Str::Borrowed("spirv.mlir.yield"),
         operands: inner.results.clone(),
-        ty: crate::common::FunctionType { inputs: results.clone(), results: Vec::new() },
+        ty: crate::ir::FunctionType { inputs: results.clone(), results: Vec::new() },
         ..Operation::default()
     };
     let region = p.empty_region();
     p.block_of(region, alloc::vec![inner, yielded]);
-    let ty = crate::common::FunctionType { inputs: Vec::new(), results };
+    let ty = crate::ir::FunctionType { inputs: Vec::new(), results };
     Ok(Operation { name: Str::Borrowed("spirv.SpecConstantOperation"), regions: alloc::vec![region], ty, ..Operation::default() })
 }
 
@@ -117,7 +117,7 @@ pub(super) fn attr_type<'a>(a: &Attribute<'a>) -> Option<crate::Type<'a>> {
     match a {
         Attribute::Bool(_) => Some(crate::Type::I1),
         Attribute::Int { ty, .. } => Some(ty.clone().unwrap_or(crate::Type::int(64))),
-        Attribute::Float { ty, .. } => Some(ty.clone().unwrap_or(crate::Type::Float(crate::common::FloatKind::F64))),
+        Attribute::Float { ty, .. } => Some(ty.clone().unwrap_or(crate::Type::Float(crate::ir::FloatKind::F64))),
         Attribute::Builtin { ty, .. } | Attribute::Extended { ty, .. } => ty.clone(),
         _ => None,
     }
@@ -182,7 +182,7 @@ pub(super) fn class_and_pointer<'a>(p: &mut Parser<'a, '_>) -> R<alloc::string::
 }
 
 /// ` bind(0, 1)` and ` built_in("..")` of the attributes, then the rest of them
-pub(super) fn write_decorations(p: &mut Printer<'_, '_>, attrs: &[crate::common::NamedAttr<'_>], elide: &[&str]) -> fmt::Result {
+pub(super) fn write_decorations(p: &mut Printer<'_, '_>, attrs: &[crate::ir::NamedAttr<'_>], elide: &[&str]) -> fmt::Result {
     let get = |n: &str| attrs.iter().find(|a| a.name == n).and_then(|a| a.value.as_ref());
     let mut elided: Vec<&str> = elide.to_vec();
     if let (Some(Attribute::Int { lit: set, .. }), Some(Attribute::Int { lit: b, .. })) = (get("descriptor_set"), get("binding")) {
@@ -199,7 +199,7 @@ pub(super) fn write_decorations(p: &mut Printer<'_, '_>, attrs: &[crate::common:
 }
 
 /// `bind(0, 1)` or `built_in("..")`, then an attribute dictionary
-pub(super) fn decorations<'a>(p: &mut Parser<'a, '_>) -> R<Vec<crate::common::NamedAttr<'a>>> {
+pub(super) fn decorations<'a>(p: &mut Parser<'a, '_>) -> R<Vec<crate::ir::NamedAttr<'a>>> {
     let mut attrs = Vec::new();
     if p.eat_kw("bind") {
         p.expect("(")?;
@@ -207,13 +207,13 @@ pub(super) fn decorations<'a>(p: &mut Parser<'a, '_>) -> R<Vec<crate::common::Na
         p.expect(",")?;
         let b = i32(p.attr()?);
         p.expect(")")?;
-        attrs.push(crate::common::NamedAttr { name: "descriptor_set".into(), value: Some(set) });
-        attrs.push(crate::common::NamedAttr { name: "binding".into(), value: Some(b) });
+        attrs.push(crate::ir::NamedAttr { name: "descriptor_set".into(), value: Some(set) });
+        attrs.push(crate::ir::NamedAttr { name: "binding".into(), value: Some(b) });
     } else if p.eat_kw("built_in") {
         p.expect("(")?;
         let b = p.attr()?;
         p.expect(")")?;
-        attrs.push(crate::common::NamedAttr { name: "built_in".into(), value: Some(b) });
+        attrs.push(crate::ir::NamedAttr { name: "built_in".into(), value: Some(b) });
     }
     attrs.extend(p.opt_dict()?);
     Ok(attrs)
@@ -232,9 +232,9 @@ pub(super) fn element_at<'t>(t: &crate::Type<'t>, indices: &Attribute<'_>) -> Op
         let Attribute::Int { lit, .. } = x else { return None };
         let i: usize = lit.parse().ok()?;
         t = match &t {
-            crate::Type::Shaped(s) if s.kind == crate::common::ShapedKind::Vector => {
+            crate::Type::Shaped(s) if s.kind == crate::ir::ShapedKind::Vector => {
                 let within = match s.shape.as_deref() {
-                    Some([crate::common::Dim::Static(n), ..]) => (i as u64) < *n as u64,
+                    Some([crate::ir::Dim::Static(n), ..]) => (i as u64) < *n as u64,
                     _ => true,
                 };
                 within.then(|| (*s.elem).clone())?
@@ -315,8 +315,8 @@ pub(super) fn successor<'a>(p: &mut Parser<'a, '_>) -> R<(crate::BlockId, Vec<cr
 pub(super) const EXTENDED: [&str; 4] = ["spirv.IAddCarry", "spirv.ISubBorrow", "spirv.SMulExtended", "spirv.UMulExtended"];
 
 /// The text of the first member of `!spirv.struct<(t, u)>`, of two members
-pub(super) fn first_member(t: &crate::common::Type<'_>) -> Option<alloc::string::String> {
-    let crate::common::Type::Extended(e) = t else { return None };
+pub(super) fn first_member(t: &crate::ir::Type<'_>) -> Option<alloc::string::String> {
+    let crate::ir::Type::Extended(e) = t else { return None };
     if e.name != "spirv.struct" {
         return None;
     }
@@ -356,7 +356,7 @@ pub(super) fn parse_extended<'a, const K: usize>(p: &mut Parser<'a, '_>) -> R<Op
     let inputs = operands.iter().map(|_| member.clone()).collect();
     let (properties, attributes) = split(p, name, Vec::new(), dict);
     let loc = p.opt_loc()?;
-    Ok(Operation { name: Str::Borrowed(name), operands, properties, attributes, ty: crate::common::FunctionType { inputs, results: alloc::vec![result] }, loc, ..Operation::default() })
+    Ok(Operation { name: Str::Borrowed(name), operands, properties, attributes, ty: crate::ir::FunctionType { inputs, results: alloc::vec![result] }, loc, ..Operation::default() })
 }
 
 pub(super) fn print_extended(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {

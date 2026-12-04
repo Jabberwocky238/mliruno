@@ -15,7 +15,7 @@ pub struct CanonicalLoopOp<'a> {
     pub cli_ty: Type<'a>,
 }
 
-impl crate::common::Print for CanonicalLoopOp<'_> {
+impl crate::op::Print for CanonicalLoopOp<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
         let args = p.entry_args(self.region);
         let Some([iv]) = args.as_deref() else { return self.print_generic(p) };
@@ -36,7 +36,7 @@ impl crate::common::Print for CanonicalLoopOp<'_> {
     }
 }
 
-impl crate::common::Parse for CanonicalLoopOp<'_> {
+impl crate::op::Parse for CanonicalLoopOp<'_> {
     fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
         let mut cli = Vec::new();
         if p.eat("(") {

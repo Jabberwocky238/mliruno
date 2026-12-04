@@ -56,9 +56,9 @@ impl Parse for WarpExecuteOnLane0Op<'_> {
         let (mut args, mut args_ty) = (Vec::new(), Vec::new());
         if p.eat_kw("args") {
             p.expect("(")?;
-            args = crate::dialects::hand::values(p)?;
+            args = crate::op::values(p)?;
             p.expect(":")?;
-            args_ty = crate::dialects::hand::types(p)?;
+            args_ty = crate::op::types(p)?;
             p.expect(")")?;
         }
         if args.len() != args_ty.len() {

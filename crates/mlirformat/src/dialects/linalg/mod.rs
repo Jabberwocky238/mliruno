@@ -2,15 +2,15 @@
 
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 
-use crate::common::Attribute;
-use crate::common::Extended;
-use crate::common::NamedAttr;
-use crate::common::Op;
-use crate::common::Operation;
-use crate::common::Parse;
-use crate::common::Print;
-use crate::common::Str;
-use crate::common::Type;
+use crate::ir::Attribute;
+use crate::ir::Extended;
+use crate::ir::NamedAttr;
+use crate::op::Op;
+use crate::ir::Operation;
+use crate::op::Parse;
+use crate::op::Print;
+use crate::op::Str;
+use crate::ir::Type;
 use crate::RegionId;
 use crate::ValueId;
 use crate::print::Printer;

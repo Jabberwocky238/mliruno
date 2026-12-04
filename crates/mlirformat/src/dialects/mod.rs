@@ -14,9 +14,6 @@ pub mod math;
 #[cfg(feature = "dialect.ub")]
 pub mod ub;
 
-// what the hand-written ops of several dialects share: each build uses what its dialects need
-#[allow(dead_code)]
-pub mod hand;
 #[cfg(feature = "dialect.affine")]
 pub mod affine;
 #[cfg(feature = "dialect.bufferization")]

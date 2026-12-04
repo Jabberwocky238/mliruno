@@ -14,7 +14,7 @@ pub struct CompositeInsertOp<'a> {
     pub result: crate::Type<'a>,
 }
 
-impl crate::common::Print for CompositeInsertOp<'_> {
+impl crate::op::Print for CompositeInsertOp<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
         if !self.attrs.is_empty() || self.result != self.composite_ty {
             return self.print_generic(p);
@@ -29,7 +29,7 @@ impl crate::common::Print for CompositeInsertOp<'_> {
     }
 }
 
-impl crate::common::Parse for CompositeInsertOp<'_> {
+impl crate::op::Parse for CompositeInsertOp<'_> {
     fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
         let object = p.value()?;
         p.expect(",")?;
