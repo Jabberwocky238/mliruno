@@ -3,6 +3,17 @@ use super::*;
 
 // ---- from scf_ops.rs ----
 
+/// `(%i, %j)`: names
+pub(super) fn ivs<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Vec<String>> {
+    p.expect("(")?;
+    let mut names = Vec::new();
+    while !p.eat(")") {
+        names.push(String::from(p.sigil('%')?));
+        p.eat(",");
+    }
+    Ok(names)
+}
+
 /// Whether `r` has at most `max` blocks, none with arguments
 pub(super) fn plain(p: &Printer<'_, '_>, r: RegionId, max: usize) -> bool {
     let blocks = p.blocks_of(r);
@@ -38,22 +49,12 @@ mod by_hand {
 
     pub fn templates() -> Vec<Template> {
         vec![
-            by_hand(scf::ForallOp::template(), parse_forall, print_forall),
-            by_hand(scf::ParallelOp::template(), parse_parallel, print_parallel),
-            by_hand(scf::InParallelOp::template(), parse_in_parallel, print_in_parallel),
+            by_hand(scf::ForallOp::template(), print_forall),
+            by_hand(scf::ParallelOp::template(), print_parallel),
+            by_hand(scf::InParallelOp::template(), print_in_parallel),
         ]
     }
 
-    /// `(%i, %j)`: names
-    fn ivs(p: &mut Parser<'_, '_>) -> R<Vec<String>> {
-        p.expect("(")?;
-        let mut names = Vec::new();
-        while !p.eat(")") {
-            names.push(String::from(p.sigil('%')?));
-            p.eat(",");
-        }
-        Ok(names)
-    }
 
     fn write_ivs(p: &mut Printer<'_, '_>, args: &[crate::BlockArg<'_>]) -> fmt::Result {
         p.write_char('(')?;
@@ -62,70 +63,6 @@ mod by_hand {
             p.value(a.value)?;
         }
         p.write_char(')')
-    }
-
-    /// The terminator `scf.forall.in_parallel` with its empty block, where the body has none
-    fn close_forall(p: &mut Parser<'_, '_>, r: RegionId) {
-        let ends = {
-            let (ir, _) = p.ir_mut();
-            ir.blocks(r).last().is_some_and(|b| ir.node(*b).ops.last().is_some_and(|o| o.name == "scf.forall.in_parallel"))
-        };
-        if ends {
-            return;
-        }
-        let inner = p.empty_region();
-        p.ensure_block(inner, "bb0");
-        p.close_region(r, "scf.forall.in_parallel");
-        let (ir, _) = p.ir_mut();
-        if let Some(&b) = ir.blocks(r).last()
-            && let Some(op) = ir.node_mut(b).ops.last_mut()
-        {
-            op.regions = vec![inner];
-        }
-    }
-
-    /// `scf.forall (%i) in (%n) [shared_outs(%o = %x) -> (t)] { .. } {..}`, or with
-    /// `= (lbs) to (ubs) step (steps)`
-    fn parse_forall<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
-        let names = ivs(p)?;
-        let n = names.len();
-        let zeros = || Attribute::DenseArray { ty: Type::int(64), values: vec![Str::Borrowed("0"); n].into() };
-        let ones = || Attribute::DenseArray { ty: Type::int(64), values: vec![Str::Borrowed("1"); n].into() };
-        let ((lb, lbs), (ub, ubs), (st, steps)) = if p.eat_kw("in") {
-            ((zeros(), Vec::new()), hand::mixed(p, "(", ")")?, (ones(), Vec::new()))
-        } else {
-            p.expect("=")?;
-            let lower = hand::mixed(p, "(", ")")?;
-            p.expect_lit("to")?;
-            let upper = hand::mixed(p, "(", ")")?;
-            p.expect_lit("step")?;
-            (lower, upper, hand::mixed(p, "(", ")")?)
-        };
-        let (out_names, outs) = if p.eat_kw("shared_outs") { hand::bindings(p)? } else { Default::default() };
-        let results = if p.eat("->") { hand::result_types(p)? } else { Vec::new() };
-        if results.len() != outs.len() {
-            return p.err("expected as many result types as shared outputs");
-        }
-        let body = p.region()?;
-        let dict = p.opt_dict()?;
-        close_forall(p, body);
-        let mut args: Vec<_> = names.into_iter().map(|n| p.new_arg(n, Type::Index, None)).collect();
-        for (name, t) in out_names.into_iter().zip(&results) {
-            args.push(p.new_arg(name, t.clone(), None));
-        }
-        p.set_entry_args(body, args);
-        let props = vec![
-            segments(&[lbs.len(), ubs.len(), steps.len(), outs.len()]),
-            hand::named("staticLowerBound", lb),
-            hand::named("staticStep", st),
-            hand::named("staticUpperBound", ub),
-        ];
-        let mut inputs: Vec<Type<'a>> = (0..lbs.len() + ubs.len() + steps.len()).map(|_| Type::Index).collect();
-        inputs.extend(results.iter().cloned());
-        let operands: Vec<ValueId> = lbs.into_iter().chain(ubs).chain(steps).chain(outs).collect();
-        let (properties, attributes) = split(p, "scf.forall", props, dict);
-        let loc = p.opt_loc()?;
-        Ok(Operation { name: Str::Borrowed("scf.forall"), operands, properties, attributes, regions: vec![body], ty: FunctionType { inputs, results }, loc, ..Operation::default() })
     }
 
     fn print_forall(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
@@ -193,42 +130,6 @@ mod by_hand {
         })())
     }
 
-    /// `scf.parallel (%i) = (%lb) to (%ub) step (%st) [init (%x)] [-> t] { .. } {..}`
-    fn parse_parallel<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
-        let names = ivs(p)?;
-        p.expect("=")?;
-        p.expect("(")?;
-        let lbs = p.list(")", |p| p.value())?;
-        p.expect_lit("to")?;
-        p.expect("(")?;
-        let ubs = p.list(")", |p| p.value())?;
-        p.expect_lit("step")?;
-        p.expect("(")?;
-        let steps = p.list(")", |p| p.value())?;
-        let inits = if p.eat_kw("init") {
-            p.expect("(")?;
-            p.list(")", |p| p.value())?
-        } else {
-            Vec::new()
-        };
-        let results = if p.eat("->") { hand::result_types(p)? } else { Vec::new() };
-        if results.len() != inits.len() {
-            return p.err("expects the same number of results as initial values");
-        }
-        let body = p.region()?;
-        let dict = p.opt_dict()?;
-        p.close_region(body, "scf.reduce");
-        let args = names.into_iter().map(|n| p.new_arg(n, Type::Index, None)).collect();
-        p.set_entry_args(body, args);
-        let props = vec![segments(&[lbs.len(), ubs.len(), steps.len(), inits.len()])];
-        let mut inputs: Vec<Type<'a>> = (0..lbs.len() + ubs.len() + steps.len()).map(|_| Type::Index).collect();
-        inputs.extend(results.iter().cloned());
-        let operands: Vec<ValueId> = lbs.into_iter().chain(ubs).chain(steps).chain(inits).collect();
-        let (properties, attributes) = split(p, "scf.parallel", props, dict);
-        let loc = p.opt_loc()?;
-        Ok(Operation { name: Str::Borrowed("scf.parallel"), operands, properties, attributes, regions: vec![body], ty: FunctionType { inputs, results }, loc, ..Operation::default() })
-    }
-
     fn print_parallel(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
         let [body] = op.regions.as_slice() else { return None };
         let [nl, nu, ns, ni] = hand::sizes(op)?[..] else { return None };
@@ -265,16 +166,6 @@ mod by_hand {
             p.attr_dict("", &attrs, &[])?;
             p.loc(&op.loc)
         })())
-    }
-
-    /// `scf.forall.in_parallel { .. }`
-    fn parse_in_parallel<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
-        let body = p.region()?;
-        p.ensure_block(body, "bb0");
-        let dict = p.opt_dict()?;
-        let (properties, attributes) = split(p, "scf.forall.in_parallel", Vec::new(), dict);
-        let loc = p.opt_loc()?;
-        Ok(Operation { name: Str::Borrowed("scf.forall.in_parallel"), properties, attributes, regions: vec![body], loc, ..Operation::default() })
     }
 
     fn print_in_parallel(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {

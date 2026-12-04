@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 /// `scf.forall.in_parallel`: terminates a `forall` block
 ///
@@ -12,9 +14,23 @@ use super::*;
 /// The result number corresponds to the position of the op in the terminator.
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("scf.forall.in_parallel", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasOnlyGraphRegion, HasParent = [ForallOp], IsTerminator, NoTerminator, ReturnLike, SingleBlock), effects())]
+#[mlir::op("scf.forall.in_parallel", custom, traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasOnlyGraphRegion, HasParent = [ForallOp], IsTerminator, NoTerminator, ReturnLike, SingleBlock), effects())]
 pub struct InParallelOp<'a> {
     pub region: RegionId,
+}
+
+/// `scf.forall.in_parallel { .. }`
+impl<'a> Parse<'a> for InParallelOp<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
+        let region = p.region()?;
+        p.ensure_block(region);
+        let dict = p.opt_dict()?;
+        let mut op = InParallelOp::default();
+        let attrs = op.take_inherent(dict);
+        let loc = p.opt_loc()?;
+        let state = InParallelOp::state(p, InParallelOpParts { region, __lifetime: core::marker::PhantomData }, attrs, loc);
+        Ok((op, state))
+    }
 }
 
 #[cfg(test)]

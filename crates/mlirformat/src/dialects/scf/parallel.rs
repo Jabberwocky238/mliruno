@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 /// `scf.parallel`: parallel for operation
 ///
@@ -56,7 +58,7 @@ use super::*;
 /// ```
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("scf.parallel", results(results), traits(AttrSizedOperandSegments, AutomaticAllocationScope, HasParallelRegion, HasRecursiveMemoryEffects, SingleBlock, SingleBlockImplicitTerminator = ReduceOp), types("lowerBound" = Tp::Index, "upperBound" = Tp::Index, "step" = Tp::Index, "initVals" = Tp::Not(&Tp::Token), "results" = Tp::Not(&Tp::Token)))]
+#[mlir::op("scf.parallel", custom, results(results), traits(AttrSizedOperandSegments, AutomaticAllocationScope, HasParallelRegion, HasRecursiveMemoryEffects, SingleBlock, SingleBlockImplicitTerminator = ReduceOp), types("lowerBound" = Tp::Index, "upperBound" = Tp::Index, "step" = Tp::Index, "initVals" = Tp::Not(&Tp::Token), "results" = Tp::Not(&Tp::Token)))]
 pub struct ParallelOp<'a> {
     #[slot(lower_bound_ty, name = "lowerBound")]
     pub lower_bound: Vec<ValueId>,
@@ -75,6 +77,42 @@ pub struct ParallelOp<'a> {
     pub step_ty: Type<'a>,
     pub init_vals_ty: Vec<Type<'a>>,
     pub results: Vec<Type<'a>>,
+}
+
+/// `scf.parallel (%i) = (lbs) to (ubs) step (steps) [init (inits) -> types] { .. } {..}`
+impl<'a> Parse<'a> for ParallelOp<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
+        let names = ivs(p)?;
+        p.expect("=")?;
+        p.expect("(")?;
+        let lbs = p.list(")", |p| p.value())?;
+        p.expect_lit("to")?;
+        p.expect("(")?;
+        let ubs = p.list(")", |p| p.value())?;
+        p.expect_lit("step")?;
+        p.expect("(")?;
+        let steps = p.list(")", |p| p.value())?;
+        let inits = if p.eat_kw("init") {
+            p.expect("(")?;
+            p.list(")", |p| p.value())?
+        } else {
+            Vec::new()
+        };
+        let results = if p.eat("->") { crate::op::result_types(p)? } else { Vec::new() };
+        if results.len() != inits.len() {
+            return p.err("expects the same number of results as initial values");
+        }
+        let args = names.into_iter().map(|n| (Str::from(n), Type::Index, None)).collect();
+        let region = p.region_with_entry(args)?;
+        let dict = p.opt_dict()?;
+        p.close_region(region, "scf.reduce")?;
+        let mut op = ParallelOp::default();
+        let attrs = op.take_inherent(dict);
+        let loc = p.opt_loc()?;
+        let parts = ParallelOpParts { lower_bound: lbs, upper_bound: ubs, step: steps, init_vals: inits, region, lower_bound_ty: Type::Index, upper_bound_ty: Type::Index, step_ty: Type::Index, init_vals_ty: results.clone(), results };
+        let state = ParallelOp::state(p, parts, attrs, loc);
+        Ok((op, state))
+    }
 }
 
 #[cfg(test)]

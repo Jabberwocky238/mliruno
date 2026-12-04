@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 /// `scf.forall`: evaluate a block multiple times in parallel
 ///
@@ -167,7 +169,7 @@ use super::*;
 /// ```
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("scf.forall", results(results), traits(AttrSizedOperandSegments, AutomaticAllocationScope, HasParallelRegion, HasRecursiveMemoryEffects, SingleBlock, SingleBlockImplicitTerminator = InParallelOp), ods("staticLowerBound" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }, "staticUpperBound" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }, "staticStep" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }), types("dynamicLowerBound" = Tp::Index, "dynamicUpperBound" = Tp::Index, "dynamicStep" = Tp::Index, "outputs" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))]), "results" = Tp::Not(&Tp::Token)))]
+#[mlir::op("scf.forall", custom, results(results), traits(AttrSizedOperandSegments, AutomaticAllocationScope, HasParallelRegion, HasRecursiveMemoryEffects, SingleBlock, SingleBlockImplicitTerminator = InParallelOp), ods("staticLowerBound" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }, "staticUpperBound" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }, "staticStep" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }), types("dynamicLowerBound" = Tp::Index, "dynamicUpperBound" = Tp::Index, "dynamicStep" = Tp::Index, "outputs" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))]), "results" = Tp::Not(&Tp::Token)))]
 pub struct ForallOp<'a> {
     #[slot(dynamic_lower_bound_ty, name = "dynamicLowerBound")]
     pub dynamic_lower_bound: Vec<ValueId>,
@@ -193,6 +195,45 @@ pub struct ForallOp<'a> {
     pub dynamic_step_ty: Type<'a>,
     pub outputs_ty: Vec<Type<'a>>,
     pub results: Vec<Type<'a>>,
+}
+
+/// `scf.forall (%i) in (%n) [shared_outs(%o = %x) -> (t)] { .. } {..}`, or with
+/// `= (lbs) to (ubs) step (steps)`
+impl<'a> Parse<'a> for ForallOp<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
+        let names = ivs(p)?;
+        let n = names.len();
+        let zeros = || Attribute::DenseArray { ty: Type::int(64), values: vec![Str::Borrowed("0"); n].into() };
+        let ones = || Attribute::DenseArray { ty: Type::int(64), values: vec![Str::Borrowed("1"); n].into() };
+        let ((lb, lbs), (ub, ubs), (st, steps)) = if p.eat_kw("in") {
+            ((zeros(), Vec::new()), crate::op::mixed(p, "(", ")")?, (ones(), Vec::new()))
+        } else {
+            p.expect("=")?;
+            let lower = crate::op::mixed(p, "(", ")")?;
+            p.expect_lit("to")?;
+            let upper = crate::op::mixed(p, "(", ")")?;
+            p.expect_lit("step")?;
+            (lower, upper, crate::op::mixed(p, "(", ")")?)
+        };
+        let (out_names, outs) = if p.eat_kw("shared_outs") { crate::op::bindings(p)? } else { Default::default() };
+        let results = if p.eat("->") { crate::op::result_types(p)? } else { Vec::new() };
+        if results.len() != outs.len() {
+            return p.err("expected as many result types as shared outputs");
+        }
+        let mut args: Vec<(Str<'a>, Type<'a>, Option<Str<'a>>)> = names.into_iter().map(|n| (Str::from(n), Type::Index, None)).collect();
+        for (name, t) in out_names.into_iter().zip(&results) {
+            args.push((Str::from(name), t.clone(), None));
+        }
+        let region = p.region_with_entry(args)?;
+        let dict = p.opt_dict()?;
+        p.close_region(region, "scf.forall.in_parallel")?;
+        let mut op = ForallOp { static_lower_bound: lb, static_upper_bound: ub, static_step: st, ..Default::default() };
+        let attrs = op.take_inherent(dict);
+        let loc = p.opt_loc()?;
+        let parts = ForallOpParts { dynamic_lower_bound: lbs, dynamic_upper_bound: ubs, dynamic_step: steps, outputs: outs, region, dynamic_lower_bound_ty: Type::Index, dynamic_upper_bound_ty: Type::Index, dynamic_step_ty: Type::Index, outputs_ty: results.clone(), results };
+        let state = ForallOp::state(p, parts, attrs, loc);
+        Ok((op, state))
+    }
 }
 
 #[cfg(test)]

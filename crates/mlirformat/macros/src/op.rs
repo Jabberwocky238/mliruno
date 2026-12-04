@@ -756,7 +756,7 @@ impl OpArgs {
                 quote!(.region())
             });
         }
-        let parts_doc = format!("The operands, result types, successors, regions and type variables of `{}` (its properties are the op's own fields): what [`{ty}::state`] makes its groups of", self.name);
+        let parts_doc = format!("The operands, result types, successors, regions and type variables of `{}` (its properties are the op's own fields): what [`{ty}::state`] makes its groups of", self.name.value());
         let parts_struct = quote! {
             #[doc = #parts_doc]
             #[allow(clippy::type_complexity)]
@@ -776,6 +776,20 @@ impl OpArgs {
                     state.attrs = attrs;
                     state.loc = loc;
                     state
+                }
+
+                /// The attributes of `dict` that are this op's properties (a custom form's attribute
+                /// dictionary may write them) set on it, as MLIR's `setInherentAttr` does: one not of
+                /// its property's kind is dropped. The rest are its discardable attributes.
+                pub fn take_inherent(&mut self, dict: ::mlirformat::__Vec<::mlircontext::NamedAttr<#lt>>) -> ::mlirformat::__Vec<::mlircontext::NamedAttr<#lt>> {
+                    let mut rest = ::mlirformat::__Vec::new();
+                    for a in dict {
+                        match <Self as ::mlirformat::Op<#lt>>::set_prop(self, &a.name, a.value.clone()) {
+                            ::core::result::Result::Ok(true) | ::core::result::Result::Err(_) => {}
+                            ::core::result::Result::Ok(false) => rest.push(a),
+                        }
+                    }
+                    rest
                 }
             }
         };
