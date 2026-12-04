@@ -195,6 +195,19 @@ const fn closer(c: u8) -> u8 {
     }
 }
 
+/// Reads the text `src` (a module, or ops of an implicit one) into an SSA of the registry `O`, with the
+/// attribute aliases it defines (`#map = ..`), which [`print`](crate::print) writes back
+pub fn parse<'a, O: crate::Registry<'a>>(src: &'a str) -> R<(SSA<'a, O>, Vec<(String, String)>)> {
+    let mut p = Parser::<'a, '_, O>::new(src);
+    p.module().map_err(|e| e.placed(src))?;
+    p.ws();
+    if p.pos != src.len() {
+        return p.err("unexpected trailing input").map_err(|e| e.placed(src));
+    }
+    let aliases = core::mem::take(&mut p.aliases);
+    Ok((p.into_ssa().map_err(|e| e.placed(src))?, aliases))
+}
+
 impl<'a, 'd, O: crate::Registry<'a>> Parser<'a, 'd, O> {
     /// How many results the op being read is written with (`%a, %b:2 = ` is 3); 0 where none
     /// are named. Read it before the op's regions: an op in them is read after.

@@ -8,12 +8,16 @@
 
 use proc_macro2::TokenStream as Ts;
 use quote::quote;
-use syn::{Error, Fields, Ident, ItemEnum, Type};
+use quote::format_ident;
+use syn::{Attribute, Error, Fields, Ident, ItemEnum, Type};
 
 pub fn expand(e: ItemEnum) -> syn::Result<Ts> {
     let lt = e.generics.lifetimes().next().map(|l| l.lifetime.clone()).ok_or_else(|| Error::new_spanned(&e.ident, "a registry takes its ops' lifetime: `Ops<'a>`"))?;
+    // a variant's `#[cfg(..)]` (a dialect behind its feature) goes on everything written for it
     let mut vs: Vec<(&Ident, &Type)> = Vec::new();
+    let mut cfgs: Vec<Vec<&Attribute>> = Vec::new();
     for v in &e.variants {
+        cfgs.push(v.attrs.iter().filter(|a| a.path().is_ident("cfg")).collect());
         match &v.fields {
             Fields::Unnamed(f) if f.unnamed.len() == 1 => vs.push((&v.ident, &f.unnamed[0].ty)),
             _ => return Err(Error::new_spanned(v, "each variant holds one dialect: `Cf(CfDialect<'a>)`")),
@@ -23,10 +27,10 @@ pub fn expand(e: ItemEnum) -> syn::Result<Ts> {
     let (ig, tg, wc) = e.generics.split_for_impl();
     let sets: Vec<(&Ident, &Type)> = vs.clone();
     let tys: Vec<&Type> = sets.iter().map(|(_, t)| *t).collect();
-    let format = tys.iter().map(|t| quote!(if let ::core::option::Option::Some(f) = <#t as ::mlirformat::Registry<#lt>>::format_of(name) { return ::core::option::Option::Some(f); }));
-    let parse = sets.iter().map(|(v, t)| quote!(if let ::core::option::Option::Some(r) = <#t as ::mlirformat::Registry<#lt>>::parse_custom(name, p) { return ::core::option::Option::Some(r.map(|(d, new)| (Self::#v(d), new))); }));
-    let from_props = sets.iter().map(|(v, t)| quote!(if let ::core::option::Option::Some(r) = <#t as ::mlirformat::Registry<#lt>>::from_props(name, f) { return ::core::option::Option::Some(r.map(Self::#v)); }));
-    let arms = |call: Ts| -> Vec<Ts> { sets.iter().map(|(v, t)| quote!(Self::#v(x) => <#t as ::mlirformat::Registry<#lt>>::#call)).collect() };
+    let format = tys.iter().zip(&cfgs).map(|(t, c)| quote!(#(#c)* if let ::core::option::Option::Some(f) = <#t as ::mlirformat::Registry<#lt>>::format_of(name) { return ::core::option::Option::Some(f); }));
+    let parse = sets.iter().zip(&cfgs).map(|((v, t), c)| quote!(#(#c)* if let ::core::option::Option::Some(r) = <#t as ::mlirformat::Registry<#lt>>::parse_custom(name, p) { return ::core::option::Option::Some(r.map(|(d, new)| (Self::#v(d), new))); }));
+    let from_props = sets.iter().zip(&cfgs).map(|((v, t), c)| quote!(#(#c)* if let ::core::option::Option::Some(r) = <#t as ::mlirformat::Registry<#lt>>::from_props(name, f) { return ::core::option::Option::Some(r.map(Self::#v)); }));
+    let arms = |call: Ts| -> Vec<Ts> { sets.iter().zip(&cfgs).map(|((v, t), c)| quote!(#(#c)* Self::#v(x) => <#t as ::mlirformat::Registry<#lt>>::#call)).collect() };
     let (results_named, args_named) = (arms(quote!(result_names(x, ssa, op))), arms(quote!(arg_names(x, ssa, op, region, args))));
     let (props, prop, set_prop, print, verify, verify_regions) = (
         arms(quote!(props(x))),
@@ -36,10 +40,12 @@ pub fn expand(e: ItemEnum) -> syn::Result<Ts> {
         arms(quote!(verify(x, cx, op))),
         arms(quote!(verify_regions(x, cx, op))),
     );
-    let vt = tys.iter().map(|t| quote!(if let ::core::option::Option::Some(r) = <#t as ::mlirformat::Registry<#lt>>::verify_type(cx, t) { return ::core::option::Option::Some(r); }));
-    let va = tys.iter().map(|t| quote!(if let ::core::option::Option::Some(r) = <#t as ::mlirformat::Registry<#lt>>::verify_attr(cx, a) { return ::core::option::Option::Some(r); }));
-        let spec_arms = sets.iter().map(|(v, _)| quote!(Self::#v(d) => ::mlircontext::Registry::spec(d)));
-    let embeds = sets.iter().map(|(v, t)| quote! {
+    let vt = tys.iter().zip(&cfgs).map(|(t, c)| quote!(#(#c)* if let ::core::option::Option::Some(r) = <#t as ::mlirformat::Registry<#lt>>::verify_type(cx, t) { return ::core::option::Option::Some(r); }));
+    let va = tys.iter().zip(&cfgs).map(|(t, c)| quote!(#(#c)* if let ::core::option::Option::Some(r) = <#t as ::mlirformat::Registry<#lt>>::verify_attr(cx, a) { return ::core::option::Option::Some(r); }));
+    let spec_arms = sets.iter().zip(&cfgs).map(|((v, _), c)| quote!(#(#c)* Self::#v(d) => ::mlircontext::Registry::spec(d)));
+    let specs = tys.iter().zip(&cfgs).map(|(t, c)| quote!(#(#c)* out.extend(<#t as ::mlircontext::Registry>::specs());));
+    let embeds = sets.iter().zip(&cfgs).map(|((v, t), c)| quote! {
+        #(#c)*
         #[allow(unreachable_patterns)]
         impl #ig ::mlirformat::Embed<#t> for #name #tg #wc {
             #[inline]
@@ -60,10 +66,31 @@ pub fn expand(e: ItemEnum) -> syn::Result<Ts> {
             }
         }
     });
-    let dialects = tys.iter().rev().fold(quote!(()), |rest, t| quote!((#t, #rest)));
+    // the type list of its dialects, `(D1, (D2, ()))`: a chain of aliases, each with its dialect
+    // where its `cfg` holds and without it where not
+    let link = |i: usize| format_ident!("__{}Dialects{}", name, i);
+    let mut chain = Vec::new();
+    for (i, (t, c)) in tys.iter().zip(&cfgs).enumerate() {
+        let (here, next) = (link(i), link(i + 1));
+        if c.is_empty() {
+            chain.push(quote!(#[doc(hidden)] #[allow(non_camel_case_types)] type #here<#lt> = (#t, #next<#lt>);));
+        } else {
+            let preds = c.iter().map(|a| a.parse_args::<Ts>()).collect::<syn::Result<Vec<_>>>()?;
+            chain.push(quote! {
+                #[doc(hidden)] #[allow(non_camel_case_types)] #[cfg(all(#(#preds),*))] type #here<#lt> = (#t, #next<#lt>);
+                #[doc(hidden)] #[allow(non_camel_case_types)] #[cfg(not(all(#(#preds),*)))] type #here<#lt> = #next<#lt>;
+            });
+        }
+    }
+    let end = link(tys.len());
+    chain.push(quote!(#[doc(hidden)] #[allow(non_camel_case_types)] type #end<#lt> = ();));
+    let first = link(0);
+    let dialects = quote!(#first<#lt>);
     Ok(quote! {
         #[derive(::core::clone::Clone, ::core::cmp::PartialEq, ::core::fmt::Debug)]
         #e
+
+        #(#chain)*
 
         impl #ig ::mlircontext::Registry for #name #tg #wc {
             #[inline]
@@ -73,7 +100,7 @@ pub fn expand(e: ItemEnum) -> syn::Result<Ts> {
 
             fn specs() -> ::mlirformat::__Vec<&'static ::mlircontext::OpSpec> {
                 let mut out = ::mlirformat::__Vec::new();
-                #(out.extend(<#tys as ::mlircontext::Registry>::specs());)*
+                #(#specs)*
                 out
             }
         }
