@@ -258,5 +258,85 @@ mod cases {
 
 "#,
         }
+        reject_verify mma_sp_sync_cover_4 {
+            input: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<struct<(f32, f32, f32, f32)> (vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, f32, f32, f32, f32, i32)>, linkage = #llvm.linkage<external>, sym_name = "nvvm_mma_sp_m16n8k16_f16_f32", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: vector<2xf16>, %arg1: vector<2xf16>, %arg2: vector<2xf16>, %arg3: vector<2xf16>, %arg4: f32, %arg5: f32, %arg6: f32, %arg7: f32, %arg8: i32):
+    %0 = "llvm.mlir.constant"() <{value = 0 : i32}> : () -> i32
+    %1 = "nvvm.mma.sp.sync"(%arg0, %arg1, %arg2, %arg3, %arg4, %arg5, %arg6, %arg7, %arg8, %0) <{multiplicandBPtxType = #nvvm.mma_type<f16>, operandSegmentSizes = array<i32: 2, 2, 4, 1, 1>, shape = #nvvm.shape<m = 16, n = 8, k = 16>}> : (vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, f32, f32, f32, f32, i32, i32) -> !llvm.struct<(f32, f32, f32, f32)>
+    "llvm.return"(%1) : (!llvm.struct<(f32, f32, f32, f32)>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"bad_optional_access was thrown in -fno-exceptions modePLEASE submit a bug report to https://github.com/llvm/llvm-project/issues/ and include the crash backtrace and instructions to reproduce the bug.
+Stack dump:
+0.	Program arguments: /Users/jw238/llvm-project/build-mlir/bin/mlir-opt -
+Stack dump without symbol names (ensure you have llvm-symbolizer in your PATH or set the environment var `LLVM_SYMBOLIZER_PATH` to point to it):
+0  mlir-opt                 0x0000000105121d74 llvm::sys::PrintStackTrace(llvm::raw_ostream&, int) + 56
+1  mlir-opt                 0x000000010511f3f4 llvm::sys::RunSignalHandlers() + 172
+2  mlir-opt                 0x0000000105122850 SignalHandler(int, __siginfo*, void*) + 328
+3  libsystem_platform.dylib 0x0000000189769744 _sigtramp + 56
+4  libsystem_pthread.dylib  0x000000018975f8d8 pthread_kill + 296
+5  libsystem_c.dylib        0x0000000189665978 abort + 148
+6  libc++.1.dylib           0x00000001896955dc std::__1::__libcpp_verbose_abort(char const*, ...) + 92
+7  mlir-opt                 0x000000010516cecc bool std::__1::__lexicographical_compare[abi:nqn210106]<unsigned long long const, std::__1::__identity, std::__1::__identity, std::__1::__less<void, void>, 0>(unsigned long long const*, unsigned long long const*, unsigned long long const*, unsigned long long const*, std::__1::__less<void, void>&, std::__1::__identity&, std::__1::__identity&) + 0
+8  mlir-opt                 0x0000000107f52bc0 mlir::NVVM::MmaSpOp::verify() + 9220
+9  mlir-opt                 0x00000001082539d8 mlir::Op<mlir::NVVM::MmaSpOp, mlir::OpTrait::ZeroRegions, mlir::OpTrait::OneResult, mlir::OpTrait::OneTypedResult<mlir::Type>::Impl, mlir::OpTrait::ZeroSuccessors, mlir::OpTrait::AtLeastNOperands<2u>::Impl, mlir::OpTrait::AttrSizedOperandSegments, mlir::OpTrait::OpInvariants, mlir::BytecodeOpInterface::Trait>::verifyInvariants(mlir::Operation*) + 120
+10 mlir-opt                 0x0000000109c779c4 (anonymous namespace)::OperationVerifier::verifyOpAndDominance(mlir::Operation&) + 2864
+11 mlir-opt                 0x0000000109c77bb4 (anonymous namespace)::OperationVerifier::verifyOpAndDominance(mlir::Operation&) + 3360
+12 mlir-opt                 0x0000000109c77bb4 (anonymous namespace)::OperationVerifier::verifyOpAndDominance(mlir::Operation&) + 3360
+13 mlir-opt                 0x0000000109c76e80 mlir::verify(mlir::Operation*, bool) + 68
+14 mlir-opt                 0x0000000109b8a518 mlir::parseAsmSourceFile(llvm::SourceMgr const&, mlir::Block*, mlir::ParserConfig const&, mlir::AsmParserState*, mlir::AsmParserCodeCompleteContext*) + 3116
+15 mlir-opt                 0x0000000109b5eef0 mlir::parseSourceFile(std::__1::shared_ptr<llvm::SourceMgr> const&, mlir::Block*, mlir::ParserConfig const&, mlir::LocationAttr*) + 272
+16 mlir-opt                 0x00000001051802e8 mlir::parseSourceFileForTool(std::__1::shared_ptr<llvm::SourceMgr> const&, mlir::ParserConfig const&, bool) + 100
+17 mlir-opt                 0x000000010517f75c performActions(llvm::raw_ostream&, std::__1::shared_ptr<llvm::SourceMgr> const&, mlir::MLIRContext*, mlir::MlirOptMainConfig const&) + 400
+18 mlir-opt                 0x000000010517f538 llvm::LogicalResult llvm::function_ref<llvm::LogicalResult (std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, llvm::MemoryBufferRef const&, llvm::raw_ostream&)>::callback_fn<mlir::MlirOptMain(llvm::raw_ostream&, std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, mlir::DialectRegistry&, mlir::MlirOptMainConfig const&)::$_0>(long, std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, llvm::MemoryBufferRef const&, llvm::raw_ostream&) + 712
+19 mlir-opt                 0x0000000109c84d44 mlir::splitAndProcessBuffer(std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, llvm::function_ref<llvm::LogicalResult (std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, llvm::MemoryBufferRef const&, llvm::raw_ostream&)>, llvm::raw_ostream&, llvm::StringRef, llvm::StringRef) + 268
+20 mlir-opt                 0x0000000105178ae4 mlir::MlirOptMain(llvm::raw_ostream&, std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, mlir::DialectRegistry&, mlir::MlirOptMainConfig const&) + 456
+21 mlir-opt                 0x0000000105178fc4 mlir::MlirOptMain(int, char**, llvm::StringRef, llvm::StringRef, mlir::DialectRegistry&) + 388
+22 mlir-opt                 0x0000000105179234 mlir::MlirOptMain(int, char**, llvm::StringRef, mlir::DialectRegistry&) + 212
+23 mlir-opt                 0x0000000104e2d970 main + 160
+24 dyld                     0x00000001893944e4 start + 6992"#,
+        }
+        reject_verify mma_sp_sync_cover_5 {
+            input: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<struct<(f32, f32, f32, f32)> (vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, f32, f32, f32, f32, i32)>, linkage = #llvm.linkage<external>, sym_name = "nvvm_mma_sp_m16n8k16_f16_f32", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: vector<2xf16>, %arg1: vector<2xf16>, %arg2: vector<2xf16>, %arg3: vector<2xf16>, %arg4: f32, %arg5: f32, %arg6: f32, %arg7: f32, %arg8: i32):
+    %0 = "llvm.mlir.constant"() <{value = 0 : i32}> : () -> i32
+    %1 = "nvvm.mma.sp.sync"(%arg2, %arg3, %arg4, %arg5, %arg6, %arg7, %arg8, %0) <{multiplicandAPtxType = #nvvm.mma_type<f16>, multiplicandBPtxType = #nvvm.mma_type<f16>, operandSegmentSizes = array<i32: 0, 2, 4, 1, 1>, shape = #nvvm.shape<m = 16, n = 8, k = 16>}> : (vector<2xf16>, vector<2xf16>, f32, f32, f32, f32, i32, i32) -> !llvm.struct<(f32, f32, f32, f32)>
+    "llvm.return"(%1) : (!llvm.struct<(f32, f32, f32, f32)>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'nvvm.mma.sp.sync' op Could not match types for the A operands; expected one of 2xvector<2xf16> but got "#,
+        }
+        reject_verify mma_sp_sync_cover_6 {
+            input: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<struct<(f32, f32, f32, f32)> (vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, f32, f32, f32, f32, i32)>, linkage = #llvm.linkage<external>, sym_name = "nvvm_mma_sp_m16n8k16_f16_f32", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: vector<2xf16>, %arg1: vector<2xf16>, %arg2: vector<2xf16>, %arg3: vector<2xf16>, %arg4: f32, %arg5: f32, %arg6: f32, %arg7: f32, %arg8: i32):
+    %0 = "llvm.mlir.constant"() <{value = 0 : i32}> : () -> i32
+    %1 = "nvvm.mma.sp.sync"(%arg0, %arg1, %arg4, %arg5, %arg6, %arg7, %arg8, %0) <{multiplicandAPtxType = #nvvm.mma_type<f16>, multiplicandBPtxType = #nvvm.mma_type<f16>, operandSegmentSizes = array<i32: 2, 0, 4, 1, 1>, shape = #nvvm.shape<m = 16, n = 8, k = 16>}> : (vector<2xf16>, vector<2xf16>, f32, f32, f32, f32, i32, i32) -> !llvm.struct<(f32, f32, f32, f32)>
+    "llvm.return"(%1) : (!llvm.struct<(f32, f32, f32, f32)>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'nvvm.mma.sp.sync' op Could not match types for the B operands; expected one of 2xvector<2xf16> but got "#,
+        }
+        reject_verify mma_sp_sync_cover_7 {
+            input: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<struct<(f32, f32, f32, f32)> (vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, f32, f32, f32, f32, i32)>, linkage = #llvm.linkage<external>, sym_name = "nvvm_mma_sp_m16n8k16_f16_f32", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: vector<2xf16>, %arg1: vector<2xf16>, %arg2: vector<2xf16>, %arg3: vector<2xf16>, %arg4: f32, %arg5: f32, %arg6: f32, %arg7: f32, %arg8: i32):
+    %0 = "llvm.mlir.constant"() <{value = 0 : i32}> : () -> i32
+    %1 = "nvvm.mma.sp.sync"(%arg0, %arg1, %arg2, %arg3, %arg8, %0) <{multiplicandAPtxType = #nvvm.mma_type<f16>, multiplicandBPtxType = #nvvm.mma_type<f16>, operandSegmentSizes = array<i32: 2, 2, 0, 1, 1>, shape = #nvvm.shape<m = 16, n = 8, k = 16>}> : (vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, i32, i32) -> !llvm.struct<(f32, f32, f32, f32)>
+    "llvm.return"(%1) : (!llvm.struct<(f32, f32, f32, f32)>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'nvvm.mma.sp.sync' op ctype does not match dtype"#,
+        }
     }
 }

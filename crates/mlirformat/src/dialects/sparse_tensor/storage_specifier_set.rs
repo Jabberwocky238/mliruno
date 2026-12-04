@@ -120,5 +120,18 @@ module {
 
 "#,
         }
+        reject_verify storage_specifier_set_cover_0 {
+            input: r#"#sparse = #sparse_tensor.encoding<{ map = (d0) -> (d0 : compressed) }>
+"builtin.module"() ({
+  "func.func"() <{function_type = (!sparse_tensor.storage_specifier<#sparse>, index) -> !sparse_tensor.storage_specifier<#sparse>, sym_name = "sparse_set_md"}> ({
+  ^bb0(%arg0: !sparse_tensor.storage_specifier<#sparse>, %arg1: index):
+    %0 = "sparse_tensor.storage_specifier.set"(%arg0, %arg1) <{specifierKind = #sparse_tensor<kind lvl_sz>}> : (!sparse_tensor.storage_specifier<#sparse>, index) -> !sparse_tensor.storage_specifier<#sparse>
+    "func.return"(%0) : (!sparse_tensor.storage_specifier<#sparse>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"missing level argument"#,
+        }
     }
 }

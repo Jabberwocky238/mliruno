@@ -149,5 +149,17 @@ mod tests {
 "#,
             error: r#"'spirv.ImageWrite' op failed to verify that the texel component type must match the image sampled type"#,
         }
+        reject_verify imagewrite_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!spirv.image<f32, Dim2D, NoDepth, NonArrayed, SingleSampled, NoSampler, Rgba16>, vector<2xsi32>, f32) -> (), sym_name = "image_write_scalar_texel"}> ({
+  ^bb0(%arg0: !spirv.image<f32, Dim2D, NoDepth, NonArrayed, SingleSampled, NoSampler, Rgba16>, %arg1: vector<2xsi32>, %arg2: f32):
+    "spirv.ImageWrite"(%arg0, %arg1, %arg2, %arg0) : (!spirv.image<f32, Dim2D, NoDepth, NonArrayed, SingleSampled, NoSampler, Rgba16>, vector<2xsi32>, f32, !spirv.image<f32, Dim2D, NoDepth, NonArrayed, SingleSampled, NoSampler, Rgba16>) -> ()
+    "spirv.Return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"the Image Operands should encode what operands follow, as per Image Operands"#,
+        }
     }
 }

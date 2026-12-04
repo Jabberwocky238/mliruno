@@ -341,5 +341,22 @@ mod tests {
 
 "#,
         }
+        reject_verify copyout_cover_3 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<1xi32>) -> (), sym_name = "serial_fallback_none_wait"}> ({
+  ^bb0(%arg0: memref<1xi32>):
+    %0 = "arith.constant"() <{value = 7 : i32}> : () -> i32
+    %1 = "acc.copyin"(%arg0) <{dataClause = #acc<data_clause acc_copyin>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = i32}> : (memref<1xi32>) -> memref<1xi32>
+    "acc.serial"(%0, %1) <{hasWaitDevnum = [false], operandSegmentSizes = array<i32: 0, 1, 0, 0, 0, 0, 0, 1>, waitOnly = [], waitOperandsDeviceType = [#acc.device_type<none>], waitOperandsSegments = array<i32: 1>}> ({
+      "acc.yield"() : () -> ()
+    }) : (i32, memref<1xi32>) -> ()
+    "acc.copyout"(%1, %arg0, %arg0) <{dataClause = #acc<data_clause acc_copyout>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 1, 1, 0>, structured = true, varType = i32}> : (memref<1xi32>, memref<1xi32>, memref<1xi32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'acc.copyout' op operand #2 must be variadic of Type for representing acc data clause bounds information, but got 'memref<1xi32>'"#,
+        }
     }
 }

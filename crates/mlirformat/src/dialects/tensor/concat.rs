@@ -109,5 +109,17 @@ mod tests {
 
 "#,
         }
+        reject_verify concat_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<8xf32>) -> tensor<16xf32>, sym_name = "tensor.concat"}> ({
+  ^bb0(%arg0: tensor<8xf32>):
+    %0 = "tensor.concat"() <{dim = 0 : i64}> : () -> tensor<16xf32>
+    "func.return"(%0) : (tensor<16xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'tensor.concat' op requires at least one input"#,
+        }
     }
 }

@@ -291,5 +291,19 @@ mod tests {
 
 "#,
         }
+        reject_verify delete_cover_4 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<f32>, i1) -> (), sym_name = "testexitdataop"}> ({
+  ^bb0(%arg0: memref<f32>, %arg1: i1):
+    %0 = "acc.getdeviceptr"(%arg0) <{dataClause = #acc<data_clause acc_getdeviceptr>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = f32}> : (memref<f32>) -> memref<f32>
+    "acc.exit_data"(%arg1, %0) <{operandSegmentSizes = array<i32: 1, 0, 0, 0, 1>}> : (i1, memref<f32>) -> ()
+    "acc.delete"(%0, %arg0) <{dataClause = #acc<data_clause acc_delete>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 1, 0>, structured = true}> : (memref<f32>, memref<f32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'acc.delete' op operand #1 must be variadic of Type for representing acc data clause bounds information, but got 'memref<f32>'"#,
+        }
     }
 }

@@ -68,5 +68,20 @@ mod cases {
 
 "#,
         }
+        reject_verify subscript_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!emitc.array<4x8xf32>, !emitc.ptr<i32>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !emitc.array<4x8xf32>, %arg1: !emitc.ptr<i32>):
+    %0 = "index.constant"() <{value = 1 : index}> : () -> index
+    %1 = "index.constant"() <{value = 7 : index}> : () -> index
+    %2 = "emitc.subscript"(%arg0) : (!emitc.array<4x8xf32>) -> !emitc.lvalue<f32>
+    %3 = "emitc.subscript"(%arg1, %0) : (!emitc.ptr<i32>, index) -> !emitc.lvalue<i32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'emitc.subscript' op on array operand requires number of indices (0) to match the rank of the array type (2)"#,
+        }
     }
 }

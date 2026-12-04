@@ -109,5 +109,38 @@ mod tests {
 
 "#,
         }
+        reject_verify binary_cover_1 {
+            input: r#""builtin.module"() ({
+  "gpu.binary"() <{objects = [#gpu.object<#nvvm.target, "0">, #gpu.object<#nvvm.target, "1">], sym_name = "kernel_module"}> : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"PLEASE submit a bug report to https://github.com/llvm/llvm-project/issues/ and include the crash backtrace and instructions to reproduce the bug.
+Stack dump:
+0.	Program arguments: /Users/jw238/llvm-project/build-mlir/bin/mlir-opt -
+Stack dump without symbol names (ensure you have llvm-symbolizer in your PATH or set the environment var `LLVM_SYMBOLIZER_PATH` to point to it):
+0  mlir-opt                 0x0000000102c99d74 llvm::sys::PrintStackTrace(llvm::raw_ostream&, int) + 56
+1  mlir-opt                 0x0000000102c973f4 llvm::sys::RunSignalHandlers() + 172
+2  mlir-opt                 0x0000000102c9a850 SignalHandler(int, __siginfo*, void*) + 328
+3  libsystem_platform.dylib 0x0000000189769744 _sigtramp + 56
+4  mlir-opt                 0x0000000107732840 (anonymous namespace)::AliasInitializer::visit(mlir::Attribute, bool, bool) + 224
+5  mlir-opt                 0x0000000107732840 (anonymous namespace)::AliasInitializer::visit(mlir::Attribute, bool, bool) + 224
+6  mlir-opt                 0x0000000105ff76fc mlir::gpu::BinaryOp::print(mlir::OpAsmPrinter&) + 464
+7  mlir-opt                 0x00000001060a923c mlir::RegisteredOperationName::Model<mlir::gpu::BinaryOp>::printAssembly(mlir::Operation*, mlir::OpAsmPrinter&, llvm::StringRef) + 60
+8  mlir-opt                 0x0000000107733224 (anonymous namespace)::DummyAliasOperationPrinter::print(mlir::Block*, bool, bool) + 236
+9  mlir-opt                 0x00000001077311dc (anonymous namespace)::DummyAliasOperationPrinter::printRegion(mlir::Region&, bool, bool, bool) + 64
+10 mlir-opt                 0x000000010777e2f0 mlir::ModuleOp::print(mlir::OpAsmPrinter&) + 412
+11 mlir-opt                 0x000000010777f4a0 mlir::RegisteredOperationName::Model<mlir::ModuleOp>::printAssembly(mlir::Operation*, mlir::OpAsmPrinter&, llvm::StringRef) + 60
+12 mlir-opt                 0x000000010772d020 mlir::detail::AsmStateImpl::initializeAliases(mlir::Operation*) + 308
+13 mlir-opt                 0x000000010772bf8c mlir::Operation::print(llvm::raw_ostream&, mlir::AsmState&) + 168
+14 mlir-opt                 0x0000000102cf8174 performActions(llvm::raw_ostream&, std::__1::shared_ptr<llvm::SourceMgr> const&, mlir::MLIRContext*, mlir::MlirOptMainConfig const&) + 2984
+15 mlir-opt                 0x0000000102cf7538 llvm::LogicalResult llvm::function_ref<llvm::LogicalResult (std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, llvm::MemoryBufferRef const&, llvm::raw_ostream&)>::callback_fn<mlir::MlirOptMain(llvm::raw_ostream&, std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, mlir::DialectRegistry&, mlir::MlirOptMainConfig const&)::$_0>(long, std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, llvm::MemoryBufferRef const&, llvm::raw_ostream&) + 712
+16 mlir-opt                 0x00000001077fcd44 mlir::splitAndProcessBuffer(std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, llvm::function_ref<llvm::LogicalResult (std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, llvm::MemoryBufferRef const&, llvm::raw_ostream&)>, llvm::raw_ostream&, llvm::StringRef, llvm::StringRef) + 268
+17 mlir-opt                 0x0000000102cf0ae4 mlir::MlirOptMain(llvm::raw_ostream&, std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, mlir::DialectRegistry&, mlir::MlirOptMainConfig const&) + 456
+18 mlir-opt                 0x0000000102cf0fc4 mlir::MlirOptMain(int, char**, llvm::StringRef, llvm::StringRef, mlir::DialectRegistry&) + 388
+19 mlir-opt                 0x0000000102cf1234 mlir::MlirOptMain(int, char**, llvm::StringRef, mlir::DialectRegistry&) + 212
+20 mlir-opt                 0x00000001029a5970 main + 160
+21 dyld                     0x00000001893944e4 start + 6992"#,
+        }
     }
 }

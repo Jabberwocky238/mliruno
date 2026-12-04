@@ -302,5 +302,18 @@ gpu.func @load_0D_memref_unsupported(%source: memref<f16>) -> vector<f16> {
 
 "#,
         }
+        reject_verify transfer_read_cover_0 {
+            input: r#"#map = affine_map<(d0) -> ()>
+"builtin.module"() ({
+  "func.func"() <{function_type = (memref<4xf32>, index, f32) -> vector<f32>, sym_name = "negative_size1_rank0"}> ({
+  ^bb0(%arg0: memref<4xf32>, %arg1: index, %arg2: f32):
+    %0 = "vector.transfer_read"(%arg0, %arg1, %arg2, %arg0) <{in_bounds = [], operandSegmentSizes = array<i32: 1, 1, 1, 1>, permutation_map = #map}> : (memref<4xf32>, index, f32, memref<4xf32>) -> vector<f32>
+    "func.return"(%0) : (vector<f32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'vector.transfer_read' op operand #3 must be vector of 1-bit signless integer values, but got 'memref<4xf32>'"#,
+        }
     }
 }

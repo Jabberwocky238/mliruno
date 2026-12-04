@@ -200,5 +200,18 @@ module {
 
 "#,
         }
+        reject_verify assemble_cover_0 {
+            input: r#"#sparse = #sparse_tensor.encoding<{ map = (d0) -> (d0 : compressed), posWidth = 32, crdWidth = 32 }>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<2xi32>, tensor<6x1xi32>, tensor<6xf64>) -> tensor<100xf64, #sparse>, sym_name = "sparse_pack"}> ({
+  ^bb0(%arg0: tensor<2xi32>, %arg1: tensor<6x1xi32>, %arg2: tensor<6xf64>):
+    %0 = "sparse_tensor.assemble"(%arg2) : (tensor<6xf64>) -> tensor<100xf64, #sparse>
+    "func.return"(%0) : (tensor<100xf64, #sparse>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"inconsistent number of fields between input/output"#,
+        }
     }
 }

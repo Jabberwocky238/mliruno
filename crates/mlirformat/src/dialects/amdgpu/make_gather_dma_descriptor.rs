@@ -211,5 +211,31 @@ func.func @test_make_gather_dma_descriptor_atomic_barrier_expand_shape(%base: !a
 
 "#,
         }
+        reject_verify make_gather_dma_descriptor_cover_2 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!amdgpu.tdm_gather_base<i32, i32>, index, i32, vector<8xi32>) -> !amdgpu.tdm_descriptor, sym_name = "make_gather_dma_descriptor_fold"}> ({
+  ^bb0(%arg0: !amdgpu.tdm_gather_base<i32, i32>, %arg1: index, %arg2: i32, %arg3: vector<8xi32>):
+    %0 = "arith.constant"() <{value = 64 : index}> : () -> index
+    %1 = "amdgpu.make_gather_dma_descriptor"(%arg0, %arg3, %0, %0, %0, %0, %0, %arg0, %arg1, %arg2, %arg1) <{global_static_sizes = array<i64: -9223372036854775808, -9223372036854775808>, global_static_strides = array<i64: -9223372036854775808, 1>, operandSegmentSizes = array<i32: 1, 1, 2, 1, 2, 0, 1, 0, 0, 0, 0, 1, 1, 1>, shared_static_sizes = array<i64: -9223372036854775808, -9223372036854775808>}> : (!amdgpu.tdm_gather_base<i32, i32>, vector<8xi32>, index, index, index, index, index, !amdgpu.tdm_gather_base<i32, i32>, index, i32, index) -> !amdgpu.tdm_descriptor
+    "func.return"(%1) : (!amdgpu.tdm_descriptor) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'amdgpu.make_gather_dma_descriptor' op operand #7 must be 1-bit signless integer, but got '!amdgpu.tdm_gather_base<i32, i32>'"#,
+        }
+        reject_verify make_gather_dma_descriptor_cover_3 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!amdgpu.tdm_gather_base<i32, i32>, index, i32, vector<8xi32>) -> !amdgpu.tdm_descriptor, sym_name = "make_gather_dma_descriptor_fold"}> ({
+  ^bb0(%arg0: !amdgpu.tdm_gather_base<i32, i32>, %arg1: index, %arg2: i32, %arg3: vector<8xi32>):
+    %0 = "arith.constant"() <{value = 64 : index}> : () -> index
+    %1 = "amdgpu.make_gather_dma_descriptor"(%arg0, %arg3, %0, %0, %0, %0, %0, %arg0, %arg1, %arg2, %arg1) <{global_static_sizes = array<i64: -9223372036854775808, -9223372036854775808>, global_static_strides = array<i64: -9223372036854775808, 1>, operandSegmentSizes = array<i32: 1, 1, 2, 1, 2, 1, 0, 0, 0, 0, 0, 1, 1, 1>, shared_static_sizes = array<i64: -9223372036854775808, -9223372036854775808>}> : (!amdgpu.tdm_gather_base<i32, i32>, vector<8xi32>, index, index, index, index, index, !amdgpu.tdm_gather_base<i32, i32>, index, i32, index) -> !amdgpu.tdm_descriptor
+    "func.return"(%1) : (!amdgpu.tdm_descriptor) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'amdgpu.make_gather_dma_descriptor' op operand #7 must be fixed-length vector of 1-bit signless integer values of length 16, but got '!amdgpu.tdm_gather_base<i32, i32>'"#,
+        }
     }
 }

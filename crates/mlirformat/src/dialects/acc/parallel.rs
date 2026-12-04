@@ -631,5 +631,165 @@ func.func @test_parallel_region() {
 
 "#,
         }
+        reject_verify parallel_cover_10 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<1xi32>) -> (), sym_name = "parallel_plain_wait_no_devnum"}> ({
+  ^bb0(%arg0: memref<1xi32>):
+    %0 = "arith.constant"() <{value = 1 : i32}> : () -> i32
+    %1 = "acc.copyin"(%arg0) <{dataClause = #acc<data_clause acc_copyin>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = i32}> : (memref<1xi32>) -> memref<1xi32>
+    "acc.parallel"(%0, %arg0, %1) <{hasWaitDevnum = [false], operandSegmentSizes = array<i32: 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 1>, waitOnly = [], waitOperandsDeviceType = [#acc.device_type<none>], waitOperandsSegments = array<i32: 1>}> ({
+      "acc.yield"() : () -> ()
+    }) : (i32, memref<1xi32>, memref<1xi32>) -> ()
+    "acc.copyout"(%1, %arg0) <{dataClause = #acc<data_clause acc_copyout>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 1, 0, 0>, structured = true, varType = i32}> : (memref<1xi32>, memref<1xi32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"PLEASE submit a bug report to https://github.com/llvm/llvm-project/issues/ and include the crash backtrace and instructions to reproduce the bug.
+Stack dump:
+0.	Program arguments: /Users/jw238/llvm-project/build-mlir/bin/mlir-opt -
+Stack dump without symbol names (ensure you have llvm-symbolizer in your PATH or set the environment var `LLVM_SYMBOLIZER_PATH` to point to it):
+0  mlir-opt                 0x0000000104f81d74 llvm::sys::PrintStackTrace(llvm::raw_ostream&, int) + 56
+1  mlir-opt                 0x0000000104f7f3f4 llvm::sys::RunSignalHandlers() + 172
+2  mlir-opt                 0x0000000104f82850 SignalHandler(int, __siginfo*, void*) + 328
+3  libsystem_platform.dylib 0x0000000189769744 _sigtramp + 56
+4  mlir-opt                 0x000000010810f574 llvm::LogicalResult checkPrivateOperands<mlir::acc::FirstprivateOp, mlir::acc::FirstprivateRecipeOp>(mlir::Operation*, mlir::ValueRange const&, llvm::StringRef) + 104
+5  mlir-opt                 0x000000010a713608 mlir::acc::ParallelOp::verify() + 136
+6  mlir-opt                 0x000000010827e920 mlir::RegisteredOperationName::Model<mlir::acc::ParallelOp>::verifyInvariants(mlir::Operation*) + 132
+7  mlir-opt                 0x0000000109ad79c4 (anonymous namespace)::OperationVerifier::verifyOpAndDominance(mlir::Operation&) + 2864
+8  mlir-opt                 0x0000000109ad7bb4 (anonymous namespace)::OperationVerifier::verifyOpAndDominance(mlir::Operation&) + 3360
+9  mlir-opt                 0x0000000109ad7bb4 (anonymous namespace)::OperationVerifier::verifyOpAndDominance(mlir::Operation&) + 3360
+10 mlir-opt                 0x0000000109ad6e80 mlir::verify(mlir::Operation*, bool) + 68
+11 mlir-opt                 0x00000001099ea518 mlir::parseAsmSourceFile(llvm::SourceMgr const&, mlir::Block*, mlir::ParserConfig const&, mlir::AsmParserState*, mlir::AsmParserCodeCompleteContext*) + 3116
+12 mlir-opt                 0x00000001099beef0 mlir::parseSourceFile(std::__1::shared_ptr<llvm::SourceMgr> const&, mlir::Block*, mlir::ParserConfig const&, mlir::LocationAttr*) + 272
+13 mlir-opt                 0x0000000104fe02e8 mlir::parseSourceFileForTool(std::__1::shared_ptr<llvm::SourceMgr> const&, mlir::ParserConfig const&, bool) + 100
+14 mlir-opt                 0x0000000104fdf75c performActions(llvm::raw_ostream&, std::__1::shared_ptr<llvm::SourceMgr> const&, mlir::MLIRContext*, mlir::MlirOptMainConfig const&) + 400
+15 mlir-opt                 0x0000000104fdf538 llvm::LogicalResult llvm::function_ref<llvm::LogicalResult (std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, llvm::MemoryBufferRef const&, llvm::raw_ostream&)>::callback_fn<mlir::MlirOptMain(llvm::raw_ostream&, std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, mlir::DialectRegistry&, mlir::MlirOptMainConfig const&)::$_0>(long, std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, llvm::MemoryBufferRef const&, llvm::raw_ostream&) + 712
+16 mlir-opt                 0x0000000109ae4d44 mlir::splitAndProcessBuffer(std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, llvm::function_ref<llvm::LogicalResult (std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, llvm::MemoryBufferRef const&, llvm::raw_ostream&)>, llvm::raw_ostream&, llvm::StringRef, llvm::StringRef) + 268
+17 mlir-opt                 0x0000000104fd8ae4 mlir::MlirOptMain(llvm::raw_ostream&, std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, mlir::DialectRegistry&, mlir::MlirOptMainConfig const&) + 456
+18 mlir-opt                 0x0000000104fd8fc4 mlir::MlirOptMain(int, char**, llvm::StringRef, llvm::StringRef, mlir::DialectRegistry&) + 388
+19 mlir-opt                 0x0000000104fd9234 mlir::MlirOptMain(int, char**, llvm::StringRef, mlir::DialectRegistry&) + 212
+20 mlir-opt                 0x0000000104c8d970 main + 160
+21 dyld                     0x00000001893944e4 start + 6992"#,
+        }
+        reject_verify parallel_cover_11 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<1xi32>) -> (), sym_name = "parallel_plain_wait_no_devnum"}> ({
+  ^bb0(%arg0: memref<1xi32>):
+    %0 = "arith.constant"() <{value = 1 : i32}> : () -> i32
+    %1 = "acc.copyin"(%arg0) <{dataClause = #acc<data_clause acc_copyin>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = i32}> : (memref<1xi32>) -> memref<1xi32>
+    "acc.parallel"(%0, %arg0, %1) <{hasWaitDevnum = [false], operandSegmentSizes = array<i32: 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 1>, waitOnly = [], waitOperandsDeviceType = [#acc.device_type<none>], waitOperandsSegments = array<i32: 1>}> ({
+      "acc.yield"() : () -> ()
+    }) : (i32, memref<1xi32>, memref<1xi32>) -> ()
+    "acc.copyout"(%1, %arg0) <{dataClause = #acc<data_clause acc_copyout>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 1, 0, 0>, structured = true, varType = i32}> : (memref<1xi32>, memref<1xi32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'acc.parallel' op operand #1 must be variadic of integer or index, but got 'memref<1xi32>'"#,
+        }
+        reject_verify parallel_cover_12 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<1xi32>) -> (), sym_name = "parallel_plain_wait_no_devnum"}> ({
+  ^bb0(%arg0: memref<1xi32>):
+    %0 = "arith.constant"() <{value = 1 : i32}> : () -> i32
+    %1 = "acc.copyin"(%arg0) <{dataClause = #acc<data_clause acc_copyin>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = i32}> : (memref<1xi32>) -> memref<1xi32>
+    "acc.parallel"(%0, %arg0, %1) <{hasWaitDevnum = [false], operandSegmentSizes = array<i32: 0, 1, 0, 0, 0, 0, 0, 0, 1, 0, 1>, waitOnly = [], waitOperandsDeviceType = [#acc.device_type<none>], waitOperandsSegments = array<i32: 1>}> ({
+      "acc.yield"() : () -> ()
+    }) : (i32, memref<1xi32>, memref<1xi32>) -> ()
+    "acc.copyout"(%1, %arg0) <{dataClause = #acc<data_clause acc_copyout>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 1, 0, 0>, structured = true, varType = i32}> : (memref<1xi32>, memref<1xi32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"PLEASE submit a bug report to https://github.com/llvm/llvm-project/issues/ and include the crash backtrace and instructions to reproduce the bug.
+Stack dump:
+0.	Program arguments: /Users/jw238/llvm-project/build-mlir/bin/mlir-opt -
+Stack dump without symbol names (ensure you have llvm-symbolizer in your PATH or set the environment var `LLVM_SYMBOLIZER_PATH` to point to it):
+0  mlir-opt                 0x00000001027bdd74 llvm::sys::PrintStackTrace(llvm::raw_ostream&, int) + 56
+1  mlir-opt                 0x00000001027bb3f4 llvm::sys::RunSignalHandlers() + 172
+2  mlir-opt                 0x00000001027be850 SignalHandler(int, __siginfo*, void*) + 328
+3  libsystem_platform.dylib 0x0000000189769744 _sigtramp + 56
+4  mlir-opt                 0x000000010594b124 llvm::LogicalResult checkPrivateOperands<mlir::acc::PrivateOp, mlir::acc::PrivateRecipeOp>(mlir::Operation*, mlir::ValueRange const&, llvm::StringRef) + 104
+5  mlir-opt                 0x0000000107f4f5cc mlir::acc::ParallelOp::verify() + 76
+6  mlir-opt                 0x0000000105aba920 mlir::RegisteredOperationName::Model<mlir::acc::ParallelOp>::verifyInvariants(mlir::Operation*) + 132
+7  mlir-opt                 0x00000001073139c4 (anonymous namespace)::OperationVerifier::verifyOpAndDominance(mlir::Operation&) + 2864
+8  mlir-opt                 0x0000000107313bb4 (anonymous namespace)::OperationVerifier::verifyOpAndDominance(mlir::Operation&) + 3360
+9  mlir-opt                 0x0000000107313bb4 (anonymous namespace)::OperationVerifier::verifyOpAndDominance(mlir::Operation&) + 3360
+10 mlir-opt                 0x0000000107312e80 mlir::verify(mlir::Operation*, bool) + 68
+11 mlir-opt                 0x0000000107226518 mlir::parseAsmSourceFile(llvm::SourceMgr const&, mlir::Block*, mlir::ParserConfig const&, mlir::AsmParserState*, mlir::AsmParserCodeCompleteContext*) + 3116
+12 mlir-opt                 0x00000001071faef0 mlir::parseSourceFile(std::__1::shared_ptr<llvm::SourceMgr> const&, mlir::Block*, mlir::ParserConfig const&, mlir::LocationAttr*) + 272
+13 mlir-opt                 0x000000010281c2e8 mlir::parseSourceFileForTool(std::__1::shared_ptr<llvm::SourceMgr> const&, mlir::ParserConfig const&, bool) + 100
+14 mlir-opt                 0x000000010281b75c performActions(llvm::raw_ostream&, std::__1::shared_ptr<llvm::SourceMgr> const&, mlir::MLIRContext*, mlir::MlirOptMainConfig const&) + 400
+15 mlir-opt                 0x000000010281b538 llvm::LogicalResult llvm::function_ref<llvm::LogicalResult (std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, llvm::MemoryBufferRef const&, llvm::raw_ostream&)>::callback_fn<mlir::MlirOptMain(llvm::raw_ostream&, std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, mlir::DialectRegistry&, mlir::MlirOptMainConfig const&)::$_0>(long, std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, llvm::MemoryBufferRef const&, llvm::raw_ostream&) + 712
+16 mlir-opt                 0x0000000107320d44 mlir::splitAndProcessBuffer(std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, llvm::function_ref<llvm::LogicalResult (std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, llvm::MemoryBufferRef const&, llvm::raw_ostream&)>, llvm::raw_ostream&, llvm::StringRef, llvm::StringRef) + 268
+17 mlir-opt                 0x0000000102814ae4 mlir::MlirOptMain(llvm::raw_ostream&, std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, mlir::DialectRegistry&, mlir::MlirOptMainConfig const&) + 456
+18 mlir-opt                 0x0000000102814fc4 mlir::MlirOptMain(int, char**, llvm::StringRef, llvm::StringRef, mlir::DialectRegistry&) + 388
+19 mlir-opt                 0x0000000102815234 mlir::MlirOptMain(int, char**, llvm::StringRef, mlir::DialectRegistry&) + 212
+20 mlir-opt                 0x00000001024c9970 main + 160
+21 dyld                     0x00000001893944e4 start + 6992"#,
+        }
+        reject_verify parallel_cover_13 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<1xi32>) -> (), sym_name = "parallel_plain_wait_no_devnum"}> ({
+  ^bb0(%arg0: memref<1xi32>):
+    %0 = "arith.constant"() <{value = 1 : i32}> : () -> i32
+    %1 = "acc.copyin"(%arg0) <{dataClause = #acc<data_clause acc_copyin>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = i32}> : (memref<1xi32>) -> memref<1xi32>
+    "acc.parallel"(%0, %arg0, %1) <{hasWaitDevnum = [false], operandSegmentSizes = array<i32: 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 1>, waitOnly = [], waitOperandsDeviceType = [#acc.device_type<none>], waitOperandsSegments = array<i32: 1>}> ({
+      "acc.yield"() : () -> ()
+    }) : (i32, memref<1xi32>, memref<1xi32>) -> ()
+    "acc.copyout"(%1, %arg0) <{dataClause = #acc<data_clause acc_copyout>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 1, 0, 0>, structured = true, varType = i32}> : (memref<1xi32>, memref<1xi32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"PLEASE submit a bug report to https://github.com/llvm/llvm-project/issues/ and include the crash backtrace and instructions to reproduce the bug.
+Stack dump:
+0.	Program arguments: /Users/jw238/llvm-project/build-mlir/bin/mlir-opt -
+Stack dump without symbol names (ensure you have llvm-symbolizer in your PATH or set the environment var `LLVM_SYMBOLIZER_PATH` to point to it):
+0  mlir-opt                 0x000000010505dd74 llvm::sys::PrintStackTrace(llvm::raw_ostream&, int) + 56
+1  mlir-opt                 0x000000010505b3f4 llvm::sys::RunSignalHandlers() + 172
+2  mlir-opt                 0x000000010505e850 SignalHandler(int, __siginfo*, void*) + 328
+3  libsystem_platform.dylib 0x0000000189769744 _sigtramp + 56
+4  mlir-opt                 0x00000001081eb9c4 llvm::LogicalResult checkPrivateOperands<mlir::acc::ReductionOp, mlir::acc::ReductionRecipeOp>(mlir::Operation*, mlir::ValueRange const&, llvm::StringRef) + 104
+5  mlir-opt                 0x000000010a7ef65c mlir::acc::ParallelOp::verify() + 220
+6  mlir-opt                 0x000000010835a920 mlir::RegisteredOperationName::Model<mlir::acc::ParallelOp>::verifyInvariants(mlir::Operation*) + 132
+7  mlir-opt                 0x0000000109bb39c4 (anonymous namespace)::OperationVerifier::verifyOpAndDominance(mlir::Operation&) + 2864
+8  mlir-opt                 0x0000000109bb3bb4 (anonymous namespace)::OperationVerifier::verifyOpAndDominance(mlir::Operation&) + 3360
+9  mlir-opt                 0x0000000109bb3bb4 (anonymous namespace)::OperationVerifier::verifyOpAndDominance(mlir::Operation&) + 3360
+10 mlir-opt                 0x0000000109bb2e80 mlir::verify(mlir::Operation*, bool) + 68
+11 mlir-opt                 0x0000000109ac6518 mlir::parseAsmSourceFile(llvm::SourceMgr const&, mlir::Block*, mlir::ParserConfig const&, mlir::AsmParserState*, mlir::AsmParserCodeCompleteContext*) + 3116
+12 mlir-opt                 0x0000000109a9aef0 mlir::parseSourceFile(std::__1::shared_ptr<llvm::SourceMgr> const&, mlir::Block*, mlir::ParserConfig const&, mlir::LocationAttr*) + 272
+13 mlir-opt                 0x00000001050bc2e8 mlir::parseSourceFileForTool(std::__1::shared_ptr<llvm::SourceMgr> const&, mlir::ParserConfig const&, bool) + 100
+14 mlir-opt                 0x00000001050bb75c performActions(llvm::raw_ostream&, std::__1::shared_ptr<llvm::SourceMgr> const&, mlir::MLIRContext*, mlir::MlirOptMainConfig const&) + 400
+15 mlir-opt                 0x00000001050bb538 llvm::LogicalResult llvm::function_ref<llvm::LogicalResult (std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, llvm::MemoryBufferRef const&, llvm::raw_ostream&)>::callback_fn<mlir::MlirOptMain(llvm::raw_ostream&, std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, mlir::DialectRegistry&, mlir::MlirOptMainConfig const&)::$_0>(long, std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, llvm::MemoryBufferRef const&, llvm::raw_ostream&) + 712
+16 mlir-opt                 0x0000000109bc0d44 mlir::splitAndProcessBuffer(std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, llvm::function_ref<llvm::LogicalResult (std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, llvm::MemoryBufferRef const&, llvm::raw_ostream&)>, llvm::raw_ostream&, llvm::StringRef, llvm::StringRef) + 268
+17 mlir-opt                 0x00000001050b4ae4 mlir::MlirOptMain(llvm::raw_ostream&, std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, mlir::DialectRegistry&, mlir::MlirOptMainConfig const&) + 456
+18 mlir-opt                 0x00000001050b4fc4 mlir::MlirOptMain(int, char**, llvm::StringRef, llvm::StringRef, mlir::DialectRegistry&) + 388
+19 mlir-opt                 0x00000001050b5234 mlir::MlirOptMain(int, char**, llvm::StringRef, mlir::DialectRegistry&) + 212
+20 mlir-opt                 0x0000000104d69970 main + 160
+21 dyld                     0x00000001893944e4 start + 6992"#,
+        }
+        reject_verify parallel_cover_14 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<1xi32>) -> (), sym_name = "parallel_plain_wait_no_devnum"}> ({
+  ^bb0(%arg0: memref<1xi32>):
+    %0 = "arith.constant"() <{value = 1 : i32}> : () -> i32
+    %1 = "acc.copyin"(%arg0) <{dataClause = #acc<data_clause acc_copyin>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = i32}> : (memref<1xi32>) -> memref<1xi32>
+    "acc.parallel"(%0, %arg0, %1) <{hasWaitDevnum = [false], operandSegmentSizes = array<i32: 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1>, waitOnly = [], waitOperandsDeviceType = [#acc.device_type<none>], waitOperandsSegments = array<i32: 1>}> ({
+      "acc.yield"() : () -> ()
+    }) : (i32, memref<1xi32>, memref<1xi32>) -> ()
+    "acc.copyout"(%1, %arg0) <{dataClause = #acc<data_clause acc_copyout>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 1, 0, 0>, structured = true, varType = i32}> : (memref<1xi32>, memref<1xi32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'acc.parallel' op operand #1 must be variadic of integer or index, but got 'memref<1xi32>'"#,
+        }
     }
 }

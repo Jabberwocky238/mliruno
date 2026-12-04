@@ -352,5 +352,75 @@ mod cases {
 
 "#,
         }
+        reject_verify loop_cover_2 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index, index, index) -> (), sym_name = "omp_loop"}> ({
+  ^bb0(%arg0: index, %arg1: index, %arg2: index):
+    "omp.loop"(%arg0) <{operandSegmentSizes = array<i32: 1, 0>}> ({
+      "omp.loop_nest"(%arg0, %arg1, %arg2) ({
+      ^bb0(%arg6: index):
+        "omp.yield"() : () -> ()
+      }) : (index, index, index) -> ()
+    }) : (index) -> ()
+    "omp.loop"() <{bind_kind = #omp<bindkind teams>, operandSegmentSizes = array<i32: 0, 0>}> ({
+      "omp.loop_nest"(%arg0, %arg1, %arg2) ({
+      ^bb0(%arg5: index):
+        "omp.yield"() : () -> ()
+      }) : (index, index, index) -> ()
+    }) : () -> ()
+    "omp.loop"() <{bind_kind = #omp<bindkind parallel>, operandSegmentSizes = array<i32: 0, 0>}> ({
+      "omp.loop_nest"(%arg0, %arg1, %arg2) ({
+      ^bb0(%arg4: index):
+        "omp.yield"() : () -> ()
+      }) : (index, index, index) -> ()
+    }) : () -> ()
+    "omp.loop"() <{bind_kind = #omp<bindkind thread>, operandSegmentSizes = array<i32: 0, 0>}> ({
+      "omp.loop_nest"(%arg0, %arg1, %arg2) ({
+      ^bb0(%arg3: index):
+        "omp.yield"() : () -> ()
+      }) : (index, index, index) -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'omp.loop' op expected at least 1 entry block argument(s)"#,
+        }
+        reject_verify loop_cover_3 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index, index, index) -> (), sym_name = "omp_loop"}> ({
+  ^bb0(%arg0: index, %arg1: index, %arg2: index):
+    "omp.loop"(%arg0) <{operandSegmentSizes = array<i32: 0, 1>}> ({
+      "omp.loop_nest"(%arg0, %arg1, %arg2) ({
+      ^bb0(%arg6: index):
+        "omp.yield"() : () -> ()
+      }) : (index, index, index) -> ()
+    }) : (index) -> ()
+    "omp.loop"() <{bind_kind = #omp<bindkind teams>, operandSegmentSizes = array<i32: 0, 0>}> ({
+      "omp.loop_nest"(%arg0, %arg1, %arg2) ({
+      ^bb0(%arg5: index):
+        "omp.yield"() : () -> ()
+      }) : (index, index, index) -> ()
+    }) : () -> ()
+    "omp.loop"() <{bind_kind = #omp<bindkind parallel>, operandSegmentSizes = array<i32: 0, 0>}> ({
+      "omp.loop_nest"(%arg0, %arg1, %arg2) ({
+      ^bb0(%arg4: index):
+        "omp.yield"() : () -> ()
+      }) : (index, index, index) -> ()
+    }) : () -> ()
+    "omp.loop"() <{bind_kind = #omp<bindkind thread>, operandSegmentSizes = array<i32: 0, 0>}> ({
+      "omp.loop_nest"(%arg0, %arg1, %arg2) ({
+      ^bb0(%arg3: index):
+        "omp.yield"() : () -> ()
+      }) : (index, index, index) -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'omp.loop' op operand #0 must be variadic of OpenMP-compatible variable type, but got 'index'"#,
+        }
     }
 }

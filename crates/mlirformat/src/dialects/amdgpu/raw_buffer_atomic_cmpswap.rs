@@ -95,5 +95,17 @@ mod cases {
 
 "#,
         }
+        reject_verify raw_buffer_atomic_cmpswap_cover_1 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<2xf16>, vector<2xf16>, memref<64xf16>, i32) -> vector<2xf16>, sym_name = "amdgpu_raw_buffer_atomic_cmpswap_v2f16"}> ({
+  ^bb0(%arg0: vector<2xf16>, %arg1: vector<2xf16>, %arg2: memref<64xf16>, %arg3: i32):
+    %0 = "amdgpu.raw_buffer_atomic_cmpswap"(%arg0, %arg1, %arg2) <{boundsCheck = true, operandSegmentSizes = array<i32: 1, 1, 1, 0, 0>}> : (vector<2xf16>, vector<2xf16>, memref<64xf16>) -> vector<2xf16>
+    "func.return"(%0) : (vector<2xf16>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'amdgpu.raw_buffer_atomic_cmpswap' op expected 1 buffer indices, got 0"#,
+        }
     }
 }

@@ -153,5 +153,18 @@ mod tests {
 
 "#,
         }
+        reject_verify declare_enter_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr) -> (), sym_name = "test_getdeviceptr_opaque_ptr"}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    %0 = "acc.getdeviceptr"(%arg0) <{dataClause = #acc<data_clause acc_getdeviceptr>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = !llvm.ptr}> : (!llvm.ptr) -> !llvm.ptr
+    %1 = "acc.declare_enter"() : () -> !acc.declare_token
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"at least one operand must appear on the declare operation"#,
+        }
     }
 }

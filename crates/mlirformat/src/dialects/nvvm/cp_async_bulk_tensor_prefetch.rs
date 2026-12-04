@@ -112,5 +112,18 @@ mod cases {
 
 "#,
         }
+        reject_verify cp_async_bulk_tensor_prefetch_cover_1 {
+            input: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr, i32, i64)>, linkage = #llvm.linkage<external>, sym_name = "tma_prefetch_1d", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr, %arg1: i32, %arg2: i64):
+    "nvvm.cp.async.bulk.tensor.prefetch"(%arg0) <{mode = #nvvm.tma_load_mode<tile>, operandSegmentSizes = array<i32: 1, 0, 0, 0>}> : (!llvm.ptr) -> ()
+    "nvvm.cp.async.bulk.tensor.prefetch"(%arg0, %arg1, %arg2) <{mode = #nvvm.tma_load_mode<tile>, operandSegmentSizes = array<i32: 1, 1, 0, 1>}> : (!llvm.ptr, i32, i64) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"expects coordinates between 1 to 5 dimension"#,
+        }
     }
 }

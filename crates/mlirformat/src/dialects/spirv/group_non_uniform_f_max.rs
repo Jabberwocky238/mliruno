@@ -86,5 +86,17 @@ mod tests {
 "#,
             error: r#"'spirv.GroupNonUniformFMax' op operand #0 must be 16/32/64-bit float or fixed-length vector of 16/32/64-bit float values of length 2/3/4/8/16 of ranks 1, but got 'bf16'"#,
         }
+        reject_verify groupnonuniformfmax_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32) -> f32, sym_name = "group_non_uniform_fmax_reduce"}> ({
+  ^bb0(%arg0: f32):
+    %0 = "spirv.GroupNonUniformFMax"(%arg0, %arg0) <{execution_scope = #spirv.scope<Workgroup>, group_operation = #spirv.group_operation<Reduce>}> : (f32, f32) -> f32
+    "func.return"(%0) : (f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'spirv.GroupNonUniformFMax' op operand #1 must be 8/16/32/64-bit integer, but got 'f32'"#,
+        }
     }
 }

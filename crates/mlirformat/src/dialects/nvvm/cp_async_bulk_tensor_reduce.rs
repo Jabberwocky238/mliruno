@@ -113,5 +113,32 @@ mod cases {
 
 "#,
         }
+        reject_verify cp_async_bulk_tensor_reduce_cover_0 {
+            input: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr<3>, ptr, i32, i32, i64)>, linkage = #llvm.linkage<external>, sym_name = "tma_store_reduce_2d", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr<3>, %arg1: !llvm.ptr, %arg2: i32, %arg3: i32, %arg4: i64):
+    "nvvm.cp.async.bulk.tensor.reduce"(%arg1, %arg0, %arg4) <{mode = #nvvm.tma_store_mode<tile>, operandSegmentSizes = array<i32: 1, 1, 0, 1>, redKind = #nvvm.tma_redux_kind<add>}> : (!llvm.ptr, !llvm.ptr<3>, i64) -> ()
+    "nvvm.cp.async.bulk.tensor.reduce"(%arg1, %arg0, %arg2, %arg3, %arg4) <{mode = #nvvm.tma_store_mode<tile>, operandSegmentSizes = array<i32: 1, 1, 2, 1>, redKind = #nvvm.tma_redux_kind<min>}> : (!llvm.ptr, !llvm.ptr<3>, i32, i32, i64) -> ()
+    "nvvm.cp.async.bulk.tensor.reduce"(%arg1, %arg0, %arg2, %arg3, %arg4) <{mode = #nvvm.tma_store_mode<tile>, operandSegmentSizes = array<i32: 1, 1, 2, 1>, redKind = #nvvm.tma_redux_kind<max>}> : (!llvm.ptr, !llvm.ptr<3>, i32, i32, i64) -> ()
+    "nvvm.cp.async.bulk.tensor.reduce"(%arg1, %arg0, %arg2, %arg3, %arg4) <{mode = #nvvm.tma_store_mode<tile>, operandSegmentSizes = array<i32: 1, 1, 2, 1>, redKind = #nvvm.tma_redux_kind<inc>}> : (!llvm.ptr, !llvm.ptr<3>, i32, i32, i64) -> ()
+    "nvvm.cp.async.bulk.tensor.reduce"(%arg1, %arg0, %arg2, %arg3, %arg4) <{mode = #nvvm.tma_store_mode<tile>, operandSegmentSizes = array<i32: 1, 1, 2, 1>, redKind = #nvvm.tma_redux_kind<dec>}> : (!llvm.ptr, !llvm.ptr<3>, i32, i32, i64) -> ()
+    "nvvm.cp.async.bulk.tensor.reduce"(%arg1, %arg0, %arg2, %arg3, %arg4) <{mode = #nvvm.tma_store_mode<tile>, operandSegmentSizes = array<i32: 1, 1, 2, 1>, redKind = #nvvm.tma_redux_kind<and>}> : (!llvm.ptr, !llvm.ptr<3>, i32, i32, i64) -> ()
+    "nvvm.cp.async.bulk.tensor.reduce"(%arg1, %arg0, %arg2, %arg3, %arg4) <{mode = #nvvm.tma_store_mode<tile>, operandSegmentSizes = array<i32: 1, 1, 2, 1>, redKind = #nvvm.tma_redux_kind<or>}> : (!llvm.ptr, !llvm.ptr<3>, i32, i32, i64) -> ()
+    "nvvm.cp.async.bulk.tensor.reduce"(%arg1, %arg0, %arg2, %arg3, %arg4) <{mode = #nvvm.tma_store_mode<tile>, operandSegmentSizes = array<i32: 1, 1, 2, 1>, redKind = #nvvm.tma_redux_kind<xor>}> : (!llvm.ptr, !llvm.ptr<3>, i32, i32, i64) -> ()
+    "nvvm.cp.async.bulk.tensor.reduce"(%arg1, %arg0, %arg2, %arg3) <{mode = #nvvm.tma_store_mode<tile>, operandSegmentSizes = array<i32: 1, 1, 2, 0>, redKind = #nvvm.tma_redux_kind<add>}> : (!llvm.ptr, !llvm.ptr<3>, i32, i32) -> ()
+    "nvvm.cp.async.bulk.tensor.reduce"(%arg1, %arg0, %arg2, %arg3) <{mode = #nvvm.tma_store_mode<tile>, operandSegmentSizes = array<i32: 1, 1, 2, 0>, redKind = #nvvm.tma_redux_kind<min>}> : (!llvm.ptr, !llvm.ptr<3>, i32, i32) -> ()
+    "nvvm.cp.async.bulk.tensor.reduce"(%arg1, %arg0, %arg2, %arg3) <{mode = #nvvm.tma_store_mode<tile>, operandSegmentSizes = array<i32: 1, 1, 2, 0>, redKind = #nvvm.tma_redux_kind<max>}> : (!llvm.ptr, !llvm.ptr<3>, i32, i32) -> ()
+    "nvvm.cp.async.bulk.tensor.reduce"(%arg1, %arg0, %arg2, %arg3) <{mode = #nvvm.tma_store_mode<tile>, operandSegmentSizes = array<i32: 1, 1, 2, 0>, redKind = #nvvm.tma_redux_kind<inc>}> : (!llvm.ptr, !llvm.ptr<3>, i32, i32) -> ()
+    "nvvm.cp.async.bulk.tensor.reduce"(%arg1, %arg0, %arg2, %arg3) <{mode = #nvvm.tma_store_mode<tile>, operandSegmentSizes = array<i32: 1, 1, 2, 0>, redKind = #nvvm.tma_redux_kind<dec>}> : (!llvm.ptr, !llvm.ptr<3>, i32, i32) -> ()
+    "nvvm.cp.async.bulk.tensor.reduce"(%arg1, %arg0, %arg2, %arg3) <{mode = #nvvm.tma_store_mode<tile>, operandSegmentSizes = array<i32: 1, 1, 2, 0>, redKind = #nvvm.tma_redux_kind<and>}> : (!llvm.ptr, !llvm.ptr<3>, i32, i32) -> ()
+    "nvvm.cp.async.bulk.tensor.reduce"(%arg1, %arg0, %arg2, %arg3) <{mode = #nvvm.tma_store_mode<tile>, operandSegmentSizes = array<i32: 1, 1, 2, 0>, redKind = #nvvm.tma_redux_kind<or>}> : (!llvm.ptr, !llvm.ptr<3>, i32, i32) -> ()
+    "nvvm.cp.async.bulk.tensor.reduce"(%arg1, %arg0, %arg2, %arg3) <{mode = #nvvm.tma_store_mode<tile>, operandSegmentSizes = array<i32: 1, 1, 2, 0>, redKind = #nvvm.tma_redux_kind<xor>}> : (!llvm.ptr, !llvm.ptr<3>, i32, i32) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"expects coordinates between 1 to 5 dimension"#,
+        }
     }
 }

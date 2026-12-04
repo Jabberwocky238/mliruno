@@ -49,5 +49,16 @@ mod cases {
 
 "#,
         }
+        reject_verify arm_graphoutputs_cover_0 {
+            input: r#""builtin.module"() ({
+  "spirv.ARM.Graph"() <{function_type = (!spirv.arm.tensor<14x19xi16>) -> !spirv.arm.tensor<14x19xi16>, sym_name = "graph"}> ({
+  ^bb0(%arg0: !spirv.arm.tensor<14x19xi16>):
+    "spirv.ARM.GraphOutputs"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'spirv.ARM.Graph' op attribute 'function_type' failed to satisfy constraint: type attribute of graph type"#,
+        }
     }
 }

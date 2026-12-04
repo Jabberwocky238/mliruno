@@ -165,5 +165,18 @@ mod tests {
 
 "#,
         }
+        reject_verify gather_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<?xf32>, vector<3xi32>, vector<3xi1>, vector<3xf32>) -> vector<3xf32>, sym_name = "gather"}> ({
+  ^bb0(%arg0: memref<?xf32>, %arg1: vector<3xi32>, %arg2: vector<3xi1>, %arg3: vector<3xf32>):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "vector.gather"(%arg0, %arg1, %arg2, %arg3) : (memref<?xf32>, vector<3xi32>, vector<3xi1>, vector<3xf32>) -> vector<3xf32>
+    "func.return"(%1) : (vector<3xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'vector.gather' op requires 1 indices"#,
+        }
     }
 }

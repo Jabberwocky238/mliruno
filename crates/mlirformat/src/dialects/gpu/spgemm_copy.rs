@@ -80,5 +80,17 @@ mod cases {
 
 "#,
         }
+        reject_verify spgemm_copy_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!gpu.sparse.spmat_handle, !gpu.sparse.spmat_handle, !gpu.sparse.spmat_handle, !gpu.sparse.spgemmop_handle) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !gpu.sparse.spmat_handle, %arg1: !gpu.sparse.spmat_handle, %arg2: !gpu.sparse.spmat_handle, %arg3: !gpu.sparse.spgemmop_handle):
+    "gpu.spgemm_copy"(%arg0, %arg3, %arg0, %arg1, %arg2) <{computeType = f32, modeA = #gpu<mat_transpose_mode NON_TRANSPOSE>, modeB = #gpu<mat_transpose_mode NON_TRANSPOSE>}> : (!gpu.sparse.spmat_handle, !gpu.sparse.spgemmop_handle, !gpu.sparse.spmat_handle, !gpu.sparse.spmat_handle, !gpu.sparse.spmat_handle) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'gpu.spgemm_copy' op operand #0 must be variadic of async token type, but got '!gpu.sparse.spmat_handle'"#,
+        }
     }
 }

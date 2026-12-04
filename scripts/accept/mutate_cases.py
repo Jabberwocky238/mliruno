@@ -3,7 +3,10 @@
 for, made by changing a case the op has, in mlir-opt's generic form of it: a variadic operand
 group "empty" (its operands, their types and its segment size taken out), a property "unset" (its
 key taken out) or "set" (a value its `ods(..)` constraint admits, or the unit form). Each change
-is kept only if mlir-opt 23.1.5 reads and verifies it; its expectations are mlir-opt's.
+is kept only if mlir-opt 23.1.5 reads and verifies it; its expectations are mlir-opt's. With
+`--reject`, an item no such change shows (the verifier forbids it: an empty `ins` of a linalg op)
+is shown by a `reject_verify` case: a change mlir-opt reads and does not verify, its error
+mlir-opt's.
 
     python3 scripts/accept/mutate_cases.py [--dialect NS ..] [--jobs N]
 """
@@ -16,7 +19,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from op_cases import FMT  # noqa: E402
+from op_cases import FMT, run  # noqa: E402
 import upstream_cases as up  # noqa: E402
 import variant_cases as vc  # noqa: E402
 from synth_cases import value_of  # noqa: E402
@@ -173,7 +176,7 @@ def mutations(g, name, d, missing, ods):
 
 
 def work(item):
-    path, name, d = item
+    path, name, d, reject = item
     text = path.read_text()
     have, gens = set(), vc.existing_generics(text)
     for g in gens:
@@ -183,19 +186,31 @@ def work(item):
     if not missing:
         return path, name, []
     ods = ods_of(text, name)
-    added, tries = [], {}
+    added, tries, rejected = [], {}, {}
     for g in gens:
         for want, text2 in mutations(g, name, d, missing, ods):
             if want not in missing or tries.get(want, 0) >= 24:
                 continue
             tries[want] = tries.get(want, 0) + 1
             got = up.takes(text2, name)
-            if not got:
+            if got:
+                t = vc.ticks(got[1], name, d) & missing
+                if want in t:
+                    added.append((text2, got[0], got[1]))
+                    missing -= t
                 continue
-            t = vc.ticks(got[1], name, d) & missing
-            if want in t:
-                added.append((text2, got[0], got[1]))
-                missing -= t
+            # a property set to a guess the verifier refuses shows nothing of "set"
+            if reject and want[1] != "set":
+                rejected.setdefault(want, text2)
+    # what no accepted change shows: a change mlir-opt reads and does not verify
+    for want, text2 in sorted(rejected.items()):
+        if want not in missing:
+            continue
+        rc, _, error = run([], text2)
+        rc2, g, _ = run([vc.UNCHECKED, "--mlir-print-op-generic"], text2)
+        if rc and rc2 == 0 and want in vc.ticks(g, name, d):
+            added.append(("reject_verify", text2, error))
+            missing -= vc.ticks(g, name, d) & missing
         if not missing:
             break
     return path, name, added
@@ -205,6 +220,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dialect", action="append")
     ap.add_argument("--jobs", type=int, default=os.cpu_count())
+    ap.add_argument("--reject", action="store_true", help="an item no accepted change shows becomes a reject_verify case of a change mlir-opt reads and does not verify")
     opts = ap.parse_args()
     todo = []
     for f in sorted((FMT / "src/dialects").rglob("*.rs")):
@@ -218,7 +234,7 @@ def main():
                 continue
             d = vc.decl(t, m[1])
             if d and vc.checklist(d):
-                todo.append((f, m[1], d))
+                todo.append((f, m[1], d, opts.reject))
     with ThreadPoolExecutor(opts.jobs) as pool:
         results = list(pool.map(work, todo))
     added = 0

@@ -98,5 +98,26 @@ mod cases {
 
 "#,
         }
+        reject_verify dma_wait_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "dma_ops"}> ({
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "arith.constant"() <{value = 32 : index}> : () -> index
+    %2 = "arith.constant"() <{value = 16 : index}> : () -> index
+    %3 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<256xf32>
+    %4 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<256xf32, 1>
+    %5 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<1xf32>
+    %6 = "arith.constant"() <{value = 256 : index}> : () -> index
+    "memref.dma_start"(%3, %0, %4, %0, %6, %5, %0) : (memref<256xf32>, index, memref<256xf32, 1>, index, index, memref<1xf32>, index) -> ()
+    "memref.dma_wait"(%5, %6) : (memref<1xf32>, index) -> ()
+    "memref.dma_start"(%3, %0, %4, %0, %6, %5, %0, %1, %2) : (memref<256xf32>, index, memref<256xf32, 1>, index, index, memref<1xf32>, index, index, index) -> ()
+    "memref.dma_wait"(%5, %0, %6) : (memref<1xf32>, index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'memref.dma_wait' op expected tagIndices to have the same number of elements as the tagMemRef rank, expected 1, but got 0"#,
+        }
     }
 }

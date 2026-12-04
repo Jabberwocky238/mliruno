@@ -175,5 +175,17 @@ mod tests {
 
 "#,
         }
+        reject_verify alloca_cover_2 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index) -> memref<?x4xf32>, sym_name = "alloca_dynamic"}> ({
+  ^bb0(%arg0: index):
+    %0 = "memref.alloca"(%arg0, %arg0) <{operandSegmentSizes = array<i32: 1, 1>}> : (index, index) -> memref<?x4xf32>
+    "func.return"(%0) : (memref<?x4xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'memref.alloca' op symbol operand count does not equal memref symbol count: expected 0, got 1"#,
+        }
     }
 }

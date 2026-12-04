@@ -223,5 +223,19 @@ module @named_inclusion_in_named attributes { transform.with_named_sequence } {
 
 "#,
         }
+        reject_verify include_cover_2 {
+            input: r#""builtin.module"() ({
+  "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "print_message"}> ({
+  }) : () -> ()
+  "transform.named_sequence"() <{function_type = (!transform.any_op) -> (), sym_name = "reference_other_module"}> ({
+  ^bb0(%arg0: !transform.any_op):
+    "transform.include"() <{failure_propagation_mode = 1 : i32, target = @print_message}> : () -> ()
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+}) {transform.with_named_sequence} : () -> ()
+
+"#,
+            error: r#"incorrect number of operands for callee"#,
+        }
     }
 }

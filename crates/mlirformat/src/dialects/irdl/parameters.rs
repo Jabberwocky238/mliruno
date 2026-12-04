@@ -208,5 +208,18 @@ mod tests {
 
 "#,
         }
+        reject_verify parameters_cover_0 {
+            input: r#""builtin.module"() ({
+  "irdl.dialect"() <{sym_name = "dialect"}> ({
+    "irdl.type"() <{sym_name = "type"}> ({
+      %0 = "irdl.c_pred"() <{pred = "::llvm::isa<::mlir::IntegerAttr>($_self)"}> : () -> !irdl.attribute
+      "irdl.parameters"() <{names = ["foo"]}> : () -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'irdl.parameters' op the number of parameters and their names must be the same, but got 0 and 1 respectively"#,
+        }
     }
 }

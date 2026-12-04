@@ -232,5 +232,43 @@ mod tests {
 
 "#,
         }
+        reject_verify pooling_nhwc_max_unsigned_cover_2 {
+            input: r#"#map = affine_map<(d0, d1, d2, d3, d4, d5) -> (d0, d1 * 2 + d4, d2 * 4 + d5 * 2, d3)>
+#map1 = affine_map<(d0, d1, d2, d3, d4, d5) -> (d4, d5)>
+#map2 = affine_map<(d0, d1, d2, d3, d4, d5) -> (d0, d1, d2, d3)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<1x4x16x1xi32>, tensor<2x2xi32>, tensor<1x2x4x1xi32>) -> tensor<1x2x4x1xi32>, sym_name = "generalize_pooling_nhwc_max_unsigned_i32"}> ({
+  ^bb0(%arg0: tensor<1x4x16x1xi32>, %arg1: tensor<2x2xi32>, %arg2: tensor<1x2x4x1xi32>):
+    %0 = "linalg.pooling_nhwc_max_unsigned"(%arg2) <{dilations = dense<[1, 2]> : tensor<2xi64>, operandSegmentSizes = array<i32: 0, 1>, strides = dense<[2, 4]> : tensor<2xi64>}> ({
+    ^bb0(%arg3: i32, %arg4: i32, %arg5: i32):
+      %1 = "arith.maxui"(%arg5, %arg3) : (i32, i32) -> i32
+      "linalg.yield"(%1) : (i32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2]} : (tensor<1x2x4x1xi32>) -> tensor<1x2x4x1xi32>
+    "func.return"(%0) : (tensor<1x2x4x1xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"expected op with 2 inputs and 1 output"#,
+        }
+        reject_verify pooling_nhwc_max_unsigned_cover_3 {
+            input: r#"#map = affine_map<(d0, d1, d2, d3, d4, d5) -> (d0, d1 * 2 + d4, d2 * 4 + d5 * 2, d3)>
+#map1 = affine_map<(d0, d1, d2, d3, d4, d5) -> (d4, d5)>
+#map2 = affine_map<(d0, d1, d2, d3, d4, d5) -> (d0, d1, d2, d3)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<1x4x16x1xi32>, tensor<2x2xi32>, tensor<1x2x4x1xi32>) -> tensor<1x2x4x1xi32>, sym_name = "generalize_pooling_nhwc_max_unsigned_i32"}> ({
+  ^bb0(%arg0: tensor<1x4x16x1xi32>, %arg1: tensor<2x2xi32>, %arg2: tensor<1x2x4x1xi32>):
+    %0 = "linalg.pooling_nhwc_max_unsigned"(%arg0, %arg1) <{dilations = dense<[1, 2]> : tensor<2xi64>, operandSegmentSizes = array<i32: 2, 0>, strides = dense<[2, 4]> : tensor<2xi64>}> ({
+    ^bb0(%arg3: i32, %arg4: i32, %arg5: i32):
+      %1 = "arith.maxui"(%arg5, %arg3) : (i32, i32) -> i32
+      "linalg.yield"(%1) : (i32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2]} : (tensor<1x4x16x1xi32>, tensor<2x2xi32>) -> tensor<1x2x4x1xi32>
+    "func.return"(%0) : (tensor<1x2x4x1xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"expected op with 2 inputs and 1 output"#,
+        }
     }
 }

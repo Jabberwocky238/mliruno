@@ -45,5 +45,18 @@ ml_program.subgraph @compute(%arg0 : i32) -> i32 {
 
 "#,
         }
+        reject_verify output_cover_0 {
+            input: r#""builtin.module"() ({
+  "ml_program.subgraph"() <{function_type = (i32) -> i32, sym_name = "some_extern", sym_visibility = "private"}> ({
+  }) : () -> ()
+  "ml_program.subgraph"() <{function_type = (i32) -> i32, sym_name = "compute"}> ({
+  ^bb0(%arg0: i32):
+    "ml_program.output"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'ml_program.output' op has 0 operands, but enclosing function (@compute) outputs 1"#,
+        }
     }
 }

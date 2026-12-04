@@ -204,5 +204,26 @@ mod tests {
 
 "#,
         }
+        reject_verify smt_constrain_params_cover_0 {
+            input: r#""builtin.module"() ({
+  "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "schedule_with_param_as_a_bool"}> ({
+  ^bb0(%arg0: !transform.any_op):
+    %0 = "transform.param.constant"() <{value = true}> : () -> !transform.param<i1>
+    "transform.smt.constrain_params"() ({
+    ^bb0(%arg1: !smt.bool):
+      %1 = "smt.int.constant"() <{value = 0 : ui64}> : () -> !smt.int
+      %2 = "smt.int.constant"() <{value = 1 : ui4}> : () -> !smt.int
+      %3 = "smt.eq"(%1, %2) : (!smt.int, !smt.int) -> !smt.bool
+      %4 = "smt.or"(%arg1, %3) : (!smt.bool, !smt.bool) -> !smt.bool
+      "smt.assert"(%4) : (!smt.bool) -> ()
+      "smt.yield"() : () -> ()
+    }) : () -> ()
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+}) {transform.with_named_sequence} : () -> ()
+
+"#,
+            error: r#"'transform.smt.constrain_params' op must have the same number of block arguments as operands"#,
+        }
     }
 }

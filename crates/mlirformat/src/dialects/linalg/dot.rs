@@ -205,5 +205,43 @@ module attributes {transform.with_named_sequence} {
 
 "#,
         }
+        reject_verify dot_cover_0 {
+            input: r#"#map = affine_map<(d0) -> (d0)>
+#map1 = affine_map<(d0) -> ()>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<4xf32>, tensor<f32>) -> tensor<f32>, sym_name = "bufferize_dot"}> ({
+  ^bb0(%arg0: tensor<4xf32>, %arg1: tensor<f32>):
+    %0 = "linalg.dot"(%arg1) <{operandSegmentSizes = array<i32: 0, 1>}> ({
+    ^bb0(%arg2: f32, %arg3: f32, %arg4: f32):
+      %1 = "arith.mulf"(%arg2, %arg3) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %2 = "arith.addf"(%arg4, %1) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%2) : (f32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map, #map1]} : (tensor<f32>) -> tensor<f32>
+    "func.return"(%0) : (tensor<f32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'linalg.dot' op expected the number of indexing_map (3) to be equal to the number of input/output operands (1)"#,
+        }
+        reject_verify dot_cover_1 {
+            input: r#"#map = affine_map<(d0) -> (d0)>
+#map1 = affine_map<(d0) -> ()>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<4xf32>, tensor<f32>) -> tensor<f32>, sym_name = "bufferize_dot"}> ({
+  ^bb0(%arg0: tensor<4xf32>, %arg1: tensor<f32>):
+    %0 = "linalg.dot"(%arg0, %arg0) <{operandSegmentSizes = array<i32: 2, 0>}> ({
+    ^bb0(%arg2: f32, %arg3: f32, %arg4: f32):
+      %1 = "arith.mulf"(%arg2, %arg3) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %2 = "arith.addf"(%arg4, %1) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%2) : (f32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map, #map1]} : (tensor<4xf32>, tensor<4xf32>) -> tensor<f32>
+    "func.return"(%0) : (tensor<f32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'linalg.yield' op expected number of yield values (1) to match the number of inits / outs operands of the enclosing LinalgOp (0)"#,
+        }
     }
 }

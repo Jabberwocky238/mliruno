@@ -204,5 +204,45 @@ module attributes {transform.with_named_sequence} {
 
 "#,
         }
+        reject_verify batch_mmt4d_cover_0 {
+            input: r#"#map = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> (d0, d1, d3, d4, d6)>
+#map1 = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> (d0, d2, d3, d5, d6)>
+#map2 = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> (d0, d1, d2, d4, d5)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<128x10x32x8x1xf32>, tensor<128x80x32x4x1xf32>, tensor<128x10x80x8x4xf32>) -> tensor<128x10x80x8x4xf32>, sym_name = "batch_mmt4d"}> ({
+  ^bb0(%arg0: tensor<128x10x32x8x1xf32>, %arg1: tensor<128x80x32x4x1xf32>, %arg2: tensor<128x10x80x8x4xf32>):
+    %0 = "linalg.batch_mmt4d"(%arg2) <{operandSegmentSizes = array<i32: 0, 1>}> ({
+    ^bb0(%arg3: f32, %arg4: f32, %arg5: f32):
+      %1 = "arith.mulf"(%arg3, %arg4) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %2 = "arith.addf"(%arg5, %1) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%2) : (f32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2]} : (tensor<128x10x80x8x4xf32>) -> tensor<128x10x80x8x4xf32>
+    "func.return"(%0) : (tensor<128x10x80x8x4xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'linalg.batch_mmt4d' op expected the number of indexing_map (3) to be equal to the number of input/output operands (1)"#,
+        }
+        reject_verify batch_mmt4d_cover_1 {
+            input: r#"#map = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> (d0, d1, d3, d4, d6)>
+#map1 = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> (d0, d2, d3, d5, d6)>
+#map2 = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> (d0, d1, d2, d4, d5)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<128x10x32x8x1xf32>, tensor<128x80x32x4x1xf32>, tensor<128x10x80x8x4xf32>) -> tensor<128x10x80x8x4xf32>, sym_name = "batch_mmt4d"}> ({
+  ^bb0(%arg0: tensor<128x10x32x8x1xf32>, %arg1: tensor<128x80x32x4x1xf32>, %arg2: tensor<128x10x80x8x4xf32>):
+    %0 = "linalg.batch_mmt4d"(%arg0, %arg1) <{operandSegmentSizes = array<i32: 2, 0>}> ({
+    ^bb0(%arg3: f32, %arg4: f32, %arg5: f32):
+      %1 = "arith.mulf"(%arg3, %arg4) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %2 = "arith.addf"(%arg5, %1) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%2) : (f32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2]} : (tensor<128x10x32x8x1xf32>, tensor<128x80x32x4x1xf32>) -> tensor<128x10x80x8x4xf32>
+    "func.return"(%0) : (tensor<128x10x80x8x4xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'linalg.yield' op expected number of yield values (1) to match the number of inits / outs operands of the enclosing LinalgOp (0)"#,
+        }
     }
 }

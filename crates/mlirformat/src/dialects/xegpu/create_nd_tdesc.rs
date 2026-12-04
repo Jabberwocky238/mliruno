@@ -191,5 +191,37 @@ func.func @complete_prefetch_nd_inst_data(%arg0: memref<8x32xf32>) {
 "#,
             error: r#"'xegpu.create_nd_tdesc' op expecting strides and shape to be present for integer source."#,
         }
+        reject_verify create_nd_tdesc_cover_0 {
+            input: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "test"}> ({
+    "func.func"() <{function_type = (memref<4096x4096xf16>) -> (), sym_name = "test_prefetch_nd_32x32"}> ({
+    ^bb0(%arg0: memref<4096x4096xf16>):
+      %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+      %1 = "xegpu.create_nd_tdesc"(%arg0, %arg0) <{operandSegmentSizes = array<i32: 1, 1, 0>}> : (memref<4096x4096xf16>, memref<4096x4096xf16>) -> !xegpu.tensor_desc<32x32xf16>
+      "xegpu.prefetch_nd"(%1, %0, %0) <{const_offsets = array<i64: -9223372036854775808, -9223372036854775808>}> : (!xegpu.tensor_desc<32x32xf16>, index, index) -> ()
+      "func.return"() : () -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'xegpu.create_nd_tdesc' op operand #1 must be variadic of index, but got 'memref<4096x4096xf16>'"#,
+        }
+        reject_verify create_nd_tdesc_cover_1 {
+            input: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "test"}> ({
+    "func.func"() <{function_type = (memref<4096x4096xf16>) -> (), sym_name = "test_prefetch_nd_32x32"}> ({
+    ^bb0(%arg0: memref<4096x4096xf16>):
+      %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+      %1 = "xegpu.create_nd_tdesc"(%arg0, %arg0) <{operandSegmentSizes = array<i32: 1, 0, 1>}> : (memref<4096x4096xf16>, memref<4096x4096xf16>) -> !xegpu.tensor_desc<32x32xf16>
+      "xegpu.prefetch_nd"(%1, %0, %0) <{const_offsets = array<i64: -9223372036854775808, -9223372036854775808>}> : (!xegpu.tensor_desc<32x32xf16>, index, index) -> ()
+      "func.return"() : () -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'xegpu.create_nd_tdesc' op operand #1 must be variadic of index, but got 'memref<4096x4096xf16>'"#,
+        }
     }
 }

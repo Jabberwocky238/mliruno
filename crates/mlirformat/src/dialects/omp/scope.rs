@@ -319,5 +319,53 @@ llvm.func @scope_reduction(%ptr: !llvm.ptr) {
 
 "#,
         }
+        reject_verify scope_cover_2 {
+            input: r#""builtin.module"() ({
+  "omp.private"() <{data_sharing_type = #omp<data_sharing_type{type = private}>, sym_name = "x_private_i32", type = i32}> ({
+  }, {
+  }, {
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr)>, linkage = #llvm.linkage<external>, sym_name = "scope_private", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    %0 = "llvm.mlir.constant"() <{value = 1 : i32}> : () -> i32
+    "omp.parallel"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0>}> ({
+      "omp.scope"(%arg0, %arg0) <{operandSegmentSizes = array<i32: 1, 0, 1, 0>, private_syms = [@x_private_i32]}> ({
+      ^bb0(%arg1: !llvm.ptr):
+        "llvm.store"(%0, %arg1) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+        "omp.terminator"() : () -> ()
+      }) : (!llvm.ptr, !llvm.ptr) -> ()
+      "omp.terminator"() : () -> ()
+    }) : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"expected equal sizes for allocate and allocator variables"#,
+        }
+        reject_verify scope_cover_3 {
+            input: r#""builtin.module"() ({
+  "omp.private"() <{data_sharing_type = #omp<data_sharing_type{type = private}>, sym_name = "x_private_i32", type = i32}> ({
+  }, {
+  }, {
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr)>, linkage = #llvm.linkage<external>, sym_name = "scope_private", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    %0 = "llvm.mlir.constant"() <{value = 1 : i32}> : () -> i32
+    "omp.parallel"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0>}> ({
+      "omp.scope"(%arg0, %arg0) <{operandSegmentSizes = array<i32: 0, 1, 1, 0>, private_syms = [@x_private_i32]}> ({
+      ^bb0(%arg1: !llvm.ptr):
+        "llvm.store"(%0, %arg1) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+        "omp.terminator"() : () -> ()
+      }) : (!llvm.ptr, !llvm.ptr) -> ()
+      "omp.terminator"() : () -> ()
+    }) : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"expected equal sizes for allocate and allocator variables"#,
+        }
     }
 }

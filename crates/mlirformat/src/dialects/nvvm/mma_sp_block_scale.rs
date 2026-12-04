@@ -141,5 +141,163 @@ mod cases {
 
 "#,
         }
+        reject_verify mma_sp_block_scale_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf32>, vector<2xf32>, i32, i32, i32, i16, i16, i32, i16, i16) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: vector<2xf16>, %arg1: vector<2xf16>, %arg2: vector<2xf16>, %arg3: vector<2xf16>, %arg4: vector<2xf32>, %arg5: vector<2xf32>, %arg6: i32, %arg7: i32, %arg8: i32, %arg9: i16, %arg10: i16, %arg11: i32, %arg12: i16, %arg13: i16):
+    %0 = "nvvm.mma.sp.block_scale"(%arg0, %arg1, %arg2, %arg3, %arg4, %arg5, %arg6, %arg7, %arg8, %arg9, %arg10, %arg11, %arg12, %arg13) <{blockScaleFormat = #nvvm.block_scale_format<ue8m0>, kind = #nvvm.block_scale_kind<mxf4>, multiplicandBPtxType = #nvvm.mma_type<e2m1>, operandSegmentSizes = array<i32: 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1>, orderedMetadata, scaleVecSize = #nvvm.scale_vec_size<x2>, shape = #nvvm.shape<m = 16, n = 8, k = 128>}> : (vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf32>, vector<2xf32>, i32, i32, i32, i16, i16, i32, i16, i16) -> !llvm.struct<(f32, f32)>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'nvvm.mma.sp.block_scale' op unsupported MMATypes attribute for mma.m16n8k128.(mxf4nvf4|mxf4)"#,
+        }
+        reject_verify mma_sp_block_scale_cover_1 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf32>, vector<2xf32>, i32, i32, i32, i16, i16, i32, i16, i16) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: vector<2xf16>, %arg1: vector<2xf16>, %arg2: vector<2xf16>, %arg3: vector<2xf16>, %arg4: vector<2xf32>, %arg5: vector<2xf32>, %arg6: i32, %arg7: i32, %arg8: i32, %arg9: i16, %arg10: i16, %arg11: i32, %arg12: i16, %arg13: i16):
+    %0 = "nvvm.mma.sp.block_scale"(%arg0, %arg1, %arg2, %arg3, %arg4, %arg5, %arg6, %arg7, %arg8, %arg9, %arg10, %arg11, %arg12, %arg13) <{blockScaleFormat = #nvvm.block_scale_format<ue8m0>, kind = #nvvm.block_scale_kind<mxf4>, multiplicandAPtxType = #nvvm.mma_type<e2m1>, operandSegmentSizes = array<i32: 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1>, orderedMetadata, scaleVecSize = #nvvm.scale_vec_size<x2>, shape = #nvvm.shape<m = 16, n = 8, k = 128>}> : (vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf32>, vector<2xf32>, i32, i32, i32, i16, i16, i32, i16, i16) -> !llvm.struct<(f32, f32)>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'nvvm.mma.sp.block_scale' op unsupported MMATypes attribute for mma.m16n8k128.(mxf4nvf4|mxf4)"#,
+        }
+        reject_verify mma_sp_block_scale_cover_2 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf32>, vector<2xf32>, i32, i32, i32, i16, i16, i32, i16, i16) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: vector<2xf16>, %arg1: vector<2xf16>, %arg2: vector<2xf16>, %arg3: vector<2xf16>, %arg4: vector<2xf32>, %arg5: vector<2xf32>, %arg6: i32, %arg7: i32, %arg8: i32, %arg9: i16, %arg10: i16, %arg11: i32, %arg12: i16, %arg13: i16):
+    %0 = "nvvm.mma.sp.block_scale"(%arg2, %arg3, %arg4, %arg5, %arg6, %arg7, %arg8, %arg9, %arg10, %arg11, %arg12, %arg13) <{blockScaleFormat = #nvvm.block_scale_format<ue8m0>, kind = #nvvm.block_scale_kind<mxf4>, multiplicandAPtxType = #nvvm.mma_type<e2m1>, multiplicandBPtxType = #nvvm.mma_type<e2m1>, operandSegmentSizes = array<i32: 0, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1>, orderedMetadata, scaleVecSize = #nvvm.scale_vec_size<x2>, shape = #nvvm.shape<m = 16, n = 8, k = 128>}> : (vector<2xf16>, vector<2xf16>, vector<2xf32>, vector<2xf32>, i32, i32, i32, i16, i16, i32, i16, i16) -> !llvm.struct<(f32, f32)>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"PLEASE submit a bug report to https://github.com/llvm/llvm-project/issues/ and include the crash backtrace and instructions to reproduce the bug.
+Stack dump:
+0.	Program arguments: /Users/jw238/llvm-project/build-mlir/bin/mlir-opt -
+Stack dump without symbol names (ensure you have llvm-symbolizer in your PATH or set the environment var `LLVM_SYMBOLIZER_PATH` to point to it):
+0  mlir-opt                 0x0000000100a2dd74 llvm::sys::PrintStackTrace(llvm::raw_ostream&, int) + 56
+1  mlir-opt                 0x0000000100a2b3f4 llvm::sys::RunSignalHandlers() + 172
+2  mlir-opt                 0x0000000100a2e850 SignalHandler(int, __siginfo*, void*) + 328
+3  libsystem_platform.dylib 0x0000000189769744 _sigtramp + 56
+4  mlir-opt                 0x0000000103850e9c mlir::NVVM::MmaOp::inferOperandMMAType(mlir::Type, bool) + 36
+5  mlir-opt                 0x0000000103866c60 mlir::NVVM::MmaSpBlockScaleOp::print(mlir::OpAsmPrinter&) + 840
+6  mlir-opt                 0x0000000103b5eb70 mlir::RegisteredOperationName::Model<mlir::NVVM::MmaSpBlockScaleOp>::printAssembly(mlir::Operation*, mlir::OpAsmPrinter&, llvm::StringRef) + 60
+7  mlir-opt                 0x00000001054c7224 (anonymous namespace)::DummyAliasOperationPrinter::print(mlir::Block*, bool, bool) + 236
+8  mlir-opt                 0x00000001054c51dc (anonymous namespace)::DummyAliasOperationPrinter::printRegion(mlir::Region&, bool, bool, bool) + 64
+9  mlir-opt                 0x0000000105462590 mlir::function_interface_impl::printFunctionOp(mlir::OpAsmPrinter&, mlir::FunctionOpInterface, bool, llvm::StringRef, mlir::StringAttr, mlir::StringAttr) + 884
+10 mlir-opt                 0x0000000104d15458 mlir::RegisteredOperationName::Model<mlir::func::FuncOp>::printAssembly(mlir::Operation*, mlir::OpAsmPrinter&, llvm::StringRef) + 128
+11 mlir-opt                 0x00000001054c7224 (anonymous namespace)::DummyAliasOperationPrinter::print(mlir::Block*, bool, bool) + 236
+12 mlir-opt                 0x00000001054c51dc (anonymous namespace)::DummyAliasOperationPrinter::printRegion(mlir::Region&, bool, bool, bool) + 64
+13 mlir-opt                 0x00000001055122f0 mlir::ModuleOp::print(mlir::OpAsmPrinter&) + 412
+14 mlir-opt                 0x00000001055134a0 mlir::RegisteredOperationName::Model<mlir::ModuleOp>::printAssembly(mlir::Operation*, mlir::OpAsmPrinter&, llvm::StringRef) + 60
+15 mlir-opt                 0x00000001054c1020 mlir::detail::AsmStateImpl::initializeAliases(mlir::Operation*) + 308
+16 mlir-opt                 0x00000001054bff8c mlir::Operation::print(llvm::raw_ostream&, mlir::AsmState&) + 168
+17 mlir-opt                 0x0000000100a8c174 performActions(llvm::raw_ostream&, std::__1::shared_ptr<llvm::SourceMgr> const&, mlir::MLIRContext*, mlir::MlirOptMainConfig const&) + 2984
+18 mlir-opt                 0x0000000100a8b538 llvm::LogicalResult llvm::function_ref<llvm::LogicalResult (std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, llvm::MemoryBufferRef const&, llvm::raw_ostream&)>::callback_fn<mlir::MlirOptMain(llvm::raw_ostream&, std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, mlir::DialectRegistry&, mlir::MlirOptMainConfig const&)::$_0>(long, std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, llvm::MemoryBufferRef const&, llvm::raw_ostream&) + 712
+19 mlir-opt                 0x0000000105590d44 mlir::splitAndProcessBuffer(std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, llvm::function_ref<llvm::LogicalResult (std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, llvm::MemoryBufferRef const&, llvm::raw_ostream&)>, llvm::raw_ostream&, llvm::StringRef, llvm::StringRef) + 268
+20 mlir-opt                 0x0000000100a84ae4 mlir::MlirOptMain(llvm::raw_ostream&, std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, mlir::DialectRegistry&, mlir::MlirOptMainConfig const&) + 456
+21 mlir-opt                 0x0000000100a84fc4 mlir::MlirOptMain(int, char**, llvm::StringRef, llvm::StringRef, mlir::DialectRegistry&) + 388
+22 mlir-opt                 0x0000000100a85234 mlir::MlirOptMain(int, char**, llvm::StringRef, mlir::DialectRegistry&) + 212
+23 mlir-opt                 0x0000000100739970 main + 160
+24 dyld                     0x00000001893944e4 start + 6992"#,
+        }
+        reject_verify mma_sp_block_scale_cover_3 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf32>, vector<2xf32>, i32, i32, i32, i16, i16, i32, i16, i16) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: vector<2xf16>, %arg1: vector<2xf16>, %arg2: vector<2xf16>, %arg3: vector<2xf16>, %arg4: vector<2xf32>, %arg5: vector<2xf32>, %arg6: i32, %arg7: i32, %arg8: i32, %arg9: i16, %arg10: i16, %arg11: i32, %arg12: i16, %arg13: i16):
+    %0 = "nvvm.mma.sp.block_scale"(%arg0, %arg1, %arg4, %arg5, %arg6, %arg7, %arg8, %arg9, %arg10, %arg11, %arg12, %arg13) <{blockScaleFormat = #nvvm.block_scale_format<ue8m0>, kind = #nvvm.block_scale_kind<mxf4>, multiplicandAPtxType = #nvvm.mma_type<e2m1>, multiplicandBPtxType = #nvvm.mma_type<e2m1>, operandSegmentSizes = array<i32: 2, 0, 2, 1, 1, 1, 1, 1, 1, 1, 1>, orderedMetadata, scaleVecSize = #nvvm.scale_vec_size<x2>, shape = #nvvm.shape<m = 16, n = 8, k = 128>}> : (vector<2xf16>, vector<2xf16>, vector<2xf32>, vector<2xf32>, i32, i32, i32, i16, i16, i32, i16, i16) -> !llvm.struct<(f32, f32)>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"PLEASE submit a bug report to https://github.com/llvm/llvm-project/issues/ and include the crash backtrace and instructions to reproduce the bug.
+Stack dump:
+0.	Program arguments: /Users/jw238/llvm-project/build-mlir/bin/mlir-opt -
+Stack dump without symbol names (ensure you have llvm-symbolizer in your PATH or set the environment var `LLVM_SYMBOLIZER_PATH` to point to it):
+0  mlir-opt                 0x00000001028e1d74 llvm::sys::PrintStackTrace(llvm::raw_ostream&, int) + 56
+1  mlir-opt                 0x00000001028df3f4 llvm::sys::RunSignalHandlers() + 172
+2  mlir-opt                 0x00000001028e2850 SignalHandler(int, __siginfo*, void*) + 328
+3  libsystem_platform.dylib 0x0000000189769744 _sigtramp + 56
+4  mlir-opt                 0x000000010571ac60 mlir::NVVM::MmaSpBlockScaleOp::print(mlir::OpAsmPrinter&) + 840
+5  mlir-opt                 0x0000000105a12b70 mlir::RegisteredOperationName::Model<mlir::NVVM::MmaSpBlockScaleOp>::printAssembly(mlir::Operation*, mlir::OpAsmPrinter&, llvm::StringRef) + 60
+6  mlir-opt                 0x000000010737b224 (anonymous namespace)::DummyAliasOperationPrinter::print(mlir::Block*, bool, bool) + 236
+7  mlir-opt                 0x00000001073791dc (anonymous namespace)::DummyAliasOperationPrinter::printRegion(mlir::Region&, bool, bool, bool) + 64
+8  mlir-opt                 0x0000000107316590 mlir::function_interface_impl::printFunctionOp(mlir::OpAsmPrinter&, mlir::FunctionOpInterface, bool, llvm::StringRef, mlir::StringAttr, mlir::StringAttr) + 884
+9  mlir-opt                 0x0000000106bc9458 mlir::RegisteredOperationName::Model<mlir::func::FuncOp>::printAssembly(mlir::Operation*, mlir::OpAsmPrinter&, llvm::StringRef) + 128
+10 mlir-opt                 0x000000010737b224 (anonymous namespace)::DummyAliasOperationPrinter::print(mlir::Block*, bool, bool) + 236
+11 mlir-opt                 0x00000001073791dc (anonymous namespace)::DummyAliasOperationPrinter::printRegion(mlir::Region&, bool, bool, bool) + 64
+12 mlir-opt                 0x00000001073c62f0 mlir::ModuleOp::print(mlir::OpAsmPrinter&) + 412
+13 mlir-opt                 0x00000001073c74a0 mlir::RegisteredOperationName::Model<mlir::ModuleOp>::printAssembly(mlir::Operation*, mlir::OpAsmPrinter&, llvm::StringRef) + 60
+14 mlir-opt                 0x0000000107375020 mlir::detail::AsmStateImpl::initializeAliases(mlir::Operation*) + 308
+15 mlir-opt                 0x0000000107373f8c mlir::Operation::print(llvm::raw_ostream&, mlir::AsmState&) + 168
+16 mlir-opt                 0x0000000102940174 performActions(llvm::raw_ostream&, std::__1::shared_ptr<llvm::SourceMgr> const&, mlir::MLIRContext*, mlir::MlirOptMainConfig const&) + 2984
+17 mlir-opt                 0x000000010293f538 llvm::LogicalResult llvm::function_ref<llvm::LogicalResult (std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, llvm::MemoryBufferRef const&, llvm::raw_ostream&)>::callback_fn<mlir::MlirOptMain(llvm::raw_ostream&, std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, mlir::DialectRegistry&, mlir::MlirOptMainConfig const&)::$_0>(long, std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, llvm::MemoryBufferRef const&, llvm::raw_ostream&) + 712
+18 mlir-opt                 0x0000000107444d44 mlir::splitAndProcessBuffer(std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, llvm::function_ref<llvm::LogicalResult (std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, llvm::MemoryBufferRef const&, llvm::raw_ostream&)>, llvm::raw_ostream&, llvm::StringRef, llvm::StringRef) + 268
+19 mlir-opt                 0x0000000102938ae4 mlir::MlirOptMain(llvm::raw_ostream&, std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, mlir::DialectRegistry&, mlir::MlirOptMainConfig const&) + 456
+20 mlir-opt                 0x0000000102938fc4 mlir::MlirOptMain(int, char**, llvm::StringRef, llvm::StringRef, mlir::DialectRegistry&) + 388
+21 mlir-opt                 0x0000000102939234 mlir::MlirOptMain(int, char**, llvm::StringRef, mlir::DialectRegistry&) + 212
+22 mlir-opt                 0x00000001025ed970 main + 160
+23 dyld                     0x00000001893944e4 start + 6992"#,
+        }
+        reject_verify mma_sp_block_scale_cover_4 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf32>, vector<2xf32>, i32, i32, i32, i16, i16, i32, i16, i16) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: vector<2xf16>, %arg1: vector<2xf16>, %arg2: vector<2xf16>, %arg3: vector<2xf16>, %arg4: vector<2xf32>, %arg5: vector<2xf32>, %arg6: i32, %arg7: i32, %arg8: i32, %arg9: i16, %arg10: i16, %arg11: i32, %arg12: i16, %arg13: i16):
+    %0 = "nvvm.mma.sp.block_scale"(%arg0, %arg1, %arg2, %arg3, %arg6, %arg7, %arg8, %arg9, %arg10, %arg11, %arg12, %arg13) <{blockScaleFormat = #nvvm.block_scale_format<ue8m0>, kind = #nvvm.block_scale_kind<mxf4>, multiplicandAPtxType = #nvvm.mma_type<e2m1>, multiplicandBPtxType = #nvvm.mma_type<e2m1>, operandSegmentSizes = array<i32: 2, 2, 0, 1, 1, 1, 1, 1, 1, 1, 1>, orderedMetadata, scaleVecSize = #nvvm.scale_vec_size<x2>, shape = #nvvm.shape<m = 16, n = 8, k = 128>}> : (vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, i32, i32, i32, i16, i16, i32, i16, i16) -> !llvm.struct<(f32, f32)>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"PLEASE submit a bug report to https://github.com/llvm/llvm-project/issues/ and include the crash backtrace and instructions to reproduce the bug.
+Stack dump:
+0.	Program arguments: /Users/jw238/llvm-project/build-mlir/bin/mlir-opt -
+Stack dump without symbol names (ensure you have llvm-symbolizer in your PATH or set the environment var `LLVM_SYMBOLIZER_PATH` to point to it):
+0  mlir-opt                 0x0000000104d39d74 llvm::sys::PrintStackTrace(llvm::raw_ostream&, int) + 56
+1  mlir-opt                 0x0000000104d373f4 llvm::sys::RunSignalHandlers() + 172
+2  mlir-opt                 0x0000000104d3a850 SignalHandler(int, __siginfo*, void*) + 328
+3  libsystem_platform.dylib 0x0000000189769744 _sigtramp + 56
+4  mlir-opt                 0x0000000107b72ec8 mlir::NVVM::MmaSpBlockScaleOp::print(mlir::OpAsmPrinter&) + 1456
+5  mlir-opt                 0x0000000107e6ab70 mlir::RegisteredOperationName::Model<mlir::NVVM::MmaSpBlockScaleOp>::printAssembly(mlir::Operation*, mlir::OpAsmPrinter&, llvm::StringRef) + 60
+6  mlir-opt                 0x000000010a5a726c (anonymous namespace)::OperationPrinter::printFullOpWithIndentAndLoc(mlir::Operation*) + 300
+7  mlir-opt                 0x000000010a5a81bc (anonymous namespace)::OperationPrinter::print(mlir::Block*, bool, bool) (.cold.2) + 60
+8  mlir-opt                 0x00000001097ce8d0 (anonymous namespace)::OperationPrinter::print(mlir::Block*, bool, bool) + 1984
+9  mlir-opt                 0x00000001097d05c8 (anonymous namespace)::OperationPrinter::printRegion(mlir::Region&, bool, bool, bool) + 576
+10 mlir-opt                 0x000000010976e590 mlir::function_interface_impl::printFunctionOp(mlir::OpAsmPrinter&, mlir::FunctionOpInterface, bool, llvm::StringRef, mlir::StringAttr, mlir::StringAttr) + 884
+11 mlir-opt                 0x0000000109021458 mlir::RegisteredOperationName::Model<mlir::func::FuncOp>::printAssembly(mlir::Operation*, mlir::OpAsmPrinter&, llvm::StringRef) + 128
+12 mlir-opt                 0x000000010a5a726c (anonymous namespace)::OperationPrinter::printFullOpWithIndentAndLoc(mlir::Operation*) + 300
+13 mlir-opt                 0x000000010a5a81bc (anonymous namespace)::OperationPrinter::print(mlir::Block*, bool, bool) (.cold.2) + 60
+14 mlir-opt                 0x00000001097ce8d0 (anonymous namespace)::OperationPrinter::print(mlir::Block*, bool, bool) + 1984
+15 mlir-opt                 0x00000001097d05c8 (anonymous namespace)::OperationPrinter::printRegion(mlir::Region&, bool, bool, bool) + 576
+16 mlir-opt                 0x000000010981e2f0 mlir::ModuleOp::print(mlir::OpAsmPrinter&) + 412
+17 mlir-opt                 0x000000010981f4a0 mlir::RegisteredOperationName::Model<mlir::ModuleOp>::printAssembly(mlir::Operation*, mlir::OpAsmPrinter&, llvm::StringRef) + 60
+18 mlir-opt                 0x000000010a5a726c (anonymous namespace)::OperationPrinter::printFullOpWithIndentAndLoc(mlir::Operation*) + 300
+19 mlir-opt                 0x00000001097cbfb4 mlir::Operation::print(llvm::raw_ostream&, mlir::AsmState&) + 208
+20 mlir-opt                 0x0000000104d98174 performActions(llvm::raw_ostream&, std::__1::shared_ptr<llvm::SourceMgr> const&, mlir::MLIRContext*, mlir::MlirOptMainConfig const&) + 2984
+21 mlir-opt                 0x0000000104d97538 llvm::LogicalResult llvm::function_ref<llvm::LogicalResult (std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, llvm::MemoryBufferRef const&, llvm::raw_ostream&)>::callback_fn<mlir::MlirOptMain(llvm::raw_ostream&, std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, mlir::DialectRegistry&, mlir::MlirOptMainConfig const&)::$_0>(long, std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, llvm::MemoryBufferRef const&, llvm::raw_ostream&) + 712
+22 mlir-opt                 0x000000010989cd44 mlir::splitAndProcessBuffer(std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, llvm::function_ref<llvm::LogicalResult (std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, llvm::MemoryBufferRef const&, llvm::raw_ostream&)>, llvm::raw_ostream&, llvm::StringRef, llvm::StringRef) + 268
+23 mlir-opt                 0x0000000104d90ae4 mlir::MlirOptMain(llvm::raw_ostream&, std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, mlir::DialectRegistry&, mlir::MlirOptMainConfig const&) + 456
+24 mlir-opt                 0x0000000104d90fc4 mlir::MlirOptMain(int, char**, llvm::StringRef, llvm::StringRef, mlir::DialectRegistry&) + 388
+25 mlir-opt                 0x0000000104d91234 mlir::MlirOptMain(int, char**, llvm::StringRef, mlir::DialectRegistry&) + 212
+26 mlir-opt                 0x0000000104a45970 main + 160
+27 dyld                     0x00000001893944e4 start + 6992"#,
+        }
+        reject_verify mma_sp_block_scale_cover_5 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf32>, vector<2xf32>, i32, i32, i32, i16, i16, i32, i16, i16) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: vector<2xf16>, %arg1: vector<2xf16>, %arg2: vector<2xf16>, %arg3: vector<2xf16>, %arg4: vector<2xf32>, %arg5: vector<2xf32>, %arg6: i32, %arg7: i32, %arg8: i32, %arg9: i16, %arg10: i16, %arg11: i32, %arg12: i16, %arg13: i16):
+    %0 = "nvvm.mma.sp.block_scale"(%arg0, %arg1, %arg2, %arg3, %arg4, %arg5, %arg6, %arg7, %arg8, %arg9, %arg10, %arg11, %arg12, %arg13) <{blockScaleFormat = #nvvm.block_scale_format<ue8m0>, kind = #nvvm.block_scale_kind<mxf4>, multiplicandAPtxType = #nvvm.mma_type<e2m1>, multiplicandBPtxType = #nvvm.mma_type<e2m1>, operandSegmentSizes = array<i32: 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1>, scaleVecSize = #nvvm.scale_vec_size<x2>, shape = #nvvm.shape<m = 16, n = 8, k = 128>}> : (vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf32>, vector<2xf32>, i32, i32, i32, i16, i16, i32, i16, i16) -> !llvm.struct<(f32, f32)>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'nvvm.mma.sp.block_scale' op 'orderedMetadata' attribute is mandatory"#,
+        }
     }
 }

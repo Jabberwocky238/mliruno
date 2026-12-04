@@ -82,5 +82,17 @@ mod tests {
 "#,
             error: r#"'spirv.GroupNonUniformBitwiseAnd' op operand #0 must be 8/16/32/64-bit integer or fixed-length vector of 8/16/32/64-bit integer values of length 2/3/4/8/16 of ranks 1, but got 'i1'"#,
         }
+        reject_verify groupnonuniformbitwiseand_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32) -> i32, sym_name = "group_non_uniform_bitwise_and"}> ({
+  ^bb0(%arg0: i32):
+    %0 = "spirv.GroupNonUniformBitwiseAnd"(%arg0, %arg0) <{execution_scope = #spirv.scope<Workgroup>, group_operation = #spirv.group_operation<Reduce>}> : (i32, i32) -> i32
+    "func.return"(%0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'spirv.GroupNonUniformBitwiseAnd' op cluster size operand must come from a constant op"#,
+        }
     }
 }

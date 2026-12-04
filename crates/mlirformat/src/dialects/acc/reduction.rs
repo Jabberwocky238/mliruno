@@ -545,5 +545,92 @@ func.func @par_reduction_clause_(%arg0: memref<f64>) {
 
 "#,
         }
+        reject_verify reduction_cover_3 {
+            input: r#""builtin.module"() ({
+  "acc.reduction.recipe"() <{reductionOperator = #acc.reduction_operator<add>, sym_name = "reduction_add_memref_i64", type = memref<i64>}> ({
+  ^bb0(%arg3: memref<i64>):
+    %4 = "arith.constant"() <{value = 0 : i64}> : () -> i64
+    %5 = "memref.alloca"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<i64>
+    "memref.store"(%4, %5) : (i64, memref<i64>) -> ()
+    "acc.yield"(%5) : (memref<i64>) -> ()
+  }, {
+  ^bb0(%arg1: memref<i64>, %arg2: memref<i64>):
+    %1 = "memref.load"(%arg1) : (memref<i64>) -> i64
+    %2 = "memref.load"(%arg2) : (memref<i64>) -> i64
+    %3 = "arith.addi"(%1, %2) <{overflowFlags = #arith.overflow<none>}> : (i64, i64) -> i64
+    "memref.store"(%3, %arg1) : (i64, memref<i64>) -> ()
+    "acc.yield"(%arg1) : (memref<i64>) -> ()
+  }, {
+  }) : () -> ()
+  "func.func"() <{function_type = (memref<i64>) -> (), sym_name = "acc_reduc_test"}> ({
+  ^bb0(%arg0: memref<i64>):
+    %0 = "acc.reduction"(%arg0, %arg0) <{dataClause = #acc<data_clause acc_reduction>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 1>, recipe = @reduction_add_memref_i64, structured = true, varType = i64}> : (memref<i64>, memref<i64>) -> memref<i64>
+    "acc.serial"(%0) <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 1, 0, 0, 0>}> ({
+    }) : (memref<i64>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'acc.reduction' op operand #1 must be variadic of integer or index, but got 'memref<i64>'"#,
+        }
+        reject_verify reduction_cover_4 {
+            input: r#""builtin.module"() ({
+  "acc.reduction.recipe"() <{reductionOperator = #acc.reduction_operator<add>, sym_name = "reduction_add_memref_i64", type = memref<i64>}> ({
+  ^bb0(%arg3: memref<i64>):
+    %4 = "arith.constant"() <{value = 0 : i64}> : () -> i64
+    %5 = "memref.alloca"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<i64>
+    "memref.store"(%4, %5) : (i64, memref<i64>) -> ()
+    "acc.yield"(%5) : (memref<i64>) -> ()
+  }, {
+  ^bb0(%arg1: memref<i64>, %arg2: memref<i64>):
+    %1 = "memref.load"(%arg1) : (memref<i64>) -> i64
+    %2 = "memref.load"(%arg2) : (memref<i64>) -> i64
+    %3 = "arith.addi"(%1, %2) <{overflowFlags = #arith.overflow<none>}> : (i64, i64) -> i64
+    "memref.store"(%3, %arg1) : (i64, memref<i64>) -> ()
+    "acc.yield"(%arg1) : (memref<i64>) -> ()
+  }, {
+  }) : () -> ()
+  "func.func"() <{function_type = (memref<i64>) -> (), sym_name = "acc_reduc_test"}> ({
+  ^bb0(%arg0: memref<i64>):
+    %0 = "acc.reduction"(%arg0, %arg0) <{dataClause = #acc<data_clause acc_reduction>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 1, 0>, recipe = @reduction_add_memref_i64, structured = true, varType = i64}> : (memref<i64>, memref<i64>) -> memref<i64>
+    "acc.serial"(%0) <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 1, 0, 0, 0>}> ({
+    }) : (memref<i64>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'acc.reduction' op operand #1 must be variadic of Type for representing acc data clause bounds information, but got 'memref<i64>'"#,
+        }
+        reject_verify reduction_cover_5 {
+            input: r#""builtin.module"() ({
+  "acc.reduction.recipe"() <{reductionOperator = #acc.reduction_operator<add>, sym_name = "reduction_add_memref_i64", type = memref<i64>}> ({
+  ^bb0(%arg3: memref<i64>):
+    %4 = "arith.constant"() <{value = 0 : i64}> : () -> i64
+    %5 = "memref.alloca"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<i64>
+    "memref.store"(%4, %5) : (i64, memref<i64>) -> ()
+    "acc.yield"(%5) : (memref<i64>) -> ()
+  }, {
+  ^bb0(%arg1: memref<i64>, %arg2: memref<i64>):
+    %1 = "memref.load"(%arg1) : (memref<i64>) -> i64
+    %2 = "memref.load"(%arg2) : (memref<i64>) -> i64
+    %3 = "arith.addi"(%1, %2) <{overflowFlags = #arith.overflow<none>}> : (i64, i64) -> i64
+    "memref.store"(%3, %arg1) : (i64, memref<i64>) -> ()
+    "acc.yield"(%arg1) : (memref<i64>) -> ()
+  }, {
+  }) : () -> ()
+  "func.func"() <{function_type = (memref<i64>) -> (), sym_name = "acc_reduc_test"}> ({
+  ^bb0(%arg0: memref<i64>):
+    %0 = "acc.reduction"(%arg0) <{dataClause = #acc<data_clause acc_reduction>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = i64}> : (memref<i64>) -> memref<i64>
+    "acc.serial"(%0) <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 1, 0, 0, 0>}> ({
+    }) : (memref<i64>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'acc.reduction' op recipe expected for reduction"#,
+        }
     }
 }

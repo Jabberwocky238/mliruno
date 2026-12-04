@@ -360,5 +360,18 @@ mod tests {
 
 "#,
         }
+        reject_verify getdeviceptr_cover_6 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr) -> (), sym_name = "test_getdeviceptr_opaque_ptr"}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    %0 = "acc.getdeviceptr"(%arg0, %arg0) <{dataClause = #acc<data_clause acc_getdeviceptr>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 1, 0>, structured = true, varType = !llvm.ptr}> : (!llvm.ptr, !llvm.ptr) -> !llvm.ptr
+    %1 = "acc.declare_enter"(%0) : (!llvm.ptr) -> !acc.declare_token
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'acc.getdeviceptr' op operand #1 must be variadic of Type for representing acc data clause bounds information, but got '!llvm.ptr'"#,
+        }
     }
 }

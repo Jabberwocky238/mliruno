@@ -146,5 +146,29 @@ func.func @test_make_gather_dma_base_collapse_shape(%mem: memref<64x128xf16, #gp
 
 "#,
         }
+        reject_verify make_gather_dma_base_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<64x128xf16, #gpu.address_space<global>>, memref<64x64xf16, #gpu.address_space<workgroup>>, index, index, index, index) -> !amdgpu.tdm_gather_base<f16, i16>, sym_name = "test_make_gather_dma_base_nop"}> ({
+  ^bb0(%arg0: memref<64x128xf16, #gpu.address_space<global>>, %arg1: memref<64x64xf16, #gpu.address_space<workgroup>>, %arg2: index, %arg3: index, %arg4: index, %arg5: index):
+    %0 = "amdgpu.make_gather_dma_base"(%arg0, %arg1, %arg4, %arg5) <{operandSegmentSizes = array<i32: 1, 0, 1, 2>}> : (memref<64x128xf16, #gpu.address_space<global>>, memref<64x64xf16, #gpu.address_space<workgroup>>, index, index) -> !amdgpu.tdm_gather_base<f16, i16>
+    "func.return"(%0) : (!amdgpu.tdm_gather_base<f16, i16>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'amdgpu.make_gather_dma_base' op expected 2 global indices, got 0"#,
+        }
+        reject_verify make_gather_dma_base_cover_1 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<64x128xf16, #gpu.address_space<global>>, memref<64x64xf16, #gpu.address_space<workgroup>>, index, index, index, index) -> !amdgpu.tdm_gather_base<f16, i16>, sym_name = "test_make_gather_dma_base_nop"}> ({
+  ^bb0(%arg0: memref<64x128xf16, #gpu.address_space<global>>, %arg1: memref<64x64xf16, #gpu.address_space<workgroup>>, %arg2: index, %arg3: index, %arg4: index, %arg5: index):
+    %0 = "amdgpu.make_gather_dma_base"(%arg0, %arg2, %arg3, %arg1) <{operandSegmentSizes = array<i32: 1, 2, 1, 0>}> : (memref<64x128xf16, #gpu.address_space<global>>, index, index, memref<64x64xf16, #gpu.address_space<workgroup>>) -> !amdgpu.tdm_gather_base<f16, i16>
+    "func.return"(%0) : (!amdgpu.tdm_gather_base<f16, i16>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'amdgpu.make_gather_dma_base' op expected 2 lds indices, got 0"#,
+        }
     }
 }

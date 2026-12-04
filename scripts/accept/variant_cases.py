@@ -143,8 +143,18 @@ def ticks(generic, name, d):
     return got
 
 
+UNCHECKED = "--mlir-very-unsafe-disable-verifier-on-parsing"
+
+
 def existing_generics(text):
-    return [m[2] for m in re.finditer(r'generic: r(#+)"(.*?)"\1', text, re.S)]
+    """The generic form of each case: an accept case's `generic`, and of a `reject_verify` case's
+    input mlir-opt's generic form read without verifying"""
+    out = [m[2] for m in re.finditer(r'generic: r(#+)"(.*?)"\1', text, re.S)]
+    for m in re.finditer(r'reject_verify \w+ \{\s*input: r(#+)"(.*?)"\1', text, re.S):
+        rc, g, _ = run([UNCHECKED, "--mlir-print-op-generic"], m[2])
+        if rc == 0:
+            out.append(g)
+    return out
 
 
 def candidates(name, files, text):
@@ -178,17 +188,24 @@ def work(item):
 
 
 def insert(text, cases, base):
-    """`text` with `cases` added to the end of its `mlir_cases!`"""
+    """`text` with `cases` added to the end of its `mlir_cases!`: (input, custom, generic) an
+    accept case, ("reject_verify", input, error) a case read and not verified"""
     end = text.rstrip().rfind("}")
     end = text.rfind("}", 0, end)  # the `mlir_cases!` block's own `}` (before `mod cases`'s)
-    taken = set(re.findall(r"accept (\w+) \{", text))
+    taken = set(re.findall(r"(?:accept|reject_parse|reject_verify) (\w+) \{", text))
     lines = []
     n = 0
-    for piece, custom, generic in cases:
+    for case in cases:
         while f"{base}_cover_{n}" in taken:
             n += 1
-        taken.add(f"{base}_cover_{n}")
-        lines += [f"        accept {base}_cover_{n} {{", f"            input: {lit(piece)},", f"            custom: {lit(custom)},", f"            generic: {lit(generic)},", "        }"]
+        name = f"{base}_cover_{n}"
+        taken.add(name)
+        if case[0] == "reject_verify":
+            _, piece, error = case
+            lines += [f"        reject_verify {name} {{", f"            input: {lit(piece)},", f"            error: {lit(error)},", "        }"]
+        else:
+            piece, custom, generic = case
+            lines += [f"        accept {name} {{", f"            input: {lit(piece)},", f"            custom: {lit(custom)},", f"            generic: {lit(generic)},", "        }"]
     return text[:end].rstrip(" ") + "\n".join(lines) + "\n    " + text[end:]
 
 

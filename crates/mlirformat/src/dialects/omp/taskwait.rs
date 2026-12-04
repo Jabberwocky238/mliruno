@@ -316,5 +316,57 @@ mod tests {
 
 "#,
         }
+        reject_verify taskwait_cover_3 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "branch_loop"}> ({
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "arith.constant"() <{value = 0 : index}> : () -> index
+    "omp.parallel"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0>}> ({
+      "cf.br"(%0, %1)[^bb1] : (index, index) -> ()
+    ^bb1(%2: index, %3: index):  // 2 preds: ^bb0, ^bb2
+      %4 = "arith.cmpi"(%2, %3) <{predicate = 2 : i64}> : (index, index) -> i1
+      "cf.cond_br"(%4, %1, %1)[^bb2, ^bb3] <{operandSegmentSizes = array<i32: 1, 2, 0>}> : (i1, index, index) -> ()
+    ^bb2(%5: index, %6: index):  // pred: ^bb1
+      "cf.br"(%5, %6)[^bb1] : (index, index) -> ()
+    ^bb3:  // pred: ^bb1
+      "omp.flush"() : () -> ()
+      "omp.barrier"() : () -> ()
+      "omp.taskwait"(%5) <{operandSegmentSizes = array<i32: 0, 1>}> : (index) -> ()
+      "omp.taskyield"() : () -> ()
+      "omp.terminator"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'omp.taskwait' op operand #0 must be variadic of OpenMP iterator-produced list handle, but got 'index'"#,
+        }
+        reject_verify taskwait_cover_4 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "branch_loop"}> ({
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "arith.constant"() <{value = 0 : index}> : () -> index
+    "omp.parallel"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0>}> ({
+      "cf.br"(%0, %1)[^bb1] : (index, index) -> ()
+    ^bb1(%2: index, %3: index):  // 2 preds: ^bb0, ^bb2
+      %4 = "arith.cmpi"(%2, %3) <{predicate = 2 : i64}> : (index, index) -> i1
+      "cf.cond_br"(%4, %1, %1)[^bb2, ^bb3] <{operandSegmentSizes = array<i32: 1, 2, 0>}> : (i1, index, index) -> ()
+    ^bb2(%5: index, %6: index):  // pred: ^bb1
+      "cf.br"(%5, %6)[^bb1] : (index, index) -> ()
+    ^bb3:  // pred: ^bb1
+      "omp.flush"() : () -> ()
+      "omp.barrier"() : () -> ()
+      "omp.taskwait"(%5) <{operandSegmentSizes = array<i32: 1, 0>}> : (index) -> ()
+      "omp.taskyield"() : () -> ()
+      "omp.terminator"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'omp.taskwait' op operand #0 must be variadic of OpenMP-compatible variable type, but got 'index'"#,
+        }
     }
 }

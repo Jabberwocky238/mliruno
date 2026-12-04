@@ -156,5 +156,19 @@ mod tests {
 "#,
             error: r#"'spirv.CompositeConstruct' op has incorrect number of operands: expected 3, but provided 2"#,
         }
+        reject_verify compositeconstruct_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<3xf32>, f32) -> (f32, f32), sym_name = "extract_construct"}> ({
+  ^bb0(%arg0: vector<3xf32>, %arg1: f32):
+    %0 = "spirv.CompositeConstruct"() : () -> vector<4xf32>
+    %1 = "spirv.CompositeExtract"(%0) <{indices = [0 : i32]}> : (vector<4xf32>) -> f32
+    %2 = "spirv.CompositeExtract"(%0) <{indices = [1 : i32]}> : (vector<4xf32>) -> f32
+    "func.return"(%1, %2) : (f32, f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'spirv.CompositeConstruct' op has incorrect number of operands: expected 4, but provided 0"#,
+        }
     }
 }

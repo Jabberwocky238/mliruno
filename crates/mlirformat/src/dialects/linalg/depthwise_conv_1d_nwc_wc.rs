@@ -340,5 +340,57 @@ func.func @conv() {
 
 "#,
         }
+        reject_verify depthwise_conv_1d_nwc_wc_cover_1 {
+            input: r#"#map = affine_map<(d0, d1, d2, d3) -> (d0, d1 + d3, d2)>
+#map1 = affine_map<(d0, d1, d2, d3) -> (d3, d2)>
+#map2 = affine_map<(d0, d1, d2, d3) -> (d0, d1, d2)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<1x12x8xf32>, tensor<3x8xf32>) -> tensor<1x10x8xf32>, sym_name = "depthwise_conv_1d_nwc_wc"}> ({
+  ^bb0(%arg0: tensor<1x12x8xf32>, %arg1: tensor<3x8xf32>):
+    %0 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+    %1 = "tensor.empty"() : () -> tensor<1x10x8xf32>
+    %2 = "linalg.fill"(%0, %1) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg5: f32, %arg6: f32):
+      "linalg.yield"(%arg5) : (f32) -> ()
+    }) : (f32, tensor<1x10x8xf32>) -> tensor<1x10x8xf32>
+    %3 = "linalg.depthwise_conv_1d_nwc_wc"(%2) <{dilations = dense<1> : tensor<1xi64>, operandSegmentSizes = array<i32: 0, 1>, strides = dense<1> : tensor<1xi64>}> ({
+    ^bb0(%arg2: f32, %arg3: f32, %arg4: f32):
+      %4 = "arith.mulf"(%arg2, %arg3) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %5 = "arith.addf"(%arg4, %4) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%5) : (f32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2]} : (tensor<1x10x8xf32>) -> tensor<1x10x8xf32>
+    "func.return"(%3) : (tensor<1x10x8xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"expected op with 2 inputs and 1 output"#,
+        }
+        reject_verify depthwise_conv_1d_nwc_wc_cover_2 {
+            input: r#"#map = affine_map<(d0, d1, d2, d3) -> (d0, d1 + d3, d2)>
+#map1 = affine_map<(d0, d1, d2, d3) -> (d3, d2)>
+#map2 = affine_map<(d0, d1, d2, d3) -> (d0, d1, d2)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<1x12x8xf32>, tensor<3x8xf32>) -> tensor<1x10x8xf32>, sym_name = "depthwise_conv_1d_nwc_wc"}> ({
+  ^bb0(%arg0: tensor<1x12x8xf32>, %arg1: tensor<3x8xf32>):
+    %0 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+    %1 = "tensor.empty"() : () -> tensor<1x10x8xf32>
+    %2 = "linalg.fill"(%0, %1) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg5: f32, %arg6: f32):
+      "linalg.yield"(%arg5) : (f32) -> ()
+    }) : (f32, tensor<1x10x8xf32>) -> tensor<1x10x8xf32>
+    %3 = "linalg.depthwise_conv_1d_nwc_wc"(%arg0, %arg1) <{dilations = dense<1> : tensor<1xi64>, operandSegmentSizes = array<i32: 2, 0>, strides = dense<1> : tensor<1xi64>}> ({
+    ^bb0(%arg2: f32, %arg3: f32, %arg4: f32):
+      %4 = "arith.mulf"(%arg2, %arg3) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %5 = "arith.addf"(%arg4, %4) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%5) : (f32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2]} : (tensor<1x12x8xf32>, tensor<3x8xf32>) -> tensor<1x10x8xf32>
+    "func.return"(%3) : (tensor<1x10x8xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"expected op with 2 inputs and 1 output"#,
+        }
     }
 }

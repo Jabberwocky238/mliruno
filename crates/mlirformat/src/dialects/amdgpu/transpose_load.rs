@@ -119,5 +119,17 @@ mod tests {
 
 "#,
         }
+        reject_verify transpose_load_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index, index, memref<128x128xi8, 3>) -> vector<8xi8>, sym_name = "transpose_load_to_rocdl_8xi8"}> ({
+  ^bb0(%arg0: index, %arg1: index, %arg2: memref<128x128xi8, 3>):
+    %0 = "amdgpu.transpose_load"(%arg2) : (memref<128x128xi8, 3>) -> vector<8xi8>
+    "func.return"(%0) : (vector<8xi8>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'amdgpu.transpose_load' op expected 2 source indices, got 0"#,
+        }
     }
 }

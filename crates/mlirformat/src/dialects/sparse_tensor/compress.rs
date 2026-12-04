@@ -86,5 +86,18 @@ module {
 
 "#,
         }
+        reject_verify compress_cover_0 {
+            input: r#"#sparse = #sparse_tensor.encoding<{ map = (d0, d1) -> (d0 : compressed, d1 : compressed) }>
+"builtin.module"() ({
+  "func.func"() <{function_type = (memref<?xf64>, memref<?xi1>, memref<?xindex>, index, tensor<8x8xf64, #sparse>, index) -> tensor<8x8xf64, #sparse>, sym_name = "sparse_compression"}> ({
+  ^bb0(%arg0: memref<?xf64>, %arg1: memref<?xi1>, %arg2: memref<?xindex>, %arg3: index, %arg4: tensor<8x8xf64, #sparse>, %arg5: index):
+    %0 = "sparse_tensor.compress"(%arg0, %arg1, %arg2, %arg3, %arg4) : (memref<?xf64>, memref<?xi1>, memref<?xindex>, index, tensor<8x8xf64, #sparse>) -> tensor<8x8xf64, #sparse>
+    "func.return"(%0) : (tensor<8x8xf64, #sparse>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'sparse_tensor.compress' op incorrect number of coordinates"#,
+        }
     }
 }

@@ -172,5 +172,17 @@ mod tests {
 
 "#,
         }
+        reject_verify alloc_tensor_cover_1 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<5xf32>) -> tensor<5xf32>, sym_name = "alloc_tensor_with_copy"}> ({
+  ^bb0(%arg0: tensor<5xf32>):
+    %0 = "bufferization.alloc_tensor"(%arg0, %arg0) <{operandSegmentSizes = array<i32: 0, 1, 1>}> : (tensor<5xf32>, tensor<5xf32>) -> tensor<5xf32>
+    "func.return"(%0) : (tensor<5xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'bufferization.alloc_tensor' op operand #1 must be index, but got 'tensor<5xf32>'"#,
+        }
     }
 }

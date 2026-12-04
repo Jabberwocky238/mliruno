@@ -116,5 +116,17 @@ mod tests {
 "#,
             error: r#"'spirv.ImageDrefGather' op failed to verify that the Dim operand of the underlying image must be Dim2D or Cube or Rect"#,
         }
+        reject_verify imagedrefgather_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!spirv.sampled_image<!spirv.image<i32, Dim2D, NoDepth, NonArrayed, SingleSampled, NoSampler, Unknown>>, vector<4xf32>, f32) -> (), sym_name = "image_dref_gather"}> ({
+  ^bb0(%arg0: !spirv.sampled_image<!spirv.image<i32, Dim2D, NoDepth, NonArrayed, SingleSampled, NoSampler, Unknown>>, %arg1: vector<4xf32>, %arg2: f32):
+    %0 = "spirv.ImageDrefGather"(%arg0, %arg1, %arg2, %arg0) : (!spirv.sampled_image<!spirv.image<i32, Dim2D, NoDepth, NonArrayed, SingleSampled, NoSampler, Unknown>>, vector<4xf32>, f32, !spirv.sampled_image<!spirv.image<i32, Dim2D, NoDepth, NonArrayed, SingleSampled, NoSampler, Unknown>>) -> vector<4xi32>
+    "spirv.Return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"the Image Operands should encode what operands follow, as per Image Operands"#,
+        }
     }
 }

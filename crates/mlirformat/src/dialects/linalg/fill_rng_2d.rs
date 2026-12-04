@@ -198,5 +198,95 @@ mod tests {
 
 "#,
         }
+        reject_verify fill_rng_2d_cover_0 {
+            input: r#"#map = affine_map<(d0, d1) -> ()>
+#map1 = affine_map<(d0, d1) -> (d0, d1)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (f64, f64, i32, tensor<16x32xf32>) -> tensor<16x32xf32>, sym_name = "generalize_index"}> ({
+  ^bb0(%arg0: f64, %arg1: f64, %arg2: i32, %arg3: tensor<16x32xf32>):
+    %0 = "linalg.fill_rng_2d"(%arg3) <{operandSegmentSizes = array<i32: 0, 1>}> ({
+    ^bb0(%arg4: f64, %arg5: f64, %arg6: i32, %arg7: f32):
+      %1 = "arith.constant"() <{value = 2147483647 : i64}> : () -> i64
+      %2 = "arith.sitofp"(%1) : (i64) -> f64
+      %3 = "linalg.index"() <{dim = 1 : i64}> : () -> index
+      %4 = "arith.index_cast"(%3) : (index) -> i32
+      %5 = "linalg.index"() <{dim = 0 : i64}> : () -> index
+      %6 = "arith.index_cast"(%5) : (index) -> i32
+      %7 = "arith.addi"(%6, %arg6) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      %8 = "arith.constant"() <{value = 1103515245 : i64}> : () -> i64
+      %9 = "arith.trunci"(%8) <{overflowFlags = #arith.overflow<none>}> : (i64) -> i32
+      %10 = "arith.muli"(%7, %9) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      %11 = "arith.constant"() <{value = 12345 : i64}> : () -> i64
+      %12 = "arith.trunci"(%11) <{overflowFlags = #arith.overflow<none>}> : (i64) -> i32
+      %13 = "arith.addi"(%10, %12) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      %14 = "arith.addi"(%4, %13) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      %15 = "arith.constant"() <{value = 1103515245 : i64}> : () -> i64
+      %16 = "arith.trunci"(%15) <{overflowFlags = #arith.overflow<none>}> : (i64) -> i32
+      %17 = "arith.muli"(%14, %16) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      %18 = "arith.constant"() <{value = 12345 : i64}> : () -> i64
+      %19 = "arith.trunci"(%18) <{overflowFlags = #arith.overflow<none>}> : (i64) -> i32
+      %20 = "arith.addi"(%17, %19) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      %21 = "arith.sitofp"(%20) : (i32) -> f64
+      %22 = "arith.addf"(%2, %21) <{fastmath = #arith.fastmath<none>}> : (f64, f64) -> f64
+      %23 = "arith.subf"(%arg5, %arg4) <{fastmath = #arith.fastmath<none>}> : (f64, f64) -> f64
+      %24 = "arith.constant"() <{value = 2.3283063999999999E-10 : f64}> : () -> f64
+      %25 = "arith.mulf"(%23, %24) <{fastmath = #arith.fastmath<none>}> : (f64, f64) -> f64
+      %26 = "arith.mulf"(%22, %25) <{fastmath = #arith.fastmath<none>}> : (f64, f64) -> f64
+      %27 = "arith.addf"(%26, %arg4) <{fastmath = #arith.fastmath<none>}> : (f64, f64) -> f64
+      %28 = "arith.truncf"(%27) : (f64) -> f32
+      "linalg.yield"(%28) : (f32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map, #map, #map1]} : (tensor<16x32xf32>) -> tensor<16x32xf32>
+    "func.return"(%0) : (tensor<16x32xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'linalg.fill_rng_2d' op expected the number of indexing_map (4) to be equal to the number of input/output operands (1)"#,
+        }
+        reject_verify fill_rng_2d_cover_1 {
+            input: r#"#map = affine_map<(d0, d1) -> ()>
+#map1 = affine_map<(d0, d1) -> (d0, d1)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (f64, f64, i32, tensor<16x32xf32>) -> tensor<16x32xf32>, sym_name = "generalize_index"}> ({
+  ^bb0(%arg0: f64, %arg1: f64, %arg2: i32, %arg3: tensor<16x32xf32>):
+    %0 = "linalg.fill_rng_2d"(%arg0, %arg1, %arg2) <{operandSegmentSizes = array<i32: 3, 0>}> ({
+    ^bb0(%arg4: f64, %arg5: f64, %arg6: i32, %arg7: f32):
+      %1 = "arith.constant"() <{value = 2147483647 : i64}> : () -> i64
+      %2 = "arith.sitofp"(%1) : (i64) -> f64
+      %3 = "linalg.index"() <{dim = 1 : i64}> : () -> index
+      %4 = "arith.index_cast"(%3) : (index) -> i32
+      %5 = "linalg.index"() <{dim = 0 : i64}> : () -> index
+      %6 = "arith.index_cast"(%5) : (index) -> i32
+      %7 = "arith.addi"(%6, %arg6) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      %8 = "arith.constant"() <{value = 1103515245 : i64}> : () -> i64
+      %9 = "arith.trunci"(%8) <{overflowFlags = #arith.overflow<none>}> : (i64) -> i32
+      %10 = "arith.muli"(%7, %9) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      %11 = "arith.constant"() <{value = 12345 : i64}> : () -> i64
+      %12 = "arith.trunci"(%11) <{overflowFlags = #arith.overflow<none>}> : (i64) -> i32
+      %13 = "arith.addi"(%10, %12) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      %14 = "arith.addi"(%4, %13) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      %15 = "arith.constant"() <{value = 1103515245 : i64}> : () -> i64
+      %16 = "arith.trunci"(%15) <{overflowFlags = #arith.overflow<none>}> : (i64) -> i32
+      %17 = "arith.muli"(%14, %16) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      %18 = "arith.constant"() <{value = 12345 : i64}> : () -> i64
+      %19 = "arith.trunci"(%18) <{overflowFlags = #arith.overflow<none>}> : (i64) -> i32
+      %20 = "arith.addi"(%17, %19) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      %21 = "arith.sitofp"(%20) : (i32) -> f64
+      %22 = "arith.addf"(%2, %21) <{fastmath = #arith.fastmath<none>}> : (f64, f64) -> f64
+      %23 = "arith.subf"(%arg5, %arg4) <{fastmath = #arith.fastmath<none>}> : (f64, f64) -> f64
+      %24 = "arith.constant"() <{value = 2.3283063999999999E-10 : f64}> : () -> f64
+      %25 = "arith.mulf"(%23, %24) <{fastmath = #arith.fastmath<none>}> : (f64, f64) -> f64
+      %26 = "arith.mulf"(%22, %25) <{fastmath = #arith.fastmath<none>}> : (f64, f64) -> f64
+      %27 = "arith.addf"(%26, %arg4) <{fastmath = #arith.fastmath<none>}> : (f64, f64) -> f64
+      %28 = "arith.truncf"(%27) : (f64) -> f32
+      "linalg.yield"(%28) : (f32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map, #map, #map1]} : (f64, f64, i32) -> tensor<16x32xf32>
+    "func.return"(%0) : (tensor<16x32xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'linalg.yield' op expected number of yield values (1) to match the number of inits / outs operands of the enclosing LinalgOp (0)"#,
+        }
     }
 }

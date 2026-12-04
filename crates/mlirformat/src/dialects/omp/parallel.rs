@@ -449,5 +449,50 @@ llvm.func @nested_task_with_deps() {
 
 "#,
         }
+        reject_verify parallel_cover_6 {
+            input: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (i32)>, linkage = #llvm.linkage<external>, sym_name = "test_omp_parallel_num_threads_1", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: i32):
+    "omp.parallel"(%arg0, %arg0) <{operandSegmentSizes = array<i32: 1, 0, 0, 1, 0, 0>}> ({
+      "omp.barrier"() : () -> ()
+      "omp.terminator"() : () -> ()
+    }) : (i32, i32) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"expected equal sizes for allocate and allocator variables"#,
+        }
+        reject_verify parallel_cover_7 {
+            input: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (i32)>, linkage = #llvm.linkage<external>, sym_name = "test_omp_parallel_num_threads_1", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: i32):
+    "omp.parallel"(%arg0, %arg0) <{operandSegmentSizes = array<i32: 0, 1, 0, 1, 0, 0>}> ({
+      "omp.barrier"() : () -> ()
+      "omp.terminator"() : () -> ()
+    }) : (i32, i32) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"expected equal sizes for allocate and allocator variables"#,
+        }
+        reject_verify parallel_cover_8 {
+            input: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (i32)>, linkage = #llvm.linkage<external>, sym_name = "test_omp_parallel_num_threads_1", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: i32):
+    "omp.parallel"(%arg0, %arg0) <{operandSegmentSizes = array<i32: 0, 0, 0, 1, 0, 1>}> ({
+      "omp.barrier"() : () -> ()
+      "omp.terminator"() : () -> ()
+    }) : (i32, i32) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'omp.parallel' op operand #1 must be variadic of OpenMP-compatible variable type, but got 'i32'"#,
+        }
     }
 }

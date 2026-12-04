@@ -140,5 +140,19 @@ mod tests {
 
 "#,
         }
+        reject_verify raw_buffer_atomic_fmax_cover_1 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f64, memref<?xf64>, i32) -> (), sym_name = "atomic_fmax_f64"}> ({
+  ^bb0(%arg0: f64, %arg1: memref<?xf64>, %arg2: i32):
+    "gpu.printf"() <{format = "Begin\0A"}> : () -> ()
+    %0 = "amdgpu.raw_buffer_atomic_fmax"(%arg0, %arg1) <{boundsCheck = true, operandSegmentSizes = array<i32: 1, 1, 0, 0>}> : (f64, memref<?xf64>) -> f64
+    "gpu.printf"() <{format = "End\0A"}> : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'amdgpu.raw_buffer_atomic_fmax' op expected 1 buffer indices, got 0"#,
+        }
     }
 }

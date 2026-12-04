@@ -127,5 +127,49 @@ mod tests {
 
 "#,
         }
+        reject_verify batch_matvec_cover_0 {
+            input: r#"#map = affine_map<(d0, d1, d2) -> (d0, d1, d2)>
+#map1 = affine_map<(d0, d1, d2) -> (d0, d2)>
+#map2 = affine_map<(d0, d1, d2) -> (d0, d1)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (memref<?x?x?xi8>, memref<?x?xi8>, memref<?x?xf32>) -> (), sym_name = "generalize_batch_matm_vec"}> ({
+  ^bb0(%arg0: memref<?x?x?xi8>, %arg1: memref<?x?xi8>, %arg2: memref<?x?xf32>):
+    "linalg.batch_matvec"(%arg2) <{operandSegmentSizes = array<i32: 0, 1>}> ({
+    ^bb0(%arg3: i8, %arg4: i8, %arg5: f32):
+      %0 = "arith.sitofp"(%arg3) : (i8) -> f32
+      %1 = "arith.sitofp"(%arg4) : (i8) -> f32
+      %2 = "arith.mulf"(%0, %1) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %3 = "arith.addf"(%arg5, %2) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%3) : (f32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2]} : (memref<?x?xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'linalg.batch_matvec' op expected the number of indexing_map (3) to be equal to the number of input/output operands (1)"#,
+        }
+        reject_verify batch_matvec_cover_1 {
+            input: r#"#map = affine_map<(d0, d1, d2) -> (d0, d1, d2)>
+#map1 = affine_map<(d0, d1, d2) -> (d0, d2)>
+#map2 = affine_map<(d0, d1, d2) -> (d0, d1)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (memref<?x?x?xi8>, memref<?x?xi8>, memref<?x?xf32>) -> (), sym_name = "generalize_batch_matm_vec"}> ({
+  ^bb0(%arg0: memref<?x?x?xi8>, %arg1: memref<?x?xi8>, %arg2: memref<?x?xf32>):
+    "linalg.batch_matvec"(%arg0, %arg1) <{operandSegmentSizes = array<i32: 2, 0>}> ({
+    ^bb0(%arg3: i8, %arg4: i8, %arg5: f32):
+      %0 = "arith.sitofp"(%arg3) : (i8) -> f32
+      %1 = "arith.sitofp"(%arg4) : (i8) -> f32
+      %2 = "arith.mulf"(%0, %1) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %3 = "arith.addf"(%arg5, %2) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%3) : (f32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2]} : (memref<?x?x?xi8>, memref<?x?xi8>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'linalg.yield' op expected number of yield values (1) to match the number of inits / outs operands of the enclosing LinalgOp (0)"#,
+        }
     }
 }

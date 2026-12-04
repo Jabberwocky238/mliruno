@@ -84,5 +84,18 @@ func.func @test_global_transpose_load_expand_shape(%src: memref<8192xf16, #gpu_g
 
 "#,
         }
+        reject_verify global_transpose_load_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<8192xf16, #gpu.address_space<global>>, index, index) -> vector<8xf16>, sym_name = "test_global_transpose_load_expand_shape"}> ({
+  ^bb0(%arg0: memref<8192xf16, #gpu.address_space<global>>, %arg1: index, %arg2: index):
+    %0 = "memref.expand_shape"(%arg0) <{reassociation = [[0, 1]], static_output_shape = array<i64: 64, 128>}> : (memref<8192xf16, #gpu.address_space<global>>) -> memref<64x128xf16, #gpu.address_space<global>>
+    %1 = "amdgpu.global_transpose_load"(%0) : (memref<64x128xf16, #gpu.address_space<global>>) -> vector<8xf16>
+    "func.return"(%1) : (vector<8xf16>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'amdgpu.global_transpose_load' op expected 2 source indices, got 0"#,
+        }
     }
 }

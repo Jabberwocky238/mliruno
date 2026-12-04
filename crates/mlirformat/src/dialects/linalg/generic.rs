@@ -334,5 +334,21 @@ module {
 
 "#,
         }
+        reject_verify generic_cover_2 {
+            input: r#"#map = affine_map<(d0) -> (d0)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<8xi32>) -> tensor<8xi32>, sym_name = "neither_permutation_nor_broadcast"}> ({
+  ^bb0(%arg0: tensor<8xi32>):
+    %0 = "linalg.generic"() <{indexing_maps = [#map], iterator_types = [#linalg.iterator_type<parallel>], operandSegmentSizes = array<i32: 0, 0>}> ({
+    ^bb0(%arg1: i32):
+      "linalg.yield"(%arg1) : (i32) -> ()
+    }) : () -> tensor<8xi32>
+    "func.return"(%0) : (tensor<8xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'linalg.yield' op expected number of yield values (1) to match the number of inits / outs operands of the enclosing LinalgOp (0)"#,
+        }
     }
 }

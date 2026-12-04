@@ -101,5 +101,19 @@ mod tests {
 
 "#,
         }
+        reject_verify yield_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<8xf32>, vector<8xi1>) -> vector<8xf32>, sym_name = "empty_vector_mask_with_return"}> ({
+  ^bb0(%arg0: vector<8xf32>, %arg1: vector<8xi1>):
+    %0 = "vector.mask"(%arg1) ({
+      "vector.yield"() : () -> ()
+    }) : (vector<8xi1>) -> vector<8xf32>
+    "func.return"(%0) : (vector<8xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'vector.mask' op expects number of results to match mask region yielded values"#,
+        }
     }
 }

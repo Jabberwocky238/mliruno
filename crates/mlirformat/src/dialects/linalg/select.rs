@@ -173,5 +173,37 @@ mod tests {
 
 "#,
         }
+        reject_verify select_cover_1 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<?x?x?xi1>, memref<?x?x?xf32>, memref<?x?x?xf32>, memref<?x?x?xf32>) -> (), sym_name = "select_dynamic"}> ({
+  ^bb0(%arg0: memref<?x?x?xi1>, %arg1: memref<?x?x?xf32>, %arg2: memref<?x?x?xf32>, %arg3: memref<?x?x?xf32>):
+    "linalg.select"(%arg3) <{operandSegmentSizes = array<i32: 0, 1>}> ({
+    ^bb0(%arg4: i1, %arg5: f32, %arg6: f32, %arg7: f32):
+      %0 = "arith.select"(%arg4, %arg5, %arg6) : (i1, f32, f32) -> f32
+      "linalg.yield"(%0) : (f32) -> ()
+    }) : (memref<?x?x?xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'linalg.select' op expected as many non-induction variable region arguments as the number of input/output operands"#,
+        }
+        reject_verify select_cover_2 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<?x?x?xi1>, memref<?x?x?xf32>, memref<?x?x?xf32>, memref<?x?x?xf32>) -> (), sym_name = "select_dynamic"}> ({
+  ^bb0(%arg0: memref<?x?x?xi1>, %arg1: memref<?x?x?xf32>, %arg2: memref<?x?x?xf32>, %arg3: memref<?x?x?xf32>):
+    "linalg.select"(%arg0, %arg1, %arg2) <{operandSegmentSizes = array<i32: 3, 0>}> ({
+    ^bb0(%arg4: i1, %arg5: f32, %arg6: f32, %arg7: f32):
+      %0 = "arith.select"(%arg4, %arg5, %arg6) : (i1, f32, f32) -> f32
+      "linalg.yield"(%0) : (f32) -> ()
+    }) : (memref<?x?x?xi1>, memref<?x?x?xf32>, memref<?x?x?xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'linalg.yield' op expected number of yield values (1) to match the number of inits / outs operands of the enclosing LinalgOp (0)"#,
+        }
     }
 }

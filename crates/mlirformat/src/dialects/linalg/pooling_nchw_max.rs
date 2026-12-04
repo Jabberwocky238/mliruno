@@ -236,5 +236,57 @@ mod tests {
 
 "#,
         }
+        reject_verify pooling_nchw_max_cover_2 {
+            input: r#"#map = affine_map<(d0, d1, d2, d3, d4, d5) -> (d0, d1, d2 + d4, d3 + d5)>
+#map1 = affine_map<(d0, d1, d2, d3, d4, d5) -> (d4, d5)>
+#map2 = affine_map<(d0, d1, d2, d3, d4, d5) -> (d0, d1, d2, d3)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<1x1x4x4xf32>) -> tensor<1x1x2x2xf32>, sym_name = "pooling_nchw_max_tensor"}> ({
+  ^bb0(%arg0: tensor<1x1x4x4xf32>):
+    %0 = "tensor.empty"() : () -> tensor<3x3xf32>
+    %1 = "tensor.empty"() : () -> tensor<1x1x2x2xf32>
+    %2 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+    %3 = "linalg.fill"(%2, %1) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg4: f32, %arg5: f32):
+      "linalg.yield"(%arg4) : (f32) -> ()
+    }) : (f32, tensor<1x1x2x2xf32>) -> tensor<1x1x2x2xf32>
+    %4 = "linalg.pooling_nchw_max"(%3) <{dilations = dense<1> : tensor<2xi64>, operandSegmentSizes = array<i32: 0, 1>, strides = dense<1> : tensor<2xi64>}> ({
+    ^bb0(%arg1: f32, %arg2: f32, %arg3: f32):
+      %5 = "arith.maximumf"(%arg3, %arg1) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%5) : (f32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2]} : (tensor<1x1x2x2xf32>) -> tensor<1x1x2x2xf32>
+    "func.return"(%4) : (tensor<1x1x2x2xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"expected op with 2 inputs and 1 output"#,
+        }
+        reject_verify pooling_nchw_max_cover_3 {
+            input: r#"#map = affine_map<(d0, d1, d2, d3, d4, d5) -> (d0, d1, d2 + d4, d3 + d5)>
+#map1 = affine_map<(d0, d1, d2, d3, d4, d5) -> (d4, d5)>
+#map2 = affine_map<(d0, d1, d2, d3, d4, d5) -> (d0, d1, d2, d3)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<1x1x4x4xf32>) -> tensor<1x1x2x2xf32>, sym_name = "pooling_nchw_max_tensor"}> ({
+  ^bb0(%arg0: tensor<1x1x4x4xf32>):
+    %0 = "tensor.empty"() : () -> tensor<3x3xf32>
+    %1 = "tensor.empty"() : () -> tensor<1x1x2x2xf32>
+    %2 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+    %3 = "linalg.fill"(%2, %1) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg4: f32, %arg5: f32):
+      "linalg.yield"(%arg4) : (f32) -> ()
+    }) : (f32, tensor<1x1x2x2xf32>) -> tensor<1x1x2x2xf32>
+    %4 = "linalg.pooling_nchw_max"(%arg0, %0) <{dilations = dense<1> : tensor<2xi64>, operandSegmentSizes = array<i32: 2, 0>, strides = dense<1> : tensor<2xi64>}> ({
+    ^bb0(%arg1: f32, %arg2: f32, %arg3: f32):
+      %5 = "arith.maximumf"(%arg3, %arg1) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%5) : (f32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2]} : (tensor<1x1x4x4xf32>, tensor<3x3xf32>) -> tensor<1x1x2x2xf32>
+    "func.return"(%4) : (tensor<1x1x2x2xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"expected op with 2 inputs and 1 output"#,
+        }
     }
 }

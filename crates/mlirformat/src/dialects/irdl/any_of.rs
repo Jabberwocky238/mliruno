@@ -262,5 +262,28 @@ mod tests {
 
 "#,
         }
+        reject_verify any_of_cover_0 {
+            input: r#""builtin.module"() ({
+  "irdl.dialect"() <{sym_name = "testd"}> ({
+    "irdl.type"() <{sym_name = "singleton"}> ({
+    ^bb0:
+    }) : () -> ()
+    "irdl.type"() <{sym_name = "parametrized"}> ({
+      %1 = "irdl.any"() : () -> !irdl.attribute
+      %2 = "irdl.is"() <{expected = i32}> : () -> !irdl.attribute
+      %3 = "irdl.is"() <{expected = i64}> : () -> !irdl.attribute
+      %4 = "irdl.any_of"() : () -> !irdl.attribute
+      "irdl.parameters"(%1, %4) <{names = ["foo", "bar"]}> : (!irdl.attribute, !irdl.attribute) -> ()
+    }) : () -> ()
+    "irdl.operation"() <{sym_name = "any"}> ({
+      %0 = "irdl.any"() : () -> !irdl.attribute
+      "irdl.results"(%0) <{names = ["foo"], variadicity = #irdl<variadicity_array[single]>}> : (!irdl.attribute) -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'irdl.any_of' op expected 1 or more operands, but found 0"#,
+        }
     }
 }

@@ -176,5 +176,17 @@ mod tests {
 
 "#,
         }
+        reject_verify alloc_cover_2 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index) -> (), sym_name = "dynamicNoRank"}> ({
+  ^bb0(%arg0: index):
+    %0 = "memref.alloc"(%arg0, %arg0) <{operandSegmentSizes = array<i32: 1, 1>}> : (index, index) -> memref<?xindex>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'memref.alloc' op symbol operand count does not equal memref symbol count: expected 0, got 1"#,
+        }
     }
 }

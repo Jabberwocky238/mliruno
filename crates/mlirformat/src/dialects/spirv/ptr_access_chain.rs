@@ -81,5 +81,17 @@ mod tests {
 
 "#,
         }
+        reject_verify ptraccesschain_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!spirv.ptr<f32, CrossWorkgroup>, i64) -> (), sym_name = "ptr_access_chain1"}> ({
+  ^bb0(%arg0: !spirv.ptr<f32, CrossWorkgroup>, %arg1: i64):
+    %0 = "spirv.PtrAccessChain"(%arg0, %arg1, %arg0) : (!spirv.ptr<f32, CrossWorkgroup>, i64, !spirv.ptr<f32, CrossWorkgroup>) -> !spirv.ptr<f32, CrossWorkgroup>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'spirv.PtrAccessChain' op operand #2 must be variadic of 8/16/32/64-bit integer, but got '!spirv.ptr<f32, CrossWorkgroup>'"#,
+        }
     }
 }

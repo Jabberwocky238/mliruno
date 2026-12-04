@@ -31,5 +31,16 @@ mod tests {
 "#,
             error: r#"'async.return' op operand types do not match the types returned from the parent FuncOp"#,
         }
+        reject_verify return_cover_0 {
+            input: r#""builtin.module"() ({
+  "async.func"() <{function_type = (f32) -> (!async.token, !async.value<i32>), sym_name = "wrong_async_func_return_type"}> ({
+  ^bb0(%arg0: f32):
+    "async.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'async.return' op operand types do not match the types returned from the parent FuncOp"#,
+        }
     }
 }

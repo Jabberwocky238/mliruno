@@ -3,7 +3,8 @@
 //! From each op's [`OpSpec`] a checklist is made: for a variadic group (operands, results,
 //! successors, regions) "empty" and "not empty"; for an optional or unit property "set" and
 //! "unset". Each accept case of the op file (`mlir_cases!`, `accept NAME { input: r#".."#, ..}`)
-//! is read, and each op of the file's name in it, built as its struct, ticks what it shows.
+//! is read, and each op of the file's name in it, built as its struct, ticks what it shows; so
+//! does each `reject_verify` case (read, not verified: what it shows is what the verifier refuses).
 //! Every item has to be ticked; the ones that are not are listed.
 //!
 //! Not yet listed: enum values and optional groups of the format (neither is in `OpSpec`), and
@@ -40,12 +41,13 @@ fn op_name(src: &str) -> Option<&str> {
     src[at..].split('"').next()
 }
 
-/// The inputs of the accept cases in `src`
-fn accept_inputs(src: &str) -> Vec<(String, String)> {
+/// The inputs of the cases of `kind` (`accept`, `reject_verify`) in `src`
+fn inputs(src: &str, kind: &str) -> Vec<(String, String)> {
     let mut out = Vec::new();
     let mut rest = src;
-    while let Some(at) = rest.find("accept ") {
-        rest = &rest[at + "accept ".len()..];
+    let kind = format!("{kind} ");
+    while let Some(at) = rest.find(&kind) {
+        rest = &rest[at + kind.len()..];
         let name: String = rest.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
         let after = rest[name.len()..].trim_start();
         let Some(body) = after.strip_prefix('{') else { continue };
@@ -139,7 +141,8 @@ fn misses(opt: &MlirOpt, path: &Path) -> Option<(String, Vec<String>)> {
     let want = checklist(spec);
     let mut got = BTreeSet::new();
     let mut unread = Vec::new();
-    for (case, input) in accept_inputs(&src) {
+    // a `reject_verify` case reads (and does not verify): what it shows the verifier refuses
+    for (case, input) in inputs(&src, "accept").into_iter().chain(inputs(&src, "reject_verify")) {
         match opt.parse(&input, &moremath::ThreadSingle) {
             Ok(m) => {
                 let tops: Vec<Operation<'_>> = m.items.iter().filter_map(|i| if let Item::Op(o) = i { Some(o.clone()) } else { None }).collect();

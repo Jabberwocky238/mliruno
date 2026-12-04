@@ -172,5 +172,18 @@ mod tests {
 
 "#,
         }
+        reject_verify expandload_cover_1 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<?xf32>, vector<11xi1>, vector<11xf32>) -> vector<11xf32>, sym_name = "expand_load_op"}> ({
+  ^bb0(%arg0: memref<?xf32>, %arg1: vector<11xi1>, %arg2: vector<11xf32>):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "vector.expandload"(%arg0, %arg1, %arg2) : (memref<?xf32>, vector<11xi1>, vector<11xf32>) -> vector<11xf32>
+    "func.return"(%1) : (vector<11xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'vector.expandload' op requires 1 indices"#,
+        }
     }
 }

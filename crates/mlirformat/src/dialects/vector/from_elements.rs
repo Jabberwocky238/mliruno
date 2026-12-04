@@ -116,5 +116,17 @@ mod tests {
 
 "#,
         }
+        reject_verify from_elements_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "main"}> ({
+    %0 = "spirv.Constant"() <{value = -5 : si32}> : () -> si32
+    %1 = "vector.from_elements"() : () -> vector<1xsi32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'vector.from_elements' op failed to verify that shaped type 'dest' matches 'elements' element count and types"#,
+        }
     }
 }

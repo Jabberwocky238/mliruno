@@ -229,5 +229,19 @@ mod tests {
 
 "#,
         }
+        reject_verify alloc_cover_1 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index) -> index, sym_name = "gpu_dim_of_alloc"}> ({
+  ^bb0(%arg0: index):
+    %0 = "gpu.alloc"(%arg0, %arg0) <{operandSegmentSizes = array<i32: 0, 1, 1>}> : (index, index) -> memref<?xindex>
+    %1 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %2 = "memref.dim"(%0, %1) : (memref<?xindex>, index) -> index
+    "func.return"(%2) : (index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'gpu.alloc' op symbol operand count does not equal memref symbol count"#,
+        }
     }
 }

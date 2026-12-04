@@ -94,5 +94,17 @@ mod cases {
 
 "#,
         }
+        reject_verify cp_async_bulk_tensor_global_shared_cta_cover_1 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr, !llvm.ptr<3>, i32, i1) -> (), sym_name = "tma_store_1d"}> ({
+  ^bb0(%arg0: !llvm.ptr, %arg1: !llvm.ptr<3>, %arg2: i32, %arg3: i1):
+    "nvvm.cp.async.bulk.tensor.global.shared.cta"(%arg0, %arg1, %arg3) <{mode = #nvvm.tma_store_mode<tile>, operandSegmentSizes = array<i32: 1, 1, 0, 0, 1>}> : (!llvm.ptr, !llvm.ptr<3>, i1) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"expects coordinates between 1 to 5 dimension"#,
+        }
     }
 }

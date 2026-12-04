@@ -107,5 +107,41 @@ func.func @arm_sme_copy_tile(%vec: vector<[4]x[4]xf32>) -> vector<[4]x[4]xf32> {
 
 "#,
         }
+        reject_verify usmops_4way_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<[16]xi8>, vector<[16]xi8>) -> vector<[4]x[4]xi32>, sym_name = "arm_sme_usmops_4way_i8i8_to_i32"}> ({
+  ^bb0(%arg0: vector<[16]xi8>, %arg1: vector<[16]xi8>):
+    %0 = "arm_sme.usmops_4way"(%arg0, %arg1, %arg0) <{operandSegmentSizes = array<i32: 1, 1, 0, 0, 1>}> : (vector<[16]xi8>, vector<[16]xi8>, vector<[16]xi8>) -> vector<[4]x[4]xi32>
+    "func.return"(%0) : (vector<[4]x[4]xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'arm_sme.usmops_4way' op failed to verify that `result` and `acc` have the same type"#,
+        }
+        reject_verify usmops_4way_cover_1 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<[16]xi8>, vector<[16]xi8>) -> vector<[4]x[4]xi32>, sym_name = "arm_sme_usmops_4way_i8i8_to_i32"}> ({
+  ^bb0(%arg0: vector<[16]xi8>, %arg1: vector<[16]xi8>):
+    %0 = "arm_sme.usmops_4way"(%arg0, %arg1, %arg0) <{operandSegmentSizes = array<i32: 1, 1, 1, 0, 0>}> : (vector<[16]xi8>, vector<[16]xi8>, vector<[16]xi8>) -> vector<[4]x[4]xi32>
+    "func.return"(%0) : (vector<[4]x[4]xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'arm_sme.usmops_4way' op failed to verify that lhsMask has i1 element type and same shape as lhs"#,
+        }
+        reject_verify usmops_4way_cover_2 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<[16]xi8>, vector<[16]xi8>) -> vector<[4]x[4]xi32>, sym_name = "arm_sme_usmops_4way_i8i8_to_i32"}> ({
+  ^bb0(%arg0: vector<[16]xi8>, %arg1: vector<[16]xi8>):
+    %0 = "arm_sme.usmops_4way"(%arg0, %arg1, %arg0) <{operandSegmentSizes = array<i32: 1, 1, 0, 1, 0>}> : (vector<[16]xi8>, vector<[16]xi8>, vector<[16]xi8>) -> vector<[4]x[4]xi32>
+    "func.return"(%0) : (vector<[4]x[4]xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'arm_sme.usmops_4way' op failed to verify that rhsMask has i1 element type and same shape as rhs"#,
+        }
     }
 }

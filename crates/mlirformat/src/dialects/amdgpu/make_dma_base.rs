@@ -176,5 +176,29 @@ func.func @test_make_dma_base_expand_shape(%mem: memref<64x128xf16, #gpu_global_
 "#,
             error: r#"'amdgpu.make_dma_base' op failed to verify that all of {global, lds} have same element type"#,
         }
+        reject_verify make_dma_base_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index, memref<8xi32, #gpu.address_space<global>>, memref<8xi32, #gpu.address_space<workgroup>>) -> !amdgpu.tdm_base<i32>, sym_name = "make_dma_base"}> ({
+  ^bb0(%arg0: index, %arg1: memref<8xi32, #gpu.address_space<global>>, %arg2: memref<8xi32, #gpu.address_space<workgroup>>):
+    %0 = "amdgpu.make_dma_base"(%arg1, %arg2, %arg0) <{operandSegmentSizes = array<i32: 1, 0, 1, 1>}> : (memref<8xi32, #gpu.address_space<global>>, memref<8xi32, #gpu.address_space<workgroup>>, index) -> !amdgpu.tdm_base<i32>
+    "func.return"(%0) : (!amdgpu.tdm_base<i32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'amdgpu.make_dma_base' op expected 1 global indices, got 0"#,
+        }
+        reject_verify make_dma_base_cover_1 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index, memref<8xi32, #gpu.address_space<global>>, memref<8xi32, #gpu.address_space<workgroup>>) -> !amdgpu.tdm_base<i32>, sym_name = "make_dma_base"}> ({
+  ^bb0(%arg0: index, %arg1: memref<8xi32, #gpu.address_space<global>>, %arg2: memref<8xi32, #gpu.address_space<workgroup>>):
+    %0 = "amdgpu.make_dma_base"(%arg1, %arg0, %arg2) <{operandSegmentSizes = array<i32: 1, 1, 1, 0>}> : (memref<8xi32, #gpu.address_space<global>>, index, memref<8xi32, #gpu.address_space<workgroup>>) -> !amdgpu.tdm_base<i32>
+    "func.return"(%0) : (!amdgpu.tdm_base<i32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'amdgpu.make_dma_base' op expected 1 lds indices, got 0"#,
+        }
     }
 }

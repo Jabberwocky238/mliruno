@@ -173,5 +173,37 @@ mod tests {
 
 "#,
         }
+        reject_verify div_unsigned_cover_1 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<?x?x?xi32>, memref<?x?x?xi32>, memref<?x?x?xi32>) -> (), sym_name = "div_unsigned_dynamic"}> ({
+  ^bb0(%arg0: memref<?x?x?xi32>, %arg1: memref<?x?x?xi32>, %arg2: memref<?x?x?xi32>):
+    "linalg.div_unsigned"(%arg2) <{operandSegmentSizes = array<i32: 0, 1>}> ({
+    ^bb0(%arg3: i32, %arg4: i32, %arg5: i32):
+      %0 = "arith.divui"(%arg3, %arg4) : (i32, i32) -> i32
+      "linalg.yield"(%0) : (i32) -> ()
+    }) : (memref<?x?x?xi32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'linalg.div_unsigned' op expected as many non-induction variable region arguments as the number of input/output operands"#,
+        }
+        reject_verify div_unsigned_cover_2 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<?x?x?xi32>, memref<?x?x?xi32>, memref<?x?x?xi32>) -> (), sym_name = "div_unsigned_dynamic"}> ({
+  ^bb0(%arg0: memref<?x?x?xi32>, %arg1: memref<?x?x?xi32>, %arg2: memref<?x?x?xi32>):
+    "linalg.div_unsigned"(%arg0, %arg1) <{operandSegmentSizes = array<i32: 2, 0>}> ({
+    ^bb0(%arg3: i32, %arg4: i32, %arg5: i32):
+      %0 = "arith.divui"(%arg3, %arg4) : (i32, i32) -> i32
+      "linalg.yield"(%0) : (i32) -> ()
+    }) : (memref<?x?x?xi32>, memref<?x?x?xi32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'linalg.yield' op expected number of yield values (1) to match the number of inits / outs operands of the enclosing LinalgOp (0)"#,
+        }
     }
 }

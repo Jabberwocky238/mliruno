@@ -124,5 +124,18 @@ mod tests {
 
 "#,
         }
+        reject_verify assuming_all_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<?xindex>, tensor<?xindex>) -> !shape.witness, sym_name = "assuming_all_duplicate_operands"}> ({
+  ^bb0(%arg0: tensor<?xindex>, %arg1: tensor<?xindex>):
+    %0 = "shape.cstr_broadcastable"(%arg0, %arg1) : (tensor<?xindex>, tensor<?xindex>) -> !shape.witness
+    %1 = "shape.assuming_all"() : () -> !shape.witness
+    "func.return"(%1) : (!shape.witness) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'shape.assuming_all' op no operands specified"#,
+        }
     }
 }

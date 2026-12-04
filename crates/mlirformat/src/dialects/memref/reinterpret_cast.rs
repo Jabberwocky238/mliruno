@@ -218,5 +218,29 @@ mod tests {
 
 "#,
         }
+        reject_verify reinterpret_cast_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<2x3x4xf32>) -> memref<2x3x4xf32>, sym_name = "reinterpret_noop"}> ({
+  ^bb0(%arg0: memref<2x3x4xf32>):
+    %0 = "memref.reinterpret_cast"(%arg0, %arg0) <{operandSegmentSizes = array<i32: 1, 1, 0, 0>, static_offsets = array<i64: 0>, static_sizes = array<i64: 2, 3, 4>, static_strides = array<i64: 12, 4, 1>}> : (memref<2x3x4xf32>, memref<2x3x4xf32>) -> memref<2x3x4xf32>
+    "func.return"(%0) : (memref<2x3x4xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'memref.reinterpret_cast' op operand #1 must be variadic of index, but got 'memref<2x3x4xf32>'"#,
+        }
+        reject_verify reinterpret_cast_cover_1 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<2x3x4xf32>) -> memref<2x3x4xf32>, sym_name = "reinterpret_noop"}> ({
+  ^bb0(%arg0: memref<2x3x4xf32>):
+    %0 = "memref.reinterpret_cast"(%arg0, %arg0) <{operandSegmentSizes = array<i32: 1, 0, 0, 1>, static_offsets = array<i64: 0>, static_sizes = array<i64: 2, 3, 4>, static_strides = array<i64: 12, 4, 1>}> : (memref<2x3x4xf32>, memref<2x3x4xf32>) -> memref<2x3x4xf32>
+    "func.return"(%0) : (memref<2x3x4xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'memref.reinterpret_cast' op operand #1 must be variadic of index, but got 'memref<2x3x4xf32>'"#,
+        }
     }
 }

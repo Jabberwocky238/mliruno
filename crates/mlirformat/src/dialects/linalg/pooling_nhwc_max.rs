@@ -285,5 +285,43 @@ mod tests {
 
 "#,
         }
+        reject_verify pooling_nhwc_max_cover_3 {
+            input: r#"#map = affine_map<(d0, d1, d2, d3, d4, d5) -> (d0, d1 + d4, d2 + d5, d3)>
+#map1 = affine_map<(d0, d1, d2, d3, d4, d5) -> (d4, d5)>
+#map2 = affine_map<(d0, d1, d2, d3, d4, d5) -> (d0, d1, d2, d3)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (memref<1x4x4x1xi8>, memref<3x3xi8>, memref<1x2x2x1xi8>) -> (), sym_name = "pooling_nhwc_i8_max"}> ({
+  ^bb0(%arg0: memref<1x4x4x1xi8>, %arg1: memref<3x3xi8>, %arg2: memref<1x2x2x1xi8>):
+    "linalg.pooling_nhwc_max"(%arg2) <{dilations = dense<1> : tensor<2xi64>, operandSegmentSizes = array<i32: 0, 1>, strides = dense<1> : tensor<2xi64>}> ({
+    ^bb0(%arg3: i8, %arg4: i8, %arg5: i8):
+      %0 = "arith.maxsi"(%arg5, %arg3) : (i8, i8) -> i8
+      "linalg.yield"(%0) : (i8) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2]} : (memref<1x2x2x1xi8>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"expected op with 2 inputs and 1 output"#,
+        }
+        reject_verify pooling_nhwc_max_cover_4 {
+            input: r#"#map = affine_map<(d0, d1, d2, d3, d4, d5) -> (d0, d1 + d4, d2 + d5, d3)>
+#map1 = affine_map<(d0, d1, d2, d3, d4, d5) -> (d4, d5)>
+#map2 = affine_map<(d0, d1, d2, d3, d4, d5) -> (d0, d1, d2, d3)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (memref<1x4x4x1xi8>, memref<3x3xi8>, memref<1x2x2x1xi8>) -> (), sym_name = "pooling_nhwc_i8_max"}> ({
+  ^bb0(%arg0: memref<1x4x4x1xi8>, %arg1: memref<3x3xi8>, %arg2: memref<1x2x2x1xi8>):
+    "linalg.pooling_nhwc_max"(%arg0, %arg1) <{dilations = dense<1> : tensor<2xi64>, operandSegmentSizes = array<i32: 2, 0>, strides = dense<1> : tensor<2xi64>}> ({
+    ^bb0(%arg3: i8, %arg4: i8, %arg5: i8):
+      %0 = "arith.maxsi"(%arg5, %arg3) : (i8, i8) -> i8
+      "linalg.yield"(%0) : (i8) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2]} : (memref<1x4x4x1xi8>, memref<3x3xi8>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"expected op with 2 inputs and 1 output"#,
+        }
     }
 }

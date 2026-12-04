@@ -126,5 +126,18 @@ mod tests {
 
 "#,
         }
+        reject_verify apply_native_constraint_cover_0 {
+            input: r#""builtin.module"() <{sym_name = "negated_constraint"}> ({
+  "pdl.pattern"() <{benefit = 1 : i16}> ({
+    %0 = "pdl.operation"() <{attributeValueNames = [], operandSegmentSizes = array<i32: 0, 0, 0>}> : () -> !pdl.operation
+    "pdl.apply_native_constraint"() <{isNegated = true, name = "constraint"}> : () -> ()
+    "pdl.rewrite"(%0) <{name = "rewriter", operandSegmentSizes = array<i32: 1, 0>}> ({
+    }) : (!pdl.operation) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'pdl.apply_native_constraint' op expected at least one argument"#,
+        }
     }
 }

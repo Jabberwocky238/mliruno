@@ -149,5 +149,18 @@ module {
 "#,
             error: r#"'affine.apply' op result #0 must be index, but got 'i32'"#,
         }
+        reject_verify apply_cover_0 {
+            input: r#"#map = affine_map<()[s0] -> (s0 mod 2 + (s0 floordiv 2) * s0)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (index) -> index, sym_name = "semiaffine_modulo"}> ({
+  ^bb0(%arg0: index):
+    %0 = "affine.apply"() <{map = #map}> : () -> index
+    "func.return"(%0) : (index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'affine.apply' op operand count and affine map dimension and symbol count must match"#,
+        }
     }
 }

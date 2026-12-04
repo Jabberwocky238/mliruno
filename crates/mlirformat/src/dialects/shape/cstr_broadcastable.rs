@@ -106,5 +106,17 @@ mod tests {
 
 "#,
         }
+        reject_verify cstr_broadcastable_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<2xindex>, tensor<3xindex>, tensor<2xindex>) -> !shape.witness, sym_name = "broadcast"}> ({
+  ^bb0(%arg0: tensor<2xindex>, %arg1: tensor<3xindex>, %arg2: tensor<2xindex>):
+    %0 = "shape.cstr_broadcastable"() : () -> !shape.witness
+    "func.return"(%0) : (!shape.witness) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'shape.cstr_broadcastable' op required at least 2 input shapes"#,
+        }
     }
 }

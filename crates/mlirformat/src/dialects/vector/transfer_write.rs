@@ -237,5 +237,18 @@ mod tests {
 
 "#,
         }
+        reject_verify transfer_write_cover_1 {
+            input: r#"#map = affine_map<() -> ()>
+"builtin.module"() ({
+  "func.func"() <{function_type = (memref<i8>, vector<i8>) -> (), sym_name = "transfer_write_0d"}> ({
+  ^bb0(%arg0: memref<i8>, %arg1: vector<i8>):
+    "vector.transfer_write"(%arg1, %arg0, %arg0) <{in_bounds = [], operandSegmentSizes = array<i32: 1, 1, 0, 1>, permutation_map = #map}> : (vector<i8>, memref<i8>, memref<i8>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'vector.transfer_write' op operand #2 must be vector of 1-bit signless integer values, but got 'memref<i8>'"#,
+        }
     }
 }

@@ -186,5 +186,56 @@ mod tests {
 
 "#,
         }
+        reject_verify elementwise_cover_0 {
+            input: r#"#map = affine_map<(d0, d1) -> (d0, d1)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<?x?xf32>, tensor<?x?xf32>) -> tensor<?x?xf32>, sym_name = "no_named_op"}> ({
+  ^bb0(%arg0: tensor<?x?xf32>, %arg1: tensor<?x?xf32>):
+    %0 = "linalg.elementwise"(%arg0, %arg1) <{kind = #linalg.elementwise_kind<sin>, operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg2: f32, %arg3: f32):
+      %1 = "math.sin"(%arg2) <{fastmath = #arith.fastmath<none>}> : (f32) -> f32
+      "linalg.yield"(%1) : (f32) -> ()
+    }) : (tensor<?x?xf32>, tensor<?x?xf32>) -> tensor<?x?xf32>
+    "func.return"(%0) : (tensor<?x?xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'linalg.elementwise' op expected the number of indexing_map (0) to be equal to the number of input/output operands (2)"#,
+        }
+        reject_verify elementwise_cover_1 {
+            input: r#"#map = affine_map<(d0, d1) -> (d0, d1)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<?x?xf32>, tensor<?x?xf32>) -> tensor<?x?xf32>, sym_name = "no_named_op"}> ({
+  ^bb0(%arg0: tensor<?x?xf32>, %arg1: tensor<?x?xf32>):
+    %0 = "linalg.elementwise"(%arg1) <{indexing_maps = [#map, #map], kind = #linalg.elementwise_kind<sin>, operandSegmentSizes = array<i32: 0, 1>}> ({
+    ^bb0(%arg2: f32, %arg3: f32):
+      %1 = "math.sin"(%arg2) <{fastmath = #arith.fastmath<none>}> : (f32) -> f32
+      "linalg.yield"(%1) : (f32) -> ()
+    }) : (tensor<?x?xf32>) -> tensor<?x?xf32>
+    "func.return"(%0) : (tensor<?x?xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'linalg.elementwise' op expected the number of indexing_map (2) to be equal to the number of input/output operands (1)"#,
+        }
+        reject_verify elementwise_cover_2 {
+            input: r#"#map = affine_map<(d0, d1) -> (d0, d1)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<?x?xf32>, tensor<?x?xf32>) -> tensor<?x?xf32>, sym_name = "no_named_op"}> ({
+  ^bb0(%arg0: tensor<?x?xf32>, %arg1: tensor<?x?xf32>):
+    %0 = "linalg.elementwise"(%arg0) <{indexing_maps = [#map, #map], kind = #linalg.elementwise_kind<sin>, operandSegmentSizes = array<i32: 1, 0>}> ({
+    ^bb0(%arg2: f32, %arg3: f32):
+      %1 = "math.sin"(%arg2) <{fastmath = #arith.fastmath<none>}> : (f32) -> f32
+      "linalg.yield"(%1) : (f32) -> ()
+    }) : (tensor<?x?xf32>) -> tensor<?x?xf32>
+    "func.return"(%0) : (tensor<?x?xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'linalg.yield' op expected number of yield values (1) to match the number of inits / outs operands of the enclosing LinalgOp (0)"#,
+        }
     }
 }

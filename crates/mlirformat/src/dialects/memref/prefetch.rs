@@ -155,5 +155,17 @@ mod tests {
 
 "#,
         }
+        reject_verify prefetch_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<4x8xf32>, index, index) -> (), sym_name = "prefetch_from_memref"}> ({
+  ^bb0(%arg0: memref<4x8xf32>, %arg1: index, %arg2: index):
+    "memref.prefetch"(%arg0) <{isDataCache = true, isWrite = false, localityHint = 3 : i32}> : (memref<4x8xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'memref.prefetch' op invalid number of indices for accessed memref, expected 2 but got 0"#,
+        }
     }
 }

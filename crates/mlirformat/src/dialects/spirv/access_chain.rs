@@ -182,5 +182,37 @@ mod tests {
 "#,
             error: r#"'spirv.AccessChain' op index must be an integer spirv.Constant to access element of spirv.struct"#,
         }
+        accept accesschain_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "access_chain_non_composite"}> ({
+    %0 = "spirv.Constant"() <{value = 1 : i32}> : () -> i32
+    %1 = "spirv.Variable"() <{storage_class = #spirv.storage_class<Function>}> : () -> !spirv.ptr<f32, Function>
+    %2 = "spirv.AccessChain"(%1) : (!spirv.ptr<f32, Function>) -> !spirv.ptr<f32, Function>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @access_chain_non_composite() {
+    %cst1_i32 = spirv.Constant 1 : i32
+    %0 = spirv.Variable : !spirv.ptr<f32, Function>
+    %1 = spirv.AccessChain %0[] : !spirv.ptr<f32, Function>,  -> !spirv.ptr<f32, Function>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "access_chain_non_composite"}> ({
+    %0 = "spirv.Constant"() <{value = 1 : i32}> : () -> i32
+    %1 = "spirv.Variable"() <{storage_class = #spirv.storage_class<Function>}> : () -> !spirv.ptr<f32, Function>
+    %2 = "spirv.AccessChain"(%1) : (!spirv.ptr<f32, Function>) -> !spirv.ptr<f32, Function>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

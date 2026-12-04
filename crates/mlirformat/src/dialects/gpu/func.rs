@@ -394,5 +394,31 @@ mod tests {
 
 "#,
         }
+        accept func_cover_5 {
+            input: r#"gpu.module @test_module_cluster_size {
+  gpu.func @kernel_with_cluster_size() kernel attributes {known_cluster_size = array<i32: 8, 2, 4>} {
+    gpu.return
+  }
+}
+"#,
+            custom: r#"module {
+  gpu.module @test_module_cluster_size {
+    gpu.func @kernel_with_cluster_size() kernel attributes {known_cluster_size = array<i32: 8, 2, 4>} {
+      gpu.return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "test_module_cluster_size"}> ({
+    "gpu.func"() <{function_type = () -> (), kernel, known_cluster_size = array<i32: 8, 2, 4>}> ({
+      "gpu.return"() : () -> ()
+    }) {sym_name = "kernel_with_cluster_size"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

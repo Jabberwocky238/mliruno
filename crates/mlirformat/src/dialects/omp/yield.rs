@@ -104,5 +104,18 @@ mod tests {
 
 "#,
         }
+        reject_verify yield_cover_0 {
+            input: r#""builtin.module"() ({
+  "omp.private"() <{data_sharing_type = #omp<data_sharing_type{type = firstprivate}>, sym_name = "y.privatizer", type = index}> ({
+  }, {
+  ^bb0(%arg0: !llvm.ptr, %arg1: !llvm.ptr):
+    "omp.yield"() : () -> ()
+  }, {
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"Invalid yielded value. Expected type: '!llvm.ptr', got: None"#,
+        }
     }
 }

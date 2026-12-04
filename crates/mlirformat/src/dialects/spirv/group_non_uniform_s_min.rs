@@ -73,5 +73,17 @@ mod tests {
 
 "#,
         }
+        reject_verify groupnonuniformsmin_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32) -> i32, sym_name = "group_non_uniform_smin_reduce"}> ({
+  ^bb0(%arg0: i32):
+    %0 = "spirv.GroupNonUniformSMin"(%arg0, %arg0) <{execution_scope = #spirv.scope<Workgroup>, group_operation = #spirv.group_operation<Reduce>}> : (i32, i32) -> i32
+    "func.return"(%0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'spirv.GroupNonUniformSMin' op cluster size operand must come from a constant op"#,
+        }
     }
 }

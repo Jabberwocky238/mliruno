@@ -204,5 +204,77 @@ mod tests {
 
 "#,
         }
+        reject_verify bounds_cover_1 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<10xf32>) -> (), sym_name = "test_accbounds_sink"}> ({
+  ^bb0(%arg0: memref<10xf32>):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "arith.constant"() <{value = 10 : index}> : () -> index
+    %2 = "acc.bounds"(%0, %1, %arg0) <{operandSegmentSizes = array<i32: 1, 1, 1, 0, 0>, strideInBytes = false}> : (index, index, memref<10xf32>) -> !acc.data_bounds_ty
+    "acc.serial"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+      %3 = "acc.copyin"(%arg0, %2) <{dataClause = #acc<data_clause acc_copyin>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 1, 0>, structured = true, varType = f32}> : (memref<10xf32>, !acc.data_bounds_ty) -> memref<10xf32>
+      "acc.yield"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'acc.bounds' op operand #2 must be integer or index, but got 'memref<10xf32>'"#,
+        }
+        reject_verify bounds_cover_2 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<10xf32>) -> (), sym_name = "test_accbounds_sink"}> ({
+  ^bb0(%arg0: memref<10xf32>):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "arith.constant"() <{value = 10 : index}> : () -> index
+    %2 = "acc.bounds"(%0, %1, %arg0) <{operandSegmentSizes = array<i32: 1, 1, 0, 0, 1>, strideInBytes = false}> : (index, index, memref<10xf32>) -> !acc.data_bounds_ty
+    "acc.serial"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+      %3 = "acc.copyin"(%arg0, %2) <{dataClause = #acc<data_clause acc_copyin>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 1, 0>, structured = true, varType = f32}> : (memref<10xf32>, !acc.data_bounds_ty) -> memref<10xf32>
+      "acc.yield"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'acc.bounds' op operand #2 must be integer or index, but got 'memref<10xf32>'"#,
+        }
+        reject_verify bounds_cover_3 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<10xf32>) -> (), sym_name = "test_accbounds_sink"}> ({
+  ^bb0(%arg0: memref<10xf32>):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "arith.constant"() <{value = 10 : index}> : () -> index
+    %2 = "acc.bounds"(%0, %1, %arg0) <{operandSegmentSizes = array<i32: 1, 1, 0, 1, 0>, strideInBytes = false}> : (index, index, memref<10xf32>) -> !acc.data_bounds_ty
+    "acc.serial"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+      %3 = "acc.copyin"(%arg0, %2) <{dataClause = #acc<data_clause acc_copyin>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 1, 0>, structured = true, varType = f32}> : (memref<10xf32>, !acc.data_bounds_ty) -> memref<10xf32>
+      "acc.yield"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'acc.bounds' op operand #2 must be integer or index, but got 'memref<10xf32>'"#,
+        }
+        reject_verify bounds_cover_4 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<10xf32>) -> (), sym_name = "test_accbounds_sink"}> ({
+  ^bb0(%arg0: memref<10xf32>):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "arith.constant"() <{value = 10 : index}> : () -> index
+    %2 = "acc.bounds"(%0) <{operandSegmentSizes = array<i32: 1, 0, 0, 0, 0>, strideInBytes = false}> : (index) -> !acc.data_bounds_ty
+    "acc.serial"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+      %3 = "acc.copyin"(%arg0, %2) <{dataClause = #acc<data_clause acc_copyin>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 1, 0>, structured = true, varType = f32}> : (memref<10xf32>, !acc.data_bounds_ty) -> memref<10xf32>
+      "acc.yield"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"expected extent or upperbound."#,
+        }
     }
 }

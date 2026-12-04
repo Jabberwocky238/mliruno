@@ -1327,5 +1327,79 @@ llvm.func @_QPtest() {
 
 "#,
         }
+        reject_verify taskloop_context_cover_8 {
+            input: r#""builtin.module"() ({
+  "omp.declare_reduction"() <{sym_name = "add_i32", type = i32}> ({
+  }, {
+  ^bb0(%arg8: i32):
+    %3 = "llvm.mlir.constant"() <{value = 0 : i32}> : () -> i32
+    "omp.yield"(%3) : (i32) -> ()
+  }, {
+  ^bb0(%arg6: i32, %arg7: i32):
+    %2 = "llvm.add"(%arg6, %arg7) <{overflowFlags = 0 : i32}> : (i32, i32) -> i32
+    "omp.yield"(%2) : (i32) -> ()
+  }, {
+  }, {
+  }, {
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr, i32, i32, i32)>, linkage = #llvm.linkage<external>, sym_name = "taskloop_reduction_single", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr, %arg1: i32, %arg2: i32, %arg3: i32):
+    "omp.taskloop.context"(%arg0, %arg0) <{operandSegmentSizes = array<i32: 1, 0, 0, 0, 0, 0, 0, 0, 0, 1>, reduction_byref = array<i1: false>, reduction_syms = [@add_i32]}> ({
+    ^bb0(%arg4: !llvm.ptr):
+      "omp.taskloop.wrapper"() ({
+        "omp.loop_nest"(%arg1, %arg2, %arg3) ({
+        ^bb0(%arg5: i32):
+          %0 = "llvm.load"(%arg4) <{ordering = 0 : i64}> : (!llvm.ptr) -> i32
+          %1 = "llvm.add"(%0, %arg5) <{overflowFlags = 0 : i32}> : (i32, i32) -> i32
+          "llvm.store"(%1, %arg4) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+          "omp.yield"() : () -> ()
+        }) : (i32, i32, i32) -> ()
+      }) : () -> ()
+      "omp.terminator"() : () -> ()
+    }) {omp.combined} : (!llvm.ptr, !llvm.ptr) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"expected equal sizes for allocate and allocator variables"#,
+        }
+        reject_verify taskloop_context_cover_9 {
+            input: r#""builtin.module"() ({
+  "omp.declare_reduction"() <{sym_name = "add_i32", type = i32}> ({
+  }, {
+  ^bb0(%arg8: i32):
+    %3 = "llvm.mlir.constant"() <{value = 0 : i32}> : () -> i32
+    "omp.yield"(%3) : (i32) -> ()
+  }, {
+  ^bb0(%arg6: i32, %arg7: i32):
+    %2 = "llvm.add"(%arg6, %arg7) <{overflowFlags = 0 : i32}> : (i32, i32) -> i32
+    "omp.yield"(%2) : (i32) -> ()
+  }, {
+  }, {
+  }, {
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr, i32, i32, i32)>, linkage = #llvm.linkage<external>, sym_name = "taskloop_reduction_single", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr, %arg1: i32, %arg2: i32, %arg3: i32):
+    "omp.taskloop.context"(%arg0, %arg0) <{operandSegmentSizes = array<i32: 0, 1, 0, 0, 0, 0, 0, 0, 0, 1>, reduction_byref = array<i1: false>, reduction_syms = [@add_i32]}> ({
+    ^bb0(%arg4: !llvm.ptr):
+      "omp.taskloop.wrapper"() ({
+        "omp.loop_nest"(%arg1, %arg2, %arg3) ({
+        ^bb0(%arg5: i32):
+          %0 = "llvm.load"(%arg4) <{ordering = 0 : i64}> : (!llvm.ptr) -> i32
+          %1 = "llvm.add"(%0, %arg5) <{overflowFlags = 0 : i32}> : (i32, i32) -> i32
+          "llvm.store"(%1, %arg4) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+          "omp.yield"() : () -> ()
+        }) : (i32, i32, i32) -> ()
+      }) : () -> ()
+      "omp.terminator"() : () -> ()
+    }) {omp.combined} : (!llvm.ptr, !llvm.ptr) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"expected equal sizes for allocate and allocator variables"#,
+        }
     }
 }

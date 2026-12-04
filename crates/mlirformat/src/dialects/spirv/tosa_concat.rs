@@ -54,5 +54,17 @@ mod cases {
 
 "#,
         }
+        reject_verify tosa_concat_cover_0 {
+            input: r#""builtin.module"() ({
+  "spirv.ARM.Graph"() <{function_type = (!spirv.arm.tensor<12x13x3x14xi8>, !spirv.arm.tensor<12x13x3x14xi8>, !spirv.arm.tensor<12x13x3x14xi8>, !spirv.arm.tensor<12x13x3x14xi8>) -> !spirv.arm.tensor<12x13x12x14xi8>, sym_name = "g"}> ({
+  ^bb0(%arg0: !spirv.arm.tensor<12x13x3x14xi8>, %arg1: !spirv.arm.tensor<12x13x3x14xi8>, %arg2: !spirv.arm.tensor<12x13x3x14xi8>, %arg3: !spirv.arm.tensor<12x13x3x14xi8>):
+    %0 = "spirv.Tosa.Concat"() <{axis = 2 : i32}> : () -> !spirv.arm.tensor<12x13x12x14xi8>
+    "spirv.ARM.GraphOutputs"(%0) : (!spirv.arm.tensor<12x13x12x14xi8>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'spirv.ARM.Graph' op attribute 'function_type' failed to satisfy constraint: type attribute of graph type"#,
+        }
     }
 }

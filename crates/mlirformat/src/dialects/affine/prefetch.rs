@@ -136,5 +136,26 @@ module {
 
 "#,
         }
+        reject_verify prefetch_cover_0 {
+            input: r#"#map = affine_map<(d0) -> (d0 * 64)>
+#map1 = affine_map<(d0) -> (d0)>
+#map2 = affine_map<() -> (0)>
+#map3 = affine_map<() -> (8)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (memref<512xf32>) -> (), sym_name = "prefetch_canonicalize"}> ({
+  ^bb0(%arg0: memref<512xf32>):
+    "affine.for"() <{lowerBoundMap = #map2, operandSegmentSizes = array<i32: 0, 0, 0>, step = 1 : index, upperBoundMap = #map3}> ({
+    ^bb0(%arg1: index):
+      %0 = "affine.apply"(%arg1) <{map = #map}> : (index) -> index
+      "affine.prefetch"(%arg0) <{isDataCache = true, isWrite = false, localityHint = 3 : i32, map = #map1}> : (memref<512xf32>) -> ()
+      "affine.yield"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'affine.prefetch' op too few operands"#,
+        }
     }
 }

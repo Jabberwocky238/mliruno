@@ -194,5 +194,17 @@ mod tests {
 
 "#,
         }
+        reject_verify store_cover_1 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<f32>, memref<64xf32>, index) -> (), sym_name = "no_store_zero_dim_vector"}> ({
+  ^bb0(%arg0: vector<f32>, %arg1: memref<64xf32>, %arg2: index):
+    "vector.store"(%arg0, %arg1) : (vector<f32>, memref<64xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'vector.store' op requires 1 indices"#,
+        }
     }
 }

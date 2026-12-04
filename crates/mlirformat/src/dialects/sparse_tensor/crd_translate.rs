@@ -66,5 +66,18 @@ module {
 
 "#,
         }
+        reject_verify crd_translate_cover_0 {
+            input: r#"#sparse = #sparse_tensor.encoding<{ map = (d0, d1) -> (d0 floordiv 2 : dense, d1 floordiv 3 : compressed, d0 mod 2 : dense, d1 mod 3 : dense) }>
+"builtin.module"() ({
+  "func.func"() <{function_type = (index, index) -> (index, index, index, index), sym_name = "sparse_crd_translate"}> ({
+  ^bb0(%arg0: index, %arg1: index):
+    %0:4 = "sparse_tensor.crd_translate"() <{direction = #sparse_tensor<CrdTransDirection dim_to_lvl>, encoder = #sparse}> : () -> (index, index, index, index)
+    "func.return"(%0#0, %0#1, %0#2, %0#3) : (index, index, index, index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"Coordinate rank mismatch with encoding"#,
+        }
     }
 }

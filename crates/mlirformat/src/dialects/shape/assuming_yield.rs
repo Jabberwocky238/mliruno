@@ -78,5 +78,28 @@ mod cases {
 
 "#,
         }
+        reject_verify assuming_yield_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "test_constraints"}> ({
+    %0 = "shape.const_shape"() <{shape = dense<> : tensor<0xindex>}> : () -> !shape.shape
+    %1 = "shape.const_shape"() <{shape = dense<[1, 2, 3]> : tensor<3xindex>}> : () -> !shape.shape
+    %2 = "arith.constant"() <{value = true}> : () -> i1
+    %3 = "shape.cstr_broadcastable"(%0, %1) : (!shape.shape, !shape.shape) -> !shape.witness
+    %4 = "shape.cstr_eq"(%0, %1) : (!shape.shape, !shape.shape) -> !shape.witness
+    %5 = "shape.const_witness"() <{passing = true}> : () -> !shape.witness
+    %6 = "shape.const_witness"() <{passing = false}> : () -> !shape.witness
+    %7 = "shape.cstr_require"(%2) <{msg = "msg"}> : (i1) -> !shape.witness
+    %8 = "shape.assuming_all"(%3, %4, %5, %6, %7) : (!shape.witness, !shape.witness, !shape.witness, !shape.witness, !shape.witness) -> !shape.witness
+    %9 = "shape.assuming"(%8) ({
+      %10 = "shape.any"(%0, %1) : (!shape.shape, !shape.shape) -> !shape.shape
+      "shape.assuming_yield"() : () -> ()
+    }) : (!shape.witness) -> !shape.shape
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'shape.assuming' op along control flow edge from Operation shape.assuming_yield to Operation shape.assuming: region branch point has 0 operands, but region successor needs 1 inputs"#,
+        }
     }
 }

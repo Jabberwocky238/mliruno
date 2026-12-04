@@ -130,5 +130,17 @@ mod cases {
 
 "#,
         }
+        reject_verify raw_buffer_atomic_smax_cover_2 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32, memref<64xi32>, i32) -> i32, sym_name = "gpu_gcn_raw_buffer_atomic_smax_i32"}> ({
+  ^bb0(%arg0: i32, %arg1: memref<64xi32>, %arg2: i32):
+    %0 = "amdgpu.raw_buffer_atomic_smax"(%arg0, %arg1) <{boundsCheck = true, operandSegmentSizes = array<i32: 1, 1, 0, 0>}> : (i32, memref<64xi32>) -> i32
+    "func.return"(%0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'amdgpu.raw_buffer_atomic_smax' op expected 1 buffer indices, got 0"#,
+        }
     }
 }

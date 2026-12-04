@@ -346,5 +346,37 @@ func.func @omp_dist_schedule(%arg0: i32) {
 
 "#,
         }
+        reject_verify declare_mapper_info_cover_1 {
+            input: r#""builtin.module"() ({
+  "omp.declare_mapper"() <{sym_name = "my_mapper", type = !llvm.struct<"_QFdeclare_mapperTmy_type", (i32)>}> ({
+  ^bb0(%arg2: !llvm.ptr):
+    %4 = "llvm.mlir.constant"() <{value = 0 : i32}> : () -> i32
+    %5 = "llvm.getelementptr"(%arg2) <{elem_type = !llvm.struct<"_QFdeclare_mapperTmy_type", (i32)>, noWrapFlags = 0 : i32, rawConstantIndices = array<i32: 0, 0>}> : (!llvm.ptr) -> !llvm.ptr
+    %6 = "omp.map.info"(%5) <{map_capture_type = #omp<variable_capture_kind(ByRef)>, map_type = #omp<clause_map_flags to|from>, name = "var%data", operandSegmentSizes = array<i32: 1, 0, 0, 0>, partial_map = false, var_ptr_type = i32}> : (!llvm.ptr) -> !llvm.ptr
+    %7 = "omp.map.info"(%arg2, %6) <{map_capture_type = #omp<variable_capture_kind(ByRef)>, map_type = #omp<clause_map_flags to|from>, members_index = [[0]], name = "var", operandSegmentSizes = array<i32: 1, 0, 1, 0>, partial_map = true, var_ptr_type = !llvm.struct<"_QFdeclare_mapperTmy_type", (i32)>}> : (!llvm.ptr, !llvm.ptr) -> !llvm.ptr
+    "omp.declare_mapper.info"(%7, %6, %arg2) <{operandSegmentSizes = array<i32: 2, 1>}> : (!llvm.ptr, !llvm.ptr, !llvm.ptr) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (i32) -> (), sym_name = "omp_dist_schedule"}> ({
+  ^bb0(%arg0: i32):
+    %0 = "arith.constant"() <{value = 1 : i32}> : () -> i32
+    %1 = "arith.constant"() <{value = 1024 : i32}> : () -> i32
+    %2 = "arith.constant"() <{value = 16 : i32}> : () -> i32
+    %3 = "arith.constant"() <{value = 8 : i32}> : () -> i32
+    "omp.teams"(%3, %2) <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 1, 0, 0, 1>}> ({
+      "omp.distribute"(%1) <{dist_schedule_static, operandSegmentSizes = array<i32: 0, 0, 1, 0>}> ({
+        "omp.loop_nest"(%0, %arg0, %0) <{loop_inclusive}> ({
+        ^bb0(%arg1: i32):
+          "omp.terminator"() : () -> ()
+        }) : (i32, i32, i32) -> ()
+      }) : (i32) -> ()
+      "omp.terminator"() : () -> ()
+    }) : (i32, i32) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'omp.declare_mapper.info' op operand #2 must be variadic of OpenMP iterator-produced list handle, but got '!llvm.ptr'"#,
+        }
     }
 }

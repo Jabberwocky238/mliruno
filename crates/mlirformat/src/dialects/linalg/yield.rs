@@ -161,5 +161,21 @@ mod tests {
 
 "#,
         }
+        reject_verify yield_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<64xf32>) -> tensor<64xf32>, sym_name = "map_no_inputs"}> ({
+  ^bb0(%arg0: tensor<64xf32>):
+    %0 = "linalg.map"(%arg0) ({
+    ^bb0(%arg1: f32):
+      %1 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+      "linalg.yield"() : () -> ()
+    }) : (tensor<64xf32>) -> tensor<64xf32>
+    "func.return"(%0) : (tensor<64xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'linalg.yield' op expected number of yield values (0) to match the number of inits / outs operands of the enclosing LinalgOp (1)"#,
+        }
     }
 }

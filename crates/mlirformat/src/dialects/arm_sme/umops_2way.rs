@@ -64,5 +64,41 @@ mod tests {
 
 "#,
         }
+        reject_verify umops_2way_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<[8]xi16>, vector<[8]xi16>) -> vector<[4]x[4]xi32>, sym_name = "arm_sme_umops_2way_i16i16_to_i32"}> ({
+  ^bb0(%arg0: vector<[8]xi16>, %arg1: vector<[8]xi16>):
+    %0 = "arm_sme.umops_2way"(%arg0, %arg1, %arg0) <{operandSegmentSizes = array<i32: 1, 1, 0, 0, 1>}> : (vector<[8]xi16>, vector<[8]xi16>, vector<[8]xi16>) -> vector<[4]x[4]xi32>
+    "func.return"(%0) : (vector<[4]x[4]xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'arm_sme.umops_2way' op failed to verify that `result` and `acc` have the same type"#,
+        }
+        reject_verify umops_2way_cover_1 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<[8]xi16>, vector<[8]xi16>) -> vector<[4]x[4]xi32>, sym_name = "arm_sme_umops_2way_i16i16_to_i32"}> ({
+  ^bb0(%arg0: vector<[8]xi16>, %arg1: vector<[8]xi16>):
+    %0 = "arm_sme.umops_2way"(%arg0, %arg1, %arg0) <{operandSegmentSizes = array<i32: 1, 1, 1, 0, 0>}> : (vector<[8]xi16>, vector<[8]xi16>, vector<[8]xi16>) -> vector<[4]x[4]xi32>
+    "func.return"(%0) : (vector<[4]x[4]xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'arm_sme.umops_2way' op failed to verify that lhsMask has i1 element type and same shape as lhs"#,
+        }
+        reject_verify umops_2way_cover_2 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<[8]xi16>, vector<[8]xi16>) -> vector<[4]x[4]xi32>, sym_name = "arm_sme_umops_2way_i16i16_to_i32"}> ({
+  ^bb0(%arg0: vector<[8]xi16>, %arg1: vector<[8]xi16>):
+    %0 = "arm_sme.umops_2way"(%arg0, %arg1, %arg0) <{operandSegmentSizes = array<i32: 1, 1, 0, 1, 0>}> : (vector<[8]xi16>, vector<[8]xi16>, vector<[8]xi16>) -> vector<[4]x[4]xi32>
+    "func.return"(%0) : (vector<[4]x[4]xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'arm_sme.umops_2way' op failed to verify that rhsMask has i1 element type and same shape as rhs"#,
+        }
     }
 }

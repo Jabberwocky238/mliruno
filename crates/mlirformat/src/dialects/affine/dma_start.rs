@@ -243,5 +243,29 @@ mod tests {
 
 "#,
         }
+        reject_verify dma_start_cover_0 {
+            input: r#"#map = affine_map<(d0) -> (d0, d0)>
+#map1 = affine_map<(d0) -> (d0)>
+#map2 = affine_map<() -> (0)>
+#map3 = affine_map<() -> (1)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (index, index) -> (), sym_name = "same_memref_source_and_tag"}> ({
+  ^bb0(%arg0: index, %arg1: index):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<1xf32>
+    %2 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<100x100xf32, 2>
+    "affine.for"() <{lowerBoundMap = #map2, operandSegmentSizes = array<i32: 0, 0, 0>, step = 1 : index, upperBoundMap = #map3}> ({
+    ^bb0(%arg2: index):
+      "affine.dma_start"() <{dst_map = #map, src_map = #map1, tag_map = #map1}> : () -> ()
+      "affine.dma_wait"(%1, %0, %0) <{tag_map = #map1}> : (memref<1xf32>, index, index) -> ()
+      "affine.yield"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'affine.dma_start' op expected DMA source to be of memref type"#,
+        }
     }
 }

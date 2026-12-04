@@ -258,5 +258,35 @@ mod tests {
 
 "#,
         }
+        reject_verify parallel_cover_2 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index, index, index) -> (), sym_name = "parallel_loop"}> ({
+  ^bb0(%arg0: index, %arg1: index, %arg2: index):
+    "scf.parallel"(%arg0, %arg1, %arg2, %arg0) <{operandSegmentSizes = array<i32: 1, 1, 1, 1>}> ({
+    ^bb0(%arg3: index):
+      "scf.reduce"() : () -> ()
+    }) : (index, index, index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'scf.parallel' op expects number of results: 0 to be the same as number of initial values: 1"#,
+        }
+        reject_verify parallel_cover_3 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index, index, index) -> (), sym_name = "parallel_loop"}> ({
+  ^bb0(%arg0: index, %arg1: index, %arg2: index):
+    "scf.parallel"(%arg0, %arg1) <{operandSegmentSizes = array<i32: 1, 1, 0, 0>}> ({
+    ^bb0(%arg3: index):
+      "scf.reduce"() : () -> ()
+    }) : (index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'scf.parallel' op needs at least one tuple element for lowerBound, upperBound and step"#,
+        }
     }
 }

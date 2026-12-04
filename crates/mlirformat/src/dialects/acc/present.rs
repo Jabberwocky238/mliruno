@@ -632,5 +632,32 @@ mod tests {
 
 "#,
         }
+        reject_verify present_cover_6 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<10xi32>, i1) -> (), sym_name = "test_kernels_if_shared_present"}> ({
+  ^bb0(%arg0: memref<10xi32>, %arg1: i1):
+    %0 = "arith.constant"() <{value = 0 : i32}> : () -> i32
+    %1 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %2 = "arith.constant"() <{value = 1 : index}> : () -> index
+    %3 = "arith.constant"() <{value = 10 : index}> : () -> index
+    %4 = "acc.present"(%arg0, %arg0) <{dataClause = #acc<data_clause acc_present>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 1, 0>, structured = true, varType = i32}> : (memref<10xi32>, memref<10xi32>) -> memref<10xi32>
+    "acc.data"(%4) <{operandSegmentSizes = array<i32: 0, 0, 0, 1>}> ({
+      "acc.kernels"(%arg1, %4) <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1>}> ({
+        "scf.for"(%1, %3, %2) ({
+        ^bb0(%arg2: index):
+          "memref.store"(%0, %4, %arg2) : (i32, memref<10xi32>, index) -> ()
+          "scf.yield"() : () -> ()
+        }) : (index, index, index) -> ()
+        "acc.terminator"() : () -> ()
+      }) : (i1, memref<10xi32>) -> ()
+      "acc.terminator"() : () -> ()
+    }) : (memref<10xi32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'acc.present' op operand #1 must be variadic of Type for representing acc data clause bounds information, but got 'memref<10xi32>'"#,
+        }
     }
 }

@@ -115,5 +115,17 @@ mod tests {
 
 "#,
         }
+        reject_verify create_mask_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index) -> vector<i1>, sym_name = "create_mask_0d"}> ({
+  ^bb0(%arg0: index):
+    %0 = "vector.create_mask"() : () -> vector<i1>
+    "func.return"(%0) : (vector<i1>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'vector.create_mask' op must specify exactly one operand for 0-D create_mask"#,
+        }
     }
 }

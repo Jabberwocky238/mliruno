@@ -245,5 +245,22 @@ module {
 
 "#,
         }
+        reject_verify iterate_cover_0 {
+            input: r#"#sparse = #sparse_tensor.encoding<{ map = (d0, d1) -> (d0 : compressed(nonunique), d1 : singleton(soa)) }>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<4x8xf32, #sparse>, index, index) -> index, sym_name = "sparse_iterate"}> ({
+  ^bb0(%arg0: tensor<4x8xf32, #sparse>, %arg1: index, %arg2: index):
+    %0 = "sparse_tensor.extract_iteration_space"(%arg0) <{hiLvl = 1 : index, loLvl = 0 : index}> : (tensor<4x8xf32, #sparse>) -> !sparse_tensor.iter_space<#sparse, lvls = 0>
+    %1 = "sparse_tensor.iterate"(%0) <{crdUsedLvls = 1 : i64}> ({
+    ^bb0(%arg3: index, %arg4: index, %arg5: !sparse_tensor.iterator<#sparse, lvls = 0>):
+      "sparse_tensor.yield"(%arg3) : (index) -> ()
+    }) : (!sparse_tensor.iter_space<#sparse, lvls = 0>) -> index
+    "func.return"(%1) : (index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'sparse_tensor.iterate' op mismatch in number of loop-carried values and defined values"#,
+        }
     }
 }

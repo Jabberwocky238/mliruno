@@ -149,5 +149,18 @@ func.func @atomic_fadd_v2bf16(%val: vector<2xbf16>, %buffer: memref<?xbf16>, %id
 
 "#,
         }
+        reject_verify raw_buffer_atomic_fadd_cover_1 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<4xf32>, f32) -> f32, sym_name = "oob_atomic_add"}> ({
+  ^bb0(%arg0: memref<4xf32>, %arg1: f32):
+    %0 = "arith.constant"() <{value = 4 : i32}> : () -> i32
+    %1 = "amdgpu.raw_buffer_atomic_fadd"(%arg1, %arg0) <{boundsCheck = true, operandSegmentSizes = array<i32: 1, 1, 0, 0>}> : (f32, memref<4xf32>) -> f32
+    "func.return"(%1) : (f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'amdgpu.raw_buffer_atomic_fadd' op expected 1 buffer indices, got 0"#,
+        }
     }
 }

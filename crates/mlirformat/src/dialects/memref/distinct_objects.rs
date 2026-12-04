@@ -105,5 +105,17 @@ mod tests {
 
 "#,
         }
+        reject_verify distinct_objects_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<?xf16>) -> memref<?xf16>, sym_name = "distinct_objects_noop"}> ({
+  ^bb0(%arg0: memref<?xf16>):
+    %0 = "memref.distinct_objects"() : () -> memref<?xf16>
+    "func.return"(%0) : (memref<?xf16>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'memref.distinct_objects' op operand types and result types must match"#,
+        }
     }
 }

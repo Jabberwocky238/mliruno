@@ -565,5 +565,81 @@ func.func @test_gpu_launch_region() {
 
 "#,
         }
+        reject_verify launch_cover_5 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32) -> (), sym_name = "test_math"}> ({
+  ^bb0(%arg0: f32):
+    %0 = "arith.constant"() <{value = 2 : index}> : () -> index
+    %1 = "arith.constant"() <{value = 1 : index}> : () -> index
+    "gpu.launch"(%1, %1, %1, %0, %1, %1, %arg0) <{operandSegmentSizes = array<i32: 0, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0>}> ({
+    ^bb0(%arg1: index, %arg2: index, %arg3: index, %arg4: index, %arg5: index, %arg6: index, %arg7: index, %arg8: index, %arg9: index, %arg10: index, %arg11: index, %arg12: index):
+      %2 = "math.exp"(%arg0) <{fastmath = #arith.fastmath<none>}> : (f32) -> f32
+      "gpu.printf"(%2) <{format = "%f"}> : (f32) -> ()
+      "gpu.terminator"() : () -> ()
+    }) : (index, index, index, index, index, index, f32) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'gpu.launch' op operand #6 must be index, but got 'f32'"#,
+        }
+        reject_verify launch_cover_6 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32) -> (), sym_name = "test_math"}> ({
+  ^bb0(%arg0: f32):
+    %0 = "arith.constant"() <{value = 2 : index}> : () -> index
+    %1 = "arith.constant"() <{value = 1 : index}> : () -> index
+    "gpu.launch"(%1, %1, %1, %0, %1, %1, %arg0) <{operandSegmentSizes = array<i32: 0, 1, 1, 1, 1, 1, 1, 0, 1, 0, 0>}> ({
+    ^bb0(%arg1: index, %arg2: index, %arg3: index, %arg4: index, %arg5: index, %arg6: index, %arg7: index, %arg8: index, %arg9: index, %arg10: index, %arg11: index, %arg12: index):
+      %2 = "math.exp"(%arg0) <{fastmath = #arith.fastmath<none>}> : (f32) -> f32
+      "gpu.printf"(%2) <{format = "%f"}> : (f32) -> ()
+      "gpu.terminator"() : () -> ()
+    }) : (index, index, index, index, index, index, f32) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'gpu.launch' op operand #6 must be index, but got 'f32'"#,
+        }
+        reject_verify launch_cover_7 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32) -> (), sym_name = "test_math"}> ({
+  ^bb0(%arg0: f32):
+    %0 = "arith.constant"() <{value = 2 : index}> : () -> index
+    %1 = "arith.constant"() <{value = 1 : index}> : () -> index
+    "gpu.launch"(%1, %1, %1, %0, %1, %1, %arg0) <{operandSegmentSizes = array<i32: 0, 1, 1, 1, 1, 1, 1, 0, 0, 1, 0>}> ({
+    ^bb0(%arg1: index, %arg2: index, %arg3: index, %arg4: index, %arg5: index, %arg6: index, %arg7: index, %arg8: index, %arg9: index, %arg10: index, %arg11: index, %arg12: index):
+      %2 = "math.exp"(%arg0) <{fastmath = #arith.fastmath<none>}> : (f32) -> f32
+      "gpu.printf"(%2) <{format = "%f"}> : (f32) -> ()
+      "gpu.terminator"() : () -> ()
+    }) : (index, index, index, index, index, index, f32) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'gpu.launch' op operand #6 must be index, but got 'f32'"#,
+        }
+        reject_verify launch_cover_8 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32) -> (), sym_name = "test_math"}> ({
+  ^bb0(%arg0: f32):
+    %0 = "arith.constant"() <{value = 2 : index}> : () -> index
+    %1 = "arith.constant"() <{value = 1 : index}> : () -> index
+    "gpu.launch"(%1, %1, %1, %0, %1, %1, %arg0) <{operandSegmentSizes = array<i32: 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1>}> ({
+    ^bb0(%arg1: index, %arg2: index, %arg3: index, %arg4: index, %arg5: index, %arg6: index, %arg7: index, %arg8: index, %arg9: index, %arg10: index, %arg11: index, %arg12: index):
+      %2 = "math.exp"(%arg0) <{fastmath = #arith.fastmath<none>}> : (f32) -> f32
+      "gpu.printf"(%2) <{format = "%f"}> : (f32) -> ()
+      "gpu.terminator"() : () -> ()
+    }) : (index, index, index, index, index, index, f32) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'gpu.launch' op operand #6 must be 32-bit signless integer, but got 'f32'"#,
+        }
     }
 }

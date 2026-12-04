@@ -386,5 +386,101 @@ llvm.func @sections_task_reduction(%x: !llvm.ptr) {
 
 "#,
         }
+        reject_verify sections_cover_4 {
+            input: r#""builtin.module"() ({
+  "omp.declare_reduction"() <{sym_name = "add_i32", type = i32}> ({
+  }, {
+  ^bb0(%arg5: i32):
+    %1 = "llvm.mlir.constant"() <{value = 0 : i32}> : () -> i32
+    "omp.yield"(%1) : (i32) -> ()
+  }, {
+  ^bb0(%arg3: i32, %arg4: i32):
+    %0 = "llvm.add"(%arg3, %arg4) <{overflowFlags = 0 : i32}> : (i32, i32) -> i32
+    "omp.yield"(%0) : (i32) -> ()
+  }, {
+  }, {
+  }, {
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr)>, linkage = #llvm.linkage<external>, sym_name = "sections_task_reduction", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    "omp.sections"(%arg0, %arg0) <{operandSegmentSizes = array<i32: 1, 0, 0, 1>, reduction_byref = array<i1: false>, reduction_mod = #omp<reduction_modifier(task)>, reduction_syms = [@add_i32]}> ({
+    ^bb0(%arg1: !llvm.ptr):
+      "omp.section"() ({
+      ^bb0(%arg2: !llvm.ptr):
+        "omp.terminator"() : () -> ()
+      }) : () -> ()
+      "omp.terminator"() : () -> ()
+    }) : (!llvm.ptr, !llvm.ptr) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"expected equal sizes for allocate and allocator variables"#,
+        }
+        reject_verify sections_cover_5 {
+            input: r#""builtin.module"() ({
+  "omp.declare_reduction"() <{sym_name = "add_i32", type = i32}> ({
+  }, {
+  ^bb0(%arg5: i32):
+    %1 = "llvm.mlir.constant"() <{value = 0 : i32}> : () -> i32
+    "omp.yield"(%1) : (i32) -> ()
+  }, {
+  ^bb0(%arg3: i32, %arg4: i32):
+    %0 = "llvm.add"(%arg3, %arg4) <{overflowFlags = 0 : i32}> : (i32, i32) -> i32
+    "omp.yield"(%0) : (i32) -> ()
+  }, {
+  }, {
+  }, {
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr)>, linkage = #llvm.linkage<external>, sym_name = "sections_task_reduction", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    "omp.sections"(%arg0, %arg0) <{operandSegmentSizes = array<i32: 0, 1, 0, 1>, reduction_byref = array<i1: false>, reduction_mod = #omp<reduction_modifier(task)>, reduction_syms = [@add_i32]}> ({
+    ^bb0(%arg1: !llvm.ptr):
+      "omp.section"() ({
+      ^bb0(%arg2: !llvm.ptr):
+        "omp.terminator"() : () -> ()
+      }) : () -> ()
+      "omp.terminator"() : () -> ()
+    }) : (!llvm.ptr, !llvm.ptr) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"expected equal sizes for allocate and allocator variables"#,
+        }
+        reject_verify sections_cover_6 {
+            input: r#""builtin.module"() ({
+  "omp.declare_reduction"() <{sym_name = "add_i32", type = i32}> ({
+  }, {
+  ^bb0(%arg5: i32):
+    %1 = "llvm.mlir.constant"() <{value = 0 : i32}> : () -> i32
+    "omp.yield"(%1) : (i32) -> ()
+  }, {
+  ^bb0(%arg3: i32, %arg4: i32):
+    %0 = "llvm.add"(%arg3, %arg4) <{overflowFlags = 0 : i32}> : (i32, i32) -> i32
+    "omp.yield"(%0) : (i32) -> ()
+  }, {
+  }, {
+  }, {
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr)>, linkage = #llvm.linkage<external>, sym_name = "sections_task_reduction", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    "omp.sections"(%arg0, %arg0) <{operandSegmentSizes = array<i32: 0, 0, 1, 1>, reduction_byref = array<i1: false>, reduction_mod = #omp<reduction_modifier(task)>, reduction_syms = [@add_i32]}> ({
+    ^bb0(%arg1: !llvm.ptr):
+      "omp.section"() ({
+      ^bb0(%arg2: !llvm.ptr):
+        "omp.terminator"() : () -> ()
+      }) : () -> ()
+      "omp.terminator"() : () -> ()
+    }) : (!llvm.ptr, !llvm.ptr) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'omp.sections' op expected at least 2 entry block argument(s)"#,
+        }
     }
 }

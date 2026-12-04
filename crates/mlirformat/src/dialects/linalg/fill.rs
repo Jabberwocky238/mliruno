@@ -163,5 +163,35 @@ mod tests {
 
 "#,
         }
+        reject_verify fill_cover_1 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32, memref<16x32xf32>) -> (), sym_name = "generalize_fill_2d"}> ({
+  ^bb0(%arg0: f32, %arg1: memref<16x32xf32>):
+    "linalg.fill"(%arg1) <{operandSegmentSizes = array<i32: 0, 1>}> ({
+    ^bb0(%arg2: f32, %arg3: f32):
+      "linalg.yield"(%arg2) : (f32) -> ()
+    }) : (memref<16x32xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"expected op with 1 input and 1 output"#,
+        }
+        reject_verify fill_cover_2 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32, memref<16x32xf32>) -> (), sym_name = "generalize_fill_2d"}> ({
+  ^bb0(%arg0: f32, %arg1: memref<16x32xf32>):
+    "linalg.fill"(%arg0) <{operandSegmentSizes = array<i32: 1, 0>}> ({
+    ^bb0(%arg2: f32, %arg3: f32):
+      "linalg.yield"(%arg2) : (f32) -> ()
+    }) : (f32) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"expected op with 1 input and 1 output"#,
+        }
     }
 }

@@ -197,5 +197,18 @@ mod tests {
 
 "#,
         }
+        reject_verify dma_start_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<4x8xf32>, memref<2x16xf32, 1>, memref<1xi32>, index, index, index, index, index) -> (), sym_name = "dma_start_flatten_src_and_dst"}> ({
+  ^bb0(%arg0: memref<4x8xf32>, %arg1: memref<2x16xf32, 1>, %arg2: memref<1xi32>, %arg3: index, %arg4: index, %arg5: index, %arg6: index, %arg7: index):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    "memref.dma_start"() : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'memref.dma_start' op expected at least 4 operands"#,
+        }
     }
 }

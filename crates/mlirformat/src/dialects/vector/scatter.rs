@@ -181,5 +181,18 @@ mod tests {
 
 "#,
         }
+        reject_verify scatter_cover_1 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<?xf32>, vector<3xi32>, vector<3xi1>, vector<3xf32>) -> (), sym_name = "scatter"}> ({
+  ^bb0(%arg0: memref<?xf32>, %arg1: vector<3xi32>, %arg2: vector<3xi1>, %arg3: vector<3xf32>):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    "vector.scatter"(%arg0, %arg1, %arg2, %arg3) : (memref<?xf32>, vector<3xi32>, vector<3xi1>, vector<3xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'vector.scatter' op requires 1 indices"#,
+        }
     }
 }

@@ -226,5 +226,63 @@ module attributes {transform.with_named_sequence} {
 
 "#,
         }
+        reject_verify conv_1d_cover_1 {
+            input: r#"#map = affine_map<(d0, d1) -> (d0 + d1)>
+#map1 = affine_map<(d0, d1) -> (d1)>
+#map2 = affine_map<(d0, d1) -> (d0)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<11xf32>, tensor<4xf32>, tensor<8xf32>) -> tensor<8xf32>, sym_name = "conv1d_8_tensor"}> ({
+  ^bb0(%arg1: tensor<11xf32>, %arg2: tensor<4xf32>, %arg3: tensor<8xf32>):
+    %3 = "linalg.conv_1d"(%arg3) <{operandSegmentSizes = array<i32: 0, 1>}> ({
+    ^bb0(%arg4: f32, %arg5: f32, %arg6: f32):
+      %4 = "arith.mulf"(%arg4, %arg5) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %5 = "arith.addf"(%arg6, %4) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%5) : (f32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2]} : (tensor<8xf32>) -> tensor<8xf32>
+    "func.return"(%3) : (tensor<8xf32>) -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["linalg.conv_1d", "linalg.generic"]}> : (!transform.any_op) -> !transform.any_op
+      %1 = "transform.get_parent_op"(%0) <{isolated_from_above, nth_parent = 1 : i64}> : (!transform.any_op) -> !transform.any_op
+      %2 = "transform.structured.vectorize_children_and_apply_patterns"(%1) : (!transform.any_op) -> !transform.any_op
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"expected op with 2 inputs and 1 output"#,
+        }
+        reject_verify conv_1d_cover_2 {
+            input: r#"#map = affine_map<(d0, d1) -> (d0 + d1)>
+#map1 = affine_map<(d0, d1) -> (d1)>
+#map2 = affine_map<(d0, d1) -> (d0)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<11xf32>, tensor<4xf32>, tensor<8xf32>) -> tensor<8xf32>, sym_name = "conv1d_8_tensor"}> ({
+  ^bb0(%arg1: tensor<11xf32>, %arg2: tensor<4xf32>, %arg3: tensor<8xf32>):
+    %3 = "linalg.conv_1d"(%arg1, %arg2) <{operandSegmentSizes = array<i32: 2, 0>}> ({
+    ^bb0(%arg4: f32, %arg5: f32, %arg6: f32):
+      %4 = "arith.mulf"(%arg4, %arg5) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %5 = "arith.addf"(%arg6, %4) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%5) : (f32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2]} : (tensor<11xf32>, tensor<4xf32>) -> tensor<8xf32>
+    "func.return"(%3) : (tensor<8xf32>) -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["linalg.conv_1d", "linalg.generic"]}> : (!transform.any_op) -> !transform.any_op
+      %1 = "transform.get_parent_op"(%0) <{isolated_from_above, nth_parent = 1 : i64}> : (!transform.any_op) -> !transform.any_op
+      %2 = "transform.structured.vectorize_children_and_apply_patterns"(%1) : (!transform.any_op) -> !transform.any_op
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"expected op with 2 inputs and 1 output"#,
+        }
     }
 }

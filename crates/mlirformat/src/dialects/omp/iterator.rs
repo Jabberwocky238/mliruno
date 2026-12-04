@@ -197,5 +197,56 @@ mod tests {
 
 "#,
         }
+        reject_verify iterator_cover_1 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index, index, index, !llvm.ptr) -> (), sym_name = "omp_target_exit_data_map_iterated"}> ({
+  ^bb0(%arg0: index, %arg1: index, %arg2: index, %arg3: !llvm.ptr):
+    %0 = "omp.iterator"(%arg1, %arg2) <{operandSegmentSizes = array<i32: 0, 1, 1>}> ({
+    ^bb0(%arg4: index):
+      %1 = "omp.map.info"(%arg3) <{map_capture_type = #omp<variable_capture_kind(ByRef)>, map_type = #omp<clause_map_flags from>, name = "", operandSegmentSizes = array<i32: 1, 0, 0, 0>, partial_map = false, var_ptr_type = i32}> : (!llvm.ptr) -> !llvm.ptr
+      "omp.yield"(%1) : (!llvm.ptr) -> ()
+    }) : (index, index) -> !omp.iterated<!llvm.ptr>
+    "omp.target_exit_data"(%0) <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 1>}> : (!omp.iterated<!llvm.ptr>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'omp.iterator' op failed to verify that all of {loop_lower_bounds, loop_upper_bounds, loop_steps} have same type"#,
+        }
+        reject_verify iterator_cover_2 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index, index, index, !llvm.ptr) -> (), sym_name = "omp_target_exit_data_map_iterated"}> ({
+  ^bb0(%arg0: index, %arg1: index, %arg2: index, %arg3: !llvm.ptr):
+    %0 = "omp.iterator"(%arg0, %arg1) <{operandSegmentSizes = array<i32: 1, 1, 0>}> ({
+    ^bb0(%arg4: index):
+      %1 = "omp.map.info"(%arg3) <{map_capture_type = #omp<variable_capture_kind(ByRef)>, map_type = #omp<clause_map_flags from>, name = "", operandSegmentSizes = array<i32: 1, 0, 0, 0>, partial_map = false, var_ptr_type = i32}> : (!llvm.ptr) -> !llvm.ptr
+      "omp.yield"(%1) : (!llvm.ptr) -> ()
+    }) : (index, index) -> !omp.iterated<!llvm.ptr>
+    "omp.target_exit_data"(%0) <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 1>}> : (!omp.iterated<!llvm.ptr>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'omp.iterator' op failed to verify that all of {loop_lower_bounds, loop_upper_bounds, loop_steps} have same type"#,
+        }
+        reject_verify iterator_cover_3 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index, index, index, !llvm.ptr) -> (), sym_name = "omp_target_exit_data_map_iterated"}> ({
+  ^bb0(%arg0: index, %arg1: index, %arg2: index, %arg3: !llvm.ptr):
+    %0 = "omp.iterator"(%arg0, %arg2) <{operandSegmentSizes = array<i32: 1, 0, 1>}> ({
+    ^bb0(%arg4: index):
+      %1 = "omp.map.info"(%arg3) <{map_capture_type = #omp<variable_capture_kind(ByRef)>, map_type = #omp<clause_map_flags from>, name = "", operandSegmentSizes = array<i32: 1, 0, 0, 0>, partial_map = false, var_ptr_type = i32}> : (!llvm.ptr) -> !llvm.ptr
+      "omp.yield"(%1) : (!llvm.ptr) -> ()
+    }) : (index, index) -> !omp.iterated<!llvm.ptr>
+    "omp.target_exit_data"(%0) <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 1>}> : (!omp.iterated<!llvm.ptr>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'omp.iterator' op failed to verify that all of {loop_lower_bounds, loop_upper_bounds, loop_steps} have same type"#,
+        }
     }
 }

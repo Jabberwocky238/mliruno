@@ -157,5 +157,35 @@ func.func @async_tma_load_multicast(
 
 "#,
         }
+        reject_verify tma_async_load_cover_1 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!nvgpu.tensormap.descriptor<tensor = memref<128xf32, #gpu.address_space<workgroup>>, swizzle = none, l2promo = none, oob = nan, interleave = none>, memref<128xf32, #gpu.address_space<workgroup>>, !nvgpu.mbarrier.group<memorySpace = #gpu.address_space<workgroup>>) -> (), sym_name = "async_tma_load_gpu_address_space"}> ({
+  ^bb0(%arg0: !nvgpu.tensormap.descriptor<tensor = memref<128xf32, #gpu.address_space<workgroup>>, swizzle = none, l2promo = none, oob = nan, interleave = none>, %arg1: memref<128xf32, #gpu.address_space<workgroup>>, %arg2: !nvgpu.mbarrier.group<memorySpace = #gpu.address_space<workgroup>>):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %2 = "arith.constant"() <{value = 0 : index}> : () -> index
+    "nvgpu.tma.async.load"(%arg1, %arg2, %arg0, %0) <{operandSegmentSizes = array<i32: 1, 1, 1, 0, 1, 0, 0>}> : (memref<128xf32, #gpu.address_space<workgroup>>, !nvgpu.mbarrier.group<memorySpace = #gpu.address_space<workgroup>>, !nvgpu.tensormap.descriptor<tensor = memref<128xf32, #gpu.address_space<workgroup>>, swizzle = none, l2promo = none, oob = nan, interleave = none>, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"number of coordinates do not match with the rank of tensor descriptor map."#,
+        }
+        reject_verify tma_async_load_cover_2 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!nvgpu.tensormap.descriptor<tensor = memref<128xf32, #gpu.address_space<workgroup>>, swizzle = none, l2promo = none, oob = nan, interleave = none>, memref<128xf32, #gpu.address_space<workgroup>>, !nvgpu.mbarrier.group<memorySpace = #gpu.address_space<workgroup>>) -> (), sym_name = "async_tma_load_gpu_address_space"}> ({
+  ^bb0(%arg0: !nvgpu.tensormap.descriptor<tensor = memref<128xf32, #gpu.address_space<workgroup>>, swizzle = none, l2promo = none, oob = nan, interleave = none>, %arg1: memref<128xf32, #gpu.address_space<workgroup>>, %arg2: !nvgpu.mbarrier.group<memorySpace = #gpu.address_space<workgroup>>):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %2 = "arith.constant"() <{value = 0 : index}> : () -> index
+    "nvgpu.tma.async.load"(%arg1, %arg2, %arg0, %1, %0, %arg0) <{operandSegmentSizes = array<i32: 1, 1, 1, 1, 1, 0, 1>}> : (memref<128xf32, #gpu.address_space<workgroup>>, !nvgpu.mbarrier.group<memorySpace = #gpu.address_space<workgroup>>, !nvgpu.tensormap.descriptor<tensor = memref<128xf32, #gpu.address_space<workgroup>>, swizzle = none, l2promo = none, oob = nan, interleave = none>, index, index, !nvgpu.tensormap.descriptor<tensor = memref<128xf32, #gpu.address_space<workgroup>>, swizzle = none, l2promo = none, oob = nan, interleave = none>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'nvgpu.tma.async.load' op operand #5 must be 1-bit signless integer, but got '!nvgpu.tensormap.descriptor<tensor = memref<128xf32, #gpu.address_space<workgroup>>, swizzle = none, l2promo = none, oob = nan, interleave = none>'"#,
+        }
     }
 }

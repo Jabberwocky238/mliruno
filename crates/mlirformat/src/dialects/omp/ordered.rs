@@ -227,5 +227,23 @@ mod tests {
 
 "#,
         }
+        reject_verify ordered_cover_1 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index) -> (), sym_name = "omp_ordered"}> ({
+  ^bb0(%arg0: index):
+    "omp.wsloop"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0>, ordered = 1 : i64}> ({
+      "omp.loop_nest"(%arg0, %arg0, %arg0) ({
+      ^bb0(%arg1: index):
+        "omp.ordered"(%arg0) : (index) -> ()
+        "omp.yield"() : () -> ()
+      }) : (index, index, index) -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'omp.ordered' op number of variables in depend clause does not match number of iteration variables in the doacross loop"#,
+        }
     }
 }

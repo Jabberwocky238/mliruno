@@ -56,5 +56,17 @@ mod cases {
 
 "#,
         }
+        reject_verify wmma_mma_cover_0 {
+            input: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (f64, f64, f64, f64)>, linkage = #llvm.linkage<external>, sym_name = "nvvm_wmma_mma_f64", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: f64, %arg1: f64, %arg2: f64, %arg3: f64):
+    %0 = "nvvm.wmma.mma"() <{eltypeA = #nvvm.mma_type<f64>, eltypeB = #nvvm.mma_type<f64>, k = 4 : i32, layoutA = #nvvm.mma_layout<row>, layoutB = #nvvm.mma_layout<col>, m = 8 : i32, n = 8 : i32}> : () -> !llvm.struct<(f64, f64)>
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'nvvm.wmma.mma' op expected 4 arguments"#,
+        }
     }
 }

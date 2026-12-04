@@ -279,5 +279,33 @@ mod cases {
 
 "#,
         }
+        reject_verify cache_cover_5 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<i32>) -> (), sym_name = "cache"}> ({
+  ^bb0(%arg0: memref<i32>):
+    %0 = "arith.constant"() <{value = 0 : i32}> : () -> i32
+    %1 = "acc.cache"(%arg0, %arg0) <{dataClause = #acc<data_clause acc_cache>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 1>, structured = true, varType = i32}> : (memref<i32>, memref<i32>) -> memref<i32>
+    "memref.store"(%0, %1) : (i32, memref<i32>) -> ()
+    "func.return"() : () -> ()
+  }) {acc.routine_info = #acc.routine_info<[@acc_routine_cache]>} : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'acc.cache' op operand #1 must be variadic of integer or index, but got 'memref<i32>'"#,
+        }
+        reject_verify cache_cover_6 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<i32>) -> (), sym_name = "cache"}> ({
+  ^bb0(%arg0: memref<i32>):
+    %0 = "arith.constant"() <{value = 0 : i32}> : () -> i32
+    %1 = "acc.cache"(%arg0, %arg0) <{dataClause = #acc<data_clause acc_cache>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 1, 0>, structured = true, varType = i32}> : (memref<i32>, memref<i32>) -> memref<i32>
+    "memref.store"(%0, %1) : (i32, memref<i32>) -> ()
+    "func.return"() : () -> ()
+  }) {acc.routine_info = #acc.routine_info<[@acc_routine_cache]>} : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'acc.cache' op operand #1 must be variadic of Type for representing acc data clause bounds information, but got 'memref<i32>'"#,
+        }
     }
 }

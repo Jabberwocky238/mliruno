@@ -263,5 +263,26 @@ mod tests {
 
 "#,
         }
+        reject_verify eq_cover_0 {
+            input: r#""builtin.module"() ({
+  "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "schedule_with_param_as_a_bool"}> ({
+  ^bb0(%arg0: !transform.any_op):
+    %0 = "transform.param.constant"() <{value = true}> : () -> !transform.param<i1>
+    "transform.smt.constrain_params"(%0) ({
+    ^bb0(%arg1: !smt.bool):
+      %1 = "smt.int.constant"() <{value = 0 : ui64}> : () -> !smt.int
+      %2 = "smt.int.constant"() <{value = 1 : ui4}> : () -> !smt.int
+      %3 = "smt.eq"() : () -> !smt.bool
+      %4 = "smt.or"(%arg1, %3) : (!smt.bool, !smt.bool) -> !smt.bool
+      "smt.assert"(%4) : (!smt.bool) -> ()
+      "smt.yield"() : () -> ()
+    }) : (!transform.param<i1>) -> ()
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+}) {transform.with_named_sequence} : () -> ()
+
+"#,
+            error: r#"'smt.eq' op 'inputs' must have at least size 2, but got 0"#,
+        }
     }
 }

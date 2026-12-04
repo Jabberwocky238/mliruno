@@ -189,5 +189,17 @@ mod tests {
 
 "#,
         }
+        reject_verify load_cover_1 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<200x100xf32>, index, index) -> vector<8xf32>, sym_name = "load"}> ({
+  ^bb0(%arg0: memref<200x100xf32>, %arg1: index, %arg2: index):
+    %0 = "vector.load"(%arg0) : (memref<200x100xf32>) -> vector<8xf32>
+    "func.return"(%0) : (vector<8xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'vector.load' op requires 2 indices"#,
+        }
     }
 }

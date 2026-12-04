@@ -708,5 +708,19 @@ llvm.func @simple_teams_only_reduction_() attributes {fir.internal_name = "_QPsi
 
 "#,
         }
+        reject_verify teams_cover_8 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<i32>) -> (), sym_name = "omp_teams"}> ({
+  ^bb0(%arg0: memref<i32>):
+    "omp.teams"(%arg0, %arg0, %arg0) <{operandSegmentSizes = array<i32: 1, 1, 0, 0, 0, 0, 1, 0, 0>}> ({
+      "omp.terminator"() : () -> ()
+    }) : (memref<i32>, memref<i32>, memref<i32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'omp.teams' op expected at least 1 entry block argument(s)"#,
+        }
     }
 }

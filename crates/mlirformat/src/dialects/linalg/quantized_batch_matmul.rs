@@ -100,5 +100,55 @@ mod cases {
 
 "#,
         }
+        reject_verify quantized_batch_matmul_cover_0 {
+            input: r#"#map = affine_map<(d0, d1, d2, d3) -> (d0, d1, d3)>
+#map1 = affine_map<(d0, d1, d2, d3) -> (d0, d3, d2)>
+#map2 = affine_map<(d0, d1, d2, d3) -> ()>
+#map3 = affine_map<(d0, d1, d2, d3) -> (d0, d1, d2)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<2x3x4xi8>, tensor<2x4x5xi8>, i32, i32, tensor<2x3x5xi32>) -> tensor<2x3x5xi32>, sym_name = "f"}> ({
+  ^bb0(%arg0: tensor<2x3x4xi8>, %arg1: tensor<2x4x5xi8>, %arg2: i32, %arg3: i32, %arg4: tensor<2x3x5xi32>):
+    %0 = "linalg.quantized_batch_matmul"(%arg4) <{operandSegmentSizes = array<i32: 0, 1>}> ({
+    ^bb0(%arg5: i8, %arg6: i8, %arg7: i32, %arg8: i32, %arg9: i32):
+      %1 = "arith.extsi"(%arg5) : (i8) -> i32
+      %2 = "arith.subi"(%1, %arg7) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      %3 = "arith.extsi"(%arg6) : (i8) -> i32
+      %4 = "arith.subi"(%3, %arg8) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      %5 = "arith.muli"(%2, %4) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      %6 = "arith.addi"(%arg9, %5) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      "linalg.yield"(%6) : (i32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2, #map2, #map3]} : (tensor<2x3x5xi32>) -> tensor<2x3x5xi32>
+    "func.return"(%0) : (tensor<2x3x5xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'linalg.quantized_batch_matmul' op expected the number of indexing_map (5) to be equal to the number of input/output operands (1)"#,
+        }
+        reject_verify quantized_batch_matmul_cover_1 {
+            input: r#"#map = affine_map<(d0, d1, d2, d3) -> (d0, d1, d3)>
+#map1 = affine_map<(d0, d1, d2, d3) -> (d0, d3, d2)>
+#map2 = affine_map<(d0, d1, d2, d3) -> ()>
+#map3 = affine_map<(d0, d1, d2, d3) -> (d0, d1, d2)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<2x3x4xi8>, tensor<2x4x5xi8>, i32, i32, tensor<2x3x5xi32>) -> tensor<2x3x5xi32>, sym_name = "f"}> ({
+  ^bb0(%arg0: tensor<2x3x4xi8>, %arg1: tensor<2x4x5xi8>, %arg2: i32, %arg3: i32, %arg4: tensor<2x3x5xi32>):
+    %0 = "linalg.quantized_batch_matmul"(%arg0, %arg1, %arg2, %arg3) <{operandSegmentSizes = array<i32: 4, 0>}> ({
+    ^bb0(%arg5: i8, %arg6: i8, %arg7: i32, %arg8: i32, %arg9: i32):
+      %1 = "arith.extsi"(%arg5) : (i8) -> i32
+      %2 = "arith.subi"(%1, %arg7) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      %3 = "arith.extsi"(%arg6) : (i8) -> i32
+      %4 = "arith.subi"(%3, %arg8) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      %5 = "arith.muli"(%2, %4) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      %6 = "arith.addi"(%arg9, %5) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      "linalg.yield"(%6) : (i32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2, #map2, #map3]} : (tensor<2x3x4xi8>, tensor<2x4x5xi8>, i32, i32) -> tensor<2x3x5xi32>
+    "func.return"(%0) : (tensor<2x3x5xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'linalg.yield' op expected number of yield values (1) to match the number of inits / outs operands of the enclosing LinalgOp (0)"#,
+        }
     }
 }

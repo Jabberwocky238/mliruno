@@ -178,5 +178,35 @@ mod tests {
 
 "#,
         }
+        reject_verify copy_cover_1 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<?xf32>) -> (), sym_name = "dce_self_linalg_copy"}> ({
+  ^bb0(%arg0: memref<?xf32>):
+    "linalg.copy"(%arg0) <{operandSegmentSizes = array<i32: 0, 1>}> ({
+    ^bb0(%arg1: f32, %arg2: f32):
+      "linalg.yield"(%arg1) : (f32) -> ()
+    }) : (memref<?xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'linalg.copy' op expected as many non-induction variable region arguments as the number of input/output operands"#,
+        }
+        reject_verify copy_cover_2 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<?xf32>) -> (), sym_name = "dce_self_linalg_copy"}> ({
+  ^bb0(%arg0: memref<?xf32>):
+    "linalg.copy"(%arg0) <{operandSegmentSizes = array<i32: 1, 0>}> ({
+    ^bb0(%arg1: f32, %arg2: f32):
+      "linalg.yield"(%arg1) : (f32) -> ()
+    }) : (memref<?xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'linalg.yield' op expected number of yield values (1) to match the number of inits / outs operands of the enclosing LinalgOp (0)"#,
+        }
     }
 }

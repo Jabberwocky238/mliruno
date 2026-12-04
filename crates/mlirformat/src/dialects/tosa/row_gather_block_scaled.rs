@@ -139,5 +139,18 @@ mod tests {
 "#,
             error: r#"'tosa.row_gather_block_scaled' op requires block_size to be BLOCK_SIZE_1 when values tensor list length is 1"#,
         }
+        reject_verify row_gather_block_scaled_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<13x21x3xf32>, tensor<13x26xi32>) -> tensor<13x52x3xf32>, sym_name = "test_row_gather_block_scaled"}> ({
+  ^bb0(%arg0: tensor<13x21x3xf32>, %arg1: tensor<13x26xi32>):
+    %0 = "tosa.const"() <{values = dense<2> : tensor<1xi32>}> : () -> tensor<1xi32>
+    %1 = "tosa.row_gather_block_scaled"(%arg1, %0) <{block_size = #tosa.block_size<BLOCK_SIZE_1>}> : (tensor<13x26xi32>, tensor<1xi32>) -> tensor<13x52x3xf32>
+    "func.return"(%1) : (tensor<13x52x3xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'tosa.row_gather_block_scaled' op expects values tensor list length to be 1 or 2, got 0"#,
+        }
     }
 }

@@ -181,5 +181,21 @@ mod tests {
 
 "#,
         }
+        reject_verify reduce_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<16x32x64xf32>, memref<16x64xf32>) -> (), sym_name = "reduce_memref"}> ({
+  ^bb0(%arg0: memref<16x32x64xf32>, %arg1: memref<16x64xf32>):
+    "linalg.reduce"() <{dimensions = array<i64: 1>}> ({
+    ^bb0(%arg2: f32, %arg3: f32):
+      %0 = "arith.addf"(%arg3, %arg2) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%0) : (f32) -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'linalg.reduce' op expected at least one input"#,
+        }
     }
 }

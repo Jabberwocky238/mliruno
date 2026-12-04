@@ -172,5 +172,47 @@ module attributes {transform.with_named_sequence} {
 
 "#,
         }
+        reject_verify conv_2d_nchw_fchw_cover_0 {
+            input: r#"#map = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> (d0, d4, d2 + d5, d3 + d6)>
+#map1 = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> (d1, d4, d5, d6)>
+#map2 = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> (d0, d1, d2, d3)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<?x?x?x?xf32>, tensor<?x?x?x?xf32>, tensor<?x?x?x?xf32>) -> (tensor<4x8x12x16xf32>, tensor<?x?x?x?xf32>), sym_name = "fold_conv_op_with_cast_consumer"}> ({
+  ^bb0(%arg0: tensor<?x?x?x?xf32>, %arg1: tensor<?x?x?x?xf32>, %arg2: tensor<?x?x?x?xf32>):
+    %0 = "linalg.conv_2d_nchw_fchw"(%arg2) <{operandSegmentSizes = array<i32: 0, 1>}> ({
+    ^bb0(%arg3: f32, %arg4: f32, %arg5: f32):
+      %2 = "arith.mulf"(%arg3, %arg4) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %3 = "arith.addf"(%arg5, %2) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%3) : (f32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2]} : (tensor<?x?x?x?xf32>) -> tensor<?x?x?x?xf32>
+    %1 = "tensor.cast"(%0) : (tensor<?x?x?x?xf32>) -> tensor<4x8x12x16xf32>
+    "func.return"(%1, %0) : (tensor<4x8x12x16xf32>, tensor<?x?x?x?xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"expected op with 2 inputs and 1 output"#,
+        }
+        reject_verify conv_2d_nchw_fchw_cover_1 {
+            input: r#"#map = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> (d0, d4, d2 + d5, d3 + d6)>
+#map1 = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> (d1, d4, d5, d6)>
+#map2 = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> (d0, d1, d2, d3)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<?x?x?x?xf32>, tensor<?x?x?x?xf32>, tensor<?x?x?x?xf32>) -> (tensor<4x8x12x16xf32>, tensor<?x?x?x?xf32>), sym_name = "fold_conv_op_with_cast_consumer"}> ({
+  ^bb0(%arg0: tensor<?x?x?x?xf32>, %arg1: tensor<?x?x?x?xf32>, %arg2: tensor<?x?x?x?xf32>):
+    %0 = "linalg.conv_2d_nchw_fchw"(%arg0, %arg1) <{operandSegmentSizes = array<i32: 2, 0>}> ({
+    ^bb0(%arg3: f32, %arg4: f32, %arg5: f32):
+      %2 = "arith.mulf"(%arg3, %arg4) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %3 = "arith.addf"(%arg5, %2) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%3) : (f32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2]} : (tensor<?x?x?x?xf32>, tensor<?x?x?x?xf32>) -> tensor<?x?x?x?xf32>
+    %1 = "tensor.cast"(%0) : (tensor<?x?x?x?xf32>) -> tensor<4x8x12x16xf32>
+    "func.return"(%1, %0) : (tensor<4x8x12x16xf32>, tensor<?x?x?x?xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"expected op with 2 inputs and 1 output"#,
+        }
     }
 }

@@ -67,5 +67,27 @@ func.func @shape_reduce(%shape : tensor<?xindex>) -> index {
 
 "#,
         }
+        reject_verify yield_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<?xindex>) -> tensor<3xindex>, sym_name = "to_extent_tensor"}> ({
+  ^bb0(%arg4: tensor<?xindex>):
+    %3 = "shape.to_extent_tensor"(%arg4) : (tensor<?xindex>) -> tensor<3xindex>
+    "func.return"(%3) : (tensor<3xindex>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<?xindex>) -> index, sym_name = "shape_reduce"}> ({
+  ^bb0(%arg0: tensor<?xindex>):
+    %0 = "arith.constant"() <{value = 1 : index}> : () -> index
+    %1 = "shape.reduce"(%arg0, %0) ({
+    ^bb0(%arg1: index, %arg2: index, %arg3: index):
+      %2 = "arith.muli"(%arg3, %arg2) <{overflowFlags = #arith.overflow<none>}> : (index, index) -> index
+      "shape.yield"() : () -> ()
+    }) : (tensor<?xindex>, index) -> index
+    "func.return"(%1) : (index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'shape.yield' op number of operands does not match number of results of its parent"#,
+        }
     }
 }

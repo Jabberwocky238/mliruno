@@ -97,5 +97,17 @@ mod tests {
 "#,
             error: r#"'spirv.ImageSampleImplicitLod' op failed to verify that the result component type must match the image sampled type"#,
         }
+        reject_verify imagesampleimplicitlod_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!spirv.sampled_image<!spirv.image<f32, Dim2D, NoDepth, NonArrayed, SingleSampled, NeedSampler, Rgba8>>, vector<2xf32>) -> (), sym_name = "sample_implicit_lod"}> ({
+  ^bb0(%arg0: !spirv.sampled_image<!spirv.image<f32, Dim2D, NoDepth, NonArrayed, SingleSampled, NeedSampler, Rgba8>>, %arg1: vector<2xf32>):
+    %0 = "spirv.ImageSampleImplicitLod"(%arg0, %arg1, %arg0) : (!spirv.sampled_image<!spirv.image<f32, Dim2D, NoDepth, NonArrayed, SingleSampled, NeedSampler, Rgba8>>, vector<2xf32>, !spirv.sampled_image<!spirv.image<f32, Dim2D, NoDepth, NonArrayed, SingleSampled, NeedSampler, Rgba8>>) -> vector<4xf32>
+    "spirv.Return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"the Image Operands should encode what operands follow, as per Image Operands"#,
+        }
     }
 }
