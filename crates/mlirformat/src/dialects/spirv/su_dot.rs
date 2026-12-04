@@ -234,7 +234,6 @@ pub struct SUDotOp<'a> {
     pub result: Type<'a>,
 }
 
-#[cfg(any())] // phase 4 2c: gated
 impl<'a> crate::VerifyOp<'a> for SUDotOp<'a> {
     fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
@@ -355,5 +354,3 @@ func.func @sudot_vector_8xi8(%a: vector<8xi8>, %b: vector<8xi8>) -> i64 {
     }
 }
 
-// phase 4 2c: gated placeholder
-impl<'a> crate::VerifyOp<'a> for SUDotOp<'a> {}
