@@ -31,8 +31,6 @@ name = "bytecode"
 path = "tests/bytecode/main.rs"
 
 [dev-dependencies]
-mlirglsl = { path = "crates/mlirglsl", version = "0.1.0" }
-mlirnir = { path = "crates/mlirnir", version = "0.1.0" }
 mlirbytecode = { path = "crates/mlirbytecode" }
 moremath = { workspace = true, features = ["std"] }
 mliruno-test-dialect = { path = "tests/test_dialect" }
@@ -76,6 +74,8 @@ license = "MIT"
 moremath = { path = "crates/moremath", version = "0.2.3", default-features = false }
 moremath-macros = { path = "crates/moremath/macros", version = "=0.2.3" }
 mlirformat = { path = "crates/mlirformat", version = "0.13.0", default-features = false }
+mlirglsl = { path = "crates/mlirglsl", version = "0.1.0" }
+mlirnir = { path = "crates/mlirnir", version = "0.1.0" }
 mlirbytecode = { path = "crates/mlirbytecode", version = "0.1.0" }
 mlirpass = { path = "crates/mlirpass", version = "0.16.0", default-features = false }
 mlirpass-macros = { path = "crates/mlirpass/macros", version = "0.6.0" }
