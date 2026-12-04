@@ -1521,8 +1521,23 @@ impl Display for Shaped<'_> {
             Some(dims) => dims.iter().try_for_each(|d| write!(f, "{d}x"))?,
         }
         self.elem.fmt(f)?;
-        let elided = |a: &Attribute<'_>| self.kind == ShapedKind::MemRef && a.is_identity_map();
-        self.extras.iter().filter(|a| !elided(a)).try_for_each(|a| write!(f, ", {a}"))?;
+        // as MLIR keeps a memref: no identity layout, no memory space 0, a strided layout's
+        // offset 0 left out; its memory space without the integer's `i64`; a tensor's integer
+        // encoding with it
+        let memref = self.kind == ShapedKind::MemRef;
+        let i64_or_none = |ty: &Option<Type<'_>>| matches!(ty, None | Some(Type::Integer { width: 64, signedness: Signedness::Signless }));
+        for a in &self.extras {
+            match a {
+                _ if memref && a.is_identity_map() => {}
+                Attribute::Int { lit, ty } if memref && i64_or_none(ty) && lit.trim().parse::<i128>() == Ok(0) => {}
+                Attribute::Int { lit, ty } if memref && i64_or_none(ty) => write!(f, ", {lit}")?,
+                Attribute::Int { lit, ty: None } if !memref => write!(f, ", {lit} : i64")?,
+                Attribute::Builtin { name, body, ty: None } if memref && name == "strided" && body.ends_with(", offset: 0>") => {
+                    write!(f, ", strided{}>", &body[..body.len() - ", offset: 0>".len()])?
+                }
+                a => write!(f, ", {a}")?,
+            }
+        }
         f.write_char('>')
     }
 }
