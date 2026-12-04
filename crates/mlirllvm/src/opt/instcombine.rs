@@ -1815,7 +1815,9 @@ impl<'f> Combiner<'f> {
         if w > 127 {
             return None;
         }
-        let (l, r) = (self.known(x), self.known(y));
+        // not by the dominating conditions (getWithoutDomCondCache): what a signed compare
+        // becomes then other passes may not undo
+        let (l, r) = (known(self.f, x, 0), known(self.f, y, 0));
         let new = |p: IPred, a: Value, b: Value| {
             Some(Act::New(Box::new(Inst {
                 op: Op::ICmp(p, false),
@@ -2268,6 +2270,15 @@ mod tests {
             "instcombine",
             include_str!("../../tests/opt/instcombine/bcmp.ll"),
             include_str!("../../tests/opt/instcombine/bcmp.expected.ll"),
+        );
+    }
+
+    #[test]
+    fn samesign_without_dominating_conditions() {
+        check(
+            "instcombine",
+            include_str!("../../tests/opt/instcombine/samesign.ll"),
+            include_str!("../../tests/opt/instcombine/samesign.expected.ll"),
         );
     }
 
