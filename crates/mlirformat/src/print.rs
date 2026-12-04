@@ -1356,7 +1356,13 @@ fn canonical_sparse_elements(body: &str, ty: &Type<'_>) -> Option<String> {
         }
     }
     let int = |x: &str| x.parse::<i128>().ok().map(|v| v.to_string());
-    let indices = list(indices, &int, &mut Vec::new())?;
+    // the indices a dense attribute too: one value where they are all the same (a splat)
+    let mut ints = Vec::new();
+    let indices = list(indices, &int, &mut ints)?;
+    let indices = match ints.first() {
+        Some(first) if ints.iter().all(|x| x == first) => first.clone(),
+        _ => indices,
+    };
     let mut scalars = Vec::new();
     let values = list(values, &scalar, &mut scalars)?;
     let values = match scalars.first() {
