@@ -231,11 +231,11 @@ pub struct LLVMFuncOp<'a> {
 impl<'a> crate::VerifyOp<'a> for LLVMFuncOp<'a> {
     fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
-            let linkage = Rules::linkage(op);
+            let linkage = Rules::linkage(v.ssa(), op);
             if linkage.as_deref() == Some("common") {
                 return Err("functions cannot have 'common' linkage".into());
             }
-            if Rules::empty_body(v, op) == Some(true) && !matches!(linkage.as_deref(), None | Some("external" | "extern_weak")) {
+            if Rules::empty_body(v.ssa(), op) == Some(true) && !matches!(linkage.as_deref(), None | Some("external" | "extern_weak")) {
                 return Err("external functions must have 'external' or 'extern_weak' linkage".into());
             }
             Ok(())

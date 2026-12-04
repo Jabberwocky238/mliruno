@@ -23,20 +23,18 @@ const LINKAGES: &[&str] = &[
 pub(crate) struct Llvm;
 
 impl Llvm {
-    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     /// The word of a `#llvm.linkage<..>` property (`None`: none)
-    pub(super) fn linkage(op: &Operation<'_>) -> Option<String> {
-        let text = crate::op::prop(op, "linkage")?.to_string();
+    pub(super) fn linkage<'a, O: crate::Registry<'a>>(ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId) -> Option<String> {
+        let text = ssa.op(op).prop("linkage")?.to_string();
         let inner = text.rsplit_once('<').map_or(text.as_str(), |(_, r)| r);
         Some(String::from(inner.trim_end_matches('>').trim()))
     }
 
-    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     /// Whether an op's region 0 has no block (`None`: not known)
-    pub(super) fn empty_body(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Option<bool> {
-        match op.regions.first() {
+    pub(super) fn empty_body<'a, O: crate::Registry<'a>>(ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId) -> Option<bool> {
+        match ssa.regions(op).first() {
             None => Some(true),
-            Some(r) => Some(v.ir()?.blocks(*r).is_empty()),
+            Some(r) => Some(ssa.blocks(*r).is_empty()),
         }
     }
 
