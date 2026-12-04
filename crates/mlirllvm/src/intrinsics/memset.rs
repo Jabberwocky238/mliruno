@@ -52,6 +52,6 @@ mod tests {
 
     #[test]
     fn typed_pointer_form() {
-        expect("llvm.memset::typed_pointer_form", &checked("declare void @llvm.memset.p0i8.i32(ptr, i8, i32, i1)\n\ndefine void @t(ptr %p, ptr %q) {\n  call void @llvm.memset.p0i8.i32(ptr %p, i8 7, i32 16, i1 false)\n  ret void\n}\n"), "declare void @llvm.memset.p0.i32(ptr, i8, i32, i1)\n\ndefine void @t(ptr %p, ptr %q) {\n  call void @llvm.memset.p0.i32(ptr %p, i8 7, i32 16, i1 false)\n  ret void\n}\n");
+        expect("llvm.memset::typed_pointer_form", &checked("declare void @llvm.memset.p0i8.i32(ptr, i8, i32, i1)\n\ndefine void @t(ptr %p, ptr %q) {\n  call void @llvm.memset.p0i8.i32(ptr %p, i8 7, i32 16, i1 false)\n  ret void\n}\n"), "define void @t(ptr %p, ptr %q) {\n  call void @llvm.memset.p0.i32(ptr %p, i8 7, i32 16, i1 false)\n  ret void\n}\n\ndeclare void @llvm.memset.p0.i32(ptr writeonly captures(none), i8, i32, i1 immarg) #0\n\nattributes #0 = { nocallback nofree nosync nounwind willreturn memory(argmem: write) }\n");
     }
 }

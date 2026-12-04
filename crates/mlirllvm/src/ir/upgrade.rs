@@ -1,7 +1,8 @@
 //! What LLVM's reader makes of intrinsics of an older form (`UpgradeCallsToIntrinsic`), the part
 //! of it there is: `llvm.lifetime.start` / `.end` of a size and a pointer as those of the
-//! pointer alone, marking an `alloca` (the marker of anything else dropped); the declarations
-//! of the new form at the module's end.
+//! pointer alone, marking an `alloca` (the marker of anything else dropped); intrinsics named
+//! as of typed pointers (`llvm.memcpy.p0i8.p0i8.i64`, `llvm.stacksave`) renamed as now
+//! (`remangleIntrinsicFunction`); the declarations of the new form at the module's end.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -15,7 +16,11 @@ pub(super) fn upgrade(m: &mut Module) {
         let name = m.functions[k].name.clone();
         let base = ["llvm.lifetime.start", "llvm.lifetime.end"].into_iter().find(|b| name.starts_with(b));
         let Some(base) = base else {
-            k += 1;
+            if let Some(wanted) = remangled(&m.functions[k]) {
+                remangle(m, k, &wanted);
+            } else {
+                k += 1;
+            }
             continue;
         };
         let old = &m.functions[k];
@@ -138,4 +143,61 @@ fn alloca_of(f: &Function, p: &Value) -> Option<Value> {
             _ => return None,
         }
     }
+}
+
+/// The intrinsics of a pointer overloaded, with what their names are made of now: `R` the
+/// result's type, a digit that parameter's (longer names before those they begin with).
+const MANGLED: &[(&str, &str)] = &[
+    ("llvm.memcpy", "012"),
+    ("llvm.memmove", "012"),
+    ("llvm.memset", "02"),
+    ("llvm.stacksave", "R"),
+    ("llvm.stackrestore", "0"),
+    ("llvm.va_start", "0"),
+    ("llvm.va_end", "0"),
+    ("llvm.va_copy", "0"),
+    ("llvm.eh.typeid.for", "0"),
+];
+
+/// The name declaration `f`, an intrinsic of `MANGLED`, has now, if not its own (LLVM's
+/// `Intrinsic::getName` of its overloaded types).
+fn remangled(f: &Function) -> Option<String> {
+    let &(base, parts) = MANGLED.iter().find(|(b, _)| f.name == *b || f.name.strip_prefix(b).is_some_and(|r| r.starts_with('.')))?;
+    // `.element.unordered.atomic`, `.inline`: others
+    let rest = &f.name[base.len()..];
+    if rest.starts_with(".element") || rest.starts_with(".inline") {
+        return None;
+    }
+    let mut name = String::from(base);
+    for c in parts.chars() {
+        let ty = match c {
+            'R' => &f.ret,
+            d => &f.params.get(d.to_digit(10)? as usize)?.ty,
+        };
+        match ty {
+            Type::Ptr(space) => name.push_str(&alloc::format!(".p{space}")),
+            Type::Int(w) => name.push_str(&alloc::format!(".i{w}")),
+            _ => return None,
+        }
+    }
+    (name != f.name).then_some(name)
+}
+
+/// Declaration `k` renamed `wanted`: its calls of the declaration of that name (made at the
+/// module's end with the intrinsic's attributes, unless there is one), it gone.
+fn remangle(m: &mut Module, k: usize, wanted: &str) {
+    let old = m.functions.remove(k);
+    for f in &mut m.functions {
+        for inst in &mut f.insts {
+            for a in &mut inst.args {
+                if let Value::Const(Constant { kind: ConstKind::Global(n), .. }) = a
+                    && *n == old.name
+                {
+                    *n = String::from(wanted);
+                }
+            }
+        }
+    }
+    let ft = FunctionType { ret: old.ret.clone(), params: old.params.iter().map(|p| p.ty.clone()).collect(), vararg: old.vararg };
+    m.declare(declaration(wanted, &ft));
 }

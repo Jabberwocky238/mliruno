@@ -292,13 +292,14 @@ fn split_aggregates(f: &mut Function, layout: &Layout, st: &mut State, a: InstId
     changed
 }
 
-/// The alloca a pointer is into (through constant geps), if one.
+/// The alloca a pointer is into (through constant geps and bitcasts), if one.
 fn alloca_of(f: &Function, v: &Value) -> Option<InstId> {
     let mut v = v.clone();
     while let Value::Inst(i) = v {
         match &f.inst(i).op {
             Op::Alloca { .. } => return Some(i),
             Op::Gep { .. } if f.inst(i).args[1..].iter().all(|a| a.as_const().is_some()) => v = f.inst(i).args[0].clone(),
+            Op::Cast(CastOp::BitCast, _) => v = f.inst(i).args[0].clone(),
             _ => return None,
         }
     }
@@ -1025,6 +1026,12 @@ fn plan(f: &Function, layout: &Layout, st: &State, promotable: &[InstId], a: Ins
                     work.extend(st.users(u).rev().map(|(x, j)| (x, j, o)));
                     continue;
                 }
+                // a pointer bitcast: the same pointer (LLVM's `visitBitCastInst`)
+                (Op::Cast(CastOp::BitCast, _), 0) if matches!(ui.ty, Type::Ptr(_)) => {
+                    geps.push(u);
+                    work.extend(st.users(u).rev().map(|(x, j)| (x, j, off)));
+                    continue;
+                }
                 (Op::Call(_), 1 | 2) => {
                     let Value::Const(Constant { kind: ConstKind::Global(callee), .. }) = &ui.args[0] else { return Plan::Leave };
                     if callee.starts_with("llvm.memcpy.") && ui.args.len() == 5 && int(&ui.args[4]) == Some(0) {
@@ -1256,6 +1263,11 @@ mod tests {
     #[test]
     fn volatile() {
         check("sroa", include_str!("../../tests/opt/sroa/volatile.ll"), include_str!("../../tests/opt/sroa/volatile.expected.ll"));
+    }
+
+    #[test]
+    fn bitcasts() {
+        check("sroa", include_str!("../../tests/opt/sroa/bitcast.ll"), include_str!("../../tests/opt/sroa/bitcast.expected.ll"));
     }
 
     #[test]

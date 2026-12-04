@@ -19,6 +19,13 @@ const PURE: &str =
 const INTRINSICS: &[(&str, &[&str], &str)] = &[
     ("llvm.memcpy.", &["noalias writeonly captures(none)", "noalias readonly captures(none)", "", "immarg"], ARGMEM),
     ("llvm.memmove.", &["writeonly captures(none)", "readonly captures(none)", "", "immarg"], ARGMEM),
+    ("llvm.memset.", &["writeonly captures(none)", "", "", "immarg"], "nocallback nofree nosync nounwind willreturn memory(argmem: write)"),
+    ("llvm.stacksave.", &[], "nocallback nofree nosync nounwind willreturn"),
+    ("llvm.stackrestore.", &[], "nocallback nofree nosync nounwind willreturn"),
+    ("llvm.va_start.", &[], "nocallback nofree nosync nounwind willreturn"),
+    ("llvm.va_end.", &[], "nocallback nofree nosync nounwind willreturn"),
+    ("llvm.va_copy.", &[], "nocallback nofree nosync nounwind willreturn"),
+    ("llvm.eh.typeid.for.", &[], "nounwind memory(none)"),
     ("llvm.lifetime.start.", &["captures(none)"], ARGMEM),
     ("llvm.lifetime.end.", &["captures(none)"], ARGMEM),
     ("llvm.scmp.", &[], PURE),

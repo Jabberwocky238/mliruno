@@ -48,6 +48,6 @@ mod tests {
 
     #[test]
     fn older_unsuffixed_name() {
-        expect("llvm.va_end::older_unsuffixed_name", &checked("declare void @llvm.va_end(ptr)\n\ndefine void @t(ptr %p) {\n  call void @llvm.va_end(ptr %p)\n  ret void\n}\n"), "declare void @llvm.va_end.p0(ptr)\n\ndefine void @t(ptr %p) {\n  call void @llvm.va_end.p0(ptr %p)\n  ret void\n}\n");
+        expect("llvm.va_end::older_unsuffixed_name", &checked("declare void @llvm.va_end(ptr)\n\ndefine void @t(ptr %p) {\n  call void @llvm.va_end(ptr %p)\n  ret void\n}\n"), "define void @t(ptr %p) {\n  call void @llvm.va_end.p0(ptr %p)\n  ret void\n}\n\ndeclare void @llvm.va_end.p0(ptr) #0\n\nattributes #0 = { nocallback nofree nosync nounwind willreturn }\n");
     }
 }

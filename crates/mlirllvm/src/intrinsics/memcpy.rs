@@ -52,6 +52,6 @@ mod tests {
 
     #[test]
     fn typed_pointer_form() {
-        expect("llvm.memcpy::typed_pointer_form", &checked("declare void @llvm.memcpy.p0i8.p0i8.i32(ptr, ptr, i32, i1)\n\ndefine void @t(ptr %p, ptr %q) {\n  call void @llvm.memcpy.p0i8.p0i8.i32(ptr %p, ptr %q, i32 16, i1 false)\n  ret void\n}\n"), "declare void @llvm.memcpy.p0.p0.i32(ptr, ptr, i32, i1)\n\ndefine void @t(ptr %p, ptr %q) {\n  call void @llvm.memcpy.p0.p0.i32(ptr %p, ptr %q, i32 16, i1 false)\n  ret void\n}\n");
+        expect("llvm.memcpy::typed_pointer_form", &checked("declare void @llvm.memcpy.p0i8.p0i8.i32(ptr, ptr, i32, i1)\n\ndefine void @t(ptr %p, ptr %q) {\n  call void @llvm.memcpy.p0i8.p0i8.i32(ptr %p, ptr %q, i32 16, i1 false)\n  ret void\n}\n"), "define void @t(ptr %p, ptr %q) {\n  call void @llvm.memcpy.p0.p0.i32(ptr %p, ptr %q, i32 16, i1 false)\n  ret void\n}\n\ndeclare void @llvm.memcpy.p0.p0.i32(ptr noalias writeonly captures(none), ptr noalias readonly captures(none), i32, i1 immarg) #0\n\nattributes #0 = { nocallback nofree nosync nounwind willreturn memory(argmem: readwrite) }\n");
     }
 }

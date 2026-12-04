@@ -53,6 +53,6 @@ mod tests {
 
     #[test]
     fn older_unsuffixed_name() {
-        expect("llvm.stacksave::older_unsuffixed_name", &checked("declare ptr @llvm.stacksave()\n\ndefine ptr @t() {\n  %1 = call ptr @llvm.stacksave()\n  ret ptr %1\n}\n"), "declare ptr @llvm.stacksave.p0()\n\ndefine ptr @t() {\n  %1 = call ptr @llvm.stacksave.p0()\n  ret ptr %1\n}\n");
+        expect("llvm.stacksave::older_unsuffixed_name", &checked("declare ptr @llvm.stacksave()\n\ndefine ptr @t() {\n  %1 = call ptr @llvm.stacksave()\n  ret ptr %1\n}\n"), "define ptr @t() {\n  %1 = call ptr @llvm.stacksave.p0()\n  ret ptr %1\n}\n\ndeclare ptr @llvm.stacksave.p0() #0\n\nattributes #0 = { nocallback nofree nosync nounwind willreturn }\n");
     }
 }
