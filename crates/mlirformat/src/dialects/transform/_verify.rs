@@ -19,6 +19,20 @@ impl Transform {
 
     fn why(v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), String> {
         match &*op.name {
+            "transform.include" => {
+                let Some(Attribute::SymbolRef(t)) = crate::op::prop(op, "target") else { return Ok(()) };
+                if t.len() != 1 || v.ir().is_none() {
+                    return Ok(());
+                }
+                let Some(seq) = v.nearest_symbol(t[0].trim_matches('"')).filter(|s| s.name == "transform.named_sequence") else {
+                    return Err("does not reference a named transform sequence".into());
+                };
+                if let Some(Attribute::Type(crate::Type::Function(ft))) = crate::op::prop(seq, "function_type")
+                    && ft.inputs.len() != op.operands.len()
+                {
+                    return Err("incorrect number of operands for callee".into());
+                }
+            }
             "transform.affine.simplify_bounded_affine_ops" => {
                 let n = op.operands.len().saturating_sub(1);
                 for (prop, what) in [("lower_bounds", "lower"), ("upper_bounds", "upper")] {

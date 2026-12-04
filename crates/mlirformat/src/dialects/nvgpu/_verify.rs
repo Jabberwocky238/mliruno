@@ -8,6 +8,22 @@ pub(crate) struct Nvgpu;
 
 impl Nvgpu {
     fn why(v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), String> {
+        if matches!(&*op.name, "nvgpu.tma.async.load" | "nvgpu.tma.async.store")
+            && let Some(n) = crate::op::operand_group(v, op, "coordinates")
+        {
+            // the rank of the descriptor's `tensor = memref<..>`
+            let rank = op.ty.inputs.iter().find_map(|t| {
+                let text = t.to_string();
+                let rest = text.split_once("tensor = memref<")?.1;
+                Some(rest.split('x').take_while(|d| d.trim() == "?" || d.trim().parse::<u64>().is_ok()).count())
+            });
+            if n > 5 {
+                return Err("Maximum 5 coordinates are supported.".into());
+            }
+            if rank.is_some_and(|r| r != n) {
+                return Err("number of coordinates do not match with the rank of tensor descriptor map.".into());
+            }
+        }
         if matches!(&*op.name, "nvgpu.extf" | "nvgpu.truncf")
             && let (Some(a), Some(b)) = (op.ty.inputs.first(), op.ty.results.first())
         {

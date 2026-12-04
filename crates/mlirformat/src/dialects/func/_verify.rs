@@ -32,7 +32,9 @@ impl Func {
                 }
                 let Some(ft) = Self::function_type(op) else { return Ok(()) };
                 for (prop, what, n) in [("arg_attrs", "argument", ft.inputs.len()), ("res_attrs", "result", ft.results.len())] {
-                    if let Some(Attribute::Array(xs)) = crate::op::prop(op, prop)
+                    // (a property, or written in the attribute dictionary)
+                    let value = crate::op::prop(op, prop).or_else(|| op.attributes.iter().find(|a| a.name == prop).and_then(|a| a.value.as_ref()));
+                    if let Some(Attribute::Array(xs)) = value
                         && xs.len() != n
                     {
                         let whose = if what == "argument" { "arguments" } else { "results" };
