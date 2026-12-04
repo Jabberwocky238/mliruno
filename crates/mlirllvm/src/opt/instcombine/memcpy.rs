@@ -243,7 +243,7 @@ impl Combiner<'_> {
     }
 
     /// Whether `v` points into a constant global (LLVM's `getModRefInfoMask` without mod).
-    fn constant_memory(&self, v: &Value) -> bool {
+    pub(super) fn constant_memory(&self, v: &Value) -> bool {
         match v {
             Value::Const(Constant {
                 kind: ConstKind::Global(name),

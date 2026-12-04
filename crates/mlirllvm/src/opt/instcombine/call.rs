@@ -1,5 +1,5 @@
 //! Calls in `instcombine` (LLVM's `visitCallBase`), the part of it there is: a pointer argument
-//! known not to be null gets `nonnull`, a library function's call what `libcall` makes of it; an `llvm.stackrestore` with nothing to undo goes.
+//! known not to be null (a call or invoke returning `nonnull`, on it or its callee, among others) gets `nonnull`, a library function's call what `libcall` makes of it; an `llvm.stackrestore` with nothing to undo goes.
 //!
 //! Not (yet): `!nonnull` loads, a phi's incoming values, offsets that
 //! cannot wrap to null, the rest of `visitCallBase`.
@@ -455,8 +455,13 @@ impl Combiner<'_> {
                 let inst = self.f.inst(*d);
                 match &inst.op {
                     Op::Alloca { addrspace, .. } => *addrspace == 0 && !self.null_defined(),
-                    Op::Call(c) => {
-                        let has = |kw: &str| c.attrs.ret.get(kw).is_some();
+                    Op::Call(c) | Op::Invoke { call: c, .. } => {
+                        // on the call or its callee (`hasRetAttr`)
+                        let callee = match &inst.args[0] {
+                            Value::Const(Constant { kind: ConstKind::Global(n), .. }) => self.module.functions.iter().find(|g| g.name == *n),
+                            _ => None,
+                        };
+                        let has = |kw: &str| c.attrs.ret.get(kw).is_some() || callee.is_some_and(|g| g.ret_attrs.get(kw).is_some());
                         has("nonnull") || (has("dereferenceable") && space0 && !self.null_defined())
                     }
                     Op::Select(_) if depth < MAX_DEPTH => {
@@ -475,5 +480,15 @@ impl Combiner<'_> {
             }
             _ => false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::check;
+
+    #[test]
+    fn invoke_result_nonnull() {
+        check("instcombine", include_str!("../../../tests/opt/instcombine/invokeret.ll"), include_str!("../../../tests/opt/instcombine/invokeret.expected.ll"));
     }
 }

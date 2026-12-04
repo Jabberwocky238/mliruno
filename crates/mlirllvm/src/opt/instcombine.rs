@@ -46,6 +46,7 @@ mod into_phi;
 mod memcpy;
 mod negator;
 mod select;
+mod store;
 mod trunc;
 
 pub struct InstCombine;
@@ -702,8 +703,8 @@ impl<'f> Combiner<'f> {
                 Some(c) => self.replace(i, Value::Const(c)),
                 None => Act::Nothing,
             },
-            Op::Store { .. }
-            | Op::Ret
+            Op::Store { .. } => self.store(i),
+            Op::Ret
             | Op::Br(_)
             | Op::Switch { .. }
             | Op::Unreachable => Act::Nothing,
