@@ -10250,5 +10250,571 @@ llvm.func @nvvm_tcgen05_ld_16x32bx2_pack(
 
 "#,
         }
+        accept nvvm_dialect_cover_68 {
+            input: r#"llvm.func @nvvm_special_regs() -> i32 {
+  %1 = nvvm.read.ptx.sreg.tid.x : i32
+  %2 = nvvm.read.ptx.sreg.tid.y : i32
+  %3 = nvvm.read.ptx.sreg.tid.z : i32
+  %4 = nvvm.read.ptx.sreg.ntid.x : i32
+  %5 = nvvm.read.ptx.sreg.ntid.y : i32
+  %6 = nvvm.read.ptx.sreg.ntid.z : i32
+  %7 = nvvm.read.ptx.sreg.ctaid.x : i32
+  %8 = nvvm.read.ptx.sreg.ctaid.y : i32
+  %9 = nvvm.read.ptx.sreg.ctaid.z : i32
+  %10 = nvvm.read.ptx.sreg.nctaid.x : i32
+  %11 = nvvm.read.ptx.sreg.nctaid.y : i32
+  %12 = nvvm.read.ptx.sreg.nctaid.z : i32
+  %13 = nvvm.read.ptx.sreg.warpsize : i32
+  %14 = nvvm.read.ptx.sreg.laneid : i32
+  %15 = nvvm.read.ptx.sreg.clusterid.x : i32
+  %16 = nvvm.read.ptx.sreg.clusterid.y : i32
+  %17 = nvvm.read.ptx.sreg.clusterid.z : i32
+  %18 = nvvm.read.ptx.sreg.nclusterid.x : i32
+  %19 = nvvm.read.ptx.sreg.nclusterid.y : i32
+  %20 = nvvm.read.ptx.sreg.nclusterid.z : i32
+  %21 = nvvm.read.ptx.sreg.cluster.ctaid.x : i32
+  %22 = nvvm.read.ptx.sreg.cluster.ctaid.y : i32
+  %23 = nvvm.read.ptx.sreg.cluster.ctaid.z : i32
+  %24 = nvvm.read.ptx.sreg.cluster.nctaid.x : i32
+  %25 = nvvm.read.ptx.sreg.cluster.nctaid.y : i32
+  %26 = nvvm.read.ptx.sreg.cluster.nctaid.z : i32
+  %27 = nvvm.read.ptx.sreg.cluster.ctarank : i32
+  %28 = nvvm.read.ptx.sreg.cluster.nctarank : i32
+  %29 = nvvm.read.ptx.sreg.clock : i32
+  %30 = nvvm.read.ptx.sreg.clock64 : i64
+  %31 = nvvm.read.ptx.sreg.globaltimer : i64
+  %32 = nvvm.read.ptx.sreg.globaltimer.lo : i32
+  %33 = nvvm.read.ptx.sreg.tid.x range <i32, 0, 64> : i32
+  %34 = nvvm.read.ptx.sreg.warpid : i32
+  %35 = nvvm.read.ptx.sreg.nwarpid : i32
+  %36 = nvvm.read.ptx.sreg.smid : i32
+  %37 = nvvm.read.ptx.sreg.nsmid : i32
+  %38 = nvvm.read.ptx.sreg.gridid : i32
+  %39 = nvvm.read.ptx.sreg.envreg0 : i32
+  %40 = nvvm.read.ptx.sreg.envreg1 : i32
+  %41 = nvvm.read.ptx.sreg.envreg2 : i32
+  %42 = nvvm.read.ptx.sreg.envreg3 : i32
+  %43 = nvvm.read.ptx.sreg.envreg4 : i32
+  %44 = nvvm.read.ptx.sreg.envreg5 : i32
+  %45 = nvvm.read.ptx.sreg.envreg6 : i32
+  %46 = nvvm.read.ptx.sreg.envreg7 : i32
+  %47 = nvvm.read.ptx.sreg.envreg8 : i32
+  %48 = nvvm.read.ptx.sreg.envreg9 : i32
+  %49 = nvvm.read.ptx.sreg.envreg10 : i32
+  %50 = nvvm.read.ptx.sreg.envreg11 : i32
+  %51 = nvvm.read.ptx.sreg.envreg12 : i32
+  %52 = nvvm.read.ptx.sreg.envreg13 : i32
+  %53 = nvvm.read.ptx.sreg.envreg14 : i32
+  %54 = nvvm.read.ptx.sreg.envreg15 : i32
+  %55 = nvvm.read.ptx.sreg.envreg16 : i32
+  %56 = nvvm.read.ptx.sreg.envreg17 : i32
+  %57 = nvvm.read.ptx.sreg.envreg18 : i32
+  %58 = nvvm.read.ptx.sreg.envreg19 : i32
+  %59 = nvvm.read.ptx.sreg.envreg20 : i32
+  %60 = nvvm.read.ptx.sreg.envreg21 : i32
+  %61 = nvvm.read.ptx.sreg.envreg22 : i32
+  %62 = nvvm.read.ptx.sreg.envreg23 : i32
+  %63 = nvvm.read.ptx.sreg.envreg24 : i32
+  %64 = nvvm.read.ptx.sreg.envreg25 : i32
+  %65 = nvvm.read.ptx.sreg.envreg26 : i32
+  %66 = nvvm.read.ptx.sreg.envreg27 : i32
+  %67 = nvvm.read.ptx.sreg.envreg28 : i32
+  %68 = nvvm.read.ptx.sreg.envreg29 : i32
+  %69 = nvvm.read.ptx.sreg.envreg30 : i32
+  %70 = nvvm.read.ptx.sreg.envreg31 : i32
+  %71 = nvvm.read.ptx.sreg.lanemask.eq : i32
+  %72 = nvvm.read.ptx.sreg.lanemask.le : i32
+  %73 = nvvm.read.ptx.sreg.lanemask.lt : i32
+  %74 = nvvm.read.ptx.sreg.lanemask.ge : i32
+  %75 = nvvm.read.ptx.sreg.lanemask.gt : i32
+  %76 = nvvm.read.ptx.sreg.tid.x range <i32, 0, 0> : i32
+  %77 = nvvm.read.ptx.sreg.tid.x range <i32, 4294967295, 4294967295> : i32
+  %78 = nvvm.read.ptx.sreg.total.smem.size : i32
+  %79 = nvvm.read.ptx.sreg.dynamic.smem.size : i32
+  %80 = nvvm.read.ptx.sreg.aggr.smem.size : i32
+  llvm.return %1 : i32
+}
+
+llvm.func @nvvm_tcgen05_mma_sp_scale_d_imm_cta_1(%d_tmem : !llvm.ptr<6>, %a_desc: i64, %adesc: i64, %b_desc: i64, %idesc: i32, %enable_input_d: i1, %spmetadata: !llvm.ptr<6>) {
+
+  %scale_d_imm = llvm.mlir.constant(0:i64) : i64
+
+  nvvm.tcgen05.mma.sp %d_tmem, %a_desc, %b_desc, %idesc, %enable_input_d, %spmetadata scale = %scale_d_imm
+  {kind = #nvvm.tcgen05_mma_kind<f16>, ctaGroup = #nvvm.cta_group<cta_1>} : (!llvm.ptr<6>, i64, i64, i32, i1, !llvm.ptr<6>, i64)
+
+  nvvm.tcgen05.mma.sp %d_tmem, %a_desc, %b_desc, %idesc, %enable_input_d, %spmetadata scale = %scale_d_imm
+  {kind = #nvvm.tcgen05_mma_kind<tf32>, ctaGroup = #nvvm.cta_group<cta_1>} : (!llvm.ptr<6>, i64, i64, i32, i1, !llvm.ptr<6>, i64)
+
+  nvvm.tcgen05.mma.sp %d_tmem, %a_desc, %b_desc, %idesc, %enable_input_d, %spmetadata scale = %scale_d_imm
+  {kind = #nvvm.tcgen05_mma_kind<f16>, ctaGroup = #nvvm.cta_group<cta_1>, collectorOp = #nvvm.tcgen05_mma_collectorop<lastuse>} : (!llvm.ptr<6>, i64, i64, i32, i1, !llvm.ptr<6>, i64)
+
+  nvvm.tcgen05.mma.sp %d_tmem, %a_desc, %b_desc, %idesc, %enable_input_d, %spmetadata scale = %scale_d_imm
+  {kind = #nvvm.tcgen05_mma_kind<tf32>, ctaGroup = #nvvm.cta_group<cta_1>, collectorOp = #nvvm.tcgen05_mma_collectorop<lastuse>} : (!llvm.ptr<6>, i64, i64, i32, i1, !llvm.ptr<6>, i64)
+
+  nvvm.tcgen05.mma.sp %d_tmem, %a_desc, %b_desc, %idesc, %enable_input_d, %spmetadata scale = %scale_d_imm
+  {kind = #nvvm.tcgen05_mma_kind<f16>, ctaGroup = #nvvm.cta_group<cta_1>, collectorOp = #nvvm.tcgen05_mma_collectorop<fill>} : (!llvm.ptr<6>, i64, i64, i32, i1, !llvm.ptr<6>, i64)
+
+  nvvm.tcgen05.mma.sp %d_tmem, %a_desc, %b_desc, %idesc, %enable_input_d, %spmetadata scale = %scale_d_imm
+  {kind = #nvvm.tcgen05_mma_kind<tf32>, ctaGroup = #nvvm.cta_group<cta_1>, collectorOp = #nvvm.tcgen05_mma_collectorop<fill>} : (!llvm.ptr<6>, i64, i64, i32, i1, !llvm.ptr<6>, i64)
+
+  nvvm.tcgen05.mma.sp %d_tmem, %a_desc, %b_desc, %idesc, %enable_input_d, %spmetadata scale = %scale_d_imm
+  {kind = #nvvm.tcgen05_mma_kind<f16>, ctaGroup = #nvvm.cta_group<cta_1>, collectorOp = #nvvm.tcgen05_mma_collectorop<use>} : (!llvm.ptr<6>, i64, i64, i32, i1, !llvm.ptr<6>, i64)
+
+  nvvm.tcgen05.mma.sp %d_tmem, %a_desc, %b_desc, %idesc, %enable_input_d, %spmetadata scale = %scale_d_imm
+  {kind = #nvvm.tcgen05_mma_kind<tf32>, ctaGroup = #nvvm.cta_group<cta_1>, collectorOp = #nvvm.tcgen05_mma_collectorop<use>} : (!llvm.ptr<6>, i64, i64, i32, i1, !llvm.ptr<6>, i64)
+
+  llvm.return
+}
+
+llvm.func @nvvm_wmma_store_d_f64(%arg0: !llvm.ptr, %arg1 : i32, %arg2 : f64, %arg3 : f64) {
+  nvvm.wmma.store %arg0, %arg1, %arg2, %arg3
+    {eltype = #nvvm.mma_type<f64>, k = 4 : i32, layout = #nvvm.mma_layout<row>, m = 8 : i32, n = 8 : i32}
+    : !llvm.ptr, f64, f64
+  llvm.return
+}
+
+llvm.func @nvvm_mxf4_blockscale_mma(
+    %a0: i32, %a1: i32, %a2: i32, %a3: i32,
+    %b0: i32, %b1: i32,
+    %c0: f32, %c1: f32, %c2: f32, %c3: f32,
+    %scaleA0: i32, %scaleA1: i16, %scaleA2: i16,
+    %scaleB0: i32, %scaleB1: i16, %scaleB2: i16) -> !llvm.struct<(f32, f32, f32, f32)> {
+  %res = nvvm.mma.block_scale
+      A[%a0, %a1, %a2, %a3]
+      B[%b0, %b1]
+      C[%c0, %c1, %c2, %c3]
+      scaleA[%scaleA0, %scaleA1, %scaleA2]
+      scaleB[%scaleB0, %scaleB1, %scaleB2]
+      {blockScaleFormat = #nvvm.block_scale_format<ue8m0>,
+       kind = #nvvm.block_scale_kind<mxf4>,
+       multiplicandAPtxType = #nvvm.mma_type<e2m1>,
+       multiplicandBPtxType = #nvvm.mma_type<e2m1>,
+       scaleVecSize = #nvvm.scale_vec_size<x2>,
+       shape = #nvvm.shape<m = 16, n = 8, k = 64>}
+      : (i32, i32, f32) -> !llvm.struct<(f32, f32, f32, f32)>
+  llvm.return %res : !llvm.struct<(f32, f32, f32, f32)>
+}
+
+llvm.func @nvvm_mxf4_sp_blockscale_mma(
+    %a0: i32, %a1: i32, %a2: i32, %a3: i32,
+    %b0: i32, %b1: i32, %b2: i32, %b3: i32,
+    %c0: f32, %c1: f32, %c2: f32, %c3: f32,
+    %meta: i32,
+    %scaleA0: i32, %scaleA1: i16, %scaleA2: i16,
+    %scaleB0: i32, %scaleB1: i16, %scaleB2: i16) -> !llvm.struct<(f32, f32, f32, f32)> {
+  %sel = llvm.mlir.constant(0 : i32) : i32
+  %res = nvvm.mma.sp.block_scale
+      A[%a0, %a1, %a2, %a3]
+      B[%b0, %b1, %b2, %b3]
+      C[%c0, %c1, %c2, %c3]
+      sparseMetadata[%meta]
+      selector[%sel]
+      scaleA[%scaleA0, %scaleA1, %scaleA2]
+      scaleB[%scaleB0, %scaleB1, %scaleB2]
+      {blockScaleFormat = #nvvm.block_scale_format<ue8m0>,
+       kind = #nvvm.block_scale_kind<mxf4>,
+       multiplicandAPtxType = #nvvm.mma_type<e2m1>,
+       multiplicandBPtxType = #nvvm.mma_type<e2m1>,
+       orderedMetadata,
+       scaleVecSize = #nvvm.scale_vec_size<x2>,
+       shape = #nvvm.shape<m = 16, n = 8, k = 128>}
+      : (i32, i32, f32) -> !llvm.struct<(f32, f32, f32, f32)>
+  llvm.return %res : !llvm.struct<(f32, f32, f32, f32)>
+}
+
+llvm.func @st_matrix(%arg0: !llvm.ptr<3>, %r1: i32, %r2: i32, %r3: i32, %r4: i32) {
+  nvvm.stmatrix %arg0, %r1 {layout = #nvvm.mma_layout<row>, shape = #nvvm.ld_st_matrix_shape<m = 8, n = 8>, eltType = #nvvm.ld_st_matrix_elt_type<b16>} : !llvm.ptr<3>, i32
+  nvvm.stmatrix %arg0, %r1 {layout = #nvvm.mma_layout<col>, shape = #nvvm.ld_st_matrix_shape<m = 8, n = 8>, eltType = #nvvm.ld_st_matrix_elt_type<b16>} : !llvm.ptr<3>, i32
+  nvvm.stmatrix %arg0, %r1 {layout = #nvvm.mma_layout<col>, shape = #nvvm.ld_st_matrix_shape<m = 16, n = 8>, eltType = #nvvm.ld_st_matrix_elt_type<b8>} : !llvm.ptr<3>, i32
+  nvvm.stmatrix %arg0, %r1, %r2 {layout = #nvvm.mma_layout<row>, shape = #nvvm.ld_st_matrix_shape<m = 8, n = 8>, eltType = #nvvm.ld_st_matrix_elt_type<b16>} : !llvm.ptr<3>, i32, i32
+  nvvm.stmatrix %arg0, %r1, %r2 {layout = #nvvm.mma_layout<col>, shape = #nvvm.ld_st_matrix_shape<m = 8, n = 8>, eltType = #nvvm.ld_st_matrix_elt_type<b16>} : !llvm.ptr<3>, i32, i32
+  nvvm.stmatrix %arg0, %r1, %r2 {layout = #nvvm.mma_layout<col>, shape = #nvvm.ld_st_matrix_shape<m = 16, n = 8>, eltType = #nvvm.ld_st_matrix_elt_type<b8>} : !llvm.ptr<3>, i32, i32
+  nvvm.stmatrix %arg0, %r1, %r2, %r3, %r4 {layout = #nvvm.mma_layout<row>, shape = #nvvm.ld_st_matrix_shape<m = 8, n = 8>, eltType = #nvvm.ld_st_matrix_elt_type<b16>} : !llvm.ptr<3>, i32, i32, i32, i32
+  nvvm.stmatrix %arg0, %r1, %r2, %r3, %r4 {layout = #nvvm.mma_layout<col>, shape = #nvvm.ld_st_matrix_shape<m = 8, n = 8>, eltType = #nvvm.ld_st_matrix_elt_type<b16>} : !llvm.ptr<3>, i32, i32, i32, i32
+  nvvm.stmatrix %arg0, %r1, %r2, %r3, %r4 {layout = #nvvm.mma_layout<col>, shape = #nvvm.ld_st_matrix_shape<m = 16, n = 8>, eltType = #nvvm.ld_st_matrix_elt_type<b8>} : !llvm.ptr<3>, i32, i32, i32, i32
+  llvm.return
+}
+
+llvm.func @nvvm_tcgen05_mma_scale_d_imm_cta_1(%d_tmem : !llvm.ptr<6>, %a_desc: i64, %adesc: i64, %b_desc: i64, %idesc: i32, %enable_input_d: i1) {
+
+  %scale_d_imm = llvm.mlir.constant(0:i64) : i64
+
+  nvvm.tcgen05.mma %d_tmem, %a_desc, %b_desc, %idesc, %enable_input_d scale = %scale_d_imm
+  {kind = #nvvm.tcgen05_mma_kind<f16>, ctaGroup = #nvvm.cta_group<cta_1>} : (!llvm.ptr<6>, i64, i64, i32, i1, i64)
+
+  nvvm.tcgen05.mma %d_tmem, %a_desc, %b_desc, %idesc, %enable_input_d scale = %scale_d_imm
+  {kind = #nvvm.tcgen05_mma_kind<tf32>, ctaGroup = #nvvm.cta_group<cta_1>} : (!llvm.ptr<6>, i64, i64, i32, i1, i64)
+
+  nvvm.tcgen05.mma %d_tmem, %a_desc, %b_desc, %idesc, %enable_input_d scale = %scale_d_imm
+  {kind = #nvvm.tcgen05_mma_kind<f16>, ctaGroup = #nvvm.cta_group<cta_1>, collectorOp = #nvvm.tcgen05_mma_collectorop<lastuse>} : (!llvm.ptr<6>, i64, i64, i32, i1, i64)
+
+  nvvm.tcgen05.mma %d_tmem, %a_desc, %b_desc, %idesc, %enable_input_d scale = %scale_d_imm
+  {kind = #nvvm.tcgen05_mma_kind<tf32>, ctaGroup = #nvvm.cta_group<cta_1>, collectorOp = #nvvm.tcgen05_mma_collectorop<lastuse>} : (!llvm.ptr<6>, i64, i64, i32, i1, i64)
+
+  nvvm.tcgen05.mma %d_tmem, %a_desc, %b_desc, %idesc, %enable_input_d scale = %scale_d_imm
+  {kind = #nvvm.tcgen05_mma_kind<f16>, ctaGroup = #nvvm.cta_group<cta_1>, collectorOp = #nvvm.tcgen05_mma_collectorop<fill>} : (!llvm.ptr<6>, i64, i64, i32, i1, i64)
+
+  nvvm.tcgen05.mma %d_tmem, %a_desc, %b_desc, %idesc, %enable_input_d scale = %scale_d_imm
+  {kind = #nvvm.tcgen05_mma_kind<tf32>, ctaGroup = #nvvm.cta_group<cta_1>, collectorOp = #nvvm.tcgen05_mma_collectorop<fill>} : (!llvm.ptr<6>, i64, i64, i32, i1, i64)
+
+  nvvm.tcgen05.mma %d_tmem, %a_desc, %b_desc, %idesc, %enable_input_d scale = %scale_d_imm
+  {kind = #nvvm.tcgen05_mma_kind<f16>, ctaGroup = #nvvm.cta_group<cta_1>, collectorOp = #nvvm.tcgen05_mma_collectorop<use>} : (!llvm.ptr<6>, i64, i64, i32, i1, i64)
+
+  nvvm.tcgen05.mma %d_tmem, %a_desc, %b_desc, %idesc, %enable_input_d scale = %scale_d_imm
+  {kind = #nvvm.tcgen05_mma_kind<tf32>, ctaGroup = #nvvm.cta_group<cta_1>, collectorOp = #nvvm.tcgen05_mma_collectorop<use>} : (!llvm.ptr<6>, i64, i64, i32, i1, i64)
+
+  llvm.return
+}
+
+llvm.func @ld_matrix(%arg0: !llvm.ptr<3>) {
+  %l1 = nvvm.ldmatrix %arg0 {num = 1: i32, layout = #nvvm.mma_layout<row>, shape = #nvvm.ld_st_matrix_shape<m = 8, n = 8>, eltType = #nvvm.ld_st_matrix_elt_type<b16>} : (!llvm.ptr<3>) -> i32
+  %l2 = nvvm.ldmatrix %arg0 {num = 2 : i32, layout = #nvvm.mma_layout<row>, shape =#nvvm.ld_st_matrix_shape<m = 8, n = 8>, eltType = #nvvm.ld_st_matrix_elt_type<b16>} : (!llvm.ptr<3>) -> !llvm.struct<(i32, i32)>
+  %l4 = nvvm.ldmatrix %arg0 {num = 4 : i32, layout = #nvvm.mma_layout<row>, shape =#nvvm.ld_st_matrix_shape<m = 8, n = 8>, eltType = #nvvm.ld_st_matrix_elt_type<b16>} : (!llvm.ptr<3>) -> !llvm.struct<(i32, i32, i32, i32)>
+
+  %l1t = nvvm.ldmatrix %arg0 {num = 1: i32, layout = #nvvm.mma_layout<col>, shape =#nvvm.ld_st_matrix_shape<m = 8, n = 8>, eltType = #nvvm.ld_st_matrix_elt_type<b16>} : (!llvm.ptr<3>) -> i32
+  %l2t = nvvm.ldmatrix %arg0 {num = 2 : i32, layout = #nvvm.mma_layout<col>, shape =#nvvm.ld_st_matrix_shape<m = 8, n = 8>, eltType = #nvvm.ld_st_matrix_elt_type<b16>} : (!llvm.ptr<3>) -> !llvm.struct<(i32, i32)>
+  %l4t = nvvm.ldmatrix %arg0 {num = 4 : i32, layout = #nvvm.mma_layout<col>, shape = #nvvm.ld_st_matrix_shape<m = 8, n = 8>, eltType = #nvvm.ld_st_matrix_elt_type<b16>} : (!llvm.ptr<3>) -> !llvm.struct<(i32, i32, i32, i32)>
+
+  %m8n16_b6_l1 = nvvm.ldmatrix %arg0 {num = 1 : i32, layout = #nvvm.mma_layout<row>, shape =#nvvm.ld_st_matrix_shape<m = 8, n = 16>, eltType = #nvvm.ld_st_matrix_elt_type<b8x16.b6x16_p32>} : (!llvm.ptr<3>) -> i32
+  %m8n16_b6_l2 = nvvm.ldmatrix %arg0 {num = 2: i32, layout = #nvvm.mma_layout<row>, shape =#nvvm.ld_st_matrix_shape<m = 8, n = 16>, eltType = #nvvm.ld_st_matrix_elt_type<b8x16.b6x16_p32>} : (!llvm.ptr<3>) -> !llvm.struct<(i32, i32)>
+  %m8n16_b6_l4 = nvvm.ldmatrix %arg0{num = 4 : i32, layout = #nvvm.mma_layout<row>, shape = #nvvm.ld_st_matrix_shape<m = 8, n = 16>,eltType =#nvvm.ld_st_matrix_elt_type<b8x16.b6x16_p32>} : (!llvm.ptr<3>) -> !llvm.struct<(i32, i32, i32, i32)>
+
+  %m8n16_b4_l1 = nvvm.ldmatrix %arg0 {num = 1 : i32, layout = #nvvm.mma_layout<row>, shape =#nvvm.ld_st_matrix_shape<m = 8, n = 16>, eltType = #nvvm.ld_st_matrix_elt_type<b8x16.b4x16_p64>} : (!llvm.ptr<3>) -> i32
+  %m8n16_b4_l2 = nvvm.ldmatrix %arg0 {num = 2 : i32, layout = #nvvm.mma_layout<row>, shape = #nvvm.ld_st_matrix_shape<m = 8, n = 16>, eltType = #nvvm.ld_st_matrix_elt_type<b8x16.b4x16_p64>} : (!llvm.ptr<3>) -> !llvm.struct<(i32, i32)>
+  %m8n16_b4_l4 = nvvm.ldmatrix %arg0 {num = 4 : i32, layout = #nvvm.mma_layout<row>, shape = #nvvm.ld_st_matrix_shape<m = 8, n = 16>, eltType = #nvvm.ld_st_matrix_elt_type<b8x16.b4x16_p64>} : (!llvm.ptr<3>) -> !llvm.struct<(i32, i32, i32, i32)>
+
+  %m16n16_l1t = nvvm.ldmatrix %arg0 {num = 1 : i32, layout = #nvvm.mma_layout<col>, shape =#nvvm.ld_st_matrix_shape<m = 16, n = 16>, eltType = #nvvm.ld_st_matrix_elt_type<b8>} : (!llvm.ptr<3>) -> !llvm.struct<(i32, i32)>
+  %m16n16_l2t = nvvm.ldmatrix %arg0{num = 2 : i32, layout = #nvvm.mma_layout<col>, shape = #nvvm.ld_st_matrix_shape<m = 16, n = 16>,eltType =#nvvm.ld_st_matrix_elt_type<b8>} : (!llvm.ptr<3>) -> !llvm.struct<(i32, i32, i32, i32)>
+
+  %m16n16_b6_l1t = nvvm.ldmatrix %arg0 {num = 1: i32, layout = #nvvm.mma_layout<col>, shape =#nvvm.ld_st_matrix_shape<m = 16, n = 16>, eltType = #nvvm.ld_st_matrix_elt_type<b8x16.b6x16_p32>} : (!llvm.ptr<3>) -> !llvm.struct<(i32, i32)>
+  %m16n16_b6_l2t = nvvm.ldmatrix %arg0 {num = 2 : i32, layout = #nvvm.mma_layout<col>, shape =#nvvm.ld_st_matrix_shape<m = 16, n = 16>, eltType = #nvvm.ld_st_matrix_elt_type<b8x16.b6x16_p32>} : (!llvm.ptr<3>) -> !llvm.struct<(i32, i32, i32, i32)>
+
+  %m16n16_b4_l1t = nvvm.ldmatrix %arg0 {num = 1: i32, layout = #nvvm.mma_layout<col>, shape =#nvvm.ld_st_matrix_shape<m = 16, n = 16>, eltType = #nvvm.ld_st_matrix_elt_type<b8x16.b4x16_p64>} : (!llvm.ptr<3>) -> !llvm.struct<(i32, i32)>
+  %m16n16_b4_l2t = nvvm.ldmatrix %arg0 {num = 2 : i32, layout = #nvvm.mma_layout<col>, shape = #nvvm.ld_st_matrix_shape<m = 16, n = 16>,eltType =#nvvm.ld_st_matrix_elt_type<b8x16.b4x16_p64>} : (!llvm.ptr<3>) -> !llvm.struct<(i32, i32, i32, i32)>
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @nvvm_special_regs() -> i32 {
+    %0 = nvvm.read.ptx.sreg.tid.x : i32
+    %1 = nvvm.read.ptx.sreg.tid.y : i32
+    %2 = nvvm.read.ptx.sreg.tid.z : i32
+    %3 = nvvm.read.ptx.sreg.ntid.x : i32
+    %4 = nvvm.read.ptx.sreg.ntid.y : i32
+    %5 = nvvm.read.ptx.sreg.ntid.z : i32
+    %6 = nvvm.read.ptx.sreg.ctaid.x : i32
+    %7 = nvvm.read.ptx.sreg.ctaid.y : i32
+    %8 = nvvm.read.ptx.sreg.ctaid.z : i32
+    %9 = nvvm.read.ptx.sreg.nctaid.x : i32
+    %10 = nvvm.read.ptx.sreg.nctaid.y : i32
+    %11 = nvvm.read.ptx.sreg.nctaid.z : i32
+    %12 = nvvm.read.ptx.sreg.warpsize : i32
+    %13 = nvvm.read.ptx.sreg.laneid : i32
+    %14 = nvvm.read.ptx.sreg.clusterid.x : i32
+    %15 = nvvm.read.ptx.sreg.clusterid.y : i32
+    %16 = nvvm.read.ptx.sreg.clusterid.z : i32
+    %17 = nvvm.read.ptx.sreg.nclusterid.x : i32
+    %18 = nvvm.read.ptx.sreg.nclusterid.y : i32
+    %19 = nvvm.read.ptx.sreg.nclusterid.z : i32
+    %20 = nvvm.read.ptx.sreg.cluster.ctaid.x : i32
+    %21 = nvvm.read.ptx.sreg.cluster.ctaid.y : i32
+    %22 = nvvm.read.ptx.sreg.cluster.ctaid.z : i32
+    %23 = nvvm.read.ptx.sreg.cluster.nctaid.x : i32
+    %24 = nvvm.read.ptx.sreg.cluster.nctaid.y : i32
+    %25 = nvvm.read.ptx.sreg.cluster.nctaid.z : i32
+    %26 = nvvm.read.ptx.sreg.cluster.ctarank : i32
+    %27 = nvvm.read.ptx.sreg.cluster.nctarank : i32
+    %28 = nvvm.read.ptx.sreg.clock : i32
+    %29 = nvvm.read.ptx.sreg.clock64 : i64
+    %30 = nvvm.read.ptx.sreg.globaltimer : i64
+    %31 = nvvm.read.ptx.sreg.globaltimer.lo : i32
+    %32 = nvvm.read.ptx.sreg.tid.x range <i32, 0, 64> : i32
+    %33 = nvvm.read.ptx.sreg.warpid : i32
+    %34 = nvvm.read.ptx.sreg.nwarpid : i32
+    %35 = nvvm.read.ptx.sreg.smid : i32
+    %36 = nvvm.read.ptx.sreg.nsmid : i32
+    %37 = nvvm.read.ptx.sreg.gridid : i32
+    %38 = nvvm.read.ptx.sreg.envreg0 : i32
+    %39 = nvvm.read.ptx.sreg.envreg1 : i32
+    %40 = nvvm.read.ptx.sreg.envreg2 : i32
+    %41 = nvvm.read.ptx.sreg.envreg3 : i32
+    %42 = nvvm.read.ptx.sreg.envreg4 : i32
+    %43 = nvvm.read.ptx.sreg.envreg5 : i32
+    %44 = nvvm.read.ptx.sreg.envreg6 : i32
+    %45 = nvvm.read.ptx.sreg.envreg7 : i32
+    %46 = nvvm.read.ptx.sreg.envreg8 : i32
+    %47 = nvvm.read.ptx.sreg.envreg9 : i32
+    %48 = nvvm.read.ptx.sreg.envreg10 : i32
+    %49 = nvvm.read.ptx.sreg.envreg11 : i32
+    %50 = nvvm.read.ptx.sreg.envreg12 : i32
+    %51 = nvvm.read.ptx.sreg.envreg13 : i32
+    %52 = nvvm.read.ptx.sreg.envreg14 : i32
+    %53 = nvvm.read.ptx.sreg.envreg15 : i32
+    %54 = nvvm.read.ptx.sreg.envreg16 : i32
+    %55 = nvvm.read.ptx.sreg.envreg17 : i32
+    %56 = nvvm.read.ptx.sreg.envreg18 : i32
+    %57 = nvvm.read.ptx.sreg.envreg19 : i32
+    %58 = nvvm.read.ptx.sreg.envreg20 : i32
+    %59 = nvvm.read.ptx.sreg.envreg21 : i32
+    %60 = nvvm.read.ptx.sreg.envreg22 : i32
+    %61 = nvvm.read.ptx.sreg.envreg23 : i32
+    %62 = nvvm.read.ptx.sreg.envreg24 : i32
+    %63 = nvvm.read.ptx.sreg.envreg25 : i32
+    %64 = nvvm.read.ptx.sreg.envreg26 : i32
+    %65 = nvvm.read.ptx.sreg.envreg27 : i32
+    %66 = nvvm.read.ptx.sreg.envreg28 : i32
+    %67 = nvvm.read.ptx.sreg.envreg29 : i32
+    %68 = nvvm.read.ptx.sreg.envreg30 : i32
+    %69 = nvvm.read.ptx.sreg.envreg31 : i32
+    %70 = nvvm.read.ptx.sreg.lanemask.eq : i32
+    %71 = nvvm.read.ptx.sreg.lanemask.le : i32
+    %72 = nvvm.read.ptx.sreg.lanemask.lt : i32
+    %73 = nvvm.read.ptx.sreg.lanemask.ge : i32
+    %74 = nvvm.read.ptx.sreg.lanemask.gt : i32
+    %75 = nvvm.read.ptx.sreg.tid.x range <i32, 0, 0> : i32
+    %76 = nvvm.read.ptx.sreg.tid.x range <i32, -1, -1> : i32
+    %77 = nvvm.read.ptx.sreg.total.smem.size : i32
+    %78 = nvvm.read.ptx.sreg.dynamic.smem.size : i32
+    %79 = nvvm.read.ptx.sreg.aggr.smem.size : i32
+    llvm.return %0 : i32
+  }
+  llvm.func @nvvm_tcgen05_mma_sp_scale_d_imm_cta_1(%arg0: !llvm.ptr<6>, %arg1: i64, %arg2: i64, %arg3: i64, %arg4: i32, %arg5: i1, %arg6: !llvm.ptr<6>) {
+    %0 = llvm.mlir.constant(0 : i64) : i64
+    nvvm.tcgen05.mma.sp %arg0, %arg1, %arg3, %arg4, %arg5, %arg6 scale = %0 {ctaGroup = #nvvm.cta_group<cta_1>, kind = #nvvm.tcgen05_mma_kind<f16>} : (!llvm.ptr<6>, i64, i64, i32, i1, !llvm.ptr<6>, i64)
+    nvvm.tcgen05.mma.sp %arg0, %arg1, %arg3, %arg4, %arg5, %arg6 scale = %0 {ctaGroup = #nvvm.cta_group<cta_1>, kind = #nvvm.tcgen05_mma_kind<tf32>} : (!llvm.ptr<6>, i64, i64, i32, i1, !llvm.ptr<6>, i64)
+    nvvm.tcgen05.mma.sp %arg0, %arg1, %arg3, %arg4, %arg5, %arg6 scale = %0 {collectorOp = #nvvm.tcgen05_mma_collectorop<lastuse>, ctaGroup = #nvvm.cta_group<cta_1>, kind = #nvvm.tcgen05_mma_kind<f16>} : (!llvm.ptr<6>, i64, i64, i32, i1, !llvm.ptr<6>, i64)
+    nvvm.tcgen05.mma.sp %arg0, %arg1, %arg3, %arg4, %arg5, %arg6 scale = %0 {collectorOp = #nvvm.tcgen05_mma_collectorop<lastuse>, ctaGroup = #nvvm.cta_group<cta_1>, kind = #nvvm.tcgen05_mma_kind<tf32>} : (!llvm.ptr<6>, i64, i64, i32, i1, !llvm.ptr<6>, i64)
+    nvvm.tcgen05.mma.sp %arg0, %arg1, %arg3, %arg4, %arg5, %arg6 scale = %0 {collectorOp = #nvvm.tcgen05_mma_collectorop<fill>, ctaGroup = #nvvm.cta_group<cta_1>, kind = #nvvm.tcgen05_mma_kind<f16>} : (!llvm.ptr<6>, i64, i64, i32, i1, !llvm.ptr<6>, i64)
+    nvvm.tcgen05.mma.sp %arg0, %arg1, %arg3, %arg4, %arg5, %arg6 scale = %0 {collectorOp = #nvvm.tcgen05_mma_collectorop<fill>, ctaGroup = #nvvm.cta_group<cta_1>, kind = #nvvm.tcgen05_mma_kind<tf32>} : (!llvm.ptr<6>, i64, i64, i32, i1, !llvm.ptr<6>, i64)
+    nvvm.tcgen05.mma.sp %arg0, %arg1, %arg3, %arg4, %arg5, %arg6 scale = %0 {collectorOp = #nvvm.tcgen05_mma_collectorop<use>, ctaGroup = #nvvm.cta_group<cta_1>, kind = #nvvm.tcgen05_mma_kind<f16>} : (!llvm.ptr<6>, i64, i64, i32, i1, !llvm.ptr<6>, i64)
+    nvvm.tcgen05.mma.sp %arg0, %arg1, %arg3, %arg4, %arg5, %arg6 scale = %0 {collectorOp = #nvvm.tcgen05_mma_collectorop<use>, ctaGroup = #nvvm.cta_group<cta_1>, kind = #nvvm.tcgen05_mma_kind<tf32>} : (!llvm.ptr<6>, i64, i64, i32, i1, !llvm.ptr<6>, i64)
+    llvm.return
+  }
+  llvm.func @nvvm_wmma_store_d_f64(%arg0: !llvm.ptr, %arg1: i32, %arg2: f64, %arg3: f64) {
+    nvvm.wmma.store %arg0, %arg1, %arg2, %arg3 {eltype = #nvvm.mma_type<f64>, k = 4 : i32, layout = #nvvm.mma_layout<row>, m = 8 : i32, n = 8 : i32} : !llvm.ptr, f64, f64
+    llvm.return
+  }
+  llvm.func @nvvm_mxf4_blockscale_mma(%arg0: i32, %arg1: i32, %arg2: i32, %arg3: i32, %arg4: i32, %arg5: i32, %arg6: f32, %arg7: f32, %arg8: f32, %arg9: f32, %arg10: i32, %arg11: i16, %arg12: i16, %arg13: i32, %arg14: i16, %arg15: i16) -> !llvm.struct<(f32, f32, f32, f32)> {
+    %0 = nvvm.mma.block_scale A[%arg0, %arg1, %arg2, %arg3] B[%arg4, %arg5] C[%arg6, %arg7, %arg8, %arg9] scaleA[%arg10, %arg11, %arg12] scaleB[%arg13, %arg14, %arg15] {blockScaleFormat = #nvvm.block_scale_format<ue8m0>, kind = #nvvm.block_scale_kind<mxf4>, multiplicandAPtxType = #nvvm.mma_type<e2m1>, multiplicandBPtxType = #nvvm.mma_type<e2m1>, scaleVecSize = #nvvm.scale_vec_size<x2>, shape = #nvvm.shape<m = 16, n = 8, k = 64>} : (i32, i32, f32) -> !llvm.struct<(f32, f32, f32, f32)>
+    llvm.return %0 : !llvm.struct<(f32, f32, f32, f32)>
+  }
+  llvm.func @nvvm_mxf4_sp_blockscale_mma(%arg0: i32, %arg1: i32, %arg2: i32, %arg3: i32, %arg4: i32, %arg5: i32, %arg6: i32, %arg7: i32, %arg8: f32, %arg9: f32, %arg10: f32, %arg11: f32, %arg12: i32, %arg13: i32, %arg14: i16, %arg15: i16, %arg16: i32, %arg17: i16, %arg18: i16) -> !llvm.struct<(f32, f32, f32, f32)> {
+    %0 = llvm.mlir.constant(0 : i32) : i32
+    %1 = nvvm.mma.sp.block_scale A[%arg0, %arg1, %arg2, %arg3] B[%arg4, %arg5, %arg6, %arg7] C[%arg8, %arg9, %arg10, %arg11] sparseMetadata[%arg12] selector[%0] scaleA[%arg13, %arg14, %arg15] scaleB[%arg16, %arg17, %arg18] {blockScaleFormat = #nvvm.block_scale_format<ue8m0>, kind = #nvvm.block_scale_kind<mxf4>, multiplicandAPtxType = #nvvm.mma_type<e2m1>, multiplicandBPtxType = #nvvm.mma_type<e2m1>, orderedMetadata, scaleVecSize = #nvvm.scale_vec_size<x2>, shape = #nvvm.shape<m = 16, n = 8, k = 128>} : (i32, i32, f32) -> !llvm.struct<(f32, f32, f32, f32)>
+    llvm.return %1 : !llvm.struct<(f32, f32, f32, f32)>
+  }
+  llvm.func @st_matrix(%arg0: !llvm.ptr<3>, %arg1: i32, %arg2: i32, %arg3: i32, %arg4: i32) {
+    nvvm.stmatrix %arg0, %arg1 {eltType = #nvvm.ld_st_matrix_elt_type<b16>, layout = #nvvm.mma_layout<row>, shape = #nvvm.ld_st_matrix_shape<m = 8, n = 8>} : !llvm.ptr<3>, i32
+    nvvm.stmatrix %arg0, %arg1 {eltType = #nvvm.ld_st_matrix_elt_type<b16>, layout = #nvvm.mma_layout<col>, shape = #nvvm.ld_st_matrix_shape<m = 8, n = 8>} : !llvm.ptr<3>, i32
+    nvvm.stmatrix %arg0, %arg1 {eltType = #nvvm.ld_st_matrix_elt_type<b8>, layout = #nvvm.mma_layout<col>, shape = #nvvm.ld_st_matrix_shape<m = 16, n = 8>} : !llvm.ptr<3>, i32
+    nvvm.stmatrix %arg0, %arg1, %arg2 {eltType = #nvvm.ld_st_matrix_elt_type<b16>, layout = #nvvm.mma_layout<row>, shape = #nvvm.ld_st_matrix_shape<m = 8, n = 8>} : !llvm.ptr<3>, i32, i32
+    nvvm.stmatrix %arg0, %arg1, %arg2 {eltType = #nvvm.ld_st_matrix_elt_type<b16>, layout = #nvvm.mma_layout<col>, shape = #nvvm.ld_st_matrix_shape<m = 8, n = 8>} : !llvm.ptr<3>, i32, i32
+    nvvm.stmatrix %arg0, %arg1, %arg2 {eltType = #nvvm.ld_st_matrix_elt_type<b8>, layout = #nvvm.mma_layout<col>, shape = #nvvm.ld_st_matrix_shape<m = 16, n = 8>} : !llvm.ptr<3>, i32, i32
+    nvvm.stmatrix %arg0, %arg1, %arg2, %arg3, %arg4 {eltType = #nvvm.ld_st_matrix_elt_type<b16>, layout = #nvvm.mma_layout<row>, shape = #nvvm.ld_st_matrix_shape<m = 8, n = 8>} : !llvm.ptr<3>, i32, i32, i32, i32
+    nvvm.stmatrix %arg0, %arg1, %arg2, %arg3, %arg4 {eltType = #nvvm.ld_st_matrix_elt_type<b16>, layout = #nvvm.mma_layout<col>, shape = #nvvm.ld_st_matrix_shape<m = 8, n = 8>} : !llvm.ptr<3>, i32, i32, i32, i32
+    nvvm.stmatrix %arg0, %arg1, %arg2, %arg3, %arg4 {eltType = #nvvm.ld_st_matrix_elt_type<b8>, layout = #nvvm.mma_layout<col>, shape = #nvvm.ld_st_matrix_shape<m = 16, n = 8>} : !llvm.ptr<3>, i32, i32, i32, i32
+    llvm.return
+  }
+  llvm.func @nvvm_tcgen05_mma_scale_d_imm_cta_1(%arg0: !llvm.ptr<6>, %arg1: i64, %arg2: i64, %arg3: i64, %arg4: i32, %arg5: i1) {
+    %0 = llvm.mlir.constant(0 : i64) : i64
+    nvvm.tcgen05.mma %arg0, %arg1, %arg3, %arg4, %arg5 scale = %0 {ctaGroup = #nvvm.cta_group<cta_1>, kind = #nvvm.tcgen05_mma_kind<f16>} : (!llvm.ptr<6>, i64, i64, i32, i1, i64)
+    nvvm.tcgen05.mma %arg0, %arg1, %arg3, %arg4, %arg5 scale = %0 {ctaGroup = #nvvm.cta_group<cta_1>, kind = #nvvm.tcgen05_mma_kind<tf32>} : (!llvm.ptr<6>, i64, i64, i32, i1, i64)
+    nvvm.tcgen05.mma %arg0, %arg1, %arg3, %arg4, %arg5 scale = %0 {collectorOp = #nvvm.tcgen05_mma_collectorop<lastuse>, ctaGroup = #nvvm.cta_group<cta_1>, kind = #nvvm.tcgen05_mma_kind<f16>} : (!llvm.ptr<6>, i64, i64, i32, i1, i64)
+    nvvm.tcgen05.mma %arg0, %arg1, %arg3, %arg4, %arg5 scale = %0 {collectorOp = #nvvm.tcgen05_mma_collectorop<lastuse>, ctaGroup = #nvvm.cta_group<cta_1>, kind = #nvvm.tcgen05_mma_kind<tf32>} : (!llvm.ptr<6>, i64, i64, i32, i1, i64)
+    nvvm.tcgen05.mma %arg0, %arg1, %arg3, %arg4, %arg5 scale = %0 {collectorOp = #nvvm.tcgen05_mma_collectorop<fill>, ctaGroup = #nvvm.cta_group<cta_1>, kind = #nvvm.tcgen05_mma_kind<f16>} : (!llvm.ptr<6>, i64, i64, i32, i1, i64)
+    nvvm.tcgen05.mma %arg0, %arg1, %arg3, %arg4, %arg5 scale = %0 {collectorOp = #nvvm.tcgen05_mma_collectorop<fill>, ctaGroup = #nvvm.cta_group<cta_1>, kind = #nvvm.tcgen05_mma_kind<tf32>} : (!llvm.ptr<6>, i64, i64, i32, i1, i64)
+    nvvm.tcgen05.mma %arg0, %arg1, %arg3, %arg4, %arg5 scale = %0 {collectorOp = #nvvm.tcgen05_mma_collectorop<use>, ctaGroup = #nvvm.cta_group<cta_1>, kind = #nvvm.tcgen05_mma_kind<f16>} : (!llvm.ptr<6>, i64, i64, i32, i1, i64)
+    nvvm.tcgen05.mma %arg0, %arg1, %arg3, %arg4, %arg5 scale = %0 {collectorOp = #nvvm.tcgen05_mma_collectorop<use>, ctaGroup = #nvvm.cta_group<cta_1>, kind = #nvvm.tcgen05_mma_kind<tf32>} : (!llvm.ptr<6>, i64, i64, i32, i1, i64)
+    llvm.return
+  }
+  llvm.func @ld_matrix(%arg0: !llvm.ptr<3>) {
+    %0 = nvvm.ldmatrix %arg0 {eltType = #nvvm.ld_st_matrix_elt_type<b16>, layout = #nvvm.mma_layout<row>, num = 1 : i32, shape = #nvvm.ld_st_matrix_shape<m = 8, n = 8>} : (!llvm.ptr<3>) -> i32
+    %1 = nvvm.ldmatrix %arg0 {eltType = #nvvm.ld_st_matrix_elt_type<b16>, layout = #nvvm.mma_layout<row>, num = 2 : i32, shape = #nvvm.ld_st_matrix_shape<m = 8, n = 8>} : (!llvm.ptr<3>) -> !llvm.struct<(i32, i32)>
+    %2 = nvvm.ldmatrix %arg0 {eltType = #nvvm.ld_st_matrix_elt_type<b16>, layout = #nvvm.mma_layout<row>, num = 4 : i32, shape = #nvvm.ld_st_matrix_shape<m = 8, n = 8>} : (!llvm.ptr<3>) -> !llvm.struct<(i32, i32, i32, i32)>
+    %3 = nvvm.ldmatrix %arg0 {eltType = #nvvm.ld_st_matrix_elt_type<b16>, layout = #nvvm.mma_layout<col>, num = 1 : i32, shape = #nvvm.ld_st_matrix_shape<m = 8, n = 8>} : (!llvm.ptr<3>) -> i32
+    %4 = nvvm.ldmatrix %arg0 {eltType = #nvvm.ld_st_matrix_elt_type<b16>, layout = #nvvm.mma_layout<col>, num = 2 : i32, shape = #nvvm.ld_st_matrix_shape<m = 8, n = 8>} : (!llvm.ptr<3>) -> !llvm.struct<(i32, i32)>
+    %5 = nvvm.ldmatrix %arg0 {eltType = #nvvm.ld_st_matrix_elt_type<b16>, layout = #nvvm.mma_layout<col>, num = 4 : i32, shape = #nvvm.ld_st_matrix_shape<m = 8, n = 8>} : (!llvm.ptr<3>) -> !llvm.struct<(i32, i32, i32, i32)>
+    %6 = nvvm.ldmatrix %arg0 {eltType = #nvvm.ld_st_matrix_elt_type<b8x16.b6x16_p32>, layout = #nvvm.mma_layout<row>, num = 1 : i32, shape = #nvvm.ld_st_matrix_shape<m = 8, n = 16>} : (!llvm.ptr<3>) -> i32
+    %7 = nvvm.ldmatrix %arg0 {eltType = #nvvm.ld_st_matrix_elt_type<b8x16.b6x16_p32>, layout = #nvvm.mma_layout<row>, num = 2 : i32, shape = #nvvm.ld_st_matrix_shape<m = 8, n = 16>} : (!llvm.ptr<3>) -> !llvm.struct<(i32, i32)>
+    %8 = nvvm.ldmatrix %arg0 {eltType = #nvvm.ld_st_matrix_elt_type<b8x16.b6x16_p32>, layout = #nvvm.mma_layout<row>, num = 4 : i32, shape = #nvvm.ld_st_matrix_shape<m = 8, n = 16>} : (!llvm.ptr<3>) -> !llvm.struct<(i32, i32, i32, i32)>
+    %9 = nvvm.ldmatrix %arg0 {eltType = #nvvm.ld_st_matrix_elt_type<b8x16.b4x16_p64>, layout = #nvvm.mma_layout<row>, num = 1 : i32, shape = #nvvm.ld_st_matrix_shape<m = 8, n = 16>} : (!llvm.ptr<3>) -> i32
+    %10 = nvvm.ldmatrix %arg0 {eltType = #nvvm.ld_st_matrix_elt_type<b8x16.b4x16_p64>, layout = #nvvm.mma_layout<row>, num = 2 : i32, shape = #nvvm.ld_st_matrix_shape<m = 8, n = 16>} : (!llvm.ptr<3>) -> !llvm.struct<(i32, i32)>
+    %11 = nvvm.ldmatrix %arg0 {eltType = #nvvm.ld_st_matrix_elt_type<b8x16.b4x16_p64>, layout = #nvvm.mma_layout<row>, num = 4 : i32, shape = #nvvm.ld_st_matrix_shape<m = 8, n = 16>} : (!llvm.ptr<3>) -> !llvm.struct<(i32, i32, i32, i32)>
+    %12 = nvvm.ldmatrix %arg0 {eltType = #nvvm.ld_st_matrix_elt_type<b8>, layout = #nvvm.mma_layout<col>, num = 1 : i32, shape = #nvvm.ld_st_matrix_shape<m = 16, n = 16>} : (!llvm.ptr<3>) -> !llvm.struct<(i32, i32)>
+    %13 = nvvm.ldmatrix %arg0 {eltType = #nvvm.ld_st_matrix_elt_type<b8>, layout = #nvvm.mma_layout<col>, num = 2 : i32, shape = #nvvm.ld_st_matrix_shape<m = 16, n = 16>} : (!llvm.ptr<3>) -> !llvm.struct<(i32, i32, i32, i32)>
+    %14 = nvvm.ldmatrix %arg0 {eltType = #nvvm.ld_st_matrix_elt_type<b8x16.b6x16_p32>, layout = #nvvm.mma_layout<col>, num = 1 : i32, shape = #nvvm.ld_st_matrix_shape<m = 16, n = 16>} : (!llvm.ptr<3>) -> !llvm.struct<(i32, i32)>
+    %15 = nvvm.ldmatrix %arg0 {eltType = #nvvm.ld_st_matrix_elt_type<b8x16.b6x16_p32>, layout = #nvvm.mma_layout<col>, num = 2 : i32, shape = #nvvm.ld_st_matrix_shape<m = 16, n = 16>} : (!llvm.ptr<3>) -> !llvm.struct<(i32, i32, i32, i32)>
+    %16 = nvvm.ldmatrix %arg0 {eltType = #nvvm.ld_st_matrix_elt_type<b8x16.b4x16_p64>, layout = #nvvm.mma_layout<col>, num = 1 : i32, shape = #nvvm.ld_st_matrix_shape<m = 16, n = 16>} : (!llvm.ptr<3>) -> !llvm.struct<(i32, i32)>
+    %17 = nvvm.ldmatrix %arg0 {eltType = #nvvm.ld_st_matrix_elt_type<b8x16.b4x16_p64>, layout = #nvvm.mma_layout<col>, num = 2 : i32, shape = #nvvm.ld_st_matrix_shape<m = 16, n = 16>} : (!llvm.ptr<3>) -> !llvm.struct<(i32, i32, i32, i32)>
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<i32 ()>, linkage = #llvm.linkage<external>, sym_name = "nvvm_special_regs", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    %23 = "nvvm.read.ptx.sreg.tid.x"() : () -> i32
+    %24 = "nvvm.read.ptx.sreg.tid.y"() : () -> i32
+    %25 = "nvvm.read.ptx.sreg.tid.z"() : () -> i32
+    %26 = "nvvm.read.ptx.sreg.ntid.x"() : () -> i32
+    %27 = "nvvm.read.ptx.sreg.ntid.y"() : () -> i32
+    %28 = "nvvm.read.ptx.sreg.ntid.z"() : () -> i32
+    %29 = "nvvm.read.ptx.sreg.ctaid.x"() : () -> i32
+    %30 = "nvvm.read.ptx.sreg.ctaid.y"() : () -> i32
+    %31 = "nvvm.read.ptx.sreg.ctaid.z"() : () -> i32
+    %32 = "nvvm.read.ptx.sreg.nctaid.x"() : () -> i32
+    %33 = "nvvm.read.ptx.sreg.nctaid.y"() : () -> i32
+    %34 = "nvvm.read.ptx.sreg.nctaid.z"() : () -> i32
+    %35 = "nvvm.read.ptx.sreg.warpsize"() : () -> i32
+    %36 = "nvvm.read.ptx.sreg.laneid"() : () -> i32
+    %37 = "nvvm.read.ptx.sreg.clusterid.x"() : () -> i32
+    %38 = "nvvm.read.ptx.sreg.clusterid.y"() : () -> i32
+    %39 = "nvvm.read.ptx.sreg.clusterid.z"() : () -> i32
+    %40 = "nvvm.read.ptx.sreg.nclusterid.x"() : () -> i32
+    %41 = "nvvm.read.ptx.sreg.nclusterid.y"() : () -> i32
+    %42 = "nvvm.read.ptx.sreg.nclusterid.z"() : () -> i32
+    %43 = "nvvm.read.ptx.sreg.cluster.ctaid.x"() : () -> i32
+    %44 = "nvvm.read.ptx.sreg.cluster.ctaid.y"() : () -> i32
+    %45 = "nvvm.read.ptx.sreg.cluster.ctaid.z"() : () -> i32
+    %46 = "nvvm.read.ptx.sreg.cluster.nctaid.x"() : () -> i32
+    %47 = "nvvm.read.ptx.sreg.cluster.nctaid.y"() : () -> i32
+    %48 = "nvvm.read.ptx.sreg.cluster.nctaid.z"() : () -> i32
+    %49 = "nvvm.read.ptx.sreg.cluster.ctarank"() : () -> i32
+    %50 = "nvvm.read.ptx.sreg.cluster.nctarank"() : () -> i32
+    %51 = "nvvm.read.ptx.sreg.clock"() : () -> i32
+    %52 = "nvvm.read.ptx.sreg.clock64"() : () -> i64
+    %53 = "nvvm.read.ptx.sreg.globaltimer"() : () -> i64
+    %54 = "nvvm.read.ptx.sreg.globaltimer.lo"() : () -> i32
+    %55 = "nvvm.read.ptx.sreg.tid.x"() <{range = #llvm.constant_range<i32, 0, 64>}> : () -> i32
+    %56 = "nvvm.read.ptx.sreg.warpid"() : () -> i32
+    %57 = "nvvm.read.ptx.sreg.nwarpid"() : () -> i32
+    %58 = "nvvm.read.ptx.sreg.smid"() : () -> i32
+    %59 = "nvvm.read.ptx.sreg.nsmid"() : () -> i32
+    %60 = "nvvm.read.ptx.sreg.gridid"() : () -> i32
+    %61 = "nvvm.read.ptx.sreg.envreg0"() : () -> i32
+    %62 = "nvvm.read.ptx.sreg.envreg1"() : () -> i32
+    %63 = "nvvm.read.ptx.sreg.envreg2"() : () -> i32
+    %64 = "nvvm.read.ptx.sreg.envreg3"() : () -> i32
+    %65 = "nvvm.read.ptx.sreg.envreg4"() : () -> i32
+    %66 = "nvvm.read.ptx.sreg.envreg5"() : () -> i32
+    %67 = "nvvm.read.ptx.sreg.envreg6"() : () -> i32
+    %68 = "nvvm.read.ptx.sreg.envreg7"() : () -> i32
+    %69 = "nvvm.read.ptx.sreg.envreg8"() : () -> i32
+    %70 = "nvvm.read.ptx.sreg.envreg9"() : () -> i32
+    %71 = "nvvm.read.ptx.sreg.envreg10"() : () -> i32
+    %72 = "nvvm.read.ptx.sreg.envreg11"() : () -> i32
+    %73 = "nvvm.read.ptx.sreg.envreg12"() : () -> i32
+    %74 = "nvvm.read.ptx.sreg.envreg13"() : () -> i32
+    %75 = "nvvm.read.ptx.sreg.envreg14"() : () -> i32
+    %76 = "nvvm.read.ptx.sreg.envreg15"() : () -> i32
+    %77 = "nvvm.read.ptx.sreg.envreg16"() : () -> i32
+    %78 = "nvvm.read.ptx.sreg.envreg17"() : () -> i32
+    %79 = "nvvm.read.ptx.sreg.envreg18"() : () -> i32
+    %80 = "nvvm.read.ptx.sreg.envreg19"() : () -> i32
+    %81 = "nvvm.read.ptx.sreg.envreg20"() : () -> i32
+    %82 = "nvvm.read.ptx.sreg.envreg21"() : () -> i32
+    %83 = "nvvm.read.ptx.sreg.envreg22"() : () -> i32
+    %84 = "nvvm.read.ptx.sreg.envreg23"() : () -> i32
+    %85 = "nvvm.read.ptx.sreg.envreg24"() : () -> i32
+    %86 = "nvvm.read.ptx.sreg.envreg25"() : () -> i32
+    %87 = "nvvm.read.ptx.sreg.envreg26"() : () -> i32
+    %88 = "nvvm.read.ptx.sreg.envreg27"() : () -> i32
+    %89 = "nvvm.read.ptx.sreg.envreg28"() : () -> i32
+    %90 = "nvvm.read.ptx.sreg.envreg29"() : () -> i32
+    %91 = "nvvm.read.ptx.sreg.envreg30"() : () -> i32
+    %92 = "nvvm.read.ptx.sreg.envreg31"() : () -> i32
+    %93 = "nvvm.read.ptx.sreg.lanemask.eq"() : () -> i32
+    %94 = "nvvm.read.ptx.sreg.lanemask.le"() : () -> i32
+    %95 = "nvvm.read.ptx.sreg.lanemask.lt"() : () -> i32
+    %96 = "nvvm.read.ptx.sreg.lanemask.ge"() : () -> i32
+    %97 = "nvvm.read.ptx.sreg.lanemask.gt"() : () -> i32
+    %98 = "nvvm.read.ptx.sreg.tid.x"() <{range = #llvm.constant_range<i32, 0, 0>}> : () -> i32
+    %99 = "nvvm.read.ptx.sreg.tid.x"() <{range = #llvm.constant_range<i32, -1, -1>}> : () -> i32
+    %100 = "nvvm.read.ptx.sreg.total.smem.size"() : () -> i32
+    %101 = "nvvm.read.ptx.sreg.dynamic.smem.size"() : () -> i32
+    %102 = "nvvm.read.ptx.sreg.aggr.smem.size"() : () -> i32
+    "llvm.return"(%23) : (i32) -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr<6>, i64, i64, i64, i32, i1, ptr<6>)>, linkage = #llvm.linkage<external>, sym_name = "nvvm_tcgen05_mma_sp_scale_d_imm_cta_1", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg51: !llvm.ptr<6>, %arg52: i64, %arg53: i64, %arg54: i64, %arg55: i32, %arg56: i1, %arg57: !llvm.ptr<6>):
+    %22 = "llvm.mlir.constant"() <{value = 0 : i64}> : () -> i64
+    "nvvm.tcgen05.mma.sp"(%arg51, %arg52, %arg54, %arg55, %arg56, %arg57, %22) <{collectorOp = #nvvm.tcgen05_mma_collectorop<discard>, ctaGroup = #nvvm.cta_group<cta_1>, kind = #nvvm.tcgen05_mma_kind<f16>, operandSegmentSizes = array<i32: 1, 1, 1, 1, 1, 1, 1, 0>}> : (!llvm.ptr<6>, i64, i64, i32, i1, !llvm.ptr<6>, i64) -> ()
+    "nvvm.tcgen05.mma.sp"(%arg51, %arg52, %arg54, %arg55, %arg56, %arg57, %22) <{collectorOp = #nvvm.tcgen05_mma_collectorop<discard>, ctaGroup = #nvvm.cta_group<cta_1>, kind = #nvvm.tcgen05_mma_kind<tf32>, operandSegmentSizes = array<i32: 1, 1, 1, 1, 1, 1, 1, 0>}> : (!llvm.ptr<6>, i64, i64, i32, i1, !llvm.ptr<6>, i64) -> ()
+    "nvvm.tcgen05.mma.sp"(%arg51, %arg52, %arg54, %arg55, %arg56, %arg57, %22) <{collectorOp = #nvvm.tcgen05_mma_collectorop<lastuse>, ctaGroup = #nvvm.cta_group<cta_1>, kind = #nvvm.tcgen05_mma_kind<f16>, operandSegmentSizes = array<i32: 1, 1, 1, 1, 1, 1, 1, 0>}> : (!llvm.ptr<6>, i64, i64, i32, i1, !llvm.ptr<6>, i64) -> ()
+    "nvvm.tcgen05.mma.sp"(%arg51, %arg52, %arg54, %arg55, %arg56, %arg57, %22) <{collectorOp = #nvvm.tcgen05_mma_collectorop<lastuse>, ctaGroup = #nvvm.cta_group<cta_1>, kind = #nvvm.tcgen05_mma_kind<tf32>, operandSegmentSizes = array<i32: 1, 1, 1, 1, 1, 1, 1, 0>}> : (!llvm.ptr<6>, i64, i64, i32, i1, !llvm.ptr<6>, i64) -> ()
+    "nvvm.tcgen05.mma.sp"(%arg51, %arg52, %arg54, %arg55, %arg56, %arg57, %22) <{collectorOp = #nvvm.tcgen05_mma_collectorop<fill>, ctaGroup = #nvvm.cta_group<cta_1>, kind = #nvvm.tcgen05_mma_kind<f16>, operandSegmentSizes = array<i32: 1, 1, 1, 1, 1, 1, 1, 0>}> : (!llvm.ptr<6>, i64, i64, i32, i1, !llvm.ptr<6>, i64) -> ()
+    "nvvm.tcgen05.mma.sp"(%arg51, %arg52, %arg54, %arg55, %arg56, %arg57, %22) <{collectorOp = #nvvm.tcgen05_mma_collectorop<fill>, ctaGroup = #nvvm.cta_group<cta_1>, kind = #nvvm.tcgen05_mma_kind<tf32>, operandSegmentSizes = array<i32: 1, 1, 1, 1, 1, 1, 1, 0>}> : (!llvm.ptr<6>, i64, i64, i32, i1, !llvm.ptr<6>, i64) -> ()
+    "nvvm.tcgen05.mma.sp"(%arg51, %arg52, %arg54, %arg55, %arg56, %arg57, %22) <{collectorOp = #nvvm.tcgen05_mma_collectorop<use>, ctaGroup = #nvvm.cta_group<cta_1>, kind = #nvvm.tcgen05_mma_kind<f16>, operandSegmentSizes = array<i32: 1, 1, 1, 1, 1, 1, 1, 0>}> : (!llvm.ptr<6>, i64, i64, i32, i1, !llvm.ptr<6>, i64) -> ()
+    "nvvm.tcgen05.mma.sp"(%arg51, %arg52, %arg54, %arg55, %arg56, %arg57, %22) <{collectorOp = #nvvm.tcgen05_mma_collectorop<use>, ctaGroup = #nvvm.cta_group<cta_1>, kind = #nvvm.tcgen05_mma_kind<tf32>, operandSegmentSizes = array<i32: 1, 1, 1, 1, 1, 1, 1, 0>}> : (!llvm.ptr<6>, i64, i64, i32, i1, !llvm.ptr<6>, i64) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr, i32, f64, f64)>, linkage = #llvm.linkage<external>, sym_name = "nvvm_wmma_store_d_f64", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg47: !llvm.ptr, %arg48: i32, %arg49: f64, %arg50: f64):
+    "nvvm.wmma.store"(%arg47, %arg49, %arg50, %arg48) <{eltype = #nvvm.mma_type<f64>, k = 4 : i32, layout = #nvvm.mma_layout<row>, m = 8 : i32, n = 8 : i32}> : (!llvm.ptr, f64, f64, i32) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<struct<(f32, f32, f32, f32)> (i32, i32, i32, i32, i32, i32, f32, f32, f32, f32, i32, i16, i16, i32, i16, i16)>, linkage = #llvm.linkage<external>, sym_name = "nvvm_mxf4_blockscale_mma", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg31: i32, %arg32: i32, %arg33: i32, %arg34: i32, %arg35: i32, %arg36: i32, %arg37: f32, %arg38: f32, %arg39: f32, %arg40: f32, %arg41: i32, %arg42: i16, %arg43: i16, %arg44: i32, %arg45: i16, %arg46: i16):
+    %21 = "nvvm.mma.block_scale"(%arg31, %arg32, %arg33, %arg34, %arg35, %arg36, %arg37, %arg38, %arg39, %arg40, %arg41, %arg42, %arg43, %arg44, %arg45, %arg46) <{blockScaleFormat = #nvvm.block_scale_format<ue8m0>, kind = #nvvm.block_scale_kind<mxf4>, multiplicandAPtxType = #nvvm.mma_type<e2m1>, multiplicandBPtxType = #nvvm.mma_type<e2m1>, operandSegmentSizes = array<i32: 4, 2, 4, 1, 1, 1, 1, 1, 1>, scaleVecSize = #nvvm.scale_vec_size<x2>, shape = #nvvm.shape<m = 16, n = 8, k = 64>}> : (i32, i32, i32, i32, i32, i32, f32, f32, f32, f32, i32, i16, i16, i32, i16, i16) -> !llvm.struct<(f32, f32, f32, f32)>
+    "llvm.return"(%21) : (!llvm.struct<(f32, f32, f32, f32)>) -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<struct<(f32, f32, f32, f32)> (i32, i32, i32, i32, i32, i32, i32, i32, f32, f32, f32, f32, i32, i32, i16, i16, i32, i16, i16)>, linkage = #llvm.linkage<external>, sym_name = "nvvm_mxf4_sp_blockscale_mma", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg12: i32, %arg13: i32, %arg14: i32, %arg15: i32, %arg16: i32, %arg17: i32, %arg18: i32, %arg19: i32, %arg20: f32, %arg21: f32, %arg22: f32, %arg23: f32, %arg24: i32, %arg25: i32, %arg26: i16, %arg27: i16, %arg28: i32, %arg29: i16, %arg30: i16):
+    %19 = "llvm.mlir.constant"() <{value = 0 : i32}> : () -> i32
+    %20 = "nvvm.mma.sp.block_scale"(%arg12, %arg13, %arg14, %arg15, %arg16, %arg17, %arg18, %arg19, %arg20, %arg21, %arg22, %arg23, %arg24, %19, %arg25, %arg26, %arg27, %arg28, %arg29, %arg30) <{blockScaleFormat = #nvvm.block_scale_format<ue8m0>, kind = #nvvm.block_scale_kind<mxf4>, multiplicandAPtxType = #nvvm.mma_type<e2m1>, multiplicandBPtxType = #nvvm.mma_type<e2m1>, operandSegmentSizes = array<i32: 4, 4, 4, 1, 1, 1, 1, 1, 1, 1, 1>, orderedMetadata, scaleVecSize = #nvvm.scale_vec_size<x2>, shape = #nvvm.shape<m = 16, n = 8, k = 128>}> : (i32, i32, i32, i32, i32, i32, i32, i32, f32, f32, f32, f32, i32, i32, i32, i16, i16, i32, i16, i16) -> !llvm.struct<(f32, f32, f32, f32)>
+    "llvm.return"(%20) : (!llvm.struct<(f32, f32, f32, f32)>) -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr<3>, i32, i32, i32, i32)>, linkage = #llvm.linkage<external>, sym_name = "st_matrix", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg7: !llvm.ptr<3>, %arg8: i32, %arg9: i32, %arg10: i32, %arg11: i32):
+    "nvvm.stmatrix"(%arg7, %arg8) <{eltType = #nvvm.ld_st_matrix_elt_type<b16>, layout = #nvvm.mma_layout<row>, shape = #nvvm.ld_st_matrix_shape<m = 8, n = 8>}> : (!llvm.ptr<3>, i32) -> ()
+    "nvvm.stmatrix"(%arg7, %arg8) <{eltType = #nvvm.ld_st_matrix_elt_type<b16>, layout = #nvvm.mma_layout<col>, shape = #nvvm.ld_st_matrix_shape<m = 8, n = 8>}> : (!llvm.ptr<3>, i32) -> ()
+    "nvvm.stmatrix"(%arg7, %arg8) <{eltType = #nvvm.ld_st_matrix_elt_type<b8>, layout = #nvvm.mma_layout<col>, shape = #nvvm.ld_st_matrix_shape<m = 16, n = 8>}> : (!llvm.ptr<3>, i32) -> ()
+    "nvvm.stmatrix"(%arg7, %arg8, %arg9) <{eltType = #nvvm.ld_st_matrix_elt_type<b16>, layout = #nvvm.mma_layout<row>, shape = #nvvm.ld_st_matrix_shape<m = 8, n = 8>}> : (!llvm.ptr<3>, i32, i32) -> ()
+    "nvvm.stmatrix"(%arg7, %arg8, %arg9) <{eltType = #nvvm.ld_st_matrix_elt_type<b16>, layout = #nvvm.mma_layout<col>, shape = #nvvm.ld_st_matrix_shape<m = 8, n = 8>}> : (!llvm.ptr<3>, i32, i32) -> ()
+    "nvvm.stmatrix"(%arg7, %arg8, %arg9) <{eltType = #nvvm.ld_st_matrix_elt_type<b8>, layout = #nvvm.mma_layout<col>, shape = #nvvm.ld_st_matrix_shape<m = 16, n = 8>}> : (!llvm.ptr<3>, i32, i32) -> ()
+    "nvvm.stmatrix"(%arg7, %arg8, %arg9, %arg10, %arg11) <{eltType = #nvvm.ld_st_matrix_elt_type<b16>, layout = #nvvm.mma_layout<row>, shape = #nvvm.ld_st_matrix_shape<m = 8, n = 8>}> : (!llvm.ptr<3>, i32, i32, i32, i32) -> ()
+    "nvvm.stmatrix"(%arg7, %arg8, %arg9, %arg10, %arg11) <{eltType = #nvvm.ld_st_matrix_elt_type<b16>, layout = #nvvm.mma_layout<col>, shape = #nvvm.ld_st_matrix_shape<m = 8, n = 8>}> : (!llvm.ptr<3>, i32, i32, i32, i32) -> ()
+    "nvvm.stmatrix"(%arg7, %arg8, %arg9, %arg10, %arg11) <{eltType = #nvvm.ld_st_matrix_elt_type<b8>, layout = #nvvm.mma_layout<col>, shape = #nvvm.ld_st_matrix_shape<m = 16, n = 8>}> : (!llvm.ptr<3>, i32, i32, i32, i32) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr<6>, i64, i64, i64, i32, i1)>, linkage = #llvm.linkage<external>, sym_name = "nvvm_tcgen05_mma_scale_d_imm_cta_1", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg1: !llvm.ptr<6>, %arg2: i64, %arg3: i64, %arg4: i64, %arg5: i32, %arg6: i1):
+    %18 = "llvm.mlir.constant"() <{value = 0 : i64}> : () -> i64
+    "nvvm.tcgen05.mma"(%arg1, %arg2, %arg4, %arg5, %arg6, %18) <{collectorOp = #nvvm.tcgen05_mma_collectorop<discard>, ctaGroup = #nvvm.cta_group<cta_1>, kind = #nvvm.tcgen05_mma_kind<f16>, operandSegmentSizes = array<i32: 1, 1, 1, 1, 1, 1, 0>}> : (!llvm.ptr<6>, i64, i64, i32, i1, i64) -> ()
+    "nvvm.tcgen05.mma"(%arg1, %arg2, %arg4, %arg5, %arg6, %18) <{collectorOp = #nvvm.tcgen05_mma_collectorop<discard>, ctaGroup = #nvvm.cta_group<cta_1>, kind = #nvvm.tcgen05_mma_kind<tf32>, operandSegmentSizes = array<i32: 1, 1, 1, 1, 1, 1, 0>}> : (!llvm.ptr<6>, i64, i64, i32, i1, i64) -> ()
+    "nvvm.tcgen05.mma"(%arg1, %arg2, %arg4, %arg5, %arg6, %18) <{collectorOp = #nvvm.tcgen05_mma_collectorop<lastuse>, ctaGroup = #nvvm.cta_group<cta_1>, kind = #nvvm.tcgen05_mma_kind<f16>, operandSegmentSizes = array<i32: 1, 1, 1, 1, 1, 1, 0>}> : (!llvm.ptr<6>, i64, i64, i32, i1, i64) -> ()
+    "nvvm.tcgen05.mma"(%arg1, %arg2, %arg4, %arg5, %arg6, %18) <{collectorOp = #nvvm.tcgen05_mma_collectorop<lastuse>, ctaGroup = #nvvm.cta_group<cta_1>, kind = #nvvm.tcgen05_mma_kind<tf32>, operandSegmentSizes = array<i32: 1, 1, 1, 1, 1, 1, 0>}> : (!llvm.ptr<6>, i64, i64, i32, i1, i64) -> ()
+    "nvvm.tcgen05.mma"(%arg1, %arg2, %arg4, %arg5, %arg6, %18) <{collectorOp = #nvvm.tcgen05_mma_collectorop<fill>, ctaGroup = #nvvm.cta_group<cta_1>, kind = #nvvm.tcgen05_mma_kind<f16>, operandSegmentSizes = array<i32: 1, 1, 1, 1, 1, 1, 0>}> : (!llvm.ptr<6>, i64, i64, i32, i1, i64) -> ()
+    "nvvm.tcgen05.mma"(%arg1, %arg2, %arg4, %arg5, %arg6, %18) <{collectorOp = #nvvm.tcgen05_mma_collectorop<fill>, ctaGroup = #nvvm.cta_group<cta_1>, kind = #nvvm.tcgen05_mma_kind<tf32>, operandSegmentSizes = array<i32: 1, 1, 1, 1, 1, 1, 0>}> : (!llvm.ptr<6>, i64, i64, i32, i1, i64) -> ()
+    "nvvm.tcgen05.mma"(%arg1, %arg2, %arg4, %arg5, %arg6, %18) <{collectorOp = #nvvm.tcgen05_mma_collectorop<use>, ctaGroup = #nvvm.cta_group<cta_1>, kind = #nvvm.tcgen05_mma_kind<f16>, operandSegmentSizes = array<i32: 1, 1, 1, 1, 1, 1, 0>}> : (!llvm.ptr<6>, i64, i64, i32, i1, i64) -> ()
+    "nvvm.tcgen05.mma"(%arg1, %arg2, %arg4, %arg5, %arg6, %18) <{collectorOp = #nvvm.tcgen05_mma_collectorop<use>, ctaGroup = #nvvm.cta_group<cta_1>, kind = #nvvm.tcgen05_mma_kind<tf32>, operandSegmentSizes = array<i32: 1, 1, 1, 1, 1, 1, 0>}> : (!llvm.ptr<6>, i64, i64, i32, i1, i64) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr<3>)>, linkage = #llvm.linkage<external>, sym_name = "ld_matrix", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr<3>):
+    %0 = "nvvm.ldmatrix"(%arg0) <{eltType = #nvvm.ld_st_matrix_elt_type<b16>, layout = #nvvm.mma_layout<row>, num = 1 : i32, shape = #nvvm.ld_st_matrix_shape<m = 8, n = 8>}> : (!llvm.ptr<3>) -> i32
+    %1 = "nvvm.ldmatrix"(%arg0) <{eltType = #nvvm.ld_st_matrix_elt_type<b16>, layout = #nvvm.mma_layout<row>, num = 2 : i32, shape = #nvvm.ld_st_matrix_shape<m = 8, n = 8>}> : (!llvm.ptr<3>) -> !llvm.struct<(i32, i32)>
+    %2 = "nvvm.ldmatrix"(%arg0) <{eltType = #nvvm.ld_st_matrix_elt_type<b16>, layout = #nvvm.mma_layout<row>, num = 4 : i32, shape = #nvvm.ld_st_matrix_shape<m = 8, n = 8>}> : (!llvm.ptr<3>) -> !llvm.struct<(i32, i32, i32, i32)>
+    %3 = "nvvm.ldmatrix"(%arg0) <{eltType = #nvvm.ld_st_matrix_elt_type<b16>, layout = #nvvm.mma_layout<col>, num = 1 : i32, shape = #nvvm.ld_st_matrix_shape<m = 8, n = 8>}> : (!llvm.ptr<3>) -> i32
+    %4 = "nvvm.ldmatrix"(%arg0) <{eltType = #nvvm.ld_st_matrix_elt_type<b16>, layout = #nvvm.mma_layout<col>, num = 2 : i32, shape = #nvvm.ld_st_matrix_shape<m = 8, n = 8>}> : (!llvm.ptr<3>) -> !llvm.struct<(i32, i32)>
+    %5 = "nvvm.ldmatrix"(%arg0) <{eltType = #nvvm.ld_st_matrix_elt_type<b16>, layout = #nvvm.mma_layout<col>, num = 4 : i32, shape = #nvvm.ld_st_matrix_shape<m = 8, n = 8>}> : (!llvm.ptr<3>) -> !llvm.struct<(i32, i32, i32, i32)>
+    %6 = "nvvm.ldmatrix"(%arg0) <{eltType = #nvvm.ld_st_matrix_elt_type<b8x16.b6x16_p32>, layout = #nvvm.mma_layout<row>, num = 1 : i32, shape = #nvvm.ld_st_matrix_shape<m = 8, n = 16>}> : (!llvm.ptr<3>) -> i32
+    %7 = "nvvm.ldmatrix"(%arg0) <{eltType = #nvvm.ld_st_matrix_elt_type<b8x16.b6x16_p32>, layout = #nvvm.mma_layout<row>, num = 2 : i32, shape = #nvvm.ld_st_matrix_shape<m = 8, n = 16>}> : (!llvm.ptr<3>) -> !llvm.struct<(i32, i32)>
+    %8 = "nvvm.ldmatrix"(%arg0) <{eltType = #nvvm.ld_st_matrix_elt_type<b8x16.b6x16_p32>, layout = #nvvm.mma_layout<row>, num = 4 : i32, shape = #nvvm.ld_st_matrix_shape<m = 8, n = 16>}> : (!llvm.ptr<3>) -> !llvm.struct<(i32, i32, i32, i32)>
+    %9 = "nvvm.ldmatrix"(%arg0) <{eltType = #nvvm.ld_st_matrix_elt_type<b8x16.b4x16_p64>, layout = #nvvm.mma_layout<row>, num = 1 : i32, shape = #nvvm.ld_st_matrix_shape<m = 8, n = 16>}> : (!llvm.ptr<3>) -> i32
+    %10 = "nvvm.ldmatrix"(%arg0) <{eltType = #nvvm.ld_st_matrix_elt_type<b8x16.b4x16_p64>, layout = #nvvm.mma_layout<row>, num = 2 : i32, shape = #nvvm.ld_st_matrix_shape<m = 8, n = 16>}> : (!llvm.ptr<3>) -> !llvm.struct<(i32, i32)>
+    %11 = "nvvm.ldmatrix"(%arg0) <{eltType = #nvvm.ld_st_matrix_elt_type<b8x16.b4x16_p64>, layout = #nvvm.mma_layout<row>, num = 4 : i32, shape = #nvvm.ld_st_matrix_shape<m = 8, n = 16>}> : (!llvm.ptr<3>) -> !llvm.struct<(i32, i32, i32, i32)>
+    %12 = "nvvm.ldmatrix"(%arg0) <{eltType = #nvvm.ld_st_matrix_elt_type<b8>, layout = #nvvm.mma_layout<col>, num = 1 : i32, shape = #nvvm.ld_st_matrix_shape<m = 16, n = 16>}> : (!llvm.ptr<3>) -> !llvm.struct<(i32, i32)>
+    %13 = "nvvm.ldmatrix"(%arg0) <{eltType = #nvvm.ld_st_matrix_elt_type<b8>, layout = #nvvm.mma_layout<col>, num = 2 : i32, shape = #nvvm.ld_st_matrix_shape<m = 16, n = 16>}> : (!llvm.ptr<3>) -> !llvm.struct<(i32, i32, i32, i32)>
+    %14 = "nvvm.ldmatrix"(%arg0) <{eltType = #nvvm.ld_st_matrix_elt_type<b8x16.b6x16_p32>, layout = #nvvm.mma_layout<col>, num = 1 : i32, shape = #nvvm.ld_st_matrix_shape<m = 16, n = 16>}> : (!llvm.ptr<3>) -> !llvm.struct<(i32, i32)>
+    %15 = "nvvm.ldmatrix"(%arg0) <{eltType = #nvvm.ld_st_matrix_elt_type<b8x16.b6x16_p32>, layout = #nvvm.mma_layout<col>, num = 2 : i32, shape = #nvvm.ld_st_matrix_shape<m = 16, n = 16>}> : (!llvm.ptr<3>) -> !llvm.struct<(i32, i32, i32, i32)>
+    %16 = "nvvm.ldmatrix"(%arg0) <{eltType = #nvvm.ld_st_matrix_elt_type<b8x16.b4x16_p64>, layout = #nvvm.mma_layout<col>, num = 1 : i32, shape = #nvvm.ld_st_matrix_shape<m = 16, n = 16>}> : (!llvm.ptr<3>) -> !llvm.struct<(i32, i32)>
+    %17 = "nvvm.ldmatrix"(%arg0) <{eltType = #nvvm.ld_st_matrix_elt_type<b8x16.b4x16_p64>, layout = #nvvm.mma_layout<col>, num = 2 : i32, shape = #nvvm.ld_st_matrix_shape<m = 16, n = 16>}> : (!llvm.ptr<3>) -> !llvm.struct<(i32, i32, i32, i32)>
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

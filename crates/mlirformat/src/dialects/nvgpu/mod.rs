@@ -1241,5 +1241,149 @@ func.func @cvt_large_bf16_to_f6(%in : vector<400xbf16>) -> vector<400xf6E3M2FN> 
 
 "#,
         }
+        accept nvgpu_dialect_cover_5 {
+            input: r#"!barrierType = !nvgpu.mbarrier.group<memorySpace = #gpu.address_space<workgroup>>
+!tokenType = !nvgpu.mbarrier.token
+!tensorMap1d = !nvgpu.tensormap.descriptor<tensor = memref<128xf32,3>,         swizzle=none,        l2promo = none,        oob = nan,  interleave = none>
+!tensorMap2d = !nvgpu.tensormap.descriptor<tensor = memref<32x8xf32,3>,       swizzle=swizzle_32b, l2promo = none,        oob = zero, interleave = none>
+!tensorMap3d = !nvgpu.tensormap.descriptor<tensor = memref<2x32x16xf32,3>,     swizzle=swizzle_64b, l2promo = l2promo_64b, oob = zero, interleave = none>
+!tensorMap4d = !nvgpu.tensormap.descriptor<tensor = memref<2x2x32x32xf32,3>,   swizzle=swizzle_128b,l2promo = l2promo_128b,oob = zero, interleave = none>
+!tensorMap5d = !nvgpu.tensormap.descriptor<tensor = memref<2x2x2x32x32xf32,3>, swizzle=none,        l2promo = none,        oob = zero, interleave = none>
+!mbarrier = !nvgpu.mbarrier.group<memorySpace = #gpu.address_space<workgroup>>
+!tensorMap1dgpuspace = !nvgpu.tensormap.descriptor<tensor = memref<128xf32, #gpu.address_space<workgroup>>,         swizzle=none,        l2promo = none,        oob = nan,  interleave = none>
+!lhsTensorMap = !nvgpu.tensormap.descriptor<tensor = memref<128x64xf16, 3>, swizzle = swizzle_128b, l2promo = none, oob = zero, interleave = none>
+!rhsTensorMap = !nvgpu.tensormap.descriptor<tensor = memref<64x64xf16, strided<[64, 1], offset: 8192>, 3>, swizzle = swizzle_128b, l2promo = none, oob = zero, interleave = none>
+!tensorMap = !nvgpu.tensormap.descriptor<tensor = memref<128x64xf16,3>, swizzle = swizzle_128b, l2promo=none, oob=zero, interleave=none>
+
+func.func @mbarrier_nocomplete() {
+  %num_threads = arith.constant 128 : index
+  %count = arith.constant 12 : index
+  %c0 = arith.constant 0 : index
+
+  %barrier = nvgpu.mbarrier.create -> !barrierType
+
+  nvgpu.mbarrier.init %barrier[%c0], %num_threads : !barrierType
+
+  %token = nvgpu.mbarrier.arrive.nocomplete %barrier[%c0], %count : !barrierType -> !tokenType
+
+  %isDone = nvgpu.mbarrier.test.wait %barrier[%c0], %token : !barrierType, !tokenType
+
+  func.return
+}
+
+func.func @mbarrier() {
+  %num_threads = arith.constant 128 : index
+  %c0 = arith.constant 0 : index
+
+  %barrier = nvgpu.mbarrier.create -> !barrierType
+
+    nvgpu.mbarrier.init %barrier[%c0], %num_threads : !barrierType
+
+  %token = nvgpu.mbarrier.arrive %barrier[%c0] : !barrierType -> !tokenType
+
+  %isDone = nvgpu.mbarrier.test.wait %barrier[%c0], %token : !barrierType, !tokenType
+
+  func.return
+}
+
+func.func @tma_fence(%tensorMap1d: !tensorMap1d) {
+  nvgpu.tma.fence.descriptor %tensorMap1d: !tensorMap1d
+  func.return
+}
+
+func.func @rcp_approx_ftz_f32(%in: vector<32x16xf32>) {
+  %out = nvgpu.rcp %in {approx = true, ftz = true} : vector<32x16xf32>
+  return
+}
+
+func.func @mbarrier_get(%barriers : !nvgpu.mbarrier.group<memorySpace = #gpu.address_space<workgroup>, num_barriers = 5>) {
+  %c2 = arith.constant 2 : index
+  nvgpu.mbarrier.get %barriers[%c2] : !nvgpu.mbarrier.group<memorySpace = #gpu.address_space<workgroup>, num_barriers = 5> -> i32
+
+  %c4 = arith.constant 4 : index
+  nvgpu.mbarrier.get %barriers[%c4] : !nvgpu.mbarrier.group<memorySpace = #gpu.address_space<workgroup>, num_barriers = 5> -> i64
+  func.return
+}
+"#,
+            custom: r#"module {
+  func.func @mbarrier_nocomplete() {
+    %c128 = arith.constant 128 : index
+    %c12 = arith.constant 12 : index
+    %c0 = arith.constant 0 : index
+    %0 = nvgpu.mbarrier.create -> <memorySpace = #gpu.address_space<workgroup>>
+    nvgpu.mbarrier.init %0[%c0], %c128 : <memorySpace = #gpu.address_space<workgroup>>
+    %1 = nvgpu.mbarrier.arrive.nocomplete %0[%c0], %c12 : <memorySpace = #gpu.address_space<workgroup>> -> !nvgpu.mbarrier.token
+    %2 = nvgpu.mbarrier.test.wait %0[%c0], %1 : <memorySpace = #gpu.address_space<workgroup>>, !nvgpu.mbarrier.token
+    return
+  }
+  func.func @mbarrier() {
+    %c128 = arith.constant 128 : index
+    %c0 = arith.constant 0 : index
+    %0 = nvgpu.mbarrier.create -> <memorySpace = #gpu.address_space<workgroup>>
+    nvgpu.mbarrier.init %0[%c0], %c128 : <memorySpace = #gpu.address_space<workgroup>>
+    %1 = nvgpu.mbarrier.arrive %0[%c0] : <memorySpace = #gpu.address_space<workgroup>> -> !nvgpu.mbarrier.token
+    %2 = nvgpu.mbarrier.test.wait %0[%c0], %1 : <memorySpace = #gpu.address_space<workgroup>>, !nvgpu.mbarrier.token
+    return
+  }
+  func.func @tma_fence(%arg0: !nvgpu.tensormap.descriptor<tensor = memref<128xf32, 3>, swizzle = none, l2promo = none, oob = nan, interleave = none>) {
+    nvgpu.tma.fence.descriptor %arg0 : <tensor = memref<128xf32, 3>, swizzle = none, l2promo = none, oob = nan, interleave = none>
+    return
+  }
+  func.func @rcp_approx_ftz_f32(%arg0: vector<32x16xf32>) {
+    %0 = nvgpu.rcp %arg0 {approx = true, ftz = true} : vector<32x16xf32>
+    return
+  }
+  func.func @mbarrier_get(%arg0: !nvgpu.mbarrier.group<memorySpace = #gpu.address_space<workgroup>, num_barriers = 5>) {
+    %c2 = arith.constant 2 : index
+    %0 = nvgpu.mbarrier.get %arg0[%c2] : <memorySpace = #gpu.address_space<workgroup>, num_barriers = 5> -> i32
+    %c4 = arith.constant 4 : index
+    %1 = nvgpu.mbarrier.get %arg0[%c4] : <memorySpace = #gpu.address_space<workgroup>, num_barriers = 5> -> i64
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "mbarrier_nocomplete"}> ({
+    %10 = "arith.constant"() <{value = 128 : index}> : () -> index
+    %11 = "arith.constant"() <{value = 12 : index}> : () -> index
+    %12 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %13 = "nvgpu.mbarrier.create"() : () -> !nvgpu.mbarrier.group<memorySpace = #gpu.address_space<workgroup>>
+    "nvgpu.mbarrier.init"(%13, %10, %12) : (!nvgpu.mbarrier.group<memorySpace = #gpu.address_space<workgroup>>, index, index) -> ()
+    %14 = "nvgpu.mbarrier.arrive.nocomplete"(%13, %12, %11) : (!nvgpu.mbarrier.group<memorySpace = #gpu.address_space<workgroup>>, index, index) -> !nvgpu.mbarrier.token
+    %15 = "nvgpu.mbarrier.test.wait"(%13, %14, %12) : (!nvgpu.mbarrier.group<memorySpace = #gpu.address_space<workgroup>>, !nvgpu.mbarrier.token, index) -> i1
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = () -> (), sym_name = "mbarrier"}> ({
+    %5 = "arith.constant"() <{value = 128 : index}> : () -> index
+    %6 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %7 = "nvgpu.mbarrier.create"() : () -> !nvgpu.mbarrier.group<memorySpace = #gpu.address_space<workgroup>>
+    "nvgpu.mbarrier.init"(%7, %5, %6) : (!nvgpu.mbarrier.group<memorySpace = #gpu.address_space<workgroup>>, index, index) -> ()
+    %8 = "nvgpu.mbarrier.arrive"(%7, %6) : (!nvgpu.mbarrier.group<memorySpace = #gpu.address_space<workgroup>>, index) -> !nvgpu.mbarrier.token
+    %9 = "nvgpu.mbarrier.test.wait"(%7, %8, %6) : (!nvgpu.mbarrier.group<memorySpace = #gpu.address_space<workgroup>>, !nvgpu.mbarrier.token, index) -> i1
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (!nvgpu.tensormap.descriptor<tensor = memref<128xf32, 3>, swizzle = none, l2promo = none, oob = nan, interleave = none>) -> (), sym_name = "tma_fence"}> ({
+  ^bb0(%arg2: !nvgpu.tensormap.descriptor<tensor = memref<128xf32, 3>, swizzle = none, l2promo = none, oob = nan, interleave = none>):
+    "nvgpu.tma.fence.descriptor"(%arg2) : (!nvgpu.tensormap.descriptor<tensor = memref<128xf32, 3>, swizzle = none, l2promo = none, oob = nan, interleave = none>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<32x16xf32>) -> (), sym_name = "rcp_approx_ftz_f32"}> ({
+  ^bb0(%arg1: vector<32x16xf32>):
+    %4 = "nvgpu.rcp"(%arg1) <{approx = true, ftz = true, rounding = #nvvm.fp_rnd_mode<none>}> : (vector<32x16xf32>) -> vector<32x16xf32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (!nvgpu.mbarrier.group<memorySpace = #gpu.address_space<workgroup>, num_barriers = 5>) -> (), sym_name = "mbarrier_get"}> ({
+  ^bb0(%arg0: !nvgpu.mbarrier.group<memorySpace = #gpu.address_space<workgroup>, num_barriers = 5>):
+    %0 = "arith.constant"() <{value = 2 : index}> : () -> index
+    %1 = "nvgpu.mbarrier.get"(%arg0, %0) : (!nvgpu.mbarrier.group<memorySpace = #gpu.address_space<workgroup>, num_barriers = 5>, index) -> i32
+    %2 = "arith.constant"() <{value = 4 : index}> : () -> index
+    %3 = "nvgpu.mbarrier.get"(%arg0, %2) : (!nvgpu.mbarrier.group<memorySpace = #gpu.address_space<workgroup>, num_barriers = 5>, index) -> i64
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

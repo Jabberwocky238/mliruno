@@ -218,5 +218,60 @@ func.func @inline_from() -> tensor<4xi32> {
 
 "#,
         }
+        accept ml_program_dialect_cover_1 {
+            input: r#"ml_program.global private mutable @global_mutable_undef : tensor<?xi32>
+ml_program.subgraph @global_load_store_tokens() -> (tensor<?xi32>, !ml_program.token) {
+  %token1 = ml_program.token
+  %0, %token2 = ml_program.global_load_graph @global_mutable_undef
+      ordering(() -> !ml_program.token) : tensor<?xi32>
+  %token3 = ml_program.global_store_graph @global_mutable_undef = %0
+      ordering(%token1, %token2 -> !ml_program.token) : tensor<?xi32>
+  %token4 = ml_program.global_store_graph @global_mutable_undef = %0
+      ordering(%token3 -> !ml_program.token) : tensor<?xi32>
+
+  ml_program.output %0, %token3 : tensor<?xi32>, !ml_program.token
+}
+
+ml_program.global private @global_same_type(dense<4> : tensor<4xi32>) : tensor<4xi32>
+ml_program.func @global_load_const() -> tensor<4xi32> {
+  %0 = ml_program.global_load_const @global_same_type : tensor<4xi32>
+  ml_program.return %0 : tensor<4xi32>
+}
+"#,
+            custom: r#"module {
+  ml_program.global private mutable @global_mutable_undef : tensor<?xi32>
+  ml_program.subgraph @global_load_store_tokens() -> (tensor<?xi32>, !ml_program.token) {
+    %0 = ml_program.token
+    %result, %produceToken = ml_program.global_load_graph @global_mutable_undef ordering(() -> !ml_program.token) : tensor<?xi32>
+    %1 = ml_program.global_store_graph @global_mutable_undef = %result ordering(%0, %produceToken -> !ml_program.token) : tensor<?xi32>
+    %2 = ml_program.global_store_graph @global_mutable_undef = %result ordering(%1 -> !ml_program.token) : tensor<?xi32>
+    ml_program.output %result, %1 : tensor<?xi32>, !ml_program.token
+  }
+  ml_program.global private @global_same_type(dense<4> : tensor<4xi32>) : tensor<4xi32>
+  ml_program.func @global_load_const() -> tensor<4xi32> {
+    %global_same_type = ml_program.global_load_const @global_same_type : tensor<4xi32>
+    ml_program.return %global_same_type : tensor<4xi32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "ml_program.global"() <{is_mutable, sym_name = "global_mutable_undef", sym_visibility = "private", type = tensor<?xi32>}> : () -> ()
+  "ml_program.subgraph"() <{function_type = () -> (tensor<?xi32>, !ml_program.token), sym_name = "global_load_store_tokens"}> ({
+    %1 = "ml_program.token"() : () -> !ml_program.token
+    %2:2 = "ml_program.global_load_graph"() <{global = @global_mutable_undef}> : () -> (tensor<?xi32>, !ml_program.token)
+    %3 = "ml_program.global_store_graph"(%2#0, %1, %2#1) <{global = @global_mutable_undef}> : (tensor<?xi32>, !ml_program.token, !ml_program.token) -> !ml_program.token
+    %4 = "ml_program.global_store_graph"(%2#0, %3) <{global = @global_mutable_undef}> : (tensor<?xi32>, !ml_program.token) -> !ml_program.token
+    "ml_program.output"(%2#0, %3) : (tensor<?xi32>, !ml_program.token) -> ()
+  }) : () -> ()
+  "ml_program.global"() <{sym_name = "global_same_type", sym_visibility = "private", type = tensor<4xi32>, value = dense<4> : tensor<4xi32>}> : () -> ()
+  "ml_program.func"() <{function_type = () -> tensor<4xi32>, sym_name = "global_load_const"}> ({
+    %0 = "ml_program.global_load_const"() <{global = @global_same_type}> : () -> tensor<4xi32>
+    "ml_program.return"(%0) : (tensor<4xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

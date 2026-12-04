@@ -4,7 +4,8 @@ together: every op of the dialect is in one of them, and one of them has nested 
 blocks and an alias.
 
 The cases are upstream's test chunks (`~/llvm-project/mlir/test`, each `// -----` split, without
-the test's directives), taken greedily: the chunk mlir-opt 23.1.5 reads and verifies that has the
+the test's directives, and each top-level op of one with the aliases and symbols it uses), taken
+greedily (small ones then put together, as long as mlir-opt takes the whole): the chunk mlir-opt 23.1.5 reads and verifies that has the
 most ops of the dialect no case has yet, until every op is in one or no chunk adds one. The
 expectations are mlir-opt's.
 
@@ -65,11 +66,20 @@ def chunks(texts, d, ops, limit):
             if "expected-error" in c or prefix not in c:
                 continue
             c = up.clean(c)
-            if len(c) > limit:
-                continue
-            named = {o for o in ops if o in c}
-            if named:
-                out.append((len(named), c))
+            pieces = [c] if len(c) <= limit else []
+            # a chunk too big, or one of a file that is one chunk: its top-level ops too
+            aliases, items = up.tops(c)
+            if len(items) > 1:
+                for it in items:
+                    if prefix in it:
+                        q = up.with_symbols(it, items)
+                        pieces.append(aliases + "\n" + q if aliases else q)
+            for q in pieces:
+                if len(q) > limit:
+                    continue
+                named = {o for o in ops if o in q}
+                if named:
+                    out.append((len(named), q))
     out.sort(key=lambda x: (-x[0], len(x[1])))
     return [c for _, c in out]
 
@@ -106,7 +116,48 @@ def work(item):
             added.append((c, custom, generic))
             missing -= new
             is_rich = is_rich or r
-    return d, added, missing, is_rich
+    return d, merged(added, limit), missing, is_rich
+
+
+def merged(added, limit):
+    """Small cases of `added` put together, up to `limit` bytes each, their aliases once, where
+    mlir-opt takes the whole; a bigger case, or one the whole is not taken with, alone"""
+    out, cur = [], []
+
+    def flush():
+        if not cur:
+            return
+        if len(cur) == 1:
+            out.append(cur[0])
+        else:
+            aliases, bodies = [], []
+            for c, _, _ in cur:
+                for line in c.split("\n"):
+                    if re.match(r"^[#!][\w$.-]+\s*=", line):
+                        if line not in aliases:
+                            aliases.append(line)
+                bodies.append("\n".join(l for l in c.split("\n") if not re.match(r"^[#!][\w$.-]+\s*=", l)).strip("\n"))
+            text = ("\n".join(aliases) + "\n\n" if aliases else "") + "\n\n".join(bodies) + "\n"
+            rc, custom, _ = run([], text)
+            rc2, generic, _ = run(["--mlir-print-op-generic"], text) if rc == 0 else (1, "", "")
+            if rc == 0 and rc2 == 0:
+                out.append((text, custom, generic))
+            else:
+                out.extend(cur)
+        cur.clear()
+
+    size = 0
+    for case in added:
+        if len(case[0]) > limit // 4:
+            out.append(case)
+            continue
+        if size + len(case[0]) > limit:
+            flush()
+            size = 0
+        cur.append(case)
+        size += len(case[0])
+    flush()
+    return out
 
 
 def main():

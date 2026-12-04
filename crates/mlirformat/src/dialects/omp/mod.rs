@@ -4642,5 +4642,301 @@ llvm.func @test_alloc_free_vector_2d_f32() -> () {
 
 "#,
         }
+        accept omp_dialect_cover_27 {
+            input: r#"func.func @omp_target_host_eval(%x : i32) {
+  omp.target kernel_type(generic) host_eval(%x -> %arg0 : i32) {
+    omp.teams num_teams(to %arg0 : i32) thread_limit(%arg0 : i32) {
+      omp.terminator
+    }
+    omp.terminator
+  }
+
+  omp.target kernel_type(spmd) host_eval(%x -> %arg0 : i32) {
+    omp.teams {
+      omp.parallel num_threads(%arg0 : i32) {
+        omp.distribute {
+          omp.wsloop {
+            omp.loop_nest (%iv) : i32 = (%arg0) to (%arg0) step (%arg0) {
+              omp.yield
+            }
+          } {omp.composite}
+        } {omp.composite}
+        omp.terminator
+      } {omp.composite}
+      omp.terminator
+    } {omp.combined}
+    omp.terminator
+  } {omp.combined}
+
+  omp.target kernel_type(spmd) host_eval(%x -> %arg0 : i32) {
+    omp.parallel num_threads(%arg0 : i32) {
+      omp.wsloop {
+        omp.loop_nest (%iv) : i32 = (%arg0) to (%arg0) step (%arg0) {
+          omp.yield
+        }
+      }
+      omp.terminator
+    } {omp.combined}
+    omp.terminator
+  } {omp.combined}
+
+  omp.target kernel_type(generic) host_eval(%x -> %arg0 : i32) {
+    omp.parallel num_threads(%arg0 : i32) {
+      omp.terminator
+    }
+    omp.terminator
+  }
+
+  omp.target kernel_type(generic) host_eval(%x -> %arg0 : i32) {
+    omp.teams {
+      omp.distribute {
+        omp.loop_nest (%iv) : i32 = (%arg0) to (%arg0) step (%arg0) {
+          omp.yield
+        }
+      }
+      omp.terminator
+    } {omp.combined}
+    omp.terminator
+  } {omp.combined}
+
+  omp.target kernel_type(spmd) host_eval(%x -> %arg0 : i32) {
+    omp.teams {
+      omp.loop {
+        omp.loop_nest (%iv) : i32 = (%arg0) to (%arg0) step (%arg0) {
+          omp.yield
+        }
+      }
+      omp.terminator
+    } {omp.combined}
+    omp.terminator
+  } {omp.combined}
+  return
+}
+
+func.func @omp_workshare_loop_wrapper(%idx : index) {
+  omp.workshare {
+    omp.workshare.loop_wrapper {
+      omp.loop_nest (%iv) : index = (%idx) to (%idx) step (%idx) {
+        omp.yield
+      }
+    }
+    omp.terminator
+  }
+  return
+}
+
+func.func @omp_workdistribute() {
+  omp.teams {
+  omp.workdistribute {
+    omp.terminator
+  }
+  omp.terminator
+  }
+  return
+}
+
+func.func @omp_declare_simd() -> () {
+  omp.declare_simd
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @omp_target_host_eval(%arg0: i32) {
+    omp.target kernel_type(generic) host_eval(%arg0 -> %arg1 : i32) {
+      omp.teams num_teams( to %arg1 : i32) thread_limit(%arg1 : i32) {
+        omp.terminator
+      }
+      omp.terminator
+    }
+    omp.target kernel_type(spmd) host_eval(%arg0 -> %arg1 : i32) {
+      omp.teams {
+        omp.parallel num_threads(%arg1 : i32) {
+          omp.distribute {
+            omp.wsloop {
+              omp.loop_nest (%arg2) : i32 = (%arg1) to (%arg1) step (%arg1) {
+                omp.yield
+              }
+            } {omp.composite}
+          } {omp.composite}
+          omp.terminator
+        } {omp.composite}
+        omp.terminator
+      } {omp.combined}
+      omp.terminator
+    } {omp.combined}
+    omp.target kernel_type(spmd) host_eval(%arg0 -> %arg1 : i32) {
+      omp.parallel num_threads(%arg1 : i32) {
+        omp.wsloop {
+          omp.loop_nest (%arg2) : i32 = (%arg1) to (%arg1) step (%arg1) {
+            omp.yield
+          }
+        }
+        omp.terminator
+      } {omp.combined}
+      omp.terminator
+    } {omp.combined}
+    omp.target kernel_type(generic) host_eval(%arg0 -> %arg1 : i32) {
+      omp.parallel num_threads(%arg1 : i32) {
+        omp.terminator
+      }
+      omp.terminator
+    }
+    omp.target kernel_type(generic) host_eval(%arg0 -> %arg1 : i32) {
+      omp.teams {
+        omp.distribute {
+          omp.loop_nest (%arg2) : i32 = (%arg1) to (%arg1) step (%arg1) {
+            omp.yield
+          }
+        }
+        omp.terminator
+      } {omp.combined}
+      omp.terminator
+    } {omp.combined}
+    omp.target kernel_type(spmd) host_eval(%arg0 -> %arg1 : i32) {
+      omp.teams {
+        omp.loop {
+          omp.loop_nest (%arg2) : i32 = (%arg1) to (%arg1) step (%arg1) {
+            omp.yield
+          }
+        }
+        omp.terminator
+      } {omp.combined}
+      omp.terminator
+    } {omp.combined}
+    return
+  }
+  func.func @omp_workshare_loop_wrapper(%arg0: index) {
+    omp.workshare {
+      omp.workshare.loop_wrapper {
+        omp.loop_nest (%arg1) : index = (%arg0) to (%arg0) step (%arg0) {
+          omp.yield
+        }
+      }
+      omp.terminator
+    }
+    return
+  }
+  func.func @omp_workdistribute() {
+    omp.teams {
+      omp.workdistribute {
+        omp.terminator
+      }
+      omp.terminator
+    }
+    return
+  }
+  func.func @omp_declare_simd() {
+    omp.declare_simd
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32) -> (), sym_name = "omp_target_host_eval"}> ({
+  ^bb0(%arg2: i32):
+    "omp.target"(%arg2) <{kernel_type = #omp<kernel_type(generic)>, operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0>}> ({
+    ^bb0(%arg12: i32):
+      "omp.teams"(%arg12, %arg12) <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 1, 0, 0, 1>}> ({
+        "omp.terminator"() : () -> ()
+      }) : (i32, i32) -> ()
+      "omp.terminator"() : () -> ()
+    }) : (i32) -> ()
+    "omp.target"(%arg2) <{kernel_type = #omp<kernel_type(spmd)>, operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0>}> ({
+    ^bb0(%arg10: i32):
+      "omp.teams"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+        "omp.parallel"(%arg10) <{operandSegmentSizes = array<i32: 0, 0, 0, 1, 0, 0>}> ({
+          "omp.distribute"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0>}> ({
+            "omp.wsloop"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0>}> ({
+              "omp.loop_nest"(%arg10, %arg10, %arg10) ({
+              ^bb0(%arg11: i32):
+                "omp.yield"() : () -> ()
+              }) : (i32, i32, i32) -> ()
+            }) {omp.composite} : () -> ()
+          }) {omp.composite} : () -> ()
+          "omp.terminator"() : () -> ()
+        }) {omp.composite} : (i32) -> ()
+        "omp.terminator"() : () -> ()
+      }) {omp.combined} : () -> ()
+      "omp.terminator"() : () -> ()
+    }) {omp.combined} : (i32) -> ()
+    "omp.target"(%arg2) <{kernel_type = #omp<kernel_type(spmd)>, operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0>}> ({
+    ^bb0(%arg8: i32):
+      "omp.parallel"(%arg8) <{operandSegmentSizes = array<i32: 0, 0, 0, 1, 0, 0>}> ({
+        "omp.wsloop"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0>}> ({
+          "omp.loop_nest"(%arg8, %arg8, %arg8) ({
+          ^bb0(%arg9: i32):
+            "omp.yield"() : () -> ()
+          }) : (i32, i32, i32) -> ()
+        }) : () -> ()
+        "omp.terminator"() : () -> ()
+      }) {omp.combined} : (i32) -> ()
+      "omp.terminator"() : () -> ()
+    }) {omp.combined} : (i32) -> ()
+    "omp.target"(%arg2) <{kernel_type = #omp<kernel_type(generic)>, operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0>}> ({
+    ^bb0(%arg7: i32):
+      "omp.parallel"(%arg7) <{operandSegmentSizes = array<i32: 0, 0, 0, 1, 0, 0>}> ({
+        "omp.terminator"() : () -> ()
+      }) : (i32) -> ()
+      "omp.terminator"() : () -> ()
+    }) : (i32) -> ()
+    "omp.target"(%arg2) <{kernel_type = #omp<kernel_type(generic)>, operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0>}> ({
+    ^bb0(%arg5: i32):
+      "omp.teams"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+        "omp.distribute"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0>}> ({
+          "omp.loop_nest"(%arg5, %arg5, %arg5) ({
+          ^bb0(%arg6: i32):
+            "omp.yield"() : () -> ()
+          }) : (i32, i32, i32) -> ()
+        }) : () -> ()
+        "omp.terminator"() : () -> ()
+      }) {omp.combined} : () -> ()
+      "omp.terminator"() : () -> ()
+    }) {omp.combined} : (i32) -> ()
+    "omp.target"(%arg2) <{kernel_type = #omp<kernel_type(spmd)>, operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0>}> ({
+    ^bb0(%arg3: i32):
+      "omp.teams"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+        "omp.loop"() <{operandSegmentSizes = array<i32: 0, 0>}> ({
+          "omp.loop_nest"(%arg3, %arg3, %arg3) ({
+          ^bb0(%arg4: i32):
+            "omp.yield"() : () -> ()
+          }) : (i32, i32, i32) -> ()
+        }) : () -> ()
+        "omp.terminator"() : () -> ()
+      }) {omp.combined} : () -> ()
+      "omp.terminator"() : () -> ()
+    }) {omp.combined} : (i32) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (index) -> (), sym_name = "omp_workshare_loop_wrapper"}> ({
+  ^bb0(%arg0: index):
+    "omp.workshare"() ({
+      "omp.workshare.loop_wrapper"() ({
+        "omp.loop_nest"(%arg0, %arg0, %arg0) ({
+        ^bb0(%arg1: index):
+          "omp.yield"() : () -> ()
+        }) : (index, index, index) -> ()
+      }) : () -> ()
+      "omp.terminator"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = () -> (), sym_name = "omp_workdistribute"}> ({
+    "omp.teams"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+      "omp.workdistribute"() ({
+        "omp.terminator"() : () -> ()
+      }) : () -> ()
+      "omp.terminator"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = () -> (), sym_name = "omp_declare_simd"}> ({
+    "omp.declare_simd"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0>}> : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }
