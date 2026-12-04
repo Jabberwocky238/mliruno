@@ -304,9 +304,8 @@ pub struct Named<'a> {
     pub results: Vec<Type<'a>>,
 }
 
-#[cfg(any())] // phase 4 2c: gated
 impl<'a> Named<'a> {
-    pub fn print<'a, O: crate::Registry<'a>>(p: &mut Printer<'_, '_, 'a, O>, props: &[(&str, Option<&Attribute<'_>>)], attrs: &[NamedAttr<'_>], inputs: (&[ValueId], &[Type<'_>]), outputs: (&[ValueId], &[Type<'_>]), results: &[Type<'_>], elide: &[&str]) -> fmt::Result {
+    pub fn print<O: crate::Registry<'a>>(p: &mut Printer<'_, '_, 'a, O>, props: &[(&str, Option<&Attribute<'_>>)], attrs: &[NamedAttr<'_>], inputs: (&[ValueId], &[Type<'_>]), outputs: (&[ValueId], &[Type<'_>]), results: &[Type<'_>], elide: &[&str]) -> fmt::Result {
         let mut all: Vec<NamedAttr<'_>> = props.iter().filter_map(|(n, v)| v.map(|v| NamedAttr { name: Str::Borrowed(n), value: Some(v.clone()) })).collect();
         all.extend(attrs.iter().cloned());
         all.sort_by(|x, y| x.name.cmp(&y.name));
@@ -457,7 +456,6 @@ impl<'o, 'a> RegionBuilder<'o, 'a> {
 
 pub(super) struct Dst;
 
-#[cfg(any())] // phase 4 2c: gated
 impl Dst {
     pub(super) fn print_dense<'a, O: crate::Registry<'a>>(p: &mut Printer<'_, '_, 'a, O>, name: &str, a: &Attribute<'_>) -> fmt::Result {
         match a {
@@ -540,8 +538,9 @@ impl Dst {
                 if i > 0 {
                     p.write_str(", ")?;
                 }
-                p.value(a.value)?;
-                write!(p, ": {}", a.ty)?;
+                p.value(*a)?;
+                let ty = p.ssa().value_type(*a);
+                write!(p, ": {ty}")?;
             }
             p.write_str(") ")?;
             p.region(r, false)
