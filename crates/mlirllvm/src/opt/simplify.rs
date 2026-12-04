@@ -50,6 +50,12 @@ pub fn simplify(q: &Query<'_>, i: InstId) -> Option<Value> {
         }
         Op::ExtractValue(idx) => q.extract_value(&a[0], idx),
         Op::InsertValue(idx) => insert_value(&a[0], &a[1], idx),
+        // constant folding of an intrinsic's call (ConstantFoldCall)
+        Op::Call(c) if !c.attrs.func.iter().any(|w| w == "nobuiltin" || w == "strictfp") => {
+            let Value::Const(Constant { kind: ConstKind::Global(name), .. }) = &a[0] else { return None };
+            let args: Vec<Constant> = a[1..].iter().map(|v| v.as_const().cloned()).collect::<Option<_>>()?;
+            fold::call(name, &args, &inst.ty).map(Value::Const)
+        }
         _ => None,
     }
 }
@@ -947,9 +953,33 @@ pub(super) fn zero_kind(ty: &Type) -> ConstKind {
     }
 }
 
+/// The intrinsics with neither memory effects nor a way not to return (`memory(none)`,
+/// `nounwind`, `willreturn`): a call of one is dead when unused.
+const PURE_INTRINSICS: &[&str] = &[
+    "sin", "cos", "tan", "sinh", "cosh", "tanh", "asin", "acos", "atan", "atan2", "exp", "exp2",
+    "exp10", "log", "log2", "log10", "sqrt", "pow", "fabs", "floor", "ceil", "trunc", "rint",
+    "nearbyint", "round", "roundeven", "copysign", "minnum", "maxnum", "minimum", "maximum", "fma",
+    "fmuladd", "ctpop", "ctlz", "cttz", "bswap", "abs", "smin", "smax", "umin", "umax", "fshl",
+    "fshr",
+];
+
+/// Whether a call is of one of [`PURE_INTRINSICS`].
+fn pure_call(inst: &Inst) -> bool {
+    match (&inst.op, inst.args.first()) {
+        (Op::Call(_), Some(Value::Const(Constant { kind: ConstKind::Global(n), .. }))) => n
+            .strip_prefix("llvm.")
+            .and_then(|r| r.split_once('.'))
+            .is_some_and(|(base, _)| PURE_INTRINSICS.contains(&base)),
+        _ => false,
+    }
+}
+
 /// Whether an instruction could go were it unused (LLVM's `wouldInstructionBeTriviallyDead`):
-/// no side effect (a call is taken to have one), not a terminator.
+/// no side effect (a call is taken to have one unless of a pure intrinsic), not a terminator.
 pub fn removable(inst: &Inst) -> bool {
+    if pure_call(inst) {
+        return true;
+    }
     match &inst.op {
         Op::Load {
             volatile, atomic, ..

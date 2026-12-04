@@ -132,4 +132,13 @@ mod tests {
             include_str!("../../tests/opt/instsimplify/phi.expected.ll"),
         );
     }
+
+    #[test]
+    fn libm_calls() {
+        check(
+            "instsimplify",
+            include_str!("../../tests/opt/instsimplify/libm.ll"),
+            include_str!("../../tests/opt/instsimplify/libm.expected.ll"),
+        );
+    }
 }

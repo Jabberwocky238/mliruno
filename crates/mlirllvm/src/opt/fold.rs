@@ -390,3 +390,63 @@ pub fn fneg(v: &Constant) -> Option<Constant> {
     }
     make_float(&v.ty, -float(v)?)
 }
+
+/// A call of the libm intrinsic `name` (`llvm.sin.f64`, ...) on constants (LLVM's
+/// `ConstantFoldScalarCall1` / `2` with `ConstantFoldFP`): the host's libm in double precision,
+/// rounded to the call's type; `float` and `double` only, and not when libm would raise an
+/// exception other than inexact (a NaN, an overflow, an underflow).
+#[cfg(feature = "std")]
+pub fn call(name: &str, args: &[Constant], ty: &Type) -> Option<Constant> {
+    let base = name.strip_prefix("llvm.")?.rsplit_once('.')?.0;
+    let x: alloc::vec::Vec<f64> = args.iter().map(float).collect::<Option<_>>()?;
+    if x.iter().any(|v| !v.is_finite()) {
+        return None;
+    }
+    let r = match (base, x.as_slice()) {
+        ("log" | "log2" | "log10", &[0.0]) => f64::NEG_INFINITY,
+        ("log" | "log2" | "log10", &[a]) if a < 0.0 => return nan(ty),
+        ("log" | "log2" | "log10", &[1.0]) => 0.0,
+        ("log", &[a]) => libm(a.ln(), &x)?,
+        ("log2", &[a]) => libm(a.log2(), &x)?,
+        ("log10", &[a]) => libm(a.log10(), &x)?,
+        ("exp", &[a]) => libm(a.exp(), &x)?,
+        ("exp2", &[a]) => libm(2f64.powf(a), &x)?,
+        ("exp10", &[a]) => libm(10f64.powf(a), &x)?,
+        ("sin", &[a]) => libm(a.sin(), &x)?,
+        ("cos", &[a]) => libm(a.cos(), &x)?,
+        ("sinh", &[a]) => libm(a.sinh(), &x)?,
+        ("cosh", &[a]) => libm(a.cosh(), &x)?,
+        ("atan", &[a]) if a == 0.0 => a,
+        ("atan", &[a]) => libm(a.atan(), &x)?,
+        ("sqrt", &[a]) => libm(a.sqrt(), &x)?,
+        // a power of two to an integer power is exact: no underflow when subnormal
+        ("pow", &[a, b]) if a > 0.0 && a.to_bits() & ((1 << 52) - 1) == 0 && b.fract() == 0.0 && a.powf(b).is_subnormal() => a.powf(b),
+        ("pow", &[a, b]) => libm(a.powf(b), &x)?,
+        _ => return None,
+    };
+    make_float(ty, r)
+}
+
+/// The default quiet NaN of `ty` (LLVM's `ConstantFP::getNaN`).
+#[cfg(feature = "std")]
+fn nan(ty: &Type) -> Option<Constant> {
+    match ty {
+        Type::Float(FloatKind::Double) => Some(Constant::float(FloatKind::Double, 0x7ff8_0000_0000_0000)),
+        Type::Float(FloatKind::Float) => Some(Constant::float(FloatKind::Float, 0x7fc0_0000)),
+        _ => None,
+    }
+}
+
+/// A libm result `r` of the finite `args`, unless it raised an exception: invalid (a NaN),
+/// overflow or division by zero (an infinity), underflow (a subnormal, or a zero of nonzero
+/// arguments).
+#[cfg(feature = "std")]
+fn libm(r: f64, args: &[f64]) -> Option<f64> {
+    let underflow = r.is_subnormal() || (r == 0.0 && args.iter().all(|&a| a != 0.0));
+    (r.is_finite() && !underflow).then_some(r)
+}
+
+#[cfg(not(feature = "std"))]
+pub fn call(_: &str, _: &[Constant], _: &Type) -> Option<Constant> {
+    None
+}
