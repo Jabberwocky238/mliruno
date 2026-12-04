@@ -413,6 +413,10 @@ impl<'p, 'd> Printer<'p, 'd> {
             // mlir-opt writes a number as its value prints, not as it was read (`1.0` → `1.000000e+00`)
             let mut own = op.clone();
             own.properties = own.properties.as_ref().map(canonical_attr);
+            // the properties as MLIR's DictionaryAttr keeps them: by name
+            if let Some(Attribute::Dict(xs)) = &mut own.properties {
+                xs.sort_by(|a, b| a.name.cmp(&b.name));
+            }
             for a in &mut own.attributes {
                 a.value = a.value.as_ref().map(canonical_attr);
             }
@@ -1037,7 +1041,15 @@ fn escaped(lit: &str) -> String {
 /// dictionaries
 fn canonical_attr<'a>(a: &Attribute<'a>) -> Attribute<'a> {
     match a {
-        Attribute::Array(xs) => Attribute::Array(xs.iter().map(canonical_attr).collect()),
+        // an element's `: i64` MLIR elides (`AttrTypeElision::May`)
+        Attribute::Array(xs) => Attribute::Array(
+            xs.iter()
+                .map(|x| match canonical_attr(x) {
+                    Attribute::Int { lit, ty: Some(Type::Integer { width: 64, signedness: Signedness::Signless }) } => Attribute::Int { lit, ty: None },
+                    x => x,
+                })
+                .collect(),
+        ),
         Attribute::Dict(xs) => Attribute::Dict(xs.iter().map(|n| NamedAttr { name: n.name.clone(), value: n.value.as_ref().map(canonical_attr) }).collect()),
         // MLIR keeps a map's expressions, not their text: dims and symbols renamed in order,
         // the expressions as its builder simplifies them

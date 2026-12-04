@@ -2062,6 +2062,9 @@ const DIRECTIVES: &[(&str, Directive)] = &[
     ("EmitCGlobalOpTypeAndInitialValue", Directive { parse: emitc_global_parse, print: emitc_global_print, ahead: never_ahead }),
     ("EmitCFieldOpTypeAndInitialValue", Directive { parse: emitc_global_parse, print: emitc_global_print, ahead: never_ahead }),
     ("DependVarList", Directive { parse: depend_parse, print: depend_print, ahead: never_ahead }),
+    ("AlignedClause", Directive { parse: aligned_parse, print: aligned_print, ahead: never_ahead }),
+    ("LinearClause", Directive { parse: linear_parse, print: linear_print, ahead: never_ahead }),
+    ("UniformClause", Directive { parse: uniform_parse, print: uniform_print, ahead: never_ahead }),
     ("SwitchOpCases", Directive { parse: switch_cases_parse, print: switch_cases_print, ahead: never_ahead }),
     ("MultitileSizesTypes", Directive { parse: one_to_all_parse, print: one_to_all_print, ahead: never_ahead }),
     ("ContinuousTileSizeTypes", Directive { parse: one_to_all_parse, print: one_to_all_print, ahead: never_ahead }),
@@ -4440,6 +4443,145 @@ fn depend_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Pri
             p.value(*x).map_err(io)?;
             write!(p, " : {t}").map_err(io)?;
         }
+    }
+    Ok(())
+}
+
+/// OpenMP's `aligned` list: `%v : t -> 64 : i64, ..`, the alignments one array attribute
+fn aligned_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [vars, tys, aligns] = at(p, fields::<3>(f, "AlignedClause", args))?;
+    let (mut vs, mut ts, mut als) = (Vec::new(), Vec::new(), Vec::new());
+    loop {
+        vs.push(p.value()?);
+        p.expect(":")?;
+        ts.push(p.ty()?);
+        p.expect("->")?;
+        als.push(p.attr()?);
+        if !p.eat(",") {
+            break;
+        }
+    }
+    r.set_values(vars, vs);
+    r.bind(tys.name, ts);
+    r.set(aligns, Attribute::Array(als));
+    Ok(())
+}
+
+fn aligned_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [vars, tys, aligns] = fields::<3>(f, "AlignedClause", args)?;
+    let (vs, ts) = (v.values(vars)?, v.types(tys)?);
+    let als = match v.prop(aligns)?.as_deref() {
+        Some(Attribute::Array(a)) => a.clone(),
+        _ => Vec::new(),
+    };
+    if als.len() != vs.len() {
+        return Err(Error("custom<AlignedClause>: as many alignments as variables".into()));
+    }
+    for (k, ((x, t), a)) in vs.iter().zip(ts).zip(&als).enumerate() {
+        if k > 0 {
+            p.write_str(", ").map_err(io)?;
+        }
+        p.value(*x).map_err(io)?;
+        write!(p, " : {t} -> {a}").map_err(io)?;
+        // MLIR prints each alignment alone, its `: i64` kept
+        if matches!(a, Attribute::Int { ty: None, .. }) {
+            p.write_str(" : i64").map_err(io)?;
+        }
+    }
+    Ok(())
+}
+
+/// OpenMP's `linear` list: `%v : t = %step : s`, or that in `val(..)`, `ref(..)`, `uval(..)`; the
+/// modifiers one array attribute, `unit` where there is none
+fn linear_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [vars, tys, steps, step_tys, mods] = at(p, fields::<5>(f, "LinearClause", args))?;
+    let (mut vs, mut ts, mut ss, mut sts, mut ms) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    loop {
+        let m = ["val", "ref", "uval"].into_iter().find(|kw| p.eat_kw(kw));
+        if m.is_some() {
+            p.expect("(")?;
+        }
+        vs.push(p.value()?);
+        p.expect(":")?;
+        ts.push(p.ty()?);
+        p.expect("=")?;
+        ss.push(p.value()?);
+        p.expect(":")?;
+        sts.push(p.ty()?);
+        ms.push(match m {
+            Some(kw) => {
+                p.expect(")")?;
+                match Parser::read(&format!("#omp<linear_modifier({kw})>"), |q| q.attr()) {
+                    Ok(a) => a.owned(),
+                    Err(e) => return p.err(format!("{e:?}")),
+                }
+            }
+            None => Attribute::Unit,
+        });
+        if !p.eat(",") {
+            break;
+        }
+    }
+    r.set_values(vars, vs);
+    r.bind(tys.name, ts);
+    r.set_values(steps, ss);
+    r.bind(step_tys.name, sts);
+    r.set(mods, Attribute::Array(ms));
+    Ok(())
+}
+
+fn linear_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [vars, tys, steps, step_tys, mods] = fields::<5>(f, "LinearClause", args)?;
+    let (vs, ts, ss, sts) = (v.values(vars)?, v.types(tys)?, v.values(steps)?, v.types(step_tys)?);
+    let ms = match v.prop(mods)?.as_deref() {
+        Some(Attribute::Array(m)) => m.clone(),
+        _ => Vec::new(),
+    };
+    for (k, (((x, t), s), st)) in vs.iter().zip(ts).zip(ss).zip(sts).enumerate() {
+        if k > 0 {
+            p.write_str(", ").map_err(io)?;
+        }
+        let m = ms.get(k).map(|m| alloc::format!("{m}"));
+        let kw = m.as_deref().and_then(|m| m.strip_prefix("#omp<linear_modifier(")).and_then(|m| m.strip_suffix(")>"));
+        if let Some(kw) = kw {
+            write!(p, "{kw}(").map_err(io)?;
+        }
+        p.value(*x).map_err(io)?;
+        write!(p, " : {t} = ").map_err(io)?;
+        p.value(*s).map_err(io)?;
+        write!(p, " : {st}").map_err(io)?;
+        if kw.is_some() {
+            p.write_char(')').map_err(io)?;
+        }
+    }
+    Ok(())
+}
+
+/// OpenMP's `uniform` list: `%v : t, ..`
+fn uniform_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [vars, tys] = at(p, fields::<2>(f, "UniformClause", args))?;
+    let (mut vs, mut ts) = (Vec::new(), Vec::new());
+    loop {
+        vs.push(p.value()?);
+        p.expect(":")?;
+        ts.push(p.ty()?);
+        if !p.eat(",") {
+            break;
+        }
+    }
+    r.set_values(vars, vs);
+    r.bind(tys.name, ts);
+    Ok(())
+}
+
+fn uniform_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [vars, tys] = fields::<2>(f, "UniformClause", args)?;
+    for (k, (x, t)) in v.values(vars)?.iter().zip(v.types(tys)?).enumerate() {
+        if k > 0 {
+            p.write_str(", ").map_err(io)?;
+        }
+        p.value(*x).map_err(io)?;
+        write!(p, " : {t}").map_err(io)?;
     }
     Ok(())
 }
