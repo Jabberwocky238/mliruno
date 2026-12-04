@@ -1119,17 +1119,6 @@ impl<'a, 'd> Parser<'a, 'd> {
         let n = if named != 0 { named as usize } else { typed };
         op.results = (0..n).map(|_| self.ir.value(self.seg)).collect();
         self.name_results(&op.results, &results);
-        // the op's own names for results read under numbers (as MLIR's printer gives them)
-        if results.iter().all(|d| d.name.bytes().all(|c| c.is_ascii_digit()))
-            && let Some(t) = self.opt.template(&op.name)
-        {
-            for (v, name) in op.results.iter().zip((t.result_names)(&op)) {
-                if let Some(name) = name.filter(|n| !n.is_empty()) {
-                    let head = self.ir.names.head(self.seg, Str::Owned(name));
-                    self.ir.names.name(*v, Some(Name { head, index: None }));
-                }
-            }
-        }
         if op.loc.is_none() {
             op.loc = self.file_loc(start);
         }

@@ -21,6 +21,15 @@ pub struct OpArgs {
     /// `kinds(operands = [K::Integer, ..], results = [K::Index])`: the kind of each operand's and
     /// result's type ODS asks for
     kinds: (Option<Vec<syn::Expr>>, Option<Vec<syn::Expr>>),
+    /// `asm_name = "alloc"`: the name the custom form gives the first result (MLIR's
+    /// `getAsmResultNames`)
+    asm_name: Option<LitStr>,
+    /// `asm_names = f`: `fn(&Operation<'_>) -> Vec<Option<String>>`, each result's name where one
+    /// starts a group
+    asm_names: Option<syn::Path>,
+    /// `asm_arg_names = f`: `fn(&Operation<'_>, region, args) -> Vec<Option<String>>`, the names of
+    /// a region's entry arguments (MLIR's `getAsmBlockArgumentNames`)
+    asm_arg_names: Option<syn::Path>,
 }
 
 /// One trait of `traits(..)`: a name, and the parameter of one that takes one
@@ -200,6 +209,18 @@ impl OpArgs {
             None => quote!(::core::option::Option::None),
         };
         let (ins, outs) = (kinds(&self.kinds.0), kinds(&self.kinds.1));
+        let asm_name = match &self.asm_name {
+            Some(n) => quote!(::core::option::Option::Some(#n)),
+            None => quote!(::core::option::Option::None),
+        };
+        let asm_names = match &self.asm_names {
+            Some(f) => quote!(::core::option::Option::Some(#f as fn(&::mlirformat::Operation<'_>) -> ::mlirformat::AsmNamed)),
+            None => quote!(::core::option::Option::None),
+        };
+        let asm_args = match &self.asm_arg_names {
+            Some(f) => quote!(::core::option::Option::Some(#f as fn(&::mlirformat::Operation<'_>, usize, usize) -> ::mlirformat::AsmNamed)),
+            None => quote!(::core::option::Option::None),
+        };
         quote! {
             ods: {
                 #[allow(unused_imports)]
@@ -216,13 +237,14 @@ impl OpArgs {
                 use ::mlirformat::OdsKind as K;
                 #outs
             },
+            asm: ::mlirformat::AsmNames { name: #asm_name, results: #asm_names, args: #asm_args },
         }
     }
 }
 
 impl Parse for OpArgs {
     fn parse(input: ParseStream) -> syn::Result<Self> {
-        let mut a = Self { name: input.parse()?, format: None, results: Vec::new(), custom: false, segments: None, traits: Vec::new(), effects: None, ods: Vec::new(), kinds: (None, None) };
+        let mut a = Self { name: input.parse()?, format: None, results: Vec::new(), custom: false, segments: None, traits: Vec::new(), effects: None, ods: Vec::new(), kinds: (None, None), asm_name: None, asm_names: None, asm_arg_names: None };
         while input.parse::<Option<Token![,]>>()?.is_some() && !input.is_empty() {
             let key: Ident = input.parse()?;
             match key.to_string().as_str() {
@@ -287,7 +309,19 @@ impl Parse for OpArgs {
                     input.parse::<Token![=]>()?;
                     a.segments = Some(input.parse()?);
                 }
-                _ => return Err(Error::new(key.span(), "expected `format = \"...\"`, `results(...)`, `segments = \"...\"`, `traits(..)`, `effects(..)` or `custom`")),
+                "asm_name" => {
+                    input.parse::<Token![=]>()?;
+                    a.asm_name = Some(input.parse()?);
+                }
+                "asm_names" => {
+                    input.parse::<Token![=]>()?;
+                    a.asm_names = Some(input.parse()?);
+                }
+                "asm_arg_names" => {
+                    input.parse::<Token![=]>()?;
+                    a.asm_arg_names = Some(input.parse()?);
+                }
+                _ => return Err(Error::new(key.span(), "expected `format = \"...\"`, `results(...)`, `segments = \"...\"`, `traits(..)`, `effects(..)`, `ods(..)`, `kinds(..)`, `asm_name = \"..\"`, `asm_names = f`, `asm_arg_names = f` or `custom`")),
             }
         }
         Ok(a)
