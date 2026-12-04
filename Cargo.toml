@@ -43,7 +43,6 @@ members = [
     "crates/macros",
     "crates/mlircontext",
     "crates/mlirformat",
-    "crates/mlirformat/macros",
     "crates/mlirbytecode",
     "crates/mlirpass",
     "crates/mlirpass/macros",

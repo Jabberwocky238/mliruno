@@ -17,7 +17,7 @@ smallvec = { version = "1.15", default-features = false, features = ["union", "c
 
 [dev-dependencies]
 # The macros that declare a dialect and a set of dialects, for the tests' op sets.
-mliruno-macros = "=0.1.0"
+mliruno-macros = "=0.1.1"
 # The invariant test runs its SSAs on both executors.
 moremath = { version = "=0.2.3", default-features = false, features = ["std"] }
 
