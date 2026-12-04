@@ -2308,6 +2308,29 @@ fn canonical_di(text: &str) -> String {
     out
 }
 
+/// The scalar `DefaultValuedParameter`s of the dialect attributes written `struct(params)` (the
+/// dialects' *AttrDefs.td): not printed at their default
+const STRUCT_DEFAULTS: &[(&str, &[(&str, &str)])] = &[
+    ("#llvm.tbaa_tag", &[("constant", "false")]),
+    ("#llvm.vec_type_hint", &[("is_signed", "false")]),
+    ("#llvm.dereferenceable", &[("mayBeNull", "false")]),
+    ("#acc.declare", &[("implicit", "false")]),
+    ("#spirv.resource_limits", &[("max_compute_shared_memory_size", "16384"), ("max_compute_workgroup_invocations", "128"), ("subgroup_size", "32")]),
+    ("#omp.atomic_control", &[("ignore_denormal_mode", "false"), ("fine_grained_memory", "false"), ("remote_memory", "false")]),
+    (
+        "#omp.flags",
+        &[
+            ("debug_kind", "0"),
+            ("assume_teams_oversubscription", "false"),
+            ("assume_threads_oversubscription", "false"),
+            ("assume_no_thread_state", "false"),
+            ("assume_no_nested_parallelism", "false"),
+            ("no_gpu_lib", "false"),
+            ("openmp_device_version", "50"),
+        ],
+    ),
+];
+
 /// The `<k=v, ..>` of a dialect attribute (`#ns.name<..>`, or one written without its name after
 /// `= `) whose every entry is `key = value`: written with ` = `, as `struct(params)` prints them
 fn canonical_struct_params(text: &str) -> String {
@@ -2335,7 +2358,15 @@ fn canonical_struct_params(text: &str) -> String {
                         (!k.is_empty() && !v.is_empty() && k.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')).then_some((k, v))
                     })
                     .collect();
-                if let Some(pairs) = pairs.filter(|ps| !ps.is_empty()) {
+                if let Some(mut pairs) = pairs.filter(|ps| !ps.is_empty()) {
+                    if named && let Some((_, defaults)) = STRUCT_DEFAULTS.iter().find(|(n, _)| head[word_start - 1..] == **n) {
+                        pairs.retain(|kv| !defaults.contains(kv));
+                        // in declared order, where the table names every parameter of theirs
+                        let at = |k: &str| defaults.iter().position(|(n, _)| *n == k);
+                        if pairs.iter().all(|(k, _)| at(k).is_some()) {
+                            pairs.sort_by_key(|(k, _)| at(k));
+                        }
+                    }
                     out.push_str(&text[from..=i]);
                     let parts: Vec<String> = pairs.iter().map(|(k, v)| format!("{k} = {}", canonical_struct_params(v))).collect();
                     out.push_str(&parts.join(", "));
