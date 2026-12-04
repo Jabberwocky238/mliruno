@@ -41,6 +41,8 @@ mod r#type;
 pub use r#type::*;
 mod types;
 pub use types::*;
+mod _verify;
+pub(crate) use _verify::Pdl as Rules;
 
 /// The `pdl` dialect.
 #[mlir::dialect(

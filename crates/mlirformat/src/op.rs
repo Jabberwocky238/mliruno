@@ -1900,6 +1900,8 @@ impl MlirOpt {
         opt.load(arith::ArithDialect);
         #[cfg(feature = "dialect.func")]
         opt.load(func::FuncDialect);
+        #[cfg(feature = "dialect.func")]
+        opt.rules(crate::dialects::func::Rules);
         #[cfg(feature = "dialect.cf")]
         opt.load(cf::CfDialect);
         opt.load(builtin::BuiltinDialect);
@@ -1937,12 +1939,16 @@ impl MlirOpt {
         opt.rules(crate::dialects::memref::Rules);
         #[cfg(feature = "dialect.pdl")]
         opt.load(pdl::PdlDialect);
+        #[cfg(feature = "dialect.pdl")]
+        opt.rules(crate::dialects::pdl::Rules);
         #[cfg(feature = "dialect.scf")]
         opt.load(scf::ScfDialect);
         #[cfg(feature = "dialect.scf")]
         opt.rules(crate::dialects::scf::Rules);
         #[cfg(feature = "dialect.shape")]
         opt.load(shape::ShapeDialect);
+        #[cfg(feature = "dialect.shape")]
+        opt.rules(crate::dialects::shape::Rules);
         #[cfg(feature = "dialect.tensor")]
         opt.load(tensor::TensorDialect);
         #[cfg(feature = "dialect.spirv")]
@@ -2001,6 +2007,8 @@ impl MlirOpt {
         opt.rules(crate::dialects::r#async::Rules);
         #[cfg(feature = "dialect.irdl")]
         opt.load(irdl::IrdlDialect);
+        #[cfg(feature = "dialect.irdl")]
+        opt.rules(crate::dialects::irdl::Rules);
         #[cfg(feature = "dialect.ml_program")]
         opt.load(ml_program::MlProgramDialect);
         #[cfg(feature = "dialect.mpi")]
@@ -2025,6 +2033,8 @@ impl MlirOpt {
         opt.load(smt::SmtDialect);
         #[cfg(feature = "dialect.sparse_tensor")]
         opt.load(sparse_tensor::SparseTensorDialect);
+        #[cfg(feature = "dialect.sparse_tensor")]
+        opt.rules(crate::dialects::sparse_tensor::Rules);
         #[cfg(feature = "dialect.transform")]
         opt.load(transform::TransformDialect);
         #[cfg(feature = "dialect.vcix")]

@@ -8,6 +8,20 @@ pub(crate) struct Vector;
 
 impl Vector {
     fn why(v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), String> {
+        let typed = op.ty.inputs.len() == op.operands.len() && op.ty.results.len() == op.results.len();
+        if op.name == "vector.create_mask"
+            && op.operands.len() != 1
+            && matches!(op.ty.results.first(), Some(crate::Type::Shaped(s)) if s.shape.as_ref().is_some_and(|d| d.is_empty()))
+        {
+            return Err("must specify exactly one operand for 0-D create_mask".into());
+        }
+        if op.name == "vector.from_elements"
+            && typed
+            && let Some(r) = op.ty.results.first()
+            && (r.element_count() != Some(op.operands.len()) || op.ty.inputs.iter().any(|t| t != r.element_type()))
+        {
+            return Err("failed to verify that shaped type 'dest' matches 'elements' element count and types".into());
+        }
         // the ops of `requires N indices`: the operand groups of the memref and of its indices
         let at = match &*op.name {
             "vector.load" | "vector.maskedload" | "vector.maskedstore" | "vector.gather" | "vector.scatter" | "vector.expandload" | "vector.compressstore" => (0, 1),

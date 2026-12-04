@@ -43,6 +43,8 @@ mod regions;
 pub use regions::*;
 mod results;
 pub use results::*;
+mod _verify;
+pub(crate) use _verify::Irdl as Rules;
 mod r#type;
 pub use r#type::*;
 

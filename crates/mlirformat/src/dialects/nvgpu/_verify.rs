@@ -8,6 +8,14 @@ pub(crate) struct Nvgpu;
 
 impl Nvgpu {
     fn why(v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), String> {
+        if matches!(&*op.name, "nvgpu.extf" | "nvgpu.truncf")
+            && let (Some(a), Some(b)) = (op.ty.inputs.first(), op.ty.results.first())
+        {
+            let vector = |t: &crate::Type<'_>| matches!(t, crate::Type::Shaped(s) if s.kind == crate::ShapedKind::Vector);
+            if vector(a) != vector(b) {
+                return Err(format!("input and output must both be scalars or both be vectors, got '{a}' and '{b}'"));
+            }
+        }
         if op.name == "nvgpu.device_async_copy" {
             if let Some((rank, n)) = crate::op::index_count_mismatch(v, op, 2, 3) {
                 return Err(format!("expected {rank} source indices, got {n}"));

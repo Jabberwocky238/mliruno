@@ -98,6 +98,8 @@ mod value_of;
 pub use value_of::*;
 mod with_shape;
 pub use with_shape::*;
+mod _verify;
+pub(crate) use _verify::Shape as Rules;
 mod r#yield;
 pub use r#yield::*;
 

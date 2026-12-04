@@ -42,6 +42,17 @@ impl Omp {
     fn why(v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), String> {
         let Some(sizes) = Self::sizes(v, op) else { return Ok(()) };
         let size = |name: &str| sizes.iter().find(|(n, _)| *n == name).map_or(0, |(_, k)| *k);
+        if op.name == "omp.tile" {
+            if size("applyees") == 0 {
+                return Err("must apply to at least one loop".into());
+            }
+            if size("sizes") != size("applyees") {
+                return Err("there must be one tile size for each applyee".into());
+            }
+        }
+        if op.name == "omp.fuse" && size("applyees") < 2 {
+            return Err("must apply to at least two loops".into());
+        }
         if ALLOCATE.contains(&&*op.name) && size("allocate_vars") != size("allocator_vars") {
             // (MLIR's `emitError`, not `emitOpError`)
             return Err("expected equal sizes for allocate and allocator variables".into());
