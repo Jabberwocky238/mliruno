@@ -285,6 +285,32 @@ impl XeGpu {
         Ok(())
     }
 
+    /// `StoreNdOp::verify`: the value's shape against the tensor descriptor's
+    fn store_nd(op: &Operation<'_>) -> Result<(), String> {
+        let (Some(val), Some(desc)) = (op.ty.inputs.first(), op.ty.inputs.get(1)) else { return Ok(()) };
+        let Some(v) = Self::dims(val) else { return Ok(()) };
+        let text = desc.to_string();
+        let Some(body) = text.trim().strip_prefix("!xegpu.tensor_desc<").and_then(|b| b.strip_suffix('>')) else { return Ok(()) };
+        let first = body.split(',').next().unwrap_or("");
+        let Some(t) = first.rsplit_once('x').map(|(d, _)| d).map(|d| d.split('x').map(|x| x.trim().parse::<i64>().ok()).collect::<Option<Vec<i64>>>()) else { return Ok(()) };
+        let Some(t) = t else { return Ok(()) };
+        let shape = |d: &[i64]| alloc::format!("[{}]", d.iter().map(|x| alloc::format!("{x}")).collect::<Vec<_>>().join(", "));
+        let (te, ve): (i64, i64) = (t.iter().product(), v.iter().product());
+        if v.len() == 1 && ve < te {
+            if body.contains("layout") {
+                return Err("TensorDesc doesn't need LayoutAttr for SIMT code".into());
+            }
+            if te % ve != 0 {
+                return Err(alloc::format!("Value shape {} is not a valid distribution for tensor descriptor '{text}'", shape(&v)));
+            }
+            return Ok(());
+        }
+        if t != v && !body.contains("array_length") {
+            return Err(alloc::format!("Value shape {} is not consistent with tensor descriptor '{text}'", shape(&v)));
+        }
+        Ok(())
+    }
+
     fn op_why(op: &Operation<'_>) -> Result<(), String> {
         let typed = op.ty.inputs.len() == op.operands.len();
         let name = op.name.strip_prefix("xegpu.").unwrap_or("");
@@ -312,6 +338,9 @@ impl XeGpu {
                 {
                     return Err("Mismatched ranks between offsets and tensor descriptor".into());
                 }
+                if name == "store_nd" {
+                    Self::store_nd(op)?;
+                }
             }
             "prefetch" if typed => {
                 let int = matches!(op.ty.inputs.first(), Some(Type::Integer { .. }));
@@ -332,6 +361,69 @@ impl XeGpu {
             "dpas" | "dpas_mx" if typed => {
                 if let (Some(a), Some(b), Some(r)) = (op.ty.inputs.first().and_then(Self::dims), op.ty.inputs.get(1).and_then(Self::dims), op.ty.results.first().and_then(Self::dims)) {
                     Self::dpas(&a, &b, &r)?;
+                }
+            }
+            "load" | "store" if typed && op.ty.results.len() == op.results.len() => {
+                let (value, offsets, mask) = if name == "load" { (op.ty.results.first(), op.ty.inputs.get(1), op.ty.inputs.get(2)) } else { (op.ty.inputs.first(), op.ty.inputs.get(2), op.ty.inputs.get(3)) };
+                let int = |n: &str| match crate::op::prop(op, n) {
+                    Some(Attribute::Int { lit, .. }) => lit.trim().parse::<i64>().ok(),
+                    _ => None,
+                };
+                if let Some(size) = int("contiguity") {
+                    let Some(inner) = offsets.and_then(Self::dims).and_then(|d| d.last().copied()) else {
+                        return Err("contiguity requires vector offsets (one per lane).".into());
+                    };
+                    if size < 2 {
+                        return Err(alloc::format!("contiguity = {size} (must be >= 2)"));
+                    }
+                    if inner % size != 0 {
+                        return Err(alloc::format!("contiguity = {size} (must divide the innermost offsets dim {inner})"));
+                    }
+                }
+                let chunk = int("chunk_size").unwrap_or(1);
+                let (Some(v), Some(m)) = (value.and_then(Self::dims), mask) else { return Ok(()) };
+                let vsize: i64 = v.iter().product();
+                let mvec = Self::dims(m);
+                let ovec = offsets.and_then(Self::dims);
+                if mvec.is_none() && ovec.is_none() {
+                    if vsize != chunk {
+                        return Err(alloc::format!("value elements must match chunk size {chunk}"));
+                    }
+                    return Ok(());
+                }
+                let Some(ms) = mvec else { return Err("Expecting a vector type mask.".into()) };
+                let msize: i64 = ms.iter().product();
+                if chunk > 1 {
+                    if v.len() == 1 && vsize != chunk {
+                        return Err(alloc::format!("value elements must match chunk size {chunk}"));
+                    }
+                } else if vsize != msize {
+                    return Err("Mask should match value except the chunk size dim.".into());
+                }
+                if msize == 1 {
+                    return Ok(());
+                }
+                let mut want = v.clone();
+                if chunk > 1 {
+                    want.pop();
+                }
+                if want != ms {
+                    return Err("Mask should match value except the chunk size dim.".into());
+                }
+            }
+            "load_matrix" | "store_matrix" if typed => {
+                // `AllElementTypesMatch` of a `!xegpu.mem_desc<..xT>` and a vector or scalar
+                let (desc, data, names) = if name == "load_matrix" { (op.ty.inputs.first(), op.ty.results.first(), "{mem_desc, res}") } else { (op.ty.inputs.get(1), op.ty.inputs.first(), "{mem_desc, data}") };
+                let elem = desc.and_then(|t| {
+                    let text = t.to_string();
+                    let body = text.trim().strip_prefix("!xegpu.mem_desc<")?.strip_suffix('>')?;
+                    let first = body.split(',').next()?;
+                    Some(String::from(first.rsplit('x').next()?.trim()))
+                });
+                if let (Some(e), Some(d)) = (elem, data)
+                    && e != d.element_type().to_string()
+                {
+                    return Err(alloc::format!("failed to verify that all of {names} have same element type"));
                 }
             }
             "truncf" if typed => {
