@@ -768,6 +768,178 @@ pub(crate) struct Canon {
     taken: Vec<String>,
     /// The op each value named so far is a result of, and its integer where it is a constant
     defs: BTreeMap<ValueId, (String, Option<i64>)>,
+    /// The names of the `omp.new_cli` results, from the ops that generate their loops
+    clis: BTreeMap<ValueId, String>,
+    /// The names of the `omp.canonical_loop` induction variables, by their loop's region
+    ivs: BTreeMap<RegionId, String>,
+}
+
+/// The names [`cli_names`] gives: the clis by value, the induction variables by region
+#[derive(Default)]
+struct Names {
+    clis: BTreeMap<ValueId, String>,
+    ivs: BTreeMap<RegionId, String>,
+}
+
+/// Where an op sits, for [`cli_names`]: its place among the ops with regions of its region, and
+/// that region's place in its parent op
+#[derive(Clone, Copy)]
+struct LoopFrame {
+    pos: usize,
+    unique: bool,
+    is_loop: bool,
+    region: usize,
+    /// The parent op has one region (or none, or is isolated from above)
+    one_region: bool,
+    /// The parent op is isolated from above, or there is none: the names stop here
+    stop: bool,
+}
+
+/// The names MLIR gives the `omp.new_cli` results (`NewCliOp::getAsmResultNames`), by the op that
+/// generates each loop: `canonloop` with its nesting (`generateLoopNestingName`), a tile's `grid<n>`
+/// / `intratile<n>`, a fuse's `fused` / `canonloop_fuse`
+fn cli_names(src: &dyn Source, opt: &MlirOpt, top: &[&Operation<'_>], implicit: bool) -> Names {
+    let mut out = Names::default();
+    let mut stack = Vec::new();
+    if implicit {
+        cli_walk_ops(src, opt, top, None, 0, &mut stack, &mut out);
+    } else if let Some(op) = top.first() {
+        for (i, r) in op.regions.iter().enumerate() {
+            cli_walk(src, opt, *r, Some(op), i, &mut stack, &mut out);
+        }
+    }
+    out
+}
+
+fn cli_walk(src: &dyn Source, opt: &MlirOpt, r: RegionId, parent: Option<&Operation<'_>>, region: usize, stack: &mut Vec<LoopFrame>, out: &mut Names) {
+    let ops: Vec<Operation<'_>> = src.blocks(r).iter().flat_map(|b| src.ops(*b, 0..src.len(*b)).into_iter().map(|o| o.into_owned()).collect::<Vec<_>>()).collect();
+    let refs: Vec<&Operation<'_>> = ops.iter().collect();
+    cli_walk_ops(src, opt, &refs, parent, region, stack, out);
+}
+
+fn cli_walk_ops(src: &dyn Source, opt: &MlirOpt, ops: &[&Operation<'_>], parent: Option<&Operation<'_>>, region: usize, stack: &mut Vec<LoopFrame>, out: &mut Names) {
+    let containers = ops.iter().filter(|o| !o.regions.is_empty()).count();
+    let stop = parent.is_none_or(|p| opt.traits(&p.name).is_some_and(|t| t.set.is_isolated_from_above));
+    let one_region = parent.is_none_or(|p| p.regions.len() <= 1);
+    let mut pos = 0;
+    for op in ops {
+        // the generatees a tile or fuse names
+        let gens = || operand_segments(op).and_then(|s| s.first().copied()).unwrap_or(0);
+        match &*op.name {
+            "omp.tile" => {
+                let n = gens();
+                for (k, v) in op.operands.iter().take(n).enumerate() {
+                    let name = if k < n / 2 { format!("grid{}", k + 1) } else { format!("intratile{}", k - n / 2 + 1) };
+                    out.clis.insert(*v, name);
+                }
+            }
+            "omp.fuse" => {
+                let first = prop(op, "first").and_then(|a| if let Attribute::Int { lit, .. } = a { lit.trim().parse::<usize>().ok() } else { None });
+                for (k, v) in op.operands.iter().take(gens()).enumerate() {
+                    out.clis.insert(*v, String::from(if first.is_some_and(|f| f != k) { "canonloop_fuse" } else { "fused" }));
+                }
+            }
+            _ => {}
+        }
+        if op.regions.is_empty() {
+            continue;
+        }
+        stack.push(LoopFrame { pos, unique: containers == 1, is_loop: op.name == "omp.canonical_loop", region, one_region, stop });
+        if op.name == "omp.canonical_loop" {
+            if let [_, cli] = op.operands.as_slice() {
+                out.clis.insert(*cli, loop_nesting_name("canonloop", stack));
+            }
+            if let Some(r) = op.regions.first() {
+                out.ivs.insert(*r, loop_nesting_name("iv", stack));
+            }
+        }
+        for (i, r) in op.regions.iter().enumerate() {
+            cli_walk(src, opt, *r, Some(op), i, stack, out);
+        }
+        stack.pop();
+        pos += 1;
+    }
+}
+
+/// MLIR's `generateLoopNestingName` of the innermost op of `stack`
+fn loop_nesting_name(prefix: &str, stack: &[LoopFrame]) -> String {
+    #[derive(Default)]
+    struct C {
+        arg: bool,
+        skip: bool,
+        unique: bool,
+        idx: usize,
+        is_loop: bool,
+        depth: usize,
+    }
+    // inner to outer: the op in its region, then that region of its parent
+    let mut cs: Vec<C> = Vec::new();
+    for f in stack.iter().rev() {
+        cs.push(C { unique: f.unique, idx: f.pos, is_loop: f.is_loop, ..C::default() });
+        let unique = f.stop || f.one_region;
+        cs.push(C { arg: true, unique, idx: if unique { 0 } else { f.region }, ..C::default() });
+        if f.stop {
+            break;
+        }
+    }
+    for c in &mut cs {
+        c.skip |= c.arg && c.unique;
+    }
+    let mut around = 0;
+    for c in cs.iter_mut().rev() {
+        if c.skip {
+            continue;
+        }
+        if c.arg {
+            around = 0;
+            continue;
+        }
+        if !c.unique {
+            around = 0;
+        }
+        c.depth = around;
+        if c.is_loop {
+            around += 1;
+        }
+    }
+    let mut nest = false;
+    for c in &mut cs {
+        if c.skip || c.arg {
+            continue;
+        }
+        if !nest && c.depth >= 1 {
+            nest = true;
+        } else if nest {
+            c.skip |= c.unique;
+            if c.depth == 0 {
+                nest = false;
+            }
+        }
+    }
+    for c in &mut cs {
+        c.skip |= !c.arg && c.unique && !c.is_loop;
+    }
+    let mut fresh = true;
+    for c in cs.iter_mut().rev() {
+        c.skip |= fresh && c.unique;
+        if !c.skip {
+            fresh = true;
+        }
+        if !c.arg {
+            fresh = false;
+        }
+    }
+    let mut name = String::from(prefix);
+    for c in cs.iter().rev().filter(|c| !c.skip) {
+        name += &if c.arg {
+            format!("_r{}", c.idx)
+        } else if c.depth >= 1 {
+            format!("_d{}", c.depth)
+        } else {
+            format!("_s{}", c.idx)
+        };
+    }
+    name
 }
 
 impl Canon {
@@ -775,7 +947,11 @@ impl Canon {
     /// pushed first; each region numbered from the counters it was pushed with (the generic form
     /// prints unique ids: the counters go on), its names in a scope over its parent's
     fn new(src: &dyn Source, opt: &MlirOpt, generic: bool, ops: &[&Operation<'_>], implicit: bool) -> Self {
-        let mut c = Canon { values: BTreeMap::new(), groups: BTreeMap::new(), labels: BTreeMap::new(), preds: BTreeMap::new(), next_value: 0, next_arg: 0, next_conflict: 0, used: BTreeSet::new(), taken: Vec::new(), defs: BTreeMap::new() };
+        let mut c = Canon { values: BTreeMap::new(), groups: BTreeMap::new(), labels: BTreeMap::new(), preds: BTreeMap::new(), next_value: 0, next_arg: 0, next_conflict: 0, used: BTreeSet::new(), taken: Vec::new(), defs: BTreeMap::new(), clis: BTreeMap::new(), ivs: BTreeMap::new() };
+        if !generic {
+            let names = cli_names(src, opt, ops, implicit);
+            (c.clis, c.ivs) = (names.clis, names.ivs);
+        }
         // (region, counters when pushed, the depth of its parent's scope); scopes: where each starts in `taken`
         let mut stack: Vec<(Vec<Operation<'_>>, Option<RegionId>, AsmNamed, (u32, u32, u32), usize)> = Vec::new();
         let mut scopes: Vec<usize> = vec![0];
@@ -785,7 +961,7 @@ impl Canon {
         } else if let Some(op) = ops.first() {
             c.op(op, opt, generic);
             for (i, r) in op.regions.iter().enumerate() {
-                stack.push((Vec::new(), Some(*r), Self::arg_names(src, opt, generic, op, i, *r), (0, 0, 0), 0));
+                stack.push((Vec::new(), Some(*r), c.arg_names(src, opt, generic, op, i, *r), (0, 0, 0), 0));
             }
         }
         while let Some((top, region, arg_names, counters, parent)) = stack.pop() {
@@ -812,7 +988,7 @@ impl Canon {
             let now = (c.next_value, c.next_arg, c.next_conflict);
             for op in &ops {
                 for (i, r) in op.regions.iter().enumerate() {
-                    stack.push((Vec::new(), Some(*r), Self::arg_names(src, opt, generic, op, i, *r), now, depth));
+                    stack.push((Vec::new(), Some(*r), c.arg_names(src, opt, generic, op, i, *r), now, depth));
                 }
             }
         }
@@ -820,9 +996,12 @@ impl Canon {
     }
 
     /// The names `op` gives the entry arguments of its region `i` (`r`), in the custom form
-    fn arg_names(src: &dyn Source, opt: &MlirOpt, generic: bool, op: &Operation<'_>, i: usize, r: RegionId) -> AsmNamed {
+    fn arg_names(&self, src: &dyn Source, opt: &MlirOpt, generic: bool, op: &Operation<'_>, i: usize, r: RegionId) -> AsmNamed {
         if generic {
             return Vec::new();
+        }
+        if let Some(iv) = self.ivs.get(&r) {
+            return alloc::vec![Some(iv.clone())];
         }
         let Some(t) = opt.template(&op.name) else { return Vec::new() };
         let args = src.blocks(r).first().map_or(0, |b| src.args(*b).len());
@@ -890,6 +1069,7 @@ impl Canon {
         self.defs.insert(op.results[0], (String::from(&*op.name), constant.flatten()));
         let own = match opt.template(&op.name).filter(|_| !generic) {
             Some(_) if op.name == "arith.muli" => self.vscale_name(op).map(|n| alloc::vec![Some(n)]).unwrap_or_default(),
+            Some(_) if op.name == "omp.new_cli" => alloc::vec![Some(self.clis.get(&op.results[0]).cloned().unwrap_or_else(|| String::from("cli")))],
             Some(t) => {
                 let spec = (t.spec)();
                 if spec.asm.name.is_none() && spec.asm.results.is_none() { ods_result_names(spec, op) } else { (t.result_names)(op) }
