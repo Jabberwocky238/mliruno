@@ -2665,7 +2665,7 @@ fn canonical_dialect_types(text: &str) -> String {
                 continue;
             }
             let Some(end) = angle_end(b, j) else { continue };
-            #[cfg(any())] // phase 4 2c: gated (spirv's types)
+            #[cfg(feature = "dialect.spirv")]
             if let Some(new) = crate::dialects::spirv::reprint_type(&text[m..j], &text[j..end]) {
                 text.replace_range(i..end, &new);
             }
