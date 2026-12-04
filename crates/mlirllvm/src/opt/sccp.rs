@@ -1921,6 +1921,11 @@ mod tests {
     }
 
     #[test]
+    fn phi_of_edge() {
+        check("sccp", include_str!("../../tests/opt/sccp/phiedge.ll"), include_str!("../../tests/opt/sccp/phiedge.expected.ll"));
+    }
+
+    #[test]
     fn misc() {
         check("sccp", include_str!("../../tests/opt/sccp/misc.ll"), include_str!("../../tests/opt/sccp/misc.expected.ll"));
     }
