@@ -1667,10 +1667,8 @@ fn canonical_sparse(body: &str) -> Option<String> {
     let mut types = Vec::new();
     for l in top_level_split(levels) {
         let (e, ty) = l.rsplit_once(" : ").or_else(|| l.rsplit_once(':'))?;
-        let e = match e.split_once('=') {
-            Some((name, e)) if name.trim().starts_with('l') => e,
-            _ => e,
-        };
+        // `il = i floordiv 2`: the level's name left out
+        let e = e.split_once('=').map_or(e, |(_, e)| e);
         exprs.push(e.trim());
         let ty: String = ty.chars().filter(|c| !c.is_whitespace()).collect();
         types.push(ty.replace(',', ", "));
