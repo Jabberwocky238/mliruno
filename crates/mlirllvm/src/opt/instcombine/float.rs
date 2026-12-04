@@ -1,7 +1,7 @@
 //! Floating point in `instcombine`, the part of it there is: a division by a power of two is a
 //! multiplication by its inverse (`foldFDivConstantDivisor`); a multiplication that cannot make
 //! a NaN gets `nnan` (`SimplifyDemandedInstructionFPClass`, its `fmul`); `sitofp` of what is not
-//! negative is `uitofp nneg` (`visitSIToFP`); `-X * C` is `X * -C`; an `fneg` of a
+//! negative is `uitofp nneg` (`visitSIToFP`); `-X * C` is `X * -C`; `X - C` is `X + -C`; an `fneg` of a
 //! multiplication or division by a constant goes into the constant, one of another product or
 //! quotient onto an operand (`visitFNeg`).
 //!
@@ -53,6 +53,23 @@ impl Combiner<'_> {
                     op: Op::Bin(BinOp::FSub, flags),
                     ty: self.f.inst(i).ty.clone(),
                     args: vec![a, b],
+                    name: None,
+                }))
+            }
+            // visitFSub: X - C -> X + (-C)
+            BinOp::FSub
+                if let (Type::Float(k), Value::Const(Constant { kind: kind @ (ConstKind::Float(_) | ConstKind::Zero), .. })) =
+                    (&self.f.inst(i).ty, self.arg(i, 1)) =>
+            {
+                let bits = match kind {
+                    ConstKind::Float(b) => b,
+                    _ => 0,
+                };
+                let neg = bits ^ (1u128 << (k.bits() - 1));
+                Act::New(Box::new(Inst {
+                    op: Op::Bin(BinOp::FAdd, flags),
+                    ty: Type::Float(*k),
+                    args: vec![self.arg(i, 0), Value::Const(Constant::float(*k, neg))],
                     name: None,
                 }))
             }

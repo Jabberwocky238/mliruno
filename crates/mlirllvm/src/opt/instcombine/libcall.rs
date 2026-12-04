@@ -26,7 +26,8 @@ use crate::ir::{
 };
 
 /// The library functions known, with their prototypes: the parameters and the result
-/// (`isValidProtoForLibFunc`); `S` is `size_t`, `P` a pointer, `I` an `int`.
+/// (`isValidProtoForLibFunc`); `S` is `size_t`, `P` a pointer, `I` an `int`, `D` a `double`,
+/// `F` a `float`.
 const KNOWN: &[(&str, &str, char, bool)] = &[
     ("printf", "P", 'I', true),
     ("puts", "P", 'I', false),
@@ -39,6 +40,14 @@ const KNOWN: &[(&str, &str, char, bool)] = &[
     ("snprintf", "PSP", 'I', true),
     ("__strcpy_chk", "PPS", 'P', false),
     ("__snprintf_chk", "PSISP", 'I', true),
+    ("log", "D", 'D', false),
+    ("logf", "F", 'F', false),
+    ("log2", "D", 'D', false),
+    ("log2f", "F", 'F', false),
+    ("log10", "D", 'D', false),
+    ("log10f", "F", 'F', false),
+    ("pow", "DD", 'D', false),
+    ("powf", "FF", 'F', false),
 ];
 
 impl Combiner<'_> {
@@ -75,6 +84,8 @@ impl Combiner<'_> {
         let fits = |t: &Type, k: char| match k {
             'P' => t.is_ptr(),
             'S' => *t == size,
+            'D' => *t == Type::Float(crate::ir::FloatKind::Double),
+            'F' => *t == Type::Float(crate::ir::FloatKind::Float),
             _ => *t == Type::Int(32),
         };
         let ok = ft.vararg == vararg
@@ -299,6 +310,8 @@ impl Combiner<'_> {
             "snprintf" => self.snprintf(i),
             "__strcpy_chk" => self.strcpy_chk(i),
             "__snprintf_chk" => self.snprintf_chk(i),
+            "log" | "logf" | "log2" | "log2f" | "log10" | "log10f" => self.log(i, lib),
+            "pow" | "powf" => self.pow(i),
             _ => None,
         }
     }
@@ -445,12 +458,12 @@ impl Combiner<'_> {
     /// A call of the library function or intrinsic `name`, of type `fty`, before the call `i`,
     /// the function declared (LLVM's `emitLibCall`): named after it, `tail` as `i` is
     /// (`copyFlags`).
-    fn emit_call(&mut self, i: InstId, name: &str, fty: Type, args: Vec<Value>) -> Value {
+    pub(super) fn emit_call(&mut self, i: InstId, name: &str, fty: Type, args: Vec<Value>) -> Value {
         self.emit_call_named(i, name, fty, args, name)
     }
 
     /// [`Combiner::emit_call`], the call named `value` (if not empty and not `void`).
-    fn emit_call_named(&mut self, i: InstId, name: &str, fty: Type, args: Vec<Value>, value: &str) -> Value {
+    pub(super) fn emit_call_named(&mut self, i: InstId, name: &str, fty: Type, args: Vec<Value>, value: &str) -> Value {
         self.declare(name, &fty);
         let Type::Function(ft) = &fty else {
             unreachable!("a function type")

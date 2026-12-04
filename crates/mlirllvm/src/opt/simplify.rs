@@ -550,6 +550,17 @@ impl Query<'_> {
                 }
                 self.associative(op, &a, &b, depth)
             }
+            // simplifyFMulInst, simplifyFDivInst, simplifyFAddInst, simplifyFSubInst: the
+            // identities (X * 1.0, X / 1.0, X + -0.0, X - 0.0; X + 0.0, X - -0.0 if `nsz`)
+            BinOp::FMul | BinOp::FDiv | BinOp::FAdd | BinOp::FSub => {
+                let c = konst(&b).and_then(fold::float)?;
+                let identity = match op {
+                    BinOp::FMul | BinOp::FDiv => c == 1.0,
+                    BinOp::FAdd => c == 0.0 && (c.is_sign_negative() || flags.fmf.nsz),
+                    _ => c == 0.0 && (c.is_sign_positive() || flags.fmf.nsz),
+                };
+                identity.then_some(a)
+            }
             _ => None,
         }
     }

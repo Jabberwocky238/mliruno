@@ -38,6 +38,7 @@ mod call;
 mod compare;
 mod demanded;
 mod libcall;
+mod libm;
 mod float;
 mod gep;
 mod into_phi;
@@ -731,7 +732,8 @@ impl<'f> Combiner<'f> {
                 }
                 Value::Const(Constant { kind: ConstKind::Global(n), .. }) if n.starts_with("llvm.stackrestore.") => self.stack_restore(i),
                 Value::Const(Constant { kind: ConstKind::Global(n), .. }) if n.starts_with("llvm.va_end.") => self.va_end(i),
-                _ => match simplify(&self.query(i), i) {
+                // simplifyCall only of a call with uses
+                _ => match if self.users[i.0 as usize].is_empty() { None } else { simplify(&self.query(i), i) } {
                     Some(v) => self.replace(i, v),
                     None if self.caller_nounwind(i) => Act::Same,
                     None if self.constant_to_rhs(i) => Act::Same,
