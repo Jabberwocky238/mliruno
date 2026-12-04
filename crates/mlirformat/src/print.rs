@@ -1644,9 +1644,23 @@ fn canonical_sparse(body: &str) -> Option<String> {
     };
     let (dims, levels) = rest.split_once("->")?;
     let dims = dims.trim().strip_prefix('(')?.strip_suffix(')')?;
-    if dims.contains(':') {
-        return None;
+    // a dim's slice (`d0 : #sparse_tensor<slice(1, 4, 1)>`): kept with it, out of the map
+    let mut slices: Vec<Option<String>> = Vec::new();
+    let mut names: Vec<&str> = Vec::new();
+    for d in top_level_split(dims) {
+        match d.split_once(':') {
+            Some((n, s)) => {
+                names.push(n.trim());
+                slices.push(Some(s.split_whitespace().collect::<Vec<_>>().join(" ").replace("( ", "(").replace(" )", ")")));
+            }
+            None => {
+                names.push(d.trim());
+                slices.push(None);
+            }
+        }
     }
+    let dims_owned = names.join(", ");
+    let dims = dims_owned.as_str();
     let levels = levels.trim().strip_prefix('(')?.strip_suffix(')')?;
     let mut exprs = Vec::new();
     let mut types = Vec::new();
@@ -1666,7 +1680,11 @@ fn canonical_sparse(body: &str) -> Option<String> {
     if m.syms > 0 {
         out += &format!("[{}]", (0..m.syms).map(|i| format!("s{i}")).collect::<Vec<_>>().join(", "));
     }
-    out += &format!("({}) -> (", (0..m.dims).map(|i| format!("d{i}")).collect::<Vec<_>>().join(", "));
+    let dim = |i: u32| match slices.get(i as usize).cloned().flatten() {
+        Some(s) => format!("d{i} : {s}"),
+        None => format!("d{i}"),
+    };
+    out += &format!("({}) -> (", (0..m.dims).map(dim).collect::<Vec<_>>().join(", "));
     out += &m.results.iter().zip(&types).map(|(e, t)| format!("{e} : {t}")).collect::<Vec<_>>().join(", ");
     out.push(')');
     if let Some(w) = pos.filter(|w| *w != 0) {
@@ -1675,11 +1693,16 @@ fn canonical_sparse(body: &str) -> Option<String> {
     if let Some(w) = crd.filter(|w| *w != 0) {
         out += &format!(", crdWidth = {w}");
     }
+    // a typed number as MLIR prints it (`1.0 : f32` as `1.000000e+00 : f32`)
+    let value = |v: &str| match crate::Attribute::try_from(v) {
+        Ok(a @ (crate::Attribute::Float { .. } | crate::Attribute::Int { .. })) => canonical_attr(&a).to_string(),
+        _ => String::from(v),
+    };
     if let Some(v) = explicit {
-        out += &format!(", explicitVal = {v}");
+        out += &format!(", explicitVal = {}", value(v));
     }
     if let Some(v) = implicit {
-        out += &format!(", implicitVal = {v}");
+        out += &format!(", implicitVal = {}", value(v));
     }
     out += " }";
     Some(out)
