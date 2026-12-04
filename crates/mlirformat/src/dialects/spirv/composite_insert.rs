@@ -459,7 +459,7 @@ impl<'a> crate::VerifyOp<'a> for CompositeInsertOp<'a> {
                     }
             let (ins, outs) = (&__inputs, &__outputs);
             if let ([obj, c], Some(r)) = (ins.as_slice(), outs.first()) {
-                if let Some(want) = Rules::extracted(op, c)?
+                if let Some(want) = Rules::extracted(v.ssa(), op, c)?
                     && bare(&want) != bare(&obj.to_string())
                 {
                     return Err(alloc::format!("object operand type should be '{want}', but found '{obj}'"));

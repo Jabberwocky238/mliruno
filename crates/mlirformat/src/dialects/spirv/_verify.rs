@@ -731,10 +731,9 @@ impl Spirv {
         if elems.len() == 1 { elems.first() } else { elems.get(i) }
     }
 
-    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     /// `getElementType` of `CompositeExtract` / `CompositeInsert`
-    pub(super) fn extracted(op: &Operation<'_>, composite: &Type<'_>) -> Result<Option<String>, String> {
-        let Some(Attribute::Array(is)) = crate::op::prop(op, "indices") else { return Ok(None) };
+    pub(super) fn extracted<'a, O: crate::Registry<'a>>(ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId, composite: &Type<'_>) -> Result<Option<String>, String> {
+        let Some(Attribute::Array(is)) = ssa.op(op).prop("indices") else { return Ok(None) };
         if is.is_empty() {
             return Err("expected at least one index for spirv.CompositeExtract".into());
         }
@@ -773,18 +772,16 @@ impl Spirv {
         Some((String::from(p.trim()), String::from(sc.trim())))
     }
 
-    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     /// Whether an op's memory-access attribute `name` has the bit `bit`
-    pub(super) fn has_bit(op: &Operation<'_>, name: &str, bit: &str) -> Option<bool> {
-        let text = crate::op::prop(op, name)?.to_string();
+    pub(super) fn has_bit<'a, O: crate::Registry<'a>>(ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId, name: &str, bit: &str) -> Option<bool> {
+        let text = ssa.op(op).prop(name)?.to_string();
         Some(text.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| w == bit))
     }
 
-    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     /// `verifyMemoryAccessAttribute` of an op's memory-access attribute and its alignment
-    pub(super) fn memory_access(op: &Operation<'_>, access: &str, alignment: &str) -> Result<(), String> {
-        let aligned = crate::op::prop(op, alignment).is_some();
-        match Self::has_bit(op, access, "Aligned") {
+    pub(super) fn memory_access<'a, O: crate::Registry<'a>>(ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId, access: &str, alignment: &str) -> Result<(), String> {
+        let aligned = ssa.op(op).prop(alignment).is_some();
+        match Self::has_bit(ssa, op, access, "Aligned") {
             None if aligned => Err("invalid alignment specification without aligned memory access specification".into()),
             Some(true) if !aligned => Err("missing alignment value".into()),
             Some(false) if aligned => Err("invalid alignment specification with non-aligned memory access specification".into()),

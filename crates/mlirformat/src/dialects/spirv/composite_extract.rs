@@ -347,7 +347,7 @@ impl<'a> crate::VerifyOp<'a> for CompositeExtractOp<'a> {
                     }
             let (ins, outs) = (&__inputs, &__outputs);
             if let (Some(c), Some(r)) = (ins.first(), outs.first())
-                && let Some(want) = Rules::extracted(op, c)?
+                && let Some(want) = Rules::extracted(v.ssa(), op, c)?
                 && bare(&want) != bare(&r.to_string())
             {
                 return Err(alloc::format!("invalid result type: expected '{want}' but provided '{r}'"));

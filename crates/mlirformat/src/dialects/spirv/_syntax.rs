@@ -400,10 +400,9 @@ pub(super) fn print_extended<'a, O: crate::Registry<'a>>(op: &Operation<'_>, p: 
     })())
 }
 
-#[cfg(any())] // phase 4 2c: gated
 /// `!spirv.ptr<pointee, class>`
 pub(super) fn pointer_to<'a>(pointee: &crate::Type<'_>, class: &str) -> Option<crate::Type<'a>> {
-    Parser::read(&alloc::format!("!spirv.ptr<{pointee}, {class}>"), |q| q.ty()).ok().map(|t| t.owned())
+    crate::parse::Parser::<'_, '_, crate::parse::NoOps>::read(&alloc::format!("!spirv.ptr<{pointee}, {class}>"), |q| q.ty()).ok().map(|t| t.owned())
 }
 
 impl<'a> From<SpirvType<'a>> for Type<'a> {

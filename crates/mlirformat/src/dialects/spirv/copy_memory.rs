@@ -98,8 +98,8 @@ impl<'a> crate::VerifyOp<'a> for CopyMemoryOp<'a> {
                 {
                     return Err("both operands must be pointers to the same type".into());
                 }
-                Rules::memory_access(op, "memory_access", "alignment")?;
-                Rules::memory_access(op, "source_memory_access", "source_alignment")?;
+                Rules::memory_access(v.ssa(), op, "memory_access", "alignment")?;
+                Rules::memory_access(v.ssa(), op, "source_memory_access", "source_alignment")?;
             }
             Ok(())
         })
