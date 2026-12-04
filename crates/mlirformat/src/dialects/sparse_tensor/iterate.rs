@@ -63,10 +63,11 @@ impl Print for IterateOp<'_> {
             p.write_char(')')?;
         }
         write!(p, " : {} ", self.iter_space_ty)?;
+        // (MLIR's printArrowTypeList writes ` -> `, after the space before it)
         match self.init_args_ty.as_slice() {
             [] => {}
-            [t] if !matches!(t, Type::Function(_)) => write!(p, "-> {t}")?,
-            ts => write!(p, "-> ({})", Sep(ts, ", "))?,
+            [t] if !matches!(t, Type::Function(_)) => write!(p, " -> {t}")?,
+            ts => write!(p, " -> ({})", Sep(ts, ", "))?,
         }
         p.write_char(' ')?;
         if n > 0 { p.region(self.region, false)? } else { p.region_body(self.region, "sparse_tensor.yield")? }
