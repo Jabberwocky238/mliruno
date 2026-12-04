@@ -43,7 +43,7 @@ use super::*;
 /// %1 = spirv.GroupNonUniformRotateKHR <Workgroup> %value, %delta,
 ///      cluster_size(%four) : f32, i32, i32 -> f32
 /// ```
-#[mlir::op("spirv.GroupNonUniformRotateKHR", format = "$execution_scope $value `,` $delta (`,` `cluster_size` `(` $cluster_size^ `)`)? attr-dict `:` type($value) `,` type($delta) (`,` type($cluster_size)^)? `->` qualified(type($result))", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("execution_scope" = C::DialectCases("spirv.scope", Pick::OneOf(&["CrossDevice", "Device", "Workgroup", "Subgroup", "Invocation", "QueueFamily", "ShaderCallKHR"]))))]
+#[mlir::op("spirv.GroupNonUniformRotateKHR", format = "$execution_scope $value `,` $delta (`,` `cluster_size` `(` $cluster_size^ `)`)? attr-dict `:` type($value) `,` type($delta) (`,` type($cluster_size)^)? `->` qualified(type($result))", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("execution_scope" = C::DialectCases("spirv.scope", Pick::OneOf(&["Workgroup", "Subgroup"]))))]
 pub struct GroupNonUniformRotateKHROp<'a> {
     #[slot(result)]
     pub value: ValueId,

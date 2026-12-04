@@ -31,7 +31,7 @@ use super::*;
 /// %0 = spirv.GroupNonUniformFAdd <Workgroup> <Reduce> %scalar : f32 -> f32
 /// %1 = spirv.GroupNonUniformFAdd <Subgroup> <ClusteredReduce> %vector cluster_size(%four) : vector<4xf32>, i32 -> vector<4xf32>
 /// ```
-#[mlir::op("spirv.GroupNonUniformFAdd", format = "$execution_scope $group_operation $value (`cluster_size``(` $cluster_size^ `)`)? attr-dict `:` type($value) (`,` type($cluster_size)^)? `->` qualified(type($result))", results(result), ods("execution_scope" = C::DialectCases("spirv.scope", Pick::OneOf(&["CrossDevice", "Device", "Workgroup", "Subgroup", "Invocation", "QueueFamily", "ShaderCallKHR"])), "group_operation" = C::DialectCases("spirv.group_operation", Pick::OneOf(&["Reduce", "InclusiveScan", "ExclusiveScan", "ClusteredReduce", "PartitionedReduceNV", "PartitionedInclusiveScanNV", "PartitionedExclusiveScanNV"]))))]
+#[mlir::op("spirv.GroupNonUniformFAdd", format = "$execution_scope $group_operation $value (`cluster_size``(` $cluster_size^ `)`)? attr-dict `:` type($value) (`,` type($cluster_size)^)? `->` qualified(type($result))", results(result), ods("execution_scope" = C::DialectCases("spirv.scope", Pick::OneOf(&["Workgroup", "Subgroup"])), "group_operation" = C::DialectCases("spirv.group_operation", Pick::OneOf(&["Reduce", "InclusiveScan", "ExclusiveScan", "ClusteredReduce", "PartitionedReduceNV", "PartitionedInclusiveScanNV", "PartitionedExclusiveScanNV"]))))]
 pub struct GroupNonUniformFAddOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,

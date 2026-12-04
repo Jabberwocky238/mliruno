@@ -9,8 +9,8 @@ attributes or types of dialects that are not upstream (`"foo.bar"`, the test dia
 test library's transform extensions (`transform.test_*`). Which ones is read from the reference text
 alone, never from mlirformat's parser:
 
-- `tests/corpus/generic/<file>`: every op is written `"<ns>.<name>"(`; dialect attributes and
-  types `#<ns>.` / `!<ns>.` (outside string literals).
+- `tests/corpus/generic/<file>`: every op is written `"<ns>.<name>"(`, an op of no dialect
+  `"<name>"(`; dialect attributes and types `#<ns>.` / `!<ns>.` (outside string literals).
 - `tests/corpus/upstream/<file>`: chunk `k` is judged by chunk `k` of the generic file of the same
   name (every upstream file has one, chunk for chunk); a chunk mlir-opt rejects has no generic
   text, so its own text is scanned (ops `"<ns>.x"(`, `= <ns>.x`, `<ns>.x` at a line start).
@@ -39,6 +39,8 @@ UPSTREAM = set(
 STRING = re.compile(r'"(?:[^"\\]|\\.)*"')
 COMMENT = re.compile(r"//.*")
 GENERIC_OP = re.compile(r'"([A-Za-z_][\w$]*\.[\w$.]+)"\(')
+# an op of no dialect (`"foo"() : () -> index`): where an op starts, after `=` or at a line's start
+BARE_OP = re.compile(r'(?:=\s*|^\s*)"([A-Za-z_][\w$]*)"\(', re.M)
 CUSTOM_OP = re.compile(r'(?:=\s*|^\s*)([A-Za-z_][\w$]*\.[\w$.]+)\b', re.M)
 DIALECT_VALUE = re.compile(r'(?<![\w"%^@])([#!])([A-Za-z_]\w*)\.\w')
 
@@ -56,6 +58,7 @@ def foreign(chunk: str, custom: bool) -> list[str]:
         # a source file's comments (`// CHECK: "foo.bar"(`) are not its ops
         chunk = "\n".join(l for l in chunk.splitlines() if not l.lstrip().startswith("//"))
     found = {n for n in GENERIC_OP.findall(chunk) if foreign_op(n)}
+    found |= set(BARE_OP.findall(chunk))
     bare = COMMENT.sub("", STRING.sub('""', chunk))
     if custom:
         found |= {n for n in CUSTOM_OP.findall(bare) if n.split(".", 1)[0] not in UPSTREAM}

@@ -28,7 +28,7 @@ use super::*;
 /// %1 = spirv.GroupNonUniformBroadcast <Workgroup> %vector_value, %id :
 ///   vector<4xf32>, i32
 /// ```
-#[mlir::op("spirv.GroupNonUniformBroadcast", format = "$execution_scope $value `,` $id attr-dict `:` type($value) `,` type($id)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("execution_scope" = C::DialectCases("spirv.scope", Pick::OneOf(&["CrossDevice", "Device", "Workgroup", "Subgroup", "Invocation", "QueueFamily", "ShaderCallKHR"]))), kinds(operands = [K::Any, K::Integer]))]
+#[mlir::op("spirv.GroupNonUniformBroadcast", format = "$execution_scope $value `,` $id attr-dict `:` type($value) `,` type($id)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("execution_scope" = C::DialectCases("spirv.scope", Pick::OneOf(&["Workgroup", "Subgroup"]))), kinds(operands = [K::Any, K::Integer]))]
 pub struct GroupNonUniformBroadcastOp<'a> {
     #[slot(result)]
     pub value: ValueId,

@@ -25,7 +25,7 @@ use super::*;
 /// %vector = ... : vector<4xi32>
 /// %0 = spirv.GroupNonUniformBallotFindMSB <Subgroup> %vector : vector<4xi32>, i32
 /// ```
-#[mlir::op("spirv.GroupNonUniformBallotFindMSB", format = "$execution_scope $value attr-dict `:` type($value) `,` type($result)", results(result), ods("execution_scope" = C::DialectCases("spirv.scope", Pick::OneOf(&["CrossDevice", "Device", "Workgroup", "Subgroup", "Invocation", "QueueFamily", "ShaderCallKHR"]))), kinds(operands = [K::Vector]))]
+#[mlir::op("spirv.GroupNonUniformBallotFindMSB", format = "$execution_scope $value attr-dict `:` type($value) `,` type($result)", results(result), ods("execution_scope" = C::DialectCases("spirv.scope", Pick::OneOf(&["Workgroup", "Subgroup"]))), kinds(operands = [K::Vector]))]
 pub struct GroupNonUniformBallotFindMSBOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,

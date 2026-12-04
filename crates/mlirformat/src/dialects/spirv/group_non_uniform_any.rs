@@ -22,7 +22,7 @@ use super::*;
 /// %predicate = ... : i1
 /// %0 = spirv.GroupNonUniformAny <Subgroup> %predicate : i1
 /// ```
-#[mlir::op("spirv.GroupNonUniformAny", format = "$execution_scope $predicate attr-dict `:` type($result)", results(result), ods("execution_scope" = C::DialectCases("spirv.scope", Pick::OneOf(&["CrossDevice", "Device", "Workgroup", "Subgroup", "Invocation", "QueueFamily", "ShaderCallKHR"]))), kinds(operands = [K::Bool], results = [K::Bool]))]
+#[mlir::op("spirv.GroupNonUniformAny", format = "$execution_scope $predicate attr-dict `:` type($result)", results(result), ods("execution_scope" = C::DialectCases("spirv.scope", Pick::OneOf(&["Subgroup"]))), kinds(operands = [K::Bool], results = [K::Bool]))]
 pub struct GroupNonUniformAnyOp<'a> {
     #[slot(predicate_ty)]
     pub predicate: ValueId,

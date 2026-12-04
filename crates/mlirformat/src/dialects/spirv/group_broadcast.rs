@@ -31,7 +31,7 @@ use super::*;
 /// %1 = spirv.GroupBroadcast <Workgroup> %vector_value, %vector_localid :
 ///   vector<4xf32>, vector<3xi32>
 /// ```
-#[mlir::op("spirv.GroupBroadcast", format = "$execution_scope $value `,` $localid attr-dict `:` type($value) `,` type($localid)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("execution_scope" = C::DialectCases("spirv.scope", Pick::OneOf(&["CrossDevice", "Device", "Workgroup", "Subgroup", "Invocation", "QueueFamily", "ShaderCallKHR"]))))]
+#[mlir::op("spirv.GroupBroadcast", format = "$execution_scope $value `,` $localid attr-dict `:` type($value) `,` type($localid)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("execution_scope" = C::DialectCases("spirv.scope", Pick::OneOf(&["Workgroup", "Subgroup"]))))]
 pub struct GroupBroadcastOp<'a> {
     #[slot(result)]
     pub value: ValueId,

@@ -30,7 +30,7 @@ use super::*;
 /// %1 = spirv.GroupNonUniformLogicalOr <Subgroup> <ClusteredReduce>
 ///        %vector cluster_size(%four) : vector<4xi1>, i32 -> vector<4xi1>
 /// ```
-#[mlir::op("spirv.GroupNonUniformLogicalOr", format = "$execution_scope $group_operation $value (`cluster_size``(` $cluster_size^ `)`)? attr-dict `:` type($value) (`,` type($cluster_size)^)? `->` qualified(type($result))", results(result), ods("execution_scope" = C::DialectCases("spirv.scope", Pick::OneOf(&["CrossDevice", "Device", "Workgroup", "Subgroup", "Invocation", "QueueFamily", "ShaderCallKHR"])), "group_operation" = C::DialectCases("spirv.group_operation", Pick::OneOf(&["Reduce", "InclusiveScan", "ExclusiveScan", "ClusteredReduce", "PartitionedReduceNV", "PartitionedInclusiveScanNV", "PartitionedExclusiveScanNV"]))), kinds(results = [K::BoolLike]))]
+#[mlir::op("spirv.GroupNonUniformLogicalOr", format = "$execution_scope $group_operation $value (`cluster_size``(` $cluster_size^ `)`)? attr-dict `:` type($value) (`,` type($cluster_size)^)? `->` qualified(type($result))", results(result), ods("execution_scope" = C::DialectCases("spirv.scope", Pick::OneOf(&["Workgroup", "Subgroup"])), "group_operation" = C::DialectCases("spirv.group_operation", Pick::OneOf(&["Reduce", "InclusiveScan", "ExclusiveScan", "ClusteredReduce", "PartitionedReduceNV", "PartitionedInclusiveScanNV", "PartitionedExclusiveScanNV"]))), kinds(results = [K::BoolLike]))]
 pub struct GroupNonUniformLogicalOrOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,
