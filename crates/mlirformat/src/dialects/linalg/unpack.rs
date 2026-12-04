@@ -141,7 +141,7 @@ const FORMAT: &str = "$source (`outer_dims_perm` `=` $outer_dims_perm^)? `inner_
 /// attribute the generic form shows
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl crate::op::Parse for UnPackOp<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+    fn parse<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Self> {
         let format = crate::Format::new(FORMAT, crate::Schema::of::<UnPackOp<'static>>()).or_else(|e| p.err(e.0))?;
         let op = format.parse_op(p)?;
         let mut typed: UnPackOp<'_> = op.to_op().or_else(|e| p.err(e.0))?;

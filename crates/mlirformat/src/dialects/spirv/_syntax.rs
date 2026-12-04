@@ -19,7 +19,7 @@ pub fn templates() -> Vec<Template> {
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 /// `wraps "spirv.IAdd"(%a, %b) : (i32, i32) -> i32`: the op of the region, which yields its result
-pub(super) fn parse_spec_operation<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+pub(super) fn parse_spec_operation<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Operation<'a>> {
     p.expect_lit("wraps")?;
     let inner = p.nested_generic()?;
     let results = inner.ty.results.clone();
@@ -54,7 +54,7 @@ pub(super) fn print_spec_operation(op: &Operation<'_>, p: &mut Printer<'_, '_>) 
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 /// `spirv.module [@name] Logical GLSL450 [requires #spirv.vce<..>] [attributes {..}] { .. }`
-pub(super) fn parse_module<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+pub(super) fn parse_module<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Operation<'a>> {
     let mut props = Vec::new();
     if p.at(b'@') {
         let name = p.sym_name()?;
@@ -106,8 +106,8 @@ pub(super) fn print_module(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Optio
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 /// `spirv.func @f(%a: t) -> t "None" [attributes {..}] { .. }`
-pub(super) fn parse_func<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
-    let mut control = |p: &mut Parser<'a, '_>| {
+pub(super) fn parse_func<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Operation<'a>> {
+    let mut control = |p: &mut Parser<'a, '_, O>| {
         let control = p.string()?;
         Ok(alloc::vec![named("function_control", Attribute::dialect_with("spirv.function_control", control))])
     };
@@ -123,7 +123,7 @@ pub(super) fn print_func(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 /// `spirv.ARM.Graph @g(%a: t) -> t [attributes {..}] { .. }`: a function's syntax, its type a
 /// graph type (MLIR's `GraphARMOp::parse` / `print`)
-pub(super) fn parse_graph<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+pub(super) fn parse_graph<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Operation<'a>> {
     hand::parse_func_as(p, "spirv.ARM.Graph", None, &[], &mut |_| Ok(alloc::vec::Vec::new()), false)
 }
 
@@ -174,7 +174,7 @@ pub(super) fn memory_access_text(access: &Option<Attribute<'_>>, alignment: &Opt
 }
 
 /// The memory access and the alignment of `["Aligned", 4]`, nothing where there is no `[`
-pub(super) fn memory_access<'a>(p: &mut Parser<'a, '_>) -> R<(Option<Attribute<'a>>, Option<Attribute<'a>>)> {
+pub(super) fn memory_access<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Option<Attribute<'a>>, Option<Attribute<'a>>)> {
     if !p.eat("[") {
         return Ok((None, None));
     }
@@ -197,7 +197,7 @@ pub(super) fn pointer<'t>(t: &crate::Type<'t>) -> Option<(alloc::string::String,
 }
 
 /// `"Function"`, then the pointer to the type: what a load or store reads
-pub(super) fn class_and_pointer<'a>(p: &mut Parser<'a, '_>) -> R<alloc::string::String> {
+pub(super) fn class_and_pointer<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<alloc::string::String> {
     Ok(alloc::string::String::from(p.string()?))
 }
 
@@ -219,7 +219,7 @@ pub(super) fn write_decorations(p: &mut Printer<'_, '_>, attrs: &[crate::NamedAt
 }
 
 /// `bind(0, 1)` or `built_in("..")`, then an attribute dictionary
-pub(super) fn decorations<'a>(p: &mut Parser<'a, '_>) -> R<Vec<crate::NamedAttr<'a>>> {
+pub(super) fn decorations<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Vec<crate::NamedAttr<'a>>> {
     let mut attrs = Vec::new();
     if p.eat_kw("bind") {
         p.expect("(")?;
@@ -291,7 +291,7 @@ pub(super) fn write_structured(p: &mut Printer<'_, '_>, control: Option<&str>, r
 }
 
 /// The control (`None` where it is left out), the result types and the region
-pub(super) fn structured<'a>(p: &mut Parser<'a, '_>, control: &str) -> R<(Attribute<'a>, Vec<crate::Type<'a>>, crate::RegionId)> {
+pub(super) fn structured<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>, control: &str) -> R<(Attribute<'a>, Vec<crate::Type<'a>>, crate::RegionId)> {
     let case = if p.eat_kw("control") {
         p.expect("(")?;
         let c = p.ident()?;
@@ -316,7 +316,7 @@ pub(super) fn write_successor(p: &mut Printer<'_, '_>, b: crate::BlockId, operan
     Ok(())
 }
 
-pub(super) fn successor<'a>(p: &mut Parser<'a, '_>) -> R<(crate::BlockId, Vec<crate::ValueId>, Vec<crate::Type<'a>>)> {
+pub(super) fn successor<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(crate::BlockId, Vec<crate::ValueId>, Vec<crate::Type<'a>>)> {
     let b = p.successor()?;
     if !p.eat("(") {
         return Ok((b, Vec::new(), Vec::new()));
@@ -363,7 +363,7 @@ pub(super) fn first_member(t: &crate::Type<'_>) -> Option<alloc::string::String>
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 /// `spirv.IAddCarry {attrs} %a, %b : !spirv.struct<(t, t)>`: both operands the first member's type
-pub(super) fn parse_extended<'a, const K: usize>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+pub(super) fn parse_extended<'a, const K: usize, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Operation<'a>> {
     let name = EXTENDED[K];
     let dict = p.opt_dict()?;
     let operands = hand::values(p)?;

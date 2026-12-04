@@ -140,14 +140,14 @@ pub(super) fn print_mma_sp(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Optio
 }
 
 /// `name[%a, %b]`, the brackets optional
-pub(super) fn fragment(p: &mut Parser<'_, '_>, name: &str) -> R<Vec<ValueId>> {
+pub(super) fn fragment<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>, name: &str) -> R<Vec<ValueId>> {
     p.expect_lit(name)?;
     if p.eat("[") { p.list("]", Parser::value) } else { Ok(Vec::new()) }
 }
 
 /// What both ops read after their fragments: the attributes, the fragments' types, the result
 #[allow(clippy::type_complexity)]
-pub(super) fn tail<'a>(p: &mut Parser<'a, '_>) -> R<(Vec<NamedAttr<'a>>, Vec<Type<'a>>, Type<'a>)> {
+pub(super) fn tail<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Vec<NamedAttr<'a>>, Vec<Type<'a>>, Type<'a>)> {
     let dict = p.opt_dict()?;
     p.expect(":")?;
     p.expect("(")?;
@@ -161,7 +161,7 @@ pub(super) fn tail<'a>(p: &mut Parser<'a, '_>) -> R<(Vec<NamedAttr<'a>>, Vec<Typ
 }
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-pub(super) fn finish<'a>(p: &mut Parser<'a, '_>, name: &'static str, frags: Vec<Vec<ValueId>>, types: Vec<Type<'a>>, result: Type<'a>, dict: Vec<NamedAttr<'a>>, inferred: [Option<&str>; 2]) -> R<Operation<'a>> {
+pub(super) fn finish<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>, name: &'static str, frags: Vec<Vec<ValueId>>, types: Vec<Type<'a>>, result: Type<'a>, dict: Vec<NamedAttr<'a>>, inferred: [Option<&str>; 2]) -> R<Operation<'a>> {
     let mut props = Vec::new();
     for (name, ty) in PTX_TYPES.iter().zip(inferred) {
         if dict.iter().any(|a| a.name == *name) {
@@ -187,7 +187,7 @@ pub(super) fn finish<'a>(p: &mut Parser<'a, '_>, name: &'static str, frags: Vec<
 }
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-pub(super) fn parse_mma<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+pub(super) fn parse_mma<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Operation<'a>> {
     let frags = vec![fragment(p, "A")?, fragment(p, "B")?, fragment(p, "C")?];
     let (dict, types, result) = tail(p)?;
     // (MLIR's parser infers the multiplicands' types as an accumulator's)
@@ -196,7 +196,7 @@ pub(super) fn parse_mma<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
 }
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-pub(super) fn parse_mma_sp<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+pub(super) fn parse_mma_sp<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Operation<'a>> {
     let mut frags = vec![fragment(p, "A")?, fragment(p, "B")?, fragment(p, "C")?];
     frags.push(fragment(p, "sparseMetadata")?);
     frags.push(fragment(p, "selector")?);
@@ -249,7 +249,7 @@ pub(super) fn print_sp_block_scale(op: &Operation<'_>, p: &mut Printer<'_, '_>) 
 }
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-pub(super) fn parse_scaled<'a>(p: &mut Parser<'a, '_>, name: &'static str, sparse: bool) -> R<Operation<'a>> {
+pub(super) fn parse_scaled<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>, name: &'static str, sparse: bool) -> R<Operation<'a>> {
     let mut frags = vec![fragment(p, "A")?, fragment(p, "B")?, fragment(p, "C")?];
     let i32_ty = Type::int(32);
     let i16_ty = Type::int(16);
@@ -297,11 +297,11 @@ pub(super) fn parse_scaled<'a>(p: &mut Parser<'a, '_>, name: &'static str, spars
 }
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-pub(super) fn parse_block_scale<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+pub(super) fn parse_block_scale<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Operation<'a>> {
     parse_scaled(p, "nvvm.mma.block_scale", false)
 }
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-pub(super) fn parse_sp_block_scale<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+pub(super) fn parse_sp_block_scale<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Operation<'a>> {
     parse_scaled(p, "nvvm.mma.sp.block_scale", true)
 }

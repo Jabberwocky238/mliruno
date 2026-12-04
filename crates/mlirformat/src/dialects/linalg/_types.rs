@@ -51,7 +51,7 @@ pub(super) struct RegionBuilder<'o, 'a> {
 }
 
 impl<'o, 'a> RegionBuilder<'o, 'a> {
-    pub(super) fn new(p: &'o mut Parser<'a, '_>, attrs: &'o [NamedAttr<'a>], fns: &'o [(&'o str, &'o str)], operands: &[Type<'a>]) -> Self {
+    pub(super) fn new<O: crate::Registry<'a>>(p: &'o mut Parser<'a, '_, O>, attrs: &'o [NamedAttr<'a>], fns: &'o [(&'o str, &'o str)], operands: &[Type<'a>]) -> Self {
         let opt = p.opt();
         let (ir, seg) = p.ir_mut();
         let elem = |t: &Type<'a>| match t {
@@ -353,7 +353,7 @@ impl<'a> Named<'a> {
         self.attrs.push(NamedAttr { name: Str::Borrowed(KEY), value: Some(Attribute::Array(out)) });
     }
 
-    pub fn parse(p: &mut Parser<'a, '_>) -> R<Self> {
+    pub fn parse<O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Self> {
         let mut attrs = p.opt_dict()?;
         let (inputs, inputs_ty) = if p.eat_kw("ins") { Generic::operands(p)? } else { (Vec::new(), Vec::new()) };
         let (outputs, outputs_ty) = if p.eat_kw("outs") { Generic::operands(p)? } else { (Vec::new(), Vec::new()) };
@@ -369,7 +369,7 @@ impl<'a> Named<'a> {
     }
 
     #[inline]
-    pub fn region(&self, p: &mut Parser<'a, '_>, props: &[NamedAttr<'a>], fns: &[(&str, &str)], yields: &[Scalar<'_>]) -> Option<RegionId> {
+    pub fn region<O: crate::Registry<'a>>(&self, p: &mut Parser<'a, '_, O>, props: &[NamedAttr<'a>], fns: &[(&str, &str)], yields: &[Scalar<'_>]) -> Option<RegionId> {
         let types: Vec<Type<'a>> = self.inputs_ty.iter().chain(&self.outputs_ty).cloned().collect();
         RegionBuilder::new(p, props, fns, &types).region(yields)
     }
@@ -454,7 +454,7 @@ impl Dst {
         }
     }
 
-    pub(super) fn parse_dense<'a>(p: &mut Parser<'a, '_>, name: &str) -> R<Attribute<'a>> {
+    pub(super) fn parse_dense<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>, name: &str) -> R<Attribute<'a>> {
         if !p.eat_kw(name) {
             return p.err(alloc::format!("expected `{name}`"));
         }
@@ -508,7 +508,7 @@ impl Dst {
         p.write_str(" }")
     }
 
-    pub(super) fn parse_short<'a>(p: &mut Parser<'a, '_>) -> R<Option<(String, Vec<NamedAttr<'a>>)>> {
+    pub(super) fn parse_short<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Option<(String, Vec<NamedAttr<'a>>)>> {
         if !p.eat("{") {
             return Ok(None);
         }
@@ -536,16 +536,14 @@ impl Dst {
         })
     }
 
-    pub(super) fn parse_long<'a>(p: &mut Parser<'a, '_>) -> R<RegionId> {
+    pub(super) fn parse_long<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<RegionId> {
         p.expect("(")?;
         let args = p.list(")", |p| {
             let name = p.sigil('%')?;
             p.expect(":")?;
             let ty = p.ty()?;
-            Ok(p.new_arg(name, ty, None))
+            Ok((Str::from(name), ty, None))
         })?;
-        let region = p.region()?;
-        p.set_entry_args(region, args);
-        Ok(region)
+        p.region_with_entry(args)
     }
 }

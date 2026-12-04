@@ -101,7 +101,7 @@ impl<'a> LaunchOp<'a> {
         p.expect(")")?;
         p.expect_lit("in")?;
         p.expect("(")?;
-        let one = |p: &mut Parser<'a, '_>, first: bool| -> R<(&'a str, ValueId)> {
+        let one = |p: &mut Parser<'a, '_, O>, first: bool| -> R<(&'a str, ValueId)> {
             if !first {
                 p.expect(",")?;
             }

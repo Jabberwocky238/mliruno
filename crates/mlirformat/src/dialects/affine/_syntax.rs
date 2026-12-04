@@ -37,7 +37,7 @@ pub(super) fn write_call(p: &mut Printer<'_, '_>, map: &Attribute<'_>, operands:
     p.write_char(']')
 }
 
-pub(super) fn read_call<'a>(p: &mut Parser<'a, '_>) -> R<Vec<ValueId>> {
+pub(super) fn read_call<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Vec<ValueId>> {
     let mut out = Vec::new();
     p.expect("(")?;
     while !p.eat(")") {
@@ -181,7 +181,7 @@ pub(super) fn bound_of_operand<'a>(named: &dyn Fn(&str) -> Option<String>) -> At
 }
 
 
-pub(super) fn read_bound<'a>(p: &mut Parser<'a, '_>, prefix: &str) -> R<(Attribute<'static>, Vec<ValueId>)> {
+pub(super) fn read_bound<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>, prefix: &str) -> R<(Attribute<'static>, Vec<ValueId>)> {
     let prefixed = p.eat_kw(prefix);
     if p.at(b'%') {
         let v = p.value()?;
@@ -236,7 +236,7 @@ pub(super) fn groups_attr<'a>(groups: &[usize]) -> Attribute<'a> {
     Attribute::Builtin { name: Str::Borrowed("dense"), body: Str::Owned(body), ty: Some(*alloc::boxed::Box::new(ty)) }
 }
 
-pub(super) fn read_names(p: &mut Parser<'_, '_>) -> R<Vec<String>> {
+pub(super) fn read_names<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Vec<String>> {
     p.expect("(")?;
     let mut out = Vec::new();
     while !p.eat(")") {
@@ -250,7 +250,7 @@ pub(super) fn read_names(p: &mut Parser<'_, '_>) -> R<Vec<String>> {
     Ok(out)
 }
 
-pub(super) fn read_bounds<'a>(p: &mut Parser<'a, '_>) -> R<(Attribute<'static>, Vec<ValueId>, Vec<usize>)> {
+pub(super) fn read_bounds<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Attribute<'static>, Vec<ValueId>, Vec<usize>)> {
     p.ws();
     let group = p.group()?;
     let inner = group.get(1..group.len() - 1).unwrap_or_default();
@@ -341,7 +341,7 @@ mod by_hand {
     }
 
     /// `%m[%i + 1, %j]`: the memref, the map of the subscript and its operands
-    fn read_sub<'a>(p: &mut Parser<'a, '_>) -> R<(ValueId, Attribute<'a>, Vec<ValueId>)> {
+    fn read_sub<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(ValueId, Attribute<'a>, Vec<ValueId>)> {
         let memref = p.value()?;
         let list = p.group()?;
         let inner = list.get(1..list.len() - 1).unwrap_or_default();
@@ -373,13 +373,13 @@ mod by_hand {
         (indices_read(&list) == Some((body, texts))).then(|| format!("[{list}]"))
     }
 
-    fn finish<'a>(p: &mut Parser<'a, '_>, name: &'static str, operands: Vec<ValueId>, props: Vec<NamedAttr<'a>>, dict: Vec<NamedAttr<'a>>, ty: FunctionType<'a>) -> R<Operation<'a>> {
+    fn finish<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>, name: &'static str, operands: Vec<ValueId>, props: Vec<NamedAttr<'a>>, dict: Vec<NamedAttr<'a>>, ty: FunctionType<'a>) -> R<Operation<'a>> {
         let (properties, attributes) = split(p, name, props, dict);
         let loc = p.opt_loc()?;
         Ok(Operation { name: name.into(), operands, properties, attributes, ty, loc, ..Operation::default() })
     }
 
-    fn parse_vector_load<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+    fn parse_vector_load<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Operation<'a>> {
         let (memref, map, idx) = read_sub(p)?;
         let dict = p.opt_dict()?;
         p.expect(":")?;
@@ -408,7 +408,7 @@ mod by_hand {
         })())
     }
 
-    fn parse_vector_store<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+    fn parse_vector_store<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Operation<'a>> {
         let value = p.value()?;
         p.expect(",")?;
         let (memref, map, idx) = read_sub(p)?;
@@ -442,7 +442,7 @@ mod by_hand {
     }
 
     /// `affine.prefetch %m[%i], read, locality<3>, data : memref<..>`
-    fn parse_prefetch<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+    fn parse_prefetch<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Operation<'a>> {
         let (memref, map, idx) = read_sub(p)?;
         p.expect(",")?;
         let write = match p.ident()? {
@@ -499,7 +499,7 @@ mod by_hand {
     }
 
     /// `affine.dma_start %src[..], %dst[..], %tag[..], %n[, %stride, %per] : src, dst, tag`
-    fn parse_dma_start<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+    fn parse_dma_start<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Operation<'a>> {
         let mut subs = Vec::new();
         for _ in 0..3 {
             subs.push(read_sub(p)?);
@@ -559,7 +559,7 @@ mod by_hand {
     }
 
     /// `affine.dma_wait %tag[%i], %n : memref<..>`
-    fn parse_dma_wait<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+    fn parse_dma_wait<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Operation<'a>> {
         let (tag, map, idx) = read_sub(p)?;
         p.expect(",")?;
         let n = p.value()?;
@@ -595,7 +595,7 @@ mod by_hand {
     }
 
     /// `affine.delinearize_index %i into (4, %n) : index, index`
-    fn parse_delinearize<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+    fn parse_delinearize<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Operation<'a>> {
         let index = p.value()?;
         p.expect_lit("into")?;
         let (basis, dynamic) = hand::mixed(p, "(", ")")?;
@@ -630,7 +630,7 @@ mod by_hand {
     }
 
     /// `affine.linearize_index disjoint [%a, %b] by (4, %n) : index`
-    fn parse_linearize<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+    fn parse_linearize<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Operation<'a>> {
         let disjoint = p.eat_kw("disjoint");
         p.expect("[")?;
         let multi = p.list("]", |p| p.value())?;

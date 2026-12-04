@@ -33,7 +33,7 @@ pub(super) fn rename<'a>(op: &mut Operation<'a>, from: &str, to: &'static str) {
 }
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-pub(super) fn parse_func<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+pub(super) fn parse_func<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Operation<'a>> {
     let mut op = hand::parse_func(p, "wasmssa.func", None, &["exported"], &mut |_| Ok(Vec::new()))?;
     rename(&mut op, "function_type", "functionType");
     if let Some(Attribute::Dict(d)) = &mut op.properties

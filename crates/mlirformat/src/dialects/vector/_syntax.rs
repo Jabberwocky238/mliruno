@@ -57,7 +57,7 @@ mod by_hand {
     }
 
     /// The permutation map and `in_bounds` a transfer leaves out of its text
-    fn transfer_props<'a>(p: &Parser<'a, '_>, dict: &mut Vec<NamedAttr<'a>>, source: &Type<'a>, vector: &Type<'a>) -> R<String> {
+    fn transfer_props<'a, O: crate::Registry<'a>>(p: &Parser<'a, '_, O>, dict: &mut Vec<NamedAttr<'a>>, source: &Type<'a>, vector: &Type<'a>) -> R<String> {
         let Some((n, k)) = transfer_ranks(source, vector) else { return p.err("a shaped source and a vector") };
         let body = match dict.iter().find(|a| a.name == "permutation_map").and_then(|a| a.value.as_ref()) {
             Some(a) => match map_text(p, a) {
@@ -102,7 +102,7 @@ mod by_hand {
     }
 
     /// `vector.transfer_read %src[%i, %j], %pad[, %mask] {..} : memref<..>, vector<..>`
-    fn parse_read<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+    fn parse_read<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Operation<'a>> {
         let source = p.value()?;
         p.expect("[")?;
         let indices = p.list("]", |p| p.value())?;
@@ -157,7 +157,7 @@ mod by_hand {
     }
 
     /// `vector.transfer_write %v, %dst[%i, %j][, %mask] {..} : vector<..>, memref<..>`
-    fn parse_write<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+    fn parse_write<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Operation<'a>> {
         let value = p.value()?;
         p.expect(",")?;
         let dest = p.value()?;
@@ -217,7 +217,7 @@ mod by_hand {
 
     /// `vector.contract {indexing_maps = [..], iterator_types = ["parallel"], kind = ..} %a, %b, %c
     /// {..} : ta, tb into tc`
-    fn parse_contract<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+    fn parse_contract<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Operation<'a>> {
         let mut dict = match p.at(b'{') {
             true => p.dict()?,
             // the dictionary by its alias
@@ -297,7 +297,7 @@ mod by_hand {
     }
 
     /// `vector.outerproduct %a, %b[, %acc {..}] : ta, tb`
-    fn parse_outer<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+    fn parse_outer<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Operation<'a>> {
         let operands = hand::values(p)?;
         if !(2..=3).contains(&operands.len()) {
             return p.err("expected two or three operands");
@@ -341,7 +341,7 @@ mod by_hand {
 
     /// `vector.mask %m[, %pass] { op } : mask -> results`, the `vector.yield` of the op's
     /// results left out
-    fn parse_mask<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+    fn parse_mask<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Operation<'a>> {
         let mask = p.value()?;
         let passthru = if p.eat(",") { Some(p.value()?) } else { None };
         let region = p.region()?;

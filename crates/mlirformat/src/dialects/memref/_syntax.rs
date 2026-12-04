@@ -7,7 +7,7 @@ pub(super) fn rank(t: &Type<'_>) -> Option<usize> {
 }
 
 /// `%v[%i, %j]`
-pub(super) fn subscript(p: &mut Parser<'_, '_>) -> R<(ValueId, Vec<ValueId>)> {
+pub(super) fn subscript<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(ValueId, Vec<ValueId>)> {
     let v = p.value()?;
     p.expect("[")?;
     let idx = p.list("]", Parser::value)?;

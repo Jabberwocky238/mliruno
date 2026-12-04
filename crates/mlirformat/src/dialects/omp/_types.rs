@@ -188,7 +188,7 @@ impl Cl {
 
     /// Reads the clause after its keyword; `dist_schedule_static` also reads
     /// `dist_schedule_chunk_size(..)`
-    pub(super) fn parse<'a>(self, p: &mut Parser<'a, '_>, r: &mut Read<'a>) -> R<()> {
+    pub(super) fn parse<'a, O: crate::Registry<'a>>(self, p: &mut Parser<'a, '_, O>, r: &mut Read<'a>) -> R<()> {
         let unit = matches!(self, Cl::Mergeable | Cl::Nogroup | Cl::Nowait | Cl::Untied | Cl::DistSchedule);
         if !unit {
             p.expect("(")?;
@@ -684,7 +684,7 @@ impl Rg {
     }
 
     /// `(mod: task, byref @sym %x -> %arg [map_idx=0], .. : t, ..) [private_barrier]`
-    pub(super) fn parse<'a>(self, p: &mut Parser<'a, '_>, r: &mut Read<'a>) -> R<()> {
+    pub(super) fn parse<'a, O: crate::Registry<'a>>(self, p: &mut Parser<'a, '_, O>, r: &mut Read<'a>) -> R<()> {
         let (syms_at, byref_at, mod_at) = self.props();
         p.expect("(")?;
         if mod_at.is_some() && p.eat_kw("mod") {

@@ -93,14 +93,14 @@ pub(super) fn iterated(t: &Type<'_>) -> bool {
 }
 
 /// `%v : t`
-pub(super) fn typed<'a>(p: &mut Parser<'a, '_>) -> R<(ValueId, Type<'a>)> {
+pub(super) fn typed<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(ValueId, Type<'a>)> {
     let v = p.value()?;
     p.expect(":")?;
     Ok((v, p.ty()?))
 }
 
 /// A comma separated list until `)`, `(` already read
-pub(super) fn each<'a>(p: &mut Parser<'a, '_>, mut f: impl FnMut(&mut Parser<'a, '_>) -> R<()>) -> R<()> {
+pub(super) fn each<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>, mut f: impl FnMut(&mut Parser<'a, '_, O>) -> R<()>) -> R<()> {
     loop {
         f(p)?;
         if !p.eat(",") {
@@ -112,7 +112,7 @@ pub(super) fn each<'a>(p: &mut Parser<'a, '_>, mut f: impl FnMut(&mut Parser<'a,
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 /// The op `O` of what `r` read, its operands in the order of its segments
-pub(super) fn assemble<'a, O: Op<'static>>(p: &mut Parser<'a, '_>, mut r: Read<'a>, dict: Vec<NamedAttr<'a>>, regions: Vec<RegionId>) -> R<Operation<'a>> {
+pub(super) fn assemble<'a, O: Op<'static>>(p: &mut Parser<'a, '_, O>, mut r: Read<'a>, dict: Vec<NamedAttr<'a>>, regions: Vec<RegionId>) -> R<Operation<'a>> {
     let name = O::spec().name;
     let names: Vec<&'static str> = O::spec().fields.iter().filter(|f| matches!(f.role, Role::Operand { .. })).map(|f| f.name).collect();
     let (mut operands, mut inputs, mut sizes) = (Vec::new(), Vec::new(), Vec::new());
@@ -134,7 +134,7 @@ pub(super) fn assemble<'a, O: Op<'static>>(p: &mut Parser<'a, '_>, mut r: Read<'
 }
 
 /// The clauses of `clauses` in any order, each once
-pub(super) fn parse_clauses<'a>(p: &mut Parser<'a, '_>, r: &mut Read<'a>, clauses: &[Cl]) -> R<()> {
+pub(super) fn parse_clauses<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>, r: &mut Read<'a>, clauses: &[Cl]) -> R<()> {
     let mut seen = Vec::new();
     loop {
         let Some(c) = clauses.iter().copied().find(|c| !seen.contains(c) && p.eat_kw(c.keyword())) else { break };
@@ -145,7 +145,7 @@ pub(super) fn parse_clauses<'a>(p: &mut Parser<'a, '_>, r: &mut Read<'a>, clause
 }
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-pub(super) fn parse_construct<'a, O: Op<'static>>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+pub(super) fn parse_construct<'a, O: Op<'static>>(p: &mut Parser<'a, '_, O>) -> R<Operation<'a>> {
     let name = O::spec().name;
     let Some(d) = desc(name) else { return p.err(format!("`{name}` is not an omp construct")) };
     let mut r = Read::default();
@@ -311,7 +311,7 @@ pub(super) fn print_construct<O: Op<'static>>(op: &Operation<'_>, p: &mut Printe
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 /// `omp.loop_nest (%i) : i32 = (%lb) to (%ub) [inclusive] step (%st) [collapse(n)] [tiles(..)] { }`
-pub(super) fn parse_loop_nest<'a, O: Op<'static>>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+pub(super) fn parse_loop_nest<'a, O: Op<'static>>(p: &mut Parser<'a, '_, O>) -> R<Operation<'a>> {
     p.expect("(")?;
     let mut names = Vec::new();
     while !p.eat(")") {
@@ -414,7 +414,7 @@ pub(super) fn v_int(op: &Operation<'_>, name: &str) -> Option<i64> {
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 /// `omp.private {type = private} @sym : t [init { }] [copy { }] [dealloc { }]`
-pub(super) fn parse_private<'a, O: Op<'static>>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+pub(super) fn parse_private<'a, O: Op<'static>>(p: &mut Parser<'a, '_, O>) -> R<Operation<'a>> {
     p.expect("{")?;
     p.expect_lit("type")?;
     p.expect("=")?;
@@ -499,7 +499,7 @@ pub(super) fn map_words(bits: u32) -> Vec<&'static str> {
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 /// `%x = omp.map.info var_ptr(%p : t, e) map_clauses(to) capture(ByRef) [var_ptr_ptr(..)]
 /// [mapper(@m)] [members(%a : [0] : t)] [bounds(%b)] -> t {..}`
-pub(super) fn parse_map_info<'a, O: Op<'static>>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+pub(super) fn parse_map_info<'a, O: Op<'static>>(p: &mut Parser<'a, '_, O>) -> R<Operation<'a>> {
     let mut r = Read::default();
     p.expect_lit("var_ptr")?;
     p.expect("(")?;

@@ -20,7 +20,7 @@ pub fn templates() -> Vec<Template> {
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 /// `pdl_interp.foreach %x : T in %range { .. } {attrs} -> ^next`: the loop variable the entry
 /// block's argument, the range `!pdl.range<T>`
-pub(super) fn parse_foreach<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+pub(super) fn parse_foreach<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Operation<'a>> {
     let name = String::from(p.sigil('%')?);
     p.expect(":")?;
     let elem = p.ty()?;

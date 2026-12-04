@@ -50,7 +50,7 @@ pub(super) fn int(a: Option<&Attribute<'_>>) -> i64 {
 /// What `llvm.mlir.global` and `llvm.mlir.alias` write before their symbol
 /// (`parseCommonGlobalAndAlias`): linkage, visibility, `thread_local`, unnamed address, and
 /// `constant` where `constant` may come; their properties
-pub(super) fn parse_common<'a>(p: &mut Parser<'a, '_>, props: &mut Vec<crate::NamedAttr<'a>>, constant: bool) -> R<()> {
+pub(super) fn parse_common<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>, props: &mut Vec<crate::NamedAttr<'a>>, constant: bool) -> R<()> {
     let mut linkage = "external";
     let (mut vis, mut unnamed) = (0i64, 0i64);
     loop {
@@ -107,7 +107,7 @@ pub(super) fn print_common(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Optio
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 /// `llvm.mlir.alias linkage? visibility? thread_local? unnamed_addr? @x attr-dict : type region`
-pub(super) fn parse_alias<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+pub(super) fn parse_alias<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Operation<'a>> {
     let mut props = Vec::new();
     parse_common(p, &mut props, false)?;
     let sym = p.sym_name()?;
@@ -144,7 +144,7 @@ pub(super) fn print_alias(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option
 }
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-pub(super) fn parse_global<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+pub(super) fn parse_global<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Operation<'a>> {
     let mut props = Vec::new();
     parse_common(p, &mut props, true)?;
     let sym = p.sym_name()?;
@@ -234,7 +234,7 @@ pub(super) fn print_global(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Optio
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 /// `%r = llvm.shufflevector %a, %b [0, 1] attr-dict : vector<4xf32>`
-pub(super) fn parse_shuffle<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+pub(super) fn parse_shuffle<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Operation<'a>> {
     let a = p.value()?;
     p.expect(",")?;
     let b = p.value()?;
@@ -303,7 +303,7 @@ pub(super) const DBG: [(&str, &str); 2] = [("llvm.intr.dbg.value", "value"), ("l
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 /// `llvm.intr.dbg.value #var #expr? = %v : t attr-dict`
-pub(super) fn parse_dbg<'a, const K: usize>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+pub(super) fn parse_dbg<'a, const K: usize, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Operation<'a>> {
     let name = DBG[K].0;
     let var = p.attr()?;
     let expr = if p.at(b'=') { Attribute::dialect_with("llvm.di_expression", "") } else { p.attr()? };
@@ -355,7 +355,7 @@ pub(super) const GEP_NUSW: i64 = 2;
 
 pub(super) const GEP_NUW: i64 = 4;
 
-impl PeekWs for Parser<'_, '_> {
+impl PeekWs for Parser<'_, '_, O> {
     fn peek_ws(&mut self) -> Option<u8> {
         self.here();
         self.peek()

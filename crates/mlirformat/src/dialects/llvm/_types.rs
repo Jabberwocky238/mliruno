@@ -229,7 +229,7 @@ pub struct LlvmHand;
 impl LlvmHand {
     #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub fn templates() -> [Template; 9] {
-        let hand = |generated: Template, parse: for<'a> fn(&mut Parser<'a, '_>) -> R<Operation<'a>>, print: fn(&Operation<'_>, &mut Printer<'_, '_>) -> Option<fmt::Result>| Template { custom: true, parse, print, format: || None, ..generated };
+        let hand = |generated: Template, parse: for<'a> fn(&mut Parser<'a, '_, O>) -> R<Operation<'a>>, print: fn(&Operation<'_>, &mut Printer<'_, '_>) -> Option<fmt::Result>| Template { custom: true, parse, print, format: || None, ..generated };
         [
             hand(LLVMFuncOp::template(), Self::parse_func, Self::print_func),
             hand(CallOp::template(), Self::parse_call, Self::print_call),
@@ -276,7 +276,7 @@ impl LlvmHand {
         Self::prop(op, "fastmathFlags").and_then(|a| a.case_of("llvm.fastmath")) == Some("none")
     }
 
-    pub(super) fn split<'a>(p: &Parser<'a, '_>, name: &str, mut props: Vec<NamedAttr<'a>>, dict: Vec<NamedAttr<'a>>) -> (Option<Attribute<'a>>, Vec<NamedAttr<'a>>) {
+    pub(super) fn split<'a, O: crate::Registry<'a>>(p: &Parser<'a, '_, O>, name: &str, mut props: Vec<NamedAttr<'a>>, dict: Vec<NamedAttr<'a>>) -> (Option<Attribute<'a>>, Vec<NamedAttr<'a>>) {
         let spec = p.opt().spec(name);
         let mut attrs = Vec::new();
         for a in dict {
@@ -306,7 +306,7 @@ impl LlvmHand {
         p.write_char(')')
     }
 
-    pub(super) fn parse_types_with_attrs<'a>(p: &mut Parser<'a, '_>) -> R<(Vec<Type<'a>>, Vec<Vec<NamedAttr<'a>>>)> {
+    pub(super) fn parse_types_with_attrs<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Vec<Type<'a>>, Vec<Vec<NamedAttr<'a>>>)> {
         p.expect("(")?;
         let items = p.list(")", |p| Ok((p.ty()?, p.opt_dict()?)))?;
         Ok(items.into_iter().unzip())
@@ -342,17 +342,17 @@ impl LlvmHand {
     }
 
     #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-    pub(super) fn parse_icmp<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+    pub(super) fn parse_icmp<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Operation<'a>> {
         Self::parse_cmp(p, "llvm.icmp", &ICMP)
     }
 
     #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-    pub(super) fn parse_fcmp<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+    pub(super) fn parse_fcmp<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Operation<'a>> {
         Self::parse_cmp(p, "llvm.fcmp", &FCMP)
     }
 
     #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-    pub(super) fn parse_cmp<'a>(p: &mut Parser<'a, '_>, name: &'static str, names: &[&str]) -> R<Operation<'a>> {
+    pub(super) fn parse_cmp<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>, name: &'static str, names: &[&str]) -> R<Operation<'a>> {
         let pred = p.string()?;
         let Some(index) = names.iter().position(|n| *n == pred) else { return p.err(format!("'{pred}' is an incorrect value of the 'predicate' attribute")) };
         let a = p.value()?;
@@ -429,7 +429,7 @@ impl LlvmHand {
     }
 
     #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-    pub(super) fn parse_gep<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+    pub(super) fn parse_gep<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Operation<'a>> {
         let mut flags = 0i64;
         while p.peek_ws() != Some(b'%') {
             flags |= match p.ident()? {
@@ -499,7 +499,7 @@ impl LlvmHand {
     }
 
     #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-    pub(super) fn parse_alloca<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+    pub(super) fn parse_alloca<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Operation<'a>> {
         let inalloca = p.eat_kw("inalloca");
         let n = p.value()?;
         if !p.eat_kw("x") {
@@ -580,7 +580,7 @@ impl LlvmHand {
     }
 
     #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-    pub(super) fn parse_call<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+    pub(super) fn parse_call<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Operation<'a>> {
         let (mut cconv, mut tail) = (None, None);
         while p.peek_ws().is_some_and(|c| c.is_ascii_alphabetic() || c == b'_') {
             let kw = p.ident()?;
@@ -690,7 +690,7 @@ impl LlvmHand {
 
     /// The bundles [`Self::print_bundles`] writes: their operands, types, sizes and tags
     #[allow(clippy::type_complexity)]
-    pub(super) fn parse_bundles<'a>(p: &mut Parser<'a, '_>) -> R<(Vec<crate::ValueId>, Vec<Type<'a>>, Vec<i64>, Vec<Attribute<'a>>)> {
+    pub(super) fn parse_bundles<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Vec<crate::ValueId>, Vec<Type<'a>>, Vec<i64>, Vec<Attribute<'a>>)> {
         let (mut bundle_values, mut bundle_types, mut bundle_sizes, mut tags) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         if !p.eat("[") {
             return Ok((bundle_values, bundle_types, bundle_sizes, tags));
@@ -739,7 +739,7 @@ impl LlvmHand {
     }
 
     /// The results [`Self::print_results`] writes, each with its attributes
-    pub(super) fn parse_results<'a>(p: &mut Parser<'a, '_>) -> R<(Vec<Type<'a>>, Vec<Vec<NamedAttr<'a>>>)> {
+    pub(super) fn parse_results<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Vec<Type<'a>>, Vec<Vec<NamedAttr<'a>>>)> {
         p.expect("->")?;
         if p.peek_ws() == Some(b'(') { Self::parse_types_with_attrs(p) } else { Ok((vec![p.ty()?], vec![Vec::new()])) }
     }
@@ -768,7 +768,7 @@ impl LlvmHand {
     }
 
     #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-    pub(super) fn parse_call_intrinsic<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+    pub(super) fn parse_call_intrinsic<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Operation<'a>> {
         let intrin = p.string()?;
         p.expect("(")?;
         let mut operands = p.list(")", Parser::value)?;
@@ -818,7 +818,7 @@ impl LlvmHand {
 
     /// What [`Self::print_dest`] writes
     #[allow(clippy::type_complexity)]
-    pub(super) fn parse_dest<'a>(p: &mut Parser<'a, '_>) -> R<(crate::BlockId, Vec<crate::ValueId>, Vec<Type<'a>>)> {
+    pub(super) fn parse_dest<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(crate::BlockId, Vec<crate::ValueId>, Vec<Type<'a>>)> {
         let b = p.successor()?;
         if !p.eat("(") {
             return Ok((b, Vec::new(), Vec::new()));
@@ -891,7 +891,7 @@ impl LlvmHand {
     }
 
     #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-    pub(super) fn parse_invoke<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+    pub(super) fn parse_invoke<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Operation<'a>> {
         let mut cconv = None;
         if p.peek_ws().is_some_and(|c| c.is_ascii_alphabetic() || c == b'_') {
             cconv = Some(p.ident()?);
@@ -986,7 +986,7 @@ impl LlvmHand {
     }
 
     #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-    pub(super) fn parse_landingpad<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+    pub(super) fn parse_landingpad<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Operation<'a>> {
         let cleanup = p.eat_kw("cleanup");
         let (mut operands, mut inputs) = (Vec::new(), Vec::new());
         while p.eat("(") {
@@ -1099,7 +1099,7 @@ impl LlvmHand {
     }
 
     #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-    pub(super) fn parse_func<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+    pub(super) fn parse_func<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Operation<'a>> {
         let (mut linkage, mut visibility, mut unnamed, mut cconv) = (None, 0i64, 0i64, None);
         while p.peek_ws().is_some_and(|c| c.is_ascii_alphabetic() || c == b'_') {
             let kw = p.ident()?;

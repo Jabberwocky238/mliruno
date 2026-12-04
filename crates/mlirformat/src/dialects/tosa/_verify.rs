@@ -336,7 +336,7 @@ impl Tosa {
 }
 
 impl Tosa {
-    pub(super) fn block_scaled<'a>(p: &mut Parser<'a, '_>) -> R<(Type<'a>, Type<'a>, bool)> {
+    pub(super) fn block_scaled<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Type<'a>, Type<'a>, bool)> {
         p.expect("<")?;
         p.ident()?;
         p.expect(":")?;

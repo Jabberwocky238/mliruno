@@ -16,7 +16,7 @@ pub(super) fn space_dim(t: &Type<'_>) -> Option<usize> {
 }
 
 /// The iterator type of an iteration space type
-pub(super) fn iterator_ty<'a>(p: &Parser<'a, '_>, space: &Type<'_>) -> R<Type<'a>> {
+pub(super) fn iterator_ty<'a, O: crate::Registry<'a>>(p: &Parser<'a, '_, O>, space: &Type<'_>) -> R<Type<'a>> {
     let text = space.to_string().replacen("!sparse_tensor.iter_space<", "!sparse_tensor.iterator<", 1);
     match Type::from_text(text.as_str()) {
         Ok(t) => Ok(t.owned()),
@@ -48,7 +48,7 @@ pub(super) fn print_defined(p: &mut Printer<'_, '_>, size: usize, args: &[ValueI
 
 /// `_` or `%x` items, `, ` between, up to `close` when it is given: the set of those named and
 /// their names
-pub(super) fn parse_defined(p: &mut Parser<'_, '_>, close: Option<&str>) -> R<(u64, Vec<String>)> {
+pub(super) fn parse_defined<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>, close: Option<&str>) -> R<(u64, Vec<String>)> {
     let (mut set, mut names) = (0u64, Vec::new());
     if let Some(c) = close
         && p.eat(c)

@@ -38,7 +38,7 @@ pub(super) fn enum_of(op: &str, name: &str) -> Option<&'static str> {
 }
 
 /// `{a = 1 : i32, nan_mode = IGNORE}`: an enum by its case alone
-pub(super) fn dict<'a>(op: &str, p: &mut Parser<'a, '_>) -> R<Vec<NamedAttr<'a>>> {
+pub(super) fn dict<'a, O: crate::Registry<'a>>(op: &str, p: &mut Parser<'a, '_, O>) -> R<Vec<NamedAttr<'a>>> {
     if !p.at(b'{') {
         return Ok(Vec::new());
     }
@@ -80,7 +80,7 @@ pub(super) fn write_dict(p: &mut Printer<'_, '_>, op: &str, attrs: &[NamedAttr<'
 }
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-pub(super) fn parse<'a, O: Op<'static>>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+pub(super) fn parse<'a, O: Op<'static>>(p: &mut Parser<'a, '_, O>) -> R<Operation<'a>> {
     let name = O::spec().name;
     let operands = hand::values(p)?;
     let dict = dict(name, p)?;
@@ -113,7 +113,7 @@ pub(super) fn print(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 /// `tosa.cond_if %c (%x = %v) : tensor<i1> (ins) -> outs { then } else { else }`
-pub(super) fn parse_if<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+pub(super) fn parse_if<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Operation<'a>> {
     let cond = p.value()?;
     let (names, inputs) = if p.at(b'(') { hand::bindings(p)? } else { Default::default() };
     p.expect(":")?;
@@ -175,7 +175,7 @@ pub(super) fn print_if(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fm
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 /// `tosa.while_loop (%x = %v) : (ins) -> outs { cond } do { body }`
-pub(super) fn parse_while<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+pub(super) fn parse_while<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Operation<'a>> {
     let (names, inputs) = if p.at(b'(') { hand::bindings(p)? } else { Default::default() };
     p.expect(":")?;
     let FunctionType { inputs: tys, results } = p.fn_ty()?;
