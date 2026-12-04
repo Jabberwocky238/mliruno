@@ -226,7 +226,6 @@ pub enum Visibility {
 
 pub struct LlvmHand;
 
-#[cfg(any())] // phase 4 2c: gated
 impl LlvmHand {
     #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub fn templates() -> [Template; 9] {
@@ -277,6 +276,7 @@ impl LlvmHand {
         Self::prop(op, "fastmathFlags").and_then(|a| a.case_of("llvm.fastmath")) == Some("none")
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub(super) fn split<'a, O: crate::Registry<'a>>(p: &Parser<'a, '_, O>, name: &str, mut props: Vec<NamedAttr<'a>>, dict: Vec<NamedAttr<'a>>) -> (Option<Attribute<'a>>, Vec<NamedAttr<'a>>) {
         let spec = p.opt().spec(name);
         let mut attrs = Vec::new();
@@ -432,7 +432,7 @@ impl LlvmHand {
     #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub(super) fn parse_gep<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Operation<'a>> {
         let mut flags = 0i64;
-        while p.peek_ws() != Some(b'%') {
+        while { p.ws(); p.peek() } != Some(b'%') {
             flags |= match p.ident()? {
                 "inbounds" => GEP_INBOUNDS_FLAG | GEP_NUSW,
                 "inbounds_flag" => GEP_INBOUNDS_FLAG,
@@ -446,7 +446,7 @@ impl LlvmHand {
         let base = p.value()?;
         p.expect("[")?;
         let items = p.list("]", |p| {
-            if p.peek_ws() == Some(b'%') {
+            if { p.ws(); p.peek() } == Some(b'%') {
                 return Ok(Err(p.value()?));
             }
             let neg = p.eat("-");
@@ -583,12 +583,12 @@ impl LlvmHand {
     #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub(super) fn parse_call<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Operation<'a>> {
         let (mut cconv, mut tail) = (None, None);
-        while p.peek_ws().is_some_and(|c| c.is_ascii_alphabetic() || c == b'_') {
+        while { p.ws(); p.peek() }.is_some_and(|c| c.is_ascii_alphabetic() || c == b'_') {
             let kw = p.ident()?;
             if TAIL_KINDS.contains(&kw) { tail = Some(kw) } else { cconv = Some(kw) }
         }
         let mut operands = Vec::new();
-        let callee = if p.peek_ws() == Some(b'@') {
+        let callee = if { p.ws(); p.peek() } == Some(b'@') {
             Some(p.symbol()?)
         } else {
             operands.push(p.value()?);
@@ -670,14 +670,13 @@ impl LlvmHand {
         if tags.is_empty() {
             return Ok(());
         }
-        let ids = p.ids();
         p.write_str(" [")?;
         let mut at = 0;
         for (i, (tag, &n)) in tags.iter().zip(sizes).enumerate() {
             let n = usize::try_from(n).unwrap_or(0);
             write!(p, "{}\"{tag}\"(", if i > 0 { ", " } else { "" })?;
             if n > 0 {
-                write!(p, "{}", ids.vs(&values[at..at + n], ", "))?;
+                p.values(&values[at..at + n], ", ")?;
                 p.write_str(" : ")?;
                 for (j, t) in types[at..at + n].iter().enumerate() {
                     write!(p, "{}{t}", if j > 0 { ", " } else { "" })?;
@@ -742,7 +741,7 @@ impl LlvmHand {
     /// The results [`Self::print_results`] writes, each with its attributes
     pub(super) fn parse_results<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Vec<Type<'a>>, Vec<Vec<NamedAttr<'a>>>)> {
         p.expect("->")?;
-        if p.peek_ws() == Some(b'(') { Self::parse_types_with_attrs(p) } else { Ok((vec![p.ty()?], vec![Vec::new()])) }
+        if { p.ws(); p.peek() } == Some(b'(') { Self::parse_types_with_attrs(p) } else { Ok((vec![p.ty()?], vec![Vec::new()])) }
     }
 
     #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
@@ -813,8 +812,9 @@ impl LlvmHand {
         if vs.is_empty() {
             return Ok(());
         }
-        let ids = p.ids();
-        write!(p, "({} : {})", ids.vs(vs, ", "), crate::Sep(ts, ", "))
+        p.write_char('(')?;
+        p.values(vs, ", ")?;
+        write!(p, " : {})", crate::Sep(ts, ", "))
     }
 
     /// What [`Self::print_dest`] writes
@@ -894,11 +894,11 @@ impl LlvmHand {
     #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub(super) fn parse_invoke<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Operation<'a>> {
         let mut cconv = None;
-        if p.peek_ws().is_some_and(|c| c.is_ascii_alphabetic() || c == b'_') {
+        if { p.ws(); p.peek() }.is_some_and(|c| c.is_ascii_alphabetic() || c == b'_') {
             cconv = Some(p.ident()?);
         }
         let mut operands = Vec::new();
-        let callee = if p.peek_ws() == Some(b'@') {
+        let callee = if { p.ws(); p.peek() } == Some(b'@') {
             Some(p.symbol()?)
         } else {
             operands.push(p.value()?);
@@ -1102,7 +1102,7 @@ impl LlvmHand {
     #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub(super) fn parse_func<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Operation<'a>> {
         let (mut linkage, mut visibility, mut unnamed, mut cconv) = (None, 0i64, 0i64, None);
-        while p.peek_ws().is_some_and(|c| c.is_ascii_alphabetic() || c == b'_') {
+        while { p.ws(); p.peek() }.is_some_and(|c| c.is_ascii_alphabetic() || c == b'_') {
             let kw = p.ident()?;
             if let Some(i) = VISIBILITIES.iter().position(|v| *v == kw).filter(|&i| i > 0) {
                 visibility = i64::try_from(i).unwrap_or(0);
@@ -1123,7 +1123,7 @@ impl LlvmHand {
                 return Ok(None);
             }
             let start = p.here();
-            let named = p.peek_ws() == Some(b'%');
+            let named = { p.ws(); p.peek() } == Some(b'%');
             let name = if named {
                 let n = p.sigil('%')?;
                 p.expect(":")?;
@@ -1139,7 +1139,7 @@ impl LlvmHand {
         })?;
         let (results, res_dicts) = if !p.eat("->") {
             (Vec::new(), Vec::new())
-        } else if p.peek_ws() == Some(b'(') {
+        } else if { p.ws(); p.peek() } == Some(b'(') {
             Self::parse_types_with_attrs(p)?
         } else {
             (vec![p.ty()?], vec![Vec::new()])
@@ -1163,7 +1163,7 @@ impl LlvmHand {
             None
         };
         let dict = if p.eat_kw("attributes") { p.dict()? } else { Vec::new() };
-        let body = if p.peek_ws() == Some(b'{') { Some(p.region()?) } else { None };
+        let body = if { p.ws(); p.peek() } == Some(b'{') { Some(p.region()?) } else { None };
         if entries.iter().rev().skip(1).any(Option::is_none) {
             return p.err("variadic arguments must be in the end of the argument list");
         }
