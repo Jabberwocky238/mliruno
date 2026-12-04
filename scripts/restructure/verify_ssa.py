@@ -47,7 +47,8 @@ def matching(s, i):
 
 
 def body_fix(b):
-    b = re.sub(r'(?:crate::op::|crate::)?prop\(op, ("[^"]+")\)', r'crate::Op::prop(self, \1).as_ref()', b)
+    b = re.sub(r'(?:crate::op::)?has_prop\(op, ("[^"]+")\)', r'crate::Op::prop(self, \1).is_some()', b)
+    b = re.sub(r'(?<![\w:])(?:crate::op::|crate::)?prop\(op, ("[^"]+")\)', r'crate::Op::prop(self, \1).as_ref()', b)
     b = re.sub(r'\bv\.ir\(\)', 'Some(v.ssa())', b)
     uses = {}
     for old, new, setup in [

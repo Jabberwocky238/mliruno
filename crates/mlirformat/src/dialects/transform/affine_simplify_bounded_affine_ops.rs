@@ -52,7 +52,7 @@ impl<'a> crate::VerifyOp<'a> for SimplifyBoundedAffineOpsOp<'a> {
         cx.check(|v, op| {
             let n = v.ssa().operands(op).len().saturating_sub(1);
             for (prop, what) in [("lower_bounds", "lower"), ("upper_bounds", "upper")] {
-                let k = match crate::op::prop(op, prop) {
+                let k = match crate::Op::prop(self, prop).as_ref() {
                     Some(Attribute::Array(xs)) => xs.len(),
                     Some(Attribute::DenseArray { values, .. }) => values.len(),
                     _ => continue,

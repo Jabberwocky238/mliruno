@@ -170,7 +170,7 @@ pub struct ScatterOp<'a> {
 impl<'a> crate::VerifyOp<'a> for ScatterOp<'a> {
     fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
-            if !crate::op::has_crate::Op::prop(self, "unique").as_ref() {
+            if !crate::Op::prop(self, "unique").is_some() {
                 return {
                     Err("requires 'unique' attribute to be set".into())
                 };
