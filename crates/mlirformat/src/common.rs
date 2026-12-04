@@ -332,12 +332,10 @@ pub struct OpSpec {
 }
 
 impl OpSpec {
-    /// The names of the op's inherent attributes: its property fields, and the sizes of its
-    /// variadic groups where it carries them
+    /// The names of the op's inherent attributes: its property fields (the sizes of its variadic
+    /// groups, `operandSegmentSizes` / `resultSegmentSizes`, are [`segments`](Self::segments))
     pub fn inherent(&self) -> impl Iterator<Item = &'static str> + '_ {
-        let props = self.fields.iter().filter(|f| matches!(f.role, Role::Prop { .. })).map(|f| f.name);
-        let segs = [(self.segments.operands, "operandSegmentSizes"), (self.segments.results, "resultSegmentSizes")].into_iter().filter(|(on, _)| *on).map(|(_, n)| n);
-        props.chain(segs)
+        self.fields.iter().filter(|f| matches!(f.role, Role::Prop { .. })).map(|f| f.name)
     }
 
     /// Whether `name` is one of the op's inherent attributes
@@ -632,6 +630,8 @@ pub struct Template {
     pub format: fn() -> Option<Format<'static>>,
     /// The fields of the op struct, a format or not
     pub schema: fn() -> Schema,
+    /// The op struct's spec: its fields, traits and effects
+    pub spec: fn() -> &'static OpSpec,
     /// The op struct of an op of the name, or the op back
     pub build: for<'b> fn(Operation<'b>) -> Result<Box<dyn Op<'b> + 'b>, (Error, Operation<'b>)>,
     /// The names the op gives its results (MLIR's `OpAsmOpInterface::getAsmResultNames`): each

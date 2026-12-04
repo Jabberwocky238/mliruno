@@ -380,7 +380,7 @@ impl<'x> Verify<'x> for Operation<'x> {
         self.properties.verify(v)?;
         self.attributes.verify(v)?;
         self.ty.verify(v)?;
-        let isolated = v.opt.op_info(&self.name).is_some_and(|i| i.has(crate::Trait::IsIsolatedFromAbove));
+        let isolated = v.opt.traits(&self.name).is_some_and(|t| t.set.is_isolated_from_above);
         v.regions(self.regions.iter().copied(), isolated, false)?;
         let counts = self.results.len();
         let given: Vec<Cow<'x, Type<'x>>> = self.ty.results.iter().map(Cow::Borrowed).collect();

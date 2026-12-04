@@ -76,10 +76,10 @@ impl LlvmHand {
     }
 
     fn split<'a>(p: &Parser<'a, '_>, name: &str, mut props: Vec<NamedAttr<'a>>, dict: Vec<NamedAttr<'a>>) -> (Option<Attribute<'a>>, Vec<NamedAttr<'a>>) {
-        let inherent = p.opt().op_info(name).map_or(&[][..], |i| i.inherent);
+        let spec = p.opt().spec(name);
         let mut attrs = Vec::new();
         for a in dict {
-            if inherent.contains(&&*a.name) { props.push(a) } else { attrs.push(a) }
+            if spec.is_some_and(|s| s.is_inherent(&a.name)) { props.push(a) } else { attrs.push(a) }
         }
         props.sort_by(|a, b| a.name.cmp(&b.name));
         ((!props.is_empty()).then_some(Attribute::Dict(props)), attrs)

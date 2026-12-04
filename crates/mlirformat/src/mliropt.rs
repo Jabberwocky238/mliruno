@@ -40,6 +40,18 @@ impl MlirOpt {
         self.infos.op_info(name)
     }
 
+    /// The spec of the op struct registered for `name`: its fields, traits and effects
+    #[inline]
+    pub fn spec(&self, name: &str) -> Option<&'static crate::OpSpec> {
+        self.ops.get(name).map(|t| (t.spec)())
+    }
+
+    /// The traits and effects `#[mlir::op]` declares for the op `name`
+    #[inline]
+    pub fn traits(&self, name: &str) -> Option<crate::Traits> {
+        self.spec(name).map(|s| s.traits)
+    }
+
     #[inline]
     pub fn knows_dialect(&self, ns: &str) -> bool {
         self.infos.knows_dialect(ns)
@@ -272,7 +284,7 @@ impl Template {
     #[inline]
     pub fn of<O: Op<'static> + Parse>() -> Self {
         let s = O::spec();
-        Self { name: s.name, custom: s.custom, parse: Self::parse_as::<O>, print: Self::print_as::<O>, defaults: Self::defaults_of::<O>, format: Self::format_of::<O>, schema: Schema::of::<O>, build: O::build, result_names: Self::no_names }
+        Self { name: s.name, custom: s.custom, parse: Self::parse_as::<O>, print: Self::print_as::<O>, defaults: Self::defaults_of::<O>, format: Self::format_of::<O>, schema: Schema::of::<O>, spec: O::spec, build: O::build, result_names: Self::no_names }
     }
 
     /// The [`Template::result_names`] of an op that names no result

@@ -6,7 +6,6 @@ use super::hand::{self, by_hand, named, prop, split, str_of, visible};
 use crate::common::{Attribute, FunctionType, NamedAttr, Op, Operation, Role, Str, Template, Type};
 use crate::parser::{Parser, R};
 use crate::printer::{Printer, Sep};
-use crate::traits::Trait;
 use crate::{mlir, omp, BlockArg, RegionId, ValueId};
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -941,7 +940,7 @@ fn assemble<'a, O: Op<'static>>(p: &mut Parser<'a, '_>, mut r: Read<'a>, dict: V
     if let Some((s, ..)) = r.segs.iter().find(|(_, v, _)| !v.is_empty()) {
         return p.err(format!("`{name}` has no operands `{s}`"));
     }
-    if p.opt().op_info(name).is_some_and(|i| i.traits.contains(&Trait::AttrSizedOperandSegments)) {
+    if p.opt().traits(name).is_some_and(|t| t.set.attr_sized_operand_segments) {
         r.props.push(hand::segments(&sizes));
     }
     let (properties, attributes) = split(p, name, r.props, dict);

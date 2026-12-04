@@ -46,12 +46,8 @@ pub fn visible<'a>(op: &Operation<'a>, elide: &[&str]) -> Vec<NamedAttr<'a>> {
 /// `props` with the inherent attributes of `dict` and the defaults of those left out, and the
 /// rest of `dict`
 pub fn split<'a>(p: &Parser<'a, '_>, name: &str, mut props: Vec<NamedAttr<'a>>, dict: Vec<NamedAttr<'a>>) -> (Option<Attribute<'a>>, Vec<NamedAttr<'a>>) {
-    // (an op with no traits recorded: the attributes of its struct)
-    let schema = p.opt().template(name).filter(|_| p.opt().op_info(name).is_none()).map(|t| (t.schema)());
-    let inherent = |n: &str| match &schema {
-        Some(s) => s.field(n).is_some_and(|f| matches!(f.role, crate::common::Role::Prop { .. })),
-        None => p.opt().op_info(name).is_some_and(|i| i.inherent.contains(&n)),
-    };
+    let spec = p.opt().spec(name);
+    let inherent = |n: &str| spec.is_some_and(|s| s.is_inherent(n));
     let mut attrs = Vec::new();
     for a in dict {
         if inherent(&a.name) { props.push(a) } else { attrs.push(a) }

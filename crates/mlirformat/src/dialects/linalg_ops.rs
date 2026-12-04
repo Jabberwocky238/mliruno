@@ -222,8 +222,8 @@ impl<'o, 'a> RegionBuilder<'o, 'a> {
     }
 
     fn emit(&mut self, name: &str, operands: &[&Typed<'a>], result: Option<Type<'a>>, given: Vec<NamedAttr<'a>>) -> Typed<'a> {
-        let inherent = self.opt.op_info(name).map_or(&[][..], |i| i.inherent);
-        let (props, mut attributes): (Vec<_>, Vec<_>) = given.into_iter().partition(|a| inherent.contains(&&*a.name));
+        let spec = self.opt.spec(name);
+        let (props, mut attributes): (Vec<_>, Vec<_>) = given.into_iter().partition(|a| spec.is_some_and(|s| s.is_inherent(&a.name)));
         let mut all: Vec<NamedAttr<'a>> = self.opt.defaults(name).into_iter().filter(|d| !props.iter().any(|p| p.name == d.name)).collect();
         all.extend(props);
         all.sort_by(|x, y| x.name.cmp(&y.name));
