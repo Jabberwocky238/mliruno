@@ -338,6 +338,7 @@ MOVES = [
     ("drop_tblgen_headers.py", "e2f0bc17"),
     ("nostd_test.py", "4d1bc6f7"),
     ("test_dialect_to_mlirformat.py", "19f80e93"),
+    ("rocdl_cache_policy_defaults.py", "734b2163"),
 ]
 
 # the files a move commit changed beyond its script: (script, move) -> paths. 253b31e7 also holds
