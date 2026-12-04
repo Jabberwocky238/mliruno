@@ -61,7 +61,7 @@ const ORDER: &[&str] = &[
 impl Attr {
     /// The attribute's keyword (`align` of `align 8`, `dereferenceable` of
     /// `dereferenceable(4)`).
-    fn keyword(&self) -> &str {
+    pub(super) fn keyword(&self) -> &str {
         match self {
             Attr::SignExt => "signext",
             Attr::ZeroExt => "zeroext",
@@ -75,7 +75,7 @@ impl Attr {
     }
 
     /// Its place in LLVM's order; a string attribute's after all.
-    fn rank(&self) -> usize {
+    pub(super) fn rank(&self) -> usize {
         let k = self.keyword();
         ORDER.iter().position(|w| *w == k).unwrap_or(ORDER.len())
     }

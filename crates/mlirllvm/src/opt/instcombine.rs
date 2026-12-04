@@ -1080,12 +1080,33 @@ impl<'f> Combiner<'f> {
                 if let Some(b) = neg(&y) {
                     return new(BinOp::Sub, Flags::default(), x, b);
                 }
+                if let Some(a) = self.add_of_exts(i, w) {
+                    return a;
+                }
                 let (l, r) = (self.known(&x), self.known(&y));
                 // A + B -> A | B when they have no bit set in common
                 if (l.zero | r.zero) == ones(w) {
                     let mut nf = Flags::default();
                     nf.int.disjoint = true;
                     return new(BinOp::Or, nf, x, y);
+                }
+                // (A s>> (w - 1)) + zext (A s> 0) -> (A s>> (w - 1)) | zext (A != 0)
+                if let Some((BinOp::AShr, _, s)) = self.bin_of(&x)
+                    && int_of(&self.arg(s, 1)).is_some_and(|(_, k)| k == u128::from(w - 1))
+                    && let Value::Inst(e) = y
+                    && matches!(self.f.inst(e).op, Op::Cast(CastOp::ZExt, _))
+                    && self.users[e.0 as usize].len() == 1
+                    && let Value::Inst(c) = self.arg(e, 0)
+                    && self.users[c.0 as usize].len() == 1
+                    && matches!(self.f.inst(c).op, Op::ICmp(IPred::Sgt, _))
+                    && self.arg(c, 0) == self.arg(s, 0)
+                    && int_of(&self.arg(c, 1)).is_some_and(|(_, z)| z == 0)
+                {
+                    self.at = i;
+                    let a = self.arg(s, 0);
+                    let ne = self.build(Op::ICmp(IPred::Ne, Default::default()), Type::I1, vec![a, konst(0)], "isnotnull");
+                    let z = self.build(Op::Cast(CastOp::ZExt, Flags::default()), Type::Int(w), vec![ne], "isnotnull.zext");
+                    return new(BinOp::Or, Flags::default(), x, z);
                 }
                 self.no_wrap(i, true, flags, &l, &r)
             }
@@ -1409,16 +1430,71 @@ impl<'f> Combiner<'f> {
             {
                 continue;
             }
-            let name = alloc::format!("llvm.scmp.i{w}.i{w}");
-            let fty = Type::Function(Box::new(crate::ir::FunctionType { ret: ty.clone(), params: vec![ty.clone(), ty.clone()], vararg: false }));
-            self.declare(&name, &fty);
-            self.at = i;
-            let callee = Value::Const(Constant::global(name));
-            let zero = Value::Const(Constant::int(w, 0));
-            let mut call = crate::ir::Call { fty, ..crate::ir::Call::default() };
-            call.attrs.args = vec![Default::default(); 2];
-            let v = self.build(Op::Call(call), ty, vec![callee, x, zero], "");
-            return Some(self.replace(i, v));
+            return Some(self.three_way(i, true, x, Value::Const(Constant::int(w, 0))));
+        }
+        None
+    }
+
+    /// `i` replaced by `llvm.scmp(a, b)` (`signed`) or `llvm.ucmp(a, b)`, of integers.
+    fn three_way(&mut self, i: InstId, signed: bool, a: Value, b: Value) -> Act {
+        let ty = self.f.inst(i).ty.clone();
+        let at = self.f.value_type(&a);
+        let (Some(rw), Some(aw)) = (ty.int_bits(), at.int_bits()) else {
+            return Act::Nothing;
+        };
+        let name = alloc::format!("llvm.{}cmp.i{rw}.i{aw}", if signed { 's' } else { 'u' });
+        let fty = Type::Function(Box::new(crate::ir::FunctionType { ret: ty.clone(), params: vec![at.clone(), at], vararg: false }));
+        self.declare(&name, &fty);
+        self.at = i;
+        let callee = Value::Const(Constant::global(name));
+        let mut call = crate::ir::Call { fty, ..crate::ir::Call::default() };
+        call.attrs.args = vec![Default::default(); 2];
+        let v = self.build(Op::Call(call), ty, vec![callee, a, b], "");
+        self.replace(i, v)
+    }
+
+    /// `visitAdd`'s `zext(A) + sext(A)` of a bool as 0, and `sext(A < B) + zext(A > B)` as
+    /// `llvm.scmp` / `llvm.ucmp` of A and B.
+    fn add_of_exts(&mut self, i: InstId, w: u32) -> Option<Act> {
+        let (x, y) = (self.arg(i, 0), self.arg(i, 1));
+        let ext = |s: &Self, v: &Value, op: CastOp| match v {
+            Value::Inst(d) if matches!(s.f.inst(*d).op, Op::Cast(o, _) if o == op) => Some(s.arg(*d, 0)),
+            _ => None,
+        };
+        for (sx, zx) in [(&x, &y), (&y, &x)] {
+            let (Some(a), Some(b)) = (ext(self, sx, CastOp::SExt), ext(self, zx, CastOp::ZExt)) else { continue };
+            if a == b && self.f.value_type(&a) == Type::I1 {
+                return Some(self.replace(i, Value::Const(Constant::int(w, 0))));
+            }
+            let cmp = |s: &Self, v: &Value| match v {
+                Value::Inst(d) => match s.f.inst(*d).op {
+                    Op::ICmp(p, _) => Some((p, s.arg(*d, 0), s.arg(*d, 1))),
+                    _ => None,
+                },
+                _ => None,
+            };
+            let (Some((mut lp, mut l0, mut l1)), Some((gp, g0, g1))) = (cmp(self, &a), cmp(self, &b)) else { continue };
+            if !self.f.value_type(&l0).is_int() {
+                continue;
+            }
+            let mut gp = if (g0.clone(), g1.clone()) == (l0.clone(), l1.clone()) {
+                gp
+            } else if (g0, g1) == (l1.clone(), l0.clone()) {
+                gp.swapped()
+            } else {
+                continue;
+            };
+            if matches!(lp, IPred::Sgt | IPred::Ugt) {
+                core::mem::swap(&mut lp, &mut gp);
+                core::mem::swap(&mut l0, &mut l1);
+            }
+            let signed = |p: IPred| matches!(p, IPred::Slt | IPred::Sgt);
+            if matches!(lp, IPred::Slt | IPred::Ult)
+                && matches!(gp, IPred::Sgt | IPred::Ugt)
+                && signed(lp) == signed(gp)
+            {
+                return Some(self.three_way(i, signed(lp), l0, l1));
+            }
         }
         None
     }
@@ -2175,6 +2251,15 @@ mod tests {
     }
 
     #[test]
+    fn strcat() {
+        check(
+            "instcombine",
+            include_str!("../../tests/opt/instcombine/strcat.ll"),
+            include_str!("../../tests/opt/instcombine/strcat.expected.ll"),
+        );
+    }
+
+    #[test]
     fn fortified_libcalls() {
         check(
             "instcombine",
@@ -2198,6 +2283,15 @@ mod tests {
             "instcombine",
             include_str!("../../tests/opt/instcombine/addeq.ll"),
             include_str!("../../tests/opt/instcombine/addeq.expected.ll"),
+        );
+    }
+
+    #[test]
+    fn three_way_compares() {
+        check(
+            "instcombine",
+            include_str!("../../tests/opt/instcombine/threeway.ll"),
+            include_str!("../../tests/opt/instcombine/threeway.expected.ll"),
         );
     }
 

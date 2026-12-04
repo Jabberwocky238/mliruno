@@ -90,23 +90,106 @@ impl Module {
     /// `getOrInsertFunction` adds one: its `suffix` an attribute group (one of the same
     /// attributes, or a new one).
     pub(crate) fn declare(&mut self, mut f: Function) {
-        if self.function(&f.name).is_some() {
+        if let Some(k) = self.functions.iter().position(|g| g.name == f.name) {
+            if !f.name.starts_with("llvm.") {
+                self.infer(k, f);
+            }
             return;
         }
         let attrs = core::mem::take(&mut f.suffix);
         if !attrs.is_empty() {
-            let group = match self.attr_groups.iter().find(|(_, a)| **a == attrs) {
-                Some((n, _)) => n.clone(),
-                None => {
-                    let n = self.attr_groups.keys().filter_map(|k| k.parse::<u32>().ok()).max().map_or(0, |n| n + 1);
-                    let n = alloc::format!("{n}");
-                    self.attr_groups.insert(n.clone(), attrs);
-                    n
-                }
-            };
-            f.groups = alloc::vec![group];
+            f.groups = alloc::vec![self.group(attrs)];
         }
         self.functions.push(f);
+    }
+
+    /// The attribute groups numbered as LLVM's `SlotTracker` numbers them when writing the
+    /// module: those of the globals, of the functions, then of the calls in each function in
+    /// order, one number to each set of attributes; groups no one names are dropped.
+    pub(crate) fn renumber_groups(&mut self) {
+        let old = core::mem::take(&mut self.attr_groups);
+        let mut sets: Vec<Vec<String>> = Vec::new();
+        let mut slot = |gs: &mut Vec<String>| {
+            if gs.is_empty() || gs.iter().any(|g| !old.contains_key(g)) {
+                return;
+            }
+            let content: Vec<String> = gs.iter().filter_map(|g| old.get(g)).flatten().cloned().collect();
+            let n = match sets.iter().position(|x| *x == content) {
+                Some(n) => n,
+                None => {
+                    sets.push(content);
+                    sets.len() - 1
+                }
+            };
+            *gs = alloc::vec![alloc::format!("{n}")];
+        };
+        for g in &mut self.globals {
+            slot(&mut g.groups);
+        }
+        for f in &mut self.functions {
+            slot(&mut f.groups);
+        }
+        for f in &mut self.functions {
+            let ids: Vec<InstId> = f.layout.iter().flat_map(|&b| f.block(b).insts.clone()).collect();
+            for i in ids {
+                if let Op::Call(c) | Op::Invoke { call: c, .. } = &mut f.inst_mut(i).op {
+                    slot(&mut c.attrs.groups);
+                }
+            }
+        }
+        self.attr_groups = sets.into_iter().enumerate().map(|(n, a)| (alloc::format!("{n}"), a)).collect();
+    }
+
+    /// The attribute group of `attrs`, made if there is none.
+    fn group(&mut self, attrs: Vec<String>) -> String {
+        if let Some((n, _)) = self.attr_groups.iter().find(|(_, a)| **a == attrs) {
+            return n.clone();
+        }
+        let n = self.attr_groups.keys().filter_map(|k| k.parse::<u32>().ok()).max().map_or(0, |n| n + 1);
+        let n = alloc::format!("{n}");
+        self.attr_groups.insert(n.clone(), attrs);
+        n
+    }
+
+    /// LLVM's `inferNonMandatoryLibFuncAttrs` of function `k`, there already: the attributes of
+    /// declaration `f` added to its (a memory attribute met with its own).
+    fn infer(&mut self, k: usize, f: Function) {
+        let g = &mut self.functions[k];
+        let add = |to: &mut super::ParamAttrs, from: &super::ParamAttrs| {
+            for a in &from.0 {
+                if to.get(a.keyword()).is_none() {
+                    to.add(a.clone());
+                }
+            }
+        };
+        add(&mut g.ret_attrs, &f.ret_attrs);
+        for (p, q) in g.params.iter_mut().zip(&f.params) {
+            add(&mut p.attrs, &q.attrs);
+        }
+        if f.suffix.is_empty() || !g.suffix.is_empty() {
+            return;
+        }
+        let mut attrs: Vec<String> = g.groups.iter().filter_map(|n| self.attr_groups.get(n)).flatten().cloned().collect();
+        let old = attrs.clone();
+        for w in f.suffix {
+            let a = super::Attr::Other(w.clone());
+            match attrs.iter().position(|x| super::Attr::Other(x.clone()).keyword() == a.keyword()) {
+                Some(at) if a.keyword() == "memory" => match super::memory_meet(&attrs[at], &w) {
+                    Some(m) => attrs[at] = m,
+                    None => return,
+                },
+                Some(_) => {}
+                None => {
+                    let r = a.rank();
+                    let at = attrs.iter().position(|x| super::Attr::Other(x.clone()).rank() > r).unwrap_or(attrs.len());
+                    attrs.insert(at, w);
+                }
+            }
+        }
+        if attrs != old {
+            let n = self.group(attrs);
+            self.functions[k].groups = alloc::vec![n];
+        }
     }
 
     /// The comdats the functions, then the globals, are in, in their order, with their kinds

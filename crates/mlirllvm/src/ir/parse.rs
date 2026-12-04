@@ -262,6 +262,8 @@ impl Parser {
                     super::upgrade::upgrade(&mut m);
                     // the comdats as written: those of an object
                     m.comdats = m.used_comdats();
+                    // the attribute groups as LLVM numbers them when it writes the module
+                    m.renumber_groups();
                     return Ok(m);
                 }
                 Tok::Word(w) if w == "source_filename" => {

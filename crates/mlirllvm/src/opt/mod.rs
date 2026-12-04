@@ -77,9 +77,10 @@ impl<'m> Context<'m> {
     /// LLVM's `getOrInsertFunction` does when a pass first calls it: added at the module's end
     /// after the passes on this function ran (a function pass cannot change the module), in
     /// the order declared; the attributes after its parameters (`suffix`) are written as an
-    /// attribute group.
+    /// attribute group. A library function the module has gets the attributes LLVM infers of
+    /// it then (`inferNonMandatoryLibFuncAttrs`).
     pub fn declare(&self, f: Function) {
-        if self.module.function(&f.name).is_some() {
+        if self.module.function(&f.name).is_some() && f.name.starts_with("llvm.") {
             return;
         }
         let mut declared = self.declared.borrow_mut();
@@ -240,6 +241,7 @@ impl Pipeline<'_, '_> {
                 m.declare(f);
             }
             declare_intrinsics(m);
+            m.renumber_groups();
         }
     }
 }

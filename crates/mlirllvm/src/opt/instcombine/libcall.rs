@@ -34,6 +34,7 @@ const KNOWN: &[(&str, &str, char, bool)] = &[
     ("strcmp", "PP", 'I', false),
     ("memcmp", "PPS", 'I', false),
     ("strcpy", "PP", 'P', false),
+    ("strcat", "PP", 'P', false),
     ("snprintf", "PSP", 'I', true),
     ("__strcpy_chk", "PPS", 'P', false),
     ("__snprintf_chk", "PSISP", 'I', true),
@@ -292,6 +293,7 @@ impl Combiner<'_> {
             "strcmp" => self.strcmp(i),
             "memcmp" => self.memcmp(i),
             "strcpy" => self.strcpy(i),
+            "strcat" => self.strcat(i),
             "snprintf" => self.snprintf(i),
             "__strcpy_chk" => self.strcpy_chk(i),
             "__snprintf_chk" => self.snprintf_chk(i),
@@ -564,6 +566,40 @@ impl Combiner<'_> {
         }
         if let Op::Call(c) = &mut self.f.inst_mut(m).op {
             c.attrs = attrs;
+        }
+        Some(dst)
+    }
+
+    /// LLVM's `optimizeStrCat`: `strcat(x, s)` of a constant string `s` as
+    /// `memcpy(x + strlen(x), s, |s| + 1)` (`emitStrLenMemCpy`); of `""` as `x`.
+    fn strcat(&mut self, i: InstId) -> Option<Value> {
+        let (dst, src) = (self.arg(i, 1), self.arg(i, 2));
+        self.annotate_access(i, 0);
+        self.annotate_access(i, 1);
+        let len = self.string(&src)?.len() as u64;
+        self.annotate_bytes(i, 1, len + 1);
+        if len == 0 {
+            return Some(dst);
+        }
+        let w = self.layout.ptr_bytes as u32 * 8;
+        let (pd, ps) = (self.f.value_type(&dst), self.f.value_type(&src));
+        let (Type::Ptr(ad), Type::Ptr(as_)) = (&pd, &ps) else {
+            return None;
+        };
+        self.at = i;
+        let strlen = self.emit_call(i, "strlen", function(Type::Int(w), vec![pd.clone()], false), vec![dst.clone()]);
+        let flags = crate::ir::GepFlags { inbounds: true, ..Default::default() };
+        let end = self.build(Op::Gep { elem: Type::Int(8), flags }, pd.clone(), vec![dst.clone(), strlen], "endptr");
+        let name = format!("llvm.memcpy.p{ad}.p{as_}.i{w}");
+        let fty = function(Type::Void, vec![pd, ps, Type::Int(w), Type::Int(1)], false);
+        let size = Value::Const(Constant::int(w, u128::from(len + 1)));
+        let args = vec![end, src, size, Value::Const(Constant::int(1, 0))];
+        let m = self.emit_call(i, &name, fty, args).as_inst()?;
+        if let Op::Call(c) = &mut self.f.inst_mut(m).op {
+            c.attrs.args = vec![ParamAttrs::default(); 2];
+            for a in &mut c.attrs.args {
+                a.add(Attr::Align(1));
+            }
         }
         Some(dst)
     }

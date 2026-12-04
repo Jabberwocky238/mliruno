@@ -54,6 +54,7 @@ const LIBRARY: &[(&str, &str, &[&str], &str)] = &[
         "nofree nounwind",
     ),
     ("__memcpy_chk", "", &[], "nounwind"),
+    ("strlen", "", &["captures(none)"], "nocallback nofree nosync nounwind willreturn memory(argmem: read)"),
 ];
 
 /// The declaration of `name`, of type `ty`, a pass calls.
@@ -119,4 +120,67 @@ fn words(s: &str) -> Vec<String> {
         out.push(word);
     }
     out
+}
+
+/// The locations of a `memory` attribute but `other`, in LLVM's order
+/// (`MemoryEffects::locations`).
+const LOCATIONS: &[&str] = &["argmem", "inaccessiblemem", "errnomem", "target_mem0", "target_mem1"];
+
+/// The accesses written: `none`, `read`, `write`, `readwrite` as 0 to 3 (LLVM's `ModRefInfo`).
+const MOD_REF: &[&str] = &["none", "read", "write", "readwrite"];
+
+/// The accesses of `memory(...)`: of each of [`LOCATIONS`], then of `other`.
+fn memory_of(w: &str) -> Option<[usize; 6]> {
+    let inner = w.strip_prefix("memory(")?.strip_suffix(')')?;
+    let mut out = [0; 6];
+    for part in inner.split(',') {
+        let part = part.trim();
+        match part.split_once(':') {
+            None => out = [MOD_REF.iter().position(|m| *m == part)?; 6],
+            Some((loc, m)) => {
+                let m = MOD_REF.iter().position(|x| *x == m.trim())?;
+                match loc.trim() {
+                    "target_mem" => (out[3], out[4]) = (m, m),
+                    "other" => out[5] = m,
+                    l => out[LOCATIONS.iter().position(|x| *x == l)?] = m,
+                }
+            }
+        }
+    }
+    Some(out)
+}
+
+/// `memory(...)` of the accesses, as LLVM writes it.
+fn memory_text(me: [usize; 6]) -> String {
+    let other = me[5];
+    let all = me.iter().fold(0, |a, m| a | m);
+    let mut parts: Vec<String> = Vec::new();
+    if other != 0 || all == other {
+        parts.push(MOD_REF[other].to_string());
+    }
+    let mut target = false;
+    for (k, loc) in LOCATIONS.iter().enumerate() {
+        if me[k] == other {
+            continue;
+        }
+        if k >= 3 && me[3] == me[4] {
+            if !target {
+                parts.push(alloc::format!("target_mem: {}", MOD_REF[me[k]]));
+                target = true;
+            }
+            continue;
+        }
+        parts.push(alloc::format!("{loc}: {}", MOD_REF[me[k]]));
+    }
+    alloc::format!("memory({})", parts.join(", "))
+}
+
+/// Two `memory(...)` attributes met (LLVM's `MemoryEffects` `&`), if both are understood.
+pub(super) fn memory_meet(a: &str, b: &str) -> Option<String> {
+    let (x, y) = (memory_of(a)?, memory_of(b)?);
+    let mut me = [0; 6];
+    for k in 0..6 {
+        me[k] = x[k] & y[k];
+    }
+    Some(memory_text(me))
 }

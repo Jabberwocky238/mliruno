@@ -21,6 +21,7 @@ use alloc::string::String;
 use core::fmt;
 
 pub(crate) use declare::declaration;
+use declare::memory_meet;
 pub(crate) use float::{classify, exact_inverse, max_exponent};
 pub use func::{Attr, Block, BlockId, CallAttrs, Function, Param, ParamAttrs};
 pub use inst::{Atomic, BinOp, Call, CastOp, FPred, FastMath, Flags, IPred, Inst, InstId, Op, Ordering, RmwOp, Tail};
