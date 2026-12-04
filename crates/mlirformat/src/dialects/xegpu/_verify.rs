@@ -33,9 +33,8 @@ struct Layout {
 }
 
 impl Layout {
-    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-    fn read(opt: &MlirOpt, body: &str) -> Result<Self, String> {
-        let mut p = Parser::new(body, opt);
+    fn read(body: &str) -> Result<Self, String> {
+        let mut p = crate::parse::Parser::<'_, '_, crate::parse::NoOps>::new(body);
         let mut l = Layout::default();
         let r: crate::R<()> = (|| {
             p.expect("<")?;
@@ -146,9 +145,8 @@ fn params(body: &str) -> Vec<(&str, &str)> {
 pub(crate) struct XeGpu;
 
 impl XeGpu {
-    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-    pub(super) fn tensor_desc(opt: &MlirOpt, body: &str) -> Result<(), String> {
-        let mut p = Parser::new(body, opt);
+    pub(super) fn tensor_desc(body: &str) -> Result<(), String> {
+        let mut p = crate::parse::Parser::<'_, '_, crate::parse::NoOps>::new(body);
         let mut shape = Vec::new();
         let r: crate::R<(Type<'_>, Vec<Attribute<'_>>)> = (|| {
             p.expect("<")?;
@@ -186,7 +184,7 @@ impl XeGpu {
             let body = ext.body.as_deref().unwrap_or("");
             match ext.name.strip_prefix("xegpu.").and_then(|m| AttrKind::try_from(m).ok()) {
                 Some(AttrKind::Layout) => {
-                    let l = Layout::read(opt, body)?;
+                    let l = Layout::read(body)?;
                     l.verify()?;
                     layout = Some(l);
                 }
@@ -457,11 +455,10 @@ impl DialectRules for XeGpu {
     }
 }
 
-#[cfg(any())] // phase 4 2c: gated
 impl crate::VerifyDialect for super::XegpuDialect<'_> {
     fn verify_type<'a, O: crate::Registry<'a>>(v: &crate::VerifyCx<'_, 'a, O>, t: &Type<'_>) -> Result<(), Invalid> {
         match t {
-            Type::Extended(e) if e.mnemonic() == "tensor_desc" => XeGpu::tensor_desc(v.opt(), e.body.as_deref().unwrap_or("")).map_err(|why| Invalid::DialectType { ty: t.to_string(), why }),
+            Type::Extended(e) if e.mnemonic() == "tensor_desc" => XeGpu::tensor_desc(e.body.as_deref().unwrap_or("")).map_err(|why| Invalid::DialectType { ty: t.to_string(), why }),
             _ => Ok(()),
         }
     }
@@ -470,7 +467,7 @@ impl crate::VerifyDialect for super::XegpuDialect<'_> {
         let Attribute::Extended { ext, .. } = a else { return Ok(()) };
         let body = ext.body.as_deref().unwrap_or("");
         let r = match AttrKind::try_from(ext.mnemonic()) {
-            Ok(AttrKind::Layout) => Layout::read(v.opt(), body).and_then(|l| l.verify()),
+            Ok(AttrKind::Layout) => Layout::read(body).and_then(|l| l.verify()),
             _ => Ok(()),
         };
         r.map_err(|why| Invalid::DialectAttr { attr: a.to_string(), why })

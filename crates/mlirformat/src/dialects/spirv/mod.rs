@@ -13407,5 +13407,3 @@ func.func @view_memref_as_rank0(%offset: index, %mem: memref<2xi8>) {
     }
 }
 
-// phase 4 2c: gated placeholder
-impl crate::VerifyDialect for SpirvDialect<'_> {}

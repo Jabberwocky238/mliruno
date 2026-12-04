@@ -4503,5 +4503,3 @@ gpu.func @prefetch_i64_src_value_offset(%src: i64, %offset: vector<1xindex>) {
     }
 }
 
-// phase 4 2c: gated placeholder
-impl crate::VerifyDialect for XegpuDialect<'_> {}

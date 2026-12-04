@@ -62,10 +62,9 @@ fn scale_range(k: FloatKind) -> Option<(f64, f64)> {
 }
 
 struct QuantText<'a, 'd> {
-    p: Parser<'a, 'd>,
+    p: Parser<'a, 'd, crate::parse::NoOps>,
 }
 
-#[cfg(any())] // phase 4 2c: gated
 impl<'a, 'd> QuantText<'a, 'd> {
     fn integer(&mut self) -> R<i64> {
         let neg = self.p.eat("-");
@@ -115,7 +114,7 @@ impl<'a, 'd> QuantText<'a, 'd> {
             },
             Ok(Type::Extended(e)) if e.name == "quant.quantile" => {
                 let body = e.body.as_deref().unwrap_or("");
-                let mut q = QuantText { p: Parser::new(body, self.p.opt()) };
+                let mut q = QuantText { p: crate::parse::Parser::<'_, '_, crate::parse::NoOps>::new(body) };
                 q.quantile().map_err(|e| e.placed(body))?
             }
             Ok(_) => return self.p.err("illegal storage type prefix"),
@@ -359,11 +358,10 @@ impl Quant {
         out
     }
 
-    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-    fn why(opt: &MlirOpt, mnemonic: &str, body: Option<&str>) -> Result<(), String> {
+    fn why(mnemonic: &str, body: Option<&str>) -> Result<(), String> {
         let kind = Kind::try_from(mnemonic).map_err(|()| alloc::format!("unknown quantized type {mnemonic}"))?;
         let body = body.ok_or_else(|| alloc::format!("`quant.{mnemonic}` needs `<...>`"))?;
-        let mut q = QuantText { p: Parser::new(body, opt) };
+        let mut q = QuantText { p: crate::parse::Parser::<'_, '_, crate::parse::NoOps>::new(body) };
         let r = match kind {
             Kind::Uniform => q.uniform(),
             Kind::Any => q.any(),
@@ -379,10 +377,9 @@ impl Quant {
 }
 
 
-#[cfg(any())] // phase 4 2c: gated
 impl crate::VerifyDialect for super::QuantDialect<'_> {
     fn verify_type<'a, O: crate::Registry<'a>>(v: &crate::VerifyCx<'_, 'a, O>, t: &Type<'_>) -> Result<(), Invalid> {
         let Type::Extended(e) = t else { return Ok(()) };
-        Quant::why(v.opt(), e.mnemonic(), e.body.as_deref()).map_err(|why| Invalid::DialectType { ty: t.to_string(), why })
+        Quant::why(e.mnemonic(), e.body.as_deref()).map_err(|why| Invalid::DialectType { ty: t.to_string(), why })
     }
 }

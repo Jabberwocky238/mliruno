@@ -61,11 +61,10 @@ pub(crate) fn reprint_bits(body: &str) -> Option<String> {
 }
 
 struct SpirvText<'a, 'd, 'e> {
-    p: Parser<'a, 'd>,
+    p: Parser<'a, 'd, crate::parse::NoOps>,
     enclosing: &'e mut Vec<String>,
 }
 
-#[cfg(any())] // phase 4 2c: gated
 impl<'a, 'd> SpirvText<'a, 'd, '_> {
     fn keyword(&mut self, e: &str, what: &str) -> R<&'a str> {
         let w = self.p.ident().or_else(|_| self.p.err(alloc::format!("expected {what}")))?;
@@ -100,7 +99,7 @@ impl<'a, 'd> SpirvText<'a, 'd, '_> {
         let t = self.p.ty()?;
         if let Type::Extended(e) = &t
             && let Some(m) = e.name.strip_prefix("spirv.")
-            && let Err(why) = Spirv::why(self.p.opt(), m, e.body.as_deref(), self.enclosing)
+            && let Err(why) = Spirv::why(m, e.body.as_deref(), self.enclosing)
         {
             return self.p.err(why);
         }
@@ -351,14 +350,13 @@ impl<'a, 'd> SpirvText<'a, 'd, '_> {
 pub(crate) struct Spirv;
 
 impl Spirv {
-    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-    pub(super) fn why(opt: &MlirOpt, mnemonic: &str, body: Option<&str>, enclosing: &mut Vec<String>) -> Result<(), String> {
+    pub(super) fn why(mnemonic: &str, body: Option<&str>, enclosing: &mut Vec<String>) -> Result<(), String> {
         let kind = Kind::try_from(mnemonic).map_err(|()| alloc::format!("unknown SPIR-V type: {mnemonic}"))?;
         if matches!(kind, Kind::Sampler | Kind::NamedBarrier) {
             return body.map_or(Ok(()), |b| Err(alloc::format!("unexpected `{b}` after `spirv.{mnemonic}`")));
         }
         let body = body.ok_or_else(|| alloc::format!("`spirv.{mnemonic}` needs `<...>`"))?;
-        let mut s = SpirvText { p: Parser::new(body, opt), enclosing };
+        let mut s = SpirvText { p: crate::parse::Parser::<'_, '_, crate::parse::NoOps>::new(body), enclosing };
         s.read(kind)
             .and_then(|()| {
                 s.p.ws();
@@ -1086,11 +1084,10 @@ impl DialectRules for Spirv {
     }
 }
 
-#[cfg(any())] // phase 4 2c: gated
 impl crate::VerifyDialect for super::SpirvDialect<'_> {
     fn verify_type<'a, O: crate::Registry<'a>>(v: &crate::VerifyCx<'_, 'a, O>, t: &Type<'_>) -> Result<(), Invalid> {
         let Type::Extended(e) = t else { return Ok(()) };
-        Spirv::why(v.opt(), e.mnemonic(), e.body.as_deref(), &mut Vec::new()).map_err(|why| Invalid::DialectType { ty: t.to_string(), why })
+        Spirv::why(e.mnemonic(), e.body.as_deref(), &mut Vec::new()).map_err(|why| Invalid::DialectType { ty: t.to_string(), why })
     }
 
     fn verify_attr<'a, O: crate::Registry<'a>>(_v: &crate::VerifyCx<'_, 'a, O>, a: &Attribute<'_>) -> Result<(), Invalid> {
