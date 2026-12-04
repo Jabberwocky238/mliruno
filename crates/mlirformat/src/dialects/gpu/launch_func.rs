@@ -198,62 +198,54 @@ impl<'a> LaunchFunc<'a> {
     }
 }
 
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-impl Print for LaunchFunc<'_> {
-    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
-        let clusters = [&self.cluster_size_x, &self.cluster_size_y, &self.cluster_size_z];
+impl<'a> crate::Print<'a> for LaunchFunc<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = LaunchFunc::parts(p.ssa(), op);
+        let clusters = [&parts.cluster_size_x, &parts.cluster_size_y, &parts.cluster_size_z];
         let regular = clusters.iter().all(|c| c.len() == clusters[0].len() && c.len() <= 1)
-            && self.async_object.len() <= 1
-            && self.dynamic_shared_memory_size.len() <= 1
-            && [&self.cluster_size_x_ty, &self.cluster_size_y_ty, &self.cluster_size_z_ty].iter().all(|t| t.iter().all(|t| *t == self.grid_size_x_ty));
+            && parts.async_object.len() <= 1
+            && parts.dynamic_shared_memory_size.len() <= 1
+            && [&parts.cluster_size_x_ty, &parts.cluster_size_y_ty, &parts.cluster_size_z_ty].iter().all(|t| t.iter().all(|t| *t == parts.grid_size_x_ty));
         if !regular {
-            return self.print_generic(p);
+            return p.generic(op);
         }
-        p.op_name(Self::spec().name)?;
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
         p.write_char(' ')?;
-        if !self.async_token.is_empty() {
+        if !parts.async_token.is_empty() {
             p.write_str("async")?;
         }
-        let ids = p.ids();
-        if !self.async_dependencies.is_empty() {
-            write!(p, "{}[{}]", if self.async_token.is_empty() { "" } else { " " }, ids.vs(&self.async_dependencies, ", "))?;
+        if !parts.async_dependencies.is_empty() {
+            write!(p, "{}[{}]", if parts.async_token.is_empty() { "" } else { " " }, parts.async_dependencies.iter().map(|d| p.value_text(*d)).collect::<Vec<_>>().join(", "))?;
         }
-        if let (Some(o), Some(t)) = (self.async_object.first(), self.async_object_ty.first()) {
-            write!(p, "<{} : {t}>", ids.v(*o))?;
+        if let (Some(o), Some(t)) = (parts.async_object.first(), parts.async_object_ty.first()) {
+            write!(p, "<{} : {t}>", p.value_text(*o))?;
         }
         write!(p, " {}", self.kernel)?;
-        if let [x] = self.cluster_size_x.as_slice() {
-            write!(p, " clusters in ({}, {}, {})", ids.v(*x), ids.v(self.cluster_size_y[0]), ids.v(self.cluster_size_z[0]))?;
+        if let [x] = parts.cluster_size_x.as_slice() {
+            write!(p, " clusters in ({}, {}, {})", p.value_text(*x), p.value_text(parts.cluster_size_y[0]), p.value_text(parts.cluster_size_z[0]))?;
         }
-        write!(p, " blocks in ({}, {}, {})", ids.v(self.grid_size_x), ids.v(self.grid_size_y), ids.v(self.grid_size_z))?;
-        write!(p, " threads in ({}, {}, {})", ids.v(self.block_size_x), ids.v(self.block_size_y), ids.v(self.block_size_z))?;
+        write!(p, " blocks in ({}, {}, {})", p.value_text(parts.grid_size_x), p.value_text(parts.grid_size_y), p.value_text(parts.grid_size_z))?;
+        write!(p, " threads in ({}, {}, {})", p.value_text(parts.block_size_x), p.value_text(parts.block_size_y), p.value_text(parts.block_size_z))?;
         p.write_char(' ')?;
-        if self.grid_size_x_ty != Type::Index {
-            write!(p, ": {}", self.grid_size_x_ty)?;
+        if parts.grid_size_x_ty != Type::Index {
+            write!(p, ": {}", parts.grid_size_x_ty)?;
         }
-        if let [s] = self.dynamic_shared_memory_size.as_slice() {
-            write!(p, " dynamic_shared_memory_size {}", ids.v(*s))?;
+        if let [s] = parts.dynamic_shared_memory_size.as_slice() {
+            write!(p, " dynamic_shared_memory_size {}", p.value_text(*s))?;
         }
         if self.cooperative {
             p.write_str(" cooperative")?;
         }
         p.write_char(' ')?;
-        if !self.kernel_operands.is_empty() {
+        if !parts.kernel_operands.is_empty() {
             p.write_str("args(")?;
-            for (i, (v, t)) in self.kernel_operands.iter().zip(&self.kernel_operands_ty).enumerate() {
-                write!(p, "{}{} : {t}", if i > 0 { ", " } else { "" }, ids.v(*v))?;
+            for (i, (v, t)) in parts.kernel_operands.iter().zip(&parts.kernel_operands_ty).enumerate() {
+                write!(p, "{}{} : {t}", if i > 0 { ", " } else { "" }, p.value_text(*v))?;
             }
             p.write_char(')')?;
         }
-        p.attr_dict("", &self.attrs, &[])?;
-        p.loc(&self.loc)
-    }
-}
-
-// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
-impl<'a> crate::Print<'a> for LaunchFunc<'a> {
-    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
-        p.generic(op)
+        p.attr_dict("", &p.attributes(op), &[])?;
+        p.loc(&None)
     }
 }
 

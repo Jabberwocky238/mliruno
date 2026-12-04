@@ -79,15 +79,16 @@ pub struct LaunchOp<'a> {
     pub async_token: Vec<Type<'a>>,
 }
 
-#[cfg(any())] // phase 4 2c: gated
 impl<'a> LaunchOp<'a> {
     /// `(%x, %y, %z) in (%sx = %a, %sy = %b, %sz = %c)`: the ids and sizes of the body's entry
     /// block, and the sizes they are
-    pub(super) fn assignment<'a, O: crate::Registry<'a>>(p: &mut Printer<'_, '_, 'a, O>, ids: &[BlockArg<'_>], sizes: &[BlockArg<'_>], operands: [ValueId; 3]) -> fmt::Result {
-        let v = p.ids();
-        write!(p, "({}, {}, {}) in (", v.v(ids[0].value), v.v(ids[1].value), v.v(ids[2].value))?;
-        for i in 0..3 {
-            write!(p, "{}{} = {}", if i > 0 { ", " } else { "" }, v.v(sizes[i].value), v.v(operands[i]))?;
+    pub(super) fn assignment<O: crate::Registry<'a>>(p: &mut Printer<'_, '_, 'a, O>, ids: &[ValueId], sizes: &[ValueId], operands: [ValueId; 3]) -> fmt::Result {
+        let t = |v: ValueId| p.value_text(v);
+        let (a, b, c) = (t(ids[0]), t(ids[1]), t(ids[2]));
+        let pairs: Vec<(alloc::string::String, alloc::string::String)> = (0..3).map(|i| (t(sizes[i]), t(operands[i]))).collect();
+        write!(p, "({a}, {b}, {c}) in (")?;
+        for (i, (s, o)) in pairs.iter().enumerate() {
+            write!(p, "{}{s} = {o}", if i > 0 { ", " } else { "" })?;
         }
         p.write_char(')')
     }
@@ -124,41 +125,41 @@ impl<'a> LaunchOp<'a> {
     }
 }
 
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-impl Print for LaunchOp<'_> {
-    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
-        let clusters = [&self.cluster_size_x, &self.cluster_size_y, &self.cluster_size_z];
+impl<'a> crate::Print<'a> for LaunchOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = LaunchOp::parts(p.ssa(), op);
+        let clusters = [&parts.cluster_size_x, &parts.cluster_size_y, &parts.cluster_size_z];
         let cluster = clusters.iter().all(|c| c.len() == 1);
         let config = if cluster { 18 } else { 12 };
-        let args = p.entry_args(self.body).unwrap_or_default();
+        let args = p.entry_args(parts.body).unwrap_or_default();
         let regular = (cluster || clusters.iter().all(|c| c.is_empty()))
-            && self.dynamic_shared_memory_size.len() <= 1
-            && (!self.async_token.is_empty() || self.async_dependencies.is_empty())
+            && parts.dynamic_shared_memory_size.len() <= 1
+            && (!parts.async_token.is_empty() || parts.async_dependencies.is_empty())
             && self.workgroups().is_some_and(|w| args.len() >= config + w)
-            && args[..config.min(args.len())].iter().all(|a| a.ty == Type::Index);
+            && args[..config.min(args.len())].iter().all(|a| *p.ssa().value_type(*a) == Type::Index);
         if !regular {
-            return self.print_generic(p);
+            return p.generic(op);
         }
         let workgroups = self.workgroups().unwrap_or(0);
-        p.op_name(Self::spec().name)?;
-        if !self.async_token.is_empty() {
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
+        if !parts.async_token.is_empty() {
             p.write_str(" async")?;
-            if !self.async_dependencies.is_empty() {
-                let v = p.ids();
-                write!(p, " [{}]", v.vs(&self.async_dependencies, ", "))?;
+            if !parts.async_dependencies.is_empty() {
+                let deps = parts.async_dependencies.iter().map(|d| p.value_text(*d)).collect::<Vec<_>>().join(", ");
+                write!(p, " [{deps}]")?;
             }
         }
         if cluster {
             p.write_str(" clusters")?;
-            Self::assignment(p, &args[12..15], &args[15..18], [self.cluster_size_x[0], self.cluster_size_y[0], self.cluster_size_z[0]])?;
+            Self::assignment(p, &args[12..15], &args[15..18], [parts.cluster_size_x[0], parts.cluster_size_y[0], parts.cluster_size_z[0]])?;
         }
         p.write_str(" blocks")?;
-        Self::assignment(p, &args[0..3], &args[6..9], [self.grid_size_x, self.grid_size_y, self.grid_size_z])?;
+        Self::assignment(p, &args[0..3], &args[6..9], [parts.grid_size_x, parts.grid_size_y, parts.grid_size_z])?;
         p.write_str(" threads")?;
-        Self::assignment(p, &args[3..6], &args[9..12], [self.block_size_x, self.block_size_y, self.block_size_z])?;
-        if let [s] = self.dynamic_shared_memory_size.as_slice() {
-            let v = p.ids();
-            write!(p, " dynamic_shared_memory_size {}", v.v(*s))?;
+        Self::assignment(p, &args[3..6], &args[9..12], [parts.block_size_x, parts.block_size_y, parts.block_size_z])?;
+        if let [s] = parts.dynamic_shared_memory_size.as_slice() {
+            let s = p.value_text(*s);
+            write!(p, " dynamic_shared_memory_size {s}")?;
         }
         if let Some(m) = &self.module {
             write!(p, " module({m})")?;
@@ -173,20 +174,12 @@ impl Print for LaunchOp<'_> {
         Func::attributions(p, "workgroup", workgroup, &None)?;
         Func::attributions(p, "private", private, &None)?;
         p.write_char(' ')?;
-        p.region(self.body, false)?;
-        p.attr_dict("", &self.attrs, &[])?;
-        p.loc(&self.loc)
+        p.region(parts.body, false)?;
+        p.attr_dict("", &p.attributes(op), &[])?;
+        p.loc(&None)
     }
 }
 
-// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
-impl<'a> crate::Print<'a> for LaunchOp<'a> {
-    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
-        p.generic(op)
-    }
-}
-
-#[cfg(any())] // phase 4 2c: gated
 impl<'a> Parse<'a> for LaunchOp<'a> {
     fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let async_token = if p.eat_kw("async") { vec![LaunchFunc::token()] } else { Vec::new() };
@@ -670,9 +663,3 @@ func.func @test_gpu_launch_region() {
     }
 }
 
-// phase 4 2c: gated placeholder
-impl<'a> crate::Parse<'a> for LaunchOp<'a> {
-    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
-        p.err("`LaunchOp`: its custom form is not read yet (phase 4 2c)")
-    }
-}
