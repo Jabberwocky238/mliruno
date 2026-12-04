@@ -34,9 +34,9 @@ pub struct ApplyPatternsOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,
     pub apply_cse: bool,
-    #[attr(int = "i64")]
+    #[attr(int = "i64", default = "-1")]
     pub max_iterations: Option<Attribute<'a>>,
-    #[attr(int = "i64")]
+    #[attr(int = "i64", default = "-1")]
     pub max_num_rewrites: Option<Attribute<'a>>,
     pub patterns: RegionId,
     pub target_ty: Type<'a>,
