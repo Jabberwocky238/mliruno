@@ -13,91 +13,11 @@ use crate::Type;
 use crate::ValueId;
 use crate::mlir;
 
-macro_rules! binops {
-    ($($ty:ident = $name:literal $([$($traits_effects:tt)*])?),* $(,)?) => {$(
-        #[mlir::op($name, format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result) $(, $($traits_effects)*)?)]
-        pub struct $ty<'a> {
-            #[slot(result)]
-            pub lhs: ValueId,
-            #[slot(result)]
-            pub rhs: ValueId,
-            pub result: Type<'a>,
-        }
-    )*};
-}
 
-macro_rules! flagged {
-    ($format:literal, $field:ident = $key:literal, $attr:literal: $($ty:ident = $name:literal $([$($traits_effects:tt)*])?),* $(,)?) => {$(
-        #[mlir::op($name, format = $format, results(result) $(, $($traits_effects)*)?)]
-        pub struct $ty<'a> {
-            #[slot(result)]
-            pub lhs: ValueId,
-            #[slot(result)]
-            pub rhs: ValueId,
-            #[attr(name = $key, dialect = $attr, default = "<none>")]
-            pub $field: Option<Attribute<'a>>,
-            pub result: Type<'a>,
-        }
-    )*};
-}
 
-macro_rules! exact {
-    ($($ty:ident = $name:literal $([$($traits_effects:tt)*])?),* $(,)?) => {$(
-        #[mlir::op($name, format = "$lhs `,` $rhs (`exact` $isExact^)? attr-dict `:` type($result)", results(result) $(, $($traits_effects)*)?)]
-        pub struct $ty<'a> {
-            #[slot(result)]
-            pub lhs: ValueId,
-            #[slot(result)]
-            pub rhs: ValueId,
-            #[attr(name = "isExact")]
-            pub is_exact: bool,
-            pub result: Type<'a>,
-        }
-    )*};
-}
 
-macro_rules! casts {
-    ($($ty:ident = $name:literal $([$($traits_effects:tt)*])?),* $(,)?) => {$(
-        #[mlir::op($name, format = "$in attr-dict `:` type($in) `to` type($out)", results(out) $(, $($traits_effects)*)?)]
-        pub struct $ty<'a> {
-            #[slot(in_ty, name = "in")]
-            pub input: ValueId,
-            pub in_ty: Type<'a>,
-            pub out: Type<'a>,
-        }
-    )*};
-}
 
-macro_rules! rounded {
-    ($($ty:ident = $name:literal $([$($traits_effects:tt)*])?),* $(,)?) => {$(
-        #[mlir::op($name, format = "$lhs `,` $rhs ($roundingmode^)? (`fastmath` `` $fastmath^)? attr-dict `:` type($result)", results(result) $(, $($traits_effects)*)?)]
-        pub struct $ty<'a> {
-            #[slot(result)]
-            pub lhs: ValueId,
-            #[slot(result)]
-            pub rhs: ValueId,
-            #[attr(dialect = "arith.fastmath", default = "<none>")]
-            pub fastmath: Option<Attribute<'a>>,
-            #[attr(int = "i32")]
-            pub roundingmode: Option<RoundingMode>,
-            pub result: Type<'a>,
-        }
-    )*};
-}
 
-macro_rules! nneg_casts {
-    ($($ty:ident = $name:literal $([$($traits_effects:tt)*])?),* $(,)?) => {$(
-        #[mlir::op($name, format = "$in (`nneg` $nonNeg^)? attr-dict `:` type($in) `to` type($out)", results(out) $(, $($traits_effects)*)?)]
-        pub struct $ty<'a> {
-            #[slot(in_ty, name = "in")]
-            pub input: ValueId,
-            #[attr(name = "nonNeg")]
-            pub non_neg: bool,
-            pub in_ty: Type<'a>,
-            pub out: Type<'a>,
-        }
-    )*};
-}
 
 macro_rules! predicates {
     ($($(#[$m:meta])* $ty:ident { $($case:ident $(= $kw:literal)?),* $(,)? })*) => {$(
@@ -108,34 +28,362 @@ macro_rules! predicates {
     )*};
 }
 
-binops! {
-    AndI = "arith.andi" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, IsCommutative, IsIdempotent, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects()], OrI = "arith.ori" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, IsCommutative, IsIdempotent, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects()], XOrI = "arith.xori" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, IsCommutative, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects()],
-    MaxSI = "arith.maxsi" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, IsCommutative, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects()], MaxUI = "arith.maxui" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, IsCommutative, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects()], MinSI = "arith.minsi" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, IsCommutative, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects()], MinUI = "arith.minui" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, IsCommutative, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects()],
-    RemSI = "arith.remsi" [traits(ConditionallySpeculatable, Elementwise, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects()], RemUI = "arith.remui" [traits(ConditionallySpeculatable, Elementwise, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects()],
-    CeilDivSI = "arith.ceildivsi" [traits(ConditionallySpeculatable, Elementwise, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects()], CeilDivUI = "arith.ceildivui" [traits(ConditionallySpeculatable, Elementwise, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects()], FloorDivSI = "arith.floordivsi" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects()],
+#[mlir::op("arith.andi", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, IsCommutative, IsIdempotent, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects())]
+pub struct AndI<'a> {
+    #[slot(result)]
+    pub lhs: ValueId,
+    #[slot(result)]
+    pub rhs: ValueId,
+    pub result: Type<'a>,
+}
+#[mlir::op("arith.ori", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, IsCommutative, IsIdempotent, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects())]
+pub struct OrI<'a> {
+    #[slot(result)]
+    pub lhs: ValueId,
+    #[slot(result)]
+    pub rhs: ValueId,
+    pub result: Type<'a>,
+}
+#[mlir::op("arith.xori", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, IsCommutative, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects())]
+pub struct XOrI<'a> {
+    #[slot(result)]
+    pub lhs: ValueId,
+    #[slot(result)]
+    pub rhs: ValueId,
+    pub result: Type<'a>,
+}
+#[mlir::op("arith.maxsi", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, IsCommutative, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects())]
+pub struct MaxSI<'a> {
+    #[slot(result)]
+    pub lhs: ValueId,
+    #[slot(result)]
+    pub rhs: ValueId,
+    pub result: Type<'a>,
+}
+#[mlir::op("arith.maxui", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, IsCommutative, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects())]
+pub struct MaxUI<'a> {
+    #[slot(result)]
+    pub lhs: ValueId,
+    #[slot(result)]
+    pub rhs: ValueId,
+    pub result: Type<'a>,
+}
+#[mlir::op("arith.minsi", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, IsCommutative, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects())]
+pub struct MinSI<'a> {
+    #[slot(result)]
+    pub lhs: ValueId,
+    #[slot(result)]
+    pub rhs: ValueId,
+    pub result: Type<'a>,
+}
+#[mlir::op("arith.minui", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, IsCommutative, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects())]
+pub struct MinUI<'a> {
+    #[slot(result)]
+    pub lhs: ValueId,
+    #[slot(result)]
+    pub rhs: ValueId,
+    pub result: Type<'a>,
+}
+#[mlir::op("arith.remsi", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result), traits(ConditionallySpeculatable, Elementwise, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects())]
+pub struct RemSI<'a> {
+    #[slot(result)]
+    pub lhs: ValueId,
+    #[slot(result)]
+    pub rhs: ValueId,
+    pub result: Type<'a>,
+}
+#[mlir::op("arith.remui", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result), traits(ConditionallySpeculatable, Elementwise, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects())]
+pub struct RemUI<'a> {
+    #[slot(result)]
+    pub lhs: ValueId,
+    #[slot(result)]
+    pub rhs: ValueId,
+    pub result: Type<'a>,
+}
+#[mlir::op("arith.ceildivsi", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result), traits(ConditionallySpeculatable, Elementwise, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects())]
+pub struct CeilDivSI<'a> {
+    #[slot(result)]
+    pub lhs: ValueId,
+    #[slot(result)]
+    pub rhs: ValueId,
+    pub result: Type<'a>,
+}
+#[mlir::op("arith.ceildivui", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result), traits(ConditionallySpeculatable, Elementwise, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects())]
+pub struct CeilDivUI<'a> {
+    #[slot(result)]
+    pub lhs: ValueId,
+    #[slot(result)]
+    pub rhs: ValueId,
+    pub result: Type<'a>,
+}
+#[mlir::op("arith.floordivsi", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects())]
+pub struct FloorDivSI<'a> {
+    #[slot(result)]
+    pub lhs: ValueId,
+    #[slot(result)]
+    pub rhs: ValueId,
+    pub result: Type<'a>,
 }
 
-exact! {
-    DivSI = "arith.divsi" [traits(ConditionallySpeculatable, Elementwise, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects()], DivUI = "arith.divui" [traits(ConditionallySpeculatable, Elementwise, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects()], ShRSI = "arith.shrsi" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects()], ShRUI = "arith.shrui" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects()],
+
+#[mlir::op("arith.divsi", format = "$lhs `,` $rhs (`exact` $isExact^)? attr-dict `:` type($result)", results(result), traits(ConditionallySpeculatable, Elementwise, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects())]
+pub struct DivSI<'a> {
+    #[slot(result)]
+    pub lhs: ValueId,
+    #[slot(result)]
+    pub rhs: ValueId,
+    #[attr(name = "isExact")]
+    pub is_exact: bool,
+    pub result: Type<'a>,
+}
+#[mlir::op("arith.divui", format = "$lhs `,` $rhs (`exact` $isExact^)? attr-dict `:` type($result)", results(result), traits(ConditionallySpeculatable, Elementwise, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects())]
+pub struct DivUI<'a> {
+    #[slot(result)]
+    pub lhs: ValueId,
+    #[slot(result)]
+    pub rhs: ValueId,
+    #[attr(name = "isExact")]
+    pub is_exact: bool,
+    pub result: Type<'a>,
+}
+#[mlir::op("arith.shrsi", format = "$lhs `,` $rhs (`exact` $isExact^)? attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects())]
+pub struct ShRSI<'a> {
+    #[slot(result)]
+    pub lhs: ValueId,
+    #[slot(result)]
+    pub rhs: ValueId,
+    #[attr(name = "isExact")]
+    pub is_exact: bool,
+    pub result: Type<'a>,
+}
+#[mlir::op("arith.shrui", format = "$lhs `,` $rhs (`exact` $isExact^)? attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects())]
+pub struct ShRUI<'a> {
+    #[slot(result)]
+    pub lhs: ValueId,
+    #[slot(result)]
+    pub rhs: ValueId,
+    #[attr(name = "isExact")]
+    pub is_exact: bool,
+    pub result: Type<'a>,
 }
 
-flagged! { "$lhs `,` $rhs (`overflow` `` $overflowFlags^)? attr-dict `:` type($result)", overflow_flags = "overflowFlags", "arith.overflow":
-    AddI = "arith.addi" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, IsCommutative, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects()], SubI = "arith.subi" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects()], MulI = "arith.muli" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, IsCommutative, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects()], ShLI = "arith.shli" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects()],
+
+#[mlir::op("arith.addi", format = "$lhs `,` $rhs (`overflow` `` $overflowFlags^)? attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, IsCommutative, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects())]
+pub struct AddI<'a> {
+    #[slot(result)]
+    pub lhs: ValueId,
+    #[slot(result)]
+    pub rhs: ValueId,
+    #[attr(name = "overflowFlags", dialect = "arith.overflow", default = "<none>")]
+    pub overflow_flags: Option<Attribute<'a>>,
+    pub result: Type<'a>,
+}
+#[mlir::op("arith.subi", format = "$lhs `,` $rhs (`overflow` `` $overflowFlags^)? attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects())]
+pub struct SubI<'a> {
+    #[slot(result)]
+    pub lhs: ValueId,
+    #[slot(result)]
+    pub rhs: ValueId,
+    #[attr(name = "overflowFlags", dialect = "arith.overflow", default = "<none>")]
+    pub overflow_flags: Option<Attribute<'a>>,
+    pub result: Type<'a>,
+}
+#[mlir::op("arith.muli", format = "$lhs `,` $rhs (`overflow` `` $overflowFlags^)? attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, IsCommutative, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects())]
+pub struct MulI<'a> {
+    #[slot(result)]
+    pub lhs: ValueId,
+    #[slot(result)]
+    pub rhs: ValueId,
+    #[attr(name = "overflowFlags", dialect = "arith.overflow", default = "<none>")]
+    pub overflow_flags: Option<Attribute<'a>>,
+    pub result: Type<'a>,
+}
+#[mlir::op("arith.shli", format = "$lhs `,` $rhs (`overflow` `` $overflowFlags^)? attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects())]
+pub struct ShLI<'a> {
+    #[slot(result)]
+    pub lhs: ValueId,
+    #[slot(result)]
+    pub rhs: ValueId,
+    #[attr(name = "overflowFlags", dialect = "arith.overflow", default = "<none>")]
+    pub overflow_flags: Option<Attribute<'a>>,
+    pub result: Type<'a>,
 }
 
-flagged! { "$lhs `,` $rhs (`fastmath` `` $fastmath^)? attr-dict `:` type($result)", fastmath = "fastmath", "arith.fastmath":
-    RemF = "arith.remf" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects()],
-    MaximumF = "arith.maximumf" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, IsCommutative, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects()], MinimumF = "arith.minimumf" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, IsCommutative, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects()], MaxNumF = "arith.maxnumf" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, IsCommutative, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects()], MinNumF = "arith.minnumf" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, IsCommutative, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects()],
+
+#[mlir::op("arith.remf", format = "$lhs `,` $rhs (`fastmath` `` $fastmath^)? attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects())]
+pub struct RemF<'a> {
+    #[slot(result)]
+    pub lhs: ValueId,
+    #[slot(result)]
+    pub rhs: ValueId,
+    #[attr(name = "fastmath", dialect = "arith.fastmath", default = "<none>")]
+    pub fastmath: Option<Attribute<'a>>,
+    pub result: Type<'a>,
+}
+#[mlir::op("arith.maximumf", format = "$lhs `,` $rhs (`fastmath` `` $fastmath^)? attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, IsCommutative, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects())]
+pub struct MaximumF<'a> {
+    #[slot(result)]
+    pub lhs: ValueId,
+    #[slot(result)]
+    pub rhs: ValueId,
+    #[attr(name = "fastmath", dialect = "arith.fastmath", default = "<none>")]
+    pub fastmath: Option<Attribute<'a>>,
+    pub result: Type<'a>,
+}
+#[mlir::op("arith.minimumf", format = "$lhs `,` $rhs (`fastmath` `` $fastmath^)? attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, IsCommutative, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects())]
+pub struct MinimumF<'a> {
+    #[slot(result)]
+    pub lhs: ValueId,
+    #[slot(result)]
+    pub rhs: ValueId,
+    #[attr(name = "fastmath", dialect = "arith.fastmath", default = "<none>")]
+    pub fastmath: Option<Attribute<'a>>,
+    pub result: Type<'a>,
+}
+#[mlir::op("arith.maxnumf", format = "$lhs `,` $rhs (`fastmath` `` $fastmath^)? attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, IsCommutative, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects())]
+pub struct MaxNumF<'a> {
+    #[slot(result)]
+    pub lhs: ValueId,
+    #[slot(result)]
+    pub rhs: ValueId,
+    #[attr(name = "fastmath", dialect = "arith.fastmath", default = "<none>")]
+    pub fastmath: Option<Attribute<'a>>,
+    pub result: Type<'a>,
+}
+#[mlir::op("arith.minnumf", format = "$lhs `,` $rhs (`fastmath` `` $fastmath^)? attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, IsCommutative, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects())]
+pub struct MinNumF<'a> {
+    #[slot(result)]
+    pub lhs: ValueId,
+    #[slot(result)]
+    pub rhs: ValueId,
+    #[attr(name = "fastmath", dialect = "arith.fastmath", default = "<none>")]
+    pub fastmath: Option<Attribute<'a>>,
+    pub result: Type<'a>,
 }
 
-rounded! { AddF = "arith.addf" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, IsCommutative, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects()], SubF = "arith.subf" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects()], MulF = "arith.mulf" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, IsCommutative, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects()], DivF = "arith.divf" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects()] }
 
-nneg_casts! { IndexCastUI = "arith.index_castui" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultShape, Scalarizable, Tensorizable, Vectorizable), effects()], ExtUI = "arith.extui" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultShape, Scalarizable, Tensorizable, Vectorizable), effects()], UIToFP = "arith.uitofp" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultShape, Scalarizable, Tensorizable, Vectorizable), effects()] }
-
-casts! {
-    IndexCast = "arith.index_cast" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultShape, Scalarizable, Tensorizable, Vectorizable), effects()], ExtSI = "arith.extsi" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultShape, Scalarizable, Tensorizable, Vectorizable), effects()],
-    SIToFP = "arith.sitofp" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultShape, Scalarizable, Tensorizable, Vectorizable), effects()], FPToSI = "arith.fptosi" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultShape, Scalarizable, Tensorizable, Vectorizable), effects()], FPToUI = "arith.fptoui" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultShape, Scalarizable, Tensorizable, Vectorizable), effects()], Bitcast = "arith.bitcast" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultShape, Scalarizable, Tensorizable, Vectorizable), effects()],
+#[mlir::op("arith.addf", format = "$lhs `,` $rhs ($roundingmode^)? (`fastmath` `` $fastmath^)? attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, IsCommutative, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects())]
+pub struct AddF<'a> {
+    #[slot(result)]
+    pub lhs: ValueId,
+    #[slot(result)]
+    pub rhs: ValueId,
+    #[attr(dialect = "arith.fastmath", default = "<none>")]
+    pub fastmath: Option<Attribute<'a>>,
+    #[attr(int = "i32")]
+    pub roundingmode: Option<RoundingMode>,
+    pub result: Type<'a>,
 }
+#[mlir::op("arith.subf", format = "$lhs `,` $rhs ($roundingmode^)? (`fastmath` `` $fastmath^)? attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects())]
+pub struct SubF<'a> {
+    #[slot(result)]
+    pub lhs: ValueId,
+    #[slot(result)]
+    pub rhs: ValueId,
+    #[attr(dialect = "arith.fastmath", default = "<none>")]
+    pub fastmath: Option<Attribute<'a>>,
+    #[attr(int = "i32")]
+    pub roundingmode: Option<RoundingMode>,
+    pub result: Type<'a>,
+}
+#[mlir::op("arith.mulf", format = "$lhs `,` $rhs ($roundingmode^)? (`fastmath` `` $fastmath^)? attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, IsCommutative, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects())]
+pub struct MulF<'a> {
+    #[slot(result)]
+    pub lhs: ValueId,
+    #[slot(result)]
+    pub rhs: ValueId,
+    #[attr(dialect = "arith.fastmath", default = "<none>")]
+    pub fastmath: Option<Attribute<'a>>,
+    #[attr(int = "i32")]
+    pub roundingmode: Option<RoundingMode>,
+    pub result: Type<'a>,
+}
+#[mlir::op("arith.divf", format = "$lhs `,` $rhs ($roundingmode^)? (`fastmath` `` $fastmath^)? attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects())]
+pub struct DivF<'a> {
+    #[slot(result)]
+    pub lhs: ValueId,
+    #[slot(result)]
+    pub rhs: ValueId,
+    #[attr(dialect = "arith.fastmath", default = "<none>")]
+    pub fastmath: Option<Attribute<'a>>,
+    #[attr(int = "i32")]
+    pub roundingmode: Option<RoundingMode>,
+    pub result: Type<'a>,
+}
+
+
+#[mlir::op("arith.index_castui", format = "$in (`nneg` $nonNeg^)? attr-dict `:` type($in) `to` type($out)", results(out), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultShape, Scalarizable, Tensorizable, Vectorizable), effects())]
+pub struct IndexCastUI<'a> {
+    #[slot(in_ty, name = "in")]
+    pub input: ValueId,
+    #[attr(name = "nonNeg")]
+    pub non_neg: bool,
+    pub in_ty: Type<'a>,
+    pub out: Type<'a>,
+}
+#[mlir::op("arith.extui", format = "$in (`nneg` $nonNeg^)? attr-dict `:` type($in) `to` type($out)", results(out), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultShape, Scalarizable, Tensorizable, Vectorizable), effects())]
+pub struct ExtUI<'a> {
+    #[slot(in_ty, name = "in")]
+    pub input: ValueId,
+    #[attr(name = "nonNeg")]
+    pub non_neg: bool,
+    pub in_ty: Type<'a>,
+    pub out: Type<'a>,
+}
+#[mlir::op("arith.uitofp", format = "$in (`nneg` $nonNeg^)? attr-dict `:` type($in) `to` type($out)", results(out), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultShape, Scalarizable, Tensorizable, Vectorizable), effects())]
+pub struct UIToFP<'a> {
+    #[slot(in_ty, name = "in")]
+    pub input: ValueId,
+    #[attr(name = "nonNeg")]
+    pub non_neg: bool,
+    pub in_ty: Type<'a>,
+    pub out: Type<'a>,
+}
+
+
+#[mlir::op("arith.index_cast", format = "$in attr-dict `:` type($in) `to` type($out)", results(out), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultShape, Scalarizable, Tensorizable, Vectorizable), effects())]
+pub struct IndexCast<'a> {
+    #[slot(in_ty, name = "in")]
+    pub input: ValueId,
+    pub in_ty: Type<'a>,
+    pub out: Type<'a>,
+}
+#[mlir::op("arith.extsi", format = "$in attr-dict `:` type($in) `to` type($out)", results(out), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultShape, Scalarizable, Tensorizable, Vectorizable), effects())]
+pub struct ExtSI<'a> {
+    #[slot(in_ty, name = "in")]
+    pub input: ValueId,
+    pub in_ty: Type<'a>,
+    pub out: Type<'a>,
+}
+#[mlir::op("arith.sitofp", format = "$in attr-dict `:` type($in) `to` type($out)", results(out), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultShape, Scalarizable, Tensorizable, Vectorizable), effects())]
+pub struct SIToFP<'a> {
+    #[slot(in_ty, name = "in")]
+    pub input: ValueId,
+    pub in_ty: Type<'a>,
+    pub out: Type<'a>,
+}
+#[mlir::op("arith.fptosi", format = "$in attr-dict `:` type($in) `to` type($out)", results(out), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultShape, Scalarizable, Tensorizable, Vectorizable), effects())]
+pub struct FPToSI<'a> {
+    #[slot(in_ty, name = "in")]
+    pub input: ValueId,
+    pub in_ty: Type<'a>,
+    pub out: Type<'a>,
+}
+#[mlir::op("arith.fptoui", format = "$in attr-dict `:` type($in) `to` type($out)", results(out), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultShape, Scalarizable, Tensorizable, Vectorizable), effects())]
+pub struct FPToUI<'a> {
+    #[slot(in_ty, name = "in")]
+    pub input: ValueId,
+    pub in_ty: Type<'a>,
+    pub out: Type<'a>,
+}
+#[mlir::op("arith.bitcast", format = "$in attr-dict `:` type($in) `to` type($out)", results(out), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultShape, Scalarizable, Tensorizable, Vectorizable), effects())]
+pub struct Bitcast<'a> {
+    #[slot(in_ty, name = "in")]
+    pub input: ValueId,
+    pub in_ty: Type<'a>,
+    pub out: Type<'a>,
+}
+
 
 predicates! {
     CmpIPredicate { eq, ne, slt, sle, sgt, sge, ult, ule, ugt, uge }
@@ -222,20 +470,24 @@ impl Parse for Select<'_> {
     }
 }
 
-macro_rules! float_unary {
-    ($($ty:ident = $name:literal $([$($traits_effects:tt)*])?),* $(,)?) => {$(
-        #[mlir::op($name, format = "$operand (`fastmath` `` $fastmath^)? attr-dict `:` type($result)", results(result) $(, $($traits_effects)*)?)]
-        pub struct $ty<'a> {
-            #[slot(result)]
-            pub operand: ValueId,
-            #[attr(dialect = "arith.fastmath", default = "<none>")]
-            pub fastmath: Option<Attribute<'a>>,
-            pub result: Type<'a>,
-        }
-    )*};
+
+#[mlir::op("arith.negf", format = "$operand (`fastmath` `` $fastmath^)? attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects())]
+pub struct NegF<'a> {
+    #[slot(result)]
+    pub operand: ValueId,
+    #[attr(dialect = "arith.fastmath", default = "<none>")]
+    pub fastmath: Option<Attribute<'a>>,
+    pub result: Type<'a>,
+}
+#[mlir::op("arith.flush_denormals", format = "$operand (`fastmath` `` $fastmath^)? attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects())]
+pub struct FlushDenormals<'a> {
+    #[slot(result)]
+    pub operand: ValueId,
+    #[attr(dialect = "arith.fastmath", default = "<none>")]
+    pub fastmath: Option<Attribute<'a>>,
+    pub result: Type<'a>,
 }
 
-float_unary! { NegF = "arith.negf" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects()], FlushDenormals = "arith.flush_denormals" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects()] }
 
 #[mlir::op("arith.cmpi", format = "$predicate `,` $lhs `,` $rhs attr-dict `:` type($lhs)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameTypeOperands, Scalarizable, Tensorizable, Vectorizable), effects())]
 pub struct CmpI<'a> {
@@ -280,22 +532,28 @@ pub struct TruncI<'a> {
     pub out: Type<'a>,
 }
 
-macro_rules! extended_mul {
-    ($($ty:ident = $name:literal $([$($traits_effects:tt)*])?),* $(,)?) => {$(
-        #[mlir::op($name, format = "$lhs `,` $rhs attr-dict `:` type($lhs)", results(low, high) $(, $($traits_effects)*)?)]
-        pub struct $ty<'a> {
-            #[slot(low)]
-            pub lhs: ValueId,
-            #[slot(low)]
-            pub rhs: ValueId,
-            pub low: Type<'a>,
-            #[dtype(eq = low)]
-            pub high: Type<'a>,
-        }
-    )*};
+
+#[mlir::op("arith.mulsi_extended", format = "$lhs `,` $rhs attr-dict `:` type($lhs)", results(low, high), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, IsCommutative, Scalarizable, Tensorizable, Vectorizable), effects())]
+pub struct MulSIExtended<'a> {
+    #[slot(low)]
+    pub lhs: ValueId,
+    #[slot(low)]
+    pub rhs: ValueId,
+    pub low: Type<'a>,
+    #[dtype(eq = low)]
+    pub high: Type<'a>,
+}
+#[mlir::op("arith.mului_extended", format = "$lhs `,` $rhs attr-dict `:` type($lhs)", results(low, high), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, IsCommutative, Scalarizable, Tensorizable, Vectorizable), effects())]
+pub struct MulUIExtended<'a> {
+    #[slot(low)]
+    pub lhs: ValueId,
+    #[slot(low)]
+    pub rhs: ValueId,
+    pub low: Type<'a>,
+    #[dtype(eq = low)]
+    pub high: Type<'a>,
 }
 
-extended_mul! { MulSIExtended = "arith.mulsi_extended" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, IsCommutative, Scalarizable, Tensorizable, Vectorizable), effects()], MulUIExtended = "arith.mului_extended" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, IsCommutative, Scalarizable, Tensorizable, Vectorizable), effects()] }
 
 #[mlir::op("arith.addui_extended", format = "$lhs `,` $rhs attr-dict `:` type($sum) `,` type($overflow)", results(sum, overflow), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, IsCommutative, Scalarizable, Tensorizable, Vectorizable), effects())]
 pub struct AddUIExtended<'a> {

@@ -467,57 +467,128 @@ fn read_call<'a>(p: &mut Parser<'a, '_>) -> R<Vec<ValueId>> {
     Ok(out)
 }
 
-macro_rules! call_ops {
-    ($($ty:ident = $name:literal $([$($traits_effects:tt)*])?, $doc:literal;)*) => {$(
-        #[doc = $doc]
-        #[mlir::op($name, custom, results(result) $(, $($traits_effects)*)?)]
-        pub struct $ty<'a> {
-            #[slot(operands_ty, name = "mapOperands")]
-            pub map_operands: Vec<ValueId>,
-            pub map: Attribute<'a>,
-            #[dtype(name = "mapOperands_ty", is = index)]
-            pub operands_ty: Type<'a>,
-            #[dtype(is = index)]
-            pub result: Type<'a>,
-        }
 
-        impl Print for $ty<'_> {
-            fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
-                let alias = |n: &str| p.alias(n).map(String::from);
-                match dims_of(&self.map, &alias, self.map_operands.len()) {
-                    Some(dims) => {
-                        p.op_name(Self::spec().name)?;
-                        write_call(p, &self.map, &self.map_operands, dims)?;
-                        p.attr_dict("", &self.attrs, &[])
-                    }
-                    None => self.print_generic(p),
-                }
+#[doc = "`affine.apply #map(%i)[%n]`: the map applied to its operands."]
+#[mlir::op("affine.apply", custom, results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+pub struct Apply<'a> {
+    #[slot(operands_ty, name = "mapOperands")]
+    pub map_operands: Vec<ValueId>,
+    pub map: Attribute<'a>,
+    #[dtype(name = "mapOperands_ty", is = index)]
+    pub operands_ty: Type<'a>,
+    #[dtype(is = index)]
+    pub result: Type<'a>,
+}
+impl Print for Apply<'_> {
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        let alias = |n: &str| p.alias(n).map(String::from);
+        match dims_of(&self.map, &alias, self.map_operands.len()) {
+            Some(dims) => {
+                p.op_name(Self::spec().name)?;
+                write_call(p, &self.map, &self.map_operands, dims)?;
+                p.attr_dict("", &self.attrs, &[])
             }
+            None => self.print_generic(p),
         }
-
-        impl Parse for $ty<'_> {
-            fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
-                let map = p.attr()?;
-                let map_operands = read_call(p)?;
-                let op = $ty {
-                    map_operands,
-                    map,
-                    operands_ty: Type::Index,
-                    result: Type::Index,
-                    attrs: p.opt_dict()?,
-                    loc: p.opt_loc()?,
-                };
-                Self::owned(op, p)
+    }
+}
+impl Parse for Apply<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        let map = p.attr()?;
+        let map_operands = read_call(p)?;
+        let op =
+            Apply {
+                map_operands,
+                map,
+                operands_ty: Type::Index,
+                result: Type::Index,
+                attrs: p.opt_dict()?,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`affine.min #map(%i)[%n]`: the least of the map's results."]
+#[mlir::op("affine.min", custom, results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+pub struct Min<'a> {
+    #[slot(operands_ty, name = "mapOperands")]
+    pub map_operands: Vec<ValueId>,
+    pub map: Attribute<'a>,
+    #[dtype(name = "mapOperands_ty", is = index)]
+    pub operands_ty: Type<'a>,
+    #[dtype(is = index)]
+    pub result: Type<'a>,
+}
+impl Print for Min<'_> {
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        let alias = |n: &str| p.alias(n).map(String::from);
+        match dims_of(&self.map, &alias, self.map_operands.len()) {
+            Some(dims) => {
+                p.op_name(Self::spec().name)?;
+                write_call(p, &self.map, &self.map_operands, dims)?;
+                p.attr_dict("", &self.attrs, &[])
             }
+            None => self.print_generic(p),
         }
-    )*};
+    }
+}
+impl Parse for Min<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        let map = p.attr()?;
+        let map_operands = read_call(p)?;
+        let op =
+            Min {
+                map_operands,
+                map,
+                operands_ty: Type::Index,
+                result: Type::Index,
+                attrs: p.opt_dict()?,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`affine.max #map(%i)[%n]`: the greatest of the map's results."]
+#[mlir::op("affine.max", custom, results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+pub struct Max<'a> {
+    #[slot(operands_ty, name = "mapOperands")]
+    pub map_operands: Vec<ValueId>,
+    pub map: Attribute<'a>,
+    #[dtype(name = "mapOperands_ty", is = index)]
+    pub operands_ty: Type<'a>,
+    #[dtype(is = index)]
+    pub result: Type<'a>,
+}
+impl Print for Max<'_> {
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        let alias = |n: &str| p.alias(n).map(String::from);
+        match dims_of(&self.map, &alias, self.map_operands.len()) {
+            Some(dims) => {
+                p.op_name(Self::spec().name)?;
+                write_call(p, &self.map, &self.map_operands, dims)?;
+                p.attr_dict("", &self.attrs, &[])
+            }
+            None => self.print_generic(p),
+        }
+    }
+}
+impl Parse for Max<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        let map = p.attr()?;
+        let map_operands = read_call(p)?;
+        let op =
+            Max {
+                map_operands,
+                map,
+                operands_ty: Type::Index,
+                result: Type::Index,
+                attrs: p.opt_dict()?,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
 }
 
-call_ops! {
-    Apply = "affine.apply" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects()], "`affine.apply #map(%i)[%n]`: the map applied to its operands.";
-    Min = "affine.min" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects()], "`affine.min #map(%i)[%n]`: the least of the map's results.";
-    Max = "affine.max" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects()], "`affine.max #map(%i)[%n]`: the greatest of the map's results.";
-}
 
 mod indices {
     use super::{Attribute, Extended, Map, Printer, Str, ValueId, format};
@@ -597,90 +668,174 @@ mod indices {
     }
 }
 
-macro_rules! memory_ops {
-    ($($ty:ident = $name:literal $([$($traits_effects:tt)*])?, $doc:literal, ($($res:ident)?), $($value:ident)?;)*) => {$(
-        #[doc = $doc]
-        #[mlir::op($name, custom, results($($res)?) $(, $($traits_effects)*)?)]
-        pub struct $ty<'a> {
-            $(#[slot(result, name = "value")]
-            pub $value: ValueId,)?
-            #[slot(memref_ty)]
-            pub memref: ValueId,
-            #[slot(indices_ty)]
-            pub indices: Vec<ValueId>,
-            pub map: Attribute<'a>,
-            pub memref_ty: Type<'a>,
-            #[dtype(is = index)]
-            pub indices_ty: Type<'a>,
-            #[dtype(el = memref_ty)]
-            pub result: Type<'a>,
-        }
 
-        impl Print for $ty<'_> {
-            fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
-                let body = {
-                    let alias = |n: &str| p.alias(n).map(String::from);
-                    map_body(&self.map, &alias)
-                };
-                let shown = body
-                    .as_deref()
-                    .and_then(|b| Map::try_from(b).ok())
-                    .filter(|m| m.syms.as_ref().is_none_or(Vec::is_empty) && m.dims.len() == self.indices.len());
-                let Some(map) = shown else {
-                    return self.print_generic(p);
-                };
-                let texts = indices::texts(p, &self.indices);
-                let list = indices::write(&map, &texts);
-                if indices::read(&list) != Some((body.clone().unwrap_or_default(), texts)) {
-                    return self.print_generic(p);
-                }
-                p.op_name(Self::spec().name)?;
-                p.write_char(' ')?;
-                $(p.value(self.$value)?;
-                p.write_str(", ")?;)?
-                p.value(self.memref)?;
-                write!(p, "[{list}]")?;
-                p.attr_dict("", &self.attrs, &[])?;
-                write!(p, " : {}", self.memref_ty)
+#[doc = "`affine.load %A[%i + 1]`: the map's results against the operands."]
+#[mlir::op("affine.load", custom, results(result), traits(MemRefsNormalizable), effects(read(operand = 0)))]
+pub struct Load<'a> {
+    #[slot(memref_ty)]
+    pub memref: ValueId,
+    #[slot(indices_ty)]
+    pub indices: Vec<ValueId>,
+    pub map: Attribute<'a>,
+    pub memref_ty: Type<'a>,
+    #[dtype(is = index)]
+    pub indices_ty: Type<'a>,
+    #[dtype(el = memref_ty)]
+    pub result: Type<'a>,
+}
+impl Print for Load<'_> {
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        let body =
+            {
+                let alias = |n: &str| p.alias(n).map(String::from);
+                map_body(&self.map, &alias)
+            };
+        let shown =
+            body.as_deref().and_then(|b|
+                        Map::try_from(b).ok()).filter(|m|
+                    m.syms.as_ref().is_none_or(Vec::is_empty) &&
+                        m.dims.len() == self.indices.len());
+        let Some(map) = shown else { return self.print_generic(p); };
+        let texts = indices::texts(p, &self.indices);
+        let list = indices::write(&map, &texts);
+        if indices::read(&list) !=
+                Some((body.clone().unwrap_or_default(), texts)) {
+            return self.print_generic(p);
+        }
+        p.op_name(Self::spec().name)?;
+        p.write_char(' ')?;
+        p.value(self.memref)?;
+        write!(p, "[{list}]")?;
+        p.attr_dict("", &self.attrs, &[])?;
+        write!(p, " : {}", self.memref_ty)
+    }
+}
+impl Parse for Load<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        let memref = p.value()?;
+        let list = p.group()?;
+        let inner = list.get(1..list.len() - 1).unwrap_or_default();
+        let Some((body, names)) =
+            indices::read(inner) else { return p.err("affine index list") };
+        let named =
+            p.alias_named(&format!("affine_map<{body}>")).map(String::from);
+        let map = indices::attr(&body, named);
+        let attrs = p.opt_dict()?;
+        p.expect(":")?;
+        let memref_ty = p.ty()?;
+        let Some(Shaped { elem, .. }) =
+            memref_ty.shaped() else {
+                return p.err("affine memory op: a memref type")
+            };
+        let result = (**elem).clone();
+        let mut indices = Vec::new();
+        for n in &names {
+            match p.value_named(n) {
+                Some(v) => indices.push(v),
+                None => return p.err("affine index list: an operand"),
             }
         }
-
-        impl Parse for $ty<'_> {
-            fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
-                $(let $value = {
-                    let v = p.value()?;
-                    p.expect(",")?;
-                    v
-                };)?
-                let memref = p.value()?;
-                let list = p.group()?;
-                let inner = list.get(1..list.len() - 1).unwrap_or_default();
-                let Some((body, names)) = indices::read(inner) else { return p.err("affine index list") };
-                let named = p.alias_named(&format!("affine_map<{body}>")).map(String::from);
-                let map = indices::attr(&body, named);
-                let attrs = p.opt_dict()?;
-                p.expect(":")?;
-                let memref_ty = p.ty()?;
-                let Some(Shaped { elem, .. }) = memref_ty.shaped() else { return p.err("affine memory op: a memref type") };
-                let result = (**elem).clone();
-                let mut indices = Vec::new();
-                for n in &names {
-                    match p.value_named(n) {
-                        Some(v) => indices.push(v),
-                        None => return p.err("affine index list: an operand"),
-                    }
-                }
-                let op = $ty { $($value,)? memref, indices, map, memref_ty: memref_ty.clone(), indices_ty: Type::Index, result, attrs, loc: p.opt_loc()? };
-                Self::owned(op, p)
+        let op =
+            Load {
+                memref,
+                indices,
+                map,
+                memref_ty: memref_ty.clone(),
+                indices_ty: Type::Index,
+                result,
+                attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`affine.store %v, %A[%i + 1]`: the value stored where the map says."]
+#[mlir::op("affine.store", custom, results(), traits(MemRefsNormalizable), effects(write(operand = 1)))]
+pub struct Store<'a> {
+    #[slot(result, name = "value")]
+    pub value: ValueId,
+    #[slot(memref_ty)]
+    pub memref: ValueId,
+    #[slot(indices_ty)]
+    pub indices: Vec<ValueId>,
+    pub map: Attribute<'a>,
+    pub memref_ty: Type<'a>,
+    #[dtype(is = index)]
+    pub indices_ty: Type<'a>,
+    #[dtype(el = memref_ty)]
+    pub result: Type<'a>,
+}
+impl Print for Store<'_> {
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        let body =
+            {
+                let alias = |n: &str| p.alias(n).map(String::from);
+                map_body(&self.map, &alias)
+            };
+        let shown =
+            body.as_deref().and_then(|b|
+                        Map::try_from(b).ok()).filter(|m|
+                    m.syms.as_ref().is_none_or(Vec::is_empty) &&
+                        m.dims.len() == self.indices.len());
+        let Some(map) = shown else { return self.print_generic(p); };
+        let texts = indices::texts(p, &self.indices);
+        let list = indices::write(&map, &texts);
+        if indices::read(&list) !=
+                Some((body.clone().unwrap_or_default(), texts)) {
+            return self.print_generic(p);
+        }
+        p.op_name(Self::spec().name)?;
+        p.write_char(' ')?;
+        p.value(self.value)?;
+        p.write_str(", ")?;
+        p.value(self.memref)?;
+        write!(p, "[{list}]")?;
+        p.attr_dict("", &self.attrs, &[])?;
+        write!(p, " : {}", self.memref_ty)
+    }
+}
+impl Parse for Store<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        let value = { let v = p.value()?; p.expect(",")?; v };
+        let memref = p.value()?;
+        let list = p.group()?;
+        let inner = list.get(1..list.len() - 1).unwrap_or_default();
+        let Some((body, names)) =
+            indices::read(inner) else { return p.err("affine index list") };
+        let named =
+            p.alias_named(&format!("affine_map<{body}>")).map(String::from);
+        let map = indices::attr(&body, named);
+        let attrs = p.opt_dict()?;
+        p.expect(":")?;
+        let memref_ty = p.ty()?;
+        let Some(Shaped { elem, .. }) =
+            memref_ty.shaped() else {
+                return p.err("affine memory op: a memref type")
+            };
+        let result = (**elem).clone();
+        let mut indices = Vec::new();
+        for n in &names {
+            match p.value_named(n) {
+                Some(v) => indices.push(v),
+                None => return p.err("affine index list: an operand"),
             }
         }
-    )*};
+        let op =
+            Store {
+                value,
+                memref,
+                indices,
+                map,
+                memref_ty: memref_ty.clone(),
+                indices_ty: Type::Index,
+                result,
+                attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
 }
 
-memory_ops! {
-    Load = "affine.load" [traits(MemRefsNormalizable), effects(read(operand = 0))], "`affine.load %A[%i + 1]`: the map's results against the operands.", (result),;
-    Store = "affine.store" [traits(MemRefsNormalizable), effects(write(operand = 1))], "`affine.store %v, %A[%i + 1]`: the value stored where the map says.", (), value;
-}
 
 mod bound {
     use super::{indices, map_body, Attribute, Map, Printer, ValueId};

@@ -906,136 +906,4546 @@ impl<'a> Named<'a> {
     }
 }
 
-macro_rules! named_ops {
-    ($($ty:ident = $name:literal $([$($traits_effects:tt)*])? { $($attr:ident = $aname:literal),* } [$(($fname:literal, $fdefault:literal)),*] [$($yield:expr),*];)*) => {
-        #[inline]
-        pub fn named_templates() -> Vec<crate::Template> {
-            alloc::vec![$($ty::template()),*]
-        }
-        $(
-        #[doc = concat!("`", $name, "`（OpDSL）。")]
-        #[mlir::op($name, custom, results(result_tensors) $(, $($traits_effects)*)?)]
-        pub struct $ty<'a> {
-            #[slot(inputs_ty)]
-            pub inputs: Vec<ValueId>,
-            #[slot(outputs_ty)]
-            pub outputs: Vec<ValueId>,
-            $(#[attr(name = $aname)]
-            pub $attr: Option<Attribute<'a>>,)*
-            pub region: RegionId,
-            pub inputs_ty: Vec<Type<'a>>,
-            pub outputs_ty: Vec<Type<'a>>,
-            pub result_tensors: Vec<Type<'a>>,
-        }
 
-        impl Print for $ty<'_> {
-            #[inline]
-            fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
-                p.op_name(Self::spec().name)?;
-                Named::print(p, &[$(($aname, self.$attr.as_ref())),*], &self.attrs, (&self.inputs, &self.inputs_ty), (&self.outputs, &self.outputs_ty), &self.result_tensors, &[])?;
-                p.loc(&self.loc)
-            }
-        }
-
-        impl Parse for $ty<'_> {
-            fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
-                #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
-                let mut n = Named::parse(p)?;
-                let all = n.attrs.clone();
-                $(let $attr = n.take($aname);)*
-                let Some(region) = n.region(p, &all, &[$(($fname, $fdefault)),*], &[$($yield),*]) else {
-                    return p.err(concat!($name, ": the region builder cannot build a body for these types"));
-                };
-                let op = $ty { inputs: n.inputs, outputs: n.outputs, $($attr,)* region, inputs_ty: n.inputs_ty, outputs_ty: n.outputs_ty, result_tensors: n.results, attrs: n.attrs, loc: p.opt_loc()? };
-                Self::owned(op, p)
-            }
-        }
-    )*};
+#[inline]
+pub fn named_templates() -> Vec<crate::Template> {
+    alloc::vec![Copy::template(), Exp::template(), Log::template(),
+        Abs::template(), Ceil::template(), Floor::template(),
+        Negf::template(), Reciprocal::template(), Round::template(),
+        Sqrt::template(), Rsqrt::template(), Square::template(),
+        Tanh::template(), Erf::template(), Add::template(), Sub::template(),
+        Mul::template(), Div::template(), DivUnsigned::template(),
+        Max::template(), Min::template(), Powf::template(),
+        Select::template(), QuantizedMatmul::template(), Mmt4d::template(),
+        BatchMmt4d::template(), QuantizedBatchMatmul::template(),
+        Matvec::template(), Vecmat::template(), BatchMatvec::template(),
+        BatchVecmat::template(), Dot::template(), Conv1d::template(),
+        Conv2d::template(), Conv3d::template(), Conv1dNwcWcf::template(),
+        Conv1dNcwFcw::template(), Conv2dNhwcHwcf::template(),
+        Conv2dNhwcFhwc::template(), Conv2dNhwcHwcfQ::template(),
+        Conv2dNhwcFhwcQ::template(), Conv2dNchwFchwQ::template(),
+        Conv2dNchwFchw::template(), Conv2dNgchwFgchw::template(),
+        Conv2dNgchwGfchw::template(), Conv2dNhwgcGfhwc::template(),
+        Conv2dNhwgcGfhwcQ::template(), Conv2dNgchwGfchwQ::template(),
+        Conv3dNdhwcDhwcf::template(), Conv3dNdhwcDhwcfQ::template(),
+        Conv3dNcdhwFcdhw::template(), DepthwiseConv1dNwcWc::template(),
+        DepthwiseConv1dNcwCw::template(), DepthwiseConv1dNwcWcm::template(),
+        DepthwiseConv2dNhwcHwc::template(),
+        DepthwiseConv2dNchwChw::template(),
+        DepthwiseConv2dNhwcHwcQ::template(),
+        DepthwiseConv2dNhwcHwcm::template(),
+        DepthwiseConv2dNhwcHwcmQ::template(),
+        DepthwiseConv3dNdhwcDhwc::template(),
+        DepthwiseConv3dNcdhwCdhw::template(),
+        DepthwiseConv3dNdhwcDhwcm::template(), PoolingNhwcSum::template(),
+        PoolingNchwSum::template(), PoolingNhwcMax::template(),
+        PoolingNhwcMaxUnsigned::template(), PoolingNchwMax::template(),
+        PoolingNhwcMin::template(), PoolingNhwcMinUnsigned::template(),
+        PoolingNwcSum::template(), PoolingNcwSum::template(),
+        PoolingNwcMax::template(), PoolingNwcMaxUnsigned::template(),
+        PoolingNcwMax::template(), PoolingNwcMin::template(),
+        PoolingNwcMinUnsigned::template(), PoolingNdhwcSum::template(),
+        PoolingNdhwcMax::template(), PoolingNdhwcMin::template(),
+        Fill::template(), FillRng2d::template()]
+}
+#[doc = "`linalg.copy`（OpDSL）。"]
+#[mlir::op("linalg.copy", custom, results(result_tensors))]
+pub struct Copy<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    #[attr(name = "cast")]
+    pub cast: Option<Attribute<'a>>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for Copy<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p, &[("cast", self.cast.as_ref())], &self.attrs,
+                (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for Copy<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let cast = n.take("cast");
+        let Some(region) =
+            n.region(p, &all, &[("cast", "cast_signed")],
+                &[Scalar::Cast(Cast::Attr("cast"), Ty::Arg(1),
+                                &Scalar::Arg(0))]) else {
+                return p.err("linalg.copy: the region builder cannot build a body for these types");
+            };
+        let op =
+            Copy {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                cast,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.exp`（OpDSL）。"]
+#[mlir::op("linalg.exp", custom, results(result_tensors))]
+pub struct Exp<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for Exp<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p, &[], &self.attrs, (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for Exp<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Unary("exp",
+                                &Scalar::Arg(0))]) else {
+                return p.err("linalg.exp: the region builder cannot build a body for these types");
+            };
+        let op =
+            Exp {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.log`（OpDSL）。"]
+#[mlir::op("linalg.log", custom, results(result_tensors))]
+pub struct Log<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for Log<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p, &[], &self.attrs, (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for Log<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Unary("log",
+                                &Scalar::Arg(0))]) else {
+                return p.err("linalg.log: the region builder cannot build a body for these types");
+            };
+        let op =
+            Log {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.abs`（OpDSL）。"]
+#[mlir::op("linalg.abs", custom, results(result_tensors))]
+pub struct Abs<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for Abs<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p, &[], &self.attrs, (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for Abs<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Unary("abs",
+                                &Scalar::Arg(0))]) else {
+                return p.err("linalg.abs: the region builder cannot build a body for these types");
+            };
+        let op =
+            Abs {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.ceil`（OpDSL）。"]
+#[mlir::op("linalg.ceil", custom, results(result_tensors))]
+pub struct Ceil<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for Ceil<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p, &[], &self.attrs, (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for Ceil<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Unary("ceil",
+                                &Scalar::Arg(0))]) else {
+                return p.err("linalg.ceil: the region builder cannot build a body for these types");
+            };
+        let op =
+            Ceil {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.floor`（OpDSL）。"]
+#[mlir::op("linalg.floor", custom, results(result_tensors))]
+pub struct Floor<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for Floor<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p, &[], &self.attrs, (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for Floor<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Unary("floor",
+                                &Scalar::Arg(0))]) else {
+                return p.err("linalg.floor: the region builder cannot build a body for these types");
+            };
+        let op =
+            Floor {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.negf`（OpDSL）。"]
+#[mlir::op("linalg.negf", custom, results(result_tensors))]
+pub struct Negf<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for Negf<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p, &[], &self.attrs, (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for Negf<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Unary("negf",
+                                &Scalar::Arg(0))]) else {
+                return p.err("linalg.negf: the region builder cannot build a body for these types");
+            };
+        let op =
+            Negf {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.reciprocal`（OpDSL）。"]
+#[mlir::op("linalg.reciprocal", custom, results(result_tensors))]
+pub struct Reciprocal<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for Reciprocal<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p, &[], &self.attrs, (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for Reciprocal<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Unary("reciprocal",
+                                &Scalar::Arg(0))]) else {
+                return p.err("linalg.reciprocal: the region builder cannot build a body for these types");
+            };
+        let op =
+            Reciprocal {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.round`（OpDSL）。"]
+#[mlir::op("linalg.round", custom, results(result_tensors))]
+pub struct Round<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for Round<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p, &[], &self.attrs, (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for Round<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Unary("round",
+                                &Scalar::Arg(0))]) else {
+                return p.err("linalg.round: the region builder cannot build a body for these types");
+            };
+        let op =
+            Round {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.sqrt`（OpDSL）。"]
+#[mlir::op("linalg.sqrt", custom, results(result_tensors))]
+pub struct Sqrt<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for Sqrt<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p, &[], &self.attrs, (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for Sqrt<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Unary("sqrt",
+                                &Scalar::Arg(0))]) else {
+                return p.err("linalg.sqrt: the region builder cannot build a body for these types");
+            };
+        let op =
+            Sqrt {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.rsqrt`（OpDSL）。"]
+#[mlir::op("linalg.rsqrt", custom, results(result_tensors))]
+pub struct Rsqrt<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for Rsqrt<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p, &[], &self.attrs, (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for Rsqrt<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Unary("rsqrt",
+                                &Scalar::Arg(0))]) else {
+                return p.err("linalg.rsqrt: the region builder cannot build a body for these types");
+            };
+        let op =
+            Rsqrt {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.square`（OpDSL）。"]
+#[mlir::op("linalg.square", custom, results(result_tensors))]
+pub struct Square<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for Square<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p, &[], &self.attrs, (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for Square<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Unary("square",
+                                &Scalar::Arg(0))]) else {
+                return p.err("linalg.square: the region builder cannot build a body for these types");
+            };
+        let op =
+            Square {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.tanh`（OpDSL）。"]
+#[mlir::op("linalg.tanh", custom, results(result_tensors))]
+pub struct Tanh<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for Tanh<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p, &[], &self.attrs, (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for Tanh<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Unary("tanh",
+                                &Scalar::Arg(0))]) else {
+                return p.err("linalg.tanh: the region builder cannot build a body for these types");
+            };
+        let op =
+            Tanh {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.erf`（OpDSL）。"]
+#[mlir::op("linalg.erf", custom, results(result_tensors))]
+pub struct Erf<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for Erf<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p, &[], &self.attrs, (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for Erf<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Unary("erf",
+                                &Scalar::Arg(0))]) else {
+                return p.err("linalg.erf: the region builder cannot build a body for these types");
+            };
+        let op =
+            Erf {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.add`（OpDSL）。"]
+#[mlir::op("linalg.add", custom, results(result_tensors))]
+pub struct Add<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for Add<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p, &[], &self.attrs, (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for Add<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("add", &Scalar::Arg(0),
+                                &Scalar::Arg(1))]) else {
+                return p.err("linalg.add: the region builder cannot build a body for these types");
+            };
+        let op =
+            Add {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.sub`（OpDSL）。"]
+#[mlir::op("linalg.sub", custom, results(result_tensors))]
+pub struct Sub<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for Sub<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p, &[], &self.attrs, (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for Sub<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("sub", &Scalar::Arg(0),
+                                &Scalar::Arg(1))]) else {
+                return p.err("linalg.sub: the region builder cannot build a body for these types");
+            };
+        let op =
+            Sub {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.mul`（OpDSL）。"]
+#[mlir::op("linalg.mul", custom, results(result_tensors))]
+pub struct Mul<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for Mul<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p, &[], &self.attrs, (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for Mul<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("mul", &Scalar::Arg(0),
+                                &Scalar::Arg(1))]) else {
+                return p.err("linalg.mul: the region builder cannot build a body for these types");
+            };
+        let op =
+            Mul {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.div`（OpDSL）。"]
+#[mlir::op("linalg.div", custom, results(result_tensors))]
+pub struct Div<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for Div<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p, &[], &self.attrs, (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for Div<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("div", &Scalar::Arg(0),
+                                &Scalar::Arg(1))]) else {
+                return p.err("linalg.div: the region builder cannot build a body for these types");
+            };
+        let op =
+            Div {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.div_unsigned`（OpDSL）。"]
+#[mlir::op("linalg.div_unsigned", custom, results(result_tensors))]
+pub struct DivUnsigned<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for DivUnsigned<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p, &[], &self.attrs, (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for DivUnsigned<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("div_unsigned", &Scalar::Arg(0),
+                                &Scalar::Arg(1))]) else {
+                return p.err("linalg.div_unsigned: the region builder cannot build a body for these types");
+            };
+        let op =
+            DivUnsigned {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.max`（OpDSL）。"]
+#[mlir::op("linalg.max", custom, results(result_tensors))]
+pub struct Max<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for Max<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p, &[], &self.attrs, (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for Max<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("max_signed", &Scalar::Arg(0),
+                                &Scalar::Arg(1))]) else {
+                return p.err("linalg.max: the region builder cannot build a body for these types");
+            };
+        let op =
+            Max {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.min`（OpDSL）。"]
+#[mlir::op("linalg.min", custom, results(result_tensors))]
+pub struct Min<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for Min<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p, &[], &self.attrs, (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for Min<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("min_signed", &Scalar::Arg(0),
+                                &Scalar::Arg(1))]) else {
+                return p.err("linalg.min: the region builder cannot build a body for these types");
+            };
+        let op =
+            Min {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.powf`（OpDSL）。"]
+#[mlir::op("linalg.powf", custom, results(result_tensors))]
+pub struct Powf<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for Powf<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p, &[], &self.attrs, (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for Powf<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("powf", &Scalar::Arg(0),
+                                &Scalar::Arg(1))]) else {
+                return p.err("linalg.powf: the region builder cannot build a body for these types");
+            };
+        let op =
+            Powf {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.select`（OpDSL）。"]
+#[mlir::op("linalg.select", custom, results(result_tensors))]
+pub struct Select<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for Select<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p, &[], &self.attrs, (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for Select<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Ternary("select", &Scalar::Arg(0), &Scalar::Arg(1),
+                                &Scalar::Arg(2))]) else {
+                return p.err("linalg.select: the region builder cannot build a body for these types");
+            };
+        let op =
+            Select {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.quantized_matmul`（OpDSL）。"]
+#[mlir::op("linalg.quantized_matmul", custom, results(result_tensors))]
+pub struct QuantizedMatmul<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for QuantizedMatmul<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p, &[], &self.attrs, (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for QuantizedMatmul<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("add", &Scalar::Arg(4),
+                                &Scalar::Binary("mul",
+                                        &Scalar::Binary("sub",
+                                                &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(0)),
+                                                &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(2))),
+                                        &Scalar::Binary("sub",
+                                                &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(1)),
+                                                &Scalar::Cast(Cast::Signed, Ty::Arg(4),
+                                                        &Scalar::Arg(3)))))]) else {
+                return p.err("linalg.quantized_matmul: the region builder cannot build a body for these types");
+            };
+        let op =
+            QuantizedMatmul {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.mmt4d`（OpDSL）。"]
+#[mlir::op("linalg.mmt4d", custom, results(result_tensors))]
+pub struct Mmt4d<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for Mmt4d<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p, &[], &self.attrs, (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for Mmt4d<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("add", &Scalar::Arg(2),
+                                &Scalar::Binary("mul",
+                                        &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)),
+                                        &Scalar::Cast(Cast::Signed, Ty::Arg(2),
+                                                &Scalar::Arg(1))))]) else {
+                return p.err("linalg.mmt4d: the region builder cannot build a body for these types");
+            };
+        let op =
+            Mmt4d {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.batch_mmt4d`（OpDSL）。"]
+#[mlir::op("linalg.batch_mmt4d", custom, results(result_tensors))]
+pub struct BatchMmt4d<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for BatchMmt4d<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p, &[], &self.attrs, (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for BatchMmt4d<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("add", &Scalar::Arg(2),
+                                &Scalar::Binary("mul",
+                                        &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)),
+                                        &Scalar::Cast(Cast::Signed, Ty::Arg(2),
+                                                &Scalar::Arg(1))))]) else {
+                return p.err("linalg.batch_mmt4d: the region builder cannot build a body for these types");
+            };
+        let op =
+            BatchMmt4d {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.quantized_batch_matmul`（OpDSL）。"]
+#[mlir::op("linalg.quantized_batch_matmul", custom, results(result_tensors))]
+pub struct QuantizedBatchMatmul<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for QuantizedBatchMatmul<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p, &[], &self.attrs, (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for QuantizedBatchMatmul<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("add", &Scalar::Arg(4),
+                                &Scalar::Binary("mul",
+                                        &Scalar::Binary("sub",
+                                                &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(0)),
+                                                &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(2))),
+                                        &Scalar::Binary("sub",
+                                                &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(1)),
+                                                &Scalar::Cast(Cast::Signed, Ty::Arg(4),
+                                                        &Scalar::Arg(3)))))]) else {
+                return p.err("linalg.quantized_batch_matmul: the region builder cannot build a body for these types");
+            };
+        let op =
+            QuantizedBatchMatmul {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.matvec`（OpDSL）。"]
+#[mlir::op("linalg.matvec", custom, results(result_tensors))]
+pub struct Matvec<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for Matvec<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p, &[], &self.attrs, (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for Matvec<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("add", &Scalar::Arg(2),
+                                &Scalar::Binary("mul",
+                                        &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)),
+                                        &Scalar::Cast(Cast::Signed, Ty::Arg(2),
+                                                &Scalar::Arg(1))))]) else {
+                return p.err("linalg.matvec: the region builder cannot build a body for these types");
+            };
+        let op =
+            Matvec {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.vecmat`（OpDSL）。"]
+#[mlir::op("linalg.vecmat", custom, results(result_tensors))]
+pub struct Vecmat<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for Vecmat<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p, &[], &self.attrs, (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for Vecmat<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("add", &Scalar::Arg(2),
+                                &Scalar::Binary("mul",
+                                        &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)),
+                                        &Scalar::Cast(Cast::Signed, Ty::Arg(2),
+                                                &Scalar::Arg(1))))]) else {
+                return p.err("linalg.vecmat: the region builder cannot build a body for these types");
+            };
+        let op =
+            Vecmat {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.batch_matvec`（OpDSL）。"]
+#[mlir::op("linalg.batch_matvec", custom, results(result_tensors))]
+pub struct BatchMatvec<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for BatchMatvec<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p, &[], &self.attrs, (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for BatchMatvec<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("add", &Scalar::Arg(2),
+                                &Scalar::Binary("mul",
+                                        &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)),
+                                        &Scalar::Cast(Cast::Signed, Ty::Arg(2),
+                                                &Scalar::Arg(1))))]) else {
+                return p.err("linalg.batch_matvec: the region builder cannot build a body for these types");
+            };
+        let op =
+            BatchMatvec {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.batch_vecmat`（OpDSL）。"]
+#[mlir::op("linalg.batch_vecmat", custom, results(result_tensors))]
+pub struct BatchVecmat<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for BatchVecmat<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p, &[], &self.attrs, (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for BatchVecmat<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("add", &Scalar::Arg(2),
+                                &Scalar::Binary("mul",
+                                        &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)),
+                                        &Scalar::Cast(Cast::Signed, Ty::Arg(2),
+                                                &Scalar::Arg(1))))]) else {
+                return p.err("linalg.batch_vecmat: the region builder cannot build a body for these types");
+            };
+        let op =
+            BatchVecmat {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.dot`（OpDSL）。"]
+#[mlir::op("linalg.dot", custom, results(result_tensors))]
+pub struct Dot<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for Dot<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p, &[], &self.attrs, (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for Dot<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("add", &Scalar::Arg(2),
+                                &Scalar::Binary("mul",
+                                        &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)),
+                                        &Scalar::Cast(Cast::Signed, Ty::Arg(2),
+                                                &Scalar::Arg(1))))]) else {
+                return p.err("linalg.dot: the region builder cannot build a body for these types");
+            };
+        let op =
+            Dot {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.conv_1d`（OpDSL）。"]
+#[mlir::op("linalg.conv_1d", custom, results(result_tensors))]
+pub struct Conv1d<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for Conv1d<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p, &[], &self.attrs, (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for Conv1d<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("add", &Scalar::Arg(2),
+                                &Scalar::Binary("mul",
+                                        &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)),
+                                        &Scalar::Cast(Cast::Signed, Ty::Arg(2),
+                                                &Scalar::Arg(1))))]) else {
+                return p.err("linalg.conv_1d: the region builder cannot build a body for these types");
+            };
+        let op =
+            Conv1d {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.conv_2d`（OpDSL）。"]
+#[mlir::op("linalg.conv_2d", custom, results(result_tensors))]
+pub struct Conv2d<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for Conv2d<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p, &[], &self.attrs, (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for Conv2d<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("add", &Scalar::Arg(2),
+                                &Scalar::Binary("mul",
+                                        &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)),
+                                        &Scalar::Cast(Cast::Signed, Ty::Arg(2),
+                                                &Scalar::Arg(1))))]) else {
+                return p.err("linalg.conv_2d: the region builder cannot build a body for these types");
+            };
+        let op =
+            Conv2d {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.conv_3d`（OpDSL）。"]
+#[mlir::op("linalg.conv_3d", custom, results(result_tensors))]
+pub struct Conv3d<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for Conv3d<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p, &[], &self.attrs, (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for Conv3d<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("add", &Scalar::Arg(2),
+                                &Scalar::Binary("mul",
+                                        &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)),
+                                        &Scalar::Cast(Cast::Signed, Ty::Arg(2),
+                                                &Scalar::Arg(1))))]) else {
+                return p.err("linalg.conv_3d: the region builder cannot build a body for these types");
+            };
+        let op =
+            Conv3d {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.conv_1d_nwc_wcf`（OpDSL）。"]
+#[mlir::op("linalg.conv_1d_nwc_wcf", custom, results(result_tensors))]
+pub struct Conv1dNwcWcf<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    #[attr(name = "strides")]
+    pub strides: Option<Attribute<'a>>,
+    #[attr(name = "dilations")]
+    pub dilations: Option<Attribute<'a>>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for Conv1dNwcWcf<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p,
+                &[("strides", self.strides.as_ref()),
+                            ("dilations", self.dilations.as_ref())], &self.attrs,
+                (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for Conv1dNwcWcf<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let strides = n.take("strides");
+        let dilations = n.take("dilations");
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("add", &Scalar::Arg(2),
+                                &Scalar::Binary("mul",
+                                        &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)),
+                                        &Scalar::Cast(Cast::Signed, Ty::Arg(2),
+                                                &Scalar::Arg(1))))]) else {
+                return p.err("linalg.conv_1d_nwc_wcf: the region builder cannot build a body for these types");
+            };
+        let op =
+            Conv1dNwcWcf {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                strides,
+                dilations,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.conv_1d_ncw_fcw`（OpDSL）。"]
+#[mlir::op("linalg.conv_1d_ncw_fcw", custom, results(result_tensors))]
+pub struct Conv1dNcwFcw<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    #[attr(name = "strides")]
+    pub strides: Option<Attribute<'a>>,
+    #[attr(name = "dilations")]
+    pub dilations: Option<Attribute<'a>>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for Conv1dNcwFcw<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p,
+                &[("strides", self.strides.as_ref()),
+                            ("dilations", self.dilations.as_ref())], &self.attrs,
+                (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for Conv1dNcwFcw<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let strides = n.take("strides");
+        let dilations = n.take("dilations");
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("add", &Scalar::Arg(2),
+                                &Scalar::Binary("mul",
+                                        &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)),
+                                        &Scalar::Cast(Cast::Signed, Ty::Arg(2),
+                                                &Scalar::Arg(1))))]) else {
+                return p.err("linalg.conv_1d_ncw_fcw: the region builder cannot build a body for these types");
+            };
+        let op =
+            Conv1dNcwFcw {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                strides,
+                dilations,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.conv_2d_nhwc_hwcf`（OpDSL）。"]
+#[mlir::op("linalg.conv_2d_nhwc_hwcf", custom, results(result_tensors))]
+pub struct Conv2dNhwcHwcf<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    #[attr(name = "strides")]
+    pub strides: Option<Attribute<'a>>,
+    #[attr(name = "dilations")]
+    pub dilations: Option<Attribute<'a>>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for Conv2dNhwcHwcf<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p,
+                &[("strides", self.strides.as_ref()),
+                            ("dilations", self.dilations.as_ref())], &self.attrs,
+                (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for Conv2dNhwcHwcf<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let strides = n.take("strides");
+        let dilations = n.take("dilations");
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("add", &Scalar::Arg(2),
+                                &Scalar::Binary("mul",
+                                        &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)),
+                                        &Scalar::Cast(Cast::Signed, Ty::Arg(2),
+                                                &Scalar::Arg(1))))]) else {
+                return p.err("linalg.conv_2d_nhwc_hwcf: the region builder cannot build a body for these types");
+            };
+        let op =
+            Conv2dNhwcHwcf {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                strides,
+                dilations,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.conv_2d_nhwc_fhwc`（OpDSL）。"]
+#[mlir::op("linalg.conv_2d_nhwc_fhwc", custom, results(result_tensors))]
+pub struct Conv2dNhwcFhwc<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    #[attr(name = "strides")]
+    pub strides: Option<Attribute<'a>>,
+    #[attr(name = "dilations")]
+    pub dilations: Option<Attribute<'a>>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for Conv2dNhwcFhwc<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p,
+                &[("strides", self.strides.as_ref()),
+                            ("dilations", self.dilations.as_ref())], &self.attrs,
+                (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for Conv2dNhwcFhwc<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let strides = n.take("strides");
+        let dilations = n.take("dilations");
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("add", &Scalar::Arg(2),
+                                &Scalar::Binary("mul",
+                                        &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)),
+                                        &Scalar::Cast(Cast::Signed, Ty::Arg(2),
+                                                &Scalar::Arg(1))))]) else {
+                return p.err("linalg.conv_2d_nhwc_fhwc: the region builder cannot build a body for these types");
+            };
+        let op =
+            Conv2dNhwcFhwc {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                strides,
+                dilations,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.conv_2d_nhwc_hwcf_q`（OpDSL）。"]
+#[mlir::op("linalg.conv_2d_nhwc_hwcf_q", custom, results(result_tensors))]
+pub struct Conv2dNhwcHwcfQ<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    #[attr(name = "strides")]
+    pub strides: Option<Attribute<'a>>,
+    #[attr(name = "dilations")]
+    pub dilations: Option<Attribute<'a>>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for Conv2dNhwcHwcfQ<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p,
+                &[("strides", self.strides.as_ref()),
+                            ("dilations", self.dilations.as_ref())], &self.attrs,
+                (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for Conv2dNhwcHwcfQ<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let strides = n.take("strides");
+        let dilations = n.take("dilations");
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("add", &Scalar::Arg(4),
+                                &Scalar::Binary("mul",
+                                        &Scalar::Binary("sub",
+                                                &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(0)),
+                                                &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(2))),
+                                        &Scalar::Binary("sub",
+                                                &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(1)),
+                                                &Scalar::Cast(Cast::Signed, Ty::Arg(4),
+                                                        &Scalar::Arg(3)))))]) else {
+                return p.err("linalg.conv_2d_nhwc_hwcf_q: the region builder cannot build a body for these types");
+            };
+        let op =
+            Conv2dNhwcHwcfQ {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                strides,
+                dilations,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.conv_2d_nhwc_fhwc_q`（OpDSL）。"]
+#[mlir::op("linalg.conv_2d_nhwc_fhwc_q", custom, results(result_tensors))]
+pub struct Conv2dNhwcFhwcQ<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    #[attr(name = "strides")]
+    pub strides: Option<Attribute<'a>>,
+    #[attr(name = "dilations")]
+    pub dilations: Option<Attribute<'a>>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for Conv2dNhwcFhwcQ<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p,
+                &[("strides", self.strides.as_ref()),
+                            ("dilations", self.dilations.as_ref())], &self.attrs,
+                (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for Conv2dNhwcFhwcQ<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let strides = n.take("strides");
+        let dilations = n.take("dilations");
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("add", &Scalar::Arg(4),
+                                &Scalar::Binary("mul",
+                                        &Scalar::Binary("sub",
+                                                &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(0)),
+                                                &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(2))),
+                                        &Scalar::Binary("sub",
+                                                &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(1)),
+                                                &Scalar::Cast(Cast::Signed, Ty::Arg(4),
+                                                        &Scalar::Arg(3)))))]) else {
+                return p.err("linalg.conv_2d_nhwc_fhwc_q: the region builder cannot build a body for these types");
+            };
+        let op =
+            Conv2dNhwcFhwcQ {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                strides,
+                dilations,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.conv_2d_nchw_fchw_q`（OpDSL）。"]
+#[mlir::op("linalg.conv_2d_nchw_fchw_q", custom, results(result_tensors))]
+pub struct Conv2dNchwFchwQ<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    #[attr(name = "strides")]
+    pub strides: Option<Attribute<'a>>,
+    #[attr(name = "dilations")]
+    pub dilations: Option<Attribute<'a>>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for Conv2dNchwFchwQ<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p,
+                &[("strides", self.strides.as_ref()),
+                            ("dilations", self.dilations.as_ref())], &self.attrs,
+                (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for Conv2dNchwFchwQ<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let strides = n.take("strides");
+        let dilations = n.take("dilations");
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("add", &Scalar::Arg(4),
+                                &Scalar::Binary("mul",
+                                        &Scalar::Binary("sub",
+                                                &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(0)),
+                                                &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(2))),
+                                        &Scalar::Binary("sub",
+                                                &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(1)),
+                                                &Scalar::Cast(Cast::Signed, Ty::Arg(4),
+                                                        &Scalar::Arg(3)))))]) else {
+                return p.err("linalg.conv_2d_nchw_fchw_q: the region builder cannot build a body for these types");
+            };
+        let op =
+            Conv2dNchwFchwQ {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                strides,
+                dilations,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.conv_2d_nchw_fchw`（OpDSL）。"]
+#[mlir::op("linalg.conv_2d_nchw_fchw", custom, results(result_tensors))]
+pub struct Conv2dNchwFchw<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    #[attr(name = "strides")]
+    pub strides: Option<Attribute<'a>>,
+    #[attr(name = "dilations")]
+    pub dilations: Option<Attribute<'a>>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for Conv2dNchwFchw<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p,
+                &[("strides", self.strides.as_ref()),
+                            ("dilations", self.dilations.as_ref())], &self.attrs,
+                (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for Conv2dNchwFchw<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let strides = n.take("strides");
+        let dilations = n.take("dilations");
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("add", &Scalar::Arg(2),
+                                &Scalar::Binary("mul",
+                                        &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)),
+                                        &Scalar::Cast(Cast::Signed, Ty::Arg(2),
+                                                &Scalar::Arg(1))))]) else {
+                return p.err("linalg.conv_2d_nchw_fchw: the region builder cannot build a body for these types");
+            };
+        let op =
+            Conv2dNchwFchw {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                strides,
+                dilations,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.conv_2d_ngchw_fgchw`（OpDSL）。"]
+#[mlir::op("linalg.conv_2d_ngchw_fgchw", custom, results(result_tensors))]
+pub struct Conv2dNgchwFgchw<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    #[attr(name = "strides")]
+    pub strides: Option<Attribute<'a>>,
+    #[attr(name = "dilations")]
+    pub dilations: Option<Attribute<'a>>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for Conv2dNgchwFgchw<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p,
+                &[("strides", self.strides.as_ref()),
+                            ("dilations", self.dilations.as_ref())], &self.attrs,
+                (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for Conv2dNgchwFgchw<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let strides = n.take("strides");
+        let dilations = n.take("dilations");
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("add", &Scalar::Arg(2),
+                                &Scalar::Binary("mul",
+                                        &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)),
+                                        &Scalar::Cast(Cast::Signed, Ty::Arg(2),
+                                                &Scalar::Arg(1))))]) else {
+                return p.err("linalg.conv_2d_ngchw_fgchw: the region builder cannot build a body for these types");
+            };
+        let op =
+            Conv2dNgchwFgchw {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                strides,
+                dilations,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.conv_2d_ngchw_gfchw`（OpDSL）。"]
+#[mlir::op("linalg.conv_2d_ngchw_gfchw", custom, results(result_tensors))]
+pub struct Conv2dNgchwGfchw<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    #[attr(name = "strides")]
+    pub strides: Option<Attribute<'a>>,
+    #[attr(name = "dilations")]
+    pub dilations: Option<Attribute<'a>>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for Conv2dNgchwGfchw<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p,
+                &[("strides", self.strides.as_ref()),
+                            ("dilations", self.dilations.as_ref())], &self.attrs,
+                (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for Conv2dNgchwGfchw<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let strides = n.take("strides");
+        let dilations = n.take("dilations");
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("add", &Scalar::Arg(2),
+                                &Scalar::Binary("mul",
+                                        &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)),
+                                        &Scalar::Cast(Cast::Signed, Ty::Arg(2),
+                                                &Scalar::Arg(1))))]) else {
+                return p.err("linalg.conv_2d_ngchw_gfchw: the region builder cannot build a body for these types");
+            };
+        let op =
+            Conv2dNgchwGfchw {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                strides,
+                dilations,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.conv_2d_nhwgc_gfhwc`（OpDSL）。"]
+#[mlir::op("linalg.conv_2d_nhwgc_gfhwc", custom, results(result_tensors))]
+pub struct Conv2dNhwgcGfhwc<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    #[attr(name = "strides")]
+    pub strides: Option<Attribute<'a>>,
+    #[attr(name = "dilations")]
+    pub dilations: Option<Attribute<'a>>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for Conv2dNhwgcGfhwc<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p,
+                &[("strides", self.strides.as_ref()),
+                            ("dilations", self.dilations.as_ref())], &self.attrs,
+                (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for Conv2dNhwgcGfhwc<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let strides = n.take("strides");
+        let dilations = n.take("dilations");
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("add", &Scalar::Arg(2),
+                                &Scalar::Binary("mul",
+                                        &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)),
+                                        &Scalar::Cast(Cast::Signed, Ty::Arg(2),
+                                                &Scalar::Arg(1))))]) else {
+                return p.err("linalg.conv_2d_nhwgc_gfhwc: the region builder cannot build a body for these types");
+            };
+        let op =
+            Conv2dNhwgcGfhwc {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                strides,
+                dilations,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.conv_2d_nhwgc_gfhwc_q`（OpDSL）。"]
+#[mlir::op("linalg.conv_2d_nhwgc_gfhwc_q", custom, results(result_tensors))]
+pub struct Conv2dNhwgcGfhwcQ<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    #[attr(name = "strides")]
+    pub strides: Option<Attribute<'a>>,
+    #[attr(name = "dilations")]
+    pub dilations: Option<Attribute<'a>>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for Conv2dNhwgcGfhwcQ<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p,
+                &[("strides", self.strides.as_ref()),
+                            ("dilations", self.dilations.as_ref())], &self.attrs,
+                (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for Conv2dNhwgcGfhwcQ<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let strides = n.take("strides");
+        let dilations = n.take("dilations");
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("add", &Scalar::Arg(4),
+                                &Scalar::Binary("mul",
+                                        &Scalar::Binary("sub",
+                                                &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(0)),
+                                                &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(2))),
+                                        &Scalar::Binary("sub",
+                                                &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(1)),
+                                                &Scalar::Cast(Cast::Signed, Ty::Arg(4),
+                                                        &Scalar::Arg(3)))))]) else {
+                return p.err("linalg.conv_2d_nhwgc_gfhwc_q: the region builder cannot build a body for these types");
+            };
+        let op =
+            Conv2dNhwgcGfhwcQ {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                strides,
+                dilations,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.conv_2d_ngchw_gfchw_q`（OpDSL）。"]
+#[mlir::op("linalg.conv_2d_ngchw_gfchw_q", custom, results(result_tensors))]
+pub struct Conv2dNgchwGfchwQ<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    #[attr(name = "strides")]
+    pub strides: Option<Attribute<'a>>,
+    #[attr(name = "dilations")]
+    pub dilations: Option<Attribute<'a>>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for Conv2dNgchwGfchwQ<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p,
+                &[("strides", self.strides.as_ref()),
+                            ("dilations", self.dilations.as_ref())], &self.attrs,
+                (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for Conv2dNgchwGfchwQ<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let strides = n.take("strides");
+        let dilations = n.take("dilations");
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("add", &Scalar::Arg(4),
+                                &Scalar::Binary("mul",
+                                        &Scalar::Binary("sub",
+                                                &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(0)),
+                                                &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(2))),
+                                        &Scalar::Binary("sub",
+                                                &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(1)),
+                                                &Scalar::Cast(Cast::Signed, Ty::Arg(4),
+                                                        &Scalar::Arg(3)))))]) else {
+                return p.err("linalg.conv_2d_ngchw_gfchw_q: the region builder cannot build a body for these types");
+            };
+        let op =
+            Conv2dNgchwGfchwQ {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                strides,
+                dilations,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.conv_3d_ndhwc_dhwcf`（OpDSL）。"]
+#[mlir::op("linalg.conv_3d_ndhwc_dhwcf", custom, results(result_tensors))]
+pub struct Conv3dNdhwcDhwcf<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    #[attr(name = "strides")]
+    pub strides: Option<Attribute<'a>>,
+    #[attr(name = "dilations")]
+    pub dilations: Option<Attribute<'a>>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for Conv3dNdhwcDhwcf<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p,
+                &[("strides", self.strides.as_ref()),
+                            ("dilations", self.dilations.as_ref())], &self.attrs,
+                (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for Conv3dNdhwcDhwcf<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let strides = n.take("strides");
+        let dilations = n.take("dilations");
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("add", &Scalar::Arg(2),
+                                &Scalar::Binary("mul",
+                                        &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)),
+                                        &Scalar::Cast(Cast::Signed, Ty::Arg(2),
+                                                &Scalar::Arg(1))))]) else {
+                return p.err("linalg.conv_3d_ndhwc_dhwcf: the region builder cannot build a body for these types");
+            };
+        let op =
+            Conv3dNdhwcDhwcf {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                strides,
+                dilations,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.conv_3d_ndhwc_dhwcf_q`（OpDSL）。"]
+#[mlir::op("linalg.conv_3d_ndhwc_dhwcf_q", custom, results(result_tensors))]
+pub struct Conv3dNdhwcDhwcfQ<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    #[attr(name = "strides")]
+    pub strides: Option<Attribute<'a>>,
+    #[attr(name = "dilations")]
+    pub dilations: Option<Attribute<'a>>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for Conv3dNdhwcDhwcfQ<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p,
+                &[("strides", self.strides.as_ref()),
+                            ("dilations", self.dilations.as_ref())], &self.attrs,
+                (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for Conv3dNdhwcDhwcfQ<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let strides = n.take("strides");
+        let dilations = n.take("dilations");
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("add", &Scalar::Arg(4),
+                                &Scalar::Binary("mul",
+                                        &Scalar::Binary("sub",
+                                                &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(0)),
+                                                &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(2))),
+                                        &Scalar::Binary("sub",
+                                                &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(1)),
+                                                &Scalar::Cast(Cast::Signed, Ty::Arg(4),
+                                                        &Scalar::Arg(3)))))]) else {
+                return p.err("linalg.conv_3d_ndhwc_dhwcf_q: the region builder cannot build a body for these types");
+            };
+        let op =
+            Conv3dNdhwcDhwcfQ {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                strides,
+                dilations,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.conv_3d_ncdhw_fcdhw`（OpDSL）。"]
+#[mlir::op("linalg.conv_3d_ncdhw_fcdhw", custom, results(result_tensors))]
+pub struct Conv3dNcdhwFcdhw<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    #[attr(name = "strides")]
+    pub strides: Option<Attribute<'a>>,
+    #[attr(name = "dilations")]
+    pub dilations: Option<Attribute<'a>>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for Conv3dNcdhwFcdhw<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p,
+                &[("strides", self.strides.as_ref()),
+                            ("dilations", self.dilations.as_ref())], &self.attrs,
+                (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for Conv3dNcdhwFcdhw<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let strides = n.take("strides");
+        let dilations = n.take("dilations");
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("add", &Scalar::Arg(2),
+                                &Scalar::Binary("mul",
+                                        &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)),
+                                        &Scalar::Cast(Cast::Signed, Ty::Arg(2),
+                                                &Scalar::Arg(1))))]) else {
+                return p.err("linalg.conv_3d_ncdhw_fcdhw: the region builder cannot build a body for these types");
+            };
+        let op =
+            Conv3dNcdhwFcdhw {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                strides,
+                dilations,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.depthwise_conv_1d_nwc_wc`（OpDSL）。"]
+#[mlir::op("linalg.depthwise_conv_1d_nwc_wc", custom, results(result_tensors))]
+pub struct DepthwiseConv1dNwcWc<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    #[attr(name = "strides")]
+    pub strides: Option<Attribute<'a>>,
+    #[attr(name = "dilations")]
+    pub dilations: Option<Attribute<'a>>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for DepthwiseConv1dNwcWc<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p,
+                &[("strides", self.strides.as_ref()),
+                            ("dilations", self.dilations.as_ref())], &self.attrs,
+                (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for DepthwiseConv1dNwcWc<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let strides = n.take("strides");
+        let dilations = n.take("dilations");
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("add", &Scalar::Arg(2),
+                                &Scalar::Binary("mul",
+                                        &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)),
+                                        &Scalar::Cast(Cast::Signed, Ty::Arg(2),
+                                                &Scalar::Arg(1))))]) else {
+                return p.err("linalg.depthwise_conv_1d_nwc_wc: the region builder cannot build a body for these types");
+            };
+        let op =
+            DepthwiseConv1dNwcWc {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                strides,
+                dilations,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.depthwise_conv_1d_ncw_cw`（OpDSL）。"]
+#[mlir::op("linalg.depthwise_conv_1d_ncw_cw", custom, results(result_tensors))]
+pub struct DepthwiseConv1dNcwCw<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    #[attr(name = "strides")]
+    pub strides: Option<Attribute<'a>>,
+    #[attr(name = "dilations")]
+    pub dilations: Option<Attribute<'a>>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for DepthwiseConv1dNcwCw<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p,
+                &[("strides", self.strides.as_ref()),
+                            ("dilations", self.dilations.as_ref())], &self.attrs,
+                (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for DepthwiseConv1dNcwCw<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let strides = n.take("strides");
+        let dilations = n.take("dilations");
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("add", &Scalar::Arg(2),
+                                &Scalar::Binary("mul",
+                                        &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)),
+                                        &Scalar::Cast(Cast::Signed, Ty::Arg(2),
+                                                &Scalar::Arg(1))))]) else {
+                return p.err("linalg.depthwise_conv_1d_ncw_cw: the region builder cannot build a body for these types");
+            };
+        let op =
+            DepthwiseConv1dNcwCw {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                strides,
+                dilations,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.depthwise_conv_1d_nwc_wcm`（OpDSL）。"]
+#[mlir::op("linalg.depthwise_conv_1d_nwc_wcm", custom, results(result_tensors))]
+pub struct DepthwiseConv1dNwcWcm<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    #[attr(name = "strides")]
+    pub strides: Option<Attribute<'a>>,
+    #[attr(name = "dilations")]
+    pub dilations: Option<Attribute<'a>>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for DepthwiseConv1dNwcWcm<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p,
+                &[("strides", self.strides.as_ref()),
+                            ("dilations", self.dilations.as_ref())], &self.attrs,
+                (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for DepthwiseConv1dNwcWcm<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let strides = n.take("strides");
+        let dilations = n.take("dilations");
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("add", &Scalar::Arg(2),
+                                &Scalar::Binary("mul",
+                                        &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)),
+                                        &Scalar::Cast(Cast::Signed, Ty::Arg(2),
+                                                &Scalar::Arg(1))))]) else {
+                return p.err("linalg.depthwise_conv_1d_nwc_wcm: the region builder cannot build a body for these types");
+            };
+        let op =
+            DepthwiseConv1dNwcWcm {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                strides,
+                dilations,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.depthwise_conv_2d_nhwc_hwc`（OpDSL）。"]
+#[mlir::op("linalg.depthwise_conv_2d_nhwc_hwc", custom, results(result_tensors))]
+pub struct DepthwiseConv2dNhwcHwc<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    #[attr(name = "strides")]
+    pub strides: Option<Attribute<'a>>,
+    #[attr(name = "dilations")]
+    pub dilations: Option<Attribute<'a>>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for DepthwiseConv2dNhwcHwc<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p,
+                &[("strides", self.strides.as_ref()),
+                            ("dilations", self.dilations.as_ref())], &self.attrs,
+                (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for DepthwiseConv2dNhwcHwc<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let strides = n.take("strides");
+        let dilations = n.take("dilations");
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("add", &Scalar::Arg(2),
+                                &Scalar::Binary("mul",
+                                        &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)),
+                                        &Scalar::Cast(Cast::Signed, Ty::Arg(2),
+                                                &Scalar::Arg(1))))]) else {
+                return p.err("linalg.depthwise_conv_2d_nhwc_hwc: the region builder cannot build a body for these types");
+            };
+        let op =
+            DepthwiseConv2dNhwcHwc {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                strides,
+                dilations,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.depthwise_conv_2d_nchw_chw`（OpDSL）。"]
+#[mlir::op("linalg.depthwise_conv_2d_nchw_chw", custom, results(result_tensors))]
+pub struct DepthwiseConv2dNchwChw<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    #[attr(name = "strides")]
+    pub strides: Option<Attribute<'a>>,
+    #[attr(name = "dilations")]
+    pub dilations: Option<Attribute<'a>>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for DepthwiseConv2dNchwChw<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p,
+                &[("strides", self.strides.as_ref()),
+                            ("dilations", self.dilations.as_ref())], &self.attrs,
+                (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for DepthwiseConv2dNchwChw<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let strides = n.take("strides");
+        let dilations = n.take("dilations");
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("add", &Scalar::Arg(2),
+                                &Scalar::Binary("mul",
+                                        &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)),
+                                        &Scalar::Cast(Cast::Signed, Ty::Arg(2),
+                                                &Scalar::Arg(1))))]) else {
+                return p.err("linalg.depthwise_conv_2d_nchw_chw: the region builder cannot build a body for these types");
+            };
+        let op =
+            DepthwiseConv2dNchwChw {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                strides,
+                dilations,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.depthwise_conv_2d_nhwc_hwc_q`（OpDSL）。"]
+#[mlir::op("linalg.depthwise_conv_2d_nhwc_hwc_q", custom, results(result_tensors))]
+pub struct DepthwiseConv2dNhwcHwcQ<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    #[attr(name = "strides")]
+    pub strides: Option<Attribute<'a>>,
+    #[attr(name = "dilations")]
+    pub dilations: Option<Attribute<'a>>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for DepthwiseConv2dNhwcHwcQ<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p,
+                &[("strides", self.strides.as_ref()),
+                            ("dilations", self.dilations.as_ref())], &self.attrs,
+                (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for DepthwiseConv2dNhwcHwcQ<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let strides = n.take("strides");
+        let dilations = n.take("dilations");
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("add", &Scalar::Arg(4),
+                                &Scalar::Binary("mul",
+                                        &Scalar::Binary("sub",
+                                                &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(0)),
+                                                &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(2))),
+                                        &Scalar::Binary("sub",
+                                                &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(1)),
+                                                &Scalar::Cast(Cast::Signed, Ty::Arg(4),
+                                                        &Scalar::Arg(3)))))]) else {
+                return p.err("linalg.depthwise_conv_2d_nhwc_hwc_q: the region builder cannot build a body for these types");
+            };
+        let op =
+            DepthwiseConv2dNhwcHwcQ {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                strides,
+                dilations,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.depthwise_conv_2d_nhwc_hwcm`（OpDSL）。"]
+#[mlir::op("linalg.depthwise_conv_2d_nhwc_hwcm", custom, results(result_tensors))]
+pub struct DepthwiseConv2dNhwcHwcm<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    #[attr(name = "strides")]
+    pub strides: Option<Attribute<'a>>,
+    #[attr(name = "dilations")]
+    pub dilations: Option<Attribute<'a>>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for DepthwiseConv2dNhwcHwcm<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p,
+                &[("strides", self.strides.as_ref()),
+                            ("dilations", self.dilations.as_ref())], &self.attrs,
+                (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for DepthwiseConv2dNhwcHwcm<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let strides = n.take("strides");
+        let dilations = n.take("dilations");
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("add", &Scalar::Arg(2),
+                                &Scalar::Binary("mul",
+                                        &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)),
+                                        &Scalar::Cast(Cast::Signed, Ty::Arg(2),
+                                                &Scalar::Arg(1))))]) else {
+                return p.err("linalg.depthwise_conv_2d_nhwc_hwcm: the region builder cannot build a body for these types");
+            };
+        let op =
+            DepthwiseConv2dNhwcHwcm {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                strides,
+                dilations,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.depthwise_conv_2d_nhwc_hwcm_q`（OpDSL）。"]
+#[mlir::op("linalg.depthwise_conv_2d_nhwc_hwcm_q", custom, results(result_tensors))]
+pub struct DepthwiseConv2dNhwcHwcmQ<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    #[attr(name = "strides")]
+    pub strides: Option<Attribute<'a>>,
+    #[attr(name = "dilations")]
+    pub dilations: Option<Attribute<'a>>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for DepthwiseConv2dNhwcHwcmQ<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p,
+                &[("strides", self.strides.as_ref()),
+                            ("dilations", self.dilations.as_ref())], &self.attrs,
+                (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for DepthwiseConv2dNhwcHwcmQ<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let strides = n.take("strides");
+        let dilations = n.take("dilations");
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("add", &Scalar::Arg(4),
+                                &Scalar::Binary("mul",
+                                        &Scalar::Binary("sub",
+                                                &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(0)),
+                                                &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(2))),
+                                        &Scalar::Binary("sub",
+                                                &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(1)),
+                                                &Scalar::Cast(Cast::Signed, Ty::Arg(4),
+                                                        &Scalar::Arg(3)))))]) else {
+                return p.err("linalg.depthwise_conv_2d_nhwc_hwcm_q: the region builder cannot build a body for these types");
+            };
+        let op =
+            DepthwiseConv2dNhwcHwcmQ {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                strides,
+                dilations,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.depthwise_conv_3d_ndhwc_dhwc`（OpDSL）。"]
+#[mlir::op("linalg.depthwise_conv_3d_ndhwc_dhwc", custom, results(result_tensors))]
+pub struct DepthwiseConv3dNdhwcDhwc<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    #[attr(name = "strides")]
+    pub strides: Option<Attribute<'a>>,
+    #[attr(name = "dilations")]
+    pub dilations: Option<Attribute<'a>>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for DepthwiseConv3dNdhwcDhwc<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p,
+                &[("strides", self.strides.as_ref()),
+                            ("dilations", self.dilations.as_ref())], &self.attrs,
+                (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for DepthwiseConv3dNdhwcDhwc<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let strides = n.take("strides");
+        let dilations = n.take("dilations");
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("add", &Scalar::Arg(2),
+                                &Scalar::Binary("mul",
+                                        &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)),
+                                        &Scalar::Cast(Cast::Signed, Ty::Arg(2),
+                                                &Scalar::Arg(1))))]) else {
+                return p.err("linalg.depthwise_conv_3d_ndhwc_dhwc: the region builder cannot build a body for these types");
+            };
+        let op =
+            DepthwiseConv3dNdhwcDhwc {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                strides,
+                dilations,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.depthwise_conv_3d_ncdhw_cdhw`（OpDSL）。"]
+#[mlir::op("linalg.depthwise_conv_3d_ncdhw_cdhw", custom, results(result_tensors))]
+pub struct DepthwiseConv3dNcdhwCdhw<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    #[attr(name = "strides")]
+    pub strides: Option<Attribute<'a>>,
+    #[attr(name = "dilations")]
+    pub dilations: Option<Attribute<'a>>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for DepthwiseConv3dNcdhwCdhw<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p,
+                &[("strides", self.strides.as_ref()),
+                            ("dilations", self.dilations.as_ref())], &self.attrs,
+                (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for DepthwiseConv3dNcdhwCdhw<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let strides = n.take("strides");
+        let dilations = n.take("dilations");
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("add", &Scalar::Arg(2),
+                                &Scalar::Binary("mul",
+                                        &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)),
+                                        &Scalar::Cast(Cast::Signed, Ty::Arg(2),
+                                                &Scalar::Arg(1))))]) else {
+                return p.err("linalg.depthwise_conv_3d_ncdhw_cdhw: the region builder cannot build a body for these types");
+            };
+        let op =
+            DepthwiseConv3dNcdhwCdhw {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                strides,
+                dilations,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.depthwise_conv_3d_ndhwc_dhwcm`（OpDSL）。"]
+#[mlir::op("linalg.depthwise_conv_3d_ndhwc_dhwcm", custom, results(result_tensors))]
+pub struct DepthwiseConv3dNdhwcDhwcm<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    #[attr(name = "strides")]
+    pub strides: Option<Attribute<'a>>,
+    #[attr(name = "dilations")]
+    pub dilations: Option<Attribute<'a>>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for DepthwiseConv3dNdhwcDhwcm<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p,
+                &[("strides", self.strides.as_ref()),
+                            ("dilations", self.dilations.as_ref())], &self.attrs,
+                (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for DepthwiseConv3dNdhwcDhwcm<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let strides = n.take("strides");
+        let dilations = n.take("dilations");
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("add", &Scalar::Arg(2),
+                                &Scalar::Binary("mul",
+                                        &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)),
+                                        &Scalar::Cast(Cast::Signed, Ty::Arg(2),
+                                                &Scalar::Arg(1))))]) else {
+                return p.err("linalg.depthwise_conv_3d_ndhwc_dhwcm: the region builder cannot build a body for these types");
+            };
+        let op =
+            DepthwiseConv3dNdhwcDhwcm {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                strides,
+                dilations,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.pooling_nhwc_sum`（OpDSL）。"]
+#[mlir::op("linalg.pooling_nhwc_sum", custom, results(result_tensors))]
+pub struct PoolingNhwcSum<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    #[attr(name = "strides")]
+    pub strides: Option<Attribute<'a>>,
+    #[attr(name = "dilations")]
+    pub dilations: Option<Attribute<'a>>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for PoolingNhwcSum<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p,
+                &[("strides", self.strides.as_ref()),
+                            ("dilations", self.dilations.as_ref())], &self.attrs,
+                (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for PoolingNhwcSum<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let strides = n.take("strides");
+        let dilations = n.take("dilations");
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("add", &Scalar::Arg(2),
+                                &Scalar::Cast(Cast::Signed, Ty::Arg(2),
+                                        &Scalar::Arg(0)))]) else {
+                return p.err("linalg.pooling_nhwc_sum: the region builder cannot build a body for these types");
+            };
+        let op =
+            PoolingNhwcSum {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                strides,
+                dilations,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.pooling_nchw_sum`（OpDSL）。"]
+#[mlir::op("linalg.pooling_nchw_sum", custom, results(result_tensors))]
+pub struct PoolingNchwSum<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    #[attr(name = "strides")]
+    pub strides: Option<Attribute<'a>>,
+    #[attr(name = "dilations")]
+    pub dilations: Option<Attribute<'a>>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for PoolingNchwSum<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p,
+                &[("strides", self.strides.as_ref()),
+                            ("dilations", self.dilations.as_ref())], &self.attrs,
+                (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for PoolingNchwSum<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let strides = n.take("strides");
+        let dilations = n.take("dilations");
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("add", &Scalar::Arg(2),
+                                &Scalar::Cast(Cast::Signed, Ty::Arg(2),
+                                        &Scalar::Arg(0)))]) else {
+                return p.err("linalg.pooling_nchw_sum: the region builder cannot build a body for these types");
+            };
+        let op =
+            PoolingNchwSum {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                strides,
+                dilations,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.pooling_nhwc_max`（OpDSL）。"]
+#[mlir::op("linalg.pooling_nhwc_max", custom, results(result_tensors))]
+pub struct PoolingNhwcMax<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    #[attr(name = "strides")]
+    pub strides: Option<Attribute<'a>>,
+    #[attr(name = "dilations")]
+    pub dilations: Option<Attribute<'a>>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for PoolingNhwcMax<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p,
+                &[("strides", self.strides.as_ref()),
+                            ("dilations", self.dilations.as_ref())], &self.attrs,
+                (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for PoolingNhwcMax<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let strides = n.take("strides");
+        let dilations = n.take("dilations");
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("max_signed", &Scalar::Arg(2),
+                                &Scalar::Cast(Cast::Signed, Ty::Arg(2),
+                                        &Scalar::Arg(0)))]) else {
+                return p.err("linalg.pooling_nhwc_max: the region builder cannot build a body for these types");
+            };
+        let op =
+            PoolingNhwcMax {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                strides,
+                dilations,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.pooling_nhwc_max_unsigned`（OpDSL）。"]
+#[mlir::op("linalg.pooling_nhwc_max_unsigned", custom, results(result_tensors))]
+pub struct PoolingNhwcMaxUnsigned<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    #[attr(name = "strides")]
+    pub strides: Option<Attribute<'a>>,
+    #[attr(name = "dilations")]
+    pub dilations: Option<Attribute<'a>>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for PoolingNhwcMaxUnsigned<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p,
+                &[("strides", self.strides.as_ref()),
+                            ("dilations", self.dilations.as_ref())], &self.attrs,
+                (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for PoolingNhwcMaxUnsigned<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let strides = n.take("strides");
+        let dilations = n.take("dilations");
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("max_unsigned", &Scalar::Arg(2),
+                                &Scalar::Cast(Cast::Unsigned, Ty::Arg(2),
+                                        &Scalar::Arg(0)))]) else {
+                return p.err("linalg.pooling_nhwc_max_unsigned: the region builder cannot build a body for these types");
+            };
+        let op =
+            PoolingNhwcMaxUnsigned {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                strides,
+                dilations,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.pooling_nchw_max`（OpDSL）。"]
+#[mlir::op("linalg.pooling_nchw_max", custom, results(result_tensors))]
+pub struct PoolingNchwMax<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    #[attr(name = "strides")]
+    pub strides: Option<Attribute<'a>>,
+    #[attr(name = "dilations")]
+    pub dilations: Option<Attribute<'a>>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for PoolingNchwMax<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p,
+                &[("strides", self.strides.as_ref()),
+                            ("dilations", self.dilations.as_ref())], &self.attrs,
+                (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for PoolingNchwMax<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let strides = n.take("strides");
+        let dilations = n.take("dilations");
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("max_signed", &Scalar::Arg(2),
+                                &Scalar::Cast(Cast::Signed, Ty::Arg(2),
+                                        &Scalar::Arg(0)))]) else {
+                return p.err("linalg.pooling_nchw_max: the region builder cannot build a body for these types");
+            };
+        let op =
+            PoolingNchwMax {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                strides,
+                dilations,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.pooling_nhwc_min`（OpDSL）。"]
+#[mlir::op("linalg.pooling_nhwc_min", custom, results(result_tensors))]
+pub struct PoolingNhwcMin<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    #[attr(name = "strides")]
+    pub strides: Option<Attribute<'a>>,
+    #[attr(name = "dilations")]
+    pub dilations: Option<Attribute<'a>>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for PoolingNhwcMin<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p,
+                &[("strides", self.strides.as_ref()),
+                            ("dilations", self.dilations.as_ref())], &self.attrs,
+                (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for PoolingNhwcMin<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let strides = n.take("strides");
+        let dilations = n.take("dilations");
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("min_signed", &Scalar::Arg(2),
+                                &Scalar::Cast(Cast::Signed, Ty::Arg(2),
+                                        &Scalar::Arg(0)))]) else {
+                return p.err("linalg.pooling_nhwc_min: the region builder cannot build a body for these types");
+            };
+        let op =
+            PoolingNhwcMin {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                strides,
+                dilations,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.pooling_nhwc_min_unsigned`（OpDSL）。"]
+#[mlir::op("linalg.pooling_nhwc_min_unsigned", custom, results(result_tensors))]
+pub struct PoolingNhwcMinUnsigned<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    #[attr(name = "strides")]
+    pub strides: Option<Attribute<'a>>,
+    #[attr(name = "dilations")]
+    pub dilations: Option<Attribute<'a>>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for PoolingNhwcMinUnsigned<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p,
+                &[("strides", self.strides.as_ref()),
+                            ("dilations", self.dilations.as_ref())], &self.attrs,
+                (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for PoolingNhwcMinUnsigned<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let strides = n.take("strides");
+        let dilations = n.take("dilations");
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("min_unsigned", &Scalar::Arg(2),
+                                &Scalar::Cast(Cast::Unsigned, Ty::Arg(2),
+                                        &Scalar::Arg(0)))]) else {
+                return p.err("linalg.pooling_nhwc_min_unsigned: the region builder cannot build a body for these types");
+            };
+        let op =
+            PoolingNhwcMinUnsigned {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                strides,
+                dilations,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.pooling_nwc_sum`（OpDSL）。"]
+#[mlir::op("linalg.pooling_nwc_sum", custom, results(result_tensors))]
+pub struct PoolingNwcSum<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    #[attr(name = "strides")]
+    pub strides: Option<Attribute<'a>>,
+    #[attr(name = "dilations")]
+    pub dilations: Option<Attribute<'a>>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for PoolingNwcSum<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p,
+                &[("strides", self.strides.as_ref()),
+                            ("dilations", self.dilations.as_ref())], &self.attrs,
+                (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for PoolingNwcSum<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let strides = n.take("strides");
+        let dilations = n.take("dilations");
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("add", &Scalar::Arg(2),
+                                &Scalar::Cast(Cast::Signed, Ty::Arg(2),
+                                        &Scalar::Arg(0)))]) else {
+                return p.err("linalg.pooling_nwc_sum: the region builder cannot build a body for these types");
+            };
+        let op =
+            PoolingNwcSum {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                strides,
+                dilations,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.pooling_ncw_sum`（OpDSL）。"]
+#[mlir::op("linalg.pooling_ncw_sum", custom, results(result_tensors))]
+pub struct PoolingNcwSum<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    #[attr(name = "strides")]
+    pub strides: Option<Attribute<'a>>,
+    #[attr(name = "dilations")]
+    pub dilations: Option<Attribute<'a>>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for PoolingNcwSum<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p,
+                &[("strides", self.strides.as_ref()),
+                            ("dilations", self.dilations.as_ref())], &self.attrs,
+                (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for PoolingNcwSum<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let strides = n.take("strides");
+        let dilations = n.take("dilations");
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("add", &Scalar::Arg(2),
+                                &Scalar::Cast(Cast::Signed, Ty::Arg(2),
+                                        &Scalar::Arg(0)))]) else {
+                return p.err("linalg.pooling_ncw_sum: the region builder cannot build a body for these types");
+            };
+        let op =
+            PoolingNcwSum {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                strides,
+                dilations,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.pooling_nwc_max`（OpDSL）。"]
+#[mlir::op("linalg.pooling_nwc_max", custom, results(result_tensors))]
+pub struct PoolingNwcMax<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    #[attr(name = "strides")]
+    pub strides: Option<Attribute<'a>>,
+    #[attr(name = "dilations")]
+    pub dilations: Option<Attribute<'a>>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for PoolingNwcMax<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p,
+                &[("strides", self.strides.as_ref()),
+                            ("dilations", self.dilations.as_ref())], &self.attrs,
+                (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for PoolingNwcMax<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let strides = n.take("strides");
+        let dilations = n.take("dilations");
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("max_signed", &Scalar::Arg(2),
+                                &Scalar::Cast(Cast::Signed, Ty::Arg(2),
+                                        &Scalar::Arg(0)))]) else {
+                return p.err("linalg.pooling_nwc_max: the region builder cannot build a body for these types");
+            };
+        let op =
+            PoolingNwcMax {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                strides,
+                dilations,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.pooling_nwc_max_unsigned`（OpDSL）。"]
+#[mlir::op("linalg.pooling_nwc_max_unsigned", custom, results(result_tensors))]
+pub struct PoolingNwcMaxUnsigned<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    #[attr(name = "strides")]
+    pub strides: Option<Attribute<'a>>,
+    #[attr(name = "dilations")]
+    pub dilations: Option<Attribute<'a>>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for PoolingNwcMaxUnsigned<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p,
+                &[("strides", self.strides.as_ref()),
+                            ("dilations", self.dilations.as_ref())], &self.attrs,
+                (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for PoolingNwcMaxUnsigned<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let strides = n.take("strides");
+        let dilations = n.take("dilations");
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("max_unsigned", &Scalar::Arg(2),
+                                &Scalar::Cast(Cast::Unsigned, Ty::Arg(2),
+                                        &Scalar::Arg(0)))]) else {
+                return p.err("linalg.pooling_nwc_max_unsigned: the region builder cannot build a body for these types");
+            };
+        let op =
+            PoolingNwcMaxUnsigned {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                strides,
+                dilations,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.pooling_ncw_max`（OpDSL）。"]
+#[mlir::op("linalg.pooling_ncw_max", custom, results(result_tensors))]
+pub struct PoolingNcwMax<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    #[attr(name = "strides")]
+    pub strides: Option<Attribute<'a>>,
+    #[attr(name = "dilations")]
+    pub dilations: Option<Attribute<'a>>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for PoolingNcwMax<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p,
+                &[("strides", self.strides.as_ref()),
+                            ("dilations", self.dilations.as_ref())], &self.attrs,
+                (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for PoolingNcwMax<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let strides = n.take("strides");
+        let dilations = n.take("dilations");
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("max_signed", &Scalar::Arg(2),
+                                &Scalar::Cast(Cast::Signed, Ty::Arg(2),
+                                        &Scalar::Arg(0)))]) else {
+                return p.err("linalg.pooling_ncw_max: the region builder cannot build a body for these types");
+            };
+        let op =
+            PoolingNcwMax {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                strides,
+                dilations,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.pooling_nwc_min`（OpDSL）。"]
+#[mlir::op("linalg.pooling_nwc_min", custom, results(result_tensors))]
+pub struct PoolingNwcMin<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    #[attr(name = "strides")]
+    pub strides: Option<Attribute<'a>>,
+    #[attr(name = "dilations")]
+    pub dilations: Option<Attribute<'a>>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for PoolingNwcMin<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p,
+                &[("strides", self.strides.as_ref()),
+                            ("dilations", self.dilations.as_ref())], &self.attrs,
+                (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for PoolingNwcMin<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let strides = n.take("strides");
+        let dilations = n.take("dilations");
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("min_signed", &Scalar::Arg(2),
+                                &Scalar::Cast(Cast::Signed, Ty::Arg(2),
+                                        &Scalar::Arg(0)))]) else {
+                return p.err("linalg.pooling_nwc_min: the region builder cannot build a body for these types");
+            };
+        let op =
+            PoolingNwcMin {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                strides,
+                dilations,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.pooling_nwc_min_unsigned`（OpDSL）。"]
+#[mlir::op("linalg.pooling_nwc_min_unsigned", custom, results(result_tensors))]
+pub struct PoolingNwcMinUnsigned<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    #[attr(name = "strides")]
+    pub strides: Option<Attribute<'a>>,
+    #[attr(name = "dilations")]
+    pub dilations: Option<Attribute<'a>>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for PoolingNwcMinUnsigned<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p,
+                &[("strides", self.strides.as_ref()),
+                            ("dilations", self.dilations.as_ref())], &self.attrs,
+                (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for PoolingNwcMinUnsigned<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let strides = n.take("strides");
+        let dilations = n.take("dilations");
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("min_unsigned", &Scalar::Arg(2),
+                                &Scalar::Cast(Cast::Unsigned, Ty::Arg(2),
+                                        &Scalar::Arg(0)))]) else {
+                return p.err("linalg.pooling_nwc_min_unsigned: the region builder cannot build a body for these types");
+            };
+        let op =
+            PoolingNwcMinUnsigned {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                strides,
+                dilations,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.pooling_ndhwc_sum`（OpDSL）。"]
+#[mlir::op("linalg.pooling_ndhwc_sum", custom, results(result_tensors))]
+pub struct PoolingNdhwcSum<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    #[attr(name = "strides")]
+    pub strides: Option<Attribute<'a>>,
+    #[attr(name = "dilations")]
+    pub dilations: Option<Attribute<'a>>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for PoolingNdhwcSum<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p,
+                &[("strides", self.strides.as_ref()),
+                            ("dilations", self.dilations.as_ref())], &self.attrs,
+                (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for PoolingNdhwcSum<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let strides = n.take("strides");
+        let dilations = n.take("dilations");
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("add", &Scalar::Arg(2),
+                                &Scalar::Cast(Cast::Signed, Ty::Arg(2),
+                                        &Scalar::Arg(0)))]) else {
+                return p.err("linalg.pooling_ndhwc_sum: the region builder cannot build a body for these types");
+            };
+        let op =
+            PoolingNdhwcSum {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                strides,
+                dilations,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.pooling_ndhwc_max`（OpDSL）。"]
+#[mlir::op("linalg.pooling_ndhwc_max", custom, results(result_tensors))]
+pub struct PoolingNdhwcMax<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    #[attr(name = "strides")]
+    pub strides: Option<Attribute<'a>>,
+    #[attr(name = "dilations")]
+    pub dilations: Option<Attribute<'a>>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for PoolingNdhwcMax<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p,
+                &[("strides", self.strides.as_ref()),
+                            ("dilations", self.dilations.as_ref())], &self.attrs,
+                (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for PoolingNdhwcMax<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let strides = n.take("strides");
+        let dilations = n.take("dilations");
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("max_signed", &Scalar::Arg(2),
+                                &Scalar::Cast(Cast::Signed, Ty::Arg(2),
+                                        &Scalar::Arg(0)))]) else {
+                return p.err("linalg.pooling_ndhwc_max: the region builder cannot build a body for these types");
+            };
+        let op =
+            PoolingNdhwcMax {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                strides,
+                dilations,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.pooling_ndhwc_min`（OpDSL）。"]
+#[mlir::op("linalg.pooling_ndhwc_min", custom, results(result_tensors))]
+pub struct PoolingNdhwcMin<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    #[attr(name = "strides")]
+    pub strides: Option<Attribute<'a>>,
+    #[attr(name = "dilations")]
+    pub dilations: Option<Attribute<'a>>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for PoolingNdhwcMin<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p,
+                &[("strides", self.strides.as_ref()),
+                            ("dilations", self.dilations.as_ref())], &self.attrs,
+                (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for PoolingNdhwcMin<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let strides = n.take("strides");
+        let dilations = n.take("dilations");
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Binary("min_signed", &Scalar::Arg(2),
+                                &Scalar::Cast(Cast::Signed, Ty::Arg(2),
+                                        &Scalar::Arg(0)))]) else {
+                return p.err("linalg.pooling_ndhwc_min: the region builder cannot build a body for these types");
+            };
+        let op =
+            PoolingNdhwcMin {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                strides,
+                dilations,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.fill`（OpDSL）。"]
+#[mlir::op("linalg.fill", custom, results(result_tensors))]
+pub struct Fill<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for Fill<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p, &[], &self.attrs, (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for Fill<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Arg(0)]) else {
+                return p.err("linalg.fill: the region builder cannot build a body for these types");
+            };
+        let op =
+            Fill {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.fill_rng_2d`（OpDSL）。"]
+#[mlir::op("linalg.fill_rng_2d", custom, results(result_tensors))]
+pub struct FillRng2d<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for FillRng2d<'_> {
+    #[inline]
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        Named::print(p, &[], &self.attrs, (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for FillRng2d<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let Some(region) =
+            n.region(p, &all, &[],
+                &[Scalar::Cast(Cast::Signed, Ty::Arg(3),
+                                &Scalar::Binary("add",
+                                        &Scalar::Binary("mul",
+                                                &Scalar::Binary("add",
+                                                        &Scalar::Cast(Cast::Signed, Ty::Named("f64"),
+                                                                &Scalar::Const("2147483647 : i64")),
+                                                        &Scalar::Cast(Cast::Signed, Ty::Named("f64"),
+                                                                &Scalar::Binary("add",
+                                                                        &Scalar::Binary("mul",
+                                                                                &Scalar::Binary("add",
+                                                                                        &Scalar::Cast(Cast::Signed, Ty::Named("i32"),
+                                                                                                &Scalar::Index(1)),
+                                                                                        &Scalar::Binary("add",
+                                                                                                &Scalar::Binary("mul",
+                                                                                                        &Scalar::Binary("add",
+                                                                                                                &Scalar::Cast(Cast::Signed, Ty::Named("i32"),
+                                                                                                                        &Scalar::Index(0)), &Scalar::Arg(2)),
+                                                                                                        &Scalar::Cast(Cast::Signed, Ty::Named("i32"),
+                                                                                                                &Scalar::Const("1103515245 : i64"))),
+                                                                                                &Scalar::Cast(Cast::Signed, Ty::Named("i32"),
+                                                                                                        &Scalar::Const("12345 : i64")))),
+                                                                                &Scalar::Cast(Cast::Signed, Ty::Named("i32"),
+                                                                                        &Scalar::Const("1103515245 : i64"))),
+                                                                        &Scalar::Cast(Cast::Signed, Ty::Named("i32"),
+                                                                                &Scalar::Const("12345 : i64"))))),
+                                                &Scalar::Binary("mul",
+                                                        &Scalar::Binary("sub", &Scalar::Arg(1), &Scalar::Arg(0)),
+                                                        &Scalar::Cast(Cast::Signed, Ty::Named("f64"),
+                                                                &Scalar::Const("2.3283063999999999E-10 : f64")))),
+                                        &Scalar::Arg(0)))]) else {
+                return p.err("linalg.fill_rng_2d: the region builder cannot build a body for these types");
+            };
+        let op =
+            FillRng2d {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
 }
 
-named_ops! {
-    Copy = "linalg.copy" {cast = "cast"} [("cast", "cast_signed")] [Scalar::Cast(Cast::Attr("cast"), Ty::Arg(1), &Scalar::Arg(0))];
-    Exp = "linalg.exp" {} [] [Scalar::Unary("exp", &Scalar::Arg(0))];
-    Log = "linalg.log" {} [] [Scalar::Unary("log", &Scalar::Arg(0))];
-    Abs = "linalg.abs" {} [] [Scalar::Unary("abs", &Scalar::Arg(0))];
-    Ceil = "linalg.ceil" {} [] [Scalar::Unary("ceil", &Scalar::Arg(0))];
-    Floor = "linalg.floor" {} [] [Scalar::Unary("floor", &Scalar::Arg(0))];
-    Negf = "linalg.negf" {} [] [Scalar::Unary("negf", &Scalar::Arg(0))];
-    Reciprocal = "linalg.reciprocal" {} [] [Scalar::Unary("reciprocal", &Scalar::Arg(0))];
-    Round = "linalg.round" {} [] [Scalar::Unary("round", &Scalar::Arg(0))];
-    Sqrt = "linalg.sqrt" {} [] [Scalar::Unary("sqrt", &Scalar::Arg(0))];
-    Rsqrt = "linalg.rsqrt" {} [] [Scalar::Unary("rsqrt", &Scalar::Arg(0))];
-    Square = "linalg.square" {} [] [Scalar::Unary("square", &Scalar::Arg(0))];
-    Tanh = "linalg.tanh" {} [] [Scalar::Unary("tanh", &Scalar::Arg(0))];
-    Erf = "linalg.erf" {} [] [Scalar::Unary("erf", &Scalar::Arg(0))];
-    Add = "linalg.add" {} [] [Scalar::Binary("add", &Scalar::Arg(0), &Scalar::Arg(1))];
-    Sub = "linalg.sub" {} [] [Scalar::Binary("sub", &Scalar::Arg(0), &Scalar::Arg(1))];
-    Mul = "linalg.mul" {} [] [Scalar::Binary("mul", &Scalar::Arg(0), &Scalar::Arg(1))];
-    Div = "linalg.div" {} [] [Scalar::Binary("div", &Scalar::Arg(0), &Scalar::Arg(1))];
-    DivUnsigned = "linalg.div_unsigned" {} [] [Scalar::Binary("div_unsigned", &Scalar::Arg(0), &Scalar::Arg(1))];
-    Max = "linalg.max" {} [] [Scalar::Binary("max_signed", &Scalar::Arg(0), &Scalar::Arg(1))];
-    Min = "linalg.min" {} [] [Scalar::Binary("min_signed", &Scalar::Arg(0), &Scalar::Arg(1))];
-    Powf = "linalg.powf" {} [] [Scalar::Binary("powf", &Scalar::Arg(0), &Scalar::Arg(1))];
-    Select = "linalg.select" {} [] [Scalar::Ternary("select", &Scalar::Arg(0), &Scalar::Arg(1), &Scalar::Arg(2))];
-    QuantizedMatmul = "linalg.quantized_matmul" {} [] [Scalar::Binary("add", &Scalar::Arg(4), &Scalar::Binary("mul", &Scalar::Binary("sub", &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(0)), &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(2))), &Scalar::Binary("sub", &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(1)), &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(3)))))];
-    Mmt4d = "linalg.mmt4d" {} [] [Scalar::Binary("add", &Scalar::Arg(2), &Scalar::Binary("mul", &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)), &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(1))))];
-    BatchMmt4d = "linalg.batch_mmt4d" {} [] [Scalar::Binary("add", &Scalar::Arg(2), &Scalar::Binary("mul", &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)), &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(1))))];
-    QuantizedBatchMatmul = "linalg.quantized_batch_matmul" {} [] [Scalar::Binary("add", &Scalar::Arg(4), &Scalar::Binary("mul", &Scalar::Binary("sub", &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(0)), &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(2))), &Scalar::Binary("sub", &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(1)), &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(3)))))];
-    Matvec = "linalg.matvec" {} [] [Scalar::Binary("add", &Scalar::Arg(2), &Scalar::Binary("mul", &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)), &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(1))))];
-    Vecmat = "linalg.vecmat" {} [] [Scalar::Binary("add", &Scalar::Arg(2), &Scalar::Binary("mul", &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)), &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(1))))];
-    BatchMatvec = "linalg.batch_matvec" {} [] [Scalar::Binary("add", &Scalar::Arg(2), &Scalar::Binary("mul", &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)), &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(1))))];
-    BatchVecmat = "linalg.batch_vecmat" {} [] [Scalar::Binary("add", &Scalar::Arg(2), &Scalar::Binary("mul", &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)), &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(1))))];
-    Dot = "linalg.dot" {} [] [Scalar::Binary("add", &Scalar::Arg(2), &Scalar::Binary("mul", &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)), &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(1))))];
-    Conv1d = "linalg.conv_1d" {} [] [Scalar::Binary("add", &Scalar::Arg(2), &Scalar::Binary("mul", &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)), &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(1))))];
-    Conv2d = "linalg.conv_2d" {} [] [Scalar::Binary("add", &Scalar::Arg(2), &Scalar::Binary("mul", &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)), &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(1))))];
-    Conv3d = "linalg.conv_3d" {} [] [Scalar::Binary("add", &Scalar::Arg(2), &Scalar::Binary("mul", &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)), &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(1))))];
-    Conv1dNwcWcf = "linalg.conv_1d_nwc_wcf" {strides = "strides", dilations = "dilations"} [] [Scalar::Binary("add", &Scalar::Arg(2), &Scalar::Binary("mul", &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)), &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(1))))];
-    Conv1dNcwFcw = "linalg.conv_1d_ncw_fcw" {strides = "strides", dilations = "dilations"} [] [Scalar::Binary("add", &Scalar::Arg(2), &Scalar::Binary("mul", &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)), &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(1))))];
-    Conv2dNhwcHwcf = "linalg.conv_2d_nhwc_hwcf" {strides = "strides", dilations = "dilations"} [] [Scalar::Binary("add", &Scalar::Arg(2), &Scalar::Binary("mul", &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)), &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(1))))];
-    Conv2dNhwcFhwc = "linalg.conv_2d_nhwc_fhwc" {strides = "strides", dilations = "dilations"} [] [Scalar::Binary("add", &Scalar::Arg(2), &Scalar::Binary("mul", &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)), &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(1))))];
-    Conv2dNhwcHwcfQ = "linalg.conv_2d_nhwc_hwcf_q" {strides = "strides", dilations = "dilations"} [] [Scalar::Binary("add", &Scalar::Arg(4), &Scalar::Binary("mul", &Scalar::Binary("sub", &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(0)), &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(2))), &Scalar::Binary("sub", &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(1)), &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(3)))))];
-    Conv2dNhwcFhwcQ = "linalg.conv_2d_nhwc_fhwc_q" {strides = "strides", dilations = "dilations"} [] [Scalar::Binary("add", &Scalar::Arg(4), &Scalar::Binary("mul", &Scalar::Binary("sub", &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(0)), &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(2))), &Scalar::Binary("sub", &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(1)), &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(3)))))];
-    Conv2dNchwFchwQ = "linalg.conv_2d_nchw_fchw_q" {strides = "strides", dilations = "dilations"} [] [Scalar::Binary("add", &Scalar::Arg(4), &Scalar::Binary("mul", &Scalar::Binary("sub", &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(0)), &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(2))), &Scalar::Binary("sub", &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(1)), &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(3)))))];
-    Conv2dNchwFchw = "linalg.conv_2d_nchw_fchw" {strides = "strides", dilations = "dilations"} [] [Scalar::Binary("add", &Scalar::Arg(2), &Scalar::Binary("mul", &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)), &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(1))))];
-    Conv2dNgchwFgchw = "linalg.conv_2d_ngchw_fgchw" {strides = "strides", dilations = "dilations"} [] [Scalar::Binary("add", &Scalar::Arg(2), &Scalar::Binary("mul", &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)), &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(1))))];
-    Conv2dNgchwGfchw = "linalg.conv_2d_ngchw_gfchw" {strides = "strides", dilations = "dilations"} [] [Scalar::Binary("add", &Scalar::Arg(2), &Scalar::Binary("mul", &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)), &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(1))))];
-    Conv2dNhwgcGfhwc = "linalg.conv_2d_nhwgc_gfhwc" {strides = "strides", dilations = "dilations"} [] [Scalar::Binary("add", &Scalar::Arg(2), &Scalar::Binary("mul", &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)), &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(1))))];
-    Conv2dNhwgcGfhwcQ = "linalg.conv_2d_nhwgc_gfhwc_q" {strides = "strides", dilations = "dilations"} [] [Scalar::Binary("add", &Scalar::Arg(4), &Scalar::Binary("mul", &Scalar::Binary("sub", &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(0)), &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(2))), &Scalar::Binary("sub", &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(1)), &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(3)))))];
-    Conv2dNgchwGfchwQ = "linalg.conv_2d_ngchw_gfchw_q" {strides = "strides", dilations = "dilations"} [] [Scalar::Binary("add", &Scalar::Arg(4), &Scalar::Binary("mul", &Scalar::Binary("sub", &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(0)), &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(2))), &Scalar::Binary("sub", &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(1)), &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(3)))))];
-    Conv3dNdhwcDhwcf = "linalg.conv_3d_ndhwc_dhwcf" {strides = "strides", dilations = "dilations"} [] [Scalar::Binary("add", &Scalar::Arg(2), &Scalar::Binary("mul", &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)), &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(1))))];
-    Conv3dNdhwcDhwcfQ = "linalg.conv_3d_ndhwc_dhwcf_q" {strides = "strides", dilations = "dilations"} [] [Scalar::Binary("add", &Scalar::Arg(4), &Scalar::Binary("mul", &Scalar::Binary("sub", &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(0)), &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(2))), &Scalar::Binary("sub", &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(1)), &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(3)))))];
-    Conv3dNcdhwFcdhw = "linalg.conv_3d_ncdhw_fcdhw" {strides = "strides", dilations = "dilations"} [] [Scalar::Binary("add", &Scalar::Arg(2), &Scalar::Binary("mul", &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)), &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(1))))];
-    DepthwiseConv1dNwcWc = "linalg.depthwise_conv_1d_nwc_wc" {strides = "strides", dilations = "dilations"} [] [Scalar::Binary("add", &Scalar::Arg(2), &Scalar::Binary("mul", &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)), &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(1))))];
-    DepthwiseConv1dNcwCw = "linalg.depthwise_conv_1d_ncw_cw" {strides = "strides", dilations = "dilations"} [] [Scalar::Binary("add", &Scalar::Arg(2), &Scalar::Binary("mul", &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)), &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(1))))];
-    DepthwiseConv1dNwcWcm = "linalg.depthwise_conv_1d_nwc_wcm" {strides = "strides", dilations = "dilations"} [] [Scalar::Binary("add", &Scalar::Arg(2), &Scalar::Binary("mul", &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)), &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(1))))];
-    DepthwiseConv2dNhwcHwc = "linalg.depthwise_conv_2d_nhwc_hwc" {strides = "strides", dilations = "dilations"} [] [Scalar::Binary("add", &Scalar::Arg(2), &Scalar::Binary("mul", &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)), &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(1))))];
-    DepthwiseConv2dNchwChw = "linalg.depthwise_conv_2d_nchw_chw" {strides = "strides", dilations = "dilations"} [] [Scalar::Binary("add", &Scalar::Arg(2), &Scalar::Binary("mul", &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)), &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(1))))];
-    DepthwiseConv2dNhwcHwcQ = "linalg.depthwise_conv_2d_nhwc_hwc_q" {strides = "strides", dilations = "dilations"} [] [Scalar::Binary("add", &Scalar::Arg(4), &Scalar::Binary("mul", &Scalar::Binary("sub", &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(0)), &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(2))), &Scalar::Binary("sub", &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(1)), &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(3)))))];
-    DepthwiseConv2dNhwcHwcm = "linalg.depthwise_conv_2d_nhwc_hwcm" {strides = "strides", dilations = "dilations"} [] [Scalar::Binary("add", &Scalar::Arg(2), &Scalar::Binary("mul", &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)), &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(1))))];
-    DepthwiseConv2dNhwcHwcmQ = "linalg.depthwise_conv_2d_nhwc_hwcm_q" {strides = "strides", dilations = "dilations"} [] [Scalar::Binary("add", &Scalar::Arg(4), &Scalar::Binary("mul", &Scalar::Binary("sub", &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(0)), &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(2))), &Scalar::Binary("sub", &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(1)), &Scalar::Cast(Cast::Signed, Ty::Arg(4), &Scalar::Arg(3)))))];
-    DepthwiseConv3dNdhwcDhwc = "linalg.depthwise_conv_3d_ndhwc_dhwc" {strides = "strides", dilations = "dilations"} [] [Scalar::Binary("add", &Scalar::Arg(2), &Scalar::Binary("mul", &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)), &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(1))))];
-    DepthwiseConv3dNcdhwCdhw = "linalg.depthwise_conv_3d_ncdhw_cdhw" {strides = "strides", dilations = "dilations"} [] [Scalar::Binary("add", &Scalar::Arg(2), &Scalar::Binary("mul", &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)), &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(1))))];
-    DepthwiseConv3dNdhwcDhwcm = "linalg.depthwise_conv_3d_ndhwc_dhwcm" {strides = "strides", dilations = "dilations"} [] [Scalar::Binary("add", &Scalar::Arg(2), &Scalar::Binary("mul", &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)), &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(1))))];
-    PoolingNhwcSum = "linalg.pooling_nhwc_sum" {strides = "strides", dilations = "dilations"} [] [Scalar::Binary("add", &Scalar::Arg(2), &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)))];
-    PoolingNchwSum = "linalg.pooling_nchw_sum" {strides = "strides", dilations = "dilations"} [] [Scalar::Binary("add", &Scalar::Arg(2), &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)))];
-    PoolingNhwcMax = "linalg.pooling_nhwc_max" {strides = "strides", dilations = "dilations"} [] [Scalar::Binary("max_signed", &Scalar::Arg(2), &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)))];
-    PoolingNhwcMaxUnsigned = "linalg.pooling_nhwc_max_unsigned" {strides = "strides", dilations = "dilations"} [] [Scalar::Binary("max_unsigned", &Scalar::Arg(2), &Scalar::Cast(Cast::Unsigned, Ty::Arg(2), &Scalar::Arg(0)))];
-    PoolingNchwMax = "linalg.pooling_nchw_max" {strides = "strides", dilations = "dilations"} [] [Scalar::Binary("max_signed", &Scalar::Arg(2), &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)))];
-    PoolingNhwcMin = "linalg.pooling_nhwc_min" {strides = "strides", dilations = "dilations"} [] [Scalar::Binary("min_signed", &Scalar::Arg(2), &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)))];
-    PoolingNhwcMinUnsigned = "linalg.pooling_nhwc_min_unsigned" {strides = "strides", dilations = "dilations"} [] [Scalar::Binary("min_unsigned", &Scalar::Arg(2), &Scalar::Cast(Cast::Unsigned, Ty::Arg(2), &Scalar::Arg(0)))];
-    PoolingNwcSum = "linalg.pooling_nwc_sum" {strides = "strides", dilations = "dilations"} [] [Scalar::Binary("add", &Scalar::Arg(2), &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)))];
-    PoolingNcwSum = "linalg.pooling_ncw_sum" {strides = "strides", dilations = "dilations"} [] [Scalar::Binary("add", &Scalar::Arg(2), &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)))];
-    PoolingNwcMax = "linalg.pooling_nwc_max" {strides = "strides", dilations = "dilations"} [] [Scalar::Binary("max_signed", &Scalar::Arg(2), &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)))];
-    PoolingNwcMaxUnsigned = "linalg.pooling_nwc_max_unsigned" {strides = "strides", dilations = "dilations"} [] [Scalar::Binary("max_unsigned", &Scalar::Arg(2), &Scalar::Cast(Cast::Unsigned, Ty::Arg(2), &Scalar::Arg(0)))];
-    PoolingNcwMax = "linalg.pooling_ncw_max" {strides = "strides", dilations = "dilations"} [] [Scalar::Binary("max_signed", &Scalar::Arg(2), &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)))];
-    PoolingNwcMin = "linalg.pooling_nwc_min" {strides = "strides", dilations = "dilations"} [] [Scalar::Binary("min_signed", &Scalar::Arg(2), &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)))];
-    PoolingNwcMinUnsigned = "linalg.pooling_nwc_min_unsigned" {strides = "strides", dilations = "dilations"} [] [Scalar::Binary("min_unsigned", &Scalar::Arg(2), &Scalar::Cast(Cast::Unsigned, Ty::Arg(2), &Scalar::Arg(0)))];
-    PoolingNdhwcSum = "linalg.pooling_ndhwc_sum" {strides = "strides", dilations = "dilations"} [] [Scalar::Binary("add", &Scalar::Arg(2), &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)))];
-    PoolingNdhwcMax = "linalg.pooling_ndhwc_max" {strides = "strides", dilations = "dilations"} [] [Scalar::Binary("max_signed", &Scalar::Arg(2), &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)))];
-    PoolingNdhwcMin = "linalg.pooling_ndhwc_min" {strides = "strides", dilations = "dilations"} [] [Scalar::Binary("min_signed", &Scalar::Arg(2), &Scalar::Cast(Cast::Signed, Ty::Arg(2), &Scalar::Arg(0)))];
-    Fill = "linalg.fill" {} [] [Scalar::Arg(0)];
-    FillRng2d = "linalg.fill_rng_2d" {} [] [Scalar::Cast(Cast::Signed, Ty::Arg(3), &Scalar::Binary("add", &Scalar::Binary("mul", &Scalar::Binary("add", &Scalar::Cast(Cast::Signed, Ty::Named("f64"), &Scalar::Const("2147483647 : i64")), &Scalar::Cast(Cast::Signed, Ty::Named("f64"), &Scalar::Binary("add", &Scalar::Binary("mul", &Scalar::Binary("add", &Scalar::Cast(Cast::Signed, Ty::Named("i32"), &Scalar::Index(1)), &Scalar::Binary("add", &Scalar::Binary("mul", &Scalar::Binary("add", &Scalar::Cast(Cast::Signed, Ty::Named("i32"), &Scalar::Index(0)), &Scalar::Arg(2)), &Scalar::Cast(Cast::Signed, Ty::Named("i32"), &Scalar::Const("1103515245 : i64"))), &Scalar::Cast(Cast::Signed, Ty::Named("i32"), &Scalar::Const("12345 : i64")))), &Scalar::Cast(Cast::Signed, Ty::Named("i32"), &Scalar::Const("1103515245 : i64"))), &Scalar::Cast(Cast::Signed, Ty::Named("i32"), &Scalar::Const("12345 : i64"))))), &Scalar::Binary("mul", &Scalar::Binary("sub", &Scalar::Arg(1), &Scalar::Arg(0)), &Scalar::Cast(Cast::Signed, Ty::Named("f64"), &Scalar::Const("2.3283063999999999E-10 : f64")))), &Scalar::Arg(0)))];
-}
 
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1072,71 +5482,291 @@ impl Contraction {
     }
 }
 
-macro_rules! contraction_ops {
-    ($($ty:ident = $name:literal $([$($traits_effects:tt)*])?, $style:ident, [$($map:literal),*], $cast:literal, [$($elide:literal),*];)*) => {
-        #[inline]
-        pub fn contraction_templates() -> Vec<crate::Template> {
-            alloc::vec![$($ty::template()),*]
-        }
-        $(
-        #[doc = concat!("`", $name, "`。")]
-        #[mlir::op($name, custom, results(result_tensors) $(, $($traits_effects)*)?)]
-        pub struct $ty<'a> {
-            #[slot(inputs_ty)]
-            pub inputs: Vec<ValueId>,
-            #[slot(outputs_ty)]
-            pub outputs: Vec<ValueId>,
-            pub indexing_maps: Option<Attribute<'a>>,
-            pub cast: Option<Attribute<'a>>,
-            pub region: RegionId,
-            pub inputs_ty: Vec<Type<'a>>,
-            pub outputs_ty: Vec<Type<'a>>,
-            pub result_tensors: Vec<Type<'a>>,
-        }
 
-        impl Print for $ty<'_> {
-            fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
-                let Some(maps) = &self.indexing_maps else { return self.print_generic(p) };
-                let shown = Maps::$style == Maps::Always || !Contraction::is_default(p, maps, &[$($map),*]);
-                p.op_name(Self::spec().name)?;
-                if shown {
-                    write!(p, " indexing_maps = {maps}")?;
-                }
-                Named::print(p, &[("cast", self.cast.as_ref())], &self.attrs, (&self.inputs, &self.inputs_ty), (&self.outputs, &self.outputs_ty), &self.result_tensors, &[$($elide),*])?;
-                p.loc(&self.loc)
-            }
-        }
-
-        impl Parse for $ty<'_> {
-            fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
-                let given = if p.eat_kw("indexing_maps") {
-                    p.expect("=")?;
-                    Some(p.attr()?)
-                } else {
-                    None
-                };
-                let Some(indexing_maps) = given.or_else(|| Contraction::defaults(&[$($map),*])) else {
-                    return p.err(concat!($name, ": expected 'indexing_maps' attribute"));
-                };
-                let mut n = Named::parse(p)?;
-                let all = n.attrs.clone();
-                let cast = n.take("cast");
-                let Some(region) = n.region(p, &all, &[("cast", "cast_signed")], &Contraction::body($cast)) else {
-                    return p.err(concat!($name, ": the region builder cannot build a body for these types"));
-                };
-                let op = $ty { inputs: n.inputs, outputs: n.outputs, indexing_maps: Some(indexing_maps), cast, region, inputs_ty: n.inputs_ty, outputs_ty: n.outputs_ty, result_tensors: n.results, attrs: n.attrs, loc: p.opt_loc()? };
-                Self::owned(op, p)
-            }
-        }
-    )*};
+#[inline]
+pub fn contraction_templates() -> Vec<crate::Template> {
+    alloc::vec![Matmul::template(), BatchMatmul::template(),
+        BatchReduceMatmul::template(), Contract::template()]
+}
+#[doc = "`linalg.matmul`。"]
+#[mlir::op("linalg.matmul", custom, results(result_tensors), traits(AttrSizedOperandSegments, ConditionallySpeculatable, HasRecursiveMemoryEffects, LinalgOp, SingleBlock, SingleBlockImplicitTerminator = Yield), effects(custom))]
+pub struct Matmul<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    pub indexing_maps: Option<Attribute<'a>>,
+    pub cast: Option<Attribute<'a>>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for Matmul<'_> {
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        let Some(maps) =
+            &self.indexing_maps else { return self.print_generic(p) };
+        let shown =
+            Maps::Keyword == Maps::Always ||
+                !Contraction::is_default(p, maps,
+                        &["(d0, d1, d2) -> (d0, d2)", "(d0, d1, d2) -> (d2, d1)",
+                                    "(d0, d1, d2) -> (d0, d1)"]);
+        p.op_name(Self::spec().name)?;
+        if shown { write!(p, " indexing_maps = {maps}")?; }
+        Named::print(p, &[("cast", self.cast.as_ref())], &self.attrs,
+                (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &["indexing_maps"])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for Matmul<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        let given =
+            if p.eat_kw("indexing_maps") {
+                p.expect("=")?;
+                Some(p.attr()?)
+            } else { None };
+        let Some(indexing_maps) =
+            given.or_else(||
+                    Contraction::defaults(&["(d0, d1, d2) -> (d0, d2)",
+                                    "(d0, d1, d2) -> (d2, d1)",
+                                    "(d0, d1, d2) -> (d0, d1)"])) else {
+                return p.err("linalg.matmul: expected \'indexing_maps\' attribute");
+            };
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let cast = n.take("cast");
+        let Some(region) =
+            n.region(p, &all, &[("cast", "cast_signed")],
+                &Contraction::body(true)) else {
+                return p.err("linalg.matmul: the region builder cannot build a body for these types");
+            };
+        let op =
+            Matmul {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                indexing_maps: Some(indexing_maps),
+                cast,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.batch_matmul`。"]
+#[mlir::op("linalg.batch_matmul", custom, results(result_tensors), traits(AttrSizedOperandSegments, ConditionallySpeculatable, HasRecursiveMemoryEffects, LinalgOp, SingleBlock, SingleBlockImplicitTerminator = Yield), effects(custom))]
+pub struct BatchMatmul<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    pub indexing_maps: Option<Attribute<'a>>,
+    pub cast: Option<Attribute<'a>>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for BatchMatmul<'_> {
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        let Some(maps) =
+            &self.indexing_maps else { return self.print_generic(p) };
+        let shown =
+            Maps::Keyword == Maps::Always ||
+                !Contraction::is_default(p, maps,
+                        &["(d0, d1, d2, d3) -> (d0, d1, d3)",
+                                    "(d0, d1, d2, d3) -> (d0, d3, d2)",
+                                    "(d0, d1, d2, d3) -> (d0, d1, d2)"]);
+        p.op_name(Self::spec().name)?;
+        if shown { write!(p, " indexing_maps = {maps}")?; }
+        Named::print(p, &[("cast", self.cast.as_ref())], &self.attrs,
+                (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &["indexing_maps"])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for BatchMatmul<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        let given =
+            if p.eat_kw("indexing_maps") {
+                p.expect("=")?;
+                Some(p.attr()?)
+            } else { None };
+        let Some(indexing_maps) =
+            given.or_else(||
+                    Contraction::defaults(&["(d0, d1, d2, d3) -> (d0, d1, d3)",
+                                    "(d0, d1, d2, d3) -> (d0, d3, d2)",
+                                    "(d0, d1, d2, d3) -> (d0, d1, d2)"])) else {
+                return p.err("linalg.batch_matmul: expected \'indexing_maps\' attribute");
+            };
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let cast = n.take("cast");
+        let Some(region) =
+            n.region(p, &all, &[("cast", "cast_signed")],
+                &Contraction::body(true)) else {
+                return p.err("linalg.batch_matmul: the region builder cannot build a body for these types");
+            };
+        let op =
+            BatchMatmul {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                indexing_maps: Some(indexing_maps),
+                cast,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.batch_reduce_matmul`。"]
+#[mlir::op("linalg.batch_reduce_matmul", custom, results(result_tensors), traits(AttrSizedOperandSegments, ConditionallySpeculatable, HasRecursiveMemoryEffects, LinalgOp, SingleBlock, SingleBlockImplicitTerminator = Yield), effects(custom))]
+pub struct BatchReduceMatmul<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    pub indexing_maps: Option<Attribute<'a>>,
+    pub cast: Option<Attribute<'a>>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for BatchReduceMatmul<'_> {
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        let Some(maps) =
+            &self.indexing_maps else { return self.print_generic(p) };
+        let shown =
+            Maps::Keyword == Maps::Always ||
+                !Contraction::is_default(p, maps,
+                        &["(d0, d1, d2, d3) -> (d0, d1, d3)",
+                                    "(d0, d1, d2, d3) -> (d0, d3, d2)",
+                                    "(d0, d1, d2, d3) -> (d1, d2)"]);
+        p.op_name(Self::spec().name)?;
+        if shown { write!(p, " indexing_maps = {maps}")?; }
+        Named::print(p, &[("cast", self.cast.as_ref())], &self.attrs,
+                (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &["indexing_maps"])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for BatchReduceMatmul<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        let given =
+            if p.eat_kw("indexing_maps") {
+                p.expect("=")?;
+                Some(p.attr()?)
+            } else { None };
+        let Some(indexing_maps) =
+            given.or_else(||
+                    Contraction::defaults(&["(d0, d1, d2, d3) -> (d0, d1, d3)",
+                                    "(d0, d1, d2, d3) -> (d0, d3, d2)",
+                                    "(d0, d1, d2, d3) -> (d1, d2)"])) else {
+                return p.err("linalg.batch_reduce_matmul: expected \'indexing_maps\' attribute");
+            };
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let cast = n.take("cast");
+        let Some(region) =
+            n.region(p, &all, &[("cast", "cast_signed")],
+                &Contraction::body(false)) else {
+                return p.err("linalg.batch_reduce_matmul: the region builder cannot build a body for these types");
+            };
+        let op =
+            BatchReduceMatmul {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                indexing_maps: Some(indexing_maps),
+                cast,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.contract`。"]
+#[mlir::op("linalg.contract", custom, results(result_tensors), traits(AttrSizedOperandSegments, ConditionallySpeculatable, HasRecursiveMemoryEffects, LinalgOp, SingleBlock, SingleBlockImplicitTerminator = Yield), effects(custom))]
+pub struct Contract<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    pub indexing_maps: Option<Attribute<'a>>,
+    pub cast: Option<Attribute<'a>>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+impl Print for Contract<'_> {
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        let Some(maps) =
+            &self.indexing_maps else { return self.print_generic(p) };
+        let shown =
+            Maps::Always == Maps::Always ||
+                !Contraction::is_default(p, maps, &[]);
+        p.op_name(Self::spec().name)?;
+        if shown { write!(p, " indexing_maps = {maps}")?; }
+        Named::print(p, &[("cast", self.cast.as_ref())], &self.attrs,
+                (&self.inputs, &self.inputs_ty),
+                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+                &["indexing_maps"])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for Contract<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        let given =
+            if p.eat_kw("indexing_maps") {
+                p.expect("=")?;
+                Some(p.attr()?)
+            } else { None };
+        let Some(indexing_maps) =
+            given.or_else(||
+                    Contraction::defaults(&[])) else {
+                return p.err("linalg.contract: expected \'indexing_maps\' attribute");
+            };
+        let mut n = Named::parse(p)?;
+        let all = n.attrs.clone();
+        let cast = n.take("cast");
+        let Some(region) =
+            n.region(p, &all, &[("cast", "cast_signed")],
+                &Contraction::body(true)) else {
+                return p.err("linalg.contract: the region builder cannot build a body for these types");
+            };
+        let op =
+            Contract {
+                inputs: n.inputs,
+                outputs: n.outputs,
+                indexing_maps: Some(indexing_maps),
+                cast,
+                region,
+                inputs_ty: n.inputs_ty,
+                outputs_ty: n.outputs_ty,
+                result_tensors: n.results,
+                attrs: n.attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
 }
 
-contraction_ops! {
-    Matmul = "linalg.matmul" [traits(AttrSizedOperandSegments, ConditionallySpeculatable, HasRecursiveMemoryEffects, LinalgOp, SingleBlock, SingleBlockImplicitTerminator = Yield), effects(custom)], Keyword, ["(d0, d1, d2) -> (d0, d2)", "(d0, d1, d2) -> (d2, d1)", "(d0, d1, d2) -> (d0, d1)"], true, ["indexing_maps"];
-    BatchMatmul = "linalg.batch_matmul" [traits(AttrSizedOperandSegments, ConditionallySpeculatable, HasRecursiveMemoryEffects, LinalgOp, SingleBlock, SingleBlockImplicitTerminator = Yield), effects(custom)], Keyword, ["(d0, d1, d2, d3) -> (d0, d1, d3)", "(d0, d1, d2, d3) -> (d0, d3, d2)", "(d0, d1, d2, d3) -> (d0, d1, d2)"], true, ["indexing_maps"];
-    BatchReduceMatmul = "linalg.batch_reduce_matmul" [traits(AttrSizedOperandSegments, ConditionallySpeculatable, HasRecursiveMemoryEffects, LinalgOp, SingleBlock, SingleBlockImplicitTerminator = Yield), effects(custom)], Keyword, ["(d0, d1, d2, d3) -> (d0, d1, d3)", "(d0, d1, d2, d3) -> (d0, d3, d2)", "(d0, d1, d2, d3) -> (d1, d2)"], false, ["indexing_maps"];
-    Contract = "linalg.contract" [traits(AttrSizedOperandSegments, ConditionallySpeculatable, HasRecursiveMemoryEffects, LinalgOp, SingleBlock, SingleBlockImplicitTerminator = Yield), effects(custom)], Always, [], true, ["indexing_maps"];
-}
 
 impl<'o, 'a> RegionBuilder<'o, 'a> {
     #[inline]
@@ -1283,56 +5913,126 @@ impl Dst {
     }
 }
 
-macro_rules! identity_ops {
-    ($($ty:ident = $name:literal $([$($traits_effects:tt)*])?, $attr:ident = $aname:literal;)*) => {$(
-        #[doc = concat!("`", $name, "`。")]
-        #[mlir::op($name, custom, results(result) $(, $($traits_effects)*)?)]
-        pub struct $ty<'a> {
-            #[slot(input_ty)]
-            pub input: ValueId,
-            #[slot(init_ty)]
-            pub init: ValueId,
-            #[attr(name = $aname)]
-            pub $attr: Attribute<'a>,
-            pub region: RegionId,
-            pub input_ty: Type<'a>,
-            pub init_ty: Type<'a>,
-            pub result: Vec<Type<'a>>,
-        }
 
-        impl Print for $ty<'_> {
-            fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
-                p.op_name(Self::spec().name)?;
-                operands(p, "ins", &[self.input], core::slice::from_ref(&self.input_ty))?;
-                operands(p, "outs", &[self.init], core::slice::from_ref(&self.init_ty))?;
-                Dst::print_dense(p, $aname, &self.$attr)?;
-                p.attr_dict("", &self.attrs, &[])?;
-                p.loc(&self.loc)
-            }
-        }
-
-        impl Parse for $ty<'_> {
-            fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
-                let (Some((ins, ins_ty)), Some((outs, outs_ty))) = (p.eat_kw("ins").then(|| Generic::operands(p)).transpose()?, p.eat_kw("outs").then(|| Generic::operands(p)).transpose()?) else {
-                    return p.err(concat!($name, ": ins(..) outs(..)"));
-                };
-                let ([input], [input_ty], [init], [init_ty]) = (&ins[..], &ins_ty[..], &outs[..], &outs_ty[..]) else {
-                    return p.err(concat!($name, ": one input, one init"));
-                };
-                let $attr = Dst::parse_dense(p, $aname)?;
-                let attrs = p.opt_dict()?;
-                let region = RegionBuilder::new(p, &[], &[], &[input_ty.clone(), init_ty.clone()]).identity();
-                let op = $ty { input: input.clone(), init: init.clone(), $attr, region, input_ty: input_ty.clone(), init_ty: init_ty.clone(), result: Dst::results(&outs_ty), attrs, loc: p.opt_loc()? };
-                Self::owned(op, p)
-            }
-        }
-    )*};
+#[doc = "`linalg.transpose`。"]
+#[mlir::op("linalg.transpose", custom, results(result), traits(ConditionallySpeculatable, HasRecursiveMemoryEffects, LinalgOp, SingleBlock, SingleBlockImplicitTerminator = Yield), effects(custom))]
+pub struct Transpose<'a> {
+    #[slot(input_ty)]
+    pub input: ValueId,
+    #[slot(init_ty)]
+    pub init: ValueId,
+    #[attr(name = "permutation")]
+    pub permutation: Attribute<'a>,
+    pub region: RegionId,
+    pub input_ty: Type<'a>,
+    pub init_ty: Type<'a>,
+    pub result: Vec<Type<'a>>,
+}
+impl Print for Transpose<'_> {
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        operands(p, "ins", &[self.input],
+                core::slice::from_ref(&self.input_ty))?;
+        operands(p, "outs", &[self.init],
+                core::slice::from_ref(&self.init_ty))?;
+        Dst::print_dense(p, "permutation", &self.permutation)?;
+        p.attr_dict("", &self.attrs, &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for Transpose<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        let (Some((ins, ins_ty)), Some((outs, outs_ty))) =
+            (p.eat_kw("ins").then(|| Generic::operands(p)).transpose()?,
+                p.eat_kw("outs").then(||
+                                Generic::operands(p)).transpose()?) else {
+                return p.err("linalg.transpose: ins(..) outs(..)");
+            };
+        let ([input], [input_ty], [init], [init_ty]) =
+            (&ins[..], &ins_ty[..], &outs[..],
+                &outs_ty[..]) else {
+                return p.err("linalg.transpose: one input, one init");
+            };
+        let permutation = Dst::parse_dense(p, "permutation")?;
+        let attrs = p.opt_dict()?;
+        let region =
+            RegionBuilder::new(p, &[], &[],
+                    &[input_ty.clone(), init_ty.clone()]).identity();
+        let op =
+            Transpose {
+                input: input.clone(),
+                init: init.clone(),
+                permutation,
+                region,
+                input_ty: input_ty.clone(),
+                init_ty: init_ty.clone(),
+                result: Dst::results(&outs_ty),
+                attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
+}
+#[doc = "`linalg.broadcast`。"]
+#[mlir::op("linalg.broadcast", custom, results(result), traits(ConditionallySpeculatable, HasRecursiveMemoryEffects, LinalgOp, SingleBlock, SingleBlockImplicitTerminator = Yield), effects(custom))]
+pub struct Broadcast<'a> {
+    #[slot(input_ty)]
+    pub input: ValueId,
+    #[slot(init_ty)]
+    pub init: ValueId,
+    #[attr(name = "dimensions")]
+    pub dimensions: Attribute<'a>,
+    pub region: RegionId,
+    pub input_ty: Type<'a>,
+    pub init_ty: Type<'a>,
+    pub result: Vec<Type<'a>>,
+}
+impl Print for Broadcast<'_> {
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        operands(p, "ins", &[self.input],
+                core::slice::from_ref(&self.input_ty))?;
+        operands(p, "outs", &[self.init],
+                core::slice::from_ref(&self.init_ty))?;
+        Dst::print_dense(p, "dimensions", &self.dimensions)?;
+        p.attr_dict("", &self.attrs, &[])?;
+        p.loc(&self.loc)
+    }
+}
+impl Parse for Broadcast<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        let (Some((ins, ins_ty)), Some((outs, outs_ty))) =
+            (p.eat_kw("ins").then(|| Generic::operands(p)).transpose()?,
+                p.eat_kw("outs").then(||
+                                Generic::operands(p)).transpose()?) else {
+                return p.err("linalg.broadcast: ins(..) outs(..)");
+            };
+        let ([input], [input_ty], [init], [init_ty]) =
+            (&ins[..], &ins_ty[..], &outs[..],
+                &outs_ty[..]) else {
+                return p.err("linalg.broadcast: one input, one init");
+            };
+        let dimensions = Dst::parse_dense(p, "dimensions")?;
+        let attrs = p.opt_dict()?;
+        let region =
+            RegionBuilder::new(p, &[], &[],
+                    &[input_ty.clone(), init_ty.clone()]).identity();
+        let op =
+            Broadcast {
+                input: input.clone(),
+                init: init.clone(),
+                dimensions,
+                region,
+                input_ty: input_ty.clone(),
+                init_ty: init_ty.clone(),
+                result: Dst::results(&outs_ty),
+                attrs,
+                loc: p.opt_loc()?,
+            };
+        Self::owned(op, p)
+    }
 }
 
-identity_ops! {
-    Transpose = "linalg.transpose" [traits(ConditionallySpeculatable, HasRecursiveMemoryEffects, LinalgOp, SingleBlock, SingleBlockImplicitTerminator = Yield), effects(custom)], permutation = "permutation";
-    Broadcast = "linalg.broadcast" [traits(ConditionallySpeculatable, HasRecursiveMemoryEffects, LinalgOp, SingleBlock, SingleBlockImplicitTerminator = Yield), effects(custom)], dimensions = "dimensions";
-}
 
 #[mlir::op("linalg.map", custom, results(result), traits(ConditionallySpeculatable, HasRecursiveMemoryEffects, LinalgOp, SingleBlock, SingleBlockImplicitTerminator = Yield), effects(custom))]
 pub struct Map<'a> {

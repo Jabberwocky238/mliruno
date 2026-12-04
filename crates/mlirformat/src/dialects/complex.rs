@@ -3,78 +3,241 @@ use crate::Type;
 use crate::ValueId;
 use crate::mlir;
 
-macro_rules! unary {
-    ($($ty:ident = $name:literal $([$($traits_effects:tt)*])?),* $(,)?) => {$(
-        #[mlir::op($name, format = "$complex (`fastmath` `` $fastmath^)? attr-dict `:` type($complex)", results(ty) $(, $($traits_effects)*)?)]
-        pub struct $ty<'a> {
-            #[slot(ty)]
-            pub complex: ValueId,
-            #[attr(dialect = "arith.fastmath", default = "<none>")]
-            pub fastmath: Option<Attribute<'a>>,
-            pub ty: Type<'a>,
-        }
-    )*};
+
+
+
+
+#[mlir::op("complex.conj", format = "$complex (`fastmath` `` $fastmath^)? attr-dict `:` type($complex)", results(ty), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType), effects())]
+pub struct ConjOp<'a> {
+    #[slot(ty)]
+    pub complex: ValueId,
+    #[attr(dialect = "arith.fastmath", default = "<none>")]
+    pub fastmath: Option<Attribute<'a>>,
+    pub ty: Type<'a>,
+}
+#[mlir::op("complex.cos", format = "$complex (`fastmath` `` $fastmath^)? attr-dict `:` type($complex)", results(ty), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType), effects())]
+pub struct CosOp<'a> {
+    #[slot(ty)]
+    pub complex: ValueId,
+    #[attr(dialect = "arith.fastmath", default = "<none>")]
+    pub fastmath: Option<Attribute<'a>>,
+    pub ty: Type<'a>,
+}
+#[mlir::op("complex.exp", format = "$complex (`fastmath` `` $fastmath^)? attr-dict `:` type($complex)", results(ty), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType), effects())]
+pub struct ExpOp<'a> {
+    #[slot(ty)]
+    pub complex: ValueId,
+    #[attr(dialect = "arith.fastmath", default = "<none>")]
+    pub fastmath: Option<Attribute<'a>>,
+    pub ty: Type<'a>,
+}
+#[mlir::op("complex.expm1", format = "$complex (`fastmath` `` $fastmath^)? attr-dict `:` type($complex)", results(ty), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType), effects())]
+pub struct Expm1Op<'a> {
+    #[slot(ty)]
+    pub complex: ValueId,
+    #[attr(dialect = "arith.fastmath", default = "<none>")]
+    pub fastmath: Option<Attribute<'a>>,
+    pub ty: Type<'a>,
+}
+#[mlir::op("complex.log", format = "$complex (`fastmath` `` $fastmath^)? attr-dict `:` type($complex)", results(ty), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType), effects())]
+pub struct LogOp<'a> {
+    #[slot(ty)]
+    pub complex: ValueId,
+    #[attr(dialect = "arith.fastmath", default = "<none>")]
+    pub fastmath: Option<Attribute<'a>>,
+    pub ty: Type<'a>,
+}
+#[mlir::op("complex.log1p", format = "$complex (`fastmath` `` $fastmath^)? attr-dict `:` type($complex)", results(ty), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType), effects())]
+pub struct Log1pOp<'a> {
+    #[slot(ty)]
+    pub complex: ValueId,
+    #[attr(dialect = "arith.fastmath", default = "<none>")]
+    pub fastmath: Option<Attribute<'a>>,
+    pub ty: Type<'a>,
+}
+#[mlir::op("complex.neg", format = "$complex (`fastmath` `` $fastmath^)? attr-dict `:` type($complex)", results(ty), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType), effects())]
+pub struct NegOp<'a> {
+    #[slot(ty)]
+    pub complex: ValueId,
+    #[attr(dialect = "arith.fastmath", default = "<none>")]
+    pub fastmath: Option<Attribute<'a>>,
+    pub ty: Type<'a>,
+}
+#[mlir::op("complex.rsqrt", format = "$complex (`fastmath` `` $fastmath^)? attr-dict `:` type($complex)", results(ty), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType), effects())]
+pub struct RsqrtOp<'a> {
+    #[slot(ty)]
+    pub complex: ValueId,
+    #[attr(dialect = "arith.fastmath", default = "<none>")]
+    pub fastmath: Option<Attribute<'a>>,
+    pub ty: Type<'a>,
+}
+#[mlir::op("complex.sign", format = "$complex (`fastmath` `` $fastmath^)? attr-dict `:` type($complex)", results(ty), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType), effects())]
+pub struct SignOp<'a> {
+    #[slot(ty)]
+    pub complex: ValueId,
+    #[attr(dialect = "arith.fastmath", default = "<none>")]
+    pub fastmath: Option<Attribute<'a>>,
+    pub ty: Type<'a>,
+}
+#[mlir::op("complex.sin", format = "$complex (`fastmath` `` $fastmath^)? attr-dict `:` type($complex)", results(ty), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType), effects())]
+pub struct SinOp<'a> {
+    #[slot(ty)]
+    pub complex: ValueId,
+    #[attr(dialect = "arith.fastmath", default = "<none>")]
+    pub fastmath: Option<Attribute<'a>>,
+    pub ty: Type<'a>,
+}
+#[mlir::op("complex.sqrt", format = "$complex (`fastmath` `` $fastmath^)? attr-dict `:` type($complex)", results(ty), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType), effects())]
+pub struct SqrtOp<'a> {
+    #[slot(ty)]
+    pub complex: ValueId,
+    #[attr(dialect = "arith.fastmath", default = "<none>")]
+    pub fastmath: Option<Attribute<'a>>,
+    pub ty: Type<'a>,
+}
+#[mlir::op("complex.tan", format = "$complex (`fastmath` `` $fastmath^)? attr-dict `:` type($complex)", results(ty), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType), effects())]
+pub struct TanOp<'a> {
+    #[slot(ty)]
+    pub complex: ValueId,
+    #[attr(dialect = "arith.fastmath", default = "<none>")]
+    pub fastmath: Option<Attribute<'a>>,
+    pub ty: Type<'a>,
+}
+#[mlir::op("complex.tanh", format = "$complex (`fastmath` `` $fastmath^)? attr-dict `:` type($complex)", results(ty), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType), effects())]
+pub struct TanhOp<'a> {
+    #[slot(ty)]
+    pub complex: ValueId,
+    #[attr(dialect = "arith.fastmath", default = "<none>")]
+    pub fastmath: Option<Attribute<'a>>,
+    pub ty: Type<'a>,
 }
 
-macro_rules! part {
-    ($($ty:ident = $name:literal $([$($traits_effects:tt)*])?),* $(,)?) => {$(
-        #[mlir::op($name, format = "$complex (`fastmath` `` $fastmath^)? attr-dict `:` type($complex)", results(result) $(, $($traits_effects)*)?)]
-        pub struct $ty<'a> {
-            #[slot(ty)]
-            pub complex: ValueId,
-            #[attr(dialect = "arith.fastmath", default = "<none>")]
-            pub fastmath: Option<Attribute<'a>>,
-            pub ty: Type<'a>,
-            #[dtype(el = ty)]
-            pub result: Type<'a>,
-        }
-    )*};
+
+#[mlir::op("complex.re", format = "$complex (`fastmath` `` $fastmath^)? attr-dict `:` type($complex)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise), effects())]
+pub struct ReOp<'a> {
+    #[slot(ty)]
+    pub complex: ValueId,
+    #[attr(dialect = "arith.fastmath", default = "<none>")]
+    pub fastmath: Option<Attribute<'a>>,
+    pub ty: Type<'a>,
+    #[dtype(el = ty)]
+    pub result: Type<'a>,
+}
+#[mlir::op("complex.im", format = "$complex (`fastmath` `` $fastmath^)? attr-dict `:` type($complex)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise), effects())]
+pub struct ImOp<'a> {
+    #[slot(ty)]
+    pub complex: ValueId,
+    #[attr(dialect = "arith.fastmath", default = "<none>")]
+    pub fastmath: Option<Attribute<'a>>,
+    pub ty: Type<'a>,
+    #[dtype(el = ty)]
+    pub result: Type<'a>,
+}
+#[mlir::op("complex.abs", format = "$complex (`fastmath` `` $fastmath^)? attr-dict `:` type($complex)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise), effects())]
+pub struct AbsOp<'a> {
+    #[slot(ty)]
+    pub complex: ValueId,
+    #[attr(dialect = "arith.fastmath", default = "<none>")]
+    pub fastmath: Option<Attribute<'a>>,
+    pub ty: Type<'a>,
+    #[dtype(el = ty)]
+    pub result: Type<'a>,
+}
+#[mlir::op("complex.angle", format = "$complex (`fastmath` `` $fastmath^)? attr-dict `:` type($complex)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise), effects())]
+pub struct AngleOp<'a> {
+    #[slot(ty)]
+    pub complex: ValueId,
+    #[attr(dialect = "arith.fastmath", default = "<none>")]
+    pub fastmath: Option<Attribute<'a>>,
+    pub ty: Type<'a>,
+    #[dtype(el = ty)]
+    pub result: Type<'a>,
 }
 
-macro_rules! binary {
-    ($($ty:ident = $name:literal $([$($traits_effects:tt)*])?),* $(,)?) => {$(
-        #[mlir::op($name, format = "$lhs `,` $rhs (`fastmath` `` $fastmath^)? attr-dict `:` type($result)", results(result) $(, $($traits_effects)*)?)]
-        pub struct $ty<'a> {
-            #[slot(result)]
-            pub lhs: ValueId,
-            #[slot(result)]
-            pub rhs: ValueId,
-            #[attr(dialect = "arith.fastmath", default = "<none>")]
-            pub fastmath: Option<Attribute<'a>>,
-            pub result: Type<'a>,
-        }
-    )*};
+
+#[mlir::op("complex.add", format = "$lhs `,` $rhs (`fastmath` `` $fastmath^)? attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType), effects())]
+pub struct AddOp<'a> {
+    #[slot(result)]
+    pub lhs: ValueId,
+    #[slot(result)]
+    pub rhs: ValueId,
+    #[attr(dialect = "arith.fastmath", default = "<none>")]
+    pub fastmath: Option<Attribute<'a>>,
+    pub result: Type<'a>,
+}
+#[mlir::op("complex.sub", format = "$lhs `,` $rhs (`fastmath` `` $fastmath^)? attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType), effects())]
+pub struct SubOp<'a> {
+    #[slot(result)]
+    pub lhs: ValueId,
+    #[slot(result)]
+    pub rhs: ValueId,
+    #[attr(dialect = "arith.fastmath", default = "<none>")]
+    pub fastmath: Option<Attribute<'a>>,
+    pub result: Type<'a>,
+}
+#[mlir::op("complex.mul", format = "$lhs `,` $rhs (`fastmath` `` $fastmath^)? attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType), effects())]
+pub struct MulOp<'a> {
+    #[slot(result)]
+    pub lhs: ValueId,
+    #[slot(result)]
+    pub rhs: ValueId,
+    #[attr(dialect = "arith.fastmath", default = "<none>")]
+    pub fastmath: Option<Attribute<'a>>,
+    pub result: Type<'a>,
+}
+#[mlir::op("complex.div", format = "$lhs `,` $rhs (`fastmath` `` $fastmath^)? attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType), effects())]
+pub struct DivOp<'a> {
+    #[slot(result)]
+    pub lhs: ValueId,
+    #[slot(result)]
+    pub rhs: ValueId,
+    #[attr(dialect = "arith.fastmath", default = "<none>")]
+    pub fastmath: Option<Attribute<'a>>,
+    pub result: Type<'a>,
+}
+#[mlir::op("complex.pow", format = "$lhs `,` $rhs (`fastmath` `` $fastmath^)? attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType), effects())]
+pub struct PowOp<'a> {
+    #[slot(result)]
+    pub lhs: ValueId,
+    #[slot(result)]
+    pub rhs: ValueId,
+    #[attr(dialect = "arith.fastmath", default = "<none>")]
+    pub fastmath: Option<Attribute<'a>>,
+    pub result: Type<'a>,
+}
+#[mlir::op("complex.atan2", format = "$lhs `,` $rhs (`fastmath` `` $fastmath^)? attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType), effects())]
+pub struct Atan2Op<'a> {
+    #[slot(result)]
+    pub lhs: ValueId,
+    #[slot(result)]
+    pub rhs: ValueId,
+    #[attr(dialect = "arith.fastmath", default = "<none>")]
+    pub fastmath: Option<Attribute<'a>>,
+    pub result: Type<'a>,
 }
 
-macro_rules! compare {
-    ($($ty:ident = $name:literal $([$($traits_effects:tt)*])?),* $(,)?) => {$(
-        #[mlir::op($name, format = "$lhs `,` $rhs attr-dict `:` type($lhs)", results(result) $(, $($traits_effects)*)?)]
-        pub struct $ty<'a> {
-            #[slot(ty)]
-            pub lhs: ValueId,
-            #[slot(ty)]
-            pub rhs: ValueId,
-            pub ty: Type<'a>,
-            #[dtype(is = i1)]
-            pub result: Type<'a>,
-        }
-    )*};
+
+#[mlir::op("complex.eq", format = "$lhs `,` $rhs attr-dict `:` type($lhs)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise), effects())]
+pub struct EqualOp<'a> {
+    #[slot(ty)]
+    pub lhs: ValueId,
+    #[slot(ty)]
+    pub rhs: ValueId,
+    pub ty: Type<'a>,
+    #[dtype(is = i1)]
+    pub result: Type<'a>,
+}
+#[mlir::op("complex.neq", format = "$lhs `,` $rhs attr-dict `:` type($lhs)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise), effects())]
+pub struct NotEqualOp<'a> {
+    #[slot(ty)]
+    pub lhs: ValueId,
+    #[slot(ty)]
+    pub rhs: ValueId,
+    pub ty: Type<'a>,
+    #[dtype(is = i1)]
+    pub result: Type<'a>,
 }
 
-unary! {
-    ConjOp = "complex.conj" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType), effects()], CosOp = "complex.cos" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType), effects()], ExpOp = "complex.exp" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType), effects()], Expm1Op = "complex.expm1" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType), effects()], LogOp = "complex.log" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType), effects()],
-    Log1pOp = "complex.log1p" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType), effects()], NegOp = "complex.neg" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType), effects()], RsqrtOp = "complex.rsqrt" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType), effects()], SignOp = "complex.sign" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType), effects()], SinOp = "complex.sin" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType), effects()],
-    SqrtOp = "complex.sqrt" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType), effects()], TanOp = "complex.tan" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType), effects()], TanhOp = "complex.tanh" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType), effects()],
-}
-
-part! { ReOp = "complex.re" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise), effects()], ImOp = "complex.im" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise), effects()], AbsOp = "complex.abs" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise), effects()], AngleOp = "complex.angle" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise), effects()] }
-
-binary! {
-    AddOp = "complex.add" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType), effects()], SubOp = "complex.sub" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType), effects()], MulOp = "complex.mul" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType), effects()], DivOp = "complex.div" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType), effects()], PowOp = "complex.pow" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType), effects()],
-    Atan2Op = "complex.atan2" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType), effects()],
-}
-
-compare! { EqualOp = "complex.eq" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise), effects()], NotEqualOp = "complex.neq" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise), effects()] }
 
 #[mlir::op("complex.constant", format = "$value attr-dict `:` type($complex)", results(complex), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike), effects())]
 pub struct ConstantOp<'a> {
