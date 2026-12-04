@@ -22,7 +22,7 @@ mod pass;
 mod rewrite;
 mod transforms;
 
-pub use analysis::{memref_cast_foldable, DataLayout, MemrefLayout, MemrefReshape, effects, has_no_effect, has_only_effect, has_ssa_dominance, is_trivially_dead, may_conflict, Dominance};
+pub use analysis::{memref_cast_foldable, Broadcast, DataLayout, MemrefLayout, MemrefReshape, effects, has_no_effect, has_only_effect, has_ssa_dominance, is_trivially_dead, may_conflict, Dominance};
 pub use pass::{check_unique, parse, BothPasses, Decl, NoVerify, Options, Pass, PassManager, PassSet, Verify};
 pub use transforms::{cse, equivalent, Canonicalizer, Cse, StripDebugInfo, Transforms, TrivialDce};
 pub use rewrite::{

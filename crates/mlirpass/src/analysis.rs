@@ -750,12 +750,9 @@ pub fn memref_cast_foldable(src: &Type<'_>, dst: &Type<'_>) -> bool {
     !(ss.iter().zip(ds).any(|(a, b)| more_static(dim(a), dim(b))) || more_static(so, doff) || sst.iter().zip(&dst_).any(|(a, b)| more_static(*a, *b)))
 }
 
-// ---- moved here as it was from crates/mlirpass/src/legacy/patterns/broadcast.rs, to port onto SSA<O> ----
+// ---- broadcast shapes (upstream `OpTrait::util::getBroadcastedShape`, `staticallyKnownBroadcastable`) ----
 
-use alloc::vec::Vec;
-
-use mlirformat::Dim;
-
+/// Broadcasting of shapes
 pub struct Broadcast;
 
 impl Broadcast {

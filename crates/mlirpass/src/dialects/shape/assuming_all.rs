@@ -1,38 +1,86 @@
+//! `shape.assuming_all`: its canonicalization patterns (upstream `ShapeCanonicalization.td`, `Shape.cpp`)
 
-// ---- canonicalization patterns: legacy code moved here as it was, to port onto SSA<O> ----
+use alloc::vec::Vec;
+use mlircontext::{Contains, OpId, ValueId};
+use mlirformat::shape;
 
-    #[rewrite(shape::AssumingAllOp)]
-    fn merge_assuming_all_ops<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: shape::AssumingAllOp<'a>) -> bool {
-        let b = &*rw.body;
+use super::_canonicalize::*;
+use mlircontext::SSA;
+use crate::rewrite::{Canonicalize, Fold, FoldResult, Operands, Pattern, Rewriter};
+
+impl<'a, O: ShapeRegistry<'a>> Canonicalize<'a, O> for shape::AssumingAllOp<'a> {
+    type Patterns = (MergeAssumingAllOps, (AssumingAllOneOp, (AssumingAllOfCstrBroadcastable, (AssumingAllToCstrEqCanonicalization, (RemoveDuplicateAssumingAll, ())))));
+}
+
+impl<'a, O: ShapeRegistry<'a> + Contains<shape::AssumingAllOp<'a>>> Fold<'a, O> for shape::AssumingAllOp<'a> {
+    fn fold(ssa: &mut SSA<'a, O>, op: OpId, c: Operands<'_, 'a>) -> FoldResult<'a> {
+        fold(ssa, op, c, ShapeFold::AssumingAll)
+    }
+}
+
+// ---- canonicalization patterns ----
+
+/// `MergeAssumingAllOps` (upstream's canonicalization pattern of the name)
+pub struct MergeAssumingAllOps;
+
+impl<'a, O: ShapeRegistry<'a>> Pattern<'a, O> for MergeAssumingAllOps {
+    const NAME: &'static str = "MergeAssumingAllOps";
+
+    fn matches(op: &O) -> bool {
+        Contains::<shape::AssumingAllOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
         let mut ops = Vec::new();
-        for v in &b[op].operands() {
-            match b.def_of::<shape::AssumingAllOp>(*v) {
-                Some(a) => ops.extend(b[a].operands().iter().copied()),
+        for v in b.operands(op) {
+            match def_of::<O, shape::AssumingAllOp<'a>>(b, *v) {
+                Some(a) => ops.extend(b.operands(a).to_vec().iter().copied()),
                 None => ops.push(*v),
             }
         }
-        if ops.len() == b[op].operands().len() {
+        if ops.len() == b.operands(op).to_vec().len() {
             return false;
         }
-        let ty = b[b[op].results[0]].ty.clone();
-        { let o_: &[ValueId] = &ops; rw.replace_by(op, shape::AssumingAllOp { inputs: o_[0..].to_vec(), inputs_ty: ty.clone(), result: ty, ..Default::default() }) };
+        let ty = b.value_type(b.result(op, 0)).clone();
+        { let o_: &[ValueId] = &ops; replace_by(rw, op, (shape::AssumingAllOp { ..Default::default() }, shape::AssumingAllOp::state(shape::AssumingAllOpParts { inputs: o_[0..].to_vec(), inputs_ty: ty.clone(), result: ty }, Vec::new(), None))) };
         true
     }
+}
 
-    #[rewrite(shape::AssumingAllOp)]
-    fn assuming_all_one_op<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: shape::AssumingAllOp<'a>) -> bool {
-        let b = &*rw.body;
-        let [v] = b[op].operands()[..] else { return false };
+/// `AssumingAllOneOp` (upstream's canonicalization pattern of the name)
+pub struct AssumingAllOneOp;
+
+impl<'a, O: ShapeRegistry<'a>> Pattern<'a, O> for AssumingAllOneOp {
+    const NAME: &'static str = "AssumingAllOneOp";
+
+    fn matches(op: &O) -> bool {
+        Contains::<shape::AssumingAllOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        let [v] = b.operands(op).to_vec()[..] else { return false };
         rw.replace_op(op, &[v]);
         true
     }
+}
 
-    #[rewrite(shape::AssumingAllOp)]
-    fn assuming_all_of_cstr_broadcastable<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: shape::AssumingAllOp<'a>) -> bool {
-        let b = &*rw.body;
+/// `AssumingAllOfCstrBroadcastable` (upstream's canonicalization pattern of the name)
+pub struct AssumingAllOfCstrBroadcastable;
+
+impl<'a, O: ShapeRegistry<'a>> Pattern<'a, O> for AssumingAllOfCstrBroadcastable {
+    const NAME: &'static str = "AssumingAllOfCstrBroadcastable";
+
+    fn matches(op: &O) -> bool {
+        Contains::<shape::AssumingAllOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
         let mut cstrs: Vec<OpId> = Vec::new();
-        for v in &b[op].operands() {
-            let Some(c) = b.def_of::<shape::CstrBroadcastableOp>(*v) else { return false };
+        for v in b.operands(op) {
+            let Some(c) = def_of::<O, shape::CstrBroadcastableOp<'a>>(b, *v) else { return false };
             if !cstrs.contains(&c) {
                 cstrs.push(c);
             }
@@ -40,8 +88,8 @@
         if cstrs.len() <= 1 {
             return false;
         }
-        let mut shapes: Vec<(OpId, Vec<ValueId>)> = cstrs.iter().map(|c| (*c, b[*c].operands().to_vec())).collect();
-        shapes.sort_by(|x, y| b[y.0].operands().len().cmp(&b[x.0].operands().len()));
+        let mut shapes: Vec<(OpId, Vec<ValueId>)> = cstrs.iter().map(|c| (*c, b.operands(*c).to_vec())).collect();
+        shapes.sort_by(|x, y| b.operands(y.0).len().cmp(&b.operands(x.0).len()));
         let mut erased = Vec::new();
         let mut i = 0;
         while i < shapes.len() {
@@ -54,36 +102,57 @@
         if erased.is_empty() {
             return false;
         }
-        let unique: Vec<ValueId> = shapes.iter().map(|(c, _)| b[*c].results[0]).collect();
-        let ty = b[b[op].results[0]].ty.clone();
-        { let o_: &[ValueId] = &unique; rw.replace_by(op, shape::AssumingAllOp { inputs: o_[0..].to_vec(), inputs_ty: ty.clone(), result: ty, ..Default::default() }) };
+        let unique: Vec<ValueId> = shapes.iter().map(|(c, _)| b.result(*c, 0)).collect();
+        let ty = b.value_type(b.result(op, 0)).clone();
+        { let o_: &[ValueId] = &unique; replace_by(rw, op, (shape::AssumingAllOp { ..Default::default() }, shape::AssumingAllOp::state(shape::AssumingAllOpParts { inputs: o_[0..].to_vec(), inputs_ty: ty.clone(), result: ty }, Vec::new(), None))) };
         for c in erased {
-            if rw.body[rw.body[c].results[0]].uses.is_empty() {
+            if !rw.ssa().has_uses(rw.ssa().result(c, 0)) {
                 rw.erase_op(c);
             }
         }
         true
     }
+}
 
-    #[rewrite(shape::AssumingAllOp)]
-    fn assuming_all_to_cstr_eq_canonicalization<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: shape::AssumingAllOp<'a>) -> bool {
-        let b = &*rw.body;
+/// `AssumingAllToCstrEqCanonicalization` (upstream's canonicalization pattern of the name)
+pub struct AssumingAllToCstrEqCanonicalization;
+
+impl<'a, O: ShapeRegistry<'a>> Pattern<'a, O> for AssumingAllToCstrEqCanonicalization {
+    const NAME: &'static str = "AssumingAllToCstrEqCanonicalization";
+
+    fn matches(op: &O) -> bool {
+        Contains::<shape::AssumingAllOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
         let mut shapes: Vec<ValueId> = Vec::new();
-        for w in &b[op].operands() {
-            let Some(e) = b.def_of::<shape::CstrEqOp>(*w) else { return false };
-            let these = &b[e].operands();
+        for w in b.operands(op) {
+            let Some(e) = def_of::<O, shape::CstrEqOp<'a>>(b, *w) else { return false };
+            let these = b.operands(e);
             let disjoint = !these.iter().any(|s| shapes.contains(s));
             if !shapes.is_empty() && !these.is_empty() && disjoint {
                 return false;
             }
             shapes.extend(these.iter().copied());
         }
-        let ty = b[b[op].results[0]].ty.clone();
-        { let o_: &[ValueId] = &shapes; rw.replace_by(op, shape::CstrEqOp { shapes: o_[0..].to_vec(), shapes_ty: rw.body.types(&o_[0..]), result: ty, ..Default::default() }) };
+        let ty = b.value_type(b.result(op, 0)).clone();
+        { let o_: &[ValueId] = &shapes; { let new__ = (shape::CstrEqOp { ..Default::default() }, shape::CstrEqOp::state(shape::CstrEqOpParts { shapes: o_[0..].to_vec(), shapes_ty: types(rw.ssa(), &o_[0..]), result: ty }, Vec::new(), None)); replace_by(rw, op, new__) } };
         true
     }
+}
 
-    #[rewrite(shape::AssumingAllOp)]
-    fn remove_duplicate_assuming_all<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: shape::AssumingAllOp<'a>) -> bool {
-        rw.remove_duplicate_operands(op)
+/// `RemoveDuplicateAssumingAll` (upstream's canonicalization pattern of the name)
+pub struct RemoveDuplicateAssumingAll;
+
+impl<'a, O: ShapeRegistry<'a>> Pattern<'a, O> for RemoveDuplicateAssumingAll {
+    const NAME: &'static str = "RemoveDuplicateAssumingAll";
+
+    fn matches(op: &O) -> bool {
+        Contains::<shape::AssumingAllOp<'a>>::as_op(op).is_some()
     }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        remove_duplicate_operands(rw, op)
+    }
+}
