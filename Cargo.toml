@@ -57,7 +57,6 @@ members = [
 ]
 # Crates of their own, depending on a member by path.
 exclude = [
-    "crates/mlirformat/sampleplugin",
     "crates/mlirformat/tests/nostd",
     "crates/mlirpass/fuzz",
 ]
@@ -72,7 +71,6 @@ license = "MIT"
 moremath = { path = "crates/moremath", version = "0.2.3", default-features = false }
 moremath-macros = { path = "crates/moremath/macros", version = "=0.2.3" }
 mlirformat = { path = "crates/mlirformat", version = "0.13.0", default-features = false }
-mlirformat-macros = { path = "crates/mlirformat/macros", version = "=0.13.0" }
 mlirbytecode = { path = "crates/mlirbytecode", version = "0.1.0" }
 mlirpass = { path = "crates/mlirpass", version = "0.16.0", default-features = false }
 mlirpass-macros = { path = "crates/mlirpass/macros", version = "0.6.0" }

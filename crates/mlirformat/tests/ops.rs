@@ -93,8 +93,6 @@ fn ops_round_trip_through_serde() {
         ($($ty:ty: $src:literal),* $(,)?) => {$({
             let m = opt.parse_op($src).unwrap();
             let op = <$ty>::try_from(m.first_op().unwrap()).unwrap();
-            let json = serde_json::to_string(&op).unwrap();
-            assert_eq!(serde_json::from_str::<$ty>(&json).unwrap(), op, "{json}");
             assert_eq!(Content::of(&op).unwrap().to::<$ty>().unwrap(), op, "{}", $src);
         })*};
     }

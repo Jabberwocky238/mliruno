@@ -8,7 +8,7 @@
   operand groups, and its arguments in definition order, each an operand group or an attribute
   with how the attribute serializes (`emitAttributeSerialization`).
 
-    python3 scripts/spirv_tables.py --llvm $LLVM --mlirformat path/to/mlirformat
+    python3 scripts/spirv_tables.py --llvm $LLVM --llvm-tblgen $LLVM/build/bin/llvm-tblgen
 """
 
 import argparse
@@ -33,9 +33,9 @@ CONSTANT_ID = {
 }
 
 
-def load(llvm: Path, mlirformat: str):
+def load(llvm: Path, tblgen: str):
     td = llvm / "mlir/include/mlir/Dialect/SPIRV/IR/SPIRVOps.td"
-    out = subprocess.run([mlirformat, "tblgen", "--dump-json", "-I", str(llvm / "mlir/include"), str(td)], capture_output=True, check=True)
+    out = subprocess.run([tblgen, "--dump-json", "-I", str(llvm / "mlir/include"), str(td)], capture_output=True, check=True)
     # Records only (the dump also lists `!instanceof` and `!tablegen_json_version`).
     return {k: v for k, v in json.loads(out.stdout).items() if isinstance(v, dict)}
 
@@ -168,10 +168,10 @@ def ops(d, opcodes):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--llvm", required=True, type=Path)
-    ap.add_argument("--mlirformat", required=True)
+    ap.add_argument("--llvm-tblgen", required=True, help="llvm-tblgen of llvm-project 23.1.5")
     ap.add_argument("--out", type=Path, default=Path(__file__).resolve().parent.parent / "src/types/spirv/tables.gen.rs")
     a = ap.parse_args()
-    d = load(a.llvm, a.mlirformat)
+    d = load(a.llvm, a.llvm_tblgen)
     es, mnemonics = enums(d)
     opcodes = {n: v for n, v, _, _ in es["Opcode"][1]}
     lines = [

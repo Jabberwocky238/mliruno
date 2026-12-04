@@ -9,7 +9,6 @@ dialects and their assembly formats are checked against `mlir-opt` 23.1.5.
 
 ```sh
 cargo add mlirformat        # the library (no_std + alloc with --no-default-features)
-cargo install mlirformat    # the `mlirformat` command line (tblgen)
 ```
 
 ## Strictly typed: undeclared means error
@@ -28,8 +27,7 @@ match it is an error, never a guess.
   the wrong kind), the op's `parse` fails and the error points at the offending text.
 - **The custom form must parse as declared.** When the op's own `parse` rejects the text, that is
   the error that is reported; the parser does not store the op as raw text instead.
-- **To accept a new op, declare it.** Write a `#[mlir::op]` struct (or generate one with
-  `mlirformat tblgen` from ODS), put it in a `#[mlir::dialect]`, and `load` the dialect.
+- **To accept a new op, declare it.** Write a `#[mlir::op]` struct, put it in a `#[mlir::dialect]`, and `load` the dialect.
 
 ```rust
 let opt = MlirOpt::upstream();
@@ -254,12 +252,10 @@ let text   = opt.print_in(&module, &module.ir, &exec)?;
 
 - `load(dialect)` / `unregister(ns)`: register or remove a dialect's op templates and op infos.
 - `inject(template)` / `eject(name)`: replace or remove the syntax of a single op. This is how
-  hand-written forms override generated ones, so the `*.gen.rs` files stay exactly as
-  `mlirformat tblgen` wrote them.
+  hand-written forms override generated ones, so the generated forms stay as they were written.
 - `format(name)`: the parsed ODS format of an op, built once.
 - `op_info(name)` / `knows_dialect(ns)`: ODS traits, interfaces, memory effects and inherent
-  attributes, read from the context, never from a global table (`src/traits.gen.rs`, generated
-  by `scripts/traits.py`).
+  attributes, read from the context.
 - `plugin(&dyn Plugin)`: a `Plugin` from an outside crate adds its dialects. Each higher crate's
   registry (mlirbytecode → mlirpass → mlirllvm → mlirtarget) holds this one.
 
@@ -273,7 +269,7 @@ let text   = opt.print_in(&module, &module.ir, &exec)?;
 `transform`, `vcix`, `wasmssa`.
 
 - **Hand-written**: `arith`, `builtin`, `cf`, `complex`, `func`, `index`, `math`, `ub`.
-- **Generated** (`*.gen.rs`, by `mlirformat tblgen`): all the others.
+- **Declared from ODS** (`*.gen.rs`): all the others.
 - **Hand-written overrides**, for syntax that ODS leaves to C++: `affine_ops`, `scf_hand`,
   `vector_hand`, `gpu_hand`, `llvm_hand`, `linalg_hand`, `bufferization_hand`.
 - **Type readers**: `llvm_types`, `emitc_types`, `spirv_types`.
@@ -314,38 +310,11 @@ code that computes on the IR:
 `IntoStatic::into_static` makes a value own all of its text, and `Reborrow::reborrow` returns a
 view that borrows it again. Ids are `Copy` and stay the same either way.
 
-## Command line
-
-`mlirformat tblgen` turns ODS `.td` files into `<dialect>.gen.rs`: one `#[mlir::op]` struct per
-op and one `#[mlir::dialect]` struct. TableGen is built in (a port of LLVM 23.1.5's front end, so
-no LLVM build is needed). `--dump-json` matches `llvm-tblgen --dump-json` byte for byte.
-
-```sh
-mlirformat tblgen --dialect linalg td/mlir/Dialect/Linalg/IR/{LinalgOps,LinalgStructuredOps,LinalgRelayoutOps}.td \
-    -I td -o src/dialects
-```
-
-`td/` holds llvm-project 23.1.5's `mlir/include`, reduced to the files the built-in dialects
-need. `scripts/regen-dialects.sh` regenerates every dialect.
-
-MLIR bytecode (`.mlirbc`) is not handled here. It lives in the `mlirbytecode` crate, and the
-`mlirpass` command line (crate `mlirtarget`) reads and writes it.
-
 ## Features
 
 | feature | default | what it is |
 |---|---|---|
 | `std` | yes | the standard library and moremath's threads. Without it the library is `no_std` + `alloc` |
-| `tblgen` | yes | the `mlirformat` command line (clap, serde_json, jemalloc except on MSVC). Turns on `std` |
-| `gen-tests` | no | test only: the dialects `tblgen` generated (`tests/generated/`) |
-| `less` / `more` | no | test only: fixture tests read 10 % (the default) / all of `tests/fixtures` and the workspace's `tests/corpus` |
-
-## Performance
-
-Measured with 0.6.2 against `mlir-opt` 22.1.8 (`BENCHMARK.md`), on 16 CPUs with both threaded
-and jemalloc: `parse_in` reads a 54 MB generic module in 182 ms and a 32 MB custom one in 214 ms.
-As whole processes, generic → generic is 5.8× faster than `mlir-opt` and custom → custom 1.6×.
-These numbers predate the id-based IR.
 
 ## License
 

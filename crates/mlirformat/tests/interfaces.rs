@@ -13,6 +13,10 @@ impl Context for Test {
     type Ir<'a> = usize;
     type Builder<'r, 'a: 'r> = ();
     type DataLayout = ();
+    type Patterns = ();
+    type ConversionPatterns<'a> = ();
+    type TypeConverter<'a> = ();
+    type ConversionTarget<'a> = ();
 }
 
 impl<'a> BranchOpInterface<'a, Test> for cf::Br<'a> {

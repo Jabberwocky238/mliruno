@@ -610,7 +610,7 @@ impl<'a> MapTo<'a> for mlirformat::spirv::GLFAbsOp<'a> {
 }
 
 impl<'a> MapTo<'a> for mlirformat::spirv::GLFClampOp<'a> {
-    const TARGET: MapTarget<'a> = MapTarget { make: |body, operands, ty| Box::new(Self { x: operands[0], y: operands[1], z: operands[2], result: ty, ..Default::default() }), unsigned: false, compare: None };
+    const TARGET: MapTarget<'a> = MapTarget { make: |_body, operands, ty| Box::new(Self { x: operands[0], y: operands[1], z: operands[2], result: ty, ..Default::default() }), unsigned: false, compare: None };
 }
 
 impl<'a> MapTo<'a> for mlirformat::spirv::GLFMaxOp<'a> {
@@ -634,7 +634,7 @@ impl<'a> MapTo<'a> for mlirformat::spirv::GLFloorOp<'a> {
 }
 
 impl<'a> MapTo<'a> for mlirformat::spirv::GLFmaOp<'a> {
-    const TARGET: MapTarget<'a> = MapTarget { make: |body, operands, ty| Box::new(Self { x: operands[0], y: operands[1], z: operands[2], result: ty, ..Default::default() }), unsigned: false, compare: None };
+    const TARGET: MapTarget<'a> = MapTarget { make: |_body, operands, ty| Box::new(Self { x: operands[0], y: operands[1], z: operands[2], result: ty, ..Default::default() }), unsigned: false, compare: None };
 }
 
 impl<'a> MapTo<'a> for mlirformat::spirv::GLInverseSqrtOp<'a> {

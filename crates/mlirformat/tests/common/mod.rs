@@ -177,9 +177,6 @@ impl Fixtures {
     pub fn sample(dir: &Path) -> Vec<PathBuf> {
         let mut files: Vec<PathBuf> = fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "mlir")).collect();
         files.sort();
-        if !cfg!(feature = "more") {
-            files = files.into_iter().step_by(10).collect();
-        }
         files
     }
 

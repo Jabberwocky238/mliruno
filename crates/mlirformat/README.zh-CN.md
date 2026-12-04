@@ -9,7 +9,6 @@ MLIR 行为对齐 **MLIR 23.1.5**（llvm-project `llvmorg-23.1.5`）：文本格
 
 ```sh
 cargo add mlirformat        # 库（--no-default-features 时为 no_std + alloc）
-cargo install mlirformat    # `mlirformat` 命令行（tblgen）
 ```
 
 ## 强类型：不声明就报错
@@ -25,7 +24,7 @@ mlirformat 是一个**强类型**解析器。它接受的每个 op 都必须事�
   其类型变量、属性种类不对），op 的 `parse` 就会失败，错误指向出问题的文本。
 - **自定义形式必须按声明解析。** op 自己的 `parse` 拒绝了文本，报的就是这个错误；解析器不会改为把
   op 存成原始文本。
-- **要接受新 op，就先声明它。** 写一个 `#[mlir::op]` 结构体（或用 `mlirformat tblgen` 从 ODS 生成），
+- **要接受新 op，就先声明它。** 写一个 `#[mlir::op]` 结构体，
   放进 `#[mlir::dialect]`，再 `load` 这个方言。
 
 ```rust
@@ -236,10 +235,10 @@ let text   = opt.print_in(&module, &module.ir, &exec)?;
 
 - `load(dialect)` / `unregister(ns)`：注册或移除一个方言的 op template 和 op info。
 - `inject(template)` / `eject(name)`：替换或移除单个 op 的语法。手写形式就是这样覆盖生成形式的，
-  因此 `*.gen.rs` 能保持 `mlirformat tblgen` 生成时的原样。
+  因此生成的形式保持原样。
 - `format(name)`：op 解析后的 ODS 格式，只构建一次。
 - `op_info(name)` / `knows_dialect(ns)`：ODS 的 trait、interface、内存效应和固有属性。它们从上下文
-  读取，而不是查全局表（`src/traits.gen.rs`，由 `scripts/traits.py` 生成）。
+  读取。
 - `plugin(&dyn Plugin)`：外部 crate 通过 `Plugin` 加入自己的方言。每个上层 crate（mlirbytecode →
   mlirpass → mlirllvm → mlirtarget）的注册表都持有这一层的注册表。
 
@@ -252,7 +251,7 @@ let text   = opt.print_in(&module, &module.ir, &exec)?;
 `omp`、`pdl_interp`、`ptr`、`quant`、`shard`、`smt`、`sparse_tensor`、`transform`、`vcix`、`wasmssa`。
 
 - **手写**：`arith`、`builtin`、`cf`、`complex`、`func`、`index`、`math`、`ub`。
-- **生成**（`*.gen.rs`，由 `mlirformat tblgen` 生成）：其余方言。
+- **由 ODS 声明**（`*.gen.rs`）：其余方言。
 - **手写覆盖**，用于 ODS 交给 C++ 实现的语法：`affine_ops`、`scf_hand`、`vector_hand`、`gpu_hand`、
   `llvm_hand`、`linalg_hand`、`bufferization_hand`。
 - **类型读取器**：`llvm_types`、`emitc_types`、`spirv_types`。
@@ -291,37 +290,11 @@ syntax! {
 `IntoStatic::into_static` 让值拥有自己的全部文本，`Reborrow::reborrow` 返回重新借用这些文本的视图。
 id 是 `Copy` 的，两种情况下都保持不变。
 
-## 命令行
-
-`mlirformat tblgen` 把 ODS `.td` 文件转成 `<dialect>.gen.rs`：每个 op 生成一个 `#[mlir::op]` 结构体，
-再加一个 `#[mlir::dialect]` 结构体。TableGen 是内置的（移植自 LLVM 23.1.5 前端，不需要编译 LLVM）；
-`--dump-json` 的输出与 `llvm-tblgen --dump-json` 逐字节一致。
-
-```sh
-mlirformat tblgen --dialect linalg td/mlir/Dialect/Linalg/IR/{LinalgOps,LinalgStructuredOps,LinalgRelayoutOps}.td \
-    -I td -o src/dialects
-```
-
-`td/` 存放 llvm-project 23.1.5 的 `mlir/include`，只保留内置方言需要的文件。
-`scripts/regen-dialects.sh` 重新生成全部方言。
-
-MLIR 字节码（`.mlirbc`）不在本 crate 处理：它在 `mlirbytecode` crate 中，由 `mlirpass` 命令行
-（crate `mlirtarget`）读写。
-
 ## Features
 
 | feature | 缺省 | 是什么 |
 |---|---|---|
 | `std` | 是 | 标准库和 moremath 的线程。不开时库是 `no_std` + `alloc` |
-| `tblgen` | 是 | `mlirformat` 命令行（clap、serde_json、jemalloc，MSVC 除外）。会开启 `std` |
-| `gen-tests` | 否 | 仅测试：`tblgen` 生成的方言（`tests/generated/`） |
-| `less` / `more` | 否 | 仅测试：fixture 测试读取 `tests/fixtures` 和 workspace 的 `tests/corpus` 的 10 %（默认）/ 全部 |
-
-## 性能
-
-用 0.6.2 对比 `mlir-opt` 22.1.8 测得（`BENCHMARK.md`），16 核，双方都开多线程并使用 jemalloc：
-`parse_in` 读取 54 MB 的通用形式模块用时 182 ms，读取 32 MB 的自定义形式模块用时 214 ms。按整个进程
-计算，通用 → 通用比 `mlir-opt` 快 5.8×，自定义 → 自定义快 1.6×。这些数据测于基于 id 的 IR 之前。
 
 ## 许可
 
