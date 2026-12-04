@@ -233,6 +233,14 @@ mod by_hand {
             }
         };
         for a in &mut dict {
+            // one written as an alias (`iterator_types = #iterator_types1`): the array it names
+            if a.name == "iterator_types"
+                && let Some(Attribute::Extended { ext, .. }) = &a.value
+                && ext.body.is_none()
+                && let Some(Attribute::Array(xs)) = p.alias(&ext.name).and_then(|t| Parser::read(t, |q| q.attr()).ok().map(|a| a.owned()))
+            {
+                a.value = Some(Attribute::Array(xs));
+            }
             if a.name == "iterator_types"
                 && let Some(Attribute::Array(xs)) = &mut a.value
             {
