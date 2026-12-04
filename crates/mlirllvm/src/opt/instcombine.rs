@@ -11,7 +11,8 @@
 //! (`SimplifyAssociativeOrCommutative`); `sub x, c` to `add x, -c`; `mul` by `-1` or a power of
 //! two; `udiv` and `urem` by a power of two; `not` of a compare; a compare's constant made
 //! strict, its predicate made canonical when its users take the inverse freely; `icmp eq/ne` of a
-//! `zext` of an `i1` and `0`; a branch on a `not`, a branch's condition known on its edges.
+//! `zext` of an `i1` and `0`; a branch on a `not`, a branch's condition known on its edges; `getelementptr`
+//! canonical forms ([`gep`]).
 
 use alloc::boxed::Box;
 use alloc::collections::BTreeSet;
@@ -29,6 +30,8 @@ use crate::ir::{
     BinOp, BlockId, CastOp, ConstExpr, ConstKind, Constant, Flags, FloatKind, Function, IPred,
     Inst, InstId, Module, Op, Type, Value, sign_extend, truncate,
 };
+
+mod gep;
 
 pub struct InstCombine;
 
@@ -343,6 +346,15 @@ impl<'f> Combiner<'f> {
             }
             live[b.0 as usize] = true;
             for i in self.f.block(b).insts.clone() {
+                // constant operands folded (ConstantFoldConstant)
+                for k in 0..self.f.inst(i).args.len() {
+                    if let Some(c) = self.f.inst(i).args[k].as_const()
+                        && let Some(c) = gep::canonical(self.module, self.layout, c)
+                    {
+                        self.f.inst_mut(i).args[k] = Value::Const(c);
+                        changed = true;
+                    }
+                }
                 let inst = self.f.inst(i);
                 if !self.users[i.0 as usize].is_empty()
                     && !matches!(inst.op, Op::Phi { .. })
@@ -605,6 +617,7 @@ impl<'f> Combiner<'f> {
             Op::ICmp(..) => self.icmp(i),
             Op::CondBr(..) => self.cond_br(i),
             Op::Cast(op @ (CastOp::ZExt | CastOp::SExt), flags) => self.ext(i, op, flags),
+            Op::Gep { .. } => self.gep(i),
             Op::Load {
                 volatile: false,
                 atomic: None,
@@ -1603,6 +1616,15 @@ mod tests {
             "instcombine",
             include_str!("../../tests/opt/instcombine/sink.ll"),
             include_str!("../../tests/opt/instcombine/sink.expected.ll"),
+        );
+    }
+
+    #[test]
+    fn getelementptr() {
+        check(
+            "instcombine",
+            include_str!("../../tests/opt/instcombine/gep.ll"),
+            include_str!("../../tests/opt/instcombine/gep.expected.ll"),
         );
     }
 }
