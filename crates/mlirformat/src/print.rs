@@ -2820,8 +2820,36 @@ fn canonical_nested_builtin(text: &str) -> String {
     out
 }
 
+/// A WasmSSA limit `[min:max]` as its type prints it, `[min: max]` (`[min:]` without a maximum)
+fn canonical_wasm_limits(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(k) = rest.find("!wasmssa<") {
+        let b = rest.as_bytes();
+        let open = k + "!wasmssa".len();
+        let Some(end) = angle_end(b, open) else { break };
+        out.push_str(&rest[..open]);
+        let body = &rest[open..end];
+        let mut piece = String::new();
+        let mut parts = body.split(':');
+        piece.push_str(parts.next().unwrap_or(""));
+        for after in parts {
+            let before_digit = piece.ends_with(|c: char| c.is_ascii_digit());
+            piece.push(':');
+            if before_digit && after.starts_with(|c: char| c.is_ascii_digit()) {
+                piece.push(' ');
+            }
+            piece.push_str(after);
+        }
+        out.push_str(&piece);
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
 fn canonical_dialect_types(text: &str) -> String {
-    let text = &canonical_nested_builtin(text);
+    let text = &canonical_wasm_limits(&canonical_nested_builtin(text));
     #[cfg(feature = "dialect.spirv")]
     {
         let mut text = String::from(text);
