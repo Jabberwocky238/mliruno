@@ -52,7 +52,7 @@ impl<'a> Parse<'a> for AllocaScopeOp<'a> {
         p.close_region(body_region, "memref.alloca_scope.return");
         let (__body_region, __results, __attrs, __loc,) = (body_region, results, p.opt_dict()?, p.opt_loc()?,);
         let op = AllocaScopeOp { ..Default::default() };
-        let state = AllocaScopeOp::state(p, AllocaScopeOpParts { body_region: __body_region, results: __results }, __attrs, __loc);
+        let state = AllocaScopeOp::state(AllocaScopeOpParts { body_region: __body_region, results: __results }.typed(p), __attrs, __loc);
         Ok((op, state))
     }
 }

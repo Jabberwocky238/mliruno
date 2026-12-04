@@ -78,7 +78,7 @@ impl<'a> Parse<'a> for FunctionLibraryOp<'a> {
         let mapping = p.attr()?;
         let loc = p.opt_loc()?;
         let op = FunctionLibraryOp { sym_name, sym_visibility, mapping, ..Default::default() };
-        let state = FunctionLibraryOp::state(p, FunctionLibraryOpParts { body, __lifetime: core::marker::PhantomData }, attrs, loc);
+        let state = FunctionLibraryOp::state(FunctionLibraryOpParts { body, __lifetime: core::marker::PhantomData }.typed(p), attrs, loc);
         Ok((op, state))
     }
 }

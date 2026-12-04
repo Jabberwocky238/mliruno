@@ -54,7 +54,7 @@ impl<'a> Parse<'a> for AddressOfOp<'a> {
         };
         let (__reference, __reference_ty, __result, __attrs, __loc,) = (reference, reference_ty, result, attrs, p.opt_loc()?,);
         let op = AddressOfOp { reference_ty: __reference_ty, ..Default::default() };
-        let state = AddressOfOp::state(p, AddressOfOpParts { reference: __reference, result: __result }, __attrs, __loc);
+        let state = AddressOfOp::state(AddressOfOpParts { reference: __reference, result: __result }.typed(p), __attrs, __loc);
         Ok((op, state))
     }
 }

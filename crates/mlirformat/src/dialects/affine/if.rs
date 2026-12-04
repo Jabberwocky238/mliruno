@@ -83,7 +83,7 @@ impl<'a> Parse<'a> for If<'a> {
         };
         let (__args, __condition, __then_region, __else_region, __args_ty, __results, __attrs, __loc,) = (args, condition, then_region, else_region, Type::Index, results, p.opt_dict()?, p.opt_loc()?,);
         let op = If { condition: __condition, ..Default::default() };
-        let state = If::state(p, IfParts { args: __args, then_region: __then_region, else_region: __else_region, args_ty: __args_ty, results: __results }, __attrs, __loc);
+        let state = If::state(IfParts { args: __args, then_region: __then_region, else_region: __else_region, args_ty: __args_ty, results: __results }.typed(p), __attrs, __loc);
         Ok((op, state))
     }
 }

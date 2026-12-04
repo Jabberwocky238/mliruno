@@ -47,7 +47,7 @@ impl<'a> Parse<'a> for EXTSpecConstantCompositeReplicateOp<'a> {
         let type_ = Attribute::Type(p.ty()?);
         let (__type_, __sym_name, __constituent, __attrs, __loc,) = (type_, sym_name, constituent, Vec::new(), p.opt_loc()?,);
         let op = EXTSpecConstantCompositeReplicateOp { type_: __type_, sym_name: __sym_name, constituent: __constituent, ..Default::default() };
-        let state = EXTSpecConstantCompositeReplicateOp::state(p, EXTSpecConstantCompositeReplicateOpParts { __lifetime: core::marker::PhantomData }, __attrs, __loc);
+        let state = EXTSpecConstantCompositeReplicateOp::state(EXTSpecConstantCompositeReplicateOpParts { __lifetime: core::marker::PhantomData }.typed(p), __attrs, __loc);
         Ok((op, state))
     }
 }

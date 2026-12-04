@@ -64,7 +64,7 @@ impl<'a> Parse<'a> for Negf<'a> {
             };
         let (__inputs, __outputs, __region, __inputs_ty, __outputs_ty, __result_tensors, __attrs, __loc,) = (n.inputs, n.outputs, region, n.inputs_ty, n.outputs_ty, n.results, n.attrs, p.opt_loc()?,);
         let op = Negf { ..Default::default() };
-        let state = Negf::state(p, NegfParts { inputs: __inputs, outputs: __outputs, region: __region, inputs_ty: __inputs_ty, outputs_ty: __outputs_ty, result_tensors: __result_tensors }, __attrs, __loc);
+        let state = Negf::state(NegfParts { inputs: __inputs, outputs: __outputs, region: __region, inputs_ty: __inputs_ty, outputs_ty: __outputs_ty, result_tensors: __result_tensors }.typed(p), __attrs, __loc);
         Ok((op, state))
     }
 }

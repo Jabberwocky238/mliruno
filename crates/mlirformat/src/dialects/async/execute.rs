@@ -128,7 +128,7 @@ impl<'a> Parse<'a> for ExecuteOp<'a> {
         let body_region = p.region_with_entry(args)?;
         let (__dependencies_ty, __dependencies, __body_operands, __body_operands_ty, __body_region, __token, __body_results, __attrs, __loc,) = (ExecuteOp::token(), dependencies, body_operands, body_operands_ty, body_region, ExecuteOp::token(), body_results, attrs, p.opt_loc()?,);
         let op = ExecuteOp { ..Default::default() };
-        let state = ExecuteOp::state(p, ExecuteOpParts { dependencies: __dependencies, body_operands: __body_operands, body_region: __body_region, dependencies_ty: __dependencies_ty, body_operands_ty: __body_operands_ty, token: __token, body_results: __body_results }, __attrs, __loc);
+        let state = ExecuteOp::state(ExecuteOpParts { dependencies: __dependencies, body_operands: __body_operands, body_region: __body_region, dependencies_ty: __dependencies_ty, body_operands_ty: __body_operands_ty, token: __token, body_results: __body_results }.typed(p), __attrs, __loc);
         Ok((op, state))
     }
 }

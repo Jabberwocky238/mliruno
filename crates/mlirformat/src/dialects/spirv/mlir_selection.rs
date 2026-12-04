@@ -37,7 +37,7 @@ impl<'a> Parse<'a> for SelectionOp<'a> {
         let (selection_control, results, body) = structured(p, "spirv.selection_control")?;
         let (__selection_control, __body, __results, __attrs, __loc,) = (selection_control, body, results, Vec::new(), p.opt_loc()?,);
         let op = SelectionOp { selection_control: __selection_control, ..Default::default() };
-        let state = SelectionOp::state(p, SelectionOpParts { body: __body, results: __results }, __attrs, __loc);
+        let state = SelectionOp::state(SelectionOpParts { body: __body, results: __results }.typed(p), __attrs, __loc);
         Ok((op, state))
     }
 }

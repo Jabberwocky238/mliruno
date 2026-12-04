@@ -84,7 +84,7 @@ impl<'a> Parse<'a> for SplitOp<'a> {
         let multiway = take("multiway").is_some();
         let (__target, __dynamic_chunk_sizes, __dimension, __static_chunk_sizes, __multiway, __split_list, __target_ty, __dynamic_chunk_sizes_ty, __attrs, __loc,) = (target, dynamic_chunk_sizes, dimension, static_chunk_sizes, multiway, target_ty.clone(), target_ty, dynamic_chunk_sizes_ty, attrs, p.opt_loc()?,);
         let op = SplitOp { dimension: __dimension, static_chunk_sizes: __static_chunk_sizes, multiway: __multiway, ..Default::default() };
-        let state = SplitOp::state(p, SplitOpParts { target: __target, dynamic_chunk_sizes: __dynamic_chunk_sizes, target_ty: __target_ty, dynamic_chunk_sizes_ty: __dynamic_chunk_sizes_ty, split_list: __split_list }, __attrs, __loc);
+        let state = SplitOp::state(SplitOpParts { target: __target, dynamic_chunk_sizes: __dynamic_chunk_sizes, target_ty: __target_ty, dynamic_chunk_sizes_ty: __dynamic_chunk_sizes_ty, split_list: __split_list }.typed(p), __attrs, __loc);
         Ok((op, state))
     }
 }

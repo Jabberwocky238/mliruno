@@ -99,7 +99,7 @@ impl<'a> Parse<'a> for BatchMatmul<'a> {
             };
         let (__inputs, __outputs, __indexing_maps, __cast, __region, __inputs_ty, __outputs_ty, __result_tensors, __attrs, __loc,) = (n.inputs, n.outputs, Some(indexing_maps), cast, region, n.inputs_ty, n.outputs_ty, n.results, n.attrs, p.opt_loc()?,);
         let op = BatchMatmul { indexing_maps: __indexing_maps, cast: __cast, ..Default::default() };
-        let state = BatchMatmul::state(p, BatchMatmulParts { inputs: __inputs, outputs: __outputs, region: __region, inputs_ty: __inputs_ty, outputs_ty: __outputs_ty, result_tensors: __result_tensors }, __attrs, __loc);
+        let state = BatchMatmul::state(BatchMatmulParts { inputs: __inputs, outputs: __outputs, region: __region, inputs_ty: __inputs_ty, outputs_ty: __outputs_ty, result_tensors: __result_tensors }.typed(p), __attrs, __loc);
         Ok((op, state))
     }
 }

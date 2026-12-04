@@ -56,7 +56,7 @@ impl<'a> Parse<'a> for ConcatOp<'a> {
         };
         let (__lhs, __rhs, __lhs_ty, __rhs_ty, __result, __attrs, __loc,) = (lhs, rhs, lhs_ty, rhs_ty, result, attrs, p.opt_loc()?,);
         let op = ConcatOp { ..Default::default() };
-        let state = ConcatOp::state(p, ConcatOpParts { lhs: __lhs, rhs: __rhs, lhs_ty: __lhs_ty, rhs_ty: __rhs_ty, result: __result }, __attrs, __loc);
+        let state = ConcatOp::state(ConcatOpParts { lhs: __lhs, rhs: __rhs, lhs_ty: __lhs_ty, rhs_ty: __rhs_ty, result: __result }.typed(p), __attrs, __loc);
         Ok((op, state))
     }
 }

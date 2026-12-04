@@ -44,7 +44,7 @@ impl<'a> Parse<'a> for SpecConstantCompositeOp<'a> {
         let type_ = Attribute::Type(p.ty()?);
         let (__type_, __sym_name, __constituents, __attrs, __loc,) = (type_, sym_name, Attribute::Array(parts), Vec::new(), p.opt_loc()?,);
         let op = SpecConstantCompositeOp { type_: __type_, sym_name: __sym_name, constituents: __constituents, ..Default::default() };
-        let state = SpecConstantCompositeOp::state(p, SpecConstantCompositeOpParts { __lifetime: core::marker::PhantomData }, __attrs, __loc);
+        let state = SpecConstantCompositeOp::state(SpecConstantCompositeOpParts { __lifetime: core::marker::PhantomData }.typed(p), __attrs, __loc);
         Ok((op, state))
     }
 }

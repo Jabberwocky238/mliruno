@@ -68,7 +68,7 @@ impl<'a> Parse<'a> for Conv3d<'a> {
             };
         let (__inputs, __outputs, __region, __inputs_ty, __outputs_ty, __result_tensors, __attrs, __loc,) = (n.inputs, n.outputs, region, n.inputs_ty, n.outputs_ty, n.results, n.attrs, p.opt_loc()?,);
         let op = Conv3d { ..Default::default() };
-        let state = Conv3d::state(p, Conv3dParts { inputs: __inputs, outputs: __outputs, region: __region, inputs_ty: __inputs_ty, outputs_ty: __outputs_ty, result_tensors: __result_tensors }, __attrs, __loc);
+        let state = Conv3d::state(Conv3dParts { inputs: __inputs, outputs: __outputs, region: __region, inputs_ty: __inputs_ty, outputs_ty: __outputs_ty, result_tensors: __result_tensors }.typed(p), __attrs, __loc);
         Ok((op, state))
     }
 }

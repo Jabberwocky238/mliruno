@@ -64,7 +64,7 @@ impl<'a> Parse<'a> for Yield<'a> {
         };
         let (__values, __values_ty, __attrs, __loc,) = (values, values_ty, attrs, p.opt_loc()?,);
         let op = Yield { ..Default::default() };
-        let state = Yield::state(p, YieldParts { values: __values, values_ty: __values_ty }, __attrs, __loc);
+        let state = Yield::state(YieldParts { values: __values, values_ty: __values_ty }.typed(p), __attrs, __loc);
         Ok((op, state))
     }
 }

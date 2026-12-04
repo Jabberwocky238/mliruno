@@ -93,7 +93,7 @@ impl<'a> Parse<'a> for WarpExecuteOnLane0Op<'a> {
         let warp_size = Attribute::of_int(size.into(), Type::int(64));
         let (__laneid, __args, __warp_size, __warp_region, __laneid_ty, __args_ty, __results, __attrs, __loc,) = (laneid, args, warp_size, warp_region, Type::Index, args_ty, results, p.opt_dict()?, p.opt_loc()?,);
         let op = WarpExecuteOnLane0Op { warp_size: __warp_size, ..Default::default() };
-        let state = WarpExecuteOnLane0Op::state(p, WarpExecuteOnLane0OpParts { laneid: __laneid, args: __args, warp_region: __warp_region, laneid_ty: __laneid_ty, args_ty: __args_ty, results: __results }, __attrs, __loc);
+        let state = WarpExecuteOnLane0Op::state(WarpExecuteOnLane0OpParts { laneid: __laneid, args: __args, warp_region: __warp_region, laneid_ty: __laneid_ty, args_ty: __args_ty, results: __results }.typed(p), __attrs, __loc);
         Ok((op, state))
     }
 }

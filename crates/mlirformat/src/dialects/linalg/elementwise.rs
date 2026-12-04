@@ -160,7 +160,7 @@ impl<'a> Parse<'a> for Elementwise<'a> {
         };
         let (__inputs, __outputs, __kind, __indexing_maps, __region, __inputs_ty, __outputs_ty, __result_tensors, __attrs, __loc,) = (n.inputs, n.outputs, kind, Some(indexing_maps), region, n.inputs_ty, n.outputs_ty, n.results, n.attrs, p.opt_loc()?,);
         let op = Elementwise { kind: __kind, indexing_maps: __indexing_maps, ..Default::default() };
-        let state = Elementwise::state(p, ElementwiseParts { inputs: __inputs, outputs: __outputs, region: __region, inputs_ty: __inputs_ty, outputs_ty: __outputs_ty, result_tensors: __result_tensors }, __attrs, __loc);
+        let state = Elementwise::state(ElementwiseParts { inputs: __inputs, outputs: __outputs, region: __region, inputs_ty: __inputs_ty, outputs_ty: __outputs_ty, result_tensors: __result_tensors }.typed(p), __attrs, __loc);
         Ok((op, state))
     }
 }

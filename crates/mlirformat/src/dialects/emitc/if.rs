@@ -64,7 +64,7 @@ impl<'a> Parse<'a> for IfOp<'a> {
         let attrs = p.opt_dict()?;
         let (__condition, __then_region, __else_region, __condition_ty, __attrs, __loc,) = (condition, then_region, else_region, crate::Type::I1, attrs, p.opt_loc()?,);
         let op = IfOp { ..Default::default() };
-        let state = IfOp::state(p, IfOpParts { condition: __condition, then_region: __then_region, else_region: __else_region, condition_ty: __condition_ty }, __attrs, __loc);
+        let state = IfOp::state(IfOpParts { condition: __condition, then_region: __then_region, else_region: __else_region, condition_ty: __condition_ty }.typed(p), __attrs, __loc);
         Ok((op, state))
     }
 }

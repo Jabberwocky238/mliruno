@@ -82,7 +82,7 @@ impl<'a> Parse<'a> for GenericAtomicRMWOp<'a> {
         let Some(result) = memref_ty.shaped().map(|s| (*s.elem).clone()) else { return p.err("expected a memref") };
         let (__memref, __indices, __atomic_body, __memref_ty, __indices_ty, __result, __attrs, __loc,) = (memref, indices, atomic_body, memref_ty, Type::Index, result, attrs, p.opt_loc()?,);
         let op = GenericAtomicRMWOp { ..Default::default() };
-        let state = GenericAtomicRMWOp::state(p, GenericAtomicRMWOpParts { memref: __memref, indices: __indices, atomic_body: __atomic_body, memref_ty: __memref_ty, indices_ty: __indices_ty, result: __result }, __attrs, __loc);
+        let state = GenericAtomicRMWOp::state(GenericAtomicRMWOpParts { memref: __memref, indices: __indices, atomic_body: __atomic_body, memref_ty: __memref_ty, indices_ty: __indices_ty, result: __result }.typed(p), __attrs, __loc);
         Ok((op, state))
     }
 }

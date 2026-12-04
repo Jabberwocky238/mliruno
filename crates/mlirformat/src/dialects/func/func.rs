@@ -110,7 +110,7 @@ impl<'a> Parse<'a> for FuncOp<'a> {
         let (results, res_dicts): (Vec<_>, Vec<_>) = results.into_iter().unzip();
         let (__sym_name, __function_type, __sym_visibility, __arg_attrs, __res_attrs, __no_inline, __body, __attrs, __loc,) = (sym_name, Type::Function(alloc::boxed::Box::new(FunctionType { inputs, results })), sym_visibility, Attribute::dicts(arg_dicts), Attribute::dicts(res_dicts), no_inline, body, attrs, p.opt_loc()?,);
         let op = FuncOp { sym_name: __sym_name, sym_visibility: __sym_visibility, arg_attrs: __arg_attrs, res_attrs: __res_attrs, no_inline: __no_inline, function_type: __function_type, ..Default::default() };
-        let state = FuncOp::state(p, FuncOpParts { body: __body, __lifetime: core::marker::PhantomData }, __attrs, __loc);
+        let state = FuncOp::state(FuncOpParts { body: __body, __lifetime: core::marker::PhantomData }.typed(p), __attrs, __loc);
         Ok((op, state))
     }
 }

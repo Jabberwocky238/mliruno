@@ -180,7 +180,7 @@ impl<'a> Parse<'a> for Switch<'a> {
             ..Default::default()
         };
         let (attrs, loc) = (p.opt_dict()?, p.opt_loc()?);
-        let state = Switch::state(p, SwitchParts { flag, default_operands, case_operands, default_destination, case_destinations, flag_ty, default_types, case_types }, attrs, loc);
+        let state = Switch::state(SwitchParts { flag, default_operands, case_operands, default_destination, case_destinations, flag_ty, default_types, case_types }.typed(p), attrs, loc);
         Ok((op, state))
     }
 }

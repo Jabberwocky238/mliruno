@@ -50,7 +50,7 @@ impl<'a> Parse<'a> for EqOp<'a> {
         let inputs_ty = alloc::vec![ty; inputs.len()];
         let (__inputs, __inputs_ty, __result, __attrs, __loc,) = (inputs, inputs_ty, Type::from_text("!smt.bool").or_else(|e| p.err(e.msg))?, attrs, p.opt_loc()?,);
         let op = EqOp { ..Default::default() };
-        let state = EqOp::state(p, EqOpParts { inputs: __inputs, inputs_ty: __inputs_ty, result: __result }, __attrs, __loc);
+        let state = EqOp::state(EqOpParts { inputs: __inputs, inputs_ty: __inputs_ty, result: __result }.typed(p), __attrs, __loc);
         Ok((op, state))
     }
 }

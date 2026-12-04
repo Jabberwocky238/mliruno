@@ -179,7 +179,7 @@ impl<'a> Parse<'a> for Func<'a> {
         let (results, res_dicts): (Vec<_>, Vec<_>) = results.into_iter().unzip();
         let (__function_type, __arg_attrs, __res_attrs, __workgroup_attrib_attrs, __private_attrib_attrs, __known_block_size, __known_grid_size, __known_cluster_size, __workgroup_attributions, __kernel, __body, __attrs, __loc,) = (Type::Function(alloc::boxed::Box::new(FunctionType { inputs, results })), Attribute::dicts(arg_dicts), Attribute::dicts(res_dicts), Attribute::dicts(workgroup_dicts), Attribute::dicts(private_dicts), known_block_size, known_grid_size, known_cluster_size, workgroup_attributions, kernel, body, attrs, p.opt_loc()?,);
         let op = Func { arg_attrs: __arg_attrs, res_attrs: __res_attrs, workgroup_attrib_attrs: __workgroup_attrib_attrs, private_attrib_attrs: __private_attrib_attrs, known_block_size: __known_block_size, known_grid_size: __known_grid_size, known_cluster_size: __known_cluster_size, workgroup_attributions: __workgroup_attributions, kernel: __kernel, function_type: __function_type, ..Default::default() };
-        let state = Func::state(p, FuncParts { body: __body, __lifetime: core::marker::PhantomData }, __attrs, __loc);
+        let state = Func::state(FuncParts { body: __body, __lifetime: core::marker::PhantomData }.typed(p), __attrs, __loc);
         Ok((op, state))
     }
 }

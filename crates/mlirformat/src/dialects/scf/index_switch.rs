@@ -93,7 +93,7 @@ impl<'a> Parse<'a> for IndexSwitch<'a> {
         p.close_region(default_region, "scf.yield");
         let (__arg, __cases, __default_region, __case_regions, __arg_ty, __results, __attrs, __loc,) = (arg, crate::Attribute::dense_i64(&values), default_region, case_regions, Type::Index, results, attrs, p.opt_loc()?,);
         let op = IndexSwitch { cases: __cases, ..Default::default() };
-        let state = IndexSwitch::state(p, IndexSwitchParts { arg: __arg, default_region: __default_region, case_regions: __case_regions, arg_ty: __arg_ty, results: __results }, __attrs, __loc);
+        let state = IndexSwitch::state(IndexSwitchParts { arg: __arg, default_region: __default_region, case_regions: __case_regions, arg_ty: __arg_ty, results: __results }.typed(p), __attrs, __loc);
         Ok((op, state))
     }
 }

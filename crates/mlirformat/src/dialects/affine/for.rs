@@ -146,7 +146,7 @@ impl<'a> Parse<'a> for For<'a> {
         p.close_region(region, "affine.yield")?;
         let (__lower_bound_operands, __upper_bound_operands, __inits, __lower_bound_map, __upper_bound_map, __step, __region, __lower_bound_operands_ty, __upper_bound_operands_ty, __results, __attrs, __loc,) = (lower_bound_operands, upper_bound_operands, inits, lower_bound_map, upper_bound_map, step, region, Type::Index, Type::Index, results, attrs, p.opt_loc()?,);
         let op = For { lower_bound_map: __lower_bound_map, upper_bound_map: __upper_bound_map, step: __step, ..Default::default() };
-        let state = For::state(p, ForParts { lower_bound_operands: __lower_bound_operands, upper_bound_operands: __upper_bound_operands, inits: __inits, region: __region, lower_bound_operands_ty: __lower_bound_operands_ty, upper_bound_operands_ty: __upper_bound_operands_ty, results: __results }, __attrs, __loc);
+        let state = For::state(ForParts { lower_bound_operands: __lower_bound_operands, upper_bound_operands: __upper_bound_operands, inits: __inits, region: __region, lower_bound_operands_ty: __lower_bound_operands_ty, upper_bound_operands_ty: __upper_bound_operands_ty, results: __results }.typed(p), __attrs, __loc);
         Ok((op, state))
     }
 }

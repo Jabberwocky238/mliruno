@@ -106,7 +106,7 @@ impl<'a> Parse<'a> for Reduce<'a> {
         };
         let (__operands, __dimensions, __combiner, __operands_ty, __result, __attrs, __loc,) = (operands, dimensions, combiner, operands_ty, result, attrs, p.opt_loc()?,);
         let op = Reduce { dimensions: __dimensions, ..Default::default() };
-        let state = Reduce::state(p, ReduceParts { operands: __operands, combiner: __combiner, operands_ty: __operands_ty, result: __result }, __attrs, __loc);
+        let state = Reduce::state(ReduceParts { operands: __operands, combiner: __combiner, operands_ty: __operands_ty, result: __result }.typed(p), __attrs, __loc);
         Ok((op, state))
     }
 }

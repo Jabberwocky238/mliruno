@@ -97,7 +97,7 @@ impl<'a> Parse<'a> for VariableOp<'a> {
         let storage_class = Attribute::dialect_with("spirv.storage_class", &class);
         let (__initializer, __storage_class, __initializer_ty, __pointer, __attrs, __loc,) = (initializer, storage_class, initializer_ty, pointer_ty, attrs, p.opt_loc()?,);
         let op = VariableOp { storage_class: __storage_class, initializer_ty: __initializer_ty, ..Default::default() };
-        let state = VariableOp::state(p, VariableOpParts { initializer: __initializer, pointer: __pointer }, __attrs, __loc);
+        let state = VariableOp::state(VariableOpParts { initializer: __initializer, pointer: __pointer }.typed(p), __attrs, __loc);
         Ok((op, state))
     }
 }

@@ -85,7 +85,7 @@ impl<'a> Parse<'a> for ReduceOp<'a> {
         let attrs = p.opt_dict()?;
         let (__shape, __init_vals, __region, __shape_ty, __init_vals_ty, __result, __attrs, __loc,) = (shape, init_vals, region, shape_ty, result.clone(), result, attrs, p.opt_loc()?,);
         let op = ReduceOp { ..Default::default() };
-        let state = ReduceOp::state(p, ReduceOpParts { shape: __shape, init_vals: __init_vals, region: __region, shape_ty: __shape_ty, init_vals_ty: __init_vals_ty, result: __result }, __attrs, __loc);
+        let state = ReduceOp::state(ReduceOpParts { shape: __shape, init_vals: __init_vals, region: __region, shape_ty: __shape_ty, init_vals_ty: __init_vals_ty, result: __result }.typed(p), __attrs, __loc);
         Ok((op, state))
     }
 }

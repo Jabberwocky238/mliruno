@@ -71,7 +71,7 @@ impl<'a> Parse<'a> for While<'a> {
         let attrs = if p.eat_kw("attributes") { p.dict()? } else { Vec::new() };
         let (__inits, __before, __after, __inits_ty, __results, __attrs, __loc,) = (inits, before, after, inits_ty, results, attrs, p.opt_loc()?,);
         let op = While { ..Default::default() };
-        let state = While::state(p, WhileParts { inits: __inits, before: __before, after: __after, inits_ty: __inits_ty, results: __results }, __attrs, __loc);
+        let state = While::state(WhileParts { inits: __inits, before: __before, after: __after, inits_ty: __inits_ty, results: __results }.typed(p), __attrs, __loc);
         Ok((op, state))
     }
 }

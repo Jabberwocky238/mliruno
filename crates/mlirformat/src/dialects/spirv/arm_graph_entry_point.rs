@@ -38,7 +38,7 @@ impl<'a> Parse<'a> for GraphEntryPointARMOp<'a> {
         }
         let (__fn_, __interface, __attrs, __loc,) = (fn_, Attribute::Array(vars), Vec::new(), p.opt_loc()?,);
         let op = GraphEntryPointARMOp { fn_: __fn_, interface: __interface, ..Default::default() };
-        let state = GraphEntryPointARMOp::state(p, GraphEntryPointARMOpParts { __lifetime: core::marker::PhantomData }, __attrs, __loc);
+        let state = GraphEntryPointARMOp::state(GraphEntryPointARMOpParts { __lifetime: core::marker::PhantomData }.typed(p), __attrs, __loc);
         Ok((op, state))
     }
 }

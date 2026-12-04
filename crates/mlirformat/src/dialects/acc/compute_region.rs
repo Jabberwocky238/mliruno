@@ -148,7 +148,7 @@ impl<'a> Parse<'a> for ComputeRegionOp<'a> {
         let (kernel_func_name, kernel_module_name) = (take("kernel_func_name"), take("kernel_module_name"));
         let (__launch_args, __input_args, __stream, __origin, __kernel_func_name, __kernel_module_name, __region, __launch_args_ty, __input_args_ty, __stream_ty, __results, __attrs, __loc,) = (launch_args, input_args, stream, origin, kernel_func_name, kernel_module_name, region, Type::Index, input_args_ty, stream_ty, results, attrs, p.opt_loc()?,);
         let op = ComputeRegionOp { origin: __origin, kernel_func_name: __kernel_func_name, kernel_module_name: __kernel_module_name, ..Default::default() };
-        let state = ComputeRegionOp::state(p, ComputeRegionOpParts { launch_args: __launch_args, input_args: __input_args, stream: __stream, region: __region, launch_args_ty: __launch_args_ty, input_args_ty: __input_args_ty, stream_ty: __stream_ty, results: __results }, __attrs, __loc);
+        let state = ComputeRegionOp::state(ComputeRegionOpParts { launch_args: __launch_args, input_args: __input_args, stream: __stream, region: __region, launch_args_ty: __launch_args_ty, input_args_ty: __input_args_ty, stream_ty: __stream_ty, results: __results }.typed(p), __attrs, __loc);
         Ok((op, state))
     }
 }

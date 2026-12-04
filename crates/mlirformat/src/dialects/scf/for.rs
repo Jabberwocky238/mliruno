@@ -136,7 +136,7 @@ impl<'a> Parse<'a> for For<'a> {
         p.close_region(region, "scf.yield")?;
         let (__lower_bound, __upper_bound, __step, __init_args, __unsigned_cmp, __region, __lower_bound_ty, __results, __attrs, __loc,) = (lower_bound, upper_bound, step, init_args, unsigned_cmp, region, lower_bound_ty, results, attrs, p.opt_loc()?,);
         let op = For { unsigned_cmp: __unsigned_cmp, ..Default::default() };
-        let state = For::state(p, ForParts { lower_bound: __lower_bound, upper_bound: __upper_bound, step: __step, init_args: __init_args, region: __region, lower_bound_ty: __lower_bound_ty, results: __results }, __attrs, __loc);
+        let state = For::state(ForParts { lower_bound: __lower_bound, upper_bound: __upper_bound, step: __step, init_args: __init_args, region: __region, lower_bound_ty: __lower_bound_ty, results: __results }.typed(p), __attrs, __loc);
         Ok((op, state))
     }
 }

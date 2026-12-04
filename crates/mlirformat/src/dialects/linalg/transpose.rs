@@ -104,7 +104,7 @@ impl<'a> Parse<'a> for Transpose<'a> {
                     &[input_ty.clone(), init_ty.clone()]).identity();
         let (__input, __init, __permutation, __region, __input_ty, __init_ty, __result, __attrs, __loc,) = (input.clone(), init.clone(), permutation, region, input_ty.clone(), init_ty.clone(), Dst::results(&outs_ty), attrs, p.opt_loc()?,);
         let op = Transpose { permutation: __permutation, ..Default::default() };
-        let state = Transpose::state(p, TransposeParts { input: __input, init: __init, region: __region, input_ty: __input_ty, init_ty: __init_ty, result: __result }, __attrs, __loc);
+        let state = Transpose::state(TransposeParts { input: __input, init: __init, region: __region, input_ty: __input_ty, init_ty: __init_ty, result: __result }.typed(p), __attrs, __loc);
         Ok((op, state))
     }
 }

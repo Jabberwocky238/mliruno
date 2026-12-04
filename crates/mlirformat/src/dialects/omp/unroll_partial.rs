@@ -52,7 +52,7 @@ impl<'a> Parse<'a> for UnrollPartialOp<'a> {
         let applyee_ty = Type::from_text("!omp.cli").or_else(|e| p.err(e.msg))?.owned();
         let (__applyee, __unroll_factor, __applyee_ty, __attrs, __loc,) = (applyee, unroll_factor, applyee_ty, attrs, p.opt_loc()?,);
         let op = UnrollPartialOp { unroll_factor: __unroll_factor, ..Default::default() };
-        let state = UnrollPartialOp::state(p, UnrollPartialOpParts { applyee: __applyee, applyee_ty: __applyee_ty }, __attrs, __loc);
+        let state = UnrollPartialOp::state(UnrollPartialOpParts { applyee: __applyee, applyee_ty: __applyee_ty }.typed(p), __attrs, __loc);
         Ok((op, state))
     }
 }

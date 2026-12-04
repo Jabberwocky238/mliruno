@@ -46,7 +46,7 @@ impl<'a> Parse<'a> for GetMetadataOp<'a> {
         let Some(result) = metadata_of(&ptr_ty) else { return p.err("no metadata type of the pointer") };
         let (__ptr, __ptr_ty, __result, __attrs, __loc,) = (ptr, ptr_ty, result, attrs, p.opt_loc()?,);
         let op = GetMetadataOp { ..Default::default() };
-        let state = GetMetadataOp::state(p, GetMetadataOpParts { ptr: __ptr, ptr_ty: __ptr_ty, result: __result }, __attrs, __loc);
+        let state = GetMetadataOp::state(GetMetadataOpParts { ptr: __ptr, ptr_ty: __ptr_ty, result: __result }.typed(p), __attrs, __loc);
         Ok((op, state))
     }
 }

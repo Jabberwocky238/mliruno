@@ -96,7 +96,7 @@ impl<'a> Parse<'a> for Store<'a> {
         }
         let (__value, __memref, __indices, __map, __memref_ty, __indices_ty, __result, __attrs, __loc,) = (value, memref, indices, map, memref_ty.clone(), Type::Index, result, attrs, p.opt_loc()?,);
         let op = Store { map: __map, ..Default::default() };
-        let state = Store::state(p, StoreParts { value: __value, memref: __memref, indices: __indices, memref_ty: __memref_ty, indices_ty: __indices_ty, result: __result }, __attrs, __loc);
+        let state = Store::state(StoreParts { value: __value, memref: __memref, indices: __indices, memref_ty: __memref_ty, indices_ty: __indices_ty, result: __result }.typed(p), __attrs, __loc);
         Ok((op, state))
     }
 }

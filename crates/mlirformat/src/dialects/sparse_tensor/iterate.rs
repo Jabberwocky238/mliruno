@@ -153,7 +153,7 @@ impl<'a> Parse<'a> for IterateOp<'a> {
         let results = init_args_ty.clone();
         let (__iter_space, __init_args, __crd_used_lvls, __region, __iter_space_ty, __init_args_ty, __results, __attrs, __loc,) = (iter_space, init_args, crd_used_lvls, region, iter_space_ty, init_args_ty, results, attrs, p.opt_loc()?,);
         let op = IterateOp { crd_used_lvls: __crd_used_lvls, ..Default::default() };
-        let state = IterateOp::state(p, IterateOpParts { iter_space: __iter_space, init_args: __init_args, region: __region, iter_space_ty: __iter_space_ty, init_args_ty: __init_args_ty, results: __results }, __attrs, __loc);
+        let state = IterateOp::state(IterateOpParts { iter_space: __iter_space, init_args: __init_args, region: __region, iter_space_ty: __iter_space_ty, init_args_ty: __init_args_ty, results: __results }.typed(p), __attrs, __loc);
         Ok((op, state))
     }
 }

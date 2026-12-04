@@ -67,7 +67,7 @@ impl<'a> Parse<'a> for EntryPointOp<'a> {
         let execution_model = Attribute::dialect_with("spirv.execution_model", model);
         let (__execution_model, __fn_, __interface, __attrs, __loc,) = (execution_model, fn_, Attribute::Array(vars), Vec::new(), p.opt_loc()?,);
         let op = EntryPointOp { execution_model: __execution_model, fn_: __fn_, interface: __interface, ..Default::default() };
-        let state = EntryPointOp::state(p, EntryPointOpParts { __lifetime: core::marker::PhantomData }, __attrs, __loc);
+        let state = EntryPointOp::state(EntryPointOpParts { __lifetime: core::marker::PhantomData }.typed(p), __attrs, __loc);
         Ok((op, state))
     }
 }

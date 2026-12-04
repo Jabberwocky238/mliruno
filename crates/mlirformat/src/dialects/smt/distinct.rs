@@ -47,7 +47,7 @@ impl<'a> Parse<'a> for DistinctOp<'a> {
         let inputs_ty = alloc::vec![ty; inputs.len()];
         let (__inputs, __inputs_ty, __result, __attrs, __loc,) = (inputs, inputs_ty, Type::from_text("!smt.bool").or_else(|e| p.err(e.msg))?, attrs, p.opt_loc()?,);
         let op = DistinctOp { ..Default::default() };
-        let state = DistinctOp::state(p, DistinctOpParts { inputs: __inputs, inputs_ty: __inputs_ty, result: __result }, __attrs, __loc);
+        let state = DistinctOp::state(DistinctOpParts { inputs: __inputs, inputs_ty: __inputs_ty, result: __result }.typed(p), __attrs, __loc);
         Ok((op, state))
     }
 }

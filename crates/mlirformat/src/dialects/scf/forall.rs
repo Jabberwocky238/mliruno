@@ -271,7 +271,7 @@ impl<'a> Parse<'a> for ForallOp<'a> {
         let attrs = op.take_inherent(dict);
         let loc = p.opt_loc()?;
         let parts = ForallOpParts { dynamic_lower_bound: lbs, dynamic_upper_bound: ubs, dynamic_step: steps, outputs: outs, region, dynamic_lower_bound_ty: Type::Index, dynamic_upper_bound_ty: Type::Index, dynamic_step_ty: Type::Index, outputs_ty: results.clone(), results };
-        let state = ForallOp::state(p, parts, attrs, loc);
+        let state = ForallOp::state(parts.typed(p), attrs, loc);
         Ok((op, state))
     }
 }

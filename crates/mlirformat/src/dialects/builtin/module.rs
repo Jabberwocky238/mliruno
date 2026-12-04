@@ -56,7 +56,7 @@ impl<'a> Parse<'a> for ModuleOp<'a> {
         p.ensure_block(body);
         let loc = p.opt_loc()?;
         let op = ModuleOp { sym_name, sym_visibility, ..Default::default() };
-        let state = ModuleOp::state(p, ModuleOpParts { body, __lifetime: core::marker::PhantomData }, attrs, loc);
+        let state = ModuleOp::state(ModuleOpParts { body, __lifetime: core::marker::PhantomData }.typed(p), attrs, loc);
         Ok((op, state))
     }
 }

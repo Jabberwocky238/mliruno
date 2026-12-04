@@ -85,7 +85,7 @@ impl<'a> Parse<'a> for ExpressionOp<'a> {
         };
         let (__defs, __do_not_inline, __region, __defs_ty, __result, __attrs, __loc,) = (defs, do_not_inline, region, ty.inputs, result, alloc::vec::Vec::new(), p.opt_loc()?,);
         let op = ExpressionOp { do_not_inline: __do_not_inline, defs_ty: __defs_ty, ..Default::default() };
-        let state = ExpressionOp::state(p, ExpressionOpParts { defs: __defs, region: __region, result: __result }, __attrs, __loc);
+        let state = ExpressionOp::state(ExpressionOpParts { defs: __defs, region: __region, result: __result }.typed(p), __attrs, __loc);
         Ok((op, state))
     }
 }

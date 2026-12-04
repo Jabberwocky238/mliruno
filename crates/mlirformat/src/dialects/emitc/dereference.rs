@@ -54,7 +54,7 @@ impl<'a> Parse<'a> for DereferenceOp<'a> {
         };
         let (__pointer, __pointer_ty, __result, __attrs, __loc,) = (pointer, pointer_ty, result, attrs, p.opt_loc()?,);
         let op = DereferenceOp { pointer_ty: __pointer_ty, ..Default::default() };
-        let state = DereferenceOp::state(p, DereferenceOpParts { pointer: __pointer, result: __result }, __attrs, __loc);
+        let state = DereferenceOp::state(DereferenceOpParts { pointer: __pointer, result: __result }.typed(p), __attrs, __loc);
         Ok((op, state))
     }
 }

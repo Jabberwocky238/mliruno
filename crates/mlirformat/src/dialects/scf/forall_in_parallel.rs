@@ -42,7 +42,7 @@ impl<'a> Parse<'a> for InParallelOp<'a> {
         let mut op = InParallelOp::default();
         let attrs = op.take_inherent(dict);
         let loc = p.opt_loc()?;
-        let state = InParallelOp::state(p, InParallelOpParts { region, __lifetime: core::marker::PhantomData }, attrs, loc);
+        let state = InParallelOp::state(InParallelOpParts { region, __lifetime: core::marker::PhantomData }.typed(p), attrs, loc);
         Ok((op, state))
     }
 }

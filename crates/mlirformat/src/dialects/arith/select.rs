@@ -78,7 +78,7 @@ impl<'a> Parse<'a> for Select<'a> {
         let (condition_ty, result) = if p.eat(",") { (first, p.ty()?) } else { (Type::I1, first) };
         let (__condition, __true_value, __false_value, __condition_ty, __result, __attrs, __loc,) = (condition, true_value, false_value, condition_ty, result, attrs, p.opt_loc()?,);
         let op = Select { ..Default::default() };
-        let state = Select::state(p, SelectParts { condition: __condition, true_value: __true_value, false_value: __false_value, condition_ty: __condition_ty, result: __result }, __attrs, __loc);
+        let state = Select::state(SelectParts { condition: __condition, true_value: __true_value, false_value: __false_value, condition_ty: __condition_ty, result: __result }.typed(p), __attrs, __loc);
         Ok((op, state))
     }
 }

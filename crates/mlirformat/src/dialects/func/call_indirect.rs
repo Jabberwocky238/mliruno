@@ -48,7 +48,7 @@ impl<'a> Parse<'a> for CallIndirect<'a> {
         let (arg_types, results) = (ty.inputs.clone(), ty.results.clone());
         let (__callee, __callee_operands, __callee_ty, __arg_types, __results, __attrs, __loc,) = (callee, callee_operands, Type::Function(alloc::boxed::Box::new(ty)), arg_types, results, attrs, p.opt_loc()?,);
         let op = CallIndirect { ..Default::default() };
-        let state = CallIndirect::state(p, CallIndirectParts { callee: __callee, callee_operands: __callee_operands, callee_ty: __callee_ty, arg_types: __arg_types, results: __results }, __attrs, __loc);
+        let state = CallIndirect::state(CallIndirectParts { callee: __callee, callee_operands: __callee_operands, callee_ty: __callee_ty, arg_types: __arg_types, results: __results }.typed(p), __attrs, __loc);
         Ok((op, state))
     }
 }

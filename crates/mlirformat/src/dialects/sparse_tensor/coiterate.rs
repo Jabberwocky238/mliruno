@@ -158,7 +158,7 @@ impl<'a> Parse<'a> for CoIterateOp<'a> {
         let crd_used_lvls = Attribute::Int { lit: Str::Owned(format!("{used}")), ty: Some(Type::int(64)) };
         let (__iter_spaces, __init_args, __crd_used_lvls, __cases, __case_regions, __iter_spaces_ty, __init_args_ty, __results, __attrs, __loc,) = (iter_spaces, init_args, crd_used_lvls, Attribute::Array(cases), case_regions, iter_spaces_ty, results.clone(), results, attrs, p.opt_loc()?,);
         let op = CoIterateOp { crd_used_lvls: __crd_used_lvls, cases: __cases, ..Default::default() };
-        let state = CoIterateOp::state(p, CoIterateOpParts { iter_spaces: __iter_spaces, init_args: __init_args, case_regions: __case_regions, iter_spaces_ty: __iter_spaces_ty, init_args_ty: __init_args_ty, results: __results }, __attrs, __loc);
+        let state = CoIterateOp::state(CoIterateOpParts { iter_spaces: __iter_spaces, init_args: __init_args, case_regions: __case_regions, iter_spaces_ty: __iter_spaces_ty, init_args_ty: __init_args_ty, results: __results }.typed(p), __attrs, __loc);
         Ok((op, state))
     }
 }

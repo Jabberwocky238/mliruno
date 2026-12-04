@@ -82,7 +82,7 @@ impl<'a> Parse<'a> for CanonicalLoopOp<'a> {
         let cli_ty = Type::from_text("!omp.cli").or_else(|e| p.err(e.msg))?.owned();
         let (__trip_count, __cli, __region, __trip_count_ty, __cli_ty, __attrs, __loc,) = (trip_count, cli, region, trip_count_ty, cli_ty, attrs, p.opt_loc()?,);
         let op = CanonicalLoopOp { ..Default::default() };
-        let state = CanonicalLoopOp::state(p, CanonicalLoopOpParts { trip_count: __trip_count, cli: __cli, region: __region, trip_count_ty: __trip_count_ty, cli_ty: __cli_ty }, __attrs, __loc);
+        let state = CanonicalLoopOp::state(CanonicalLoopOpParts { trip_count: __trip_count, cli: __cli, region: __region, trip_count_ty: __trip_count_ty, cli_ty: __cli_ty }.typed(p), __attrs, __loc);
         Ok((op, state))
     }
 }

@@ -66,7 +66,7 @@ impl<'a> Parse<'a> for FromPtrOp<'a> {
         };
         let (__ptr, __metadata, __ptr_ty, __metadata_ty, __result, __attrs, __loc,) = (ptr, metadata, ptr_ty, metadata_ty, result, attrs, p.opt_loc()?,);
         let op = FromPtrOp { metadata_ty: __metadata_ty, ..Default::default() };
-        let state = FromPtrOp::state(p, FromPtrOpParts { ptr: __ptr, metadata: __metadata, ptr_ty: __ptr_ty, result: __result }, __attrs, __loc);
+        let state = FromPtrOp::state(FromPtrOpParts { ptr: __ptr, metadata: __metadata, ptr_ty: __ptr_ty, result: __result }.typed(p), __attrs, __loc);
         Ok((op, state))
     }
 }

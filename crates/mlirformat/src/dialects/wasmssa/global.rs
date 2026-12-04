@@ -87,7 +87,7 @@ impl<'a> Parse<'a> for GlobalOp<'a> {
         let initializer = if p.at(b'{') { p.region()? } else { p.empty_region() };
         let (__sym_name, __type_, __is_mutable, __exported, __initializer, __attrs, __loc,) = (sym_name, type_, is_mutable, exported, initializer, Vec::new(), p.opt_loc()?,);
         let op = GlobalOp { sym_name: __sym_name, type_: __type_, is_mutable: __is_mutable, exported: __exported, ..Default::default() };
-        let state = GlobalOp::state(p, GlobalOpParts { initializer: __initializer, __lifetime: core::marker::PhantomData }, __attrs, __loc);
+        let state = GlobalOp::state(GlobalOpParts { initializer: __initializer, __lifetime: core::marker::PhantomData }.typed(p), __attrs, __loc);
         Ok((op, state))
     }
 }

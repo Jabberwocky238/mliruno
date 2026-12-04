@@ -106,7 +106,7 @@ impl<'a> Parse<'a> for Shuffle<'a> {
         let mask = Attribute::DenseArray { ty: Type::int(Self::MASK_BITS), values: values.into() };
         let (__v1, __v2, __mask, __v1_ty, __v2_ty, __vector, __attrs, __loc,) = (v1, v2, mask, v1_ty, v2_ty, vector, attrs, p.opt_loc()?,);
         let op = Shuffle { mask: __mask, ..Default::default() };
-        let state = Shuffle::state(p, ShuffleParts { v1: __v1, v2: __v2, v1_ty: __v1_ty, v2_ty: __v2_ty, vector: __vector }, __attrs, __loc);
+        let state = Shuffle::state(ShuffleParts { v1: __v1, v2: __v2, v1_ty: __v1_ty, v2_ty: __v2_ty, vector: __vector }.typed(p), __attrs, __loc);
         Ok((op, state))
     }
 }

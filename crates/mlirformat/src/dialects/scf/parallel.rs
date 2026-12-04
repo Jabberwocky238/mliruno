@@ -130,7 +130,7 @@ impl<'a> Parse<'a> for ParallelOp<'a> {
         let attrs = op.take_inherent(dict);
         let loc = p.opt_loc()?;
         let parts = ParallelOpParts { lower_bound: lbs, upper_bound: ubs, step: steps, init_vals: inits, region, lower_bound_ty: Type::Index, upper_bound_ty: Type::Index, step_ty: Type::Index, init_vals_ty: results.clone(), results };
-        let state = ParallelOp::state(p, parts, attrs, loc);
+        let state = ParallelOp::state(parts.typed(p), attrs, loc);
         Ok((op, state))
     }
 }

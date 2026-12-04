@@ -37,7 +37,7 @@ impl<'a> Parse<'a> for LoopOp<'a> {
         let (loop_control, results, body) = structured(p, "spirv.loop_control")?;
         let (__loop_control, __body, __results, __attrs, __loc,) = (loop_control, body, results, Vec::new(), p.opt_loc()?,);
         let op = LoopOp { loop_control: __loop_control, ..Default::default() };
-        let state = LoopOp::state(p, LoopOpParts { body: __body, results: __results }, __attrs, __loc);
+        let state = LoopOp::state(LoopOpParts { body: __body, results: __results }.typed(p), __attrs, __loc);
         Ok((op, state))
     }
 }

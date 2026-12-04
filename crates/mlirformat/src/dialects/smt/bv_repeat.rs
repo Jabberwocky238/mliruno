@@ -56,7 +56,7 @@ impl<'a> Parse<'a> for RepeatOp<'a> {
         };
         let (__input, __input_ty, __result, __attrs, __loc,) = (input, input_ty, result, attrs, p.opt_loc()?,);
         let op = RepeatOp { ..Default::default() };
-        let state = RepeatOp::state(p, RepeatOpParts { input: __input, input_ty: __input_ty, result: __result }, __attrs, __loc);
+        let state = RepeatOp::state(RepeatOpParts { input: __input, input_ty: __input_ty, result: __result }.typed(p), __attrs, __loc);
         Ok((op, state))
     }
 }

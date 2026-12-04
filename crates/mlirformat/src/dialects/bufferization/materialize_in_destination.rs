@@ -87,7 +87,7 @@ impl<'a> Parse<'a> for MaterializeInDestination<'a> {
         let [source_ty, dest_ty]: [Type<'_>; 2] = ft.inputs.try_into().or_else(|_| p.err("materialize_in_destination 要两个操作数类型"))?;
         let (__source, __dest, __restrict, __writable, __source_ty, __dest_ty, __result, __attrs, __loc,) = (source, dest, restrict, writable, source_ty, dest_ty, ft.results, attrs, p.opt_loc()?,);
         let op = MaterializeInDestination { restrict: __restrict, writable: __writable, ..Default::default() };
-        let state = MaterializeInDestination::state(p, MaterializeInDestinationParts { source: __source, dest: __dest, source_ty: __source_ty, dest_ty: __dest_ty, result: __result }, __attrs, __loc);
+        let state = MaterializeInDestination::state(MaterializeInDestinationParts { source: __source, dest: __dest, source_ty: __source_ty, dest_ty: __dest_ty, result: __result }.typed(p), __attrs, __loc);
         Ok((op, state))
     }
 }

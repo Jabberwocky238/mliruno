@@ -63,7 +63,7 @@ impl<'a> Parse<'a> for LocalOp<'a> {
         };
         let (__type_, __result, __attrs, __loc,) = (Attribute::Type(t), result, attrs, p.opt_loc()?,);
         let op = LocalOp { type_: __type_, ..Default::default() };
-        let state = LocalOp::state(p, LocalOpParts { result: __result }, __attrs, __loc);
+        let state = LocalOp::state(LocalOpParts { result: __result }.typed(p), __attrs, __loc);
         Ok((op, state))
     }
 }

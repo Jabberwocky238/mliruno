@@ -92,7 +92,7 @@ impl<'a> Parse<'a> for DmaStartOp<'a> {
         operands.extend(stride);
         let (__operands, __operands_ty, __attrs, __loc,) = (operands, operands_ty, attrs, p.opt_loc()?,);
         let op = DmaStartOp { ..Default::default() };
-        let state = DmaStartOp::state(p, DmaStartOpParts { operands: __operands, operands_ty: __operands_ty }, __attrs, __loc);
+        let state = DmaStartOp::state(DmaStartOpParts { operands: __operands, operands_ty: __operands_ty }.typed(p), __attrs, __loc);
         Ok((op, state))
     }
 }

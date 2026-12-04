@@ -91,7 +91,7 @@ impl<'a> Parse<'a> for ConstShapeOp<'a> {
         let shape = Attribute::Builtin { name: Str::Borrowed("dense"), body: Str::Owned(body), ty: Some(ty) };
         let (__shape, __result, __attrs, __loc,) = (shape, result, attrs, p.opt_loc()?,);
         let op = ConstShapeOp { shape: __shape, ..Default::default() };
-        let state = ConstShapeOp::state(p, ConstShapeOpParts { result: __result }, __attrs, __loc);
+        let state = ConstShapeOp::state(ConstShapeOpParts { result: __result }.typed(p), __attrs, __loc);
         Ok((op, state))
     }
 }

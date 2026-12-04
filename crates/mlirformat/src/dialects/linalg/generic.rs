@@ -153,7 +153,7 @@ impl<'a> Parse<'a> for Generic<'a> {
         let result_tensors = if p.eat("->") { p.results_ty()? } else { Vec::new() };
         let (__inputs, __outputs, __indexing_maps, __iterator_types, __doc, __library_call, __region, __inputs_ty, __outputs_ty, __result_tensors, __attrs, __loc,) = (inputs, outputs, indexing_maps, iterator_types, doc, library_call, region, inputs_ty, outputs_ty, result_tensors, attrs, p.opt_loc()?,);
         let op = Generic { indexing_maps: __indexing_maps, iterator_types: __iterator_types, doc: __doc, library_call: __library_call, ..Default::default() };
-        let state = Generic::state(p, GenericParts { inputs: __inputs, outputs: __outputs, region: __region, inputs_ty: __inputs_ty, outputs_ty: __outputs_ty, result_tensors: __result_tensors }, __attrs, __loc);
+        let state = Generic::state(GenericParts { inputs: __inputs, outputs: __outputs, region: __region, inputs_ty: __inputs_ty, outputs_ty: __outputs_ty, result_tensors: __result_tensors }.typed(p), __attrs, __loc);
         Ok((op, state))
     }
 }
