@@ -238,6 +238,21 @@ pub fn generic_props<'a>(format: &FormatSpec, properties: Option<Attribute<'a>>,
     Ok((props, attrs))
 }
 
+/// `(rank, count)` when the memref operand group `memref` of `op` (one value) has a ranked memref
+/// type whose rank is not the number of values of the operand group `indices`; the shared check of
+/// ops indexing a memref (memref, vector, nvgpu, amdgpu, x86)
+pub fn index_count_mismatch<'a, O: crate::Registry<'a>>(ssa: &SSA<'a, O>, op: OpId, memref: usize, indices: usize) -> Option<(usize, usize)> {
+    let &[m] = ssa.operand_group(op, memref) else { return None };
+    let n = ssa.operand_group(op, indices).len();
+    match ssa.value_type(m) {
+        Type::Shaped(s) if s.kind == ShapedKind::MemRef => {
+            let rank = s.shape.as_ref()?.len();
+            (rank != n).then_some((rank, n))
+        }
+        _ => None,
+    }
+}
+
 /// The sizes of the groups `groups` of `n` values: `sizes` where told (`operandSegmentSizes`);
 /// else each `One` one, the rest shared evenly by the optional and variadic ones (one of them takes
 /// it all; several take as much each: ODS's `SameVariadic*Size`). `None`: they cannot make `n`.
