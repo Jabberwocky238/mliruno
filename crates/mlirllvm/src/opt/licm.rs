@@ -10,16 +10,20 @@
 //! undefined: no division by what may be zero) or the loop surely runs it.
 //!
 //! Loops are first put in `LoopSimplify` form ([`super::loopsimplify`]); then only those it
-//! made so (a preheader, one latch, exits only it leads to) are looked at. Not (yet): sinking
-//! into exits, promoting memory to registers, reassociation.
+//! made so (a preheader, one latch, exits only it leads to) are looked at. An invariant index
+//! of a `getelementptr` of one with variant ones is moved inward (LLVM's `hoistGEP`). Not
+//! (yet): sinking into exits, promoting memory to registers, other reassociation.
 
+use alloc::collections::BTreeSet;
+use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
 use super::dom::DomTree;
-use super::loops::Loops;
+use super::known::known;
+use super::loops::{Loop, Loops};
 use super::{Context, FunctionPass};
-use crate::ir::{BinOp, BlockId, Function, Inst, InstId, Op, Value};
+use crate::ir::{BinOp, BlockId, Function, GepFlags, Inst, InstId, Op, Value};
 
 pub struct Licm;
 
@@ -202,6 +206,7 @@ fn hoist(f: &mut Function, dt: &DomTree, loops: &Loops, k: usize) -> bool {
     // the blocks every way round the loop passes: those dominating each block that leaves it
     let exiting: Vec<BlockId> = l.blocks.iter().copied().filter(|&b| f.successors(b).iter().any(|&s| !l.contains(s))).collect();
     let mut changed = false;
+    let mut names = None;
     for &b in &l.blocks {
         if loops.loop_of(b) != Some(k) {
             continue;
@@ -225,12 +230,68 @@ fn hoist(f: &mut Function, dt: &DomTree, loops: &Loops, k: usize) -> bool {
                 changed = true;
                 continue;
             }
+            if hoist_gep(f, l, &mut at, pre, b, i, &mut names) {
+                changed = true;
+                continue;
+            }
             if may_throw(f.inst(i)) {
                 thrown = true;
             }
         }
     }
     changed
+}
+
+/// LLVM's `hoistGEP`: `gep (gep inv, var), inv'` as `gep (gep inv, inv'), var`, the inner one
+/// before the loop (`invariant.gep`); in bounds if both were and every index is known not
+/// negative.
+fn hoist_gep(f: &mut Function, l: &Loop, at: &mut Vec<Option<BlockId>>, pre: BlockId, b: BlockId, i: InstId, names: &mut Option<BTreeSet<String>>) -> bool {
+    let inst = f.inst(i);
+    let Op::Gep { elem, flags } = &inst.op else { return false };
+    if inst.args[1..].iter().all(|a| matches!(a, Value::Const(_))) {
+        return false;
+    }
+    let Value::Inst(src) = inst.args[0] else { return false };
+    let invariant = |v: &Value| match v {
+        Value::Inst(d) => at[d.0 as usize].is_none_or(|db| !l.contains(db)),
+        _ => true,
+    };
+    let s = f.inst(src);
+    let Op::Gep { elem: src_elem, flags: src_flags } = &s.op else { return false };
+    if at[src.0 as usize].is_none_or(|sb| !l.contains(sb)) || !invariant(&s.args[0]) || !inst.args[1..].iter().all(invariant) || s.args[1..].iter().all(invariant) {
+        return false;
+    }
+    let uses = f.walk().map(|(_, u)| f.inst(u).args.iter().filter(|a| **a == Value::Inst(src)).count()).sum::<usize>();
+    if uses != 1 {
+        return false;
+    }
+    let non_negative = |v: &Value| known(f, v, 0).sign_bit_zero();
+    let inbounds = flags.inbounds && src_flags.inbounds && s.args[1..].iter().all(non_negative) && inst.args[1..].iter().all(non_negative);
+    let flags = GepFlags { inbounds, ..Default::default() };
+    let (elem, src_elem) = (elem.clone(), src_elem.clone());
+    let (ty, base, outer, inner) = (inst.ty.clone(), s.args[0].clone(), inst.args[1..].to_vec(), s.args[1..].to_vec());
+    let names = names.get_or_insert_with(|| f.names());
+    let name = f.unique_name("invariant.gep", names);
+    let new_src = f.new_inst(Inst { op: Op::Gep { elem, flags }, ty: ty.clone(), args: [vec![base], outer].concat(), name: Some(name) });
+    let t = f.terminator(pre).expect("a terminator");
+    let pos = f.block(pre).insts.iter().position(|&x| x == t).expect("in its block");
+    f.block_mut(pre).insts.insert(pos, new_src);
+    let name = f.unique_name("gep", names);
+    let new = f.new_inst(Inst { op: Op::Gep { elem: src_elem, flags }, ty, args: [vec![Value::Inst(new_src)], inner].concat(), name: Some(name) });
+    let pos = f.block(b).insts.iter().position(|&x| x == i).expect("in its block");
+    f.block_mut(b).insts.insert(pos, new);
+    at.resize(f.insts.len(), None);
+    at[new_src.0 as usize] = Some(pre);
+    at[new.0 as usize] = Some(b);
+    f.replace_all_uses(&Value::Inst(i), &Value::Inst(new));
+    for (x, xb) in [(i, b), (src, at[src.0 as usize].expect("in the loop"))] {
+        f.remove(xb, x);
+        if let Some(n) = f.inst_mut(x).name.take() {
+            names.remove(&n);
+        }
+        at[x.0 as usize] = None;
+    }
+    true
 }
 
 #[cfg(test)]
@@ -240,6 +301,11 @@ mod tests {
     #[test]
     fn hoists() {
         check("licm", include_str!("../../tests/opt/licm/hoist.ll"), include_str!("../../tests/opt/licm/hoist.expected.ll"));
+    }
+
+    #[test]
+    fn hoist_gep() {
+        check("licm", include_str!("../../tests/opt/licm/gep.ll"), include_str!("../../tests/opt/licm/gep.expected.ll"));
     }
 
     #[test]
