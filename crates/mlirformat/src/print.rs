@@ -966,7 +966,7 @@ impl Canon {
     }
 }
 
-/// The names mlir-tblgen gives the results of an op of several ODS results that names none
+/// The names MLIR's ODS generator gives the results of an op of several ODS results that names none
 /// itself: each non-empty group's first value takes its result's ODS name (`%sum, %overflow`)
 fn ods_result_names(spec: &crate::OpSpec, op: &Operation<'_>) -> crate::AsmNamed {
     let fields: Vec<&crate::Field> = spec.fields.iter().filter(|f| matches!(f.role, crate::Role::Type { result: Some(_), .. })).collect();

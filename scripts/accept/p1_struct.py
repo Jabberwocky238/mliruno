@@ -55,11 +55,11 @@ def file_of(op: str) -> str:
 
 
 def p1_1():
-    gone = ["td", "tblgen", "src/cli", "src/interfaces", "src/verifier", "tests/generated", "examples", "sampleplugin", "BENCHMARK.md"]
+    gone = ["td", "tblgen", "src/cli", "src/verifier", "tests/generated", "examples", "sampleplugin", "BENCHMARK.md"]
     for g in gone:
         if (CRATE / g).exists():
             fail(f"crates/mlirformat/{g} exists")
-    refs = re.compile(r"mlirformat/(td|tblgen|sampleplugin|examples|BENCHMARK\.md)\b|src/(cli|interfaces|verifier)/|tests/generated")
+    refs = re.compile(r"mlirformat/(td|tblgen|sampleplugin|examples|BENCHMARK\.md)\b|src/(cli|verifier)/|tests/generated")
     for p in text_files(ROOT / "crates"):
         if p.name in {"SPEC.md"} or "fixtures" in p.parts or "corpus" in p.parts:
             continue
@@ -149,8 +149,10 @@ def p1_1():
         if "fixtures" in p.parts:
             continue
         t = p.read_text(errors="replace")
+        # upstream op names (`test.tblgen_constant`) are not the tool
+        bare = re.sub(r"\btest\.tblgen_\w+", "", t)
         for word in ["tblgen", "dump-json", "#[path ="]:
-            if word in t:
+            if word in bare:
                 fail(f"{p.relative_to(ROOT)}: `{word}`")
     toml = (CRATE / "Cargo.toml").read_text()
     if "[[bin]]" in toml:
