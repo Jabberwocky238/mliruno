@@ -360,117 +360,156 @@ impl<'r, 'a, O: Registry> Rewriter<'r, 'a, O> {
     }
 }
 
-/// A rewrite: on op `op` it changes the IR through the rewriter and says whether it did. A function
-/// pointer, not a trait object.
-pub type Apply<'a, O> = for<'r> fn(&mut Rewriter<'r, 'a, O>, OpId) -> bool;
+/// A rewrite pattern: a type, its name, how much it gains, which ops it is for and the rewrite
+/// (upstream `RewritePattern`). No function pointer: a set of patterns is a type as well.
+pub trait Pattern<'a, O> {
+    const NAME: &'static str;
+    /// Among the patterns for an op, those of more benefit are tried first
+    const BENEFIT: u16 = 1;
 
-/// A rewrite pattern: what it applies to, how much it gains, and the rewrite
-pub struct Pattern<'a, O> {
-    name: &'static str,
-    /// Whether the op is one the pattern is for (`None`: any op)
-    root: Option<fn(&O) -> bool>,
-    benefit: u16,
-    apply: Apply<'a, O>,
+    /// Whether the pattern is for `op` (a pattern for the ops `T` says
+    /// `Contains::<T>::as_op(op).is_some()`; the default: any op)
+    #[inline]
+    fn matches(op: &O) -> bool {
+        let _ = op;
+        true
+    }
+
+    /// Changes the IR through the rewriter at `op`; whether it did
+    fn apply(r: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool;
 }
 
-impl<'a, O> Clone for Pattern<'a, O> {
-    fn clone(&self) -> Self {
-        *self
+/// A set of patterns: `()`, a pattern and the rest `(P, Rest)`, or two sets `BothPatterns<A, B>`. Its
+/// patterns are numbered `0..LEN` in the order the type lists them, but that order is not the
+/// order they are tried in: a [`Selection`] orders them by benefit, then by name.
+pub trait Patterns<'a, O> {
+    const LEN: usize;
+
+    fn name(i: usize) -> &'static str;
+
+    fn benefit(i: usize) -> u16;
+
+    fn matches(i: usize, op: &O) -> bool;
+
+    fn apply(i: usize, r: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool;
+}
+
+impl<'a, O> Patterns<'a, O> for () {
+    const LEN: usize = 0;
+
+    fn name(_: usize) -> &'static str {
+        unreachable!("no pattern in ()")
+    }
+
+    fn benefit(_: usize) -> u16 {
+        unreachable!("no pattern in ()")
+    }
+
+    fn matches(_: usize, _: &O) -> bool {
+        false
+    }
+
+    fn apply(_: usize, _: &mut Rewriter<'_, 'a, O>, _: OpId) -> bool {
+        false
     }
 }
 
-impl<'a, O> Copy for Pattern<'a, O> {}
+impl<'a, O, P: Pattern<'a, O>, Rest: Patterns<'a, O>> Patterns<'a, O> for (P, Rest) {
+    const LEN: usize = 1 + Rest::LEN;
 
-impl<'a, O> core::fmt::Debug for Pattern<'a, O> {
+    #[inline]
+    fn name(i: usize) -> &'static str {
+        if i == 0 { P::NAME } else { Rest::name(i - 1) }
+    }
+
+    #[inline]
+    fn benefit(i: usize) -> u16 {
+        if i == 0 { P::BENEFIT } else { Rest::benefit(i - 1) }
+    }
+
+    #[inline]
+    fn matches(i: usize, op: &O) -> bool {
+        if i == 0 { P::matches(op) } else { Rest::matches(i - 1, op) }
+    }
+
+    #[inline]
+    fn apply(i: usize, r: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        if i == 0 { P::apply(r, op) } else { Rest::apply(i - 1, r, op) }
+    }
+}
+
+/// Two sets of patterns as one
+pub struct BothPatterns<A, B>(core::marker::PhantomData<(A, B)>);
+
+impl<'a, O, A: Patterns<'a, O>, B: Patterns<'a, O>> Patterns<'a, O> for BothPatterns<A, B> {
+    const LEN: usize = A::LEN + B::LEN;
+
+    #[inline]
+    fn name(i: usize) -> &'static str {
+        if i < A::LEN { A::name(i) } else { B::name(i - A::LEN) }
+    }
+
+    #[inline]
+    fn benefit(i: usize) -> u16 {
+        if i < A::LEN { A::benefit(i) } else { B::benefit(i - A::LEN) }
+    }
+
+    #[inline]
+    fn matches(i: usize, op: &O) -> bool {
+        if i < A::LEN { A::matches(i, op) } else { B::matches(i - A::LEN, op) }
+    }
+
+    #[inline]
+    fn apply(i: usize, r: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        if i < A::LEN { A::apply(i, r, op) } else { B::apply(i - A::LEN, r, op) }
+    }
+}
+
+/// The patterns of set `P` a driver tries, in the order it tries them: by benefit (more first),
+/// then by name, so the order the set lists them in changes nothing
+pub struct Selection<'a, O, P> {
+    order: Vec<usize>,
+    _set: core::marker::PhantomData<fn() -> (&'a (), O, P)>,
+}
+
+impl<'a, O, P> core::fmt::Debug for Selection<'a, O, P> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("Pattern").field("name", &self.name).field("benefit", &self.benefit).finish_non_exhaustive()
+        f.debug_struct("Selection").field("order", &self.order).finish()
     }
 }
 
-fn holds<T, O: Contains<T>>(op: &O) -> bool {
-    op.as_op().is_some()
-}
-
-impl<'a, O: Registry> Pattern<'a, O> {
-    /// A pattern for the ops `T`
-    pub fn on<T>(name: &'static str, apply: Apply<'a, O>) -> Self
-    where
-        O: Contains<T>,
-    {
-        Self { name, root: Some(holds::<T, O>), benefit: 1, apply }
+impl<'a, O: Registry, P: Patterns<'a, O>> Selection<'a, O, P> {
+    /// Every pattern of the set
+    pub fn all() -> Self {
+        Self::filtered(|_| true)
     }
 
-    /// A pattern for any op
-    pub fn any(name: &'static str, apply: Apply<'a, O>) -> Self {
-        Self { name, root: None, benefit: 1, apply }
-    }
-
-    /// With benefit `b`: among the patterns for an op, those of more benefit are tried first
-    pub fn benefit(mut self, b: u16) -> Self {
-        self.benefit = b;
-        self
-    }
-
-    #[inline]
-    pub fn name(&self) -> &'static str {
-        self.name
-    }
-
-    #[inline]
-    fn matches(&self, op: &O) -> bool {
-        self.root.is_none_or(|r| r(op))
-    }
-}
-
-/// A set of patterns, kept by benefit (more first; equal ones in the order they were added)
-#[derive(Debug, Clone)]
-pub struct PatternSet<'a, O> {
-    patterns: Vec<Pattern<'a, O>>,
-}
-
-impl<'a, O> Default for PatternSet<'a, O> {
-    fn default() -> Self {
-        Self { patterns: Vec::new() }
-    }
-}
-
-impl<'a, O: Registry> PatternSet<'a, O> {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn add(&mut self, p: Pattern<'a, O>) -> &mut Self {
-        let at = self.patterns.iter().position(|q| q.benefit < p.benefit).unwrap_or(self.patterns.len());
-        self.patterns.insert(at, p);
-        self
-    }
-
-    pub fn extend(&mut self, other: PatternSet<'a, O>) -> &mut Self {
-        for p in other.patterns {
-            self.add(p);
-        }
-        self
-    }
-
-    /// Keeps the patterns `keep` takes (by name: upstream's `disable-patterns` / `enable-patterns`)
-    pub fn retain(&mut self, mut keep: impl FnMut(&Pattern<'a, O>) -> bool) {
-        self.patterns.retain(|p| keep(p));
-    }
-
-    #[inline]
-    pub fn is_empty(&self) -> bool {
-        self.patterns.is_empty()
+    /// The patterns whose name `keep` takes (upstream's `disable-patterns` / `enable-patterns`)
+    pub fn filtered(mut keep: impl FnMut(&str) -> bool) -> Self {
+        let mut order: Vec<usize> = (0..P::LEN).filter(|i| keep(P::name(*i))).collect();
+        order.sort_by(|a, b| P::benefit(*b).cmp(&P::benefit(*a)).then_with(|| P::name(*a).cmp(P::name(*b))));
+        Self { order, _set: core::marker::PhantomData }
     }
 
     #[inline]
     pub fn len(&self) -> usize {
-        self.patterns.len()
+        self.order.len()
     }
 
-    /// Tries the patterns for `op` by benefit until one applies; whether one did
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.order.is_empty()
+    }
+
+    /// The names, in the order the patterns are tried
+    pub fn names(&self) -> Vec<&'static str> {
+        self.order.iter().map(|i| P::name(*i)).collect()
+    }
+
+    /// Tries the patterns for `op` in order until one applies; whether one did
     fn apply_one(&self, r: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
-        for p in &self.patterns {
-            if p.matches(r.ssa.op(op)) && (p.apply)(r, op) {
+        for &i in &self.order {
+            if P::matches(i, r.ssa.op(op)) && P::apply(i, r, op) {
                 return true;
             }
         }
@@ -531,7 +570,7 @@ impl Worklist {
 
 /// Applies `patterns` to the ops inside `root` (not `root` itself) until none applies, as
 /// upstream's `applyPatternsGreedily` on its regions. Whether anything changed.
-pub fn apply_greedily<'a, O: Registry>(ssa: &mut SSA<'a, O>, root: OpId, patterns: &PatternSet<'a, O>, config: &GreedyConfig) -> Result<bool, NotConverged> {
+pub fn apply_greedily<'a, O: Registry, P: Patterns<'a, O>>(ssa: &mut SSA<'a, O>, root: OpId, patterns: &Selection<'a, O, P>, config: &GreedyConfig) -> Result<bool, NotConverged> {
     let mut changed = false;
     let mut rewrites = 0u64;
     for iteration in 0..config.max_iterations.max(1) {
@@ -600,7 +639,7 @@ pub fn apply_greedily<'a, O: Registry>(ssa: &mut SSA<'a, O>, root: OpId, pattern
 
 /// Applies `patterns` once to each op inside `root`, walking it after what is in it (upstream
 /// `walkAndApplyPatterns`): no worklist, no repetition. Whether anything changed.
-pub fn walk_and_apply<'a, O: Registry>(ssa: &mut SSA<'a, O>, root: OpId, patterns: &PatternSet<'a, O>) -> bool {
+pub fn walk_and_apply<'a, O: Registry, P: Patterns<'a, O>>(ssa: &mut SSA<'a, O>, root: OpId, patterns: &Selection<'a, O, P>) -> bool {
     let mut ops = ssa.postorder(root);
     ops.pop();
     let mut r = Rewriter::new(ssa);

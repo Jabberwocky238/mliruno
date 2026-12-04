@@ -4,7 +4,8 @@
 mod toy;
 
 use mlircontext::{At, BlockId, Error, OperationState, OpId, Str, Type, ValueId, SSA};
-use mlirpass::{apply_greedily, walk_and_apply, Change, Dominance, GreedyConfig, Options, PassInfo, Passes, Pattern, PatternSet, Rewriter};
+use mlircontext::Contains;
+use mlirpass::{apply_greedily, check_unique, parse, walk_and_apply, BothPatterns, Change, Dominance, GreedyConfig, Options, Pass, PassManager, Pattern, Rewriter, Selection, Verify};
 use moremath::{Executor, ThreadMulti, ThreadSingle};
 use toy::*;
 
@@ -72,18 +73,46 @@ fn show(ssa: &Ir<'_>, b: BlockId) -> String {
         .join("; ")
 }
 
-fn fold_add<'r, 'a>(r: &mut Rewriter<'r, 'a, Toy<'a>>, op: OpId) -> bool {
-    let ssa = r.ssa();
-    let c = |v| ssa.defining_op(v).and_then(|d| ssa.get::<Const>(d)).map(|c| c.value);
-    let (Some(a), Some(b)) = (c(ssa.operand(op, 0)), c(ssa.operand(op, 1))) else { return false };
-    r.replace_with(op, Const { value: a + b }, OperationState::default().result(i64()));
-    true
+/// Folds `toy.add` of two constants into one
+struct FoldAdd;
+
+impl<'a> Pattern<'a, Toy<'a>> for FoldAdd {
+    const NAME: &'static str = "fold-add";
+
+    fn matches(op: &Toy<'a>) -> bool {
+        Contains::<Add>::as_op(op).is_some()
+    }
+
+    fn apply(r: &mut Rewriter<'_, 'a, Toy<'a>>, op: OpId) -> bool {
+        let ssa = r.ssa();
+        let c = |v| ssa.defining_op(v).and_then(|d| ssa.get::<Const>(d)).map(|c| c.value);
+        let (Some(a), Some(b)) = (c(ssa.operand(op, 0)), c(ssa.operand(op, 1))) else { return false };
+        r.replace_with(op, Const { value: a + b }, OperationState::default().result(i64()));
+        true
+    }
 }
 
-fn folds<'a>() -> PatternSet<'a, Toy<'a>> {
-    let mut ps = PatternSet::new();
-    ps.add(Pattern::on::<Add>("fold-add", fold_add));
-    ps
+/// Any `toy.add` becomes 0, before folding (more benefit)
+struct ToZero;
+
+impl<'a> Pattern<'a, Toy<'a>> for ToZero {
+    const NAME: &'static str = "to-zero";
+    const BENEFIT: u16 = 2;
+
+    fn matches(op: &Toy<'a>) -> bool {
+        Contains::<Add>::as_op(op).is_some()
+    }
+
+    fn apply(r: &mut Rewriter<'_, 'a, Toy<'a>>, op: OpId) -> bool {
+        r.replace_with(op, Const { value: 0 }, OperationState::default().result(i64()));
+        true
+    }
+}
+
+type Folds = (FoldAdd, ());
+
+fn folds<'a>() -> Selection<'a, Toy<'a>, Folds> {
+    Selection::all()
 }
 
 #[test]
@@ -158,34 +187,43 @@ fn greedy_bottom_up_and_with_a_rewrite_limit() {
 }
 
 #[test]
-fn patterns_are_tried_by_benefit() {
-    fn to_zero<'r, 'a>(r: &mut Rewriter<'r, 'a, Toy<'a>>, op: OpId) -> bool {
-        r.replace_with(op, Const { value: 0 }, OperationState::default().result(i64()));
-        true
-    }
-    let mut ps = folds();
-    ps.add(Pattern::on::<Add>("to-zero", to_zero).benefit(2));
-    assert_eq!(ps.len(), 2);
+fn patterns_are_tried_by_benefit_whatever_the_order_of_the_set() {
+    let one: Selection<'_, Toy<'_>, (FoldAdd, (ToZero, ()))> = Selection::all();
+    let other: Selection<'_, Toy<'_>, (ToZero, (FoldAdd, ()))> = Selection::all();
+    let both: Selection<'_, Toy<'_>, BothPatterns<Folds, (ToZero, ())>> = Selection::all();
+    assert_eq!(one.names(), ["to-zero", "fold-add"]);
+    assert_eq!(other.names(), one.names());
+    assert_eq!(both.names(), one.names());
     let mut ssa = Ir::new();
     let (m, entries) = module(&mut ssa, &["f"]);
     sums(&mut ssa, entries[0]);
-    apply_greedily(&mut ssa, m, &ps, &GreedyConfig::default()).unwrap();
+    apply_greedily(&mut ssa, m, &other, &GreedyConfig::default()).unwrap();
     assert_eq!(show(&ssa, entries[0]), "const 0; ret");
-    ps.retain(|p| p.name() != "to-zero");
-    assert_eq!(ps.len(), 1);
+    let without: Selection<'_, Toy<'_>, (FoldAdd, (ToZero, ()))> = Selection::filtered(|n| n != "to-zero");
+    assert_eq!(without.names(), ["fold-add"]);
 }
 
-#[test]
-fn a_pattern_that_never_settles_does_not_converge() {
-    /// Changes the function around the constant each time: the function is the root, never
-    /// visited again in the same round, so each round finds the constant to change anew
-    fn touch_root<'r, 'a>(r: &mut Rewriter<'r, 'a, Toy<'a>>, op: OpId) -> bool {
+/// Changes the function around the constant each time: the function is the root, never
+/// visited again in the same round, so each round finds the constant to change anew
+struct TouchRoot;
+
+impl<'a> Pattern<'a, Toy<'a>> for TouchRoot {
+    const NAME: &'static str = "touch-root";
+
+    fn matches(op: &Toy<'a>) -> bool {
+        Contains::<Const>::as_op(op).is_some()
+    }
+
+    fn apply(r: &mut Rewriter<'_, 'a, Toy<'a>>, op: OpId) -> bool {
         let f = r.ssa().parent_op(op).unwrap();
         r.modify(f, |ssa| ssa.set_loc(f, None));
         true
     }
-    let mut ps = PatternSet::new();
-    ps.add(Pattern::on::<Const>("touch-root", touch_root));
+}
+
+#[test]
+fn a_pattern_that_never_settles_does_not_converge() {
+    let ps: Selection<'_, Toy<'_>, (TouchRoot, ())> = Selection::all();
     let mut ssa = Ir::new();
     let (_, entries) = module(&mut ssa, &["f"]);
     let v = konst(&mut ssa, At::End(entries[0]), 1);
@@ -205,60 +243,77 @@ fn walk_applies_once_inside_out() {
     assert_eq!(show(&ssa, entries[0]), "const 1; const 2; const 3; const 99; const 3; const 6; ret");
 }
 
-fn fold_pass<'a, X: Executor + Sync>(ssa: &mut Ir<'a>, op: OpId, o: &Options<'_>, _: &X) -> Result<(), Error> {
-    let config = GreedyConfig { max_iterations: o.value("max-iterations", 10)?, ..GreedyConfig::default() };
-    apply_greedily(ssa, op, &folds(), &config).map_err(|e| Error(e.to_string()))?;
-    Ok(())
+/// Folds the adds of a function
+struct FoldPass;
+
+impl<'a, X: Executor + Sync> Pass<'a, Toy<'a>, X> for FoldPass {
+    const NAME: &'static str = "fold";
+    const ANCHOR: Option<&'static str> = Some("toy.func");
+    const OPTIONS: &'static [&'static str] = &["max-iterations"];
+
+    fn run(ssa: &mut Ir<'a>, op: OpId, o: &Options<'_>, _: &X) -> Result<(), Error> {
+        let config = GreedyConfig { max_iterations: o.value("max-iterations", 10)?, ..GreedyConfig::default() };
+        apply_greedily(ssa, op, &folds(), &config).map_err(|e| Error(e.to_string()))?;
+        Ok(())
+    }
 }
 
 /// Adds a print of a fresh constant at the end of each function's entry: never valid, by the
 /// verifier below
-fn spoil<'a, X: Executor + Sync>(ssa: &mut Ir<'a>, op: OpId, _: &Options<'_>, _: &X) -> Result<(), Error> {
-    let b = ssa.blocks(ssa.region(op, 0))[0];
-    let v = konst(ssa, At::End(b), 7);
-    let p = ssa.create(Print, OperationState::default().operand(v));
-    ssa.insert(p, At::End(b));
-    Ok(())
+struct Spoil;
+
+impl<'a, X: Executor + Sync> Pass<'a, Toy<'a>, X> for Spoil {
+    const NAME: &'static str = "spoil";
+    const ANCHOR: Option<&'static str> = Some("toy.func");
+
+    fn run(ssa: &mut Ir<'a>, op: OpId, _: &Options<'_>, _: &X) -> Result<(), Error> {
+        let b = ssa.blocks(ssa.region(op, 0))[0];
+        let v = konst(ssa, At::End(b), 7);
+        let p = ssa.create(Print, OperationState::default().operand(v));
+        ssa.insert(p, At::End(b));
+        Ok(())
+    }
 }
 
 /// Each function's entry ends with a terminator
-fn verify<'a>(ssa: &Ir<'a>, root: OpId) -> Result<(), Error> {
-    for f in ssa.preorder(root).filter(|o| ssa.is::<Func<'a>>(*o)) {
-        let b = ssa.blocks(ssa.region(f, 0))[0];
-        if !ssa.last_op(b).is_some_and(|t| ssa.spec(t).traits.set.is_terminator) {
-            return Err(Error("a block without a terminator".into()));
+struct Terminated;
+
+impl<'a> Verify<'a, Toy<'a>> for Terminated {
+    fn verify(ssa: &Ir<'a>, root: OpId) -> Result<(), Error> {
+        for f in ssa.preorder(root).filter(|o| ssa.is::<Func<'a>>(*o)) {
+            let b = ssa.blocks(ssa.region(f, 0))[0];
+            if !ssa.last_op(b).is_some_and(|t| ssa.spec(t).traits.set.is_terminator) {
+                return Err(Error("a block without a terminator".into()));
+            }
         }
+        Ok(())
     }
-    Ok(())
 }
 
-fn passes<'a, X: Executor + Sync>() -> Passes<'a, Toy<'a>, X> {
-    let mut p = Passes::new();
-    p.add(PassInfo { name: "fold", anchor: Some("toy.func"), options: &["max-iterations"], run: fold_pass::<X> });
-    p.add(PassInfo { name: "spoil", anchor: Some("toy.func"), options: &[], run: spoil::<X> });
-    p.set_verify(verify);
-    p
+type Set = (FoldPass, (Spoil, ()));
+
+fn pipeline<'a, X: Executor + Sync>(s: &str) -> Result<PassManager<'a, Toy<'a>, X, Set, Terminated>, Error> {
+    parse::<Toy<'a>, X, Set, Terminated>(s)
 }
 
 #[test]
 fn a_pipeline_reads_and_prints_back() {
-    let p = passes::<ThreadSingle>();
-    let pm = p.parse("toy.module(toy.func(fold{max-iterations=4}, fold))").unwrap();
+    let pm = pipeline::<ThreadSingle>("toy.module(toy.func(fold{max-iterations=4}, fold))").unwrap();
     assert_eq!(pm.to_string(), "toy.module(toy.func(fold{max-iterations=4}, fold))");
     // a pass named at the module goes under a pipeline on its anchor
-    let pm = p.parse("toy.module(fold, fold)").unwrap();
+    let pm = pipeline::<ThreadSingle>("toy.module(fold, fold)").unwrap();
     assert_eq!(pm.to_string(), "toy.module(toy.func(fold, fold))");
-    assert!(p.parse("toy.module(nope)").unwrap_err().0.contains("unknown pass `nope`"));
-    assert!(p.parse("toy.module(fold{bad=1})").unwrap_err().0.contains("no option `bad`"));
-    assert!(p.parse("fold").is_err());
-    assert!(p.parse("toy.module(fold").is_err());
+    assert!(pipeline::<ThreadSingle>("toy.module(nope)").unwrap_err().0.contains("unknown pass `nope`"));
+    assert!(pipeline::<ThreadSingle>("toy.module(fold{bad=1})").unwrap_err().0.contains("no option `bad`"));
+    assert!(pipeline::<ThreadSingle>("fold").is_err());
+    assert!(pipeline::<ThreadSingle>("toy.module(fold").is_err());
 }
 
 #[test]
-#[should_panic(expected = "added twice")]
-fn a_pass_is_in_the_table_once() {
-    let mut p = passes::<ThreadSingle>();
-    p.add(PassInfo { name: "fold", anchor: None, options: &[], run: fold_pass::<ThreadSingle> });
+fn a_name_is_in_a_set_once() {
+    assert!(check_unique::<Toy<'_>, ThreadSingle, Set>().is_ok());
+    assert!(check_unique::<Toy<'_>, ThreadSingle, (FoldPass, Set)>().unwrap_err().0.contains("`fold` is in the set twice"));
+    assert!(check_unique::<Toy<'_>, ThreadSingle, mlirpass::BothPasses<Set, mlirpass::Transforms>>().is_ok());
 }
 
 #[test]
@@ -287,7 +342,7 @@ fn many<'a>(ssa: &mut Ir<'a>, n: usize) -> OpId {
 fn run_on<X: Executor + Sync>(exec: &X, pipeline: &str, verify_each: bool) -> (Result<(), Error>, Vec<String>) {
     let mut ssa = Ir::new();
     let m = many(&mut ssa, 16);
-    let mut pm = passes::<X>().parse(pipeline).unwrap();
+    let mut pm = self::pipeline::<X>(pipeline).unwrap();
     pm.set_verify_each(verify_each);
     let r = pm.run(&mut ssa, m, exec);
     let body = ssa.blocks(ssa.region(m, 0))[0];
@@ -323,7 +378,7 @@ fn verify_each_catches_a_pass_that_breaks_the_ir() {
 fn a_pipeline_on_the_wrong_op_fails() {
     let mut ssa = Ir::new();
     let m = many(&mut ssa, 1);
-    let pm = passes::<ThreadSingle>().parse("toy.func(fold)").unwrap();
+    let pm = pipeline::<ThreadSingle>("toy.func(fold)").unwrap();
     assert!(pm.run(&mut ssa, m, &ThreadSingle).unwrap_err().0.contains("can't run 'toy.func' pass manager on 'toy.module' op"));
 }
 

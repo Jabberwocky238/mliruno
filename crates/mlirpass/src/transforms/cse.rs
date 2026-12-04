@@ -12,12 +12,20 @@ use mlircontext::{BlockId, EffectKind, Error, OpId, RegionId, Registry, ValueId,
 use moremath::Executor;
 
 use crate::analysis::{effects, has_no_effect, has_only_effect, has_ssa_dominance, is_trivially_dead, may_conflict, Dominance};
-use crate::pass::Options;
+use crate::pass::{Options, Pass};
 
 /// The pass: CSE in the regions of `op`
-pub(super) fn run<'a, O: Registry, X: Executor + Sync>(ssa: &mut SSA<'a, O>, op: OpId, _: &Options<'_>, _: &X) -> Result<(), Error> {
-    cse(ssa, op);
-    Ok(())
+/// `cse`
+pub struct Cse;
+
+impl<'a, O: Registry, X: Executor + Sync> Pass<'a, O, X> for Cse {
+    const NAME: &'static str = "cse";
+    const OPTIONS: &'static [&'static str] = &[];
+
+    fn run(ssa: &mut SSA<'a, O>, op: OpId, _: &Options<'_>, _: &X) -> Result<(), Error> {
+        cse(ssa, op);
+        Ok(())
+    }
 }
 
 /// CSE in the regions of `op`; whether anything changed

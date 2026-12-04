@@ -1,11 +1,13 @@
 //! Pass management: the pass table, pipelines and their syntax (`--pass-pipeline`), running a
 //! pipeline on an executor, verifying after each pass (upstream `mlir/Pass`)
 //!
-//! A pass is a function pointer, `fn(&mut SSA<O>, OpId, &Options, &X)`, not a trait object. The
-//! table of passes ([`Passes`]) is made once per op set `O` (and executor `X`): it is the one place
-//! a pass is chosen by its name, because a pipeline is text read at run time.
+//! A pass is a type ([`Pass`]); a set of passes is a type too ([`PassSet`]): `()`, a pass and the
+//! rest `(P, Rest)`, or two sets `BothPasses<A, B>`. Everything is chosen when the program compiles:
+//! no function pointer, no trait object. A pipeline is text read at run time, so it names its
+//! passes: the set is searched for the name, and since names are unique in a set, the order in
+//! which a set lists its passes changes nothing.
 
-use alloc::boxed::Box;
+use core::marker::PhantomData;
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -115,139 +117,134 @@ impl<'s> Options<'s> {
     }
 }
 
-/// What a pass does: runs on `op`, work that can go in parallel on the executor
-pub type Run<'a, O, X> = fn(&mut SSA<'a, O>, OpId, &Options<'_>, &X) -> Result<(), Error>;
+/// A pass: its name in a pipeline, the op it runs on (`None`: any), the options it takes, and
+/// what it does on op set `O` with executor `X`
+pub trait Pass<'a, O, X> {
+    const NAME: &'static str;
+    const ANCHOR: Option<&'static str> = None;
+    const OPTIONS: &'static [&'static str] = &[];
 
-/// What checks the IR after a pass (mlirformat's verifier on `SSA<O>`)
-pub type Verify<'a, O> = fn(&SSA<'a, O>, OpId) -> Result<(), Error>;
+    /// Runs on `op`; work that can go in parallel runs on `x`
+    fn run(ssa: &mut SSA<'a, O>, op: OpId, options: &Options<'_>, x: &X) -> Result<(), Error>;
+}
 
-/// A pass in the table: its name in a pipeline, the op it runs on (`None`: any), the options it
-/// takes, and what it does
-pub struct PassInfo<'a, O, X> {
+/// What a pipeline knows of a pass before running it
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Decl {
     pub name: &'static str,
     pub anchor: Option<&'static str>,
     pub options: &'static [&'static str],
-    pub run: Run<'a, O, X>,
 }
 
-impl<O, X> Clone for PassInfo<'_, O, X> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<O, X> Copy for PassInfo<'_, O, X> {}
-
-impl<O, X> fmt::Debug for PassInfo<'_, O, X> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("PassInfo").field("name", &self.name).field("anchor", &self.anchor).field("options", &self.options).finish_non_exhaustive()
-    }
-}
-
-/// The passes a program knows for op set `O`, by name, and the verifier run after each
-pub struct Passes<'a, O, X> {
-    list: Vec<PassInfo<'a, O, X>>,
-    verify: Option<Verify<'a, O>>,
-}
-
-impl<O, X> Default for Passes<'_, O, X> {
-    fn default() -> Self {
-        Self { list: Vec::new(), verify: None }
-    }
-}
-
-impl<O, X> fmt::Debug for Passes<'_, O, X> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_list().entries(self.list.iter().map(|p| p.name)).finish()
-    }
-}
-
-impl<'a, O: Registry, X: Executor + Sync> Passes<'a, O, X> {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Adds `info`
-    ///
-    /// # Panics
-    ///
-    /// If a pass of the same name is there: each pass is in the table once
-    pub fn add(&mut self, info: PassInfo<'a, O, X>) -> &mut Self {
-        assert!(self.get(info.name).is_none(), "pass `{}` added twice", info.name);
-        self.list.push(info);
-        self
-    }
-
+/// A set of passes, by name: `()`, `(P, Rest)`, `BothPasses<A, B>`. Each name is in it once (see
+/// [`check_unique`]), so which comes first does not matter.
+pub trait PassSet<'a, O, X> {
     /// The pass named `name`
-    pub fn get(&self, name: &str) -> Option<&PassInfo<'a, O, X>> {
-        self.list.iter().find(|p| p.name == name)
+    fn decl(name: &str) -> Option<Decl>;
+
+    /// Runs the pass named `name` (`None`: no such pass)
+    fn run(name: &str, ssa: &mut SSA<'a, O>, op: OpId, options: &Options<'_>, x: &X) -> Option<Result<(), Error>>;
+
+    /// Adds the declaration of each pass to `out`
+    fn decls(out: &mut Vec<Decl>);
+}
+
+impl<'a, O, X> PassSet<'a, O, X> for () {
+    #[inline]
+    fn decl(_: &str) -> Option<Decl> {
+        None
     }
 
-    /// Each pass, in the order added
-    pub fn iter(&self) -> impl Iterator<Item = &PassInfo<'a, O, X>> {
-        self.list.iter()
+    #[inline]
+    fn run(_: &str, _: &mut SSA<'a, O>, _: OpId, _: &Options<'_>, _: &X) -> Option<Result<(), Error>> {
+        None
     }
 
-    /// The verifier pipelines made from this table run after each pass
-    pub fn set_verify(&mut self, v: Verify<'a, O>) -> &mut Self {
-        self.verify = Some(v);
-        self
+    fn decls(_: &mut Vec<Decl>) {}
+}
+
+impl<'a, O, X, P: Pass<'a, O, X>, Rest: PassSet<'a, O, X>> PassSet<'a, O, X> for (P, Rest) {
+    #[inline]
+    fn decl(name: &str) -> Option<Decl> {
+        if name == P::NAME {
+            return Some(Decl { name: P::NAME, anchor: P::ANCHOR, options: P::OPTIONS });
+        }
+        Rest::decl(name)
     }
 
-    /// Reads pipeline `s`, `builtin.module(func.func(cse, canonicalize{max-iterations=4}))`
-    pub fn parse(&self, s: &str) -> Result<PassManager<'a, O, X>, Error> {
-        let s = s.trim();
-        let open = s.find('(').ok_or_else(|| Error(format!("pipeline `{s}` names no anchor, e.g. `builtin.module(...)`")))?;
-        let mut pm = self.manager(s[..open].trim());
-        let rest = self.elements(&mut pm, &s[open + 1..])?;
-        match rest.trim_start().strip_prefix(')') {
-            Some(tail) if tail.trim().is_empty() => Ok(pm),
-            _ => Err(Error(format!("unexpected `{rest}` at the end of the pipeline"))),
+    #[inline]
+    fn run(name: &str, ssa: &mut SSA<'a, O>, op: OpId, options: &Options<'_>, x: &X) -> Option<Result<(), Error>> {
+        if name == P::NAME {
+            return Some(P::run(ssa, op, options, x));
+        }
+        Rest::run(name, ssa, op, options, x)
+    }
+
+    fn decls(out: &mut Vec<Decl>) {
+        out.push(Decl { name: P::NAME, anchor: P::ANCHOR, options: P::OPTIONS });
+        Rest::decls(out);
+    }
+}
+
+/// Two sets of passes as one (upstream's and a user's, say)
+pub struct BothPasses<A, B>(PhantomData<(A, B)>);
+
+impl<'a, O, X, A: PassSet<'a, O, X>, B: PassSet<'a, O, X>> PassSet<'a, O, X> for BothPasses<A, B> {
+    #[inline]
+    fn decl(name: &str) -> Option<Decl> {
+        A::decl(name).or_else(|| B::decl(name))
+    }
+
+    #[inline]
+    fn run(name: &str, ssa: &mut SSA<'a, O>, op: OpId, options: &Options<'_>, x: &X) -> Option<Result<(), Error>> {
+        match A::run(name, ssa, op, options, x) {
+            Some(r) => Some(r),
+            None => B::run(name, ssa, op, options, x),
         }
     }
 
-    /// An empty pipeline on ops named `anchor` (`any`: on any op)
-    pub fn manager(&self, anchor: &str) -> PassManager<'a, O, X> {
-        PassManager { anchor: (anchor != "any").then(|| anchor.to_string()), entries: Vec::new(), verify: self.verify, verify_each: true }
+    fn decls(out: &mut Vec<Decl>) {
+        A::decls(out);
+        B::decls(out);
     }
+}
 
-    /// Adds pass `name` with `options` (as a pipeline writes them) to `pm`
-    pub fn add_to(&self, pm: &mut PassManager<'a, O, X>, name: &str, options: &str) -> Result<(), Error> {
-        let info = *self.get(name).ok_or_else(|| Error(format!("unknown pass `{name}`")))?;
-        Options::try_from(options)?.only(name, info.options)?;
-        pm.add(info, options, self);
+/// Fails on a name two passes of `P` share (where a set would depend on its order)
+pub fn check_unique<'a, O, X, P: PassSet<'a, O, X>>() -> Result<(), Error> {
+    let mut decls = Vec::new();
+    P::decls(&mut decls);
+    decls.sort_unstable_by_key(|d| d.name);
+    match decls.windows(2).find(|w| w[0].name == w[1].name) {
+        Some(w) => Err(Error(format!("pass `{}` is in the set twice", w[0].name))),
+        None => Ok(()),
+    }
+}
+
+/// What checks the IR after each pass (mlirformat's verifier on `SSA<O>`)
+pub trait Verify<'a, O> {
+    fn verify(ssa: &SSA<'a, O>, op: OpId) -> Result<(), Error>;
+}
+
+/// No check after a pass
+pub struct NoVerify;
+
+impl<'a, O> Verify<'a, O> for NoVerify {
+    #[inline]
+    fn verify(_: &SSA<'a, O>, _: OpId) -> Result<(), Error> {
         Ok(())
     }
+}
 
-    fn elements<'s>(&self, pm: &mut PassManager<'a, O, X>, mut s: &'s str) -> Result<&'s str, Error> {
-        loop {
-            s = s.trim_start();
-            let end = s.find(|c: char| matches!(c, '{' | '(' | ',' | ')') || c.is_whitespace()).unwrap_or(s.len());
-            let name = &s[..end];
-            if name.is_empty() {
-                return Err(Error(format!("expected a pass or pass manager name at `{s}`")));
-            }
-            s = s[end..].trim_start();
-            let mut options = "";
-            if let Some(after) = s.strip_prefix('{') {
-                let close = closing(after, '{', '}').ok_or_else(|| Error(format!("`{name}{{` without its `}}`")))?;
-                options = &after[..close];
-                s = after[close + 1..].trim_start();
-            }
-            if let Some(after) = s.strip_prefix('(') {
-                let mut nested = self.manager(name);
-                s = self.elements(&mut nested, after)?.trim_start();
-                s = s.strip_prefix(')').ok_or_else(|| Error(format!("`{name}(` without its `)`")))?;
-                pm.nest(nested);
-            } else {
-                self.add_to(pm, name, options)?;
-            }
-            s = s.trim_start();
-            match s.strip_prefix(',') {
-                Some(rest) => s = rest,
-                None => return Ok(s),
-            }
-        }
+/// Reads pipeline `s`, `builtin.module(func.func(cse, canonicalize{max-iterations=4}))`, of the
+/// passes of `P`, verified after each pass by `V`
+pub fn parse<'a, O: Registry, X: Executor + Sync, P: PassSet<'a, O, X>, V: Verify<'a, O>>(s: &str) -> Result<PassManager<'a, O, X, P, V>, Error> {
+    let s = s.trim();
+    let open = s.find('(').ok_or_else(|| Error(format!("pipeline `{s}` names no anchor, e.g. `builtin.module(...)`")))?;
+    let mut pm = PassManager::on(s[..open].trim());
+    let rest = pm.elements(&s[open + 1..])?;
+    match rest.trim_start().strip_prefix(')') {
+        Some(tail) if tail.trim().is_empty() => Ok(pm),
+        _ => Err(Error(format!("unexpected `{rest}` at the end of the pipeline"))),
     }
 }
 
@@ -267,27 +264,33 @@ fn closing(s: &str, open: char, close: char) -> Option<usize> {
     None
 }
 
-enum Entry<'a, O, X> {
-    Pass(PassInfo<'a, O, X>, String),
+enum Entry<'a, O, X, P, V> {
+    Pass(Decl, String),
     /// Pipelines on the ops right inside, by anchor
-    Nest(Vec<PassManager<'a, O, X>>),
+    Nest(Vec<PassManager<'a, O, X, P, V>>),
 }
 
-/// A pipeline: passes run in order on an op named `anchor`, and pipelines nested on the ops in it
-pub struct PassManager<'a, O, X> {
+/// A pipeline of the passes of `P`: passes run in order on an op named `anchor`, and pipelines
+/// nested on the ops in it; `V` checks the IR after each pass
+pub struct PassManager<'a, O, X, P, V = NoVerify> {
     anchor: Option<String>,
-    entries: Vec<Entry<'a, O, X>>,
-    verify: Option<Verify<'a, O>>,
+    entries: Vec<Entry<'a, O, X, P, V>>,
     verify_each: bool,
+    _set: PhantomData<fn() -> (SSA<'a, O>, X, P, V)>,
 }
 
-impl<O, X> fmt::Debug for PassManager<'_, O, X> {
+impl<O, X, P, V> fmt::Debug for PassManager<'_, O, X, P, V> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "PassManager({self})")
     }
 }
 
-impl<'a, O: Registry, X: Executor + Sync> PassManager<'a, O, X> {
+impl<'a, O: Registry, X: Executor + Sync, P: PassSet<'a, O, X>, V: Verify<'a, O>> PassManager<'a, O, X, P, V> {
+    /// An empty pipeline on ops named `anchor` (`any`: on any op)
+    pub fn on(anchor: &str) -> Self {
+        Self { anchor: (anchor != "any").then(|| anchor.to_string()), entries: Vec::new(), verify_each: true, _set: PhantomData }
+    }
+
     /// Verifies the IR after each pass (on by default, upstream `--verify-each`)
     pub fn set_verify_each(&mut self, on: bool) {
         self.verify_each = on;
@@ -298,23 +301,27 @@ impl<'a, O: Registry, X: Executor + Sync> PassManager<'a, O, X> {
         }
     }
 
-    /// Adds `info`, nested under a pipeline on its anchor when that is not this one's
-    fn add(&mut self, info: PassInfo<'a, O, X>, options: &str, passes: &Passes<'a, O, X>) {
-        let entry = Entry::Pass(info, options.trim().to_string());
-        match (info.anchor, &self.anchor) {
+    /// Adds pass `name` of `P` with `options` (as a pipeline writes them), nested under a
+    /// pipeline on its anchor when that is not this one's
+    pub fn add(&mut self, name: &str, options: &str) -> Result<&mut Self, Error> {
+        let decl = P::decl(name).ok_or_else(|| Error(format!("unknown pass `{name}`")))?;
+        Options::try_from(options)?.only(name, decl.options)?;
+        let entry = Entry::Pass(decl, options.trim().to_string());
+        match (decl.anchor, &self.anchor) {
             (Some(on), Some(mine)) if on != mine => {
-                let mut pm = passes.manager(on);
+                let mut pm = Self::on(on);
                 pm.verify_each = self.verify_each;
                 pm.entries.push(entry);
                 self.nest(pm);
             }
             _ => self.entries.push(entry),
         }
+        Ok(self)
     }
 
     /// Adds `pm` among the pipelines nested right after the last pass, merging it with the one
     /// on the same anchor
-    fn nest(&mut self, pm: PassManager<'a, O, X>) {
+    fn nest(&mut self, pm: Self) {
         if let Some(Entry::Nest(ms)) = self.entries.last_mut() {
             match ms.iter_mut().find(|m| m.anchor == pm.anchor) {
                 Some(m) => m.entries.extend(pm.entries),
@@ -323,6 +330,37 @@ impl<'a, O: Registry, X: Executor + Sync> PassManager<'a, O, X> {
             return;
         }
         self.entries.push(Entry::Nest(alloc::vec![pm]));
+    }
+
+    fn elements<'s>(&mut self, mut s: &'s str) -> Result<&'s str, Error> {
+        loop {
+            s = s.trim_start();
+            let end = s.find(|c: char| matches!(c, '{' | '(' | ',' | ')') || c.is_whitespace()).unwrap_or(s.len());
+            let name = &s[..end];
+            if name.is_empty() {
+                return Err(Error(format!("expected a pass or pass manager name at `{s}`")));
+            }
+            s = s[end..].trim_start();
+            let mut options = "";
+            if let Some(after) = s.strip_prefix('{') {
+                let close = closing(after, '{', '}').ok_or_else(|| Error(format!("`{name}{{` without its `}}`")))?;
+                options = &after[..close];
+                s = after[close + 1..].trim_start();
+            }
+            if let Some(after) = s.strip_prefix('(') {
+                let mut nested = Self::on(name);
+                s = nested.elements(after)?.trim_start();
+                s = s.strip_prefix(')').ok_or_else(|| Error(format!("`{name}(` without its `)`")))?;
+                self.nest(nested);
+            } else {
+                self.add(name, options)?;
+            }
+            s = s.trim_start();
+            match s.strip_prefix(',') {
+                Some(rest) => s = rest,
+                None => return Ok(s),
+            }
+        }
     }
 
     /// Runs the pipeline on `op`; nested pipelines on ops isolated from above run in parallel on
@@ -336,12 +374,11 @@ impl<'a, O: Registry, X: Executor + Sync> PassManager<'a, O, X> {
         }
         for e in &self.entries {
             match e {
-                Entry::Pass(info, options) => {
-                    (info.run)(ssa, op, &Options::try_from(options.as_str())?, exec)?;
-                    if self.verify_each
-                        && let Some(v) = self.verify
-                    {
-                        v(ssa, op).map_err(|e| Error(format!("after pass `{}`: {}", info.name, e.0)))?;
+                Entry::Pass(decl, options) => {
+                    let o = Options::try_from(options.as_str())?;
+                    P::run(decl.name, ssa, op, &o, exec).unwrap_or_else(|| Err(Error(format!("unknown pass `{}`", decl.name))))?;
+                    if self.verify_each {
+                        V::verify(ssa, op).map_err(|e| Error(format!("after pass `{}`: {}", decl.name, e.0)))?;
                     }
                 }
                 Entry::Nest(ms) => self.run_nested(ssa, op, ms, exec)?,
@@ -350,8 +387,8 @@ impl<'a, O: Registry, X: Executor + Sync> PassManager<'a, O, X> {
         Ok(())
     }
 
-    fn run_nested(&self, ssa: &mut SSA<'a, O>, op: OpId, ms: &[PassManager<'a, O, X>], exec: &X) -> Result<(), Error> {
-        let work: Vec<(OpId, &PassManager<'a, O, X>)> = ssa
+    fn run_nested(&self, ssa: &mut SSA<'a, O>, op: OpId, ms: &[Self], exec: &X) -> Result<(), Error> {
+        let work: Vec<(OpId, &Self)> = ssa
             .regions(op)
             .iter()
             .flat_map(|r| ssa.blocks(*r))
@@ -380,10 +417,10 @@ impl<'a, O: Registry, X: Executor + Sync> PassManager<'a, O, X> {
         let tasks: Vec<_> = parts
             .into_iter()
             .map(|(mut part, c, m)| {
-                Box::new(move || {
+                move || {
                     let r = m.run(&mut part, c, exec);
                     (r, part)
-                })
+                }
             })
             .collect();
         let done = exec.execute(tasks);
@@ -398,18 +435,18 @@ impl<'a, O: Registry, X: Executor + Sync> PassManager<'a, O, X> {
     }
 }
 
-impl<O, X> fmt::Display for PassManager<'_, O, X> {
+impl<O, X, P, V> fmt::Display for PassManager<'_, O, X, P, V> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}(", self.anchor.as_deref().unwrap_or("any"))?;
         let mut first = true;
         for e in &self.entries {
             match e {
-                Entry::Pass(info, options) => {
+                Entry::Pass(decl, options) => {
                     if !first {
                         f.write_str(", ")?;
                     }
                     first = false;
-                    f.write_str(info.name)?;
+                    f.write_str(decl.name)?;
                     if !options.is_empty() {
                         write!(f, "{{{options}}}")?;
                     }
