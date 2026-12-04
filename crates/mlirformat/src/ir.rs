@@ -2029,9 +2029,29 @@ verify_each! {
     alloc::boxed::Box<T> => |x| core::iter::once(&**x);
 }
 
+/// `HasParent`: `child` in an op named `parent` where its traits ask for one of some ops
+fn check_parent(opt: &MlirOpt, child: &Operation<'_>, parent: &str) -> Result<(), Invalid> {
+    let Some(t) = opt.traits(&child.name) else { return Ok(()) };
+    if t.parents.is_empty() || t.parents.iter().any(|p| p().name == parent) {
+        return Ok(());
+    }
+    let names: Vec<String> = t.parents.iter().map(|p| format!("'{}'", p().name)).collect();
+    let why = match names.as_slice() {
+        [one] => format!("expects parent op {one}"),
+        many => format!("expects parent op to be one of {}", many.join(", ")),
+    };
+    Err(Invalid::DialectOp { op: child.name.to_string(), why })
+}
+
 impl<'x> Verify<'x> for Module<'x> {
     fn verify(&'x self, v: &mut Verifier<'x>) -> Result<(), Invalid> {
         v.ir = Some(&self.ir);
+        // the ops of the implicit module are in a `builtin.module`
+        for item in &self.items {
+            if let Item::Op(op) = item {
+                check_parent(v.opt, op, "builtin.module")?;
+            }
+        }
         self.items.verify(v)?;
         v.close()?;
         for name in core::mem::take(&mut v.loc_aliases) {
@@ -2135,21 +2155,39 @@ impl<'x> Verify<'x> for Operation<'x> {
         // the ODS traits relating the types of its values, on values of one type each
         if let Some(spec) = spec.filter(|s| !s.matches.is_empty())
             && let Some(schema) = v.opt.template(&self.name).map(|t| (t.schema)())
-            && let Ok(view) = self.view(&schema)
         {
-            let one = |name: &str| -> Option<Type<'_>> {
-                let f = schema.field(name)?;
+            let view = self.view(&schema).ok();
+            // the operand groups as `operandSegmentSizes` cuts them (where the op's struct cannot
+            // hold them, as groups of one type field)
+            let cut: Option<Vec<(&str, &[Type<'_>])>> = crate::op::operand_segments(self).filter(|_| self.ty.inputs.len() == self.operands.len()).and_then(|sizes| {
+                let names: Vec<&str> = schema.fields.iter().filter(|f| matches!(f.role, crate::op::Role::Operand { .. })).map(|f| f.name).collect();
+                (names.len() == sizes.len() && sizes.iter().sum::<usize>() == self.ty.inputs.len()).then(|| {
+                    let mut at = 0;
+                    names.into_iter().zip(sizes).map(|(n, k)| {
+                        at += k;
+                        (n, &self.ty.inputs[at - k..at])
+                    }).collect()
+                })
+            });
+            // a value's types (a group's all, as ODS compares a range's `getType()`), none where
+            // not known; an operand group cut by its sizes may be empty
+            let group = |name: &str| -> Option<Vec<Type<'_>>> {
+                if let Some((_, tys)) = cut.as_ref().and_then(|c| c.iter().find(|(n, _)| *n == name)) {
+                    return Some(tys.to_vec());
+                }
+                let (f, view) = (schema.field(name)?, view.as_ref()?);
                 let tys = match f.role {
                     crate::op::Role::Operand { ty, .. } => view.types(schema.field(ty)?).ok()?,
                     crate::op::Role::Type { result: Some(_), .. } => view.types(f).ok()?,
                     _ => return None,
                 };
-                (tys.len() == 1).then(|| tys[0].clone())
+                (!tys.is_empty()).then(|| tys.to_vec())
             };
+            let one = |name: &str| group(name).filter(|g| g.len() == 1).and_then(|g| g.into_iter().next());
             for (summary, m) in spec.matches {
                 let holds = match m {
                     crate::op::Match::Same(what, names) => {
-                        let parts: Vec<String> = names.iter().filter_map(|n| one(n)).filter_map(|t| what.of(&t)).collect();
+                        let parts: Vec<Vec<String>> = names.iter().filter_map(|n| group(n)).filter_map(|g| g.iter().map(|t| what.of(t)).collect()).collect();
                         parts.windows(2).all(|w| w[0] == w[1])
                     }
                     crate::op::Match::With(lhs, rhs, xf) => match (one(lhs), one(rhs)) {
@@ -2166,6 +2204,12 @@ impl<'x> Verify<'x> for Operation<'x> {
         self.attributes.verify(v)?;
         self.ty.verify(v)?;
         let isolated = v.opt.traits(&self.name).is_some_and(|t| t.set.is_isolated_from_above);
+        // the ops in its regions that ask for a parent of some ops
+        if let Some(ir) = v.ir {
+            for b in self.regions.iter().flat_map(|r| ir.blocks(*r)) {
+                ir.node(*b).ops.iter().try_for_each(|child| check_parent(v.opt, child, &self.name))?;
+            }
+        }
         // MLIR's `verifyBlock`: unless the op is `NoTerminator`, each block of its regions ends
         // with an op that may be a terminator (one not known here may)
         if let (Some(ir), Some(t)) = (v.ir, v.opt.traits(&self.name))
