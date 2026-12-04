@@ -330,7 +330,6 @@ impl Tosa {
     }
 }
 
-#[cfg(any())] // phase 4 2c: gated
 impl Tosa {
     pub(super) fn block_scaled<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Type<'a>, Type<'a>, bool)> {
         p.expect("<")?;
@@ -373,7 +372,7 @@ impl Tosa {
         match &**name {
             "tosa.mxint8" => Some(matches!(a, Attribute::Int { ty: Some(Type::Integer { signedness: Signedness::Signless, width: 8 }), .. })),
             "tosa.block_scaled" => {
-                let Ok((_, value, _)) = Parser::read(body.as_deref()?, Self::block_scaled) else { return Some(false) };
+                let Ok((_, value, _)) = crate::parse::Parser::<'_, '_, crate::parse::NoOps>::read(body.as_deref()?, Self::block_scaled) else { return Some(false) };
                 match value {
                     Type::Extended(_) => Self::dense_element(&value, a),
                     v => Some(matches!(a, Attribute::Float { ty: Some(t), .. } if *t == v)),
@@ -398,7 +397,6 @@ impl DialectRules for Tosa {
     }
 }
 
-#[cfg(any())] // phase 4 2c: gated
 impl crate::VerifyDialect for super::TosaDialect<'_> {
     #[inline]
     fn dense_element(elem: &Type<'_>, a: &Attribute<'_>) -> Option<bool> {
@@ -408,7 +406,7 @@ impl crate::VerifyDialect for super::TosaDialect<'_> {
     fn verify_type<'a, O: crate::Registry<'a>>(_v: &crate::VerifyCx<'_, 'a, O>, t: &Type<'_>) -> Result<(), Invalid> {
         match t {
             Type::Extended(e) if let Extended { name, body: Some(body), .. } = &**e && name == "tosa.block_scaled" => {
-                Parser::read(body, Tosa::block_scaled).map(drop).map_err(|e| Invalid::DialectType { ty: t.to_string(), why: e.to_string() })
+                crate::parse::Parser::<'_, '_, crate::parse::NoOps>::read(body, Tosa::block_scaled).map(drop).map_err(|e| Invalid::DialectType { ty: t.to_string(), why: e.to_string() })
             }
             _ => Ok(()),
         }
