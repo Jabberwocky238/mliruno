@@ -1242,6 +1242,24 @@ impl<'a, 'd> Parser<'a, 'd> {
             let segments = (t.schema)().segments;
             props.retain(|a| !((a.name == "operandSegmentSizes" && !segments.operands) || (a.name == "resultSegmentSizes" && !segments.results)));
         }
+        // an op of operand segments with no operands and no sizes written: its sizes property as
+        // it starts, all zero (MLIR's properties are zero-initialized)
+        if operands.is_empty()
+            && let (Some(t), Some(spec)) = (self.opt.template(&name), self.opt.spec(&name))
+            && (t.schema)().segments.operands
+            && !matches!(&properties, Some(Attribute::Dict(ps)) if ps.iter().any(|a| a.name == "operandSegmentSizes"))
+        {
+            let groups = spec.fields.iter().filter(|f| matches!(f.role, crate::op::Role::Operand { .. })).count();
+            let zeros = Attribute::DenseArray { ty: Type::int(32), values: (0..groups).map(|_| Str::Borrowed("0")).collect() };
+            let named = NamedAttr { name: Str::Borrowed("operandSegmentSizes"), value: Some(zeros) };
+            match &mut properties {
+                Some(Attribute::Dict(ps)) => {
+                    ps.push(named);
+                    ps.sort_by(|a, b| a.name.cmp(&b.name));
+                }
+                _ => properties = Some(Attribute::Dict(alloc::vec![named])),
+            }
+        }
         // the properties of a default the text leaves out, as MLIR's properties start from them
         let defaults = self.opt.defaults(&name);
         if !defaults.is_empty() {
