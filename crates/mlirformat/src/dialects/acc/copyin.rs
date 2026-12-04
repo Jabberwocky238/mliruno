@@ -69,3 +69,116 @@ pub struct CopyinOp<'a> {
     #[dtype(name = "accVar")]
     pub acc_var: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept copyin_accept_0 {
+            input: r#"func.func @test_copyin_name() {
+  %0 = memref.alloca() : memref<10xf32>
+
+  %1 = acc.copyin varPtr(%0 : memref<10xf32>) -> memref<10xf32> {name = "input_data"}
+
+  %2 = memref.cast %1 {test.var_name} : memref<10xf32> to memref<?xf32>
+
+
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @test_copyin_name() {
+    %alloca = memref.alloca() : memref<10xf32>
+    %0 = acc.copyin varPtr(%alloca : memref<10xf32>) -> memref<10xf32> {name = "input_data"}
+    %cast = memref.cast %0 {test.var_name} : memref<10xf32> to memref<?xf32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "test_copyin_name"}> ({
+    %0 = "memref.alloca"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<10xf32>
+    %1 = "acc.copyin"(%0) <{dataClause = #acc<data_clause acc_copyin>, implicit = false, modifiers = #acc<data_clause_modifier none>, name = "input_data", operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = f32}> : (memref<10xf32>) -> memref<10xf32>
+    %2 = "memref.cast"(%1) {test.var_name} : (memref<10xf32>) -> memref<?xf32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept copyin_accept_1 {
+            input: r#"llvm.func @testenterdataop(%arg0: !llvm.ptr, %arg1 : !llvm.ptr) {
+  %0 = acc.create varPtr(%arg0 : !llvm.ptr) varType(f32) -> !llvm.ptr
+  %1 = acc.copyin varPtr(%arg1 : !llvm.ptr) varType(f32) -> !llvm.ptr
+  acc.enter_data dataOperands(%0, %1 : !llvm.ptr, !llvm.ptr)
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @testenterdataop(%arg0: !llvm.ptr, %arg1: !llvm.ptr) {
+    %0 = acc.create varPtr(%arg0 : !llvm.ptr) varType(f32) -> !llvm.ptr
+    %1 = acc.copyin varPtr(%arg1 : !llvm.ptr) varType(f32) -> !llvm.ptr
+    acc.enter_data dataOperands(%0, %1 : !llvm.ptr, !llvm.ptr)
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr, ptr)>, linkage = #llvm.linkage<external>, sym_name = "testenterdataop", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr, %arg1: !llvm.ptr):
+    %0 = "acc.create"(%arg0) <{dataClause = #acc<data_clause acc_create>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = f32}> : (!llvm.ptr) -> !llvm.ptr
+    %1 = "acc.copyin"(%arg1) <{dataClause = #acc<data_clause acc_copyin>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = f32}> : (!llvm.ptr) -> !llvm.ptr
+    "acc.enter_data"(%0, %1) <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 2>}> : (!llvm.ptr, !llvm.ptr) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept copyin_accept_2 {
+            input: r#"func.func @test_accbounds_sink(%arg0: memref<10xf32>) {
+  %c0 = arith.constant 0 : index
+  %c10 = arith.constant 10 : index
+  %bounds = acc.bounds lowerbound(%c0 : index) upperbound(%c10 : index)
+  acc.serial {
+    %copy = acc.copyin varPtr(%arg0 : memref<10xf32>) bounds(%bounds) -> memref<10xf32>
+    acc.yield
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @test_accbounds_sink(%arg0: memref<10xf32>) {
+    %c0 = arith.constant 0 : index
+    %c10 = arith.constant 10 : index
+    %0 = acc.bounds lowerbound(%c0 : index) upperbound(%c10 : index)
+    acc.serial {
+      %1 = acc.copyin varPtr(%arg0 : memref<10xf32>) bounds(%0) -> memref<10xf32>
+      acc.yield
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<10xf32>) -> (), sym_name = "test_accbounds_sink"}> ({
+  ^bb0(%arg0: memref<10xf32>):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "arith.constant"() <{value = 10 : index}> : () -> index
+    %2 = "acc.bounds"(%0, %1) <{operandSegmentSizes = array<i32: 1, 1, 0, 0, 0>, strideInBytes = false}> : (index, index) -> !acc.data_bounds_ty
+    "acc.serial"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+      %3 = "acc.copyin"(%arg0, %2) <{dataClause = #acc<data_clause acc_copyin>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 1, 0>, structured = true, varType = f32}> : (memref<10xf32>, !acc.data_bounds_ty) -> memref<10xf32>
+      "acc.yield"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

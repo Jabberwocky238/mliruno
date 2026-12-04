@@ -31,3 +31,39 @@ pub struct ToCoordinatesBufferOp<'a> {
     pub tensor_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept coordinates_buffer_accept_0 {
+            input: r#"#COO = #sparse_tensor.encoding<{map = (d0, d1) -> (d0 : compressed(nonunique), d1 : singleton)}>
+
+func.func @sparse_indices_buffer(%arg0: tensor<?x?xf64, #COO>) -> memref<?xindex> {
+  %0 = sparse_tensor.coordinates_buffer %arg0 : tensor<?x?xf64, #COO> to memref<?xindex>
+  return %0 : memref<?xindex>
+}
+"#,
+            custom: r#"#sparse = #sparse_tensor.encoding<{ map = (d0, d1) -> (d0 : compressed(nonunique), d1 : singleton) }>
+module {
+  func.func @sparse_indices_buffer(%arg0: tensor<?x?xf64, #sparse>) -> memref<?xindex> {
+    %0 = sparse_tensor.coordinates_buffer %arg0 : tensor<?x?xf64, #sparse> to memref<?xindex>
+    return %0 : memref<?xindex>
+  }
+}
+
+"#,
+            generic: r#"#sparse = #sparse_tensor.encoding<{ map = (d0, d1) -> (d0 : compressed(nonunique), d1 : singleton) }>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<?x?xf64, #sparse>) -> memref<?xindex>, sym_name = "sparse_indices_buffer"}> ({
+  ^bb0(%arg0: tensor<?x?xf64, #sparse>):
+    %0 = "sparse_tensor.coordinates_buffer"(%arg0) : (tensor<?x?xf64, #sparse>) -> memref<?xindex>
+    "func.return"(%0) : (memref<?xindex>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

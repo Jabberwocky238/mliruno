@@ -23,3 +23,103 @@ pub struct MatMulTOp<'a> {
     pub b_zp_ty: Type<'a>,
     pub output: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept matmul_t_accept_0 {
+            input: r#"func.func @test_matmul_t_static_batch(%arg0: tensor<4x14x19xf32>, %arg1: tensor<4x28x19xf32>, %arg2: tensor<1xf32>, %arg3: tensor<1xf32>) -> tensor<4x14x28xf32> {
+  %0 = tosa.matmul_t %arg0, %arg1, %arg2, %arg3 : (tensor<4x14x19xf32>, tensor<4x28x19xf32>, tensor<1xf32>, tensor<1xf32>) -> tensor<4x14x28xf32>
+  return %0 : tensor<4x14x28xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @test_matmul_t_static_batch(%arg0: tensor<4x14x19xf32>, %arg1: tensor<4x28x19xf32>, %arg2: tensor<1xf32>, %arg3: tensor<1xf32>) -> tensor<4x14x28xf32> {
+    %0 = tosa.matmul_t %arg0, %arg1, %arg2, %arg3 : (tensor<4x14x19xf32>, tensor<4x28x19xf32>, tensor<1xf32>, tensor<1xf32>) -> tensor<4x14x28xf32>
+    return %0 : tensor<4x14x28xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<4x14x19xf32>, tensor<4x28x19xf32>, tensor<1xf32>, tensor<1xf32>) -> tensor<4x14x28xf32>, sym_name = "test_matmul_t_static_batch"}> ({
+  ^bb0(%arg0: tensor<4x14x19xf32>, %arg1: tensor<4x28x19xf32>, %arg2: tensor<1xf32>, %arg3: tensor<1xf32>):
+    %0 = "tosa.matmul_t"(%arg0, %arg1, %arg2, %arg3) : (tensor<4x14x19xf32>, tensor<4x28x19xf32>, tensor<1xf32>, tensor<1xf32>) -> tensor<4x14x28xf32>
+    "func.return"(%0) : (tensor<4x14x28xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept matmul_t_accept_1 {
+            input: r#"func.func @test_matmul_t_static_broadcast(%arg0: tensor<4x14x19xf32>, %arg1: tensor<1x28x19xf32>, %arg2: tensor<1xf32>, %arg3: tensor<1xf32>) -> tensor<4x14x28xf32> {
+  %0 = tosa.matmul_t %arg0, %arg1, %arg2, %arg3 : (tensor<4x14x19xf32>, tensor<1x28x19xf32>, tensor<1xf32>, tensor<1xf32>) -> tensor<4x14x28xf32>
+  return %0 : tensor<4x14x28xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @test_matmul_t_static_broadcast(%arg0: tensor<4x14x19xf32>, %arg1: tensor<1x28x19xf32>, %arg2: tensor<1xf32>, %arg3: tensor<1xf32>) -> tensor<4x14x28xf32> {
+    %0 = tosa.matmul_t %arg0, %arg1, %arg2, %arg3 : (tensor<4x14x19xf32>, tensor<1x28x19xf32>, tensor<1xf32>, tensor<1xf32>) -> tensor<4x14x28xf32>
+    return %0 : tensor<4x14x28xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<4x14x19xf32>, tensor<1x28x19xf32>, tensor<1xf32>, tensor<1xf32>) -> tensor<4x14x28xf32>, sym_name = "test_matmul_t_static_broadcast"}> ({
+  ^bb0(%arg0: tensor<4x14x19xf32>, %arg1: tensor<1x28x19xf32>, %arg2: tensor<1xf32>, %arg3: tensor<1xf32>):
+    %0 = "tosa.matmul_t"(%arg0, %arg1, %arg2, %arg3) : (tensor<4x14x19xf32>, tensor<1x28x19xf32>, tensor<1xf32>, tensor<1xf32>) -> tensor<4x14x28xf32>
+    "func.return"(%0) : (tensor<4x14x28xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept matmul_t_accept_2 {
+            input: r#"func.func @test_preserve_matmul_t_dynamic_broadcast(%arg0: tensor<4x14x19xf32>, %arg1: tensor<?x28x19xf32>, %arg2: tensor<1xf32>, %arg3: tensor<1xf32>) -> tensor<4x14x28xf32> {
+  %0 = tosa.matmul_t %arg0, %arg1, %arg2, %arg3 : (tensor<4x14x19xf32>, tensor<?x28x19xf32>, tensor<1xf32>, tensor<1xf32>) -> tensor<4x14x28xf32>
+  return %0 : tensor<4x14x28xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @test_preserve_matmul_t_dynamic_broadcast(%arg0: tensor<4x14x19xf32>, %arg1: tensor<?x28x19xf32>, %arg2: tensor<1xf32>, %arg3: tensor<1xf32>) -> tensor<4x14x28xf32> {
+    %0 = tosa.matmul_t %arg0, %arg1, %arg2, %arg3 : (tensor<4x14x19xf32>, tensor<?x28x19xf32>, tensor<1xf32>, tensor<1xf32>) -> tensor<4x14x28xf32>
+    return %0 : tensor<4x14x28xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<4x14x19xf32>, tensor<?x28x19xf32>, tensor<1xf32>, tensor<1xf32>) -> tensor<4x14x28xf32>, sym_name = "test_preserve_matmul_t_dynamic_broadcast"}> ({
+  ^bb0(%arg0: tensor<4x14x19xf32>, %arg1: tensor<?x28x19xf32>, %arg2: tensor<1xf32>, %arg3: tensor<1xf32>):
+    %0 = "tosa.matmul_t"(%arg0, %arg1, %arg2, %arg3) : (tensor<4x14x19xf32>, tensor<?x28x19xf32>, tensor<1xf32>, tensor<1xf32>) -> tensor<4x14x28xf32>
+    "func.return"(%0) : (tensor<4x14x28xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify matmul_t_reject_verify_3 {
+            input: r#"func.func @test_matmul_t_a_zp_non_zero(%arg0: tensor<1x14x19xf32>, %arg1: tensor<1x28x19xf32>) -> tensor<1x14x28xf32> {
+%azp0 = "tosa.const"() <{values = dense<1.0> : tensor<1xf32>}> : () -> tensor<1xf32>
+%bzp0 = "tosa.const"() <{values = dense<0.0> : tensor<1xf32>}> : () -> tensor<1xf32>
+%0 = tosa.matmul_t %arg0, %arg1, %azp0, %bzp0 : (tensor<1x14x19xf32>, tensor<1x28x19xf32>, tensor<1xf32>, tensor<1xf32>)  -> tensor<1x14x28xf32>
+  return %0 : tensor<1x14x28xf32>
+}
+"#,
+            error: r#"'tosa.matmul_t' op a zero point must be zero for non-int8 integer types"#,
+        }
+        reject_verify matmul_t_reject_verify_4 {
+            input: r#"func.func @test_matmul_t_batch_mismatch(%arg0: tensor<4x14x19xf32>, %arg1: tensor<2x28x19xf32>) -> tensor<4x14x28xf32> {
+%azp0 = "tosa.const"() <{values = dense<0.0> : tensor<1xf32>}> : () -> tensor<1xf32>
+%bzp0 = "tosa.const"() <{values = dense<0.0> : tensor<1xf32>}> : () -> tensor<1xf32>
+%0 = tosa.matmul_t %arg0, %arg1, %azp0, %bzp0 : (tensor<4x14x19xf32>, tensor<2x28x19xf32>, tensor<1xf32>, tensor<1xf32>)  -> tensor<4x14x28xf32>
+  return %0 : tensor<4x14x28xf32>
+}
+"#,
+            error: r#"'tosa.matmul_t' op expect B matrix batch size to be broadcast compatible with A, got D=2 vs N=4"#,
+        }
+    }
+}

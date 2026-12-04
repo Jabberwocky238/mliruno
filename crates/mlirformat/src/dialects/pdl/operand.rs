@@ -29,3 +29,48 @@ pub struct OperandOp<'a> {
     #[dtype(is = "!pdl.value")]
     pub value: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept operand_accept_0 {
+            input: r#"module @range_op {
+  pdl.pattern : benefit(1) {
+    %operand = pdl.operand
+    %root = operation "foo.op"(%operand : !pdl.value)
+    rewrite %root {
+      %emptyRange = pdl.range : !pdl.range<value>
+      %range = pdl.range %operand, %emptyRange : !pdl.value, !pdl.range<value>
+    }
+  }
+}
+"#,
+            custom: r#"module @range_op {
+  pdl.pattern : benefit(1) {
+    %0 = operand
+    %1 = operation "foo.op"(%0 : !pdl.value) 
+    rewrite %1 {
+      %2 = range : !pdl.range<value>
+      %3 = range %0, %2 : !pdl.value, !pdl.range<value> 
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() <{sym_name = "range_op"}> ({
+  "pdl.pattern"() <{benefit = 1 : i16}> ({
+    %0 = "pdl.operand"() : () -> !pdl.value
+    %1 = "pdl.operation"(%0) <{attributeValueNames = [], opName = "foo.op", operandSegmentSizes = array<i32: 1, 0, 0>}> : (!pdl.value) -> !pdl.operation
+    "pdl.rewrite"(%1) <{operandSegmentSizes = array<i32: 1, 0>}> ({
+      %2 = "pdl.range"() : () -> !pdl.range<value>
+      %3 = "pdl.range"(%0, %2) : (!pdl.value, !pdl.range<value>) -> !pdl.range<value>
+    }) : (!pdl.operation) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

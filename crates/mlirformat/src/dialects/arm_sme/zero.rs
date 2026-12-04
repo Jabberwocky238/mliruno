@@ -21,3 +21,80 @@ use super::*;
 pub struct ZeroOp<'a> {
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept zero_accept_0 {
+            input: r#"func.func @arm_sme_zero_i8() {
+  %0 = arm_sme.zero : vector<[16]x[16]xi8>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @arm_sme_zero_i8() {
+    %0 = arm_sme.zero : vector<[16]x[16]xi8>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "arm_sme_zero_i8"}> ({
+    %0 = "arm_sme.zero"() : () -> vector<[16]x[16]xi8>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept zero_accept_1 {
+            input: r#"func.func @arm_sme_zero_i16() {
+  %0 = arm_sme.zero : vector<[8]x[8]xi16>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @arm_sme_zero_i16() {
+    %0 = arm_sme.zero : vector<[8]x[8]xi16>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "arm_sme_zero_i16"}> ({
+    %0 = "arm_sme.zero"() : () -> vector<[8]x[8]xi16>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept zero_accept_2 {
+            input: r#"func.func @arm_sme_zero_i32() {
+  %0 = arm_sme.zero : vector<[4]x[4]xi32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @arm_sme_zero_i32() {
+    %0 = arm_sme.zero : vector<[4]x[4]xi32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "arm_sme_zero_i32"}> ({
+    %0 = "arm_sme.zero"() : () -> vector<[4]x[4]xi32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

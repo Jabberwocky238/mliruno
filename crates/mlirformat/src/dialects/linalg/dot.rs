@@ -53,3 +53,157 @@ impl Parse for Dot<'_> {
         Self::owned(op, p)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept dot_accept_0 {
+            input: r#"func.func @bufferize_dot(%in: tensor<4xf32>, %out: tensor<f32>) -> tensor<f32> {
+  %dot = linalg.dot ins(%in, %in : tensor<4xf32>, tensor<4xf32>)
+                    outs(%out : tensor<f32>) -> tensor<f32>
+  return %dot : tensor<f32>
+}
+"#,
+            custom: r#"module {
+  func.func @bufferize_dot(%arg0: tensor<4xf32>, %arg1: tensor<f32>) -> tensor<f32> {
+    %0 = linalg.dot ins(%arg0, %arg0 : tensor<4xf32>, tensor<4xf32>) outs(%arg1 : tensor<f32>) -> tensor<f32>
+    return %0 : tensor<f32>
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0) -> (d0)>
+#map1 = affine_map<(d0) -> ()>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<4xf32>, tensor<f32>) -> tensor<f32>, sym_name = "bufferize_dot"}> ({
+  ^bb0(%arg0: tensor<4xf32>, %arg1: tensor<f32>):
+    %0 = "linalg.dot"(%arg0, %arg0, %arg1) <{operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg2: f32, %arg3: f32, %arg4: f32):
+      %1 = "arith.mulf"(%arg2, %arg3) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %2 = "arith.addf"(%arg4, %1) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%2) : (f32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map, #map1]} : (tensor<4xf32>, tensor<4xf32>, tensor<f32>) -> tensor<f32>
+    "func.return"(%0) : (tensor<f32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept dot_accept_1 {
+            input: r#"func.func @contraction_dot(%A: memref<1584xf32>, %B: memref<1584xf32>, %C: memref<f32>) {
+
+  linalg.dot ins(%A, %B: memref<1584xf32>, memref<1584xf32>)
+            outs(%C: memref<f32>)
+  return
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg1: !transform.any_op {transform.readonly}) {
+    %0 = transform.structured.match ops{["linalg.dot"]} in %arg1 : (!transform.any_op) -> !transform.any_op
+    transform.structured.vectorize %0  : !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @contraction_dot(%arg0: memref<1584xf32>, %arg1: memref<1584xf32>, %arg2: memref<f32>) {
+    linalg.dot ins(%arg0, %arg1 : memref<1584xf32>, memref<1584xf32>) outs(%arg2 : memref<f32>)
+    return
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["linalg.dot"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      transform.structured.vectorize %0 : !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0) -> (d0)>
+#map1 = affine_map<(d0) -> ()>
+"builtin.module"() ({
+  "func.func"() <{function_type = (memref<1584xf32>, memref<1584xf32>, memref<f32>) -> (), sym_name = "contraction_dot"}> ({
+  ^bb0(%arg1: memref<1584xf32>, %arg2: memref<1584xf32>, %arg3: memref<f32>):
+    "linalg.dot"(%arg1, %arg2, %arg3) <{operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg4: f32, %arg5: f32, %arg6: f32):
+      %1 = "arith.mulf"(%arg4, %arg5) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %2 = "arith.addf"(%arg6, %1) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%2) : (f32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map, #map1]} : (memref<1584xf32>, memref<1584xf32>, memref<f32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["linalg.dot"]}> : (!transform.any_op) -> !transform.any_op
+      "transform.structured.vectorize"(%0) : (!transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept dot_accept_2 {
+            input: r#"func.func @dot(%x: memref<?xf32, strided<[1], offset: ?>>,
+          %y: memref<?xf32, strided<[1], offset: ?>>,
+          %v: memref<f32>) {
+  linalg.dot ins(%x, %y: memref<?xf32, strided<[1], offset: ?>>,
+                         memref<?xf32, strided<[1], offset: ?>>)
+            outs(%v: memref<f32>)
+  return
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg1: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["linalg.dot"]} in %arg1 : (!transform.any_op) -> !transform.any_op
+      %1, %loop = transform.structured.tile_using_for %0 tile_sizes [8000] : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+      transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @dot(%arg0: memref<?xf32, strided<[1], offset: ?>>, %arg1: memref<?xf32, strided<[1], offset: ?>>, %arg2: memref<f32>) {
+    linalg.dot ins(%arg0, %arg1 : memref<?xf32, strided<[1], offset: ?>>, memref<?xf32, strided<[1], offset: ?>>) outs(%arg2 : memref<f32>)
+    return
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["linalg.dot"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %tiled_linalg_op, %loops = transform.structured.tile_using_for %0 tile_sizes [8000] : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0) -> (d0)>
+#map1 = affine_map<(d0) -> ()>
+"builtin.module"() ({
+  "func.func"() <{function_type = (memref<?xf32, strided<[1], offset: ?>>, memref<?xf32, strided<[1], offset: ?>>, memref<f32>) -> (), sym_name = "dot"}> ({
+  ^bb0(%arg1: memref<?xf32, strided<[1], offset: ?>>, %arg2: memref<?xf32, strided<[1], offset: ?>>, %arg3: memref<f32>):
+    "linalg.dot"(%arg1, %arg2, %arg3) <{operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg4: f32, %arg5: f32, %arg6: f32):
+      %2 = "arith.mulf"(%arg4, %arg5) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %3 = "arith.addf"(%arg6, %2) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%3) : (f32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map, #map1]} : (memref<?xf32, strided<[1], offset: ?>>, memref<?xf32, strided<[1], offset: ?>>, memref<f32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["linalg.dot"]}> : (!transform.any_op) -> !transform.any_op
+      %1:2 = "transform.structured.tile_using_for"(%0) <{scalable_sizes = array<i1: false>, static_sizes = array<i64: 8000>}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

@@ -77,3 +77,224 @@ impl Parse for If<'_> {
         Self::owned(op, p)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept if_accept_0 {
+            input: r#"func.func @invariant_affine_if() {
+  %m = memref.alloc() : memref<10xf32>
+  %cf8 = arith.constant 8.0 : f32
+  affine.for %arg0 = 0 to 10 {
+    affine.for %arg1 = 0 to 20 {
+      affine.if affine_set<(d0, d1) : (d1 - d0 >= 0)> (%arg0, %arg0) {
+          %cf9 = arith.addf %cf8, %cf8 : f32
+      }
+    }
+  }
+
+
+  return
+}
+"#,
+            custom: r#"#set = affine_set<(d0, d1) : (d1 - d0 >= 0)>
+module {
+  func.func @invariant_affine_if() {
+    %alloc = memref.alloc() : memref<10xf32>
+    %cst = arith.constant 8.000000e+00 : f32
+    affine.for %arg0 = 0 to 10 {
+      affine.for %arg1 = 0 to 20 {
+        affine.if #set(%arg0, %arg0) {
+          %0 = arith.addf %cst, %cst : f32
+        }
+      }
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<() -> (0)>
+#map1 = affine_map<() -> (20)>
+#map2 = affine_map<() -> (10)>
+#set = affine_set<(d0, d1) : (d1 - d0 >= 0)>
+"builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "invariant_affine_if"}> ({
+    %0 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<10xf32>
+    %1 = "arith.constant"() <{value = 8.000000e+00 : f32}> : () -> f32
+    "affine.for"() <{lowerBoundMap = #map, operandSegmentSizes = array<i32: 0, 0, 0>, step = 1 : index, upperBoundMap = #map2}> ({
+    ^bb0(%arg0: index):
+      "affine.for"() <{lowerBoundMap = #map, operandSegmentSizes = array<i32: 0, 0, 0>, step = 1 : index, upperBoundMap = #map1}> ({
+      ^bb0(%arg1: index):
+        "affine.if"(%arg0, %arg0) <{condition = #set}> ({
+          %2 = "arith.addf"(%1, %1) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+          "affine.yield"() : () -> ()
+        }, {
+        }) : (index, index) -> ()
+        "affine.yield"() : () -> ()
+      }) : () -> ()
+      "affine.yield"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept if_accept_1 {
+            input: r#"func.func @invariant_affine_if2() {
+  %m = memref.alloc() : memref<10xf32>
+  %cf8 = arith.constant 8.0 : f32
+  affine.for %arg0 = 0 to 10 {
+    affine.for %arg1 = 0 to 10 {
+      affine.if affine_set<(d0, d1) : (d1 - d0 >= 0)> (%arg0, %arg0) {
+          %cf9 = arith.addf %cf8, %cf8 : f32
+          affine.store %cf9, %m[%arg1] : memref<10xf32>
+      }
+    }
+  }
+
+
+  return
+}
+"#,
+            custom: r#"#set = affine_set<(d0, d1) : (d1 - d0 >= 0)>
+module {
+  func.func @invariant_affine_if2() {
+    %alloc = memref.alloc() : memref<10xf32>
+    %cst = arith.constant 8.000000e+00 : f32
+    affine.for %arg0 = 0 to 10 {
+      affine.for %arg1 = 0 to 10 {
+        affine.if #set(%arg0, %arg0) {
+          %0 = arith.addf %cst, %cst : f32
+          affine.store %0, %alloc[%arg1] : memref<10xf32>
+        }
+      }
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0) -> (d0)>
+#map1 = affine_map<() -> (0)>
+#map2 = affine_map<() -> (10)>
+#set = affine_set<(d0, d1) : (d1 - d0 >= 0)>
+"builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "invariant_affine_if2"}> ({
+    %0 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<10xf32>
+    %1 = "arith.constant"() <{value = 8.000000e+00 : f32}> : () -> f32
+    "affine.for"() <{lowerBoundMap = #map1, operandSegmentSizes = array<i32: 0, 0, 0>, step = 1 : index, upperBoundMap = #map2}> ({
+    ^bb0(%arg0: index):
+      "affine.for"() <{lowerBoundMap = #map1, operandSegmentSizes = array<i32: 0, 0, 0>, step = 1 : index, upperBoundMap = #map2}> ({
+      ^bb0(%arg1: index):
+        "affine.if"(%arg0, %arg0) <{condition = #set}> ({
+          %2 = "arith.addf"(%1, %1) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+          "affine.store"(%2, %0, %arg1) <{map = #map}> : (f32, memref<10xf32>, index) -> ()
+          "affine.yield"() : () -> ()
+        }, {
+        }) : (index, index) -> ()
+        "affine.yield"() : () -> ()
+      }) : () -> ()
+      "affine.yield"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept if_accept_2 {
+            input: r#"func.func @invariant_affine_if() {
+  %m = memref.alloc() : memref<10xf32>
+  %cf8 = arith.constant 8.0 : f32
+  affine.for %arg0 = 0 to 10 {
+    affine.for %arg1 = 0 to 10 {
+      affine.if affine_set<(d0, d1) : (d1 - d0 >= 0)> (%arg0, %arg0) {
+          %cf9 = arith.addf %cf8, %cf8 : f32
+          affine.store %cf9, %m[%arg0] : memref<10xf32>
+
+      }
+    }
+  }
+
+
+
+  return
+}
+"#,
+            custom: r#"#set = affine_set<(d0, d1) : (d1 - d0 >= 0)>
+module {
+  func.func @invariant_affine_if() {
+    %alloc = memref.alloc() : memref<10xf32>
+    %cst = arith.constant 8.000000e+00 : f32
+    affine.for %arg0 = 0 to 10 {
+      affine.for %arg1 = 0 to 10 {
+        affine.if #set(%arg0, %arg0) {
+          %0 = arith.addf %cst, %cst : f32
+          affine.store %0, %alloc[%arg0] : memref<10xf32>
+        }
+      }
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0) -> (d0)>
+#map1 = affine_map<() -> (0)>
+#map2 = affine_map<() -> (10)>
+#set = affine_set<(d0, d1) : (d1 - d0 >= 0)>
+"builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "invariant_affine_if"}> ({
+    %0 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<10xf32>
+    %1 = "arith.constant"() <{value = 8.000000e+00 : f32}> : () -> f32
+    "affine.for"() <{lowerBoundMap = #map1, operandSegmentSizes = array<i32: 0, 0, 0>, step = 1 : index, upperBoundMap = #map2}> ({
+    ^bb0(%arg0: index):
+      "affine.for"() <{lowerBoundMap = #map1, operandSegmentSizes = array<i32: 0, 0, 0>, step = 1 : index, upperBoundMap = #map2}> ({
+      ^bb0(%arg1: index):
+        "affine.if"(%arg0, %arg0) <{condition = #set}> ({
+          %2 = "arith.addf"(%1, %1) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+          "affine.store"(%2, %0, %arg0) <{map = #map}> : (f32, memref<10xf32>, index) -> ()
+          "affine.yield"() : () -> ()
+        }, {
+        }) : (index, index) -> ()
+        "affine.yield"() : () -> ()
+      }) : () -> ()
+      "affine.yield"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify if_reject_verify_3 {
+            input: r#"#set0 = affine_set<(i)[N] : (i >= 0, N - i >= 0)>
+
+func.func @affine_if_invalid_sym() {
+  affine.for %i0 = 0 to 7 {
+    affine.if #set0(%i0)[%i0] {}
+  }
+  return
+}
+"#,
+            error: r#"'affine.if' op operand cannot be used as a symbol"#,
+        }
+        reject_verify if_reject_verify_4 {
+            input: r#"func.func @affine_if_with_then_region_args(%N: index) {
+  %c = arith.constant 200 : index
+  %i = arith.constant 20: index
+  affine.if affine_set<(i)[N] : (i - 2 >= 0, 4 - i >= 0)>(%i)[%c]  {
+    ^bb0(%arg:i32):
+      %w = affine.apply affine_map<(d0,d1)[s0] -> (d0+d1+s0)> (%i, %i) [%N]
+  }
+  return
+}
+"#,
+            error: r#"'affine.if' op region #0 should have no arguments"#,
+        }
+    }
+}

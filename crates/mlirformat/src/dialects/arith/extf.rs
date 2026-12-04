@@ -9,3 +9,84 @@ pub struct ExtF<'a> {
     pub in_ty: Type<'a>,
     pub out: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept extf_accept_0 {
+            input: r#"  
+func.func @scalar_ext(%v: f8E5M2) -> f16 {
+  %w = arith.extf %v : f8E5M2 to f16
+  return %w : f16
+}
+"#,
+            custom: r#"module {
+  func.func @scalar_ext(%arg0: f8E5M2) -> f16 {
+    %0 = arith.extf %arg0 : f8E5M2 to f16
+    return %0 : f16
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f8E5M2) -> f16, sym_name = "scalar_ext"}> ({
+  ^bb0(%arg0: f8E5M2):
+    %0 = "arith.extf"(%arg0) : (f8E5M2) -> f16
+    "func.return"(%0) : (f16) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept extf_accept_1 {
+            input: r#"func.func @scalar_ext(%v: f8E5M2FNUZ) -> f16 {
+  %w = arith.extf %v : f8E5M2FNUZ to f16
+  return %w : f16
+}
+"#,
+            custom: r#"module {
+  func.func @scalar_ext(%arg0: f8E5M2FNUZ) -> f16 {
+    %0 = arith.extf %arg0 : f8E5M2FNUZ to f16
+    return %0 : f16
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f8E5M2FNUZ) -> f16, sym_name = "scalar_ext"}> ({
+  ^bb0(%arg0: f8E5M2FNUZ):
+    %0 = "arith.extf"(%arg0) : (f8E5M2FNUZ) -> f16
+    "func.return"(%0) : (f16) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept extf_accept_2 {
+            input: r#"func.func @vector_zero_d(%v: vector<f8E5M2FNUZ>) -> vector<f32> {
+  %w = arith.extf %v : vector<f8E5M2FNUZ> to vector<f32>
+  return %w : vector<f32>
+}
+"#,
+            custom: r#"module {
+  func.func @vector_zero_d(%arg0: vector<f8E5M2FNUZ>) -> vector<f32> {
+    %0 = arith.extf %arg0 : vector<f8E5M2FNUZ> to vector<f32>
+    return %0 : vector<f32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<f8E5M2FNUZ>) -> vector<f32>, sym_name = "vector_zero_d"}> ({
+  ^bb0(%arg0: vector<f8E5M2FNUZ>):
+    %0 = "arith.extf"(%arg0) : (vector<f8E5M2FNUZ>) -> vector<f32>
+    "func.return"(%0) : (vector<f32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

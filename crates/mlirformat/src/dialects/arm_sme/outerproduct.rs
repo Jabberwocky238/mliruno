@@ -55,3 +55,101 @@ pub struct OuterProductOp<'a> {
     #[dtype(outer = lhs_ty)]
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept outerproduct_accept_0 {
+            input: r#"func.func @arm_sme_outerproduct(%vecA: vector<[8]xi16>, %vecB: vector<[8]xi16>) -> vector<[8]x[8]xi16> {
+  %result = arm_sme.outerproduct %vecA, %vecB : vector<[8]xi16>, vector<[8]xi16>
+  return %result : vector<[8]x[8]xi16>
+}
+"#,
+            custom: r#"module {
+  func.func @arm_sme_outerproduct(%arg0: vector<[8]xi16>, %arg1: vector<[8]xi16>) -> vector<[8]x[8]xi16> {
+    %0 = arm_sme.outerproduct %arg0, %arg1 : vector<[8]xi16>, vector<[8]xi16>
+    return %0 : vector<[8]x[8]xi16>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<[8]xi16>, vector<[8]xi16>) -> vector<[8]x[8]xi16>, sym_name = "arm_sme_outerproduct"}> ({
+  ^bb0(%arg0: vector<[8]xi16>, %arg1: vector<[8]xi16>):
+    %0 = "arm_sme.outerproduct"(%arg0, %arg1) <{kind = #arm_sme.kind<add>, operandSegmentSizes = array<i32: 1, 1, 0, 0, 0>}> : (vector<[8]xi16>, vector<[8]xi16>) -> vector<[8]x[8]xi16>
+    "func.return"(%0) : (vector<[8]x[8]xi16>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept outerproduct_accept_1 {
+            input: r#"func.func @arm_sme_outerproduct_with_kind(%vecA: vector<[2]xf64>, %vecB: vector<[2]xf64>) -> vector<[2]x[2]xf64>  {
+  %result = arm_sme.outerproduct %vecA, %vecB kind<sub> : vector<[2]xf64>, vector<[2]xf64>
+  return %result : vector<[2]x[2]xf64>
+}
+"#,
+            custom: r#"module {
+  func.func @arm_sme_outerproduct_with_kind(%arg0: vector<[2]xf64>, %arg1: vector<[2]xf64>) -> vector<[2]x[2]xf64> {
+    %0 = arm_sme.outerproduct %arg0, %arg1 kind<sub> : vector<[2]xf64>, vector<[2]xf64>
+    return %0 : vector<[2]x[2]xf64>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<[2]xf64>, vector<[2]xf64>) -> vector<[2]x[2]xf64>, sym_name = "arm_sme_outerproduct_with_kind"}> ({
+  ^bb0(%arg0: vector<[2]xf64>, %arg1: vector<[2]xf64>):
+    %0 = "arm_sme.outerproduct"(%arg0, %arg1) <{kind = #arm_sme.kind<sub>, operandSegmentSizes = array<i32: 1, 1, 0, 0, 0>}> : (vector<[2]xf64>, vector<[2]xf64>) -> vector<[2]x[2]xf64>
+    "func.return"(%0) : (vector<[2]x[2]xf64>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept outerproduct_accept_2 {
+            input: r#"func.func @arm_sme_outerproduct_with_acc(%vecA: vector<[2]xi64>, %vecB: vector<[2]xi64>, %acc: vector<[2]x[2]xi64>) -> vector<[2]x[2]xi64> {
+  %result = arm_sme.outerproduct %vecA, %vecB acc(%acc) : vector<[2]xi64>, vector<[2]xi64>
+  return %result : vector<[2]x[2]xi64>
+}
+"#,
+            custom: r#"module {
+  func.func @arm_sme_outerproduct_with_acc(%arg0: vector<[2]xi64>, %arg1: vector<[2]xi64>, %arg2: vector<[2]x[2]xi64>) -> vector<[2]x[2]xi64> {
+    %0 = arm_sme.outerproduct %arg0, %arg1 acc(%arg2) : vector<[2]xi64>, vector<[2]xi64>
+    return %0 : vector<[2]x[2]xi64>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<[2]xi64>, vector<[2]xi64>, vector<[2]x[2]xi64>) -> vector<[2]x[2]xi64>, sym_name = "arm_sme_outerproduct_with_acc"}> ({
+  ^bb0(%arg0: vector<[2]xi64>, %arg1: vector<[2]xi64>, %arg2: vector<[2]x[2]xi64>):
+    %0 = "arm_sme.outerproduct"(%arg0, %arg1, %arg2) <{kind = #arm_sme.kind<add>, operandSegmentSizes = array<i32: 1, 1, 0, 0, 1>}> : (vector<[2]xi64>, vector<[2]xi64>, vector<[2]x[2]xi64>) -> vector<[2]x[2]xi64>
+    "func.return"(%0) : (vector<[2]x[2]xi64>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify outerproduct_reject_verify_3 {
+            input: r#"func.func @arm_sme_outerproduct__bad_result_type(%vecA: vector<[2]xi16>, %vecB: vector<[2]xi16>) -> vector<[2]x[2]xi16>
+{
+  %0 = arm_sme.outerproduct %vecA, %vecB : vector<[2]xi16>, vector<[2]xi16>
+  return %0 : vector<[2]x[2]xi16>
+}
+"#,
+            error: r#"'arm_sme.outerproduct' op result #0 must be a vector type that fits into a SME tile, but got 'vector<[2]x[2]xi16>'"#,
+        }
+        reject_verify outerproduct_reject_verify_4 {
+            input: r#"func.func @arm_sme_outerproduct__bad_vector_type(%vecA: vector<[4]xf32>, %vecB: vector<[8]xf32>) -> vector<[4]x[4]xf32>
+{
+  %0 = arm_sme.outerproduct %vecA, %vecB : vector<[4]xf32>, vector<[8]xf32>
+  return %0 : vector<[4]x[4]xf32>
+}
+"#,
+            error: r#"'arm_sme.outerproduct' op failed to verify that all of {lhs, rhs} have same type"#,
+        }
+    }
+}

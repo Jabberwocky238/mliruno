@@ -44,3 +44,139 @@ pub struct PrefetchOp<'a> {
     #[dtype(is = i1)]
     pub predicate_ty: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept prefetch_accept_0 {
+            input: r#"llvm.func @test_nvvm_prefetch(%desc : !llvm.ptr, %pred : i1) {
+  nvvm.prefetch tensormap, %desc : !llvm.ptr
+  nvvm.prefetch tensormap, %desc, predicate = %pred : !llvm.ptr, i1
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @test_nvvm_prefetch(%arg0: !llvm.ptr, %arg1: i1) {
+    nvvm.prefetch tensormap, %arg0 : !llvm.ptr
+    nvvm.prefetch tensormap, %arg0, predicate = %arg1 : !llvm.ptr, i1
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr, i1)>, linkage = #llvm.linkage<external>, sym_name = "test_nvvm_prefetch", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr, %arg1: i1):
+    "nvvm.prefetch"(%arg0) <{tensormap}> : (!llvm.ptr) -> ()
+    "nvvm.prefetch"(%arg0, %arg1) <{tensormap}> : (!llvm.ptr, i1) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept prefetch_accept_1 {
+            input: r#"llvm.func @prefetch_L1(%gen_ptr: !llvm.ptr, %local_ptr: !llvm.ptr<5>, %global_ptr: !llvm.ptr<1>) {
+  nvvm.prefetch level = L1, %gen_ptr : !llvm.ptr<0>
+  nvvm.prefetch level = L1, %local_ptr : !llvm.ptr<5>
+  nvvm.prefetch level = L1, %global_ptr : !llvm.ptr<1>
+  llvm.return
+}
+
+llvm.func @prefetch_L2(%gen_ptr: !llvm.ptr, %local_ptr: !llvm.ptr<5>, %global_ptr: !llvm.ptr<1>) {
+  nvvm.prefetch level = L2, %gen_ptr : !llvm.ptr<0>
+  nvvm.prefetch level = L2, %local_ptr : !llvm.ptr<5>
+  nvvm.prefetch level = L2, %global_ptr : !llvm.ptr<1>
+  llvm.return
+}
+
+llvm.func @prefetch_L2_eviction_priority(%global_ptr: !llvm.ptr<1>) {
+  nvvm.prefetch level = L2, evict_priority = evict_last, %global_ptr : !llvm.ptr<1>
+  nvvm.prefetch level = L2, evict_priority = evict_normal, %global_ptr : !llvm.ptr<1>
+  llvm.return
+}
+
+llvm.func @prefetch_L1_uniform(%gen_ptr: !llvm.ptr) {
+  nvvm.prefetch level = L1 uniform, %gen_ptr : !llvm.ptr
+  llvm.return
+}
+
+llvm.func @prefetch_tensormap(%gen_ptr: !llvm.ptr, %const_ptr: !llvm.ptr<4>) {
+  nvvm.prefetch tensormap, %gen_ptr : !llvm.ptr
+  nvvm.prefetch tensormap, %const_ptr: !llvm.ptr<4>
+  nvvm.prefetch tensormap in_param_space, %gen_ptr : !llvm.ptr
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @prefetch_L1(%arg0: !llvm.ptr, %arg1: !llvm.ptr<5>, %arg2: !llvm.ptr<1>) {
+    nvvm.prefetch level = L1, %arg0 : !llvm.ptr
+    nvvm.prefetch level = L1, %arg1 : !llvm.ptr<5>
+    nvvm.prefetch level = L1, %arg2 : !llvm.ptr<1>
+    llvm.return
+  }
+  llvm.func @prefetch_L2(%arg0: !llvm.ptr, %arg1: !llvm.ptr<5>, %arg2: !llvm.ptr<1>) {
+    nvvm.prefetch level = L2, %arg0 : !llvm.ptr
+    nvvm.prefetch level = L2, %arg1 : !llvm.ptr<5>
+    nvvm.prefetch level = L2, %arg2 : !llvm.ptr<1>
+    llvm.return
+  }
+  llvm.func @prefetch_L2_eviction_priority(%arg0: !llvm.ptr<1>) {
+    nvvm.prefetch level = L2, evict_priority = evict_last, %arg0 : !llvm.ptr<1>
+    nvvm.prefetch level = L2, evict_priority = evict_normal, %arg0 : !llvm.ptr<1>
+    llvm.return
+  }
+  llvm.func @prefetch_L1_uniform(%arg0: !llvm.ptr) {
+    nvvm.prefetch level = L1 uniform, %arg0 : !llvm.ptr
+    llvm.return
+  }
+  llvm.func @prefetch_tensormap(%arg0: !llvm.ptr, %arg1: !llvm.ptr<4>) {
+    nvvm.prefetch tensormap, %arg0 : !llvm.ptr
+    nvvm.prefetch tensormap, %arg1 : !llvm.ptr<4>
+    nvvm.prefetch tensormap in_param_space, %arg0 : !llvm.ptr
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr, ptr<5>, ptr<1>)>, linkage = #llvm.linkage<external>, sym_name = "prefetch_L1", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg7: !llvm.ptr, %arg8: !llvm.ptr<5>, %arg9: !llvm.ptr<1>):
+    "nvvm.prefetch"(%arg7) <{cacheLevel = #nvvm<prefetch_cache_level L1>}> : (!llvm.ptr) -> ()
+    "nvvm.prefetch"(%arg8) <{cacheLevel = #nvvm<prefetch_cache_level L1>}> : (!llvm.ptr<5>) -> ()
+    "nvvm.prefetch"(%arg9) <{cacheLevel = #nvvm<prefetch_cache_level L1>}> : (!llvm.ptr<1>) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr, ptr<5>, ptr<1>)>, linkage = #llvm.linkage<external>, sym_name = "prefetch_L2", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg4: !llvm.ptr, %arg5: !llvm.ptr<5>, %arg6: !llvm.ptr<1>):
+    "nvvm.prefetch"(%arg4) <{cacheLevel = #nvvm<prefetch_cache_level L2>}> : (!llvm.ptr) -> ()
+    "nvvm.prefetch"(%arg5) <{cacheLevel = #nvvm<prefetch_cache_level L2>}> : (!llvm.ptr<5>) -> ()
+    "nvvm.prefetch"(%arg6) <{cacheLevel = #nvvm<prefetch_cache_level L2>}> : (!llvm.ptr<1>) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr<1>)>, linkage = #llvm.linkage<external>, sym_name = "prefetch_L2_eviction_priority", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg3: !llvm.ptr<1>):
+    "nvvm.prefetch"(%arg3) <{cacheLevel = #nvvm<prefetch_cache_level L2>, evictPriority = #nvvm<cache_eviction_priority evict_last>}> : (!llvm.ptr<1>) -> ()
+    "nvvm.prefetch"(%arg3) <{cacheLevel = #nvvm<prefetch_cache_level L2>, evictPriority = #nvvm<cache_eviction_priority evict_normal>}> : (!llvm.ptr<1>) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr)>, linkage = #llvm.linkage<external>, sym_name = "prefetch_L1_uniform", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg2: !llvm.ptr):
+    "nvvm.prefetch"(%arg2) <{cacheLevel = #nvvm<prefetch_cache_level L1>, uniform}> : (!llvm.ptr) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr, ptr<4>)>, linkage = #llvm.linkage<external>, sym_name = "prefetch_tensormap", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr, %arg1: !llvm.ptr<4>):
+    "nvvm.prefetch"(%arg0) <{tensormap}> : (!llvm.ptr) -> ()
+    "nvvm.prefetch"(%arg1) <{tensormap}> : (!llvm.ptr<4>) -> ()
+    "nvvm.prefetch"(%arg0) <{in_param_space, tensormap}> : (!llvm.ptr) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

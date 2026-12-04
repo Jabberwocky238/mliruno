@@ -67,3 +67,85 @@ pub struct DeallocOp<'a> {
     #[dtype(is = i1)]
     pub updated_conditions: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept dealloc_accept_0 {
+            input: r#"func.func @conversion_dealloc_empty() {
+  bufferization.dealloc
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @conversion_dealloc_empty() {
+    bufferization.dealloc
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "conversion_dealloc_empty"}> ({
+    "bufferization.dealloc"() <{operandSegmentSizes = array<i32: 0, 0, 0>}> : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept dealloc_accept_1 {
+            input: r#"func.func @conversion_dealloc_simple(%arg0: memref<2xf32>, %arg1: i1) {
+  bufferization.dealloc (%arg0 : memref<2xf32>) if (%arg1)
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @conversion_dealloc_simple(%arg0: memref<2xf32>, %arg1: i1) {
+    bufferization.dealloc (%arg0 : memref<2xf32>) if (%arg1)
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<2xf32>, i1) -> (), sym_name = "conversion_dealloc_simple"}> ({
+  ^bb0(%arg0: memref<2xf32>, %arg1: i1):
+    "bufferization.dealloc"(%arg0, %arg1) <{operandSegmentSizes = array<i32: 1, 1, 0>}> : (memref<2xf32>, i1) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept dealloc_accept_2 {
+            input: r#"func.func @dealloc_erase_empty(%arg0: memref<2xi32>, %arg1: i1, %arg2: memref<2xi32>) -> i1 {
+  bufferization.dealloc
+  %0 = bufferization.dealloc retain (%arg0 : memref<2xi32>)
+  return %0 : i1
+}
+"#,
+            custom: r#"module {
+  func.func @dealloc_erase_empty(%arg0: memref<2xi32>, %arg1: i1, %arg2: memref<2xi32>) -> i1 {
+    bufferization.dealloc
+    %0 = bufferization.dealloc retain (%arg0 : memref<2xi32>)
+    return %0 : i1
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<2xi32>, i1, memref<2xi32>) -> i1, sym_name = "dealloc_erase_empty"}> ({
+  ^bb0(%arg0: memref<2xi32>, %arg1: i1, %arg2: memref<2xi32>):
+    "bufferization.dealloc"() <{operandSegmentSizes = array<i32: 0, 0, 0>}> : () -> ()
+    %0 = "bufferization.dealloc"(%arg0) <{operandSegmentSizes = array<i32: 0, 0, 1>}> : (memref<2xi32>) -> i1
+    "func.return"(%0) : (i1) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

@@ -55,3 +55,94 @@ impl Parse for Copy<'_> {
         Self::owned(op, p)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept copy_accept_0 {
+            input: r#"func.func @dce_self_linalg_copy(%arg0 : memref<?xf32>) {
+  linalg.copy ins(%arg0: memref<?xf32>) outs(%arg0: memref<?xf32>)
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @dce_self_linalg_copy(%arg0: memref<?xf32>) {
+    linalg.copy ins(%arg0 : memref<?xf32>) outs(%arg0 : memref<?xf32>)
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<?xf32>) -> (), sym_name = "dce_self_linalg_copy"}> ({
+  ^bb0(%arg0: memref<?xf32>):
+    "linalg.copy"(%arg0, %arg0) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg1: f32, %arg2: f32):
+      "linalg.yield"(%arg1) : (f32) -> ()
+    }) : (memref<?xf32>, memref<?xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept copy_accept_1 {
+            input: r#"func.func private @memref_linalg_copy(%arg0: memref<1x24x32x8xf32, 1>, %arg1: memref<1x24x32x8xf32, 1>) {
+  linalg.copy ins(%arg0: memref<1x24x32x8xf32, 1>) outs(%arg1: memref<1x24x32x8xf32, 1>)
+  return
+}
+"#,
+            custom: r#"module {
+  func.func private @memref_linalg_copy(%arg0: memref<1x24x32x8xf32, 1>, %arg1: memref<1x24x32x8xf32, 1>) {
+    linalg.copy ins(%arg0 : memref<1x24x32x8xf32, 1>) outs(%arg1 : memref<1x24x32x8xf32, 1>)
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<1x24x32x8xf32, 1>, memref<1x24x32x8xf32, 1>) -> (), sym_name = "memref_linalg_copy", sym_visibility = "private"}> ({
+  ^bb0(%arg0: memref<1x24x32x8xf32, 1>, %arg1: memref<1x24x32x8xf32, 1>):
+    "linalg.copy"(%arg0, %arg1) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg2: f32, %arg3: f32):
+      "linalg.yield"(%arg2) : (f32) -> ()
+    }) : (memref<1x24x32x8xf32, 1>, memref<1x24x32x8xf32, 1>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept copy_accept_2 {
+            input: r#"func.func @linalg_copy_empty() -> tensor<26xi32> {
+  %0 = tensor.empty() : tensor<26xi32>
+  %1 = linalg.copy ins(%0 : tensor<26xi32>) outs(%0 : tensor<26xi32>) -> tensor<26xi32>
+  return %1 : tensor<26xi32>
+}
+"#,
+            custom: r#"module {
+  func.func @linalg_copy_empty() -> tensor<26xi32> {
+    %0 = tensor.empty() : tensor<26xi32>
+    %1 = linalg.copy ins(%0 : tensor<26xi32>) outs(%0 : tensor<26xi32>) -> tensor<26xi32>
+    return %1 : tensor<26xi32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> tensor<26xi32>, sym_name = "linalg_copy_empty"}> ({
+    %0 = "tensor.empty"() : () -> tensor<26xi32>
+    %1 = "linalg.copy"(%0, %0) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg0: i32, %arg1: i32):
+      "linalg.yield"(%arg0) : (i32) -> ()
+    }) : (tensor<26xi32>, tensor<26xi32>) -> tensor<26xi32>
+    "func.return"(%1) : (tensor<26xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

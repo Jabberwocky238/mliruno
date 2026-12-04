@@ -44,3 +44,43 @@ pub struct BitFieldInsertOp<'a> {
     pub count_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept bitfieldinsert_accept_0 {
+            input: r#"func.func @bit_field_insert_vec(%base: vector<3xi32>, %insert: vector<3xi32>, %offset: i32, %count: i16) -> vector<3xi32> {
+  %0 = spirv.BitFieldInsert %base, %insert, %offset, %count : vector<3xi32>, i32, i16
+  spirv.ReturnValue %0 : vector<3xi32>
+}
+"#,
+            custom: r#"module {
+  func.func @bit_field_insert_vec(%arg0: vector<3xi32>, %arg1: vector<3xi32>, %arg2: i32, %arg3: i16) -> vector<3xi32> {
+    %0 = spirv.BitFieldInsert %arg0, %arg1, %arg2, %arg3 : vector<3xi32>, i32, i16
+    spirv.ReturnValue %0 : vector<3xi32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<3xi32>, vector<3xi32>, i32, i16) -> vector<3xi32>, sym_name = "bit_field_insert_vec"}> ({
+  ^bb0(%arg0: vector<3xi32>, %arg1: vector<3xi32>, %arg2: i32, %arg3: i16):
+    %0 = "spirv.BitFieldInsert"(%arg0, %arg1, %arg2, %arg3) : (vector<3xi32>, vector<3xi32>, i32, i16) -> vector<3xi32>
+    "spirv.ReturnValue"(%0) : (vector<3xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify bitfieldinsert_reject_verify_1 {
+            input: r#"func.func @bit_field_insert_invalid_insert_type(%base: vector<3xi32>, %insert: vector<2xi32>, %offset: i32, %count: i16) -> vector<3xi32> {
+  %0 = "spirv.BitFieldInsert" (%base, %insert, %offset, %count) : (vector<3xi32>, vector<2xi32>, i32, i16) -> vector<3xi32>
+  spirv.ReturnValue %0 : vector<3xi32>
+}
+"#,
+            error: r#"'spirv.BitFieldInsert' op failed to verify that all of {base, insert, result} have same type"#,
+        }
+    }
+}

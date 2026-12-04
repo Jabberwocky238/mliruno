@@ -25,3 +25,88 @@ pub struct ToBufferOp<'a> {
     pub tensor_ty: Type<'a>,
     pub buffer: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept to_buffer_accept_0 {
+            input: r#"func.func @builtin_unranked(%t: tensor<*xf32>) -> (memref<*xf32>)
+{
+  %0 = bufferization.to_buffer %t : tensor<*xf32> to memref<*xf32>
+  return %0 : memref<*xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @builtin_unranked(%arg0: tensor<*xf32>) -> memref<*xf32> {
+    %0 = bufferization.to_buffer %arg0 : tensor<*xf32> to memref<*xf32>
+    return %0 : memref<*xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<*xf32>) -> memref<*xf32>, sym_name = "builtin_unranked"}> ({
+  ^bb0(%arg0: tensor<*xf32>):
+    %0 = "bufferization.to_buffer"(%arg0) : (tensor<*xf32>) -> memref<*xf32>
+    "func.return"(%0) : (memref<*xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept to_buffer_accept_1 {
+            input: r#"func.func @builtin_ranked(%t: tensor<42xf32>) -> (memref<42xf32>)
+{
+  %0 = bufferization.to_buffer %t : tensor<42xf32> to memref<42xf32>
+  return %0 : memref<42xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @builtin_ranked(%arg0: tensor<42xf32>) -> memref<42xf32> {
+    %0 = bufferization.to_buffer %arg0 : tensor<42xf32> to memref<42xf32>
+    return %0 : memref<42xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<42xf32>) -> memref<42xf32>, sym_name = "builtin_ranked"}> ({
+  ^bb0(%arg0: tensor<42xf32>):
+    %0 = "bufferization.to_buffer"(%arg0) : (tensor<42xf32>) -> memref<42xf32>
+    "func.return"(%0) : (memref<42xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept to_buffer_accept_2 {
+            input: r#"func.func @tensor_load_of_buffer_cast(%arg0: tensor<?xf32>) -> tensor<?xf32> {
+  %0 = bufferization.to_buffer %arg0 : tensor<?xf32> to memref<?xf32>
+  %1 = bufferization.to_tensor %0 : memref<?xf32> to tensor<?xf32>
+  return %1 : tensor<?xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @tensor_load_of_buffer_cast(%arg0: tensor<?xf32>) -> tensor<?xf32> {
+    %0 = bufferization.to_buffer %arg0 : tensor<?xf32> to memref<?xf32>
+    %1 = bufferization.to_tensor %0 : memref<?xf32> to tensor<?xf32>
+    return %1 : tensor<?xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<?xf32>) -> tensor<?xf32>, sym_name = "tensor_load_of_buffer_cast"}> ({
+  ^bb0(%arg0: tensor<?xf32>):
+    %0 = "bufferization.to_buffer"(%arg0) : (tensor<?xf32>) -> memref<?xf32>
+    %1 = "bufferization.to_tensor"(%0) : (memref<?xf32>) -> tensor<?xf32>
+    "func.return"(%1) : (tensor<?xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

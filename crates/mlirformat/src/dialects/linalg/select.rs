@@ -50,3 +50,97 @@ impl Parse for Select<'_> {
         Self::owned(op, p)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept select_accept_0 {
+            input: r#"func.func @select_dynamic(%arg0: memref<?x?x?xi1>, %arg1: memref<?x?x?xf32>, %arg2: memref<?x?x?xf32>, %arg3: memref<?x?x?xf32>) {
+  linalg.select ins(%arg0, %arg1, %arg2 : memref<?x?x?xi1>, memref<?x?x?xf32>, memref<?x?x?xf32>) outs(%arg3: memref<?x?x?xf32>)
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @select_dynamic(%arg0: memref<?x?x?xi1>, %arg1: memref<?x?x?xf32>, %arg2: memref<?x?x?xf32>, %arg3: memref<?x?x?xf32>) {
+    linalg.select ins(%arg0, %arg1, %arg2 : memref<?x?x?xi1>, memref<?x?x?xf32>, memref<?x?x?xf32>) outs(%arg3 : memref<?x?x?xf32>)
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<?x?x?xi1>, memref<?x?x?xf32>, memref<?x?x?xf32>, memref<?x?x?xf32>) -> (), sym_name = "select_dynamic"}> ({
+  ^bb0(%arg0: memref<?x?x?xi1>, %arg1: memref<?x?x?xf32>, %arg2: memref<?x?x?xf32>, %arg3: memref<?x?x?xf32>):
+    "linalg.select"(%arg0, %arg1, %arg2, %arg3) <{operandSegmentSizes = array<i32: 3, 1>}> ({
+    ^bb0(%arg4: i1, %arg5: f32, %arg6: f32, %arg7: f32):
+      %0 = "arith.select"(%arg4, %arg5, %arg6) : (i1, f32, f32) -> f32
+      "linalg.yield"(%0) : (f32) -> ()
+    }) : (memref<?x?x?xi1>, memref<?x?x?xf32>, memref<?x?x?xf32>, memref<?x?x?xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept select_accept_1 {
+            input: r#"func.func @select_static(%arg0: memref<4x8x16xi1>, %arg1: memref<4x8x16xf32>, %arg2: memref<4x8x16xf32>, %arg3: memref<4x8x16xf32>) {
+  linalg.select ins(%arg0, %arg1, %arg2 : memref<4x8x16xi1>, memref<4x8x16xf32>, memref<4x8x16xf32>) outs(%arg3: memref<4x8x16xf32>)
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @select_static(%arg0: memref<4x8x16xi1>, %arg1: memref<4x8x16xf32>, %arg2: memref<4x8x16xf32>, %arg3: memref<4x8x16xf32>) {
+    linalg.select ins(%arg0, %arg1, %arg2 : memref<4x8x16xi1>, memref<4x8x16xf32>, memref<4x8x16xf32>) outs(%arg3 : memref<4x8x16xf32>)
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<4x8x16xi1>, memref<4x8x16xf32>, memref<4x8x16xf32>, memref<4x8x16xf32>) -> (), sym_name = "select_static"}> ({
+  ^bb0(%arg0: memref<4x8x16xi1>, %arg1: memref<4x8x16xf32>, %arg2: memref<4x8x16xf32>, %arg3: memref<4x8x16xf32>):
+    "linalg.select"(%arg0, %arg1, %arg2, %arg3) <{operandSegmentSizes = array<i32: 3, 1>}> ({
+    ^bb0(%arg4: i1, %arg5: f32, %arg6: f32, %arg7: f32):
+      %0 = "arith.select"(%arg4, %arg5, %arg6) : (i1, f32, f32) -> f32
+      "linalg.yield"(%0) : (f32) -> ()
+    }) : (memref<4x8x16xi1>, memref<4x8x16xf32>, memref<4x8x16xf32>, memref<4x8x16xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept select_accept_2 {
+            input: r#"func.func @generalize_select(%cond: memref<7x14x21xi1>, %lhs: memref<7x14x21xf32>, %rhs: memref<7x14x21xf32>,
+                              %out: memref<7x14x21xf32>) {
+  linalg.select ins(%cond, %lhs, %rhs: memref<7x14x21xi1>, memref<7x14x21xf32>, memref<7x14x21xf32>)
+                outs(%out: memref<7x14x21xf32>)
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @generalize_select(%arg0: memref<7x14x21xi1>, %arg1: memref<7x14x21xf32>, %arg2: memref<7x14x21xf32>, %arg3: memref<7x14x21xf32>) {
+    linalg.select ins(%arg0, %arg1, %arg2 : memref<7x14x21xi1>, memref<7x14x21xf32>, memref<7x14x21xf32>) outs(%arg3 : memref<7x14x21xf32>)
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<7x14x21xi1>, memref<7x14x21xf32>, memref<7x14x21xf32>, memref<7x14x21xf32>) -> (), sym_name = "generalize_select"}> ({
+  ^bb0(%arg0: memref<7x14x21xi1>, %arg1: memref<7x14x21xf32>, %arg2: memref<7x14x21xf32>, %arg3: memref<7x14x21xf32>):
+    "linalg.select"(%arg0, %arg1, %arg2, %arg3) <{operandSegmentSizes = array<i32: 3, 1>}> ({
+    ^bb0(%arg4: i1, %arg5: f32, %arg6: f32, %arg7: f32):
+      %0 = "arith.select"(%arg4, %arg5, %arg6) : (i1, f32, f32) -> f32
+      "linalg.yield"(%0) : (f32) -> ()
+    }) : (memref<7x14x21xi1>, memref<7x14x21xf32>, memref<7x14x21xf32>, memref<7x14x21xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

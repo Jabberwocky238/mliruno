@@ -56,3 +56,172 @@ pub struct AffineVectorStoreOp<'a> {
     #[dtype(is = index)]
     pub indices_ty: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept vector_store_accept_0 {
+            input: r#"func.func @affine_vector_store(%arg0 : index) {
+  %0 = memref.alloc() : memref<100xf32>
+  %1 = arith.constant dense<11.0> : vector<4xf32>
+  affine.for %i0 = 0 to 16 {
+    affine.vector_store %1, %0[%i0 - symbol(%arg0) + 7] : memref<100xf32>, vector<4xf32>
+}
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @affine_vector_store(%arg0: index) {
+    %alloc = memref.alloc() : memref<100xf32>
+    %cst = arith.constant dense<1.100000e+01> : vector<4xf32>
+    affine.for %arg1 = 0 to 16 {
+      affine.vector_store %cst, %alloc[%arg1 - symbol(%arg0) + 7] : memref<100xf32>, vector<4xf32>
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0)[s0] -> (d0 - s0 + 7)>
+#map1 = affine_map<() -> (0)>
+#map2 = affine_map<() -> (16)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (index) -> (), sym_name = "affine_vector_store"}> ({
+  ^bb0(%arg0: index):
+    %0 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<100xf32>
+    %1 = "arith.constant"() <{value = dense<1.100000e+01> : vector<4xf32>}> : () -> vector<4xf32>
+    "affine.for"() <{lowerBoundMap = #map1, operandSegmentSizes = array<i32: 0, 0, 0>, step = 1 : index, upperBoundMap = #map2}> ({
+    ^bb0(%arg1: index):
+      "affine.vector_store"(%1, %0, %arg1, %arg0) <{map = #map}> : (vector<4xf32>, memref<100xf32>, index, index) -> ()
+      "affine.yield"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept vector_store_accept_1 {
+            input: r#"func.func @vector_store_2d() {
+  %0 = memref.alloc() : memref<100x100xf32>
+  %1 = arith.constant dense<11.0> : vector<2x8xf32>
+  affine.for %i0 = 0 to 16 step 2{
+    affine.for %i1 = 0 to 16 step 8 {
+      affine.vector_store %1, %0[%i0, %i1] : memref<100x100xf32>, vector<2x8xf32>
+    }
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @vector_store_2d() {
+    %alloc = memref.alloc() : memref<100x100xf32>
+    %cst = arith.constant dense<1.100000e+01> : vector<2x8xf32>
+    affine.for %arg0 = 0 to 16 step 2 {
+      affine.for %arg1 = 0 to 16 step 8 {
+        affine.vector_store %cst, %alloc[%arg0, %arg1] : memref<100x100xf32>, vector<2x8xf32>
+      }
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1) -> (d0, d1)>
+#map1 = affine_map<() -> (0)>
+#map2 = affine_map<() -> (16)>
+"builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "vector_store_2d"}> ({
+    %0 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<100x100xf32>
+    %1 = "arith.constant"() <{value = dense<1.100000e+01> : vector<2x8xf32>}> : () -> vector<2x8xf32>
+    "affine.for"() <{lowerBoundMap = #map1, operandSegmentSizes = array<i32: 0, 0, 0>, step = 2 : index, upperBoundMap = #map2}> ({
+    ^bb0(%arg0: index):
+      "affine.for"() <{lowerBoundMap = #map1, operandSegmentSizes = array<i32: 0, 0, 0>, step = 8 : index, upperBoundMap = #map2}> ({
+      ^bb0(%arg1: index):
+        "affine.vector_store"(%1, %0, %arg0, %arg1) <{map = #map}> : (vector<2x8xf32>, memref<100x100xf32>, index, index) -> ()
+        "affine.yield"() : () -> ()
+      }) : () -> ()
+      "affine.yield"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept vector_store_accept_2 {
+            input: r#"func.func @vector_load_vector_store_iv() {
+  %0 = memref.alloc() : memref<100x100xf32>
+  affine.for %i0 = 0 to 16 {
+    affine.for %i1 = 0 to 16 step 8 {
+      %1 = affine.vector_load %0[%i0, %i1] : memref<100x100xf32>, vector<8xf32>
+      affine.vector_store %1, %0[%i0, %i1] : memref<100x100xf32>, vector<8xf32>
+    }
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @vector_load_vector_store_iv() {
+    %alloc = memref.alloc() : memref<100x100xf32>
+    affine.for %arg0 = 0 to 16 {
+      affine.for %arg1 = 0 to 16 step 8 {
+        %0 = affine.vector_load %alloc[%arg0, %arg1] : memref<100x100xf32>, vector<8xf32>
+        affine.vector_store %0, %alloc[%arg0, %arg1] : memref<100x100xf32>, vector<8xf32>
+      }
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1) -> (d0, d1)>
+#map1 = affine_map<() -> (0)>
+#map2 = affine_map<() -> (16)>
+"builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "vector_load_vector_store_iv"}> ({
+    %0 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<100x100xf32>
+    "affine.for"() <{lowerBoundMap = #map1, operandSegmentSizes = array<i32: 0, 0, 0>, step = 1 : index, upperBoundMap = #map2}> ({
+    ^bb0(%arg0: index):
+      "affine.for"() <{lowerBoundMap = #map1, operandSegmentSizes = array<i32: 0, 0, 0>, step = 8 : index, upperBoundMap = #map2}> ({
+      ^bb0(%arg1: index):
+        %1 = "affine.vector_load"(%0, %arg0, %arg1) <{map = #map}> : (memref<100x100xf32>, index, index) -> vector<8xf32>
+        "affine.vector_store"(%1, %0, %arg0, %arg1) <{map = #map}> : (vector<8xf32>, memref<100x100xf32>, index, index) -> ()
+        "affine.yield"() : () -> ()
+      }) : () -> ()
+      "affine.yield"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify vector_store_reject_verify_3 {
+            input: r#"func.func @vector_store_invalid_vector_type() {
+  %0 = memref.alloc() : memref<100xf32>
+  %1 = arith.constant dense<7.0> : vector<8xf64>
+  affine.for %i0 = 0 to 16 step 8 {
+    affine.vector_store %1, %0[%i0] : memref<100xf32>, vector<8xf64>
+  }
+  return
+}
+"#,
+            error: r#"'affine.vector_store' op requires memref and vector types of the same elemental type"#,
+        }
+        reject_verify vector_store_reject_verify_4 {
+            input: r#"func.func @vector_store_vector_memref() {
+  %0 = memref.alloc() : memref<100xvector<8xf32>>
+  %1 = arith.constant dense<7.0> : vector<8xf32>
+  affine.for %i0 = 0 to 4 {
+    affine.vector_store %1, %0[%i0] : memref<100xvector<8xf32>>, vector<8xf32>
+  }
+  return
+}
+"#,
+            error: r#"'affine.vector_store' op requires memref and vector types of the same elemental type"#,
+        }
+    }
+}

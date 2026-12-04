@@ -45,3 +45,27 @@ pub struct TensormapReplaceOp<'a> {
     pub addr_ty: Type<'a>,
     pub new_value_ty: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        reject_verify tensormap_replace_reject_verify_0 {
+            input: r#"llvm.func @tensormap_replace_missing_new_val(%addr : !llvm.ptr<1>) {
+  nvvm.tensormap.replace field = rank, new_value = in %addr : !llvm.ptr<1>
+  llvm.return
+}
+"#,
+            error: r#"'nvvm.tensormap.replace' op new_value must be specified and must be an i32 for rank field"#,
+        }
+        reject_verify tensormap_replace_reject_verify_1 {
+            input: r#"llvm.func @tensormap_replace_missing_new_val_attr(%addr : !llvm.ptr<1>) {
+  nvvm.tensormap.replace field = elemtype, new_value = in %addr : !llvm.ptr<1>
+  llvm.return
+}
+"#,
+            error: r#"'nvvm.tensormap.replace' op new_value_attr must be specified and must be a valid elemtype attribute for elemtype field"#,
+        }
+    }
+}

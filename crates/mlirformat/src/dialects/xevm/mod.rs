@@ -71,3 +71,76 @@ pub use truncf::*;
     dependents = ["llvm"]
 )]
 pub struct XevmDialect;
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept xevm_combined_0 {
+            input: r#"llvm.func @xevm_special_ids() -> i32 {
+  %1 = xevm.local_id.x : i32
+  %2 = xevm.local_id.y : i32
+  %3 = xevm.local_id.z : i32
+  %4 = xevm.local_size.x : i32
+  %5 = xevm.local_size.y : i32
+  %6 = xevm.local_size.z : i32
+  %7 = xevm.group_id.x : i32
+  %8 = xevm.group_id.y : i32
+  %9 = xevm.group_id.z : i32
+  %10 = xevm.group_count.x : i32
+  %11 = xevm.group_count.y : i32
+  %12 = xevm.group_count.z : i32
+  %14 = xevm.lane_id : i32
+  %39 = xevm.subgroup_size : i32
+  %40 = xevm.subgroup_id : i32
+  llvm.return %1 : i32
+}
+"#,
+            custom: r#"module {
+  llvm.func @xevm_special_ids() -> i32 {
+    %0 = xevm.local_id.x : i32
+    %1 = xevm.local_id.y : i32
+    %2 = xevm.local_id.z : i32
+    %3 = xevm.local_size.x : i32
+    %4 = xevm.local_size.y : i32
+    %5 = xevm.local_size.z : i32
+    %6 = xevm.group_id.x : i32
+    %7 = xevm.group_id.y : i32
+    %8 = xevm.group_id.z : i32
+    %9 = xevm.group_count.x : i32
+    %10 = xevm.group_count.y : i32
+    %11 = xevm.group_count.z : i32
+    %12 = xevm.lane_id : i32
+    %13 = xevm.subgroup_size : i32
+    %14 = xevm.subgroup_id : i32
+    llvm.return %0 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<i32 ()>, linkage = #llvm.linkage<external>, sym_name = "xevm_special_ids", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    %0 = "xevm.local_id.x"() : () -> i32
+    %1 = "xevm.local_id.y"() : () -> i32
+    %2 = "xevm.local_id.z"() : () -> i32
+    %3 = "xevm.local_size.x"() : () -> i32
+    %4 = "xevm.local_size.y"() : () -> i32
+    %5 = "xevm.local_size.z"() : () -> i32
+    %6 = "xevm.group_id.x"() : () -> i32
+    %7 = "xevm.group_id.y"() : () -> i32
+    %8 = "xevm.group_id.z"() : () -> i32
+    %9 = "xevm.group_count.x"() : () -> i32
+    %10 = "xevm.group_count.y"() : () -> i32
+    %11 = "xevm.group_count.z"() : () -> i32
+    %12 = "xevm.lane_id"() : () -> i32
+    %13 = "xevm.subgroup_size"() : () -> i32
+    %14 = "xevm.subgroup_id"() : () -> i32
+    "llvm.return"(%0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

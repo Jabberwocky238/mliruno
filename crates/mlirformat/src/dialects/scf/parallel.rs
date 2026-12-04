@@ -76,3 +76,115 @@ pub struct ParallelOp<'a> {
     pub init_vals_ty: Vec<Type<'a>>,
     pub results: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept parallel_accept_0 {
+            input: r#"func.func @parallel_loop(%arg0 : index, %arg1 : index, %arg2 : index) {
+  scf.parallel (%i) = (%arg0) to (%arg1) step (%arg2) {}
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @parallel_loop(%arg0: index, %arg1: index, %arg2: index) {
+    scf.parallel (%arg3) = (%arg0) to (%arg1) step (%arg2) {
+      scf.reduce 
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index, index, index) -> (), sym_name = "parallel_loop"}> ({
+  ^bb0(%arg0: index, %arg1: index, %arg2: index):
+    "scf.parallel"(%arg0, %arg1, %arg2) <{operandSegmentSizes = array<i32: 1, 1, 1, 0>}> ({
+    ^bb0(%arg3: index):
+      "scf.reduce"() : () -> ()
+    }) : (index, index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept parallel_accept_1 {
+            input: r#"func.func @no_hoist_parallel(
+    %lb: index,
+    %ub: index,
+    %step: index) {
+  scf.parallel (%i) = (%lb) to (%ub) step (%step) {
+      %0 = memref.alloc() : memref<2xf32>
+      scf.reduce
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @no_hoist_parallel(%arg0: index, %arg1: index, %arg2: index) {
+    scf.parallel (%arg3) = (%arg0) to (%arg1) step (%arg2) {
+      %alloc = memref.alloc() : memref<2xf32>
+      scf.reduce 
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index, index, index) -> (), sym_name = "no_hoist_parallel"}> ({
+  ^bb0(%arg0: index, %arg1: index, %arg2: index):
+    "scf.parallel"(%arg0, %arg1, %arg2) <{operandSegmentSizes = array<i32: 1, 1, 1, 0>}> ({
+    ^bb0(%arg3: index):
+      %0 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<2xf32>
+      "scf.reduce"() : () -> ()
+    }) : (index, index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept parallel_accept_2 {
+            input: r#"func.func @clone_constant(%arg0: memref<?xf32>, %lb: index, %ub: index, %st: index) {
+  %one = arith.constant 1.0 : f32
+
+  scf.parallel (%i) = (%lb) to (%ub) step (%st) {
+    memref.store %one, %arg0[%i] : memref<?xf32>
+  }
+
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @clone_constant(%arg0: memref<?xf32>, %arg1: index, %arg2: index, %arg3: index) {
+    %cst = arith.constant 1.000000e+00 : f32
+    scf.parallel (%arg4) = (%arg1) to (%arg2) step (%arg3) {
+      memref.store %cst, %arg0[%arg4] : memref<?xf32>
+      scf.reduce 
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<?xf32>, index, index, index) -> (), sym_name = "clone_constant"}> ({
+  ^bb0(%arg0: memref<?xf32>, %arg1: index, %arg2: index, %arg3: index):
+    %0 = "arith.constant"() <{value = 1.000000e+00 : f32}> : () -> f32
+    "scf.parallel"(%arg1, %arg2, %arg3) <{operandSegmentSizes = array<i32: 1, 1, 1, 0>}> ({
+    ^bb0(%arg4: index):
+      "memref.store"(%0, %arg0, %arg4) : (f32, memref<?xf32>, index) -> ()
+      "scf.reduce"() : () -> ()
+    }) : (index, index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

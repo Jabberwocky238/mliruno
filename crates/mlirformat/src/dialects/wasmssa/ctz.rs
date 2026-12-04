@@ -14,3 +14,55 @@ pub struct CtzOp<'a> {
     pub src: ValueId,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept ctz_accept_0 {
+            input: r#"wasmssa.func exported @ctz_i32(%arg0: !wasmssa<local ref to i32>) -> i32 {
+    %v0 = wasmssa.local_get %arg0 : ref to i32
+    %op = wasmssa.ctz %v0 : i32
+    wasmssa.return %op : i32
+}
+
+wasmssa.func exported @ctz_i64(%arg0: !wasmssa<local ref to i64>) -> i64 {
+    %v0 = wasmssa.local_get %arg0 : ref to i64
+    %op = wasmssa.ctz %v0 : i64
+    wasmssa.return %op : i64
+}
+"#,
+            custom: r#"module {
+  wasmssa.func exported @ctz_i32(%arg0: !wasmssa<local ref to i32>) -> i32 {
+    %0 = wasmssa.local_get %arg0 : ref to i32
+    %1 = wasmssa.ctz %0 : i32
+    wasmssa.return %1 : i32
+  }
+  wasmssa.func exported @ctz_i64(%arg0: !wasmssa<local ref to i64>) -> i64 {
+    %0 = wasmssa.local_get %arg0 : ref to i64
+    %1 = wasmssa.ctz %0 : i64
+    wasmssa.return %1 : i64
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "wasmssa.func"() <{exported, functionType = (i32) -> i32, sym_name = "ctz_i32"}> ({
+  ^bb0(%arg1: !wasmssa<local ref to i32>):
+    %2 = "wasmssa.local_get"(%arg1) : (!wasmssa<local ref to i32>) -> i32
+    %3 = "wasmssa.ctz"(%2) : (i32) -> i32
+    "wasmssa.return"(%3) : (i32) -> ()
+  }) : () -> ()
+  "wasmssa.func"() <{exported, functionType = (i64) -> i64, sym_name = "ctz_i64"}> ({
+  ^bb0(%arg0: !wasmssa<local ref to i64>):
+    %0 = "wasmssa.local_get"(%arg0) : (!wasmssa<local ref to i64>) -> i64
+    %1 = "wasmssa.ctz"(%0) : (i64) -> i64
+    "wasmssa.return"(%1) : (i64) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

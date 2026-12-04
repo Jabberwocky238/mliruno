@@ -30,3 +30,143 @@ pub struct ISubOp<'a> {
     pub operand2: ValueId,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept isub_accept_0 {
+            input: r#"func.func @isub_scalar(%arg: i32) -> i32 {
+  %0 = spirv.ISub %arg, %arg : i32
+  return %0 : i32
+}
+"#,
+            custom: r#"module {
+  func.func @isub_scalar(%arg0: i32) -> i32 {
+    %0 = spirv.ISub %arg0, %arg0 : i32
+    return %0 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32) -> i32, sym_name = "isub_scalar"}> ({
+  ^bb0(%arg0: i32):
+    %0 = "spirv.ISub"(%arg0, %arg0) : (i32, i32) -> i32
+    "func.return"(%0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept isub_accept_1 {
+            input: r#"spirv.module Logical GLSL450 {
+  spirv.SpecConstant @sc = 42 : i32
+
+  spirv.func @foo() -> i32 "None" {
+    %0 = spirv.mlir.referenceof @sc : i32
+    %1 = spirv.SpecConstantOperation wraps "spirv.ISub"(%0, %0) : (i32, i32) -> i32
+    spirv.ReturnValue %1 : i32
+  }
+}
+"#,
+            custom: r#"module {
+  spirv.module Logical GLSL450 {
+    spirv.SpecConstant @sc = 42 : i32
+    spirv.func @foo() -> i32 "None" {
+      %0 = spirv.mlir.referenceof @sc : i32
+      %1 = spirv.SpecConstantOperation wraps "spirv.ISub"(%0, %0) : (i32, i32) -> i32
+      spirv.ReturnValue %1 : i32
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.module"() <{addressing_model = #spirv.addressing_model<Logical>, memory_model = #spirv.memory_model<GLSL450>}> ({
+    "spirv.SpecConstant"() <{default_value = 42 : i32, sym_name = "sc"}> : () -> ()
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = () -> i32, sym_name = "foo"}> ({
+      %0 = "spirv.mlir.referenceof"() <{spec_const = @sc}> : () -> i32
+      %1 = "spirv.SpecConstantOperation"() ({
+        %2 = "spirv.ISub"(%0, %0) : (i32, i32) -> i32
+        "spirv.mlir.yield"(%2) : (i32) -> ()
+      }) : () -> i32
+      "spirv.ReturnValue"(%1) : (i32) -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept isub_accept_2 {
+            input: r#"module {
+spirv.module Logical GLSL450 {
+  spirv.func @foo(%arg0 : i32) -> i32 "None" {
+    spirv.ReturnValue %arg0 : i32
+  }
+}
+
+spirv.module Logical GLSL450 {
+  spirv.func @foo(%arg0 : f32) -> f32 "None" {
+    %0 = spirv.FAdd %arg0, %arg0 : f32
+    spirv.ReturnValue %0 : f32
+  }
+}
+
+spirv.module Logical GLSL450 {
+  spirv.func @foo(%arg0 : i32) -> i32 "None" {
+    %0 = spirv.ISub %arg0, %arg0 : i32
+    spirv.ReturnValue %0 : i32
+  }
+}
+}
+"#,
+            custom: r#"module {
+  spirv.module Logical GLSL450 {
+    spirv.func @foo(%arg0: i32) -> i32 "None" {
+      spirv.ReturnValue %arg0 : i32
+    }
+  }
+  spirv.module Logical GLSL450 {
+    spirv.func @foo(%arg0: f32) -> f32 "None" {
+      %0 = spirv.FAdd %arg0, %arg0 : f32
+      spirv.ReturnValue %0 : f32
+    }
+  }
+  spirv.module Logical GLSL450 {
+    spirv.func @foo(%arg0: i32) -> i32 "None" {
+      %0 = spirv.ISub %arg0, %arg0 : i32
+      spirv.ReturnValue %0 : i32
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.module"() <{addressing_model = #spirv.addressing_model<Logical>, memory_model = #spirv.memory_model<GLSL450>}> ({
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (i32) -> i32, sym_name = "foo"}> ({
+    ^bb0(%arg2: i32):
+      "spirv.ReturnValue"(%arg2) : (i32) -> ()
+    }) : () -> ()
+  }) : () -> ()
+  "spirv.module"() <{addressing_model = #spirv.addressing_model<Logical>, memory_model = #spirv.memory_model<GLSL450>}> ({
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (f32) -> f32, sym_name = "foo"}> ({
+    ^bb0(%arg1: f32):
+      %1 = "spirv.FAdd"(%arg1, %arg1) : (f32, f32) -> f32
+      "spirv.ReturnValue"(%1) : (f32) -> ()
+    }) : () -> ()
+  }) : () -> ()
+  "spirv.module"() <{addressing_model = #spirv.addressing_model<Logical>, memory_model = #spirv.memory_model<GLSL450>}> ({
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (i32) -> i32, sym_name = "foo"}> ({
+    ^bb0(%arg0: i32):
+      %0 = "spirv.ISub"(%arg0, %arg0) : (i32, i32) -> i32
+      "spirv.ReturnValue"(%0) : (i32) -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

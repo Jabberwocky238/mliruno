@@ -36,3 +36,83 @@ pub struct ExtractStridedSliceOp<'a> {
     pub source_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept extract_strided_slice_accept_0 {
+            input: r#"func.func @extract_strided_slice_1D(%input: vector<8xf16>) -> vector<4xf16> {
+  %0 = vector.extract_strided_slice %input {offsets = [1], sizes = [4], strides = [1]} : vector<8xf16> to vector<4xf16>
+  return %0: vector<4xf16>
+}
+"#,
+            custom: r#"module {
+  func.func @extract_strided_slice_1D(%arg0: vector<8xf16>) -> vector<4xf16> {
+    %0 = vector.extract_strided_slice %arg0 {offsets = [1], sizes = [4], strides = [1]} : vector<8xf16> to vector<4xf16>
+    return %0 : vector<4xf16>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<8xf16>) -> vector<4xf16>, sym_name = "extract_strided_slice_1D"}> ({
+  ^bb0(%arg0: vector<8xf16>):
+    %0 = "vector.extract_strided_slice"(%arg0) <{offsets = [1], sizes = [4], strides = [1]}> : (vector<8xf16>) -> vector<4xf16>
+    "func.return"(%0) : (vector<4xf16>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept extract_strided_slice_accept_1 {
+            input: r#"func.func @extract_strided_slice_f32_1d_from_1d(%arg0: vector<4xf32>) -> vector<2xf32> {
+  %0 = vector.extract_strided_slice %arg0 {offsets = [2], sizes = [2], strides = [1]} : vector<4xf32> to vector<2xf32>
+  return %0 : vector<2xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @extract_strided_slice_f32_1d_from_1d(%arg0: vector<4xf32>) -> vector<2xf32> {
+    %0 = vector.extract_strided_slice %arg0 {offsets = [2], sizes = [2], strides = [1]} : vector<4xf32> to vector<2xf32>
+    return %0 : vector<2xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<4xf32>) -> vector<2xf32>, sym_name = "extract_strided_slice_f32_1d_from_1d"}> ({
+  ^bb0(%arg0: vector<4xf32>):
+    %0 = "vector.extract_strided_slice"(%arg0) <{offsets = [2], sizes = [2], strides = [1]}> : (vector<4xf32>) -> vector<2xf32>
+    "func.return"(%0) : (vector<2xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept extract_strided_slice_accept_2 {
+            input: r#"func.func @extract_strided_slice_2D(%input: vector<1x8xf16>) -> vector<1x4xf16> {
+  %0 = vector.extract_strided_slice %input {offsets = [0, 1], sizes = [1, 4], strides = [1, 1]} : vector<1x8xf16> to vector<1x4xf16>
+  return %0: vector<1x4xf16>
+}
+"#,
+            custom: r#"module {
+  func.func @extract_strided_slice_2D(%arg0: vector<1x8xf16>) -> vector<1x4xf16> {
+    %0 = vector.extract_strided_slice %arg0 {offsets = [0, 1], sizes = [1, 4], strides = [1, 1]} : vector<1x8xf16> to vector<1x4xf16>
+    return %0 : vector<1x4xf16>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<1x8xf16>) -> vector<1x4xf16>, sym_name = "extract_strided_slice_2D"}> ({
+  ^bb0(%arg0: vector<1x8xf16>):
+    %0 = "vector.extract_strided_slice"(%arg0) <{offsets = [0, 1], sizes = [1, 4], strides = [1, 1]}> : (vector<1x8xf16>) -> vector<1x4xf16>
+    "func.return"(%0) : (vector<1x4xf16>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

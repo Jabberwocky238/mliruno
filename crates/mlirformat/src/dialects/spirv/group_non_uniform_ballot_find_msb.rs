@@ -34,3 +34,51 @@ pub struct GroupNonUniformBallotFindMSBOp<'a> {
     pub value_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept groupnonuniformballotfindmsb_accept_0 {
+            input: r#"func.func @group_non_uniform_ballot_find_msb(%value : vector<4xi32>) -> i32 {
+  %0 = spirv.GroupNonUniformBallotFindMSB <Subgroup> %value : vector<4xi32>, i32
+  return %0: i32
+}
+"#,
+            custom: r#"module {
+  func.func @group_non_uniform_ballot_find_msb(%arg0: vector<4xi32>) -> i32 {
+    %0 = spirv.GroupNonUniformBallotFindMSB <Subgroup> %arg0 : vector<4xi32>, i32
+    return %0 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<4xi32>) -> i32, sym_name = "group_non_uniform_ballot_find_msb"}> ({
+  ^bb0(%arg0: vector<4xi32>):
+    %0 = "spirv.GroupNonUniformBallotFindMSB"(%arg0) <{execution_scope = #spirv.scope<Subgroup>}> : (vector<4xi32>) -> i32
+    "func.return"(%0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify groupnonuniformballotfindmsb_reject_verify_1 {
+            input: r#"func.func @group_non_uniform_ballot_find_msb(%value : vector<4xi32>) -> i32 {
+  %0 = spirv.GroupNonUniformBallotFindMSB <Device> %value : vector<4xi32>, i32
+  return %0: i32
+}
+"#,
+            error: r#"'spirv.GroupNonUniformBallotFindMSB' op failed to verify that execution_scope must be 'Workgroup' or 'Subgroup'"#,
+        }
+        reject_verify groupnonuniformballotfindmsb_reject_verify_2 {
+            input: r#"func.func @group_non_uniform_ballot_find_msb(%value : vector<4xi32>) -> si32 {
+  %0 = spirv.GroupNonUniformBallotFindMSB <Subgroup> %value : vector<4xi32>, si32
+  return %0: si32
+}
+"#,
+            error: r#"'spirv.GroupNonUniformBallotFindMSB' op result #0 must be 8/16/32/64-bit signless/unsigned integer, but got 'si32'"#,
+        }
+    }
+}

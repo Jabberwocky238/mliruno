@@ -16,3 +16,83 @@ pub struct ReduceSumOp<'a> {
     pub input_ty: Type<'a>,
     pub output: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept reduce_sum_accept_0 {
+            input: r#"func.func @reduce_sum_fold(%arg0: tensor<?x1xf32>) -> tensor<?x1xf32> {
+  %0 = tosa.reduce_sum %arg0 {axis = 1 : i32}: (tensor<?x1xf32>) -> tensor<?x1xf32>
+  return %0 : tensor<?x1xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @reduce_sum_fold(%arg0: tensor<?x1xf32>) -> tensor<?x1xf32> {
+    %0 = tosa.reduce_sum %arg0 {axis = 1 : i32} : (tensor<?x1xf32>) -> tensor<?x1xf32>
+    return %0 : tensor<?x1xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<?x1xf32>) -> tensor<?x1xf32>, sym_name = "reduce_sum_fold"}> ({
+  ^bb0(%arg0: tensor<?x1xf32>):
+    %0 = "tosa.reduce_sum"(%arg0) <{axis = 1 : i32}> : (tensor<?x1xf32>) -> tensor<?x1xf32>
+    "func.return"(%0) : (tensor<?x1xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept reduce_sum_accept_1 {
+            input: r#"func.func @reduce_sum_nofold(%arg0: tensor<?x1xf32>) -> tensor<?x1xf32> {
+  %0 = tosa.reduce_sum %arg0 {axis = 0 : i32}: (tensor<?x1xf32>) -> tensor<?x1xf32>
+  return %0 : tensor<?x1xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @reduce_sum_nofold(%arg0: tensor<?x1xf32>) -> tensor<?x1xf32> {
+    %0 = tosa.reduce_sum %arg0 {axis = 0 : i32} : (tensor<?x1xf32>) -> tensor<?x1xf32>
+    return %0 : tensor<?x1xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<?x1xf32>) -> tensor<?x1xf32>, sym_name = "reduce_sum_nofold"}> ({
+  ^bb0(%arg0: tensor<?x1xf32>):
+    %0 = "tosa.reduce_sum"(%arg0) <{axis = 0 : i32}> : (tensor<?x1xf32>) -> tensor<?x1xf32>
+    "func.return"(%0) : (tensor<?x1xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept reduce_sum_accept_2 {
+            input: r#"func.func @reduce_sum_int(%arg0: tensor<2x3x4xi32>) -> tensor<2x1x4xi32> {
+  %res = tosa.reduce_sum %arg0 {axis = 1 : i32} : (tensor<2x3x4xi32>) -> tensor<2x1x4xi32>
+  return %res : tensor<2x1x4xi32>
+}
+"#,
+            custom: r#"module {
+  func.func @reduce_sum_int(%arg0: tensor<2x3x4xi32>) -> tensor<2x1x4xi32> {
+    %0 = tosa.reduce_sum %arg0 {axis = 1 : i32} : (tensor<2x3x4xi32>) -> tensor<2x1x4xi32>
+    return %0 : tensor<2x1x4xi32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<2x3x4xi32>) -> tensor<2x1x4xi32>, sym_name = "reduce_sum_int"}> ({
+  ^bb0(%arg0: tensor<2x3x4xi32>):
+    %0 = "tosa.reduce_sum"(%arg0) <{axis = 1 : i32}> : (tensor<2x3x4xi32>) -> tensor<2x1x4xi32>
+    "func.return"(%0) : (tensor<2x1x4xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

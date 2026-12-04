@@ -28,3 +28,27 @@ pub struct OuterProductOp<'a> {
     pub vector2_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        reject_verify outerproduct_reject_verify_0 {
+            input: r#"func.func @outer_product_element_type_mismatch(%arg0: vector<3xf16>, %arg1: vector<2xf16>) {
+  %result = spirv.OuterProduct %arg0, %arg1 : vector<3xf16>, vector<2xf16> -> !spirv.matrix<2 x vector<3xf32>>
+  return
+}
+"#,
+            error: r#"'spirv.OuterProduct' op failed to verify that all of {vector1, vector2, result} have same element type"#,
+        }
+        reject_verify outerproduct_reject_verify_1 {
+            input: r#"func.func @outer_product_vector1_result_row_mismatch(%arg0: vector<3xf32>, %arg1: vector<2xf32>) {
+  %result = spirv.OuterProduct %arg0, %arg1 : vector<3xf32>, vector<2xf32> -> !spirv.matrix<2 x vector<4xf32>>
+  return
+}
+"#,
+            error: r#"'spirv.OuterProduct' op failed to verify that result rows count matches vector1 elements count"#,
+        }
+    }
+}

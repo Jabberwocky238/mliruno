@@ -36,3 +36,93 @@ pub struct DimOp<'a> {
     #[dtype(is = index)]
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept dim_accept_0 {
+            input: r#"func.func @dim(%arg0: tensor<*xf32>, %arg1: index) -> index {
+  %0 = tensor.dim %arg0, %arg1 : tensor<*xf32>
+  return %0 : index
+}
+"#,
+            custom: r#"module {
+  func.func @dim(%arg0: tensor<*xf32>, %arg1: index) -> index {
+    %dim = tensor.dim %arg0, %arg1 : tensor<*xf32>
+    return %dim : index
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<*xf32>, index) -> index, sym_name = "dim"}> ({
+  ^bb0(%arg0: tensor<*xf32>, %arg1: index):
+    %0 = "tensor.dim"(%arg0, %arg1) : (tensor<*xf32>, index) -> index
+    "func.return"(%0) : (index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept dim_accept_1 {
+            input: r#"func.func @dim_const(%t: tensor<3x5xi32>) -> index {
+  %c0 = arith.constant 0 : index
+  %0 = tensor.dim %t, %c0 : tensor<3x5xi32>
+  return %0 : index
+}
+"#,
+            custom: r#"module {
+  func.func @dim_const(%arg0: tensor<3x5xi32>) -> index {
+    %c0 = arith.constant 0 : index
+    %dim = tensor.dim %arg0, %c0 : tensor<3x5xi32>
+    return %dim : index
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<3x5xi32>) -> index, sym_name = "dim_const"}> ({
+  ^bb0(%arg0: tensor<3x5xi32>):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "tensor.dim"(%arg0, %0) : (tensor<3x5xi32>, index) -> index
+    "func.return"(%1) : (index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept dim_accept_2 {
+            input: r#"func.func @main() {
+  %c4 = arith.constant 4 : index
+  %tensor = tensor.empty() : tensor<1xf32>
+
+  %dim = tensor.dim %tensor, %c4 : tensor<1xf32>
+
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @main() {
+    %c4 = arith.constant 4 : index
+    %0 = tensor.empty() : tensor<1xf32>
+    %dim = tensor.dim %0, %c4 : tensor<1xf32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "main"}> ({
+    %0 = "arith.constant"() <{value = 4 : index}> : () -> index
+    %1 = "tensor.empty"() : () -> tensor<1xf32>
+    %2 = "tensor.dim"(%1, %0) : (tensor<1xf32>, index) -> index
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

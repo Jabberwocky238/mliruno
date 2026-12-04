@@ -43,3 +43,111 @@ impl Parse for Apply<'_> {
         Self::owned(op, p)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept apply_accept_0 {
+            input: r#"func.func @semiaffine_modulo(%arg0: index) -> index {
+  %a = affine.apply affine_map<()[s0] -> (s0 mod 2 + (s0 floordiv 2) * s0)> ()[%arg0]
+  return %a : index
+}
+"#,
+            custom: r#"#map = affine_map<()[s0] -> (s0 mod 2 + (s0 floordiv 2) * s0)>
+module {
+  func.func @semiaffine_modulo(%arg0: index) -> index {
+    %0 = affine.apply #map()[%arg0]
+    return %0 : index
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<()[s0] -> (s0 mod 2 + (s0 floordiv 2) * s0)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (index) -> index, sym_name = "semiaffine_modulo"}> ({
+  ^bb0(%arg0: index):
+    %0 = "affine.apply"(%arg0) <{map = #map}> : (index) -> index
+    "func.return"(%0) : (index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept apply_accept_1 {
+            input: r#"func.func @affine.apply(%N : index) -> index {
+  %v = affine.apply affine_map<(d0, d1) -> (d0 + d1 + 1)>(%N, %N)
+  %res = arith.addi %v, %v : index
+  return %res: index
+}
+"#,
+            custom: r#"#map = affine_map<(d0, d1) -> (d0 + d1 + 1)>
+module {
+  func.func @affine.apply(%arg0: index) -> index {
+    %0 = affine.apply #map(%arg0, %arg0)
+    %1 = arith.addi %0, %0 : index
+    return %1 : index
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1) -> (d0 + d1 + 1)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (index) -> index, sym_name = "affine.apply"}> ({
+  ^bb0(%arg0: index):
+    %0 = "affine.apply"(%arg0, %arg0) <{map = #map}> : (index, index) -> index
+    %1 = "arith.addi"(%0, %0) <{overflowFlags = #arith.overflow<none>}> : (index, index) -> index
+    "func.return"(%1) : (index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept apply_accept_2 {
+            input: r#"func.func @partial_fold_map(%arg1: index, %arg2: index) -> index {
+  %c42 = arith.constant 42 : index
+  %2 = affine.apply affine_map<(d0, d1) -> (d0 - d1)> (%arg1, %c42)
+  return %2 : index
+}
+"#,
+            custom: r#"#map = affine_map<(d0, d1) -> (d0 - d1)>
+module {
+  func.func @partial_fold_map(%arg0: index, %arg1: index) -> index {
+    %c42 = arith.constant 42 : index
+    %0 = affine.apply #map(%arg0, %c42)
+    return %0 : index
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1) -> (d0 - d1)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (index, index) -> index, sym_name = "partial_fold_map"}> ({
+  ^bb0(%arg0: index, %arg1: index):
+    %0 = "arith.constant"() <{value = 42 : index}> : () -> index
+    %1 = "affine.apply"(%arg0, %0) <{map = #map}> : (index, index) -> index
+    "func.return"(%1) : (index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify apply_reject_verify_3 {
+            input: r#"func.func @affine_apply_operand_non_index(%arg0 : i32) {
+  %0 = "affine.apply"(%arg0) {map = affine_map<(d0) -> (d0)>} : (i32) -> (index)
+  return
+}
+"#,
+            error: r#"'affine.apply' op operand #0 must be variadic of index, but got 'i32'"#,
+        }
+        reject_verify apply_reject_verify_4 {
+            input: r#"func.func @affine_apply_resul_non_index(%arg0 : index) {
+  %0 = "affine.apply"(%arg0) {map = affine_map<(d0) -> (d0)>} : (index) -> (i32)
+  return
+}
+"#,
+            error: r#"'affine.apply' op result #0 must be index, but got 'i32'"#,
+        }
+    }
+}

@@ -43,3 +43,52 @@ pub struct ReinterpretMapOp<'a> {
     pub source_ty: Type<'a>,
     pub dest: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept reinterpret_map_accept_0 {
+            input: r#"#BSR = #sparse_tensor.encoding<{
+  map = ( i, j ) -> ( i floordiv 2 : dense,
+                      j floordiv 3 : compressed,
+                      i mod 2      : dense,
+                      j mod 3      : dense
+  )
+}>
+
+#DSDD = #sparse_tensor.encoding<{
+  map = (i, j, k, l) -> (i: dense, j: compressed, k: dense, l: dense)
+}>
+
+func.func @sparse_reinterpret_map(%t0 : tensor<6x12xi32, #BSR>) -> tensor<3x4x2x3xi32, #DSDD> {
+  %t1 = sparse_tensor.reinterpret_map %t0 : tensor<6x12xi32, #BSR>
+                                         to tensor<3x4x2x3xi32, #DSDD>
+  return %t1 : tensor<3x4x2x3xi32, #DSDD>
+}
+"#,
+            custom: r#"#sparse = #sparse_tensor.encoding<{ map = (d0, d1) -> (d0 floordiv 2 : dense, d1 floordiv 3 : compressed, d0 mod 2 : dense, d1 mod 3 : dense) }>
+#sparse1 = #sparse_tensor.encoding<{ map = (d0, d1, d2, d3) -> (d0 : dense, d1 : compressed, d2 : dense, d3 : dense) }>
+module {
+  func.func @sparse_reinterpret_map(%arg0: tensor<6x12xi32, #sparse>) -> tensor<3x4x2x3xi32, #sparse1> {
+    %0 = sparse_tensor.reinterpret_map %arg0 : tensor<6x12xi32, #sparse> to tensor<3x4x2x3xi32, #sparse1>
+    return %0 : tensor<3x4x2x3xi32, #sparse1>
+  }
+}
+
+"#,
+            generic: r#"#sparse = #sparse_tensor.encoding<{ map = (d0, d1) -> (d0 floordiv 2 : dense, d1 floordiv 3 : compressed, d0 mod 2 : dense, d1 mod 3 : dense) }>
+#sparse1 = #sparse_tensor.encoding<{ map = (d0, d1, d2, d3) -> (d0 : dense, d1 : compressed, d2 : dense, d3 : dense) }>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<6x12xi32, #sparse>) -> tensor<3x4x2x3xi32, #sparse1>, sym_name = "sparse_reinterpret_map"}> ({
+  ^bb0(%arg0: tensor<6x12xi32, #sparse>):
+    %0 = "sparse_tensor.reinterpret_map"(%arg0) : (tensor<6x12xi32, #sparse>) -> tensor<3x4x2x3xi32, #sparse1>
+    "func.return"(%0) : (tensor<3x4x2x3xi32, #sparse1>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

@@ -41,3 +41,106 @@ pub struct SubgroupMmaStoreMatrixOp<'a> {
     #[dtype(is = index)]
     pub indices_ty: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept subgroup_mma_store_matrix_accept_0 {
+            input: r#"gpu.module @test_module {
+
+  func.func @gpu_wmma_store_op(%arg0 : !gpu.mma_matrix<16x16xf16, "COp">) -> () {
+    %sg = memref.alloca(){alignment = 32} : memref<32x32xf16, 3>
+    %i = arith.constant 16 : index
+    %j = arith.constant 16 : index
+    gpu.subgroup_mma_store_matrix %arg0, %sg[%i,%j] {leadDimension= 32 : index, transpose} : !gpu.mma_matrix<16x16xf16, "COp">, memref<32x32xf16, 3>
+
+    return
+  }
+}
+"#,
+            custom: r#"module {
+  gpu.module @test_module {
+    func.func @gpu_wmma_store_op(%arg0: !gpu.mma_matrix<16x16xf16, "COp">) {
+      %alloca = memref.alloca() {alignment = 32 : i64} : memref<32x32xf16, 3>
+      %c16 = arith.constant 16 : index
+      %c16_0 = arith.constant 16 : index
+      gpu.subgroup_mma_store_matrix %arg0, %alloca[%c16, %c16_0] {leadDimension = 32 : index, transpose} : !gpu.mma_matrix<16x16xf16, "COp">, memref<32x32xf16, 3>
+      return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "test_module"}> ({
+    "func.func"() <{function_type = (!gpu.mma_matrix<16x16xf16, "COp">) -> (), sym_name = "gpu_wmma_store_op"}> ({
+    ^bb0(%arg0: !gpu.mma_matrix<16x16xf16, "COp">):
+      %0 = "memref.alloca"() <{alignment = 32 : i64, operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<32x32xf16, 3>
+      %1 = "arith.constant"() <{value = 16 : index}> : () -> index
+      %2 = "arith.constant"() <{value = 16 : index}> : () -> index
+      "gpu.subgroup_mma_store_matrix"(%arg0, %0, %1, %2) <{leadDimension = 32 : index, transpose}> : (!gpu.mma_matrix<16x16xf16, "COp">, memref<32x32xf16, 3>, index, index) -> ()
+      "func.return"() : () -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept subgroup_mma_store_matrix_accept_1 {
+            input: r#"func.func @fold_gpu_subgroup_mma_store_matrix_expand_shape(%dst: memref<4096xf32>, %i: index, %j: index, %matrix: !gpu.mma_matrix<16x16xf16, "COp">) {
+  %expand = memref.expand_shape %dst [[0, 1]] output_shape [64, 64] : memref<4096xf32> into memref<64x64xf32>
+  gpu.subgroup_mma_store_matrix %matrix, %expand[%i, %j] {leadDimension = 64 : index} : !gpu.mma_matrix<16x16xf16, "COp">, memref<64x64xf32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @fold_gpu_subgroup_mma_store_matrix_expand_shape(%arg0: memref<4096xf32>, %arg1: index, %arg2: index, %arg3: !gpu.mma_matrix<16x16xf16, "COp">) {
+    %expand_shape = memref.expand_shape %arg0 [[0, 1]] output_shape [64, 64] : memref<4096xf32> into memref<64x64xf32>
+    gpu.subgroup_mma_store_matrix %arg3, %expand_shape[%arg1, %arg2] {leadDimension = 64 : index} : !gpu.mma_matrix<16x16xf16, "COp">, memref<64x64xf32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<4096xf32>, index, index, !gpu.mma_matrix<16x16xf16, "COp">) -> (), sym_name = "fold_gpu_subgroup_mma_store_matrix_expand_shape"}> ({
+  ^bb0(%arg0: memref<4096xf32>, %arg1: index, %arg2: index, %arg3: !gpu.mma_matrix<16x16xf16, "COp">):
+    %0 = "memref.expand_shape"(%arg0) <{reassociation = [[0, 1]], static_output_shape = array<i64: 64, 64>}> : (memref<4096xf32>) -> memref<64x64xf32>
+    "gpu.subgroup_mma_store_matrix"(%arg3, %0, %arg1, %arg2) <{leadDimension = 64 : index}> : (!gpu.mma_matrix<16x16xf16, "COp">, memref<64x64xf32>, index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept subgroup_mma_store_matrix_accept_2 {
+            input: r#"func.func @fold_gpu_subgroup_mma_store_matrix_1d(%dst: memref<?xvector<4xf32>>, %offset: index, %i: index, %matrix: !gpu.mma_matrix<16x16xf16, "COp">) {
+  %subview = memref.subview %dst[%offset] [81920] [1] : memref<?xvector<4xf32>> to memref<81920xvector<4xf32>, strided<[1], offset: ?>>
+  gpu.subgroup_mma_store_matrix %matrix, %subview[%i] {leadDimension = 160 : index} : !gpu.mma_matrix<16x16xf16, "COp">, memref<81920xvector<4xf32>, strided<[1], offset: ?>>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @fold_gpu_subgroup_mma_store_matrix_1d(%arg0: memref<?xvector<4xf32>>, %arg1: index, %arg2: index, %arg3: !gpu.mma_matrix<16x16xf16, "COp">) {
+    %subview = memref.subview %arg0[%arg1] [81920] [1] : memref<?xvector<4xf32>> to memref<81920xvector<4xf32>, strided<[1], offset: ?>>
+    gpu.subgroup_mma_store_matrix %arg3, %subview[%arg2] {leadDimension = 160 : index} : !gpu.mma_matrix<16x16xf16, "COp">, memref<81920xvector<4xf32>, strided<[1], offset: ?>>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<?xvector<4xf32>>, index, index, !gpu.mma_matrix<16x16xf16, "COp">) -> (), sym_name = "fold_gpu_subgroup_mma_store_matrix_1d"}> ({
+  ^bb0(%arg0: memref<?xvector<4xf32>>, %arg1: index, %arg2: index, %arg3: !gpu.mma_matrix<16x16xf16, "COp">):
+    %0 = "memref.subview"(%arg0, %arg1) <{operandSegmentSizes = array<i32: 1, 1, 0, 0>, static_offsets = array<i64: -9223372036854775808>, static_sizes = array<i64: 81920>, static_strides = array<i64: 1>}> : (memref<?xvector<4xf32>>, index) -> memref<81920xvector<4xf32>, strided<[1], offset: ?>>
+    "gpu.subgroup_mma_store_matrix"(%arg3, %0, %arg2) <{leadDimension = 160 : index}> : (!gpu.mma_matrix<16x16xf16, "COp">, memref<81920xvector<4xf32>, strided<[1], offset: ?>>, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

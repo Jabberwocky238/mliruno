@@ -64,3 +64,126 @@ pub struct PrivateRecipeOp<'a> {
     #[region(name = "destroyRegion")]
     pub destroy_region: RegionId,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept private_recipe_accept_0 {
+            input: r#"acc.private.recipe @privatization_memref_i32 : memref<i32> init {
+^bb0(%arg0: memref<i32>):
+  %alloca = memref.alloca() : memref<i32>
+  acc.yield %alloca : memref<i32>
+}
+"#,
+            custom: r#"module {
+  acc.private.recipe @privatization_memref_i32 : memref<i32> init {
+  ^bb0(%arg0: memref<i32>):
+    %alloca = memref.alloca() : memref<i32>
+    acc.yield %alloca : memref<i32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "acc.private.recipe"() <{sym_name = "privatization_memref_i32", type = memref<i32>}> ({
+  ^bb0(%arg0: memref<i32>):
+    %0 = "memref.alloca"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<i32>
+    "acc.yield"(%0) : (memref<i32>) -> ()
+  }, {
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept private_recipe_accept_1 {
+            input: r#"acc.private.recipe @privatization_i32 : !llvm.ptr init {
+^bb0(%arg0: !llvm.ptr):
+  %c1 = arith.constant 1 : i32
+  %c0 = arith.constant 0 : i32
+  %0 = llvm.alloca %c1 x i32 : (i32) -> !llvm.ptr
+  llvm.store %c0, %0 : i32, !llvm.ptr
+  acc.yield %0 : !llvm.ptr
+}
+"#,
+            custom: r#"module {
+  acc.private.recipe @privatization_i32 : !llvm.ptr init {
+  ^bb0(%arg0: !llvm.ptr):
+    %c1_i32 = arith.constant 1 : i32
+    %c0_i32 = arith.constant 0 : i32
+    %0 = llvm.alloca %c1_i32 x i32 : (i32) -> !llvm.ptr
+    llvm.store %c0_i32, %0 : i32, !llvm.ptr
+    acc.yield %0 : !llvm.ptr
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "acc.private.recipe"() <{sym_name = "privatization_i32", type = !llvm.ptr}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    %0 = "arith.constant"() <{value = 1 : i32}> : () -> i32
+    %1 = "arith.constant"() <{value = 0 : i32}> : () -> i32
+    %2 = "llvm.alloca"(%0) <{elem_type = i32}> : (i32) -> !llvm.ptr
+    "llvm.store"(%1, %2) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+    "acc.yield"(%2) : (!llvm.ptr) -> ()
+  }, {
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept private_recipe_accept_2 {
+            input: r#"func.func private @destroy_struct(!llvm.struct<(i32, i32)>) -> ()
+
+acc.private.recipe @privatization_struct_i32_i64 : !llvm.struct<(i32, i32)> init {
+^bb0(%arg0 : !llvm.struct<(i32, i32)>):
+  %c1 = arith.constant 1 : i32
+  %0 = llvm.mlir.undef : !llvm.struct<(i32, i32)>
+  %1 = llvm.insertvalue %c1, %0[0] : !llvm.struct<(i32, i32)>
+  %2 = llvm.insertvalue %c1, %1[1] : !llvm.struct<(i32, i32)>
+  acc.yield %2 : !llvm.struct<(i32, i32)>
+} destroy {
+^bb0(%arg0: !llvm.struct<(i32, i32)>):
+  func.call @destroy_struct(%arg0) : (!llvm.struct<(i32, i32)>) -> ()
+  acc.terminator
+}
+"#,
+            custom: r#"module {
+  func.func private @destroy_struct(!llvm.struct<(i32, i32)>)
+  acc.private.recipe @privatization_struct_i32_i64 : !llvm.struct<(i32, i32)> init {
+  ^bb0(%arg0: !llvm.struct<(i32, i32)>):
+    %c1_i32 = arith.constant 1 : i32
+    %0 = llvm.mlir.undef : !llvm.struct<(i32, i32)>
+    %1 = llvm.insertvalue %c1_i32, %0[0] : !llvm.struct<(i32, i32)> 
+    %2 = llvm.insertvalue %c1_i32, %1[1] : !llvm.struct<(i32, i32)> 
+    acc.yield %2 : !llvm.struct<(i32, i32)>
+  } destroy {
+  ^bb0(%arg0: !llvm.struct<(i32, i32)>):
+    func.call @destroy_struct(%arg0) : (!llvm.struct<(i32, i32)>) -> ()
+    acc.terminator
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.struct<(i32, i32)>) -> (), sym_name = "destroy_struct", sym_visibility = "private"}> ({
+  }) : () -> ()
+  "acc.private.recipe"() <{sym_name = "privatization_struct_i32_i64", type = !llvm.struct<(i32, i32)>}> ({
+  ^bb0(%arg1: !llvm.struct<(i32, i32)>):
+    %0 = "arith.constant"() <{value = 1 : i32}> : () -> i32
+    %1 = "llvm.mlir.undef"() : () -> !llvm.struct<(i32, i32)>
+    %2 = "llvm.insertvalue"(%1, %0) <{position = array<i64: 0>}> : (!llvm.struct<(i32, i32)>, i32) -> !llvm.struct<(i32, i32)>
+    %3 = "llvm.insertvalue"(%2, %0) <{position = array<i64: 1>}> : (!llvm.struct<(i32, i32)>, i32) -> !llvm.struct<(i32, i32)>
+    "acc.yield"(%3) : (!llvm.struct<(i32, i32)>) -> ()
+  }, {
+  ^bb0(%arg0: !llvm.struct<(i32, i32)>):
+    "func.call"(%arg0) <{callee = @destroy_struct}> : (!llvm.struct<(i32, i32)>) -> ()
+    "acc.terminator"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

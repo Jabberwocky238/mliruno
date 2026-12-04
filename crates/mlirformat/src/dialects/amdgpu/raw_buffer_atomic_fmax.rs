@@ -40,3 +40,71 @@ pub struct RawBufferAtomicFmaxOp<'a> {
     pub sgpr_offset_ty: Type<'a>,
     pub old_value: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept raw_buffer_atomic_fmax_accept_0 {
+            input: r#"func.func @atomic_fmax_f64(%val: f64, %buffer: memref<?xf64>, %idx: i32) {
+  gpu.printf "Begin\n"
+  %old = amdgpu.raw_buffer_atomic_fmax %val -> %buffer[%idx] : f64 -> memref<?xf64>, i32
+  gpu.printf "End\n"
+  func.return
+}
+"#,
+            custom: r#"module {
+  func.func @atomic_fmax_f64(%arg0: f64, %arg1: memref<?xf64>, %arg2: i32) {
+    gpu.printf "Begin\0A"
+    %0 = amdgpu.raw_buffer_atomic_fmax %arg0 -> %arg1[%arg2] : f64 -> memref<?xf64>, i32
+    gpu.printf "End\0A"
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f64, memref<?xf64>, i32) -> (), sym_name = "atomic_fmax_f64"}> ({
+  ^bb0(%arg0: f64, %arg1: memref<?xf64>, %arg2: i32):
+    "gpu.printf"() <{format = "Begin\0A"}> : () -> ()
+    %0 = "amdgpu.raw_buffer_atomic_fmax"(%arg0, %arg1, %arg2) <{boundsCheck = true, operandSegmentSizes = array<i32: 1, 1, 1, 0>}> : (f64, memref<?xf64>, i32) -> f64
+    "gpu.printf"() <{format = "End\0A"}> : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept raw_buffer_atomic_fmax_accept_1 {
+            input: r#"func.func @atomic_fmax(%val: f32, %buffer: memref<?xf32>, %idx: i32) -> f32 {
+  gpu.printf "Begin\n"
+  %old = amdgpu.raw_buffer_atomic_fmax {foo, indexOffset = 4 : i32} %val -> %buffer[%idx] : f32 -> memref<?xf32>, i32
+  gpu.printf "End\n"
+  func.return %old : f32
+}
+"#,
+            custom: r#"module {
+  func.func @atomic_fmax(%arg0: f32, %arg1: memref<?xf32>, %arg2: i32) -> f32 {
+    gpu.printf "Begin\0A"
+    %0 = amdgpu.raw_buffer_atomic_fmax {foo, indexOffset = 4 : i32} %arg0 -> %arg1[%arg2] : f32 -> memref<?xf32>, i32
+    gpu.printf "End\0A"
+    return %0 : f32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32, memref<?xf32>, i32) -> f32, sym_name = "atomic_fmax"}> ({
+  ^bb0(%arg0: f32, %arg1: memref<?xf32>, %arg2: i32):
+    "gpu.printf"() <{format = "Begin\0A"}> : () -> ()
+    %0 = "amdgpu.raw_buffer_atomic_fmax"(%arg0, %arg1, %arg2) <{boundsCheck = true, indexOffset = 4 : i32, operandSegmentSizes = array<i32: 1, 1, 1, 0>}> {foo} : (f32, memref<?xf32>, i32) -> f32
+    "gpu.printf"() <{format = "End\0A"}> : () -> ()
+    "func.return"(%0) : (f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

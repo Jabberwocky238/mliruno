@@ -31,3 +31,131 @@ pub struct IncludeOp<'a> {
     pub operands_ty: Vec<Type<'a>>,
     pub results: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept include_accept_0 {
+            input: r#"module attributes {transform.with_named_sequence} {
+  transform.named_sequence @print_message(%arg0: !transform.any_op {transform.readonly})
+
+  transform.named_sequence @reference_other_module(%arg0: !transform.any_op) {
+    transform.include @print_message failures(propagate) (%arg0) : (!transform.any_op) -> ()
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module attributes {transform.with_named_sequence} {
+  transform.named_sequence @print_message(!transform.any_op {transform.readonly})
+  transform.named_sequence @reference_other_module(%arg0: !transform.any_op) {
+    transform.include @print_message failures(propagate) (%arg0) : (!transform.any_op) -> ()
+    transform.yield 
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "print_message"}> ({
+  }) : () -> ()
+  "transform.named_sequence"() <{function_type = (!transform.any_op) -> (), sym_name = "reference_other_module"}> ({
+  ^bb0(%arg0: !transform.any_op):
+    "transform.include"(%arg0) <{failure_propagation_mode = 1 : i32, target = @print_message}> : (!transform.any_op) -> ()
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+}) {transform.with_named_sequence} : () -> ()
+
+"#,
+        }
+        accept include_accept_1 {
+            input: r#"module attributes {transform.with_named_sequence} {
+  transform.named_sequence private @external_def(%root: !transform.any_op {transform.readonly})
+
+  transform.named_sequence private @__transform_main(%root: !transform.any_op) {
+    transform.include @external_def failures(propagate) (%root) : (!transform.any_op) -> ()
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module attributes {transform.with_named_sequence} {
+  transform.named_sequence private @external_def(!transform.any_op {transform.readonly})
+  transform.named_sequence private @__transform_main(%arg0: !transform.any_op) {
+    transform.include @external_def failures(propagate) (%arg0) : (!transform.any_op) -> ()
+    transform.yield 
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "external_def", sym_visibility = "private"}> ({
+  }) : () -> ()
+  "transform.named_sequence"() <{function_type = (!transform.any_op) -> (), sym_name = "__transform_main", sym_visibility = "private"}> ({
+  ^bb0(%arg0: !transform.any_op):
+    "transform.include"(%arg0) <{failure_propagation_mode = 1 : i32, target = @external_def}> : (!transform.any_op) -> ()
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+}) {transform.with_named_sequence} : () -> ()
+
+"#,
+        }
+        accept include_accept_2 {
+            input: r#"func.func @subview(%0 : memref<64x4xf32, strided<[4, 1], offset: 0>>, %arg0 : index, %arg1 : index, %arg2 : index)
+-> memref<?x?xf32, strided<[?, ?], offset: ?>> {
+
+
+
+
+  %1 = memref.subview %0[%arg0, %arg1][%arg0, %arg1][%arg0, %arg1] :
+    memref<64x4xf32, strided<[4, 1], offset: 0>>
+  to memref<?x?xf32, strided<[?, ?], offset: ?>>
+  return %1 : memref<?x?xf32, strided<[?, ?], offset: ?>>
+}
+
+module @named_inclusion_in_named attributes { transform.with_named_sequence } {
+  transform.named_sequence private @lower_to_llvm(!transform.any_op {transform.readonly}) -> !transform.any_op
+
+  transform.named_sequence @entry_point(
+    %toplevel_module : !transform.any_op {transform.readonly}) {
+    transform.include @lower_to_llvm failures(suppress) (%toplevel_module)
+      : (!transform.any_op) -> (!transform.any_op)
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @subview(%arg0: memref<64x4xf32, strided<[4, 1]>>, %arg1: index, %arg2: index, %arg3: index) -> memref<?x?xf32, strided<[?, ?], offset: ?>> {
+    %subview = memref.subview %arg0[%arg1, %arg2] [%arg1, %arg2] [%arg1, %arg2] : memref<64x4xf32, strided<[4, 1]>> to memref<?x?xf32, strided<[?, ?], offset: ?>>
+    return %subview : memref<?x?xf32, strided<[?, ?], offset: ?>>
+  }
+  module @named_inclusion_in_named attributes {transform.with_named_sequence} {
+    transform.named_sequence private @lower_to_llvm(!transform.any_op {transform.readonly}) -> !transform.any_op
+    transform.named_sequence @entry_point(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.include @lower_to_llvm failures(suppress) (%arg0) : (!transform.any_op) -> !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<64x4xf32, strided<[4, 1]>>, index, index, index) -> memref<?x?xf32, strided<[?, ?], offset: ?>>, sym_name = "subview"}> ({
+  ^bb0(%arg1: memref<64x4xf32, strided<[4, 1]>>, %arg2: index, %arg3: index, %arg4: index):
+    %1 = "memref.subview"(%arg1, %arg2, %arg3, %arg2, %arg3, %arg2, %arg3) <{operandSegmentSizes = array<i32: 1, 2, 2, 2>, static_offsets = array<i64: -9223372036854775808, -9223372036854775808>, static_sizes = array<i64: -9223372036854775808, -9223372036854775808>, static_strides = array<i64: -9223372036854775808, -9223372036854775808>}> : (memref<64x4xf32, strided<[4, 1]>>, index, index, index, index, index, index) -> memref<?x?xf32, strided<[?, ?], offset: ?>>
+    "func.return"(%1) : (memref<?x?xf32, strided<[?, ?], offset: ?>>) -> ()
+  }) : () -> ()
+  "builtin.module"() <{sym_name = "named_inclusion_in_named"}> ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> !transform.any_op, sym_name = "lower_to_llvm", sym_visibility = "private"}> ({
+    }) : () -> ()
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "entry_point"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.include"(%arg0) <{failure_propagation_mode = 2 : i32, target = @lower_to_llvm}> : (!transform.any_op) -> !transform.any_op
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

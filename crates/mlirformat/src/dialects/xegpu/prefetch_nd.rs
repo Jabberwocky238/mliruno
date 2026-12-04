@@ -68,3 +68,137 @@ pub struct PrefetchNdOp<'a> {
     #[dtype(is = index)]
     pub offsets_ty: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept prefetch_nd_accept_0 {
+            input: r#"gpu.module @test {
+func.func @test_prefetch_nd_32x32(%arg0: memref<4096x4096xf16>) {
+  %c0 = arith.constant 0 : index
+
+  %tdesc = xegpu.create_nd_tdesc %arg0 : memref<4096x4096xf16> -> !xegpu.tensor_desc<32x32xf16>
+
+  xegpu.prefetch_nd %tdesc[%c0, %c0] : !xegpu.tensor_desc<32x32xf16>
+
+  return
+}
+}
+"#,
+            custom: r#"module {
+  gpu.module @test {
+    func.func @test_prefetch_nd_32x32(%arg0: memref<4096x4096xf16>) {
+      %c0 = arith.constant 0 : index
+      %0 = xegpu.create_nd_tdesc %arg0 : memref<4096x4096xf16> -> !xegpu.tensor_desc<32x32xf16>
+      xegpu.prefetch_nd %0[%c0, %c0]  : !xegpu.tensor_desc<32x32xf16>
+      return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "test"}> ({
+    "func.func"() <{function_type = (memref<4096x4096xf16>) -> (), sym_name = "test_prefetch_nd_32x32"}> ({
+    ^bb0(%arg0: memref<4096x4096xf16>):
+      %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+      %1 = "xegpu.create_nd_tdesc"(%arg0) <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (memref<4096x4096xf16>) -> !xegpu.tensor_desc<32x32xf16>
+      "xegpu.prefetch_nd"(%1, %0, %0) <{const_offsets = array<i64: -9223372036854775808, -9223372036854775808>}> : (!xegpu.tensor_desc<32x32xf16>, index, index) -> ()
+      "func.return"() : () -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept prefetch_nd_accept_1 {
+            input: r#"gpu.module @test {
+func.func @complete_prefetch_nd_inst_data(%arg0: memref<8x32xf32>) {
+  %0 = xegpu.create_nd_tdesc %arg0 : memref<8x32xf32> -> !xegpu.tensor_desc<8x32xf32>
+  xegpu.prefetch_nd %0[0, 0] <{l1_hint = #xegpu.cache_hint<cached>, layout = #xegpu.layout<inst_data = [8, 16]>}> : !xegpu.tensor_desc<8x32xf32>
+  return
+}
+}
+"#,
+            custom: r#"module {
+  gpu.module @test {
+    func.func @complete_prefetch_nd_inst_data(%arg0: memref<8x32xf32>) {
+      %0 = xegpu.create_nd_tdesc %arg0 : memref<8x32xf32> -> !xegpu.tensor_desc<8x32xf32>
+      xegpu.prefetch_nd %0[0, 0] <{l1_hint = #xegpu.cache_hint<cached>, layout = #xegpu.layout<inst_data = [8, 16]>}> : !xegpu.tensor_desc<8x32xf32>
+      return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "test"}> ({
+    "func.func"() <{function_type = (memref<8x32xf32>) -> (), sym_name = "complete_prefetch_nd_inst_data"}> ({
+    ^bb0(%arg0: memref<8x32xf32>):
+      %0 = "xegpu.create_nd_tdesc"(%arg0) <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (memref<8x32xf32>) -> !xegpu.tensor_desc<8x32xf32>
+      "xegpu.prefetch_nd"(%0) <{const_offsets = array<i64: 0, 0>, l1_hint = #xegpu.cache_hint<cached>, layout = #xegpu.layout<inst_data = [8, 16]>}> : (!xegpu.tensor_desc<8x32xf32>) -> ()
+      "func.return"() : () -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept prefetch_nd_accept_2 {
+            input: r#"gpu.module @test {
+func.func @prefetch_2d(%arg0: memref<256x256xf16>){
+  %c0 = arith.constant 0 : index
+  %0 = xegpu.create_nd_tdesc %arg0 : memref<256x256xf16> -> !xegpu.tensor_desc<16x16xf16>
+  xegpu.prefetch_nd %0[0, 0] <{l1_hint = #xegpu.cache_hint<cached>, l2_hint = #xegpu.cache_hint<uncached>}>: !xegpu.tensor_desc<16x16xf16>
+  return
+}
+}
+"#,
+            custom: r#"module {
+  gpu.module @test {
+    func.func @prefetch_2d(%arg0: memref<256x256xf16>) {
+      %c0 = arith.constant 0 : index
+      %0 = xegpu.create_nd_tdesc %arg0 : memref<256x256xf16> -> !xegpu.tensor_desc<16x16xf16>
+      xegpu.prefetch_nd %0[0, 0] <{l1_hint = #xegpu.cache_hint<cached>, l2_hint = #xegpu.cache_hint<uncached>}> : !xegpu.tensor_desc<16x16xf16>
+      return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "test"}> ({
+    "func.func"() <{function_type = (memref<256x256xf16>) -> (), sym_name = "prefetch_2d"}> ({
+    ^bb0(%arg0: memref<256x256xf16>):
+      %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+      %1 = "xegpu.create_nd_tdesc"(%arg0) <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (memref<256x256xf16>) -> !xegpu.tensor_desc<16x16xf16>
+      "xegpu.prefetch_nd"(%1) <{const_offsets = array<i64: 0, 0>, l1_hint = #xegpu.cache_hint<cached>, l2_hint = #xegpu.cache_hint<uncached>}> : (!xegpu.tensor_desc<16x16xf16>) -> ()
+      "func.return"() : () -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify prefetch_nd_reject_verify_3 {
+            input: r#"func.func @subgroup_load_nd_offset_2(%src: memref<4x8x16xf16>, %x : index) {
+  %3 = xegpu.create_nd_tdesc %src: memref<4x8x16xf16> -> !xegpu.tensor_desc<8x16xf16>
+  xegpu.prefetch_nd %3[0] : !xegpu.tensor_desc<8x16xf16>
+  return
+}
+"#,
+            error: r#"'xegpu.prefetch_nd' op Mismatched ranks between offsets and tensor descriptor"#,
+        }
+        reject_verify prefetch_nd_reject_verify_4 {
+            input: r#"func.func @prefetch_nd_vc_1(%src: memref<24x32xf16>) {
+  %1 = xegpu.create_nd_tdesc %src : memref<24x32xf16> -> !xegpu.tensor_desc<8x16xf16>
+  xegpu.prefetch_nd %1[0, 0] <{l1_hint = #xegpu.cache_hint<write_back>}>: !xegpu.tensor_desc<8x16xf16>
+  return
+}
+"#,
+            error: r#"'xegpu.prefetch_nd' op invalid l1_hint: #xegpu.cache_hint<write_back>"#,
+        }
+    }
+}

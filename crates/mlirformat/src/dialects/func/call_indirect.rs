@@ -38,3 +38,99 @@ impl Parse for CallIndirect<'_> {
         Self::owned(op, p)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept call_indirect_accept_0 {
+            input: r#"module {
+  func.func @test_indirect_in_serial(%callee: () -> ()) {
+    acc.serial {
+      func.call_indirect %callee() : () -> ()
+      acc.yield
+    }
+    return
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @test_indirect_in_serial(%arg0: () -> ()) {
+    acc.serial {
+      func.call_indirect %arg0() : () -> ()
+      acc.yield
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (() -> ()) -> (), sym_name = "test_indirect_in_serial"}> ({
+  ^bb0(%arg0: () -> ()):
+    "acc.serial"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+      "func.call_indirect"(%arg0) : (() -> ()) -> ()
+      "acc.yield"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept call_indirect_accept_1 {
+            input: r#"func.func @func_call_indirect(%m: memref<?xf32>, %f: (memref<?xf32>) -> (memref<?xf32>)) {
+  %0 = func.call_indirect %f(%m) : (memref<?xf32>) -> (memref<?xf32>)
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @func_call_indirect(%arg0: memref<?xf32>, %arg1: (memref<?xf32>) -> memref<?xf32>) {
+    %0 = call_indirect %arg1(%arg0) : (memref<?xf32>) -> memref<?xf32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<?xf32>, (memref<?xf32>) -> memref<?xf32>) -> (), sym_name = "func_call_indirect"}> ({
+  ^bb0(%arg0: memref<?xf32>, %arg1: (memref<?xf32>) -> memref<?xf32>):
+    %0 = "func.call_indirect"(%arg1, %arg0) : ((memref<?xf32>) -> memref<?xf32>, memref<?xf32>) -> memref<?xf32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept call_indirect_accept_2 {
+            input: r#"module {
+  acc.routine @explicit_routine func(@routine_caller) seq
+  func.func @routine_caller(%callee: () -> ()) attributes {acc.routine_info = #acc.routine_info<[@explicit_routine]>} {
+    func.call_indirect %callee() : () -> ()
+    return
+  }
+}
+"#,
+            custom: r#"module {
+  acc.routine @explicit_routine func(@routine_caller) seq 
+  func.func @routine_caller(%arg0: () -> ()) attributes {acc.routine_info = #acc.routine_info<[@explicit_routine]>} {
+    call_indirect %arg0() : () -> ()
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "acc.routine"() <{func_name = @routine_caller, seq = [#acc.device_type<none>], sym_name = "explicit_routine"}> : () -> ()
+  "func.func"() <{function_type = (() -> ()) -> (), sym_name = "routine_caller"}> ({
+  ^bb0(%arg0: () -> ()):
+    "func.call_indirect"(%arg0) : (() -> ()) -> ()
+    "func.return"() : () -> ()
+  }) {acc.routine_info = #acc.routine_info<[@explicit_routine]>} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

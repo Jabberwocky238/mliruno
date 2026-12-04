@@ -45,3 +45,137 @@ pub struct TaskgroupOp<'a> {
     pub allocator_vars_ty: Vec<Type<'a>>,
     pub task_reduction_vars_ty: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept taskgroup_accept_0 {
+            input: r#"llvm.func @taskgroup_plain() {
+  omp.taskgroup {
+    omp.terminator
+  }
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @taskgroup_plain() {
+    omp.taskgroup {
+      omp.terminator
+    }
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "taskgroup_plain", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    "omp.taskgroup"() <{operandSegmentSizes = array<i32: 0, 0, 0>}> ({
+      "omp.terminator"() : () -> ()
+    }) : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept taskgroup_accept_1 {
+            input: r#"llvm.func @foo() -> ()
+
+llvm.func @omp_taskgroup(%x: i32, %y: i32, %zaddr: !llvm.ptr) {
+  omp.taskgroup {
+    llvm.call @foo() : () -> ()
+    omp.terminator
+  }
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @foo()
+  llvm.func @omp_taskgroup(%arg0: i32, %arg1: i32, %arg2: !llvm.ptr) {
+    omp.taskgroup {
+      llvm.call @foo() : () -> ()
+      omp.terminator
+    }
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "foo", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (i32, i32, ptr)>, linkage = #llvm.linkage<external>, sym_name = "omp_taskgroup", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: i32, %arg1: i32, %arg2: !llvm.ptr):
+    "omp.taskgroup"() <{operandSegmentSizes = array<i32: 0, 0, 0>}> ({
+      "llvm.call"() <{CConv = #llvm.cconv<ccc>, TailCallKind = #llvm.tailcallkind<none>, callee = @foo, fastmathFlags = #llvm.fastmath<none>, op_bundle_sizes = array<i32>, operandSegmentSizes = array<i32: 0, 0>}> : () -> ()
+      "omp.terminator"() : () -> ()
+    }) : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept taskgroup_accept_2 {
+            input: r#"omp.declare_reduction @keep_ptr : !llvm.ptr
+init {
+^bb0(%mold: !llvm.ptr):
+  omp.yield(%mold : !llvm.ptr)
+}
+combiner {
+^bb0(%a: !llvm.ptr, %b: !llvm.ptr):
+  omp.yield(%a : !llvm.ptr)
+}
+
+llvm.func @taskgroup_task_reduction_ptr(%x: !llvm.ptr) {
+  omp.taskgroup task_reduction(@keep_ptr %x -> %prv : !llvm.ptr) {
+    omp.terminator
+  }
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  omp.declare_reduction @keep_ptr : !llvm.ptr init {
+  ^bb0(%arg0: !llvm.ptr):
+    omp.yield(%arg0 : !llvm.ptr)
+  } combiner {
+  ^bb0(%arg0: !llvm.ptr, %arg1: !llvm.ptr):
+    omp.yield(%arg0 : !llvm.ptr)
+  }
+  llvm.func @taskgroup_task_reduction_ptr(%arg0: !llvm.ptr) {
+    omp.taskgroup task_reduction(@keep_ptr %arg0 -> %arg1 : !llvm.ptr) {
+      omp.terminator
+    }
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "omp.declare_reduction"() <{sym_name = "keep_ptr", type = !llvm.ptr}> ({
+  }, {
+  ^bb0(%arg4: !llvm.ptr):
+    "omp.yield"(%arg4) : (!llvm.ptr) -> ()
+  }, {
+  ^bb0(%arg2: !llvm.ptr, %arg3: !llvm.ptr):
+    "omp.yield"(%arg2) : (!llvm.ptr) -> ()
+  }, {
+  }, {
+  }, {
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr)>, linkage = #llvm.linkage<external>, sym_name = "taskgroup_task_reduction_ptr", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    "omp.taskgroup"(%arg0) <{operandSegmentSizes = array<i32: 0, 0, 1>, task_reduction_byref = array<i1: false>, task_reduction_syms = [@keep_ptr]}> ({
+    ^bb0(%arg1: !llvm.ptr):
+      "omp.terminator"() : () -> ()
+    }) : (!llvm.ptr) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

@@ -41,3 +41,120 @@ pub struct CompositeConstructOp<'a> {
     pub constituents_ty: Vec<Type<'a>>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept compositeconstruct_accept_0 {
+            input: r#"func.func @extract_construct(%val1: vector<3xf32>, %val2: f32) -> (f32, f32) {
+  %construct = spirv.CompositeConstruct %val1, %val2 : (vector<3xf32>, f32) -> vector<4xf32>
+  %1 = spirv.CompositeExtract %construct[0 : i32] : vector<4xf32>
+  %2 = spirv.CompositeExtract %construct[1 : i32] : vector<4xf32>
+  return %1, %2 : f32, f32
+}
+"#,
+            custom: r#"module {
+  func.func @extract_construct(%arg0: vector<3xf32>, %arg1: f32) -> (f32, f32) {
+    %0 = spirv.CompositeConstruct %arg0, %arg1 : (vector<3xf32>, f32) -> vector<4xf32>
+    %1 = spirv.CompositeExtract %0[0 : i32] : vector<4xf32>
+    %2 = spirv.CompositeExtract %0[1 : i32] : vector<4xf32>
+    return %1, %2 : f32, f32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<3xf32>, f32) -> (f32, f32), sym_name = "extract_construct"}> ({
+  ^bb0(%arg0: vector<3xf32>, %arg1: f32):
+    %0 = "spirv.CompositeConstruct"(%arg0, %arg1) : (vector<3xf32>, f32) -> vector<4xf32>
+    %1 = "spirv.CompositeExtract"(%0) <{indices = [0 : i32]}> : (vector<4xf32>) -> f32
+    %2 = "spirv.CompositeExtract"(%0) <{indices = [1 : i32]}> : (vector<4xf32>) -> f32
+    "func.return"(%1, %2) : (f32, f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept compositeconstruct_accept_1 {
+            input: r#"func.func @extract_construct(%val1: vector<2xf32>, %val2: vector<2xf32>) -> (vector<2xf32>, vector<2xf32>) {
+  %construct = spirv.CompositeConstruct %val1, %val2 : (vector<2xf32>, vector<2xf32>) -> !spirv.array<2xvector<2xf32>>
+  %1 = spirv.CompositeExtract %construct[0 : i32] : !spirv.array<2xvector<2xf32>>
+  %2 = spirv.CompositeExtract %construct[1 : i32] : !spirv.array<2xvector<2xf32>>
+  return %1, %2 : vector<2xf32>, vector<2xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @extract_construct(%arg0: vector<2xf32>, %arg1: vector<2xf32>) -> (vector<2xf32>, vector<2xf32>) {
+    %0 = spirv.CompositeConstruct %arg0, %arg1 : (vector<2xf32>, vector<2xf32>) -> !spirv.array<2 x vector<2xf32>>
+    %1 = spirv.CompositeExtract %0[0 : i32] : !spirv.array<2 x vector<2xf32>>
+    %2 = spirv.CompositeExtract %0[1 : i32] : !spirv.array<2 x vector<2xf32>>
+    return %1, %2 : vector<2xf32>, vector<2xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<2xf32>, vector<2xf32>) -> (vector<2xf32>, vector<2xf32>), sym_name = "extract_construct"}> ({
+  ^bb0(%arg0: vector<2xf32>, %arg1: vector<2xf32>):
+    %0 = "spirv.CompositeConstruct"(%arg0, %arg1) : (vector<2xf32>, vector<2xf32>) -> !spirv.array<2 x vector<2xf32>>
+    %1 = "spirv.CompositeExtract"(%0) <{indices = [0 : i32]}> : (!spirv.array<2 x vector<2xf32>>) -> vector<2xf32>
+    %2 = "spirv.CompositeExtract"(%0) <{indices = [1 : i32]}> : (!spirv.array<2 x vector<2xf32>>) -> vector<2xf32>
+    "func.return"(%1, %2) : (vector<2xf32>, vector<2xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept compositeconstruct_accept_2 {
+            input: r#"  func.func @fold_composite_op(%val1: f32, %val2: f32, %val3: f32) -> f32 {
+    %composite = spirv.CompositeConstruct %val1, %val1, %val1 : (f32, f32, f32) -> !spirv.struct<(f32, f32, f32)>
+    %insert = spirv.CompositeInsert %val2, %composite[1 : i32] : f32 into !spirv.struct<(f32, f32, f32)>
+    %1 = spirv.CompositeInsert %val3, %insert[2 : i32] : f32 into !spirv.struct<(f32, f32, f32)>
+    %2 = spirv.CompositeExtract %1[0 : i32] : !spirv.struct<(f32, f32, f32)>
+    return %2 : f32
+  }
+"#,
+            custom: r#"module {
+  func.func @fold_composite_op(%arg0: f32, %arg1: f32, %arg2: f32) -> f32 {
+    %0 = spirv.CompositeConstruct %arg0, %arg0, %arg0 : (f32, f32, f32) -> !spirv.struct<(f32, f32, f32)>
+    %1 = spirv.CompositeInsert %arg1, %0[1 : i32] : f32 into !spirv.struct<(f32, f32, f32)>
+    %2 = spirv.CompositeInsert %arg2, %1[2 : i32] : f32 into !spirv.struct<(f32, f32, f32)>
+    %3 = spirv.CompositeExtract %2[0 : i32] : !spirv.struct<(f32, f32, f32)>
+    return %3 : f32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32, f32, f32) -> f32, sym_name = "fold_composite_op"}> ({
+  ^bb0(%arg0: f32, %arg1: f32, %arg2: f32):
+    %0 = "spirv.CompositeConstruct"(%arg0, %arg0, %arg0) : (f32, f32, f32) -> !spirv.struct<(f32, f32, f32)>
+    %1 = "spirv.CompositeInsert"(%arg1, %0) <{indices = [1 : i32]}> : (f32, !spirv.struct<(f32, f32, f32)>) -> !spirv.struct<(f32, f32, f32)>
+    %2 = "spirv.CompositeInsert"(%arg2, %1) <{indices = [2 : i32]}> : (f32, !spirv.struct<(f32, f32, f32)>) -> !spirv.struct<(f32, f32, f32)>
+    %3 = "spirv.CompositeExtract"(%2) <{indices = [0 : i32]}> : (!spirv.struct<(f32, f32, f32)>) -> f32
+    "func.return"(%3) : (f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify compositeconstruct_reject_verify_3 {
+            input: r#"func.func @composite_construct_array(%arg0: f32) -> !spirv.array<4xf32> {
+  %0 = spirv.CompositeConstruct %arg0 : (f32) -> !spirv.array<4xf32>
+  return %0: !spirv.array<4xf32>
+}
+"#,
+            error: r#"'spirv.CompositeConstruct' op expected to return a vector or cooperative matrix when the number of constituents is less than what the result needs"#,
+        }
+        reject_verify compositeconstruct_reject_verify_4 {
+            input: r#"func.func @composite_construct_invalid_result_type(%arg0: f32, %arg1: f32, %arg2 : f32) -> vector<3xf32> {
+  %0 = spirv.CompositeConstruct %arg0, %arg2 : (f32, f32) -> vector<3xf32>
+  return %0: vector<3xf32>
+}
+"#,
+            error: r#"'spirv.CompositeConstruct' op has incorrect number of operands: expected 3, but provided 2"#,
+        }
+    }
+}

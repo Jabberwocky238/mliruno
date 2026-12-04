@@ -36,3 +36,27 @@ pub struct FmaOp<'a> {
     pub oob: Option<Attribute<'a>>,
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        reject_verify fma_reject_verify_0 {
+            input: r#"llvm.func @fma_invalid_rnd_mode(%a : f16, %b : f16, %c : f16) -> f16 {
+  %f1 = nvvm.fma %a, %b, %c {rnd = #nvvm.fp_rnd_mode<none>} : f16
+  llvm.return %f1 : f16
+}
+"#,
+            error: r#"'nvvm.fma' op rounding mode must be specified"#,
+        }
+        reject_verify fma_reject_verify_1 {
+            input: r#"llvm.func @fma_invalid_oob_f64(%a : f64, %b : f64, %c : f64) -> f64 {
+  %f1 = nvvm.fma %a, %b, %c {oob = true, rnd = #nvvm.fp_rnd_mode<rn>} : f64
+  llvm.return %f1 : f64
+}
+"#,
+            error: r#"'nvvm.fma' op relu and oob are only supported for f16 and bf16"#,
+        }
+    }
+}

@@ -48,3 +48,33 @@ use super::*;
 pub struct PredicateRegionOp<'a> {
     pub region: RegionId,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        reject_verify predicate_region_reject_verify_0 {
+            input: r#"func.func @predicate_region_outside_compute_region() {
+  acc.predicate_region {
+    %c0 = arith.constant 0 : i32
+  }
+  return
+}
+"#,
+            error: r#"'acc.predicate_region' op must be nested within an acc.compute_region operation"#,
+        }
+        reject_verify predicate_region_reject_verify_1 {
+            input: r#"func.func @predicate_region_empty() {
+  acc.compute_region {
+    acc.predicate_region {
+    }
+    acc.yield
+  } {origin = "acc.parallel"}
+  return
+}
+"#,
+            error: r#"'acc.predicate_region' op region needs to have at least one block"#,
+        }
+    }
+}

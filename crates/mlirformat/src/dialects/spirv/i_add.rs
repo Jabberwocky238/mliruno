@@ -30,3 +30,116 @@ pub struct IAddOp<'a> {
     pub operand2: ValueId,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept iadd_accept_0 {
+            input: r#"func.func @iadd_scalar(%arg: i32) -> i32 {
+  %0 = spirv.IAdd %arg, %arg : i32
+  return %0 : i32
+}
+"#,
+            custom: r#"module {
+  func.func @iadd_scalar(%arg0: i32) -> i32 {
+    %0 = spirv.IAdd %arg0, %arg0 : i32
+    return %0 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32) -> i32, sym_name = "iadd_scalar"}> ({
+  ^bb0(%arg0: i32):
+    %0 = "spirv.IAdd"(%arg0, %arg0) : (i32, i32) -> i32
+    "func.return"(%0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept iadd_accept_1 {
+            input: r#"spirv.module Logical GLSL450 {
+  spirv.func @foo() -> i32 "None" {
+    %0 = spirv.Constant 1: i32
+    %1 = spirv.Constant 1: i32
+
+    %2 = spirv.SpecConstantOperation wraps "spirv.IAdd"(%0, %1) : (i32, i32) -> i32
+
+    spirv.ReturnValue %2 : i32
+  }
+}
+"#,
+            custom: r#"module {
+  spirv.module Logical GLSL450 {
+    spirv.func @foo() -> i32 "None" {
+      %cst1_i32 = spirv.Constant 1 : i32
+      %cst1_i32_0 = spirv.Constant 1 : i32
+      %0 = spirv.SpecConstantOperation wraps "spirv.IAdd"(%cst1_i32, %cst1_i32_0) : (i32, i32) -> i32
+      spirv.ReturnValue %0 : i32
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.module"() <{addressing_model = #spirv.addressing_model<Logical>, memory_model = #spirv.memory_model<GLSL450>}> ({
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = () -> i32, sym_name = "foo"}> ({
+      %0 = "spirv.Constant"() <{value = 1 : i32}> : () -> i32
+      %1 = "spirv.Constant"() <{value = 1 : i32}> : () -> i32
+      %2 = "spirv.SpecConstantOperation"() ({
+        %3 = "spirv.IAdd"(%0, %1) : (i32, i32) -> i32
+        "spirv.mlir.yield"(%3) : (i32) -> ()
+      }) : () -> i32
+      "spirv.ReturnValue"(%2) : (i32) -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept iadd_accept_2 {
+            input: r#"spirv.module Logical OpenCL requires #spirv.vce<v1.0, [Kernel, Linkage], [SPV_KHR_no_integer_wrap_decoration]> {
+spirv.func @iadd_decorations(%arg: i32) -> i32 "None" {
+  %0 = spirv.IAdd %arg, %arg {no_signed_wrap, no_unsigned_wrap} : i32
+  spirv.ReturnValue %0 : i32
+}
+}
+"#,
+            custom: r#"module {
+  spirv.module Logical OpenCL requires #spirv.vce<v1.0, [Kernel, Linkage], [SPV_KHR_no_integer_wrap_decoration]> {
+    spirv.func @iadd_decorations(%arg0: i32) -> i32 "None" {
+      %0 = spirv.IAdd %arg0, %arg0 {no_signed_wrap, no_unsigned_wrap} : i32
+      spirv.ReturnValue %0 : i32
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.module"() <{addressing_model = #spirv.addressing_model<Logical>, memory_model = #spirv.memory_model<OpenCL>, vce_triple = #spirv.vce<v1.0, [Kernel, Linkage], [SPV_KHR_no_integer_wrap_decoration]>}> ({
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (i32) -> i32, sym_name = "iadd_decorations"}> ({
+    ^bb0(%arg0: i32):
+      %0 = "spirv.IAdd"(%arg0, %arg0) {no_signed_wrap, no_unsigned_wrap} : (i32, i32) -> i32
+      "spirv.ReturnValue"(%0) : (i32) -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify iadd_reject_verify_3 {
+            input: r#"spirv.func @iadd(%a: !spirv.coopmatrix<2x2xi32, Subgroup, MatrixA>,
+                 %b: !spirv.coopmatrix<2x2xi32, Subgroup, MatrixB>) "None" {
+  %q = "spirv.IAdd"(%a, %b) :
+    (!spirv.coopmatrix<2x2xi32, Subgroup, MatrixA>, !spirv.coopmatrix<2x2xi32, Subgroup, MatrixB>)
+    -> !spirv.coopmatrix<2x2xi32, Subgroup, MatrixA>
+  spirv.Return
+}
+"#,
+            error: r#"'spirv.IAdd' op failed to verify that all of {operand1, operand2, result} have same type"#,
+        }
+    }
+}

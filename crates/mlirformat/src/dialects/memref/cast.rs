@@ -56,3 +56,83 @@ pub struct CastOp<'a> {
     pub source_ty: Type<'a>,
     pub dest: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept cast_accept_0 {
+            input: r#"func.func @memref_cast_unranked_to_ranked(%arg : memref<*xf32>) {
+  %0 = memref.cast %arg : memref<*xf32> to memref<?x?x10x2xf32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @memref_cast_unranked_to_ranked(%arg0: memref<*xf32>) {
+    %cast = memref.cast %arg0 : memref<*xf32> to memref<?x?x10x2xf32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<*xf32>) -> (), sym_name = "memref_cast_unranked_to_ranked"}> ({
+  ^bb0(%arg0: memref<*xf32>):
+    %0 = "memref.cast"(%arg0) : (memref<*xf32>) -> memref<?x?x10x2xf32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept cast_accept_1 {
+            input: r#"func.func @memref_cast_mixed_to_mixed(%mixed : memref<42x?xf32>) {
+  %0 = memref.cast %mixed : memref<42x?xf32> to memref<?x1xf32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @memref_cast_mixed_to_mixed(%arg0: memref<42x?xf32>) {
+    %cast = memref.cast %arg0 : memref<42x?xf32> to memref<?x1xf32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<42x?xf32>) -> (), sym_name = "memref_cast_mixed_to_mixed"}> ({
+  ^bb0(%arg0: memref<42x?xf32>):
+    %0 = "memref.cast"(%arg0) : (memref<42x?xf32>) -> memref<?x1xf32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept cast_accept_2 {
+            input: r#"func.func @memref_cast_mixed_to_dynamic(%mixed : memref<42x?xf32>) {
+  %0 = memref.cast %mixed : memref<42x?xf32> to memref<?x?xf32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @memref_cast_mixed_to_dynamic(%arg0: memref<42x?xf32>) {
+    %cast = memref.cast %arg0 : memref<42x?xf32> to memref<?x?xf32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<42x?xf32>) -> (), sym_name = "memref_cast_mixed_to_dynamic"}> ({
+  ^bb0(%arg0: memref<42x?xf32>):
+    %0 = "memref.cast"(%arg0) : (memref<42x?xf32>) -> memref<?x?xf32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

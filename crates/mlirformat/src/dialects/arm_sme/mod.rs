@@ -155,3 +155,92 @@ pub use zero::*;
     dependents = ["scf", "vector", "memref"]
 )]
 pub struct ArmSmeDialect;
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept arm_sme_combined_0 {
+            input: r#"func.func @arm_sme_extract_tile_slice_i16(%tile_slice_index : index) -> vector<[8]xi16> {
+  %tile = arm_sme.get_tile : vector<[8]x[8]xi16>
+  %slice = arm_sme.extract_tile_slice %tile[%tile_slice_index] : vector<[8]xi16> from vector<[8]x[8]xi16>
+  return %slice : vector<[8]xi16>
+}
+"#,
+            custom: r#"module {
+  func.func @arm_sme_extract_tile_slice_i16(%arg0: index) -> vector<[8]xi16> {
+    %0 = arm_sme.get_tile : vector<[8]x[8]xi16>
+    %1 = arm_sme.extract_tile_slice %0[%arg0] : vector<[8]xi16> from vector<[8]x[8]xi16>
+    return %1 : vector<[8]xi16>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index) -> vector<[8]xi16>, sym_name = "arm_sme_extract_tile_slice_i16"}> ({
+  ^bb0(%arg0: index):
+    %0 = "arm_sme.get_tile"() : () -> vector<[8]x[8]xi16>
+    %1 = "arm_sme.extract_tile_slice"(%0, %arg0) <{layout = #arm_sme.layout<horizontal>}> : (vector<[8]x[8]xi16>, index) -> vector<[8]xi16>
+    "func.return"(%1) : (vector<[8]xi16>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept arm_sme_combined_1 {
+            input: r#"func.func @arm_sme_extract_tile_slice_i32(%tile_slice_index : index) -> vector<[4]xi32> {
+  %tile = arm_sme.get_tile : vector<[4]x[4]xi32>
+  %slice = arm_sme.extract_tile_slice %tile[%tile_slice_index] : vector<[4]xi32> from vector<[4]x[4]xi32>
+  return %slice : vector<[4]xi32>
+}
+"#,
+            custom: r#"module {
+  func.func @arm_sme_extract_tile_slice_i32(%arg0: index) -> vector<[4]xi32> {
+    %0 = arm_sme.get_tile : vector<[4]x[4]xi32>
+    %1 = arm_sme.extract_tile_slice %0[%arg0] : vector<[4]xi32> from vector<[4]x[4]xi32>
+    return %1 : vector<[4]xi32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index) -> vector<[4]xi32>, sym_name = "arm_sme_extract_tile_slice_i32"}> ({
+  ^bb0(%arg0: index):
+    %0 = "arm_sme.get_tile"() : () -> vector<[4]x[4]xi32>
+    %1 = "arm_sme.extract_tile_slice"(%0, %arg0) <{layout = #arm_sme.layout<horizontal>}> : (vector<[4]x[4]xi32>, index) -> vector<[4]xi32>
+    "func.return"(%1) : (vector<[4]xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept arm_sme_combined_2 {
+            input: r#"func.func @arm_sme_extract_tile_slice_i64(%tile_slice_index : index) -> vector<[2]xi64> {
+  %tile = arm_sme.get_tile : vector<[2]x[2]xi64>
+  %slice = arm_sme.extract_tile_slice %tile[%tile_slice_index] : vector<[2]xi64> from vector<[2]x[2]xi64>
+  return %slice : vector<[2]xi64>
+}
+"#,
+            custom: r#"module {
+  func.func @arm_sme_extract_tile_slice_i64(%arg0: index) -> vector<[2]xi64> {
+    %0 = arm_sme.get_tile : vector<[2]x[2]xi64>
+    %1 = arm_sme.extract_tile_slice %0[%arg0] : vector<[2]xi64> from vector<[2]x[2]xi64>
+    return %1 : vector<[2]xi64>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index) -> vector<[2]xi64>, sym_name = "arm_sme_extract_tile_slice_i64"}> ({
+  ^bb0(%arg0: index):
+    %0 = "arm_sme.get_tile"() : () -> vector<[2]x[2]xi64>
+    %1 = "arm_sme.extract_tile_slice"(%0, %arg0) <{layout = #arm_sme.layout<horizontal>}> : (vector<[2]x[2]xi64>, index) -> vector<[2]xi64>
+    "func.return"(%1) : (vector<[2]xi64>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

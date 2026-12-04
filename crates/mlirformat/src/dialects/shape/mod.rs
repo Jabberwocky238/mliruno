@@ -109,3 +109,102 @@ pub use r#yield::*;
     materializer
 )]
 pub struct ShapeDialect;
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept shape_combined_0 {
+            input: r#"func.func @basic() -> !shape.size {
+  %0 = shape.const_shape [0, 1, 2] : !shape.shape
+  %c2 = shape.const_size 2
+  %1 = shape.get_extent %0, %c2 : !shape.shape, !shape.size -> !shape.size
+  return %1 : !shape.size
+}
+"#,
+            custom: r#"module {
+  func.func @basic() -> !shape.size {
+    %0 = shape.const_shape [0, 1, 2] : !shape.shape
+    %c2 = shape.const_size 2
+    %1 = shape.get_extent %0, %c2 : !shape.shape, !shape.size -> !shape.size
+    return %1 : !shape.size
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> !shape.size, sym_name = "basic"}> ({
+    %0 = "shape.const_shape"() <{shape = dense<[0, 1, 2]> : tensor<3xindex>}> : () -> !shape.shape
+    %1 = "shape.const_size"() <{value = 2 : index}> : () -> !shape.size
+    %2 = "shape.get_extent"(%0, %1) : (!shape.shape, !shape.size) -> !shape.size
+    "func.return"(%2) : (!shape.size) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept shape_combined_1 {
+            input: r#"func.func @out_of_bounds() -> !shape.size {
+  %0 = shape.const_shape [0, 1, 2] : !shape.shape
+  %c3 = shape.const_size 3
+  %1 = shape.get_extent %0, %c3 : !shape.shape, !shape.size -> !shape.size
+  return %1 : !shape.size
+}
+"#,
+            custom: r#"module {
+  func.func @out_of_bounds() -> !shape.size {
+    %0 = shape.const_shape [0, 1, 2] : !shape.shape
+    %c3 = shape.const_size 3
+    %1 = shape.get_extent %0, %c3 : !shape.shape, !shape.size -> !shape.size
+    return %1 : !shape.size
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> !shape.size, sym_name = "out_of_bounds"}> ({
+    %0 = "shape.const_shape"() <{shape = dense<[0, 1, 2]> : tensor<3xindex>}> : () -> !shape.shape
+    %1 = "shape.const_size"() <{value = 3 : index}> : () -> !shape.size
+    %2 = "shape.get_extent"(%0, %1) : (!shape.shape, !shape.size) -> !shape.size
+    "func.return"(%2) : (!shape.size) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept shape_combined_2 {
+            input: r#"func.func @all_empty(%arg0: tensor<f32>, %arg1: tensor<i1>) -> tensor<0xindex> {
+  %1 = shape.shape_of %arg0 : tensor<f32> -> tensor<0xindex>
+  %2 = shape.shape_of %arg1 : tensor<i1> -> tensor<0xindex>
+  %3 = shape.const_shape [] : tensor<0xindex>
+  %4 = shape.broadcast %1, %2, %3 : tensor<0xindex>, tensor<0xindex>, tensor<0xindex> -> tensor<0xindex>
+  return %4 : tensor<0xindex>
+}
+"#,
+            custom: r#"module {
+  func.func @all_empty(%arg0: tensor<f32>, %arg1: tensor<i1>) -> tensor<0xindex> {
+    %0 = shape.shape_of %arg0 : tensor<f32> -> tensor<0xindex>
+    %1 = shape.shape_of %arg1 : tensor<i1> -> tensor<0xindex>
+    %2 = shape.const_shape [] : tensor<0xindex>
+    %3 = shape.broadcast %0, %1, %2 : tensor<0xindex>, tensor<0xindex>, tensor<0xindex> -> tensor<0xindex>
+    return %3 : tensor<0xindex>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<f32>, tensor<i1>) -> tensor<0xindex>, sym_name = "all_empty"}> ({
+  ^bb0(%arg0: tensor<f32>, %arg1: tensor<i1>):
+    %0 = "shape.shape_of"(%arg0) : (tensor<f32>) -> tensor<0xindex>
+    %1 = "shape.shape_of"(%arg1) : (tensor<i1>) -> tensor<0xindex>
+    %2 = "shape.const_shape"() <{shape = dense<> : tensor<0xindex>}> : () -> tensor<0xindex>
+    %3 = "shape.broadcast"(%0, %1, %2) : (tensor<0xindex>, tensor<0xindex>, tensor<0xindex>) -> tensor<0xindex>
+    "func.return"(%3) : (tensor<0xindex>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

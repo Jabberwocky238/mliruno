@@ -48,3 +48,107 @@ pub use types::*;
     ops = [ApplyNativeConstraintOp, ApplyNativeRewriteOp, AttributeOp, EraseOp, OperandOp, OperandsOp, OperationOp, PatternOp, RangeOp, ReplaceOp, ResultOp, ResultsOp, RewriteOp, TypeOp, TypesOp]
 )]
 pub struct PdlDialect;
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept pdl_combined_0 {
+            input: r#"func.func @extract(%attrs : !pdl.range<attribute>, %ops : !pdl.range<operation>, %types : !pdl.range<type>, %vals: !pdl.range<value>) {
+  %attr = pdl_interp.extract 0 of %attrs : !pdl.attribute
+
+  %op = pdl_interp.extract 1 of %ops : !pdl.operation
+
+  %type = pdl_interp.extract 2 of %types : !pdl.type
+
+  %val = pdl_interp.extract 3 of %vals : !pdl.value
+
+  pdl_interp.finalize
+}
+"#,
+            custom: r#"module {
+  func.func @extract(%arg0: !pdl.range<attribute>, %arg1: !pdl.range<operation>, %arg2: !pdl.range<type>, %arg3: !pdl.range<value>) {
+    %0 = pdl_interp.extract 0 of %arg0 : !pdl.attribute
+    %1 = pdl_interp.extract 1 of %arg1 : !pdl.operation
+    %2 = pdl_interp.extract 2 of %arg2 : !pdl.type
+    %3 = pdl_interp.extract 3 of %arg3 : !pdl.value
+    pdl_interp.finalize
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!pdl.range<attribute>, !pdl.range<operation>, !pdl.range<type>, !pdl.range<value>) -> (), sym_name = "extract"}> ({
+  ^bb0(%arg0: !pdl.range<attribute>, %arg1: !pdl.range<operation>, %arg2: !pdl.range<type>, %arg3: !pdl.range<value>):
+    %0 = "pdl_interp.extract"(%arg0) <{index = 0 : i32}> : (!pdl.range<attribute>) -> !pdl.attribute
+    %1 = "pdl_interp.extract"(%arg1) <{index = 1 : i32}> : (!pdl.range<operation>) -> !pdl.operation
+    %2 = "pdl_interp.extract"(%arg2) <{index = 2 : i32}> : (!pdl.range<type>) -> !pdl.type
+    %3 = "pdl_interp.extract"(%arg3) <{index = 3 : i32}> : (!pdl.range<value>) -> !pdl.value
+    "pdl_interp.finalize"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept pdl_combined_1 {
+            input: r#"pdl.pattern : benefit(1) {
+    %attr = attribute = 10
+    %type = pdl.apply_native_constraint "return_type_constr"(%attr: !pdl.attribute) : !pdl.type
+    %root = operation -> (%type : !pdl.type)
+    rewrite %root with "rewriter"
+}
+"#,
+            custom: r#"module {
+  pdl.pattern : benefit(1) {
+    %0 = attribute = 10 : i64
+    %1 = apply_native_constraint "return_type_constr"(%0 : !pdl.attribute) : !pdl.type
+    %2 = operation  -> (%1 : !pdl.type)
+    rewrite %2 with "rewriter"
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "pdl.pattern"() <{benefit = 1 : i16}> ({
+    %0 = "pdl.attribute"() <{value = 10 : i64}> : () -> !pdl.attribute
+    %1 = "pdl.apply_native_constraint"(%0) <{isNegated = false, name = "return_type_constr"}> : (!pdl.attribute) -> !pdl.type
+    %2 = "pdl.operation"(%1) <{attributeValueNames = [], operandSegmentSizes = array<i32: 0, 0, 1>}> : (!pdl.type) -> !pdl.operation
+    "pdl.rewrite"(%2) <{name = "rewriter", operandSegmentSizes = array<i32: 1, 0>}> ({
+    }) : (!pdl.operation) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept pdl_combined_2 {
+            input: r#"module @constraint_with_unused_result {
+  pdl.pattern : benefit(1) {
+    %root = operation
+    %attr = pdl.apply_native_constraint "check_op_and_get_attr_constr"(%root : !pdl.operation) : !pdl.attribute
+    rewrite %root with "rewriter"
+  }
+}
+"#,
+            custom: r#"module @constraint_with_unused_result {
+  pdl.pattern : benefit(1) {
+    %0 = operation 
+    %1 = apply_native_constraint "check_op_and_get_attr_constr"(%0 : !pdl.operation) : !pdl.attribute
+    rewrite %0 with "rewriter"
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() <{sym_name = "constraint_with_unused_result"}> ({
+  "pdl.pattern"() <{benefit = 1 : i16}> ({
+    %0 = "pdl.operation"() <{attributeValueNames = [], operandSegmentSizes = array<i32: 0, 0, 0>}> : () -> !pdl.operation
+    %1 = "pdl.apply_native_constraint"(%0) <{isNegated = false, name = "check_op_and_get_attr_constr"}> : (!pdl.operation) -> !pdl.attribute
+    "pdl.rewrite"(%0) <{name = "rewriter", operandSegmentSizes = array<i32: 1, 0>}> ({
+    }) : (!pdl.operation) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

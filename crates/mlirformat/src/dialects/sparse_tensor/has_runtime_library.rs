@@ -21,3 +21,34 @@ pub struct HasRuntimeLibraryOp<'a> {
     #[dtype(is = i1)]
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept has_runtime_library_accept_0 {
+            input: r#"func.func @sparse_has_runtime() -> i1 {
+  %has_runtime = sparse_tensor.has_runtime_library
+  return %has_runtime : i1
+}
+"#,
+            custom: r#"module {
+  func.func @sparse_has_runtime() -> i1 {
+    %0 = sparse_tensor.has_runtime_library
+    return %0 : i1
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> i1, sym_name = "sparse_has_runtime"}> ({
+    %0 = "sparse_tensor.has_runtime_library"() : () -> i1
+    "func.return"(%0) : (i1) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

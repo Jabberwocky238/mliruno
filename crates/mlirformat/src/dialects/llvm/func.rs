@@ -123,3 +123,89 @@ pub struct LLVMFuncOp<'a> {
     pub use_sample_profile: Option<Attribute<'a>>,
     pub body: RegionId,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept func_accept_0 {
+            input: r#"llvm.func @main()
+"#,
+            custom: r#"module {
+  llvm.func @main()
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "main", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept func_accept_1 {
+            input: r#"llvm.func @foo() {
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @foo() {
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "foo", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept func_accept_2 {
+            input: r#"llvm.func @llvm_func(!llvm.ptr, i64)
+"#,
+            custom: r#"module {
+  llvm.func @llvm_func(!llvm.ptr, i64)
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr, i64)>, linkage = #llvm.linkage<external>, sym_name = "llvm_func", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_parse func_reject_parse_3 {
+            input: r#"module {
+  "llvm.func"() ({}) {sym_name = "non_llvm_type", function_type = i64} : () -> ()
+}
+"#,
+            error: r#"'llvm.func' op attribute 'function_type' failed to satisfy constraint: type attribute of LLVM function type"#,
+        }
+        reject_parse func_reject_parse_4 {
+            input: r#"module {
+  "llvm.func"() ({}) {sym_name = "non_function_type", function_type = i64} : () -> ()
+}
+"#,
+            error: r#"'llvm.func' op attribute 'function_type' failed to satisfy constraint: type attribute of LLVM function type"#,
+        }
+        reject_verify func_reject_verify_5 {
+            input: r#"module {
+  llvm.func common @common_linkage_func()
+}
+"#,
+            error: r#"'llvm.func' op functions cannot have 'common' linkage"#,
+        }
+        reject_verify func_reject_verify_6 {
+            input: r#"module {
+  llvm.func internal @internal_external_func()
+}
+"#,
+            error: r#"'llvm.func' op external functions must have 'external' or 'extern_weak' linkage"#,
+        }
+    }
+}

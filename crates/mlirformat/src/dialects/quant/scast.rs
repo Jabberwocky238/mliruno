@@ -51,3 +51,95 @@ pub struct StorageCastOp<'a> {
     pub input_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept scast_accept_0 {
+            input: r#"!qalias = !quant.uniform<i8:f32, 1.0>
+func.func @scast_scalar(%arg0: i8) {
+  %0 = quant.scast %arg0 : i8 to !qalias
+  %1 = quant.scast %0 : !qalias to i8
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @scast_scalar(%arg0: i8) {
+    %0 = quant.scast %arg0 : i8 to !quant.uniform<i8:f32, 1.000000e+00>
+    %1 = quant.scast %0 : !quant.uniform<i8:f32, 1.000000e+00> to i8
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i8) -> (), sym_name = "scast_scalar"}> ({
+  ^bb0(%arg0: i8):
+    %0 = "quant.scast"(%arg0) : (i8) -> !quant.uniform<i8:f32, 1.000000e+00>
+    %1 = "quant.scast"(%0) : (!quant.uniform<i8:f32, 1.000000e+00>) -> i8
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept scast_accept_1 {
+            input: r#"!qalias = !quant.uniform<i8:f32, 1.0>
+func.func @scast_unranked(%arg0: tensor<*xi8>) {
+  %0 = quant.scast %arg0 : tensor<*xi8> to tensor<*x!qalias>
+  %1 = quant.scast %0 : tensor<*x!qalias> to tensor<*xi8>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @scast_unranked(%arg0: tensor<*xi8>) {
+    %0 = quant.scast %arg0 : tensor<*xi8> to tensor<*x!quant.uniform<i8:f32, 1.000000e+00>>
+    %1 = quant.scast %0 : tensor<*x!quant.uniform<i8:f32, 1.000000e+00>> to tensor<*xi8>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<*xi8>) -> (), sym_name = "scast_unranked"}> ({
+  ^bb0(%arg0: tensor<*xi8>):
+    %0 = "quant.scast"(%arg0) : (tensor<*xi8>) -> tensor<*x!quant.uniform<i8:f32, 1.000000e+00>>
+    %1 = "quant.scast"(%0) : (tensor<*x!quant.uniform<i8:f32, 1.000000e+00>>) -> tensor<*xi8>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept scast_accept_2 {
+            input: r#"!qalias = !quant.uniform<i8:f32, 1.0>
+func.func @scast_ranked(%arg0: tensor<2x?x4xi8>) {
+  %0 = quant.scast %arg0 : tensor<2x?x4xi8> to tensor<2x?x4x!qalias>
+  %1 = quant.scast %0 : tensor<2x?x4x!qalias> to tensor<2x?x4xi8>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @scast_ranked(%arg0: tensor<2x?x4xi8>) {
+    %0 = quant.scast %arg0 : tensor<2x?x4xi8> to tensor<2x?x4x!quant.uniform<i8:f32, 1.000000e+00>>
+    %1 = quant.scast %0 : tensor<2x?x4x!quant.uniform<i8:f32, 1.000000e+00>> to tensor<2x?x4xi8>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<2x?x4xi8>) -> (), sym_name = "scast_ranked"}> ({
+  ^bb0(%arg0: tensor<2x?x4xi8>):
+    %0 = "quant.scast"(%arg0) : (tensor<2x?x4xi8>) -> tensor<2x?x4x!quant.uniform<i8:f32, 1.000000e+00>>
+    %1 = "quant.scast"(%0) : (tensor<2x?x4x!quant.uniform<i8:f32, 1.000000e+00>>) -> tensor<2x?x4xi8>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

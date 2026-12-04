@@ -35,3 +35,83 @@ pub struct BlockLoadOp<'a> {
     pub ptr_ty: Type<'a>,
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept blockload_accept_0 {
+            input: r#"llvm.func @blockload_scalar(%ptr: !llvm.ptr<3>) -> i8 {
+  %loaded_a = xevm.blockload %ptr <{cache_control=#xevm.load_cache_control<L1uc_L2uc_L3uc>}> : (!llvm.ptr<3>) -> i8
+  llvm.return %loaded_a : i8
+}
+"#,
+            custom: r#"module {
+  llvm.func @blockload_scalar(%arg0: !llvm.ptr<3>) -> i8 {
+    %0 = xevm.blockload %arg0 <{cache_control = #xevm.load_cache_control<L1uc_L2uc_L3uc>}> : (!llvm.ptr<3>) -> i8
+    llvm.return %0 : i8
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<i8 (ptr<3>)>, linkage = #llvm.linkage<external>, sym_name = "blockload_scalar", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr<3>):
+    %0 = "xevm.blockload"(%arg0) <{cache_control = #xevm.load_cache_control<L1uc_L2uc_L3uc>}> : (!llvm.ptr<3>) -> i8
+    "llvm.return"(%0) : (i8) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept blockload_accept_1 {
+            input: r#"llvm.func @blockload_as1(%ptr: !llvm.ptr<1>) -> vector<8xi16> {
+  %loaded_a = xevm.blockload %ptr <{cache_control=#xevm.load_cache_control<L1uc_L2uc_L3uc>}> : (!llvm.ptr<1>) -> vector<8xi16>
+  llvm.return %loaded_a : vector<8xi16>
+}
+"#,
+            custom: r#"module {
+  llvm.func @blockload_as1(%arg0: !llvm.ptr<1>) -> vector<8xi16> {
+    %0 = xevm.blockload %arg0 <{cache_control = #xevm.load_cache_control<L1uc_L2uc_L3uc>}> : (!llvm.ptr<1>) -> vector<8xi16>
+    llvm.return %0 : vector<8xi16>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<vector<8xi16> (ptr<1>)>, linkage = #llvm.linkage<external>, sym_name = "blockload_as1", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr<1>):
+    %0 = "xevm.blockload"(%arg0) <{cache_control = #xevm.load_cache_control<L1uc_L2uc_L3uc>}> : (!llvm.ptr<1>) -> vector<8xi16>
+    "llvm.return"(%0) : (vector<8xi16>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept blockload_accept_2 {
+            input: r#"llvm.func @blockload_as3(%ptr: !llvm.ptr<3>) -> vector<16xi8> {
+  %loaded_a = xevm.blockload %ptr <{cache_control=#xevm.load_cache_control<L1uc_L2uc_L3uc>}> : (!llvm.ptr<3>) -> vector<16xi8>
+  llvm.return %loaded_a : vector<16xi8>
+}
+"#,
+            custom: r#"module {
+  llvm.func @blockload_as3(%arg0: !llvm.ptr<3>) -> vector<16xi8> {
+    %0 = xevm.blockload %arg0 <{cache_control = #xevm.load_cache_control<L1uc_L2uc_L3uc>}> : (!llvm.ptr<3>) -> vector<16xi8>
+    llvm.return %0 : vector<16xi8>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<vector<16xi8> (ptr<3>)>, linkage = #llvm.linkage<external>, sym_name = "blockload_as3", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr<3>):
+    %0 = "xevm.blockload"(%arg0) <{cache_control = #xevm.load_cache_control<L1uc_L2uc_L3uc>}> : (!llvm.ptr<3>) -> vector<16xi8>
+    "llvm.return"(%0) : (vector<16xi8>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

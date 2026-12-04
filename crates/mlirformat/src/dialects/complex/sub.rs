@@ -10,3 +10,83 @@ pub struct SubOp<'a> {
     pub fastmath: Option<Attribute<'a>>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept sub_accept_0 {
+            input: r#"func.func @complex_sub(%lhs: complex<f32>, %rhs: complex<f32>) -> complex<f32> {
+  %0 = complex.sub %lhs, %rhs : complex<f32>
+  return %0 : complex<f32>
+}
+"#,
+            custom: r#"module {
+  func.func @complex_sub(%arg0: complex<f32>, %arg1: complex<f32>) -> complex<f32> {
+    %0 = complex.sub %arg0, %arg1 : complex<f32>
+    return %0 : complex<f32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (complex<f32>, complex<f32>) -> complex<f32>, sym_name = "complex_sub"}> ({
+  ^bb0(%arg0: complex<f32>, %arg1: complex<f32>):
+    %0 = "complex.sub"(%arg0, %arg1) <{fastmath = #arith.fastmath<none>}> : (complex<f32>, complex<f32>) -> complex<f32>
+    "func.return"(%0) : (complex<f32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept sub_accept_1 {
+            input: r#"func.func @complex_sub(%lhs: complex<f32>, %rhs: complex<f32>) -> complex<f32> {
+  %sub = complex.sub %lhs, %rhs: complex<f32>
+  return %sub : complex<f32>
+}
+"#,
+            custom: r#"module {
+  func.func @complex_sub(%arg0: complex<f32>, %arg1: complex<f32>) -> complex<f32> {
+    %0 = complex.sub %arg0, %arg1 : complex<f32>
+    return %0 : complex<f32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (complex<f32>, complex<f32>) -> complex<f32>, sym_name = "complex_sub"}> ({
+  ^bb0(%arg0: complex<f32>, %arg1: complex<f32>):
+    %0 = "complex.sub"(%arg0, %arg1) <{fastmath = #arith.fastmath<none>}> : (complex<f32>, complex<f32>) -> complex<f32>
+    "func.return"(%0) : (complex<f32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept sub_accept_2 {
+            input: r#"func.func @complex_sub_with_fmf(%lhs: complex<f32>, %rhs: complex<f32>) -> complex<f32> {
+  %sub = complex.sub %lhs, %rhs fastmath<nnan,contract> : complex<f32>
+  return %sub : complex<f32>
+}
+"#,
+            custom: r#"module {
+  func.func @complex_sub_with_fmf(%arg0: complex<f32>, %arg1: complex<f32>) -> complex<f32> {
+    %0 = complex.sub %arg0, %arg1 fastmath<nnan,contract> : complex<f32>
+    return %0 : complex<f32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (complex<f32>, complex<f32>) -> complex<f32>, sym_name = "complex_sub_with_fmf"}> ({
+  ^bb0(%arg0: complex<f32>, %arg1: complex<f32>):
+    %0 = "complex.sub"(%arg0, %arg1) <{fastmath = #arith.fastmath<nnan,contract>}> : (complex<f32>, complex<f32>) -> complex<f32>
+    "func.return"(%0) : (complex<f32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

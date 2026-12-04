@@ -167,3 +167,248 @@ pub struct AccDialect;
 // the dialect's verification rules (registered with the dialect by MlirOpt::upstream)
 mod _verify;
 pub(crate) use _verify::Acc as Rules;
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept acc_combined_0 {
+            input: r#"llvm.mlir.global external @globalvar() { acc.declare = #acc.declare<dataClause = acc_create> } : i32 {
+  %0 = llvm.mlir.constant(0 : i32) : i32
+  llvm.return %0 : i32
+}
+
+acc.global_ctor @acc_constructor {
+  %0 = llvm.mlir.addressof @globalvar { acc.declare = #acc.declare<dataClause = acc_create> } : !llvm.ptr
+  %1 = acc.create varPtr(%0 : !llvm.ptr) varType(i32) -> !llvm.ptr
+  acc.declare_enter dataOperands(%1 : !llvm.ptr)
+  acc.terminator
+}
+
+acc.global_dtor @acc_destructor {
+  %0 = llvm.mlir.addressof @globalvar { acc.declare = #acc.declare<dataClause = acc_create> } : !llvm.ptr
+  %1 = acc.getdeviceptr varPtr(%0 : !llvm.ptr) varType(i32) -> !llvm.ptr {dataClause = #acc<data_clause acc_create>}
+  acc.declare_exit dataOperands(%1 : !llvm.ptr)
+  acc.delete accPtr(%1 : !llvm.ptr)
+  acc.terminator
+}
+"#,
+            custom: r#"module {
+  llvm.mlir.global external @globalvar() {acc.declare = #acc.declare<dataClause = acc_create>, addr_space = 0 : i32} : i32 {
+    %0 = llvm.mlir.constant(0 : i32) : i32
+    llvm.return %0 : i32
+  }
+  acc.global_ctor @acc_constructor {
+    %0 = llvm.mlir.addressof @globalvar {acc.declare = #acc.declare<dataClause = acc_create>} : !llvm.ptr
+    %1 = acc.create varPtr(%0 : !llvm.ptr) varType(i32) -> !llvm.ptr
+    %2 = acc.declare_enter dataOperands(%1 : !llvm.ptr)
+    acc.terminator
+  }
+  acc.global_dtor @acc_destructor {
+    %0 = llvm.mlir.addressof @globalvar {acc.declare = #acc.declare<dataClause = acc_create>} : !llvm.ptr
+    %1 = acc.getdeviceptr varPtr(%0 : !llvm.ptr) varType(i32) -> !llvm.ptr {dataClause = #acc<data_clause acc_create>}
+    acc.declare_exit dataOperands(%1 : !llvm.ptr)
+    acc.delete accPtr(%1 : !llvm.ptr)
+    acc.terminator
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.mlir.global"() <{addr_space = 0 : i32, global_type = i32, linkage = #llvm.linkage<external>, sym_name = "globalvar", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    %5 = "llvm.mlir.constant"() <{value = 0 : i32}> : () -> i32
+    "llvm.return"(%5) : (i32) -> ()
+  }) {acc.declare = #acc.declare<dataClause = acc_create>} : () -> ()
+  "acc.global_ctor"() <{sym_name = "acc_constructor"}> ({
+    %2 = "llvm.mlir.addressof"() <{global_name = @globalvar}> {acc.declare = #acc.declare<dataClause = acc_create>} : () -> !llvm.ptr
+    %3 = "acc.create"(%2) <{dataClause = #acc<data_clause acc_create>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = i32}> : (!llvm.ptr) -> !llvm.ptr
+    %4 = "acc.declare_enter"(%3) : (!llvm.ptr) -> !acc.declare_token
+    "acc.terminator"() : () -> ()
+  }) : () -> ()
+  "acc.global_dtor"() <{sym_name = "acc_destructor"}> ({
+    %0 = "llvm.mlir.addressof"() <{global_name = @globalvar}> {acc.declare = #acc.declare<dataClause = acc_create>} : () -> !llvm.ptr
+    %1 = "acc.getdeviceptr"(%0) <{dataClause = #acc<data_clause acc_create>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = i32}> : (!llvm.ptr) -> !llvm.ptr
+    "acc.declare_exit"(%1) <{operandSegmentSizes = array<i32: 0, 1>}> : (!llvm.ptr) -> ()
+    "acc.delete"(%1) <{dataClause = #acc<data_clause acc_delete>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0>, structured = true}> : (!llvm.ptr) -> ()
+    "acc.terminator"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept acc_combined_1 {
+            input: r#"func.func @privatize_inside_compute_region(%data : memref<64xf32>) {
+  %copy = acc.copyin varPtr(%data : memref<64xf32>) -> memref<64xf32>
+  acc.kernel_environment dataOperands(%copy : memref<64xf32>) {
+    %c64_kw = arith.constant 64 : index
+    %w = acc.par_width %c64_kw {par_dim = #acc.par_dim<thread_x>}
+    acc.compute_region launch(%lw = %w) ins(%d = %copy) : (memref<64xf32>) {
+      %priv = acc.privatize [#acc<par_dims[thread_x]>] : () -> !acc.private_type<memref<f32>>
+      %c0 = arith.constant 0 : index
+      %c1 = arith.constant 1 : index
+      %ub = arith.constant 64 : index
+      scf.parallel (%iv) = (%c0) to (%ub) step (%c1) {
+        %acc = acc.private_local %priv : (!acc.private_type<memref<f32>>) -> memref<f32>
+        %v = memref.load %d[%iv] : memref<64xf32>
+        memref.store %v, %acc[] : memref<f32>
+        scf.reduce
+      } {acc.par_dims = #acc<par_dims[thread_x]>}
+      acc.yield
+    } {origin = "acc.parallel"}
+  }
+  acc.delete accPtr(%copy : memref<64xf32>)
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @privatize_inside_compute_region(%arg0: memref<64xf32>) {
+    %0 = acc.copyin varPtr(%arg0 : memref<64xf32>) -> memref<64xf32>
+    acc.kernel_environment dataOperands(%0 : memref<64xf32>) {
+      %c64 = arith.constant 64 : index
+      %1 = acc.par_width %c64 {par_dim = #acc.par_dim<thread_x>}
+      acc.compute_region launch(%arg1 = %1) ins(%arg2 = %0) : (memref<64xf32>) {
+        %2 = acc.privatize [#acc<par_dims[thread_x]>] : () -> !acc.private_type<memref<f32>>
+        %c0 = arith.constant 0 : index
+        %c1 = arith.constant 1 : index
+        %c64_0 = arith.constant 64 : index
+        scf.parallel (%arg3) = (%c0) to (%c64_0) step (%c1) {
+          %3 = acc.private_local %2 : (!acc.private_type<memref<f32>>) -> memref<f32>
+          %4 = memref.load %arg2[%arg3] : memref<64xf32>
+          memref.store %4, %3[] : memref<f32>
+          scf.reduce 
+        } {acc.par_dims = #acc<par_dims[thread_x]>}
+        acc.yield
+      } {origin = "acc.parallel"}
+    }
+    acc.delete accPtr(%0 : memref<64xf32>)
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<64xf32>) -> (), sym_name = "privatize_inside_compute_region"}> ({
+  ^bb0(%arg0: memref<64xf32>):
+    %0 = "acc.copyin"(%arg0) <{dataClause = #acc<data_clause acc_copyin>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = f32}> : (memref<64xf32>) -> memref<64xf32>
+    "acc.kernel_environment"(%0) <{operandSegmentSizes = array<i32: 1, 0, 0, 0>}> ({
+      %1 = "arith.constant"() <{value = 64 : index}> : () -> index
+      %2 = "acc.par_width"(%1) <{par_dim = #acc.par_dim<thread_x>}> : (index) -> index
+      "acc.compute_region"(%2, %0) <{operandSegmentSizes = array<i32: 1, 1, 0>, origin = "acc.parallel"}> ({
+      ^bb0(%arg1: index, %arg2: memref<64xf32>):
+        %3 = "acc.privatize"() <{par_dims = #acc<par_dims[thread_x]>}> : () -> !acc.private_type<memref<f32>>
+        %4 = "arith.constant"() <{value = 0 : index}> : () -> index
+        %5 = "arith.constant"() <{value = 1 : index}> : () -> index
+        %6 = "arith.constant"() <{value = 64 : index}> : () -> index
+        "scf.parallel"(%4, %6, %5) <{operandSegmentSizes = array<i32: 1, 1, 1, 0>}> ({
+        ^bb0(%arg3: index):
+          %7 = "acc.private_local"(%3) : (!acc.private_type<memref<f32>>) -> memref<f32>
+          %8 = "memref.load"(%arg2, %arg3) : (memref<64xf32>, index) -> f32
+          "memref.store"(%8, %7) : (f32, memref<f32>) -> ()
+          "scf.reduce"() : () -> ()
+        }) {acc.par_dims = #acc<par_dims[thread_x]>} : (index, index, index) -> ()
+        "acc.yield"() : () -> ()
+      }) : (index, memref<64xf32>) -> ()
+    }) : (memref<64xf32>) -> ()
+    "acc.delete"(%0) <{dataClause = #acc<data_clause acc_delete>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0>, structured = true}> : (memref<64xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept acc_combined_2 {
+            input: r#"acc.private.recipe @privatization_memref_i32 : memref<i32> init {
+^bb0(%arg0: memref<i32>):
+  %0 = memref.alloca() : memref<i32>
+  acc.yield %0 : memref<i32>
+}
+
+func.func @kpriv_(%arg0: memref<i32>, %arg1: memref<32xi32>) {
+  %c1 = arith.constant 1 : index
+  %c32 = arith.constant 32 : index
+  %iv_alloc = memref.alloca() : memref<i32>
+  %start = memref.load %arg0[] : memref<i32>
+  memref.store %start, %iv_alloc[] : memref<i32>
+  %copy = acc.copyin varPtr(%arg1 : memref<32xi32>) -> memref<32xi32> {dataClause = #acc<data_clause acc_copy>, implicit = true, name = "a"}
+  %priv = acc.private varPtr(%iv_alloc : memref<i32>) recipe(@privatization_memref_i32) -> memref<i32> {implicit = true, name = "s"}
+  acc.kernels dataOperands(%copy : memref<32xi32>) private(%priv : memref<i32>) {
+    acc.loop control(%arg2 : index) = (%c1 : index) to (%c32 : index) step (%c1 : index) {
+      %iv = arith.index_cast %arg2 : index to i32
+      memref.store %iv, %iv_alloc[] : memref<i32>
+      %s_val = memref.load %priv[] : memref<i32>
+      memref.store %s_val, %copy[%arg2] : memref<32xi32>
+      acc.yield
+    } attributes {inclusiveUpperbound = array<i1: true>, independent = [#acc.device_type<none>]}
+    acc.terminator
+  }
+  acc.copyout accPtr(%copy : memref<32xi32>) to varPtr(%arg1 : memref<32xi32>) {dataClause = #acc<data_clause acc_copy>, implicit = true, name = "a"}
+  return
+}
+"#,
+            custom: r#"module {
+  acc.private.recipe @privatization_memref_i32 : memref<i32> init {
+  ^bb0(%arg0: memref<i32>):
+    %alloca = memref.alloca() : memref<i32>
+    acc.yield %alloca : memref<i32>
+  }
+  func.func @kpriv_(%arg0: memref<i32>, %arg1: memref<32xi32>) {
+    %c1 = arith.constant 1 : index
+    %c32 = arith.constant 32 : index
+    %alloca = memref.alloca() : memref<i32>
+    %0 = memref.load %arg0[] : memref<i32>
+    memref.store %0, %alloca[] : memref<i32>
+    %1 = acc.copyin varPtr(%arg1 : memref<32xi32>) -> memref<32xi32> {dataClause = #acc<data_clause acc_copy>, implicit = true, name = "a"}
+    %2 = acc.private varPtr(%alloca : memref<i32>) recipe(@privatization_memref_i32) -> memref<i32> {implicit = true, name = "s"}
+    acc.kernels dataOperands(%1 : memref<32xi32>) private(%2 : memref<i32>) {
+      acc.loop control(%arg2 : index) = (%c1 : index) to (%c32 : index)  step (%c1 : index) {
+        %3 = arith.index_cast %arg2 : index to i32
+        memref.store %3, %alloca[] : memref<i32>
+        %4 = memref.load %2[] : memref<i32>
+        memref.store %4, %1[%arg2] : memref<32xi32>
+        acc.yield
+      } attributes {inclusiveUpperbound = array<i1: true>, independent = [#acc.device_type<none>]}
+      acc.terminator
+    }
+    acc.copyout accPtr(%1 : memref<32xi32>) to varPtr(%arg1 : memref<32xi32>) {dataClause = #acc<data_clause acc_copy>, implicit = true, name = "a"}
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "acc.private.recipe"() <{sym_name = "privatization_memref_i32", type = memref<i32>}> ({
+  ^bb0(%arg3: memref<i32>):
+    %8 = "memref.alloca"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<i32>
+    "acc.yield"(%8) : (memref<i32>) -> ()
+  }, {
+  }) : () -> ()
+  "func.func"() <{function_type = (memref<i32>, memref<32xi32>) -> (), sym_name = "kpriv_"}> ({
+  ^bb0(%arg0: memref<i32>, %arg1: memref<32xi32>):
+    %0 = "arith.constant"() <{value = 1 : index}> : () -> index
+    %1 = "arith.constant"() <{value = 32 : index}> : () -> index
+    %2 = "memref.alloca"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<i32>
+    %3 = "memref.load"(%arg0) : (memref<i32>) -> i32
+    "memref.store"(%3, %2) : (i32, memref<i32>) -> ()
+    %4 = "acc.copyin"(%arg1) <{dataClause = #acc<data_clause acc_copy>, implicit = true, modifiers = #acc<data_clause_modifier none>, name = "a", operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = i32}> : (memref<32xi32>) -> memref<32xi32>
+    %5 = "acc.private"(%2) <{dataClause = #acc<data_clause acc_private>, implicit = true, modifiers = #acc<data_clause_modifier none>, name = "s", operandSegmentSizes = array<i32: 1, 0, 0, 0>, recipe = @privatization_memref_i32, structured = true, varType = i32}> : (memref<i32>) -> memref<i32>
+    "acc.kernels"(%5, %4) <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1>}> ({
+      "acc.loop"(%0, %1, %0) <{inclusiveUpperbound = array<i1: true>, independent = [#acc.device_type<none>], operandSegmentSizes = array<i32: 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+      ^bb0(%arg2: index):
+        %6 = "arith.index_cast"(%arg2) : (index) -> i32
+        "memref.store"(%6, %2) : (i32, memref<i32>) -> ()
+        %7 = "memref.load"(%5) : (memref<i32>) -> i32
+        "memref.store"(%7, %4, %arg2) : (i32, memref<32xi32>, index) -> ()
+        "acc.yield"() : () -> ()
+      }) : (index, index, index) -> ()
+      "acc.terminator"() : () -> ()
+    }) : (memref<i32>, memref<32xi32>) -> ()
+    "acc.copyout"(%4, %arg1) <{dataClause = #acc<data_clause acc_copy>, implicit = true, modifiers = #acc<data_clause_modifier none>, name = "a", operandSegmentSizes = array<i32: 1, 1, 0, 0>, structured = true, varType = i32}> : (memref<32xi32>, memref<32xi32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

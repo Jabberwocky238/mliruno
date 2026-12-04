@@ -89,3 +89,137 @@ pub struct StoreScatterOp<'a> {
     pub offsets_ty: Type<'a>,
     pub mask_ty: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept store_accept_0 {
+            input: r#"func.func @store_step_offsets(%ptr: i64, %v: vector<32xf32>) {
+  %offsets = vector.step : vector<32xindex>
+  %mask = arith.constant dense<true> : vector<32xi1>
+  xegpu.store %v, %ptr[%offsets], %mask
+      : vector<32xf32>, i64, vector<32xindex>, vector<32xi1>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @store_step_offsets(%arg0: i64, %arg1: vector<32xf32>) {
+    %0 = vector.step : vector<32xindex>
+    %cst = arith.constant dense<true> : vector<32xi1>
+    xegpu.store %arg1, %arg0[%0], %cst  : vector<32xf32>, i64, vector<32xindex>, vector<32xi1>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i64, vector<32xf32>) -> (), sym_name = "store_step_offsets"}> ({
+  ^bb0(%arg0: i64, %arg1: vector<32xf32>):
+    %0 = "vector.step"() : () -> vector<32xindex>
+    %1 = "arith.constant"() <{value = dense<true> : vector<32xi1>}> : () -> vector<32xi1>
+    "xegpu.store"(%arg1, %arg0, %0, %1) : (vector<32xf32>, i64, vector<32xindex>, vector<32xi1>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept store_accept_1 {
+            input: r#"gpu.module @kernel_store [#xevm.target<chip = "pvc">] {
+  gpu.func @store_step(%ptr: i64, %v: vector<32xf32>) {
+    %offsets = vector.step : vector<32xindex>
+    %mask = arith.constant dense<true> : vector<32xi1>
+    xegpu.store %v, %ptr[%offsets], %mask
+        : vector<32xf32>, i64, vector<32xindex>, vector<32xi1>
+    gpu.return
+  }
+}
+"#,
+            custom: r#"module {
+  gpu.module @kernel_store [#xevm.target<chip = "pvc">] {
+    gpu.func @store_step(%arg0: i64, %arg1: vector<32xf32>) {
+      %0 = vector.step : vector<32xindex>
+      %cst = arith.constant dense<true> : vector<32xi1>
+      xegpu.store %arg1, %arg0[%0], %cst  : vector<32xf32>, i64, vector<32xindex>, vector<32xi1>
+      gpu.return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "kernel_store", targets = [#xevm.target<chip = "pvc">]}> ({
+    "gpu.func"() <{function_type = (i64, vector<32xf32>) -> ()}> ({
+    ^bb0(%arg0: i64, %arg1: vector<32xf32>):
+      %0 = "vector.step"() : () -> vector<32xindex>
+      %1 = "arith.constant"() <{value = dense<true> : vector<32xi1>}> : () -> vector<32xi1>
+      "xegpu.store"(%arg1, %arg0, %0, %1) : (vector<32xf32>, i64, vector<32xindex>, vector<32xi1>) -> ()
+      "gpu.return"() : () -> ()
+    }) {sym_name = "store_step"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept store_accept_2 {
+            input: r#"gpu.module @test {
+gpu.func @store_scatter_i64_src_value_offset(%src: i64, %offset: vector<1xindex>, %mask: vector<1xi1>) {
+  %0 = arith.constant dense<2.9>: vector<1xf32>
+  xegpu.store %0, %src[%offset], %mask <{l1_hint = #xegpu.cache_hint<write_back>, l2_hint = #xegpu.cache_hint<uncached>}>
+      : vector<1xf32>, i64, vector<1xindex>, vector<1xi1>
+  gpu.return
+}
+}
+"#,
+            custom: r#"module {
+  gpu.module @test {
+    gpu.func @store_scatter_i64_src_value_offset(%arg0: i64, %arg1: vector<1xindex>, %arg2: vector<1xi1>) {
+      %cst = arith.constant dense<2.900000e+00> : vector<1xf32>
+      xegpu.store %cst, %arg0[%arg1], %arg2 <{l1_hint = #xegpu.cache_hint<write_back>, l2_hint = #xegpu.cache_hint<uncached>}> : vector<1xf32>, i64, vector<1xindex>, vector<1xi1>
+      gpu.return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "test"}> ({
+    "gpu.func"() <{function_type = (i64, vector<1xindex>, vector<1xi1>) -> ()}> ({
+    ^bb0(%arg0: i64, %arg1: vector<1xindex>, %arg2: vector<1xi1>):
+      %0 = "arith.constant"() <{value = dense<2.900000e+00> : vector<1xf32>}> : () -> vector<1xf32>
+      "xegpu.store"(%0, %arg0, %arg1, %arg2) <{l1_hint = #xegpu.cache_hint<write_back>, l2_hint = #xegpu.cache_hint<uncached>}> : (vector<1xf32>, i64, vector<1xindex>, vector<1xi1>) -> ()
+      "gpu.return"() : () -> ()
+    }) {sym_name = "store_scatter_i64_src_value_offset"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify store_reject_verify_3 {
+            input: r#"func.func @store_scatter_offset_wi_1(%src: memref<?xf16>) {
+  %val = arith.constant dense<2.9>: vector<4xf16>
+  %offsets = arith.constant dense<[0]> : vector<1xindex>
+  %mask = arith.constant dense<1>: vector<1xi1>
+  xegpu.store %val, %src[%offsets], %mask
+        : vector<4xf16>, memref<?xf16>, vector<1xindex>, vector<1xi1>
+  return
+}
+"#,
+            error: r#"'xegpu.store' op Mask should match value except the chunk size dim."#,
+        }
+        reject_verify store_reject_verify_4 {
+            input: r#"func.func @store_scatter_simt_1(%dst: memref<?xf32>) {
+  %0 = arith.constant dense<[0, 8, 16, 24]> : vector<4xindex>
+  %1 = arith.constant dense<1>: vector<4xi1>
+  %2 = arith.constant dense<2.9>: vector<6xf32>
+  xegpu.store %2, %dst[%0], %1 <{chunk_size = 2}>
+      : vector<6xf32>, memref<?xf32>, vector<4xindex>, vector<4xi1>
+  return
+}
+"#,
+            error: r#"'xegpu.store' op value elements must match chunk size 2"#,
+        }
+    }
+}

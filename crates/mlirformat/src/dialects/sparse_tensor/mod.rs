@@ -107,3 +107,165 @@ pub use r#yield::*;
     materializer
 )]
 pub struct SparseTensorDialect;
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept sparse_tensor_combined_0 {
+            input: r#"#COO = #sparse_tensor.encoding<{
+  map = (i, j) -> (
+    i : compressed(nonunique),
+    j : singleton(soa)
+  )
+}>
+
+func.func @sparse_iterate(%sp : tensor<4x8xf32, #COO>, %i : index, %j : index) -> index {
+  %l1 = sparse_tensor.extract_iteration_space %sp lvls = 0 : tensor<4x8xf32, #COO> -> !sparse_tensor.iter_space<#COO, lvls = 0>
+  %r1 = sparse_tensor.iterate %it1 in %l1 at (%crd) iter_args(%outer = %i): !sparse_tensor.iter_space<#COO, lvls = 0 to 1> -> index {
+    sparse_tensor.yield %outer : index
+  }
+  return %r1 : index
+}
+"#,
+            custom: r#"#sparse = #sparse_tensor.encoding<{ map = (d0, d1) -> (d0 : compressed(nonunique), d1 : singleton(soa)) }>
+module {
+  func.func @sparse_iterate(%arg0: tensor<4x8xf32, #sparse>, %arg1: index, %arg2: index) -> index {
+    %0 = sparse_tensor.extract_iteration_space %arg0 lvls = 0 : tensor<4x8xf32, #sparse> -> !sparse_tensor.iter_space<#sparse, lvls = 0>
+    %1 = sparse_tensor.iterate %arg5 in %0 at(%arg4) iter_args(%arg3 = %arg1) : !sparse_tensor.iter_space<#sparse, lvls = 0>  -> index {
+      sparse_tensor.yield %arg3 : index
+    }
+    return %1 : index
+  }
+}
+
+"#,
+            generic: r#"#sparse = #sparse_tensor.encoding<{ map = (d0, d1) -> (d0 : compressed(nonunique), d1 : singleton(soa)) }>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<4x8xf32, #sparse>, index, index) -> index, sym_name = "sparse_iterate"}> ({
+  ^bb0(%arg0: tensor<4x8xf32, #sparse>, %arg1: index, %arg2: index):
+    %0 = "sparse_tensor.extract_iteration_space"(%arg0) <{hiLvl = 1 : index, loLvl = 0 : index}> : (tensor<4x8xf32, #sparse>) -> !sparse_tensor.iter_space<#sparse, lvls = 0>
+    %1 = "sparse_tensor.iterate"(%0, %arg1) <{crdUsedLvls = 1 : i64}> ({
+    ^bb0(%arg3: index, %arg4: index, %arg5: !sparse_tensor.iterator<#sparse, lvls = 0>):
+      "sparse_tensor.yield"(%arg3) : (index) -> ()
+    }) : (!sparse_tensor.iter_space<#sparse, lvls = 0>, index) -> index
+    "func.return"(%1) : (index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept sparse_tensor_combined_1 {
+            input: r#"#BSR = #sparse_tensor.encoding<{
+   map = ( i, j ) ->
+      ( i floordiv 2 : dense,
+        j floordiv 2 : compressed,
+        i mod 2      : dense,
+        j mod 2      : dense
+      )
+}>
+
+func.func @sparse_foreach_reinterpret_map(%6 : tensor<2x4xf64, #BSR>) -> tensor<2x4xf64, #BSR> {
+  %7 = bufferization.alloc_tensor() : tensor<2x4xf64, #BSR>
+  %8 = sparse_tensor.foreach in %6 init(%7) : tensor<2x4xf64, #BSR>, tensor<2x4xf64, #BSR> -> tensor<2x4xf64, #BSR> do {
+    ^bb0(%arg0: index, %arg1: index, %arg2: f64, %arg3: tensor<2x4xf64, #BSR>):
+      %inserted = tensor.insert %arg2 into %arg3[%arg0, %arg1] : tensor<2x4xf64, #BSR>
+      sparse_tensor.yield %inserted : tensor<2x4xf64, #BSR>
+  }
+  %9 = sparse_tensor.load %8 hasInserts : tensor<2x4xf64, #BSR>
+  return %9 : tensor<2x4xf64, #BSR>
+}
+"#,
+            custom: r#"#sparse = #sparse_tensor.encoding<{ map = (d0, d1) -> (d0 floordiv 2 : dense, d1 floordiv 2 : compressed, d0 mod 2 : dense, d1 mod 2 : dense) }>
+module {
+  func.func @sparse_foreach_reinterpret_map(%arg0: tensor<2x4xf64, #sparse>) -> tensor<2x4xf64, #sparse> {
+    %0 = bufferization.alloc_tensor() : tensor<2x4xf64, #sparse>
+    %1 = sparse_tensor.foreach in %arg0 init(%0) : tensor<2x4xf64, #sparse>, tensor<2x4xf64, #sparse> -> tensor<2x4xf64, #sparse> do {
+    ^bb0(%arg1: index, %arg2: index, %arg3: f64, %arg4: tensor<2x4xf64, #sparse>):
+      %inserted = tensor.insert %arg3 into %arg4[%arg1, %arg2] : tensor<2x4xf64, #sparse>
+      sparse_tensor.yield %inserted : tensor<2x4xf64, #sparse>
+    }
+    %2 = sparse_tensor.load %1 hasInserts : tensor<2x4xf64, #sparse>
+    return %2 : tensor<2x4xf64, #sparse>
+  }
+}
+
+"#,
+            generic: r#"#sparse = #sparse_tensor.encoding<{ map = (d0, d1) -> (d0 floordiv 2 : dense, d1 floordiv 2 : compressed, d0 mod 2 : dense, d1 mod 2 : dense) }>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<2x4xf64, #sparse>) -> tensor<2x4xf64, #sparse>, sym_name = "sparse_foreach_reinterpret_map"}> ({
+  ^bb0(%arg0: tensor<2x4xf64, #sparse>):
+    %0 = "bufferization.alloc_tensor"() <{operandSegmentSizes = array<i32: 0, 0, 0>}> : () -> tensor<2x4xf64, #sparse>
+    %1 = "sparse_tensor.foreach"(%arg0, %0) ({
+    ^bb0(%arg1: index, %arg2: index, %arg3: f64, %arg4: tensor<2x4xf64, #sparse>):
+      %3 = "tensor.insert"(%arg3, %arg4, %arg1, %arg2) : (f64, tensor<2x4xf64, #sparse>, index, index) -> tensor<2x4xf64, #sparse>
+      "sparse_tensor.yield"(%3) : (tensor<2x4xf64, #sparse>) -> ()
+    }) : (tensor<2x4xf64, #sparse>, tensor<2x4xf64, #sparse>) -> tensor<2x4xf64, #sparse>
+    %2 = "sparse_tensor.load"(%1) <{hasInserts}> : (tensor<2x4xf64, #sparse>) -> tensor<2x4xf64, #sparse>
+    "func.return"(%2) : (tensor<2x4xf64, #sparse>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept sparse_tensor_combined_2 {
+            input: r#"#CSR = #sparse_tensor.encoding<{map = (d0, d1) -> (d0 : dense, d1 : compressed)}>
+
+func.func @sparse_metadata_init() -> !sparse_tensor.storage_specifier<#CSR> {
+  %0 = sparse_tensor.storage_specifier.init : !sparse_tensor.storage_specifier<#CSR>
+  return %0 : !sparse_tensor.storage_specifier<#CSR>
+}
+
+func.func @sparse_get_md(%arg0: !sparse_tensor.storage_specifier<#CSR>) -> index {
+  %0 = sparse_tensor.storage_specifier.get %arg0 lvl_sz at 0
+       : !sparse_tensor.storage_specifier<#CSR>
+  return %0 : index
+}
+
+func.func @sparse_set_md(%arg0: !sparse_tensor.storage_specifier<#CSR>, %arg1: index)
+          -> !sparse_tensor.storage_specifier<#CSR> {
+  %0 = sparse_tensor.storage_specifier.set %arg0 lvl_sz at 0 with %arg1
+       : !sparse_tensor.storage_specifier<#CSR>
+  return %0 : !sparse_tensor.storage_specifier<#CSR>
+}
+"#,
+            custom: r#"#sparse = #sparse_tensor.encoding<{ map = (d0, d1) -> (d0 : dense, d1 : compressed) }>
+module {
+  func.func @sparse_metadata_init() -> !sparse_tensor.storage_specifier<#sparse> {
+    %0 = sparse_tensor.storage_specifier.init : !sparse_tensor.storage_specifier<#sparse>
+    return %0 : !sparse_tensor.storage_specifier<#sparse>
+  }
+  func.func @sparse_get_md(%arg0: !sparse_tensor.storage_specifier<#sparse>) -> index {
+    %0 = sparse_tensor.storage_specifier.get %arg0 lvl_sz at 0 : !sparse_tensor.storage_specifier<#sparse>
+    return %0 : index
+  }
+  func.func @sparse_set_md(%arg0: !sparse_tensor.storage_specifier<#sparse>, %arg1: index) -> !sparse_tensor.storage_specifier<#sparse> {
+    %0 = sparse_tensor.storage_specifier.set %arg0 lvl_sz at 0 with %arg1 : !sparse_tensor.storage_specifier<#sparse>
+    return %0 : !sparse_tensor.storage_specifier<#sparse>
+  }
+}
+
+"#,
+            generic: r#"#sparse = #sparse_tensor.encoding<{ map = (d0, d1) -> (d0 : dense, d1 : compressed) }>
+"builtin.module"() ({
+  "func.func"() <{function_type = () -> !sparse_tensor.storage_specifier<#sparse>, sym_name = "sparse_metadata_init"}> ({
+    %2 = "sparse_tensor.storage_specifier.init"() : () -> !sparse_tensor.storage_specifier<#sparse>
+    "func.return"(%2) : (!sparse_tensor.storage_specifier<#sparse>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (!sparse_tensor.storage_specifier<#sparse>) -> index, sym_name = "sparse_get_md"}> ({
+  ^bb0(%arg2: !sparse_tensor.storage_specifier<#sparse>):
+    %1 = "sparse_tensor.storage_specifier.get"(%arg2) <{level = 0 : index, specifierKind = #sparse_tensor<kind lvl_sz>}> : (!sparse_tensor.storage_specifier<#sparse>) -> index
+    "func.return"(%1) : (index) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (!sparse_tensor.storage_specifier<#sparse>, index) -> !sparse_tensor.storage_specifier<#sparse>, sym_name = "sparse_set_md"}> ({
+  ^bb0(%arg0: !sparse_tensor.storage_specifier<#sparse>, %arg1: index):
+    %0 = "sparse_tensor.storage_specifier.set"(%arg0, %arg1) <{level = 0 : index, specifierKind = #sparse_tensor<kind lvl_sz>}> : (!sparse_tensor.storage_specifier<#sparse>, index) -> !sparse_tensor.storage_specifier<#sparse>
+    "func.return"(%0) : (!sparse_tensor.storage_specifier<#sparse>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

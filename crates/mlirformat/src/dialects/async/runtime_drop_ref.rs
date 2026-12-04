@@ -13,3 +13,40 @@ pub struct RuntimeDropRefOp<'a> {
     pub count: Attribute<'a>,
     pub operand_ty: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept runtime_drop_ref_accept_0 {
+            input: r#"func.func @reference_counting(%arg0: !async.token) {
+  async.runtime.add_ref %arg0 {count = 2 : i64} : !async.token
+
+  async.runtime.drop_ref %arg0 {count = 1 : i64} : !async.token
+
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @reference_counting(%arg0: !async.token) {
+    async.runtime.add_ref %arg0 {count = 2 : i64} : !async.token
+    async.runtime.drop_ref %arg0 {count = 1 : i64} : !async.token
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!async.token) -> (), sym_name = "reference_counting"}> ({
+  ^bb0(%arg0: !async.token):
+    "async.runtime.add_ref"(%arg0) <{count = 2 : i64}> : (!async.token) -> ()
+    "async.runtime.drop_ref"(%arg0) <{count = 1 : i64}> : (!async.token) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

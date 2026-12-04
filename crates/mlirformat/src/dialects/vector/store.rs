@@ -84,3 +84,88 @@ pub struct StoreOp<'a> {
     #[dtype(is = index)]
     pub indices_ty: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept store_accept_0 {
+            input: r#"func.func @no_store_zero_dim_vector(%vec: vector<f32>,
+    %source: memref<64xf32>, %offset: index) {
+  vector.store %vec, %source[%offset]
+    : memref<64xf32>, vector<f32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @no_store_zero_dim_vector(%arg0: vector<f32>, %arg1: memref<64xf32>, %arg2: index) {
+    vector.store %arg0, %arg1[%arg2] : memref<64xf32>, vector<f32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<f32>, memref<64xf32>, index) -> (), sym_name = "no_store_zero_dim_vector"}> ({
+  ^bb0(%arg0: vector<f32>, %arg1: memref<64xf32>, %arg2: index):
+    "vector.store"(%arg0, %arg1, %arg2) : (vector<f32>, memref<64xf32>, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept store_accept_1 {
+            input: r#"func.func @vector_store_2D(%mem: memref<4x4xf16>, %v: vector<4x4xf16>) {
+  %c0 = arith.constant 0 : index
+  vector.store %v, %mem[%c0, %c0] : memref<4x4xf16>, vector<4x4xf16>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @vector_store_2D(%arg0: memref<4x4xf16>, %arg1: vector<4x4xf16>) {
+    %c0 = arith.constant 0 : index
+    vector.store %arg1, %arg0[%c0, %c0] : memref<4x4xf16>, vector<4x4xf16>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<4x4xf16>, vector<4x4xf16>) -> (), sym_name = "vector_store_2D"}> ({
+  ^bb0(%arg0: memref<4x4xf16>, %arg1: vector<4x4xf16>):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    "vector.store"(%arg1, %arg0, %0, %0) : (vector<4x4xf16>, memref<4x4xf16>, index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept store_accept_2 {
+            input: r#"func.func @cast_away_store_leading_one_dims(%val: vector<1x4xf32>, %base: memref<8x16xf32>, %i: index, %j: index) {
+  vector.store %val, %base[%i, %j] : memref<8x16xf32>, vector<1x4xf32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @cast_away_store_leading_one_dims(%arg0: vector<1x4xf32>, %arg1: memref<8x16xf32>, %arg2: index, %arg3: index) {
+    vector.store %arg0, %arg1[%arg2, %arg3] : memref<8x16xf32>, vector<1x4xf32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<1x4xf32>, memref<8x16xf32>, index, index) -> (), sym_name = "cast_away_store_leading_one_dims"}> ({
+  ^bb0(%arg0: vector<1x4xf32>, %arg1: memref<8x16xf32>, %arg2: index, %arg3: index):
+    "vector.store"(%arg0, %arg1, %arg2, %arg3) : (vector<1x4xf32>, memref<8x16xf32>, index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

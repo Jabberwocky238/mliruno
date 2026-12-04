@@ -63,3 +63,146 @@ pub use r#yield::*;
     canonicalizer
 )]
 pub struct TensorDialect;
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept tensor_combined_0 {
+            input: r#"func.func @extract_from_tensor.generate(%idx: index, %tensor: tensor<*xf32>) -> index {
+  %size = tensor.rank %tensor : tensor<*xf32>
+  %0 = tensor.generate %size {
+    ^bb0(%arg0: index):
+    %1 = tensor.dim %tensor, %arg0 : tensor<*xf32>
+    tensor.yield %1 : index
+  } : tensor<?xindex>
+  %1 = tensor.extract %0[%idx] : tensor<?xindex>
+  return %1 : index
+}
+"#,
+            custom: r#"module {
+  func.func @extract_from_tensor.generate(%arg0: index, %arg1: tensor<*xf32>) -> index {
+    %rank = tensor.rank %arg1 : tensor<*xf32>
+    %generated = tensor.generate %rank {
+    ^bb0(%arg2: index):
+      %dim = tensor.dim %arg1, %arg2 : tensor<*xf32>
+      tensor.yield %dim : index
+    } : tensor<?xindex>
+    %extracted = tensor.extract %generated[%arg0] : tensor<?xindex>
+    return %extracted : index
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index, tensor<*xf32>) -> index, sym_name = "extract_from_tensor.generate"}> ({
+  ^bb0(%arg0: index, %arg1: tensor<*xf32>):
+    %0 = "tensor.rank"(%arg1) : (tensor<*xf32>) -> index
+    %1 = "tensor.generate"(%0) ({
+    ^bb0(%arg2: index):
+      %3 = "tensor.dim"(%arg1, %arg2) : (tensor<*xf32>, index) -> index
+      "tensor.yield"(%3) : (index) -> ()
+    }) : (index) -> tensor<?xindex>
+    %2 = "tensor.extract"(%1, %arg0) : (tensor<?xindex>, index) -> index
+    "func.return"(%2) : (index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept tensor_combined_1 {
+            input: r#"func.func @extract_from_tensor.generate_sideeffects(%idx: index, %tensor: tensor<*xf32>, %mem: memref<?xindex>) -> index {
+  %size = tensor.rank %tensor : tensor<*xf32>
+  %0 = tensor.generate %size {
+    ^bb0(%arg0: index):
+    %1 = tensor.dim %tensor, %arg0 : tensor<*xf32>
+    memref.store %1, %mem[%arg0] : memref<?xindex>
+    tensor.yield %1 : index
+  } : tensor<?xindex>
+  %1 = tensor.extract %0[%idx] : tensor<?xindex>
+  return %1 : index
+}
+"#,
+            custom: r#"module {
+  func.func @extract_from_tensor.generate_sideeffects(%arg0: index, %arg1: tensor<*xf32>, %arg2: memref<?xindex>) -> index {
+    %rank = tensor.rank %arg1 : tensor<*xf32>
+    %generated = tensor.generate %rank {
+    ^bb0(%arg3: index):
+      %dim = tensor.dim %arg1, %arg3 : tensor<*xf32>
+      memref.store %dim, %arg2[%arg3] : memref<?xindex>
+      tensor.yield %dim : index
+    } : tensor<?xindex>
+    %extracted = tensor.extract %generated[%arg0] : tensor<?xindex>
+    return %extracted : index
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index, tensor<*xf32>, memref<?xindex>) -> index, sym_name = "extract_from_tensor.generate_sideeffects"}> ({
+  ^bb0(%arg0: index, %arg1: tensor<*xf32>, %arg2: memref<?xindex>):
+    %0 = "tensor.rank"(%arg1) : (tensor<*xf32>) -> index
+    %1 = "tensor.generate"(%0) ({
+    ^bb0(%arg3: index):
+      %3 = "tensor.dim"(%arg1, %arg3) : (tensor<*xf32>, index) -> index
+      "memref.store"(%3, %arg2, %arg3) : (index, memref<?xindex>, index) -> ()
+      "tensor.yield"(%3) : (index) -> ()
+    }) : (index) -> tensor<?xindex>
+    %2 = "tensor.extract"(%1, %arg0) : (tensor<?xindex>, index) -> index
+    "func.return"(%2) : (index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept tensor_combined_2 {
+            input: r#"func.func @extract_from_tensor.generate_2d(%idx0: index, %idx1: index, %tensor: tensor<*xf32>) -> index {
+  %size = tensor.rank %tensor : tensor<*xf32>
+  %0 = tensor.generate %size, %size {
+    ^bb0(%arg0: index, %arg1: index):
+    %1 = tensor.dim %tensor, %arg0 : tensor<*xf32>
+    %2 = tensor.dim %tensor, %arg1 : tensor<*xf32>
+    %3 = arith.addi %1, %2 : index
+    tensor.yield %3 : index
+  } : tensor<?x?xindex>
+  %4 = tensor.extract %0[%idx0, %idx1] : tensor<?x?xindex>
+  return %4 : index
+}
+"#,
+            custom: r#"module {
+  func.func @extract_from_tensor.generate_2d(%arg0: index, %arg1: index, %arg2: tensor<*xf32>) -> index {
+    %rank = tensor.rank %arg2 : tensor<*xf32>
+    %generated = tensor.generate %rank, %rank {
+    ^bb0(%arg3: index, %arg4: index):
+      %dim = tensor.dim %arg2, %arg3 : tensor<*xf32>
+      %dim_0 = tensor.dim %arg2, %arg4 : tensor<*xf32>
+      %0 = arith.addi %dim, %dim_0 : index
+      tensor.yield %0 : index
+    } : tensor<?x?xindex>
+    %extracted = tensor.extract %generated[%arg0, %arg1] : tensor<?x?xindex>
+    return %extracted : index
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index, index, tensor<*xf32>) -> index, sym_name = "extract_from_tensor.generate_2d"}> ({
+  ^bb0(%arg0: index, %arg1: index, %arg2: tensor<*xf32>):
+    %0 = "tensor.rank"(%arg2) : (tensor<*xf32>) -> index
+    %1 = "tensor.generate"(%0, %0) ({
+    ^bb0(%arg3: index, %arg4: index):
+      %3 = "tensor.dim"(%arg2, %arg3) : (tensor<*xf32>, index) -> index
+      %4 = "tensor.dim"(%arg2, %arg4) : (tensor<*xf32>, index) -> index
+      %5 = "arith.addi"(%3, %4) <{overflowFlags = #arith.overflow<none>}> : (index, index) -> index
+      "tensor.yield"(%5) : (index) -> ()
+    }) : (index, index) -> tensor<?x?xindex>
+    %2 = "tensor.extract"(%1, %arg0, %arg1) : (tensor<?x?xindex>, index, index) -> index
+    "func.return"(%2) : (index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

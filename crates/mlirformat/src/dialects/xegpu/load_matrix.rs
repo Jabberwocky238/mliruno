@@ -50,3 +50,135 @@ pub struct LoadMatrixOp<'a> {
     pub offsets_ty: Type<'a>,
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept load_matrix_accept_0 {
+            input: r#"gpu.module @test_kernel {
+  gpu.func @unroll_load_matrix(%arg0: memref<4096xi8, 3>) -> vector<32x32xf32> {
+    %0 = xegpu.create_mem_desc %arg0 : memref<4096xi8, 3> -> !xegpu.mem_desc<32x32xf32>
+    %1 = xegpu.load_matrix %0[0, 0] <{layout = #xegpu.layout<inst_data = [8, 16]>}>: !xegpu.mem_desc<32x32xf32> -> vector<32x32xf32>
+    gpu.return %1: vector<32x32xf32>
+  }
+}
+"#,
+            custom: r#"module {
+  gpu.module @test_kernel {
+    gpu.func @unroll_load_matrix(%arg0: memref<4096xi8, 3>) -> vector<32x32xf32> {
+      %0 = xegpu.create_mem_desc %arg0 : memref<4096xi8, 3> -> !xegpu.mem_desc<32x32xf32>
+      %1 = xegpu.load_matrix %0[0, 0] <{layout = #xegpu.layout<inst_data = [8, 16]>}>: !xegpu.mem_desc<32x32xf32> -> vector<32x32xf32>
+      gpu.return %1 : vector<32x32xf32>
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "test_kernel"}> ({
+    "gpu.func"() <{function_type = (memref<4096xi8, 3>) -> vector<32x32xf32>}> ({
+    ^bb0(%arg0: memref<4096xi8, 3>):
+      %0 = "xegpu.create_mem_desc"(%arg0) : (memref<4096xi8, 3>) -> !xegpu.mem_desc<32x32xf32>
+      %1 = "xegpu.load_matrix"(%0) <{const_offsets = array<i64: 0, 0>, layout = #xegpu.layout<inst_data = [8, 16]>}> : (!xegpu.mem_desc<32x32xf32>) -> vector<32x32xf32>
+      "gpu.return"(%1) : (vector<32x32xf32>) -> ()
+    }) {sym_name = "unroll_load_matrix"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept load_matrix_accept_1 {
+            input: r#"gpu.module @test{
+  func.func @load_store_matrix(%arg0: !xegpu.mem_desc<64x128xf32>, %arg1: i1) {
+    %c0 = arith.constant 0 : index
+    scf.if %arg1 {
+      %0 = xegpu.load_matrix %arg0[%c0, %c0] : !xegpu.mem_desc<64x128xf32>, index, index -> vector<2x1xf32>
+      xegpu.store_matrix %0, %arg0[%c0, %c0] : vector<2x1xf32>, !xegpu.mem_desc<64x128xf32>, index, index
+    }
+    return
+  }
+}
+"#,
+            custom: r#"module {
+  gpu.module @test {
+    func.func @load_store_matrix(%arg0: !xegpu.mem_desc<64x128xf32>, %arg1: i1) {
+      %c0 = arith.constant 0 : index
+      scf.if %arg1 {
+        %0 = xegpu.load_matrix %arg0[%c0, %c0] : !xegpu.mem_desc<64x128xf32>, index, index -> vector<2x1xf32>
+        xegpu.store_matrix %0, %arg0[%c0, %c0] : vector<2x1xf32>, !xegpu.mem_desc<64x128xf32>, index, index
+      }
+      return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "test"}> ({
+    "func.func"() <{function_type = (!xegpu.mem_desc<64x128xf32>, i1) -> (), sym_name = "load_store_matrix"}> ({
+    ^bb0(%arg0: !xegpu.mem_desc<64x128xf32>, %arg1: i1):
+      %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+      "scf.if"(%arg1) ({
+        %1 = "xegpu.load_matrix"(%arg0, %0, %0) <{const_offsets = array<i64: -9223372036854775808, -9223372036854775808>}> : (!xegpu.mem_desc<64x128xf32>, index, index) -> vector<2x1xf32>
+        "xegpu.store_matrix"(%1, %arg0, %0, %0) <{const_offsets = array<i64: -9223372036854775808, -9223372036854775808>}> : (vector<2x1xf32>, !xegpu.mem_desc<64x128xf32>, index, index) -> ()
+        "scf.yield"() : () -> ()
+      }, {
+      }) : (i1) -> ()
+      "func.return"() : () -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept load_matrix_accept_2 {
+            input: r#"gpu.module @test {
+  gpu.func @convert_layout(%arg0: !xegpu.mem_desc<32x128xf32>) {
+    %c0 = arith.constant 0 : index
+    %1 = xegpu.load_matrix %arg0[%c0, %c0] : !xegpu.mem_desc<32x128xf32>, index, index -> vector<32x128xf32>
+    %2 = xegpu.convert_layout %1
+       <{input_layout = #xegpu.layout<sg_layout=[4, 8], sg_data=[8, 16]>,
+        target_layout = #xegpu.layout<sg_layout=[4, 8], sg_data=[8, 16]>}>
+       : vector<32x128xf32>
+    gpu.return
+  }
+}
+"#,
+            custom: r#"module {
+  gpu.module @test {
+    gpu.func @convert_layout(%arg0: !xegpu.mem_desc<32x128xf32>) {
+      %c0 = arith.constant 0 : index
+      %0 = xegpu.load_matrix %arg0[%c0, %c0] : !xegpu.mem_desc<32x128xf32>, index, index -> vector<32x128xf32>
+      %1 = xegpu.convert_layout %0 <{input_layout = #xegpu.layout<sg_layout = [4, 8], sg_data = [8, 16]>, target_layout = #xegpu.layout<sg_layout = [4, 8], sg_data = [8, 16]>}> : vector<32x128xf32>
+      gpu.return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "test"}> ({
+    "gpu.func"() <{function_type = (!xegpu.mem_desc<32x128xf32>) -> ()}> ({
+    ^bb0(%arg0: !xegpu.mem_desc<32x128xf32>):
+      %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+      %1 = "xegpu.load_matrix"(%arg0, %0, %0) <{const_offsets = array<i64: -9223372036854775808, -9223372036854775808>}> : (!xegpu.mem_desc<32x128xf32>, index, index) -> vector<32x128xf32>
+      %2 = "xegpu.convert_layout"(%1) <{input_layout = #xegpu.layout<sg_layout = [4, 8], sg_data = [8, 16]>, target_layout = #xegpu.layout<sg_layout = [4, 8], sg_data = [8, 16]>}> : (vector<32x128xf32>) -> vector<32x128xf32>
+      "gpu.return"() : () -> ()
+    }) {sym_name = "convert_layout"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify load_matrix_reject_verify_3 {
+            input: r#"func.func @load_mem_desc_mismatch_element_type(%arg0: !xegpu.mem_desc<16x64xf16>) {
+  %data = xegpu.load_matrix %arg0[8, 8]: !xegpu.mem_desc<16x64xf16> -> vector<8x16xf32>
+  return
+}
+"#,
+            error: r#"'xegpu.load_matrix' op failed to verify that all of {mem_desc, res} have same element type"#,
+        }
+    }
+}

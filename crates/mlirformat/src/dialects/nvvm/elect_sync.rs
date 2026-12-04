@@ -19,3 +19,71 @@ pub struct ElectSyncOp<'a> {
     #[dtype(is = i1)]
     pub pred: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept elect_sync_accept_0 {
+            input: r#"func.func @elect_one_leader_sync() {  
+  %cnd = nvvm.elect.sync -> i1 
+  return 
+}
+"#,
+            custom: r#"module {
+  func.func @elect_one_leader_sync() {
+    %0 = nvvm.elect.sync -> i1
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "elect_one_leader_sync"}> ({
+    %0 = "nvvm.elect.sync"() : () -> i1
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept elect_sync_accept_1 {
+            input: r#"llvm.func @test_nvvm_elect_sync() -> i1 {
+  %0 = nvvm.elect.sync -> i1
+  llvm.return %0 : i1
+}
+
+llvm.func @test_nvvm_elect_sync_mask(%mask : i32) -> i1 {
+  %0 = nvvm.elect.sync %mask -> i1
+  llvm.return %0 : i1
+}
+"#,
+            custom: r#"module {
+  llvm.func @test_nvvm_elect_sync() -> i1 {
+    %0 = nvvm.elect.sync -> i1
+    llvm.return %0 : i1
+  }
+  llvm.func @test_nvvm_elect_sync_mask(%arg0: i32) -> i1 {
+    %0 = nvvm.elect.sync %arg0 -> i1
+    llvm.return %0 : i1
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<i1 ()>, linkage = #llvm.linkage<external>, sym_name = "test_nvvm_elect_sync", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    %1 = "nvvm.elect.sync"() : () -> i1
+    "llvm.return"(%1) : (i1) -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<i1 (i32)>, linkage = #llvm.linkage<external>, sym_name = "test_nvvm_elect_sync_mask", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: i32):
+    %0 = "nvvm.elect.sync"(%arg0) : (i32) -> i1
+    "llvm.return"(%0) : (i1) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

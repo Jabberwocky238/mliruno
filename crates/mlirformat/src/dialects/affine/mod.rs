@@ -73,3 +73,160 @@ pub use r#yield::*;
     materializer
 )]
 pub struct AffineDialect;
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept affine_combined_0 {
+            input: r#"func.func @test7() {
+  %0 = memref.alloc() : memref<10xf32>
+  affine.for %i0 = 0 to 10 {
+    %1 = affine.apply affine_map<(d1) -> (d1 + 1)>(%i0)
+    %2 = affine.load %0[%1] : memref<10xf32>
+    affine.store %2, %0[%1] : memref<10xf32>
+  }
+  return
+}
+"#,
+            custom: r#"#map = affine_map<(d0) -> (d0 + 1)>
+module {
+  func.func @test7() {
+    %alloc = memref.alloc() : memref<10xf32>
+    affine.for %arg0 = 0 to 10 {
+      %0 = affine.apply #map(%arg0)
+      %1 = affine.load %alloc[%0] : memref<10xf32>
+      affine.store %1, %alloc[%0] : memref<10xf32>
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0) -> (d0 + 1)>
+#map1 = affine_map<(d0) -> (d0)>
+#map2 = affine_map<() -> (0)>
+#map3 = affine_map<() -> (10)>
+"builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "test7"}> ({
+    %0 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<10xf32>
+    "affine.for"() <{lowerBoundMap = #map2, operandSegmentSizes = array<i32: 0, 0, 0>, step = 1 : index, upperBoundMap = #map3}> ({
+    ^bb0(%arg0: index):
+      %1 = "affine.apply"(%arg0) <{map = #map}> : (index) -> index
+      %2 = "affine.load"(%0, %1) <{map = #map1}> : (memref<10xf32>, index) -> f32
+      "affine.store"(%2, %0, %1) <{map = #map1}> : (f32, memref<10xf32>, index) -> ()
+      "affine.yield"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept affine_combined_1 {
+            input: r#"func.func @test_read_write_region_union() {
+  %0 = memref.alloc() : memref<256xf32>
+  affine.for %i0 = 0 to 10 {
+    %a0 = affine.apply affine_map<(d0) -> (d0 + 100)>(%i0)
+    %a1 = affine.apply affine_map<(d0) -> (d0 + 25)>(%i0)
+    %1 = affine.load %0[%a0] : memref<256xf32>
+    affine.store %1, %0[%a1] : memref<256xf32>
+  }
+  return
+}
+"#,
+            custom: r#"#map = affine_map<(d0) -> (d0 + 100)>
+#map1 = affine_map<(d0) -> (d0 + 25)>
+module {
+  func.func @test_read_write_region_union() {
+    %alloc = memref.alloc() : memref<256xf32>
+    affine.for %arg0 = 0 to 10 {
+      %0 = affine.apply #map(%arg0)
+      %1 = affine.apply #map1(%arg0)
+      %2 = affine.load %alloc[%0] : memref<256xf32>
+      affine.store %2, %alloc[%1] : memref<256xf32>
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0) -> (d0 + 100)>
+#map1 = affine_map<(d0) -> (d0 + 25)>
+#map2 = affine_map<(d0) -> (d0)>
+#map3 = affine_map<() -> (0)>
+#map4 = affine_map<() -> (10)>
+"builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "test_read_write_region_union"}> ({
+    %0 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<256xf32>
+    "affine.for"() <{lowerBoundMap = #map3, operandSegmentSizes = array<i32: 0, 0, 0>, step = 1 : index, upperBoundMap = #map4}> ({
+    ^bb0(%arg0: index):
+      %1 = "affine.apply"(%arg0) <{map = #map}> : (index) -> index
+      %2 = "affine.apply"(%arg0) <{map = #map1}> : (index) -> index
+      %3 = "affine.load"(%0, %1) <{map = #map2}> : (memref<256xf32>, index) -> f32
+      "affine.store"(%3, %0, %2) <{map = #map2}> : (f32, memref<256xf32>, index) -> ()
+      "affine.yield"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept affine_combined_2 {
+            input: r#"func.func @should_not_fuse_dest_loop_nest_return_value(
+    %a : memref<10xf32>) -> () {
+  %cst = arith.constant 0.000000e+00 : f32
+  affine.for %i0 = 0 to 10 {
+    affine.store %cst, %a[%i0] : memref<10xf32>
+  }
+  %b = affine.for %i1 = 0 to 10 step 2 iter_args(%b_iter = %cst) -> f32 {
+    %load_a = affine.load %a[%i1] : memref<10xf32>
+    affine.yield %load_a: f32
+  }
+
+
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @should_not_fuse_dest_loop_nest_return_value(%arg0: memref<10xf32>) {
+    %cst = arith.constant 0.000000e+00 : f32
+    affine.for %arg1 = 0 to 10 {
+      affine.store %cst, %arg0[%arg1] : memref<10xf32>
+    }
+    %0 = affine.for %arg1 = 0 to 10 step 2 iter_args(%arg2 = %cst) -> (f32) {
+      %1 = affine.load %arg0[%arg1] : memref<10xf32>
+      affine.yield %1 : f32
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0) -> (d0)>
+#map1 = affine_map<() -> (0)>
+#map2 = affine_map<() -> (10)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (memref<10xf32>) -> (), sym_name = "should_not_fuse_dest_loop_nest_return_value"}> ({
+  ^bb0(%arg0: memref<10xf32>):
+    %0 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+    "affine.for"() <{lowerBoundMap = #map1, operandSegmentSizes = array<i32: 0, 0, 0>, step = 1 : index, upperBoundMap = #map2}> ({
+    ^bb0(%arg3: index):
+      "affine.store"(%0, %arg0, %arg3) <{map = #map}> : (f32, memref<10xf32>, index) -> ()
+      "affine.yield"() : () -> ()
+    }) : () -> ()
+    %1 = "affine.for"(%0) <{lowerBoundMap = #map1, operandSegmentSizes = array<i32: 0, 0, 1>, step = 2 : index, upperBoundMap = #map2}> ({
+    ^bb0(%arg1: index, %arg2: f32):
+      %2 = "affine.load"(%arg0, %arg1) <{map = #map}> : (memref<10xf32>, index) -> f32
+      "affine.yield"(%2) : (f32) -> ()
+    }) : (f32) -> f32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

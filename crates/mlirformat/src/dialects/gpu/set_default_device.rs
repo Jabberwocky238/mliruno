@@ -13,3 +13,37 @@ pub struct SetDefaultDeviceOp<'a> {
     #[dtype(is = i32)]
     pub dev_index_ty: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept set_default_device_accept_0 {
+            input: r#"module attributes {gpu.container_module} {
+  func.func @set_default_device(%arg0: i32) {
+    gpu.set_default_device %arg0
+    return
+  }
+}
+"#,
+            custom: r#"module attributes {gpu.container_module} {
+  func.func @set_default_device(%arg0: i32) {
+    gpu.set_default_device %arg0
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32) -> (), sym_name = "set_default_device"}> ({
+  ^bb0(%arg0: i32):
+    "gpu.set_default_device"(%arg0) : (i32) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) {gpu.container_module} : () -> ()
+
+"#,
+        }
+    }
+}

@@ -30,3 +30,83 @@ pub struct TableOp<'a> {
     pub table_ty: Type<'a>,
     pub output: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept table_accept_0 {
+            input: r#"func.func @test_table_non_const(%arg0 : tensor<4x5xi8>, %arg1 : tensor<256xi8>) -> () {
+  %0 = tosa.table %arg0, %arg1 : (tensor<4x5xi8>, tensor<256xi8>) -> tensor<4x5xi8>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @test_table_non_const(%arg0: tensor<4x5xi8>, %arg1: tensor<256xi8>) {
+    %0 = tosa.table %arg0, %arg1 : (tensor<4x5xi8>, tensor<256xi8>) -> tensor<4x5xi8>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<4x5xi8>, tensor<256xi8>) -> (), sym_name = "test_table_non_const"}> ({
+  ^bb0(%arg0: tensor<4x5xi8>, %arg1: tensor<256xi8>):
+    %0 = "tosa.table"(%arg0, %arg1) : (tensor<4x5xi8>, tensor<256xi8>) -> tensor<4x5xi8>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept table_accept_1 {
+            input: r#"func.func @table_int(%arg0: tensor<3x2xi8>, %arg1: tensor<256xi8>) -> tensor<3x2xi8> {
+  %res = tosa.table %arg0, %arg1 : (tensor<3x2xi8>, tensor<256xi8>) -> tensor<3x2xi8>
+  return %res : tensor<3x2xi8>
+}
+"#,
+            custom: r#"module {
+  func.func @table_int(%arg0: tensor<3x2xi8>, %arg1: tensor<256xi8>) -> tensor<3x2xi8> {
+    %0 = tosa.table %arg0, %arg1 : (tensor<3x2xi8>, tensor<256xi8>) -> tensor<3x2xi8>
+    return %0 : tensor<3x2xi8>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<3x2xi8>, tensor<256xi8>) -> tensor<3x2xi8>, sym_name = "table_int"}> ({
+  ^bb0(%arg0: tensor<3x2xi8>, %arg1: tensor<256xi8>):
+    %0 = "tosa.table"(%arg0, %arg1) : (tensor<3x2xi8>, tensor<256xi8>) -> tensor<3x2xi8>
+    "func.return"(%0) : (tensor<3x2xi8>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept table_accept_2 {
+            input: r#"func.func @main(%arg0: tensor<64xi32>, %arg1: tensor<513x!quant.uniform<i16:f32, 1.0:0>>) -> tensor<64x!quant.uniform<i16:f32, 1.0:0>> {
+    %0 = tosa.table %arg0, %arg1 : (tensor<64xi32>, tensor<513x!quant.uniform<i16:f32, 1.000000e+00>>) -> tensor<64x!quant.uniform<i16:f32, 1.000000e+00>>
+    return %0 : tensor<64x!quant.uniform<i16:f32, 1.0:0>>
+}
+"#,
+            custom: r#"module {
+  func.func @main(%arg0: tensor<64xi32>, %arg1: tensor<513x!quant.uniform<i16:f32, 1.000000e+00>>) -> tensor<64x!quant.uniform<i16:f32, 1.000000e+00>> {
+    %0 = tosa.table %arg0, %arg1 : (tensor<64xi32>, tensor<513x!quant.uniform<i16:f32, 1.000000e+00>>) -> tensor<64x!quant.uniform<i16:f32, 1.000000e+00>>
+    return %0 : tensor<64x!quant.uniform<i16:f32, 1.000000e+00>>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<64xi32>, tensor<513x!quant.uniform<i16:f32, 1.000000e+00>>) -> tensor<64x!quant.uniform<i16:f32, 1.000000e+00>>, sym_name = "main"}> ({
+  ^bb0(%arg0: tensor<64xi32>, %arg1: tensor<513x!quant.uniform<i16:f32, 1.000000e+00>>):
+    %0 = "tosa.table"(%arg0, %arg1) : (tensor<64xi32>, tensor<513x!quant.uniform<i16:f32, 1.000000e+00>>) -> tensor<64x!quant.uniform<i16:f32, 1.000000e+00>>
+    "func.return"(%0) : (tensor<64x!quant.uniform<i16:f32, 1.000000e+00>>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

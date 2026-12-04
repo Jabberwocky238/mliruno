@@ -36,3 +36,83 @@ pub struct InterleaveOp<'a> {
     pub lhs_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept interleave_accept_0 {
+            input: r#"func.func @interleave_0d(%a: vector<i8>, %b: vector<i8>) -> vector<2xi8> {
+  %0 = vector.interleave %a, %b : vector<i8> -> vector<2xi8>
+  return %0 : vector<2xi8>
+}
+"#,
+            custom: r#"module {
+  func.func @interleave_0d(%arg0: vector<i8>, %arg1: vector<i8>) -> vector<2xi8> {
+    %0 = vector.interleave %arg0, %arg1 : vector<i8> -> vector<2xi8>
+    return %0 : vector<2xi8>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<i8>, vector<i8>) -> vector<2xi8>, sym_name = "interleave_0d"}> ({
+  ^bb0(%arg0: vector<i8>, %arg1: vector<i8>):
+    %0 = "vector.interleave"(%arg0, %arg1) : (vector<i8>, vector<i8>) -> vector<2xi8>
+    "func.return"(%0) : (vector<2xi8>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept interleave_accept_1 {
+            input: r#"func.func @interleave(%a: vector<2xf32>, %b: vector<2xf32>) -> vector<4xf32> {
+  %0 = vector.interleave %a, %b : vector<2xf32> -> vector<4xf32>
+  return %0 : vector<4xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @interleave(%arg0: vector<2xf32>, %arg1: vector<2xf32>) -> vector<4xf32> {
+    %0 = vector.interleave %arg0, %arg1 : vector<2xf32> -> vector<4xf32>
+    return %0 : vector<4xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<2xf32>, vector<2xf32>) -> vector<4xf32>, sym_name = "interleave"}> ({
+  ^bb0(%arg0: vector<2xf32>, %arg1: vector<2xf32>):
+    %0 = "vector.interleave"(%arg0, %arg1) : (vector<2xf32>, vector<2xf32>) -> vector<4xf32>
+    "func.return"(%0) : (vector<4xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept interleave_accept_2 {
+            input: r#"func.func @interleave_size1(%a: vector<1xf32>, %b: vector<1xf32>) -> vector<2xf32> {
+  %0 = vector.interleave %a, %b : vector<1xf32> -> vector<2xf32>
+  return %0 : vector<2xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @interleave_size1(%arg0: vector<1xf32>, %arg1: vector<1xf32>) -> vector<2xf32> {
+    %0 = vector.interleave %arg0, %arg1 : vector<1xf32> -> vector<2xf32>
+    return %0 : vector<2xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<1xf32>, vector<1xf32>) -> vector<2xf32>, sym_name = "interleave_size1"}> ({
+  ^bb0(%arg0: vector<1xf32>, %arg1: vector<1xf32>):
+    %0 = "vector.interleave"(%arg0, %arg1) : (vector<1xf32>, vector<1xf32>) -> vector<2xf32>
+    "func.return"(%0) : (vector<2xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

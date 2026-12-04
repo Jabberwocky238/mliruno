@@ -47,3 +47,92 @@ impl crate::op::Parse for SpecConstantOp<'_> {
         Self::owned(op, p)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept specconstant_accept_0 {
+            input: r#"spirv.SpecConstant @sc = 4.0 : f32
+spirv.GlobalVariable @var initializer(@sc) : !spirv.ptr<f32, Private>
+"#,
+            custom: r#"module {
+  spirv.SpecConstant @sc = 4.000000e+00 : f32
+  spirv.GlobalVariable @var initializer(@sc) : !spirv.ptr<f32, Private>
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.SpecConstant"() <{default_value = 4.000000e+00 : f32, sym_name = "sc"}> : () -> ()
+  "spirv.GlobalVariable"() <{initializer = @sc, sym_name = "var", type = !spirv.ptr<f32, Private>}> : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept specconstant_accept_1 {
+            input: r#"spirv.SpecConstant @sc = 5 : i32
+func.func @reference_of() {
+  %0 = spirv.mlir.referenceof @sc : i32
+  return
+}
+"#,
+            custom: r#"module {
+  spirv.SpecConstant @sc = 5 : i32
+  func.func @reference_of() {
+    %0 = spirv.mlir.referenceof @sc : i32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.SpecConstant"() <{default_value = 5 : i32, sym_name = "sc"}> : () -> ()
+  "func.func"() <{function_type = () -> (), sym_name = "reference_of"}> ({
+    %0 = "spirv.mlir.referenceof"() <{spec_const = @sc}> : () -> i32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept specconstant_accept_2 {
+            input: r#"spirv.module Logical GLSL450 {
+  spirv.SpecConstant @sc = 4.0 : f32
+  spirv.GlobalVariable @var initializer(@sc) : !spirv.ptr<f32, Private>
+}
+"#,
+            custom: r#"module {
+  spirv.module Logical GLSL450 {
+    spirv.SpecConstant @sc = 4.000000e+00 : f32
+    spirv.GlobalVariable @var initializer(@sc) : !spirv.ptr<f32, Private>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.module"() <{addressing_model = #spirv.addressing_model<Logical>, memory_model = #spirv.memory_model<GLSL450>}> ({
+    "spirv.SpecConstant"() <{default_value = 4.000000e+00 : f32, sym_name = "sc"}> : () -> ()
+    "spirv.GlobalVariable"() <{initializer = @sc, sym_name = "var", type = !spirv.ptr<f32, Private>}> : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify specconstant_reject_verify_3 {
+            input: r#"spirv.module Logical GLSL450 {
+  spirv.SpecConstant @sc = 15 : i4
+}
+"#,
+            error: r#"'spirv.SpecConstant' op default value bitwidth disallowed"#,
+        }
+        reject_verify specconstant_reject_verify_4 {
+            input: r#"func.func @use_in_function() -> () {
+  spirv.SpecConstant @sc = false
+  return
+}
+"#,
+            error: r#"'spirv.SpecConstant' op failed to verify that op must appear in a module-like op's block"#,
+        }
+    }
+}

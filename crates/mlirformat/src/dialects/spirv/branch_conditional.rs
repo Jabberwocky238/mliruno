@@ -74,3 +74,163 @@ impl crate::op::Parse for BranchConditionalOp<'_> {
         Self::owned(op, p)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept branchconditional_accept_0 {
+            input: r#"func.func @cond_branch() -> () {
+  %true = spirv.Constant true
+  spirv.BranchConditional %true, ^one, ^two
+^one:
+  spirv.Return
+^two:
+  spirv.Return
+}
+"#,
+            custom: r#"module {
+  func.func @cond_branch() {
+    %true = spirv.Constant true
+    spirv.BranchConditional %true, ^bb1, ^bb2
+  ^bb1:  // pred: ^bb0
+    spirv.Return
+  ^bb2:  // pred: ^bb0
+    spirv.Return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "cond_branch"}> ({
+    %0 = "spirv.Constant"() <{value = true}> : () -> i1
+    "spirv.BranchConditional"(%0)[^bb1, ^bb2] <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (i1) -> ()
+  ^bb1:  // pred: ^bb0
+    "spirv.Return"() : () -> ()
+  ^bb2:  // pred: ^bb0
+    "spirv.Return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept branchconditional_accept_1 {
+            input: r#"func.func @cond_branch_with_weights() -> () {
+  %true = spirv.Constant true
+  spirv.BranchConditional %true [5, 10], ^one, ^two
+^one:
+  spirv.Return
+^two:
+  spirv.Return
+}
+"#,
+            custom: r#"module {
+  func.func @cond_branch_with_weights() {
+    %true = spirv.Constant true
+    spirv.BranchConditional %true [5, 10], ^bb1, ^bb2
+  ^bb1:  // pred: ^bb0
+    spirv.Return
+  ^bb2:  // pred: ^bb0
+    spirv.Return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "cond_branch_with_weights"}> ({
+    %0 = "spirv.Constant"() <{value = true}> : () -> i1
+    "spirv.BranchConditional"(%0)[^bb1, ^bb2] <{branch_weights = [5 : i32, 10 : i32], operandSegmentSizes = array<i32: 1, 0, 0>}> : (i1) -> ()
+  ^bb1:  // pred: ^bb0
+    "spirv.Return"() : () -> ()
+  ^bb2:  // pred: ^bb0
+    "spirv.Return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept branchconditional_accept_2 {
+            input: r#"func.func @selection(%cond: i1) -> () {
+  %zero = spirv.Constant 0: i32
+  %one = spirv.Constant 1: i32
+  %var = spirv.Variable init(%zero) : !spirv.ptr<i32, Function>
+
+  spirv.mlir.selection {
+    spirv.BranchConditional %cond, ^then, ^merge
+
+  ^then:
+    spirv.Store "Function" %var, %one : i32
+    spirv.Branch ^merge
+
+  ^merge:
+    spirv.mlir.merge
+  }
+
+  spirv.Return
+}
+"#,
+            custom: r#"module {
+  func.func @selection(%arg0: i1) {
+    %cst0_i32 = spirv.Constant 0 : i32
+    %cst1_i32 = spirv.Constant 1 : i32
+    %0 = spirv.Variable init(%cst0_i32) : !spirv.ptr<i32, Function>
+    spirv.mlir.selection {
+      spirv.BranchConditional %arg0, ^bb1, ^bb2
+    ^bb1:  // pred: ^bb0
+      spirv.Store "Function" %0, %cst1_i32 : i32
+      spirv.Branch ^bb2
+    ^bb2:  // 2 preds: ^bb0, ^bb1
+      spirv.mlir.merge
+    }
+    spirv.Return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i1) -> (), sym_name = "selection"}> ({
+  ^bb0(%arg0: i1):
+    %0 = "spirv.Constant"() <{value = 0 : i32}> : () -> i32
+    %1 = "spirv.Constant"() <{value = 1 : i32}> : () -> i32
+    %2 = "spirv.Variable"(%0) <{storage_class = #spirv.storage_class<Function>}> : (i32) -> !spirv.ptr<i32, Function>
+    "spirv.mlir.selection"() <{selection_control = #spirv.selection_control<None>}> ({
+      "spirv.BranchConditional"(%arg0)[^bb1, ^bb2] <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (i1) -> ()
+    ^bb1:  // pred: ^bb0
+      "spirv.Store"(%2, %1) : (!spirv.ptr<i32, Function>, i32) -> ()
+      "spirv.Branch"()[^bb2] : () -> ()
+    ^bb2:  // 2 preds: ^bb0, ^bb1
+      "spirv.mlir.merge"() : () -> ()
+    }) : () -> ()
+    "spirv.Return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify branchconditional_reject_verify_3 {
+            input: r#"func.func @weights_cannot_both_be_zero() -> () {
+  %true = spirv.Constant true
+  spirv.BranchConditional %true [0, 0], ^one, ^two
+^one:
+  spirv.Return
+^two:
+  spirv.Return
+}
+"#,
+            error: r#"'spirv.BranchConditional' op branch weights cannot both be zero"#,
+        }
+        reject_verify branchconditional_reject_verify_4 {
+            input: r#"func.func @wrong_accessor_count() -> () {
+  %true = spirv.Constant true
+  "spirv.BranchConditional"(%true)[^one] {operandSegmentSizes = array<i32: 1, 0, 0>} : (i1) -> ()
+^one:
+  spirv.Return
+^two:
+  spirv.Return
+}
+"#,
+            error: r#"'spirv.BranchConditional' op requires 2 successors but found 1"#,
+        }
+    }
+}

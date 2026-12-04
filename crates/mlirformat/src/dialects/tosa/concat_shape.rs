@@ -13,3 +13,120 @@ pub struct ConcatShapeOp<'a> {
     #[dtype(strip = "tosa.shape")]
     pub output: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept concat_shape_accept_0 {
+            input: r#"func.func @test_concat_shape() -> !tosa.shape<4> {
+  %a = tosa.const_shape {values = dense<[4, 9]> : tensor<2xindex>} : () -> !tosa.shape<2>
+  %b = tosa.const_shape {values = dense<[5, 19]> : tensor<2xindex>} : () -> !tosa.shape<2>
+  %c = tosa.concat_shape %a, %b : (!tosa.shape<2>, !tosa.shape<2>) -> !tosa.shape<4>
+  return %c : !tosa.shape<4>
+}
+"#,
+            custom: r#"module {
+  func.func @test_concat_shape() -> !tosa.shape<4> {
+    %0 = tosa.const_shape  {values = dense<[4, 9]> : tensor<2xindex>} : () -> !tosa.shape<2>
+    %1 = tosa.const_shape  {values = dense<[5, 19]> : tensor<2xindex>} : () -> !tosa.shape<2>
+    %2 = tosa.concat_shape %0, %1 : (!tosa.shape<2>, !tosa.shape<2>) -> !tosa.shape<4>
+    return %2 : !tosa.shape<4>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> !tosa.shape<4>, sym_name = "test_concat_shape"}> ({
+    %0 = "tosa.const_shape"() <{values = dense<[4, 9]> : tensor<2xindex>}> : () -> !tosa.shape<2>
+    %1 = "tosa.const_shape"() <{values = dense<[5, 19]> : tensor<2xindex>}> : () -> !tosa.shape<2>
+    %2 = "tosa.concat_shape"(%0, %1) : (!tosa.shape<2>, !tosa.shape<2>) -> !tosa.shape<4>
+    "func.return"(%2) : (!tosa.shape<4>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept concat_shape_accept_1 {
+            input: r#"func.func @test_concat_shape_rank6() -> !tosa.shape<12> {
+  %a = tosa.const_shape {values = dense<[1, 2, 3, 4, 5, 6]> : tensor<6xindex>} : () -> !tosa.shape<6>
+  %b = tosa.const_shape {values = dense<[7, 8, 9, 10, 11, 12]> : tensor<6xindex>} : () -> !tosa.shape<6>
+  %c = tosa.concat_shape %a, %b : (!tosa.shape<6>, !tosa.shape<6>) -> !tosa.shape<12>
+  return %c : !tosa.shape<12>
+}
+"#,
+            custom: r#"module {
+  func.func @test_concat_shape_rank6() -> !tosa.shape<12> {
+    %0 = tosa.const_shape  {values = dense<[1, 2, 3, 4, 5, 6]> : tensor<6xindex>} : () -> !tosa.shape<6>
+    %1 = tosa.const_shape  {values = dense<[7, 8, 9, 10, 11, 12]> : tensor<6xindex>} : () -> !tosa.shape<6>
+    %2 = tosa.concat_shape %0, %1 : (!tosa.shape<6>, !tosa.shape<6>) -> !tosa.shape<12>
+    return %2 : !tosa.shape<12>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> !tosa.shape<12>, sym_name = "test_concat_shape_rank6"}> ({
+    %0 = "tosa.const_shape"() <{values = dense<[1, 2, 3, 4, 5, 6]> : tensor<6xindex>}> : () -> !tosa.shape<6>
+    %1 = "tosa.const_shape"() <{values = dense<[7, 8, 9, 10, 11, 12]> : tensor<6xindex>}> : () -> !tosa.shape<6>
+    %2 = "tosa.concat_shape"(%0, %1) : (!tosa.shape<6>, !tosa.shape<6>) -> !tosa.shape<12>
+    "func.return"(%2) : (!tosa.shape<12>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept concat_shape_accept_2 {
+            input: r#"func.func @test_concat_shape() -> !tosa.shape<5> {
+  %0 = tosa.const_shape {values = dense<[10]> : tensor<1xindex>} : () -> !tosa.shape<1>
+  %1 = tosa.const_shape {values = dense<[10, 15]> : tensor<2xindex>} : () -> !tosa.shape<2>
+  %2 = tosa.const_shape {values = dense<[5, 2]> : tensor<2xindex>} : () -> !tosa.shape<2>
+  %3 = tosa.concat_shape %0, %1, %2 : (!tosa.shape<1>, !tosa.shape<2>, !tosa.shape<2>) -> !tosa.shape<5>
+  return %3 : !tosa.shape<5>
+}
+"#,
+            custom: r#"module {
+  func.func @test_concat_shape() -> !tosa.shape<5> {
+    %0 = tosa.const_shape  {values = dense<10> : tensor<1xindex>} : () -> !tosa.shape<1>
+    %1 = tosa.const_shape  {values = dense<[10, 15]> : tensor<2xindex>} : () -> !tosa.shape<2>
+    %2 = tosa.const_shape  {values = dense<[5, 2]> : tensor<2xindex>} : () -> !tosa.shape<2>
+    %3 = tosa.concat_shape %0, %1, %2 : (!tosa.shape<1>, !tosa.shape<2>, !tosa.shape<2>) -> !tosa.shape<5>
+    return %3 : !tosa.shape<5>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> !tosa.shape<5>, sym_name = "test_concat_shape"}> ({
+    %0 = "tosa.const_shape"() <{values = dense<10> : tensor<1xindex>}> : () -> !tosa.shape<1>
+    %1 = "tosa.const_shape"() <{values = dense<[10, 15]> : tensor<2xindex>}> : () -> !tosa.shape<2>
+    %2 = "tosa.const_shape"() <{values = dense<[5, 2]> : tensor<2xindex>}> : () -> !tosa.shape<2>
+    %3 = "tosa.concat_shape"(%0, %1, %2) : (!tosa.shape<1>, !tosa.shape<2>, !tosa.shape<2>) -> !tosa.shape<5>
+    "func.return"(%3) : (!tosa.shape<5>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify concat_shape_reject_verify_3 {
+            input: r#"func.func @test_concat_shape_no_inputs() -> !tosa.shape<0> {
+  %0 = tosa.concat_shape {} : () -> !tosa.shape<0>
+  return %0 : !tosa.shape<0>
+}
+"#,
+            error: r#"'tosa.concat_shape' op requires at least one input shape"#,
+        }
+        reject_verify concat_shape_reject_verify_4 {
+            input: r#"func.func @test_concat_shape_rank_0() -> !tosa.shape<0> {
+  %0 = tosa.const_shape {values = dense<[]> : tensor<0xindex>} : () -> !tosa.shape<0>
+  %1 = tosa.const_shape {values = dense<[]> : tensor<0xindex>} : () -> !tosa.shape<0>
+  %2 = tosa.const_shape {values = dense<[]> : tensor<0xindex>} : () -> !tosa.shape<0>
+  %3 = tosa.concat_shape %0, %1, %2 : (!tosa.shape<0>, !tosa.shape<0>, !tosa.shape<0>) -> !tosa.shape<0>
+  return %3 : !tosa.shape<0>
+}
+"#,
+            error: r#"'tosa.concat_shape' op requires all inputs shapes have a rank greater than 0"#,
+        }
+    }
+}

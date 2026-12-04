@@ -180,3 +180,406 @@ pub use r#yield::*;
     dependents = ["llvm"]
 )]
 pub struct OmpDialect;
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept omp_combined_0 {
+            input: r#"llvm.func @cancel_parallel() {
+  omp.parallel {
+    omp.cancel cancellation_construct_type(parallel)
+    omp.terminator
+  }
+  llvm.return
+}
+
+llvm.func @cancel_parallel_if(%arg0 : i1) {
+  omp.parallel {
+    omp.cancel cancellation_construct_type(parallel) if(%arg0)
+    omp.terminator
+  }
+  llvm.return
+}
+
+llvm.func @cancel_sections_if(%cond : i1) {
+  omp.sections {
+    omp.section {
+      omp.cancel cancellation_construct_type(sections) if(%cond)
+      omp.terminator
+    }
+    omp.terminator
+  }
+  llvm.return
+}
+
+llvm.func @cancel_wsloop_if(%lb : i32, %ub : i32, %step : i32, %cond : i1) {
+  omp.wsloop {
+    omp.loop_nest (%iv) : i32 = (%lb) to (%ub) step (%step) {
+      omp.cancel cancellation_construct_type(loop) if(%cond)
+      omp.yield
+    }
+  }
+  llvm.return
+}
+
+omp.private {type = firstprivate} @i32_priv : i32 copy {
+^bb0(%arg0: !llvm.ptr, %arg1: !llvm.ptr):
+  %0 = llvm.load %arg0 : !llvm.ptr -> i32
+  llvm.store %0, %arg1 : i32, !llvm.ptr
+  omp.yield(%arg1 : !llvm.ptr)
+}
+
+llvm.func @do_something(!llvm.ptr)
+
+llvm.func @cancel_taskgroup(%arg0: !llvm.ptr) {
+  omp.taskgroup {
+    omp.task private(@i32_priv %arg0 -> %arg1 : !llvm.ptr) {
+      omp.cancel cancellation_construct_type(taskgroup)
+      llvm.call @do_something(%arg1) : (!llvm.ptr) -> ()
+      omp.terminator
+    }
+    omp.terminator
+  }
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @cancel_parallel() {
+    omp.parallel {
+      omp.cancel cancellation_construct_type(parallel)
+      omp.terminator
+    }
+    llvm.return
+  }
+  llvm.func @cancel_parallel_if(%arg0: i1) {
+    omp.parallel {
+      omp.cancel cancellation_construct_type(parallel) if(%arg0)
+      omp.terminator
+    }
+    llvm.return
+  }
+  llvm.func @cancel_sections_if(%arg0: i1) {
+    omp.sections {
+      omp.section {
+        omp.cancel cancellation_construct_type(sections) if(%arg0)
+        omp.terminator
+      }
+      omp.terminator
+    }
+    llvm.return
+  }
+  llvm.func @cancel_wsloop_if(%arg0: i32, %arg1: i32, %arg2: i32, %arg3: i1) {
+    omp.wsloop {
+      omp.loop_nest (%arg4) : i32 = (%arg0) to (%arg1) step (%arg2) {
+        omp.cancel cancellation_construct_type(loop) if(%arg3)
+        omp.yield
+      }
+    }
+    llvm.return
+  }
+  omp.private {type = firstprivate} @i32_priv : i32 copy {
+  ^bb0(%arg0: !llvm.ptr, %arg1: !llvm.ptr):
+    %0 = llvm.load %arg0 : !llvm.ptr -> i32
+    llvm.store %0, %arg1 : i32, !llvm.ptr
+    omp.yield(%arg1 : !llvm.ptr)
+  }
+  llvm.func @do_something(!llvm.ptr)
+  llvm.func @cancel_taskgroup(%arg0: !llvm.ptr) {
+    omp.taskgroup {
+      omp.task private(@i32_priv %arg0 -> %arg1 : !llvm.ptr) {
+        omp.cancel cancellation_construct_type(taskgroup)
+        llvm.call @do_something(%arg1) : (!llvm.ptr) -> ()
+        omp.terminator
+      }
+      omp.terminator
+    }
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "cancel_parallel", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    "omp.parallel"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0>}> ({
+      "omp.cancel"() <{cancel_directive = #omp<cancellationconstructtype parallel>}> : () -> ()
+      "omp.terminator"() : () -> ()
+    }) : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (i1)>, linkage = #llvm.linkage<external>, sym_name = "cancel_parallel_if", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg10: i1):
+    "omp.parallel"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0>}> ({
+      "omp.cancel"(%arg10) <{cancel_directive = #omp<cancellationconstructtype parallel>}> : (i1) -> ()
+      "omp.terminator"() : () -> ()
+    }) : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (i1)>, linkage = #llvm.linkage<external>, sym_name = "cancel_sections_if", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg9: i1):
+    "omp.sections"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0>}> ({
+      "omp.section"() ({
+        "omp.cancel"(%arg9) <{cancel_directive = #omp<cancellationconstructtype sections>}> : (i1) -> ()
+        "omp.terminator"() : () -> ()
+      }) : () -> ()
+      "omp.terminator"() : () -> ()
+    }) : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (i32, i32, i32, i1)>, linkage = #llvm.linkage<external>, sym_name = "cancel_wsloop_if", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg4: i32, %arg5: i32, %arg6: i32, %arg7: i1):
+    "omp.wsloop"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0>}> ({
+      "omp.loop_nest"(%arg4, %arg5, %arg6) ({
+      ^bb0(%arg8: i32):
+        "omp.cancel"(%arg7) <{cancel_directive = #omp<cancellationconstructtype loop>}> : (i1) -> ()
+        "omp.yield"() : () -> ()
+      }) : (i32, i32, i32) -> ()
+    }) : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+  "omp.private"() <{data_sharing_type = #omp<data_sharing_type{type = firstprivate}>, sym_name = "i32_priv", type = i32}> ({
+  }, {
+  ^bb0(%arg2: !llvm.ptr, %arg3: !llvm.ptr):
+    %0 = "llvm.load"(%arg2) <{ordering = 0 : i64}> : (!llvm.ptr) -> i32
+    "llvm.store"(%0, %arg3) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+    "omp.yield"(%arg3) : (!llvm.ptr) -> ()
+  }, {
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr)>, linkage = #llvm.linkage<external>, sym_name = "do_something", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr)>, linkage = #llvm.linkage<external>, sym_name = "cancel_taskgroup", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    "omp.taskgroup"() <{operandSegmentSizes = array<i32: 0, 0, 0>}> ({
+      "omp.task"(%arg0) <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0>, private_syms = [@i32_priv]}> ({
+      ^bb0(%arg1: !llvm.ptr):
+        "omp.cancel"() <{cancel_directive = #omp<cancellationconstructtype taskgroup>}> : () -> ()
+        "llvm.call"(%arg1) <{CConv = #llvm.cconv<ccc>, TailCallKind = #llvm.tailcallkind<none>, callee = @do_something, fastmathFlags = #llvm.fastmath<none>, op_bundle_sizes = array<i32>, operandSegmentSizes = array<i32: 1, 0>}> : (!llvm.ptr) -> ()
+        "omp.terminator"() : () -> ()
+      }) : (!llvm.ptr) -> ()
+      "omp.terminator"() : () -> ()
+    }) : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept omp_combined_1 {
+            input: r#"llvm.func @cancellation_point_parallel() {
+  omp.parallel {
+    omp.cancellation_point cancellation_construct_type(parallel)
+    omp.terminator
+  }
+  llvm.return
+}
+
+llvm.func @cancellation_point_sections() {
+  omp.sections {
+    omp.section {
+      omp.cancellation_point cancellation_construct_type(sections)
+      omp.terminator
+    }
+    omp.terminator
+  }
+  llvm.return
+}
+
+llvm.func @cancellation_point_wsloop(%lb : i32, %ub : i32, %step : i32) {
+  omp.wsloop {
+    omp.loop_nest (%iv) : i32 = (%lb) to (%ub) step (%step) {
+      omp.cancellation_point cancellation_construct_type(loop)
+      omp.yield
+    }
+  }
+  llvm.return
+}
+
+
+llvm.func @cancellation_point_taskgroup() {
+  omp.taskgroup {
+    omp.task {
+      omp.cancellation_point cancellation_construct_type(taskgroup)
+      omp.terminator
+    }
+    omp.terminator
+  }
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @cancellation_point_parallel() {
+    omp.parallel {
+      omp.cancellation_point cancellation_construct_type(parallel)
+      omp.terminator
+    }
+    llvm.return
+  }
+  llvm.func @cancellation_point_sections() {
+    omp.sections {
+      omp.section {
+        omp.cancellation_point cancellation_construct_type(sections)
+        omp.terminator
+      }
+      omp.terminator
+    }
+    llvm.return
+  }
+  llvm.func @cancellation_point_wsloop(%arg0: i32, %arg1: i32, %arg2: i32) {
+    omp.wsloop {
+      omp.loop_nest (%arg3) : i32 = (%arg0) to (%arg1) step (%arg2) {
+        omp.cancellation_point cancellation_construct_type(loop)
+        omp.yield
+      }
+    }
+    llvm.return
+  }
+  llvm.func @cancellation_point_taskgroup() {
+    omp.taskgroup {
+      omp.task {
+        omp.cancellation_point cancellation_construct_type(taskgroup)
+        omp.terminator
+      }
+      omp.terminator
+    }
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "cancellation_point_parallel", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    "omp.parallel"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0>}> ({
+      "omp.cancellation_point"() <{cancel_directive = #omp<cancellationconstructtype parallel>}> : () -> ()
+      "omp.terminator"() : () -> ()
+    }) : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "cancellation_point_sections", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    "omp.sections"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0>}> ({
+      "omp.section"() ({
+        "omp.cancellation_point"() <{cancel_directive = #omp<cancellationconstructtype sections>}> : () -> ()
+        "omp.terminator"() : () -> ()
+      }) : () -> ()
+      "omp.terminator"() : () -> ()
+    }) : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (i32, i32, i32)>, linkage = #llvm.linkage<external>, sym_name = "cancellation_point_wsloop", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: i32, %arg1: i32, %arg2: i32):
+    "omp.wsloop"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0>}> ({
+      "omp.loop_nest"(%arg0, %arg1, %arg2) ({
+      ^bb0(%arg3: i32):
+        "omp.cancellation_point"() <{cancel_directive = #omp<cancellationconstructtype loop>}> : () -> ()
+        "omp.yield"() : () -> ()
+      }) : (i32, i32, i32) -> ()
+    }) : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "cancellation_point_taskgroup", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    "omp.taskgroup"() <{operandSegmentSizes = array<i32: 0, 0, 0>}> ({
+      "omp.task"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+        "omp.cancellation_point"() <{cancel_directive = #omp<cancellationconstructtype taskgroup>}> : () -> ()
+        "omp.terminator"() : () -> ()
+      }) : () -> ()
+      "omp.terminator"() : () -> ()
+    }) : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept omp_combined_2 {
+            input: r#"omp.private {type = private} @_QFEi_private_i32 : i32
+llvm.func @test_teams_distribute_parallel_do_simd() {
+  %0 = llvm.mlir.constant(1 : i64) : i64
+  %1 = llvm.alloca %0 x i32 {bindc_name = "i"} : (i64) -> !llvm.ptr
+  %2 = llvm.mlir.constant(1000 : i32) : i32
+  %3 = llvm.mlir.constant(1 : i32) : i32
+  %4 = llvm.mlir.constant(1 : i64) : i64
+  omp.teams {
+    omp.parallel {
+      omp.distribute {
+        omp.wsloop {
+          omp.simd private(@_QFEi_private_i32 %1 -> %arg0 : !llvm.ptr) {
+            omp.loop_nest (%arg1) : i32 = (%3) to (%2) inclusive step (%3) {
+              llvm.store %arg1, %arg0 : i32, !llvm.ptr
+              omp.yield
+            }
+          } {omp.composite}
+        } {omp.composite}
+      } {omp.composite}
+      omp.terminator
+    } {omp.composite}
+    omp.terminator
+  }
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  omp.private {type = private} @_QFEi_private_i32 : i32
+  llvm.func @test_teams_distribute_parallel_do_simd() {
+    %0 = llvm.mlir.constant(1 : i64) : i64
+    %1 = llvm.alloca %0 x i32 {bindc_name = "i"} : (i64) -> !llvm.ptr
+    %2 = llvm.mlir.constant(1000 : i32) : i32
+    %3 = llvm.mlir.constant(1 : i32) : i32
+    %4 = llvm.mlir.constant(1 : i64) : i64
+    omp.teams {
+      omp.parallel {
+        omp.distribute {
+          omp.wsloop {
+            omp.simd private(@_QFEi_private_i32 %1 -> %arg0 : !llvm.ptr) {
+              omp.loop_nest (%arg1) : i32 = (%3) to (%2) inclusive step (%3) {
+                llvm.store %arg1, %arg0 : i32, !llvm.ptr
+                omp.yield
+              }
+            } {omp.composite}
+          } {omp.composite}
+        } {omp.composite}
+        omp.terminator
+      } {omp.composite}
+      omp.terminator
+    }
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "omp.private"() <{data_sharing_type = #omp<data_sharing_type{type = private}>, sym_name = "_QFEi_private_i32", type = i32}> ({
+  }, {
+  }, {
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "test_teams_distribute_parallel_do_simd", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    %0 = "llvm.mlir.constant"() <{value = 1 : i64}> : () -> i64
+    %1 = "llvm.alloca"(%0) <{elem_type = i32}> {bindc_name = "i"} : (i64) -> !llvm.ptr
+    %2 = "llvm.mlir.constant"() <{value = 1000 : i32}> : () -> i32
+    %3 = "llvm.mlir.constant"() <{value = 1 : i32}> : () -> i32
+    %4 = "llvm.mlir.constant"() <{value = 1 : i64}> : () -> i64
+    "omp.teams"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+      "omp.parallel"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0>}> ({
+        "omp.distribute"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0>}> ({
+          "omp.wsloop"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0>}> ({
+            "omp.simd"(%1) <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 1, 0>, private_syms = [@_QFEi_private_i32]}> ({
+            ^bb0(%arg0: !llvm.ptr):
+              "omp.loop_nest"(%3, %2, %3) <{loop_inclusive}> ({
+              ^bb0(%arg1: i32):
+                "llvm.store"(%arg1, %arg0) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+                "omp.yield"() : () -> ()
+              }) : (i32, i32, i32) -> ()
+            }) {omp.composite} : (!llvm.ptr) -> ()
+          }) {omp.composite} : () -> ()
+        }) {omp.composite} : () -> ()
+        "omp.terminator"() : () -> ()
+      }) {omp.composite} : () -> ()
+      "omp.terminator"() : () -> ()
+    }) : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

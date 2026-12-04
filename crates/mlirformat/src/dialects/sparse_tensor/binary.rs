@@ -123,3 +123,65 @@ pub struct BinaryOp<'a> {
     pub y_ty: Type<'a>,
     pub output: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept binary_accept_0 {
+            input: r#"#SparseMatrix = #sparse_tensor.encoding<{map = (d0, d1) -> (d0 : compressed, d1 : compressed)}>
+
+func.func @sparse_binary(%arg0: f64, %arg1: i64) -> f64 {
+  %cf0 = arith.constant 0.0 : f64
+  %r = sparse_tensor.binary %arg0, %arg1 : f64, i64 to f64
+    overlap={
+      ^bb0(%x: f64, %y: i64):
+        sparse_tensor.yield %x : f64
+    }
+    left=identity
+    right={
+      ^bb0(%y: i64):
+        sparse_tensor.yield %cf0 : f64
+    }
+  return %r : f64
+}
+"#,
+            custom: r#"module {
+  func.func @sparse_binary(%arg0: f64, %arg1: i64) -> f64 {
+    %cst = arith.constant 0.000000e+00 : f64
+    %0 = sparse_tensor.binary %arg0, %arg1 : f64, i64 to f64
+     overlap = {
+    ^bb0(%arg2: f64, %arg3: i64):
+      sparse_tensor.yield %arg2 : f64
+    }
+     left = identity
+     right = {
+    ^bb0(%arg2: i64):
+      sparse_tensor.yield %cst : f64
+    }
+    return %0 : f64
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f64, i64) -> f64, sym_name = "sparse_binary"}> ({
+  ^bb0(%arg0: f64, %arg1: i64):
+    %0 = "arith.constant"() <{value = 0.000000e+00 : f64}> : () -> f64
+    %1 = "sparse_tensor.binary"(%arg0, %arg1) <{left_identity}> ({
+    ^bb0(%arg3: f64, %arg4: i64):
+      "sparse_tensor.yield"(%arg3) : (f64) -> ()
+    }, {
+    }, {
+    ^bb0(%arg2: i64):
+      "sparse_tensor.yield"(%0) : (f64) -> ()
+    }) : (f64, i64) -> f64
+    "func.return"(%1) : (f64) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

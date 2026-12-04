@@ -166,3 +166,90 @@ impl Parse for Func<'_> {
         Self::owned(op, p)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept func_accept_0 {
+            input: r#"gpu.module @kernels {
+  gpu.func @foo() kernel {
+    gpu.return
+  }
+}
+"#,
+            custom: r#"module {
+  gpu.module @kernels {
+    gpu.func @foo() kernel {
+      gpu.return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "kernels"}> ({
+    "gpu.func"() <{function_type = () -> (), kernel}> ({
+      "gpu.return"() : () -> ()
+    }) {sym_name = "foo"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept func_accept_1 {
+            input: r#"gpu.module @test_module {
+  gpu.func @kernel_func() kernel {
+    gpu.return
+  }
+}
+"#,
+            custom: r#"module {
+  gpu.module @test_module {
+    gpu.func @kernel_func() kernel {
+      gpu.return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "test_module"}> ({
+    "gpu.func"() <{function_type = () -> (), kernel}> ({
+      "gpu.return"() : () -> ()
+    }) {sym_name = "kernel_func"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept func_accept_2 {
+            input: r#"gpu.module @kernel {
+  gpu.func @func_without_any_attr(%arg0 : memref<f32> ) {
+    gpu.return
+  }
+}
+"#,
+            custom: r#"module {
+  gpu.module @kernel {
+    gpu.func @func_without_any_attr(%arg0: memref<f32>) {
+      gpu.return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "kernel"}> ({
+    "gpu.func"() <{function_type = (memref<f32>) -> ()}> ({
+    ^bb0(%arg0: memref<f32>):
+      "gpu.return"() : () -> ()
+    }) {sym_name = "func_without_any_attr"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

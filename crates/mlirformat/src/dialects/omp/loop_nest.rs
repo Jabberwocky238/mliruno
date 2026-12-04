@@ -56,3 +56,125 @@ pub struct LoopNestOp<'a> {
     pub region: RegionId,
     pub loop_lower_bounds_ty: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept loop_nest_accept_0 {
+            input: r#"llvm.func @distribute_dist_schedule(%lb : i32, %ub : i32, %step : i32, %x : i32) {
+  omp.distribute dist_schedule_static {
+    omp.loop_nest (%iv) : i32 = (%lb) to (%ub) step (%step) {
+      omp.yield
+    }
+  }
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @distribute_dist_schedule(%arg0: i32, %arg1: i32, %arg2: i32, %arg3: i32) {
+    omp.distribute dist_schedule_static {
+      omp.loop_nest (%arg4) : i32 = (%arg0) to (%arg1) step (%arg2) {
+        omp.yield
+      }
+    }
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (i32, i32, i32, i32)>, linkage = #llvm.linkage<external>, sym_name = "distribute_dist_schedule", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: i32, %arg1: i32, %arg2: i32, %arg3: i32):
+    "omp.distribute"() <{dist_schedule_static, operandSegmentSizes = array<i32: 0, 0, 0, 0>}> ({
+      "omp.loop_nest"(%arg0, %arg1, %arg2) ({
+      ^bb0(%arg4: i32):
+        "omp.yield"() : () -> ()
+      }) : (i32, i32, i32) -> ()
+    }) : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept loop_nest_accept_1 {
+            input: r#"func.func @omp_distribute(%arg0 : index) -> () {
+  omp.distribute dist_schedule_static dist_schedule_chunk_size(%arg0 : index) {
+    omp.loop_nest (%iv) : index = (%arg0) to (%arg0) step (%arg0) {
+      omp.yield
+    }
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @omp_distribute(%arg0: index) {
+    omp.distribute dist_schedule_static dist_schedule_chunk_size(%arg0 : index) {
+      omp.loop_nest (%arg1) : index = (%arg0) to (%arg0) step (%arg0) {
+        omp.yield
+      }
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index) -> (), sym_name = "omp_distribute"}> ({
+  ^bb0(%arg0: index):
+    "omp.distribute"(%arg0) <{dist_schedule_static, operandSegmentSizes = array<i32: 0, 0, 1, 0>}> ({
+      "omp.loop_nest"(%arg0, %arg0, %arg0) ({
+      ^bb0(%arg1: index):
+        "omp.yield"() : () -> ()
+      }) : (index, index, index) -> ()
+    }) : (index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept loop_nest_accept_2 {
+            input: r#"func.func @omp_ordered(%arg0 : index) -> () {
+  omp.wsloop ordered(1) {
+    omp.loop_nest (%iv) : index = (%arg0) to (%arg0) step (%arg0) {
+      omp.ordered depend_vec(%arg0 : index) {doacross_num_loops = 1 : i64}
+      omp.yield
+    }
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @omp_ordered(%arg0: index) {
+    omp.wsloop ordered(1) {
+      omp.loop_nest (%arg1) : index = (%arg0) to (%arg0) step (%arg0) {
+        omp.ordered depend_vec(%arg0 : index) {doacross_num_loops = 1 : i64}
+        omp.yield
+      }
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index) -> (), sym_name = "omp_ordered"}> ({
+  ^bb0(%arg0: index):
+    "omp.wsloop"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0>, ordered = 1 : i64}> ({
+      "omp.loop_nest"(%arg0, %arg0, %arg0) ({
+      ^bb0(%arg1: index):
+        "omp.ordered"(%arg0) <{doacross_num_loops = 1 : i64}> : (index) -> ()
+        "omp.yield"() : () -> ()
+      }) : (index, index, index) -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

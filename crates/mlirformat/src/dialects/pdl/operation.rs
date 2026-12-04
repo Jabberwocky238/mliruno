@@ -115,3 +115,148 @@ pub struct OperationOp<'a> {
     #[dtype(is = "!pdl.operation")]
     pub op: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept operation_accept_0 {
+            input: r#"func.func @foreach(%ops: !pdl.range<operation>) {
+  pdl_interp.foreach %op : !pdl.operation in %ops {
+    %val = pdl_interp.get_result 0 of %op
+    pdl_interp.continue
+  } -> ^end
+
+  ^end:
+    pdl_interp.finalize
+}
+"#,
+            custom: r#"module {
+  func.func @foreach(%arg0: !pdl.range<operation>) {
+    pdl_interp.foreach %arg1 : !pdl.operation in %arg0 {
+      %0 = pdl_interp.get_result 0 of %arg1
+      pdl_interp.continue
+    } -> ^bb1
+  ^bb1:  // pred: ^bb0
+    pdl_interp.finalize
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!pdl.range<operation>) -> (), sym_name = "foreach"}> ({
+  ^bb0(%arg0: !pdl.range<operation>):
+    "pdl_interp.foreach"(%arg0)[^bb1] ({
+    ^bb0(%arg1: !pdl.operation):
+      %0 = "pdl_interp.get_result"(%arg1) <{index = 0 : i32}> : (!pdl.operation) -> !pdl.value
+      "pdl_interp.continue"() : () -> ()
+    }) : (!pdl.range<operation>) -> ()
+  ^bb1:  // pred: ^bb0
+    "pdl_interp.finalize"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept operation_accept_1 {
+            input: r#"func.func @extract(%attrs : !pdl.range<attribute>, %ops : !pdl.range<operation>, %types : !pdl.range<type>, %vals: !pdl.range<value>) {
+  %attr = pdl_interp.extract 0 of %attrs : !pdl.attribute
+
+  %op = pdl_interp.extract 1 of %ops : !pdl.operation
+
+  %type = pdl_interp.extract 2 of %types : !pdl.type
+
+  %val = pdl_interp.extract 3 of %vals : !pdl.value
+
+  pdl_interp.finalize
+}
+"#,
+            custom: r#"module {
+  func.func @extract(%arg0: !pdl.range<attribute>, %arg1: !pdl.range<operation>, %arg2: !pdl.range<type>, %arg3: !pdl.range<value>) {
+    %0 = pdl_interp.extract 0 of %arg0 : !pdl.attribute
+    %1 = pdl_interp.extract 1 of %arg1 : !pdl.operation
+    %2 = pdl_interp.extract 2 of %arg2 : !pdl.type
+    %3 = pdl_interp.extract 3 of %arg3 : !pdl.value
+    pdl_interp.finalize
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!pdl.range<attribute>, !pdl.range<operation>, !pdl.range<type>, !pdl.range<value>) -> (), sym_name = "extract"}> ({
+  ^bb0(%arg0: !pdl.range<attribute>, %arg1: !pdl.range<operation>, %arg2: !pdl.range<type>, %arg3: !pdl.range<value>):
+    %0 = "pdl_interp.extract"(%arg0) <{index = 0 : i32}> : (!pdl.range<attribute>) -> !pdl.attribute
+    %1 = "pdl_interp.extract"(%arg1) <{index = 1 : i32}> : (!pdl.range<operation>) -> !pdl.operation
+    %2 = "pdl_interp.extract"(%arg2) <{index = 2 : i32}> : (!pdl.range<type>) -> !pdl.type
+    %3 = "pdl_interp.extract"(%arg3) <{index = 3 : i32}> : (!pdl.range<value>) -> !pdl.value
+    "pdl_interp.finalize"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept operation_accept_2 {
+            input: r#"module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%root: !transform.any_op) {
+    transform.with_pdl_patterns %root : !transform.any_op {
+    ^bb0(%arg0: !transform.any_op):
+      pdl.pattern @func_return : benefit(1) {
+        %0 = pdl.operation "func.return"
+        pdl.rewrite %0 with "transform.dialect"
+      }
+
+      sequence %arg0 : !transform.any_op failures(propagate) {
+      ^bb1(%arg1: !transform.any_op):
+        %0 = pdl_match @func_return in %arg1 : (!transform.any_op) -> !transform.op<"func.return">
+        transform.debug.emit_remark_at %0, "matched" : !transform.op<"func.return">
+      }
+    }
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg0: !transform.any_op) {
+    transform.with_pdl_patterns %arg0 : !transform.any_op {
+    ^bb0(%arg1: !transform.any_op):
+      pdl.pattern @func_return : benefit(1) {
+        %0 = operation "func.return" 
+        rewrite %0 with "transform.dialect"
+      }
+      sequence %arg1 : !transform.any_op failures(propagate) {
+      ^bb0(%arg2: !transform.any_op):
+        %0 = pdl_match @func_return in %arg2 : (!transform.any_op) -> !transform.op<"func.return">
+        transform.debug.emit_remark_at %0, "matched" : !transform.op<"func.return">
+      }
+    }
+    transform.yield 
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "transform.named_sequence"() <{function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+  ^bb0(%arg0: !transform.any_op):
+    "transform.with_pdl_patterns"(%arg0) ({
+    ^bb0(%arg1: !transform.any_op):
+      "pdl.pattern"() <{benefit = 1 : i16, sym_name = "func_return"}> ({
+        %1 = "pdl.operation"() <{attributeValueNames = [], opName = "func.return", operandSegmentSizes = array<i32: 0, 0, 0>}> : () -> !pdl.operation
+        "pdl.rewrite"(%1) <{name = "transform.dialect", operandSegmentSizes = array<i32: 1, 0>}> ({
+        }) : (!pdl.operation) -> ()
+      }) : () -> ()
+      "transform.sequence"(%arg1) <{failure_propagation_mode = 1 : i32, operandSegmentSizes = array<i32: 1, 0>}> ({
+      ^bb0(%arg2: !transform.any_op):
+        %0 = "transform.pdl_match"(%arg2) <{pattern_name = @func_return}> : (!transform.any_op) -> !transform.op<"func.return">
+        "transform.debug.emit_remark_at"(%0) <{message = "matched"}> : (!transform.op<"func.return">) -> ()
+        "transform.yield"() : () -> ()
+      }) : (!transform.any_op) -> ()
+    }) : (!transform.any_op) -> ()
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+}) {transform.with_named_sequence} : () -> ()
+
+"#,
+        }
+    }
+}

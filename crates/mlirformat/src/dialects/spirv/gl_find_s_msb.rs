@@ -19,3 +19,57 @@ pub struct GLFindSMsbOp<'a> {
     pub operand: ValueId,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept gl_findsmsb_accept_0 {
+            input: r#"func.func @findsmsb_scalar(%arg0 : i32) -> () {
+  %2 = spirv.GL.FindSMsb %arg0 : i32
+  return
+}
+
+func.func @findsmsb_vector(%arg0 : vector<3xi32>) -> () {
+  %2 = spirv.GL.FindSMsb %arg0 : vector<3xi32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @findsmsb_scalar(%arg0: i32) {
+    %0 = spirv.GL.FindSMsb %arg0 : i32
+    return
+  }
+  func.func @findsmsb_vector(%arg0: vector<3xi32>) {
+    %0 = spirv.GL.FindSMsb %arg0 : vector<3xi32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32) -> (), sym_name = "findsmsb_scalar"}> ({
+  ^bb0(%arg1: i32):
+    %1 = "spirv.GL.FindSMsb"(%arg1) : (i32) -> i32
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<3xi32>) -> (), sym_name = "findsmsb_vector"}> ({
+  ^bb0(%arg0: vector<3xi32>):
+    %0 = "spirv.GL.FindSMsb"(%arg0) : (vector<3xi32>) -> vector<3xi32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify gl_findsmsb_reject_verify_1 {
+            input: r#"func.func @findsmsb_error_scalar_i64(%arg0 : i64) -> () {
+  %2 = spirv.GL.FindSMsb %arg0 : i64
+  return
+}
+"#,
+            error: r#"'spirv.GL.FindSMsb' op operand #0 must be Int32 or fixed-length vector of Int32 values of length 2/3/4/8/16 of ranks 1, but got 'i64'"#,
+        }
+    }
+}

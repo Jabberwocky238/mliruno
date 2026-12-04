@@ -38,3 +38,38 @@ pub struct ScalableInsertOp<'a> {
     pub value_to_store_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept scalable_insert_accept_0 {
+            input: r#"func.func @scalable_insert(%sub: vector<4xf32>, %dsv: vector<[4]xf32>) -> vector<[4]xf32> {
+  %0 = vector.scalable.insert %sub, %dsv[0] : vector<4xf32> into vector<[4]xf32>
+  %1 = vector.scalable.insert %sub, %0[4] : vector<4xf32> into vector<[4]xf32>
+  return %1 : vector<[4]xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @scalable_insert(%arg0: vector<4xf32>, %arg1: vector<[4]xf32>) -> vector<[4]xf32> {
+    %0 = vector.scalable.insert %arg0, %arg1[0] : vector<4xf32> into vector<[4]xf32>
+    %1 = vector.scalable.insert %arg0, %0[4] : vector<4xf32> into vector<[4]xf32>
+    return %1 : vector<[4]xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<4xf32>, vector<[4]xf32>) -> vector<[4]xf32>, sym_name = "scalable_insert"}> ({
+  ^bb0(%arg0: vector<4xf32>, %arg1: vector<[4]xf32>):
+    %0 = "vector.scalable.insert"(%arg0, %arg1) <{pos = 0 : i64}> : (vector<4xf32>, vector<[4]xf32>) -> vector<[4]xf32>
+    %1 = "vector.scalable.insert"(%arg0, %0) <{pos = 4 : i64}> : (vector<4xf32>, vector<[4]xf32>) -> vector<[4]xf32>
+    "func.return"(%1) : (vector<[4]xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

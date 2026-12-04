@@ -71,3 +71,89 @@ impl Parse for PrefetchOp<'_> {
         Self::owned(op, p)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept prefetch_accept_0 {
+            input: r#"func.func @prefetch_from_memref(%input: memref<4x8xf32>, %row: index, %col: index) {
+  memref.prefetch %input[%row, %col], read, locality<3>, data : memref<4x8xf32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @prefetch_from_memref(%arg0: memref<4x8xf32>, %arg1: index, %arg2: index) {
+    memref.prefetch %arg0[%arg1, %arg2], read, locality<3>, data : memref<4x8xf32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<4x8xf32>, index, index) -> (), sym_name = "prefetch_from_memref"}> ({
+  ^bb0(%arg0: memref<4x8xf32>, %arg1: index, %arg2: index):
+    "memref.prefetch"(%arg0, %arg1, %arg2) <{isDataCache = true, isWrite = false, localityHint = 3 : i32}> : (memref<4x8xf32>, index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept prefetch_accept_1 {
+            input: r#"func.func @func_with_prefetch(%arg0: memref<4x8xf32>) {
+  %c0 = arith.constant 0 : index
+  memref.prefetch %arg0[%c0, %c0], read, locality<1>, data : memref<4x8xf32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @func_with_prefetch(%arg0: memref<4x8xf32>) {
+    %c0 = arith.constant 0 : index
+    memref.prefetch %arg0[%c0, %c0], read, locality<1>, data : memref<4x8xf32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<4x8xf32>) -> (), sym_name = "func_with_prefetch"}> ({
+  ^bb0(%arg0: memref<4x8xf32>):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    "memref.prefetch"(%arg0, %0, %0) <{isDataCache = true, isWrite = false, localityHint = 1 : i32}> : (memref<4x8xf32>, index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept prefetch_accept_2 {
+            input: r#"func.func @fold_prefetch_expand_shape(%src: memref<32xf32>, %i0: index, %i1: index) {
+  %expand = memref.expand_shape %src [[0, 1]] output_shape [4, 8] : memref<32xf32> into memref<4x8xf32>
+  memref.prefetch %expand[%i0, %i1], read, locality<2>, data : memref<4x8xf32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @fold_prefetch_expand_shape(%arg0: memref<32xf32>, %arg1: index, %arg2: index) {
+    %expand_shape = memref.expand_shape %arg0 [[0, 1]] output_shape [4, 8] : memref<32xf32> into memref<4x8xf32>
+    memref.prefetch %expand_shape[%arg1, %arg2], read, locality<2>, data : memref<4x8xf32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<32xf32>, index, index) -> (), sym_name = "fold_prefetch_expand_shape"}> ({
+  ^bb0(%arg0: memref<32xf32>, %arg1: index, %arg2: index):
+    %0 = "memref.expand_shape"(%arg0) <{reassociation = [[0, 1]], static_output_shape = array<i64: 4, 8>}> : (memref<32xf32>) -> memref<4x8xf32>
+    "memref.prefetch"(%0, %arg1, %arg2) <{isDataCache = true, isWrite = false, localityHint = 2 : i32}> : (memref<4x8xf32>, index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

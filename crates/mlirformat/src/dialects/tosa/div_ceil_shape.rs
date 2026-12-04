@@ -17,3 +17,98 @@ pub struct DivCeilShapeOp<'a> {
     #[dtype(strip = "tosa.shape")]
     pub output: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept div_ceil_shape_accept_0 {
+            input: r#"func.func @test_div_ceil_shape() -> !tosa.shape<4> {
+  %a = tosa.const_shape {values = dense<[5, 7, 10, 1]> : tensor<4xindex>} : () -> !tosa.shape<4>
+  %b = tosa.const_shape {values = dense<[2, 3, 4, 3]> : tensor<4xindex>} : () -> !tosa.shape<4>
+  %c = tosa.div_ceil_shape %a, %b : (!tosa.shape<4>, !tosa.shape<4>) -> !tosa.shape<4>
+  return %c : !tosa.shape<4>
+}
+"#,
+            custom: r#"module {
+  func.func @test_div_ceil_shape() -> !tosa.shape<4> {
+    %0 = tosa.const_shape  {values = dense<[5, 7, 10, 1]> : tensor<4xindex>} : () -> !tosa.shape<4>
+    %1 = tosa.const_shape  {values = dense<[2, 3, 4, 3]> : tensor<4xindex>} : () -> !tosa.shape<4>
+    %2 = tosa.div_ceil_shape %0, %1 : (!tosa.shape<4>, !tosa.shape<4>) -> !tosa.shape<4>
+    return %2 : !tosa.shape<4>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> !tosa.shape<4>, sym_name = "test_div_ceil_shape"}> ({
+    %0 = "tosa.const_shape"() <{values = dense<[5, 7, 10, 1]> : tensor<4xindex>}> : () -> !tosa.shape<4>
+    %1 = "tosa.const_shape"() <{values = dense<[2, 3, 4, 3]> : tensor<4xindex>}> : () -> !tosa.shape<4>
+    %2 = "tosa.div_ceil_shape"(%0, %1) : (!tosa.shape<4>, !tosa.shape<4>) -> !tosa.shape<4>
+    "func.return"(%2) : (!tosa.shape<4>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept div_ceil_shape_accept_1 {
+            input: r#"func.func @test_fold_div_ceil_shape() -> !tosa.shape<6> {
+  %a = tosa.const_shape {values = dense<[2, 7, 11, 22, 47, 46]> : tensor<6xindex>} : () -> !tosa.shape<6>
+  %b = tosa.const_shape {values = dense<[1, 2, 2, 3, 5, 4]> : tensor<6xindex>} : () -> !tosa.shape<6>
+  %c = tosa.div_ceil_shape %a, %b : (!tosa.shape<6>, !tosa.shape<6>) -> !tosa.shape<6>
+  return %c : !tosa.shape<6>
+}
+"#,
+            custom: r#"module {
+  func.func @test_fold_div_ceil_shape() -> !tosa.shape<6> {
+    %0 = tosa.const_shape  {values = dense<[2, 7, 11, 22, 47, 46]> : tensor<6xindex>} : () -> !tosa.shape<6>
+    %1 = tosa.const_shape  {values = dense<[1, 2, 2, 3, 5, 4]> : tensor<6xindex>} : () -> !tosa.shape<6>
+    %2 = tosa.div_ceil_shape %0, %1 : (!tosa.shape<6>, !tosa.shape<6>) -> !tosa.shape<6>
+    return %2 : !tosa.shape<6>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> !tosa.shape<6>, sym_name = "test_fold_div_ceil_shape"}> ({
+    %0 = "tosa.const_shape"() <{values = dense<[2, 7, 11, 22, 47, 46]> : tensor<6xindex>}> : () -> !tosa.shape<6>
+    %1 = "tosa.const_shape"() <{values = dense<[1, 2, 2, 3, 5, 4]> : tensor<6xindex>}> : () -> !tosa.shape<6>
+    %2 = "tosa.div_ceil_shape"(%0, %1) : (!tosa.shape<6>, !tosa.shape<6>) -> !tosa.shape<6>
+    "func.return"(%2) : (!tosa.shape<6>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept div_ceil_shape_accept_2 {
+            input: r#"func.func @test_no_fold_div_ceil_shape_negative_input() -> !tosa.shape<6> {
+  %a = tosa.const_shape {values = dense<[2, 7, 11, 22, 47, -7]> : tensor<6xindex>} : () -> !tosa.shape<6>
+  %b = tosa.const_shape {values = dense<[1, 2, 2, 3, 5, 2]> : tensor<6xindex>} : () -> !tosa.shape<6>
+  %c = tosa.div_ceil_shape %a, %b : (!tosa.shape<6>, !tosa.shape<6>) -> !tosa.shape<6>
+  return %c : !tosa.shape<6>
+}
+"#,
+            custom: r#"module {
+  func.func @test_no_fold_div_ceil_shape_negative_input() -> !tosa.shape<6> {
+    %0 = tosa.const_shape  {values = dense<[2, 7, 11, 22, 47, -7]> : tensor<6xindex>} : () -> !tosa.shape<6>
+    %1 = tosa.const_shape  {values = dense<[1, 2, 2, 3, 5, 2]> : tensor<6xindex>} : () -> !tosa.shape<6>
+    %2 = tosa.div_ceil_shape %0, %1 : (!tosa.shape<6>, !tosa.shape<6>) -> !tosa.shape<6>
+    return %2 : !tosa.shape<6>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> !tosa.shape<6>, sym_name = "test_no_fold_div_ceil_shape_negative_input"}> ({
+    %0 = "tosa.const_shape"() <{values = dense<[2, 7, 11, 22, 47, -7]> : tensor<6xindex>}> : () -> !tosa.shape<6>
+    %1 = "tosa.const_shape"() <{values = dense<[1, 2, 2, 3, 5, 2]> : tensor<6xindex>}> : () -> !tosa.shape<6>
+    %2 = "tosa.div_ceil_shape"(%0, %1) : (!tosa.shape<6>, !tosa.shape<6>) -> !tosa.shape<6>
+    "func.return"(%2) : (!tosa.shape<6>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

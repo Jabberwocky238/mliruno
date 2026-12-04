@@ -97,3 +97,243 @@ pub use view::*;
     materializer
 )]
 pub struct MemrefDialect;
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept memref_combined_0 {
+            input: r#"memref.global @global_for_private_unused : memref<f32> = dense<0.0>
+
+acc.private.recipe @private_recipe_unused : memref<f32> init {
+^bb0(%arg0: memref<f32>):
+  %0 = memref.alloc() : memref<f32>
+  %global_addr = memref.get_global @global_for_private_unused : memref<f32>
+  %global_val = memref.load %global_addr[] : memref<f32>
+  memref.store %global_val, %0[] : memref<f32>
+  acc.yield %0 : memref<f32>
+} destroy {
+^bb0(%arg0: memref<f32>):
+  memref.dealloc %arg0 : memref<f32>
+  acc.terminator
+}
+
+func.func @test_private_recipe_not_referenced() {
+  %var = memref.alloc() : memref<f32>
+  acc.parallel {
+    %load = memref.load %var[] : memref<f32>
+    acc.yield
+  }
+  memref.dealloc %var : memref<f32>
+  return
+}
+"#,
+            custom: r#"module {
+  memref.global @global_for_private_unused : memref<f32> = dense<0.000000e+00>
+  acc.private.recipe @private_recipe_unused : memref<f32> init {
+  ^bb0(%arg0: memref<f32>):
+    %alloc = memref.alloc() : memref<f32>
+    %0 = memref.get_global @global_for_private_unused : memref<f32>
+    %1 = memref.load %0[] : memref<f32>
+    memref.store %1, %alloc[] : memref<f32>
+    acc.yield %alloc : memref<f32>
+  } destroy {
+  ^bb0(%arg0: memref<f32>):
+    memref.dealloc %arg0 : memref<f32>
+    acc.terminator
+  }
+  func.func @test_private_recipe_not_referenced() {
+    %alloc = memref.alloc() : memref<f32>
+    acc.parallel {
+      %0 = memref.load %alloc[] : memref<f32>
+      acc.yield
+    }
+    memref.dealloc %alloc : memref<f32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "memref.global"() <{initial_value = dense<0.000000e+00> : tensor<f32>, sym_name = "global_for_private_unused", type = memref<f32>}> : () -> ()
+  "acc.private.recipe"() <{sym_name = "private_recipe_unused", type = memref<f32>}> ({
+  ^bb0(%arg1: memref<f32>):
+    %2 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<f32>
+    %3 = "memref.get_global"() <{name = @global_for_private_unused}> : () -> memref<f32>
+    %4 = "memref.load"(%3) : (memref<f32>) -> f32
+    "memref.store"(%4, %2) : (f32, memref<f32>) -> ()
+    "acc.yield"(%2) : (memref<f32>) -> ()
+  }, {
+  ^bb0(%arg0: memref<f32>):
+    "memref.dealloc"(%arg0) : (memref<f32>) -> ()
+    "acc.terminator"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = () -> (), sym_name = "test_private_recipe_not_referenced"}> ({
+    %0 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<f32>
+    "acc.parallel"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+      %1 = "memref.load"(%0) : (memref<f32>) -> f32
+      "acc.yield"() : () -> ()
+    }) : () -> ()
+    "memref.dealloc"(%0) : (memref<f32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept memref_combined_1 {
+            input: r#"memref.global @global_for_private : memref<f32> = dense<0.0>
+
+acc.private.recipe @private_recipe_with_global : memref<f32> init {
+^bb0(%arg0: memref<f32>):
+  %0 = memref.alloc() : memref<f32>
+  %global_addr = memref.get_global @global_for_private : memref<f32>
+  %global_val = memref.load %global_addr[] : memref<f32>
+  memref.store %global_val, %0[] : memref<f32>
+  acc.yield %0 : memref<f32>
+} destroy {
+^bb0(%arg0: memref<f32>):
+  memref.dealloc %arg0 : memref<f32>
+  acc.terminator
+}
+
+func.func @test_private_recipe_referenced() {
+  %var = memref.alloc() : memref<f32>
+  %priv = acc.private varPtr(%var : memref<f32>) recipe(@private_recipe_with_global) -> memref<f32>
+  acc.parallel private(%priv : memref<f32>) {
+    %load = memref.load %var[] : memref<f32>
+    acc.yield
+  }
+  memref.dealloc %var : memref<f32>
+  return
+}
+"#,
+            custom: r#"module {
+  memref.global @global_for_private : memref<f32> = dense<0.000000e+00>
+  acc.private.recipe @private_recipe_with_global : memref<f32> init {
+  ^bb0(%arg0: memref<f32>):
+    %alloc = memref.alloc() : memref<f32>
+    %0 = memref.get_global @global_for_private : memref<f32>
+    %1 = memref.load %0[] : memref<f32>
+    memref.store %1, %alloc[] : memref<f32>
+    acc.yield %alloc : memref<f32>
+  } destroy {
+  ^bb0(%arg0: memref<f32>):
+    memref.dealloc %arg0 : memref<f32>
+    acc.terminator
+  }
+  func.func @test_private_recipe_referenced() {
+    %alloc = memref.alloc() : memref<f32>
+    %0 = acc.private varPtr(%alloc : memref<f32>) recipe(@private_recipe_with_global) -> memref<f32>
+    acc.parallel private(%0 : memref<f32>) {
+      %1 = memref.load %alloc[] : memref<f32>
+      acc.yield
+    }
+    memref.dealloc %alloc : memref<f32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "memref.global"() <{initial_value = dense<0.000000e+00> : tensor<f32>, sym_name = "global_for_private", type = memref<f32>}> : () -> ()
+  "acc.private.recipe"() <{sym_name = "private_recipe_with_global", type = memref<f32>}> ({
+  ^bb0(%arg1: memref<f32>):
+    %3 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<f32>
+    %4 = "memref.get_global"() <{name = @global_for_private}> : () -> memref<f32>
+    %5 = "memref.load"(%4) : (memref<f32>) -> f32
+    "memref.store"(%5, %3) : (f32, memref<f32>) -> ()
+    "acc.yield"(%3) : (memref<f32>) -> ()
+  }, {
+  ^bb0(%arg0: memref<f32>):
+    "memref.dealloc"(%arg0) : (memref<f32>) -> ()
+    "acc.terminator"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = () -> (), sym_name = "test_private_recipe_referenced"}> ({
+    %0 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<f32>
+    %1 = "acc.private"(%0) <{dataClause = #acc<data_clause acc_private>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, recipe = @private_recipe_with_global, structured = true, varType = f32}> : (memref<f32>) -> memref<f32>
+    "acc.parallel"(%1) <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0>}> ({
+      %2 = "memref.load"(%0) : (memref<f32>) -> f32
+      "acc.yield"() : () -> ()
+    }) : (memref<f32>) -> ()
+    "memref.dealloc"(%0) : (memref<f32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept memref_combined_2 {
+            input: r#"func.func private @test_users_in_different_blocks_linalig_generic(%arg0: memref<1x20x20xf32, 1>) -> (memref<1x32x32xf32, 1>) {
+  %cst = arith.constant 0.000000e+00 : f32
+  %c0 = arith.constant 0 : index
+  %alloc = memref.alloc() {alignment = 64 : i64} : memref<1x32x32xf32, 1>
+  %subview = memref.subview %alloc[0, 0, 0] [1, 20, 20] [1, 1, 1] : memref<1x32x32xf32, 1> to memref<1x20x20xf32, strided<[1024, 32, 1]>, 1>
+  memref.copy %arg0, %subview : memref<1x20x20xf32, 1> to memref<1x20x20xf32, strided<[1024, 32, 1]>, 1>
+  %alloc_0 = memref.alloc() {alignment = 64 : i64} : memref<1x32x32x1xf32, 1>
+  %alloc_1 = memref.alloc() {alignment = 64 : i64} : memref<1x8x32x1x4xf32, 1>
+  linalg.generic {indexing_maps = [affine_map<(d0, d1, d2, d3, d4) -> (d0, d1, d2, d3, d4)>], iterator_types = ["parallel", "parallel", "parallel", "parallel", "parallel"]} outs(%alloc_1 : memref<1x8x32x1x4xf32, 1>) {
+  ^bb0(%out: f32):
+    %0 = linalg.index 0 : index
+    %8 = memref.load %alloc_0[%0, %0, %0, %c0] : memref<1x32x32x1xf32, 1>
+    linalg.yield %8 : f32
+  }
+  %collapse_shape = memref.collapse_shape %alloc_1 [[0, 1], [2], [3], [4]] : memref<1x8x32x1x4xf32, 1> into memref<8x32x1x4xf32, 1>
+  memref.dealloc %alloc_0 : memref<1x32x32x1xf32, 1>
+  memref.dealloc %alloc_1 : memref<1x8x32x1x4xf32, 1>
+  return %alloc : memref<1x32x32xf32, 1>
+}
+"#,
+            custom: r#"#map = affine_map<(d0, d1, d2, d3, d4) -> (d0, d1, d2, d3, d4)>
+module {
+  func.func private @test_users_in_different_blocks_linalig_generic(%arg0: memref<1x20x20xf32, 1>) -> memref<1x32x32xf32, 1> {
+    %cst = arith.constant 0.000000e+00 : f32
+    %c0 = arith.constant 0 : index
+    %alloc = memref.alloc() {alignment = 64 : i64} : memref<1x32x32xf32, 1>
+    %subview = memref.subview %alloc[0, 0, 0] [1, 20, 20] [1, 1, 1] : memref<1x32x32xf32, 1> to memref<1x20x20xf32, strided<[1024, 32, 1]>, 1>
+    memref.copy %arg0, %subview : memref<1x20x20xf32, 1> to memref<1x20x20xf32, strided<[1024, 32, 1]>, 1>
+    %alloc_0 = memref.alloc() {alignment = 64 : i64} : memref<1x32x32x1xf32, 1>
+    %alloc_1 = memref.alloc() {alignment = 64 : i64} : memref<1x8x32x1x4xf32, 1>
+    linalg.generic {indexing_maps = [#map], iterator_types = ["parallel", "parallel", "parallel", "parallel", "parallel"]} outs(%alloc_1 : memref<1x8x32x1x4xf32, 1>) {
+    ^bb0(%out: f32):
+      %0 = linalg.index 0 : index
+      %1 = memref.load %alloc_0[%0, %0, %0, %c0] : memref<1x32x32x1xf32, 1>
+      linalg.yield %1 : f32
+    }
+    %collapse_shape = memref.collapse_shape %alloc_1 [[0, 1], [2], [3], [4]] : memref<1x8x32x1x4xf32, 1> into memref<8x32x1x4xf32, 1>
+    memref.dealloc %alloc_0 : memref<1x32x32x1xf32, 1>
+    memref.dealloc %alloc_1 : memref<1x8x32x1x4xf32, 1>
+    return %alloc : memref<1x32x32xf32, 1>
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2, d3, d4) -> (d0, d1, d2, d3, d4)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (memref<1x20x20xf32, 1>) -> memref<1x32x32xf32, 1>, sym_name = "test_users_in_different_blocks_linalig_generic", sym_visibility = "private"}> ({
+  ^bb0(%arg0: memref<1x20x20xf32, 1>):
+    %0 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+    %1 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %2 = "memref.alloc"() <{alignment = 64 : i64, operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<1x32x32xf32, 1>
+    %3 = "memref.subview"(%2) <{operandSegmentSizes = array<i32: 1, 0, 0, 0>, static_offsets = array<i64: 0, 0, 0>, static_sizes = array<i64: 1, 20, 20>, static_strides = array<i64: 1, 1, 1>}> : (memref<1x32x32xf32, 1>) -> memref<1x20x20xf32, strided<[1024, 32, 1]>, 1>
+    "memref.copy"(%arg0, %3) : (memref<1x20x20xf32, 1>, memref<1x20x20xf32, strided<[1024, 32, 1]>, 1>) -> ()
+    %4 = "memref.alloc"() <{alignment = 64 : i64, operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<1x32x32x1xf32, 1>
+    %5 = "memref.alloc"() <{alignment = 64 : i64, operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<1x8x32x1x4xf32, 1>
+    "linalg.generic"(%5) <{indexing_maps = [#map], iterator_types = [#linalg.iterator_type<parallel>, #linalg.iterator_type<parallel>, #linalg.iterator_type<parallel>, #linalg.iterator_type<parallel>, #linalg.iterator_type<parallel>], operandSegmentSizes = array<i32: 0, 1>}> ({
+    ^bb0(%arg1: f32):
+      %7 = "linalg.index"() <{dim = 0 : i64}> : () -> index
+      %8 = "memref.load"(%4, %7, %7, %7, %1) : (memref<1x32x32x1xf32, 1>, index, index, index, index) -> f32
+      "linalg.yield"(%8) : (f32) -> ()
+    }) : (memref<1x8x32x1x4xf32, 1>) -> ()
+    %6 = "memref.collapse_shape"(%5) <{reassociation = [[0, 1], [2], [3], [4]]}> : (memref<1x8x32x1x4xf32, 1>) -> memref<8x32x1x4xf32, 1>
+    "memref.dealloc"(%4) : (memref<1x32x32x1xf32, 1>) -> ()
+    "memref.dealloc"(%5) : (memref<1x8x32x1x4xf32, 1>) -> ()
+    "func.return"(%2) : (memref<1x32x32xf32, 1>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

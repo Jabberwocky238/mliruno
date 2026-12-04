@@ -11,3 +11,59 @@ pub struct SinOp<'a> {
     pub input1_ty: Type<'a>,
     pub output: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept sin_accept_0 {
+            input: r#"func.func @test_sin(%arg0: tensor<13x21x3xf32>) -> tensor<13x21x3xf32> {
+  %0 = tosa.sin %arg0 : (tensor<13x21x3xf32>) -> tensor<13x21x3xf32>
+  return %0 : tensor<13x21x3xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @test_sin(%arg0: tensor<13x21x3xf32>) -> tensor<13x21x3xf32> {
+    %0 = tosa.sin %arg0 : (tensor<13x21x3xf32>) -> tensor<13x21x3xf32>
+    return %0 : tensor<13x21x3xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<13x21x3xf32>) -> tensor<13x21x3xf32>, sym_name = "test_sin"}> ({
+  ^bb0(%arg0: tensor<13x21x3xf32>):
+    %0 = "tosa.sin"(%arg0) : (tensor<13x21x3xf32>) -> tensor<13x21x3xf32>
+    "func.return"(%0) : (tensor<13x21x3xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept sin_accept_1 {
+            input: r#"func.func @sin_fp(%arg0: tensor<49x38x58xf16>) -> tensor<49x38x58xf16> {
+  %res = tosa.sin %arg0  : (tensor<49x38x58xf16>) -> tensor<49x38x58xf16>
+  return %res : tensor<49x38x58xf16>
+}
+"#,
+            custom: r#"module {
+  func.func @sin_fp(%arg0: tensor<49x38x58xf16>) -> tensor<49x38x58xf16> {
+    %0 = tosa.sin %arg0 : (tensor<49x38x58xf16>) -> tensor<49x38x58xf16>
+    return %0 : tensor<49x38x58xf16>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<49x38x58xf16>) -> tensor<49x38x58xf16>, sym_name = "sin_fp"}> ({
+  ^bb0(%arg0: tensor<49x38x58xf16>):
+    %0 = "tosa.sin"(%arg0) : (tensor<49x38x58xf16>) -> tensor<49x38x58xf16>
+    "func.return"(%0) : (tensor<49x38x58xf16>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

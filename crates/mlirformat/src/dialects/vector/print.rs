@@ -55,3 +55,82 @@ pub struct PrintOp<'a> {
     pub string_literal: Option<Attribute<'a>>,
     pub source_ty: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept print_accept_0 {
+            input: r#"func.func @print_string() {
+  vector.print str "Hello, World!"
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @print_string() {
+    vector.print str "Hello, World!"
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "print_string"}> ({
+    "vector.print"() <{punctuation = #vector.punctuation<newline>, stringLiteral = "Hello, World!"}> : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept print_accept_1 {
+            input: r#"func.func @print_scalar_i1(%arg0: i1) {
+  vector.print %arg0 : i1
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @print_scalar_i1(%arg0: i1) {
+    vector.print %arg0 : i1
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i1) -> (), sym_name = "print_scalar_i1"}> ({
+  ^bb0(%arg0: i1):
+    "vector.print"(%arg0) <{punctuation = #vector.punctuation<newline>}> : (i1) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept print_accept_2 {
+            input: r#"func.func @print_scalar_i4(%arg0: i4) {
+  vector.print %arg0 : i4
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @print_scalar_i4(%arg0: i4) {
+    vector.print %arg0 : i4
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i4) -> (), sym_name = "print_scalar_i4"}> ({
+  ^bb0(%arg0: i4):
+    "vector.print"(%arg0) <{punctuation = #vector.punctuation<newline>}> : (i4) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

@@ -19,3 +19,63 @@ pub struct CvtPkScalePk8F32Fp4Op<'a> {
     #[dtype(is = "vector<8xf32>")]
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept cvt_scale_pk8_f32_fp4_accept_0 {
+            input: r#"llvm.func @rocdl.cvt.scale.pk8(%i32: i32, %v2xi32: vector<2xi32>, %scale: i32) {
+
+  %0 =      rocdl.cvt.scale.pk8.f16.fp4 %i32, %scale[0] : vector<8xf16>
+  %1 =      rocdl.cvt.scale.pk8.bf16.fp4 %i32, %scale[0] : vector<8xbf16>
+  %2 =      rocdl.cvt.scale.pk8.f32.fp4 %i32, %scale[0] : vector<8xf32>
+
+  %3 =      rocdl.cvt.scale.pk8.f16.fp8 %v2xi32, %scale[0] : vector<8xf16>
+  %4 =      rocdl.cvt.scale.pk8.bf16.fp8 %v2xi32, %scale[0] : vector<8xbf16>
+  %5 =      rocdl.cvt.scale.pk8.f32.fp8 %v2xi32, %scale[0] : vector<8xf32>
+
+  %6 =      rocdl.cvt.scale.pk8.f16.bf8 %v2xi32, %scale[0] : vector<8xf16>
+  %7 =      rocdl.cvt.scale.pk8.bf16.bf8 %v2xi32, %scale[0] : vector<8xbf16>
+  %8 =      rocdl.cvt.scale.pk8.f32.bf8 %v2xi32, %scale[0] : vector<8xf32>
+
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @rocdl.cvt.scale.pk8(%arg0: i32, %arg1: vector<2xi32>, %arg2: i32) {
+    %0 = rocdl.cvt.scale.pk8.f16.fp4 %arg0, %arg2[0] : vector<8xf16>
+    %1 = rocdl.cvt.scale.pk8.bf16.fp4 %arg0, %arg2[0] : vector<8xbf16>
+    %2 = rocdl.cvt.scale.pk8.f32.fp4 %arg0, %arg2[0] : vector<8xf32>
+    %3 = rocdl.cvt.scale.pk8.f16.fp8 %arg1, %arg2[0] : vector<8xf16>
+    %4 = rocdl.cvt.scale.pk8.bf16.fp8 %arg1, %arg2[0] : vector<8xbf16>
+    %5 = rocdl.cvt.scale.pk8.f32.fp8 %arg1, %arg2[0] : vector<8xf32>
+    %6 = rocdl.cvt.scale.pk8.f16.bf8 %arg1, %arg2[0] : vector<8xf16>
+    %7 = rocdl.cvt.scale.pk8.bf16.bf8 %arg1, %arg2[0] : vector<8xbf16>
+    %8 = rocdl.cvt.scale.pk8.f32.bf8 %arg1, %arg2[0] : vector<8xf32>
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (i32, vector<2xi32>, i32)>, linkage = #llvm.linkage<external>, sym_name = "rocdl.cvt.scale.pk8", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: i32, %arg1: vector<2xi32>, %arg2: i32):
+    %0 = "rocdl.cvt.scale.pk8.f16.fp4"(%arg0, %arg2) <{scaleSel = 0 : i32}> : (i32, i32) -> vector<8xf16>
+    %1 = "rocdl.cvt.scale.pk8.bf16.fp4"(%arg0, %arg2) <{scaleSel = 0 : i32}> : (i32, i32) -> vector<8xbf16>
+    %2 = "rocdl.cvt.scale.pk8.f32.fp4"(%arg0, %arg2) <{scaleSel = 0 : i32}> : (i32, i32) -> vector<8xf32>
+    %3 = "rocdl.cvt.scale.pk8.f16.fp8"(%arg1, %arg2) <{scaleSel = 0 : i32}> : (vector<2xi32>, i32) -> vector<8xf16>
+    %4 = "rocdl.cvt.scale.pk8.bf16.fp8"(%arg1, %arg2) <{scaleSel = 0 : i32}> : (vector<2xi32>, i32) -> vector<8xbf16>
+    %5 = "rocdl.cvt.scale.pk8.f32.fp8"(%arg1, %arg2) <{scaleSel = 0 : i32}> : (vector<2xi32>, i32) -> vector<8xf32>
+    %6 = "rocdl.cvt.scale.pk8.f16.bf8"(%arg1, %arg2) <{scaleSel = 0 : i32}> : (vector<2xi32>, i32) -> vector<8xf16>
+    %7 = "rocdl.cvt.scale.pk8.bf16.bf8"(%arg1, %arg2) <{scaleSel = 0 : i32}> : (vector<2xi32>, i32) -> vector<8xbf16>
+    %8 = "rocdl.cvt.scale.pk8.f32.bf8"(%arg1, %arg2) <{scaleSel = 0 : i32}> : (vector<2xi32>, i32) -> vector<8xf32>
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

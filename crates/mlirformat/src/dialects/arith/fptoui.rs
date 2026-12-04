@@ -7,3 +7,109 @@ pub struct FPToUI<'a> {
     pub in_ty: Type<'a>,
     pub out: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept fptoui_accept_0 {
+            input: r#"func.func @invalid_constant_FPtoUI() -> i32 {
+  %c0 = arith.constant -2.0 : f32
+  %res = arith.fptoui %c0 : f32 to i32
+  return %res : i32
+}
+"#,
+            custom: r#"module {
+  func.func @invalid_constant_FPtoUI() -> i32 {
+    %cst = arith.constant -2.000000e+00 : f32
+    %0 = arith.fptoui %cst : f32 to i32
+    return %0 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> i32, sym_name = "invalid_constant_FPtoUI"}> ({
+    %0 = "arith.constant"() <{value = -2.000000e+00 : f32}> : () -> f32
+    %1 = "arith.fptoui"(%0) : (f32) -> i32
+    "func.return"(%1) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept fptoui_accept_1 {
+            input: r#"func.func @fptoui(%arg0 : f32, %arg1 : f64) {
+  %0 = arith.fptoui %arg0: f32 to i32
+  %1 = arith.fptoui %arg0: f32 to i64
+  %2 = arith.fptoui %arg1: f64 to i32
+  %3 = arith.fptoui %arg1: f64 to i64
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @fptoui(%arg0: f32, %arg1: f64) {
+    %0 = arith.fptoui %arg0 : f32 to i32
+    %1 = arith.fptoui %arg0 : f32 to i64
+    %2 = arith.fptoui %arg1 : f64 to i32
+    %3 = arith.fptoui %arg1 : f64 to i64
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32, f64) -> (), sym_name = "fptoui"}> ({
+  ^bb0(%arg0: f32, %arg1: f64):
+    %0 = "arith.fptoui"(%arg0) : (f32) -> i32
+    %1 = "arith.fptoui"(%arg0) : (f32) -> i64
+    %2 = "arith.fptoui"(%arg1) : (f64) -> i32
+    %3 = "arith.fptoui"(%arg1) : (f64) -> i64
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept fptoui_accept_2 {
+            input: r#"func.func @fptoui_vector(%arg0 : vector<2xf16>, %arg1 : vector<2xf32>, %arg2 : vector<2xf64>) {
+  %0 = arith.fptoui %arg0: vector<2xf16> to vector<2xi32>
+  %1 = arith.fptoui %arg0: vector<2xf16> to vector<2xi64>
+  %2 = arith.fptoui %arg1: vector<2xf32> to vector<2xi32>
+  %3 = arith.fptoui %arg1: vector<2xf32> to vector<2xi64>
+  %4 = arith.fptoui %arg2: vector<2xf64> to vector<2xi32>
+  %5 = arith.fptoui %arg2: vector<2xf64> to vector<2xi64>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @fptoui_vector(%arg0: vector<2xf16>, %arg1: vector<2xf32>, %arg2: vector<2xf64>) {
+    %0 = arith.fptoui %arg0 : vector<2xf16> to vector<2xi32>
+    %1 = arith.fptoui %arg0 : vector<2xf16> to vector<2xi64>
+    %2 = arith.fptoui %arg1 : vector<2xf32> to vector<2xi32>
+    %3 = arith.fptoui %arg1 : vector<2xf32> to vector<2xi64>
+    %4 = arith.fptoui %arg2 : vector<2xf64> to vector<2xi32>
+    %5 = arith.fptoui %arg2 : vector<2xf64> to vector<2xi64>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<2xf16>, vector<2xf32>, vector<2xf64>) -> (), sym_name = "fptoui_vector"}> ({
+  ^bb0(%arg0: vector<2xf16>, %arg1: vector<2xf32>, %arg2: vector<2xf64>):
+    %0 = "arith.fptoui"(%arg0) : (vector<2xf16>) -> vector<2xi32>
+    %1 = "arith.fptoui"(%arg0) : (vector<2xf16>) -> vector<2xi64>
+    %2 = "arith.fptoui"(%arg1) : (vector<2xf32>) -> vector<2xi32>
+    %3 = "arith.fptoui"(%arg1) : (vector<2xf32>) -> vector<2xi64>
+    %4 = "arith.fptoui"(%arg2) : (vector<2xf64>) -> vector<2xi32>
+    %5 = "arith.fptoui"(%arg2) : (vector<2xf64>) -> vector<2xi64>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

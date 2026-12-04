@@ -39,3 +39,80 @@ pub struct ConstantMaskOp<'a> {
     pub mask_dim_sizes: Attribute<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept constant_mask_accept_0 {
+            input: r#"func.func @constant_mask_0d_f() -> vector<i1> {
+  %0 = vector.constant_mask [0] : vector<i1>
+  return %0 : vector<i1>
+}
+"#,
+            custom: r#"module {
+  func.func @constant_mask_0d_f() -> vector<i1> {
+    %0 = vector.constant_mask [0] : vector<i1>
+    return %0 : vector<i1>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> vector<i1>, sym_name = "constant_mask_0d_f"}> ({
+    %0 = "vector.constant_mask"() <{mask_dim_sizes = array<i64: 0>}> : () -> vector<i1>
+    "func.return"(%0) : (vector<i1>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept constant_mask_accept_1 {
+            input: r#"func.func @constant_mask_0d_t() -> vector<i1> {
+  %0 = vector.constant_mask [1] : vector<i1>
+  return %0 : vector<i1>
+}
+"#,
+            custom: r#"module {
+  func.func @constant_mask_0d_t() -> vector<i1> {
+    %0 = vector.constant_mask [1] : vector<i1>
+    return %0 : vector<i1>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> vector<i1>, sym_name = "constant_mask_0d_t"}> ({
+    %0 = "vector.constant_mask"() <{mask_dim_sizes = array<i64: 1>}> : () -> vector<i1>
+    "func.return"(%0) : (vector<i1>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept constant_mask_accept_2 {
+            input: r#"func.func @constant_mask_1d() -> vector<8xi1> {
+  %0 = vector.constant_mask [4] : vector<8xi1>
+  return %0 : vector<8xi1>
+}
+"#,
+            custom: r#"module {
+  func.func @constant_mask_1d() -> vector<8xi1> {
+    %0 = vector.constant_mask [4] : vector<8xi1>
+    return %0 : vector<8xi1>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> vector<8xi1>, sym_name = "constant_mask_1d"}> ({
+    %0 = "vector.constant_mask"() <{mask_dim_sizes = array<i64: 4>}> : () -> vector<8xi1>
+    "func.return"(%0) : (vector<8xi1>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

@@ -64,3 +64,83 @@ impl Parse for ConstShapeOp<'_> {
         Self::owned(op, p)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept const_shape_accept_0 {
+            input: r#"func.func @const_shape() -> tensor<3xindex> {
+  %shape = shape.const_shape [1, 2, 3] : tensor<3xindex>
+  return %shape : tensor<3xindex>
+}
+"#,
+            custom: r#"module {
+  func.func @const_shape() -> tensor<3xindex> {
+    %0 = shape.const_shape [1, 2, 3] : tensor<3xindex>
+    return %0 : tensor<3xindex>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> tensor<3xindex>, sym_name = "const_shape"}> ({
+    %0 = "shape.const_shape"() <{shape = dense<[1, 2, 3]> : tensor<3xindex>}> : () -> tensor<3xindex>
+    "func.return"(%0) : (tensor<3xindex>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept const_shape_accept_1 {
+            input: r#"func.func @const_shape_zero_elements() -> tensor<0xindex> {
+  %shape = shape.const_shape [] : tensor<0xindex>
+  return %shape : tensor<0xindex>
+}
+"#,
+            custom: r#"module {
+  func.func @const_shape_zero_elements() -> tensor<0xindex> {
+    %0 = shape.const_shape [] : tensor<0xindex>
+    return %0 : tensor<0xindex>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> tensor<0xindex>, sym_name = "const_shape_zero_elements"}> ({
+    %0 = "shape.const_shape"() <{shape = dense<> : tensor<0xindex>}> : () -> tensor<0xindex>
+    "func.return"(%0) : (tensor<0xindex>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept const_shape_accept_2 {
+            input: r#"func.func @fold_rank() -> index {
+  %shape = shape.const_shape [3, 4, 5, 6, 7] : tensor<5xindex>
+  %rank = shape.rank %shape : tensor<5xindex> -> index
+  return %rank : index
+}
+"#,
+            custom: r#"module {
+  func.func @fold_rank() -> index {
+    %0 = shape.const_shape [3, 4, 5, 6, 7] : tensor<5xindex>
+    %1 = shape.rank %0 : tensor<5xindex> -> index
+    return %1 : index
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> index, sym_name = "fold_rank"}> ({
+    %0 = "shape.const_shape"() <{shape = dense<[3, 4, 5, 6, 7]> : tensor<5xindex>}> : () -> tensor<5xindex>
+    %1 = "shape.rank"(%0) : (tensor<5xindex>) -> index
+    "func.return"(%1) : (index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

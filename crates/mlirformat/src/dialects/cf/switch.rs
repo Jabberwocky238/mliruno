@@ -160,3 +160,125 @@ impl Parse for Switch<'_> {
         Self::owned(op, p)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept switch_accept_0 {
+            input: r#"func.func @single_case_type_match(%val: i32, %i: i64) -> i64 {
+  cf.switch %val : i32, [
+    default: ^bb1(%i : i64)
+  ]
+^bb1(%arg0: i64):
+  return %arg0 : i64
+}
+"#,
+            custom: r#"module {
+  func.func @single_case_type_match(%arg0: i32, %arg1: i64) -> i64 {
+    cf.switch %arg0 : i32, [
+      default: ^bb1(%arg1 : i64)]
+  ^bb1(%0: i64):  // pred: ^bb0
+    return %0 : i64
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32, i64) -> i64, sym_name = "single_case_type_match"}> ({
+  ^bb0(%arg0: i32, %arg1: i64):
+    "cf.switch"(%arg0, %arg1)[^bb1] <{case_operand_segments = array<i32>, operandSegmentSizes = array<i32: 1, 1, 0>}> : (i32, i64) -> ()
+  ^bb1(%0: i64):  // pred: ^bb0
+    "func.return"(%0) : (i64) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept switch_accept_1 {
+            input: r#"func.func @single_case(%val: i32, %idx: index) -> index {
+  cf.switch %val : i32, [
+    default: ^bb1(%idx : index)
+  ]
+^bb1(%arg0: index):
+  return %arg0 : index
+}
+"#,
+            custom: r#"module {
+  func.func @single_case(%arg0: i32, %arg1: index) -> index {
+    cf.switch %arg0 : i32, [
+      default: ^bb1(%arg1 : index)]
+  ^bb1(%0: index):  // pred: ^bb0
+    return %0 : index
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32, index) -> index, sym_name = "single_case"}> ({
+  ^bb0(%arg0: i32, %arg1: index):
+    "cf.switch"(%arg0, %arg1)[^bb1] <{case_operand_segments = array<i32>, operandSegmentSizes = array<i32: 1, 1, 0>}> : (i32, index) -> ()
+  ^bb1(%0: index):  // pred: ^bb0
+    "func.return"(%0) : (index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept switch_accept_2 {
+            input: r#"func.func @test_3_BranchOpInterface_type_1.b(%arg0: i32, %arg1: memref<i32>, %arg2: memref<i32>) {
+  %c0_i32 = arith.constant 0 : i32
+  cf.switch %arg0 : i32, [
+    default: ^bb1,
+    42: ^bb2
+  ] {tag = "flag"}
+^bb1:
+  memref.store %c0_i32, %arg1[] : memref<i32>
+  cf.br ^bb3
+^bb2:
+  memref.store %c0_i32, %arg2[] : memref<i32>
+  cf.br ^bb3
+^bb3:
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @test_3_BranchOpInterface_type_1.b(%arg0: i32, %arg1: memref<i32>, %arg2: memref<i32>) {
+    %c0_i32 = arith.constant 0 : i32
+    cf.switch %arg0 : i32, [
+      default: ^bb1,
+      42: ^bb2
+    ] {tag = "flag"}
+  ^bb1:  // pred: ^bb0
+    memref.store %c0_i32, %arg1[] : memref<i32>
+    cf.br ^bb3
+  ^bb2:  // pred: ^bb0
+    memref.store %c0_i32, %arg2[] : memref<i32>
+    cf.br ^bb3
+  ^bb3:  // 2 preds: ^bb1, ^bb2
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32, memref<i32>, memref<i32>) -> (), sym_name = "test_3_BranchOpInterface_type_1.b"}> ({
+  ^bb0(%arg0: i32, %arg1: memref<i32>, %arg2: memref<i32>):
+    %0 = "arith.constant"() <{value = 0 : i32}> : () -> i32
+    "cf.switch"(%arg0)[^bb1, ^bb2] <{case_operand_segments = array<i32: 0>, case_values = dense<42> : vector<1xi32>, operandSegmentSizes = array<i32: 1, 0, 0>}> {tag = "flag"} : (i32) -> ()
+  ^bb1:  // pred: ^bb0
+    "memref.store"(%0, %arg1) : (i32, memref<i32>) -> ()
+    "cf.br"()[^bb3] : () -> ()
+  ^bb2:  // pred: ^bb0
+    "memref.store"(%0, %arg2) : (i32, memref<i32>) -> ()
+    "cf.br"()[^bb3] : () -> ()
+  ^bb3:  // 2 preds: ^bb1, ^bb2
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

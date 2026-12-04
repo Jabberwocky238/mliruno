@@ -19,3 +19,44 @@ pub struct ReductionAccumulateArrayOp<'a> {
     #[dtype(is = "!acc.data_bounds_ty")]
     pub bounds_ty: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept reduction_accumulate_array_accept_0 {
+            input: r#"func.func @reduction_accumulate_array(%private: memref<4xi32>, %bounds: !acc.data_bounds_ty) {
+  acc.reduction_accumulate_array %private bounds(%bounds) <add> : memref<4xi32> {par_dims = #acc<par_dims[block_x, thread_x]>}
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @reduction_accumulate_array(%arg0: memref<4xi32>, %arg1: !acc.data_bounds_ty) {
+    acc.reduction_accumulate_array %arg0 bounds(%arg1) <add> : memref<4xi32> {par_dims = #acc<par_dims[block_x, thread_x]>}
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<4xi32>, !acc.data_bounds_ty) -> (), sym_name = "reduction_accumulate_array"}> ({
+  ^bb0(%arg0: memref<4xi32>, %arg1: !acc.data_bounds_ty):
+    "acc.reduction_accumulate_array"(%arg0, %arg1) <{par_dims = #acc<par_dims[block_x, thread_x]>, reductionOperator = #acc.reduction_operator<add>}> : (memref<4xi32>, !acc.data_bounds_ty) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify reduction_accumulate_array_reject_verify_1 {
+            input: r#"func.func @reduction_accumulate_array_empty_par_dims(%private: memref<4xi32>, %bounds: !acc.data_bounds_ty) {
+  acc.reduction_accumulate_array %private bounds(%bounds) <add>
+      : memref<4xi32> {par_dims = #acc<par_dims[]>}
+  return
+}
+"#,
+            error: r#"'acc.reduction_accumulate_array' op par_dims must specify at least one parallel dimension"#,
+        }
+    }
+}

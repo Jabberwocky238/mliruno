@@ -31,3 +31,27 @@ pub struct MatrixTimesMatrixOp<'a> {
     pub rightmatrix_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        reject_verify matrixtimesmatrix_reject_verify_0 {
+            input: r#"func.func @matrix_times_matrix_invalid_input_shape_1(%arg0 : !spirv.matrix<3 x vector<2xf32>>, %arg1 : !spirv.matrix<2 x vector<3xf32>>){
+   %result = spirv.MatrixTimesMatrix %arg0, %arg1 : !spirv.matrix<3 x vector<2xf32>>, !spirv.matrix<2 x vector<3xf32>> -> !spirv.matrix<3 x vector<2xf32>>
+   return
+}
+"#,
+            error: r#"'spirv.MatrixTimesMatrix' op failed to verify that rightmatrix columns count matches result columns count"#,
+        }
+        reject_verify matrixtimesmatrix_reject_verify_1 {
+            input: r#"func.func @matrix_times_matrix_invalid_input_shape_2(%arg0 : !spirv.matrix<3 x vector<2xf32>>, %arg1 : !spirv.matrix<2 x vector<3xf32>>){
+   %result = spirv.MatrixTimesMatrix %arg0, %arg1 : !spirv.matrix<3 x vector<2xf32>>, !spirv.matrix<2 x vector<3xf32>> -> !spirv.matrix<2 x vector<3xf32>>
+   return
+}
+"#,
+            error: r#"'spirv.MatrixTimesMatrix' op failed to verify that leftmatrix rows count matches result rows count"#,
+        }
+    }
+}

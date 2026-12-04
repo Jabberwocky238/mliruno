@@ -14,3 +14,59 @@ pub struct ErfOp<'a> {
     pub input_ty: Type<'a>,
     pub output: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept erf_accept_0 {
+            input: r#"func.func @test_erf(%arg0: tensor<13x21x3xf32>) -> tensor<13x21x3xf32> {
+  %0 = tosa.erf %arg0 : (tensor<13x21x3xf32>) -> tensor<13x21x3xf32>
+  return %0 : tensor<13x21x3xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @test_erf(%arg0: tensor<13x21x3xf32>) -> tensor<13x21x3xf32> {
+    %0 = tosa.erf %arg0 : (tensor<13x21x3xf32>) -> tensor<13x21x3xf32>
+    return %0 : tensor<13x21x3xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<13x21x3xf32>) -> tensor<13x21x3xf32>, sym_name = "test_erf"}> ({
+  ^bb0(%arg0: tensor<13x21x3xf32>):
+    %0 = "tosa.erf"(%arg0) : (tensor<13x21x3xf32>) -> tensor<13x21x3xf32>
+    "func.return"(%0) : (tensor<13x21x3xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept erf_accept_1 {
+            input: r#"func.func @erf_fp(%arg0: tensor<47x38x51xf32>) -> tensor<47x38x51xf32> {
+  %res = tosa.erf %arg0  : (tensor<47x38x51xf32>) -> tensor<47x38x51xf32>
+  return %res : tensor<47x38x51xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @erf_fp(%arg0: tensor<47x38x51xf32>) -> tensor<47x38x51xf32> {
+    %0 = tosa.erf %arg0 : (tensor<47x38x51xf32>) -> tensor<47x38x51xf32>
+    return %0 : tensor<47x38x51xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<47x38x51xf32>) -> tensor<47x38x51xf32>, sym_name = "erf_fp"}> ({
+  ^bb0(%arg0: tensor<47x38x51xf32>):
+    %0 = "tosa.erf"(%arg0) : (tensor<47x38x51xf32>) -> tensor<47x38x51xf32>
+    "func.return"(%0) : (tensor<47x38x51xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

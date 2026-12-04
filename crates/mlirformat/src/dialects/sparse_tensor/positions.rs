@@ -28,3 +28,39 @@ pub struct ToPositionsOp<'a> {
     pub tensor_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept positions_accept_0 {
+            input: r#"#SparseVector = #sparse_tensor.encoding<{map = (d0) -> (d0 : compressed)}>
+
+func.func @sparse_positions(%arg0: tensor<128xf64, #SparseVector>) -> memref<?xindex> {
+  %0 = sparse_tensor.positions %arg0 {level = 0 : index} : tensor<128xf64, #SparseVector> to memref<?xindex>
+  return %0 : memref<?xindex>
+}
+"#,
+            custom: r#"#sparse = #sparse_tensor.encoding<{ map = (d0) -> (d0 : compressed) }>
+module {
+  func.func @sparse_positions(%arg0: tensor<128xf64, #sparse>) -> memref<?xindex> {
+    %0 = sparse_tensor.positions %arg0 {level = 0 : index} : tensor<128xf64, #sparse> to memref<?xindex>
+    return %0 : memref<?xindex>
+  }
+}
+
+"#,
+            generic: r#"#sparse = #sparse_tensor.encoding<{ map = (d0) -> (d0 : compressed) }>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<128xf64, #sparse>) -> memref<?xindex>, sym_name = "sparse_positions"}> ({
+  ^bb0(%arg0: tensor<128xf64, #sparse>):
+    %0 = "sparse_tensor.positions"(%arg0) <{level = 0 : index}> : (tensor<128xf64, #sparse>) -> memref<?xindex>
+    "func.return"(%0) : (memref<?xindex>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

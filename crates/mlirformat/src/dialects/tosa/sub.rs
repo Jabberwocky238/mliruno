@@ -18,3 +18,86 @@ pub struct SubOp<'a> {
     pub input2_ty: Type<'a>,
     pub output: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept sub_accept_0 {
+            input: r#"func.func @test_sub(%arg0: tensor<1x21x3xf32>, %arg1: tensor<13x21x3xf32>) -> tensor<13x21x3xf32> {
+  %0 = tosa.sub %arg0, %arg1 : (tensor<1x21x3xf32>, tensor<13x21x3xf32>) -> tensor<13x21x3xf32>
+  return %0 : tensor<13x21x3xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @test_sub(%arg0: tensor<1x21x3xf32>, %arg1: tensor<13x21x3xf32>) -> tensor<13x21x3xf32> {
+    %0 = tosa.sub %arg0, %arg1 : (tensor<1x21x3xf32>, tensor<13x21x3xf32>) -> tensor<13x21x3xf32>
+    return %0 : tensor<13x21x3xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<1x21x3xf32>, tensor<13x21x3xf32>) -> tensor<13x21x3xf32>, sym_name = "test_sub"}> ({
+  ^bb0(%arg0: tensor<1x21x3xf32>, %arg1: tensor<13x21x3xf32>):
+    %0 = "tosa.sub"(%arg0, %arg1) : (tensor<1x21x3xf32>, tensor<13x21x3xf32>) -> tensor<13x21x3xf32>
+    "func.return"(%0) : (tensor<13x21x3xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept sub_accept_1 {
+            input: r#"func.func @sub_int(%arg0: tensor<6x10x6x6xi32>, %arg1: tensor<1x10x6x6xi32>) -> tensor<6x10x6x6xi32> {
+  %res = tosa.sub %arg0, %arg1  : (tensor<6x10x6x6xi32>, tensor<1x10x6x6xi32>) -> tensor<6x10x6x6xi32>
+  return %res : tensor<6x10x6x6xi32>
+}
+"#,
+            custom: r#"module {
+  func.func @sub_int(%arg0: tensor<6x10x6x6xi32>, %arg1: tensor<1x10x6x6xi32>) -> tensor<6x10x6x6xi32> {
+    %0 = tosa.sub %arg0, %arg1 : (tensor<6x10x6x6xi32>, tensor<1x10x6x6xi32>) -> tensor<6x10x6x6xi32>
+    return %0 : tensor<6x10x6x6xi32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<6x10x6x6xi32>, tensor<1x10x6x6xi32>) -> tensor<6x10x6x6xi32>, sym_name = "sub_int"}> ({
+  ^bb0(%arg0: tensor<6x10x6x6xi32>, %arg1: tensor<1x10x6x6xi32>):
+    %0 = "tosa.sub"(%arg0, %arg1) : (tensor<6x10x6x6xi32>, tensor<1x10x6x6xi32>) -> tensor<6x10x6x6xi32>
+    "func.return"(%0) : (tensor<6x10x6x6xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept sub_accept_2 {
+            input: r#"func.func @fold_sub_zero_rhs_i32(%arg0: tensor<i32>) -> tensor<i32> {
+  %zero = "tosa.const"() {values = dense<0> : tensor<i32>} : () -> tensor<i32>
+  %sub = tosa.sub %arg0, %zero : (tensor<i32>, tensor<i32>) -> tensor<i32>
+  return %sub : tensor<i32>
+}
+"#,
+            custom: r#"module {
+  func.func @fold_sub_zero_rhs_i32(%arg0: tensor<i32>) -> tensor<i32> {
+    %0 = "tosa.const"() <{values = dense<0> : tensor<i32>}> : () -> tensor<i32>
+    %1 = tosa.sub %arg0, %0 : (tensor<i32>, tensor<i32>) -> tensor<i32>
+    return %1 : tensor<i32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<i32>) -> tensor<i32>, sym_name = "fold_sub_zero_rhs_i32"}> ({
+  ^bb0(%arg0: tensor<i32>):
+    %0 = "tosa.const"() <{values = dense<0> : tensor<i32>}> : () -> tensor<i32>
+    %1 = "tosa.sub"(%arg0, %0) : (tensor<i32>, tensor<i32>) -> tensor<i32>
+    "func.return"(%1) : (tensor<i32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

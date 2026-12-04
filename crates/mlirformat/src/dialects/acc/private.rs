@@ -69,3 +69,260 @@ pub struct PrivateOp<'a> {
     #[dtype(name = "accVar")]
     pub acc_var: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept private_accept_0 {
+            input: r#"acc.private.recipe @privatization_memref_10_f32 : memref<10xf32> init {
+^bb0(%arg0: memref<10xf32>):
+  %0 = memref.alloc() : memref<10xf32>
+  acc.yield %0 : memref<10xf32>
+} destroy {
+^bb0(%arg0: memref<10xf32>):
+  memref.dealloc %arg0 : memref<10xf32> 
+  acc.terminator
+}
+
+func.func @test(%a: memref<10xf32>) {
+  %lb = arith.constant 0 : index
+  %st = arith.constant 1 : index
+  %c10 = arith.constant 10 : index
+  %p1 = acc.private varPtr(%a : memref<10xf32>) varType(tensor<10xf32>) recipe(@privatization_memref_10_f32) -> memref<10xf32>
+  acc.serial private(%p1 : memref<10xf32>) {
+    acc.loop control(%i : index) = (%lb : index) to (%c10 : index) step (%st : index) {
+      %ci = memref.load %a[%i] : memref<10xf32>
+      acc.yield
+    } attributes {seq = [#acc.device_type<none>]}
+    acc.yield
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  acc.private.recipe @privatization_memref_10_f32 : memref<10xf32> init {
+  ^bb0(%arg0: memref<10xf32>):
+    %alloc = memref.alloc() : memref<10xf32>
+    acc.yield %alloc : memref<10xf32>
+  } destroy {
+  ^bb0(%arg0: memref<10xf32>):
+    memref.dealloc %arg0 : memref<10xf32>
+    acc.terminator
+  }
+  func.func @test(%arg0: memref<10xf32>) {
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c10 = arith.constant 10 : index
+    %0 = acc.private varPtr(%arg0 : memref<10xf32>) varType(tensor<10xf32>) recipe(@privatization_memref_10_f32) -> memref<10xf32>
+    acc.serial private(%0 : memref<10xf32>) {
+      acc.loop control(%arg1 : index) = (%c0 : index) to (%c10 : index)  step (%c1 : index) {
+        %1 = memref.load %arg0[%arg1] : memref<10xf32>
+        acc.yield
+      } attributes {seq = [#acc.device_type<none>]}
+      acc.yield
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "acc.private.recipe"() <{sym_name = "privatization_memref_10_f32", type = memref<10xf32>}> ({
+  ^bb0(%arg3: memref<10xf32>):
+    %5 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<10xf32>
+    "acc.yield"(%5) : (memref<10xf32>) -> ()
+  }, {
+  ^bb0(%arg2: memref<10xf32>):
+    "memref.dealloc"(%arg2) : (memref<10xf32>) -> ()
+    "acc.terminator"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (memref<10xf32>) -> (), sym_name = "test"}> ({
+  ^bb0(%arg0: memref<10xf32>):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "arith.constant"() <{value = 1 : index}> : () -> index
+    %2 = "arith.constant"() <{value = 10 : index}> : () -> index
+    %3 = "acc.private"(%arg0) <{dataClause = #acc<data_clause acc_private>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, recipe = @privatization_memref_10_f32, structured = true, varType = tensor<10xf32>}> : (memref<10xf32>) -> memref<10xf32>
+    "acc.serial"(%3) <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 1, 0, 0>}> ({
+      "acc.loop"(%0, %2, %1) <{operandSegmentSizes = array<i32: 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0>, seq = [#acc.device_type<none>]}> ({
+      ^bb0(%arg1: index):
+        %4 = "memref.load"(%arg0, %arg1) : (memref<10xf32>, index) -> f32
+        "acc.yield"() : () -> ()
+      }) : (index, index, index) -> ()
+      "acc.yield"() : () -> ()
+    }) : (memref<10xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept private_accept_1 {
+            input: r#"acc.private.recipe @privatization_memref_10_f32 : memref<10xf32> init {
+^bb0(%arg0: memref<10xf32>):
+  %0 = memref.alloc() : memref<10xf32>
+  acc.yield %0 : memref<10xf32>
+} destroy {
+^bb0(%arg0: memref<10xf32>):
+  memref.dealloc %arg0 : memref<10xf32> 
+  acc.terminator
+}
+
+func.func @test(%a: memref<10xf32>) {
+  %lb = arith.constant 0 : index
+  %st = arith.constant 1 : index
+  %c10 = arith.constant 10 : index
+  %p1 = acc.private varPtr(%a : memref<10xf32>) varType(tensor<10xf32>) recipe(@privatization_memref_10_f32) -> memref<10xf32>
+  acc.parallel private(%p1 : memref<10xf32>) {
+    acc.loop control(%i : index) = (%lb : index) to (%c10 : index) step (%st : index) {
+      %ci = memref.load %a[%i] : memref<10xf32>
+      acc.yield
+    } attributes {independent = [#acc.device_type<none>]}
+    acc.yield
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  acc.private.recipe @privatization_memref_10_f32 : memref<10xf32> init {
+  ^bb0(%arg0: memref<10xf32>):
+    %alloc = memref.alloc() : memref<10xf32>
+    acc.yield %alloc : memref<10xf32>
+  } destroy {
+  ^bb0(%arg0: memref<10xf32>):
+    memref.dealloc %arg0 : memref<10xf32>
+    acc.terminator
+  }
+  func.func @test(%arg0: memref<10xf32>) {
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c10 = arith.constant 10 : index
+    %0 = acc.private varPtr(%arg0 : memref<10xf32>) varType(tensor<10xf32>) recipe(@privatization_memref_10_f32) -> memref<10xf32>
+    acc.parallel private(%0 : memref<10xf32>) {
+      acc.loop control(%arg1 : index) = (%c0 : index) to (%c10 : index)  step (%c1 : index) {
+        %1 = memref.load %arg0[%arg1] : memref<10xf32>
+        acc.yield
+      } attributes {independent = [#acc.device_type<none>]}
+      acc.yield
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "acc.private.recipe"() <{sym_name = "privatization_memref_10_f32", type = memref<10xf32>}> ({
+  ^bb0(%arg3: memref<10xf32>):
+    %5 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<10xf32>
+    "acc.yield"(%5) : (memref<10xf32>) -> ()
+  }, {
+  ^bb0(%arg2: memref<10xf32>):
+    "memref.dealloc"(%arg2) : (memref<10xf32>) -> ()
+    "acc.terminator"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (memref<10xf32>) -> (), sym_name = "test"}> ({
+  ^bb0(%arg0: memref<10xf32>):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "arith.constant"() <{value = 1 : index}> : () -> index
+    %2 = "arith.constant"() <{value = 10 : index}> : () -> index
+    %3 = "acc.private"(%arg0) <{dataClause = #acc<data_clause acc_private>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, recipe = @privatization_memref_10_f32, structured = true, varType = tensor<10xf32>}> : (memref<10xf32>) -> memref<10xf32>
+    "acc.parallel"(%3) <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0>}> ({
+      "acc.loop"(%0, %2, %1) <{independent = [#acc.device_type<none>], operandSegmentSizes = array<i32: 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+      ^bb0(%arg1: index):
+        %4 = "memref.load"(%arg0, %arg1) : (memref<10xf32>, index) -> f32
+        "acc.yield"() : () -> ()
+      }) : (index, index, index) -> ()
+      "acc.yield"() : () -> ()
+    }) : (memref<10xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept private_accept_2 {
+            input: r#"acc.private.recipe @privatization_memref_10_f32 : memref<10xf32> init {
+^bb0(%arg0: memref<10xf32>):
+  %0 = memref.alloc() : memref<10xf32>
+  acc.yield %0 : memref<10xf32>
+} destroy {
+^bb0(%arg0: memref<10xf32>):
+  memref.dealloc %arg0 : memref<10xf32> 
+  acc.terminator
+}
+
+func.func @test(%a: memref<10xf32>) {
+  %lb = arith.constant 0 : index
+  %st = arith.constant 1 : index
+  %c10 = arith.constant 10 : index
+  %p1 = acc.private varPtr(%a : memref<10xf32>) varType(tensor<10xf32>) recipe(@privatization_memref_10_f32) -> memref<10xf32>
+  acc.parallel {
+    acc.loop private(%p1 : memref<10xf32>) control(%i : index) = (%lb : index) to (%c10 : index) step (%st : index) {
+      %ci = memref.load %a[%i] : memref<10xf32>
+      acc.yield
+    } attributes {independent = [#acc.device_type<none>]}
+    acc.yield
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  acc.private.recipe @privatization_memref_10_f32 : memref<10xf32> init {
+  ^bb0(%arg0: memref<10xf32>):
+    %alloc = memref.alloc() : memref<10xf32>
+    acc.yield %alloc : memref<10xf32>
+  } destroy {
+  ^bb0(%arg0: memref<10xf32>):
+    memref.dealloc %arg0 : memref<10xf32>
+    acc.terminator
+  }
+  func.func @test(%arg0: memref<10xf32>) {
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c10 = arith.constant 10 : index
+    %0 = acc.private varPtr(%arg0 : memref<10xf32>) varType(tensor<10xf32>) recipe(@privatization_memref_10_f32) -> memref<10xf32>
+    acc.parallel {
+      acc.loop private(%0 : memref<10xf32>) control(%arg1 : index) = (%c0 : index) to (%c10 : index)  step (%c1 : index) {
+        %1 = memref.load %arg0[%arg1] : memref<10xf32>
+        acc.yield
+      } attributes {independent = [#acc.device_type<none>]}
+      acc.yield
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "acc.private.recipe"() <{sym_name = "privatization_memref_10_f32", type = memref<10xf32>}> ({
+  ^bb0(%arg3: memref<10xf32>):
+    %5 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<10xf32>
+    "acc.yield"(%5) : (memref<10xf32>) -> ()
+  }, {
+  ^bb0(%arg2: memref<10xf32>):
+    "memref.dealloc"(%arg2) : (memref<10xf32>) -> ()
+    "acc.terminator"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (memref<10xf32>) -> (), sym_name = "test"}> ({
+  ^bb0(%arg0: memref<10xf32>):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "arith.constant"() <{value = 1 : index}> : () -> index
+    %2 = "arith.constant"() <{value = 10 : index}> : () -> index
+    %3 = "acc.private"(%arg0) <{dataClause = #acc<data_clause acc_private>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, recipe = @privatization_memref_10_f32, structured = true, varType = tensor<10xf32>}> : (memref<10xf32>) -> memref<10xf32>
+    "acc.parallel"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+      "acc.loop"(%0, %2, %1, %3) <{independent = [#acc.device_type<none>], operandSegmentSizes = array<i32: 1, 1, 1, 0, 0, 0, 0, 0, 1, 0, 0>}> ({
+      ^bb0(%arg1: index):
+        %4 = "memref.load"(%arg0, %arg1) : (memref<10xf32>, index) -> f32
+        "acc.yield"() : () -> ()
+      }) : (index, index, index, memref<10xf32>) -> ()
+      "acc.yield"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

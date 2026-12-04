@@ -30,3 +30,41 @@ pub struct AllGatherOp<'a> {
     #[dtype(is = "!mpi.retval")]
     pub retval: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept allgather_accept_0 {
+            input: r#"module attributes {mpi.dlti = #dlti.map<"MPI:Implementation" = "MPICH", "MPI:comm_world_size" = 4, "MPI:comm_world_rank" = 1> } {
+  func.func @test_fold(%arg0: memref<100xf32>) {
+    %comm = mpi.comm_world : !mpi.comm
+
+    %err3 = mpi.allgather(%arg0, %arg0, %comm) : memref<100xf32>, memref<100xf32> -> !mpi.retval
+    return
+  }
+}
+"#,
+            custom: r#"module attributes {mpi.dlti = #dlti.map<"MPI:Implementation" = "MPICH", "MPI:comm_world_size" = 4 : i64, "MPI:comm_world_rank" = 1 : i64>} {
+  func.func @test_fold(%arg0: memref<100xf32>) {
+    %0 = mpi.comm_world : !mpi.comm
+    %1 = mpi.allgather(%arg0, %arg0, %0) : memref<100xf32>, memref<100xf32> -> !mpi.retval
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<100xf32>) -> (), sym_name = "test_fold"}> ({
+  ^bb0(%arg0: memref<100xf32>):
+    %0 = "mpi.comm_world"() : () -> !mpi.comm
+    %1 = "mpi.allgather"(%arg0, %arg0, %0) : (memref<100xf32>, memref<100xf32>, !mpi.comm) -> !mpi.retval
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) {mpi.dlti = #dlti.map<"MPI:Implementation" = "MPICH", "MPI:comm_world_size" = 4 : i64, "MPI:comm_world_rank" = 1 : i64>} : () -> ()
+
+"#,
+        }
+    }
+}

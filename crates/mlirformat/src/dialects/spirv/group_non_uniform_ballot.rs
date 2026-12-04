@@ -30,3 +30,51 @@ pub struct GroupNonUniformBallotOp<'a> {
     pub predicate_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept groupnonuniformballot_accept_0 {
+            input: r#"func.func @group_non_uniform_ballot(%predicate: i1) -> vector<4xi32> {
+  %0 = spirv.GroupNonUniformBallot <Workgroup> %predicate : vector<4xi32>
+  return %0: vector<4xi32>
+}
+"#,
+            custom: r#"module {
+  func.func @group_non_uniform_ballot(%arg0: i1) -> vector<4xi32> {
+    %0 = spirv.GroupNonUniformBallot <Workgroup> %arg0 : vector<4xi32>
+    return %0 : vector<4xi32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i1) -> vector<4xi32>, sym_name = "group_non_uniform_ballot"}> ({
+  ^bb0(%arg0: i1):
+    %0 = "spirv.GroupNonUniformBallot"(%arg0) <{execution_scope = #spirv.scope<Workgroup>}> : (i1) -> vector<4xi32>
+    "func.return"(%0) : (vector<4xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify groupnonuniformballot_reject_verify_1 {
+            input: r#"func.func @group_non_uniform_ballot(%predicate: i1) -> vector<4xi32> {
+  %0 = spirv.GroupNonUniformBallot <Device> %predicate : vector<4xi32>
+  return %0: vector<4xi32>
+}
+"#,
+            error: r#"'spirv.GroupNonUniformBallot' op failed to verify that execution_scope must be 'Workgroup' or 'Subgroup'"#,
+        }
+        reject_verify groupnonuniformballot_reject_verify_2 {
+            input: r#"func.func @group_non_uniform_ballot(%predicate: i1) -> vector<4xsi32> {
+  %0 = spirv.GroupNonUniformBallot <Workgroup> %predicate : vector<4xsi32>
+  return %0: vector<4xsi32>
+}
+"#,
+            error: r#"'spirv.GroupNonUniformBallot' op result #0 must be vector of 8/16/32/64-bit signless/unsigned integer values of length 4 of ranks 1, but got 'vector<4xsi32>'"#,
+        }
+    }
+}

@@ -74,3 +74,111 @@ impl Parse for BatchReduceMatmul<'_> {
         Self::owned(op, p)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept batch_reduce_matmul_accept_0 {
+            input: r#"func.func @batch_reduce_matmul(%arg0: memref<?x?x?xf32>, %arg1: memref<?x?x?xf32>, %arg2: memref<?x?xf32>) {
+  linalg.batch_reduce_matmul ins(%arg0, %arg1 : memref<?x?x?xf32>, memref<?x?x?xf32>) outs(%arg2: memref<?x?xf32>)
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @batch_reduce_matmul(%arg0: memref<?x?x?xf32>, %arg1: memref<?x?x?xf32>, %arg2: memref<?x?xf32>) {
+    linalg.batch_reduce_matmul ins(%arg0, %arg1 : memref<?x?x?xf32>, memref<?x?x?xf32>) outs(%arg2 : memref<?x?xf32>)
+    return
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2, d3) -> (d0, d1, d3)>
+#map1 = affine_map<(d0, d1, d2, d3) -> (d0, d3, d2)>
+#map2 = affine_map<(d0, d1, d2, d3) -> (d1, d2)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (memref<?x?x?xf32>, memref<?x?x?xf32>, memref<?x?xf32>) -> (), sym_name = "batch_reduce_matmul"}> ({
+  ^bb0(%arg0: memref<?x?x?xf32>, %arg1: memref<?x?x?xf32>, %arg2: memref<?x?xf32>):
+    "linalg.batch_reduce_matmul"(%arg0, %arg1, %arg2) <{indexing_maps = [#map, #map1, #map2], operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg3: f32, %arg4: f32, %arg5: f32):
+      %0 = "arith.mulf"(%arg3, %arg4) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %1 = "arith.addf"(%arg5, %0) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%1) : (f32) -> ()
+    }) : (memref<?x?x?xf32>, memref<?x?x?xf32>, memref<?x?xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept batch_reduce_matmul_accept_1 {
+            input: r#"func.func @batch_reduce_gemm(%lhs: memref<7x8x9xf32>, %rhs: memref<7x9x8xf32>, %out: memref<8x8xf32>) {
+  linalg.batch_reduce_matmul ins(%lhs, %rhs: memref<7x8x9xf32>, memref<7x9x8xf32>)
+                             outs(%out: memref<8x8xf32>)
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @batch_reduce_gemm(%arg0: memref<7x8x9xf32>, %arg1: memref<7x9x8xf32>, %arg2: memref<8x8xf32>) {
+    linalg.batch_reduce_matmul ins(%arg0, %arg1 : memref<7x8x9xf32>, memref<7x9x8xf32>) outs(%arg2 : memref<8x8xf32>)
+    return
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2, d3) -> (d0, d1, d3)>
+#map1 = affine_map<(d0, d1, d2, d3) -> (d0, d3, d2)>
+#map2 = affine_map<(d0, d1, d2, d3) -> (d1, d2)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (memref<7x8x9xf32>, memref<7x9x8xf32>, memref<8x8xf32>) -> (), sym_name = "batch_reduce_gemm"}> ({
+  ^bb0(%arg0: memref<7x8x9xf32>, %arg1: memref<7x9x8xf32>, %arg2: memref<8x8xf32>):
+    "linalg.batch_reduce_matmul"(%arg0, %arg1, %arg2) <{indexing_maps = [#map, #map1, #map2], operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg3: f32, %arg4: f32, %arg5: f32):
+      %0 = "arith.mulf"(%arg3, %arg4) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %1 = "arith.addf"(%arg5, %0) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%1) : (f32) -> ()
+    }) : (memref<7x8x9xf32>, memref<7x9x8xf32>, memref<8x8xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept batch_reduce_matmul_accept_2 {
+            input: r#"func.func @generalize_batch_reduce_gemm_bf16(%lhs: memref<7x8x9xbf16>, %rhs: memref<7x9x8xbf16>, %out: memref<8x8xf32>) {
+  linalg.batch_reduce_matmul ins(%lhs, %rhs: memref<7x8x9xbf16>, memref<7x9x8xbf16>)
+                             outs(%out: memref<8x8xf32>)
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @generalize_batch_reduce_gemm_bf16(%arg0: memref<7x8x9xbf16>, %arg1: memref<7x9x8xbf16>, %arg2: memref<8x8xf32>) {
+    linalg.batch_reduce_matmul ins(%arg0, %arg1 : memref<7x8x9xbf16>, memref<7x9x8xbf16>) outs(%arg2 : memref<8x8xf32>)
+    return
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2, d3) -> (d0, d1, d3)>
+#map1 = affine_map<(d0, d1, d2, d3) -> (d0, d3, d2)>
+#map2 = affine_map<(d0, d1, d2, d3) -> (d1, d2)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (memref<7x8x9xbf16>, memref<7x9x8xbf16>, memref<8x8xf32>) -> (), sym_name = "generalize_batch_reduce_gemm_bf16"}> ({
+  ^bb0(%arg0: memref<7x8x9xbf16>, %arg1: memref<7x9x8xbf16>, %arg2: memref<8x8xf32>):
+    "linalg.batch_reduce_matmul"(%arg0, %arg1, %arg2) <{indexing_maps = [#map, #map1, #map2], operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg3: bf16, %arg4: bf16, %arg5: f32):
+      %0 = "arith.extf"(%arg3) : (bf16) -> f32
+      %1 = "arith.extf"(%arg4) : (bf16) -> f32
+      %2 = "arith.mulf"(%0, %1) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %3 = "arith.addf"(%arg5, %2) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%3) : (f32) -> ()
+    }) : (memref<7x8x9xbf16>, memref<7x9x8xbf16>, memref<8x8xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

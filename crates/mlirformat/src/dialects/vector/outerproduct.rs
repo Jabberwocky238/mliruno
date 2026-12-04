@@ -65,3 +65,83 @@ pub struct OuterProductOp<'a> {
     pub acc_ty: Vec<Type<'a>>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept outerproduct_accept_0 {
+            input: r#"func.func @outerproduct(%arg0: vector<2xf32>, %arg1: vector<3xf32>) -> vector<2x3xf32> {
+  %2 = vector.outerproduct %arg0, %arg1 : vector<2xf32>, vector<3xf32>
+  return %2 : vector<2x3xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @outerproduct(%arg0: vector<2xf32>, %arg1: vector<3xf32>) -> vector<2x3xf32> {
+    %0 = vector.outerproduct %arg0, %arg1 : vector<2xf32>, vector<3xf32>
+    return %0 : vector<2x3xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<2xf32>, vector<3xf32>) -> vector<2x3xf32>, sym_name = "outerproduct"}> ({
+  ^bb0(%arg0: vector<2xf32>, %arg1: vector<3xf32>):
+    %0 = "vector.outerproduct"(%arg0, %arg1) <{kind = #vector.kind<add>}> : (vector<2xf32>, vector<3xf32>) -> vector<2x3xf32>
+    "func.return"(%0) : (vector<2x3xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept outerproduct_accept_1 {
+            input: r#"func.func @outerproduct_scalable(%arg0: vector<2xf32>, %arg1: vector<[3]xf32>) -> vector<2x[3]xf32> {
+  %2 = vector.outerproduct %arg0, %arg1 : vector<2xf32>, vector<[3]xf32>
+  return %2 : vector<2x[3]xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @outerproduct_scalable(%arg0: vector<2xf32>, %arg1: vector<[3]xf32>) -> vector<2x[3]xf32> {
+    %0 = vector.outerproduct %arg0, %arg1 : vector<2xf32>, vector<[3]xf32>
+    return %0 : vector<2x[3]xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<2xf32>, vector<[3]xf32>) -> vector<2x[3]xf32>, sym_name = "outerproduct_scalable"}> ({
+  ^bb0(%arg0: vector<2xf32>, %arg1: vector<[3]xf32>):
+    %0 = "vector.outerproduct"(%arg0, %arg1) <{kind = #vector.kind<add>}> : (vector<2xf32>, vector<[3]xf32>) -> vector<2x[3]xf32>
+    "func.return"(%0) : (vector<2x[3]xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept outerproduct_accept_2 {
+            input: r#"func.func @outerproduct_index(%arg0: vector<2xindex>, %arg1: vector<3xindex>) -> vector<2x3xindex> {
+  %2 = vector.outerproduct %arg0, %arg1 : vector<2xindex>, vector<3xindex>
+  return %2 : vector<2x3xindex>
+}
+"#,
+            custom: r#"module {
+  func.func @outerproduct_index(%arg0: vector<2xindex>, %arg1: vector<3xindex>) -> vector<2x3xindex> {
+    %0 = vector.outerproduct %arg0, %arg1 : vector<2xindex>, vector<3xindex>
+    return %0 : vector<2x3xindex>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<2xindex>, vector<3xindex>) -> vector<2x3xindex>, sym_name = "outerproduct_index"}> ({
+  ^bb0(%arg0: vector<2xindex>, %arg1: vector<3xindex>):
+    %0 = "vector.outerproduct"(%arg0, %arg1) <{kind = #vector.kind<add>}> : (vector<2xindex>, vector<3xindex>) -> vector<2x3xindex>
+    "func.return"(%0) : (vector<2x3xindex>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

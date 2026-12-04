@@ -23,3 +23,59 @@ pub struct CLFmodOp<'a> {
     pub rhs: ValueId,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept cl_fmod_accept_0 {
+            input: r#"func.func @fmod(%arg0 : f32, %arg1 : f32) -> () {
+  %2 = spirv.CL.fmod %arg0, %arg1 : f32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @fmod(%arg0: f32, %arg1: f32) {
+    %0 = spirv.CL.fmod %arg0, %arg1 : f32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32, f32) -> (), sym_name = "fmod"}> ({
+  ^bb0(%arg0: f32, %arg1: f32):
+    %0 = "spirv.CL.fmod"(%arg0, %arg1) : (f32, f32) -> f32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept cl_fmod_accept_1 {
+            input: r#"func.func @fmod(%arg0 : vector<4xf16>, %arg1 : vector<4xf16>) -> () {
+  %2 = spirv.CL.fmod %arg0, %arg1 : vector<4xf16>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @fmod(%arg0: vector<4xf16>, %arg1: vector<4xf16>) {
+    %0 = spirv.CL.fmod %arg0, %arg1 : vector<4xf16>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<4xf16>, vector<4xf16>) -> (), sym_name = "fmod"}> ({
+  ^bb0(%arg0: vector<4xf16>, %arg1: vector<4xf16>):
+    %0 = "spirv.CL.fmod"(%arg0, %arg1) : (vector<4xf16>, vector<4xf16>) -> vector<4xf16>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

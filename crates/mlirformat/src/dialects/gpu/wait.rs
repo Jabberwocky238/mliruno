@@ -41,3 +41,105 @@ pub struct WaitOp<'a> {
     #[dtype(name = "asyncToken", is = "!gpu.async.token")]
     pub async_token: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept wait_accept_0 {
+            input: r#"func.func @fold_wait_op_test1() {
+  %1 = gpu.wait async
+  gpu.wait []
+  %3 = gpu.wait async
+  gpu.wait [%3]
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @fold_wait_op_test1() {
+    %0 = gpu.wait async
+    gpu.wait 
+    %1 = gpu.wait async
+    gpu.wait [%1]
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "fold_wait_op_test1"}> ({
+    %0 = "gpu.wait"() : () -> !gpu.async.token
+    "gpu.wait"() : () -> ()
+    %1 = "gpu.wait"() : () -> !gpu.async.token
+    "gpu.wait"(%1) : (!gpu.async.token) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept wait_accept_1 {
+            input: r#"module attributes {gpu.container_module} {
+
+  func.func @foo() {
+    %t0 = gpu.wait async
+    %t1 = gpu.wait async [%t0]
+    gpu.wait [%t0, %t1]
+    return
+  }
+}
+"#,
+            custom: r#"module attributes {gpu.container_module} {
+  func.func @foo() {
+    %0 = gpu.wait async
+    %1 = gpu.wait async [%0]
+    gpu.wait [%0, %1]
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "foo"}> ({
+    %0 = "gpu.wait"() : () -> !gpu.async.token
+    %1 = "gpu.wait"(%0) : (!gpu.async.token) -> !gpu.async.token
+    "gpu.wait"(%0, %1) : (!gpu.async.token, !gpu.async.token) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) {gpu.container_module} : () -> ()
+
+"#,
+        }
+        accept wait_accept_2 {
+            input: r#"module attributes {gpu.container_module} {
+
+  func.func @dynamic(%dst : memref<?x?xf32, 1>, %src : memref<?x?xf32>) {
+    %t0 = gpu.wait async
+    %t1 = gpu.memcpy async [%t0] %dst, %src : memref<?x?xf32, 1>, memref<?x?xf32>
+    return
+  }
+}
+"#,
+            custom: r#"module attributes {gpu.container_module} {
+  func.func @dynamic(%arg0: memref<?x?xf32, 1>, %arg1: memref<?x?xf32>) {
+    %0 = gpu.wait async
+    %1 = gpu.memcpy async [%0] %arg0, %arg1 : memref<?x?xf32, 1>, memref<?x?xf32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<?x?xf32, 1>, memref<?x?xf32>) -> (), sym_name = "dynamic"}> ({
+  ^bb0(%arg0: memref<?x?xf32, 1>, %arg1: memref<?x?xf32>):
+    %0 = "gpu.wait"() : () -> !gpu.async.token
+    %1 = "gpu.memcpy"(%0, %arg0, %arg1) : (!gpu.async.token, memref<?x?xf32, 1>, memref<?x?xf32>) -> !gpu.async.token
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) {gpu.container_module} : () -> ()
+
+"#,
+        }
+    }
+}

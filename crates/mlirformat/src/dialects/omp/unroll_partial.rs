@@ -39,3 +39,224 @@ impl crate::op::Parse for UnrollPartialOp<'_> {
         Self::owned(op, p)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept unroll_partial_accept_0 {
+            input: r#"llvm.func @unroll_partial_trivial_loop(%ptr: !llvm.ptr, %tc: i32) -> () {
+  %literal_cli = omp.new_cli
+  omp.canonical_loop(%literal_cli) %iv : i32 in range(%tc) {
+    %val = llvm.mlir.constant(42.0 : f32) : f32
+    llvm.store %val, %ptr : f32, !llvm.ptr
+    omp.terminator
+  }
+  omp.unroll_partial(%literal_cli) {unroll_factor = 4 : i64}
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @unroll_partial_trivial_loop(%arg0: !llvm.ptr, %arg1: i32) {
+    %canonloop = omp.new_cli
+    omp.canonical_loop(%canonloop) %iv : i32 in range(%arg1) {
+      %0 = llvm.mlir.constant(4.200000e+01 : f32) : f32
+      llvm.store %0, %arg0 : f32, !llvm.ptr
+      omp.terminator
+    }
+    omp.unroll_partial(%canonloop) {unroll_factor = 4 : i64}
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr, i32)>, linkage = #llvm.linkage<external>, sym_name = "unroll_partial_trivial_loop", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr, %arg1: i32):
+    %0 = "omp.new_cli"() : () -> !omp.cli
+    "omp.canonical_loop"(%arg1, %0) ({
+    ^bb0(%arg2: i32):
+      %1 = "llvm.mlir.constant"() <{value = 4.200000e+01 : f32}> : () -> f32
+      "llvm.store"(%1, %arg0) <{ordering = 0 : i64}> : (f32, !llvm.ptr) -> ()
+      "omp.terminator"() : () -> ()
+    }) : (i32, !omp.cli) -> ()
+    "omp.unroll_partial"(%0) <{unroll_factor = 4 : i64}> : (!omp.cli) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept unroll_partial_accept_1 {
+            input: r#"llvm.func @unroll_partial_nested_loop(%ptr: !llvm.ptr, %outer_tc: i32, %inner_tc: i32) -> () {
+  %outer_cli = omp.new_cli
+  %inner_cli = omp.new_cli
+  omp.canonical_loop(%outer_cli) %outer_iv : i32 in range(%outer_tc) {
+    omp.canonical_loop(%inner_cli) %inner_iv : i32 in range(%inner_tc) {
+      %val = llvm.mlir.constant(42.0 : f32) : f32
+      llvm.store %val, %ptr : f32, !llvm.ptr
+      omp.terminator
+    }
+    omp.terminator
+  }
+  omp.unroll_partial(%outer_cli) {unroll_factor = 2 : i64}
+  omp.unroll_partial(%inner_cli) {unroll_factor = 4 : i64}
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @unroll_partial_nested_loop(%arg0: !llvm.ptr, %arg1: i32, %arg2: i32) {
+    %canonloop = omp.new_cli
+    %canonloop_d1 = omp.new_cli
+    omp.canonical_loop(%canonloop) %iv : i32 in range(%arg1) {
+      omp.canonical_loop(%canonloop_d1) %iv_d1 : i32 in range(%arg2) {
+        %0 = llvm.mlir.constant(4.200000e+01 : f32) : f32
+        llvm.store %0, %arg0 : f32, !llvm.ptr
+        omp.terminator
+      }
+      omp.terminator
+    }
+    omp.unroll_partial(%canonloop) {unroll_factor = 2 : i64}
+    omp.unroll_partial(%canonloop_d1) {unroll_factor = 4 : i64}
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr, i32, i32)>, linkage = #llvm.linkage<external>, sym_name = "unroll_partial_nested_loop", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr, %arg1: i32, %arg2: i32):
+    %0 = "omp.new_cli"() : () -> !omp.cli
+    %1 = "omp.new_cli"() : () -> !omp.cli
+    "omp.canonical_loop"(%arg1, %0) ({
+    ^bb0(%arg3: i32):
+      "omp.canonical_loop"(%arg2, %1) ({
+      ^bb0(%arg4: i32):
+        %2 = "llvm.mlir.constant"() <{value = 4.200000e+01 : f32}> : () -> f32
+        "llvm.store"(%2, %arg0) <{ordering = 0 : i64}> : (f32, !llvm.ptr) -> ()
+        "omp.terminator"() : () -> ()
+      }) : (i32, !omp.cli) -> ()
+      "omp.terminator"() : () -> ()
+    }) : (i32, !omp.cli) -> ()
+    "omp.unroll_partial"(%0) <{unroll_factor = 2 : i64}> : (!omp.cli) -> ()
+    "omp.unroll_partial"(%1) <{unroll_factor = 4 : i64}> : (!omp.cli) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept unroll_partial_accept_2 {
+            input: r#"func.func @omp_unroll_partial_raw(%tc : i32) -> () {
+  %canonloop = "omp.new_cli" () : () -> (!omp.cli)
+  "omp.canonical_loop" (%tc, %canonloop) ({
+    ^bb0(%iv: i32):
+      omp.terminator
+  }) : (i32, !omp.cli) -> ()
+  "omp.unroll_partial" (%canonloop) {unroll_factor = 4 : i64} : (!omp.cli) -> ()
+  return
+}
+
+
+func.func @omp_unroll_partial_pretty(%tc : i32) -> () {
+  %canonloop = omp.new_cli
+  omp.canonical_loop(%canonloop) %iv : i32 in range(%tc) {
+    omp.terminator
+  }
+  omp.unroll_partial(%canonloop) {unroll_factor = 8 : i64}
+  return
+}
+
+
+func.func @omp_unroll_partial_nested_pretty(%tc : i32) -> () {
+  %cli_outer = omp.new_cli
+  %cli_inner = omp.new_cli
+  omp.canonical_loop(%cli_outer) %iv_outer : i32 in range(%tc) {
+    omp.canonical_loop(%cli_inner) %iv_inner : i32 in range(%tc) {
+      omp.terminator
+    }
+    omp.terminator
+  }
+
+  omp.unroll_partial(%cli_outer) {unroll_factor = 4 : i64}
+  omp.unroll_partial(%cli_inner) {unroll_factor = 2 : i64}
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @omp_unroll_partial_raw(%arg0: i32) {
+    %canonloop = omp.new_cli
+    omp.canonical_loop(%canonloop) %iv : i32 in range(%arg0) {
+      omp.terminator
+    }
+    omp.unroll_partial(%canonloop) {unroll_factor = 4 : i64}
+    return
+  }
+  func.func @omp_unroll_partial_pretty(%arg0: i32) {
+    %canonloop = omp.new_cli
+    omp.canonical_loop(%canonloop) %iv : i32 in range(%arg0) {
+      omp.terminator
+    }
+    omp.unroll_partial(%canonloop) {unroll_factor = 8 : i64}
+    return
+  }
+  func.func @omp_unroll_partial_nested_pretty(%arg0: i32) {
+    %canonloop = omp.new_cli
+    %canonloop_d1 = omp.new_cli
+    omp.canonical_loop(%canonloop) %iv : i32 in range(%arg0) {
+      omp.canonical_loop(%canonloop_d1) %iv_d1 : i32 in range(%arg0) {
+        omp.terminator
+      }
+      omp.terminator
+    }
+    omp.unroll_partial(%canonloop) {unroll_factor = 4 : i64}
+    omp.unroll_partial(%canonloop_d1) {unroll_factor = 2 : i64}
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32) -> (), sym_name = "omp_unroll_partial_raw"}> ({
+  ^bb0(%arg5: i32):
+    %3 = "omp.new_cli"() : () -> !omp.cli
+    "omp.canonical_loop"(%arg5, %3) ({
+    ^bb0(%arg6: i32):
+      "omp.terminator"() : () -> ()
+    }) : (i32, !omp.cli) -> ()
+    "omp.unroll_partial"(%3) <{unroll_factor = 4 : i64}> : (!omp.cli) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (i32) -> (), sym_name = "omp_unroll_partial_pretty"}> ({
+  ^bb0(%arg3: i32):
+    %2 = "omp.new_cli"() : () -> !omp.cli
+    "omp.canonical_loop"(%arg3, %2) ({
+    ^bb0(%arg4: i32):
+      "omp.terminator"() : () -> ()
+    }) : (i32, !omp.cli) -> ()
+    "omp.unroll_partial"(%2) <{unroll_factor = 8 : i64}> : (!omp.cli) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (i32) -> (), sym_name = "omp_unroll_partial_nested_pretty"}> ({
+  ^bb0(%arg0: i32):
+    %0 = "omp.new_cli"() : () -> !omp.cli
+    %1 = "omp.new_cli"() : () -> !omp.cli
+    "omp.canonical_loop"(%arg0, %0) ({
+    ^bb0(%arg1: i32):
+      "omp.canonical_loop"(%arg0, %1) ({
+      ^bb0(%arg2: i32):
+        "omp.terminator"() : () -> ()
+      }) : (i32, !omp.cli) -> ()
+      "omp.terminator"() : () -> ()
+    }) : (i32, !omp.cli) -> ()
+    "omp.unroll_partial"(%0) <{unroll_factor = 4 : i64}> : (!omp.cli) -> ()
+    "omp.unroll_partial"(%1) <{unroll_factor = 2 : i64}> : (!omp.cli) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

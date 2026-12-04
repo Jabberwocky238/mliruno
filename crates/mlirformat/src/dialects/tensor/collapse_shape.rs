@@ -26,3 +26,85 @@ pub struct CollapseShapeOp<'a> {
     pub src_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept collapse_shape_accept_0 {
+            input: r#"func.func @collapse_shape_rank0_identity_fold(%arg0 : tensor<f32>) -> tensor<f32> {
+  %0 = tensor.collapse_shape %arg0 [] : tensor<f32> into tensor<f32>
+  return %0 : tensor<f32>
+}
+"#,
+            custom: r#"module {
+  func.func @collapse_shape_rank0_identity_fold(%arg0: tensor<f32>) -> tensor<f32> {
+    %collapsed = tensor.collapse_shape %arg0 [] : tensor<f32> into tensor<f32>
+    return %collapsed : tensor<f32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<f32>) -> tensor<f32>, sym_name = "collapse_shape_rank0_identity_fold"}> ({
+  ^bb0(%arg0: tensor<f32>):
+    %0 = "tensor.collapse_shape"(%arg0) <{reassociation = []}> : (tensor<f32>) -> tensor<f32>
+    "func.return"(%0) : (tensor<f32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept collapse_shape_accept_1 {
+            input: r#"func.func @tensor.collapse_shape_to_scalar(%t1: tensor<1x1x1xf32>) -> tensor<f32> {
+  %0 = tensor.collapse_shape %t1 []
+      : tensor<1x1x1xf32> into tensor<f32>
+
+  return %0 : tensor<f32>
+}
+"#,
+            custom: r#"module {
+  func.func @tensor.collapse_shape_to_scalar(%arg0: tensor<1x1x1xf32>) -> tensor<f32> {
+    %collapsed = tensor.collapse_shape %arg0 [] : tensor<1x1x1xf32> into tensor<f32>
+    return %collapsed : tensor<f32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<1x1x1xf32>) -> tensor<f32>, sym_name = "tensor.collapse_shape_to_scalar"}> ({
+  ^bb0(%arg0: tensor<1x1x1xf32>):
+    %0 = "tensor.collapse_shape"(%arg0) <{reassociation = []}> : (tensor<1x1x1xf32>) -> tensor<f32>
+    "func.return"(%0) : (tensor<f32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept collapse_shape_accept_2 {
+            input: r#"func.func @collapse_shape_identity_fold(%arg0 : tensor<5x4xf32>) -> tensor<5x4xf32> {
+  %0 = tensor.collapse_shape %arg0 [[0], [1]] : tensor<5x4xf32> into tensor<5x4xf32>
+  return %0 : tensor<5x4xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @collapse_shape_identity_fold(%arg0: tensor<5x4xf32>) -> tensor<5x4xf32> {
+    %collapsed = tensor.collapse_shape %arg0 [[0], [1]] : tensor<5x4xf32> into tensor<5x4xf32>
+    return %collapsed : tensor<5x4xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<5x4xf32>) -> tensor<5x4xf32>, sym_name = "collapse_shape_identity_fold"}> ({
+  ^bb0(%arg0: tensor<5x4xf32>):
+    %0 = "tensor.collapse_shape"(%arg0) <{reassociation = [[0], [1]]}> : (tensor<5x4xf32>) -> tensor<5x4xf32>
+    "func.return"(%0) : (tensor<5x4xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

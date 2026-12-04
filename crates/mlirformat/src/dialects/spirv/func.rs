@@ -65,3 +65,96 @@ pub struct FuncOp<'a> {
     pub linkage_attributes: Option<Attribute<'a>>,
     pub body: RegionId,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept func_accept_0 {
+            input: r#"spirv.func @f32_to_tf32(%arg0 : f32) "None" {
+  %0 = spirv.INTEL.RoundFToTF32 %arg0 : f32 to f32
+  spirv.Return
+}
+"#,
+            custom: r#"module {
+  spirv.func @f32_to_tf32(%arg0: f32) "None" {
+    %0 = spirv.INTEL.RoundFToTF32 %arg0 : f32 to f32
+    spirv.Return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (f32) -> (), sym_name = "f32_to_tf32"}> ({
+  ^bb0(%arg0: f32):
+    %0 = "spirv.INTEL.RoundFToTF32"(%arg0) : (f32) -> f32
+    "spirv.Return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept func_accept_1 {
+            input: r#"spirv.func @f32_to_bf16(%arg0 : f32) "None" {
+  %0 = spirv.INTEL.ConvertFToBF16 %arg0 : f32 to i16
+  spirv.Return
+}
+"#,
+            custom: r#"module {
+  spirv.func @f32_to_bf16(%arg0: f32) "None" {
+    %0 = spirv.INTEL.ConvertFToBF16 %arg0 : f32 to i16
+    spirv.Return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (f32) -> (), sym_name = "f32_to_bf16"}> ({
+  ^bb0(%arg0: f32):
+    %0 = "spirv.INTEL.ConvertFToBF16"(%arg0) : (f32) -> i16
+    "spirv.Return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept func_accept_2 {
+            input: r#"spirv.func @bf16_to_f32(%arg0 : i16) "None" {
+  %0 = spirv.INTEL.ConvertBF16ToF %arg0 : i16 to f32
+  spirv.Return
+}
+"#,
+            custom: r#"module {
+  spirv.func @bf16_to_f32(%arg0: i16) "None" {
+    %0 = spirv.INTEL.ConvertBF16ToF %arg0 : i16 to f32
+    spirv.Return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (i16) -> (), sym_name = "bf16_to_f32"}> ({
+  ^bb0(%arg0: i16):
+    %0 = "spirv.INTEL.ConvertBF16ToF"(%arg0) : (i16) -> f32
+    "spirv.Return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify func_reject_verify_3 {
+            input: r#"spirv.func @cannot_have_more_than_one_result(%arg: i32) -> (i32, i32) "None"
+"#,
+            error: r#"'spirv.func' op cannot have more than one result"#,
+        }
+        reject_verify func_reject_verify_4 {
+            input: r#"spirv.func @f(f32) "None" {
+  %c0 = arith.constant 0 : index
+  spirv.Return
+}
+"#,
+            error: r#"'spirv.func' op entry block must have 1 arguments to match function signature"#,
+        }
+    }
+}

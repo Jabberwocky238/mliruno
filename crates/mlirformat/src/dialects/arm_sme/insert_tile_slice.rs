@@ -36,3 +36,110 @@ pub struct InsertTileSliceOp<'a> {
     pub tile_slice_index_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept insert_tile_slice_accept_0 {
+            input: r#"func.func @arm_sme_insert_tile_slice_i16(%vector : vector<[8]xi16>, %tile : vector<[8]x[8]xi16>, %tile_slice_index : index) -> () {
+  %c0 = arith.constant 0 : index
+  arm_sme.insert_tile_slice %vector, %tile[%tile_slice_index] : vector<[8]xi16> into vector<[8]x[8]xi16>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @arm_sme_insert_tile_slice_i16(%arg0: vector<[8]xi16>, %arg1: vector<[8]x[8]xi16>, %arg2: index) {
+    %c0 = arith.constant 0 : index
+    %0 = arm_sme.insert_tile_slice %arg0, %arg1[%arg2] : vector<[8]xi16> into vector<[8]x[8]xi16>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<[8]xi16>, vector<[8]x[8]xi16>, index) -> (), sym_name = "arm_sme_insert_tile_slice_i16"}> ({
+  ^bb0(%arg0: vector<[8]xi16>, %arg1: vector<[8]x[8]xi16>, %arg2: index):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "arm_sme.insert_tile_slice"(%arg0, %arg1, %arg2) <{layout = #arm_sme.layout<horizontal>}> : (vector<[8]xi16>, vector<[8]x[8]xi16>, index) -> vector<[8]x[8]xi16>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept insert_tile_slice_accept_1 {
+            input: r#"func.func @arm_sme_insert_tile_slice_i32(%vector : vector<[4]xi32>, %tile : vector<[4]x[4]xi32>, %tile_slice_index : index) -> () {
+  %c0 = arith.constant 0 : index
+  arm_sme.insert_tile_slice %vector, %tile[%tile_slice_index] : vector<[4]xi32> into vector<[4]x[4]xi32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @arm_sme_insert_tile_slice_i32(%arg0: vector<[4]xi32>, %arg1: vector<[4]x[4]xi32>, %arg2: index) {
+    %c0 = arith.constant 0 : index
+    %0 = arm_sme.insert_tile_slice %arg0, %arg1[%arg2] : vector<[4]xi32> into vector<[4]x[4]xi32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<[4]xi32>, vector<[4]x[4]xi32>, index) -> (), sym_name = "arm_sme_insert_tile_slice_i32"}> ({
+  ^bb0(%arg0: vector<[4]xi32>, %arg1: vector<[4]x[4]xi32>, %arg2: index):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "arm_sme.insert_tile_slice"(%arg0, %arg1, %arg2) <{layout = #arm_sme.layout<horizontal>}> : (vector<[4]xi32>, vector<[4]x[4]xi32>, index) -> vector<[4]x[4]xi32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept insert_tile_slice_accept_2 {
+            input: r#"func.func @arm_sme_insert_tile_slice_i64(%vector : vector<[2]xi64>, %tile : vector<[2]x[2]xi64>, %tile_slice_index : index) -> () {
+  %c0 = arith.constant 0 : index
+  arm_sme.insert_tile_slice %vector, %tile[%tile_slice_index] : vector<[2]xi64> into vector<[2]x[2]xi64>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @arm_sme_insert_tile_slice_i64(%arg0: vector<[2]xi64>, %arg1: vector<[2]x[2]xi64>, %arg2: index) {
+    %c0 = arith.constant 0 : index
+    %0 = arm_sme.insert_tile_slice %arg0, %arg1[%arg2] : vector<[2]xi64> into vector<[2]x[2]xi64>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<[2]xi64>, vector<[2]x[2]xi64>, index) -> (), sym_name = "arm_sme_insert_tile_slice_i64"}> ({
+  ^bb0(%arg0: vector<[2]xi64>, %arg1: vector<[2]x[2]xi64>, %arg2: index):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "arm_sme.insert_tile_slice"(%arg0, %arg1, %arg2) <{layout = #arm_sme.layout<horizontal>}> : (vector<[2]xi64>, vector<[2]x[2]xi64>, index) -> vector<[2]x[2]xi64>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify insert_tile_slice_reject_verify_3 {
+            input: r#"func.func @arm_sme_insert_tile_slice__bad_element_type(%vector : vector<[4]xf64>, %tile : vector<[4]x[4]xf32>, %tile_slice_index : index) -> vector<[4]x[4]xf32> {
+  %c0 = arith.constant 0 : index
+  %0 = arm_sme.insert_tile_slice %vector, %tile[%tile_slice_index] : vector<[4]xf64> into vector<[4]x[4]xf32>
+  return %0 : vector<[4]x[4]xf32>
+}
+"#,
+            error: r#"'arm_sme.insert_tile_slice' op failed to verify that type of 'vector' matches type of 'tile' slice"#,
+        }
+        reject_verify insert_tile_slice_reject_verify_4 {
+            input: r#"func.func @arm_sme_insert_tile_slice_f32__bad_vector_length(%vector : vector<[8]xf32>, %tile : vector<[4]x[4]xf32>, %tile_slice_index : index) -> vector<[4]x[4]xf32> {
+  %c0 = arith.constant 0 : index
+  %0 = arm_sme.insert_tile_slice %vector, %tile[%tile_slice_index] : vector<[8]xf32> into vector<[4]x[4]xf32>
+  return %0 : vector<[4]x[4]xf32>
+}
+"#,
+            error: r#"'arm_sme.insert_tile_slice' op failed to verify that type of 'vector' matches type of 'tile' slice"#,
+        }
+    }
+}

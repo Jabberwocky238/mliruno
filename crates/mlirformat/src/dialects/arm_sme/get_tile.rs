@@ -30,3 +30,96 @@ use super::*;
 pub struct GetTileOp<'a> {
     pub tile: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept get_tile_accept_0 {
+            input: r#"func.func @arm_sme_get_tile_i8() {
+  %0 = arm_sme.get_tile : vector<[16]x[16]xi8>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @arm_sme_get_tile_i8() {
+    %0 = arm_sme.get_tile : vector<[16]x[16]xi8>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "arm_sme_get_tile_i8"}> ({
+    %0 = "arm_sme.get_tile"() : () -> vector<[16]x[16]xi8>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept get_tile_accept_1 {
+            input: r#"func.func @arm_sme_get_tile_i16() {
+  %0 = arm_sme.get_tile : vector<[8]x[8]xi16>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @arm_sme_get_tile_i16() {
+    %0 = arm_sme.get_tile : vector<[8]x[8]xi16>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "arm_sme_get_tile_i16"}> ({
+    %0 = "arm_sme.get_tile"() : () -> vector<[8]x[8]xi16>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept get_tile_accept_2 {
+            input: r#"func.func @arm_sme_get_tile_i32() {
+  %0 = arm_sme.get_tile : vector<[4]x[4]xi32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @arm_sme_get_tile_i32() {
+    %0 = arm_sme.get_tile : vector<[4]x[4]xi32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "arm_sme_get_tile_i32"}> ({
+    %0 = "arm_sme.get_tile"() : () -> vector<[4]x[4]xi32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify get_tile_reject_verify_3 {
+            input: r#"func.func @arm_sme_get_tile__bad_vector_type_rank_1() -> vector<[16]xi8> {
+  %0 = arm_sme.get_tile : vector<[16]xi8>
+  return %0 : vector<[16]xi8>
+}
+"#,
+            error: r#"'arm_sme.get_tile' op result #0 must be a vector type that fits into a SME tile, but got 'vector<[16]xi8>'"#,
+        }
+        reject_verify get_tile_reject_verify_4 {
+            input: r#"func.func @arm_sme_get_tile__bad_vector_type_i4() -> vector<[16]x[16]xi4> {
+  %0 = arm_sme.get_tile : vector<[16]x[16]xi4>
+  return %0 : vector<[16]x[16]xi4>
+}
+"#,
+            error: r#"'arm_sme.get_tile' op result #0 must be a vector type that fits into a SME tile, but got 'vector<[16]x[16]xi4>'"#,
+        }
+    }
+}

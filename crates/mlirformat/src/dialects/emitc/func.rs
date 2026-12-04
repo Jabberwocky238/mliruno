@@ -51,3 +51,107 @@ pub struct FuncOp<'a> {
     pub res_attrs: Option<Attribute<'a>>,
     pub body: RegionId,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept func_accept_0 {
+            input: r#"emitc.func @foo(%arg0 : !emitc.array<1xf32>) {
+  emitc.call_opaque "bar" (%arg0) : (!emitc.array<1xf32>) -> ()
+  emitc.return
+}
+"#,
+            custom: r#"module {
+  emitc.func @foo(%arg0: !emitc.array<1xf32>) {
+    call_opaque "bar"(%arg0)  : (!emitc.array<1xf32>) -> ()
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "emitc.func"() <{function_type = (!emitc.array<1xf32>) -> (), sym_name = "foo"}> ({
+  ^bb0(%arg0: !emitc.array<1xf32>):
+    "emitc.call_opaque"(%arg0) <{callee = "bar"}> : (!emitc.array<1xf32>) -> ()
+    "emitc.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept func_accept_1 {
+            input: r#"emitc.file "file_one" {
+  emitc.func @func_one(%arg: f32) {
+    emitc.return
+  }
+}
+
+emitc.file "file_two" {
+  emitc.func @func_two(%arg: f32) {
+    emitc.return
+  }
+}
+"#,
+            custom: r#"module {
+  emitc.file "file_one" {
+    func @func_one(%arg0: f32) {
+      return
+    }
+  }
+  emitc.file "file_two" {
+    func @func_two(%arg0: f32) {
+      return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "emitc.file"() <{id = "file_one"}> ({
+    "emitc.func"() <{function_type = (f32) -> (), sym_name = "func_one"}> ({
+    ^bb0(%arg1: f32):
+      "emitc.return"() : () -> ()
+    }) : () -> ()
+  }) : () -> ()
+  "emitc.file"() <{id = "file_two"}> ({
+    "emitc.func"() <{function_type = (f32) -> (), sym_name = "func_two"}> ({
+    ^bb0(%arg0: f32):
+      "emitc.return"() : () -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept func_accept_2 {
+            input: r#"module attributes { } {
+  emitc.global static const @global_arr : !emitc.array<1xi8> = dense<0>
+  emitc.func @foo() {
+    %0 = emitc.get_global @global_arr : !emitc.array<1xi8>
+    emitc.return
+  }
+}
+"#,
+            custom: r#"module {
+  emitc.global static const @global_arr : !emitc.array<1xi8> = dense<0>
+  emitc.func @foo() {
+    %0 = get_global @global_arr : !emitc.array<1xi8>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "emitc.global"() <{const_specifier, initial_value = dense<0> : tensor<1xi8>, static_specifier, sym_name = "global_arr", type = !emitc.array<1xi8>}> : () -> ()
+  "emitc.func"() <{function_type = () -> (), sym_name = "foo"}> ({
+    %0 = "emitc.get_global"() <{name = @global_arr}> : () -> !emitc.array<1xi8>
+    "emitc.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

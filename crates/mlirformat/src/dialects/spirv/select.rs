@@ -36,3 +36,133 @@ pub struct SelectOp<'a> {
     pub condition_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept select_accept_0 {
+            input: r#"func.func @clamp_ulessthan(%input: i32, %min: i32, %max: i32) -> i32 {
+  %0 = spirv.ULessThan %min, %input : i32
+  %mid = spirv.Select %0, %input, %min : i1, i32
+  %1 = spirv.ULessThan %mid, %max : i32
+  %2 = spirv.Select %1, %mid, %max : i1, i32
+
+  spirv.ReturnValue %2 : i32
+}
+"#,
+            custom: r#"module {
+  func.func @clamp_ulessthan(%arg0: i32, %arg1: i32, %arg2: i32) -> i32 {
+    %0 = spirv.ULessThan %arg1, %arg0 : i32
+    %1 = spirv.Select %0, %arg0, %arg1 : i1, i32
+    %2 = spirv.ULessThan %1, %arg2 : i32
+    %3 = spirv.Select %2, %1, %arg2 : i1, i32
+    spirv.ReturnValue %3 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32, i32, i32) -> i32, sym_name = "clamp_ulessthan"}> ({
+  ^bb0(%arg0: i32, %arg1: i32, %arg2: i32):
+    %0 = "spirv.ULessThan"(%arg1, %arg0) : (i32, i32) -> i1
+    %1 = "spirv.Select"(%0, %arg0, %arg1) : (i1, i32, i32) -> i32
+    %2 = "spirv.ULessThan"(%1, %arg2) : (i32, i32) -> i1
+    %3 = "spirv.Select"(%2, %1, %arg2) : (i1, i32, i32) -> i32
+    "spirv.ReturnValue"(%3) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept select_accept_1 {
+            input: r#"func.func @clamp_ulessthan(%input: i32, %min: i32, %max: i32) -> i32 {
+  %0 = spirv.ULessThan %input, %min : i32
+  %mid = spirv.Select %0, %min, %input : i1, i32
+  %1 = spirv.ULessThan %max, %input : i32
+  %2 = spirv.Select %1, %max, %mid : i1, i32
+
+  spirv.ReturnValue %2 : i32
+}
+"#,
+            custom: r#"module {
+  func.func @clamp_ulessthan(%arg0: i32, %arg1: i32, %arg2: i32) -> i32 {
+    %0 = spirv.ULessThan %arg0, %arg1 : i32
+    %1 = spirv.Select %0, %arg1, %arg0 : i1, i32
+    %2 = spirv.ULessThan %arg2, %arg0 : i32
+    %3 = spirv.Select %2, %arg2, %1 : i1, i32
+    spirv.ReturnValue %3 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32, i32, i32) -> i32, sym_name = "clamp_ulessthan"}> ({
+  ^bb0(%arg0: i32, %arg1: i32, %arg2: i32):
+    %0 = "spirv.ULessThan"(%arg0, %arg1) : (i32, i32) -> i1
+    %1 = "spirv.Select"(%0, %arg1, %arg0) : (i1, i32, i32) -> i32
+    %2 = "spirv.ULessThan"(%arg2, %arg0) : (i32, i32) -> i1
+    %3 = "spirv.Select"(%2, %arg2, %1) : (i1, i32, i32) -> i32
+    "spirv.ReturnValue"(%3) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept select_accept_2 {
+            input: r#"func.func @clamp_fordlessthan(%input: f32, %min: f32, %max: f32) -> f32 {
+  %0 = spirv.FOrdLessThan %min, %input : f32
+  %mid = spirv.Select %0, %input, %min : i1, f32
+  %1 = spirv.FOrdLessThan %mid, %max : f32
+  %2 = spirv.Select %1, %mid, %max : i1, f32
+
+  spirv.ReturnValue %2 : f32
+}
+"#,
+            custom: r#"module {
+  func.func @clamp_fordlessthan(%arg0: f32, %arg1: f32, %arg2: f32) -> f32 {
+    %0 = spirv.FOrdLessThan %arg1, %arg0 : f32
+    %1 = spirv.Select %0, %arg0, %arg1 : i1, f32
+    %2 = spirv.FOrdLessThan %1, %arg2 : f32
+    %3 = spirv.Select %2, %1, %arg2 : i1, f32
+    spirv.ReturnValue %3 : f32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32, f32, f32) -> f32, sym_name = "clamp_fordlessthan"}> ({
+  ^bb0(%arg0: f32, %arg1: f32, %arg2: f32):
+    %0 = "spirv.FOrdLessThan"(%arg1, %arg0) : (f32, f32) -> i1
+    %1 = "spirv.Select"(%0, %arg0, %arg1) : (i1, f32, f32) -> f32
+    %2 = "spirv.FOrdLessThan"(%1, %arg2) : (f32, f32) -> i1
+    %3 = "spirv.Select"(%2, %1, %arg2) : (i1, f32, f32) -> f32
+    "spirv.ReturnValue"(%3) : (f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify select_reject_verify_3 {
+            input: r#"func.func @select_op(%arg1: vector<3xi1>) -> () {
+  %0 = spirv.Constant 2 : i32
+  %1 = spirv.Constant 3 : i32
+  %2 = spirv.Select %arg1, %0, %1 : vector<3xi1>, i32
+  return
+}
+"#,
+            error: r#"'spirv.Select' op result expected to be of vector type when condition is of vector type"#,
+        }
+        reject_verify select_reject_verify_4 {
+            input: r#"func.func @select_op(%arg1: vector<4xi1>) -> () {
+  %0 = spirv.Constant dense<[2, 3, 4]> : vector<3xi32>
+  %1 = spirv.Constant dense<[5, 6, 7]> : vector<3xi32>
+  %2 = spirv.Select %arg1, %0, %1 : vector<4xi1>, vector<3xi32>
+  return
+}
+"#,
+            error: r#"'spirv.Select' op result should have the same number of elements as the condition when condition is of vector type"#,
+        }
+    }
+}

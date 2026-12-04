@@ -36,3 +36,142 @@ pub struct SMulExtendedOp<'a> {
     pub operand2_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept smulextended_accept_0 {
+            input: r#"func.func @smul_extended_scalar(%arg: i32) -> !spirv.struct<(i32, i32)> {
+  %0 = spirv.SMulExtended %arg, %arg : !spirv.struct<(i32, i32)>
+  return %0 : !spirv.struct<(i32, i32)>
+}
+
+func.func @smul_extended_vector(%arg: vector<3xi32>) -> !spirv.struct<(vector<3xi32>, vector<3xi32>)> {
+  %0 = spirv.SMulExtended %arg, %arg : !spirv.struct<(vector<3xi32>, vector<3xi32>)>
+  return %0 : !spirv.struct<(vector<3xi32>, vector<3xi32>)>
+}
+"#,
+            custom: r#"module {
+  func.func @smul_extended_scalar(%arg0: i32) -> !spirv.struct<(i32, i32)> {
+    %0 = spirv.SMulExtended %arg0, %arg0 : !spirv.struct<(i32, i32)>
+    return %0 : !spirv.struct<(i32, i32)>
+  }
+  func.func @smul_extended_vector(%arg0: vector<3xi32>) -> !spirv.struct<(vector<3xi32>, vector<3xi32>)> {
+    %0 = spirv.SMulExtended %arg0, %arg0 : !spirv.struct<(vector<3xi32>, vector<3xi32>)>
+    return %0 : !spirv.struct<(vector<3xi32>, vector<3xi32>)>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32) -> !spirv.struct<(i32, i32)>, sym_name = "smul_extended_scalar"}> ({
+  ^bb0(%arg1: i32):
+    %1 = "spirv.SMulExtended"(%arg1, %arg1) : (i32, i32) -> !spirv.struct<(i32, i32)>
+    "func.return"(%1) : (!spirv.struct<(i32, i32)>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<3xi32>) -> !spirv.struct<(vector<3xi32>, vector<3xi32>)>, sym_name = "smul_extended_vector"}> ({
+  ^bb0(%arg0: vector<3xi32>):
+    %0 = "spirv.SMulExtended"(%arg0, %arg0) : (vector<3xi32>, vector<3xi32>) -> !spirv.struct<(vector<3xi32>, vector<3xi32>)>
+    "func.return"(%0) : (!spirv.struct<(vector<3xi32>, vector<3xi32>)>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept smulextended_accept_1 {
+            input: r#"func.func @smulextended_x_0(%arg0 : i32) -> !spirv.struct<(i32, i32)> {
+  %c0 = spirv.Constant 0 : i32
+  %0 = spirv.SMulExtended %arg0, %c0 : !spirv.struct<(i32, i32)>
+
+  return %0 : !spirv.struct<(i32, i32)>
+}
+
+func.func @const_fold_scalar_smulextended() -> (!spirv.struct<(i32, i32)>, !spirv.struct<(i32, i32)>) {
+  %c5 = spirv.Constant 5 : i32
+  %cn5 = spirv.Constant -5 : i32
+  %cn8 = spirv.Constant -8 : i32
+
+  %0 = spirv.SMulExtended %c5, %cn8 : !spirv.struct<(i32, i32)>
+  %1 = spirv.SMulExtended %cn5, %cn8 : !spirv.struct<(i32, i32)>
+
+  return %0, %1 : !spirv.struct<(i32, i32)>, !spirv.struct<(i32, i32)>
+}
+
+func.func @const_fold_vector_smulextended() -> !spirv.struct<(vector<3xi32>, vector<3xi32>)> {
+  %v0 = spirv.Constant dense<[2147483647, -5, -1]> : vector<3xi32>
+  %v1 = spirv.Constant dense<[5, -8, 1]> : vector<3xi32>
+
+  %0 = spirv.SMulExtended %v0, %v1 : !spirv.struct<(vector<3xi32>, vector<3xi32>)>
+
+  return %0 : !spirv.struct<(vector<3xi32>, vector<3xi32>)>
+
+}
+"#,
+            custom: r#"module {
+  func.func @smulextended_x_0(%arg0: i32) -> !spirv.struct<(i32, i32)> {
+    %cst0_i32 = spirv.Constant 0 : i32
+    %0 = spirv.SMulExtended %arg0, %cst0_i32 : !spirv.struct<(i32, i32)>
+    return %0 : !spirv.struct<(i32, i32)>
+  }
+  func.func @const_fold_scalar_smulextended() -> (!spirv.struct<(i32, i32)>, !spirv.struct<(i32, i32)>) {
+    %cst5_i32 = spirv.Constant 5 : i32
+    %cst-5_i32 = spirv.Constant -5 : i32
+    %cst-8_i32 = spirv.Constant -8 : i32
+    %0 = spirv.SMulExtended %cst5_i32, %cst-8_i32 : !spirv.struct<(i32, i32)>
+    %1 = spirv.SMulExtended %cst-5_i32, %cst-8_i32 : !spirv.struct<(i32, i32)>
+    return %0, %1 : !spirv.struct<(i32, i32)>, !spirv.struct<(i32, i32)>
+  }
+  func.func @const_fold_vector_smulextended() -> !spirv.struct<(vector<3xi32>, vector<3xi32>)> {
+    %cst_vec_3xi32 = spirv.Constant dense<[2147483647, -5, -1]> : vector<3xi32>
+    %cst_vec_3xi32_0 = spirv.Constant dense<[5, -8, 1]> : vector<3xi32>
+    %0 = spirv.SMulExtended %cst_vec_3xi32, %cst_vec_3xi32_0 : !spirv.struct<(vector<3xi32>, vector<3xi32>)>
+    return %0 : !spirv.struct<(vector<3xi32>, vector<3xi32>)>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32) -> !spirv.struct<(i32, i32)>, sym_name = "smulextended_x_0"}> ({
+  ^bb0(%arg0: i32):
+    %8 = "spirv.Constant"() <{value = 0 : i32}> : () -> i32
+    %9 = "spirv.SMulExtended"(%arg0, %8) : (i32, i32) -> !spirv.struct<(i32, i32)>
+    "func.return"(%9) : (!spirv.struct<(i32, i32)>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = () -> (!spirv.struct<(i32, i32)>, !spirv.struct<(i32, i32)>), sym_name = "const_fold_scalar_smulextended"}> ({
+    %3 = "spirv.Constant"() <{value = 5 : i32}> : () -> i32
+    %4 = "spirv.Constant"() <{value = -5 : i32}> : () -> i32
+    %5 = "spirv.Constant"() <{value = -8 : i32}> : () -> i32
+    %6 = "spirv.SMulExtended"(%3, %5) : (i32, i32) -> !spirv.struct<(i32, i32)>
+    %7 = "spirv.SMulExtended"(%4, %5) : (i32, i32) -> !spirv.struct<(i32, i32)>
+    "func.return"(%6, %7) : (!spirv.struct<(i32, i32)>, !spirv.struct<(i32, i32)>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = () -> !spirv.struct<(vector<3xi32>, vector<3xi32>)>, sym_name = "const_fold_vector_smulextended"}> ({
+    %0 = "spirv.Constant"() <{value = dense<[2147483647, -5, -1]> : vector<3xi32>}> : () -> vector<3xi32>
+    %1 = "spirv.Constant"() <{value = dense<[5, -8, 1]> : vector<3xi32>}> : () -> vector<3xi32>
+    %2 = "spirv.SMulExtended"(%0, %1) : (vector<3xi32>, vector<3xi32>) -> !spirv.struct<(vector<3xi32>, vector<3xi32>)>
+    "func.return"(%2) : (!spirv.struct<(vector<3xi32>, vector<3xi32>)>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify smulextended_reject_verify_2 {
+            input: r#"func.func @smul_extended(%arg: i32) -> !spirv.struct<(i32)> {
+  %0 = "spirv.SMulExtended"(%arg, %arg): (i32, i32) -> !spirv.struct<(i32)>
+  return %0 : !spirv.struct<(i32)>
+}
+"#,
+            error: r#"'spirv.SMulExtended' op expected result struct type containing two members"#,
+        }
+        reject_verify smulextended_reject_verify_3 {
+            input: r#"func.func @smul_extended(%arg: i32) -> !spirv.struct<(i32, i64)> {
+  %0 = "spirv.SMulExtended"(%arg, %arg): (i32, i32) -> !spirv.struct<(i32, i64)>
+  return %0 : !spirv.struct<(i32, i64)>
+}
+"#,
+            error: r#"'spirv.SMulExtended' op expected all operand types and struct member types are the same"#,
+        }
+    }
+}

@@ -20,3 +20,84 @@ pub struct DeallocOp<'a> {
     pub memref: ValueId,
     pub memref_ty: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept dealloc_accept_0 {
+            input: r#"func.func @dealloc(%arg0: memref<f32>) {
+  memref.dealloc %arg0 : memref<f32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @dealloc(%arg0: memref<f32>) {
+    memref.dealloc %arg0 : memref<f32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<f32>) -> (), sym_name = "dealloc"}> ({
+  ^bb0(%arg0: memref<f32>):
+    "memref.dealloc"(%arg0) : (memref<f32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept dealloc_accept_1 {
+            input: r#"func.func @zero_d_dealloc(%arg0: memref<f32>) {
+
+  memref.dealloc %arg0 : memref<f32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @zero_d_dealloc(%arg0: memref<f32>) {
+    memref.dealloc %arg0 : memref<f32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<f32>) -> (), sym_name = "zero_d_dealloc"}> ({
+  ^bb0(%arg0: memref<f32>):
+    "memref.dealloc"(%arg0) : (memref<f32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept dealloc_accept_2 {
+            input: r#"func.func @unranked_dealloc(%arg0: memref<*xf32>) {
+  memref.dealloc %arg0 : memref<*xf32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @unranked_dealloc(%arg0: memref<*xf32>) {
+    memref.dealloc %arg0 : memref<*xf32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<*xf32>) -> (), sym_name = "unranked_dealloc"}> ({
+  ^bb0(%arg0: memref<*xf32>):
+    "memref.dealloc"(%arg0) : (memref<*xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

@@ -64,3 +64,89 @@ pub struct ExpandLoadOp<'a> {
     pub pass_thru_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept expandload_accept_0 {
+            input: r#"func.func @expand_load_op(%arg0: memref<?xf32>, %arg1: vector<11xi1>, %arg2: vector<11xf32>) -> vector<11xf32> {
+  %c0 = arith.constant 0: index
+  %0 = vector.expandload %arg0[%c0], %arg1, %arg2 : memref<?xf32>, vector<11xi1>, vector<11xf32> into vector<11xf32>
+  return %0 : vector<11xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @expand_load_op(%arg0: memref<?xf32>, %arg1: vector<11xi1>, %arg2: vector<11xf32>) -> vector<11xf32> {
+    %c0 = arith.constant 0 : index
+    %0 = vector.expandload %arg0[%c0], %arg1, %arg2 : memref<?xf32>, vector<11xi1>, vector<11xf32> into vector<11xf32>
+    return %0 : vector<11xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<?xf32>, vector<11xi1>, vector<11xf32>) -> vector<11xf32>, sym_name = "expand_load_op"}> ({
+  ^bb0(%arg0: memref<?xf32>, %arg1: vector<11xi1>, %arg2: vector<11xf32>):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "vector.expandload"(%arg0, %0, %arg1, %arg2) : (memref<?xf32>, index, vector<11xi1>, vector<11xf32>) -> vector<11xf32>
+    "func.return"(%1) : (vector<11xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept expandload_accept_1 {
+            input: r#"func.func @cast_away_expandload_leading_one_dims(%base: memref<16xf32>, %i: index, %mask: vector<1x4xi1>, %pass: vector<1x4xf32>) -> vector<1x4xf32> {
+  %0 = vector.expandload %base[%i], %mask, %pass : memref<16xf32>, vector<1x4xi1>, vector<1x4xf32> into vector<1x4xf32>
+  return %0 : vector<1x4xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @cast_away_expandload_leading_one_dims(%arg0: memref<16xf32>, %arg1: index, %arg2: vector<1x4xi1>, %arg3: vector<1x4xf32>) -> vector<1x4xf32> {
+    %0 = vector.expandload %arg0[%arg1], %arg2, %arg3 : memref<16xf32>, vector<1x4xi1>, vector<1x4xf32> into vector<1x4xf32>
+    return %0 : vector<1x4xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<16xf32>, index, vector<1x4xi1>, vector<1x4xf32>) -> vector<1x4xf32>, sym_name = "cast_away_expandload_leading_one_dims"}> ({
+  ^bb0(%arg0: memref<16xf32>, %arg1: index, %arg2: vector<1x4xi1>, %arg3: vector<1x4xf32>):
+    %0 = "vector.expandload"(%arg0, %arg1, %arg2, %arg3) : (memref<16xf32>, index, vector<1x4xi1>, vector<1x4xf32>) -> vector<1x4xf32>
+    "func.return"(%0) : (vector<1x4xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept expandload_accept_2 {
+            input: r#"func.func @expand_load_op_index(%arg0: memref<?xindex>, %arg1: vector<11xi1>, %arg2: vector<11xindex>) -> vector<11xindex> {
+  %c0 = arith.constant 0: index
+  %0 = vector.expandload %arg0[%c0], %arg1, %arg2 : memref<?xindex>, vector<11xi1>, vector<11xindex> into vector<11xindex>
+  return %0 : vector<11xindex>
+}
+"#,
+            custom: r#"module {
+  func.func @expand_load_op_index(%arg0: memref<?xindex>, %arg1: vector<11xi1>, %arg2: vector<11xindex>) -> vector<11xindex> {
+    %c0 = arith.constant 0 : index
+    %0 = vector.expandload %arg0[%c0], %arg1, %arg2 : memref<?xindex>, vector<11xi1>, vector<11xindex> into vector<11xindex>
+    return %0 : vector<11xindex>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<?xindex>, vector<11xi1>, vector<11xindex>) -> vector<11xindex>, sym_name = "expand_load_op_index"}> ({
+  ^bb0(%arg0: memref<?xindex>, %arg1: vector<11xi1>, %arg2: vector<11xindex>):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "vector.expandload"(%arg0, %0, %arg1, %arg2) : (memref<?xindex>, index, vector<11xi1>, vector<11xindex>) -> vector<11xindex>
+    "func.return"(%1) : (vector<11xindex>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

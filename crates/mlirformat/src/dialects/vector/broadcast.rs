@@ -40,3 +40,83 @@ pub struct BroadcastOp<'a> {
     pub source_ty: Type<'a>,
     pub vector: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept broadcast_accept_0 {
+            input: r#"func.func @splat(%f : f32) -> vector<4xf32> {
+  %splat = vector.broadcast %f : f32 to vector<4xf32>
+  return %splat : vector<4xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @splat(%arg0: f32) -> vector<4xf32> {
+    %0 = vector.broadcast %arg0 : f32 to vector<4xf32>
+    return %0 : vector<4xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32) -> vector<4xf32>, sym_name = "splat"}> ({
+  ^bb0(%arg0: f32):
+    %0 = "vector.broadcast"(%arg0) : (f32) -> vector<4xf32>
+    "func.return"(%0) : (vector<4xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept broadcast_accept_1 {
+            input: r#"func.func @scalar_broadcast(%f : f32) -> vector<4xf32> {
+  %bc = vector.broadcast %f : f32 to vector<4xf32>
+  return %bc : vector<4xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @scalar_broadcast(%arg0: f32) -> vector<4xf32> {
+    %0 = vector.broadcast %arg0 : f32 to vector<4xf32>
+    return %0 : vector<4xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32) -> vector<4xf32>, sym_name = "scalar_broadcast"}> ({
+  ^bb0(%arg0: f32):
+    %0 = "vector.broadcast"(%arg0) : (f32) -> vector<4xf32>
+    "func.return"(%0) : (vector<4xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept broadcast_accept_2 {
+            input: r#"func.func @splat_size1_vector(%f : f32) -> vector<1xf32> {
+  %bc = vector.broadcast %f : f32 to vector<1xf32>
+  return %bc : vector<1xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @splat_size1_vector(%arg0: f32) -> vector<1xf32> {
+    %0 = vector.broadcast %arg0 : f32 to vector<1xf32>
+    return %0 : vector<1xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32) -> vector<1xf32>, sym_name = "splat_size1_vector"}> ({
+  ^bb0(%arg0: f32):
+    %0 = "vector.broadcast"(%arg0) : (f32) -> vector<1xf32>
+    "func.return"(%0) : (vector<1xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

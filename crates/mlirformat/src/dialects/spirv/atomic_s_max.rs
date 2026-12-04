@@ -43,3 +43,65 @@ pub struct AtomicSMaxOp<'a> {
     #[dtype(el = pointer_ty)]
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept atomicsmax_accept_0 {
+            input: r#"func.func @atomic_or(%ptr : !spirv.ptr<i32, StorageBuffer>, %value : i32) -> i32 {
+  %0 = spirv.AtomicOr <Workgroup> <None> %ptr, %value : !spirv.ptr<i32, StorageBuffer>
+  return %0 : i32
+}
+
+
+func.func @atomic_smax(%ptr : !spirv.ptr<i32, StorageBuffer>, %value : i32) -> i32 {
+  %0 = spirv.AtomicSMax <Workgroup> <None> %ptr, %value : !spirv.ptr<i32, StorageBuffer>
+  return %0 : i32
+}
+
+
+func.func @atomic_smin(%ptr : !spirv.ptr<i32, StorageBuffer>, %value : i32) -> i32 {
+  %0 = spirv.AtomicSMin <Workgroup> <None> %ptr, %value : !spirv.ptr<i32, StorageBuffer>
+  return %0 : i32
+}
+"#,
+            custom: r#"module {
+  func.func @atomic_or(%arg0: !spirv.ptr<i32, StorageBuffer>, %arg1: i32) -> i32 {
+    %0 = spirv.AtomicOr <Workgroup> <None> %arg0, %arg1 : !spirv.ptr<i32, StorageBuffer>
+    return %0 : i32
+  }
+  func.func @atomic_smax(%arg0: !spirv.ptr<i32, StorageBuffer>, %arg1: i32) -> i32 {
+    %0 = spirv.AtomicSMax <Workgroup> <None> %arg0, %arg1 : !spirv.ptr<i32, StorageBuffer>
+    return %0 : i32
+  }
+  func.func @atomic_smin(%arg0: !spirv.ptr<i32, StorageBuffer>, %arg1: i32) -> i32 {
+    %0 = spirv.AtomicSMin <Workgroup> <None> %arg0, %arg1 : !spirv.ptr<i32, StorageBuffer>
+    return %0 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!spirv.ptr<i32, StorageBuffer>, i32) -> i32, sym_name = "atomic_or"}> ({
+  ^bb0(%arg4: !spirv.ptr<i32, StorageBuffer>, %arg5: i32):
+    %2 = "spirv.AtomicOr"(%arg4, %arg5) <{memory_scope = #spirv.scope<Workgroup>, semantics = #spirv.memory_semantics<None>}> : (!spirv.ptr<i32, StorageBuffer>, i32) -> i32
+    "func.return"(%2) : (i32) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (!spirv.ptr<i32, StorageBuffer>, i32) -> i32, sym_name = "atomic_smax"}> ({
+  ^bb0(%arg2: !spirv.ptr<i32, StorageBuffer>, %arg3: i32):
+    %1 = "spirv.AtomicSMax"(%arg2, %arg3) <{memory_scope = #spirv.scope<Workgroup>, semantics = #spirv.memory_semantics<None>}> : (!spirv.ptr<i32, StorageBuffer>, i32) -> i32
+    "func.return"(%1) : (i32) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (!spirv.ptr<i32, StorageBuffer>, i32) -> i32, sym_name = "atomic_smin"}> ({
+  ^bb0(%arg0: !spirv.ptr<i32, StorageBuffer>, %arg1: i32):
+    %0 = "spirv.AtomicSMin"(%arg0, %arg1) <{memory_scope = #spirv.scope<Workgroup>, semantics = #spirv.memory_semantics<None>}> : (!spirv.ptr<i32, StorageBuffer>, i32) -> i32
+    "func.return"(%0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

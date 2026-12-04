@@ -38,3 +38,109 @@ impl crate::op::Parse for ExecutionModeOp<'_> {
         Self::owned(op, p)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept executionmode_accept_0 {
+            input: r#"module {
+  spirv.module Logical GLSL450 {
+    spirv.func @bar() "None" {
+      spirv.Return
+    }
+    spirv.EntryPoint "GLCompute" @bar
+    spirv.ExecutionMode @bar "LocalSize", 1, 1, 1
+  }
+}
+"#,
+            custom: r#"module {
+  spirv.module Logical GLSL450 {
+    spirv.func @bar() "None" {
+      spirv.Return
+    }
+    spirv.EntryPoint "GLCompute" @bar
+    spirv.ExecutionMode @bar "LocalSize", 1, 1, 1
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.module"() <{addressing_model = #spirv.addressing_model<Logical>, memory_model = #spirv.memory_model<GLSL450>}> ({
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = () -> (), sym_name = "bar"}> ({
+      "spirv.Return"() : () -> ()
+    }) : () -> ()
+    "spirv.EntryPoint"() <{execution_model = #spirv.execution_model<GLCompute>, fn = @bar, interface = []}> : () -> ()
+    "spirv.ExecutionMode"() <{execution_mode = #spirv.execution_mode<LocalSize>, fn = @bar, values = [1 : i32, 1 : i32, 1 : i32]}> : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept executionmode_accept_1 {
+            input: r#"spirv.module Logical OpenCL requires #spirv.vce<v1.0, [Kernel], []> {
+  spirv.func @noop() -> () "None" {
+    spirv.Return
+  }
+  spirv.EntryPoint "Kernel" @noop
+  spirv.ExecutionMode @noop "ContractionOff"
+}
+"#,
+            custom: r#"module {
+  spirv.module Logical OpenCL requires #spirv.vce<v1.0, [Kernel], []> {
+    spirv.func @noop() "None" {
+      spirv.Return
+    }
+    spirv.EntryPoint "Kernel" @noop
+    spirv.ExecutionMode @noop "ContractionOff"
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.module"() <{addressing_model = #spirv.addressing_model<Logical>, memory_model = #spirv.memory_model<OpenCL>, vce_triple = #spirv.vce<v1.0, [Kernel], []>}> ({
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = () -> (), sym_name = "noop"}> ({
+      "spirv.Return"() : () -> ()
+    }) : () -> ()
+    "spirv.EntryPoint"() <{execution_model = #spirv.execution_model<Kernel>, fn = @noop, interface = []}> : () -> ()
+    "spirv.ExecutionMode"() <{execution_mode = #spirv.execution_mode<ContractionOff>, fn = @noop, values = []}> : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept executionmode_accept_2 {
+            input: r#"spirv.module Logical OpenCL requires #spirv.vce<v1.0, [Kernel], []> {
+  spirv.func @foo() -> () "None" {
+    spirv.Return
+  }
+  spirv.EntryPoint "Kernel" @foo
+  spirv.ExecutionMode @foo "LocalSizeHint", 3, 4, 5
+}
+"#,
+            custom: r#"module {
+  spirv.module Logical OpenCL requires #spirv.vce<v1.0, [Kernel], []> {
+    spirv.func @foo() "None" {
+      spirv.Return
+    }
+    spirv.EntryPoint "Kernel" @foo
+    spirv.ExecutionMode @foo "LocalSizeHint", 3, 4, 5
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.module"() <{addressing_model = #spirv.addressing_model<Logical>, memory_model = #spirv.memory_model<OpenCL>, vce_triple = #spirv.vce<v1.0, [Kernel], []>}> ({
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = () -> (), sym_name = "foo"}> ({
+      "spirv.Return"() : () -> ()
+    }) : () -> ()
+    "spirv.EntryPoint"() <{execution_model = #spirv.execution_model<Kernel>, fn = @foo, interface = []}> : () -> ()
+    "spirv.ExecutionMode"() <{execution_mode = #spirv.execution_mode<LocalSizeHint>, fn = @foo, values = [3 : i32, 4 : i32, 5 : i32]}> : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

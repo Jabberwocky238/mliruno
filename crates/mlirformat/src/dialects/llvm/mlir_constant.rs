@@ -55,3 +55,92 @@ pub struct ConstantOp<'a> {
     pub value: Attribute<'a>,
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept mlir_constant_accept_0 {
+            input: r#"llvm.func @constant_bf16() -> bf16 {
+  %0 = llvm.mlir.constant(1.000000e+01 : bf16) : bf16
+  llvm.return %0 : bf16
+}
+"#,
+            custom: r#"module {
+  llvm.func @constant_bf16() -> bf16 {
+    %0 = llvm.mlir.constant(1.000000e+01 : bf16) : bf16
+    llvm.return %0 : bf16
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<bf16 ()>, linkage = #llvm.linkage<external>, sym_name = "constant_bf16", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    %0 = "llvm.mlir.constant"() <{value = 1.000000e+01 : bf16}> : () -> bf16
+    "llvm.return"(%0) : (bf16) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept mlir_constant_accept_1 {
+            input: r#"llvm.func @or_basic() -> i32 {
+  %0 = llvm.mlir.constant(5 : i32) : i32
+  %1 = llvm.mlir.constant(9 : i32) : i32
+  %2 = llvm.or %0, %1 : i32
+  llvm.return %2 : i32
+}
+"#,
+            custom: r#"module {
+  llvm.func @or_basic() -> i32 {
+    %0 = llvm.mlir.constant(5 : i32) : i32
+    %1 = llvm.mlir.constant(9 : i32) : i32
+    %2 = llvm.or %0, %1 : i32
+    llvm.return %2 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<i32 ()>, linkage = #llvm.linkage<external>, sym_name = "or_basic", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    %0 = "llvm.mlir.constant"() <{value = 5 : i32}> : () -> i32
+    %1 = "llvm.mlir.constant"() <{value = 9 : i32}> : () -> i32
+    %2 = "llvm.or"(%0, %1) : (i32, i32) -> i32
+    "llvm.return"(%2) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept mlir_constant_accept_2 {
+            input: r#"llvm.func @llvm_constant() -> i32 {
+  %0 = llvm.mlir.constant(40 : i32) : i32
+  %1 = llvm.mlir.constant(42 : i32) : i32
+  %2 = arith.addi %0, %1 : i32
+  llvm.return %2 : i32
+}
+"#,
+            custom: r#"module {
+  llvm.func @llvm_constant() -> i32 {
+    %0 = llvm.mlir.constant(40 : i32) : i32
+    %1 = llvm.mlir.constant(42 : i32) : i32
+    %2 = arith.addi %0, %1 : i32
+    llvm.return %2 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<i32 ()>, linkage = #llvm.linkage<external>, sym_name = "llvm_constant", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    %0 = "llvm.mlir.constant"() <{value = 40 : i32}> : () -> i32
+    %1 = "llvm.mlir.constant"() <{value = 42 : i32}> : () -> i32
+    %2 = "arith.addi"(%0, %1) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+    "llvm.return"(%2) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

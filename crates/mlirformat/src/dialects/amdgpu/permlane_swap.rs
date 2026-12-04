@@ -42,3 +42,49 @@ pub struct PermlaneSwapOp<'a> {
     pub bound_ctrl: Option<Attribute<'a>>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept permlane_swap_accept_0 {
+            input: r#"func.func @calee(%arg0 : f32) -> f32 {
+  %0 = amdgpu.permlane_swap %arg0 32 : f32
+  func.return %0 : f32
+}
+
+func.func @caller(%arg0 : f32) -> f32 {
+  %0 = call @calee(%arg0) : (f32) -> f32
+  func.return %0 : f32
+}
+"#,
+            custom: r#"module {
+  func.func @calee(%arg0: f32) -> f32 {
+    %0 = amdgpu.permlane_swap %arg0 32 : f32
+    return %0 : f32
+  }
+  func.func @caller(%arg0: f32) -> f32 {
+    %0 = call @calee(%arg0) : (f32) -> f32
+    return %0 : f32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32) -> f32, sym_name = "calee"}> ({
+  ^bb0(%arg1: f32):
+    %1 = "amdgpu.permlane_swap"(%arg1) <{bound_ctrl = false, fetch_inactive = false, row_length = 32 : i32}> : (f32) -> f32
+    "func.return"(%1) : (f32) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (f32) -> f32, sym_name = "caller"}> ({
+  ^bb0(%arg0: f32):
+    %0 = "func.call"(%arg0) <{callee = @calee}> : (f32) -> f32
+    "func.return"(%0) : (f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

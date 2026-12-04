@@ -35,3 +35,98 @@ pub struct LoadOp<'a> {
     pub has_inserts: bool,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept load_accept_0 {
+            input: r#"#SV = #sparse_tensor.encoding<{ map = (d0) -> (d0 : compressed) }>
+
+func.func @empty_sparse_vector(%arg0: index) -> tensor<?xf64, #SV> {
+  %0 = tensor.empty(%arg0) : tensor<?xf64, #SV>
+  %1 = sparse_tensor.load %0 : tensor<?xf64, #SV>
+  return %1 : tensor<?xf64, #SV>
+}
+"#,
+            custom: r#"#sparse = #sparse_tensor.encoding<{ map = (d0) -> (d0 : compressed) }>
+module {
+  func.func @empty_sparse_vector(%arg0: index) -> tensor<?xf64, #sparse> {
+    %0 = tensor.empty(%arg0) : tensor<?xf64, #sparse>
+    %1 = sparse_tensor.load %0 : tensor<?xf64, #sparse>
+    return %1 : tensor<?xf64, #sparse>
+  }
+}
+
+"#,
+            generic: r#"#sparse = #sparse_tensor.encoding<{ map = (d0) -> (d0 : compressed) }>
+"builtin.module"() ({
+  "func.func"() <{function_type = (index) -> tensor<?xf64, #sparse>, sym_name = "empty_sparse_vector"}> ({
+  ^bb0(%arg0: index):
+    %0 = "tensor.empty"(%arg0) : (index) -> tensor<?xf64, #sparse>
+    %1 = "sparse_tensor.load"(%0) : (tensor<?xf64, #sparse>) -> tensor<?xf64, #sparse>
+    "func.return"(%1) : (tensor<?xf64, #sparse>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept load_accept_1 {
+            input: r#"#DenseMatrix = #sparse_tensor.encoding<{map = (d0, d1) -> (d0 : dense, d1 : dense)}>
+
+func.func @sparse_load(%arg0: tensor<16x32xf64, #DenseMatrix>) -> tensor<16x32xf64, #DenseMatrix> {
+  %0 = sparse_tensor.load %arg0 : tensor<16x32xf64, #DenseMatrix>
+  return %0 : tensor<16x32xf64, #DenseMatrix>
+}
+"#,
+            custom: r#"#sparse = #sparse_tensor.encoding<{ map = (d0, d1) -> (d0 : dense, d1 : dense) }>
+module {
+  func.func @sparse_load(%arg0: tensor<16x32xf64, #sparse>) -> tensor<16x32xf64, #sparse> {
+    %0 = sparse_tensor.load %arg0 : tensor<16x32xf64, #sparse>
+    return %0 : tensor<16x32xf64, #sparse>
+  }
+}
+
+"#,
+            generic: r#"#sparse = #sparse_tensor.encoding<{ map = (d0, d1) -> (d0 : dense, d1 : dense) }>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<16x32xf64, #sparse>) -> tensor<16x32xf64, #sparse>, sym_name = "sparse_load"}> ({
+  ^bb0(%arg0: tensor<16x32xf64, #sparse>):
+    %0 = "sparse_tensor.load"(%arg0) : (tensor<16x32xf64, #sparse>) -> tensor<16x32xf64, #sparse>
+    "func.return"(%0) : (tensor<16x32xf64, #sparse>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept load_accept_2 {
+            input: r#"#DenseMatrix = #sparse_tensor.encoding<{map = (d0, d1) -> (d0 : dense, d1 : dense)}>
+
+func.func @sparse_load_ins(%arg0: tensor<16x32xf64, #DenseMatrix>) -> tensor<16x32xf64, #DenseMatrix> {
+  %0 = sparse_tensor.load %arg0 hasInserts : tensor<16x32xf64, #DenseMatrix>
+  return %0 : tensor<16x32xf64, #DenseMatrix>
+}
+"#,
+            custom: r#"#sparse = #sparse_tensor.encoding<{ map = (d0, d1) -> (d0 : dense, d1 : dense) }>
+module {
+  func.func @sparse_load_ins(%arg0: tensor<16x32xf64, #sparse>) -> tensor<16x32xf64, #sparse> {
+    %0 = sparse_tensor.load %arg0 hasInserts : tensor<16x32xf64, #sparse>
+    return %0 : tensor<16x32xf64, #sparse>
+  }
+}
+
+"#,
+            generic: r#"#sparse = #sparse_tensor.encoding<{ map = (d0, d1) -> (d0 : dense, d1 : dense) }>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<16x32xf64, #sparse>) -> tensor<16x32xf64, #sparse>, sym_name = "sparse_load_ins"}> ({
+  ^bb0(%arg0: tensor<16x32xf64, #sparse>):
+    %0 = "sparse_tensor.load"(%arg0) <{hasInserts}> : (tensor<16x32xf64, #sparse>) -> tensor<16x32xf64, #sparse>
+    "func.return"(%0) : (tensor<16x32xf64, #sparse>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

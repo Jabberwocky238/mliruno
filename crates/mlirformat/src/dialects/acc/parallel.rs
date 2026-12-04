@@ -83,3 +83,124 @@ pub struct ParallelOp<'a> {
     pub firstprivate_operands_ty: Vec<Type<'a>>,
     pub data_clause_operands_ty: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept parallel_accept_0 {
+            input: r#"func.func @test_scalar_in_parallel() {
+  %alloc = memref.alloca() : memref<f32>
+  acc.parallel {
+    %load = memref.load %alloc[] : memref<f32>
+    acc.yield
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @test_scalar_in_parallel() {
+    %alloca = memref.alloca() : memref<f32>
+    acc.parallel {
+      %0 = memref.load %alloca[] : memref<f32>
+      acc.yield
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "test_scalar_in_parallel"}> ({
+    %0 = "memref.alloca"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<f32>
+    "acc.parallel"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+      %1 = "memref.load"(%0) : (memref<f32>) -> f32
+      "acc.yield"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept parallel_accept_1 {
+            input: r#"func.func private @use_i32(i32) -> ()
+
+func.func @test_parallel_region() {
+  %c42 = arith.constant 42 : i32
+  acc.parallel {
+    func.call @use_i32(%c42) : (i32) -> ()
+    acc.yield
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func private @use_i32(i32)
+  func.func @test_parallel_region() {
+    %c42_i32 = arith.constant 42 : i32
+    acc.parallel {
+      func.call @use_i32(%c42_i32) : (i32) -> ()
+      acc.yield
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32) -> (), sym_name = "use_i32", sym_visibility = "private"}> ({
+  }) : () -> ()
+  "func.func"() <{function_type = () -> (), sym_name = "test_parallel_region"}> ({
+    %0 = "arith.constant"() <{value = 42 : i32}> : () -> i32
+    "acc.parallel"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+      "func.call"(%0) <{callee = @use_i32}> : (i32) -> ()
+      "acc.yield"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept parallel_accept_2 {
+            input: r#"func.func @test_array_in_parallel() {
+  %alloc = memref.alloca() : memref<10xf32>
+  acc.parallel {
+    %c0 = arith.constant 0 : index
+    %load = memref.load %alloc[%c0] : memref<10xf32>
+    acc.yield
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @test_array_in_parallel() {
+    %alloca = memref.alloca() : memref<10xf32>
+    acc.parallel {
+      %c0 = arith.constant 0 : index
+      %0 = memref.load %alloca[%c0] : memref<10xf32>
+      acc.yield
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "test_array_in_parallel"}> ({
+    %0 = "memref.alloca"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<10xf32>
+    "acc.parallel"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+      %1 = "arith.constant"() <{value = 0 : index}> : () -> index
+      %2 = "memref.load"(%0, %1) : (memref<10xf32>, index) -> f32
+      "acc.yield"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

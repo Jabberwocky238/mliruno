@@ -25,3 +25,78 @@ pub struct GLRoundEvenOp<'a> {
     pub operand: ValueId,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept gl_roundeven_accept_0 {
+            input: r#"func.func @round(%arg0 : f32) -> () {
+  %2 = spirv.GL.Round %arg0 : f32
+  return
+}
+
+func.func @roundvec(%arg0 : vector<3xf16>) -> () {
+  %2 = spirv.GL.Round %arg0 : vector<3xf16>
+  return
+}
+
+
+func.func @round_even(%arg0 : f32) -> () {
+  %2 = spirv.GL.RoundEven %arg0 : f32
+  return
+}
+
+func.func @round_even_vec(%arg0 : vector<3xf16>) -> () {
+  %2 = spirv.GL.RoundEven %arg0 : vector<3xf16>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @round(%arg0: f32) {
+    %0 = spirv.GL.Round %arg0 : f32
+    return
+  }
+  func.func @roundvec(%arg0: vector<3xf16>) {
+    %0 = spirv.GL.Round %arg0 : vector<3xf16>
+    return
+  }
+  func.func @round_even(%arg0: f32) {
+    %0 = spirv.GL.RoundEven %arg0 : f32
+    return
+  }
+  func.func @round_even_vec(%arg0: vector<3xf16>) {
+    %0 = spirv.GL.RoundEven %arg0 : vector<3xf16>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32) -> (), sym_name = "round"}> ({
+  ^bb0(%arg3: f32):
+    %3 = "spirv.GL.Round"(%arg3) : (f32) -> f32
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<3xf16>) -> (), sym_name = "roundvec"}> ({
+  ^bb0(%arg2: vector<3xf16>):
+    %2 = "spirv.GL.Round"(%arg2) : (vector<3xf16>) -> vector<3xf16>
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (f32) -> (), sym_name = "round_even"}> ({
+  ^bb0(%arg1: f32):
+    %1 = "spirv.GL.RoundEven"(%arg1) : (f32) -> f32
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<3xf16>) -> (), sym_name = "round_even_vec"}> ({
+  ^bb0(%arg0: vector<3xf16>):
+    %0 = "spirv.GL.RoundEven"(%arg0) : (vector<3xf16>) -> vector<3xf16>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

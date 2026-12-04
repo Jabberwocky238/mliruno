@@ -14,3 +14,145 @@ pub struct CancelOp<'a> {
     #[dtype(is = i1)]
     pub if_expr_ty: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept cancel_accept_0 {
+            input: r#"llvm.func @test() {
+  omp.parallel {
+    omp.cancel cancellation_construct_type(parallel)
+    omp.barrier
+    omp.terminator
+  }
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @test() {
+    omp.parallel {
+      omp.cancel cancellation_construct_type(parallel)
+      omp.barrier
+      omp.terminator
+    }
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "test", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    "omp.parallel"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0>}> ({
+      "omp.cancel"() <{cancel_directive = #omp<cancellationconstructtype parallel>}> : () -> ()
+      "omp.barrier"() : () -> ()
+      "omp.terminator"() : () -> ()
+    }) : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept cancel_accept_1 {
+            input: r#"func.func @omp_cancel_cancellation_point() -> () {
+  omp.parallel {
+    omp.cancel cancellation_construct_type(parallel)
+    omp.cancellation_point cancellation_construct_type(parallel)
+    omp.terminator
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @omp_cancel_cancellation_point() {
+    omp.parallel {
+      omp.cancel cancellation_construct_type(parallel)
+      omp.cancellation_point cancellation_construct_type(parallel)
+      omp.terminator
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "omp_cancel_cancellation_point"}> ({
+    "omp.parallel"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0>}> ({
+      "omp.cancel"() <{cancel_directive = #omp<cancellationconstructtype parallel>}> : () -> ()
+      "omp.cancellation_point"() <{cancel_directive = #omp<cancellationconstructtype parallel>}> : () -> ()
+      "omp.terminator"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept cancel_accept_2 {
+            input: r#"llvm.func @cancel_distribute_parallel_do(%lb : i32, %ub : i32, %step : i32) {
+  omp.teams {
+    omp.parallel {
+      omp.distribute {
+        omp.wsloop {
+          omp.loop_nest (%iv) : i32 = (%lb) to (%ub) step (%step) {
+            omp.cancel cancellation_construct_type(loop)
+            omp.yield
+          }
+        } {omp.composite}
+      } {omp.composite}
+      omp.terminator
+    } {omp.composite}
+    omp.terminator
+  }
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @cancel_distribute_parallel_do(%arg0: i32, %arg1: i32, %arg2: i32) {
+    omp.teams {
+      omp.parallel {
+        omp.distribute {
+          omp.wsloop {
+            omp.loop_nest (%arg3) : i32 = (%arg0) to (%arg1) step (%arg2) {
+              omp.cancel cancellation_construct_type(loop)
+              omp.yield
+            }
+          } {omp.composite}
+        } {omp.composite}
+        omp.terminator
+      } {omp.composite}
+      omp.terminator
+    }
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (i32, i32, i32)>, linkage = #llvm.linkage<external>, sym_name = "cancel_distribute_parallel_do", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: i32, %arg1: i32, %arg2: i32):
+    "omp.teams"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+      "omp.parallel"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0>}> ({
+        "omp.distribute"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0>}> ({
+          "omp.wsloop"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0>}> ({
+            "omp.loop_nest"(%arg0, %arg1, %arg2) ({
+            ^bb0(%arg3: i32):
+              "omp.cancel"() <{cancel_directive = #omp<cancellationconstructtype loop>}> : () -> ()
+              "omp.yield"() : () -> ()
+            }) : (i32, i32, i32) -> ()
+          }) {omp.composite} : () -> ()
+        }) {omp.composite} : () -> ()
+        "omp.terminator"() : () -> ()
+      }) {omp.composite} : () -> ()
+      "omp.terminator"() : () -> ()
+    }) : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

@@ -30,3 +30,27 @@ pub struct VectorTimesMatrixOp<'a> {
     pub matrix_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        reject_verify vectortimesmatrix_reject_verify_0 {
+            input: r#"func.func @vector_times_matrix_vector_type_mismatch(%arg0: vector<3xf16>, %arg1: !spirv.matrix<4 x vector<3xf32>>) {
+  %result = spirv.VectorTimesMatrix %arg0, %arg1 : vector<3xf16>, !spirv.matrix<4 x vector<3xf32>> -> vector<4xf32>
+  return
+}
+"#,
+            error: r#"'spirv.VectorTimesMatrix' op failed to verify that all of {vector, result} have same element type"#,
+        }
+        reject_verify vectortimesmatrix_reject_verify_1 {
+            input: r#"func.func @vector_times_matrix_matrix_type_mismatch(%arg0: vector<3xf32>, %arg1: !spirv.matrix<4 x vector<3xf16>>) {
+  %result = spirv.VectorTimesMatrix %arg0, %arg1 : vector<3xf32>, !spirv.matrix<4 x vector<3xf16>> -> vector<4xf32>
+  return
+}
+"#,
+            error: r#"'spirv.VectorTimesMatrix' op failed to verify that all of {matrix, result} have same element type"#,
+        }
+    }
+}

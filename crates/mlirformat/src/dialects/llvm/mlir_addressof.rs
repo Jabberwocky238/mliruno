@@ -42,3 +42,119 @@ pub struct AddressOfOp<'a> {
     pub global_name: Attribute<'a>,
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept mlir_addressof_accept_0 {
+            input: r#"llvm.mlir.global external @fp() : !llvm.ptr
+
+llvm.func @addr_dce(%x : !llvm.ptr) {
+  %0 = llvm.mlir.addressof @fp : !llvm.ptr
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.mlir.global external @fp() {addr_space = 0 : i32} : !llvm.ptr
+  llvm.func @addr_dce(%arg0: !llvm.ptr) {
+    %0 = llvm.mlir.addressof @fp : !llvm.ptr
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.mlir.global"() <{addr_space = 0 : i32, global_type = !llvm.ptr, linkage = #llvm.linkage<external>, sym_name = "fp", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr)>, linkage = #llvm.linkage<external>, sym_name = "addr_dce", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    %0 = "llvm.mlir.addressof"() <{global_name = @fp}> : () -> !llvm.ptr
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept mlir_addressof_accept_1 {
+            input: r#"llvm.func @address_taken() {
+  llvm.return
+}
+
+llvm.mlir.global internal constant @taker_of_address() : !llvm.ptr {
+  %0 = llvm.mlir.addressof @address_taken : !llvm.ptr
+  llvm.return %0 : !llvm.ptr
+}
+"#,
+            custom: r#"module {
+  llvm.func @address_taken() {
+    llvm.return
+  }
+  llvm.mlir.global internal constant @taker_of_address() {addr_space = 0 : i32} : !llvm.ptr {
+    %0 = llvm.mlir.addressof @address_taken : !llvm.ptr
+    llvm.return %0 : !llvm.ptr
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "address_taken", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+  "llvm.mlir.global"() <{addr_space = 0 : i32, constant, global_type = !llvm.ptr, linkage = #llvm.linkage<internal>, sym_name = "taker_of_address", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    %0 = "llvm.mlir.addressof"() <{global_name = @address_taken}> : () -> !llvm.ptr
+    "llvm.return"(%0) : (!llvm.ptr) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept mlir_addressof_accept_2 {
+            input: r#"llvm.mlir.global private @g30(0 : i32) {dso_local} : i32
+
+llvm.mlir.alias private thread_local unnamed_addr @a30 {dso_local} : i32 {
+  %0 = llvm.mlir.addressof @g30 : !llvm.ptr
+  llvm.return %0 : !llvm.ptr
+}
+"#,
+            custom: r#"module {
+  llvm.mlir.global private @g30(0 : i32) {addr_space = 0 : i32, dso_local} : i32
+  llvm.mlir.alias private thread_local unnamed_addr @a30 {dso_local} : i32 {
+    %0 = llvm.mlir.addressof @g30 : !llvm.ptr
+    llvm.return %0 : !llvm.ptr
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.mlir.global"() <{addr_space = 0 : i32, dso_local, global_type = i32, linkage = #llvm.linkage<private>, sym_name = "g30", unnamed_addr = 0 : i64, value = 0 : i32, visibility_ = 0 : i64}> ({
+  }) : () -> ()
+  "llvm.mlir.alias"() <{alias_type = i32, dso_local, linkage = #llvm.linkage<private>, sym_name = "a30", thread_local_, unnamed_addr = 2 : i64, visibility_ = 0 : i64}> ({
+    %0 = "llvm.mlir.addressof"() <{global_name = @g30}> : () -> !llvm.ptr
+    "llvm.return"(%0) : (!llvm.ptr) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify mlir_addressof_reject_verify_3 {
+            input: r#"func.func @foo() {
+  llvm.mlir.addressof @foo : !llvm.ptr
+  llvm.return
+}
+"#,
+            error: r#"'llvm.mlir.addressof' op must reference a global defined by 'llvm.mlir.global', 'llvm.mlir.alias' or 'llvm.func' or 'llvm.mlir.ifunc'"#,
+        }
+        reject_verify mlir_addressof_reject_verify_4 {
+            input: r#"llvm.mlir.global internal @g(32 : i64) {addr_space = 3: i32} : i64
+
+func.func @mismatch_addr_space() {
+  llvm.mlir.addressof @g : !llvm.ptr<4>
+  llvm.return
+}
+"#,
+            error: r#"'llvm.mlir.addressof' op pointer address space must match address space of the referenced global or alias"#,
+        }
+    }
+}

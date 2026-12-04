@@ -7,3 +7,89 @@ pub struct IndexCast<'a> {
     pub in_ty: Type<'a>,
     pub out: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept index_cast_accept_0 {
+            input: r#"func.func private @private2(%arg0: i32) {
+  %0 = arith.index_cast %arg0 {tag = "in_private2"} : i32 to index
+  return
+}
+"#,
+            custom: r#"module {
+  func.func private @private2(%arg0: i32) {
+    %0 = arith.index_cast %arg0 {tag = "in_private2"} : i32 to index
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32) -> (), sym_name = "private2", sym_visibility = "private"}> ({
+  ^bb0(%arg0: i32):
+    %0 = "arith.index_cast"(%arg0) {tag = "in_private2"} : (i32) -> index
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept index_cast_accept_1 {
+            input: r#"func.func @index_cast(%arg0: index, %arg1: i1) {
+  %0 = arith.index_cast %arg0: index to i1
+  %1 = arith.index_cast %arg1: i1 to index
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @index_cast(%arg0: index, %arg1: i1) {
+    %0 = arith.index_cast %arg0 : index to i1
+    %1 = arith.index_cast %arg1 : i1 to index
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index, i1) -> (), sym_name = "index_cast"}> ({
+  ^bb0(%arg0: index, %arg1: i1):
+    %0 = "arith.index_cast"(%arg0) : (index) -> i1
+    %1 = "arith.index_cast"(%arg1) : (i1) -> index
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept index_cast_accept_2 {
+            input: r#"func.func @indexCastOfIndexCast_i8_roundtrip(%arg0: i8) -> i8 {
+  %0 = arith.index_cast %arg0 : i8 to index
+  %1 = arith.index_cast %0 : index to i8
+  return %1 : i8
+}
+"#,
+            custom: r#"module {
+  func.func @indexCastOfIndexCast_i8_roundtrip(%arg0: i8) -> i8 {
+    %0 = arith.index_cast %arg0 : i8 to index
+    %1 = arith.index_cast %0 : index to i8
+    return %1 : i8
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i8) -> i8, sym_name = "indexCastOfIndexCast_i8_roundtrip"}> ({
+  ^bb0(%arg0: i8):
+    %0 = "arith.index_cast"(%arg0) : (i8) -> index
+    %1 = "arith.index_cast"(%0) : (index) -> i8
+    "func.return"(%1) : (i8) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

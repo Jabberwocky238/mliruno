@@ -20,3 +20,34 @@ pub struct OnDeviceOp<'a> {
     #[dtype(is = i1)]
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept on_device_accept_0 {
+            input: r#"%devTypeInt = arith.constant 2 : i32
+%onHostInt = acc.on_device %devTypeInt : i32 -> i1
+%devTypeIndex = arith.constant 2 : index
+%onHostIndex = acc.on_device %devTypeIndex : index -> i1
+"#,
+            custom: r#"module {
+  %c2_i32 = arith.constant 2 : i32
+  %0 = acc.on_device %c2_i32 : i32 -> i1
+  %c2 = arith.constant 2 : index
+  %1 = acc.on_device %c2 : index -> i1
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  %0 = "arith.constant"() <{value = 2 : i32}> : () -> i32
+  %1 = "acc.on_device"(%0) : (i32) -> i1
+  %2 = "arith.constant"() <{value = 2 : index}> : () -> index
+  %3 = "acc.on_device"(%2) : (index) -> i1
+}) : () -> ()
+
+"#,
+        }
+    }
+}

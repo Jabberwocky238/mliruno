@@ -62,3 +62,29 @@ pub struct KHRCooperativeMatrixLoadOp<'a> {
     pub stride_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        reject_verify khr_cooperativematrixload_reject_verify_0 {
+            input: r#"spirv.func @cooperative_matrix_load_aligned(%ptr : !spirv.ptr<i32, StorageBuffer>, %stride : i32) "None" {
+  %0 = spirv.KHR.CooperativeMatrixLoad %ptr, %stride, <ColumnMajor>, <Aligned> :
+    !spirv.ptr<i32, StorageBuffer>, i32 -> !spirv.coopmatrix<8x16xi32, Subgroup, MatrixA>
+  spirv.Return
+}
+"#,
+            error: r#"'spirv.KHR.CooperativeMatrixLoad' op missing value for the 'Aligned' memory operand"#,
+        }
+        reject_verify khr_cooperativematrixload_reject_verify_1 {
+            input: r#"spirv.func @cooperative_matrix_load_aligned(%ptr : !spirv.ptr<i32, StorageBuffer>, %stride : i32) "None" {
+  %0 = spirv.KHR.CooperativeMatrixLoad %ptr, %stride, <ColumnMajor>, <Volatile|Aligned> :
+    !spirv.ptr<i32, StorageBuffer>, i32 -> !spirv.coopmatrix<8x16xi32, Subgroup, MatrixA>
+  spirv.Return
+}
+"#,
+            error: r#"'spirv.KHR.CooperativeMatrixLoad' op missing value for the 'Aligned' memory operand"#,
+        }
+    }
+}

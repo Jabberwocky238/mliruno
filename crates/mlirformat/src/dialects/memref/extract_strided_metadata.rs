@@ -56,3 +56,109 @@ pub struct ExtractStridedMetadataOp<'a> {
     #[dtype(is = index)]
     pub strides: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept extract_strided_metadata_accept_0 {
+            input: r#"func.func @extract_strided_metadata_of_alloc_all_static_0_rank()
+    -> (memref<i16>, index) {
+
+  %A = memref.alloc() : memref<i16>
+  %base, %offset = memref.extract_strided_metadata %A :
+    memref<i16>
+    -> memref<i16>, index
+
+  return %base, %offset :
+      memref<i16>, index
+}
+"#,
+            custom: r#"module {
+  func.func @extract_strided_metadata_of_alloc_all_static_0_rank() -> (memref<i16>, index) {
+    %alloc = memref.alloc() : memref<i16>
+    %base_buffer, %offset = memref.extract_strided_metadata %alloc : memref<i16> -> memref<i16>, index
+    return %base_buffer, %offset : memref<i16>, index
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (memref<i16>, index), sym_name = "extract_strided_metadata_of_alloc_all_static_0_rank"}> ({
+    %0 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<i16>
+    %1:2 = "memref.extract_strided_metadata"(%0) : (memref<i16>) -> (memref<i16>, index)
+    "func.return"(%1#0, %1#1) : (memref<i16>, index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept extract_strided_metadata_accept_1 {
+            input: r#"func.func @extract_strided_metadata(
+    %ref: memref<?x?xf32, strided<[?,?], offset: ?>>) {
+
+  %base, %offset, %sizes:2, %strides:2 =
+    memref.extract_strided_metadata %ref : memref<?x?xf32, strided<[?,?], offset: ?>>
+    -> memref<f32>, index,
+       index, index,
+       index, index
+
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @extract_strided_metadata(%arg0: memref<?x?xf32, strided<[?, ?], offset: ?>>) {
+    %base_buffer, %offset, %sizes:2, %strides:2 = memref.extract_strided_metadata %arg0 : memref<?x?xf32, strided<[?, ?], offset: ?>> -> memref<f32>, index, index, index, index, index
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<?x?xf32, strided<[?, ?], offset: ?>>) -> (), sym_name = "extract_strided_metadata"}> ({
+  ^bb0(%arg0: memref<?x?xf32, strided<[?, ?], offset: ?>>):
+    %0:6 = "memref.extract_strided_metadata"(%arg0) : (memref<?x?xf32, strided<[?, ?], offset: ?>>) -> (memref<f32>, index, index, index, index, index)
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept extract_strided_metadata_accept_2 {
+            input: r#"func.func @extract_strided_metadata_of_extract_strided_metadata(%arg : memref<i32>)
+  -> (memref<i32>, index) {
+
+  %base, %offset =
+    memref.extract_strided_metadata %arg:memref<i32>
+    -> memref<i32>, index
+  %base2, %offset2 =
+    memref.extract_strided_metadata %base:memref<i32>
+    -> memref<i32>, index
+
+  return %base2, %offset2 :
+      memref<i32>, index
+}
+"#,
+            custom: r#"module {
+  func.func @extract_strided_metadata_of_extract_strided_metadata(%arg0: memref<i32>) -> (memref<i32>, index) {
+    %base_buffer, %offset = memref.extract_strided_metadata %arg0 : memref<i32> -> memref<i32>, index
+    %base_buffer_0, %offset_1 = memref.extract_strided_metadata %base_buffer : memref<i32> -> memref<i32>, index
+    return %base_buffer_0, %offset_1 : memref<i32>, index
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<i32>) -> (memref<i32>, index), sym_name = "extract_strided_metadata_of_extract_strided_metadata"}> ({
+  ^bb0(%arg0: memref<i32>):
+    %0:2 = "memref.extract_strided_metadata"(%arg0) : (memref<i32>) -> (memref<i32>, index)
+    %1:2 = "memref.extract_strided_metadata"(%0#0) : (memref<i32>) -> (memref<i32>, index)
+    "func.return"(%1#0, %1#1) : (memref<i32>, index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

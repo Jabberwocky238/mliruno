@@ -45,3 +45,51 @@ pub struct EXTAtomicFAddOp<'a> {
     #[dtype(el = pointer_ty)]
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept ext_atomicfadd_accept_0 {
+            input: r#"func.func @atomic_fadd(%ptr : !spirv.ptr<f32, StorageBuffer>, %value : f32) -> f32 {
+  %0 = spirv.EXT.AtomicFAdd <Device> <None> %ptr, %value : !spirv.ptr<f32, StorageBuffer>
+  return %0 : f32
+}
+"#,
+            custom: r#"module {
+  func.func @atomic_fadd(%arg0: !spirv.ptr<f32, StorageBuffer>, %arg1: f32) -> f32 {
+    %0 = spirv.EXT.AtomicFAdd <Device> <None> %arg0, %arg1 : !spirv.ptr<f32, StorageBuffer>
+    return %0 : f32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!spirv.ptr<f32, StorageBuffer>, f32) -> f32, sym_name = "atomic_fadd"}> ({
+  ^bb0(%arg0: !spirv.ptr<f32, StorageBuffer>, %arg1: f32):
+    %0 = "spirv.EXT.AtomicFAdd"(%arg0, %arg1) <{memory_scope = #spirv.scope<Device>, semantics = #spirv.memory_semantics<None>}> : (!spirv.ptr<f32, StorageBuffer>, f32) -> f32
+    "func.return"(%0) : (f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify ext_atomicfadd_reject_verify_1 {
+            input: r#"func.func @atomic_bf16_fadd(%ptr : !spirv.ptr<bf16, StorageBuffer>, %value : bf16) -> bf16 {
+  %0 = spirv.EXT.AtomicFAdd <Device> <None> %ptr, %value : !spirv.ptr<bf16, StorageBuffer>
+  return %0 : bf16
+}
+"#,
+            error: r#"'spirv.EXT.AtomicFAdd' op operand #1 must be 16/32/64-bit float, but got 'bf16'"#,
+        }
+        reject_verify ext_atomicfadd_reject_verify_2 {
+            input: r#"func.func @atomic_fadd(%ptr : !spirv.ptr<f32, StorageBuffer>, %value : f64) -> f64 {
+  %0 = "spirv.EXT.AtomicFAdd"(%ptr, %value) {memory_scope = #spirv.scope<Device>, semantics = #spirv.memory_semantics<AcquireRelease>} : (!spirv.ptr<f32, StorageBuffer>, f64) -> (f64)
+  return %0 : f64
+}
+"#,
+            error: r#"'spirv.EXT.AtomicFAdd' op failed to verify that `result` type matches pointee type of `pointer`"#,
+        }
+    }
+}

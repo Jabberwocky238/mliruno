@@ -121,3 +121,174 @@ impl Parse for Parallel<'_> {
         Self::owned(op, p)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept parallel_accept_0 {
+            input: r#"func.func @affine_parallel_assign_reduction_no_crash(%n: index) -> i32 {
+  %0 = affine.parallel (%i) = (0) to (%n) reduce ("assign") -> i32 {
+    %c0 = arith.constant 0 : i32
+    affine.yield %c0 : i32
+  }
+  return %0 : i32
+}
+"#,
+            custom: r#"module {
+  func.func @affine_parallel_assign_reduction_no_crash(%arg0: index) -> i32 {
+    %0 = affine.parallel (%arg1) = (0) to (%arg0) reduce ("assign") -> (i32) {
+      %c0_i32 = arith.constant 0 : i32
+      affine.yield %c0_i32 : i32
+    }
+    return %0 : i32
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<() -> (0)>
+#map1 = affine_map<(d0) -> (d0)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (index) -> i32, sym_name = "affine_parallel_assign_reduction_no_crash"}> ({
+  ^bb0(%arg0: index):
+    %0 = "affine.parallel"(%arg0) <{lowerBoundsGroups = dense<1> : tensor<1xi32>, lowerBoundsMap = #map, reductions = [3], steps = [1], upperBoundsGroups = dense<1> : tensor<1xi32>, upperBoundsMap = #map1}> ({
+    ^bb0(%arg1: index):
+      %1 = "arith.constant"() <{value = 0 : i32}> : () -> i32
+      "affine.yield"(%1) : (i32) -> ()
+    }) : (index) -> i32
+    "func.return"(%0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept parallel_accept_1 {
+            input: r#"func.func @normalize_parallel() {
+  %cst = arith.constant 1.0 : f32
+  %0 = memref.alloc() : memref<2x4xf32>
+  affine.parallel (%i, %j) = (0, 1) to (10, 5) step (3, 2) {
+    affine.parallel (%k) = (%i) to (%j) {
+      affine.store %cst, %0[%i, %k] : memref<2x4xf32>
+    }
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @normalize_parallel() {
+    %cst = arith.constant 1.000000e+00 : f32
+    %alloc = memref.alloc() : memref<2x4xf32>
+    affine.parallel (%arg0, %arg1) = (0, 1) to (10, 5) step (3, 2) {
+      affine.parallel (%arg2) = (%arg0) to (%arg1) {
+        affine.store %cst, %alloc[%arg0, %arg2] : memref<2x4xf32>
+      }
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1) -> (d0, d1)>
+#map1 = affine_map<(d0) -> (d0)>
+#map2 = affine_map<() -> (0, 1)>
+#map3 = affine_map<() -> (10, 5)>
+"builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "normalize_parallel"}> ({
+    %0 = "arith.constant"() <{value = 1.000000e+00 : f32}> : () -> f32
+    %1 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<2x4xf32>
+    "affine.parallel"() <{lowerBoundsGroups = dense<1> : tensor<2xi32>, lowerBoundsMap = #map2, reductions = [], steps = [3, 2], upperBoundsGroups = dense<1> : tensor<2xi32>, upperBoundsMap = #map3}> ({
+    ^bb0(%arg0: index, %arg1: index):
+      "affine.parallel"(%arg0, %arg1) <{lowerBoundsGroups = dense<1> : tensor<1xi32>, lowerBoundsMap = #map1, reductions = [], steps = [1], upperBoundsGroups = dense<1> : tensor<1xi32>, upperBoundsMap = #map1}> ({
+      ^bb0(%arg2: index):
+        "affine.store"(%0, %1, %arg0, %arg2) <{map = #map}> : (f32, memref<2x4xf32>, index, index) -> ()
+        "affine.yield"() : () -> ()
+      }) : (index, index) -> ()
+      "affine.yield"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept parallel_accept_2 {
+            input: r#"#map3 = affine_map<(d0) -> (d0 * 5)>
+
+func.func @affine_parallel_const_bounds() {
+  %cst = arith.constant 1.0 : f32
+  %c0 = arith.constant 0 : index
+  %c4 = arith.constant 4 : index
+  %0 = memref.alloc() : memref<4xf32>
+  affine.parallel (%i) = (%c0) to (%c0 + %c4) {
+    %1 = affine.apply #map3(%i)
+    affine.parallel (%j) = (%c0) to (%1) {
+      affine.store %cst, %0[%j] : memref<4xf32>
+    }
+  }
+  return
+}
+"#,
+            custom: r#"#map = affine_map<(d0) -> (d0 * 5)>
+module {
+  func.func @affine_parallel_const_bounds() {
+    %cst = arith.constant 1.000000e+00 : f32
+    %c0 = arith.constant 0 : index
+    %c4 = arith.constant 4 : index
+    %alloc = memref.alloc() : memref<4xf32>
+    affine.parallel (%arg0) = (%c0) to (%c0 + %c4) {
+      %0 = affine.apply #map(%arg0)
+      affine.parallel (%arg1) = (%c0) to (%0) {
+        affine.store %cst, %alloc[%arg1] : memref<4xf32>
+      }
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0) -> (d0 * 5)>
+#map1 = affine_map<(d0) -> (d0)>
+#map2 = affine_map<(d0, d1) -> (d0 + d1)>
+"builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "affine_parallel_const_bounds"}> ({
+    %0 = "arith.constant"() <{value = 1.000000e+00 : f32}> : () -> f32
+    %1 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %2 = "arith.constant"() <{value = 4 : index}> : () -> index
+    %3 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<4xf32>
+    "affine.parallel"(%1, %1, %2) <{lowerBoundsGroups = dense<1> : tensor<1xi32>, lowerBoundsMap = #map1, reductions = [], steps = [1], upperBoundsGroups = dense<1> : tensor<1xi32>, upperBoundsMap = #map2}> ({
+    ^bb0(%arg0: index):
+      %4 = "affine.apply"(%arg0) <{map = #map}> : (index) -> index
+      "affine.parallel"(%1, %4) <{lowerBoundsGroups = dense<1> : tensor<1xi32>, lowerBoundsMap = #map1, reductions = [], steps = [1], upperBoundsGroups = dense<1> : tensor<1xi32>, upperBoundsMap = #map1}> ({
+      ^bb0(%arg1: index):
+        "affine.store"(%0, %3, %arg1) <{map = #map1}> : (f32, memref<4xf32>, index) -> ()
+        "affine.yield"() : () -> ()
+      }) : (index, index) -> ()
+      "affine.yield"() : () -> ()
+    }) : (index, index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify parallel_reject_verify_3 {
+            input: r#"func.func @no_upper_bound_affine_parallel() {
+  affine.parallel (%arg2) = (max()) to (1) {
+  }
+  return
+}
+"#,
+            error: r#"'affine.parallel' op expected lower bound map to have at least one result"#,
+        }
+        reject_verify parallel_reject_verify_4 {
+            input: r#"func.func @no_upper_bound_affine_parallel() {
+  affine.parallel (%arg3) = (0) to (min()) {
+  }
+  return
+}
+"#,
+            error: r#"'affine.parallel' op expected upper bound map to have at least one result"#,
+        }
+    }
+}

@@ -54,3 +54,186 @@ impl crate::op::Parse for GlobalImportOp<'_> {
         Self::owned(op, p)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept import_global_accept_0 {
+            input: r#"module {
+  wasmssa.import_global "from_js" from "env" as @global_0 : i32
+
+  wasmssa.global @global_1 i32 : {
+    %0 = wasmssa.const 10 : i32
+    wasmssa.return %0 : i32
+  }
+  wasmssa.global @global_2 i32 mutable : {
+    %0 = wasmssa.const 17 : i32
+    wasmssa.return %0 : i32
+  }
+  wasmssa.global @global_3 i32 mutable : {
+    %0 = wasmssa.const 10 : i32
+    wasmssa.return %0 : i32
+  }
+  wasmssa.global @global_4 i32 : {
+    %0 = wasmssa.global_get @global_0 : i32
+    wasmssa.return %0 : i32
+  }
+}
+"#,
+            custom: r#"module {
+  wasmssa.import_global "from_js" from "env" as @global_0 : i32
+  wasmssa.global @global_1 i32 : {
+    %0 = wasmssa.const 10 : i32
+    wasmssa.return %0 : i32
+  }
+  wasmssa.global @global_2 i32 mutable : {
+    %0 = wasmssa.const 17 : i32
+    wasmssa.return %0 : i32
+  }
+  wasmssa.global @global_3 i32 mutable : {
+    %0 = wasmssa.const 10 : i32
+    wasmssa.return %0 : i32
+  }
+  wasmssa.global @global_4 i32 : {
+    %0 = wasmssa.global_get @global_0 : i32
+    wasmssa.return %0 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "wasmssa.import_global"() <{importName = "from_js", moduleName = "env", sym_name = "global_0", type = i32}> : () -> ()
+  "wasmssa.global"() <{sym_name = "global_1", type = i32}> ({
+    %3 = "wasmssa.const"() <{value = 10 : i32}> : () -> i32
+    "wasmssa.return"(%3) : (i32) -> ()
+  }) : () -> ()
+  "wasmssa.global"() <{isMutable, sym_name = "global_2", type = i32}> ({
+    %2 = "wasmssa.const"() <{value = 17 : i32}> : () -> i32
+    "wasmssa.return"(%2) : (i32) -> ()
+  }) : () -> ()
+  "wasmssa.global"() <{isMutable, sym_name = "global_3", type = i32}> ({
+    %1 = "wasmssa.const"() <{value = 10 : i32}> : () -> i32
+    "wasmssa.return"(%1) : (i32) -> ()
+  }) : () -> ()
+  "wasmssa.global"() <{sym_name = "global_4", type = i32}> ({
+    %0 = "wasmssa.global_get"() <{global = @global_0}> : () -> i32
+    "wasmssa.return"(%0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept import_global_accept_1 {
+            input: r#"module {
+  wasmssa.import_func "foo" from "my_module" as @func_0 {sym_visibility = "nested", type = (i32) -> ()}
+  wasmssa.import_func "bar" from "my_module" as @func_1 {sym_visibility = "nested", type = (i32) -> ()}
+  wasmssa.import_table "table" from "my_module" as @table_0 {sym_visibility = "nested", type = !wasmssa<tabletype !wasmssa.funcref [2:]>}
+  wasmssa.import_mem "mem" from "my_module" as @mem_0 {limits = !wasmssa<limit[2:]>, sym_visibility = "nested"}
+  wasmssa.import_global "glob" from "my_module" as @global_0 : i32
+  wasmssa.import_global "glob_mut" from "my_other_module" as @global_1 mutable : i32
+}
+"#,
+            custom: r#"module {
+  wasmssa.import_func "foo" from "my_module" as @func_0 {sym_visibility = "nested", type = (i32) -> ()}
+  wasmssa.import_func "bar" from "my_module" as @func_1 {sym_visibility = "nested", type = (i32) -> ()}
+  wasmssa.import_table "table" from "my_module" as @table_0 {sym_visibility = "nested", type = !wasmssa<tabletype !wasmssa.funcref [2:]>}
+  wasmssa.import_mem "mem" from "my_module" as @mem_0 {limits = !wasmssa<limit[2:]>, sym_visibility = "nested"}
+  wasmssa.import_global "glob" from "my_module" as @global_0 : i32
+  wasmssa.import_global "glob_mut" from "my_other_module" as @global_1 mutable : i32
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "wasmssa.import_func"() <{importName = "foo", moduleName = "my_module", sym_name = "func_0", type = (i32) -> ()}> {sym_visibility = "nested"} : () -> ()
+  "wasmssa.import_func"() <{importName = "bar", moduleName = "my_module", sym_name = "func_1", type = (i32) -> ()}> {sym_visibility = "nested"} : () -> ()
+  "wasmssa.import_table"() <{importName = "table", moduleName = "my_module", sym_name = "table_0", type = !wasmssa<tabletype !wasmssa.funcref [2:]>}> {sym_visibility = "nested"} : () -> ()
+  "wasmssa.import_mem"() <{importName = "mem", limits = !wasmssa<limit[2:]>, moduleName = "my_module", sym_name = "mem_0"}> {sym_visibility = "nested"} : () -> ()
+  "wasmssa.import_global"() <{importName = "glob", moduleName = "my_module", sym_name = "global_0", type = i32}> : () -> ()
+  "wasmssa.import_global"() <{importName = "glob_mut", isMutable, moduleName = "my_other_module", sym_name = "global_1", type = i32}> : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept import_global_accept_2 {
+            input: r#"wasmssa.global @global_i32 i32 mutable : {
+  %0 = wasmssa.const 66560 : i32
+  wasmssa.return %0 : i32
+}
+
+wasmssa.global @global_i64 i64 mutable : {
+  %0 = wasmssa.const 37017 : i64
+  wasmssa.return %0 : i64
+}
+
+wasmssa.global @global_f32 f32 mutable : {
+  %0 = wasmssa.const 0.125 : f32
+  wasmssa.return %0 : f32
+}
+
+wasmssa.global @global_f64 f64 mutable : {
+  %0 = wasmssa.const 3.14 : f64
+  wasmssa.return %0 : f64
+}
+
+wasmssa.global @global_user0 i32 mutable : {
+  %0 = wasmssa.global_get @global_top_define : i32
+  wasmssa.return %0 : i32
+}
+
+wasmssa.import_global "extern_global_var" from "module" as @global_top_define nested : i32
+"#,
+            custom: r#"module {
+  wasmssa.global @global_i32 i32 mutable : {
+    %0 = wasmssa.const 66560 : i32
+    wasmssa.return %0 : i32
+  }
+  wasmssa.global @global_i64 i64 mutable : {
+    %0 = wasmssa.const 37017 : i64
+    wasmssa.return %0 : i64
+  }
+  wasmssa.global @global_f32 f32 mutable : {
+    %0 = wasmssa.const 1.250000e-01 : f32
+    wasmssa.return %0 : f32
+  }
+  wasmssa.global @global_f64 f64 mutable : {
+    %0 = wasmssa.const 3.140000e+00 : f64
+    wasmssa.return %0 : f64
+  }
+  wasmssa.global @global_user0 i32 mutable : {
+    %0 = wasmssa.global_get @global_top_define : i32
+    wasmssa.return %0 : i32
+  }
+  wasmssa.import_global "extern_global_var" from "module" as @global_top_define : i32
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "wasmssa.global"() <{isMutable, sym_name = "global_i32", type = i32}> ({
+    %4 = "wasmssa.const"() <{value = 66560 : i32}> : () -> i32
+    "wasmssa.return"(%4) : (i32) -> ()
+  }) : () -> ()
+  "wasmssa.global"() <{isMutable, sym_name = "global_i64", type = i64}> ({
+    %3 = "wasmssa.const"() <{value = 37017 : i64}> : () -> i64
+    "wasmssa.return"(%3) : (i64) -> ()
+  }) : () -> ()
+  "wasmssa.global"() <{isMutable, sym_name = "global_f32", type = f32}> ({
+    %2 = "wasmssa.const"() <{value = 1.250000e-01 : f32}> : () -> f32
+    "wasmssa.return"(%2) : (f32) -> ()
+  }) : () -> ()
+  "wasmssa.global"() <{isMutable, sym_name = "global_f64", type = f64}> ({
+    %1 = "wasmssa.const"() <{value = 3.140000e+00 : f64}> : () -> f64
+    "wasmssa.return"(%1) : (f64) -> ()
+  }) : () -> ()
+  "wasmssa.global"() <{isMutable, sym_name = "global_user0", type = i32}> ({
+    %0 = "wasmssa.global_get"() <{global = @global_top_define}> : () -> i32
+    "wasmssa.return"(%0) : (i32) -> ()
+  }) : () -> ()
+  "wasmssa.import_global"() <{importName = "extern_global_var", moduleName = "module", sym_name = "global_top_define", type = i32}> : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

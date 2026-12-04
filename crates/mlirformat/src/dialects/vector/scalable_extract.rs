@@ -32,3 +32,86 @@ pub struct ScalableExtractOp<'a> {
     pub source_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept scalable_extract_accept_0 {
+            input: r#"func.func @scalable_extract(%vec: vector<[4]xf32>) -> vector<8xf32> {
+  %0 = vector.scalable.extract %vec[0] : vector<8xf32> from vector<[4]xf32>
+  return %0 : vector<8xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @scalable_extract(%arg0: vector<[4]xf32>) -> vector<8xf32> {
+    %0 = vector.scalable.extract %arg0[0] : vector<8xf32> from vector<[4]xf32>
+    return %0 : vector<8xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<[4]xf32>) -> vector<8xf32>, sym_name = "scalable_extract"}> ({
+  ^bb0(%arg0: vector<[4]xf32>):
+    %0 = "vector.scalable.extract"(%arg0) <{pos = 0 : i64}> : (vector<[4]xf32>) -> vector<8xf32>
+    "func.return"(%0) : (vector<8xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept scalable_extract_accept_1 {
+            input: r#"func.func @scalable_extract_from_non_arith_ext(%src: vector<[8]xf32>) -> vector<[4]xf32> {
+  %0 = vector.scalable.extract %src[0] : vector<[4]xf32> from vector<[8]xf32>
+  return %0 : vector<[4]xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @scalable_extract_from_non_arith_ext(%arg0: vector<[8]xf32>) -> vector<[4]xf32> {
+    %0 = vector.scalable.extract %arg0[0] : vector<[4]xf32> from vector<[8]xf32>
+    return %0 : vector<[4]xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<[8]xf32>) -> vector<[4]xf32>, sym_name = "scalable_extract_from_non_arith_ext"}> ({
+  ^bb0(%arg0: vector<[8]xf32>):
+    %0 = "vector.scalable.extract"(%arg0) <{pos = 0 : i64}> : (vector<[8]xf32>) -> vector<[4]xf32>
+    "func.return"(%0) : (vector<[4]xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept scalable_extract_accept_2 {
+            input: r#"func.func @scalable_extract_from_arith_ext(%src: vector<[8]xf16>) -> vector<[4]xf32> {
+  %0 = arith.extf %src : vector<[8]xf16> to vector<[8]xf32>
+  %1 = vector.scalable.extract %0[0] : vector<[4]xf32> from vector<[8]xf32>
+  return %1 : vector<[4]xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @scalable_extract_from_arith_ext(%arg0: vector<[8]xf16>) -> vector<[4]xf32> {
+    %0 = arith.extf %arg0 : vector<[8]xf16> to vector<[8]xf32>
+    %1 = vector.scalable.extract %0[0] : vector<[4]xf32> from vector<[8]xf32>
+    return %1 : vector<[4]xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<[8]xf16>) -> vector<[4]xf32>, sym_name = "scalable_extract_from_arith_ext"}> ({
+  ^bb0(%arg0: vector<[8]xf16>):
+    %0 = "arith.extf"(%arg0) : (vector<[8]xf16>) -> vector<[8]xf32>
+    %1 = "vector.scalable.extract"(%0) <{pos = 0 : i64}> : (vector<[8]xf32>) -> vector<[4]xf32>
+    "func.return"(%1) : (vector<[4]xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

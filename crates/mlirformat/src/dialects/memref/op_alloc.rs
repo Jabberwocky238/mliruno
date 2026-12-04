@@ -54,3 +54,80 @@ pub struct AllocOp<'a> {
     pub symbol_operands_ty: Type<'a>,
     pub memref: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept alloc_accept_0 {
+            input: r#"func.func @indexElementType() {
+  %0 = memref.alloc() : memref<4xindex>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @indexElementType() {
+    %alloc = memref.alloc() : memref<4xindex>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "indexElementType"}> ({
+    %0 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<4xindex>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept alloc_accept_1 {
+            input: r#"func.func @nestedMemref() {
+  %0 = memref.alloc() : memref<1xmemref<2xf32>>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @nestedMemref() {
+    %alloc = memref.alloc() : memref<1xmemref<2xf32>>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "nestedMemref"}> ({
+    %0 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<1xmemref<2xf32>>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept alloc_accept_2 {
+            input: r#"func.func @no_dealloc_skipped() {
+  %alloc = memref.alloc() : memref<1024xf32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @no_dealloc_skipped() {
+    %alloc = memref.alloc() : memref<1024xf32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "no_dealloc_skipped"}> ({
+    %0 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<1024xf32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

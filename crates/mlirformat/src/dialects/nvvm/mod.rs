@@ -468,3 +468,349 @@ mod tests {
         assert_eq!(infer_text("i32", true), Some("s32"));
     }
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept nvvm_combined_0 {
+            input: r#"func.func @nvvm_cos_f32(%arg0: f32) -> f32 {
+  %0 = nvvm.cos %arg0 : f32
+  return %0 : f32
+}
+
+func.func @nvvm_cos_ftz_f32(%arg0: f32) -> f32 {
+  %0 = nvvm.cos %arg0 {ftz = true} : f32
+  return %0 : f32
+}
+
+func.func @nvvm_sin_f32(%arg0: f32) -> f32 {
+  %0 = nvvm.sin %arg0 : f32
+  return %0 : f32
+}
+
+func.func @nvvm_sin_ftz_f32(%arg0: f32) -> f32 {
+  %0 = nvvm.sin %arg0 {ftz = true} : f32
+  return %0 : f32
+}
+
+func.func @nvvm_lg2_f32(%arg0: f32) -> f32 {
+  %0 = nvvm.log2 %arg0 : f32
+  return %0 : f32
+}
+
+func.func @nvvm_lg2_ftz_f32(%arg0: f32) -> f32 {
+  %0 = nvvm.log2 %arg0 {ftz = true} : f32
+  return %0 : f32
+}
+
+func.func @nvvm_ex2_f32(%arg0: f32) -> f32 {
+  %0 = nvvm.ex2 %arg0 : f32
+  return %0 : f32
+}
+
+func.func @nvvm_ex2_ftz_f32(%arg0: f32) -> f32 {
+  %0 = nvvm.ex2 %arg0 {ftz = true} : f32
+  return %0 : f32
+}
+"#,
+            custom: r#"module {
+  func.func @nvvm_cos_f32(%arg0: f32) -> f32 {
+    %0 = nvvm.cos %arg0 : f32
+    return %0 : f32
+  }
+  func.func @nvvm_cos_ftz_f32(%arg0: f32) -> f32 {
+    %0 = nvvm.cos %arg0 {ftz = true} : f32
+    return %0 : f32
+  }
+  func.func @nvvm_sin_f32(%arg0: f32) -> f32 {
+    %0 = nvvm.sin %arg0 : f32
+    return %0 : f32
+  }
+  func.func @nvvm_sin_ftz_f32(%arg0: f32) -> f32 {
+    %0 = nvvm.sin %arg0 {ftz = true} : f32
+    return %0 : f32
+  }
+  func.func @nvvm_lg2_f32(%arg0: f32) -> f32 {
+    %0 = nvvm.log2 %arg0 : f32
+    return %0 : f32
+  }
+  func.func @nvvm_lg2_ftz_f32(%arg0: f32) -> f32 {
+    %0 = nvvm.log2 %arg0 {ftz = true} : f32
+    return %0 : f32
+  }
+  func.func @nvvm_ex2_f32(%arg0: f32) -> f32 {
+    %0 = nvvm.ex2 %arg0 : f32
+    return %0 : f32
+  }
+  func.func @nvvm_ex2_ftz_f32(%arg0: f32) -> f32 {
+    %0 = nvvm.ex2 %arg0 {ftz = true} : f32
+    return %0 : f32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32) -> f32, sym_name = "nvvm_cos_f32"}> ({
+  ^bb0(%arg7: f32):
+    %7 = "nvvm.cos"(%arg7) <{ftz = false}> : (f32) -> f32
+    "func.return"(%7) : (f32) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (f32) -> f32, sym_name = "nvvm_cos_ftz_f32"}> ({
+  ^bb0(%arg6: f32):
+    %6 = "nvvm.cos"(%arg6) <{ftz = true}> : (f32) -> f32
+    "func.return"(%6) : (f32) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (f32) -> f32, sym_name = "nvvm_sin_f32"}> ({
+  ^bb0(%arg5: f32):
+    %5 = "nvvm.sin"(%arg5) <{ftz = false}> : (f32) -> f32
+    "func.return"(%5) : (f32) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (f32) -> f32, sym_name = "nvvm_sin_ftz_f32"}> ({
+  ^bb0(%arg4: f32):
+    %4 = "nvvm.sin"(%arg4) <{ftz = true}> : (f32) -> f32
+    "func.return"(%4) : (f32) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (f32) -> f32, sym_name = "nvvm_lg2_f32"}> ({
+  ^bb0(%arg3: f32):
+    %3 = "nvvm.log2"(%arg3) <{ftz = false}> : (f32) -> f32
+    "func.return"(%3) : (f32) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (f32) -> f32, sym_name = "nvvm_lg2_ftz_f32"}> ({
+  ^bb0(%arg2: f32):
+    %2 = "nvvm.log2"(%arg2) <{ftz = true}> : (f32) -> f32
+    "func.return"(%2) : (f32) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (f32) -> f32, sym_name = "nvvm_ex2_f32"}> ({
+  ^bb0(%arg1: f32):
+    %1 = "nvvm.ex2"(%arg1) <{ftz = false}> : (f32) -> f32
+    "func.return"(%1) : (f32) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (f32) -> f32, sym_name = "nvvm_ex2_ftz_f32"}> ({
+  ^bb0(%arg0: f32):
+    %0 = "nvvm.ex2"(%arg0) <{ftz = true}> : (f32) -> f32
+    "func.return"(%0) : (f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept nvvm_combined_1 {
+            input: r#"llvm.func @nvvm_sin(%arg0: f32) -> f32 {
+  %0 = nvvm.sin %arg0 : f32
+  llvm.return %0 : f32
+}
+
+llvm.func @nvvm_sin_ftz(%arg0: f32) -> f32 {
+  %0 = nvvm.sin %arg0 {ftz = true} : f32
+  llvm.return %0 : f32
+}
+
+llvm.func @nvvm_cos(%arg0: f32) -> f32 {
+  %0 = nvvm.cos %arg0 : f32
+  llvm.return %0 : f32
+}
+
+llvm.func @nvvm_cos_ftz(%arg0: f32) -> f32 {
+  %0 = nvvm.cos %arg0 {ftz = true} : f32
+  llvm.return %0 : f32
+}
+
+llvm.func @nvvm_lg2(%arg0: f32) -> f32 {
+  %0 = nvvm.log2 %arg0 : f32
+  llvm.return %0 : f32
+}
+
+llvm.func @nvvm_lg2_ftz(%arg0: f32) -> f32 {
+  %0 = nvvm.log2 %arg0 {ftz = true} : f32
+  llvm.return %0 : f32
+}
+
+llvm.func @nvvm_ex2(%arg0: f32) -> f32 {
+  %0 = nvvm.ex2 %arg0 : f32
+  llvm.return %0 : f32
+}
+
+llvm.func @nvvm_ex2_ftz(%arg0: f32) -> f32 {
+  %0 = nvvm.ex2 %arg0 {ftz = true} : f32
+  llvm.return %0 : f32
+}
+"#,
+            custom: r#"module {
+  llvm.func @nvvm_sin(%arg0: f32) -> f32 {
+    %0 = nvvm.sin %arg0 : f32
+    llvm.return %0 : f32
+  }
+  llvm.func @nvvm_sin_ftz(%arg0: f32) -> f32 {
+    %0 = nvvm.sin %arg0 {ftz = true} : f32
+    llvm.return %0 : f32
+  }
+  llvm.func @nvvm_cos(%arg0: f32) -> f32 {
+    %0 = nvvm.cos %arg0 : f32
+    llvm.return %0 : f32
+  }
+  llvm.func @nvvm_cos_ftz(%arg0: f32) -> f32 {
+    %0 = nvvm.cos %arg0 {ftz = true} : f32
+    llvm.return %0 : f32
+  }
+  llvm.func @nvvm_lg2(%arg0: f32) -> f32 {
+    %0 = nvvm.log2 %arg0 : f32
+    llvm.return %0 : f32
+  }
+  llvm.func @nvvm_lg2_ftz(%arg0: f32) -> f32 {
+    %0 = nvvm.log2 %arg0 {ftz = true} : f32
+    llvm.return %0 : f32
+  }
+  llvm.func @nvvm_ex2(%arg0: f32) -> f32 {
+    %0 = nvvm.ex2 %arg0 : f32
+    llvm.return %0 : f32
+  }
+  llvm.func @nvvm_ex2_ftz(%arg0: f32) -> f32 {
+    %0 = nvvm.ex2 %arg0 {ftz = true} : f32
+    llvm.return %0 : f32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<f32 (f32)>, linkage = #llvm.linkage<external>, sym_name = "nvvm_sin", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg7: f32):
+    %7 = "nvvm.sin"(%arg7) <{ftz = false}> : (f32) -> f32
+    "llvm.return"(%7) : (f32) -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<f32 (f32)>, linkage = #llvm.linkage<external>, sym_name = "nvvm_sin_ftz", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg6: f32):
+    %6 = "nvvm.sin"(%arg6) <{ftz = true}> : (f32) -> f32
+    "llvm.return"(%6) : (f32) -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<f32 (f32)>, linkage = #llvm.linkage<external>, sym_name = "nvvm_cos", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg5: f32):
+    %5 = "nvvm.cos"(%arg5) <{ftz = false}> : (f32) -> f32
+    "llvm.return"(%5) : (f32) -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<f32 (f32)>, linkage = #llvm.linkage<external>, sym_name = "nvvm_cos_ftz", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg4: f32):
+    %4 = "nvvm.cos"(%arg4) <{ftz = true}> : (f32) -> f32
+    "llvm.return"(%4) : (f32) -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<f32 (f32)>, linkage = #llvm.linkage<external>, sym_name = "nvvm_lg2", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg3: f32):
+    %3 = "nvvm.log2"(%arg3) <{ftz = false}> : (f32) -> f32
+    "llvm.return"(%3) : (f32) -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<f32 (f32)>, linkage = #llvm.linkage<external>, sym_name = "nvvm_lg2_ftz", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg2: f32):
+    %2 = "nvvm.log2"(%arg2) <{ftz = true}> : (f32) -> f32
+    "llvm.return"(%2) : (f32) -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<f32 (f32)>, linkage = #llvm.linkage<external>, sym_name = "nvvm_ex2", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg1: f32):
+    %1 = "nvvm.ex2"(%arg1) <{ftz = false}> : (f32) -> f32
+    "llvm.return"(%1) : (f32) -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<f32 (f32)>, linkage = #llvm.linkage<external>, sym_name = "nvvm_ex2_ftz", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: f32):
+    %0 = "nvvm.ex2"(%arg0) <{ftz = true}> : (f32) -> f32
+    "llvm.return"(%0) : (f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept nvvm_combined_2 {
+            input: r#"gpu.module @module{
+    gpu.func @kernel_1() kernel {
+        %tidx = nvvm.read.ptx.sreg.tid.x range <i32, 0, 32> : i32
+        %tidy = nvvm.read.ptx.sreg.tid.y range <i32, 0, 128> : i32
+        %tidz = nvvm.read.ptx.sreg.tid.z range <i32, 0, 4> : i32
+        %cidx = nvvm.read.ptx.sreg.cluster.ctaid.x : i32 // unspecified range
+        %cond = ub.poison : i1
+        %c64 = arith.constant 64 : i32
+        
+        %1 = arith.cmpi sgt, %tidx, %c64 : i32
+        scf.if %1 {
+            gpu.printf "threadidx"
+        }
+        %2 = arith.cmpi sgt, %tidy, %c64 : i32
+        scf.if %2 {
+            gpu.printf "threadidy"
+        }
+        %3 = arith.cmpi sgt, %tidz, %c64 : i32
+        scf.if %3 {
+            gpu.printf "threadidz"
+        }
+        %4 = arith.select %cond, %cidx, %c64 : i32
+        gpu.printf "ctaidx", %4 : i32
+
+        gpu.return
+    }
+}
+"#,
+            custom: r#"module {
+  gpu.module @module {
+    gpu.func @kernel_1() kernel {
+      %0 = nvvm.read.ptx.sreg.tid.x range <i32, 0, 32> : i32
+      %1 = nvvm.read.ptx.sreg.tid.y range <i32, 0, 128> : i32
+      %2 = nvvm.read.ptx.sreg.tid.z range <i32, 0, 4> : i32
+      %3 = nvvm.read.ptx.sreg.cluster.ctaid.x : i32
+      %4 = ub.poison : i1
+      %c64_i32 = arith.constant 64 : i32
+      %5 = arith.cmpi sgt, %0, %c64_i32 : i32
+      scf.if %5 {
+        gpu.printf "threadidx"
+      }
+      %6 = arith.cmpi sgt, %1, %c64_i32 : i32
+      scf.if %6 {
+        gpu.printf "threadidy"
+      }
+      %7 = arith.cmpi sgt, %2, %c64_i32 : i32
+      scf.if %7 {
+        gpu.printf "threadidz"
+      }
+      %8 = arith.select %4, %3, %c64_i32 : i32
+      gpu.printf "ctaidx", %8 : i32
+      gpu.return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "module"}> ({
+    "gpu.func"() <{function_type = () -> (), kernel}> ({
+      %0 = "nvvm.read.ptx.sreg.tid.x"() <{range = #llvm.constant_range<i32, 0, 32>}> : () -> i32
+      %1 = "nvvm.read.ptx.sreg.tid.y"() <{range = #llvm.constant_range<i32, 0, 128>}> : () -> i32
+      %2 = "nvvm.read.ptx.sreg.tid.z"() <{range = #llvm.constant_range<i32, 0, 4>}> : () -> i32
+      %3 = "nvvm.read.ptx.sreg.cluster.ctaid.x"() : () -> i32
+      %4 = "ub.poison"() <{value = #ub.poison}> : () -> i1
+      %5 = "arith.constant"() <{value = 64 : i32}> : () -> i32
+      %6 = "arith.cmpi"(%0, %5) <{predicate = 4 : i64}> : (i32, i32) -> i1
+      "scf.if"(%6) ({
+        "gpu.printf"() <{format = "threadidx"}> : () -> ()
+        "scf.yield"() : () -> ()
+      }, {
+      }) : (i1) -> ()
+      %7 = "arith.cmpi"(%1, %5) <{predicate = 4 : i64}> : (i32, i32) -> i1
+      "scf.if"(%7) ({
+        "gpu.printf"() <{format = "threadidy"}> : () -> ()
+        "scf.yield"() : () -> ()
+      }, {
+      }) : (i1) -> ()
+      %8 = "arith.cmpi"(%2, %5) <{predicate = 4 : i64}> : (i32, i32) -> i1
+      "scf.if"(%8) ({
+        "gpu.printf"() <{format = "threadidz"}> : () -> ()
+        "scf.yield"() : () -> ()
+      }, {
+      }) : (i1) -> ()
+      %9 = "arith.select"(%4, %3, %5) : (i1, i32, i32) -> i32
+      "gpu.printf"(%9) <{format = "ctaidx"}> : (i32) -> ()
+      "gpu.return"() : () -> ()
+    }) {sym_name = "kernel_1"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

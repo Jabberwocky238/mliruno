@@ -118,3 +118,129 @@ impl Parse for Generic<'_> {
         Self::owned(op, p)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept generic_accept_0 {
+            input: r#"#map = affine_map<(d0) -> (d0)>
+func.func @neither_permutation_nor_broadcast(%init : tensor<8xi32>) -> tensor<8xi32> {
+  %res = linalg.generic {
+    indexing_maps = [#map], iterator_types = ["parallel"]
+  } outs(%init: tensor<8xi32>) {
+  ^bb0(%out: i32):
+    linalg.yield %out: i32
+  } -> tensor<8xi32>
+  return %res : tensor<8xi32>
+}
+"#,
+            custom: r#"#map = affine_map<(d0) -> (d0)>
+module {
+  func.func @neither_permutation_nor_broadcast(%arg0: tensor<8xi32>) -> tensor<8xi32> {
+    %0 = linalg.generic {indexing_maps = [#map], iterator_types = ["parallel"]} outs(%arg0 : tensor<8xi32>) {
+    ^bb0(%out: i32):
+      linalg.yield %out : i32
+    } -> tensor<8xi32>
+    return %0 : tensor<8xi32>
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0) -> (d0)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<8xi32>) -> tensor<8xi32>, sym_name = "neither_permutation_nor_broadcast"}> ({
+  ^bb0(%arg0: tensor<8xi32>):
+    %0 = "linalg.generic"(%arg0) <{indexing_maps = [#map], iterator_types = [#linalg.iterator_type<parallel>], operandSegmentSizes = array<i32: 0, 1>}> ({
+    ^bb0(%arg1: i32):
+      "linalg.yield"(%arg1) : (i32) -> ()
+    }) : (tensor<8xi32>) -> tensor<8xi32>
+    "func.return"(%0) : (tensor<8xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept generic_accept_1 {
+            input: r#"#map = affine_map<(d0) -> (d0)>
+func.func @identity_buffer(%arg0 : memref<?xf32>, %arg1: memref<?xf32>) {
+  linalg.generic {
+    indexing_maps = [#map, #map],
+    iterator_types = ["parallel"]
+  } ins(%arg0 : memref<?xf32>)
+    outs(%arg1 : memref<?xf32>) {
+  ^bb0(%arg2 : f32, %arg3 : f32):
+    linalg.yield %arg2 : f32
+  }
+  return
+}
+"#,
+            custom: r#"#map = affine_map<(d0) -> (d0)>
+module {
+  func.func @identity_buffer(%arg0: memref<?xf32>, %arg1: memref<?xf32>) {
+    linalg.generic {indexing_maps = [#map, #map], iterator_types = ["parallel"]} ins(%arg0 : memref<?xf32>) outs(%arg1 : memref<?xf32>) {
+    ^bb0(%in: f32, %out: f32):
+      linalg.yield %in : f32
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0) -> (d0)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (memref<?xf32>, memref<?xf32>) -> (), sym_name = "identity_buffer"}> ({
+  ^bb0(%arg0: memref<?xf32>, %arg1: memref<?xf32>):
+    "linalg.generic"(%arg0, %arg1) <{indexing_maps = [#map, #map], iterator_types = [#linalg.iterator_type<parallel>], operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg2: f32, %arg3: f32):
+      "linalg.yield"(%arg2) : (f32) -> ()
+    }) : (memref<?xf32>, memref<?xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept generic_accept_2 {
+            input: r#"func.func @do_not_copy_when_overwritten(%t: tensor<5xf32>, %f: f32)
+  -> (tensor<5xf32>, tensor<5xf32>)
+{
+  %r = linalg.generic {
+    indexing_maps = [affine_map<(d0) -> (d0)>],
+    iterator_types = ["parallel"]}
+    outs(%t : tensor<5xf32>) {
+      ^bb0(%arg0 : f32) :
+        linalg.yield %f : f32
+    } -> tensor<5xf32>
+  return %t, %r : tensor<5xf32>, tensor<5xf32>
+}
+"#,
+            custom: r#"#map = affine_map<(d0) -> (d0)>
+module {
+  func.func @do_not_copy_when_overwritten(%arg0: tensor<5xf32>, %arg1: f32) -> (tensor<5xf32>, tensor<5xf32>) {
+    %0 = linalg.generic {indexing_maps = [#map], iterator_types = ["parallel"]} outs(%arg0 : tensor<5xf32>) {
+    ^bb0(%out: f32):
+      linalg.yield %arg1 : f32
+    } -> tensor<5xf32>
+    return %arg0, %0 : tensor<5xf32>, tensor<5xf32>
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0) -> (d0)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<5xf32>, f32) -> (tensor<5xf32>, tensor<5xf32>), sym_name = "do_not_copy_when_overwritten"}> ({
+  ^bb0(%arg0: tensor<5xf32>, %arg1: f32):
+    %0 = "linalg.generic"(%arg0) <{indexing_maps = [#map], iterator_types = [#linalg.iterator_type<parallel>], operandSegmentSizes = array<i32: 0, 1>}> ({
+    ^bb0(%arg2: f32):
+      "linalg.yield"(%arg1) : (f32) -> ()
+    }) : (tensor<5xf32>) -> tensor<5xf32>
+    "func.return"(%arg0, %0) : (tensor<5xf32>, tensor<5xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

@@ -29,3 +29,83 @@ pub struct ShapeCastOp<'a> {
     pub source_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept shape_cast_accept_0 {
+            input: r#"func.func @shape_cast_2D(%v: vector<8x2xf32>) -> vector<4x4xf32> {
+  %0 = vector.shape_cast %v : vector<8x2xf32> to vector<4x4xf32>
+  return %0 : vector<4x4xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @shape_cast_2D(%arg0: vector<8x2xf32>) -> vector<4x4xf32> {
+    %0 = vector.shape_cast %arg0 : vector<8x2xf32> to vector<4x4xf32>
+    return %0 : vector<4x4xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<8x2xf32>) -> vector<4x4xf32>, sym_name = "shape_cast_2D"}> ({
+  ^bb0(%arg0: vector<8x2xf32>):
+    %0 = "vector.shape_cast"(%arg0) : (vector<8x2xf32>) -> vector<4x4xf32>
+    "func.return"(%0) : (vector<4x4xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept shape_cast_accept_1 {
+            input: r#"func.func @shape_cast_size1_vector(%arg0 : vector<f32>) -> vector<1xf32> {
+  %1 = vector.shape_cast %arg0 : vector<f32> to vector<1xf32>
+  return %1 : vector<1xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @shape_cast_size1_vector(%arg0: vector<f32>) -> vector<1xf32> {
+    %0 = vector.shape_cast %arg0 : vector<f32> to vector<1xf32>
+    return %0 : vector<1xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<f32>) -> vector<1xf32>, sym_name = "shape_cast_size1_vector"}> ({
+  ^bb0(%arg0: vector<f32>):
+    %0 = "vector.shape_cast"(%arg0) : (vector<f32>) -> vector<1xf32>
+    "func.return"(%0) : (vector<1xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept shape_cast_accept_2 {
+            input: r#"func.func @shape_cast_1D(%v: vector<16xf32>) -> vector<2x2x4xf32> {
+  %0 = vector.shape_cast %v : vector<16xf32> to vector<2x2x4xf32>
+  return %0 : vector<2x2x4xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @shape_cast_1D(%arg0: vector<16xf32>) -> vector<2x2x4xf32> {
+    %0 = vector.shape_cast %arg0 : vector<16xf32> to vector<2x2x4xf32>
+    return %0 : vector<2x2x4xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<16xf32>) -> vector<2x2x4xf32>, sym_name = "shape_cast_1D"}> ({
+  ^bb0(%arg0: vector<16xf32>):
+    %0 = "vector.shape_cast"(%arg0) : (vector<16xf32>) -> vector<2x2x4xf32>
+    "func.return"(%0) : (vector<2x2x4xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

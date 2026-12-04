@@ -43,3 +43,84 @@ pub struct ReshapeOp<'a> {
     pub shape_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept reshape_accept_0 {
+            input: r#"func.func @fold_reshape_0d(%input: tensor<f32>, %shape: tensor<0xindex>) -> tensor<f32> {
+  %0 = tensor.reshape %input(%shape) : (tensor<f32>, tensor<0xindex>) -> tensor<f32>
+  return %0 : tensor<f32>
+}
+"#,
+            custom: r#"module {
+  func.func @fold_reshape_0d(%arg0: tensor<f32>, %arg1: tensor<0xindex>) -> tensor<f32> {
+    %reshape = tensor.reshape %arg0(%arg1) : (tensor<f32>, tensor<0xindex>) -> tensor<f32>
+    return %reshape : tensor<f32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<f32>, tensor<0xindex>) -> tensor<f32>, sym_name = "fold_reshape_0d"}> ({
+  ^bb0(%arg0: tensor<f32>, %arg1: tensor<0xindex>):
+    %0 = "tensor.reshape"(%arg0, %arg1) : (tensor<f32>, tensor<0xindex>) -> tensor<f32>
+    "func.return"(%0) : (tensor<f32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept reshape_accept_1 {
+            input: r#"func.func @fold_reshape_1d(%input: tensor<?xf32>, %shape: tensor<1xindex>) -> tensor<?xf32> {
+  %0 = tensor.reshape %input(%shape) : (tensor<?xf32>, tensor<1xindex>) -> tensor<?xf32>
+  return %0 : tensor<?xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @fold_reshape_1d(%arg0: tensor<?xf32>, %arg1: tensor<1xindex>) -> tensor<?xf32> {
+    %reshape = tensor.reshape %arg0(%arg1) : (tensor<?xf32>, tensor<1xindex>) -> tensor<?xf32>
+    return %reshape : tensor<?xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<?xf32>, tensor<1xindex>) -> tensor<?xf32>, sym_name = "fold_reshape_1d"}> ({
+  ^bb0(%arg0: tensor<?xf32>, %arg1: tensor<1xindex>):
+    %0 = "tensor.reshape"(%arg0, %arg1) : (tensor<?xf32>, tensor<1xindex>) -> tensor<?xf32>
+    "func.return"(%0) : (tensor<?xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept reshape_accept_2 {
+            input: r#"func.func @test_tensor_reshape_unranked(%src: tensor<*xf32>, %shape: tensor<1xi32>) -> tensor<?xf32> {
+  %dst = tensor.reshape %src(%shape)
+         : (tensor<*xf32>, tensor<1xi32>) -> tensor<?xf32>
+  return %dst : tensor<?xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @test_tensor_reshape_unranked(%arg0: tensor<*xf32>, %arg1: tensor<1xi32>) -> tensor<?xf32> {
+    %reshape = tensor.reshape %arg0(%arg1) : (tensor<*xf32>, tensor<1xi32>) -> tensor<?xf32>
+    return %reshape : tensor<?xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<*xf32>, tensor<1xi32>) -> tensor<?xf32>, sym_name = "test_tensor_reshape_unranked"}> ({
+  ^bb0(%arg0: tensor<*xf32>, %arg1: tensor<1xi32>):
+    %0 = "tensor.reshape"(%arg0, %arg1) : (tensor<*xf32>, tensor<1xi32>) -> tensor<?xf32>
+    "func.return"(%0) : (tensor<?xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

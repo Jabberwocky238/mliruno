@@ -31,3 +31,37 @@ use super::*;
 #[mlir::op("amdgpu.lds_barrier", format = "attr-dict")]
 pub struct LDSBarrierOp<'a> {
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept lds_barrier_accept_0 {
+            input: r#"func.func @erase_barriers() {
+  amdgpu.lds_barrier
+  amdgpu.lds_barrier
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @erase_barriers() {
+    amdgpu.lds_barrier
+    amdgpu.lds_barrier
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "erase_barriers"}> ({
+    "amdgpu.lds_barrier"() : () -> ()
+    "amdgpu.lds_barrier"() : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

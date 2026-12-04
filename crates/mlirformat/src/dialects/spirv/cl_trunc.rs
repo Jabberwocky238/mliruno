@@ -21,3 +21,49 @@ pub struct CLTruncOp<'a> {
     pub operand: ValueId,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept cl_trunc_accept_0 {
+            input: r#"func.func @trunc(%arg0 : f32) -> () {
+  %0 = spirv.CL.trunc %arg0 : f32
+  return
+}
+
+func.func @truncvec(%arg0 : vector<3xf16>) -> () {
+  %0 = spirv.CL.trunc %arg0 : vector<3xf16>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @trunc(%arg0: f32) {
+    %0 = spirv.CL.trunc %arg0 : f32
+    return
+  }
+  func.func @truncvec(%arg0: vector<3xf16>) {
+    %0 = spirv.CL.trunc %arg0 : vector<3xf16>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32) -> (), sym_name = "trunc"}> ({
+  ^bb0(%arg1: f32):
+    %1 = "spirv.CL.trunc"(%arg1) : (f32) -> f32
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<3xf16>) -> (), sym_name = "truncvec"}> ({
+  ^bb0(%arg0: vector<3xf16>):
+    %0 = "spirv.CL.trunc"(%arg0) : (vector<3xf16>) -> vector<3xf16>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

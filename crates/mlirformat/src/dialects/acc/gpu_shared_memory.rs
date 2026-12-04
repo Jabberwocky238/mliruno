@@ -77,3 +77,115 @@ pub struct GPUSharedMemoryOp<'a> {
     pub dynamic_sizes_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept gpu_shared_memory_accept_0 {
+            input: r#"func.func @gpu_shared_memory_worker_copies() {
+  %sm = acc.gpu_shared_memory()
+      {num_copies = 4 : i64, static_upper_bound_bytes = 256 : i64}
+      : () -> memref<8xf32, #gpu.address_space<workgroup>>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @gpu_shared_memory_worker_copies() {
+    %0 = acc.gpu_shared_memory {num_copies = 4 : i64, static_upper_bound_bytes = 256 : i64} : () -> memref<8xf32, #gpu.address_space<workgroup>>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "gpu_shared_memory_worker_copies"}> ({
+    %0 = "acc.gpu_shared_memory"() <{num_copies = 4 : i64, static_upper_bound_bytes = 256 : i64}> : () -> memref<8xf32, #gpu.address_space<workgroup>>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept gpu_shared_memory_accept_1 {
+            input: r#"func.func @gpu_shared_memory_static() {
+  %c1024 = arith.constant 1024 : index
+  %sm = acc.gpu_shared_memory(%c1024)
+      {num_copies = 1 : i64, static_upper_bound_bytes = 4096 : i64}
+      : (index) -> memref<?xf32, #gpu.address_space<workgroup>>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @gpu_shared_memory_static() {
+    %c1024 = arith.constant 1024 : index
+    %0 = acc.gpu_shared_memory(%c1024) {num_copies = 1 : i64, static_upper_bound_bytes = 4096 : i64} : (index) -> memref<?xf32, #gpu.address_space<workgroup>>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "gpu_shared_memory_static"}> ({
+    %0 = "arith.constant"() <{value = 1024 : index}> : () -> index
+    %1 = "acc.gpu_shared_memory"(%0) <{num_copies = 1 : i64, static_upper_bound_bytes = 4096 : i64}> : (index) -> memref<?xf32, #gpu.address_space<workgroup>>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept gpu_shared_memory_accept_2 {
+            input: r#"func.func @gpu_shared_memory_runtime_sized() {
+  %c128 = arith.constant 128 : index
+  %sm = acc.gpu_shared_memory(%c128)
+      {num_copies = 1 : i64,
+       static_upper_bound_bytes = 1560 : i64,
+       dynamic_shared_memory_scaling_bytes = 12 : i64,
+       dynamic_shared_memory_fixed_bytes = 24 : i64}
+      : (index) -> memref<?xf32, #gpu.address_space<workgroup>>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @gpu_shared_memory_runtime_sized() {
+    %c128 = arith.constant 128 : index
+    %0 = acc.gpu_shared_memory(%c128) {dynamic_shared_memory_fixed_bytes = 24 : i64, dynamic_shared_memory_scaling_bytes = 12 : i64, num_copies = 1 : i64, static_upper_bound_bytes = 1560 : i64} : (index) -> memref<?xf32, #gpu.address_space<workgroup>>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "gpu_shared_memory_runtime_sized"}> ({
+    %0 = "arith.constant"() <{value = 128 : index}> : () -> index
+    %1 = "acc.gpu_shared_memory"(%0) <{dynamic_shared_memory_fixed_bytes = 24 : i64, dynamic_shared_memory_scaling_bytes = 12 : i64, num_copies = 1 : i64, static_upper_bound_bytes = 1560 : i64}> : (index) -> memref<?xf32, #gpu.address_space<workgroup>>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify gpu_shared_memory_reject_verify_3 {
+            input: r#"func.func @gpu_shared_memory_non_workgroup_memref() {
+  %sm = acc.gpu_shared_memory()
+      {num_copies = 1 : i64, static_upper_bound_bytes = 512 : i64}
+      : () -> memref<8xf32>
+  return
+}
+"#,
+            error: r#"'acc.gpu_shared_memory' op result memref must use #gpu.address_space<workgroup>"#,
+        }
+        reject_verify gpu_shared_memory_reject_verify_4 {
+            input: r#"func.func @gpu_shared_memory_zero_num_copies() {
+  %sm = acc.gpu_shared_memory()
+      {num_copies = 0 : i64, static_upper_bound_bytes = 512 : i64}
+      : () -> memref<8xf32, #gpu.address_space<workgroup>>
+  return
+}
+"#,
+            error: r#"'acc.gpu_shared_memory' op num_copies must be positive"#,
+        }
+    }
+}

@@ -46,3 +46,46 @@ pub struct LvlOp<'a> {
     #[dtype(is = index)]
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept lvl_accept_0 {
+            input: r#"#BSR = #sparse_tensor.encoding<{
+  map = ( i, j ) ->
+  ( i floordiv 2 : dense,
+    j floordiv 3 : compressed,
+    i mod 2      : dense,
+    j mod 3      : dense
+  )
+}>
+
+func.func @sparse_lvl(%arg0: index, %t : tensor<?x?xi32, #BSR>) -> index {
+  %l0 = sparse_tensor.lvl %t, %arg0 : tensor<?x?xi32, #BSR>
+  return  %l0 : index
+}
+"#,
+            custom: r#"#sparse = #sparse_tensor.encoding<{ map = (d0, d1) -> (d0 floordiv 2 : dense, d1 floordiv 3 : compressed, d0 mod 2 : dense, d1 mod 3 : dense) }>
+module {
+  func.func @sparse_lvl(%arg0: index, %arg1: tensor<?x?xi32, #sparse>) -> index {
+    %0 = sparse_tensor.lvl %arg1, %arg0 : tensor<?x?xi32, #sparse>
+    return %0 : index
+  }
+}
+
+"#,
+            generic: r#"#sparse = #sparse_tensor.encoding<{ map = (d0, d1) -> (d0 floordiv 2 : dense, d1 floordiv 3 : compressed, d0 mod 2 : dense, d1 mod 3 : dense) }>
+"builtin.module"() ({
+  "func.func"() <{function_type = (index, tensor<?x?xi32, #sparse>) -> index, sym_name = "sparse_lvl"}> ({
+  ^bb0(%arg0: index, %arg1: tensor<?x?xi32, #sparse>):
+    %0 = "sparse_tensor.lvl"(%arg1, %arg0) : (tensor<?x?xi32, #sparse>, index) -> index
+    "func.return"(%0) : (index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

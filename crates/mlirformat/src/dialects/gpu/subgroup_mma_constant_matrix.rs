@@ -30,3 +30,44 @@ pub struct SubgroupMmaConstantMatrixOp<'a> {
     pub value_ty: Type<'a>,
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept subgroup_mma_constant_matrix_accept_0 {
+            input: r#"gpu.module @test_module {
+
+  func.func @gpu_wmma_constant_op()  ->(!gpu.mma_matrix<16x16xf16, "COp">) {
+    %cst = arith.constant 1.0 : f16
+    %C = gpu.subgroup_mma_constant_matrix %cst : !gpu.mma_matrix<16x16xf16, "COp">
+    return %C : !gpu.mma_matrix<16x16xf16, "COp">
+  }
+}
+"#,
+            custom: r#"module {
+  gpu.module @test_module {
+    func.func @gpu_wmma_constant_op() -> !gpu.mma_matrix<16x16xf16, "COp"> {
+      %cst = arith.constant 1.000000e+00 : f16
+      %0 = gpu.subgroup_mma_constant_matrix %cst : !gpu.mma_matrix<16x16xf16, "COp">
+      return %0 : !gpu.mma_matrix<16x16xf16, "COp">
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "test_module"}> ({
+    "func.func"() <{function_type = () -> !gpu.mma_matrix<16x16xf16, "COp">, sym_name = "gpu_wmma_constant_op"}> ({
+      %0 = "arith.constant"() <{value = 1.000000e+00 : f16}> : () -> f16
+      %1 = "gpu.subgroup_mma_constant_matrix"(%0) : (f16) -> !gpu.mma_matrix<16x16xf16, "COp">
+      "func.return"(%1) : (!gpu.mma_matrix<16x16xf16, "COp">) -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

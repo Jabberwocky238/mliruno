@@ -17,3 +17,35 @@ pub struct MaxOp<'a> {
     pub rhs_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept max_accept_0 {
+            input: r#"func.func @max_same_arg(%a: !shape.shape) -> !shape.shape {
+  %1 = shape.max %a, %a : !shape.shape, !shape.shape -> !shape.shape
+  return %1 : !shape.shape
+}
+"#,
+            custom: r#"module {
+  func.func @max_same_arg(%arg0: !shape.shape) -> !shape.shape {
+    %0 = shape.max %arg0, %arg0 : !shape.shape, !shape.shape -> !shape.shape
+    return %0 : !shape.shape
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!shape.shape) -> !shape.shape, sym_name = "max_same_arg"}> ({
+  ^bb0(%arg0: !shape.shape):
+    %0 = "shape.max"(%arg0, %arg0) : (!shape.shape, !shape.shape) -> !shape.shape
+    "func.return"(%0) : (!shape.shape) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

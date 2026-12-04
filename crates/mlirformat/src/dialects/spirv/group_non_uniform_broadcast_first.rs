@@ -30,3 +30,75 @@ pub struct GroupNonUniformBroadcastFirstOp<'a> {
     pub execution_scope: Attribute<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept groupnonuniformbroadcastfirst_accept_0 {
+            input: r#"func.func @group_non_uniform_broadcast_first_scalar(%value: f32) -> f32 {
+  %0 = spirv.GroupNonUniformBroadcastFirst <Subgroup> %value : f32
+  return %0 : f32
+}
+"#,
+            custom: r#"module {
+  func.func @group_non_uniform_broadcast_first_scalar(%arg0: f32) -> f32 {
+    %0 = spirv.GroupNonUniformBroadcastFirst <Subgroup> %arg0 : f32
+    return %0 : f32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32) -> f32, sym_name = "group_non_uniform_broadcast_first_scalar"}> ({
+  ^bb0(%arg0: f32):
+    %0 = "spirv.GroupNonUniformBroadcastFirst"(%arg0) <{execution_scope = #spirv.scope<Subgroup>}> : (f32) -> f32
+    "func.return"(%0) : (f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept groupnonuniformbroadcastfirst_accept_1 {
+            input: r#"func.func @group_non_uniform_broadcast_first_vector(%value: vector<4xf32>) -> vector<4xf32> {
+  %0 = spirv.GroupNonUniformBroadcastFirst <Subgroup> %value : vector<4xf32>
+  return %0: vector<4xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @group_non_uniform_broadcast_first_vector(%arg0: vector<4xf32>) -> vector<4xf32> {
+    %0 = spirv.GroupNonUniformBroadcastFirst <Subgroup> %arg0 : vector<4xf32>
+    return %0 : vector<4xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<4xf32>) -> vector<4xf32>, sym_name = "group_non_uniform_broadcast_first_vector"}> ({
+  ^bb0(%arg0: vector<4xf32>):
+    %0 = "spirv.GroupNonUniformBroadcastFirst"(%arg0) <{execution_scope = #spirv.scope<Subgroup>}> : (vector<4xf32>) -> vector<4xf32>
+    "func.return"(%0) : (vector<4xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify groupnonuniformbroadcastfirst_reject_verify_2 {
+            input: r#"func.func @group_non_uniform_broadcast_first_negative_scope(%value: f32) -> f32 {
+  %0 = spirv.GroupNonUniformBroadcastFirst <Device> %value : f32
+  return %0 : f32
+}
+"#,
+            error: r#"'spirv.GroupNonUniformBroadcastFirst' op failed to verify that execution_scope must be 'Subgroup'"#,
+        }
+        reject_verify groupnonuniformbroadcastfirst_reject_verify_3 {
+            input: r#"func.func @group_non_uniform_broadcast_first_negative_type_mismatch(%value: f32) -> i32 {
+  %0 = "spirv.GroupNonUniformBroadcastFirst"(%value) {execution_scope = #spirv.scope<Subgroup>} : (f32) -> i32
+  return %0 : i32
+}
+"#,
+            error: r#"'spirv.GroupNonUniformBroadcastFirst' op failed to verify that all of {value, result} have same type"#,
+        }
+    }
+}

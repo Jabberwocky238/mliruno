@@ -49,3 +49,92 @@ impl Parse for Fill<'_> {
         Self::owned(op, p)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept fill_accept_0 {
+            input: r#"func.func @generalize_fill_2d(%value: f32, %O: memref<16x32xf32>) {
+  linalg.fill ins(%value: f32) outs(%O : memref<16x32xf32>)
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @generalize_fill_2d(%arg0: f32, %arg1: memref<16x32xf32>) {
+    linalg.fill ins(%arg0 : f32) outs(%arg1 : memref<16x32xf32>)
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32, memref<16x32xf32>) -> (), sym_name = "generalize_fill_2d"}> ({
+  ^bb0(%arg0: f32, %arg1: memref<16x32xf32>):
+    "linalg.fill"(%arg0, %arg1) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg2: f32, %arg3: f32):
+      "linalg.yield"(%arg2) : (f32) -> ()
+    }) : (f32, memref<16x32xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept fill_accept_1 {
+            input: r#"func.func @generalize_fill(%output: memref<?x?xf32>, %value : f32) {
+  linalg.fill ins(%value : f32) outs(%output : memref<?x?xf32>)
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @generalize_fill(%arg0: memref<?x?xf32>, %arg1: f32) {
+    linalg.fill ins(%arg1 : f32) outs(%arg0 : memref<?x?xf32>)
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<?x?xf32>, f32) -> (), sym_name = "generalize_fill"}> ({
+  ^bb0(%arg0: memref<?x?xf32>, %arg1: f32):
+    "linalg.fill"(%arg1, %arg0) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg2: f32, %arg3: f32):
+      "linalg.yield"(%arg2) : (f32) -> ()
+    }) : (f32, memref<?x?xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept fill_accept_2 {
+            input: r#"func.func @fill_view(%arg0: memref<?xf32, strided<[1], offset: ?>>, %arg1: f32) {
+  linalg.fill ins(%arg1 : f32) outs(%arg0 : memref<?xf32, strided<[1], offset: ?>>)
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @fill_view(%arg0: memref<?xf32, strided<[1], offset: ?>>, %arg1: f32) {
+    linalg.fill ins(%arg1 : f32) outs(%arg0 : memref<?xf32, strided<[1], offset: ?>>)
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<?xf32, strided<[1], offset: ?>>, f32) -> (), sym_name = "fill_view"}> ({
+  ^bb0(%arg0: memref<?xf32, strided<[1], offset: ?>>, %arg1: f32):
+    "linalg.fill"(%arg1, %arg0) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg2: f32, %arg3: f32):
+      "linalg.yield"(%arg2) : (f32) -> ()
+    }) : (f32, memref<?xf32, strided<[1], offset: ?>>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

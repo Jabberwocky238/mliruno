@@ -59,3 +59,107 @@ pub struct UpdateHostOp<'a> {
     pub bounds_ty: Type<'a>,
     pub async_operands_ty: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept update_host_accept_0 {
+            input: r#"func.func @testupdateop(%a: memref<f32>, %ifCond: i1) -> () {
+  %0 = acc.getdeviceptr varPtr(%a : memref<f32>) -> memref<f32>
+  acc.update_host accPtr(%0 : memref<f32>) to varPtr(%a : memref<f32>)
+  acc.update if(%ifCond) dataOperands(%0: memref<f32>)
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @testupdateop(%arg0: memref<f32>, %arg1: i1) {
+    %0 = acc.getdeviceptr varPtr(%arg0 : memref<f32>) -> memref<f32>
+    acc.update_host accPtr(%0 : memref<f32>) to varPtr(%arg0 : memref<f32>)
+    acc.update if(%arg1) dataOperands(%0 : memref<f32>)
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<f32>, i1) -> (), sym_name = "testupdateop"}> ({
+  ^bb0(%arg0: memref<f32>, %arg1: i1):
+    %0 = "acc.getdeviceptr"(%arg0) <{dataClause = #acc<data_clause acc_getdeviceptr>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = f32}> : (memref<f32>) -> memref<f32>
+    "acc.update_host"(%0, %arg0) <{dataClause = #acc<data_clause acc_update_host>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 1, 0, 0>, structured = true, varType = f32}> : (memref<f32>, memref<f32>) -> ()
+    "acc.update"(%arg1, %0) <{operandSegmentSizes = array<i32: 1, 0, 0, 1>}> : (i1, memref<f32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept update_host_accept_1 {
+            input: r#"func.func @testupdateop(%a: memref<f32>) -> () {
+  %0 = acc.getdeviceptr varPtr(%a : memref<f32>) -> memref<f32>
+  acc.update_host accPtr(%0 : memref<f32>) to varPtr(%a : memref<f32>)
+  %ifCond = arith.constant true
+  acc.update if(%ifCond) dataOperands(%0: memref<f32>)
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @testupdateop(%arg0: memref<f32>) {
+    %0 = acc.getdeviceptr varPtr(%arg0 : memref<f32>) -> memref<f32>
+    acc.update_host accPtr(%0 : memref<f32>) to varPtr(%arg0 : memref<f32>)
+    %true = arith.constant true
+    acc.update if(%true) dataOperands(%0 : memref<f32>)
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<f32>) -> (), sym_name = "testupdateop"}> ({
+  ^bb0(%arg0: memref<f32>):
+    %0 = "acc.getdeviceptr"(%arg0) <{dataClause = #acc<data_clause acc_getdeviceptr>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = f32}> : (memref<f32>) -> memref<f32>
+    "acc.update_host"(%0, %arg0) <{dataClause = #acc<data_clause acc_update_host>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 1, 0, 0>, structured = true, varType = f32}> : (memref<f32>, memref<f32>) -> ()
+    %1 = "arith.constant"() <{value = true}> : () -> i1
+    "acc.update"(%1, %0) <{operandSegmentSizes = array<i32: 1, 0, 0, 1>}> : (i1, memref<f32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept update_host_accept_2 {
+            input: r#"func.func @testupdateop(%a: memref<f32>) -> () {
+  %0 = acc.getdeviceptr varPtr(%a : memref<f32>) -> memref<f32>
+  acc.update_host accPtr(%0 : memref<f32>) to varPtr(%a : memref<f32>)
+  %ifCond = arith.constant false
+  acc.update if(%ifCond) dataOperands(%0: memref<f32>)
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @testupdateop(%arg0: memref<f32>) {
+    %0 = acc.getdeviceptr varPtr(%arg0 : memref<f32>) -> memref<f32>
+    acc.update_host accPtr(%0 : memref<f32>) to varPtr(%arg0 : memref<f32>)
+    %false = arith.constant false
+    acc.update if(%false) dataOperands(%0 : memref<f32>)
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<f32>) -> (), sym_name = "testupdateop"}> ({
+  ^bb0(%arg0: memref<f32>):
+    %0 = "acc.getdeviceptr"(%arg0) <{dataClause = #acc<data_clause acc_getdeviceptr>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = f32}> : (memref<f32>) -> memref<f32>
+    "acc.update_host"(%0, %arg0) <{dataClause = #acc<data_clause acc_update_host>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 1, 0, 0>, structured = true, varType = f32}> : (memref<f32>, memref<f32>) -> ()
+    %1 = "arith.constant"() <{value = false}> : () -> i1
+    "acc.update"(%1, %0) <{operandSegmentSizes = array<i32: 1, 0, 0, 1>}> : (i1, memref<f32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

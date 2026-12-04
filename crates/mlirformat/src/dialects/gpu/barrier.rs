@@ -80,3 +80,89 @@ pub struct BarrierOp<'a> {
     pub scope: Option<Attribute<'a>>,
     pub named_barrier_ty: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept barrier_accept_0 {
+            input: r#"func.func @barrier_default() {
+  gpu.barrier
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @barrier_default() {
+    gpu.barrier
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "barrier_default"}> ({
+    "gpu.barrier"() <{scope = #gpu.barrier_scope<workgroup>}> : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept barrier_accept_1 {
+            input: r#"func.func @barrier_with_scope() {
+  gpu.barrier scope <subgroup>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @barrier_with_scope() {
+    gpu.barrier scope <subgroup>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "barrier_with_scope"}> ({
+    "gpu.barrier"() <{scope = #gpu.barrier_scope<subgroup>}> : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept barrier_accept_2 {
+            input: r#"func.func @barrier_workgroup_scope_not_printed() {
+  gpu.barrier scope <workgroup>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @barrier_workgroup_scope_not_printed() {
+    gpu.barrier
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "barrier_workgroup_scope_not_printed"}> ({
+    "gpu.barrier"() <{scope = #gpu.barrier_scope<workgroup>}> : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify barrier_reject_verify_3 {
+            input: r#"func.func @named_barrier_non_workgroup_scope(%member_count : i32) {
+  %nb = gpu.initialize_named_barrier %member_count : i32 -> !gpu.named_barrier
+  gpu.barrier named(%nb : !gpu.named_barrier) scope <subgroup>
+  return
+}
+"#,
+            error: r#"'gpu.barrier' op named barriers require workgroup scope"#,
+        }
+    }
+}

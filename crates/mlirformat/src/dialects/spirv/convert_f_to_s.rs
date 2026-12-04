@@ -23,3 +23,83 @@ pub struct ConvertFToSOp<'a> {
     pub operand_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept convertftos_accept_0 {
+            input: r#"func.func @convert_f_to_s_scalar(%arg0 : f32) -> i32 {
+  %0 = spirv.ConvertFToS %arg0 : f32 to i32
+  spirv.ReturnValue %0 : i32
+}
+"#,
+            custom: r#"module {
+  func.func @convert_f_to_s_scalar(%arg0: f32) -> i32 {
+    %0 = spirv.ConvertFToS %arg0 : f32 to i32
+    spirv.ReturnValue %0 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32) -> i32, sym_name = "convert_f_to_s_scalar"}> ({
+  ^bb0(%arg0: f32):
+    %0 = "spirv.ConvertFToS"(%arg0) : (f32) -> i32
+    "spirv.ReturnValue"(%0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept convertftos_accept_1 {
+            input: r#"func.func @convert_f64_to_s32_scalar(%arg0 : f64) -> i32 {
+  %0 = spirv.ConvertFToS %arg0 : f64 to i32
+  spirv.ReturnValue %0 : i32
+}
+"#,
+            custom: r#"module {
+  func.func @convert_f64_to_s32_scalar(%arg0: f64) -> i32 {
+    %0 = spirv.ConvertFToS %arg0 : f64 to i32
+    spirv.ReturnValue %0 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f64) -> i32, sym_name = "convert_f64_to_s32_scalar"}> ({
+  ^bb0(%arg0: f64):
+    %0 = "spirv.ConvertFToS"(%arg0) : (f64) -> i32
+    "spirv.ReturnValue"(%0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept convertftos_accept_2 {
+            input: r#"func.func @convert_bf16_to_s32_scalar(%arg0 : bf16) -> i32 {
+  %0 = spirv.ConvertFToS %arg0 : bf16 to i32
+  spirv.ReturnValue %0 : i32
+}
+"#,
+            custom: r#"module {
+  func.func @convert_bf16_to_s32_scalar(%arg0: bf16) -> i32 {
+    %0 = spirv.ConvertFToS %arg0 : bf16 to i32
+    spirv.ReturnValue %0 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (bf16) -> i32, sym_name = "convert_bf16_to_s32_scalar"}> ({
+  ^bb0(%arg0: bf16):
+    %0 = "spirv.ConvertFToS"(%arg0) : (bf16) -> i32
+    "spirv.ReturnValue"(%0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

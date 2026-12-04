@@ -120,3 +120,92 @@ pub struct TransferWriteOp<'a> {
     pub mask_ty: Vec<Type<'a>>,
     pub result: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept transfer_write_accept_0 {
+            input: r#"func.func @transfer_write_0d(
+    %mem : memref<i8>,
+    %vec : vector<i8>) {
+
+  vector.transfer_write %vec, %mem[] : vector<i8>, memref<i8>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @transfer_write_0d(%arg0: memref<i8>, %arg1: vector<i8>) {
+    vector.transfer_write %arg1, %arg0[] : vector<i8>, memref<i8>
+    return
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<() -> ()>
+"builtin.module"() ({
+  "func.func"() <{function_type = (memref<i8>, vector<i8>) -> (), sym_name = "transfer_write_0d"}> ({
+  ^bb0(%arg0: memref<i8>, %arg1: vector<i8>):
+    "vector.transfer_write"(%arg1, %arg0) <{in_bounds = [], operandSegmentSizes = array<i32: 1, 1, 0, 0>, permutation_map = #map}> : (vector<i8>, memref<i8>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transfer_write_accept_1 {
+            input: r#"func.func @transfer_write_progressive(%A : memref<?x?xf32>, %base: index, %vec: vector<3x15xf32>) {
+
+
+  vector.transfer_write %vec, %A[%base, %base] :
+    vector<3x15xf32>, memref<?x?xf32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @transfer_write_progressive(%arg0: memref<?x?xf32>, %arg1: index, %arg2: vector<3x15xf32>) {
+    vector.transfer_write %arg2, %arg0[%arg1, %arg1] : vector<3x15xf32>, memref<?x?xf32>
+    return
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1) -> (d0, d1)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (memref<?x?xf32>, index, vector<3x15xf32>) -> (), sym_name = "transfer_write_progressive"}> ({
+  ^bb0(%arg0: memref<?x?xf32>, %arg1: index, %arg2: vector<3x15xf32>):
+    "vector.transfer_write"(%arg2, %arg0, %arg1, %arg1) <{in_bounds = [false, false], operandSegmentSizes = array<i32: 1, 1, 2, 0>, permutation_map = #map}> : (vector<3x15xf32>, memref<?x?xf32>, index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transfer_write_accept_2 {
+            input: r#"func.func @transfer_write_unroll_dynamic_index(%mem : memref<4x4xf32>, %vec : vector<4x2xf32>, %idx : index) {
+  vector.transfer_write %vec, %mem[%idx, %idx] : vector<4x2xf32>, memref<4x4xf32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @transfer_write_unroll_dynamic_index(%arg0: memref<4x4xf32>, %arg1: vector<4x2xf32>, %arg2: index) {
+    vector.transfer_write %arg1, %arg0[%arg2, %arg2] : vector<4x2xf32>, memref<4x4xf32>
+    return
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1) -> (d0, d1)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (memref<4x4xf32>, vector<4x2xf32>, index) -> (), sym_name = "transfer_write_unroll_dynamic_index"}> ({
+  ^bb0(%arg0: memref<4x4xf32>, %arg1: vector<4x2xf32>, %arg2: index):
+    "vector.transfer_write"(%arg1, %arg0, %arg2, %arg2) <{in_bounds = [false, false], operandSegmentSizes = array<i32: 1, 1, 2, 0>, permutation_map = #map}> : (vector<4x2xf32>, memref<4x4xf32>, index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

@@ -112,3 +112,140 @@ pub struct SimdOp<'a> {
     pub private_vars_ty: Vec<Type<'a>>,
     pub reduction_vars_ty: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept simd_accept_0 {
+            input: r#"llvm.func @simd_linear(%lb : i32, %ub : i32, %step : i32, %x : !llvm.ptr) {
+
+
+
+
+  omp.simd linear(%x : !llvm.ptr = %step : i32) {
+    omp.loop_nest (%iv) : i32 = (%lb) to (%ub) step (%step) {
+      omp.yield
+    }
+  } {linear_var_types = [i32]}
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @simd_linear(%arg0: i32, %arg1: i32, %arg2: i32, %arg3: !llvm.ptr) {
+    omp.simd linear(%arg3 : !llvm.ptr = %arg2 : i32) {
+      omp.loop_nest (%arg4) : i32 = (%arg0) to (%arg1) step (%arg2) {
+        omp.yield
+      }
+    } {linear_var_types = [i32]}
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (i32, i32, i32, ptr)>, linkage = #llvm.linkage<external>, sym_name = "simd_linear", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: i32, %arg1: i32, %arg2: i32, %arg3: !llvm.ptr):
+    "omp.simd"(%arg3, %arg2) <{linear_modifiers = [unit], linear_var_types = [i32], operandSegmentSizes = array<i32: 0, 0, 1, 1, 0, 0, 0>}> ({
+      "omp.loop_nest"(%arg0, %arg1, %arg2) ({
+      ^bb0(%arg4: i32):
+        "omp.yield"() : () -> ()
+      }) : (i32, i32, i32) -> ()
+    }) : (!llvm.ptr, i32) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept simd_accept_1 {
+            input: r#"llvm.func @simd_linear_i64_var_i32_step(%lb : i32, %ub : i32, %x : !llvm.ptr) {
+  %step = llvm.mlir.constant(1 : i32) : i32
+
+
+
+
+  omp.simd linear(%x : !llvm.ptr = %step : i32) {
+    omp.loop_nest (%iv) : i32 = (%lb) to (%ub) step (%step) {
+      omp.yield
+    }
+  } {linear_var_types = [i64]}
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @simd_linear_i64_var_i32_step(%arg0: i32, %arg1: i32, %arg2: !llvm.ptr) {
+    %0 = llvm.mlir.constant(1 : i32) : i32
+    omp.simd linear(%arg2 : !llvm.ptr = %0 : i32) {
+      omp.loop_nest (%arg3) : i32 = (%arg0) to (%arg1) step (%0) {
+        omp.yield
+      }
+    } {linear_var_types = [i64]}
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (i32, i32, ptr)>, linkage = #llvm.linkage<external>, sym_name = "simd_linear_i64_var_i32_step", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: i32, %arg1: i32, %arg2: !llvm.ptr):
+    %0 = "llvm.mlir.constant"() <{value = 1 : i32}> : () -> i32
+    "omp.simd"(%arg2, %0) <{linear_modifiers = [unit], linear_var_types = [i64], operandSegmentSizes = array<i32: 0, 0, 1, 1, 0, 0, 0>}> ({
+      "omp.loop_nest"(%arg0, %arg1, %0) ({
+      ^bb0(%arg3: i32):
+        "omp.yield"() : () -> ()
+      }) : (i32, i32, i32) -> ()
+    }) : (!llvm.ptr, i32) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept simd_accept_2 {
+            input: r#"llvm.func @simd_linear_f64_var_i32_step(%lb : i32, %ub : i32, %x : !llvm.ptr) {
+  %step = llvm.mlir.constant(1 : i32) : i32
+
+
+
+
+  omp.simd linear(%x : !llvm.ptr = %step : i32) {
+    omp.loop_nest (%iv) : i32 = (%lb) to (%ub) step (%step) {
+      omp.yield
+    }
+  } {linear_var_types = [f64]}
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @simd_linear_f64_var_i32_step(%arg0: i32, %arg1: i32, %arg2: !llvm.ptr) {
+    %0 = llvm.mlir.constant(1 : i32) : i32
+    omp.simd linear(%arg2 : !llvm.ptr = %0 : i32) {
+      omp.loop_nest (%arg3) : i32 = (%arg0) to (%arg1) step (%0) {
+        omp.yield
+      }
+    } {linear_var_types = [f64]}
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (i32, i32, ptr)>, linkage = #llvm.linkage<external>, sym_name = "simd_linear_f64_var_i32_step", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: i32, %arg1: i32, %arg2: !llvm.ptr):
+    %0 = "llvm.mlir.constant"() <{value = 1 : i32}> : () -> i32
+    "omp.simd"(%arg2, %0) <{linear_modifiers = [unit], linear_var_types = [f64], operandSegmentSizes = array<i32: 0, 0, 1, 1, 0, 0, 0>}> ({
+      "omp.loop_nest"(%arg0, %arg1, %0) ({
+      ^bb0(%arg3: i32):
+        "omp.yield"() : () -> ()
+      }) : (i32, i32, i32) -> ()
+    }) : (!llvm.ptr, i32) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

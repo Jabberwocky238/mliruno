@@ -17,3 +17,52 @@ pub struct YieldOp<'a> {
     pub result: Vec<ValueId>,
     pub result_ty: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept yield_accept_0 {
+            input: r#"func.func @no_crash_emitc_switch_unsigned_condition() {
+  %0 = "emitc.constant"() {value = 1 : ui32} : () -> ui32
+  emitc.switch %0 : ui32
+  case 2 {
+    emitc.yield
+  }
+  default {
+    emitc.yield
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @no_crash_emitc_switch_unsigned_condition() {
+    %0 = "emitc.constant"() <{value = 1 : ui32}> : () -> ui32
+    emitc.switch %0 : ui32 
+    case 2 {
+      yield
+    }
+    default {
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "no_crash_emitc_switch_unsigned_condition"}> ({
+    %0 = "emitc.constant"() <{value = 1 : ui32}> : () -> ui32
+    "emitc.switch"(%0) <{cases = array<i64: 2>}> ({
+      "emitc.yield"() : () -> ()
+    }, {
+      "emitc.yield"() : () -> ()
+    }) : (ui32) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

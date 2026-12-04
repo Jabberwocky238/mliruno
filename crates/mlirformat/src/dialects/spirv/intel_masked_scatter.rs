@@ -41,3 +41,69 @@ pub struct INTELMaskedScatterOp<'a> {
     pub mask_ty: Type<'a>,
     pub input_vector_ty: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept intel_maskedscatter_accept_0 {
+            input: r#"spirv.func @masked_scatter(
+    %ptrs : vector<4x!spirv.ptr<f32, CrossWorkgroup>>,
+    %alignment : i32,
+    %mask : vector<4xi1>,
+    %values : vector<4xf32>) "None" {
+  spirv.INTEL.MaskedScatter %ptrs, %alignment, %mask, %values
+       : vector<4x!spirv.ptr<f32, CrossWorkgroup>>, i32,
+         vector<4xi1>, vector<4xf32>
+  spirv.Return
+}
+"#,
+            custom: r#"module {
+  spirv.func @masked_scatter(%arg0: vector<4x!spirv.ptr<f32, CrossWorkgroup>>, %arg1: i32, %arg2: vector<4xi1>, %arg3: vector<4xf32>) "None" {
+    spirv.INTEL.MaskedScatter %arg0, %arg1, %arg2, %arg3 : vector<4x!spirv.ptr<f32, CrossWorkgroup>>, i32, vector<4xi1>, vector<4xf32>
+    spirv.Return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (vector<4x!spirv.ptr<f32, CrossWorkgroup>>, i32, vector<4xi1>, vector<4xf32>) -> (), sym_name = "masked_scatter"}> ({
+  ^bb0(%arg0: vector<4x!spirv.ptr<f32, CrossWorkgroup>>, %arg1: i32, %arg2: vector<4xi1>, %arg3: vector<4xf32>):
+    "spirv.INTEL.MaskedScatter"(%arg0, %arg1, %arg2, %arg3) : (vector<4x!spirv.ptr<f32, CrossWorkgroup>>, i32, vector<4xi1>, vector<4xf32>) -> ()
+    "spirv.Return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify intel_maskedscatter_reject_verify_1 {
+            input: r#"spirv.func @masked_scatter_pointee_mismatch(
+    %ptrs : vector<4x!spirv.ptr<i32, CrossWorkgroup>>,
+    %alignment : i32,
+    %mask : vector<4xi1>,
+    %values : vector<4xf32>) "None" {
+  spirv.INTEL.MaskedScatter %ptrs, %alignment, %mask, %values
+       : vector<4x!spirv.ptr<i32, CrossWorkgroup>>, i32,
+         vector<4xi1>, vector<4xf32>
+  spirv.Return
+}
+"#,
+            error: r#"'spirv.INTEL.MaskedScatter' op failed to verify that pointee type of ptr_vector must match input element type"#,
+        }
+        reject_verify intel_maskedscatter_reject_verify_2 {
+            input: r#"spirv.func @masked_scatter_mask_count_mismatch(
+    %ptrs : vector<4x!spirv.ptr<f32, CrossWorkgroup>>,
+    %alignment : i32,
+    %mask : vector<2xi1>,
+    %values : vector<4xf32>) "None" {
+  spirv.INTEL.MaskedScatter %ptrs, %alignment, %mask, %values
+       : vector<4x!spirv.ptr<f32, CrossWorkgroup>>, i32,
+         vector<2xi1>, vector<4xf32>
+  spirv.Return
+}
+"#,
+            error: r#"'spirv.INTEL.MaskedScatter' op failed to verify that mask must be a vector of i1 matching input shape"#,
+        }
+    }
+}

@@ -15,3 +15,100 @@ pub struct TransposeOp<'a> {
     pub input1_ty: Type<'a>,
     pub output: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept transpose_accept_0 {
+            input: r#"func.func @test_transpose(%arg0: tensor<1x2x3xi32>) -> () {
+  %1 = tosa.transpose %arg0 {perms = array<i32: 1, 2, 0>}: (tensor<1x2x3xi32>)  -> tensor<2x3x1xi32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @test_transpose(%arg0: tensor<1x2x3xi32>) {
+    %0 = tosa.transpose %arg0 {perms = array<i32: 1, 2, 0>} : (tensor<1x2x3xi32>) -> tensor<2x3x1xi32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<1x2x3xi32>) -> (), sym_name = "test_transpose"}> ({
+  ^bb0(%arg0: tensor<1x2x3xi32>):
+    %0 = "tosa.transpose"(%arg0) <{perms = array<i32: 1, 2, 0>}> : (tensor<1x2x3xi32>) -> tensor<2x3x1xi32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transpose_accept_1 {
+            input: r#"func.func @test_transpose_dyn_multiple_2d(%arg0: tensor<?x?xf32>) -> () {
+  %1 = tosa.transpose %arg0 {perms = array<i32: 1, 0>}: (tensor<?x?xf32>)  -> tensor<?x?xf32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @test_transpose_dyn_multiple_2d(%arg0: tensor<?x?xf32>) {
+    %0 = tosa.transpose %arg0 {perms = array<i32: 1, 0>} : (tensor<?x?xf32>) -> tensor<?x?xf32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<?x?xf32>) -> (), sym_name = "test_transpose_dyn_multiple_2d"}> ({
+  ^bb0(%arg0: tensor<?x?xf32>):
+    %0 = "tosa.transpose"(%arg0) <{perms = array<i32: 1, 0>}> : (tensor<?x?xf32>) -> tensor<?x?xf32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transpose_accept_2 {
+            input: r#"func.func @test_transpose_dyn(%arg0: tensor<1x?x3x4xi32>) -> () {
+  %1 = tosa.transpose %arg0 {perms = array<i32: 1, 3, 0, 2>}: (tensor<1x?x3x4xi32>)  -> tensor<?x4x1x3xi32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @test_transpose_dyn(%arg0: tensor<1x?x3x4xi32>) {
+    %0 = tosa.transpose %arg0 {perms = array<i32: 1, 3, 0, 2>} : (tensor<1x?x3x4xi32>) -> tensor<?x4x1x3xi32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<1x?x3x4xi32>) -> (), sym_name = "test_transpose_dyn"}> ({
+  ^bb0(%arg0: tensor<1x?x3x4xi32>):
+    %0 = "tosa.transpose"(%arg0) <{perms = array<i32: 1, 3, 0, 2>}> : (tensor<1x?x3x4xi32>) -> tensor<?x4x1x3xi32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify transpose_reject_verify_3 {
+            input: r#"func.func @test_transpose_rank0_perms() {
+  %14 = tensor.empty() : tensor<5x27xi64>
+  %72 = tosa.transpose %14 {perms = array<i32> }: (tensor<5x27xi64>) -> tensor<?x?xi64>
+  return
+}
+"#,
+            error: r#"'tosa.transpose' op expected perms attribute to have size 2 (input rank) but got size 0"#,
+        }
+        reject_verify transpose_reject_verify_4 {
+            input: r#"func.func @test_scalar_output_transpose(%arg0: tensor<*xf32>) -> tensor<f32> {
+  %1 = tosa.transpose %arg0 {perms = array<i32: 2, 0, 1>} : (tensor<*xf32>) -> tensor<f32>
+  return %1 : tensor<f32>
+}
+"#,
+            error: r#"'tosa.transpose' op result #0 must be tosa-conformant tensor of at least rank 1, but got 'tensor<f32>'"#,
+        }
+    }
+}

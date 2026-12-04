@@ -25,3 +25,46 @@ pub struct CrdTranslateOp<'a> {
     #[dtype(is = index)]
     pub out_crds: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept crd_translate_accept_0 {
+            input: r#"#BSR = #sparse_tensor.encoding<{
+  map = ( i, j ) ->
+  ( i floordiv 2 : dense,
+    j floordiv 3 : compressed,
+    i mod 2      : dense,
+    j mod 3      : dense
+  )
+}>
+
+func.func @sparse_crd_translate(%arg0: index, %arg1: index) -> (index, index, index, index) {
+  %l0, %l1, %l2, %l3 = sparse_tensor.crd_translate dim_to_lvl [%arg0, %arg1] as #BSR : index, index, index, index
+  return  %l0, %l1, %l2, %l3 : index, index, index, index
+}
+"#,
+            custom: r#"#sparse = #sparse_tensor.encoding<{ map = (d0, d1) -> (d0 floordiv 2 : dense, d1 floordiv 3 : compressed, d0 mod 2 : dense, d1 mod 3 : dense) }>
+module {
+  func.func @sparse_crd_translate(%arg0: index, %arg1: index) -> (index, index, index, index) {
+    %0:4 = sparse_tensor.crd_translate dim_to_lvl[%arg0, %arg1] as #sparse : index, index, index, index
+    return %0#0, %0#1, %0#2, %0#3 : index, index, index, index
+  }
+}
+
+"#,
+            generic: r#"#sparse = #sparse_tensor.encoding<{ map = (d0, d1) -> (d0 floordiv 2 : dense, d1 floordiv 3 : compressed, d0 mod 2 : dense, d1 mod 3 : dense) }>
+"builtin.module"() ({
+  "func.func"() <{function_type = (index, index) -> (index, index, index, index), sym_name = "sparse_crd_translate"}> ({
+  ^bb0(%arg0: index, %arg1: index):
+    %0:4 = "sparse_tensor.crd_translate"(%arg0, %arg1) <{direction = #sparse_tensor<CrdTransDirection dim_to_lvl>, encoder = #sparse}> : (index, index) -> (index, index, index, index)
+    "func.return"(%0#0, %0#1, %0#2, %0#3) : (index, index, index, index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

@@ -131,3 +131,139 @@ impl Parse for For<'_> {
         Self::owned(op, p)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept for_accept_0 {
+            input: r#"func.func @affine_loop_no_use_iv() {
+  affine.for %arg0 = 0 to 79 {
+  } {tag = "for"}
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @affine_loop_no_use_iv() {
+    affine.for %arg0 = 0 to 79 {
+    } {tag = "for"}
+    return
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<() -> (0)>
+#map1 = affine_map<() -> (79)>
+"builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "affine_loop_no_use_iv"}> ({
+    "affine.for"() <{lowerBoundMap = #map, operandSegmentSizes = array<i32: 0, 0, 0>, step = 1 : index, upperBoundMap = #map1}> ({
+    ^bb0(%arg0: index):
+      "affine.yield"() : () -> ()
+    }) {tag = "for"} : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept for_accept_1 {
+            input: r#"func.func @relative_bounds(%arg: index) {
+  affine.for %i = affine_map<(d0) -> (d0)>(%arg) to affine_map<(d0) -> (d0 + 4)>(%arg) {
+  }
+  return
+}
+"#,
+            custom: r#"#map = affine_map<(d0) -> (d0)>
+#map1 = affine_map<(d0) -> (d0 + 4)>
+module {
+  func.func @relative_bounds(%arg0: index) {
+    affine.for %arg1 = #map(%arg0) to #map1(%arg0) {
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0) -> (d0)>
+#map1 = affine_map<(d0) -> (d0 + 4)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (index) -> (), sym_name = "relative_bounds"}> ({
+  ^bb0(%arg0: index):
+    "affine.for"(%arg0, %arg0) <{lowerBoundMap = #map, operandSegmentSizes = array<i32: 1, 1, 0>, step = 1 : index, upperBoundMap = #map1}> ({
+    ^bb0(%arg1: index):
+      "affine.yield"() : () -> ()
+    }) : (index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept for_accept_2 {
+            input: r#"func.func @func_noop() {
+  return
+}
+
+func.func @inline_into_affine_ops() {
+  affine.for %i = 1 to 10 {
+    func.call @func_noop() : () -> ()
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @func_noop() {
+    return
+  }
+  func.func @inline_into_affine_ops() {
+    affine.for %arg0 = 1 to 10 {
+      func.call @func_noop() : () -> ()
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<() -> (1)>
+#map1 = affine_map<() -> (10)>
+"builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "func_noop"}> ({
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = () -> (), sym_name = "inline_into_affine_ops"}> ({
+    "affine.for"() <{lowerBoundMap = #map, operandSegmentSizes = array<i32: 0, 0, 0>, step = 1 : index, upperBoundMap = #map1}> ({
+    ^bb0(%arg0: index):
+      "func.call"() <{callee = @func_noop}> : () -> ()
+      "affine.yield"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify for_reject_verify_3 {
+            input: r#"#map = affine_map<() -> ()>
+#map1 = affine_map<() -> (1)>
+func.func @no_lower_bound() {
+  affine.for %i = max #map() to min #map1() {
+  }
+  return
+}
+"#,
+            error: r#"'affine.for' op expected lower bound map to have at least one result"#,
+        }
+        reject_verify for_reject_verify_4 {
+            input: r#"#map = affine_map<() -> ()>
+#map1 = affine_map<() -> (1)>
+func.func @no_upper_bound() {
+  affine.for %i = max #map1() to min #map() {
+  }
+  return
+}
+"#,
+            error: r#"'affine.for' op expected upper bound map to have at least one result"#,
+        }
+    }
+}

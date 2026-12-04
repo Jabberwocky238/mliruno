@@ -28,3 +28,35 @@ pub struct BitCountOp<'a> {
     pub operand: ValueId,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept bitcount_accept_0 {
+            input: r#"func.func @bitcount(%arg: i32) -> i32 {
+  %0 = spirv.BitCount %arg : i32
+  spirv.ReturnValue %0 : i32
+}
+"#,
+            custom: r#"module {
+  func.func @bitcount(%arg0: i32) -> i32 {
+    %0 = spirv.BitCount %arg0 : i32
+    spirv.ReturnValue %0 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32) -> i32, sym_name = "bitcount"}> ({
+  ^bb0(%arg0: i32):
+    %0 = "spirv.BitCount"(%arg0) : (i32) -> i32
+    "spirv.ReturnValue"(%0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

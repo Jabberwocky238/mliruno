@@ -509,3 +509,245 @@ pub use r#yield::*;
     ops = [AlternativesOp, AnnotateOp, ApplyAllocToAllocaOp, ApplyArmNeonContractionToBFMMLAPatternsOp, ApplyArmNeonContractionToI8MMPatternsOp, ApplyArmSVELowerContractionToBFMMLAPatternsOp, ApplyArmSVELowerContractionToI8MMPatternsOp, ApplyBubbleUpExtractSlicePatternsOp, ApplyCanonicalizationPatternsOp, ApplyCastAwayVectorLeadingOneDimPatternsOp, ApplyCommonSubexpressionEliminationOp, ApplyConversionPatternsOp, ApplyDataLayoutPropagationPatternsOp, ApplyDeadCodeEliminationOp, ApplyDecomposeTensorConcatPatternsOp, ApplyDecomposeTensorPackUnpackPatternsOp, ApplyDecomposeTensorPadPatternsOp, ApplyDropInnerMostUnitDimsFromXferOpsPatternsOp, ApplyDropRedundantInsertSliceRankExpansionPatternsOp, ApplyDropUnitDimWithShapeCastPatternsOp, ApplyEraseUnnecessaryInputsPatternsOp, ApplyExpandOpsPatternsOp, ApplyExpandStridedMetadataPatternsOp, ApplyExtractAddressComputationsPatternsOp, ApplyExtractSliceSinkingPatternsOp, ApplyFlattenVectorTransferOpsPatternsOp, ApplyFoldAddIntoDestPatternsOp, ApplyFoldArithExtensionPatternsOp, ApplyFoldElementwiseToVectorPatternsOp, ApplyFoldIntoPackAndUnpackPatternsOp, ApplyFoldMemrefAliasOpsPatternsOp, ApplyFoldPackUnpackIntoEmptyPatternsOp, ApplyFoldTensorEmptyPatternsOp, ApplyFoldTensorSubsetOpsIntoVectorTransfersPatternsOp, ApplyFoldTensorSubsetOpsPatternsOp, ApplyFoldUnitExtentDimsViaReshapesPatternsOp, ApplyFoldUnitExtentDimsViaSlicesPatternsOp, ApplyForLoopCanonicalizationPatternsOp, ApplyFuncToLLVMConversionPatternsOp, ApplyGPUPromoteShuffleToAMDGPUPatternsOp, ApplyGPURewritePatternsOp, ApplyGPUSubgroupReduceToNVVMConversionPatternsOp, ApplyGPUToNVVMConversionPatternsOp, ApplyGPUToROCDLConversionPatternsOp, ApplyGPUWwmaToNVVMConversionPatternsOp, ApplyInterleaveAndDeinterleaveToShufflePatternsOp, ApplyLoopInvariantCodeMotionOp, ApplyLowerBitCastPatternsOp, ApplyLowerBroadcastPatternsOp, ApplyLowerContractionPatternsOp, ApplyLowerCreateMaskPatternsOp, ApplyLowerGatherPatternsOp, ApplyLowerInterleavePatternsOp, ApplyLowerMaskedTransfersPatternsOp, ApplyLowerMasksPatternsOp, ApplyLowerOuterProductPatternsOp, ApplyLowerScanPatternsOp, ApplyLowerShapeCastPatternsOp, ApplyLowerStepPatternsOp, ApplyLowerTransferPatternsOp, ApplyLowerTransposePatternsOp, ApplyMaterializeMasksPatternsOp, ApplyMergeConsecutiveInsertExtractSlicePatternsOp, ApplyMultiReductionFlatteningPatternsOp, ApplyMultiReductionUnrollingPatternsOp, ApplyNVGPUToNVVMConversionPatternsOp, ApplyPadVectorizationPatternsOp, ApplyPatternsOp, ApplyRankReducingSubviewPatternsOp, ApplyReassociativeReshapeFoldingPatternsOp, ApplyRegisteredPassOp, ApplyReorderMultiReductionPatternsOp, ApplyResolveRankedShapedTypeResultDimsPatternsOp, ApplyRewriteNarrowTypePatternsOp, ApplyRewriteTensorOpsAsConstantPatternsOp, ApplySCFStructuralConversionPatternsOp, ApplySCFToControlFlowPatternsOp, ApplyShuffleVectorFMAOpsPatternsOp, ApplySinkVectorMemPatternsOp, ApplySinkVectorPatternsOp, ApplySinkVectorProducerOpsPatternsOp, ApplySplitTransferFullPartialPatternsOp, ApplyTilingCanonicalizationPatternsOp, ApplyToLLVMConversionPatternsOp, ApplyTransferPermutationPatternsOp, ApplyTransferToScfPatternsOp, ApplyUnrollFromElementsPatternsOp, ApplyUnrollToElementsPatternsOp, ApplyUnrollVectorsSubgroupMmaOp, ApplyVectorContractBF16ToFMAPatternsOp, ApplyVectorContractToAMXDotProductPatternsOp, ApplyVectorContractToFMAPatternsOp, ApplyVectorContractToPackedTypeDotProductPatternsOp, ApplyVectorReductionToContractPatternsOp, ApplyVectorToLLVMConversionPatternsOp, BufferLoopHoistingOp, BufferizeToAllocationOp, CastAndCallOp, CastOp, CollectMatchingOp, ConstrainParamsOp, ContinuousTileSizesOp, ConvertConv2DToImg2ColOp, ConvertLayoutOp, ConvertToLoopsOp, CreateAsyncGroupsOp, DecomposeInterfaceOp, DecomposeOp, DecomposeWinogradOp, DeduplicateFuncArgsOp, EliminateBarriersOp, EliminateEmptyTensorsOp, EliminateLinalgOpAnchoredEmptyTensorsOp, EmitParamAsRemarkOp, EmitRemarkAtOp, EmptyTensorToAllocTensorOp, FlattenElementwiseLinalgOp, ForallToForOp, ForallToParallelOp, ForeachMatchOp, ForeachOp, FuseIntoContainingOp, FuseOp, GeneralizeOp, GetConsumersOfResult, GetDefiningOp, GetLoadOp, GetOperandOp, GetParentOp, GetProducerOfOperand, GetResultOp, GetTypeOp, HoistLoopInvariantSubsetsOp, HoistPadBuildPackingLoopNestOp, HoistPadOp, HoistRedundantVectorBroadcastsOp, HoistRedundantVectorTransfersOp, IRDLCollectMatchingOp, IncludeOp, InsertPrefetchOp, InsertSliceToCopyOp, InterchangeOp, KnobOp, LinalgCopyToMemrefOp, LoopCoalesceNestedOp, LoopCoalesceOp, LoopFuseSiblingOp, LoopOutlineOp, LoopPeelOp, LoopPipelineOp, LoopPromoteIfOneIterationOp, LoopUnrollAndJamOp, LoopUnrollOp, LowerPackOp, LowerUnPackOp, MakeLoopIndependentOp, MapCopyToThreadsOp, MapForallToBlocks, MapNestedForallToThreads, MatchOp, MatchOperationEmptyOp, MatchOperationNameOp, MatchParamCmpIOp, MatchSparseInOut, MatchStructuredBodyOp, MatchStructuredClassifyContractionDimsOp, MatchStructuredClassifyConvolutionDimsOp, MatchStructuredDimOp, MatchStructuredElementalBitwidthOp, MatchStructuredInitOp, MatchStructuredInputOp, MatchStructuredNumInitsOp, MatchStructuredNumInputsOp, MatchStructuredOp, MatchStructuredRankOp, MatchStructuredResultOp, MatchStructuredYieldOp, MemRefAllocaToGlobalOp, MemRefEraseDeadAllocAndStoresOp, MemRefMakeLoopIndependentOp, MemRefMultiBufferOp, MemrefToLLVMTypeConverterOp, MergeHandlesOp, MultiTileSizesOp, NamedSequenceOp, NumAssociationsOp, OneShotBufferizeOp, PDLMatchOp, PackGreedilyOp, PackOp, PackTransposeOp, PadOp, PadTilingInterfaceOp, ParallelForToNestedForOps, ParamConstantOp, PayloadOp, PipelineSharedMemoryCopiesOp, PrintOp, PromoteOp, PromoteTensorOp, QueryOp, ReplaceFuncSignatureOp, ReplaceOp, ReplicateOp, RewriteCopyAsTmaOp, RewriteInDestinationPassingStyleOp, RewriteMatmulAsMmaSyncOp, ScalarizeOp, SelectOp, SequenceOp, SetAnchorLayoutOp, SetGPULaunchThreadsOp, SimplifyBoundedAffineOpsOp, SimplifyMinMaxAffineOpsOp, SpecializeOp, SplitHandleOp, SplitReductionOp, SuperVectorizeOp, TakeAssumedBranchOp, TileReductionUsingForOp, TileReductionUsingForallOp, TileUsingForOp, TileUsingForallOp, TransposeConv2DOp, TransposeMatmulOp, TuneAlternativesOp, TypeConversionCastShapeDynamicDimsOp, VectorizeChildrenAndApplyPatternsOp, VectorizeOp, VerifyOp, WinogradConv2DOp, WithPDLPatternsOp, YieldOp, crate::dialects::transform::SplitOp]
 )]
 pub struct TransformDialect;
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept transform_combined_0 {
+            input: r#"func.func @cast_to_static(%arg0: tensor<?x?xf32>) -> tensor<?xf32> {
+  %0 = tensor.collapse_shape %arg0 [[0, 1]] : tensor<?x?xf32> into tensor<?xf32>
+  func.return %0 : tensor<?xf32>
+}
+
+func.func private @collapse_replacement(%arg0: tensor<4x5xf32>) -> tensor<20xf32>
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg0: !transform.any_op) {
+    %funcs = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+    %f:2 = transform.split_handle %funcs : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+    %concat = transform.structured.match ops{["tensor.collapse_shape"]} in %f#0 : (!transform.any_op) -> !transform.any_op
+    %ins = transform.get_operand %concat[all] : (!transform.any_op) -> !transform.any_value
+    %out = transform.get_result %concat[all] : (!transform.any_op) -> !transform.any_value
+    transform.func.cast_and_call %f#1(%ins) -> %out before %concat {
+      transform.type_conversion.tensor.cast_shape_dynamic_dims ignore_dynamic_info
+    } : (!transform.any_op, !transform.any_value,
+         !transform.any_value, !transform.any_op) -> !transform.any_op
+    transform.apply_dce to %f#0 : !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @cast_to_static(%arg0: tensor<?x?xf32>) -> tensor<?xf32> {
+    %collapsed = tensor.collapse_shape %arg0 [[0, 1]] : tensor<?x?xf32> into tensor<?xf32>
+    return %collapsed : tensor<?xf32>
+  }
+  func.func private @collapse_replacement(tensor<4x5xf32>) -> tensor<20xf32>
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op) {
+      %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %1:2 = transform.split_handle %0 : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %2 = transform.structured.match ops{["tensor.collapse_shape"]} in %1#0 : (!transform.any_op) -> !transform.any_op
+      %3 = transform.get_operand %2[all] : (!transform.any_op) -> !transform.any_value
+      %4 = transform.get_result %2[all] : (!transform.any_op) -> !transform.any_value
+      %5 = transform.func.cast_and_call %1#1(%3) -> %4 before %2 {
+        transform.type_conversion.tensor.cast_shape_dynamic_dims ignore_dynamic_info
+      } : (!transform.any_op, !transform.any_value, !transform.any_value, !transform.any_op) -> !transform.any_op
+      transform.apply_dce to %1#0 : !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<?x?xf32>) -> tensor<?xf32>, sym_name = "cast_to_static"}> ({
+  ^bb0(%arg1: tensor<?x?xf32>):
+    %6 = "tensor.collapse_shape"(%arg1) <{reassociation = [[0, 1]]}> : (tensor<?x?xf32>) -> tensor<?xf32>
+    "func.return"(%6) : (tensor<?xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<4x5xf32>) -> tensor<20xf32>, sym_name = "collapse_replacement", sym_visibility = "private"}> ({
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.any_op
+      %1:2 = "transform.split_handle"(%0) <{fail_on_payload_too_small = true, pass_through_empty_handle = true}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %2 = "transform.structured.match"(%1#0) <{ops = ["tensor.collapse_shape"]}> : (!transform.any_op) -> !transform.any_op
+      %3 = "transform.get_operand"(%2) <{is_all, raw_position_list = array<i64>}> : (!transform.any_op) -> !transform.any_value
+      %4 = "transform.get_result"(%2) <{is_all, raw_position_list = array<i64>}> : (!transform.any_op) -> !transform.any_value
+      %5 = "transform.func.cast_and_call"(%2, %3, %4, %1#1) <{operandSegmentSizes = array<i32: 1, 1, 1, 1>}> ({
+        "transform.type_conversion.tensor.cast_shape_dynamic_dims"() <{ignore_dynamic_info}> : () -> ()
+      }) : (!transform.any_op, !transform.any_value, !transform.any_value, !transform.any_op) -> !transform.any_op
+      "transform.apply_dce"(%1#0) : (!transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_combined_1 {
+            input: r#"func.func @cast_to_dynamic(%arg0: tensor<10x13xf32>, %arg1: tensor<3x13xf32>) -> tensor<13x13xf32> {
+  %0 = tensor.concat dim(0) %arg0, %arg1 : (tensor<10x13xf32>, tensor<3x13xf32>) -> tensor<13x13xf32>
+  func.return %0 : tensor<13x13xf32>
+}
+
+func.func private @concat_replacement(%arg0: tensor<?x?xf32>, %arg1: tensor<?x?xf32>) -> tensor<?x?xf32>
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg0: !transform.any_op) {
+    %funcs = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+    %f:2 = transform.split_handle %funcs : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+    %concat = transform.structured.match ops{["tensor.concat"]} in %f#0 : (!transform.any_op) -> !transform.any_op
+    %ins = transform.get_operand %concat[all] : (!transform.any_op) -> !transform.any_value
+    %out = transform.get_result %concat[all] : (!transform.any_op) -> !transform.any_value
+    transform.func.cast_and_call %f#1(%ins) -> %out before %concat {
+      transform.type_conversion.tensor.cast_shape_dynamic_dims
+    } : (!transform.any_op, !transform.any_value,
+         !transform.any_value, !transform.any_op) -> !transform.any_op
+    transform.apply_dce to %f#0 : !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @cast_to_dynamic(%arg0: tensor<10x13xf32>, %arg1: tensor<3x13xf32>) -> tensor<13x13xf32> {
+    %concat = tensor.concat dim(0) %arg0, %arg1 : (tensor<10x13xf32>, tensor<3x13xf32>) -> tensor<13x13xf32>
+    return %concat : tensor<13x13xf32>
+  }
+  func.func private @concat_replacement(tensor<?x?xf32>, tensor<?x?xf32>) -> tensor<?x?xf32>
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op) {
+      %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %1:2 = transform.split_handle %0 : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %2 = transform.structured.match ops{["tensor.concat"]} in %1#0 : (!transform.any_op) -> !transform.any_op
+      %3 = transform.get_operand %2[all] : (!transform.any_op) -> !transform.any_value
+      %4 = transform.get_result %2[all] : (!transform.any_op) -> !transform.any_value
+      %5 = transform.func.cast_and_call %1#1(%3) -> %4 before %2 {
+        transform.type_conversion.tensor.cast_shape_dynamic_dims
+      } : (!transform.any_op, !transform.any_value, !transform.any_value, !transform.any_op) -> !transform.any_op
+      transform.apply_dce to %1#0 : !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<10x13xf32>, tensor<3x13xf32>) -> tensor<13x13xf32>, sym_name = "cast_to_dynamic"}> ({
+  ^bb0(%arg1: tensor<10x13xf32>, %arg2: tensor<3x13xf32>):
+    %6 = "tensor.concat"(%arg1, %arg2) <{dim = 0 : i64}> : (tensor<10x13xf32>, tensor<3x13xf32>) -> tensor<13x13xf32>
+    "func.return"(%6) : (tensor<13x13xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<?x?xf32>, tensor<?x?xf32>) -> tensor<?x?xf32>, sym_name = "concat_replacement", sym_visibility = "private"}> ({
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.any_op
+      %1:2 = "transform.split_handle"(%0) <{fail_on_payload_too_small = true, pass_through_empty_handle = true}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %2 = "transform.structured.match"(%1#0) <{ops = ["tensor.concat"]}> : (!transform.any_op) -> !transform.any_op
+      %3 = "transform.get_operand"(%2) <{is_all, raw_position_list = array<i64>}> : (!transform.any_op) -> !transform.any_value
+      %4 = "transform.get_result"(%2) <{is_all, raw_position_list = array<i64>}> : (!transform.any_op) -> !transform.any_value
+      %5 = "transform.func.cast_and_call"(%2, %3, %4, %1#1) <{operandSegmentSizes = array<i32: 1, 1, 1, 1>}> ({
+        "transform.type_conversion.tensor.cast_shape_dynamic_dims"() : () -> ()
+      }) : (!transform.any_op, !transform.any_value, !transform.any_value, !transform.any_op) -> !transform.any_op
+      "transform.apply_dce"(%1#0) : (!transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_combined_2 {
+            input: r#"func.func @masked_matmul(%module: memref<?x?xf32>, %arg1: memref<?x?xf32>, %arg2: memref<?x?xf32>) {
+
+  linalg.matmul ins(%module, %arg1 : memref<?x?xf32>, memref<?x?xf32>) outs(%arg2 : memref<?x?xf32>)
+  return
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%module: !transform.any_op {transform.readonly}) {
+    %0 = transform.structured.match ops{["linalg.matmul"]} in %module
+      : (!transform.any_op) -> !transform.any_op
+    %tiled_linalg_op, %loops:3 = transform.structured.tile_using_for %0 tile_sizes [64, 128, 256]
+      : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op)
+    %tiled_linalg_op_0, %loops_1:3 = transform.structured.tile_using_for %tiled_linalg_op tile_sizes [8, 8, 8]
+      : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op)
+    transform.structured.vectorize %tiled_linalg_op_0 vector_sizes [8, 8, 8]
+      : !transform.any_op
+
+    %func = transform.structured.match ops{["func.func"]} in %module
+      : (!transform.any_op) -> !transform.any_op
+    transform.apply_patterns to %func {
+      transform.apply_patterns.vector.lower_masked_transfers
+      transform.apply_patterns.vector.transfer_permutation_patterns
+      transform.apply_patterns.vector.reduction_to_contract
+    } : !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @masked_matmul(%arg0: memref<?x?xf32>, %arg1: memref<?x?xf32>, %arg2: memref<?x?xf32>) {
+    linalg.matmul ins(%arg0, %arg1 : memref<?x?xf32>, memref<?x?xf32>) outs(%arg2 : memref<?x?xf32>)
+    return
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["linalg.matmul"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %tiled_linalg_op, %loops:3 = transform.structured.tile_using_for %0 tile_sizes [64, 128, 256] : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op)
+      %tiled_linalg_op_0, %loops_1:3 = transform.structured.tile_using_for %tiled_linalg_op tile_sizes [8, 8, 8] : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op)
+      transform.structured.vectorize %tiled_linalg_op_0 vector_sizes [8, 8, 8] : !transform.any_op
+      %1 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      transform.apply_patterns to %1 {
+        transform.apply_patterns.vector.lower_masked_transfers
+        transform.apply_patterns.vector.transfer_permutation_patterns
+        transform.apply_patterns.vector.reduction_to_contract
+      } : !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2) -> (d0, d2)>
+#map1 = affine_map<(d0, d1, d2) -> (d2, d1)>
+#map2 = affine_map<(d0, d1, d2) -> (d0, d1)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (memref<?x?xf32>, memref<?x?xf32>, memref<?x?xf32>) -> (), sym_name = "masked_matmul"}> ({
+  ^bb0(%arg1: memref<?x?xf32>, %arg2: memref<?x?xf32>, %arg3: memref<?x?xf32>):
+    "linalg.matmul"(%arg1, %arg2, %arg3) <{indexing_maps = [#map, #map1, #map2], operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg4: f32, %arg5: f32, %arg6: f32):
+      %4 = "arith.mulf"(%arg4, %arg5) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %5 = "arith.addf"(%arg6, %4) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%5) : (f32) -> ()
+    }) : (memref<?x?xf32>, memref<?x?xf32>, memref<?x?xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["linalg.matmul"]}> : (!transform.any_op) -> !transform.any_op
+      %1:4 = "transform.structured.tile_using_for"(%0) <{scalable_sizes = array<i1: false, false, false>, static_sizes = array<i64: 64, 128, 256>}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op)
+      %2:4 = "transform.structured.tile_using_for"(%1#0) <{scalable_sizes = array<i1: false, false, false>, static_sizes = array<i64: 8, 8, 8>}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op)
+      "transform.structured.vectorize"(%2#0) <{scalable_sizes = array<i1: false, false, false>, static_vector_sizes = array<i64: 8, 8, 8>}> : (!transform.any_op) -> ()
+      %3 = "transform.structured.match"(%arg0) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.any_op
+      "transform.apply_patterns"(%3) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.vector.lower_masked_transfers"() : () -> ()
+        "transform.apply_patterns.vector.transfer_permutation_patterns"() : () -> ()
+        "transform.apply_patterns.vector.reduction_to_contract"() : () -> ()
+      }) : (!transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

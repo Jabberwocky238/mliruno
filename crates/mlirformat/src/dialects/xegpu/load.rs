@@ -87,3 +87,129 @@ pub struct LoadGatherOp<'a> {
     pub mask_ty: Type<'a>,
     pub value: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept load_accept_0 {
+            input: r#"gpu.module @materializecast {
+  gpu.func @materialize_ui64(%src: ui64) kernel {
+    %offset = arith.constant 0 : index
+    %mask = arith.constant 1 : i1
+    %val = xegpu.load %src[%offset], %mask : ui64, index, i1 -> vector<1xf32>
+    gpu.return
+  }
+}
+"#,
+            custom: r#"module {
+  gpu.module @materializecast {
+    gpu.func @materialize_ui64(%arg0: ui64) kernel {
+      %c0 = arith.constant 0 : index
+      %true = arith.constant true
+      %0 = xegpu.load %arg0[%c0], %true  : ui64, index, i1 -> vector<1xf32>
+      gpu.return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "materializecast"}> ({
+    "gpu.func"() <{function_type = (ui64) -> (), kernel}> ({
+    ^bb0(%arg0: ui64):
+      %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+      %1 = "arith.constant"() <{value = true}> : () -> i1
+      %2 = "xegpu.load"(%arg0, %0, %1) : (ui64, index, i1) -> vector<1xf32>
+      "gpu.return"() : () -> ()
+    }) {sym_name = "materialize_ui64"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept load_accept_1 {
+            input: r#"gpu.module @materializecast {
+  gpu.func @materialize_ui32(%src: ui32) kernel {
+    %offset = arith.constant 0 : index
+    %mask = arith.constant 1 : i1
+    %val = xegpu.load %src[%offset], %mask : ui32, index, i1 -> vector<1xf32>
+    gpu.return
+  }
+}
+"#,
+            custom: r#"module {
+  gpu.module @materializecast {
+    gpu.func @materialize_ui32(%arg0: ui32) kernel {
+      %c0 = arith.constant 0 : index
+      %true = arith.constant true
+      %0 = xegpu.load %arg0[%c0], %true  : ui32, index, i1 -> vector<1xf32>
+      gpu.return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "materializecast"}> ({
+    "gpu.func"() <{function_type = (ui32) -> (), kernel}> ({
+    ^bb0(%arg0: ui32):
+      %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+      %1 = "arith.constant"() <{value = true}> : () -> i1
+      %2 = "xegpu.load"(%arg0, %0, %1) : (ui32, index, i1) -> vector<1xf32>
+      "gpu.return"() : () -> ()
+    }) {sym_name = "materialize_ui32"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept load_accept_2 {
+            input: r#"func.func @load_partial_mask(%ptr: i64, %mask: vector<32xi1>) -> vector<32xf32> {
+  %offsets = vector.step : vector<32xindex>
+  %v = xegpu.load %ptr[%offsets], %mask
+      : i64, vector<32xindex>, vector<32xi1> -> vector<32xf32>
+  return %v : vector<32xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @load_partial_mask(%arg0: i64, %arg1: vector<32xi1>) -> vector<32xf32> {
+    %0 = vector.step : vector<32xindex>
+    %1 = xegpu.load %arg0[%0], %arg1  : i64, vector<32xindex>, vector<32xi1> -> vector<32xf32>
+    return %1 : vector<32xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i64, vector<32xi1>) -> vector<32xf32>, sym_name = "load_partial_mask"}> ({
+  ^bb0(%arg0: i64, %arg1: vector<32xi1>):
+    %0 = "vector.step"() : () -> vector<32xindex>
+    %1 = "xegpu.load"(%arg0, %0, %arg1) : (i64, vector<32xindex>, vector<32xi1>) -> vector<32xf32>
+    "func.return"(%1) : (vector<32xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify load_reject_verify_3 {
+            input: r#"func.func @contiguity_too_small(%src: i64, %offset: vector<16xindex>, %mask: vector<16xi1>) {
+  %val = xegpu.load %src[%offset], %mask <{contiguity = 1 : i64}>
+      : i64, vector<16xindex>, vector<16xi1> -> vector<16xf32>
+  return
+}
+"#,
+            error: r#"'xegpu.load' op contiguity = 1 (must be >= 2)"#,
+        }
+        reject_verify load_reject_verify_4 {
+            input: r#"func.func @contiguity_does_not_divide(%src: i64, %offset: vector<6xindex>, %mask: vector<6xi1>) {
+  %val = xegpu.load %src[%offset], %mask <{contiguity = 4 : i64}>
+      : i64, vector<6xindex>, vector<6xi1> -> vector<6xf32>
+  return
+}
+"#,
+            error: r#"'xegpu.load' op contiguity = 4 (must divide the innermost offsets dim 6)"#,
+        }
+    }
+}

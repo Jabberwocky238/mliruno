@@ -57,3 +57,251 @@ pub use r#yield::*;
     dependents = ["arith"]
 )]
 pub struct ScfDialect;
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept scf_combined_0 {
+            input: r#"func.func @if_yield(%arg0: i1) -> f32 {
+  %0 = scf.if %arg0 -> f32 {
+    %c0 = arith.constant 0.0 : f32
+    %res = math.sqrt %c0 : f32
+    scf.yield %res : f32
+  } else {
+    %c0 = arith.constant 1.0 : f32
+    %res = math.exp %c0 : f32
+    scf.yield %res : f32
+  }
+  return %0 : f32
+}
+
+func.func @while(%arg0: i32, %arg1: i32) -> i32 {
+  %c2_i32 = arith.constant 2 : i32
+  %0 = scf.while (%arg3 = %arg0) : (i32) -> (i32) {
+    %1 = arith.cmpi slt, %arg3, %arg1 : i32
+    scf.condition(%1) %arg3 : i32
+  } do {
+  ^bb0(%arg5: i32):
+    %1 = arith.muli %arg5, %c2_i32 : i32
+    scf.yield %1 : i32
+  }
+  return %0 : i32
+}
+
+func.func @for() {
+  %lb = arith.constant 4 : index
+  %ub = arith.constant 42 : index
+  %step = arith.constant 2 : index
+  %s0 = arith.constant 0.0 : f32
+  %s1 = arith.constant 1.0 : f32
+  %result:2 = scf.for %i0 = %lb to %ub step %step iter_args(%si = %s0, %sj = %s1) -> (f32, f32) {
+    %sn = arith.addf %si, %si : f32
+    scf.yield %sn, %sn: f32, f32
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @if_yield(%arg0: i1) -> f32 {
+    %0 = scf.if %arg0 -> (f32) {
+      %cst = arith.constant 0.000000e+00 : f32
+      %1 = math.sqrt %cst : f32
+      scf.yield %1 : f32
+    } else {
+      %cst = arith.constant 1.000000e+00 : f32
+      %1 = math.exp %cst : f32
+      scf.yield %1 : f32
+    }
+    return %0 : f32
+  }
+  func.func @while(%arg0: i32, %arg1: i32) -> i32 {
+    %c2_i32 = arith.constant 2 : i32
+    %0 = scf.while (%arg2 = %arg0) : (i32) -> i32 {
+      %1 = arith.cmpi slt, %arg2, %arg1 : i32
+      scf.condition(%1) %arg2 : i32
+    } do {
+    ^bb0(%arg2: i32):
+      %1 = arith.muli %arg2, %c2_i32 : i32
+      scf.yield %1 : i32
+    }
+    return %0 : i32
+  }
+  func.func @for() {
+    %c4 = arith.constant 4 : index
+    %c42 = arith.constant 42 : index
+    %c2 = arith.constant 2 : index
+    %cst = arith.constant 0.000000e+00 : f32
+    %cst_0 = arith.constant 1.000000e+00 : f32
+    %0:2 = scf.for %arg0 = %c4 to %c42 step %c2 iter_args(%arg1 = %cst, %arg2 = %cst_0) -> (f32, f32) {
+      %1 = arith.addf %arg1, %arg1 : f32
+      scf.yield %1, %1 : f32, f32
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i1) -> f32, sym_name = "if_yield"}> ({
+  ^bb0(%arg7: i1):
+    %11 = "scf.if"(%arg7) ({
+      %14 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+      %15 = "math.sqrt"(%14) <{fastmath = #arith.fastmath<none>}> : (f32) -> f32
+      "scf.yield"(%15) : (f32) -> ()
+    }, {
+      %12 = "arith.constant"() <{value = 1.000000e+00 : f32}> : () -> f32
+      %13 = "math.exp"(%12) <{fastmath = #arith.fastmath<none>}> : (f32) -> f32
+      "scf.yield"(%13) : (f32) -> ()
+    }) : (i1) -> f32
+    "func.return"(%11) : (f32) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (i32, i32) -> i32, sym_name = "while"}> ({
+  ^bb0(%arg3: i32, %arg4: i32):
+    %7 = "arith.constant"() <{value = 2 : i32}> : () -> i32
+    %8 = "scf.while"(%arg3) ({
+    ^bb0(%arg6: i32):
+      %10 = "arith.cmpi"(%arg6, %arg4) <{predicate = 2 : i64}> : (i32, i32) -> i1
+      "scf.condition"(%10, %arg6) : (i1, i32) -> ()
+    }, {
+    ^bb0(%arg5: i32):
+      %9 = "arith.muli"(%arg5, %7) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      "scf.yield"(%9) : (i32) -> ()
+    }) : (i32) -> i32
+    "func.return"(%8) : (i32) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = () -> (), sym_name = "for"}> ({
+    %0 = "arith.constant"() <{value = 4 : index}> : () -> index
+    %1 = "arith.constant"() <{value = 42 : index}> : () -> index
+    %2 = "arith.constant"() <{value = 2 : index}> : () -> index
+    %3 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+    %4 = "arith.constant"() <{value = 1.000000e+00 : f32}> : () -> f32
+    %5:2 = "scf.for"(%0, %1, %2, %3, %4) ({
+    ^bb0(%arg0: index, %arg1: f32, %arg2: f32):
+      %6 = "arith.addf"(%arg1, %arg1) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "scf.yield"(%6, %6) : (f32, f32) -> ()
+    }) : (index, index, index, f32, f32) -> (f32, f32)
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept scf_combined_1 {
+            input: r#"func.func @scf_while_dead_iter_args() -> i32 {
+  %c5 = arith.constant 5 : i32
+  %result:2 = scf.while (%arg0 = %c5) : (i32) -> (i32, i32) {
+    vector.print %arg0 : i32
+    %cmp2 = arith.cmpi slt, %arg0, %c5 : i32
+    scf.condition(%cmp2) %arg0, %arg0 : i32, i32
+  } do {
+  ^bb0(%arg1: i32, %arg2: i32):
+    %x = scf.execute_region -> i32 {
+      scf.yield %arg2 : i32
+    }
+    scf.yield %x : i32
+  }
+  return %result#0 : i32
+}
+"#,
+            custom: r#"module {
+  func.func @scf_while_dead_iter_args() -> i32 {
+    %c5_i32 = arith.constant 5 : i32
+    %0:2 = scf.while (%arg0 = %c5_i32) : (i32) -> (i32, i32) {
+      vector.print %arg0 : i32
+      %1 = arith.cmpi slt, %arg0, %c5_i32 : i32
+      scf.condition(%1) %arg0, %arg0 : i32, i32
+    } do {
+    ^bb0(%arg0: i32, %arg1: i32):
+      %1 = scf.execute_region -> i32 {
+        scf.yield %arg1 : i32
+      }
+      scf.yield %1 : i32
+    }
+    return %0#0 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> i32, sym_name = "scf_while_dead_iter_args"}> ({
+    %0 = "arith.constant"() <{value = 5 : i32}> : () -> i32
+    %1:2 = "scf.while"(%0) ({
+    ^bb0(%arg2: i32):
+      "vector.print"(%arg2) <{punctuation = #vector.punctuation<newline>}> : (i32) -> ()
+      %3 = "arith.cmpi"(%arg2, %0) <{predicate = 2 : i64}> : (i32, i32) -> i1
+      "scf.condition"(%3, %arg2, %arg2) : (i1, i32, i32) -> ()
+    }, {
+    ^bb0(%arg0: i32, %arg1: i32):
+      %2 = "scf.execute_region"() ({
+        "scf.yield"(%arg1) : (i32) -> ()
+      }) : () -> i32
+      "scf.yield"(%2) : (i32) -> ()
+    }) : (i32) -> (i32, i32)
+    "func.return"(%1#0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept scf_combined_2 {
+            input: r#"func.func @parallel_if_store(%lb: index, %ub: index, %step: index, %cond: i1) -> i32 {
+  %c5 = arith.constant 5 : i32
+  %c7 = arith.constant 7 : i32
+  %alloca = memref.alloca() : memref<i32>
+  memref.store %c5, %alloca[] : memref<i32>
+  scf.parallel (%i) = (%lb) to (%ub) step (%step) {
+    scf.if %cond {
+      memref.store %c7, %alloca[] : memref<i32>
+      scf.yield
+    }
+    scf.reduce
+  }
+  %load = memref.load %alloca[] : memref<i32>
+  return %load : i32
+}
+"#,
+            custom: r#"module {
+  func.func @parallel_if_store(%arg0: index, %arg1: index, %arg2: index, %arg3: i1) -> i32 {
+    %c5_i32 = arith.constant 5 : i32
+    %c7_i32 = arith.constant 7 : i32
+    %alloca = memref.alloca() : memref<i32>
+    memref.store %c5_i32, %alloca[] : memref<i32>
+    scf.parallel (%arg4) = (%arg0) to (%arg1) step (%arg2) {
+      scf.if %arg3 {
+        memref.store %c7_i32, %alloca[] : memref<i32>
+      }
+      scf.reduce 
+    }
+    %0 = memref.load %alloca[] : memref<i32>
+    return %0 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index, index, index, i1) -> i32, sym_name = "parallel_if_store"}> ({
+  ^bb0(%arg0: index, %arg1: index, %arg2: index, %arg3: i1):
+    %0 = "arith.constant"() <{value = 5 : i32}> : () -> i32
+    %1 = "arith.constant"() <{value = 7 : i32}> : () -> i32
+    %2 = "memref.alloca"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<i32>
+    "memref.store"(%0, %2) : (i32, memref<i32>) -> ()
+    "scf.parallel"(%arg0, %arg1, %arg2) <{operandSegmentSizes = array<i32: 1, 1, 1, 0>}> ({
+    ^bb0(%arg4: index):
+      "scf.if"(%arg3) ({
+        "memref.store"(%1, %2) : (i32, memref<i32>) -> ()
+        "scf.yield"() : () -> ()
+      }, {
+      }) : (i1) -> ()
+      "scf.reduce"() : () -> ()
+    }) : (index, index, index) -> ()
+    %3 = "memref.load"(%2) : (memref<i32>) -> i32
+    "func.return"(%3) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

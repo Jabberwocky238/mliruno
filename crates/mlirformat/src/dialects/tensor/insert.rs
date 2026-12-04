@@ -32,3 +32,87 @@ pub struct InsertOp<'a> {
     pub indices_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept insert_accept_0 {
+            input: r#"func.func @insert(%arg0: f32, %arg1: index, %arg2: tensor<?x?x?xf32>) {
+  %0 = tensor.insert %arg0 into %arg2[%arg1, %arg1, %arg1] : tensor<?x?x?xf32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @insert(%arg0: f32, %arg1: index, %arg2: tensor<?x?x?xf32>) {
+    %inserted = tensor.insert %arg0 into %arg2[%arg1, %arg1, %arg1] : tensor<?x?x?xf32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32, index, tensor<?x?x?xf32>) -> (), sym_name = "insert"}> ({
+  ^bb0(%arg0: f32, %arg1: index, %arg2: tensor<?x?x?xf32>):
+    %0 = "tensor.insert"(%arg0, %arg2, %arg1, %arg1, %arg1) : (f32, tensor<?x?x?xf32>, index, index, index) -> tensor<?x?x?xf32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept insert_accept_1 {
+            input: r#"func.func @tensor.insert(%t1: tensor<5xf32>, %idx1: index, %f: f32) -> tensor<5xf32> {
+  %0 = tensor.insert %f into %t1[%idx1] : tensor<5xf32>
+
+  return %0 : tensor<5xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @tensor.insert(%arg0: tensor<5xf32>, %arg1: index, %arg2: f32) -> tensor<5xf32> {
+    %inserted = tensor.insert %arg2 into %arg0[%arg1] : tensor<5xf32>
+    return %inserted : tensor<5xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<5xf32>, index, f32) -> tensor<5xf32>, sym_name = "tensor.insert"}> ({
+  ^bb0(%arg0: tensor<5xf32>, %arg1: index, %arg2: f32):
+    %0 = "tensor.insert"(%arg2, %arg0, %arg1) : (f32, tensor<5xf32>, index) -> tensor<5xf32>
+    "func.return"(%0) : (tensor<5xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept insert_accept_2 {
+            input: r#"func.func @simple_tensor_test(%t1 : tensor<?xf32>, %f : f32) -> tensor<?xf32> {
+  %c0 = arith.constant 0 : index
+  %0 = tensor.insert %f into %t1[%c0] : tensor<?xf32>
+  return %0 : tensor<?xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @simple_tensor_test(%arg0: tensor<?xf32>, %arg1: f32) -> tensor<?xf32> {
+    %c0 = arith.constant 0 : index
+    %inserted = tensor.insert %arg1 into %arg0[%c0] : tensor<?xf32>
+    return %inserted : tensor<?xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<?xf32>, f32) -> tensor<?xf32>, sym_name = "simple_tensor_test"}> ({
+  ^bb0(%arg0: tensor<?xf32>, %arg1: f32):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "tensor.insert"(%arg1, %arg0, %0) : (f32, tensor<?xf32>, index) -> tensor<?xf32>
+    "func.return"(%1) : (tensor<?xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

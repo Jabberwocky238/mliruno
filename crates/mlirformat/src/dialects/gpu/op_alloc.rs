@@ -41,3 +41,118 @@ pub struct AllocOp<'a> {
     #[dtype(name = "asyncToken", is = "!gpu.async.token")]
     pub async_token: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept alloc_accept_0 {
+            input: r#"func.func @gpu_dim_of_alloc(%size: index) -> index {
+  %0 = gpu.alloc(%size) : memref<?xindex>
+  %c0 = arith.constant 0 : index
+  %1 = memref.dim %0, %c0 : memref<?xindex>
+  return %1 : index
+}
+"#,
+            custom: r#"module {
+  func.func @gpu_dim_of_alloc(%arg0: index) -> index {
+    %memref = gpu.alloc  (%arg0) : memref<?xindex>
+    %c0 = arith.constant 0 : index
+    %dim = memref.dim %memref, %c0 : memref<?xindex>
+    return %dim : index
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index) -> index, sym_name = "gpu_dim_of_alloc"}> ({
+  ^bb0(%arg0: index):
+    %0 = "gpu.alloc"(%arg0) <{operandSegmentSizes = array<i32: 0, 1, 0>}> : (index) -> memref<?xindex>
+    %1 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %2 = "memref.dim"(%0, %1) : (memref<?xindex>, index) -> index
+    "func.return"(%2) : (index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept alloc_accept_1 {
+            input: r#"module attributes {gpu.container_module} {
+  func.func @multi_dep_unsupported(%size : index) {
+    %t1 = gpu.wait async
+    %t2 = gpu.wait async
+    %buf, %t3 = gpu.alloc async [%t1, %t2] (%size) : memref<?xf32>
+    %t4 = gpu.dealloc async [%t3, %t1] %buf : memref<?xf32>
+    gpu.wait [%t4]
+    return
+  }
+}
+"#,
+            custom: r#"module attributes {gpu.container_module} {
+  func.func @multi_dep_unsupported(%arg0: index) {
+    %0 = gpu.wait async
+    %1 = gpu.wait async
+    %memref, %asyncToken = gpu.alloc async [%0, %1] (%arg0) : memref<?xf32>
+    %2 = gpu.dealloc async [%asyncToken, %0] %memref : memref<?xf32>
+    gpu.wait [%2]
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index) -> (), sym_name = "multi_dep_unsupported"}> ({
+  ^bb0(%arg0: index):
+    %0 = "gpu.wait"() : () -> !gpu.async.token
+    %1 = "gpu.wait"() : () -> !gpu.async.token
+    %2:2 = "gpu.alloc"(%0, %1, %arg0) <{operandSegmentSizes = array<i32: 2, 1, 0>}> : (!gpu.async.token, !gpu.async.token, index) -> (memref<?xf32>, !gpu.async.token)
+    %3 = "gpu.dealloc"(%2#1, %0, %2#0) : (!gpu.async.token, !gpu.async.token, memref<?xf32>) -> !gpu.async.token
+    "gpu.wait"(%3) : (!gpu.async.token) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) {gpu.container_module} : () -> ()
+
+"#,
+        }
+        accept alloc_accept_2 {
+            input: r#"func.func @fold_wait_op_test2(%arg0: i1) -> (memref<5xf16>, memref<5xf16>) {
+  %0 = gpu.wait async
+  %memref, %asyncToken = gpu.alloc async [%0] () : memref<5xf16>
+  gpu.wait [%0]
+  %1 = gpu.wait async [%0]
+  %memref_0, %asyncToken_0 = gpu.alloc async [%1] () : memref<5xf16>
+  gpu.wait [%1]
+  return %memref, %memref_0 : memref<5xf16>, memref<5xf16>
+}
+"#,
+            custom: r#"module {
+  func.func @fold_wait_op_test2(%arg0: i1) -> (memref<5xf16>, memref<5xf16>) {
+    %0 = gpu.wait async
+    %memref, %asyncToken = gpu.alloc async [%0] () : memref<5xf16>
+    gpu.wait [%0]
+    %1 = gpu.wait async [%0]
+    %memref_0, %asyncToken_1 = gpu.alloc async [%1] () : memref<5xf16>
+    gpu.wait [%1]
+    return %memref, %memref_0 : memref<5xf16>, memref<5xf16>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i1) -> (memref<5xf16>, memref<5xf16>), sym_name = "fold_wait_op_test2"}> ({
+  ^bb0(%arg0: i1):
+    %0 = "gpu.wait"() : () -> !gpu.async.token
+    %1:2 = "gpu.alloc"(%0) <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (!gpu.async.token) -> (memref<5xf16>, !gpu.async.token)
+    "gpu.wait"(%0) : (!gpu.async.token) -> ()
+    %2 = "gpu.wait"(%0) : (!gpu.async.token) -> !gpu.async.token
+    %3:2 = "gpu.alloc"(%2) <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (!gpu.async.token) -> (memref<5xf16>, !gpu.async.token)
+    "gpu.wait"(%2) : (!gpu.async.token) -> ()
+    "func.return"(%1#0, %3#0) : (memref<5xf16>, memref<5xf16>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

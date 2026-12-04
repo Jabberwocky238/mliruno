@@ -86,3 +86,160 @@ pub struct ParallelInsertSliceOp<'a> {
     #[dtype(is = index)]
     pub strides_ty: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept parallel_insert_slice_accept_0 {
+            input: r#"func.func private @callee(%i: index)
+
+func.func @shared_outs(%arg0: tensor<1xf32>, %ub: index) -> tensor<1xf32> {
+  %0 = scf.forall (%i) in (1) shared_outs(%out = %arg0) -> (tensor<1xf32>) {
+    scf.forall.in_parallel {
+      tensor.parallel_insert_slice %out into %out[%i] [1] [1] : tensor<1xf32> into tensor<1xf32>
+    }
+  }
+
+  scf.forall (%i) in (%ub) {
+    func.call @callee(%i) : (index) -> ()
+  }
+  return %0 : tensor<1xf32>
+}
+"#,
+            custom: r#"module {
+  func.func private @callee(index)
+  func.func @shared_outs(%arg0: tensor<1xf32>, %arg1: index) -> tensor<1xf32> {
+    %0 = scf.forall (%arg2) in (1) shared_outs(%arg3 = %arg0) -> (tensor<1xf32>) {
+      scf.forall.in_parallel {
+        tensor.parallel_insert_slice %arg3 into %arg3[%arg2] [1] [1] : tensor<1xf32> into tensor<1xf32>
+      }
+    }
+    scf.forall (%arg2) in (%arg1) {
+      func.call @callee(%arg2) : (index) -> ()
+    }
+    return %0 : tensor<1xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index) -> (), sym_name = "callee", sym_visibility = "private"}> ({
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<1xf32>, index) -> tensor<1xf32>, sym_name = "shared_outs"}> ({
+  ^bb0(%arg0: tensor<1xf32>, %arg1: index):
+    %0 = "scf.forall"(%arg0) <{operandSegmentSizes = array<i32: 0, 0, 0, 1>, staticLowerBound = array<i64: 0>, staticStep = array<i64: 1>, staticUpperBound = array<i64: 1>}> ({
+    ^bb0(%arg3: index, %arg4: tensor<1xf32>):
+      "scf.forall.in_parallel"() ({
+        "tensor.parallel_insert_slice"(%arg4, %arg4, %arg3) <{operandSegmentSizes = array<i32: 1, 1, 1, 0, 0>, static_offsets = array<i64: -9223372036854775808>, static_sizes = array<i64: 1>, static_strides = array<i64: 1>}> : (tensor<1xf32>, tensor<1xf32>, index) -> ()
+      }) : () -> ()
+    }) : (tensor<1xf32>) -> tensor<1xf32>
+    "scf.forall"(%arg1) <{operandSegmentSizes = array<i32: 0, 1, 0, 0>, staticLowerBound = array<i64: 0>, staticStep = array<i64: 1>, staticUpperBound = array<i64: -9223372036854775808>}> ({
+    ^bb0(%arg2: index):
+      "func.call"(%arg2) <{callee = @callee}> : (index) -> ()
+      "scf.forall.in_parallel"() ({
+      ^bb0:
+      }) : () -> ()
+    }) : (index) -> ()
+    "func.return"(%0) : (tensor<1xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept parallel_insert_slice_accept_1 {
+            input: r#"func.func @canonicalize_parallel_insert_slice_indices(
+    %arg0 : tensor<1x5xf32>, %arg1: tensor<?x?xf32>, %num_threads : index) -> index
+{
+  %c1 = arith.constant 1 : index
+
+  %2 = scf.forall (%tidx) in (%num_threads) shared_outs(%o = %arg1) -> (tensor<?x?xf32>) {
+    scf.forall.in_parallel {
+      tensor.parallel_insert_slice %arg0 into %o[%tidx, 0] [1, 5] [1, 1] : tensor<1x5xf32> into tensor<?x?xf32>
+    }
+  }
+
+  %dim = tensor.dim %2, %c1 : tensor<?x?xf32>
+  return %dim : index
+}
+"#,
+            custom: r#"module {
+  func.func @canonicalize_parallel_insert_slice_indices(%arg0: tensor<1x5xf32>, %arg1: tensor<?x?xf32>, %arg2: index) -> index {
+    %c1 = arith.constant 1 : index
+    %0 = scf.forall (%arg3) in (%arg2) shared_outs(%arg4 = %arg1) -> (tensor<?x?xf32>) {
+      scf.forall.in_parallel {
+        tensor.parallel_insert_slice %arg0 into %arg4[%arg3, 0] [1, 5] [1, 1] : tensor<1x5xf32> into tensor<?x?xf32>
+      }
+    }
+    %dim = tensor.dim %0, %c1 : tensor<?x?xf32>
+    return %dim : index
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<1x5xf32>, tensor<?x?xf32>, index) -> index, sym_name = "canonicalize_parallel_insert_slice_indices"}> ({
+  ^bb0(%arg0: tensor<1x5xf32>, %arg1: tensor<?x?xf32>, %arg2: index):
+    %0 = "arith.constant"() <{value = 1 : index}> : () -> index
+    %1 = "scf.forall"(%arg2, %arg1) <{operandSegmentSizes = array<i32: 0, 1, 0, 1>, staticLowerBound = array<i64: 0>, staticStep = array<i64: 1>, staticUpperBound = array<i64: -9223372036854775808>}> ({
+    ^bb0(%arg3: index, %arg4: tensor<?x?xf32>):
+      "scf.forall.in_parallel"() ({
+        "tensor.parallel_insert_slice"(%arg0, %arg4, %arg3) <{operandSegmentSizes = array<i32: 1, 1, 1, 0, 0>, static_offsets = array<i64: -9223372036854775808, 0>, static_sizes = array<i64: 1, 5>, static_strides = array<i64: 1, 1>}> : (tensor<1x5xf32>, tensor<?x?xf32>, index) -> ()
+      }) : () -> ()
+    }) : (index, tensor<?x?xf32>) -> tensor<?x?xf32>
+    %2 = "tensor.dim"(%1, %0) : (tensor<?x?xf32>, index) -> index
+    "func.return"(%2) : (index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept parallel_insert_slice_accept_2 {
+            input: r#"func.func @parallel_insert_full_slice_in_place(%2: tensor<2xf32>) -> tensor<2xf32> {
+  %cst = arith.constant 0.000000e+00 : f32
+  %3 = scf.forall (%arg0) in (1) shared_outs(%arg2 = %2) -> (tensor<2xf32>) {
+    %fill = linalg.fill ins(%cst : f32) outs(%arg2 : tensor<2xf32>) -> tensor<2xf32>
+    scf.forall.in_parallel {
+      tensor.parallel_insert_slice %fill into %arg2[0] [2] [1] : tensor<2xf32> into tensor<2xf32>
+    }
+  } {mapping = [#gpu.thread<linear_dim_0>]}
+  return %3 : tensor<2xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @parallel_insert_full_slice_in_place(%arg0: tensor<2xf32>) -> tensor<2xf32> {
+    %cst = arith.constant 0.000000e+00 : f32
+    %0 = scf.forall (%arg1) in (1) shared_outs(%arg2 = %arg0) -> (tensor<2xf32>) {
+      %1 = linalg.fill ins(%cst : f32) outs(%arg2 : tensor<2xf32>) -> tensor<2xf32>
+      scf.forall.in_parallel {
+        tensor.parallel_insert_slice %1 into %arg2[0] [2] [1] : tensor<2xf32> into tensor<2xf32>
+      }
+    } {mapping = [#gpu.thread<linear_dim_0>]}
+    return %0 : tensor<2xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<2xf32>) -> tensor<2xf32>, sym_name = "parallel_insert_full_slice_in_place"}> ({
+  ^bb0(%arg0: tensor<2xf32>):
+    %0 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+    %1 = "scf.forall"(%arg0) <{mapping = [#gpu.thread<linear_dim_0>], operandSegmentSizes = array<i32: 0, 0, 0, 1>, staticLowerBound = array<i64: 0>, staticStep = array<i64: 1>, staticUpperBound = array<i64: 1>}> ({
+    ^bb0(%arg1: index, %arg2: tensor<2xf32>):
+      %2 = "linalg.fill"(%0, %arg2) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+      ^bb0(%arg3: f32, %arg4: f32):
+        "linalg.yield"(%arg3) : (f32) -> ()
+      }) : (f32, tensor<2xf32>) -> tensor<2xf32>
+      "scf.forall.in_parallel"() ({
+        "tensor.parallel_insert_slice"(%2, %arg2) <{operandSegmentSizes = array<i32: 1, 1, 0, 0, 0>, static_offsets = array<i64: 0>, static_sizes = array<i64: 2>, static_strides = array<i64: 1>}> : (tensor<2xf32>, tensor<2xf32>) -> ()
+      }) : () -> ()
+    }) : (tensor<2xf32>) -> tensor<2xf32>
+    "func.return"(%1) : (tensor<2xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

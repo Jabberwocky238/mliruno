@@ -27,3 +27,51 @@ pub struct VectorTimesScalarOp<'a> {
     pub scalar_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept vectortimesscalar_accept_0 {
+            input: r#"func.func @vector_times_scalar(%vector: vector<4xf32>, %scalar: f32) -> vector<4xf32> {
+  %0 = spirv.VectorTimesScalar %vector, %scalar : (vector<4xf32>, f32) -> vector<4xf32>
+  return %0 : vector<4xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @vector_times_scalar(%arg0: vector<4xf32>, %arg1: f32) -> vector<4xf32> {
+    %0 = spirv.VectorTimesScalar %arg0, %arg1 : (vector<4xf32>, f32) -> vector<4xf32>
+    return %0 : vector<4xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<4xf32>, f32) -> vector<4xf32>, sym_name = "vector_times_scalar"}> ({
+  ^bb0(%arg0: vector<4xf32>, %arg1: f32):
+    %0 = "spirv.VectorTimesScalar"(%arg0, %arg1) : (vector<4xf32>, f32) -> vector<4xf32>
+    "func.return"(%0) : (vector<4xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify vectortimesscalar_reject_verify_1 {
+            input: r#"func.func @vector_times_scalar(%vector: vector<4xf32>, %scalar: f16) -> vector<4xf32> {
+  %0 = spirv.VectorTimesScalar %vector, %scalar : (vector<4xf32>, f16) -> vector<4xf32>
+  return %0 : vector<4xf32>
+}
+"#,
+            error: r#"'spirv.VectorTimesScalar' op scalar operand and result element type match"#,
+        }
+        reject_verify vectortimesscalar_reject_verify_2 {
+            input: r#"func.func @vector_times_scalar(%vector: vector<4xf32>, %scalar: f32) -> vector<3xf32> {
+  %0 = spirv.VectorTimesScalar %vector, %scalar : (vector<4xf32>, f32) -> vector<3xf32>
+  return %0 : vector<3xf32>
+}
+"#,
+            error: r#"'spirv.VectorTimesScalar' op vector operand and result type mismatch"#,
+        }
+    }
+}

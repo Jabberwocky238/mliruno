@@ -47,3 +47,95 @@ pub struct UpdateOp<'a> {
     pub wait_operands_ty: Vec<Type<'a>>,
     pub data_clause_operands_ty: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept update_accept_0 {
+            input: r#"llvm.func @testupdateop(%arg1: !llvm.ptr) {
+  %0 = acc.update_device varPtr(%arg1 : !llvm.ptr) varType(f32) -> !llvm.ptr
+  acc.update dataOperands(%0 : !llvm.ptr)
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @testupdateop(%arg0: !llvm.ptr) {
+    %0 = acc.update_device varPtr(%arg0 : !llvm.ptr) varType(f32) -> !llvm.ptr
+    acc.update dataOperands(%0 : !llvm.ptr)
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr)>, linkage = #llvm.linkage<external>, sym_name = "testupdateop", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    %0 = "acc.update_device"(%arg0) <{dataClause = #acc<data_clause acc_update_device>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = f32}> : (!llvm.ptr) -> !llvm.ptr
+    "acc.update"(%0) <{operandSegmentSizes = array<i32: 0, 0, 0, 1>}> : (!llvm.ptr) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept update_accept_1 {
+            input: r#"func.func @testupdateop(%a: memref<f32>, %ifCond: i1) -> () {
+  %0 = acc.update_device varPtr(%a : memref<f32>) -> memref<f32>
+  acc.update if(%ifCond) dataOperands(%0 : memref<f32>)
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @testupdateop(%arg0: memref<f32>, %arg1: i1) {
+    %0 = acc.update_device varPtr(%arg0 : memref<f32>) -> memref<f32>
+    acc.update if(%arg1) dataOperands(%0 : memref<f32>)
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<f32>, i1) -> (), sym_name = "testupdateop"}> ({
+  ^bb0(%arg0: memref<f32>, %arg1: i1):
+    %0 = "acc.update_device"(%arg0) <{dataClause = #acc<data_clause acc_update_device>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = f32}> : (memref<f32>) -> memref<f32>
+    "acc.update"(%arg1, %0) <{operandSegmentSizes = array<i32: 1, 0, 0, 1>}> : (i1, memref<f32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept update_accept_2 {
+            input: r#"func.func @update_true(%arg0: memref<f32>) {
+  %true = arith.constant true
+  %0 = acc.update_device varPtr(%arg0 : memref<f32>) -> memref<f32>
+  acc.update if(%true) dataOperands(%0 : memref<f32>)
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @update_true(%arg0: memref<f32>) {
+    %true = arith.constant true
+    %0 = acc.update_device varPtr(%arg0 : memref<f32>) -> memref<f32>
+    acc.update if(%true) dataOperands(%0 : memref<f32>)
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<f32>) -> (), sym_name = "update_true"}> ({
+  ^bb0(%arg0: memref<f32>):
+    %0 = "arith.constant"() <{value = true}> : () -> i1
+    %1 = "acc.update_device"(%arg0) <{dataClause = #acc<data_clause acc_update_device>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = f32}> : (memref<f32>) -> memref<f32>
+    "acc.update"(%0, %1) <{operandSegmentSizes = array<i32: 1, 0, 0, 1>}> : (i1, memref<f32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

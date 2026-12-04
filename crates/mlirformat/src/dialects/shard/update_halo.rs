@@ -32,3 +32,114 @@ pub struct UpdateHaloOp<'a> {
     pub halo_sizes_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept update_halo_accept_0 {
+            input: r#"shard.grid @grid0(shape = 3x4x5)
+func.func @update_halo_1d_first(
+  %arg0 : memref<120x120x120xi8>) -> memref<120x120x120xi8> {
+  %res = shard.update_halo %arg0 on @grid0 split_axes = [[0]] halo_sizes = [2, 3] : memref<120x120x120xi8>
+  return %res : memref<120x120x120xi8>
+}
+"#,
+            custom: r#"module {
+  shard.grid @grid0(shape = 3x4x5)
+  func.func @update_halo_1d_first(%arg0: memref<120x120x120xi8>) -> memref<120x120x120xi8> {
+    %0 = shard.update_halo %arg0 on @grid0 split_axes = [[0]] halo_sizes = [2, 3] : memref<120x120x120xi8>
+    return %0 : memref<120x120x120xi8>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "shard.grid"() <{shape = array<i64: 3, 4, 5>, sym_name = "grid0"}> : () -> ()
+  "func.func"() <{function_type = (memref<120x120x120xi8>) -> memref<120x120x120xi8>, sym_name = "update_halo_1d_first"}> ({
+  ^bb0(%arg0: memref<120x120x120xi8>):
+    %0 = "shard.update_halo"(%arg0) <{grid = @grid0, split_axes = #shard<axisarray[[0]]>, static_halo_sizes = array<i64: 2, 3>}> : (memref<120x120x120xi8>) -> memref<120x120x120xi8>
+    "func.return"(%0) : (memref<120x120x120xi8>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept update_halo_accept_1 {
+            input: r#"module attributes { mpi.dlti = #dlti.map<"MPI:comm_world_rank" = 1> } {
+  shard.grid @grid0(shape = 4)
+  func.func @update_halo_1d_with_zero (
+    %arg0 : memref<120x120x120xi8>) -> memref<120x120x120xi8> {
+    %res = shard.update_halo %arg0 on @grid0 split_axes = [[0]] halo_sizes = [2, 0] : memref<120x120x120xi8>
+    return %res : memref<120x120x120xi8>
+  }
+}
+"#,
+            custom: r#"module attributes {mpi.dlti = #dlti.map<"MPI:comm_world_rank" = 1 : i64>} {
+  shard.grid @grid0(shape = 4)
+  func.func @update_halo_1d_with_zero(%arg0: memref<120x120x120xi8>) -> memref<120x120x120xi8> {
+    %0 = shard.update_halo %arg0 on @grid0 split_axes = [[0]] halo_sizes = [2, 0] : memref<120x120x120xi8>
+    return %0 : memref<120x120x120xi8>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "shard.grid"() <{shape = array<i64: 4>, sym_name = "grid0"}> : () -> ()
+  "func.func"() <{function_type = (memref<120x120x120xi8>) -> memref<120x120x120xi8>, sym_name = "update_halo_1d_with_zero"}> ({
+  ^bb0(%arg0: memref<120x120x120xi8>):
+    %0 = "shard.update_halo"(%arg0) <{grid = @grid0, split_axes = #shard<axisarray[[0]]>, static_halo_sizes = array<i64: 2, 0>}> : (memref<120x120x120xi8>) -> memref<120x120x120xi8>
+    "func.return"(%0) : (memref<120x120x120xi8>) -> ()
+  }) : () -> ()
+}) {mpi.dlti = #dlti.map<"MPI:comm_world_rank" = 1 : i64>} : () -> ()
+
+"#,
+        }
+        accept update_halo_accept_2 {
+            input: r#"module attributes { mpi.dlti = #dlti.map<"MPI:comm_world_rank" = 24> } {
+  shard.grid @grid0(shape = 3x4x5)
+  func.func @update_halo_3d(
+    %arg0 : memref<120x120x120xi8>) -> memref<120x120x120xi8> {
+    %res = shard.update_halo %arg0 on @grid0 split_axes = [[2], [1], [0]] halo_sizes = [1, 2, 3, 4, 5, 6] : memref<120x120x120xi8>
+    return %res : memref<120x120x120xi8>
+  }
+
+  func.func @update_halo_3d_tensor(
+    %arg0 : tensor<120x120x120xi8>) -> tensor<120x120x120xi8> {
+    %res = shard.update_halo %arg0 on @grid0 split_axes = [[2], [1], [0]] halo_sizes = [1, 2, 3, 4, 5, 6] : tensor<120x120x120xi8>
+    return %res : tensor<120x120x120xi8>
+  }
+}
+"#,
+            custom: r#"module attributes {mpi.dlti = #dlti.map<"MPI:comm_world_rank" = 24 : i64>} {
+  shard.grid @grid0(shape = 3x4x5)
+  func.func @update_halo_3d(%arg0: memref<120x120x120xi8>) -> memref<120x120x120xi8> {
+    %0 = shard.update_halo %arg0 on @grid0 split_axes = [[2], [1], [0]] halo_sizes = [1, 2, 3, 4, 5, 6] : memref<120x120x120xi8>
+    return %0 : memref<120x120x120xi8>
+  }
+  func.func @update_halo_3d_tensor(%arg0: tensor<120x120x120xi8>) -> tensor<120x120x120xi8> {
+    %0 = shard.update_halo %arg0 on @grid0 split_axes = [[2], [1], [0]] halo_sizes = [1, 2, 3, 4, 5, 6] : tensor<120x120x120xi8>
+    return %0 : tensor<120x120x120xi8>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "shard.grid"() <{shape = array<i64: 3, 4, 5>, sym_name = "grid0"}> : () -> ()
+  "func.func"() <{function_type = (memref<120x120x120xi8>) -> memref<120x120x120xi8>, sym_name = "update_halo_3d"}> ({
+  ^bb0(%arg1: memref<120x120x120xi8>):
+    %1 = "shard.update_halo"(%arg1) <{grid = @grid0, split_axes = #shard<axisarray[[2], [1], [0]]>, static_halo_sizes = array<i64: 1, 2, 3, 4, 5, 6>}> : (memref<120x120x120xi8>) -> memref<120x120x120xi8>
+    "func.return"(%1) : (memref<120x120x120xi8>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<120x120x120xi8>) -> tensor<120x120x120xi8>, sym_name = "update_halo_3d_tensor"}> ({
+  ^bb0(%arg0: tensor<120x120x120xi8>):
+    %0 = "shard.update_halo"(%arg0) <{grid = @grid0, split_axes = #shard<axisarray[[2], [1], [0]]>, static_halo_sizes = array<i64: 1, 2, 3, 4, 5, 6>}> : (tensor<120x120x120xi8>) -> tensor<120x120x120xi8>
+    "func.return"(%0) : (tensor<120x120x120xi8>) -> ()
+  }) : () -> ()
+}) {mpi.dlti = #dlti.map<"MPI:comm_world_rank" = 24 : i64>} : () -> ()
+
+"#,
+        }
+    }
+}

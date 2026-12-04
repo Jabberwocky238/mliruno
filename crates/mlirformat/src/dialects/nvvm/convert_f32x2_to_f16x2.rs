@@ -37,3 +37,93 @@ pub struct ConvertF32x2ToF16x2Op<'a> {
     pub random_bits_ty: Type<'a>,
     pub dst: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept convert_f32x2_to_f16x2_accept_0 {
+            input: r#"gpu.module @valid_f16x2_rs_sm_100a [#nvvm.target<chip = "sm_100a">] {
+  func.func @convert_rs() {
+    %f1 = llvm.mlir.constant(1.0 : f32) : f32
+    %f2 = llvm.mlir.constant(2.0 : f32) : f32
+    %rbits = llvm.mlir.constant(0x12345678 : i32) : i32
+    %res = nvvm.convert.f32x2.to.f16x2 %f1, %f2, %rbits {rnd = #nvvm.fp_rnd_mode<rs>} : vector<2xf16>
+    return
+  }
+}
+
+gpu.module @valid_bf16x2_rs_sm_103a [#nvvm.target<chip = "sm_103a">] {
+  func.func @convert_rs() {
+    %f1 = llvm.mlir.constant(1.0 : f32) : f32
+    %f2 = llvm.mlir.constant(2.0 : f32) : f32
+    %rbits = llvm.mlir.constant(0 : i32) : i32
+    %res = nvvm.convert.f32x2.to.bf16x2 %f1, %f2, %rbits {rnd = #nvvm.fp_rnd_mode<rs>} : vector<2xbf16>
+    return
+  }
+}
+"#,
+            custom: r#"module {
+  gpu.module @valid_f16x2_rs_sm_100a [#nvvm.target<chip = "sm_100a">] {
+    func.func @convert_rs() {
+      %0 = llvm.mlir.constant(1.000000e+00 : f32) : f32
+      %1 = llvm.mlir.constant(2.000000e+00 : f32) : f32
+      %2 = llvm.mlir.constant(305419896 : i32) : i32
+      %3 = nvvm.convert.f32x2.to.f16x2 %0, %1, %2 {rnd = #nvvm.fp_rnd_mode<rs>} : vector<2xf16>
+      return
+    }
+  }
+  gpu.module @valid_bf16x2_rs_sm_103a [#nvvm.target<chip = "sm_103a">] {
+    func.func @convert_rs() {
+      %0 = llvm.mlir.constant(1.000000e+00 : f32) : f32
+      %1 = llvm.mlir.constant(2.000000e+00 : f32) : f32
+      %2 = llvm.mlir.constant(0 : i32) : i32
+      %3 = nvvm.convert.f32x2.to.bf16x2 %0, %1, %2 {rnd = #nvvm.fp_rnd_mode<rs>} : vector<2xbf16>
+      return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "valid_f16x2_rs_sm_100a", targets = [#nvvm.target<chip = "sm_100a">]}> ({
+    "func.func"() <{function_type = () -> (), sym_name = "convert_rs"}> ({
+      %4 = "llvm.mlir.constant"() <{value = 1.000000e+00 : f32}> : () -> f32
+      %5 = "llvm.mlir.constant"() <{value = 2.000000e+00 : f32}> : () -> f32
+      %6 = "llvm.mlir.constant"() <{value = 305419896 : i32}> : () -> i32
+      %7 = "nvvm.convert.f32x2.to.f16x2"(%4, %5, %6) <{relu = false, rnd = #nvvm.fp_rnd_mode<rs>, sat = #nvvm.sat_mode<none>}> : (f32, f32, i32) -> vector<2xf16>
+      "func.return"() : () -> ()
+    }) : () -> ()
+  }) : () -> ()
+  "gpu.module"() <{sym_name = "valid_bf16x2_rs_sm_103a", targets = [#nvvm.target<chip = "sm_103a">]}> ({
+    "func.func"() <{function_type = () -> (), sym_name = "convert_rs"}> ({
+      %0 = "llvm.mlir.constant"() <{value = 1.000000e+00 : f32}> : () -> f32
+      %1 = "llvm.mlir.constant"() <{value = 2.000000e+00 : f32}> : () -> f32
+      %2 = "llvm.mlir.constant"() <{value = 0 : i32}> : () -> i32
+      %3 = "nvvm.convert.f32x2.to.bf16x2"(%0, %1, %2) <{relu = false, rnd = #nvvm.fp_rnd_mode<rs>, sat = #nvvm.sat_mode<none>}> : (f32, f32, i32) -> vector<2xbf16>
+      "func.return"() : () -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify convert_f32x2_to_f16x2_reject_verify_1 {
+            input: r#"llvm.func @nvvm_cvt_f32x2_to_f16x2_invalid_rbits_1(%a : f32, %b : f32) {
+  %res = nvvm.convert.f32x2.to.f16x2 %a, %b {rnd = #nvvm.fp_rnd_mode<rs>} : vector<2xf16>
+  llvm.return
+}
+"#,
+            error: r#"'nvvm.convert.f32x2.to.f16x2' op random_bits is required for RS rounding mode."#,
+        }
+        reject_verify convert_f32x2_to_f16x2_reject_verify_2 {
+            input: r#"llvm.func @nvvm_cvt_f32x2_to_f16x2_invalid_rounding(%a : f32, %b : f32) {
+  %res = nvvm.convert.f32x2.to.f16x2 %a, %b {rnd = #nvvm.fp_rnd_mode<rm>} : vector<2xf16>
+  llvm.return
+}
+"#,
+            error: r#"'nvvm.convert.f32x2.to.f16x2' op Only RN, RZ, and RS rounding modes are supported for conversions from f32x2 to f16x2."#,
+        }
+    }
+}

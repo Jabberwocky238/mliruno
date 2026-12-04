@@ -11,3 +11,86 @@ pub struct LogicalNotOp<'a> {
     pub input1_ty: Type<'a>,
     pub output: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept logical_not_accept_0 {
+            input: r#"func.func @test_logical_not(%arg0: tensor<1x21x3xi1>) -> tensor<1x21x3xi1> {
+  %0 = tosa.logical_not %arg0 : (tensor<1x21x3xi1>) -> tensor<1x21x3xi1>
+  return %0 : tensor<1x21x3xi1>
+}
+"#,
+            custom: r#"module {
+  func.func @test_logical_not(%arg0: tensor<1x21x3xi1>) -> tensor<1x21x3xi1> {
+    %0 = tosa.logical_not %arg0 : (tensor<1x21x3xi1>) -> tensor<1x21x3xi1>
+    return %0 : tensor<1x21x3xi1>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<1x21x3xi1>) -> tensor<1x21x3xi1>, sym_name = "test_logical_not"}> ({
+  ^bb0(%arg0: tensor<1x21x3xi1>):
+    %0 = "tosa.logical_not"(%arg0) : (tensor<1x21x3xi1>) -> tensor<1x21x3xi1>
+    "func.return"(%0) : (tensor<1x21x3xi1>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept logical_not_accept_1 {
+            input: r#"func.func @logicalnot_any(%arg0: tensor<54x26x10xi1>) -> tensor<54x26x10xi1> {
+  %res = tosa.logical_not %arg0  : (tensor<54x26x10xi1>) -> tensor<54x26x10xi1>
+  return %res : tensor<54x26x10xi1>
+}
+"#,
+            custom: r#"module {
+  func.func @logicalnot_any(%arg0: tensor<54x26x10xi1>) -> tensor<54x26x10xi1> {
+    %0 = tosa.logical_not %arg0 : (tensor<54x26x10xi1>) -> tensor<54x26x10xi1>
+    return %0 : tensor<54x26x10xi1>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<54x26x10xi1>) -> tensor<54x26x10xi1>, sym_name = "logicalnot_any"}> ({
+  ^bb0(%arg0: tensor<54x26x10xi1>):
+    %0 = "tosa.logical_not"(%arg0) : (tensor<54x26x10xi1>) -> tensor<54x26x10xi1>
+    "func.return"(%0) : (tensor<54x26x10xi1>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept logical_not_accept_2 {
+            input: r#"func.func @select_not_pred(%arg0: tensor<2x3xi1>, %arg1: tensor<2x3xi32>, %arg2: tensor<2x3xi32>) -> tensor<2x3xi32> {
+  %0 = tosa.logical_not %arg0 : (tensor<2x3xi1>) -> tensor<2x3xi1>
+  %1 = tosa.select %0, %arg1, %arg2 : (tensor<2x3xi1>, tensor<2x3xi32>, tensor<2x3xi32>) -> tensor<2x3xi32>
+  return %1 : tensor<2x3xi32>
+}
+"#,
+            custom: r#"module {
+  func.func @select_not_pred(%arg0: tensor<2x3xi1>, %arg1: tensor<2x3xi32>, %arg2: tensor<2x3xi32>) -> tensor<2x3xi32> {
+    %0 = tosa.logical_not %arg0 : (tensor<2x3xi1>) -> tensor<2x3xi1>
+    %1 = tosa.select %0, %arg1, %arg2 : (tensor<2x3xi1>, tensor<2x3xi32>, tensor<2x3xi32>) -> tensor<2x3xi32>
+    return %1 : tensor<2x3xi32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<2x3xi1>, tensor<2x3xi32>, tensor<2x3xi32>) -> tensor<2x3xi32>, sym_name = "select_not_pred"}> ({
+  ^bb0(%arg0: tensor<2x3xi1>, %arg1: tensor<2x3xi32>, %arg2: tensor<2x3xi32>):
+    %0 = "tosa.logical_not"(%arg0) : (tensor<2x3xi1>) -> tensor<2x3xi1>
+    %1 = "tosa.select"(%0, %arg1, %arg2) : (tensor<2x3xi1>, tensor<2x3xi32>, tensor<2x3xi32>) -> tensor<2x3xi32>
+    "func.return"(%1) : (tensor<2x3xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

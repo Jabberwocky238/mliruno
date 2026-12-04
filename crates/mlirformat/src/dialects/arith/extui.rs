@@ -9,3 +9,87 @@ pub struct ExtUI<'a> {
     pub in_ty: Type<'a>,
     pub out: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept extui_accept_0 {
+            input: r#"func.func @arith_extui(%arg0: i32) {
+  %extd = arith.extui %arg0 : i32 to i64
+
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @arith_extui(%arg0: i32) {
+    %0 = arith.extui %arg0 : i32 to i64
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32) -> (), sym_name = "arith_extui"}> ({
+  ^bb0(%arg0: i32):
+    %0 = "arith.extui"(%arg0) : (i32) -> i64
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept extui_accept_1 {
+            input: r#"func.func @arith_extui_i1_to_i32(%arg0: i1) {
+  %idx = arith.extui %arg0 : i1 to i32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @arith_extui_i1_to_i32(%arg0: i1) {
+    %0 = arith.extui %arg0 : i1 to i32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i1) -> (), sym_name = "arith_extui_i1_to_i32"}> ({
+  ^bb0(%arg0: i1):
+    %0 = "arith.extui"(%arg0) : (i1) -> i32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept extui_accept_2 {
+            input: r#"func.func @ops_nneg_not_set(%arg0: i32) {
+  %0 = arith.extui %arg0 : i32 to i64
+  %1 = arith.uitofp %arg0 : i32 to f32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @ops_nneg_not_set(%arg0: i32) {
+    %0 = arith.extui %arg0 : i32 to i64
+    %1 = arith.uitofp %arg0 : i32 to f32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32) -> (), sym_name = "ops_nneg_not_set"}> ({
+  ^bb0(%arg0: i32):
+    %0 = "arith.extui"(%arg0) : (i32) -> i64
+    %1 = "arith.uitofp"(%arg0) : (i32) -> f32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

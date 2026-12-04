@@ -57,3 +57,153 @@ pub struct SectionsOp<'a> {
     pub private_vars_ty: Vec<Type<'a>>,
     pub reduction_vars_ty: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept sections_accept_0 {
+            input: r#"llvm.func @omp_sections_empty() -> () {
+  omp.sections {
+    omp.terminator
+  }
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @omp_sections_empty() {
+    omp.sections {
+      omp.terminator
+    }
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "omp_sections_empty", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    "omp.sections"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0>}> ({
+      "omp.terminator"() : () -> ()
+    }) : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept sections_accept_1 {
+            input: r#"llvm.func @omp_sections_trivial() -> () {
+
+
+
+
+
+  omp.sections {
+    omp.section {
+      omp.terminator
+    }
+    omp.section {
+      omp.terminator
+    }
+    omp.terminator
+  }
+
+
+
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @omp_sections_trivial() {
+    omp.sections {
+      omp.section {
+        omp.terminator
+      }
+      omp.section {
+        omp.terminator
+      }
+      omp.terminator
+    }
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "omp_sections_trivial", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    "omp.sections"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0>}> ({
+      "omp.section"() ({
+        "omp.terminator"() : () -> ()
+      }) : () -> ()
+      "omp.section"() ({
+        "omp.terminator"() : () -> ()
+      }) : () -> ()
+      "omp.terminator"() : () -> ()
+    }) : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept sections_accept_2 {
+            input: r#"llvm.func @foo()
+
+llvm.func @omp_sections_with_clauses() -> () {
+  omp.sections nowait {
+    omp.section {
+      llvm.call @foo() : () -> ()
+      omp.terminator
+    }
+    omp.section {
+      llvm.call @foo() : () -> ()
+      omp.terminator
+    }
+    omp.terminator
+  }
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @foo()
+  llvm.func @omp_sections_with_clauses() {
+    omp.sections nowait {
+      omp.section {
+        llvm.call @foo() : () -> ()
+        omp.terminator
+      }
+      omp.section {
+        llvm.call @foo() : () -> ()
+        omp.terminator
+      }
+      omp.terminator
+    }
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "foo", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "omp_sections_with_clauses", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    "omp.sections"() <{nowait, operandSegmentSizes = array<i32: 0, 0, 0, 0>}> ({
+      "omp.section"() ({
+        "llvm.call"() <{CConv = #llvm.cconv<ccc>, TailCallKind = #llvm.tailcallkind<none>, callee = @foo, fastmathFlags = #llvm.fastmath<none>, op_bundle_sizes = array<i32>, operandSegmentSizes = array<i32: 0, 0>}> : () -> ()
+        "omp.terminator"() : () -> ()
+      }) : () -> ()
+      "omp.section"() ({
+        "llvm.call"() <{CConv = #llvm.cconv<ccc>, TailCallKind = #llvm.tailcallkind<none>, callee = @foo, fastmathFlags = #llvm.fastmath<none>, op_bundle_sizes = array<i32>, operandSegmentSizes = array<i32: 0, 0>}> : () -> ()
+        "omp.terminator"() : () -> ()
+      }) : () -> ()
+      "omp.terminator"() : () -> ()
+    }) : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

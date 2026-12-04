@@ -27,3 +27,79 @@ pub struct FOrdLessThanEqualOp<'a> {
     #[dtype(i1 = operand1_ty)]
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept fordlessthanequal_accept_0 {
+            input: r#"func.func @clamp_fordlessthanequal(%input: f32, %min: f32, %max: f32) -> f32 {
+  %0 = spirv.FOrdLessThanEqual %min, %input : f32
+  %mid = spirv.Select %0, %input, %min : i1, f32
+  %1 = spirv.FOrdLessThanEqual %mid, %max : f32
+  %2 = spirv.Select %1, %mid, %max : i1, f32
+
+  spirv.ReturnValue %2 : f32
+}
+"#,
+            custom: r#"module {
+  func.func @clamp_fordlessthanequal(%arg0: f32, %arg1: f32, %arg2: f32) -> f32 {
+    %0 = spirv.FOrdLessThanEqual %arg1, %arg0 : f32
+    %1 = spirv.Select %0, %arg0, %arg1 : i1, f32
+    %2 = spirv.FOrdLessThanEqual %1, %arg2 : f32
+    %3 = spirv.Select %2, %1, %arg2 : i1, f32
+    spirv.ReturnValue %3 : f32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32, f32, f32) -> f32, sym_name = "clamp_fordlessthanequal"}> ({
+  ^bb0(%arg0: f32, %arg1: f32, %arg2: f32):
+    %0 = "spirv.FOrdLessThanEqual"(%arg1, %arg0) : (f32, f32) -> i1
+    %1 = "spirv.Select"(%0, %arg0, %arg1) : (i1, f32, f32) -> f32
+    %2 = "spirv.FOrdLessThanEqual"(%1, %arg2) : (f32, f32) -> i1
+    %3 = "spirv.Select"(%2, %1, %arg2) : (i1, f32, f32) -> f32
+    "spirv.ReturnValue"(%3) : (f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept fordlessthanequal_accept_1 {
+            input: r#"func.func @clamp_fordlessthanequal(%input: f32, %min: f32, %max: f32) -> f32 {
+  %0 = spirv.FOrdLessThanEqual %input, %min : f32
+  %mid = spirv.Select %0, %min, %input : i1, f32
+  %1 = spirv.FOrdLessThanEqual %max, %input : f32
+  %2 = spirv.Select %1, %max, %mid : i1, f32
+
+  spirv.ReturnValue %2 : f32
+}
+"#,
+            custom: r#"module {
+  func.func @clamp_fordlessthanequal(%arg0: f32, %arg1: f32, %arg2: f32) -> f32 {
+    %0 = spirv.FOrdLessThanEqual %arg0, %arg1 : f32
+    %1 = spirv.Select %0, %arg1, %arg0 : i1, f32
+    %2 = spirv.FOrdLessThanEqual %arg2, %arg0 : f32
+    %3 = spirv.Select %2, %arg2, %1 : i1, f32
+    spirv.ReturnValue %3 : f32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32, f32, f32) -> f32, sym_name = "clamp_fordlessthanequal"}> ({
+  ^bb0(%arg0: f32, %arg1: f32, %arg2: f32):
+    %0 = "spirv.FOrdLessThanEqual"(%arg0, %arg1) : (f32, f32) -> i1
+    %1 = "spirv.Select"(%0, %arg1, %arg0) : (i1, f32, f32) -> f32
+    %2 = "spirv.FOrdLessThanEqual"(%arg2, %arg0) : (f32, f32) -> i1
+    %3 = "spirv.Select"(%2, %arg2, %1) : (i1, f32, f32) -> f32
+    "spirv.ReturnValue"(%3) : (f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

@@ -24,3 +24,35 @@ pub struct BitReverseOp<'a> {
     pub operand: ValueId,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept bitreverse_accept_0 {
+            input: r#"func.func @bitreverse(%arg: i32) -> i32 {
+  %0 = spirv.BitReverse %arg : i32
+  spirv.ReturnValue %0 : i32
+}
+"#,
+            custom: r#"module {
+  func.func @bitreverse(%arg0: i32) -> i32 {
+    %0 = spirv.BitReverse %arg0 : i32
+    spirv.ReturnValue %0 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32) -> i32, sym_name = "bitreverse"}> ({
+  ^bb0(%arg0: i32):
+    %0 = "spirv.BitReverse"(%arg0) : (i32) -> i32
+    "spirv.ReturnValue"(%0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

@@ -205,3 +205,102 @@ pub struct TransferReadOp<'a> {
     pub mask_ty: Vec<Type<'a>>,
     pub vector: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept transfer_read_accept_0 {
+            input: r#"func.func @negative_size1_rank0(%m: memref<4xf32>, %i: index, %pad: f32) -> vector<f32> {
+  %v = vector.transfer_read %m[%i], %pad : memref<4xf32>, vector<f32>
+  return %v : vector<f32>
+}
+"#,
+            custom: r#"module {
+  func.func @negative_size1_rank0(%arg0: memref<4xf32>, %arg1: index, %arg2: f32) -> vector<f32> {
+    %0 = vector.transfer_read %arg0[%arg1], %arg2 : memref<4xf32>, vector<f32>
+    return %0 : vector<f32>
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0) -> ()>
+"builtin.module"() ({
+  "func.func"() <{function_type = (memref<4xf32>, index, f32) -> vector<f32>, sym_name = "negative_size1_rank0"}> ({
+  ^bb0(%arg0: memref<4xf32>, %arg1: index, %arg2: f32):
+    %0 = "vector.transfer_read"(%arg0, %arg1, %arg2) <{in_bounds = [], operandSegmentSizes = array<i32: 1, 1, 1, 0>, permutation_map = #map}> : (memref<4xf32>, index, f32) -> vector<f32>
+    "func.return"(%0) : (vector<f32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transfer_read_accept_1 {
+            input: r#"func.func @transfer_read_0d(
+    %mem : memref<i8>) -> vector<i8> {
+
+  %cst = arith.constant 0 : i8
+  %res = vector.transfer_read %mem[], %cst : memref<i8>, vector<i8>
+  return %res : vector<i8>
+}
+"#,
+            custom: r#"module {
+  func.func @transfer_read_0d(%arg0: memref<i8>) -> vector<i8> {
+    %c0_i8 = arith.constant 0 : i8
+    %0 = vector.transfer_read %arg0[], %c0_i8 : memref<i8>, vector<i8>
+    return %0 : vector<i8>
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<() -> ()>
+"builtin.module"() ({
+  "func.func"() <{function_type = (memref<i8>) -> vector<i8>, sym_name = "transfer_read_0d"}> ({
+  ^bb0(%arg0: memref<i8>):
+    %0 = "arith.constant"() <{value = 0 : i8}> : () -> i8
+    %1 = "vector.transfer_read"(%arg0, %0) <{in_bounds = [], operandSegmentSizes = array<i32: 1, 0, 1, 0>, permutation_map = #map}> : (memref<i8>, i8) -> vector<i8>
+    "func.return"(%1) : (vector<i8>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transfer_read_accept_2 {
+            input: r#"gpu.module @xevm_module {
+gpu.func @load_0D_memref_unsupported(%source: memref<f16>) -> vector<f16> {
+  %c0 = arith.constant 0.0 : f16
+  %0 = vector.transfer_read %source[], %c0 : memref<f16>, vector<f16>
+  gpu.return %0 : vector<f16>
+}
+
+
+}
+"#,
+            custom: r#"module {
+  gpu.module @xevm_module {
+    gpu.func @load_0D_memref_unsupported(%arg0: memref<f16>) -> vector<f16> {
+      %cst = arith.constant 0.000000e+00 : f16
+      %0 = vector.transfer_read %arg0[], %cst : memref<f16>, vector<f16>
+      gpu.return %0 : vector<f16>
+    }
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<() -> ()>
+"builtin.module"() ({
+  "gpu.module"() <{sym_name = "xevm_module"}> ({
+    "gpu.func"() <{function_type = (memref<f16>) -> vector<f16>}> ({
+    ^bb0(%arg0: memref<f16>):
+      %0 = "arith.constant"() <{value = 0.000000e+00 : f16}> : () -> f16
+      %1 = "vector.transfer_read"(%arg0, %0) <{in_bounds = [], operandSegmentSizes = array<i32: 1, 0, 1, 0>, permutation_map = #map}> : (memref<f16>, f16) -> vector<f16>
+      "gpu.return"(%1) : (vector<f16>) -> ()
+    }) {sym_name = "load_0D_memref_unsupported"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

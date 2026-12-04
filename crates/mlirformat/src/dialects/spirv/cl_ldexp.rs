@@ -32,3 +32,75 @@ pub struct CLLdexpOp<'a> {
     pub exp_ty: Type<'a>,
     pub y: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept cl_ldexp_accept_0 {
+            input: r#"func.func @ldexp(%arg0 : f32, %arg1 : i32) -> () {
+  %0 = spirv.CL.ldexp %arg0, %arg1 : f32, i32 -> f32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @ldexp(%arg0: f32, %arg1: i32) {
+    %0 = spirv.CL.ldexp %arg0, %arg1 : f32, i32 -> f32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32, i32) -> (), sym_name = "ldexp"}> ({
+  ^bb0(%arg0: f32, %arg1: i32):
+    %0 = "spirv.CL.ldexp"(%arg0, %arg1) : (f32, i32) -> f32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept cl_ldexp_accept_1 {
+            input: r#"func.func @ldexp_vec(%arg0 : vector<3xf32>, %arg1 : vector<3xi32>) -> () {
+  %0 = spirv.CL.ldexp %arg0, %arg1 : vector<3xf32>, vector<3xi32> -> vector<3xf32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @ldexp_vec(%arg0: vector<3xf32>, %arg1: vector<3xi32>) {
+    %0 = spirv.CL.ldexp %arg0, %arg1 : vector<3xf32>, vector<3xi32> -> vector<3xf32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<3xf32>, vector<3xi32>) -> (), sym_name = "ldexp_vec"}> ({
+  ^bb0(%arg0: vector<3xf32>, %arg1: vector<3xi32>):
+    %0 = "spirv.CL.ldexp"(%arg0, %arg1) : (vector<3xf32>, vector<3xi32>) -> vector<3xf32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify cl_ldexp_reject_verify_2 {
+            input: r#"func.func @ldexp_wrong_type_scalar(%arg0 : f32, %arg1 : vector<2xi32>) -> () {
+  %0 = spirv.CL.ldexp %arg0, %arg1 : f32, vector<2xi32> -> f32
+  return
+}
+"#,
+            error: r#"'spirv.CL.ldexp' op operands must both be scalars or vectors"#,
+        }
+        reject_verify cl_ldexp_reject_verify_3 {
+            input: r#"func.func @ldexp_wrong_type_vec_1(%arg0 : vector<3xf32>, %arg1 : i32) -> () {
+  %0 = spirv.CL.ldexp %arg0, %arg1 : vector<3xf32>, i32 -> vector<3xf32>
+  return
+}
+"#,
+            error: r#"'spirv.CL.ldexp' op operands must both be scalars or vectors"#,
+        }
+    }
+}

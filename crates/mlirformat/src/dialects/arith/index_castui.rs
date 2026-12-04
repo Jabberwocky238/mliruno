@@ -9,3 +9,86 @@ pub struct IndexCastUI<'a> {
     pub in_ty: Type<'a>,
     pub out: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept index_castui_accept_0 {
+            input: r#"func.func @index_castui_nneg(%arg0: i1) {
+  %0 = arith.index_castui %arg0 nneg : i1 to index
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @index_castui_nneg(%arg0: i1) {
+    %0 = arith.index_castui %arg0 nneg : i1 to index
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i1) -> (), sym_name = "index_castui_nneg"}> ({
+  ^bb0(%arg0: i1):
+    %0 = "arith.index_castui"(%arg0) <{nonNeg}> : (i1) -> index
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept index_castui_accept_1 {
+            input: r#"func.func @index_castui_nneg_not_set(%arg0: i1) {
+  %0 = arith.index_castui %arg0 : i1 to index
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @index_castui_nneg_not_set(%arg0: i1) {
+    %0 = arith.index_castui %arg0 : i1 to index
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i1) -> (), sym_name = "index_castui_nneg_not_set"}> ({
+  ^bb0(%arg0: i1):
+    %0 = "arith.index_castui"(%arg0) : (i1) -> index
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept index_castui_accept_2 {
+            input: r#"func.func @index_castui(%arg0: index, %arg1: i1) {
+  %0 = arith.index_castui %arg0: index to i1
+  %1 = arith.index_castui %arg1: i1 to index
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @index_castui(%arg0: index, %arg1: i1) {
+    %0 = arith.index_castui %arg0 : index to i1
+    %1 = arith.index_castui %arg1 : i1 to index
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index, i1) -> (), sym_name = "index_castui"}> ({
+  ^bb0(%arg0: index, %arg1: i1):
+    %0 = "arith.index_castui"(%arg0) : (index) -> i1
+    %1 = "arith.index_castui"(%arg1) : (i1) -> index
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

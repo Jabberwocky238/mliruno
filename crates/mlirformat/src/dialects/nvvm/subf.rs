@@ -26,3 +26,51 @@ pub struct SubFOp<'a> {
     pub ftz: Option<Attribute<'a>>,
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept subf_accept_0 {
+            input: r#"llvm.func @subf_canonicalize(%arg0 : f32, %arg1 : f32) -> f32 {
+  %0 = nvvm.subf %arg0, %arg1 : f32
+  llvm.return %0 : f32
+}
+"#,
+            custom: r#"module {
+  llvm.func @subf_canonicalize(%arg0: f32, %arg1: f32) -> f32 {
+    %0 = nvvm.subf %arg0, %arg1 : f32
+    llvm.return %0 : f32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<f32 (f32, f32)>, linkage = #llvm.linkage<external>, sym_name = "subf_canonicalize", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: f32, %arg1: f32):
+    %0 = "nvvm.subf"(%arg0, %arg1) <{ftz = false, rnd = #nvvm.fp_rnd_mode<none>, sat = #nvvm.sat_mode<none>}> : (f32, f32) -> f32
+    "llvm.return"(%0) : (f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify subf_reject_verify_1 {
+            input: r#"llvm.func @subf_invalid_f16_ftz_no_sat(%a : f16, %b : f16) -> f16 {
+  %f1 = nvvm.subf %a, %b {ftz=true} : f16
+  llvm.return %f1 : f16
+}
+"#,
+            error: r#"'nvvm.subf' op FTZ with no saturation is not supported for f16 and vector<2xf16> additions/subtractions"#,
+        }
+        reject_verify subf_reject_verify_2 {
+            input: r#"llvm.func @subf_invalid_f16_rnd_mode(%a : f16, %b : f16) -> f16 {
+  %f1 = nvvm.subf %a, %b {rnd = #nvvm.fp_rnd_mode<rm>} : f16
+  llvm.return %f1 : f16
+}
+"#,
+            error: r#"'nvvm.subf' op only RN rounding mode is supported for f16 and vector<2xf16> additions/subtractions"#,
+        }
+    }
+}

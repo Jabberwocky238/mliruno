@@ -34,3 +34,71 @@ pub struct GLFrexpStructOp<'a> {
     pub operand_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept gl_frexpstruct_accept_0 {
+            input: r#"func.func @frexp_struct(%arg0 : f32) -> () {
+  %2 = spirv.GL.FrexpStruct %arg0 : f32 -> !spirv.struct<(f32, i32)>
+  return
+}
+
+func.func @frexp_struct_64(%arg0 : f64) -> () {
+  %2 = spirv.GL.FrexpStruct %arg0 : f64 -> !spirv.struct<(f64, i32)>
+  return
+}
+
+func.func @frexp_struct_vec(%arg0 : vector<3xf32>) -> () {
+  %2 = spirv.GL.FrexpStruct %arg0 : vector<3xf32> -> !spirv.struct<(vector<3xf32>, vector<3xi32>)>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @frexp_struct(%arg0: f32) {
+    %0 = spirv.GL.FrexpStruct %arg0 : f32 -> !spirv.struct<(f32, i32)>
+    return
+  }
+  func.func @frexp_struct_64(%arg0: f64) {
+    %0 = spirv.GL.FrexpStruct %arg0 : f64 -> !spirv.struct<(f64, i32)>
+    return
+  }
+  func.func @frexp_struct_vec(%arg0: vector<3xf32>) {
+    %0 = spirv.GL.FrexpStruct %arg0 : vector<3xf32> -> !spirv.struct<(vector<3xf32>, vector<3xi32>)>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32) -> (), sym_name = "frexp_struct"}> ({
+  ^bb0(%arg2: f32):
+    %2 = "spirv.GL.FrexpStruct"(%arg2) : (f32) -> !spirv.struct<(f32, i32)>
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (f64) -> (), sym_name = "frexp_struct_64"}> ({
+  ^bb0(%arg1: f64):
+    %1 = "spirv.GL.FrexpStruct"(%arg1) : (f64) -> !spirv.struct<(f64, i32)>
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<3xf32>) -> (), sym_name = "frexp_struct_vec"}> ({
+  ^bb0(%arg0: vector<3xf32>):
+    %0 = "spirv.GL.FrexpStruct"(%arg0) : (vector<3xf32>) -> !spirv.struct<(vector<3xf32>, vector<3xi32>)>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify gl_frexpstruct_reject_verify_1 {
+            input: r#"func.func @frexp_struct_wrong_type(%arg0 : i32) -> () {
+  %2 = spirv.GL.FrexpStruct %arg0 : i32 -> !spirv.struct<(i32, i32)>
+  return
+}
+"#,
+            error: r#"'spirv.GL.FrexpStruct' op operand #0 must be 16/32/64-bit float or fixed-length vector of 16/32/64-bit float values of length 2/3/4/8/16 of ranks 1, but got 'i32'"#,
+        }
+    }
+}

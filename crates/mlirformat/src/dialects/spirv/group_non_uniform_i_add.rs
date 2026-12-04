@@ -43,3 +43,68 @@ pub struct GroupNonUniformIAddOp<'a> {
     pub cluster_size_ty: Vec<Type<'a>>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept groupnonuniformiadd_accept_0 {
+            input: r#"func.func @group_non_uniform_iadd_reduce(%val: i32) -> i32 {
+  %0 = spirv.GroupNonUniformIAdd <Workgroup> <Reduce> %val : i32 -> i32
+  return %0: i32
+}
+
+func.func @group_non_uniform_iadd_clustered_reduce(%val: vector<2xi32>) -> vector<2xi32> {
+  %four = spirv.Constant 4 : i32
+  %0 = spirv.GroupNonUniformIAdd <Workgroup> <ClusteredReduce> %val cluster_size(%four) : vector<2xi32>, i32 -> vector<2xi32>
+  return %0: vector<2xi32>
+}
+"#,
+            custom: r#"module {
+  func.func @group_non_uniform_iadd_reduce(%arg0: i32) -> i32 {
+    %0 = spirv.GroupNonUniformIAdd <Workgroup> <Reduce> %arg0 : i32 -> i32
+    return %0 : i32
+  }
+  func.func @group_non_uniform_iadd_clustered_reduce(%arg0: vector<2xi32>) -> vector<2xi32> {
+    %cst4_i32 = spirv.Constant 4 : i32
+    %0 = spirv.GroupNonUniformIAdd <Workgroup> <ClusteredReduce> %arg0 cluster_size(%cst4_i32) : vector<2xi32>, i32 -> vector<2xi32>
+    return %0 : vector<2xi32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32) -> i32, sym_name = "group_non_uniform_iadd_reduce"}> ({
+  ^bb0(%arg1: i32):
+    %2 = "spirv.GroupNonUniformIAdd"(%arg1) <{execution_scope = #spirv.scope<Workgroup>, group_operation = #spirv.group_operation<Reduce>}> : (i32) -> i32
+    "func.return"(%2) : (i32) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<2xi32>) -> vector<2xi32>, sym_name = "group_non_uniform_iadd_clustered_reduce"}> ({
+  ^bb0(%arg0: vector<2xi32>):
+    %0 = "spirv.Constant"() <{value = 4 : i32}> : () -> i32
+    %1 = "spirv.GroupNonUniformIAdd"(%arg0, %0) <{execution_scope = #spirv.scope<Workgroup>, group_operation = #spirv.group_operation<ClusteredReduce>}> : (vector<2xi32>, i32) -> vector<2xi32>
+    "func.return"(%1) : (vector<2xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify groupnonuniformiadd_reject_verify_1 {
+            input: r#"func.func @group_non_uniform_iadd_reduce(%val: i32) -> i32 {
+  %0 = spirv.GroupNonUniformIAdd <Device> <Reduce> %val : i32 -> i32
+  return %0: i32
+}
+"#,
+            error: r#"'spirv.GroupNonUniformIAdd' op failed to verify that execution_scope must be 'Workgroup' or 'Subgroup'"#,
+        }
+        reject_verify groupnonuniformiadd_reject_verify_2 {
+            input: r#"func.func @group_non_uniform_iadd_clustered_reduce(%val: vector<2xi32>) -> vector<2xi32> {
+  %0 = spirv.GroupNonUniformIAdd <Workgroup> <ClusteredReduce> %val : vector<2xi32> -> vector<2xi32>
+  return %0: vector<2xi32>
+}
+"#,
+            error: r#"'spirv.GroupNonUniformIAdd' op cluster size operand must be provided for 'ClusteredReduce' group operation"#,
+        }
+    }
+}

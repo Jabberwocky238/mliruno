@@ -36,3 +36,83 @@ pub struct InsertOp<'a> {
     pub dynamic_position_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept insert_accept_0 {
+            input: r#"func.func @insert(%arg0 : vector<4xf32>, %arg1: f32) -> vector<4xf32> {
+  %1 = vector.insert %arg1, %arg0[2] : f32 into vector<4xf32>
+  return %1: vector<4xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @insert(%arg0: vector<4xf32>, %arg1: f32) -> vector<4xf32> {
+    %0 = vector.insert %arg1, %arg0 [2] : f32 into vector<4xf32>
+    return %0 : vector<4xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<4xf32>, f32) -> vector<4xf32>, sym_name = "insert"}> ({
+  ^bb0(%arg0: vector<4xf32>, %arg1: f32):
+    %0 = "vector.insert"(%arg1, %arg0) <{static_position = array<i64: 2>}> : (f32, vector<4xf32>) -> vector<4xf32>
+    "func.return"(%0) : (vector<4xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept insert_accept_1 {
+            input: r#"func.func @insert_scalar_into_vec_0d(%src: f32, %dst: vector<f32>) -> vector<f32> {
+  %0 = vector.insert %src, %dst[] : f32 into vector<f32>
+  return %0 : vector<f32>
+}
+"#,
+            custom: r#"module {
+  func.func @insert_scalar_into_vec_0d(%arg0: f32, %arg1: vector<f32>) -> vector<f32> {
+    %0 = vector.insert %arg0, %arg1 [] : f32 into vector<f32>
+    return %0 : vector<f32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32, vector<f32>) -> vector<f32>, sym_name = "insert_scalar_into_vec_0d"}> ({
+  ^bb0(%arg0: f32, %arg1: vector<f32>):
+    %0 = "vector.insert"(%arg0, %arg1) <{static_position = array<i64>}> : (f32, vector<f32>) -> vector<f32>
+    "func.return"(%0) : (vector<f32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept insert_accept_2 {
+            input: r#"func.func @insert_poison_idx(%arg0 : vector<4xf32>, %arg1: f32) -> vector<4xf32> {
+  %1 = vector.insert %arg1, %arg0[-1] : f32 into vector<4xf32>
+  return %1: vector<4xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @insert_poison_idx(%arg0: vector<4xf32>, %arg1: f32) -> vector<4xf32> {
+    %0 = vector.insert %arg1, %arg0 [-1] : f32 into vector<4xf32>
+    return %0 : vector<4xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<4xf32>, f32) -> vector<4xf32>, sym_name = "insert_poison_idx"}> ({
+  ^bb0(%arg0: vector<4xf32>, %arg1: f32):
+    %0 = "vector.insert"(%arg1, %arg0) <{static_position = array<i64: -1>}> : (f32, vector<4xf32>) -> vector<4xf32>
+    "func.return"(%0) : (vector<4xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

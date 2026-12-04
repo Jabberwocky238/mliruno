@@ -38,3 +38,54 @@ impl Parse for IncludeOp<'_> {
         Self::owned(op, p)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept include_accept_0 {
+            input: r#"func.func @no_extra_semicolon(%arg0: i1) {
+  emitc.if %arg0 {
+    emitc.include "myheader.h"
+    emitc.if %arg0 {
+    }
+    emitc.verbatim "return;"
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @no_extra_semicolon(%arg0: i1) {
+    emitc.if %arg0 {
+      include "myheader.h"
+      if %arg0 {
+      }
+      verbatim "return;"
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i1) -> (), sym_name = "no_extra_semicolon"}> ({
+  ^bb0(%arg0: i1):
+    "emitc.if"(%arg0) ({
+      "emitc.include"() <{include = "myheader.h"}> : () -> ()
+      "emitc.if"(%arg0) ({
+        "emitc.yield"() : () -> ()
+      }, {
+      }) : (i1) -> ()
+      "emitc.verbatim"() <{value = "return;"}> : () -> ()
+      "emitc.yield"() : () -> ()
+    }, {
+    }) : (i1) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

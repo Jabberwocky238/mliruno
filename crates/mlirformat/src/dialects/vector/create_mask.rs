@@ -37,3 +37,83 @@ pub struct CreateMaskOp<'a> {
     pub mask_dim_sizes_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept create_mask_accept_0 {
+            input: r#"func.func @create_mask_0d(%num_elems : index) -> vector<i1> {
+  %v = vector.create_mask %num_elems : vector<i1>
+  return %v: vector<i1>
+}
+"#,
+            custom: r#"module {
+  func.func @create_mask_0d(%arg0: index) -> vector<i1> {
+    %0 = vector.create_mask %arg0 : vector<i1>
+    return %0 : vector<i1>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index) -> vector<i1>, sym_name = "create_mask_0d"}> ({
+  ^bb0(%arg0: index):
+    %0 = "vector.create_mask"(%arg0) : (index) -> vector<i1>
+    "func.return"(%0) : (vector<i1>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept create_mask_accept_1 {
+            input: r#"func.func @create_mask_1d(%num_elems : index) -> vector<4xi1> {
+  %v = vector.create_mask %num_elems : vector<4xi1>
+  return %v: vector<4xi1>
+}
+"#,
+            custom: r#"module {
+  func.func @create_mask_1d(%arg0: index) -> vector<4xi1> {
+    %0 = vector.create_mask %arg0 : vector<4xi1>
+    return %0 : vector<4xi1>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index) -> vector<4xi1>, sym_name = "create_mask_1d"}> ({
+  ^bb0(%arg0: index):
+    %0 = "vector.create_mask"(%arg0) : (index) -> vector<4xi1>
+    "func.return"(%0) : (vector<4xi1>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept create_mask_accept_2 {
+            input: r#"func.func @create_mask_1d_scalable(%num_elems : index) -> vector<[4]xi1> {
+  %v = vector.create_mask %num_elems : vector<[4]xi1>
+  return %v: vector<[4]xi1>
+}
+"#,
+            custom: r#"module {
+  func.func @create_mask_1d_scalable(%arg0: index) -> vector<[4]xi1> {
+    %0 = vector.create_mask %arg0 : vector<[4]xi1>
+    return %0 : vector<[4]xi1>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index) -> vector<[4]xi1>, sym_name = "create_mask_1d_scalable"}> ({
+  ^bb0(%arg0: index):
+    %0 = "vector.create_mask"(%arg0) : (index) -> vector<[4]xi1>
+    "func.return"(%0) : (vector<[4]xi1>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

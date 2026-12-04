@@ -38,3 +38,114 @@ pub struct BitcastOp<'a> {
     pub operand_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept bitcast_accept_0 {
+            input: r#"func.func @convert_bitcast_roundtip(%arg0 : i64) -> i64 {
+  %0 = spirv.Bitcast %arg0 : i64 to f64
+  %1 = spirv.Bitcast %0 : f64 to i64
+  spirv.ReturnValue %1 : i64
+}
+"#,
+            custom: r#"module {
+  func.func @convert_bitcast_roundtip(%arg0: i64) -> i64 {
+    %0 = spirv.Bitcast %arg0 : i64 to f64
+    %1 = spirv.Bitcast %0 : f64 to i64
+    spirv.ReturnValue %1 : i64
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i64) -> i64, sym_name = "convert_bitcast_roundtip"}> ({
+  ^bb0(%arg0: i64):
+    %0 = "spirv.Bitcast"(%arg0) : (i64) -> f64
+    %1 = "spirv.Bitcast"(%0) : (f64) -> i64
+    "spirv.ReturnValue"(%1) : (i64) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept bitcast_accept_1 {
+            input: r#"func.func @convert_bitcast_full(%arg0 : vector<2xf32>) -> f64 {
+  %0 = spirv.Bitcast %arg0 : vector<2xf32> to vector<2xi32>
+  %1 = spirv.Bitcast %0 : vector<2xi32> to i64
+  %2 = spirv.Bitcast %1 : i64 to f64
+  spirv.ReturnValue %2 : f64
+}
+"#,
+            custom: r#"module {
+  func.func @convert_bitcast_full(%arg0: vector<2xf32>) -> f64 {
+    %0 = spirv.Bitcast %arg0 : vector<2xf32> to vector<2xi32>
+    %1 = spirv.Bitcast %0 : vector<2xi32> to i64
+    %2 = spirv.Bitcast %1 : i64 to f64
+    spirv.ReturnValue %2 : f64
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<2xf32>) -> f64, sym_name = "convert_bitcast_full"}> ({
+  ^bb0(%arg0: vector<2xf32>):
+    %0 = "spirv.Bitcast"(%arg0) : (vector<2xf32>) -> vector<2xi32>
+    %1 = "spirv.Bitcast"(%0) : (vector<2xi32>) -> i64
+    %2 = "spirv.Bitcast"(%1) : (i64) -> f64
+    "spirv.ReturnValue"(%2) : (f64) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept bitcast_accept_2 {
+            input: r#"func.func @convert_bitcast_multi_use(%arg0 : vector<2xf32>, %arg1 : !spirv.ptr<i64, Uniform>) -> f64 {
+  %0 = spirv.Bitcast %arg0 : vector<2xf32> to i64
+  %1 = spirv.Bitcast %0 : i64 to f64
+  spirv.Store "Uniform" %arg1, %0 : i64
+  spirv.ReturnValue %1 : f64
+}
+"#,
+            custom: r#"module {
+  func.func @convert_bitcast_multi_use(%arg0: vector<2xf32>, %arg1: !spirv.ptr<i64, Uniform>) -> f64 {
+    %0 = spirv.Bitcast %arg0 : vector<2xf32> to i64
+    %1 = spirv.Bitcast %0 : i64 to f64
+    spirv.Store "Uniform" %arg1, %0 : i64
+    spirv.ReturnValue %1 : f64
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<2xf32>, !spirv.ptr<i64, Uniform>) -> f64, sym_name = "convert_bitcast_multi_use"}> ({
+  ^bb0(%arg0: vector<2xf32>, %arg1: !spirv.ptr<i64, Uniform>):
+    %0 = "spirv.Bitcast"(%arg0) : (vector<2xf32>) -> i64
+    %1 = "spirv.Bitcast"(%0) : (i64) -> f64
+    "spirv.Store"(%arg1, %0) : (!spirv.ptr<i64, Uniform>, i64) -> ()
+    "spirv.ReturnValue"(%1) : (f64) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify bitcast_reject_verify_3 {
+            input: r#"func.func @cast1(%arg0 : f32) {
+  %0 = spirv.Bitcast %arg0 : f32 to i64
+  return
+}
+"#,
+            error: r#"'spirv.Bitcast' op mismatch in result type bitwidth 64 and operand type bitwidth 32"#,
+        }
+        reject_verify bitcast_reject_verify_4 {
+            input: r#"func.func @cast1(%arg0 : vector<2xf32>) {
+  %0 = spirv.Bitcast %arg0 : vector<2xf32> to vector<3xf32>
+  return
+}
+"#,
+            error: r#"'spirv.Bitcast' op mismatch in result type bitwidth 96 and operand type bitwidth 64"#,
+        }
+    }
+}

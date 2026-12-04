@@ -47,3 +47,83 @@ pub struct ToElementsOp<'a> {
     #[dtype(el = source_ty)]
     pub elements: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept to_elements_accept_0 {
+            input: r#"func.func @to_elements_1d(%arg0: vector<2xf32>) -> (f32, f32) {
+  %0:2 = vector.to_elements %arg0 : vector<2xf32>
+  return %0#0, %0#1 : f32, f32
+}
+"#,
+            custom: r#"module {
+  func.func @to_elements_1d(%arg0: vector<2xf32>) -> (f32, f32) {
+    %0:2 = vector.to_elements %arg0 : vector<2xf32>
+    return %0#0, %0#1 : f32, f32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<2xf32>) -> (f32, f32), sym_name = "to_elements_1d"}> ({
+  ^bb0(%arg0: vector<2xf32>):
+    %0:2 = "vector.to_elements"(%arg0) : (vector<2xf32>) -> (f32, f32)
+    "func.return"(%0#0, %0#1) : (f32, f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept to_elements_accept_1 {
+            input: r#"func.func @to_elements_dead_elements(%a: vector<4xf32>) -> (f32, f32) {
+  %0:4 = vector.to_elements %a : vector<4xf32>
+  return %0#1, %0#3 : f32, f32
+}
+"#,
+            custom: r#"module {
+  func.func @to_elements_dead_elements(%arg0: vector<4xf32>) -> (f32, f32) {
+    %0:4 = vector.to_elements %arg0 : vector<4xf32>
+    return %0#1, %0#3 : f32, f32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<4xf32>) -> (f32, f32), sym_name = "to_elements_dead_elements"}> ({
+  ^bb0(%arg0: vector<4xf32>):
+    %0:4 = "vector.to_elements"(%arg0) : (vector<4xf32>) -> (f32, f32, f32, f32)
+    "func.return"(%0#1, %0#3) : (f32, f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept to_elements_accept_2 {
+            input: r#"func.func @negative_unroll_to_elements_1d(%arg0: vector<2xf32>) -> (f32, f32) {
+  %0:2 = vector.to_elements %arg0 : vector<2xf32>
+  return %0#0, %0#1 : f32, f32
+}
+"#,
+            custom: r#"module {
+  func.func @negative_unroll_to_elements_1d(%arg0: vector<2xf32>) -> (f32, f32) {
+    %0:2 = vector.to_elements %arg0 : vector<2xf32>
+    return %0#0, %0#1 : f32, f32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<2xf32>) -> (f32, f32), sym_name = "negative_unroll_to_elements_1d"}> ({
+  ^bb0(%arg0: vector<2xf32>):
+    %0:2 = "vector.to_elements"(%arg0) : (vector<2xf32>) -> (f32, f32)
+    "func.return"(%0#0, %0#1) : (f32, f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

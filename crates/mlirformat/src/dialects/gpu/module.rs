@@ -48,3 +48,74 @@ pub struct GPUModuleOp<'a> {
     #[region(name = "bodyRegion")]
     pub body_region: RegionId,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept module_accept_0 {
+            input: r#"gpu.module @xevm_module [#xevm.target<O = 3, chip = "pvc">]{
+}
+"#,
+            custom: r#"module {
+  gpu.module @xevm_module [#xevm.target<O = 3, chip = "pvc">] {
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "xevm_module", targets = [#xevm.target<O = 3, chip = "pvc">]}> ({
+  ^bb0:
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept module_accept_1 {
+            input: r#"gpu.module @kernels {
+  gpu.func @foo() kernel {
+    gpu.return
+  }
+}
+"#,
+            custom: r#"module {
+  gpu.module @kernels {
+    gpu.func @foo() kernel {
+      gpu.return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "kernels"}> ({
+    "gpu.func"() <{function_type = () -> (), kernel}> ({
+      "gpu.return"() : () -> ()
+    }) {sym_name = "foo"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept module_accept_2 {
+            input: r#"gpu.module @test_custom_data_layout attributes {llvm.data_layout = "e"} {
+
+}
+"#,
+            custom: r#"module {
+  gpu.module @test_custom_data_layout attributes {llvm.data_layout = "e"} {
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "test_custom_data_layout"}> ({
+  ^bb0:
+  }) {llvm.data_layout = "e"} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

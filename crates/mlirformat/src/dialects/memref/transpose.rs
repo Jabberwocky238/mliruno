@@ -43,3 +43,93 @@ impl Parse for TransposeOp<'_> {
         Self::owned(op, p)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept transpose_accept_0 {
+            input: r#"func.func @transpose(%arg0: memref<?x?x?xf32, strided<[?, ?, 1], offset: ?>>) {
+  %0 = memref.transpose %arg0 (i, j, k) -> (k, i, j) : memref<?x?x?xf32, strided<[?, ?, 1], offset: ?>> to memref<?x?x?xf32, strided<[1, ?, ?], offset: ?>>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @transpose(%arg0: memref<?x?x?xf32, strided<[?, ?, 1], offset: ?>>) {
+    %transpose = memref.transpose %arg0 (d0, d1, d2) -> (d2, d0, d1) : memref<?x?x?xf32, strided<[?, ?, 1], offset: ?>> to memref<?x?x?xf32, strided<[1, ?, ?], offset: ?>>
+    return
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2) -> (d2, d0, d1)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (memref<?x?x?xf32, strided<[?, ?, 1], offset: ?>>) -> (), sym_name = "transpose"}> ({
+  ^bb0(%arg0: memref<?x?x?xf32, strided<[?, ?, 1], offset: ?>>):
+    %0 = "memref.transpose"(%arg0) <{permutation = #map}> : (memref<?x?x?xf32, strided<[?, ?, 1], offset: ?>>) -> memref<?x?x?xf32, strided<[1, ?, ?], offset: ?>>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transpose_accept_1 {
+            input: r#"func.func @memref_transpose(%arg0: memref<?x?x?xf32, strided<[?, ?, 1], offset: ?>>) {
+  %0 = memref.transpose %arg0 (i, j, k) -> (k, j, i) : memref<?x?x?xf32, strided<[?, ?, 1], offset: ?>> to memref<?x?x?xf32, strided<[1, ?, ?], offset: ?>>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @memref_transpose(%arg0: memref<?x?x?xf32, strided<[?, ?, 1], offset: ?>>) {
+    %transpose = memref.transpose %arg0 (d0, d1, d2) -> (d2, d1, d0) : memref<?x?x?xf32, strided<[?, ?, 1], offset: ?>> to memref<?x?x?xf32, strided<[1, ?, ?], offset: ?>>
+    return
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2) -> (d2, d1, d0)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (memref<?x?x?xf32, strided<[?, ?, 1], offset: ?>>) -> (), sym_name = "memref_transpose"}> ({
+  ^bb0(%arg0: memref<?x?x?xf32, strided<[?, ?, 1], offset: ?>>):
+    %0 = "memref.transpose"(%arg0) <{permutation = #map}> : (memref<?x?x?xf32, strided<[?, ?, 1], offset: ?>>) -> memref<?x?x?xf32, strided<[1, ?, ?], offset: ?>>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transpose_accept_2 {
+            input: r#"#transpose_map = affine_map<(d0, d1)[s0] -> (d0 + d1 * s0)>
+
+func.func @cannot_fold_transpose_cast(%arg0: memref<?x4xf32>) -> memref<?x?xf32, #transpose_map> {
+    %cast = memref.cast %arg0 : memref<?x4xf32> to memref<?x?xf32>
+    %transpose = memref.transpose %cast (d0, d1) -> (d1, d0) : memref<?x?xf32> to memref<?x?xf32, #transpose_map>
+    return %transpose : memref<?x?xf32, #transpose_map>
+}
+"#,
+            custom: r#"#map = affine_map<(d0, d1)[s0] -> (d0 + d1 * s0)>
+module {
+  func.func @cannot_fold_transpose_cast(%arg0: memref<?x4xf32>) -> memref<?x?xf32, #map> {
+    %cast = memref.cast %arg0 : memref<?x4xf32> to memref<?x?xf32>
+    %transpose = memref.transpose %cast (d0, d1) -> (d1, d0) : memref<?x?xf32> to memref<?x?xf32, #map>
+    return %transpose : memref<?x?xf32, #map>
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1)[s0] -> (d0 + d1 * s0)>
+#map1 = affine_map<(d0, d1) -> (d1, d0)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (memref<?x4xf32>) -> memref<?x?xf32, #map>, sym_name = "cannot_fold_transpose_cast"}> ({
+  ^bb0(%arg0: memref<?x4xf32>):
+    %0 = "memref.cast"(%arg0) : (memref<?x4xf32>) -> memref<?x?xf32>
+    %1 = "memref.transpose"(%0) <{permutation = #map1}> : (memref<?x?xf32>) -> memref<?x?xf32, #map>
+    "func.return"(%1) : (memref<?x?xf32, #map>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

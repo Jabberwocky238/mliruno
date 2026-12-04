@@ -56,3 +56,52 @@ pub struct SelectOp<'a> {
     pub region: RegionId,
     pub output: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept select_accept_0 {
+            input: r#"#SparseMatrix = #sparse_tensor.encoding<{map = (d0, d1) -> (d0 : compressed, d1 : compressed)}>
+
+func.func @sparse_select(%arg0: f64) -> f64 {
+  %cf0 = arith.constant 0.0 : f64
+  %r = sparse_tensor.select %arg0 : f64 {
+      ^bb0(%x: f64):
+        %cmp = arith.cmpf "ogt", %x, %cf0 : f64
+        sparse_tensor.yield %cmp : i1
+    }
+  return %r : f64
+}
+"#,
+            custom: r#"module {
+  func.func @sparse_select(%arg0: f64) -> f64 {
+    %cst = arith.constant 0.000000e+00 : f64
+    %0 = sparse_tensor.select %arg0 : f64 {
+    ^bb0(%arg1: f64):
+      %1 = arith.cmpf ogt, %arg1, %cst : f64
+      sparse_tensor.yield %1 : i1
+    }
+    return %0 : f64
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f64) -> f64, sym_name = "sparse_select"}> ({
+  ^bb0(%arg0: f64):
+    %0 = "arith.constant"() <{value = 0.000000e+00 : f64}> : () -> f64
+    %1 = "sparse_tensor.select"(%arg0) ({
+    ^bb0(%arg1: f64):
+      %2 = "arith.cmpf"(%arg1, %0) <{fastmath = #arith.fastmath<none>, predicate = 2 : i64}> : (f64, f64) -> i1
+      "sparse_tensor.yield"(%2) : (i1) -> ()
+    }) : (f64) -> f64
+    "func.return"(%1) : (f64) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

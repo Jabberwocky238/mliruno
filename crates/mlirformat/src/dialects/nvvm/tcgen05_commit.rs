@@ -24,3 +24,73 @@ pub struct Tcgen05CommitOp<'a> {
     #[dtype(is = i16)]
     pub multicast_mask_ty: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept tcgen05_commit_accept_0 {
+            input: r#"llvm.func @llvm_nvvm_tcgen05_commit_generic(%barrier : !llvm.ptr, %cta_mask : i16) {
+  nvvm.tcgen05.commit %barrier : !llvm.ptr
+
+  nvvm.tcgen05.commit %barrier {group = #nvvm.cta_group<cta_2>} : !llvm.ptr
+
+  nvvm.tcgen05.commit %barrier, multicast_mask = %cta_mask : !llvm.ptr, i16
+
+  nvvm.tcgen05.commit %barrier, multicast_mask = %cta_mask {group = #nvvm.cta_group<cta_2>} : !llvm.ptr, i16
+  llvm.return
+}
+
+llvm.func @llvm_nvvm_tcgen05_commit_shared(%barrier : !llvm.ptr<3>, %cta_mask : i16) {
+  nvvm.tcgen05.commit %barrier : !llvm.ptr<3>
+
+  nvvm.tcgen05.commit %barrier {group = #nvvm.cta_group<cta_2>} : !llvm.ptr<3>
+
+  nvvm.tcgen05.commit %barrier, multicast_mask = %cta_mask : !llvm.ptr<3>, i16
+
+  nvvm.tcgen05.commit %barrier, multicast_mask = %cta_mask {group = #nvvm.cta_group<cta_2>} : !llvm.ptr<3>, i16
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @llvm_nvvm_tcgen05_commit_generic(%arg0: !llvm.ptr, %arg1: i16) {
+    nvvm.tcgen05.commit %arg0 : !llvm.ptr
+    nvvm.tcgen05.commit %arg0 {group = #nvvm.cta_group<cta_2>} : !llvm.ptr
+    nvvm.tcgen05.commit %arg0, multicast_mask = %arg1 : !llvm.ptr, i16
+    nvvm.tcgen05.commit %arg0, multicast_mask = %arg1 {group = #nvvm.cta_group<cta_2>} : !llvm.ptr, i16
+    llvm.return
+  }
+  llvm.func @llvm_nvvm_tcgen05_commit_shared(%arg0: !llvm.ptr<3>, %arg1: i16) {
+    nvvm.tcgen05.commit %arg0 : !llvm.ptr<3>
+    nvvm.tcgen05.commit %arg0 {group = #nvvm.cta_group<cta_2>} : !llvm.ptr<3>
+    nvvm.tcgen05.commit %arg0, multicast_mask = %arg1 : !llvm.ptr<3>, i16
+    nvvm.tcgen05.commit %arg0, multicast_mask = %arg1 {group = #nvvm.cta_group<cta_2>} : !llvm.ptr<3>, i16
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr, i16)>, linkage = #llvm.linkage<external>, sym_name = "llvm_nvvm_tcgen05_commit_generic", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg2: !llvm.ptr, %arg3: i16):
+    "nvvm.tcgen05.commit"(%arg2) <{group = #nvvm.cta_group<cta_1>}> : (!llvm.ptr) -> ()
+    "nvvm.tcgen05.commit"(%arg2) <{group = #nvvm.cta_group<cta_2>}> : (!llvm.ptr) -> ()
+    "nvvm.tcgen05.commit"(%arg2, %arg3) <{group = #nvvm.cta_group<cta_1>}> : (!llvm.ptr, i16) -> ()
+    "nvvm.tcgen05.commit"(%arg2, %arg3) <{group = #nvvm.cta_group<cta_2>}> : (!llvm.ptr, i16) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr<3>, i16)>, linkage = #llvm.linkage<external>, sym_name = "llvm_nvvm_tcgen05_commit_shared", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr<3>, %arg1: i16):
+    "nvvm.tcgen05.commit"(%arg0) <{group = #nvvm.cta_group<cta_1>}> : (!llvm.ptr<3>) -> ()
+    "nvvm.tcgen05.commit"(%arg0) <{group = #nvvm.cta_group<cta_2>}> : (!llvm.ptr<3>) -> ()
+    "nvvm.tcgen05.commit"(%arg0, %arg1) <{group = #nvvm.cta_group<cta_1>}> : (!llvm.ptr<3>, i16) -> ()
+    "nvvm.tcgen05.commit"(%arg0, %arg1) <{group = #nvvm.cta_group<cta_2>}> : (!llvm.ptr<3>, i16) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

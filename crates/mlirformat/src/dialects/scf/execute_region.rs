@@ -38,3 +38,124 @@ impl Parse for ExecuteRegion<'_> {
         Self::owned(op, p)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept execute_region_accept_0 {
+            input: r#"func.func @br(%t: tensor<5xf32>) {
+  %0 = scf.execute_region -> tensor<5xf32> {
+    cf.br ^bb1(%t : tensor<5xf32>)
+  ^bb1(%arg1 : tensor<5xf32>):
+    scf.yield %arg1 : tensor<5xf32>
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @br(%arg0: tensor<5xf32>) {
+    %0 = scf.execute_region -> tensor<5xf32> {
+      cf.br ^bb1(%arg0 : tensor<5xf32>)
+    ^bb1(%1: tensor<5xf32>):  // pred: ^bb0
+      scf.yield %1 : tensor<5xf32>
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<5xf32>) -> (), sym_name = "br"}> ({
+  ^bb0(%arg0: tensor<5xf32>):
+    %0 = "scf.execute_region"() ({
+      "cf.br"(%arg0)[^bb1] : (tensor<5xf32>) -> ()
+    ^bb1(%1: tensor<5xf32>):  // pred: ^bb0
+      "scf.yield"(%1) : (tensor<5xf32>) -> ()
+    }) : () -> tensor<5xf32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept execute_region_accept_1 {
+            input: r#"func.func @op_block_have_dead_arg(%arg0: index, %arg1: index, %arg2: i1) {
+  scf.execute_region {
+    cf.cond_br %arg2, ^bb1(%arg0 : index), ^bb1(%arg1 : index)
+  ^bb1(%0: index):
+      scf.yield
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @op_block_have_dead_arg(%arg0: index, %arg1: index, %arg2: i1) {
+    scf.execute_region {
+      cf.cond_br %arg2, ^bb1(%arg0 : index), ^bb1(%arg1 : index)
+    ^bb1(%0: index):  // 2 preds: ^bb0, ^bb0
+      scf.yield
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index, index, i1) -> (), sym_name = "op_block_have_dead_arg"}> ({
+  ^bb0(%arg0: index, %arg1: index, %arg2: i1):
+    "scf.execute_region"() ({
+      "cf.cond_br"(%arg2, %arg0, %arg1)[^bb1, ^bb1] <{operandSegmentSizes = array<i32: 1, 1, 1>}> : (i1, index, index) -> ()
+    ^bb1(%0: index):  // 2 preds: ^bb0, ^bb0
+      "scf.yield"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept execute_region_accept_2 {
+            input: r#"module {
+  func.func private @foo()->()
+  func.func @no_inline_execute_region_not_canonicalized() {
+    %c = arith.constant 42 : i32
+    %v = scf.execute_region -> i32 no_inline {
+      func.call @foo():()->()
+      scf.yield %c : i32
+    }
+    return
+  }
+}
+"#,
+            custom: r#"module {
+  func.func private @foo()
+  func.func @no_inline_execute_region_not_canonicalized() {
+    %c42_i32 = arith.constant 42 : i32
+    %0 = scf.execute_region -> i32 no_inline {
+      func.call @foo() : () -> ()
+      scf.yield %c42_i32 : i32
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "foo", sym_visibility = "private"}> ({
+  }) : () -> ()
+  "func.func"() <{function_type = () -> (), sym_name = "no_inline_execute_region_not_canonicalized"}> ({
+    %0 = "arith.constant"() <{value = 42 : i32}> : () -> i32
+    %1 = "scf.execute_region"() <{no_inline}> ({
+      "func.call"() <{callee = @foo}> : () -> ()
+      "scf.yield"(%0) : (i32) -> ()
+    }) : () -> i32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

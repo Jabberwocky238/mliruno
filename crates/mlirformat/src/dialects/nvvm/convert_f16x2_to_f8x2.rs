@@ -28,3 +28,72 @@ pub struct ConvertF16x2ToF8x2Op<'a> {
     pub a_ty: Type<'a>,
     pub dst: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept convert_f16x2_to_f8x2_accept_0 {
+            input: r#"llvm.func @convert_f16x2_to_f8x2_e4m3(%src : vector<2xf16>) {
+  %res1 = nvvm.convert.f16x2.to.f8x2 %src : vector<2xf16> -> i16 (f8E4M3FN)
+  %res2 = nvvm.convert.f16x2.to.f8x2 %src {relu = true} : vector<2xf16> -> i16 (f8E4M3FN)
+  llvm.return
+}
+
+llvm.func @convert_f16x2_to_f8x2_e5m2(%src : vector<2xf16>) {
+  %res1 = nvvm.convert.f16x2.to.f8x2 %src : vector<2xf16> -> i16 (f8E5M2)
+  %res2 = nvvm.convert.f16x2.to.f8x2 %src {relu = true} : vector<2xf16> -> i16 (f8E5M2)
+  llvm.return
+}
+
+llvm.func @convert_f16x2_to_f8x2_vector_return(%src : vector<2xf16>) {
+  %res1 = nvvm.convert.f16x2.to.f8x2 %src : vector<2xf16> -> vector<2xi8> (f8E4M3FN)
+  %res2 = nvvm.convert.f16x2.to.f8x2 %src : vector<2xf16> -> vector<2xi8> (f8E5M2)
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @convert_f16x2_to_f8x2_e4m3(%arg0: vector<2xf16>) {
+    %0 = nvvm.convert.f16x2.to.f8x2 %arg0 : vector<2xf16> -> i16(f8E4M3FN)
+    %1 = nvvm.convert.f16x2.to.f8x2 %arg0 {relu = true} : vector<2xf16> -> i16(f8E4M3FN)
+    llvm.return
+  }
+  llvm.func @convert_f16x2_to_f8x2_e5m2(%arg0: vector<2xf16>) {
+    %0 = nvvm.convert.f16x2.to.f8x2 %arg0 : vector<2xf16> -> i16(f8E5M2)
+    %1 = nvvm.convert.f16x2.to.f8x2 %arg0 {relu = true} : vector<2xf16> -> i16(f8E5M2)
+    llvm.return
+  }
+  llvm.func @convert_f16x2_to_f8x2_vector_return(%arg0: vector<2xf16>) {
+    %0 = nvvm.convert.f16x2.to.f8x2 %arg0 : vector<2xf16> -> vector<2xi8>(f8E4M3FN)
+    %1 = nvvm.convert.f16x2.to.f8x2 %arg0 : vector<2xf16> -> vector<2xi8>(f8E5M2)
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (vector<2xf16>)>, linkage = #llvm.linkage<external>, sym_name = "convert_f16x2_to_f8x2_e4m3", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg2: vector<2xf16>):
+    %4 = "nvvm.convert.f16x2.to.f8x2"(%arg2) <{dstTy = f8E4M3FN, relu = false}> : (vector<2xf16>) -> i16
+    %5 = "nvvm.convert.f16x2.to.f8x2"(%arg2) <{dstTy = f8E4M3FN, relu = true}> : (vector<2xf16>) -> i16
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (vector<2xf16>)>, linkage = #llvm.linkage<external>, sym_name = "convert_f16x2_to_f8x2_e5m2", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg1: vector<2xf16>):
+    %2 = "nvvm.convert.f16x2.to.f8x2"(%arg1) <{dstTy = f8E5M2, relu = false}> : (vector<2xf16>) -> i16
+    %3 = "nvvm.convert.f16x2.to.f8x2"(%arg1) <{dstTy = f8E5M2, relu = true}> : (vector<2xf16>) -> i16
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (vector<2xf16>)>, linkage = #llvm.linkage<external>, sym_name = "convert_f16x2_to_f8x2_vector_return", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: vector<2xf16>):
+    %0 = "nvvm.convert.f16x2.to.f8x2"(%arg0) <{dstTy = f8E4M3FN, relu = false}> : (vector<2xf16>) -> vector<2xi8>
+    %1 = "nvvm.convert.f16x2.to.f8x2"(%arg0) <{dstTy = f8E5M2, relu = false}> : (vector<2xf16>) -> vector<2xi8>
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

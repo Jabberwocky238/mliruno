@@ -33,3 +33,49 @@ pub struct GLSmoothStepOp<'a> {
     pub z: ValueId,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept gl_smoothstep_accept_0 {
+            input: r#"func.func @smoothstep_scalar(%edge0 : f32, %edge1 : f32, %x : f32) {
+  %2 = spirv.GL.SmoothStep %edge0, %edge1, %x : f32
+  return
+}
+
+func.func @smoothstep_vector(%edge0 : vector<3xf32>, %edge1 : vector<3xf32>, %x : vector<3xf32>) {
+  %2 = spirv.GL.SmoothStep %edge0, %edge1, %x : vector<3xf32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @smoothstep_scalar(%arg0: f32, %arg1: f32, %arg2: f32) {
+    %0 = spirv.GL.SmoothStep %arg0, %arg1, %arg2 : f32
+    return
+  }
+  func.func @smoothstep_vector(%arg0: vector<3xf32>, %arg1: vector<3xf32>, %arg2: vector<3xf32>) {
+    %0 = spirv.GL.SmoothStep %arg0, %arg1, %arg2 : vector<3xf32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32, f32, f32) -> (), sym_name = "smoothstep_scalar"}> ({
+  ^bb0(%arg3: f32, %arg4: f32, %arg5: f32):
+    %1 = "spirv.GL.SmoothStep"(%arg3, %arg4, %arg5) : (f32, f32, f32) -> f32
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<3xf32>, vector<3xf32>, vector<3xf32>) -> (), sym_name = "smoothstep_vector"}> ({
+  ^bb0(%arg0: vector<3xf32>, %arg1: vector<3xf32>, %arg2: vector<3xf32>):
+    %0 = "spirv.GL.SmoothStep"(%arg0, %arg1, %arg2) : (vector<3xf32>, vector<3xf32>, vector<3xf32>) -> vector<3xf32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

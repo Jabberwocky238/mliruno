@@ -246,3 +246,192 @@ pub struct TosaDialect;
 // the dialect's verification rules (registered with the dialect by MlirOpt::upstream)
 mod _verify;
 pub(crate) use _verify::Tosa as Rules;
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept tosa_combined_0 {
+            input: r#"func.func @test_while_loop(%arg0: tensor<10xi32>, %arg1: tensor<i32>) {
+  %0 = "tosa.const"() {values = dense<0> : tensor<i32>} : () -> tensor<i32>
+  %1:3 = tosa.while_loop (%arg2 = %0, %arg3 = %0, %arg4 = %arg0) : (tensor<i32>, tensor<i32>, tensor<10xi32>) -> (tensor<i32>, tensor<i32>, tensor<10xi32>) {
+    %2 = tosa.greater_equal %arg3, %arg1 : (tensor<i32>, tensor<i32>) -> tensor<i1>
+    %3 = tosa.logical_not %2 : (tensor<i1>) -> tensor<i1>
+    tosa.yield %3 : tensor<i1>
+  } do {
+  ^bb0(%arg2: tensor<i32>, %arg3: tensor<i32>, %arg4: tensor<10xi32>):
+    %2 = "tosa.const"() {values = dense<1> : tensor<i32>} : () -> tensor<i32>
+    %3 = tosa.add %arg3, %2 : (tensor<i32>, tensor<i32>) -> tensor<i32>
+    %7 = tosa.const_shape {values = dense<[1]> : tensor<1xindex>} : () -> !tosa.shape<1>
+    %4 = tosa.reshape %2, %7 : (tensor<i32>, !tosa.shape<1>) -> tensor<1xi32>
+    %5 = tosa.add %arg4, %4 : (tensor<10xi32>, tensor<1xi32>) -> tensor<10xi32>
+    %6 = tosa.add %arg2, %2 : (tensor<i32>, tensor<i32>) -> tensor<i32>
+    tosa.yield %6, %3, %5 : tensor<i32>, tensor<i32>, tensor<10xi32>
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @test_while_loop(%arg0: tensor<10xi32>, %arg1: tensor<i32>) {
+    %0 = "tosa.const"() <{values = dense<0> : tensor<i32>}> : () -> tensor<i32>
+    %1:3 = tosa.while_loop (%arg2 = %0, %arg3 = %0, %arg4 = %arg0) : (tensor<i32>, tensor<i32>, tensor<10xi32>) -> (tensor<i32>, tensor<i32>, tensor<10xi32>) {
+      %2 = tosa.greater_equal %arg3, %arg1 : (tensor<i32>, tensor<i32>) -> tensor<i1>
+      %3 = tosa.logical_not %2 : (tensor<i1>) -> tensor<i1>
+      tosa.yield %3 : tensor<i1>
+    } do {
+    ^bb0(%arg2: tensor<i32>, %arg3: tensor<i32>, %arg4: tensor<10xi32>):
+      %2 = "tosa.const"() <{values = dense<1> : tensor<i32>}> : () -> tensor<i32>
+      %3 = tosa.add %arg3, %2 : (tensor<i32>, tensor<i32>) -> tensor<i32>
+      %4 = tosa.const_shape  {values = dense<1> : tensor<1xindex>} : () -> !tosa.shape<1>
+      %5 = tosa.reshape %2, %4 : (tensor<i32>, !tosa.shape<1>) -> tensor<1xi32>
+      %6 = tosa.add %arg4, %5 : (tensor<10xi32>, tensor<1xi32>) -> tensor<10xi32>
+      %7 = tosa.add %arg2, %2 : (tensor<i32>, tensor<i32>) -> tensor<i32>
+      tosa.yield %7, %3, %6 : tensor<i32>, tensor<i32>, tensor<10xi32>
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<10xi32>, tensor<i32>) -> (), sym_name = "test_while_loop"}> ({
+  ^bb0(%arg0: tensor<10xi32>, %arg1: tensor<i32>):
+    %0 = "tosa.const"() <{values = dense<0> : tensor<i32>}> : () -> tensor<i32>
+    %1:3 = "tosa.while_loop"(%0, %0, %arg0) ({
+    ^bb0(%arg5: tensor<i32>, %arg6: tensor<i32>, %arg7: tensor<10xi32>):
+      %8 = "tosa.greater_equal"(%arg6, %arg1) : (tensor<i32>, tensor<i32>) -> tensor<i1>
+      %9 = "tosa.logical_not"(%8) : (tensor<i1>) -> tensor<i1>
+      "tosa.yield"(%9) : (tensor<i1>) -> ()
+    }, {
+    ^bb0(%arg2: tensor<i32>, %arg3: tensor<i32>, %arg4: tensor<10xi32>):
+      %2 = "tosa.const"() <{values = dense<1> : tensor<i32>}> : () -> tensor<i32>
+      %3 = "tosa.add"(%arg3, %2) : (tensor<i32>, tensor<i32>) -> tensor<i32>
+      %4 = "tosa.const_shape"() <{values = dense<1> : tensor<1xindex>}> : () -> !tosa.shape<1>
+      %5 = "tosa.reshape"(%2, %4) : (tensor<i32>, !tosa.shape<1>) -> tensor<1xi32>
+      %6 = "tosa.add"(%arg4, %5) : (tensor<10xi32>, tensor<1xi32>) -> tensor<10xi32>
+      %7 = "tosa.add"(%arg2, %2) : (tensor<i32>, tensor<i32>) -> tensor<i32>
+      "tosa.yield"(%7, %3, %6) : (tensor<i32>, tensor<i32>, tensor<10xi32>) -> ()
+    }) : (tensor<i32>, tensor<i32>, tensor<10xi32>) -> (tensor<i32>, tensor<i32>, tensor<10xi32>)
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept tosa_combined_1 {
+            input: r#"func.func @test_while_loop(%arg0: tensor<10xi32>, %arg1: tensor<i32>) {
+  %0 = "tosa.const"() {values = dense<0> : tensor<i32>} : () -> tensor<i32>
+  %1:3 = tosa.while_loop (%arg2 = %0, %arg3 = %0, %arg4 = %arg0) : (tensor<i32>, tensor<i32>, tensor<10xi32>) -> (tensor<i32>, tensor<i32>, tensor<10xi32>) {
+    %2 = tosa.greater_equal %arg3, %arg1 : (tensor<i32>, tensor<i32>) -> tensor<i1>
+    %3 = tosa.logical_not %2 : (tensor<i1>) -> tensor<i1>
+    tosa.yield %3 : tensor<i1>
+  } do {
+  ^bb0(%arg2: tensor<i32>, %arg3: tensor<i32>, %arg4: tensor<10xi32>):
+    %2 = "tosa.const"() {values = dense<1> : tensor<i32>} : () -> tensor<i32>
+    %3 = tosa.add %arg3, %2 : (tensor<i32>, tensor<i32>) -> tensor<i32>
+    %7 = tosa.const_shape {values = dense<[1]> : tensor<1xindex>} : () -> !tosa.shape<1>
+    %4 = tosa.reshape %2, %7 : (tensor<i32>, !tosa.shape<1>) -> tensor<1xi32>
+    %5 = tosa.add %arg4, %4 : (tensor<10xi32>, tensor<1xi32>) -> tensor<10xi32>
+    %6 = tosa.add %arg2, %2 : (tensor<i32>, tensor<i32>) -> tensor<i32>
+    tosa.yield %6, %3, %5 : tensor<i32>, tensor<i32>, tensor<10xi32>
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @test_while_loop(%arg0: tensor<10xi32>, %arg1: tensor<i32>) {
+    %0 = "tosa.const"() <{values = dense<0> : tensor<i32>}> : () -> tensor<i32>
+    %1:3 = tosa.while_loop (%arg2 = %0, %arg3 = %0, %arg4 = %arg0) : (tensor<i32>, tensor<i32>, tensor<10xi32>) -> (tensor<i32>, tensor<i32>, tensor<10xi32>) {
+      %2 = tosa.greater_equal %arg3, %arg1 : (tensor<i32>, tensor<i32>) -> tensor<i1>
+      %3 = tosa.logical_not %2 : (tensor<i1>) -> tensor<i1>
+      tosa.yield %3 : tensor<i1>
+    } do {
+    ^bb0(%arg2: tensor<i32>, %arg3: tensor<i32>, %arg4: tensor<10xi32>):
+      %2 = "tosa.const"() <{values = dense<1> : tensor<i32>}> : () -> tensor<i32>
+      %3 = tosa.add %arg3, %2 : (tensor<i32>, tensor<i32>) -> tensor<i32>
+      %4 = tosa.const_shape  {values = dense<1> : tensor<1xindex>} : () -> !tosa.shape<1>
+      %5 = tosa.reshape %2, %4 : (tensor<i32>, !tosa.shape<1>) -> tensor<1xi32>
+      %6 = tosa.add %arg4, %5 : (tensor<10xi32>, tensor<1xi32>) -> tensor<10xi32>
+      %7 = tosa.add %arg2, %2 : (tensor<i32>, tensor<i32>) -> tensor<i32>
+      tosa.yield %7, %3, %6 : tensor<i32>, tensor<i32>, tensor<10xi32>
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<10xi32>, tensor<i32>) -> (), sym_name = "test_while_loop"}> ({
+  ^bb0(%arg0: tensor<10xi32>, %arg1: tensor<i32>):
+    %0 = "tosa.const"() <{values = dense<0> : tensor<i32>}> : () -> tensor<i32>
+    %1:3 = "tosa.while_loop"(%0, %0, %arg0) ({
+    ^bb0(%arg5: tensor<i32>, %arg6: tensor<i32>, %arg7: tensor<10xi32>):
+      %8 = "tosa.greater_equal"(%arg6, %arg1) : (tensor<i32>, tensor<i32>) -> tensor<i1>
+      %9 = "tosa.logical_not"(%8) : (tensor<i1>) -> tensor<i1>
+      "tosa.yield"(%9) : (tensor<i1>) -> ()
+    }, {
+    ^bb0(%arg2: tensor<i32>, %arg3: tensor<i32>, %arg4: tensor<10xi32>):
+      %2 = "tosa.const"() <{values = dense<1> : tensor<i32>}> : () -> tensor<i32>
+      %3 = "tosa.add"(%arg3, %2) : (tensor<i32>, tensor<i32>) -> tensor<i32>
+      %4 = "tosa.const_shape"() <{values = dense<1> : tensor<1xindex>}> : () -> !tosa.shape<1>
+      %5 = "tosa.reshape"(%2, %4) : (tensor<i32>, !tosa.shape<1>) -> tensor<1xi32>
+      %6 = "tosa.add"(%arg4, %5) : (tensor<10xi32>, tensor<1xi32>) -> tensor<10xi32>
+      %7 = "tosa.add"(%arg2, %2) : (tensor<i32>, tensor<i32>) -> tensor<i32>
+      "tosa.yield"(%7, %3, %6) : (tensor<i32>, tensor<i32>, tensor<10xi32>) -> ()
+    }) : (tensor<i32>, tensor<i32>, tensor<10xi32>) -> (tensor<i32>, tensor<i32>, tensor<10xi32>)
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept tosa_combined_2 {
+            input: r#"func.func @try_fold_unranked_constant_results() {
+  %lhs = arith.constant dense<1> : tensor<1xi32>
+  %rhs = arith.constant dense<2> : tensor<1xi32>
+  %f = arith.constant dense<2.0> : tensor<1xf32>
+  %0 = tosa.equal %lhs, %rhs : (tensor<1xi32>, tensor<1xi32>) -> tensor<*xi1>
+  %1 = tosa.greater %lhs, %rhs : (tensor<1xi32>, tensor<1xi32>) -> tensor<*xi1>
+  %2 = tosa.greater_equal %lhs, %rhs : (tensor<1xi32>, tensor<1xi32>) -> tensor<*xi1>
+  %3 = tosa.cast %lhs : (tensor<1xi32>) -> tensor<*xf32>
+  %4 = tosa.reciprocal %f : (tensor<1xf32>) -> tensor<*xf32>
+  %5 = tosa.abs %f : (tensor<1xf32>) -> tensor<*xf32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @try_fold_unranked_constant_results() {
+    %cst = arith.constant dense<1> : tensor<1xi32>
+    %cst_0 = arith.constant dense<2> : tensor<1xi32>
+    %cst_1 = arith.constant dense<2.000000e+00> : tensor<1xf32>
+    %0 = tosa.equal %cst, %cst_0 : (tensor<1xi32>, tensor<1xi32>) -> tensor<*xi1>
+    %1 = tosa.greater %cst, %cst_0 : (tensor<1xi32>, tensor<1xi32>) -> tensor<*xi1>
+    %2 = tosa.greater_equal %cst, %cst_0 : (tensor<1xi32>, tensor<1xi32>) -> tensor<*xi1>
+    %3 = tosa.cast %cst : (tensor<1xi32>) -> tensor<*xf32>
+    %4 = tosa.reciprocal %cst_1 : (tensor<1xf32>) -> tensor<*xf32>
+    %5 = tosa.abs %cst_1 : (tensor<1xf32>) -> tensor<*xf32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "try_fold_unranked_constant_results"}> ({
+    %0 = "arith.constant"() <{value = dense<1> : tensor<1xi32>}> : () -> tensor<1xi32>
+    %1 = "arith.constant"() <{value = dense<2> : tensor<1xi32>}> : () -> tensor<1xi32>
+    %2 = "arith.constant"() <{value = dense<2.000000e+00> : tensor<1xf32>}> : () -> tensor<1xf32>
+    %3 = "tosa.equal"(%0, %1) : (tensor<1xi32>, tensor<1xi32>) -> tensor<*xi1>
+    %4 = "tosa.greater"(%0, %1) : (tensor<1xi32>, tensor<1xi32>) -> tensor<*xi1>
+    %5 = "tosa.greater_equal"(%0, %1) : (tensor<1xi32>, tensor<1xi32>) -> tensor<*xi1>
+    %6 = "tosa.cast"(%0) : (tensor<1xi32>) -> tensor<*xf32>
+    %7 = "tosa.reciprocal"(%2) : (tensor<1xf32>) -> tensor<*xf32>
+    %8 = "tosa.abs"(%2) : (tensor<1xf32>) -> tensor<*xf32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

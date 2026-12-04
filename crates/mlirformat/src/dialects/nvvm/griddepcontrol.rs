@@ -18,3 +18,57 @@ pub struct GriddepcontrolOp<'a> {
     #[attr(dialect = "nvvm<grid_dep_action")]
     pub kind: Attribute<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept griddepcontrol_accept_0 {
+            input: r#"llvm.func @nvvm_griddepcontrol_wait() {
+  nvvm.griddepcontrol wait
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @nvvm_griddepcontrol_wait() {
+    nvvm.griddepcontrol wait
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "nvvm_griddepcontrol_wait", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    "nvvm.griddepcontrol"() <{kind = #nvvm<grid_dep_action wait>}> : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept griddepcontrol_accept_1 {
+            input: r#"llvm.func @nvvm_griddepcontrol_launch_dependents() {
+  nvvm.griddepcontrol launch_dependents
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @nvvm_griddepcontrol_launch_dependents() {
+    nvvm.griddepcontrol launch_dependents
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "nvvm_griddepcontrol_launch_dependents", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    "nvvm.griddepcontrol"() <{kind = #nvvm<grid_dep_action launch_dependents>}> : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

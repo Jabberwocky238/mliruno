@@ -21,3 +21,49 @@ pub struct CLRintOp<'a> {
     pub operand: ValueId,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept cl_rint_accept_0 {
+            input: r#"func.func @rint(%arg0 : f32) -> () {
+  %0 = spirv.CL.rint %arg0 : f32
+  return
+}
+
+func.func @rintvec(%arg0 : vector<3xf16>) -> () {
+  %0 = spirv.CL.rint %arg0 : vector<3xf16>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @rint(%arg0: f32) {
+    %0 = spirv.CL.rint %arg0 : f32
+    return
+  }
+  func.func @rintvec(%arg0: vector<3xf16>) {
+    %0 = spirv.CL.rint %arg0 : vector<3xf16>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32) -> (), sym_name = "rint"}> ({
+  ^bb0(%arg1: f32):
+    %1 = "spirv.CL.rint"(%arg1) : (f32) -> f32
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<3xf16>) -> (), sym_name = "rintvec"}> ({
+  ^bb0(%arg0: vector<3xf16>):
+    %0 = "spirv.CL.rint"(%arg0) : (vector<3xf16>) -> vector<3xf16>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

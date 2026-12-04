@@ -29,3 +29,162 @@ impl crate::op::Parse for LoopOp<'_> {
         Self::owned(op, p)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept mlir_loop_accept_0 {
+            input: r#"func.func @empty_region() -> () {
+  spirv.mlir.loop {
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @empty_region() {
+    spirv.mlir.loop {
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "empty_region"}> ({
+    "spirv.mlir.loop"() <{loop_control = #spirv.loop_control<None>}> ({
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept mlir_loop_accept_1 {
+            input: r#"func.func @loop_with_control() -> () {
+  spirv.mlir.loop control(Unroll) {
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @loop_with_control() {
+    spirv.mlir.loop control(Unroll) {
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "loop_with_control"}> ({
+    "spirv.mlir.loop"() <{loop_control = #spirv.loop_control<Unroll>}> ({
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept mlir_loop_accept_2 {
+            input: r#"spirv.module Logical GLSL450 {
+  spirv.func @empty_loop() "None" {
+    spirv.mlir.loop {
+    }
+    spirv.Return
+  }
+
+  spirv.func @infinite_loop(%count : i32) -> () "None" {
+    spirv.mlir.loop {
+      spirv.Branch ^header
+    ^header:
+      %cond = spirv.Constant true
+      spirv.BranchConditional %cond, ^body, ^merge
+    ^body:
+      spirv.Branch ^continue
+    ^continue:
+      spirv.Branch ^header
+    ^merge:
+      spirv.mlir.merge
+    }
+    spirv.Return
+  }
+}
+"#,
+            custom: r#"module {
+  spirv.module Logical GLSL450 {
+    spirv.func @empty_loop() "None" {
+      spirv.mlir.loop {
+      }
+      spirv.Return
+    }
+    spirv.func @infinite_loop(%arg0: i32) "None" {
+      spirv.mlir.loop {
+        spirv.Branch ^bb1
+      ^bb1:  // 2 preds: ^bb0, ^bb3
+        %true = spirv.Constant true
+        spirv.BranchConditional %true, ^bb2, ^bb4
+      ^bb2:  // pred: ^bb1
+        spirv.Branch ^bb3
+      ^bb3:  // pred: ^bb2
+        spirv.Branch ^bb1
+      ^bb4:  // pred: ^bb1
+        spirv.mlir.merge
+      }
+      spirv.Return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.module"() <{addressing_model = #spirv.addressing_model<Logical>, memory_model = #spirv.memory_model<GLSL450>}> ({
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = () -> (), sym_name = "empty_loop"}> ({
+      "spirv.mlir.loop"() <{loop_control = #spirv.loop_control<None>}> ({
+      }) : () -> ()
+      "spirv.Return"() : () -> ()
+    }) : () -> ()
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (i32) -> (), sym_name = "infinite_loop"}> ({
+    ^bb0(%arg0: i32):
+      "spirv.mlir.loop"() <{loop_control = #spirv.loop_control<None>}> ({
+        "spirv.Branch"()[^bb1] : () -> ()
+      ^bb1:  // 2 preds: ^bb0, ^bb3
+        %0 = "spirv.Constant"() <{value = true}> : () -> i1
+        "spirv.BranchConditional"(%0)[^bb2, ^bb4] <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (i1) -> ()
+      ^bb2:  // pred: ^bb1
+        "spirv.Branch"()[^bb3] : () -> ()
+      ^bb3:  // pred: ^bb2
+        "spirv.Branch"()[^bb1] : () -> ()
+      ^bb4:  // pred: ^bb1
+        "spirv.mlir.merge"() : () -> ()
+      }) : () -> ()
+      "spirv.Return"() : () -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify mlir_loop_reject_verify_3 {
+            input: r#"func.func @wrong_merge_block() -> () {
+  spirv.mlir.loop {
+    spirv.Return
+  }
+  return
+}
+"#,
+            error: r#"'spirv.mlir.loop' op last block must be the merge block with only one 'spirv.mlir.merge' op"#,
+        }
+        reject_verify mlir_loop_reject_verify_4 {
+            input: r#"func.func @missing_entry_block() -> () {
+  spirv.mlir.loop {
+    spirv.mlir.merge
+  }
+  return
+}
+"#,
+            error: r#"'spirv.mlir.loop' op must have an entry block branching to the loop header block"#,
+        }
+    }
+}

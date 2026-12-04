@@ -25,3 +25,27 @@ pub struct TransposeOp<'a> {
     pub matrix_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        reject_verify transpose_reject_verify_0 {
+            input: r#"func.func @transpose_op_type_mismatch(%arg0 : !spirv.matrix<3 x vector<4xf32>>) {
+   %result = spirv.Transpose %arg0 : !spirv.matrix<3 x vector<4xf32>> -> !spirv.matrix<4 x vector<3xf16>>
+   return
+}
+"#,
+            error: r#"'spirv.Transpose' op failed to verify that all of {matrix, result} have same element type"#,
+        }
+        reject_verify transpose_reject_verify_1 {
+            input: r#"func.func @transpose_op_shape_mismatch_1(%arg0 : !spirv.matrix<3 x vector<4xf32>>) {
+   %result = spirv.Transpose %arg0 : !spirv.matrix<3 x vector<4xf32>> -> !spirv.matrix<3 x vector<3xf32>>
+   return
+}
+"#,
+            error: r#"'spirv.Transpose' op failed to verify that matrix rows count matches result columns count"#,
+        }
+    }
+}

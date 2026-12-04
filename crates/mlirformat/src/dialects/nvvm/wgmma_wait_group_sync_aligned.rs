@@ -10,3 +10,37 @@ pub struct WgmmaWaitGroupSyncOp<'a> {
     #[attr(int = "i64")]
     pub group: Attribute<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept wgmma_wait_group_sync_aligned_accept_0 {
+            input: r#"llvm.func @nvvm_wgmma_wait_group_aligned() {
+  nvvm.wgmma.wait.group.sync.aligned 0
+  nvvm.wgmma.wait.group.sync.aligned 20
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @nvvm_wgmma_wait_group_aligned() {
+    nvvm.wgmma.wait.group.sync.aligned 0
+    nvvm.wgmma.wait.group.sync.aligned 20
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "nvvm_wgmma_wait_group_aligned", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    "nvvm.wgmma.wait.group.sync.aligned"() <{group = 0 : i64}> : () -> ()
+    "nvvm.wgmma.wait.group.sync.aligned"() <{group = 20 : i64}> : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

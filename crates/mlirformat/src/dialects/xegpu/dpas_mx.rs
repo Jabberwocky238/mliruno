@@ -74,3 +74,123 @@ pub struct DpasMxOp<'a> {
     pub scale_b_ty: Vec<Type<'a>>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept dpas_mx_accept_0 {
+            input: r#"gpu.module @dpas_mx_no_acc [#xevm.target<chip = "cri">] {
+  gpu.func @dpas_mx_no_acc(%a: vector<32xf4E2M1FN>, %b: vector<64xf4E2M1FN>,
+                         %scale_a: vector<2xf8E8M0FNU>, %scale_b: vector<2xf8E8M0FNU>) kernel {
+    %res = xegpu.dpas_mx %a, %b scale_a = %scale_a scale_b = %scale_b :
+        (vector<32xf4E2M1FN>, vector<64xf4E2M1FN>, vector<2xf8E8M0FNU>, vector<2xf8E8M0FNU>) -> vector<8xf32>
+    gpu.return
+  }
+}
+"#,
+            custom: r#"module {
+  gpu.module @dpas_mx_no_acc [#xevm.target<chip = "cri">] {
+    gpu.func @dpas_mx_no_acc(%arg0: vector<32xf4E2M1FN>, %arg1: vector<64xf4E2M1FN>, %arg2: vector<2xf8E8M0FNU>, %arg3: vector<2xf8E8M0FNU>) kernel {
+      %0 = xegpu.dpas_mx %arg0, %arg1 scale_a = %arg2 scale_b = %arg3 : (vector<32xf4E2M1FN>, vector<64xf4E2M1FN>, vector<2xf8E8M0FNU>, vector<2xf8E8M0FNU>) -> vector<8xf32>
+      gpu.return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "dpas_mx_no_acc", targets = [#xevm.target<chip = "cri">]}> ({
+    "gpu.func"() <{function_type = (vector<32xf4E2M1FN>, vector<64xf4E2M1FN>, vector<2xf8E8M0FNU>, vector<2xf8E8M0FNU>) -> (), kernel}> ({
+    ^bb0(%arg0: vector<32xf4E2M1FN>, %arg1: vector<64xf4E2M1FN>, %arg2: vector<2xf8E8M0FNU>, %arg3: vector<2xf8E8M0FNU>):
+      %0 = "xegpu.dpas_mx"(%arg0, %arg1, %arg2, %arg3) <{operandSegmentSizes = array<i32: 1, 1, 0, 1, 1>}> : (vector<32xf4E2M1FN>, vector<64xf4E2M1FN>, vector<2xf8E8M0FNU>, vector<2xf8E8M0FNU>) -> vector<8xf32>
+      "gpu.return"() : () -> ()
+    }) {sym_name = "dpas_mx_no_acc"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept dpas_mx_accept_1 {
+            input: r#"gpu.module @dpas_mx_bf8 [#xevm.target<chip = "cri">] {
+  gpu.func @dpas_mx_bf8(%a: vector<16xf8E5M2>, %b: vector<32xf8E5M2>, %acc: vector<8xf32>,
+                         %scale_a: vector<1xf8E8M0FNU>, %scale_b: vector<1xf8E8M0FNU>) kernel {
+    %res = xegpu.dpas_mx %a, %b, %acc scale_a = %scale_a scale_b = %scale_b :
+        (vector<16xf8E5M2>, vector<32xf8E5M2>, vector<8xf32>, vector<1xf8E8M0FNU>, vector<1xf8E8M0FNU>) -> vector<8xf32>
+    gpu.return
+  }
+}
+"#,
+            custom: r#"module {
+  gpu.module @dpas_mx_bf8 [#xevm.target<chip = "cri">] {
+    gpu.func @dpas_mx_bf8(%arg0: vector<16xf8E5M2>, %arg1: vector<32xf8E5M2>, %arg2: vector<8xf32>, %arg3: vector<1xf8E8M0FNU>, %arg4: vector<1xf8E8M0FNU>) kernel {
+      %0 = xegpu.dpas_mx %arg0, %arg1, %arg2 scale_a = %arg3 scale_b = %arg4 : (vector<16xf8E5M2>, vector<32xf8E5M2>, vector<8xf32>, vector<1xf8E8M0FNU>, vector<1xf8E8M0FNU>) -> vector<8xf32>
+      gpu.return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "dpas_mx_bf8", targets = [#xevm.target<chip = "cri">]}> ({
+    "gpu.func"() <{function_type = (vector<16xf8E5M2>, vector<32xf8E5M2>, vector<8xf32>, vector<1xf8E8M0FNU>, vector<1xf8E8M0FNU>) -> (), kernel}> ({
+    ^bb0(%arg0: vector<16xf8E5M2>, %arg1: vector<32xf8E5M2>, %arg2: vector<8xf32>, %arg3: vector<1xf8E8M0FNU>, %arg4: vector<1xf8E8M0FNU>):
+      %0 = "xegpu.dpas_mx"(%arg0, %arg1, %arg2, %arg3, %arg4) <{operandSegmentSizes = array<i32: 1, 1, 1, 1, 1>}> : (vector<16xf8E5M2>, vector<32xf8E5M2>, vector<8xf32>, vector<1xf8E8M0FNU>, vector<1xf8E8M0FNU>) -> vector<8xf32>
+      "gpu.return"() : () -> ()
+    }) {sym_name = "dpas_mx_bf8"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept dpas_mx_accept_2 {
+            input: r#"gpu.module @dpas_mx_f8 [#xevm.target<chip = "cri">] {
+  gpu.func @dpas_mx_f8(%a: vector<16xf8E4M3FN>, %b: vector<32xf8E4M3FN>, %acc: vector<8xf32>,
+                         %scale_a: vector<1xf8E8M0FNU>, %scale_b: vector<1xf8E8M0FNU>) kernel {
+    %res = xegpu.dpas_mx %a, %b, %acc scale_a = %scale_a scale_b = %scale_b :
+        (vector<16xf8E4M3FN>, vector<32xf8E4M3FN>, vector<8xf32>, vector<1xf8E8M0FNU>, vector<1xf8E8M0FNU>) -> vector<8xf32>
+    gpu.return
+  }
+}
+"#,
+            custom: r#"module {
+  gpu.module @dpas_mx_f8 [#xevm.target<chip = "cri">] {
+    gpu.func @dpas_mx_f8(%arg0: vector<16xf8E4M3FN>, %arg1: vector<32xf8E4M3FN>, %arg2: vector<8xf32>, %arg3: vector<1xf8E8M0FNU>, %arg4: vector<1xf8E8M0FNU>) kernel {
+      %0 = xegpu.dpas_mx %arg0, %arg1, %arg2 scale_a = %arg3 scale_b = %arg4 : (vector<16xf8E4M3FN>, vector<32xf8E4M3FN>, vector<8xf32>, vector<1xf8E8M0FNU>, vector<1xf8E8M0FNU>) -> vector<8xf32>
+      gpu.return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "dpas_mx_f8", targets = [#xevm.target<chip = "cri">]}> ({
+    "gpu.func"() <{function_type = (vector<16xf8E4M3FN>, vector<32xf8E4M3FN>, vector<8xf32>, vector<1xf8E8M0FNU>, vector<1xf8E8M0FNU>) -> (), kernel}> ({
+    ^bb0(%arg0: vector<16xf8E4M3FN>, %arg1: vector<32xf8E4M3FN>, %arg2: vector<8xf32>, %arg3: vector<1xf8E8M0FNU>, %arg4: vector<1xf8E8M0FNU>):
+      %0 = "xegpu.dpas_mx"(%arg0, %arg1, %arg2, %arg3, %arg4) <{operandSegmentSizes = array<i32: 1, 1, 1, 1, 1>}> : (vector<16xf8E4M3FN>, vector<32xf8E4M3FN>, vector<8xf32>, vector<1xf8E8M0FNU>, vector<1xf8E8M0FNU>) -> vector<8xf32>
+      "gpu.return"() : () -> ()
+    }) {sym_name = "dpas_mx_f8"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify dpas_mx_reject_verify_3 {
+            input: r#"func.func @dpas_mx_b_not_2d(%a : vector<8x16xf8E5M2>, %b: vector<256xf8E5M2>) {
+  %1 = xegpu.dpas_mx %a, %b : (vector<8x16xf8E5M2>, vector<256xf8E5M2>) -> vector<8x16xf32>
+  return
+}
+"#,
+            error: r#"'xegpu.dpas_mx' op B operand must be at least a 2D vector."#,
+        }
+        reject_verify dpas_mx_reject_verify_4 {
+            input: r#"func.func @dpas_mx_a_not_2d(%a : vector<128xf8E5M2>, %b: vector<16x16xf8E5M2>) {
+  %1 = xegpu.dpas_mx %a, %b : (vector<128xf8E5M2>, vector<16x16xf8E5M2>) -> vector<8x16xf32>
+  return
+}
+"#,
+            error: r#"'xegpu.dpas_mx' op A operand must be at least a 2D vector."#,
+        }
+    }
+}

@@ -39,3 +39,114 @@ pub struct AllReduceOp<'a> {
     pub body: RegionId,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept all_reduce_accept_0 {
+            input: r#"gpu.module @kernels {
+
+  gpu.func @kernel(%arg0 : f32) kernel {
+    %sum = gpu.all_reduce add %arg0 uniform {} : (f32) -> (f32)
+    gpu.return
+  }
+
+}
+"#,
+            custom: r#"module {
+  gpu.module @kernels {
+    gpu.func @kernel(%arg0: f32) kernel {
+      %0 = gpu.all_reduce add %arg0 uniform {
+      } : (f32) -> f32
+      gpu.return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "kernels"}> ({
+    "gpu.func"() <{function_type = (f32) -> (), kernel}> ({
+    ^bb0(%arg0: f32):
+      %0 = "gpu.all_reduce"(%arg0) <{op = #gpu<all_reduce_op add>, uniform}> ({
+      }) : (f32) -> f32
+      "gpu.return"() : () -> ()
+    }) {sym_name = "kernel"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept all_reduce_accept_1 {
+            input: r#"gpu.module @kernels {
+
+  gpu.func @kernel(%arg0 : f32) kernel {
+    %sum = gpu.all_reduce maxnumf %arg0 uniform {} : (f32) -> (f32)
+    gpu.return
+  }
+
+}
+"#,
+            custom: r#"module {
+  gpu.module @kernels {
+    gpu.func @kernel(%arg0: f32) kernel {
+      %0 = gpu.all_reduce maxnumf %arg0 uniform {
+      } : (f32) -> f32
+      gpu.return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "kernels"}> ({
+    "gpu.func"() <{function_type = (f32) -> (), kernel}> ({
+    ^bb0(%arg0: f32):
+      %0 = "gpu.all_reduce"(%arg0) <{op = #gpu<all_reduce_op maxnumf>, uniform}> ({
+      }) : (f32) -> f32
+      "gpu.return"() : () -> ()
+    }) {sym_name = "kernel"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept all_reduce_accept_2 {
+            input: r#"gpu.module @test_module {
+  gpu.func @gpu_all_reduce_op() {
+    %arg0 = arith.constant 1.0 : f32
+    %result = gpu.all_reduce add %arg0 uniform {} : (f32) -> (f32)
+
+    gpu.return
+  }
+}
+"#,
+            custom: r#"module {
+  gpu.module @test_module {
+    gpu.func @gpu_all_reduce_op() {
+      %cst = arith.constant 1.000000e+00 : f32
+      %0 = gpu.all_reduce add %cst uniform {
+      } : (f32) -> f32
+      gpu.return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "test_module"}> ({
+    "gpu.func"() <{function_type = () -> ()}> ({
+      %0 = "arith.constant"() <{value = 1.000000e+00 : f32}> : () -> f32
+      %1 = "gpu.all_reduce"(%0) <{op = #gpu<all_reduce_op add>, uniform}> ({
+      }) : (f32) -> f32
+      "gpu.return"() : () -> ()
+    }) {sym_name = "gpu_all_reduce_op"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

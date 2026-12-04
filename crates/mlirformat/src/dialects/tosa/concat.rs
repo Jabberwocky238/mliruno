@@ -14,3 +14,99 @@ pub struct ConcatOp<'a> {
     pub input1_ty: Vec<Type<'a>>,
     pub output: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept concat_accept_0 {
+            input: r#"func.func @concat_fold(%arg0: tensor<?x1xf32>) -> tensor<?x1xf32> {
+  %0 = tosa.concat %arg0 {axis = 0 : i32}: (tensor<?x1xf32>) -> tensor<?x1xf32>
+  return %0 : tensor<?x1xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @concat_fold(%arg0: tensor<?x1xf32>) -> tensor<?x1xf32> {
+    %0 = tosa.concat %arg0 {axis = 0 : i32} : (tensor<?x1xf32>) -> tensor<?x1xf32>
+    return %0 : tensor<?x1xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<?x1xf32>) -> tensor<?x1xf32>, sym_name = "concat_fold"}> ({
+  ^bb0(%arg0: tensor<?x1xf32>):
+    %0 = "tosa.concat"(%arg0) <{axis = 0 : i32}> : (tensor<?x1xf32>) -> tensor<?x1xf32>
+    "func.return"(%0) : (tensor<?x1xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept concat_accept_1 {
+            input: r#"func.func @concat_fold_cast(%arg0: tensor<?x1xf32>) -> tensor<?x?xf32> {
+  %0 = tosa.concat %arg0 {axis = 0 : i32}: (tensor<?x1xf32>) -> tensor<?x?xf32>
+  return %0 : tensor<?x?xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @concat_fold_cast(%arg0: tensor<?x1xf32>) -> tensor<?x?xf32> {
+    %0 = tosa.concat %arg0 {axis = 0 : i32} : (tensor<?x1xf32>) -> tensor<?x?xf32>
+    return %0 : tensor<?x?xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<?x1xf32>) -> tensor<?x?xf32>, sym_name = "concat_fold_cast"}> ({
+  ^bb0(%arg0: tensor<?x1xf32>):
+    %0 = "tosa.concat"(%arg0) <{axis = 0 : i32}> : (tensor<?x1xf32>) -> tensor<?x?xf32>
+    "func.return"(%0) : (tensor<?x?xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept concat_accept_2 {
+            input: r#"func.func @concat_axis_dyn(%arg0: tensor<?x3xf32>, %arg1: tensor<?x3xf32>) -> () {
+
+  %0 = "tosa.concat"(%arg0, %arg1) { axis = 0 : i32} : (tensor<?x3xf32>, tensor<?x3xf32>)  -> (tensor<?x3xf32>)
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @concat_axis_dyn(%arg0: tensor<?x3xf32>, %arg1: tensor<?x3xf32>) {
+    %0 = tosa.concat %arg0, %arg1 {axis = 0 : i32} : (tensor<?x3xf32>, tensor<?x3xf32>) -> tensor<?x3xf32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<?x3xf32>, tensor<?x3xf32>) -> (), sym_name = "concat_axis_dyn"}> ({
+  ^bb0(%arg0: tensor<?x3xf32>, %arg1: tensor<?x3xf32>):
+    %0 = "tosa.concat"(%arg0, %arg1) <{axis = 0 : i32}> : (tensor<?x3xf32>, tensor<?x3xf32>) -> tensor<?x3xf32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify concat_reject_verify_3 {
+            input: r#"func.func @test_concat_zero_inputs() {
+  %0 = tosa.concat {axis = 0 : i32} : () -> tensor<*xf32>
+}
+"#,
+            error: r#"'tosa.concat' op expect at least one input"#,
+        }
+        reject_verify concat_reject_verify_4 {
+            input: r#"func.func @test_concat_axis_negative(%arg0: tensor<1x2xf32>, %arg1: tensor<2x2xf32>) -> tensor<2x2xf32> {
+  %0 = tosa.concat %arg0, %arg1 {axis = -1 : i32} : (tensor<1x2xf32>, tensor<2x2xf32>) -> tensor<2x2xf32>
+  return %0 : tensor<2x2xf32>
+}
+"#,
+            error: r#"'tosa.concat' op expect axis to be within range 0 < axis < rank(input1[firstRankedTensorIdx]), got -1"#,
+        }
+    }
+}

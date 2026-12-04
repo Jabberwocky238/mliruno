@@ -27,3 +27,111 @@ pub struct SGreaterThanEqualOp<'a> {
     #[dtype(i1 = operand1_ty)]
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept sgreaterthanequal_accept_0 {
+            input: r#"func.func @sge_vector(%arg0: vector<4xi32>, %arg1: vector<4xi32>) -> vector<4xi1> {
+  %0 = spirv.SGreaterThanEqual %arg0, %arg1 : vector<4xi32>
+  return %0 : vector<4xi1>
+}
+"#,
+            custom: r#"module {
+  func.func @sge_vector(%arg0: vector<4xi32>, %arg1: vector<4xi32>) -> vector<4xi1> {
+    %0 = spirv.SGreaterThanEqual %arg0, %arg1 : vector<4xi32>
+    return %0 : vector<4xi1>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<4xi32>, vector<4xi32>) -> vector<4xi1>, sym_name = "sge_vector"}> ({
+  ^bb0(%arg0: vector<4xi32>, %arg1: vector<4xi32>):
+    %0 = "spirv.SGreaterThanEqual"(%arg0, %arg1) : (vector<4xi32>, vector<4xi32>) -> vector<4xi1>
+    "func.return"(%0) : (vector<4xi1>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept sgreaterthanequal_accept_1 {
+            input: r#"func.func @sge_same(%arg0 : i32, %arg1 : vector<3xi32>) -> (i1, vector<3xi1>) {
+  %0 = spirv.SGreaterThanEqual %arg0, %arg0 : i32
+  %1 = spirv.SGreaterThanEqual %arg1, %arg1 : vector<3xi32>
+
+  return %0, %1 : i1, vector<3xi1>
+}
+
+func.func @const_fold_scalar_sge() -> (i1, i1) {
+  %c4 = spirv.Constant 4 : i32
+  %c5 = spirv.Constant 5 : i32
+  %c6 = spirv.Constant 6 : i32
+
+  %0 = spirv.SGreaterThanEqual %c5, %c6 : i32
+  %1 = spirv.SGreaterThanEqual %c5, %c4 : i32
+
+  return %0, %1 : i1, i1
+}
+
+func.func @const_fold_vector_sge() -> vector<3xi1> {
+  %cv0 = spirv.Constant dense<[-1, -4, 3]> : vector<3xi32>
+  %cv1 = spirv.Constant dense<[-1, -3, 2]> : vector<3xi32>
+
+  %0 = spirv.SGreaterThanEqual %cv0, %cv1 : vector<3xi32>
+
+  return %0 : vector<3xi1>
+}
+"#,
+            custom: r#"module {
+  func.func @sge_same(%arg0: i32, %arg1: vector<3xi32>) -> (i1, vector<3xi1>) {
+    %0 = spirv.SGreaterThanEqual %arg0, %arg0 : i32
+    %1 = spirv.SGreaterThanEqual %arg1, %arg1 : vector<3xi32>
+    return %0, %1 : i1, vector<3xi1>
+  }
+  func.func @const_fold_scalar_sge() -> (i1, i1) {
+    %cst4_i32 = spirv.Constant 4 : i32
+    %cst5_i32 = spirv.Constant 5 : i32
+    %cst6_i32 = spirv.Constant 6 : i32
+    %0 = spirv.SGreaterThanEqual %cst5_i32, %cst6_i32 : i32
+    %1 = spirv.SGreaterThanEqual %cst5_i32, %cst4_i32 : i32
+    return %0, %1 : i1, i1
+  }
+  func.func @const_fold_vector_sge() -> vector<3xi1> {
+    %cst_vec_3xi32 = spirv.Constant dense<[-1, -4, 3]> : vector<3xi32>
+    %cst_vec_3xi32_0 = spirv.Constant dense<[-1, -3, 2]> : vector<3xi32>
+    %0 = spirv.SGreaterThanEqual %cst_vec_3xi32, %cst_vec_3xi32_0 : vector<3xi32>
+    return %0 : vector<3xi1>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32, vector<3xi32>) -> (i1, vector<3xi1>), sym_name = "sge_same"}> ({
+  ^bb0(%arg0: i32, %arg1: vector<3xi32>):
+    %8 = "spirv.SGreaterThanEqual"(%arg0, %arg0) : (i32, i32) -> i1
+    %9 = "spirv.SGreaterThanEqual"(%arg1, %arg1) : (vector<3xi32>, vector<3xi32>) -> vector<3xi1>
+    "func.return"(%8, %9) : (i1, vector<3xi1>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = () -> (i1, i1), sym_name = "const_fold_scalar_sge"}> ({
+    %3 = "spirv.Constant"() <{value = 4 : i32}> : () -> i32
+    %4 = "spirv.Constant"() <{value = 5 : i32}> : () -> i32
+    %5 = "spirv.Constant"() <{value = 6 : i32}> : () -> i32
+    %6 = "spirv.SGreaterThanEqual"(%4, %5) : (i32, i32) -> i1
+    %7 = "spirv.SGreaterThanEqual"(%4, %3) : (i32, i32) -> i1
+    "func.return"(%6, %7) : (i1, i1) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = () -> vector<3xi1>, sym_name = "const_fold_vector_sge"}> ({
+    %0 = "spirv.Constant"() <{value = dense<[-1, -4, 3]> : vector<3xi32>}> : () -> vector<3xi32>
+    %1 = "spirv.Constant"() <{value = dense<[-1, -3, 2]> : vector<3xi32>}> : () -> vector<3xi32>
+    %2 = "spirv.SGreaterThanEqual"(%0, %1) : (vector<3xi32>, vector<3xi32>) -> vector<3xi1>
+    "func.return"(%2) : (vector<3xi1>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

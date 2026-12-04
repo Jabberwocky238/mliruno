@@ -43,3 +43,59 @@ pub struct FMops2WayOp<'a> {
     pub rhs_mask_ty: Vec<Type<'a>>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept fmops_2way_accept_0 {
+            input: r#"func.func @arm_sme_fmops_2way_f16f16_to_f32(%vecA: vector<[8]xf16>, %vecB: vector<[8]xf16>) -> vector<[4]x[4]xf32> {
+  %result = arm_sme.fmops_2way %vecA, %vecB : vector<[8]xf16>, vector<[8]xf16> into vector<[4]x[4]xf32>
+  return %result : vector<[4]x[4]xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @arm_sme_fmops_2way_f16f16_to_f32(%arg0: vector<[8]xf16>, %arg1: vector<[8]xf16>) -> vector<[4]x[4]xf32> {
+    %0 = arm_sme.fmops_2way %arg0, %arg1 : vector<[8]xf16>, vector<[8]xf16> into vector<[4]x[4]xf32>
+    return %0 : vector<[4]x[4]xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<[8]xf16>, vector<[8]xf16>) -> vector<[4]x[4]xf32>, sym_name = "arm_sme_fmops_2way_f16f16_to_f32"}> ({
+  ^bb0(%arg0: vector<[8]xf16>, %arg1: vector<[8]xf16>):
+    %0 = "arm_sme.fmops_2way"(%arg0, %arg1) <{operandSegmentSizes = array<i32: 1, 1, 0, 0, 0>}> : (vector<[8]xf16>, vector<[8]xf16>) -> vector<[4]x[4]xf32>
+    "func.return"(%0) : (vector<[4]x[4]xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept fmops_2way_accept_1 {
+            input: r#"func.func @arm_sme_fmops_2way_bf16bf16_to_f32(%vecA: vector<[8]xbf16>, %vecB: vector<[8]xbf16>) -> vector<[4]x[4]xf32> {
+  %result = arm_sme.fmops_2way %vecA, %vecB : vector<[8]xbf16>, vector<[8]xbf16> into vector<[4]x[4]xf32>
+  return %result : vector<[4]x[4]xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @arm_sme_fmops_2way_bf16bf16_to_f32(%arg0: vector<[8]xbf16>, %arg1: vector<[8]xbf16>) -> vector<[4]x[4]xf32> {
+    %0 = arm_sme.fmops_2way %arg0, %arg1 : vector<[8]xbf16>, vector<[8]xbf16> into vector<[4]x[4]xf32>
+    return %0 : vector<[4]x[4]xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<[8]xbf16>, vector<[8]xbf16>) -> vector<[4]x[4]xf32>, sym_name = "arm_sme_fmops_2way_bf16bf16_to_f32"}> ({
+  ^bb0(%arg0: vector<[8]xbf16>, %arg1: vector<[8]xbf16>):
+    %0 = "arm_sme.fmops_2way"(%arg0, %arg1) <{operandSegmentSizes = array<i32: 1, 1, 0, 0, 0>}> : (vector<[8]xbf16>, vector<[8]xbf16>) -> vector<[4]x[4]xf32>
+    "func.return"(%0) : (vector<[4]x[4]xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

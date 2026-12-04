@@ -8,3 +8,91 @@ pub struct CosOp<'a> {
     pub fastmath: Option<Attribute<'a>>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept cos_accept_0 {
+            input: r#"func.func @no_vector_type(%arg0: f32) -> f32 {
+  %0 = math.cos %arg0 : f32
+  return %0 : f32
+}
+"#,
+            custom: r#"module {
+  func.func @no_vector_type(%arg0: f32) -> f32 {
+    %0 = math.cos %arg0 : f32
+    return %0 : f32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32) -> f32, sym_name = "no_vector_type"}> ({
+  ^bb0(%arg0: f32):
+    %0 = "math.cos"(%arg0) <{fastmath = #arith.fastmath<none>}> : (f32) -> f32
+    "func.return"(%0) : (f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept cos_accept_1 {
+            input: r#"func.func @trigonometrics(%arg0: f32) {
+  %0 = math.sin %arg0 : f32
+
+  %1 = math.cos %arg0 : f32
+
+  %2 = math.tan %arg0 : f32
+  func.return
+}
+"#,
+            custom: r#"module {
+  func.func @trigonometrics(%arg0: f32) {
+    %0 = math.sin %arg0 : f32
+    %1 = math.cos %arg0 : f32
+    %2 = math.tan %arg0 : f32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32) -> (), sym_name = "trigonometrics"}> ({
+  ^bb0(%arg0: f32):
+    %0 = "math.sin"(%arg0) <{fastmath = #arith.fastmath<none>}> : (f32) -> f32
+    %1 = "math.cos"(%arg0) <{fastmath = #arith.fastmath<none>}> : (f32) -> f32
+    %2 = "math.tan"(%arg0) <{fastmath = #arith.fastmath<none>}> : (f32) -> f32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept cos_accept_2 {
+            input: r#"func.func @cos_fixed(%a: vector<8 x f32>, %rvl: i64) -> vector<8 x f32> {
+  %res = math.cos %a : vector<8 x f32>
+  return %res : vector<8 x f32>
+}
+"#,
+            custom: r#"module {
+  func.func @cos_fixed(%arg0: vector<8xf32>, %arg1: i64) -> vector<8xf32> {
+    %0 = math.cos %arg0 : vector<8xf32>
+    return %0 : vector<8xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<8xf32>, i64) -> vector<8xf32>, sym_name = "cos_fixed"}> ({
+  ^bb0(%arg0: vector<8xf32>, %arg1: i64):
+    %0 = "math.cos"(%arg0) <{fastmath = #arith.fastmath<none>}> : (vector<8xf32>) -> vector<8xf32>
+    "func.return"(%0) : (vector<8xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

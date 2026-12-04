@@ -12,3 +12,97 @@ pub struct YieldOp<'a> {
     pub results: Vec<ValueId>,
     pub results_ty: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept yield_accept_0 {
+            input: r#"omp.private {type = firstprivate} @y.privatizer : index copy {
+^bb0(%arg0: !llvm.ptr, %arg1: !llvm.ptr):
+  omp.yield(%arg0 : !llvm.ptr)
+}
+"#,
+            custom: r#"module {
+  omp.private {type = firstprivate} @y.privatizer : index copy {
+  ^bb0(%arg0: !llvm.ptr, %arg1: !llvm.ptr):
+    omp.yield(%arg0 : !llvm.ptr)
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "omp.private"() <{data_sharing_type = #omp<data_sharing_type{type = firstprivate}>, sym_name = "y.privatizer", type = index}> ({
+  }, {
+  ^bb0(%arg0: !llvm.ptr, %arg1: !llvm.ptr):
+    "omp.yield"(%arg0) : (!llvm.ptr) -> ()
+  }, {
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept yield_accept_1 {
+            input: r#"omp.private {type = private} @x.privatizer : memref<?xf32> init {
+^bb0(%arg0: memref<?xf32>, %arg1: memref<?xf32>):
+  omp.yield(%arg0 : memref<?xf32>)
+}
+"#,
+            custom: r#"module {
+  omp.private {type = private} @x.privatizer : memref<?xf32> init {
+  ^bb0(%arg0: memref<?xf32>, %arg1: memref<?xf32>):
+    omp.yield(%arg0 : memref<?xf32>)
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "omp.private"() <{data_sharing_type = #omp<data_sharing_type{type = private}>, sym_name = "x.privatizer", type = memref<?xf32>}> ({
+  ^bb0(%arg0: memref<?xf32>, %arg1: memref<?xf32>):
+    "omp.yield"(%arg0) : (memref<?xf32>) -> ()
+  }, {
+  }, {
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept yield_accept_2 {
+            input: r#"llvm.func @omp_atomic_update_ordering(%x:!llvm.ptr, %expr: i32) {
+  omp.atomic.update %x : !llvm.ptr {
+  ^bb0(%xval: i32):
+    %newval = llvm.shl %expr, %xval : i32
+    omp.yield(%newval : i32)
+  }
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @omp_atomic_update_ordering(%arg0: !llvm.ptr, %arg1: i32) {
+    omp.atomic.update %arg0 : !llvm.ptr {
+    ^bb0(%arg2: i32):
+      %0 = llvm.shl %arg1, %arg2 : i32
+      omp.yield(%0 : i32)
+    }
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr, i32)>, linkage = #llvm.linkage<external>, sym_name = "omp_atomic_update_ordering", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr, %arg1: i32):
+    "omp.atomic.update"(%arg0) ({
+    ^bb0(%arg2: i32):
+      %0 = "llvm.shl"(%arg1, %arg2) <{overflowFlags = 0 : i32}> : (i32, i32) -> i32
+      "omp.yield"(%0) : (i32) -> ()
+    }) : (!llvm.ptr) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

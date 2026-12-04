@@ -23,3 +23,55 @@ pub struct RsqrtOp<'a> {
     pub ftz: Option<Attribute<'a>>,
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept rsqrt_accept_0 {
+            input: r#"llvm.func @rsqrt_f32(%a : f32) -> f32 {
+  %r1 = nvvm.rsqrt %a : f32
+  %r2 = nvvm.rsqrt %r1 {ftz = true} : f32
+  llvm.return %r2 : f32
+}
+
+llvm.func @rsqrt_f64(%a : f64) -> f64 {
+  %r1 = nvvm.rsqrt %a : f64
+  %r2 = nvvm.rsqrt %r1 {ftz = true} : f64
+  llvm.return %r2 : f64
+}
+"#,
+            custom: r#"module {
+  llvm.func @rsqrt_f32(%arg0: f32) -> f32 {
+    %0 = nvvm.rsqrt %arg0 : f32
+    %1 = nvvm.rsqrt %0 {ftz = true} : f32
+    llvm.return %1 : f32
+  }
+  llvm.func @rsqrt_f64(%arg0: f64) -> f64 {
+    %0 = nvvm.rsqrt %arg0 : f64
+    %1 = nvvm.rsqrt %0 {ftz = true} : f64
+    llvm.return %1 : f64
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<f32 (f32)>, linkage = #llvm.linkage<external>, sym_name = "rsqrt_f32", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg1: f32):
+    %2 = "nvvm.rsqrt"(%arg1) <{ftz = false}> : (f32) -> f32
+    %3 = "nvvm.rsqrt"(%2) <{ftz = true}> : (f32) -> f32
+    "llvm.return"(%3) : (f32) -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<f64 (f64)>, linkage = #llvm.linkage<external>, sym_name = "rsqrt_f64", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: f64):
+    %0 = "nvvm.rsqrt"(%arg0) <{ftz = false}> : (f64) -> f64
+    %1 = "nvvm.rsqrt"(%0) <{ftz = true}> : (f64) -> f64
+    "llvm.return"(%1) : (f64) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

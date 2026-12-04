@@ -49,3 +49,106 @@ impl crate::op::Parse for VariableOp<'_> {
         Self::owned(op, p)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept variable_accept_0 {
+            input: r#"func.func @variable(%arg0: f32) -> () {
+  %0 = spirv.Variable : !spirv.ptr<f32, Function>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @variable(%arg0: f32) {
+    %0 = spirv.Variable : !spirv.ptr<f32, Function>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32) -> (), sym_name = "variable"}> ({
+  ^bb0(%arg0: f32):
+    %0 = "spirv.Variable"() <{storage_class = #spirv.storage_class<Function>}> : () -> !spirv.ptr<f32, Function>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept variable_accept_1 {
+            input: r#"func.func @variable_init_normal_constant() -> () {
+  %0 = spirv.Constant 4.0 : f32
+  %1 = spirv.Variable init(%0) : !spirv.ptr<f32, Function>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @variable_init_normal_constant() {
+    %cst_f32 = spirv.Constant 4.000000e+00 : f32
+    %0 = spirv.Variable init(%cst_f32) : !spirv.ptr<f32, Function>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "variable_init_normal_constant"}> ({
+    %0 = "spirv.Constant"() <{value = 4.000000e+00 : f32}> : () -> f32
+    %1 = "spirv.Variable"(%0) <{storage_class = #spirv.storage_class<Function>}> : (f32) -> !spirv.ptr<f32, Function>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept variable_accept_2 {
+            input: r#"func.func @extract_from_not_constant() -> i32 {
+  %0 = spirv.Variable : !spirv.ptr<vector<3xi32>, Function>
+  %1 = spirv.Load "Function" %0 : vector<3xi32>
+  %2 = spirv.CompositeExtract %1[0 : i32] : vector<3xi32>
+  spirv.ReturnValue %2 : i32
+}
+"#,
+            custom: r#"module {
+  func.func @extract_from_not_constant() -> i32 {
+    %0 = spirv.Variable : !spirv.ptr<vector<3xi32>, Function>
+    %1 = spirv.Load "Function" %0 : vector<3xi32>
+    %2 = spirv.CompositeExtract %1[0 : i32] : vector<3xi32>
+    spirv.ReturnValue %2 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> i32, sym_name = "extract_from_not_constant"}> ({
+    %0 = "spirv.Variable"() <{storage_class = #spirv.storage_class<Function>}> : () -> !spirv.ptr<vector<3xi32>, Function>
+    %1 = "spirv.Load"(%0) : (!spirv.ptr<vector<3xi32>, Function>) -> vector<3xi32>
+    %2 = "spirv.CompositeExtract"(%1) <{indices = [0 : i32]}> : (vector<3xi32>) -> i32
+    "spirv.ReturnValue"(%2) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify variable_reject_verify_3 {
+            input: r#"func.func @variable_bind() -> () {
+  %0 = spirv.Variable bind(1, 2) : !spirv.ptr<f32, Function>
+  return
+}
+"#,
+            error: r#"'spirv.Variable' op cannot have 'descriptor_set' attribute (only allowed in spirv.GlobalVariable)"#,
+        }
+        reject_verify variable_reject_verify_4 {
+            input: r#"func.func @variable_init(%arg0: f32) -> () {
+  %0 = spirv.Variable init(%arg0) : !spirv.ptr<f32, Function>
+  return
+}
+"#,
+            error: r#"'spirv.Variable' op initializer must be the result of a constant or spirv.GlobalVariable op"#,
+        }
+    }
+}

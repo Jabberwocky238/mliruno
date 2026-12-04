@@ -57,3 +57,79 @@ pub struct GroupNonUniformRotateKHROp<'a> {
     pub cluster_size_ty: Vec<Type<'a>>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept groupnonuniformrotatekhr_accept_0 {
+            input: r#"func.func @group_non_uniform_rotate_khr(%val: f32, %delta: i32) -> f32 {
+  %0 = spirv.GroupNonUniformRotateKHR <Subgroup> %val, %delta : f32, i32 -> f32
+  return %0: f32
+}
+"#,
+            custom: r#"module {
+  func.func @group_non_uniform_rotate_khr(%arg0: f32, %arg1: i32) -> f32 {
+    %0 = spirv.GroupNonUniformRotateKHR <Subgroup> %arg0, %arg1 : f32, i32 -> f32
+    return %0 : f32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32, i32) -> f32, sym_name = "group_non_uniform_rotate_khr"}> ({
+  ^bb0(%arg0: f32, %arg1: i32):
+    %0 = "spirv.GroupNonUniformRotateKHR"(%arg0, %arg1) <{execution_scope = #spirv.scope<Subgroup>}> : (f32, i32) -> f32
+    "func.return"(%0) : (f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept groupnonuniformrotatekhr_accept_1 {
+            input: r#"func.func @group_non_uniform_rotate_khr(%val: f32, %delta: i32) -> f32 {
+  %four = spirv.Constant 4 : i32
+  %0 = spirv.GroupNonUniformRotateKHR <Workgroup> %val, %delta, cluster_size(%four) : f32, i32, i32 -> f32
+  return %0: f32
+}
+"#,
+            custom: r#"module {
+  func.func @group_non_uniform_rotate_khr(%arg0: f32, %arg1: i32) -> f32 {
+    %cst4_i32 = spirv.Constant 4 : i32
+    %0 = spirv.GroupNonUniformRotateKHR <Workgroup> %arg0, %arg1, cluster_size(%cst4_i32) : f32, i32, i32 -> f32
+    return %0 : f32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32, i32) -> f32, sym_name = "group_non_uniform_rotate_khr"}> ({
+  ^bb0(%arg0: f32, %arg1: i32):
+    %0 = "spirv.Constant"() <{value = 4 : i32}> : () -> i32
+    %1 = "spirv.GroupNonUniformRotateKHR"(%arg0, %arg1, %0) <{execution_scope = #spirv.scope<Workgroup>}> : (f32, i32, i32) -> f32
+    "func.return"(%1) : (f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify groupnonuniformrotatekhr_reject_verify_2 {
+            input: r#"func.func @group_non_uniform_rotate_khr(%val: f32, %delta: i32, %four: i32) -> f32 {
+  %0 = spirv.GroupNonUniformRotateKHR <Subgroup> %val, %delta, cluster_size(%four) : f32, i32, i32 -> f32
+  return %0: f32
+}
+"#,
+            error: r#"'spirv.GroupNonUniformRotateKHR' op cluster size operand must come from a constant op"#,
+        }
+        reject_verify groupnonuniformrotatekhr_reject_verify_3 {
+            input: r#"func.func @group_non_uniform_rotate_khr(%val: f32, %delta: i32) -> f32 {
+  %four = spirv.Constant 4 : i32
+  %0 = spirv.GroupNonUniformRotateKHR <Device> %val, %delta, cluster_size(%four) : f32, i32, i32 -> f32
+  return %0: f32
+}
+"#,
+            error: r#"'spirv.GroupNonUniformRotateKHR' op failed to verify that execution_scope must be 'Workgroup' or 'Subgroup'"#,
+        }
+    }
+}

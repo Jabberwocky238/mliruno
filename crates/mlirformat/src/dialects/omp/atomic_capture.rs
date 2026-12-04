@@ -42,3 +42,153 @@ pub struct AtomicCaptureOp<'a> {
     pub memory_order: Option<Attribute<'a>>,
     pub region: RegionId,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept atomic_capture_accept_0 {
+            input: r#"llvm.func @omp_opaque_pointers(%arg0 : !llvm.ptr, %arg1: !llvm.ptr, %expr: i32) -> () {
+  omp.atomic.read %arg1 = %arg0 : !llvm.ptr, !llvm.ptr, i32
+
+  omp.atomic.capture memory_order(acq_rel) {
+    omp.atomic.read %arg0 = %arg1 : !llvm.ptr, !llvm.ptr, i32
+    omp.atomic.update %arg1 : !llvm.ptr {
+    ^bb0(%xval: i32):
+      %newval = llvm.add %xval, %expr : i32
+      omp.yield(%newval : i32)
+    }
+  }
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @omp_opaque_pointers(%arg0: !llvm.ptr, %arg1: !llvm.ptr, %arg2: i32) {
+    omp.atomic.read %arg1 = %arg0 : !llvm.ptr, !llvm.ptr, i32
+    omp.atomic.capture memory_order(acq_rel) {
+      omp.atomic.read %arg0 = %arg1 : !llvm.ptr, !llvm.ptr, i32
+      omp.atomic.update %arg1 : !llvm.ptr {
+      ^bb0(%arg3: i32):
+        %0 = llvm.add %arg3, %arg2 : i32
+        omp.yield(%0 : i32)
+      }
+    }
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr, ptr, i32)>, linkage = #llvm.linkage<external>, sym_name = "omp_opaque_pointers", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr, %arg1: !llvm.ptr, %arg2: i32):
+    "omp.atomic.read"(%arg0, %arg1) <{element_type = i32}> : (!llvm.ptr, !llvm.ptr) -> ()
+    "omp.atomic.capture"() <{memory_order = #omp<memoryorderkind acq_rel>}> ({
+      "omp.atomic.read"(%arg1, %arg0) <{element_type = i32}> : (!llvm.ptr, !llvm.ptr) -> ()
+      "omp.atomic.update"(%arg1) ({
+      ^bb0(%arg3: i32):
+        %0 = "llvm.add"(%arg3, %arg2) <{overflowFlags = 0 : i32}> : (i32, i32) -> i32
+        "omp.yield"(%0) : (i32) -> ()
+      }) : (!llvm.ptr) -> ()
+      "omp.terminator"() : () -> ()
+    }) : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept atomic_capture_accept_1 {
+            input: r#"llvm.func @omp_atomic_capture_complex_swap(%x_arg: !llvm.ptr, %v_arg: !llvm.ptr) {
+    %0 = llvm.mlir.constant(1.000000e+00 : f32) : f32
+    %1 = llvm.mlir.undef : !llvm.struct<(f32, f32)>
+    %2 = llvm.insertvalue %0, %1[0] : !llvm.struct<(f32, f32)>
+    %3 = llvm.insertvalue %0, %2[1] : !llvm.struct<(f32, f32)>
+    omp.atomic.capture {
+      omp.atomic.read %v_arg = %x_arg : !llvm.ptr, !llvm.ptr, !llvm.struct<(f32, f32)>
+      omp.atomic.write %x_arg = %3 : !llvm.ptr, !llvm.struct<(f32, f32)>
+    }
+    llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @omp_atomic_capture_complex_swap(%arg0: !llvm.ptr, %arg1: !llvm.ptr) {
+    %0 = llvm.mlir.constant(1.000000e+00 : f32) : f32
+    %1 = llvm.mlir.undef : !llvm.struct<(f32, f32)>
+    %2 = llvm.insertvalue %0, %1[0] : !llvm.struct<(f32, f32)> 
+    %3 = llvm.insertvalue %0, %2[1] : !llvm.struct<(f32, f32)> 
+    omp.atomic.capture {
+      omp.atomic.read %arg1 = %arg0 : !llvm.ptr, !llvm.ptr, !llvm.struct<(f32, f32)>
+      omp.atomic.write %arg0 = %3 : !llvm.ptr, !llvm.struct<(f32, f32)>
+    }
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr, ptr)>, linkage = #llvm.linkage<external>, sym_name = "omp_atomic_capture_complex_swap", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr, %arg1: !llvm.ptr):
+    %0 = "llvm.mlir.constant"() <{value = 1.000000e+00 : f32}> : () -> f32
+    %1 = "llvm.mlir.undef"() : () -> !llvm.struct<(f32, f32)>
+    %2 = "llvm.insertvalue"(%1, %0) <{position = array<i64: 0>}> : (!llvm.struct<(f32, f32)>, f32) -> !llvm.struct<(f32, f32)>
+    %3 = "llvm.insertvalue"(%2, %0) <{position = array<i64: 1>}> : (!llvm.struct<(f32, f32)>, f32) -> !llvm.struct<(f32, f32)>
+    "omp.atomic.capture"() ({
+      "omp.atomic.read"(%arg0, %arg1) <{element_type = !llvm.struct<(f32, f32)>}> : (!llvm.ptr, !llvm.ptr) -> ()
+      "omp.atomic.write"(%arg0, %3) : (!llvm.ptr, !llvm.struct<(f32, f32)>) -> ()
+      "omp.terminator"() : () -> ()
+    }) : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept atomic_capture_accept_2 {
+            input: r#"llvm.func @omp_atomic_capture_complex8_swap(%x_arg: !llvm.ptr, %v_arg: !llvm.ptr) {
+    %0 = llvm.mlir.constant(1.000000e+00 : f64) : f64
+    %1 = llvm.mlir.undef : !llvm.struct<(f64, f64)>
+    %2 = llvm.insertvalue %0, %1[0] : !llvm.struct<(f64, f64)>
+    %3 = llvm.insertvalue %0, %2[1] : !llvm.struct<(f64, f64)>
+    omp.atomic.capture {
+      omp.atomic.read %v_arg = %x_arg : !llvm.ptr, !llvm.ptr, !llvm.struct<(f64, f64)>
+      omp.atomic.write %x_arg = %3 : !llvm.ptr, !llvm.struct<(f64, f64)>
+    }
+    llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @omp_atomic_capture_complex8_swap(%arg0: !llvm.ptr, %arg1: !llvm.ptr) {
+    %0 = llvm.mlir.constant(1.000000e+00 : f64) : f64
+    %1 = llvm.mlir.undef : !llvm.struct<(f64, f64)>
+    %2 = llvm.insertvalue %0, %1[0] : !llvm.struct<(f64, f64)> 
+    %3 = llvm.insertvalue %0, %2[1] : !llvm.struct<(f64, f64)> 
+    omp.atomic.capture {
+      omp.atomic.read %arg1 = %arg0 : !llvm.ptr, !llvm.ptr, !llvm.struct<(f64, f64)>
+      omp.atomic.write %arg0 = %3 : !llvm.ptr, !llvm.struct<(f64, f64)>
+    }
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr, ptr)>, linkage = #llvm.linkage<external>, sym_name = "omp_atomic_capture_complex8_swap", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr, %arg1: !llvm.ptr):
+    %0 = "llvm.mlir.constant"() <{value = 1.000000e+00 : f64}> : () -> f64
+    %1 = "llvm.mlir.undef"() : () -> !llvm.struct<(f64, f64)>
+    %2 = "llvm.insertvalue"(%1, %0) <{position = array<i64: 0>}> : (!llvm.struct<(f64, f64)>, f64) -> !llvm.struct<(f64, f64)>
+    %3 = "llvm.insertvalue"(%2, %0) <{position = array<i64: 1>}> : (!llvm.struct<(f64, f64)>, f64) -> !llvm.struct<(f64, f64)>
+    "omp.atomic.capture"() ({
+      "omp.atomic.read"(%arg0, %arg1) <{element_type = !llvm.struct<(f64, f64)>}> : (!llvm.ptr, !llvm.ptr) -> ()
+      "omp.atomic.write"(%arg0, %3) : (!llvm.ptr, !llvm.struct<(f64, f64)>) -> ()
+      "omp.terminator"() : () -> ()
+    }) : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

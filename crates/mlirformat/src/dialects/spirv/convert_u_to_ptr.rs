@@ -25,3 +25,127 @@ pub struct ConvertUToPtrOp<'a> {
     pub operand_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept convertutoptr_accept_0 {
+            input: r#"spirv.module PhysicalStorageBuffer64 OpenCL requires #spirv.vce<v1.0, [Kernel, Addresses, PhysicalStorageBufferAddresses], []> {
+  spirv.func @covert_u_to_ptr_PhysicalStorageBuffer(%arg0 : i32) "None" {
+    %0 = spirv.ConvertUToPtr %arg0 : i32 to !spirv.ptr<i32, PhysicalStorageBuffer>
+    spirv.Return
+  }
+}
+"#,
+            custom: r#"module {
+  spirv.module PhysicalStorageBuffer64 OpenCL requires #spirv.vce<v1.0, [Kernel, Addresses, PhysicalStorageBufferAddresses], []> {
+    spirv.func @covert_u_to_ptr_PhysicalStorageBuffer(%arg0: i32) "None" {
+      %0 = spirv.ConvertUToPtr %arg0 : i32 to !spirv.ptr<i32, PhysicalStorageBuffer>
+      spirv.Return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.module"() <{addressing_model = #spirv.addressing_model<PhysicalStorageBuffer64>, memory_model = #spirv.memory_model<OpenCL>, vce_triple = #spirv.vce<v1.0, [Kernel, Addresses, PhysicalStorageBufferAddresses], []>}> ({
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (i32) -> (), sym_name = "covert_u_to_ptr_PhysicalStorageBuffer"}> ({
+    ^bb0(%arg0: i32):
+      %0 = "spirv.ConvertUToPtr"(%arg0) : (i32) -> !spirv.ptr<i32, PhysicalStorageBuffer>
+      "spirv.Return"() : () -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept convertutoptr_accept_1 {
+            input: r#"spirv.module PhysicalStorageBuffer64 OpenCL requires #spirv.vce<v1.0, [Kernel, Addresses, PhysicalStorageBufferAddresses, Linkage], [SPV_EXT_physical_storage_buffer]> {
+  spirv.func @covert_u_to_ptr_PhysicalStorageBuffer(%arg0 : i32) "None" {
+    %0 = spirv.ConvertUToPtr %arg0 : i32 to !spirv.ptr<i32, PhysicalStorageBuffer>
+    spirv.Return
+  }
+}
+"#,
+            custom: r#"module {
+  spirv.module PhysicalStorageBuffer64 OpenCL requires #spirv.vce<v1.0, [Kernel, Addresses, PhysicalStorageBufferAddresses, Linkage], [SPV_EXT_physical_storage_buffer]> {
+    spirv.func @covert_u_to_ptr_PhysicalStorageBuffer(%arg0: i32) "None" {
+      %0 = spirv.ConvertUToPtr %arg0 : i32 to !spirv.ptr<i32, PhysicalStorageBuffer>
+      spirv.Return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.module"() <{addressing_model = #spirv.addressing_model<PhysicalStorageBuffer64>, memory_model = #spirv.memory_model<OpenCL>, vce_triple = #spirv.vce<v1.0, [Kernel, Addresses, PhysicalStorageBufferAddresses, Linkage], [SPV_EXT_physical_storage_buffer]>}> ({
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (i32) -> (), sym_name = "covert_u_to_ptr_PhysicalStorageBuffer"}> ({
+    ^bb0(%arg0: i32):
+      %0 = "spirv.ConvertUToPtr"(%arg0) : (i32) -> !spirv.ptr<i32, PhysicalStorageBuffer>
+      "spirv.Return"() : () -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept convertutoptr_accept_2 {
+            input: r#"spirv.module Physical64 OpenCL requires #spirv.vce<v1.0, [Kernel, Addresses], []> {
+  spirv.func @covert_u_to_ptr(%arg0 : i32) "None" {
+    %0 = spirv.ConvertUToPtr %arg0 : i32 to !spirv.ptr<i32, Generic>
+    spirv.Return
+  }
+  spirv.func @covert_u_to_ptr_truncate(%arg0 : i64) "None" {
+    %0 = spirv.ConvertUToPtr %arg0 : i64 to !spirv.ptr<i32, Generic>
+    spirv.Return
+  }
+  spirv.func @covert_u_to_ptr_extend(%arg0 : i32) "None" {
+    %0 = spirv.ConvertUToPtr %arg0 : i32 to !spirv.ptr<i64, Generic>
+    spirv.Return
+  }
+}
+"#,
+            custom: r#"module {
+  spirv.module Physical64 OpenCL requires #spirv.vce<v1.0, [Kernel, Addresses], []> {
+    spirv.func @covert_u_to_ptr(%arg0: i32) "None" {
+      %0 = spirv.ConvertUToPtr %arg0 : i32 to !spirv.ptr<i32, Generic>
+      spirv.Return
+    }
+    spirv.func @covert_u_to_ptr_truncate(%arg0: i64) "None" {
+      %0 = spirv.ConvertUToPtr %arg0 : i64 to !spirv.ptr<i32, Generic>
+      spirv.Return
+    }
+    spirv.func @covert_u_to_ptr_extend(%arg0: i32) "None" {
+      %0 = spirv.ConvertUToPtr %arg0 : i32 to !spirv.ptr<i64, Generic>
+      spirv.Return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.module"() <{addressing_model = #spirv.addressing_model<Physical64>, memory_model = #spirv.memory_model<OpenCL>, vce_triple = #spirv.vce<v1.0, [Kernel, Addresses], []>}> ({
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (i32) -> (), sym_name = "covert_u_to_ptr"}> ({
+    ^bb0(%arg2: i32):
+      %2 = "spirv.ConvertUToPtr"(%arg2) : (i32) -> !spirv.ptr<i32, Generic>
+      "spirv.Return"() : () -> ()
+    }) : () -> ()
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (i64) -> (), sym_name = "covert_u_to_ptr_truncate"}> ({
+    ^bb0(%arg1: i64):
+      %1 = "spirv.ConvertUToPtr"(%arg1) : (i64) -> !spirv.ptr<i32, Generic>
+      "spirv.Return"() : () -> ()
+    }) : () -> ()
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (i32) -> (), sym_name = "covert_u_to_ptr_extend"}> ({
+    ^bb0(%arg0: i32):
+      %0 = "spirv.ConvertUToPtr"(%arg0) : (i32) -> !spirv.ptr<i64, Generic>
+      "spirv.Return"() : () -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

@@ -39,3 +39,83 @@ pub struct CustomOp<'a> {
     pub input_list_ty: Vec<Type<'a>>,
     pub output_list: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept custom_accept_0 {
+            input: r#"func.func @zero_results(%arg0: tensor<1x16xf32>) {
+  tosa.custom %arg0 {domain_name = "test", implementation_attrs = "{}", operator_name = "NoResult"} : (tensor<1x16xf32>) -> ()
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @zero_results(%arg0: tensor<1x16xf32>) {
+    tosa.custom %arg0 {domain_name = "test", implementation_attrs = "{}", operator_name = "NoResult"} : (tensor<1x16xf32>) -> ()
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<1x16xf32>) -> (), sym_name = "zero_results"}> ({
+  ^bb0(%arg0: tensor<1x16xf32>):
+    "tosa.custom"(%arg0) <{domain_name = "test", implementation_attrs = "{}", operator_name = "NoResult"}> : (tensor<1x16xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept custom_accept_1 {
+            input: r#"func.func @empty_strings(%arg0: tensor<1x16xf32>) -> tensor<1x16xf32> {
+  %0 = tosa.custom %arg0 {domain_name = "my:custom", implementation_attrs = "", operator_name = ""} : (tensor<1x16xf32>) -> tensor<1x16xf32>
+  return %0 : tensor<1x16xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @empty_strings(%arg0: tensor<1x16xf32>) -> tensor<1x16xf32> {
+    %0 = tosa.custom %arg0 {domain_name = "my:custom", implementation_attrs = "", operator_name = ""} : (tensor<1x16xf32>) -> tensor<1x16xf32>
+    return %0 : tensor<1x16xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<1x16xf32>) -> tensor<1x16xf32>, sym_name = "empty_strings"}> ({
+  ^bb0(%arg0: tensor<1x16xf32>):
+    %0 = "tosa.custom"(%arg0) <{domain_name = "my:custom", implementation_attrs = "", operator_name = ""}> : (tensor<1x16xf32>) -> tensor<1x16xf32>
+    "func.return"(%0) : (tensor<1x16xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept custom_accept_2 {
+            input: r#"func.func @test_custom(%arg0: tensor<10xi32>) -> tensor<10xi32> {
+  %0 = tosa.custom %arg0 {operator_name="custom_test", domain_name="tosa.mlir_test", implementation_attrs="" } : (tensor<10xi32>) -> (tensor<10xi32>)
+  return %0 : tensor<10xi32>
+}
+"#,
+            custom: r#"module {
+  func.func @test_custom(%arg0: tensor<10xi32>) -> tensor<10xi32> {
+    %0 = tosa.custom %arg0 {domain_name = "tosa.mlir_test", implementation_attrs = "", operator_name = "custom_test"} : (tensor<10xi32>) -> tensor<10xi32>
+    return %0 : tensor<10xi32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<10xi32>) -> tensor<10xi32>, sym_name = "test_custom"}> ({
+  ^bb0(%arg0: tensor<10xi32>):
+    %0 = "tosa.custom"(%arg0) <{domain_name = "tosa.mlir_test", implementation_attrs = "", operator_name = "custom_test"}> : (tensor<10xi32>) -> tensor<10xi32>
+    "func.return"(%0) : (tensor<10xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

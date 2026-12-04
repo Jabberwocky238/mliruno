@@ -44,3 +44,43 @@ pub struct GroupNonUniformBitwiseXorOp<'a> {
     pub cluster_size_ty: Vec<Type<'a>>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept groupnonuniformbitwisexor_accept_0 {
+            input: r#"func.func @group_non_uniform_bitwise_xor(%val: i32) -> i32 {
+  %0 = spirv.GroupNonUniformBitwiseXor <Workgroup> <Reduce> %val : i32 -> i32
+  return %0: i32
+}
+"#,
+            custom: r#"module {
+  func.func @group_non_uniform_bitwise_xor(%arg0: i32) -> i32 {
+    %0 = spirv.GroupNonUniformBitwiseXor <Workgroup> <Reduce> %arg0 : i32 -> i32
+    return %0 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32) -> i32, sym_name = "group_non_uniform_bitwise_xor"}> ({
+  ^bb0(%arg0: i32):
+    %0 = "spirv.GroupNonUniformBitwiseXor"(%arg0) <{execution_scope = #spirv.scope<Workgroup>, group_operation = #spirv.group_operation<Reduce>}> : (i32) -> i32
+    "func.return"(%0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify groupnonuniformbitwisexor_reject_verify_1 {
+            input: r#"func.func @group_non_uniform_bitwise_xor(%val: i1) -> i1 {
+  %0 = spirv.GroupNonUniformBitwiseXor <Workgroup> <Reduce> %val : i1 -> i1
+  return %0: i1
+}
+"#,
+            error: r#"'spirv.GroupNonUniformBitwiseXor' op operand #0 must be 8/16/32/64-bit integer or fixed-length vector of 8/16/32/64-bit integer values of length 2/3/4/8/16 of ranks 1, but got 'i1'"#,
+        }
+    }
+}

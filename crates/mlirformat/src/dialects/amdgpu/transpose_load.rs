@@ -41,3 +41,83 @@ pub struct TransposeLoadOp<'a> {
     pub src_indices_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept transpose_load_accept_0 {
+            input: r#"func.func @transpose_load_to_rocdl_8xi8(%idx1 : index, %idx2 : index, %wgmem : memref<128x128xi8, 3>) -> vector<8xi8> {
+  %0 = amdgpu.transpose_load %wgmem[%idx1, %idx2] : memref<128x128xi8, 3> -> vector<8xi8>
+  return %0 : vector<8xi8>
+}
+"#,
+            custom: r#"module {
+  func.func @transpose_load_to_rocdl_8xi8(%arg0: index, %arg1: index, %arg2: memref<128x128xi8, 3>) -> vector<8xi8> {
+    %0 = amdgpu.transpose_load %arg2[%arg0, %arg1] : memref<128x128xi8, 3> -> vector<8xi8>
+    return %0 : vector<8xi8>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index, index, memref<128x128xi8, 3>) -> vector<8xi8>, sym_name = "transpose_load_to_rocdl_8xi8"}> ({
+  ^bb0(%arg0: index, %arg1: index, %arg2: memref<128x128xi8, 3>):
+    %0 = "amdgpu.transpose_load"(%arg2, %arg0, %arg1) : (memref<128x128xi8, 3>, index, index) -> vector<8xi8>
+    "func.return"(%0) : (vector<8xi8>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transpose_load_accept_1 {
+            input: r#"func.func @transpose_load_to_rocdl_16xi4(%idx1 : index, %idx2 : index, %wgmem : memref<128x32xi8, 3>) -> vector<16xi4> {
+  %0 = amdgpu.transpose_load %wgmem[%idx1, %idx2] : memref<128x32xi8, 3> -> vector<16xi4>
+  return %0 : vector<16xi4>
+}
+"#,
+            custom: r#"module {
+  func.func @transpose_load_to_rocdl_16xi4(%arg0: index, %arg1: index, %arg2: memref<128x32xi8, 3>) -> vector<16xi4> {
+    %0 = amdgpu.transpose_load %arg2[%arg0, %arg1] : memref<128x32xi8, 3> -> vector<16xi4>
+    return %0 : vector<16xi4>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index, index, memref<128x32xi8, 3>) -> vector<16xi4>, sym_name = "transpose_load_to_rocdl_16xi4"}> ({
+  ^bb0(%arg0: index, %arg1: index, %arg2: memref<128x32xi8, 3>):
+    %0 = "amdgpu.transpose_load"(%arg2, %arg0, %arg1) : (memref<128x32xi8, 3>, index, index) -> vector<16xi4>
+    "func.return"(%0) : (vector<16xi4>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transpose_load_accept_2 {
+            input: r#"func.func @transpose_load_to_rocdl_16xi6(%idx1 : index, %idx2 : index, %wgmem : memref<128x32xi8, 3>) -> vector<16xi6> {
+  %0 = amdgpu.transpose_load %wgmem[%idx1, %idx2] : memref<128x32xi8, 3> -> vector<16xi6>
+  return %0 : vector<16xi6>
+}
+"#,
+            custom: r#"module {
+  func.func @transpose_load_to_rocdl_16xi6(%arg0: index, %arg1: index, %arg2: memref<128x32xi8, 3>) -> vector<16xi6> {
+    %0 = amdgpu.transpose_load %arg2[%arg0, %arg1] : memref<128x32xi8, 3> -> vector<16xi6>
+    return %0 : vector<16xi6>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index, index, memref<128x32xi8, 3>) -> vector<16xi6>, sym_name = "transpose_load_to_rocdl_16xi6"}> ({
+  ^bb0(%arg0: index, %arg1: index, %arg2: memref<128x32xi8, 3>):
+    %0 = "amdgpu.transpose_load"(%arg2, %arg0, %arg1) : (memref<128x32xi8, 3>, index, index) -> vector<16xi6>
+    "func.return"(%0) : (vector<16xi6>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

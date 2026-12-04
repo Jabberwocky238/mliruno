@@ -22,3 +22,86 @@ pub struct AnyOp<'a> {
     pub inputs_ty: Vec<Type<'a>>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept any_accept_0 {
+            input: r#"func.func @any_of_one(%a : tensor<?xindex>) -> tensor<?xindex> {
+  %result = "shape.any"(%a) : (tensor<?xindex>) -> tensor<?xindex>
+  return %result : tensor<?xindex>
+}
+"#,
+            custom: r#"module {
+  func.func @any_of_one(%arg0: tensor<?xindex>) -> tensor<?xindex> {
+    %0 = shape.any %arg0 : tensor<?xindex> -> tensor<?xindex>
+    return %0 : tensor<?xindex>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<?xindex>) -> tensor<?xindex>, sym_name = "any_of_one"}> ({
+  ^bb0(%arg0: tensor<?xindex>):
+    %0 = "shape.any"(%arg0) : (tensor<?xindex>) -> tensor<?xindex>
+    "func.return"(%0) : (tensor<?xindex>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept any_accept_1 {
+            input: r#"func.func @f(%arg0 : !shape.shape, %arg1 : !shape.shape) -> !shape.shape {
+  %1 = shape.any %arg0, %arg1 : !shape.shape, !shape.shape -> !shape.shape
+  return %1 : !shape.shape
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !shape.shape, %arg1: !shape.shape) -> !shape.shape {
+    %0 = shape.any %arg0, %arg1 : !shape.shape, !shape.shape -> !shape.shape
+    return %0 : !shape.shape
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!shape.shape, !shape.shape) -> !shape.shape, sym_name = "f"}> ({
+  ^bb0(%arg0: !shape.shape, %arg1: !shape.shape):
+    %0 = "shape.any"(%arg0, %arg1) : (!shape.shape, !shape.shape) -> !shape.shape
+    "func.return"(%0) : (!shape.shape) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept any_accept_2 {
+            input: r#"func.func @f(%arg : !shape.shape) -> !shape.shape {
+  %0 = shape.const_shape [2, 3, 4] : !shape.shape
+  %1 = shape.any %0, %arg : !shape.shape, !shape.shape -> !shape.shape
+  return %1 : !shape.shape
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !shape.shape) -> !shape.shape {
+    %0 = shape.const_shape [2, 3, 4] : !shape.shape
+    %1 = shape.any %0, %arg0 : !shape.shape, !shape.shape -> !shape.shape
+    return %1 : !shape.shape
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!shape.shape) -> !shape.shape, sym_name = "f"}> ({
+  ^bb0(%arg0: !shape.shape):
+    %0 = "shape.const_shape"() <{shape = dense<[2, 3, 4]> : tensor<3xindex>}> : () -> !shape.shape
+    %1 = "shape.any"(%0, %arg0) : (!shape.shape, !shape.shape) -> !shape.shape
+    "func.return"(%1) : (!shape.shape) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

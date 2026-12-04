@@ -42,3 +42,50 @@ pub struct BitFieldSExtractOp<'a> {
     pub count_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept bitfieldsextract_accept_0 {
+            input: r#"func.func @bit_field_s_extract_vec(%base: vector<3xi32>, %offset: i8, %count: i8) -> vector<3xi32> {
+  %0 = spirv.BitFieldSExtract %base, %offset, %count : vector<3xi32>, i8, i8
+  spirv.ReturnValue %0 : vector<3xi32>
+}
+
+
+func.func @bit_field_u_extract_vec(%base: vector<3xi32>, %offset: i8, %count: i8) -> vector<3xi32> {
+  %0 = spirv.BitFieldUExtract %base, %offset, %count : vector<3xi32>, i8, i8
+  spirv.ReturnValue %0 : vector<3xi32>
+}
+"#,
+            custom: r#"module {
+  func.func @bit_field_s_extract_vec(%arg0: vector<3xi32>, %arg1: i8, %arg2: i8) -> vector<3xi32> {
+    %0 = spirv.BitFieldSExtract %arg0, %arg1, %arg2 : vector<3xi32>, i8, i8
+    spirv.ReturnValue %0 : vector<3xi32>
+  }
+  func.func @bit_field_u_extract_vec(%arg0: vector<3xi32>, %arg1: i8, %arg2: i8) -> vector<3xi32> {
+    %0 = spirv.BitFieldUExtract %arg0, %arg1, %arg2 : vector<3xi32>, i8, i8
+    spirv.ReturnValue %0 : vector<3xi32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<3xi32>, i8, i8) -> vector<3xi32>, sym_name = "bit_field_s_extract_vec"}> ({
+  ^bb0(%arg3: vector<3xi32>, %arg4: i8, %arg5: i8):
+    %1 = "spirv.BitFieldSExtract"(%arg3, %arg4, %arg5) : (vector<3xi32>, i8, i8) -> vector<3xi32>
+    "spirv.ReturnValue"(%1) : (vector<3xi32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<3xi32>, i8, i8) -> vector<3xi32>, sym_name = "bit_field_u_extract_vec"}> ({
+  ^bb0(%arg0: vector<3xi32>, %arg1: i8, %arg2: i8):
+    %0 = "spirv.BitFieldUExtract"(%arg0, %arg1, %arg2) : (vector<3xi32>, i8, i8) -> vector<3xi32>
+    "spirv.ReturnValue"(%0) : (vector<3xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

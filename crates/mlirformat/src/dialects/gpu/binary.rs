@@ -33,3 +33,59 @@ pub struct BinaryOp<'a> {
     pub offloading_handler: Option<Attribute<'a>>,
     pub objects: Attribute<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept binary_accept_0 {
+            input: r#"module {
+  gpu.binary @kernel_module <#gpu.select_object<1>> [#gpu.object<#nvvm.target, "0">, #gpu.object<#nvvm.target, "1">]
+}
+"#,
+            custom: r#"module {
+  gpu.binary @kernel_module <#gpu.select_object<1 : i64>> [#gpu.object<#nvvm.target, "0">, #gpu.object<#nvvm.target, "1">]
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.binary"() <{objects = [#gpu.object<#nvvm.target, "0">, #gpu.object<#nvvm.target, "1">], offloadingHandler = #gpu.select_object<1 : i64>, sym_name = "kernel_module"}> : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept binary_accept_1 {
+            input: r#"module {
+  gpu.binary @kernel_module <#gpu.select_object<#rocdl.target>> [#gpu.object<#nvvm.target, "NVPTX">, #gpu.object<#rocdl.target, "AMDGPU">]
+}
+"#,
+            custom: r#"module {
+  gpu.binary @kernel_module <#gpu.select_object<#rocdl.target>> [#gpu.object<#nvvm.target, "NVPTX">, #gpu.object<#rocdl.target, "AMDGPU">]
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.binary"() <{objects = [#gpu.object<#nvvm.target, "NVPTX">, #gpu.object<#rocdl.target, "AMDGPU">], offloadingHandler = #gpu.select_object<#rocdl.target>, sym_name = "kernel_module"}> : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept binary_accept_2 {
+            input: r#"module attributes {gpu.container_module} {
+  gpu.binary @cuda_device_mod  [#gpu.object<#nvvm.target, properties = {section = "__nv_rel_fatbin"}, "BLOB">]
+}
+"#,
+            custom: r#"module attributes {gpu.container_module} {
+  gpu.binary @cuda_device_mod  [#gpu.object<#nvvm.target, properties = {section = "__nv_rel_fatbin"}, "BLOB">]
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.binary"() <{objects = [#gpu.object<#nvvm.target, properties = {section = "__nv_rel_fatbin"}, "BLOB">], offloadingHandler = #gpu.select_object, sym_name = "cuda_device_mod"}> : () -> ()
+}) {gpu.container_module} : () -> ()
+
+"#,
+        }
+    }
+}

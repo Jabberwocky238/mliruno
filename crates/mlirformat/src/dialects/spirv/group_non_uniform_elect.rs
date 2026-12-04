@@ -19,3 +19,42 @@ pub struct GroupNonUniformElectOp<'a> {
     #[dtype(is = i1)]
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept groupnonuniformelect_accept_0 {
+            input: r#"func.func @group_non_uniform_elect() -> i1 {
+  %0 = spirv.GroupNonUniformElect <Workgroup> : i1
+  return %0: i1
+}
+"#,
+            custom: r#"module {
+  func.func @group_non_uniform_elect() -> i1 {
+    %0 = spirv.GroupNonUniformElect <Workgroup> : i1
+    return %0 : i1
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> i1, sym_name = "group_non_uniform_elect"}> ({
+    %0 = "spirv.GroupNonUniformElect"() <{execution_scope = #spirv.scope<Workgroup>}> : () -> i1
+    "func.return"(%0) : (i1) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify groupnonuniformelect_reject_verify_1 {
+            input: r#"func.func @group_non_uniform_elect() -> i1 {
+  %0 = spirv.GroupNonUniformElect <CrossDevice> : i1
+  return %0: i1
+}
+"#,
+            error: r#"'spirv.GroupNonUniformElect' op failed to verify that execution_scope must be 'Workgroup' or 'Subgroup'"#,
+        }
+    }
+}

@@ -44,3 +44,93 @@ pub struct ReshapeOp<'a> {
     pub shape_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept reshape_accept_0 {
+            input: r#"func.func @memref_reshape(%input : memref<2x3xf32>, %shape : memref<?xindex>) {
+  %output = memref.reshape %input(%shape)
+                : (memref<2x3xf32>, memref<?xindex>) -> memref<*xf32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @memref_reshape(%arg0: memref<2x3xf32>, %arg1: memref<?xindex>) {
+    %reshape = memref.reshape %arg0(%arg1) : (memref<2x3xf32>, memref<?xindex>) -> memref<*xf32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<2x3xf32>, memref<?xindex>) -> (), sym_name = "memref_reshape"}> ({
+  ^bb0(%arg0: memref<2x3xf32>, %arg1: memref<?xindex>):
+    %0 = "memref.reshape"(%arg0, %arg1) : (memref<2x3xf32>, memref<?xindex>) -> memref<*xf32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept reshape_accept_1 {
+            input: r#"func.func @memref.reshape.dynamic.dim(%arg: memref<?x?x?xf32>, %shape: memref<4xi64>) -> memref<?x?x12x32xf32> {
+
+
+
+
+
+
+  %0 = memref.reshape %arg(%shape) : (memref<?x?x?xf32>, memref<4xi64>) -> memref<?x?x12x32xf32>
+
+  return %0 : memref<?x?x12x32xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @memref.reshape.dynamic.dim(%arg0: memref<?x?x?xf32>, %arg1: memref<4xi64>) -> memref<?x?x12x32xf32> {
+    %reshape = memref.reshape %arg0(%arg1) : (memref<?x?x?xf32>, memref<4xi64>) -> memref<?x?x12x32xf32>
+    return %reshape : memref<?x?x12x32xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<?x?x?xf32>, memref<4xi64>) -> memref<?x?x12x32xf32>, sym_name = "memref.reshape.dynamic.dim"}> ({
+  ^bb0(%arg0: memref<?x?x?xf32>, %arg1: memref<4xi64>):
+    %0 = "memref.reshape"(%arg0, %arg1) : (memref<?x?x?xf32>, memref<4xi64>) -> memref<?x?x12x32xf32>
+    "func.return"(%0) : (memref<?x?x12x32xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept reshape_accept_2 {
+            input: r#"func.func @memref_reshape(%input: memref<*xf32>,
+                     %shape: memref<3xi32>) -> memref<?x?x8xf32> {
+  %result = memref.reshape %input(%shape)
+               : (memref<*xf32>, memref<3xi32>) -> memref<?x?x8xf32>
+  return %result : memref<?x?x8xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @memref_reshape(%arg0: memref<*xf32>, %arg1: memref<3xi32>) -> memref<?x?x8xf32> {
+    %reshape = memref.reshape %arg0(%arg1) : (memref<*xf32>, memref<3xi32>) -> memref<?x?x8xf32>
+    return %reshape : memref<?x?x8xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<*xf32>, memref<3xi32>) -> memref<?x?x8xf32>, sym_name = "memref_reshape"}> ({
+  ^bb0(%arg0: memref<*xf32>, %arg1: memref<3xi32>):
+    %0 = "memref.reshape"(%arg0, %arg1) : (memref<*xf32>, memref<3xi32>) -> memref<?x?x8xf32>
+    "func.return"(%0) : (memref<?x?x8xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

@@ -34,3 +34,118 @@ pub struct ConvertFromSvboolOp<'a> {
     pub source_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept convert_from_svbool_accept_0 {
+            input: r#"func.func @convert_1d_mask_from_svbool(%svbool: vector<[16]xi1>) -> vector<[2]xi1>
+{
+  %mask = arm_sve.convert_from_svbool %svbool : vector<[2]xi1>
+  return %mask : vector<[2]xi1>
+}
+"#,
+            custom: r#"module {
+  func.func @convert_1d_mask_from_svbool(%arg0: vector<[16]xi1>) -> vector<[2]xi1> {
+    %0 = arm_sve.convert_from_svbool %arg0 : vector<[2]xi1>
+    return %0 : vector<[2]xi1>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<[16]xi1>) -> vector<[2]xi1>, sym_name = "convert_1d_mask_from_svbool"}> ({
+  ^bb0(%arg0: vector<[16]xi1>):
+    %0 = "arm_sve.convert_from_svbool"(%arg0) : (vector<[16]xi1>) -> vector<[2]xi1>
+    "func.return"(%0) : (vector<[2]xi1>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept convert_from_svbool_accept_1 {
+            input: r#"func.func @convert_2d_mask_from_svbool(%svbool: vector<3x[16]xi1>) -> vector<3x[1]xi1>
+{
+  %mask = arm_sve.convert_from_svbool %svbool : vector<3x[1]xi1>
+  return %mask : vector<3x[1]xi1>
+}
+"#,
+            custom: r#"module {
+  func.func @convert_2d_mask_from_svbool(%arg0: vector<3x[16]xi1>) -> vector<3x[1]xi1> {
+    %0 = arm_sve.convert_from_svbool %arg0 : vector<3x[1]xi1>
+    return %0 : vector<3x[1]xi1>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<3x[16]xi1>) -> vector<3x[1]xi1>, sym_name = "convert_2d_mask_from_svbool"}> ({
+  ^bb0(%arg0: vector<3x[16]xi1>):
+    %0 = "arm_sve.convert_from_svbool"(%arg0) : (vector<3x[16]xi1>) -> vector<3x[1]xi1>
+    "func.return"(%0) : (vector<3x[1]xi1>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept convert_from_svbool_accept_2 {
+            input: r#"func.func @arm_sve_convert_from_svbool(%a: vector<[16]xi1>,
+                                       %b: vector<2x3x[16]xi1>,
+                                       %c: vector<4x[16]xi1>,
+                                       %d: vector<1x1x1x1x[16]xi1>,
+                                       %e: vector<32x[16]xi1>) {
+  %1 = arm_sve.convert_from_svbool %a : vector<[1]xi1>
+
+  %2 = arm_sve.convert_from_svbool %a : vector<[2]xi1>
+
+  %3 = arm_sve.convert_from_svbool %a : vector<[4]xi1>
+
+  %4 = arm_sve.convert_from_svbool %a : vector<[8]xi1>
+
+  %5 = arm_sve.convert_from_svbool %b : vector<2x3x[1]xi1>
+
+  %6 = arm_sve.convert_from_svbool %c : vector<4x[2]xi1>
+
+  %7 = arm_sve.convert_from_svbool %d : vector<1x1x1x1x[4]xi1>
+
+  %8 = arm_sve.convert_from_svbool %e : vector<32x[8]xi1>
+
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @arm_sve_convert_from_svbool(%arg0: vector<[16]xi1>, %arg1: vector<2x3x[16]xi1>, %arg2: vector<4x[16]xi1>, %arg3: vector<1x1x1x1x[16]xi1>, %arg4: vector<32x[16]xi1>) {
+    %0 = arm_sve.convert_from_svbool %arg0 : vector<[1]xi1>
+    %1 = arm_sve.convert_from_svbool %arg0 : vector<[2]xi1>
+    %2 = arm_sve.convert_from_svbool %arg0 : vector<[4]xi1>
+    %3 = arm_sve.convert_from_svbool %arg0 : vector<[8]xi1>
+    %4 = arm_sve.convert_from_svbool %arg1 : vector<2x3x[1]xi1>
+    %5 = arm_sve.convert_from_svbool %arg2 : vector<4x[2]xi1>
+    %6 = arm_sve.convert_from_svbool %arg3 : vector<1x1x1x1x[4]xi1>
+    %7 = arm_sve.convert_from_svbool %arg4 : vector<32x[8]xi1>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<[16]xi1>, vector<2x3x[16]xi1>, vector<4x[16]xi1>, vector<1x1x1x1x[16]xi1>, vector<32x[16]xi1>) -> (), sym_name = "arm_sve_convert_from_svbool"}> ({
+  ^bb0(%arg0: vector<[16]xi1>, %arg1: vector<2x3x[16]xi1>, %arg2: vector<4x[16]xi1>, %arg3: vector<1x1x1x1x[16]xi1>, %arg4: vector<32x[16]xi1>):
+    %0 = "arm_sve.convert_from_svbool"(%arg0) : (vector<[16]xi1>) -> vector<[1]xi1>
+    %1 = "arm_sve.convert_from_svbool"(%arg0) : (vector<[16]xi1>) -> vector<[2]xi1>
+    %2 = "arm_sve.convert_from_svbool"(%arg0) : (vector<[16]xi1>) -> vector<[4]xi1>
+    %3 = "arm_sve.convert_from_svbool"(%arg0) : (vector<[16]xi1>) -> vector<[8]xi1>
+    %4 = "arm_sve.convert_from_svbool"(%arg1) : (vector<2x3x[16]xi1>) -> vector<2x3x[1]xi1>
+    %5 = "arm_sve.convert_from_svbool"(%arg2) : (vector<4x[16]xi1>) -> vector<4x[2]xi1>
+    %6 = "arm_sve.convert_from_svbool"(%arg3) : (vector<1x1x1x1x[16]xi1>) -> vector<1x1x1x1x[4]xi1>
+    %7 = "arm_sve.convert_from_svbool"(%arg4) : (vector<32x[16]xi1>) -> vector<32x[8]xi1>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

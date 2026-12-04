@@ -12,3 +12,83 @@ pub struct ShapeOfOp<'a> {
     pub arg_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept shape_of_accept_0 {
+            input: r#"func.func @shape_of(%arg : tensor<*xf32>) {
+  %shape = shape.shape_of %arg : tensor<*xf32> -> !shape.shape
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @shape_of(%arg0: tensor<*xf32>) {
+    %0 = shape.shape_of %arg0 : tensor<*xf32> -> !shape.shape
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<*xf32>) -> (), sym_name = "shape_of"}> ({
+  ^bb0(%arg0: tensor<*xf32>):
+    %0 = "shape.shape_of"(%arg0) : (tensor<*xf32>) -> !shape.shape
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept shape_of_accept_1 {
+            input: r#"func.func @shape_of_zero_d(%arg : tensor<f32>) {
+  %shape = shape.shape_of %arg : tensor<f32> -> tensor<?xindex>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @shape_of_zero_d(%arg0: tensor<f32>) {
+    %0 = shape.shape_of %arg0 : tensor<f32> -> tensor<?xindex>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<f32>) -> (), sym_name = "shape_of_zero_d"}> ({
+  ^bb0(%arg0: tensor<f32>):
+    %0 = "shape.shape_of"(%arg0) : (tensor<f32>) -> tensor<?xindex>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept shape_of_accept_2 {
+            input: r#"func.func @shape_of_unranked(%arg : tensor<*xf32>) {
+  %shape = shape.shape_of %arg : tensor<*xf32> -> tensor<?xindex>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @shape_of_unranked(%arg0: tensor<*xf32>) {
+    %0 = shape.shape_of %arg0 : tensor<*xf32> -> tensor<?xindex>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<*xf32>) -> (), sym_name = "shape_of_unranked"}> ({
+  ^bb0(%arg0: tensor<*xf32>):
+    %0 = "shape.shape_of"(%arg0) : (tensor<*xf32>) -> tensor<?xindex>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

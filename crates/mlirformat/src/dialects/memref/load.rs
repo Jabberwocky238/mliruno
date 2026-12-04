@@ -58,3 +58,85 @@ pub struct LoadOp<'a> {
     #[dtype(el = memref_ty)]
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept load_accept_0 {
+            input: r#"func.func @zero_d_load(%arg0: memref<f32>) -> f32 {
+  %0 = memref.load %arg0[] : memref<f32>
+  return %0 : f32
+}
+"#,
+            custom: r#"module {
+  func.func @zero_d_load(%arg0: memref<f32>) -> f32 {
+    %0 = memref.load %arg0[] : memref<f32>
+    return %0 : f32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<f32>) -> f32, sym_name = "zero_d_load"}> ({
+  ^bb0(%arg0: memref<f32>):
+    %0 = "memref.load"(%arg0) : (memref<f32>) -> f32
+    "func.return"(%0) : (f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept load_accept_1 {
+            input: r#"func.func @test_basic() {
+  %0 = memref.alloc() : memref<i32>
+  %1 = memref.load %0[] : memref<i32> loc("alice")
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @test_basic() {
+    %alloc = memref.alloc() : memref<i32>
+    %0 = memref.load %alloc[] : memref<i32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "test_basic"}> ({
+    %0 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<i32>
+    %1 = "memref.load"(%0) : (memref<i32>) -> i32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept load_accept_2 {
+            input: r#"func.func @test_bb_args1(%arg0 : memref<i32> loc("foo")) {
+  %1 = memref.load %arg0[] : memref<i32> loc("alice")
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @test_bb_args1(%arg0: memref<i32>) {
+    %0 = memref.load %arg0[] : memref<i32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<i32>) -> (), sym_name = "test_bb_args1"}> ({
+  ^bb0(%arg0: memref<i32>):
+    %0 = "memref.load"(%arg0) : (memref<i32>) -> i32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

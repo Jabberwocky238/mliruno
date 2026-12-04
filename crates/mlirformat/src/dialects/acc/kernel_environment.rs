@@ -33,3 +33,152 @@ pub struct KernelEnvironmentOp<'a> {
     pub wait_devnum_ty: Vec<Type<'a>>,
     pub wait_operands_ty: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept kernel_environment_accept_0 {
+            input: r#"func.func @no_crash_acc_kernel_environment(%data: memref<8xi32>) {
+  acc.kernel_environment {
+    acc.compute_region {
+      acc.yield
+    } {origin = "acc.parallel"}
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @no_crash_acc_kernel_environment(%arg0: memref<8xi32>) {
+    acc.kernel_environment {
+      acc.compute_region {
+        acc.yield
+      } {origin = "acc.parallel"}
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<8xi32>) -> (), sym_name = "no_crash_acc_kernel_environment"}> ({
+  ^bb0(%arg0: memref<8xi32>):
+    "acc.kernel_environment"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0>}> ({
+      "acc.compute_region"() <{operandSegmentSizes = array<i32: 0, 0, 0>, origin = "acc.parallel"}> ({
+        "acc.yield"() : () -> ()
+      }) : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept kernel_environment_accept_1 {
+            input: r#"func.func @kernel_environment_canonicalization(%q1: i32, %q2: i32, %q3: i32) {
+  acc.kernel_environment {
+  }
+
+  acc.kernel_environment wait(%q1, %q2 : i32, i32) {
+  }
+
+  acc.kernel_environment wait {
+  }
+
+  acc.kernel_environment wait(%q3 : i32) {
+  }
+
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @kernel_environment_canonicalization(%arg0: i32, %arg1: i32, %arg2: i32) {
+    acc.kernel_environment {
+    }
+    acc.kernel_environment wait(%arg0, %arg1 : i32, i32) {
+    }
+    acc.kernel_environment wait {
+    }
+    acc.kernel_environment wait(%arg2 : i32) {
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32, i32, i32) -> (), sym_name = "kernel_environment_canonicalization"}> ({
+  ^bb0(%arg0: i32, %arg1: i32, %arg2: i32):
+    "acc.kernel_environment"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0>}> ({
+    ^bb0:
+    }) : () -> ()
+    "acc.kernel_environment"(%arg0, %arg1) <{operandSegmentSizes = array<i32: 0, 0, 0, 2>}> ({
+    ^bb0:
+    }) : (i32, i32) -> ()
+    "acc.kernel_environment"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0>, waitOnly}> ({
+    ^bb0:
+    }) : () -> ()
+    "acc.kernel_environment"(%arg2) <{operandSegmentSizes = array<i32: 0, 0, 0, 1>}> ({
+    ^bb0:
+    }) : (i32) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept kernel_environment_accept_2 {
+            input: r#"func.func @scf_for_sequential() {
+  acc.kernel_environment {
+    acc.compute_region {
+      %c0 = arith.constant 0 : index
+      %c1 = arith.constant 1 : index
+      %c4 = arith.constant 4 : index
+      scf.for %iv = %c0 to %c4 step %c1 {
+      }
+      acc.yield
+    } {origin = "acc.parallel"}
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @scf_for_sequential() {
+    acc.kernel_environment {
+      acc.compute_region {
+        %c0 = arith.constant 0 : index
+        %c1 = arith.constant 1 : index
+        %c4 = arith.constant 4 : index
+        scf.for %arg0 = %c0 to %c4 step %c1 {
+        }
+        acc.yield
+      } {origin = "acc.parallel"}
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "scf_for_sequential"}> ({
+    "acc.kernel_environment"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0>}> ({
+      "acc.compute_region"() <{operandSegmentSizes = array<i32: 0, 0, 0>, origin = "acc.parallel"}> ({
+        %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+        %1 = "arith.constant"() <{value = 1 : index}> : () -> index
+        %2 = "arith.constant"() <{value = 4 : index}> : () -> index
+        "scf.for"(%0, %2, %1) ({
+        ^bb0(%arg0: index):
+          "scf.yield"() : () -> ()
+        }) : (index, index, index) -> ()
+        "acc.yield"() : () -> ()
+      }) : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

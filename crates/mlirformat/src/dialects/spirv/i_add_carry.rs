@@ -40,3 +40,141 @@ pub struct IAddCarryOp<'a> {
     pub operand2_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept iaddcarry_accept_0 {
+            input: r#"func.func @iadd_carry_scalar(%arg: i32) -> !spirv.struct<(i32, i32)> {
+  %0 = spirv.IAddCarry %arg, %arg : !spirv.struct<(i32, i32)>
+  return %0 : !spirv.struct<(i32, i32)>
+}
+
+func.func @iadd_carry_vector(%arg: vector<3xi32>) -> !spirv.struct<(vector<3xi32>, vector<3xi32>)> {
+  %0 = spirv.IAddCarry %arg, %arg : !spirv.struct<(vector<3xi32>, vector<3xi32>)>
+  return %0 : !spirv.struct<(vector<3xi32>, vector<3xi32>)>
+}
+"#,
+            custom: r#"module {
+  func.func @iadd_carry_scalar(%arg0: i32) -> !spirv.struct<(i32, i32)> {
+    %0 = spirv.IAddCarry %arg0, %arg0 : !spirv.struct<(i32, i32)>
+    return %0 : !spirv.struct<(i32, i32)>
+  }
+  func.func @iadd_carry_vector(%arg0: vector<3xi32>) -> !spirv.struct<(vector<3xi32>, vector<3xi32>)> {
+    %0 = spirv.IAddCarry %arg0, %arg0 : !spirv.struct<(vector<3xi32>, vector<3xi32>)>
+    return %0 : !spirv.struct<(vector<3xi32>, vector<3xi32>)>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32) -> !spirv.struct<(i32, i32)>, sym_name = "iadd_carry_scalar"}> ({
+  ^bb0(%arg1: i32):
+    %1 = "spirv.IAddCarry"(%arg1, %arg1) : (i32, i32) -> !spirv.struct<(i32, i32)>
+    "func.return"(%1) : (!spirv.struct<(i32, i32)>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<3xi32>) -> !spirv.struct<(vector<3xi32>, vector<3xi32>)>, sym_name = "iadd_carry_vector"}> ({
+  ^bb0(%arg0: vector<3xi32>):
+    %0 = "spirv.IAddCarry"(%arg0, %arg0) : (vector<3xi32>, vector<3xi32>) -> !spirv.struct<(vector<3xi32>, vector<3xi32>)>
+    "func.return"(%0) : (!spirv.struct<(vector<3xi32>, vector<3xi32>)>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept iaddcarry_accept_1 {
+            input: r#"func.func @iaddcarry_x_0(%arg0 : i32) -> !spirv.struct<(i32, i32)> {
+  %c0 = spirv.Constant 0 : i32
+  %0 = spirv.IAddCarry %arg0, %c0 : !spirv.struct<(i32, i32)>
+
+  return %0 : !spirv.struct<(i32, i32)>
+}
+
+func.func @const_fold_scalar_iaddcarry() -> (!spirv.struct<(i32, i32)>, !spirv.struct<(i32, i32)>) {
+  %c5 = spirv.Constant 5 : i32
+  %cn5 = spirv.Constant -5 : i32
+  %cn8 = spirv.Constant -8 : i32
+
+  %0 = spirv.IAddCarry %c5, %cn8 : !spirv.struct<(i32, i32)>
+  %1 = spirv.IAddCarry %cn5, %cn8 : !spirv.struct<(i32, i32)>
+
+  return %0, %1 : !spirv.struct<(i32, i32)>, !spirv.struct<(i32, i32)>
+}
+
+func.func @const_fold_vector_iaddcarry() -> !spirv.struct<(vector<3xi32>, vector<3xi32>)> {
+  %v0 = spirv.Constant dense<[5, -3, -1]> : vector<3xi32>
+  %v1 = spirv.Constant dense<[-8, -8, 1]> : vector<3xi32>
+
+  %0 = spirv.IAddCarry %v0, %v1 : !spirv.struct<(vector<3xi32>, vector<3xi32>)>
+
+  return %0 : !spirv.struct<(vector<3xi32>, vector<3xi32>)>
+}
+"#,
+            custom: r#"module {
+  func.func @iaddcarry_x_0(%arg0: i32) -> !spirv.struct<(i32, i32)> {
+    %cst0_i32 = spirv.Constant 0 : i32
+    %0 = spirv.IAddCarry %arg0, %cst0_i32 : !spirv.struct<(i32, i32)>
+    return %0 : !spirv.struct<(i32, i32)>
+  }
+  func.func @const_fold_scalar_iaddcarry() -> (!spirv.struct<(i32, i32)>, !spirv.struct<(i32, i32)>) {
+    %cst5_i32 = spirv.Constant 5 : i32
+    %cst-5_i32 = spirv.Constant -5 : i32
+    %cst-8_i32 = spirv.Constant -8 : i32
+    %0 = spirv.IAddCarry %cst5_i32, %cst-8_i32 : !spirv.struct<(i32, i32)>
+    %1 = spirv.IAddCarry %cst-5_i32, %cst-8_i32 : !spirv.struct<(i32, i32)>
+    return %0, %1 : !spirv.struct<(i32, i32)>, !spirv.struct<(i32, i32)>
+  }
+  func.func @const_fold_vector_iaddcarry() -> !spirv.struct<(vector<3xi32>, vector<3xi32>)> {
+    %cst_vec_3xi32 = spirv.Constant dense<[5, -3, -1]> : vector<3xi32>
+    %cst_vec_3xi32_0 = spirv.Constant dense<[-8, -8, 1]> : vector<3xi32>
+    %0 = spirv.IAddCarry %cst_vec_3xi32, %cst_vec_3xi32_0 : !spirv.struct<(vector<3xi32>, vector<3xi32>)>
+    return %0 : !spirv.struct<(vector<3xi32>, vector<3xi32>)>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32) -> !spirv.struct<(i32, i32)>, sym_name = "iaddcarry_x_0"}> ({
+  ^bb0(%arg0: i32):
+    %8 = "spirv.Constant"() <{value = 0 : i32}> : () -> i32
+    %9 = "spirv.IAddCarry"(%arg0, %8) : (i32, i32) -> !spirv.struct<(i32, i32)>
+    "func.return"(%9) : (!spirv.struct<(i32, i32)>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = () -> (!spirv.struct<(i32, i32)>, !spirv.struct<(i32, i32)>), sym_name = "const_fold_scalar_iaddcarry"}> ({
+    %3 = "spirv.Constant"() <{value = 5 : i32}> : () -> i32
+    %4 = "spirv.Constant"() <{value = -5 : i32}> : () -> i32
+    %5 = "spirv.Constant"() <{value = -8 : i32}> : () -> i32
+    %6 = "spirv.IAddCarry"(%3, %5) : (i32, i32) -> !spirv.struct<(i32, i32)>
+    %7 = "spirv.IAddCarry"(%4, %5) : (i32, i32) -> !spirv.struct<(i32, i32)>
+    "func.return"(%6, %7) : (!spirv.struct<(i32, i32)>, !spirv.struct<(i32, i32)>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = () -> !spirv.struct<(vector<3xi32>, vector<3xi32>)>, sym_name = "const_fold_vector_iaddcarry"}> ({
+    %0 = "spirv.Constant"() <{value = dense<[5, -3, -1]> : vector<3xi32>}> : () -> vector<3xi32>
+    %1 = "spirv.Constant"() <{value = dense<[-8, -8, 1]> : vector<3xi32>}> : () -> vector<3xi32>
+    %2 = "spirv.IAddCarry"(%0, %1) : (vector<3xi32>, vector<3xi32>) -> !spirv.struct<(vector<3xi32>, vector<3xi32>)>
+    "func.return"(%2) : (!spirv.struct<(vector<3xi32>, vector<3xi32>)>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify iaddcarry_reject_verify_2 {
+            input: r#"func.func @iadd_carry(%arg: i32) -> !spirv.struct<(i32)> {
+  %0 = "spirv.IAddCarry"(%arg, %arg): (i32, i32) -> !spirv.struct<(i32)>
+  return %0 : !spirv.struct<(i32)>
+}
+"#,
+            error: r#"'spirv.IAddCarry' op expected result struct type containing two members"#,
+        }
+        reject_verify iaddcarry_reject_verify_3 {
+            input: r#"func.func @iadd_carry(%arg: i32) -> !spirv.struct<(i32, i64)> {
+  %0 = "spirv.IAddCarry"(%arg, %arg): (i32, i32) -> !spirv.struct<(i32, i64)>
+  return %0 : !spirv.struct<(i32, i64)>
+}
+"#,
+            error: r#"'spirv.IAddCarry' op expected all operand types and struct member types are the same"#,
+        }
+    }
+}

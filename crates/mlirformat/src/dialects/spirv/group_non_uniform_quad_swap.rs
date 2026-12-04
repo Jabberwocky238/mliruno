@@ -56,3 +56,81 @@ pub struct GroupNonUniformQuadSwapOp<'a> {
     pub direction: Attribute<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept groupnonuniformquadswap_accept_0 {
+            input: r#"func.func @group_non_uniform_quad_swap(%value: vector<4xf32>) -> vector<4xf32> {
+  %0 = spirv.GroupNonUniformQuadSwap <Subgroup> <Horizontal> %value : vector<4xf32>
+  return %0: vector<4xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @group_non_uniform_quad_swap(%arg0: vector<4xf32>) -> vector<4xf32> {
+    %0 = spirv.GroupNonUniformQuadSwap <Subgroup> <Horizontal> %arg0 : vector<4xf32>
+    return %0 : vector<4xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<4xf32>) -> vector<4xf32>, sym_name = "group_non_uniform_quad_swap"}> ({
+  ^bb0(%arg0: vector<4xf32>):
+    %0 = "spirv.GroupNonUniformQuadSwap"(%arg0) <{direction = #spirv.quad_swap_direction<Horizontal>, execution_scope = #spirv.scope<Subgroup>}> : (vector<4xf32>) -> vector<4xf32>
+    "func.return"(%0) : (vector<4xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept groupnonuniformquadswap_accept_1 {
+            input: r#"func.func @group_non_uniform_quad_swap(%value: f32) -> f32 {
+  %0 = spirv.GroupNonUniformQuadSwap <Subgroup> <Horizontal> %value : f32
+  %1 = spirv.GroupNonUniformQuadSwap <Subgroup> <Vertical> %0 : f32
+  %2 = spirv.GroupNonUniformQuadSwap <Subgroup> <Diagonal> %1 : f32
+  return %2: f32
+}
+"#,
+            custom: r#"module {
+  func.func @group_non_uniform_quad_swap(%arg0: f32) -> f32 {
+    %0 = spirv.GroupNonUniformQuadSwap <Subgroup> <Horizontal> %arg0 : f32
+    %1 = spirv.GroupNonUniformQuadSwap <Subgroup> <Vertical> %0 : f32
+    %2 = spirv.GroupNonUniformQuadSwap <Subgroup> <Diagonal> %1 : f32
+    return %2 : f32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32) -> f32, sym_name = "group_non_uniform_quad_swap"}> ({
+  ^bb0(%arg0: f32):
+    %0 = "spirv.GroupNonUniformQuadSwap"(%arg0) <{direction = #spirv.quad_swap_direction<Horizontal>, execution_scope = #spirv.scope<Subgroup>}> : (f32) -> f32
+    %1 = "spirv.GroupNonUniformQuadSwap"(%0) <{direction = #spirv.quad_swap_direction<Vertical>, execution_scope = #spirv.scope<Subgroup>}> : (f32) -> f32
+    %2 = "spirv.GroupNonUniformQuadSwap"(%1) <{direction = #spirv.quad_swap_direction<Diagonal>, execution_scope = #spirv.scope<Subgroup>}> : (f32) -> f32
+    "func.return"(%2) : (f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify groupnonuniformquadswap_reject_verify_2 {
+            input: r#"func.func @group_non_uniform_quad_swap(%value: vector<4xf32>) -> vector<4xf32> {
+  %0 = spirv.GroupNonUniformQuadSwap <Device> <Horizontal> %value : vector<4xf32>
+  return %0: vector<4xf32>
+}
+"#,
+            error: r#"'spirv.GroupNonUniformQuadSwap' op failed to verify that execution_scope must be 'Subgroup'"#,
+        }
+        reject_verify groupnonuniformquadswap_reject_verify_3 {
+            input: r#"func.func @group_non_uniform_quad_swap(%value: !spirv.array<3 x i32>) -> !spirv.array<3 x i32> {
+  %0 = spirv.GroupNonUniformQuadSwap <Device> <Horizontal> %value : !spirv.array<3 x i32>
+  return %0: !spirv.array<3 x i32>
+}
+"#,
+            error: r#"'spirv.GroupNonUniformQuadSwap' op operand #0 must be 8/16/32/64-bit integer or 16/32/64-bit float or bool or vector of bool or 8/16/32/64-bit integer or 16/32/64-bit float values of length 2/3/4/8/16 of ranks 1, but got '!spirv.array<3 x i32>'"#,
+        }
+    }
+}

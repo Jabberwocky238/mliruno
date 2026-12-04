@@ -10,3 +10,49 @@ pub struct MulSIExtended<'a> {
     #[dtype(eq = low)]
     pub high: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept mulsi_extended_accept_0 {
+            input: r#"func.func @mulsi_extended_scalar(%arg0: i32, %arg1: i32) -> (i32, i32) {
+  %low, %high = arith.mulsi_extended %arg0, %arg1 : i32
+  return %low, %high : i32, i32
+}
+
+func.func @mulsi_extended_vector1d(%arg0: vector<3xi64>, %arg1: vector<3xi64>) -> (vector<3xi64>, vector<3xi64>) {
+  %low, %high = arith.mulsi_extended %arg0, %arg1 : vector<3xi64>
+  return %low, %high : vector<3xi64>, vector<3xi64>
+}
+"#,
+            custom: r#"module {
+  func.func @mulsi_extended_scalar(%arg0: i32, %arg1: i32) -> (i32, i32) {
+    %low, %high = arith.mulsi_extended %arg0, %arg1 : i32
+    return %low, %high : i32, i32
+  }
+  func.func @mulsi_extended_vector1d(%arg0: vector<3xi64>, %arg1: vector<3xi64>) -> (vector<3xi64>, vector<3xi64>) {
+    %low, %high = arith.mulsi_extended %arg0, %arg1 : vector<3xi64>
+    return %low, %high : vector<3xi64>, vector<3xi64>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32, i32) -> (i32, i32), sym_name = "mulsi_extended_scalar"}> ({
+  ^bb0(%arg2: i32, %arg3: i32):
+    %1:2 = "arith.mulsi_extended"(%arg2, %arg3) : (i32, i32) -> (i32, i32)
+    "func.return"(%1#0, %1#1) : (i32, i32) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<3xi64>, vector<3xi64>) -> (vector<3xi64>, vector<3xi64>), sym_name = "mulsi_extended_vector1d"}> ({
+  ^bb0(%arg0: vector<3xi64>, %arg1: vector<3xi64>):
+    %0:2 = "arith.mulsi_extended"(%arg0, %arg1) : (vector<3xi64>, vector<3xi64>) -> (vector<3xi64>, vector<3xi64>)
+    "func.return"(%0#0, %0#1) : (vector<3xi64>, vector<3xi64>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

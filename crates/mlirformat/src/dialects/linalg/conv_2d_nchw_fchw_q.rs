@@ -68,3 +68,97 @@ impl Parse for Conv2dNchwFchwQ<'_> {
         Self::owned(op, p)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept conv_2d_nchw_fchw_q_accept_0 {
+            input: r#"func.func @conv2d_channel_first_q(%img: tensor<100x3x224x224xi32>, %filt: tensor<64x3x5x5xi32>, %a: i32, %b: i32) -> tensor<100x64x220x220xi32> {
+  %init = arith.constant dense<0> : tensor<100x64x220x220xi32>
+  %1 = linalg.conv_2d_nchw_fchw_q  {dilations = dense<1> : tensor<2xi64>,
+      strides = dense<1> : tensor<2xi64>}
+    ins(%img, %filt, %a, %b : tensor<100x3x224x224xi32>, tensor<64x3x5x5xi32>, i32, i32)
+    outs(%init : tensor<100x64x220x220xi32>) -> tensor<100x64x220x220xi32>
+  return %1 : tensor<100x64x220x220xi32>
+}
+"#,
+            custom: r#"module {
+  func.func @conv2d_channel_first_q(%arg0: tensor<100x3x224x224xi32>, %arg1: tensor<64x3x5x5xi32>, %arg2: i32, %arg3: i32) -> tensor<100x64x220x220xi32> {
+    %cst = arith.constant dense<0> : tensor<100x64x220x220xi32>
+    %0 = linalg.conv_2d_nchw_fchw_q {dilations = dense<1> : tensor<2xi64>, strides = dense<1> : tensor<2xi64>} ins(%arg0, %arg1, %arg2, %arg3 : tensor<100x3x224x224xi32>, tensor<64x3x5x5xi32>, i32, i32) outs(%cst : tensor<100x64x220x220xi32>) -> tensor<100x64x220x220xi32>
+    return %0 : tensor<100x64x220x220xi32>
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> (d0, d4, d2 + d5, d3 + d6)>
+#map1 = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> (d1, d4, d5, d6)>
+#map2 = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> ()>
+#map3 = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> (d0, d1, d2, d3)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<100x3x224x224xi32>, tensor<64x3x5x5xi32>, i32, i32) -> tensor<100x64x220x220xi32>, sym_name = "conv2d_channel_first_q"}> ({
+  ^bb0(%arg0: tensor<100x3x224x224xi32>, %arg1: tensor<64x3x5x5xi32>, %arg2: i32, %arg3: i32):
+    %0 = "arith.constant"() <{value = dense<0> : tensor<100x64x220x220xi32>}> : () -> tensor<100x64x220x220xi32>
+    %1 = "linalg.conv_2d_nchw_fchw_q"(%arg0, %arg1, %arg2, %arg3, %0) <{dilations = dense<1> : tensor<2xi64>, operandSegmentSizes = array<i32: 4, 1>, strides = dense<1> : tensor<2xi64>}> ({
+    ^bb0(%arg4: i32, %arg5: i32, %arg6: i32, %arg7: i32, %arg8: i32):
+      %2 = "arith.subi"(%arg4, %arg6) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      %3 = "arith.subi"(%arg5, %arg7) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      %4 = "arith.muli"(%2, %3) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      %5 = "arith.addi"(%arg8, %4) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      "linalg.yield"(%5) : (i32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2, #map2, #map3]} : (tensor<100x3x224x224xi32>, tensor<64x3x5x5xi32>, i32, i32, tensor<100x64x220x220xi32>) -> tensor<100x64x220x220xi32>
+    "func.return"(%1) : (tensor<100x64x220x220xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept conv_2d_nchw_fchw_q_accept_1 {
+            input: r#"func.func @conv2d_channel_first_q_promote(%img: tensor<100x3x224x224xi8>, %filt: tensor<64x3x5x5xi8>, %a: i8, %b: i8) -> tensor<100x64x220x220xi32> {
+  %init = arith.constant dense<0> : tensor<100x64x220x220xi32>
+  %1 = linalg.conv_2d_nchw_fchw_q  {dilations = dense<1> : tensor<2xi64>,
+      strides = dense<1> : tensor<2xi64>}
+    ins(%img, %filt, %a, %b : tensor<100x3x224x224xi8>, tensor<64x3x5x5xi8>, i8, i8)
+    outs(%init : tensor<100x64x220x220xi32>) -> tensor<100x64x220x220xi32>
+  return %1 : tensor<100x64x220x220xi32>
+}
+"#,
+            custom: r#"module {
+  func.func @conv2d_channel_first_q_promote(%arg0: tensor<100x3x224x224xi8>, %arg1: tensor<64x3x5x5xi8>, %arg2: i8, %arg3: i8) -> tensor<100x64x220x220xi32> {
+    %cst = arith.constant dense<0> : tensor<100x64x220x220xi32>
+    %0 = linalg.conv_2d_nchw_fchw_q {dilations = dense<1> : tensor<2xi64>, strides = dense<1> : tensor<2xi64>} ins(%arg0, %arg1, %arg2, %arg3 : tensor<100x3x224x224xi8>, tensor<64x3x5x5xi8>, i8, i8) outs(%cst : tensor<100x64x220x220xi32>) -> tensor<100x64x220x220xi32>
+    return %0 : tensor<100x64x220x220xi32>
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> (d0, d4, d2 + d5, d3 + d6)>
+#map1 = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> (d1, d4, d5, d6)>
+#map2 = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> ()>
+#map3 = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> (d0, d1, d2, d3)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<100x3x224x224xi8>, tensor<64x3x5x5xi8>, i8, i8) -> tensor<100x64x220x220xi32>, sym_name = "conv2d_channel_first_q_promote"}> ({
+  ^bb0(%arg0: tensor<100x3x224x224xi8>, %arg1: tensor<64x3x5x5xi8>, %arg2: i8, %arg3: i8):
+    %0 = "arith.constant"() <{value = dense<0> : tensor<100x64x220x220xi32>}> : () -> tensor<100x64x220x220xi32>
+    %1 = "linalg.conv_2d_nchw_fchw_q"(%arg0, %arg1, %arg2, %arg3, %0) <{dilations = dense<1> : tensor<2xi64>, operandSegmentSizes = array<i32: 4, 1>, strides = dense<1> : tensor<2xi64>}> ({
+    ^bb0(%arg4: i8, %arg5: i8, %arg6: i8, %arg7: i8, %arg8: i32):
+      %2 = "arith.extsi"(%arg4) : (i8) -> i32
+      %3 = "arith.extsi"(%arg6) : (i8) -> i32
+      %4 = "arith.subi"(%2, %3) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      %5 = "arith.extsi"(%arg5) : (i8) -> i32
+      %6 = "arith.extsi"(%arg7) : (i8) -> i32
+      %7 = "arith.subi"(%5, %6) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      %8 = "arith.muli"(%4, %7) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      %9 = "arith.addi"(%arg8, %8) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      "linalg.yield"(%9) : (i32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2, #map2, #map3]} : (tensor<100x3x224x224xi8>, tensor<64x3x5x5xi8>, i8, i8, tensor<100x64x220x220xi32>) -> tensor<100x64x220x220xi32>
+    "func.return"(%1) : (tensor<100x64x220x220xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

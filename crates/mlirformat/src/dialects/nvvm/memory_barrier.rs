@@ -13,3 +13,43 @@ pub struct MembarOp<'a> {
     #[attr(dialect = "nvvm.mem_scope")]
     pub scope: Attribute<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept memory_barrier_accept_0 {
+            input: r#"llvm.func @memorybarrier() {
+  nvvm.memory.barrier #nvvm.mem_scope<cta>
+  nvvm.memory.barrier #nvvm.mem_scope<cluster>
+  nvvm.memory.barrier #nvvm.mem_scope<gpu>
+  nvvm.memory.barrier #nvvm.mem_scope<sys>
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @memorybarrier() {
+    nvvm.memory.barrier <cta>
+    nvvm.memory.barrier <cluster>
+    nvvm.memory.barrier <gpu>
+    nvvm.memory.barrier <sys>
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "memorybarrier", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    "nvvm.memory.barrier"() <{scope = #nvvm.mem_scope<cta>}> : () -> ()
+    "nvvm.memory.barrier"() <{scope = #nvvm.mem_scope<cluster>}> : () -> ()
+    "nvvm.memory.barrier"() <{scope = #nvvm.mem_scope<gpu>}> : () -> ()
+    "nvvm.memory.barrier"() <{scope = #nvvm.mem_scope<sys>}> : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

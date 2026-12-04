@@ -53,3 +53,107 @@ pub struct DeleteOp<'a> {
     pub bounds_ty: Type<'a>,
     pub async_operands_ty: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept delete_accept_0 {
+            input: r#"func.func @testexitdataop(%a: memref<f32>, %ifCond: i1) -> () {
+  %0 = acc.getdeviceptr varPtr(%a : memref<f32>) -> memref<f32>
+  acc.exit_data if(%ifCond) dataOperands(%0 : memref<f32>)
+  acc.delete accPtr(%0 : memref<f32>)
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @testexitdataop(%arg0: memref<f32>, %arg1: i1) {
+    %0 = acc.getdeviceptr varPtr(%arg0 : memref<f32>) -> memref<f32>
+    acc.exit_data if(%arg1) dataOperands(%0 : memref<f32>)
+    acc.delete accPtr(%0 : memref<f32>)
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<f32>, i1) -> (), sym_name = "testexitdataop"}> ({
+  ^bb0(%arg0: memref<f32>, %arg1: i1):
+    %0 = "acc.getdeviceptr"(%arg0) <{dataClause = #acc<data_clause acc_getdeviceptr>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = f32}> : (memref<f32>) -> memref<f32>
+    "acc.exit_data"(%arg1, %0) <{operandSegmentSizes = array<i32: 1, 0, 0, 0, 1>}> : (i1, memref<f32>) -> ()
+    "acc.delete"(%0) <{dataClause = #acc<data_clause acc_delete>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0>, structured = true}> : (memref<f32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept delete_accept_1 {
+            input: r#"func.func @exit_data_true(%d1 : memref<f32>) {
+  %true = arith.constant true
+  %0 = acc.getdeviceptr varPtr(%d1 : memref<f32>) -> memref<f32>
+  acc.exit_data async if(%true) dataOperands(%0 : memref<f32>)
+  acc.delete accPtr(%0 : memref<f32>)
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @exit_data_true(%arg0: memref<f32>) {
+    %true = arith.constant true
+    %0 = acc.getdeviceptr varPtr(%arg0 : memref<f32>) -> memref<f32>
+    acc.exit_data if(%true) async dataOperands(%0 : memref<f32>)
+    acc.delete accPtr(%0 : memref<f32>)
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<f32>) -> (), sym_name = "exit_data_true"}> ({
+  ^bb0(%arg0: memref<f32>):
+    %0 = "arith.constant"() <{value = true}> : () -> i1
+    %1 = "acc.getdeviceptr"(%arg0) <{dataClause = #acc<data_clause acc_getdeviceptr>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = f32}> : (memref<f32>) -> memref<f32>
+    "acc.exit_data"(%0, %1) <{async, operandSegmentSizes = array<i32: 1, 0, 0, 0, 1>}> : (i1, memref<f32>) -> ()
+    "acc.delete"(%1) <{dataClause = #acc<data_clause acc_delete>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0>, structured = true}> : (memref<f32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept delete_accept_2 {
+            input: r#"func.func @testexitdataop(%a: memref<f32>) -> () {
+  %ifCond = arith.constant true
+  %0 = acc.getdeviceptr varPtr(%a : memref<f32>) -> memref<f32>
+  acc.exit_data if(%ifCond) dataOperands(%0 : memref<f32>)
+  acc.delete accPtr(%0 : memref<f32>)
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @testexitdataop(%arg0: memref<f32>) {
+    %true = arith.constant true
+    %0 = acc.getdeviceptr varPtr(%arg0 : memref<f32>) -> memref<f32>
+    acc.exit_data if(%true) dataOperands(%0 : memref<f32>)
+    acc.delete accPtr(%0 : memref<f32>)
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<f32>) -> (), sym_name = "testexitdataop"}> ({
+  ^bb0(%arg0: memref<f32>):
+    %0 = "arith.constant"() <{value = true}> : () -> i1
+    %1 = "acc.getdeviceptr"(%arg0) <{dataClause = #acc<data_clause acc_getdeviceptr>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = f32}> : (memref<f32>) -> memref<f32>
+    "acc.exit_data"(%0, %1) <{operandSegmentSizes = array<i32: 1, 0, 0, 0, 1>}> : (i1, memref<f32>) -> ()
+    "acc.delete"(%1) <{dataClause = #acc<data_clause acc_delete>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0>, structured = true}> : (memref<f32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

@@ -45,3 +45,60 @@ pub struct WithOp<'a> {
     #[dtype(is = "!shape.value_shape")]
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept with_shape_accept_0 {
+            input: r#"func.func @func1(%arg0: !shape.value_shape, %arg1: !shape.value_shape) -> !shape.shape {
+  %0 = shape.shape_of %arg0 : !shape.value_shape -> !shape.shape
+  %1 = shape.shape_of %arg1 : !shape.value_shape -> !shape.shape
+  %2 = shape.meet %0, %1 : !shape.shape, !shape.shape -> !shape.shape
+  return %2 : !shape.shape
+}
+func.func @func(%arg0: !shape.value_shape, %arg1: !shape.value_shape) -> !shape.shape {
+  %0 = shape.shape_of %arg0 : !shape.value_shape -> !shape.shape
+  %1 = shape.with_shape %arg1, %0 : !shape.value_shape, !shape.shape
+  %2 = call @func1(%arg0, %1) : (!shape.value_shape, !shape.value_shape) -> !shape.shape
+  return %2 : !shape.shape
+}
+"#,
+            custom: r#"module {
+  func.func @func1(%arg0: !shape.value_shape, %arg1: !shape.value_shape) -> !shape.shape {
+    %0 = shape.shape_of %arg0 : !shape.value_shape -> !shape.shape
+    %1 = shape.shape_of %arg1 : !shape.value_shape -> !shape.shape
+    %2 = shape.meet %0, %1 : !shape.shape, !shape.shape -> !shape.shape
+    return %2 : !shape.shape
+  }
+  func.func @func(%arg0: !shape.value_shape, %arg1: !shape.value_shape) -> !shape.shape {
+    %0 = shape.shape_of %arg0 : !shape.value_shape -> !shape.shape
+    %1 = shape.with_shape %arg1, %0 : !shape.value_shape, !shape.shape
+    %2 = call @func1(%arg0, %1) : (!shape.value_shape, !shape.value_shape) -> !shape.shape
+    return %2 : !shape.shape
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!shape.value_shape, !shape.value_shape) -> !shape.shape, sym_name = "func1"}> ({
+  ^bb0(%arg2: !shape.value_shape, %arg3: !shape.value_shape):
+    %3 = "shape.shape_of"(%arg2) : (!shape.value_shape) -> !shape.shape
+    %4 = "shape.shape_of"(%arg3) : (!shape.value_shape) -> !shape.shape
+    %5 = "shape.meet"(%3, %4) : (!shape.shape, !shape.shape) -> !shape.shape
+    "func.return"(%5) : (!shape.shape) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (!shape.value_shape, !shape.value_shape) -> !shape.shape, sym_name = "func"}> ({
+  ^bb0(%arg0: !shape.value_shape, %arg1: !shape.value_shape):
+    %0 = "shape.shape_of"(%arg0) : (!shape.value_shape) -> !shape.shape
+    %1 = "shape.with_shape"(%arg1, %0) : (!shape.value_shape, !shape.shape) -> !shape.value_shape
+    %2 = "func.call"(%arg0, %1) <{callee = @func1}> : (!shape.value_shape, !shape.value_shape) -> !shape.shape
+    "func.return"(%2) : (!shape.shape) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

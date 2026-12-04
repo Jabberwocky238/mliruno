@@ -46,3 +46,52 @@ pub struct SubgroupReduceOp<'a> {
     pub cluster_stride: Option<Attribute<'a>>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept subgroup_reduce_accept_0 {
+            input: r#"module attributes {
+  gpu.container_module,
+  spirv.target_env = #spirv.target_env<#spirv.vce<v1.3, [Kernel, Addresses, Groups, GroupNonUniformArithmetic, GroupUniformArithmeticKHR], []>, #spirv.resource_limits<>>
+} {
+
+gpu.module @kernels {
+  gpu.func @subgroup_reduce(%arg0 : f32, %buf : memref<f32>) kernel
+    attributes {spirv.entry_point_abi = #spirv.entry_point_abi<workgroup_size = [16, 1, 1]>} {
+    %reduced = gpu.subgroup_reduce add %arg0 {} : (f32) -> (f32)
+    memref.store %reduced, %buf[] : memref<f32>
+    gpu.return
+  }
+}
+
+}
+"#,
+            custom: r#"module attributes {gpu.container_module, spirv.target_env = #spirv.target_env<#spirv.vce<v1.3, [Kernel, Addresses, Groups, GroupNonUniformArithmetic, GroupUniformArithmeticKHR], []>, #spirv.resource_limits<>>} {
+  gpu.module @kernels {
+    gpu.func @subgroup_reduce(%arg0: f32, %arg1: memref<f32>) kernel attributes {spirv.entry_point_abi = #spirv.entry_point_abi<workgroup_size = [16, 1, 1]>} {
+      %0 = gpu.subgroup_reduce add %arg0 : (f32) -> f32
+      memref.store %0, %arg1[] : memref<f32>
+      gpu.return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "kernels"}> ({
+    "gpu.func"() <{function_type = (f32, memref<f32>) -> (), kernel}> ({
+    ^bb0(%arg0: f32, %arg1: memref<f32>):
+      %0 = "gpu.subgroup_reduce"(%arg0) <{cluster_stride = 1 : i32, op = #gpu<all_reduce_op add>}> : (f32) -> f32
+      "memref.store"(%0, %arg1) : (f32, memref<f32>) -> ()
+      "gpu.return"() : () -> ()
+    }) {spirv.entry_point_abi = #spirv.entry_point_abi<workgroup_size = [16, 1, 1]>, sym_name = "subgroup_reduce"} : () -> ()
+  }) : () -> ()
+}) {gpu.container_module, spirv.target_env = #spirv.target_env<#spirv.vce<v1.3, [Kernel, Addresses, Groups, GroupNonUniformArithmetic, GroupUniformArithmeticKHR], []>, #spirv.resource_limits<>>} : () -> ()
+
+"#,
+        }
+    }
+}

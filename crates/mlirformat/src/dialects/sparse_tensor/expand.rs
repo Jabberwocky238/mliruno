@@ -44,3 +44,72 @@ pub struct ExpandOp<'a> {
     #[dtype(is = index)]
     pub count: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept expand_accept_0 {
+            input: r#"#SparseMatrix = #sparse_tensor.encoding<{map = (d0, d1) -> (d0 : compressed, d1 : compressed)}>
+
+func.func @sparse_expansion(%tensor: tensor<8x8xf64, #SparseMatrix>) -> index {
+  %values, %filled, %added, %count = sparse_tensor.expand %tensor
+    : tensor<8x8xf64, #SparseMatrix> to memref<?xf64>, memref<?xi1>, memref<?xindex>
+  return %count : index
+}
+"#,
+            custom: r#"#sparse = #sparse_tensor.encoding<{ map = (d0, d1) -> (d0 : compressed, d1 : compressed) }>
+module {
+  func.func @sparse_expansion(%arg0: tensor<8x8xf64, #sparse>) -> index {
+    %values, %filled, %added, %count = sparse_tensor.expand %arg0 : tensor<8x8xf64, #sparse> to memref<?xf64>, memref<?xi1>, memref<?xindex>
+    return %count : index
+  }
+}
+
+"#,
+            generic: r#"#sparse = #sparse_tensor.encoding<{ map = (d0, d1) -> (d0 : compressed, d1 : compressed) }>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<8x8xf64, #sparse>) -> index, sym_name = "sparse_expansion"}> ({
+  ^bb0(%arg0: tensor<8x8xf64, #sparse>):
+    %0:4 = "sparse_tensor.expand"(%arg0) : (tensor<8x8xf64, #sparse>) -> (memref<?xf64>, memref<?xi1>, memref<?xindex>, index)
+    "func.return"(%0#3) : (index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept expand_accept_1 {
+            input: r#"#sparse = #sparse_tensor.encoding<{ map = (d0, d1) -> (d0 : compressed, d1 : compressed) }>
+
+
+module {
+  func.func @sparse_expansion(%arg0: tensor<8x8xf64, #sparse>) -> index {
+    %values, %filled, %added, %count = sparse_tensor.expand %arg0
+      : tensor<8x8xf64, #sparse> to memref<?xf64>, memref<?xi1>, memref<?xindex>
+    return %count : index
+  }
+}
+"#,
+            custom: r#"#sparse = #sparse_tensor.encoding<{ map = (d0, d1) -> (d0 : compressed, d1 : compressed) }>
+module {
+  func.func @sparse_expansion(%arg0: tensor<8x8xf64, #sparse>) -> index {
+    %values, %filled, %added, %count = sparse_tensor.expand %arg0 : tensor<8x8xf64, #sparse> to memref<?xf64>, memref<?xi1>, memref<?xindex>
+    return %count : index
+  }
+}
+
+"#,
+            generic: r#"#sparse = #sparse_tensor.encoding<{ map = (d0, d1) -> (d0 : compressed, d1 : compressed) }>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<8x8xf64, #sparse>) -> index, sym_name = "sparse_expansion"}> ({
+  ^bb0(%arg0: tensor<8x8xf64, #sparse>):
+    %0:4 = "sparse_tensor.expand"(%arg0) : (tensor<8x8xf64, #sparse>) -> (memref<?xf64>, memref<?xi1>, memref<?xindex>, index)
+    "func.return"(%0#3) : (index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

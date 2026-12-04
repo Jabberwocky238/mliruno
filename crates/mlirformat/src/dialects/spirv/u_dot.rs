@@ -46,3 +46,63 @@ pub struct UDotOp<'a> {
     pub vector1_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept udot_accept_0 {
+            input: r#"func.func @udot_scalar_i32(%a: i32, %b: i32) -> i32 {
+  %r = spirv.UDot %a, %b, <PackedVectorFormat4x8Bit> : i32 -> i32
+  return %r : i32
+}
+
+func.func @udot_scalar_i64(%a: i32, %b: i32) -> i64 {
+  %r = spirv.UDot %a, %b, <PackedVectorFormat4x8Bit> : i32 -> i64
+  return %r : i64
+}
+
+func.func @udot_vector_4xi8(%a: vector<4xi8>, %b: vector<4xi8>) -> i32 {
+  %r = spirv.UDot %a, %b : vector<4xi8> -> i32
+  return %r : i32
+}
+"#,
+            custom: r#"module {
+  func.func @udot_scalar_i32(%arg0: i32, %arg1: i32) -> i32 {
+    %0 = spirv.UDot %arg0, %arg1, <PackedVectorFormat4x8Bit> : i32 -> i32
+    return %0 : i32
+  }
+  func.func @udot_scalar_i64(%arg0: i32, %arg1: i32) -> i64 {
+    %0 = spirv.UDot %arg0, %arg1, <PackedVectorFormat4x8Bit> : i32 -> i64
+    return %0 : i64
+  }
+  func.func @udot_vector_4xi8(%arg0: vector<4xi8>, %arg1: vector<4xi8>) -> i32 {
+    %0 = spirv.UDot %arg0, %arg1 : vector<4xi8> -> i32
+    return %0 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32, i32) -> i32, sym_name = "udot_scalar_i32"}> ({
+  ^bb0(%arg4: i32, %arg5: i32):
+    %2 = "spirv.UDot"(%arg4, %arg5) <{format = #spirv.packed_vector_format<PackedVectorFormat4x8Bit>}> : (i32, i32) -> i32
+    "func.return"(%2) : (i32) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (i32, i32) -> i64, sym_name = "udot_scalar_i64"}> ({
+  ^bb0(%arg2: i32, %arg3: i32):
+    %1 = "spirv.UDot"(%arg2, %arg3) <{format = #spirv.packed_vector_format<PackedVectorFormat4x8Bit>}> : (i32, i32) -> i64
+    "func.return"(%1) : (i64) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<4xi8>, vector<4xi8>) -> i32, sym_name = "udot_vector_4xi8"}> ({
+  ^bb0(%arg0: vector<4xi8>, %arg1: vector<4xi8>):
+    %0 = "spirv.UDot"(%arg0, %arg1) : (vector<4xi8>, vector<4xi8>) -> i32
+    "func.return"(%0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

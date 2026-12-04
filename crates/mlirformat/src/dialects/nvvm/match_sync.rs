@@ -29,3 +29,44 @@ pub struct MatchSyncOp<'a> {
     pub val_ty: Type<'a>,
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept match_sync_accept_0 {
+            input: r#"llvm.func @nvvm_match_sync(%mask: i32, %val32: i32, %val64: i64) {
+  %0 = nvvm.match.sync any %mask, %val32 : i32 -> i32
+  %1 = nvvm.match.sync all %mask, %val32 : i32 -> !llvm.struct<(i32, i1)>
+  %2 = nvvm.match.sync any %mask, %val64 : i64 -> i32
+  %3 = nvvm.match.sync all %mask, %val64 : i64 -> !llvm.struct<(i32, i1)>
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @nvvm_match_sync(%arg0: i32, %arg1: i32, %arg2: i64) {
+    %0 = nvvm.match.sync any %arg0, %arg1 : i32 -> i32
+    %1 = nvvm.match.sync all %arg0, %arg1 : i32 -> !llvm.struct<(i32, i1)>
+    %2 = nvvm.match.sync any %arg0, %arg2 : i64 -> i32
+    %3 = nvvm.match.sync all %arg0, %arg2 : i64 -> !llvm.struct<(i32, i1)>
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (i32, i32, i64)>, linkage = #llvm.linkage<external>, sym_name = "nvvm_match_sync", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: i32, %arg1: i32, %arg2: i64):
+    %0 = "nvvm.match.sync"(%arg0, %arg1) <{kind = #nvvm<match_sync_kind any>}> : (i32, i32) -> i32
+    %1 = "nvvm.match.sync"(%arg0, %arg1) <{kind = #nvvm<match_sync_kind all>}> : (i32, i32) -> !llvm.struct<(i32, i1)>
+    %2 = "nvvm.match.sync"(%arg0, %arg2) <{kind = #nvvm<match_sync_kind any>}> : (i32, i64) -> i32
+    %3 = "nvvm.match.sync"(%arg0, %arg2) <{kind = #nvvm<match_sync_kind all>}> : (i32, i64) -> !llvm.struct<(i32, i1)>
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

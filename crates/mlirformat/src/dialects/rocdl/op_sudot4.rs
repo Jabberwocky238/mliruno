@@ -40,3 +40,58 @@ pub struct sudot4<'a> {
     #[dtype(is = i32)]
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept sudot4_accept_0 {
+            input: r#"llvm.func @rocdl_dot_sudot_family(%i32: i32) -> i32 {
+  %r0 = rocdl.sudot4 %i32, %i32, %i32 : (i32, i32, i32) -> i32
+  %r0a = rocdl.sudot4 %i32, %i32, %i32 {signA = true, signB = false, clamp = false} : (i32, i32, i32) -> i32
+  %r0b = rocdl.sudot4 %i32, %i32, %i32 {signA = false, signB = true, clamp = false} : (i32, i32, i32) -> i32
+  %r0c = rocdl.sudot4 %i32, %i32, %i32 {signA = true, signB = true, clamp = true} : (i32, i32, i32) -> i32
+
+  %r1 = rocdl.sudot8 %i32, %i32, %i32 : (i32, i32, i32) -> i32
+  %r1a = rocdl.sudot8 %i32, %i32, %i32 {signA = true, signB = false, clamp = false} : (i32, i32, i32) -> i32
+  %r1b = rocdl.sudot8 %i32, %i32, %i32 {signA = false, signB = true, clamp = false} : (i32, i32, i32) -> i32
+  %r1c = rocdl.sudot8 %i32, %i32, %i32 {signA = true, signB = true, clamp = true} : (i32, i32, i32) -> i32
+
+  llvm.return %r0 : i32
+}
+"#,
+            custom: r#"module {
+  llvm.func @rocdl_dot_sudot_family(%arg0: i32) -> i32 {
+    %0 = rocdl.sudot4 %arg0, %arg0, %arg0 : (i32, i32, i32) -> i32
+    %1 = rocdl.sudot4 %arg0, %arg0, %arg0 {signA = true} : (i32, i32, i32) -> i32
+    %2 = rocdl.sudot4 %arg0, %arg0, %arg0 {signB = true} : (i32, i32, i32) -> i32
+    %3 = rocdl.sudot4 %arg0, %arg0, %arg0 {clamp = true, signA = true, signB = true} : (i32, i32, i32) -> i32
+    %4 = rocdl.sudot8 %arg0, %arg0, %arg0 : (i32, i32, i32) -> i32
+    %5 = rocdl.sudot8 %arg0, %arg0, %arg0 {signA = true} : (i32, i32, i32) -> i32
+    %6 = rocdl.sudot8 %arg0, %arg0, %arg0 {signB = true} : (i32, i32, i32) -> i32
+    %7 = rocdl.sudot8 %arg0, %arg0, %arg0 {clamp = true, signA = true, signB = true} : (i32, i32, i32) -> i32
+    llvm.return %0 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<i32 (i32)>, linkage = #llvm.linkage<external>, sym_name = "rocdl_dot_sudot_family", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: i32):
+    %0 = "rocdl.sudot4"(%arg0, %arg0, %arg0) <{clamp = false, signA = false, signB = false}> : (i32, i32, i32) -> i32
+    %1 = "rocdl.sudot4"(%arg0, %arg0, %arg0) <{clamp = false, signA = true, signB = false}> : (i32, i32, i32) -> i32
+    %2 = "rocdl.sudot4"(%arg0, %arg0, %arg0) <{clamp = false, signA = false, signB = true}> : (i32, i32, i32) -> i32
+    %3 = "rocdl.sudot4"(%arg0, %arg0, %arg0) <{clamp = true, signA = true, signB = true}> : (i32, i32, i32) -> i32
+    %4 = "rocdl.sudot8"(%arg0, %arg0, %arg0) <{clamp = false, signA = false, signB = false}> : (i32, i32, i32) -> i32
+    %5 = "rocdl.sudot8"(%arg0, %arg0, %arg0) <{clamp = false, signA = true, signB = false}> : (i32, i32, i32) -> i32
+    %6 = "rocdl.sudot8"(%arg0, %arg0, %arg0) <{clamp = false, signA = false, signB = true}> : (i32, i32, i32) -> i32
+    %7 = "rocdl.sudot8"(%arg0, %arg0, %arg0) <{clamp = true, signA = true, signB = true}> : (i32, i32, i32) -> i32
+    "llvm.return"(%0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

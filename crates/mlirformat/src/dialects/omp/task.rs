@@ -116,3 +116,99 @@ pub struct TaskOp<'a> {
     pub private_vars_ty: Vec<Type<'a>>,
     pub event_handle_ty: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept task_accept_0 {
+            input: r#"llvm.func @omp_task_untied() {
+  omp.task untied {
+        omp.terminator
+  }
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @omp_task_untied() {
+    omp.task untied {
+      omp.terminator
+    }
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "omp_task_untied", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    "omp.task"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>, untied}> ({
+      "omp.terminator"() : () -> ()
+    }) : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept task_accept_1 {
+            input: r#"llvm.func @omp_task_mergeable() {
+  omp.task mergeable {
+    omp.terminator
+  }
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @omp_task_mergeable() {
+    omp.task mergeable {
+      omp.terminator
+    }
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "omp_task_mergeable", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    "omp.task"() <{mergeable, operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+      "omp.terminator"() : () -> ()
+    }) : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept task_accept_2 {
+            input: r#"func.func @task_depend(%arg0: !llvm.ptr) {
+  omp.task depend(taskdependin -> %arg0 : !llvm.ptr) {
+    omp.terminator
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @task_depend(%arg0: !llvm.ptr) {
+    omp.task depend(taskdependin -> %arg0 : !llvm.ptr) {
+      omp.terminator
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr) -> (), sym_name = "task_depend"}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    "omp.task"(%arg0) <{depend_iterated_kinds = [], depend_kinds = [#omp<clause_task_depend(taskdependin)>], operandSegmentSizes = array<i32: 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0>}> ({
+      "omp.terminator"() : () -> ()
+    }) : (!llvm.ptr) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

@@ -61,3 +61,110 @@ pub struct TileLoadOp<'a> {
     pub mask_ty: Vec<Type<'a>>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept tile_load_accept_0 {
+            input: r#"func.func @arm_sme_tile_load_hor_i8(%src : memref<?x?xi8>) {
+  %c0 = arith.constant 0 : index
+  %tile = arm_sme.tile_load %src[%c0, %c0] : memref<?x?xi8>, vector<[16]x[16]xi8>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @arm_sme_tile_load_hor_i8(%arg0: memref<?x?xi8>) {
+    %c0 = arith.constant 0 : index
+    %0 = arm_sme.tile_load %arg0[%c0, %c0] : memref<?x?xi8>, vector<[16]x[16]xi8>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<?x?xi8>) -> (), sym_name = "arm_sme_tile_load_hor_i8"}> ({
+  ^bb0(%arg0: memref<?x?xi8>):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "arm_sme.tile_load"(%arg0, %0, %0) <{layout = #arm_sme.layout<horizontal>, operandSegmentSizes = array<i32: 1, 2, 0, 0>}> : (memref<?x?xi8>, index, index) -> vector<[16]x[16]xi8>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept tile_load_accept_1 {
+            input: r#"func.func @arm_sme_tile_load_hor_i16(%src : memref<?x?xi16>) {
+  %c0 = arith.constant 0 : index
+  %tile = arm_sme.tile_load %src[%c0, %c0] : memref<?x?xi16>, vector<[8]x[8]xi16>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @arm_sme_tile_load_hor_i16(%arg0: memref<?x?xi16>) {
+    %c0 = arith.constant 0 : index
+    %0 = arm_sme.tile_load %arg0[%c0, %c0] : memref<?x?xi16>, vector<[8]x[8]xi16>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<?x?xi16>) -> (), sym_name = "arm_sme_tile_load_hor_i16"}> ({
+  ^bb0(%arg0: memref<?x?xi16>):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "arm_sme.tile_load"(%arg0, %0, %0) <{layout = #arm_sme.layout<horizontal>, operandSegmentSizes = array<i32: 1, 2, 0, 0>}> : (memref<?x?xi16>, index, index) -> vector<[8]x[8]xi16>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept tile_load_accept_2 {
+            input: r#"func.func @arm_sme_tile_load_hor_i32(%src : memref<?x?xi32>) {
+  %c0 = arith.constant 0 : index
+  %tile = arm_sme.tile_load %src[%c0, %c0] : memref<?x?xi32>, vector<[4]x[4]xi32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @arm_sme_tile_load_hor_i32(%arg0: memref<?x?xi32>) {
+    %c0 = arith.constant 0 : index
+    %0 = arm_sme.tile_load %arg0[%c0, %c0] : memref<?x?xi32>, vector<[4]x[4]xi32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<?x?xi32>) -> (), sym_name = "arm_sme_tile_load_hor_i32"}> ({
+  ^bb0(%arg0: memref<?x?xi32>):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "arm_sme.tile_load"(%arg0, %0, %0) <{layout = #arm_sme.layout<horizontal>, operandSegmentSizes = array<i32: 1, 2, 0, 0>}> : (memref<?x?xi32>, index, index) -> vector<[4]x[4]xi32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify tile_load_reject_verify_3 {
+            input: r#"func.func @arm_sme_tile_load__bad_element_type(%src : memref<?x?xi32>) {
+  %c0 = arith.constant 0 : index
+  %tile = arm_sme.tile_load %src[%c0, %c0] : memref<?x?xi32>, vector<[16]x[16]xi8>
+  return
+}
+"#,
+            error: r#"'arm_sme.tile_load' op failed to verify that all of {result, base} have same element type"#,
+        }
+        reject_verify tile_load_reject_verify_4 {
+            input: r#"func.func @arm_sme_tile_load__bad_memref_rank(%src : memref<?xf64>, %pad : f64) {
+  %c0 = arith.constant 0 : index
+  %tile = arm_sme.tile_load %src[%c0], %pad, : memref<?xf64>, vector<[2]x[2]xf64>
+  return
+}
+"#,
+            error: r#"'arm_sme.tile_load' op operand #0 must be 2D memref of any non-token type values, but got 'memref<?xf64>'"#,
+        }
+    }
+}

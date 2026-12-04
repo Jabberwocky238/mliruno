@@ -34,3 +34,42 @@ pub struct CPredOp<'a> {
     #[dtype(is = "!irdl.attribute")]
     pub output: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept c_pred_accept_0 {
+            input: r#"module {
+  irdl.dialect @dialect {
+    irdl.type @type {
+      %0 = irdl.c_pred "::llvm::isa<::mlir::IntegerAttr>($_self)"
+      irdl.parameters(foo: %0)
+    }
+  }
+}
+"#,
+            custom: r#"module {
+  irdl.dialect @dialect {
+    irdl.type @type {
+      %0 = irdl.c_pred "::llvm::isa<::mlir::IntegerAttr>($_self)" 
+      irdl.parameters(foo: %0)
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "irdl.dialect"() <{sym_name = "dialect"}> ({
+    "irdl.type"() <{sym_name = "type"}> ({
+      %0 = "irdl.c_pred"() <{pred = "::llvm::isa<::mlir::IntegerAttr>($_self)"}> : () -> !irdl.attribute
+      "irdl.parameters"(%0) <{names = ["foo"]}> : (!irdl.attribute) -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

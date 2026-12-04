@@ -29,3 +29,43 @@ pub struct GLCrossOp<'a> {
     pub rhs: ValueId,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept gl_cross_accept_0 {
+            input: r#"func.func @cross(%arg0 : vector<3xf32>, %arg1 : vector<3xf32>) {
+  %2 = spirv.GL.Cross %arg0, %arg1 : vector<3xf32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @cross(%arg0: vector<3xf32>, %arg1: vector<3xf32>) {
+    %0 = spirv.GL.Cross %arg0, %arg1 : vector<3xf32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<3xf32>, vector<3xf32>) -> (), sym_name = "cross"}> ({
+  ^bb0(%arg0: vector<3xf32>, %arg1: vector<3xf32>):
+    %0 = "spirv.GL.Cross"(%arg0, %arg1) : (vector<3xf32>, vector<3xf32>) -> vector<3xf32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify gl_cross_reject_verify_1 {
+            input: r#"func.func @cross_invalid_type(%arg0 : vector<3xi32>, %arg1 : vector<3xi32>) {
+  %0 = spirv.GL.Cross %arg0, %arg1 : vector<3xi32>
+  return
+}
+"#,
+            error: r#"'spirv.GL.Cross' op operand #0 must be 16/32/64-bit float or fixed-length vector of 16/32/64-bit float values of length 2/3/4/8/16 of ranks 1, but got 'vector<3xi32>'"#,
+        }
+    }
+}

@@ -89,3 +89,114 @@ impl Parse for Store<'_> {
         Self::owned(op, p)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept store_accept_0 {
+            input: r#"func.func @zero_dim(%arg0 : memref<i32>, %arg1 : memref<i32>) {
+  %0 = affine.load %arg0[] : memref<i32>
+  affine.store %0, %arg1[] : memref<i32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @zero_dim(%arg0: memref<i32>, %arg1: memref<i32>) {
+    %0 = affine.load %arg0[] : memref<i32>
+    affine.store %0, %arg1[] : memref<i32>
+    return
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<() -> ()>
+"builtin.module"() ({
+  "func.func"() <{function_type = (memref<i32>, memref<i32>) -> (), sym_name = "zero_dim"}> ({
+  ^bb0(%arg0: memref<i32>, %arg1: memref<i32>):
+    %0 = "affine.load"(%arg0) <{map = #map}> : (memref<i32>) -> i32
+    "affine.store"(%0, %arg1) <{map = #map}> : (i32, memref<i32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept store_accept_1 {
+            input: r#"func.func @no_fold_of_store(%arg : memref<32xi8>, %holder: memref<memref<?xi8>>) {
+  %0 = memref.cast %arg : memref<32xi8> to memref<?xi8>
+  affine.store %0, %holder[] : memref<memref<?xi8>>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @no_fold_of_store(%arg0: memref<32xi8>, %arg1: memref<memref<?xi8>>) {
+    %cast = memref.cast %arg0 : memref<32xi8> to memref<?xi8>
+    affine.store %cast, %arg1[] : memref<memref<?xi8>>
+    return
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<() -> ()>
+"builtin.module"() ({
+  "func.func"() <{function_type = (memref<32xi8>, memref<memref<?xi8>>) -> (), sym_name = "no_fold_of_store"}> ({
+  ^bb0(%arg0: memref<32xi8>, %arg1: memref<memref<?xi8>>):
+    %0 = "memref.cast"(%arg0) : (memref<32xi8>) -> memref<?xi8>
+    "affine.store"(%0, %arg1) <{map = #map}> : (memref<?xi8>, memref<memref<?xi8>>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept store_accept_2 {
+            input: r#"func.func @vec_rejected_unsupported_block_arg(%A : memref<512xi32>) {
+  affine.for %i = 0 to 512 {
+    %idx = arith.index_cast %i : index to i32
+    affine.store %idx, %A[%i] : memref<512xi32>
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @vec_rejected_unsupported_block_arg(%arg0: memref<512xi32>) {
+    affine.for %arg1 = 0 to 512 {
+      %0 = arith.index_cast %arg1 : index to i32
+      affine.store %0, %arg0[%arg1] : memref<512xi32>
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0) -> (d0)>
+#map1 = affine_map<() -> (0)>
+#map2 = affine_map<() -> (512)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (memref<512xi32>) -> (), sym_name = "vec_rejected_unsupported_block_arg"}> ({
+  ^bb0(%arg0: memref<512xi32>):
+    "affine.for"() <{lowerBoundMap = #map1, operandSegmentSizes = array<i32: 0, 0, 0>, step = 1 : index, upperBoundMap = #map2}> ({
+    ^bb0(%arg1: index):
+      %0 = "arith.index_cast"(%arg1) : (index) -> i32
+      "affine.store"(%0, %arg0, %arg1) <{map = #map}> : (i32, memref<512xi32>, index) -> ()
+      "affine.yield"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify store_reject_verify_3 {
+            input: r#"func.func @affine_store_wrong_value_type(%C: memref<f32>) {
+  %c0 = arith.constant 0 : i32
+  "affine.store"(%c0, %C) <{map = affine_map<(i) -> (i)>}> : (i32, memref<f32>) -> ()
+  return
+}
+"#,
+            error: r#"'affine.store' op value to store must have the same type as memref element type"#,
+        }
+    }
+}

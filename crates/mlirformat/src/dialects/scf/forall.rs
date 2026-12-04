@@ -194,3 +194,124 @@ pub struct ForallOp<'a> {
     pub outputs_ty: Vec<Type<'a>>,
     pub results: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept forall_accept_0 {
+            input: r#"func.func @no_hoist_forall(
+    %lb: index,
+    %ub: index,
+    %step: index) {
+  scf.forall (%i) = (%lb) to (%ub) step (%step) {
+      %1 = memref.alloc() : memref<2xf32>
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @no_hoist_forall(%arg0: index, %arg1: index, %arg2: index) {
+    scf.forall (%arg3) = (%arg0) to (%arg1) step (%arg2) {
+      %alloc = memref.alloc() : memref<2xf32>
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index, index, index) -> (), sym_name = "no_hoist_forall"}> ({
+  ^bb0(%arg0: index, %arg1: index, %arg2: index):
+    "scf.forall"(%arg0, %arg1, %arg2) <{operandSegmentSizes = array<i32: 1, 1, 1, 0>, staticLowerBound = array<i64: -9223372036854775808>, staticStep = array<i64: -9223372036854775808>, staticUpperBound = array<i64: -9223372036854775808>}> ({
+    ^bb0(%arg3: index):
+      %0 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<2xf32>
+      "scf.forall.in_parallel"() ({
+      ^bb0:
+      }) : () -> ()
+    }) : (index, index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept forall_accept_1 {
+            input: r#"func.func @scf_for_all_step_size_0()  {
+  %x = arith.constant 0 : index
+  scf.forall (%i, %j) = (0, 4) to (1, 5) step (%x, 8) {
+    vector.print %i : index
+    scf.forall.in_parallel {}
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @scf_for_all_step_size_0() {
+    %c0 = arith.constant 0 : index
+    scf.forall (%arg0, %arg1) = (0, 4) to (1, 5) step (%c0, 8) {
+      vector.print %arg0 : index
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "scf_for_all_step_size_0"}> ({
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    "scf.forall"(%0) <{operandSegmentSizes = array<i32: 0, 0, 1, 0>, staticLowerBound = array<i64: 0, 4>, staticStep = array<i64: -9223372036854775808, 8>, staticUpperBound = array<i64: 1, 5>}> ({
+    ^bb0(%arg0: index, %arg1: index):
+      "vector.print"(%arg0) <{punctuation = #vector.punctuation<newline>}> : (index) -> ()
+      "scf.forall.in_parallel"() ({
+      ^bb0:
+      }) : () -> ()
+    }) : (index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept forall_accept_2 {
+            input: r#"func.func private @callee(%i: index, %j: index)
+
+func.func @two_iters(%ub1: index, %ub2: index) {
+  scf.forall (%i, %j) in (%ub1, %ub2) {
+    func.call @callee(%i, %j) : (index, index) -> ()
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func private @callee(index, index)
+  func.func @two_iters(%arg0: index, %arg1: index) {
+    scf.forall (%arg2, %arg3) in (%arg0, %arg1) {
+      func.call @callee(%arg2, %arg3) : (index, index) -> ()
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index, index) -> (), sym_name = "callee", sym_visibility = "private"}> ({
+  }) : () -> ()
+  "func.func"() <{function_type = (index, index) -> (), sym_name = "two_iters"}> ({
+  ^bb0(%arg0: index, %arg1: index):
+    "scf.forall"(%arg0, %arg1) <{operandSegmentSizes = array<i32: 0, 2, 0, 0>, staticLowerBound = array<i64: 0, 0>, staticStep = array<i64: 1, 1>, staticUpperBound = array<i64: -9223372036854775808, -9223372036854775808>}> ({
+    ^bb0(%arg2: index, %arg3: index):
+      "func.call"(%arg2, %arg3) <{callee = @callee}> : (index, index) -> ()
+      "scf.forall.in_parallel"() ({
+      ^bb0:
+      }) : () -> ()
+    }) : (index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

@@ -40,3 +40,42 @@ pub struct DeclareFunOp<'a> {
     pub name_prefix: Option<Attribute<'a>>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept declare_fun_accept_0 {
+            input: r#"func.func @declare_const_cse(%in: i8) -> (!smt.bool, !smt.bool){
+  %a = smt.declare_fun "a" : !smt.bool
+  %b = smt.declare_fun "a" : !smt.bool
+  %c = smt.declare_fun "a" : !smt.bool
+
+  return %a, %b : !smt.bool, !smt.bool
+}
+"#,
+            custom: r#"module {
+  func.func @declare_const_cse(%arg0: i8) -> (!smt.bool, !smt.bool) {
+    %a = smt.declare_fun "a" : !smt.bool
+    %a_0 = smt.declare_fun "a" : !smt.bool
+    %a_1 = smt.declare_fun "a" : !smt.bool
+    return %a, %a_0 : !smt.bool, !smt.bool
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i8) -> (!smt.bool, !smt.bool), sym_name = "declare_const_cse"}> ({
+  ^bb0(%arg0: i8):
+    %0 = "smt.declare_fun"() <{namePrefix = "a"}> : () -> !smt.bool
+    %1 = "smt.declare_fun"() <{namePrefix = "a"}> : () -> !smt.bool
+    %2 = "smt.declare_fun"() <{namePrefix = "a"}> : () -> !smt.bool
+    "func.return"(%0, %1) : (!smt.bool, !smt.bool) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

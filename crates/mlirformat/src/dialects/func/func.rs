@@ -103,3 +103,74 @@ impl Parse for FuncOp<'_> {
         Self::owned(op, p)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept func_accept_0 {
+            input: r#"func.func private @foo()
+"#,
+            custom: r#"module {
+  func.func private @foo()
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "foo", sym_visibility = "private"}> ({
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept func_accept_1 {
+            input: r#"func.func @main() {return}
+"#,
+            custom: r#"module {
+  func.func @main() {
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "main"}> ({
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept func_accept_2 {
+            input: r#"func.func @foo() {
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @foo() {
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "foo"}> ({
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify func_reject_verify_3 {
+            input: r#"func.func @invalid_public_declaration()
+"#,
+            error: r#"'func.func' op symbol declaration cannot have public visibility"#,
+        }
+        reject_verify func_reject_verify_4 {
+            input: r#"func.func private @invalid_arg_attrs() attributes { arg_attrs = [{}] }
+"#,
+            error: r#"'func.func' op expects argument attribute array to have the same number of elements as the number of function arguments, got 1, but expected 0"#,
+        }
+    }
+}

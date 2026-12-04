@@ -66,3 +66,91 @@ pub struct AffineLinearizeIndexOp<'a> {
     pub dynamic_basis_ty: Type<'a>,
     pub linear_index: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept linearize_index_accept_0 {
+            input: r#"func.func @linearize_fold_empty_basis(%arg0: index) -> index {
+  %ret = affine.linearize_index [%arg0] by () : index
+  return %ret : index
+}
+"#,
+            custom: r#"module {
+  func.func @linearize_fold_empty_basis(%arg0: index) -> index {
+    %0 = affine.linearize_index [%arg0] by () : index
+    return %0 : index
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index) -> index, sym_name = "linearize_fold_empty_basis"}> ({
+  ^bb0(%arg0: index):
+    %0 = "affine.linearize_index"(%arg0) <{disjoint = false, operandSegmentSizes = array<i32: 1, 0>, static_basis = array<i64>}> : (index) -> index
+    "func.return"(%0) : (index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept linearize_index_accept_1 {
+            input: r#"func.func @linearize_fold_only_outer_bound(%arg0: index) -> index {
+  %ret = affine.linearize_index [%arg0] by (2) : index
+  return %ret : index
+}
+"#,
+            custom: r#"module {
+  func.func @linearize_fold_only_outer_bound(%arg0: index) -> index {
+    %0 = affine.linearize_index [%arg0] by (2) : index
+    return %0 : index
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index) -> index, sym_name = "linearize_fold_only_outer_bound"}> ({
+  ^bb0(%arg0: index):
+    %0 = "affine.linearize_index"(%arg0) <{disjoint = false, operandSegmentSizes = array<i32: 1, 0>, static_basis = array<i64: 2>}> : (index) -> index
+    "func.return"(%0) : (index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept linearize_index_accept_2 {
+            input: r#"func.func @linearize_one_element_basis(%arg0: index, %arg1: index) -> index {
+  %ret = affine.linearize_index [%arg0] by (%arg1) : index
+  return %ret : index
+}
+"#,
+            custom: r#"module {
+  func.func @linearize_one_element_basis(%arg0: index, %arg1: index) -> index {
+    %0 = affine.linearize_index [%arg0] by (%arg1) : index
+    return %0 : index
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index, index) -> index, sym_name = "linearize_one_element_basis"}> ({
+  ^bb0(%arg0: index, %arg1: index):
+    %0 = "affine.linearize_index"(%arg0, %arg1) <{disjoint = false, operandSegmentSizes = array<i32: 1, 1>, static_basis = array<i64: -9223372036854775808>}> : (index, index) -> index
+    "func.return"(%0) : (index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify linearize_index_reject_verify_3 {
+            input: r#"func.func @linearize(%idx: index, %basis0: index, %basis1 :index) -> index {
+  %0 = affine.linearize_index [%idx] by (%basis0, %basis1) : index
+  return %0 : index
+}
+"#,
+            error: r#"'affine.linearize_index' op should be passed a basis element for each index except possibly the first"#,
+        }
+    }
+}

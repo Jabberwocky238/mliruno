@@ -42,3 +42,93 @@ pub use to_tensor::*;
     dependents = ["affine", "memref", "tensor", "arith"]
 )]
 pub struct BufferizationDialect;
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept bufferization_combined_0 {
+            input: r#"func.func @tensor_load_of_buffer_cast(%arg0: tensor<?xf32>) -> tensor<?xf32> {
+  %0 = bufferization.to_buffer %arg0 : tensor<?xf32> to memref<?xf32>
+  %1 = bufferization.to_tensor %0 : memref<?xf32> to tensor<?xf32>
+  return %1 : tensor<?xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @tensor_load_of_buffer_cast(%arg0: tensor<?xf32>) -> tensor<?xf32> {
+    %0 = bufferization.to_buffer %arg0 : tensor<?xf32> to memref<?xf32>
+    %1 = bufferization.to_tensor %0 : memref<?xf32> to tensor<?xf32>
+    return %1 : tensor<?xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<?xf32>) -> tensor<?xf32>, sym_name = "tensor_load_of_buffer_cast"}> ({
+  ^bb0(%arg0: tensor<?xf32>):
+    %0 = "bufferization.to_buffer"(%arg0) : (tensor<?xf32>) -> memref<?xf32>
+    %1 = "bufferization.to_tensor"(%0) : (memref<?xf32>) -> tensor<?xf32>
+    "func.return"(%1) : (tensor<?xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept bufferization_combined_1 {
+            input: r#"func.func @buffer_cast_of_tensor_load(%arg0: memref<?xf32>) -> memref<?xf32> {
+  %0 = bufferization.to_tensor %arg0 : memref<?xf32> to tensor<?xf32>
+  %1 = bufferization.to_buffer %0 : tensor<?xf32> to memref<?xf32>
+  return %1 : memref<?xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @buffer_cast_of_tensor_load(%arg0: memref<?xf32>) -> memref<?xf32> {
+    %0 = bufferization.to_tensor %arg0 : memref<?xf32> to tensor<?xf32>
+    %1 = bufferization.to_buffer %0 : tensor<?xf32> to memref<?xf32>
+    return %1 : memref<?xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<?xf32>) -> memref<?xf32>, sym_name = "buffer_cast_of_tensor_load"}> ({
+  ^bb0(%arg0: memref<?xf32>):
+    %0 = "bufferization.to_tensor"(%arg0) : (memref<?xf32>) -> tensor<?xf32>
+    %1 = "bufferization.to_buffer"(%0) : (tensor<?xf32>) -> memref<?xf32>
+    "func.return"(%1) : (memref<?xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept bufferization_combined_2 {
+            input: r#"func.func @canonicalize_buffer_cast_of_tensor_load_different_address_space(%arg0: memref<?xf32, 2>)
+    -> memref<?xf32, 7> {
+  %0 = bufferization.to_tensor %arg0 : memref<?xf32, 2> to tensor<?xf32, 7>
+  %1 = bufferization.to_buffer %0 : tensor<?xf32, 7> to memref<?xf32, 7>
+  return %1 : memref<?xf32, 7>
+}
+"#,
+            custom: r#"module {
+  func.func @canonicalize_buffer_cast_of_tensor_load_different_address_space(%arg0: memref<?xf32, 2>) -> memref<?xf32, 7> {
+    %0 = bufferization.to_tensor %arg0 : memref<?xf32, 2> to tensor<?xf32, 7 : i64>
+    %1 = bufferization.to_buffer %0 : tensor<?xf32, 7 : i64> to memref<?xf32, 7>
+    return %1 : memref<?xf32, 7>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<?xf32, 2>) -> memref<?xf32, 7>, sym_name = "canonicalize_buffer_cast_of_tensor_load_different_address_space"}> ({
+  ^bb0(%arg0: memref<?xf32, 2>):
+    %0 = "bufferization.to_tensor"(%arg0) : (memref<?xf32, 2>) -> tensor<?xf32, 7 : i64>
+    %1 = "bufferization.to_buffer"(%0) : (tensor<?xf32, 7 : i64>) -> memref<?xf32, 7>
+    "func.return"(%1) : (memref<?xf32, 7>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

@@ -25,3 +25,27 @@ pub struct MatrixTimesVectorOp<'a> {
     pub vector_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        reject_verify matrixtimesvector_reject_verify_0 {
+            input: r#"func.func @matrix_times_vector_row_mismatch(%arg0: !spirv.matrix<4 x vector<3xf32>>, %arg1: vector<4xf32>) {
+  %result = spirv.MatrixTimesVector %arg0, %arg1 : !spirv.matrix<4 x vector<3xf32>>, vector<4xf32> -> vector<4xf32>
+  return
+}
+"#,
+            error: r#"'spirv.MatrixTimesVector' op failed to verify that matrix rows count matches result elements count"#,
+        }
+        reject_verify matrixtimesvector_reject_verify_1 {
+            input: r#"func.func @matrix_times_vector_column_mismatch(%arg0: !spirv.matrix<4 x vector<3xf32>>, %arg1: vector<3xf32>) {
+  %result = spirv.MatrixTimesVector %arg0, %arg1 : !spirv.matrix<4 x vector<3xf32>>, vector<3xf32> -> vector<3xf32>
+  return
+}
+"#,
+            error: r#"'spirv.MatrixTimesVector' op failed to verify that matrix columns count matches vector elements count"#,
+        }
+    }
+}

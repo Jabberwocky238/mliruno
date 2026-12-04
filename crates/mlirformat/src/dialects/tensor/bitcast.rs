@@ -22,3 +22,65 @@ pub struct BitcastOp<'a> {
     pub source_ty: Type<'a>,
     pub dest: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept bitcast_accept_0 {
+            input: r#"func.func @tensor_bitcast_chain_ok(%input: tensor<2xi32>) -> tensor<2xf32> {
+  %0 = tensor.bitcast %input : tensor<2xi32> to tensor<2xui32>
+  %1 = tensor.bitcast %0 : tensor<2xui32> to tensor<2xf32>
+  return %1 : tensor<2xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @tensor_bitcast_chain_ok(%arg0: tensor<2xi32>) -> tensor<2xf32> {
+    %0 = tensor.bitcast %arg0 : tensor<2xi32> to tensor<2xui32>
+    %1 = tensor.bitcast %0 : tensor<2xui32> to tensor<2xf32>
+    return %1 : tensor<2xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<2xi32>) -> tensor<2xf32>, sym_name = "tensor_bitcast_chain_ok"}> ({
+  ^bb0(%arg0: tensor<2xi32>):
+    %0 = "tensor.bitcast"(%arg0) : (tensor<2xi32>) -> tensor<2xui32>
+    %1 = "tensor.bitcast"(%0) : (tensor<2xui32>) -> tensor<2xf32>
+    "func.return"(%1) : (tensor<2xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept bitcast_accept_1 {
+            input: r#"func.func @tensor_bitcast_chain_nop(%input: tensor<4xi32>) -> tensor<4xi32> {
+  %0 = tensor.bitcast %input : tensor<4xi32> to tensor<4xui32>
+  %1 = tensor.bitcast %0 : tensor<4xui32> to tensor<4xi32>
+  return %1 : tensor<4xi32>
+}
+"#,
+            custom: r#"module {
+  func.func @tensor_bitcast_chain_nop(%arg0: tensor<4xi32>) -> tensor<4xi32> {
+    %0 = tensor.bitcast %arg0 : tensor<4xi32> to tensor<4xui32>
+    %1 = tensor.bitcast %0 : tensor<4xui32> to tensor<4xi32>
+    return %1 : tensor<4xi32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<4xi32>) -> tensor<4xi32>, sym_name = "tensor_bitcast_chain_nop"}> ({
+  ^bb0(%arg0: tensor<4xi32>):
+    %0 = "tensor.bitcast"(%arg0) : (tensor<4xi32>) -> tensor<4xui32>
+    %1 = "tensor.bitcast"(%0) : (tensor<4xui32>) -> tensor<4xi32>
+    "func.return"(%1) : (tensor<4xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

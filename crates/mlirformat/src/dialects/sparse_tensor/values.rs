@@ -25,3 +25,39 @@ pub struct ToValuesOp<'a> {
     pub tensor_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept values_accept_0 {
+            input: r#"#SparseVector = #sparse_tensor.encoding<{map = (d0) -> (d0 : compressed)}>
+
+func.func @sparse_values(%arg0: tensor<128xf64, #SparseVector>) -> memref<?xf64> {
+  %0 = sparse_tensor.values %arg0 : tensor<128xf64, #SparseVector> to memref<?xf64>
+  return %0 : memref<?xf64>
+}
+"#,
+            custom: r#"#sparse = #sparse_tensor.encoding<{ map = (d0) -> (d0 : compressed) }>
+module {
+  func.func @sparse_values(%arg0: tensor<128xf64, #sparse>) -> memref<?xf64> {
+    %0 = sparse_tensor.values %arg0 : tensor<128xf64, #sparse> to memref<?xf64>
+    return %0 : memref<?xf64>
+  }
+}
+
+"#,
+            generic: r#"#sparse = #sparse_tensor.encoding<{ map = (d0) -> (d0 : compressed) }>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<128xf64, #sparse>) -> memref<?xf64>, sym_name = "sparse_values"}> ({
+  ^bb0(%arg0: tensor<128xf64, #sparse>):
+    %0 = "sparse_tensor.values"(%arg0) : (tensor<128xf64, #sparse>) -> memref<?xf64>
+    "func.return"(%0) : (memref<?xf64>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

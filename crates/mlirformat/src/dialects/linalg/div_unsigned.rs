@@ -50,3 +50,97 @@ impl Parse for DivUnsigned<'_> {
         Self::owned(op, p)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept div_unsigned_accept_0 {
+            input: r#"func.func @div_unsigned_dynamic(%arg0: memref<?x?x?xi32>, %arg1: memref<?x?x?xi32>, %arg2: memref<?x?x?xi32>) {
+  linalg.div_unsigned ins(%arg0, %arg1 : memref<?x?x?xi32>, memref<?x?x?xi32>) outs(%arg2: memref<?x?x?xi32>)
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @div_unsigned_dynamic(%arg0: memref<?x?x?xi32>, %arg1: memref<?x?x?xi32>, %arg2: memref<?x?x?xi32>) {
+    linalg.div_unsigned ins(%arg0, %arg1 : memref<?x?x?xi32>, memref<?x?x?xi32>) outs(%arg2 : memref<?x?x?xi32>)
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<?x?x?xi32>, memref<?x?x?xi32>, memref<?x?x?xi32>) -> (), sym_name = "div_unsigned_dynamic"}> ({
+  ^bb0(%arg0: memref<?x?x?xi32>, %arg1: memref<?x?x?xi32>, %arg2: memref<?x?x?xi32>):
+    "linalg.div_unsigned"(%arg0, %arg1, %arg2) <{operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg3: i32, %arg4: i32, %arg5: i32):
+      %0 = "arith.divui"(%arg3, %arg4) : (i32, i32) -> i32
+      "linalg.yield"(%0) : (i32) -> ()
+    }) : (memref<?x?x?xi32>, memref<?x?x?xi32>, memref<?x?x?xi32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept div_unsigned_accept_1 {
+            input: r#"func.func @div_unsigned_static(%arg0: memref<4x8x16xi32>, %arg1: memref<4x8x16xi32>, %arg2: memref<4x8x16xi32>) {
+  linalg.div_unsigned ins(%arg0, %arg1 : memref<4x8x16xi32>, memref<4x8x16xi32>) outs(%arg2: memref<4x8x16xi32>)
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @div_unsigned_static(%arg0: memref<4x8x16xi32>, %arg1: memref<4x8x16xi32>, %arg2: memref<4x8x16xi32>) {
+    linalg.div_unsigned ins(%arg0, %arg1 : memref<4x8x16xi32>, memref<4x8x16xi32>) outs(%arg2 : memref<4x8x16xi32>)
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<4x8x16xi32>, memref<4x8x16xi32>, memref<4x8x16xi32>) -> (), sym_name = "div_unsigned_static"}> ({
+  ^bb0(%arg0: memref<4x8x16xi32>, %arg1: memref<4x8x16xi32>, %arg2: memref<4x8x16xi32>):
+    "linalg.div_unsigned"(%arg0, %arg1, %arg2) <{operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg3: i32, %arg4: i32, %arg5: i32):
+      %0 = "arith.divui"(%arg3, %arg4) : (i32, i32) -> i32
+      "linalg.yield"(%0) : (i32) -> ()
+    }) : (memref<4x8x16xi32>, memref<4x8x16xi32>, memref<4x8x16xi32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept div_unsigned_accept_2 {
+            input: r#"func.func @generalize_divu(%lhs: memref<7x14x21xi32>, %rhs: memref<7x14x21xi32>,
+                          %out: memref<7x14x21xi32>) {
+  linalg.div_unsigned ins(%lhs, %rhs : memref<7x14x21xi32>, memref<7x14x21xi32>)
+             outs(%out : memref<7x14x21xi32>)
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @generalize_divu(%arg0: memref<7x14x21xi32>, %arg1: memref<7x14x21xi32>, %arg2: memref<7x14x21xi32>) {
+    linalg.div_unsigned ins(%arg0, %arg1 : memref<7x14x21xi32>, memref<7x14x21xi32>) outs(%arg2 : memref<7x14x21xi32>)
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<7x14x21xi32>, memref<7x14x21xi32>, memref<7x14x21xi32>) -> (), sym_name = "generalize_divu"}> ({
+  ^bb0(%arg0: memref<7x14x21xi32>, %arg1: memref<7x14x21xi32>, %arg2: memref<7x14x21xi32>):
+    "linalg.div_unsigned"(%arg0, %arg1, %arg2) <{operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg3: i32, %arg4: i32, %arg5: i32):
+      %0 = "arith.divui"(%arg3, %arg4) : (i32, i32) -> i32
+      "linalg.yield"(%0) : (i32) -> ()
+    }) : (memref<7x14x21xi32>, memref<7x14x21xi32>, memref<7x14x21xi32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

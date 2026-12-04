@@ -34,3 +34,122 @@ pub struct ConvertLayoutOp<'a> {
     pub target_layout: Attribute<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept convert_layout_accept_0 {
+            input: r#"gpu.module @test_kernel {
+  gpu.func @convert_layout_drop_slice_inst_data_to_null(%arg0: vector<1xf32>) -> vector<1xf32> {
+    %0 = xegpu.convert_layout %arg0 <{input_layout = #xegpu.layout<inst_data = [1]>, target_layout = #xegpu.slice<#xegpu.layout<inst_data = [1, 1, 16]>, dims = [1, 2]>}> : vector<1xf32>
+    gpu.return %0 : vector<1xf32>
+  }
+}
+"#,
+            custom: r#"module {
+  gpu.module @test_kernel {
+    gpu.func @convert_layout_drop_slice_inst_data_to_null(%arg0: vector<1xf32>) -> vector<1xf32> {
+      %0 = xegpu.convert_layout %arg0 <{input_layout = #xegpu.layout<inst_data = [1]>, target_layout = #xegpu.slice<#xegpu.layout<inst_data = [1, 1, 16]>, dims = [1, 2]>}> : vector<1xf32>
+      gpu.return %0 : vector<1xf32>
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "test_kernel"}> ({
+    "gpu.func"() <{function_type = (vector<1xf32>) -> vector<1xf32>}> ({
+    ^bb0(%arg0: vector<1xf32>):
+      %0 = "xegpu.convert_layout"(%arg0) <{input_layout = #xegpu.layout<inst_data = [1]>, target_layout = #xegpu.slice<#xegpu.layout<inst_data = [1, 1, 16]>, dims = [1, 2]>}> : (vector<1xf32>) -> vector<1xf32>
+      "gpu.return"(%0) : (vector<1xf32>) -> ()
+    }) {sym_name = "convert_layout_drop_slice_inst_data_to_null"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept convert_layout_accept_1 {
+            input: r#"gpu.module @xevm_module {
+gpu.func @constant_wrap_around_dim() {
+  %0 = arith.constant dense<1.0> : vector<16x1xf16>
+  %cl0 = xegpu.convert_layout %0
+    <{
+      input_layout = #xegpu.layout<lane_layout = [1, 16], lane_data = [1, 1]>,
+      target_layout = #xegpu.layout<lane_layout = [1, 16], lane_data = [1, 1]>
+    }> : vector<16x1xf16>
+  gpu.return
+}
+}
+"#,
+            custom: r#"module {
+  gpu.module @xevm_module {
+    gpu.func @constant_wrap_around_dim() {
+      %cst = arith.constant dense<1.000000e+00> : vector<16x1xf16>
+      %0 = xegpu.convert_layout %cst <{input_layout = #xegpu.layout<lane_layout = [1, 16], lane_data = [1, 1]>, target_layout = #xegpu.layout<lane_layout = [1, 16], lane_data = [1, 1]>}> : vector<16x1xf16>
+      gpu.return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "xevm_module"}> ({
+    "gpu.func"() <{function_type = () -> ()}> ({
+      %0 = "arith.constant"() <{value = dense<1.000000e+00> : vector<16x1xf16>}> : () -> vector<16x1xf16>
+      %1 = "xegpu.convert_layout"(%0) <{input_layout = #xegpu.layout<lane_layout = [1, 16], lane_data = [1, 1]>, target_layout = #xegpu.layout<lane_layout = [1, 16], lane_data = [1, 1]>}> : (vector<16x1xf16>) -> vector<16x1xf16>
+      "gpu.return"() : () -> ()
+    }) {sym_name = "constant_wrap_around_dim"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept convert_layout_accept_2 {
+            input: r#"gpu.module @xevm_module {
+gpu.func @vector_step_slice_multi_dist() {
+  %0 = vector.step : vector<16xindex>
+  %cl0 = xegpu.convert_layout %0
+    <{
+      input_layout = #xegpu.slice<#xegpu.layout<lane_layout = [2, 4, 2], lane_data = [1, 2, 1]>, dims = [0, 2]>,
+      target_layout = #xegpu.slice<#xegpu.layout<lane_layout = [2, 4, 2], lane_data = [1, 2, 1]>, dims = [0, 2]>
+    }> : vector<16xindex>
+  gpu.return
+}
+}
+"#,
+            custom: r#"module {
+  gpu.module @xevm_module {
+    gpu.func @vector_step_slice_multi_dist() {
+      %0 = vector.step : vector<16xindex>
+      %1 = xegpu.convert_layout %0 <{input_layout = #xegpu.slice<#xegpu.layout<lane_layout = [2, 4, 2], lane_data = [1, 2, 1]>, dims = [0, 2]>, target_layout = #xegpu.slice<#xegpu.layout<lane_layout = [2, 4, 2], lane_data = [1, 2, 1]>, dims = [0, 2]>}> : vector<16xindex>
+      gpu.return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "xevm_module"}> ({
+    "gpu.func"() <{function_type = () -> ()}> ({
+      %0 = "vector.step"() : () -> vector<16xindex>
+      %1 = "xegpu.convert_layout"(%0) <{input_layout = #xegpu.slice<#xegpu.layout<lane_layout = [2, 4, 2], lane_data = [1, 2, 1]>, dims = [0, 2]>, target_layout = #xegpu.slice<#xegpu.layout<lane_layout = [2, 4, 2], lane_data = [1, 2, 1]>, dims = [0, 2]>}> : (vector<16xindex>) -> vector<16xindex>
+      "gpu.return"() : () -> ()
+    }) {sym_name = "vector_step_slice_multi_dist"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify convert_layout_reject_verify_3 {
+            input: r#"func.func @convert_layout_unmatch(%a: vector<32x64xf16>) {
+  %2 = xegpu.convert_layout %a <{input_layout = #xegpu.layout<sg_layout = [2, 4], sg_data = [16, 16], lane_layout = [1, 16], lane_data = [1, 1]>,
+                                target_layout = #xegpu.layout<lane_layout = [1, 16], lane_data = [1, 1]>}> : vector<32x64xf16>
+  gpu.return
+}
+"#,
+            error: r#"'xegpu.convert_layout' op expected input layout and target layout be WgLayout or SgLayout at the same time."#,
+        }
+    }
+}

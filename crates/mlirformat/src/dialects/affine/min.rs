@@ -43,3 +43,112 @@ impl Parse for Min<'_> {
         Self::owned(op, p)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept min_accept_0 {
+            input: r#"func.func @min.oneval(%arg0: index) -> index {
+  %min = affine.min affine_map<()[s0] -> (s0)> ()[%arg0]
+  return %min: index
+}
+"#,
+            custom: r#"#map = affine_map<()[s0] -> (s0)>
+module {
+  func.func @min.oneval(%arg0: index) -> index {
+    %0 = affine.min #map()[%arg0]
+    return %0 : index
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<()[s0] -> (s0)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (index) -> index, sym_name = "min.oneval"}> ({
+  ^bb0(%arg0: index):
+    %0 = "affine.min"(%arg0) <{map = #map}> : (index) -> index
+    "func.return"(%0) : (index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept min_accept_1 {
+            input: r#"func.func @deduplicate_affine_min_expressions(%i0: index, %i1: index) -> index {
+  %0 = affine.min affine_map<()[s0, s1] -> (s0 + s1, s0 * s1, s1 + s0, s0 * s1)> ()[%i0, %i1]
+  return %0: index
+}
+"#,
+            custom: r#"#map = affine_map<()[s0, s1] -> (s0 + s1, s0 * s1, s0 + s1, s0 * s1)>
+module {
+  func.func @deduplicate_affine_min_expressions(%arg0: index, %arg1: index) -> index {
+    %0 = affine.min #map()[%arg0, %arg1]
+    return %0 : index
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<()[s0, s1] -> (s0 + s1, s0 * s1, s0 + s1, s0 * s1)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (index, index) -> index, sym_name = "deduplicate_affine_min_expressions"}> ({
+  ^bb0(%arg0: index, %arg1: index):
+    %0 = "affine.min"(%arg0, %arg1) <{map = #map}> : (index, index) -> index
+    "func.return"(%0) : (index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept min_accept_2 {
+            input: r#"func.func @canonicalize_single_min_max(%i0: index, %i1: index) -> (index, index) {
+  %0 = affine.min affine_map<()[s0] -> (s0 + 16)> ()[%i0]
+
+  %1 = affine.min affine_map<()[s0] -> (s0 * 4)> ()[%i1]
+
+  return %0, %1: index, index
+}
+"#,
+            custom: r#"#map = affine_map<()[s0] -> (s0 + 16)>
+#map1 = affine_map<()[s0] -> (s0 * 4)>
+module {
+  func.func @canonicalize_single_min_max(%arg0: index, %arg1: index) -> (index, index) {
+    %0 = affine.min #map()[%arg0]
+    %1 = affine.min #map1()[%arg1]
+    return %0, %1 : index, index
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<()[s0] -> (s0 + 16)>
+#map1 = affine_map<()[s0] -> (s0 * 4)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (index, index) -> (index, index), sym_name = "canonicalize_single_min_max"}> ({
+  ^bb0(%arg0: index, %arg1: index):
+    %0 = "affine.min"(%arg0) <{map = #map}> : (index) -> index
+    %1 = "affine.min"(%arg1) <{map = #map1}> : (index) -> index
+    "func.return"(%0, %1) : (index, index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify min_reject_verify_3 {
+            input: r#"func.func @affine_min() {
+  %0 = affine.min affine_map<() -> ()> ()
+  return
+}
+"#,
+            error: r#"'affine.min' op affine map expect at least one result"#,
+        }
+        reject_verify min_reject_verify_4 {
+            input: r#"func.func @affine_min(%arg0 : index) {
+  %0 = affine.min affine_map<(d0) -> ()> (%arg0)
+  return
+}
+"#,
+            error: r#"'affine.min' op affine map expect at least one result"#,
+        }
+    }
+}

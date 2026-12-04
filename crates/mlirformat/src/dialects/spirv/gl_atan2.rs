@@ -27,3 +27,19 @@ pub struct GLAtan2Op<'a> {
     pub rhs: ValueId,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        reject_verify gl_atan2_reject_verify_0 {
+            input: r#"func.func @atan2_error(%arg0 : i32, %arg1 : i32) -> () {
+  %2 = spirv.GL.Atan2 %arg0, %arg1 : i32
+  return
+}
+"#,
+            error: r#"'spirv.GL.Atan2' op operand #0 must be 16/32-bit float or fixed-length vector of 16/32-bit float values of length 2/3/4/8/16 of ranks 1, but got 'i32'"#,
+        }
+    }
+}

@@ -33,3 +33,83 @@ pub struct GLUClampOp<'a> {
     pub z: ValueId,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept gl_uclamp_accept_0 {
+            input: r#"func.func @uclamp(%arg0 : ui32, %min : ui32, %max : ui32) -> () {
+  %2 = spirv.GL.UClamp %arg0, %min, %max : ui32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @uclamp(%arg0: ui32, %arg1: ui32, %arg2: ui32) {
+    %0 = spirv.GL.UClamp %arg0, %arg1, %arg2 : ui32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (ui32, ui32, ui32) -> (), sym_name = "uclamp"}> ({
+  ^bb0(%arg0: ui32, %arg1: ui32, %arg2: ui32):
+    %0 = "spirv.GL.UClamp"(%arg0, %arg1, %arg2) : (ui32, ui32, ui32) -> ui32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept gl_uclamp_accept_1 {
+            input: r#"func.func @uclamp(%arg0 : si32, %min : si32, %max : si32) -> () {
+  %2 = spirv.GL.UClamp %arg0, %min, %max : si32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @uclamp(%arg0: si32, %arg1: si32, %arg2: si32) {
+    %0 = spirv.GL.UClamp %arg0, %arg1, %arg2 : si32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (si32, si32, si32) -> (), sym_name = "uclamp"}> ({
+  ^bb0(%arg0: si32, %arg1: si32, %arg2: si32):
+    %0 = "spirv.GL.UClamp"(%arg0, %arg1, %arg2) : (si32, si32, si32) -> si32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept gl_uclamp_accept_2 {
+            input: r#"func.func @uclamp(%arg0 : vector<4xi32>, %min : vector<4xi32>, %max : vector<4xi32>) -> () {
+  %2 = spirv.GL.UClamp %arg0, %min, %max : vector<4xi32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @uclamp(%arg0: vector<4xi32>, %arg1: vector<4xi32>, %arg2: vector<4xi32>) {
+    %0 = spirv.GL.UClamp %arg0, %arg1, %arg2 : vector<4xi32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<4xi32>, vector<4xi32>, vector<4xi32>) -> (), sym_name = "uclamp"}> ({
+  ^bb0(%arg0: vector<4xi32>, %arg1: vector<4xi32>, %arg2: vector<4xi32>):
+    %0 = "spirv.GL.UClamp"(%arg0, %arg1, %arg2) : (vector<4xi32>, vector<4xi32>, vector<4xi32>) -> vector<4xi32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

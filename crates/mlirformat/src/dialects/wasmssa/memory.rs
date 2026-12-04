@@ -26,3 +26,29 @@ pub struct MemOp<'a> {
     pub limits: Attribute<'a>,
     pub exported: bool,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept memory_accept_0 {
+            input: r#"wasmssa.memory @mem1 !wasmssa<limit[512:]>
+
+wasmssa.memory exported @mem2 !wasmssa<limit[0:65536]>
+"#,
+            custom: r#"module {
+  wasmssa.memory @mem1 !wasmssa<limit[512:]>
+  wasmssa.memory exported @mem2 !wasmssa<limit[0: 65536]>
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "wasmssa.memory"() <{limits = !wasmssa<limit[512:]>, sym_name = "mem1"}> : () -> ()
+  "wasmssa.memory"() <{exported, limits = !wasmssa<limit[0: 65536]>, sym_name = "mem2"}> : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

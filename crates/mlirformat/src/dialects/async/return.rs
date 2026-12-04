@@ -18,3 +18,18 @@ pub struct ReturnOp<'a> {
     pub operands: Vec<ValueId>,
     pub operands_ty: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        reject_verify return_reject_verify_0 {
+            input: r#"async.func @wrong_async_func_return_type(%arg0: f32) -> (!async.token, !async.value<i32>) {
+  return %arg0 : f32
+}
+"#,
+            error: r#"'async.return' op operand types do not match the types returned from the parent FuncOp"#,
+        }
+    }
+}

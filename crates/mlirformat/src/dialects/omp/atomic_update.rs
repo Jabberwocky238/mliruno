@@ -45,3 +45,119 @@ pub struct AtomicUpdateOp<'a> {
     pub region: RegionId,
     pub x_ty: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept atomic_update_accept_0 {
+            input: r#"llvm.func @omp_atomic_update_ordering(%x:!llvm.ptr, %expr: i32) {
+  omp.atomic.update %x : !llvm.ptr {
+  ^bb0(%xval: i32):
+    %newval = llvm.shl %expr, %xval : i32
+    omp.yield(%newval : i32)
+  }
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @omp_atomic_update_ordering(%arg0: !llvm.ptr, %arg1: i32) {
+    omp.atomic.update %arg0 : !llvm.ptr {
+    ^bb0(%arg2: i32):
+      %0 = llvm.shl %arg1, %arg2 : i32
+      omp.yield(%0 : i32)
+    }
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr, i32)>, linkage = #llvm.linkage<external>, sym_name = "omp_atomic_update_ordering", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr, %arg1: i32):
+    "omp.atomic.update"(%arg0) ({
+    ^bb0(%arg2: i32):
+      %0 = "llvm.shl"(%arg1, %arg2) <{overflowFlags = 0 : i32}> : (i32, i32) -> i32
+      "omp.yield"(%0) : (i32) -> ()
+    }) : (!llvm.ptr) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept atomic_update_accept_1 {
+            input: r#"llvm.func @omp_atomic_update_ordering(%x:!llvm.ptr, %expr: i32) {
+  omp.atomic.update %x : !llvm.ptr {
+  ^bb0(%xval: i32):
+    %newval = llvm.shl %xval, %expr : i32
+    omp.yield(%newval : i32)
+  }
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @omp_atomic_update_ordering(%arg0: !llvm.ptr, %arg1: i32) {
+    omp.atomic.update %arg0 : !llvm.ptr {
+    ^bb0(%arg2: i32):
+      %0 = llvm.shl %arg2, %arg1 : i32
+      omp.yield(%0 : i32)
+    }
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr, i32)>, linkage = #llvm.linkage<external>, sym_name = "omp_atomic_update_ordering", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr, %arg1: i32):
+    "omp.atomic.update"(%arg0) ({
+    ^bb0(%arg2: i32):
+      %0 = "llvm.shl"(%arg2, %arg1) <{overflowFlags = 0 : i32}> : (i32, i32) -> i32
+      "omp.yield"(%0) : (i32) -> ()
+    }) : (!llvm.ptr) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept atomic_update_accept_2 {
+            input: r#"llvm.func @atomic_update_float_intrinsic(%x: !llvm.ptr, %expr: f32) {
+  omp.atomic.update %x : !llvm.ptr {
+  ^bb0(%xval: f32):
+    %newval = "llvm.intr.maxnum"(%xval, %expr) : (f32, f32) -> f32
+    omp.yield(%newval : f32)
+  }
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @atomic_update_float_intrinsic(%arg0: !llvm.ptr, %arg1: f32) {
+    omp.atomic.update %arg0 : !llvm.ptr {
+    ^bb0(%arg2: f32):
+      %0 = llvm.intr.maxnum(%arg2, %arg1) : (f32, f32) -> f32
+      omp.yield(%0 : f32)
+    }
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr, f32)>, linkage = #llvm.linkage<external>, sym_name = "atomic_update_float_intrinsic", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr, %arg1: f32):
+    "omp.atomic.update"(%arg0) ({
+    ^bb0(%arg2: f32):
+      %0 = "llvm.intr.maxnum"(%arg2, %arg1) <{fastmathFlags = #llvm.fastmath<none>}> : (f32, f32) -> f32
+      "omp.yield"(%0) : (f32) -> ()
+    }) : (!llvm.ptr) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

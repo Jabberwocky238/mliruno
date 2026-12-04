@@ -51,3 +51,107 @@ pub struct SDotAccSatOp<'a> {
     pub vector1_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept sdotaccsat_accept_0 {
+            input: r#"func.func @sdot_acc_sat_scalar_i32(%a: i32, %b: i32, %acc : i32) -> i32 {
+  %r = spirv.SDotAccSat %a, %b, %acc, <PackedVectorFormat4x8Bit> : i32 -> i32
+  return %r : i32
+}
+
+func.func @sdot_acc_sat_scalar_i64(%a: i32, %b: i32, %acc : i64) -> i64 {
+  %r = spirv.SDotAccSat %a, %b, %acc, <PackedVectorFormat4x8Bit> : i32 -> i64
+  return %r : i64
+}
+
+func.func @sdot_acc_sat_vector_4xi8(%a: vector<4xi8>, %b: vector<4xi8>, %acc : i32) -> i32 {
+  %r = spirv.SDotAccSat %a, %b, %acc : vector<4xi8> -> i32
+  return %r : i32
+}
+
+func.func @sdot_acc_sat_vector_4xi16(%a: vector<4xi16>, %b: vector<4xi16>, %acc : i64) -> i64 {
+  %r = spirv.SDotAccSat %a, %b, %acc : vector<4xi16> -> i64
+  return %r : i64
+}
+
+func.func @sdot_acc_sat_vector_8xi8(%a: vector<8xi8>, %b: vector<8xi8>, %acc : i64) -> i64 {
+  %r = spirv.SDotAccSat %a, %b, %acc : vector<8xi8> -> i64
+  return %r : i64
+}
+"#,
+            custom: r#"module {
+  func.func @sdot_acc_sat_scalar_i32(%arg0: i32, %arg1: i32, %arg2: i32) -> i32 {
+    %0 = spirv.SDotAccSat %arg0, %arg1, %arg2, <PackedVectorFormat4x8Bit> : i32 -> i32
+    return %0 : i32
+  }
+  func.func @sdot_acc_sat_scalar_i64(%arg0: i32, %arg1: i32, %arg2: i64) -> i64 {
+    %0 = spirv.SDotAccSat %arg0, %arg1, %arg2, <PackedVectorFormat4x8Bit> : i32 -> i64
+    return %0 : i64
+  }
+  func.func @sdot_acc_sat_vector_4xi8(%arg0: vector<4xi8>, %arg1: vector<4xi8>, %arg2: i32) -> i32 {
+    %0 = spirv.SDotAccSat %arg0, %arg1, %arg2 : vector<4xi8> -> i32
+    return %0 : i32
+  }
+  func.func @sdot_acc_sat_vector_4xi16(%arg0: vector<4xi16>, %arg1: vector<4xi16>, %arg2: i64) -> i64 {
+    %0 = spirv.SDotAccSat %arg0, %arg1, %arg2 : vector<4xi16> -> i64
+    return %0 : i64
+  }
+  func.func @sdot_acc_sat_vector_8xi8(%arg0: vector<8xi8>, %arg1: vector<8xi8>, %arg2: i64) -> i64 {
+    %0 = spirv.SDotAccSat %arg0, %arg1, %arg2 : vector<8xi8> -> i64
+    return %0 : i64
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32, i32, i32) -> i32, sym_name = "sdot_acc_sat_scalar_i32"}> ({
+  ^bb0(%arg12: i32, %arg13: i32, %arg14: i32):
+    %4 = "spirv.SDotAccSat"(%arg12, %arg13, %arg14) <{format = #spirv.packed_vector_format<PackedVectorFormat4x8Bit>}> : (i32, i32, i32) -> i32
+    "func.return"(%4) : (i32) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (i32, i32, i64) -> i64, sym_name = "sdot_acc_sat_scalar_i64"}> ({
+  ^bb0(%arg9: i32, %arg10: i32, %arg11: i64):
+    %3 = "spirv.SDotAccSat"(%arg9, %arg10, %arg11) <{format = #spirv.packed_vector_format<PackedVectorFormat4x8Bit>}> : (i32, i32, i64) -> i64
+    "func.return"(%3) : (i64) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<4xi8>, vector<4xi8>, i32) -> i32, sym_name = "sdot_acc_sat_vector_4xi8"}> ({
+  ^bb0(%arg6: vector<4xi8>, %arg7: vector<4xi8>, %arg8: i32):
+    %2 = "spirv.SDotAccSat"(%arg6, %arg7, %arg8) : (vector<4xi8>, vector<4xi8>, i32) -> i32
+    "func.return"(%2) : (i32) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<4xi16>, vector<4xi16>, i64) -> i64, sym_name = "sdot_acc_sat_vector_4xi16"}> ({
+  ^bb0(%arg3: vector<4xi16>, %arg4: vector<4xi16>, %arg5: i64):
+    %1 = "spirv.SDotAccSat"(%arg3, %arg4, %arg5) : (vector<4xi16>, vector<4xi16>, i64) -> i64
+    "func.return"(%1) : (i64) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<8xi8>, vector<8xi8>, i64) -> i64, sym_name = "sdot_acc_sat_vector_8xi8"}> ({
+  ^bb0(%arg0: vector<8xi8>, %arg1: vector<8xi8>, %arg2: i64):
+    %0 = "spirv.SDotAccSat"(%arg0, %arg1, %arg2) : (vector<8xi8>, vector<8xi8>, i64) -> i64
+    "func.return"(%0) : (i64) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify sdotaccsat_reject_verify_1 {
+            input: r#"func.func @sdot_acc_sat_scalar_bad_types(%a: i32, %b: i32, %acc : i16) -> i16 {
+  %r = spirv.SDotAccSat %a, %b, %acc, <PackedVectorFormat4x8Bit> : i32 -> i16
+  return %r : i16
+}
+"#,
+            error: r#"'spirv.SDotAccSat' op result type has insufficient bit-width (16 bits) for the specified vector operand type (32 bits)"#,
+        }
+        reject_verify sdotaccsat_reject_verify_2 {
+            input: r#"func.func @sdot_acc_sat_scalar_bad_types(%a: i64, %b: i64, %acc : i64) -> i64 {
+  %r = spirv.SDotAccSat %a, %b, %acc, <PackedVectorFormat4x8Bit> : i64 -> i64
+  return %r : i64
+}
+"#,
+            error: r#"'spirv.SDotAccSat' op with specified Packed Vector Format (PackedVectorFormat4x8Bit) requires integer vector operands to be 32-bits wide"#,
+        }
+    }
+}

@@ -59,3 +59,108 @@ pub struct GlobalLoadAsyncToLDSOp<'a> {
     #[dtype(is = i1)]
     pub mask_ty: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept global_load_async_to_lds_accept_0 {
+            input: r#"func.func @global_load_async_to_lds_true_mask(%src: memref<16xf32, #gpu.address_space<global>>, %dst: memref<16xf32, #gpu.address_space<workgroup>>) {
+  %c0 = arith.constant 0 : index
+  %true = arith.constant true
+  amdgpu.global_load_async_to_lds %src[%c0], %dst[%c0], %true
+    : f32, memref<16xf32, #gpu.address_space<global>>,
+      memref<16xf32, #gpu.address_space<workgroup>>
+  func.return
+}
+"#,
+            custom: r#"module {
+  func.func @global_load_async_to_lds_true_mask(%arg0: memref<16xf32, #gpu.address_space<global>>, %arg1: memref<16xf32, #gpu.address_space<workgroup>>) {
+    %c0 = arith.constant 0 : index
+    %true = arith.constant true
+    amdgpu.global_load_async_to_lds %arg0[%c0], %arg1[%c0], %true : f32, memref<16xf32, #gpu.address_space<global>>, memref<16xf32, #gpu.address_space<workgroup>>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<16xf32, #gpu.address_space<global>>, memref<16xf32, #gpu.address_space<workgroup>>) -> (), sym_name = "global_load_async_to_lds_true_mask"}> ({
+  ^bb0(%arg0: memref<16xf32, #gpu.address_space<global>>, %arg1: memref<16xf32, #gpu.address_space<workgroup>>):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "arith.constant"() <{value = true}> : () -> i1
+    "amdgpu.global_load_async_to_lds"(%arg0, %0, %arg1, %0, %1) <{operandSegmentSizes = array<i32: 1, 1, 1, 1, 1>, transferType = f32}> : (memref<16xf32, #gpu.address_space<global>>, index, memref<16xf32, #gpu.address_space<workgroup>>, index, i1) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept global_load_async_to_lds_accept_1 {
+            input: r#"func.func @global_load_async_to_lds_false_mask(%src: memref<16xf32, #gpu.address_space<global>>, %dst: memref<16xf32, #gpu.address_space<workgroup>>) {
+  %c0 = arith.constant 0 : index
+  %false = arith.constant false
+  amdgpu.global_load_async_to_lds %src[%c0], %dst[%c0], %false
+    : f32, memref<16xf32, #gpu.address_space<global>>,
+      memref<16xf32, #gpu.address_space<workgroup>>
+  func.return
+}
+"#,
+            custom: r#"module {
+  func.func @global_load_async_to_lds_false_mask(%arg0: memref<16xf32, #gpu.address_space<global>>, %arg1: memref<16xf32, #gpu.address_space<workgroup>>) {
+    %c0 = arith.constant 0 : index
+    %false = arith.constant false
+    amdgpu.global_load_async_to_lds %arg0[%c0], %arg1[%c0], %false : f32, memref<16xf32, #gpu.address_space<global>>, memref<16xf32, #gpu.address_space<workgroup>>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<16xf32, #gpu.address_space<global>>, memref<16xf32, #gpu.address_space<workgroup>>) -> (), sym_name = "global_load_async_to_lds_false_mask"}> ({
+  ^bb0(%arg0: memref<16xf32, #gpu.address_space<global>>, %arg1: memref<16xf32, #gpu.address_space<workgroup>>):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "arith.constant"() <{value = false}> : () -> i1
+    "amdgpu.global_load_async_to_lds"(%arg0, %0, %arg1, %0, %1) <{operandSegmentSizes = array<i32: 1, 1, 1, 1, 1>, transferType = f32}> : (memref<16xf32, #gpu.address_space<global>>, index, memref<16xf32, #gpu.address_space<workgroup>>, index, i1) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept global_load_async_to_lds_accept_2 {
+            input: r#"func.func @global_load_async_to_lds_b8(
+    %global : memref<128x72xi8, #gpu.address_space<global>>) {
+  %c0 = arith.constant 0 : index
+  %alloc = memref.alloc() : memref<64x64xi8, #gpu.address_space<workgroup>>
+  amdgpu.global_load_async_to_lds %global[%c0, %c0], %alloc[%c0, %c0]
+    : i8, memref<128x72xi8, #gpu.address_space<global>>,
+      memref<64x64xi8, #gpu.address_space<workgroup>>
+  func.return
+}
+"#,
+            custom: r#"module {
+  func.func @global_load_async_to_lds_b8(%arg0: memref<128x72xi8, #gpu.address_space<global>>) {
+    %c0 = arith.constant 0 : index
+    %alloc = memref.alloc() : memref<64x64xi8, #gpu.address_space<workgroup>>
+    amdgpu.global_load_async_to_lds %arg0[%c0, %c0], %alloc[%c0, %c0] : i8, memref<128x72xi8, #gpu.address_space<global>>, memref<64x64xi8, #gpu.address_space<workgroup>>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<128x72xi8, #gpu.address_space<global>>) -> (), sym_name = "global_load_async_to_lds_b8"}> ({
+  ^bb0(%arg0: memref<128x72xi8, #gpu.address_space<global>>):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<64x64xi8, #gpu.address_space<workgroup>>
+    "amdgpu.global_load_async_to_lds"(%arg0, %0, %0, %1, %0, %0) <{operandSegmentSizes = array<i32: 1, 2, 1, 2, 0>, transferType = i8}> : (memref<128x72xi8, #gpu.address_space<global>>, index, index, memref<64x64xi8, #gpu.address_space<workgroup>>, index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

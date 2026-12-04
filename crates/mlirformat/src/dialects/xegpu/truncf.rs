@@ -19,3 +19,19 @@ pub struct TruncfOp<'a> {
     pub source_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        reject_verify truncf_reject_verify_0 {
+            input: r#"func.func @truncf_invalid_result_size(%a: vector<8x16xf16>) {
+  %1 = xegpu.truncf %a : vector<8x16xf16> -> vector<8x16xf32>
+  return
+}
+"#,
+            error: r#"'xegpu.truncf' op input type must be wider than result type."#,
+        }
+    }
+}

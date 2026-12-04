@@ -108,3 +108,121 @@ pub struct PadOp<'a> {
     pub high_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept pad_accept_0 {
+            input: r#"func.func @pad_static(%arg0: tensor<3x4xf32>, %pad_value: f32) -> tensor<6x9xf32> {
+  %0 = tensor.pad %arg0 low[1, 2] high[2, 3] {
+    ^bb0(%arg1 : index, %arg2 : index):
+      tensor.yield %pad_value : f32
+    } : tensor<3x4xf32> to tensor<6x9xf32>
+  return %0 : tensor<6x9xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @pad_static(%arg0: tensor<3x4xf32>, %arg1: f32) -> tensor<6x9xf32> {
+    %padded = tensor.pad %arg0 low[1, 2] high[2, 3] {
+    ^bb0(%arg2: index, %arg3: index):
+      tensor.yield %arg1 : f32
+    } : tensor<3x4xf32> to tensor<6x9xf32>
+    return %padded : tensor<6x9xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<3x4xf32>, f32) -> tensor<6x9xf32>, sym_name = "pad_static"}> ({
+  ^bb0(%arg0: tensor<3x4xf32>, %arg1: f32):
+    %0 = "tensor.pad"(%arg0) <{operandSegmentSizes = array<i32: 1, 0, 0>, static_high = array<i64: 2, 3>, static_low = array<i64: 1, 2>}> ({
+    ^bb0(%arg2: index, %arg3: index):
+      "tensor.yield"(%arg1) : (f32) -> ()
+    }) : (tensor<3x4xf32>) -> tensor<6x9xf32>
+    "func.return"(%0) : (tensor<6x9xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept pad_accept_1 {
+            input: r#"func.func @pad_same_static_shape(%arg0: tensor<5x6xf32>, %a: index)
+    -> tensor<5x6xf32> {
+  %cst = arith.constant 0.000000e+00 : f32
+  %0 = tensor.pad %arg0 low[%a, 0] high[0, %a] {
+        ^bb0(%arg1: index, %arg2: index):
+          tensor.yield %cst : f32
+  } : tensor<5x6xf32> to tensor<5x6xf32>
+  return %0 : tensor<5x6xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @pad_same_static_shape(%arg0: tensor<5x6xf32>, %arg1: index) -> tensor<5x6xf32> {
+    %cst = arith.constant 0.000000e+00 : f32
+    %padded = tensor.pad %arg0 low[%arg1, 0] high[0, %arg1] {
+    ^bb0(%arg2: index, %arg3: index):
+      tensor.yield %cst : f32
+    } : tensor<5x6xf32> to tensor<5x6xf32>
+    return %padded : tensor<5x6xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<5x6xf32>, index) -> tensor<5x6xf32>, sym_name = "pad_same_static_shape"}> ({
+  ^bb0(%arg0: tensor<5x6xf32>, %arg1: index):
+    %0 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+    %1 = "tensor.pad"(%arg0, %arg1, %arg1) <{operandSegmentSizes = array<i32: 1, 1, 1>, static_high = array<i64: 0, -9223372036854775808>, static_low = array<i64: -9223372036854775808, 0>}> ({
+    ^bb0(%arg2: index, %arg3: index):
+      "tensor.yield"(%0) : (f32) -> ()
+    }) : (tensor<5x6xf32>, index, index) -> tensor<5x6xf32>
+    "func.return"(%1) : (tensor<5x6xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept pad_accept_2 {
+            input: r#"func.func @drop_unit_pad_dynamic_dims(%arg0: tensor<1x?xf32>) -> tensor<1x?xf32>
+{
+  %c0 = arith.constant 0 : index
+  %cst0 = arith.constant 0.0 : f32
+  %0 = tensor.pad %arg0 low[0, 5] high[0, 6] {
+    ^bb0(%arg1: index, %arg2: index):
+      tensor.yield %cst0 : f32
+  } : tensor<1x?xf32> to tensor<1x?xf32>
+  return %0 : tensor<1x?xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @drop_unit_pad_dynamic_dims(%arg0: tensor<1x?xf32>) -> tensor<1x?xf32> {
+    %c0 = arith.constant 0 : index
+    %cst = arith.constant 0.000000e+00 : f32
+    %padded = tensor.pad %arg0 low[0, 5] high[0, 6] {
+    ^bb0(%arg1: index, %arg2: index):
+      tensor.yield %cst : f32
+    } : tensor<1x?xf32> to tensor<1x?xf32>
+    return %padded : tensor<1x?xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<1x?xf32>) -> tensor<1x?xf32>, sym_name = "drop_unit_pad_dynamic_dims"}> ({
+  ^bb0(%arg0: tensor<1x?xf32>):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+    %2 = "tensor.pad"(%arg0) <{operandSegmentSizes = array<i32: 1, 0, 0>, static_high = array<i64: 0, 6>, static_low = array<i64: 0, 5>}> ({
+    ^bb0(%arg1: index, %arg2: index):
+      "tensor.yield"(%1) : (f32) -> ()
+    }) : (tensor<1x?xf32>) -> tensor<1x?xf32>
+    "func.return"(%2) : (tensor<1x?xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

@@ -19,3 +19,35 @@ pub struct NanosleepOp<'a> {
     #[dtype(is = i32)]
     pub duration_ty: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept nanosleep_accept_0 {
+            input: r#"llvm.func @nanosleep(%duration: i32) {
+  nvvm.nanosleep %duration
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @nanosleep(%arg0: i32) {
+    nvvm.nanosleep %arg0
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (i32)>, linkage = #llvm.linkage<external>, sym_name = "nanosleep", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: i32):
+    "nvvm.nanosleep"(%arg0) : (i32) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

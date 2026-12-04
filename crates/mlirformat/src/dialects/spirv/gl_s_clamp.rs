@@ -33,3 +33,83 @@ pub struct GLSClampOp<'a> {
     pub z: ValueId,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept gl_sclamp_accept_0 {
+            input: r#"func.func @sclamp(%arg0 : i32, %min : i32, %max : i32) -> () {
+  %2 = spirv.GL.SClamp %arg0, %min, %max : i32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @sclamp(%arg0: i32, %arg1: i32, %arg2: i32) {
+    %0 = spirv.GL.SClamp %arg0, %arg1, %arg2 : i32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32, i32, i32) -> (), sym_name = "sclamp"}> ({
+  ^bb0(%arg0: i32, %arg1: i32, %arg2: i32):
+    %0 = "spirv.GL.SClamp"(%arg0, %arg1, %arg2) : (i32, i32, i32) -> i32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept gl_sclamp_accept_1 {
+            input: r#"func.func @sclamp(%arg0 : si32, %min : si32, %max : si32) -> () {
+  %2 = spirv.GL.SClamp %arg0, %min, %max : si32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @sclamp(%arg0: si32, %arg1: si32, %arg2: si32) {
+    %0 = spirv.GL.SClamp %arg0, %arg1, %arg2 : si32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (si32, si32, si32) -> (), sym_name = "sclamp"}> ({
+  ^bb0(%arg0: si32, %arg1: si32, %arg2: si32):
+    %0 = "spirv.GL.SClamp"(%arg0, %arg1, %arg2) : (si32, si32, si32) -> si32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept gl_sclamp_accept_2 {
+            input: r#"func.func @sclamp(%arg0 : vector<4xsi32>, %min : vector<4xsi32>, %max : vector<4xsi32>) -> () {
+  %2 = spirv.GL.SClamp %arg0, %min, %max : vector<4xsi32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @sclamp(%arg0: vector<4xsi32>, %arg1: vector<4xsi32>, %arg2: vector<4xsi32>) {
+    %0 = spirv.GL.SClamp %arg0, %arg1, %arg2 : vector<4xsi32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<4xsi32>, vector<4xsi32>, vector<4xsi32>) -> (), sym_name = "sclamp"}> ({
+  ^bb0(%arg0: vector<4xsi32>, %arg1: vector<4xsi32>, %arg2: vector<4xsi32>):
+    %0 = "spirv.GL.SClamp"(%arg0, %arg1, %arg2) : (vector<4xsi32>, vector<4xsi32>, vector<4xsi32>) -> vector<4xsi32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

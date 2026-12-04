@@ -22,3 +22,112 @@ pub struct MemsetInlineOp<'a> {
     #[dtype(is = i8)]
     pub val_ty: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept intr_memset_inline_accept_0 {
+            input: r#"llvm.func @basic_memset_inline(%memset_value: i8) -> i32 {
+  %0 = llvm.mlir.constant(1 : i32) : i32
+  %1 = llvm.alloca %0 x i32 {alignment = 4 : i64} : (i32) -> !llvm.ptr
+  "llvm.intr.memset.inline"(%1, %memset_value) <{isVolatile = false, len = 4 : i32}> : (!llvm.ptr, i8) -> ()
+  %2 = llvm.load %1 {alignment = 4 : i64} : !llvm.ptr -> i32
+  llvm.return %2 : i32
+}
+"#,
+            custom: r#"module {
+  llvm.func @basic_memset_inline(%arg0: i8) -> i32 {
+    %0 = llvm.mlir.constant(1 : i32) : i32
+    %1 = llvm.alloca %0 x i32 {alignment = 4 : i64} : (i32) -> !llvm.ptr
+    "llvm.intr.memset.inline"(%1, %arg0) <{isVolatile = false, len = 4 : i32}> : (!llvm.ptr, i8) -> ()
+    %2 = llvm.load %1 {alignment = 4 : i64} : !llvm.ptr -> i32
+    llvm.return %2 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<i32 (i8)>, linkage = #llvm.linkage<external>, sym_name = "basic_memset_inline", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: i8):
+    %0 = "llvm.mlir.constant"() <{value = 1 : i32}> : () -> i32
+    %1 = "llvm.alloca"(%0) <{alignment = 4 : i64, elem_type = i32}> : (i32) -> !llvm.ptr
+    "llvm.intr.memset.inline"(%1, %arg0) <{isVolatile = false, len = 4 : i32}> : (!llvm.ptr, i8) -> ()
+    %2 = "llvm.load"(%1) <{alignment = 4 : i64, ordering = 0 : i64}> : (!llvm.ptr) -> i32
+    "llvm.return"(%2) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept intr_memset_inline_accept_1 {
+            input: r#"llvm.func @exotic_target_memset_inline(%memset_value: i8) -> i40 {
+  %0 = llvm.mlir.constant(1 : i32) : i32
+  %1 = llvm.alloca %0 x i40 {alignment = 4 : i64} : (i32) -> !llvm.ptr
+  "llvm.intr.memset.inline"(%1, %memset_value) <{isVolatile = false, len = 5}> : (!llvm.ptr, i8) -> ()
+  %2 = llvm.load %1 {alignment = 4 : i64} : !llvm.ptr -> i40
+  llvm.return %2 : i40
+}
+"#,
+            custom: r#"module {
+  llvm.func @exotic_target_memset_inline(%arg0: i8) -> i40 {
+    %0 = llvm.mlir.constant(1 : i32) : i32
+    %1 = llvm.alloca %0 x i40 {alignment = 4 : i64} : (i32) -> !llvm.ptr
+    "llvm.intr.memset.inline"(%1, %arg0) <{isVolatile = false, len = 5 : i64}> : (!llvm.ptr, i8) -> ()
+    %2 = llvm.load %1 {alignment = 4 : i64} : !llvm.ptr -> i40
+    llvm.return %2 : i40
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<i40 (i8)>, linkage = #llvm.linkage<external>, sym_name = "exotic_target_memset_inline", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: i8):
+    %0 = "llvm.mlir.constant"() <{value = 1 : i32}> : () -> i32
+    %1 = "llvm.alloca"(%0) <{alignment = 4 : i64, elem_type = i40}> : (i32) -> !llvm.ptr
+    "llvm.intr.memset.inline"(%1, %arg0) <{isVolatile = false, len = 5 : i64}> : (!llvm.ptr, i8) -> ()
+    %2 = "llvm.load"(%1) <{alignment = 4 : i64, ordering = 0 : i64}> : (!llvm.ptr) -> i40
+    "llvm.return"(%2) : (i40) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept intr_memset_inline_accept_2 {
+            input: r#"llvm.func @no_volatile_memset_inline() -> i32 {
+  %0 = llvm.mlir.constant(1 : i32) : i32
+  %1 = llvm.alloca %0 x i32 {alignment = 4 : i64} : (i32) -> !llvm.ptr
+  %memset_value = llvm.mlir.constant(42 : i8) : i8
+  "llvm.intr.memset.inline"(%1, %memset_value) <{isVolatile = true, len = 4}> : (!llvm.ptr, i8) -> ()
+  %2 = llvm.load %1 {alignment = 4 : i64} : !llvm.ptr -> i32
+  llvm.return %2 : i32
+}
+"#,
+            custom: r#"module {
+  llvm.func @no_volatile_memset_inline() -> i32 {
+    %0 = llvm.mlir.constant(1 : i32) : i32
+    %1 = llvm.alloca %0 x i32 {alignment = 4 : i64} : (i32) -> !llvm.ptr
+    %2 = llvm.mlir.constant(42 : i8) : i8
+    "llvm.intr.memset.inline"(%1, %2) <{isVolatile = true, len = 4 : i64}> : (!llvm.ptr, i8) -> ()
+    %3 = llvm.load %1 {alignment = 4 : i64} : !llvm.ptr -> i32
+    llvm.return %3 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<i32 ()>, linkage = #llvm.linkage<external>, sym_name = "no_volatile_memset_inline", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    %0 = "llvm.mlir.constant"() <{value = 1 : i32}> : () -> i32
+    %1 = "llvm.alloca"(%0) <{alignment = 4 : i64, elem_type = i32}> : (i32) -> !llvm.ptr
+    %2 = "llvm.mlir.constant"() <{value = 42 : i8}> : () -> i8
+    "llvm.intr.memset.inline"(%1, %2) <{isVolatile = true, len = 4 : i64}> : (!llvm.ptr, i8) -> ()
+    %3 = "llvm.load"(%1) <{alignment = 4 : i64, ordering = 0 : i64}> : (!llvm.ptr) -> i32
+    "llvm.return"(%3) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

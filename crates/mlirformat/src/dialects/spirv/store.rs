@@ -50,3 +50,107 @@ impl crate::op::Parse for StoreOp<'_> {
         Self::owned(op, p)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept store_accept_0 {
+            input: r#"func.func @convert_bitcast_multi_use(%arg0 : vector<2xf32>, %arg1 : !spirv.ptr<i64, Uniform>) -> f64 {
+  %0 = spirv.Bitcast %arg0 : vector<2xf32> to i64
+  %1 = spirv.Bitcast %0 : i64 to f64
+  spirv.Store "Uniform" %arg1, %0 : i64
+  spirv.ReturnValue %1 : f64
+}
+"#,
+            custom: r#"module {
+  func.func @convert_bitcast_multi_use(%arg0: vector<2xf32>, %arg1: !spirv.ptr<i64, Uniform>) -> f64 {
+    %0 = spirv.Bitcast %arg0 : vector<2xf32> to i64
+    %1 = spirv.Bitcast %0 : i64 to f64
+    spirv.Store "Uniform" %arg1, %0 : i64
+    spirv.ReturnValue %1 : f64
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<2xf32>, !spirv.ptr<i64, Uniform>) -> f64, sym_name = "convert_bitcast_multi_use"}> ({
+  ^bb0(%arg0: vector<2xf32>, %arg1: !spirv.ptr<i64, Uniform>):
+    %0 = "spirv.Bitcast"(%arg0) : (vector<2xf32>) -> i64
+    %1 = "spirv.Bitcast"(%0) : (i64) -> f64
+    "spirv.Store"(%arg1, %0) : (!spirv.ptr<i64, Uniform>, i64) -> ()
+    "spirv.ReturnValue"(%1) : (f64) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept store_accept_1 {
+            input: r#"spirv.module Logical GLSL450 {
+  spirv.GlobalVariable @var0 : !spirv.ptr<f32, Input>
+  spirv.func @simple_store(%arg0 : f32) -> () "None" {
+    %0 = spirv.mlir.addressof @var0 : !spirv.ptr<f32, Input>
+    spirv.Store  "Input" %0, %arg0 : f32
+    spirv.Return
+  }
+}
+"#,
+            custom: r#"module {
+  spirv.module Logical GLSL450 {
+    spirv.GlobalVariable @var0 : !spirv.ptr<f32, Input>
+    spirv.func @simple_store(%arg0: f32) "None" {
+      %var0_addr = spirv.mlir.addressof @var0 : !spirv.ptr<f32, Input>
+      spirv.Store "Input" %var0_addr, %arg0 : f32
+      spirv.Return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.module"() <{addressing_model = #spirv.addressing_model<Logical>, memory_model = #spirv.memory_model<GLSL450>}> ({
+    "spirv.GlobalVariable"() <{sym_name = "var0", type = !spirv.ptr<f32, Input>}> : () -> ()
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (f32) -> (), sym_name = "simple_store"}> ({
+    ^bb0(%arg0: f32):
+      %0 = "spirv.mlir.addressof"() <{variable = @var0}> : () -> !spirv.ptr<f32, Input>
+      "spirv.Store"(%0, %arg0) : (!spirv.ptr<f32, Input>, f32) -> ()
+      "spirv.Return"() : () -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept store_accept_2 {
+            input: r#"func.func @convert_logical_not_parent_multi_use(%arg0: vector<3xi64>, %arg1: vector<3xi64>, %arg2: !spirv.ptr<vector<3xi1>, Uniform>) -> vector<3xi1> {
+  %0 = spirv.INotEqual %arg0, %arg1 : vector<3xi64>
+  %1 = spirv.LogicalNot %0 : vector<3xi1>
+  spirv.Store "Uniform" %arg2, %0 : vector<3xi1>
+  spirv.ReturnValue %1 : vector<3xi1>
+}
+"#,
+            custom: r#"module {
+  func.func @convert_logical_not_parent_multi_use(%arg0: vector<3xi64>, %arg1: vector<3xi64>, %arg2: !spirv.ptr<vector<3xi1>, Uniform>) -> vector<3xi1> {
+    %0 = spirv.INotEqual %arg0, %arg1 : vector<3xi64>
+    %1 = spirv.LogicalNot %0 : vector<3xi1>
+    spirv.Store "Uniform" %arg2, %0 : vector<3xi1>
+    spirv.ReturnValue %1 : vector<3xi1>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<3xi64>, vector<3xi64>, !spirv.ptr<vector<3xi1>, Uniform>) -> vector<3xi1>, sym_name = "convert_logical_not_parent_multi_use"}> ({
+  ^bb0(%arg0: vector<3xi64>, %arg1: vector<3xi64>, %arg2: !spirv.ptr<vector<3xi1>, Uniform>):
+    %0 = "spirv.INotEqual"(%arg0, %arg1) : (vector<3xi64>, vector<3xi64>) -> vector<3xi1>
+    %1 = "spirv.LogicalNot"(%0) : (vector<3xi1>) -> vector<3xi1>
+    "spirv.Store"(%arg2, %0) : (!spirv.ptr<vector<3xi1>, Uniform>, vector<3xi1>) -> ()
+    "spirv.ReturnValue"(%1) : (vector<3xi1>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

@@ -66,3 +66,200 @@ pub struct DeclareReductionOp<'a> {
     #[region(name = "dataPtrPtrRegion")]
     pub data_ptr_ptr_region: RegionId,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept declare_reduction_accept_0 {
+            input: r#"omp.declare_reduction @keep_ptr : !llvm.ptr
+init {
+^bb0(%mold: !llvm.ptr):
+  omp.yield(%mold : !llvm.ptr)
+}
+combiner {
+^bb0(%a: !llvm.ptr, %b: !llvm.ptr):
+  omp.yield(%a : !llvm.ptr)
+}
+
+llvm.func @taskgroup_task_reduction_ptr(%x: !llvm.ptr) {
+  omp.taskgroup task_reduction(@keep_ptr %x -> %prv : !llvm.ptr) {
+    omp.terminator
+  }
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  omp.declare_reduction @keep_ptr : !llvm.ptr init {
+  ^bb0(%arg0: !llvm.ptr):
+    omp.yield(%arg0 : !llvm.ptr)
+  } combiner {
+  ^bb0(%arg0: !llvm.ptr, %arg1: !llvm.ptr):
+    omp.yield(%arg0 : !llvm.ptr)
+  }
+  llvm.func @taskgroup_task_reduction_ptr(%arg0: !llvm.ptr) {
+    omp.taskgroup task_reduction(@keep_ptr %arg0 -> %arg1 : !llvm.ptr) {
+      omp.terminator
+    }
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "omp.declare_reduction"() <{sym_name = "keep_ptr", type = !llvm.ptr}> ({
+  }, {
+  ^bb0(%arg4: !llvm.ptr):
+    "omp.yield"(%arg4) : (!llvm.ptr) -> ()
+  }, {
+  ^bb0(%arg2: !llvm.ptr, %arg3: !llvm.ptr):
+    "omp.yield"(%arg2) : (!llvm.ptr) -> ()
+  }, {
+  }, {
+  }, {
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr)>, linkage = #llvm.linkage<external>, sym_name = "taskgroup_task_reduction_ptr", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    "omp.taskgroup"(%arg0) <{operandSegmentSizes = array<i32: 0, 0, 1>, task_reduction_byref = array<i1: false>, task_reduction_syms = [@keep_ptr]}> ({
+    ^bb0(%arg1: !llvm.ptr):
+      "omp.terminator"() : () -> ()
+    }) : (!llvm.ptr) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept declare_reduction_accept_1 {
+            input: r#"omp.declare_reduction @add_i32 : i32
+init {
+^bb0(%arg0: i32):
+  %c0 = llvm.mlir.constant(0 : i32) : i32
+  omp.yield(%c0 : i32)
+}
+combiner {
+^bb0(%arg0: i32, %arg1: i32):
+  %s = llvm.add %arg0, %arg1 : i32
+  omp.yield(%s : i32)
+}
+
+llvm.func @parallel_task_reduction(%x: !llvm.ptr) {
+  omp.parallel reduction(mod: task, @add_i32 %x -> %prv : !llvm.ptr) {
+    omp.terminator
+  }
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  omp.declare_reduction @add_i32 : i32 init {
+  ^bb0(%arg0: i32):
+    %0 = llvm.mlir.constant(0 : i32) : i32
+    omp.yield(%0 : i32)
+  } combiner {
+  ^bb0(%arg0: i32, %arg1: i32):
+    %0 = llvm.add %arg0, %arg1 : i32
+    omp.yield(%0 : i32)
+  }
+  llvm.func @parallel_task_reduction(%arg0: !llvm.ptr) {
+    omp.parallel reduction(mod: task, @add_i32 %arg0 -> %arg1 : !llvm.ptr) {
+      omp.terminator
+    }
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "omp.declare_reduction"() <{sym_name = "add_i32", type = i32}> ({
+  }, {
+  ^bb0(%arg4: i32):
+    %1 = "llvm.mlir.constant"() <{value = 0 : i32}> : () -> i32
+    "omp.yield"(%1) : (i32) -> ()
+  }, {
+  ^bb0(%arg2: i32, %arg3: i32):
+    %0 = "llvm.add"(%arg2, %arg3) <{overflowFlags = 0 : i32}> : (i32, i32) -> i32
+    "omp.yield"(%0) : (i32) -> ()
+  }, {
+  }, {
+  }, {
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr)>, linkage = #llvm.linkage<external>, sym_name = "parallel_task_reduction", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    "omp.parallel"(%arg0) <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 1>, reduction_byref = array<i1: false>, reduction_mod = #omp<reduction_modifier(task)>, reduction_syms = [@add_i32]}> ({
+    ^bb0(%arg1: !llvm.ptr):
+      "omp.terminator"() : () -> ()
+    }) : (!llvm.ptr) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept declare_reduction_accept_2 {
+            input: r#"omp.declare_reduction @add_i32 : i32
+init {
+^bb0(%arg0: i32):
+  %c0 = llvm.mlir.constant(0 : i32) : i32
+  omp.yield(%c0 : i32)
+}
+combiner {
+^bb0(%arg0: i32, %arg1: i32):
+  %s = llvm.add %arg0, %arg1 : i32
+  omp.yield(%s : i32)
+}
+
+llvm.func @taskgroup_task_reduction_single(%x: !llvm.ptr) {
+  omp.taskgroup task_reduction(@add_i32 %x -> %prv : !llvm.ptr) {
+    omp.terminator
+  }
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  omp.declare_reduction @add_i32 : i32 init {
+  ^bb0(%arg0: i32):
+    %0 = llvm.mlir.constant(0 : i32) : i32
+    omp.yield(%0 : i32)
+  } combiner {
+  ^bb0(%arg0: i32, %arg1: i32):
+    %0 = llvm.add %arg0, %arg1 : i32
+    omp.yield(%0 : i32)
+  }
+  llvm.func @taskgroup_task_reduction_single(%arg0: !llvm.ptr) {
+    omp.taskgroup task_reduction(@add_i32 %arg0 -> %arg1 : !llvm.ptr) {
+      omp.terminator
+    }
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "omp.declare_reduction"() <{sym_name = "add_i32", type = i32}> ({
+  }, {
+  ^bb0(%arg4: i32):
+    %1 = "llvm.mlir.constant"() <{value = 0 : i32}> : () -> i32
+    "omp.yield"(%1) : (i32) -> ()
+  }, {
+  ^bb0(%arg2: i32, %arg3: i32):
+    %0 = "llvm.add"(%arg2, %arg3) <{overflowFlags = 0 : i32}> : (i32, i32) -> i32
+    "omp.yield"(%0) : (i32) -> ()
+  }, {
+  }, {
+  }, {
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr)>, linkage = #llvm.linkage<external>, sym_name = "taskgroup_task_reduction_single", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    "omp.taskgroup"(%arg0) <{operandSegmentSizes = array<i32: 0, 0, 1>, task_reduction_byref = array<i1: false>, task_reduction_syms = [@add_i32]}> ({
+    ^bb0(%arg1: !llvm.ptr):
+      "omp.terminator"() : () -> ()
+    }) : (!llvm.ptr) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

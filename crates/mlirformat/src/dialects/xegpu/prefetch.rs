@@ -88,3 +88,124 @@ pub struct PrefetchOp<'a> {
     pub source_ty: Type<'a>,
     pub offsets_ty: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept prefetch_accept_0 {
+            input: r#"gpu.module @test {
+gpu.func @prefetch_i64_src_value_offset(%src: i64, %offset: vector<1xindex>) {
+  xegpu.prefetch %src[%offset] <{offset_align_byte=4, l1_hint = #xegpu.cache_hint<cached>, l2_hint = #xegpu.cache_hint<uncached>}>
+      : i64, vector<1xindex>
+  gpu.return
+}
+}
+"#,
+            custom: r#"module {
+  gpu.module @test {
+    gpu.func @prefetch_i64_src_value_offset(%arg0: i64, %arg1: vector<1xindex>) {
+      xegpu.prefetch %arg0[%arg1] <{l1_hint = #xegpu.cache_hint<cached>, l2_hint = #xegpu.cache_hint<uncached>, offset_align_byte = 4 : i64}> : i64, vector<1xindex>
+      gpu.return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "test"}> ({
+    "gpu.func"() <{function_type = (i64, vector<1xindex>) -> ()}> ({
+    ^bb0(%arg0: i64, %arg1: vector<1xindex>):
+      "xegpu.prefetch"(%arg0, %arg1) <{l1_hint = #xegpu.cache_hint<cached>, l2_hint = #xegpu.cache_hint<uncached>, offset_align_byte = 4 : i64}> : (i64, vector<1xindex>) -> ()
+      "gpu.return"() : () -> ()
+    }) {sym_name = "prefetch_i64_src_value_offset"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept prefetch_accept_1 {
+            input: r#"gpu.module @test {
+gpu.func @prefetch_memref_src_value_offset(%src: memref<256xf32>, %offset: vector<1xindex>) {
+  xegpu.prefetch %src[%offset] <{l1_hint = #xegpu.cache_hint<cached>, l2_hint = #xegpu.cache_hint<uncached>}>
+      : memref<256xf32>, vector<1xindex>
+  gpu.return
+}
+}
+"#,
+            custom: r#"module {
+  gpu.module @test {
+    gpu.func @prefetch_memref_src_value_offset(%arg0: memref<256xf32>, %arg1: vector<1xindex>) {
+      xegpu.prefetch %arg0[%arg1] <{l1_hint = #xegpu.cache_hint<cached>, l2_hint = #xegpu.cache_hint<uncached>}> : memref<256xf32>, vector<1xindex>
+      gpu.return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "test"}> ({
+    "gpu.func"() <{function_type = (memref<256xf32>, vector<1xindex>) -> ()}> ({
+    ^bb0(%arg0: memref<256xf32>, %arg1: vector<1xindex>):
+      "xegpu.prefetch"(%arg0, %arg1) <{l1_hint = #xegpu.cache_hint<cached>, l2_hint = #xegpu.cache_hint<uncached>}> : (memref<256xf32>, vector<1xindex>) -> ()
+      "gpu.return"() : () -> ()
+    }) {sym_name = "prefetch_memref_src_value_offset"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept prefetch_accept_2 {
+            input: r#"gpu.module @test {
+func.func @prefetch_1d(%arg0: memref<256xf16>){
+  %offset = vector.step : vector<16xindex>
+  xegpu.prefetch %arg0[%offset] <{l1_hint = #xegpu.cache_hint<cached>, l2_hint = #xegpu.cache_hint<uncached>, layout = #xegpu.layout<lane_layout = [16], lane_data = [1]>}> : memref<256xf16>, vector<16xindex>
+  return
+}
+}
+"#,
+            custom: r#"module {
+  gpu.module @test {
+    func.func @prefetch_1d(%arg0: memref<256xf16>) {
+      %0 = vector.step : vector<16xindex>
+      xegpu.prefetch %arg0[%0] <{l1_hint = #xegpu.cache_hint<cached>, l2_hint = #xegpu.cache_hint<uncached>, layout = #xegpu.layout<lane_layout = [16], lane_data = [1]>}> : memref<256xf16>, vector<16xindex>
+      return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "test"}> ({
+    "func.func"() <{function_type = (memref<256xf16>) -> (), sym_name = "prefetch_1d"}> ({
+    ^bb0(%arg0: memref<256xf16>):
+      %0 = "vector.step"() : () -> vector<16xindex>
+      "xegpu.prefetch"(%arg0, %0) <{l1_hint = #xegpu.cache_hint<cached>, l2_hint = #xegpu.cache_hint<uncached>, layout = #xegpu.layout<lane_layout = [16], lane_data = [1]>}> : (memref<256xf16>, vector<16xindex>) -> ()
+      "func.return"() : () -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify prefetch_reject_verify_3 {
+            input: r#"func.func @prefetch_offset_wi_5(%src: i64) {
+  %offsets = arith.constant dense<[0]> : vector<1xindex>
+  xegpu.prefetch %src[%offsets] : i64, vector<1xindex>
+  return
+}
+"#,
+            error: r#"'xegpu.prefetch' op offset_align_byte is required with integer source."#,
+        }
+        reject_verify prefetch_reject_verify_4 {
+            input: r#"func.func @prefetch_offset_wi_1(%src: memref<4x4xf32>) {
+  %offsets = arith.constant dense<[0]> : vector<1xindex>
+  xegpu.prefetch %src[%offsets]: memref<4x4xf32>, vector<1xindex>
+  return
+}
+"#,
+            error: r#"'xegpu.prefetch' op operand #0 must be 1D memref of 1-bit signless integer or 4-bit signless integer or 8-bit signless integer or 16-bit signless integer or 32-bit signless integer or 64-bit signless integer or 1-bit signed integer or 8-bit signed integer or 16-bit signed integer or 32-bit signed integer or 64-bit signed integer or 1-bit unsigned integer or 8-bit unsigned integer or 16-bit unsigned integer or 32-bit unsigned integer or 64-bit unsigned integer or f4E2M1FN type or f8E4M3FN type or f8E5M2 type or f8E8M0FNU type or 16-bit float or 32-bit float or 64-bit float or bfloat16 type or tf32 type values or 64-bit unsigned integer or 32-bit unsigned integer or 64-bit signless integer or 32-bit signless integer, but got 'memref<4x4xf32>'"#,
+        }
+    }
+}

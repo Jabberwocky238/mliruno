@@ -36,3 +36,96 @@ pub struct DimOp<'a> {
     #[dtype(is = index)]
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept dim_accept_0 {
+            input: r#"func.func @dim_const(%m: memref<3x5xi32>) -> index {
+  %c0 = arith.constant 0 : index
+  %0 = memref.dim %m, %c0 : memref<3x5xi32>
+  return %0 : index
+}
+"#,
+            custom: r#"module {
+  func.func @dim_const(%arg0: memref<3x5xi32>) -> index {
+    %c0 = arith.constant 0 : index
+    %dim = memref.dim %arg0, %c0 : memref<3x5xi32>
+    return %dim : index
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<3x5xi32>) -> index, sym_name = "dim_const"}> ({
+  ^bb0(%arg0: memref<3x5xi32>):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "memref.dim"(%arg0, %0) : (memref<3x5xi32>, index) -> index
+    "func.return"(%1) : (index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept dim_accept_1 {
+            input: r#"func.func @main() {
+  %c4 = arith.constant 4 : index
+  %alloca = memref.alloca() : memref<1xf32>
+
+  %dim = memref.dim %alloca, %c4 : memref<1xf32>
+
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @main() {
+    %c4 = arith.constant 4 : index
+    %alloca = memref.alloca() : memref<1xf32>
+    %dim = memref.dim %alloca, %c4 : memref<1xf32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "main"}> ({
+    %0 = "arith.constant"() <{value = 4 : index}> : () -> index
+    %1 = "memref.alloca"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<1xf32>
+    %2 = "memref.dim"(%1, %0) : (memref<1xf32>, index) -> index
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept dim_accept_2 {
+            input: r#"func.func @negative_memref_dim(%arg: memref<?xi8>) -> index {
+  %c-2 = arith.constant -2 : index
+  %1 = memref.dim %arg, %c-2 : memref<?xi8>
+  return %1 : index
+}
+"#,
+            custom: r#"module {
+  func.func @negative_memref_dim(%arg0: memref<?xi8>) -> index {
+    %c-2 = arith.constant -2 : index
+    %dim = memref.dim %arg0, %c-2 : memref<?xi8>
+    return %dim : index
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<?xi8>) -> index, sym_name = "negative_memref_dim"}> ({
+  ^bb0(%arg0: memref<?xi8>):
+    %0 = "arith.constant"() <{value = -2 : index}> : () -> index
+    %1 = "memref.dim"(%arg0, %0) : (memref<?xi8>, index) -> index
+    "func.return"(%1) : (index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

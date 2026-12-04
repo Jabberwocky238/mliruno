@@ -133,3 +133,129 @@ impl Parse for ComputeRegionOp<'_> {
         Self::owned(op, p)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept compute_region_accept_0 {
+            input: r#"func.func @compute_region_empty() {
+  acc.compute_region {
+  } {origin = "acc.parallel"}
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @compute_region_empty() {
+    acc.compute_region {
+      acc.yield
+    } {origin = "acc.parallel"}
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "compute_region_empty"}> ({
+    "acc.compute_region"() <{operandSegmentSizes = array<i32: 0, 0, 0>, origin = "acc.parallel"}> ({
+      "acc.yield"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept compute_region_accept_1 {
+            input: r#"func.func @no_crash_acc_kernel_environment(%data: memref<8xi32>) {
+  acc.kernel_environment {
+    acc.compute_region {
+      acc.yield
+    } {origin = "acc.parallel"}
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @no_crash_acc_kernel_environment(%arg0: memref<8xi32>) {
+    acc.kernel_environment {
+      acc.compute_region {
+        acc.yield
+      } {origin = "acc.parallel"}
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<8xi32>) -> (), sym_name = "no_crash_acc_kernel_environment"}> ({
+  ^bb0(%arg0: memref<8xi32>):
+    "acc.kernel_environment"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0>}> ({
+      "acc.compute_region"() <{operandSegmentSizes = array<i32: 0, 0, 0>, origin = "acc.parallel"}> ({
+        "acc.yield"() : () -> ()
+      }) : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept compute_region_accept_2 {
+            input: r#"func.func @compute_region_launch_only() {
+  %c32 = arith.constant 32 : index
+  %w0 = acc.par_width %c32 {par_dim = #acc.par_dim<thread_x>}
+  acc.compute_region launch(%arg0 = %w0) {
+    acc.yield
+  } {origin = "acc.parallel"}
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @compute_region_launch_only() {
+    %c32 = arith.constant 32 : index
+    %0 = acc.par_width %c32 {par_dim = #acc.par_dim<thread_x>}
+    acc.compute_region launch(%arg0 = %0) {
+      acc.yield
+    } {origin = "acc.parallel"}
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "compute_region_launch_only"}> ({
+    %0 = "arith.constant"() <{value = 32 : index}> : () -> index
+    %1 = "acc.par_width"(%0) <{par_dim = #acc.par_dim<thread_x>}> : (index) -> index
+    "acc.compute_region"(%1) <{operandSegmentSizes = array<i32: 1, 0, 0>, origin = "acc.parallel"}> ({
+    ^bb0(%arg0: index):
+      "acc.yield"() : () -> ()
+    }) : (index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify compute_region_reject_verify_3 {
+            input: r#"%c32 = arith.constant 32 : index
+acc.compute_region launch(%arg0 = %c32) {
+  acc.yield
+} {origin = "acc.parallel"}
+"#,
+            error: r#"'acc.compute_region' op launch arguments must be results of acc.par_width operations"#,
+        }
+        reject_verify compute_region_reject_verify_4 {
+            input: r#"%c64 = arith.constant 64 : index
+%w = acc.par_width %c64 {par_dim = #acc.par_dim<thread_x>}
+"acc.compute_region"(%w) <{operandSegmentSizes = array<i32: 1, 0, 0>}> ({
+^bb0(%arg0: index, %extra: index):
+  "acc.yield"() : () -> ()
+}) {origin = "acc.parallel"} : (index) -> ()
+"#,
+            error: r#"'acc.compute_region' op expected 1 block arguments (launch + input), got 2"#,
+        }
+    }
+}

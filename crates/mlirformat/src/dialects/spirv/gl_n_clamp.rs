@@ -29,3 +29,49 @@ pub struct GLNClampOp<'a> {
     pub z: ValueId,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept gl_nclamp_accept_0 {
+            input: r#"func.func @nclamp(%arg0 : f32, %min : f32, %max : f32) -> () {
+  %2 = spirv.GL.NClamp %arg0, %min, %max : f32
+  return
+}
+
+func.func @nclampvec(%arg0 : vector<3xf32>, %min : vector<3xf32>, %max : vector<3xf32>) -> () {
+  %2 = spirv.GL.NClamp %arg0, %min, %max : vector<3xf32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @nclamp(%arg0: f32, %arg1: f32, %arg2: f32) {
+    %0 = spirv.GL.NClamp %arg0, %arg1, %arg2 : f32
+    return
+  }
+  func.func @nclampvec(%arg0: vector<3xf32>, %arg1: vector<3xf32>, %arg2: vector<3xf32>) {
+    %0 = spirv.GL.NClamp %arg0, %arg1, %arg2 : vector<3xf32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32, f32, f32) -> (), sym_name = "nclamp"}> ({
+  ^bb0(%arg3: f32, %arg4: f32, %arg5: f32):
+    %1 = "spirv.GL.NClamp"(%arg3, %arg4, %arg5) : (f32, f32, f32) -> f32
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<3xf32>, vector<3xf32>, vector<3xf32>) -> (), sym_name = "nclampvec"}> ({
+  ^bb0(%arg0: vector<3xf32>, %arg1: vector<3xf32>, %arg2: vector<3xf32>):
+    %0 = "spirv.GL.NClamp"(%arg0, %arg1, %arg2) : (vector<3xf32>, vector<3xf32>, vector<3xf32>) -> vector<3xf32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

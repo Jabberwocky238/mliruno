@@ -27,3 +27,49 @@ pub struct GLPowOp<'a> {
     pub rhs: ValueId,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept gl_pow_accept_0 {
+            input: r#"func.func @pow(%arg0 : f32, %arg1 : f32) -> () {
+  %2 = spirv.GL.Pow %arg0, %arg1 : f32
+  return
+}
+
+func.func @powvec(%arg0 : vector<3xf16>, %arg1 : vector<3xf16>) -> () {
+  %2 = spirv.GL.Pow %arg0, %arg1 : vector<3xf16>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @pow(%arg0: f32, %arg1: f32) {
+    %0 = spirv.GL.Pow %arg0, %arg1 : f32
+    return
+  }
+  func.func @powvec(%arg0: vector<3xf16>, %arg1: vector<3xf16>) {
+    %0 = spirv.GL.Pow %arg0, %arg1 : vector<3xf16>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32, f32) -> (), sym_name = "pow"}> ({
+  ^bb0(%arg2: f32, %arg3: f32):
+    %1 = "spirv.GL.Pow"(%arg2, %arg3) : (f32, f32) -> f32
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<3xf16>, vector<3xf16>) -> (), sym_name = "powvec"}> ({
+  ^bb0(%arg0: vector<3xf16>, %arg1: vector<3xf16>):
+    %0 = "spirv.GL.Pow"(%arg0, %arg1) : (vector<3xf16>, vector<3xf16>) -> vector<3xf16>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

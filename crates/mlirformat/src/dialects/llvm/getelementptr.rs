@@ -46,3 +46,92 @@ pub struct GEPOp<'a> {
     pub dynamic_indices_ty: Vec<Type<'a>>,
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept getelementptr_accept_0 {
+            input: r#"llvm.func @fold_gep(%x : !llvm.ptr) -> !llvm.ptr {
+  %c0 = arith.constant 0 : i32
+  %c = llvm.getelementptr %x[%c0] : (!llvm.ptr, i32) -> !llvm.ptr, i8
+  llvm.return %c : !llvm.ptr
+}
+"#,
+            custom: r#"module {
+  llvm.func @fold_gep(%arg0: !llvm.ptr) -> !llvm.ptr {
+    %c0_i32 = arith.constant 0 : i32
+    %0 = llvm.getelementptr %arg0[%c0_i32] : (!llvm.ptr, i32) -> !llvm.ptr, i8
+    llvm.return %0 : !llvm.ptr
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<ptr (ptr)>, linkage = #llvm.linkage<external>, sym_name = "fold_gep", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    %0 = "arith.constant"() <{value = 0 : i32}> : () -> i32
+    %1 = "llvm.getelementptr"(%arg0, %0) <{elem_type = i8, noWrapFlags = 0 : i32, rawConstantIndices = array<i32: -2147483648>}> : (!llvm.ptr, i32) -> !llvm.ptr
+    "llvm.return"(%1) : (!llvm.ptr) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept getelementptr_accept_1 {
+            input: r#"llvm.func @fold_gep_canon(%x : !llvm.ptr) -> !llvm.ptr {
+  %c2 = arith.constant 2 : i32
+  %c = llvm.getelementptr %x[%c2] : (!llvm.ptr, i32) -> !llvm.ptr, i8
+  llvm.return %c : !llvm.ptr
+}
+"#,
+            custom: r#"module {
+  llvm.func @fold_gep_canon(%arg0: !llvm.ptr) -> !llvm.ptr {
+    %c2_i32 = arith.constant 2 : i32
+    %0 = llvm.getelementptr %arg0[%c2_i32] : (!llvm.ptr, i32) -> !llvm.ptr, i8
+    llvm.return %0 : !llvm.ptr
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<ptr (ptr)>, linkage = #llvm.linkage<external>, sym_name = "fold_gep_canon", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    %0 = "arith.constant"() <{value = 2 : i32}> : () -> i32
+    %1 = "llvm.getelementptr"(%arg0, %0) <{elem_type = i8, noWrapFlags = 0 : i32, rawConstantIndices = array<i32: -2147483648>}> : (!llvm.ptr, i32) -> !llvm.ptr
+    "llvm.return"(%1) : (!llvm.ptr) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept getelementptr_accept_2 {
+            input: r#"llvm.func @fold_gep_neg(%x : !llvm.ptr) -> !llvm.ptr {
+  %c0 = arith.constant 0 : i32
+  %0 = llvm.getelementptr inbounds %x[%c0, 1] : (!llvm.ptr, i32) -> !llvm.ptr, !llvm.struct<(i32, i32)>
+  llvm.return %0 : !llvm.ptr
+}
+"#,
+            custom: r#"module {
+  llvm.func @fold_gep_neg(%arg0: !llvm.ptr) -> !llvm.ptr {
+    %c0_i32 = arith.constant 0 : i32
+    %0 = llvm.getelementptr inbounds %arg0[%c0_i32, 1] : (!llvm.ptr, i32) -> !llvm.ptr, !llvm.struct<(i32, i32)>
+    llvm.return %0 : !llvm.ptr
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<ptr (ptr)>, linkage = #llvm.linkage<external>, sym_name = "fold_gep_neg", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    %0 = "arith.constant"() <{value = 0 : i32}> : () -> i32
+    %1 = "llvm.getelementptr"(%arg0, %0) <{elem_type = !llvm.struct<(i32, i32)>, noWrapFlags = 3 : i32, rawConstantIndices = array<i32: -2147483648, 1>}> : (!llvm.ptr, i32) -> !llvm.ptr
+    "llvm.return"(%1) : (!llvm.ptr) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

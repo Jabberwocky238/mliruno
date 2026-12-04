@@ -33,3 +33,27 @@ pub struct AddFOp<'a> {
     pub ftz: Option<Attribute<'a>>,
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        reject_verify addf_reject_verify_0 {
+            input: r#"llvm.func @addf_invalid_f16_ftz_no_sat(%a : f16, %b : f16) -> f16 {
+  %f1 = nvvm.addf %a, %b {ftz=true} : f16
+  llvm.return %f1 : f16
+}
+"#,
+            error: r#"'nvvm.addf' op FTZ with no saturation is not supported for f16 and vector<2xf16> additions/subtractions"#,
+        }
+        reject_verify addf_reject_verify_1 {
+            input: r#"llvm.func @addf_invalid_f16_rnd_mode(%a : f16, %b : f16) -> f16 {
+  %f1 = nvvm.addf %a, %b {rnd = #nvvm.fp_rnd_mode<rm>} : f16
+  llvm.return %f1 : f16
+}
+"#,
+            error: r#"'nvvm.addf' op only RN rounding mode is supported for f16 and vector<2xf16> additions/subtractions"#,
+        }
+    }
+}

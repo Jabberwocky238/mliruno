@@ -48,3 +48,119 @@ pub struct StoreMatrixOp<'a> {
     #[dtype(is = index)]
     pub offsets_ty: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept store_matrix_accept_0 {
+            input: r#"gpu.module @test {
+func.func @store_matrix(%arg0: !xegpu.mem_desc<16x64xf16>) {
+  %cst = arith.constant dense<0.0000> : vector<16x16xf16>
+  xegpu.store_matrix %cst, %arg0[8, 8]: vector<16x16xf16>, !xegpu.mem_desc<16x64xf16>
+  return
+}
+}
+"#,
+            custom: r#"module {
+  gpu.module @test {
+    func.func @store_matrix(%arg0: !xegpu.mem_desc<16x64xf16>) {
+      %cst = arith.constant dense<0.000000e+00> : vector<16x16xf16>
+      xegpu.store_matrix %cst, %arg0[8, 8] : vector<16x16xf16>, !xegpu.mem_desc<16x64xf16>
+      return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "test"}> ({
+    "func.func"() <{function_type = (!xegpu.mem_desc<16x64xf16>) -> (), sym_name = "store_matrix"}> ({
+    ^bb0(%arg0: !xegpu.mem_desc<16x64xf16>):
+      %0 = "arith.constant"() <{value = dense<0.000000e+00> : vector<16x16xf16>}> : () -> vector<16x16xf16>
+      "xegpu.store_matrix"(%0, %arg0) <{const_offsets = array<i64: 8, 8>}> : (vector<16x16xf16>, !xegpu.mem_desc<16x64xf16>) -> ()
+      "func.return"() : () -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept store_matrix_accept_1 {
+            input: r#"gpu.module @test {
+func.func @store_matrix(%arg0: !xegpu.mem_desc<16x64xf16>) {
+  %cst = arith.constant dense<0.0000> : vector<16x16xf16>
+  xegpu.store_matrix %cst, %arg0[8, 8]: vector<16x16xf16>, !xegpu.mem_desc<16x64xf16>
+
+  return
+}
+}
+"#,
+            custom: r#"module {
+  gpu.module @test {
+    func.func @store_matrix(%arg0: !xegpu.mem_desc<16x64xf16>) {
+      %cst = arith.constant dense<0.000000e+00> : vector<16x16xf16>
+      xegpu.store_matrix %cst, %arg0[8, 8] : vector<16x16xf16>, !xegpu.mem_desc<16x64xf16>
+      return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "test"}> ({
+    "func.func"() <{function_type = (!xegpu.mem_desc<16x64xf16>) -> (), sym_name = "store_matrix"}> ({
+    ^bb0(%arg0: !xegpu.mem_desc<16x64xf16>):
+      %0 = "arith.constant"() <{value = dense<0.000000e+00> : vector<16x16xf16>}> : () -> vector<16x16xf16>
+      "xegpu.store_matrix"(%0, %arg0) <{const_offsets = array<i64: 8, 8>}> : (vector<16x16xf16>, !xegpu.mem_desc<16x64xf16>) -> ()
+      "func.return"() : () -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept store_matrix_accept_2 {
+            input: r#"gpu.module @test {
+  gpu.func @store_matrix(%mem: !xegpu.mem_desc<64x128xf16>, %val: vector<64x128xf16>) kernel attributes {known_block_size = array<i32: 512, 1, 1>} {
+    %c0 = arith.constant 0 : index
+    xegpu.store_matrix %val, %mem[%c0, %c0] : vector<64x128xf16>, !xegpu.mem_desc<64x128xf16>, index, index
+    gpu.return
+  }
+}
+"#,
+            custom: r#"module {
+  gpu.module @test {
+    gpu.func @store_matrix(%arg0: !xegpu.mem_desc<64x128xf16>, %arg1: vector<64x128xf16>) kernel attributes {known_block_size = array<i32: 512, 1, 1>} {
+      %c0 = arith.constant 0 : index
+      xegpu.store_matrix %arg1, %arg0[%c0, %c0] : vector<64x128xf16>, !xegpu.mem_desc<64x128xf16>, index, index
+      gpu.return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "test"}> ({
+    "gpu.func"() <{function_type = (!xegpu.mem_desc<64x128xf16>, vector<64x128xf16>) -> (), kernel, known_block_size = array<i32: 512, 1, 1>}> ({
+    ^bb0(%arg0: !xegpu.mem_desc<64x128xf16>, %arg1: vector<64x128xf16>):
+      %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+      "xegpu.store_matrix"(%arg1, %arg0, %0, %0) <{const_offsets = array<i64: -9223372036854775808, -9223372036854775808>}> : (vector<64x128xf16>, !xegpu.mem_desc<64x128xf16>, index, index) -> ()
+      "gpu.return"() : () -> ()
+    }) {sym_name = "store_matrix"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify store_matrix_reject_verify_3 {
+            input: r#"func.func @store_mem_desc_mismatch_element_type(%arg0: !xegpu.mem_desc<16x64xf16>, %arg1: vector<16x16xf32>) {
+  xegpu.store_matrix %arg1, %arg0[8, 8] : vector<16x16xf32>, !xegpu.mem_desc<16x64xf16>
+  return
+}
+"#,
+            error: r#"'xegpu.store_matrix' op failed to verify that all of {mem_desc, data} have same element type"#,
+        }
+    }
+}

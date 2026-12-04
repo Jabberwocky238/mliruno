@@ -54,3 +54,75 @@ pub struct ModuleOp<'a> {
     pub sym_name: Option<Attribute<'a>>,
     pub region: RegionId,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept module_accept_0 {
+            input: r#"spirv.module Logical GLSL450 requires #spirv.vce<v1.0, [Shader, Linkage], []> {
+}
+"#,
+            custom: r#"module {
+  spirv.module Logical GLSL450 requires #spirv.vce<v1.0, [Shader, Linkage], []> {
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.module"() <{addressing_model = #spirv.addressing_model<Logical>, memory_model = #spirv.memory_model<GLSL450>, vce_triple = #spirv.vce<v1.0, [Shader, Linkage], []>}> ({
+  ^bb0:
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept module_accept_1 {
+            input: r#"spirv.module Logical GLSL450 requires #spirv.vce<v1.5, [Shader, Linkage], []> {
+}
+"#,
+            custom: r#"module {
+  spirv.module Logical GLSL450 requires #spirv.vce<v1.5, [Shader, Linkage], []> {
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.module"() <{addressing_model = #spirv.addressing_model<Logical>, memory_model = #spirv.memory_model<GLSL450>, vce_triple = #spirv.vce<v1.5, [Shader, Linkage], []>}> ({
+  ^bb0:
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept module_accept_2 {
+            input: r#"spirv.module Logical GLSL450 requires #spirv.vce<v1.6, [Shader, Linkage], []> {
+}
+"#,
+            custom: r#"module {
+  spirv.module Logical GLSL450 requires #spirv.vce<v1.6, [Shader, Linkage], []> {
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.module"() <{addressing_model = #spirv.addressing_model<Logical>, memory_model = #spirv.memory_model<GLSL450>, vce_triple = #spirv.vce<v1.6, [Shader, Linkage], []>}> ({
+  ^bb0:
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify module_reject_verify_3 {
+            input: r#"spirv.module Logical GLSL450 {
+^first:
+  spirv.Return
+^second:
+  spirv.Return
+}
+"#,
+            error: r#"'spirv.module' op expects region #0 to have 0 or 1 blocks"#,
+        }
+    }
+}

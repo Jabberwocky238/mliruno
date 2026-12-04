@@ -23,3 +23,108 @@ pub struct LogicalNotOp<'a> {
     #[dtype(i1 = operand_ty)]
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept logicalnot_accept_0 {
+            input: r#"func.func @logicalUnary(%arg0 : i1, %arg1 : i1)
+{
+  %0 = spirv.LogicalNot %arg0 : i1
+  %1 = spirv.LogicalNot %0 : i1
+  return
+}
+
+func.func @logicalUnary2(%arg0 : vector<4xi1>)
+{
+  %0 = spirv.LogicalNot %arg0 : vector<4xi1>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @logicalUnary(%arg0: i1, %arg1: i1) {
+    %0 = spirv.LogicalNot %arg0 : i1
+    %1 = spirv.LogicalNot %0 : i1
+    return
+  }
+  func.func @logicalUnary2(%arg0: vector<4xi1>) {
+    %0 = spirv.LogicalNot %arg0 : vector<4xi1>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i1, i1) -> (), sym_name = "logicalUnary"}> ({
+  ^bb0(%arg1: i1, %arg2: i1):
+    %1 = "spirv.LogicalNot"(%arg1) : (i1) -> i1
+    %2 = "spirv.LogicalNot"(%1) : (i1) -> i1
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<4xi1>) -> (), sym_name = "logicalUnary2"}> ({
+  ^bb0(%arg0: vector<4xi1>):
+    %0 = "spirv.LogicalNot"(%arg0) : (vector<4xi1>) -> vector<4xi1>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept logicalnot_accept_1 {
+            input: r#"func.func @convert_logical_not_to_equal(%arg0: vector<3xi64>, %arg1: vector<3xi64>) -> vector<3xi1> {
+  %2 = spirv.INotEqual %arg0, %arg1 : vector<3xi64>
+  %3 = spirv.LogicalNot %2 : vector<3xi1>
+  spirv.ReturnValue %3 : vector<3xi1>
+}
+"#,
+            custom: r#"module {
+  func.func @convert_logical_not_to_equal(%arg0: vector<3xi64>, %arg1: vector<3xi64>) -> vector<3xi1> {
+    %0 = spirv.INotEqual %arg0, %arg1 : vector<3xi64>
+    %1 = spirv.LogicalNot %0 : vector<3xi1>
+    spirv.ReturnValue %1 : vector<3xi1>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<3xi64>, vector<3xi64>) -> vector<3xi1>, sym_name = "convert_logical_not_to_equal"}> ({
+  ^bb0(%arg0: vector<3xi64>, %arg1: vector<3xi64>):
+    %0 = "spirv.INotEqual"(%arg0, %arg1) : (vector<3xi64>, vector<3xi64>) -> vector<3xi1>
+    %1 = "spirv.LogicalNot"(%0) : (vector<3xi1>) -> vector<3xi1>
+    "spirv.ReturnValue"(%1) : (vector<3xi1>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept logicalnot_accept_2 {
+            input: r#"func.func @convert_logical_not_to_not_equal(%arg0: vector<3xi64>, %arg1: vector<3xi64>) -> vector<3xi1> {
+  %2 = spirv.IEqual %arg0, %arg1 : vector<3xi64>
+  %3 = spirv.LogicalNot %2 : vector<3xi1>
+  spirv.ReturnValue %3 : vector<3xi1>
+}
+"#,
+            custom: r#"module {
+  func.func @convert_logical_not_to_not_equal(%arg0: vector<3xi64>, %arg1: vector<3xi64>) -> vector<3xi1> {
+    %0 = spirv.IEqual %arg0, %arg1 : vector<3xi64>
+    %1 = spirv.LogicalNot %0 : vector<3xi1>
+    spirv.ReturnValue %1 : vector<3xi1>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<3xi64>, vector<3xi64>) -> vector<3xi1>, sym_name = "convert_logical_not_to_not_equal"}> ({
+  ^bb0(%arg0: vector<3xi64>, %arg1: vector<3xi64>):
+    %0 = "spirv.IEqual"(%arg0, %arg1) : (vector<3xi64>, vector<3xi64>) -> vector<3xi1>
+    %1 = "spirv.LogicalNot"(%0) : (vector<3xi1>) -> vector<3xi1>
+    "spirv.ReturnValue"(%1) : (vector<3xi1>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

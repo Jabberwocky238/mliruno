@@ -35,3 +35,83 @@ pub struct TransposeOp<'a> {
     pub vector_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept transpose_accept_0 {
+            input: r#"func.func @transpose_0d(%arg0: vector<f32>) -> vector<f32> {
+  %0 = vector.transpose %arg0, [] : vector<f32> to vector<f32>
+  return %0 : vector<f32>
+}
+"#,
+            custom: r#"module {
+  func.func @transpose_0d(%arg0: vector<f32>) -> vector<f32> {
+    %0 = vector.transpose %arg0, [] : vector<f32> to vector<f32>
+    return %0 : vector<f32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<f32>) -> vector<f32>, sym_name = "transpose_0d"}> ({
+  ^bb0(%arg0: vector<f32>):
+    %0 = "vector.transpose"(%arg0) <{permutation = array<i64>}> : (vector<f32>) -> vector<f32>
+    "func.return"(%0) : (vector<f32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transpose_accept_1 {
+            input: r#"func.func @transpose_1D_identity(%arg : vector<4xf32>) -> vector<4xf32> {
+  %0 = vector.transpose %arg, [0] : vector<4xf32> to vector<4xf32>
+  return %0 : vector<4xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @transpose_1D_identity(%arg0: vector<4xf32>) -> vector<4xf32> {
+    %0 = vector.transpose %arg0, [0] : vector<4xf32> to vector<4xf32>
+    return %0 : vector<4xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<4xf32>) -> vector<4xf32>, sym_name = "transpose_1D_identity"}> ({
+  ^bb0(%arg0: vector<4xf32>):
+    %0 = "vector.transpose"(%arg0) <{permutation = array<i64: 0>}> : (vector<4xf32>) -> vector<4xf32>
+    "func.return"(%0) : (vector<4xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transpose_accept_2 {
+            input: r#"func.func @transpose(%arg0 : vector<2x3xi32>) -> (vector<3x2xi32>) {
+  %0 = vector.transpose %arg0, [1, 0] : vector<2x3xi32> to vector<3x2xi32>
+  return %0 : vector<3x2xi32>
+}
+"#,
+            custom: r#"module {
+  func.func @transpose(%arg0: vector<2x3xi32>) -> vector<3x2xi32> {
+    %0 = vector.transpose %arg0, [1, 0] : vector<2x3xi32> to vector<3x2xi32>
+    return %0 : vector<3x2xi32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<2x3xi32>) -> vector<3x2xi32>, sym_name = "transpose"}> ({
+  ^bb0(%arg0: vector<2x3xi32>):
+    %0 = "vector.transpose"(%arg0) <{permutation = array<i64: 1, 0>}> : (vector<2x3xi32>) -> vector<3x2xi32>
+    "func.return"(%0) : (vector<3x2xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

@@ -40,3 +40,25 @@ pub struct ShflOp<'a> {
     pub mask_and_clamp_ty: Type<'a>,
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        reject_verify shfl_sync_reject_verify_0 {
+            input: r#"func.func @nvvm_invalid_shfl_invalid_return_type_1(%arg0 : i32, %arg1 : f32, %arg2 : i32, %arg3 : i32) {
+  %0 = nvvm.shfl.sync bfly %arg0, %arg1, %arg2, %arg3 : f32 -> i32
+}
+"#,
+            error: r#"'nvvm.shfl.sync' op expected return type to be of type 'f32' but got 'i32' instead"#,
+        }
+        reject_verify shfl_sync_reject_verify_1 {
+            input: r#"func.func @nvvm_invalid_shfl_pred(%arg0 : i32, %arg1 : f32, %arg2 : i32, %arg3 : i32) {
+  %0 = nvvm.shfl.sync bfly %arg0, %arg1, %arg2, %arg3 : f32 -> !llvm.struct<(f32, i1)>
+}
+"#,
+            error: r#"'nvvm.shfl.sync' op "return_value_and_is_valid" attribute must be specified when the return type is a struct type"#,
+        }
+    }
+}

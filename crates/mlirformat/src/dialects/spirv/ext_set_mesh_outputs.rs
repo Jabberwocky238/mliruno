@@ -32,3 +32,80 @@ pub struct EXTSetMeshOutputsOp<'a> {
     pub vertex_count_ty: Type<'a>,
     pub primitive_count_ty: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept ext_setmeshoutputs_accept_0 {
+            input: r#"func.func @set_mesh_outputs(%0 : i32, %1 : i32) {
+  spirv.EXT.SetMeshOutputs %0, %1 : i32, i32
+  spirv.Return
+}
+"#,
+            custom: r#"module {
+  func.func @set_mesh_outputs(%arg0: i32, %arg1: i32) {
+    spirv.EXT.SetMeshOutputs %arg0, %arg1 : i32, i32
+    spirv.Return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32, i32) -> (), sym_name = "set_mesh_outputs"}> ({
+  ^bb0(%arg0: i32, %arg1: i32):
+    "spirv.EXT.SetMeshOutputs"(%arg0, %arg1) : (i32, i32) -> ()
+    "spirv.Return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept ext_setmeshoutputs_accept_1 {
+            input: r#"spirv.module Logical GLSL450 requires #spirv.vce<v1.4, [MeshShadingEXT], [SPV_EXT_mesh_shader]> {
+  spirv.func @emit_mesh_tasks() "None" {
+    %0 = spirv.Constant 1 : i32
+    spirv.EXT.EmitMeshTasks %0, %0, %0 : i32, i32, i32
+  }
+  spirv.func @set_mesh_outputs(%0 : i32, %1 : i32) "None" {
+    spirv.EXT.SetMeshOutputs %0, %1 : i32, i32
+    spirv.Return
+  }
+  spirv.EntryPoint "TaskEXT" @emit_mesh_tasks
+}
+"#,
+            custom: r#"module {
+  spirv.module Logical GLSL450 requires #spirv.vce<v1.4, [MeshShadingEXT], [SPV_EXT_mesh_shader]> {
+    spirv.func @emit_mesh_tasks() "None" {
+      %cst1_i32 = spirv.Constant 1 : i32
+      spirv.EXT.EmitMeshTasks %cst1_i32, %cst1_i32, %cst1_i32 : i32, i32, i32
+    }
+    spirv.func @set_mesh_outputs(%arg0: i32, %arg1: i32) "None" {
+      spirv.EXT.SetMeshOutputs %arg0, %arg1 : i32, i32
+      spirv.Return
+    }
+    spirv.EntryPoint "TaskEXT" @emit_mesh_tasks
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.module"() <{addressing_model = #spirv.addressing_model<Logical>, memory_model = #spirv.memory_model<GLSL450>, vce_triple = #spirv.vce<v1.4, [MeshShadingEXT], [SPV_EXT_mesh_shader]>}> ({
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = () -> (), sym_name = "emit_mesh_tasks"}> ({
+      %0 = "spirv.Constant"() <{value = 1 : i32}> : () -> i32
+      "spirv.EXT.EmitMeshTasks"(%0, %0, %0) : (i32, i32, i32) -> ()
+    }) : () -> ()
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (i32, i32) -> (), sym_name = "set_mesh_outputs"}> ({
+    ^bb0(%arg0: i32, %arg1: i32):
+      "spirv.EXT.SetMeshOutputs"(%arg0, %arg1) : (i32, i32) -> ()
+      "spirv.Return"() : () -> ()
+    }) : () -> ()
+    "spirv.EntryPoint"() <{execution_model = #spirv.execution_model<TaskEXT>, fn = @emit_mesh_tasks, interface = []}> : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

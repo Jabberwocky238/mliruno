@@ -64,3 +64,83 @@ pub struct PushBackOp<'a> {
     #[dtype(is = index)]
     pub new_size: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept push_back_accept_0 {
+            input: r#"func.func @sparse_push_back(%arg0: index, %arg1: memref<?xf64>, %arg2: f64) -> (memref<?xf64>, index) {
+  %0:2 = sparse_tensor.push_back %arg0, %arg1, %arg2 : index, memref<?xf64>, f64
+  return %0#0, %0#1 : memref<?xf64>, index
+}
+"#,
+            custom: r#"module {
+  func.func @sparse_push_back(%arg0: index, %arg1: memref<?xf64>, %arg2: f64) -> (memref<?xf64>, index) {
+    %outBuffer, %newSize = sparse_tensor.push_back %arg0, %arg1, %arg2 : index, memref<?xf64>, f64
+    return %outBuffer, %newSize : memref<?xf64>, index
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index, memref<?xf64>, f64) -> (memref<?xf64>, index), sym_name = "sparse_push_back"}> ({
+  ^bb0(%arg0: index, %arg1: memref<?xf64>, %arg2: f64):
+    %0:2 = "sparse_tensor.push_back"(%arg0, %arg1, %arg2) : (index, memref<?xf64>, f64) -> (memref<?xf64>, index)
+    "func.return"(%0#0, %0#1) : (memref<?xf64>, index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept push_back_accept_1 {
+            input: r#"func.func @sparse_push_back_inbound(%arg0: index, %arg1: memref<?xf64>, %arg2: f64) -> (memref<?xf64>, index) {
+  %0:2 = sparse_tensor.push_back inbounds %arg0, %arg1, %arg2 : index, memref<?xf64>, f64
+  return %0#0, %0#1 : memref<?xf64>, index
+}
+"#,
+            custom: r#"module {
+  func.func @sparse_push_back_inbound(%arg0: index, %arg1: memref<?xf64>, %arg2: f64) -> (memref<?xf64>, index) {
+    %outBuffer, %newSize = sparse_tensor.push_back inbounds %arg0, %arg1, %arg2 : index, memref<?xf64>, f64
+    return %outBuffer, %newSize : memref<?xf64>, index
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index, memref<?xf64>, f64) -> (memref<?xf64>, index), sym_name = "sparse_push_back_inbound"}> ({
+  ^bb0(%arg0: index, %arg1: memref<?xf64>, %arg2: f64):
+    %0:2 = "sparse_tensor.push_back"(%arg0, %arg1, %arg2) <{inbounds}> : (index, memref<?xf64>, f64) -> (memref<?xf64>, index)
+    "func.return"(%0#0, %0#1) : (memref<?xf64>, index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept push_back_accept_2 {
+            input: r#"func.func @sparse_push_back_n(%arg0: index, %arg1: memref<?xf64>, %arg2: f64, %arg3: index) -> (memref<?xf64>, index) {
+  %0:2 = sparse_tensor.push_back %arg0, %arg1, %arg2, %arg3 : index, memref<?xf64>, f64, index
+  return %0#0, %0#1 : memref<?xf64>, index
+}
+"#,
+            custom: r#"module {
+  func.func @sparse_push_back_n(%arg0: index, %arg1: memref<?xf64>, %arg2: f64, %arg3: index) -> (memref<?xf64>, index) {
+    %outBuffer, %newSize = sparse_tensor.push_back %arg0, %arg1, %arg2, %arg3 : index, memref<?xf64>, f64, index
+    return %outBuffer, %newSize : memref<?xf64>, index
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index, memref<?xf64>, f64, index) -> (memref<?xf64>, index), sym_name = "sparse_push_back_n"}> ({
+  ^bb0(%arg0: index, %arg1: memref<?xf64>, %arg2: f64, %arg3: index):
+    %0:2 = "sparse_tensor.push_back"(%arg0, %arg1, %arg2, %arg3) : (index, memref<?xf64>, f64, index) -> (memref<?xf64>, index)
+    "func.return"(%0#0, %0#1) : (memref<?xf64>, index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

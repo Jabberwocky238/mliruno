@@ -18,3 +18,50 @@ pub struct MaskedOp<'a> {
     pub region: RegionId,
     pub filtered_thread_id_ty: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept masked_accept_0 {
+            input: r#"llvm.func @test_omp_masked(%arg0: i32)-> () {
+  omp.parallel {
+    omp.masked filter(%arg0: i32) {
+      omp.terminator
+    }
+    omp.terminator
+  }
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @test_omp_masked(%arg0: i32) {
+    omp.parallel {
+      omp.masked filter(%arg0 : i32) {
+        omp.terminator
+      }
+      omp.terminator
+    }
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (i32)>, linkage = #llvm.linkage<external>, sym_name = "test_omp_masked", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: i32):
+    "omp.parallel"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0>}> ({
+      "omp.masked"(%arg0) ({
+        "omp.terminator"() : () -> ()
+      }) : (i32) -> ()
+      "omp.terminator"() : () -> ()
+    }) : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

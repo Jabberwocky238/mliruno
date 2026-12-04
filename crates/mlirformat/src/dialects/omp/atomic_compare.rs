@@ -38,3 +38,109 @@ pub struct AtomicCompareOp<'a> {
     pub region: RegionId,
     pub x_ty: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept atomic_compare_accept_0 {
+            input: r#"llvm.func @omp_atomic_compare_float_neg_zero(%xf : !llvm.ptr, %ef : f32, %df : f32) {
+  omp.atomic.compare %xf : !llvm.ptr {
+  ^bb0(%xval : f32):
+    %cmp = llvm.fcmp "oeq" %xval, %ef : f32
+    %sel = llvm.select %cmp, %df, %xval : i1, f32
+    omp.yield(%sel : f32)
+  }
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @omp_atomic_compare_float_neg_zero(%arg0: !llvm.ptr, %arg1: f32, %arg2: f32) {
+    omp.atomic.compare %arg0 : !llvm.ptr {
+    ^bb0(%arg3: f32):
+      %0 = llvm.fcmp "oeq" %arg3, %arg1 : f32
+      %1 = llvm.select %0, %arg2, %arg3 : i1, f32
+      omp.yield(%1 : f32)
+    }
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr, f32, f32)>, linkage = #llvm.linkage<external>, sym_name = "omp_atomic_compare_float_neg_zero", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr, %arg1: f32, %arg2: f32):
+    "omp.atomic.compare"(%arg0) ({
+    ^bb0(%arg3: f32):
+      %0 = "llvm.fcmp"(%arg3, %arg1) <{fastmathFlags = #llvm.fastmath<none>, predicate = 1 : i64}> : (f32, f32) -> i1
+      %1 = "llvm.select"(%0, %arg2, %arg3) <{fastmathFlags = #llvm.fastmath<none>}> : (i1, f32, f32) -> f32
+      "omp.yield"(%1) : (f32) -> ()
+    }) : (!llvm.ptr) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept atomic_compare_accept_1 {
+            input: r#"llvm.func @omp_atomic_compare_weak(%x : !llvm.ptr, %e : i32, %d : i32) {
+  omp.atomic.compare %x : !llvm.ptr {
+  ^bb0(%xval : i32):
+    %cmp = llvm.icmp "eq" %xval, %e : i32
+    %sel = llvm.select %cmp, %d, %xval : i1, i32
+    omp.yield(%sel : i32)
+  } {weak}
+
+  omp.atomic.compare memory_order(seq_cst) %x : !llvm.ptr {
+  ^bb0(%xval : i32):
+    %cmp = llvm.icmp "eq" %xval, %e : i32
+    %sel = llvm.select %cmp, %d, %xval : i1, i32
+    omp.yield(%sel : i32)
+  } {weak}
+
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @omp_atomic_compare_weak(%arg0: !llvm.ptr, %arg1: i32, %arg2: i32) {
+    omp.atomic.compare %arg0 : !llvm.ptr {
+    ^bb0(%arg3: i32):
+      %0 = llvm.icmp "eq" %arg3, %arg1 : i32
+      %1 = llvm.select %0, %arg2, %arg3 : i1, i32
+      omp.yield(%1 : i32)
+    } {weak}
+    omp.atomic.compare memory_order(seq_cst) %arg0 : !llvm.ptr {
+    ^bb0(%arg3: i32):
+      %0 = llvm.icmp "eq" %arg3, %arg1 : i32
+      %1 = llvm.select %0, %arg2, %arg3 : i1, i32
+      omp.yield(%1 : i32)
+    } {weak}
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr, i32, i32)>, linkage = #llvm.linkage<external>, sym_name = "omp_atomic_compare_weak", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr, %arg1: i32, %arg2: i32):
+    "omp.atomic.compare"(%arg0) <{weak}> ({
+    ^bb0(%arg4: i32):
+      %2 = "llvm.icmp"(%arg4, %arg1) <{predicate = 0 : i64}> : (i32, i32) -> i1
+      %3 = "llvm.select"(%2, %arg2, %arg4) <{fastmathFlags = #llvm.fastmath<none>}> : (i1, i32, i32) -> i32
+      "omp.yield"(%3) : (i32) -> ()
+    }) : (!llvm.ptr) -> ()
+    "omp.atomic.compare"(%arg0) <{memory_order = #omp<memoryorderkind seq_cst>, weak}> ({
+    ^bb0(%arg3: i32):
+      %0 = "llvm.icmp"(%arg3, %arg1) <{predicate = 0 : i64}> : (i32, i32) -> i1
+      %1 = "llvm.select"(%0, %arg2, %arg3) <{fastmathFlags = #llvm.fastmath<none>}> : (i1, i32, i32) -> i32
+      "omp.yield"(%1) : (i32) -> ()
+    }) : (!llvm.ptr) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

@@ -45,3 +45,44 @@ pub struct GlobalTransposeLoadOp<'a> {
     pub src_indices_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept global_transpose_load_accept_0 {
+            input: r#"#gpu_global_addrspace = #gpu.address_space<global>
+
+func.func @test_global_transpose_load_expand_shape(%src: memref<8192xf16, #gpu_global_addrspace>, %i: index, %j: index) -> vector<8xf16> {
+
+  %expand_src = memref.expand_shape %src [[0, 1]] output_shape [64, 128]
+    : memref<8192xf16, #gpu_global_addrspace>
+    into memref<64x128xf16, #gpu_global_addrspace>
+  %result = amdgpu.global_transpose_load %expand_src[%i, %j]
+    : memref<64x128xf16, #gpu_global_addrspace> -> vector<8xf16>
+  return %result : vector<8xf16>
+}
+"#,
+            custom: r#"module {
+  func.func @test_global_transpose_load_expand_shape(%arg0: memref<8192xf16, #gpu.address_space<global>>, %arg1: index, %arg2: index) -> vector<8xf16> {
+    %expand_shape = memref.expand_shape %arg0 [[0, 1]] output_shape [64, 128] : memref<8192xf16, #gpu.address_space<global>> into memref<64x128xf16, #gpu.address_space<global>>
+    %0 = amdgpu.global_transpose_load %expand_shape[%arg1, %arg2] : memref<64x128xf16, #gpu.address_space<global>> -> vector<8xf16>
+    return %0 : vector<8xf16>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<8192xf16, #gpu.address_space<global>>, index, index) -> vector<8xf16>, sym_name = "test_global_transpose_load_expand_shape"}> ({
+  ^bb0(%arg0: memref<8192xf16, #gpu.address_space<global>>, %arg1: index, %arg2: index):
+    %0 = "memref.expand_shape"(%arg0) <{reassociation = [[0, 1]], static_output_shape = array<i64: 64, 128>}> : (memref<8192xf16, #gpu.address_space<global>>) -> memref<64x128xf16, #gpu.address_space<global>>
+    %1 = "amdgpu.global_transpose_load"(%0, %arg1, %arg2) : (memref<64x128xf16, #gpu.address_space<global>>, index, index) -> vector<8xf16>
+    "func.return"(%1) : (vector<8xf16>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

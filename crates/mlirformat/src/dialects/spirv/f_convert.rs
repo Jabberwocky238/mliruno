@@ -24,3 +24,91 @@ pub struct FConvertOp<'a> {
     pub operand_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept fconvert_accept_0 {
+            input: r#"func.func @f_convert_scalar(%arg0 : f32) -> f64 {
+  %0 = spirv.FConvert %arg0 : f32 to f64
+  spirv.ReturnValue %0 : f64
+}
+"#,
+            custom: r#"module {
+  func.func @f_convert_scalar(%arg0: f32) -> f64 {
+    %0 = spirv.FConvert %arg0 : f32 to f64
+    spirv.ReturnValue %0 : f64
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32) -> f64, sym_name = "f_convert_scalar"}> ({
+  ^bb0(%arg0: f32):
+    %0 = "spirv.FConvert"(%arg0) : (f32) -> f64
+    "spirv.ReturnValue"(%0) : (f64) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept fconvert_accept_1 {
+            input: r#"func.func @f_convert_bf16_to_f32_scalar(%arg0 : bf16) -> f32 {
+  %0 = spirv.FConvert %arg0 : bf16 to f32
+  spirv.ReturnValue %0 : f32
+}
+"#,
+            custom: r#"module {
+  func.func @f_convert_bf16_to_f32_scalar(%arg0: bf16) -> f32 {
+    %0 = spirv.FConvert %arg0 : bf16 to f32
+    spirv.ReturnValue %0 : f32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (bf16) -> f32, sym_name = "f_convert_bf16_to_f32_scalar"}> ({
+  ^bb0(%arg0: bf16):
+    %0 = "spirv.FConvert"(%arg0) : (bf16) -> f32
+    "spirv.ReturnValue"(%0) : (f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept fconvert_accept_2 {
+            input: r#"func.func @f_convert_vector(%arg0 : vector<3xf32>) -> vector<3xf64> {
+  %0 = spirv.FConvert %arg0 : vector<3xf32> to vector<3xf64>
+  spirv.ReturnValue %0 : vector<3xf64>
+}
+"#,
+            custom: r#"module {
+  func.func @f_convert_vector(%arg0: vector<3xf32>) -> vector<3xf64> {
+    %0 = spirv.FConvert %arg0 : vector<3xf32> to vector<3xf64>
+    spirv.ReturnValue %0 : vector<3xf64>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<3xf32>) -> vector<3xf64>, sym_name = "f_convert_vector"}> ({
+  ^bb0(%arg0: vector<3xf32>):
+    %0 = "spirv.FConvert"(%arg0) : (vector<3xf32>) -> vector<3xf64>
+    "spirv.ReturnValue"(%0) : (vector<3xf64>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify fconvert_reject_verify_3 {
+            input: r#"func.func @f_convert_vector(%arg0 : f32) -> f32 {
+  %0 = spirv.FConvert %arg0 : f32 to f32
+  spirv.ReturnValue %0 : f32
+}
+"#,
+            error: r#"'spirv.FConvert' op expected the different bit widths for operand type and result type, but provided 'f32' and 'f32'"#,
+        }
+    }
+}

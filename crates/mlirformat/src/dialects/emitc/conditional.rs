@@ -35,3 +35,35 @@ pub struct ConditionalOp<'a> {
     pub condition_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept conditional_accept_0 {
+            input: r#"func.func @cond(%cond: i1, %arg0: i32, %arg1: i32) -> () {
+  %0 = emitc.conditional %cond, %arg0, %arg1 : i32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @cond(%arg0: i1, %arg1: i32, %arg2: i32) {
+    %0 = emitc.conditional %arg0, %arg1, %arg2 : i32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i1, i32, i32) -> (), sym_name = "cond"}> ({
+  ^bb0(%arg0: i1, %arg1: i32, %arg2: i32):
+    %0 = "emitc.conditional"(%arg0, %arg1, %arg2) : (i1, i32, i32) -> i32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

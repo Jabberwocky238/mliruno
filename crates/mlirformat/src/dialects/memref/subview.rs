@@ -169,3 +169,88 @@ pub struct SubViewOp<'a> {
     pub strides_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept subview_accept_0 {
+            input: r#"func.func @subview_scalar_fold(%arg0: memref<f32>) -> memref<f32> {
+  %c = memref.subview %arg0[] [] [] : memref<f32> to memref<f32>
+  return %c : memref<f32>
+}
+"#,
+            custom: r#"module {
+  func.func @subview_scalar_fold(%arg0: memref<f32>) -> memref<f32> {
+    %subview = memref.subview %arg0[] [] [] : memref<f32> to memref<f32>
+    return %subview : memref<f32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<f32>) -> memref<f32>, sym_name = "subview_scalar_fold"}> ({
+  ^bb0(%arg0: memref<f32>):
+    %0 = "memref.subview"(%arg0) <{operandSegmentSizes = array<i32: 1, 0, 0, 0>, static_offsets = array<i64>, static_sizes = array<i64>, static_strides = array<i64>}> : (memref<f32>) -> memref<f32>
+    "func.return"(%0) : (memref<f32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept subview_accept_1 {
+            input: r#"func.func @subview(%memref: memref<1xf32>, %offset: index) {
+  memref.subview %memref[%offset] [1] [1] : 
+      memref<1xf32> to 
+      memref<1xf32, strided<[1], offset: ?>>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @subview(%arg0: memref<1xf32>, %arg1: index) {
+    %subview = memref.subview %arg0[%arg1] [1] [1] : memref<1xf32> to memref<1xf32, strided<[1], offset: ?>>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<1xf32>, index) -> (), sym_name = "subview"}> ({
+  ^bb0(%arg0: memref<1xf32>, %arg1: index):
+    %0 = "memref.subview"(%arg0, %arg1) <{operandSegmentSizes = array<i32: 1, 1, 0, 0>, static_offsets = array<i64: -9223372036854775808>, static_sizes = array<i64: 1>, static_strides = array<i64: 1>}> : (memref<1xf32>, index) -> memref<1xf32, strided<[1], offset: ?>>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept subview_accept_2 {
+            input: r#"func.func @extract_aligned_pointer_as_index(%arg0: memref<f32>) -> index {
+  %c = memref.subview %arg0[] [] [] : memref<f32> to memref<f32>
+  %r = memref.extract_aligned_pointer_as_index %arg0: memref<f32> -> index
+  return %r : index
+}
+"#,
+            custom: r#"module {
+  func.func @extract_aligned_pointer_as_index(%arg0: memref<f32>) -> index {
+    %subview = memref.subview %arg0[] [] [] : memref<f32> to memref<f32>
+    %intptr = memref.extract_aligned_pointer_as_index %arg0 : memref<f32> -> index
+    return %intptr : index
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<f32>) -> index, sym_name = "extract_aligned_pointer_as_index"}> ({
+  ^bb0(%arg0: memref<f32>):
+    %0 = "memref.subview"(%arg0) <{operandSegmentSizes = array<i32: 1, 0, 0, 0>, static_offsets = array<i64>, static_sizes = array<i64>, static_strides = array<i64>}> : (memref<f32>) -> memref<f32>
+    %1 = "memref.extract_aligned_pointer_as_index"(%arg0) : (memref<f32>) -> index
+    "func.return"(%1) : (index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

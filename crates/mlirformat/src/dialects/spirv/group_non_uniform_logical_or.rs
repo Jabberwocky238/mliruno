@@ -44,3 +44,43 @@ pub struct GroupNonUniformLogicalOrOp<'a> {
     pub cluster_size_ty: Vec<Type<'a>>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept groupnonuniformlogicalor_accept_0 {
+            input: r#"func.func @group_non_uniform_logical_or(%val: i1) -> i1 {
+  %0 = spirv.GroupNonUniformLogicalOr <Workgroup> <Reduce> %val : i1 -> i1
+  return %0: i1
+}
+"#,
+            custom: r#"module {
+  func.func @group_non_uniform_logical_or(%arg0: i1) -> i1 {
+    %0 = spirv.GroupNonUniformLogicalOr <Workgroup> <Reduce> %arg0 : i1 -> i1
+    return %0 : i1
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i1) -> i1, sym_name = "group_non_uniform_logical_or"}> ({
+  ^bb0(%arg0: i1):
+    %0 = "spirv.GroupNonUniformLogicalOr"(%arg0) <{execution_scope = #spirv.scope<Workgroup>, group_operation = #spirv.group_operation<Reduce>}> : (i1) -> i1
+    "func.return"(%0) : (i1) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify groupnonuniformlogicalor_reject_verify_1 {
+            input: r#"func.func @group_non_uniform_logical_or(%val: i32) -> i32 {
+  %0 = spirv.GroupNonUniformLogicalOr <Workgroup> <Reduce> %val : i32 -> i32
+  return %0: i32
+}
+"#,
+            error: r#"'spirv.GroupNonUniformLogicalOr' op operand #0 must be bool or fixed-length vector of bool values of length 2/3/4/8/16 of ranks 1, but got 'i32'"#,
+        }
+    }
+}

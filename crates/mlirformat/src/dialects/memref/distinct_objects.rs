@@ -27,3 +27,83 @@ pub struct DistinctObjectsOp<'a> {
     #[dtype(eq = operands_ty)]
     pub results: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept distinct_objects_accept_0 {
+            input: r#"func.func @distinct_objects_noop(%arg0: memref<?xf16>) -> memref<?xf16> {
+  %1 = memref.distinct_objects %arg0 : memref<?xf16>
+  return %1 : memref<?xf16>
+}
+"#,
+            custom: r#"module {
+  func.func @distinct_objects_noop(%arg0: memref<?xf16>) -> memref<?xf16> {
+    %0 = memref.distinct_objects %arg0 : memref<?xf16>
+    return %0 : memref<?xf16>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<?xf16>) -> memref<?xf16>, sym_name = "distinct_objects_noop"}> ({
+  ^bb0(%arg0: memref<?xf16>):
+    %0 = "memref.distinct_objects"(%arg0) : (memref<?xf16>) -> memref<?xf16>
+    "func.return"(%0) : (memref<?xf16>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept distinct_objects_accept_1 {
+            input: r#"func.func @distinct_objects(%arg: memref<?xf32>, %arg1: memref<?xf32>) attributes {test.ptr = "func"} {
+  %0, %1 = memref.distinct_objects %arg, %arg1 {test.ptr = "distinct"} : memref<?xf32>, memref<?xf32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @distinct_objects(%arg0: memref<?xf32>, %arg1: memref<?xf32>) attributes {test.ptr = "func"} {
+    %0:2 = memref.distinct_objects %arg0, %arg1 {test.ptr = "distinct"} : memref<?xf32>, memref<?xf32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<?xf32>, memref<?xf32>) -> (), sym_name = "distinct_objects"}> ({
+  ^bb0(%arg0: memref<?xf32>, %arg1: memref<?xf32>):
+    %0:2 = "memref.distinct_objects"(%arg0, %arg1) {test.ptr = "distinct"} : (memref<?xf32>, memref<?xf32>) -> (memref<?xf32>, memref<?xf32>)
+    "func.return"() : () -> ()
+  }) {test.ptr = "func"} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept distinct_objects_accept_2 {
+            input: r#"func.func @distinct_objects(%arg0: memref<?xf16>, %arg1: memref<?xf32>, %arg2: memref<?xf64>) -> (memref<?xf16>, memref<?xf32>, memref<?xf64>) {
+  %1, %2, %3 = memref.distinct_objects %arg0, %arg1, %arg2 : memref<?xf16>, memref<?xf32>, memref<?xf64>
+  return %1, %2, %3 : memref<?xf16>, memref<?xf32>, memref<?xf64>
+}
+"#,
+            custom: r#"module {
+  func.func @distinct_objects(%arg0: memref<?xf16>, %arg1: memref<?xf32>, %arg2: memref<?xf64>) -> (memref<?xf16>, memref<?xf32>, memref<?xf64>) {
+    %0:3 = memref.distinct_objects %arg0, %arg1, %arg2 : memref<?xf16>, memref<?xf32>, memref<?xf64>
+    return %0#0, %0#1, %0#2 : memref<?xf16>, memref<?xf32>, memref<?xf64>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<?xf16>, memref<?xf32>, memref<?xf64>) -> (memref<?xf16>, memref<?xf32>, memref<?xf64>), sym_name = "distinct_objects"}> ({
+  ^bb0(%arg0: memref<?xf16>, %arg1: memref<?xf32>, %arg2: memref<?xf64>):
+    %0:3 = "memref.distinct_objects"(%arg0, %arg1, %arg2) : (memref<?xf16>, memref<?xf32>, memref<?xf64>) -> (memref<?xf16>, memref<?xf32>, memref<?xf64>)
+    "func.return"(%0#0, %0#1, %0#2) : (memref<?xf16>, memref<?xf32>, memref<?xf64>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

@@ -20,3 +20,69 @@ pub struct ConcatOp<'a> {
     pub rhs_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept concat_accept_0 {
+            input: r#"func.func @f() -> !shape.shape {
+  %lhs = shape.const_shape [0, 1] : !shape.shape
+  %rhs = shape.const_shape [2, 3] : !shape.shape
+  %0 = shape.concat %lhs, %rhs : !shape.shape , !shape.shape -> !shape.shape
+  return %0 : !shape.shape
+}
+"#,
+            custom: r#"module {
+  func.func @f() -> !shape.shape {
+    %0 = shape.const_shape [0, 1] : !shape.shape
+    %1 = shape.const_shape [2, 3] : !shape.shape
+    %2 = shape.concat %0, %1 : !shape.shape, !shape.shape -> !shape.shape
+    return %2 : !shape.shape
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> !shape.shape, sym_name = "f"}> ({
+    %0 = "shape.const_shape"() <{shape = dense<[0, 1]> : tensor<2xindex>}> : () -> !shape.shape
+    %1 = "shape.const_shape"() <{shape = dense<[2, 3]> : tensor<2xindex>}> : () -> !shape.shape
+    %2 = "shape.concat"(%0, %1) : (!shape.shape, !shape.shape) -> !shape.shape
+    "func.return"(%2) : (!shape.shape) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept concat_accept_1 {
+            input: r#"func.func @f() -> tensor<4xindex> {
+  %lhs = shape.const_shape [0, 1] : tensor<2xindex>
+  %rhs = shape.const_shape [2, 3] : tensor<2xindex>
+  %0 = shape.concat %lhs, %rhs : tensor<2xindex>, tensor<2xindex> -> tensor<4xindex>
+  return %0 : tensor<4xindex>
+}
+"#,
+            custom: r#"module {
+  func.func @f() -> tensor<4xindex> {
+    %0 = shape.const_shape [0, 1] : tensor<2xindex>
+    %1 = shape.const_shape [2, 3] : tensor<2xindex>
+    %2 = shape.concat %0, %1 : tensor<2xindex>, tensor<2xindex> -> tensor<4xindex>
+    return %2 : tensor<4xindex>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> tensor<4xindex>, sym_name = "f"}> ({
+    %0 = "shape.const_shape"() <{shape = dense<[0, 1]> : tensor<2xindex>}> : () -> tensor<2xindex>
+    %1 = "shape.const_shape"() <{shape = dense<[2, 3]> : tensor<2xindex>}> : () -> tensor<2xindex>
+    %2 = "shape.concat"(%0, %1) : (tensor<2xindex>, tensor<2xindex>) -> tensor<4xindex>
+    "func.return"(%2) : (tensor<4xindex>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

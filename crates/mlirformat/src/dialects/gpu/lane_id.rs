@@ -20,3 +20,136 @@ pub struct LaneIdOp<'a> {
     #[dtype(is = index)]
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept lane_id_accept_0 {
+            input: r#"func.func @warp_step_distribute(%buffer: memref<128xindex>)  {
+  %laneid = gpu.lane_id
+  %r = gpu.warp_execute_on_lane_0(%laneid)[32] -> (vector<1xindex>) {
+    %seq = vector.step : vector<32xindex>
+    gpu.yield %seq : vector<32xindex>
+  }
+  vector.transfer_write %r, %buffer[%laneid] : vector<1xindex>, memref<128xindex>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @warp_step_distribute(%arg0: memref<128xindex>) {
+    %0 = gpu.lane_id
+    %1 = gpu.warp_execute_on_lane_0(%0)[32] -> (vector<1xindex>) {
+      %2 = vector.step : vector<32xindex>
+      gpu.yield %2 : vector<32xindex>
+    }
+    vector.transfer_write %1, %arg0[%0] : vector<1xindex>, memref<128xindex>
+    return
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0) -> (d0)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (memref<128xindex>) -> (), sym_name = "warp_step_distribute"}> ({
+  ^bb0(%arg0: memref<128xindex>):
+    %0 = "gpu.lane_id"() : () -> index
+    %1 = "gpu.warp_execute_on_lane_0"(%0) <{warp_size = 32 : i64}> ({
+      %2 = "vector.step"() : () -> vector<32xindex>
+      "gpu.yield"(%2) : (vector<32xindex>) -> ()
+    }) : (index) -> vector<1xindex>
+    "vector.transfer_write"(%1, %arg0, %0) <{in_bounds = [false], operandSegmentSizes = array<i32: 1, 1, 1, 0>, permutation_map = #map}> : (vector<1xindex>, memref<128xindex>, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept lane_id_accept_1 {
+            input: r#"func.func @warp_scf_if_no_yield_distribute(%buffer: memref<128xindex>, %pred : i1)  {
+  %laneid = gpu.lane_id
+  %c0 = arith.constant 0 : index
+
+  gpu.warp_execute_on_lane_0(%laneid)[32] {
+    %seq = vector.step : vector<32xindex>
+    scf.if %pred {
+      vector.store %seq, %buffer[%c0] : memref<128xindex>, vector<32xindex>
+    }
+    gpu.yield
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @warp_scf_if_no_yield_distribute(%arg0: memref<128xindex>, %arg1: i1) {
+    %0 = gpu.lane_id
+    %c0 = arith.constant 0 : index
+    gpu.warp_execute_on_lane_0(%0)[32] {
+      %1 = vector.step : vector<32xindex>
+      scf.if %arg1 {
+        vector.store %1, %arg0[%c0] : memref<128xindex>, vector<32xindex>
+      }
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<128xindex>, i1) -> (), sym_name = "warp_scf_if_no_yield_distribute"}> ({
+  ^bb0(%arg0: memref<128xindex>, %arg1: i1):
+    %0 = "gpu.lane_id"() : () -> index
+    %1 = "arith.constant"() <{value = 0 : index}> : () -> index
+    "gpu.warp_execute_on_lane_0"(%0) <{warp_size = 32 : i64}> ({
+      %2 = "vector.step"() : () -> vector<32xindex>
+      "scf.if"(%arg1) ({
+        "vector.store"(%2, %arg0, %1) : (vector<32xindex>, memref<128xindex>, index) -> ()
+        "scf.yield"() : () -> ()
+      }, {
+      }) : (i1) -> ()
+      "gpu.yield"() : () -> ()
+    }) : (index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept lane_id_accept_2 {
+            input: r#"module attributes {
+  gpu.container_module,
+  spirv.target_env = #spirv.target_env<#spirv.vce<v1.0, [Addresses, Kernel, Int64], []>, #spirv.resource_limits<>>
+} {
+  gpu.module @kernels {
+    gpu.func @builtin_laneid() kernel
+      attributes {spirv.entry_point_abi = #spirv.entry_point_abi<workgroup_size = [16, 1, 1]>} {
+      %0 = gpu.lane_id
+      gpu.return
+    }
+  }
+}
+"#,
+            custom: r#"module attributes {gpu.container_module, spirv.target_env = #spirv.target_env<#spirv.vce<v1.0, [Addresses, Kernel, Int64], []>, #spirv.resource_limits<>>} {
+  gpu.module @kernels {
+    gpu.func @builtin_laneid() kernel attributes {spirv.entry_point_abi = #spirv.entry_point_abi<workgroup_size = [16, 1, 1]>} {
+      %0 = gpu.lane_id
+      gpu.return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "kernels"}> ({
+    "gpu.func"() <{function_type = () -> (), kernel}> ({
+      %0 = "gpu.lane_id"() : () -> index
+      "gpu.return"() : () -> ()
+    }) {spirv.entry_point_abi = #spirv.entry_point_abi<workgroup_size = [16, 1, 1]>, sym_name = "builtin_laneid"} : () -> ()
+  }) : () -> ()
+}) {gpu.container_module, spirv.target_env = #spirv.target_env<#spirv.vce<v1.0, [Addresses, Kernel, Int64], []>, #spirv.resource_limits<>>} : () -> ()
+
+"#,
+        }
+    }
+}

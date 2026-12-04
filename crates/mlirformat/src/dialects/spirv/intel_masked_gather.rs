@@ -44,3 +44,99 @@ pub struct INTELMaskedGatherOp<'a> {
     pub mask_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept intel_maskedgather_accept_0 {
+            input: r#"spirv.func @masked_gather(
+    %ptrs : vector<4x!spirv.ptr<f32, CrossWorkgroup>>,
+    %alignment : i32,
+    %mask : vector<4xi1>,
+    %fill : vector<4xf32>) "None" {
+  %0 = spirv.INTEL.MaskedGather %ptrs, %alignment, %mask, %fill
+       : vector<4x!spirv.ptr<f32, CrossWorkgroup>>, i32,
+         vector<4xi1>, vector<4xf32> -> vector<4xf32>
+  spirv.Return
+}
+"#,
+            custom: r#"module {
+  spirv.func @masked_gather(%arg0: vector<4x!spirv.ptr<f32, CrossWorkgroup>>, %arg1: i32, %arg2: vector<4xi1>, %arg3: vector<4xf32>) "None" {
+    %0 = spirv.INTEL.MaskedGather %arg0, %arg1, %arg2, %arg3 : vector<4x!spirv.ptr<f32, CrossWorkgroup>>, i32, vector<4xi1>, vector<4xf32> -> vector<4xf32>
+    spirv.Return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (vector<4x!spirv.ptr<f32, CrossWorkgroup>>, i32, vector<4xi1>, vector<4xf32>) -> (), sym_name = "masked_gather"}> ({
+  ^bb0(%arg0: vector<4x!spirv.ptr<f32, CrossWorkgroup>>, %arg1: i32, %arg2: vector<4xi1>, %arg3: vector<4xf32>):
+    %0 = "spirv.INTEL.MaskedGather"(%arg0, %arg1, %arg2, %arg3) : (vector<4x!spirv.ptr<f32, CrossWorkgroup>>, i32, vector<4xi1>, vector<4xf32>) -> vector<4xf32>
+    "spirv.Return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept intel_maskedgather_accept_1 {
+            input: r#"spirv.func @masked_gather_i32(
+    %ptrs : vector<4x!spirv.ptr<i32, CrossWorkgroup>>,
+    %alignment : i32,
+    %mask : vector<4xi1>,
+    %fill : vector<4xi32>) "None" {
+  %0 = spirv.INTEL.MaskedGather %ptrs, %alignment, %mask, %fill
+       : vector<4x!spirv.ptr<i32, CrossWorkgroup>>, i32,
+         vector<4xi1>, vector<4xi32> -> vector<4xi32>
+  spirv.Return
+}
+"#,
+            custom: r#"module {
+  spirv.func @masked_gather_i32(%arg0: vector<4x!spirv.ptr<i32, CrossWorkgroup>>, %arg1: i32, %arg2: vector<4xi1>, %arg3: vector<4xi32>) "None" {
+    %0 = spirv.INTEL.MaskedGather %arg0, %arg1, %arg2, %arg3 : vector<4x!spirv.ptr<i32, CrossWorkgroup>>, i32, vector<4xi1>, vector<4xi32> -> vector<4xi32>
+    spirv.Return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (vector<4x!spirv.ptr<i32, CrossWorkgroup>>, i32, vector<4xi1>, vector<4xi32>) -> (), sym_name = "masked_gather_i32"}> ({
+  ^bb0(%arg0: vector<4x!spirv.ptr<i32, CrossWorkgroup>>, %arg1: i32, %arg2: vector<4xi1>, %arg3: vector<4xi32>):
+    %0 = "spirv.INTEL.MaskedGather"(%arg0, %arg1, %arg2, %arg3) : (vector<4x!spirv.ptr<i32, CrossWorkgroup>>, i32, vector<4xi1>, vector<4xi32>) -> vector<4xi32>
+    "spirv.Return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify intel_maskedgather_reject_verify_2 {
+            input: r#"spirv.func @masked_gather_mask_not_bool(
+    %ptrs : vector<4x!spirv.ptr<f32, CrossWorkgroup>>,
+    %alignment : i32,
+    %mask : vector<4xi8>,
+    %fill : vector<4xf32>) "None" {
+  %0 = spirv.INTEL.MaskedGather %ptrs, %alignment, %mask, %fill
+       : vector<4x!spirv.ptr<f32, CrossWorkgroup>>, i32,
+         vector<4xi8>, vector<4xf32> -> vector<4xf32>
+  spirv.Return
+}
+"#,
+            error: r#"'spirv.INTEL.MaskedGather' op operand #2 must be fixed-length vector of bool values of length 2/3/4/8/16 of ranks 1, but got 'vector<4xi8>'"#,
+        }
+        reject_verify intel_maskedgather_reject_verify_3 {
+            input: r#"spirv.func @masked_gather_elem_count_mismatch(
+    %ptrs : vector<2x!spirv.ptr<f32, CrossWorkgroup>>,
+    %alignment : i32,
+    %mask : vector<4xi1>,
+    %fill : vector<4xf32>) "None" {
+  %0 = spirv.INTEL.MaskedGather %ptrs, %alignment, %mask, %fill
+       : vector<2x!spirv.ptr<f32, CrossWorkgroup>>, i32,
+         vector<4xi1>, vector<4xf32> -> vector<4xf32>
+  spirv.Return
+}
+"#,
+            error: r#"'spirv.INTEL.MaskedGather' op failed to verify that pointee type of ptr_vector must match result element type"#,
+        }
+    }
+}

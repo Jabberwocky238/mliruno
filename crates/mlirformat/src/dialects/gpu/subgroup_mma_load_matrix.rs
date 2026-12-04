@@ -44,3 +44,130 @@ pub struct SubgroupMmaLoadMatrixOp<'a> {
     pub indices_ty: Type<'a>,
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept subgroup_mma_load_matrix_accept_0 {
+            input: r#"gpu.module @test_module {
+
+  func.func @gpu_wmma_f64_load_op() -> (!gpu.mma_matrix<8x4xf64, "AOp">) {
+    %wg = memref.alloca() {alignment = 32} : memref<32x32xf64, 3>
+    %i = arith.constant 16 : index
+    %j = arith.constant 16 : index
+    %0 = gpu.subgroup_mma_load_matrix %wg[%i, %j] {leadDimension = 32 : index} : memref<32x32xf64, 3> -> !gpu.mma_matrix<8x4xf64, "AOp">
+    return %0 : !gpu.mma_matrix<8x4xf64, "AOp">
+  }
+}
+"#,
+            custom: r#"module {
+  gpu.module @test_module {
+    func.func @gpu_wmma_f64_load_op() -> !gpu.mma_matrix<8x4xf64, "AOp"> {
+      %alloca = memref.alloca() {alignment = 32 : i64} : memref<32x32xf64, 3>
+      %c16 = arith.constant 16 : index
+      %c16_0 = arith.constant 16 : index
+      %0 = gpu.subgroup_mma_load_matrix %alloca[%c16, %c16_0] {leadDimension = 32 : index} : memref<32x32xf64, 3> -> !gpu.mma_matrix<8x4xf64, "AOp">
+      return %0 : !gpu.mma_matrix<8x4xf64, "AOp">
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "test_module"}> ({
+    "func.func"() <{function_type = () -> !gpu.mma_matrix<8x4xf64, "AOp">, sym_name = "gpu_wmma_f64_load_op"}> ({
+      %0 = "memref.alloca"() <{alignment = 32 : i64, operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<32x32xf64, 3>
+      %1 = "arith.constant"() <{value = 16 : index}> : () -> index
+      %2 = "arith.constant"() <{value = 16 : index}> : () -> index
+      %3 = "gpu.subgroup_mma_load_matrix"(%0, %1, %2) <{leadDimension = 32 : index}> : (memref<32x32xf64, 3>, index, index) -> !gpu.mma_matrix<8x4xf64, "AOp">
+      "func.return"(%3) : (!gpu.mma_matrix<8x4xf64, "AOp">) -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept subgroup_mma_load_matrix_accept_1 {
+            input: r#"gpu.module @test_module {
+
+  func.func @gpu_wmma_load_op() -> (!gpu.mma_matrix<16x16xf16, "AOp">) {
+    %wg = memref.alloca() {alignment = 32} : memref<32x32xf16, 3>
+    %i = arith.constant 16 : index
+    %j = arith.constant 16 : index
+    %0 = gpu.subgroup_mma_load_matrix %wg[%i, %j] {leadDimension = 32 : index, transpose} : memref<32x32xf16, 3> -> !gpu.mma_matrix<16x16xf16, "AOp">
+
+    return %0 : !gpu.mma_matrix<16x16xf16, "AOp">
+  }
+}
+"#,
+            custom: r#"module {
+  gpu.module @test_module {
+    func.func @gpu_wmma_load_op() -> !gpu.mma_matrix<16x16xf16, "AOp"> {
+      %alloca = memref.alloca() {alignment = 32 : i64} : memref<32x32xf16, 3>
+      %c16 = arith.constant 16 : index
+      %c16_0 = arith.constant 16 : index
+      %0 = gpu.subgroup_mma_load_matrix %alloca[%c16, %c16_0] {leadDimension = 32 : index, transpose} : memref<32x32xf16, 3> -> !gpu.mma_matrix<16x16xf16, "AOp">
+      return %0 : !gpu.mma_matrix<16x16xf16, "AOp">
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "test_module"}> ({
+    "func.func"() <{function_type = () -> !gpu.mma_matrix<16x16xf16, "AOp">, sym_name = "gpu_wmma_load_op"}> ({
+      %0 = "memref.alloca"() <{alignment = 32 : i64, operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<32x32xf16, 3>
+      %1 = "arith.constant"() <{value = 16 : index}> : () -> index
+      %2 = "arith.constant"() <{value = 16 : index}> : () -> index
+      %3 = "gpu.subgroup_mma_load_matrix"(%0, %1, %2) <{leadDimension = 32 : index, transpose}> : (memref<32x32xf16, 3>, index, index) -> !gpu.mma_matrix<16x16xf16, "AOp">
+      "func.return"(%3) : (!gpu.mma_matrix<16x16xf16, "AOp">) -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept subgroup_mma_load_matrix_accept_2 {
+            input: r#"gpu.module @test_module {
+
+  func.func @gpu_wmma_int8_load_op() -> (!gpu.mma_matrix<16x16xsi8, "AOp">) {
+    %wg = memref.alloca() {alignment = 32} : memref<32x32xi8, 3>
+    %i = arith.constant 16 : index
+    %j = arith.constant 16 : index
+    %0 = gpu.subgroup_mma_load_matrix %wg[%i, %j] {leadDimension = 32 : index, transpose} : memref<32x32xi8, 3> -> !gpu.mma_matrix<16x16xsi8, "AOp">
+
+    return %0 : !gpu.mma_matrix<16x16xsi8, "AOp">
+  }
+}
+"#,
+            custom: r#"module {
+  gpu.module @test_module {
+    func.func @gpu_wmma_int8_load_op() -> !gpu.mma_matrix<16x16xsi8, "AOp"> {
+      %alloca = memref.alloca() {alignment = 32 : i64} : memref<32x32xi8, 3>
+      %c16 = arith.constant 16 : index
+      %c16_0 = arith.constant 16 : index
+      %0 = gpu.subgroup_mma_load_matrix %alloca[%c16, %c16_0] {leadDimension = 32 : index, transpose} : memref<32x32xi8, 3> -> !gpu.mma_matrix<16x16xsi8, "AOp">
+      return %0 : !gpu.mma_matrix<16x16xsi8, "AOp">
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "test_module"}> ({
+    "func.func"() <{function_type = () -> !gpu.mma_matrix<16x16xsi8, "AOp">, sym_name = "gpu_wmma_int8_load_op"}> ({
+      %0 = "memref.alloca"() <{alignment = 32 : i64, operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<32x32xi8, 3>
+      %1 = "arith.constant"() <{value = 16 : index}> : () -> index
+      %2 = "arith.constant"() <{value = 16 : index}> : () -> index
+      %3 = "gpu.subgroup_mma_load_matrix"(%0, %1, %2) <{leadDimension = 32 : index, transpose}> : (memref<32x32xi8, 3>, index, index) -> !gpu.mma_matrix<16x16xsi8, "AOp">
+      "func.return"(%3) : (!gpu.mma_matrix<16x16xsi8, "AOp">) -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

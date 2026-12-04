@@ -24,3 +24,40 @@ pub struct GetUsersOp<'a> {
     #[dtype(is = "!pdl.range<operation>", strip = "pdl.range")]
     pub operations: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept get_users_accept_0 {
+            input: r#"func.func @users(%value: !pdl.value, %values: !pdl.range<value>) {
+  %ops1 = pdl_interp.get_users of %value : !pdl.value
+
+  %ops2 = pdl_interp.get_users of %values : !pdl.range<value>
+
+  pdl_interp.finalize
+}
+"#,
+            custom: r#"module {
+  func.func @users(%arg0: !pdl.value, %arg1: !pdl.range<value>) {
+    %0 = pdl_interp.get_users of %arg0 : !pdl.value
+    %1 = pdl_interp.get_users of %arg1 : !pdl.range<value>
+    pdl_interp.finalize
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!pdl.value, !pdl.range<value>) -> (), sym_name = "users"}> ({
+  ^bb0(%arg0: !pdl.value, %arg1: !pdl.range<value>):
+    %0 = "pdl_interp.get_users"(%arg0) : (!pdl.value) -> !pdl.range<operation>
+    %1 = "pdl_interp.get_users"(%arg1) : (!pdl.range<value>) -> !pdl.range<operation>
+    "pdl_interp.finalize"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

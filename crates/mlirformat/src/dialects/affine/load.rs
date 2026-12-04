@@ -83,3 +83,89 @@ impl Parse for Load<'_> {
         Self::owned(op, p)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept load_accept_0 {
+            input: r#"func.func @no_memref_op(%arg0: memref<f32>) {
+  affine.load %arg0[] : memref<f32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @no_memref_op(%arg0: memref<f32>) {
+    %0 = affine.load %arg0[] : memref<f32>
+    return
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<() -> ()>
+"builtin.module"() ({
+  "func.func"() <{function_type = (memref<f32>) -> (), sym_name = "no_memref_op"}> ({
+  ^bb0(%arg0: memref<f32>):
+    %0 = "affine.load"(%arg0) <{map = #map}> : (memref<f32>) -> f32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept load_accept_1 {
+            input: r#"func.func @simplify_zero_dim_map(%in : memref<f32>) -> f32 {
+  %out = affine.load %in[] : memref<f32>
+  return %out : f32
+}
+"#,
+            custom: r#"module {
+  func.func @simplify_zero_dim_map(%arg0: memref<f32>) -> f32 {
+    %0 = affine.load %arg0[] : memref<f32>
+    return %0 : f32
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<() -> ()>
+"builtin.module"() ({
+  "func.func"() <{function_type = (memref<f32>) -> f32, sym_name = "simplify_zero_dim_map"}> ({
+  ^bb0(%arg0: memref<f32>):
+    %0 = "affine.load"(%arg0) <{map = #map}> : (memref<f32>) -> f32
+    "func.return"(%0) : (f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept load_accept_2 {
+            input: r#"func.func @zero_dim(%arg0 : memref<i32>, %arg1 : memref<i32>) {
+  %0 = affine.load %arg0[] : memref<i32>
+  affine.store %0, %arg1[] : memref<i32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @zero_dim(%arg0: memref<i32>, %arg1: memref<i32>) {
+    %0 = affine.load %arg0[] : memref<i32>
+    affine.store %0, %arg1[] : memref<i32>
+    return
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<() -> ()>
+"builtin.module"() ({
+  "func.func"() <{function_type = (memref<i32>, memref<i32>) -> (), sym_name = "zero_dim"}> ({
+  ^bb0(%arg0: memref<i32>, %arg1: memref<i32>):
+    %0 = "affine.load"(%arg0) <{map = #map}> : (memref<i32>) -> i32
+    "affine.store"(%0, %arg1) <{map = #map}> : (i32, memref<i32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

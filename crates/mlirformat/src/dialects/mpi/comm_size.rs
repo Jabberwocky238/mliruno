@@ -16,3 +16,43 @@ pub struct CommSizeOp<'a> {
     #[dtype(is = i32)]
     pub size: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept comm_size_accept_0 {
+            input: r#"module attributes {mpi.dlti = #dlti.map<"MPI:comm_world_size" = 12, "MPI:comm_world_rank" = 5> } {
+  func.func @mpi_test(%ref : memref<100xf32>) -> (i32, i32) {
+    %comm = mpi.comm_world : !mpi.comm
+    %sz = mpi.comm_size(%comm) : i32
+    %rk = mpi.comm_rank(%comm) : i32
+    return %sz, %rk : i32, i32
+  }
+}
+"#,
+            custom: r#"module attributes {mpi.dlti = #dlti.map<"MPI:comm_world_size" = 12 : i64, "MPI:comm_world_rank" = 5 : i64>} {
+  func.func @mpi_test(%arg0: memref<100xf32>) -> (i32, i32) {
+    %0 = mpi.comm_world : !mpi.comm
+    %size = mpi.comm_size(%0) : i32
+    %rank = mpi.comm_rank(%0) : i32
+    return %size, %rank : i32, i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<100xf32>) -> (i32, i32), sym_name = "mpi_test"}> ({
+  ^bb0(%arg0: memref<100xf32>):
+    %0 = "mpi.comm_world"() : () -> !mpi.comm
+    %1 = "mpi.comm_size"(%0) : (!mpi.comm) -> i32
+    %2 = "mpi.comm_rank"(%0) : (!mpi.comm) -> i32
+    "func.return"(%1, %2) : (i32, i32) -> ()
+  }) : () -> ()
+}) {mpi.dlti = #dlti.map<"MPI:comm_world_size" = 12 : i64, "MPI:comm_world_rank" = 5 : i64>} : () -> ()
+
+"#,
+        }
+    }
+}

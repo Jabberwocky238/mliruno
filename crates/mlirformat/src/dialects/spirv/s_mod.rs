@@ -29,3 +29,43 @@ pub struct SModOp<'a> {
     pub operand2: ValueId,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept smod_accept_0 {
+            input: r#"func.func @smod_scalar(%arg: i32) -> i32 {
+  %0 = spirv.SMod %arg, %arg : i32
+  return %0 : i32
+}
+"#,
+            custom: r#"module {
+  func.func @smod_scalar(%arg0: i32) -> i32 {
+    %0 = spirv.SMod %arg0, %arg0 : i32
+    return %0 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32) -> i32, sym_name = "smod_scalar"}> ({
+  ^bb0(%arg0: i32):
+    %0 = "spirv.SMod"(%arg0, %arg0) : (i32, i32) -> i32
+    "func.return"(%0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify smod_reject_verify_1 {
+            input: r#"spirv.func @smod(%a: !spirv.coopmatrix<2x2xi32, Subgroup, MatrixA>, %b: !spirv.coopmatrix<2x2xi32, Subgroup, MatrixA>) "None" {
+  %p = spirv.SMod %a, %b : !spirv.coopmatrix<2x2xi32, Subgroup, MatrixA>
+  spirv.Return
+}
+"#,
+            error: r#"'spirv.SMod' op operand #0 must be 8/16/32/64-bit integer or fixed-length vector of 8/16/32/64-bit integer values of length 2/3/4/8/16 of ranks 1, but got '!spirv.coopmatrix<2x2xi32, Subgroup, MatrixA>'"#,
+        }
+    }
+}

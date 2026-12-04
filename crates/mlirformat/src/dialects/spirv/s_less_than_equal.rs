@@ -27,3 +27,103 @@ pub struct SLessThanEqualOp<'a> {
     #[dtype(i1 = operand1_ty)]
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept slessthanequal_accept_0 {
+            input: r#"func.func @slte_vector(%arg0: vector<4xi32>, %arg1: vector<4xi32>) -> vector<4xi1> {
+  %0 = spirv.SLessThanEqual %arg0, %arg1 : vector<4xi32>
+  return %0 : vector<4xi1>
+}
+"#,
+            custom: r#"module {
+  func.func @slte_vector(%arg0: vector<4xi32>, %arg1: vector<4xi32>) -> vector<4xi1> {
+    %0 = spirv.SLessThanEqual %arg0, %arg1 : vector<4xi32>
+    return %0 : vector<4xi1>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<4xi32>, vector<4xi32>) -> vector<4xi1>, sym_name = "slte_vector"}> ({
+  ^bb0(%arg0: vector<4xi32>, %arg1: vector<4xi32>):
+    %0 = "spirv.SLessThanEqual"(%arg0, %arg1) : (vector<4xi32>, vector<4xi32>) -> vector<4xi1>
+    "func.return"(%0) : (vector<4xi1>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept slessthanequal_accept_1 {
+            input: r#"func.func @clamp_slessthanequal(%input: si32, %min: si32, %max: si32) -> si32 {
+  %0 = spirv.SLessThanEqual %min, %input : si32
+  %mid = spirv.Select %0, %input, %min : i1, si32
+  %1 = spirv.SLessThanEqual %mid, %max : si32
+  %2 = spirv.Select %1, %mid, %max : i1, si32
+
+  spirv.ReturnValue %2 : si32
+}
+"#,
+            custom: r#"module {
+  func.func @clamp_slessthanequal(%arg0: si32, %arg1: si32, %arg2: si32) -> si32 {
+    %0 = spirv.SLessThanEqual %arg1, %arg0 : si32
+    %1 = spirv.Select %0, %arg0, %arg1 : i1, si32
+    %2 = spirv.SLessThanEqual %1, %arg2 : si32
+    %3 = spirv.Select %2, %1, %arg2 : i1, si32
+    spirv.ReturnValue %3 : si32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (si32, si32, si32) -> si32, sym_name = "clamp_slessthanequal"}> ({
+  ^bb0(%arg0: si32, %arg1: si32, %arg2: si32):
+    %0 = "spirv.SLessThanEqual"(%arg1, %arg0) : (si32, si32) -> i1
+    %1 = "spirv.Select"(%0, %arg0, %arg1) : (i1, si32, si32) -> si32
+    %2 = "spirv.SLessThanEqual"(%1, %arg2) : (si32, si32) -> i1
+    %3 = "spirv.Select"(%2, %1, %arg2) : (i1, si32, si32) -> si32
+    "spirv.ReturnValue"(%3) : (si32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept slessthanequal_accept_2 {
+            input: r#"func.func @clamp_slessthanequal(%input: si32, %min: si32, %max: si32) -> si32 {
+  %0 = spirv.SLessThanEqual %input, %min : si32
+  %mid = spirv.Select %0, %min, %input : i1, si32
+  %1 = spirv.SLessThanEqual %max, %input : si32
+  %2 = spirv.Select %1, %max, %mid : i1, si32
+
+  spirv.ReturnValue %2 : si32
+}
+"#,
+            custom: r#"module {
+  func.func @clamp_slessthanequal(%arg0: si32, %arg1: si32, %arg2: si32) -> si32 {
+    %0 = spirv.SLessThanEqual %arg0, %arg1 : si32
+    %1 = spirv.Select %0, %arg1, %arg0 : i1, si32
+    %2 = spirv.SLessThanEqual %arg2, %arg0 : si32
+    %3 = spirv.Select %2, %arg2, %1 : i1, si32
+    spirv.ReturnValue %3 : si32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (si32, si32, si32) -> si32, sym_name = "clamp_slessthanequal"}> ({
+  ^bb0(%arg0: si32, %arg1: si32, %arg2: si32):
+    %0 = "spirv.SLessThanEqual"(%arg0, %arg1) : (si32, si32) -> i1
+    %1 = "spirv.Select"(%0, %arg1, %arg0) : (i1, si32, si32) -> si32
+    %2 = "spirv.SLessThanEqual"(%arg2, %arg0) : (si32, si32) -> i1
+    %3 = "spirv.Select"(%2, %arg2, %1) : (i1, si32, si32) -> si32
+    "spirv.ReturnValue"(%3) : (si32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

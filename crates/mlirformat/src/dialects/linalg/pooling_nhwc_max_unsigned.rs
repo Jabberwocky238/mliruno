@@ -62,3 +62,91 @@ impl Parse for PoolingNhwcMaxUnsigned<'_> {
         Self::owned(op, p)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept pooling_nhwc_max_unsigned_accept_0 {
+            input: r#"func.func @generalize_pooling_nhwc_max_unsigned_i32(%input : tensor<1x4x16x1xi32>, %shape: tensor<2x2xi32>, %output: tensor<1x2x4x1xi32>) -> tensor<1x2x4x1xi32> {
+  %0 = linalg.pooling_nhwc_max_unsigned {dilations = dense<[1, 2]> : tensor<2xi64>, strides = dense<[2, 4]> : tensor<2xi64>}
+    ins(%input, %shape : tensor<1x4x16x1xi32>, tensor<2x2xi32>) outs(%output : tensor<1x2x4x1xi32>) -> tensor<1x2x4x1xi32>
+  return %0: tensor<1x2x4x1xi32>
+}
+"#,
+            custom: r#"module {
+  func.func @generalize_pooling_nhwc_max_unsigned_i32(%arg0: tensor<1x4x16x1xi32>, %arg1: tensor<2x2xi32>, %arg2: tensor<1x2x4x1xi32>) -> tensor<1x2x4x1xi32> {
+    %0 = linalg.pooling_nhwc_max_unsigned {dilations = dense<[1, 2]> : tensor<2xi64>, strides = dense<[2, 4]> : tensor<2xi64>} ins(%arg0, %arg1 : tensor<1x4x16x1xi32>, tensor<2x2xi32>) outs(%arg2 : tensor<1x2x4x1xi32>) -> tensor<1x2x4x1xi32>
+    return %0 : tensor<1x2x4x1xi32>
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2, d3, d4, d5) -> (d0, d1 * 2 + d4, d2 * 4 + d5 * 2, d3)>
+#map1 = affine_map<(d0, d1, d2, d3, d4, d5) -> (d4, d5)>
+#map2 = affine_map<(d0, d1, d2, d3, d4, d5) -> (d0, d1, d2, d3)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<1x4x16x1xi32>, tensor<2x2xi32>, tensor<1x2x4x1xi32>) -> tensor<1x2x4x1xi32>, sym_name = "generalize_pooling_nhwc_max_unsigned_i32"}> ({
+  ^bb0(%arg0: tensor<1x4x16x1xi32>, %arg1: tensor<2x2xi32>, %arg2: tensor<1x2x4x1xi32>):
+    %0 = "linalg.pooling_nhwc_max_unsigned"(%arg0, %arg1, %arg2) <{dilations = dense<[1, 2]> : tensor<2xi64>, operandSegmentSizes = array<i32: 2, 1>, strides = dense<[2, 4]> : tensor<2xi64>}> ({
+    ^bb0(%arg3: i32, %arg4: i32, %arg5: i32):
+      %1 = "arith.maxui"(%arg5, %arg3) : (i32, i32) -> i32
+      "linalg.yield"(%1) : (i32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2]} : (tensor<1x4x16x1xi32>, tensor<2x2xi32>, tensor<1x2x4x1xi32>) -> tensor<1x2x4x1xi32>
+    "func.return"(%0) : (tensor<1x2x4x1xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept pooling_nhwc_max_unsigned_accept_1 {
+            input: r#"func.func @pooling_nhwc_max_unsigned_i32(%input: tensor<1x4x4x1xi32>) -> tensor<1x2x2x1xi32> {
+  %fake = tensor.empty() : tensor<3x3xi32>
+  %init = tensor.empty() : tensor<1x2x2x1xi32>
+  %cst = arith.constant 0 : i32
+  %fill = linalg.fill ins(%cst : i32) outs(%init : tensor<1x2x2x1xi32>) -> tensor<1x2x2x1xi32>
+  %res = linalg.pooling_nhwc_max_unsigned {dilations = dense<1> : tensor<2xi64>, strides = dense<1> : tensor<2xi64>}
+    ins(%input, %fake: tensor<1x4x4x1xi32>, tensor<3x3xi32>)
+    outs(%fill: tensor<1x2x2x1xi32>) -> tensor<1x2x2x1xi32>
+  return %res : tensor<1x2x2x1xi32>
+}
+"#,
+            custom: r#"module {
+  func.func @pooling_nhwc_max_unsigned_i32(%arg0: tensor<1x4x4x1xi32>) -> tensor<1x2x2x1xi32> {
+    %0 = tensor.empty() : tensor<3x3xi32>
+    %1 = tensor.empty() : tensor<1x2x2x1xi32>
+    %c0_i32 = arith.constant 0 : i32
+    %2 = linalg.fill ins(%c0_i32 : i32) outs(%1 : tensor<1x2x2x1xi32>) -> tensor<1x2x2x1xi32>
+    %3 = linalg.pooling_nhwc_max_unsigned {dilations = dense<1> : tensor<2xi64>, strides = dense<1> : tensor<2xi64>} ins(%arg0, %0 : tensor<1x4x4x1xi32>, tensor<3x3xi32>) outs(%2 : tensor<1x2x2x1xi32>) -> tensor<1x2x2x1xi32>
+    return %3 : tensor<1x2x2x1xi32>
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2, d3, d4, d5) -> (d0, d1 + d4, d2 + d5, d3)>
+#map1 = affine_map<(d0, d1, d2, d3, d4, d5) -> (d4, d5)>
+#map2 = affine_map<(d0, d1, d2, d3, d4, d5) -> (d0, d1, d2, d3)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<1x4x4x1xi32>) -> tensor<1x2x2x1xi32>, sym_name = "pooling_nhwc_max_unsigned_i32"}> ({
+  ^bb0(%arg0: tensor<1x4x4x1xi32>):
+    %0 = "tensor.empty"() : () -> tensor<3x3xi32>
+    %1 = "tensor.empty"() : () -> tensor<1x2x2x1xi32>
+    %2 = "arith.constant"() <{value = 0 : i32}> : () -> i32
+    %3 = "linalg.fill"(%2, %1) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg4: i32, %arg5: i32):
+      "linalg.yield"(%arg4) : (i32) -> ()
+    }) : (i32, tensor<1x2x2x1xi32>) -> tensor<1x2x2x1xi32>
+    %4 = "linalg.pooling_nhwc_max_unsigned"(%arg0, %0, %3) <{dilations = dense<1> : tensor<2xi64>, operandSegmentSizes = array<i32: 2, 1>, strides = dense<1> : tensor<2xi64>}> ({
+    ^bb0(%arg1: i32, %arg2: i32, %arg3: i32):
+      %5 = "arith.maxui"(%arg3, %arg1) : (i32, i32) -> i32
+      "linalg.yield"(%5) : (i32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2]} : (tensor<1x4x4x1xi32>, tensor<3x3xi32>, tensor<1x2x2x1xi32>) -> tensor<1x2x2x1xi32>
+    "func.return"(%4) : (tensor<1x2x2x1xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

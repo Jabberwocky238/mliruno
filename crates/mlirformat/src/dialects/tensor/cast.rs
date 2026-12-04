@@ -29,3 +29,83 @@ pub struct CastOp<'a> {
     pub source_ty: Type<'a>,
     pub dest: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept cast_accept_0 {
+            input: r#"func.func @tensor.cast(%arg0: tensor<?xindex>) -> tensor<2xindex> {
+  %0 = tensor.cast %arg0 : tensor<?xindex> to tensor<2xindex>
+  return %0 : tensor<2xindex>
+}
+"#,
+            custom: r#"module {
+  func.func @tensor.cast(%arg0: tensor<?xindex>) -> tensor<2xindex> {
+    %cast = tensor.cast %arg0 : tensor<?xindex> to tensor<2xindex>
+    return %cast : tensor<2xindex>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<?xindex>) -> tensor<2xindex>, sym_name = "tensor.cast"}> ({
+  ^bb0(%arg0: tensor<?xindex>):
+    %0 = "tensor.cast"(%arg0) : (tensor<?xindex>) -> tensor<2xindex>
+    "func.return"(%0) : (tensor<2xindex>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept cast_accept_1 {
+            input: r#"func.func @tensor.cast_to_unranked(%arg0: tensor<2xf32>) -> tensor<*xf32> {
+  %0 = tensor.cast %arg0 : tensor<2xf32> to tensor<*xf32>
+  return %0 : tensor<*xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @tensor.cast_to_unranked(%arg0: tensor<2xf32>) -> tensor<*xf32> {
+    %cast = tensor.cast %arg0 : tensor<2xf32> to tensor<*xf32>
+    return %cast : tensor<*xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<2xf32>) -> tensor<*xf32>, sym_name = "tensor.cast_to_unranked"}> ({
+  ^bb0(%arg0: tensor<2xf32>):
+    %0 = "tensor.cast"(%arg0) : (tensor<2xf32>) -> tensor<*xf32>
+    "func.return"(%0) : (tensor<*xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept cast_accept_2 {
+            input: r#"func.func @tensor.cast_from_unranked(%arg0: tensor<*xf32>) -> tensor<2xf32> {
+  %0 = tensor.cast %arg0 : tensor<*xf32> to tensor<2xf32>
+  return %0 : tensor<2xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @tensor.cast_from_unranked(%arg0: tensor<*xf32>) -> tensor<2xf32> {
+    %cast = tensor.cast %arg0 : tensor<*xf32> to tensor<2xf32>
+    return %cast : tensor<2xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<*xf32>) -> tensor<2xf32>, sym_name = "tensor.cast_from_unranked"}> ({
+  ^bb0(%arg0: tensor<*xf32>):
+    %0 = "tensor.cast"(%arg0) : (tensor<*xf32>) -> tensor<2xf32>
+    "func.return"(%0) : (tensor<2xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

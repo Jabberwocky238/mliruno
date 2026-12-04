@@ -7,3 +7,93 @@ pub struct ExtSI<'a> {
     pub in_ty: Type<'a>,
     pub out: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept extsi_accept_0 {
+            input: r#"func.func @arith_extsi(%arg0: i32) {
+  %extd = arith.extsi %arg0 : i32 to i64
+
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @arith_extsi(%arg0: i32) {
+    %0 = arith.extsi %arg0 : i32 to i64
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32) -> (), sym_name = "arith_extsi"}> ({
+  ^bb0(%arg0: i32):
+    %0 = "arith.extsi"(%arg0) : (i32) -> i64
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept extsi_accept_1 {
+            input: r#"func.func @integer_extension_and_truncation(%arg0 : i3) {
+  %0 = arith.extsi %arg0 : i3 to i6
+  %1 = arith.extui %arg0 : i3 to i6
+   %2 = arith.trunci %arg0 : i3 to i2
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @integer_extension_and_truncation(%arg0: i3) {
+    %0 = arith.extsi %arg0 : i3 to i6
+    %1 = arith.extui %arg0 : i3 to i6
+    %2 = arith.trunci %arg0 : i3 to i2
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i3) -> (), sym_name = "integer_extension_and_truncation"}> ({
+  ^bb0(%arg0: i3):
+    %0 = "arith.extsi"(%arg0) : (i3) -> i6
+    %1 = "arith.extui"(%arg0) : (i3) -> i6
+    %2 = "arith.trunci"(%arg0) <{overflowFlags = #arith.overflow<none>}> : (i3) -> i2
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept extsi_accept_2 {
+            input: r#"func.func @broadcast_scalar_extsi(%a : i8) -> vector<2x4xi32> {
+  %b = vector.broadcast %a : i8 to vector<2x4xi8>
+  %r = arith.extsi %b : vector<2x4xi8> to vector<2x4xi32>
+  return %r : vector<2x4xi32>
+}
+"#,
+            custom: r#"module {
+  func.func @broadcast_scalar_extsi(%arg0: i8) -> vector<2x4xi32> {
+    %0 = vector.broadcast %arg0 : i8 to vector<2x4xi8>
+    %1 = arith.extsi %0 : vector<2x4xi8> to vector<2x4xi32>
+    return %1 : vector<2x4xi32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i8) -> vector<2x4xi32>, sym_name = "broadcast_scalar_extsi"}> ({
+  ^bb0(%arg0: i8):
+    %0 = "vector.broadcast"(%arg0) : (i8) -> vector<2x4xi8>
+    %1 = "arith.extsi"(%0) : (vector<2x4xi8>) -> vector<2x4xi32>
+    "func.return"(%1) : (vector<2x4xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

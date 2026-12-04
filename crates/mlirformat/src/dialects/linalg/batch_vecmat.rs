@@ -53,3 +53,79 @@ impl Parse for BatchVecmat<'_> {
         Self::owned(op, p)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept batch_vecmat_accept_0 {
+            input: r#"func.func @generalize_batch_vecmat(%lhs : memref<?x?xi8>, %rhs: memref<?x?x?xi8>,  %out: memref<?x?xf32>) {
+  linalg.batch_vecmat ins(%lhs, %rhs: memref<?x?xi8>, memref<?x?x?xi8>)
+                     outs(%out: memref<?x?xf32>)
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @generalize_batch_vecmat(%arg0: memref<?x?xi8>, %arg1: memref<?x?x?xi8>, %arg2: memref<?x?xf32>) {
+    linalg.batch_vecmat ins(%arg0, %arg1 : memref<?x?xi8>, memref<?x?x?xi8>) outs(%arg2 : memref<?x?xf32>)
+    return
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2) -> (d0, d2)>
+#map1 = affine_map<(d0, d1, d2) -> (d0, d2, d1)>
+#map2 = affine_map<(d0, d1, d2) -> (d0, d1)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (memref<?x?xi8>, memref<?x?x?xi8>, memref<?x?xf32>) -> (), sym_name = "generalize_batch_vecmat"}> ({
+  ^bb0(%arg0: memref<?x?xi8>, %arg1: memref<?x?x?xi8>, %arg2: memref<?x?xf32>):
+    "linalg.batch_vecmat"(%arg0, %arg1, %arg2) <{operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg3: i8, %arg4: i8, %arg5: f32):
+      %0 = "arith.sitofp"(%arg3) : (i8) -> f32
+      %1 = "arith.sitofp"(%arg4) : (i8) -> f32
+      %2 = "arith.mulf"(%0, %1) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %3 = "arith.addf"(%arg5, %2) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%3) : (f32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2]} : (memref<?x?xi8>, memref<?x?x?xi8>, memref<?x?xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept batch_vecmat_accept_1 {
+            input: r#"func.func @singleton_batch_vecmat(%arg0 : tensor<1x?xf32>, %arg1 : tensor<1x?x?xf32>, %arg2: tensor<1x?xf32>) -> tensor<1x?xf32> {
+  %1 = linalg.batch_vecmat ins(%arg0, %arg1 : tensor<1x?xf32>, tensor<1x?x?xf32>)
+      outs(%arg2 : tensor<1x?xf32>) -> tensor<1x?xf32>
+  return %1 : tensor<1x?xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @singleton_batch_vecmat(%arg0: tensor<1x?xf32>, %arg1: tensor<1x?x?xf32>, %arg2: tensor<1x?xf32>) -> tensor<1x?xf32> {
+    %0 = linalg.batch_vecmat ins(%arg0, %arg1 : tensor<1x?xf32>, tensor<1x?x?xf32>) outs(%arg2 : tensor<1x?xf32>) -> tensor<1x?xf32>
+    return %0 : tensor<1x?xf32>
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2) -> (d0, d2)>
+#map1 = affine_map<(d0, d1, d2) -> (d0, d2, d1)>
+#map2 = affine_map<(d0, d1, d2) -> (d0, d1)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<1x?xf32>, tensor<1x?x?xf32>, tensor<1x?xf32>) -> tensor<1x?xf32>, sym_name = "singleton_batch_vecmat"}> ({
+  ^bb0(%arg0: tensor<1x?xf32>, %arg1: tensor<1x?x?xf32>, %arg2: tensor<1x?xf32>):
+    %0 = "linalg.batch_vecmat"(%arg0, %arg1, %arg2) <{operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg3: f32, %arg4: f32, %arg5: f32):
+      %1 = "arith.mulf"(%arg3, %arg4) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %2 = "arith.addf"(%arg5, %1) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%2) : (f32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2]} : (tensor<1x?xf32>, tensor<1x?x?xf32>, tensor<1x?xf32>) -> tensor<1x?xf32>
+    "func.return"(%0) : (tensor<1x?xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

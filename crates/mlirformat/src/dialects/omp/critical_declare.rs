@@ -19,3 +19,44 @@ pub struct CriticalDeclareOp<'a> {
     #[attr(int = "i64", default = "0", optional)]
     pub hint: Option<Attribute<'a>>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept critical_declare_accept_0 {
+            input: r#"omp.critical.declare @mutex hint(contended, speculative)
+
+func.func @critical_declare() {
+  omp.critical(@mutex) {
+    omp.terminator
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  omp.critical.declare @mutex hint(contended, speculative)
+  func.func @critical_declare() {
+    omp.critical(@mutex) {
+      omp.terminator
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "omp.critical.declare"() <{hint = 10 : i64, sym_name = "mutex"}> : () -> ()
+  "func.func"() <{function_type = () -> (), sym_name = "critical_declare"}> ({
+    "omp.critical"() <{name = @mutex}> ({
+      "omp.terminator"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

@@ -22,3 +22,83 @@ pub struct TypeCastOp<'a> {
     pub memref_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept type_cast_accept_0 {
+            input: r#"func.func @type_cast_f32(%arg0: memref<8x8x8xf32>) -> memref<vector<8x8x8xf32>> {
+  %0 = vector.type_cast %arg0: memref<8x8x8xf32> to memref<vector<8x8x8xf32>>
+  return %0 : memref<vector<8x8x8xf32>>
+}
+"#,
+            custom: r#"module {
+  func.func @type_cast_f32(%arg0: memref<8x8x8xf32>) -> memref<vector<8x8x8xf32>> {
+    %0 = vector.type_cast %arg0 : memref<8x8x8xf32> to memref<vector<8x8x8xf32>>
+    return %0 : memref<vector<8x8x8xf32>>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<8x8x8xf32>) -> memref<vector<8x8x8xf32>>, sym_name = "type_cast_f32"}> ({
+  ^bb0(%arg0: memref<8x8x8xf32>):
+    %0 = "vector.type_cast"(%arg0) : (memref<8x8x8xf32>) -> memref<vector<8x8x8xf32>>
+    "func.return"(%0) : (memref<vector<8x8x8xf32>>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept type_cast_accept_1 {
+            input: r#"func.func @type_cast_index(%arg0: memref<8x8x8xindex>) -> memref<vector<8x8x8xindex>> {
+  %0 = vector.type_cast %arg0: memref<8x8x8xindex> to memref<vector<8x8x8xindex>>
+  return %0 : memref<vector<8x8x8xindex>>
+}
+"#,
+            custom: r#"module {
+  func.func @type_cast_index(%arg0: memref<8x8x8xindex>) -> memref<vector<8x8x8xindex>> {
+    %0 = vector.type_cast %arg0 : memref<8x8x8xindex> to memref<vector<8x8x8xindex>>
+    return %0 : memref<vector<8x8x8xindex>>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<8x8x8xindex>) -> memref<vector<8x8x8xindex>>, sym_name = "type_cast_index"}> ({
+  ^bb0(%arg0: memref<8x8x8xindex>):
+    %0 = "vector.type_cast"(%arg0) : (memref<8x8x8xindex>) -> memref<vector<8x8x8xindex>>
+    "func.return"(%0) : (memref<vector<8x8x8xindex>>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept type_cast_accept_2 {
+            input: r#"func.func @type_cast_non_zero_addrspace(%arg0: memref<8x8x8xf32, 3>) -> memref<vector<8x8x8xf32>, 3> {
+  %0 = vector.type_cast %arg0: memref<8x8x8xf32, 3> to memref<vector<8x8x8xf32>, 3>
+  return %0 : memref<vector<8x8x8xf32>, 3>
+}
+"#,
+            custom: r#"module {
+  func.func @type_cast_non_zero_addrspace(%arg0: memref<8x8x8xf32, 3>) -> memref<vector<8x8x8xf32>, 3> {
+    %0 = vector.type_cast %arg0 : memref<8x8x8xf32, 3> to memref<vector<8x8x8xf32>, 3>
+    return %0 : memref<vector<8x8x8xf32>, 3>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<8x8x8xf32, 3>) -> memref<vector<8x8x8xf32>, 3>, sym_name = "type_cast_non_zero_addrspace"}> ({
+  ^bb0(%arg0: memref<8x8x8xf32, 3>):
+    %0 = "vector.type_cast"(%arg0) : (memref<8x8x8xf32, 3>) -> memref<vector<8x8x8xf32>, 3>
+    "func.return"(%0) : (memref<vector<8x8x8xf32>, 3>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

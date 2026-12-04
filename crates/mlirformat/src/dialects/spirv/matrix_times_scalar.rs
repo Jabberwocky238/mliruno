@@ -26,3 +26,27 @@ pub struct MatrixTimesScalarOp<'a> {
     pub scalar_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        reject_verify matrixtimesscalar_reject_verify_0 {
+            input: r#"func.func @input_type_mismatch(%arg0 : !spirv.matrix<3 x vector<3xf32>>, %arg1 : f16) {
+  %result = spirv.MatrixTimesScalar %arg0, %arg1 : !spirv.matrix<3 x vector<3xf32>>, f16
+  return
+}
+"#,
+            error: r#"'spirv.MatrixTimesScalar' op failed to verify that all of {matrix, scalar} have same element type"#,
+        }
+        reject_verify matrixtimesscalar_reject_verify_1 {
+            input: r#"func.func @input_type_mismatch(%arg0 : !spirv.matrix<3 x vector<3xf32>>, %arg1 : f64) {
+  %result = spirv.MatrixTimesScalar %arg0, %arg1 : !spirv.matrix<3 x vector<3xf32>>, f64
+  return
+}
+"#,
+            error: r#"'spirv.MatrixTimesScalar' op failed to verify that all of {matrix, scalar} have same element type"#,
+        }
+    }
+}

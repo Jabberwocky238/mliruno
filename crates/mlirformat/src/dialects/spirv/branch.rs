@@ -19,3 +19,110 @@ pub struct BranchOp<'a> {
     pub target: BlockId,
     pub target_operands_ty: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept branch_accept_0 {
+            input: r#"func.func @branch() -> () {
+  spirv.Branch ^next
+^next:
+  spirv.Return
+}
+"#,
+            custom: r#"module {
+  func.func @branch() {
+    spirv.Branch ^bb1
+  ^bb1:  // pred: ^bb0
+    spirv.Return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "branch"}> ({
+    "spirv.Branch"()[^bb1] : () -> ()
+  ^bb1:  // pred: ^bb0
+    "spirv.Return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept branch_accept_1 {
+            input: r#"spirv.module Logical GLSL450 {
+  spirv.func @unreachable() -> () "None" {
+    spirv.Branch ^label
+  ^label:
+    spirv.Unreachable
+  }
+}
+"#,
+            custom: r#"module {
+  spirv.module Logical GLSL450 {
+    spirv.func @unreachable() "None" {
+      spirv.Branch ^bb1
+    ^bb1:  // pred: ^bb0
+      spirv.Unreachable
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.module"() <{addressing_model = #spirv.addressing_model<Logical>, memory_model = #spirv.memory_model<GLSL450>}> ({
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = () -> (), sym_name = "unreachable"}> ({
+      "spirv.Branch"()[^bb1] : () -> ()
+    ^bb1:  // pred: ^bb0
+      "spirv.Unreachable"() : () -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept branch_accept_2 {
+            input: r#"func.func @branch_argument() -> () {
+  %zero = spirv.Constant 0 : i32
+  spirv.Branch ^next(%zero, %zero: i32, i32)
+^next(%arg0: i32, %arg1: i32):
+  spirv.Return
+}
+"#,
+            custom: r#"module {
+  func.func @branch_argument() {
+    %cst0_i32 = spirv.Constant 0 : i32
+    spirv.Branch ^bb1(%cst0_i32, %cst0_i32 : i32, i32)
+  ^bb1(%0: i32, %1: i32):  // pred: ^bb0
+    spirv.Return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "branch_argument"}> ({
+    %0 = "spirv.Constant"() <{value = 0 : i32}> : () -> i32
+    "spirv.Branch"(%0, %0)[^bb1] : (i32, i32) -> ()
+  ^bb1(%1: i32, %2: i32):  // pred: ^bb0
+    "spirv.Return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify branch_reject_verify_3 {
+            input: r#"func.func @wrong_accessor_count() -> () {
+  %true = spirv.Constant true
+  "spirv.Branch"()[^one, ^two] : () -> ()
+^one:
+  spirv.Return
+^two:
+  spirv.Return
+}
+"#,
+            error: r#"'spirv.Branch' op requires 1 successor but found 2"#,
+        }
+    }
+}

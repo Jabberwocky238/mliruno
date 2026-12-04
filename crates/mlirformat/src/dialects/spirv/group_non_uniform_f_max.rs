@@ -48,3 +48,43 @@ pub struct GroupNonUniformFMaxOp<'a> {
     pub cluster_size_ty: Vec<Type<'a>>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept groupnonuniformfmax_accept_0 {
+            input: r#"func.func @group_non_uniform_fmax_reduce(%val: f32) -> f32 {
+  %0 = spirv.GroupNonUniformFMax <Workgroup> <Reduce> %val : f32 -> f32
+  return %0: f32
+}
+"#,
+            custom: r#"module {
+  func.func @group_non_uniform_fmax_reduce(%arg0: f32) -> f32 {
+    %0 = spirv.GroupNonUniformFMax <Workgroup> <Reduce> %arg0 : f32 -> f32
+    return %0 : f32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32) -> f32, sym_name = "group_non_uniform_fmax_reduce"}> ({
+  ^bb0(%arg0: f32):
+    %0 = "spirv.GroupNonUniformFMax"(%arg0) <{execution_scope = #spirv.scope<Workgroup>, group_operation = #spirv.group_operation<Reduce>}> : (f32) -> f32
+    "func.return"(%0) : (f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify groupnonuniformfmax_reject_verify_1 {
+            input: r#"func.func @group_non_uniform_bf16_fmax_reduce(%val: bf16) -> bf16 {
+  %0 = spirv.GroupNonUniformFMax <Workgroup> <Reduce> %val : bf16 -> bf16
+  return %0: bf16
+}
+"#,
+            error: r#"'spirv.GroupNonUniformFMax' op operand #0 must be 16/32/64-bit float or fixed-length vector of 16/32/64-bit float values of length 2/3/4/8/16 of ranks 1, but got 'bf16'"#,
+        }
+    }
+}

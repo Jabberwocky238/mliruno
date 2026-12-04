@@ -34,3 +34,83 @@ pub struct ExtractOp<'a> {
     pub dynamic_position_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept extract_accept_0 {
+            input: r#"func.func @extract_no_fold_scalar_to_0d(%v: vector<f32>) -> f32 {
+  %0 = vector.extract %v[] : f32 from vector<f32>
+  return %0 : f32
+}
+"#,
+            custom: r#"module {
+  func.func @extract_no_fold_scalar_to_0d(%arg0: vector<f32>) -> f32 {
+    %0 = vector.extract %arg0[] : f32 from vector<f32>
+    return %0 : f32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<f32>) -> f32, sym_name = "extract_no_fold_scalar_to_0d"}> ({
+  ^bb0(%arg0: vector<f32>):
+    %0 = "vector.extract"(%arg0) <{static_position = array<i64>}> : (vector<f32>) -> f32
+    "func.return"(%0) : (f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept extract_accept_1 {
+            input: r#"func.func @extract_poison_idx(%arg0 : vector<4xf32>) -> f32 {
+  %0 = vector.extract %arg0[-1] : f32 from vector<4xf32>
+  return %0: f32
+}
+"#,
+            custom: r#"module {
+  func.func @extract_poison_idx(%arg0: vector<4xf32>) -> f32 {
+    %0 = vector.extract %arg0[-1] : f32 from vector<4xf32>
+    return %0 : f32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<4xf32>) -> f32, sym_name = "extract_poison_idx"}> ({
+  ^bb0(%arg0: vector<4xf32>):
+    %0 = "vector.extract"(%arg0) <{static_position = array<i64: -1>}> : (vector<4xf32>) -> f32
+    "func.return"(%0) : (f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept extract_accept_2 {
+            input: r#"func.func @extract_size1_vector(%arg0 : vector<1xf32>) -> f32 {
+  %0 = vector.extract %arg0[0] : f32 from vector<1xf32>
+  return %0: f32
+}
+"#,
+            custom: r#"module {
+  func.func @extract_size1_vector(%arg0: vector<1xf32>) -> f32 {
+    %0 = vector.extract %arg0[0] : f32 from vector<1xf32>
+    return %0 : f32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<1xf32>) -> f32, sym_name = "extract_size1_vector"}> ({
+  ^bb0(%arg0: vector<1xf32>):
+    %0 = "vector.extract"(%arg0) <{static_position = array<i64: 0>}> : (vector<1xf32>) -> f32
+    "func.return"(%0) : (f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

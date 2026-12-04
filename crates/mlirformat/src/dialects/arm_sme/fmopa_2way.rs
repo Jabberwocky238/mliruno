@@ -121,3 +121,101 @@ pub struct FMopa2WayOp<'a> {
     pub rhs_mask_ty: Vec<Type<'a>>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept fmopa_2way_accept_0 {
+            input: r#"func.func @arm_sme_fmopa_2way_f16f16_to_f32(%vecA: vector<[8]xf16>, %vecB: vector<[8]xf16>) -> vector<[4]x[4]xf32> {
+  %result = arm_sme.fmopa_2way %vecA, %vecB : vector<[8]xf16>, vector<[8]xf16> into vector<[4]x[4]xf32>
+  return %result : vector<[4]x[4]xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @arm_sme_fmopa_2way_f16f16_to_f32(%arg0: vector<[8]xf16>, %arg1: vector<[8]xf16>) -> vector<[4]x[4]xf32> {
+    %0 = arm_sme.fmopa_2way %arg0, %arg1 : vector<[8]xf16>, vector<[8]xf16> into vector<[4]x[4]xf32>
+    return %0 : vector<[4]x[4]xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<[8]xf16>, vector<[8]xf16>) -> vector<[4]x[4]xf32>, sym_name = "arm_sme_fmopa_2way_f16f16_to_f32"}> ({
+  ^bb0(%arg0: vector<[8]xf16>, %arg1: vector<[8]xf16>):
+    %0 = "arm_sme.fmopa_2way"(%arg0, %arg1) <{operandSegmentSizes = array<i32: 1, 1, 0, 0, 0>}> : (vector<[8]xf16>, vector<[8]xf16>) -> vector<[4]x[4]xf32>
+    "func.return"(%0) : (vector<[4]x[4]xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept fmopa_2way_accept_1 {
+            input: r#"func.func @arm_sme_fmopa_2way_bf16bf16_to_f32(%vecA: vector<[8]xbf16>, %vecB: vector<[8]xbf16>) -> vector<[4]x[4]xf32> {
+  %result = arm_sme.fmopa_2way %vecA, %vecB : vector<[8]xbf16>, vector<[8]xbf16> into vector<[4]x[4]xf32>
+  return %result : vector<[4]x[4]xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @arm_sme_fmopa_2way_bf16bf16_to_f32(%arg0: vector<[8]xbf16>, %arg1: vector<[8]xbf16>) -> vector<[4]x[4]xf32> {
+    %0 = arm_sme.fmopa_2way %arg0, %arg1 : vector<[8]xbf16>, vector<[8]xbf16> into vector<[4]x[4]xf32>
+    return %0 : vector<[4]x[4]xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<[8]xbf16>, vector<[8]xbf16>) -> vector<[4]x[4]xf32>, sym_name = "arm_sme_fmopa_2way_bf16bf16_to_f32"}> ({
+  ^bb0(%arg0: vector<[8]xbf16>, %arg1: vector<[8]xbf16>):
+    %0 = "arm_sme.fmopa_2way"(%arg0, %arg1) <{operandSegmentSizes = array<i32: 1, 1, 0, 0, 0>}> : (vector<[8]xbf16>, vector<[8]xbf16>) -> vector<[4]x[4]xf32>
+    "func.return"(%0) : (vector<[4]x[4]xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept fmopa_2way_accept_2 {
+            input: r#"func.func @arm_sme_fmopa_2way_with_acc(%vecA: vector<[8]xf16>, %vecB: vector<[8]xf16>, %acc : vector<[4]x[4]xf32>) -> vector<[4]x[4]xf32> {
+  %result = arm_sme.fmopa_2way %vecA, %vecB acc(%acc) : vector<[8]xf16>, vector<[8]xf16> into vector<[4]x[4]xf32>
+  return %result : vector<[4]x[4]xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @arm_sme_fmopa_2way_with_acc(%arg0: vector<[8]xf16>, %arg1: vector<[8]xf16>, %arg2: vector<[4]x[4]xf32>) -> vector<[4]x[4]xf32> {
+    %0 = arm_sme.fmopa_2way %arg0, %arg1 acc(%arg2) : vector<[8]xf16>, vector<[8]xf16> into vector<[4]x[4]xf32>
+    return %0 : vector<[4]x[4]xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<[8]xf16>, vector<[8]xf16>, vector<[4]x[4]xf32>) -> vector<[4]x[4]xf32>, sym_name = "arm_sme_fmopa_2way_with_acc"}> ({
+  ^bb0(%arg0: vector<[8]xf16>, %arg1: vector<[8]xf16>, %arg2: vector<[4]x[4]xf32>):
+    %0 = "arm_sme.fmopa_2way"(%arg0, %arg1, %arg2) <{operandSegmentSizes = array<i32: 1, 1, 0, 0, 1>}> : (vector<[8]xf16>, vector<[8]xf16>, vector<[4]x[4]xf32>) -> vector<[4]x[4]xf32>
+    "func.return"(%0) : (vector<[4]x[4]xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify fmopa_2way_reject_verify_3 {
+            input: r#"func.func @arm_sme_fmopa_2way__bad_rhs_vector_type(%vecA: vector<[8]xf16>, %vecB: vector<[4]xf32>) -> vector<[4]x[4]xf32>
+{
+  %0 = arm_sme.fmopa_2way %vecA, %vecB : vector<[8]xf16>, vector<[4]xf32> into vector<[4]x[4]xf32>
+  return %0 : vector<[4]x[4]xf32>
+}
+"#,
+            error: r#"'arm_sme.fmopa_2way' op failed to verify that all of {lhs, rhs} have same type"#,
+        }
+        reject_verify fmopa_2way_reject_verify_4 {
+            input: r#"func.func @arm_sme_fmopa_2way__no_rhs_mask(%vecA: vector<[8]xf16>, %vecB: vector<[8]xf16>, %maskA : vector<[8]xi1>) -> vector<[4]x[4]xf32>
+{
+  %0 = arm_sme.fmopa_2way %vecA, %vecB masks(%maskA,) : vector<[8]xf16>, vector<[8]xf16> into vector<[4]x[4]xf32>
+  return %0 : vector<[4]x[4]xf32>
+}
+"#,
+            error: r#"'arm_sme.fmopa_2way' op failed to verify that both `lhsMask` and `rhsMask` should be provided or neither"#,
+        }
+    }
+}

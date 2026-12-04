@@ -52,3 +52,91 @@ pub struct ViewOp<'a> {
     pub sizes_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept view_accept_0 {
+            input: r#"func.func @view_empty_memref(%offset: index, %mem: memref<0xi8>) {
+
+
+  %0 = memref.view %mem[%offset][] : memref<0xi8> to memref<0x4xf32>
+
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @view_empty_memref(%arg0: index, %arg1: memref<0xi8>) {
+    %view = memref.view %arg1[%arg0][] : memref<0xi8> to memref<0x4xf32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index, memref<0xi8>) -> (), sym_name = "view_empty_memref"}> ({
+  ^bb0(%arg0: index, %arg1: memref<0xi8>):
+    %0 = "memref.view"(%arg1, %arg0) : (memref<0xi8>, index) -> memref<0x4xf32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept view_accept_1 {
+            input: r#"func.func @view_memref_as_rank0(%offset: index, %mem: memref<2xi8>) {
+
+  %memref_view_bf16 = memref.view %mem[%offset][] : memref<2xi8> to memref<bf16>
+
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @view_memref_as_rank0(%arg0: index, %arg1: memref<2xi8>) {
+    %view = memref.view %arg1[%arg0][] : memref<2xi8> to memref<bf16>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index, memref<2xi8>) -> (), sym_name = "view_memref_as_rank0"}> ({
+  ^bb0(%arg0: index, %arg1: memref<2xi8>):
+    %0 = "memref.view"(%arg1, %arg0) : (memref<2xi8>, index) -> memref<bf16>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept view_accept_2 {
+            input: r#"func.func @non_fold_view_non_zero_offset(%0: memref<128xi8>) -> memref<128xi8> {
+  %c1 = arith.constant 1 : index
+  %res = memref.view %0[%c1][] : memref<128xi8> to memref<128xi8>
+  return %res : memref<128xi8>
+}
+"#,
+            custom: r#"module {
+  func.func @non_fold_view_non_zero_offset(%arg0: memref<128xi8>) -> memref<128xi8> {
+    %c1 = arith.constant 1 : index
+    %view = memref.view %arg0[%c1][] : memref<128xi8> to memref<128xi8>
+    return %view : memref<128xi8>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<128xi8>) -> memref<128xi8>, sym_name = "non_fold_view_non_zero_offset"}> ({
+  ^bb0(%arg0: memref<128xi8>):
+    %0 = "arith.constant"() <{value = 1 : index}> : () -> index
+    %1 = "memref.view"(%arg0, %0) : (memref<128xi8>, index) -> memref<128xi8>
+    "func.return"(%1) : (memref<128xi8>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

@@ -35,3 +35,86 @@ pub struct MemorySpaceCastOp<'a> {
     pub source_ty: Type<'a>,
     pub dest: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept memory_space_cast_accept_0 {
+            input: r#"func.func @fold_trivial_memory_space_cast(%arg : memref<?xf32>) -> memref<?xf32> {
+  %0 = memref.memory_space_cast %arg : memref<?xf32> to memref<?xf32>
+  return %0 : memref<?xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @fold_trivial_memory_space_cast(%arg0: memref<?xf32>) -> memref<?xf32> {
+    %memspacecast = memref.memory_space_cast %arg0 : memref<?xf32> to memref<?xf32>
+    return %memspacecast : memref<?xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<?xf32>) -> memref<?xf32>, sym_name = "fold_trivial_memory_space_cast"}> ({
+  ^bb0(%arg0: memref<?xf32>):
+    %0 = "memref.memory_space_cast"(%arg0) : (memref<?xf32>) -> memref<?xf32>
+    "func.return"(%0) : (memref<?xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept memory_space_cast_accept_1 {
+            input: r#"func.func @memory_space_cast_non_integer_addrspace(%arg0: memref<128xi32, 3>) {
+  %cast = memref.memory_space_cast %arg0 : memref<128xi32, 3> to memref<128xi32, #gpu.address_space<workgroup>>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @memory_space_cast_non_integer_addrspace(%arg0: memref<128xi32, 3>) {
+    %memspacecast = memref.memory_space_cast %arg0 : memref<128xi32, 3> to memref<128xi32, #gpu.address_space<workgroup>>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<128xi32, 3>) -> (), sym_name = "memory_space_cast_non_integer_addrspace"}> ({
+  ^bb0(%arg0: memref<128xi32, 3>):
+    %0 = "memref.memory_space_cast"(%arg0) : (memref<128xi32, 3>) -> memref<128xi32, #gpu.address_space<workgroup>>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept memory_space_cast_accept_2 {
+            input: r#"func.func @fold_multiple_memory_space_cast(%arg : memref<?xf32>) -> memref<?xf32, 2> {
+  %0 = memref.memory_space_cast %arg : memref<?xf32> to memref<?xf32, 1>
+  %1 = memref.memory_space_cast %0 : memref<?xf32, 1> to memref<?xf32, 2>
+  return %1 : memref<?xf32, 2>
+}
+"#,
+            custom: r#"module {
+  func.func @fold_multiple_memory_space_cast(%arg0: memref<?xf32>) -> memref<?xf32, 2> {
+    %memspacecast = memref.memory_space_cast %arg0 : memref<?xf32> to memref<?xf32, 1>
+    %memspacecast_0 = memref.memory_space_cast %memspacecast : memref<?xf32, 1> to memref<?xf32, 2>
+    return %memspacecast_0 : memref<?xf32, 2>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<?xf32>) -> memref<?xf32, 2>, sym_name = "fold_multiple_memory_space_cast"}> ({
+  ^bb0(%arg0: memref<?xf32>):
+    %0 = "memref.memory_space_cast"(%arg0) : (memref<?xf32>) -> memref<?xf32, 1>
+    %1 = "memref.memory_space_cast"(%0) : (memref<?xf32, 1>) -> memref<?xf32, 2>
+    "func.return"(%1) : (memref<?xf32, 2>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

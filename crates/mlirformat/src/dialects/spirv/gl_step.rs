@@ -25,3 +25,57 @@ pub struct GLStepOp<'a> {
     pub rhs: ValueId,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept gl_step_accept_0 {
+            input: r#"func.func @step_scalar(%edge : f32, %x : f32) {
+  %2 = spirv.GL.Step %edge, %x : f32
+  return
+}
+
+func.func @step_vector(%edge : vector<3xf32>, %x : vector<3xf32>) {
+  %2 = spirv.GL.Step %edge, %x : vector<3xf32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @step_scalar(%arg0: f32, %arg1: f32) {
+    %0 = spirv.GL.Step %arg0, %arg1 : f32
+    return
+  }
+  func.func @step_vector(%arg0: vector<3xf32>, %arg1: vector<3xf32>) {
+    %0 = spirv.GL.Step %arg0, %arg1 : vector<3xf32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32, f32) -> (), sym_name = "step_scalar"}> ({
+  ^bb0(%arg2: f32, %arg3: f32):
+    %1 = "spirv.GL.Step"(%arg2, %arg3) : (f32, f32) -> f32
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<3xf32>, vector<3xf32>) -> (), sym_name = "step_vector"}> ({
+  ^bb0(%arg0: vector<3xf32>, %arg1: vector<3xf32>):
+    %0 = "spirv.GL.Step"(%arg0, %arg1) : (vector<3xf32>, vector<3xf32>) -> vector<3xf32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify gl_step_reject_verify_1 {
+            input: r#"func.func @step_invalid_type(%edge : i32, %x : i32) {
+  %0 = spirv.GL.Step %edge, %x : i32
+  return
+}
+"#,
+            error: r#"'spirv.GL.Step' op operand #0 must be 16/32/64-bit float or fixed-length vector of 16/32/64-bit float values of length 2/3/4/8/16 of ranks 1, but got 'i32'"#,
+        }
+    }
+}

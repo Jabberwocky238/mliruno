@@ -27,3 +27,49 @@ pub struct ConvertF32x4ToF4x4Op<'a> {
     #[dtype(is = i16)]
     pub dst: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept convert_f32x4_to_f4x4_accept_0 {
+            input: r#"llvm.func @convert_f32x4_to_f4x4_e2m1_rs(%src : vector<4xf32>, %rbits : i32) -> i16 {
+  %res = nvvm.convert.f32x4.to.f4x4 %src, %rbits : vector<4xf32> -> i16 (f4E2M1FN)
+  llvm.return %res : i16
+}
+
+llvm.func @convert_f32x4_to_f4x4_e2m1_rs_relu(%src : vector<4xf32>, %rbits : i32) -> i16 {
+  %res = nvvm.convert.f32x4.to.f4x4 %src, %rbits {relu = true} : vector<4xf32> -> i16 (f4E2M1FN)
+  llvm.return %res : i16
+}
+"#,
+            custom: r#"module {
+  llvm.func @convert_f32x4_to_f4x4_e2m1_rs(%arg0: vector<4xf32>, %arg1: i32) -> i16 {
+    %0 = nvvm.convert.f32x4.to.f4x4 %arg0, %arg1 : vector<4xf32> -> i16(f4E2M1FN)
+    llvm.return %0 : i16
+  }
+  llvm.func @convert_f32x4_to_f4x4_e2m1_rs_relu(%arg0: vector<4xf32>, %arg1: i32) -> i16 {
+    %0 = nvvm.convert.f32x4.to.f4x4 %arg0, %arg1 {relu = true} : vector<4xf32> -> i16(f4E2M1FN)
+    llvm.return %0 : i16
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<i16 (vector<4xf32>, i32)>, linkage = #llvm.linkage<external>, sym_name = "convert_f32x4_to_f4x4_e2m1_rs", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg2: vector<4xf32>, %arg3: i32):
+    %1 = "nvvm.convert.f32x4.to.f4x4"(%arg2, %arg3) <{dstTy = f4E2M1FN, relu = false}> : (vector<4xf32>, i32) -> i16
+    "llvm.return"(%1) : (i16) -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<i16 (vector<4xf32>, i32)>, linkage = #llvm.linkage<external>, sym_name = "convert_f32x4_to_f4x4_e2m1_rs_relu", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: vector<4xf32>, %arg1: i32):
+    %0 = "nvvm.convert.f32x4.to.f4x4"(%arg0, %arg1) <{dstTy = f4E2M1FN, relu = true}> : (vector<4xf32>, i32) -> i16
+    "llvm.return"(%0) : (i16) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

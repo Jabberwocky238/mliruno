@@ -44,3 +44,121 @@ impl crate::op::Parse for LoadOp<'_> {
         Self::owned(op, p)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept load_accept_0 {
+            input: r#"func.func @extract_from_not_constant() -> i32 {
+  %0 = spirv.Variable : !spirv.ptr<vector<3xi32>, Function>
+  %1 = spirv.Load "Function" %0 : vector<3xi32>
+  %2 = spirv.CompositeExtract %1[0 : i32] : vector<3xi32>
+  spirv.ReturnValue %2 : i32
+}
+"#,
+            custom: r#"module {
+  func.func @extract_from_not_constant() -> i32 {
+    %0 = spirv.Variable : !spirv.ptr<vector<3xi32>, Function>
+    %1 = spirv.Load "Function" %0 : vector<3xi32>
+    %2 = spirv.CompositeExtract %1[0 : i32] : vector<3xi32>
+    spirv.ReturnValue %2 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> i32, sym_name = "extract_from_not_constant"}> ({
+    %0 = "spirv.Variable"() <{storage_class = #spirv.storage_class<Function>}> : () -> !spirv.ptr<vector<3xi32>, Function>
+    %1 = "spirv.Load"(%0) : (!spirv.ptr<vector<3xi32>, Function>) -> vector<3xi32>
+    %2 = "spirv.CompositeExtract"(%1) <{indices = [0 : i32]}> : (vector<3xi32>) -> i32
+    "spirv.ReturnValue"(%2) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept load_accept_1 {
+            input: r#"func.func @image_load() -> () {
+  %0 = spirv.Variable : !spirv.ptr<!spirv.image<f32, Dim2D, NoDepth, NonArrayed, SingleSampled, NoSampler, Rgba8>, Function>
+  %1 = spirv.Load "Function" %0 : !spirv.image<f32, Dim2D, NoDepth, NonArrayed, SingleSampled, NoSampler, Rgba8>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @image_load() {
+    %0 = spirv.Variable : !spirv.ptr<!spirv.image<f32, Dim2D, NoDepth, NonArrayed, SingleSampled, NoSampler, Rgba8>, Function>
+    %1 = spirv.Load "Function" %0 : !spirv.image<f32, Dim2D, NoDepth, NonArrayed, SingleSampled, NoSampler, Rgba8>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "image_load"}> ({
+    %0 = "spirv.Variable"() <{storage_class = #spirv.storage_class<Function>}> : () -> !spirv.ptr<!spirv.image<f32, Dim2D, NoDepth, NonArrayed, SingleSampled, NoSampler, Rgba8>, Function>
+    %1 = "spirv.Load"(%0) : (!spirv.ptr<!spirv.image<f32, Dim2D, NoDepth, NonArrayed, SingleSampled, NoSampler, Rgba8>, Function>) -> !spirv.image<f32, Dim2D, NoDepth, NonArrayed, SingleSampled, NoSampler, Rgba8>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept load_accept_2 {
+            input: r#"spirv.module Logical GLSL450 {
+  spirv.GlobalVariable @foo bind(1, 0) : !spirv.ptr<i32, Input>
+}
+
+spirv.module Logical GLSL450 {
+  spirv.GlobalVariable @bar bind(1, 0) : !spirv.ptr<f32, Input>
+
+  spirv.func @use_bar() -> f32 "None" {
+    %0 = spirv.mlir.addressof @bar : !spirv.ptr<f32, Input>
+    %1 = spirv.Load "Input" %0 : f32
+    spirv.ReturnValue %1 : f32
+  }
+}
+"#,
+            custom: r#"module {
+  spirv.module Logical GLSL450 {
+    spirv.GlobalVariable @foo bind(1, 0) : !spirv.ptr<i32, Input>
+  }
+  spirv.module Logical GLSL450 {
+    spirv.GlobalVariable @bar bind(1, 0) : !spirv.ptr<f32, Input>
+    spirv.func @use_bar() -> f32 "None" {
+      %bar_addr = spirv.mlir.addressof @bar : !spirv.ptr<f32, Input>
+      %0 = spirv.Load "Input" %bar_addr : f32
+      spirv.ReturnValue %0 : f32
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.module"() <{addressing_model = #spirv.addressing_model<Logical>, memory_model = #spirv.memory_model<GLSL450>}> ({
+    "spirv.GlobalVariable"() <{binding = 0 : i32, descriptor_set = 1 : i32, sym_name = "foo", type = !spirv.ptr<i32, Input>}> : () -> ()
+  }) : () -> ()
+  "spirv.module"() <{addressing_model = #spirv.addressing_model<Logical>, memory_model = #spirv.memory_model<GLSL450>}> ({
+    "spirv.GlobalVariable"() <{binding = 0 : i32, descriptor_set = 1 : i32, sym_name = "bar", type = !spirv.ptr<f32, Input>}> : () -> ()
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = () -> f32, sym_name = "use_bar"}> ({
+      %0 = "spirv.mlir.addressof"() <{variable = @bar}> : () -> !spirv.ptr<f32, Input>
+      %1 = "spirv.Load"(%0) : (!spirv.ptr<f32, Input>) -> f32
+      "spirv.ReturnValue"(%1) : (f32) -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_parse load_reject_parse_3 {
+            input: r#"func.func @load_unknown_memory_access() -> () {
+  %0 = spirv.Variable : !spirv.ptr<f32, Function>
+  %1 = "spirv.Load"(%0) {memory_access = 0x80000000 : i32} : (!spirv.ptr<f32, Function>) -> (f32)
+  return
+}
+"#,
+            error: r#"'spirv.Load' op attribute 'memory_access' failed to satisfy constraint: valid SPIR-V MemoryAccess"#,
+        }
+    }
+}

@@ -42,3 +42,110 @@ pub struct FuncOp<'a> {
     pub res_attrs: Option<Attribute<'a>>,
     pub body: RegionId,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept func_accept_0 {
+            input: r#"async.func @async_func_empty() -> !async.token {
+  return
+}
+"#,
+            custom: r#"module {
+  async.func @async_func_empty() -> !async.token {
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "async.func"() <{function_type = () -> !async.token, sym_name = "async_func_empty"}> ({
+    "async.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept func_accept_1 {
+            input: r#"async.func @async_func_await(%arg0: f32, %arg1: !async.value<f32>)
+              -> !async.token {
+  %0 = async.await %arg1 : !async.value<f32>
+  return
+}
+"#,
+            custom: r#"module {
+  async.func @async_func_await(%arg0: f32, %arg1: !async.value<f32>) -> !async.token {
+    %0 = await %arg1 : !async.value<f32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "async.func"() <{function_type = (f32, !async.value<f32>) -> !async.token, sym_name = "async_func_await"}> ({
+  ^bb0(%arg0: f32, %arg1: !async.value<f32>):
+    %0 = "async.await"(%arg1) : (!async.value<f32>) -> f32
+    "async.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept func_accept_2 {
+            input: r#"async.func @execute_in_async_func(%arg0: f32, %arg1: memref<1xf32>)
+             -> !async.token {
+  %token = async.execute {
+    %c0 = arith.constant 0 : index
+    memref.store %arg0, %arg1[%c0] : memref<1xf32>
+    async.yield
+  }
+  async.await %token : !async.token
+  return
+}
+"#,
+            custom: r#"module {
+  async.func @execute_in_async_func(%arg0: f32, %arg1: memref<1xf32>) -> !async.token {
+    %token = execute {
+      %c0 = arith.constant 0 : index
+      memref.store %arg0, %arg1[%c0] : memref<1xf32>
+      async.yield
+    }
+    await %token : !async.token
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "async.func"() <{function_type = (f32, memref<1xf32>) -> !async.token, sym_name = "execute_in_async_func"}> ({
+  ^bb0(%arg0: f32, %arg1: memref<1xf32>):
+    %0 = "async.execute"() <{operandSegmentSizes = array<i32: 0, 0>}> ({
+      %1 = "arith.constant"() <{value = 0 : index}> : () -> index
+      "memref.store"(%arg0, %arg1, %1) : (f32, memref<1xf32>, index) -> ()
+      "async.yield"() : () -> ()
+    }) : () -> !async.token
+    "async.await"(%0) : (!async.token) -> ()
+    "async.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify func_reject_verify_3 {
+            input: r#"async.func @wrong_async_func_void_result_type(%arg0: f32) {
+  return
+}
+"#,
+            error: r#"'async.func' op result is expected to be at least of size 1, but got 0"#,
+        }
+        reject_verify func_reject_verify_4 {
+            input: r#"async.func @wrong_async_func_result_type(%arg0: f32) -> f32 {
+  return %arg0 : f32
+}
+"#,
+            error: r#"'async.func' op result type must be async value type or async token type, but got 'f32'"#,
+        }
+    }
+}

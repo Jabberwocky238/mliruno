@@ -68,3 +68,91 @@ pub struct MaskOp<'a> {
     pub passthru_ty: Vec<Type<'a>>,
     pub results: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept mask_accept_0 {
+            input: r#"func.func @empty_vector_mask(%mask : vector<8xi1>) {
+  vector.mask %mask { } : vector<8xi1>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @empty_vector_mask(%arg0: vector<8xi1>) {
+    vector.mask %arg0 { vector.yield } : vector<8xi1>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<8xi1>) -> (), sym_name = "empty_vector_mask"}> ({
+  ^bb0(%arg0: vector<8xi1>):
+    "vector.mask"(%arg0) ({
+      "vector.yield"() : () -> ()
+    }) : (vector<8xi1>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept mask_accept_1 {
+            input: r#"func.func @masked_reduce_or_i8(%arg0: vector<32xi8>, %mask : vector<32xi1>) -> i8 {
+  %0 = vector.mask %mask { vector.reduction <or>, %arg0 : vector<32xi8> into i8 } : vector<32xi1> -> i8
+  return %0 : i8
+}
+"#,
+            custom: r#"module {
+  func.func @masked_reduce_or_i8(%arg0: vector<32xi8>, %arg1: vector<32xi1>) -> i8 {
+    %0 = vector.mask %arg1 { vector.reduction <or>, %arg0 : vector<32xi8> into i8 } : vector<32xi1> -> i8
+    return %0 : i8
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<32xi8>, vector<32xi1>) -> i8, sym_name = "masked_reduce_or_i8"}> ({
+  ^bb0(%arg0: vector<32xi8>, %arg1: vector<32xi1>):
+    %0 = "vector.mask"(%arg1) ({
+      %1 = "vector.reduction"(%arg0) <{fastmath = #arith.fastmath<none>, kind = #vector.kind<or>}> : (vector<32xi8>) -> i8
+      "vector.yield"(%1) : (i8) -> ()
+    }) : (vector<32xi1>) -> i8
+    "func.return"(%0) : (i8) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept mask_accept_2 {
+            input: r#"func.func @masked_reduce_add_i8(%arg0: vector<32xi8>, %mask : vector<32xi1>) -> i8 {
+  %0 = vector.mask %mask { vector.reduction <add>, %arg0 : vector<32xi8> into i8 } : vector<32xi1> -> i8
+  return %0 : i8
+}
+"#,
+            custom: r#"module {
+  func.func @masked_reduce_add_i8(%arg0: vector<32xi8>, %arg1: vector<32xi1>) -> i8 {
+    %0 = vector.mask %arg1 { vector.reduction <add>, %arg0 : vector<32xi8> into i8 } : vector<32xi1> -> i8
+    return %0 : i8
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<32xi8>, vector<32xi1>) -> i8, sym_name = "masked_reduce_add_i8"}> ({
+  ^bb0(%arg0: vector<32xi8>, %arg1: vector<32xi1>):
+    %0 = "vector.mask"(%arg1) ({
+      %1 = "vector.reduction"(%arg0) <{fastmath = #arith.fastmath<none>, kind = #vector.kind<add>}> : (vector<32xi8>) -> i8
+      "vector.yield"(%1) : (i8) -> ()
+    }) : (vector<32xi1>) -> i8
+    "func.return"(%0) : (i8) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

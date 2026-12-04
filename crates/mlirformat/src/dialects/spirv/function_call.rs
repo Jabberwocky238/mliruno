@@ -32,3 +32,142 @@ pub struct FunctionCallOp<'a> {
     pub arguments_ty: Vec<Type<'a>>,
     pub return_value: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept functioncall_accept_0 {
+            input: r#"spirv.func @callee() "None" {
+  spirv.Return
+}
+
+func.func @caller() {
+  spirv.FunctionCall @callee() : () -> ()
+  spirv.Return
+}
+"#,
+            custom: r#"module {
+  spirv.func @callee() "None" {
+    spirv.Return
+  }
+  func.func @caller() {
+    spirv.FunctionCall @callee() : () -> ()
+    spirv.Return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = () -> (), sym_name = "callee"}> ({
+    "spirv.Return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = () -> (), sym_name = "caller"}> ({
+    "spirv.FunctionCall"() <{callee = @callee}> : () -> ()
+    "spirv.Return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept functioncall_accept_1 {
+            input: r#"spirv.module Logical GLSL450 {
+  spirv.func @callee() -> () "None" {
+    spirv.Kill
+  }
+
+  spirv.func @do_not_inline_kill() -> () "None" {
+    spirv.FunctionCall @callee() : () -> ()
+    spirv.Return
+  }
+}
+"#,
+            custom: r#"module {
+  spirv.module Logical GLSL450 {
+    spirv.func @callee() "None" {
+      spirv.Kill
+    }
+    spirv.func @do_not_inline_kill() "None" {
+      spirv.FunctionCall @callee() : () -> ()
+      spirv.Return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.module"() <{addressing_model = #spirv.addressing_model<Logical>, memory_model = #spirv.memory_model<GLSL450>}> ({
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = () -> (), sym_name = "callee"}> ({
+      "spirv.Kill"() : () -> ()
+    }) : () -> ()
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = () -> (), sym_name = "do_not_inline_kill"}> ({
+      "spirv.FunctionCall"() <{callee = @callee}> : () -> ()
+      "spirv.Return"() : () -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept functioncall_accept_2 {
+            input: r#"spirv.module Logical GLSL450 {
+  spirv.func @callee() "None" {
+    spirv.Return
+  }
+
+  spirv.func @calling_single_block_ret_func() "None" {
+    spirv.FunctionCall @callee() : () -> ()
+    spirv.Return
+  }
+}
+"#,
+            custom: r#"module {
+  spirv.module Logical GLSL450 {
+    spirv.func @callee() "None" {
+      spirv.Return
+    }
+    spirv.func @calling_single_block_ret_func() "None" {
+      spirv.FunctionCall @callee() : () -> ()
+      spirv.Return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.module"() <{addressing_model = #spirv.addressing_model<Logical>, memory_model = #spirv.memory_model<GLSL450>}> ({
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = () -> (), sym_name = "callee"}> ({
+      "spirv.Return"() : () -> ()
+    }) : () -> ()
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = () -> (), sym_name = "calling_single_block_ret_func"}> ({
+      "spirv.FunctionCall"() <{callee = @callee}> : () -> ()
+      "spirv.Return"() : () -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify functioncall_reject_verify_3 {
+            input: r#"spirv.module Logical GLSL450 {
+  spirv.func @f_type_mismatch(%arg0 : i32, %arg1 : i32) -> () "None" {
+    spirv.FunctionCall @f_type_mismatch(%arg0) : (i32) -> ()
+    spirv.Return
+  }
+}
+"#,
+            error: r#"'spirv.FunctionCall' op has incorrect number of operands for callee: expected 2, but provided 1"#,
+        }
+        reject_verify functioncall_reject_verify_4 {
+            input: r#"spirv.module Logical GLSL450 {
+  spirv.func @f_foo(%arg0 : i32, %arg1 : i32) -> i32 "None" {
+    %0 = spirv.FunctionCall @f_undefined(%arg0, %arg0) : (i32, i32) -> i32
+    spirv.ReturnValue %0: i32
+  }
+}
+"#,
+            error: r#"'spirv.FunctionCall' op callee function 'f_undefined' not found in nearest symbol table"#,
+        }
+    }
+}

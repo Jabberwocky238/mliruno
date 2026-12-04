@@ -10,3 +10,108 @@ pub struct SubI<'a> {
     pub overflow_flags: Option<Attribute<'a>>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept subi_accept_0 {
+            input: r#"func.func @dup_subs(%x: i32, %y: i32) -> i32 {
+
+
+  %a = arith.subi %x, %y : i32
+  %b = arith.subi %x, %y : i32
+  %c = arith.subi %a, %b : i32
+  return %c : i32
+}
+"#,
+            custom: r#"module {
+  func.func @dup_subs(%arg0: i32, %arg1: i32) -> i32 {
+    %0 = arith.subi %arg0, %arg1 : i32
+    %1 = arith.subi %arg0, %arg1 : i32
+    %2 = arith.subi %0, %1 : i32
+    return %2 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32, i32) -> i32, sym_name = "dup_subs"}> ({
+  ^bb0(%arg0: i32, %arg1: i32):
+    %0 = "arith.subi"(%arg0, %arg1) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+    %1 = "arith.subi"(%arg0, %arg1) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+    %2 = "arith.subi"(%0, %1) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+    "func.return"(%2) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept subi_accept_1 {
+            input: r#"func.func @arith_integer_ops(%arg0: i32, %arg1: i32) {
+  %0 = arith.addi %arg0, %arg1 : i32
+  %1 = arith.subi %arg0, %arg1 : i32
+  %2 = arith.muli %arg0, %arg1 : i32
+
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @arith_integer_ops(%arg0: i32, %arg1: i32) {
+    %0 = arith.addi %arg0, %arg1 : i32
+    %1 = arith.subi %arg0, %arg1 : i32
+    %2 = arith.muli %arg0, %arg1 : i32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32, i32) -> (), sym_name = "arith_integer_ops"}> ({
+  ^bb0(%arg0: i32, %arg1: i32):
+    %0 = "arith.addi"(%arg0, %arg1) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+    %1 = "arith.subi"(%arg0, %arg1) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+    %2 = "arith.muli"(%arg0, %arg1) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept subi_accept_2 {
+            input: r#"func.func @cascade(%x: i32, %y: i32) -> i32 {
+
+  %a = arith.subi %x, %y : i32
+  %b = arith.subi %x, %y : i32
+  %c = arith.subi %a, %b : i32
+  %d = arith.addi %c, %y : i32
+  return %d : i32
+}
+"#,
+            custom: r#"module {
+  func.func @cascade(%arg0: i32, %arg1: i32) -> i32 {
+    %0 = arith.subi %arg0, %arg1 : i32
+    %1 = arith.subi %arg0, %arg1 : i32
+    %2 = arith.subi %0, %1 : i32
+    %3 = arith.addi %2, %arg1 : i32
+    return %3 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32, i32) -> i32, sym_name = "cascade"}> ({
+  ^bb0(%arg0: i32, %arg1: i32):
+    %0 = "arith.subi"(%arg0, %arg1) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+    %1 = "arith.subi"(%arg0, %arg1) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+    %2 = "arith.subi"(%0, %1) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+    %3 = "arith.addi"(%2, %arg1) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+    "func.return"(%3) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

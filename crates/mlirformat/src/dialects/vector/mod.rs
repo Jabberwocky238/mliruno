@@ -113,3 +113,224 @@ pub use r#yield::*;
     materializer
 )]
 pub struct VectorDialect;
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept vector_combined_0 {
+            input: r#"func.func @vector_reduction(%laneid: index, %m0: memref<4x2x32xf32>, %m1: memref<f32>) {
+  %c0 = arith.constant 0: index
+  %f0 = arith.constant 0.0: f32
+  gpu.warp_execute_on_lane_0(%laneid)[32] {
+    %0 = vector.transfer_read %m0[%c0, %c0, %c0], %f0 {in_bounds = [true]} : memref<4x2x32xf32>, vector<32xf32>
+    %1 = vector.transfer_read %m1[], %f0 : memref<f32>, vector<f32>
+    %2 = vector.extract %1[] : f32 from vector<f32>
+    %3 = vector.reduction <add>, %0 : vector<32xf32> into f32
+    %4 = arith.addf %3, %2 : f32
+    %5 = vector.broadcast %4 : f32 to vector<f32>
+    vector.transfer_write %5, %m1[] : vector<f32>, memref<f32>
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @vector_reduction(%arg0: index, %arg1: memref<4x2x32xf32>, %arg2: memref<f32>) {
+    %c0 = arith.constant 0 : index
+    %cst = arith.constant 0.000000e+00 : f32
+    gpu.warp_execute_on_lane_0(%arg0)[32] {
+      %0 = vector.transfer_read %arg1[%c0, %c0, %c0], %cst {in_bounds = [true]} : memref<4x2x32xf32>, vector<32xf32>
+      %1 = vector.transfer_read %arg2[], %cst : memref<f32>, vector<f32>
+      %2 = vector.extract %1[] : f32 from vector<f32>
+      %3 = vector.reduction <add>, %0 : vector<32xf32> into f32
+      %4 = arith.addf %3, %2 : f32
+      %5 = vector.broadcast %4 : f32 to vector<f32>
+      vector.transfer_write %5, %arg2[] : vector<f32>, memref<f32>
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2) -> (d2)>
+#map1 = affine_map<() -> ()>
+"builtin.module"() ({
+  "func.func"() <{function_type = (index, memref<4x2x32xf32>, memref<f32>) -> (), sym_name = "vector_reduction"}> ({
+  ^bb0(%arg0: index, %arg1: memref<4x2x32xf32>, %arg2: memref<f32>):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+    "gpu.warp_execute_on_lane_0"(%arg0) <{warp_size = 32 : i64}> ({
+      %2 = "vector.transfer_read"(%arg1, %0, %0, %0, %1) <{in_bounds = [true], operandSegmentSizes = array<i32: 1, 3, 1, 0>, permutation_map = #map}> : (memref<4x2x32xf32>, index, index, index, f32) -> vector<32xf32>
+      %3 = "vector.transfer_read"(%arg2, %1) <{in_bounds = [], operandSegmentSizes = array<i32: 1, 0, 1, 0>, permutation_map = #map1}> : (memref<f32>, f32) -> vector<f32>
+      %4 = "vector.extract"(%3) <{static_position = array<i64>}> : (vector<f32>) -> f32
+      %5 = "vector.reduction"(%2) <{fastmath = #arith.fastmath<none>, kind = #vector.kind<add>}> : (vector<32xf32>) -> f32
+      %6 = "arith.addf"(%5, %4) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %7 = "vector.broadcast"(%6) : (f32) -> vector<f32>
+      "vector.transfer_write"(%7, %arg2) <{in_bounds = [], operandSegmentSizes = array<i32: 1, 1, 0, 0>, permutation_map = #map1}> : (vector<f32>, memref<f32>) -> ()
+      "gpu.yield"() : () -> ()
+    }) : (index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept vector_combined_1 {
+            input: r#"func.func @entry() {
+  %c0 = arith.constant 0 : index
+  %c1 = arith.constant 1 : index
+  %c1_i32 = arith.constant 1 : i32
+
+  %svl_s = arm_sme.streaming_vl <word>
+
+  %mem1 = memref.alloca(%svl_s, %svl_s) : memref<?x?xi32>
+
+  %init_0 = arith.constant 0 : i32
+  scf.for %i = %c0 to %svl_s step %c1 iter_args(%val = %init_0) -> (i32) {
+    %splat_val = vector.broadcast %val : i32 to vector<[4]xi32>
+    vector.store %splat_val, %mem1[%i, %c0] : memref<?x?xi32>, vector<[4]xi32>
+    %val_next = arith.addi %val, %c1_i32 : i32
+    scf.yield %val_next : i32
+  }
+
+  %tile = vector.load %mem1[%c0, %c0] : memref<?x?xi32>, vector<[4]x[4]xi32>
+
+  %transposed_tile = vector.transpose %tile, [1, 0] : vector<[4]x[4]xi32> to vector<[4]x[4]xi32>
+
+  vector.print str "TILE BEGIN\n"
+  vector.print %tile : vector<[4]x[4]xi32>
+  vector.print str "TILE END\n"
+
+  vector.print str "TILE BEGIN\n"
+  vector.print %transposed_tile : vector<[4]x[4]xi32>
+  vector.print str "TILE END\n"
+
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @entry() {
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c1_i32 = arith.constant 1 : i32
+    %0 = arm_sme.streaming_vl <word>
+    %alloca = memref.alloca(%0, %0) : memref<?x?xi32>
+    %c0_i32 = arith.constant 0 : i32
+    %1 = scf.for %arg0 = %c0 to %0 step %c1 iter_args(%arg1 = %c0_i32) -> (i32) {
+      %4 = vector.broadcast %arg1 : i32 to vector<[4]xi32>
+      vector.store %4, %alloca[%arg0, %c0] : memref<?x?xi32>, vector<[4]xi32>
+      %5 = arith.addi %arg1, %c1_i32 : i32
+      scf.yield %5 : i32
+    }
+    %2 = vector.load %alloca[%c0, %c0] : memref<?x?xi32>, vector<[4]x[4]xi32>
+    %3 = vector.transpose %2, [1, 0] : vector<[4]x[4]xi32> to vector<[4]x[4]xi32>
+    vector.print str "TILE BEGIN\0A"
+    vector.print %2 : vector<[4]x[4]xi32>
+    vector.print str "TILE END\0A"
+    vector.print str "TILE BEGIN\0A"
+    vector.print %3 : vector<[4]x[4]xi32>
+    vector.print str "TILE END\0A"
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "entry"}> ({
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "arith.constant"() <{value = 1 : index}> : () -> index
+    %2 = "arith.constant"() <{value = 1 : i32}> : () -> i32
+    %3 = "arm_sme.streaming_vl"() <{type_size = #arm_sme.type_size<word>}> : () -> index
+    %4 = "memref.alloca"(%3, %3) <{operandSegmentSizes = array<i32: 2, 0>}> : (index, index) -> memref<?x?xi32>
+    %5 = "arith.constant"() <{value = 0 : i32}> : () -> i32
+    %6 = "scf.for"(%0, %3, %1, %5) ({
+    ^bb0(%arg0: index, %arg1: i32):
+      %9 = "vector.broadcast"(%arg1) : (i32) -> vector<[4]xi32>
+      "vector.store"(%9, %4, %arg0, %0) : (vector<[4]xi32>, memref<?x?xi32>, index, index) -> ()
+      %10 = "arith.addi"(%arg1, %2) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      "scf.yield"(%10) : (i32) -> ()
+    }) : (index, index, index, i32) -> i32
+    %7 = "vector.load"(%4, %0, %0) : (memref<?x?xi32>, index, index) -> vector<[4]x[4]xi32>
+    %8 = "vector.transpose"(%7) <{permutation = array<i64: 1, 0>}> : (vector<[4]x[4]xi32>) -> vector<[4]x[4]xi32>
+    "vector.print"() <{punctuation = #vector.punctuation<newline>, stringLiteral = "TILE BEGIN\0A"}> : () -> ()
+    "vector.print"(%7) <{punctuation = #vector.punctuation<newline>}> : (vector<[4]x[4]xi32>) -> ()
+    "vector.print"() <{punctuation = #vector.punctuation<newline>, stringLiteral = "TILE END\0A"}> : () -> ()
+    "vector.print"() <{punctuation = #vector.punctuation<newline>, stringLiteral = "TILE BEGIN\0A"}> : () -> ()
+    "vector.print"(%8) <{punctuation = #vector.punctuation<newline>}> : (vector<[4]x[4]xi32>) -> ()
+    "vector.print"() <{punctuation = #vector.punctuation<newline>, stringLiteral = "TILE END\0A"}> : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept vector_combined_2 {
+            input: r#"func.func @vector_gather(%arg0: tensor<64xf32>, %arg1: tensor<3xf32>) -> tensor<3xf32> {
+  %c0 = arith.constant 0 : index
+  %cst = arith.constant 0.000000e+00 : f32
+  %c3 = arith.constant 3 : index
+  %0 = vector.create_mask %c3 : vector<4xi1>
+  %1 = vector.mask %0 { vector.transfer_read %arg1[%c0], %cst {in_bounds = [true]} : tensor<3xf32>, vector<4xf32> } : vector<4xi1> -> vector<4xf32>
+  %cst_0 = arith.constant dense<[0, 1, 2, 3]> : vector<4xindex>
+  %cst_1 = arith.constant dense<true> : vector<4xi1>
+  %cst_2 = arith.constant dense<0.000000e+00> : vector<4xf32>
+  %c0_3 = arith.constant 0 : index
+  %2 = vector.mask %0 { vector.gather %arg0[%c0_3] [%cst_0], %cst_1, %cst_2 : tensor<64xf32>, vector<4xindex>, vector<4xi1>, vector<4xf32> into vector<4xf32> } : vector<4xi1> -> vector<4xf32>
+  %c0_4 = arith.constant 0 : index
+  %3 = vector.mask %0 { vector.transfer_write %2, %arg1[%c0_4] {in_bounds = [true]} : vector<4xf32>, tensor<3xf32> } : vector<4xi1> -> tensor<3xf32>
+  return %3 : tensor<3xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @vector_gather(%arg0: tensor<64xf32>, %arg1: tensor<3xf32>) -> tensor<3xf32> {
+    %c0 = arith.constant 0 : index
+    %cst = arith.constant 0.000000e+00 : f32
+    %c3 = arith.constant 3 : index
+    %0 = vector.create_mask %c3 : vector<4xi1>
+    %1 = vector.mask %0 { vector.transfer_read %arg1[%c0], %cst {in_bounds = [true]} : tensor<3xf32>, vector<4xf32> } : vector<4xi1> -> vector<4xf32>
+    %cst_0 = arith.constant dense<[0, 1, 2, 3]> : vector<4xindex>
+    %cst_1 = arith.constant dense<true> : vector<4xi1>
+    %cst_2 = arith.constant dense<0.000000e+00> : vector<4xf32>
+    %c0_3 = arith.constant 0 : index
+    %2 = vector.mask %0 { vector.gather %arg0[%c0_3] [%cst_0], %cst_1, %cst_2 : tensor<64xf32>, vector<4xindex>, vector<4xi1>, vector<4xf32> into vector<4xf32> } : vector<4xi1> -> vector<4xf32>
+    %c0_4 = arith.constant 0 : index
+    %3 = vector.mask %0 { vector.transfer_write %2, %arg1[%c0_4] {in_bounds = [true]} : vector<4xf32>, tensor<3xf32> } : vector<4xi1> -> tensor<3xf32>
+    return %3 : tensor<3xf32>
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0) -> (d0)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<64xf32>, tensor<3xf32>) -> tensor<3xf32>, sym_name = "vector_gather"}> ({
+  ^bb0(%arg0: tensor<64xf32>, %arg1: tensor<3xf32>):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+    %2 = "arith.constant"() <{value = 3 : index}> : () -> index
+    %3 = "vector.create_mask"(%2) : (index) -> vector<4xi1>
+    %4 = "vector.mask"(%3) ({
+      %14 = "vector.transfer_read"(%arg1, %0, %1) <{in_bounds = [true], operandSegmentSizes = array<i32: 1, 1, 1, 0>, permutation_map = #map}> : (tensor<3xf32>, index, f32) -> vector<4xf32>
+      "vector.yield"(%14) : (vector<4xf32>) -> ()
+    }) : (vector<4xi1>) -> vector<4xf32>
+    %5 = "arith.constant"() <{value = dense<[0, 1, 2, 3]> : vector<4xindex>}> : () -> vector<4xindex>
+    %6 = "arith.constant"() <{value = dense<true> : vector<4xi1>}> : () -> vector<4xi1>
+    %7 = "arith.constant"() <{value = dense<0.000000e+00> : vector<4xf32>}> : () -> vector<4xf32>
+    %8 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %9 = "vector.mask"(%3) ({
+      %13 = "vector.gather"(%arg0, %8, %5, %6, %7) : (tensor<64xf32>, index, vector<4xindex>, vector<4xi1>, vector<4xf32>) -> vector<4xf32>
+      "vector.yield"(%13) : (vector<4xf32>) -> ()
+    }) : (vector<4xi1>) -> vector<4xf32>
+    %10 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %11 = "vector.mask"(%3) ({
+      %12 = "vector.transfer_write"(%9, %arg1, %10) <{in_bounds = [true], operandSegmentSizes = array<i32: 1, 1, 1, 0>, permutation_map = #map}> : (vector<4xf32>, tensor<3xf32>, index) -> tensor<3xf32>
+      "vector.yield"(%12) : (tensor<3xf32>) -> ()
+    }) : (vector<4xi1>) -> tensor<3xf32>
+    "func.return"(%11) : (tensor<3xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

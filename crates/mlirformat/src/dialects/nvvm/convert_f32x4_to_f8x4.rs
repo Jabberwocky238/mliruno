@@ -26,3 +26,87 @@ pub struct ConvertF32x4ToF8x4Op<'a> {
     pub rbits_ty: Type<'a>,
     pub dst: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept convert_f32x4_to_f8x4_accept_0 {
+            input: r#"llvm.func @convert_f32x4_to_f8x4_e5m2_rs(%src : vector<4xf32>, %rbits : i32) -> vector<4xi8> {
+  %res = nvvm.convert.f32x4.to.f8x4 %src, %rbits : vector<4xf32> -> vector<4xi8> (f8E5M2)
+  llvm.return %res : vector<4xi8>
+}
+
+llvm.func @convert_f32x4_to_f8x4_e5m2_rs_relu(%src : vector<4xf32>, %rbits : i32) -> vector<4xi8> {
+  %res = nvvm.convert.f32x4.to.f8x4 %src, %rbits {relu = true} : vector<4xf32> -> vector<4xi8> (f8E5M2)
+  llvm.return %res : vector<4xi8>
+}
+"#,
+            custom: r#"module {
+  llvm.func @convert_f32x4_to_f8x4_e5m2_rs(%arg0: vector<4xf32>, %arg1: i32) -> vector<4xi8> {
+    %0 = nvvm.convert.f32x4.to.f8x4 %arg0, %arg1 : vector<4xf32> -> vector<4xi8>(f8E5M2)
+    llvm.return %0 : vector<4xi8>
+  }
+  llvm.func @convert_f32x4_to_f8x4_e5m2_rs_relu(%arg0: vector<4xf32>, %arg1: i32) -> vector<4xi8> {
+    %0 = nvvm.convert.f32x4.to.f8x4 %arg0, %arg1 {relu = true} : vector<4xf32> -> vector<4xi8>(f8E5M2)
+    llvm.return %0 : vector<4xi8>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<vector<4xi8> (vector<4xf32>, i32)>, linkage = #llvm.linkage<external>, sym_name = "convert_f32x4_to_f8x4_e5m2_rs", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg2: vector<4xf32>, %arg3: i32):
+    %1 = "nvvm.convert.f32x4.to.f8x4"(%arg2, %arg3) <{dstTy = f8E5M2, relu = false}> : (vector<4xf32>, i32) -> vector<4xi8>
+    "llvm.return"(%1) : (vector<4xi8>) -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<vector<4xi8> (vector<4xf32>, i32)>, linkage = #llvm.linkage<external>, sym_name = "convert_f32x4_to_f8x4_e5m2_rs_relu", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: vector<4xf32>, %arg1: i32):
+    %0 = "nvvm.convert.f32x4.to.f8x4"(%arg0, %arg1) <{dstTy = f8E5M2, relu = true}> : (vector<4xf32>, i32) -> vector<4xi8>
+    "llvm.return"(%0) : (vector<4xi8>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept convert_f32x4_to_f8x4_accept_1 {
+            input: r#"llvm.func @convert_f32x4_to_f8x4_e4m3_rs(%src : vector<4xf32>, %rbits : i32) -> vector<4xi8> {
+  %res = nvvm.convert.f32x4.to.f8x4 %src, %rbits : vector<4xf32> -> vector<4xi8> (f8E4M3FN)
+  llvm.return %res : vector<4xi8>
+}
+
+llvm.func @convert_f32x4_to_f8x4_e4m3_rs_relu(%src : vector<4xf32>, %rbits : i32) -> vector<4xi8> {
+  %res = nvvm.convert.f32x4.to.f8x4 %src, %rbits {relu = true} : vector<4xf32> -> vector<4xi8> (f8E4M3FN)
+  llvm.return %res : vector<4xi8>
+}
+"#,
+            custom: r#"module {
+  llvm.func @convert_f32x4_to_f8x4_e4m3_rs(%arg0: vector<4xf32>, %arg1: i32) -> vector<4xi8> {
+    %0 = nvvm.convert.f32x4.to.f8x4 %arg0, %arg1 : vector<4xf32> -> vector<4xi8>(f8E4M3FN)
+    llvm.return %0 : vector<4xi8>
+  }
+  llvm.func @convert_f32x4_to_f8x4_e4m3_rs_relu(%arg0: vector<4xf32>, %arg1: i32) -> vector<4xi8> {
+    %0 = nvvm.convert.f32x4.to.f8x4 %arg0, %arg1 {relu = true} : vector<4xf32> -> vector<4xi8>(f8E4M3FN)
+    llvm.return %0 : vector<4xi8>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<vector<4xi8> (vector<4xf32>, i32)>, linkage = #llvm.linkage<external>, sym_name = "convert_f32x4_to_f8x4_e4m3_rs", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg2: vector<4xf32>, %arg3: i32):
+    %1 = "nvvm.convert.f32x4.to.f8x4"(%arg2, %arg3) <{dstTy = f8E4M3FN, relu = false}> : (vector<4xf32>, i32) -> vector<4xi8>
+    "llvm.return"(%1) : (vector<4xi8>) -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<vector<4xi8> (vector<4xf32>, i32)>, linkage = #llvm.linkage<external>, sym_name = "convert_f32x4_to_f8x4_e4m3_rs_relu", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: vector<4xf32>, %arg1: i32):
+    %0 = "nvvm.convert.f32x4.to.f8x4"(%arg0, %arg1) <{dstTy = f8E4M3FN, relu = true}> : (vector<4xf32>, i32) -> vector<4xi8>
+    "llvm.return"(%0) : (vector<4xi8>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

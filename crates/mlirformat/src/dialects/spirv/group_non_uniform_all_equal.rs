@@ -36,3 +36,67 @@ pub struct GroupNonUniformAllEqualOp<'a> {
     #[dtype(is = i1)]
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept groupnonuniformallequal_accept_0 {
+            input: r#"func.func @group_non_uniform_all_equal(%value: f32) -> i1 {
+  %0 = spirv.GroupNonUniformAllEqual <Subgroup> %value : f32, i1
+  return %0: i1
+}
+"#,
+            custom: r#"module {
+  func.func @group_non_uniform_all_equal(%arg0: f32) -> i1 {
+    %0 = spirv.GroupNonUniformAllEqual <Subgroup> %arg0 : f32, i1
+    return %0 : i1
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32) -> i1, sym_name = "group_non_uniform_all_equal"}> ({
+  ^bb0(%arg0: f32):
+    %0 = "spirv.GroupNonUniformAllEqual"(%arg0) <{execution_scope = #spirv.scope<Subgroup>}> : (f32) -> i1
+    "func.return"(%0) : (i1) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept groupnonuniformallequal_accept_1 {
+            input: r#"func.func @group_non_uniform_all_equal(%value: vector<4xi32>) -> i1 {
+  %0 = spirv.GroupNonUniformAllEqual <Subgroup> %value : vector<4xi32>, i1
+  return %0: i1
+}
+"#,
+            custom: r#"module {
+  func.func @group_non_uniform_all_equal(%arg0: vector<4xi32>) -> i1 {
+    %0 = spirv.GroupNonUniformAllEqual <Subgroup> %arg0 : vector<4xi32>, i1
+    return %0 : i1
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<4xi32>) -> i1, sym_name = "group_non_uniform_all_equal"}> ({
+  ^bb0(%arg0: vector<4xi32>):
+    %0 = "spirv.GroupNonUniformAllEqual"(%arg0) <{execution_scope = #spirv.scope<Subgroup>}> : (vector<4xi32>) -> i1
+    "func.return"(%0) : (i1) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify groupnonuniformallequal_reject_verify_2 {
+            input: r#"func.func @group_non_uniform_all_equal(%value: f32) -> i1 {
+  %0 = spirv.GroupNonUniformAllEqual <Device> %value : f32, i1
+  return %0: i1
+}
+"#,
+            error: r#"'spirv.GroupNonUniformAllEqual' op failed to verify that execution_scope must be 'Subgroup'"#,
+        }
+    }
+}

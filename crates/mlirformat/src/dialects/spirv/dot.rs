@@ -22,3 +22,75 @@ pub struct DotOp<'a> {
     pub vector1_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept dot_accept_0 {
+            input: r#"func.func @dot(%arg0: vector<4xf32>, %arg1: vector<4xf32>) -> f32 {
+  %0 = spirv.Dot %arg0, %arg1 : vector<4xf32> -> f32
+  return %0 : f32
+}
+"#,
+            custom: r#"module {
+  func.func @dot(%arg0: vector<4xf32>, %arg1: vector<4xf32>) -> f32 {
+    %0 = spirv.Dot %arg0, %arg1 : vector<4xf32> -> f32
+    return %0 : f32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<4xf32>, vector<4xf32>) -> f32, sym_name = "dot"}> ({
+  ^bb0(%arg0: vector<4xf32>, %arg1: vector<4xf32>):
+    %0 = "spirv.Dot"(%arg0, %arg1) : (vector<4xf32>, vector<4xf32>) -> f32
+    "func.return"(%0) : (f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept dot_accept_1 {
+            input: r#"func.func @dot_bf16(%arg0: vector<4xbf16>, %arg1: vector<4xbf16>) -> bf16 {
+  %0 = spirv.Dot %arg0, %arg1 : vector<4xbf16> -> bf16
+  return %0 : bf16
+}
+"#,
+            custom: r#"module {
+  func.func @dot_bf16(%arg0: vector<4xbf16>, %arg1: vector<4xbf16>) -> bf16 {
+    %0 = spirv.Dot %arg0, %arg1 : vector<4xbf16> -> bf16
+    return %0 : bf16
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<4xbf16>, vector<4xbf16>) -> bf16, sym_name = "dot_bf16"}> ({
+  ^bb0(%arg0: vector<4xbf16>, %arg1: vector<4xbf16>):
+    %0 = "spirv.Dot"(%arg0, %arg1) : (vector<4xbf16>, vector<4xbf16>) -> bf16
+    "func.return"(%0) : (bf16) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify dot_reject_verify_2 {
+            input: r#"func.func @dot(%arg0: vector<4xf32>, %arg1: vector<4xf32>) -> f16 {
+  %0 = spirv.Dot %arg0, %arg1 : vector<4xf32> -> f16
+  return %0 : f16
+}
+"#,
+            error: r#"'spirv.Dot' op failed to verify that all of {vector1, result} have same element type"#,
+        }
+        reject_verify dot_reject_verify_3 {
+            input: r#"func.func @dot(%arg0: vector<4xi32>, %arg1: vector<4xi32>) -> i32 {
+  %0 = spirv.Dot %arg0, %arg1 : vector<4xi32> -> i32
+  return %0 : i32
+}
+"#,
+            error: r#"'spirv.Dot' op operand #0 must be vector of 16/32/64-bit float values of length 2/3/4/8/16 of ranks 1 or fixed-length vector of BFloat16 values of length 2/3/4/8/16 of ranks 1, but got 'vector<4xi32>'"#,
+        }
+    }
+}

@@ -58,3 +58,64 @@ impl Parse for ReduceOp<'_> {
         Self::owned(op, p)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept reduce_accept_0 {
+            input: r#"func.func @to_extent_tensor(%arg: tensor<?xindex>) -> tensor<3xindex> {
+  %casted = shape.to_extent_tensor %arg : tensor<?xindex> -> tensor<3xindex>
+  return %casted : tensor<3xindex>
+}
+
+func.func @shape_reduce(%shape : tensor<?xindex>) -> index {
+  %init = arith.constant 1 : index
+  %num_elements = shape.reduce(%shape, %init) : tensor<?xindex> -> index {
+    ^bb0(%index : index, %extent : index, %acc: index):
+      %new_acc = arith.muli %acc, %extent : index
+      shape.yield %new_acc : index
+  }
+  return %num_elements : index
+}
+"#,
+            custom: r#"module {
+  func.func @to_extent_tensor(%arg0: tensor<?xindex>) -> tensor<3xindex> {
+    %0 = shape.to_extent_tensor %arg0 : tensor<?xindex> -> tensor<3xindex>
+    return %0 : tensor<3xindex>
+  }
+  func.func @shape_reduce(%arg0: tensor<?xindex>) -> index {
+    %c1 = arith.constant 1 : index
+    %0 = shape.reduce(%arg0, %c1) : tensor<?xindex> -> index {
+    ^bb0(%arg1: index, %arg2: index, %arg3: index):
+      %1 = arith.muli %arg3, %arg2 : index
+      shape.yield %1 : index
+    }
+    return %0 : index
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<?xindex>) -> tensor<3xindex>, sym_name = "to_extent_tensor"}> ({
+  ^bb0(%arg4: tensor<?xindex>):
+    %3 = "shape.to_extent_tensor"(%arg4) : (tensor<?xindex>) -> tensor<3xindex>
+    "func.return"(%3) : (tensor<3xindex>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<?xindex>) -> index, sym_name = "shape_reduce"}> ({
+  ^bb0(%arg0: tensor<?xindex>):
+    %0 = "arith.constant"() <{value = 1 : index}> : () -> index
+    %1 = "shape.reduce"(%arg0, %0) ({
+    ^bb0(%arg1: index, %arg2: index, %arg3: index):
+      %2 = "arith.muli"(%arg3, %arg2) <{overflowFlags = #arith.overflow<none>}> : (index, index) -> index
+      "shape.yield"(%2) : (index) -> ()
+    }) : (tensor<?xindex>, index) -> index
+    "func.return"(%1) : (index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

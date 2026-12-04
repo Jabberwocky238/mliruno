@@ -23,3 +23,65 @@ pub struct GLDistanceOp<'a> {
     pub p0_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept gl_distance_accept_0 {
+            input: r#"func.func @distance_scalar(%arg0 : f32, %arg1 : f32) {
+  %0 = spirv.GL.Distance %arg0, %arg1 : f32, f32 -> f32
+  return
+}
+
+func.func @distance_vector(%arg0 : vector<3xf32>, %arg1 : vector<3xf32>) {
+  %0 = spirv.GL.Distance %arg0, %arg1 : vector<3xf32>, vector<3xf32> -> f32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @distance_scalar(%arg0: f32, %arg1: f32) {
+    %0 = spirv.GL.Distance %arg0, %arg1 : f32, f32 -> f32
+    return
+  }
+  func.func @distance_vector(%arg0: vector<3xf32>, %arg1: vector<3xf32>) {
+    %0 = spirv.GL.Distance %arg0, %arg1 : vector<3xf32>, vector<3xf32> -> f32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32, f32) -> (), sym_name = "distance_scalar"}> ({
+  ^bb0(%arg2: f32, %arg3: f32):
+    %1 = "spirv.GL.Distance"(%arg2, %arg3) : (f32, f32) -> f32
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<3xf32>, vector<3xf32>) -> (), sym_name = "distance_vector"}> ({
+  ^bb0(%arg0: vector<3xf32>, %arg1: vector<3xf32>):
+    %0 = "spirv.GL.Distance"(%arg0, %arg1) : (vector<3xf32>, vector<3xf32>) -> f32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify gl_distance_reject_verify_1 {
+            input: r#"func.func @distance_invalid_type(%arg0 : i32, %arg1 : i32) {
+  %0 = spirv.GL.Distance %arg0, %arg1 : i32, i32 -> f32
+  return
+}
+"#,
+            error: r#"'spirv.GL.Distance' op operand #0 must be 16/32/64-bit float or fixed-length vector of 16/32/64-bit float values of length 2/3/4/8/16 of ranks 1, but got 'i32'"#,
+        }
+        reject_verify gl_distance_reject_verify_2 {
+            input: r#"func.func @distance_invalid_result(%arg0 : f32, %arg1 : f32) {
+  %0 = spirv.GL.Distance %arg0, %arg1 : f32, f32 -> i32
+  return
+}
+"#,
+            error: r#"'spirv.GL.Distance' op result #0 must be 16/32/64-bit float, but got 'i32'"#,
+        }
+    }
+}

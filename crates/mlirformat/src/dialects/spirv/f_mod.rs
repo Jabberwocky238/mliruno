@@ -27,3 +27,51 @@ pub struct FModOp<'a> {
     pub operand2: ValueId,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept fmod_accept_0 {
+            input: r#"func.func @fmod_scalar(%arg: f32) -> f32 {
+  %0 = spirv.FMod %arg, %arg : f32
+  return %0 : f32
+}
+"#,
+            custom: r#"module {
+  func.func @fmod_scalar(%arg0: f32) -> f32 {
+    %0 = spirv.FMod %arg0, %arg0 : f32
+    return %0 : f32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32) -> f32, sym_name = "fmod_scalar"}> ({
+  ^bb0(%arg0: f32):
+    %0 = "spirv.FMod"(%arg0, %arg0) : (f32, f32) -> f32
+    "func.return"(%0) : (f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify fmod_reject_verify_1 {
+            input: r#"func.func @fmod_bf16_scalar(%arg: bf16) -> bf16 {
+  %0 = spirv.FMod %arg, %arg : bf16
+  return %0 : bf16
+}
+"#,
+            error: r#"'spirv.FMod' op operand #0 must be 16/32/64-bit float or fixed-length vector of 16/32/64-bit float values of length 2/3/4/8/16 of ranks 1, but got 'bf16'"#,
+        }
+        reject_verify fmod_reject_verify_2 {
+            input: r#"spirv.func @fmod(%a: !spirv.coopmatrix<2x2xf32, Subgroup, MatrixA>, %b: !spirv.coopmatrix<2x2xf32, Subgroup, MatrixA>) "None" {
+  %p = spirv.FMod %a, %b : !spirv.coopmatrix<2x2xf32, Subgroup, MatrixA>
+  spirv.Return
+}
+"#,
+            error: r#"'spirv.FMod' op operand #0 must be 16/32/64-bit float or fixed-length vector of 16/32/64-bit float values of length 2/3/4/8/16 of ranks 1, but got '!spirv.coopmatrix<2x2xf32, Subgroup, MatrixA>'"#,
+        }
+    }
+}

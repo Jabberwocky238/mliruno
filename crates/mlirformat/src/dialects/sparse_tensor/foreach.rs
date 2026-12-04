@@ -84,3 +84,139 @@ pub struct ForeachOp<'a> {
     pub init_args_ty: Vec<Type<'a>>,
     pub results: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept foreach_accept_0 {
+            input: r#"#DCSR = #sparse_tensor.encoding<{map = (d0, d1) -> (d0 : compressed, d1 : compressed)}>
+
+func.func @sparse_tensor_foreach(%arg0: tensor<2x4xf64, #DCSR>) -> () {
+  sparse_tensor.foreach in %arg0 : tensor<2x4xf64, #DCSR> do {
+    ^bb0(%1: index, %2: index, %v: f64) :
+  }
+  return
+}
+"#,
+            custom: r#"#sparse = #sparse_tensor.encoding<{ map = (d0, d1) -> (d0 : compressed, d1 : compressed) }>
+module {
+  func.func @sparse_tensor_foreach(%arg0: tensor<2x4xf64, #sparse>) {
+    sparse_tensor.foreach in %arg0 : tensor<2x4xf64, #sparse> do {
+    ^bb0(%arg1: index, %arg2: index, %arg3: f64):
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#"#sparse = #sparse_tensor.encoding<{ map = (d0, d1) -> (d0 : compressed, d1 : compressed) }>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<2x4xf64, #sparse>) -> (), sym_name = "sparse_tensor_foreach"}> ({
+  ^bb0(%arg0: tensor<2x4xf64, #sparse>):
+    "sparse_tensor.foreach"(%arg0) ({
+    ^bb0(%arg1: index, %arg2: index, %arg3: f64):
+      "sparse_tensor.yield"() : () -> ()
+    }) : (tensor<2x4xf64, #sparse>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept foreach_accept_1 {
+            input: r#"#DCSR = #sparse_tensor.encoding<{map = (d0, d1) -> (d0 : compressed, d1 : compressed)}>
+
+func.func @sparse_tensor_foreach(%arg0: tensor<2x4xf64, #DCSR>, %arg1: f32) -> () {
+  %ret = sparse_tensor.foreach in %arg0 init(%arg1): tensor<2x4xf64, #DCSR>, f32 -> f32
+  do {
+    ^bb0(%1: index, %2: index, %v: f64, %r: f32) :
+      sparse_tensor.yield %r : f32
+  }
+  return
+}
+"#,
+            custom: r#"#sparse = #sparse_tensor.encoding<{ map = (d0, d1) -> (d0 : compressed, d1 : compressed) }>
+module {
+  func.func @sparse_tensor_foreach(%arg0: tensor<2x4xf64, #sparse>, %arg1: f32) {
+    %0 = sparse_tensor.foreach in %arg0 init(%arg1) : tensor<2x4xf64, #sparse>, f32 -> f32 do {
+    ^bb0(%arg2: index, %arg3: index, %arg4: f64, %arg5: f32):
+      sparse_tensor.yield %arg5 : f32
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#"#sparse = #sparse_tensor.encoding<{ map = (d0, d1) -> (d0 : compressed, d1 : compressed) }>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<2x4xf64, #sparse>, f32) -> (), sym_name = "sparse_tensor_foreach"}> ({
+  ^bb0(%arg0: tensor<2x4xf64, #sparse>, %arg1: f32):
+    %0 = "sparse_tensor.foreach"(%arg0, %arg1) ({
+    ^bb0(%arg2: index, %arg3: index, %arg4: f64, %arg5: f32):
+      "sparse_tensor.yield"(%arg5) : (f32) -> ()
+    }) : (tensor<2x4xf64, #sparse>, f32) -> f32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept foreach_accept_2 {
+            input: r#"func.func @foreach_scalar_no_reduc(%arg0: tensor<i32>) {
+  sparse_tensor.foreach in %arg0 : tensor<i32> do {
+    ^bb0(%v: i32):
+  }
+  return
+}
+
+func.func @foreach_scalar_with_reduc(%arg0: tensor<i32>, %arg1: i32) -> i32 {
+  %ret = sparse_tensor.foreach in %arg0 init(%arg1): tensor<i32>, i32 -> i32
+  do {
+    ^bb0(%v: i32, %r: i32):
+      sparse_tensor.yield %v : i32
+  }
+  return %ret : i32
+}
+"#,
+            custom: r#"module {
+  func.func @foreach_scalar_no_reduc(%arg0: tensor<i32>) {
+    sparse_tensor.foreach in %arg0 : tensor<i32> do {
+    ^bb0(%arg1: i32):
+    }
+    return
+  }
+  func.func @foreach_scalar_with_reduc(%arg0: tensor<i32>, %arg1: i32) -> i32 {
+    %0 = sparse_tensor.foreach in %arg0 init(%arg1) : tensor<i32>, i32 -> i32 do {
+    ^bb0(%arg2: i32, %arg3: i32):
+      sparse_tensor.yield %arg2 : i32
+    }
+    return %0 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<i32>) -> (), sym_name = "foreach_scalar_no_reduc"}> ({
+  ^bb0(%arg4: tensor<i32>):
+    "sparse_tensor.foreach"(%arg4) ({
+    ^bb0(%arg5: i32):
+      "sparse_tensor.yield"() : () -> ()
+    }) : (tensor<i32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<i32>, i32) -> i32, sym_name = "foreach_scalar_with_reduc"}> ({
+  ^bb0(%arg0: tensor<i32>, %arg1: i32):
+    %0 = "sparse_tensor.foreach"(%arg0, %arg1) ({
+    ^bb0(%arg2: i32, %arg3: i32):
+      "sparse_tensor.yield"(%arg2) : (i32) -> ()
+    }) : (tensor<i32>, i32) -> i32
+    "func.return"(%0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

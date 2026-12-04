@@ -22,3 +22,132 @@ pub struct ReferenceOfOp<'a> {
     pub spec_const: Attribute<'a>,
     pub reference: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept mlir_referenceof_accept_0 {
+            input: r#"spirv.SpecConstant @sc = 5 : i32
+func.func @reference_of() {
+  %0 = spirv.mlir.referenceof @sc : i32
+  return
+}
+"#,
+            custom: r#"module {
+  spirv.SpecConstant @sc = 5 : i32
+  func.func @reference_of() {
+    %0 = spirv.mlir.referenceof @sc : i32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.SpecConstant"() <{default_value = 5 : i32, sym_name = "sc"}> : () -> ()
+  "func.func"() <{function_type = () -> (), sym_name = "reference_of"}> ({
+    %0 = "spirv.mlir.referenceof"() <{spec_const = @sc}> : () -> i32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept mlir_referenceof_accept_1 {
+            input: r#"spirv.module Logical GLSL450 {
+  spirv.SpecConstant @sc = 42 : i32
+  spirv.func @variable_init_spec_constant() -> () "None" {
+    %0 = spirv.mlir.referenceof @sc : i32
+    %1 = spirv.Variable init(%0) : !spirv.ptr<i32, Function>
+    spirv.Return
+  }
+}
+"#,
+            custom: r#"module {
+  spirv.module Logical GLSL450 {
+    spirv.SpecConstant @sc = 42 : i32
+    spirv.func @variable_init_spec_constant() "None" {
+      %0 = spirv.mlir.referenceof @sc : i32
+      %1 = spirv.Variable init(%0) : !spirv.ptr<i32, Function>
+      spirv.Return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.module"() <{addressing_model = #spirv.addressing_model<Logical>, memory_model = #spirv.memory_model<GLSL450>}> ({
+    "spirv.SpecConstant"() <{default_value = 42 : i32, sym_name = "sc"}> : () -> ()
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = () -> (), sym_name = "variable_init_spec_constant"}> ({
+      %0 = "spirv.mlir.referenceof"() <{spec_const = @sc}> : () -> i32
+      %1 = "spirv.Variable"(%0) <{storage_class = #spirv.storage_class<Function>}> : (i32) -> !spirv.ptr<i32, Function>
+      "spirv.Return"() : () -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept mlir_referenceof_accept_2 {
+            input: r#"spirv.module Logical GLSL450 {
+  spirv.SpecConstant @sc = 42 : i32
+
+  spirv.func @foo() -> i32 "None" {
+    %0 = spirv.mlir.referenceof @sc : i32
+    %1 = spirv.SpecConstantOperation wraps "spirv.ISub"(%0, %0) : (i32, i32) -> i32
+    spirv.ReturnValue %1 : i32
+  }
+}
+"#,
+            custom: r#"module {
+  spirv.module Logical GLSL450 {
+    spirv.SpecConstant @sc = 42 : i32
+    spirv.func @foo() -> i32 "None" {
+      %0 = spirv.mlir.referenceof @sc : i32
+      %1 = spirv.SpecConstantOperation wraps "spirv.ISub"(%0, %0) : (i32, i32) -> i32
+      spirv.ReturnValue %1 : i32
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.module"() <{addressing_model = #spirv.addressing_model<Logical>, memory_model = #spirv.memory_model<GLSL450>}> ({
+    "spirv.SpecConstant"() <{default_value = 42 : i32, sym_name = "sc"}> : () -> ()
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = () -> i32, sym_name = "foo"}> ({
+      %0 = "spirv.mlir.referenceof"() <{spec_const = @sc}> : () -> i32
+      %1 = "spirv.SpecConstantOperation"() ({
+        %2 = "spirv.ISub"(%0, %0) : (i32, i32) -> i32
+        "spirv.mlir.yield"(%2) : (i32) -> ()
+      }) : () -> i32
+      "spirv.ReturnValue"(%1) : (i32) -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify mlir_referenceof_reject_verify_3 {
+            input: r#"spirv.module Logical GLSL450 {
+  spirv.func @foo() -> () "None" {
+    %0 = spirv.mlir.referenceof @sc : i32
+    spirv.Return
+  }
+}
+"#,
+            error: r#"'spirv.mlir.referenceof' op expected spirv.SpecConstant or spirv.SpecConstantComposite symbol"#,
+        }
+        reject_verify mlir_referenceof_reject_verify_4 {
+            input: r#"spirv.module Logical GLSL450 {
+  spirv.SpecConstant @sc = 42 : i32
+  spirv.func @foo() -> () "None" {
+    %0 = spirv.mlir.referenceof @sc : f32
+    spirv.Return
+  }
+}
+"#,
+            error: r#"'spirv.mlir.referenceof' op result type mismatch with the referenced specialization constant's type"#,
+        }
+    }
+}

@@ -31,3 +31,136 @@ pub struct ShiftRightLogicalOp<'a> {
     pub operand2_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept shiftrightlogical_accept_0 {
+            input: r#"func.func @shift_right_logical(%arg0: vector<2xi32>, %arg1 : vector<2xi8>) -> vector<2xi32> {
+  %0 = spirv.ShiftRightLogical %arg0, %arg1: vector<2xi32>, vector<2xi8>
+  spirv.ReturnValue %0 : vector<2xi32>
+}
+"#,
+            custom: r#"module {
+  func.func @shift_right_logical(%arg0: vector<2xi32>, %arg1: vector<2xi8>) -> vector<2xi32> {
+    %0 = spirv.ShiftRightLogical %arg0, %arg1 : vector<2xi32>, vector<2xi8>
+    spirv.ReturnValue %0 : vector<2xi32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<2xi32>, vector<2xi8>) -> vector<2xi32>, sym_name = "shift_right_logical"}> ({
+  ^bb0(%arg0: vector<2xi32>, %arg1: vector<2xi8>):
+    %0 = "spirv.ShiftRightLogical"(%arg0, %arg1) : (vector<2xi32>, vector<2xi8>) -> vector<2xi32>
+    "spirv.ReturnValue"(%0) : (vector<2xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept shiftrightlogical_accept_1 {
+            input: r#"func.func @lsr_x_0(%arg0 : i32, %arg1: vector<3xi32>) -> (i32, vector<3xi32>) {
+  %c0 = spirv.Constant 0 : i32
+  %cv0 = spirv.Constant dense<0> : vector<3xi32>
+
+  %0 = spirv.ShiftRightLogical %arg0, %c0 : i32, i32
+  %1 = spirv.ShiftRightLogical %arg1, %cv0 : vector<3xi32>, vector<3xi32>
+
+  return %0, %1 : i32, vector<3xi32>
+}
+
+func.func @lsr_shift_overflow(%arg0: i32, %arg1: vector<3xi32>) -> (i32, vector<3xi32>) {
+  %c32 = spirv.Constant 32 : i32
+  %cv = spirv.Constant dense<[6, 18, 128]> : vector<3xi32>
+
+  %0 = spirv.ShiftRightLogical %arg0, %c32 : i32, i32
+  %1 = spirv.ShiftRightLogical %arg1, %cv : vector<3xi32>, vector<3xi32>
+  return %0, %1 : i32, vector<3xi32>
+}
+
+func.func @const_fold_scalar_lsr() -> i32 {
+  %c1 = spirv.Constant -131072 : i32  // 0xfffe 0000
+  %c2 = spirv.Constant 17 : i32
+
+  %0 = spirv.ShiftRightLogical %c1, %c2 : i32, i32
+
+  return %0 : i32
+}
+
+func.func @const_fold_vector_lsr() -> vector<3xi32> {
+  %c1 = spirv.Constant dense<[-2147483648, -1, -127]> : vector<3xi32>
+  %c2 = spirv.Constant dense<[31, 16, 13]> : vector<3xi32>
+
+  %0 = spirv.ShiftRightLogical %c1, %c2 : vector<3xi32>, vector<3xi32>
+
+  return %0 : vector<3xi32>
+}
+"#,
+            custom: r#"module {
+  func.func @lsr_x_0(%arg0: i32, %arg1: vector<3xi32>) -> (i32, vector<3xi32>) {
+    %cst0_i32 = spirv.Constant 0 : i32
+    %cst_vec_3xi32 = spirv.Constant dense<0> : vector<3xi32>
+    %0 = spirv.ShiftRightLogical %arg0, %cst0_i32 : i32, i32
+    %1 = spirv.ShiftRightLogical %arg1, %cst_vec_3xi32 : vector<3xi32>, vector<3xi32>
+    return %0, %1 : i32, vector<3xi32>
+  }
+  func.func @lsr_shift_overflow(%arg0: i32, %arg1: vector<3xi32>) -> (i32, vector<3xi32>) {
+    %cst32_i32 = spirv.Constant 32 : i32
+    %cst_vec_3xi32 = spirv.Constant dense<[6, 18, 128]> : vector<3xi32>
+    %0 = spirv.ShiftRightLogical %arg0, %cst32_i32 : i32, i32
+    %1 = spirv.ShiftRightLogical %arg1, %cst_vec_3xi32 : vector<3xi32>, vector<3xi32>
+    return %0, %1 : i32, vector<3xi32>
+  }
+  func.func @const_fold_scalar_lsr() -> i32 {
+    %cst-131072_i32 = spirv.Constant -131072 : i32
+    %cst17_i32 = spirv.Constant 17 : i32
+    %0 = spirv.ShiftRightLogical %cst-131072_i32, %cst17_i32 : i32, i32
+    return %0 : i32
+  }
+  func.func @const_fold_vector_lsr() -> vector<3xi32> {
+    %cst_vec_3xi32 = spirv.Constant dense<[-2147483648, -1, -127]> : vector<3xi32>
+    %cst_vec_3xi32_0 = spirv.Constant dense<[31, 16, 13]> : vector<3xi32>
+    %0 = spirv.ShiftRightLogical %cst_vec_3xi32, %cst_vec_3xi32_0 : vector<3xi32>, vector<3xi32>
+    return %0 : vector<3xi32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32, vector<3xi32>) -> (i32, vector<3xi32>), sym_name = "lsr_x_0"}> ({
+  ^bb0(%arg2: i32, %arg3: vector<3xi32>):
+    %10 = "spirv.Constant"() <{value = 0 : i32}> : () -> i32
+    %11 = "spirv.Constant"() <{value = dense<0> : vector<3xi32>}> : () -> vector<3xi32>
+    %12 = "spirv.ShiftRightLogical"(%arg2, %10) : (i32, i32) -> i32
+    %13 = "spirv.ShiftRightLogical"(%arg3, %11) : (vector<3xi32>, vector<3xi32>) -> vector<3xi32>
+    "func.return"(%12, %13) : (i32, vector<3xi32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (i32, vector<3xi32>) -> (i32, vector<3xi32>), sym_name = "lsr_shift_overflow"}> ({
+  ^bb0(%arg0: i32, %arg1: vector<3xi32>):
+    %6 = "spirv.Constant"() <{value = 32 : i32}> : () -> i32
+    %7 = "spirv.Constant"() <{value = dense<[6, 18, 128]> : vector<3xi32>}> : () -> vector<3xi32>
+    %8 = "spirv.ShiftRightLogical"(%arg0, %6) : (i32, i32) -> i32
+    %9 = "spirv.ShiftRightLogical"(%arg1, %7) : (vector<3xi32>, vector<3xi32>) -> vector<3xi32>
+    "func.return"(%8, %9) : (i32, vector<3xi32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = () -> i32, sym_name = "const_fold_scalar_lsr"}> ({
+    %3 = "spirv.Constant"() <{value = -131072 : i32}> : () -> i32
+    %4 = "spirv.Constant"() <{value = 17 : i32}> : () -> i32
+    %5 = "spirv.ShiftRightLogical"(%3, %4) : (i32, i32) -> i32
+    "func.return"(%5) : (i32) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = () -> vector<3xi32>, sym_name = "const_fold_vector_lsr"}> ({
+    %0 = "spirv.Constant"() <{value = dense<[-2147483648, -1, -127]> : vector<3xi32>}> : () -> vector<3xi32>
+    %1 = "spirv.Constant"() <{value = dense<[31, 16, 13]> : vector<3xi32>}> : () -> vector<3xi32>
+    %2 = "spirv.ShiftRightLogical"(%0, %1) : (vector<3xi32>, vector<3xi32>) -> vector<3xi32>
+    "func.return"(%2) : (vector<3xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

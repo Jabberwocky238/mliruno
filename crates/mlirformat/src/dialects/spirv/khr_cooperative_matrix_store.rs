@@ -62,3 +62,31 @@ pub struct KHRCooperativeMatrixStoreOp<'a> {
     pub object_ty: Type<'a>,
     pub stride_ty: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        reject_verify khr_cooperativematrixstore_reject_verify_0 {
+            input: r#"spirv.func @cooperative_matrix_store_bad_object_type(%ptr : !spirv.ptr<i32, StorageBuffer>,
+                                                     %stride : i32) "None" {
+  spirv.KHR.CooperativeMatrixStore %ptr, %stride, %stride, <RowMajor> :
+    !spirv.ptr<i32, StorageBuffer>, i32, i32
+  spirv.Return
+}
+"#,
+            error: r#"'spirv.KHR.CooperativeMatrixStore' op operand #1 must be any SPIR-V cooperative matrix type, but got 'i32'"#,
+        }
+        reject_verify khr_cooperativematrixstore_reject_verify_1 {
+            input: r#"spirv.func @cooperative_matrix_store(%ptr : !spirv.ptr<i32, StorageBuffer>, %stride : i32,
+                                     %m : !spirv.coopmatrix<8x16xi32, Workgroup, MatrixA>) "None" {
+  spirv.KHR.CooperativeMatrixStore %ptr, %m, %stride, <RowMajor>, <Aligned> :
+    !spirv.ptr<i32, StorageBuffer>, !spirv.coopmatrix<8x16xi32, Workgroup, MatrixA>, i32
+  spirv.Return
+}
+"#,
+            error: r#"'spirv.KHR.CooperativeMatrixStore' op missing value for the 'Aligned' memory operand"#,
+        }
+    }
+}

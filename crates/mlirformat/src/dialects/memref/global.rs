@@ -49,3 +49,85 @@ pub struct GlobalOp<'a> {
     #[attr(int = "i64")]
     pub alignment: Option<Attribute<'a>>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept global_accept_0 {
+            input: r#"module {
+  memref.global @arr : memref<7xf32> = dense<0.0> {acc.declare = #acc.declare<dataClause = acc_create>}
+}
+"#,
+            custom: r#"module {
+  memref.global @arr : memref<7xf32> = dense<0.000000e+00> {acc.declare = #acc.declare<dataClause = acc_create>}
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "memref.global"() <{initial_value = dense<0.000000e+00> : tensor<7xf32>, sym_name = "arr", type = memref<7xf32>}> {acc.declare = #acc.declare<dataClause = acc_create>} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept global_accept_1 {
+            input: r#"module @rank0_globals {
+  memref.global @extern_global : memref<f32>
+  memref.global @uninitialized_global : memref<f32> = uninitialized
+}
+"#,
+            custom: r#"module @rank0_globals {
+  memref.global @extern_global : memref<f32>
+  memref.global @uninitialized_global : memref<f32> = uninitialized
+}
+
+"#,
+            generic: r#""builtin.module"() <{sym_name = "rank0_globals"}> ({
+  "memref.global"() <{sym_name = "extern_global", type = memref<f32>}> : () -> ()
+  "memref.global"() <{initial_value, sym_name = "uninitialized_global", type = memref<f32>}> : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept global_accept_2 {
+            input: r#"memref.global @gscalar : memref<f32> = dense<0.0>
+
+func.func @test_scalar_in_serial() {
+  acc.serial {
+    %addr = memref.get_global @gscalar : memref<f32>
+    %load = memref.load %addr[] : memref<f32>
+    acc.yield
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  memref.global @gscalar : memref<f32> = dense<0.000000e+00>
+  func.func @test_scalar_in_serial() {
+    acc.serial {
+      %0 = memref.get_global @gscalar : memref<f32>
+      %1 = memref.load %0[] : memref<f32>
+      acc.yield
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "memref.global"() <{initial_value = dense<0.000000e+00> : tensor<f32>, sym_name = "gscalar", type = memref<f32>}> : () -> ()
+  "func.func"() <{function_type = () -> (), sym_name = "test_scalar_in_serial"}> ({
+    "acc.serial"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+      %0 = "memref.get_global"() <{name = @gscalar}> : () -> memref<f32>
+      %1 = "memref.load"(%0) : (memref<f32>) -> f32
+      "acc.yield"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

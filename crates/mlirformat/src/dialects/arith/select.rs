@@ -41,3 +41,83 @@ impl Parse for Select<'_> {
         Self::owned(op, p)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept select_accept_0 {
+            input: r#"func.func @no_promote_select(%c: i1, %x: bf16, %y: bf16) -> bf16 {
+  %z = arith.select %c, %x, %y : bf16
+  func.return %z : bf16
+}
+"#,
+            custom: r#"module {
+  func.func @no_promote_select(%arg0: i1, %arg1: bf16, %arg2: bf16) -> bf16 {
+    %0 = arith.select %arg0, %arg1, %arg2 : bf16
+    return %0 : bf16
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i1, bf16, bf16) -> bf16, sym_name = "no_promote_select"}> ({
+  ^bb0(%arg0: i1, %arg1: bf16, %arg2: bf16):
+    %0 = "arith.select"(%arg0, %arg1, %arg2) : (i1, bf16, bf16) -> bf16
+    "func.return"(%0) : (bf16) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept select_accept_1 {
+            input: r#"func.func @arith_select(%arg0: i1, %arg1: i17, %arg2: i17) -> (i17) {
+  %0 = arith.select %arg0, %arg1, %arg2 : i17
+  return %0 : i17
+}
+"#,
+            custom: r#"module {
+  func.func @arith_select(%arg0: i1, %arg1: i17, %arg2: i17) -> i17 {
+    %0 = arith.select %arg0, %arg1, %arg2 : i17
+    return %0 : i17
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i1, i17, i17) -> i17, sym_name = "arith_select"}> ({
+  ^bb0(%arg0: i1, %arg1: i17, %arg2: i17):
+    %0 = "arith.select"(%arg0, %arg1, %arg2) : (i1, i17, i17) -> i17
+    "func.return"(%0) : (i17) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept select_accept_2 {
+            input: r#"func.func @arith_select(%arg0: i1, %arg1: tensor<8xi32>, %arg2: tensor<8xi32>) -> () {
+  %0 = arith.select %arg0, %arg1, %arg2 : i1, tensor<8xi32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @arith_select(%arg0: i1, %arg1: tensor<8xi32>, %arg2: tensor<8xi32>) {
+    %0 = arith.select %arg0, %arg1, %arg2 : tensor<8xi32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i1, tensor<8xi32>, tensor<8xi32>) -> (), sym_name = "arith_select"}> ({
+  ^bb0(%arg0: i1, %arg1: tensor<8xi32>, %arg2: tensor<8xi32>):
+    %0 = "arith.select"(%arg0, %arg1, %arg2) : (i1, tensor<8xi32>, tensor<8xi32>) -> tensor<8xi32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

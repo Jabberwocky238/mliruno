@@ -32,3 +32,146 @@ pub struct BlockDimOp<'a> {
     #[dtype(is = index)]
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept block_dim_accept_0 {
+            input: r#"gpu.module @test_module {
+  func.func @gpu_dim_int_max_upper_bound()
+      -> (index) {
+
+    %bDimX = gpu.block_dim x upper_bound 2147483647
+    func.return %bDimX : index
+  }
+}
+"#,
+            custom: r#"module {
+  gpu.module @test_module {
+    func.func @gpu_dim_int_max_upper_bound() -> index {
+      %block_dim_x = gpu.block_dim x upper_bound 2147483647
+      return %block_dim_x : index
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "test_module"}> ({
+    "func.func"() <{function_type = () -> index, sym_name = "gpu_dim_int_max_upper_bound"}> ({
+      %0 = "gpu.block_dim"() <{dimension = #gpu<dim x>, upper_bound = 2147483647 : index}> : () -> index
+      "func.return"(%0) : (index) -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept block_dim_accept_1 {
+            input: r#"module attributes {
+  gpu.container_module,
+  spirv.target_env = #spirv.target_env<#spirv.vce<v1.0, [Shader, Int64], []>, #spirv.resource_limits<>>
+} {
+  func.func @builtin() {
+    %c0 = arith.constant 1 : index
+    gpu.launch_func @kernels::@builtin_workgroup_size_x
+        blocks in (%c0, %c0, %c0) threads in (%c0, %c0, %c0)
+    return
+  }
+
+  gpu.module @kernels {
+    gpu.func @builtin_workgroup_size_x() kernel
+      attributes {spirv.entry_point_abi = #spirv.entry_point_abi<>} {
+      %0 = gpu.block_dim x
+      gpu.return
+    }
+  }
+}
+"#,
+            custom: r#"module attributes {gpu.container_module, spirv.target_env = #spirv.target_env<#spirv.vce<v1.0, [Shader, Int64], []>, #spirv.resource_limits<>>} {
+  func.func @builtin() {
+    %c1 = arith.constant 1 : index
+    gpu.launch_func  @kernels::@builtin_workgroup_size_x blocks in (%c1, %c1, %c1) threads in (%c1, %c1, %c1)  
+    return
+  }
+  gpu.module @kernels {
+    gpu.func @builtin_workgroup_size_x() kernel attributes {spirv.entry_point_abi = #spirv.entry_point_abi<>} {
+      %block_dim_x = gpu.block_dim x
+      gpu.return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "builtin"}> ({
+    %1 = "arith.constant"() <{value = 1 : index}> : () -> index
+    "gpu.launch_func"(%1, %1, %1, %1, %1, %1) <{kernel = @kernels::@builtin_workgroup_size_x, operandSegmentSizes = array<i32: 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0>}> : (index, index, index, index, index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "gpu.module"() <{sym_name = "kernels"}> ({
+    "gpu.func"() <{function_type = () -> (), kernel}> ({
+      %0 = "gpu.block_dim"() <{dimension = #gpu<dim x>}> : () -> index
+      "gpu.return"() : () -> ()
+    }) {spirv.entry_point_abi = #spirv.entry_point_abi<>, sym_name = "builtin_workgroup_size_x"} : () -> ()
+  }) : () -> ()
+}) {gpu.container_module, spirv.target_env = #spirv.target_env<#spirv.vce<v1.0, [Shader, Int64], []>, #spirv.resource_limits<>>} : () -> ()
+
+"#,
+        }
+        accept block_dim_accept_2 {
+            input: r#"module attributes {
+  gpu.container_module,
+  spirv.target_env = #spirv.target_env<#spirv.vce<v1.0, [Shader, Int64], []>, #spirv.resource_limits<>>
+} {
+  func.func @builtin() {
+    %c0 = arith.constant 1 : index
+    gpu.launch_func @kernels::@builtin_workgroup_size_y
+        blocks in (%c0, %c0, %c0) threads in (%c0, %c0, %c0)
+    return
+  }
+
+  gpu.module @kernels {
+    gpu.func @builtin_workgroup_size_y() kernel
+      attributes {spirv.entry_point_abi = #spirv.entry_point_abi<>} {
+      %0 = gpu.block_dim y
+      gpu.return
+    }
+  }
+}
+"#,
+            custom: r#"module attributes {gpu.container_module, spirv.target_env = #spirv.target_env<#spirv.vce<v1.0, [Shader, Int64], []>, #spirv.resource_limits<>>} {
+  func.func @builtin() {
+    %c1 = arith.constant 1 : index
+    gpu.launch_func  @kernels::@builtin_workgroup_size_y blocks in (%c1, %c1, %c1) threads in (%c1, %c1, %c1)  
+    return
+  }
+  gpu.module @kernels {
+    gpu.func @builtin_workgroup_size_y() kernel attributes {spirv.entry_point_abi = #spirv.entry_point_abi<>} {
+      %block_dim_y = gpu.block_dim y
+      gpu.return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "builtin"}> ({
+    %1 = "arith.constant"() <{value = 1 : index}> : () -> index
+    "gpu.launch_func"(%1, %1, %1, %1, %1, %1) <{kernel = @kernels::@builtin_workgroup_size_y, operandSegmentSizes = array<i32: 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0>}> : (index, index, index, index, index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "gpu.module"() <{sym_name = "kernels"}> ({
+    "gpu.func"() <{function_type = () -> (), kernel}> ({
+      %0 = "gpu.block_dim"() <{dimension = #gpu<dim y>}> : () -> index
+      "gpu.return"() : () -> ()
+    }) {spirv.entry_point_abi = #spirv.entry_point_abi<>, sym_name = "builtin_workgroup_size_y"} : () -> ()
+  }) : () -> ()
+}) {gpu.container_module, spirv.target_env = #spirv.target_env<#spirv.vce<v1.0, [Shader, Int64], []>, #spirv.resource_limits<>>} : () -> ()
+
+"#,
+        }
+    }
+}

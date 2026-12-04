@@ -70,3 +70,91 @@ pub struct ReallocOp<'a> {
     pub dynamic_result_size_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept realloc_accept_0 {
+            input: r#"func.func @reallow_lowering_example() -> memref<4xf32> {
+  %alloc = memref.alloc() : memref<2xf32>
+  %realloc = memref.realloc %alloc {alignment = 8}: memref<2xf32> to memref<4xf32>
+  return %realloc : memref<4xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @reallow_lowering_example() -> memref<4xf32> {
+    %alloc = memref.alloc() : memref<2xf32>
+    %0 = memref.realloc %alloc {alignment = 8 : i64} : memref<2xf32> to memref<4xf32>
+    return %0 : memref<4xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> memref<4xf32>, sym_name = "reallow_lowering_example"}> ({
+    %0 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<2xf32>
+    %1 = "memref.realloc"(%0) <{alignment = 8 : i64}> : (memref<2xf32>) -> memref<4xf32>
+    "func.return"(%1) : (memref<4xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept realloc_accept_1 {
+            input: r#"func.func @reallow_lowering_example(%init_size: index) -> memref<4xf32> {
+  %alloc = memref.alloc(%init_size) : memref<?xf32>
+  %realloc = memref.realloc %alloc : memref<?xf32> to memref<4xf32>
+  return %realloc : memref<4xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @reallow_lowering_example(%arg0: index) -> memref<4xf32> {
+    %alloc = memref.alloc(%arg0) : memref<?xf32>
+    %0 = memref.realloc %alloc : memref<?xf32> to memref<4xf32>
+    return %0 : memref<4xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index) -> memref<4xf32>, sym_name = "reallow_lowering_example"}> ({
+  ^bb0(%arg0: index):
+    %0 = "memref.alloc"(%arg0) <{operandSegmentSizes = array<i32: 1, 0>}> : (index) -> memref<?xf32>
+    %1 = "memref.realloc"(%0) : (memref<?xf32>) -> memref<4xf32>
+    "func.return"(%1) : (memref<4xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept realloc_accept_2 {
+            input: r#"func.func @reallow_lowering_example(%new_size: index) -> memref<?xf32> {
+  %alloc = memref.alloc() : memref<2xf32>
+  %realloc = memref.realloc %alloc(%new_size) : memref<2xf32> to memref<?xf32>
+  return %realloc : memref<?xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @reallow_lowering_example(%arg0: index) -> memref<?xf32> {
+    %alloc = memref.alloc() : memref<2xf32>
+    %0 = memref.realloc %alloc(%arg0) : memref<2xf32> to memref<?xf32>
+    return %0 : memref<?xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index) -> memref<?xf32>, sym_name = "reallow_lowering_example"}> ({
+  ^bb0(%arg0: index):
+    %0 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<2xf32>
+    %1 = "memref.realloc"(%0, %arg0) : (memref<2xf32>, index) -> memref<?xf32>
+    "func.return"(%1) : (memref<?xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

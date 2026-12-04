@@ -43,3 +43,103 @@ pub struct ZipX4Op<'a> {
     #[dtype(eq = result_v1)]
     pub result_v4: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept zip_x4_accept_0 {
+            input: r#"func.func @arm_sve_zip_x4(
+  %a: vector<[16]xi8>,
+  %b: vector<[16]xi8>,
+  %c: vector<[16]xi8>,
+  %d: vector<[16]xi8>
+) -> (vector<[16]xi8>, vector<[16]xi8>, vector<[16]xi8>, vector<[16]xi8>)
+{
+  %0, %1, %2, %3 = arm_sve.zip.x4 %a, %b, %c, %d : vector<[16]xi8>
+  return %0, %1, %2, %3 : vector<[16]xi8>, vector<[16]xi8>, vector<[16]xi8>, vector<[16]xi8>
+}
+"#,
+            custom: r#"module {
+  func.func @arm_sve_zip_x4(%arg0: vector<[16]xi8>, %arg1: vector<[16]xi8>, %arg2: vector<[16]xi8>, %arg3: vector<[16]xi8>) -> (vector<[16]xi8>, vector<[16]xi8>, vector<[16]xi8>, vector<[16]xi8>) {
+    %resultV1, %resultV2, %resultV3, %resultV4 = arm_sve.zip.x4 %arg0, %arg1, %arg2, %arg3 : vector<[16]xi8>
+    return %resultV1, %resultV2, %resultV3, %resultV4 : vector<[16]xi8>, vector<[16]xi8>, vector<[16]xi8>, vector<[16]xi8>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<[16]xi8>, vector<[16]xi8>, vector<[16]xi8>, vector<[16]xi8>) -> (vector<[16]xi8>, vector<[16]xi8>, vector<[16]xi8>, vector<[16]xi8>), sym_name = "arm_sve_zip_x4"}> ({
+  ^bb0(%arg0: vector<[16]xi8>, %arg1: vector<[16]xi8>, %arg2: vector<[16]xi8>, %arg3: vector<[16]xi8>):
+    %0:4 = "arm_sve.zip.x4"(%arg0, %arg1, %arg2, %arg3) : (vector<[16]xi8>, vector<[16]xi8>, vector<[16]xi8>, vector<[16]xi8>) -> (vector<[16]xi8>, vector<[16]xi8>, vector<[16]xi8>, vector<[16]xi8>)
+    "func.return"(%0#0, %0#1, %0#2, %0#3) : (vector<[16]xi8>, vector<[16]xi8>, vector<[16]xi8>, vector<[16]xi8>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept zip_x4_accept_1 {
+            input: r#"func.func @arm_sve_zip_x4(
+  %v1: vector<[2]xi64>,
+  %v2: vector<[2]xf64>,
+  %v3: vector<[4]xi32>,
+  %v4: vector<[4]xf32>,
+  %v5: vector<[8]xi16>,
+  %v6: vector<[8]xf16>,
+  %v7: vector<[8]xbf16>,
+  %v8: vector<[16]xi8>
+) {
+  %a1, %b1, %c1, %d1 = arm_sve.zip.x4 %v1, %v1, %v1, %v1 : vector<[2]xi64>
+  %a2, %b2, %c2, %d2 = arm_sve.zip.x4 %v2, %v2, %v2, %v2 : vector<[2]xf64>
+  %a3, %b3, %c3, %d3 = arm_sve.zip.x4 %v3, %v3, %v3, %v3 : vector<[4]xi32>
+  %a4, %b4, %c4, %d4 = arm_sve.zip.x4 %v4, %v4, %v4, %v4 : vector<[4]xf32>
+  %a5, %b5, %c5, %d5 = arm_sve.zip.x4 %v5, %v5, %v5, %v5 : vector<[8]xi16>
+  %a6, %b6, %c6, %d6 = arm_sve.zip.x4 %v6, %v6, %v6, %v6 : vector<[8]xf16>
+  %a7, %b7, %c7, %d7 = arm_sve.zip.x4 %v7, %v7, %v7, %v7 : vector<[8]xbf16>
+  %a8, %b8, %c8, %d8 = arm_sve.zip.x4 %v8, %v8, %v8, %v8 : vector<[16]xi8>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @arm_sve_zip_x4(%arg0: vector<[2]xi64>, %arg1: vector<[2]xf64>, %arg2: vector<[4]xi32>, %arg3: vector<[4]xf32>, %arg4: vector<[8]xi16>, %arg5: vector<[8]xf16>, %arg6: vector<[8]xbf16>, %arg7: vector<[16]xi8>) {
+    %resultV1, %resultV2, %resultV3, %resultV4 = arm_sve.zip.x4 %arg0, %arg0, %arg0, %arg0 : vector<[2]xi64>
+    %resultV1_0, %resultV2_1, %resultV3_2, %resultV4_3 = arm_sve.zip.x4 %arg1, %arg1, %arg1, %arg1 : vector<[2]xf64>
+    %resultV1_4, %resultV2_5, %resultV3_6, %resultV4_7 = arm_sve.zip.x4 %arg2, %arg2, %arg2, %arg2 : vector<[4]xi32>
+    %resultV1_8, %resultV2_9, %resultV3_10, %resultV4_11 = arm_sve.zip.x4 %arg3, %arg3, %arg3, %arg3 : vector<[4]xf32>
+    %resultV1_12, %resultV2_13, %resultV3_14, %resultV4_15 = arm_sve.zip.x4 %arg4, %arg4, %arg4, %arg4 : vector<[8]xi16>
+    %resultV1_16, %resultV2_17, %resultV3_18, %resultV4_19 = arm_sve.zip.x4 %arg5, %arg5, %arg5, %arg5 : vector<[8]xf16>
+    %resultV1_20, %resultV2_21, %resultV3_22, %resultV4_23 = arm_sve.zip.x4 %arg6, %arg6, %arg6, %arg6 : vector<[8]xbf16>
+    %resultV1_24, %resultV2_25, %resultV3_26, %resultV4_27 = arm_sve.zip.x4 %arg7, %arg7, %arg7, %arg7 : vector<[16]xi8>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<[2]xi64>, vector<[2]xf64>, vector<[4]xi32>, vector<[4]xf32>, vector<[8]xi16>, vector<[8]xf16>, vector<[8]xbf16>, vector<[16]xi8>) -> (), sym_name = "arm_sve_zip_x4"}> ({
+  ^bb0(%arg0: vector<[2]xi64>, %arg1: vector<[2]xf64>, %arg2: vector<[4]xi32>, %arg3: vector<[4]xf32>, %arg4: vector<[8]xi16>, %arg5: vector<[8]xf16>, %arg6: vector<[8]xbf16>, %arg7: vector<[16]xi8>):
+    %0:4 = "arm_sve.zip.x4"(%arg0, %arg0, %arg0, %arg0) : (vector<[2]xi64>, vector<[2]xi64>, vector<[2]xi64>, vector<[2]xi64>) -> (vector<[2]xi64>, vector<[2]xi64>, vector<[2]xi64>, vector<[2]xi64>)
+    %1:4 = "arm_sve.zip.x4"(%arg1, %arg1, %arg1, %arg1) : (vector<[2]xf64>, vector<[2]xf64>, vector<[2]xf64>, vector<[2]xf64>) -> (vector<[2]xf64>, vector<[2]xf64>, vector<[2]xf64>, vector<[2]xf64>)
+    %2:4 = "arm_sve.zip.x4"(%arg2, %arg2, %arg2, %arg2) : (vector<[4]xi32>, vector<[4]xi32>, vector<[4]xi32>, vector<[4]xi32>) -> (vector<[4]xi32>, vector<[4]xi32>, vector<[4]xi32>, vector<[4]xi32>)
+    %3:4 = "arm_sve.zip.x4"(%arg3, %arg3, %arg3, %arg3) : (vector<[4]xf32>, vector<[4]xf32>, vector<[4]xf32>, vector<[4]xf32>) -> (vector<[4]xf32>, vector<[4]xf32>, vector<[4]xf32>, vector<[4]xf32>)
+    %4:4 = "arm_sve.zip.x4"(%arg4, %arg4, %arg4, %arg4) : (vector<[8]xi16>, vector<[8]xi16>, vector<[8]xi16>, vector<[8]xi16>) -> (vector<[8]xi16>, vector<[8]xi16>, vector<[8]xi16>, vector<[8]xi16>)
+    %5:4 = "arm_sve.zip.x4"(%arg5, %arg5, %arg5, %arg5) : (vector<[8]xf16>, vector<[8]xf16>, vector<[8]xf16>, vector<[8]xf16>) -> (vector<[8]xf16>, vector<[8]xf16>, vector<[8]xf16>, vector<[8]xf16>)
+    %6:4 = "arm_sve.zip.x4"(%arg6, %arg6, %arg6, %arg6) : (vector<[8]xbf16>, vector<[8]xbf16>, vector<[8]xbf16>, vector<[8]xbf16>) -> (vector<[8]xbf16>, vector<[8]xbf16>, vector<[8]xbf16>, vector<[8]xbf16>)
+    %7:4 = "arm_sve.zip.x4"(%arg7, %arg7, %arg7, %arg7) : (vector<[16]xi8>, vector<[16]xi8>, vector<[16]xi8>, vector<[16]xi8>) -> (vector<[16]xi8>, vector<[16]xi8>, vector<[16]xi8>, vector<[16]xi8>)
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify zip_x4_reject_verify_2 {
+            input: r#"func.func @arm_sve_zip_x4_bad_vector_type(%a : vector<[5]xf64>) {
+  arm_sve.zip.x4 %a, %a, %a, %a : vector<[5]xf64>
+  return
+}
+"#,
+            error: r#"'arm_sve.zip.x4' op operand #0 must be an SVE vector with element size <= 64-bit, but got 'vector<[5]xf64>'"#,
+        }
+    }
+}

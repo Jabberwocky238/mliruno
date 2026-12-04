@@ -26,3 +26,42 @@ pub struct LogicalOrOp<'a> {
     #[dtype(is = i1)]
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept logical_or_accept_0 {
+            input: r#"func.func @logical(%arg0: i32, %arg1: i32) -> () {
+  %0 = emitc.logical_and %arg0, %arg1 : i32, i32
+  %1 = emitc.logical_not %arg0  : i32
+  %2 = emitc.logical_or %arg0, %arg1 : i32, i32
+
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @logical(%arg0: i32, %arg1: i32) {
+    %0 = emitc.logical_and %arg0, %arg1 : i32, i32
+    %1 = emitc.logical_not %arg0 : i32
+    %2 = emitc.logical_or %arg0, %arg1 : i32, i32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32, i32) -> (), sym_name = "logical"}> ({
+  ^bb0(%arg0: i32, %arg1: i32):
+    %0 = "emitc.logical_and"(%arg0, %arg1) : (i32, i32) -> i1
+    %1 = "emitc.logical_not"(%arg0) : (i32) -> i1
+    %2 = "emitc.logical_or"(%arg0, %arg1) : (i32, i32) -> i1
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

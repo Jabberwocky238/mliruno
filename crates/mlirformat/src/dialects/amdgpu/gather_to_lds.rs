@@ -55,3 +55,104 @@ pub struct GatherToLDSOp<'a> {
     #[dtype(is = index)]
     pub dst_indices_ty: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept gather_to_lds_accept_0 {
+            input: r#"func.func @fold_gather_to_lds_of_cast(%global: memref<128x72xf32, 1>, %lds: memref<64x64xf32, 3>) {
+  %c0 = arith.constant 0 : index
+  %0 = memref.cast %global : memref<128x72xf32, 1> to memref<?x?xf32, 1>
+  amdgpu.gather_to_lds %0[%c0, %c0], %lds[%c0, %c0]
+    : f32, memref<?x?xf32, 1>, memref<64x64xf32, 3>
+  func.return
+}
+"#,
+            custom: r#"module {
+  func.func @fold_gather_to_lds_of_cast(%arg0: memref<128x72xf32, 1>, %arg1: memref<64x64xf32, 3>) {
+    %c0 = arith.constant 0 : index
+    %cast = memref.cast %arg0 : memref<128x72xf32, 1> to memref<?x?xf32, 1>
+    amdgpu.gather_to_lds %cast[%c0, %c0], %arg1[%c0, %c0] : f32, memref<?x?xf32, 1>, memref<64x64xf32, 3>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<128x72xf32, 1>, memref<64x64xf32, 3>) -> (), sym_name = "fold_gather_to_lds_of_cast"}> ({
+  ^bb0(%arg0: memref<128x72xf32, 1>, %arg1: memref<64x64xf32, 3>):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "memref.cast"(%arg0) : (memref<128x72xf32, 1>) -> memref<?x?xf32, 1>
+    "amdgpu.gather_to_lds"(%1, %0, %0, %arg1, %0, %0) <{operandSegmentSizes = array<i32: 1, 2, 1, 2>, transferType = f32}> : (memref<?x?xf32, 1>, index, index, memref<64x64xf32, 3>, index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept gather_to_lds_accept_1 {
+            input: r#"func.func @fold_gather_to_lds_of_cast_dest(%global: memref<128x72xf32, 1>, %lds: memref<64x64xf32, 3>) {
+  %c0 = arith.constant 0 : index
+  %0 = memref.cast %lds : memref<64x64xf32, 3> to memref<?x?xf32, 3>
+  amdgpu.gather_to_lds %global[%c0, %c0], %0[%c0, %c0]
+    : f32, memref<128x72xf32, 1>, memref<?x?xf32, 3>
+  func.return
+}
+"#,
+            custom: r#"module {
+  func.func @fold_gather_to_lds_of_cast_dest(%arg0: memref<128x72xf32, 1>, %arg1: memref<64x64xf32, 3>) {
+    %c0 = arith.constant 0 : index
+    %cast = memref.cast %arg1 : memref<64x64xf32, 3> to memref<?x?xf32, 3>
+    amdgpu.gather_to_lds %arg0[%c0, %c0], %cast[%c0, %c0] : f32, memref<128x72xf32, 1>, memref<?x?xf32, 3>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<128x72xf32, 1>, memref<64x64xf32, 3>) -> (), sym_name = "fold_gather_to_lds_of_cast_dest"}> ({
+  ^bb0(%arg0: memref<128x72xf32, 1>, %arg1: memref<64x64xf32, 3>):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "memref.cast"(%arg1) : (memref<64x64xf32, 3>) -> memref<?x?xf32, 3>
+    "amdgpu.gather_to_lds"(%arg0, %0, %0, %1, %0, %0) <{operandSegmentSizes = array<i32: 1, 2, 1, 2>, transferType = f32}> : (memref<128x72xf32, 1>, index, index, memref<?x?xf32, 3>, index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept gather_to_lds_accept_2 {
+            input: r#"#gpu_lds_addrspace = #gpu.address_space<workgroup>
+
+func.func @test_nop(%mem : memref<8192xf16, #amdgpu.address_space<fat_raw_buffer>>, %offset_i: index, %offset_j: index) {
+
+  %alloc = memref.alloc() : memref<4096xf16, #gpu_lds_addrspace>
+  amdgpu.gather_to_lds %mem[%offset_i], %alloc[%offset_j]
+    : vector<8xf16>, memref<8192xf16, #amdgpu.address_space<fat_raw_buffer>>, memref<4096xf16, #gpu_lds_addrspace>
+  func.return
+}
+"#,
+            custom: r#"module {
+  func.func @test_nop(%arg0: memref<8192xf16, #amdgpu.address_space<fat_raw_buffer>>, %arg1: index, %arg2: index) {
+    %alloc = memref.alloc() : memref<4096xf16, #gpu.address_space<workgroup>>
+    amdgpu.gather_to_lds %arg0[%arg1], %alloc[%arg2] : vector<8xf16>, memref<8192xf16, #amdgpu.address_space<fat_raw_buffer>>, memref<4096xf16, #gpu.address_space<workgroup>>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<8192xf16, #amdgpu.address_space<fat_raw_buffer>>, index, index) -> (), sym_name = "test_nop"}> ({
+  ^bb0(%arg0: memref<8192xf16, #amdgpu.address_space<fat_raw_buffer>>, %arg1: index, %arg2: index):
+    %0 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<4096xf16, #gpu.address_space<workgroup>>
+    "amdgpu.gather_to_lds"(%arg0, %arg1, %0, %arg2) <{operandSegmentSizes = array<i32: 1, 1, 1, 1>, transferType = vector<8xf16>}> : (memref<8192xf16, #amdgpu.address_space<fat_raw_buffer>>, index, memref<4096xf16, #gpu.address_space<workgroup>>, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

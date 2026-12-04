@@ -24,3 +24,110 @@ pub struct ReshapeBlockScaledOp<'a> {
     pub new_value_shape_ty: Type<'a>,
     pub output: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept reshape_block_scaled_accept_0 {
+            input: r#"func.func @test_reshape_non_block_scaled(%arg0: tensor<13x21x3xf32>) -> tensor<1x819xf32> {
+  %1 = tosa.const_shape {values = dense<[1, 819]> : tensor<2xindex>} : () -> !tosa.shape<2>
+  %0 = tosa.reshape_block_scaled %arg0, %1 {block_size = #tosa.block_size<BLOCK_SIZE_1> : i32} : (tensor<13x21x3xf32>, !tosa.shape<2>) -> tensor<1x819xf32>
+  return %0 : tensor<1x819xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @test_reshape_non_block_scaled(%arg0: tensor<13x21x3xf32>) -> tensor<1x819xf32> {
+    %0 = tosa.const_shape  {values = dense<[1, 819]> : tensor<2xindex>} : () -> !tosa.shape<2>
+    %1 = tosa.reshape_block_scaled %arg0, %0 {block_size = #tosa.block_size<BLOCK_SIZE_1>} : (tensor<13x21x3xf32>, !tosa.shape<2>) -> tensor<1x819xf32>
+    return %1 : tensor<1x819xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<13x21x3xf32>) -> tensor<1x819xf32>, sym_name = "test_reshape_non_block_scaled"}> ({
+  ^bb0(%arg0: tensor<13x21x3xf32>):
+    %0 = "tosa.const_shape"() <{values = dense<[1, 819]> : tensor<2xindex>}> : () -> !tosa.shape<2>
+    %1 = "tosa.reshape_block_scaled"(%arg0, %0) <{block_size = #tosa.block_size<BLOCK_SIZE_1>}> : (tensor<13x21x3xf32>, !tosa.shape<2>) -> tensor<1x819xf32>
+    "func.return"(%1) : (tensor<1x819xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept reshape_block_scaled_accept_1 {
+            input: r#"func.func @test_reshape_non_block_scaled_unranked_input(%arg0: tensor<*xf32>) -> tensor<1x819xf32> {
+  %1 = tosa.const_shape {values = dense<[1, 819]> : tensor<2xindex>} : () -> !tosa.shape<2>
+  %0 = tosa.reshape_block_scaled %arg0, %1 {block_size = #tosa.block_size<BLOCK_SIZE_1> : i32} : (tensor<*xf32>, !tosa.shape<2>) -> tensor<1x819xf32>
+  return %0 : tensor<1x819xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @test_reshape_non_block_scaled_unranked_input(%arg0: tensor<*xf32>) -> tensor<1x819xf32> {
+    %0 = tosa.const_shape  {values = dense<[1, 819]> : tensor<2xindex>} : () -> !tosa.shape<2>
+    %1 = tosa.reshape_block_scaled %arg0, %0 {block_size = #tosa.block_size<BLOCK_SIZE_1>} : (tensor<*xf32>, !tosa.shape<2>) -> tensor<1x819xf32>
+    return %1 : tensor<1x819xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<*xf32>) -> tensor<1x819xf32>, sym_name = "test_reshape_non_block_scaled_unranked_input"}> ({
+  ^bb0(%arg0: tensor<*xf32>):
+    %0 = "tosa.const_shape"() <{values = dense<[1, 819]> : tensor<2xindex>}> : () -> !tosa.shape<2>
+    %1 = "tosa.reshape_block_scaled"(%arg0, %0) <{block_size = #tosa.block_size<BLOCK_SIZE_1>}> : (tensor<*xf32>, !tosa.shape<2>) -> tensor<1x819xf32>
+    "func.return"(%1) : (tensor<1x819xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept reshape_block_scaled_accept_2 {
+            input: r#"func.func @test_reshape_non_block_scaled_unranked_output(%arg0: tensor<13x21x3xf32>) -> tensor<*xf32> {
+  %1 = tosa.const_shape {values = dense<[21, 13, 3]> : tensor<3xindex>} : () -> !tosa.shape<3>
+  %0 = tosa.reshape_block_scaled %arg0, %1 {block_size = #tosa.block_size<BLOCK_SIZE_1> : i32} : (tensor<13x21x3xf32>, !tosa.shape<3>) -> tensor<*xf32>
+  return %0 : tensor<*xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @test_reshape_non_block_scaled_unranked_output(%arg0: tensor<13x21x3xf32>) -> tensor<*xf32> {
+    %0 = tosa.const_shape  {values = dense<[21, 13, 3]> : tensor<3xindex>} : () -> !tosa.shape<3>
+    %1 = tosa.reshape_block_scaled %arg0, %0 {block_size = #tosa.block_size<BLOCK_SIZE_1>} : (tensor<13x21x3xf32>, !tosa.shape<3>) -> tensor<*xf32>
+    return %1 : tensor<*xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<13x21x3xf32>) -> tensor<*xf32>, sym_name = "test_reshape_non_block_scaled_unranked_output"}> ({
+  ^bb0(%arg0: tensor<13x21x3xf32>):
+    %0 = "tosa.const_shape"() <{values = dense<[21, 13, 3]> : tensor<3xindex>}> : () -> !tosa.shape<3>
+    %1 = "tosa.reshape_block_scaled"(%arg0, %0) <{block_size = #tosa.block_size<BLOCK_SIZE_1>}> : (tensor<13x21x3xf32>, !tosa.shape<3>) -> tensor<*xf32>
+    "func.return"(%1) : (tensor<*xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify reshape_block_scaled_reject_verify_3 {
+            input: r#"func.func @test_reshape_block_scaled_no_inputs() -> () {
+  %s = tosa.const_shape {values = dense<[2, 32]> : tensor<2xindex>} : () -> !tosa.shape<2>
+  %0 = "tosa.reshape_block_scaled"(%s) {block_size = #tosa.block_size<BLOCK_SIZE_1> : i32} : (!tosa.shape<2>) -> (tensor<2x32xf8E4M3FN>)
+  return
+}
+"#,
+            error: r#"'tosa.reshape_block_scaled' op requires at least one input"#,
+        }
+        reject_verify reshape_block_scaled_reject_verify_4 {
+            input: r#"func.func @test_reshape_block_scaled_rank_mismatch(%arg0 : tensor<?xf32>) -> () {
+  %s = tosa.const_shape {values = dense<[2, 4]> : tensor<2xindex>} : () -> !tosa.shape<2>
+  %0 = "tosa.reshape_block_scaled"(%arg0, %s) {block_size = #tosa.block_size<BLOCK_SIZE_1> : i32} : (tensor<?xf32>, !tosa.shape<2>) -> tensor<?xf32>
+  return
+}
+"#,
+            error: r#"'tosa.reshape_block_scaled' op result does not match new shape rank"#,
+        }
+    }
+}

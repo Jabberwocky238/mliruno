@@ -59,3 +59,83 @@ pub struct ExpandShapeOp<'a> {
     pub output_shape_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept expand_shape_accept_0 {
+            input: r#"func.func @expand_shape_zero_dim(%arg0 : memref<f32>) -> memref<1x1xf32> {
+  %0 = memref.expand_shape %arg0 [] output_shape [1, 1] : memref<f32> into memref<1x1xf32>
+  return %0 : memref<1x1xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @expand_shape_zero_dim(%arg0: memref<f32>) -> memref<1x1xf32> {
+    %expand_shape = memref.expand_shape %arg0 [] output_shape [1, 1] : memref<f32> into memref<1x1xf32>
+    return %expand_shape : memref<1x1xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<f32>) -> memref<1x1xf32>, sym_name = "expand_shape_zero_dim"}> ({
+  ^bb0(%arg0: memref<f32>):
+    %0 = "memref.expand_shape"(%arg0) <{reassociation = [], static_output_shape = array<i64: 1, 1>}> : (memref<f32>) -> memref<1x1xf32>
+    "func.return"(%0) : (memref<1x1xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept expand_shape_accept_1 {
+            input: r#"func.func @expand_shape(%m: memref<?xf32>, %sz0: index) -> memref<?x5xf32> {
+  %0 = memref.expand_shape %m [[0, 1]] output_shape [%sz0, 5] : memref<?xf32> into memref<?x5xf32>
+  return %0 : memref<?x5xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @expand_shape(%arg0: memref<?xf32>, %arg1: index) -> memref<?x5xf32> {
+    %expand_shape = memref.expand_shape %arg0 [[0, 1]] output_shape [%arg1, 5] : memref<?xf32> into memref<?x5xf32>
+    return %expand_shape : memref<?x5xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<?xf32>, index) -> memref<?x5xf32>, sym_name = "expand_shape"}> ({
+  ^bb0(%arg0: memref<?xf32>, %arg1: index):
+    %0 = "memref.expand_shape"(%arg0, %arg1) <{reassociation = [[0, 1]], static_output_shape = array<i64: -9223372036854775808, 5>}> : (memref<?xf32>, index) -> memref<?x5xf32>
+    "func.return"(%0) : (memref<?x5xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept expand_shape_accept_2 {
+            input: r#"func.func @expand_shape_identity_fold(%arg0 : memref<5x4xi8>) -> memref<5x4xi8> {
+  %0 = memref.expand_shape %arg0 [[0], [1]] output_shape [5, 4] : memref<5x4xi8> into memref<5x4xi8>
+  return %0 : memref<5x4xi8>
+}
+"#,
+            custom: r#"module {
+  func.func @expand_shape_identity_fold(%arg0: memref<5x4xi8>) -> memref<5x4xi8> {
+    %expand_shape = memref.expand_shape %arg0 [[0], [1]] output_shape [5, 4] : memref<5x4xi8> into memref<5x4xi8>
+    return %expand_shape : memref<5x4xi8>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<5x4xi8>) -> memref<5x4xi8>, sym_name = "expand_shape_identity_fold"}> ({
+  ^bb0(%arg0: memref<5x4xi8>):
+    %0 = "memref.expand_shape"(%arg0) <{reassociation = [[0], [1]], static_output_shape = array<i64: 5, 4>}> : (memref<5x4xi8>) -> memref<5x4xi8>
+    "func.return"(%0) : (memref<5x4xi8>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

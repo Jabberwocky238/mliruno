@@ -139,3 +139,94 @@ pub struct GlobalOp<'a> {
     pub target_specific_attrs: Option<Attribute<'a>>,
     pub initializer: RegionId,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept mlir_global_accept_0 {
+            input: r#"llvm.mlir.global internal @test(dense<-0.000000e+00> : tensor<1xf32>) {addr_space = 0 : i32} : !llvm.array<1 x f32>
+"#,
+            custom: r#"module {
+  llvm.mlir.global internal @test(dense<-0.000000e+00> : tensor<1xf32>) {addr_space = 0 : i32} : !llvm.array<1 x f32>
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.mlir.global"() <{addr_space = 0 : i32, global_type = !llvm.array<1 x f32>, linkage = #llvm.linkage<internal>, sym_name = "test", unnamed_addr = 0 : i64, value = dense<-0.000000e+00> : tensor<1xf32>, visibility_ = 0 : i64}> ({
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept mlir_global_accept_1 {
+            input: r#"llvm.mlir.global common @big_(dense<0> : vector<4294967296xi8>) {addr_space = 0 : i32} : !llvm.array<4294967296 x i8>
+"#,
+            custom: r#"module {
+  llvm.mlir.global common @big_(dense<0> : vector<4294967296xi8>) {addr_space = 0 : i32} : !llvm.array<4294967296 x i8>
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.mlir.global"() <{addr_space = 0 : i32, global_type = !llvm.array<4294967296 x i8>, linkage = #llvm.linkage<common>, sym_name = "big_", unnamed_addr = 0 : i64, value = dense<0> : vector<4294967296xi8>, visibility_ = 0 : i64}> ({
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept mlir_global_accept_2 {
+            input: r#"llvm.mlir.global external @fp() : !llvm.ptr
+
+llvm.func @addr_dce(%x : !llvm.ptr) {
+  %0 = llvm.mlir.addressof @fp : !llvm.ptr
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.mlir.global external @fp() {addr_space = 0 : i32} : !llvm.ptr
+  llvm.func @addr_dce(%arg0: !llvm.ptr) {
+    %0 = llvm.mlir.addressof @fp : !llvm.ptr
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.mlir.global"() <{addr_space = 0 : i32, global_type = !llvm.ptr, linkage = #llvm.linkage<external>, sym_name = "fp", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr)>, linkage = #llvm.linkage<external>, sym_name = "addr_dce", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    %0 = "llvm.mlir.addressof"() <{global_name = @fp}> : () -> !llvm.ptr
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_parse mlir_global_reject_parse_3 {
+            input: r#""llvm.mlir.global"() ({}) {sym_name = "foo", global_type = i64, value = 42 : i64, addr_space = -1 : i32, linkage = #llvm.linkage<private>} : () -> ()
+"#,
+            error: r#"'llvm.mlir.global' op attribute 'addr_space' failed to satisfy constraint: 32-bit signless integer attribute whose value is non-negative"#,
+        }
+        reject_parse mlir_global_reject_parse_4 {
+            input: r#""llvm.mlir.global"() ({}) {sym_name = "foo", global_type = i64, value = 42 : i64, addr_space = 1.0 : f32, linkage = #llvm.linkage<private>} : () -> ()
+"#,
+            error: r#"'llvm.mlir.global' op attribute 'addr_space' failed to satisfy constraint: 32-bit signless integer attribute whose value is non-negative"#,
+        }
+        reject_verify mlir_global_reject_verify_5 {
+            input: r#"llvm.mlir.global internal constant @constant(37.0) : !llvm.label
+"#,
+            error: r#"'llvm.mlir.global' op expects type to be a valid element type for an LLVM global"#,
+        }
+        reject_verify mlir_global_reject_verify_6 {
+            input: r#"func.func @foo() {
+  llvm.mlir.global internal @bar(42) : i32
+
+  return
+}
+"#,
+            error: r#"'llvm.mlir.global' op symbol's parent must have the SymbolTable trait"#,
+        }
+    }
+}

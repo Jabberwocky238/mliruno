@@ -107,3 +107,126 @@ pub struct MakeDmaDescriptorOp<'a> {
     #[dtype(is = "!amdgpu.tdm_descriptor")]
     pub desc: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept make_dma_descriptor_accept_0 {
+            input: r#"func.func @make_dma_descriptor(%base: !amdgpu.tdm_base<i32>) -> !amdgpu.tdm_descriptor {
+
+
+
+
+
+
+
+
+
+
+
+
+
+  %descriptor = amdgpu.make_dma_descriptor %base globalSize [128, 64] globalStride [64, 1] sharedSize [128, 64] : !amdgpu.tdm_base<i32> -> !amdgpu.tdm_descriptor
+  func.return %descriptor : !amdgpu.tdm_descriptor
+}
+"#,
+            custom: r#"module {
+  func.func @make_dma_descriptor(%arg0: !amdgpu.tdm_base<i32>) -> !amdgpu.tdm_descriptor {
+    %0 = amdgpu.make_dma_descriptor %arg0 globalSize [128, 64] globalStride [64, 1] sharedSize [128, 64] : !amdgpu.tdm_base<i32> -> !amdgpu.tdm_descriptor
+    return %0 : !amdgpu.tdm_descriptor
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!amdgpu.tdm_base<i32>) -> !amdgpu.tdm_descriptor, sym_name = "make_dma_descriptor"}> ({
+  ^bb0(%arg0: !amdgpu.tdm_base<i32>):
+    %0 = "amdgpu.make_dma_descriptor"(%arg0) <{global_static_sizes = array<i64: 128, 64>, global_static_strides = array<i64: 64, 1>, operandSegmentSizes = array<i32: 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>, shared_static_sizes = array<i64: 128, 64>}> : (!amdgpu.tdm_base<i32>) -> !amdgpu.tdm_descriptor
+    "func.return"(%0) : (!amdgpu.tdm_descriptor) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept make_dma_descriptor_accept_1 {
+            input: r#"func.func @test_make_dma_descriptor_no_atomic_barrier(%base: !amdgpu.tdm_base<i32>) -> !amdgpu.tdm_descriptor {
+
+  %desc = amdgpu.make_dma_descriptor %base
+    globalSize [64, 64]
+    globalStride [64, 1]
+    sharedSize [64, 64]
+    : !amdgpu.tdm_base<i32> -> !amdgpu.tdm_descriptor
+  return %desc : !amdgpu.tdm_descriptor
+}
+"#,
+            custom: r#"module {
+  func.func @test_make_dma_descriptor_no_atomic_barrier(%arg0: !amdgpu.tdm_base<i32>) -> !amdgpu.tdm_descriptor {
+    %0 = amdgpu.make_dma_descriptor %arg0 globalSize [64, 64] globalStride [64, 1] sharedSize [64, 64] : !amdgpu.tdm_base<i32> -> !amdgpu.tdm_descriptor
+    return %0 : !amdgpu.tdm_descriptor
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!amdgpu.tdm_base<i32>) -> !amdgpu.tdm_descriptor, sym_name = "test_make_dma_descriptor_no_atomic_barrier"}> ({
+  ^bb0(%arg0: !amdgpu.tdm_base<i32>):
+    %0 = "amdgpu.make_dma_descriptor"(%arg0) <{global_static_sizes = array<i64: 64, 64>, global_static_strides = array<i64: 64, 1>, operandSegmentSizes = array<i32: 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>, shared_static_sizes = array<i64: 64, 64>}> : (!amdgpu.tdm_base<i32>) -> !amdgpu.tdm_descriptor
+    "func.return"(%0) : (!amdgpu.tdm_descriptor) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept make_dma_descriptor_accept_2 {
+            input: r#"func.func @make_dma_descriptor(%base: !amdgpu.tdm_base<i32>) -> !amdgpu.tdm_descriptor {
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  %descriptor = amdgpu.make_dma_descriptor %base globalSize [64, 64, 64, 128, 64] globalStride [64, 64, 64, 64, 1] sharedSize [64, 64, 64, 128, 64] : !amdgpu.tdm_base<i32> -> !amdgpu.tdm_descriptor
+  func.return %descriptor : !amdgpu.tdm_descriptor
+}
+"#,
+            custom: r#"module {
+  func.func @make_dma_descriptor(%arg0: !amdgpu.tdm_base<i32>) -> !amdgpu.tdm_descriptor {
+    %0 = amdgpu.make_dma_descriptor %arg0 globalSize [64, 64, 64, 128, 64] globalStride [64, 64, 64, 64, 1] sharedSize [64, 64, 64, 128, 64] : !amdgpu.tdm_base<i32> -> !amdgpu.tdm_descriptor
+    return %0 : !amdgpu.tdm_descriptor
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!amdgpu.tdm_base<i32>) -> !amdgpu.tdm_descriptor, sym_name = "make_dma_descriptor"}> ({
+  ^bb0(%arg0: !amdgpu.tdm_base<i32>):
+    %0 = "amdgpu.make_dma_descriptor"(%arg0) <{global_static_sizes = array<i64: 64, 64, 64, 128, 64>, global_static_strides = array<i64: 64, 64, 64, 64, 1>, operandSegmentSizes = array<i32: 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>, shared_static_sizes = array<i64: 64, 64, 64, 128, 64>}> : (!amdgpu.tdm_base<i32>) -> !amdgpu.tdm_descriptor
+    "func.return"(%0) : (!amdgpu.tdm_descriptor) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

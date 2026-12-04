@@ -22,3 +22,46 @@ pub struct ConvertF16x2ToF4x2Op<'a> {
     #[dtype(is = i8)]
     pub dst: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept convert_f16x2_to_f4x2_accept_0 {
+            input: r#"llvm.func @convert_f16x2_to_f4x2(%srcA : vector<2xf16>) {
+  %res1 = nvvm.convert.f16x2.to.f4x2 %srcA : vector<2xf16> -> i8 (f4E2M1FN)
+  %res2 = nvvm.convert.f16x2.to.f4x2 %srcA {relu = true} : vector<2xf16> -> i8 (f4E2M1FN)
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @convert_f16x2_to_f4x2(%arg0: vector<2xf16>) {
+    %0 = nvvm.convert.f16x2.to.f4x2 %arg0 : vector<2xf16> -> i8(f4E2M1FN)
+    %1 = nvvm.convert.f16x2.to.f4x2 %arg0 {relu = true} : vector<2xf16> -> i8(f4E2M1FN)
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (vector<2xf16>)>, linkage = #llvm.linkage<external>, sym_name = "convert_f16x2_to_f4x2", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: vector<2xf16>):
+    %0 = "nvvm.convert.f16x2.to.f4x2"(%arg0) <{dstTy = f4E2M1FN, relu = false}> : (vector<2xf16>) -> i8
+    %1 = "nvvm.convert.f16x2.to.f4x2"(%arg0) <{dstTy = f4E2M1FN, relu = true}> : (vector<2xf16>) -> i8
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify convert_f16x2_to_f4x2_reject_verify_1 {
+            input: r#"llvm.func @convert_f16x2_to_f4x2_invalid_type(%src : vector<2xf16>) {
+  %res = nvvm.convert.f16x2.to.f4x2 %src : vector<2xf16> -> i8 (f8E4M3FN)
+  llvm.return
+}
+"#,
+            error: r#"'nvvm.convert.f16x2.to.f4x2' op attribute 'dstTy' failed to satisfy constraint: type attribute of f4E2M1FN type"#,
+        }
+    }
+}

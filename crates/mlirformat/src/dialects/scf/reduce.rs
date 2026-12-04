@@ -40,3 +40,126 @@ pub struct ReduceOp<'a> {
     pub reductions: Vec<RegionId>,
     pub operands_ty: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept reduce_accept_0 {
+            input: r#"func.func @no_hoist_parallel(
+    %lb: index,
+    %ub: index,
+    %step: index) {
+  scf.parallel (%i) = (%lb) to (%ub) step (%step) {
+      %0 = memref.alloc() : memref<2xf32>
+      scf.reduce
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @no_hoist_parallel(%arg0: index, %arg1: index, %arg2: index) {
+    scf.parallel (%arg3) = (%arg0) to (%arg1) step (%arg2) {
+      %alloc = memref.alloc() : memref<2xf32>
+      scf.reduce 
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index, index, index) -> (), sym_name = "no_hoist_parallel"}> ({
+  ^bb0(%arg0: index, %arg1: index, %arg2: index):
+    "scf.parallel"(%arg0, %arg1, %arg2) <{operandSegmentSizes = array<i32: 1, 1, 1, 0>}> ({
+    ^bb0(%arg3: index):
+      %0 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<2xf32>
+      "scf.reduce"() : () -> ()
+    }) : (index, index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept reduce_accept_1 {
+            input: r#"func.func @par_dim_sequential() {
+  %c0 = arith.constant 0 : index
+  %c1 = arith.constant 1 : index
+  %c4 = arith.constant 4 : index
+  scf.parallel (%iv) = (%c0) to (%c4) step (%c1) {
+    scf.reduce
+  } {acc.par_dims = #acc<par_dims[sequential]>}
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @par_dim_sequential() {
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c4 = arith.constant 4 : index
+    scf.parallel (%arg0) = (%c0) to (%c4) step (%c1) {
+      scf.reduce 
+    } {acc.par_dims = #acc<par_dims[sequential]>}
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "par_dim_sequential"}> ({
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "arith.constant"() <{value = 1 : index}> : () -> index
+    %2 = "arith.constant"() <{value = 4 : index}> : () -> index
+    "scf.parallel"(%0, %2, %1) <{operandSegmentSizes = array<i32: 1, 1, 1, 0>}> ({
+    ^bb0(%arg0: index):
+      "scf.reduce"() : () -> ()
+    }) {acc.par_dims = #acc<par_dims[sequential]>} : (index, index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept reduce_accept_2 {
+            input: r#"func.func @par_dim_single_thread_x() {
+  %c0 = arith.constant 0 : index
+  %c1 = arith.constant 1 : index
+  %c128 = arith.constant 128 : index
+  scf.parallel (%iv) = (%c0) to (%c128) step (%c1) {
+    scf.reduce
+  } {acc.par_dims = #acc<par_dims[thread_x]>}
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @par_dim_single_thread_x() {
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c128 = arith.constant 128 : index
+    scf.parallel (%arg0) = (%c0) to (%c128) step (%c1) {
+      scf.reduce 
+    } {acc.par_dims = #acc<par_dims[thread_x]>}
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "par_dim_single_thread_x"}> ({
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "arith.constant"() <{value = 1 : index}> : () -> index
+    %2 = "arith.constant"() <{value = 128 : index}> : () -> index
+    "scf.parallel"(%0, %2, %1) <{operandSegmentSizes = array<i32: 1, 1, 1, 0>}> ({
+    ^bb0(%arg0: index):
+      "scf.reduce"() : () -> ()
+    }) {acc.par_dims = #acc<par_dims[thread_x]>} : (index, index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

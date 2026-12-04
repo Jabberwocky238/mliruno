@@ -19,3 +19,92 @@ pub struct RankOp<'a> {
     #[dtype(is = index)]
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept rank_accept_0 {
+            input: r#"func.func @rank(%arg0: tensor<*xf32>) -> index {
+  %0 = tensor.rank %arg0 : tensor<*xf32>
+  return %0 : index
+}
+"#,
+            custom: r#"module {
+  func.func @rank(%arg0: tensor<*xf32>) -> index {
+    %rank = tensor.rank %arg0 : tensor<*xf32>
+    return %rank : index
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<*xf32>) -> index, sym_name = "rank"}> ({
+  ^bb0(%arg0: tensor<*xf32>):
+    %0 = "tensor.rank"(%arg0) : (tensor<*xf32>) -> index
+    "func.return"(%0) : (index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept rank_accept_1 {
+            input: r#"func.func @rank(%t : tensor<4x4x?xf32>) {
+  %0 = "tensor.rank"(%t) : (tensor<4x4x?xf32>) -> index
+
+  %1 = tensor.rank %t : tensor<4x4x?xf32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @rank(%arg0: tensor<4x4x?xf32>) {
+    %rank = tensor.rank %arg0 : tensor<4x4x?xf32>
+    %rank_0 = tensor.rank %arg0 : tensor<4x4x?xf32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<4x4x?xf32>) -> (), sym_name = "rank"}> ({
+  ^bb0(%arg0: tensor<4x4x?xf32>):
+    %0 = "tensor.rank"(%arg0) : (tensor<4x4x?xf32>) -> index
+    %1 = "tensor.rank"(%arg0) : (tensor<4x4x?xf32>) -> index
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept rank_accept_2 {
+            input: r#"func.func @fold_rank() -> (index) {
+  %const_0 = arith.constant dense<[[[1, -2, 1, 36]], [[0, 2, -1, 64]]]>
+    : tensor<2x1x4xi32>
+
+  %rank_0 = tensor.rank %const_0 : tensor<2x1x4xi32>
+
+  return %rank_0 : index
+}
+"#,
+            custom: r#"module {
+  func.func @fold_rank() -> index {
+    %cst = arith.constant dense<[[[1, -2, 1, 36]], [[0, 2, -1, 64]]]> : tensor<2x1x4xi32>
+    %rank = tensor.rank %cst : tensor<2x1x4xi32>
+    return %rank : index
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> index, sym_name = "fold_rank"}> ({
+    %0 = "arith.constant"() <{value = dense<[[[1, -2, 1, 36]], [[0, 2, -1, 64]]]> : tensor<2x1x4xi32>}> : () -> tensor<2x1x4xi32>
+    %1 = "tensor.rank"(%0) : (tensor<2x1x4xi32>) -> index
+    "func.return"(%1) : (index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

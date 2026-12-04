@@ -22,3 +22,83 @@ pub struct ArgMaxOp<'a> {
     pub input_ty: Type<'a>,
     pub output: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept argmax_accept_0 {
+            input: r#"func.func @test_argmax(%arg0: tensor<?xf32>) -> tensor<i32> {
+  %0 = "tosa.argmax"(%arg0) {axis = 0 : i32} : (tensor<?xf32>) -> tensor<i32>
+  return %0 : tensor<i32>
+}
+"#,
+            custom: r#"module {
+  func.func @test_argmax(%arg0: tensor<?xf32>) -> tensor<i32> {
+    %0 = tosa.argmax %arg0 {axis = 0 : i32} : (tensor<?xf32>) -> tensor<i32>
+    return %0 : tensor<i32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<?xf32>) -> tensor<i32>, sym_name = "test_argmax"}> ({
+  ^bb0(%arg0: tensor<?xf32>):
+    %0 = "tosa.argmax"(%arg0) <{axis = 0 : i32, nan_mode = #tosa.nan_mode<PROPAGATE>}> : (tensor<?xf32>) -> tensor<i32>
+    "func.return"(%0) : (tensor<i32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept argmax_accept_1 {
+            input: r#"func.func @argmax_nofold(%arg0: tensor<?x1xf32>) -> tensor<1xi32> {
+  %0 = tosa.argmax %arg0 {axis = 0 : i32}: (tensor<?x1xf32>) -> tensor<1xi32>
+  return %0 : tensor<1xi32>
+}
+"#,
+            custom: r#"module {
+  func.func @argmax_nofold(%arg0: tensor<?x1xf32>) -> tensor<1xi32> {
+    %0 = tosa.argmax %arg0 {axis = 0 : i32} : (tensor<?x1xf32>) -> tensor<1xi32>
+    return %0 : tensor<1xi32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<?x1xf32>) -> tensor<1xi32>, sym_name = "argmax_nofold"}> ({
+  ^bb0(%arg0: tensor<?x1xf32>):
+    %0 = "tosa.argmax"(%arg0) <{axis = 0 : i32, nan_mode = #tosa.nan_mode<PROPAGATE>}> : (tensor<?x1xf32>) -> tensor<1xi32>
+    "func.return"(%0) : (tensor<1xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept argmax_accept_2 {
+            input: r#"func.func @test_argmax_fold_i64_index(%arg0: tensor<1xi8>) -> tensor<i64> {
+  %0 = tosa.argmax %arg0 {axis = 0 : i32} : (tensor<1xi8>) -> tensor<i64>
+  return %0 : tensor<i64>
+}
+"#,
+            custom: r#"module {
+  func.func @test_argmax_fold_i64_index(%arg0: tensor<1xi8>) -> tensor<i64> {
+    %0 = tosa.argmax %arg0 {axis = 0 : i32} : (tensor<1xi8>) -> tensor<i64>
+    return %0 : tensor<i64>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<1xi8>) -> tensor<i64>, sym_name = "test_argmax_fold_i64_index"}> ({
+  ^bb0(%arg0: tensor<1xi8>):
+    %0 = "tosa.argmax"(%arg0) <{axis = 0 : i32, nan_mode = #tosa.nan_mode<PROPAGATE>}> : (tensor<1xi8>) -> tensor<i64>
+    "func.return"(%0) : (tensor<i64>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

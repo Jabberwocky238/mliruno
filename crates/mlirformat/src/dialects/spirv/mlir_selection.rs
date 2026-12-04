@@ -29,3 +29,136 @@ impl crate::op::Parse for SelectionOp<'_> {
         Self::owned(op, p)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept mlir_selection_accept_0 {
+            input: r#"func.func @empty_region() -> () {
+  spirv.mlir.selection {
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @empty_region() {
+    spirv.mlir.selection {
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "empty_region"}> ({
+    "spirv.mlir.selection"() <{selection_control = #spirv.selection_control<None>}> ({
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept mlir_selection_accept_1 {
+            input: r#"func.func @selection_with_control() -> () {
+  spirv.mlir.selection control(Flatten) {
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @selection_with_control() {
+    spirv.mlir.selection control(Flatten) {
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "selection_with_control"}> ({
+    "spirv.mlir.selection"() <{selection_control = #spirv.selection_control<Flatten>}> ({
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept mlir_selection_accept_2 {
+            input: r#"spirv.module Logical GLSL450 requires #spirv.vce<v1.0, [Shader, Linkage], []> {
+  spirv.func @switch_default_only(%cond: i32) -> () "None" {
+    spirv.mlir.selection {
+      spirv.Switch %cond : i32, [
+        default: ^default
+      ]
+
+    ^default:
+      spirv.Branch ^merge
+
+    ^merge:
+      spirv.mlir.merge
+    }
+    spirv.Return
+  }
+}
+"#,
+            custom: r#"module {
+  spirv.module Logical GLSL450 requires #spirv.vce<v1.0, [Shader, Linkage], []> {
+    spirv.func @switch_default_only(%arg0: i32) "None" {
+      spirv.mlir.selection {
+        spirv.Switch %arg0 : i32, [
+          default: ^bb1]
+      ^bb1:  // pred: ^bb0
+        spirv.Branch ^bb2
+      ^bb2:  // pred: ^bb1
+        spirv.mlir.merge
+      }
+      spirv.Return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.module"() <{addressing_model = #spirv.addressing_model<Logical>, memory_model = #spirv.memory_model<GLSL450>, vce_triple = #spirv.vce<v1.0, [Shader, Linkage], []>}> ({
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (i32) -> (), sym_name = "switch_default_only"}> ({
+    ^bb0(%arg0: i32):
+      "spirv.mlir.selection"() <{selection_control = #spirv.selection_control<None>}> ({
+        "spirv.Switch"(%arg0)[^bb1] <{case_operand_segments = array<i32>, operandSegmentSizes = array<i32: 1, 0, 0>}> : (i32) -> ()
+      ^bb1:  // pred: ^bb0
+        "spirv.Branch"()[^bb2] : () -> ()
+      ^bb2:  // pred: ^bb1
+        "spirv.mlir.merge"() : () -> ()
+      }) : () -> ()
+      "spirv.Return"() : () -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify mlir_selection_reject_verify_3 {
+            input: r#"func.func @wrong_merge_block() -> () {
+  spirv.mlir.selection {
+    spirv.Return
+  }
+  return
+}
+"#,
+            error: r#"'spirv.mlir.selection' op last block must be the merge block with only one 'spirv.mlir.merge' op"#,
+        }
+        reject_verify mlir_selection_reject_verify_4 {
+            input: r#"func.func @missing_entry_block() -> () {
+  spirv.mlir.selection {
+    spirv.mlir.merge
+  }
+  return
+}
+"#,
+            error: r#"'spirv.mlir.selection' op must have a selection header block"#,
+        }
+    }
+}

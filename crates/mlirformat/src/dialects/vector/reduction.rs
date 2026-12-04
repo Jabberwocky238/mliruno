@@ -35,3 +35,83 @@ pub struct ReductionOp<'a> {
     pub vector_ty: Type<'a>,
     pub dest: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept reduction_accept_0 {
+            input: r#"func.func @reduce_i8(%arg0: vector<16xi8>) -> i8 {
+  %0 = vector.reduction <add>, %arg0 : vector<16xi8> into i8
+  return %0 : i8
+}
+"#,
+            custom: r#"module {
+  func.func @reduce_i8(%arg0: vector<16xi8>) -> i8 {
+    %0 = vector.reduction <add>, %arg0 : vector<16xi8> into i8
+    return %0 : i8
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<16xi8>) -> i8, sym_name = "reduce_i8"}> ({
+  ^bb0(%arg0: vector<16xi8>):
+    %0 = "vector.reduction"(%arg0) <{fastmath = #arith.fastmath<none>, kind = #vector.kind<add>}> : (vector<16xi8>) -> i8
+    "func.return"(%0) : (i8) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept reduction_accept_1 {
+            input: r#"func.func @reduce_0d_f32(%arg0: vector<f32>) -> f32 {
+  %0 = vector.reduction <add>, %arg0 : vector<f32> into f32
+  return %0 : f32
+}
+"#,
+            custom: r#"module {
+  func.func @reduce_0d_f32(%arg0: vector<f32>) -> f32 {
+    %0 = vector.reduction <add>, %arg0 : vector<f32> into f32
+    return %0 : f32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<f32>) -> f32, sym_name = "reduce_0d_f32"}> ({
+  ^bb0(%arg0: vector<f32>):
+    %0 = "vector.reduction"(%arg0) <{fastmath = #arith.fastmath<none>, kind = #vector.kind<add>}> : (vector<f32>) -> f32
+    "func.return"(%0) : (f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept reduction_accept_2 {
+            input: r#"func.func @vector_reduction(%v : vector<8xf32>) -> f32 {
+  %0 = vector.reduction <add>, %v : vector<8xf32> into f32
+  return %0 : f32
+}
+"#,
+            custom: r#"module {
+  func.func @vector_reduction(%arg0: vector<8xf32>) -> f32 {
+    %0 = vector.reduction <add>, %arg0 : vector<8xf32> into f32
+    return %0 : f32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<8xf32>) -> f32, sym_name = "vector_reduction"}> ({
+  ^bb0(%arg0: vector<8xf32>):
+    %0 = "vector.reduction"(%arg0) <{fastmath = #arith.fastmath<none>, kind = #vector.kind<add>}> : (vector<8xf32>) -> f32
+    "func.return"(%0) : (f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

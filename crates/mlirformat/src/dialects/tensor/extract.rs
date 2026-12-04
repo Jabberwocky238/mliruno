@@ -26,3 +26,89 @@ pub struct ExtractOp<'a> {
     #[dtype(el = tensor_ty)]
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept extract_accept_0 {
+            input: r#"func.func @extract(%arg0: tensor<?x?x?xf32>, %arg1: index) {
+  %0 = tensor.extract %arg0[%arg1, %arg1, %arg1] : tensor<?x?x?xf32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @extract(%arg0: tensor<?x?x?xf32>, %arg1: index) {
+    %extracted = tensor.extract %arg0[%arg1, %arg1, %arg1] : tensor<?x?x?xf32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<?x?x?xf32>, index) -> (), sym_name = "extract"}> ({
+  ^bb0(%arg0: tensor<?x?x?xf32>, %arg1: index):
+    %0 = "tensor.extract"(%arg0, %arg1, %arg1, %arg1) : (tensor<?x?x?xf32>, index, index, index) -> f32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept extract_accept_1 {
+            input: r#"func.func @tensor.extract(%arg0: tensor<?xf32>, %arg1: index) -> f32 {
+  %0 = tensor.extract %arg0[%arg1] : tensor<?xf32>
+  return %0 : f32
+}
+"#,
+            custom: r#"module {
+  func.func @tensor.extract(%arg0: tensor<?xf32>, %arg1: index) -> f32 {
+    %extracted = tensor.extract %arg0[%arg1] : tensor<?xf32>
+    return %extracted : f32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<?xf32>, index) -> f32, sym_name = "tensor.extract"}> ({
+  ^bb0(%arg0: tensor<?xf32>, %arg1: index):
+    %0 = "tensor.extract"(%arg0, %arg1) : (tensor<?xf32>, index) -> f32
+    "func.return"(%0) : (f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept extract_accept_2 {
+            input: r#"func.func @propagate_index_cast(%arg0: tensor<1xi32>) -> index {
+  %c0 = arith.constant 0 : index
+  %0 = arith.index_cast %arg0 : tensor<1xi32> to tensor<1xindex>
+  %1 = tensor.extract %0[%c0] : tensor<1xindex>
+  return %1 : index
+}
+"#,
+            custom: r#"module {
+  func.func @propagate_index_cast(%arg0: tensor<1xi32>) -> index {
+    %c0 = arith.constant 0 : index
+    %0 = arith.index_cast %arg0 : tensor<1xi32> to tensor<1xindex>
+    %extracted = tensor.extract %0[%c0] : tensor<1xindex>
+    return %extracted : index
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<1xi32>) -> index, sym_name = "propagate_index_cast"}> ({
+  ^bb0(%arg0: tensor<1xi32>):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "arith.index_cast"(%arg0) : (tensor<1xi32>) -> tensor<1xindex>
+    %2 = "tensor.extract"(%1, %0) : (tensor<1xindex>, index) -> index
+    "func.return"(%2) : (index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

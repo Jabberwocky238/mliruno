@@ -24,3 +24,80 @@ use super::*;
 pub struct StepOp<'a> {
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept step_accept_0 {
+            input: r#"func.func @step() -> vector<4xindex> {
+  %0 = vector.step : vector<4xindex>
+  return %0 : vector<4xindex>
+}
+"#,
+            custom: r#"module {
+  func.func @step() -> vector<4xindex> {
+    %0 = vector.step : vector<4xindex>
+    return %0 : vector<4xindex>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> vector<4xindex>, sym_name = "step"}> ({
+    %0 = "vector.step"() : () -> vector<4xindex>
+    "func.return"(%0) : (vector<4xindex>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept step_accept_1 {
+            input: r#"func.func @step_size1() -> vector<1xindex> {
+  %0 = vector.step : vector<1xindex>
+  return %0 : vector<1xindex>
+}
+"#,
+            custom: r#"module {
+  func.func @step_size1() -> vector<1xindex> {
+    %0 = vector.step : vector<1xindex>
+    return %0 : vector<1xindex>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> vector<1xindex>, sym_name = "step_size1"}> ({
+    %0 = "vector.step"() : () -> vector<1xindex>
+    "func.return"(%0) : (vector<1xindex>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept step_accept_2 {
+            input: r#"func.func @vector_step() -> vector<32xindex> {
+    %0 = vector.step : vector<32xindex>
+    return %0 : vector<32xindex>
+}
+"#,
+            custom: r#"module {
+  func.func @vector_step() -> vector<32xindex> {
+    %0 = vector.step : vector<32xindex>
+    return %0 : vector<32xindex>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> vector<32xindex>, sym_name = "vector_step"}> ({
+    %0 = "vector.step"() : () -> vector<32xindex>
+    "func.return"(%0) : (vector<32xindex>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

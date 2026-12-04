@@ -124,3 +124,87 @@ pub struct PackOp<'a> {
     #[dtype(tensor = dest_ty)]
     pub result: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept pack_accept_0 {
+            input: r#"func.func @test_pack_memref(%arg0: memref<128x256xf32>, %arg1: memref<16x8x8x32xf32>) {
+  linalg.pack %arg0 inner_dims_pos = [0, 1] inner_tiles = [8, 32] into %arg1 : memref<128x256xf32> -> memref<16x8x8x32xf32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @test_pack_memref(%arg0: memref<128x256xf32>, %arg1: memref<16x8x8x32xf32>) {
+    linalg.pack %arg0 inner_dims_pos = [0, 1] inner_tiles = [8, 32] into %arg1 : memref<128x256xf32> -> memref<16x8x8x32xf32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<128x256xf32>, memref<16x8x8x32xf32>) -> (), sym_name = "test_pack_memref"}> ({
+  ^bb0(%arg0: memref<128x256xf32>, %arg1: memref<16x8x8x32xf32>):
+    "linalg.pack"(%arg0, %arg1) <{inner_dims_pos = array<i64: 0, 1>, operandSegmentSizes = array<i32: 1, 1, 0, 0>, static_inner_tiles = array<i64: 8, 32>}> : (memref<128x256xf32>, memref<16x8x8x32xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept pack_accept_1 {
+            input: r#"func.func @pack_memref(%source: memref<128x256xf32>, %dest: memref<8x16x8x32xf32>) {
+  linalg.pack %source outer_dims_perm = [1, 0] inner_dims_pos = [0, 1] inner_tiles = [8, 32]
+      into %dest : memref<128x256xf32> -> memref<8x16x8x32xf32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @pack_memref(%arg0: memref<128x256xf32>, %arg1: memref<8x16x8x32xf32>) {
+    linalg.pack %arg0 outer_dims_perm = [1, 0] inner_dims_pos = [0, 1] inner_tiles = [8, 32] into %arg1 : memref<128x256xf32> -> memref<8x16x8x32xf32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<128x256xf32>, memref<8x16x8x32xf32>) -> (), sym_name = "pack_memref"}> ({
+  ^bb0(%arg0: memref<128x256xf32>, %arg1: memref<8x16x8x32xf32>):
+    "linalg.pack"(%arg0, %arg1) <{inner_dims_pos = array<i64: 0, 1>, operandSegmentSizes = array<i32: 1, 1, 0, 0>, outer_dims_perm = array<i64: 1, 0>, static_inner_tiles = array<i64: 8, 32>}> : (memref<128x256xf32>, memref<8x16x8x32xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept pack_accept_2 {
+            input: r#"func.func @single_dim_packing(%arg0: tensor<256xf32>) -> tensor<8x32xf32> {
+  %empty = tensor.empty() : tensor<8x32xf32>
+  %0 = linalg.pack %arg0 inner_dims_pos = [0] inner_tiles = [32] into %empty : tensor<256xf32> -> tensor<8x32xf32>
+  return %0 : tensor<8x32xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @single_dim_packing(%arg0: tensor<256xf32>) -> tensor<8x32xf32> {
+    %0 = tensor.empty() : tensor<8x32xf32>
+    %pack = linalg.pack %arg0 inner_dims_pos = [0] inner_tiles = [32] into %0 : tensor<256xf32> -> tensor<8x32xf32>
+    return %pack : tensor<8x32xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<256xf32>) -> tensor<8x32xf32>, sym_name = "single_dim_packing"}> ({
+  ^bb0(%arg0: tensor<256xf32>):
+    %0 = "tensor.empty"() : () -> tensor<8x32xf32>
+    %1 = "linalg.pack"(%arg0, %0) <{inner_dims_pos = array<i64: 0>, operandSegmentSizes = array<i32: 1, 1, 0, 0>, static_inner_tiles = array<i64: 32>}> : (tensor<256xf32>, tensor<8x32xf32>) -> tensor<8x32xf32>
+    "func.return"(%1) : (tensor<8x32xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

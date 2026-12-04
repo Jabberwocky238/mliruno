@@ -38,3 +38,59 @@ pub struct UsMopa4WayOp<'a> {
     pub rhs_mask_ty: Vec<Type<'a>>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept usmopa_4way_accept_0 {
+            input: r#"func.func @arm_sme_usmopa_4way_i8i8_to_i32(%vecA: vector<[16]xi8>, %vecB: vector<[16]xi8>) -> vector<[4]x[4]xi32> {
+  %reuslt = arm_sme.usmopa_4way %vecA, %vecB : vector<[16]xi8>, vector<[16]xi8> into vector<[4]x[4]xi32>
+  return %reuslt : vector<[4]x[4]xi32>
+}
+"#,
+            custom: r#"module {
+  func.func @arm_sme_usmopa_4way_i8i8_to_i32(%arg0: vector<[16]xi8>, %arg1: vector<[16]xi8>) -> vector<[4]x[4]xi32> {
+    %0 = arm_sme.usmopa_4way %arg0, %arg1 : vector<[16]xi8>, vector<[16]xi8> into vector<[4]x[4]xi32>
+    return %0 : vector<[4]x[4]xi32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<[16]xi8>, vector<[16]xi8>) -> vector<[4]x[4]xi32>, sym_name = "arm_sme_usmopa_4way_i8i8_to_i32"}> ({
+  ^bb0(%arg0: vector<[16]xi8>, %arg1: vector<[16]xi8>):
+    %0 = "arm_sme.usmopa_4way"(%arg0, %arg1) <{operandSegmentSizes = array<i32: 1, 1, 0, 0, 0>}> : (vector<[16]xi8>, vector<[16]xi8>) -> vector<[4]x[4]xi32>
+    "func.return"(%0) : (vector<[4]x[4]xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept usmopa_4way_accept_1 {
+            input: r#"func.func @arm_sme_usmopa_4way_i16i16_to_i64(%vecA: vector<[8]xi16>, %vecB: vector<[8]xi16>) -> vector<[2]x[2]xi64> {
+  %reuslt = arm_sme.usmopa_4way %vecA, %vecB : vector<[8]xi16>, vector<[8]xi16> into vector<[2]x[2]xi64>
+  return %reuslt : vector<[2]x[2]xi64>
+}
+"#,
+            custom: r#"module {
+  func.func @arm_sme_usmopa_4way_i16i16_to_i64(%arg0: vector<[8]xi16>, %arg1: vector<[8]xi16>) -> vector<[2]x[2]xi64> {
+    %0 = arm_sme.usmopa_4way %arg0, %arg1 : vector<[8]xi16>, vector<[8]xi16> into vector<[2]x[2]xi64>
+    return %0 : vector<[2]x[2]xi64>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<[8]xi16>, vector<[8]xi16>) -> vector<[2]x[2]xi64>, sym_name = "arm_sme_usmopa_4way_i16i16_to_i64"}> ({
+  ^bb0(%arg0: vector<[8]xi16>, %arg1: vector<[8]xi16>):
+    %0 = "arm_sme.usmopa_4way"(%arg0, %arg1) <{operandSegmentSizes = array<i32: 1, 1, 0, 0, 0>}> : (vector<[8]xi16>, vector<[8]xi16>) -> vector<[2]x[2]xi64>
+    "func.return"(%0) : (vector<[2]x[2]xi64>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

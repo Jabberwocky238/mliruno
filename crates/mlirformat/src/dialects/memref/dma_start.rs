@@ -86,3 +86,116 @@ impl Parse for DmaStartOp<'_> {
         Self::owned(op, p)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept dma_start_accept_0 {
+            input: r#"func.func @dma_start_flatten_src_and_dst(
+    %src: memref<4x8xf32>,
+    %dst: memref<2x16xf32, 1>,
+    %tag: memref<1xi32>,
+    %num_elements: index,
+    %src_row: index,
+    %src_col: index,
+    %dst_row: index,
+    %dst_col: index) {
+  %c0 = arith.constant 0 : index
+  memref.dma_start %src[%src_row, %src_col], %dst[%dst_row, %dst_col], %num_elements, %tag[%c0] : memref<4x8xf32>, memref<2x16xf32, 1>, memref<1xi32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @dma_start_flatten_src_and_dst(%arg0: memref<4x8xf32>, %arg1: memref<2x16xf32, 1>, %arg2: memref<1xi32>, %arg3: index, %arg4: index, %arg5: index, %arg6: index, %arg7: index) {
+    %c0 = arith.constant 0 : index
+    memref.dma_start %arg0[%arg4, %arg5], %arg1[%arg6, %arg7], %arg3, %arg2[%c0] : memref<4x8xf32>, memref<2x16xf32, 1>, memref<1xi32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<4x8xf32>, memref<2x16xf32, 1>, memref<1xi32>, index, index, index, index, index) -> (), sym_name = "dma_start_flatten_src_and_dst"}> ({
+  ^bb0(%arg0: memref<4x8xf32>, %arg1: memref<2x16xf32, 1>, %arg2: memref<1xi32>, %arg3: index, %arg4: index, %arg5: index, %arg6: index, %arg7: index):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    "memref.dma_start"(%arg0, %arg4, %arg5, %arg1, %arg6, %arg7, %arg3, %arg2, %0) : (memref<4x8xf32>, index, index, memref<2x16xf32, 1>, index, index, index, memref<1xi32>, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept dma_start_accept_1 {
+            input: r#"func.func @fold_dma_start_collapse_shape_src(
+    %src : memref<4x8xf32>, %dst : memref<8xf32, 1>, %tag : memref<1xi32>,
+    %idx : index) {
+  %c0 = arith.constant 0 : index
+  %num_elements = arith.constant 8 : index
+  %collapse = memref.collapse_shape %src [[0, 1]] : memref<4x8xf32> into memref<32xf32>
+  memref.dma_start %collapse[%idx], %dst[%c0], %num_elements, %tag[%c0] : memref<32xf32>, memref<8xf32, 1>, memref<1xi32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @fold_dma_start_collapse_shape_src(%arg0: memref<4x8xf32>, %arg1: memref<8xf32, 1>, %arg2: memref<1xi32>, %arg3: index) {
+    %c0 = arith.constant 0 : index
+    %c8 = arith.constant 8 : index
+    %collapse_shape = memref.collapse_shape %arg0 [[0, 1]] : memref<4x8xf32> into memref<32xf32>
+    memref.dma_start %collapse_shape[%arg3], %arg1[%c0], %c8, %arg2[%c0] : memref<32xf32>, memref<8xf32, 1>, memref<1xi32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<4x8xf32>, memref<8xf32, 1>, memref<1xi32>, index) -> (), sym_name = "fold_dma_start_collapse_shape_src"}> ({
+  ^bb0(%arg0: memref<4x8xf32>, %arg1: memref<8xf32, 1>, %arg2: memref<1xi32>, %arg3: index):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "arith.constant"() <{value = 8 : index}> : () -> index
+    %2 = "memref.collapse_shape"(%arg0) <{reassociation = [[0, 1]]}> : (memref<4x8xf32>) -> memref<32xf32>
+    "memref.dma_start"(%2, %arg3, %arg1, %0, %1, %arg2, %0) : (memref<32xf32>, index, memref<8xf32, 1>, index, index, memref<1xi32>, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept dma_start_accept_2 {
+            input: r#"func.func @fold_dma_start_collapse_shape_dst(
+    %src : memref<8xf32>, %dst : memref<4x8xf32, 1>, %tag : memref<1xi32>,
+    %idx : index) {
+  %c0 = arith.constant 0 : index
+  %num_elements = arith.constant 8 : index
+  %collapse = memref.collapse_shape %dst [[0, 1]] : memref<4x8xf32, 1> into memref<32xf32, 1>
+  memref.dma_start %src[%c0], %collapse[%idx], %num_elements, %tag[%c0] : memref<8xf32>, memref<32xf32, 1>, memref<1xi32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @fold_dma_start_collapse_shape_dst(%arg0: memref<8xf32>, %arg1: memref<4x8xf32, 1>, %arg2: memref<1xi32>, %arg3: index) {
+    %c0 = arith.constant 0 : index
+    %c8 = arith.constant 8 : index
+    %collapse_shape = memref.collapse_shape %arg1 [[0, 1]] : memref<4x8xf32, 1> into memref<32xf32, 1>
+    memref.dma_start %arg0[%c0], %collapse_shape[%arg3], %c8, %arg2[%c0] : memref<8xf32>, memref<32xf32, 1>, memref<1xi32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<8xf32>, memref<4x8xf32, 1>, memref<1xi32>, index) -> (), sym_name = "fold_dma_start_collapse_shape_dst"}> ({
+  ^bb0(%arg0: memref<8xf32>, %arg1: memref<4x8xf32, 1>, %arg2: memref<1xi32>, %arg3: index):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "arith.constant"() <{value = 8 : index}> : () -> index
+    %2 = "memref.collapse_shape"(%arg1) <{reassociation = [[0, 1]]}> : (memref<4x8xf32, 1>) -> memref<32xf32, 1>
+    "memref.dma_start"(%arg0, %0, %2, %arg3, %1, %arg2, %0) : (memref<8xf32>, index, memref<32xf32, 1>, index, index, memref<1xi32>, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

@@ -68,3 +68,99 @@ pub struct AffineDelinearizeIndexOp<'a> {
     pub dynamic_basis_ty: Type<'a>,
     pub multi_index: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept delinearize_index_accept_0 {
+            input: r#"func.func @delinearize_empty_basis(%arg0: index) -> index {
+  %0 = affine.delinearize_index %arg0 into () : index
+  return %0 : index
+}
+"#,
+            custom: r#"module {
+  func.func @delinearize_empty_basis(%arg0: index) -> index {
+    %0 = affine.delinearize_index %arg0 into () : index
+    return %0 : index
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index) -> index, sym_name = "delinearize_empty_basis"}> ({
+  ^bb0(%arg0: index):
+    %0 = "affine.delinearize_index"(%arg0) <{static_basis = array<i64>}> : (index) -> index
+    "func.return"(%0) : (index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept delinearize_index_accept_1 {
+            input: r#"func.func @delinearize_non_loop_like(%arg0: memref<?xi32>, %i : index) -> index {
+  %2 = affine.delinearize_index %i into (1024) : index
+  return %2 : index
+}
+"#,
+            custom: r#"module {
+  func.func @delinearize_non_loop_like(%arg0: memref<?xi32>, %arg1: index) -> index {
+    %0 = affine.delinearize_index %arg1 into (1024) : index
+    return %0 : index
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<?xi32>, index) -> index, sym_name = "delinearize_non_loop_like"}> ({
+  ^bb0(%arg0: memref<?xi32>, %arg1: index):
+    %0 = "affine.delinearize_index"(%arg1) <{static_basis = array<i64: 1024>}> : (index) -> index
+    "func.return"(%0) : (index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept delinearize_index_accept_2 {
+            input: r#"func.func @input_not_linearize(%x: index) -> (index, index) {
+  %0:2 = affine.delinearize_index %x into (4, 8) : index, index
+  return %0#0, %0#1 : index, index
+}
+"#,
+            custom: r#"module {
+  func.func @input_not_linearize(%arg0: index) -> (index, index) {
+    %0:2 = affine.delinearize_index %arg0 into (4, 8) : index, index
+    return %0#0, %0#1 : index, index
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index) -> (index, index), sym_name = "input_not_linearize"}> ({
+  ^bb0(%arg0: index):
+    %0:2 = "affine.delinearize_index"(%arg0) <{static_basis = array<i64: 4, 8>}> : (index) -> (index, index)
+    "func.return"(%0#0, %0#1) : (index, index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify delinearize_index_reject_verify_3 {
+            input: r#"func.func @delinearize(%idx: index) {
+  %1:2 = affine.delinearize_index %idx into (2, -2) : index, index
+  return
+}
+"#,
+            error: r#"'affine.delinearize_index' op no basis element may be statically non-positive"#,
+        }
+        reject_verify delinearize_index_reject_verify_4 {
+            input: r#"func.func @delinearize(%idx: index, %basis0: index, %basis1 :index) {
+  %1 = affine.delinearize_index %idx into (%basis0, %basis1) : index
+  return
+}
+"#,
+            error: r#"'affine.delinearize_index' op should return an index for each basis element and up to one extra index"#,
+        }
+    }
+}

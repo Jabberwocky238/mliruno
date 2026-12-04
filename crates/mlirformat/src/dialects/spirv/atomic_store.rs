@@ -33,3 +33,67 @@ pub struct AtomicStoreOp<'a> {
     #[dtype(el = pointer_ty)]
     pub value_ty: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept atomicstore_accept_0 {
+            input: r#"func.func @atomic_store(%ptr : !spirv.ptr<i32, Workgroup>, %value : i32) {
+  spirv.AtomicStore <Workgroup> <Release> %ptr, %value : !spirv.ptr<i32, Workgroup>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @atomic_store(%arg0: !spirv.ptr<i32, Workgroup>, %arg1: i32) {
+    spirv.AtomicStore <Workgroup> <Release> %arg0, %arg1 : !spirv.ptr<i32, Workgroup>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!spirv.ptr<i32, Workgroup>, i32) -> (), sym_name = "atomic_store"}> ({
+  ^bb0(%arg0: !spirv.ptr<i32, Workgroup>, %arg1: i32):
+    "spirv.AtomicStore"(%arg0, %arg1) <{memory_scope = #spirv.scope<Workgroup>, semantics = #spirv.memory_semantics<Release>}> : (!spirv.ptr<i32, Workgroup>, i32) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept atomicstore_accept_1 {
+            input: r#"func.func @atomic_store_float(%ptr : !spirv.ptr<f32, StorageBuffer>, %value : f32) {
+  spirv.AtomicStore <Device> <None> %ptr, %value : !spirv.ptr<f32, StorageBuffer>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @atomic_store_float(%arg0: !spirv.ptr<f32, StorageBuffer>, %arg1: f32) {
+    spirv.AtomicStore <Device> <None> %arg0, %arg1 : !spirv.ptr<f32, StorageBuffer>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!spirv.ptr<f32, StorageBuffer>, f32) -> (), sym_name = "atomic_store_float"}> ({
+  ^bb0(%arg0: !spirv.ptr<f32, StorageBuffer>, %arg1: f32):
+    "spirv.AtomicStore"(%arg0, %arg1) <{memory_scope = #spirv.scope<Device>, semantics = #spirv.memory_semantics<None>}> : (!spirv.ptr<f32, StorageBuffer>, f32) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify atomicstore_reject_verify_2 {
+            input: r#"func.func @atomic_store_mismatch(%ptr : !spirv.ptr<i32, Workgroup>, %value : i64) {
+  "spirv.AtomicStore"(%ptr, %value) {memory_scope = #spirv.scope<Workgroup>, semantics = #spirv.memory_semantics<Release>} : (!spirv.ptr<i32, Workgroup>, i64) -> ()
+  return
+}
+"#,
+            error: r#"'spirv.AtomicStore' op failed to verify that `value` type matches pointee type of `pointer`"#,
+        }
+    }
+}

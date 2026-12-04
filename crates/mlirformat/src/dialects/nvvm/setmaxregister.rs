@@ -8,3 +8,38 @@ pub struct SetMaxRegisterOp<'a> {
     #[attr(dialect = "nvvm<action")]
     pub action: Attribute<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept setmaxregister_accept_0 {
+            input: r#"func.func @set_max_register() {
+  nvvm.setmaxregister increase 232
+
+  nvvm.setmaxregister decrease 40
+  func.return
+}
+"#,
+            custom: r#"module {
+  func.func @set_max_register() {
+    nvvm.setmaxregister increase 232
+    nvvm.setmaxregister decrease 40
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "set_max_register"}> ({
+    "nvvm.setmaxregister"() <{action = #nvvm<action increase>, regCount = 232 : i32}> : () -> ()
+    "nvvm.setmaxregister"() <{action = #nvvm<action decrease>, regCount = 40 : i32}> : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

@@ -43,3 +43,35 @@ pub struct GroupNonUniformSMinOp<'a> {
     pub cluster_size_ty: Vec<Type<'a>>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept groupnonuniformsmin_accept_0 {
+            input: r#"func.func @group_non_uniform_smin_reduce(%val: i32) -> i32 {
+  %0 = spirv.GroupNonUniformSMin <Workgroup> <Reduce> %val : i32 -> i32
+  return %0: i32
+}
+"#,
+            custom: r#"module {
+  func.func @group_non_uniform_smin_reduce(%arg0: i32) -> i32 {
+    %0 = spirv.GroupNonUniformSMin <Workgroup> <Reduce> %arg0 : i32 -> i32
+    return %0 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32) -> i32, sym_name = "group_non_uniform_smin_reduce"}> ({
+  ^bb0(%arg0: i32):
+    %0 = "spirv.GroupNonUniformSMin"(%arg0) <{execution_scope = #spirv.scope<Workgroup>, group_operation = #spirv.group_operation<Reduce>}> : (i32) -> i32
+    "func.return"(%0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

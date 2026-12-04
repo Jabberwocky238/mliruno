@@ -21,3 +21,83 @@ pub struct AssumeAlignmentOp<'a> {
     pub alignment: Attribute<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept assume_alignment_accept_0 {
+            input: r#"func.func @assume_alignment(%0 : memref<4x4xf16>) {
+  %1 = memref.assume_alignment %0, 16 : memref<4x4xf16>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @assume_alignment(%arg0: memref<4x4xf16>) {
+    %assume_align = memref.assume_alignment %arg0, 16 : memref<4x4xf16>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<4x4xf16>) -> (), sym_name = "assume_alignment"}> ({
+  ^bb0(%arg0: memref<4x4xf16>):
+    %0 = "memref.assume_alignment"(%arg0) <{alignment = 16 : i32}> : (memref<4x4xf16>) -> memref<4x4xf16>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept assume_alignment_accept_1 {
+            input: r#"func.func @func_with_assume_alignment(%arg0: memref<128xi8>) {
+  %0 = memref.assume_alignment %arg0, 64 : memref<128xi8>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @func_with_assume_alignment(%arg0: memref<128xi8>) {
+    %assume_align = memref.assume_alignment %arg0, 64 : memref<128xi8>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<128xi8>) -> (), sym_name = "func_with_assume_alignment"}> ({
+  ^bb0(%arg0: memref<128xi8>):
+    %0 = "memref.assume_alignment"(%arg0) <{alignment = 64 : i32}> : (memref<128xi8>) -> memref<128xi8>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept assume_alignment_accept_2 {
+            input: r#"func.func @assume_alignment_w_offset(%0 : memref<4x4xf16, strided<[?, ?], offset: ?>>) {
+  %1 = memref.assume_alignment %0, 16 : memref<4x4xf16, strided<[?, ?], offset: ?>>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @assume_alignment_w_offset(%arg0: memref<4x4xf16, strided<[?, ?], offset: ?>>) {
+    %assume_align = memref.assume_alignment %arg0, 16 : memref<4x4xf16, strided<[?, ?], offset: ?>>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<4x4xf16, strided<[?, ?], offset: ?>>) -> (), sym_name = "assume_alignment_w_offset"}> ({
+  ^bb0(%arg0: memref<4x4xf16, strided<[?, ?], offset: ?>>):
+    %0 = "memref.assume_alignment"(%arg0) <{alignment = 16 : i32}> : (memref<4x4xf16, strided<[?, ?], offset: ?>>) -> memref<4x4xf16, strided<[?, ?], offset: ?>>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

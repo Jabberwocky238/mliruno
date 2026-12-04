@@ -90,3 +90,123 @@ impl Parse for For<'_> {
         Self::owned(op, p)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept for_accept_0 {
+            input: r#"func.func @nested_region(%arg0 : index, %arg1 : index, %arg2 : index) {
+  scf.for %arg3 = %arg0 to %arg1 step %arg2 { }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @nested_region(%arg0: index, %arg1: index, %arg2: index) {
+    scf.for %arg3 = %arg0 to %arg1 step %arg2 {
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index, index, index) -> (), sym_name = "nested_region"}> ({
+  ^bb0(%arg0: index, %arg1: index, %arg2: index):
+    "scf.for"(%arg0, %arg1, %arg2) ({
+    ^bb0(%arg3: index):
+      "scf.yield"() : () -> ()
+    }) : (index, index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept for_accept_1 {
+            input: r#"func.func @constant_lower_bound() {
+  %c0 = arith.constant 0 : index
+  %c1 = arith.constant 1 : index
+  scf.for %j = %c0 to %c1 step %c1 {
+    affine.for %i = %c0 to %c1 {
+    }
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @constant_lower_bound() {
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    scf.for %arg0 = %c0 to %c1 step %c1 {
+      affine.for %arg1 = %c0 to %c1 {
+      }
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<()[s0] -> (s0)>
+"builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "constant_lower_bound"}> ({
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "arith.constant"() <{value = 1 : index}> : () -> index
+    "scf.for"(%0, %1, %1) ({
+    ^bb0(%arg0: index):
+      "affine.for"(%0, %1) <{lowerBoundMap = #map, operandSegmentSizes = array<i32: 1, 1, 0>, step = 1 : index, upperBoundMap = #map}> ({
+      ^bb0(%arg1: index):
+        "affine.yield"() : () -> ()
+      }) : (index, index) -> ()
+      "scf.yield"() : () -> ()
+    }) : (index, index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept for_accept_2 {
+            input: r#"func.func @forward() {
+  %c0 = arith.constant 0 : index
+  %c32 = arith.constant 32 : index
+  %c1 = arith.constant 1 : index
+
+  scf.for %arg2 = %c0 to %c32 step %c1 {
+      %1 = index.add %arg2, %arg2
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @forward() {
+    %c0 = arith.constant 0 : index
+    %c32 = arith.constant 32 : index
+    %c1 = arith.constant 1 : index
+    scf.for %arg0 = %c0 to %c32 step %c1 {
+      %0 = index.add %arg0, %arg0
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "forward"}> ({
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "arith.constant"() <{value = 32 : index}> : () -> index
+    %2 = "arith.constant"() <{value = 1 : index}> : () -> index
+    "scf.for"(%0, %1, %2) ({
+    ^bb0(%arg0: index):
+      %3 = "index.add"(%arg0, %arg0) : (index, index) -> index
+      "scf.yield"() : () -> ()
+    }) : (index, index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

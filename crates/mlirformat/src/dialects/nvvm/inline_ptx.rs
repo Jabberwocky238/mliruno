@@ -58,3 +58,88 @@ pub struct InlinePtxOp<'a> {
     #[dtype(name = "writeOnlyArgs")]
     pub write_only_args: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept inline_ptx_accept_0 {
+            input: r#"llvm.func @inline_ptx_preserves_special_register() -> i32 {
+  %0 = nvvm.inline_ptx "mov.u32 {$w0}, %laneid;" -> i32
+  llvm.return %0 : i32
+}
+"#,
+            custom: r#"module {
+  llvm.func @inline_ptx_preserves_special_register() -> i32 {
+    %0 = nvvm.inline_ptx "mov.u32 {$w0}, %laneid;" -> i32
+    llvm.return %0 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<i32 ()>, linkage = #llvm.linkage<external>, sym_name = "inline_ptx_preserves_special_register", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    %0 = "nvvm.inline_ptx"() <{operandSegmentSizes = array<i32: 0, 0, 0>, ptxCode = "mov.u32 {$w0}, %laneid;"}> : () -> i32
+    "llvm.return"(%0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept inline_ptx_accept_1 {
+            input: r#"llvm.func @inline_ptx_special_register_trailing_digit() -> i32 {
+  %0 = nvvm.inline_ptx "mov.u32 {$w0}, %pm0;" -> i32
+  llvm.return %0 : i32
+}
+"#,
+            custom: r#"module {
+  llvm.func @inline_ptx_special_register_trailing_digit() -> i32 {
+    %0 = nvvm.inline_ptx "mov.u32 {$w0}, %pm0;" -> i32
+    llvm.return %0 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<i32 ()>, linkage = #llvm.linkage<external>, sym_name = "inline_ptx_special_register_trailing_digit", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    %0 = "nvvm.inline_ptx"() <{operandSegmentSizes = array<i32: 0, 0, 0>, ptxCode = "mov.u32 {$w0}, %pm0;"}> : () -> i32
+    "llvm.return"(%0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept inline_ptx_accept_2 {
+            input: r#"llvm.func @init_mbarrier(
+    %barrier_gen : !llvm.ptr, 
+    %barrier : !llvm.ptr<3>, 
+    %count : i32, 
+    %pred : i1) {
+  nvvm.inline_ptx "mbarrier.init.b64 [{$r0}], {$r1};" ro (%barrier_gen, %count : !llvm.ptr, i32)
+  nvvm.inline_ptx "mbarrier.init.b64 [{$r0}], {$r1};" ro (%barrier_gen, %count : !llvm.ptr, i32), predicate = %pred
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @init_mbarrier(%arg0: !llvm.ptr, %arg1: !llvm.ptr<3>, %arg2: i32, %arg3: i1) {
+    nvvm.inline_ptx "mbarrier.init.b64 [{$r0}], {$r1};" ro(%arg0, %arg2 : !llvm.ptr, i32)
+    nvvm.inline_ptx "mbarrier.init.b64 [{$r0}], {$r1};" ro(%arg0, %arg2 : !llvm.ptr, i32), predicate = %arg3
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr, ptr<3>, i32, i1)>, linkage = #llvm.linkage<external>, sym_name = "init_mbarrier", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr, %arg1: !llvm.ptr<3>, %arg2: i32, %arg3: i1):
+    "nvvm.inline_ptx"(%arg0, %arg2) <{operandSegmentSizes = array<i32: 2, 0, 0>, ptxCode = "mbarrier.init.b64 [{$r0}], {$r1};"}> : (!llvm.ptr, i32) -> ()
+    "nvvm.inline_ptx"(%arg0, %arg2, %arg3) <{operandSegmentSizes = array<i32: 2, 0, 1>, ptxCode = "mbarrier.init.b64 [{$r0}], {$r1};"}> : (!llvm.ptr, i32, i1) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

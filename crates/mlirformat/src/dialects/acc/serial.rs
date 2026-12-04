@@ -64,3 +64,107 @@ pub struct SerialOp<'a> {
     pub firstprivate_operands_ty: Vec<Type<'a>>,
     pub data_clause_operands_ty: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept serial_accept_0 {
+            input: r#"func.func @no_crash_acc_serial_empty_region() {
+  acc.serial {
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @no_crash_acc_serial_empty_region() {
+    acc.serial {
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "no_crash_acc_serial_empty_region"}> ({
+    "acc.serial"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept serial_accept_1 {
+            input: r#"func.func @test_scalar_in_serial() {
+  %alloc = memref.alloca() : memref<i64>
+  acc.serial {
+    %load = memref.load %alloc[] : memref<i64>
+    acc.yield
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @test_scalar_in_serial() {
+    %alloca = memref.alloca() : memref<i64>
+    acc.serial {
+      %0 = memref.load %alloca[] : memref<i64>
+      acc.yield
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "test_scalar_in_serial"}> ({
+    %0 = "memref.alloca"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<i64>
+    "acc.serial"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+      %1 = "memref.load"(%0) : (memref<i64>) -> i64
+      "acc.yield"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept serial_accept_2 {
+            input: r#"module {
+  func.func @test_indirect_in_serial(%callee: () -> ()) {
+    acc.serial {
+      func.call_indirect %callee() : () -> ()
+      acc.yield
+    }
+    return
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @test_indirect_in_serial(%arg0: () -> ()) {
+    acc.serial {
+      func.call_indirect %arg0() : () -> ()
+      acc.yield
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (() -> ()) -> (), sym_name = "test_indirect_in_serial"}> ({
+  ^bb0(%arg0: () -> ()):
+    "acc.serial"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+      "func.call_indirect"(%arg0) : (() -> ()) -> ()
+      "acc.yield"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

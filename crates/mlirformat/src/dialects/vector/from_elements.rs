@@ -36,3 +36,85 @@ pub struct FromElementsOp<'a> {
     pub elements_ty: Vec<Type<'a>>,
     pub dest: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept from_elements_accept_0 {
+            input: r#"func.func @main() {
+  %2 = spirv.Constant -5 : si32
+  %3 = vector.from_elements %2 : vector<1xsi32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @main() {
+    %cst-5_si32 = spirv.Constant -5 : si32
+    %0 = vector.from_elements %cst-5_si32 : vector<1xsi32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "main"}> ({
+    %0 = "spirv.Constant"() <{value = -5 : si32}> : () -> si32
+    %1 = "vector.from_elements"(%0) : (si32) -> vector<1xsi32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept from_elements_accept_1 {
+            input: r#"func.func @from_elements_0d(%arg0: f32) -> vector<f32> {
+  %0 = vector.from_elements %arg0 : vector<f32>
+  return %0 : vector<f32>
+}
+"#,
+            custom: r#"module {
+  func.func @from_elements_0d(%arg0: f32) -> vector<f32> {
+    %0 = vector.from_elements %arg0 : vector<f32>
+    return %0 : vector<f32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32) -> vector<f32>, sym_name = "from_elements_0d"}> ({
+  ^bb0(%arg0: f32):
+    %0 = "vector.from_elements"(%arg0) : (f32) -> vector<f32>
+    "func.return"(%0) : (vector<f32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept from_elements_accept_2 {
+            input: r#"func.func @from_elements_1d(%arg0: f32, %arg1: f32) -> vector<3xf32> {
+  %0 = vector.from_elements %arg0, %arg1, %arg0 : vector<3xf32>
+  return %0 : vector<3xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @from_elements_1d(%arg0: f32, %arg1: f32) -> vector<3xf32> {
+    %0 = vector.from_elements %arg0, %arg1, %arg0 : vector<3xf32>
+    return %0 : vector<3xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32, f32) -> vector<3xf32>, sym_name = "from_elements_1d"}> ({
+  ^bb0(%arg0: f32, %arg1: f32):
+    %0 = "vector.from_elements"(%arg0, %arg1, %arg0) : (f32, f32, f32) -> vector<3xf32>
+    "func.return"(%0) : (vector<3xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

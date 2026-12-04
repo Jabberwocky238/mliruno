@@ -135,3 +135,88 @@ pub struct ReinterpretCastOp<'a> {
     pub strides_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept reinterpret_cast_accept_0 {
+            input: r#"func.func @reinterpret_noop(%arg : memref<2x3x4xf32>) -> memref<2x3x4xf32> {
+  %0 = memref.reinterpret_cast %arg to offset: [0], sizes: [2, 3, 4], strides: [12, 4, 1] : memref<2x3x4xf32> to memref<2x3x4xf32>
+  return %0 : memref<2x3x4xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @reinterpret_noop(%arg0: memref<2x3x4xf32>) -> memref<2x3x4xf32> {
+    %reinterpret_cast = memref.reinterpret_cast %arg0 to offset: [0], sizes: [2, 3, 4], strides: [12, 4, 1] : memref<2x3x4xf32> to memref<2x3x4xf32>
+    return %reinterpret_cast : memref<2x3x4xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<2x3x4xf32>) -> memref<2x3x4xf32>, sym_name = "reinterpret_noop"}> ({
+  ^bb0(%arg0: memref<2x3x4xf32>):
+    %0 = "memref.reinterpret_cast"(%arg0) <{operandSegmentSizes = array<i32: 1, 0, 0, 0>, static_offsets = array<i64: 0>, static_sizes = array<i64: 2, 3, 4>, static_strides = array<i64: 12, 4, 1>}> : (memref<2x3x4xf32>) -> memref<2x3x4xf32>
+    "func.return"(%0) : (memref<2x3x4xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept reinterpret_cast_accept_1 {
+            input: r#"func.func @memref_reinterpret_cast_ranked_to_static_shape(%input : memref<2x3xf32>) {
+  %output = memref.reinterpret_cast %input to
+           offset: [0], sizes: [6, 1], strides: [1, 1]
+           : memref<2x3xf32> to memref<6x1xf32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @memref_reinterpret_cast_ranked_to_static_shape(%arg0: memref<2x3xf32>) {
+    %reinterpret_cast = memref.reinterpret_cast %arg0 to offset: [0], sizes: [6, 1], strides: [1, 1] : memref<2x3xf32> to memref<6x1xf32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<2x3xf32>) -> (), sym_name = "memref_reinterpret_cast_ranked_to_static_shape"}> ({
+  ^bb0(%arg0: memref<2x3xf32>):
+    %0 = "memref.reinterpret_cast"(%arg0) <{operandSegmentSizes = array<i32: 1, 0, 0, 0>, static_offsets = array<i64: 0>, static_sizes = array<i64: 6, 1>, static_strides = array<i64: 1, 1>}> : (memref<2x3xf32>) -> memref<6x1xf32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept reinterpret_cast_accept_2 {
+            input: r#"func.func @reinterpret_of_cast(%arg : memref<?xi8>, %size: index) -> memref<?xi8> {
+  %0 = memref.cast %arg : memref<?xi8> to memref<5xi8>
+  %1 = memref.reinterpret_cast %0 to offset: [0], sizes: [%size], strides: [1] : memref<5xi8> to memref<?xi8>
+  return %1 : memref<?xi8>
+}
+"#,
+            custom: r#"module {
+  func.func @reinterpret_of_cast(%arg0: memref<?xi8>, %arg1: index) -> memref<?xi8> {
+    %cast = memref.cast %arg0 : memref<?xi8> to memref<5xi8>
+    %reinterpret_cast = memref.reinterpret_cast %cast to offset: [0], sizes: [%arg1], strides: [1] : memref<5xi8> to memref<?xi8>
+    return %reinterpret_cast : memref<?xi8>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<?xi8>, index) -> memref<?xi8>, sym_name = "reinterpret_of_cast"}> ({
+  ^bb0(%arg0: memref<?xi8>, %arg1: index):
+    %0 = "memref.cast"(%arg0) : (memref<?xi8>) -> memref<5xi8>
+    %1 = "memref.reinterpret_cast"(%0, %arg1) <{operandSegmentSizes = array<i32: 1, 0, 1, 0>, static_offsets = array<i64: 0>, static_sizes = array<i64: -9223372036854775808>, static_strides = array<i64: 1>}> : (memref<5xi8>, index) -> memref<?xi8>
+    "func.return"(%1) : (memref<?xi8>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

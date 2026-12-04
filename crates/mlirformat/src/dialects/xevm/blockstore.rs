@@ -38,3 +38,83 @@ pub struct BlockStoreOp<'a> {
     pub ptr_ty: Type<'a>,
     pub val_ty: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept blockstore_accept_0 {
+            input: r#"func.func @blockstore(%ptr: !llvm.ptr<1>, %value: vector<4xi32>) {
+  xevm.blockstore %ptr, %value : (!llvm.ptr<1>, vector<4xi32>)
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @blockstore(%arg0: !llvm.ptr<1>, %arg1: vector<4xi32>) {
+    xevm.blockstore %arg0, %arg1  : (!llvm.ptr<1>, vector<4xi32>)
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr<1>, vector<4xi32>) -> (), sym_name = "blockstore"}> ({
+  ^bb0(%arg0: !llvm.ptr<1>, %arg1: vector<4xi32>):
+    "xevm.blockstore"(%arg0, %arg1) : (!llvm.ptr<1>, vector<4xi32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept blockstore_accept_1 {
+            input: r#"llvm.func @blockstore_scalar(%ptr: !llvm.ptr<3>, %data: i64) {
+  xevm.blockstore %ptr, %data <{cache_control=#xevm.store_cache_control<L1wt_L2uc_L3wb>}> : (!llvm.ptr<3>, i64)
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @blockstore_scalar(%arg0: !llvm.ptr<3>, %arg1: i64) {
+    xevm.blockstore %arg0, %arg1 <{cache_control = #xevm.store_cache_control<L1wt_L2uc_L3wb>}> : (!llvm.ptr<3>, i64)
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr<3>, i64)>, linkage = #llvm.linkage<external>, sym_name = "blockstore_scalar", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr<3>, %arg1: i64):
+    "xevm.blockstore"(%arg0, %arg1) <{cache_control = #xevm.store_cache_control<L1wt_L2uc_L3wb>}> : (!llvm.ptr<3>, i64) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept blockstore_accept_2 {
+            input: r#"llvm.func @blockstore_as1(%ptr: !llvm.ptr<1>, %data: vector<8xi32>) {
+  xevm.blockstore %ptr, %data <{cache_control=#xevm.store_cache_control<L1wt_L2uc_L3wb>}> : (!llvm.ptr<1>, vector<8xi32>)
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @blockstore_as1(%arg0: !llvm.ptr<1>, %arg1: vector<8xi32>) {
+    xevm.blockstore %arg0, %arg1 <{cache_control = #xevm.store_cache_control<L1wt_L2uc_L3wb>}> : (!llvm.ptr<1>, vector<8xi32>)
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr<1>, vector<8xi32>)>, linkage = #llvm.linkage<external>, sym_name = "blockstore_as1", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr<1>, %arg1: vector<8xi32>):
+    "xevm.blockstore"(%arg0, %arg1) <{cache_control = #xevm.store_cache_control<L1wt_L2uc_L3wb>}> : (!llvm.ptr<1>, vector<8xi32>) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

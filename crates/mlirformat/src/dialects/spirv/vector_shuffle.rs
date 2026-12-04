@@ -46,3 +46,175 @@ pub struct VectorShuffleOp<'a> {
     pub vector2_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept vectorshuffle_accept_0 {
+            input: r#"func.func @vector_shuffle(%vector1: vector<4xf32>, %vector2: vector<2xf32>) -> vector<3xf32> {
+  %0 = spirv.VectorShuffle [1: i32, 3: i32, 0xffffffff: i32] %vector1, %vector2 : vector<4xf32>, vector<2xf32> -> vector<3xf32>
+  return %0: vector<3xf32>
+}
+
+func.func @vector_shuffle_bf16(%vector1: vector<4xbf16>, %vector2: vector<2xbf16>) -> vector<3xbf16> {
+  %0 = spirv.VectorShuffle [1: i32, 3: i32, 0xffffffff: i32] %vector1, %vector2 : vector<4xbf16>, vector<2xbf16> -> vector<3xbf16>
+  return %0: vector<3xbf16>
+}
+
+func.func @vector_shuffle_f8E5M2(%vector1: vector<4xf8E5M2>, %vector2: vector<2xf8E5M2>) -> vector<3xf8E5M2> {
+  %0 = spirv.VectorShuffle [1: i32, 3: i32, 0xffffffff: i32] %vector1, %vector2 : vector<4xf8E5M2>, vector<2xf8E5M2> -> vector<3xf8E5M2>
+  return %0: vector<3xf8E5M2>
+}
+
+func.func @vector_shuffle_f8E4M3FN(%vector1: vector<4xf8E4M3FN>, %vector2: vector<2xf8E4M3FN>) -> vector<3xf8E4M3FN> {
+  %0 = spirv.VectorShuffle [1: i32, 3: i32, 0xffffffff: i32] %vector1, %vector2 : vector<4xf8E4M3FN>, vector<2xf8E4M3FN> -> vector<3xf8E4M3FN>
+  return %0: vector<3xf8E4M3FN>
+}
+"#,
+            custom: r#"module {
+  func.func @vector_shuffle(%arg0: vector<4xf32>, %arg1: vector<2xf32>) -> vector<3xf32> {
+    %0 = spirv.VectorShuffle [1 : i32, 3 : i32, -1 : i32] %arg0, %arg1 : vector<4xf32>, vector<2xf32> -> vector<3xf32>
+    return %0 : vector<3xf32>
+  }
+  func.func @vector_shuffle_bf16(%arg0: vector<4xbf16>, %arg1: vector<2xbf16>) -> vector<3xbf16> {
+    %0 = spirv.VectorShuffle [1 : i32, 3 : i32, -1 : i32] %arg0, %arg1 : vector<4xbf16>, vector<2xbf16> -> vector<3xbf16>
+    return %0 : vector<3xbf16>
+  }
+  func.func @vector_shuffle_f8E5M2(%arg0: vector<4xf8E5M2>, %arg1: vector<2xf8E5M2>) -> vector<3xf8E5M2> {
+    %0 = spirv.VectorShuffle [1 : i32, 3 : i32, -1 : i32] %arg0, %arg1 : vector<4xf8E5M2>, vector<2xf8E5M2> -> vector<3xf8E5M2>
+    return %0 : vector<3xf8E5M2>
+  }
+  func.func @vector_shuffle_f8E4M3FN(%arg0: vector<4xf8E4M3FN>, %arg1: vector<2xf8E4M3FN>) -> vector<3xf8E4M3FN> {
+    %0 = spirv.VectorShuffle [1 : i32, 3 : i32, -1 : i32] %arg0, %arg1 : vector<4xf8E4M3FN>, vector<2xf8E4M3FN> -> vector<3xf8E4M3FN>
+    return %0 : vector<3xf8E4M3FN>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<4xf32>, vector<2xf32>) -> vector<3xf32>, sym_name = "vector_shuffle"}> ({
+  ^bb0(%arg6: vector<4xf32>, %arg7: vector<2xf32>):
+    %3 = "spirv.VectorShuffle"(%arg6, %arg7) <{components = [1 : i32, 3 : i32, -1 : i32]}> : (vector<4xf32>, vector<2xf32>) -> vector<3xf32>
+    "func.return"(%3) : (vector<3xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<4xbf16>, vector<2xbf16>) -> vector<3xbf16>, sym_name = "vector_shuffle_bf16"}> ({
+  ^bb0(%arg4: vector<4xbf16>, %arg5: vector<2xbf16>):
+    %2 = "spirv.VectorShuffle"(%arg4, %arg5) <{components = [1 : i32, 3 : i32, -1 : i32]}> : (vector<4xbf16>, vector<2xbf16>) -> vector<3xbf16>
+    "func.return"(%2) : (vector<3xbf16>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<4xf8E5M2>, vector<2xf8E5M2>) -> vector<3xf8E5M2>, sym_name = "vector_shuffle_f8E5M2"}> ({
+  ^bb0(%arg2: vector<4xf8E5M2>, %arg3: vector<2xf8E5M2>):
+    %1 = "spirv.VectorShuffle"(%arg2, %arg3) <{components = [1 : i32, 3 : i32, -1 : i32]}> : (vector<4xf8E5M2>, vector<2xf8E5M2>) -> vector<3xf8E5M2>
+    "func.return"(%1) : (vector<3xf8E5M2>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<4xf8E4M3FN>, vector<2xf8E4M3FN>) -> vector<3xf8E4M3FN>, sym_name = "vector_shuffle_f8E4M3FN"}> ({
+  ^bb0(%arg0: vector<4xf8E4M3FN>, %arg1: vector<2xf8E4M3FN>):
+    %0 = "spirv.VectorShuffle"(%arg0, %arg1) <{components = [1 : i32, 3 : i32, -1 : i32]}> : (vector<4xf8E4M3FN>, vector<2xf8E4M3FN>) -> vector<3xf8E4M3FN>
+    "func.return"(%0) : (vector<3xf8E4M3FN>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept vectorshuffle_accept_1 {
+            input: r#"spirv.module Logical GLSL450 requires #spirv.vce<v1.0, [Shader, Linkage], []> {
+  spirv.func @composite_insert(%arg0 : !spirv.struct<(f32, !spirv.struct<(!spirv.array<4xf32>, f32)>)>, %arg1: !spirv.array<4xf32>) -> !spirv.struct<(f32, !spirv.struct<(!spirv.array<4xf32>, f32)>)> "None" {
+    %0 = spirv.CompositeInsert %arg1, %arg0[1 : i32, 0 : i32] : !spirv.array<4xf32> into !spirv.struct<(f32, !spirv.struct<(!spirv.array<4xf32>, f32)>)>
+    spirv.ReturnValue %0: !spirv.struct<(f32, !spirv.struct<(!spirv.array<4xf32>, f32)>)>
+  }
+  spirv.func @composite_construct_vector(%arg0: f32, %arg1: f32, %arg2 : f32) -> vector<3xf32> "None" {
+    %0 = spirv.CompositeConstruct %arg0, %arg1, %arg2 : (f32, f32, f32) -> vector<3xf32>
+    spirv.ReturnValue %0: vector<3xf32>
+  }
+  spirv.func @vector_dynamic_extract(%vec: vector<4xf32>, %id : i32) -> f32 "None" {
+    %0 = spirv.VectorExtractDynamic %vec[%id] : vector<4xf32>, i32
+    spirv.ReturnValue %0: f32
+  }
+  spirv.func @vector_dynamic_insert(%val: f32, %vec: vector<4xf32>, %id : i32) -> vector<4xf32> "None" {
+    %0 = spirv.VectorInsertDynamic %val, %vec[%id] : vector<4xf32>, i32
+    spirv.ReturnValue %0: vector<4xf32>
+  }
+  spirv.func @vector_shuffle(%vector1: vector<4xf32>, %vector2: vector<2xf32>) -> vector<3xf32> "None" {
+    %0 = spirv.VectorShuffle [1: i32, 3: i32, 0xffffffff: i32] %vector1, %vector2 : vector<4xf32>, vector<2xf32> -> vector<3xf32>
+    spirv.ReturnValue %0: vector<3xf32>
+  }
+}
+"#,
+            custom: r#"module {
+  spirv.module Logical GLSL450 requires #spirv.vce<v1.0, [Shader, Linkage], []> {
+    spirv.func @composite_insert(%arg0: !spirv.struct<(f32, !spirv.struct<(!spirv.array<4 x f32>, f32)>)>, %arg1: !spirv.array<4 x f32>) -> !spirv.struct<(f32, !spirv.struct<(!spirv.array<4 x f32>, f32)>)> "None" {
+      %0 = spirv.CompositeInsert %arg1, %arg0[1 : i32, 0 : i32] : !spirv.array<4 x f32> into !spirv.struct<(f32, !spirv.struct<(!spirv.array<4 x f32>, f32)>)>
+      spirv.ReturnValue %0 : !spirv.struct<(f32, !spirv.struct<(!spirv.array<4 x f32>, f32)>)>
+    }
+    spirv.func @composite_construct_vector(%arg0: f32, %arg1: f32, %arg2: f32) -> vector<3xf32> "None" {
+      %0 = spirv.CompositeConstruct %arg0, %arg1, %arg2 : (f32, f32, f32) -> vector<3xf32>
+      spirv.ReturnValue %0 : vector<3xf32>
+    }
+    spirv.func @vector_dynamic_extract(%arg0: vector<4xf32>, %arg1: i32) -> f32 "None" {
+      %0 = spirv.VectorExtractDynamic %arg0[%arg1] : vector<4xf32>, i32
+      spirv.ReturnValue %0 : f32
+    }
+    spirv.func @vector_dynamic_insert(%arg0: f32, %arg1: vector<4xf32>, %arg2: i32) -> vector<4xf32> "None" {
+      %0 = spirv.VectorInsertDynamic %arg0, %arg1[%arg2] : vector<4xf32>, i32
+      spirv.ReturnValue %0 : vector<4xf32>
+    }
+    spirv.func @vector_shuffle(%arg0: vector<4xf32>, %arg1: vector<2xf32>) -> vector<3xf32> "None" {
+      %0 = spirv.VectorShuffle [1 : i32, 3 : i32, -1 : i32] %arg0, %arg1 : vector<4xf32>, vector<2xf32> -> vector<3xf32>
+      spirv.ReturnValue %0 : vector<3xf32>
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.module"() <{addressing_model = #spirv.addressing_model<Logical>, memory_model = #spirv.memory_model<GLSL450>, vce_triple = #spirv.vce<v1.0, [Shader, Linkage], []>}> ({
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (!spirv.struct<(f32, !spirv.struct<(!spirv.array<4 x f32>, f32)>)>, !spirv.array<4 x f32>) -> !spirv.struct<(f32, !spirv.struct<(!spirv.array<4 x f32>, f32)>)>, sym_name = "composite_insert"}> ({
+    ^bb0(%arg10: !spirv.struct<(f32, !spirv.struct<(!spirv.array<4 x f32>, f32)>)>, %arg11: !spirv.array<4 x f32>):
+      %4 = "spirv.CompositeInsert"(%arg11, %arg10) <{indices = [1 : i32, 0 : i32]}> : (!spirv.array<4 x f32>, !spirv.struct<(f32, !spirv.struct<(!spirv.array<4 x f32>, f32)>)>) -> !spirv.struct<(f32, !spirv.struct<(!spirv.array<4 x f32>, f32)>)>
+      "spirv.ReturnValue"(%4) : (!spirv.struct<(f32, !spirv.struct<(!spirv.array<4 x f32>, f32)>)>) -> ()
+    }) : () -> ()
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (f32, f32, f32) -> vector<3xf32>, sym_name = "composite_construct_vector"}> ({
+    ^bb0(%arg7: f32, %arg8: f32, %arg9: f32):
+      %3 = "spirv.CompositeConstruct"(%arg7, %arg8, %arg9) : (f32, f32, f32) -> vector<3xf32>
+      "spirv.ReturnValue"(%3) : (vector<3xf32>) -> ()
+    }) : () -> ()
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (vector<4xf32>, i32) -> f32, sym_name = "vector_dynamic_extract"}> ({
+    ^bb0(%arg5: vector<4xf32>, %arg6: i32):
+      %2 = "spirv.VectorExtractDynamic"(%arg5, %arg6) : (vector<4xf32>, i32) -> f32
+      "spirv.ReturnValue"(%2) : (f32) -> ()
+    }) : () -> ()
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (f32, vector<4xf32>, i32) -> vector<4xf32>, sym_name = "vector_dynamic_insert"}> ({
+    ^bb0(%arg2: f32, %arg3: vector<4xf32>, %arg4: i32):
+      %1 = "spirv.VectorInsertDynamic"(%arg3, %arg2, %arg4) : (vector<4xf32>, f32, i32) -> vector<4xf32>
+      "spirv.ReturnValue"(%1) : (vector<4xf32>) -> ()
+    }) : () -> ()
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (vector<4xf32>, vector<2xf32>) -> vector<3xf32>, sym_name = "vector_shuffle"}> ({
+    ^bb0(%arg0: vector<4xf32>, %arg1: vector<2xf32>):
+      %0 = "spirv.VectorShuffle"(%arg0, %arg1) <{components = [1 : i32, 3 : i32, -1 : i32]}> : (vector<4xf32>, vector<2xf32>) -> vector<3xf32>
+      "spirv.ReturnValue"(%0) : (vector<3xf32>) -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify vectorshuffle_reject_verify_2 {
+            input: r#"func.func @vector_shuffle_extra_selector(%vector1: vector<4xf32>, %vector2: vector<2xf32>) -> vector<3xf32> {
+  %0 = spirv.VectorShuffle [1: i32, 7: i32, 5: i32] %vector1, %vector2 : vector<4xf32>, vector<2xf32> -> vector<3xf32>
+  return %0: vector<3xf32>
+}
+"#,
+            error: r#"'spirv.VectorShuffle' op component selector 7 out of range: expected to be in [0, 6) or 0xffffffff"#,
+        }
+        reject_verify vectorshuffle_reject_verify_3 {
+            input: r#"func.func @vector_shuffle_extra_selector(%vector1: vector<4xf32>, %vector2: vector<2xf32>) -> vector<3xf32> {
+  %0 = spirv.VectorShuffle [1: i32, 3: i32, 5: i32, 2: i32] %vector1, %vector2 : vector<4xf32>, vector<2xf32> -> vector<3xf32>
+  return %0: vector<3xf32>
+}
+"#,
+            error: r#"'spirv.VectorShuffle' op result type element count (3) mismatch with the number of component selectors (4)"#,
+        }
+    }
+}

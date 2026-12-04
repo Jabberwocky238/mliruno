@@ -14,3 +14,99 @@ pub struct DimOp<'a> {
     #[dtype(strip = "tosa.shape")]
     pub output: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept dim_accept_0 {
+            input: r#"func.func @test_dim(%arg0: tensor<1x2x3x4xi32>) {
+  %0 = tosa.dim %arg0 {axis = 2 : i32} : (tensor<1x2x3x4xi32>) -> !tosa.shape<1>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @test_dim(%arg0: tensor<1x2x3x4xi32>) {
+    %0 = tosa.dim %arg0 {axis = 2 : i32} : (tensor<1x2x3x4xi32>) -> !tosa.shape<1>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<1x2x3x4xi32>) -> (), sym_name = "test_dim"}> ({
+  ^bb0(%arg0: tensor<1x2x3x4xi32>):
+    %0 = "tosa.dim"(%arg0) <{axis = 2 : i32}> : (tensor<1x2x3x4xi32>) -> !tosa.shape<1>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept dim_accept_1 {
+            input: r#"func.func @test_dim_bf16(%0: tensor<6x4x6x9xbf16>) {
+  %1 = tosa.dim %0 {axis = 1 : i32} : (tensor<6x4x6x9xbf16>) -> !tosa.shape<1>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @test_dim_bf16(%arg0: tensor<6x4x6x9xbf16>) {
+    %0 = tosa.dim %arg0 {axis = 1 : i32} : (tensor<6x4x6x9xbf16>) -> !tosa.shape<1>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<6x4x6x9xbf16>) -> (), sym_name = "test_dim_bf16"}> ({
+  ^bb0(%arg0: tensor<6x4x6x9xbf16>):
+    %0 = "tosa.dim"(%arg0) <{axis = 1 : i32}> : (tensor<6x4x6x9xbf16>) -> !tosa.shape<1>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept dim_accept_2 {
+            input: r#"func.func @test_fold_dim(%arg0: tensor<6xi32>) -> !tosa.shape<1> {
+  %dim = tosa.dim %arg0 {axis = 0 : i32} : (tensor<6xi32>) -> !tosa.shape<1>
+  return %dim : !tosa.shape<1>
+}
+"#,
+            custom: r#"module {
+  func.func @test_fold_dim(%arg0: tensor<6xi32>) -> !tosa.shape<1> {
+    %0 = tosa.dim %arg0 {axis = 0 : i32} : (tensor<6xi32>) -> !tosa.shape<1>
+    return %0 : !tosa.shape<1>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<6xi32>) -> !tosa.shape<1>, sym_name = "test_fold_dim"}> ({
+  ^bb0(%arg0: tensor<6xi32>):
+    %0 = "tosa.dim"(%arg0) <{axis = 0 : i32}> : (tensor<6xi32>) -> !tosa.shape<1>
+    "func.return"(%0) : (!tosa.shape<1>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify dim_reject_verify_3 {
+            input: r#"func.func @test_dim_scalar(%arg0: tensor<i32>) -> !tosa.shape<1> {
+  %0 = tosa.dim %arg0 {axis = 4 : i32} : (tensor<i32>) -> !tosa.shape<1>
+  return %0 : !tosa.shape<1>
+}
+"#,
+            error: r#"'tosa.dim' op operand #0 must be tosa-conformant tensor of at least rank 1, but got 'tensor<i32>'"#,
+        }
+        reject_verify dim_reject_verify_4 {
+            input: r#"func.func @test_dim_invalid_axis(%arg0: tensor<1x2x3xi32>) -> !tosa.shape<1> {
+  %0 = tosa.dim %arg0 {axis = 4 : i32} : (tensor<1x2x3xi32>) -> !tosa.shape<1>
+  return %0 : !tosa.shape<1>
+}
+"#,
+            error: r#"'tosa.dim' op expect axis to be in the range [0, 3), got 4"#,
+        }
+    }
+}

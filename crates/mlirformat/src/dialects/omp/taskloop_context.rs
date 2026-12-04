@@ -173,3 +173,262 @@ pub struct TaskloopContextOp<'a> {
     pub private_vars_ty: Vec<Type<'a>>,
     pub reduction_vars_ty: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept taskloop_context_accept_0 {
+            input: r#"omp.private {type = private} @_QPtest_taskloop_boundsEi_private_i32 : i32
+
+llvm.func @_QPtest_taskloop_bounds() {
+  %0 = llvm.mlir.constant(1 : i64) : i64
+  %1 = llvm.alloca %0 x i32 {bindc_name = "i"} : (i64) -> !llvm.ptr
+  %lb = llvm.mlir.constant(1 : i32) : i32
+  %ub = llvm.mlir.constant(10 : i32) : i32
+  %step = llvm.mlir.constant(1 : i32) : i32
+  omp.taskloop.context private(@_QPtest_taskloop_boundsEi_private_i32 %1 -> %arg0 : !llvm.ptr) {
+    omp.taskloop.wrapper {
+      omp.loop_nest (%arg1) : i32 = (%lb) to (%ub) inclusive step (%step) {
+        llvm.store %arg1, %arg0 : i32, !llvm.ptr
+        omp.yield
+      }
+    }
+    omp.terminator
+  } {omp.combined}
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  omp.private {type = private} @_QPtest_taskloop_boundsEi_private_i32 : i32
+  llvm.func @_QPtest_taskloop_bounds() {
+    %0 = llvm.mlir.constant(1 : i64) : i64
+    %1 = llvm.alloca %0 x i32 {bindc_name = "i"} : (i64) -> !llvm.ptr
+    %2 = llvm.mlir.constant(1 : i32) : i32
+    %3 = llvm.mlir.constant(10 : i32) : i32
+    %4 = llvm.mlir.constant(1 : i32) : i32
+    omp.taskloop.context private(@_QPtest_taskloop_boundsEi_private_i32 %1 -> %arg0 : !llvm.ptr) {
+      omp.taskloop.wrapper {
+        omp.loop_nest (%arg1) : i32 = (%2) to (%3) inclusive step (%4) {
+          llvm.store %arg1, %arg0 : i32, !llvm.ptr
+          omp.yield
+        }
+      }
+      omp.terminator
+    } {omp.combined}
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "omp.private"() <{data_sharing_type = #omp<data_sharing_type{type = private}>, sym_name = "_QPtest_taskloop_boundsEi_private_i32", type = i32}> ({
+  }, {
+  }, {
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "_QPtest_taskloop_bounds", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    %0 = "llvm.mlir.constant"() <{value = 1 : i64}> : () -> i64
+    %1 = "llvm.alloca"(%0) <{elem_type = i32}> {bindc_name = "i"} : (i64) -> !llvm.ptr
+    %2 = "llvm.mlir.constant"() <{value = 1 : i32}> : () -> i32
+    %3 = "llvm.mlir.constant"() <{value = 10 : i32}> : () -> i32
+    %4 = "llvm.mlir.constant"() <{value = 1 : i32}> : () -> i32
+    "omp.taskloop.context"(%1) <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 1, 0>, private_syms = [@_QPtest_taskloop_boundsEi_private_i32]}> ({
+    ^bb0(%arg0: !llvm.ptr):
+      "omp.taskloop.wrapper"() ({
+        "omp.loop_nest"(%2, %3, %4) <{loop_inclusive}> ({
+        ^bb0(%arg1: i32):
+          "llvm.store"(%arg1, %arg0) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+          "omp.yield"() : () -> ()
+        }) : (i32, i32, i32) -> ()
+      }) : () -> ()
+      "omp.terminator"() : () -> ()
+    }) {omp.combined} : (!llvm.ptr) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept taskloop_context_accept_1 {
+            input: r#"omp.declare_reduction @add_i32 : i32
+init {
+^bb0(%arg0: i32):
+  %c0 = llvm.mlir.constant(0 : i32) : i32
+  omp.yield(%c0 : i32)
+}
+combiner {
+^bb0(%arg0: i32, %arg1: i32):
+  %s = llvm.add %arg0, %arg1 : i32
+  omp.yield(%s : i32)
+}
+
+llvm.func @taskloop_reduction_single(%x : !llvm.ptr, %lb : i32, %ub : i32, %step : i32) {
+  omp.taskloop.context reduction(@add_i32 %x -> %prv : !llvm.ptr) {
+    omp.taskloop.wrapper {
+      omp.loop_nest (%iv) : i32 = (%lb) to (%ub) step (%step) {
+        %v = llvm.load %prv : !llvm.ptr -> i32
+        %s = llvm.add %v, %iv : i32
+        llvm.store %s, %prv : i32, !llvm.ptr
+        omp.yield
+      }
+    }
+    omp.terminator
+  } {omp.combined}
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  omp.declare_reduction @add_i32 : i32 init {
+  ^bb0(%arg0: i32):
+    %0 = llvm.mlir.constant(0 : i32) : i32
+    omp.yield(%0 : i32)
+  } combiner {
+  ^bb0(%arg0: i32, %arg1: i32):
+    %0 = llvm.add %arg0, %arg1 : i32
+    omp.yield(%0 : i32)
+  }
+  llvm.func @taskloop_reduction_single(%arg0: !llvm.ptr, %arg1: i32, %arg2: i32, %arg3: i32) {
+    omp.taskloop.context reduction(@add_i32 %arg0 -> %arg4 : !llvm.ptr) {
+      omp.taskloop.wrapper {
+        omp.loop_nest (%arg5) : i32 = (%arg1) to (%arg2) step (%arg3) {
+          %0 = llvm.load %arg4 : !llvm.ptr -> i32
+          %1 = llvm.add %0, %arg5 : i32
+          llvm.store %1, %arg4 : i32, !llvm.ptr
+          omp.yield
+        }
+      }
+      omp.terminator
+    } {omp.combined}
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "omp.declare_reduction"() <{sym_name = "add_i32", type = i32}> ({
+  }, {
+  ^bb0(%arg8: i32):
+    %3 = "llvm.mlir.constant"() <{value = 0 : i32}> : () -> i32
+    "omp.yield"(%3) : (i32) -> ()
+  }, {
+  ^bb0(%arg6: i32, %arg7: i32):
+    %2 = "llvm.add"(%arg6, %arg7) <{overflowFlags = 0 : i32}> : (i32, i32) -> i32
+    "omp.yield"(%2) : (i32) -> ()
+  }, {
+  }, {
+  }, {
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr, i32, i32, i32)>, linkage = #llvm.linkage<external>, sym_name = "taskloop_reduction_single", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr, %arg1: i32, %arg2: i32, %arg3: i32):
+    "omp.taskloop.context"(%arg0) <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 0, 1>, reduction_byref = array<i1: false>, reduction_syms = [@add_i32]}> ({
+    ^bb0(%arg4: !llvm.ptr):
+      "omp.taskloop.wrapper"() ({
+        "omp.loop_nest"(%arg1, %arg2, %arg3) ({
+        ^bb0(%arg5: i32):
+          %0 = "llvm.load"(%arg4) <{ordering = 0 : i64}> : (!llvm.ptr) -> i32
+          %1 = "llvm.add"(%0, %arg5) <{overflowFlags = 0 : i32}> : (i32, i32) -> i32
+          "llvm.store"(%1, %arg4) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+          "omp.yield"() : () -> ()
+        }) : (i32, i32, i32) -> ()
+      }) : () -> ()
+      "omp.terminator"() : () -> ()
+    }) {omp.combined} : (!llvm.ptr) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept taskloop_context_accept_2 {
+            input: r#"omp.declare_reduction @add_i32 : i32
+init {
+^bb0(%arg0: i32):
+  %c0 = llvm.mlir.constant(0 : i32) : i32
+  omp.yield(%c0 : i32)
+}
+combiner {
+^bb0(%arg0: i32, %arg1: i32):
+  %s = llvm.add %arg0, %arg1 : i32
+  omp.yield(%s : i32)
+}
+
+llvm.func @taskloop_nogroup_inreduction(%x : !llvm.ptr, %lb : i32, %ub : i32, %step : i32) {
+  omp.taskloop.context nogroup in_reduction(@add_i32 %x -> %prv : !llvm.ptr) {
+    omp.taskloop.wrapper {
+      omp.loop_nest (%iv) : i32 = (%lb) to (%ub) step (%step) {
+        %v = llvm.load %prv : !llvm.ptr -> i32
+        %s = llvm.add %v, %iv : i32
+        llvm.store %s, %prv : i32, !llvm.ptr
+        omp.yield
+      }
+    }
+    omp.terminator
+  } {omp.combined}
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  omp.declare_reduction @add_i32 : i32 init {
+  ^bb0(%arg0: i32):
+    %0 = llvm.mlir.constant(0 : i32) : i32
+    omp.yield(%0 : i32)
+  } combiner {
+  ^bb0(%arg0: i32, %arg1: i32):
+    %0 = llvm.add %arg0, %arg1 : i32
+    omp.yield(%0 : i32)
+  }
+  llvm.func @taskloop_nogroup_inreduction(%arg0: !llvm.ptr, %arg1: i32, %arg2: i32, %arg3: i32) {
+    omp.taskloop.context nogroup in_reduction(@add_i32 %arg0 -> %arg4 : !llvm.ptr) {
+      omp.taskloop.wrapper {
+        omp.loop_nest (%arg5) : i32 = (%arg1) to (%arg2) step (%arg3) {
+          %0 = llvm.load %arg4 : !llvm.ptr -> i32
+          %1 = llvm.add %0, %arg5 : i32
+          llvm.store %1, %arg4 : i32, !llvm.ptr
+          omp.yield
+        }
+      }
+      omp.terminator
+    } {omp.combined}
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "omp.declare_reduction"() <{sym_name = "add_i32", type = i32}> ({
+  }, {
+  ^bb0(%arg8: i32):
+    %3 = "llvm.mlir.constant"() <{value = 0 : i32}> : () -> i32
+    "omp.yield"(%3) : (i32) -> ()
+  }, {
+  ^bb0(%arg6: i32, %arg7: i32):
+    %2 = "llvm.add"(%arg6, %arg7) <{overflowFlags = 0 : i32}> : (i32, i32) -> i32
+    "omp.yield"(%2) : (i32) -> ()
+  }, {
+  }, {
+  }, {
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr, i32, i32, i32)>, linkage = #llvm.linkage<external>, sym_name = "taskloop_nogroup_inreduction", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr, %arg1: i32, %arg2: i32, %arg3: i32):
+    "omp.taskloop.context"(%arg0) <{in_reduction_byref = array<i1: false>, in_reduction_syms = [@add_i32], nogroup, operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 1, 0, 0, 0, 0>}> ({
+    ^bb0(%arg4: !llvm.ptr):
+      "omp.taskloop.wrapper"() ({
+        "omp.loop_nest"(%arg1, %arg2, %arg3) ({
+        ^bb0(%arg5: i32):
+          %0 = "llvm.load"(%arg4) <{ordering = 0 : i64}> : (!llvm.ptr) -> i32
+          %1 = "llvm.add"(%0, %arg5) <{overflowFlags = 0 : i32}> : (i32, i32) -> i32
+          "llvm.store"(%1, %arg4) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+          "omp.yield"() : () -> ()
+        }) : (i32, i32, i32) -> ()
+      }) : () -> ()
+      "omp.terminator"() : () -> ()
+    }) {omp.combined} : (!llvm.ptr) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

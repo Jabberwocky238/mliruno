@@ -876,3 +876,321 @@ pub struct SpirvDialect;
 mod _enums;
 mod _verify;
 pub(crate) use _verify::Spirv as Rules;
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept spirv_combined_0 {
+            input: r#"spirv.module Logical GLSL450 {
+  spirv.GlobalVariable @arg_0 bind(0, 0) : !spirv.ptr<!spirv.struct<(i32 [0])>, StorageBuffer>
+  spirv.GlobalVariable @arg_1 bind(0, 1) : !spirv.ptr<!spirv.struct<(i32 [0])>, StorageBuffer>
+
+  spirv.func @inline_into_selection_region() "None" {
+    %1 = spirv.Constant 0 : i32
+    %2 = spirv.mlir.addressof @arg_0 : !spirv.ptr<!spirv.struct<(i32 [0])>, StorageBuffer>
+    %3 = spirv.mlir.addressof @arg_1 : !spirv.ptr<!spirv.struct<(i32 [0])>, StorageBuffer>
+    %4 = spirv.AccessChain %2[%1] : !spirv.ptr<!spirv.struct<(i32 [0])>, StorageBuffer>, i32 -> !spirv.ptr<i32, StorageBuffer>
+    %5 = spirv.Load "StorageBuffer" %4 : i32
+    %6 = spirv.SGreaterThan %5, %1 : i32
+    spirv.mlir.selection {
+      spirv.BranchConditional %6, ^bb1, ^bb2
+    ^bb1: // pred: ^bb0
+      %7 = spirv.AccessChain %3[%1] : !spirv.ptr<!spirv.struct<(i32 [0])>, StorageBuffer>, i32 -> !spirv.ptr<i32, StorageBuffer>
+      spirv.FunctionCall @atomic_add(%5, %7) : (i32, !spirv.ptr<i32, StorageBuffer>) -> ()
+      spirv.Branch ^bb2
+    ^bb2 : // 2 preds: ^bb0, ^bb1
+      spirv.mlir.merge
+    }
+    spirv.Return
+  }
+  spirv.func @atomic_add(%arg0: i32, %arg1: !spirv.ptr<i32, StorageBuffer>) "None" {
+    %0 = spirv.AtomicIAdd <Device> <AcquireRelease> %arg1, %arg0 : !spirv.ptr<i32, StorageBuffer>
+    spirv.Return
+  }
+  spirv.EntryPoint "GLCompute" @inline_into_selection_region
+  spirv.ExecutionMode @inline_into_selection_region "LocalSize", 32, 1, 1
+}
+"#,
+            custom: r#"module {
+  spirv.module Logical GLSL450 {
+    spirv.GlobalVariable @arg_0 bind(0, 0) : !spirv.ptr<!spirv.struct<(i32 [0])>, StorageBuffer>
+    spirv.GlobalVariable @arg_1 bind(0, 1) : !spirv.ptr<!spirv.struct<(i32 [0])>, StorageBuffer>
+    spirv.func @inline_into_selection_region() "None" {
+      %cst0_i32 = spirv.Constant 0 : i32
+      %arg_0_addr = spirv.mlir.addressof @arg_0 : !spirv.ptr<!spirv.struct<(i32 [0])>, StorageBuffer>
+      %arg_1_addr = spirv.mlir.addressof @arg_1 : !spirv.ptr<!spirv.struct<(i32 [0])>, StorageBuffer>
+      %0 = spirv.AccessChain %arg_0_addr[%cst0_i32] : !spirv.ptr<!spirv.struct<(i32 [0])>, StorageBuffer>, i32 -> !spirv.ptr<i32, StorageBuffer>
+      %1 = spirv.Load "StorageBuffer" %0 : i32
+      %2 = spirv.SGreaterThan %1, %cst0_i32 : i32
+      spirv.mlir.selection {
+        spirv.BranchConditional %2, ^bb1, ^bb2
+      ^bb1:  // pred: ^bb0
+        %3 = spirv.AccessChain %arg_1_addr[%cst0_i32] : !spirv.ptr<!spirv.struct<(i32 [0])>, StorageBuffer>, i32 -> !spirv.ptr<i32, StorageBuffer>
+        spirv.FunctionCall @atomic_add(%1, %3) : (i32, !spirv.ptr<i32, StorageBuffer>) -> ()
+        spirv.Branch ^bb2
+      ^bb2:  // 2 preds: ^bb0, ^bb1
+        spirv.mlir.merge
+      }
+      spirv.Return
+    }
+    spirv.func @atomic_add(%arg0: i32, %arg1: !spirv.ptr<i32, StorageBuffer>) "None" {
+      %0 = spirv.AtomicIAdd <Device> <AcquireRelease> %arg1, %arg0 : !spirv.ptr<i32, StorageBuffer>
+      spirv.Return
+    }
+    spirv.EntryPoint "GLCompute" @inline_into_selection_region
+    spirv.ExecutionMode @inline_into_selection_region "LocalSize", 32, 1, 1
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.module"() <{addressing_model = #spirv.addressing_model<Logical>, memory_model = #spirv.memory_model<GLSL450>}> ({
+    "spirv.GlobalVariable"() <{binding = 0 : i32, descriptor_set = 0 : i32, sym_name = "arg_0", type = !spirv.ptr<!spirv.struct<(i32 [0])>, StorageBuffer>}> : () -> ()
+    "spirv.GlobalVariable"() <{binding = 1 : i32, descriptor_set = 0 : i32, sym_name = "arg_1", type = !spirv.ptr<!spirv.struct<(i32 [0])>, StorageBuffer>}> : () -> ()
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = () -> (), sym_name = "inline_into_selection_region"}> ({
+      %1 = "spirv.Constant"() <{value = 0 : i32}> : () -> i32
+      %2 = "spirv.mlir.addressof"() <{variable = @arg_0}> : () -> !spirv.ptr<!spirv.struct<(i32 [0])>, StorageBuffer>
+      %3 = "spirv.mlir.addressof"() <{variable = @arg_1}> : () -> !spirv.ptr<!spirv.struct<(i32 [0])>, StorageBuffer>
+      %4 = "spirv.AccessChain"(%2, %1) : (!spirv.ptr<!spirv.struct<(i32 [0])>, StorageBuffer>, i32) -> !spirv.ptr<i32, StorageBuffer>
+      %5 = "spirv.Load"(%4) : (!spirv.ptr<i32, StorageBuffer>) -> i32
+      %6 = "spirv.SGreaterThan"(%5, %1) : (i32, i32) -> i1
+      "spirv.mlir.selection"() <{selection_control = #spirv.selection_control<None>}> ({
+        "spirv.BranchConditional"(%6)[^bb1, ^bb2] <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (i1) -> ()
+      ^bb1:  // pred: ^bb0
+        %7 = "spirv.AccessChain"(%3, %1) : (!spirv.ptr<!spirv.struct<(i32 [0])>, StorageBuffer>, i32) -> !spirv.ptr<i32, StorageBuffer>
+        "spirv.FunctionCall"(%5, %7) <{callee = @atomic_add}> : (i32, !spirv.ptr<i32, StorageBuffer>) -> ()
+        "spirv.Branch"()[^bb2] : () -> ()
+      ^bb2:  // 2 preds: ^bb0, ^bb1
+        "spirv.mlir.merge"() : () -> ()
+      }) : () -> ()
+      "spirv.Return"() : () -> ()
+    }) : () -> ()
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (i32, !spirv.ptr<i32, StorageBuffer>) -> (), sym_name = "atomic_add"}> ({
+    ^bb0(%arg0: i32, %arg1: !spirv.ptr<i32, StorageBuffer>):
+      %0 = "spirv.AtomicIAdd"(%arg1, %arg0) <{memory_scope = #spirv.scope<Device>, semantics = #spirv.memory_semantics<AcquireRelease>}> : (!spirv.ptr<i32, StorageBuffer>, i32) -> i32
+      "spirv.Return"() : () -> ()
+    }) : () -> ()
+    "spirv.EntryPoint"() <{execution_model = #spirv.execution_model<GLCompute>, fn = @inline_into_selection_region, interface = []}> : () -> ()
+    "spirv.ExecutionMode"() <{execution_mode = #spirv.execution_mode<LocalSize>, fn = @inline_into_selection_region, values = [32 : i32, 1 : i32, 1 : i32]}> : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept spirv_combined_1 {
+            input: r#"spirv.module Logical GLSL450 requires #spirv.vce<v1.0, [Shader], []> {
+  spirv.func @loop(%count : i32) -> () "None" {
+    %zero = spirv.Constant 0: i32
+    %one = spirv.Constant 1: i32
+    %var = spirv.Variable init(%zero) : !spirv.ptr<i32, Function>
+
+    spirv.mlir.loop {
+      spirv.Branch ^header
+
+    ^header:
+      %val0 = spirv.Load "Function" %var : i32
+      %cmp = spirv.SLessThan %val0, %count : i32
+      spirv.BranchConditional %cmp [1, 1], ^body, ^merge
+
+    ^body:
+      spirv.Branch ^continue
+
+    ^continue:
+      %val1 = spirv.Load "Function" %var : i32
+      %add = spirv.IAdd %val1, %one : i32
+      spirv.Store "Function" %var, %add : i32
+      spirv.Branch ^header
+
+    ^merge:
+      spirv.mlir.merge
+    }
+    spirv.Return
+  }
+
+  spirv.func @main() -> () "None" {
+    spirv.Return
+  }
+  spirv.EntryPoint "GLCompute" @main
+}
+"#,
+            custom: r#"module {
+  spirv.module Logical GLSL450 requires #spirv.vce<v1.0, [Shader], []> {
+    spirv.func @loop(%arg0: i32) "None" {
+      %cst0_i32 = spirv.Constant 0 : i32
+      %cst1_i32 = spirv.Constant 1 : i32
+      %0 = spirv.Variable init(%cst0_i32) : !spirv.ptr<i32, Function>
+      spirv.mlir.loop {
+        spirv.Branch ^bb1
+      ^bb1:  // 2 preds: ^bb0, ^bb3
+        %1 = spirv.Load "Function" %0 : i32
+        %2 = spirv.SLessThan %1, %arg0 : i32
+        spirv.BranchConditional %2 [1, 1], ^bb2, ^bb4
+      ^bb2:  // pred: ^bb1
+        spirv.Branch ^bb3
+      ^bb3:  // pred: ^bb2
+        %3 = spirv.Load "Function" %0 : i32
+        %4 = spirv.IAdd %3, %cst1_i32 : i32
+        spirv.Store "Function" %0, %4 : i32
+        spirv.Branch ^bb1
+      ^bb4:  // pred: ^bb1
+        spirv.mlir.merge
+      }
+      spirv.Return
+    }
+    spirv.func @main() "None" {
+      spirv.Return
+    }
+    spirv.EntryPoint "GLCompute" @main
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.module"() <{addressing_model = #spirv.addressing_model<Logical>, memory_model = #spirv.memory_model<GLSL450>, vce_triple = #spirv.vce<v1.0, [Shader], []>}> ({
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (i32) -> (), sym_name = "loop"}> ({
+    ^bb0(%arg0: i32):
+      %0 = "spirv.Constant"() <{value = 0 : i32}> : () -> i32
+      %1 = "spirv.Constant"() <{value = 1 : i32}> : () -> i32
+      %2 = "spirv.Variable"(%0) <{storage_class = #spirv.storage_class<Function>}> : (i32) -> !spirv.ptr<i32, Function>
+      "spirv.mlir.loop"() <{loop_control = #spirv.loop_control<None>}> ({
+        "spirv.Branch"()[^bb1] : () -> ()
+      ^bb1:  // 2 preds: ^bb0, ^bb3
+        %3 = "spirv.Load"(%2) : (!spirv.ptr<i32, Function>) -> i32
+        %4 = "spirv.SLessThan"(%3, %arg0) : (i32, i32) -> i1
+        "spirv.BranchConditional"(%4)[^bb2, ^bb4] <{branch_weights = [1 : i32, 1 : i32], operandSegmentSizes = array<i32: 1, 0, 0>}> : (i1) -> ()
+      ^bb2:  // pred: ^bb1
+        "spirv.Branch"()[^bb3] : () -> ()
+      ^bb3:  // pred: ^bb2
+        %5 = "spirv.Load"(%2) : (!spirv.ptr<i32, Function>) -> i32
+        %6 = "spirv.IAdd"(%5, %1) : (i32, i32) -> i32
+        "spirv.Store"(%2, %6) : (!spirv.ptr<i32, Function>, i32) -> ()
+        "spirv.Branch"()[^bb1] : () -> ()
+      ^bb4:  // pred: ^bb1
+        "spirv.mlir.merge"() : () -> ()
+      }) : () -> ()
+      "spirv.Return"() : () -> ()
+    }) : () -> ()
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = () -> (), sym_name = "main"}> ({
+      "spirv.Return"() : () -> ()
+    }) : () -> ()
+    "spirv.EntryPoint"() <{execution_model = #spirv.execution_model<GLCompute>, fn = @main, interface = []}> : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept spirv_combined_2 {
+            input: r#"spirv.module Physical64 OpenCL requires #spirv.vce<v1.0, [Kernel, Linkage, Addresses, Int64], []> {
+  spirv.func @kernel(%input: i64) "None" {
+    %cst0_i64 = spirv.Constant 0 : i64
+    %true = spirv.Constant true
+    %false = spirv.Constant false
+    spirv.mlir.loop {
+      spirv.Branch ^loop_header(%input : i64)
+    ^loop_header(%arg1: i64):
+      %gt = spirv.SGreaterThan %arg1, %cst0_i64 : i64
+      %var = spirv.Variable : !spirv.ptr<i1, Function>
+      spirv.mlir.selection {
+        spirv.BranchConditional %gt, ^then, ^else
+      ^then:
+        spirv.Store "Function" %var, %true : i1
+        spirv.Branch ^selection_merge
+      ^else:
+        spirv.Store "Function" %var, %false : i1
+        spirv.Branch ^selection_merge
+      ^selection_merge:
+        spirv.mlir.merge
+      }
+      %load = spirv.Load "Function" %var : i1
+      spirv.BranchConditional %load, ^continue(%arg1 : i64), ^loop_merge
+    ^continue(%arg2: i64):
+      %lt = spirv.SLessThan %arg2, %cst0_i64 : i64
+      spirv.Store "Function" %var, %lt : i1
+      spirv.Branch ^loop_header(%arg2 : i64)
+    ^loop_merge:
+      spirv.mlir.merge
+    }
+    spirv.Return
+  }
+}
+"#,
+            custom: r#"module {
+  spirv.module Physical64 OpenCL requires #spirv.vce<v1.0, [Kernel, Linkage, Addresses, Int64], []> {
+    spirv.func @kernel(%arg0: i64) "None" {
+      %cst0_i64 = spirv.Constant 0 : i64
+      %true = spirv.Constant true
+      %false = spirv.Constant false
+      spirv.mlir.loop {
+        spirv.Branch ^bb1(%arg0 : i64)
+      ^bb1(%0: i64):  // 2 preds: ^bb0, ^bb2
+        %1 = spirv.SGreaterThan %0, %cst0_i64 : i64
+        %2 = spirv.Variable : !spirv.ptr<i1, Function>
+        spirv.mlir.selection {
+          spirv.BranchConditional %1, ^bb1, ^bb2
+        ^bb1:  // pred: ^bb0
+          spirv.Store "Function" %2, %true : i1
+          spirv.Branch ^bb3
+        ^bb2:  // pred: ^bb0
+          spirv.Store "Function" %2, %false : i1
+          spirv.Branch ^bb3
+        ^bb3:  // 2 preds: ^bb1, ^bb2
+          spirv.mlir.merge
+        }
+        %3 = spirv.Load "Function" %2 : i1
+        spirv.BranchConditional %3, ^bb2(%0 : i64), ^bb3
+      ^bb2(%4: i64):  // pred: ^bb1
+        %5 = spirv.SLessThan %4, %cst0_i64 : i64
+        spirv.Store "Function" %2, %5 : i1
+        spirv.Branch ^bb1(%4 : i64)
+      ^bb3:  // pred: ^bb1
+        spirv.mlir.merge
+      }
+      spirv.Return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.module"() <{addressing_model = #spirv.addressing_model<Physical64>, memory_model = #spirv.memory_model<OpenCL>, vce_triple = #spirv.vce<v1.0, [Kernel, Linkage, Addresses, Int64], []>}> ({
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (i64) -> (), sym_name = "kernel"}> ({
+    ^bb0(%arg0: i64):
+      %0 = "spirv.Constant"() <{value = 0 : i64}> : () -> i64
+      %1 = "spirv.Constant"() <{value = true}> : () -> i1
+      %2 = "spirv.Constant"() <{value = false}> : () -> i1
+      "spirv.mlir.loop"() <{loop_control = #spirv.loop_control<None>}> ({
+        "spirv.Branch"(%arg0)[^bb1] : (i64) -> ()
+      ^bb1(%3: i64):  // 2 preds: ^bb0, ^bb2
+        %4 = "spirv.SGreaterThan"(%3, %0) : (i64, i64) -> i1
+        %5 = "spirv.Variable"() <{storage_class = #spirv.storage_class<Function>}> : () -> !spirv.ptr<i1, Function>
+        "spirv.mlir.selection"() <{selection_control = #spirv.selection_control<None>}> ({
+          "spirv.BranchConditional"(%4)[^bb1, ^bb2] <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (i1) -> ()
+        ^bb1:  // pred: ^bb0
+          "spirv.Store"(%5, %1) : (!spirv.ptr<i1, Function>, i1) -> ()
+          "spirv.Branch"()[^bb3] : () -> ()
+        ^bb2:  // pred: ^bb0
+          "spirv.Store"(%5, %2) : (!spirv.ptr<i1, Function>, i1) -> ()
+          "spirv.Branch"()[^bb3] : () -> ()
+        ^bb3:  // 2 preds: ^bb1, ^bb2
+          "spirv.mlir.merge"() : () -> ()
+        }) : () -> ()
+        %6 = "spirv.Load"(%5) : (!spirv.ptr<i1, Function>) -> i1
+        "spirv.BranchConditional"(%6, %3)[^bb2, ^bb3] <{operandSegmentSizes = array<i32: 1, 1, 0>}> : (i1, i64) -> ()
+      ^bb2(%7: i64):  // pred: ^bb1
+        %8 = "spirv.SLessThan"(%7, %0) : (i64, i64) -> i1
+        "spirv.Store"(%5, %8) : (!spirv.ptr<i1, Function>, i1) -> ()
+        "spirv.Branch"(%7)[^bb1] : (i64) -> ()
+      ^bb3:  // pred: ^bb1
+        "spirv.mlir.merge"() : () -> ()
+      }) : () -> ()
+      "spirv.Return"() : () -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

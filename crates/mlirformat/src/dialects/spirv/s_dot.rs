@@ -44,3 +44,107 @@ pub struct SDotOp<'a> {
     pub vector1_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept sdot_accept_0 {
+            input: r#"func.func @sdot_scalar_i32(%a: i32, %b: i32) -> i32 {
+  %r = spirv.SDot %a, %b, <PackedVectorFormat4x8Bit> : i32 -> i32
+  return %r : i32
+}
+
+func.func @sdot_scalar_i64(%a: i32, %b: i32) -> i64 {
+  %r = spirv.SDot %a, %b, <PackedVectorFormat4x8Bit> : i32 -> i64
+  return %r : i64
+}
+
+func.func @sdot_vector_4xi8(%a: vector<4xi8>, %b: vector<4xi8>) -> i32 {
+  %r = spirv.SDot %a, %b : vector<4xi8> -> i32
+  return %r : i32
+}
+
+func.func @sdot_vector_4xi16(%a: vector<4xi16>, %b: vector<4xi16>) -> i64 {
+  %r = spirv.SDot %a, %b : vector<4xi16> -> i64
+  return %r : i64
+}
+
+func.func @sdot_vector_8xi8(%a: vector<8xi8>, %b: vector<8xi8>) -> i64 {
+  %r = spirv.SDot %a, %b : vector<8xi8> -> i64
+  return %r : i64
+}
+"#,
+            custom: r#"module {
+  func.func @sdot_scalar_i32(%arg0: i32, %arg1: i32) -> i32 {
+    %0 = spirv.SDot %arg0, %arg1, <PackedVectorFormat4x8Bit> : i32 -> i32
+    return %0 : i32
+  }
+  func.func @sdot_scalar_i64(%arg0: i32, %arg1: i32) -> i64 {
+    %0 = spirv.SDot %arg0, %arg1, <PackedVectorFormat4x8Bit> : i32 -> i64
+    return %0 : i64
+  }
+  func.func @sdot_vector_4xi8(%arg0: vector<4xi8>, %arg1: vector<4xi8>) -> i32 {
+    %0 = spirv.SDot %arg0, %arg1 : vector<4xi8> -> i32
+    return %0 : i32
+  }
+  func.func @sdot_vector_4xi16(%arg0: vector<4xi16>, %arg1: vector<4xi16>) -> i64 {
+    %0 = spirv.SDot %arg0, %arg1 : vector<4xi16> -> i64
+    return %0 : i64
+  }
+  func.func @sdot_vector_8xi8(%arg0: vector<8xi8>, %arg1: vector<8xi8>) -> i64 {
+    %0 = spirv.SDot %arg0, %arg1 : vector<8xi8> -> i64
+    return %0 : i64
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32, i32) -> i32, sym_name = "sdot_scalar_i32"}> ({
+  ^bb0(%arg8: i32, %arg9: i32):
+    %4 = "spirv.SDot"(%arg8, %arg9) <{format = #spirv.packed_vector_format<PackedVectorFormat4x8Bit>}> : (i32, i32) -> i32
+    "func.return"(%4) : (i32) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (i32, i32) -> i64, sym_name = "sdot_scalar_i64"}> ({
+  ^bb0(%arg6: i32, %arg7: i32):
+    %3 = "spirv.SDot"(%arg6, %arg7) <{format = #spirv.packed_vector_format<PackedVectorFormat4x8Bit>}> : (i32, i32) -> i64
+    "func.return"(%3) : (i64) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<4xi8>, vector<4xi8>) -> i32, sym_name = "sdot_vector_4xi8"}> ({
+  ^bb0(%arg4: vector<4xi8>, %arg5: vector<4xi8>):
+    %2 = "spirv.SDot"(%arg4, %arg5) : (vector<4xi8>, vector<4xi8>) -> i32
+    "func.return"(%2) : (i32) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<4xi16>, vector<4xi16>) -> i64, sym_name = "sdot_vector_4xi16"}> ({
+  ^bb0(%arg2: vector<4xi16>, %arg3: vector<4xi16>):
+    %1 = "spirv.SDot"(%arg2, %arg3) : (vector<4xi16>, vector<4xi16>) -> i64
+    "func.return"(%1) : (i64) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<8xi8>, vector<8xi8>) -> i64, sym_name = "sdot_vector_8xi8"}> ({
+  ^bb0(%arg0: vector<8xi8>, %arg1: vector<8xi8>):
+    %0 = "spirv.SDot"(%arg0, %arg1) : (vector<8xi8>, vector<8xi8>) -> i64
+    "func.return"(%0) : (i64) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify sdot_reject_verify_1 {
+            input: r#"func.func @sdot_scalar_bad_types(%a: i32, %b: i32) -> i16 {
+  %r = spirv.SDot %a, %b, <PackedVectorFormat4x8Bit> : i32 -> i16
+  return %r : i16
+}
+"#,
+            error: r#"'spirv.SDot' op result type has insufficient bit-width (16 bits) for the specified vector operand type (32 bits)"#,
+        }
+        reject_verify sdot_reject_verify_2 {
+            input: r#"func.func @sdot_scalar_bad_types(%a: i64, %b: i64) -> i64 {
+  %r = spirv.SDot %a, %b, <PackedVectorFormat4x8Bit> : i64 -> i64
+  return %r : i64
+}
+"#,
+            error: r#"'spirv.SDot' op with specified Packed Vector Format (PackedVectorFormat4x8Bit) requires integer vector operands to be 32-bits wide"#,
+        }
+    }
+}

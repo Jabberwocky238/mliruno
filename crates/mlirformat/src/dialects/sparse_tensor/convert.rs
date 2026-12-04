@@ -45,3 +45,93 @@ pub struct ConvertOp<'a> {
     pub source_ty: Type<'a>,
     pub dest: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept convert_accept_0 {
+            input: r#"#sparse = #sparse_tensor.encoding<{ map = (d0, d1) -> (d0 : dense, d1 : compressed) }>
+func.func @sparse_in(%arg0: tensor<64x64xf32, #sparse>) -> tensor<64x64xf32> {
+  %0 = sparse_tensor.convert %arg0 : tensor<64x64xf32, #sparse> to tensor<64x64xf32>
+  return %0 : tensor<64x64xf32>
+}
+"#,
+            custom: r#"#sparse = #sparse_tensor.encoding<{ map = (d0, d1) -> (d0 : dense, d1 : compressed) }>
+module {
+  func.func @sparse_in(%arg0: tensor<64x64xf32, #sparse>) -> tensor<64x64xf32> {
+    %0 = sparse_tensor.convert %arg0 : tensor<64x64xf32, #sparse> to tensor<64x64xf32>
+    return %0 : tensor<64x64xf32>
+  }
+}
+
+"#,
+            generic: r#"#sparse = #sparse_tensor.encoding<{ map = (d0, d1) -> (d0 : dense, d1 : compressed) }>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<64x64xf32, #sparse>) -> tensor<64x64xf32>, sym_name = "sparse_in"}> ({
+  ^bb0(%arg0: tensor<64x64xf32, #sparse>):
+    %0 = "sparse_tensor.convert"(%arg0) : (tensor<64x64xf32, #sparse>) -> tensor<64x64xf32>
+    "func.return"(%0) : (tensor<64x64xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept convert_accept_1 {
+            input: r#"#sparse = #sparse_tensor.encoding<{ map = (d0, d1) -> (d0 : dense, d1 : compressed) }>
+func.func @sparse_out(%arg0: tensor<64x64xf32>) -> tensor<64x64xf32, #sparse> {
+  %0 = sparse_tensor.convert %arg0 : tensor<64x64xf32> to tensor<64x64xf32, #sparse>
+  return %0 : tensor<64x64xf32, #sparse>
+}
+"#,
+            custom: r#"#sparse = #sparse_tensor.encoding<{ map = (d0, d1) -> (d0 : dense, d1 : compressed) }>
+module {
+  func.func @sparse_out(%arg0: tensor<64x64xf32>) -> tensor<64x64xf32, #sparse> {
+    %0 = sparse_tensor.convert %arg0 : tensor<64x64xf32> to tensor<64x64xf32, #sparse>
+    return %0 : tensor<64x64xf32, #sparse>
+  }
+}
+
+"#,
+            generic: r#"#sparse = #sparse_tensor.encoding<{ map = (d0, d1) -> (d0 : dense, d1 : compressed) }>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<64x64xf32>) -> tensor<64x64xf32, #sparse>, sym_name = "sparse_out"}> ({
+  ^bb0(%arg0: tensor<64x64xf32>):
+    %0 = "sparse_tensor.convert"(%arg0) : (tensor<64x64xf32>) -> tensor<64x64xf32, #sparse>
+    "func.return"(%0) : (tensor<64x64xf32, #sparse>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept convert_accept_2 {
+            input: r#"#SparseVector = #sparse_tensor.encoding<{map = (d0) -> (d0 : compressed)}>
+
+func.func @sparse_convert_1d_to_sparse(%arg0: tensor<64xf32>) -> tensor<64xf32, #SparseVector> {
+  %0 = sparse_tensor.convert %arg0 : tensor<64xf32> to tensor<64xf32, #SparseVector>
+  return %0 : tensor<64xf32, #SparseVector>
+}
+"#,
+            custom: r#"#sparse = #sparse_tensor.encoding<{ map = (d0) -> (d0 : compressed) }>
+module {
+  func.func @sparse_convert_1d_to_sparse(%arg0: tensor<64xf32>) -> tensor<64xf32, #sparse> {
+    %0 = sparse_tensor.convert %arg0 : tensor<64xf32> to tensor<64xf32, #sparse>
+    return %0 : tensor<64xf32, #sparse>
+  }
+}
+
+"#,
+            generic: r#"#sparse = #sparse_tensor.encoding<{ map = (d0) -> (d0 : compressed) }>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<64xf32>) -> tensor<64xf32, #sparse>, sym_name = "sparse_convert_1d_to_sparse"}> ({
+  ^bb0(%arg0: tensor<64xf32>):
+    %0 = "sparse_tensor.convert"(%arg0) : (tensor<64xf32>) -> tensor<64xf32, #sparse>
+    "func.return"(%0) : (tensor<64xf32, #sparse>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

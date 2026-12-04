@@ -22,3 +22,39 @@ pub struct UnaryMinusOp<'a> {
     pub operand_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept unary_minus_accept_0 {
+            input: r#"func.func @unary(%arg0: i32) -> () {
+  %0 = emitc.unary_minus %arg0 : (i32) -> i32
+  %1 = emitc.unary_plus %arg0 : (i32) -> i32
+
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @unary(%arg0: i32) {
+    %0 = emitc.unary_minus %arg0 : (i32) -> i32
+    %1 = emitc.unary_plus %arg0 : (i32) -> i32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32) -> (), sym_name = "unary"}> ({
+  ^bb0(%arg0: i32):
+    %0 = "emitc.unary_minus"(%arg0) : (i32) -> i32
+    %1 = "emitc.unary_plus"(%arg0) : (i32) -> i32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

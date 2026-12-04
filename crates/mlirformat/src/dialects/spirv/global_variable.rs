@@ -115,3 +115,81 @@ impl crate::op::Parse for GlobalVariableOp<'_> {
         Self::owned(op, p)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept globalvariable_accept_0 {
+            input: r#"module {
+  spirv.GlobalVariable @var0 : !spirv.ptr<f32, Input>
+}
+"#,
+            custom: r#"module {
+  spirv.GlobalVariable @var0 : !spirv.ptr<f32, Input>
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.GlobalVariable"() <{sym_name = "var0", type = !spirv.ptr<f32, Input>}> : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept globalvariable_accept_1 {
+            input: r#"spirv.module Logical GLSL450 {
+  spirv.GlobalVariable @var0 : !spirv.ptr<f32, Input>
+}
+"#,
+            custom: r#"module {
+  spirv.module Logical GLSL450 {
+    spirv.GlobalVariable @var0 : !spirv.ptr<f32, Input>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.module"() <{addressing_model = #spirv.addressing_model<Logical>, memory_model = #spirv.memory_model<GLSL450>}> ({
+    "spirv.GlobalVariable"() <{sym_name = "var0", type = !spirv.ptr<f32, Input>}> : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept globalvariable_accept_2 {
+            input: r#"spirv.module Logical GLSL450 {
+  spirv.GlobalVariable @var0 bind(1, 2) : !spirv.ptr<f32, Uniform>
+}
+"#,
+            custom: r#"module {
+  spirv.module Logical GLSL450 {
+    spirv.GlobalVariable @var0 bind(1, 2) : !spirv.ptr<f32, Uniform>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.module"() <{addressing_model = #spirv.addressing_model<Logical>, memory_model = #spirv.memory_model<GLSL450>}> ({
+    "spirv.GlobalVariable"() <{binding = 2 : i32, descriptor_set = 1 : i32, sym_name = "var0", type = !spirv.ptr<f32, Uniform>}> : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify globalvariable_reject_verify_3 {
+            input: r#"spirv.module Logical GLSL450 {
+  spirv.GlobalVariable @var0 : !spirv.ptr<f32, Generic>
+}
+"#,
+            error: r#"'spirv.GlobalVariable' op storage class cannot be 'Generic'"#,
+        }
+        reject_verify globalvariable_reject_verify_4 {
+            input: r#"spirv.module Logical GLSL450 {
+  spirv.GlobalVariable @var0 : !spirv.ptr<f32, Function>
+}
+"#,
+            error: r#"'spirv.GlobalVariable' op storage class cannot be 'Function'"#,
+        }
+    }
+}

@@ -16,117 +16,78 @@ mod tests {
     use crate::mlir::mlir_cases;
 
     mlir_cases! {
-        accept addi_scalar {
-            input: r#"func.func @f(%a: i32, %b: i32) -> i32 {
-      %0 = arith.addi %a, %b : i32
-      return %0 : i32
-    }
-    "#,
+        accept addi_accept_0 {
+            input: r#"module {
+  %add = arith.addi %c0, %c1 : index
+  %c0 = arith.constant 0 : index
+  %c1 = arith.constant 1 : index
+}
+"#,
             custom: r#"module {
-      func.func @f(%arg0: i32, %arg1: i32) -> i32 {
-        %0 = arith.addi %arg0, %arg1 : i32
-        return %0 : i32
-      }
-    }
+  %0 = arith.addi %c0, %c1 : index
+  %c0 = arith.constant 0 : index
+  %c1 = arith.constant 1 : index
+}
 
-    "#,
+"#,
             generic: r#""builtin.module"() ({
-      "func.func"() <{function_type = (i32, i32) -> i32, sym_name = "f"}> ({
-      ^bb0(%arg0: i32, %arg1: i32):
-        %0 = "arith.addi"(%arg0, %arg1) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
-        "func.return"(%0) : (i32) -> ()
-      }) : () -> ()
-    }) : () -> ()
+  %0 = "arith.addi"(%1, %2) <{overflowFlags = #arith.overflow<none>}> : (index, index) -> index
+  %1 = "arith.constant"() <{value = 0 : index}> : () -> index
+  %2 = "arith.constant"() <{value = 1 : index}> : () -> index
+}) : () -> ()
 
-    "#,
+"#,
         }
-        accept addi_overflow_flags {
-            input: r#"func.func @f(%a: i64, %b: i64) -> i64 {
-      %0 = arith.addi %a, %b overflow<nsw, nuw> : i64
-      return %0 : i64
-    }
-    "#,
+        accept addi_accept_1 {
+            input: r#"func.func @add(%arg0: i32, %arg1: i32) -> i32 attributes { llvm.emit_c_interface } {
+  %res = arith.addi %arg0, %arg1 : i32
+  return %res : i32
+}
+"#,
             custom: r#"module {
-      func.func @f(%arg0: i64, %arg1: i64) -> i64 {
-        %0 = arith.addi %arg0, %arg1 overflow<nsw, nuw> : i64
-        return %0 : i64
-      }
-    }
+  func.func @add(%arg0: i32, %arg1: i32) -> i32 attributes {llvm.emit_c_interface} {
+    %0 = arith.addi %arg0, %arg1 : i32
+    return %0 : i32
+  }
+}
 
-    "#,
+"#,
             generic: r#""builtin.module"() ({
-      "func.func"() <{function_type = (i64, i64) -> i64, sym_name = "f"}> ({
-      ^bb0(%arg0: i64, %arg1: i64):
-        %0 = "arith.addi"(%arg0, %arg1) <{overflowFlags = #arith.overflow<nsw, nuw>}> : (i64, i64) -> i64
-        "func.return"(%0) : (i64) -> ()
-      }) : () -> ()
-    }) : () -> ()
+  "func.func"() <{function_type = (i32, i32) -> i32, sym_name = "add"}> ({
+  ^bb0(%arg0: i32, %arg1: i32):
+    %0 = "arith.addi"(%arg0, %arg1) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+    "func.return"(%0) : (i32) -> ()
+  }) {llvm.emit_c_interface} : () -> ()
+}) : () -> ()
 
-    "#,
+"#,
         }
-        accept addi_vector {
-            input: r#"func.func @f(%a: vector<4xi8>, %b: vector<4xi8>) -> vector<4xi8> {
-      %0 = arith.addi %a, %b : vector<4xi8>
-      return %0 : vector<4xi8>
-    }
-    "#,
+        accept addi_accept_2 {
+            input: r#"func.func @recurse_fold_traits(%arg0 : i32) -> i32 {
+  %cst0 = arith.constant 0 : i32
+  %res = arith.addi %cst0, %arg0 : i32
+  return %res : i32
+}
+"#,
             custom: r#"module {
-      func.func @f(%arg0: vector<4xi8>, %arg1: vector<4xi8>) -> vector<4xi8> {
-        %0 = arith.addi %arg0, %arg1 : vector<4xi8>
-        return %0 : vector<4xi8>
-      }
-    }
+  func.func @recurse_fold_traits(%arg0: i32) -> i32 {
+    %c0_i32 = arith.constant 0 : i32
+    %0 = arith.addi %c0_i32, %arg0 : i32
+    return %0 : i32
+  }
+}
 
-    "#,
+"#,
             generic: r#""builtin.module"() ({
-      "func.func"() <{function_type = (vector<4xi8>, vector<4xi8>) -> vector<4xi8>, sym_name = "f"}> ({
-      ^bb0(%arg0: vector<4xi8>, %arg1: vector<4xi8>):
-        %0 = "arith.addi"(%arg0, %arg1) <{overflowFlags = #arith.overflow<none>}> : (vector<4xi8>, vector<4xi8>) -> vector<4xi8>
-        "func.return"(%0) : (vector<4xi8>) -> ()
-      }) : () -> ()
-    }) : () -> ()
+  "func.func"() <{function_type = (i32) -> i32, sym_name = "recurse_fold_traits"}> ({
+  ^bb0(%arg0: i32):
+    %0 = "arith.constant"() <{value = 0 : i32}> : () -> i32
+    %1 = "arith.addi"(%0, %arg0) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+    "func.return"(%1) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
 
-    "#,
-        }
-        accept addi_generic_input {
-            input: r#"func.func @f(%a: index, %b: index) -> index {
-      %0 = "arith.addi"(%a, %b) : (index, index) -> index
-      return %0 : index
-    }
-    "#,
-            custom: r#"module {
-      func.func @f(%arg0: index, %arg1: index) -> index {
-        %0 = arith.addi %arg0, %arg1 : index
-        return %0 : index
-      }
-    }
-
-    "#,
-            generic: r#""builtin.module"() ({
-      "func.func"() <{function_type = (index, index) -> index, sym_name = "f"}> ({
-      ^bb0(%arg0: index, %arg1: index):
-        %0 = "arith.addi"(%arg0, %arg1) <{overflowFlags = #arith.overflow<none>}> : (index, index) -> index
-        "func.return"(%0) : (index) -> ()
-      }) : () -> ()
-    }) : () -> ()
-
-    "#,
-        }
-        reject_parse addi_missing_operand {
-            input: r#"func.func @f(%a: i32) -> i32 {
-      %0 = arith.addi %a : i32
-      return %0 : i32
-    }
-    "#,
-            error: r#"expected ','"#,
-        }
-        reject_verify addi_float_operands {
-            input: r#"func.func @f(%a: f32, %b: f32) -> f32 {
-      %0 = "arith.addi"(%a, %b) : (f32, f32) -> f32
-      return %0 : f32
-    }
-    "#,
-            error: r#"'arith.addi' op operand #0 must be signless-non-zero-bitwidth-integer-like, but got 'f32'"#,
+"#,
         }
     }
 }

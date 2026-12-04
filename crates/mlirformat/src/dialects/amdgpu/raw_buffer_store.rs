@@ -40,3 +40,38 @@ pub struct RawBufferStoreOp<'a> {
     #[dtype(is = i32)]
     pub sgpr_offset_ty: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept raw_buffer_store_accept_0 {
+            input: r#"func.func @dead_store(%arg0: memref<4xf32>, %arg1: f32) {
+  %c4_i32 = arith.constant 4 : i32
+  amdgpu.raw_buffer_store {boundsCheck = true} %arg1 -> %arg0[%c4_i32] : f32 -> memref<4xf32>, i32
+  func.return
+}
+"#,
+            custom: r#"module {
+  func.func @dead_store(%arg0: memref<4xf32>, %arg1: f32) {
+    %c4_i32 = arith.constant 4 : i32
+    amdgpu.raw_buffer_store %arg1 -> %arg0[%c4_i32] : f32 -> memref<4xf32>, i32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<4xf32>, f32) -> (), sym_name = "dead_store"}> ({
+  ^bb0(%arg0: memref<4xf32>, %arg1: f32):
+    %0 = "arith.constant"() <{value = 4 : i32}> : () -> i32
+    "amdgpu.raw_buffer_store"(%arg1, %arg0, %0) <{boundsCheck = true, operandSegmentSizes = array<i32: 1, 1, 1, 0>}> : (f32, memref<4xf32>, i32) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

@@ -50,3 +50,92 @@ pub struct RawBufferLoadOp<'a> {
     pub sgpr_offset_ty: Type<'a>,
     pub value: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept raw_buffer_load_accept_0 {
+            input: r#"func.func @unranked(%arg0: memref<?xf32>) -> f32 {
+  %c4_i32 = arith.constant 4 : i32
+  %0 = amdgpu.raw_buffer_load {boundsCheck = true} %arg0[%c4_i32] : memref<?xf32>, i32 -> f32
+  func.return %0 : f32
+}
+"#,
+            custom: r#"module {
+  func.func @unranked(%arg0: memref<?xf32>) -> f32 {
+    %c4_i32 = arith.constant 4 : i32
+    %0 = amdgpu.raw_buffer_load %arg0[%c4_i32] : memref<?xf32>, i32 -> f32
+    return %0 : f32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<?xf32>) -> f32, sym_name = "unranked"}> ({
+  ^bb0(%arg0: memref<?xf32>):
+    %0 = "arith.constant"() <{value = 4 : i32}> : () -> i32
+    %1 = "amdgpu.raw_buffer_load"(%arg0, %0) <{boundsCheck = true, operandSegmentSizes = array<i32: 1, 1, 0>}> : (memref<?xf32>, i32) -> f32
+    "func.return"(%1) : (f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept raw_buffer_load_accept_1 {
+            input: r#"func.func @no_oob_check(%arg0: memref<4xf32>) -> f32 {
+  %c4_i32 = arith.constant 4 : i32
+  %0 = amdgpu.raw_buffer_load {boundsCheck = false} %arg0[%c4_i32] : memref<4xf32>, i32 -> f32
+  func.return %0 : f32
+}
+"#,
+            custom: r#"module {
+  func.func @no_oob_check(%arg0: memref<4xf32>) -> f32 {
+    %c4_i32 = arith.constant 4 : i32
+    %0 = amdgpu.raw_buffer_load {boundsCheck = false} %arg0[%c4_i32] : memref<4xf32>, i32 -> f32
+    return %0 : f32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<4xf32>) -> f32, sym_name = "no_oob_check"}> ({
+  ^bb0(%arg0: memref<4xf32>):
+    %0 = "arith.constant"() <{value = 4 : i32}> : () -> i32
+    %1 = "amdgpu.raw_buffer_load"(%arg0, %0) <{boundsCheck = false, operandSegmentSizes = array<i32: 1, 1, 0>}> : (memref<4xf32>, i32) -> f32
+    "func.return"(%1) : (f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept raw_buffer_load_accept_2 {
+            input: r#"func.func @known_oob_load(%arg0: memref<4xf32>) -> f32 {
+  %c4_i32 = arith.constant 4 : i32
+  %0 = amdgpu.raw_buffer_load {boundsCheck = true} %arg0[%c4_i32] : memref<4xf32>, i32 -> f32
+  func.return %0 : f32
+}
+"#,
+            custom: r#"module {
+  func.func @known_oob_load(%arg0: memref<4xf32>) -> f32 {
+    %c4_i32 = arith.constant 4 : i32
+    %0 = amdgpu.raw_buffer_load %arg0[%c4_i32] : memref<4xf32>, i32 -> f32
+    return %0 : f32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<4xf32>) -> f32, sym_name = "known_oob_load"}> ({
+  ^bb0(%arg0: memref<4xf32>):
+    %0 = "arith.constant"() <{value = 4 : i32}> : () -> i32
+    %1 = "amdgpu.raw_buffer_load"(%arg0, %0) <{boundsCheck = true, operandSegmentSizes = array<i32: 1, 1, 0>}> : (memref<4xf32>, i32) -> f32
+    "func.return"(%1) : (f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

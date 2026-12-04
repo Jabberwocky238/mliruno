@@ -48,3 +48,173 @@ impl Parse for IfOp<'_> {
         Self::owned(op, p)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept if_accept_0 {
+            input: r#"func.func @no_extra_semicolon(%arg0: i1) {
+  emitc.if %arg0 {
+    emitc.include "myheader.h"
+    emitc.if %arg0 {
+    }
+    emitc.verbatim "return;"
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @no_extra_semicolon(%arg0: i1) {
+    emitc.if %arg0 {
+      include "myheader.h"
+      if %arg0 {
+      }
+      verbatim "return;"
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i1) -> (), sym_name = "no_extra_semicolon"}> ({
+  ^bb0(%arg0: i1):
+    "emitc.if"(%arg0) ({
+      "emitc.include"() <{include = "myheader.h"}> : () -> ()
+      "emitc.if"(%arg0) ({
+        "emitc.yield"() : () -> ()
+      }, {
+      }) : (i1) -> ()
+      "emitc.verbatim"() <{value = "return;"}> : () -> ()
+      "emitc.yield"() : () -> ()
+    }, {
+    }) : (i1) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept if_accept_1 {
+            input: r#"func.func @test_if(%arg0: i1, %arg1: f32) {
+  emitc.if %arg0 {
+     %0 = emitc.call_opaque "func_const"(%arg1) : (f32) -> i32
+  }
+  return
+}
+
+
+
+func.func @test_if_else(%arg0: i1, %arg1: f32) {
+  emitc.if %arg0 {
+    %0 = emitc.call_opaque "func_true"(%arg1) : (f32) -> i32
+  } else {
+    %0 = emitc.call_opaque "func_false"(%arg1) : (f32) -> i32
+  }
+  return
+}
+
+
+
+func.func @test_if_yield(%arg0: i1, %arg1: f32) {
+  %0 = "emitc.constant"() <{value = 0 : i8}> : () -> i8
+  %x = "emitc.variable"() <{value = #emitc.opaque<"">}> : () -> !emitc.lvalue<i32>
+  %y = "emitc.variable"() <{value = #emitc.opaque<"">}> : () -> !emitc.lvalue<f64>
+  emitc.if %arg0 {
+    %1 = emitc.call_opaque "func_true_1"(%arg1) : (f32) -> i32
+    %2 = emitc.call_opaque "func_true_2"(%arg1) : (f32) -> f64
+    emitc.assign %1 : i32 to %x : !emitc.lvalue<i32>
+    emitc.assign %2 : f64 to %y : !emitc.lvalue<f64>
+  } else {
+    %1 = emitc.call_opaque "func_false_1"(%arg1) : (f32) -> i32
+    %2 = emitc.call_opaque "func_false_2"(%arg1) : (f32) -> f64
+    emitc.assign %1 : i32 to %x : !emitc.lvalue<i32>
+    emitc.assign %2 : f64 to %y : !emitc.lvalue<f64>
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @test_if(%arg0: i1, %arg1: f32) {
+    emitc.if %arg0 {
+      %0 = call_opaque "func_const"(%arg1)  : (f32) -> i32
+    }
+    return
+  }
+  func.func @test_if_else(%arg0: i1, %arg1: f32) {
+    emitc.if %arg0 {
+      %0 = call_opaque "func_true"(%arg1)  : (f32) -> i32
+    } else {
+      %0 = call_opaque "func_false"(%arg1)  : (f32) -> i32
+    }
+    return
+  }
+  func.func @test_if_yield(%arg0: i1, %arg1: f32) {
+    %0 = "emitc.constant"() <{value = 0 : i8}> : () -> i8
+    %1 = "emitc.variable"() <{value = #emitc.opaque<"">}> : () -> !emitc.lvalue<i32>
+    %2 = "emitc.variable"() <{value = #emitc.opaque<"">}> : () -> !emitc.lvalue<f64>
+    emitc.if %arg0 {
+      %3 = call_opaque "func_true_1"(%arg1)  : (f32) -> i32
+      %4 = call_opaque "func_true_2"(%arg1)  : (f32) -> f64
+      assign %3 : i32 to %1 : <i32>
+      assign %4 : f64 to %2 : <f64>
+    } else {
+      %3 = call_opaque "func_false_1"(%arg1)  : (f32) -> i32
+      %4 = call_opaque "func_false_2"(%arg1)  : (f32) -> f64
+      assign %3 : i32 to %1 : <i32>
+      assign %4 : f64 to %2 : <f64>
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i1, f32) -> (), sym_name = "test_if"}> ({
+  ^bb0(%arg4: i1, %arg5: f32):
+    "emitc.if"(%arg4) ({
+      %9 = "emitc.call_opaque"(%arg5) <{callee = "func_const"}> : (f32) -> i32
+      "emitc.yield"() : () -> ()
+    }, {
+    }) : (i1) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (i1, f32) -> (), sym_name = "test_if_else"}> ({
+  ^bb0(%arg2: i1, %arg3: f32):
+    "emitc.if"(%arg2) ({
+      %8 = "emitc.call_opaque"(%arg3) <{callee = "func_true"}> : (f32) -> i32
+      "emitc.yield"() : () -> ()
+    }, {
+      %7 = "emitc.call_opaque"(%arg3) <{callee = "func_false"}> : (f32) -> i32
+      "emitc.yield"() : () -> ()
+    }) : (i1) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (i1, f32) -> (), sym_name = "test_if_yield"}> ({
+  ^bb0(%arg0: i1, %arg1: f32):
+    %0 = "emitc.constant"() <{value = 0 : i8}> : () -> i8
+    %1 = "emitc.variable"() <{value = #emitc.opaque<"">}> : () -> !emitc.lvalue<i32>
+    %2 = "emitc.variable"() <{value = #emitc.opaque<"">}> : () -> !emitc.lvalue<f64>
+    "emitc.if"(%arg0) ({
+      %5 = "emitc.call_opaque"(%arg1) <{callee = "func_true_1"}> : (f32) -> i32
+      %6 = "emitc.call_opaque"(%arg1) <{callee = "func_true_2"}> : (f32) -> f64
+      "emitc.assign"(%1, %5) : (!emitc.lvalue<i32>, i32) -> ()
+      "emitc.assign"(%2, %6) : (!emitc.lvalue<f64>, f64) -> ()
+      "emitc.yield"() : () -> ()
+    }, {
+      %3 = "emitc.call_opaque"(%arg1) <{callee = "func_false_1"}> : (f32) -> i32
+      %4 = "emitc.call_opaque"(%arg1) <{callee = "func_false_2"}> : (f32) -> f64
+      "emitc.assign"(%1, %3) : (!emitc.lvalue<i32>, i32) -> ()
+      "emitc.assign"(%2, %4) : (!emitc.lvalue<f64>, f64) -> ()
+      "emitc.yield"() : () -> ()
+    }) : (i1) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

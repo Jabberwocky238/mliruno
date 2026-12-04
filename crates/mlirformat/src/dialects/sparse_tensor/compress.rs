@@ -46,3 +46,45 @@ pub struct CompressOp<'a> {
     pub lvl_coords_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept compress_accept_0 {
+            input: r#"#SparseMatrix = #sparse_tensor.encoding<{map = (d0, d1) -> (d0 : compressed, d1 : compressed)}>
+
+func.func @sparse_compression(%values: memref<?xf64>,
+                              %filled: memref<?xi1>,
+                              %added: memref<?xindex>,
+                              %count: index,
+			      %tensor: tensor<8x8xf64, #SparseMatrix>,
+			      %index: index) -> tensor<8x8xf64, #SparseMatrix> {
+  %0 = sparse_tensor.compress %values, %filled, %added, %count into %tensor[%index]
+    : memref<?xf64>, memref<?xi1>, memref<?xindex>, tensor<8x8xf64, #SparseMatrix>
+  return %0 : tensor<8x8xf64, #SparseMatrix>
+}
+"#,
+            custom: r#"#sparse = #sparse_tensor.encoding<{ map = (d0, d1) -> (d0 : compressed, d1 : compressed) }>
+module {
+  func.func @sparse_compression(%arg0: memref<?xf64>, %arg1: memref<?xi1>, %arg2: memref<?xindex>, %arg3: index, %arg4: tensor<8x8xf64, #sparse>, %arg5: index) -> tensor<8x8xf64, #sparse> {
+    %0 = sparse_tensor.compress %arg0, %arg1, %arg2, %arg3 into %arg4[%arg5] : memref<?xf64>, memref<?xi1>, memref<?xindex>, tensor<8x8xf64, #sparse>
+    return %0 : tensor<8x8xf64, #sparse>
+  }
+}
+
+"#,
+            generic: r#"#sparse = #sparse_tensor.encoding<{ map = (d0, d1) -> (d0 : compressed, d1 : compressed) }>
+"builtin.module"() ({
+  "func.func"() <{function_type = (memref<?xf64>, memref<?xi1>, memref<?xindex>, index, tensor<8x8xf64, #sparse>, index) -> tensor<8x8xf64, #sparse>, sym_name = "sparse_compression"}> ({
+  ^bb0(%arg0: memref<?xf64>, %arg1: memref<?xi1>, %arg2: memref<?xindex>, %arg3: index, %arg4: tensor<8x8xf64, #sparse>, %arg5: index):
+    %0 = "sparse_tensor.compress"(%arg0, %arg1, %arg2, %arg3, %arg4, %arg5) : (memref<?xf64>, memref<?xi1>, memref<?xindex>, index, tensor<8x8xf64, #sparse>, index) -> tensor<8x8xf64, #sparse>
+    "func.return"(%0) : (tensor<8x8xf64, #sparse>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

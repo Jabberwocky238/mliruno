@@ -22,3 +22,65 @@ pub struct Sdot2dOp<'a> {
     pub b_ty: Type<'a>,
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept op_2d_sdot_accept_0 {
+            input: r#"func.func @arm_neon_sdot2d_4x4_i8i8(%a: vector<4xi32>, %b: vector<4x4xi8>, %c: vector<4x4xi8>) -> vector<4xi32> {
+  %0 = arm_neon.2d.sdot %a, %b, %c : vector<4x4xi8>, vector<4x4xi8> to vector<4xi32>
+  return %0 : vector<4xi32>
+}
+
+func.func @arm_neon_sdot2d_2x4_i8i8(%a: vector<2xi32>, %b: vector<2x4xi8>, %c: vector<2x4xi8>) -> vector<2xi32> {
+  %0 = arm_neon.2d.sdot %a, %b, %c : vector<2x4xi8>, vector<2x4xi8> to vector<2xi32>
+  return %0 : vector<2xi32>
+}
+"#,
+            custom: r#"module {
+  func.func @arm_neon_sdot2d_4x4_i8i8(%arg0: vector<4xi32>, %arg1: vector<4x4xi8>, %arg2: vector<4x4xi8>) -> vector<4xi32> {
+    %0 = arm_neon.2d.sdot %arg0, %arg1, %arg2 : vector<4x4xi8>, vector<4x4xi8> to vector<4xi32>
+    return %0 : vector<4xi32>
+  }
+  func.func @arm_neon_sdot2d_2x4_i8i8(%arg0: vector<2xi32>, %arg1: vector<2x4xi8>, %arg2: vector<2x4xi8>) -> vector<2xi32> {
+    %0 = arm_neon.2d.sdot %arg0, %arg1, %arg2 : vector<2x4xi8>, vector<2x4xi8> to vector<2xi32>
+    return %0 : vector<2xi32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<4xi32>, vector<4x4xi8>, vector<4x4xi8>) -> vector<4xi32>, sym_name = "arm_neon_sdot2d_4x4_i8i8"}> ({
+  ^bb0(%arg3: vector<4xi32>, %arg4: vector<4x4xi8>, %arg5: vector<4x4xi8>):
+    %1 = "arm_neon.2d.sdot"(%arg3, %arg4, %arg5) : (vector<4xi32>, vector<4x4xi8>, vector<4x4xi8>) -> vector<4xi32>
+    "func.return"(%1) : (vector<4xi32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<2xi32>, vector<2x4xi8>, vector<2x4xi8>) -> vector<2xi32>, sym_name = "arm_neon_sdot2d_2x4_i8i8"}> ({
+  ^bb0(%arg0: vector<2xi32>, %arg1: vector<2x4xi8>, %arg2: vector<2x4xi8>):
+    %0 = "arm_neon.2d.sdot"(%arg0, %arg1, %arg2) : (vector<2xi32>, vector<2x4xi8>, vector<2x4xi8>) -> vector<2xi32>
+    "func.return"(%0) : (vector<2xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify op_2d_sdot_reject_verify_1 {
+            input: r#"func.func @b_is_3d(%a : vector<4xi32>, %b : vector<1x4x4xi8>) -> vector<4xi32> {
+    %0 = arm_neon.2d.sdot %a, %b, %b : vector<1x4x4xi8>, vector<1x4x4xi8> to vector<4xi32>
+    return %0 : vector<4xi32>
+}
+"#,
+            error: r#"'arm_neon.2d.sdot' op failed to verify that operand `b` should be 2-dimensional"#,
+        }
+        reject_verify op_2d_sdot_reject_verify_2 {
+            input: r#"func.func @a_is_2d(%a : vector<2x2xi32>, %b : vector<4x4xi8>) -> vector<2x2xi32> {
+    %0 = arm_neon.2d.sdot %a, %b, %b : vector<4x4xi8>, vector<4x4xi8> to vector<2x2xi32>
+    return %0 : vector<2x2xi32>
+}
+"#,
+            error: r#"'arm_neon.2d.sdot' op failed to verify that operand `a` should be 1-dimensional"#,
+        }
+    }
+}

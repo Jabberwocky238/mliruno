@@ -648,3 +648,252 @@ pub struct LlvmDialect;
 // the dialect's verification rules (registered with the dialect by MlirOpt::upstream)
 mod _verify;
 pub(crate) use _verify::Llvm as Rules;
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept llvm_combined_0 {
+            input: r#"llvm.func @_QQmain() {
+  %0 = llvm.mlir.constant(0 : index) : i64
+  %1 = llvm.mlir.constant(5 : index) : i64
+  %2 = llvm.mlir.constant(1 : index) : i64
+  %3 = llvm.mlir.constant(1 : i64) : i64
+  %4 = llvm.alloca %3 x i32 : (i64) -> !llvm.ptr
+  omp.taskgroup   {
+    %5 = llvm.trunc %2 : i64 to i32
+    llvm.br ^bb1(%5, %1 : i32, i64)
+  ^bb1(%6: i32, %7: i64):  // 2 preds: ^bb0, ^bb2
+    %8 = llvm.icmp "sgt" %7, %0 : i64
+    llvm.cond_br %8, ^bb2, ^bb3
+  ^bb2:  // pred: ^bb1
+    llvm.store %6, %4 : i32, !llvm.ptr
+    omp.task   {
+      llvm.call @_QFPdo_work(%4) : (!llvm.ptr) -> ()
+      omp.terminator
+    }
+    %9 = llvm.load %4 : !llvm.ptr -> i32
+    %10 = llvm.add %9, %5  : i32
+    %11 = llvm.sub %7, %2  : i64
+    llvm.br ^bb1(%10, %11 : i32, i64)
+  ^bb3:  // pred: ^bb1
+    llvm.store %6, %4 : i32, !llvm.ptr
+    omp.terminator
+  }
+  llvm.return
+}
+llvm.func @_QFPdo_work(%arg0: !llvm.ptr {fir.bindc_name = "i"}) {
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @_QQmain() {
+    %0 = llvm.mlir.constant(0 : index) : i64
+    %1 = llvm.mlir.constant(5 : index) : i64
+    %2 = llvm.mlir.constant(1 : index) : i64
+    %3 = llvm.mlir.constant(1 : i64) : i64
+    %4 = llvm.alloca %3 x i32 : (i64) -> !llvm.ptr
+    omp.taskgroup {
+      %5 = llvm.trunc %2 : i64 to i32
+      llvm.br ^bb1(%5, %1 : i32, i64)
+    ^bb1(%6: i32, %7: i64):  // 2 preds: ^bb0, ^bb2
+      %8 = llvm.icmp "sgt" %7, %0 : i64
+      llvm.cond_br %8, ^bb2, ^bb3
+    ^bb2:  // pred: ^bb1
+      llvm.store %6, %4 : i32, !llvm.ptr
+      omp.task {
+        llvm.call @_QFPdo_work(%4) : (!llvm.ptr) -> ()
+        omp.terminator
+      }
+      %9 = llvm.load %4 : !llvm.ptr -> i32
+      %10 = llvm.add %9, %5 : i32
+      %11 = llvm.sub %7, %2 : i64
+      llvm.br ^bb1(%10, %11 : i32, i64)
+    ^bb3:  // pred: ^bb1
+      llvm.store %6, %4 : i32, !llvm.ptr
+      omp.terminator
+    }
+    llvm.return
+  }
+  llvm.func @_QFPdo_work(%arg0: !llvm.ptr {fir.bindc_name = "i"}) {
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "_QQmain", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    %0 = "llvm.mlir.constant"() <{value = 0 : index}> : () -> i64
+    %1 = "llvm.mlir.constant"() <{value = 5 : index}> : () -> i64
+    %2 = "llvm.mlir.constant"() <{value = 1 : index}> : () -> i64
+    %3 = "llvm.mlir.constant"() <{value = 1 : i64}> : () -> i64
+    %4 = "llvm.alloca"(%3) <{elem_type = i32}> : (i64) -> !llvm.ptr
+    "omp.taskgroup"() <{operandSegmentSizes = array<i32: 0, 0, 0>}> ({
+      %5 = "llvm.trunc"(%2) <{overflowFlags = 0 : i32}> : (i64) -> i32
+      "llvm.br"(%5, %1)[^bb1] : (i32, i64) -> ()
+    ^bb1(%6: i32, %7: i64):  // 2 preds: ^bb0, ^bb2
+      %8 = "llvm.icmp"(%7, %0) <{predicate = 4 : i64}> : (i64, i64) -> i1
+      "llvm.cond_br"(%8)[^bb2, ^bb3] <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (i1) -> ()
+    ^bb2:  // pred: ^bb1
+      "llvm.store"(%6, %4) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+      "omp.task"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+        "llvm.call"(%4) <{CConv = #llvm.cconv<ccc>, TailCallKind = #llvm.tailcallkind<none>, callee = @_QFPdo_work, fastmathFlags = #llvm.fastmath<none>, op_bundle_sizes = array<i32>, operandSegmentSizes = array<i32: 1, 0>}> : (!llvm.ptr) -> ()
+        "omp.terminator"() : () -> ()
+      }) : () -> ()
+      %9 = "llvm.load"(%4) <{ordering = 0 : i64}> : (!llvm.ptr) -> i32
+      %10 = "llvm.add"(%9, %5) <{overflowFlags = 0 : i32}> : (i32, i32) -> i32
+      %11 = "llvm.sub"(%7, %2) <{overflowFlags = 0 : i32}> : (i64, i64) -> i64
+      "llvm.br"(%10, %11)[^bb1] : (i32, i64) -> ()
+    ^bb3:  // pred: ^bb1
+      "llvm.store"(%6, %4) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+      "omp.terminator"() : () -> ()
+    }) : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, arg_attrs = [{fir.bindc_name = "i"}], function_type = !llvm.func<void (ptr)>, linkage = #llvm.linkage<external>, sym_name = "_QFPdo_work", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept llvm_combined_1 {
+            input: r#"llvm.func @supported_operations(%arg0: !llvm.ptr {llvm.noalias}, %arg1: !llvm.ptr {llvm.noalias}) {
+  %0 = llvm.mlir.constant(5 : i64) : i32
+  llvm.store %0, %arg1 : i32, !llvm.ptr
+  %1 = llvm.load %arg1 : !llvm.ptr -> i32
+  "llvm.intr.memcpy"(%arg0, %arg1, %1) <{ isVolatile = false }> : (!llvm.ptr, !llvm.ptr, i32) -> ()
+  "llvm.intr.memmove"(%arg0, %arg1, %1) <{ isVolatile = false }> : (!llvm.ptr, !llvm.ptr, i32) -> ()
+  "llvm.intr.memcpy.inline"(%arg0, %arg1) <{ isVolatile = false, len = 4 : i32}> : (!llvm.ptr, !llvm.ptr) -> ()
+  %2 = llvm.trunc %0 : i32 to i8
+  "llvm.intr.memset"(%arg0, %2, %1) <{ isVolatile = false}> : (!llvm.ptr, i8, i32) -> ()
+  %3 = llvm.cmpxchg %arg0, %0, %1 seq_cst seq_cst : !llvm.ptr, i32
+  %4 = llvm.atomicrmw add %arg0, %0 seq_cst : !llvm.ptr, i32
+  llvm.return
+}
+
+llvm.func @bar(%arg0: !llvm.ptr, %arg1: !llvm.ptr, %arg2: !llvm.ptr) {
+  llvm.call @supported_operations(%arg0, %arg2) : (!llvm.ptr, !llvm.ptr) -> ()
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @supported_operations(%arg0: !llvm.ptr {llvm.noalias}, %arg1: !llvm.ptr {llvm.noalias}) {
+    %0 = llvm.mlir.constant(5 : i64) : i32
+    llvm.store %0, %arg1 : i32, !llvm.ptr
+    %1 = llvm.load %arg1 : !llvm.ptr -> i32
+    "llvm.intr.memcpy"(%arg0, %arg1, %1) <{isVolatile = false}> : (!llvm.ptr, !llvm.ptr, i32) -> ()
+    "llvm.intr.memmove"(%arg0, %arg1, %1) <{isVolatile = false}> : (!llvm.ptr, !llvm.ptr, i32) -> ()
+    "llvm.intr.memcpy.inline"(%arg0, %arg1) <{isVolatile = false, len = 4 : i32}> : (!llvm.ptr, !llvm.ptr) -> ()
+    %2 = llvm.trunc %0 : i32 to i8
+    "llvm.intr.memset"(%arg0, %2, %1) <{isVolatile = false}> : (!llvm.ptr, i8, i32) -> ()
+    %3 = llvm.cmpxchg %arg0, %0, %1 seq_cst seq_cst : !llvm.ptr, i32
+    %4 = llvm.atomicrmw add %arg0, %0 seq_cst : !llvm.ptr, i32
+    llvm.return
+  }
+  llvm.func @bar(%arg0: !llvm.ptr, %arg1: !llvm.ptr, %arg2: !llvm.ptr) {
+    llvm.call @supported_operations(%arg0, %arg2) : (!llvm.ptr, !llvm.ptr) -> ()
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, arg_attrs = [{llvm.noalias}, {llvm.noalias}], function_type = !llvm.func<void (ptr, ptr)>, linkage = #llvm.linkage<external>, sym_name = "supported_operations", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg3: !llvm.ptr, %arg4: !llvm.ptr):
+    %0 = "llvm.mlir.constant"() <{value = 5 : i64}> : () -> i32
+    "llvm.store"(%0, %arg4) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+    %1 = "llvm.load"(%arg4) <{ordering = 0 : i64}> : (!llvm.ptr) -> i32
+    "llvm.intr.memcpy"(%arg3, %arg4, %1) <{isVolatile = false}> : (!llvm.ptr, !llvm.ptr, i32) -> ()
+    "llvm.intr.memmove"(%arg3, %arg4, %1) <{isVolatile = false}> : (!llvm.ptr, !llvm.ptr, i32) -> ()
+    "llvm.intr.memcpy.inline"(%arg3, %arg4) <{isVolatile = false, len = 4 : i32}> : (!llvm.ptr, !llvm.ptr) -> ()
+    %2 = "llvm.trunc"(%0) <{overflowFlags = 0 : i32}> : (i32) -> i8
+    "llvm.intr.memset"(%arg3, %2, %1) <{isVolatile = false}> : (!llvm.ptr, i8, i32) -> ()
+    %3 = "llvm.cmpxchg"(%arg3, %0, %1) <{failure_ordering = 7 : i64, success_ordering = 7 : i64}> : (!llvm.ptr, i32, i32) -> !llvm.struct<(i32, i1)>
+    %4 = "llvm.atomicrmw"(%arg3, %0) <{bin_op = 1 : i64, ordering = 7 : i64}> : (!llvm.ptr, i32) -> i32
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr, ptr, ptr)>, linkage = #llvm.linkage<external>, sym_name = "bar", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr, %arg1: !llvm.ptr, %arg2: !llvm.ptr):
+    "llvm.call"(%arg0, %arg2) <{CConv = #llvm.cconv<ccc>, TailCallKind = #llvm.tailcallkind<none>, callee = @supported_operations, fastmathFlags = #llvm.fastmath<none>, op_bundle_sizes = array<i32>, operandSegmentSizes = array<i32: 2, 0>}> : (!llvm.ptr, !llvm.ptr) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept llvm_combined_2 {
+            input: r#"llvm.func @alloca_with_lifetime(%cond: i1) -> f32 {
+  %0 = llvm.mlir.constant(4 : i32) : i32
+  %1 = llvm.alloca %0 x f32 : (i32) -> !llvm.ptr
+  llvm.intr.lifetime.start %1 : !llvm.ptr
+  %2 = llvm.load %1 : !llvm.ptr -> f32
+  llvm.intr.lifetime.end %1 : !llvm.ptr
+  %3 = llvm.fadd %2, %2 : f32
+  llvm.return %3 : f32
+}
+
+llvm.func @test_inline(%cond0 : i1, %cond1 : i1, %funcArg : f32) -> f32 {
+  llvm.cond_br %cond0, ^bb1, ^bb2
+^bb1:
+  %0 = llvm.call @alloca_with_lifetime(%cond1) : (i1) -> f32
+  llvm.br ^bb3(%0: f32)
+^bb2:
+  llvm.br ^bb3(%funcArg: f32)
+^bb3(%blockArg: f32):
+  llvm.return %blockArg : f32
+}
+"#,
+            custom: r#"module {
+  llvm.func @alloca_with_lifetime(%arg0: i1) -> f32 {
+    %0 = llvm.mlir.constant(4 : i32) : i32
+    %1 = llvm.alloca %0 x f32 : (i32) -> !llvm.ptr
+    llvm.intr.lifetime.start %1 : !llvm.ptr
+    %2 = llvm.load %1 : !llvm.ptr -> f32
+    llvm.intr.lifetime.end %1 : !llvm.ptr
+    %3 = llvm.fadd %2, %2 : f32
+    llvm.return %3 : f32
+  }
+  llvm.func @test_inline(%arg0: i1, %arg1: i1, %arg2: f32) -> f32 {
+    llvm.cond_br %arg0, ^bb1, ^bb2
+  ^bb1:  // pred: ^bb0
+    %0 = llvm.call @alloca_with_lifetime(%arg1) : (i1) -> f32
+    llvm.br ^bb3(%0 : f32)
+  ^bb2:  // pred: ^bb0
+    llvm.br ^bb3(%arg2 : f32)
+  ^bb3(%1: f32):  // 2 preds: ^bb1, ^bb2
+    llvm.return %1 : f32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<f32 (i1)>, linkage = #llvm.linkage<external>, sym_name = "alloca_with_lifetime", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg3: i1):
+    %2 = "llvm.mlir.constant"() <{value = 4 : i32}> : () -> i32
+    %3 = "llvm.alloca"(%2) <{elem_type = f32}> : (i32) -> !llvm.ptr
+    "llvm.intr.lifetime.start"(%3) : (!llvm.ptr) -> ()
+    %4 = "llvm.load"(%3) <{ordering = 0 : i64}> : (!llvm.ptr) -> f32
+    "llvm.intr.lifetime.end"(%3) : (!llvm.ptr) -> ()
+    %5 = "llvm.fadd"(%4, %4) <{fastmathFlags = #llvm.fastmath<none>}> : (f32, f32) -> f32
+    "llvm.return"(%5) : (f32) -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<f32 (i1, i1, f32)>, linkage = #llvm.linkage<external>, sym_name = "test_inline", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: i1, %arg1: i1, %arg2: f32):
+    "llvm.cond_br"(%arg0)[^bb1, ^bb2] <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (i1) -> ()
+  ^bb1:  // pred: ^bb0
+    %0 = "llvm.call"(%arg1) <{CConv = #llvm.cconv<ccc>, TailCallKind = #llvm.tailcallkind<none>, callee = @alloca_with_lifetime, fastmathFlags = #llvm.fastmath<none>, op_bundle_sizes = array<i32>, operandSegmentSizes = array<i32: 1, 0>}> : (i1) -> f32
+    "llvm.br"(%0)[^bb3] : (f32) -> ()
+  ^bb2:  // pred: ^bb0
+    "llvm.br"(%arg2)[^bb3] : (f32) -> ()
+  ^bb3(%1: f32):  // 2 preds: ^bb1, ^bb2
+    "llvm.return"(%1) : (f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

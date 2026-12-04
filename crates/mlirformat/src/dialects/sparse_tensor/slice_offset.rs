@@ -30,3 +30,41 @@ pub struct ToSliceOffsetOp<'a> {
     #[dtype(is = index)]
     pub offset: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept slice_offset_accept_0 {
+            input: r#"#CSR_SLICE = #sparse_tensor.encoding<{
+  map = (d0 : #sparse_tensor<slice(1, 4, 1)>, d1 : #sparse_tensor<slice(1, 4, 2)>) -> (d0 : dense, d1 : compressed)
+}>
+
+func.func @sparse_slice_offset(%arg0: tensor<2x8xf64, #CSR_SLICE>) -> index {
+  %0 = sparse_tensor.slice.offset %arg0 at 1 : tensor<2x8xf64, #CSR_SLICE>
+  return %0 : index
+}
+"#,
+            custom: r#"#sparse = #sparse_tensor.encoding<{ map = (d0 : #sparse_tensor<slice(1, 4, 1)>, d1 : #sparse_tensor<slice(1, 4, 2)>) -> (d0 : dense, d1 : compressed) }>
+module {
+  func.func @sparse_slice_offset(%arg0: tensor<2x8xf64, #sparse>) -> index {
+    %0 = sparse_tensor.slice.offset %arg0 at 1 : tensor<2x8xf64, #sparse>
+    return %0 : index
+  }
+}
+
+"#,
+            generic: r#"#sparse = #sparse_tensor.encoding<{ map = (d0 : #sparse_tensor<slice(1, 4, 1)>, d1 : #sparse_tensor<slice(1, 4, 2)>) -> (d0 : dense, d1 : compressed) }>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<2x8xf64, #sparse>) -> index, sym_name = "sparse_slice_offset"}> ({
+  ^bb0(%arg0: tensor<2x8xf64, #sparse>):
+    %0 = "sparse_tensor.slice.offset"(%arg0) <{dim = 1 : index}> : (tensor<2x8xf64, #sparse>) -> index
+    "func.return"(%0) : (index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

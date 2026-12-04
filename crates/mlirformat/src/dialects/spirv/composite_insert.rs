@@ -43,3 +43,105 @@ impl crate::op::Parse for CompositeInsertOp<'_> {
         Self::owned(op, p)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept compositeinsert_accept_0 {
+            input: r#"func.func @composite_insert_array(%arg0: !spirv.array<4xf32>, %arg1: f32) -> !spirv.array<4xf32> {
+  %0 = spirv.CompositeInsert %arg1, %arg0[1 : i32] : f32 into !spirv.array<4xf32>
+  return %0: !spirv.array<4xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @composite_insert_array(%arg0: !spirv.array<4 x f32>, %arg1: f32) -> !spirv.array<4 x f32> {
+    %0 = spirv.CompositeInsert %arg1, %arg0[1 : i32] : f32 into !spirv.array<4 x f32>
+    return %0 : !spirv.array<4 x f32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!spirv.array<4 x f32>, f32) -> !spirv.array<4 x f32>, sym_name = "composite_insert_array"}> ({
+  ^bb0(%arg0: !spirv.array<4 x f32>, %arg1: f32):
+    %0 = "spirv.CompositeInsert"(%arg1, %arg0) <{indices = [1 : i32]}> : (f32, !spirv.array<4 x f32>) -> !spirv.array<4 x f32>
+    "func.return"(%0) : (!spirv.array<4 x f32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept compositeinsert_accept_1 {
+            input: r#"func.func @composite_insert_struct(%arg0: !spirv.struct<(!spirv.array<4xf32>, f32)>, %arg1: !spirv.array<4xf32>) -> !spirv.struct<(!spirv.array<4xf32>, f32)> {
+  %0 = spirv.CompositeInsert %arg1, %arg0[0 : i32] : !spirv.array<4xf32> into !spirv.struct<(!spirv.array<4xf32>, f32)>
+  return %0: !spirv.struct<(!spirv.array<4xf32>, f32)>
+}
+"#,
+            custom: r#"module {
+  func.func @composite_insert_struct(%arg0: !spirv.struct<(!spirv.array<4 x f32>, f32)>, %arg1: !spirv.array<4 x f32>) -> !spirv.struct<(!spirv.array<4 x f32>, f32)> {
+    %0 = spirv.CompositeInsert %arg1, %arg0[0 : i32] : !spirv.array<4 x f32> into !spirv.struct<(!spirv.array<4 x f32>, f32)>
+    return %0 : !spirv.struct<(!spirv.array<4 x f32>, f32)>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!spirv.struct<(!spirv.array<4 x f32>, f32)>, !spirv.array<4 x f32>) -> !spirv.struct<(!spirv.array<4 x f32>, f32)>, sym_name = "composite_insert_struct"}> ({
+  ^bb0(%arg0: !spirv.struct<(!spirv.array<4 x f32>, f32)>, %arg1: !spirv.array<4 x f32>):
+    %0 = "spirv.CompositeInsert"(%arg1, %arg0) <{indices = [0 : i32]}> : (!spirv.array<4 x f32>, !spirv.struct<(!spirv.array<4 x f32>, f32)>) -> !spirv.struct<(!spirv.array<4 x f32>, f32)>
+    "func.return"(%0) : (!spirv.struct<(!spirv.array<4 x f32>, f32)>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept compositeinsert_accept_2 {
+            input: r#"  func.func @fold_composite_op(%composite: !spirv.struct<(f32, f32)>, %val1: f32, %val2: f32) -> f32 {
+    %insert = spirv.CompositeInsert %val1, %composite[0 : i32] : f32 into !spirv.struct<(f32, f32)>
+    %1 = spirv.CompositeInsert %val2, %insert[1 : i32] : f32 into !spirv.struct<(f32, f32)>
+    %2 = spirv.CompositeExtract %1[0 : i32] : !spirv.struct<(f32, f32)>
+    return %2 : f32
+  }
+"#,
+            custom: r#"module {
+  func.func @fold_composite_op(%arg0: !spirv.struct<(f32, f32)>, %arg1: f32, %arg2: f32) -> f32 {
+    %0 = spirv.CompositeInsert %arg1, %arg0[0 : i32] : f32 into !spirv.struct<(f32, f32)>
+    %1 = spirv.CompositeInsert %arg2, %0[1 : i32] : f32 into !spirv.struct<(f32, f32)>
+    %2 = spirv.CompositeExtract %1[0 : i32] : !spirv.struct<(f32, f32)>
+    return %2 : f32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!spirv.struct<(f32, f32)>, f32, f32) -> f32, sym_name = "fold_composite_op"}> ({
+  ^bb0(%arg0: !spirv.struct<(f32, f32)>, %arg1: f32, %arg2: f32):
+    %0 = "spirv.CompositeInsert"(%arg1, %arg0) <{indices = [0 : i32]}> : (f32, !spirv.struct<(f32, f32)>) -> !spirv.struct<(f32, f32)>
+    %1 = "spirv.CompositeInsert"(%arg2, %0) <{indices = [1 : i32]}> : (f32, !spirv.struct<(f32, f32)>) -> !spirv.struct<(f32, f32)>
+    %2 = "spirv.CompositeExtract"(%1) <{indices = [0 : i32]}> : (!spirv.struct<(f32, f32)>) -> f32
+    "func.return"(%2) : (f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify compositeinsert_reject_verify_3 {
+            input: r#"func.func @composite_insert_invalid_object_type(%arg0: !spirv.array<4xf32>, %arg1: f64) -> !spirv.array<4xf32> {
+  %0 = spirv.CompositeInsert %arg1, %arg0[3 : i32] : f64 into !spirv.array<4xf32>
+  return %0: !spirv.array<4xf32>
+}
+"#,
+            error: r#"'spirv.CompositeInsert' op object operand type should be 'f32', but found 'f64'"#,
+        }
+        reject_verify compositeinsert_reject_verify_4 {
+            input: r#"func.func @composite_insert_invalid_result_type(%arg0: !spirv.array<4xf32>, %arg1 : f32) -> !spirv.array<4xf64> {
+  %0 = "spirv.CompositeInsert"(%arg1, %arg0) {indices = [0: i32]} : (f32, !spirv.array<4xf32>) -> !spirv.array<4xf64>
+  return %0: !spirv.array<4xf64>
+}
+"#,
+            error: r#"'spirv.CompositeInsert' op result type should be the same as the composite type, but found '!spirv.array<4 x f32>' vs '!spirv.array<4 x f64>'"#,
+        }
+    }
+}

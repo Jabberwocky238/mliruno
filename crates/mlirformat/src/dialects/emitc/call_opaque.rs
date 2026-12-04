@@ -29,3 +29,85 @@ pub struct CallOpaqueOp<'a> {
     pub arg_operands_ty: Vec<Type<'a>>,
     pub result: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept call_opaque_accept_0 {
+            input: r#"func.func @foo(%arg0: i32) {
+  emitc.call_opaque "bar"(%arg0) : (i32) -> ()
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @foo(%arg0: i32) {
+    emitc.call_opaque "bar"(%arg0)  : (i32) -> ()
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32) -> (), sym_name = "foo"}> ({
+  ^bb0(%arg0: i32):
+    "emitc.call_opaque"(%arg0) <{callee = "bar"}> : (i32) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept call_opaque_accept_1 {
+            input: r#"emitc.func @foo(%arg0 : !emitc.array<1xf32>) {
+  emitc.call_opaque "bar" (%arg0) : (!emitc.array<1xf32>) -> ()
+  emitc.return
+}
+"#,
+            custom: r#"module {
+  emitc.func @foo(%arg0: !emitc.array<1xf32>) {
+    call_opaque "bar"(%arg0)  : (!emitc.array<1xf32>) -> ()
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "emitc.func"() <{function_type = (!emitc.array<1xf32>) -> (), sym_name = "foo"}> ({
+  ^bb0(%arg0: !emitc.array<1xf32>):
+    "emitc.call_opaque"(%arg0) <{callee = "bar"}> : (!emitc.array<1xf32>) -> ()
+    "emitc.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept call_opaque_accept_2 {
+            input: r#"func.func @opaque_attrs() {
+  emitc.call_opaque "f"() <{args = [#emitc.opaque<"attr">]}> : () -> ()
+  emitc.call_opaque "f"() <{args = [#emitc.opaque<"\"quoted_attr\"">]}> : () -> ()
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @opaque_attrs() {
+    emitc.call_opaque "f"() <{args = [#emitc.opaque<"attr">]}> : () -> ()
+    emitc.call_opaque "f"() <{args = [#emitc.opaque<"\22quoted_attr\22">]}> : () -> ()
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "opaque_attrs"}> ({
+    "emitc.call_opaque"() <{args = [#emitc.opaque<"attr">], callee = "f"}> : () -> ()
+    "emitc.call_opaque"() <{args = [#emitc.opaque<"\22quoted_attr\22">], callee = "f"}> : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

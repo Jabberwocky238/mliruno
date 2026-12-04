@@ -87,3 +87,142 @@ pub struct StoreNdOp<'a> {
     #[dtype(is = index)]
     pub offsets_ty: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept store_nd_accept_0 {
+            input: r#"gpu.module @test {
+
+func.func @vector_broadcast_scalar_to_vector(%arg0: !xegpu.tensor_desc<16x16xf16>) {
+  %cst = arith.constant 0.0000 : f16
+  %6 = vector.broadcast %cst : f16 to vector<16x16xf16>
+  xegpu.store_nd %6, %arg0[0, 0]  : vector<16x16xf16>, !xegpu.tensor_desc<16x16xf16>
+  return
+}
+}
+"#,
+            custom: r#"module {
+  gpu.module @test {
+    func.func @vector_broadcast_scalar_to_vector(%arg0: !xegpu.tensor_desc<16x16xf16>) {
+      %cst = arith.constant 0.000000e+00 : f16
+      %0 = vector.broadcast %cst : f16 to vector<16x16xf16>
+      xegpu.store_nd %0, %arg0[0, 0]  : vector<16x16xf16>, !xegpu.tensor_desc<16x16xf16>
+      return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "test"}> ({
+    "func.func"() <{function_type = (!xegpu.tensor_desc<16x16xf16>) -> (), sym_name = "vector_broadcast_scalar_to_vector"}> ({
+    ^bb0(%arg0: !xegpu.tensor_desc<16x16xf16>):
+      %0 = "arith.constant"() <{value = 0.000000e+00 : f16}> : () -> f16
+      %1 = "vector.broadcast"(%0) : (f16) -> vector<16x16xf16>
+      "xegpu.store_nd"(%1, %arg0) <{const_offsets = array<i64: 0, 0>}> : (vector<16x16xf16>, !xegpu.tensor_desc<16x16xf16>) -> ()
+      "func.return"() : () -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept store_nd_accept_1 {
+            input: r#"gpu.module @test {
+func.func @store_nd_with_offset_2d(%arg0: memref<256x256xf32>){
+  %c32 = arith.constant 32 : index
+  %1 = arith.constant dense<1.000000e+00> : vector<16x16xf32>
+  %0 = xegpu.create_nd_tdesc %arg0 : memref<256x256xf32> -> !xegpu.tensor_desc<16x16xf32>
+  xegpu.store_nd %1, %0[%c32, %c32] : vector<16x16xf32>, !xegpu.tensor_desc<16x16xf32>
+  return
+}
+}
+"#,
+            custom: r#"module {
+  gpu.module @test {
+    func.func @store_nd_with_offset_2d(%arg0: memref<256x256xf32>) {
+      %c32 = arith.constant 32 : index
+      %cst = arith.constant dense<1.000000e+00> : vector<16x16xf32>
+      %0 = xegpu.create_nd_tdesc %arg0 : memref<256x256xf32> -> !xegpu.tensor_desc<16x16xf32>
+      xegpu.store_nd %cst, %0[%c32, %c32]  : vector<16x16xf32>, !xegpu.tensor_desc<16x16xf32>
+      return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "test"}> ({
+    "func.func"() <{function_type = (memref<256x256xf32>) -> (), sym_name = "store_nd_with_offset_2d"}> ({
+    ^bb0(%arg0: memref<256x256xf32>):
+      %0 = "arith.constant"() <{value = 32 : index}> : () -> index
+      %1 = "arith.constant"() <{value = dense<1.000000e+00> : vector<16x16xf32>}> : () -> vector<16x16xf32>
+      %2 = "xegpu.create_nd_tdesc"(%arg0) <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (memref<256x256xf32>) -> !xegpu.tensor_desc<16x16xf32>
+      "xegpu.store_nd"(%1, %2, %0, %0) <{const_offsets = array<i64: -9223372036854775808, -9223372036854775808>}> : (vector<16x16xf32>, !xegpu.tensor_desc<16x16xf32>, index, index) -> ()
+      "func.return"() : () -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept store_nd_accept_2 {
+            input: r#"gpu.module @test {
+func.func @complete_store_nd_inst_data(%arg0: memref<8x32xf32>) {
+  %cst = arith.constant dense<0.000000e+00> : vector<8x32xf32>
+  %0 = xegpu.create_nd_tdesc %arg0 : memref<8x32xf32> -> !xegpu.tensor_desc<8x32xf32>
+  xegpu.store_nd %cst, %0[0, 0] <{layout = #xegpu.layout<inst_data = [8, 16]>}> : vector<8x32xf32>, !xegpu.tensor_desc<8x32xf32>
+  return
+}
+}
+"#,
+            custom: r#"module {
+  gpu.module @test {
+    func.func @complete_store_nd_inst_data(%arg0: memref<8x32xf32>) {
+      %cst = arith.constant dense<0.000000e+00> : vector<8x32xf32>
+      %0 = xegpu.create_nd_tdesc %arg0 : memref<8x32xf32> -> !xegpu.tensor_desc<8x32xf32>
+      xegpu.store_nd %cst, %0[0, 0] <{layout = #xegpu.layout<inst_data = [8, 16]>}> : vector<8x32xf32>, !xegpu.tensor_desc<8x32xf32>
+      return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "test"}> ({
+    "func.func"() <{function_type = (memref<8x32xf32>) -> (), sym_name = "complete_store_nd_inst_data"}> ({
+    ^bb0(%arg0: memref<8x32xf32>):
+      %0 = "arith.constant"() <{value = dense<0.000000e+00> : vector<8x32xf32>}> : () -> vector<8x32xf32>
+      %1 = "xegpu.create_nd_tdesc"(%arg0) <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (memref<8x32xf32>) -> !xegpu.tensor_desc<8x32xf32>
+      "xegpu.store_nd"(%0, %1) <{const_offsets = array<i64: 0, 0>, layout = #xegpu.layout<inst_data = [8, 16]>}> : (vector<8x32xf32>, !xegpu.tensor_desc<8x32xf32>) -> ()
+      "func.return"() : () -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify store_nd_reject_verify_3 {
+            input: r#"func.func @store_nd_simt(%dst: memref<24x32xf32>, %data: vector<3xf32>) {
+  %1 = xegpu.create_nd_tdesc %dst : memref<24x32xf32> -> !xegpu.tensor_desc<16xf32>
+  xegpu.store_nd %data, %1[0] : vector<3xf32>, !xegpu.tensor_desc<16xf32>
+  return
+}
+"#,
+            error: r#"'xegpu.store_nd' op Value shape [3] is not a valid distribution for tensor descriptor '!xegpu.tensor_desc<16xf32>'"#,
+        }
+        reject_verify store_nd_reject_verify_4 {
+            input: r#"func.func @store_nd_vc_5(%dst: memref<24x32xf32>, %data: vector<8x1xf32>) {
+  %1 = xegpu.create_nd_tdesc %dst : memref<24x32xf32> ->
+    !xegpu.tensor_desc<8x16xf32>
+  xegpu.store_nd %data, %1[0, 0] : vector<8x1xf32>, !xegpu.tensor_desc<8x16xf32>
+  return
+}
+"#,
+            error: r#"'xegpu.store_nd' op Value shape [8, 1] is not consistent with tensor descriptor '!xegpu.tensor_desc<8x16xf32>'"#,
+        }
+    }
+}

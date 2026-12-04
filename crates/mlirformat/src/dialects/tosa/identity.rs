@@ -11,3 +11,86 @@ pub struct IdentityOp<'a> {
     pub input1_ty: Type<'a>,
     pub output: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept identity_accept_0 {
+            input: r#"func.func @identity_int(%arg0: tensor<2x3xi8>) -> tensor<2x3xi8> {
+  %res = tosa.identity %arg0 : (tensor<2x3xi8>) -> tensor<2x3xi8>
+  return %res : tensor<2x3xi8>
+}
+"#,
+            custom: r#"module {
+  func.func @identity_int(%arg0: tensor<2x3xi8>) -> tensor<2x3xi8> {
+    %0 = tosa.identity %arg0 : (tensor<2x3xi8>) -> tensor<2x3xi8>
+    return %0 : tensor<2x3xi8>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<2x3xi8>) -> tensor<2x3xi8>, sym_name = "identity_int"}> ({
+  ^bb0(%arg0: tensor<2x3xi8>):
+    %0 = "tosa.identity"(%arg0) : (tensor<2x3xi8>) -> tensor<2x3xi8>
+    "func.return"(%0) : (tensor<2x3xi8>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept identity_accept_1 {
+            input: r#"func.func @test_identity(%arg0: tensor<13x21x3xi32>) -> tensor<13x21x3xi32> {
+  %0 = tosa.identity %arg0 : (tensor<13x21x3xi32>) -> tensor<13x21x3xi32>
+  return %0 : tensor<13x21x3xi32>
+}
+"#,
+            custom: r#"module {
+  func.func @test_identity(%arg0: tensor<13x21x3xi32>) -> tensor<13x21x3xi32> {
+    %0 = tosa.identity %arg0 : (tensor<13x21x3xi32>) -> tensor<13x21x3xi32>
+    return %0 : tensor<13x21x3xi32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<13x21x3xi32>) -> tensor<13x21x3xi32>, sym_name = "test_identity"}> ({
+  ^bb0(%arg0: tensor<13x21x3xi32>):
+    %0 = "tosa.identity"(%arg0) : (tensor<13x21x3xi32>) -> tensor<13x21x3xi32>
+    "func.return"(%0) : (tensor<13x21x3xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept identity_accept_2 {
+            input: r#"func.func @test_convert_input_parameters(%arg0: tensor<1x3xf64>) -> tensor<1x3xf32> {
+  %0 = tosa.identity %arg0 : (tensor<1x3xf64>) -> tensor<1x3xf64>
+  %1 = tosa.cast %0 : (tensor<1x3xf64>) -> tensor<1x3xf32>
+  return %1 : tensor<1x3xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @test_convert_input_parameters(%arg0: tensor<1x3xf64>) -> tensor<1x3xf32> {
+    %0 = tosa.identity %arg0 : (tensor<1x3xf64>) -> tensor<1x3xf64>
+    %1 = tosa.cast %0 : (tensor<1x3xf64>) -> tensor<1x3xf32>
+    return %1 : tensor<1x3xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<1x3xf64>) -> tensor<1x3xf32>, sym_name = "test_convert_input_parameters"}> ({
+  ^bb0(%arg0: tensor<1x3xf64>):
+    %0 = "tosa.identity"(%arg0) : (tensor<1x3xf64>) -> tensor<1x3xf64>
+    %1 = "tosa.cast"(%0) : (tensor<1x3xf64>) -> tensor<1x3xf32>
+    "func.return"(%1) : (tensor<1x3xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

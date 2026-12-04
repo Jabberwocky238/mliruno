@@ -41,3 +41,86 @@ pub struct ExpandShapeOp<'a> {
     pub output_shape_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept expand_shape_accept_0 {
+            input: r#"func.func @expand_shape_rank0_identity_fold(%arg0 : tensor<f32>) -> tensor<f32> {
+  %0 = tensor.expand_shape %arg0 [] output_shape [] : tensor<f32> into tensor<f32>
+  return %0 : tensor<f32>
+}
+"#,
+            custom: r#"module {
+  func.func @expand_shape_rank0_identity_fold(%arg0: tensor<f32>) -> tensor<f32> {
+    %expanded = tensor.expand_shape %arg0 [] output_shape [] : tensor<f32> into tensor<f32>
+    return %expanded : tensor<f32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<f32>) -> tensor<f32>, sym_name = "expand_shape_rank0_identity_fold"}> ({
+  ^bb0(%arg0: tensor<f32>):
+    %0 = "tensor.expand_shape"(%arg0) <{reassociation = [], static_output_shape = array<i64>}> : (tensor<f32>) -> tensor<f32>
+    "func.return"(%0) : (tensor<f32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept expand_shape_accept_1 {
+            input: r#"func.func @expand_shape_identity_fold(%arg0 : tensor<5xf32>) -> tensor<5xf32> {
+  %0 = tensor.expand_shape %arg0 [[0]] output_shape [5] : tensor<5xf32> into tensor<5xf32>
+  return %0 : tensor<5xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @expand_shape_identity_fold(%arg0: tensor<5xf32>) -> tensor<5xf32> {
+    %expanded = tensor.expand_shape %arg0 [[0]] output_shape [5] : tensor<5xf32> into tensor<5xf32>
+    return %expanded : tensor<5xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<5xf32>) -> tensor<5xf32>, sym_name = "expand_shape_identity_fold"}> ({
+  ^bb0(%arg0: tensor<5xf32>):
+    %0 = "tensor.expand_shape"(%arg0) <{reassociation = [[0]], static_output_shape = array<i64: 5>}> : (tensor<5xf32>) -> tensor<5xf32>
+    "func.return"(%0) : (tensor<5xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept expand_shape_accept_2 {
+            input: r#"func.func @fold_expand_shape_from_elements(%arg0: i32) -> tensor<1xi32> {
+  %0 = tensor.from_elements %arg0 : tensor<i32>
+  %1 = tensor.expand_shape %0 [] output_shape [1] : tensor<i32> into tensor<1xi32>
+  return %1 : tensor<1xi32>
+}
+"#,
+            custom: r#"module {
+  func.func @fold_expand_shape_from_elements(%arg0: i32) -> tensor<1xi32> {
+    %from_elements = tensor.from_elements %arg0 : tensor<i32>
+    %expanded = tensor.expand_shape %from_elements [] output_shape [1] : tensor<i32> into tensor<1xi32>
+    return %expanded : tensor<1xi32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32) -> tensor<1xi32>, sym_name = "fold_expand_shape_from_elements"}> ({
+  ^bb0(%arg0: i32):
+    %0 = "tensor.from_elements"(%arg0) : (i32) -> tensor<i32>
+    %1 = "tensor.expand_shape"(%0) <{reassociation = [], static_output_shape = array<i64: 1>}> : (tensor<i32>) -> tensor<1xi32>
+    "func.return"(%1) : (tensor<1xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

@@ -70,3 +70,83 @@ pub struct AllocTensorOp<'a> {
     pub size_hint_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept alloc_tensor_accept_0 {
+            input: r#"func.func @return_alloc_tensor() -> (tensor<5xf32>) {
+  %0 = bufferization.alloc_tensor() : tensor<5xf32>
+  return %0 : tensor<5xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @return_alloc_tensor() -> tensor<5xf32> {
+    %0 = bufferization.alloc_tensor() : tensor<5xf32>
+    return %0 : tensor<5xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> tensor<5xf32>, sym_name = "return_alloc_tensor"}> ({
+    %0 = "bufferization.alloc_tensor"() <{operandSegmentSizes = array<i32: 0, 0, 0>}> : () -> tensor<5xf32>
+    "func.return"(%0) : (tensor<5xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept alloc_tensor_accept_1 {
+            input: r#"func.func @alloc_tesor_with_space_no_encoding() -> tensor<128xf32> {
+  %0 = bufferization.alloc_tensor() {memory_space = 1 : i64} : tensor<128xf32>
+  return %0 : tensor<128xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @alloc_tesor_with_space_no_encoding() -> tensor<128xf32> {
+    %0 = bufferization.alloc_tensor() {memory_space = 1 : i64} : tensor<128xf32>
+    return %0 : tensor<128xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> tensor<128xf32>, sym_name = "alloc_tesor_with_space_no_encoding"}> ({
+    %0 = "bufferization.alloc_tensor"() <{memory_space = 1 : i64, operandSegmentSizes = array<i32: 0, 0, 0>}> : () -> tensor<128xf32>
+    "func.return"(%0) : (tensor<128xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept alloc_tensor_accept_2 {
+            input: r#"func.func @alloc_tensor_canonicalize() -> (tensor<4x5x?xf32>) {
+  %c6 = arith.constant 6 : index
+  %0 = bufferization.alloc_tensor(%c6) : tensor<4x5x?xf32>
+  return %0 : tensor<4x5x?xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @alloc_tensor_canonicalize() -> tensor<4x5x?xf32> {
+    %c6 = arith.constant 6 : index
+    %0 = bufferization.alloc_tensor(%c6) : tensor<4x5x?xf32>
+    return %0 : tensor<4x5x?xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> tensor<4x5x?xf32>, sym_name = "alloc_tensor_canonicalize"}> ({
+    %0 = "arith.constant"() <{value = 6 : index}> : () -> index
+    %1 = "bufferization.alloc_tensor"(%0) <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (index) -> tensor<4x5x?xf32>
+    "func.return"(%1) : (tensor<4x5x?xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

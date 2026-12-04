@@ -28,3 +28,59 @@ pub struct CLMixOp<'a> {
     pub z: ValueId,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept cl_mix_accept_0 {
+            input: r#"func.func @mix(%a : f32, %b : f32, %c : f32) -> () {
+  %2 = spirv.CL.mix %a, %b, %c : f32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @mix(%arg0: f32, %arg1: f32, %arg2: f32) {
+    %0 = spirv.CL.mix %arg0, %arg1, %arg2 : f32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32, f32, f32) -> (), sym_name = "mix"}> ({
+  ^bb0(%arg0: f32, %arg1: f32, %arg2: f32):
+    %0 = "spirv.CL.mix"(%arg0, %arg1, %arg2) : (f32, f32, f32) -> f32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept cl_mix_accept_1 {
+            input: r#"func.func @mix(%a : vector<3xf32>, %b : vector<3xf32>, %c : vector<3xf32>) -> () {
+  %2 = spirv.CL.mix %a, %b, %c : vector<3xf32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @mix(%arg0: vector<3xf32>, %arg1: vector<3xf32>, %arg2: vector<3xf32>) {
+    %0 = spirv.CL.mix %arg0, %arg1, %arg2 : vector<3xf32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<3xf32>, vector<3xf32>, vector<3xf32>) -> (), sym_name = "mix"}> ({
+  ^bb0(%arg0: vector<3xf32>, %arg1: vector<3xf32>, %arg2: vector<3xf32>):
+    %0 = "spirv.CL.mix"(%arg0, %arg1, %arg2) : (vector<3xf32>, vector<3xf32>, vector<3xf32>) -> vector<3xf32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

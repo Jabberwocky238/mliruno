@@ -50,3 +50,80 @@ pub struct AllocaOp<'a> {
     pub symbol_operands_ty: Type<'a>,
     pub memref: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept alloca_accept_0 {
+            input: r#"func.func @alloca() {
+  %0 = memref.alloca() : memref<2xf32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @alloca() {
+    %alloca = memref.alloca() : memref<2xf32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "alloca"}> ({
+    %0 = "memref.alloca"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<2xf32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept alloca_accept_1 {
+            input: r#"func.func @alloca_rank0() {
+  %0 = memref.alloca() : memref<f32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @alloca_rank0() {
+    %alloca = memref.alloca() : memref<f32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "alloca_rank0"}> ({
+    %0 = "memref.alloca"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<f32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept alloca_accept_2 {
+            input: r#"func.func @test_memref_load_int() {
+  %ptr = memref.alloca() {test.ptr} : memref<i64>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @test_memref_load_int() {
+    %alloca = memref.alloca() {test.ptr} : memref<i64>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "test_memref_load_int"}> ({
+    %0 = "memref.alloca"() <{operandSegmentSizes = array<i32: 0, 0>}> {test.ptr} : () -> memref<i64>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

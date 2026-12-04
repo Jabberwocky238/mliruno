@@ -35,3 +35,98 @@ impl crate::op::Parse for SpecConstantCompositeOp<'_> {
         Self::owned(op, p)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept specconstantcomposite_accept_0 {
+            input: r#"spirv.module Logical GLSL450 {
+  spirv.SpecConstant @sc1 = 1.5 : f32
+  spirv.SpecConstant @sc2 = 2.5 : f32
+  spirv.SpecConstant @sc3 = 3.5 : f32
+  spirv.SpecConstantComposite @scc (@sc1, @sc2, @sc3) : vector<3 x f32>
+}
+"#,
+            custom: r#"module {
+  spirv.module Logical GLSL450 {
+    spirv.SpecConstant @sc1 = 1.500000e+00 : f32
+    spirv.SpecConstant @sc2 = 2.500000e+00 : f32
+    spirv.SpecConstant @sc3 = 3.500000e+00 : f32
+    spirv.SpecConstantComposite @scc (@sc1, @sc2, @sc3) : vector<3xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.module"() <{addressing_model = #spirv.addressing_model<Logical>, memory_model = #spirv.memory_model<GLSL450>}> ({
+    "spirv.SpecConstant"() <{default_value = 1.500000e+00 : f32, sym_name = "sc1"}> : () -> ()
+    "spirv.SpecConstant"() <{default_value = 2.500000e+00 : f32, sym_name = "sc2"}> : () -> ()
+    "spirv.SpecConstant"() <{default_value = 3.500000e+00 : f32, sym_name = "sc3"}> : () -> ()
+    "spirv.SpecConstantComposite"() <{constituents = [@sc1, @sc2, @sc3], sym_name = "scc", type = vector<3xf32>}> : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept specconstantcomposite_accept_1 {
+            input: r#"spirv.module Logical GLSL450 {
+  spirv.SpecConstant @sc1 = 1.5 : f32
+  spirv.SpecConstant @sc2 = 2.5 : f32
+  spirv.SpecConstant @sc3 = 3.5 : f32
+  spirv.SpecConstantComposite @scc (@sc1, @sc2, @sc3) : !spirv.array<3 x f32>
+}
+"#,
+            custom: r#"module {
+  spirv.module Logical GLSL450 {
+    spirv.SpecConstant @sc1 = 1.500000e+00 : f32
+    spirv.SpecConstant @sc2 = 2.500000e+00 : f32
+    spirv.SpecConstant @sc3 = 3.500000e+00 : f32
+    spirv.SpecConstantComposite @scc (@sc1, @sc2, @sc3) : !spirv.array<3 x f32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.module"() <{addressing_model = #spirv.addressing_model<Logical>, memory_model = #spirv.memory_model<GLSL450>}> ({
+    "spirv.SpecConstant"() <{default_value = 1.500000e+00 : f32, sym_name = "sc1"}> : () -> ()
+    "spirv.SpecConstant"() <{default_value = 2.500000e+00 : f32, sym_name = "sc2"}> : () -> ()
+    "spirv.SpecConstant"() <{default_value = 3.500000e+00 : f32, sym_name = "sc3"}> : () -> ()
+    "spirv.SpecConstantComposite"() <{constituents = [@sc1, @sc2, @sc3], sym_name = "scc", type = !spirv.array<3 x f32>}> : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept specconstantcomposite_accept_2 {
+            input: r#"spirv.module Logical GLSL450 {
+  spirv.SpecConstant @sc1 = 1   : i32
+  spirv.SpecConstant @sc2 = 2.5 : f32
+  spirv.SpecConstant @sc3 = 3.5 : f32
+  spirv.SpecConstantComposite @scc (@sc1, @sc2, @sc3) : !spirv.struct<(i32, f32, f32)>
+}
+"#,
+            custom: r#"module {
+  spirv.module Logical GLSL450 {
+    spirv.SpecConstant @sc1 = 1 : i32
+    spirv.SpecConstant @sc2 = 2.500000e+00 : f32
+    spirv.SpecConstant @sc3 = 3.500000e+00 : f32
+    spirv.SpecConstantComposite @scc (@sc1, @sc2, @sc3) : !spirv.struct<(i32, f32, f32)>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.module"() <{addressing_model = #spirv.addressing_model<Logical>, memory_model = #spirv.memory_model<GLSL450>}> ({
+    "spirv.SpecConstant"() <{default_value = 1 : i32, sym_name = "sc1"}> : () -> ()
+    "spirv.SpecConstant"() <{default_value = 2.500000e+00 : f32, sym_name = "sc2"}> : () -> ()
+    "spirv.SpecConstant"() <{default_value = 3.500000e+00 : f32, sym_name = "sc3"}> : () -> ()
+    "spirv.SpecConstantComposite"() <{constituents = [@sc1, @sc2, @sc3], sym_name = "scc", type = !spirv.struct<(i32, f32, f32)>}> : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

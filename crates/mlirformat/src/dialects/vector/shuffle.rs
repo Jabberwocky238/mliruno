@@ -67,3 +67,83 @@ impl Parse for Shuffle<'_> {
         Self::owned(op, p)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept shuffle_accept_0 {
+            input: r#"func.func @shuffle(%v0 : vector<4xi32>, %v1: vector<4xi32>) -> vector<1xi32> {
+  %shuffle = vector.shuffle %v0, %v1 [0] : vector<4xi32>, vector<4xi32>
+  return %shuffle : vector<1xi32>
+}
+"#,
+            custom: r#"module {
+  func.func @shuffle(%arg0: vector<4xi32>, %arg1: vector<4xi32>) -> vector<1xi32> {
+    %0 = vector.shuffle %arg0, %arg1 [0] : vector<4xi32>, vector<4xi32>
+    return %0 : vector<1xi32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<4xi32>, vector<4xi32>) -> vector<1xi32>, sym_name = "shuffle"}> ({
+  ^bb0(%arg0: vector<4xi32>, %arg1: vector<4xi32>):
+    %0 = "vector.shuffle"(%arg0, %arg1) <{mask = array<i64: 0>}> : (vector<4xi32>, vector<4xi32>) -> vector<1xi32>
+    "func.return"(%0) : (vector<1xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept shuffle_accept_1 {
+            input: r#"func.func @shuffle(%v0 : vector<4xi32>, %v1: vector<4xi32>) -> vector<1xi32> {
+  %shuffle = vector.shuffle %v0, %v1 [5] : vector<4xi32>, vector<4xi32>
+  return %shuffle : vector<1xi32>
+}
+"#,
+            custom: r#"module {
+  func.func @shuffle(%arg0: vector<4xi32>, %arg1: vector<4xi32>) -> vector<1xi32> {
+    %0 = vector.shuffle %arg0, %arg1 [5] : vector<4xi32>, vector<4xi32>
+    return %0 : vector<1xi32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<4xi32>, vector<4xi32>) -> vector<1xi32>, sym_name = "shuffle"}> ({
+  ^bb0(%arg0: vector<4xi32>, %arg1: vector<4xi32>):
+    %0 = "vector.shuffle"(%arg0, %arg1) <{mask = array<i64: 5>}> : (vector<4xi32>, vector<4xi32>) -> vector<1xi32>
+    "func.return"(%0) : (vector<1xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept shuffle_accept_2 {
+            input: r#"func.func @shuffle(%v0 : vector<1xi32>, %v1: vector<1xi32>) -> vector<2xi32> {
+  %shuffle = vector.shuffle %v0, %v1 [0, 1] : vector<1xi32>, vector<1xi32>
+  return %shuffle : vector<2xi32>
+}
+"#,
+            custom: r#"module {
+  func.func @shuffle(%arg0: vector<1xi32>, %arg1: vector<1xi32>) -> vector<2xi32> {
+    %0 = vector.shuffle %arg0, %arg1 [0, 1] : vector<1xi32>, vector<1xi32>
+    return %0 : vector<2xi32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<1xi32>, vector<1xi32>) -> vector<2xi32>, sym_name = "shuffle"}> ({
+  ^bb0(%arg0: vector<1xi32>, %arg1: vector<1xi32>):
+    %0 = "vector.shuffle"(%arg0, %arg1) <{mask = array<i64: 0, 1>}> : (vector<1xi32>, vector<1xi32>) -> vector<2xi32>
+    "func.return"(%0) : (vector<2xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

@@ -43,3 +43,110 @@ impl Parse for Max<'_> {
         Self::owned(op, p)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept max_accept_0 {
+            input: r#"func.func @max.oneval(%arg0: index) -> index {
+  %max = affine.max affine_map<()[s0] -> (s0)> ()[%arg0]
+  return %max: index
+}
+"#,
+            custom: r#"#map = affine_map<()[s0] -> (s0)>
+module {
+  func.func @max.oneval(%arg0: index) -> index {
+    %0 = affine.max #map()[%arg0]
+    return %0 : index
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<()[s0] -> (s0)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (index) -> index, sym_name = "max.oneval"}> ({
+  ^bb0(%arg0: index):
+    %0 = "affine.max"(%arg0) <{map = #map}> : (index) -> index
+    "func.return"(%0) : (index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept max_accept_1 {
+            input: r#"func.func @deduplicate_affine_max_expressions(%i0: index, %i1: index) -> index {
+  %0 = affine.max affine_map<()[s0, s1] -> (s0 + s1, s0 * s1, s1 + s0, s0 * s1)> ()[%i0, %i1]
+  return %0: index
+}
+"#,
+            custom: r#"#map = affine_map<()[s0, s1] -> (s0 + s1, s0 * s1, s0 + s1, s0 * s1)>
+module {
+  func.func @deduplicate_affine_max_expressions(%arg0: index, %arg1: index) -> index {
+    %0 = affine.max #map()[%arg0, %arg1]
+    return %0 : index
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<()[s0, s1] -> (s0 + s1, s0 * s1, s0 + s1, s0 * s1)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (index, index) -> index, sym_name = "deduplicate_affine_max_expressions"}> ({
+  ^bb0(%arg0: index, %arg1: index):
+    %0 = "affine.max"(%arg0, %arg1) <{map = #map}> : (index, index) -> index
+    "func.return"(%0) : (index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept max_accept_2 {
+            input: r#"func.func @merge_multiple_uses_of_affine_max_ops(%i0: index, %i1: index) -> index {
+  %0 = affine.max affine_map<()[s0] -> (s0 + 16, s0 * 8)> ()[%i0]
+  %2 = affine.max affine_map<()[s0, s1, s2] -> (s0, s1, s2 * 2)> ()[%0, %0, %i1]
+  return %2: index
+}
+"#,
+            custom: r#"#map = affine_map<()[s0] -> (s0 + 16, s0 * 8)>
+#map1 = affine_map<()[s0, s1, s2] -> (s0, s1, s2 * 2)>
+module {
+  func.func @merge_multiple_uses_of_affine_max_ops(%arg0: index, %arg1: index) -> index {
+    %0 = affine.max #map()[%arg0]
+    %1 = affine.max #map1()[%0, %0, %arg1]
+    return %1 : index
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<()[s0] -> (s0 + 16, s0 * 8)>
+#map1 = affine_map<()[s0, s1, s2] -> (s0, s1, s2 * 2)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (index, index) -> index, sym_name = "merge_multiple_uses_of_affine_max_ops"}> ({
+  ^bb0(%arg0: index, %arg1: index):
+    %0 = "affine.max"(%arg0) <{map = #map}> : (index) -> index
+    %1 = "affine.max"(%0, %0, %arg1) <{map = #map1}> : (index, index, index) -> index
+    "func.return"(%1) : (index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify max_reject_verify_3 {
+            input: r#"func.func @affine_max() {
+  %0 = affine.max affine_map<() -> ()> ()
+  return
+}
+"#,
+            error: r#"'affine.max' op affine map expect at least one result"#,
+        }
+        reject_verify max_reject_verify_4 {
+            input: r#"func.func @affine_max(%arg0 : index) {
+  %0 = affine.max affine_map<(d0) -> ()> (%arg0)
+  return
+}
+"#,
+            error: r#"'affine.max' op affine map expect at least one result"#,
+        }
+    }
+}

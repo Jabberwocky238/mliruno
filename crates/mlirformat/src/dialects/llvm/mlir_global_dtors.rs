@@ -26,3 +26,77 @@ pub struct GlobalDtorsOp<'a> {
     pub priorities: Attribute<'a>,
     pub data: Attribute<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept mlir_global_dtors_accept_0 {
+            input: r#"llvm.mlir.global_dtors dtors = [@foo], priorities = [0 : i32], data = [#llvm.zero]
+
+llvm.func @foo() {
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.mlir.global_dtors dtors = [@foo], priorities = [0 : i32], data = [#llvm.zero]
+  llvm.func @foo() {
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.mlir.global_dtors"() <{data = [#llvm.zero], dtors = [@foo], priorities = [0 : i32]}> : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "foo", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept mlir_global_dtors_accept_1 {
+            input: r#"llvm.func @dtor() {
+  llvm.return
+}
+
+llvm.mlir.global_dtors dtors = [@dtor], priorities = [0 : i32], data = [#llvm.zero]
+"#,
+            custom: r#"module {
+  llvm.func @dtor() {
+    llvm.return
+  }
+  llvm.mlir.global_dtors dtors = [@dtor], priorities = [0 : i32], data = [#llvm.zero]
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "dtor", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+  "llvm.mlir.global_dtors"() <{data = [#llvm.zero], dtors = [@dtor], priorities = [0 : i32]}> : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept mlir_global_dtors_accept_2 {
+            input: r#"llvm.mlir.global_ctors ctors = [], priorities = [], data = []
+
+llvm.mlir.global_dtors dtors = [], priorities = [], data = []
+"#,
+            custom: r#"module {
+  llvm.mlir.global_ctors ctors = [], priorities = [], data = []
+  llvm.mlir.global_dtors dtors = [], priorities = [], data = []
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.mlir.global_ctors"() <{ctors = [], data = [], priorities = []}> : () -> ()
+  "llvm.mlir.global_dtors"() <{data = [], dtors = [], priorities = []}> : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

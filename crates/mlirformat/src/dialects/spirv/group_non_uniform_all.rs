@@ -33,3 +33,43 @@ pub struct GroupNonUniformAllOp<'a> {
     #[dtype(is = i1)]
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept groupnonuniformall_accept_0 {
+            input: r#"func.func @group_non_uniform_all(%predicate: i1) -> i1 {
+  %0 = spirv.GroupNonUniformAll <Subgroup> %predicate : i1
+  return %0: i1
+}
+"#,
+            custom: r#"module {
+  func.func @group_non_uniform_all(%arg0: i1) -> i1 {
+    %0 = spirv.GroupNonUniformAll <Subgroup> %arg0 : i1
+    return %0 : i1
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i1) -> i1, sym_name = "group_non_uniform_all"}> ({
+  ^bb0(%arg0: i1):
+    %0 = "spirv.GroupNonUniformAll"(%arg0) <{execution_scope = #spirv.scope<Subgroup>}> : (i1) -> i1
+    "func.return"(%0) : (i1) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify groupnonuniformall_reject_verify_1 {
+            input: r#"func.func @group_non_uniform_all(%predicate: i1) -> i1 {
+  %0 = spirv.GroupNonUniformAll <Device> %predicate : i1
+  return %0: i1
+}
+"#,
+            error: r#"'spirv.GroupNonUniformAll' op failed to verify that execution_scope must be 'Subgroup'"#,
+        }
+    }
+}

@@ -21,3 +21,21 @@ pub struct YieldOp<'a> {
     pub operand: ValueId,
     pub operand_ty: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        reject_verify mlir_yield_reject_verify_0 {
+            input: r#"spirv.module Logical GLSL450 {
+  spirv.func @foo() -> i32 "None" {
+    %0 = spirv.Constant 1: i32
+    spirv.mlir.yield %0 : i32
+  }
+}
+"#,
+            error: r#"'spirv.mlir.yield' op expects parent op 'spirv.SpecConstantOperation'"#,
+        }
+    }
+}

@@ -46,3 +46,105 @@ impl crate::op::Parse for ExecutionModeIdOp<'_> {
         Self::owned(op, p)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept executionmodeid_accept_0 {
+            input: r#"spirv.module Logical GLSL450 {
+   spirv.SpecConstant @x = 3 : i32
+   spirv.SpecConstant @y = 4 : i32
+   spirv.SpecConstant @z = 5 : i32
+   spirv.func @do_nothing() -> () "None" {
+     spirv.Return
+   }
+   spirv.EntryPoint "GLCompute" @do_nothing
+   spirv.ExecutionModeId @do_nothing "LocalSizeHintId" @x, @y, @z
+}
+"#,
+            custom: r#"module {
+  spirv.module Logical GLSL450 {
+    spirv.SpecConstant @x = 3 : i32
+    spirv.SpecConstant @y = 4 : i32
+    spirv.SpecConstant @z = 5 : i32
+    spirv.func @do_nothing() "None" {
+      spirv.Return
+    }
+    spirv.EntryPoint "GLCompute" @do_nothing
+    spirv.ExecutionModeId @do_nothing "LocalSizeHintId" @x, @y, @z
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.module"() <{addressing_model = #spirv.addressing_model<Logical>, memory_model = #spirv.memory_model<GLSL450>}> ({
+    "spirv.SpecConstant"() <{default_value = 3 : i32, sym_name = "x"}> : () -> ()
+    "spirv.SpecConstant"() <{default_value = 4 : i32, sym_name = "y"}> : () -> ()
+    "spirv.SpecConstant"() <{default_value = 5 : i32, sym_name = "z"}> : () -> ()
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = () -> (), sym_name = "do_nothing"}> ({
+      "spirv.Return"() : () -> ()
+    }) : () -> ()
+    "spirv.EntryPoint"() <{execution_model = #spirv.execution_model<GLCompute>, fn = @do_nothing, interface = []}> : () -> ()
+    "spirv.ExecutionModeId"() <{execution_mode = #spirv.execution_mode<LocalSizeHintId>, fn = @do_nothing, values = [@x, @y, @z]}> : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept executionmodeid_accept_1 {
+            input: r#"spirv.module Logical GLSL450 requires #spirv.vce<v1.2, [Shader], []> {
+  spirv.SpecConstant @x = 3 : i32
+  spirv.SpecConstant @y = 4 : i32
+  spirv.SpecConstant @z = 5 : i32
+  spirv.func @foo() -> () "None" {
+    spirv.Return
+  }
+  spirv.EntryPoint "GLCompute" @foo
+  spirv.ExecutionModeId @foo "LocalSizeId" @x, @y, @z
+}
+"#,
+            custom: r#"module {
+  spirv.module Logical GLSL450 requires #spirv.vce<v1.2, [Shader], []> {
+    spirv.SpecConstant @x = 3 : i32
+    spirv.SpecConstant @y = 4 : i32
+    spirv.SpecConstant @z = 5 : i32
+    spirv.func @foo() "None" {
+      spirv.Return
+    }
+    spirv.EntryPoint "GLCompute" @foo
+    spirv.ExecutionModeId @foo "LocalSizeId" @x, @y, @z
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.module"() <{addressing_model = #spirv.addressing_model<Logical>, memory_model = #spirv.memory_model<GLSL450>, vce_triple = #spirv.vce<v1.2, [Shader], []>}> ({
+    "spirv.SpecConstant"() <{default_value = 3 : i32, sym_name = "x"}> : () -> ()
+    "spirv.SpecConstant"() <{default_value = 4 : i32, sym_name = "y"}> : () -> ()
+    "spirv.SpecConstant"() <{default_value = 5 : i32, sym_name = "z"}> : () -> ()
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = () -> (), sym_name = "foo"}> ({
+      "spirv.Return"() : () -> ()
+    }) : () -> ()
+    "spirv.EntryPoint"() <{execution_model = #spirv.execution_model<GLCompute>, fn = @foo, interface = []}> : () -> ()
+    "spirv.ExecutionModeId"() <{execution_mode = #spirv.execution_mode<LocalSizeId>, fn = @foo, values = [@x, @y, @z]}> : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify executionmodeid_reject_verify_2 {
+            input: r#"spirv.module Logical GLSL450 {
+    spirv.SpecConstant @x = 3 : i32
+   spirv.func @do_nothing() -> () "None" {
+     spirv.Return
+   }
+   spirv.EntryPoint "GLCompute" @do_nothing
+   spirv.ExecutionModeId @do_nothing "ContractionOff" @x
+}
+"#,
+            error: r#"'spirv.ExecutionModeId' op expected ExecutionMode that takes extra operands that are <id> operands, got: ContractionOff"#,
+        }
+    }
+}

@@ -42,3 +42,135 @@ pub struct TruncfOp<'a> {
     pub random_bits_ty: Type<'a>,
     pub out: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept truncf_accept_0 {
+            input: r#"func.func @cvt_large_f32_to_f16(%in : vector<400xf32>) -> vector<400xf16> {
+  %out = nvgpu.truncf %in : vector<400xf32> to vector<400xf16>
+  return %out : vector<400xf16>
+}
+
+func.func @cvt_large_f32_to_bf16(%in : vector<400xf32>) -> vector<400xbf16> {
+  %out = nvgpu.truncf %in : vector<400xf32> to vector<400xbf16>
+  return %out : vector<400xbf16>
+}
+
+func.func @cvt_large_f32_to_f8(%in : vector<400xf32>) -> vector<400xf8E4M3FN> {
+  %out = nvgpu.truncf %in : vector<400xf32> to vector<400xf8E4M3FN>
+  return %out : vector<400xf8E4M3FN>
+}
+
+func.func @cvt_large_f32_to_f6(%in : vector<400xf32>) -> vector<400xf6E2M3FN> {
+  %out = nvgpu.truncf %in : vector<400xf32> to vector<400xf6E2M3FN>
+  return %out : vector<400xf6E2M3FN>
+}
+
+func.func @cvt_large_f32_to_f4(%in : vector<400xf32>) -> vector<400xf4E2M1FN> {
+  %out = nvgpu.truncf %in : vector<400xf32> to vector<400xf4E2M1FN>
+  return %out : vector<400xf4E2M1FN>
+}
+
+func.func @cvt_large_f16_to_f8(%in : vector<400xf16>) -> vector<400xf8E4M3FN> {
+  %out = nvgpu.truncf %in : vector<400xf16> to vector<400xf8E4M3FN>
+  return %out : vector<400xf8E4M3FN>
+}
+
+func.func @cvt_large_bf16_to_f6(%in : vector<400xbf16>) -> vector<400xf6E3M2FN> {
+  %out = nvgpu.truncf %in : vector<400xbf16> to vector<400xf6E3M2FN>
+  return %out : vector<400xf6E3M2FN>
+}
+"#,
+            custom: r#"module {
+  func.func @cvt_large_f32_to_f16(%arg0: vector<400xf32>) -> vector<400xf16> {
+    %0 = nvgpu.truncf %arg0 : vector<400xf32> to vector<400xf16>
+    return %0 : vector<400xf16>
+  }
+  func.func @cvt_large_f32_to_bf16(%arg0: vector<400xf32>) -> vector<400xbf16> {
+    %0 = nvgpu.truncf %arg0 : vector<400xf32> to vector<400xbf16>
+    return %0 : vector<400xbf16>
+  }
+  func.func @cvt_large_f32_to_f8(%arg0: vector<400xf32>) -> vector<400xf8E4M3FN> {
+    %0 = nvgpu.truncf %arg0 : vector<400xf32> to vector<400xf8E4M3FN>
+    return %0 : vector<400xf8E4M3FN>
+  }
+  func.func @cvt_large_f32_to_f6(%arg0: vector<400xf32>) -> vector<400xf6E2M3FN> {
+    %0 = nvgpu.truncf %arg0 : vector<400xf32> to vector<400xf6E2M3FN>
+    return %0 : vector<400xf6E2M3FN>
+  }
+  func.func @cvt_large_f32_to_f4(%arg0: vector<400xf32>) -> vector<400xf4E2M1FN> {
+    %0 = nvgpu.truncf %arg0 : vector<400xf32> to vector<400xf4E2M1FN>
+    return %0 : vector<400xf4E2M1FN>
+  }
+  func.func @cvt_large_f16_to_f8(%arg0: vector<400xf16>) -> vector<400xf8E4M3FN> {
+    %0 = nvgpu.truncf %arg0 : vector<400xf16> to vector<400xf8E4M3FN>
+    return %0 : vector<400xf8E4M3FN>
+  }
+  func.func @cvt_large_bf16_to_f6(%arg0: vector<400xbf16>) -> vector<400xf6E3M2FN> {
+    %0 = nvgpu.truncf %arg0 : vector<400xbf16> to vector<400xf6E3M2FN>
+    return %0 : vector<400xf6E3M2FN>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<400xf32>) -> vector<400xf16>, sym_name = "cvt_large_f32_to_f16"}> ({
+  ^bb0(%arg6: vector<400xf32>):
+    %6 = "nvgpu.truncf"(%arg6) <{relu = false, rnd = #nvvm.fp_rnd_mode<rn>, sat = #nvvm.sat_mode<satfinite>}> : (vector<400xf32>) -> vector<400xf16>
+    "func.return"(%6) : (vector<400xf16>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<400xf32>) -> vector<400xbf16>, sym_name = "cvt_large_f32_to_bf16"}> ({
+  ^bb0(%arg5: vector<400xf32>):
+    %5 = "nvgpu.truncf"(%arg5) <{relu = false, rnd = #nvvm.fp_rnd_mode<rn>, sat = #nvvm.sat_mode<satfinite>}> : (vector<400xf32>) -> vector<400xbf16>
+    "func.return"(%5) : (vector<400xbf16>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<400xf32>) -> vector<400xf8E4M3FN>, sym_name = "cvt_large_f32_to_f8"}> ({
+  ^bb0(%arg4: vector<400xf32>):
+    %4 = "nvgpu.truncf"(%arg4) <{relu = false, rnd = #nvvm.fp_rnd_mode<rn>, sat = #nvvm.sat_mode<satfinite>}> : (vector<400xf32>) -> vector<400xf8E4M3FN>
+    "func.return"(%4) : (vector<400xf8E4M3FN>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<400xf32>) -> vector<400xf6E2M3FN>, sym_name = "cvt_large_f32_to_f6"}> ({
+  ^bb0(%arg3: vector<400xf32>):
+    %3 = "nvgpu.truncf"(%arg3) <{relu = false, rnd = #nvvm.fp_rnd_mode<rn>, sat = #nvvm.sat_mode<satfinite>}> : (vector<400xf32>) -> vector<400xf6E2M3FN>
+    "func.return"(%3) : (vector<400xf6E2M3FN>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<400xf32>) -> vector<400xf4E2M1FN>, sym_name = "cvt_large_f32_to_f4"}> ({
+  ^bb0(%arg2: vector<400xf32>):
+    %2 = "nvgpu.truncf"(%arg2) <{relu = false, rnd = #nvvm.fp_rnd_mode<rn>, sat = #nvvm.sat_mode<satfinite>}> : (vector<400xf32>) -> vector<400xf4E2M1FN>
+    "func.return"(%2) : (vector<400xf4E2M1FN>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<400xf16>) -> vector<400xf8E4M3FN>, sym_name = "cvt_large_f16_to_f8"}> ({
+  ^bb0(%arg1: vector<400xf16>):
+    %1 = "nvgpu.truncf"(%arg1) <{relu = false, rnd = #nvvm.fp_rnd_mode<rn>, sat = #nvvm.sat_mode<satfinite>}> : (vector<400xf16>) -> vector<400xf8E4M3FN>
+    "func.return"(%1) : (vector<400xf8E4M3FN>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<400xbf16>) -> vector<400xf6E3M2FN>, sym_name = "cvt_large_bf16_to_f6"}> ({
+  ^bb0(%arg0: vector<400xbf16>):
+    %0 = "nvgpu.truncf"(%arg0) <{relu = false, rnd = #nvvm.fp_rnd_mode<rn>, sat = #nvvm.sat_mode<satfinite>}> : (vector<400xbf16>) -> vector<400xf6E3M2FN>
+    "func.return"(%0) : (vector<400xf6E3M2FN>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify truncf_reject_verify_1 {
+            input: r#"func.func @fptrunc_scalar_vector_mismatch(%in : f32) {
+  %out = nvgpu.truncf %in : f32 to vector<1xf16>
+  return
+}
+"#,
+            error: r#"'nvgpu.truncf' op input and output must both be scalars or both be vectors, got 'f32' and 'vector<1xf16>'"#,
+        }
+        reject_verify truncf_reject_verify_2 {
+            input: r#"func.func @fptrunc_rank0_vector(%in : vector<f32>) {
+  %out = nvgpu.truncf %in : vector<f32> to vector<f16>
+  return
+}
+"#,
+            error: r#"'nvgpu.truncf' op operand #0 must be floating-point or vector of floating-point values, but got 'vector<f32>'"#,
+        }
+    }
+}

@@ -40,3 +40,90 @@ pub struct RawBufferAtomicFaddOp<'a> {
     pub sgpr_offset_ty: Type<'a>,
     pub old_value: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept raw_buffer_atomic_fadd_accept_0 {
+            input: r#"func.func @oob_atomic_add(%arg0: memref<4xf32>, %arg1: f32) -> f32 {
+  %c4_i32 = arith.constant 4 : i32
+  %0 = amdgpu.raw_buffer_atomic_fadd {boundsCheck = true} %arg1 -> %arg0[%c4_i32] : f32 -> memref<4xf32>, i32
+  func.return %0 : f32
+}
+"#,
+            custom: r#"module {
+  func.func @oob_atomic_add(%arg0: memref<4xf32>, %arg1: f32) -> f32 {
+    %c4_i32 = arith.constant 4 : i32
+    %0 = amdgpu.raw_buffer_atomic_fadd %arg1 -> %arg0[%c4_i32] : f32 -> memref<4xf32>, i32
+    return %0 : f32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<4xf32>, f32) -> f32, sym_name = "oob_atomic_add"}> ({
+  ^bb0(%arg0: memref<4xf32>, %arg1: f32):
+    %0 = "arith.constant"() <{value = 4 : i32}> : () -> i32
+    %1 = "amdgpu.raw_buffer_atomic_fadd"(%arg1, %arg0, %0) <{boundsCheck = true, operandSegmentSizes = array<i32: 1, 1, 1, 0>}> : (f32, memref<4xf32>, i32) -> f32
+    "func.return"(%1) : (f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept raw_buffer_atomic_fadd_accept_1 {
+            input: r#"func.func @atomic_fadd(%val: f32, %buffer: memref<?xf32>, %idx: i32) {
+  %old = amdgpu.raw_buffer_atomic_fadd %val -> %buffer[%idx] : f32 -> memref<?xf32>, i32
+  func.return
+}
+
+func.func @atomic_fadd_v2f16(%val: vector<2xf16>, %buffer: memref<?xf16>, %idx: i32) {
+  %old = amdgpu.raw_buffer_atomic_fadd %val -> %buffer[%idx] : vector<2xf16> -> memref<?xf16>, i32
+  func.return
+}
+
+func.func @atomic_fadd_v2bf16(%val: vector<2xbf16>, %buffer: memref<?xbf16>, %idx: i32) {
+  %old = amdgpu.raw_buffer_atomic_fadd %val -> %buffer[%idx] : vector<2xbf16> -> memref<?xbf16>, i32
+  func.return
+}
+"#,
+            custom: r#"module {
+  func.func @atomic_fadd(%arg0: f32, %arg1: memref<?xf32>, %arg2: i32) {
+    %0 = amdgpu.raw_buffer_atomic_fadd %arg0 -> %arg1[%arg2] : f32 -> memref<?xf32>, i32
+    return
+  }
+  func.func @atomic_fadd_v2f16(%arg0: vector<2xf16>, %arg1: memref<?xf16>, %arg2: i32) {
+    %0 = amdgpu.raw_buffer_atomic_fadd %arg0 -> %arg1[%arg2] : vector<2xf16> -> memref<?xf16>, i32
+    return
+  }
+  func.func @atomic_fadd_v2bf16(%arg0: vector<2xbf16>, %arg1: memref<?xbf16>, %arg2: i32) {
+    %0 = amdgpu.raw_buffer_atomic_fadd %arg0 -> %arg1[%arg2] : vector<2xbf16> -> memref<?xbf16>, i32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32, memref<?xf32>, i32) -> (), sym_name = "atomic_fadd"}> ({
+  ^bb0(%arg6: f32, %arg7: memref<?xf32>, %arg8: i32):
+    %2 = "amdgpu.raw_buffer_atomic_fadd"(%arg6, %arg7, %arg8) <{boundsCheck = true, operandSegmentSizes = array<i32: 1, 1, 1, 0>}> : (f32, memref<?xf32>, i32) -> f32
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<2xf16>, memref<?xf16>, i32) -> (), sym_name = "atomic_fadd_v2f16"}> ({
+  ^bb0(%arg3: vector<2xf16>, %arg4: memref<?xf16>, %arg5: i32):
+    %1 = "amdgpu.raw_buffer_atomic_fadd"(%arg3, %arg4, %arg5) <{boundsCheck = true, operandSegmentSizes = array<i32: 1, 1, 1, 0>}> : (vector<2xf16>, memref<?xf16>, i32) -> vector<2xf16>
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<2xbf16>, memref<?xbf16>, i32) -> (), sym_name = "atomic_fadd_v2bf16"}> ({
+  ^bb0(%arg0: vector<2xbf16>, %arg1: memref<?xbf16>, %arg2: i32):
+    %0 = "amdgpu.raw_buffer_atomic_fadd"(%arg0, %arg1, %arg2) <{boundsCheck = true, operandSegmentSizes = array<i32: 1, 1, 1, 0>}> : (vector<2xbf16>, memref<?xbf16>, i32) -> vector<2xbf16>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

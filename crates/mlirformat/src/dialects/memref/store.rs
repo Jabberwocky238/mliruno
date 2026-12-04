@@ -49,3 +49,97 @@ pub struct StoreOp<'a> {
     #[dtype(is = index)]
     pub indices_ty: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept store_accept_0 {
+            input: r#"func.func @zero_d_store(%arg0: memref<f32>, %arg1: f32) {
+  memref.store %arg1, %arg0[] : memref<f32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @zero_d_store(%arg0: memref<f32>, %arg1: f32) {
+    memref.store %arg1, %arg0[] : memref<f32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<f32>, f32) -> (), sym_name = "zero_d_store"}> ({
+  ^bb0(%arg0: memref<f32>, %arg1: f32):
+    "memref.store"(%arg1, %arg0) : (f32, memref<f32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept store_accept_1 {
+            input: r#"func.func @empty_else(%cond: i1, %v : memref<i1>) {
+  scf.if %cond {
+    memref.store %cond, %v[] : memref<i1>
+  } else {
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @empty_else(%arg0: i1, %arg1: memref<i1>) {
+    scf.if %arg0 {
+      memref.store %arg0, %arg1[] : memref<i1>
+    } else {
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i1, memref<i1>) -> (), sym_name = "empty_else"}> ({
+  ^bb0(%arg0: i1, %arg1: memref<i1>):
+    "scf.if"(%arg0) ({
+      "memref.store"(%arg0, %arg1) : (i1, memref<i1>) -> ()
+      "scf.yield"() : () -> ()
+    }, {
+      "scf.yield"() : () -> ()
+    }) : (i1) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept store_accept_2 {
+            input: r#"func.func @rank_zero_memref_store(%arg0: i4) -> () {
+  %0 = memref.alloc() : memref<i4>
+  memref.store %arg0, %0[] : memref<i4>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @rank_zero_memref_store(%arg0: i4) {
+    %alloc = memref.alloc() : memref<i4>
+    memref.store %arg0, %alloc[] : memref<i4>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i4) -> (), sym_name = "rank_zero_memref_store"}> ({
+  ^bb0(%arg0: i4):
+    %0 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<i4>
+    "memref.store"(%arg0, %0) : (i4, memref<i4>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

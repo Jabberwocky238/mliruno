@@ -48,3 +48,114 @@ impl crate::op::Parse for ConstantOp<'_> {
         Self::owned(op, p)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept constant_accept_0 {
+            input: r#"func.func @main() {
+  %2 = spirv.Constant -5 : si32
+  %3 = vector.from_elements %2 : vector<1xsi32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @main() {
+    %cst-5_si32 = spirv.Constant -5 : si32
+    %0 = vector.from_elements %cst-5_si32 : vector<1xsi32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "main"}> ({
+    %0 = "spirv.Constant"() <{value = -5 : si32}> : () -> si32
+    %1 = "vector.from_elements"(%0) : (si32) -> vector<1xsi32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept constant_accept_1 {
+            input: r#"func.func @deduplicate_scalar_constant() -> (i32, i32) {
+  %0 = spirv.Constant 42 : i32
+  %1 = spirv.Constant 42 : i32
+  return %0, %1 : i32, i32
+}
+"#,
+            custom: r#"module {
+  func.func @deduplicate_scalar_constant() -> (i32, i32) {
+    %cst42_i32 = spirv.Constant 42 : i32
+    %cst42_i32_0 = spirv.Constant 42 : i32
+    return %cst42_i32, %cst42_i32_0 : i32, i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (i32, i32), sym_name = "deduplicate_scalar_constant"}> ({
+    %0 = "spirv.Constant"() <{value = 42 : i32}> : () -> i32
+    %1 = "spirv.Constant"() <{value = 42 : i32}> : () -> i32
+    "func.return"(%0, %1) : (i32, i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept constant_accept_2 {
+            input: r#"func.func @cond_branch() -> () {
+  %true = spirv.Constant true
+  spirv.BranchConditional %true, ^one, ^two
+^one:
+  spirv.Return
+^two:
+  spirv.Return
+}
+"#,
+            custom: r#"module {
+  func.func @cond_branch() {
+    %true = spirv.Constant true
+    spirv.BranchConditional %true, ^bb1, ^bb2
+  ^bb1:  // pred: ^bb0
+    spirv.Return
+  ^bb2:  // pred: ^bb0
+    spirv.Return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "cond_branch"}> ({
+    %0 = "spirv.Constant"() <{value = true}> : () -> i1
+    "spirv.BranchConditional"(%0)[^bb1, ^bb2] <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (i1) -> ()
+  ^bb1:  // pred: ^bb0
+    "spirv.Return"() : () -> ()
+  ^bb2:  // pred: ^bb0
+    "spirv.Return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify constant_reject_verify_3 {
+            input: r#"func.func @unaccepted_std_attr() -> () {
+  %0 = spirv.Constant unit : none
+  return
+}
+"#,
+            error: r#"'spirv.Constant' op cannot have attribute: unit"#,
+        }
+        reject_verify constant_reject_verify_4 {
+            input: r#"func.func @struct_constant_identified() -> () {
+  %0 = spirv.Constant [1 : i32] : !spirv.struct<S, (i32)>
+  return
+}
+"#,
+            error: r#"'spirv.Constant' op cannot have an identified struct as a constant type"#,
+        }
+    }
+}

@@ -31,3 +31,27 @@ pub struct ConvertBF16x2ToF8x2Op<'a> {
     pub src_ty: Type<'a>,
     pub dst: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        reject_verify convert_bf16x2_to_f8x2_reject_verify_0 {
+            input: r#"llvm.func @convert_bf16x2_to_f8x2_invalid_type(%src : vector<2xbf16>) {
+  %res = nvvm.convert.bf16x2.to.f8x2 %src : vector<2xbf16> -> vector<2xi8> (f6E2M3FN)
+  llvm.return
+}
+"#,
+            error: r#"'nvvm.convert.bf16x2.to.f8x2' op attribute 'dstTy' failed to satisfy constraint: type attribute of f8E8M0FNU type or f8E4M3FN type or f8E5M2 type"#,
+        }
+        reject_verify convert_bf16x2_to_f8x2_reject_verify_1 {
+            input: r#"llvm.func @convert_bf16x2_to_f8x2_invalid_rounding_1(%src : vector<2xbf16>) {
+  %res = nvvm.convert.bf16x2.to.f8x2 %src {rnd = #nvvm.fp_rnd_mode<rm>} : vector<2xbf16> -> vector<2xi8> (f8E4M3FN)
+  llvm.return
+}
+"#,
+            error: r#"'nvvm.convert.bf16x2.to.f8x2' op Only RN rounding mode is supported for conversions from bf16x2 to 'f8E4M3FN' and 'f8E5M2' types"#,
+        }
+    }
+}

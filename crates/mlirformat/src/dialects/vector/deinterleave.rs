@@ -39,3 +39,83 @@ pub struct DeinterleaveOp<'a> {
     #[dtype(eq = res1)]
     pub res2: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept deinterleave_accept_0 {
+            input: r#"func.func @deinterleave(%a: vector<4xf32>) -> (vector<2xf32>, vector<2xf32>) {
+  %0, %1 = vector.deinterleave %a : vector<4xf32> -> vector<2xf32>
+  return %0, %1 : vector<2xf32>, vector<2xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @deinterleave(%arg0: vector<4xf32>) -> (vector<2xf32>, vector<2xf32>) {
+    %res1, %res2 = vector.deinterleave %arg0 : vector<4xf32> -> vector<2xf32>
+    return %res1, %res2 : vector<2xf32>, vector<2xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<4xf32>) -> (vector<2xf32>, vector<2xf32>), sym_name = "deinterleave"}> ({
+  ^bb0(%arg0: vector<4xf32>):
+    %0:2 = "vector.deinterleave"(%arg0) : (vector<4xf32>) -> (vector<2xf32>, vector<2xf32>)
+    "func.return"(%0#0, %0#1) : (vector<2xf32>, vector<2xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept deinterleave_accept_1 {
+            input: r#"func.func @deinterleave_scalar(%a: vector<2xf32>) -> (vector<1xf32>, vector<1xf32>) {
+  %0, %1 = vector.deinterleave %a: vector<2xf32> -> vector<1xf32>
+  return %0, %1 : vector<1xf32>, vector<1xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @deinterleave_scalar(%arg0: vector<2xf32>) -> (vector<1xf32>, vector<1xf32>) {
+    %res1, %res2 = vector.deinterleave %arg0 : vector<2xf32> -> vector<1xf32>
+    return %res1, %res2 : vector<1xf32>, vector<1xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<2xf32>) -> (vector<1xf32>, vector<1xf32>), sym_name = "deinterleave_scalar"}> ({
+  ^bb0(%arg0: vector<2xf32>):
+    %0:2 = "vector.deinterleave"(%arg0) : (vector<2xf32>) -> (vector<1xf32>, vector<1xf32>)
+    "func.return"(%0#0, %0#1) : (vector<1xf32>, vector<1xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept deinterleave_accept_2 {
+            input: r#"func.func @deinterleave_1d(%arg: vector<4xi32>) -> (vector<2xi32>, vector<2xi32>) {
+  %0, %1 = vector.deinterleave %arg : vector<4xi32> -> vector<2xi32>
+  return %0, %1 : vector<2xi32>, vector<2xi32>
+}
+"#,
+            custom: r#"module {
+  func.func @deinterleave_1d(%arg0: vector<4xi32>) -> (vector<2xi32>, vector<2xi32>) {
+    %res1, %res2 = vector.deinterleave %arg0 : vector<4xi32> -> vector<2xi32>
+    return %res1, %res2 : vector<2xi32>, vector<2xi32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<4xi32>) -> (vector<2xi32>, vector<2xi32>), sym_name = "deinterleave_1d"}> ({
+  ^bb0(%arg0: vector<4xi32>):
+    %0:2 = "vector.deinterleave"(%arg0) : (vector<4xi32>) -> (vector<2xi32>, vector<2xi32>)
+    "func.return"(%0#0, %0#1) : (vector<2xi32>, vector<2xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

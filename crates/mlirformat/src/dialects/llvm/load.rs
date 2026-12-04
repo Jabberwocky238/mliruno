@@ -47,3 +47,85 @@ pub struct LoadOp<'a> {
     pub addr_ty: Type<'a>,
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept load_accept_0 {
+            input: r#"llvm.func @load_dce(%x : !llvm.ptr) {
+  %0 = llvm.load %x : !llvm.ptr -> i8
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @load_dce(%arg0: !llvm.ptr) {
+    %0 = llvm.load %arg0 : !llvm.ptr -> i8
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr)>, linkage = #llvm.linkage<external>, sym_name = "load_dce", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    %0 = "llvm.load"(%arg0) <{ordering = 0 : i64}> : (!llvm.ptr) -> i8
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept load_accept_1 {
+            input: r#"module {
+  llvm.func @load(%arg0: !llvm.ptr<1>) -> i32 {
+    %0 = llvm.load %arg0 : !llvm.ptr<1> -> i32
+    llvm.return %0 : i32
+  }
+}
+"#,
+            custom: r#"module {
+  llvm.func @load(%arg0: !llvm.ptr<1>) -> i32 {
+    %0 = llvm.load %arg0 : !llvm.ptr<1> -> i32
+    llvm.return %0 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<i32 (ptr<1>)>, linkage = #llvm.linkage<external>, sym_name = "load", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr<1>):
+    %0 = "llvm.load"(%arg0) <{ordering = 0 : i64}> : (!llvm.ptr<1>) -> i32
+    "llvm.return"(%0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept load_accept_2 {
+            input: r#"llvm.func @nontemporal_store_and_load(%ptr : !llvm.ptr) -> i32 {
+  %1 = llvm.load %ptr invariant : !llvm.ptr -> i32
+  llvm.return %1 : i32
+}
+"#,
+            custom: r#"module {
+  llvm.func @nontemporal_store_and_load(%arg0: !llvm.ptr) -> i32 {
+    %0 = llvm.load %arg0 invariant : !llvm.ptr -> i32
+    llvm.return %0 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<i32 (ptr)>, linkage = #llvm.linkage<external>, sym_name = "nontemporal_store_and_load", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    %0 = "llvm.load"(%arg0) <{invariant, ordering = 0 : i64}> : (!llvm.ptr) -> i32
+    "llvm.return"(%0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

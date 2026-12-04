@@ -39,3 +39,82 @@ pub struct GroupNonUniformBroadcastOp<'a> {
     pub id_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept groupnonuniformbroadcast_accept_0 {
+            input: r#"func.func @group_non_uniform_broadcast_scalar(%value: f32) -> f32 {
+  %one = spirv.Constant 1 : i32
+  %0 = spirv.GroupNonUniformBroadcast <Workgroup> %value, %one : f32, i32
+  return %0: f32
+}
+"#,
+            custom: r#"module {
+  func.func @group_non_uniform_broadcast_scalar(%arg0: f32) -> f32 {
+    %cst1_i32 = spirv.Constant 1 : i32
+    %0 = spirv.GroupNonUniformBroadcast <Workgroup> %arg0, %cst1_i32 : f32, i32
+    return %0 : f32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32) -> f32, sym_name = "group_non_uniform_broadcast_scalar"}> ({
+  ^bb0(%arg0: f32):
+    %0 = "spirv.Constant"() <{value = 1 : i32}> : () -> i32
+    %1 = "spirv.GroupNonUniformBroadcast"(%arg0, %0) <{execution_scope = #spirv.scope<Workgroup>}> : (f32, i32) -> f32
+    "func.return"(%1) : (f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept groupnonuniformbroadcast_accept_1 {
+            input: r#"func.func @group_non_uniform_broadcast_vector(%value: vector<4xf32>) -> vector<4xf32> {
+  %one = spirv.Constant 1 : i32
+  %0 = spirv.GroupNonUniformBroadcast <Subgroup> %value, %one : vector<4xf32>, i32
+  return %0: vector<4xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @group_non_uniform_broadcast_vector(%arg0: vector<4xf32>) -> vector<4xf32> {
+    %cst1_i32 = spirv.Constant 1 : i32
+    %0 = spirv.GroupNonUniformBroadcast <Subgroup> %arg0, %cst1_i32 : vector<4xf32>, i32
+    return %0 : vector<4xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<4xf32>) -> vector<4xf32>, sym_name = "group_non_uniform_broadcast_vector"}> ({
+  ^bb0(%arg0: vector<4xf32>):
+    %0 = "spirv.Constant"() <{value = 1 : i32}> : () -> i32
+    %1 = "spirv.GroupNonUniformBroadcast"(%arg0, %0) <{execution_scope = #spirv.scope<Subgroup>}> : (vector<4xf32>, i32) -> vector<4xf32>
+    "func.return"(%1) : (vector<4xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify groupnonuniformbroadcast_reject_verify_2 {
+            input: r#"func.func @group_non_uniform_broadcast_negative_non_const(%value: f32, %localid: i32) -> f32 {
+  %0 = spirv.GroupNonUniformBroadcast <Subgroup> %value, %localid : f32, i32
+  return %0: f32
+}
+"#,
+            error: r#"'spirv.GroupNonUniformBroadcast' op id must be the result of a constant op"#,
+        }
+        reject_verify groupnonuniformbroadcast_reject_verify_3 {
+            input: r#"func.func @group_non_uniform_broadcast_bf16(%value: bf16) -> bf16 {
+  %one = spirv.Constant 1 : i32
+  %0 = spirv.GroupNonUniformBroadcast <Workgroup> %value, %one : bf16, i32
+  return %0: bf16
+}
+"#,
+            error: r#"'spirv.GroupNonUniformBroadcast' op operand #0 must be 8/16/32/64-bit integer or 16/32/64-bit float or bool or vector of bool or 8/16/32/64-bit integer or 16/32/64-bit float values of length 2/3/4/8/16 of ranks 1, but got 'bf16'"#,
+        }
+    }
+}

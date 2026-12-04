@@ -54,3 +54,110 @@ pub struct StoreTileSliceOp<'a> {
     #[dtype(is = index)]
     pub indices_ty: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept store_tile_slice_accept_0 {
+            input: r#"func.func @arm_sme_store_tile_slice_hor_i16(%tile : vector<[8]x[8]xi16>, %tile_slice_index : index, %mask : vector<[8]xi1>, %dest : memref<?x?xi16>) -> () {
+  %c0 = arith.constant 0 : index
+  arm_sme.store_tile_slice %tile, %tile_slice_index, %mask, %dest[%c0] : memref<?x?xi16>, vector<[8]xi1>, vector<[8]x[8]xi16>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @arm_sme_store_tile_slice_hor_i16(%arg0: vector<[8]x[8]xi16>, %arg1: index, %arg2: vector<[8]xi1>, %arg3: memref<?x?xi16>) {
+    %c0 = arith.constant 0 : index
+    arm_sme.store_tile_slice %arg0, %arg1, %arg2, %arg3[%c0] : memref<?x?xi16>, vector<[8]xi1>, vector<[8]x[8]xi16>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<[8]x[8]xi16>, index, vector<[8]xi1>, memref<?x?xi16>) -> (), sym_name = "arm_sme_store_tile_slice_hor_i16"}> ({
+  ^bb0(%arg0: vector<[8]x[8]xi16>, %arg1: index, %arg2: vector<[8]xi1>, %arg3: memref<?x?xi16>):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    "arm_sme.store_tile_slice"(%arg0, %arg1, %arg2, %arg3, %0) <{layout = #arm_sme.layout<horizontal>}> : (vector<[8]x[8]xi16>, index, vector<[8]xi1>, memref<?x?xi16>, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept store_tile_slice_accept_1 {
+            input: r#"func.func @arm_sme_store_tile_slice_hor_i32(%tile : vector<[4]x[4]xi32>, %tile_slice_index : index, %mask : vector<[4]xi1>, %dest : memref<?x?xi32>) -> () {
+  %c0 = arith.constant 0 : index
+  arm_sme.store_tile_slice %tile, %tile_slice_index, %mask, %dest[%c0] : memref<?x?xi32>, vector<[4]xi1>, vector<[4]x[4]xi32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @arm_sme_store_tile_slice_hor_i32(%arg0: vector<[4]x[4]xi32>, %arg1: index, %arg2: vector<[4]xi1>, %arg3: memref<?x?xi32>) {
+    %c0 = arith.constant 0 : index
+    arm_sme.store_tile_slice %arg0, %arg1, %arg2, %arg3[%c0] : memref<?x?xi32>, vector<[4]xi1>, vector<[4]x[4]xi32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<[4]x[4]xi32>, index, vector<[4]xi1>, memref<?x?xi32>) -> (), sym_name = "arm_sme_store_tile_slice_hor_i32"}> ({
+  ^bb0(%arg0: vector<[4]x[4]xi32>, %arg1: index, %arg2: vector<[4]xi1>, %arg3: memref<?x?xi32>):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    "arm_sme.store_tile_slice"(%arg0, %arg1, %arg2, %arg3, %0) <{layout = #arm_sme.layout<horizontal>}> : (vector<[4]x[4]xi32>, index, vector<[4]xi1>, memref<?x?xi32>, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept store_tile_slice_accept_2 {
+            input: r#"func.func @arm_sme_store_tile_slice_hor_i64(%tile : vector<[2]x[2]xi64>, %tile_slice_index : index, %mask : vector<[2]xi1>, %dest : memref<?x?xi64>) -> () {
+  %c0 = arith.constant 0 : index
+  arm_sme.store_tile_slice %tile, %tile_slice_index, %mask, %dest[%c0] : memref<?x?xi64>, vector<[2]xi1>, vector<[2]x[2]xi64>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @arm_sme_store_tile_slice_hor_i64(%arg0: vector<[2]x[2]xi64>, %arg1: index, %arg2: vector<[2]xi1>, %arg3: memref<?x?xi64>) {
+    %c0 = arith.constant 0 : index
+    arm_sme.store_tile_slice %arg0, %arg1, %arg2, %arg3[%c0] : memref<?x?xi64>, vector<[2]xi1>, vector<[2]x[2]xi64>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<[2]x[2]xi64>, index, vector<[2]xi1>, memref<?x?xi64>) -> (), sym_name = "arm_sme_store_tile_slice_hor_i64"}> ({
+  ^bb0(%arg0: vector<[2]x[2]xi64>, %arg1: index, %arg2: vector<[2]xi1>, %arg3: memref<?x?xi64>):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    "arm_sme.store_tile_slice"(%arg0, %arg1, %arg2, %arg3, %0) <{layout = #arm_sme.layout<horizontal>}> : (vector<[2]x[2]xi64>, index, vector<[2]xi1>, memref<?x?xi64>, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify store_tile_slice_reject_verify_3 {
+            input: r#"func.func @arm_sme_store_tile_slice__bad_mask_type(%tile : vector<[16]x[16]xi8>, %tile_slice_index : index, %mask : vector<[8]xi1>, %dest : memref<?x?xi8>) -> () {
+  %c0 = arith.constant 0 : index
+  arm_sme.store_tile_slice %tile, %tile_slice_index, %mask, %dest[%c0] : memref<?x?xi8>, vector<[8]xi1>, vector<[16]x[16]xi8>
+  return
+}
+"#,
+            error: r#"'arm_sme.store_tile_slice' op failed to verify that `mask` has i1 element type and the shape is a slice of `tile`"#,
+        }
+        reject_verify store_tile_slice_reject_verify_4 {
+            input: r#"func.func @arm_sme_store_tile_slice__bad_element_type(%tile : vector<[16]x[16]xi8>, %tile_slice_index : index, %mask : vector<[16]xi1>, %dest : memref<?x?xi32>) -> () {
+  %c0 = arith.constant 0 : index
+  arm_sme.store_tile_slice %tile, %tile_slice_index, %mask, %dest[%c0, %c0] : memref<?x?xi32>, vector<[16]xi1>, vector<[16]x[16]xi8>
+  return
+}
+"#,
+            error: r#"'arm_sme.store_tile_slice' op failed to verify that all of {tile, base} have same element type"#,
+        }
+    }
+}

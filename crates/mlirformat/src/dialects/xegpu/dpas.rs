@@ -86,3 +86,135 @@ pub struct DpasOp<'a> {
     pub acc_ty: Vec<Type<'a>>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept dpas_accept_0 {
+            input: r#"gpu.module @test_kernel [#xevm.target<chip = "pvc">] {
+    func.func @dpas(%a_loaded: vector<8xf16>, %b_loaded: vector<16xf16>, %c_loaded: vector<8xf32>) -> vector<8xf32> {
+        %d = xegpu.dpas %a_loaded, %b_loaded, %c_loaded
+            : vector<8xf16>, vector<16xf16>, vector<8xf32> -> vector<8xf32>
+        return %d : vector<8xf32>
+    }
+}
+"#,
+            custom: r#"module {
+  gpu.module @test_kernel [#xevm.target<chip = "pvc">] {
+    func.func @dpas(%arg0: vector<8xf16>, %arg1: vector<16xf16>, %arg2: vector<8xf32>) -> vector<8xf32> {
+      %0 = xegpu.dpas %arg0, %arg1, %arg2 : vector<8xf16>, vector<16xf16>, vector<8xf32> -> vector<8xf32>
+      return %0 : vector<8xf32>
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "test_kernel", targets = [#xevm.target<chip = "pvc">]}> ({
+    "func.func"() <{function_type = (vector<8xf16>, vector<16xf16>, vector<8xf32>) -> vector<8xf32>, sym_name = "dpas"}> ({
+    ^bb0(%arg0: vector<8xf16>, %arg1: vector<16xf16>, %arg2: vector<8xf32>):
+      %0 = "xegpu.dpas"(%arg0, %arg1, %arg2) : (vector<8xf16>, vector<16xf16>, vector<8xf32>) -> vector<8xf32>
+      "func.return"(%0) : (vector<8xf32>) -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept dpas_accept_1 {
+            input: r#"gpu.module @test {
+
+func.func @dpas_i8(%arg0: vector<8x32xi8>, %arg1: vector<32x16xi8>, %arg2: memref<8x16xi32>) {
+  %c0 = arith.constant 0 : index
+  %0 = xegpu.dpas %arg0, %arg1 : vector<8x32xi8>, vector<32x16xi8> -> vector<8x16xi32>
+  %1 = xegpu.create_nd_tdesc %arg2 : memref<8x16xi32> -> !xegpu.tensor_desc<8x16xi32>
+  xegpu.store_nd %0, %1[0, 0]  : vector<8x16xi32>, !xegpu.tensor_desc<8x16xi32>
+  return
+}
+}
+"#,
+            custom: r#"module {
+  gpu.module @test {
+    func.func @dpas_i8(%arg0: vector<8x32xi8>, %arg1: vector<32x16xi8>, %arg2: memref<8x16xi32>) {
+      %c0 = arith.constant 0 : index
+      %0 = xegpu.dpas %arg0, %arg1 : vector<8x32xi8>, vector<32x16xi8> -> vector<8x16xi32>
+      %1 = xegpu.create_nd_tdesc %arg2 : memref<8x16xi32> -> !xegpu.tensor_desc<8x16xi32>
+      xegpu.store_nd %0, %1[0, 0]  : vector<8x16xi32>, !xegpu.tensor_desc<8x16xi32>
+      return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "test"}> ({
+    "func.func"() <{function_type = (vector<8x32xi8>, vector<32x16xi8>, memref<8x16xi32>) -> (), sym_name = "dpas_i8"}> ({
+    ^bb0(%arg0: vector<8x32xi8>, %arg1: vector<32x16xi8>, %arg2: memref<8x16xi32>):
+      %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+      %1 = "xegpu.dpas"(%arg0, %arg1) : (vector<8x32xi8>, vector<32x16xi8>) -> vector<8x16xi32>
+      %2 = "xegpu.create_nd_tdesc"(%arg2) <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (memref<8x16xi32>) -> !xegpu.tensor_desc<8x16xi32>
+      "xegpu.store_nd"(%1, %2) <{const_offsets = array<i64: 0, 0>}> : (vector<8x16xi32>, !xegpu.tensor_desc<8x16xi32>) -> ()
+      "func.return"() : () -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept dpas_accept_2 {
+            input: r#"gpu.module @test {
+func.func @complete_dpas_inst_data(%arg0: vector<8x16xf16>, %arg1: vector<16x16xf16>) {
+  %cst = arith.constant dense<0.000000e+00> : vector<8x16xf32>
+  %0 = xegpu.dpas %arg0, %arg1, %cst {
+      layout_a = #xegpu.layout<inst_data = [8, 16]>,
+      layout_b = #xegpu.layout<inst_data = [16, 16]>,
+      layout_cd = #xegpu.layout<inst_data = [8, 16]>}
+      : vector<8x16xf16>, vector<16x16xf16>, vector<8x16xf32> -> vector<8x16xf32>
+  return
+}
+}
+"#,
+            custom: r#"module {
+  gpu.module @test {
+    func.func @complete_dpas_inst_data(%arg0: vector<8x16xf16>, %arg1: vector<16x16xf16>) {
+      %cst = arith.constant dense<0.000000e+00> : vector<8x16xf32>
+      %0 = xegpu.dpas %arg0, %arg1, %cst {layout_a = #xegpu.layout<inst_data = [8, 16]>, layout_b = #xegpu.layout<inst_data = [16, 16]>, layout_cd = #xegpu.layout<inst_data = [8, 16]>} : vector<8x16xf16>, vector<16x16xf16>, vector<8x16xf32> -> vector<8x16xf32>
+      return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "test"}> ({
+    "func.func"() <{function_type = (vector<8x16xf16>, vector<16x16xf16>) -> (), sym_name = "complete_dpas_inst_data"}> ({
+    ^bb0(%arg0: vector<8x16xf16>, %arg1: vector<16x16xf16>):
+      %0 = "arith.constant"() <{value = dense<0.000000e+00> : vector<8x16xf32>}> : () -> vector<8x16xf32>
+      %1 = "xegpu.dpas"(%arg0, %arg1, %0) <{layout_a = #xegpu.layout<inst_data = [8, 16]>, layout_b = #xegpu.layout<inst_data = [16, 16]>, layout_cd = #xegpu.layout<inst_data = [8, 16]>}> : (vector<8x16xf16>, vector<16x16xf16>, vector<8x16xf32>) -> vector<8x16xf32>
+      "func.return"() : () -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify dpas_reject_verify_3 {
+            input: r#"func.func @dpas_3(%a : vector<8x8xf16>, %b: vector<16x16xf16>) {
+  %1 = xegpu.dpas %a, %b : vector<8x8xf16>, vector<16x16xf16> -> vector<8x16xf32>
+  return
+}
+"#,
+            error: r#"'xegpu.dpas' op K-dimension mismatch: A has K=8 but B has K=16."#,
+        }
+        reject_verify dpas_reject_verify_4 {
+            input: r#"func.func @dpas_5(%a : vector<8x16xf16>, %b: vector<16x8xf16>) {
+  %1 = xegpu.dpas %a, %b : vector<8x16xf16>, vector<16x8xf16> -> vector<8x16xf32>
+  return
+}
+"#,
+            error: r#"'xegpu.dpas' op N-dimension mismatch: B has N=8 but result has N=16."#,
+        }
+    }
+}

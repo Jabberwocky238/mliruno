@@ -13,3 +13,60 @@ pub struct FMAOp<'a> {
     pub fastmath_flags: Option<Attribute<'a>>,
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept intr_fma_accept_0 {
+            input: r#"gpu.module @bar {
+  llvm.func @kernel_a()
+    attributes  { gpu.kernel } {
+    llvm.return
+  }
+}
+
+
+gpu.module @foo {
+  llvm.func @fma(%arg0: f32, %arg1: f32) -> f32
+    attributes { gpu.kernel } {
+    %res = llvm.intr.fma (%arg0, %arg1, %arg1) : (f32, f32, f32) -> f32
+    llvm.return %res : f32
+  }
+}
+"#,
+            custom: r#"module {
+  gpu.module @bar {
+    llvm.func @kernel_a() attributes {gpu.kernel} {
+      llvm.return
+    }
+  }
+  gpu.module @foo {
+    llvm.func @fma(%arg0: f32, %arg1: f32) -> f32 attributes {gpu.kernel} {
+      %0 = llvm.intr.fma(%arg0, %arg1, %arg1) : (f32, f32, f32) -> f32
+      llvm.return %0 : f32
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "bar"}> ({
+    "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "kernel_a", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+      "llvm.return"() : () -> ()
+    }) {gpu.kernel} : () -> ()
+  }) : () -> ()
+  "gpu.module"() <{sym_name = "foo"}> ({
+    "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<f32 (f32, f32)>, linkage = #llvm.linkage<external>, sym_name = "fma", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    ^bb0(%arg0: f32, %arg1: f32):
+      %0 = "llvm.intr.fma"(%arg0, %arg1, %arg1) <{fastmathFlags = #llvm.fastmath<none>}> : (f32, f32, f32) -> f32
+      "llvm.return"(%0) : (f32) -> ()
+    }) {gpu.kernel} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

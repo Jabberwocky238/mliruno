@@ -66,3 +66,86 @@ pub struct DequantizeCastOp<'a> {
     pub input_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept dcast_accept_0 {
+            input: r#"!qalias = !quant.uniform<i8:f32, 1.0>
+func.func @dcast_scalar(%arg0: !qalias) {
+  %0 = quant.dcast %arg0 : !qalias to f32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @dcast_scalar(%arg0: !quant.uniform<i8:f32, 1.000000e+00>) {
+    %0 = quant.dcast %arg0 : !quant.uniform<i8:f32, 1.000000e+00> to f32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!quant.uniform<i8:f32, 1.000000e+00>) -> (), sym_name = "dcast_scalar"}> ({
+  ^bb0(%arg0: !quant.uniform<i8:f32, 1.000000e+00>):
+    %0 = "quant.dcast"(%arg0) : (!quant.uniform<i8:f32, 1.000000e+00>) -> f32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept dcast_accept_1 {
+            input: r#"!qalias = !quant.uniform<i8:f32, 2.0:10>
+func.func @dcast_per_layer_scalar(%arg0: !qalias) -> f32 {
+  %0 = quant.dcast %arg0 : !qalias to f32
+  return %0 : f32
+}
+"#,
+            custom: r#"module {
+  func.func @dcast_per_layer_scalar(%arg0: !quant.uniform<i8:f32, 2.000000e+00:10>) -> f32 {
+    %0 = quant.dcast %arg0 : !quant.uniform<i8:f32, 2.000000e+00:10> to f32
+    return %0 : f32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!quant.uniform<i8:f32, 2.000000e+00:10>) -> f32, sym_name = "dcast_per_layer_scalar"}> ({
+  ^bb0(%arg0: !quant.uniform<i8:f32, 2.000000e+00:10>):
+    %0 = "quant.dcast"(%arg0) : (!quant.uniform<i8:f32, 2.000000e+00:10>) -> f32
+    "func.return"(%0) : (f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept dcast_accept_2 {
+            input: r#"!qalias = !quant.uniform<i8:f32, 1.0>
+func.func @dcast_unranked(%arg0: tensor<*x!qalias>) {
+  %0 = quant.dcast %arg0 : tensor<*x!qalias> to tensor<*xf32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @dcast_unranked(%arg0: tensor<*x!quant.uniform<i8:f32, 1.000000e+00>>) {
+    %0 = quant.dcast %arg0 : tensor<*x!quant.uniform<i8:f32, 1.000000e+00>> to tensor<*xf32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<*x!quant.uniform<i8:f32, 1.000000e+00>>) -> (), sym_name = "dcast_unranked"}> ({
+  ^bb0(%arg0: tensor<*x!quant.uniform<i8:f32, 1.000000e+00>>):
+    %0 = "quant.dcast"(%arg0) : (tensor<*x!quant.uniform<i8:f32, 1.000000e+00>>) -> tensor<*xf32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

@@ -34,3 +34,51 @@ pub struct GLUnpackSnorm4x8Op<'a> {
     pub operand_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept gl_unpacksnorm4x8_accept_0 {
+            input: r#"func.func @unpack_snorm_4x8(%arg0 : i32) -> () {
+  %0 = spirv.GL.UnpackSnorm4x8 %arg0 : i32 -> vector<4xf32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @unpack_snorm_4x8(%arg0: i32) {
+    %0 = spirv.GL.UnpackSnorm4x8 %arg0 : i32 -> vector<4xf32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32) -> (), sym_name = "unpack_snorm_4x8"}> ({
+  ^bb0(%arg0: i32):
+    %0 = "spirv.GL.UnpackSnorm4x8"(%arg0) : (i32) -> vector<4xf32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify gl_unpacksnorm4x8_reject_verify_1 {
+            input: r#"func.func @unpack_snorm_4x8_i16_input(%arg0 : i16) -> () {
+  %0 = spirv.GL.UnpackSnorm4x8 %arg0 : i16 -> vector<4xf32>
+  return
+}
+"#,
+            error: r#"'spirv.GL.UnpackSnorm4x8' op operand #0 must be Int32, but got 'i16'"#,
+        }
+        reject_verify gl_unpacksnorm4x8_reject_verify_2 {
+            input: r#"func.func @unpack_snorm_4x8_wrong_vec_size(%arg0 : i32) -> () {
+  %0 = spirv.GL.UnpackSnorm4x8 %arg0 : i32 -> vector<3xf32>
+  return
+}
+"#,
+            error: r#"'spirv.GL.UnpackSnorm4x8' op result #0 must be vector of Float32 values of length 4, but got 'vector<3xf32>'"#,
+        }
+    }
+}

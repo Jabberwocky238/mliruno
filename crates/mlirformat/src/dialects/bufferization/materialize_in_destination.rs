@@ -53,3 +53,98 @@ impl Parse for MaterializeInDestination<'_> {
         Self::owned(op, p)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept materialize_in_destination_accept_0 {
+            input: r#"func.func @materialize_in_destination(%t: tensor<?xf32>, %sz: index) -> tensor<?xf32> {
+  %buffer = tensor.empty(%sz) : tensor<?xf32>
+  %r = bufferization.materialize_in_destination %buffer in %buffer : (tensor<?xf32>, tensor<?xf32>) -> tensor<?xf32>
+  return %r : tensor<?xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @materialize_in_destination(%arg0: tensor<?xf32>, %arg1: index) -> tensor<?xf32> {
+    %0 = tensor.empty(%arg1) : tensor<?xf32>
+    %1 = bufferization.materialize_in_destination %0 in %0 : (tensor<?xf32>, tensor<?xf32>) -> tensor<?xf32>
+    return %1 : tensor<?xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<?xf32>, index) -> tensor<?xf32>, sym_name = "materialize_in_destination"}> ({
+  ^bb0(%arg0: tensor<?xf32>, %arg1: index):
+    %0 = "tensor.empty"(%arg1) : (index) -> tensor<?xf32>
+    %1 = "bufferization.materialize_in_destination"(%0, %0) : (tensor<?xf32>, tensor<?xf32>) -> tensor<?xf32>
+    "func.return"(%1) : (tensor<?xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept materialize_in_destination_accept_1 {
+            input: r#"func.func @materialize_in_destination_buffer(%m: memref<5xf32>, %f: f32) {
+  %0 = tensor.empty() : tensor<5xf32>
+  %filled = linalg.fill ins(%f : f32) outs(%0 : tensor<5xf32>) -> tensor<5xf32>
+  bufferization.materialize_in_destination %filled in restrict writable %m : (tensor<5xf32>, memref<5xf32>) -> ()
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @materialize_in_destination_buffer(%arg0: memref<5xf32>, %arg1: f32) {
+    %0 = tensor.empty() : tensor<5xf32>
+    %1 = linalg.fill ins(%arg1 : f32) outs(%0 : tensor<5xf32>) -> tensor<5xf32>
+    bufferization.materialize_in_destination %1 in restrict writable %arg0 : (tensor<5xf32>, memref<5xf32>) -> ()
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<5xf32>, f32) -> (), sym_name = "materialize_in_destination_buffer"}> ({
+  ^bb0(%arg0: memref<5xf32>, %arg1: f32):
+    %0 = "tensor.empty"() : () -> tensor<5xf32>
+    %1 = "linalg.fill"(%arg1, %0) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg2: f32, %arg3: f32):
+      "linalg.yield"(%arg2) : (f32) -> ()
+    }) : (f32, tensor<5xf32>) -> tensor<5xf32>
+    "bufferization.materialize_in_destination"(%1, %arg0) <{restrict, writable}> : (tensor<5xf32>, memref<5xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept materialize_in_destination_accept_2 {
+            input: r#"func.func @materialize_in_destination(%arg0: tensor<128xf32, 1>) -> tensor<128xf32, 2> {
+  %0 = bufferization.alloc_tensor () {memory_space = 2 : i64} : tensor<128xf32, 2>
+  %1 = bufferization.materialize_in_destination %arg0 in %0 : (tensor<128xf32, 1>, tensor<128xf32, 2>) -> tensor<128xf32, 2>
+  return %1 : tensor<128xf32, 2>
+}
+"#,
+            custom: r#"module {
+  func.func @materialize_in_destination(%arg0: tensor<128xf32, 1 : i64>) -> tensor<128xf32, 2 : i64> {
+    %0 = bufferization.alloc_tensor() {memory_space = 2 : i64} : tensor<128xf32, 2 : i64>
+    %1 = bufferization.materialize_in_destination %arg0 in %0 : (tensor<128xf32, 1 : i64>, tensor<128xf32, 2 : i64>) -> tensor<128xf32, 2 : i64>
+    return %1 : tensor<128xf32, 2 : i64>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<128xf32, 1 : i64>) -> tensor<128xf32, 2 : i64>, sym_name = "materialize_in_destination"}> ({
+  ^bb0(%arg0: tensor<128xf32, 1 : i64>):
+    %0 = "bufferization.alloc_tensor"() <{memory_space = 2 : i64, operandSegmentSizes = array<i32: 0, 0, 0>}> : () -> tensor<128xf32, 2 : i64>
+    %1 = "bufferization.materialize_in_destination"(%arg0, %0) : (tensor<128xf32, 1 : i64>, tensor<128xf32, 2 : i64>) -> tensor<128xf32, 2 : i64>
+    "func.return"(%1) : (tensor<128xf32, 2 : i64>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

@@ -53,3 +53,100 @@ pub struct AllSliceOp<'a> {
     pub input_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept all_slice_accept_0 {
+            input: r#"module {
+  shard.grid @grid0(shape = 3x4x5)
+  func.func @all_slice(%arg0 : tensor<3x5xf32>) -> tensor<3x1xf32> {
+    %1 = shard.all_slice %arg0 on @grid0 grid_axes = [2] slice_axis = 1 : tensor<3x5xf32> -> tensor<3x1xf32>
+    return %1 : tensor<3x1xf32>
+  }
+}
+"#,
+            custom: r#"module {
+  shard.grid @grid0(shape = 3x4x5)
+  func.func @all_slice(%arg0: tensor<3x5xf32>) -> tensor<3x1xf32> {
+    %all_slice = shard.all_slice %arg0 on @grid0 grid_axes = [2] slice_axis = 1 : tensor<3x5xf32> -> tensor<3x1xf32>
+    return %all_slice : tensor<3x1xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "shard.grid"() <{shape = array<i64: 3, 4, 5>, sym_name = "grid0"}> : () -> ()
+  "func.func"() <{function_type = (tensor<3x5xf32>) -> tensor<3x1xf32>, sym_name = "all_slice"}> ({
+  ^bb0(%arg0: tensor<3x5xf32>):
+    %0 = "shard.all_slice"(%arg0) <{grid = @grid0, grid_axes = array<i16: 2>, slice_axis = 1 : index}> : (tensor<3x5xf32>) -> tensor<3x1xf32>
+    "func.return"(%0) : (tensor<3x1xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept all_slice_accept_1 {
+            input: r#"shard.grid @grid_1d(shape = 2)
+
+func.func @all_slice_op_lowering_of_static_1d_tensor_on_static_1d_grid(
+  %arg0: tensor<2xf16>
+) -> tensor<1xf16> {
+  %0 = shard.all_slice %arg0 on @grid_1d grid_axes = [0] slice_axis = 0 : tensor<2xf16> -> tensor<1xf16>
+  return %0 : tensor<1xf16>
+}
+"#,
+            custom: r#"module {
+  shard.grid @grid_1d(shape = 2)
+  func.func @all_slice_op_lowering_of_static_1d_tensor_on_static_1d_grid(%arg0: tensor<2xf16>) -> tensor<1xf16> {
+    %all_slice = shard.all_slice %arg0 on @grid_1d grid_axes = [0] slice_axis = 0 : tensor<2xf16> -> tensor<1xf16>
+    return %all_slice : tensor<1xf16>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "shard.grid"() <{shape = array<i64: 2>, sym_name = "grid_1d"}> : () -> ()
+  "func.func"() <{function_type = (tensor<2xf16>) -> tensor<1xf16>, sym_name = "all_slice_op_lowering_of_static_1d_tensor_on_static_1d_grid"}> ({
+  ^bb0(%arg0: tensor<2xf16>):
+    %0 = "shard.all_slice"(%arg0) <{grid = @grid_1d, grid_axes = array<i16: 0>, slice_axis = 0 : index}> : (tensor<2xf16>) -> tensor<1xf16>
+    "func.return"(%0) : (tensor<1xf16>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept all_slice_accept_2 {
+            input: r#"shard.grid @grid_1d(shape = ?)
+
+func.func @all_slice_op_lowering_of_dynamic_1d_tensor_on_dynamic_1d_grid(
+  %arg0: tensor<?xf16>
+) -> tensor<?xf16> {
+  %0 = shard.all_slice %arg0 on @grid_1d grid_axes = [0] slice_axis = 0 : tensor<?xf16> -> tensor<?xf16>
+  return %0 : tensor<?xf16>
+}
+"#,
+            custom: r#"module {
+  shard.grid @grid_1d(shape = ?)
+  func.func @all_slice_op_lowering_of_dynamic_1d_tensor_on_dynamic_1d_grid(%arg0: tensor<?xf16>) -> tensor<?xf16> {
+    %all_slice = shard.all_slice %arg0 on @grid_1d grid_axes = [0] slice_axis = 0 : tensor<?xf16> -> tensor<?xf16>
+    return %all_slice : tensor<?xf16>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "shard.grid"() <{shape = array<i64: -9223372036854775808>, sym_name = "grid_1d"}> : () -> ()
+  "func.func"() <{function_type = (tensor<?xf16>) -> tensor<?xf16>, sym_name = "all_slice_op_lowering_of_dynamic_1d_tensor_on_dynamic_1d_grid"}> ({
+  ^bb0(%arg0: tensor<?xf16>):
+    %0 = "shard.all_slice"(%arg0) <{grid = @grid_1d, grid_axes = array<i16: 0>, slice_axis = 0 : index}> : (tensor<?xf16>) -> tensor<?xf16>
+    "func.return"(%0) : (tensor<?xf16>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

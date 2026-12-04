@@ -18,3 +18,57 @@ pub struct GLFindUMsbOp<'a> {
     pub operand: ValueId,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept gl_findumsb_accept_0 {
+            input: r#"func.func @findumsb(%arg0 : i32) -> () {
+  %2 = spirv.GL.FindUMsb %arg0 : i32
+  return
+}
+
+func.func @findumsb_vector(%arg0 : vector<3xi32>) -> () {
+  %2 = spirv.GL.FindUMsb %arg0 : vector<3xi32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @findumsb(%arg0: i32) {
+    %0 = spirv.GL.FindUMsb %arg0 : i32
+    return
+  }
+  func.func @findumsb_vector(%arg0: vector<3xi32>) {
+    %0 = spirv.GL.FindUMsb %arg0 : vector<3xi32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32) -> (), sym_name = "findumsb"}> ({
+  ^bb0(%arg1: i32):
+    %1 = "spirv.GL.FindUMsb"(%arg1) : (i32) -> i32
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<3xi32>) -> (), sym_name = "findumsb_vector"}> ({
+  ^bb0(%arg0: vector<3xi32>):
+    %0 = "spirv.GL.FindUMsb"(%arg0) : (vector<3xi32>) -> vector<3xi32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify gl_findumsb_reject_verify_1 {
+            input: r#"func.func @findumsb(%arg0 : i64) -> () {
+  %2 = spirv.GL.FindUMsb %arg0 : i64
+  return
+}
+"#,
+            error: r#"'spirv.GL.FindUMsb' op operand #0 must be Int32 or fixed-length vector of Int32 values of length 2/3/4/8/16 of ranks 1, but got 'i64'"#,
+        }
+    }
+}

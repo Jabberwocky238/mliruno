@@ -22,3 +22,89 @@ pub struct CstrBroadcastableOp<'a> {
     #[dtype(is = "!shape.witness")]
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept cstr_broadcastable_accept_0 {
+            input: r#"func.func @broadcast(%a : tensor<2xindex>, %b : tensor<3xindex>, %c : tensor<2xindex>) -> !shape.witness {
+  %0 = shape.cstr_broadcastable %a, %b, %c : tensor<2xindex>, tensor<3xindex>, tensor<2xindex>
+  return %0 : !shape.witness
+}
+"#,
+            custom: r#"module {
+  func.func @broadcast(%arg0: tensor<2xindex>, %arg1: tensor<3xindex>, %arg2: tensor<2xindex>) -> !shape.witness {
+    %0 = shape.cstr_broadcastable %arg0, %arg1, %arg2 : tensor<2xindex>, tensor<3xindex>, tensor<2xindex>
+    return %0 : !shape.witness
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<2xindex>, tensor<3xindex>, tensor<2xindex>) -> !shape.witness, sym_name = "broadcast"}> ({
+  ^bb0(%arg0: tensor<2xindex>, %arg1: tensor<3xindex>, %arg2: tensor<2xindex>):
+    %0 = "shape.cstr_broadcastable"(%arg0, %arg1, %arg2) : (tensor<2xindex>, tensor<3xindex>, tensor<2xindex>) -> !shape.witness
+    "func.return"(%0) : (!shape.witness) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept cstr_broadcastable_accept_1 {
+            input: r#"func.func @assuming_all_duplicate_operands(%arg0 : tensor<?xindex>,
+    %arg1 : tensor<?xindex>) -> !shape.witness {
+  %0 = shape.cstr_broadcastable %arg0, %arg1 : tensor<?xindex>, tensor<?xindex>
+  %1 = shape.assuming_all %0, %0, %0
+  return %1 : !shape.witness
+}
+"#,
+            custom: r#"module {
+  func.func @assuming_all_duplicate_operands(%arg0: tensor<?xindex>, %arg1: tensor<?xindex>) -> !shape.witness {
+    %0 = shape.cstr_broadcastable %arg0, %arg1 : tensor<?xindex>, tensor<?xindex>
+    %1 = shape.assuming_all %0, %0, %0
+    return %1 : !shape.witness
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<?xindex>, tensor<?xindex>) -> !shape.witness, sym_name = "assuming_all_duplicate_operands"}> ({
+  ^bb0(%arg0: tensor<?xindex>, %arg1: tensor<?xindex>):
+    %0 = "shape.cstr_broadcastable"(%arg0, %arg1) : (tensor<?xindex>, tensor<?xindex>) -> !shape.witness
+    %1 = "shape.assuming_all"(%0, %0, %0) : (!shape.witness, !shape.witness, !shape.witness) -> !shape.witness
+    "func.return"(%1) : (!shape.witness) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept cstr_broadcastable_accept_2 {
+            input: r#"func.func @cstr_broadcastable_on_duplicate_shapes(%a : !shape.shape,
+    %b : !shape.shape) -> !shape.witness {
+  %0 = shape.cstr_broadcastable %a, %b, %a, %a, %a, %b : !shape.shape,
+      !shape.shape, !shape.shape, !shape.shape, !shape.shape, !shape.shape
+  return %0 : !shape.witness
+}
+"#,
+            custom: r#"module {
+  func.func @cstr_broadcastable_on_duplicate_shapes(%arg0: !shape.shape, %arg1: !shape.shape) -> !shape.witness {
+    %0 = shape.cstr_broadcastable %arg0, %arg1, %arg0, %arg0, %arg0, %arg1 : !shape.shape, !shape.shape, !shape.shape, !shape.shape, !shape.shape, !shape.shape
+    return %0 : !shape.witness
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!shape.shape, !shape.shape) -> !shape.witness, sym_name = "cstr_broadcastable_on_duplicate_shapes"}> ({
+  ^bb0(%arg0: !shape.shape, %arg1: !shape.shape):
+    %0 = "shape.cstr_broadcastable"(%arg0, %arg1, %arg0, %arg0, %arg0, %arg1) : (!shape.shape, !shape.shape, !shape.shape, !shape.shape, !shape.shape, !shape.shape) -> !shape.witness
+    "func.return"(%0) : (!shape.witness) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

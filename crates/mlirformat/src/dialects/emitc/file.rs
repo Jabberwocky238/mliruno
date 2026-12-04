@@ -24,3 +24,55 @@ pub struct FileOp<'a> {
     #[region(name = "bodyRegion")]
     pub body_region: RegionId,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept file_accept_0 {
+            input: r#"emitc.file "file_one" {
+  emitc.func @func_one(%arg: f32) {
+    emitc.return
+  }
+}
+
+emitc.file "file_two" {
+  emitc.func @func_two(%arg: f32) {
+    emitc.return
+  }
+}
+"#,
+            custom: r#"module {
+  emitc.file "file_one" {
+    func @func_one(%arg0: f32) {
+      return
+    }
+  }
+  emitc.file "file_two" {
+    func @func_two(%arg0: f32) {
+      return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "emitc.file"() <{id = "file_one"}> ({
+    "emitc.func"() <{function_type = (f32) -> (), sym_name = "func_one"}> ({
+    ^bb0(%arg1: f32):
+      "emitc.return"() : () -> ()
+    }) : () -> ()
+  }) : () -> ()
+  "emitc.file"() <{id = "file_two"}> ({
+    "emitc.func"() <{function_type = (f32) -> (), sym_name = "func_two"}> ({
+    ^bb0(%arg0: f32):
+      "emitc.return"() : () -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

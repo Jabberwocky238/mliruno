@@ -31,3 +31,99 @@ pub struct ExtfOp<'a> {
     pub in_ty: Type<'a>,
     pub out: Type<'a>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept extf_accept_0 {
+            input: r#"func.func @cvt_float_e5m2_to_f16(%in : vector<8xf8E5M2>) {
+  %out = nvgpu.extf %in : vector<8xf8E5M2> to vector<8xf16>
+  return 
+}
+"#,
+            custom: r#"module {
+  func.func @cvt_float_e5m2_to_f16(%arg0: vector<8xf8E5M2>) {
+    %0 = nvgpu.extf %arg0 : vector<8xf8E5M2> to vector<8xf16>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<8xf8E5M2>) -> (), sym_name = "cvt_float_e5m2_to_f16"}> ({
+  ^bb0(%arg0: vector<8xf8E5M2>):
+    %0 = "nvgpu.extf"(%arg0) <{relu = false, rnd = #nvvm.fp_rnd_mode<rn>}> : (vector<8xf8E5M2>) -> vector<8xf16>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept extf_accept_1 {
+            input: r#"func.func @cvt_float_e3m2_to_f16(%in : vector<8xf6E3M2FN>) {
+  %out = nvgpu.extf %in : vector<8xf6E3M2FN> to vector<8xf16>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @cvt_float_e3m2_to_f16(%arg0: vector<8xf6E3M2FN>) {
+    %0 = nvgpu.extf %arg0 : vector<8xf6E3M2FN> to vector<8xf16>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<8xf6E3M2FN>) -> (), sym_name = "cvt_float_e3m2_to_f16"}> ({
+  ^bb0(%arg0: vector<8xf6E3M2FN>):
+    %0 = "nvgpu.extf"(%arg0) <{relu = false, rnd = #nvvm.fp_rnd_mode<rn>}> : (vector<8xf6E3M2FN>) -> vector<8xf16>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept extf_accept_2 {
+            input: r#"func.func @cvt_float_e2m3_to_f16(%in : vector<8xf6E2M3FN>) {
+  %out = nvgpu.extf %in : vector<8xf6E2M3FN> to vector<8xf16>
+  return 
+}
+"#,
+            custom: r#"module {
+  func.func @cvt_float_e2m3_to_f16(%arg0: vector<8xf6E2M3FN>) {
+    %0 = nvgpu.extf %arg0 : vector<8xf6E2M3FN> to vector<8xf16>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<8xf6E2M3FN>) -> (), sym_name = "cvt_float_e2m3_to_f16"}> ({
+  ^bb0(%arg0: vector<8xf6E2M3FN>):
+    %0 = "nvgpu.extf"(%arg0) <{relu = false, rnd = #nvvm.fp_rnd_mode<rn>}> : (vector<8xf6E2M3FN>) -> vector<8xf16>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        reject_verify extf_reject_verify_3 {
+            input: r#"func.func @fpext_scalar_vector_mismatch(%in : f8E4M3FN) {
+  %out = nvgpu.extf %in : f8E4M3FN to vector<1xf16>
+  return
+}
+"#,
+            error: r#"'nvgpu.extf' op input and output must both be scalars or both be vectors, got 'f8E4M3FN' and 'vector<1xf16>'"#,
+        }
+        reject_verify extf_reject_verify_4 {
+            input: r#"func.func @fpext_rank0_vector(%in : vector<f8E4M3FN>) {
+  %out = nvgpu.extf %in : vector<f8E4M3FN> to vector<f16>
+  return
+}
+"#,
+            error: r#"'nvgpu.extf' op operand #0 must be floating-point or vector of floating-point values, but got 'vector<f8E4M3FN>'"#,
+        }
+    }
+}

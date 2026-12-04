@@ -40,3 +40,33 @@ pub struct SimplifyBoundedAffineOpsOp<'a> {
     pub target_ty: Type<'a>,
     pub bounded_values_ty: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        reject_verify affine_simplify_bounded_affine_ops_reject_verify_0 {
+            input: r#"module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg1: !transform.any_op {transform.readonly}) {
+    %0 = transform.structured.match ops{["affine.min"]} in %arg1 : (!transform.any_op) -> !transform.any_op
+    transform.affine.simplify_bounded_affine_ops %0 with [] within [0] and [] : !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            error: r#"'transform.affine.simplify_bounded_affine_ops' op incorrect number of lower bounds, expected 0 but found 1"#,
+        }
+        reject_verify affine_simplify_bounded_affine_ops_reject_verify_1 {
+            input: r#"module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg1: !transform.any_op {transform.readonly}) {
+    %0 = transform.structured.match ops{["affine.min"]} in %arg1 : (!transform.any_op) -> !transform.any_op
+    transform.affine.simplify_bounded_affine_ops %0 with [] within [] and [5] : !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            error: r#"'transform.affine.simplify_bounded_affine_ops' op incorrect number of upper bounds, expected 0 but found 1"#,
+        }
+    }
+}
