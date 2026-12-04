@@ -1097,6 +1097,14 @@ fn canonical_attr<'a>(a: &Attribute<'a>) -> Attribute<'a> {
         Attribute::Extended { ext, ty: Some(_) } if !matches!(ext.name.split('.').next(), Some("complex" | "emitc" | "ml_program" | "ptr" | "smt")) => {
             Attribute::Extended { ext: ext.clone(), ty: None }
         }
+        // a resource's key as a bare identifier where it is one (MLIR's printKeywordOrString)
+        Attribute::Builtin { name, body, ty } if name == "dense_resource" => {
+            let key = body.trim().strip_prefix("<\"").and_then(|b| b.strip_suffix("\">"));
+            match key.filter(|k| k.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') && k.chars().all(|c| c.is_ascii_alphanumeric() || "_$.-".contains(c))) {
+                Some(k) => Attribute::Builtin { name: name.clone(), body: Str::Owned(format!("<{k}>")), ty: ty.clone() },
+                None => a.clone(),
+            }
+        }
         Attribute::Builtin { name, .. } if name == "affine_map" => crate::AffineMap::try_from(a).map_or_else(|()| a.clone(), |m| Attribute::from(&m)),
         Attribute::Builtin { name, .. } if name == "affine_set" => crate::IntegerSet::try_from(a).map_or_else(|()| a.clone(), |s| Attribute::from(&s)),
         Attribute::Int { ty: Some(_), .. } | Attribute::Float { ty: Some(_), .. } | Attribute::Builtin { ty: Some(_), .. } => {
@@ -1215,7 +1223,7 @@ const ALIASED: &[(&str, &str, bool)] = &[
 /// written by it, the definitions first (by depth, types first, then by name, then as first met;
 /// the second `map` is `map1`)
 fn realias(text: &str, read: &[(String, String)], visits: Option<&str>) -> String {
-    let canonical = |t: &str| llvm_params(&canonical_dlti(&canonical_quant(&canonical_llvm(&canonical_dialect_types(&canonical_dims(&canonical_affine(&one_line(&expand(t, read, 0)))))))));
+    let canonical = |t: &str| llvm_params(&canonical_dlti(&canonical_quant(&canonical_llvm(&canonical_block_scaled(&canonical_dialect_types(&canonical_dims(&canonical_affine(&one_line(&expand(t, read, 0))))))))));
     let body = canonical(text);
     // where they are first met: in the order MLIR's alias walk visits them (the generic form), else
     // as written
@@ -1940,6 +1948,67 @@ fn canonical_dialect_types(text: &str) -> String {
     }
     #[cfg(not(feature = "dialect.spirv"))]
     String::from(text)
+}
+
+/// A tosa block-scaled `dense<tensor<..x!tosa.block_scaled<..>> : ..>` (kept as written) with its
+/// real numbers as MLIR prints them (`1.0` as `1.000000e+00`)
+fn canonical_block_scaled(text: &str) -> String {
+    const OPEN: &str = "dense<tensor<";
+    let bytes = text.as_bytes();
+    let mut out = String::new();
+    let (mut i, mut from) = (0, 0);
+    while let Some(k) = text[i..].find(OPEN) {
+        let at = i + k;
+        let Some(end) = angle_end(bytes, at + "dense".len()) else { break };
+        let body = &text[at..end];
+        if !body.contains("!tosa.block_scaled<") {
+            i = at + OPEN.len();
+            continue;
+        }
+        out.push_str(&text[from..at]);
+        let b = body.as_bytes();
+        let mut j = 0;
+        while j < b.len() {
+            // the lines it was written on: none
+            if b[j].is_ascii_whitespace() {
+                let e = j + b[j..].iter().take_while(|c| c.is_ascii_whitespace()).count();
+                if !(out.ends_with(['[', '(', '{', '<']) || b.get(e).is_some_and(|c| b"])},>".contains(c))) {
+                    out.push(' ');
+                }
+                j = e;
+                continue;
+            }
+            let starts = (b[j].is_ascii_digit() || (b[j] == b'-' && b.get(j + 1).is_some_and(u8::is_ascii_digit))) && (j == 0 || !(b[j - 1].is_ascii_alphanumeric() || b[j - 1] == b'_'));
+            if !starts {
+                out.push(b[j] as char);
+                j += 1;
+                continue;
+            }
+            let mut e = j + 1;
+            while e < b.len() && (b[e].is_ascii_digit() || b[e] == b'.' || ((b[e] == b'e' || b[e] == b'E') && e + 1 < b.len()) || ((b[e] == b'-' || b[e] == b'+') && matches!(b[e - 1], b'e' | b'E'))) {
+                e += 1;
+            }
+            let lit = &body[j..e];
+            // its type where it is written with one (`0.5 : f8E4M3FN`): read in it, and inside a scale
+            // list `{..}` (whose type the shape gives) not written
+            let rest = &body[e..];
+            let after = rest.trim_start().strip_prefix(':').map(str::trim_start);
+            let word = after.map(|a| &a[..a.find(|c: char| !c.is_ascii_alphanumeric()).unwrap_or(a.len())]);
+            let kind = word.and_then(|w| crate::ir::FloatKind::try_from(w).ok()).filter(|k| crate::ApFloat::supported(*k));
+            let in_scales = body[..j].rfind('{').is_some_and(|o| !body[o..j].contains('}'));
+            match crate::ApFloat::parse(kind.unwrap_or(crate::ir::FloatKind::F64), lit).filter(|_| lit.contains(['.', 'e', 'E']) && !b.get(e).is_some_and(|c| c.is_ascii_alphabetic())) {
+                Some(f) => out.push_str(&f.print()),
+                None => out.push_str(lit),
+            }
+            j = e;
+            if let (true, Some(_), Some(after), Some(word)) = (in_scales, kind, after, word) {
+                j = body.len() - after.len() + word.len();
+            }
+        }
+        (i, from) = (end, end);
+    }
+    out.push_str(&text[from..]);
+    out
 }
 
 fn one_line(text: &str) -> String {
