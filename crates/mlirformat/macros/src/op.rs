@@ -723,8 +723,8 @@ impl OpArgs {
                 }
 
                 #[inline]
-                fn print<__O: ::mlirformat::Ops<#lt>>(ssa: &::mlircontext::SSA<#lt, __O>, op: ::mlircontext::OpId, p: &mut ::mlirformat::Printer<'_, '_>) -> ::core::fmt::Result {
-                    <Self as ::mlirformat::Print<#lt>>::print(ssa, op, p)
+                fn print<__O: ::mlirformat::Ops<#lt>>(&self, ssa: &::mlircontext::SSA<#lt, __O>, op: ::mlircontext::OpId, p: &mut ::mlirformat::Printer<'_, '_>) -> ::core::fmt::Result {
+                    <Self as ::mlirformat::Print<#lt>>::print(self, ssa, op, p)
                 }
             }
         } else {
@@ -789,13 +789,13 @@ impl OpArgs {
         let verify = if self.verifier {
             quote! {
                 #[inline]
-                fn verify<__O: ::mlirformat::Ops<#lt>>(cx: &::mlirformat::VerifyCx<'_, #lt, __O>, op: ::mlircontext::OpId) -> ::core::result::Result<(), ::mlirformat::Invalid> {
-                    <Self as ::mlirformat::VerifyOp<#lt>>::verify(cx, op)
+                fn verify<__O: ::mlirformat::Ops<#lt>>(&self, cx: &::mlirformat::VerifyCx<'_, #lt, __O>, op: ::mlircontext::OpId) -> ::core::result::Result<(), ::mlirformat::Invalid> {
+                    <Self as ::mlirformat::VerifyOp<#lt>>::verify(self, cx, op)
                 }
 
                 #[inline]
-                fn verify_regions<__O: ::mlirformat::Ops<#lt>>(cx: &::mlirformat::VerifyCx<'_, #lt, __O>, op: ::mlircontext::OpId) -> ::core::result::Result<(), ::mlirformat::Invalid> {
-                    <Self as ::mlirformat::VerifyOp<#lt>>::verify_regions(cx, op)
+                fn verify_regions<__O: ::mlirformat::Ops<#lt>>(&self, cx: &::mlirformat::VerifyCx<'_, #lt, __O>, op: ::mlircontext::OpId) -> ::core::result::Result<(), ::mlirformat::Invalid> {
+                    <Self as ::mlirformat::VerifyOp<#lt>>::verify_regions(self, cx, op)
                 }
             }
         } else {
@@ -867,16 +867,4 @@ impl OpArgs {
             }
         })
     }
-}
-
-/// `X<A, B>` as `X<'l, A, B>`: an interface path with the op's lifetime first
-fn with_lifetime(p: &syn::Path, l: Ts) -> syn::Path {
-    let mut p = p.clone();
-    let last = p.segments.last_mut().expect("a path has a segment");
-    let lt: syn::GenericArgument = parse_quote!(#l);
-    match &mut last.arguments {
-        syn::PathArguments::AngleBracketed(a) => a.args.insert(0, lt),
-        args => *args = syn::PathArguments::AngleBracketed(parse_quote!(<#lt>)),
-    }
-    p
 }
