@@ -6,7 +6,7 @@ The core of MLIR in Rust, upstream's `mlir/IR` (MLIR **23.1.5**): one IR, `SSA`,
 it holds. `no_std` + `alloc`.
 
 ```sh
-cargo add mlircontext mliruno-macros   # the macros: mliruno's, one crate for all
+cargo add mlircontext
 ```
 
 ## No dynamic dispatch, no reflection
@@ -23,8 +23,7 @@ operands, results, successors and regions (`Group::one`, `optional`, `variadic`)
 memory effects. The struct holds no operand, result, successor or region: those are in the `SSA`.
 
 ```rust
-use mlircontext::{Group, Op, OpSpec};
-use mliruno_macros::{dialect, DialectSet};
+use mlircontext::{dialect, DialectSet, Group, Op, OpSpec};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Const { pub value: i64 }

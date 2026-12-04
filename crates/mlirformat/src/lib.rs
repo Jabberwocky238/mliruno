@@ -21,8 +21,7 @@ mod values;
 mod print;
 mod parse;
 
-// the proc macros, `crate::mlir::op` in the crate (not exported: users name mliruno-macros)
-use mliruno_macros as mlir;
+pub use mlirformat_macros as mlir;
 // The IR's data and values are mlircontext's (SPEC phase 4): named here for the crate's own paths
 // (`crate::Type`), not exported
 #[allow(unused_imports)]

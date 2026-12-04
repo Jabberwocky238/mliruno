@@ -4,8 +4,7 @@
 //!   verifier, a pass and an exporter work on it.
 //! * An op set: an enum of every op a program knows ([`DialectSet`]). It is the registry: which
 //!   dialects there are and what each op can do is fixed by its type when the program compiles.
-//!   A dialect is declared once, `#[dialect(..)]`; a set of dialects is `#[derive(DialectSet)]`
-//!   (both of `mliruno-macros`, the macros of every crate of mliruno).
+//!   A dialect is declared once, `#[dialect(..)]`; a set of dialects is `#[derive(DialectSet)]`.
 //!
 //! No dynamic dispatch, no reflection: no `dyn Op`, no `TypeId`, no `Any`, no registry looked up
 //! at run time.
@@ -30,6 +29,7 @@ mod values;
 
 pub use data::{Attribute, BlockId, Dim, Extended, FloatKind, FunctionType, Id, NamedAttr, OpId, RegionId, Shaped, ShapedKind, Signedness, Str, Type, ValueId};
 pub use diag::{Diagnostic, Diagnostics, Severity};
+pub use mlircontext_macros::{dialect, DialectSet};
 pub use op::{Arity, Contains, Dialect, Embed, Group, Leaf, Op, DialectSet, OpSpec};
 pub use ssa::{At, BlockOps, Def, Ids, Mapping, New, Part, Preorder, Resource, SsaError, Use, SSA};
 pub use values::{AffineBin, AffineExpr, AffineMap, ApFloat, ApInt, Const, Error, IntegerSet, IntoStatic, Loc, Reborrow, Scalar, Sep, Signature, StridedLayout, Untyped, WideFloat, UNKNOWN_LOC};

@@ -1,0 +1,15 @@
+[package]
+name = "mlirformat-macros"
+version = "0.13.2"
+edition = "2024"
+description = "Proc macros for mlirformat: #[mlir::op], #[derive(mlir::Cases)], syntax!, mlir_cases!"
+license = "MIT"
+repository = "https://github.com/Jabberwocky238/mlirformat"
+
+[lib]
+proc-macro = true
+
+[dependencies]
+proc-macro2 = "1"
+quote = "1"
+syn = { version = "2", features = ["full"] }

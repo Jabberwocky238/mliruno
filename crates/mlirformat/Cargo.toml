@@ -12,8 +12,8 @@ categories = ["parser-implementations", "compilers", "no-std"]
 exclude = ["tests"]
 
 [dependencies]
-# The proc macros (#[op], mlir_cases!, syntax!): mliruno's, all in mliruno-macros.
-mliruno-macros = "=0.1.1"
+# Its own macros (#[mlir::op], mlir_cases!, syntax!), published with it.
+mlirformat-macros = { path = "macros", version = "=0.13.2" }
 serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
 thiserror = { version = "2", default-features = false }
 # A list being read: a few inline, then one allocation of the exact length (`Parser::list`).
