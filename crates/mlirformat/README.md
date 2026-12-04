@@ -138,7 +138,7 @@ pub struct DemoDialect;
 let mut opt = MlirOpt::upstream();
 opt.load(DemoDialect);
 let module = opt.parse(r#"%0 = "demo.max"(%a, %b) : (i32, i32) -> i32"#)?;
-assert_eq!(opt.show(&module).to_string(), "%0 = demo.max %a, %b : i32\n");
+assert_eq!(opt.print(&module, None, &[], &moremath::ThreadSingle)?, "%0 = demo.max %a, %b : i32\n");
 ```
 
 By hand (`func.call_indirect`): the op deals only in ids. The `Parser` turns names into ids and
@@ -213,12 +213,15 @@ Op-level syntax belongs to each op's `parse` / `print`.
   `value` / `values` / `successor` / `block_arg` / `region` (id → text), `ids()` (names inside
   `write!`), `op_name`, `attr_dict`, `nl`, `nested`, `loc`, …
 
+Reading and writing take an executor (any `moremath::Executor`; `ThreadSingle` runs in order):
+
 ```rust
-let opt = MlirOpt::upstream();
-let module = opt.parse(src)?;                     // text → Module { items, ir }
-let module = opt.parse_file(src, "a.mlir")?;      // and gives ops loc("a.mlir":line:col)
-let text   = opt.show(&module).to_string();       // Module → text
-let text   = opt.show_from(&op, &ir).to_string(); // one op, reading the given Source
+let (opt, x) = (MlirOpt::upstream(), moremath::ThreadSingle);
+let module = opt.parse(src, &x)?;                          // text → Module { items, ir }
+let module = opt.parse_file(src, "a.mlir", &x)?;           // and gives ops loc("a.mlir":line:col)
+let op     = opt.parse_op(&aliases, "%0 = arith.addi %a, %b : i32", &x)?; // one op
+let text   = opt.print(&module, None, &[], &x)?;           // Module → text
+let text   = opt.print(&op, Some(&ir), &aliases, &x)?;     // one op, its ids named by `ir`
 ```
 
 ### `execute`: native parallelism
@@ -228,34 +231,35 @@ Parallelism is part of the data model, not a layer added on top. Each run of wor
 renumbers. Every parallel path goes through `moremath::Executor::execute` (`ThreadMulti` with
 `std`; with a single-thread executor the same code runs serially).
 
-- **Reading**: when a block holds at least `MlirOpt::PARALLEL_BYTES` of ops, `parse_in` cuts it
+- **Reading**: when a block holds at least `MlirOpt::PARALLEL_BYTES` of ops, `parse` cuts it
   at op starts into runs (about `threads × 4`). Each run takes a new segment from an `AtomicU32`
   (segment 0 belongs to the top-level parser) and gets its own `Parser` and `Ir`. An op bigger
   than a run splits again inside its own regions. When the runs return, `Ir::absorb` merges
   their segments in order, and `Ir::resolve` then resolves the names.
 - **Naming**: `NameTable::spell` turns the numbers `0..max` into strings in parallel, on the
   same executor.
-- **Writing**: `print_in` prints the ops of a module's body in runs, each into its own `String`,
+- **Writing**: `print` prints the ops of a module's body in runs, each into its own `String`,
   and joins them in order.
 
-The output is byte for byte what the single-threaded `parse` / `show` produce.
+The output is byte for byte what a single-threaded executor gives.
 
 ```rust
 let exec = moremath::ThreadMulti::default();
-let module = opt.parse_in(src, &exec)?;
-let text   = opt.print_in(&module, &module.ir, &exec)?;
+let module = opt.parse(src, &exec)?;
+let text   = opt.print(&module, Some(&module.ir), &[], &exec)?;
 ```
 
 ## MlirOpt: the context
 
 `MlirOpt` is the registry that `Parser` and `Printer` consult:
 
-- `load(dialect)` / `unregister(ns)`: register or remove a dialect's op templates and op infos.
+- `load(dialect)` / `unregister(ns)`: register or remove a dialect's op templates.
 - `inject(template)` / `eject(name)`: replace or remove the syntax of a single op. This is how
   hand-written forms override generated ones, so the generated forms stay as they were written.
 - `format(name)`: the parsed ODS format of an op, built once.
-- `op_info(name)` / `knows_dialect(ns)`: ODS traits, interfaces, memory effects and inherent
-  attributes, read from the context.
+- `spec(name)` / `traits(name)` / `knows_dialect(ns)`: what the op struct registered for a name
+  declares (its fields, inherent attributes, traits, effects and ODS constraints).
+- `verify(&module)`: whether an IR is valid (ODS constraints, traits, the dialects' rules).
 - `plugin(&dyn Plugin)`: a `Plugin` from an outside crate adds its dialects. Each higher crate's
   registry (mlirbytecode → mlirpass → mlirllvm → mlirtarget) holds this one.
 
@@ -307,11 +311,48 @@ code that computes on the IR:
 `IntoStatic::into_static` makes a value own all of its text, and `Reborrow::reborrow` returns a
 view that borrows it again. Ids are `Copy` and stay the same either way.
 
+## An op's declaration
+
+Everything about an op is on its own `#[mlir::op(..)]`; nothing is looked up in a table by name:
+
+| argument | what it declares |
+|---|---|
+| `format = ".."`, `custom`, `results(..)`, `segments = ".."` | its syntax |
+| `traits(IsTerminator, SingleBlockImplicitTerminator = Yield, HasParent = [A, B], NVVMRequiresSM = [90])` | its traits (`OpTraits`; a parameter names an op struct, checked when it compiles) |
+| `effects(read(operand = 0), alloc(result = 0, resource = ".."))`, `effects(custom)` | its memory effects |
+| `ods("attr" = C::Int { .. }, ..)`, `kinds(operands = [K::Index], results = [K::Integer])` | the ODS constraints its verifier checks |
+| `asm_name = ".."`, `asm_names = f`, `asm_arg_names = f` | the names its results and block arguments print with |
+
+`#[mlir::op]` refuses a declaration its struct contradicts (`SameOperandsAndResultType` over
+operands and results of different type variables). An op's inherent attributes are its `#[attr]`
+fields.
+
+## Layout
+
+`src/` is `lib.rs`, `ir.rs` (the IR's data and its verification), `op.rs` (an op's declaration:
+`Op`, its spec, traits, interfaces, `MlirOpt`, plugins, the shared directives), `parse.rs`,
+`print.rs`, `values/` and `dialects/`. A dialect is a directory, one file per op:
+`dialects/<d>/<op>.rs` (its struct, its parse and print, its unit cases), `_types.rs` / `_syntax.rs`
+(what the dialect's ops share), `mod.rs` (the dialect's declaration and its own cases).
+
+## Unit cases
+
+An op's file and a dialect's `mod.rs` end with `mlir_cases! { .. }`: `accept` (input, the default
+form and the generic form expected), `reject_parse` and `reject_verify` cases, each a `#[test]`.
+Their expectations are `mlir-opt` 23.1.5's output, never this crate's
+(`scripts/accept/op_cases.py`, `synth_cases.py`, `make_cases.py` write them;
+`scripts/accept/unit_ref.py` checks them against `mlir-opt`).
+
 ## Features
 
 | feature | default | what it is |
 |---|---|---|
 | `std` | yes | the standard library and moremath's threads. Without it the library is `no_std` + `alloc` |
+| `all-dialects` | yes | every `dialect.*` below |
+| `dialect.<name>` | yes | one MLIR 23.1.5 dialect's ops (46 of them: `dialect.acc` … `dialect.xevm`); `builtin` is always in. A dialect whose ops use another's turns it on: `linalg`, `memref`, `vector` → `affine`; `math` → `arith`; `transform` → `emitc`, `ml_program`, `pdl_interp`, `async` |
+
+A dialect left out is not registered: its ops are `unregistered op` errors, as any op no dialect
+declares.
 
 ## License
 

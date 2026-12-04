@@ -129,7 +129,7 @@ pub struct DemoDialect;
 let mut opt = MlirOpt::upstream();
 opt.load(DemoDialect);
 let module = opt.parse(r#"%0 = "demo.max"(%a, %b) : (i32, i32) -> i32"#)?;
-assert_eq!(opt.show(&module).to_string(), "%0 = demo.max %a, %b : i32\n");
+assert_eq!(opt.print(&module, None, &[], &moremath::ThreadSingle)?, "%0 = demo.max %a, %b : i32\n");
 ```
 
 手写（`func.call_indirect`）：op 只和 id 打交道。由 `Parser` 把名字转成 id，再由 `Printer` 把 id
@@ -200,12 +200,15 @@ MLIR 名字默认就是字段名，可用 `name = "..."` 另行指定。
   `value` / `values` / `successor` / `block_arg` / `region`（id → 文本），`ids()`（在 `write!` 里
   写名字），以及 `op_name`、`attr_dict`、`nl`、`nested`、`loc` 等。
 
+读和写都带一个执行器（任意 `moremath::Executor`；`ThreadSingle` 按顺序执行）：
+
 ```rust
-let opt = MlirOpt::upstream();
-let module = opt.parse(src)?;                     // 文本 → Module { items, ir }
-let module = opt.parse_file(src, "a.mlir")?;      // 同上，并给 op 加 loc("a.mlir":行:列)
-let text   = opt.show(&module).to_string();       // Module → 文本
-let text   = opt.show_from(&op, &ir).to_string(); // 单个 op，从给定的 Source 读取
+let (opt, x) = (MlirOpt::upstream(), moremath::ThreadSingle);
+let module = opt.parse(src, &x)?;                          // 文本 → Module { items, ir }
+let module = opt.parse_file(src, "a.mlir", &x)?;           // 同上，并给 op 加 loc("a.mlir":行:列)
+let op     = opt.parse_op(&aliases, "%0 = arith.addi %a, %b : i32", &x)?; // 单个 op
+let text   = opt.print(&module, None, &[], &x)?;           // Module → 文本
+let text   = opt.print(&op, Some(&ir), &aliases, &x)?;     // 单个 op，id 由 `ir` 命名
 ```
 
 ### `execute`：原生并行
@@ -214,31 +217,32 @@ let text   = opt.show_from(&op, &ir).to_string(); // 单个 op，从给定的 So
 合并段只是搬行，不会重新编号。所有并行路径都通过 `moremath::Executor::execute`（`std` 下为
 `ThreadMulti`；换成单线程执行器，同一套代码就串行运行）。
 
-- **读入**：当一个块的 op 总量不少于 `MlirOpt::PARALLEL_BYTES` 时，`parse_in` 在 op 起始处把它切成
+- **读入**：当一个块的 op 总量不少于 `MlirOpt::PARALLEL_BYTES` 时，`parse` 在 op 起始处把它切成
   若干段（约 `线程数 × 4`）。每段从一个 `AtomicU32` 领取新段号（0 号段属于顶层 parser），拥有自己的
   `Parser` 和 `Ir`。比一段还大的 op 会在自己的 region 内再切分。各段返回后，用 `Ir::absorb` 按顺序
   合并，再由 `Ir::resolve` 解析名字。
 - **命名**：`NameTable::spell` 在同一个执行器上并行地把编号 `0..max` 拼成字符串。
-- **写出**：`print_in` 把模块 body 的 op 分段打印，每段写入自己的 `String`，再按顺序拼接。
+- **写出**：`print` 把模块 body 的 op 分段打印，每段写入自己的 `String`，再按顺序拼接。
 
-输出与单线程的 `parse` / `show` 逐字节一致。
+输出与单线程执行器的结果逐字节一致。
 
 ```rust
 let exec = moremath::ThreadMulti::default();
-let module = opt.parse_in(src, &exec)?;
-let text   = opt.print_in(&module, &module.ir, &exec)?;
+let module = opt.parse(src, &exec)?;
+let text   = opt.print(&module, Some(&module.ir), &[], &exec)?;
 ```
 
 ## MlirOpt：上下文
 
 `MlirOpt` 是 `Parser` 和 `Printer` 查询的注册表：
 
-- `load(dialect)` / `unregister(ns)`：注册或移除一个方言的 op template 和 op info。
+- `load(dialect)` / `unregister(ns)`：注册或移除一个方言的 op template。
 - `inject(template)` / `eject(name)`：替换或移除单个 op 的语法。手写形式就是这样覆盖生成形式的，
   因此生成的形式保持原样。
 - `format(name)`：op 解析后的 ODS 格式，只构建一次。
-- `op_info(name)` / `knows_dialect(ns)`：ODS 的 trait、interface、内存效应和固有属性。它们从上下文
-  读取。
+- `spec(name)` / `traits(name)` / `knows_dialect(ns)`：某个名字注册的 op 结构体所声明的内容（字段、
+  固有属性、trait、effect、ODS 约束）。
+- `verify(&module)`：一段 IR 是否合法（ODS 约束、trait、各方言的规则）。
 - `plugin(&dyn Plugin)`：外部 crate 通过 `Plugin` 加入自己的方言。每个上层 crate（mlirbytecode →
   mlirpass → mlirllvm → mlirtarget）的注册表都持有这一层的注册表。
 
@@ -287,11 +291,44 @@ syntax! {
 `IntoStatic::into_static` 让值拥有自己的全部文本，`Reborrow::reborrow` 返回重新借用这些文本的视图。
 id 是 `Copy` 的，两种情况下都保持不变。
 
+## op 的声明
+
+一个 op 的全部信息都在它自己的 `#[mlir::op(..)]` 上，不按名字查表：
+
+| 参数 | 声明什么 |
+|---|---|
+| `format = ".."`、`custom`、`results(..)`、`segments = ".."` | 语法 |
+| `traits(IsTerminator, SingleBlockImplicitTerminator = Yield, HasParent = [A, B], NVVMRequiresSM = [90])` | trait（`OpTraits`；参数指向 op 结构体，编译时检查） |
+| `effects(read(operand = 0), alloc(result = 0, resource = ".."))`、`effects(custom)` | 内存效应 |
+| `ods("attr" = C::Int { .. }, ..)`、`kinds(operands = [K::Index], results = [K::Integer])` | 校验器检查的 ODS 约束 |
+| `asm_name = ".."`、`asm_names = f`、`asm_arg_names = f` | 结果和块参数打印时的名字 |
+
+声明和结构体矛盾时 `#[mlir::op]` 拒绝编译（例如 `SameOperandsAndResultType` 却让操作数和结果用不同的
+类型变量）。op 的固有属性就是它的 `#[attr]` 字段。
+
+## 布局
+
+`src/` 由 `lib.rs`、`ir.rs`（IR 的数据及其校验）、`op.rs`（op 的声明：`Op`、spec、trait、interface、
+`MlirOpt`、插件、共用的指令）、`parse.rs`、`print.rs`、`values/`、`dialects/` 组成。一个方言是一个
+目录，一个 op 一个文件：`dialects/<d>/<op>.rs`（结构体、parse 和 print、单元用例），`_types.rs` /
+`_syntax.rs`（方言内各 op 共用的东西），`mod.rs`（方言的声明和方言级用例）。
+
+## 单元用例
+
+op 文件和方言的 `mod.rs` 末尾是 `mlir_cases! { .. }`：`accept`（输入、期望的默认形式和泛型形式）、
+`reject_parse`、`reject_verify`，每个用例是一个 `#[test]`。期望值来自 `mlir-opt` 23.1.5 的输出，而不是
+本 crate 的输出（由 `scripts/accept/op_cases.py`、`synth_cases.py`、`make_cases.py` 写入，
+`scripts/accept/unit_ref.py` 拿 `mlir-opt` 核对）。
+
 ## Features
 
 | feature | 缺省 | 是什么 |
 |---|---|---|
 | `std` | 是 | 标准库和 moremath 的线程。不开时库是 `no_std` + `alloc` |
+| `all-dialects` | 是 | 下面所有的 `dialect.*` |
+| `dialect.<name>` | 是 | 一个 MLIR 23.1.5 方言的 op（共 46 个：`dialect.acc` … `dialect.xevm`）；`builtin` 始终在。用到别的方言的会打开它：`linalg`、`memref`、`vector` → `affine`；`math` → `arith`；`transform` → `emitc`、`ml_program`、`pdl_interp`、`async` |
+
+没打开的方言不注册：读到它的 op 报 `unregistered op`，与任何没有方言声明的 op 一样。
 
 ## 许可
 
