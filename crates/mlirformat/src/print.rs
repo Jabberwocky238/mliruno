@@ -1571,7 +1571,7 @@ fn realias(text: &str, read: &[(String, String)], visits: Option<&str>) -> Strin
         let mut t = String::from(t);
         for k in &by_len {
             if Some(*k) != skip {
-                t = t.replace(texts[*k].0, &names[*k]);
+                t = replace_whole(&t, texts[*k].0, &names[*k]);
             }
         }
         t
@@ -1585,6 +1585,25 @@ fn realias(text: &str, read: &[(String, String)], visits: Option<&str>) -> Strin
     }
     out.push_str(&swap(&body, None));
     renumber_distinct(&out)
+}
+
+/// `text` with `from` replaced by `to`; a `from` that ends in a word (`#llvm.tbaa_root`) only where
+/// the word ends there, not inside `#llvm.tbaa_root<..>`
+fn replace_whole(text: &str, from: &str, to: &str) -> String {
+    if !from.ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_') {
+        return text.replace(from, to);
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(k) = rest.find(from) {
+        let end = k + from.len();
+        let joined = rest[end..].starts_with(|c: char| c.is_ascii_alphanumeric() || "_<.$".contains(c));
+        out.push_str(&rest[..k]);
+        out.push_str(if joined { from } else { to });
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// `text` with each `distinct[n]` numbered in the order it is first written (MLIR's printer gives a
@@ -1762,7 +1781,7 @@ fn alias_walk(src: &dyn Source, ops: &[&Operation<'_>], implicit: bool) -> Strin
 /// The depth of `texts[k]`: 1, or 1 + the deepest of the other aliased texts inside it
 fn depth(texts: &[(&str, &str, bool, usize)], k: usize) -> usize {
     let me = texts[k].0;
-    1 + texts.iter().enumerate().filter(|(j, (t, ..))| *j != k && t.len() < me.len() && me.contains(t)).map(|(j, _)| depth(texts, j)).max().unwrap_or(0)
+    1 + texts.iter().enumerate().filter(|(j, (t, ..))| *j != k && t.len() < me.len() && replace_whole(me, t, "") != me).map(|(j, _)| depth(texts, j)).max().unwrap_or(0)
 }
 
 /// `text` with every alias in `read` (`#name` / `!name`, not inside a string) written out
