@@ -49,32 +49,24 @@ pub struct Contract<'a> {
     pub result_tensors: Vec<Type<'a>>,
 }
 
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-impl Print for Contract<'_> {
-    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
+impl<'a> crate::Print<'a> for Contract<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = Contract::parts(p.ssa(), op);
         let Some(maps) =
-            &self.indexing_maps else { return self.print_generic(p) };
+            &self.indexing_maps else { return p.generic(op) };
         let shown =
             Maps::Always == Maps::Always ||
                 !Contraction::is_default(p, maps, &[]);
-        p.op_name(Self::spec().name)?;
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
         if shown { write!(p, " indexing_maps = {maps}")?; }
-        Named::print(p, &[("cast", self.cast.as_ref())], &self.attrs,
-                (&self.inputs, &self.inputs_ty),
-                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+        Named::print(p, &[("cast", self.cast.as_ref())], &p.attributes(op),
+                (&parts.inputs, &parts.inputs_ty),
+                (&parts.outputs, &parts.outputs_ty), &parts.result_tensors,
                 &["indexing_maps"])?;
-        p.loc(&self.loc)
+        p.loc(&None)
     }
 }
 
-// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
-impl<'a> crate::Print<'a> for Contract<'a> {
-    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
-        p.generic(op)
-    }
-}
-
-#[cfg(any())] // phase 4 2c: gated
 impl<'a> Parse<'a> for Contract<'a> {
     fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let given =
@@ -369,9 +361,3 @@ module {
     }
 }
 
-// phase 4 2c: gated placeholder
-impl<'a> crate::Parse<'a> for Contract<'a> {
-    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
-        p.err("`Contract`: its custom form is not read yet (phase 4 2c)")
-    }
-}

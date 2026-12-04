@@ -49,31 +49,23 @@ pub struct Matmul<'a> {
     pub result_tensors: Vec<Type<'a>>,
 }
 
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-impl Print for Matmul<'_> {
-    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
+impl<'a> crate::Print<'a> for Matmul<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = Matmul::parts(p.ssa(), op);
         // no `indexing_maps`: the defaults, as MLIR's `getDefaultIndexingMaps` gives them
         let shown = self.indexing_maps.as_ref().filter(|maps| !Contraction::is_default(p, maps,
                         &["(d0, d1, d2) -> (d0, d2)", "(d0, d1, d2) -> (d2, d1)",
                                     "(d0, d1, d2) -> (d0, d1)"]));
-        p.op_name(Self::spec().name)?;
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
         if let Some(maps) = shown { write!(p, " indexing_maps = {maps}")?; }
-        Named::print(p, &[("cast", self.cast.as_ref())], &self.attrs,
-                (&self.inputs, &self.inputs_ty),
-                (&self.outputs, &self.outputs_ty), &self.result_tensors,
+        Named::print(p, &[("cast", self.cast.as_ref())], &p.attributes(op),
+                (&parts.inputs, &parts.inputs_ty),
+                (&parts.outputs, &parts.outputs_ty), &parts.result_tensors,
                 &["indexing_maps"])?;
-        p.loc(&self.loc)
+        p.loc(&None)
     }
 }
 
-// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
-impl<'a> crate::Print<'a> for Matmul<'a> {
-    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
-        p.generic(op)
-    }
-}
-
-#[cfg(any())] // phase 4 2c: gated
 impl<'a> Parse<'a> for Matmul<'a> {
     fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let given =
@@ -329,9 +321,3 @@ mod tests {
     }
 }
 
-// phase 4 2c: gated placeholder
-impl<'a> crate::Parse<'a> for Matmul<'a> {
-    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
-        p.err("`Matmul`: its custom form is not read yet (phase 4 2c)")
-    }
-}
