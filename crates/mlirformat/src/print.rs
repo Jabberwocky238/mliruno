@@ -1082,18 +1082,60 @@ fn sanitize(name: &str) -> String {
 
 /// The aliases `mlir-opt` gives (MLIR's `AliasInitializer`, the providers of the upstream dialects):
 /// the attribute or type that starts with each prefix, and the alias it gets
-const ALIASED: &[(&str, &str, bool)] = &[("affine_map<", "map", false), ("affine_set<", "set", false), ("#sparse_tensor.encoding<", "sparse", false)];
+const ALIASED: &[(&str, &str, bool)] = &[
+    ("affine_map<", "map", false),
+    ("affine_set<", "set", false),
+    ("#sparse_tensor.encoding<", "sparse", false),
+    // the LLVM attributes of `genMnemonicAlias` (LLVMAttrDefs.td): aliased by their mnemonic
+    ("#llvm.loop_vectorize<", "loop_vectorize", false),
+    ("#llvm.loop_interleave<", "loop_interleave", false),
+    ("#llvm.loop_unroll<", "loop_unroll", false),
+    ("#llvm.loop_unroll_and_jam<", "loop_unroll_and_jam", false),
+    ("#llvm.loop_licm<", "loop_licm", false),
+    ("#llvm.loop_distribute<", "loop_distribute", false),
+    ("#llvm.loop_pipeline<", "loop_pipeline", false),
+    ("#llvm.loop_peeled<", "loop_peeled", false),
+    ("#llvm.loop_unswitch<", "loop_unswitch", false),
+    ("#llvm.loop_annotation<", "loop_annotation", false),
+    ("#llvm.di_null_type", "di_null_type", false),
+    ("#llvm.di_basic_type<", "di_basic_type", false),
+    ("#llvm.di_compile_unit<", "di_compile_unit", false),
+    ("#llvm.di_composite_type<", "di_composite_type", false),
+    ("#llvm.di_derived_type<", "di_derived_type", false),
+    ("#llvm.di_file<", "di_file", false),
+    ("#llvm.di_global_variable_expression<", "di_global_variable_expression", false),
+    ("#llvm.di_global_variable<", "di_global_variable", false),
+    ("#llvm.di_lexical_block<", "di_lexical_block", false),
+    ("#llvm.di_lexical_block_file<", "di_lexical_block_file", false),
+    ("#llvm.di_local_variable<", "di_local_variable", false),
+    ("#llvm.di_subprogram<", "di_subprogram", false),
+    ("#llvm.di_module<", "di_module", false),
+    ("#llvm.di_namespace<", "di_namespace", false),
+    ("#llvm.di_imported_entity<", "di_imported_entity", false),
+    ("#llvm.di_common_block<", "di_common_block", false),
+    ("#llvm.di_subroutine_type<", "di_subroutine_type", false),
+    ("#llvm.di_label<", "di_label", false),
+    ("#llvm.di_string_type<", "di_string_type", false),
+    ("#llvm.alias_scope_domain<", "alias_scope_domain", false),
+    ("#llvm.alias_scope<", "alias_scope", false),
+    ("#llvm.access_group<", "access_group", false),
+    ("#llvm.tbaa_root<", "tbaa_root", false),
+    ("#llvm.tbaa_type_desc<", "tbaa_type_desc", false),
+    ("#llvm.tbaa_tag<", "tbaa_tag", false),
+    ("#llvm.mmra_tag<", "mmra_tag", false),
+];
 
 /// `text` (a module as written, its aliases those it was read with) with the aliases `mlir-opt`
 /// gives: the ones read expanded; each attribute or type an upstream dialect names an alias for
 /// written by it, the definitions first (by depth, types first, then by name, then as first met;
 /// the second `map` is `map1`)
 fn realias(text: &str, read: &[(String, String)], visits: Option<&str>) -> String {
-    let body = canonical_dlti(&canonical_quant(&canonical_llvm(&canonical_affine(&one_line(&expand(text, read, 0))))));
+    let canonical = |t: &str| llvm_params(&canonical_dlti(&canonical_quant(&canonical_llvm(&canonical_affine(&one_line(&expand(t, read, 0)))))));
+    let body = canonical(text);
     // where they are first met: in the order MLIR's alias walk visits them (the generic form), else
     // as written
     let scan = match visits {
-        Some(v) => canonical_affine(&expand(v, read, 0)) + &body,
+        Some(v) => canonical(v) + &body,
         None => body.clone(),
     };
     // every aliased attribute or type, by its text: (start, end, alias, is a type)
@@ -1106,7 +1148,14 @@ fn realias(text: &str, read: &[(String, String)], visits: Option<&str>) -> Strin
             continue;
         }
         if let Some((prefix, alias, ty)) = ALIASED.iter().find(|(p, ..)| scan[i..].starts_with(p)) {
-            if let Some(end) = angle_end(bytes, i + prefix.len() - 1) {
+            // one of no parameters (`#llvm.di_null_type`): its mnemonic, a word on its own
+            let end = if prefix.ends_with('<') {
+                angle_end(bytes, i + prefix.len() - 1)
+            } else {
+                let e = i + prefix.len();
+                (!bytes.get(e).is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_')).then_some(e)
+            };
+            if let Some(end) = end {
                 found.push((i, end, alias, *ty));
             }
         }
@@ -1417,6 +1466,140 @@ fn expand(text: &str, read: &[(String, String)], level: usize) -> String {
 }
 
 /// `i` at a `"`: the index after the string
+/// The parameters of the LLVM attributes that hold an attribute of `genMnemonicAlias`
+/// (LLVMAttrDefs.td): (attribute, parameter, the held attribute's mnemonic)
+const LLVM_HELD: &[(&str, &str, &str)] = &[
+    ("loop_vectorize", "followupVectorized", "loop_annotation"),
+    ("loop_vectorize", "followupEpilogue", "loop_annotation"),
+    ("loop_vectorize", "followupAll", "loop_annotation"),
+    ("loop_unroll", "followupUnrolled", "loop_annotation"),
+    ("loop_unroll", "followupRemainder", "loop_annotation"),
+    ("loop_unroll", "followupAll", "loop_annotation"),
+    ("loop_unroll_and_jam", "followupOuter", "loop_annotation"),
+    ("loop_unroll_and_jam", "followupInner", "loop_annotation"),
+    ("loop_unroll_and_jam", "followupRemainderOuter", "loop_annotation"),
+    ("loop_unroll_and_jam", "followupRemainderInner", "loop_annotation"),
+    ("loop_unroll_and_jam", "followupAll", "loop_annotation"),
+    ("loop_distribute", "followupCoincident", "loop_annotation"),
+    ("loop_distribute", "followupSequential", "loop_annotation"),
+    ("loop_distribute", "followupFallback", "loop_annotation"),
+    ("loop_distribute", "followupAll", "loop_annotation"),
+    ("loop_annotation", "vectorize", "loop_vectorize"),
+    ("loop_annotation", "interleave", "loop_interleave"),
+    ("loop_annotation", "unroll", "loop_unroll"),
+    ("loop_annotation", "unrollAndJam", "loop_unroll_and_jam"),
+    ("loop_annotation", "licm", "loop_licm"),
+    ("loop_annotation", "distribute", "loop_distribute"),
+    ("loop_annotation", "pipeline", "loop_pipeline"),
+    ("loop_annotation", "peeled", "loop_peeled"),
+    ("loop_annotation", "unswitch", "loop_unswitch"),
+    ("di_compile_unit", "file", "di_file"),
+    ("di_composite_type", "file", "di_file"),
+    ("di_composite_type", "discriminator", "di_derived_type"),
+    ("di_derived_type", "file", "di_file"),
+    ("di_global_variable_expression", "var", "di_global_variable"),
+    ("di_global_variable", "file", "di_file"),
+    ("di_lexical_block", "file", "di_file"),
+    ("di_lexical_block_file", "file", "di_file"),
+    ("di_local_variable", "file", "di_file"),
+    ("di_subprogram", "compileUnit", "di_compile_unit"),
+    ("di_subprogram", "file", "di_file"),
+    ("di_subprogram", "type", "di_subroutine_type"),
+    ("di_module", "file", "di_file"),
+    ("di_imported_entity", "file", "di_file"),
+    ("di_common_block", "decl", "di_global_variable"),
+    ("di_common_block", "file", "di_file"),
+    ("di_label", "file", "di_file"),
+    ("alias_scope", "domain", "alias_scope_domain"),
+    ("tbaa_tag", "base_type", "tbaa_type_desc"),
+    ("tbaa_tag", "access_type", "tbaa_type_desc"),
+];
+
+/// `text` with the held LLVM attributes written in short (`unroll = <full = true>`) given their
+/// prefix (`#llvm.loop_unroll<full = true>`), so that they get their aliases as MLIR gives them
+fn llvm_params(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::new();
+    let (mut i, mut from) = (0, 0);
+    while i < bytes.len() {
+        if bytes[i] == b'"' {
+            i = string_end(bytes, i);
+            continue;
+        }
+        if text[i..].starts_with("#llvm.") {
+            let name = i + "#llvm.".len();
+            let open = name + bytes[name..].iter().take_while(|c| c.is_ascii_alphanumeric() || **c == b'_').count();
+            if bytes.get(open) == Some(&b'<')
+                && LLVM_HELD.iter().any(|(a, ..)| *a == &text[name..open])
+                && let Some(end) = angle_end(bytes, open)
+            {
+                out.push_str(&text[from..=open]);
+                out.push_str(&llvm_held(&text[name..open], &text[open + 1..end - 1]));
+                out.push('>');
+                (i, from) = (end, end);
+                continue;
+            }
+        }
+        i += 1;
+    }
+    out.push_str(&text[from.min(text.len())..]);
+    out
+}
+
+/// The parameters `body` of the LLVM attribute `attr`, its held attributes in short given their prefix
+fn llvm_held(attr: &str, body: &str) -> String {
+    let b = body.as_bytes();
+    let mut out = String::new();
+    let mut k = 0;
+    while k < b.len() {
+        if b[k] == b'"' {
+            let e = string_end(b, k).min(b.len());
+            out.push_str(&body[k..e]);
+            k = e;
+            continue;
+        }
+        if b[k] == b'#' || b[k] == b'!' {
+            // an attribute or type in full: its own parameters by its own rules
+            let open = k + 1 + b[k + 1..].iter().take_while(|c| c.is_ascii_alphanumeric() || b"._$".contains(c)).count();
+            if b.get(open) == Some(&b'<')
+                && let Some(end) = angle_end(b, open)
+            {
+                out.push_str(&llvm_params(&body[k..end]));
+                k = end;
+                continue;
+            }
+        }
+        let word_start = b[k].is_ascii_alphabetic() && (k == 0 || !(b[k - 1].is_ascii_alphanumeric() || b[k - 1] == b'_'));
+        if word_start {
+            let e = k + b[k..].iter().take_while(|c| c.is_ascii_alphanumeric() || **c == b'_').count();
+            let key = &body[k..e];
+            let rest = &body[e..];
+            let eq = rest.len() - rest.trim_start().len();
+            if let Some(after) = rest.trim_start().strip_prefix('=')
+                && let Some((_, _, held)) = LLVM_HELD.iter().find(|(a, p, _)| *a == attr && *p == key)
+                && after.trim_start().starts_with('<')
+            {
+                let open = e + eq + 1 + (after.len() - after.trim_start().len());
+                if let Some(end) = angle_end(b, open) {
+                    out.push_str(&body[k..open]);
+                    out.push_str(&format!("#llvm.{held}<"));
+                    out.push_str(&llvm_held(held, &body[open + 1..end - 1]));
+                    out.push('>');
+                    k = end;
+                    continue;
+                }
+            }
+            out.push_str(key);
+            k = e;
+            continue;
+        }
+        let n = body[k..].chars().next().map_or(1, char::len_utf8);
+        out.push_str(&body[k..k + n]);
+        k += n;
+    }
+    out
+}
+
 /// `text` with the entries of each `#dlti.dl_spec` as MLIR prints them (`key = value`, a bare
 /// integer `: i64`; `#dlti.dl_entry<key, value>` only on its own), and each `dense<[..]>` of one
 /// value written as its splat (`dense<64>`)
@@ -1502,6 +1685,11 @@ fn one_line(text: &str) -> String {
                     let e = string_end(b, k).min(b.len());
                     out.push_str(&text[open + k..open + e]);
                     k = e;
+                    continue;
+                }
+                // a comment the body was written with: gone with its line
+                if b[k..].starts_with(b"//") {
+                    k += b[k..].iter().take_while(|c| **c != b'\n').count();
                     continue;
                 }
                 if b[k].is_ascii_whitespace() {
