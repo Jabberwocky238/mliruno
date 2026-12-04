@@ -117,5 +117,35 @@ mod tests {
 "#,
             error: r#"the Image Operands should encode what operands follow, as per Image Operands"#,
         }
+        accept imagesampleprojdrefimplicitlod_variant7_hand_cover_0 {
+            input: r#"spirv.module Logical GLSL450 requires #spirv.vce<v1.0, [Shader], []> {
+  spirv.func @f(%si: !spirv.sampled_image<!spirv.image<f32, Dim2D, IsDepth, NonArrayed, SingleSampled, NeedSampler, Rgba8>>, %p: vector<4xf32>, %d: f32) "None" {
+    %0 = spirv.ImageSampleProjDrefImplicitLod %si, %p, %d ["Bias"], %d : !spirv.sampled_image<!spirv.image<f32, Dim2D, IsDepth, NonArrayed, SingleSampled, NeedSampler, Rgba8>>, vector<4xf32>, f32, f32 -> f32
+    spirv.Return
+  }
+}
+"#,
+            custom: r#"module {
+  spirv.module Logical GLSL450 requires #spirv.vce<v1.0, [Shader], []> {
+    spirv.func @f(%arg0: !spirv.sampled_image<!spirv.image<f32, Dim2D, IsDepth, NonArrayed, SingleSampled, NeedSampler, Rgba8>>, %arg1: vector<4xf32>, %arg2: f32) "None" {
+      %0 = spirv.ImageSampleProjDrefImplicitLod %arg0, %arg1, %arg2 ["Bias"], %arg2 : !spirv.sampled_image<!spirv.image<f32, Dim2D, IsDepth, NonArrayed, SingleSampled, NeedSampler, Rgba8>>, vector<4xf32>, f32, f32 -> f32
+      spirv.Return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.module"() <{addressing_model = #spirv.addressing_model<Logical>, memory_model = #spirv.memory_model<GLSL450>, vce_triple = #spirv.vce<v1.0, [Shader], []>}> ({
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (!spirv.sampled_image<!spirv.image<f32, Dim2D, IsDepth, NonArrayed, SingleSampled, NeedSampler, Rgba8>>, vector<4xf32>, f32) -> (), sym_name = "f"}> ({
+    ^bb0(%arg0: !spirv.sampled_image<!spirv.image<f32, Dim2D, IsDepth, NonArrayed, SingleSampled, NeedSampler, Rgba8>>, %arg1: vector<4xf32>, %arg2: f32):
+      %0 = "spirv.ImageSampleProjDrefImplicitLod"(%arg0, %arg1, %arg2, %arg2) <{image_operands = #spirv.image_operands<Bias>}> : (!spirv.sampled_image<!spirv.image<f32, Dim2D, IsDepth, NonArrayed, SingleSampled, NeedSampler, Rgba8>>, vector<4xf32>, f32, f32) -> f32
+      "spirv.Return"() : () -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

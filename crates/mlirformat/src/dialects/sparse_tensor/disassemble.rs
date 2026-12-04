@@ -177,5 +177,32 @@ module {
 
 "#,
         }
+        accept disassemble_variant7_hand_cover_0 {
+            input: r#"#D = #sparse_tensor.encoding<{ map = (d0) -> (d0 : dense) }>
+func.func @f(%t: tensor<4xf64, #D>, %v: tensor<4xf64>) -> tensor<4xf64> {
+  %rv, %vl = "sparse_tensor.disassemble"(%t, %v) : (tensor<4xf64, #D>, tensor<4xf64>) -> (tensor<4xf64>, index)
+  return %rv : tensor<4xf64>
+}
+"#,
+            custom: r#"#sparse = #sparse_tensor.encoding<{ map = (d0) -> (d0 : dense) }>
+module {
+  func.func @f(%arg0: tensor<4xf64, #sparse>, %arg1: tensor<4xf64>) -> tensor<4xf64> {
+    %ret_values, %val_len = sparse_tensor.disassemble %arg0 : tensor<4xf64, #sparse> out_lvls( : ) out_vals(%arg1 : tensor<4xf64>) -> (), tensor<4xf64>, (), index
+    return %ret_values : tensor<4xf64>
+  }
+}
+
+"#,
+            generic: r#"#sparse = #sparse_tensor.encoding<{ map = (d0) -> (d0 : dense) }>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<4xf64, #sparse>, tensor<4xf64>) -> tensor<4xf64>, sym_name = "f"}> ({
+  ^bb0(%arg0: tensor<4xf64, #sparse>, %arg1: tensor<4xf64>):
+    %0:2 = "sparse_tensor.disassemble"(%arg0, %arg1) : (tensor<4xf64, #sparse>, tensor<4xf64>) -> (tensor<4xf64>, index)
+    "func.return"(%0#0) : (tensor<4xf64>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

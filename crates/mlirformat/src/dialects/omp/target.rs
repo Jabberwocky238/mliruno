@@ -831,5 +831,67 @@ llvm.func @target_map_single_private() attributes {fir.internal_name = "_QPtarge
 "#,
             error: r#"'omp.target' op operand #1 must be variadic of OpenMP-compatible variable type, but got 'i1'"#,
         }
+        accept target_variant7_hand_cover_0 {
+            input: r#"omp.declare_reduction @add_f32 : f32 init {
+^bb0(%arg: f32):
+  %0 = llvm.mlir.constant(0.0 : f32) : f32
+  omp.yield (%0 : f32)
+} combiner {
+^bb1(%arg0: f32, %arg1: f32):
+  %1 = llvm.fadd %arg0, %arg1 : f32
+  omp.yield (%1 : f32)
+}
+func.func @f(%p: !llvm.ptr) {
+  omp.target kernel_type(generic) in_reduction(byref @add_f32 %p -> %a : !llvm.ptr) {
+    omp.terminator
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  omp.declare_reduction @add_f32 : f32 init {
+  ^bb0(%arg0: f32):
+    %0 = llvm.mlir.constant(0.000000e+00 : f32) : f32
+    omp.yield(%0 : f32)
+  } combiner {
+  ^bb0(%arg0: f32, %arg1: f32):
+    %0 = llvm.fadd %arg0, %arg1 : f32
+    omp.yield(%0 : f32)
+  }
+  func.func @f(%arg0: !llvm.ptr) {
+    omp.target kernel_type(generic) in_reduction(byref @add_f32 %arg0 -> %arg1 : !llvm.ptr) {
+      omp.terminator
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "omp.declare_reduction"() <{sym_name = "add_f32", type = f32}> ({
+  }, {
+  ^bb0(%arg4: f32):
+    %1 = "llvm.mlir.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+    "omp.yield"(%1) : (f32) -> ()
+  }, {
+  ^bb0(%arg2: f32, %arg3: f32):
+    %0 = "llvm.fadd"(%arg2, %arg3) <{fastmathFlags = #llvm.fastmath<none>}> : (f32, f32) -> f32
+    "omp.yield"(%0) : (f32) -> ()
+  }, {
+  }, {
+  }, {
+  }) : () -> ()
+  "func.func"() <{function_type = (!llvm.ptr) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    "omp.target"(%arg0) <{in_reduction_byref = array<i1: true>, in_reduction_syms = [@add_f32], kernel_type = #omp<kernel_type(generic)>, operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0>}> ({
+    ^bb0(%arg1: !llvm.ptr):
+      "omp.terminator"() : () -> ()
+    }) : (!llvm.ptr) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

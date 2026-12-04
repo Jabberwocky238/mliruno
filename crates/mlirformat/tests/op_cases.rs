@@ -75,6 +75,10 @@ const UNREACHABLE: &[(&str, &str, &str, &str)] = &[
     ("memref.distinct_objects", "results", "empty", "the verifier: one operand at least, a result each"),
     ("shard.grid_shape", "result", "empty", "a result for each axis, of a grid of rank 1 at least"),
     ("shard.process_multi_index", "result", "empty", "a result for each axis, of a grid of rank 1 at least"),
+    ("shard.shard_shape", "result", "empty", "without results printing the op crashes mlir-opt"),
+    ("sparse_tensor.crd_translate", "out_crds", "empty", "the verifier: a coordinate for each dimension or level, and an encoding of rank 0 crashes mlir-opt"),
+    ("tosa.reshape_block_scaled", "output", "empty", "the verifier: one input at least, a result each"),
+    ("tosa.row_gather_block_scaled", "output", "empty", "the verifier: one value at least, a result each"),
     ("transform.alternatives", "scope", "empty", "the verifier: without a scope its entry block takes an argument nothing passes"),
     ("vector.to_elements", "elements", "empty", "a vector type has one element at least (`vector<0xf32>` is no type)"),
 ];

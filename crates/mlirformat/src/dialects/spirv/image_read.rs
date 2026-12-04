@@ -138,5 +138,35 @@ mod tests {
 "#,
             error: r#"the Image Operands should encode what operands follow, as per Image Operands"#,
         }
+        accept imageread_variant7_hand_cover_0 {
+            input: r#"spirv.module Logical GLSL450 requires #spirv.vce<v1.0, [Shader, StorageImageReadWithoutFormat], []> {
+  spirv.func @f(%img: !spirv.image<f32, Dim2D, NoDepth, NonArrayed, SingleSampled, NoSampler, Rgba8>, %c: vector<2xsi32>) "None" {
+    %0 = spirv.ImageRead %img, %c ["Nontemporal"] : !spirv.image<f32, Dim2D, NoDepth, NonArrayed, SingleSampled, NoSampler, Rgba8>, vector<2xsi32> -> vector<4xf32>
+    spirv.Return
+  }
+}
+"#,
+            custom: r#"module {
+  spirv.module Logical GLSL450 requires #spirv.vce<v1.0, [Shader, StorageImageReadWithoutFormat], []> {
+    spirv.func @f(%arg0: !spirv.image<f32, Dim2D, NoDepth, NonArrayed, SingleSampled, NoSampler, Rgba8>, %arg1: vector<2xsi32>) "None" {
+      %0 = spirv.ImageRead %arg0, %arg1 ["Nontemporal"] : !spirv.image<f32, Dim2D, NoDepth, NonArrayed, SingleSampled, NoSampler, Rgba8>, vector<2xsi32> -> vector<4xf32>
+      spirv.Return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.module"() <{addressing_model = #spirv.addressing_model<Logical>, memory_model = #spirv.memory_model<GLSL450>, vce_triple = #spirv.vce<v1.0, [Shader, StorageImageReadWithoutFormat], []>}> ({
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (!spirv.image<f32, Dim2D, NoDepth, NonArrayed, SingleSampled, NoSampler, Rgba8>, vector<2xsi32>) -> (), sym_name = "f"}> ({
+    ^bb0(%arg0: !spirv.image<f32, Dim2D, NoDepth, NonArrayed, SingleSampled, NoSampler, Rgba8>, %arg1: vector<2xsi32>):
+      %0 = "spirv.ImageRead"(%arg0, %arg1) <{image_operands = #spirv.image_operands<Nontemporal>}> : (!spirv.image<f32, Dim2D, NoDepth, NonArrayed, SingleSampled, NoSampler, Rgba8>, vector<2xsi32>) -> vector<4xf32>
+      "spirv.Return"() : () -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

@@ -90,5 +90,32 @@ mod cases {
 
 "#,
         }
+        accept arm_graph_variant7_hand_cover_0 {
+            input: r#"spirv.module Logical Vulkan requires #spirv.vce<v1.6, [VulkanMemoryModel, Shader, Int8, TensorsARM, GraphARM], [SPV_ARM_tensors, SPV_ARM_graph]> {
+  spirv.ARM.Graph @g(%arg0: !spirv.arm.tensor<1xi8>) -> (!spirv.arm.tensor<1xi8>) attributes {entry_point = true} {
+    spirv.ARM.GraphOutputs %arg0 : !spirv.arm.tensor<1xi8>
+  }
+}
+"#,
+            custom: r#"module {
+  spirv.module Logical Vulkan requires #spirv.vce<v1.6, [VulkanMemoryModel, Shader, Int8, TensorsARM, GraphARM], [SPV_ARM_tensors, SPV_ARM_graph]> {
+    spirv.ARM.Graph @g(%arg0: !spirv.arm.tensor<1xi8>) -> !spirv.arm.tensor<1xi8> attributes {entry_point = true} {
+      spirv.ARM.GraphOutputs %arg0 : !spirv.arm.tensor<1xi8>
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.module"() <{addressing_model = #spirv.addressing_model<Logical>, memory_model = #spirv.memory_model<Vulkan>, vce_triple = #spirv.vce<v1.6, [VulkanMemoryModel, Shader, Int8, TensorsARM, GraphARM], [SPV_ARM_tensors, SPV_ARM_graph]>}> ({
+    "spirv.ARM.Graph"() <{entry_point = true, function_type = (!spirv.arm.tensor<1xi8>) -> !spirv.arm.tensor<1xi8>, sym_name = "g"}> ({
+    ^bb0(%arg0: !spirv.arm.tensor<1xi8>):
+      "spirv.ARM.GraphOutputs"(%arg0) : (!spirv.arm.tensor<1xi8>) -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

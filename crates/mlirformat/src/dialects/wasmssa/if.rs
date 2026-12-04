@@ -89,5 +89,47 @@ mod cases {
 
 "#,
         }
+        accept if_variant7_hand_cover_0 {
+            input: r#"wasmssa.func @f() -> i32 {
+  %a = wasmssa.const 1 : i32
+  %c = wasmssa.const 2 : i32
+  wasmssa.if %c(%a) : i32 : {
+  ^bb0(%x: i32):
+    wasmssa.block_return %x : i32
+  } > ^bb1
+^bb1(%r: i32):
+  wasmssa.return %r : i32
+}
+"#,
+            custom: r#"module {
+  wasmssa.func @f() -> i32 {
+    %0 = wasmssa.const 1 : i32
+    %1 = wasmssa.const 2 : i32
+    wasmssa.if %1(%0) : i32 : {
+    ^bb0(%arg0: i32):
+      wasmssa.block_return %arg0 : i32
+    } > ^bb1
+  ^bb1(%2: i32):  // pred: ^bb0
+    wasmssa.return %2 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "wasmssa.func"() <{functionType = () -> i32, sym_name = "f"}> ({
+    %0 = "wasmssa.const"() <{value = 1 : i32}> : () -> i32
+    %1 = "wasmssa.const"() <{value = 2 : i32}> : () -> i32
+    "wasmssa.if"(%1, %0)[^bb1] ({
+    ^bb0(%arg0: i32):
+      "wasmssa.block_return"(%arg0) : (i32) -> ()
+    }, {
+    }) : (i32, i32) -> ()
+  ^bb1(%2: i32):  // pred: ^bb0
+    "wasmssa.return"(%2) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

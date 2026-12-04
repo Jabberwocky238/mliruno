@@ -79,5 +79,29 @@ mod cases {
 
 "#,
         }
+        accept mma_sp_sync_variant7_hand_cover_0 {
+            input: r#"func.func @f(%a: vector<4x1xf32>, %b: vector<4x1xf32>, %c: vector<2x2xf32>, %s: vector<2xi16>) -> vector<2x2xf32> {
+  %0 = nvgpu.mma.sp.sync (%a, %b, %c) metadata (%s) {mmaShape = [16, 8, 16], tf32Enabled} : (vector<4x1xf32>, vector<4x1xf32>, vector<2x2xf32>) -> vector<2x2xf32>
+  return %0 : vector<2x2xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: vector<4x1xf32>, %arg1: vector<4x1xf32>, %arg2: vector<2x2xf32>, %arg3: vector<2xi16>) -> vector<2x2xf32> {
+    %0 = nvgpu.mma.sp.sync(%arg0, %arg1, %arg2) metadata(%arg3) {mmaShape = [16, 8, 16], tf32Enabled} : (vector<4x1xf32>, vector<4x1xf32>, vector<2x2xf32>) -> vector<2x2xf32>
+    return %0 : vector<2x2xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<4x1xf32>, vector<4x1xf32>, vector<2x2xf32>, vector<2xi16>) -> vector<2x2xf32>, sym_name = "f"}> ({
+  ^bb0(%arg0: vector<4x1xf32>, %arg1: vector<4x1xf32>, %arg2: vector<2x2xf32>, %arg3: vector<2xi16>):
+    %0 = "nvgpu.mma.sp.sync"(%arg0, %arg1, %arg2, %arg3) <{mmaShape = [16, 8, 16], sparsitySelector = 0 : i32, tf32Enabled}> : (vector<4x1xf32>, vector<4x1xf32>, vector<2x2xf32>, vector<2xi16>) -> vector<2x2xf32>
+    "func.return"(%0) : (vector<2x2xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

@@ -250,5 +250,40 @@ module {
 "#,
             error: r#"'sparse_tensor.coiterate' op mismatch in number of loop-carried values and defined values"#,
         }
+        accept coiterate_variant7_hand_cover_0 {
+            input: r#"#COO = #sparse_tensor.encoding<{map = (d0, d1) -> (d0 : compressed(nonunique), d1 : singleton)}>
+func.func @f(%sp1 : !sparse_tensor.iter_space<#COO, lvls = 0>, %sp2 : !sparse_tensor.iter_space<#COO, lvls = 1>) {
+  sparse_tensor.coiterate (%sp1, %sp2) at (%coord) : (!sparse_tensor.iter_space<#COO, lvls = 0>, !sparse_tensor.iter_space<#COO, lvls = 1>)
+  case %it1, _ {
+    "sparse_tensor.yield"() : () -> ()
+  }
+  return
+}
+"#,
+            custom: r#"#sparse = #sparse_tensor.encoding<{ map = (d0, d1) -> (d0 : compressed(nonunique), d1 : singleton) }>
+module {
+  func.func @f(%arg0: !sparse_tensor.iter_space<#sparse, lvls = 0>, %arg1: !sparse_tensor.iter_space<#sparse, lvls = 1>) {
+    sparse_tensor.coiterate (%arg0, %arg1) at(%arg2) : (!sparse_tensor.iter_space<#sparse, lvls = 0>, !sparse_tensor.iter_space<#sparse, lvls = 1>)
+    case %arg3, _ {
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#"#sparse = #sparse_tensor.encoding<{ map = (d0, d1) -> (d0 : compressed(nonunique), d1 : singleton) }>
+"builtin.module"() ({
+  "func.func"() <{function_type = (!sparse_tensor.iter_space<#sparse, lvls = 0>, !sparse_tensor.iter_space<#sparse, lvls = 1>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !sparse_tensor.iter_space<#sparse, lvls = 0>, %arg1: !sparse_tensor.iter_space<#sparse, lvls = 1>):
+    "sparse_tensor.coiterate"(%arg0, %arg1) <{cases = [1], crdUsedLvls = 1 : i64, operandSegmentSizes = array<i32: 2, 0>}> ({
+    ^bb0(%arg2: index, %arg3: !sparse_tensor.iterator<#sparse, lvls = 0>):
+      "sparse_tensor.yield"() : () -> ()
+    }) : (!sparse_tensor.iter_space<#sparse, lvls = 0>, !sparse_tensor.iter_space<#sparse, lvls = 1>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

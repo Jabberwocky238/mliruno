@@ -190,5 +190,29 @@ mod tests {
 
 "#,
         }
+        accept spmm_buffer_size_variant7_hand_cover_0 {
+            input: r#"func.func @f(%s: !gpu.sparse.spmat_handle, %d: !gpu.sparse.dntensor_handle) {
+  "gpu.spmm_buffer_size"(%s, %d, %d) <{computeType = f64, modeA = #gpu<mat_transpose_mode NON_TRANSPOSE>, modeB = #gpu<mat_transpose_mode NON_TRANSPOSE>, operandSegmentSizes = array<i32: 0, 1, 1, 1>, resultSegmentSizes = array<i32: 0, 0>}> : (!gpu.sparse.spmat_handle, !gpu.sparse.dntensor_handle, !gpu.sparse.dntensor_handle) -> ()
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !gpu.sparse.spmat_handle, %arg1: !gpu.sparse.dntensor_handle) {
+    gpu.spmm_buffer_size  %arg0, %arg1, %arg1 :  into f64
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!gpu.sparse.spmat_handle, !gpu.sparse.dntensor_handle) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !gpu.sparse.spmat_handle, %arg1: !gpu.sparse.dntensor_handle):
+    "gpu.spmm_buffer_size"(%arg0, %arg1, %arg1) <{computeType = f64, modeA = #gpu<mat_transpose_mode NON_TRANSPOSE>, modeB = #gpu<mat_transpose_mode NON_TRANSPOSE>, resultSegmentSizes = array<i32: 0, 0>}> : (!gpu.sparse.spmat_handle, !gpu.sparse.dntensor_handle, !gpu.sparse.dntensor_handle) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

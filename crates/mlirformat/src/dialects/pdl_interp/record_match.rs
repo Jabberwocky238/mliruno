@@ -144,5 +144,55 @@ mod cases {
 
 "#,
         }
+        accept record_match_variant7_hand_cover_0 {
+            input: r#"module @matcher {
+  pdl_interp.func @matcher(%root: !pdl.operation) {
+    pdl_interp.apply_constraint "C"(%root : !pdl.operation) -> ^bb1, ^bb2
+  ^bb1:
+    pdl_interp.record_match @rewriters::@success : benefit(1), loc([]), root("foo.op") -> ^bb2
+  ^bb2:
+    pdl_interp.finalize
+  }
+  module @rewriters {
+    pdl_interp.func @success() {
+      pdl_interp.finalize
+    }
+  }
+}
+"#,
+            custom: r#"module @matcher {
+  pdl_interp.func @matcher(%arg0: !pdl.operation) {
+    pdl_interp.apply_constraint "C"(%arg0 : !pdl.operation) -> ^bb1, ^bb2
+  ^bb1:  // pred: ^bb0
+    pdl_interp.record_match @rewriters::@success : benefit(1), loc([]), root("foo.op") -> ^bb2
+  ^bb2:  // 2 preds: ^bb0, ^bb1
+    pdl_interp.finalize
+  }
+  module @rewriters {
+    pdl_interp.func @success() {
+      pdl_interp.finalize
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() <{sym_name = "matcher"}> ({
+  "pdl_interp.func"() <{function_type = (!pdl.operation) -> (), sym_name = "matcher"}> ({
+  ^bb0(%arg0: !pdl.operation):
+    "pdl_interp.apply_constraint"(%arg0)[^bb1, ^bb2] <{isNegated = false, name = "C"}> : (!pdl.operation) -> ()
+  ^bb1:  // pred: ^bb0
+    "pdl_interp.record_match"()[^bb2] <{benefit = 1 : i16, operandSegmentSizes = array<i32: 0, 0>, rewriter = @rewriters::@success, rootKind = "foo.op"}> : () -> ()
+  ^bb2:  // 2 preds: ^bb0, ^bb1
+    "pdl_interp.finalize"() : () -> ()
+  }) : () -> ()
+  "builtin.module"() <{sym_name = "rewriters"}> ({
+    "pdl_interp.func"() <{function_type = () -> (), sym_name = "success"}> ({
+      "pdl_interp.finalize"() : () -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }
