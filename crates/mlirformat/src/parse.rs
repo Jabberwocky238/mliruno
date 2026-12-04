@@ -1225,6 +1225,12 @@ impl<'a, 'd> Parser<'a, 'd> {
                 properties = Some(Attribute::Dict(props));
             }
         }
+        // a segment sizes property of an op without such segments: not one MLIR keeps (its
+        // setPropertiesFromAttr reads only the op's own)
+        if let (Some(Attribute::Dict(props)), Some(t)) = (&mut properties, self.opt.template(&name)) {
+            let segments = (t.schema)().segments;
+            props.retain(|a| !((a.name == "operandSegmentSizes" && !segments.operands) || (a.name == "resultSegmentSizes" && !segments.results)));
+        }
         // the properties of a default the text leaves out, as MLIR's properties start from them
         let defaults = self.opt.defaults(&name);
         if !defaults.is_empty() {

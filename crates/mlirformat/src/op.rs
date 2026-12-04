@@ -2049,6 +2049,7 @@ const DIRECTIVES: &[(&str, Directive)] = &[
     ("MNKDimensionList", Directive { parse: mnk_parse, print: mnk_print, ahead: never_ahead }),
     ("LevelRange", Directive { parse: level_range_parse, print: level_range_print, ahead: never_ahead }),
     ("SingleBlockRegion", Directive { parse: single_block_parse, print: single_block_print, ahead: never_ahead }),
+    ("ElseRegion", Directive { parse: else_region_parse, print: else_region_print, ahead: never_ahead }),
     ("IndirectBrOpSucessors", Directive { parse: indirect_br_parse, print: indirect_br_print, ahead: never_ahead }),
     ("GrainsizeClause", Directive { parse: granularity_parse, print: granularity_print, ahead: never_ahead }),
     ("NumTasksClause", Directive { parse: granularity_parse, print: granularity_print, ahead: never_ahead }),
@@ -3659,6 +3660,27 @@ fn single_block_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &m
         Some(&b) if p.len_of(b) == 0 => Ok(()),
         _ => p.region(body, false).map_err(io),
     }
+}
+
+/// WasmSSA's `else {..}`: the region after `else`, an empty one without it
+fn else_region_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [field] = at(p, fields::<1>(f, "ElseRegion", args))?;
+    p.ws();
+    let region = if p.eat_kw("else") { p.region()? } else { p.empty_region() };
+    r.set(field, at(p, crate::op::Content::of(&region))?);
+    Ok(())
+}
+
+fn else_region_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [field] = fields::<1>(f, "ElseRegion", args)?;
+    let &[body] = v.regions(field)? else { return Err(Error("custom<ElseRegion>: one region".into())) };
+    if p.blocks_of(body).is_empty() {
+        return Ok(());
+    }
+    // MLIR's printKeywordOrString("else "): a string, for its space (which its parser, wanting
+    // the keyword `else`, does not take back)
+    p.write_str("\"else \"").map_err(io)?;
+    p.region(body, false).map_err(io)
 }
 
 /// The field of the sizes of a `VariadicOfVariadic` operand's groups

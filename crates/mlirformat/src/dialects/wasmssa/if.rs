@@ -18,8 +18,7 @@ use super::*;
 ///  }
 /// ```
 ///
-/// Generic form only (directive `custom<ElseRegion>`).
-#[mlir::op("wasmssa.if", traits(IsTerminator))]
+#[mlir::op("wasmssa.if", format = "$condition (`(`$inputs^`)` `:` type($inputs))? attr-dict  `:` $if custom<ElseRegion>($else) `>` $target", traits(IsTerminator))]
 pub struct IfOp<'a> {
     #[slot(condition_ty)]
     pub condition: ValueId,
