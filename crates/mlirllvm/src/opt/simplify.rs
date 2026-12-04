@@ -8,8 +8,6 @@
 //! associative operation (`(a + b) + c`); a `phi` of one value. Not (yet): known bits, ranges,
 //! a dominating condition, threading over a `select` or `phi`.
 
-use alloc::vec::Vec;
-
 use super::dom::DomTree;
 use super::fold;
 use super::poison::Facts;
@@ -897,17 +895,4 @@ pub fn removable(inst: &Inst) -> bool {
         | Op::LandingPad { .. } => false,
         op => !op.is_terminator(),
     }
-}
-
-/// Each instruction's users in a block, once per operand.
-pub fn uses(f: &Function) -> Vec<Vec<InstId>> {
-    let mut users = alloc::vec![Vec::new(); f.insts.len()];
-    for (_, i) in f.walk() {
-        for a in &f.inst(i).args {
-            if let Value::Inst(d) = a {
-                users[d.0 as usize].push(i);
-            }
-        }
-    }
-    users
 }

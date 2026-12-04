@@ -111,6 +111,11 @@ impl DomTree {
         }
     }
 
+    /// The reachable blocks in reverse post-order.
+    pub fn rpo(&self) -> &[BlockId] {
+        &self.rpo
+    }
+
     /// Each block's predecessors, once per edge.
     pub fn preds(&self, b: BlockId) -> &[BlockId] {
         &self.preds[b.0 as usize]

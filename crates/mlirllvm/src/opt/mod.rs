@@ -11,19 +11,22 @@
 //! inputs under `tests/opt/<pass>/` (`scripts/opt/expect.sh` writes the expected files).
 
 mod dom;
+mod earlycse;
 mod fold;
 mod instsimplify;
 mod mem2reg;
 mod poison;
 mod simplify;
+mod uses;
 
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::vec::Vec;
 
-use crate::codegen::OptLevel;
+use crate::codegen::{Layout, OptLevel};
 use crate::ir::{Error, Function, Module};
 
+pub use earlycse::EarlyCse;
 pub use instsimplify::InstSimplify;
 pub use mem2reg::Mem2Reg;
 
@@ -31,6 +34,15 @@ pub use mem2reg::Mem2Reg;
 /// functions' bodies (the functions are being worked on, each by its own pass run).
 pub struct Context<'m> {
     pub module: &'m Module,
+    /// The module's data layout (LLVM's defaults when it has none).
+    pub layout: Layout,
+}
+
+impl<'m> Context<'m> {
+    pub fn new(module: &'m Module) -> Context<'m> {
+        let layout = Layout::new(module.datalayout.as_deref().unwrap_or("e"), 64, &module.types);
+        Context { module, layout }
+    }
 }
 
 /// A pass over one function at a time.
@@ -75,6 +87,7 @@ impl<'p> Passes<'p> {
         let mut p = Passes { passes: Vec::new() };
         p.register(Pass::Function(Box::new(Mem2Reg)));
         p.register(Pass::Function(Box::new(InstSimplify)));
+        p.register(Pass::Function(Box::new(EarlyCse)));
         p
     }
 
@@ -101,7 +114,7 @@ impl<'p> Passes<'p> {
         let names: &[&str] = match level {
             OptLevel::O0 => &[],
             // instsimplify stands in for instcombine until there is one
-            OptLevel::O1 | OptLevel::O2 | OptLevel::O3 => &["mem2reg", "instsimplify"],
+            OptLevel::O1 | OptLevel::O2 | OptLevel::O3 => &["mem2reg", "early-cse", "instsimplify"],
         };
         Pipeline { steps: names.iter().filter_map(|n| self.get(n)).collect() }
     }
@@ -135,7 +148,7 @@ impl Pipeline<'_, '_> {
                 .collect();
             let mut fs = core::mem::take(&mut m.functions);
             {
-                let cx = Context { module: m };
+                let cx = Context::new(m);
                 let (cx, group) = (&cx, &group);
                 let tasks: Vec<_> = fs
                     .iter_mut()

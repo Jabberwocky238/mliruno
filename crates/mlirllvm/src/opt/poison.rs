@@ -127,7 +127,7 @@ impl<'f> Facts<'f> {
     /// Whether the program is undefined if `v` were poison: a use that must not be poison
     /// (LLVM's `mustTriggerUB`) in its block after it, or in the blocks it falls into one by
     /// one, before an instruction that may not go on to the next; through what it makes poison.
-    fn undefined_if_poison(&self, v: &Value) -> bool {
+    pub fn undefined_if_poison(&self, v: &Value) -> bool {
         let (mut b, mut from) = match v {
             Value::Inst(i) => match self.at[i.0 as usize] {
                 Some((b, k)) => (b, k as usize + 1),
