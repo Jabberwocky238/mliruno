@@ -35,7 +35,7 @@ use alloc::format;
 use alloc::vec::Vec;
 
 use crate::codegen::{Layout, OptLevel};
-use crate::ir::{Error, Function, Module};
+use crate::ir::{ConstKind, Constant, Error, Function, Module, Op, Param, ParamAttrs, Type};
 
 pub use earlycse::EarlyCse;
 pub use gvn::Gvn;
@@ -190,8 +190,35 @@ impl Pipeline<'_, '_> {
                 moremath::Executor::execute(x, tasks);
             }
             m.functions = fs;
+            declare_intrinsics(m);
         }
     }
+}
+
+/// The intrinsics the functions call that the module does not declare, declared at its end in
+/// the order the functions call them (as LLVM's `getOrInsertDeclaration` adds one when a pass
+/// first calls it: a function pass here sees the module but cannot change it).
+fn declare_intrinsics(m: &mut Module) {
+    let mut new: Vec<Function> = Vec::new();
+    for f in &m.functions {
+        for (_, i) in f.walk() {
+            let inst = f.inst(i);
+            let Op::Call(c) = &inst.op else { continue };
+            let Some(Constant { kind: ConstKind::Global(name), .. }) = inst.args.first().and_then(|a| a.as_const()) else { continue };
+            if !name.starts_with("llvm.") || m.function(name).is_some() || new.iter().any(|d| d.name == *name) {
+                continue;
+            }
+            let Type::Function(ft) = &c.fty else { continue };
+            new.push(Function {
+                name: name.clone(),
+                ret: ft.ret.clone(),
+                params: ft.params.iter().map(|t| Param { ty: t.clone(), attrs: ParamAttrs::default(), name: None }).collect(),
+                vararg: ft.vararg,
+                ..Function::default()
+            });
+        }
+    }
+    m.functions.extend(new);
 }
 
 /// `opt`'s output for a test: `input` through `pipeline` on one thread and on many (the same,

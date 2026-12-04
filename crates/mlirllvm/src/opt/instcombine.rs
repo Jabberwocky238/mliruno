@@ -12,7 +12,7 @@
 //! two; `udiv` and `urem` by a power of two; `not` of a compare; a compare's constant made
 //! strict, its predicate made canonical when its users take the inverse freely; `icmp eq/ne` of a
 //! `zext` of an `i1` and `0`; a branch on a `not`, a branch's condition known on its edges; `getelementptr`
-//! canonical forms ([`gep`]).
+//! canonical forms ([`gep`]); min / max `select`s as intrinsics ([`select`]).
 
 use alloc::boxed::Box;
 use alloc::collections::BTreeSet;
@@ -32,6 +32,7 @@ use crate::ir::{
 };
 
 mod gep;
+mod select;
 
 pub struct InstCombine;
 
@@ -618,6 +619,7 @@ impl<'f> Combiner<'f> {
             Op::CondBr(..) => self.cond_br(i),
             Op::Cast(op @ (CastOp::ZExt | CastOp::SExt), flags) => self.ext(i, op, flags),
             Op::Gep { .. } => self.gep(i),
+            Op::Select(_) => self.select(i),
             Op::Load {
                 volatile: false,
                 atomic: None,
@@ -1625,6 +1627,15 @@ mod tests {
             "instcombine",
             include_str!("../../tests/opt/instcombine/gep.ll"),
             include_str!("../../tests/opt/instcombine/gep.expected.ll"),
+        );
+    }
+
+    #[test]
+    fn min_max() {
+        check(
+            "instcombine",
+            include_str!("../../tests/opt/instcombine/minmax.ll"),
+            include_str!("../../tests/opt/instcombine/minmax.expected.ll"),
         );
     }
 }
