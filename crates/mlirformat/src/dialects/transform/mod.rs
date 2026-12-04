@@ -749,5 +749,14801 @@ module attributes {transform.with_named_sequence} {
 
 "#,
         }
+        accept transform_dialect_cover_0 {
+            input: r#"// Fixed-size tensor types to be used in convolution.
+// Named sizes are: N=5 OH=80 OW=100 F=C=128 KH=KW=3.
+// Input is NHWC.
+// Filter is CHWF.
+// Ouptut is NHWF.
+!tinput = tensor<5x82x102x128xf32>
+!tfilter = tensor<128x3x3x128xf32>
+!tbias = tensor<128xf32>
+!toutput = tensor<5x80x100x128xf32>
+
+// Function containing the convolution. Note that its arguments and results are
+// tensors annotated with attributes from the `bufferization` dialect. These
+// attributes hint the bufferization pass to assume buffers can be directly
+// used for these tensors without reshaping.
+func.func @conv(
+    %input: !tinput {bufferization.writable = false,
+                     bufferization.access = "read",
+                     bufferization.buffer_layout =
+                         affine_map<(d0,d1,d2,d3)->(d0,d1,d2,d3)>},
+    %filter: !tfilter {bufferization.writable = false,
+                      bufferization.access = "read",
+                      bufferization.buffer_layout =
+                          affine_map<(d0,d1,d2,d3)->(d0,d1,d2,d3)>},
+    %bias: !tbias {bufferization.writable = false,
+                   bufferization.access = "read",
+                   bufferization.buffer_layout = affine_map<(d0)->(d0)>},
+    %output: !toutput {bufferization.writable = true,
+                       bufferization.buffer_layout =
+                           affine_map<(d0,d1,d2,d3)->(d0,d1,d2,d3)>,
+                       bufferization.access = "write"}) -> !toutput
+  // This requests a C-compatible interface to be emitted for the function
+  // when translating to LLVM IR.
+  attributes { llvm.emit_c_interface }
+{
+  // Bias. Using a named Linalg operation for brevity.
+  %bias_init = tensor.empty() : !toutput
+  %biased = linalg.broadcast ins(%bias : !tbias)
+    outs(%bias_init : !toutput) dimensions = [0, 1, 2]
+
+  // Convolution proper. While Linalg has named operations for 2D convolutions,
+  // the one in the Halide example has an uncommon order of filter dimensions
+  // and is not supported. It also takes the fitler as first argument. This
+  // code recreates it faithfully using the generic form.
+  %convolved = linalg.generic {
+    iterator_types = ["parallel", "parallel", "parallel", "parallel",
+                      "reduction", "reduction", "reduction"],
+    indexing_maps = [
+      affine_map<(n, y, x, c, rz, ry, rx) -> (rx, rz, ry, c)>,
+      affine_map<(n, y, x, c, rz, ry, rx) -> (n, y+rz, x+ry, rx)>,
+      affine_map<(n, y, x, c, rz, ry, rx) -> (n, y, x, c)>
+    ]
+  } ins(%filter, %input: !tfilter, !tinput) outs(%biased : !toutput) {
+  ^bb0(%in: f32, %f: f32, %b: f32):
+    // Note the fastmath attributes that allow operations to be recombined into
+    //   %0 = math.fma %in, %f, %b : f32
+    // later on and to reorder reductions.
+    %m1 = arith.mulf %in, %f  {fastmath = #arith.fastmath<fast>} : f32
+    %0 = arith.addf %b, %m1  {fastmath = #arith.fastmath<fast>} : f32
+    linalg.yield %0 : f32
+  } -> !toutput
+
+  // ReLU is just a max(0, x).
+  %c0 = arith.constant 0.0 : f32
+  %relued = linalg.generic {
+    iterator_types = ["parallel", "parallel", "parallel", "parallel"],
+    indexing_maps = [
+      affine_map<(d0, d1, d2, d3) -> ()>,
+      affine_map<(d0, d1, d2, d3) -> (d0, d1, d2, d3)>,
+      affine_map<(d0, d1, d2, d3) -> (d0, d1, d2, d3)>
+    ]
+  } ins(%c0, %convolved : f32, !toutput)
+    outs(%output : !toutput) {
+  ^bb0(%cst: f32, %in: f32, %out: f32):
+    %0 = llvm.intr.maxnum(%cst, %in) : (f32, f32) -> f32
+    linalg.yield %0 : f32
+  } -> !toutput
+
+  return %relued : !toutput
+}
+
+// Module containing the transformation script to be applied. The attribute
+// is required to correctly verify the use of named (macro-like) sequences.
+module attributes { transform.with_named_sequence } {
+  // Apply transformations in a sequence to recreate the following Halide
+  // schedule:
+  //
+  //   Var co, ci, xo, xi;
+  //   relu.split(c, co, ci, vec * tile_w)
+  //       .split(x, xo, xi, tile_h)
+  //       .reorder(ci, xi, xo, y, n, co)
+  //       .vectorize(ci, vec)
+  //       .unroll(ci)
+  //       .unroll(xi);
+  //   conv.compute_at(relu, xo)
+  //       .vectorize(c, vec)
+  //       .unroll(c)
+  //       .unroll(x)
+  //       .unroll(y)
+  //       .update()
+  //       .reorder(c, x, y, r.x, r.y, r.z, n)
+  //       .vectorize(c, vec)
+  //       .unroll(c)
+  //       .unroll(x)
+  //       .unroll(y)
+  //       .unroll(r.x, 2);
+  //
+  // where tile_w = 4, tile_h = 5, vec = 16. Note that unroll(y) and unroll(r.x)
+  // have no effect on the Halide IR as of 294f80c49bf3bb8582446613c25fcce03b82.
+  // Also note that the order of dimensions in Halide is inverted, e.g., co and
+  // n are the outermost loops in the respective reorder directives.
+  transform.named_sequence @__transform_main(
+  // This argument will point to the top-level module.
+      %arg0: !transform.any_op) {
+
+    // 1. Find the operations we are going to transform usnig their names. This
+    // is a simplistic approach that works when there are few operations in the
+    // IR to be transformed. More complex scenarios should rely on operations
+    // with `transform.match` prefix that are out of scope for this chapter.
+    %bias = transform.structured.match ops{["linalg.broadcast"]} in %arg0
+      : (!transform.any_op) -> !transform.any_op
+    %generics = transform.structured.match ops{["linalg.generic"]} in %arg0
+      : (!transform.any_op) -> !transform.any_op
+    %conv, %relu = transform.split_handle %generics
+      : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+
+    // 2. Initial tiling to start producing the loop structure. Note that the
+    // linalg.generic operation has the implicit loop order (n, y, x, c). Since
+    // the desired order of dimensions is (co, n, y, xo, xi, ci), we first tile
+    // only the c dimension to materialize the outermost co loop, and then tile
+    // the other dimensions since they are already in the expected order. Tiling
+    // by 1 produces the loop that iterates along the entire dimension. Tiling
+    // by 0 does not produce a loop. The size 64 is chosen as tiling by 4*16
+    // where 16 is the AVX512 vector length. Note that structured tiling doesn't
+    // remove the dimensions that became trivial (unit size) so the resulting
+    // sturucture is technically (co, no=n, yo=y, xo, [ni=1, yi=1, xi, ci])
+    // where brackets indicate implicit loops of the `linalg.generic` operation
+    // inside the loops produced by tiling.
+    //
+    //                                                             [n  y  x  c]
+    %relu2, %co = transform.structured.tile_using_forall %relu
+                                                        tile_sizes [0, 0, 0, 64]
+      : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+    %relu3, %n_y_xo = transform.structured.tile_using_forall %relu2
+                                                        tile_sizes [1, 1, 5, 0]
+      : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+
+    // Compute_at is actually fusion into the given loop (given that we start
+    // with totally fissioned form, Halide starts with a fused form by reusing
+    // the loop iterators).
+    %conv2, %co2 = transform.structured.fuse_into_containing_op %conv into %co
+      : (!transform.any_op, !transform.any_op)
+      -> (!transform.any_op, !transform.any_op)
+    %conv3, %n_y_xo2 = transform.structured.fuse_into_containing_op %conv2
+      into %n_y_xo
+      : (!transform.any_op, !transform.any_op)
+      -> (!transform.any_op, !transform.any_op)
+
+    // Also fuse the bias that we represent as a separate operation and Halide
+    // represents as the "pure" (as opposed to "update") part of the conv
+    // expression. Note that fusion consumes both handles and produces new
+    // handles for chaining purposes.
+    %bias2, %co3 = transform.structured.fuse_into_containing_op %bias into %co2
+      : (!transform.any_op, !transform.any_op)
+      -> (!transform.any_op, !transform.any_op)
+    %bias3, %n_y_xo3 = transform.structured.fuse_into_containing_op %bias2
+      into %n_y_xo2
+      : (!transform.any_op, !transform.any_op)
+      -> (!transform.any_op, !transform.any_op)
+
+    // Clean up the result of fusion, which mechanically duplicates the producer
+    // operation in the consumer loop without removing the original operation.
+    // The original operation is now "dead": it has no uses and no side effects
+    // so it can be removed by dead-code elimination (DCE) that runs as part of
+    // pattern rewriting. The transform dialect allows to apply a combination
+    // of named pattern sets, exposed as operations, in one sweep to an
+    // isolated-from-above container payload operation. Note that we don't
+    // actually need any patterns for DCE to run, just trigger the rewriting.
+    //
+    // This step is optional. The transformation can continue without it and
+    // produce the same final IR, but makes it easier to manually examine the
+    // intermediate stages.
+    %f00 = transform.structured.match ops{["func.func"]} in %arg0
+      : (!transform.any_op) -> !transform.any_op
+    transform.apply_patterns to %f00 {
+    } : !transform.any_op
+
+    // The loop reordering requested for the convolution operation requires
+    // putting reduction loops (r.z, r.y. r.x) before the "inner" loops xi, ci.
+    // The "inner" loops are still implicit as part of the linalg.generic
+    // operation, and we need to materialize reduction loops around it by tiling
+    // with size 1. Since we are producing reduction loops, we indicate that we
+    // are tiling a reduction and request a sequential `scf.for` loops (parallel
+    // reductions are supported by `scf.forall`, but we don't need those here).
+    //
+    // This transform operation is more capable than merely producing
+    // (reduction) loops: the transformed code performs `tile_size` partial
+    // reductions of `N / tile_size` elements, potentially in parallel by
+    // changing the dimension kind of the structured operation inside the loop,
+    // and then performs a final reduction of these partial results by producing
+    // a new “combiner” structured operation after the loops. In our case,
+    // tile_size = 1 along all dimensions, so the reduction is entirely
+    // performed by the generated loops. The combiner structured operation is
+    // still produced and adds up the reduction result with the initial value.
+    %red_fill, %conv4, %combining, %rz_ry_rx
+    = transform.structured.tile_reduction_using_for %conv3 by
+    //            n  y  x  c  rz ry rx
+      tile_sizes=[0, 0, 0, 0, 1, 1, 1]
+      : (!transform.any_op)
+      -> (!transform.any_op, !transform.any_op, !transform.any_op,
+          !transform.any_op)
+
+    // At this point, the inner Linalg operations have implicit iteration spaces
+    // of 5x64 size, with some additional unit-size dimensions. Completely
+    // replicating Halide schedule would require materializing the loops with
+    // 5 and 4 iterations, respectively, unrolling those loops and marking the
+    // remaining 16-point iteration space for vectorization.
+    //
+    // This is unnecessary in MLIR that supports multi-dimensional vectors,
+    // which will be decomposed into target-specific sizes during the lowering.
+    // Therefore, this schedule stops here.
+
+    // Transform the named broadcast operation used for bias into the generic
+    // form before vectorization to prevent special cases from kicking in.
+    transform.structured.generalize %bias3
+      : (!transform.any_op) -> !transform.any_op
+
+    // Use the named macro to perform most of the lowering.
+    transform.include @lower failures(propagate) (%arg0)
+      : (!transform.any_op) -> ()
+    transform.yield
+  }
+
+  // Named sequence of transformations is a macro-like object that can be
+  // included from another place in the transform dialect, but doesn't allow for
+  // recursion. This can be reused in other scenarios.
+  transform.named_sequence @lower(
+      %arg0: !transform.any_op {transform.consumed}) {
+    %f00 = transform.structured.match ops{["func.func"]} in %arg0
+      : (!transform.any_op) -> !transform.any_op
+
+    // Simplify the code as tiling and fusion may have produced a lot of
+    // operations computing tensor subsets and loop ranges, some of which may be
+    // duplicated or excessively complex. Simplification involving
+    // canonicalization, common subexpression elimination, loop invariant code
+    // motion and various rewrite patterns can be applied directly from the
+    // transform dialect. Furthermore, an arbitrary combination of rewrite
+    // patterns can be applied in one sweep to a given scope, a functionality
+    // that cannot be achieved with conventional compiler passes that apply each
+    // group of patterns separately (at least without creating a new pass for
+    // each combination of pattern groups).
+    transform.apply_patterns to %f00 {
+      transform.apply_patterns.canonicalization
+      transform.apply_patterns.linalg.tiling_canonicalization
+    } : !transform.any_op
+    transform.apply_cse to %f00 : !transform.any_op
+    %all_loops = transform.structured.match interface{LoopLikeInterface}
+      in %arg0
+      : (!transform.any_op) -> !transform.any_op
+    transform.apply_licm to %all_loops : !transform.any_op
+
+    // Tiling-by-one as a way of materializing loops produced operations
+    // processing 4+D types where only a handful of dimension isn’t unit-sized,
+    // e.g., tensor<1x1x1x5x64xf32> where 5 and 64 are tile sizes. Remove such
+    // unit dimensions before vectorization, for clarity.
+    transform.apply_patterns to %f00 {
+      transform.apply_patterns.linalg.fold_unit_extent_dims_via_reshapes
+    } : !transform.any_op
+
+    // Vectorize the remaining non-unit dimensions in structured operations.
+    // This essentially rewrites operations on `tensor<5x64xf32>` into
+    // operations on `vector<5x64xf32>`. Further lowering in MLIR and LLVM will
+    // decompose this into a sequence of operations on single-dimensional
+    // vectors of the platform-relevant size, e.g., `vector<16xf32>` for AVX512.
+    // High-level vector primitives, such as `vector.transpose` and
+    // `vector.broadcast` can be introduced at this stage. They will be later
+    // lowered to sequences of lower-level primitives such as `vector.shuffle`
+    // depending on the selected lowering strategy.
+    %fv = transform.structured.vectorize_children_and_apply_patterns %f00
+      : (!transform.any_op) -> !transform.any_op
+
+    // Vectorization may have created new opportunities for cleanups. In
+    // particular, tensor subsetting operations can be composed with vector
+    // operations, and vector transfer (multi-dimensional load/store) operations
+    // can be recombined and hoisted out of loops.
+    transform.apply_patterns to %fv {
+      transform.apply_patterns.canonicalization
+      transform.apply_patterns.tensor.fold_tensor_subset_ops_into_vector_transfers
+    } : !transform.any_op
+    transform.apply_cse to %fv : !transform.any_op
+    transform.structured.hoist_redundant_vector_transfers %fv
+      : (!transform.any_op) -> !transform.any_op
+
+    // Apply bufferization that rewrites the remaining operations on tensors
+    // as operations on structured buffer (memref) types, including the function
+    // API. MLIR bufferization uses destination-passing style meaning that a
+    // buffer is shared between one of the operation's operands and its result.
+    //
+    // Since bufferization rewrites function signatures, it is applied as a
+    // module-wise transformation. Therefore, it invalidates all previously
+    // defined handles. Bufferization is usually a late step in the
+    // transformation process, so invalidation is not an issue. However, if
+    // other transformations, such as loop unrolling, are required after
+    // bufferization, new handles should be produced using the match operations.
+    //
+    // One-shot bufferization itself does not produce buffer deallocations,
+    // which may lead to leaks. So we have to run the buffer deallocation pass
+    // pipeline to avoid them. Note that the transform dialect seamlessly runs
+    // named passes and pass pipelines: if desired, one could replace complex
+    // --pass-pipeline expressions with operations. Note that we apply the
+    // pipeline to functions rather than entire module to avoid running it
+    // on the transform IR that is contained in the module.
+    %arg1 = transform.bufferization.one_shot_bufferize %arg0 {
+      bufferize_function_boundaries = true,
+      function_boundary_type_conversion = 1 : i32 }
+      : (!transform.any_op) -> !transform.any_op
+    %f = transform.structured.match ops{["func.func"]} in %arg1
+      : (!transform.any_op) -> !transform.any_op
+    transform.apply_registered_pass "buffer-deallocation-pipeline" to %f
+      : (!transform.any_op) -> !transform.any_op
+
+    // Apply general canonicalization and CSE to each function after
+    // bufferization as new simplification opportunities may have appeared.
+    %fb = transform.structured.match ops{["func.func"]} in %arg1
+      : (!transform.any_op) -> !transform.any_op
+    transform.apply_patterns to %fb {
+      transform.apply_patterns.canonicalization
+    } : !transform.any_op
+    transform.apply_cse to %fb : !transform.any_op
+
+    // Lower complex, multidimensional vector operations into simpler
+    // primitives. This particular selection of the pattern groups corresponds
+    // to vector dialect operations present in the payload IR at this stage.
+    // Many of these groups can be parameterized to use different strategies or
+    // lower-level primitives offering performance trade-offs. In this case, we
+    // are selecting the simplest strategies.
+    transform.apply_patterns to %fb {
+      transform.apply_patterns.vector.lower_contraction
+        lowering_strategy = parallelarith
+      transform.apply_patterns.vector.lower_transfer
+        max_transfer_rank = 1
+      transform.apply_patterns.vector.lower_transpose
+        lowering_strategy = eltwise
+      transform.apply_patterns.vector.lower_shape_cast
+    } : !transform.any_op
+
+    // These patterns apply in a separate sweep to avoid transfer-to-scf
+    // patterns overlap with lower-transfer patterns as they apply to the same
+    // kind of operations. These patterns may produce local allocations to act
+    // as temporary caches deep inside loops, which could lead to catastrophic
+    // performance. Such allocations are moved onto the stack and hoisted from
+    // all the surrounding loops.
+    transform.apply_patterns to %fb {
+      transform.apply_patterns.vector.transfer_to_scf
+      transform.apply_patterns.memref.alloc_to_alloca
+      } : !transform.any_op
+    transform.bufferization.buffer_loop_hoisting %fb : !transform.any_op
+
+    // A final round of cleanups additionally includes patterns to simplify
+    // buffer aliasing operations that may have been introduced during
+    // bufferization and could result in excessively complex address
+    // computation.
+    transform.apply_patterns to %fb {
+      transform.apply_patterns.memref.fold_memref_alias_ops
+      transform.apply_patterns.canonicalization
+    } : !transform.any_op
+    transform.apply_cse to %fb : !transform.any_op
+
+    transform.yield
+  }
+}
+
+// The core computation, at the LLVM dialect level, must correspond to five
+// immediately adjacent fma on vector<64xf32>.
+"#,
+            custom: r#"#map = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> (d6, d4, d5, d3)>
+#map1 = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> (d0, d1 + d4, d2 + d5, d6)>
+#map2 = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> (d0, d1, d2, d3)>
+#map3 = affine_map<(d0, d1, d2, d3) -> ()>
+#map4 = affine_map<(d0, d1, d2, d3) -> (d0, d1, d2, d3)>
+module {
+  func.func @conv(%arg0: tensor<5x82x102x128xf32> {bufferization.access = "read", bufferization.buffer_layout = #map4, bufferization.writable = false}, %arg1: tensor<128x3x3x128xf32> {bufferization.access = "read", bufferization.buffer_layout = #map4, bufferization.writable = false}, %arg2: tensor<128xf32> {bufferization.access = "read", bufferization.buffer_layout = affine_map<(d0) -> (d0)>, bufferization.writable = false}, %arg3: tensor<5x80x100x128xf32> {bufferization.access = "write", bufferization.buffer_layout = #map4, bufferization.writable = true}) -> tensor<5x80x100x128xf32> attributes {llvm.emit_c_interface} {
+    %0 = tensor.empty() : tensor<5x80x100x128xf32>
+    %broadcasted = linalg.broadcast ins(%arg2 : tensor<128xf32>) outs(%0 : tensor<5x80x100x128xf32>) dimensions = [0, 1, 2] 
+    %1 = linalg.generic {indexing_maps = [#map, #map1, #map2], iterator_types = ["parallel", "parallel", "parallel", "parallel", "reduction", "reduction", "reduction"]} ins(%arg1, %arg0 : tensor<128x3x3x128xf32>, tensor<5x82x102x128xf32>) outs(%broadcasted : tensor<5x80x100x128xf32>) {
+    ^bb0(%in: f32, %in_0: f32, %out: f32):
+      %3 = arith.mulf %in, %in_0 fastmath<fast> : f32
+      %4 = arith.addf %out, %3 fastmath<fast> : f32
+      linalg.yield %4 : f32
+    } -> tensor<5x80x100x128xf32>
+    %cst = arith.constant 0.000000e+00 : f32
+    %2 = linalg.generic {indexing_maps = [#map3, #map4, #map4], iterator_types = ["parallel", "parallel", "parallel", "parallel"]} ins(%cst, %1 : f32, tensor<5x80x100x128xf32>) outs(%arg3 : tensor<5x80x100x128xf32>) {
+    ^bb0(%in: f32, %in_0: f32, %out: f32):
+      %3 = llvm.intr.maxnum(%in, %in_0) : (f32, f32) -> f32
+      linalg.yield %3 : f32
+    } -> tensor<5x80x100x128xf32>
+    return %2 : tensor<5x80x100x128xf32>
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op) {
+      %0 = transform.structured.match ops{["linalg.broadcast"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %1 = transform.structured.match ops{["linalg.generic"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %2:2 = transform.split_handle %1 : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %tiled_op, %forall_op = transform.structured.tile_using_forall %2#1 tile_sizes [0, 0, 0, 64] : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %tiled_op_0, %forall_op_1 = transform.structured.tile_using_forall %tiled_op tile_sizes [1, 1, 5, 0] : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %fused_op, %new_containing_op = transform.structured.fuse_into_containing_op %2#0 into %forall_op : (!transform.any_op, !transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %fused_op_2, %new_containing_op_3 = transform.structured.fuse_into_containing_op %fused_op into %forall_op_1 : (!transform.any_op, !transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %fused_op_4, %new_containing_op_5 = transform.structured.fuse_into_containing_op %0 into %new_containing_op : (!transform.any_op, !transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %fused_op_6, %new_containing_op_7 = transform.structured.fuse_into_containing_op %fused_op_4 into %new_containing_op_3 : (!transform.any_op, !transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %3 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      transform.apply_patterns to %3 {
+      } : !transform.any_op
+      %fill_op, %split_op, %combining_op, %for_op = transform.structured.tile_reduction_using_for %fused_op_2 by tile_sizes = [0, 0, 0, 0, 1, 1, 1] : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op)
+      %4 = transform.structured.generalize %fused_op_6 : (!transform.any_op) -> !transform.any_op
+      transform.include @lower failures(propagate) (%arg0) : (!transform.any_op) -> ()
+      transform.yield 
+    }
+    transform.named_sequence @lower(%arg0: !transform.any_op {transform.consumed}) {
+      %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      transform.apply_patterns to %0 {
+        transform.apply_patterns.canonicalization
+        transform.apply_patterns.linalg.tiling_canonicalization
+      } : !transform.any_op
+      transform.apply_cse to %0 : !transform.any_op
+      %1 = transform.structured.match interface{LoopLikeInterface} in %arg0 : (!transform.any_op) -> !transform.any_op
+      transform.apply_licm to %1 : !transform.any_op
+      transform.apply_patterns to %0 {
+        transform.apply_patterns.linalg.fold_unit_extent_dims_via_reshapes
+      } : !transform.any_op
+      %2 = transform.structured.vectorize_children_and_apply_patterns %0 : (!transform.any_op) -> !transform.any_op
+      transform.apply_patterns to %2 {
+        transform.apply_patterns.canonicalization
+        transform.apply_patterns.tensor.fold_tensor_subset_ops_into_vector_transfers
+      } : !transform.any_op
+      transform.apply_cse to %2 : !transform.any_op
+      %3 = transform.structured.hoist_redundant_vector_transfers %2 : (!transform.any_op) -> !transform.any_op
+      %4 = transform.bufferization.one_shot_bufferize layout{IdentityLayoutMap} %arg0 {bufferize_function_boundaries = true} : (!transform.any_op) -> !transform.any_op
+      %5 = transform.structured.match ops{["func.func"]} in %4 : (!transform.any_op) -> !transform.any_op
+      %6 = transform.apply_registered_pass "buffer-deallocation-pipeline" to %5 : (!transform.any_op) -> !transform.any_op
+      %7 = transform.structured.match ops{["func.func"]} in %4 : (!transform.any_op) -> !transform.any_op
+      transform.apply_patterns to %7 {
+        transform.apply_patterns.canonicalization
+      } : !transform.any_op
+      transform.apply_cse to %7 : !transform.any_op
+      transform.apply_patterns to %7 {
+        transform.apply_patterns.vector.lower_contraction lowering_strategy = parallelarith
+        transform.apply_patterns.vector.lower_transfer
+        transform.apply_patterns.vector.lower_transpose
+        transform.apply_patterns.vector.lower_shape_cast
+      } : !transform.any_op
+      transform.apply_patterns to %7 {
+        transform.apply_patterns.vector.transfer_to_scf
+        transform.apply_patterns.memref.alloc_to_alloca
+      } : !transform.any_op
+      transform.bufferization.buffer_loop_hoisting %7 : !transform.any_op
+      transform.apply_patterns to %7 {
+        transform.apply_patterns.memref.fold_memref_alias_ops
+        transform.apply_patterns.canonicalization
+      } : !transform.any_op
+      transform.apply_cse to %7 : !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> (d6, d4, d5, d3)>
+#map1 = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> (d0, d1 + d4, d2 + d5, d6)>
+#map2 = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> (d0, d1, d2, d3)>
+#map3 = affine_map<(d0, d1, d2, d3) -> ()>
+#map4 = affine_map<(d0, d1, d2, d3) -> (d0, d1, d2, d3)>
+#map5 = affine_map<(d0) -> (d0)>
+"builtin.module"() ({
+  "func.func"() <{arg_attrs = [{bufferization.access = "read", bufferization.buffer_layout = #map4, bufferization.writable = false}, {bufferization.access = "read", bufferization.buffer_layout = #map4, bufferization.writable = false}, {bufferization.access = "read", bufferization.buffer_layout = #map5, bufferization.writable = false}, {bufferization.access = "write", bufferization.buffer_layout = #map4, bufferization.writable = true}], function_type = (tensor<5x82x102x128xf32>, tensor<128x3x3x128xf32>, tensor<128xf32>, tensor<5x80x100x128xf32>) -> tensor<5x80x100x128xf32>, sym_name = "conv"}> ({
+  ^bb0(%arg2: tensor<5x82x102x128xf32>, %arg3: tensor<128x3x3x128xf32>, %arg4: tensor<128xf32>, %arg5: tensor<5x80x100x128xf32>):
+    %20 = "tensor.empty"() : () -> tensor<5x80x100x128xf32>
+    %21 = "linalg.broadcast"(%arg4, %20) <{dimensions = array<i64: 0, 1, 2>}> ({
+    ^bb0(%arg12: f32, %arg13: f32):
+      "linalg.yield"(%arg12) : (f32) -> ()
+    }) : (tensor<128xf32>, tensor<5x80x100x128xf32>) -> tensor<5x80x100x128xf32>
+    %22 = "linalg.generic"(%arg3, %arg2, %21) <{indexing_maps = [#map, #map1, #map2], iterator_types = [#linalg.iterator_type<parallel>, #linalg.iterator_type<parallel>, #linalg.iterator_type<parallel>, #linalg.iterator_type<parallel>, #linalg.iterator_type<reduction>, #linalg.iterator_type<reduction>, #linalg.iterator_type<reduction>], operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg9: f32, %arg10: f32, %arg11: f32):
+      %26 = "arith.mulf"(%arg9, %arg10) <{fastmath = #arith.fastmath<fast>}> : (f32, f32) -> f32
+      %27 = "arith.addf"(%arg11, %26) <{fastmath = #arith.fastmath<fast>}> : (f32, f32) -> f32
+      "linalg.yield"(%27) : (f32) -> ()
+    }) : (tensor<128x3x3x128xf32>, tensor<5x82x102x128xf32>, tensor<5x80x100x128xf32>) -> tensor<5x80x100x128xf32>
+    %23 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+    %24 = "linalg.generic"(%23, %22, %arg5) <{indexing_maps = [#map3, #map4, #map4], iterator_types = [#linalg.iterator_type<parallel>, #linalg.iterator_type<parallel>, #linalg.iterator_type<parallel>, #linalg.iterator_type<parallel>], operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg6: f32, %arg7: f32, %arg8: f32):
+      %25 = "llvm.intr.maxnum"(%arg6, %arg7) <{fastmathFlags = #llvm.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%25) : (f32) -> ()
+    }) : (f32, tensor<5x80x100x128xf32>, tensor<5x80x100x128xf32>) -> tensor<5x80x100x128xf32>
+    "func.return"(%24) : (tensor<5x80x100x128xf32>) -> ()
+  }) {llvm.emit_c_interface} : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg1: !transform.any_op):
+      %8 = "transform.structured.match"(%arg1) <{ops = ["linalg.broadcast"]}> : (!transform.any_op) -> !transform.any_op
+      %9 = "transform.structured.match"(%arg1) <{ops = ["linalg.generic"]}> : (!transform.any_op) -> !transform.any_op
+      %10:2 = "transform.split_handle"(%9) <{fail_on_payload_too_small = true, pass_through_empty_handle = true}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %11:2 = "transform.structured.tile_using_forall"(%10#1) <{operandSegmentSizes = array<i32: 1, 0, 0, 0, 0>, static_tile_sizes = array<i64: 0, 0, 0, 64>}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %12:2 = "transform.structured.tile_using_forall"(%11#0) <{operandSegmentSizes = array<i32: 1, 0, 0, 0, 0>, static_tile_sizes = array<i64: 1, 1, 5, 0>}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %13:2 = "transform.structured.fuse_into_containing_op"(%10#0, %11#1) : (!transform.any_op, !transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %14:2 = "transform.structured.fuse_into_containing_op"(%13#0, %12#1) : (!transform.any_op, !transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %15:2 = "transform.structured.fuse_into_containing_op"(%8, %13#1) : (!transform.any_op, !transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %16:2 = "transform.structured.fuse_into_containing_op"(%15#0, %14#1) : (!transform.any_op, !transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %17 = "transform.structured.match"(%arg1) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.any_op
+      "transform.apply_patterns"(%17) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+      ^bb0:
+      }) : (!transform.any_op) -> ()
+      %18:4 = "transform.structured.tile_reduction_using_for"(%14#0) <{reduction_dims = [], tile_sizes = [0, 0, 0, 0, 1, 1, 1]}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op)
+      %19 = "transform.structured.generalize"(%16#0) : (!transform.any_op) -> !transform.any_op
+      "transform.include"(%arg1) <{failure_propagation_mode = 1 : i32, target = @lower}> : (!transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+    "transform.named_sequence"() <{arg_attrs = [{transform.consumed}], function_type = (!transform.any_op) -> (), sym_name = "lower"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.any_op
+      "transform.apply_patterns"(%0) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.canonicalization"() : () -> ()
+        "transform.apply_patterns.linalg.tiling_canonicalization"() : () -> ()
+      }) : (!transform.any_op) -> ()
+      "transform.apply_cse"(%0) : (!transform.any_op) -> ()
+      %1 = "transform.structured.match"(%arg0) <{interface = 2 : i32}> : (!transform.any_op) -> !transform.any_op
+      "transform.apply_licm"(%1) : (!transform.any_op) -> ()
+      "transform.apply_patterns"(%0) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.linalg.fold_unit_extent_dims_via_reshapes"() : () -> ()
+      }) : (!transform.any_op) -> ()
+      %2 = "transform.structured.vectorize_children_and_apply_patterns"(%0) : (!transform.any_op) -> !transform.any_op
+      "transform.apply_patterns"(%2) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.canonicalization"() : () -> ()
+        "transform.apply_patterns.tensor.fold_tensor_subset_ops_into_vector_transfers"() : () -> ()
+      }) : (!transform.any_op) -> ()
+      "transform.apply_cse"(%2) : (!transform.any_op) -> ()
+      %3 = "transform.structured.hoist_redundant_vector_transfers"(%2) : (!transform.any_op) -> !transform.any_op
+      %4 = "transform.bufferization.one_shot_bufferize"(%arg0) <{allow_return_allocs_from_loops = false, allow_unknown_ops = false, bufferize_function_boundaries = true, check_parallel_regions = true, dump_alias_sets = false, function_boundary_type_conversion = 1 : i32, memcpy_op = "memref.copy", print_conflicts = false, test_analysis_only = false}> : (!transform.any_op) -> !transform.any_op
+      %5 = "transform.structured.match"(%4) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.any_op
+      %6 = "transform.apply_registered_pass"(%5) <{options = {}, pass_name = "buffer-deallocation-pipeline"}> : (!transform.any_op) -> !transform.any_op
+      %7 = "transform.structured.match"(%4) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.any_op
+      "transform.apply_patterns"(%7) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.canonicalization"() : () -> ()
+      }) : (!transform.any_op) -> ()
+      "transform.apply_cse"(%7) : (!transform.any_op) -> ()
+      "transform.apply_patterns"(%7) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.vector.lower_contraction"() <{lowering_strategy = 3 : i32}> : () -> ()
+        "transform.apply_patterns.vector.lower_transfer"() <{max_transfer_rank = 1 : i64}> : () -> ()
+        "transform.apply_patterns.vector.lower_transpose"() <{avx2_lowering_strategy = false, lowering_strategy = 0 : i32}> : () -> ()
+        "transform.apply_patterns.vector.lower_shape_cast"() : () -> ()
+      }) : (!transform.any_op) -> ()
+      "transform.apply_patterns"(%7) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.vector.transfer_to_scf"() <{full_unroll = false, max_transfer_rank = 1 : i64}> : () -> ()
+        "transform.apply_patterns.memref.alloc_to_alloca"() : () -> ()
+      }) : (!transform.any_op) -> ()
+      "transform.bufferization.buffer_loop_hoisting"(%7) : (!transform.any_op) -> ()
+      "transform.apply_patterns"(%7) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.memref.fold_memref_alias_ops"() : () -> ()
+        "transform.apply_patterns.canonicalization"() : () -> ()
+      }) : (!transform.any_op) -> ()
+      "transform.apply_cse"(%7) : (!transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_1 {
+            input: r#"module attributes { transform.with_named_sequence } {
+  transform.named_sequence @_reduce_leading_trailing(%entry: !transform.any_op {transform.readonly})
+      -> (!transform.any_op) {
+    %c1 = transform.param.constant 1 : i64 -> !transform.param<i64>
+
+    transform.match.structured %entry : !transform.any_op {
+    ^bb0(%struct: !transform.any_op):
+      transform.match.structured.dim %struct[all] {parallel} : !transform.any_op
+      transform.match.structured.input %struct[all] {projected_permutation} : !transform.any_op
+      transform.match.structured.init %struct[all] {permutation} : !transform.any_op
+      %ni = transform.match.structured.num_inits %struct : (!transform.any_op) -> !transform.param<i64>
+      transform.match.param.cmpi eq %ni, %c1 : !transform.param<i64>
+    }
+    transform.yield %entry : !transform.any_op
+  }
+
+  transform.named_sequence @fill_reduce_leading_trailing(%entry: !transform.any_op {transform.readonly})
+      -> (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op,
+          !transform.param<i64>, !transform.param<i64>, !transform.param<i64>) {
+    %c1 = transform.param.constant 1 : i64 -> !transform.param<i64>
+    %c2 = transform.param.constant 2 : i64 -> !transform.param<i64>
+    %c4 = transform.param.constant 4 : i64 -> !transform.param<i64>
+
+    %rk, %dms, %bw, %operand_o, %init_v, %trailing_o = transform.match.structured failures(propagate) %entry
+        : (!transform.any_op) -> (!transform.param<i64>, !transform.param<i64>, !transform.param<i64>,
+                                  !transform.any_op, !transform.any_value, !transform.any_op) {
+    ^bb0(%struct: !transform.any_op):
+      %rank = transform.match.structured.rank %struct : (!transform.any_op) -> !transform.param<i64>
+      transform.match.param.cmpi ge %rank, %c2 : !transform.param<i64>
+      transform.match.param.cmpi le %rank, %c4 : !transform.param<i64>
+
+      transform.match.structured.dim %struct[-1] {reduction} : !transform.any_op
+      transform.match.structured.dim %struct[except(-1)] {parallel} : !transform.any_op
+      %dims = transform.match.structured.dim %struct[all] : (!transform.any_op) -> !transform.param<i64>
+
+      %n_inputs = transform.match.structured.num_inputs %struct : (!transform.any_op) -> !transform.param<i64>
+      %n_outputs = transform.match.structured.num_inits %struct : (!transform.any_op) -> !transform.param<i64>
+      transform.match.param.cmpi eq %n_inputs, %c1 : !transform.param<i64>
+      transform.match.param.cmpi eq %n_outputs, %c1 : !transform.param<i64>
+
+      transform.match.structured.input %struct[0] {projected_permutation} : !transform.any_op
+      transform.match.structured.init %struct[0] {projected_permutation} : !transform.any_op
+      %init = transform.match.structured.init %struct[0] : (!transform.any_op) -> !transform.any_value
+
+      // This danse is necessary to create an empty handle if there is no single
+      // user without failing the entire match
+      %trailing_optional = transform.sequence %struct : (!transform.any_op) -> !transform.any_op failures(suppress) {
+      ^bb0(%struct_inner: !transform.any_op):
+        %result = transform.match.structured failures(propagate) %struct_inner : (!transform.any_op) -> !transform.any_op {
+        ^bb0(%struct_inner_inner: !transform.any_op):
+          %result_inner = transform.match.structured.result %struct_inner_inner[0] {single} : (!transform.any_op) -> !transform.any_op
+          %trailing = transform.include @_reduce_leading_trailing failures(propagate) (%result_inner) : (!transform.any_op) -> !transform.any_op
+          transform.match.structured.yield %trailing : !transform.any_op
+        }
+        transform.yield %result: !transform.any_op
+      }
+
+      // Suppress errors as a way to implement optionality. We cannot suppress them in
+      // the include because it keeps matching after "get_defining_op" fails, which
+      // breaks the single-op precondition of the following ops. We don't want to
+      // propagate that failure though.
+      //
+      // Additionally, we cannot put the sequence inside the call because its first
+      // operand must be an operation handle (the verifier asserts!) and there is
+      // no such handle available there.
+      //
+      // TODO: extend the structured matching to gracefully handle empty handles
+      // or provide the suppress-errors-but-stop failure mode for includes to
+      // implement optionality.
+      %operand_optional = transform.sequence %struct : (!transform.any_op) -> !transform.any_op failures(suppress) {
+      ^bb0(%struct_inner: !transform.any_op):
+        %operand3 = transform.match.structured failures(propagate) %struct_inner : (!transform.any_op) -> !transform.any_op {
+        ^bb1(%struct_inner_inner: !transform.any_op):
+          %operand = transform.match.structured.input %struct_inner_inner[0] : (!transform.any_op) -> !transform.any_op
+          %operand2 = transform.include @_reduce_leading_trailing failures(propagate) (%operand) : (!transform.any_op) -> !transform.any_op
+          transform.match.structured.yield %operand2 : !transform.any_op
+        }
+        transform.yield %operand3 : !transform.any_op
+      }
+
+      %bitwidth = transform.match.structured.elemental_bitwidth %init : (!transform.any_value) -> !transform.param<i64>
+
+      transform.match.structured.body %struct { reduction_position = 0 } : !transform.any_op
+      transform.match.structured.yield %rank, %dims, %bitwidth, %operand_optional, %init, %trailing_optional
+        : !transform.param<i64>, !transform.param<i64>, !transform.param<i64>,
+          !transform.any_op, !transform.any_value, !transform.any_op
+    }
+
+    %init_o = transform.get_defining_op %init_v : (!transform.any_value) -> !transform.any_op
+    transform.match.operation_name %init_o ["linalg.fill"] : !transform.any_op
+
+    transform.yield %operand_o, %init_o, %entry, %trailing_o, %rk, %dms, %bw
+        : !transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op,
+          !transform.param<i64>, !transform.param<i64>, !transform.param<i64>
+  }
+
+  transform.named_sequence @print_reduce_leading_trailing(
+      %leading: !transform.any_op {transform.readonly},
+      %fill: !transform.any_op {transform.readonly},
+      %reduction: !transform.any_op {transform.readonly},
+      %trailing: !transform.any_op {transform.readonly},
+      %rank: !transform.param<i64> {transform.readonly},
+      %dims: !transform.param<i64> {transform.readonly},
+      %bitwidth: !transform.param<i64> {transform.readonly}) {
+    transform.debug.emit_remark_at %leading, "leading" : !transform.any_op
+    transform.debug.emit_remark_at %fill, "fill" : !transform.any_op
+    transform.debug.emit_remark_at %reduction, "reduction" : !transform.any_op
+    transform.debug.emit_remark_at %trailing, "trailing" : !transform.any_op
+    transform.debug.emit_param_as_remark %rank, "rank" at %reduction : !transform.param<i64>, !transform.any_op
+    transform.debug.emit_param_as_remark %dims, "dimensions" at %reduction : !transform.param<i64>, !transform.any_op
+    transform.debug.emit_param_as_remark %bitwidth, "bitwidth" at %reduction : !transform.param<i64>, !transform.any_op
+    transform.yield
+  }
+
+  transform.named_sequence @__transform_main(%root: !transform.any_op {transform.consumed}) {
+    transform.foreach_match in %root
+      @fill_reduce_leading_trailing -> @print_reduce_leading_trailing
+      : (!transform.any_op) -> !transform.any_op
+    transform.yield
+  }
+}
+
+!in_tensor_t = tensor<8x64xf32>
+!out_tensor_t = tensor<8xf32>
+
+func.func @eltwise_reduce(%arg : !in_tensor_t) -> (!out_tensor_t) {
+  %cst = arith.constant -0.000000e+00 : f32
+
+  %0 = tensor.empty() : !out_tensor_t
+  %1 = linalg.fill ins(%cst : f32) outs(%0 : !out_tensor_t) ->  !out_tensor_t
+  %2 = tensor.empty() : !in_tensor_t
+  %3 = linalg.generic {
+    indexing_maps = [affine_map<(d0, d1) -> (d0, d1)>,
+                     affine_map<(d0, d1) -> (d0, d1)>],
+    iterator_types = ["parallel", "parallel"]}
+    ins(%arg : !in_tensor_t) outs(%2 : !in_tensor_t) {
+    ^bb0(%arg3: f32, %arg4: f32):
+      %4 = arith.addf %arg3, %arg3 : f32
+      %5 = arith.addf %4, %4 : f32
+      linalg.yield %5 : f32
+    } -> !in_tensor_t
+
+  %6 = linalg.generic {
+    indexing_maps = [affine_map<(d0, d1) -> (d0, d1)>,
+                     affine_map<(d0, d1) -> (d0)>],
+    iterator_types = ["parallel", "reduction"]}
+    ins(%3 : !in_tensor_t) outs(%1 : !out_tensor_t) {
+      ^bb0(%arg3: f32, %arg4: f32):
+        %4 = arith.addf %arg3, %arg4 : f32
+        linalg.yield %4 : f32
+      } -> !out_tensor_t
+
+  return %6 : !out_tensor_t
+}
+
+func.func @reduce_eltwise(%arg : !in_tensor_t) -> (!out_tensor_t) {
+  %cst = arith.constant -0.000000e+00 : f32
+
+  %0 = tensor.empty() : !out_tensor_t
+  %1 = linalg.fill ins(%cst : f32) outs(%0 : !out_tensor_t) -> !out_tensor_t
+  %5 = linalg.generic {
+    indexing_maps = [affine_map<(d0, d1) -> (d0, d1)>,
+                     affine_map<(d0, d1) -> (d0)>],
+    iterator_types = ["parallel", "reduction"]}
+    ins(%arg : !in_tensor_t) outs(%1 : !out_tensor_t) {
+      ^bb0(%arg3: f32, %arg4: f32):
+        %4 = arith.addf %arg3, %arg4 : f32
+        linalg.yield %4 : f32
+      } -> !out_tensor_t
+
+  %6 = tensor.empty() : !out_tensor_t
+  %7 = linalg.generic {
+    indexing_maps = [affine_map<(d0) -> (d0)>,
+                     affine_map<(d0) -> (d0)>],
+    iterator_types = ["parallel"]}
+    ins(%5 : !out_tensor_t) outs(%6 : !out_tensor_t) {
+    ^bb0(%arg3: f32, %arg4: f32):
+      %4 = math.sqrt %arg3 : f32
+      linalg.yield %4 : f32
+    } -> !out_tensor_t
+  return %7 : !out_tensor_t
+}
+
+func.func @eltwise_reduce_eltwise(%arg : !in_tensor_t) -> (!out_tensor_t) {
+  %cst = arith.constant -0.000000e+00 : f32
+
+  %0 = tensor.empty() : !out_tensor_t
+  %1 = linalg.fill ins(%cst : f32) outs(%0 : !out_tensor_t) ->  !out_tensor_t
+  %2 = tensor.empty() : !in_tensor_t
+  %3 = linalg.generic {
+    indexing_maps = [affine_map<(d0, d1) -> (d0, d1)>,
+                     affine_map<(d0, d1) -> (d0, d1)>],
+    iterator_types = ["parallel", "parallel"]}
+    ins(%arg : !in_tensor_t) outs(%2 : !in_tensor_t) {
+    ^bb0(%arg3: f32, %arg4: f32):
+      %4 = arith.addf %arg3, %arg3 : f32
+      %5 = arith.addf %4, %4 : f32
+      linalg.yield %5 : f32
+    } -> !in_tensor_t
+
+  %6 = linalg.generic {
+    indexing_maps = [affine_map<(d0, d1) -> (d0, d1)>,
+                     affine_map<(d0, d1) -> (d0)>],
+    iterator_types = ["parallel", "reduction"]}
+    ins(%3 : !in_tensor_t) outs(%1 : !out_tensor_t) {
+      ^bb0(%arg3: f32, %arg4: f32):
+        %4 = arith.addf %arg3, %arg4 : f32
+        linalg.yield %4 : f32
+      } -> !out_tensor_t
+
+  %7 = tensor.empty() : !out_tensor_t
+  %8 = linalg.generic {
+    indexing_maps = [affine_map<(d0) -> (d0)>,
+                     affine_map<(d0) -> (d0)>],
+    iterator_types = ["parallel"]}
+    ins(%6 : !out_tensor_t) outs(%7 : !out_tensor_t) {
+    ^bb0(%arg3: f32, %arg4: f32):
+      %4 = math.sqrt %arg3 : f32
+      linalg.yield %4 : f32
+    } -> !out_tensor_t
+
+
+  return %8 : !out_tensor_t
+}
+
+func.func @eltwise_reduce_eltwise_swapped(%arg : !in_tensor_t) -> (!out_tensor_t) {
+  %cst = arith.constant -0.000000e+00 : f32
+
+  %2 = tensor.empty() : !in_tensor_t
+  %3 = linalg.generic {
+    indexing_maps = [affine_map<(d0, d1) -> (d0, d1)>,
+                     affine_map<(d0, d1) -> (d0, d1)>],
+    iterator_types = ["parallel", "parallel"]}
+    ins(%arg : !in_tensor_t) outs(%2 : !in_tensor_t) {
+    ^bb0(%arg3: f32, %arg4: f32):
+      %4 = arith.addf %arg3, %arg3 : f32
+      %5 = arith.addf %4, %4 : f32
+      linalg.yield %5 : f32
+    } -> !in_tensor_t
+
+  %0 = tensor.empty() : !out_tensor_t
+  %1 = linalg.fill ins(%cst : f32) outs(%0 : !out_tensor_t) ->  !out_tensor_t
+  %6 = linalg.generic {
+    indexing_maps = [affine_map<(d0, d1) -> (d0, d1)>,
+                     affine_map<(d0, d1) -> (d0)>],
+    iterator_types = ["parallel", "reduction"]}
+    ins(%3 : !in_tensor_t) outs(%1 : !out_tensor_t) {
+      ^bb0(%arg3: f32, %arg4: f32):
+        %4 = arith.addf %arg3, %arg4 : f32
+        linalg.yield %4 : f32
+      } -> !out_tensor_t
+
+  %7 = tensor.empty() : !out_tensor_t
+  %8 = linalg.generic {
+    indexing_maps = [affine_map<(d0) -> (d0)>,
+                     affine_map<(d0) -> (d0)>],
+    iterator_types = ["parallel"]}
+    ins(%6 : !out_tensor_t) outs(%7 : !out_tensor_t) {
+    ^bb0(%arg3: f32, %arg4: f32):
+      %4 = math.sqrt %arg3 : f32
+      linalg.yield %4 : f32
+    } -> !out_tensor_t
+
+
+  return %8 : !out_tensor_t
+}
+
+func.func @reduction_with_extra_op_in_func(%arg0: tensor<8x479xf32>, %arg1: tensor<32x32xf32>) -> (tensor<8xf32>, tensor<32xf32>) {
+  %cst = arith.constant 0.0 : f32
+  %empty = tensor.empty() : tensor<8xf32>
+  %fill = linalg.fill ins(%cst : f32) outs(%empty : tensor<8xf32>) -> tensor<8xf32>
+  %result = linalg.generic {
+    indexing_maps = [affine_map<(d0, d1) -> (d0, d1)>,
+                     affine_map<(d0, d1) -> (d0)>],
+    iterator_types = ["parallel", "reduction"]}
+    ins(%arg0 : tensor<8x479xf32>)
+    outs(%fill : tensor<8xf32>) {
+  ^bb0(%in: f32, %out: f32):
+    %6 = arith.addf %in, %out : f32
+    linalg.yield %6 : f32
+  } -> tensor<8xf32>
+
+  %empty2 = tensor.empty() : tensor<32xf32>
+  %fill2 = linalg.fill ins(%cst : f32) outs(%empty2 : tensor<32xf32>) -> tensor<32xf32>
+  return %result, %fill2 : tensor<8xf32>, tensor<32xf32>
+}
+"#,
+            custom: r#"#map = affine_map<(d0, d1) -> (d0, d1)>
+#map1 = affine_map<(d0, d1) -> (d0)>
+#map2 = affine_map<(d0) -> (d0)>
+module {
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @_reduce_leading_trailing(%arg0: !transform.any_op {transform.readonly}) -> !transform.any_op {
+      %0 = transform.param.constant 1 : i64 -> !transform.param<i64>
+      transform.match.structured %arg0 : !transform.any_op {
+      ^bb0(%arg1: !transform.any_op):
+        transform.match.structured.dim %arg1[all] {parallel} : !transform.any_op
+        transform.match.structured.input %arg1[all] {projected_permutation} : !transform.any_op
+        transform.match.structured.init %arg1[all] {permutation} : !transform.any_op
+        %1 = transform.match.structured.num_inits %arg1 : (!transform.any_op) -> !transform.param<i64>
+        transform.match.param.cmpi eq %1, %0 : !transform.param<i64>
+      }
+      transform.yield %arg0 : !transform.any_op
+    }
+    transform.named_sequence @fill_reduce_leading_trailing(%arg0: !transform.any_op {transform.readonly}) -> (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>) {
+      %0 = transform.param.constant 1 : i64 -> !transform.param<i64>
+      %1 = transform.param.constant 2 : i64 -> !transform.param<i64>
+      %2 = transform.param.constant 4 : i64 -> !transform.param<i64>
+      %3:6 = transform.match.structured failures(propagate) %arg0 : (!transform.any_op) -> (!transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.any_op, !transform.any_value, !transform.any_op) {
+      ^bb0(%arg1: !transform.any_op):
+        %5 = transform.match.structured.rank %arg1 : (!transform.any_op) -> !transform.param<i64>
+        transform.match.param.cmpi ge %5, %1 : !transform.param<i64>
+        transform.match.param.cmpi le %5, %2 : !transform.param<i64>
+        transform.match.structured.dim %arg1[-1] {reduction} : !transform.any_op
+        transform.match.structured.dim %arg1[except(-1)] {parallel} : !transform.any_op
+        %6 = transform.match.structured.dim %arg1[all] : (!transform.any_op) -> !transform.param<i64>
+        %7 = transform.match.structured.num_inputs %arg1 : (!transform.any_op) -> !transform.param<i64>
+        %8 = transform.match.structured.num_inits %arg1 : (!transform.any_op) -> !transform.param<i64>
+        transform.match.param.cmpi eq %7, %0 : !transform.param<i64>
+        transform.match.param.cmpi eq %8, %0 : !transform.param<i64>
+        transform.match.structured.input %arg1[0] {projected_permutation} : !transform.any_op
+        transform.match.structured.init %arg1[0] {projected_permutation} : !transform.any_op
+        %9 = transform.match.structured.init %arg1[0] : (!transform.any_op) -> !transform.any_value
+        %10 = transform.sequence %arg1 : !transform.any_op -> !transform.any_op failures(suppress) {
+        ^bb0(%arg2: !transform.any_op):
+          %13 = transform.match.structured failures(propagate) %arg2 : (!transform.any_op) -> !transform.any_op {
+          ^bb0(%arg3: !transform.any_op):
+            %14 = transform.match.structured.result %arg3[0] single : (!transform.any_op) -> !transform.any_op
+            %15 = transform.include @_reduce_leading_trailing failures(propagate) (%14) : (!transform.any_op) -> !transform.any_op
+            transform.match.structured.yield %15 : !transform.any_op
+          }
+          yield %13 : !transform.any_op
+        }
+        %11 = transform.sequence %arg1 : !transform.any_op -> !transform.any_op failures(suppress) {
+        ^bb0(%arg2: !transform.any_op):
+          %13 = transform.match.structured failures(propagate) %arg2 : (!transform.any_op) -> !transform.any_op {
+          ^bb0(%arg3: !transform.any_op):
+            %14 = transform.match.structured.input %arg3[0] : (!transform.any_op) -> !transform.any_op
+            %15 = transform.include @_reduce_leading_trailing failures(propagate) (%14) : (!transform.any_op) -> !transform.any_op
+            transform.match.structured.yield %15 : !transform.any_op
+          }
+          yield %13 : !transform.any_op
+        }
+        %12 = transform.match.structured.elemental_bitwidth %9 : (!transform.any_value) -> !transform.param<i64>
+        transform.match.structured.body %arg1 {reduction_position = 0 : i64} : !transform.any_op
+        transform.match.structured.yield %5, %6, %12, %11, %9, %10 : !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.any_op, !transform.any_value, !transform.any_op
+      }
+      %4 = transform.get_defining_op %3#4 : (!transform.any_value) -> !transform.any_op
+      transform.match.operation_name %4 ["linalg.fill"] : !transform.any_op
+      transform.yield %3#3, %4, %arg0, %3#5, %3#0, %3#1, %3#2 : !transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>
+    }
+    transform.named_sequence @print_reduce_leading_trailing(%arg0: !transform.any_op {transform.readonly}, %arg1: !transform.any_op {transform.readonly}, %arg2: !transform.any_op {transform.readonly}, %arg3: !transform.any_op {transform.readonly}, %arg4: !transform.param<i64> {transform.readonly}, %arg5: !transform.param<i64> {transform.readonly}, %arg6: !transform.param<i64> {transform.readonly}) {
+      transform.debug.emit_remark_at %arg0, "leading" : !transform.any_op
+      transform.debug.emit_remark_at %arg1, "fill" : !transform.any_op
+      transform.debug.emit_remark_at %arg2, "reduction" : !transform.any_op
+      transform.debug.emit_remark_at %arg3, "trailing" : !transform.any_op
+      transform.debug.emit_param_as_remark %arg4, "rank" at %arg2 : !transform.param<i64>, !transform.any_op
+      transform.debug.emit_param_as_remark %arg5, "dimensions" at %arg2 : !transform.param<i64>, !transform.any_op
+      transform.debug.emit_param_as_remark %arg6, "bitwidth" at %arg2 : !transform.param<i64>, !transform.any_op
+      transform.yield 
+    }
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.consumed}) {
+      %updated_root = transform.foreach_match in %arg0 
+          @fill_reduce_leading_trailing -> @print_reduce_leading_trailing : (!transform.any_op) -> !transform.any_op
+      transform.yield 
+    }
+  }
+  func.func @eltwise_reduce(%arg0: tensor<8x64xf32>) -> tensor<8xf32> {
+    %cst = arith.constant -0.000000e+00 : f32
+    %0 = tensor.empty() : tensor<8xf32>
+    %1 = linalg.fill ins(%cst : f32) outs(%0 : tensor<8xf32>) -> tensor<8xf32>
+    %2 = tensor.empty() : tensor<8x64xf32>
+    %3 = linalg.generic {indexing_maps = [#map, #map], iterator_types = ["parallel", "parallel"]} ins(%arg0 : tensor<8x64xf32>) outs(%2 : tensor<8x64xf32>) {
+    ^bb0(%in: f32, %out: f32):
+      %5 = arith.addf %in, %in : f32
+      %6 = arith.addf %5, %5 : f32
+      linalg.yield %6 : f32
+    } -> tensor<8x64xf32>
+    %4 = linalg.generic {indexing_maps = [#map, #map1], iterator_types = ["parallel", "reduction"]} ins(%3 : tensor<8x64xf32>) outs(%1 : tensor<8xf32>) {
+    ^bb0(%in: f32, %out: f32):
+      %5 = arith.addf %in, %out : f32
+      linalg.yield %5 : f32
+    } -> tensor<8xf32>
+    return %4 : tensor<8xf32>
+  }
+  func.func @reduce_eltwise(%arg0: tensor<8x64xf32>) -> tensor<8xf32> {
+    %cst = arith.constant -0.000000e+00 : f32
+    %0 = tensor.empty() : tensor<8xf32>
+    %1 = linalg.fill ins(%cst : f32) outs(%0 : tensor<8xf32>) -> tensor<8xf32>
+    %2 = linalg.generic {indexing_maps = [#map, #map1], iterator_types = ["parallel", "reduction"]} ins(%arg0 : tensor<8x64xf32>) outs(%1 : tensor<8xf32>) {
+    ^bb0(%in: f32, %out: f32):
+      %5 = arith.addf %in, %out : f32
+      linalg.yield %5 : f32
+    } -> tensor<8xf32>
+    %3 = tensor.empty() : tensor<8xf32>
+    %4 = linalg.generic {indexing_maps = [#map2, #map2], iterator_types = ["parallel"]} ins(%2 : tensor<8xf32>) outs(%3 : tensor<8xf32>) {
+    ^bb0(%in: f32, %out: f32):
+      %5 = math.sqrt %in : f32
+      linalg.yield %5 : f32
+    } -> tensor<8xf32>
+    return %4 : tensor<8xf32>
+  }
+  func.func @eltwise_reduce_eltwise(%arg0: tensor<8x64xf32>) -> tensor<8xf32> {
+    %cst = arith.constant -0.000000e+00 : f32
+    %0 = tensor.empty() : tensor<8xf32>
+    %1 = linalg.fill ins(%cst : f32) outs(%0 : tensor<8xf32>) -> tensor<8xf32>
+    %2 = tensor.empty() : tensor<8x64xf32>
+    %3 = linalg.generic {indexing_maps = [#map, #map], iterator_types = ["parallel", "parallel"]} ins(%arg0 : tensor<8x64xf32>) outs(%2 : tensor<8x64xf32>) {
+    ^bb0(%in: f32, %out: f32):
+      %7 = arith.addf %in, %in : f32
+      %8 = arith.addf %7, %7 : f32
+      linalg.yield %8 : f32
+    } -> tensor<8x64xf32>
+    %4 = linalg.generic {indexing_maps = [#map, #map1], iterator_types = ["parallel", "reduction"]} ins(%3 : tensor<8x64xf32>) outs(%1 : tensor<8xf32>) {
+    ^bb0(%in: f32, %out: f32):
+      %7 = arith.addf %in, %out : f32
+      linalg.yield %7 : f32
+    } -> tensor<8xf32>
+    %5 = tensor.empty() : tensor<8xf32>
+    %6 = linalg.generic {indexing_maps = [#map2, #map2], iterator_types = ["parallel"]} ins(%4 : tensor<8xf32>) outs(%5 : tensor<8xf32>) {
+    ^bb0(%in: f32, %out: f32):
+      %7 = math.sqrt %in : f32
+      linalg.yield %7 : f32
+    } -> tensor<8xf32>
+    return %6 : tensor<8xf32>
+  }
+  func.func @eltwise_reduce_eltwise_swapped(%arg0: tensor<8x64xf32>) -> tensor<8xf32> {
+    %cst = arith.constant -0.000000e+00 : f32
+    %0 = tensor.empty() : tensor<8x64xf32>
+    %1 = linalg.generic {indexing_maps = [#map, #map], iterator_types = ["parallel", "parallel"]} ins(%arg0 : tensor<8x64xf32>) outs(%0 : tensor<8x64xf32>) {
+    ^bb0(%in: f32, %out: f32):
+      %7 = arith.addf %in, %in : f32
+      %8 = arith.addf %7, %7 : f32
+      linalg.yield %8 : f32
+    } -> tensor<8x64xf32>
+    %2 = tensor.empty() : tensor<8xf32>
+    %3 = linalg.fill ins(%cst : f32) outs(%2 : tensor<8xf32>) -> tensor<8xf32>
+    %4 = linalg.generic {indexing_maps = [#map, #map1], iterator_types = ["parallel", "reduction"]} ins(%1 : tensor<8x64xf32>) outs(%3 : tensor<8xf32>) {
+    ^bb0(%in: f32, %out: f32):
+      %7 = arith.addf %in, %out : f32
+      linalg.yield %7 : f32
+    } -> tensor<8xf32>
+    %5 = tensor.empty() : tensor<8xf32>
+    %6 = linalg.generic {indexing_maps = [#map2, #map2], iterator_types = ["parallel"]} ins(%4 : tensor<8xf32>) outs(%5 : tensor<8xf32>) {
+    ^bb0(%in: f32, %out: f32):
+      %7 = math.sqrt %in : f32
+      linalg.yield %7 : f32
+    } -> tensor<8xf32>
+    return %6 : tensor<8xf32>
+  }
+  func.func @reduction_with_extra_op_in_func(%arg0: tensor<8x479xf32>, %arg1: tensor<32x32xf32>) -> (tensor<8xf32>, tensor<32xf32>) {
+    %cst = arith.constant 0.000000e+00 : f32
+    %0 = tensor.empty() : tensor<8xf32>
+    %1 = linalg.fill ins(%cst : f32) outs(%0 : tensor<8xf32>) -> tensor<8xf32>
+    %2 = linalg.generic {indexing_maps = [#map, #map1], iterator_types = ["parallel", "reduction"]} ins(%arg0 : tensor<8x479xf32>) outs(%1 : tensor<8xf32>) {
+    ^bb0(%in: f32, %out: f32):
+      %5 = arith.addf %in, %out : f32
+      linalg.yield %5 : f32
+    } -> tensor<8xf32>
+    %3 = tensor.empty() : tensor<32xf32>
+    %4 = linalg.fill ins(%cst : f32) outs(%3 : tensor<32xf32>) -> tensor<32xf32>
+    return %2, %4 : tensor<8xf32>, tensor<32xf32>
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1) -> (d0, d1)>
+#map1 = affine_map<(d0, d1) -> (d0)>
+#map2 = affine_map<(d0) -> (d0)>
+"builtin.module"() ({
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> !transform.any_op, sym_name = "_reduce_leading_trailing"}> ({
+    ^bb0(%arg54: !transform.any_op):
+      %68 = "transform.param.constant"() <{value = 1 : i64}> : () -> !transform.param<i64>
+      "transform.match.structured"(%arg54) ({
+      ^bb0(%arg55: !transform.any_op):
+        "transform.match.structured.dim"(%arg55) <{is_all, parallel, raw_dim_list = array<i64>}> : (!transform.any_op) -> ()
+        "transform.match.structured.input"(%arg55) <{is_all, projected_permutation, raw_position_list = array<i64>}> : (!transform.any_op) -> ()
+        "transform.match.structured.init"(%arg55) <{is_all, permutation, raw_position_list = array<i64>}> : (!transform.any_op) -> ()
+        %69 = "transform.match.structured.num_inits"(%arg55) : (!transform.any_op) -> !transform.param<i64>
+        "transform.match.param.cmpi"(%69, %68) <{predicate = 0 : i32}> : (!transform.param<i64>, !transform.param<i64>) -> ()
+        "transform.match.structured.yield"() : () -> ()
+      }) : (!transform.any_op) -> ()
+      "transform.yield"(%arg54) : (!transform.any_op) -> ()
+    }) : () -> ()
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>), sym_name = "fill_reduce_leading_trailing"}> ({
+    ^bb0(%arg48: !transform.any_op):
+      %49 = "transform.param.constant"() <{value = 1 : i64}> : () -> !transform.param<i64>
+      %50 = "transform.param.constant"() <{value = 2 : i64}> : () -> !transform.param<i64>
+      %51 = "transform.param.constant"() <{value = 4 : i64}> : () -> !transform.param<i64>
+      %52:6 = "transform.match.structured"(%arg48) <{failure_propagation_mode = 1 : i32}> ({
+      ^bb0(%arg49: !transform.any_op):
+        %54 = "transform.match.structured.rank"(%arg49) : (!transform.any_op) -> !transform.param<i64>
+        "transform.match.param.cmpi"(%54, %50) <{predicate = 5 : i32}> : (!transform.param<i64>, !transform.param<i64>) -> ()
+        "transform.match.param.cmpi"(%54, %51) <{predicate = 3 : i32}> : (!transform.param<i64>, !transform.param<i64>) -> ()
+        "transform.match.structured.dim"(%arg49) <{raw_dim_list = array<i64: -1>, reduction}> : (!transform.any_op) -> ()
+        "transform.match.structured.dim"(%arg49) <{is_inverted, parallel, raw_dim_list = array<i64: -1>}> : (!transform.any_op) -> ()
+        %55 = "transform.match.structured.dim"(%arg49) <{is_all, raw_dim_list = array<i64>}> : (!transform.any_op) -> !transform.param<i64>
+        %56 = "transform.match.structured.num_inputs"(%arg49) : (!transform.any_op) -> !transform.param<i64>
+        %57 = "transform.match.structured.num_inits"(%arg49) : (!transform.any_op) -> !transform.param<i64>
+        "transform.match.param.cmpi"(%56, %49) <{predicate = 0 : i32}> : (!transform.param<i64>, !transform.param<i64>) -> ()
+        "transform.match.param.cmpi"(%57, %49) <{predicate = 0 : i32}> : (!transform.param<i64>, !transform.param<i64>) -> ()
+        "transform.match.structured.input"(%arg49) <{projected_permutation, raw_position_list = array<i64: 0>}> : (!transform.any_op) -> ()
+        "transform.match.structured.init"(%arg49) <{projected_permutation, raw_position_list = array<i64: 0>}> : (!transform.any_op) -> ()
+        %58 = "transform.match.structured.init"(%arg49) <{raw_position_list = array<i64: 0>}> : (!transform.any_op) -> !transform.any_value
+        %59 = "transform.sequence"(%arg49) <{failure_propagation_mode = 2 : i32, operandSegmentSizes = array<i32: 1, 0>}> ({
+        ^bb0(%arg52: !transform.any_op):
+          %65 = "transform.match.structured"(%arg52) <{failure_propagation_mode = 1 : i32}> ({
+          ^bb0(%arg53: !transform.any_op):
+            %66 = "transform.match.structured.result"(%arg53) <{position = 0 : i64, single}> : (!transform.any_op) -> !transform.any_op
+            %67 = "transform.include"(%66) <{failure_propagation_mode = 1 : i32, target = @_reduce_leading_trailing}> : (!transform.any_op) -> !transform.any_op
+            "transform.match.structured.yield"(%67) : (!transform.any_op) -> ()
+          }) : (!transform.any_op) -> !transform.any_op
+          "transform.yield"(%65) : (!transform.any_op) -> ()
+        }) : (!transform.any_op) -> !transform.any_op
+        %60 = "transform.sequence"(%arg49) <{failure_propagation_mode = 2 : i32, operandSegmentSizes = array<i32: 1, 0>}> ({
+        ^bb0(%arg50: !transform.any_op):
+          %62 = "transform.match.structured"(%arg50) <{failure_propagation_mode = 1 : i32}> ({
+          ^bb0(%arg51: !transform.any_op):
+            %63 = "transform.match.structured.input"(%arg51) <{raw_position_list = array<i64: 0>}> : (!transform.any_op) -> !transform.any_op
+            %64 = "transform.include"(%63) <{failure_propagation_mode = 1 : i32, target = @_reduce_leading_trailing}> : (!transform.any_op) -> !transform.any_op
+            "transform.match.structured.yield"(%64) : (!transform.any_op) -> ()
+          }) : (!transform.any_op) -> !transform.any_op
+          "transform.yield"(%62) : (!transform.any_op) -> ()
+        }) : (!transform.any_op) -> !transform.any_op
+        %61 = "transform.match.structured.elemental_bitwidth"(%58) : (!transform.any_value) -> !transform.param<i64>
+        "transform.match.structured.body"(%arg49) <{reduction_position = 0 : i64}> : (!transform.any_op) -> ()
+        "transform.match.structured.yield"(%54, %55, %61, %60, %58, %59) : (!transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.any_op, !transform.any_value, !transform.any_op) -> ()
+      }) : (!transform.any_op) -> (!transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.any_op, !transform.any_value, !transform.any_op)
+      %53 = "transform.get_defining_op"(%52#4) : (!transform.any_value) -> !transform.any_op
+      "transform.match.operation_name"(%53) <{op_names = ["linalg.fill"]}> : (!transform.any_op) -> ()
+      "transform.yield"(%52#3, %53, %arg48, %52#5, %52#0, %52#1, %52#2) : (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>) -> ()
+    }) : () -> ()
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}, {transform.readonly}, {transform.readonly}, {transform.readonly}, {transform.readonly}, {transform.readonly}, {transform.readonly}], function_type = (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>) -> (), sym_name = "print_reduce_leading_trailing"}> ({
+    ^bb0(%arg41: !transform.any_op, %arg42: !transform.any_op, %arg43: !transform.any_op, %arg44: !transform.any_op, %arg45: !transform.param<i64>, %arg46: !transform.param<i64>, %arg47: !transform.param<i64>):
+      "transform.debug.emit_remark_at"(%arg41) <{message = "leading"}> : (!transform.any_op) -> ()
+      "transform.debug.emit_remark_at"(%arg42) <{message = "fill"}> : (!transform.any_op) -> ()
+      "transform.debug.emit_remark_at"(%arg43) <{message = "reduction"}> : (!transform.any_op) -> ()
+      "transform.debug.emit_remark_at"(%arg44) <{message = "trailing"}> : (!transform.any_op) -> ()
+      "transform.debug.emit_param_as_remark"(%arg45, %arg43) <{message = "rank"}> : (!transform.param<i64>, !transform.any_op) -> ()
+      "transform.debug.emit_param_as_remark"(%arg46, %arg43) <{message = "dimensions"}> : (!transform.param<i64>, !transform.any_op) -> ()
+      "transform.debug.emit_param_as_remark"(%arg47, %arg43) <{message = "bitwidth"}> : (!transform.param<i64>, !transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+    "transform.named_sequence"() <{arg_attrs = [{transform.consumed}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg40: !transform.any_op):
+      %48 = "transform.foreach_match"(%arg40) <{actions = [@print_reduce_leading_trailing], matchers = [@fill_reduce_leading_trailing]}> : (!transform.any_op) -> !transform.any_op
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+  "func.func"() <{function_type = (tensor<8x64xf32>) -> tensor<8xf32>, sym_name = "eltwise_reduce"}> ({
+  ^bb0(%arg33: tensor<8x64xf32>):
+    %39 = "arith.constant"() <{value = -0.000000e+00 : f32}> : () -> f32
+    %40 = "tensor.empty"() : () -> tensor<8xf32>
+    %41 = "linalg.fill"(%39, %40) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg38: f32, %arg39: f32):
+      "linalg.yield"(%arg38) : (f32) -> ()
+    }) : (f32, tensor<8xf32>) -> tensor<8xf32>
+    %42 = "tensor.empty"() : () -> tensor<8x64xf32>
+    %43 = "linalg.generic"(%arg33, %42) <{indexing_maps = [#map, #map], iterator_types = [#linalg.iterator_type<parallel>, #linalg.iterator_type<parallel>], operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg36: f32, %arg37: f32):
+      %46 = "arith.addf"(%arg36, %arg36) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %47 = "arith.addf"(%46, %46) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%47) : (f32) -> ()
+    }) : (tensor<8x64xf32>, tensor<8x64xf32>) -> tensor<8x64xf32>
+    %44 = "linalg.generic"(%43, %41) <{indexing_maps = [#map, #map1], iterator_types = [#linalg.iterator_type<parallel>, #linalg.iterator_type<reduction>], operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg34: f32, %arg35: f32):
+      %45 = "arith.addf"(%arg34, %arg35) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%45) : (f32) -> ()
+    }) : (tensor<8x64xf32>, tensor<8xf32>) -> tensor<8xf32>
+    "func.return"(%44) : (tensor<8xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<8x64xf32>) -> tensor<8xf32>, sym_name = "reduce_eltwise"}> ({
+  ^bb0(%arg26: tensor<8x64xf32>):
+    %31 = "arith.constant"() <{value = -0.000000e+00 : f32}> : () -> f32
+    %32 = "tensor.empty"() : () -> tensor<8xf32>
+    %33 = "linalg.fill"(%31, %32) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg31: f32, %arg32: f32):
+      "linalg.yield"(%arg31) : (f32) -> ()
+    }) : (f32, tensor<8xf32>) -> tensor<8xf32>
+    %34 = "linalg.generic"(%arg26, %33) <{indexing_maps = [#map, #map1], iterator_types = [#linalg.iterator_type<parallel>, #linalg.iterator_type<reduction>], operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg29: f32, %arg30: f32):
+      %38 = "arith.addf"(%arg29, %arg30) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%38) : (f32) -> ()
+    }) : (tensor<8x64xf32>, tensor<8xf32>) -> tensor<8xf32>
+    %35 = "tensor.empty"() : () -> tensor<8xf32>
+    %36 = "linalg.generic"(%34, %35) <{indexing_maps = [#map2, #map2], iterator_types = [#linalg.iterator_type<parallel>], operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg27: f32, %arg28: f32):
+      %37 = "math.sqrt"(%arg27) <{fastmath = #arith.fastmath<none>}> : (f32) -> f32
+      "linalg.yield"(%37) : (f32) -> ()
+    }) : (tensor<8xf32>, tensor<8xf32>) -> tensor<8xf32>
+    "func.return"(%36) : (tensor<8xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<8x64xf32>) -> tensor<8xf32>, sym_name = "eltwise_reduce_eltwise"}> ({
+  ^bb0(%arg17: tensor<8x64xf32>):
+    %19 = "arith.constant"() <{value = -0.000000e+00 : f32}> : () -> f32
+    %20 = "tensor.empty"() : () -> tensor<8xf32>
+    %21 = "linalg.fill"(%19, %20) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg24: f32, %arg25: f32):
+      "linalg.yield"(%arg24) : (f32) -> ()
+    }) : (f32, tensor<8xf32>) -> tensor<8xf32>
+    %22 = "tensor.empty"() : () -> tensor<8x64xf32>
+    %23 = "linalg.generic"(%arg17, %22) <{indexing_maps = [#map, #map], iterator_types = [#linalg.iterator_type<parallel>, #linalg.iterator_type<parallel>], operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg22: f32, %arg23: f32):
+      %29 = "arith.addf"(%arg22, %arg22) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %30 = "arith.addf"(%29, %29) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%30) : (f32) -> ()
+    }) : (tensor<8x64xf32>, tensor<8x64xf32>) -> tensor<8x64xf32>
+    %24 = "linalg.generic"(%23, %21) <{indexing_maps = [#map, #map1], iterator_types = [#linalg.iterator_type<parallel>, #linalg.iterator_type<reduction>], operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg20: f32, %arg21: f32):
+      %28 = "arith.addf"(%arg20, %arg21) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%28) : (f32) -> ()
+    }) : (tensor<8x64xf32>, tensor<8xf32>) -> tensor<8xf32>
+    %25 = "tensor.empty"() : () -> tensor<8xf32>
+    %26 = "linalg.generic"(%24, %25) <{indexing_maps = [#map2, #map2], iterator_types = [#linalg.iterator_type<parallel>], operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg18: f32, %arg19: f32):
+      %27 = "math.sqrt"(%arg18) <{fastmath = #arith.fastmath<none>}> : (f32) -> f32
+      "linalg.yield"(%27) : (f32) -> ()
+    }) : (tensor<8xf32>, tensor<8xf32>) -> tensor<8xf32>
+    "func.return"(%26) : (tensor<8xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<8x64xf32>) -> tensor<8xf32>, sym_name = "eltwise_reduce_eltwise_swapped"}> ({
+  ^bb0(%arg8: tensor<8x64xf32>):
+    %7 = "arith.constant"() <{value = -0.000000e+00 : f32}> : () -> f32
+    %8 = "tensor.empty"() : () -> tensor<8x64xf32>
+    %9 = "linalg.generic"(%arg8, %8) <{indexing_maps = [#map, #map], iterator_types = [#linalg.iterator_type<parallel>, #linalg.iterator_type<parallel>], operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg15: f32, %arg16: f32):
+      %17 = "arith.addf"(%arg15, %arg15) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %18 = "arith.addf"(%17, %17) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%18) : (f32) -> ()
+    }) : (tensor<8x64xf32>, tensor<8x64xf32>) -> tensor<8x64xf32>
+    %10 = "tensor.empty"() : () -> tensor<8xf32>
+    %11 = "linalg.fill"(%7, %10) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg13: f32, %arg14: f32):
+      "linalg.yield"(%arg13) : (f32) -> ()
+    }) : (f32, tensor<8xf32>) -> tensor<8xf32>
+    %12 = "linalg.generic"(%9, %11) <{indexing_maps = [#map, #map1], iterator_types = [#linalg.iterator_type<parallel>, #linalg.iterator_type<reduction>], operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg11: f32, %arg12: f32):
+      %16 = "arith.addf"(%arg11, %arg12) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%16) : (f32) -> ()
+    }) : (tensor<8x64xf32>, tensor<8xf32>) -> tensor<8xf32>
+    %13 = "tensor.empty"() : () -> tensor<8xf32>
+    %14 = "linalg.generic"(%12, %13) <{indexing_maps = [#map2, #map2], iterator_types = [#linalg.iterator_type<parallel>], operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg9: f32, %arg10: f32):
+      %15 = "math.sqrt"(%arg9) <{fastmath = #arith.fastmath<none>}> : (f32) -> f32
+      "linalg.yield"(%15) : (f32) -> ()
+    }) : (tensor<8xf32>, tensor<8xf32>) -> tensor<8xf32>
+    "func.return"(%14) : (tensor<8xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<8x479xf32>, tensor<32x32xf32>) -> (tensor<8xf32>, tensor<32xf32>), sym_name = "reduction_with_extra_op_in_func"}> ({
+  ^bb0(%arg0: tensor<8x479xf32>, %arg1: tensor<32x32xf32>):
+    %0 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+    %1 = "tensor.empty"() : () -> tensor<8xf32>
+    %2 = "linalg.fill"(%0, %1) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg6: f32, %arg7: f32):
+      "linalg.yield"(%arg6) : (f32) -> ()
+    }) : (f32, tensor<8xf32>) -> tensor<8xf32>
+    %3 = "linalg.generic"(%arg0, %2) <{indexing_maps = [#map, #map1], iterator_types = [#linalg.iterator_type<parallel>, #linalg.iterator_type<reduction>], operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg4: f32, %arg5: f32):
+      %6 = "arith.addf"(%arg4, %arg5) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%6) : (f32) -> ()
+    }) : (tensor<8x479xf32>, tensor<8xf32>) -> tensor<8xf32>
+    %4 = "tensor.empty"() : () -> tensor<32xf32>
+    %5 = "linalg.fill"(%0, %4) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg2: f32, %arg3: f32):
+      "linalg.yield"(%arg2) : (f32) -> ()
+    }) : (f32, tensor<32xf32>) -> tensor<32xf32>
+    "func.return"(%3, %5) : (tensor<8xf32>, tensor<32xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_2 {
+            input: r#"// DEFINE: %{compile} =  mlir-opt %s \
+// DEFINE:    -transform-interpreter -test-transform-dialect-erase-schedule \
+// DEFINE:    -cse -canonicalize -test-lower-to-llvm
+// DEFINE: %{entry_point} = main
+// DEFINE: %{run} = %mcr_aarch64_cmd -e %{entry_point} -entry-point-result=void --march=aarch64 --mattr="+sve"\
+// DEFINE:    -shared-libs=%mlir_runner_utils,%mlir_c_runner_utils
+
+
+//===----------------------------------------------------------------------===//
+/// HIGH-LEVEL OVERVIEW
+///
+/// End-to-end test for computing matrix-multiplication using linalg.mmt4d. In
+/// particular, demonstrates how the following MLIR sequence (implemented in
+/// @matmul_via_mmt4d):
+///
+///   A_pack = linalg.pack A
+///   B_pack = linalg.pack B
+///   C_pack = linalg.pack C
+///   out_pack = linalg.mmt4d(A_pack, B_pack, C_pack)
+///
+/// is equivalent to:
+///
+///  linalg.matmul(A, B, C)
+///
+/// (implemented in @matmul_via_matmul).
+///
+/// NOTES ON IMPLEMENTATION
+/// 1. The MMT4D example uses _scalable_ tile sizes for data tiling.
+///   * The matrix-multiplication dimension that's scalable: N.
+///
+/// 2. The lowering of linalg.mmt4d leverages scalable vectorisation.
+///   * The matrix-multiplication dimension that's scalable: N (to match data
+///     tiling configuration).
+///
+/// 3. Neither `linalg.pack` nor `linalg.unpack` are vectorised ATM.
+///
+/// 4. The MMT4D and Pack/Unpack Ops are kept in seperate functions to isolate
+///    the corresponding lowering and lowering configs.
+/// 
+/// TODO: Ideally, we should consider fusion opportunities by moving
+/// pack/unapack/mmt4d Ops into one function:
+///   * https://github.com/llvm/llvm-project/issues/159770
+/// TODO: Vectorize linalg.pack + linalg.unpack:
+///   * https://github.com/llvm/llvm-project/issues/159751
+//===----------------------------------------------------------------------===//
+
+//===----------------------------------------------------------------------===//
+// @main
+//
+// The main entry point that computes matrix multiplication via linalg.mmt4d
+// and linalg.matmul. Note, the output should be independent of the underlying
+// Linalg Op used, as well as SVE vector length.
+//===----------------------------------------------------------------------===//
+func.func @main() {
+  // Allocate and initialise the inputs
+  %A_empty = tensor.empty() : tensor<7x16xi32>
+  %B_empty = tensor.empty() : tensor<16x13xi32>
+
+  %c3 = arith.constant 3 : i32
+  %c4 = arith.constant 4 : i32
+  %A = linalg.fill ins(%c3 : i32) outs(%A_empty : tensor<7x16xi32>) -> tensor<7x16xi32>
+  %B = linalg.fill ins(%c4 : i32) outs(%B_empty : tensor<16x13xi32>) -> tensor<16x13xi32>
+  %C = arith.constant dense<[
+    [ 1,  8, 15, 22, 29, 36, 43, 50, 57, 64, 71, 78, 85],
+    [ 2,  9, 16, 23, 30, 37, 44, 51, 58, 65, 72, 79, 86],
+    [ 3, 10, 17, 24, 31, 38, 45, 52, 59, 66, 73, 80, 87],
+    [ 4, 11, 18, 25, 32, 39, 46, 53, 60, 67, 74, 81, 88],
+    [ 5, 12, 19, 26, 33, 40, 47, 54, 61, 68, 75, 82, 89],
+    [ 6, 13, 20, 27, 34, 41, 48, 55, 62, 69, 76, 83, 90],
+    [ 7, 14, 21, 28, 35, 42, 49, 56, 63, 70, 77, 84, 91]
+  ]> : tensor<7x13xi32>
+
+  // VARIANT: Matrix multiplication via linalg.mmt4d
+  %C_mmt4d = func.call @matmul_via_mmt4d(%A, %B, %C) : (tensor<7x16xi32>, tensor<16x13xi32>, tensor<7x13xi32>) -> tensor<7x13xi32>
+  %C_mmt4d_cast = tensor.cast %C_mmt4d : tensor<7x13xi32> to tensor<*xi32>
+  vector.print str "--------------------------\n"
+  vector.print str "RESULT FROM linalg.mmt4d:\n"
+  vector.print str "--------------------------\n"
+  call @printMemrefI32(%C_mmt4d_cast) : (tensor<*xi32>) -> ()
+
+  // VARIANT: Matrix multiplication via linalg.matmul
+  %C_matmul = func.call @matmul(%A, %B, %C) : (tensor<7x16xi32>, tensor<16x13xi32>, tensor<7x13xi32>) -> tensor<7x13xi32>
+  %C_matmul_cast = tensor.cast %C_matmul : tensor<7x13xi32> to tensor<*xi32>
+  vector.print str "\n--------------------------\n"
+  vector.print str "RESULT FROM linalg.matmul:\n"
+  vector.print str "--------------------------\n"
+  call @printMemrefI32(%C_matmul_cast) : (tensor<*xi32>) -> ()
+
+  return
+}
+
+//===----------------------------------------------------------------------===//
+// @matmul_via_matmul
+//
+// Implements matrix-multiplication via linalg.matmul
+//===----------------------------------------------------------------------===//
+func.func private @matmul(%A: tensor<7x16xi32>, %B: tensor<16x13xi32>, %C: tensor<7x13xi32>) -> tensor<7x13xi32> {
+  %C_matmul = linalg.matmul ins(%A, %B: tensor<7x16xi32>, tensor<16x13xi32>)
+                            outs(%C: tensor<7x13xi32>) -> tensor<7x13xi32>
+
+  return %C_matmul : tensor<7x13xi32>
+}
+
+//===----------------------------------------------------------------------===//
+// @matmul_via_mmt4d
+//
+// Implements matrix-multiplication via linalg.mmt4d
+//===----------------------------------------------------------------------===//
+func.func private @pack_lhs(%A: tensor<7x16xi32>) -> tensor<1x16x8x1xi32> {
+  %pad = arith.constant 0 : i32
+
+  %A_pack_empty = tensor.empty() : tensor<1x16x8x1xi32>
+  %A_pack = linalg.pack %A
+    padding_value(%pad : i32)
+    inner_dims_pos = [0, 1]
+    inner_tiles = [8, 1]
+    into %A_pack_empty : tensor<7x16xi32> -> tensor<1x16x8x1xi32>
+
+  return %A_pack : tensor<1x16x8x1xi32>
+}
+
+//===----------------------------------------------------------------------===//
+// @pack_rhs
+//
+// Implements packing for the B matrix (RHS) in matrix multiplication. The
+// inner tile size is "scalable": 8 * vscale.
+//===----------------------------------------------------------------------===//
+func.func private @pack_rhs(%B: tensor<16x13xi32>) ->  tensor<?x16x?x1xi32> {
+  %pad = arith.constant 0 : i32
+
+  // Compute the outer tile size.
+  %vs = vector.vscale
+  %c8 = arith.constant 8 : index
+  %vs_c8 = arith.muli %vs, %c8 : index
+  %c13 = arith.constant 13 : index
+  %outer_tile_size = arith.ceildivui %c13, %vs_c8 : index
+
+  %B_pack_empty = tensor.empty(%outer_tile_size, %vs_c8) : tensor<?x16x?x1xi32>
+  %B_pack = linalg.pack %B
+     padding_value(%pad : i32)
+     outer_dims_perm = [1, 0]
+     inner_dims_pos = [1, 0]
+     inner_tiles = [%vs_c8, 1]
+     into %B_pack_empty : tensor<16x13xi32> -> tensor<?x16x?x1xi32>
+
+  return %B_pack : tensor<?x16x?x1xi32>
+}
+
+//===----------------------------------------------------------------------===//
+// @pack_acc
+//
+// Implements packing for the C matrix (accumulator) in matrix multiplication.
+// The inner tile size is "scalable": 8 * vscale
+//===----------------------------------------------------------------------===//
+func.func private @pack_acc(%C: tensor<7x13xi32>) -> tensor<1x?x8x?xi32> {
+  %pad = arith.constant 0 : i32
+
+  // Compute the outer tile size.
+  %c13 = arith.constant 13 : index
+  %vs = vector.vscale
+  %c8 = arith.constant 8 : index
+  %vs_c8 = arith.muli %vs, %c8 : index
+  %outer_tile_size = arith.ceildivui %c13, %vs_c8 : index
+
+  %C_pack_empty = tensor.empty(%outer_tile_size, %vs_c8) : tensor<1x?x8x?xi32>
+  %C_pack = linalg.pack %C
+    padding_value(%pad : i32)
+    outer_dims_perm = [0, 1]
+    inner_dims_pos = [0, 1]
+    inner_tiles = [8, %vs_c8] into %C_pack_empty : tensor<7x13xi32> -> tensor<1x?x8x?xi32>
+
+  return %C_pack : tensor<1x?x8x?xi32>
+}
+
+//===----------------------------------------------------------------------===//
+// @unpack_acc
+//
+// Implements unpacking for the C matrix (accumulator) in matrix
+// multiplication. The inner tile size is "scalable": 8 * vscale
+//===----------------------------------------------------------------------===//
+func.func private @unpack_acc(%C_packed: tensor<1x?x8x?xi32>) -> tensor<7x13xi32> {
+  %vs = vector.vscale
+  %c8 = arith.constant 8 : index
+  %vs_c8 = arith.muli %vs, %c8 : index
+
+  %C_out_empty = tensor.empty() : tensor<7x13xi32>
+  %C_out_unpack = linalg.unpack %C_packed
+    outer_dims_perm = [0, 1]
+    inner_dims_pos = [0, 1]
+    inner_tiles = [8, %vs_c8]
+    into %C_out_empty : tensor<1x?x8x?xi32> -> tensor<7x13xi32>
+
+  return %C_out_unpack: tensor<7x13xi32>
+}
+
+//===----------------------------------------------------------------------===//
+//  Helper methods for printing
+//===----------------------------------------------------------------------===//
+func.func private @print_pack_A(%A_pack : tensor<1x16x8x1xi32>) -> () {
+  %A_pack_cast = tensor.cast %A_pack : tensor<1x16x8x1xi32> to tensor<*xi32>
+  call @printMemrefI32(%A_pack_cast) : (tensor<*xi32>) -> ()
+
+  return
+}
+
+func.func private @print_pack_B(%B_pack : tensor<?x16x?x1xi32>) -> () {
+  %B_pack_cast = tensor.cast %B_pack : tensor<?x16x?x1xi32> to tensor<*xi32>
+  call @printMemrefI32(%B_pack_cast) : (tensor<*xi32>) -> ()
+
+  return
+}
+
+func.func private @print_pack_C(%C_pack : tensor<1x?x8x?xi32>) -> () {
+  %C_pack_cast = tensor.cast %C_pack : tensor<1x?x8x?xi32> to tensor<*xi32>
+  call @printMemrefI32(%C_pack_cast) : (tensor<*xi32>) -> ()
+
+  return
+}
+
+//===----------------------------------------------------------------------===//
+// @matmul_via_mmt4d
+//
+// Implements matrix-multiplication via linalg.mmt4d
+//===----------------------------------------------------------------------===//
+func.func private @matmul_via_mmt4d(%A: tensor<7x16xi32>, %B: tensor<16x13xi32>, %C: tensor<7x13xi32>) -> tensor<7x13xi32> {
+  // Pack input matrices
+  %A_pack = func.call @pack_lhs(%A): (tensor<7x16xi32>) -> tensor<1x16x8x1xi32>
+  %B_pack = func.call @pack_rhs(%B): (tensor<16x13xi32>) -> tensor<?x16x?x1xi32>
+  %C_pack = func.call @pack_acc(%C): (tensor<7x13xi32>) -> tensor<1x?x8x?xi32>
+
+  // Print the packed matrices (this is the only _visible_ part that changes
+  // when adjusting the SVE vector size).
+  func.call @print_pack_A(%A_pack) : (tensor<1x16x8x1xi32>) -> ()
+  func.call @print_pack_B(%B_pack) : (tensor<?x16x?x1xi32>) -> ()
+  func.call @print_pack_C(%C_pack) : (tensor<1x?x8x?xi32>) -> ()
+
+  // MMT4D
+  %mmt4d = linalg.mmt4d ins(%A_pack, %B_pack : tensor<1x16x8x1xi32>, tensor<?x16x?x1xi32>) outs(%C_pack : tensor<1x?x8x?xi32>) -> tensor<1x?x8x?xi32>
+
+  // Unpack the output
+  %C_out_unpack = func.call @unpack_acc(%mmt4d) : (tensor<1x?x8x?xi32>) -> tensor<7x13xi32>
+
+  return %C_out_unpack : tensor<7x13xi32>
+}
+
+//===----------------------------------------------------------------------===//
+// TD Sequence
+//===----------------------------------------------------------------------===//
+module @transforms attributes { transform.with_named_sequence } {
+  transform.named_sequence @__transform_main(%module: !transform.any_op {transform.consumed}) {
+    //==========================================================================
+    // HANDLE MMT4D
+    //==========================================================================
+    %mmt4d = transform.collect_matching @match_mmt4d in %module : (!transform.any_op) -> (!transform.any_op)
+    %mmt4d_func = transform.get_parent_op %mmt4d {isolated_from_above} : (!transform.any_op) -> !transform.op<"func.func">
+
+    // Step 1: Tile
+    // Tile parallel dims (note, the N dim is scalable!)
+    %tiled_mmt4d_parallel, %_:4 = transform.structured.tile_using_for %mmt4d tile_sizes [1, 1, 0, 8, [8], 0]
+      : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op)
+    // Tile reduction dims
+    %tiled_mmt4d, %_1:2 = transform.structured.tile_using_for %tiled_mmt4d_parallel tile_sizes [0, 0, 1, 0, 0, 1]
+      : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+
+    // Step 2: Vectorize linalg.mmt4d (note, the N dim is scalable!)
+    // TODO: Lower directly to named contractions: https://github.com/llvm/llvm-project/issues/159749
+    transform.structured.vectorize %tiled_mmt4d
+      vector_sizes  [1, 1, 1, 8, [8], 1]  {assume_dynamic_dims_match_vec_sizes} : !transform.any_op
+
+    // Step 3: Simplify
+    // vector.multi_reduction --> vector.contract
+    // Generates a 6-dim vector.contract with the dim matching the original MMT4D Op
+    // and with the following split into parallel and reduction dims:
+    //    * parallel, parallel, reduction, parallel, parallel, reduction
+    transform.apply_patterns to %mmt4d_func {
+      transform.apply_patterns.vector.reduction_to_contract
+      // Reduce the rank of xfer ops. This transforms vector.contract to be
+      // more matmul-like and to enable the lowering to outer product Ops.
+      transform.apply_patterns.vector.transfer_permutation_patterns
+    } : !transform.op<"func.func">
+
+   // Hoisting and LICM - not strictly required
+   %mmt4d_func_h = transform.structured.hoist_redundant_vector_transfers %mmt4d_func
+     : (!transform.op<"func.func">) -> !transform.op<"func.func">
+   %all_loops = transform.structured.match interface{LoopLikeInterface} in %mmt4d_func_h
+     : (!transform.op<"func.func">) -> !transform.any_op
+   transform.apply_licm to %all_loops : !transform.any_op
+   transform.loop.hoist_loop_invariant_subsets %all_loops : !transform.any_op
+
+   // Simplification
+   transform.apply_patterns to %mmt4d_func_h {
+     transform.apply_patterns.vector.reduction_to_contract
+     transform.apply_patterns.vector.cast_away_vector_leading_one_dim
+     transform.apply_patterns.canonicalization
+   } : !transform.op<"func.func">
+
+   //==========================================================================
+   // HANDLE PACK + UNPACK
+   //==========================================================================
+    %pack = transform.structured.match ops{["linalg.pack"]} in %module : (!transform.any_op) -> !transform.any_op
+    %unpack = transform.structured.match ops{["linalg.unpack"]} in %module : (!transform.any_op) -> !transform.any_op
+
+    // 1.1 Tile the linalg.pack Op so that we can decompose it into e.g. tensor.pad
+    //    and other lower-level Ops (see step 2.1)
+    %tiled_pack_op_p, %loops_pack:2 = transform.structured.tile_using_for %pack tile_sizes [1, 1]
+       : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+
+    // 1.2 Tile the linalg.unpack Op so that we can decompose it into e.g. tensor.pad
+    //    and other lower-level Ops (see step 2)
+    %tiled_unpack_op_p, %loops_unpack:2 = transform.structured.tile_using_for %unpack tile_sizes [8, 1]
+       : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+
+    // 2.1. Decompose tiled PackOp into lower-level Ops + simplify
+    %func_op_pack = transform.get_parent_op %tiled_pack_op_p {isolated_from_above} : (!transform.any_op) -> !transform.op<"func.func">
+    transform.apply_patterns to %func_op_pack {
+      transform.apply_patterns.linalg.decompose_pack_unpack
+      transform.apply_patterns.linalg.decompose_pad
+    } : !transform.op<"func.func">
+
+    transform.apply_patterns to %func_op_pack {
+      transform.apply_patterns.tensor.fold_tensor_subset_ops
+      transform.apply_patterns.canonicalization
+    } : !transform.op<"func.func">
+
+    // 2.2. Decompose tiled UnpackOp into lower-level Ops + simplify
+    %func_op_unpack = transform.get_parent_op %tiled_unpack_op_p {isolated_from_above} : (!transform.any_op) -> !transform.op<"func.func">
+    transform.apply_patterns to %func_op_unpack {
+      transform.apply_patterns.linalg.decompose_pack_unpack
+    } : !transform.op<"func.func">
+
+    transform.apply_patterns to %func_op_unpack {
+      transform.apply_patterns.tensor.fold_tensor_subset_ops
+      transform.apply_patterns.canonicalization
+    } : !transform.op<"func.func">
+
+   //==========================================================================
+   // BUFFERIZATION
+   //==========================================================================
+   %bufferize = transform.bufferization.one_shot_bufferize %module
+     {bufferize_function_boundaries=true} : (!transform.any_op) -> !transform.any_op
+
+   //==========================================================================
+   // SIMPLIFY THE CONTRACT Op
+   //==========================================================================
+   %contract = transform.collect_matching @match_contract in %bufferize : (!transform.any_op) -> (!transform.any_op)
+   %contract_func = transform.get_parent_op %contract {isolated_from_above} : (!transform.any_op) -> !transform.op<"func.func">
+
+   // Drop trailing unit dims (the correspondong pattern works only
+   // post-bufferization)
+   transform.apply_patterns to %contract_func {
+      transform.apply_patterns.tensor.fold_tensor_subset_ops
+      transform.apply_patterns.vector.drop_inner_most_unit_dims_from_xfer_ops
+      transform.apply_patterns.canonicalization
+    } : !transform.op<"func.func">
+
+   //==========================================================================
+   // LOWER CONTRACT TO FMA
+   //==========================================================================
+   transform.apply_patterns to %contract_func {
+      transform.apply_patterns.vector.lower_contraction lowering_strategy = "outerproduct"
+      transform.apply_patterns.vector.lower_outerproduct
+   } : !transform.op<"func.func">
+
+   transform.yield
+   }
+
+   //==========================================================================
+   // TD MATCHERS (helper hooks)
+   //==========================================================================
+  transform.named_sequence @match_mmt4d(
+      %entry: !transform.any_op {transform.readonly}) -> !transform.any_op {
+    transform.match.operation_name %entry ["linalg.mmt4d"] : !transform.any_op
+    transform.yield %entry : !transform.any_op
+  }
+
+  transform.named_sequence @match_contract(
+      %entry: !transform.any_op {transform.readonly}) -> !transform.any_op {
+    transform.match.operation_name %entry ["vector.contract"] : !transform.any_op
+    transform.yield %entry : !transform.any_op
+  }
+}
+
+//===----------------------------------------------------------------------===//
+// Function signatures
+//===----------------------------------------------------------------------===//
+func.func private @printMemrefI32(%ptr : tensor<*xi32>)
+"#,
+            custom: r#"module {
+  func.func @main() {
+    %0 = tensor.empty() : tensor<7x16xi32>
+    %1 = tensor.empty() : tensor<16x13xi32>
+    %c3_i32 = arith.constant 3 : i32
+    %c4_i32 = arith.constant 4 : i32
+    %2 = linalg.fill ins(%c3_i32 : i32) outs(%0 : tensor<7x16xi32>) -> tensor<7x16xi32>
+    %3 = linalg.fill ins(%c4_i32 : i32) outs(%1 : tensor<16x13xi32>) -> tensor<16x13xi32>
+    %cst = arith.constant dense<[[1, 8, 15, 22, 29, 36, 43, 50, 57, 64, 71, 78, 85], [2, 9, 16, 23, 30, 37, 44, 51, 58, 65, 72, 79, 86], [3, 10, 17, 24, 31, 38, 45, 52, 59, 66, 73, 80, 87], [4, 11, 18, 25, 32, 39, 46, 53, 60, 67, 74, 81, 88], [5, 12, 19, 26, 33, 40, 47, 54, 61, 68, 75, 82, 89], [6, 13, 20, 27, 34, 41, 48, 55, 62, 69, 76, 83, 90], [7, 14, 21, 28, 35, 42, 49, 56, 63, 70, 77, 84, 91]]> : tensor<7x13xi32>
+    %4 = call @matmul_via_mmt4d(%2, %3, %cst) : (tensor<7x16xi32>, tensor<16x13xi32>, tensor<7x13xi32>) -> tensor<7x13xi32>
+    %cast = tensor.cast %4 : tensor<7x13xi32> to tensor<*xi32>
+    vector.print str "--------------------------\0A"
+    vector.print str "RESULT FROM linalg.mmt4d:\0A"
+    vector.print str "--------------------------\0A"
+    call @printMemrefI32(%cast) : (tensor<*xi32>) -> ()
+    %5 = call @matmul(%2, %3, %cst) : (tensor<7x16xi32>, tensor<16x13xi32>, tensor<7x13xi32>) -> tensor<7x13xi32>
+    %cast_0 = tensor.cast %5 : tensor<7x13xi32> to tensor<*xi32>
+    vector.print str "\0A--------------------------\0A"
+    vector.print str "RESULT FROM linalg.matmul:\0A"
+    vector.print str "--------------------------\0A"
+    call @printMemrefI32(%cast_0) : (tensor<*xi32>) -> ()
+    return
+  }
+  func.func private @matmul(%arg0: tensor<7x16xi32>, %arg1: tensor<16x13xi32>, %arg2: tensor<7x13xi32>) -> tensor<7x13xi32> {
+    %0 = linalg.matmul ins(%arg0, %arg1 : tensor<7x16xi32>, tensor<16x13xi32>) outs(%arg2 : tensor<7x13xi32>) -> tensor<7x13xi32>
+    return %0 : tensor<7x13xi32>
+  }
+  func.func private @pack_lhs(%arg0: tensor<7x16xi32>) -> tensor<1x16x8x1xi32> {
+    %c0_i32 = arith.constant 0 : i32
+    %0 = tensor.empty() : tensor<1x16x8x1xi32>
+    %pack = linalg.pack %arg0 padding_value(%c0_i32 : i32) inner_dims_pos = [0, 1] inner_tiles = [8, 1] into %0 : tensor<7x16xi32> -> tensor<1x16x8x1xi32>
+    return %pack : tensor<1x16x8x1xi32>
+  }
+  func.func private @pack_rhs(%arg0: tensor<16x13xi32>) -> tensor<?x16x?x1xi32> {
+    %c0_i32 = arith.constant 0 : i32
+    %vscale = vector.vscale
+    %c8 = arith.constant 8 : index
+    %c8_vscale = arith.muli %vscale, %c8 : index
+    %c13 = arith.constant 13 : index
+    %0 = arith.ceildivui %c13, %c8_vscale : index
+    %1 = tensor.empty(%0, %c8_vscale) : tensor<?x16x?x1xi32>
+    %pack = linalg.pack %arg0 padding_value(%c0_i32 : i32) outer_dims_perm = [1, 0] inner_dims_pos = [1, 0] inner_tiles = [%c8_vscale, 1] into %1 : tensor<16x13xi32> -> tensor<?x16x?x1xi32>
+    return %pack : tensor<?x16x?x1xi32>
+  }
+  func.func private @pack_acc(%arg0: tensor<7x13xi32>) -> tensor<1x?x8x?xi32> {
+    %c0_i32 = arith.constant 0 : i32
+    %c13 = arith.constant 13 : index
+    %vscale = vector.vscale
+    %c8 = arith.constant 8 : index
+    %c8_vscale = arith.muli %vscale, %c8 : index
+    %0 = arith.ceildivui %c13, %c8_vscale : index
+    %1 = tensor.empty(%0, %c8_vscale) : tensor<1x?x8x?xi32>
+    %pack = linalg.pack %arg0 padding_value(%c0_i32 : i32) outer_dims_perm = [0, 1] inner_dims_pos = [0, 1] inner_tiles = [8, %c8_vscale] into %1 : tensor<7x13xi32> -> tensor<1x?x8x?xi32>
+    return %pack : tensor<1x?x8x?xi32>
+  }
+  func.func private @unpack_acc(%arg0: tensor<1x?x8x?xi32>) -> tensor<7x13xi32> {
+    %vscale = vector.vscale
+    %c8 = arith.constant 8 : index
+    %c8_vscale = arith.muli %vscale, %c8 : index
+    %0 = tensor.empty() : tensor<7x13xi32>
+    %unpack = linalg.unpack %arg0 outer_dims_perm = [0, 1] inner_dims_pos = [0, 1] inner_tiles = [8, %c8_vscale] into %0 : tensor<1x?x8x?xi32> -> tensor<7x13xi32>
+    return %unpack : tensor<7x13xi32>
+  }
+  func.func private @print_pack_A(%arg0: tensor<1x16x8x1xi32>) {
+    %cast = tensor.cast %arg0 : tensor<1x16x8x1xi32> to tensor<*xi32>
+    call @printMemrefI32(%cast) : (tensor<*xi32>) -> ()
+    return
+  }
+  func.func private @print_pack_B(%arg0: tensor<?x16x?x1xi32>) {
+    %cast = tensor.cast %arg0 : tensor<?x16x?x1xi32> to tensor<*xi32>
+    call @printMemrefI32(%cast) : (tensor<*xi32>) -> ()
+    return
+  }
+  func.func private @print_pack_C(%arg0: tensor<1x?x8x?xi32>) {
+    %cast = tensor.cast %arg0 : tensor<1x?x8x?xi32> to tensor<*xi32>
+    call @printMemrefI32(%cast) : (tensor<*xi32>) -> ()
+    return
+  }
+  func.func private @matmul_via_mmt4d(%arg0: tensor<7x16xi32>, %arg1: tensor<16x13xi32>, %arg2: tensor<7x13xi32>) -> tensor<7x13xi32> {
+    %0 = call @pack_lhs(%arg0) : (tensor<7x16xi32>) -> tensor<1x16x8x1xi32>
+    %1 = call @pack_rhs(%arg1) : (tensor<16x13xi32>) -> tensor<?x16x?x1xi32>
+    %2 = call @pack_acc(%arg2) : (tensor<7x13xi32>) -> tensor<1x?x8x?xi32>
+    call @print_pack_A(%0) : (tensor<1x16x8x1xi32>) -> ()
+    call @print_pack_B(%1) : (tensor<?x16x?x1xi32>) -> ()
+    call @print_pack_C(%2) : (tensor<1x?x8x?xi32>) -> ()
+    %3 = linalg.mmt4d ins(%0, %1 : tensor<1x16x8x1xi32>, tensor<?x16x?x1xi32>) outs(%2 : tensor<1x?x8x?xi32>) -> tensor<1x?x8x?xi32>
+    %4 = call @unpack_acc(%3) : (tensor<1x?x8x?xi32>) -> tensor<7x13xi32>
+    return %4 : tensor<7x13xi32>
+  }
+  module @transforms attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.consumed}) {
+      %0 = transform.collect_matching @match_mmt4d in %arg0 : (!transform.any_op) -> !transform.any_op
+      %1 = transform.get_parent_op %0 {isolated_from_above} : (!transform.any_op) -> !transform.op<"func.func">
+      %tiled_linalg_op, %loops:4 = transform.structured.tile_using_for %0 tile_sizes [1, 1, 0, 8, [8], 0] : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op)
+      %tiled_linalg_op_0, %loops_1:2 = transform.structured.tile_using_for %tiled_linalg_op tile_sizes [0, 0, 1, 0, 0, 1] : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+      transform.structured.vectorize %tiled_linalg_op_0 vector_sizes [1, 1, 1, 8, [8], 1] {assume_dynamic_dims_match_vec_sizes} : !transform.any_op
+      transform.apply_patterns to %1 {
+        transform.apply_patterns.vector.reduction_to_contract
+        transform.apply_patterns.vector.transfer_permutation_patterns
+      } : !transform.op<"func.func">
+      %2 = transform.structured.hoist_redundant_vector_transfers %1 : (!transform.op<"func.func">) -> !transform.op<"func.func">
+      %3 = transform.structured.match interface{LoopLikeInterface} in %2 : (!transform.op<"func.func">) -> !transform.any_op
+      transform.apply_licm to %3 : !transform.any_op
+      transform.loop.hoist_loop_invariant_subsets %3 : !transform.any_op
+      transform.apply_patterns to %2 {
+        transform.apply_patterns.vector.reduction_to_contract
+        transform.apply_patterns.vector.cast_away_vector_leading_one_dim
+        transform.apply_patterns.canonicalization
+      } : !transform.op<"func.func">
+      %4 = transform.structured.match ops{["linalg.pack"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %5 = transform.structured.match ops{["linalg.unpack"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %tiled_linalg_op_2, %loops_3:2 = transform.structured.tile_using_for %4 tile_sizes [1, 1] : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+      %tiled_linalg_op_4, %loops_5:2 = transform.structured.tile_using_for %5 tile_sizes [8, 1] : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+      %6 = transform.get_parent_op %tiled_linalg_op_2 {isolated_from_above} : (!transform.any_op) -> !transform.op<"func.func">
+      transform.apply_patterns to %6 {
+        transform.apply_patterns.linalg.decompose_pack_unpack
+        transform.apply_patterns.linalg.decompose_pad
+      } : !transform.op<"func.func">
+      transform.apply_patterns to %6 {
+        transform.apply_patterns.tensor.fold_tensor_subset_ops
+        transform.apply_patterns.canonicalization
+      } : !transform.op<"func.func">
+      %7 = transform.get_parent_op %tiled_linalg_op_4 {isolated_from_above} : (!transform.any_op) -> !transform.op<"func.func">
+      transform.apply_patterns to %7 {
+        transform.apply_patterns.linalg.decompose_pack_unpack
+      } : !transform.op<"func.func">
+      transform.apply_patterns to %7 {
+        transform.apply_patterns.tensor.fold_tensor_subset_ops
+        transform.apply_patterns.canonicalization
+      } : !transform.op<"func.func">
+      %8 = transform.bufferization.one_shot_bufferize %arg0 {bufferize_function_boundaries = true} : (!transform.any_op) -> !transform.any_op
+      %9 = transform.collect_matching @match_contract in %8 : (!transform.any_op) -> !transform.any_op
+      %10 = transform.get_parent_op %9 {isolated_from_above} : (!transform.any_op) -> !transform.op<"func.func">
+      transform.apply_patterns to %10 {
+        transform.apply_patterns.tensor.fold_tensor_subset_ops
+        transform.apply_patterns.vector.drop_inner_most_unit_dims_from_xfer_ops
+        transform.apply_patterns.canonicalization
+      } : !transform.op<"func.func">
+      transform.apply_patterns to %10 {
+        transform.apply_patterns.vector.lower_contraction
+        transform.apply_patterns.vector.lower_outerproduct
+      } : !transform.op<"func.func">
+      transform.yield 
+    }
+    transform.named_sequence @match_mmt4d(%arg0: !transform.any_op {transform.readonly}) -> !transform.any_op {
+      transform.match.operation_name %arg0 ["linalg.mmt4d"] : !transform.any_op
+      transform.yield %arg0 : !transform.any_op
+    }
+    transform.named_sequence @match_contract(%arg0: !transform.any_op {transform.readonly}) -> !transform.any_op {
+      transform.match.operation_name %arg0 ["vector.contract"] : !transform.any_op
+      transform.yield %arg0 : !transform.any_op
+    }
+  }
+  func.func private @printMemrefI32(tensor<*xi32>)
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2) -> (d0, d2)>
+#map1 = affine_map<(d0, d1, d2) -> (d2, d1)>
+#map2 = affine_map<(d0, d1, d2) -> (d0, d1)>
+#map3 = affine_map<(d0, d1, d2, d3, d4, d5) -> (d0, d2, d3, d5)>
+#map4 = affine_map<(d0, d1, d2, d3, d4, d5) -> (d1, d2, d4, d5)>
+#map5 = affine_map<(d0, d1, d2, d3, d4, d5) -> (d0, d1, d3, d4)>
+"builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "main"}> ({
+    %52 = "tensor.empty"() : () -> tensor<7x16xi32>
+    %53 = "tensor.empty"() : () -> tensor<16x13xi32>
+    %54 = "arith.constant"() <{value = 3 : i32}> : () -> i32
+    %55 = "arith.constant"() <{value = 4 : i32}> : () -> i32
+    %56 = "linalg.fill"(%54, %52) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg24: i32, %arg25: i32):
+      "linalg.yield"(%arg24) : (i32) -> ()
+    }) : (i32, tensor<7x16xi32>) -> tensor<7x16xi32>
+    %57 = "linalg.fill"(%55, %53) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg22: i32, %arg23: i32):
+      "linalg.yield"(%arg22) : (i32) -> ()
+    }) : (i32, tensor<16x13xi32>) -> tensor<16x13xi32>
+    %58 = "arith.constant"() <{value = dense<[[1, 8, 15, 22, 29, 36, 43, 50, 57, 64, 71, 78, 85], [2, 9, 16, 23, 30, 37, 44, 51, 58, 65, 72, 79, 86], [3, 10, 17, 24, 31, 38, 45, 52, 59, 66, 73, 80, 87], [4, 11, 18, 25, 32, 39, 46, 53, 60, 67, 74, 81, 88], [5, 12, 19, 26, 33, 40, 47, 54, 61, 68, 75, 82, 89], [6, 13, 20, 27, 34, 41, 48, 55, 62, 69, 76, 83, 90], [7, 14, 21, 28, 35, 42, 49, 56, 63, 70, 77, 84, 91]]> : tensor<7x13xi32>}> : () -> tensor<7x13xi32>
+    %59 = "func.call"(%56, %57, %58) <{callee = @matmul_via_mmt4d}> : (tensor<7x16xi32>, tensor<16x13xi32>, tensor<7x13xi32>) -> tensor<7x13xi32>
+    %60 = "tensor.cast"(%59) : (tensor<7x13xi32>) -> tensor<*xi32>
+    "vector.print"() <{punctuation = #vector.punctuation<newline>, stringLiteral = "--------------------------\0A"}> : () -> ()
+    "vector.print"() <{punctuation = #vector.punctuation<newline>, stringLiteral = "RESULT FROM linalg.mmt4d:\0A"}> : () -> ()
+    "vector.print"() <{punctuation = #vector.punctuation<newline>, stringLiteral = "--------------------------\0A"}> : () -> ()
+    "func.call"(%60) <{callee = @printMemrefI32}> : (tensor<*xi32>) -> ()
+    %61 = "func.call"(%56, %57, %58) <{callee = @matmul}> : (tensor<7x16xi32>, tensor<16x13xi32>, tensor<7x13xi32>) -> tensor<7x13xi32>
+    %62 = "tensor.cast"(%61) : (tensor<7x13xi32>) -> tensor<*xi32>
+    "vector.print"() <{punctuation = #vector.punctuation<newline>, stringLiteral = "\0A--------------------------\0A"}> : () -> ()
+    "vector.print"() <{punctuation = #vector.punctuation<newline>, stringLiteral = "RESULT FROM linalg.matmul:\0A"}> : () -> ()
+    "vector.print"() <{punctuation = #vector.punctuation<newline>, stringLiteral = "--------------------------\0A"}> : () -> ()
+    "func.call"(%62) <{callee = @printMemrefI32}> : (tensor<*xi32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<7x16xi32>, tensor<16x13xi32>, tensor<7x13xi32>) -> tensor<7x13xi32>, sym_name = "matmul", sym_visibility = "private"}> ({
+  ^bb0(%arg16: tensor<7x16xi32>, %arg17: tensor<16x13xi32>, %arg18: tensor<7x13xi32>):
+    %49 = "linalg.matmul"(%arg16, %arg17, %arg18) <{indexing_maps = [#map, #map1, #map2], operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg19: i32, %arg20: i32, %arg21: i32):
+      %50 = "arith.muli"(%arg19, %arg20) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      %51 = "arith.addi"(%arg21, %50) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      "linalg.yield"(%51) : (i32) -> ()
+    }) : (tensor<7x16xi32>, tensor<16x13xi32>, tensor<7x13xi32>) -> tensor<7x13xi32>
+    "func.return"(%49) : (tensor<7x13xi32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<7x16xi32>) -> tensor<1x16x8x1xi32>, sym_name = "pack_lhs", sym_visibility = "private"}> ({
+  ^bb0(%arg15: tensor<7x16xi32>):
+    %46 = "arith.constant"() <{value = 0 : i32}> : () -> i32
+    %47 = "tensor.empty"() : () -> tensor<1x16x8x1xi32>
+    %48 = "linalg.pack"(%arg15, %47, %46) <{inner_dims_pos = array<i64: 0, 1>, operandSegmentSizes = array<i32: 1, 1, 1, 0>, static_inner_tiles = array<i64: 8, 1>}> : (tensor<7x16xi32>, tensor<1x16x8x1xi32>, i32) -> tensor<1x16x8x1xi32>
+    "func.return"(%48) : (tensor<1x16x8x1xi32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<16x13xi32>) -> tensor<?x16x?x1xi32>, sym_name = "pack_rhs", sym_visibility = "private"}> ({
+  ^bb0(%arg14: tensor<16x13xi32>):
+    %38 = "arith.constant"() <{value = 0 : i32}> : () -> i32
+    %39 = "vector.vscale"() : () -> index
+    %40 = "arith.constant"() <{value = 8 : index}> : () -> index
+    %41 = "arith.muli"(%39, %40) <{overflowFlags = #arith.overflow<none>}> : (index, index) -> index
+    %42 = "arith.constant"() <{value = 13 : index}> : () -> index
+    %43 = "arith.ceildivui"(%42, %41) : (index, index) -> index
+    %44 = "tensor.empty"(%43, %41) : (index, index) -> tensor<?x16x?x1xi32>
+    %45 = "linalg.pack"(%arg14, %44, %38, %41) <{inner_dims_pos = array<i64: 1, 0>, operandSegmentSizes = array<i32: 1, 1, 1, 1>, outer_dims_perm = array<i64: 1, 0>, static_inner_tiles = array<i64: -9223372036854775808, 1>}> : (tensor<16x13xi32>, tensor<?x16x?x1xi32>, i32, index) -> tensor<?x16x?x1xi32>
+    "func.return"(%45) : (tensor<?x16x?x1xi32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<7x13xi32>) -> tensor<1x?x8x?xi32>, sym_name = "pack_acc", sym_visibility = "private"}> ({
+  ^bb0(%arg13: tensor<7x13xi32>):
+    %30 = "arith.constant"() <{value = 0 : i32}> : () -> i32
+    %31 = "arith.constant"() <{value = 13 : index}> : () -> index
+    %32 = "vector.vscale"() : () -> index
+    %33 = "arith.constant"() <{value = 8 : index}> : () -> index
+    %34 = "arith.muli"(%32, %33) <{overflowFlags = #arith.overflow<none>}> : (index, index) -> index
+    %35 = "arith.ceildivui"(%31, %34) : (index, index) -> index
+    %36 = "tensor.empty"(%35, %34) : (index, index) -> tensor<1x?x8x?xi32>
+    %37 = "linalg.pack"(%arg13, %36, %30, %34) <{inner_dims_pos = array<i64: 0, 1>, operandSegmentSizes = array<i32: 1, 1, 1, 1>, outer_dims_perm = array<i64: 0, 1>, static_inner_tiles = array<i64: 8, -9223372036854775808>}> : (tensor<7x13xi32>, tensor<1x?x8x?xi32>, i32, index) -> tensor<1x?x8x?xi32>
+    "func.return"(%37) : (tensor<1x?x8x?xi32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<1x?x8x?xi32>) -> tensor<7x13xi32>, sym_name = "unpack_acc", sym_visibility = "private"}> ({
+  ^bb0(%arg12: tensor<1x?x8x?xi32>):
+    %25 = "vector.vscale"() : () -> index
+    %26 = "arith.constant"() <{value = 8 : index}> : () -> index
+    %27 = "arith.muli"(%25, %26) <{overflowFlags = #arith.overflow<none>}> : (index, index) -> index
+    %28 = "tensor.empty"() : () -> tensor<7x13xi32>
+    %29 = "linalg.unpack"(%arg12, %28, %27) <{inner_dims_pos = array<i64: 0, 1>, outer_dims_perm = array<i64: 0, 1>, static_inner_tiles = array<i64: 8, -9223372036854775808>}> {operandSegmentSizes = array<i32: 1, 1, 0, 1>} : (tensor<1x?x8x?xi32>, tensor<7x13xi32>, index) -> tensor<7x13xi32>
+    "func.return"(%29) : (tensor<7x13xi32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<1x16x8x1xi32>) -> (), sym_name = "print_pack_A", sym_visibility = "private"}> ({
+  ^bb0(%arg11: tensor<1x16x8x1xi32>):
+    %24 = "tensor.cast"(%arg11) : (tensor<1x16x8x1xi32>) -> tensor<*xi32>
+    "func.call"(%24) <{callee = @printMemrefI32}> : (tensor<*xi32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<?x16x?x1xi32>) -> (), sym_name = "print_pack_B", sym_visibility = "private"}> ({
+  ^bb0(%arg10: tensor<?x16x?x1xi32>):
+    %23 = "tensor.cast"(%arg10) : (tensor<?x16x?x1xi32>) -> tensor<*xi32>
+    "func.call"(%23) <{callee = @printMemrefI32}> : (tensor<*xi32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<1x?x8x?xi32>) -> (), sym_name = "print_pack_C", sym_visibility = "private"}> ({
+  ^bb0(%arg9: tensor<1x?x8x?xi32>):
+    %22 = "tensor.cast"(%arg9) : (tensor<1x?x8x?xi32>) -> tensor<*xi32>
+    "func.call"(%22) <{callee = @printMemrefI32}> : (tensor<*xi32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<7x16xi32>, tensor<16x13xi32>, tensor<7x13xi32>) -> tensor<7x13xi32>, sym_name = "matmul_via_mmt4d", sym_visibility = "private"}> ({
+  ^bb0(%arg3: tensor<7x16xi32>, %arg4: tensor<16x13xi32>, %arg5: tensor<7x13xi32>):
+    %15 = "func.call"(%arg3) <{callee = @pack_lhs}> : (tensor<7x16xi32>) -> tensor<1x16x8x1xi32>
+    %16 = "func.call"(%arg4) <{callee = @pack_rhs}> : (tensor<16x13xi32>) -> tensor<?x16x?x1xi32>
+    %17 = "func.call"(%arg5) <{callee = @pack_acc}> : (tensor<7x13xi32>) -> tensor<1x?x8x?xi32>
+    "func.call"(%15) <{callee = @print_pack_A}> : (tensor<1x16x8x1xi32>) -> ()
+    "func.call"(%16) <{callee = @print_pack_B}> : (tensor<?x16x?x1xi32>) -> ()
+    "func.call"(%17) <{callee = @print_pack_C}> : (tensor<1x?x8x?xi32>) -> ()
+    %18 = "linalg.mmt4d"(%15, %16, %17) <{operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg6: i32, %arg7: i32, %arg8: i32):
+      %20 = "arith.muli"(%arg6, %arg7) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      %21 = "arith.addi"(%arg8, %20) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      "linalg.yield"(%21) : (i32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map3, #map4, #map5]} : (tensor<1x16x8x1xi32>, tensor<?x16x?x1xi32>, tensor<1x?x8x?xi32>) -> tensor<1x?x8x?xi32>
+    %19 = "func.call"(%18) <{callee = @unpack_acc}> : (tensor<1x?x8x?xi32>) -> tensor<7x13xi32>
+    "func.return"(%19) : (tensor<7x13xi32>) -> ()
+  }) : () -> ()
+  "builtin.module"() <{sym_name = "transforms"}> ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.consumed}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg2: !transform.any_op):
+      %0 = "transform.collect_matching"(%arg2) <{matcher = @match_mmt4d}> : (!transform.any_op) -> !transform.any_op
+      %1 = "transform.get_parent_op"(%0) <{isolated_from_above, nth_parent = 1 : i64}> : (!transform.any_op) -> !transform.op<"func.func">
+      %2:5 = "transform.structured.tile_using_for"(%0) <{scalable_sizes = array<i1: false, false, false, false, true, false>, static_sizes = array<i64: 1, 1, 0, 8, 8, 0>}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op)
+      %3:3 = "transform.structured.tile_using_for"(%2#0) <{scalable_sizes = array<i1: false, false, false, false, false, false>, static_sizes = array<i64: 0, 0, 1, 0, 0, 1>}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+      "transform.structured.vectorize"(%3#0) <{assume_dynamic_dims_match_vec_sizes, scalable_sizes = array<i1: false, false, false, false, true, false>, static_vector_sizes = array<i64: 1, 1, 1, 8, 8, 1>}> : (!transform.any_op) -> ()
+      "transform.apply_patterns"(%1) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.vector.reduction_to_contract"() : () -> ()
+        "transform.apply_patterns.vector.transfer_permutation_patterns"() : () -> ()
+      }) : (!transform.op<"func.func">) -> ()
+      %4 = "transform.structured.hoist_redundant_vector_transfers"(%1) : (!transform.op<"func.func">) -> !transform.op<"func.func">
+      %5 = "transform.structured.match"(%4) <{interface = 2 : i32}> : (!transform.op<"func.func">) -> !transform.any_op
+      "transform.apply_licm"(%5) : (!transform.any_op) -> ()
+      "transform.loop.hoist_loop_invariant_subsets"(%5) : (!transform.any_op) -> ()
+      "transform.apply_patterns"(%4) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.vector.reduction_to_contract"() : () -> ()
+        "transform.apply_patterns.vector.cast_away_vector_leading_one_dim"() : () -> ()
+        "transform.apply_patterns.canonicalization"() : () -> ()
+      }) : (!transform.op<"func.func">) -> ()
+      %6 = "transform.structured.match"(%arg2) <{ops = ["linalg.pack"]}> : (!transform.any_op) -> !transform.any_op
+      %7 = "transform.structured.match"(%arg2) <{ops = ["linalg.unpack"]}> : (!transform.any_op) -> !transform.any_op
+      %8:3 = "transform.structured.tile_using_for"(%6) <{scalable_sizes = array<i1: false, false>, static_sizes = array<i64: 1, 1>}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+      %9:3 = "transform.structured.tile_using_for"(%7) <{scalable_sizes = array<i1: false, false>, static_sizes = array<i64: 8, 1>}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+      %10 = "transform.get_parent_op"(%8#0) <{isolated_from_above, nth_parent = 1 : i64}> : (!transform.any_op) -> !transform.op<"func.func">
+      "transform.apply_patterns"(%10) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.linalg.decompose_pack_unpack"() : () -> ()
+        "transform.apply_patterns.linalg.decompose_pad"() : () -> ()
+      }) : (!transform.op<"func.func">) -> ()
+      "transform.apply_patterns"(%10) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.tensor.fold_tensor_subset_ops"() : () -> ()
+        "transform.apply_patterns.canonicalization"() : () -> ()
+      }) : (!transform.op<"func.func">) -> ()
+      %11 = "transform.get_parent_op"(%9#0) <{isolated_from_above, nth_parent = 1 : i64}> : (!transform.any_op) -> !transform.op<"func.func">
+      "transform.apply_patterns"(%11) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.linalg.decompose_pack_unpack"() : () -> ()
+      }) : (!transform.op<"func.func">) -> ()
+      "transform.apply_patterns"(%11) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.tensor.fold_tensor_subset_ops"() : () -> ()
+        "transform.apply_patterns.canonicalization"() : () -> ()
+      }) : (!transform.op<"func.func">) -> ()
+      %12 = "transform.bufferization.one_shot_bufferize"(%arg2) <{allow_return_allocs_from_loops = false, allow_unknown_ops = false, bufferize_function_boundaries = true, check_parallel_regions = true, dump_alias_sets = false, memcpy_op = "memref.copy", print_conflicts = false, test_analysis_only = false}> : (!transform.any_op) -> !transform.any_op
+      %13 = "transform.collect_matching"(%12) <{matcher = @match_contract}> : (!transform.any_op) -> !transform.any_op
+      %14 = "transform.get_parent_op"(%13) <{isolated_from_above, nth_parent = 1 : i64}> : (!transform.any_op) -> !transform.op<"func.func">
+      "transform.apply_patterns"(%14) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.tensor.fold_tensor_subset_ops"() : () -> ()
+        "transform.apply_patterns.vector.drop_inner_most_unit_dims_from_xfer_ops"() : () -> ()
+        "transform.apply_patterns.canonicalization"() : () -> ()
+      }) : (!transform.op<"func.func">) -> ()
+      "transform.apply_patterns"(%14) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.vector.lower_contraction"() <{lowering_strategy = 2 : i32}> : () -> ()
+        "transform.apply_patterns.vector.lower_outerproduct"() : () -> ()
+      }) : (!transform.op<"func.func">) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> !transform.any_op, sym_name = "match_mmt4d"}> ({
+    ^bb0(%arg1: !transform.any_op):
+      "transform.match.operation_name"(%arg1) <{op_names = ["linalg.mmt4d"]}> : (!transform.any_op) -> ()
+      "transform.yield"(%arg1) : (!transform.any_op) -> ()
+    }) : () -> ()
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> !transform.any_op, sym_name = "match_contract"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      "transform.match.operation_name"(%arg0) <{op_names = ["vector.contract"]}> : (!transform.any_op) -> ()
+      "transform.yield"(%arg0) : (!transform.any_op) -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+  "func.func"() <{function_type = (tensor<*xi32>) -> (), sym_name = "printMemrefI32", sym_visibility = "private"}> ({
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_3 {
+            input: r#"func.func @matmul_not_divisible(%A: tensor<1023x1023xf32>,
+                                %B: tensor<1023x1023xf32>,
+                                %C: tensor<1023x1023xf32>)
+    -> tensor<1023x1023xf32>
+{
+  %cst = arith.constant 0.000000e+00 : f32
+  %0 = linalg.fill ins(%cst : f32)
+                   outs(%C : tensor<1023x1023xf32>)
+      -> tensor<1023x1023xf32>
+  %1 = linalg.matmul ins(%A, %B : tensor<1023x1023xf32>, tensor<1023x1023xf32>)
+                     outs(%0 : tensor<1023x1023xf32>)
+      -> tensor<1023x1023xf32>
+  return %1 : tensor<1023x1023xf32>
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg1: !transform.any_op {transform.consumed}) {
+    // Fuse linalg.fill into linalg.matmul and tile.
+    %matmul_op = transform.structured.match ops{["linalg.matmul"]} in %arg1
+        : (!transform.any_op) -> !transform.any_op
+    %fill_op = transform.structured.match ops{["linalg.fill"]} in %arg1
+        : (!transform.any_op) -> !transform.any_op
+    %tiled_matmul_op, %forall_op = transform.structured.tile_using_forall %matmul_op num_threads [] tile_sizes [128, 128](mapping = [#gpu.block<y>, #gpu.block<x>])
+        : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+    %fused_op, %new_containing_op = transform.structured.fuse_into_containing_op %fill_op into %forall_op
+        : (!transform.any_op, !transform.any_op) -> (!transform.any_op, !transform.any_op)
+
+    // Tile linalg.matmul a second time.
+    %tiled_linalg_op, %loops = transform.structured.tile_using_for %tiled_matmul_op tile_sizes [0, 0, 16] : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+
+    // Pad linalg.matmul.
+    %padded, %pad, %copy_back = transform.structured.pad %tiled_linalg_op
+        {padding_values=[0.0 : f32, 0.0 : f32, 0.0 : f32],
+         padding_dimensions=[0, 1, 2], nofold_flags=[1, 1, 1],
+         copy_back_op = "linalg.copy"}
+        : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+
+    // Map and tile tensor.pad.
+    %pad_forall_op, %tiled_pad_op = transform.structured.gpu.map_copy_to_threads
+        %pad total_num_threads = 32 desired_bit_alignment = 128
+        : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+    transform.foreach %pad_forall_op : !transform.any_op {
+    ^bb2(%arg2 : !transform.any_op):
+      %if_op = transform.structured.match ops{["scf.if"]} in %arg2
+          : (!transform.any_op) -> !transform.any_op
+      // TODO: The scf.if can be avoided with 0x... tensors.
+      transform.scf.take_assumed_branch %if_op take_else_branch
+          : (!transform.any_op) -> ()
+    }
+
+    // Apply masked vectorization to padding ops.
+    transform.structured.vectorize %tiled_pad_op vector_sizes [128, 4]
+        : !transform.any_op
+
+    // Assign shared memory buffer to padding.
+    %buffer, %new_ops = transform.structured.bufferize_to_allocation
+        %pad_forall_op {memory_space = 3, bufferize_destination_only, emit_dealloc}
+        : !transform.any_op
+
+    // Bufferize.
+    %func_op_1 = transform.structured.match ops{["func.func"]} in %arg1
+        : (!transform.any_op) -> !transform.any_op
+    transform.bufferization.eliminate_empty_tensors %func_op_1 : !transform.any_op
+    transform.apply_dce to %func_op_1 : !transform.any_op
+    transform.apply_cse to %func_op_1 : !transform.any_op
+    %bufferized = transform.bufferization.one_shot_bufferize
+        layout{IdentityLayoutMap} %arg1 {bufferize_function_boundaries=true}
+        : (!transform.any_op) -> !transform.any_op
+
+    // Apply vectorization to copy back from shared memory.
+    // TODO: Find a way to retain the handle to linalg.copy throughout
+    // bufferization.
+    %func_op_2 = transform.structured.match ops{["func.func"]} in %bufferized
+        : (!transform.any_op) -> !transform.any_op
+    %bufferized_copy_back = transform.structured.match ops{["linalg.copy"]} in %func_op_2
+        : (!transform.any_op) -> !transform.any_op
+    transform.structured.vectorize
+        %bufferized_copy_back vector_sizes [128, 4] : !transform.any_op
+
+    // Canonicalize, cleanup and vector lowering. This step also removes buffer
+    // self-copies.
+    transform.apply_patterns to %func_op_2 {
+      transform.apply_patterns.canonicalization
+      transform.apply_patterns.vector.lower_masked_transfers
+    } {apply_cse} : !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @matmul_not_divisible(%arg0: tensor<1023x1023xf32>, %arg1: tensor<1023x1023xf32>, %arg2: tensor<1023x1023xf32>) -> tensor<1023x1023xf32> {
+    %cst = arith.constant 0.000000e+00 : f32
+    %0 = linalg.fill ins(%cst : f32) outs(%arg2 : tensor<1023x1023xf32>) -> tensor<1023x1023xf32>
+    %1 = linalg.matmul ins(%arg0, %arg1 : tensor<1023x1023xf32>, tensor<1023x1023xf32>) outs(%0 : tensor<1023x1023xf32>) -> tensor<1023x1023xf32>
+    return %1 : tensor<1023x1023xf32>
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.consumed}) {
+      %0 = transform.structured.match ops{["linalg.matmul"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %1 = transform.structured.match ops{["linalg.fill"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %tiled_op, %forall_op = transform.structured.tile_using_forall %0 tile_sizes [128, 128](mapping = [#gpu.block<y>, #gpu.block<x>]) : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %fused_op, %new_containing_op = transform.structured.fuse_into_containing_op %1 into %forall_op : (!transform.any_op, !transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %tiled_linalg_op, %loops = transform.structured.tile_using_for %tiled_op tile_sizes [0, 0, 16] : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %padded, %pad, %copy = transform.structured.pad %tiled_linalg_op {copy_back_op = "linalg.copy", nofold_flags = [1, 1, 1], padding_dimensions = [0, 1, 2], padding_values = [0.000000e+00 : f32, 0.000000e+00 : f32, 0.000000e+00 : f32]} : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+      %forall_op_0, %tiled_op_1 = transform.structured.gpu.map_copy_to_threads %pad total_num_threads = 32 desired_bit_alignment = 128 : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+      transform.foreach %forall_op_0 : !transform.any_op {
+      ^bb0(%arg1: !transform.any_op):
+        %6 = transform.structured.match ops{["scf.if"]} in %arg1 : (!transform.any_op) -> !transform.any_op
+        transform.scf.take_assumed_branch %6 take_else_branch : (!transform.any_op) -> ()
+      }
+      transform.structured.vectorize %tiled_op_1 vector_sizes [128, 4] : !transform.any_op
+      %allocated_buffer, %new_ops = transform.structured.bufferize_to_allocation %forall_op_0 {bufferize_destination_only, emit_dealloc, memory_space = 3 : i64} : !transform.any_op
+      %2 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      transform.bufferization.eliminate_empty_tensors %2 : !transform.any_op
+      transform.apply_dce to %2 : !transform.any_op
+      transform.apply_cse to %2 : !transform.any_op
+      %3 = transform.bufferization.one_shot_bufferize layout{IdentityLayoutMap} %arg0 {bufferize_function_boundaries = true} : (!transform.any_op) -> !transform.any_op
+      %4 = transform.structured.match ops{["func.func"]} in %3 : (!transform.any_op) -> !transform.any_op
+      %5 = transform.structured.match ops{["linalg.copy"]} in %4 : (!transform.any_op) -> !transform.any_op
+      transform.structured.vectorize %5 vector_sizes [128, 4] : !transform.any_op
+      transform.apply_patterns to %4 {
+        transform.apply_patterns.canonicalization
+        transform.apply_patterns.vector.lower_masked_transfers
+      } {apply_cse} : !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2) -> (d0, d2)>
+#map1 = affine_map<(d0, d1, d2) -> (d2, d1)>
+#map2 = affine_map<(d0, d1, d2) -> (d0, d1)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<1023x1023xf32>, tensor<1023x1023xf32>, tensor<1023x1023xf32>) -> tensor<1023x1023xf32>, sym_name = "matmul_not_divisible"}> ({
+  ^bb0(%arg2: tensor<1023x1023xf32>, %arg3: tensor<1023x1023xf32>, %arg4: tensor<1023x1023xf32>):
+    %13 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+    %14 = "linalg.fill"(%13, %arg4) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg8: f32, %arg9: f32):
+      "linalg.yield"(%arg8) : (f32) -> ()
+    }) : (f32, tensor<1023x1023xf32>) -> tensor<1023x1023xf32>
+    %15 = "linalg.matmul"(%arg2, %arg3, %14) <{indexing_maps = [#map, #map1, #map2], operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg5: f32, %arg6: f32, %arg7: f32):
+      %16 = "arith.mulf"(%arg5, %arg6) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %17 = "arith.addf"(%arg7, %16) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%17) : (f32) -> ()
+    }) : (tensor<1023x1023xf32>, tensor<1023x1023xf32>, tensor<1023x1023xf32>) -> tensor<1023x1023xf32>
+    "func.return"(%15) : (tensor<1023x1023xf32>) -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.consumed}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["linalg.matmul"]}> : (!transform.any_op) -> !transform.any_op
+      %1 = "transform.structured.match"(%arg0) <{ops = ["linalg.fill"]}> : (!transform.any_op) -> !transform.any_op
+      %2:2 = "transform.structured.tile_using_forall"(%0) <{mapping = [#gpu.block<y>, #gpu.block<x>], operandSegmentSizes = array<i32: 1, 0, 0, 0, 0>, static_num_threads = array<i64>, static_tile_sizes = array<i64: 128, 128>}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %3:2 = "transform.structured.fuse_into_containing_op"(%1, %2#1) : (!transform.any_op, !transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %4:2 = "transform.structured.tile_using_for"(%2#0) <{scalable_sizes = array<i1: false, false, false>, static_sizes = array<i64: 0, 0, 16>}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %5:3 = "transform.structured.pad"(%4#0) <{copy_back_op = "linalg.copy", nofold_flags = [1, 1, 1], padding_dimensions = [0, 1, 2], padding_values = [0.000000e+00 : f32, 0.000000e+00 : f32, 0.000000e+00 : f32], transpose_paddings = []}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+      %6:2 = "transform.structured.gpu.map_copy_to_threads"(%5#1) <{desired_bit_alignment = 128 : i64, total_num_threads = 32 : i64}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+      "transform.foreach"(%6#0) ({
+      ^bb0(%arg1: !transform.any_op):
+        %12 = "transform.structured.match"(%arg1) <{ops = ["scf.if"]}> : (!transform.any_op) -> !transform.any_op
+        "transform.scf.take_assumed_branch"(%12) <{take_else_branch}> : (!transform.any_op) -> ()
+        "transform.yield"() : () -> ()
+      }) : (!transform.any_op) -> ()
+      "transform.structured.vectorize"(%6#1) <{scalable_sizes = array<i1: false, false>, static_vector_sizes = array<i64: 128, 4>}> : (!transform.any_op) -> ()
+      %7:2 = "transform.structured.bufferize_to_allocation"(%6#0) <{alloc_op = "memref.alloc", bufferize_destination_only, emit_dealloc, memcpy_op = "bufferization.materialize_in_destination", memory_space = 3 : i64}> : (!transform.any_op) -> (!transform.any_value, !transform.any_op)
+      %8 = "transform.structured.match"(%arg0) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.any_op
+      "transform.bufferization.eliminate_empty_tensors"(%8) : (!transform.any_op) -> ()
+      "transform.apply_dce"(%8) : (!transform.any_op) -> ()
+      "transform.apply_cse"(%8) : (!transform.any_op) -> ()
+      %9 = "transform.bufferization.one_shot_bufferize"(%arg0) <{allow_return_allocs_from_loops = false, allow_unknown_ops = false, bufferize_function_boundaries = true, check_parallel_regions = true, dump_alias_sets = false, function_boundary_type_conversion = 1 : i32, memcpy_op = "memref.copy", print_conflicts = false, test_analysis_only = false}> : (!transform.any_op) -> !transform.any_op
+      %10 = "transform.structured.match"(%9) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.any_op
+      %11 = "transform.structured.match"(%10) <{ops = ["linalg.copy"]}> : (!transform.any_op) -> !transform.any_op
+      "transform.structured.vectorize"(%11) <{scalable_sizes = array<i1: false, false>, static_vector_sizes = array<i64: 128, 4>}> : (!transform.any_op) -> ()
+      "transform.apply_patterns"(%10) <{apply_cse, max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.canonicalization"() : () -> ()
+        "transform.apply_patterns.vector.lower_masked_transfers"() : () -> ()
+      }) : (!transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_4 {
+            input: r#"func.func @matmul_tensors(
+  %arg0: tensor<2x4xf32>, %arg1: tensor<4x6xf32>, %arg2: tensor<2x6xf32>)
+    -> tensor<2x6xf32> {
+  %0 = linalg.matmul  ins(%arg0, %arg1: tensor<2x4xf32>, tensor<4x6xf32>)
+                     outs(%arg2: tensor<2x6xf32>)
+    -> tensor<2x6xf32>
+  return %0 : tensor<2x6xf32>
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%module_op: !transform.any_op {transform.consumed}) {
+    %0 = transform.structured.match ops{["linalg.matmul"]} in %module_op : (!transform.any_op) -> !transform.any_op
+    %1, %loops:3 = transform.structured.tile_using_for %0 tile_sizes [2, 2, 2] : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op)
+    %2 = transform.get_parent_op %1 {isolated_from_above} : (!transform.any_op) -> !transform.any_op
+    transform.structured.vectorize_children_and_apply_patterns %2 : (!transform.any_op) -> !transform.any_op
+    %b = transform.bufferization.one_shot_bufferize layout{IdentityLayoutMap}
+        %module_op {bufferize_function_boundaries = true}
+        : (!transform.any_op) -> !transform.any_op
+
+    %f = transform.structured.match ops{["func.func"]} in %b
+      : (!transform.any_op) -> !transform.any_op
+
+    // TODO: group these lower-level controls into various properly named vector
+    // lowering TD macros.
+    transform.apply_patterns to %f {
+      transform.apply_patterns.vector.lower_contraction lowering_strategy = "outerproduct"
+      transform.apply_patterns.vector.transfer_permutation_patterns
+      transform.apply_patterns.vector.reorder_multi_reduction_dims lowering_strategy = "innerparallel"
+      transform.apply_patterns.vector.multi_reduction_flattening lowering_strategy = "innerparallel"
+      transform.apply_patterns.vector.multi_reduction_unrolling lowering_strategy = "innerparallel"
+      transform.apply_patterns.vector.split_transfer_full_partial split_transfer_strategy = "linalg-copy"
+      transform.apply_patterns.vector.transfer_to_scf max_transfer_rank = 1 full_unroll = true
+      transform.apply_patterns.vector.lower_transfer max_transfer_rank = 1
+      transform.apply_patterns.vector.lower_shape_cast
+      transform.apply_patterns.vector.lower_transpose lowering_strategy = "shuffle_1d"
+    } : !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @matmul_tensors(%arg0: tensor<2x4xf32>, %arg1: tensor<4x6xf32>, %arg2: tensor<2x6xf32>) -> tensor<2x6xf32> {
+    %0 = linalg.matmul ins(%arg0, %arg1 : tensor<2x4xf32>, tensor<4x6xf32>) outs(%arg2 : tensor<2x6xf32>) -> tensor<2x6xf32>
+    return %0 : tensor<2x6xf32>
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.consumed}) {
+      %0 = transform.structured.match ops{["linalg.matmul"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %tiled_linalg_op, %loops:3 = transform.structured.tile_using_for %0 tile_sizes [2, 2, 2] : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op)
+      %1 = transform.get_parent_op %tiled_linalg_op {isolated_from_above} : (!transform.any_op) -> !transform.any_op
+      %2 = transform.structured.vectorize_children_and_apply_patterns %1 : (!transform.any_op) -> !transform.any_op
+      %3 = transform.bufferization.one_shot_bufferize layout{IdentityLayoutMap} %arg0 {bufferize_function_boundaries = true} : (!transform.any_op) -> !transform.any_op
+      %4 = transform.structured.match ops{["func.func"]} in %3 : (!transform.any_op) -> !transform.any_op
+      transform.apply_patterns to %4 {
+        transform.apply_patterns.vector.lower_contraction
+        transform.apply_patterns.vector.transfer_permutation_patterns
+        transform.apply_patterns.vector.reorder_multi_reduction_dims
+        transform.apply_patterns.vector.multi_reduction_flattening
+        transform.apply_patterns.vector.multi_reduction_unrolling
+        transform.apply_patterns.vector.split_transfer_full_partial
+        transform.apply_patterns.vector.transfer_to_scf full_unroll = true
+        transform.apply_patterns.vector.lower_transfer
+        transform.apply_patterns.vector.lower_shape_cast
+        transform.apply_patterns.vector.lower_transpose lowering_strategy = shuffle_1d
+      } : !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2) -> (d0, d2)>
+#map1 = affine_map<(d0, d1, d2) -> (d2, d1)>
+#map2 = affine_map<(d0, d1, d2) -> (d0, d1)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<2x4xf32>, tensor<4x6xf32>, tensor<2x6xf32>) -> tensor<2x6xf32>, sym_name = "matmul_tensors"}> ({
+  ^bb0(%arg1: tensor<2x4xf32>, %arg2: tensor<4x6xf32>, %arg3: tensor<2x6xf32>):
+    %6 = "linalg.matmul"(%arg1, %arg2, %arg3) <{indexing_maps = [#map, #map1, #map2], operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg4: f32, %arg5: f32, %arg6: f32):
+      %7 = "arith.mulf"(%arg4, %arg5) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %8 = "arith.addf"(%arg6, %7) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%8) : (f32) -> ()
+    }) : (tensor<2x4xf32>, tensor<4x6xf32>, tensor<2x6xf32>) -> tensor<2x6xf32>
+    "func.return"(%6) : (tensor<2x6xf32>) -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.consumed}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["linalg.matmul"]}> : (!transform.any_op) -> !transform.any_op
+      %1:4 = "transform.structured.tile_using_for"(%0) <{scalable_sizes = array<i1: false, false, false>, static_sizes = array<i64: 2, 2, 2>}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op)
+      %2 = "transform.get_parent_op"(%1#0) <{isolated_from_above, nth_parent = 1 : i64}> : (!transform.any_op) -> !transform.any_op
+      %3 = "transform.structured.vectorize_children_and_apply_patterns"(%2) : (!transform.any_op) -> !transform.any_op
+      %4 = "transform.bufferization.one_shot_bufferize"(%arg0) <{allow_return_allocs_from_loops = false, allow_unknown_ops = false, bufferize_function_boundaries = true, check_parallel_regions = true, dump_alias_sets = false, function_boundary_type_conversion = 1 : i32, memcpy_op = "memref.copy", print_conflicts = false, test_analysis_only = false}> : (!transform.any_op) -> !transform.any_op
+      %5 = "transform.structured.match"(%4) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.any_op
+      "transform.apply_patterns"(%5) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.vector.lower_contraction"() <{lowering_strategy = 2 : i32}> : () -> ()
+        "transform.apply_patterns.vector.transfer_permutation_patterns"() : () -> ()
+        "transform.apply_patterns.vector.reorder_multi_reduction_dims"() <{lowering_strategy = 0 : i32}> : () -> ()
+        "transform.apply_patterns.vector.multi_reduction_flattening"() <{lowering_strategy = 0 : i32}> : () -> ()
+        "transform.apply_patterns.vector.multi_reduction_unrolling"() <{lowering_strategy = 0 : i32}> : () -> ()
+        "transform.apply_patterns.vector.split_transfer_full_partial"() <{split_transfer_strategy = 2 : i32}> : () -> ()
+        "transform.apply_patterns.vector.transfer_to_scf"() <{full_unroll = true, max_transfer_rank = 1 : i64}> : () -> ()
+        "transform.apply_patterns.vector.lower_transfer"() <{max_transfer_rank = 1 : i64}> : () -> ()
+        "transform.apply_patterns.vector.lower_shape_cast"() : () -> ()
+        "transform.apply_patterns.vector.lower_transpose"() <{avx2_lowering_strategy = false, lowering_strategy = 2 : i32}> : () -> ()
+      }) : (!transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_5 {
+            input: r#"func.func @matmul(%A : tensor<?x?xf32>, %B : tensor<?x?xf32>, %C : tensor<?x?xf32>) {
+  %res = linalg.matmul ins(%A, %B: tensor<?x?xf32>, tensor<?x?xf32>)
+                       outs(%C: tensor<?x?xf32>) -> tensor<?x?xf32>
+  %xf = tensor.cast %res : tensor<?x?xf32> to tensor<*xf32>
+  call @printMemrefF32(%xf) : (tensor<*xf32>) -> ()
+  return
+}
+
+func.func @main() {
+  %c0 = arith.constant 0.0 : f32
+  %c7 = arith.constant 7 : index
+
+  %A = arith.constant dense<[
+    [ 1.,  8., 15., 22., 29., 36., 43., 50., 57., 64., 71., 78., 85.],
+    [ 2.,  9., 16., 23., 30., 37., 44., 51., 58., 65., 72., 79., 86.],
+    [ 3., 10., 17., 24., 31., 38., 45., 52., 59., 66., 73., 80., 87.],
+    [ 4., 11., 18., 25., 32., 39., 46., 53., 60., 67., 74., 81., 88.],
+    [ 5., 12., 19., 26., 33., 40., 47., 54., 61., 68., 75., 82., 89.],
+    [ 6., 13., 20., 27., 34., 41., 48., 55., 62., 69., 76., 83., 90.],
+    [ 7., 14., 21., 28., 35., 42., 49., 56., 63., 70., 77., 84., 91.]
+  ]> : tensor<7x13xf32>
+
+  %B_init = tensor.empty() : tensor<13x7xf32>
+  %B = linalg.transpose ins(%A: tensor<7x13xf32>)
+                        outs(%B_init: tensor<13x7xf32>) permutation = [1, 0]
+
+  %A_dyn = tensor.cast %A : tensor<7x13xf32> to tensor<?x?xf32>
+  %B_dyn = tensor.cast %B : tensor<13x7xf32> to tensor<?x?xf32>
+
+  %C_init = bufferization.alloc_tensor(%c7, %c7) : tensor<?x?xf32>
+  %C = linalg.fill ins(%c0 : f32) outs(%C_init : tensor<?x?xf32>) -> tensor<?x?xf32>
+
+  call @matmul(%A_dyn, %B_dyn, %C) : (tensor<?x?xf32>, tensor<?x?xf32>, tensor<?x?xf32>) -> ()
+
+  return
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%module : !transform.any_op {transform.consumed}) {
+    %matmul = transform.structured.match ops{["linalg.matmul"]} in %module
+      : (!transform.any_op) -> !transform.any_op
+
+    // Step 1: Tile for size [4] x [4], which corresponds to SVLs x SVLs, where
+    // SVLs is the number of 32-bit elements in a vector of SVL bits.
+    %tiled_linalg_op, %loops:3 = transform.structured.tile_using_for %matmul tile_sizes [[4], [4], 1]
+      : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op)
+
+    // Step 2: Vectorize.
+    transform.structured.vectorize %tiled_linalg_op vector_sizes [[4], [4], 1]
+      : !transform.any_op
+
+    // Step 3: Bufferize ahead of TransferReadDropUnitDimsPattern, which
+    // currently only supports memrefs.
+    %bufferize = transform.bufferization.one_shot_bufferize %module
+      {bufferize_function_boundaries=true} : (!transform.any_op) -> !transform.any_op
+
+    %func = transform.structured.match ops{["func.func"]} in %bufferize
+      : (!transform.any_op) -> !transform.any_op
+
+    // Step 4: Lower vector.multi_reduction to vector.contract (+ some helpful patterns).
+    transform.apply_patterns to %func {
+      transform.apply_patterns.vector.lower_masked_transfers
+      transform.apply_patterns.vector.transfer_permutation_patterns
+      transform.apply_patterns.vector.reduction_to_contract
+      transform.apply_patterns.vector.sink_ops
+    } : !transform.any_op
+
+    // Step 5: Lower vector.contract to vector.outerproduct. Also drop unit
+    // dims, specifically to prevent vector.transfer_read of vector<[4]x1xf32>,
+    // which can't be lowered in generic path.
+    transform.apply_patterns to %func {
+      transform.apply_patterns.vector.lower_contraction lowering_strategy = "outerproduct"
+      transform.apply_patterns.vector.lower_masks
+      transform.apply_patterns.vector.rank_reducing_subview_patterns
+      transform.apply_patterns.canonicalization
+    } : !transform.any_op
+
+    // Step 6 (optional optimization): Hoist accumulator load/store.
+    %func_h = transform.structured.hoist_redundant_vector_transfers %func
+        : (!transform.any_op) -> !transform.any_op
+    %all_loops = transform.structured.match interface{LoopLikeInterface} in %bufferize
+      : (!transform.any_op) -> !transform.any_op
+    transform.apply_licm to %all_loops : !transform.any_op
+    transform.loop.hoist_loop_invariant_subsets %all_loops : !transform.any_op
+    transform.yield
+  }
+}
+
+func.func private @printMemrefF32(%ptr : tensor<*xf32>)
+"#,
+            custom: r#"module {
+  func.func @matmul(%arg0: tensor<?x?xf32>, %arg1: tensor<?x?xf32>, %arg2: tensor<?x?xf32>) {
+    %0 = linalg.matmul ins(%arg0, %arg1 : tensor<?x?xf32>, tensor<?x?xf32>) outs(%arg2 : tensor<?x?xf32>) -> tensor<?x?xf32>
+    %cast = tensor.cast %0 : tensor<?x?xf32> to tensor<*xf32>
+    call @printMemrefF32(%cast) : (tensor<*xf32>) -> ()
+    return
+  }
+  func.func @main() {
+    %cst = arith.constant 0.000000e+00 : f32
+    %c7 = arith.constant 7 : index
+    %cst_0 = arith.constant dense<[[1.000000e+00, 8.000000e+00, 1.500000e+01, 2.200000e+01, 2.900000e+01, 3.600000e+01, 4.300000e+01, 5.000000e+01, 5.700000e+01, 6.400000e+01, 7.100000e+01, 7.800000e+01, 8.500000e+01], [2.000000e+00, 9.000000e+00, 1.600000e+01, 2.300000e+01, 3.000000e+01, 3.700000e+01, 4.400000e+01, 5.100000e+01, 5.800000e+01, 6.500000e+01, 7.200000e+01, 7.900000e+01, 8.600000e+01], [3.000000e+00, 1.000000e+01, 1.700000e+01, 2.400000e+01, 3.100000e+01, 3.800000e+01, 4.500000e+01, 5.200000e+01, 5.900000e+01, 6.600000e+01, 7.300000e+01, 8.000000e+01, 8.700000e+01], [4.000000e+00, 1.100000e+01, 1.800000e+01, 2.500000e+01, 3.200000e+01, 3.900000e+01, 4.600000e+01, 5.300000e+01, 6.000000e+01, 6.700000e+01, 7.400000e+01, 8.100000e+01, 8.800000e+01], [5.000000e+00, 1.200000e+01, 1.900000e+01, 2.600000e+01, 3.300000e+01, 4.000000e+01, 4.700000e+01, 5.400000e+01, 6.100000e+01, 6.800000e+01, 7.500000e+01, 8.200000e+01, 8.900000e+01], [6.000000e+00, 1.300000e+01, 2.000000e+01, 2.700000e+01, 3.400000e+01, 4.100000e+01, 4.800000e+01, 5.500000e+01, 6.200000e+01, 6.900000e+01, 7.600000e+01, 8.300000e+01, 9.000000e+01], [7.000000e+00, 1.400000e+01, 2.100000e+01, 2.800000e+01, 3.500000e+01, 4.200000e+01, 4.900000e+01, 5.600000e+01, 6.300000e+01, 7.000000e+01, 7.700000e+01, 8.400000e+01, 9.100000e+01]]> : tensor<7x13xf32>
+    %0 = tensor.empty() : tensor<13x7xf32>
+    %transposed = linalg.transpose ins(%cst_0 : tensor<7x13xf32>) outs(%0 : tensor<13x7xf32>) permutation = [1, 0] 
+    %cast = tensor.cast %cst_0 : tensor<7x13xf32> to tensor<?x?xf32>
+    %cast_1 = tensor.cast %transposed : tensor<13x7xf32> to tensor<?x?xf32>
+    %1 = bufferization.alloc_tensor(%c7, %c7) : tensor<?x?xf32>
+    %2 = linalg.fill ins(%cst : f32) outs(%1 : tensor<?x?xf32>) -> tensor<?x?xf32>
+    call @matmul(%cast, %cast_1, %2) : (tensor<?x?xf32>, tensor<?x?xf32>, tensor<?x?xf32>) -> ()
+    return
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.consumed}) {
+      %0 = transform.structured.match ops{["linalg.matmul"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %tiled_linalg_op, %loops:3 = transform.structured.tile_using_for %0 tile_sizes [[4], [4], 1] : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op)
+      transform.structured.vectorize %tiled_linalg_op vector_sizes [[4], [4], 1] : !transform.any_op
+      %1 = transform.bufferization.one_shot_bufferize %arg0 {bufferize_function_boundaries = true} : (!transform.any_op) -> !transform.any_op
+      %2 = transform.structured.match ops{["func.func"]} in %1 : (!transform.any_op) -> !transform.any_op
+      transform.apply_patterns to %2 {
+        transform.apply_patterns.vector.lower_masked_transfers
+        transform.apply_patterns.vector.transfer_permutation_patterns
+        transform.apply_patterns.vector.reduction_to_contract
+        transform.apply_patterns.vector.sink_ops
+      } : !transform.any_op
+      transform.apply_patterns to %2 {
+        transform.apply_patterns.vector.lower_contraction
+        transform.apply_patterns.vector.lower_masks
+        transform.apply_patterns.vector.rank_reducing_subview_patterns
+        transform.apply_patterns.canonicalization
+      } : !transform.any_op
+      %3 = transform.structured.hoist_redundant_vector_transfers %2 : (!transform.any_op) -> !transform.any_op
+      %4 = transform.structured.match interface{LoopLikeInterface} in %1 : (!transform.any_op) -> !transform.any_op
+      transform.apply_licm to %4 : !transform.any_op
+      transform.loop.hoist_loop_invariant_subsets %4 : !transform.any_op
+      transform.yield 
+    }
+  }
+  func.func private @printMemrefF32(tensor<*xf32>)
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2) -> (d0, d2)>
+#map1 = affine_map<(d0, d1, d2) -> (d2, d1)>
+#map2 = affine_map<(d0, d1, d2) -> (d0, d1)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<?x?xf32>, tensor<?x?xf32>, tensor<?x?xf32>) -> (), sym_name = "matmul"}> ({
+  ^bb0(%arg5: tensor<?x?xf32>, %arg6: tensor<?x?xf32>, %arg7: tensor<?x?xf32>):
+    %15 = "linalg.matmul"(%arg5, %arg6, %arg7) <{indexing_maps = [#map, #map1, #map2], operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg8: f32, %arg9: f32, %arg10: f32):
+      %17 = "arith.mulf"(%arg8, %arg9) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %18 = "arith.addf"(%arg10, %17) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%18) : (f32) -> ()
+    }) : (tensor<?x?xf32>, tensor<?x?xf32>, tensor<?x?xf32>) -> tensor<?x?xf32>
+    %16 = "tensor.cast"(%15) : (tensor<?x?xf32>) -> tensor<*xf32>
+    "func.call"(%16) <{callee = @printMemrefF32}> : (tensor<*xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = () -> (), sym_name = "main"}> ({
+    %6 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+    %7 = "arith.constant"() <{value = 7 : index}> : () -> index
+    %8 = "arith.constant"() <{value = dense<[[1.000000e+00, 8.000000e+00, 1.500000e+01, 2.200000e+01, 2.900000e+01, 3.600000e+01, 4.300000e+01, 5.000000e+01, 5.700000e+01, 6.400000e+01, 7.100000e+01, 7.800000e+01, 8.500000e+01], [2.000000e+00, 9.000000e+00, 1.600000e+01, 2.300000e+01, 3.000000e+01, 3.700000e+01, 4.400000e+01, 5.100000e+01, 5.800000e+01, 6.500000e+01, 7.200000e+01, 7.900000e+01, 8.600000e+01], [3.000000e+00, 1.000000e+01, 1.700000e+01, 2.400000e+01, 3.100000e+01, 3.800000e+01, 4.500000e+01, 5.200000e+01, 5.900000e+01, 6.600000e+01, 7.300000e+01, 8.000000e+01, 8.700000e+01], [4.000000e+00, 1.100000e+01, 1.800000e+01, 2.500000e+01, 3.200000e+01, 3.900000e+01, 4.600000e+01, 5.300000e+01, 6.000000e+01, 6.700000e+01, 7.400000e+01, 8.100000e+01, 8.800000e+01], [5.000000e+00, 1.200000e+01, 1.900000e+01, 2.600000e+01, 3.300000e+01, 4.000000e+01, 4.700000e+01, 5.400000e+01, 6.100000e+01, 6.800000e+01, 7.500000e+01, 8.200000e+01, 8.900000e+01], [6.000000e+00, 1.300000e+01, 2.000000e+01, 2.700000e+01, 3.400000e+01, 4.100000e+01, 4.800000e+01, 5.500000e+01, 6.200000e+01, 6.900000e+01, 7.600000e+01, 8.300000e+01, 9.000000e+01], [7.000000e+00, 1.400000e+01, 2.100000e+01, 2.800000e+01, 3.500000e+01, 4.200000e+01, 4.900000e+01, 5.600000e+01, 6.300000e+01, 7.000000e+01, 7.700000e+01, 8.400000e+01, 9.100000e+01]]> : tensor<7x13xf32>}> : () -> tensor<7x13xf32>
+    %9 = "tensor.empty"() : () -> tensor<13x7xf32>
+    %10 = "linalg.transpose"(%8, %9) <{permutation = array<i64: 1, 0>}> ({
+    ^bb0(%arg3: f32, %arg4: f32):
+      "linalg.yield"(%arg3) : (f32) -> ()
+    }) : (tensor<7x13xf32>, tensor<13x7xf32>) -> tensor<13x7xf32>
+    %11 = "tensor.cast"(%8) : (tensor<7x13xf32>) -> tensor<?x?xf32>
+    %12 = "tensor.cast"(%10) : (tensor<13x7xf32>) -> tensor<?x?xf32>
+    %13 = "bufferization.alloc_tensor"(%7, %7) <{operandSegmentSizes = array<i32: 2, 0, 0>}> : (index, index) -> tensor<?x?xf32>
+    %14 = "linalg.fill"(%6, %13) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg1: f32, %arg2: f32):
+      "linalg.yield"(%arg1) : (f32) -> ()
+    }) : (f32, tensor<?x?xf32>) -> tensor<?x?xf32>
+    "func.call"(%11, %12, %14) <{callee = @matmul}> : (tensor<?x?xf32>, tensor<?x?xf32>, tensor<?x?xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.consumed}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["linalg.matmul"]}> : (!transform.any_op) -> !transform.any_op
+      %1:4 = "transform.structured.tile_using_for"(%0) <{scalable_sizes = array<i1: true, true, false>, static_sizes = array<i64: 4, 4, 1>}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op)
+      "transform.structured.vectorize"(%1#0) <{scalable_sizes = array<i1: true, true, false>, static_vector_sizes = array<i64: 4, 4, 1>}> : (!transform.any_op) -> ()
+      %2 = "transform.bufferization.one_shot_bufferize"(%arg0) <{allow_return_allocs_from_loops = false, allow_unknown_ops = false, bufferize_function_boundaries = true, check_parallel_regions = true, dump_alias_sets = false, memcpy_op = "memref.copy", print_conflicts = false, test_analysis_only = false}> : (!transform.any_op) -> !transform.any_op
+      %3 = "transform.structured.match"(%2) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.any_op
+      "transform.apply_patterns"(%3) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.vector.lower_masked_transfers"() : () -> ()
+        "transform.apply_patterns.vector.transfer_permutation_patterns"() : () -> ()
+        "transform.apply_patterns.vector.reduction_to_contract"() : () -> ()
+        "transform.apply_patterns.vector.sink_ops"() : () -> ()
+      }) : (!transform.any_op) -> ()
+      "transform.apply_patterns"(%3) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.vector.lower_contraction"() <{lowering_strategy = 2 : i32}> : () -> ()
+        "transform.apply_patterns.vector.lower_masks"() : () -> ()
+        "transform.apply_patterns.vector.rank_reducing_subview_patterns"() : () -> ()
+        "transform.apply_patterns.canonicalization"() : () -> ()
+      }) : (!transform.any_op) -> ()
+      %4 = "transform.structured.hoist_redundant_vector_transfers"(%3) : (!transform.any_op) -> !transform.any_op
+      %5 = "transform.structured.match"(%2) <{interface = 2 : i32}> : (!transform.any_op) -> !transform.any_op
+      "transform.apply_licm"(%5) : (!transform.any_op) -> ()
+      "transform.loop.hoist_loop_invariant_subsets"(%5) : (!transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+  "func.func"() <{function_type = (tensor<*xf32>) -> (), sym_name = "printMemrefF32", sym_visibility = "private"}> ({
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_6 {
+            input: r#"// DEFINE: %{compile} =  mlir-opt %s \
+// DEFINE:    -transform-interpreter -test-transform-dialect-erase-schedule \
+// DEFINE:    -one-shot-bufferize="bufferize-function-boundaries" \
+// DEFINE:    -buffer-deallocation-pipeline="private-function-dynamic-ownership" \
+// DEFINE:    -cse -canonicalize -test-lower-to-llvm
+// DEFINE: %{entry_point} = main
+// DEFINE: %{run} = mlir-runner -e %{entry_point} -entry-point-result=void \
+// DEFINE:    -shared-libs=%mlir_runner_utils,%mlir_c_runner_utils
+
+
+/// End-to-end test for computing matrix-multiplication using linalg.mmt4d. In
+/// particular, demonstrates how the following MLIR sequence (implemented in @mmt4d):
+///
+///   A_pack = linalg.pack A
+///   B_pack = linalg.pack B
+///   C_pack = linalg.pack C
+///   out_pack = linalg.mmt4d(A_pack, B_pack, C_pack)
+///
+/// is equivalent to:
+///
+///  linalg.matmul(A, B, C)
+///
+/// (implemented in @matmul).
+
+func.func @main() {
+  // Allocate and initialise the inputs
+  %A_alloc = tensor.empty() : tensor<7x16xi32>
+  %B_alloc = tensor.empty() : tensor<16x13xi32>
+
+  %three = arith.constant 3 : i32
+  %four = arith.constant 4 : i32
+  %A = linalg.fill ins(%three : i32) outs(%A_alloc : tensor<7x16xi32>) -> tensor<7x16xi32>
+  %B = linalg.fill ins(%four : i32) outs(%B_alloc : tensor<16x13xi32>) -> tensor<16x13xi32>
+  %C = arith.constant dense<[
+    [ 1,  8, 15, 22, 29, 36, 43, 50, 57, 64, 71, 78, 85],
+    [ 2,  9, 16, 23, 30, 37, 44, 51, 58, 65, 72, 79, 86],
+    [ 3, 10, 17, 24, 31, 38, 45, 52, 59, 66, 73, 80, 87],
+    [ 4, 11, 18, 25, 32, 39, 46, 53, 60, 67, 74, 81, 88],
+    [ 5, 12, 19, 26, 33, 40, 47, 54, 61, 68, 75, 82, 89],
+    [ 6, 13, 20, 27, 34, 41, 48, 55, 62, 69, 76, 83, 90],
+    [ 7, 14, 21, 28, 35, 42, 49, 56, 63, 70, 77, 84, 91]
+  ]> : tensor<7x13xi32>
+  
+  // Matrix multiplication via linalg.mmt4d
+  %C_mmt4d = func.call @mmt4d(%A, %B, %C) : (tensor<7x16xi32>, tensor<16x13xi32>, tensor<7x13xi32>) -> tensor<7x13xi32>
+  %xf = tensor.cast %C_mmt4d : tensor<7x13xi32> to tensor<*xi32>
+  call @printMemrefI32(%xf) : (tensor<*xi32>) -> ()
+
+  // Matrix multiplication with linalg.matmul
+  %C_matmul = func.call @matmul(%A, %B, %C) : (tensor<7x16xi32>, tensor<16x13xi32>, tensor<7x13xi32>) -> tensor<7x13xi32>
+  %xf_2 = tensor.cast %C_matmul : tensor<7x13xi32> to tensor<*xi32>
+  call @printMemrefI32(%xf_2) : (tensor<*xi32>) -> ()
+
+  return
+}
+
+func.func private @matmul(%A: tensor<7x16xi32>, %B: tensor<16x13xi32>, %C: tensor<7x13xi32>) -> tensor<7x13xi32> {
+  %C_matmul = linalg.matmul ins(%A, %B: tensor<7x16xi32>, tensor<16x13xi32>) 
+                            outs(%C: tensor<7x13xi32>) -> tensor<7x13xi32>
+
+  return %C_matmul : tensor<7x13xi32>
+}
+
+func.func private @mmt4d(%A: tensor<7x16xi32>, %B: tensor<16x13xi32>, %C: tensor<7x13xi32>) -> tensor<7x13xi32> {
+  %zero = arith.constant 0 : i32
+
+  %A_pack_empty = tensor.empty() : tensor<1x16x8x1xi32>
+  %B_pack_empty = tensor.empty() : tensor<2x16x8x1xi32>
+  %C_pack_empty = tensor.empty() : tensor<1x2x8x8xi32>
+
+  // Pack matrices
+  %A_pack = linalg.pack %A padding_value(%zero : i32) inner_dims_pos = [0, 1] inner_tiles = [8, 1] into %A_pack_empty : tensor<7x16xi32> -> tensor<1x16x8x1xi32>
+  %B_pack = linalg.pack %B padding_value(%zero : i32) outer_dims_perm = [1, 0] inner_dims_pos = [1, 0] inner_tiles = [8, 1] into %B_pack_empty : tensor<16x13xi32> -> tensor<2x16x8x1xi32>
+  %C_pack = linalg.pack %C padding_value(%zero : i32) outer_dims_perm = [0, 1] inner_dims_pos = [0, 1] inner_tiles = [8, 8] into %C_pack_empty : tensor<7x13xi32> -> tensor<1x2x8x8xi32>
+
+  // MMT4D
+  %mmt4d = linalg.mmt4d ins(%A_pack, %B_pack : tensor<1x16x8x1xi32>, tensor<2x16x8x1xi32>) outs(%C_pack : tensor<1x2x8x8xi32>) -> tensor<1x2x8x8xi32>
+
+  // Unpack output
+  %C_out_empty = tensor.empty() : tensor<7x13xi32>
+  %C_out_unpack = linalg.unpack %mmt4d outer_dims_perm = [0, 1] inner_dims_pos = [0, 1] inner_tiles = [8, 8] into %C_out_empty : tensor<1x2x8x8xi32> -> tensor<7x13xi32>
+
+  return %C_out_unpack : tensor<7x13xi32>
+}
+
+module @transforms attributes { transform.with_named_sequence } {
+  transform.named_sequence @__transform_main(%module: !transform.any_op {transform.readonly}) {
+   %mmt4d = transform.collect_matching @match_mmt4d in %module : (!transform.any_op) -> (!transform.any_op)
+   %func = transform.get_parent_op %mmt4d {isolated_from_above} : (!transform.any_op) -> !transform.op<"func.func">
+
+   // Step 1: Tile
+   // Tile parallel dims
+   %tiled_linalg_op_p, %loops:4 = transform.structured.tile_using_for %mmt4d tile_sizes [1, 1, 0, 8, 8, 0]
+     : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op)
+   // Tile reduction dims
+   %tiled_linalg_op_r, %loops2:2 = transform.structured.tile_using_for %tiled_linalg_op_p tile_sizes [0, 0, 1, 0, 0, 1]
+     : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+
+   // Step 2: Vectorize
+   transform.structured.vectorize %tiled_linalg_op_r : !transform.any_op
+
+   // Step 3: Simplify
+   // vector.multi_reduction --> vector.contract
+   // Generates a 6-dim vector.contract with the dim matching the original MMT4D Op
+   // and with the following split into parallel and reduction dims:
+   //    * parallel, parallel, reduction, parallel, parallel, reduction
+   transform.apply_patterns to %func {
+     transform.apply_patterns.vector.reduction_to_contract
+     // Reduce the rank of xfer ops. This transforms vector.contract to be
+     // more matmul-like and to enable the lowering to outer product Ops.
+     transform.apply_patterns.vector.transfer_permutation_patterns
+   } : !transform.op<"func.func">
+
+   // Hoisting and LICM - not strictly required
+   %func_h = transform.structured.hoist_redundant_vector_transfers %func
+     : (!transform.op<"func.func">) -> !transform.op<"func.func">
+   %all_loops = transform.structured.match interface{LoopLikeInterface} in %func_h
+     : (!transform.op<"func.func">) -> !transform.any_op
+   transform.apply_licm to %all_loops : !transform.any_op
+   transform.loop.hoist_loop_invariant_subsets %all_loops : !transform.any_op
+
+   // Simplify the 6-dim vector.contract into a 3-dim matmul-like
+   // vector.contract with the following split into parallel and reduction
+   // dims:
+   //    * parallel, parallel, reduction
+   transform.apply_patterns to %func_h {
+     transform.apply_patterns.vector.reduction_to_contract
+     transform.apply_patterns.vector.cast_away_vector_leading_one_dim
+     transform.apply_patterns.canonicalization
+   } : !transform.op<"func.func">
+
+   // Step 4. Lower linalg.pack
+   %pack = transform.structured.match ops{["linalg.pack"]} in %func_h
+     : (!transform.op<"func.func">) -> !transform.op<"linalg.pack">
+   transform.structured.lower_pack %pack : (!transform.op<"linalg.pack">)
+     -> (!transform.op<"tensor.pad">, !transform.op<"tensor.expand_shape">, !transform.op<"linalg.transpose">)
+
+   // Step 5. Lower linalg.unpack
+   %unpack = transform.structured.match ops{["linalg.unpack"]} in %func_h
+      : (!transform.op<"func.func">) -> !transform.op<"linalg.unpack">
+    transform.structured.lower_unpack %unpack : (!transform.op<"linalg.unpack">)
+      -> (!transform.op<"tensor.empty">,
+          !transform.op<"linalg.transpose">,
+          !transform.op<"tensor.collapse_shape">,
+          !transform.op<"tensor.extract_slice">,
+          !transform.op<"linalg.copy">)
+    transform.yield
+  }
+
+  transform.named_sequence @match_mmt4d(
+      %entry: !transform.any_op {transform.readonly}) -> !transform.any_op {
+    transform.match.operation_name %entry ["linalg.mmt4d"] : !transform.any_op
+    transform.yield %entry : !transform.any_op
+  }
+}
+
+func.func private @printMemrefI32(%ptr : tensor<*xi32>)
+"#,
+            custom: r#"module {
+  func.func @main() {
+    %0 = tensor.empty() : tensor<7x16xi32>
+    %1 = tensor.empty() : tensor<16x13xi32>
+    %c3_i32 = arith.constant 3 : i32
+    %c4_i32 = arith.constant 4 : i32
+    %2 = linalg.fill ins(%c3_i32 : i32) outs(%0 : tensor<7x16xi32>) -> tensor<7x16xi32>
+    %3 = linalg.fill ins(%c4_i32 : i32) outs(%1 : tensor<16x13xi32>) -> tensor<16x13xi32>
+    %cst = arith.constant dense<[[1, 8, 15, 22, 29, 36, 43, 50, 57, 64, 71, 78, 85], [2, 9, 16, 23, 30, 37, 44, 51, 58, 65, 72, 79, 86], [3, 10, 17, 24, 31, 38, 45, 52, 59, 66, 73, 80, 87], [4, 11, 18, 25, 32, 39, 46, 53, 60, 67, 74, 81, 88], [5, 12, 19, 26, 33, 40, 47, 54, 61, 68, 75, 82, 89], [6, 13, 20, 27, 34, 41, 48, 55, 62, 69, 76, 83, 90], [7, 14, 21, 28, 35, 42, 49, 56, 63, 70, 77, 84, 91]]> : tensor<7x13xi32>
+    %4 = call @mmt4d(%2, %3, %cst) : (tensor<7x16xi32>, tensor<16x13xi32>, tensor<7x13xi32>) -> tensor<7x13xi32>
+    %cast = tensor.cast %4 : tensor<7x13xi32> to tensor<*xi32>
+    call @printMemrefI32(%cast) : (tensor<*xi32>) -> ()
+    %5 = call @matmul(%2, %3, %cst) : (tensor<7x16xi32>, tensor<16x13xi32>, tensor<7x13xi32>) -> tensor<7x13xi32>
+    %cast_0 = tensor.cast %5 : tensor<7x13xi32> to tensor<*xi32>
+    call @printMemrefI32(%cast_0) : (tensor<*xi32>) -> ()
+    return
+  }
+  func.func private @matmul(%arg0: tensor<7x16xi32>, %arg1: tensor<16x13xi32>, %arg2: tensor<7x13xi32>) -> tensor<7x13xi32> {
+    %0 = linalg.matmul ins(%arg0, %arg1 : tensor<7x16xi32>, tensor<16x13xi32>) outs(%arg2 : tensor<7x13xi32>) -> tensor<7x13xi32>
+    return %0 : tensor<7x13xi32>
+  }
+  func.func private @mmt4d(%arg0: tensor<7x16xi32>, %arg1: tensor<16x13xi32>, %arg2: tensor<7x13xi32>) -> tensor<7x13xi32> {
+    %c0_i32 = arith.constant 0 : i32
+    %0 = tensor.empty() : tensor<1x16x8x1xi32>
+    %1 = tensor.empty() : tensor<2x16x8x1xi32>
+    %2 = tensor.empty() : tensor<1x2x8x8xi32>
+    %pack = linalg.pack %arg0 padding_value(%c0_i32 : i32) inner_dims_pos = [0, 1] inner_tiles = [8, 1] into %0 : tensor<7x16xi32> -> tensor<1x16x8x1xi32>
+    %pack_0 = linalg.pack %arg1 padding_value(%c0_i32 : i32) outer_dims_perm = [1, 0] inner_dims_pos = [1, 0] inner_tiles = [8, 1] into %1 : tensor<16x13xi32> -> tensor<2x16x8x1xi32>
+    %pack_1 = linalg.pack %arg2 padding_value(%c0_i32 : i32) outer_dims_perm = [0, 1] inner_dims_pos = [0, 1] inner_tiles = [8, 8] into %2 : tensor<7x13xi32> -> tensor<1x2x8x8xi32>
+    %3 = linalg.mmt4d ins(%pack, %pack_0 : tensor<1x16x8x1xi32>, tensor<2x16x8x1xi32>) outs(%pack_1 : tensor<1x2x8x8xi32>) -> tensor<1x2x8x8xi32>
+    %4 = tensor.empty() : tensor<7x13xi32>
+    %unpack = linalg.unpack %3 outer_dims_perm = [0, 1] inner_dims_pos = [0, 1] inner_tiles = [8, 8] into %4 : tensor<1x2x8x8xi32> -> tensor<7x13xi32>
+    return %unpack : tensor<7x13xi32>
+  }
+  module @transforms attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.collect_matching @match_mmt4d in %arg0 : (!transform.any_op) -> !transform.any_op
+      %1 = transform.get_parent_op %0 {isolated_from_above} : (!transform.any_op) -> !transform.op<"func.func">
+      %tiled_linalg_op, %loops:4 = transform.structured.tile_using_for %0 tile_sizes [1, 1, 0, 8, 8, 0] : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op)
+      %tiled_linalg_op_0, %loops_1:2 = transform.structured.tile_using_for %tiled_linalg_op tile_sizes [0, 0, 1, 0, 0, 1] : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+      transform.structured.vectorize %tiled_linalg_op_0 : !transform.any_op
+      transform.apply_patterns to %1 {
+        transform.apply_patterns.vector.reduction_to_contract
+        transform.apply_patterns.vector.transfer_permutation_patterns
+      } : !transform.op<"func.func">
+      %2 = transform.structured.hoist_redundant_vector_transfers %1 : (!transform.op<"func.func">) -> !transform.op<"func.func">
+      %3 = transform.structured.match interface{LoopLikeInterface} in %2 : (!transform.op<"func.func">) -> !transform.any_op
+      transform.apply_licm to %3 : !transform.any_op
+      transform.loop.hoist_loop_invariant_subsets %3 : !transform.any_op
+      transform.apply_patterns to %2 {
+        transform.apply_patterns.vector.reduction_to_contract
+        transform.apply_patterns.vector.cast_away_vector_leading_one_dim
+        transform.apply_patterns.canonicalization
+      } : !transform.op<"func.func">
+      %4 = transform.structured.match ops{["linalg.pack"]} in %2 : (!transform.op<"func.func">) -> !transform.op<"linalg.pack">
+      %pad_op, %expand_shape_op, %transpose_op = transform.structured.lower_pack %4 : (!transform.op<"linalg.pack">) -> (!transform.op<"tensor.pad">, !transform.op<"tensor.expand_shape">, !transform.op<"linalg.transpose">)
+      %5 = transform.structured.match ops{["linalg.unpack"]} in %2 : (!transform.op<"func.func">) -> !transform.op<"linalg.unpack">
+      %empty_op, %transpose_op_2, %collapse_shape_op, %extract_slice_op, %copy_op = transform.structured.lower_unpack %5 : (!transform.op<"linalg.unpack">) -> (!transform.op<"tensor.empty">, !transform.op<"linalg.transpose">, !transform.op<"tensor.collapse_shape">, !transform.op<"tensor.extract_slice">, !transform.op<"linalg.copy">)
+      transform.yield 
+    }
+    transform.named_sequence @match_mmt4d(%arg0: !transform.any_op {transform.readonly}) -> !transform.any_op {
+      transform.match.operation_name %arg0 ["linalg.mmt4d"] : !transform.any_op
+      transform.yield %arg0 : !transform.any_op
+    }
+  }
+  func.func private @printMemrefI32(tensor<*xi32>)
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2) -> (d0, d2)>
+#map1 = affine_map<(d0, d1, d2) -> (d2, d1)>
+#map2 = affine_map<(d0, d1, d2) -> (d0, d1)>
+#map3 = affine_map<(d0, d1, d2, d3, d4, d5) -> (d0, d2, d3, d5)>
+#map4 = affine_map<(d0, d1, d2, d3, d4, d5) -> (d1, d2, d4, d5)>
+#map5 = affine_map<(d0, d1, d2, d3, d4, d5) -> (d0, d1, d3, d4)>
+"builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "main"}> ({
+    %25 = "tensor.empty"() : () -> tensor<7x16xi32>
+    %26 = "tensor.empty"() : () -> tensor<16x13xi32>
+    %27 = "arith.constant"() <{value = 3 : i32}> : () -> i32
+    %28 = "arith.constant"() <{value = 4 : i32}> : () -> i32
+    %29 = "linalg.fill"(%27, %25) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg16: i32, %arg17: i32):
+      "linalg.yield"(%arg16) : (i32) -> ()
+    }) : (i32, tensor<7x16xi32>) -> tensor<7x16xi32>
+    %30 = "linalg.fill"(%28, %26) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg14: i32, %arg15: i32):
+      "linalg.yield"(%arg14) : (i32) -> ()
+    }) : (i32, tensor<16x13xi32>) -> tensor<16x13xi32>
+    %31 = "arith.constant"() <{value = dense<[[1, 8, 15, 22, 29, 36, 43, 50, 57, 64, 71, 78, 85], [2, 9, 16, 23, 30, 37, 44, 51, 58, 65, 72, 79, 86], [3, 10, 17, 24, 31, 38, 45, 52, 59, 66, 73, 80, 87], [4, 11, 18, 25, 32, 39, 46, 53, 60, 67, 74, 81, 88], [5, 12, 19, 26, 33, 40, 47, 54, 61, 68, 75, 82, 89], [6, 13, 20, 27, 34, 41, 48, 55, 62, 69, 76, 83, 90], [7, 14, 21, 28, 35, 42, 49, 56, 63, 70, 77, 84, 91]]> : tensor<7x13xi32>}> : () -> tensor<7x13xi32>
+    %32 = "func.call"(%29, %30, %31) <{callee = @mmt4d}> : (tensor<7x16xi32>, tensor<16x13xi32>, tensor<7x13xi32>) -> tensor<7x13xi32>
+    %33 = "tensor.cast"(%32) : (tensor<7x13xi32>) -> tensor<*xi32>
+    "func.call"(%33) <{callee = @printMemrefI32}> : (tensor<*xi32>) -> ()
+    %34 = "func.call"(%29, %30, %31) <{callee = @matmul}> : (tensor<7x16xi32>, tensor<16x13xi32>, tensor<7x13xi32>) -> tensor<7x13xi32>
+    %35 = "tensor.cast"(%34) : (tensor<7x13xi32>) -> tensor<*xi32>
+    "func.call"(%35) <{callee = @printMemrefI32}> : (tensor<*xi32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<7x16xi32>, tensor<16x13xi32>, tensor<7x13xi32>) -> tensor<7x13xi32>, sym_name = "matmul", sym_visibility = "private"}> ({
+  ^bb0(%arg8: tensor<7x16xi32>, %arg9: tensor<16x13xi32>, %arg10: tensor<7x13xi32>):
+    %22 = "linalg.matmul"(%arg8, %arg9, %arg10) <{indexing_maps = [#map, #map1, #map2], operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg11: i32, %arg12: i32, %arg13: i32):
+      %23 = "arith.muli"(%arg11, %arg12) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      %24 = "arith.addi"(%arg13, %23) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      "linalg.yield"(%24) : (i32) -> ()
+    }) : (tensor<7x16xi32>, tensor<16x13xi32>, tensor<7x13xi32>) -> tensor<7x13xi32>
+    "func.return"(%22) : (tensor<7x13xi32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<7x16xi32>, tensor<16x13xi32>, tensor<7x13xi32>) -> tensor<7x13xi32>, sym_name = "mmt4d", sym_visibility = "private"}> ({
+  ^bb0(%arg2: tensor<7x16xi32>, %arg3: tensor<16x13xi32>, %arg4: tensor<7x13xi32>):
+    %10 = "arith.constant"() <{value = 0 : i32}> : () -> i32
+    %11 = "tensor.empty"() : () -> tensor<1x16x8x1xi32>
+    %12 = "tensor.empty"() : () -> tensor<2x16x8x1xi32>
+    %13 = "tensor.empty"() : () -> tensor<1x2x8x8xi32>
+    %14 = "linalg.pack"(%arg2, %11, %10) <{inner_dims_pos = array<i64: 0, 1>, operandSegmentSizes = array<i32: 1, 1, 1, 0>, static_inner_tiles = array<i64: 8, 1>}> : (tensor<7x16xi32>, tensor<1x16x8x1xi32>, i32) -> tensor<1x16x8x1xi32>
+    %15 = "linalg.pack"(%arg3, %12, %10) <{inner_dims_pos = array<i64: 1, 0>, operandSegmentSizes = array<i32: 1, 1, 1, 0>, outer_dims_perm = array<i64: 1, 0>, static_inner_tiles = array<i64: 8, 1>}> : (tensor<16x13xi32>, tensor<2x16x8x1xi32>, i32) -> tensor<2x16x8x1xi32>
+    %16 = "linalg.pack"(%arg4, %13, %10) <{inner_dims_pos = array<i64: 0, 1>, operandSegmentSizes = array<i32: 1, 1, 1, 0>, outer_dims_perm = array<i64: 0, 1>, static_inner_tiles = array<i64: 8, 8>}> : (tensor<7x13xi32>, tensor<1x2x8x8xi32>, i32) -> tensor<1x2x8x8xi32>
+    %17 = "linalg.mmt4d"(%14, %15, %16) <{operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg5: i32, %arg6: i32, %arg7: i32):
+      %20 = "arith.muli"(%arg5, %arg6) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      %21 = "arith.addi"(%arg7, %20) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      "linalg.yield"(%21) : (i32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map3, #map4, #map5]} : (tensor<1x16x8x1xi32>, tensor<2x16x8x1xi32>, tensor<1x2x8x8xi32>) -> tensor<1x2x8x8xi32>
+    %18 = "tensor.empty"() : () -> tensor<7x13xi32>
+    %19 = "linalg.unpack"(%17, %18) <{inner_dims_pos = array<i64: 0, 1>, outer_dims_perm = array<i64: 0, 1>, static_inner_tiles = array<i64: 8, 8>}> {operandSegmentSizes = array<i32: 1, 1, 0, 0>} : (tensor<1x2x8x8xi32>, tensor<7x13xi32>) -> tensor<7x13xi32>
+    "func.return"(%19) : (tensor<7x13xi32>) -> ()
+  }) : () -> ()
+  "builtin.module"() <{sym_name = "transforms"}> ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg1: !transform.any_op):
+      %0 = "transform.collect_matching"(%arg1) <{matcher = @match_mmt4d}> : (!transform.any_op) -> !transform.any_op
+      %1 = "transform.get_parent_op"(%0) <{isolated_from_above, nth_parent = 1 : i64}> : (!transform.any_op) -> !transform.op<"func.func">
+      %2:5 = "transform.structured.tile_using_for"(%0) <{scalable_sizes = array<i1: false, false, false, false, false, false>, static_sizes = array<i64: 1, 1, 0, 8, 8, 0>}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op)
+      %3:3 = "transform.structured.tile_using_for"(%2#0) <{scalable_sizes = array<i1: false, false, false, false, false, false>, static_sizes = array<i64: 0, 0, 1, 0, 0, 1>}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+      "transform.structured.vectorize"(%3#0) : (!transform.any_op) -> ()
+      "transform.apply_patterns"(%1) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.vector.reduction_to_contract"() : () -> ()
+        "transform.apply_patterns.vector.transfer_permutation_patterns"() : () -> ()
+      }) : (!transform.op<"func.func">) -> ()
+      %4 = "transform.structured.hoist_redundant_vector_transfers"(%1) : (!transform.op<"func.func">) -> !transform.op<"func.func">
+      %5 = "transform.structured.match"(%4) <{interface = 2 : i32}> : (!transform.op<"func.func">) -> !transform.any_op
+      "transform.apply_licm"(%5) : (!transform.any_op) -> ()
+      "transform.loop.hoist_loop_invariant_subsets"(%5) : (!transform.any_op) -> ()
+      "transform.apply_patterns"(%4) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.vector.reduction_to_contract"() : () -> ()
+        "transform.apply_patterns.vector.cast_away_vector_leading_one_dim"() : () -> ()
+        "transform.apply_patterns.canonicalization"() : () -> ()
+      }) : (!transform.op<"func.func">) -> ()
+      %6 = "transform.structured.match"(%4) <{ops = ["linalg.pack"]}> : (!transform.op<"func.func">) -> !transform.op<"linalg.pack">
+      %7:3 = "transform.structured.lower_pack"(%6) <{lowerPadLikeWithInsertSlice = true}> : (!transform.op<"linalg.pack">) -> (!transform.op<"tensor.pad">, !transform.op<"tensor.expand_shape">, !transform.op<"linalg.transpose">)
+      %8 = "transform.structured.match"(%4) <{ops = ["linalg.unpack"]}> : (!transform.op<"func.func">) -> !transform.op<"linalg.unpack">
+      %9:5 = "transform.structured.lower_unpack"(%8) <{lowerUnpadLikeWithExtractSlice = true}> : (!transform.op<"linalg.unpack">) -> (!transform.op<"tensor.empty">, !transform.op<"linalg.transpose">, !transform.op<"tensor.collapse_shape">, !transform.op<"tensor.extract_slice">, !transform.op<"linalg.copy">)
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> !transform.any_op, sym_name = "match_mmt4d"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      "transform.match.operation_name"(%arg0) <{op_names = ["linalg.mmt4d"]}> : (!transform.any_op) -> ()
+      "transform.yield"(%arg0) : (!transform.any_op) -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+  "func.func"() <{function_type = (tensor<*xi32>) -> (), sym_name = "printMemrefI32", sym_visibility = "private"}> ({
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_7 {
+            input: r#"module attributes { transform.with_named_sequence } {
+  transform.named_sequence @_match_matmul_like(
+      %entry: !transform.any_op {transform.readonly},
+      %rank: !transform.param<i64> {transform.readonly})
+      -> (!transform.any_op, !transform.any_op, !transform.param<i64>,
+          !transform.type, !transform.type, !transform.type,
+          !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>) {
+    %c1 = transform.param.constant 1 : i64 -> !transform.param<i64>
+    %c2 = transform.param.constant 2 : i64 -> !transform.param<i64>
+    %capture:9 = transform.match.structured %entry : (!transform.any_op)
+        -> (!transform.any_op, !transform.param<i64>, !transform.type, !transform.type, !transform.type,
+            !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>) {
+    ^bb0(%struct: !transform.any_op):
+      %op_rank = transform.match.structured.rank %struct : (!transform.any_op) -> !transform.param<i64>
+      transform.match.param.cmpi eq %rank, %op_rank : !transform.param<i64>
+      %dims = transform.match.structured.dim %struct[all] : (!transform.any_op) -> !transform.param<i64>
+      
+      %n_inputs = transform.match.structured.num_inputs %struct : (!transform.any_op) -> !transform.param<i64>
+      %n_inits = transform.match.structured.num_inits %struct : (!transform.any_op) -> !transform.param<i64>
+      transform.match.param.cmpi eq %n_inputs, %c2 : !transform.param<i64>
+      transform.match.param.cmpi eq %n_inits, %c1 : !transform.param<i64>
+      
+      %lhs = transform.match.structured.input %struct[0] : (!transform.any_op) -> !transform.any_value
+      %rhs = transform.match.structured.input %struct[1] : (!transform.any_op) -> !transform.any_value
+      %res = transform.match.structured.result %struct[0] : (!transform.any_op) -> !transform.any_value
+      %lhs_type = transform.get_type elemental %lhs : (!transform.any_value) -> !transform.type
+      %rhs_type = transform.get_type elemental %rhs : (!transform.any_value) -> !transform.type
+      %res_type = transform.get_type elemental %res : (!transform.any_value) -> !transform.type
+
+      %init = transform.match.structured.init %struct[0] : (!transform.any_op) -> !transform.any_op
+      transform.match.operation_name %init ["linalg.fill"] : !transform.any_op
+
+      transform.match.structured.body %struct { contraction = ["arith.mulf", "arith.addf"] } : !transform.any_op
+      %dim_kinds:4 = transform.match.structured.classify_contraction_dims %struct
+        : (!transform.any_op) -> (!transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>)
+
+      transform.match.structured.yield %init, %dims, %lhs_type, %rhs_type, %res_type, %dim_kinds#0, %dim_kinds#1, %dim_kinds#2, %dim_kinds#3
+          : !transform.any_op, !transform.param<i64>, !transform.type, !transform.type, !transform.type,
+            !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>
+    }
+    transform.yield %capture#0, %entry, %capture#1, %capture#2, %capture#3, %capture#4, 
+                    %capture#5, %capture#6, %capture#7, %capture#8
+        : !transform.any_op, !transform.any_op, !transform.param<i64>, !transform.type, !transform.type, !transform.type,
+          !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>
+  }
+}
+"#,
+            custom: r#"module attributes {transform.with_named_sequence} {
+  transform.named_sequence @_match_matmul_like(%arg0: !transform.any_op {transform.readonly}, %arg1: !transform.param<i64> {transform.readonly}) -> (!transform.any_op, !transform.any_op, !transform.param<i64>, !transform.type, !transform.type, !transform.type, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>) {
+    %0 = transform.param.constant 1 : i64 -> !transform.param<i64>
+    %1 = transform.param.constant 2 : i64 -> !transform.param<i64>
+    %2:9 = transform.match.structured %arg0 : (!transform.any_op) -> (!transform.any_op, !transform.param<i64>, !transform.type, !transform.type, !transform.type, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>) {
+    ^bb0(%arg2: !transform.any_op):
+      %3 = transform.match.structured.rank %arg2 : (!transform.any_op) -> !transform.param<i64>
+      transform.match.param.cmpi eq %arg1, %3 : !transform.param<i64>
+      %4 = transform.match.structured.dim %arg2[all] : (!transform.any_op) -> !transform.param<i64>
+      %5 = transform.match.structured.num_inputs %arg2 : (!transform.any_op) -> !transform.param<i64>
+      %6 = transform.match.structured.num_inits %arg2 : (!transform.any_op) -> !transform.param<i64>
+      transform.match.param.cmpi eq %5, %1 : !transform.param<i64>
+      transform.match.param.cmpi eq %6, %0 : !transform.param<i64>
+      %7 = transform.match.structured.input %arg2[0] : (!transform.any_op) -> !transform.any_value
+      %8 = transform.match.structured.input %arg2[1] : (!transform.any_op) -> !transform.any_value
+      %9 = transform.match.structured.result %arg2[0] : (!transform.any_op) -> !transform.any_value
+      %10 = transform.get_type elemental %7 : (!transform.any_value) -> !transform.type
+      %11 = transform.get_type elemental %8 : (!transform.any_value) -> !transform.type
+      %12 = transform.get_type elemental %9 : (!transform.any_value) -> !transform.type
+      %13 = transform.match.structured.init %arg2[0] : (!transform.any_op) -> !transform.any_op
+      transform.match.operation_name %13 ["linalg.fill"] : !transform.any_op
+      transform.match.structured.body %arg2 {contraction = ["arith.mulf", "arith.addf"]} : !transform.any_op
+      %batch, %m, %n, %k = transform.match.structured.classify_contraction_dims %arg2 : (!transform.any_op) -> (!transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>)
+      transform.match.structured.yield %13, %4, %10, %11, %12, %batch, %m, %n, %k : !transform.any_op, !transform.param<i64>, !transform.type, !transform.type, !transform.type, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>
+    }
+    transform.yield %2#0, %arg0, %2#1, %2#2, %2#3, %2#4, %2#5, %2#6, %2#7, %2#8 : !transform.any_op, !transform.any_op, !transform.param<i64>, !transform.type, !transform.type, !transform.type, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "transform.named_sequence"() <{arg_attrs = [{transform.readonly}, {transform.readonly}], function_type = (!transform.any_op, !transform.param<i64>) -> (!transform.any_op, !transform.any_op, !transform.param<i64>, !transform.type, !transform.type, !transform.type, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>), sym_name = "_match_matmul_like"}> ({
+  ^bb0(%arg0: !transform.any_op, %arg1: !transform.param<i64>):
+    %0 = "transform.param.constant"() <{value = 1 : i64}> : () -> !transform.param<i64>
+    %1 = "transform.param.constant"() <{value = 2 : i64}> : () -> !transform.param<i64>
+    %2:9 = "transform.match.structured"(%arg0) ({
+    ^bb0(%arg2: !transform.any_op):
+      %3 = "transform.match.structured.rank"(%arg2) : (!transform.any_op) -> !transform.param<i64>
+      "transform.match.param.cmpi"(%arg1, %3) <{predicate = 0 : i32}> : (!transform.param<i64>, !transform.param<i64>) -> ()
+      %4 = "transform.match.structured.dim"(%arg2) <{is_all, raw_dim_list = array<i64>}> : (!transform.any_op) -> !transform.param<i64>
+      %5 = "transform.match.structured.num_inputs"(%arg2) : (!transform.any_op) -> !transform.param<i64>
+      %6 = "transform.match.structured.num_inits"(%arg2) : (!transform.any_op) -> !transform.param<i64>
+      "transform.match.param.cmpi"(%5, %1) <{predicate = 0 : i32}> : (!transform.param<i64>, !transform.param<i64>) -> ()
+      "transform.match.param.cmpi"(%6, %0) <{predicate = 0 : i32}> : (!transform.param<i64>, !transform.param<i64>) -> ()
+      %7 = "transform.match.structured.input"(%arg2) <{raw_position_list = array<i64: 0>}> : (!transform.any_op) -> !transform.any_value
+      %8 = "transform.match.structured.input"(%arg2) <{raw_position_list = array<i64: 1>}> : (!transform.any_op) -> !transform.any_value
+      %9 = "transform.match.structured.result"(%arg2) <{position = 0 : i64}> : (!transform.any_op) -> !transform.any_value
+      %10 = "transform.get_type"(%7) <{elemental}> : (!transform.any_value) -> !transform.type
+      %11 = "transform.get_type"(%8) <{elemental}> : (!transform.any_value) -> !transform.type
+      %12 = "transform.get_type"(%9) <{elemental}> : (!transform.any_value) -> !transform.type
+      %13 = "transform.match.structured.init"(%arg2) <{raw_position_list = array<i64: 0>}> : (!transform.any_op) -> !transform.any_op
+      "transform.match.operation_name"(%13) <{op_names = ["linalg.fill"]}> : (!transform.any_op) -> ()
+      "transform.match.structured.body"(%arg2) <{contraction = ["arith.mulf", "arith.addf"]}> : (!transform.any_op) -> ()
+      %14:4 = "transform.match.structured.classify_contraction_dims"(%arg2) : (!transform.any_op) -> (!transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>)
+      "transform.match.structured.yield"(%13, %4, %10, %11, %12, %14#0, %14#1, %14#2, %14#3) : (!transform.any_op, !transform.param<i64>, !transform.type, !transform.type, !transform.type, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>) -> ()
+    }) : (!transform.any_op) -> (!transform.any_op, !transform.param<i64>, !transform.type, !transform.type, !transform.type, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>)
+    "transform.yield"(%2#0, %arg0, %2#1, %2#2, %2#3, %2#4, %2#5, %2#6, %2#7, %2#8) : (!transform.any_op, !transform.any_op, !transform.param<i64>, !transform.type, !transform.type, !transform.type, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>) -> ()
+  }) : () -> ()
+}) {transform.with_named_sequence} : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_8 {
+            input: r#"// Matmul as a named operation.
+func.func @named(
+    %lhs: tensor<512x512xf32>, %rhs: tensor<512x512xf32>,
+    %bias: tensor<512x512xf32>, %output: tensor<512x512xf32>)
+    -> tensor<512x512xf32> {
+  %matmul = linalg.matmul ins(%lhs, %rhs: tensor<512x512xf32>, tensor<512x512xf32>)
+                          outs(%output: tensor<512x512xf32>) -> tensor<512x512xf32>
+  func.return %matmul : tensor<512x512xf32>
+}
+
+// Matmul as a generic operation.
+func.func @generic(
+    %lhs: tensor<512x512xf32>, %rhs: tensor<512x512xf32>,
+    %bias: tensor<512x512xf32>, %output: tensor<512x512xf32>)
+    -> tensor<512x512xf32> {
+  %matmul = linalg.generic {
+    iterator_types = ["parallel", "parallel", "reduction"],
+    indexing_maps = [
+      affine_map<(d0, d1, d2) -> (d0, d2)>,
+      affine_map<(d0, d1, d2) -> (d2, d1)>,
+      affine_map<(d0, d1, d2) -> (d0, d1)>]
+  } ins(%lhs, %rhs: tensor<512x512xf32>, tensor<512x512xf32>)
+    outs(%output: tensor<512x512xf32>) {
+  ^bb0(%arg0: f32, %arg1: f32, %arg2: f32):
+    %0 = arith.mulf %arg0, %arg1 : f32
+    %1 = arith.addf %0, %arg2 : f32
+    linalg.yield %1 : f32
+  } -> tensor<512x512xf32>
+  return %matmul : tensor<512x512xf32>
+}
+
+// The module containing named sequences must have an attribute allowing them
+// to enable verification.
+module @transforms attributes { transform.with_named_sequence } {
+  // Entry point. This takes as the only argument the root operation (typically
+  // pass root) given to the transform interpreter.
+  transform.named_sequence @__transform_main(
+      %root: !transform.any_op {transform.consumed}) {
+
+    // Traverses the payload IR associated with the operand handle, invoking
+    // @match_matmul_elemwise on each of the operations. If the named sequence
+    // succeeds, i.e., if none of the nested match (transform) operations
+    // produced a silenceable failure, invokes @print_matmul_elemwise and
+    // forwards the values yielded as arguments of the new invocation. If the
+    // named sequence fails with a silenceable failure, silences it (the message
+    // is forwarded to the debug stream). Definite failures are propagated
+    // immediately and unconditionally, as usual.
+    transform.foreach_match in %root
+      @match_generic_matmul -> @print_generic_matmul
+      : (!transform.any_op) -> !transform.any_op
+
+    transform.yield
+  }
+
+  // This is an action sequence.
+  transform.named_sequence @print_generic_matmul(
+      %matmul: !transform.any_op {transform.readonly}) {
+    transform.debug.emit_remark_at %matmul, "matmul" : !transform.any_op
+    transform.yield
+  }
+
+  transform.named_sequence @match_generic_matmul(
+      %candidate: !transform.any_op {transform.readonly}) -> !transform.any_op {
+    // Match a structured linear algebra operation.
+    transform.match.structured %candidate : !transform.any_op {
+    ^bb0(%c: !transform.any_op):
+      // With a rank equal to 3.
+      %rank = transform.match.structured.rank %c
+        : (!transform.any_op) -> !transform.param<i64>
+      %c3 = transform.param.constant 3 : i64 -> !transform.param<i64>
+      transform.match.param.cmpi eq %rank, %c3 : !transform.param<i64>
+
+      // With 2 inputs.
+      %n_ins = transform.match.structured.num_inputs %c
+        : (!transform.any_op) -> !transform.param<i64>
+      %c2 = transform.param.constant 2 : i64 -> !transform.param<i64>
+      transform.match.param.cmpi eq %n_ins, %c2 : !transform.param<i64>
+
+      // With 1 output (note that structured ops in destination passing style
+      // has as many inits as outputs).
+      %n_inits = transform.match.structured.num_inits %c
+        : (!transform.any_op) -> !transform.param<i64>
+      %c1 = transform.param.constant 1 : i64 -> !transform.param<i64>
+      transform.match.param.cmpi eq %n_inits, %c1 : !transform.param<i64>
+
+      // All inputs and inits are accessed with a projected permutation.
+      transform.match.structured.input %c[all] {projected_permutation}
+        : !transform.any_op
+      transform.match.structured.init %c[0] {projected_permutation}
+        : !transform.any_op
+
+      // The body is a mulf/addf contraction with appropriate dimensions.
+      transform.match.structured.body %c 
+        { contraction = ["arith.mulf", "arith.addf"] } : !transform.any_op
+      %batch, %lhs, %rhs, %reduction =
+      transform.match.structured.classify_contraction_dims %c
+        : (!transform.any_op)
+        -> (!transform.param<i64>, !transform.param<i64>, !transform.param<i64>,
+            !transform.param<i64>)
+
+      // There is one of lhs, rhs and reduction dimensions and zero batch
+      // dimensions.
+      %n_batch = transform.num_associations %batch
+        : (!transform.param<i64>) -> !transform.param<i64>
+      %n_lhs = transform.num_associations %lhs
+        : (!transform.param<i64>) -> !transform.param<i64>
+      %n_rhs = transform.num_associations %rhs
+        : (!transform.param<i64>) -> !transform.param<i64>
+      %n_reduction = transform.num_associations %reduction
+        : (!transform.param<i64>) -> !transform.param<i64>
+      %c0 = transform.param.constant 0 : i64 -> !transform.param<i64>
+      transform.match.param.cmpi eq %n_batch, %c0 : !transform.param<i64>
+      transform.match.param.cmpi eq %n_lhs, %c1 : !transform.param<i64>
+      transform.match.param.cmpi eq %n_rhs, %c1 : !transform.param<i64>
+      transform.match.param.cmpi eq %n_reduction, %c1 : !transform.param<i64>
+    }
+    transform.yield %candidate : !transform.any_op
+  }
+}
+"#,
+            custom: r#"#map = affine_map<(d0, d1, d2) -> (d0, d2)>
+#map1 = affine_map<(d0, d1, d2) -> (d2, d1)>
+#map2 = affine_map<(d0, d1, d2) -> (d0, d1)>
+module {
+  func.func @named(%arg0: tensor<512x512xf32>, %arg1: tensor<512x512xf32>, %arg2: tensor<512x512xf32>, %arg3: tensor<512x512xf32>) -> tensor<512x512xf32> {
+    %0 = linalg.matmul ins(%arg0, %arg1 : tensor<512x512xf32>, tensor<512x512xf32>) outs(%arg3 : tensor<512x512xf32>) -> tensor<512x512xf32>
+    return %0 : tensor<512x512xf32>
+  }
+  func.func @generic(%arg0: tensor<512x512xf32>, %arg1: tensor<512x512xf32>, %arg2: tensor<512x512xf32>, %arg3: tensor<512x512xf32>) -> tensor<512x512xf32> {
+    %0 = linalg.generic {indexing_maps = [#map, #map1, #map2], iterator_types = ["parallel", "parallel", "reduction"]} ins(%arg0, %arg1 : tensor<512x512xf32>, tensor<512x512xf32>) outs(%arg3 : tensor<512x512xf32>) {
+    ^bb0(%in: f32, %in_0: f32, %out: f32):
+      %1 = arith.mulf %in, %in_0 : f32
+      %2 = arith.addf %1, %out : f32
+      linalg.yield %2 : f32
+    } -> tensor<512x512xf32>
+    return %0 : tensor<512x512xf32>
+  }
+  module @transforms attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.consumed}) {
+      %updated_root = transform.foreach_match in %arg0 
+          @match_generic_matmul -> @print_generic_matmul : (!transform.any_op) -> !transform.any_op
+      transform.yield 
+    }
+    transform.named_sequence @print_generic_matmul(%arg0: !transform.any_op {transform.readonly}) {
+      transform.debug.emit_remark_at %arg0, "matmul" : !transform.any_op
+      transform.yield 
+    }
+    transform.named_sequence @match_generic_matmul(%arg0: !transform.any_op {transform.readonly}) -> !transform.any_op {
+      transform.match.structured %arg0 : !transform.any_op {
+      ^bb0(%arg1: !transform.any_op):
+        %0 = transform.match.structured.rank %arg1 : (!transform.any_op) -> !transform.param<i64>
+        %1 = transform.param.constant 3 : i64 -> !transform.param<i64>
+        transform.match.param.cmpi eq %0, %1 : !transform.param<i64>
+        %2 = transform.match.structured.num_inputs %arg1 : (!transform.any_op) -> !transform.param<i64>
+        %3 = transform.param.constant 2 : i64 -> !transform.param<i64>
+        transform.match.param.cmpi eq %2, %3 : !transform.param<i64>
+        %4 = transform.match.structured.num_inits %arg1 : (!transform.any_op) -> !transform.param<i64>
+        %5 = transform.param.constant 1 : i64 -> !transform.param<i64>
+        transform.match.param.cmpi eq %4, %5 : !transform.param<i64>
+        transform.match.structured.input %arg1[all] {projected_permutation} : !transform.any_op
+        transform.match.structured.init %arg1[0] {projected_permutation} : !transform.any_op
+        transform.match.structured.body %arg1 {contraction = ["arith.mulf", "arith.addf"]} : !transform.any_op
+        %batch, %m, %n, %k = transform.match.structured.classify_contraction_dims %arg1 : (!transform.any_op) -> (!transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>)
+        %6 = transform.num_associations %batch : (!transform.param<i64>) -> !transform.param<i64>
+        %7 = transform.num_associations %m : (!transform.param<i64>) -> !transform.param<i64>
+        %8 = transform.num_associations %n : (!transform.param<i64>) -> !transform.param<i64>
+        %9 = transform.num_associations %k : (!transform.param<i64>) -> !transform.param<i64>
+        %10 = transform.param.constant 0 : i64 -> !transform.param<i64>
+        transform.match.param.cmpi eq %6, %10 : !transform.param<i64>
+        transform.match.param.cmpi eq %7, %5 : !transform.param<i64>
+        transform.match.param.cmpi eq %8, %5 : !transform.param<i64>
+        transform.match.param.cmpi eq %9, %5 : !transform.param<i64>
+      }
+      transform.yield %arg0 : !transform.any_op
+    }
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2) -> (d0, d2)>
+#map1 = affine_map<(d0, d1, d2) -> (d2, d1)>
+#map2 = affine_map<(d0, d1, d2) -> (d0, d1)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<512x512xf32>, tensor<512x512xf32>, tensor<512x512xf32>, tensor<512x512xf32>) -> tensor<512x512xf32>, sym_name = "named"}> ({
+  ^bb0(%arg11: tensor<512x512xf32>, %arg12: tensor<512x512xf32>, %arg13: tensor<512x512xf32>, %arg14: tensor<512x512xf32>):
+    %16 = "linalg.matmul"(%arg11, %arg12, %arg14) <{indexing_maps = [#map, #map1, #map2], operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg15: f32, %arg16: f32, %arg17: f32):
+      %17 = "arith.mulf"(%arg15, %arg16) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %18 = "arith.addf"(%arg17, %17) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%18) : (f32) -> ()
+    }) : (tensor<512x512xf32>, tensor<512x512xf32>, tensor<512x512xf32>) -> tensor<512x512xf32>
+    "func.return"(%16) : (tensor<512x512xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<512x512xf32>, tensor<512x512xf32>, tensor<512x512xf32>, tensor<512x512xf32>) -> tensor<512x512xf32>, sym_name = "generic"}> ({
+  ^bb0(%arg4: tensor<512x512xf32>, %arg5: tensor<512x512xf32>, %arg6: tensor<512x512xf32>, %arg7: tensor<512x512xf32>):
+    %13 = "linalg.generic"(%arg4, %arg5, %arg7) <{indexing_maps = [#map, #map1, #map2], iterator_types = [#linalg.iterator_type<parallel>, #linalg.iterator_type<parallel>, #linalg.iterator_type<reduction>], operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg8: f32, %arg9: f32, %arg10: f32):
+      %14 = "arith.mulf"(%arg8, %arg9) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %15 = "arith.addf"(%14, %arg10) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%15) : (f32) -> ()
+    }) : (tensor<512x512xf32>, tensor<512x512xf32>, tensor<512x512xf32>) -> tensor<512x512xf32>
+    "func.return"(%13) : (tensor<512x512xf32>) -> ()
+  }) : () -> ()
+  "builtin.module"() <{sym_name = "transforms"}> ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.consumed}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg3: !transform.any_op):
+      %12 = "transform.foreach_match"(%arg3) <{actions = [@print_generic_matmul], matchers = [@match_generic_matmul]}> : (!transform.any_op) -> !transform.any_op
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "print_generic_matmul"}> ({
+    ^bb0(%arg2: !transform.any_op):
+      "transform.debug.emit_remark_at"(%arg2) <{message = "matmul"}> : (!transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> !transform.any_op, sym_name = "match_generic_matmul"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      "transform.match.structured"(%arg0) ({
+      ^bb0(%arg1: !transform.any_op):
+        %0 = "transform.match.structured.rank"(%arg1) : (!transform.any_op) -> !transform.param<i64>
+        %1 = "transform.param.constant"() <{value = 3 : i64}> : () -> !transform.param<i64>
+        "transform.match.param.cmpi"(%0, %1) <{predicate = 0 : i32}> : (!transform.param<i64>, !transform.param<i64>) -> ()
+        %2 = "transform.match.structured.num_inputs"(%arg1) : (!transform.any_op) -> !transform.param<i64>
+        %3 = "transform.param.constant"() <{value = 2 : i64}> : () -> !transform.param<i64>
+        "transform.match.param.cmpi"(%2, %3) <{predicate = 0 : i32}> : (!transform.param<i64>, !transform.param<i64>) -> ()
+        %4 = "transform.match.structured.num_inits"(%arg1) : (!transform.any_op) -> !transform.param<i64>
+        %5 = "transform.param.constant"() <{value = 1 : i64}> : () -> !transform.param<i64>
+        "transform.match.param.cmpi"(%4, %5) <{predicate = 0 : i32}> : (!transform.param<i64>, !transform.param<i64>) -> ()
+        "transform.match.structured.input"(%arg1) <{is_all, projected_permutation, raw_position_list = array<i64>}> : (!transform.any_op) -> ()
+        "transform.match.structured.init"(%arg1) <{projected_permutation, raw_position_list = array<i64: 0>}> : (!transform.any_op) -> ()
+        "transform.match.structured.body"(%arg1) <{contraction = ["arith.mulf", "arith.addf"]}> : (!transform.any_op) -> ()
+        %6:4 = "transform.match.structured.classify_contraction_dims"(%arg1) : (!transform.any_op) -> (!transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>)
+        %7 = "transform.num_associations"(%6#0) : (!transform.param<i64>) -> !transform.param<i64>
+        %8 = "transform.num_associations"(%6#1) : (!transform.param<i64>) -> !transform.param<i64>
+        %9 = "transform.num_associations"(%6#2) : (!transform.param<i64>) -> !transform.param<i64>
+        %10 = "transform.num_associations"(%6#3) : (!transform.param<i64>) -> !transform.param<i64>
+        %11 = "transform.param.constant"() <{value = 0 : i64}> : () -> !transform.param<i64>
+        "transform.match.param.cmpi"(%7, %11) <{predicate = 0 : i32}> : (!transform.param<i64>, !transform.param<i64>) -> ()
+        "transform.match.param.cmpi"(%8, %5) <{predicate = 0 : i32}> : (!transform.param<i64>, !transform.param<i64>) -> ()
+        "transform.match.param.cmpi"(%9, %5) <{predicate = 0 : i32}> : (!transform.param<i64>, !transform.param<i64>) -> ()
+        "transform.match.param.cmpi"(%10, %5) <{predicate = 0 : i32}> : (!transform.param<i64>, !transform.param<i64>) -> ()
+        "transform.match.structured.yield"() : () -> ()
+      }) : (!transform.any_op) -> ()
+      "transform.yield"(%arg0) : (!transform.any_op) -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_9 {
+            input: r#"// This test is a clone of pack-dynamic-inner-tile.mlir, but the inner tile is
+// vector.vscale * %c8 rather than %c8. In order to demonstrate the impact of
+// using scalable vectors, vscale is set to 2 so that that the run-time tile
+// size is [16, 1] rather than [8, 1].
+//
+// Note that you can also tweak the size of vscale by passing this flag to
+// QEMU:
+//  * -cpu max,sve-max-vq=[1-16]
+// (select the value between 1 and 16).
+
+// DEFINE: %{compile} =  mlir-opt %s \
+// DEFINE:    --transform-interpreter --test-transform-dialect-erase-schedule \
+// DEFINE:    --lower-vector-mask \
+// DEFINE:    -canonicalize -cse --convert-vector-to-scf \
+// DEFINE:    -arm-sve-legalize-vector-storage -convert-vector-to-llvm="enable-arm-sve" -test-lower-to-llvm -o %t
+
+// DEFINE: %{entry_point} = main
+// DEFINE: %{run} = %mcr_aarch64_cmd %t -e %{entry_point} -entry-point-result=void --march=aarch64 --mattr="+sve"\
+// DEFINE:    -shared-libs=%mlir_runner_utils,%mlir_c_runner_utils,%native_mlir_arm_runner_utils
+
+
+/// End-to-end test for linalg.pack where one of the inner tile sizes is
+/// scalable.
+
+func.func @main() {
+  // Allocate and initialise the inputs
+  %A_alloc = tensor.empty() : tensor<7x16xi32>
+
+  %A = arith.constant dense<[
+    [ 1,  8, 15, 22, 29, 36, 43, 50, 57, 64, 71, 78, 85, 92, 99 , 106],
+    [ 2,  9, 16, 23, 30, 37, 44, 51, 58, 65, 72, 79, 86, 93, 100, 107],
+    [ 3, 10, 17, 24, 31, 38, 45, 52, 59, 66, 73, 80, 87, 94, 101, 108],
+    [ 4, 11, 18, 25, 32, 39, 46, 53, 60, 67, 74, 81, 88, 95, 102, 109],
+    [ 5, 12, 19, 26, 33, 40, 47, 54, 61, 68, 75, 82, 89, 96, 103, 110],
+    [ 6, 13, 20, 27, 34, 41, 48, 55, 62, 69, 76, 83, 90, 97, 104, 111],
+    [ 7, 14, 21, 28, 35, 42, 49, 56, 63, 70, 77, 84, 91, 98, 105, 112]
+  ]> : tensor<7x16xi32>
+
+
+  // Set vscale to 2 (vector width = 256). This will have identical effect to:
+  //  * qemu-aarch64 -cpu max,sve-max-vq=2 (...)
+  %c256 = arith.constant 256 : i32
+  func.call @setArmVLBits(%c256) : (i32) -> ()
+
+  func.call @pack(%A) : (tensor<7x16xi32>) -> ()
+
+  return
+}
+
+func.func private @pack(%A: tensor<7x16xi32>) attributes {no_inline} {
+  %c1 = arith.constant 1 : index
+  %pad_val = arith.constant 123 : i32
+
+  // Scalable tile size
+  %vs = vector.vscale
+  %c8 = arith.constant 8 : index
+  %tile_size = arith.muli %c8, %vs : index
+
+  %A_pack_empty = tensor.empty(%c1, %tile_size) : tensor<?x16x?x1xi32>
+
+  %A_pack = linalg.pack %A
+    padding_value(%pad_val : i32)
+    inner_dims_pos = [0, 1]
+    inner_tiles = [%tile_size, 1]
+    into %A_pack_empty : tensor<7x16xi32> -> tensor<?x16x?x1xi32>
+
+  %A_cast = tensor.cast %A_pack : tensor<?x16x?x1xi32> to tensor<*xi32>
+
+  // Print the results
+  // Tile 1: ((vscale x 8) x 1)
+  // Expect pad value after 7 elements
+  // Tile 2: ((vscale x 8) x 1)
+  // Expect pad value after further 7 elements
+  // Tile 3: ((vscale x 8) x 1)
+  // ...
+  call @printMemrefI32(%A_cast) : (tensor<*xi32>) -> ()
+
+  return
+}
+
+module @transforms attributes { transform.with_named_sequence } {
+  transform.named_sequence @__transform_main(%module: !transform.any_op {transform.consume}) {
+    %pack = transform.structured.match ops{["linalg.pack"]} in %module : (!transform.any_op) -> !transform.any_op
+
+    // 1. Tile so that we can decompose linalg.pack into tensor.pad and other
+    // Ops (see step 2)
+    %tiled_pack_op_p, %loops:2 = transform.structured.tile_using_for %pack tile_sizes [1, 1]
+       : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+
+    // 2. Decompose the tiled pack Op into (trimmed for brevity):
+    //
+    //  %padded = tensor.pad %slice_of_A (..) :
+    //      tensor<?x?xi32> to tensor<8x1xi32>
+    //  %inserted_slice = tensor.insert_slice %padded into %slice_of_A_pack (...) :
+    //      tensor<8x1xi32> into tensor<1x1x?x1xi32>
+    //
+    // (NOTE: no tile is transposed, hence no linalg.transpose)
+    //
+    // This is followed by this decomposition of the pad Op:
+    //
+    //  %c123_i32 = arith.constant 123 : i32
+    //  %slice_of_A = tensor.extract_slice %A[%3, %arg3] [%4, %5] [1, 1] :
+    //    tensor<7x16xi32> to tensor<?x?xi32>
+    //  %empty = tensor.empty() : tensor<8x1xi32>
+    //  %fill = linalg.fill ins(%c123_i32 : i32) outs(%empty :
+    //    tensor<8x1xi32>) -> tensor<8x1xi32>
+    //  %inserted_slice = tensor.insert_slice %slice_of_A into %fill[0, 0] [%4, %5] [1, 1] :
+    //    tensor<?x?xi32> into tensor<8x1xi32>
+    //
+    %func_op = transform.get_parent_op %tiled_pack_op_p {isolated_from_above} : (!transform.any_op) -> !transform.op<"func.func">
+    transform.apply_patterns to %func_op {
+      transform.apply_patterns.linalg.decompose_pack_unpack
+      transform.apply_patterns.linalg.decompose_pad
+    } : !transform.op<"func.func">
+
+    // 3. Vectorize linalg.fill.
+    // Vector sizes match the inner tiles in the payload IR.
+    %fill = transform.structured.match ops{["linalg.fill"]} in %func_op : (!transform.op<"func.func">) -> !transform.any_op
+    transform.structured.vectorize %fill vector_sizes [[8], 1] : !transform.any_op
+
+    transform.apply_patterns to %func_op {
+      transform.apply_patterns.tensor.fold_tensor_subset_ops
+      transform.apply_patterns.canonicalization
+    } : !transform.op<"func.func">
+
+    // 3. Bufferize before lowering to LLVM
+    %bufferize = transform.bufferization.one_shot_bufferize %module
+      {bufferize_function_boundaries=true} : (!transform.any_op) -> !transform.any_op
+
+    // 4. Canonicalize + rank-reducing patters (to get rid of the trailing unit
+    // dim).
+    %func_op_bufferized = transform.structured.match ops{["func.func"]} in %bufferize : (!transform.any_op) -> !transform.op<"func.func">
+    transform.apply_patterns to %func_op_bufferized {
+      transform.apply_patterns.vector.rank_reducing_subview_patterns
+      transform.apply_patterns.vector.drop_unit_dims_with_shape_cast
+      transform.apply_patterns.canonicalization
+    } : !transform.op<"func.func">
+
+    transform.yield
+  }
+}
+
+func.func private @printMemrefI32(%ptr : tensor<*xi32>)
+func.func private @setArmVLBits(%bits : i32)
+"#,
+            custom: r#"module {
+  func.func @main() {
+    %0 = tensor.empty() : tensor<7x16xi32>
+    %cst = arith.constant dense<"0x01000000080000000F000000160000001D000000240000002B000000320000003900000040000000470000004E000000550000005C000000630000006A000000020000000900000010000000170000001E000000250000002C000000330000003A00000041000000480000004F000000560000005D000000640000006B000000030000000A00000011000000180000001F000000260000002D000000340000003B000000420000004900000050000000570000005E000000650000006C000000040000000B000000120000001900000020000000270000002E000000350000003C000000430000004A00000051000000580000005F000000660000006D000000050000000C000000130000001A00000021000000280000002F000000360000003D000000440000004B000000520000005900000060000000670000006E000000060000000D000000140000001B000000220000002900000030000000370000003E000000450000004C000000530000005A00000061000000680000006F000000070000000E000000150000001C000000230000002A00000031000000380000003F000000460000004D000000540000005B000000620000006900000070000000"> : tensor<7x16xi32>
+    %c256_i32 = arith.constant 256 : i32
+    call @setArmVLBits(%c256_i32) : (i32) -> ()
+    call @pack(%cst) : (tensor<7x16xi32>) -> ()
+    return
+  }
+  func.func private @pack(%arg0: tensor<7x16xi32>) attributes {no_inline} {
+    %c1 = arith.constant 1 : index
+    %c123_i32 = arith.constant 123 : i32
+    %vscale = vector.vscale
+    %c8 = arith.constant 8 : index
+    %c8_vscale = arith.muli %c8, %vscale : index
+    %0 = tensor.empty(%c1, %c8_vscale) : tensor<?x16x?x1xi32>
+    %pack = linalg.pack %arg0 padding_value(%c123_i32 : i32) inner_dims_pos = [0, 1] inner_tiles = [%c8_vscale, 1] into %0 : tensor<7x16xi32> -> tensor<?x16x?x1xi32>
+    %cast = tensor.cast %pack : tensor<?x16x?x1xi32> to tensor<*xi32>
+    call @printMemrefI32(%cast) : (tensor<*xi32>) -> ()
+    return
+  }
+  module @transforms attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.consume}) {
+      %0 = transform.structured.match ops{["linalg.pack"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %tiled_linalg_op, %loops:2 = transform.structured.tile_using_for %0 tile_sizes [1, 1] : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+      %1 = transform.get_parent_op %tiled_linalg_op {isolated_from_above} : (!transform.any_op) -> !transform.op<"func.func">
+      transform.apply_patterns to %1 {
+        transform.apply_patterns.linalg.decompose_pack_unpack
+        transform.apply_patterns.linalg.decompose_pad
+      } : !transform.op<"func.func">
+      %2 = transform.structured.match ops{["linalg.fill"]} in %1 : (!transform.op<"func.func">) -> !transform.any_op
+      transform.structured.vectorize %2 vector_sizes [[8], 1] : !transform.any_op
+      transform.apply_patterns to %1 {
+        transform.apply_patterns.tensor.fold_tensor_subset_ops
+        transform.apply_patterns.canonicalization
+      } : !transform.op<"func.func">
+      %3 = transform.bufferization.one_shot_bufferize %arg0 {bufferize_function_boundaries = true} : (!transform.any_op) -> !transform.any_op
+      %4 = transform.structured.match ops{["func.func"]} in %3 : (!transform.any_op) -> !transform.op<"func.func">
+      transform.apply_patterns to %4 {
+        transform.apply_patterns.vector.rank_reducing_subview_patterns
+        transform.apply_patterns.vector.drop_unit_dims_with_shape_cast
+        transform.apply_patterns.canonicalization
+      } : !transform.op<"func.func">
+      transform.yield 
+    }
+  }
+  func.func private @printMemrefI32(tensor<*xi32>)
+  func.func private @setArmVLBits(i32)
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "main"}> ({
+    %14 = "tensor.empty"() : () -> tensor<7x16xi32>
+    %15 = "arith.constant"() <{value = dense<"0x01000000080000000F000000160000001D000000240000002B000000320000003900000040000000470000004E000000550000005C000000630000006A000000020000000900000010000000170000001E000000250000002C000000330000003A00000041000000480000004F000000560000005D000000640000006B000000030000000A00000011000000180000001F000000260000002D000000340000003B000000420000004900000050000000570000005E000000650000006C000000040000000B000000120000001900000020000000270000002E000000350000003C000000430000004A00000051000000580000005F000000660000006D000000050000000C000000130000001A00000021000000280000002F000000360000003D000000440000004B000000520000005900000060000000670000006E000000060000000D000000140000001B000000220000002900000030000000370000003E000000450000004C000000530000005A00000061000000680000006F000000070000000E000000150000001C000000230000002A00000031000000380000003F000000460000004D000000540000005B000000620000006900000070000000"> : tensor<7x16xi32>}> : () -> tensor<7x16xi32>
+    %16 = "arith.constant"() <{value = 256 : i32}> : () -> i32
+    "func.call"(%16) <{callee = @setArmVLBits}> : (i32) -> ()
+    "func.call"(%15) <{callee = @pack}> : (tensor<7x16xi32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<7x16xi32>) -> (), no_inline, sym_name = "pack", sym_visibility = "private"}> ({
+  ^bb0(%arg1: tensor<7x16xi32>):
+    %6 = "arith.constant"() <{value = 1 : index}> : () -> index
+    %7 = "arith.constant"() <{value = 123 : i32}> : () -> i32
+    %8 = "vector.vscale"() : () -> index
+    %9 = "arith.constant"() <{value = 8 : index}> : () -> index
+    %10 = "arith.muli"(%9, %8) <{overflowFlags = #arith.overflow<none>}> : (index, index) -> index
+    %11 = "tensor.empty"(%6, %10) : (index, index) -> tensor<?x16x?x1xi32>
+    %12 = "linalg.pack"(%arg1, %11, %7, %10) <{inner_dims_pos = array<i64: 0, 1>, operandSegmentSizes = array<i32: 1, 1, 1, 1>, static_inner_tiles = array<i64: -9223372036854775808, 1>}> : (tensor<7x16xi32>, tensor<?x16x?x1xi32>, i32, index) -> tensor<?x16x?x1xi32>
+    %13 = "tensor.cast"(%12) : (tensor<?x16x?x1xi32>) -> tensor<*xi32>
+    "func.call"(%13) <{callee = @printMemrefI32}> : (tensor<*xi32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "builtin.module"() <{sym_name = "transforms"}> ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.consume}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["linalg.pack"]}> : (!transform.any_op) -> !transform.any_op
+      %1:3 = "transform.structured.tile_using_for"(%0) <{scalable_sizes = array<i1: false, false>, static_sizes = array<i64: 1, 1>}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+      %2 = "transform.get_parent_op"(%1#0) <{isolated_from_above, nth_parent = 1 : i64}> : (!transform.any_op) -> !transform.op<"func.func">
+      "transform.apply_patterns"(%2) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.linalg.decompose_pack_unpack"() : () -> ()
+        "transform.apply_patterns.linalg.decompose_pad"() : () -> ()
+      }) : (!transform.op<"func.func">) -> ()
+      %3 = "transform.structured.match"(%2) <{ops = ["linalg.fill"]}> : (!transform.op<"func.func">) -> !transform.any_op
+      "transform.structured.vectorize"(%3) <{scalable_sizes = array<i1: true, false>, static_vector_sizes = array<i64: 8, 1>}> : (!transform.any_op) -> ()
+      "transform.apply_patterns"(%2) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.tensor.fold_tensor_subset_ops"() : () -> ()
+        "transform.apply_patterns.canonicalization"() : () -> ()
+      }) : (!transform.op<"func.func">) -> ()
+      %4 = "transform.bufferization.one_shot_bufferize"(%arg0) <{allow_return_allocs_from_loops = false, allow_unknown_ops = false, bufferize_function_boundaries = true, check_parallel_regions = true, dump_alias_sets = false, memcpy_op = "memref.copy", print_conflicts = false, test_analysis_only = false}> : (!transform.any_op) -> !transform.any_op
+      %5 = "transform.structured.match"(%4) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.op<"func.func">
+      "transform.apply_patterns"(%5) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.vector.rank_reducing_subview_patterns"() : () -> ()
+        "transform.apply_patterns.vector.drop_unit_dims_with_shape_cast"() : () -> ()
+        "transform.apply_patterns.canonicalization"() : () -> ()
+      }) : (!transform.op<"func.func">) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+  "func.func"() <{function_type = (tensor<*xi32>) -> (), sym_name = "printMemrefI32", sym_visibility = "private"}> ({
+  }) : () -> ()
+  "func.func"() <{function_type = (i32) -> (), sym_name = "setArmVLBits", sym_visibility = "private"}> ({
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_10 {
+            input: r#"gpu.module @test_module_0 {
+  func.func @gpu_index_ops()
+      -> (index, index, index, index, index, index,
+          index, index, index, index, index, index,
+          index) {
+    %tIdX = gpu.thread_id x
+    %tIdY = gpu.thread_id y
+    %tIdZ = gpu.thread_id z
+
+    %bDimX = gpu.block_dim x
+    %bDimY = gpu.block_dim y
+    %bDimZ = gpu.block_dim z
+
+    %bIdX = gpu.block_id x
+    %bIdY = gpu.block_id y
+    %bIdZ = gpu.block_id z
+
+    %gDimX = gpu.grid_dim x
+    %gDimY = gpu.grid_dim y
+    %gDimZ = gpu.grid_dim z
+
+    %laneId = gpu.lane_id
+
+    func.return %tIdX, %tIdY, %tIdZ, %bDimX, %bDimY, %bDimZ,
+               %bIdX, %bIdY, %bIdZ, %gDimX, %gDimY, %gDimZ,
+               %laneId
+        : index, index, index, index, index, index,
+          index, index, index, index, index, index,
+          index
+  }
+}
+
+
+
+gpu.module @test_module_1 {
+  func.func @gpu_index_comp(%idx : index) -> index {
+    %0 = arith.addi %idx, %idx : index
+    func.return %0 : index
+  }
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%toplevel_module: !transform.any_op {transform.readonly}) {
+    %gpu_module = transform.structured.match ops{["gpu.module"]} in %toplevel_module
+      : (!transform.any_op) -> !transform.any_op
+    transform.apply_conversion_patterns to %gpu_module {
+      transform.apply_conversion_patterns.dialect_to_llvm "arith"
+      transform.apply_conversion_patterns.dialect_to_llvm "cf"
+      transform.apply_conversion_patterns.vector.vector_to_llvm
+      transform.apply_conversion_patterns.func.func_to_llvm
+      transform.apply_conversion_patterns.dialect_to_llvm "memref"
+      transform.apply_conversion_patterns.gpu.gpu_to_nvvm {benefit = 10 : i16}
+      transform.apply_conversion_patterns.gpu.gpu_wmma_to_nvvm
+      transform.apply_conversion_patterns.gpu.gpu_subgroup_reduce_to_nvvm {has_redux = true}
+      transform.apply_conversion_patterns.nvgpu.nvgpu_to_nvvm
+    } with type_converter {
+      transform.apply_conversion_patterns.memref.memref_to_llvm_type_converter
+        {index_bitwidth = 32, use_opaque_pointers = true}
+    } {
+      legal_dialects = ["llvm", "memref", "nvvm"],
+      legal_ops = ["gpu.module", "gpu.yield"],
+      illegal_dialects = ["gpu"],
+      illegal_ops = ["llvm.cos", "llvm.exp", "llvm.exp2", "llvm.fabs", "llvm.fceil",
+                    "llvm.ffloor", "llvm.log", "llvm.log10", "llvm.log2", "llvm.pow",
+                    "llvm.sin", "llvm.sqrt"],
+      partial_conversion
+    } : !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  gpu.module @test_module_0 {
+    func.func @gpu_index_ops() -> (index, index, index, index, index, index, index, index, index, index, index, index, index) {
+      %thread_id_x = gpu.thread_id x
+      %thread_id_y = gpu.thread_id y
+      %thread_id_z = gpu.thread_id z
+      %block_dim_x = gpu.block_dim x
+      %block_dim_y = gpu.block_dim y
+      %block_dim_z = gpu.block_dim z
+      %block_id_x = gpu.block_id x
+      %block_id_y = gpu.block_id y
+      %block_id_z = gpu.block_id z
+      %grid_dim_x = gpu.grid_dim x
+      %grid_dim_y = gpu.grid_dim y
+      %grid_dim_z = gpu.grid_dim z
+      %0 = gpu.lane_id
+      return %thread_id_x, %thread_id_y, %thread_id_z, %block_dim_x, %block_dim_y, %block_dim_z, %block_id_x, %block_id_y, %block_id_z, %grid_dim_x, %grid_dim_y, %grid_dim_z, %0 : index, index, index, index, index, index, index, index, index, index, index, index, index
+    }
+  }
+  gpu.module @test_module_1 {
+    func.func @gpu_index_comp(%arg0: index) -> index {
+      %0 = arith.addi %arg0, %arg0 : index
+      return %0 : index
+    }
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["gpu.module"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      transform.apply_conversion_patterns to %0 {
+        transform.apply_conversion_patterns.dialect_to_llvm "arith"
+        transform.apply_conversion_patterns.dialect_to_llvm "cf"
+        transform.apply_conversion_patterns.vector.vector_to_llvm
+        transform.apply_conversion_patterns.func.func_to_llvm
+        transform.apply_conversion_patterns.dialect_to_llvm "memref"
+        transform.apply_conversion_patterns.gpu.gpu_to_nvvm {benefit = 10 : i16}
+        transform.apply_conversion_patterns.gpu.gpu_wmma_to_nvvm
+        transform.apply_conversion_patterns.gpu.gpu_subgroup_reduce_to_nvvm {has_redux = true}
+        transform.apply_conversion_patterns.nvgpu.nvgpu_to_nvvm
+      } with type_converter {
+        transform.apply_conversion_patterns.memref.memref_to_llvm_type_converter {index_bitwidth = 32 : i64, use_opaque_pointers = true}
+      } {illegal_dialects = ["gpu"], illegal_ops = ["llvm.cos", "llvm.exp", "llvm.exp2", "llvm.fabs", "llvm.fceil", "llvm.ffloor", "llvm.log", "llvm.log10", "llvm.log2", "llvm.pow", "llvm.sin", "llvm.sqrt"], legal_dialects = ["llvm", "memref", "nvvm"], legal_ops = ["gpu.module", "gpu.yield"], partial_conversion} : !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "test_module_0"}> ({
+    "func.func"() <{function_type = () -> (index, index, index, index, index, index, index, index, index, index, index, index, index), sym_name = "gpu_index_ops"}> ({
+      %2 = "gpu.thread_id"() <{dimension = #gpu<dim x>}> : () -> index
+      %3 = "gpu.thread_id"() <{dimension = #gpu<dim y>}> : () -> index
+      %4 = "gpu.thread_id"() <{dimension = #gpu<dim z>}> : () -> index
+      %5 = "gpu.block_dim"() <{dimension = #gpu<dim x>}> : () -> index
+      %6 = "gpu.block_dim"() <{dimension = #gpu<dim y>}> : () -> index
+      %7 = "gpu.block_dim"() <{dimension = #gpu<dim z>}> : () -> index
+      %8 = "gpu.block_id"() <{dimension = #gpu<dim x>}> : () -> index
+      %9 = "gpu.block_id"() <{dimension = #gpu<dim y>}> : () -> index
+      %10 = "gpu.block_id"() <{dimension = #gpu<dim z>}> : () -> index
+      %11 = "gpu.grid_dim"() <{dimension = #gpu<dim x>}> : () -> index
+      %12 = "gpu.grid_dim"() <{dimension = #gpu<dim y>}> : () -> index
+      %13 = "gpu.grid_dim"() <{dimension = #gpu<dim z>}> : () -> index
+      %14 = "gpu.lane_id"() : () -> index
+      "func.return"(%2, %3, %4, %5, %6, %7, %8, %9, %10, %11, %12, %13, %14) : (index, index, index, index, index, index, index, index, index, index, index, index, index) -> ()
+    }) : () -> ()
+  }) : () -> ()
+  "gpu.module"() <{sym_name = "test_module_1"}> ({
+    "func.func"() <{function_type = (index) -> index, sym_name = "gpu_index_comp"}> ({
+    ^bb0(%arg1: index):
+      %1 = "arith.addi"(%arg1, %arg1) <{overflowFlags = #arith.overflow<none>}> : (index, index) -> index
+      "func.return"(%1) : (index) -> ()
+    }) : () -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["gpu.module"]}> : (!transform.any_op) -> !transform.any_op
+      "transform.apply_conversion_patterns"(%0) <{illegal_dialects = ["gpu"], illegal_ops = ["llvm.cos", "llvm.exp", "llvm.exp2", "llvm.fabs", "llvm.fceil", "llvm.ffloor", "llvm.log", "llvm.log10", "llvm.log2", "llvm.pow", "llvm.sin", "llvm.sqrt"], legal_dialects = ["llvm", "memref", "nvvm"], legal_ops = ["gpu.module", "gpu.yield"], partial_conversion}> ({
+        "transform.apply_conversion_patterns.dialect_to_llvm"() <{dialect_name = "arith"}> : () -> ()
+        "transform.apply_conversion_patterns.dialect_to_llvm"() <{dialect_name = "cf"}> : () -> ()
+        "transform.apply_conversion_patterns.vector.vector_to_llvm"() <{force_32bit_vector_indices = true, reassociate_fp_reductions = false, use_vector_alignment = false}> : () -> ()
+        "transform.apply_conversion_patterns.func.func_to_llvm"() : () -> ()
+        "transform.apply_conversion_patterns.dialect_to_llvm"() <{dialect_name = "memref"}> : () -> ()
+        "transform.apply_conversion_patterns.gpu.gpu_to_nvvm"() <{benefit = 10 : i16}> : () -> ()
+        "transform.apply_conversion_patterns.gpu.gpu_wmma_to_nvvm"() : () -> ()
+        "transform.apply_conversion_patterns.gpu.gpu_subgroup_reduce_to_nvvm"() {has_redux = true} : () -> ()
+        "transform.apply_conversion_patterns.nvgpu.nvgpu_to_nvvm"() : () -> ()
+      }, {
+        "transform.apply_conversion_patterns.memref.memref_to_llvm_type_converter"() <{index_bitwidth = 32 : i64}> {use_opaque_pointers = true} : () -> ()
+      }) : (!transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_11 {
+            input: r#"module attributes { transform.with_named_sequence } {
+  transform.named_sequence @do_nothing(%arg0: !transform.any_op {transform.readonly}) {
+    transform.yield
+  }
+
+  transform.named_sequence @print_dimension_size_match(%arg0: !transform.any_op {transform.readonly}) {
+    transform.debug.emit_remark_at %arg0, "matched sizes" : !transform.any_op
+    transform.yield
+  }
+
+  transform.named_sequence @match_dimension_capture(%arg0: !transform.any_op {transform.readonly}) -> !transform.any_op {
+    // Capture multiple dimension values. Suppress failures so we can print them anyway after the capture.
+    %0:9 = transform.match.structured failures(suppress) %arg0
+      : (!transform.any_op) -> (!transform.any_op, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>,
+            !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>) {
+    ^bb0(%arg1: !transform.any_op):
+      // This also tests the positional specification used by other ops, which may not test it again.
+      %1 = transform.match.structured.dim %arg1[all] : (!transform.any_op) -> !transform.param<i64>
+      %2 = transform.match.structured.dim %arg1[0] : (!transform.any_op) -> !transform.param<i64>
+      %3 = transform.match.structured.dim %arg1[-1] : (!transform.any_op) -> !transform.param<i64>
+      %4 = transform.match.structured.dim %arg1[0, 2] : (!transform.any_op) -> !transform.param<i64>
+      %5 = transform.match.structured.dim %arg1[0, -1] : (!transform.any_op) -> !transform.param<i64>
+      %6 = transform.match.structured.dim %arg1[except(-1)] : (!transform.any_op) -> !transform.param<i64>
+      %7 = transform.match.structured.dim %arg1[except(0, -2)] : (!transform.any_op) -> !transform.param<i64>
+      %8 = transform.match.structured.dim %arg1[0, -3] : (!transform.any_op) -> !transform.param<i64>
+      transform.match.structured.yield %arg1, %1, %2, %3, %4, %5, %6, %7, %8
+          : !transform.any_op, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>,
+            !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>
+    }
+    transform.debug.emit_param_as_remark %0#1, "dimensions all:" at %0#0 : !transform.param<i64>, !transform.any_op
+    transform.debug.emit_param_as_remark %0#2, "dimension 0:" at %0#0 : !transform.param<i64>, !transform.any_op
+    transform.debug.emit_param_as_remark %0#3, "dimension -1:" at %0#0 : !transform.param<i64>, !transform.any_op
+    transform.debug.emit_param_as_remark %0#4, "dimensions 0, 2:" at %0#0 : !transform.param<i64>, !transform.any_op
+    transform.debug.emit_param_as_remark %0#5, "dimensions 0, -1:" at %0#0 : !transform.param<i64>, !transform.any_op
+    transform.debug.emit_param_as_remark %0#6, "dimensions except -1:" at %0#0 : !transform.param<i64>, !transform.any_op
+    transform.debug.emit_param_as_remark %0#7, "dimensions except 0, -2:" at %0#0 : !transform.param<i64>, !transform.any_op
+    transform.debug.emit_param_as_remark %0#8, "dimensions 0, -3:" at %0#0 : !transform.param<i64>, !transform.any_op
+    transform.yield %0#0 : !transform.any_op
+  }
+
+  transform.named_sequence @match_dimension_sizes(%arg0: !transform.any_op {transform.readonly}) -> (!transform.any_op) {
+    %0 = transform.match.structured failures(propagate) %arg0 : (!transform.any_op) -> !transform.any_op {
+    ^bb0(%arg1: !transform.any_op):
+      %1 = transform.match.structured.dim %arg1[all] : (!transform.any_op) -> !transform.param<i64>
+      %c2 = transform.param.constant 2 : i64 -> !transform.param<i64>
+      %c3 = transform.param.constant 3 : i64 -> !transform.param<i64>
+      %c4 = transform.param.constant 4 : i64 -> !transform.param<i64>
+      %2 = transform.merge_handles %c2, %c3, %c4 : !transform.param<i64>
+      transform.match.param.cmpi eq %1, %2 : !transform.param<i64>
+
+      transform.match.structured.yield %arg1 : !transform.any_op
+    }
+    transform.yield %0 : !transform.any_op
+  }
+
+  transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.consumed}) {
+    %0 = transform.foreach_match in %arg0 @match_dimension_capture -> @do_nothing : (!transform.any_op) -> !transform.any_op
+    %1 = transform.foreach_match in %0 @match_dimension_sizes -> @print_dimension_size_match : (!transform.any_op) -> !transform.any_op
+    transform.yield
+  }
+
+  func.func @payload(%lhs: tensor<2x4xf32>, %rhs: tensor<4x3xf32>, %out: tensor<2x3xf32>) attributes { transform.target_tag = "start_here" } {
+    // The last does not emit anything because it fails to match
+    // due to 0 and -3 being the same dimension in the 3D case.
+    linalg.generic {
+      indexing_maps = [affine_map<(d0, d1, d2) -> (d0, d2)>, affine_map<(d0, d1, d2) -> (d2, d1)>, affine_map<(d0, d1, d2) -> (d0, d1)>],
+      iterator_types = ["parallel", "parallel", "reduction"]
+    } ins(%lhs, %rhs: tensor<2x4xf32>, tensor<4x3xf32>) outs(%out: tensor<2x3xf32>) {
+    ^bb0(%arg0: f32, %arg1: f32, %arg2: f32):
+      %0 = arith.mulf %arg0, %arg1 : f32
+      %1 = arith.addf %0, %arg2 : f32
+      linalg.yield %1 : f32
+    } -> tensor<2x3xf32>
+
+    return
+  }
+}
+"#,
+            custom: r#"#map = affine_map<(d0, d1, d2) -> (d0, d2)>
+#map1 = affine_map<(d0, d1, d2) -> (d2, d1)>
+#map2 = affine_map<(d0, d1, d2) -> (d0, d1)>
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @do_nothing(%arg0: !transform.any_op {transform.readonly}) {
+    transform.yield 
+  }
+  transform.named_sequence @print_dimension_size_match(%arg0: !transform.any_op {transform.readonly}) {
+    transform.debug.emit_remark_at %arg0, "matched sizes" : !transform.any_op
+    transform.yield 
+  }
+  transform.named_sequence @match_dimension_capture(%arg0: !transform.any_op {transform.readonly}) -> !transform.any_op {
+    %0:9 = transform.match.structured failures(suppress) %arg0 : (!transform.any_op) -> (!transform.any_op, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>) {
+    ^bb0(%arg1: !transform.any_op):
+      %1 = transform.match.structured.dim %arg1[all] : (!transform.any_op) -> !transform.param<i64>
+      %2 = transform.match.structured.dim %arg1[0] : (!transform.any_op) -> !transform.param<i64>
+      %3 = transform.match.structured.dim %arg1[-1] : (!transform.any_op) -> !transform.param<i64>
+      %4 = transform.match.structured.dim %arg1[0, 2] : (!transform.any_op) -> !transform.param<i64>
+      %5 = transform.match.structured.dim %arg1[0, -1] : (!transform.any_op) -> !transform.param<i64>
+      %6 = transform.match.structured.dim %arg1[except(-1)] : (!transform.any_op) -> !transform.param<i64>
+      %7 = transform.match.structured.dim %arg1[except(0, -2)] : (!transform.any_op) -> !transform.param<i64>
+      %8 = transform.match.structured.dim %arg1[0, -3] : (!transform.any_op) -> !transform.param<i64>
+      transform.match.structured.yield %arg1, %1, %2, %3, %4, %5, %6, %7, %8 : !transform.any_op, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>
+    }
+    transform.debug.emit_param_as_remark %0#1, "dimensions all:" at %0#0 : !transform.param<i64>, !transform.any_op
+    transform.debug.emit_param_as_remark %0#2, "dimension 0:" at %0#0 : !transform.param<i64>, !transform.any_op
+    transform.debug.emit_param_as_remark %0#3, "dimension -1:" at %0#0 : !transform.param<i64>, !transform.any_op
+    transform.debug.emit_param_as_remark %0#4, "dimensions 0, 2:" at %0#0 : !transform.param<i64>, !transform.any_op
+    transform.debug.emit_param_as_remark %0#5, "dimensions 0, -1:" at %0#0 : !transform.param<i64>, !transform.any_op
+    transform.debug.emit_param_as_remark %0#6, "dimensions except -1:" at %0#0 : !transform.param<i64>, !transform.any_op
+    transform.debug.emit_param_as_remark %0#7, "dimensions except 0, -2:" at %0#0 : !transform.param<i64>, !transform.any_op
+    transform.debug.emit_param_as_remark %0#8, "dimensions 0, -3:" at %0#0 : !transform.param<i64>, !transform.any_op
+    transform.yield %0#0 : !transform.any_op
+  }
+  transform.named_sequence @match_dimension_sizes(%arg0: !transform.any_op {transform.readonly}) -> !transform.any_op {
+    %0 = transform.match.structured failures(propagate) %arg0 : (!transform.any_op) -> !transform.any_op {
+    ^bb0(%arg1: !transform.any_op):
+      %1 = transform.match.structured.dim %arg1[all] : (!transform.any_op) -> !transform.param<i64>
+      %2 = transform.param.constant 2 : i64 -> !transform.param<i64>
+      %3 = transform.param.constant 3 : i64 -> !transform.param<i64>
+      %4 = transform.param.constant 4 : i64 -> !transform.param<i64>
+      %5 = transform.merge_handles %2, %3, %4 : !transform.param<i64>
+      transform.match.param.cmpi eq %1, %5 : !transform.param<i64>
+      transform.match.structured.yield %arg1 : !transform.any_op
+    }
+    transform.yield %0 : !transform.any_op
+  }
+  transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.consumed}) {
+    %updated_root = transform.foreach_match in %arg0 
+        @match_dimension_capture -> @do_nothing : (!transform.any_op) -> !transform.any_op
+    %updated_root_0 = transform.foreach_match in %updated_root 
+        @match_dimension_sizes -> @print_dimension_size_match : (!transform.any_op) -> !transform.any_op
+    transform.yield 
+  }
+  func.func @payload(%arg0: tensor<2x4xf32>, %arg1: tensor<4x3xf32>, %arg2: tensor<2x3xf32>) attributes {transform.target_tag = "start_here"} {
+    %0 = linalg.generic {indexing_maps = [#map, #map1, #map2], iterator_types = ["parallel", "parallel", "reduction"]} ins(%arg0, %arg1 : tensor<2x4xf32>, tensor<4x3xf32>) outs(%arg2 : tensor<2x3xf32>) {
+    ^bb0(%in: f32, %in_0: f32, %out: f32):
+      %1 = arith.mulf %in, %in_0 : f32
+      %2 = arith.addf %1, %out : f32
+      linalg.yield %2 : f32
+    } -> tensor<2x3xf32>
+    return
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2) -> (d0, d2)>
+#map1 = affine_map<(d0, d1, d2) -> (d2, d1)>
+#map2 = affine_map<(d0, d1, d2) -> (d0, d1)>
+"builtin.module"() ({
+  "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "do_nothing"}> ({
+  ^bb0(%arg12: !transform.any_op):
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+  "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "print_dimension_size_match"}> ({
+  ^bb0(%arg11: !transform.any_op):
+    "transform.debug.emit_remark_at"(%arg11) <{message = "matched sizes"}> : (!transform.any_op) -> ()
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+  "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> !transform.any_op, sym_name = "match_dimension_capture"}> ({
+  ^bb0(%arg9: !transform.any_op):
+    %11:9 = "transform.match.structured"(%arg9) <{failure_propagation_mode = 2 : i32}> ({
+    ^bb0(%arg10: !transform.any_op):
+      %12 = "transform.match.structured.dim"(%arg10) <{is_all, raw_dim_list = array<i64>}> : (!transform.any_op) -> !transform.param<i64>
+      %13 = "transform.match.structured.dim"(%arg10) <{raw_dim_list = array<i64: 0>}> : (!transform.any_op) -> !transform.param<i64>
+      %14 = "transform.match.structured.dim"(%arg10) <{raw_dim_list = array<i64: -1>}> : (!transform.any_op) -> !transform.param<i64>
+      %15 = "transform.match.structured.dim"(%arg10) <{raw_dim_list = array<i64: 0, 2>}> : (!transform.any_op) -> !transform.param<i64>
+      %16 = "transform.match.structured.dim"(%arg10) <{raw_dim_list = array<i64: 0, -1>}> : (!transform.any_op) -> !transform.param<i64>
+      %17 = "transform.match.structured.dim"(%arg10) <{is_inverted, raw_dim_list = array<i64: -1>}> : (!transform.any_op) -> !transform.param<i64>
+      %18 = "transform.match.structured.dim"(%arg10) <{is_inverted, raw_dim_list = array<i64: 0, -2>}> : (!transform.any_op) -> !transform.param<i64>
+      %19 = "transform.match.structured.dim"(%arg10) <{raw_dim_list = array<i64: 0, -3>}> : (!transform.any_op) -> !transform.param<i64>
+      "transform.match.structured.yield"(%arg10, %12, %13, %14, %15, %16, %17, %18, %19) : (!transform.any_op, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>) -> ()
+    }) : (!transform.any_op) -> (!transform.any_op, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>)
+    "transform.debug.emit_param_as_remark"(%11#1, %11#0) <{message = "dimensions all:"}> : (!transform.param<i64>, !transform.any_op) -> ()
+    "transform.debug.emit_param_as_remark"(%11#2, %11#0) <{message = "dimension 0:"}> : (!transform.param<i64>, !transform.any_op) -> ()
+    "transform.debug.emit_param_as_remark"(%11#3, %11#0) <{message = "dimension -1:"}> : (!transform.param<i64>, !transform.any_op) -> ()
+    "transform.debug.emit_param_as_remark"(%11#4, %11#0) <{message = "dimensions 0, 2:"}> : (!transform.param<i64>, !transform.any_op) -> ()
+    "transform.debug.emit_param_as_remark"(%11#5, %11#0) <{message = "dimensions 0, -1:"}> : (!transform.param<i64>, !transform.any_op) -> ()
+    "transform.debug.emit_param_as_remark"(%11#6, %11#0) <{message = "dimensions except -1:"}> : (!transform.param<i64>, !transform.any_op) -> ()
+    "transform.debug.emit_param_as_remark"(%11#7, %11#0) <{message = "dimensions except 0, -2:"}> : (!transform.param<i64>, !transform.any_op) -> ()
+    "transform.debug.emit_param_as_remark"(%11#8, %11#0) <{message = "dimensions 0, -3:"}> : (!transform.param<i64>, !transform.any_op) -> ()
+    "transform.yield"(%11#0) : (!transform.any_op) -> ()
+  }) : () -> ()
+  "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> !transform.any_op, sym_name = "match_dimension_sizes"}> ({
+  ^bb0(%arg7: !transform.any_op):
+    %5 = "transform.match.structured"(%arg7) <{failure_propagation_mode = 1 : i32}> ({
+    ^bb0(%arg8: !transform.any_op):
+      %6 = "transform.match.structured.dim"(%arg8) <{is_all, raw_dim_list = array<i64>}> : (!transform.any_op) -> !transform.param<i64>
+      %7 = "transform.param.constant"() <{value = 2 : i64}> : () -> !transform.param<i64>
+      %8 = "transform.param.constant"() <{value = 3 : i64}> : () -> !transform.param<i64>
+      %9 = "transform.param.constant"() <{value = 4 : i64}> : () -> !transform.param<i64>
+      %10 = "transform.merge_handles"(%7, %8, %9) : (!transform.param<i64>, !transform.param<i64>, !transform.param<i64>) -> !transform.param<i64>
+      "transform.match.param.cmpi"(%6, %10) <{predicate = 0 : i32}> : (!transform.param<i64>, !transform.param<i64>) -> ()
+      "transform.match.structured.yield"(%arg8) : (!transform.any_op) -> ()
+    }) : (!transform.any_op) -> !transform.any_op
+    "transform.yield"(%5) : (!transform.any_op) -> ()
+  }) : () -> ()
+  "transform.named_sequence"() <{arg_attrs = [{transform.consumed}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+  ^bb0(%arg6: !transform.any_op):
+    %3 = "transform.foreach_match"(%arg6) <{actions = [@do_nothing], matchers = [@match_dimension_capture]}> : (!transform.any_op) -> !transform.any_op
+    %4 = "transform.foreach_match"(%3) <{actions = [@print_dimension_size_match], matchers = [@match_dimension_sizes]}> : (!transform.any_op) -> !transform.any_op
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<2x4xf32>, tensor<4x3xf32>, tensor<2x3xf32>) -> (), sym_name = "payload"}> ({
+  ^bb0(%arg0: tensor<2x4xf32>, %arg1: tensor<4x3xf32>, %arg2: tensor<2x3xf32>):
+    %0 = "linalg.generic"(%arg0, %arg1, %arg2) <{indexing_maps = [#map, #map1, #map2], iterator_types = [#linalg.iterator_type<parallel>, #linalg.iterator_type<parallel>, #linalg.iterator_type<reduction>], operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg3: f32, %arg4: f32, %arg5: f32):
+      %1 = "arith.mulf"(%arg3, %arg4) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %2 = "arith.addf"(%1, %arg5) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%2) : (f32) -> ()
+    }) : (tensor<2x4xf32>, tensor<4x3xf32>, tensor<2x3xf32>) -> tensor<2x3xf32>
+    "func.return"() : () -> ()
+  }) {transform.target_tag = "start_here"} : () -> ()
+}) {transform.with_named_sequence} : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_12 {
+            input: r#"func.func @pad_lhs(
+  %arg0: tensor<24x?xf32>, %arg1: tensor<?x25xf32>, %arg2: tensor<24x25xf32>)
+     -> tensor<24x25xf32>
+{
+
+
+
+  %0 = linalg.matmul ins(%arg0, %arg1 : tensor<24x?xf32>, tensor<?x25xf32>) outs(%arg2 : tensor<24x25xf32>) -> tensor<24x25xf32>
+  func.return %0 : tensor<24x25xf32>
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%module_op: !transform.any_op {transform.readonly}) {
+    %matmul = transform.structured.match ops{["linalg.matmul"]} in %module_op
+      : (!transform.any_op) -> !transform.any_op
+
+    // Pad then tile should produce static shapes.
+    %matmul_padded, %_ = transform.structured.pad_tiling_interface %matmul to padding_sizes [8, 0, 16] pad_to_multiple_of {
+      padding_values=[0.0: f32, 0.0 : f32, 0.0 : f32]
+    } : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+
+    %m, %l0, %l1 = transform.structured.tile_using_for %matmul_padded tile_sizes [8, 0, 16]
+      : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+
+    %func = transform.structured.match ops{["func.func"]} in %module_op
+      : (!transform.any_op) -> !transform.any_op
+    %func2 = transform.apply_registered_pass "resolve-shaped-type-result-dims" to %func
+      : (!transform.any_op) -> !transform.any_op
+    transform.apply_patterns to %func2 {
+      transform.apply_patterns.canonicalization
+    } {apply_cse} : !transform.any_op
+    %minmax = transform.structured.match ops{["affine.min", "affine.max"]} in %module_op
+      : (!transform.any_op) -> !transform.any_op
+    transform.affine.simplify_min_max_affine_ops %minmax : !transform.any_op
+    transform.apply_patterns to %func2 {
+      transform.apply_patterns.canonicalization
+    } {apply_cse} : !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @pad_lhs(%arg0: tensor<24x?xf32>, %arg1: tensor<?x25xf32>, %arg2: tensor<24x25xf32>) -> tensor<24x25xf32> {
+    %0 = linalg.matmul ins(%arg0, %arg1 : tensor<24x?xf32>, tensor<?x25xf32>) outs(%arg2 : tensor<24x25xf32>) -> tensor<24x25xf32>
+    return %0 : tensor<24x25xf32>
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["linalg.matmul"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %padded, %pad = transform.structured.pad_tiling_interface %0 to padding_sizes [8, 0, 16] pad_to_multiple_of {padding_values = [0.000000e+00 : f32, 0.000000e+00 : f32, 0.000000e+00 : f32]} : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %tiled_linalg_op, %loops:2 = transform.structured.tile_using_for %padded tile_sizes [8, 0, 16] : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+      %1 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %2 = transform.apply_registered_pass "resolve-shaped-type-result-dims" to %1 : (!transform.any_op) -> !transform.any_op
+      transform.apply_patterns to %2 {
+        transform.apply_patterns.canonicalization
+      } {apply_cse} : !transform.any_op
+      %3 = transform.structured.match ops{["affine.min", "affine.max"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      transform.affine.simplify_min_max_affine_ops %3 : !transform.any_op
+      transform.apply_patterns to %2 {
+        transform.apply_patterns.canonicalization
+      } {apply_cse} : !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2) -> (d0, d2)>
+#map1 = affine_map<(d0, d1, d2) -> (d2, d1)>
+#map2 = affine_map<(d0, d1, d2) -> (d0, d1)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<24x?xf32>, tensor<?x25xf32>, tensor<24x25xf32>) -> tensor<24x25xf32>, sym_name = "pad_lhs"}> ({
+  ^bb0(%arg1: tensor<24x?xf32>, %arg2: tensor<?x25xf32>, %arg3: tensor<24x25xf32>):
+    %6 = "linalg.matmul"(%arg1, %arg2, %arg3) <{indexing_maps = [#map, #map1, #map2], operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg4: f32, %arg5: f32, %arg6: f32):
+      %7 = "arith.mulf"(%arg4, %arg5) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %8 = "arith.addf"(%arg6, %7) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%8) : (f32) -> ()
+    }) : (tensor<24x?xf32>, tensor<?x25xf32>, tensor<24x25xf32>) -> tensor<24x25xf32>
+    "func.return"(%6) : (tensor<24x25xf32>) -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["linalg.matmul"]}> : (!transform.any_op) -> !transform.any_op
+      %1:2 = "transform.structured.pad_tiling_interface"(%0) <{pad_to_multiple_of, padding_values = [0.000000e+00 : f32, 0.000000e+00 : f32, 0.000000e+00 : f32], static_padding_sizes = array<i64: 8, 0, 16>}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %2:3 = "transform.structured.tile_using_for"(%1#0) <{scalable_sizes = array<i1: false, false, false>, static_sizes = array<i64: 8, 0, 16>}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+      %3 = "transform.structured.match"(%arg0) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.any_op
+      %4 = "transform.apply_registered_pass"(%3) <{options = {}, pass_name = "resolve-shaped-type-result-dims"}> : (!transform.any_op) -> !transform.any_op
+      "transform.apply_patterns"(%4) <{apply_cse, max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.canonicalization"() : () -> ()
+      }) : (!transform.any_op) -> ()
+      %5 = "transform.structured.match"(%arg0) <{ops = ["affine.min", "affine.max"]}> : (!transform.any_op) -> !transform.any_op
+      "transform.affine.simplify_min_max_affine_ops"(%5) : (!transform.any_op) -> ()
+      "transform.apply_patterns"(%4) <{apply_cse, max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.canonicalization"() : () -> ()
+      }) : (!transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_13 {
+            input: r#"module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg1: !transform.any_op {transform.readonly}) {
+    %0 = transform.structured.match ops{["linalg.generic"]} in %arg1 : (!transform.any_op) -> !transform.any_op
+    %1:3 = transform.structured.multitile_sizes %0 { dimension = 0, target_size = 3} : (!transform.any_op) -> !transform.param<i64>
+    %t:3 = transform.structured.multitile_sizes %0 { dimension = 1, target_size = 10} : (!transform.any_op) -> !transform.param<i64>
+    %split = transform.structured.split %0 after %1#2 { dimension = 0 } : !transform.any_op, !transform.param<i64>
+    %2:2 = transform.split_handle %split : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+    %3:2 = transform.structured.tile_using_for %2#0 tile_sizes [%1#0] : (!transform.any_op, !transform.param<i64>) -> (!transform.any_op, !transform.any_op)
+    %4:2 = transform.structured.tile_using_for %2#1 tile_sizes [%1#1] : (!transform.any_op, !transform.param<i64>) -> (!transform.any_op, !transform.any_op)
+    %5 = transform.merge_handles %3#0, %4#0 : !transform.any_op
+    %tt:3 = transform.replicate num(%5) %t#0, %t#1, %t#2 : !transform.any_op, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>
+    transform.foreach %5, %tt#0, %tt#1, %tt#2 : !transform.any_op, !transform.param<i64>, !transform.param<i64>, !transform.param<i64> {
+    ^bb0(%inner_linalg: !transform.any_op, %low: !transform.param<i64>, %high: !transform.param<i64>, %split_point: !transform.param<i64>):
+      %split2 = transform.structured.split %inner_linalg after %split_point { dimension = 1 } : !transform.any_op, !transform.param<i64>
+      %inner_linalg_low, %inner_linalg_high = transform.split_handle %split2 : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+      transform.structured.tile_using_for %inner_linalg_low tile_sizes [0, %low] : (!transform.any_op, !transform.param<i64>) -> (!transform.any_op, !transform.any_op)
+      transform.structured.tile_using_for %inner_linalg_high tile_sizes [0, %high] : (!transform.any_op, !transform.param<i64>) -> (!transform.any_op, !transform.any_op)
+    }
+    transform.yield
+  }
+}
+
+func.func private @elem(%arg0: f32, %arg1: index, %arg2: index) -> f32
+
+// Even without canonicalization, tile sizes can be computed statically thanks
+// to parameters.
+// NOCANON-LABEL: @two_d
+// NOCANON-NOT:   affine.apply
+// NOCANON:       scf.for
+
+func.func @two_d_param(%arg0: tensor<10x34xf32>,
+                       %arg1: tensor<10x34xf32>) -> tensor<10x34xf32> {
+  %0 = linalg.generic {
+    indexing_maps = [affine_map<(i, j) -> (i, j)>,
+                     affine_map<(i, j) -> (i, j)>],
+    iterator_types = ["parallel", "parallel"]
+  }
+  ins(%arg0: tensor<10x34xf32>)
+  outs(%arg1: tensor<10x34xf32>) {
+  ^bb0(%0: f32, %1: f32):
+    %i = linalg.index 0 : index
+    %j = linalg.index 1 : index
+    %call_res = func.call @elem(%0, %i, %j) : (f32, index, index) -> f32
+    linalg.yield %call_res : f32
+  } -> tensor<10x34xf32>
+
+
+
+
+
+  return %0 : tensor<10x34xf32>
+}
+"#,
+            custom: r#"#map = affine_map<(d0, d1) -> (d0, d1)>
+module {
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["linalg.generic"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %low_size, %high_size, %split_point = transform.structured.multitile_sizes %0 {dimension = 0 : i64, target_size = 3 : i64} : (!transform.any_op) -> !transform.param<i64>
+      %low_size_0, %high_size_1, %split_point_2 = transform.structured.multitile_sizes %0 {dimension = 1 : i64, target_size = 10 : i64} : (!transform.any_op) -> !transform.param<i64>
+      %1 = transform.structured.split %0 after %split_point  {dimension = 0 : i64} : !transform.any_op, !transform.param<i64>
+      %2:2 = transform.split_handle %1 : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %tiled_linalg_op, %loops = transform.structured.tile_using_for %2#0 tile_sizes [%low_size] : (!transform.any_op, !transform.param<i64>) -> (!transform.any_op, !transform.any_op)
+      %tiled_linalg_op_3, %loops_4 = transform.structured.tile_using_for %2#1 tile_sizes [%high_size] : (!transform.any_op, !transform.param<i64>) -> (!transform.any_op, !transform.any_op)
+      %3 = transform.merge_handles %tiled_linalg_op, %tiled_linalg_op_3 : !transform.any_op
+      %4:3 = transform.replicate num(%3) %low_size_0, %high_size_1, %split_point_2 : !transform.any_op, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>
+      transform.foreach %3, %4#0, %4#1, %4#2 : !transform.any_op, !transform.param<i64>, !transform.param<i64>, !transform.param<i64> {
+      ^bb0(%arg1: !transform.any_op, %arg2: !transform.param<i64>, %arg3: !transform.param<i64>, %arg4: !transform.param<i64>):
+        %5 = transform.structured.split %arg1 after %arg4  {dimension = 1 : i64} : !transform.any_op, !transform.param<i64>
+        %6:2 = transform.split_handle %5 : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+        %tiled_linalg_op_5, %loops_6 = transform.structured.tile_using_for %6#0 tile_sizes [0, %arg2] : (!transform.any_op, !transform.param<i64>) -> (!transform.any_op, !transform.any_op)
+        %tiled_linalg_op_7, %loops_8 = transform.structured.tile_using_for %6#1 tile_sizes [0, %arg3] : (!transform.any_op, !transform.param<i64>) -> (!transform.any_op, !transform.any_op)
+      }
+      transform.yield 
+    }
+  }
+  func.func private @elem(f32, index, index) -> f32
+  func.func @two_d_param(%arg0: tensor<10x34xf32>, %arg1: tensor<10x34xf32>) -> tensor<10x34xf32> {
+    %0 = linalg.generic {indexing_maps = [#map, #map], iterator_types = ["parallel", "parallel"]} ins(%arg0 : tensor<10x34xf32>) outs(%arg1 : tensor<10x34xf32>) {
+    ^bb0(%in: f32, %out: f32):
+      %1 = linalg.index 0 : index
+      %2 = linalg.index 1 : index
+      %3 = func.call @elem(%in, %1, %2) : (f32, index, index) -> f32
+      linalg.yield %3 : f32
+    } -> tensor<10x34xf32>
+    return %0 : tensor<10x34xf32>
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1) -> (d0, d1)>
+"builtin.module"() ({
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg4: !transform.any_op):
+      %4 = "transform.structured.match"(%arg4) <{ops = ["linalg.generic"]}> : (!transform.any_op) -> !transform.any_op
+      %5:3 = "transform.structured.multitile_sizes"(%4) <{dimension = 0 : i64, divisor = 1 : i64, target_size = 3 : i64}> : (!transform.any_op) -> (!transform.param<i64>, !transform.param<i64>, !transform.param<i64>)
+      %6:3 = "transform.structured.multitile_sizes"(%4) <{dimension = 1 : i64, divisor = 1 : i64, target_size = 10 : i64}> : (!transform.any_op) -> (!transform.param<i64>, !transform.param<i64>, !transform.param<i64>)
+      %7 = "transform.structured.split"(%4, %5#2) <{dimension = 0 : i64, static_chunk_sizes = -9223372036854775808 : i64}> : (!transform.any_op, !transform.param<i64>) -> !transform.any_op
+      %8:2 = "transform.split_handle"(%7) <{fail_on_payload_too_small = true, pass_through_empty_handle = true}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %9:2 = "transform.structured.tile_using_for"(%8#0, %5#0) <{scalable_sizes = array<i1: false>, static_sizes = array<i64: -9223372036854775808>}> : (!transform.any_op, !transform.param<i64>) -> (!transform.any_op, !transform.any_op)
+      %10:2 = "transform.structured.tile_using_for"(%8#1, %5#1) <{scalable_sizes = array<i1: false>, static_sizes = array<i64: -9223372036854775808>}> : (!transform.any_op, !transform.param<i64>) -> (!transform.any_op, !transform.any_op)
+      %11 = "transform.merge_handles"(%9#0, %10#0) : (!transform.any_op, !transform.any_op) -> !transform.any_op
+      %12:3 = "transform.replicate"(%11, %6#0, %6#1, %6#2) : (!transform.any_op, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>) -> (!transform.param<i64>, !transform.param<i64>, !transform.param<i64>)
+      "transform.foreach"(%11, %12#0, %12#1, %12#2) ({
+      ^bb0(%arg5: !transform.any_op, %arg6: !transform.param<i64>, %arg7: !transform.param<i64>, %arg8: !transform.param<i64>):
+        %13 = "transform.structured.split"(%arg5, %arg8) <{dimension = 1 : i64, static_chunk_sizes = -9223372036854775808 : i64}> : (!transform.any_op, !transform.param<i64>) -> !transform.any_op
+        %14:2 = "transform.split_handle"(%13) <{fail_on_payload_too_small = true, pass_through_empty_handle = true}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+        %15:2 = "transform.structured.tile_using_for"(%14#0, %arg6) <{scalable_sizes = array<i1: false, false>, static_sizes = array<i64: 0, -9223372036854775808>}> : (!transform.any_op, !transform.param<i64>) -> (!transform.any_op, !transform.any_op)
+        %16:2 = "transform.structured.tile_using_for"(%14#1, %arg7) <{scalable_sizes = array<i1: false, false>, static_sizes = array<i64: 0, -9223372036854775808>}> : (!transform.any_op, !transform.param<i64>) -> (!transform.any_op, !transform.any_op)
+        "transform.yield"() : () -> ()
+      }) : (!transform.any_op, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+  "func.func"() <{function_type = (f32, index, index) -> f32, sym_name = "elem", sym_visibility = "private"}> ({
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<10x34xf32>, tensor<10x34xf32>) -> tensor<10x34xf32>, sym_name = "two_d_param"}> ({
+  ^bb0(%arg0: tensor<10x34xf32>, %arg1: tensor<10x34xf32>):
+    %0 = "linalg.generic"(%arg0, %arg1) <{indexing_maps = [#map, #map], iterator_types = [#linalg.iterator_type<parallel>, #linalg.iterator_type<parallel>], operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg2: f32, %arg3: f32):
+      %1 = "linalg.index"() <{dim = 0 : i64}> : () -> index
+      %2 = "linalg.index"() <{dim = 1 : i64}> : () -> index
+      %3 = "func.call"(%arg2, %1, %2) <{callee = @elem}> : (f32, index, index) -> f32
+      "linalg.yield"(%3) : (f32) -> ()
+    }) : (tensor<10x34xf32>, tensor<10x34xf32>) -> tensor<10x34xf32>
+    "func.return"(%0) : (tensor<10x34xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_14 {
+            input: r#"transform.sequence failures(propagate) {
+^bb1(%arg0: !transform.any_op):
+  %0, %1:2 = transform.structured.tile_using_for %arg0 tile_sizes [2, 0, 3] : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+}
+
+// check that the Attributes of `tile_using_for` are preserved through printing
+// and parsing with and without use of the optional `interchange` Attribute.
+transform.sequence failures(propagate) {
+^bb1(%arg0: !transform.any_op):
+  %0, %1:2 = transform.structured.tile_using_for %arg0 tile_sizes [2, 0, 3] interchange = [2, 1] {test_attr1 = 1 : i64, test_attr2}: (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+  %2, %3:2 = transform.structured.tile_using_for %0 tile_sizes [0, 5, 3] {test_attr3 = 1 : i64, test_attr4}: (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+}
+
+// Check that the `inner_tile_alignments` hint round-trips as a keyword list
+// (Unknown / Multiple / Equal); see `InnerTileAlignment`.
+transform.sequence failures(propagate) {
+^bb1(%arg0: !transform.any_op):
+  %0, %1:2 = transform.structured.tile_using_for %arg0 tile_sizes [8, 4] inner_tile_alignments = [Equal, Multiple] : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+}
+
+transform.sequence failures(propagate) {
+^bb1(%arg0: !transform.any_op):
+  %0, %1 = transform.structured.fuse %arg0 tile_sizes [8] inner_tile_alignments = [Multiple, Unknown] : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+}
+
+transform.sequence failures(propagate) {
+^bb1(%arg0: !transform.any_op):
+  %0 = transform.structured.match ops{["linalg.generic"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+  %1 = transform.structured.match ops{["tensor.empty"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+  %fused, %new = transform.structured.fuse_into_containing_op %0 into %1 inner_tile_alignments = [Equal, Equal] : (!transform.any_op, !transform.any_op) -> (!transform.any_op, !transform.any_op)
+}
+
+transform.sequence failures(propagate) {
+^bb1(%arg0: !transform.any_op):
+  %t = transform.structured.split %arg0 after 42 { dimension = 0 } : !transform.any_op
+  %0:2 = transform.split_handle %t : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+  transform.structured.split %0#0 after %0#1 { dimension = 1 } : !transform.any_op, !transform.any_op
+}
+
+//===----------------------------------------------------------------------===//
+// Check that operations are registered correctly through the extension
+// mechanism. Their syntax is generated and requires no additional testing since
+// we test the generator.
+//===----------------------------------------------------------------------===//
+
+transform.sequence failures(propagate) {
+^bb1(%arg0: !transform.any_op):
+  %0, %1, %2 = transform.structured.pad %arg0 : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+}
+
+transform.sequence failures(propagate) {
+^bb1(%arg0: !transform.any_op):
+  %0 = transform.structured.interchange %arg0 : (!transform.any_op) -> !transform.any_op
+}
+
+transform.sequence failures(propagate) {
+^bb1(%arg0: !transform.any_op):
+  %0 = transform.structured.scalarize %arg0 : (!transform.any_op) -> !transform.any_op
+}
+
+// Check that the second argument of `fuse_into_containing_op` is not consumed
+// (if it had been, we would have seen a diagnostic about multiple consumers).
+transform.sequence failures(propagate) {
+^bb1(%arg0: !transform.any_op, %arg1: !transform.any_op, %arg2: !transform.any_op):
+  %loop = transform.structured.match ops{["scf.forall"]} in %arg0
+    : (!transform.any_op) -> !transform.any_op
+  %0:2 = transform.structured.fuse_into_containing_op %arg1 into %loop
+    : (!transform.any_op, !transform.any_op) -> (!transform.any_op, !transform.any_op)
+  %1:2 = transform.structured.fuse_into_containing_op %arg2 into %loop
+    : (!transform.any_op, !transform.any_op) -> (!transform.any_op, !transform.any_op)
+}
+"#,
+            custom: r#"module {
+  transform.sequence  failures(propagate) {
+  ^bb0(%arg0: !transform.any_op):
+    %tiled_linalg_op, %loops:2 = transform.structured.tile_using_for %arg0 tile_sizes [2, 0, 3] : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+  }
+  transform.sequence  failures(propagate) {
+  ^bb0(%arg0: !transform.any_op):
+    %tiled_linalg_op, %loops:2 = transform.structured.tile_using_for %arg0 tile_sizes [2, 0, 3] interchange = [2, 1] {test_attr1 = 1 : i64, test_attr2} : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+    %tiled_linalg_op_0, %loops_1:2 = transform.structured.tile_using_for %tiled_linalg_op tile_sizes [0, 5, 3] {test_attr3 = 1 : i64, test_attr4} : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+  }
+  transform.sequence  failures(propagate) {
+  ^bb0(%arg0: !transform.any_op):
+    %tiled_linalg_op, %loops:2 = transform.structured.tile_using_for %arg0 tile_sizes [8, 4] inner_tile_alignments = [Equal, Multiple] : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+  }
+  transform.sequence  failures(propagate) {
+  ^bb0(%arg0: !transform.any_op):
+    %transformed, %loops = transform.structured.fuse %arg0 tile_sizes [8] inner_tile_alignments = [Multiple, Unknown] : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+  }
+  transform.sequence  failures(propagate) {
+  ^bb0(%arg0: !transform.any_op):
+    %0 = transform.structured.match ops{["linalg.generic"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+    %1 = transform.structured.match ops{["tensor.empty"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+    %fused_op, %new_containing_op = transform.structured.fuse_into_containing_op %0 into %1 inner_tile_alignments = [Equal, Equal] : (!transform.any_op, !transform.any_op) -> (!transform.any_op, !transform.any_op)
+  }
+  transform.sequence  failures(propagate) {
+  ^bb0(%arg0: !transform.any_op):
+    %0 = transform.structured.split %arg0 after 42  {dimension = 0 : i64} : !transform.any_op
+    %1:2 = split_handle %0 : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+    %2 = transform.structured.split %1#0 after %1#1  {dimension = 1 : i64} : !transform.any_op, !transform.any_op
+  }
+  transform.sequence  failures(propagate) {
+  ^bb0(%arg0: !transform.any_op):
+    %padded, %pad, %copy = transform.structured.pad %arg0 : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+  }
+  transform.sequence  failures(propagate) {
+  ^bb0(%arg0: !transform.any_op):
+    %0 = transform.structured.interchange %arg0 : (!transform.any_op) -> !transform.any_op
+  }
+  transform.sequence  failures(propagate) {
+  ^bb0(%arg0: !transform.any_op):
+    %0 = transform.structured.scalarize %arg0 : (!transform.any_op) -> !transform.any_op
+  }
+  transform.sequence  failures(propagate) {
+  ^bb0(%arg0: !transform.any_op, %arg1: !transform.any_op, %arg2: !transform.any_op):
+    %0 = transform.structured.match ops{["scf.forall"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+    %fused_op, %new_containing_op = transform.structured.fuse_into_containing_op %arg1 into %0 : (!transform.any_op, !transform.any_op) -> (!transform.any_op, !transform.any_op)
+    %fused_op_0, %new_containing_op_1 = transform.structured.fuse_into_containing_op %arg2 into %0 : (!transform.any_op, !transform.any_op) -> (!transform.any_op, !transform.any_op)
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "transform.sequence"() <{failure_propagation_mode = 1 : i32, operandSegmentSizes = array<i32: 0, 0>}> ({
+  ^bb0(%arg11: !transform.any_op):
+    %16:3 = "transform.structured.tile_using_for"(%arg11) <{scalable_sizes = array<i1: false, false, false>, static_sizes = array<i64: 2, 0, 3>}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+  "transform.sequence"() <{failure_propagation_mode = 1 : i32, operandSegmentSizes = array<i32: 0, 0>}> ({
+  ^bb0(%arg10: !transform.any_op):
+    %14:3 = "transform.structured.tile_using_for"(%arg10) <{interchange = array<i64: 2, 1>, scalable_sizes = array<i1: false, false, false>, static_sizes = array<i64: 2, 0, 3>}> {test_attr1 = 1 : i64, test_attr2} : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+    %15:3 = "transform.structured.tile_using_for"(%14#0) <{scalable_sizes = array<i1: false, false, false>, static_sizes = array<i64: 0, 5, 3>}> {test_attr3 = 1 : i64, test_attr4} : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+  "transform.sequence"() <{failure_propagation_mode = 1 : i32, operandSegmentSizes = array<i32: 0, 0>}> ({
+  ^bb0(%arg9: !transform.any_op):
+    %13:3 = "transform.structured.tile_using_for"(%arg9) <{inner_tile_alignments = array<i64: 2, 1>, scalable_sizes = array<i1: false, false>, static_sizes = array<i64: 8, 4>}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+  "transform.sequence"() <{failure_propagation_mode = 1 : i32, operandSegmentSizes = array<i32: 0, 0>}> ({
+  ^bb0(%arg8: !transform.any_op):
+    %12:2 = "transform.structured.fuse"(%arg8) <{inner_tile_alignments = array<i64: 1, 0>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, static_tile_sizes = array<i64: 8>}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+  "transform.sequence"() <{failure_propagation_mode = 1 : i32, operandSegmentSizes = array<i32: 0, 0>}> ({
+  ^bb0(%arg7: !transform.any_op):
+    %9 = "transform.structured.match"(%arg7) <{ops = ["linalg.generic"]}> : (!transform.any_op) -> !transform.any_op
+    %10 = "transform.structured.match"(%arg7) <{ops = ["tensor.empty"]}> : (!transform.any_op) -> !transform.any_op
+    %11:2 = "transform.structured.fuse_into_containing_op"(%9, %10) <{inner_tile_alignments = array<i64: 2, 2>}> : (!transform.any_op, !transform.any_op) -> (!transform.any_op, !transform.any_op)
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+  "transform.sequence"() <{failure_propagation_mode = 1 : i32, operandSegmentSizes = array<i32: 0, 0>}> ({
+  ^bb0(%arg6: !transform.any_op):
+    %6 = "transform.structured.split"(%arg6) <{dimension = 0 : i64, static_chunk_sizes = 42 : i64}> : (!transform.any_op) -> !transform.any_op
+    %7:2 = "transform.split_handle"(%6) <{fail_on_payload_too_small = true, pass_through_empty_handle = true}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+    %8 = "transform.structured.split"(%7#0, %7#1) <{dimension = 1 : i64, static_chunk_sizes = -9223372036854775808 : i64}> : (!transform.any_op, !transform.any_op) -> !transform.any_op
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+  "transform.sequence"() <{failure_propagation_mode = 1 : i32, operandSegmentSizes = array<i32: 0, 0>}> ({
+  ^bb0(%arg5: !transform.any_op):
+    %5:3 = "transform.structured.pad"(%arg5) <{copy_back_op = "bufferization.materialize_in_destination", nofold_flags = [], padding_dimensions = [], padding_values = [], transpose_paddings = []}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+  "transform.sequence"() <{failure_propagation_mode = 1 : i32, operandSegmentSizes = array<i32: 0, 0>}> ({
+  ^bb0(%arg4: !transform.any_op):
+    %4 = "transform.structured.interchange"(%arg4) : (!transform.any_op) -> !transform.any_op
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+  "transform.sequence"() <{failure_propagation_mode = 1 : i32, operandSegmentSizes = array<i32: 0, 0>}> ({
+  ^bb0(%arg3: !transform.any_op):
+    %3 = "transform.structured.scalarize"(%arg3) : (!transform.any_op) -> !transform.any_op
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+  "transform.sequence"() <{failure_propagation_mode = 1 : i32, operandSegmentSizes = array<i32: 0, 0>}> ({
+  ^bb0(%arg0: !transform.any_op, %arg1: !transform.any_op, %arg2: !transform.any_op):
+    %0 = "transform.structured.match"(%arg0) <{ops = ["scf.forall"]}> : (!transform.any_op) -> !transform.any_op
+    %1:2 = "transform.structured.fuse_into_containing_op"(%arg1, %0) : (!transform.any_op, !transform.any_op) -> (!transform.any_op, !transform.any_op)
+    %2:2 = "transform.structured.fuse_into_containing_op"(%arg2, %0) : (!transform.any_op, !transform.any_op) -> (!transform.any_op, !transform.any_op)
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_15 {
+            input: r#"module attributes { transform.with_named_sequence } {
+  transform.named_sequence @match_convolution(%arg0: !transform.any_op {transform.readonly})
+    -> (!transform.any_op, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>) {
+    %1:8 = transform.match.structured %arg0 : (!transform.any_op) -> (!transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>) {
+    ^bb0(%struct: !transform.any_op):
+      transform.match.structured.body %struct { contraction = ["arith.mulf", "arith.addf"] } : !transform.any_op
+      %0:8 = transform.match.structured.classify_convolution_dims %struct
+        : (!transform.any_op) -> (!transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>)
+      transform.match.structured.yield %0#0, %0#1, %0#2, %0#3, %0#4, %0#5, %0#6, %0#7
+        : !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>
+    }
+    transform.yield %arg0, %1#0, %1#1, %1#2, %1#3, %1#4, %1#5, %1#6, %1#7 : !transform.any_op, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>
+  }
+
+  transform.named_sequence @print_convolution(
+      %op: !transform.any_op {transform.readonly},
+      %batch: !transform.param<i64> {transform.readonly},
+      %oi: !transform.param<i64> {transform.readonly},
+      %oc: !transform.param<i64> {transform.readonly},
+      %fl: !transform.param<i64> {transform.readonly},
+      %ic: !transform.param<i64> {transform.readonly},
+      %depth: !transform.param<i64> {transform.readonly},
+      %strides: !transform.param<i64> {transform.readonly},
+      %dilations: !transform.param<i64> {transform.readonly}) {
+    transform.debug.emit_remark_at %op, "convolution" : !transform.any_op
+    transform.debug.emit_param_as_remark %batch, "batch dims" at %op : !transform.param<i64>, !transform.any_op
+    transform.debug.emit_param_as_remark %oi, "output image dims" at %op : !transform.param<i64>, !transform.any_op
+    transform.debug.emit_param_as_remark %oc, "output channel dims" at %op : !transform.param<i64>, !transform.any_op
+    transform.debug.emit_param_as_remark %fl, "filter loop dims" at %op : !transform.param<i64>, !transform.any_op
+    transform.debug.emit_param_as_remark %ic, "input channel dims" at %op : !transform.param<i64>, !transform.any_op
+    transform.debug.emit_param_as_remark %depth, "depth dims" at %op : !transform.param<i64>, !transform.any_op
+    transform.debug.emit_param_as_remark %strides, "strides" at %op : !transform.param<i64>, !transform.any_op
+    transform.debug.emit_param_as_remark %dilations, "dilations" at %op : !transform.param<i64>, !transform.any_op
+    transform.yield
+  }
+
+  transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.consumed}) {
+    %3 = transform.foreach_match in %arg0 @match_convolution -> @print_convolution : (!transform.any_op) -> !transform.any_op
+    transform.yield
+  }
+}
+
+module attributes { transform.target_tag = "start_here" } {
+  func.func @convolution_simple(%input: tensor<10x20x30xf32>, %filter: tensor<3x30x15xf32>) -> tensor<10x18x15xf64> {
+    %cst = arith.constant 0.0 : f64
+    %empty = tensor.empty() : tensor<10x18x15xf64>
+    %fill = linalg.fill ins(%cst : f64) outs(%empty : tensor<10x18x15xf64>) -> tensor<10x18x15xf64>
+    %result = linalg.conv_1d_nwc_wcf {dilations = dense<1> : tensor<1xi64>,
+                                      strides = dense<1> : tensor<1xi64>}
+       ins(%input, %filter: tensor<10x20x30xf32>, tensor<3x30x15xf32>) outs(%fill: tensor<10x18x15xf64>) -> tensor<10x18x15xf64>
+    return %result : tensor<10x18x15xf64>
+  }
+
+  func.func @convolution_depthwise(%input: tensor<1x10x196x48xf32>, %filter: tensor<1x4x48xf32>) -> tensor<1x10x191x48xf32> {
+    %cst = arith.constant 0.0 : f32 
+    %empty = tensor.empty() : tensor<1x10x191x48xf32>
+    %fill = linalg.fill ins(%cst : f32) outs(%empty : tensor<1x10x191x48xf32>) -> tensor<1x10x191x48xf32>
+    %result = linalg.depthwise_conv_2d_nhwc_hwc {
+      dilations = dense<1> : tensor<2xi64>,
+      strides = dense<1> : tensor<2xi64>}
+      ins(%input, %filter : tensor<1x10x196x48xf32>, tensor<1x4x48xf32>)
+      outs(%fill : tensor<1x10x191x48xf32>) -> tensor<1x10x191x48xf32>
+
+    return %result : tensor<1x10x191x48xf32>
+  }
+
+  func.func @convolution_multi_channel(%input: tensor<2x34x68x16xf32>, %filter: tensor<8x2x3x5x16x16xf32>) -> tensor<8x32x32x16xf32> {
+    %cst = arith.constant 0.0 : f32
+    %empty = tensor.empty() : tensor<8x32x32x16xf32>
+    %fill = linalg.fill ins(%cst : f32) outs(%empty : tensor<8x32x32x16xf32>) -> tensor<8x32x32x16xf32>
+    %result = linalg.generic {
+        indexing_maps = [
+            affine_map<(d0, d1, d2, d3, d4, d5, d6, d7) -> (d4, d1 + d5, 2 * d2 + d6, d7)>,
+            affine_map<(d0, d1, d2, d3, d4, d5, d6, d7) -> (d0, d4, d5, d6, d7, d3)>,
+            affine_map<(d0, d1, d2, d3, d4, d5, d6, d7) -> (d0, d1, d2, d3)>],
+        iterator_types = ["parallel", "parallel", "parallel", "parallel", "reduction", "reduction", "reduction", "reduction"]}
+        ins(%input, %filter : tensor<2x34x68x16xf32>, tensor<8x2x3x5x16x16xf32>) outs(%fill : tensor<8x32x32x16xf32>) {
+          ^bb0(%in: f32, %in_0: f32, %out: f32):
+            %mul = arith.mulf %in, %in_0 : f32
+            %add = arith.addf %mul, %out : f32
+            linalg.yield %add : f32
+          } -> tensor<8x32x32x16xf32>
+    return %result : tensor<8x32x32x16xf32>
+  }
+}
+"#,
+            custom: r#"#map = affine_map<(d0, d1, d2, d3, d4, d5, d6, d7) -> (d4, d1 + d5, d2 * 2 + d6, d7)>
+#map1 = affine_map<(d0, d1, d2, d3, d4, d5, d6, d7) -> (d0, d4, d5, d6, d7, d3)>
+#map2 = affine_map<(d0, d1, d2, d3, d4, d5, d6, d7) -> (d0, d1, d2, d3)>
+module {
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @match_convolution(%arg0: !transform.any_op {transform.readonly}) -> (!transform.any_op, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>) {
+      %0:8 = transform.match.structured %arg0 : (!transform.any_op) -> (!transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>) {
+      ^bb0(%arg1: !transform.any_op):
+        transform.match.structured.body %arg1 {contraction = ["arith.mulf", "arith.addf"]} : !transform.any_op
+        %batch, %output_image, %output_channel, %filter_loop, %input_channel, %depth, %strides, %dilations = transform.match.structured.classify_convolution_dims %arg1 : (!transform.any_op) -> (!transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>)
+        transform.match.structured.yield %batch, %output_image, %output_channel, %filter_loop, %input_channel, %depth, %strides, %dilations : !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>
+      }
+      transform.yield %arg0, %0#0, %0#1, %0#2, %0#3, %0#4, %0#5, %0#6, %0#7 : !transform.any_op, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>
+    }
+    transform.named_sequence @print_convolution(%arg0: !transform.any_op {transform.readonly}, %arg1: !transform.param<i64> {transform.readonly}, %arg2: !transform.param<i64> {transform.readonly}, %arg3: !transform.param<i64> {transform.readonly}, %arg4: !transform.param<i64> {transform.readonly}, %arg5: !transform.param<i64> {transform.readonly}, %arg6: !transform.param<i64> {transform.readonly}, %arg7: !transform.param<i64> {transform.readonly}, %arg8: !transform.param<i64> {transform.readonly}) {
+      transform.debug.emit_remark_at %arg0, "convolution" : !transform.any_op
+      transform.debug.emit_param_as_remark %arg1, "batch dims" at %arg0 : !transform.param<i64>, !transform.any_op
+      transform.debug.emit_param_as_remark %arg2, "output image dims" at %arg0 : !transform.param<i64>, !transform.any_op
+      transform.debug.emit_param_as_remark %arg3, "output channel dims" at %arg0 : !transform.param<i64>, !transform.any_op
+      transform.debug.emit_param_as_remark %arg4, "filter loop dims" at %arg0 : !transform.param<i64>, !transform.any_op
+      transform.debug.emit_param_as_remark %arg5, "input channel dims" at %arg0 : !transform.param<i64>, !transform.any_op
+      transform.debug.emit_param_as_remark %arg6, "depth dims" at %arg0 : !transform.param<i64>, !transform.any_op
+      transform.debug.emit_param_as_remark %arg7, "strides" at %arg0 : !transform.param<i64>, !transform.any_op
+      transform.debug.emit_param_as_remark %arg8, "dilations" at %arg0 : !transform.param<i64>, !transform.any_op
+      transform.yield 
+    }
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.consumed}) {
+      %updated_root = transform.foreach_match in %arg0 
+          @match_convolution -> @print_convolution : (!transform.any_op) -> !transform.any_op
+      transform.yield 
+    }
+  }
+  module attributes {transform.target_tag = "start_here"} {
+    func.func @convolution_simple(%arg0: tensor<10x20x30xf32>, %arg1: tensor<3x30x15xf32>) -> tensor<10x18x15xf64> {
+      %cst = arith.constant 0.000000e+00 : f64
+      %0 = tensor.empty() : tensor<10x18x15xf64>
+      %1 = linalg.fill ins(%cst : f64) outs(%0 : tensor<10x18x15xf64>) -> tensor<10x18x15xf64>
+      %2 = linalg.conv_1d_nwc_wcf {dilations = dense<1> : tensor<1xi64>, strides = dense<1> : tensor<1xi64>} ins(%arg0, %arg1 : tensor<10x20x30xf32>, tensor<3x30x15xf32>) outs(%1 : tensor<10x18x15xf64>) -> tensor<10x18x15xf64>
+      return %2 : tensor<10x18x15xf64>
+    }
+    func.func @convolution_depthwise(%arg0: tensor<1x10x196x48xf32>, %arg1: tensor<1x4x48xf32>) -> tensor<1x10x191x48xf32> {
+      %cst = arith.constant 0.000000e+00 : f32
+      %0 = tensor.empty() : tensor<1x10x191x48xf32>
+      %1 = linalg.fill ins(%cst : f32) outs(%0 : tensor<1x10x191x48xf32>) -> tensor<1x10x191x48xf32>
+      %2 = linalg.depthwise_conv_2d_nhwc_hwc {dilations = dense<1> : tensor<2xi64>, strides = dense<1> : tensor<2xi64>} ins(%arg0, %arg1 : tensor<1x10x196x48xf32>, tensor<1x4x48xf32>) outs(%1 : tensor<1x10x191x48xf32>) -> tensor<1x10x191x48xf32>
+      return %2 : tensor<1x10x191x48xf32>
+    }
+    func.func @convolution_multi_channel(%arg0: tensor<2x34x68x16xf32>, %arg1: tensor<8x2x3x5x16x16xf32>) -> tensor<8x32x32x16xf32> {
+      %cst = arith.constant 0.000000e+00 : f32
+      %0 = tensor.empty() : tensor<8x32x32x16xf32>
+      %1 = linalg.fill ins(%cst : f32) outs(%0 : tensor<8x32x32x16xf32>) -> tensor<8x32x32x16xf32>
+      %2 = linalg.generic {indexing_maps = [#map, #map1, #map2], iterator_types = ["parallel", "parallel", "parallel", "parallel", "reduction", "reduction", "reduction", "reduction"]} ins(%arg0, %arg1 : tensor<2x34x68x16xf32>, tensor<8x2x3x5x16x16xf32>) outs(%1 : tensor<8x32x32x16xf32>) {
+      ^bb0(%in: f32, %in_0: f32, %out: f32):
+        %3 = arith.mulf %in, %in_0 : f32
+        %4 = arith.addf %3, %out : f32
+        linalg.yield %4 : f32
+      } -> tensor<8x32x32x16xf32>
+      return %2 : tensor<8x32x32x16xf32>
+    }
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2, d3, d4) -> (d0, d1 + d3, d4)>
+#map1 = affine_map<(d0, d1, d2, d3, d4) -> (d3, d4, d2)>
+#map2 = affine_map<(d0, d1, d2, d3, d4) -> (d0, d1, d2)>
+#map3 = affine_map<(d0, d1, d2, d3, d4, d5) -> (d0, d1 + d4, d2 + d5, d3)>
+#map4 = affine_map<(d0, d1, d2, d3, d4, d5) -> (d4, d5, d3)>
+#map5 = affine_map<(d0, d1, d2, d3, d4, d5) -> (d0, d1, d2, d3)>
+#map6 = affine_map<(d0, d1, d2, d3, d4, d5, d6, d7) -> (d4, d1 + d5, d2 * 2 + d6, d7)>
+#map7 = affine_map<(d0, d1, d2, d3, d4, d5, d6, d7) -> (d0, d4, d5, d6, d7, d3)>
+#map8 = affine_map<(d0, d1, d2, d3, d4, d5, d6, d7) -> (d0, d1, d2, d3)>
+"builtin.module"() ({
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (!transform.any_op, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>), sym_name = "match_convolution"}> ({
+    ^bb0(%arg31: !transform.any_op):
+      %21:8 = "transform.match.structured"(%arg31) ({
+      ^bb0(%arg32: !transform.any_op):
+        "transform.match.structured.body"(%arg32) <{contraction = ["arith.mulf", "arith.addf"]}> : (!transform.any_op) -> ()
+        %22:8 = "transform.match.structured.classify_convolution_dims"(%arg32) : (!transform.any_op) -> (!transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>)
+        "transform.match.structured.yield"(%22#0, %22#1, %22#2, %22#3, %22#4, %22#5, %22#6, %22#7) : (!transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>) -> ()
+      }) : (!transform.any_op) -> (!transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>)
+      "transform.yield"(%arg31, %21#0, %21#1, %21#2, %21#3, %21#4, %21#5, %21#6, %21#7) : (!transform.any_op, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>) -> ()
+    }) : () -> ()
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}, {transform.readonly}, {transform.readonly}, {transform.readonly}, {transform.readonly}, {transform.readonly}, {transform.readonly}, {transform.readonly}, {transform.readonly}], function_type = (!transform.any_op, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>) -> (), sym_name = "print_convolution"}> ({
+    ^bb0(%arg22: !transform.any_op, %arg23: !transform.param<i64>, %arg24: !transform.param<i64>, %arg25: !transform.param<i64>, %arg26: !transform.param<i64>, %arg27: !transform.param<i64>, %arg28: !transform.param<i64>, %arg29: !transform.param<i64>, %arg30: !transform.param<i64>):
+      "transform.debug.emit_remark_at"(%arg22) <{message = "convolution"}> : (!transform.any_op) -> ()
+      "transform.debug.emit_param_as_remark"(%arg23, %arg22) <{message = "batch dims"}> : (!transform.param<i64>, !transform.any_op) -> ()
+      "transform.debug.emit_param_as_remark"(%arg24, %arg22) <{message = "output image dims"}> : (!transform.param<i64>, !transform.any_op) -> ()
+      "transform.debug.emit_param_as_remark"(%arg25, %arg22) <{message = "output channel dims"}> : (!transform.param<i64>, !transform.any_op) -> ()
+      "transform.debug.emit_param_as_remark"(%arg26, %arg22) <{message = "filter loop dims"}> : (!transform.param<i64>, !transform.any_op) -> ()
+      "transform.debug.emit_param_as_remark"(%arg27, %arg22) <{message = "input channel dims"}> : (!transform.param<i64>, !transform.any_op) -> ()
+      "transform.debug.emit_param_as_remark"(%arg28, %arg22) <{message = "depth dims"}> : (!transform.param<i64>, !transform.any_op) -> ()
+      "transform.debug.emit_param_as_remark"(%arg29, %arg22) <{message = "strides"}> : (!transform.param<i64>, !transform.any_op) -> ()
+      "transform.debug.emit_param_as_remark"(%arg30, %arg22) <{message = "dilations"}> : (!transform.param<i64>, !transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+    "transform.named_sequence"() <{arg_attrs = [{transform.consumed}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg21: !transform.any_op):
+      %20 = "transform.foreach_match"(%arg21) <{actions = [@print_convolution], matchers = [@match_convolution]}> : (!transform.any_op) -> !transform.any_op
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+  "builtin.module"() ({
+    "func.func"() <{function_type = (tensor<10x20x30xf32>, tensor<3x30x15xf32>) -> tensor<10x18x15xf64>, sym_name = "convolution_simple"}> ({
+    ^bb0(%arg14: tensor<10x20x30xf32>, %arg15: tensor<3x30x15xf32>):
+      %12 = "arith.constant"() <{value = 0.000000e+00 : f64}> : () -> f64
+      %13 = "tensor.empty"() : () -> tensor<10x18x15xf64>
+      %14 = "linalg.fill"(%12, %13) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+      ^bb0(%arg19: f64, %arg20: f64):
+        "linalg.yield"(%arg19) : (f64) -> ()
+      }) : (f64, tensor<10x18x15xf64>) -> tensor<10x18x15xf64>
+      %15 = "linalg.conv_1d_nwc_wcf"(%arg14, %arg15, %14) <{dilations = dense<1> : tensor<1xi64>, operandSegmentSizes = array<i32: 2, 1>, strides = dense<1> : tensor<1xi64>}> ({
+      ^bb0(%arg16: f32, %arg17: f32, %arg18: f64):
+        %16 = "arith.extf"(%arg16) : (f32) -> f64
+        %17 = "arith.extf"(%arg17) : (f32) -> f64
+        %18 = "arith.mulf"(%16, %17) <{fastmath = #arith.fastmath<none>}> : (f64, f64) -> f64
+        %19 = "arith.addf"(%arg18, %18) <{fastmath = #arith.fastmath<none>}> : (f64, f64) -> f64
+        "linalg.yield"(%19) : (f64) -> ()
+      }) {linalg.memoized_indexing_maps = [#map, #map1, #map2]} : (tensor<10x20x30xf32>, tensor<3x30x15xf32>, tensor<10x18x15xf64>) -> tensor<10x18x15xf64>
+      "func.return"(%15) : (tensor<10x18x15xf64>) -> ()
+    }) : () -> ()
+    "func.func"() <{function_type = (tensor<1x10x196x48xf32>, tensor<1x4x48xf32>) -> tensor<1x10x191x48xf32>, sym_name = "convolution_depthwise"}> ({
+    ^bb0(%arg7: tensor<1x10x196x48xf32>, %arg8: tensor<1x4x48xf32>):
+      %6 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+      %7 = "tensor.empty"() : () -> tensor<1x10x191x48xf32>
+      %8 = "linalg.fill"(%6, %7) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+      ^bb0(%arg12: f32, %arg13: f32):
+        "linalg.yield"(%arg12) : (f32) -> ()
+      }) : (f32, tensor<1x10x191x48xf32>) -> tensor<1x10x191x48xf32>
+      %9 = "linalg.depthwise_conv_2d_nhwc_hwc"(%arg7, %arg8, %8) <{dilations = dense<1> : tensor<2xi64>, operandSegmentSizes = array<i32: 2, 1>, strides = dense<1> : tensor<2xi64>}> ({
+      ^bb0(%arg9: f32, %arg10: f32, %arg11: f32):
+        %10 = "arith.mulf"(%arg9, %arg10) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+        %11 = "arith.addf"(%arg11, %10) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+        "linalg.yield"(%11) : (f32) -> ()
+      }) {linalg.memoized_indexing_maps = [#map3, #map4, #map5]} : (tensor<1x10x196x48xf32>, tensor<1x4x48xf32>, tensor<1x10x191x48xf32>) -> tensor<1x10x191x48xf32>
+      "func.return"(%9) : (tensor<1x10x191x48xf32>) -> ()
+    }) : () -> ()
+    "func.func"() <{function_type = (tensor<2x34x68x16xf32>, tensor<8x2x3x5x16x16xf32>) -> tensor<8x32x32x16xf32>, sym_name = "convolution_multi_channel"}> ({
+    ^bb0(%arg0: tensor<2x34x68x16xf32>, %arg1: tensor<8x2x3x5x16x16xf32>):
+      %0 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+      %1 = "tensor.empty"() : () -> tensor<8x32x32x16xf32>
+      %2 = "linalg.fill"(%0, %1) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+      ^bb0(%arg5: f32, %arg6: f32):
+        "linalg.yield"(%arg5) : (f32) -> ()
+      }) : (f32, tensor<8x32x32x16xf32>) -> tensor<8x32x32x16xf32>
+      %3 = "linalg.generic"(%arg0, %arg1, %2) <{indexing_maps = [#map6, #map7, #map8], iterator_types = [#linalg.iterator_type<parallel>, #linalg.iterator_type<parallel>, #linalg.iterator_type<parallel>, #linalg.iterator_type<parallel>, #linalg.iterator_type<reduction>, #linalg.iterator_type<reduction>, #linalg.iterator_type<reduction>, #linalg.iterator_type<reduction>], operandSegmentSizes = array<i32: 2, 1>}> ({
+      ^bb0(%arg2: f32, %arg3: f32, %arg4: f32):
+        %4 = "arith.mulf"(%arg2, %arg3) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+        %5 = "arith.addf"(%4, %arg4) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+        "linalg.yield"(%5) : (f32) -> ()
+      }) : (tensor<2x34x68x16xf32>, tensor<8x2x3x5x16x16xf32>, tensor<8x32x32x16xf32>) -> tensor<8x32x32x16xf32>
+      "func.return"(%3) : (tensor<8x32x32x16xf32>) -> ()
+    }) : () -> ()
+  }) {transform.target_tag = "start_here"} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_16 {
+            input: r#"func.func @bar() {
+  scf.execute_region {
+    %0 = arith.constant 0 : i32
+    scf.yield
+  }
+
+  scf.execute_region {
+    %1 = arith.constant 1 : i32
+    %2 = arith.constant 2 : i32
+    scf.yield
+  }
+
+  return
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%root: !transform.any_op) {
+    transform.with_pdl_patterns %root : !transform.any_op {
+    ^bb0(%arg0: !transform.any_op):
+      pdl.pattern @const : benefit(1) {
+        %r = pdl.types
+        %0 = pdl.operation "arith.constant" -> (%r : !pdl.range<type>)
+        pdl.rewrite %0 with "transform.dialect"
+      }
+
+      pdl.pattern @execute_region : benefit(1) {
+        %r = pdl.types
+        %0 = pdl.operation "scf.execute_region" -> (%r : !pdl.range<type>)
+        pdl.rewrite %0 with "transform.dialect"
+      }
+
+      transform.sequence %arg0 : !transform.any_op failures(propagate) {
+      ^bb1(%arg1: !transform.any_op):
+        %f = pdl_match @execute_region in %arg1 : (!transform.any_op) -> !transform.any_op
+        %results = transform.foreach %f : !transform.any_op -> !transform.any_op {
+        ^bb2(%arg2: !transform.any_op):
+          %g = transform.pdl_match @const in %arg2 : (!transform.any_op) -> !transform.any_op
+          transform.yield %g : !transform.any_op
+        }
+
+        %p = transform.num_associations %results : (!transform.any_op) -> !transform.param<i64>
+        transform.debug.emit_param_as_remark  %p : !transform.param<i64>
+        transform.debug.emit_remark_at %results, "transform applied" : !transform.any_op
+      }
+    }
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @bar() {
+    scf.execute_region {
+      %c0_i32 = arith.constant 0 : i32
+      scf.yield
+    }
+    scf.execute_region {
+      %c1_i32 = arith.constant 1 : i32
+      %c2_i32 = arith.constant 2 : i32
+      scf.yield
+    }
+    return
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op) {
+      transform.with_pdl_patterns %arg0 : !transform.any_op {
+      ^bb0(%arg1: !transform.any_op):
+        pdl.pattern @const : benefit(1) {
+          %0 = types
+          %1 = operation "arith.constant"  -> (%0 : !pdl.range<type>)
+          rewrite %1 with "transform.dialect"
+        }
+        pdl.pattern @execute_region : benefit(1) {
+          %0 = types
+          %1 = operation "scf.execute_region"  -> (%0 : !pdl.range<type>)
+          rewrite %1 with "transform.dialect"
+        }
+        sequence %arg1 : !transform.any_op failures(propagate) {
+        ^bb0(%arg2: !transform.any_op):
+          %0 = pdl_match @execute_region in %arg2 : (!transform.any_op) -> !transform.any_op
+          %1 = foreach %0 : !transform.any_op -> !transform.any_op {
+          ^bb0(%arg3: !transform.any_op):
+            %3 = transform.pdl_match @const in %arg3 : (!transform.any_op) -> !transform.any_op
+            transform.yield %3 : !transform.any_op
+          }
+          %2 = num_associations %1 : (!transform.any_op) -> !transform.param<i64>
+          transform.debug.emit_param_as_remark %2 : !transform.param<i64>
+          transform.debug.emit_remark_at %1, "transform applied" : !transform.any_op
+        }
+      }
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "bar"}> ({
+    "scf.execute_region"() ({
+      %10 = "arith.constant"() <{value = 0 : i32}> : () -> i32
+      "scf.yield"() : () -> ()
+    }) : () -> ()
+    "scf.execute_region"() ({
+      %8 = "arith.constant"() <{value = 1 : i32}> : () -> i32
+      %9 = "arith.constant"() <{value = 2 : i32}> : () -> i32
+      "scf.yield"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      "transform.with_pdl_patterns"(%arg0) ({
+      ^bb0(%arg1: !transform.any_op):
+        "pdl.pattern"() <{benefit = 1 : i16, sym_name = "const"}> ({
+          %6 = "pdl.types"() : () -> !pdl.range<type>
+          %7 = "pdl.operation"(%6) <{attributeValueNames = [], opName = "arith.constant", operandSegmentSizes = array<i32: 0, 0, 1>}> : (!pdl.range<type>) -> !pdl.operation
+          "pdl.rewrite"(%7) <{name = "transform.dialect", operandSegmentSizes = array<i32: 1, 0>}> ({
+          }) : (!pdl.operation) -> ()
+        }) : () -> ()
+        "pdl.pattern"() <{benefit = 1 : i16, sym_name = "execute_region"}> ({
+          %4 = "pdl.types"() : () -> !pdl.range<type>
+          %5 = "pdl.operation"(%4) <{attributeValueNames = [], opName = "scf.execute_region", operandSegmentSizes = array<i32: 0, 0, 1>}> : (!pdl.range<type>) -> !pdl.operation
+          "pdl.rewrite"(%5) <{name = "transform.dialect", operandSegmentSizes = array<i32: 1, 0>}> ({
+          }) : (!pdl.operation) -> ()
+        }) : () -> ()
+        "transform.sequence"(%arg1) <{failure_propagation_mode = 1 : i32, operandSegmentSizes = array<i32: 1, 0>}> ({
+        ^bb0(%arg2: !transform.any_op):
+          %0 = "transform.pdl_match"(%arg2) <{pattern_name = @execute_region}> : (!transform.any_op) -> !transform.any_op
+          %1 = "transform.foreach"(%0) ({
+          ^bb0(%arg3: !transform.any_op):
+            %3 = "transform.pdl_match"(%arg3) <{pattern_name = @const}> : (!transform.any_op) -> !transform.any_op
+            "transform.yield"(%3) : (!transform.any_op) -> ()
+          }) : (!transform.any_op) -> !transform.any_op
+          %2 = "transform.num_associations"(%1) : (!transform.any_op) -> !transform.param<i64>
+          "transform.debug.emit_param_as_remark"(%2) : (!transform.param<i64>) -> ()
+          "transform.debug.emit_remark_at"(%1) <{message = "transform applied"}> : (!transform.any_op) -> ()
+          "transform.yield"() : () -> ()
+        }) : (!transform.any_op) -> ()
+      }) : (!transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_17 {
+            input: r#"//     BUILD-PACKING-LOOP-NEST-LABEL: pad_and_hoist_init
+func.func @pad_and_hoist_init(
+  %arg0: tensor<24x12xf32>, %arg1: tensor<12x25xf32>, %arg2: tensor<24x25xf32>)
+     -> tensor<24x25xf32>
+{
+
+  //      BUILD-PACKING-LOOP-NEST: scf.for %{{.*}} -> (tensor<24x25xf32>) {
+  //      BUILD-PACKING-LOOP-NEST:   %[[EXTRACTED_SLICE:.*]] = tensor.extract_slice
+  //      BUILD-PACKING-LOOP-NEST:   %[[PADDED:.*]] = tensor.pad %[[EXTRACTED_SLICE]]
+  //      BUILD-PACKING-LOOP-NEST:     : tensor<?x25xf32> to tensor<5x25xf32>
+  //      BUILD-PACKING-LOOP-NEST:   scf.for %{{.*}} iter_args({{.*}} = %[[EXTRACTED_SLICE]]) -> (tensor<24x25xf32>, tensor<?x25xf32>) {
+  %0 = linalg.matmul ins(%arg0, %arg1 : tensor<24x12xf32>, tensor<12x25xf32>) outs(%arg2 : tensor<24x25xf32>) -> tensor<24x25xf32>
+  func.return %0 : tensor<24x25xf32>
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg1: !transform.any_op {transform.readonly}) {
+    %matmul = transform.structured.match ops{["linalg.matmul"]} in %arg1
+      : (!transform.any_op) -> !transform.any_op
+
+    %matmul_l1, %loops_l1:2 = transform.structured.tile_using_for %matmul tile_sizes [5, 0, 7] : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+
+    %matmul_padded, %0, %copy_back = transform.structured.pad %matmul_l1 {
+      padding_values=[0.0: f32, 0.0 : f32, 0.0 : f32],
+      padding_dimensions=[0, 1, 2]
+    } : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+
+    %pad = transform.get_producer_of_operand %matmul_padded[2]
+      : (!transform.any_op) -> !transform.any_op
+
+    transform.apply_licm to %loops_l1#1 : !transform.any_op
+
+    transform.structured.hoist_pad.build_packing_loop_nest %pad above %loops_l1#1
+       : (!transform.any_op, !transform.any_op) -> !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @pad_and_hoist_init(%arg0: tensor<24x12xf32>, %arg1: tensor<12x25xf32>, %arg2: tensor<24x25xf32>) -> tensor<24x25xf32> {
+    %0 = linalg.matmul ins(%arg0, %arg1 : tensor<24x12xf32>, tensor<12x25xf32>) outs(%arg2 : tensor<24x25xf32>) -> tensor<24x25xf32>
+    return %0 : tensor<24x25xf32>
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["linalg.matmul"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %tiled_linalg_op, %loops:2 = transform.structured.tile_using_for %0 tile_sizes [5, 0, 7] : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+      %padded, %pad, %copy = transform.structured.pad %tiled_linalg_op {padding_dimensions = [0, 1, 2], padding_values = [0.000000e+00 : f32, 0.000000e+00 : f32, 0.000000e+00 : f32]} : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+      %1 = transform.get_producer_of_operand %padded[2] : (!transform.any_op) -> !transform.any_op
+      transform.apply_licm to %loops#1 : !transform.any_op
+      %2 = transform.structured.hoist_pad.build_packing_loop_nest %1 above %loops#1 : (!transform.any_op, !transform.any_op) -> !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2) -> (d0, d2)>
+#map1 = affine_map<(d0, d1, d2) -> (d2, d1)>
+#map2 = affine_map<(d0, d1, d2) -> (d0, d1)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<24x12xf32>, tensor<12x25xf32>, tensor<24x25xf32>) -> tensor<24x25xf32>, sym_name = "pad_and_hoist_init"}> ({
+  ^bb0(%arg1: tensor<24x12xf32>, %arg2: tensor<12x25xf32>, %arg3: tensor<24x25xf32>):
+    %5 = "linalg.matmul"(%arg1, %arg2, %arg3) <{indexing_maps = [#map, #map1, #map2], operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg4: f32, %arg5: f32, %arg6: f32):
+      %6 = "arith.mulf"(%arg4, %arg5) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %7 = "arith.addf"(%arg6, %6) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%7) : (f32) -> ()
+    }) : (tensor<24x12xf32>, tensor<12x25xf32>, tensor<24x25xf32>) -> tensor<24x25xf32>
+    "func.return"(%5) : (tensor<24x25xf32>) -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["linalg.matmul"]}> : (!transform.any_op) -> !transform.any_op
+      %1:3 = "transform.structured.tile_using_for"(%0) <{scalable_sizes = array<i1: false, false, false>, static_sizes = array<i64: 5, 0, 7>}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+      %2:3 = "transform.structured.pad"(%1#0) <{copy_back_op = "bufferization.materialize_in_destination", nofold_flags = [], padding_dimensions = [0, 1, 2], padding_values = [0.000000e+00 : f32, 0.000000e+00 : f32, 0.000000e+00 : f32], transpose_paddings = []}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+      %3 = "transform.get_producer_of_operand"(%2#0) <{operand_number = 2 : i64}> : (!transform.any_op) -> !transform.any_op
+      "transform.apply_licm"(%1#2) : (!transform.any_op) -> ()
+      %4 = "transform.structured.hoist_pad.build_packing_loop_nest"(%3, %1#2) <{transpose = array<i64>}> : (!transform.any_op, !transform.any_op) -> !transform.any_op
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_18 {
+            input: r#"func.func @insert_prefetch_dpas_a_nb_param2(%arg0: memref<4096x4096xf16>, %arg1: memref<4096x4096xf16>, %arg2: memref<4096x4096xf16>) {
+  %c32 = arith.constant 32 : index
+  %c4096 = arith.constant 4096 : index
+  %c0 = arith.constant 0 : index
+  %0 = xegpu.create_nd_tdesc %arg2 : memref<4096x4096xf16> -> !xegpu.tensor_desc<256x256xf16>
+  %1 = xegpu.load_nd %0[0, 0]  : !xegpu.tensor_desc<256x256xf16> -> vector<256x256xf16>
+  %3 = xegpu.create_nd_tdesc %arg0 : memref<4096x4096xf16> -> !xegpu.tensor_desc<256x32xf16>
+  %4 = xegpu.create_nd_tdesc %arg1 : memref<4096x4096xf16> -> !xegpu.tensor_desc<32x256xf16>
+  %2 = scf.for %arg3 = %c0 to %c4096 step %c32 iter_args(%arg4 = %1) -> (vector<256x256xf16>) {
+    %5 = xegpu.load_nd %3[0, %arg3] : !xegpu.tensor_desc<256x32xf16> -> vector<256x32xf16>
+    %6 = xegpu.load_nd %4[%arg3, 0] : !xegpu.tensor_desc<32x256xf16> -> vector<32x256xf16>
+    %7 = xegpu.dpas %5, %6, %arg4 : vector<256x32xf16>, vector<32x256xf16>, vector<256x256xf16> -> vector<256x256xf16>
+    scf.yield %7 : vector<256x256xf16>
+  }
+  return
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+    %func = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+    %0 = transform.structured.match ops{["xegpu.dpas"]} in %func : (!transform.any_op) -> !transform.any_op
+    %1 = transform.get_operand %0[0] : (!transform.any_op) -> !transform.any_value
+    %2 = transform.xegpu.get_load_op %1 : (!transform.any_value) -> !transform.any_op
+    %nb = transform.param.constant 2 : i64 -> !transform.param<i64>
+    %3 = transform.xegpu.insert_prefetch %2 nb_prefetch = %nb :  (!transform.any_op, !transform.param<i64>) -> !transform.any_op
+    transform.apply_patterns to %func {
+      transform.apply_patterns.canonicalization
+    } : !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @insert_prefetch_dpas_a_nb_param2(%arg0: memref<4096x4096xf16>, %arg1: memref<4096x4096xf16>, %arg2: memref<4096x4096xf16>) {
+    %c32 = arith.constant 32 : index
+    %c4096 = arith.constant 4096 : index
+    %c0 = arith.constant 0 : index
+    %0 = xegpu.create_nd_tdesc %arg2 : memref<4096x4096xf16> -> !xegpu.tensor_desc<256x256xf16>
+    %1 = xegpu.load_nd %0[0, 0]  : !xegpu.tensor_desc<256x256xf16> -> vector<256x256xf16>
+    %2 = xegpu.create_nd_tdesc %arg0 : memref<4096x4096xf16> -> !xegpu.tensor_desc<256x32xf16>
+    %3 = xegpu.create_nd_tdesc %arg1 : memref<4096x4096xf16> -> !xegpu.tensor_desc<32x256xf16>
+    %4 = scf.for %arg3 = %c0 to %c4096 step %c32 iter_args(%arg4 = %1) -> (vector<256x256xf16>) {
+      %5 = xegpu.load_nd %2[0, %arg3]  : !xegpu.tensor_desc<256x32xf16> -> vector<256x32xf16>
+      %6 = xegpu.load_nd %3[%arg3, 0]  : !xegpu.tensor_desc<32x256xf16> -> vector<32x256xf16>
+      %7 = xegpu.dpas %5, %6, %arg4 : vector<256x32xf16>, vector<32x256xf16>, vector<256x256xf16> -> vector<256x256xf16>
+      scf.yield %7 : vector<256x256xf16>
+    }
+    return
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %1 = transform.structured.match ops{["xegpu.dpas"]} in %0 : (!transform.any_op) -> !transform.any_op
+      %2 = transform.get_operand %1[0] : (!transform.any_op) -> !transform.any_value
+      %3 = transform.xegpu.get_load_op %2 : (!transform.any_value) -> !transform.any_op
+      %4 = transform.param.constant 2 : i64 -> !transform.param<i64>
+      %5 = transform.xegpu.insert_prefetch %3 nb_prefetch = %4 : (!transform.any_op, !transform.param<i64>) -> !transform.any_op
+      transform.apply_patterns to %0 {
+        transform.apply_patterns.canonicalization
+      } : !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<4096x4096xf16>, memref<4096x4096xf16>, memref<4096x4096xf16>) -> (), sym_name = "insert_prefetch_dpas_a_nb_param2"}> ({
+  ^bb0(%arg1: memref<4096x4096xf16>, %arg2: memref<4096x4096xf16>, %arg3: memref<4096x4096xf16>):
+    %6 = "arith.constant"() <{value = 32 : index}> : () -> index
+    %7 = "arith.constant"() <{value = 4096 : index}> : () -> index
+    %8 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %9 = "xegpu.create_nd_tdesc"(%arg3) <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (memref<4096x4096xf16>) -> !xegpu.tensor_desc<256x256xf16>
+    %10 = "xegpu.load_nd"(%9) <{const_offsets = array<i64: 0, 0>}> : (!xegpu.tensor_desc<256x256xf16>) -> vector<256x256xf16>
+    %11 = "xegpu.create_nd_tdesc"(%arg1) <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (memref<4096x4096xf16>) -> !xegpu.tensor_desc<256x32xf16>
+    %12 = "xegpu.create_nd_tdesc"(%arg2) <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (memref<4096x4096xf16>) -> !xegpu.tensor_desc<32x256xf16>
+    %13 = "scf.for"(%8, %7, %6, %10) ({
+    ^bb0(%arg4: index, %arg5: vector<256x256xf16>):
+      %14 = "xegpu.load_nd"(%11, %arg4) <{const_offsets = array<i64: 0, -9223372036854775808>}> : (!xegpu.tensor_desc<256x32xf16>, index) -> vector<256x32xf16>
+      %15 = "xegpu.load_nd"(%12, %arg4) <{const_offsets = array<i64: -9223372036854775808, 0>}> : (!xegpu.tensor_desc<32x256xf16>, index) -> vector<32x256xf16>
+      %16 = "xegpu.dpas"(%14, %15, %arg5) : (vector<256x32xf16>, vector<32x256xf16>, vector<256x256xf16>) -> vector<256x256xf16>
+      "scf.yield"(%16) : (vector<256x256xf16>) -> ()
+    }) : (index, index, index, vector<256x256xf16>) -> vector<256x256xf16>
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.any_op
+      %1 = "transform.structured.match"(%0) <{ops = ["xegpu.dpas"]}> : (!transform.any_op) -> !transform.any_op
+      %2 = "transform.get_operand"(%1) <{raw_position_list = array<i64: 0>}> : (!transform.any_op) -> !transform.any_value
+      %3 = "transform.xegpu.get_load_op"(%2) : (!transform.any_value) -> !transform.any_op
+      %4 = "transform.param.constant"() <{value = 2 : i64}> : () -> !transform.param<i64>
+      %5 = "transform.xegpu.insert_prefetch"(%3, %4) : (!transform.any_op, !transform.param<i64>) -> !transform.any_op
+      "transform.apply_patterns"(%0) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.canonicalization"() : () -> ()
+      }) : (!transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_19 {
+            input: r#"func.func @subschedule_with_choice_resolved_in_main_schedule(
+  %arg0: tensor<128x128xf32>, %arg1: tensor<128x128xf32>, %arg2: tensor<128x128xf32>)
+    -> tensor<128x128xf32> {
+  %0 = linalg.matmul  ins(%arg0, %arg1: tensor<128x128xf32>, tensor<128x128xf32>)
+                     outs(%arg2: tensor<128x128xf32>) -> tensor<128x128xf32>
+  return %0 : tensor<128x128xf32>
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @subschedule_with_embedded_choice(%matmul: !transform.any_op {transform.readonly},
+                                                             %par_or_seq: !transform.param<i64> {transform.readonly},
+                                                             %tile_size: !transform.param<i64> {transform.readonly}) -> !transform.any_op {
+    %tiled_matmul = transform.tune.alternatives<"par_or_seq_tiling"> selected_region = %par_or_seq : !transform.param<i64> -> !transform.any_op {
+      %contained_matmul, %loop = transform.structured.tile_using_for %matmul tile_sizes [%tile_size] : (!transform.any_op, !transform.param<i64>) -> (!transform.any_op, !transform.any_op)
+      transform.yield %contained_matmul : !transform.any_op
+    }, {
+      %contained_matmul, %loop = transform.structured.tile_using_forall %matmul tile_sizes [%tile_size] : (!transform.any_op, !transform.param<i64>) -> (!transform.any_op, !transform.any_op)
+      transform.yield %contained_matmul : !transform.any_op
+    }
+    transform.yield %tiled_matmul : !transform.any_op
+  }
+  transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+    %matmul = transform.structured.match ops{["linalg.matmul"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+    %outer_par = transform.param.constant 1 -> !transform.param<i64>
+    %outer_tile_size = transform.param.constant 32 -> !transform.param<i64>
+    %inner_seq = transform.tune.knob<"inner_par_or_seq"> = 0 from options = [0, 1] -> !transform.param<i64>
+    %inner_tile_size = transform.param.constant 8 -> !transform.param<i64>
+    %tiled_matmul = transform.include @subschedule_with_embedded_choice failures(propagate) (%matmul, %outer_par, %outer_tile_size) : (!transform.any_op, !transform.param<i64>, !transform.param<i64>) -> !transform.any_op
+    %tiled_tiled_matmul = transform.include @subschedule_with_embedded_choice failures(propagate) (%tiled_matmul, %inner_seq, %inner_tile_size) : (!transform.any_op, !transform.param<i64>, !transform.param<i64>) -> !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @subschedule_with_choice_resolved_in_main_schedule(%arg0: tensor<128x128xf32>, %arg1: tensor<128x128xf32>, %arg2: tensor<128x128xf32>) -> tensor<128x128xf32> {
+    %0 = linalg.matmul ins(%arg0, %arg1 : tensor<128x128xf32>, tensor<128x128xf32>) outs(%arg2 : tensor<128x128xf32>) -> tensor<128x128xf32>
+    return %0 : tensor<128x128xf32>
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @subschedule_with_embedded_choice(%arg0: !transform.any_op {transform.readonly}, %arg1: !transform.param<i64> {transform.readonly}, %arg2: !transform.param<i64> {transform.readonly}) -> !transform.any_op {
+      %0 = transform.tune.alternatives<"par_or_seq_tiling"> selected_region = %arg1 : !transform.param<i64> -> !transform.any_op {
+        %tiled_linalg_op, %loops = transform.structured.tile_using_for %arg0 tile_sizes [%arg2] : (!transform.any_op, !transform.param<i64>) -> (!transform.any_op, !transform.any_op)
+        transform.yield %tiled_linalg_op : !transform.any_op
+      }, {
+        %tiled_op, %forall_op = transform.structured.tile_using_forall %arg0 tile_sizes [%arg2] : (!transform.any_op, !transform.param<i64>) -> (!transform.any_op, !transform.any_op)
+        transform.yield %tiled_op : !transform.any_op
+      }
+      transform.yield %0 : !transform.any_op
+    }
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["linalg.matmul"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %1 = transform.param.constant 1 : i64 -> !transform.param<i64>
+      %2 = transform.param.constant 32 : i64 -> !transform.param<i64>
+      %3 = transform.tune.knob<"inner_par_or_seq"> = 0 : i64 from options = [0, 1] -> !transform.param<i64>
+      %4 = transform.param.constant 8 : i64 -> !transform.param<i64>
+      %5 = transform.include @subschedule_with_embedded_choice failures(propagate) (%0, %1, %2) : (!transform.any_op, !transform.param<i64>, !transform.param<i64>) -> !transform.any_op
+      %6 = transform.include @subschedule_with_embedded_choice failures(propagate) (%5, %3, %4) : (!transform.any_op, !transform.param<i64>, !transform.param<i64>) -> !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2) -> (d0, d2)>
+#map1 = affine_map<(d0, d1, d2) -> (d2, d1)>
+#map2 = affine_map<(d0, d1, d2) -> (d0, d1)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<128x128xf32>, tensor<128x128xf32>, tensor<128x128xf32>) -> tensor<128x128xf32>, sym_name = "subschedule_with_choice_resolved_in_main_schedule"}> ({
+  ^bb0(%arg4: tensor<128x128xf32>, %arg5: tensor<128x128xf32>, %arg6: tensor<128x128xf32>):
+    %10 = "linalg.matmul"(%arg4, %arg5, %arg6) <{indexing_maps = [#map, #map1, #map2], operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg7: f32, %arg8: f32, %arg9: f32):
+      %11 = "arith.mulf"(%arg7, %arg8) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %12 = "arith.addf"(%arg9, %11) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%12) : (f32) -> ()
+    }) : (tensor<128x128xf32>, tensor<128x128xf32>, tensor<128x128xf32>) -> tensor<128x128xf32>
+    "func.return"(%10) : (tensor<128x128xf32>) -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}, {transform.readonly}, {transform.readonly}], function_type = (!transform.any_op, !transform.param<i64>, !transform.param<i64>) -> !transform.any_op, sym_name = "subschedule_with_embedded_choice"}> ({
+    ^bb0(%arg1: !transform.any_op, %arg2: !transform.param<i64>, %arg3: !transform.param<i64>):
+      %7 = "transform.tune.alternatives"(%arg2) <{name = "par_or_seq_tiling"}> ({
+        %9:2 = "transform.structured.tile_using_for"(%arg1, %arg3) <{scalable_sizes = array<i1: false>, static_sizes = array<i64: -9223372036854775808>}> : (!transform.any_op, !transform.param<i64>) -> (!transform.any_op, !transform.any_op)
+        "transform.yield"(%9#0) : (!transform.any_op) -> ()
+      }, {
+        %8:2 = "transform.structured.tile_using_forall"(%arg1, %arg3) <{operandSegmentSizes = array<i32: 1, 0, 1, 0, 0>, static_tile_sizes = array<i64: -9223372036854775808>}> : (!transform.any_op, !transform.param<i64>) -> (!transform.any_op, !transform.any_op)
+        "transform.yield"(%8#0) : (!transform.any_op) -> ()
+      }) : (!transform.param<i64>) -> !transform.any_op
+      "transform.yield"(%7) : (!transform.any_op) -> ()
+    }) : () -> ()
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["linalg.matmul"]}> : (!transform.any_op) -> !transform.any_op
+      %1 = "transform.param.constant"() <{value = 1 : i64}> : () -> !transform.param<i64>
+      %2 = "transform.param.constant"() <{value = 32 : i64}> : () -> !transform.param<i64>
+      %3 = "transform.tune.knob"() <{name = "inner_par_or_seq", options = [0, 1], selected = 0 : i64}> : () -> !transform.param<i64>
+      %4 = "transform.param.constant"() <{value = 8 : i64}> : () -> !transform.param<i64>
+      %5 = "transform.include"(%0, %1, %2) <{failure_propagation_mode = 1 : i32, target = @subschedule_with_embedded_choice}> : (!transform.any_op, !transform.param<i64>, !transform.param<i64>) -> !transform.any_op
+      %6 = "transform.include"(%5, %3, %4) <{failure_propagation_mode = 1 : i32, target = @subschedule_with_embedded_choice}> : (!transform.any_op, !transform.param<i64>, !transform.param<i64>) -> !transform.any_op
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_20 {
+            input: r#"// ****************************** IMPORTANT NOTE ******************************
+//
+// If you are changing this file, you may also need to change
+// mlir/docs/Tutorials/Transform accordingly.
+//
+// ****************************************************************************
+
+// Original function to optimize.
+func.func @fc_relu(%lhs: tensor<512x512xf32>, %rhs: tensor<512x512xf32>,
+                   %bias: tensor<512x512xf32>, %output: tensor<512x512xf32>)
+                   -> tensor<512x512xf32> {
+  // Matrix-matrix multiplication.
+  %matmul = linalg.matmul ins(%lhs, %rhs: tensor<512x512xf32>, tensor<512x512xf32>)
+                          outs(%output: tensor<512x512xf32>) -> tensor<512x512xf32>
+
+  // Elementwise addition.
+  %biased = linalg.elementwise kind=#linalg.elementwise_kind<add>
+    ins(%matmul, %bias : tensor<512x512xf32>, tensor<512x512xf32>)
+    outs(%output : tensor<512x512xf32>) -> tensor<512x512xf32>
+
+  // Elementwise max with 0 (ReLU).
+  %c0f = arith.constant dense<0.0> : tensor<512x512xf32>
+  %relued = linalg.elementwise kind=#linalg.elementwise_kind<max_signed>
+    ins(%biased, %c0f : tensor<512x512xf32>, tensor<512x512xf32>)
+    outs(%output : tensor<512x512xf32>) -> tensor<512x512xf32>
+  func.return %relued : tensor<512x512xf32>
+}
+
+
+
+// Declaration of the "microkernel" function that we will be targeting.
+func.func private @microkernel(
+    %lhs: tensor<4x512xf32>,
+    %rhs: tensor<512x4xf32>,
+    %bias: tensor<4x4xf32>,
+    %init: tensor<4x4xf32>,
+    %output: tensor<4x4xf32>) -> tensor<4x4xf32>
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(
+      %arg0: !transform.any_op,
+      %arg1: !transform.op<"linalg.matmul">,
+      %arg2: !transform.op<"linalg.elementwise">) {
+    // Since the %arg2 handle is associated with both elementwise operations,
+    // we need to split it into two handles so we can target only the second
+    // elementwise operation.
+    %add, %max = transform.split_handle %arg2 : (!transform.op<"linalg.elementwise">)
+        -> (!transform.any_op, !transform.any_op)
+  
+    // The actual tiling transformation takes tile sizes as attributes. It produces a
+    // handle to the loop generated during tiling.
+    %tiled, %loop = transform.structured.tile_using_forall %max tile_sizes [8, 32]
+        : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+  
+    // We can now fuse the other operations into the loop. Here, we fuse
+    // operations one-by-one. This requires the operation that is being fused
+    // to define the value used within the loop, so the order of such fusions
+    // is important. We could also use "transform.merge_handles" to obtain
+    // a single handle to all operations and give it to `fuse_into_containing_op`
+    // that would take care of the ordering in this case.
+    %add_fused, %loop2 = transform.structured.fuse_into_containing_op %add into %loop
+        : (!transform.any_op, !transform.any_op) -> (!transform.any_op, !transform.any_op)
+    %matmul_fused, %loop3 = transform.structured.fuse_into_containing_op %arg1 into %loop2
+        : (!transform.op<"linalg.matmul">, !transform.any_op) -> (!transform.any_op, !transform.any_op)
+  
+    // Tile again to get the desired size. Note that this time this tiles the
+    // "add" operation and fuses matmul into the loop, but doesn't affect the
+    // "max" operation. This illustrates the precise targeting with the transform
+    // dialect. Otherwise, it is difficult to differentiate "add" and "max", both
+    // of which having the same kind.
+    %tiled_second, %loop_second = transform.structured.tile_using_forall %add_fused tile_sizes [4, 4]
+        : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+    %matmul_fused_2, %loop_second_2 =
+        transform.structured.fuse_into_containing_op %matmul_fused into %loop_second
+        : (!transform.any_op, !transform.any_op) -> (!transform.any_op, !transform.any_op)
+  
+    // Since outlining is currently only implemented for region-holding operations
+    // such as loops, use tiling to size 1 to materialize the outer loop that is
+    // going to be outlined.
+    %_0, %loop_third = transform.structured.tile_using_forall %tiled_second tile_sizes [1]
+        : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+    %_1, %outline_target = transform.structured.fuse_into_containing_op %matmul_fused_2 into %loop_third
+        : (!transform.any_op, !transform.any_op) -> (!transform.any_op, !transform.any_op)
+    %func, %call = transform.loop.outline %outline_target {func_name = "outlined"}
+        : (!transform.any_op) -> (!transform.any_op, !transform.op<"func.call">)
+  
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @fc_relu(%arg0: tensor<512x512xf32>, %arg1: tensor<512x512xf32>, %arg2: tensor<512x512xf32>, %arg3: tensor<512x512xf32>) -> tensor<512x512xf32> {
+    %0 = linalg.matmul ins(%arg0, %arg1 : tensor<512x512xf32>, tensor<512x512xf32>) outs(%arg3 : tensor<512x512xf32>) -> tensor<512x512xf32>
+    %1 = linalg.elementwise kind=#linalg.elementwise_kind<add> ins(%0, %arg2 : tensor<512x512xf32>, tensor<512x512xf32>) outs(%arg3 : tensor<512x512xf32>) -> tensor<512x512xf32>
+    %cst = arith.constant dense<0.000000e+00> : tensor<512x512xf32>
+    %2 = linalg.elementwise kind=#linalg.elementwise_kind<max_signed> ins(%1, %cst : tensor<512x512xf32>, tensor<512x512xf32>) outs(%arg3 : tensor<512x512xf32>) -> tensor<512x512xf32>
+    return %2 : tensor<512x512xf32>
+  }
+  func.func private @microkernel(tensor<4x512xf32>, tensor<512x4xf32>, tensor<4x4xf32>, tensor<4x4xf32>, tensor<4x4xf32>) -> tensor<4x4xf32>
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op, %arg1: !transform.op<"linalg.matmul">, %arg2: !transform.op<"linalg.elementwise">) {
+      %0:2 = transform.split_handle %arg2 : (!transform.op<"linalg.elementwise">) -> (!transform.any_op, !transform.any_op)
+      %tiled_op, %forall_op = transform.structured.tile_using_forall %0#1 tile_sizes [8, 32] : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %fused_op, %new_containing_op = transform.structured.fuse_into_containing_op %0#0 into %forall_op : (!transform.any_op, !transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %fused_op_0, %new_containing_op_1 = transform.structured.fuse_into_containing_op %arg1 into %new_containing_op : (!transform.op<"linalg.matmul">, !transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %tiled_op_2, %forall_op_3 = transform.structured.tile_using_forall %fused_op tile_sizes [4, 4] : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %fused_op_4, %new_containing_op_5 = transform.structured.fuse_into_containing_op %fused_op_0 into %forall_op_3 : (!transform.any_op, !transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %tiled_op_6, %forall_op_7 = transform.structured.tile_using_forall %tiled_op_2 tile_sizes [1] : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %fused_op_8, %new_containing_op_9 = transform.structured.fuse_into_containing_op %fused_op_4 into %forall_op_7 : (!transform.any_op, !transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %function, %call = transform.loop.outline %new_containing_op_9 {func_name = "outlined"} : (!transform.any_op) -> (!transform.any_op, !transform.op<"func.call">)
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2) -> (d0, d2)>
+#map1 = affine_map<(d0, d1, d2) -> (d2, d1)>
+#map2 = affine_map<(d0, d1, d2) -> (d0, d1)>
+#map3 = affine_map<(d0, d1) -> (d0, d1)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<512x512xf32>, tensor<512x512xf32>, tensor<512x512xf32>, tensor<512x512xf32>) -> tensor<512x512xf32>, sym_name = "fc_relu"}> ({
+  ^bb0(%arg3: tensor<512x512xf32>, %arg4: tensor<512x512xf32>, %arg5: tensor<512x512xf32>, %arg6: tensor<512x512xf32>):
+    %9 = "linalg.matmul"(%arg3, %arg4, %arg6) <{indexing_maps = [#map, #map1, #map2], operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg13: f32, %arg14: f32, %arg15: f32):
+      %15 = "arith.mulf"(%arg13, %arg14) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %16 = "arith.addf"(%arg15, %15) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%16) : (f32) -> ()
+    }) : (tensor<512x512xf32>, tensor<512x512xf32>, tensor<512x512xf32>) -> tensor<512x512xf32>
+    %10 = "linalg.elementwise"(%9, %arg5, %arg6) <{indexing_maps = [#map3, #map3, #map3], kind = #linalg.elementwise_kind<add>, operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg10: f32, %arg11: f32, %arg12: f32):
+      %14 = "arith.addf"(%arg10, %arg11) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%14) : (f32) -> ()
+    }) : (tensor<512x512xf32>, tensor<512x512xf32>, tensor<512x512xf32>) -> tensor<512x512xf32>
+    %11 = "arith.constant"() <{value = dense<0.000000e+00> : tensor<512x512xf32>}> : () -> tensor<512x512xf32>
+    %12 = "linalg.elementwise"(%10, %11, %arg6) <{indexing_maps = [#map3, #map3, #map3], kind = #linalg.elementwise_kind<max_signed>, operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg7: f32, %arg8: f32, %arg9: f32):
+      %13 = "arith.maximumf"(%arg7, %arg8) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%13) : (f32) -> ()
+    }) : (tensor<512x512xf32>, tensor<512x512xf32>, tensor<512x512xf32>) -> tensor<512x512xf32>
+    "func.return"(%12) : (tensor<512x512xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<4x512xf32>, tensor<512x4xf32>, tensor<4x4xf32>, tensor<4x4xf32>, tensor<4x4xf32>) -> tensor<4x4xf32>, sym_name = "microkernel", sym_visibility = "private"}> ({
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{function_type = (!transform.any_op, !transform.op<"linalg.matmul">, !transform.op<"linalg.elementwise">) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op, %arg1: !transform.op<"linalg.matmul">, %arg2: !transform.op<"linalg.elementwise">):
+      %0:2 = "transform.split_handle"(%arg2) <{fail_on_payload_too_small = true, pass_through_empty_handle = true}> : (!transform.op<"linalg.elementwise">) -> (!transform.any_op, !transform.any_op)
+      %1:2 = "transform.structured.tile_using_forall"(%0#1) <{operandSegmentSizes = array<i32: 1, 0, 0, 0, 0>, static_tile_sizes = array<i64: 8, 32>}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %2:2 = "transform.structured.fuse_into_containing_op"(%0#0, %1#1) : (!transform.any_op, !transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %3:2 = "transform.structured.fuse_into_containing_op"(%arg1, %2#1) : (!transform.op<"linalg.matmul">, !transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %4:2 = "transform.structured.tile_using_forall"(%2#0) <{operandSegmentSizes = array<i32: 1, 0, 0, 0, 0>, static_tile_sizes = array<i64: 4, 4>}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %5:2 = "transform.structured.fuse_into_containing_op"(%3#0, %4#1) : (!transform.any_op, !transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %6:2 = "transform.structured.tile_using_forall"(%4#0) <{operandSegmentSizes = array<i32: 1, 0, 0, 0, 0>, static_tile_sizes = array<i64: 1>}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %7:2 = "transform.structured.fuse_into_containing_op"(%5#0, %6#1) : (!transform.any_op, !transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %8:2 = "transform.loop.outline"(%7#1) <{func_name = "outlined"}> : (!transform.any_op) -> (!transform.any_op, !transform.op<"func.call">)
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_21 {
+            input: r#"func.func @no_constant_under_loop(%lb: index, %ub: index, %step: index) {
+  arith.constant 0 : index
+  return
+}
+
+module @named_inclusion attributes { transform.with_named_sequence } {
+  // Match `arith.constant`s that are not nested under a `scf.for` and ensure
+  // there are none in the program
+
+  transform.named_sequence @print(%root: !transform.any_op {transform.readonly}) {
+    transform.debug.emit_remark_at %root, "no parent scf.for" : !transform.any_op
+    transform.yield
+  }
+
+  transform.named_sequence @match_constant_not_under_scf_for(%root: !transform.any_op {transform.readonly})
+    -> !transform.any_op {
+    transform.match.operation_name %root ["arith.constant"] : !transform.any_op
+    %for = transform.get_parent_op %root { op_name = "scf.for", allow_empty_results }
+      : (!transform.any_op) -> (!transform.any_op)
+    transform.match.operation_empty %for : !transform.any_op
+    transform.yield %root : !transform.any_op
+  }
+
+  transform.named_sequence @__transform_main(%arg0: !transform.any_op) {
+    transform.foreach_match in %arg0
+        @match_constant_not_under_scf_for -> @print
+      : (!transform.any_op) -> (!transform.any_op)
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @no_constant_under_loop(%arg0: index, %arg1: index, %arg2: index) {
+    %c0 = arith.constant 0 : index
+    return
+  }
+  module @named_inclusion attributes {transform.with_named_sequence} {
+    transform.named_sequence @print(%arg0: !transform.any_op {transform.readonly}) {
+      transform.debug.emit_remark_at %arg0, "no parent scf.for" : !transform.any_op
+      transform.yield 
+    }
+    transform.named_sequence @match_constant_not_under_scf_for(%arg0: !transform.any_op {transform.readonly}) -> !transform.any_op {
+      transform.match.operation_name %arg0 ["arith.constant"] : !transform.any_op
+      %0 = transform.get_parent_op %arg0 {allow_empty_results, op_name = "scf.for"} : (!transform.any_op) -> !transform.any_op
+      transform.match.operation_empty %0 : !transform.any_op
+      transform.yield %arg0 : !transform.any_op
+    }
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op) {
+      %updated_root = transform.foreach_match in %arg0 
+          @match_constant_not_under_scf_for -> @print : (!transform.any_op) -> !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index, index, index) -> (), sym_name = "no_constant_under_loop"}> ({
+  ^bb0(%arg3: index, %arg4: index, %arg5: index):
+    %2 = "arith.constant"() <{value = 0 : index}> : () -> index
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "builtin.module"() <{sym_name = "named_inclusion"}> ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "print"}> ({
+    ^bb0(%arg2: !transform.any_op):
+      "transform.debug.emit_remark_at"(%arg2) <{message = "no parent scf.for"}> : (!transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> !transform.any_op, sym_name = "match_constant_not_under_scf_for"}> ({
+    ^bb0(%arg1: !transform.any_op):
+      "transform.match.operation_name"(%arg1) <{op_names = ["arith.constant"]}> : (!transform.any_op) -> ()
+      %1 = "transform.get_parent_op"(%arg1) <{allow_empty_results, nth_parent = 1 : i64, op_name = "scf.for"}> : (!transform.any_op) -> !transform.any_op
+      "transform.match.operation_empty"(%1) : (!transform.any_op) -> ()
+      "transform.yield"(%arg1) : (!transform.any_op) -> ()
+    }) : () -> ()
+    "transform.named_sequence"() <{function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.foreach_match"(%arg0) <{actions = [@print], matchers = [@match_constant_not_under_scf_for]}> : (!transform.any_op) -> !transform.any_op
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_22 {
+            input: r#"func.func @pad_and_hoist_init(
+  %arg0: tensor<24x12xf32>, %arg1: tensor<12x25xf32>, %arg2: tensor<24x25xf32>)
+     -> tensor<24x25xf32>
+{
+
+  %0 = linalg.matmul ins(%arg0, %arg1 : tensor<24x12xf32>, tensor<12x25xf32>) outs(%arg2 : tensor<24x25xf32>) -> tensor<24x25xf32>
+  func.return %0 : tensor<24x25xf32>
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg1: !transform.any_op {transform.readonly}) {
+    %matmul = transform.structured.match ops{["linalg.matmul"]} in %arg1
+      : (!transform.any_op) -> !transform.any_op
+
+
+    %matmul_l1, %loops_l1:2 = transform.structured.tile_using_for %matmul tile_sizes [5, 0, 7] : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+
+    %matmul_padded, %0, %copy_back = transform.structured.pad %matmul_l1 {
+      padding_values=[0.0: f32, 0.0 : f32, 0.0 : f32],
+      padding_dimensions=[0, 1, 2],
+      copy_back_op = "none"
+    } : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+
+    %pad = transform.get_producer_of_operand %matmul_padded[2]
+      : (!transform.any_op) -> !transform.op<"tensor.pad">
+
+    transform.apply_licm to %loops_l1#1 : !transform.any_op
+
+    transform.structured.hoist_pad %pad by 1 loops
+       : (!transform.op<"tensor.pad">) -> !transform.any_op
+       transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @pad_and_hoist_init(%arg0: tensor<24x12xf32>, %arg1: tensor<12x25xf32>, %arg2: tensor<24x25xf32>) -> tensor<24x25xf32> {
+    %0 = linalg.matmul ins(%arg0, %arg1 : tensor<24x12xf32>, tensor<12x25xf32>) outs(%arg2 : tensor<24x25xf32>) -> tensor<24x25xf32>
+    return %0 : tensor<24x25xf32>
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["linalg.matmul"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %tiled_linalg_op, %loops:2 = transform.structured.tile_using_for %0 tile_sizes [5, 0, 7] : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+      %padded, %pad, %copy = transform.structured.pad %tiled_linalg_op {copy_back_op = "none", padding_dimensions = [0, 1, 2], padding_values = [0.000000e+00 : f32, 0.000000e+00 : f32, 0.000000e+00 : f32]} : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+      %1 = transform.get_producer_of_operand %padded[2] : (!transform.any_op) -> !transform.op<"tensor.pad">
+      transform.apply_licm to %loops#1 : !transform.any_op
+      %2 = transform.structured.hoist_pad %1 by 1 loops : (!transform.op<"tensor.pad">) -> !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2) -> (d0, d2)>
+#map1 = affine_map<(d0, d1, d2) -> (d2, d1)>
+#map2 = affine_map<(d0, d1, d2) -> (d0, d1)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<24x12xf32>, tensor<12x25xf32>, tensor<24x25xf32>) -> tensor<24x25xf32>, sym_name = "pad_and_hoist_init"}> ({
+  ^bb0(%arg1: tensor<24x12xf32>, %arg2: tensor<12x25xf32>, %arg3: tensor<24x25xf32>):
+    %5 = "linalg.matmul"(%arg1, %arg2, %arg3) <{indexing_maps = [#map, #map1, #map2], operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg4: f32, %arg5: f32, %arg6: f32):
+      %6 = "arith.mulf"(%arg4, %arg5) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %7 = "arith.addf"(%arg6, %6) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%7) : (f32) -> ()
+    }) : (tensor<24x12xf32>, tensor<12x25xf32>, tensor<24x25xf32>) -> tensor<24x25xf32>
+    "func.return"(%5) : (tensor<24x25xf32>) -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["linalg.matmul"]}> : (!transform.any_op) -> !transform.any_op
+      %1:3 = "transform.structured.tile_using_for"(%0) <{scalable_sizes = array<i1: false, false, false>, static_sizes = array<i64: 5, 0, 7>}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+      %2:3 = "transform.structured.pad"(%1#0) <{copy_back_op = "none", nofold_flags = [], padding_dimensions = [0, 1, 2], padding_values = [0.000000e+00 : f32, 0.000000e+00 : f32, 0.000000e+00 : f32], transpose_paddings = []}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+      %3 = "transform.get_producer_of_operand"(%2#0) <{operand_number = 2 : i64}> : (!transform.any_op) -> !transform.op<"tensor.pad">
+      "transform.apply_licm"(%1#2) : (!transform.any_op) -> ()
+      %4 = "transform.structured.hoist_pad"(%3) <{num_loops = 1 : i64, transpose = array<i64>}> : (!transform.op<"tensor.pad">) -> !transform.any_op
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_23 {
+            input: r#"func.func @tensor_pad_constant_with_custom_copy(
+    %t: tensor<?x10xindex>, %l2: index, %h1: index, %h2: index)
+        -> tensor<?x?xindex>
+{
+  %0 = tensor.pad %t low[5, %l2] high[%h1, %h2] {
+  ^bb0(%arg0: index, %arg1: index):
+    %c = arith.constant 50 : index
+    tensor.yield %c : index
+  } : tensor<?x10xindex> to tensor<?x?xindex>
+  return %0 : tensor<?x?xindex>
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg1: !transform.any_op {transform.consumed}) {
+    %0 = transform.structured.match ops{["tensor.pad"]} in %arg1 : (!transform.any_op) -> !transform.any_op
+    %2, %new = transform.structured.bufferize_to_allocation %0 {memory_space = 3, alloc_op = "memref.alloca", memcpy_op = "linalg.copy", emit_dealloc}: !transform.any_op
+
+    // Ensure that one linalg.fill was generated.
+    %fill_op = transform.select "linalg.fill" in %new : (!transform.any_op) -> !transform.any_op
+    %p = transform.num_associations %fill_op : (!transform.any_op) -> !transform.param<i64>
+    transform.debug.emit_param_as_remark %p : !transform.param<i64>
+
+    // Ensure that one linalg.copy was generated.
+    %linalg_copy = transform.select "linalg.copy" in %new : (!transform.any_op) -> !transform.any_op
+    %p2 = transform.num_associations %linalg_copy : (!transform.any_op) -> !transform.param<i64>
+    transform.debug.emit_param_as_remark %p2 : !transform.param<i64>
+
+    // Ensure that one memref.alloca was generated.
+    %alloca = transform.select "memref.alloca" in %new : (!transform.any_op) -> !transform.any_op
+    %p3 = transform.num_associations %alloca : (!transform.any_op) -> !transform.param<i64>
+    transform.debug.emit_param_as_remark %p3 : !transform.param<i64>
+
+    // Make sure that One-Shot Bufferize can bufferize the rest.
+    %4 = transform.bufferization.one_shot_bufferize %arg1 : (!transform.any_op) -> !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @tensor_pad_constant_with_custom_copy(%arg0: tensor<?x10xindex>, %arg1: index, %arg2: index, %arg3: index) -> tensor<?x?xindex> {
+    %padded = tensor.pad %arg0 low[5, %arg1] high[%arg2, %arg3] {
+    ^bb0(%arg4: index, %arg5: index):
+      %c50 = arith.constant 50 : index
+      tensor.yield %c50 : index
+    } : tensor<?x10xindex> to tensor<?x?xindex>
+    return %padded : tensor<?x?xindex>
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.consumed}) {
+      %0 = transform.structured.match ops{["tensor.pad"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %allocated_buffer, %new_ops = transform.structured.bufferize_to_allocation %0 {alloc_op = "memref.alloca", emit_dealloc, memcpy_op = "linalg.copy", memory_space = 3 : i64} : !transform.any_op
+      %1 = transform.select "linalg.fill" in %new_ops : (!transform.any_op) -> !transform.any_op
+      %2 = transform.num_associations %1 : (!transform.any_op) -> !transform.param<i64>
+      transform.debug.emit_param_as_remark %2 : !transform.param<i64>
+      %3 = transform.select "linalg.copy" in %new_ops : (!transform.any_op) -> !transform.any_op
+      %4 = transform.num_associations %3 : (!transform.any_op) -> !transform.param<i64>
+      transform.debug.emit_param_as_remark %4 : !transform.param<i64>
+      %5 = transform.select "memref.alloca" in %new_ops : (!transform.any_op) -> !transform.any_op
+      %6 = transform.num_associations %5 : (!transform.any_op) -> !transform.param<i64>
+      transform.debug.emit_param_as_remark %6 : !transform.param<i64>
+      %7 = transform.bufferization.one_shot_bufferize %arg0 : (!transform.any_op) -> !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<?x10xindex>, index, index, index) -> tensor<?x?xindex>, sym_name = "tensor_pad_constant_with_custom_copy"}> ({
+  ^bb0(%arg1: tensor<?x10xindex>, %arg2: index, %arg3: index, %arg4: index):
+    %9 = "tensor.pad"(%arg1, %arg2, %arg3, %arg4) <{operandSegmentSizes = array<i32: 1, 1, 2>, static_high = array<i64: -9223372036854775808, -9223372036854775808>, static_low = array<i64: 5, -9223372036854775808>}> ({
+    ^bb0(%arg5: index, %arg6: index):
+      %10 = "arith.constant"() <{value = 50 : index}> : () -> index
+      "tensor.yield"(%10) : (index) -> ()
+    }) : (tensor<?x10xindex>, index, index, index) -> tensor<?x?xindex>
+    "func.return"(%9) : (tensor<?x?xindex>) -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.consumed}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["tensor.pad"]}> : (!transform.any_op) -> !transform.any_op
+      %1:2 = "transform.structured.bufferize_to_allocation"(%0) <{alloc_op = "memref.alloca", emit_dealloc, memcpy_op = "linalg.copy", memory_space = 3 : i64}> : (!transform.any_op) -> (!transform.any_value, !transform.any_op)
+      %2 = "transform.select"(%1#1) <{op_name = "linalg.fill"}> : (!transform.any_op) -> !transform.any_op
+      %3 = "transform.num_associations"(%2) : (!transform.any_op) -> !transform.param<i64>
+      "transform.debug.emit_param_as_remark"(%3) : (!transform.param<i64>) -> ()
+      %4 = "transform.select"(%1#1) <{op_name = "linalg.copy"}> : (!transform.any_op) -> !transform.any_op
+      %5 = "transform.num_associations"(%4) : (!transform.any_op) -> !transform.param<i64>
+      "transform.debug.emit_param_as_remark"(%5) : (!transform.param<i64>) -> ()
+      %6 = "transform.select"(%1#1) <{op_name = "memref.alloca"}> : (!transform.any_op) -> !transform.any_op
+      %7 = "transform.num_associations"(%6) : (!transform.any_op) -> !transform.param<i64>
+      "transform.debug.emit_param_as_remark"(%7) : (!transform.param<i64>) -> ()
+      %8 = "transform.bufferization.one_shot_bufferize"(%arg0) <{allow_return_allocs_from_loops = false, allow_unknown_ops = false, bufferize_function_boundaries = false, check_parallel_regions = true, dump_alias_sets = false, memcpy_op = "memref.copy", print_conflicts = false, test_analysis_only = false}> : (!transform.any_op) -> !transform.any_op
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_24 {
+            input: r#"module attributes { transform.with_named_sequence } {
+  transform.named_sequence @match_sparse_structured(%arg0: !transform.any_op {transform.readonly}) -> !transform.any_op {
+    %0 = transform.match.structured %arg0 : (!transform.any_op) -> !transform.any_op {
+    ^bb0(%struct: !transform.any_op):
+      %sp_kernel = transform.sparse_tensor.match.sparse_inout %struct
+          : (!transform.any_op) -> !transform.any_op
+      transform.match.structured.yield %sp_kernel : !transform.any_op
+    }
+    transform.yield %0 : !transform.any_op
+  }
+
+  transform.named_sequence @print_sparse_structured(%arg0: !transform.any_op {transform.readonly}) {
+    transform.debug.emit_remark_at %arg0, "sparse_kernel" : !transform.any_op
+    transform.yield
+  }
+
+  // Entry point. Match any structured sparse operation and emit at remark.
+  transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.consumed}) {
+    transform.foreach_match in %arg0
+        @match_sparse_structured -> @print_sparse_structured
+        : (!transform.any_op) -> !transform.any_op
+    transform.yield
+  }
+}
+
+#CSR = #sparse_tensor.encoding<{map = (d0, d1) -> (d0 : dense, d1 : compressed)}>
+
+func.func @payload(%lhs: tensor<10x20xf16>,
+                   %sp_lhs: tensor<10x20xf16, #CSR>,
+                   %rhs: tensor<20x15xf32>) -> tensor<10x15xf64>{
+  %cst = arith.constant 0.0 : f64
+  %empty = tensor.empty() : tensor<10x15xf64>
+  %fill = linalg.fill ins(%cst : f64) outs(%empty : tensor<10x15xf64>) -> tensor<10x15xf64>
+
+  %result = linalg.matmul ins(%lhs, %rhs: tensor<10x20xf16>, tensor<20x15xf32>)
+                         outs(%fill: tensor<10x15xf64>) -> tensor<10x15xf64>
+  %sp_in = linalg.matmul ins(%sp_lhs, %rhs: tensor<10x20xf16, #CSR>, tensor<20x15xf32>)
+                        outs(%fill: tensor<10x15xf64>) -> tensor<10x15xf64>
+
+  %sp_empty = tensor.empty() : tensor<10x15xf64, #CSR>
+  %sp_out = linalg.matmul ins(%lhs, %rhs: tensor<10x20xf16>, tensor<20x15xf32>)
+                         outs(%sp_empty: tensor<10x15xf64, #CSR>) -> tensor<10x15xf64, #CSR>
+  return %result : tensor<10x15xf64>
+}
+"#,
+            custom: r#"#sparse = #sparse_tensor.encoding<{ map = (d0, d1) -> (d0 : dense, d1 : compressed) }>
+module {
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @match_sparse_structured(%arg0: !transform.any_op {transform.readonly}) -> !transform.any_op {
+      %0 = transform.match.structured %arg0 : (!transform.any_op) -> !transform.any_op {
+      ^bb0(%arg1: !transform.any_op):
+        %1 = transform.sparse_tensor.match.sparse_inout %arg1 : (!transform.any_op) -> !transform.any_op
+        transform.match.structured.yield %1 : !transform.any_op
+      }
+      transform.yield %0 : !transform.any_op
+    }
+    transform.named_sequence @print_sparse_structured(%arg0: !transform.any_op {transform.readonly}) {
+      transform.debug.emit_remark_at %arg0, "sparse_kernel" : !transform.any_op
+      transform.yield 
+    }
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.consumed}) {
+      %updated_root = transform.foreach_match in %arg0 
+          @match_sparse_structured -> @print_sparse_structured : (!transform.any_op) -> !transform.any_op
+      transform.yield 
+    }
+  }
+  func.func @payload(%arg0: tensor<10x20xf16>, %arg1: tensor<10x20xf16, #sparse>, %arg2: tensor<20x15xf32>) -> tensor<10x15xf64> {
+    %cst = arith.constant 0.000000e+00 : f64
+    %0 = tensor.empty() : tensor<10x15xf64>
+    %1 = linalg.fill ins(%cst : f64) outs(%0 : tensor<10x15xf64>) -> tensor<10x15xf64>
+    %2 = linalg.matmul ins(%arg0, %arg2 : tensor<10x20xf16>, tensor<20x15xf32>) outs(%1 : tensor<10x15xf64>) -> tensor<10x15xf64>
+    %3 = linalg.matmul ins(%arg1, %arg2 : tensor<10x20xf16, #sparse>, tensor<20x15xf32>) outs(%1 : tensor<10x15xf64>) -> tensor<10x15xf64>
+    %4 = tensor.empty() : tensor<10x15xf64, #sparse>
+    %5 = linalg.matmul ins(%arg0, %arg2 : tensor<10x20xf16>, tensor<20x15xf32>) outs(%4 : tensor<10x15xf64, #sparse>) -> tensor<10x15xf64, #sparse>
+    return %2 : tensor<10x15xf64>
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2) -> (d0, d2)>
+#map1 = affine_map<(d0, d1, d2) -> (d2, d1)>
+#map2 = affine_map<(d0, d1, d2) -> (d0, d1)>
+#sparse = #sparse_tensor.encoding<{ map = (d0, d1) -> (d0 : dense, d1 : compressed) }>
+"builtin.module"() ({
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> !transform.any_op, sym_name = "match_sparse_structured"}> ({
+    ^bb0(%arg16: !transform.any_op):
+      %20 = "transform.match.structured"(%arg16) ({
+      ^bb0(%arg17: !transform.any_op):
+        %21 = "transform.sparse_tensor.match.sparse_inout"(%arg17) : (!transform.any_op) -> !transform.any_op
+        "transform.match.structured.yield"(%21) : (!transform.any_op) -> ()
+      }) : (!transform.any_op) -> !transform.any_op
+      "transform.yield"(%20) : (!transform.any_op) -> ()
+    }) : () -> ()
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "print_sparse_structured"}> ({
+    ^bb0(%arg15: !transform.any_op):
+      "transform.debug.emit_remark_at"(%arg15) <{message = "sparse_kernel"}> : (!transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+    "transform.named_sequence"() <{arg_attrs = [{transform.consumed}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg14: !transform.any_op):
+      %19 = "transform.foreach_match"(%arg14) <{actions = [@print_sparse_structured], matchers = [@match_sparse_structured]}> : (!transform.any_op) -> !transform.any_op
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+  "func.func"() <{function_type = (tensor<10x20xf16>, tensor<10x20xf16, #sparse>, tensor<20x15xf32>) -> tensor<10x15xf64>, sym_name = "payload"}> ({
+  ^bb0(%arg0: tensor<10x20xf16>, %arg1: tensor<10x20xf16, #sparse>, %arg2: tensor<20x15xf32>):
+    %0 = "arith.constant"() <{value = 0.000000e+00 : f64}> : () -> f64
+    %1 = "tensor.empty"() : () -> tensor<10x15xf64>
+    %2 = "linalg.fill"(%0, %1) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg12: f64, %arg13: f64):
+      "linalg.yield"(%arg12) : (f64) -> ()
+    }) : (f64, tensor<10x15xf64>) -> tensor<10x15xf64>
+    %3 = "linalg.matmul"(%arg0, %arg2, %2) <{indexing_maps = [#map, #map1, #map2], operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg9: f16, %arg10: f32, %arg11: f64):
+      %15 = "arith.extf"(%arg9) : (f16) -> f64
+      %16 = "arith.extf"(%arg10) : (f32) -> f64
+      %17 = "arith.mulf"(%15, %16) <{fastmath = #arith.fastmath<none>}> : (f64, f64) -> f64
+      %18 = "arith.addf"(%arg11, %17) <{fastmath = #arith.fastmath<none>}> : (f64, f64) -> f64
+      "linalg.yield"(%18) : (f64) -> ()
+    }) : (tensor<10x20xf16>, tensor<20x15xf32>, tensor<10x15xf64>) -> tensor<10x15xf64>
+    %4 = "linalg.matmul"(%arg1, %arg2, %2) <{indexing_maps = [#map, #map1, #map2], operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg6: f16, %arg7: f32, %arg8: f64):
+      %11 = "arith.extf"(%arg6) : (f16) -> f64
+      %12 = "arith.extf"(%arg7) : (f32) -> f64
+      %13 = "arith.mulf"(%11, %12) <{fastmath = #arith.fastmath<none>}> : (f64, f64) -> f64
+      %14 = "arith.addf"(%arg8, %13) <{fastmath = #arith.fastmath<none>}> : (f64, f64) -> f64
+      "linalg.yield"(%14) : (f64) -> ()
+    }) : (tensor<10x20xf16, #sparse>, tensor<20x15xf32>, tensor<10x15xf64>) -> tensor<10x15xf64>
+    %5 = "tensor.empty"() : () -> tensor<10x15xf64, #sparse>
+    %6 = "linalg.matmul"(%arg0, %arg2, %5) <{indexing_maps = [#map, #map1, #map2], operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg3: f16, %arg4: f32, %arg5: f64):
+      %7 = "arith.extf"(%arg3) : (f16) -> f64
+      %8 = "arith.extf"(%arg4) : (f32) -> f64
+      %9 = "arith.mulf"(%7, %8) <{fastmath = #arith.fastmath<none>}> : (f64, f64) -> f64
+      %10 = "arith.addf"(%arg5, %9) <{fastmath = #arith.fastmath<none>}> : (f64, f64) -> f64
+      "linalg.yield"(%10) : (f64) -> ()
+    }) : (tensor<10x20xf16>, tensor<20x15xf32>, tensor<10x15xf64, #sparse>) -> tensor<10x15xf64, #sparse>
+    "func.return"(%3) : (tensor<10x15xf64>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_25 {
+            input: r#"transform.sequence failures(propagate) {
+^bb0(%arg0: !transform.any_op):
+  sequence %arg0 : !transform.any_op failures(propagate) {
+  ^bb1(%arg1: !transform.any_op):
+  }
+}
+
+transform.with_pdl_patterns {
+^bb0(%arg0: !transform.any_op):
+  sequence %arg0 : !transform.any_op failures(propagate) {
+  ^bb1(%arg1: !transform.any_op):
+  }
+}
+
+// Using the same value multiple times without consuming it is fine.
+transform.sequence failures(propagate) {
+^bb0(%arg0: !transform.any_op):
+  %0 = transform.sequence %arg0 : !transform.any_op -> !transform.any_op failures(propagate) {
+  ^bb1(%arg1: !transform.any_op):
+    yield %arg1 : !transform.any_op
+  }
+  transform.sequence %0 : !transform.any_op failures(propagate) {
+  ^bb2(%arg2: !transform.any_op):
+  }
+  transform.sequence %0 : !transform.any_op failures(propagate) {
+  ^bb3(%arg3: !transform.any_op):
+  }
+}
+
+transform.sequence failures(propagate) {
+^bb0(%arg0: !transform.any_op, %arg1: !transform.any_op, %arg2: !transform.any_op):
+  transform.sequence %arg0, %arg1, %arg2 : !transform.any_op, !transform.any_op, !transform.any_op failures(propagate) {
+  ^bb0(%arg3: !transform.any_op, %arg4: !transform.any_op, %arg5: !transform.any_op):
+  }
+}
+
+transform.sequence failures(propagate) {
+^bb0(%arg0: !transform.any_op, %arg1: !transform.any_op, %arg2: !transform.any_op):
+  transform.sequence %arg0, %arg1, %arg2 : (!transform.any_op, !transform.any_op, !transform.any_op) failures(propagate) {
+  ^bb0(%arg3: !transform.any_op, %arg4: !transform.any_op, %arg5: !transform.any_op):
+  }
+}
+
+transform.sequence failures(propagate) {
+^bb0(%arg0: !transform.any_op, %arg1: !transform.any_op, %arg2: !transform.any_op):
+  transform.sequence %arg0, %arg1, %arg2 : (!transform.any_op, !transform.any_op, !transform.any_op) failures(propagate) {
+  ^bb0(%arg3: !transform.any_op, %arg4: !transform.any_op, %arg5: !transform.any_op):
+  }
+}
+
+transform.sequence failures(propagate) {
+^bb0(%op0: !transform.any_op, %val0: !transform.any_value, %par0: !transform.any_param):
+  transform.foreach %op0 : !transform.any_op {
+  ^bb1(%op1: !transform.any_op):
+  }
+  transform.foreach %op0, %val0, %par0 : !transform.any_op, !transform.any_value, !transform.any_param {
+  ^bb1(%op1: !transform.any_op, %val1: !transform.any_value, %par1: !transform.any_param):
+  }
+  transform.foreach %op0, %val0, %par0 : !transform.any_op, !transform.any_value, !transform.any_param -> !transform.any_op {
+  ^bb1(%op1: !transform.any_op, %val1: !transform.any_value, %par1: !transform.any_param):
+    transform.yield %op1 : !transform.any_op
+  }
+  transform.foreach %op0, %val0, %par0 : !transform.any_op, !transform.any_value, !transform.any_param -> !transform.any_param, !transform.any_value {
+  ^bb1(%op1: !transform.any_op, %val1: !transform.any_value, %par1: !transform.any_param):
+    transform.yield %par1, %val1 : !transform.any_param, !transform.any_value
+  }
+}
+
+transform.sequence failures(propagate) {
+^bb0(%arg0: !transform.any_op):
+  %0 = cast %arg0: !transform.any_op to !transform.any_op
+  %1 = cast %0: !transform.any_op to !transform.op<"builtin.module">
+}
+
+transform.sequence failures(propagate) {
+^bb0(%arg0: !transform.any_op):
+  transform.print %arg0 : !transform.any_op
+  transform.print
+  transform.print %arg0 {name = "test"} : !transform.any_op
+  transform.print {name = "test"}
+  transform.print {name = "test", assume_verified}
+  transform.print %arg0 {assume_verified} : !transform.any_op
+  transform.print %arg0 {use_local_scope} : !transform.any_op
+  transform.print %arg0 {skip_regions} : !transform.any_op
+  transform.print %arg0 {assume_verified, use_local_scope, skip_regions} : !transform.any_op
+}
+
+transform.sequence failures(propagate) {
+^bb0(%arg1: !transform.any_op):
+  %0 = transform.structured.match ops{["linalg.matmul"]} in %arg1 : (!transform.any_op) -> !transform.any_op
+  transform.structured.tile_using_for %0 tile_sizes [4, 4, [4]] : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op)
+}
+
+transform.sequence failures(propagate) {
+^bb0(%arg1: !transform.any_op):
+  %0 = transform.structured.match ops{["linalg.matmul"]} in %arg1 : (!transform.any_op) -> !transform.any_op
+  transform.structured.tile_using_for %0 tile_sizes [[2], 4, 8] : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op)
+}
+
+transform.sequence failures(propagate) {
+^bb0(%arg1: !transform.any_op):
+  transform.param.constant "example_string" -> !transform.any_param
+}
+"#,
+            custom: r#"module {
+  transform.sequence  failures(propagate) {
+  ^bb0(%arg0: !transform.any_op):
+    sequence %arg0 : !transform.any_op failures(propagate) {
+    ^bb0(%arg1: !transform.any_op):
+    }
+  }
+  transform.with_pdl_patterns {
+  ^bb0(%arg0: !transform.any_op):
+    sequence %arg0 : !transform.any_op failures(propagate) {
+    ^bb0(%arg1: !transform.any_op):
+    }
+  }
+  transform.sequence  failures(propagate) {
+  ^bb0(%arg0: !transform.any_op):
+    %0 = sequence %arg0 : !transform.any_op -> !transform.any_op failures(propagate) {
+    ^bb0(%arg1: !transform.any_op):
+      yield %arg1 : !transform.any_op
+    }
+    sequence %0 : !transform.any_op failures(propagate) {
+    ^bb0(%arg1: !transform.any_op):
+    }
+    sequence %0 : !transform.any_op failures(propagate) {
+    ^bb0(%arg1: !transform.any_op):
+    }
+  }
+  transform.sequence  failures(propagate) {
+  ^bb0(%arg0: !transform.any_op, %arg1: !transform.any_op, %arg2: !transform.any_op):
+    sequence %arg0, %arg1, %arg2 : (!transform.any_op, !transform.any_op, !transform.any_op) failures(propagate) {
+    ^bb0(%arg3: !transform.any_op, %arg4: !transform.any_op, %arg5: !transform.any_op):
+    }
+  }
+  transform.sequence  failures(propagate) {
+  ^bb0(%arg0: !transform.any_op, %arg1: !transform.any_op, %arg2: !transform.any_op):
+    sequence %arg0, %arg1, %arg2 : (!transform.any_op, !transform.any_op, !transform.any_op) failures(propagate) {
+    ^bb0(%arg3: !transform.any_op, %arg4: !transform.any_op, %arg5: !transform.any_op):
+    }
+  }
+  transform.sequence  failures(propagate) {
+  ^bb0(%arg0: !transform.any_op, %arg1: !transform.any_op, %arg2: !transform.any_op):
+    sequence %arg0, %arg1, %arg2 : (!transform.any_op, !transform.any_op, !transform.any_op) failures(propagate) {
+    ^bb0(%arg3: !transform.any_op, %arg4: !transform.any_op, %arg5: !transform.any_op):
+    }
+  }
+  transform.sequence  failures(propagate) {
+  ^bb0(%arg0: !transform.any_op, %arg1: !transform.any_value, %arg2: !transform.any_param):
+    foreach %arg0 : !transform.any_op {
+    ^bb0(%arg3: !transform.any_op):
+    }
+    foreach %arg0, %arg1, %arg2 : !transform.any_op, !transform.any_value, !transform.any_param {
+    ^bb0(%arg3: !transform.any_op, %arg4: !transform.any_value, %arg5: !transform.any_param):
+    }
+    %0 = foreach %arg0, %arg1, %arg2 : !transform.any_op, !transform.any_value, !transform.any_param -> !transform.any_op {
+    ^bb0(%arg3: !transform.any_op, %arg4: !transform.any_value, %arg5: !transform.any_param):
+      transform.yield %arg3 : !transform.any_op
+    }
+    %1:2 = foreach %arg0, %arg1, %arg2 : !transform.any_op, !transform.any_value, !transform.any_param -> !transform.any_param, !transform.any_value {
+    ^bb0(%arg3: !transform.any_op, %arg4: !transform.any_value, %arg5: !transform.any_param):
+      transform.yield %arg5, %arg4 : !transform.any_param, !transform.any_value
+    }
+  }
+  transform.sequence  failures(propagate) {
+  ^bb0(%arg0: !transform.any_op):
+    %0 = cast %arg0 : !transform.any_op to !transform.any_op
+    %1 = cast %0 : !transform.any_op to !transform.op<"builtin.module">
+  }
+  transform.sequence  failures(propagate) {
+  ^bb0(%arg0: !transform.any_op):
+    print %arg0 : !transform.any_op
+    print 
+    print %arg0 {name = "test"} : !transform.any_op
+    print  {name = "test"}
+    print  {assume_verified, name = "test"}
+    print %arg0 {assume_verified} : !transform.any_op
+    print %arg0 {use_local_scope} : !transform.any_op
+    print %arg0 {skip_regions} : !transform.any_op
+    print %arg0 {assume_verified, skip_regions, use_local_scope} : !transform.any_op
+  }
+  transform.sequence  failures(propagate) {
+  ^bb0(%arg0: !transform.any_op):
+    %0 = transform.structured.match ops{["linalg.matmul"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+    %tiled_linalg_op, %loops:3 = transform.structured.tile_using_for %0 tile_sizes [4, 4, [4]] : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op)
+  }
+  transform.sequence  failures(propagate) {
+  ^bb0(%arg0: !transform.any_op):
+    %0 = transform.structured.match ops{["linalg.matmul"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+    %tiled_linalg_op, %loops:3 = transform.structured.tile_using_for %0 tile_sizes [[2], 4, 8] : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op)
+  }
+  transform.sequence  failures(propagate) {
+  ^bb0(%arg0: !transform.any_op):
+    %0 = transform.param.constant "example_string" -> !transform.any_param
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "transform.sequence"() <{failure_propagation_mode = 1 : i32, operandSegmentSizes = array<i32: 0, 0>}> ({
+  ^bb0(%arg42: !transform.any_op):
+    "transform.sequence"(%arg42) <{failure_propagation_mode = 1 : i32, operandSegmentSizes = array<i32: 1, 0>}> ({
+    ^bb0(%arg43: !transform.any_op):
+      "transform.yield"() : () -> ()
+    }) : (!transform.any_op) -> ()
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+  "transform.with_pdl_patterns"() ({
+  ^bb0(%arg40: !transform.any_op):
+    "transform.sequence"(%arg40) <{failure_propagation_mode = 1 : i32, operandSegmentSizes = array<i32: 1, 0>}> ({
+    ^bb0(%arg41: !transform.any_op):
+      "transform.yield"() : () -> ()
+    }) : (!transform.any_op) -> ()
+  }) : () -> ()
+  "transform.sequence"() <{failure_propagation_mode = 1 : i32, operandSegmentSizes = array<i32: 0, 0>}> ({
+  ^bb0(%arg36: !transform.any_op):
+    %9 = "transform.sequence"(%arg36) <{failure_propagation_mode = 1 : i32, operandSegmentSizes = array<i32: 1, 0>}> ({
+    ^bb0(%arg39: !transform.any_op):
+      "transform.yield"(%arg39) : (!transform.any_op) -> ()
+    }) : (!transform.any_op) -> !transform.any_op
+    "transform.sequence"(%9) <{failure_propagation_mode = 1 : i32, operandSegmentSizes = array<i32: 1, 0>}> ({
+    ^bb0(%arg38: !transform.any_op):
+      "transform.yield"() : () -> ()
+    }) : (!transform.any_op) -> ()
+    "transform.sequence"(%9) <{failure_propagation_mode = 1 : i32, operandSegmentSizes = array<i32: 1, 0>}> ({
+    ^bb0(%arg37: !transform.any_op):
+      "transform.yield"() : () -> ()
+    }) : (!transform.any_op) -> ()
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+  "transform.sequence"() <{failure_propagation_mode = 1 : i32, operandSegmentSizes = array<i32: 0, 0>}> ({
+  ^bb0(%arg30: !transform.any_op, %arg31: !transform.any_op, %arg32: !transform.any_op):
+    "transform.sequence"(%arg30, %arg31, %arg32) <{failure_propagation_mode = 1 : i32, operandSegmentSizes = array<i32: 1, 2>}> ({
+    ^bb0(%arg33: !transform.any_op, %arg34: !transform.any_op, %arg35: !transform.any_op):
+      "transform.yield"() : () -> ()
+    }) : (!transform.any_op, !transform.any_op, !transform.any_op) -> ()
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+  "transform.sequence"() <{failure_propagation_mode = 1 : i32, operandSegmentSizes = array<i32: 0, 0>}> ({
+  ^bb0(%arg24: !transform.any_op, %arg25: !transform.any_op, %arg26: !transform.any_op):
+    "transform.sequence"(%arg24, %arg25, %arg26) <{failure_propagation_mode = 1 : i32, operandSegmentSizes = array<i32: 1, 2>}> ({
+    ^bb0(%arg27: !transform.any_op, %arg28: !transform.any_op, %arg29: !transform.any_op):
+      "transform.yield"() : () -> ()
+    }) : (!transform.any_op, !transform.any_op, !transform.any_op) -> ()
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+  "transform.sequence"() <{failure_propagation_mode = 1 : i32, operandSegmentSizes = array<i32: 0, 0>}> ({
+  ^bb0(%arg18: !transform.any_op, %arg19: !transform.any_op, %arg20: !transform.any_op):
+    "transform.sequence"(%arg18, %arg19, %arg20) <{failure_propagation_mode = 1 : i32, operandSegmentSizes = array<i32: 1, 2>}> ({
+    ^bb0(%arg21: !transform.any_op, %arg22: !transform.any_op, %arg23: !transform.any_op):
+      "transform.yield"() : () -> ()
+    }) : (!transform.any_op, !transform.any_op, !transform.any_op) -> ()
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+  "transform.sequence"() <{failure_propagation_mode = 1 : i32, operandSegmentSizes = array<i32: 0, 0>}> ({
+  ^bb0(%arg5: !transform.any_op, %arg6: !transform.any_value, %arg7: !transform.any_param):
+    "transform.foreach"(%arg5) ({
+    ^bb0(%arg17: !transform.any_op):
+      "transform.yield"() : () -> ()
+    }) : (!transform.any_op) -> ()
+    "transform.foreach"(%arg5, %arg6, %arg7) ({
+    ^bb0(%arg14: !transform.any_op, %arg15: !transform.any_value, %arg16: !transform.any_param):
+      "transform.yield"() : () -> ()
+    }) : (!transform.any_op, !transform.any_value, !transform.any_param) -> ()
+    %7 = "transform.foreach"(%arg5, %arg6, %arg7) ({
+    ^bb0(%arg11: !transform.any_op, %arg12: !transform.any_value, %arg13: !transform.any_param):
+      "transform.yield"(%arg11) : (!transform.any_op) -> ()
+    }) : (!transform.any_op, !transform.any_value, !transform.any_param) -> !transform.any_op
+    %8:2 = "transform.foreach"(%arg5, %arg6, %arg7) ({
+    ^bb0(%arg8: !transform.any_op, %arg9: !transform.any_value, %arg10: !transform.any_param):
+      "transform.yield"(%arg10, %arg9) : (!transform.any_param, !transform.any_value) -> ()
+    }) : (!transform.any_op, !transform.any_value, !transform.any_param) -> (!transform.any_param, !transform.any_value)
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+  "transform.sequence"() <{failure_propagation_mode = 1 : i32, operandSegmentSizes = array<i32: 0, 0>}> ({
+  ^bb0(%arg4: !transform.any_op):
+    %5 = "transform.cast"(%arg4) : (!transform.any_op) -> !transform.any_op
+    %6 = "transform.cast"(%5) : (!transform.any_op) -> !transform.op<"builtin.module">
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+  "transform.sequence"() <{failure_propagation_mode = 1 : i32, operandSegmentSizes = array<i32: 0, 0>}> ({
+  ^bb0(%arg3: !transform.any_op):
+    "transform.print"(%arg3) : (!transform.any_op) -> ()
+    "transform.print"() : () -> ()
+    "transform.print"(%arg3) <{name = "test"}> : (!transform.any_op) -> ()
+    "transform.print"() <{name = "test"}> : () -> ()
+    "transform.print"() <{assume_verified, name = "test"}> : () -> ()
+    "transform.print"(%arg3) <{assume_verified}> : (!transform.any_op) -> ()
+    "transform.print"(%arg3) <{use_local_scope}> : (!transform.any_op) -> ()
+    "transform.print"(%arg3) <{skip_regions}> : (!transform.any_op) -> ()
+    "transform.print"(%arg3) <{assume_verified, skip_regions, use_local_scope}> : (!transform.any_op) -> ()
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+  "transform.sequence"() <{failure_propagation_mode = 1 : i32, operandSegmentSizes = array<i32: 0, 0>}> ({
+  ^bb0(%arg2: !transform.any_op):
+    %3 = "transform.structured.match"(%arg2) <{ops = ["linalg.matmul"]}> : (!transform.any_op) -> !transform.any_op
+    %4:4 = "transform.structured.tile_using_for"(%3) <{scalable_sizes = array<i1: false, false, true>, static_sizes = array<i64: 4, 4, 4>}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op)
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+  "transform.sequence"() <{failure_propagation_mode = 1 : i32, operandSegmentSizes = array<i32: 0, 0>}> ({
+  ^bb0(%arg1: !transform.any_op):
+    %1 = "transform.structured.match"(%arg1) <{ops = ["linalg.matmul"]}> : (!transform.any_op) -> !transform.any_op
+    %2:4 = "transform.structured.tile_using_for"(%1) <{scalable_sizes = array<i1: true, false, false>, static_sizes = array<i64: 2, 4, 8>}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op)
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+  "transform.sequence"() <{failure_propagation_mode = 1 : i32, operandSegmentSizes = array<i32: 0, 0>}> ({
+  ^bb0(%arg0: !transform.any_op):
+    %0 = "transform.param.constant"() <{value = "example_string"}> : () -> !transform.any_param
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_26 {
+            input: r#"module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg1: !transform.any_op {transform.readonly}) {
+    %matmul = transform.structured.match ops{["linalg.matmul", "linalg.batch_matmul"]} in %arg1 : (!transform.any_op) -> !transform.any_op
+    transform.structured.transpose_matmul %matmul : (!transform.any_op) -> (!transform.any_op)
+    %0 = transform.structured.match ops{["func.func"]} in %arg1 : (!transform.any_op) -> !transform.any_op
+    transform.apply_cse to %0 : !transform.any_op
+    transform.apply_patterns to %0 {
+      transform.apply_patterns.canonicalization
+    } : !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+    %0 = transform.structured.match ops{["linalg.matmul", "linalg.batch_matmul"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+    %1 = transform.structured.transpose_matmul %0 : (!transform.any_op) -> !transform.any_op
+    %2 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+    transform.apply_cse to %2 : !transform.any_op
+    transform.apply_patterns to %2 {
+      transform.apply_patterns.canonicalization
+    } : !transform.any_op
+    transform.yield 
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+  ^bb0(%arg0: !transform.any_op):
+    %0 = "transform.structured.match"(%arg0) <{ops = ["linalg.matmul", "linalg.batch_matmul"]}> : (!transform.any_op) -> !transform.any_op
+    %1 = "transform.structured.transpose_matmul"(%0) <{inputToTranspose = 0 : i32}> : (!transform.any_op) -> !transform.any_op
+    %2 = "transform.structured.match"(%arg0) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.any_op
+    "transform.apply_cse"(%2) : (!transform.any_op) -> ()
+    "transform.apply_patterns"(%2) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+      "transform.apply_patterns.canonicalization"() : () -> ()
+    }) : (!transform.any_op) -> ()
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+}) {transform.with_named_sequence} : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_27 {
+            input: r#"// Silenceable diagnostics suppressed.
+module attributes { transform.with_named_sequence } {
+  func.func @test_loop_peeling_not_beneficial() {
+    %lb = arith.constant 0 : index
+    %ub = arith.constant 40 : index
+    %step = arith.constant 5 : index
+    scf.for %i = %lb to %ub step %step {
+      arith.addi %i, %i : index
+    }
+    return
+  }
+
+  transform.named_sequence @peel(%arg0: !transform.op<"scf.for"> {transform.consumed}) {
+    transform.loop.peel %arg0 : (!transform.op<"scf.for">) -> (!transform.any_op, !transform.any_op)
+    transform.yield
+  }
+  transform.named_sequence @match_for(%arg0: !transform.any_op {transform.readonly}) -> !transform.any_op {
+    transform.match.operation_name %arg0 ["scf.for"] : !transform.any_op
+    transform.yield %arg0 : !transform.any_op
+  }
+  transform.named_sequence @__transform_main(%root: !transform.any_op) {
+    transform.sequence  %root : !transform.any_op failures(suppress) {
+    ^bb0(%arg0: !transform.any_op):
+      transform.foreach_match in %arg0
+          @match_for -> @peel
+          : (!transform.any_op) -> !transform.any_op
+      transform.yield
+    }
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module attributes {transform.with_named_sequence} {
+  func.func @test_loop_peeling_not_beneficial() {
+    %c0 = arith.constant 0 : index
+    %c40 = arith.constant 40 : index
+    %c5 = arith.constant 5 : index
+    scf.for %arg0 = %c0 to %c40 step %c5 {
+      %0 = arith.addi %arg0, %arg0 : index
+    }
+    return
+  }
+  transform.named_sequence @peel(%arg0: !transform.op<"scf.for"> {transform.consumed}) {
+    %peeled_loop, %remainder_loop = transform.loop.peel %arg0 : (!transform.op<"scf.for">) -> (!transform.any_op, !transform.any_op)
+    transform.yield 
+  }
+  transform.named_sequence @match_for(%arg0: !transform.any_op {transform.readonly}) -> !transform.any_op {
+    transform.match.operation_name %arg0 ["scf.for"] : !transform.any_op
+    transform.yield %arg0 : !transform.any_op
+  }
+  transform.named_sequence @__transform_main(%arg0: !transform.any_op) {
+    transform.sequence %arg0 : !transform.any_op failures(suppress) {
+    ^bb0(%arg1: !transform.any_op):
+      %updated_root = foreach_match in %arg1 
+          @match_for -> @peel : (!transform.any_op) -> !transform.any_op
+    }
+    transform.yield 
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "test_loop_peeling_not_beneficial"}> ({
+    %2 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %3 = "arith.constant"() <{value = 40 : index}> : () -> index
+    %4 = "arith.constant"() <{value = 5 : index}> : () -> index
+    "scf.for"(%2, %3, %4) ({
+    ^bb0(%arg4: index):
+      %5 = "arith.addi"(%arg4, %arg4) <{overflowFlags = #arith.overflow<none>}> : (index, index) -> index
+      "scf.yield"() : () -> ()
+    }) : (index, index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "transform.named_sequence"() <{arg_attrs = [{transform.consumed}], function_type = (!transform.op<"scf.for">) -> (), sym_name = "peel"}> ({
+  ^bb0(%arg3: !transform.op<"scf.for">):
+    %1:2 = "transform.loop.peel"(%arg3) <{fail_if_already_divisible = false, peel_front = false}> : (!transform.op<"scf.for">) -> (!transform.any_op, !transform.any_op)
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+  "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> !transform.any_op, sym_name = "match_for"}> ({
+  ^bb0(%arg2: !transform.any_op):
+    "transform.match.operation_name"(%arg2) <{op_names = ["scf.for"]}> : (!transform.any_op) -> ()
+    "transform.yield"(%arg2) : (!transform.any_op) -> ()
+  }) : () -> ()
+  "transform.named_sequence"() <{function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+  ^bb0(%arg0: !transform.any_op):
+    "transform.sequence"(%arg0) <{failure_propagation_mode = 2 : i32, operandSegmentSizes = array<i32: 1, 0>}> ({
+    ^bb0(%arg1: !transform.any_op):
+      %0 = "transform.foreach_match"(%arg1) <{actions = [@peel], matchers = [@match_for]}> : (!transform.any_op) -> !transform.any_op
+      "transform.yield"() : () -> ()
+    }) : (!transform.any_op) -> ()
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+}) {transform.with_named_sequence} : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_28 {
+            input: r#"func.func @promote_in0_out_bufferize(%arg0: tensor<?x42xf32>, %arg1: tensor<42x?xf32>, %arg2: tensor<?x?xf32>) -> tensor<?x?xf32> {
+    %0 = linalg.add ins(%arg0, %arg1: tensor<?x42xf32>, tensor<42x?xf32>)
+                    outs(%arg2: tensor<?x?xf32>) -> tensor<?x?xf32>
+    return %0 : tensor<?x?xf32>
+}
+
+module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%root: !transform.any_op) {
+        %la = transform.structured.match ops{["linalg.add"]} in %root
+            : (!transform.any_op) -> !transform.any_op
+        %op0 = transform.get_operand %la[0]
+            : (!transform.any_op) -> !transform.any_value
+        transform.structured.promote_tensor to 1 %op0 : !transform.any_value
+
+        %init = transform.get_operand %la[2]
+                : (!transform.any_op) -> !transform.any_value
+        transform.structured.promote_tensor to 1 %init : !transform.any_value
+
+        %func = transform.structured.match ops{["func.func"]} in %root
+                : (!transform.any_op) -> !transform.any_op
+
+        %bufferized = transform.bufferization.one_shot_bufferize %func
+            : (!transform.any_op) -> !transform.any_op
+
+        transform.yield
+    }
+}
+"#,
+            custom: r#"module {
+  func.func @promote_in0_out_bufferize(%arg0: tensor<?x42xf32>, %arg1: tensor<42x?xf32>, %arg2: tensor<?x?xf32>) -> tensor<?x?xf32> {
+    %0 = linalg.add ins(%arg0, %arg1 : tensor<?x42xf32>, tensor<42x?xf32>) outs(%arg2 : tensor<?x?xf32>) -> tensor<?x?xf32>
+    return %0 : tensor<?x?xf32>
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op) {
+      %0 = transform.structured.match ops{["linalg.add"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %1 = transform.get_operand %0[0] : (!transform.any_op) -> !transform.any_value
+      %2 = transform.structured.promote_tensor to 1 : i64 %1 : !transform.any_value
+      %3 = transform.get_operand %0[2] : (!transform.any_op) -> !transform.any_value
+      %4 = transform.structured.promote_tensor to 1 : i64 %3 : !transform.any_value
+      %5 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %6 = transform.bufferization.one_shot_bufferize %5 : (!transform.any_op) -> !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<?x42xf32>, tensor<42x?xf32>, tensor<?x?xf32>) -> tensor<?x?xf32>, sym_name = "promote_in0_out_bufferize"}> ({
+  ^bb0(%arg1: tensor<?x42xf32>, %arg2: tensor<42x?xf32>, %arg3: tensor<?x?xf32>):
+    %7 = "linalg.add"(%arg1, %arg2, %arg3) <{operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg4: f32, %arg5: f32, %arg6: f32):
+      %8 = "arith.addf"(%arg4, %arg5) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%8) : (f32) -> ()
+    }) : (tensor<?x42xf32>, tensor<42x?xf32>, tensor<?x?xf32>) -> tensor<?x?xf32>
+    "func.return"(%7) : (tensor<?x?xf32>) -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["linalg.add"]}> : (!transform.any_op) -> !transform.any_op
+      %1 = "transform.get_operand"(%0) <{raw_position_list = array<i64: 0>}> : (!transform.any_op) -> !transform.any_value
+      %2 = "transform.structured.promote_tensor"(%1) <{memory_space = 1 : i64}> : (!transform.any_value) -> !transform.any_value
+      %3 = "transform.get_operand"(%0) <{raw_position_list = array<i64: 2>}> : (!transform.any_op) -> !transform.any_value
+      %4 = "transform.structured.promote_tensor"(%3) <{memory_space = 1 : i64}> : (!transform.any_value) -> !transform.any_value
+      %5 = "transform.structured.match"(%arg0) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.any_op
+      %6 = "transform.bufferization.one_shot_bufferize"(%5) <{allow_return_allocs_from_loops = false, allow_unknown_ops = false, bufferize_function_boundaries = false, check_parallel_regions = true, dump_alias_sets = false, memcpy_op = "memref.copy", print_conflicts = false, test_analysis_only = false}> : (!transform.any_op) -> !transform.any_op
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_29 {
+            input: r#"func.func @no_padding_on_packs(%A: tensor<32x32xf32>, %B: tensor<32x32xf32>, %C: tensor<32x32xf32>)
+    -> tensor<32x32xf32> {
+  %0 = linalg.matmul  ins(%A, %B: tensor<32x32xf32>, tensor<32x32xf32>)
+                     outs(%C: tensor<32x32xf32>)
+    -> tensor<32x32xf32>
+  return %0 : tensor<32x32xf32>
+}
+
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg1: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["linalg.matmul"]} in %arg1
+        : (!transform.any_op) -> !transform.op<"linalg.matmul">
+      %1 = transform.structured.pack_greedily %0
+          matmul_packed_sizes = [8, 16, 4] matmul_inner_dims_order = [0, 1, 2]
+        : (!transform.op<"linalg.matmul">) -> !transform.op<"linalg.generic">
+      %pack = transform.get_producer_of_operand %1[1]
+      : (!transform.op<"linalg.generic">) -> (!transform.op<"linalg.pack">)
+      %2, %pack_2, %empty_unpack_2 =
+      transform.structured.pack_transpose %pack with_compute_op(%1)
+      outer_perm = [1, 0] inner_perm = [1, 0]
+       : (!transform.op<"linalg.pack">, !transform.op<"linalg.generic">)
+      -> (!transform.op<"linalg.generic">, !transform.op<"linalg.pack">, !transform.any_op)
+      transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @no_padding_on_packs(%arg0: tensor<32x32xf32>, %arg1: tensor<32x32xf32>, %arg2: tensor<32x32xf32>) -> tensor<32x32xf32> {
+    %0 = linalg.matmul ins(%arg0, %arg1 : tensor<32x32xf32>, tensor<32x32xf32>) outs(%arg2 : tensor<32x32xf32>) -> tensor<32x32xf32>
+    return %0 : tensor<32x32xf32>
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["linalg.matmul"]} in %arg0 : (!transform.any_op) -> !transform.op<"linalg.matmul">
+      %1 = transform.structured.pack_greedily %0 matmul_packed_sizes = [8, 16, 4] matmul_inner_dims_order = [0, 1, 2] : (!transform.op<"linalg.matmul">) -> !transform.op<"linalg.generic">
+      %2 = transform.get_producer_of_operand %1[1] : (!transform.op<"linalg.generic">) -> !transform.op<"linalg.pack">
+      %packed_op, %pack_op, %un_pack_op = transform.structured.pack_transpose %2 with_compute_op(%1) outer_perm = [1, 0] inner_perm = [1, 0] : (!transform.op<"linalg.pack">, !transform.op<"linalg.generic">) -> (!transform.op<"linalg.generic">, !transform.op<"linalg.pack">, !transform.any_op)
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2) -> (d0, d2)>
+#map1 = affine_map<(d0, d1, d2) -> (d2, d1)>
+#map2 = affine_map<(d0, d1, d2) -> (d0, d1)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<32x32xf32>, tensor<32x32xf32>, tensor<32x32xf32>) -> tensor<32x32xf32>, sym_name = "no_padding_on_packs"}> ({
+  ^bb0(%arg1: tensor<32x32xf32>, %arg2: tensor<32x32xf32>, %arg3: tensor<32x32xf32>):
+    %4 = "linalg.matmul"(%arg1, %arg2, %arg3) <{indexing_maps = [#map, #map1, #map2], operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg4: f32, %arg5: f32, %arg6: f32):
+      %5 = "arith.mulf"(%arg4, %arg5) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %6 = "arith.addf"(%arg6, %5) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%6) : (f32) -> ()
+    }) : (tensor<32x32xf32>, tensor<32x32xf32>, tensor<32x32xf32>) -> tensor<32x32xf32>
+    "func.return"(%4) : (tensor<32x32xf32>) -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["linalg.matmul"]}> : (!transform.any_op) -> !transform.op<"linalg.matmul">
+      %1 = "transform.structured.pack_greedily"(%0) <{matmul_inner_dims_order = array<i64: 0, 1, 2>, matmul_padded_sizes_next_multiple_of = array<i64>, static_matmul_packed_sizes = array<i64: 8, 16, 4>}> : (!transform.op<"linalg.matmul">) -> !transform.op<"linalg.generic">
+      %2 = "transform.get_producer_of_operand"(%1) <{operand_number = 1 : i64}> : (!transform.op<"linalg.generic">) -> !transform.op<"linalg.pack">
+      %3:3 = "transform.structured.pack_transpose"(%2, %1) <{inner_perm = array<i64: 1, 0>, outer_perm = array<i64: 1, 0>}> : (!transform.op<"linalg.pack">, !transform.op<"linalg.generic">) -> (!transform.op<"linalg.generic">, !transform.op<"linalg.pack">, !transform.any_op)
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_30 {
+            input: r#"module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg1: !transform.any_op {transform.readonly}) {
+    %0 = transform.structured.match ops{["linalg.matmul"]} in %arg1 : (!transform.any_op) -> !transform.any_op
+    %tile_sizes, %chunk_sizes = transform.structured.continuous_tile_sizes %0 { dimension = 0, target_size = 9 } : (!transform.any_op) -> !transform.any_op
+    %linalg_splits = transform.structured.split %0 after %chunk_sizes { dimension = 0, multiway } : !transform.any_op, !transform.any_op
+    transform.foreach %linalg_splits, %tile_sizes : !transform.any_op, !transform.any_op {
+    ^bb1(%linalg_split: !transform.any_op, %tile_size: !transform.any_op):
+      %tiled_linalg_split, %dim0_loop = transform.structured.tile_using_for %linalg_split tile_sizes [%tile_size] : (!transform.any_op, !transform.any_op) -> (!transform.any_op, !transform.any_op)
+      transform.yield
+    }
+    transform.yield
+  }
+}
+
+func.func @continuous_tile_linalg_matmul(
+  %arg0: tensor<25x34xf32>, %arg1: tensor<34x25xf32>, %arg2: tensor<25x25xf32>)
+    -> tensor<25x25xf32> {
+  %0 = linalg.matmul  ins(%arg0, %arg1: tensor<25x34xf32>, tensor<34x25xf32>)
+                     outs(%arg2: tensor<25x25xf32>)
+    -> tensor<25x25xf32>
+
+  return %0 : tensor<25x25xf32>
+}
+"#,
+            custom: r#"module {
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["linalg.matmul"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %tile_sizes, %chunk_sizes = transform.structured.continuous_tile_sizes %0 {dimension = 0 : i64, target_size = 9 : i64} : (!transform.any_op) -> !transform.any_op
+      %1 = transform.structured.split %0 after %chunk_sizes  {dimension = 0 : i64, multiway} : !transform.any_op, !transform.any_op
+      transform.foreach %1, %tile_sizes : !transform.any_op, !transform.any_op {
+      ^bb0(%arg1: !transform.any_op, %arg2: !transform.any_op):
+        %tiled_linalg_op, %loops = transform.structured.tile_using_for %arg1 tile_sizes [%arg2] : (!transform.any_op, !transform.any_op) -> (!transform.any_op, !transform.any_op)
+      }
+      transform.yield 
+    }
+  }
+  func.func @continuous_tile_linalg_matmul(%arg0: tensor<25x34xf32>, %arg1: tensor<34x25xf32>, %arg2: tensor<25x25xf32>) -> tensor<25x25xf32> {
+    %0 = linalg.matmul ins(%arg0, %arg1 : tensor<25x34xf32>, tensor<34x25xf32>) outs(%arg2 : tensor<25x25xf32>) -> tensor<25x25xf32>
+    return %0 : tensor<25x25xf32>
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2) -> (d0, d2)>
+#map1 = affine_map<(d0, d1, d2) -> (d2, d1)>
+#map2 = affine_map<(d0, d1, d2) -> (d0, d1)>
+"builtin.module"() ({
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg6: !transform.any_op):
+      %3 = "transform.structured.match"(%arg6) <{ops = ["linalg.matmul"]}> : (!transform.any_op) -> !transform.any_op
+      %4:2 = "transform.structured.continuous_tile_sizes"(%3) <{dimension = 0 : i64, target_size = 9 : i64}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %5 = "transform.structured.split"(%3, %4#1) <{dimension = 0 : i64, multiway, static_chunk_sizes = -9223372036854775808 : i64}> : (!transform.any_op, !transform.any_op) -> !transform.any_op
+      "transform.foreach"(%5, %4#0) ({
+      ^bb0(%arg7: !transform.any_op, %arg8: !transform.any_op):
+        %6:2 = "transform.structured.tile_using_for"(%arg7, %arg8) <{scalable_sizes = array<i1: false>, static_sizes = array<i64: -9223372036854775808>}> : (!transform.any_op, !transform.any_op) -> (!transform.any_op, !transform.any_op)
+        "transform.yield"() : () -> ()
+      }) : (!transform.any_op, !transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+  "func.func"() <{function_type = (tensor<25x34xf32>, tensor<34x25xf32>, tensor<25x25xf32>) -> tensor<25x25xf32>, sym_name = "continuous_tile_linalg_matmul"}> ({
+  ^bb0(%arg0: tensor<25x34xf32>, %arg1: tensor<34x25xf32>, %arg2: tensor<25x25xf32>):
+    %0 = "linalg.matmul"(%arg0, %arg1, %arg2) <{indexing_maps = [#map, #map1, #map2], operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg3: f32, %arg4: f32, %arg5: f32):
+      %1 = "arith.mulf"(%arg3, %arg4) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %2 = "arith.addf"(%arg5, %1) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%2) : (f32) -> ()
+    }) : (tensor<25x34xf32>, tensor<34x25xf32>, tensor<25x25xf32>) -> tensor<25x25xf32>
+    "func.return"(%0) : (tensor<25x25xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_31 {
+            input: r#"// Check that processor features, like AVX, are appropriated derived and queryable.
+
+module attributes { llvm.target = #llvm.target<triple = "x86_64-unknown-linux",
+                                               chip = "skylake">,
+                    test.dl_spec = #dlti.dl_spec<index = 32> } {
+  func.func private @f()
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg: !transform.any_op) {
+    %funcs = transform.structured.match ops{["func.func"]} in %arg : (!transform.any_op) -> !transform.any_op
+    %module = transform.get_parent_op %funcs : (!transform.any_op) -> !transform.any_op
+    %mod = transform.apply_registered_pass "llvm-target-to-target-features" to %module : (!transform.any_op) -> !transform.any_op
+    %plus_avx = transform.dlti.query ["features", "+avx"] at %mod : (!transform.any_op) -> !transform.any_param
+    transform.debug.emit_param_as_remark %plus_avx, "attr associated to [\"features\", \"+avx\"] =" at %mod : !transform.any_param, !transform.any_op
+    %avx = transform.dlti.query ["features", "avx"] at %mod : (!transform.any_op) -> !transform.any_param
+    transform.debug.emit_param_as_remark %avx, "attr associated to [\"features\", \"avx\"] =" at %mod : !transform.any_param, !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  module attributes {llvm.target = #llvm.target<triple = "x86_64-unknown-linux", chip = "skylake">, test.dl_spec = #dlti.dl_spec<index = 32 : i64>} {
+    func.func private @f()
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op) {
+      %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %1 = transform.get_parent_op %0 : (!transform.any_op) -> !transform.any_op
+      %2 = transform.apply_registered_pass "llvm-target-to-target-features" to %1 : (!transform.any_op) -> !transform.any_op
+      %3 = transform.dlti.query ["features", "+avx"] at %2 : (!transform.any_op) -> !transform.any_param
+      transform.debug.emit_param_as_remark %3, "attr associated to [\22features\22, \22+avx\22] =" at %2 : !transform.any_param, !transform.any_op
+      %4 = transform.dlti.query ["features", "avx"] at %2 : (!transform.any_op) -> !transform.any_param
+      transform.debug.emit_param_as_remark %4, "attr associated to [\22features\22, \22avx\22] =" at %2 : !transform.any_param, !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "builtin.module"() ({
+    "func.func"() <{function_type = () -> (), sym_name = "f", sym_visibility = "private"}> ({
+    }) : () -> ()
+  }) {llvm.target = #llvm.target<triple = "x86_64-unknown-linux", chip = "skylake">, test.dl_spec = #dlti.dl_spec<index = 32 : i64>} : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.any_op
+      %1 = "transform.get_parent_op"(%0) <{nth_parent = 1 : i64}> : (!transform.any_op) -> !transform.any_op
+      %2 = "transform.apply_registered_pass"(%1) <{options = {}, pass_name = "llvm-target-to-target-features"}> : (!transform.any_op) -> !transform.any_op
+      %3 = "transform.dlti.query"(%2) <{keys = ["features", "+avx"]}> : (!transform.any_op) -> !transform.any_param
+      "transform.debug.emit_param_as_remark"(%3, %2) <{message = "attr associated to [\22features\22, \22+avx\22] ="}> : (!transform.any_param, !transform.any_op) -> ()
+      %4 = "transform.dlti.query"(%2) <{keys = ["features", "avx"]}> : (!transform.any_op) -> !transform.any_param
+      "transform.debug.emit_param_as_remark"(%4, %2) <{message = "attr associated to [\22features\22, \22avx\22] ="}> : (!transform.any_param, !transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_32 {
+            input: r#"// 2D vector.transfer_read with a mask.
+builtin.module {
+  func.func @read_2d_with_mask(%sz0: index, %sz1: index, %a: memref<1024x1024xf32>) {
+    %0 = memref.alloc() : memref<4x32x16xf32, #gpu.address_space<workgroup>>
+    %c0 = arith.constant 0 : index
+    %cst_0 = arith.constant 0.000000e+00 : f32
+
+
+
+    %mask = vector.create_mask %sz0, %sz1 : vector<3x4xi1>
+    %1 = vector.transfer_read %a[%c0, %c0], %cst_0, %mask {in_bounds = [true, true]} : memref<1024x1024xf32>, vector<3x4xf32>
+    vector.transfer_write %1, %0[%c0, %c0, %c0] {in_bounds = [true, true]} : vector<3x4xf32>, memref<4x32x16xf32, #gpu.address_space<workgroup>>
+
+    return
+  }
+
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%variant_op: !transform.any_op {transform.readonly}) {
+      %top_level_func = transform.structured.match ops{["func.func"]} in %variant_op : (!transform.any_op) -> !transform.any_op
+      transform.apply_patterns to %top_level_func {
+        transform.apply_patterns.vector.transfer_to_scf max_transfer_rank = 1 full_unroll = true
+      } : !transform.any_op
+      transform.nvgpu.create_async_groups %top_level_func {bypass_l1} : (!transform.any_op) -> (!transform.any_op)
+      %top_level_func_2 = transform.structured.match ops{["func.func"]} in %variant_op : (!transform.any_op) -> !transform.any_op
+      transform.apply_cse to %top_level_func_2 : !transform.any_op
+      transform.yield
+    }
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @read_2d_with_mask(%arg0: index, %arg1: index, %arg2: memref<1024x1024xf32>) {
+    %alloc = memref.alloc() : memref<4x32x16xf32, #gpu.address_space<workgroup>>
+    %c0 = arith.constant 0 : index
+    %cst = arith.constant 0.000000e+00 : f32
+    %0 = vector.create_mask %arg0, %arg1 : vector<3x4xi1>
+    %1 = vector.transfer_read %arg2[%c0, %c0], %cst, %0 {in_bounds = [true, true]} : memref<1024x1024xf32>, vector<3x4xf32>
+    vector.transfer_write %1, %alloc[%c0, %c0, %c0] {in_bounds = [true, true]} : vector<3x4xf32>, memref<4x32x16xf32, #gpu.address_space<workgroup>>
+    return
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      transform.apply_patterns to %0 {
+        transform.apply_patterns.vector.transfer_to_scf full_unroll = true
+      } : !transform.any_op
+      %1 = transform.nvgpu.create_async_groups %0 {bypass_l1} : (!transform.any_op) -> !transform.any_op
+      %2 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      transform.apply_cse to %2 : !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1) -> (d0, d1)>
+#map1 = affine_map<(d0, d1, d2) -> (d1, d2)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (index, index, memref<1024x1024xf32>) -> (), sym_name = "read_2d_with_mask"}> ({
+  ^bb0(%arg1: index, %arg2: index, %arg3: memref<1024x1024xf32>):
+    %3 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<4x32x16xf32, #gpu.address_space<workgroup>>
+    %4 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %5 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+    %6 = "vector.create_mask"(%arg1, %arg2) : (index, index) -> vector<3x4xi1>
+    %7 = "vector.transfer_read"(%arg3, %4, %4, %5, %6) <{in_bounds = [true, true], operandSegmentSizes = array<i32: 1, 2, 1, 1>, permutation_map = #map}> : (memref<1024x1024xf32>, index, index, f32, vector<3x4xi1>) -> vector<3x4xf32>
+    "vector.transfer_write"(%7, %3, %4, %4, %4) <{in_bounds = [true, true], operandSegmentSizes = array<i32: 1, 1, 3, 0>, permutation_map = #map1}> : (vector<3x4xf32>, memref<4x32x16xf32, #gpu.address_space<workgroup>>, index, index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.any_op
+      "transform.apply_patterns"(%0) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.vector.transfer_to_scf"() <{full_unroll = true, max_transfer_rank = 1 : i64}> : () -> ()
+      }) : (!transform.any_op) -> ()
+      %1 = "transform.nvgpu.create_async_groups"(%0) <{bypass_l1}> : (!transform.any_op) -> !transform.any_op
+      %2 = "transform.structured.match"(%arg0) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.any_op
+      "transform.apply_cse"(%2) : (!transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_33 {
+            input: r#"func.func @matmul_fuse_1st_forall_into_2nd(%A1 : tensor<128x128xf32>, %A2 : tensor<128x128xf32>, %B : tensor<128x128xf32>) -> (tensor<128x128xf32>, tensor<128x128xf32>) {
+  %zero = arith.constant 0.0 : f32
+  %out_alloc = tensor.empty() : tensor<128x128xf32>
+  %out = linalg.fill ins(%zero : f32) outs(%out_alloc : tensor<128x128xf32>) -> tensor<128x128xf32>
+
+  %out1 = linalg.matmul ins(%A1, %B : tensor<128x128xf32>, tensor<128x128xf32>) outs(%out : tensor<128x128xf32>) -> tensor<128x128xf32>
+  %out2 = linalg.matmul ins(%A2, %B : tensor<128x128xf32>, tensor<128x128xf32>) outs(%out : tensor<128x128xf32>) -> tensor<128x128xf32>
+
+  func.return %out1, %out2 : tensor<128x128xf32>, tensor<128x128xf32>
+}
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%variant_op : !transform.any_op {transform.readonly}) {
+    %matched = transform.structured.match ops{["linalg.matmul"]} in %variant_op : (!transform.any_op) -> (!transform.any_op)
+
+    %mm1, %mm2 = transform.split_handle %matched : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+
+    %tiled_mm1, %loop1 = transform.structured.tile_using_forall %mm1 tile_sizes [32] : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+    %tiled_mm2, %loop2 = transform.structured.tile_using_forall %mm2 tile_sizes [32] : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+
+    %fused_loop = transform.loop.fuse_sibling %loop2 into %loop1 : (!transform.any_op, !transform.any_op) -> !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @matmul_fuse_1st_forall_into_2nd(%arg0: tensor<128x128xf32>, %arg1: tensor<128x128xf32>, %arg2: tensor<128x128xf32>) -> (tensor<128x128xf32>, tensor<128x128xf32>) {
+    %cst = arith.constant 0.000000e+00 : f32
+    %0 = tensor.empty() : tensor<128x128xf32>
+    %1 = linalg.fill ins(%cst : f32) outs(%0 : tensor<128x128xf32>) -> tensor<128x128xf32>
+    %2 = linalg.matmul ins(%arg0, %arg2 : tensor<128x128xf32>, tensor<128x128xf32>) outs(%1 : tensor<128x128xf32>) -> tensor<128x128xf32>
+    %3 = linalg.matmul ins(%arg1, %arg2 : tensor<128x128xf32>, tensor<128x128xf32>) outs(%1 : tensor<128x128xf32>) -> tensor<128x128xf32>
+    return %2, %3 : tensor<128x128xf32>, tensor<128x128xf32>
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["linalg.matmul"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %1:2 = transform.split_handle %0 : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %tiled_op, %forall_op = transform.structured.tile_using_forall %1#0 tile_sizes [32] : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %tiled_op_0, %forall_op_1 = transform.structured.tile_using_forall %1#1 tile_sizes [32] : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %2 = transform.loop.fuse_sibling %forall_op_1 into %forall_op : (!transform.any_op, !transform.any_op) -> !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2) -> (d0, d2)>
+#map1 = affine_map<(d0, d1, d2) -> (d2, d1)>
+#map2 = affine_map<(d0, d1, d2) -> (d0, d1)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<128x128xf32>, tensor<128x128xf32>, tensor<128x128xf32>) -> (tensor<128x128xf32>, tensor<128x128xf32>), sym_name = "matmul_fuse_1st_forall_into_2nd"}> ({
+  ^bb0(%arg1: tensor<128x128xf32>, %arg2: tensor<128x128xf32>, %arg3: tensor<128x128xf32>):
+    %5 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+    %6 = "tensor.empty"() : () -> tensor<128x128xf32>
+    %7 = "linalg.fill"(%5, %6) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg10: f32, %arg11: f32):
+      "linalg.yield"(%arg10) : (f32) -> ()
+    }) : (f32, tensor<128x128xf32>) -> tensor<128x128xf32>
+    %8 = "linalg.matmul"(%arg1, %arg3, %7) <{indexing_maps = [#map, #map1, #map2], operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg7: f32, %arg8: f32, %arg9: f32):
+      %12 = "arith.mulf"(%arg7, %arg8) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %13 = "arith.addf"(%arg9, %12) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%13) : (f32) -> ()
+    }) : (tensor<128x128xf32>, tensor<128x128xf32>, tensor<128x128xf32>) -> tensor<128x128xf32>
+    %9 = "linalg.matmul"(%arg2, %arg3, %7) <{indexing_maps = [#map, #map1, #map2], operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg4: f32, %arg5: f32, %arg6: f32):
+      %10 = "arith.mulf"(%arg4, %arg5) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %11 = "arith.addf"(%arg6, %10) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%11) : (f32) -> ()
+    }) : (tensor<128x128xf32>, tensor<128x128xf32>, tensor<128x128xf32>) -> tensor<128x128xf32>
+    "func.return"(%8, %9) : (tensor<128x128xf32>, tensor<128x128xf32>) -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["linalg.matmul"]}> : (!transform.any_op) -> !transform.any_op
+      %1:2 = "transform.split_handle"(%0) <{fail_on_payload_too_small = true, pass_through_empty_handle = true}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %2:2 = "transform.structured.tile_using_forall"(%1#0) <{operandSegmentSizes = array<i32: 1, 0, 0, 0, 0>, static_tile_sizes = array<i64: 32>}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %3:2 = "transform.structured.tile_using_forall"(%1#1) <{operandSegmentSizes = array<i32: 1, 0, 0, 0, 0>, static_tile_sizes = array<i64: 32>}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %4 = "transform.loop.fuse_sibling"(%3#1, %2#1) : (!transform.any_op, !transform.any_op) -> !transform.any_op
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_34 {
+            input: r#"// Demonstrates what happens when peeling the 4th loop (that corresponds to the
+// "depth" dimension in depthwise convs) followed by vectorization in the
+// presence of _scalable_ vectors (these are introduced through scalable
+// tiling). The main goal is to verify that canonicalizations fold away the
+// masks in the main loop.
+
+func.func @conv(%arg0: tensor<1x1080x1962x48xi32>, %arg1: tensor<1x43x48xi32>) -> tensor<1x1080x1920x48xi32> {
+
+
+// Loop over the channel/depth dim - the main part after vectorisation (vectorized, no masking)
+// Loop over the Filter width dim
+
+
+// Loop over the channel/depth dim - the remainder part (not vectorized)
+// Loop over the Filter width dim
+
+
+  %0 = tensor.empty() : tensor<1x1080x1920x48xi32>
+  %c0_i32 = arith.constant 0 : i32
+  %1 = linalg.fill ins(%c0_i32 : i32) outs(%0 : tensor<1x1080x1920x48xi32>) -> tensor<1x1080x1920x48xi32>
+  %2 = linalg.depthwise_conv_2d_nhwc_hwc {
+    dilations = dense<1> : tensor<2xi64>,
+    strides = dense<1> : tensor<2xi64>}
+    ins(%arg0, %arg1 : tensor<1x1080x1962x48xi32>, tensor<1x43x48xi32>) outs(%1 : tensor<1x1080x1920x48xi32>) -> tensor<1x1080x1920x48xi32>
+  return %2 : tensor<1x1080x1920x48xi32>
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%root: !transform.any_op {transform.consume}) {
+    // 1. Tile parallel dims
+    %1 = transform.structured.match ops{["linalg.depthwise_conv_2d_nhwc_hwc"]} in %root : (!transform.any_op) -> !transform.any_op
+    %tiled_linalg_op_0, %loops_1:4 = transform.structured.tile_using_for %1 tile_sizes [1, 1, 4, [4], 0, 0] : (!transform.any_op) -> (!transform.any_op, !transform.op<"scf.for">, !transform.op<"scf.for">, !transform.op<"scf.for">, !transform.op<"scf.for">)
+
+    // 2. Tile reduction dims
+    %2 = transform.structured.match ops{["linalg.depthwise_conv_2d_nhwc_hwc"]} in %loops_1#3 : (!transform.op<"scf.for">) -> !transform.any_op
+    %tiled_linalg_op_1, %loops_2:2 = transform.structured.tile_using_for %2 tile_sizes [0, 0, 0, 0, 1, 1] : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+
+    // 3. Decompose 2D conv into 2 x 1D conv
+    %3 = transform.structured.match ops{["linalg.depthwise_conv_2d_nhwc_hwc"]} in %loops_1#3 : (!transform.op<"scf.for">) -> !transform.any_op
+    %4 = transform.structured.decompose %3 : (!transform.any_op) -> !transform.any_op
+
+    // 4. Apply loop peeling - only the 4th loop
+    %main_loop, %remainder_loop = transform.loop.peel %loops_1#3 : (!transform.op<"scf.for">) -> (!transform.op<"scf.for">, !transform.op<"scf.for">)
+    %5 = transform.structured.match ops{["linalg.depthwise_conv_1d_nwc_wc"]} in %main_loop : (!transform.op<"scf.for">) -> !transform.any_op
+
+    // 5. Vectorize, but only the main loop
+    transform.structured.vectorize %5 vector_sizes [2, 4, [4], 16] : !transform.any_op
+
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @conv(%arg0: tensor<1x1080x1962x48xi32>, %arg1: tensor<1x43x48xi32>) -> tensor<1x1080x1920x48xi32> {
+    %0 = tensor.empty() : tensor<1x1080x1920x48xi32>
+    %c0_i32 = arith.constant 0 : i32
+    %1 = linalg.fill ins(%c0_i32 : i32) outs(%0 : tensor<1x1080x1920x48xi32>) -> tensor<1x1080x1920x48xi32>
+    %2 = linalg.depthwise_conv_2d_nhwc_hwc {dilations = dense<1> : tensor<2xi64>, strides = dense<1> : tensor<2xi64>} ins(%arg0, %arg1 : tensor<1x1080x1962x48xi32>, tensor<1x43x48xi32>) outs(%1 : tensor<1x1080x1920x48xi32>) -> tensor<1x1080x1920x48xi32>
+    return %2 : tensor<1x1080x1920x48xi32>
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.consume}) {
+      %0 = transform.structured.match ops{["linalg.depthwise_conv_2d_nhwc_hwc"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %tiled_linalg_op, %loops:4 = transform.structured.tile_using_for %0 tile_sizes [1, 1, 4, [4], 0, 0] : (!transform.any_op) -> (!transform.any_op, !transform.op<"scf.for">, !transform.op<"scf.for">, !transform.op<"scf.for">, !transform.op<"scf.for">)
+      %1 = transform.structured.match ops{["linalg.depthwise_conv_2d_nhwc_hwc"]} in %loops#3 : (!transform.op<"scf.for">) -> !transform.any_op
+      %tiled_linalg_op_0, %loops_1:2 = transform.structured.tile_using_for %1 tile_sizes [0, 0, 0, 0, 1, 1] : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+      %2 = transform.structured.match ops{["linalg.depthwise_conv_2d_nhwc_hwc"]} in %loops#3 : (!transform.op<"scf.for">) -> !transform.any_op
+      %3 = transform.structured.decompose %2 : (!transform.any_op) -> !transform.any_op
+      %peeled_loop, %remainder_loop = transform.loop.peel %loops#3 : (!transform.op<"scf.for">) -> (!transform.op<"scf.for">, !transform.op<"scf.for">)
+      %4 = transform.structured.match ops{["linalg.depthwise_conv_1d_nwc_wc"]} in %peeled_loop : (!transform.op<"scf.for">) -> !transform.any_op
+      transform.structured.vectorize %4 vector_sizes [2, 4, [4], 16] : !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2, d3, d4, d5) -> (d0, d1 + d4, d2 + d5, d3)>
+#map1 = affine_map<(d0, d1, d2, d3, d4, d5) -> (d4, d5, d3)>
+#map2 = affine_map<(d0, d1, d2, d3, d4, d5) -> (d0, d1, d2, d3)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<1x1080x1962x48xi32>, tensor<1x43x48xi32>) -> tensor<1x1080x1920x48xi32>, sym_name = "conv"}> ({
+  ^bb0(%arg1: tensor<1x1080x1962x48xi32>, %arg2: tensor<1x43x48xi32>):
+    %8 = "tensor.empty"() : () -> tensor<1x1080x1920x48xi32>
+    %9 = "arith.constant"() <{value = 0 : i32}> : () -> i32
+    %10 = "linalg.fill"(%9, %8) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg6: i32, %arg7: i32):
+      "linalg.yield"(%arg6) : (i32) -> ()
+    }) : (i32, tensor<1x1080x1920x48xi32>) -> tensor<1x1080x1920x48xi32>
+    %11 = "linalg.depthwise_conv_2d_nhwc_hwc"(%arg1, %arg2, %10) <{dilations = dense<1> : tensor<2xi64>, operandSegmentSizes = array<i32: 2, 1>, strides = dense<1> : tensor<2xi64>}> ({
+    ^bb0(%arg3: i32, %arg4: i32, %arg5: i32):
+      %12 = "arith.muli"(%arg3, %arg4) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      %13 = "arith.addi"(%arg5, %12) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      "linalg.yield"(%13) : (i32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2]} : (tensor<1x1080x1962x48xi32>, tensor<1x43x48xi32>, tensor<1x1080x1920x48xi32>) -> tensor<1x1080x1920x48xi32>
+    "func.return"(%11) : (tensor<1x1080x1920x48xi32>) -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.consume}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["linalg.depthwise_conv_2d_nhwc_hwc"]}> : (!transform.any_op) -> !transform.any_op
+      %1:5 = "transform.structured.tile_using_for"(%0) <{scalable_sizes = array<i1: false, false, false, true, false, false>, static_sizes = array<i64: 1, 1, 4, 4, 0, 0>}> : (!transform.any_op) -> (!transform.any_op, !transform.op<"scf.for">, !transform.op<"scf.for">, !transform.op<"scf.for">, !transform.op<"scf.for">)
+      %2 = "transform.structured.match"(%1#4) <{ops = ["linalg.depthwise_conv_2d_nhwc_hwc"]}> : (!transform.op<"scf.for">) -> !transform.any_op
+      %3:3 = "transform.structured.tile_using_for"(%2) <{scalable_sizes = array<i1: false, false, false, false, false, false>, static_sizes = array<i64: 0, 0, 0, 0, 1, 1>}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+      %4 = "transform.structured.match"(%1#4) <{ops = ["linalg.depthwise_conv_2d_nhwc_hwc"]}> : (!transform.op<"scf.for">) -> !transform.any_op
+      %5 = "transform.structured.decompose"(%4) : (!transform.any_op) -> !transform.any_op
+      %6:2 = "transform.loop.peel"(%1#4) <{fail_if_already_divisible = false, peel_front = false}> : (!transform.op<"scf.for">) -> (!transform.op<"scf.for">, !transform.op<"scf.for">)
+      %7 = "transform.structured.match"(%6#0) <{ops = ["linalg.depthwise_conv_1d_nwc_wc"]}> : (!transform.op<"scf.for">) -> !transform.any_op
+      "transform.structured.vectorize"(%7) <{scalable_sizes = array<i1: false, false, true, false>, static_vector_sizes = array<i64: 2, 4, 4, 16>}> : (!transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_35 {
+            input: r#"module attributes {transform.with_named_sequence} {
+  transform.named_sequence @unroll_to_elements(%module_op: !transform.any_op {transform.readonly}) {
+
+    %func_op = transform.structured.match ops{["func.func"]} in %module_op
+      : (!transform.any_op) -> !transform.any_op
+    transform.apply_patterns to %func_op {
+      // Test patterns
+      transform.apply_patterns.vector.unroll_to_elements
+      transform.apply_patterns.vector.unroll_from_elements
+    } : !transform.any_op
+
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module attributes {transform.with_named_sequence} {
+  transform.named_sequence @unroll_to_elements(%arg0: !transform.any_op {transform.readonly}) {
+    %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+    transform.apply_patterns to %0 {
+      transform.apply_patterns.vector.unroll_to_elements
+      transform.apply_patterns.vector.unroll_from_elements
+    } : !transform.any_op
+    transform.yield 
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "unroll_to_elements"}> ({
+  ^bb0(%arg0: !transform.any_op):
+    %0 = "transform.structured.match"(%arg0) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.any_op
+    "transform.apply_patterns"(%0) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+      "transform.apply_patterns.vector.unroll_to_elements"() : () -> ()
+      "transform.apply_patterns.vector.unroll_from_elements"() : () -> ()
+    }) : (!transform.any_op) -> ()
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+}) {transform.with_named_sequence} : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_36 {
+            input: r#"module @transforms attributes { transform.with_named_sequence } {
+  transform.named_sequence @propagate_data_layout(%module: !transform.any_op {transform.readonly}) {
+    %func = transform.structured.match ops{["func.func"]} in %module : (!transform.any_op) -> !transform.any_op
+
+    transform.apply_patterns to %func {
+      transform.apply_patterns.linalg.data_layout_propagation {poison_padding = true}
+      transform.apply_patterns.linalg.extract_slice_sinking
+    } : !transform.any_op
+
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module @transforms attributes {transform.with_named_sequence} {
+  transform.named_sequence @propagate_data_layout(%arg0: !transform.any_op {transform.readonly}) {
+    %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+    transform.apply_patterns to %0 {
+      transform.apply_patterns.linalg.data_layout_propagation {poison_padding = true}
+      transform.apply_patterns.linalg.extract_slice_sinking
+    } : !transform.any_op
+    transform.yield 
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() <{sym_name = "transforms"}> ({
+  "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "propagate_data_layout"}> ({
+  ^bb0(%arg0: !transform.any_op):
+    %0 = "transform.structured.match"(%arg0) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.any_op
+    "transform.apply_patterns"(%0) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+      "transform.apply_patterns.linalg.data_layout_propagation"() <{poison_padding = true}> : () -> ()
+      "transform.apply_patterns.linalg.extract_slice_sinking"() : () -> ()
+    }) : (!transform.any_op) -> ()
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+}) {transform.with_named_sequence} : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_37 {
+            input: r#"// This is smoke test for `transform.apply_patterns.vector.sink_ops` and this
+// file is also used in `vector-sink.mlir`.
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%module_op: !transform.any_op {transform.readonly}) {
+    %func = transform.structured.match ops{["func.func"]} in %module_op : (!transform.any_op) -> !transform.any_op
+    transform.apply_patterns to %func {
+      transform.apply_patterns.vector.sink_ops
+      transform.apply_patterns.vector.sink_mem_ops
+    } : !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+    %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+    transform.apply_patterns to %0 {
+      transform.apply_patterns.vector.sink_ops
+      transform.apply_patterns.vector.sink_mem_ops
+    } : !transform.any_op
+    transform.yield 
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+  ^bb0(%arg0: !transform.any_op):
+    %0 = "transform.structured.match"(%arg0) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.any_op
+    "transform.apply_patterns"(%0) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+      "transform.apply_patterns.vector.sink_ops"() : () -> ()
+      "transform.apply_patterns.vector.sink_mem_ops"() : () -> ()
+    }) : (!transform.any_op) -> ()
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+}) {transform.with_named_sequence} : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_38 {
+            input: r#"func.func @loop_unroll_and_jam_op() {
+  %c0 = arith.constant 0 : index
+  %c4 = arith.constant 4 : index
+  %c2 = arith.constant 2 : index
+  scf.for %i = %c0 to %c4 step %c2 {
+    scf.yield
+  }
+  return
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg1: !transform.any_op {transform.readonly}) {
+    %0 = transform.structured.match ops{["arith.addi"]} in %arg1 : (!transform.any_op) -> !transform.any_op
+    %1 = transform.get_parent_op %0 {op_name = "scf.for"} : (!transform.any_op) -> !transform.op<"scf.for">
+    transform.loop.unroll_and_jam %1 { factor = 2 } : !transform.op<"scf.for">
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @loop_unroll_and_jam_op() {
+    %c0 = arith.constant 0 : index
+    %c4 = arith.constant 4 : index
+    %c2 = arith.constant 2 : index
+    scf.for %arg0 = %c0 to %c4 step %c2 {
+    }
+    return
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["arith.addi"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %1 = transform.get_parent_op %0 {op_name = "scf.for"} : (!transform.any_op) -> !transform.op<"scf.for">
+      transform.loop.unroll_and_jam %1 {factor = 2 : i64} : !transform.op<"scf.for">
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "loop_unroll_and_jam_op"}> ({
+    %2 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %3 = "arith.constant"() <{value = 4 : index}> : () -> index
+    %4 = "arith.constant"() <{value = 2 : index}> : () -> index
+    "scf.for"(%2, %3, %4) ({
+    ^bb0(%arg1: index):
+      "scf.yield"() : () -> ()
+    }) : (index, index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["arith.addi"]}> : (!transform.any_op) -> !transform.any_op
+      %1 = "transform.get_parent_op"(%0) <{nth_parent = 1 : i64, op_name = "scf.for"}> : (!transform.any_op) -> !transform.op<"scf.for">
+      "transform.loop.unroll_and_jam"(%1) <{factor = 2 : i64}> : (!transform.op<"scf.for">) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_39 {
+            input: r#"func.func @loop_unroll_op() {
+  %c0 = arith.constant 0 : index
+  %c42 = arith.constant 42 : index
+  %c5 = arith.constant 5 : index
+  affine.for %i = %c0 to %c42 {
+    arith.addi %i, %i : index
+  }
+  return
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg1: !transform.any_op {transform.readonly}) {
+    %0 = transform.structured.match ops{["arith.addi"]} in %arg1 : (!transform.any_op) -> !transform.any_op
+    %1 = transform.get_parent_op %0 {op_name = "affine.for"} : (!transform.any_op) -> !transform.op<"affine.for">
+    transform.debug.emit_remark_at %1, "affine for loop" : !transform.op<"affine.for">
+    transform.loop.unroll %1 { factor = 4, affine = true } : !transform.op<"affine.for">
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @loop_unroll_op() {
+    %c0 = arith.constant 0 : index
+    %c42 = arith.constant 42 : index
+    %c5 = arith.constant 5 : index
+    affine.for %arg0 = %c0 to %c42 {
+      %0 = arith.addi %arg0, %arg0 : index
+    }
+    return
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["arith.addi"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %1 = transform.get_parent_op %0 {op_name = "affine.for"} : (!transform.any_op) -> !transform.op<"affine.for">
+      transform.debug.emit_remark_at %1, "affine for loop" : !transform.op<"affine.for">
+      transform.loop.unroll %1 {affine = true, factor = 4 : i64} : !transform.op<"affine.for">
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<()[s0] -> (s0)>
+"builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "loop_unroll_op"}> ({
+    %2 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %3 = "arith.constant"() <{value = 42 : index}> : () -> index
+    %4 = "arith.constant"() <{value = 5 : index}> : () -> index
+    "affine.for"(%2, %3) <{lowerBoundMap = #map, operandSegmentSizes = array<i32: 1, 1, 0>, step = 1 : index, upperBoundMap = #map}> ({
+    ^bb0(%arg1: index):
+      %5 = "arith.addi"(%arg1, %arg1) <{overflowFlags = #arith.overflow<none>}> : (index, index) -> index
+      "affine.yield"() : () -> ()
+    }) : (index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["arith.addi"]}> : (!transform.any_op) -> !transform.any_op
+      %1 = "transform.get_parent_op"(%0) <{nth_parent = 1 : i64, op_name = "affine.for"}> : (!transform.any_op) -> !transform.op<"affine.for">
+      "transform.debug.emit_remark_at"(%1) <{message = "affine for loop"}> : (!transform.op<"affine.for">) -> ()
+      "transform.loop.unroll"(%1) <{factor = 4 : i64}> {affine = true} : (!transform.op<"affine.for">) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_40 {
+            input: r#"// Simple test: check that we extract the address computation of a load into
+// a dedicated subview.
+// The resulting load will be loading from the subview and have only indices
+// set to zero.
+
+
+func.func @test_load(%base : memref<2x16x16xf32>, %offset : index) -> f32 {
+  %c0 = arith.constant 0 : index
+  %c8 = arith.constant 8 : index
+  %loaded_val = memref.load %base[%offset, %c0, %c8] : memref<2x16x16xf32>
+  return %loaded_val : f32
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg1: !transform.any_op {transform.readonly}) {
+    %0 = transform.structured.match ops{["func.func"]} in %arg1 : (!transform.any_op) -> !transform.any_op
+    transform.apply_patterns to %0 {
+      transform.apply_patterns.memref.extract_address_computations
+    } : !transform.any_op
+    // Verify that the returned handle is usable.
+    transform.debug.emit_remark_at %0, "transformed" : !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @test_load(%arg0: memref<2x16x16xf32>, %arg1: index) -> f32 {
+    %c0 = arith.constant 0 : index
+    %c8 = arith.constant 8 : index
+    %0 = memref.load %arg0[%arg1, %c0, %c8] : memref<2x16x16xf32>
+    return %0 : f32
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      transform.apply_patterns to %0 {
+        transform.apply_patterns.memref.extract_address_computations
+      } : !transform.any_op
+      transform.debug.emit_remark_at %0, "transformed" : !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<2x16x16xf32>, index) -> f32, sym_name = "test_load"}> ({
+  ^bb0(%arg1: memref<2x16x16xf32>, %arg2: index):
+    %1 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %2 = "arith.constant"() <{value = 8 : index}> : () -> index
+    %3 = "memref.load"(%arg1, %arg2, %1, %2) : (memref<2x16x16xf32>, index, index, index) -> f32
+    "func.return"(%3) : (f32) -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.any_op
+      "transform.apply_patterns"(%0) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.memref.extract_address_computations"() : () -> ()
+      }) : (!transform.any_op) -> ()
+      "transform.debug.emit_remark_at"(%0) <{message = "transformed"}> : (!transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_41 {
+            input: r#"func.func @loop_pipeline_op(%A: memref<?xf32>, %result: memref<?xf32>) {
+  %c0 = arith.constant 0 : index
+  %c1 = arith.constant 1 : index
+  %c4 = arith.constant 4 : index
+  %cf = arith.constant 1.0 : f32
+  scf.for %i0 = %c0 to %c4 step %c1 {
+    %A_elem = memref.load %A[%i0] : memref<?xf32>
+    %A1_elem = arith.addf %A_elem, %cf : f32
+    memref.store %A1_elem, %result[%i0] : memref<?xf32>
+  }
+  return
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg1: !transform.any_op {transform.readonly}) {
+    %0 = transform.structured.match ops{["arith.addf"]} in %arg1 : (!transform.any_op) -> !transform.any_op
+    %1 = transform.get_parent_op %0 {op_name = "scf.for"} : (!transform.any_op) -> !transform.op<"scf.for">
+    %2 = transform.loop.pipeline %1 : (!transform.op<"scf.for">) -> !transform.any_op
+    // Verify that the returned handle is usable.
+    transform.debug.emit_remark_at %2, "transformed" : !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @loop_pipeline_op(%arg0: memref<?xf32>, %arg1: memref<?xf32>) {
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c4 = arith.constant 4 : index
+    %cst = arith.constant 1.000000e+00 : f32
+    scf.for %arg2 = %c0 to %c4 step %c1 {
+      %0 = memref.load %arg0[%arg2] : memref<?xf32>
+      %1 = arith.addf %0, %cst : f32
+      memref.store %1, %arg1[%arg2] : memref<?xf32>
+    }
+    return
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["arith.addf"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %1 = transform.get_parent_op %0 {op_name = "scf.for"} : (!transform.any_op) -> !transform.op<"scf.for">
+      %2 = transform.loop.pipeline %1 : (!transform.op<"scf.for">) -> !transform.any_op
+      transform.debug.emit_remark_at %2, "transformed" : !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<?xf32>, memref<?xf32>) -> (), sym_name = "loop_pipeline_op"}> ({
+  ^bb0(%arg1: memref<?xf32>, %arg2: memref<?xf32>):
+    %3 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %4 = "arith.constant"() <{value = 1 : index}> : () -> index
+    %5 = "arith.constant"() <{value = 4 : index}> : () -> index
+    %6 = "arith.constant"() <{value = 1.000000e+00 : f32}> : () -> f32
+    "scf.for"(%3, %5, %4) ({
+    ^bb0(%arg3: index):
+      %7 = "memref.load"(%arg1, %arg3) : (memref<?xf32>, index) -> f32
+      %8 = "arith.addf"(%7, %6) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "memref.store"(%8, %arg2, %arg3) : (f32, memref<?xf32>, index) -> ()
+      "scf.yield"() : () -> ()
+    }) : (index, index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["arith.addf"]}> : (!transform.any_op) -> !transform.any_op
+      %1 = "transform.get_parent_op"(%0) <{nth_parent = 1 : i64, op_name = "scf.for"}> : (!transform.any_op) -> !transform.op<"scf.for">
+      %2 = "transform.loop.pipeline"(%1) <{iteration_interval = 1 : i64, read_latency = 10 : i64}> : (!transform.op<"scf.for">) -> !transform.any_op
+      "transform.debug.emit_remark_at"(%2) <{message = "transformed"}> : (!transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_42 {
+            input: r#"func.func @coalesce_and_unroll(%arg1: memref<64x64xf32, 1>, %arg2: memref<64x64xf32, 1>, %arg3: memref<64x64xf32, 1>) attributes {} {
+  %c0 = arith.constant 0 : index
+  %c1 = arith.constant 1 : index
+  %c64 = arith.constant 64 : index
+
+  scf.for %arg4 = %c0 to %c64 step %c1 {
+    scf.for %arg5 = %c0 to %c64 step %c1 {
+      %0 = memref.load %arg1[%arg4, %arg5] : memref<64x64xf32, 1>
+      %1 = memref.load %arg2[%arg4, %arg5] : memref<64x64xf32, 1>
+      %2 = arith.addf %0, %1 : f32
+      // Residual loop must have a single store.
+      memref.store %2, %arg3[%arg4, %arg5] : memref<64x64xf32, 1>
+    }
+  } {coalesce}
+  return
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg1: !transform.any_op {transform.readonly}) {
+    %0 = transform.structured.match ops{["scf.for"]} attributes {coalesce} in %arg1 : (!transform.any_op) -> !transform.any_op
+    %1 = transform.cast %0 : !transform.any_op to !transform.op<"scf.for">
+    %2 = transform.loop.coalesce %1 : (!transform.op<"scf.for">) -> (!transform.op<"scf.for">)
+    transform.loop.unroll %2 {factor = 3} : !transform.op<"scf.for">
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @coalesce_and_unroll(%arg0: memref<64x64xf32, 1>, %arg1: memref<64x64xf32, 1>, %arg2: memref<64x64xf32, 1>) {
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c64 = arith.constant 64 : index
+    scf.for %arg3 = %c0 to %c64 step %c1 {
+      scf.for %arg4 = %c0 to %c64 step %c1 {
+        %0 = memref.load %arg0[%arg3, %arg4] : memref<64x64xf32, 1>
+        %1 = memref.load %arg1[%arg3, %arg4] : memref<64x64xf32, 1>
+        %2 = arith.addf %0, %1 : f32
+        memref.store %2, %arg2[%arg3, %arg4] : memref<64x64xf32, 1>
+      }
+    } {coalesce}
+    return
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["scf.for"]} attributes {coalesce} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %1 = transform.cast %0 : !transform.any_op to !transform.op<"scf.for">
+      %2 = transform.loop.coalesce %1 : (!transform.op<"scf.for">) -> !transform.op<"scf.for">
+      transform.loop.unroll %2 {factor = 3 : i64} : !transform.op<"scf.for">
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<64x64xf32, 1>, memref<64x64xf32, 1>, memref<64x64xf32, 1>) -> (), sym_name = "coalesce_and_unroll"}> ({
+  ^bb0(%arg1: memref<64x64xf32, 1>, %arg2: memref<64x64xf32, 1>, %arg3: memref<64x64xf32, 1>):
+    %3 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %4 = "arith.constant"() <{value = 1 : index}> : () -> index
+    %5 = "arith.constant"() <{value = 64 : index}> : () -> index
+    "scf.for"(%3, %5, %4) ({
+    ^bb0(%arg4: index):
+      "scf.for"(%3, %5, %4) ({
+      ^bb0(%arg5: index):
+        %6 = "memref.load"(%arg1, %arg4, %arg5) : (memref<64x64xf32, 1>, index, index) -> f32
+        %7 = "memref.load"(%arg2, %arg4, %arg5) : (memref<64x64xf32, 1>, index, index) -> f32
+        %8 = "arith.addf"(%6, %7) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+        "memref.store"(%8, %arg3, %arg4, %arg5) : (f32, memref<64x64xf32, 1>, index, index) -> ()
+        "scf.yield"() : () -> ()
+      }) : (index, index, index) -> ()
+      "scf.yield"() : () -> ()
+    }) {coalesce} : (index, index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{op_attrs = {coalesce}, ops = ["scf.for"]}> : (!transform.any_op) -> !transform.any_op
+      %1 = "transform.cast"(%0) : (!transform.any_op) -> !transform.op<"scf.for">
+      %2 = "transform.loop.coalesce"(%1) : (!transform.op<"scf.for">) -> !transform.op<"scf.for">
+      "transform.loop.unroll"(%2) <{factor = 3 : i64}> : (!transform.op<"scf.for">) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_43 {
+            input: r#"func.func @no_padding_on_packs(%A: tensor<32x32xf32>, %B: tensor<32x32xf32>, %C: tensor<32x32xf32>)
+    -> tensor<32x32xf32> {
+  %0 = linalg.matmul  ins(%A, %B: tensor<32x32xf32>, tensor<32x32xf32>)
+                     outs(%C: tensor<32x32xf32>)
+    -> tensor<32x32xf32>
+  return %0 : tensor<32x32xf32>
+}
+
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg1: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["linalg.matmul"]} in %arg1 : (!transform.any_op) -> !transform.any_op
+      %1 = transform.structured.pack %0 packed_sizes = [4, 8, 8]
+        : (!transform.any_op) -> (!transform.op<"linalg.generic">)
+      %pack = transform.get_producer_of_operand %1[1]
+      : (!transform.op<"linalg.generic">) -> (!transform.op<"linalg.pack">)
+      %2, %pack_2, %empty_unpack_2 =
+      transform.structured.pack_transpose %pack with_compute_op(%1)
+      outer_perm = [1, 0] inner_perm = [1, 0]
+       : (!transform.op<"linalg.pack">, !transform.op<"linalg.generic">)
+      -> (!transform.op<"linalg.generic">, !transform.op<"linalg.pack">, !transform.any_op)
+      transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @no_padding_on_packs(%arg0: tensor<32x32xf32>, %arg1: tensor<32x32xf32>, %arg2: tensor<32x32xf32>) -> tensor<32x32xf32> {
+    %0 = linalg.matmul ins(%arg0, %arg1 : tensor<32x32xf32>, tensor<32x32xf32>) outs(%arg2 : tensor<32x32xf32>) -> tensor<32x32xf32>
+    return %0 : tensor<32x32xf32>
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["linalg.matmul"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %1 = transform.structured.pack %0 packed_sizes = [4, 8, 8] : (!transform.any_op) -> !transform.op<"linalg.generic">
+      %2 = transform.get_producer_of_operand %1[1] : (!transform.op<"linalg.generic">) -> !transform.op<"linalg.pack">
+      %packed_op, %pack_op, %un_pack_op = transform.structured.pack_transpose %2 with_compute_op(%1) outer_perm = [1, 0] inner_perm = [1, 0] : (!transform.op<"linalg.pack">, !transform.op<"linalg.generic">) -> (!transform.op<"linalg.generic">, !transform.op<"linalg.pack">, !transform.any_op)
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2) -> (d0, d2)>
+#map1 = affine_map<(d0, d1, d2) -> (d2, d1)>
+#map2 = affine_map<(d0, d1, d2) -> (d0, d1)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<32x32xf32>, tensor<32x32xf32>, tensor<32x32xf32>) -> tensor<32x32xf32>, sym_name = "no_padding_on_packs"}> ({
+  ^bb0(%arg1: tensor<32x32xf32>, %arg2: tensor<32x32xf32>, %arg3: tensor<32x32xf32>):
+    %4 = "linalg.matmul"(%arg1, %arg2, %arg3) <{indexing_maps = [#map, #map1, #map2], operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg4: f32, %arg5: f32, %arg6: f32):
+      %5 = "arith.mulf"(%arg4, %arg5) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %6 = "arith.addf"(%arg6, %5) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%6) : (f32) -> ()
+    }) : (tensor<32x32xf32>, tensor<32x32xf32>, tensor<32x32xf32>) -> tensor<32x32xf32>
+    "func.return"(%4) : (tensor<32x32xf32>) -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["linalg.matmul"]}> : (!transform.any_op) -> !transform.any_op
+      %1 = "transform.structured.pack"(%0) <{static_packed_sizes = array<i64: 4, 8, 8>}> : (!transform.any_op) -> !transform.op<"linalg.generic">
+      %2 = "transform.get_producer_of_operand"(%1) <{operand_number = 1 : i64}> : (!transform.op<"linalg.generic">) -> !transform.op<"linalg.pack">
+      %3:3 = "transform.structured.pack_transpose"(%2, %1) <{inner_perm = array<i64: 1, 0>, outer_perm = array<i64: 1, 0>}> : (!transform.op<"linalg.pack">, !transform.op<"linalg.generic">) -> (!transform.op<"linalg.generic">, !transform.op<"linalg.pack">, !transform.any_op)
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_44 {
+            input: r#"module {
+  func.func private @func_with_reverse_order_no_result(%arg0: memref<1xi8, 1>, %arg1: memref<2xi8, 1>, %arg2: memref<3xi8, 1>) {
+    %c0 = arith.constant 0 : index
+    %view = memref.view %arg0[%c0][] : memref<1xi8, 1> to memref<1xi8, 1>
+    %view0 = memref.view %arg1[%c0][] : memref<2xi8, 1> to memref<2xi8, 1>
+    %view1 = memref.view %arg2[%c0][] : memref<3xi8, 1> to memref<3xi8, 1>
+    return
+  }
+
+  func.func @func_with_reverse_order_no_result_caller(%arg0: memref<1xi8, 1>, %arg1: memref<2xi8, 1>, %arg2: memref<3xi8, 1>) {
+    call @func_with_reverse_order_no_result(%arg0, %arg1, %arg2) : (memref<1xi8, 1>, memref<2xi8, 1>, memref<3xi8, 1>) -> ()
+    return
+  }
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+    %funcs = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+    %f:2 = transform.split_handle %funcs : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+    %module = transform.get_parent_op %f#0 : (!transform.any_op) -> !transform.any_op
+    transform.func.replace_func_signature @func_with_reverse_order_no_result args_interchange = [0, 2, 1] results_interchange = [] at %module {adjust_func_calls} : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  module {
+    func.func private @func_with_reverse_order_no_result(%arg0: memref<1xi8, 1>, %arg1: memref<2xi8, 1>, %arg2: memref<3xi8, 1>) {
+      %c0 = arith.constant 0 : index
+      %view = memref.view %arg0[%c0][] : memref<1xi8, 1> to memref<1xi8, 1>
+      %view_0 = memref.view %arg1[%c0][] : memref<2xi8, 1> to memref<2xi8, 1>
+      %view_1 = memref.view %arg2[%c0][] : memref<3xi8, 1> to memref<3xi8, 1>
+      return
+    }
+    func.func @func_with_reverse_order_no_result_caller(%arg0: memref<1xi8, 1>, %arg1: memref<2xi8, 1>, %arg2: memref<3xi8, 1>) {
+      call @func_with_reverse_order_no_result(%arg0, %arg1, %arg2) : (memref<1xi8, 1>, memref<2xi8, 1>, memref<3xi8, 1>) -> ()
+      return
+    }
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %1:2 = transform.split_handle %0 : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %2 = transform.get_parent_op %1#0 : (!transform.any_op) -> !transform.any_op
+      %transformed_module, %transformed_function = transform.func.replace_func_signature @func_with_reverse_order_no_result args_interchange = [0, 2, 1] results_interchange = [] at %2 {adjust_func_calls} : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "builtin.module"() ({
+    "func.func"() <{function_type = (memref<1xi8, 1>, memref<2xi8, 1>, memref<3xi8, 1>) -> (), sym_name = "func_with_reverse_order_no_result", sym_visibility = "private"}> ({
+    ^bb0(%arg4: memref<1xi8, 1>, %arg5: memref<2xi8, 1>, %arg6: memref<3xi8, 1>):
+      %4 = "arith.constant"() <{value = 0 : index}> : () -> index
+      %5 = "memref.view"(%arg4, %4) : (memref<1xi8, 1>, index) -> memref<1xi8, 1>
+      %6 = "memref.view"(%arg5, %4) : (memref<2xi8, 1>, index) -> memref<2xi8, 1>
+      %7 = "memref.view"(%arg6, %4) : (memref<3xi8, 1>, index) -> memref<3xi8, 1>
+      "func.return"() : () -> ()
+    }) : () -> ()
+    "func.func"() <{function_type = (memref<1xi8, 1>, memref<2xi8, 1>, memref<3xi8, 1>) -> (), sym_name = "func_with_reverse_order_no_result_caller"}> ({
+    ^bb0(%arg1: memref<1xi8, 1>, %arg2: memref<2xi8, 1>, %arg3: memref<3xi8, 1>):
+      "func.call"(%arg1, %arg2, %arg3) <{callee = @func_with_reverse_order_no_result}> : (memref<1xi8, 1>, memref<2xi8, 1>, memref<3xi8, 1>) -> ()
+      "func.return"() : () -> ()
+    }) : () -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.any_op
+      %1:2 = "transform.split_handle"(%0) <{fail_on_payload_too_small = true, pass_through_empty_handle = true}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %2 = "transform.get_parent_op"(%1#0) <{nth_parent = 1 : i64}> : (!transform.any_op) -> !transform.any_op
+      %3:2 = "transform.func.replace_func_signature"(%2) <{adjust_func_calls, args_interchange = array<i32: 0, 2, 1>, function_name = @func_with_reverse_order_no_result, results_interchange = array<i32>}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_45 {
+            input: r#"func.func @eliminate_tensor_empty(
+    %arg0: tensor<50x91xf32>, %arg1: tensor<91xf32>, %arg2: tensor<50x1280xf32>,
+    %arg3: tensor<1280x91xf32>) -> tensor<50x91xf32>
+{
+  %cst = arith.constant 0.0 : f32
+  %0 = tensor.empty() : tensor<50x91xf32>
+  %1 = linalg.fill ins(%cst : f32)
+                    outs(%0 : tensor<50x91xf32>) -> tensor<50x91xf32>
+  %2 = linalg.matmul
+      ins(%arg2, %arg3 : tensor<50x1280xf32>, tensor<1280x91xf32>)
+      outs(%1 : tensor<50x91xf32>) -> tensor<50x91xf32>
+  %3 = linalg.generic
+      {indexing_maps = [affine_map<(d0, d1) -> (d1)>,
+                        affine_map<(d0, d1) -> (d0, d1)>,
+                        affine_map<(d0, d1) -> (d0, d1)>],
+       iterator_types = ["parallel", "parallel"]}
+      ins(%arg1, %2 : tensor<91xf32>, tensor<50x91xf32>)
+      outs(%arg0 : tensor<50x91xf32>) {
+  ^bb0(%in: f32, %in_0: f32, %out: f32):
+    %16 = arith.addf %in, %in_0 : f32
+    linalg.yield %16 : f32
+  } -> tensor<50x91xf32>
+  return %3 : tensor<50x91xf32>
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg1: !transform.any_op {transform.readonly}) {
+    %0 = transform.structured.match ops{["func.func"]} in %arg1 : (!transform.any_op) -> !transform.any_op
+    transform.structured.eliminate_empty_tensors %0 : !transform.any_op
+    transform.apply_patterns to %0 {
+      transform.apply_patterns.linalg.erase_unnecessary_inputs
+    } : !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"#map = affine_map<(d0, d1) -> (d1)>
+#map1 = affine_map<(d0, d1) -> (d0, d1)>
+module {
+  func.func @eliminate_tensor_empty(%arg0: tensor<50x91xf32>, %arg1: tensor<91xf32>, %arg2: tensor<50x1280xf32>, %arg3: tensor<1280x91xf32>) -> tensor<50x91xf32> {
+    %cst = arith.constant 0.000000e+00 : f32
+    %0 = tensor.empty() : tensor<50x91xf32>
+    %1 = linalg.fill ins(%cst : f32) outs(%0 : tensor<50x91xf32>) -> tensor<50x91xf32>
+    %2 = linalg.matmul ins(%arg2, %arg3 : tensor<50x1280xf32>, tensor<1280x91xf32>) outs(%1 : tensor<50x91xf32>) -> tensor<50x91xf32>
+    %3 = linalg.generic {indexing_maps = [#map, #map1, #map1], iterator_types = ["parallel", "parallel"]} ins(%arg1, %2 : tensor<91xf32>, tensor<50x91xf32>) outs(%arg0 : tensor<50x91xf32>) {
+    ^bb0(%in: f32, %in_0: f32, %out: f32):
+      %4 = arith.addf %in, %in_0 : f32
+      linalg.yield %4 : f32
+    } -> tensor<50x91xf32>
+    return %3 : tensor<50x91xf32>
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      transform.structured.eliminate_empty_tensors %0 : !transform.any_op
+      transform.apply_patterns to %0 {
+        transform.apply_patterns.linalg.erase_unnecessary_inputs
+      } : !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2) -> (d0, d2)>
+#map1 = affine_map<(d0, d1, d2) -> (d2, d1)>
+#map2 = affine_map<(d0, d1, d2) -> (d0, d1)>
+#map3 = affine_map<(d0, d1) -> (d1)>
+#map4 = affine_map<(d0, d1) -> (d0, d1)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<50x91xf32>, tensor<91xf32>, tensor<50x1280xf32>, tensor<1280x91xf32>) -> tensor<50x91xf32>, sym_name = "eliminate_tensor_empty"}> ({
+  ^bb0(%arg1: tensor<50x91xf32>, %arg2: tensor<91xf32>, %arg3: tensor<50x1280xf32>, %arg4: tensor<1280x91xf32>):
+    %1 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+    %2 = "tensor.empty"() : () -> tensor<50x91xf32>
+    %3 = "linalg.fill"(%1, %2) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg11: f32, %arg12: f32):
+      "linalg.yield"(%arg11) : (f32) -> ()
+    }) : (f32, tensor<50x91xf32>) -> tensor<50x91xf32>
+    %4 = "linalg.matmul"(%arg3, %arg4, %3) <{indexing_maps = [#map, #map1, #map2], operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg8: f32, %arg9: f32, %arg10: f32):
+      %7 = "arith.mulf"(%arg8, %arg9) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %8 = "arith.addf"(%arg10, %7) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%8) : (f32) -> ()
+    }) : (tensor<50x1280xf32>, tensor<1280x91xf32>, tensor<50x91xf32>) -> tensor<50x91xf32>
+    %5 = "linalg.generic"(%arg2, %4, %arg1) <{indexing_maps = [#map3, #map4, #map4], iterator_types = [#linalg.iterator_type<parallel>, #linalg.iterator_type<parallel>], operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg5: f32, %arg6: f32, %arg7: f32):
+      %6 = "arith.addf"(%arg5, %arg6) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%6) : (f32) -> ()
+    }) : (tensor<91xf32>, tensor<50x91xf32>, tensor<50x91xf32>) -> tensor<50x91xf32>
+    "func.return"(%5) : (tensor<50x91xf32>) -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.any_op
+      "transform.structured.eliminate_empty_tensors"(%0) : (!transform.any_op) -> ()
+      "transform.apply_patterns"(%0) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.linalg.erase_unnecessary_inputs"() : () -> ()
+      }) : (!transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_46 {
+            input: r#"//                                                M   N   K   m   n   k       M   K   m   k
+//                                                                            K   N   n   k
+//                                                                            M   N   m   n
+
+func.func @matmul(%A: tensor<?x?xf32>, %B: tensor<?x?xf32>, %C: tensor<?x?xf32>)
+    -> tensor<?x?xf32> {
+
+
+  %0 = linalg.matmul  ins(%A, %B: tensor<?x?xf32>, tensor<?x?xf32>)
+                     outs(%C: tensor<?x?xf32>)
+    -> tensor<?x?xf32>
+
+  return %0 : tensor<?x?xf32>
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg1: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["linalg.matmul"]} in %arg1 : (!transform.any_op) -> !transform.any_op
+      //                                            M  N  K
+      %1 = transform.structured.pack %0 packed_sizes = [2, 3, 4]
+        : (!transform.any_op) -> (!transform.op<"linalg.generic">)
+
+      %unpack = transform.get_consumers_of_result %1[0]
+        : (!transform.op<"linalg.generic">) -> (!transform.op<"linalg.unpack">)
+      %2, %pack_2, %unpack_2 =
+        transform.structured.pack_transpose %unpack with_compute_op(%1)
+        outer_perm = [1, 0] inner_perm = [1, 0]
+        : (!transform.op<"linalg.unpack">, !transform.op<"linalg.generic">)
+        -> (!transform.op<"linalg.generic">, !transform.op<"linalg.pack">, !transform.op<"linalg.unpack">)
+        transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @matmul(%arg0: tensor<?x?xf32>, %arg1: tensor<?x?xf32>, %arg2: tensor<?x?xf32>) -> tensor<?x?xf32> {
+    %0 = linalg.matmul ins(%arg0, %arg1 : tensor<?x?xf32>, tensor<?x?xf32>) outs(%arg2 : tensor<?x?xf32>) -> tensor<?x?xf32>
+    return %0 : tensor<?x?xf32>
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["linalg.matmul"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %1 = transform.structured.pack %0 packed_sizes = [2, 3, 4] : (!transform.any_op) -> !transform.op<"linalg.generic">
+      %2 = transform.get_consumers_of_result %1[0] : (!transform.op<"linalg.generic">) -> !transform.op<"linalg.unpack">
+      %packed_op, %pack_op, %un_pack_op = transform.structured.pack_transpose %2 with_compute_op(%1) outer_perm = [1, 0] inner_perm = [1, 0] : (!transform.op<"linalg.unpack">, !transform.op<"linalg.generic">) -> (!transform.op<"linalg.generic">, !transform.op<"linalg.pack">, !transform.op<"linalg.unpack">)
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2) -> (d0, d2)>
+#map1 = affine_map<(d0, d1, d2) -> (d2, d1)>
+#map2 = affine_map<(d0, d1, d2) -> (d0, d1)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<?x?xf32>, tensor<?x?xf32>, tensor<?x?xf32>) -> tensor<?x?xf32>, sym_name = "matmul"}> ({
+  ^bb0(%arg1: tensor<?x?xf32>, %arg2: tensor<?x?xf32>, %arg3: tensor<?x?xf32>):
+    %4 = "linalg.matmul"(%arg1, %arg2, %arg3) <{indexing_maps = [#map, #map1, #map2], operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg4: f32, %arg5: f32, %arg6: f32):
+      %5 = "arith.mulf"(%arg4, %arg5) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %6 = "arith.addf"(%arg6, %5) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%6) : (f32) -> ()
+    }) : (tensor<?x?xf32>, tensor<?x?xf32>, tensor<?x?xf32>) -> tensor<?x?xf32>
+    "func.return"(%4) : (tensor<?x?xf32>) -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["linalg.matmul"]}> : (!transform.any_op) -> !transform.any_op
+      %1 = "transform.structured.pack"(%0) <{static_packed_sizes = array<i64: 2, 3, 4>}> : (!transform.any_op) -> !transform.op<"linalg.generic">
+      %2 = "transform.get_consumers_of_result"(%1) <{result_number = 0 : i64}> : (!transform.op<"linalg.generic">) -> !transform.op<"linalg.unpack">
+      %3:3 = "transform.structured.pack_transpose"(%2, %1) <{inner_perm = array<i64: 1, 0>, outer_perm = array<i64: 1, 0>}> : (!transform.op<"linalg.unpack">, !transform.op<"linalg.generic">) -> (!transform.op<"linalg.generic">, !transform.op<"linalg.pack">, !transform.op<"linalg.unpack">)
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_47 {
+            input: r#"func.func @convert_layout_a_sg_param(%arg0: memref<4096x4096xf16>, %arg1: memref<4096x4096xf16>, %arg2: memref<4096x4096xf16>) {
+  %c0 = arith.constant 0 : index
+  %0 = xegpu.create_nd_tdesc %arg0 : memref<4096x4096xf16> -> !xegpu.tensor_desc<256x32xf16, #xegpu.layout<sg_layout = [8, 4], sg_data = [32, 32], inst_data = [32, 16]>>
+  %1 = xegpu.load_nd %0[%c0, %c0]  : !xegpu.tensor_desc<256x32xf16, #xegpu.layout<sg_layout = [8, 4], sg_data = [32, 32], inst_data = [32, 16]>> -> vector<256x32xf16>
+  %2 = xegpu.create_nd_tdesc %arg1 : memref<4096x4096xf16> -> !xegpu.tensor_desc<32x256xf16>
+  %3 = xegpu.load_nd %2[%c0, %c0]  : !xegpu.tensor_desc<32x256xf16> -> vector<32x256xf16>
+  %4 = xegpu.create_nd_tdesc %arg2 : memref<4096x4096xf16> -> !xegpu.tensor_desc<256x256xf16>
+  %5 = xegpu.load_nd %4[%c0, %c0]  : !xegpu.tensor_desc<256x256xf16> -> vector<256x256xf16>
+  %6 = xegpu.dpas %1, %3, %5 : vector<256x32xf16>, vector<32x256xf16>, vector<256x256xf16> -> vector<256x256xf16>
+  return
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg1: !transform.any_op {transform.readonly}) {
+    %0 = transform.structured.match ops{["xegpu.dpas"]} in %arg1 : (!transform.any_op) -> !transform.any_op
+    %1 = transform.get_operand %0[0] : (!transform.any_op) -> !transform.any_value
+    %layout0 = transform.param.constant 8 : i64 -> !transform.param<i64>
+    transform.xegpu.convert_layout %1
+      input_sg_layout = [%layout0, 4] input_sg_data = [32, 32] input_inst_data = [32, 16]
+      target_sg_layout = [%layout0, 4] target_sg_data = [32, 32] target_inst_data = [8, 16]
+      : (!transform.any_value, !transform.param<i64>, !transform.param<i64>) -> !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @convert_layout_a_sg_param(%arg0: memref<4096x4096xf16>, %arg1: memref<4096x4096xf16>, %arg2: memref<4096x4096xf16>) {
+    %c0 = arith.constant 0 : index
+    %0 = xegpu.create_nd_tdesc %arg0 : memref<4096x4096xf16> -> !xegpu.tensor_desc<256x32xf16, #xegpu.layout<sg_layout = [8, 4], sg_data = [32, 32], inst_data = [32, 16]>>
+    %1 = xegpu.load_nd %0[%c0, %c0]  : !xegpu.tensor_desc<256x32xf16, #xegpu.layout<sg_layout = [8, 4], sg_data = [32, 32], inst_data = [32, 16]>> -> vector<256x32xf16>
+    %2 = xegpu.create_nd_tdesc %arg1 : memref<4096x4096xf16> -> !xegpu.tensor_desc<32x256xf16>
+    %3 = xegpu.load_nd %2[%c0, %c0]  : !xegpu.tensor_desc<32x256xf16> -> vector<32x256xf16>
+    %4 = xegpu.create_nd_tdesc %arg2 : memref<4096x4096xf16> -> !xegpu.tensor_desc<256x256xf16>
+    %5 = xegpu.load_nd %4[%c0, %c0]  : !xegpu.tensor_desc<256x256xf16> -> vector<256x256xf16>
+    %6 = xegpu.dpas %1, %3, %5 : vector<256x32xf16>, vector<32x256xf16>, vector<256x256xf16> -> vector<256x256xf16>
+    return
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["xegpu.dpas"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %1 = transform.get_operand %0[0] : (!transform.any_op) -> !transform.any_value
+      %2 = transform.param.constant 8 : i64 -> !transform.param<i64>
+      %3 = transform.xegpu.convert_layout %1 input_sg_layout = [%2, 4] input_sg_data = [32, 32] input_inst_data = [32, 16] target_sg_layout = [%2, 4] target_sg_data = [32, 32] target_inst_data = [8, 16] : (!transform.any_value, !transform.param<i64>, !transform.param<i64>) -> !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<4096x4096xf16>, memref<4096x4096xf16>, memref<4096x4096xf16>) -> (), sym_name = "convert_layout_a_sg_param"}> ({
+  ^bb0(%arg1: memref<4096x4096xf16>, %arg2: memref<4096x4096xf16>, %arg3: memref<4096x4096xf16>):
+    %4 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %5 = "xegpu.create_nd_tdesc"(%arg1) <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (memref<4096x4096xf16>) -> !xegpu.tensor_desc<256x32xf16, #xegpu.layout<sg_layout = [8, 4], sg_data = [32, 32], inst_data = [32, 16]>>
+    %6 = "xegpu.load_nd"(%5, %4, %4) <{const_offsets = array<i64: -9223372036854775808, -9223372036854775808>}> : (!xegpu.tensor_desc<256x32xf16, #xegpu.layout<sg_layout = [8, 4], sg_data = [32, 32], inst_data = [32, 16]>>, index, index) -> vector<256x32xf16>
+    %7 = "xegpu.create_nd_tdesc"(%arg2) <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (memref<4096x4096xf16>) -> !xegpu.tensor_desc<32x256xf16>
+    %8 = "xegpu.load_nd"(%7, %4, %4) <{const_offsets = array<i64: -9223372036854775808, -9223372036854775808>}> : (!xegpu.tensor_desc<32x256xf16>, index, index) -> vector<32x256xf16>
+    %9 = "xegpu.create_nd_tdesc"(%arg3) <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (memref<4096x4096xf16>) -> !xegpu.tensor_desc<256x256xf16>
+    %10 = "xegpu.load_nd"(%9, %4, %4) <{const_offsets = array<i64: -9223372036854775808, -9223372036854775808>}> : (!xegpu.tensor_desc<256x256xf16>, index, index) -> vector<256x256xf16>
+    %11 = "xegpu.dpas"(%6, %8, %10) : (vector<256x32xf16>, vector<32x256xf16>, vector<256x256xf16>) -> vector<256x256xf16>
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["xegpu.dpas"]}> : (!transform.any_op) -> !transform.any_op
+      %1 = "transform.get_operand"(%0) <{raw_position_list = array<i64: 0>}> : (!transform.any_op) -> !transform.any_value
+      %2 = "transform.param.constant"() <{value = 8 : i64}> : () -> !transform.param<i64>
+      %3 = "transform.xegpu.convert_layout"(%1, %2, %2) <{operandSegmentSizes = array<i32: 1, 1, 0, 0, 1, 0, 0>, static_input_inst_data = array<i64: 32, 16>, static_input_sg_data = array<i64: 32, 32>, static_input_sg_layout = array<i64: -9223372036854775808, 4>, static_target_inst_data = array<i64: 8, 16>, static_target_sg_data = array<i64: 32, 32>, static_target_sg_layout = array<i64: -9223372036854775808, 4>}> : (!transform.any_value, !transform.param<i64>, !transform.param<i64>) -> !transform.any_op
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_48 {
+            input: r#"func.func @outerproduct_noacc(%arg0: vector<2xf32>,
+                              %arg1: vector<3xf32>) -> vector<2x3xf32> {
+  %0 = vector.outerproduct %arg0, %arg1 : vector<2xf32>, vector<3xf32>
+  return %0: vector<2x3xf32>
+}
+
+
+func.func @outerproduct_acc(%arg0: vector<2xf32>,
+                            %arg1: vector<3xf32>,
+                            %arg2: vector<2x3xf32>) -> vector<2x3xf32> {
+  %0 = vector.outerproduct %arg0, %arg1, %arg2 : vector<2xf32>, vector<3xf32>
+  return %0: vector<2x3xf32>
+}
+
+func.func @outerproduct_noacc_int(%arg0: vector<2xi32>,
+                                  %arg1: vector<3xi32>) -> vector<2x3xi32> {
+  %0 = vector.outerproduct %arg0, %arg1 : vector<2xi32>, vector<3xi32>
+  return %0: vector<2x3xi32>
+}
+
+func.func @outerproduct_acc_int(%arg0: vector<2xi32>,
+                                %arg1: vector<3xi32>,
+                                %arg2: vector<2x3xi32>) -> vector<2x3xi32> {
+  %0 = vector.outerproduct %arg0, %arg1, %arg2 : vector<2xi32>, vector<3xi32>
+  return %0: vector<2x3xi32>
+}
+
+func.func @axpy_fp(%arg0: vector<16xf32>, %arg1: f32) -> vector<16xf32> {
+  %0 = vector.outerproduct %arg0, %arg1: vector<16xf32>, f32
+  return %0: vector<16xf32>
+}
+
+func.func @axpy_fp_add(%arg0: vector<16xf32>, %arg1: f32, %arg2 : vector<16xf32>) -> vector<16xf32> {
+  %0 = vector.outerproduct %arg0, %arg1, %arg2: vector<16xf32>, f32
+  return %0: vector<16xf32>
+}
+
+func.func @axpy_int(%arg0: vector<16xi32>, %arg1: i32) -> vector<16xi32> {
+  %0 = vector.outerproduct %arg0, %arg1: vector<16xi32>, i32
+  return %0: vector<16xi32>
+}
+
+func.func @axpy_int_add(%arg0: vector<16xi32>, %arg1: i32, %arg2: vector<16xi32>) -> vector<16xi32> {
+  %0 = vector.outerproduct %arg0, %arg1, %arg2: vector<16xi32>, i32
+  return %0: vector<16xi32>
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%module_op: !transform.any_op {transform.readonly}) {
+    %f = transform.structured.match ops{["func.func"]} in %module_op
+      : (!transform.any_op) -> !transform.any_op
+
+    transform.apply_patterns to %f {
+      transform.apply_patterns.vector.lower_outerproduct
+    } : !transform.any_op
+
+    transform.apply_patterns to %f {
+      transform.apply_patterns.vector.lower_broadcast
+    } : !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @outerproduct_noacc(%arg0: vector<2xf32>, %arg1: vector<3xf32>) -> vector<2x3xf32> {
+    %0 = vector.outerproduct %arg0, %arg1 : vector<2xf32>, vector<3xf32>
+    return %0 : vector<2x3xf32>
+  }
+  func.func @outerproduct_acc(%arg0: vector<2xf32>, %arg1: vector<3xf32>, %arg2: vector<2x3xf32>) -> vector<2x3xf32> {
+    %0 = vector.outerproduct %arg0, %arg1, %arg2 {kind = #vector.kind<add>} : vector<2xf32>, vector<3xf32>
+    return %0 : vector<2x3xf32>
+  }
+  func.func @outerproduct_noacc_int(%arg0: vector<2xi32>, %arg1: vector<3xi32>) -> vector<2x3xi32> {
+    %0 = vector.outerproduct %arg0, %arg1 : vector<2xi32>, vector<3xi32>
+    return %0 : vector<2x3xi32>
+  }
+  func.func @outerproduct_acc_int(%arg0: vector<2xi32>, %arg1: vector<3xi32>, %arg2: vector<2x3xi32>) -> vector<2x3xi32> {
+    %0 = vector.outerproduct %arg0, %arg1, %arg2 {kind = #vector.kind<add>} : vector<2xi32>, vector<3xi32>
+    return %0 : vector<2x3xi32>
+  }
+  func.func @axpy_fp(%arg0: vector<16xf32>, %arg1: f32) -> vector<16xf32> {
+    %0 = vector.outerproduct %arg0, %arg1 : vector<16xf32>, f32
+    return %0 : vector<16xf32>
+  }
+  func.func @axpy_fp_add(%arg0: vector<16xf32>, %arg1: f32, %arg2: vector<16xf32>) -> vector<16xf32> {
+    %0 = vector.outerproduct %arg0, %arg1, %arg2 {kind = #vector.kind<add>} : vector<16xf32>, f32
+    return %0 : vector<16xf32>
+  }
+  func.func @axpy_int(%arg0: vector<16xi32>, %arg1: i32) -> vector<16xi32> {
+    %0 = vector.outerproduct %arg0, %arg1 : vector<16xi32>, i32
+    return %0 : vector<16xi32>
+  }
+  func.func @axpy_int_add(%arg0: vector<16xi32>, %arg1: i32, %arg2: vector<16xi32>) -> vector<16xi32> {
+    %0 = vector.outerproduct %arg0, %arg1, %arg2 {kind = #vector.kind<add>} : vector<16xi32>, i32
+    return %0 : vector<16xi32>
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      transform.apply_patterns to %0 {
+        transform.apply_patterns.vector.lower_outerproduct
+      } : !transform.any_op
+      transform.apply_patterns to %0 {
+        transform.apply_patterns.vector.lower_broadcast
+      } : !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<2xf32>, vector<3xf32>) -> vector<2x3xf32>, sym_name = "outerproduct_noacc"}> ({
+  ^bb0(%arg19: vector<2xf32>, %arg20: vector<3xf32>):
+    %8 = "vector.outerproduct"(%arg19, %arg20) <{kind = #vector.kind<add>}> : (vector<2xf32>, vector<3xf32>) -> vector<2x3xf32>
+    "func.return"(%8) : (vector<2x3xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<2xf32>, vector<3xf32>, vector<2x3xf32>) -> vector<2x3xf32>, sym_name = "outerproduct_acc"}> ({
+  ^bb0(%arg16: vector<2xf32>, %arg17: vector<3xf32>, %arg18: vector<2x3xf32>):
+    %7 = "vector.outerproduct"(%arg16, %arg17, %arg18) <{kind = #vector.kind<add>}> : (vector<2xf32>, vector<3xf32>, vector<2x3xf32>) -> vector<2x3xf32>
+    "func.return"(%7) : (vector<2x3xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<2xi32>, vector<3xi32>) -> vector<2x3xi32>, sym_name = "outerproduct_noacc_int"}> ({
+  ^bb0(%arg14: vector<2xi32>, %arg15: vector<3xi32>):
+    %6 = "vector.outerproduct"(%arg14, %arg15) <{kind = #vector.kind<add>}> : (vector<2xi32>, vector<3xi32>) -> vector<2x3xi32>
+    "func.return"(%6) : (vector<2x3xi32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<2xi32>, vector<3xi32>, vector<2x3xi32>) -> vector<2x3xi32>, sym_name = "outerproduct_acc_int"}> ({
+  ^bb0(%arg11: vector<2xi32>, %arg12: vector<3xi32>, %arg13: vector<2x3xi32>):
+    %5 = "vector.outerproduct"(%arg11, %arg12, %arg13) <{kind = #vector.kind<add>}> : (vector<2xi32>, vector<3xi32>, vector<2x3xi32>) -> vector<2x3xi32>
+    "func.return"(%5) : (vector<2x3xi32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<16xf32>, f32) -> vector<16xf32>, sym_name = "axpy_fp"}> ({
+  ^bb0(%arg9: vector<16xf32>, %arg10: f32):
+    %4 = "vector.outerproduct"(%arg9, %arg10) <{kind = #vector.kind<add>}> : (vector<16xf32>, f32) -> vector<16xf32>
+    "func.return"(%4) : (vector<16xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<16xf32>, f32, vector<16xf32>) -> vector<16xf32>, sym_name = "axpy_fp_add"}> ({
+  ^bb0(%arg6: vector<16xf32>, %arg7: f32, %arg8: vector<16xf32>):
+    %3 = "vector.outerproduct"(%arg6, %arg7, %arg8) <{kind = #vector.kind<add>}> : (vector<16xf32>, f32, vector<16xf32>) -> vector<16xf32>
+    "func.return"(%3) : (vector<16xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<16xi32>, i32) -> vector<16xi32>, sym_name = "axpy_int"}> ({
+  ^bb0(%arg4: vector<16xi32>, %arg5: i32):
+    %2 = "vector.outerproduct"(%arg4, %arg5) <{kind = #vector.kind<add>}> : (vector<16xi32>, i32) -> vector<16xi32>
+    "func.return"(%2) : (vector<16xi32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<16xi32>, i32, vector<16xi32>) -> vector<16xi32>, sym_name = "axpy_int_add"}> ({
+  ^bb0(%arg1: vector<16xi32>, %arg2: i32, %arg3: vector<16xi32>):
+    %1 = "vector.outerproduct"(%arg1, %arg2, %arg3) <{kind = #vector.kind<add>}> : (vector<16xi32>, i32, vector<16xi32>) -> vector<16xi32>
+    "func.return"(%1) : (vector<16xi32>) -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.any_op
+      "transform.apply_patterns"(%0) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.vector.lower_outerproduct"() : () -> ()
+      }) : (!transform.any_op) -> ()
+      "transform.apply_patterns"(%0) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.vector.lower_broadcast"() : () -> ()
+      }) : (!transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_49 {
+            input: r#"func.func @conv2d(%arg0: tensor<2x10x10x5xf32>, %arg1: tensor<2x3x3x5xf32>, %arg2: tensor<2x8x8x2xf32>) -> tensor<2x8x8x2xf32> {
+  %0 = tensor.empty() : tensor<6x6x5x2xf32>
+  %1 = linalg.winograd_filter_transform fmr(F_4_3) ins(%arg1 : tensor<2x3x3x5xf32>) outs(%0 : tensor<6x6x5x2xf32>) -> tensor<6x6x5x2xf32>
+  %2 = tensor.empty() : tensor<6x6x2x2x2x5xf32>
+  %3 = linalg.winograd_input_transform fmr(F_4_3) ins(%arg0 : tensor<2x10x10x5xf32>) outs(%2 : tensor<6x6x2x2x2x5xf32>) -> tensor<6x6x2x2x2x5xf32>
+  %collapsed = tensor.collapse_shape %1 [[0, 1], [2], [3]] : tensor<6x6x5x2xf32> into tensor<36x5x2xf32>
+  %collapsed_0 = tensor.collapse_shape %3 [[0, 1], [2, 3, 4], [5]] : tensor<6x6x2x2x2x5xf32> into tensor<36x8x5xf32>
+  %4 = tensor.empty() : tensor<36x8x2xf32>
+  %5 = linalg.batch_matmul ins(%collapsed_0, %collapsed : tensor<36x8x5xf32>, tensor<36x5x2xf32>) outs(%4 : tensor<36x8x2xf32>) -> tensor<36x8x2xf32>
+  %expanded = tensor.expand_shape %5 [[0, 1], [2, 3, 4], [5]] output_shape [6, 6, 2, 2, 2, 2] : tensor<36x8x2xf32> into tensor<6x6x2x2x2x2xf32>
+  %6 = linalg.winograd_output_transform fmr(F_4_3) ins(%expanded : tensor<6x6x2x2x2x2xf32>) outs(%arg2 : tensor<2x8x8x2xf32>) -> tensor<2x8x8x2xf32>
+  return %6 : tensor<2x8x8x2xf32>
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg1: !transform.any_op {transform.readonly}) {
+    %0 = transform.structured.match ops{["linalg.winograd_filter_transform"]} in %arg1 : (!transform.any_op) -> !transform.any_op
+    %2 = transform.structured.match ops{["linalg.winograd_input_transform"]} in %arg1 : (!transform.any_op) -> !transform.any_op
+    %3, %loop3:2 = transform.structured.tile_using_for %2 tile_sizes [0, 0, 1, 1, 0, 0] : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+    %4 = transform.structured.match ops{["linalg.winograd_output_transform"]} in %arg1 : (!transform.any_op) -> !transform.any_op
+    %5, %loop5:2 = transform.structured.tile_using_for %4 tile_sizes [0, 0, 1, 1, 0, 0] : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+    %7 = transform.structured.decompose_winograd_op %0 : (!transform.any_op) -> (!transform.any_op)
+    %8 = transform.structured.match ops{["linalg.winograd_input_transform"]} in %3 : (!transform.any_op) -> !transform.any_op
+    %9 = transform.structured.decompose_winograd_op %8 : (!transform.any_op) -> (!transform.any_op)
+    %10 = transform.structured.match ops{["linalg.winograd_output_transform"]} in %5 : (!transform.any_op) -> !transform.any_op
+    %11 = transform.structured.decompose_winograd_op %10 : (!transform.any_op) -> (!transform.any_op)
+    transform.yield
+  }
+}
+
+/// CHECK:            linalg.yield %[[VAL_91]] : f32
+"#,
+            custom: r#"module {
+  func.func @conv2d(%arg0: tensor<2x10x10x5xf32>, %arg1: tensor<2x3x3x5xf32>, %arg2: tensor<2x8x8x2xf32>) -> tensor<2x8x8x2xf32> {
+    %0 = tensor.empty() : tensor<6x6x5x2xf32>
+    %1 = linalg.winograd_filter_transform fmr(F_4_3) ins(%arg1 : tensor<2x3x3x5xf32>) outs(%0 : tensor<6x6x5x2xf32>) -> tensor<6x6x5x2xf32>
+    %2 = tensor.empty() : tensor<6x6x2x2x2x5xf32>
+    %3 = linalg.winograd_input_transform fmr(F_4_3) ins(%arg0 : tensor<2x10x10x5xf32>) outs(%2 : tensor<6x6x2x2x2x5xf32>) -> tensor<6x6x2x2x2x5xf32>
+    %collapsed = tensor.collapse_shape %1 [[0, 1], [2], [3]] : tensor<6x6x5x2xf32> into tensor<36x5x2xf32>
+    %collapsed_0 = tensor.collapse_shape %3 [[0, 1], [2, 3, 4], [5]] : tensor<6x6x2x2x2x5xf32> into tensor<36x8x5xf32>
+    %4 = tensor.empty() : tensor<36x8x2xf32>
+    %5 = linalg.batch_matmul ins(%collapsed_0, %collapsed : tensor<36x8x5xf32>, tensor<36x5x2xf32>) outs(%4 : tensor<36x8x2xf32>) -> tensor<36x8x2xf32>
+    %expanded = tensor.expand_shape %5 [[0, 1], [2, 3, 4], [5]] output_shape [6, 6, 2, 2, 2, 2] : tensor<36x8x2xf32> into tensor<6x6x2x2x2x2xf32>
+    %6 = linalg.winograd_output_transform fmr(F_4_3) ins(%expanded : tensor<6x6x2x2x2x2xf32>) outs(%arg2 : tensor<2x8x8x2xf32>) -> tensor<2x8x8x2xf32>
+    return %6 : tensor<2x8x8x2xf32>
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["linalg.winograd_filter_transform"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %1 = transform.structured.match ops{["linalg.winograd_input_transform"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %tiled_linalg_op, %loops:2 = transform.structured.tile_using_for %1 tile_sizes [0, 0, 1, 1, 0, 0] : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+      %2 = transform.structured.match ops{["linalg.winograd_output_transform"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %tiled_linalg_op_0, %loops_1:2 = transform.structured.tile_using_for %2 tile_sizes [0, 0, 1, 1, 0, 0] : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+      %3 = transform.structured.decompose_winograd_op %0 : (!transform.any_op) -> !transform.any_op
+      %4 = transform.structured.match ops{["linalg.winograd_input_transform"]} in %tiled_linalg_op : (!transform.any_op) -> !transform.any_op
+      %5 = transform.structured.decompose_winograd_op %4 : (!transform.any_op) -> !transform.any_op
+      %6 = transform.structured.match ops{["linalg.winograd_output_transform"]} in %tiled_linalg_op_0 : (!transform.any_op) -> !transform.any_op
+      %7 = transform.structured.decompose_winograd_op %6 : (!transform.any_op) -> !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2, d3) -> (d0, d1, d3)>
+#map1 = affine_map<(d0, d1, d2, d3) -> (d0, d3, d2)>
+#map2 = affine_map<(d0, d1, d2, d3) -> (d0, d1, d2)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<2x10x10x5xf32>, tensor<2x3x3x5xf32>, tensor<2x8x8x2xf32>) -> tensor<2x8x8x2xf32>, sym_name = "conv2d"}> ({
+  ^bb0(%arg1: tensor<2x10x10x5xf32>, %arg2: tensor<2x3x3x5xf32>, %arg3: tensor<2x8x8x2xf32>):
+    %10 = "tensor.empty"() : () -> tensor<6x6x5x2xf32>
+    %11 = "linalg.winograd_filter_transform"(%arg2, %10) <{fmr = 1 : i32}> : (tensor<2x3x3x5xf32>, tensor<6x6x5x2xf32>) -> tensor<6x6x5x2xf32>
+    %12 = "tensor.empty"() : () -> tensor<6x6x2x2x2x5xf32>
+    %13 = "linalg.winograd_input_transform"(%arg1, %12) <{fmr = 1 : i32}> : (tensor<2x10x10x5xf32>, tensor<6x6x2x2x2x5xf32>) -> tensor<6x6x2x2x2x5xf32>
+    %14 = "tensor.collapse_shape"(%11) <{reassociation = [[0, 1], [2], [3]]}> : (tensor<6x6x5x2xf32>) -> tensor<36x5x2xf32>
+    %15 = "tensor.collapse_shape"(%13) <{reassociation = [[0, 1], [2, 3, 4], [5]]}> : (tensor<6x6x2x2x2x5xf32>) -> tensor<36x8x5xf32>
+    %16 = "tensor.empty"() : () -> tensor<36x8x2xf32>
+    %17 = "linalg.batch_matmul"(%15, %14, %16) <{indexing_maps = [#map, #map1, #map2], operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg4: f32, %arg5: f32, %arg6: f32):
+      %20 = "arith.mulf"(%arg4, %arg5) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %21 = "arith.addf"(%arg6, %20) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%21) : (f32) -> ()
+    }) : (tensor<36x8x5xf32>, tensor<36x5x2xf32>, tensor<36x8x2xf32>) -> tensor<36x8x2xf32>
+    %18 = "tensor.expand_shape"(%17) <{reassociation = [[0, 1], [2, 3, 4], [5]], static_output_shape = array<i64: 6, 6, 2, 2, 2, 2>}> : (tensor<36x8x2xf32>) -> tensor<6x6x2x2x2x2xf32>
+    %19 = "linalg.winograd_output_transform"(%18, %arg3) <{fmr = 1 : i32}> : (tensor<6x6x2x2x2x2xf32>, tensor<2x8x8x2xf32>) -> tensor<2x8x8x2xf32>
+    "func.return"(%19) : (tensor<2x8x8x2xf32>) -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["linalg.winograd_filter_transform"]}> : (!transform.any_op) -> !transform.any_op
+      %1 = "transform.structured.match"(%arg0) <{ops = ["linalg.winograd_input_transform"]}> : (!transform.any_op) -> !transform.any_op
+      %2:3 = "transform.structured.tile_using_for"(%1) <{scalable_sizes = array<i1: false, false, false, false, false, false>, static_sizes = array<i64: 0, 0, 1, 1, 0, 0>}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+      %3 = "transform.structured.match"(%arg0) <{ops = ["linalg.winograd_output_transform"]}> : (!transform.any_op) -> !transform.any_op
+      %4:3 = "transform.structured.tile_using_for"(%3) <{scalable_sizes = array<i1: false, false, false, false, false, false>, static_sizes = array<i64: 0, 0, 1, 1, 0, 0>}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+      %5 = "transform.structured.decompose_winograd_op"(%0) : (!transform.any_op) -> !transform.any_op
+      %6 = "transform.structured.match"(%2#0) <{ops = ["linalg.winograd_input_transform"]}> : (!transform.any_op) -> !transform.any_op
+      %7 = "transform.structured.decompose_winograd_op"(%6) : (!transform.any_op) -> !transform.any_op
+      %8 = "transform.structured.match"(%4#0) <{ops = ["linalg.winograd_output_transform"]}> : (!transform.any_op) -> !transform.any_op
+      %9 = "transform.structured.decompose_winograd_op"(%8) : (!transform.any_op) -> !transform.any_op
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_50 {
+            input: r#"module attributes {transform.with_named_sequence} {
+  transform.named_sequence @flatten(%arg1: !transform.any_op {transform.readonly}) {
+    %func = transform.structured.match ops{["func.func"]} in %arg1 : (!transform.any_op) -> !transform.any_op
+    transform.apply_patterns to %func {
+      transform.apply_patterns.vector.flatten_vector_transfer_ops
+    } : !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module attributes {transform.with_named_sequence} {
+  transform.named_sequence @flatten(%arg0: !transform.any_op {transform.readonly}) {
+    %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+    transform.apply_patterns to %0 {
+      transform.apply_patterns.vector.flatten_vector_transfer_ops
+    } : !transform.any_op
+    transform.yield 
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "flatten"}> ({
+  ^bb0(%arg0: !transform.any_op):
+    %0 = "transform.structured.match"(%arg0) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.any_op
+    "transform.apply_patterns"(%0) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+      "transform.apply_patterns.vector.flatten_vector_transfer_ops"() <{target_vector_bitwidth = 4294967295 : ui32}> : () -> ()
+    }) : (!transform.any_op) -> ()
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+}) {transform.with_named_sequence} : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_51 {
+            input: r#"func.func @select_single_i1_vector(%cond : i1) -> vector<1xi1> {
+  %true = arith.constant dense<true> : vector<1xi1>
+  %false = arith.constant dense<false> : vector<1xi1>
+  %select = arith.select %cond, %true, %false : i1, vector<1xi1>
+  return %select : vector<1xi1>
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%root : !transform.any_op {transform.readonly}) {
+    %func_op = transform.structured.match ops{["func.func"]} in %root : (!transform.any_op) -> !transform.op<"func.func">
+    transform.apply_patterns to %func_op {
+      transform.apply_patterns.vector.materialize_masks
+    } : !transform.op<"func.func">
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @select_single_i1_vector(%arg0: i1) -> vector<1xi1> {
+    %cst = arith.constant dense<true> : vector<1xi1>
+    %cst_0 = arith.constant dense<false> : vector<1xi1>
+    %0 = arith.select %arg0, %cst, %cst_0 : vector<1xi1>
+    return %0 : vector<1xi1>
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.op<"func.func">
+      transform.apply_patterns to %0 {
+        transform.apply_patterns.vector.materialize_masks
+      } : !transform.op<"func.func">
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i1) -> vector<1xi1>, sym_name = "select_single_i1_vector"}> ({
+  ^bb0(%arg1: i1):
+    %1 = "arith.constant"() <{value = dense<true> : vector<1xi1>}> : () -> vector<1xi1>
+    %2 = "arith.constant"() <{value = dense<false> : vector<1xi1>}> : () -> vector<1xi1>
+    %3 = "arith.select"(%arg1, %1, %2) : (i1, vector<1xi1>, vector<1xi1>) -> vector<1xi1>
+    "func.return"(%3) : (vector<1xi1>) -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.op<"func.func">
+      "transform.apply_patterns"(%0) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.vector.materialize_masks"() : () -> ()
+      }) : (!transform.op<"func.func">) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_52 {
+            input: r#"module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg1: !transform.any_op {transform.readonly}) {
+    %0 = transform.structured.match ops{["tensor.empty"]} in %arg1 : (!transform.any_op) -> !transform.any_op
+    %1 = transform.cast %0 : !transform.any_op to !transform.op<"tensor.empty">
+    transform.bufferization.empty_tensor_to_alloc_tensor %1 : (!transform.op<"tensor.empty">) -> !transform.op<"bufferization.alloc_tensor">
+    transform.yield
+  }
+}
+
+// Expect `bufferization.empty_tensor_to_alloc_tensor` to replace the tensor.empty.
+func.func @empty_to_tensor_alloc() -> tensor<2x2xf32> {
+  %0 = tensor.empty() : tensor<2x2xf32>
+  return %0 : tensor<2x2xf32>
+}
+"#,
+            custom: r#"module {
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["tensor.empty"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %1 = transform.cast %0 : !transform.any_op to !transform.op<"tensor.empty">
+      %2 = transform.bufferization.empty_tensor_to_alloc_tensor %1 : (!transform.op<"tensor.empty">) -> !transform.op<"bufferization.alloc_tensor">
+      transform.yield 
+    }
+  }
+  func.func @empty_to_tensor_alloc() -> tensor<2x2xf32> {
+    %0 = tensor.empty() : tensor<2x2xf32>
+    return %0 : tensor<2x2xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %1 = "transform.structured.match"(%arg0) <{ops = ["tensor.empty"]}> : (!transform.any_op) -> !transform.any_op
+      %2 = "transform.cast"(%1) : (!transform.any_op) -> !transform.op<"tensor.empty">
+      %3 = "transform.bufferization.empty_tensor_to_alloc_tensor"(%2) : (!transform.op<"tensor.empty">) -> !transform.op<"bufferization.alloc_tensor">
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+  "func.func"() <{function_type = () -> tensor<2x2xf32>, sym_name = "empty_to_tensor_alloc"}> ({
+    %0 = "tensor.empty"() : () -> tensor<2x2xf32>
+    "func.return"(%0) : (tensor<2x2xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_53 {
+            input: r#"/// The following cannot be lowered as the current lowering requires unrolling
+/// the leading dim.
+
+func.func @cannot_create_mask_2d_leading_scalable(%a: index) -> vector<[4]x4xi1> {
+  %c1 = arith.constant 1 : index
+  %mask = vector.create_mask %a, %c1 : vector<[4]x4xi1>
+  return %mask : vector<[4]x4xi1>
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%module_op: !transform.any_op {transform.readonly}) {
+    %f = transform.structured.match ops{["func.func"]} in %module_op
+      : (!transform.any_op) -> !transform.any_op
+
+    transform.apply_patterns to %f {
+      transform.apply_patterns.vector.lower_create_mask
+    } : !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @cannot_create_mask_2d_leading_scalable(%arg0: index) -> vector<[4]x4xi1> {
+    %c1 = arith.constant 1 : index
+    %0 = vector.create_mask %arg0, %c1 : vector<[4]x4xi1>
+    return %0 : vector<[4]x4xi1>
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      transform.apply_patterns to %0 {
+        transform.apply_patterns.vector.lower_create_mask
+      } : !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index) -> vector<[4]x4xi1>, sym_name = "cannot_create_mask_2d_leading_scalable"}> ({
+  ^bb0(%arg1: index):
+    %1 = "arith.constant"() <{value = 1 : index}> : () -> index
+    %2 = "vector.create_mask"(%arg1, %1) : (index, index) -> vector<[4]x4xi1>
+    "func.return"(%2) : (vector<[4]x4xi1>) -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.any_op
+      "transform.apply_patterns"(%0) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.vector.lower_create_mask"() : () -> ()
+      }) : (!transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_54 {
+            input: r#"func.func @set_anchor_layout_param(%arg0: memref<4096x4096xf16>) {
+  %0 = xegpu.create_nd_tdesc %arg0 : memref<4096x4096xf16> -> !xegpu.tensor_desc<256x32xf16>
+  %1 = xegpu.load_nd %0[0, 0]  : !xegpu.tensor_desc<256x32xf16> -> vector<256x32xf16>
+  return
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg1: !transform.any_op {transform.readonly}) {
+    %0 = transform.structured.match ops{["xegpu.load_nd"]} in %arg1 : (!transform.any_op) -> !transform.any_op
+    %layout0 = transform.param.constant 8 : i64 -> !transform.param<i64>
+    transform.xegpu.set_anchor_layout %0 index = 0 sg_layout = [%layout0, 4] sg_data = [32, 32] inst_data = [8, 16] : !transform.any_op, !transform.param<i64>
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @set_anchor_layout_param(%arg0: memref<4096x4096xf16>) {
+    %0 = xegpu.create_nd_tdesc %arg0 : memref<4096x4096xf16> -> !xegpu.tensor_desc<256x32xf16>
+    %1 = xegpu.load_nd %0[0, 0]  : !xegpu.tensor_desc<256x32xf16> -> vector<256x32xf16>
+    return
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["xegpu.load_nd"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %1 = transform.param.constant 8 : i64 -> !transform.param<i64>
+      transform.xegpu.set_anchor_layout %0 sg_layout = [%1, 4] sg_data = [32, 32] inst_data = [8, 16] : !transform.any_op, !transform.param<i64>
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<4096x4096xf16>) -> (), sym_name = "set_anchor_layout_param"}> ({
+  ^bb0(%arg1: memref<4096x4096xf16>):
+    %2 = "xegpu.create_nd_tdesc"(%arg1) <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (memref<4096x4096xf16>) -> !xegpu.tensor_desc<256x32xf16>
+    %3 = "xegpu.load_nd"(%2) <{const_offsets = array<i64: 0, 0>}> : (!xegpu.tensor_desc<256x32xf16>) -> vector<256x32xf16>
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["xegpu.load_nd"]}> : (!transform.any_op) -> !transform.any_op
+      %1 = "transform.param.constant"() <{value = 8 : i64}> : () -> !transform.param<i64>
+      "transform.xegpu.set_anchor_layout"(%0, %1) <{index = 0 : i64, operandSegmentSizes = array<i32: 1, 1, 0, 0>, static_inst_data = array<i64: 8, 16>, static_sg_data = array<i64: 32, 32>, static_sg_layout = array<i64: -9223372036854775808, 4>}> : (!transform.any_op, !transform.param<i64>) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_55 {
+            input: r#"!type = tensor<2048x2048xf32>
+func.func @expect_no_fold_when_dominated_dest_is_block_arg(
+    %lhs: !type, %rhs: !type, %dest: !type, %other: !type) -> !type {
+  %0 = linalg.matmul ins(%lhs, %rhs : !type, !type) outs(%dest : !type) -> !type
+  %1 = tensor.empty() : !type
+  %2 = linalg.add ins(%0, %other : !type, !type) outs(%1 : !type) -> !type
+  return %2 : !type
+}
+
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg1: !transform.any_op {transform.readonly}) {
+    %func = transform.structured.match ops{["func.func"]} in %arg1 : (!transform.any_op) -> !transform.any_op
+    transform.apply_patterns to %func {
+      transform.apply_patterns.linalg.fold_add_into_dest
+    } : !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @expect_no_fold_when_dominated_dest_is_block_arg(%arg0: tensor<2048x2048xf32>, %arg1: tensor<2048x2048xf32>, %arg2: tensor<2048x2048xf32>, %arg3: tensor<2048x2048xf32>) -> tensor<2048x2048xf32> {
+    %0 = linalg.matmul ins(%arg0, %arg1 : tensor<2048x2048xf32>, tensor<2048x2048xf32>) outs(%arg2 : tensor<2048x2048xf32>) -> tensor<2048x2048xf32>
+    %1 = tensor.empty() : tensor<2048x2048xf32>
+    %2 = linalg.add ins(%0, %arg3 : tensor<2048x2048xf32>, tensor<2048x2048xf32>) outs(%1 : tensor<2048x2048xf32>) -> tensor<2048x2048xf32>
+    return %2 : tensor<2048x2048xf32>
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      transform.apply_patterns to %0 {
+        transform.apply_patterns.linalg.fold_add_into_dest
+      } : !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2) -> (d0, d2)>
+#map1 = affine_map<(d0, d1, d2) -> (d2, d1)>
+#map2 = affine_map<(d0, d1, d2) -> (d0, d1)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<2048x2048xf32>, tensor<2048x2048xf32>, tensor<2048x2048xf32>, tensor<2048x2048xf32>) -> tensor<2048x2048xf32>, sym_name = "expect_no_fold_when_dominated_dest_is_block_arg"}> ({
+  ^bb0(%arg1: tensor<2048x2048xf32>, %arg2: tensor<2048x2048xf32>, %arg3: tensor<2048x2048xf32>, %arg4: tensor<2048x2048xf32>):
+    %1 = "linalg.matmul"(%arg1, %arg2, %arg3) <{indexing_maps = [#map, #map1, #map2], operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg8: f32, %arg9: f32, %arg10: f32):
+      %5 = "arith.mulf"(%arg8, %arg9) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %6 = "arith.addf"(%arg10, %5) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%6) : (f32) -> ()
+    }) : (tensor<2048x2048xf32>, tensor<2048x2048xf32>, tensor<2048x2048xf32>) -> tensor<2048x2048xf32>
+    %2 = "tensor.empty"() : () -> tensor<2048x2048xf32>
+    %3 = "linalg.add"(%1, %arg4, %2) <{operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg5: f32, %arg6: f32, %arg7: f32):
+      %4 = "arith.addf"(%arg5, %arg6) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%4) : (f32) -> ()
+    }) : (tensor<2048x2048xf32>, tensor<2048x2048xf32>, tensor<2048x2048xf32>) -> tensor<2048x2048xf32>
+    "func.return"(%3) : (tensor<2048x2048xf32>) -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.any_op
+      "transform.apply_patterns"(%0) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.linalg.fold_add_into_dest"() : () -> ()
+      }) : (!transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_56 {
+            input: r#"func.func @matmul_split(%A : tensor<16x256xf32>, %B: tensor<256x32xf32>, %C: tensor<16x32xf32>) -> tensor<16x32xf32> {
+  %0 = linalg.matmul ins(%A, %B: tensor<16x256xf32>, tensor<256x32xf32>)
+                    outs(%C: tensor<16x32xf32>) -> tensor<16x32xf32>
+  return %0: tensor<16x32xf32>
+}
+
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg1: !transform.any_op {transform.readonly}) {
+    %0 = transform.structured.match ops{["linalg.matmul"]} in %arg1 : (!transform.any_op) -> !transform.any_op
+    %1:4 = transform.structured.split_reduction %0 { split_factor = 4, insert_split_dimension = 2}
+      : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op)
+      transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @matmul_split(%arg0: tensor<16x256xf32>, %arg1: tensor<256x32xf32>, %arg2: tensor<16x32xf32>) -> tensor<16x32xf32> {
+    %0 = linalg.matmul ins(%arg0, %arg1 : tensor<16x256xf32>, tensor<256x32xf32>) outs(%arg2 : tensor<16x32xf32>) -> tensor<16x32xf32>
+    return %0 : tensor<16x32xf32>
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["linalg.matmul"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %init_or_alloc_op, %fill_op, %split_linalg_op, %combining_linalg_op = transform.structured.split_reduction %0 {insert_split_dimension = 2 : i64, split_factor = 4 : i64} : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op)
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2) -> (d0, d2)>
+#map1 = affine_map<(d0, d1, d2) -> (d2, d1)>
+#map2 = affine_map<(d0, d1, d2) -> (d0, d1)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<16x256xf32>, tensor<256x32xf32>, tensor<16x32xf32>) -> tensor<16x32xf32>, sym_name = "matmul_split"}> ({
+  ^bb0(%arg1: tensor<16x256xf32>, %arg2: tensor<256x32xf32>, %arg3: tensor<16x32xf32>):
+    %2 = "linalg.matmul"(%arg1, %arg2, %arg3) <{indexing_maps = [#map, #map1, #map2], operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg4: f32, %arg5: f32, %arg6: f32):
+      %3 = "arith.mulf"(%arg4, %arg5) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %4 = "arith.addf"(%arg6, %3) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%4) : (f32) -> ()
+    }) : (tensor<16x256xf32>, tensor<256x32xf32>, tensor<16x32xf32>) -> tensor<16x32xf32>
+    "func.return"(%2) : (tensor<16x32xf32>) -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["linalg.matmul"]}> : (!transform.any_op) -> !transform.any_op
+      %1:4 = "transform.structured.split_reduction"(%0) <{insert_split_dimension = 2 : i64, split_factor = 4 : i64}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op)
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_57 {
+            input: r#"func.func @negative_no_infinite_looping(%arg0: memref<16x16xf32>, %arg1: vector<8xf32>) -> vector<8xf32> {
+  %c0 = arith.constant 0 : index
+  %c8 = arith.constant 8 : index
+  %0 = vector.load %arg0[%c0, %c0] : memref<16x16xf32>, vector<8xf32>
+  %1 = vector.load %arg0[%c0, %c8] : memref<16x16xf32>, vector<8xf32>
+  %2 = vector.fma %0, %1, %arg1 : vector<8xf32>
+  return %2: vector<8xf32>
+}
+
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+    %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+    transform.apply_patterns to %0 {
+      transform.apply_patterns.x86.sink_vector_producer_ops
+    } : !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @negative_no_infinite_looping(%arg0: memref<16x16xf32>, %arg1: vector<8xf32>) -> vector<8xf32> {
+    %c0 = arith.constant 0 : index
+    %c8 = arith.constant 8 : index
+    %0 = vector.load %arg0[%c0, %c0] : memref<16x16xf32>, vector<8xf32>
+    %1 = vector.load %arg0[%c0, %c8] : memref<16x16xf32>, vector<8xf32>
+    %2 = vector.fma %0, %1, %arg1 : vector<8xf32>
+    return %2 : vector<8xf32>
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      transform.apply_patterns to %0 {
+        transform.apply_patterns.x86.sink_vector_producer_ops
+      } : !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<16x16xf32>, vector<8xf32>) -> vector<8xf32>, sym_name = "negative_no_infinite_looping"}> ({
+  ^bb0(%arg1: memref<16x16xf32>, %arg2: vector<8xf32>):
+    %1 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %2 = "arith.constant"() <{value = 8 : index}> : () -> index
+    %3 = "vector.load"(%arg1, %1, %1) : (memref<16x16xf32>, index, index) -> vector<8xf32>
+    %4 = "vector.load"(%arg1, %1, %2) : (memref<16x16xf32>, index, index) -> vector<8xf32>
+    %5 = "vector.fma"(%3, %4, %arg2) : (vector<8xf32>, vector<8xf32>, vector<8xf32>) -> vector<8xf32>
+    "func.return"(%5) : (vector<8xf32>) -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.any_op
+      "transform.apply_patterns"(%0) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.x86.sink_vector_producer_ops"() : () -> ()
+      }) : (!transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_58 {
+            input: r#"func.func @matmul_tile_parallel(
+  %A: tensor<?x?xf32>, %B: tensor<?x?xf32>, %out: tensor<?x?xf32>) -> tensor<?x?xf32> {
+  %matmul = linalg.matmul ins(%A, %B: tensor<?x?xf32>, tensor<?x?xf32>)
+                     outs(%out: tensor<?x?xf32>) -> tensor<?x?xf32>
+  return %matmul : tensor<?x?xf32>
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg1: !transform.any_op {transform.readonly}) {
+    %0 = transform.structured.match ops{["linalg.matmul"]} in %arg1 : (!transform.any_op) -> !transform.any_op
+    %1, %2, %3, %loop = transform.structured.tile_reduction_using_forall %0
+      by num_threads = [0, 0, 5] : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op)
+      transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @matmul_tile_parallel(%arg0: tensor<?x?xf32>, %arg1: tensor<?x?xf32>, %arg2: tensor<?x?xf32>) -> tensor<?x?xf32> {
+    %0 = linalg.matmul ins(%arg0, %arg1 : tensor<?x?xf32>, tensor<?x?xf32>) outs(%arg2 : tensor<?x?xf32>) -> tensor<?x?xf32>
+    return %0 : tensor<?x?xf32>
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["linalg.matmul"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %fill_op, %split_op, %combining_op, %forall_op = transform.structured.tile_reduction_using_forall %0 by num_threads = [0, 0, 5] : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op)
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2) -> (d0, d2)>
+#map1 = affine_map<(d0, d1, d2) -> (d2, d1)>
+#map2 = affine_map<(d0, d1, d2) -> (d0, d1)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<?x?xf32>, tensor<?x?xf32>, tensor<?x?xf32>) -> tensor<?x?xf32>, sym_name = "matmul_tile_parallel"}> ({
+  ^bb0(%arg1: tensor<?x?xf32>, %arg2: tensor<?x?xf32>, %arg3: tensor<?x?xf32>):
+    %2 = "linalg.matmul"(%arg1, %arg2, %arg3) <{indexing_maps = [#map, #map1, #map2], operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg4: f32, %arg5: f32, %arg6: f32):
+      %3 = "arith.mulf"(%arg4, %arg5) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %4 = "arith.addf"(%arg6, %3) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%4) : (f32) -> ()
+    }) : (tensor<?x?xf32>, tensor<?x?xf32>, tensor<?x?xf32>) -> tensor<?x?xf32>
+    "func.return"(%2) : (tensor<?x?xf32>) -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["linalg.matmul"]}> : (!transform.any_op) -> !transform.any_op
+      %1:4 = "transform.structured.tile_reduction_using_forall"(%0) <{num_threads = array<i64: 0, 0, 5>, reduction_dims = [], tile_sizes = array<i64>}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op)
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_59 {
+            input: r#"func.func @set_gpu_launch_threads_param(%arg0: memref<4096x4096xf16>) {
+  %c1 = arith.constant 1 : index
+  %c16 = arith.constant 16 : index
+  gpu.launch blocks(%arg3, %arg4, %arg5) in (%arg9 = %c16, %arg10 = %c16, %arg11 = %c1) threads(%arg6, %arg7, %arg8) in (%arg12 = %c1, %arg13 = %c1, %arg14 = %c1) {
+    gpu.terminator
+  }
+  return
+}
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg1: !transform.any_op {transform.readonly}) {
+    %0 = transform.structured.match ops{["gpu.launch"]} in %arg1 : (!transform.any_op) -> !transform.any_op
+    %th1 = transform.param.constant 4 : i64 -> !transform.param<i64>
+    transform.xegpu.set_gpu_launch_threads %0 threads = [8, %th1, 1] : !transform.any_op, !transform.param<i64>
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @set_gpu_launch_threads_param(%arg0: memref<4096x4096xf16>) {
+    %c1 = arith.constant 1 : index
+    %c16 = arith.constant 16 : index
+    gpu.launch blocks(%arg1, %arg2, %arg3) in (%arg7 = %c16, %arg8 = %c16, %arg9 = %c1) threads(%arg4, %arg5, %arg6) in (%arg10 = %c1, %arg11 = %c1, %arg12 = %c1) {
+      gpu.terminator
+    }
+    return
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["gpu.launch"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %1 = transform.param.constant 4 : i64 -> !transform.param<i64>
+      transform.xegpu.set_gpu_launch_threads %0 threads = [8, %1, 1] : !transform.any_op, !transform.param<i64>
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<4096x4096xf16>) -> (), sym_name = "set_gpu_launch_threads_param"}> ({
+  ^bb0(%arg1: memref<4096x4096xf16>):
+    %2 = "arith.constant"() <{value = 1 : index}> : () -> index
+    %3 = "arith.constant"() <{value = 16 : index}> : () -> index
+    "gpu.launch"(%3, %3, %2, %2, %2, %2) <{operandSegmentSizes = array<i32: 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0>}> ({
+    ^bb0(%arg2: index, %arg3: index, %arg4: index, %arg5: index, %arg6: index, %arg7: index, %arg8: index, %arg9: index, %arg10: index, %arg11: index, %arg12: index, %arg13: index):
+      "gpu.terminator"() : () -> ()
+    }) : (index, index, index, index, index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["gpu.launch"]}> : (!transform.any_op) -> !transform.any_op
+      %1 = "transform.param.constant"() <{value = 4 : i64}> : () -> !transform.param<i64>
+      "transform.xegpu.set_gpu_launch_threads"(%0, %1) <{static_threads = array<i64: 8, -9223372036854775808, 1>}> : (!transform.any_op, !transform.param<i64>) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_60 {
+            input: r#"func.func @insert_slice_to_copy(
+    %I : tensor<2x3xf32>, %O : tensor<?x?xf32>,
+    %off0 : index, %off1 : index,
+    %sz0 : index, %sz1 : index,
+    %st0 : index, %st1 : index) -> tensor<?x?xf32> {
+
+
+  %0 = tensor.insert_slice %I into %O[%off0, %off1] [2, 3] [%st0, %st1]
+    : tensor<2x3xf32> into tensor<?x?xf32>
+  return %0 : tensor<?x?xf32>
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg1: !transform.any_op {transform.readonly}) {
+    %0 = transform.structured.match ops{["tensor.insert_slice"]} in %arg1 : (!transform.any_op) -> !transform.any_op
+    %1 = transform.structured.insert_slice_to_copy %0 : (!transform.any_op) -> !transform.any_op
+    transform.cast %1 : !transform.any_op to !transform.op<"linalg.copy">
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @insert_slice_to_copy(%arg0: tensor<2x3xf32>, %arg1: tensor<?x?xf32>, %arg2: index, %arg3: index, %arg4: index, %arg5: index, %arg6: index, %arg7: index) -> tensor<?x?xf32> {
+    %inserted_slice = tensor.insert_slice %arg0 into %arg1[%arg2, %arg3] [2, 3] [%arg6, %arg7] : tensor<2x3xf32> into tensor<?x?xf32>
+    return %inserted_slice : tensor<?x?xf32>
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["tensor.insert_slice"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %1 = transform.structured.insert_slice_to_copy %0 : (!transform.any_op) -> !transform.any_op
+      %2 = transform.cast %1 : !transform.any_op to !transform.op<"linalg.copy">
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<2x3xf32>, tensor<?x?xf32>, index, index, index, index, index, index) -> tensor<?x?xf32>, sym_name = "insert_slice_to_copy"}> ({
+  ^bb0(%arg1: tensor<2x3xf32>, %arg2: tensor<?x?xf32>, %arg3: index, %arg4: index, %arg5: index, %arg6: index, %arg7: index, %arg8: index):
+    %3 = "tensor.insert_slice"(%arg1, %arg2, %arg3, %arg4, %arg7, %arg8) <{operandSegmentSizes = array<i32: 1, 1, 2, 0, 2>, static_offsets = array<i64: -9223372036854775808, -9223372036854775808>, static_sizes = array<i64: 2, 3>, static_strides = array<i64: -9223372036854775808, -9223372036854775808>}> : (tensor<2x3xf32>, tensor<?x?xf32>, index, index, index, index) -> tensor<?x?xf32>
+    "func.return"(%3) : (tensor<?x?xf32>) -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["tensor.insert_slice"]}> : (!transform.any_op) -> !transform.any_op
+      %1 = "transform.structured.insert_slice_to_copy"(%0) : (!transform.any_op) -> !transform.any_op
+      %2 = "transform.cast"(%1) : (!transform.any_op) -> !transform.op<"linalg.copy">
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_61 {
+            input: r#"func.func @gemm_private(%a : memref<?x?xf32>, %b : memref<?x?xf32>, %c : memref<?x?xf32>)
+{
+   linalg.matmul ins(%a, %b: memref<?x?xf32>, memref<?x?xf32>)
+               outs(%c: memref<?x?xf32>)
+   return
+}
+
+
+
+
+
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg1: !transform.any_op {transform.readonly}) {
+    %0 = transform.structured.match ops{["linalg.matmul"]} in %arg1 : (!transform.any_op) -> !transform.any_op
+    %1, %loops:3 = transform.structured.tile_using_for %0 tile_sizes [16, 16, 16] : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op)
+    %2 = transform.structured.promote %1 { operands_to_promote = [0, 1], mapping = [#gpu.memory_space<private>] } : (!transform.any_op) -> !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @gemm_private(%arg0: memref<?x?xf32>, %arg1: memref<?x?xf32>, %arg2: memref<?x?xf32>) {
+    linalg.matmul ins(%arg0, %arg1 : memref<?x?xf32>, memref<?x?xf32>) outs(%arg2 : memref<?x?xf32>)
+    return
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["linalg.matmul"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %tiled_linalg_op, %loops:3 = transform.structured.tile_using_for %0 tile_sizes [16, 16, 16] : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op)
+      %1 = transform.structured.promote %tiled_linalg_op {mapping = [#gpu.memory_space<private>], operands_to_promote = [0, 1]} : (!transform.any_op) -> !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2) -> (d0, d2)>
+#map1 = affine_map<(d0, d1, d2) -> (d2, d1)>
+#map2 = affine_map<(d0, d1, d2) -> (d0, d1)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (memref<?x?xf32>, memref<?x?xf32>, memref<?x?xf32>) -> (), sym_name = "gemm_private"}> ({
+  ^bb0(%arg1: memref<?x?xf32>, %arg2: memref<?x?xf32>, %arg3: memref<?x?xf32>):
+    "linalg.matmul"(%arg1, %arg2, %arg3) <{indexing_maps = [#map, #map1, #map2], operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg4: f32, %arg5: f32, %arg6: f32):
+      %3 = "arith.mulf"(%arg4, %arg5) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %4 = "arith.addf"(%arg6, %3) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%4) : (f32) -> ()
+    }) : (memref<?x?xf32>, memref<?x?xf32>, memref<?x?xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["linalg.matmul"]}> : (!transform.any_op) -> !transform.any_op
+      %1:4 = "transform.structured.tile_using_for"(%0) <{scalable_sizes = array<i1: false, false, false>, static_sizes = array<i64: 16, 16, 16>}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op)
+      %2 = "transform.structured.promote"(%1#0) <{mapping = [#gpu.memory_space<private>], operands_to_promote = [0, 1], use_full_tile_buffers = []}> : (!transform.any_op) -> !transform.any_op
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_62 {
+            input: r#"module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%root : !transform.any_op {transform.readonly}) {
+    %func_op = transform.structured.match ops{["func.func"]} in %root : (!transform.any_op) -> !transform.op<"func.func">
+    transform.apply_patterns to %func_op {
+      transform.apply_patterns.tensor.rewrite_as_constant aggressive
+    } : !transform.op<"func.func">
+    transform.yield
+  }
+}
+
+func.func @pad_aggressive_fold() -> (tensor<?x?xi32>, tensor<2x2xi32>) {
+  %init = arith.constant dense<7> : tensor<2x2xi32>
+  %pad_value = arith.constant 0 : i32
+
+  %c1 = arith.constant 1 : index
+
+  %0 = tensor.pad %init low[%c1, %c1] high[%c1, %c1] {
+    ^bb0(%arg1: index, %arg2: index):
+      tensor.yield %pad_value : i32
+  } : tensor<2x2xi32> to tensor<?x?xi32>
+
+  return %0, %init : tensor<?x?xi32>, tensor<2x2xi32>
+}
+"#,
+            custom: r#"module {
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.op<"func.func">
+      transform.apply_patterns to %0 {
+        transform.apply_patterns.tensor.rewrite_as_constant aggressive
+      } : !transform.op<"func.func">
+      transform.yield 
+    }
+  }
+  func.func @pad_aggressive_fold() -> (tensor<?x?xi32>, tensor<2x2xi32>) {
+    %cst = arith.constant dense<7> : tensor<2x2xi32>
+    %c0_i32 = arith.constant 0 : i32
+    %c1 = arith.constant 1 : index
+    %padded = tensor.pad %cst low[%c1, %c1] high[%c1, %c1] {
+    ^bb0(%arg0: index, %arg1: index):
+      tensor.yield %c0_i32 : i32
+    } : tensor<2x2xi32> to tensor<?x?xi32>
+    return %padded, %cst : tensor<?x?xi32>, tensor<2x2xi32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg2: !transform.any_op):
+      %4 = "transform.structured.match"(%arg2) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.op<"func.func">
+      "transform.apply_patterns"(%4) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.tensor.rewrite_as_constant"() <{aggressive}> : () -> ()
+      }) : (!transform.op<"func.func">) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+  "func.func"() <{function_type = () -> (tensor<?x?xi32>, tensor<2x2xi32>), sym_name = "pad_aggressive_fold"}> ({
+    %0 = "arith.constant"() <{value = dense<7> : tensor<2x2xi32>}> : () -> tensor<2x2xi32>
+    %1 = "arith.constant"() <{value = 0 : i32}> : () -> i32
+    %2 = "arith.constant"() <{value = 1 : index}> : () -> index
+    %3 = "tensor.pad"(%0, %2, %2, %2, %2) <{operandSegmentSizes = array<i32: 1, 2, 2>, static_high = array<i64: -9223372036854775808, -9223372036854775808>, static_low = array<i64: -9223372036854775808, -9223372036854775808>}> ({
+    ^bb0(%arg0: index, %arg1: index):
+      "tensor.yield"(%1) : (i32) -> ()
+    }) : (tensor<2x2xi32>, index, index, index, index) -> tensor<?x?xi32>
+    "func.return"(%3, %0) : (tensor<?x?xi32>, tensor<2x2xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_63 {
+            input: r#"module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%module_op: !transform.any_op {transform.readonly}) {
+    %func = transform.structured.match ops{["func.func"]} in %module_op : (!transform.any_op) -> !transform.any_op
+    transform.apply_patterns to %func {
+      transform.apply_patterns.gpu.gpu_shuffle_to_amdgpu chipset = "gfx950"
+    } : !transform.any_op
+    transform.yield
+  }
+}
+
+func.func @gpu_shuffle_swizzle(%arg0: i32) -> (i32, i1) {
+  %width = arith.constant 64 : i32
+  %offset = arith.constant 23 : i32
+  %shfl, %pred = gpu.shuffle xor %arg0, %offset, %width : i32
+  func.return %shfl, %pred : i32, i1
+}
+
+func.func @gpu_shuffle_permlane_swap(%arg0: i32) -> (i32, i1) {
+  %width = arith.constant 64 : i32
+  %offset = arith.constant 32 : i32
+  %shfl, %pred = gpu.shuffle xor %arg0, %offset, %width : i32
+  func.return %shfl, %pred : i32, i1
+}
+"#,
+            custom: r#"module {
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      transform.apply_patterns to %0 {
+        transform.apply_patterns.gpu.gpu_shuffle_to_amdgpu chipset = "gfx950"
+      } : !transform.any_op
+      transform.yield 
+    }
+  }
+  func.func @gpu_shuffle_swizzle(%arg0: i32) -> (i32, i1) {
+    %c64_i32 = arith.constant 64 : i32
+    %c23_i32 = arith.constant 23 : i32
+    %shuffleResult, %valid = gpu.shuffle xor %arg0, %c23_i32, %c64_i32 : i32
+    return %shuffleResult, %valid : i32, i1
+  }
+  func.func @gpu_shuffle_permlane_swap(%arg0: i32) -> (i32, i1) {
+    %c64_i32 = arith.constant 64 : i32
+    %c32_i32 = arith.constant 32 : i32
+    %shuffleResult, %valid = gpu.shuffle xor %arg0, %c32_i32, %c64_i32 : i32
+    return %shuffleResult, %valid : i32, i1
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg2: !transform.any_op):
+      %6 = "transform.structured.match"(%arg2) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.any_op
+      "transform.apply_patterns"(%6) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.gpu.gpu_shuffle_to_amdgpu"() <{chipset = "gfx950"}> : () -> ()
+      }) : (!transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+  "func.func"() <{function_type = (i32) -> (i32, i1), sym_name = "gpu_shuffle_swizzle"}> ({
+  ^bb0(%arg1: i32):
+    %3 = "arith.constant"() <{value = 64 : i32}> : () -> i32
+    %4 = "arith.constant"() <{value = 23 : i32}> : () -> i32
+    %5:2 = "gpu.shuffle"(%arg1, %4, %3) <{mode = #gpu<shuffle_mode xor>}> : (i32, i32, i32) -> (i32, i1)
+    "func.return"(%5#0, %5#1) : (i32, i1) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (i32) -> (i32, i1), sym_name = "gpu_shuffle_permlane_swap"}> ({
+  ^bb0(%arg0: i32):
+    %0 = "arith.constant"() <{value = 64 : i32}> : () -> i32
+    %1 = "arith.constant"() <{value = 32 : i32}> : () -> i32
+    %2:2 = "gpu.shuffle"(%arg0, %1, %0) <{mode = #gpu<shuffle_mode xor>}> : (i32, i32, i32) -> (i32, i1)
+    "func.return"(%2#0, %2#1) : (i32, i1) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_64 {
+            input: r#"module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%root : !transform.any_op {transform.readonly}) {
+    %func_op = transform.structured.match ops{["func.func"]} in %root : (!transform.any_op) -> !transform.op<"func.func">
+    transform.apply_patterns to %func_op {
+      transform.apply_patterns.tensor.fold_tensor_empty
+          {fold_single_use_only = true}
+    } : !transform.op<"func.func">
+    transform.yield
+  }
+}
+
+func.func @double_use_of_tensor_empty(%arg0: index, %arg1: index)
+    -> (tensor<5x?x20xf32>, tensor<5x?x20xf32>)
+{
+  %0 = tensor.empty(%arg0) : tensor<?x10x40xf32>
+  %1 = tensor.extract_slice %0[0, 0, 0] [5, %arg1, 20] [1, 1, 1]
+    : tensor<?x10x40xf32> to tensor<5x?x20xf32>
+  %2 = tensor.extract_slice %0[1, 1, 1] [5, %arg1, 20] [1, 1, 1]
+    : tensor<?x10x40xf32> to tensor<5x?x20xf32>
+  return %1, %2 : tensor<5x?x20xf32>, tensor<5x?x20xf32>
+}
+"#,
+            custom: r#"module {
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.op<"func.func">
+      transform.apply_patterns to %0 {
+        transform.apply_patterns.tensor.fold_tensor_empty {fold_single_use_only = true}
+      } : !transform.op<"func.func">
+      transform.yield 
+    }
+  }
+  func.func @double_use_of_tensor_empty(%arg0: index, %arg1: index) -> (tensor<5x?x20xf32>, tensor<5x?x20xf32>) {
+    %0 = tensor.empty(%arg0) : tensor<?x10x40xf32>
+    %extracted_slice = tensor.extract_slice %0[0, 0, 0] [5, %arg1, 20] [1, 1, 1] : tensor<?x10x40xf32> to tensor<5x?x20xf32>
+    %extracted_slice_0 = tensor.extract_slice %0[1, 1, 1] [5, %arg1, 20] [1, 1, 1] : tensor<?x10x40xf32> to tensor<5x?x20xf32>
+    return %extracted_slice, %extracted_slice_0 : tensor<5x?x20xf32>, tensor<5x?x20xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg2: !transform.any_op):
+      %3 = "transform.structured.match"(%arg2) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.op<"func.func">
+      "transform.apply_patterns"(%3) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.tensor.fold_tensor_empty"() <{fold_single_use_only = true}> : () -> ()
+      }) : (!transform.op<"func.func">) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+  "func.func"() <{function_type = (index, index) -> (tensor<5x?x20xf32>, tensor<5x?x20xf32>), sym_name = "double_use_of_tensor_empty"}> ({
+  ^bb0(%arg0: index, %arg1: index):
+    %0 = "tensor.empty"(%arg0) : (index) -> tensor<?x10x40xf32>
+    %1 = "tensor.extract_slice"(%0, %arg1) <{operandSegmentSizes = array<i32: 1, 0, 1, 0>, static_offsets = array<i64: 0, 0, 0>, static_sizes = array<i64: 5, -9223372036854775808, 20>, static_strides = array<i64: 1, 1, 1>}> : (tensor<?x10x40xf32>, index) -> tensor<5x?x20xf32>
+    %2 = "tensor.extract_slice"(%0, %arg1) <{operandSegmentSizes = array<i32: 1, 0, 1, 0>, static_offsets = array<i64: 1, 1, 1>, static_sizes = array<i64: 5, -9223372036854775808, 20>, static_strides = array<i64: 1, 1, 1>}> : (tensor<?x10x40xf32>, index) -> tensor<5x?x20xf32>
+    "func.return"(%1, %2) : (tensor<5x?x20xf32>, tensor<5x?x20xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_65 {
+            input: r#"func.func @gemm(%arg0 : memref<?x?xf32>, %arg1 : memref<?x?xf32>,
+  %arg2 : memref<?x?xf32>, %arg3 : memref<?xf32>, %arg4 : memref<?xf32>) {
+  linalg.matmul ins(%arg0, %arg1 : memref<?x?xf32>, memref<?x?xf32>)
+      outs(%arg2 : memref<?x?xf32>)
+  linalg.matvec ins(%arg0, %arg3 : memref<?x?xf32>, memref<?xf32>)
+      outs(%arg4 : memref<?xf32>)
+  return
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg1 : !transform.any_op {transform.readonly}) {
+    %linalg_ops = transform.structured.match interface{TilingInterface} in %arg1
+      : (!transform.any_op) -> !transform.any_op
+    %0 = transform.structured.convert_to_loops %linalg_ops
+      : (!transform.any_op) -> (!transform.any_op)
+    %1:5 = transform.split_handle %0
+      : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op)
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @gemm(%arg0: memref<?x?xf32>, %arg1: memref<?x?xf32>, %arg2: memref<?x?xf32>, %arg3: memref<?xf32>, %arg4: memref<?xf32>) {
+    linalg.matmul ins(%arg0, %arg1 : memref<?x?xf32>, memref<?x?xf32>) outs(%arg2 : memref<?x?xf32>)
+    linalg.matvec ins(%arg0, %arg3 : memref<?x?xf32>, memref<?xf32>) outs(%arg4 : memref<?xf32>)
+    return
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match interface{TilingInterface} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %1 = transform.structured.convert_to_loops %0 : (!transform.any_op) -> !transform.any_op
+      %2:5 = transform.split_handle %1 : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op)
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2) -> (d0, d2)>
+#map1 = affine_map<(d0, d1, d2) -> (d2, d1)>
+#map2 = affine_map<(d0, d1, d2) -> (d0, d1)>
+#map3 = affine_map<(d0, d1) -> (d0, d1)>
+#map4 = affine_map<(d0, d1) -> (d1)>
+#map5 = affine_map<(d0, d1) -> (d0)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (memref<?x?xf32>, memref<?x?xf32>, memref<?x?xf32>, memref<?xf32>, memref<?xf32>) -> (), sym_name = "gemm"}> ({
+  ^bb0(%arg1: memref<?x?xf32>, %arg2: memref<?x?xf32>, %arg3: memref<?x?xf32>, %arg4: memref<?xf32>, %arg5: memref<?xf32>):
+    "linalg.matmul"(%arg1, %arg2, %arg3) <{indexing_maps = [#map, #map1, #map2], operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg9: f32, %arg10: f32, %arg11: f32):
+      %5 = "arith.mulf"(%arg9, %arg10) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %6 = "arith.addf"(%arg11, %5) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%6) : (f32) -> ()
+    }) : (memref<?x?xf32>, memref<?x?xf32>, memref<?x?xf32>) -> ()
+    "linalg.matvec"(%arg1, %arg4, %arg5) <{operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg6: f32, %arg7: f32, %arg8: f32):
+      %3 = "arith.mulf"(%arg6, %arg7) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %4 = "arith.addf"(%arg8, %3) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%4) : (f32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map3, #map4, #map5]} : (memref<?x?xf32>, memref<?xf32>, memref<?xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{interface = 1 : i32}> : (!transform.any_op) -> !transform.any_op
+      %1 = "transform.structured.convert_to_loops"(%0) : (!transform.any_op) -> !transform.any_op
+      %2:5 = "transform.split_handle"(%1) <{fail_on_payload_too_small = true, pass_through_empty_handle = true}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op)
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_66 {
+            input: r#"!vecA = vector<1x1xf32>
+!vecB = vector<1x64xf32>
+!vecC = vector<1x64xf32>
+#map = affine_map<(d0, d1, d2) -> (d0, d2)>
+#map1 = affine_map<(d0, d1, d2) -> (d2, d1)>
+#map2 = affine_map<(d0, d1, d2) -> (d0, d1)>
+func.func @negative_invalid_kind(
+  %arg0: !vecA, %arg1: !vecB, %arg2: !vecC) -> !vecC
+{
+  %0 = vector.contract {
+    indexing_maps = [#map, #map1, #map2],
+    iterator_types = ["parallel", "parallel", "reduction"],
+    kind = #vector.kind<mul>}
+    %arg0, %arg1, %arg2
+    : !vecA, !vecB into !vecC
+  return %0 : !vecC
+}
+
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg1: !transform.any_op {transform.readonly}) {
+    %func = transform.structured.match ops{["func.func"]} in %arg1 : (!transform.any_op) -> !transform.any_op
+    transform.apply_patterns to %func {
+      transform.apply_patterns.x86.vector_contract_to_fma
+    } : !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"#map = affine_map<(d0, d1, d2) -> (d0, d2)>
+#map1 = affine_map<(d0, d1, d2) -> (d2, d1)>
+#map2 = affine_map<(d0, d1, d2) -> (d0, d1)>
+module {
+  func.func @negative_invalid_kind(%arg0: vector<1x1xf32>, %arg1: vector<1x64xf32>, %arg2: vector<1x64xf32>) -> vector<1x64xf32> {
+    %0 = vector.contract {indexing_maps = [#map, #map1, #map2], iterator_types = ["parallel", "parallel", "reduction"], kind = #vector.kind<mul>} %arg0, %arg1, %arg2 : vector<1x1xf32>, vector<1x64xf32> into vector<1x64xf32>
+    return %0 : vector<1x64xf32>
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      transform.apply_patterns to %0 {
+        transform.apply_patterns.x86.vector_contract_to_fma
+      } : !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2) -> (d0, d2)>
+#map1 = affine_map<(d0, d1, d2) -> (d2, d1)>
+#map2 = affine_map<(d0, d1, d2) -> (d0, d1)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (vector<1x1xf32>, vector<1x64xf32>, vector<1x64xf32>) -> vector<1x64xf32>, sym_name = "negative_invalid_kind"}> ({
+  ^bb0(%arg1: vector<1x1xf32>, %arg2: vector<1x64xf32>, %arg3: vector<1x64xf32>):
+    %1 = "vector.contract"(%arg1, %arg2, %arg3) <{fastmath = #arith.fastmath<none>, indexing_maps = [#map, #map1, #map2], iterator_types = [#vector.iterator_type<parallel>, #vector.iterator_type<parallel>, #vector.iterator_type<reduction>], kind = #vector.kind<mul>}> : (vector<1x1xf32>, vector<1x64xf32>, vector<1x64xf32>) -> vector<1x64xf32>
+    "func.return"(%1) : (vector<1x64xf32>) -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.any_op
+      "transform.apply_patterns"(%0) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.x86.vector_contract_to_fma"() : () -> ()
+      }) : (!transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_67 {
+            input: r#"!vecA = vector<1x1x4xi8>
+!vecB = vector<1x8x4xi8>
+!vecC = vector<1x8xi32>
+#map = affine_map<(d4, d1, d2, d3) -> (d1, d3, d4)>
+#map1 = affine_map<(d4, d1, d2, d3) -> (d3, d2, d4)>
+#map2 = affine_map<(d4, d1, d2, d3) -> (d1, d2)>
+func.func @matmul_outer_product_to_int8dp(
+  %arg0: !vecA, %arg1: !vecB, %arg2: !vecC) -> !vecC
+{
+  %0 = vector.contract {
+    indexing_maps = [#map, #map1, #map2],
+    iterator_types = ["reduction", "parallel", "parallel", "reduction"],
+    kind = #vector.kind<add>}
+    %arg0, %arg1, %arg2
+    : !vecA, !vecB into !vecC
+  return %0 : !vecC
+}
+
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg1: !transform.any_op {transform.readonly}) {
+    %func = transform.structured.match ops{["func.func"]} in %arg1 : (!transform.any_op) -> !transform.any_op
+    transform.apply_patterns to %func {
+      transform.apply_patterns.x86.vector_contract_to_packed_type_dot_product
+    } : !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"#map = affine_map<(d0, d1, d2, d3) -> (d1, d3, d0)>
+#map1 = affine_map<(d0, d1, d2, d3) -> (d3, d2, d0)>
+#map2 = affine_map<(d0, d1, d2, d3) -> (d1, d2)>
+module {
+  func.func @matmul_outer_product_to_int8dp(%arg0: vector<1x1x4xi8>, %arg1: vector<1x8x4xi8>, %arg2: vector<1x8xi32>) -> vector<1x8xi32> {
+    %0 = vector.contract {indexing_maps = [#map, #map1, #map2], iterator_types = ["reduction", "parallel", "parallel", "reduction"], kind = #vector.kind<add>} %arg0, %arg1, %arg2 : vector<1x1x4xi8>, vector<1x8x4xi8> into vector<1x8xi32>
+    return %0 : vector<1x8xi32>
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      transform.apply_patterns to %0 {
+        transform.apply_patterns.x86.vector_contract_to_packed_type_dot_product
+      } : !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2, d3) -> (d1, d3, d0)>
+#map1 = affine_map<(d0, d1, d2, d3) -> (d3, d2, d0)>
+#map2 = affine_map<(d0, d1, d2, d3) -> (d1, d2)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (vector<1x1x4xi8>, vector<1x8x4xi8>, vector<1x8xi32>) -> vector<1x8xi32>, sym_name = "matmul_outer_product_to_int8dp"}> ({
+  ^bb0(%arg1: vector<1x1x4xi8>, %arg2: vector<1x8x4xi8>, %arg3: vector<1x8xi32>):
+    %1 = "vector.contract"(%arg1, %arg2, %arg3) <{fastmath = #arith.fastmath<none>, indexing_maps = [#map, #map1, #map2], iterator_types = [#vector.iterator_type<reduction>, #vector.iterator_type<parallel>, #vector.iterator_type<parallel>, #vector.iterator_type<reduction>], kind = #vector.kind<add>}> : (vector<1x1x4xi8>, vector<1x8x4xi8>, vector<1x8xi32>) -> vector<1x8xi32>
+    "func.return"(%1) : (vector<1x8xi32>) -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.any_op
+      "transform.apply_patterns"(%0) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.x86.vector_contract_to_packed_type_dot_product"() : () -> ()
+      }) : (!transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_68 {
+            input: r#"!vecA = vector<1x1x1x2xbf16>
+!vecB = vector<1x1x16x2xbf16>
+!vecC = vector<1x1x16xf32>
+#map = affine_map<(d0, d4, d1, d2, d3) -> (d0, d1, d3, d4)>
+#map1 = affine_map<(d0, d4, d1, d2, d3) -> (d0, d3, d2, d4)>
+#map2 = affine_map<(d0, d4, d1, d2, d3) -> (d0, d1, d2)>
+func.func @negative_no_memref_src(
+  %arg0: !vecA, %arg1: !vecB, %arg2: !vecC) -> !vecC
+{
+  %0 = vector.contract {
+    indexing_maps = [#map, #map1, #map2],
+    iterator_types = ["parallel", "reduction", "parallel", "parallel", "reduction"],
+    kind = #vector.kind<add>}
+    %arg0, %arg1, %arg2
+    : !vecA, !vecB into !vecC
+  return %0 : !vecC
+}
+
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg1: !transform.any_op {transform.readonly}) {
+    %func = transform.structured.match ops{["func.func"]} in %arg1 : (!transform.any_op) -> !transform.any_op
+    transform.apply_patterns to %func {
+      transform.apply_patterns.x86.vector_contract_bf16_to_fma
+    } : !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"#map = affine_map<(d0, d1, d2, d3, d4) -> (d0, d2, d4, d1)>
+#map1 = affine_map<(d0, d1, d2, d3, d4) -> (d0, d4, d3, d1)>
+#map2 = affine_map<(d0, d1, d2, d3, d4) -> (d0, d2, d3)>
+module {
+  func.func @negative_no_memref_src(%arg0: vector<1x1x1x2xbf16>, %arg1: vector<1x1x16x2xbf16>, %arg2: vector<1x1x16xf32>) -> vector<1x1x16xf32> {
+    %0 = vector.contract {indexing_maps = [#map, #map1, #map2], iterator_types = ["parallel", "reduction", "parallel", "parallel", "reduction"], kind = #vector.kind<add>} %arg0, %arg1, %arg2 : vector<1x1x1x2xbf16>, vector<1x1x16x2xbf16> into vector<1x1x16xf32>
+    return %0 : vector<1x1x16xf32>
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      transform.apply_patterns to %0 {
+        transform.apply_patterns.x86.vector_contract_bf16_to_fma
+      } : !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2, d3, d4) -> (d0, d2, d4, d1)>
+#map1 = affine_map<(d0, d1, d2, d3, d4) -> (d0, d4, d3, d1)>
+#map2 = affine_map<(d0, d1, d2, d3, d4) -> (d0, d2, d3)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (vector<1x1x1x2xbf16>, vector<1x1x16x2xbf16>, vector<1x1x16xf32>) -> vector<1x1x16xf32>, sym_name = "negative_no_memref_src"}> ({
+  ^bb0(%arg1: vector<1x1x1x2xbf16>, %arg2: vector<1x1x16x2xbf16>, %arg3: vector<1x1x16xf32>):
+    %1 = "vector.contract"(%arg1, %arg2, %arg3) <{fastmath = #arith.fastmath<none>, indexing_maps = [#map, #map1, #map2], iterator_types = [#vector.iterator_type<parallel>, #vector.iterator_type<reduction>, #vector.iterator_type<parallel>, #vector.iterator_type<parallel>, #vector.iterator_type<reduction>], kind = #vector.kind<add>}> : (vector<1x1x1x2xbf16>, vector<1x1x16x2xbf16>, vector<1x1x16xf32>) -> vector<1x1x16xf32>
+    "func.return"(%1) : (vector<1x1x16xf32>) -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.any_op
+      "transform.apply_patterns"(%0) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.x86.vector_contract_bf16_to_fma"() : () -> ()
+      }) : (!transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_69 {
+            input: r#"func.func @conv_2d_nhwc_fhwc(%arg0: tensor<1x16x16x4xf32>, %arg1: tensor<16x3x3x4xf32>, %arg2: tensor<1x14x14x16xf32>) -> tensor<1x14x14x16xf32> {
+    %0 = linalg.conv_2d_nhwc_fhwc
+      {dilations = dense<1> : tensor<2xi64>, strides = dense<1> : tensor<2xi64> }
+       ins(%arg0, %arg1: tensor<1x16x16x4xf32>, tensor<16x3x3x4xf32>)
+      outs(%arg2: tensor<1x14x14x16xf32>) -> tensor<1x14x14x16xf32>
+    return %0 : tensor<1x14x14x16xf32>
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg1: !transform.any_op {transform.readonly}) {
+    %0 = transform.structured.match ops{["linalg.conv_2d_nhwc_fhwc"]} in %arg1 : (!transform.any_op) -> !transform.any_op
+    %img2col_tensor_producer, %transformed = transform.structured.convert_conv2d_to_img2col %0 : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+    transform.print %img2col_tensor_producer {name = "tensor_producer"}: !transform.any_op
+    transform.print %transformed {name = "transformed"}: !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @conv_2d_nhwc_fhwc(%arg0: tensor<1x16x16x4xf32>, %arg1: tensor<16x3x3x4xf32>, %arg2: tensor<1x14x14x16xf32>) -> tensor<1x14x14x16xf32> {
+    %0 = linalg.conv_2d_nhwc_fhwc {dilations = dense<1> : tensor<2xi64>, strides = dense<1> : tensor<2xi64>} ins(%arg0, %arg1 : tensor<1x16x16x4xf32>, tensor<16x3x3x4xf32>) outs(%arg2 : tensor<1x14x14x16xf32>) -> tensor<1x14x14x16xf32>
+    return %0 : tensor<1x14x14x16xf32>
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["linalg.conv_2d_nhwc_fhwc"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %img2col_tensor, %transformed = transform.structured.convert_conv2d_to_img2col %0 : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+      transform.print %img2col_tensor {name = "tensor_producer"} : !transform.any_op
+      transform.print %transformed {name = "transformed"} : !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> (d0, d1 + d4, d2 + d5, d6)>
+#map1 = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> (d3, d4, d5, d6)>
+#map2 = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> (d0, d1, d2, d3)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<1x16x16x4xf32>, tensor<16x3x3x4xf32>, tensor<1x14x14x16xf32>) -> tensor<1x14x14x16xf32>, sym_name = "conv_2d_nhwc_fhwc"}> ({
+  ^bb0(%arg1: tensor<1x16x16x4xf32>, %arg2: tensor<16x3x3x4xf32>, %arg3: tensor<1x14x14x16xf32>):
+    %2 = "linalg.conv_2d_nhwc_fhwc"(%arg1, %arg2, %arg3) <{dilations = dense<1> : tensor<2xi64>, operandSegmentSizes = array<i32: 2, 1>, strides = dense<1> : tensor<2xi64>}> ({
+    ^bb0(%arg4: f32, %arg5: f32, %arg6: f32):
+      %3 = "arith.mulf"(%arg4, %arg5) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %4 = "arith.addf"(%arg6, %3) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%4) : (f32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2]} : (tensor<1x16x16x4xf32>, tensor<16x3x3x4xf32>, tensor<1x14x14x16xf32>) -> tensor<1x14x14x16xf32>
+    "func.return"(%2) : (tensor<1x14x14x16xf32>) -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["linalg.conv_2d_nhwc_fhwc"]}> : (!transform.any_op) -> !transform.any_op
+      %1:2 = "transform.structured.convert_conv2d_to_img2col"(%0) : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+      "transform.print"(%1#0) <{name = "tensor_producer"}> : (!transform.any_op) -> ()
+      "transform.print"(%1#1) <{name = "transformed"}> : (!transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_70 {
+            input: r#"func.func @fold_arith_extf_into_contract(%arg0: vector<64x64xf16>, %arg1: vector<64x64xf16>, %arg2: vector<64x64xf32>) -> vector<64x64xf32> {
+    %lhs_f32 = arith.extf %arg0 : vector<64x64xf16> to vector<64x64xf32>
+    %rhs_f32 = arith.extf %arg1 : vector<64x64xf16> to vector<64x64xf32>
+    %result = vector.contract {indexing_maps = [affine_map<(d0, d1, d2) -> (d0, d2)>, affine_map<(d0, d1, d2) -> (d2, d1)>, affine_map<(d0, d1, d2) -> (d0, d1)>], iterator_types = ["parallel", "parallel", "reduction"], kind = #vector.kind<add>} %lhs_f32, %rhs_f32, %arg2 : vector<64x64xf32>, vector<64x64xf32> into vector<64x64xf32>
+    return %result : vector<64x64xf32>
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%module_op: !transform.any_op {transform.readonly}) {
+    %func = transform.structured.match ops{["func.func"]} in %module_op : (!transform.any_op) -> !transform.any_op
+    transform.apply_patterns to %func {
+      transform.apply_patterns.vector.fold_arith_extension
+    } : !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"#map = affine_map<(d0, d1, d2) -> (d0, d2)>
+#map1 = affine_map<(d0, d1, d2) -> (d2, d1)>
+#map2 = affine_map<(d0, d1, d2) -> (d0, d1)>
+module {
+  func.func @fold_arith_extf_into_contract(%arg0: vector<64x64xf16>, %arg1: vector<64x64xf16>, %arg2: vector<64x64xf32>) -> vector<64x64xf32> {
+    %0 = arith.extf %arg0 : vector<64x64xf16> to vector<64x64xf32>
+    %1 = arith.extf %arg1 : vector<64x64xf16> to vector<64x64xf32>
+    %2 = vector.contract {indexing_maps = [#map, #map1, #map2], iterator_types = ["parallel", "parallel", "reduction"], kind = #vector.kind<add>} %0, %1, %arg2 : vector<64x64xf32>, vector<64x64xf32> into vector<64x64xf32>
+    return %2 : vector<64x64xf32>
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      transform.apply_patterns to %0 {
+        transform.apply_patterns.vector.fold_arith_extension
+      } : !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2) -> (d0, d2)>
+#map1 = affine_map<(d0, d1, d2) -> (d2, d1)>
+#map2 = affine_map<(d0, d1, d2) -> (d0, d1)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (vector<64x64xf16>, vector<64x64xf16>, vector<64x64xf32>) -> vector<64x64xf32>, sym_name = "fold_arith_extf_into_contract"}> ({
+  ^bb0(%arg1: vector<64x64xf16>, %arg2: vector<64x64xf16>, %arg3: vector<64x64xf32>):
+    %1 = "arith.extf"(%arg1) : (vector<64x64xf16>) -> vector<64x64xf32>
+    %2 = "arith.extf"(%arg2) : (vector<64x64xf16>) -> vector<64x64xf32>
+    %3 = "vector.contract"(%1, %2, %arg3) <{fastmath = #arith.fastmath<none>, indexing_maps = [#map, #map1, #map2], iterator_types = [#vector.iterator_type<parallel>, #vector.iterator_type<parallel>, #vector.iterator_type<reduction>], kind = #vector.kind<add>}> : (vector<64x64xf32>, vector<64x64xf32>, vector<64x64xf32>) -> vector<64x64xf32>
+    "func.return"(%3) : (vector<64x64xf32>) -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.any_op
+      "transform.apply_patterns"(%0) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.vector.fold_arith_extension"() : () -> ()
+      }) : (!transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_71 {
+            input: r#"func.func private @make_vector() -> tensor<12x13xf32>
+
+// The destination of tensor.insert_slice matches the result of tensor.pad -
+// not supported.
+
+
+func.func @pad_and_insert_slice_dest(
+    %arg0: tensor<1x5x6xf32>) -> tensor<1x12x13xf32> {
+  %c5 = arith.constant 5.0 : f32
+  %0 = tensor.pad %arg0 low[0, 0, 0] high[0, 7, 7] {
+    ^bb0(%arg2: index, %arg3: index, %arg4: index):
+      tensor.yield %c5 : f32
+  } : tensor<1x5x6xf32> to tensor<1x12x13xf32>
+  %1 = call @make_vector() : () -> tensor<12x13xf32>
+  %r = tensor.insert_slice %1 into %0[0, 0, 0][1, 12, 13][1, 1, 1] : tensor<12x13xf32> into tensor<1x12x13xf32>
+  return %r : tensor<1x12x13xf32>
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg1: !transform.any_op {transform.readonly}) {
+    %func_op = transform.structured.match ops{["func.func"]} in %arg1 : (!transform.any_op) -> !transform.op<"func.func">
+
+    transform.apply_patterns to %func_op {
+      transform.apply_patterns.linalg.pad_vectorization
+    } : !transform.op<"func.func">
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func private @make_vector() -> tensor<12x13xf32>
+  func.func @pad_and_insert_slice_dest(%arg0: tensor<1x5x6xf32>) -> tensor<1x12x13xf32> {
+    %cst = arith.constant 5.000000e+00 : f32
+    %padded = tensor.pad %arg0 low[0, 0, 0] high[0, 7, 7] {
+    ^bb0(%arg1: index, %arg2: index, %arg3: index):
+      tensor.yield %cst : f32
+    } : tensor<1x5x6xf32> to tensor<1x12x13xf32>
+    %0 = call @make_vector() : () -> tensor<12x13xf32>
+    %inserted_slice = tensor.insert_slice %0 into %padded[0, 0, 0] [1, 12, 13] [1, 1, 1] : tensor<12x13xf32> into tensor<1x12x13xf32>
+    return %inserted_slice : tensor<1x12x13xf32>
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.op<"func.func">
+      transform.apply_patterns to %0 {
+        transform.apply_patterns.linalg.pad_vectorization
+      } : !transform.op<"func.func">
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> tensor<12x13xf32>, sym_name = "make_vector", sym_visibility = "private"}> ({
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<1x5x6xf32>) -> tensor<1x12x13xf32>, sym_name = "pad_and_insert_slice_dest"}> ({
+  ^bb0(%arg1: tensor<1x5x6xf32>):
+    %1 = "arith.constant"() <{value = 5.000000e+00 : f32}> : () -> f32
+    %2 = "tensor.pad"(%arg1) <{operandSegmentSizes = array<i32: 1, 0, 0>, static_high = array<i64: 0, 7, 7>, static_low = array<i64: 0, 0, 0>}> ({
+    ^bb0(%arg2: index, %arg3: index, %arg4: index):
+      "tensor.yield"(%1) : (f32) -> ()
+    }) : (tensor<1x5x6xf32>) -> tensor<1x12x13xf32>
+    %3 = "func.call"() <{callee = @make_vector}> : () -> tensor<12x13xf32>
+    %4 = "tensor.insert_slice"(%3, %2) <{operandSegmentSizes = array<i32: 1, 1, 0, 0, 0>, static_offsets = array<i64: 0, 0, 0>, static_sizes = array<i64: 1, 12, 13>, static_strides = array<i64: 1, 1, 1>}> : (tensor<12x13xf32>, tensor<1x12x13xf32>) -> tensor<1x12x13xf32>
+    "func.return"(%4) : (tensor<1x12x13xf32>) -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.op<"func.func">
+      "transform.apply_patterns"(%0) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.linalg.pad_vectorization"() : () -> ()
+      }) : (!transform.op<"func.func">) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_72 {
+            input: r#"!type4d = memref<32x64x4x32xf32>
+
+func.func @saxpy4d(%x: !type4d, %y: !type4d, %alpha : f32) -> !type4d {
+  %c32 = arith.constant 32 : index
+  %c64 = arith.constant 64 : index
+  %c4 = arith.constant 4 : index
+  scf.forall (%i, %j) in (%c32, %c64) {
+    scf.forall (%k, %l) in (%c4, %c32) {
+      %4 = memref.load %x[%i, %j, %k, %l] : !type4d
+      %5 = memref.load %y[%i, %j, %k, %l] : !type4d
+      %6 = math.fma %alpha, %4, %5 : f32
+      memref.store %6, %y[%i, %j, %k, %l] : !type4d
+    }  { mapping = [#gpu.thread<y>, #gpu.thread<x>] }
+  }  { mapping = [#gpu.block<x>, #gpu.block<y>] }
+  return %y : !type4d
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+    %funcop = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+    %gpuLaunch = transform.gpu.map_forall_to_blocks %funcop { generate_gpu_launch } : (!transform.any_op) -> !transform.any_op
+    transform.gpu.map_nested_forall_to_threads %gpuLaunch block_dims = [32, 4, 1] : (!transform.any_op) -> !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @saxpy4d(%arg0: memref<32x64x4x32xf32>, %arg1: memref<32x64x4x32xf32>, %arg2: f32) -> memref<32x64x4x32xf32> {
+    %c32 = arith.constant 32 : index
+    %c64 = arith.constant 64 : index
+    %c4 = arith.constant 4 : index
+    scf.forall (%arg3, %arg4) in (%c32, %c64) {
+      scf.forall (%arg5, %arg6) in (%c4, %c32) {
+        %0 = memref.load %arg0[%arg3, %arg4, %arg5, %arg6] : memref<32x64x4x32xf32>
+        %1 = memref.load %arg1[%arg3, %arg4, %arg5, %arg6] : memref<32x64x4x32xf32>
+        %2 = math.fma %arg2, %0, %1 : f32
+        memref.store %2, %arg1[%arg3, %arg4, %arg5, %arg6] : memref<32x64x4x32xf32>
+      } {mapping = [#gpu.thread<y>, #gpu.thread<x>]}
+    } {mapping = [#gpu.block<x>, #gpu.block<y>]}
+    return %arg1 : memref<32x64x4x32xf32>
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %1 = transform.gpu.map_forall_to_blocks %0 generate_gpu_launch : (!transform.any_op) -> !transform.any_op
+      %2 = transform.gpu.map_nested_forall_to_threads %1 block_dims = [32, 4, 1] : (!transform.any_op) -> !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<32x64x4x32xf32>, memref<32x64x4x32xf32>, f32) -> memref<32x64x4x32xf32>, sym_name = "saxpy4d"}> ({
+  ^bb0(%arg1: memref<32x64x4x32xf32>, %arg2: memref<32x64x4x32xf32>, %arg3: f32):
+    %3 = "arith.constant"() <{value = 32 : index}> : () -> index
+    %4 = "arith.constant"() <{value = 64 : index}> : () -> index
+    %5 = "arith.constant"() <{value = 4 : index}> : () -> index
+    "scf.forall"(%3, %4) <{mapping = [#gpu.block<x>, #gpu.block<y>], operandSegmentSizes = array<i32: 0, 2, 0, 0>, staticLowerBound = array<i64: 0, 0>, staticStep = array<i64: 1, 1>, staticUpperBound = array<i64: -9223372036854775808, -9223372036854775808>}> ({
+    ^bb0(%arg4: index, %arg5: index):
+      "scf.forall"(%5, %3) <{mapping = [#gpu.thread<y>, #gpu.thread<x>], operandSegmentSizes = array<i32: 0, 2, 0, 0>, staticLowerBound = array<i64: 0, 0>, staticStep = array<i64: 1, 1>, staticUpperBound = array<i64: -9223372036854775808, -9223372036854775808>}> ({
+      ^bb0(%arg6: index, %arg7: index):
+        %6 = "memref.load"(%arg1, %arg4, %arg5, %arg6, %arg7) : (memref<32x64x4x32xf32>, index, index, index, index) -> f32
+        %7 = "memref.load"(%arg2, %arg4, %arg5, %arg6, %arg7) : (memref<32x64x4x32xf32>, index, index, index, index) -> f32
+        %8 = "math.fma"(%arg3, %6, %7) <{fastmath = #arith.fastmath<none>}> : (f32, f32, f32) -> f32
+        "memref.store"(%8, %arg2, %arg4, %arg5, %arg6, %arg7) : (f32, memref<32x64x4x32xf32>, index, index, index, index) -> ()
+        "scf.forall.in_parallel"() ({
+        ^bb0:
+        }) : () -> ()
+      }) : (index, index) -> ()
+      "scf.forall.in_parallel"() ({
+      ^bb0:
+      }) : () -> ()
+    }) : (index, index) -> ()
+    "func.return"(%arg2) : (memref<32x64x4x32xf32>) -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.any_op
+      %1 = "transform.gpu.map_forall_to_blocks"(%0) <{generate_gpu_launch}> : (!transform.any_op) -> !transform.any_op
+      %2 = "transform.gpu.map_nested_forall_to_threads"(%1) <{block_dims = array<i64: 32, 4, 1>, sync_after_distribute = true, warp_size = 32 : i64}> : (!transform.any_op) -> !transform.any_op
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_73 {
+            input: r#"func.func @vector_interleave_2d(%a: vector<2x3xi8>, %b: vector<2x3xi8>) -> vector<2x6xi8> {
+  %0 = vector.interleave %a, %b : vector<2x3xi8> -> vector<2x6xi8>
+  return %0 : vector<2x6xi8>
+}
+
+func.func @vector_interleave_2d_scalable(%a: vector<2x[8]xi16>, %b: vector<2x[8]xi16>) -> vector<2x[16]xi16> {
+  %0 = vector.interleave %a, %b : vector<2x[8]xi16> -> vector<2x[16]xi16>
+  return %0 : vector<2x[16]xi16>
+}
+
+func.func @vector_interleave_4d(%a: vector<1x2x3x4xi64>, %b: vector<1x2x3x4xi64>) -> vector<1x2x3x8xi64>
+{
+  %0 = vector.interleave %a, %b : vector<1x2x3x4xi64> -> vector<1x2x3x8xi64>
+  return %0 : vector<1x2x3x8xi64>
+}
+
+func.func @vector_interleave_nd_with_scalable_dim(
+  %a: vector<1x3x[2]x2x3x4xf16>, %b: vector<1x3x[2]x2x3x4xf16>) -> vector<1x3x[2]x2x3x8xf16> {
+  // The scalable dim blocks unrolling so only the first two dims are unrolled.
+  %0 = vector.interleave %a, %b : vector<1x3x[2]x2x3x4xf16> -> vector<1x3x[2]x2x3x8xf16>
+  return %0 : vector<1x3x[2]x2x3x8xf16>
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%module_op: !transform.any_op {transform.readonly}) {
+    %f = transform.structured.match ops{["func.func"]} in %module_op
+      : (!transform.any_op) -> !transform.any_op
+
+    transform.apply_patterns to %f {
+      transform.apply_patterns.vector.lower_interleave
+    } : !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @vector_interleave_2d(%arg0: vector<2x3xi8>, %arg1: vector<2x3xi8>) -> vector<2x6xi8> {
+    %0 = vector.interleave %arg0, %arg1 : vector<2x3xi8> -> vector<2x6xi8>
+    return %0 : vector<2x6xi8>
+  }
+  func.func @vector_interleave_2d_scalable(%arg0: vector<2x[8]xi16>, %arg1: vector<2x[8]xi16>) -> vector<2x[16]xi16> {
+    %0 = vector.interleave %arg0, %arg1 : vector<2x[8]xi16> -> vector<2x[16]xi16>
+    return %0 : vector<2x[16]xi16>
+  }
+  func.func @vector_interleave_4d(%arg0: vector<1x2x3x4xi64>, %arg1: vector<1x2x3x4xi64>) -> vector<1x2x3x8xi64> {
+    %0 = vector.interleave %arg0, %arg1 : vector<1x2x3x4xi64> -> vector<1x2x3x8xi64>
+    return %0 : vector<1x2x3x8xi64>
+  }
+  func.func @vector_interleave_nd_with_scalable_dim(%arg0: vector<1x3x[2]x2x3x4xf16>, %arg1: vector<1x3x[2]x2x3x4xf16>) -> vector<1x3x[2]x2x3x8xf16> {
+    %0 = vector.interleave %arg0, %arg1 : vector<1x3x[2]x2x3x4xf16> -> vector<1x3x[2]x2x3x8xf16>
+    return %0 : vector<1x3x[2]x2x3x8xf16>
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      transform.apply_patterns to %0 {
+        transform.apply_patterns.vector.lower_interleave
+      } : !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<2x3xi8>, vector<2x3xi8>) -> vector<2x6xi8>, sym_name = "vector_interleave_2d"}> ({
+  ^bb0(%arg7: vector<2x3xi8>, %arg8: vector<2x3xi8>):
+    %4 = "vector.interleave"(%arg7, %arg8) : (vector<2x3xi8>, vector<2x3xi8>) -> vector<2x6xi8>
+    "func.return"(%4) : (vector<2x6xi8>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<2x[8]xi16>, vector<2x[8]xi16>) -> vector<2x[16]xi16>, sym_name = "vector_interleave_2d_scalable"}> ({
+  ^bb0(%arg5: vector<2x[8]xi16>, %arg6: vector<2x[8]xi16>):
+    %3 = "vector.interleave"(%arg5, %arg6) : (vector<2x[8]xi16>, vector<2x[8]xi16>) -> vector<2x[16]xi16>
+    "func.return"(%3) : (vector<2x[16]xi16>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<1x2x3x4xi64>, vector<1x2x3x4xi64>) -> vector<1x2x3x8xi64>, sym_name = "vector_interleave_4d"}> ({
+  ^bb0(%arg3: vector<1x2x3x4xi64>, %arg4: vector<1x2x3x4xi64>):
+    %2 = "vector.interleave"(%arg3, %arg4) : (vector<1x2x3x4xi64>, vector<1x2x3x4xi64>) -> vector<1x2x3x8xi64>
+    "func.return"(%2) : (vector<1x2x3x8xi64>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<1x3x[2]x2x3x4xf16>, vector<1x3x[2]x2x3x4xf16>) -> vector<1x3x[2]x2x3x8xf16>, sym_name = "vector_interleave_nd_with_scalable_dim"}> ({
+  ^bb0(%arg1: vector<1x3x[2]x2x3x4xf16>, %arg2: vector<1x3x[2]x2x3x4xf16>):
+    %1 = "vector.interleave"(%arg1, %arg2) : (vector<1x3x[2]x2x3x4xf16>, vector<1x3x[2]x2x3x4xf16>) -> vector<1x3x[2]x2x3x8xf16>
+    "func.return"(%1) : (vector<1x3x[2]x2x3x8xf16>) -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.any_op
+      "transform.apply_patterns"(%0) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.vector.lower_interleave"() : () -> ()
+      }) : (!transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_74 {
+            input: r#"!vecA = vector<16x16x4xi8>
+!vecB = vector<16x16x4xi8>
+!vecC = vector<16x16xi32>
+!memrefB = memref<16x32x4xi8>
+!memrefC = memref<32x32xi32>
+#map = affine_map<(d4, d1, d2, d3) -> (d1, d3, d4)>
+#map1 = affine_map<(d4, d1, d2, d3) -> (d3, d2, d4)>
+#map2 = affine_map<(d4, d1, d2, d3) -> (d1, d2)>
+func.func @negative_no_memref_source_LHS(
+  %arg0: !vecA, %arg1: !memrefB, %arg2: !memrefC) -> !memrefC
+{
+  %c0 = arith.constant 0 : index
+  %0 = ub.poison : i8
+  %32 = ub.poison : i32
+
+  %2 = vector.transfer_read %arg1[%c0, %c0, %c0], %0 {in_bounds = [true, true, true]} :
+        !memrefB, !vecB
+
+  %3 = vector.transfer_read %arg2[%c0, %c0], %32 {in_bounds = [true, true]} : !memrefC, !vecC
+
+  %4 = vector.contract {
+    indexing_maps = [#map, #map1, #map2],
+    iterator_types = ["reduction", "parallel", "parallel", "reduction"],
+    kind = #vector.kind<add>}
+    %arg0, %2, %3 : !vecA, !vecB into !vecC
+
+  vector.transfer_write %4, %arg2[%c0, %c0] {in_bounds = [true, true]} : !vecC, !memrefC
+
+  return %arg2 : !memrefC
+}
+
+
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg1: !transform.any_op {transform.readonly}) {
+    %func = transform.structured.match ops{["func.func"]} in %arg1 : (!transform.any_op) -> !transform.any_op
+    transform.apply_patterns to %func {
+      transform.apply_patterns.x86.vector_contract_to_amx_dot_product
+    } : !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"#map = affine_map<(d0, d1, d2, d3) -> (d1, d3, d0)>
+#map1 = affine_map<(d0, d1, d2, d3) -> (d3, d2, d0)>
+#map2 = affine_map<(d0, d1, d2, d3) -> (d1, d2)>
+module {
+  func.func @negative_no_memref_source_LHS(%arg0: vector<16x16x4xi8>, %arg1: memref<16x32x4xi8>, %arg2: memref<32x32xi32>) -> memref<32x32xi32> {
+    %c0 = arith.constant 0 : index
+    %0 = ub.poison : i8
+    %1 = ub.poison : i32
+    %2 = vector.transfer_read %arg1[%c0, %c0, %c0], %0 {in_bounds = [true, true, true]} : memref<16x32x4xi8>, vector<16x16x4xi8>
+    %3 = vector.transfer_read %arg2[%c0, %c0], %1 {in_bounds = [true, true]} : memref<32x32xi32>, vector<16x16xi32>
+    %4 = vector.contract {indexing_maps = [#map, #map1, #map2], iterator_types = ["reduction", "parallel", "parallel", "reduction"], kind = #vector.kind<add>} %arg0, %2, %3 : vector<16x16x4xi8>, vector<16x16x4xi8> into vector<16x16xi32>
+    vector.transfer_write %4, %arg2[%c0, %c0] {in_bounds = [true, true]} : vector<16x16xi32>, memref<32x32xi32>
+    return %arg2 : memref<32x32xi32>
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      transform.apply_patterns to %0 {
+        transform.apply_patterns.x86.vector_contract_to_amx_dot_product
+      } : !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2) -> (d0, d1, d2)>
+#map1 = affine_map<(d0, d1) -> (d0, d1)>
+#map2 = affine_map<(d0, d1, d2, d3) -> (d1, d3, d0)>
+#map3 = affine_map<(d0, d1, d2, d3) -> (d3, d2, d0)>
+#map4 = affine_map<(d0, d1, d2, d3) -> (d1, d2)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (vector<16x16x4xi8>, memref<16x32x4xi8>, memref<32x32xi32>) -> memref<32x32xi32>, sym_name = "negative_no_memref_source_LHS"}> ({
+  ^bb0(%arg1: vector<16x16x4xi8>, %arg2: memref<16x32x4xi8>, %arg3: memref<32x32xi32>):
+    %1 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %2 = "ub.poison"() <{value = #ub.poison}> : () -> i8
+    %3 = "ub.poison"() <{value = #ub.poison}> : () -> i32
+    %4 = "vector.transfer_read"(%arg2, %1, %1, %1, %2) <{in_bounds = [true, true, true], operandSegmentSizes = array<i32: 1, 3, 1, 0>, permutation_map = #map}> : (memref<16x32x4xi8>, index, index, index, i8) -> vector<16x16x4xi8>
+    %5 = "vector.transfer_read"(%arg3, %1, %1, %3) <{in_bounds = [true, true], operandSegmentSizes = array<i32: 1, 2, 1, 0>, permutation_map = #map1}> : (memref<32x32xi32>, index, index, i32) -> vector<16x16xi32>
+    %6 = "vector.contract"(%arg1, %4, %5) <{fastmath = #arith.fastmath<none>, indexing_maps = [#map2, #map3, #map4], iterator_types = [#vector.iterator_type<reduction>, #vector.iterator_type<parallel>, #vector.iterator_type<parallel>, #vector.iterator_type<reduction>], kind = #vector.kind<add>}> : (vector<16x16x4xi8>, vector<16x16x4xi8>, vector<16x16xi32>) -> vector<16x16xi32>
+    "vector.transfer_write"(%6, %arg3, %1, %1) <{in_bounds = [true, true], operandSegmentSizes = array<i32: 1, 1, 2, 0>, permutation_map = #map1}> : (vector<16x16xi32>, memref<32x32xi32>, index, index) -> ()
+    "func.return"(%arg3) : (memref<32x32xi32>) -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.any_op
+      "transform.apply_patterns"(%0) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.x86.vector_contract_to_amx_dot_product"() : () -> ()
+      }) : (!transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_75 {
+            input: r#"!vec = vector<8xf32>
+!memrefA = memref<1x1x1xbf16>
+!memrefB = memref<1x8x2xbf16>
+
+func.func @negative_fma_operand_has_multiple_consumer(
+  %arg0: !memrefA, %arg1: !memrefA, %arg2: !memrefB,
+  %arg3: !memrefA, %arg4: !memrefB, %arg5: !vec) -> !vec
+{
+  %0 = x86.avx.bcst_to_f32.packed %arg0 : !memrefA -> !vec
+  %1 = x86.avx.cvt.packed.odd.indexed_to_f32 %arg2 : !memrefB -> !vec
+  %2 = vector.fma %0, %1, %arg5 : !vec
+  %3 = x86.avx.bcst_to_f32.packed %arg1 : !memrefA -> !vec
+  %4 = x86.avx.cvt.packed.even.indexed_to_f32 %arg2 : !memrefB -> !vec
+  %5 = vector.fma %3, %4, %2 : !vec
+  %7 = x86.avx.cvt.packed.odd.indexed_to_f32 %arg4 : !memrefB -> !vec
+  %8 = vector.fma %3, %7, %arg5 : !vec
+  %9 = x86.avx.bcst_to_f32.packed %arg3 : !memrefA -> !vec
+  %10 = x86.avx.cvt.packed.even.indexed_to_f32 %arg4 : !memrefB -> !vec
+  %11 = vector.fma %9, %10, %8 : !vec
+  %12 = vector.fma %5, %11, %arg5 : !vec
+  return %12 : !vec
+}
+
+// The vector.fma at %5 uses %3 as its LHS operand, which has two consumers; therefore, 
+// the rewrite is not applied.
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+    %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+    transform.apply_patterns to %0 {
+      transform.apply_patterns.x86.shuffle_vector_fma_ops
+    } : !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @negative_fma_operand_has_multiple_consumer(%arg0: memref<1x1x1xbf16>, %arg1: memref<1x1x1xbf16>, %arg2: memref<1x8x2xbf16>, %arg3: memref<1x1x1xbf16>, %arg4: memref<1x8x2xbf16>, %arg5: vector<8xf32>) -> vector<8xf32> {
+    %0 = x86.avx.bcst_to_f32.packed %arg0 : memref<1x1x1xbf16> -> vector<8xf32>
+    %1 = x86.avx.cvt.packed.odd.indexed_to_f32 %arg2 : memref<1x8x2xbf16> -> vector<8xf32>
+    %2 = vector.fma %0, %1, %arg5 : vector<8xf32>
+    %3 = x86.avx.bcst_to_f32.packed %arg1 : memref<1x1x1xbf16> -> vector<8xf32>
+    %4 = x86.avx.cvt.packed.even.indexed_to_f32 %arg2 : memref<1x8x2xbf16> -> vector<8xf32>
+    %5 = vector.fma %3, %4, %2 : vector<8xf32>
+    %6 = x86.avx.cvt.packed.odd.indexed_to_f32 %arg4 : memref<1x8x2xbf16> -> vector<8xf32>
+    %7 = vector.fma %3, %6, %arg5 : vector<8xf32>
+    %8 = x86.avx.bcst_to_f32.packed %arg3 : memref<1x1x1xbf16> -> vector<8xf32>
+    %9 = x86.avx.cvt.packed.even.indexed_to_f32 %arg4 : memref<1x8x2xbf16> -> vector<8xf32>
+    %10 = vector.fma %8, %9, %7 : vector<8xf32>
+    %11 = vector.fma %5, %10, %arg5 : vector<8xf32>
+    return %11 : vector<8xf32>
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      transform.apply_patterns to %0 {
+        transform.apply_patterns.x86.shuffle_vector_fma_ops
+      } : !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<1x1x1xbf16>, memref<1x1x1xbf16>, memref<1x8x2xbf16>, memref<1x1x1xbf16>, memref<1x8x2xbf16>, vector<8xf32>) -> vector<8xf32>, sym_name = "negative_fma_operand_has_multiple_consumer"}> ({
+  ^bb0(%arg1: memref<1x1x1xbf16>, %arg2: memref<1x1x1xbf16>, %arg3: memref<1x8x2xbf16>, %arg4: memref<1x1x1xbf16>, %arg5: memref<1x8x2xbf16>, %arg6: vector<8xf32>):
+    %1 = "x86.avx.bcst_to_f32.packed"(%arg1) : (memref<1x1x1xbf16>) -> vector<8xf32>
+    %2 = "x86.avx.cvt.packed.odd.indexed_to_f32"(%arg3) : (memref<1x8x2xbf16>) -> vector<8xf32>
+    %3 = "vector.fma"(%1, %2, %arg6) : (vector<8xf32>, vector<8xf32>, vector<8xf32>) -> vector<8xf32>
+    %4 = "x86.avx.bcst_to_f32.packed"(%arg2) : (memref<1x1x1xbf16>) -> vector<8xf32>
+    %5 = "x86.avx.cvt.packed.even.indexed_to_f32"(%arg3) : (memref<1x8x2xbf16>) -> vector<8xf32>
+    %6 = "vector.fma"(%4, %5, %3) : (vector<8xf32>, vector<8xf32>, vector<8xf32>) -> vector<8xf32>
+    %7 = "x86.avx.cvt.packed.odd.indexed_to_f32"(%arg5) : (memref<1x8x2xbf16>) -> vector<8xf32>
+    %8 = "vector.fma"(%4, %7, %arg6) : (vector<8xf32>, vector<8xf32>, vector<8xf32>) -> vector<8xf32>
+    %9 = "x86.avx.bcst_to_f32.packed"(%arg4) : (memref<1x1x1xbf16>) -> vector<8xf32>
+    %10 = "x86.avx.cvt.packed.even.indexed_to_f32"(%arg5) : (memref<1x8x2xbf16>) -> vector<8xf32>
+    %11 = "vector.fma"(%9, %10, %8) : (vector<8xf32>, vector<8xf32>, vector<8xf32>) -> vector<8xf32>
+    %12 = "vector.fma"(%6, %11, %arg6) : (vector<8xf32>, vector<8xf32>, vector<8xf32>) -> vector<8xf32>
+    "func.return"(%12) : (vector<8xf32>) -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.any_op
+      "transform.apply_patterns"(%0) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.x86.shuffle_vector_fma_ops"() : () -> ()
+      }) : (!transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_76 {
+            input: r#"func.func @arith_to_outerproduct_scalable_i32(%lhs: vector<[4]xi32>, %rhs: vector<[4]xi32>) -> vector<[4]x[4]xi32> {
+  %lhsBcast = vector.broadcast %lhs : vector<[4]xi32> to vector<[4]x[4]xi32>
+  %lhsT = vector.transpose %lhsBcast, [1, 0] : vector<[4]x[4]xi32> to vector<[4]x[4]xi32>
+  %rhsBcast = vector.broadcast %rhs : vector<[4]xi32> to vector<[4]x[4]xi32>
+  %mul = arith.muli %lhsT, %rhsBcast : vector<[4]x[4]xi32>
+  return %mul: vector<[4]x[4]xi32>
+}
+
+func.func @arith_to_outerproduct_trans_rhs_f32(%lhs: vector<16xf32>, %rhs: vector<8xf32>) -> vector<8x16xf32> {
+  %rhsBcast = vector.broadcast %rhs : vector<8xf32> to vector<16x8xf32>
+  %rhsT = vector.transpose %rhsBcast, [1, 0] : vector<16x8xf32> to vector<8x16xf32>
+  %lhsBcast = vector.broadcast %lhs : vector<16xf32> to vector<8x16xf32>
+  %mul = arith.mulf %lhsBcast, %rhsT : vector<8x16xf32>
+  return %mul: vector<8x16xf32>
+}
+
+// See https://github.com/llvm/llvm-project/pull/152957
+func.func @negative_non_vector_type(%lhs: f32, %rhs: f32) -> f32 {
+  %mul = arith.mulf %lhs, %rhs : f32
+  return %mul: f32
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%module_op: !transform.any_op {transform.readonly}) {
+    %func = transform.structured.match ops{["func.func"]} in %module_op : (!transform.any_op) -> !transform.any_op
+    transform.apply_patterns to %func {
+      transform.apply_patterns.vector.elementwise_to_vector
+    } : !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @arith_to_outerproduct_scalable_i32(%arg0: vector<[4]xi32>, %arg1: vector<[4]xi32>) -> vector<[4]x[4]xi32> {
+    %0 = vector.broadcast %arg0 : vector<[4]xi32> to vector<[4]x[4]xi32>
+    %1 = vector.transpose %0, [1, 0] : vector<[4]x[4]xi32> to vector<[4]x[4]xi32>
+    %2 = vector.broadcast %arg1 : vector<[4]xi32> to vector<[4]x[4]xi32>
+    %3 = arith.muli %1, %2 : vector<[4]x[4]xi32>
+    return %3 : vector<[4]x[4]xi32>
+  }
+  func.func @arith_to_outerproduct_trans_rhs_f32(%arg0: vector<16xf32>, %arg1: vector<8xf32>) -> vector<8x16xf32> {
+    %0 = vector.broadcast %arg1 : vector<8xf32> to vector<16x8xf32>
+    %1 = vector.transpose %0, [1, 0] : vector<16x8xf32> to vector<8x16xf32>
+    %2 = vector.broadcast %arg0 : vector<16xf32> to vector<8x16xf32>
+    %3 = arith.mulf %2, %1 : vector<8x16xf32>
+    return %3 : vector<8x16xf32>
+  }
+  func.func @negative_non_vector_type(%arg0: f32, %arg1: f32) -> f32 {
+    %0 = arith.mulf %arg0, %arg1 : f32
+    return %0 : f32
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      transform.apply_patterns to %0 {
+        transform.apply_patterns.vector.elementwise_to_vector
+      } : !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<[4]xi32>, vector<[4]xi32>) -> vector<[4]x[4]xi32>, sym_name = "arith_to_outerproduct_scalable_i32"}> ({
+  ^bb0(%arg5: vector<[4]xi32>, %arg6: vector<[4]xi32>):
+    %6 = "vector.broadcast"(%arg5) : (vector<[4]xi32>) -> vector<[4]x[4]xi32>
+    %7 = "vector.transpose"(%6) <{permutation = array<i64: 1, 0>}> : (vector<[4]x[4]xi32>) -> vector<[4]x[4]xi32>
+    %8 = "vector.broadcast"(%arg6) : (vector<[4]xi32>) -> vector<[4]x[4]xi32>
+    %9 = "arith.muli"(%7, %8) <{overflowFlags = #arith.overflow<none>}> : (vector<[4]x[4]xi32>, vector<[4]x[4]xi32>) -> vector<[4]x[4]xi32>
+    "func.return"(%9) : (vector<[4]x[4]xi32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<16xf32>, vector<8xf32>) -> vector<8x16xf32>, sym_name = "arith_to_outerproduct_trans_rhs_f32"}> ({
+  ^bb0(%arg3: vector<16xf32>, %arg4: vector<8xf32>):
+    %2 = "vector.broadcast"(%arg4) : (vector<8xf32>) -> vector<16x8xf32>
+    %3 = "vector.transpose"(%2) <{permutation = array<i64: 1, 0>}> : (vector<16x8xf32>) -> vector<8x16xf32>
+    %4 = "vector.broadcast"(%arg3) : (vector<16xf32>) -> vector<8x16xf32>
+    %5 = "arith.mulf"(%4, %3) <{fastmath = #arith.fastmath<none>}> : (vector<8x16xf32>, vector<8x16xf32>) -> vector<8x16xf32>
+    "func.return"(%5) : (vector<8x16xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (f32, f32) -> f32, sym_name = "negative_non_vector_type"}> ({
+  ^bb0(%arg1: f32, %arg2: f32):
+    %1 = "arith.mulf"(%arg1, %arg2) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+    "func.return"(%1) : (f32) -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.any_op
+      "transform.apply_patterns"(%0) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.vector.elementwise_to_vector"() : () -> ()
+      }) : (!transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_77 {
+            input: r#"#attrs = {
+  indexing_maps = [
+    affine_map<(d0, d1, d2) -> (d0, d2)>,
+    affine_map<(d0, d1, d2) -> (d1, d2)>,
+    affine_map<(d0, d1, d2) -> (d0, d1)>
+  ],
+  iterator_types = ["parallel", "parallel", "reduction"],
+  kind = #vector.kind<add>
+}
+
+
+// Extract rows 0 and 1 of the LHS, concatenate them, and replicate the resulting 8xbf16 vector
+// VSCALE times to obtain a [8]xbf16 vector.
+
+// Same for rows 2 and 3 of the LHS.
+
+// Extract sub-tiles from the RHS
+
+
+// Extract accumulator rows 0 and 1 and pack (into "registers")
+
+// Same for accumulator rows 2 and 3
+
+// Do the sub-tile matrix multiplications
+
+// Unpack (from "registers") and insert in the output result rows 0 and 1
+
+// Same for result rows 2 and 3
+func.func @test_vector_contract_to_bfmmla(%lhs: vector<4x4xbf16>,
+                                          %rhs: vector<[4]x4xbf16>,
+                                          %acc: vector<4x[4]xf32>) -> vector<4x[4]xf32> {
+  %0 = vector.contract #attrs %lhs, %rhs, %acc
+    : vector<4x4xbf16>, vector<[4]x4xbf16> into vector<4x[4]xf32>
+
+  return %0 : vector<4x[4]xf32>
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%module: !transform.any_op {transform.readonly}) {
+    %func = transform.structured.match ops{["func.func"]} in %module : (!transform.any_op) -> !transform.op<"func.func">
+
+    transform.apply_patterns to %func {
+      transform.apply_patterns.arm_sve.vector_contract_to_bfmmla
+    } : !transform.op<"func.func">
+
+    transform.yield
+  }
+}
+"#,
+            custom: r#"#map = affine_map<(d0, d1, d2) -> (d0, d2)>
+#map1 = affine_map<(d0, d1, d2) -> (d1, d2)>
+#map2 = affine_map<(d0, d1, d2) -> (d0, d1)>
+module {
+  func.func @test_vector_contract_to_bfmmla(%arg0: vector<4x4xbf16>, %arg1: vector<[4]x4xbf16>, %arg2: vector<4x[4]xf32>) -> vector<4x[4]xf32> {
+    %0 = vector.contract {indexing_maps = [#map, #map1, #map2], iterator_types = ["parallel", "parallel", "reduction"], kind = #vector.kind<add>} %arg0, %arg1, %arg2 : vector<4x4xbf16>, vector<[4]x4xbf16> into vector<4x[4]xf32>
+    return %0 : vector<4x[4]xf32>
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.op<"func.func">
+      transform.apply_patterns to %0 {
+        transform.apply_patterns.arm_sve.vector_contract_to_bfmmla
+      } : !transform.op<"func.func">
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2) -> (d0, d2)>
+#map1 = affine_map<(d0, d1, d2) -> (d1, d2)>
+#map2 = affine_map<(d0, d1, d2) -> (d0, d1)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (vector<4x4xbf16>, vector<[4]x4xbf16>, vector<4x[4]xf32>) -> vector<4x[4]xf32>, sym_name = "test_vector_contract_to_bfmmla"}> ({
+  ^bb0(%arg1: vector<4x4xbf16>, %arg2: vector<[4]x4xbf16>, %arg3: vector<4x[4]xf32>):
+    %1 = "vector.contract"(%arg1, %arg2, %arg3) <{fastmath = #arith.fastmath<none>, indexing_maps = [#map, #map1, #map2], iterator_types = [#vector.iterator_type<parallel>, #vector.iterator_type<parallel>, #vector.iterator_type<reduction>], kind = #vector.kind<add>}> : (vector<4x4xbf16>, vector<[4]x4xbf16>, vector<4x[4]xf32>) -> vector<4x[4]xf32>
+    "func.return"(%1) : (vector<4x[4]xf32>) -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.op<"func.func">
+      "transform.apply_patterns"(%0) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.arm_sve.vector_contract_to_bfmmla"() : () -> ()
+      }) : (!transform.op<"func.func">) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_78 {
+            input: r#"func.func @vector_bitcast_0d(%arg0: vector<i32>) -> vector<f32> {
+  %0 = vector.bitcast %arg0 : vector<i32> to vector<f32>
+  return %0 : vector<f32>
+}
+
+func.func @vector_bitcast_1d(%arg0: vector<10xi64>) -> vector<20xi32> {
+  %0 = vector.bitcast %arg0 : vector<10xi64> to vector<20xi32>
+  return %0 : vector<20xi32>
+}
+
+func.func @vector_bitcast_2d(%arg0: vector<2x4xi32>) -> vector<2x2xi64> {
+  %0 = vector.bitcast %arg0 : vector<2x4xi32> to vector<2x2xi64>
+  return %0 : vector<2x2xi64>
+}
+
+func.func @vector_bitcast_4d_with_scalable_dim(%arg0: vector<1x2x[3]x4xi64>) -> vector<1x2x[3]x8xi32> {
+  %0 = vector.bitcast %arg0 : vector<1x2x[3]x4xi64> to vector<1x2x[3]x8xi32>
+  return %0 : vector<1x2x[3]x8xi32>
+}
+
+func.func @vector_bitcast_2d_trailing_scalable_dim(%arg0: vector<2x[2]xi64>) -> vector<2x[4]xi32> {
+  %0 = vector.bitcast %arg0 : vector<2x[2]xi64> to vector<2x[4]xi32>
+  return %0 : vector<2x[4]xi32>
+}
+
+func.func @negative_vector_bitcast_2d_leading_scalable_dim(%arg0: vector<[2]x2xi64>) -> vector<[2]x4xi32>
+{
+  %0 = vector.bitcast %arg0 : vector<[2]x2xi64> to vector<[2]x4xi32>
+  return %0 : vector<[2]x4xi32>
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%module_op: !transform.any_op {transform.readonly}) {
+    %f = transform.structured.match ops{["func.func"]} in %module_op
+      : (!transform.any_op) -> !transform.any_op
+
+    transform.apply_patterns to %f {
+      transform.apply_patterns.vector.lower_bitcast
+    } : !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @vector_bitcast_0d(%arg0: vector<i32>) -> vector<f32> {
+    %0 = vector.bitcast %arg0 : vector<i32> to vector<f32>
+    return %0 : vector<f32>
+  }
+  func.func @vector_bitcast_1d(%arg0: vector<10xi64>) -> vector<20xi32> {
+    %0 = vector.bitcast %arg0 : vector<10xi64> to vector<20xi32>
+    return %0 : vector<20xi32>
+  }
+  func.func @vector_bitcast_2d(%arg0: vector<2x4xi32>) -> vector<2x2xi64> {
+    %0 = vector.bitcast %arg0 : vector<2x4xi32> to vector<2x2xi64>
+    return %0 : vector<2x2xi64>
+  }
+  func.func @vector_bitcast_4d_with_scalable_dim(%arg0: vector<1x2x[3]x4xi64>) -> vector<1x2x[3]x8xi32> {
+    %0 = vector.bitcast %arg0 : vector<1x2x[3]x4xi64> to vector<1x2x[3]x8xi32>
+    return %0 : vector<1x2x[3]x8xi32>
+  }
+  func.func @vector_bitcast_2d_trailing_scalable_dim(%arg0: vector<2x[2]xi64>) -> vector<2x[4]xi32> {
+    %0 = vector.bitcast %arg0 : vector<2x[2]xi64> to vector<2x[4]xi32>
+    return %0 : vector<2x[4]xi32>
+  }
+  func.func @negative_vector_bitcast_2d_leading_scalable_dim(%arg0: vector<[2]x2xi64>) -> vector<[2]x4xi32> {
+    %0 = vector.bitcast %arg0 : vector<[2]x2xi64> to vector<[2]x4xi32>
+    return %0 : vector<[2]x4xi32>
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      transform.apply_patterns to %0 {
+        transform.apply_patterns.vector.lower_bitcast
+      } : !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<i32>) -> vector<f32>, sym_name = "vector_bitcast_0d"}> ({
+  ^bb0(%arg6: vector<i32>):
+    %6 = "vector.bitcast"(%arg6) : (vector<i32>) -> vector<f32>
+    "func.return"(%6) : (vector<f32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<10xi64>) -> vector<20xi32>, sym_name = "vector_bitcast_1d"}> ({
+  ^bb0(%arg5: vector<10xi64>):
+    %5 = "vector.bitcast"(%arg5) : (vector<10xi64>) -> vector<20xi32>
+    "func.return"(%5) : (vector<20xi32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<2x4xi32>) -> vector<2x2xi64>, sym_name = "vector_bitcast_2d"}> ({
+  ^bb0(%arg4: vector<2x4xi32>):
+    %4 = "vector.bitcast"(%arg4) : (vector<2x4xi32>) -> vector<2x2xi64>
+    "func.return"(%4) : (vector<2x2xi64>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<1x2x[3]x4xi64>) -> vector<1x2x[3]x8xi32>, sym_name = "vector_bitcast_4d_with_scalable_dim"}> ({
+  ^bb0(%arg3: vector<1x2x[3]x4xi64>):
+    %3 = "vector.bitcast"(%arg3) : (vector<1x2x[3]x4xi64>) -> vector<1x2x[3]x8xi32>
+    "func.return"(%3) : (vector<1x2x[3]x8xi32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<2x[2]xi64>) -> vector<2x[4]xi32>, sym_name = "vector_bitcast_2d_trailing_scalable_dim"}> ({
+  ^bb0(%arg2: vector<2x[2]xi64>):
+    %2 = "vector.bitcast"(%arg2) : (vector<2x[2]xi64>) -> vector<2x[4]xi32>
+    "func.return"(%2) : (vector<2x[4]xi32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<[2]x2xi64>) -> vector<[2]x4xi32>, sym_name = "negative_vector_bitcast_2d_leading_scalable_dim"}> ({
+  ^bb0(%arg1: vector<[2]x2xi64>):
+    %1 = "vector.bitcast"(%arg1) : (vector<[2]x2xi64>) -> vector<[2]x4xi32>
+    "func.return"(%1) : (vector<[2]x4xi32>) -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.any_op
+      "transform.apply_patterns"(%0) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.vector.lower_bitcast"() : () -> ()
+      }) : (!transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_79 {
+            input: r#"#packed_maps = [
+  affine_map<(d0, d1, d2) -> (d0, d2)>,
+  affine_map<(d0, d1, d2) -> (d1, d2)>,
+  affine_map<(d0, d1, d2) -> (d0, d1)>
+]
+
+
+
+
+// Extract LHS rows 0 and 1, concatenate, turn into scalable vector
+
+// Replicate across the entire length of the scalable vector
+
+// Same for LHS rows 2 and 3
+
+// Extract sub-tiles from the RHS
+
+// Extract accumulator rows 0 and 1 and pack (into "registers")
+
+// Same for accumulator rows 2 and 3
+
+// Do the sub-tile matrix multiplications
+
+// Unpack (from "registers") and insert in the output result rows 0 and 1
+
+// Same for result rows 2 and 3
+
+
+func.func @test_vector_contract_to_usmmla(
+  %lhs: vector<4x8xi8>,
+  %rhs: vector<[4]x8xi8>,
+  %acc: vector<4x[4]xi32>) -> vector<4x[4]xi32> {
+
+  %0 = arith.extui %lhs : vector<4x8xi8> to vector<4x8xi32>
+  %1 = arith.extsi %rhs : vector<[4]x8xi8> to vector<[4]x8xi32>
+  %2 = vector.contract {indexing_maps = #packed_maps,
+                        iterator_types = ["parallel", "parallel", "reduction"],
+                        kind = #vector.kind<add>} %0, %1, %acc
+    : vector<4x8xi32>, vector<[4]x8xi32> into vector<4x[4]xi32>
+
+  return %2 : vector<4x[4]xi32>
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%module: !transform.any_op {transform.readonly}) {
+    %func = transform.structured.match ops{["func.func"]} in %module : (!transform.any_op) -> !transform.op<"func.func">
+
+    transform.apply_patterns to %func {
+      transform.apply_patterns.arm_sve.vector_contract_to_i8mm
+    } : !transform.op<"func.func">
+
+    transform.yield
+  }
+}
+"#,
+            custom: r#"#map = affine_map<(d0, d1, d2) -> (d0, d2)>
+#map1 = affine_map<(d0, d1, d2) -> (d1, d2)>
+#map2 = affine_map<(d0, d1, d2) -> (d0, d1)>
+module {
+  func.func @test_vector_contract_to_usmmla(%arg0: vector<4x8xi8>, %arg1: vector<[4]x8xi8>, %arg2: vector<4x[4]xi32>) -> vector<4x[4]xi32> {
+    %0 = arith.extui %arg0 : vector<4x8xi8> to vector<4x8xi32>
+    %1 = arith.extsi %arg1 : vector<[4]x8xi8> to vector<[4]x8xi32>
+    %2 = vector.contract {indexing_maps = [#map, #map1, #map2], iterator_types = ["parallel", "parallel", "reduction"], kind = #vector.kind<add>} %0, %1, %arg2 : vector<4x8xi32>, vector<[4]x8xi32> into vector<4x[4]xi32>
+    return %2 : vector<4x[4]xi32>
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.op<"func.func">
+      transform.apply_patterns to %0 {
+        transform.apply_patterns.arm_sve.vector_contract_to_i8mm
+      } : !transform.op<"func.func">
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2) -> (d0, d2)>
+#map1 = affine_map<(d0, d1, d2) -> (d1, d2)>
+#map2 = affine_map<(d0, d1, d2) -> (d0, d1)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (vector<4x8xi8>, vector<[4]x8xi8>, vector<4x[4]xi32>) -> vector<4x[4]xi32>, sym_name = "test_vector_contract_to_usmmla"}> ({
+  ^bb0(%arg1: vector<4x8xi8>, %arg2: vector<[4]x8xi8>, %arg3: vector<4x[4]xi32>):
+    %1 = "arith.extui"(%arg1) : (vector<4x8xi8>) -> vector<4x8xi32>
+    %2 = "arith.extsi"(%arg2) : (vector<[4]x8xi8>) -> vector<[4]x8xi32>
+    %3 = "vector.contract"(%1, %2, %arg3) <{fastmath = #arith.fastmath<none>, indexing_maps = [#map, #map1, #map2], iterator_types = [#vector.iterator_type<parallel>, #vector.iterator_type<parallel>, #vector.iterator_type<reduction>], kind = #vector.kind<add>}> : (vector<4x8xi32>, vector<[4]x8xi32>, vector<4x[4]xi32>) -> vector<4x[4]xi32>
+    "func.return"(%3) : (vector<4x[4]xi32>) -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.op<"func.func">
+      "transform.apply_patterns"(%0) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.arm_sve.vector_contract_to_i8mm"() : () -> ()
+      }) : (!transform.op<"func.func">) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_80 {
+            input: r#"// Test with more than one iteration across all of the M, N and K dimensions.
+// Shows multiple independent accumulators as well as accumulator reuse.
+// For each iterarion [I, J, K] sub-tiles are extracted from offsets as follows:
+//   LHS: [2*I, 8*K]
+//   RHS: [2*J, 8*K]
+//   ACC: [2*I, 2*J]
+// Sub-tile insert offsets for the result are as like ACC (there are redundant
+// inserts).
+
+
+// Iteration: [0, 0, 0]
+
+// Iteration: [0, 0, 1]
+
+// Iteration: [0, 1, 0]
+
+// Iteration: [0, 1, 1]
+
+// Iteration: [1, 0, 0]
+
+// Iteration: [1, 0, 1]
+
+// Iteration: [1, 1, 0]
+
+// Iteration: [1, 1, 1]
+
+func.func @vector_arm_neon_mnk_unroll(%lhs: vector<4x16xi8>, %rhs: vector<4x16xi8>, %acc : vector<4x4xi32>) -> vector<4x4xi32> {
+  %lhs_extsi = arith.extsi %lhs : vector<4x16xi8> to vector<4x16xi32>
+  %rhs_extsi = arith.extsi %rhs : vector<4x16xi8> to vector<4x16xi32>
+  %res = vector.contract {indexing_maps = [affine_map<(d0, d1, d2) -> (d0, d2)>, affine_map<(d0, d1, d2) -> (d1, d2)>, affine_map<(d0, d1, d2) -> (d0, d1)>], iterator_types = ["parallel", "parallel", "reduction"], kind = #vector.kind<add>} %lhs_extsi, %rhs_extsi, %acc : vector<4x16xi32>, vector<4x16xi32> into vector<4x4xi32>
+  return %res : vector<4x4xi32>
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%module: !transform.any_op {transform.readonly}) {
+    %func = transform.structured.match ops{["func.func"]} in %module : (!transform.any_op) -> !transform.op<"func.func">
+
+    transform.apply_patterns to %func {
+      transform.apply_patterns.arm_neon.vector_contract_to_i8mm
+    } : !transform.op<"func.func">
+
+    transform.yield
+  }
+}
+"#,
+            custom: r#"#map = affine_map<(d0, d1, d2) -> (d0, d2)>
+#map1 = affine_map<(d0, d1, d2) -> (d1, d2)>
+#map2 = affine_map<(d0, d1, d2) -> (d0, d1)>
+module {
+  func.func @vector_arm_neon_mnk_unroll(%arg0: vector<4x16xi8>, %arg1: vector<4x16xi8>, %arg2: vector<4x4xi32>) -> vector<4x4xi32> {
+    %0 = arith.extsi %arg0 : vector<4x16xi8> to vector<4x16xi32>
+    %1 = arith.extsi %arg1 : vector<4x16xi8> to vector<4x16xi32>
+    %2 = vector.contract {indexing_maps = [#map, #map1, #map2], iterator_types = ["parallel", "parallel", "reduction"], kind = #vector.kind<add>} %0, %1, %arg2 : vector<4x16xi32>, vector<4x16xi32> into vector<4x4xi32>
+    return %2 : vector<4x4xi32>
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.op<"func.func">
+      transform.apply_patterns to %0 {
+        transform.apply_patterns.arm_neon.vector_contract_to_i8mm
+      } : !transform.op<"func.func">
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2) -> (d0, d2)>
+#map1 = affine_map<(d0, d1, d2) -> (d1, d2)>
+#map2 = affine_map<(d0, d1, d2) -> (d0, d1)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (vector<4x16xi8>, vector<4x16xi8>, vector<4x4xi32>) -> vector<4x4xi32>, sym_name = "vector_arm_neon_mnk_unroll"}> ({
+  ^bb0(%arg1: vector<4x16xi8>, %arg2: vector<4x16xi8>, %arg3: vector<4x4xi32>):
+    %1 = "arith.extsi"(%arg1) : (vector<4x16xi8>) -> vector<4x16xi32>
+    %2 = "arith.extsi"(%arg2) : (vector<4x16xi8>) -> vector<4x16xi32>
+    %3 = "vector.contract"(%1, %2, %arg3) <{fastmath = #arith.fastmath<none>, indexing_maps = [#map, #map1, #map2], iterator_types = [#vector.iterator_type<parallel>, #vector.iterator_type<parallel>, #vector.iterator_type<reduction>], kind = #vector.kind<add>}> : (vector<4x16xi32>, vector<4x16xi32>, vector<4x4xi32>) -> vector<4x4xi32>
+    "func.return"(%3) : (vector<4x4xi32>) -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.op<"func.func">
+      "transform.apply_patterns"(%0) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.arm_neon.vector_contract_to_i8mm"() : () -> ()
+      }) : (!transform.op<"func.func">) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_81 {
+            input: r#"func.func @decompose_dynamic_concat(%arg0 : tensor<8x4xf32>, %arg1 : tensor<?x?xf32>) -> tensor<?x?xf32> {
+  %0 = tensor.concat dim(1) %arg0, %arg1 : (tensor<8x4xf32>, tensor<?x?xf32>) -> tensor<?x?xf32>
+  return %0 : tensor<?x?xf32>
+}
+
+
+func.func @decompose_1d_concat(%arg0 : tensor<1xf32>,
+                            %arg1 : tensor<2xf32>,
+                            %arg2 : tensor<3xf32>,
+                            %arg3: tensor<4xf32>) -> tensor<10xf32> {
+  %0 = tensor.concat dim(0) %arg0, %arg1, %arg2, %arg3
+             : (tensor<1xf32>, tensor<2xf32>, tensor<3xf32>, tensor<4xf32>) -> tensor<10xf32>
+  return %0 : tensor<10xf32>
+}
+
+func.func @decompose_static_concat_dim(%arg0 : tensor<1x?x64xf32>,
+                               %arg1: tensor<1x?x64xf32>) -> tensor<1x?x128xf32> {
+  %0 = tensor.concat dim(2) %arg0, %arg1
+             : (tensor<1x?x64xf32>, tensor<1x?x64xf32>) -> tensor<1x?x128xf32>
+  return %0 : tensor<1x?x128xf32>
+}
+
+
+func.func @decompose_dynamic_into_static_concat_dim(%arg0 : tensor<1x?x?xf32>,
+                               %arg1: tensor<1x?x?xf32>) -> tensor<1x?x128xf32> {
+  %0 = tensor.concat dim(2) %arg0, %arg1
+             : (tensor<1x?x?xf32>, tensor<1x?x?xf32>) -> tensor<1x?x128xf32>
+  return %0 : tensor<1x?x128xf32>
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%root: !transform.any_op {transform.readonly}) {
+    %func_op = transform.structured.match ops{["func.func"]} in %root : (!transform.any_op) -> !transform.op<"func.func">
+    transform.apply_patterns to %func_op {
+      transform.apply_patterns.tensor.decompose_concat
+    } : !transform.op<"func.func">
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @decompose_dynamic_concat(%arg0: tensor<8x4xf32>, %arg1: tensor<?x?xf32>) -> tensor<?x?xf32> {
+    %concat = tensor.concat dim(1) %arg0, %arg1 : (tensor<8x4xf32>, tensor<?x?xf32>) -> tensor<?x?xf32>
+    return %concat : tensor<?x?xf32>
+  }
+  func.func @decompose_1d_concat(%arg0: tensor<1xf32>, %arg1: tensor<2xf32>, %arg2: tensor<3xf32>, %arg3: tensor<4xf32>) -> tensor<10xf32> {
+    %concat = tensor.concat dim(0) %arg0, %arg1, %arg2, %arg3 : (tensor<1xf32>, tensor<2xf32>, tensor<3xf32>, tensor<4xf32>) -> tensor<10xf32>
+    return %concat : tensor<10xf32>
+  }
+  func.func @decompose_static_concat_dim(%arg0: tensor<1x?x64xf32>, %arg1: tensor<1x?x64xf32>) -> tensor<1x?x128xf32> {
+    %concat = tensor.concat dim(2) %arg0, %arg1 : (tensor<1x?x64xf32>, tensor<1x?x64xf32>) -> tensor<1x?x128xf32>
+    return %concat : tensor<1x?x128xf32>
+  }
+  func.func @decompose_dynamic_into_static_concat_dim(%arg0: tensor<1x?x?xf32>, %arg1: tensor<1x?x?xf32>) -> tensor<1x?x128xf32> {
+    %concat = tensor.concat dim(2) %arg0, %arg1 : (tensor<1x?x?xf32>, tensor<1x?x?xf32>) -> tensor<1x?x128xf32>
+    return %concat : tensor<1x?x128xf32>
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.op<"func.func">
+      transform.apply_patterns to %0 {
+        transform.apply_patterns.tensor.decompose_concat
+      } : !transform.op<"func.func">
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<8x4xf32>, tensor<?x?xf32>) -> tensor<?x?xf32>, sym_name = "decompose_dynamic_concat"}> ({
+  ^bb0(%arg9: tensor<8x4xf32>, %arg10: tensor<?x?xf32>):
+    %4 = "tensor.concat"(%arg9, %arg10) <{dim = 1 : i64}> : (tensor<8x4xf32>, tensor<?x?xf32>) -> tensor<?x?xf32>
+    "func.return"(%4) : (tensor<?x?xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<1xf32>, tensor<2xf32>, tensor<3xf32>, tensor<4xf32>) -> tensor<10xf32>, sym_name = "decompose_1d_concat"}> ({
+  ^bb0(%arg5: tensor<1xf32>, %arg6: tensor<2xf32>, %arg7: tensor<3xf32>, %arg8: tensor<4xf32>):
+    %3 = "tensor.concat"(%arg5, %arg6, %arg7, %arg8) <{dim = 0 : i64}> : (tensor<1xf32>, tensor<2xf32>, tensor<3xf32>, tensor<4xf32>) -> tensor<10xf32>
+    "func.return"(%3) : (tensor<10xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<1x?x64xf32>, tensor<1x?x64xf32>) -> tensor<1x?x128xf32>, sym_name = "decompose_static_concat_dim"}> ({
+  ^bb0(%arg3: tensor<1x?x64xf32>, %arg4: tensor<1x?x64xf32>):
+    %2 = "tensor.concat"(%arg3, %arg4) <{dim = 2 : i64}> : (tensor<1x?x64xf32>, tensor<1x?x64xf32>) -> tensor<1x?x128xf32>
+    "func.return"(%2) : (tensor<1x?x128xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<1x?x?xf32>, tensor<1x?x?xf32>) -> tensor<1x?x128xf32>, sym_name = "decompose_dynamic_into_static_concat_dim"}> ({
+  ^bb0(%arg1: tensor<1x?x?xf32>, %arg2: tensor<1x?x?xf32>):
+    %1 = "tensor.concat"(%arg1, %arg2) <{dim = 2 : i64}> : (tensor<1x?x?xf32>, tensor<1x?x?xf32>) -> tensor<1x?x128xf32>
+    "func.return"(%1) : (tensor<1x?x128xf32>) -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.op<"func.func">
+      "transform.apply_patterns"(%0) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.tensor.decompose_concat"() : () -> ()
+      }) : (!transform.op<"func.func">) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_82 {
+            input: r#"func.func @vector_interleave_to_shuffle_1d(%a: vector<7xi16>, %b: vector<7xi16>) -> vector<14xi16> {
+  %0 = vector.interleave %a, %b : vector<7xi16> -> vector<14xi16>
+  return %0 : vector<14xi16>
+}
+
+func.func @vector_interleave_to_shuffle_0d(%a: vector<f32>, %b: vector<f32>) -> vector<2xf32> {
+  %0 = vector.interleave %a, %b : vector<f32> -> vector<2xf32>
+  return %0 : vector<2xf32>
+}
+
+func.func @vector_deinterleave_to_shuffle_1d(%arg0: vector<14xi16>) -> (vector<7xi16>, vector<7xi16>) {
+  %evens, %odds = vector.deinterleave %arg0 : vector<14xi16> -> vector<7xi16>
+  return %evens, %odds : vector<7xi16>, vector<7xi16>
+}
+
+func.func @vector_deinterleave_size2(%arg0: vector<2xi32>) -> (vector<1xi32>, vector<1xi32>) {
+  %evens, %odds = vector.deinterleave %arg0 : vector<2xi32> -> vector<1xi32>
+  return %evens, %odds : vector<1xi32>, vector<1xi32>
+}
+
+func.func @negative_cases(
+    %a: vector<[4]xi32>, %b: vector<[4]xi32>,
+    %c: vector<2x4xi32>, %d: vector<2x4xi32>,
+    %e: vector<[8]xi32>,
+    %f: vector<2x8xi32>) -> (vector<[8]xi32>, vector<2x8xi32>,
+                              vector<[4]xi32>, vector<[4]xi32>,
+                              vector<2x4xi32>, vector<2x4xi32>) {
+  %0 = vector.interleave %a, %b : vector<[4]xi32> -> vector<[8]xi32>
+  %1 = vector.interleave %c, %d : vector<2x4xi32> -> vector<2x8xi32>
+  %evens0, %odds0 = vector.deinterleave %e : vector<[8]xi32> -> vector<[4]xi32>
+  %evens1, %odds1 = vector.deinterleave %f : vector<2x8xi32> -> vector<2x4xi32>
+  return %0, %1, %evens0, %odds0, %evens1, %odds1
+    : vector<[8]xi32>, vector<2x8xi32>, vector<[4]xi32>, vector<[4]xi32>, vector<2x4xi32>, vector<2x4xi32>
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%module_op: !transform.any_op {transform.readonly}) {
+    %f = transform.structured.match ops{["func.func"]} in %module_op
+      : (!transform.any_op) -> !transform.any_op
+
+    transform.apply_patterns to %f {
+      transform.apply_patterns.vector.interleave_and_deinterleave_to_shuffle
+    } : !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @vector_interleave_to_shuffle_1d(%arg0: vector<7xi16>, %arg1: vector<7xi16>) -> vector<14xi16> {
+    %0 = vector.interleave %arg0, %arg1 : vector<7xi16> -> vector<14xi16>
+    return %0 : vector<14xi16>
+  }
+  func.func @vector_interleave_to_shuffle_0d(%arg0: vector<f32>, %arg1: vector<f32>) -> vector<2xf32> {
+    %0 = vector.interleave %arg0, %arg1 : vector<f32> -> vector<2xf32>
+    return %0 : vector<2xf32>
+  }
+  func.func @vector_deinterleave_to_shuffle_1d(%arg0: vector<14xi16>) -> (vector<7xi16>, vector<7xi16>) {
+    %res1, %res2 = vector.deinterleave %arg0 : vector<14xi16> -> vector<7xi16>
+    return %res1, %res2 : vector<7xi16>, vector<7xi16>
+  }
+  func.func @vector_deinterleave_size2(%arg0: vector<2xi32>) -> (vector<1xi32>, vector<1xi32>) {
+    %res1, %res2 = vector.deinterleave %arg0 : vector<2xi32> -> vector<1xi32>
+    return %res1, %res2 : vector<1xi32>, vector<1xi32>
+  }
+  func.func @negative_cases(%arg0: vector<[4]xi32>, %arg1: vector<[4]xi32>, %arg2: vector<2x4xi32>, %arg3: vector<2x4xi32>, %arg4: vector<[8]xi32>, %arg5: vector<2x8xi32>) -> (vector<[8]xi32>, vector<2x8xi32>, vector<[4]xi32>, vector<[4]xi32>, vector<2x4xi32>, vector<2x4xi32>) {
+    %0 = vector.interleave %arg0, %arg1 : vector<[4]xi32> -> vector<[8]xi32>
+    %1 = vector.interleave %arg2, %arg3 : vector<2x4xi32> -> vector<2x8xi32>
+    %res1, %res2 = vector.deinterleave %arg4 : vector<[8]xi32> -> vector<[4]xi32>
+    %res1_0, %res2_1 = vector.deinterleave %arg5 : vector<2x8xi32> -> vector<2x4xi32>
+    return %0, %1, %res1, %res2, %res1_0, %res2_1 : vector<[8]xi32>, vector<2x8xi32>, vector<[4]xi32>, vector<[4]xi32>, vector<2x4xi32>, vector<2x4xi32>
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      transform.apply_patterns to %0 {
+        transform.apply_patterns.vector.interleave_and_deinterleave_to_shuffle
+      } : !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<7xi16>, vector<7xi16>) -> vector<14xi16>, sym_name = "vector_interleave_to_shuffle_1d"}> ({
+  ^bb0(%arg11: vector<7xi16>, %arg12: vector<7xi16>):
+    %8 = "vector.interleave"(%arg11, %arg12) : (vector<7xi16>, vector<7xi16>) -> vector<14xi16>
+    "func.return"(%8) : (vector<14xi16>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<f32>, vector<f32>) -> vector<2xf32>, sym_name = "vector_interleave_to_shuffle_0d"}> ({
+  ^bb0(%arg9: vector<f32>, %arg10: vector<f32>):
+    %7 = "vector.interleave"(%arg9, %arg10) : (vector<f32>, vector<f32>) -> vector<2xf32>
+    "func.return"(%7) : (vector<2xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<14xi16>) -> (vector<7xi16>, vector<7xi16>), sym_name = "vector_deinterleave_to_shuffle_1d"}> ({
+  ^bb0(%arg8: vector<14xi16>):
+    %6:2 = "vector.deinterleave"(%arg8) : (vector<14xi16>) -> (vector<7xi16>, vector<7xi16>)
+    "func.return"(%6#0, %6#1) : (vector<7xi16>, vector<7xi16>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<2xi32>) -> (vector<1xi32>, vector<1xi32>), sym_name = "vector_deinterleave_size2"}> ({
+  ^bb0(%arg7: vector<2xi32>):
+    %5:2 = "vector.deinterleave"(%arg7) : (vector<2xi32>) -> (vector<1xi32>, vector<1xi32>)
+    "func.return"(%5#0, %5#1) : (vector<1xi32>, vector<1xi32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<[4]xi32>, vector<[4]xi32>, vector<2x4xi32>, vector<2x4xi32>, vector<[8]xi32>, vector<2x8xi32>) -> (vector<[8]xi32>, vector<2x8xi32>, vector<[4]xi32>, vector<[4]xi32>, vector<2x4xi32>, vector<2x4xi32>), sym_name = "negative_cases"}> ({
+  ^bb0(%arg1: vector<[4]xi32>, %arg2: vector<[4]xi32>, %arg3: vector<2x4xi32>, %arg4: vector<2x4xi32>, %arg5: vector<[8]xi32>, %arg6: vector<2x8xi32>):
+    %1 = "vector.interleave"(%arg1, %arg2) : (vector<[4]xi32>, vector<[4]xi32>) -> vector<[8]xi32>
+    %2 = "vector.interleave"(%arg3, %arg4) : (vector<2x4xi32>, vector<2x4xi32>) -> vector<2x8xi32>
+    %3:2 = "vector.deinterleave"(%arg5) : (vector<[8]xi32>) -> (vector<[4]xi32>, vector<[4]xi32>)
+    %4:2 = "vector.deinterleave"(%arg6) : (vector<2x8xi32>) -> (vector<2x4xi32>, vector<2x4xi32>)
+    "func.return"(%1, %2, %3#0, %3#1, %4#0, %4#1) : (vector<[8]xi32>, vector<2x8xi32>, vector<[4]xi32>, vector<[4]xi32>, vector<2x4xi32>, vector<2x4xi32>) -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.any_op
+      "transform.apply_patterns"(%0) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.vector.interleave_and_deinterleave_to_shuffle"() : () -> ()
+      }) : (!transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_83 {
+            input: r#"func.func @matmul(%lhs: memref<32x32xf32>, %rhs: memref<32x32xf32>, %out: memref<32x32xf32>) {
+  %c8 = arith.constant 8 : index
+  %c0 = arith.constant 0 : index
+  %cst = arith.constant dense<0.000000e+00> : vector<16x16xf32>
+  %c16 = arith.constant 16 : index
+  %c32 = arith.constant 32 : index
+  %cst_0 = arith.constant 0.000000e+00 : f32
+  %3 = gpu.thread_id x
+  %4 = gpu.thread_id y
+  %5 = affine.apply affine_map<()[s0] -> (s0 * 16)>()[%4]
+  %6 = affine.apply affine_map<()[s0] -> ((s0 floordiv 32) * 16)>()[%3]
+  %7 = scf.for %arg0 = %c0 to %c32 step %c16 iter_args(%arg1 = %cst) -> (vector<16x16xf32>) {
+    %10 = affine.apply affine_map<(d0)[s0] -> (d0 + s0)>(%c0)[%5]
+    %11 = affine.apply affine_map<(d0)[s0] -> (d0 + s0)>(%c0)[%arg0]
+    %12 = vector.transfer_read %lhs[%10, %11], %cst_0 {in_bounds = [true, true]} : memref<32x32xf32>, vector<16x16xf32>
+    %16 = affine.apply affine_map<(d0)[s0] -> (d0 + s0)>(%c0)[%6]
+    %17 = affine.apply affine_map<(d0)[s0] -> (d0 + s0)>(%c0)[%arg0]
+    %18 = vector.transfer_read %rhs[%17, %16], %cst_0 {in_bounds = [true, true]} : memref<32x32xf32>, vector<16x16xf32>
+    %22 = vector.contract {indexing_maps = [affine_map<(d0, d1, d2) -> (d0, d2)>, affine_map<(d0, d1, d2) -> (d2, d1)>, affine_map<(d0, d1, d2) -> (d0, d1)>], iterator_types = ["parallel", "parallel", "reduction"], kind = #vector.kind<add>} %12, %18, %arg1 : vector<16x16xf32>, vector<16x16xf32> into vector<16x16xf32>
+    scf.yield %22 : vector<16x16xf32>
+  }
+  %8 = affine.apply affine_map<(d0)[s0] -> (d0 + s0)>(%c0)[%5]
+  %9 = affine.apply affine_map<(d0)[s0] -> (d0 + s0)>(%c0)[%6]
+  vector.transfer_write %7, %out[%8, %9] {in_bounds = [true, true]} : vector<16x16xf32>, memref<32x32xf32>
+  return
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+    %func_op = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.op<"func.func">
+    transform.apply_patterns to %func_op {
+      transform.apply_patterns.gpu.unroll_vectors_subgroup_mma [16, 16, 8]
+    } : !transform.op<"func.func">
+    transform.yield
+  }
+}
+"#,
+            custom: r#"#map = affine_map<()[s0] -> (s0 * 16)>
+#map1 = affine_map<()[s0] -> ((s0 floordiv 32) * 16)>
+#map2 = affine_map<(d0)[s0] -> (d0 + s0)>
+#map3 = affine_map<(d0, d1, d2) -> (d0, d2)>
+#map4 = affine_map<(d0, d1, d2) -> (d2, d1)>
+#map5 = affine_map<(d0, d1, d2) -> (d0, d1)>
+module {
+  func.func @matmul(%arg0: memref<32x32xf32>, %arg1: memref<32x32xf32>, %arg2: memref<32x32xf32>) {
+    %c8 = arith.constant 8 : index
+    %c0 = arith.constant 0 : index
+    %cst = arith.constant dense<0.000000e+00> : vector<16x16xf32>
+    %c16 = arith.constant 16 : index
+    %c32 = arith.constant 32 : index
+    %cst_0 = arith.constant 0.000000e+00 : f32
+    %thread_id_x = gpu.thread_id x
+    %thread_id_y = gpu.thread_id y
+    %0 = affine.apply #map()[%thread_id_y]
+    %1 = affine.apply #map1()[%thread_id_x]
+    %2 = scf.for %arg3 = %c0 to %c32 step %c16 iter_args(%arg4 = %cst) -> (vector<16x16xf32>) {
+      %5 = affine.apply #map2(%c0)[%0]
+      %6 = affine.apply #map2(%c0)[%arg3]
+      %7 = vector.transfer_read %arg0[%5, %6], %cst_0 {in_bounds = [true, true]} : memref<32x32xf32>, vector<16x16xf32>
+      %8 = affine.apply #map2(%c0)[%1]
+      %9 = affine.apply #map2(%c0)[%arg3]
+      %10 = vector.transfer_read %arg1[%9, %8], %cst_0 {in_bounds = [true, true]} : memref<32x32xf32>, vector<16x16xf32>
+      %11 = vector.contract {indexing_maps = [#map3, #map4, #map5], iterator_types = ["parallel", "parallel", "reduction"], kind = #vector.kind<add>} %7, %10, %arg4 : vector<16x16xf32>, vector<16x16xf32> into vector<16x16xf32>
+      scf.yield %11 : vector<16x16xf32>
+    }
+    %3 = affine.apply #map2(%c0)[%0]
+    %4 = affine.apply #map2(%c0)[%1]
+    vector.transfer_write %2, %arg2[%3, %4] {in_bounds = [true, true]} : vector<16x16xf32>, memref<32x32xf32>
+    return
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.op<"func.func">
+      transform.apply_patterns to %0 {
+        transform.apply_patterns.gpu.unroll_vectors_subgroup_mma[16, 16, 8]
+      } : !transform.op<"func.func">
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<()[s0] -> (s0 * 16)>
+#map1 = affine_map<()[s0] -> ((s0 floordiv 32) * 16)>
+#map2 = affine_map<(d0)[s0] -> (d0 + s0)>
+#map3 = affine_map<(d0, d1) -> (d0, d1)>
+#map4 = affine_map<(d0, d1, d2) -> (d0, d2)>
+#map5 = affine_map<(d0, d1, d2) -> (d2, d1)>
+#map6 = affine_map<(d0, d1, d2) -> (d0, d1)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (memref<32x32xf32>, memref<32x32xf32>, memref<32x32xf32>) -> (), sym_name = "matmul"}> ({
+  ^bb0(%arg1: memref<32x32xf32>, %arg2: memref<32x32xf32>, %arg3: memref<32x32xf32>):
+    %1 = "arith.constant"() <{value = 8 : index}> : () -> index
+    %2 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %3 = "arith.constant"() <{value = dense<0.000000e+00> : vector<16x16xf32>}> : () -> vector<16x16xf32>
+    %4 = "arith.constant"() <{value = 16 : index}> : () -> index
+    %5 = "arith.constant"() <{value = 32 : index}> : () -> index
+    %6 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+    %7 = "gpu.thread_id"() <{dimension = #gpu<dim x>}> : () -> index
+    %8 = "gpu.thread_id"() <{dimension = #gpu<dim y>}> : () -> index
+    %9 = "affine.apply"(%8) <{map = #map}> : (index) -> index
+    %10 = "affine.apply"(%7) <{map = #map1}> : (index) -> index
+    %11 = "scf.for"(%2, %5, %4, %3) ({
+    ^bb0(%arg4: index, %arg5: vector<16x16xf32>):
+      %14 = "affine.apply"(%2, %9) <{map = #map2}> : (index, index) -> index
+      %15 = "affine.apply"(%2, %arg4) <{map = #map2}> : (index, index) -> index
+      %16 = "vector.transfer_read"(%arg1, %14, %15, %6) <{in_bounds = [true, true], operandSegmentSizes = array<i32: 1, 2, 1, 0>, permutation_map = #map3}> : (memref<32x32xf32>, index, index, f32) -> vector<16x16xf32>
+      %17 = "affine.apply"(%2, %10) <{map = #map2}> : (index, index) -> index
+      %18 = "affine.apply"(%2, %arg4) <{map = #map2}> : (index, index) -> index
+      %19 = "vector.transfer_read"(%arg2, %18, %17, %6) <{in_bounds = [true, true], operandSegmentSizes = array<i32: 1, 2, 1, 0>, permutation_map = #map3}> : (memref<32x32xf32>, index, index, f32) -> vector<16x16xf32>
+      %20 = "vector.contract"(%16, %19, %arg5) <{fastmath = #arith.fastmath<none>, indexing_maps = [#map4, #map5, #map6], iterator_types = [#vector.iterator_type<parallel>, #vector.iterator_type<parallel>, #vector.iterator_type<reduction>], kind = #vector.kind<add>}> : (vector<16x16xf32>, vector<16x16xf32>, vector<16x16xf32>) -> vector<16x16xf32>
+      "scf.yield"(%20) : (vector<16x16xf32>) -> ()
+    }) : (index, index, index, vector<16x16xf32>) -> vector<16x16xf32>
+    %12 = "affine.apply"(%2, %9) <{map = #map2}> : (index, index) -> index
+    %13 = "affine.apply"(%2, %10) <{map = #map2}> : (index, index) -> index
+    "vector.transfer_write"(%11, %arg3, %12, %13) <{in_bounds = [true, true], operandSegmentSizes = array<i32: 1, 1, 2, 0>, permutation_map = #map3}> : (vector<16x16xf32>, memref<32x32xf32>, index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.op<"func.func">
+      "transform.apply_patterns"(%0) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.gpu.unroll_vectors_subgroup_mma"() <{k = 8 : i64, m = 16 : i64, n = 16 : i64}> : () -> ()
+      }) : (!transform.op<"func.func">) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_84 {
+            input: r#"module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%root : !transform.any_op {transform.readonly}) {
+    %func_op = transform.structured.match ops{["func.func"]} in %root : (!transform.any_op) -> !transform.op<"func.func">
+    transform.apply_patterns to %func_op {
+      transform.apply_patterns.linalg.fold_pack_unpack_into_empty
+    } : !transform.op<"func.func">
+    transform.yield
+  }
+}
+
+func.func @pack_empty(%arg0: tensor<8x8x32x32xf32>) -> tensor<8x8x32x32xf32> {
+  %empty_unpacked = tensor.empty() : tensor<256x256xf32>
+  %packed = linalg.pack %empty_unpacked
+    inner_dims_pos = [0, 1] inner_tiles = [32, 32]
+    into %arg0 : tensor<256x256xf32> -> tensor<8x8x32x32xf32>
+  return %packed : tensor<8x8x32x32xf32>
+}
+
+
+func.func @pack_empty_dynamic(%arg0: tensor<?x?x32x32xf32>, %dim0: index, %dim1: index) -> tensor<?x?x32x32xf32> {
+  %empty_unpacked = tensor.empty(%dim0, %dim1) : tensor<?x?xf32>
+  %packed = linalg.pack %empty_unpacked
+    inner_dims_pos = [0, 1] inner_tiles = [32, 32]
+    into %arg0 : tensor<?x?xf32> -> tensor<?x?x32x32xf32>
+  return %packed : tensor<?x?x32x32xf32>
+}
+
+
+func.func @unpack_empty(%arg0: tensor<256x256xf32>) -> tensor<256x256xf32> {
+  %empty_packed = tensor.empty() : tensor<8x8x32x32xf32>
+  %unpacked = linalg.unpack %empty_packed
+    inner_dims_pos = [0, 1] inner_tiles = [32, 32]
+    into %arg0 : tensor<8x8x32x32xf32> -> tensor<256x256xf32>
+  return %unpacked : tensor<256x256xf32>
+}
+
+
+func.func @unpack_empty_dynamic(%arg0: tensor<?x?xf32>, %dim0: index, %dim1: index) -> tensor<?x?xf32> {
+  %empty_packed = tensor.empty(%dim0, %dim1) : tensor<?x?x32x32xf32>
+  %unpacked = linalg.unpack %empty_packed
+    inner_dims_pos = [0, 1] inner_tiles = [32, 32]
+    into %arg0 : tensor<?x?x32x32xf32> -> tensor<?x?xf32>
+  return %unpacked : tensor<?x?xf32>
+}
+
+
+func.func @pack_padded_empty(%arg0: tensor<8x8x32x32xf32>) -> tensor<8x8x32x32xf32> {
+  %pad = arith.constant 1.0 : f32
+  %empty_unpacked = tensor.empty() : tensor<256x256xf32>
+  %packed = linalg.pack %empty_unpacked
+    padding_value(%pad : f32)
+    inner_dims_pos = [0, 1] inner_tiles = [32, 32]
+    into %arg0 : tensor<256x256xf32> -> tensor<8x8x32x32xf32>
+  return %packed : tensor<8x8x32x32xf32>
+}
+"#,
+            custom: r#"module {
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.op<"func.func">
+      transform.apply_patterns to %0 {
+        transform.apply_patterns.linalg.fold_pack_unpack_into_empty
+      } : !transform.op<"func.func">
+      transform.yield 
+    }
+  }
+  func.func @pack_empty(%arg0: tensor<8x8x32x32xf32>) -> tensor<8x8x32x32xf32> {
+    %0 = tensor.empty() : tensor<256x256xf32>
+    %pack = linalg.pack %0 inner_dims_pos = [0, 1] inner_tiles = [32, 32] into %arg0 : tensor<256x256xf32> -> tensor<8x8x32x32xf32>
+    return %pack : tensor<8x8x32x32xf32>
+  }
+  func.func @pack_empty_dynamic(%arg0: tensor<?x?x32x32xf32>, %arg1: index, %arg2: index) -> tensor<?x?x32x32xf32> {
+    %0 = tensor.empty(%arg1, %arg2) : tensor<?x?xf32>
+    %pack = linalg.pack %0 inner_dims_pos = [0, 1] inner_tiles = [32, 32] into %arg0 : tensor<?x?xf32> -> tensor<?x?x32x32xf32>
+    return %pack : tensor<?x?x32x32xf32>
+  }
+  func.func @unpack_empty(%arg0: tensor<256x256xf32>) -> tensor<256x256xf32> {
+    %0 = tensor.empty() : tensor<8x8x32x32xf32>
+    %unpack = linalg.unpack %0 inner_dims_pos = [0, 1] inner_tiles = [32, 32] into %arg0 : tensor<8x8x32x32xf32> -> tensor<256x256xf32>
+    return %unpack : tensor<256x256xf32>
+  }
+  func.func @unpack_empty_dynamic(%arg0: tensor<?x?xf32>, %arg1: index, %arg2: index) -> tensor<?x?xf32> {
+    %0 = tensor.empty(%arg1, %arg2) : tensor<?x?x32x32xf32>
+    %unpack = linalg.unpack %0 inner_dims_pos = [0, 1] inner_tiles = [32, 32] into %arg0 : tensor<?x?x32x32xf32> -> tensor<?x?xf32>
+    return %unpack : tensor<?x?xf32>
+  }
+  func.func @pack_padded_empty(%arg0: tensor<8x8x32x32xf32>) -> tensor<8x8x32x32xf32> {
+    %cst = arith.constant 1.000000e+00 : f32
+    %0 = tensor.empty() : tensor<256x256xf32>
+    %pack = linalg.pack %0 padding_value(%cst : f32) inner_dims_pos = [0, 1] inner_tiles = [32, 32] into %arg0 : tensor<256x256xf32> -> tensor<8x8x32x32xf32>
+    return %pack : tensor<8x8x32x32xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg9: !transform.any_op):
+      %11 = "transform.structured.match"(%arg9) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.op<"func.func">
+      "transform.apply_patterns"(%11) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.linalg.fold_pack_unpack_into_empty"() <{fold_single_use_only = false}> : () -> ()
+      }) : (!transform.op<"func.func">) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+  "func.func"() <{function_type = (tensor<8x8x32x32xf32>) -> tensor<8x8x32x32xf32>, sym_name = "pack_empty"}> ({
+  ^bb0(%arg8: tensor<8x8x32x32xf32>):
+    %9 = "tensor.empty"() : () -> tensor<256x256xf32>
+    %10 = "linalg.pack"(%9, %arg8) <{inner_dims_pos = array<i64: 0, 1>, operandSegmentSizes = array<i32: 1, 1, 0, 0>, static_inner_tiles = array<i64: 32, 32>}> : (tensor<256x256xf32>, tensor<8x8x32x32xf32>) -> tensor<8x8x32x32xf32>
+    "func.return"(%10) : (tensor<8x8x32x32xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<?x?x32x32xf32>, index, index) -> tensor<?x?x32x32xf32>, sym_name = "pack_empty_dynamic"}> ({
+  ^bb0(%arg5: tensor<?x?x32x32xf32>, %arg6: index, %arg7: index):
+    %7 = "tensor.empty"(%arg6, %arg7) : (index, index) -> tensor<?x?xf32>
+    %8 = "linalg.pack"(%7, %arg5) <{inner_dims_pos = array<i64: 0, 1>, operandSegmentSizes = array<i32: 1, 1, 0, 0>, static_inner_tiles = array<i64: 32, 32>}> : (tensor<?x?xf32>, tensor<?x?x32x32xf32>) -> tensor<?x?x32x32xf32>
+    "func.return"(%8) : (tensor<?x?x32x32xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<256x256xf32>) -> tensor<256x256xf32>, sym_name = "unpack_empty"}> ({
+  ^bb0(%arg4: tensor<256x256xf32>):
+    %5 = "tensor.empty"() : () -> tensor<8x8x32x32xf32>
+    %6 = "linalg.unpack"(%5, %arg4) <{inner_dims_pos = array<i64: 0, 1>, static_inner_tiles = array<i64: 32, 32>}> {operandSegmentSizes = array<i32: 1, 1, 0, 0>} : (tensor<8x8x32x32xf32>, tensor<256x256xf32>) -> tensor<256x256xf32>
+    "func.return"(%6) : (tensor<256x256xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<?x?xf32>, index, index) -> tensor<?x?xf32>, sym_name = "unpack_empty_dynamic"}> ({
+  ^bb0(%arg1: tensor<?x?xf32>, %arg2: index, %arg3: index):
+    %3 = "tensor.empty"(%arg2, %arg3) : (index, index) -> tensor<?x?x32x32xf32>
+    %4 = "linalg.unpack"(%3, %arg1) <{inner_dims_pos = array<i64: 0, 1>, static_inner_tiles = array<i64: 32, 32>}> {operandSegmentSizes = array<i32: 1, 1, 0, 0>} : (tensor<?x?x32x32xf32>, tensor<?x?xf32>) -> tensor<?x?xf32>
+    "func.return"(%4) : (tensor<?x?xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<8x8x32x32xf32>) -> tensor<8x8x32x32xf32>, sym_name = "pack_padded_empty"}> ({
+  ^bb0(%arg0: tensor<8x8x32x32xf32>):
+    %0 = "arith.constant"() <{value = 1.000000e+00 : f32}> : () -> f32
+    %1 = "tensor.empty"() : () -> tensor<256x256xf32>
+    %2 = "linalg.pack"(%1, %arg0, %0) <{inner_dims_pos = array<i64: 0, 1>, operandSegmentSizes = array<i32: 1, 1, 1, 0>, static_inner_tiles = array<i64: 32, 32>}> : (tensor<256x256xf32>, tensor<8x8x32x32xf32>, f32) -> tensor<8x8x32x32xf32>
+    "func.return"(%2) : (tensor<8x8x32x32xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_85 {
+            input: r#"// `index`-typed steps are materialized with the requested index bitwidth; a
+// bitwidth of 0 leaves them untouched. Integer steps are unaffected by the
+// option.
+
+// WIDTH64: arith.constant dense<[0, 1, 2, 3]> : vector<4xindex>
+// SKIP: vector.step : vector<4xindex>
+// WIDTH8: arith.constant dense<[0, 1, 2, 3]> : vector<4xindex>
+func.func @step_index() -> vector<4xindex> {
+  %0 = vector.step : vector<4xindex>
+  return %0 : vector<4xindex>
+}
+
+// The lane values only wrap when the index bitwidth is small enough. With
+// `index_bitwidth = 8` the sequence wraps at 256, so element 256 becomes 0 and
+// element 257 becomes 1; with the 64-bit index it does not wrap (256 and 257
+// are represented as-is).
+
+// WIDTH64: arith.constant dense<"0x0000000000000000{{.*}}00010000000000000101000000000000"> : vector<258xindex>
+// SKIP: vector.step : vector<258xindex>
+// WIDTH8: arith.constant dense<"0x0000000000000000{{.*}}00000000000000000100000000000000"> : vector<258xindex>
+func.func @step_index_wrap() -> vector<258xindex> {
+  %0 = vector.step : vector<258xindex>
+  return %0 : vector<258xindex>
+}
+
+// Integer steps are independent of the index bitwidth.
+func.func @step_i8() -> vector<4xi8> {
+  %0 = vector.step : vector<4xi8>
+  return %0 : vector<4xi8>
+}
+
+// Negative test: scalable steps are never materialized as a constant - the
+// pattern bails out regardless of the requested index bitwidth.
+func.func @step_scalable_index() -> vector<[4]xindex> {
+  %0 = vector.step : vector<[4]xindex>
+  return %0 : vector<[4]xindex>
+}
+
+// Negative test: scalability is checked before the element type, so scalable
+// integer steps are left untouched as well.
+func.func @step_scalable_i8() -> vector<[4]xi8> {
+  %0 = vector.step : vector<[4]xi8>
+  return %0 : vector<[4]xi8>
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @width64(%root : !transform.any_op {transform.readonly}) {
+    %func_op = transform.structured.match ops{["func.func"]} in %root : (!transform.any_op) -> !transform.op<"func.func">
+    transform.apply_patterns to %func_op {
+      transform.apply_patterns.vector.lower_step index_bitwidth = 64
+    } : !transform.op<"func.func">
+    transform.yield
+  }
+
+  transform.named_sequence @skip(%root : !transform.any_op {transform.readonly}) {
+    %func_op = transform.structured.match ops{["func.func"]} in %root : (!transform.any_op) -> !transform.op<"func.func">
+    transform.apply_patterns to %func_op {
+      transform.apply_patterns.vector.lower_step index_bitwidth = 0
+    } : !transform.op<"func.func">
+    transform.yield
+  }
+
+  transform.named_sequence @width8(%root : !transform.any_op {transform.readonly}) {
+    %func_op = transform.structured.match ops{["func.func"]} in %root : (!transform.any_op) -> !transform.op<"func.func">
+    transform.apply_patterns to %func_op {
+      transform.apply_patterns.vector.lower_step index_bitwidth = 8
+    } : !transform.op<"func.func">
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @step_index() -> vector<4xindex> {
+    %0 = vector.step : vector<4xindex>
+    return %0 : vector<4xindex>
+  }
+  func.func @step_index_wrap() -> vector<258xindex> {
+    %0 = vector.step : vector<258xindex>
+    return %0 : vector<258xindex>
+  }
+  func.func @step_i8() -> vector<4xi8> {
+    %0 = vector.step : vector<4xi8>
+    return %0 : vector<4xi8>
+  }
+  func.func @step_scalable_index() -> vector<[4]xindex> {
+    %0 = vector.step : vector<[4]xindex>
+    return %0 : vector<[4]xindex>
+  }
+  func.func @step_scalable_i8() -> vector<[4]xi8> {
+    %0 = vector.step : vector<[4]xi8>
+    return %0 : vector<[4]xi8>
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @width64(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.op<"func.func">
+      transform.apply_patterns to %0 {
+        transform.apply_patterns.vector.lower_step index_bitwidth = 64
+      } : !transform.op<"func.func">
+      transform.yield 
+    }
+    transform.named_sequence @skip(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.op<"func.func">
+      transform.apply_patterns to %0 {
+        transform.apply_patterns.vector.lower_step index_bitwidth = 0
+      } : !transform.op<"func.func">
+      transform.yield 
+    }
+    transform.named_sequence @width8(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.op<"func.func">
+      transform.apply_patterns to %0 {
+        transform.apply_patterns.vector.lower_step index_bitwidth = 8
+      } : !transform.op<"func.func">
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> vector<4xindex>, sym_name = "step_index"}> ({
+    %7 = "vector.step"() : () -> vector<4xindex>
+    "func.return"(%7) : (vector<4xindex>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = () -> vector<258xindex>, sym_name = "step_index_wrap"}> ({
+    %6 = "vector.step"() : () -> vector<258xindex>
+    "func.return"(%6) : (vector<258xindex>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = () -> vector<4xi8>, sym_name = "step_i8"}> ({
+    %5 = "vector.step"() : () -> vector<4xi8>
+    "func.return"(%5) : (vector<4xi8>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = () -> vector<[4]xindex>, sym_name = "step_scalable_index"}> ({
+    %4 = "vector.step"() : () -> vector<[4]xindex>
+    "func.return"(%4) : (vector<[4]xindex>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = () -> vector<[4]xi8>, sym_name = "step_scalable_i8"}> ({
+    %3 = "vector.step"() : () -> vector<[4]xi8>
+    "func.return"(%3) : (vector<[4]xi8>) -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "width64"}> ({
+    ^bb0(%arg2: !transform.any_op):
+      %2 = "transform.structured.match"(%arg2) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.op<"func.func">
+      "transform.apply_patterns"(%2) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.vector.lower_step"() <{index_bitwidth = 64 : i64}> : () -> ()
+      }) : (!transform.op<"func.func">) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "skip"}> ({
+    ^bb0(%arg1: !transform.any_op):
+      %1 = "transform.structured.match"(%arg1) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.op<"func.func">
+      "transform.apply_patterns"(%1) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.vector.lower_step"() <{index_bitwidth = 0 : i64}> : () -> ()
+      }) : (!transform.op<"func.func">) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "width8"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.op<"func.func">
+      "transform.apply_patterns"(%0) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.vector.lower_step"() <{index_bitwidth = 8 : i64}> : () -> ()
+      }) : (!transform.op<"func.func">) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_86 {
+            input: r#"/// Run once without applying the pattern and check the source of truth.
+
+/// Run once with the pattern and compare.
+
+func.func @print_as_i1_16xi5(%v : vector<16xi5>) {
+  %bitsi16 = vector.bitcast %v : vector<16xi5> to vector<80xi1>
+  vector.print %bitsi16 : vector<80xi1>
+  return
+}
+
+func.func @print_as_i1_10xi8(%v : vector<10xi8>) {
+  %bitsi16 = vector.bitcast %v : vector<10xi8> to vector<80xi1>
+  vector.print %bitsi16 : vector<80xi1>
+  return
+}
+
+func.func @f(%v: vector<16xi16>) {
+  %trunc = arith.trunci %v : vector<16xi16> to vector<16xi5>
+  func.call @print_as_i1_16xi5(%trunc) : (vector<16xi5>) -> ()
+
+  %bitcast = vector.bitcast %trunc : vector<16xi5> to vector<10xi8>
+  func.call @print_as_i1_10xi8(%bitcast) : (vector<10xi8>) -> ()
+
+  return
+}
+
+func.func @print_as_i1_8xi3(%v : vector<8xi3>) {
+  %bitsi12 = vector.bitcast %v : vector<8xi3> to vector<24xi1>
+  vector.print %bitsi12 : vector<24xi1>
+  return
+}
+
+func.func @print_as_i1_3xi8(%v : vector<3xi8>) {
+  %bitsi12 = vector.bitcast %v : vector<3xi8> to vector<24xi1>
+  vector.print %bitsi12 : vector<24xi1>
+  return
+}
+
+func.func @f2(%v: vector<8xi32>) {
+  %trunc = arith.trunci %v : vector<8xi32> to vector<8xi3>
+  func.call @print_as_i1_8xi3(%trunc) : (vector<8xi3>) -> ()
+
+  %bitcast = vector.bitcast %trunc : vector<8xi3> to vector<3xi8>
+  func.call @print_as_i1_3xi8(%bitcast) : (vector<3xi8>) -> ()
+
+  return
+}
+
+func.func @print_as_i1_2xi24(%v : vector<2xi24>) {
+  %bitsi48 = vector.bitcast %v : vector<2xi24> to vector<48xi1>
+  vector.print %bitsi48 : vector<48xi1>
+  return
+}
+
+func.func @print_as_i1_3xi16(%v : vector<3xi16>) {
+  %bitsi48 = vector.bitcast %v : vector<3xi16> to vector<48xi1>
+  vector.print %bitsi48 : vector<48xi1>
+  return
+}
+
+func.func @f3(%v: vector<2xi48>) {
+  %trunc = arith.trunci %v : vector<2xi48> to vector<2xi24>
+  func.call @print_as_i1_2xi24(%trunc) : (vector<2xi24>) -> ()
+
+  %bitcast = vector.bitcast %trunc : vector<2xi24> to vector<3xi16>
+  func.call @print_as_i1_3xi16(%bitcast) : (vector<3xi16>) -> ()
+
+  return
+}
+
+func.func @print_as_i1_8xi5(%v : vector<8xi5>) {
+  %bitsi40 = vector.bitcast %v : vector<8xi5> to vector<40xi1>
+  vector.print %bitsi40 : vector<40xi1>
+  return
+}
+
+func.func @print_as_i1_8xi16(%v : vector<8xi16>) {
+  %bitsi128 = vector.bitcast %v : vector<8xi16> to vector<128xi1>
+  vector.print %bitsi128 : vector<128xi1>
+  return
+}
+
+func.func @fext(%a: vector<5xi8>) {
+  %0 = vector.bitcast %a : vector<5xi8> to vector<8xi5>
+  func.call @print_as_i1_8xi5(%0) : (vector<8xi5>) -> ()
+
+  %1 = arith.extui %0 : vector<8xi5> to vector<8xi16>
+  func.call @print_as_i1_8xi16(%1) : (vector<8xi16>) -> ()
+
+  return
+}
+
+func.func @fcst_maskedload(%A: memref<?xi4>, %passthru: vector<6xi4>) -> vector<6xi4> {
+  %c0 = arith.constant 0: index
+  %mask = vector.constant_mask [3] : vector<6xi1>
+  %1 = vector.maskedload %A[%c0], %mask, %passthru :
+    memref<?xi4>, vector<6xi1>, vector<6xi4> into vector<6xi4>
+  return %1 : vector<6xi4>
+}
+
+func.func @entry() {
+  %v = arith.constant dense<[
+    0xffff, 0xfffe, 0xfffd, 0xfffc, 0xfffb, 0xfffa, 0xfff9, 0xfff8,
+    0xfff7, 0xfff6, 0xfff5, 0xfff4, 0xfff3, 0xfff2, 0xfff1, 0xfff0
+  ]> : vector<16xi16>
+  func.call @f(%v) : (vector<16xi16>) -> ()
+
+  %v2 = arith.constant dense<[
+    0xffff, 0xfffe, 0xfffd, 0xfffc, 0xfffb, 0xfffa, 0xfff9, 0xfff8
+  ]> : vector<8xi32>
+  func.call @f2(%v2) : (vector<8xi32>) -> ()
+
+  %v3 = arith.constant dense<[
+    0xf345aeffffff, 0xffff015f345a
+  ]> : vector<2xi48>
+  func.call @f3(%v3) : (vector<2xi48>) -> ()
+
+  %v4 = arith.constant dense<[
+    0xef, 0xee, 0xed, 0xec, 0xeb
+  ]> : vector<5xi8>
+  func.call @fext(%v4) : (vector<5xi8>) -> ()
+
+  // Set up memory.
+  %c0 = arith.constant 0: index
+  %c1 = arith.constant 1: index
+  %c6 = arith.constant 6: index
+  %A = memref.alloc(%c6) : memref<?xi4>
+  scf.for %i = %c0 to %c6 step %c1 {
+    %i4 = arith.index_cast %i : index to i4
+    memref.store %i4, %A[%i] : memref<?xi4>
+  }
+  %passthru = arith.constant dense<[7, 8, 9, 10, 11, 12]> : vector<6xi4>
+  %load = call @fcst_maskedload(%A, %passthru) : (memref<?xi4>, vector<6xi4>) -> (vector<6xi4>)
+  vector.print %load : vector<6xi4>
+  memref.dealloc %A : memref<?xi4>
+
+  return
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%module_op: !transform.any_op {transform.readonly}) {
+    %f = transform.structured.match ops{["func.func"]} in %module_op
+        : (!transform.any_op) -> !transform.any_op
+
+    transform.apply_patterns to %f {
+      transform.apply_patterns.vector.rewrite_narrow_types
+    } : !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @print_as_i1_16xi5(%arg0: vector<16xi5>) {
+    %0 = vector.bitcast %arg0 : vector<16xi5> to vector<80xi1>
+    vector.print %0 : vector<80xi1>
+    return
+  }
+  func.func @print_as_i1_10xi8(%arg0: vector<10xi8>) {
+    %0 = vector.bitcast %arg0 : vector<10xi8> to vector<80xi1>
+    vector.print %0 : vector<80xi1>
+    return
+  }
+  func.func @f(%arg0: vector<16xi16>) {
+    %0 = arith.trunci %arg0 : vector<16xi16> to vector<16xi5>
+    call @print_as_i1_16xi5(%0) : (vector<16xi5>) -> ()
+    %1 = vector.bitcast %0 : vector<16xi5> to vector<10xi8>
+    call @print_as_i1_10xi8(%1) : (vector<10xi8>) -> ()
+    return
+  }
+  func.func @print_as_i1_8xi3(%arg0: vector<8xi3>) {
+    %0 = vector.bitcast %arg0 : vector<8xi3> to vector<24xi1>
+    vector.print %0 : vector<24xi1>
+    return
+  }
+  func.func @print_as_i1_3xi8(%arg0: vector<3xi8>) {
+    %0 = vector.bitcast %arg0 : vector<3xi8> to vector<24xi1>
+    vector.print %0 : vector<24xi1>
+    return
+  }
+  func.func @f2(%arg0: vector<8xi32>) {
+    %0 = arith.trunci %arg0 : vector<8xi32> to vector<8xi3>
+    call @print_as_i1_8xi3(%0) : (vector<8xi3>) -> ()
+    %1 = vector.bitcast %0 : vector<8xi3> to vector<3xi8>
+    call @print_as_i1_3xi8(%1) : (vector<3xi8>) -> ()
+    return
+  }
+  func.func @print_as_i1_2xi24(%arg0: vector<2xi24>) {
+    %0 = vector.bitcast %arg0 : vector<2xi24> to vector<48xi1>
+    vector.print %0 : vector<48xi1>
+    return
+  }
+  func.func @print_as_i1_3xi16(%arg0: vector<3xi16>) {
+    %0 = vector.bitcast %arg0 : vector<3xi16> to vector<48xi1>
+    vector.print %0 : vector<48xi1>
+    return
+  }
+  func.func @f3(%arg0: vector<2xi48>) {
+    %0 = arith.trunci %arg0 : vector<2xi48> to vector<2xi24>
+    call @print_as_i1_2xi24(%0) : (vector<2xi24>) -> ()
+    %1 = vector.bitcast %0 : vector<2xi24> to vector<3xi16>
+    call @print_as_i1_3xi16(%1) : (vector<3xi16>) -> ()
+    return
+  }
+  func.func @print_as_i1_8xi5(%arg0: vector<8xi5>) {
+    %0 = vector.bitcast %arg0 : vector<8xi5> to vector<40xi1>
+    vector.print %0 : vector<40xi1>
+    return
+  }
+  func.func @print_as_i1_8xi16(%arg0: vector<8xi16>) {
+    %0 = vector.bitcast %arg0 : vector<8xi16> to vector<128xi1>
+    vector.print %0 : vector<128xi1>
+    return
+  }
+  func.func @fext(%arg0: vector<5xi8>) {
+    %0 = vector.bitcast %arg0 : vector<5xi8> to vector<8xi5>
+    call @print_as_i1_8xi5(%0) : (vector<8xi5>) -> ()
+    %1 = arith.extui %0 : vector<8xi5> to vector<8xi16>
+    call @print_as_i1_8xi16(%1) : (vector<8xi16>) -> ()
+    return
+  }
+  func.func @fcst_maskedload(%arg0: memref<?xi4>, %arg1: vector<6xi4>) -> vector<6xi4> {
+    %c0 = arith.constant 0 : index
+    %0 = vector.constant_mask [3] : vector<6xi1>
+    %1 = vector.maskedload %arg0[%c0], %0, %arg1 : memref<?xi4>, vector<6xi1>, vector<6xi4> into vector<6xi4>
+    return %1 : vector<6xi4>
+  }
+  func.func @entry() {
+    %cst = arith.constant dense<[-1, -2, -3, -4, -5, -6, -7, -8, -9, -10, -11, -12, -13, -14, -15, -16]> : vector<16xi16>
+    call @f(%cst) : (vector<16xi16>) -> ()
+    %cst_0 = arith.constant dense<[65535, 65534, 65533, 65532, 65531, 65530, 65529, 65528]> : vector<8xi32>
+    call @f2(%cst_0) : (vector<8xi32>) -> ()
+    %cst_1 = arith.constant dense<[-13994362404865, -4271950758]> : vector<2xi48>
+    call @f3(%cst_1) : (vector<2xi48>) -> ()
+    %cst_2 = arith.constant dense<[-17, -18, -19, -20, -21]> : vector<5xi8>
+    call @fext(%cst_2) : (vector<5xi8>) -> ()
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c6 = arith.constant 6 : index
+    %alloc = memref.alloc(%c6) : memref<?xi4>
+    scf.for %arg0 = %c0 to %c6 step %c1 {
+      %1 = arith.index_cast %arg0 : index to i4
+      memref.store %1, %alloc[%arg0] : memref<?xi4>
+    }
+    %cst_3 = arith.constant dense<[7, -8, -7, -6, -5, -4]> : vector<6xi4>
+    %0 = call @fcst_maskedload(%alloc, %cst_3) : (memref<?xi4>, vector<6xi4>) -> vector<6xi4>
+    vector.print %0 : vector<6xi4>
+    memref.dealloc %alloc : memref<?xi4>
+    return
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      transform.apply_patterns to %0 {
+        transform.apply_patterns.vector.rewrite_narrow_types
+      } : !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<16xi5>) -> (), sym_name = "print_as_i1_16xi5"}> ({
+  ^bb0(%arg15: vector<16xi5>):
+    %30 = "vector.bitcast"(%arg15) : (vector<16xi5>) -> vector<80xi1>
+    "vector.print"(%30) <{punctuation = #vector.punctuation<newline>}> : (vector<80xi1>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<10xi8>) -> (), sym_name = "print_as_i1_10xi8"}> ({
+  ^bb0(%arg14: vector<10xi8>):
+    %29 = "vector.bitcast"(%arg14) : (vector<10xi8>) -> vector<80xi1>
+    "vector.print"(%29) <{punctuation = #vector.punctuation<newline>}> : (vector<80xi1>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<16xi16>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg13: vector<16xi16>):
+    %27 = "arith.trunci"(%arg13) <{overflowFlags = #arith.overflow<none>}> : (vector<16xi16>) -> vector<16xi5>
+    "func.call"(%27) <{callee = @print_as_i1_16xi5}> : (vector<16xi5>) -> ()
+    %28 = "vector.bitcast"(%27) : (vector<16xi5>) -> vector<10xi8>
+    "func.call"(%28) <{callee = @print_as_i1_10xi8}> : (vector<10xi8>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<8xi3>) -> (), sym_name = "print_as_i1_8xi3"}> ({
+  ^bb0(%arg12: vector<8xi3>):
+    %26 = "vector.bitcast"(%arg12) : (vector<8xi3>) -> vector<24xi1>
+    "vector.print"(%26) <{punctuation = #vector.punctuation<newline>}> : (vector<24xi1>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<3xi8>) -> (), sym_name = "print_as_i1_3xi8"}> ({
+  ^bb0(%arg11: vector<3xi8>):
+    %25 = "vector.bitcast"(%arg11) : (vector<3xi8>) -> vector<24xi1>
+    "vector.print"(%25) <{punctuation = #vector.punctuation<newline>}> : (vector<24xi1>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<8xi32>) -> (), sym_name = "f2"}> ({
+  ^bb0(%arg10: vector<8xi32>):
+    %23 = "arith.trunci"(%arg10) <{overflowFlags = #arith.overflow<none>}> : (vector<8xi32>) -> vector<8xi3>
+    "func.call"(%23) <{callee = @print_as_i1_8xi3}> : (vector<8xi3>) -> ()
+    %24 = "vector.bitcast"(%23) : (vector<8xi3>) -> vector<3xi8>
+    "func.call"(%24) <{callee = @print_as_i1_3xi8}> : (vector<3xi8>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<2xi24>) -> (), sym_name = "print_as_i1_2xi24"}> ({
+  ^bb0(%arg9: vector<2xi24>):
+    %22 = "vector.bitcast"(%arg9) : (vector<2xi24>) -> vector<48xi1>
+    "vector.print"(%22) <{punctuation = #vector.punctuation<newline>}> : (vector<48xi1>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<3xi16>) -> (), sym_name = "print_as_i1_3xi16"}> ({
+  ^bb0(%arg8: vector<3xi16>):
+    %21 = "vector.bitcast"(%arg8) : (vector<3xi16>) -> vector<48xi1>
+    "vector.print"(%21) <{punctuation = #vector.punctuation<newline>}> : (vector<48xi1>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<2xi48>) -> (), sym_name = "f3"}> ({
+  ^bb0(%arg7: vector<2xi48>):
+    %19 = "arith.trunci"(%arg7) <{overflowFlags = #arith.overflow<none>}> : (vector<2xi48>) -> vector<2xi24>
+    "func.call"(%19) <{callee = @print_as_i1_2xi24}> : (vector<2xi24>) -> ()
+    %20 = "vector.bitcast"(%19) : (vector<2xi24>) -> vector<3xi16>
+    "func.call"(%20) <{callee = @print_as_i1_3xi16}> : (vector<3xi16>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<8xi5>) -> (), sym_name = "print_as_i1_8xi5"}> ({
+  ^bb0(%arg6: vector<8xi5>):
+    %18 = "vector.bitcast"(%arg6) : (vector<8xi5>) -> vector<40xi1>
+    "vector.print"(%18) <{punctuation = #vector.punctuation<newline>}> : (vector<40xi1>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<8xi16>) -> (), sym_name = "print_as_i1_8xi16"}> ({
+  ^bb0(%arg5: vector<8xi16>):
+    %17 = "vector.bitcast"(%arg5) : (vector<8xi16>) -> vector<128xi1>
+    "vector.print"(%17) <{punctuation = #vector.punctuation<newline>}> : (vector<128xi1>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<5xi8>) -> (), sym_name = "fext"}> ({
+  ^bb0(%arg4: vector<5xi8>):
+    %15 = "vector.bitcast"(%arg4) : (vector<5xi8>) -> vector<8xi5>
+    "func.call"(%15) <{callee = @print_as_i1_8xi5}> : (vector<8xi5>) -> ()
+    %16 = "arith.extui"(%15) : (vector<8xi5>) -> vector<8xi16>
+    "func.call"(%16) <{callee = @print_as_i1_8xi16}> : (vector<8xi16>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (memref<?xi4>, vector<6xi4>) -> vector<6xi4>, sym_name = "fcst_maskedload"}> ({
+  ^bb0(%arg2: memref<?xi4>, %arg3: vector<6xi4>):
+    %12 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %13 = "vector.constant_mask"() <{mask_dim_sizes = array<i64: 3>}> : () -> vector<6xi1>
+    %14 = "vector.maskedload"(%arg2, %12, %13, %arg3) : (memref<?xi4>, index, vector<6xi1>, vector<6xi4>) -> vector<6xi4>
+    "func.return"(%14) : (vector<6xi4>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = () -> (), sym_name = "entry"}> ({
+    %1 = "arith.constant"() <{value = dense<[-1, -2, -3, -4, -5, -6, -7, -8, -9, -10, -11, -12, -13, -14, -15, -16]> : vector<16xi16>}> : () -> vector<16xi16>
+    "func.call"(%1) <{callee = @f}> : (vector<16xi16>) -> ()
+    %2 = "arith.constant"() <{value = dense<[65535, 65534, 65533, 65532, 65531, 65530, 65529, 65528]> : vector<8xi32>}> : () -> vector<8xi32>
+    "func.call"(%2) <{callee = @f2}> : (vector<8xi32>) -> ()
+    %3 = "arith.constant"() <{value = dense<[-13994362404865, -4271950758]> : vector<2xi48>}> : () -> vector<2xi48>
+    "func.call"(%3) <{callee = @f3}> : (vector<2xi48>) -> ()
+    %4 = "arith.constant"() <{value = dense<[-17, -18, -19, -20, -21]> : vector<5xi8>}> : () -> vector<5xi8>
+    "func.call"(%4) <{callee = @fext}> : (vector<5xi8>) -> ()
+    %5 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %6 = "arith.constant"() <{value = 1 : index}> : () -> index
+    %7 = "arith.constant"() <{value = 6 : index}> : () -> index
+    %8 = "memref.alloc"(%7) <{operandSegmentSizes = array<i32: 1, 0>}> : (index) -> memref<?xi4>
+    "scf.for"(%5, %7, %6) ({
+    ^bb0(%arg1: index):
+      %11 = "arith.index_cast"(%arg1) : (index) -> i4
+      "memref.store"(%11, %8, %arg1) : (i4, memref<?xi4>, index) -> ()
+      "scf.yield"() : () -> ()
+    }) : (index, index, index) -> ()
+    %9 = "arith.constant"() <{value = dense<[7, -8, -7, -6, -5, -4]> : vector<6xi4>}> : () -> vector<6xi4>
+    %10 = "func.call"(%8, %9) <{callee = @fcst_maskedload}> : (memref<?xi4>, vector<6xi4>) -> vector<6xi4>
+    "vector.print"(%10) <{punctuation = #vector.punctuation<newline>}> : (vector<6xi4>) -> ()
+    "memref.dealloc"(%8) : (memref<?xi4>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.any_op
+      "transform.apply_patterns"(%0) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.vector.rewrite_narrow_types"() : () -> ()
+      }) : (!transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_87 {
+            input: r#"// Expected indexing maps for batchless conv_1d_nwc_wcf.
+
+// Expected indexing maps for batchless depthwise_conv_1d_wc_wcf.
+
+// Expected indexing maps for batchless pooling_cw_min.
+
+
+// Expected indexing maps for 1D conv (cross-conv after downscale from generic).
+
+func.func @conv_2d_nhwc_hwcf(%input: tensor<?x1x?x?xf32>, %filter: tensor<1x?x?x?xf32>, %init: tensor<?x1x?x?xf32>) -> tensor<?x1x?x?xf32> {
+  %0 = linalg.conv_2d_nhwc_hwcf {dilations = dense<1> : tensor<2xi64>,
+                                 strides = dense<1> : tensor<2xi64>}
+     ins (%input, %filter: tensor<?x1x?x?xf32>, tensor<1x?x?x?xf32>)
+    outs (%init: tensor<?x1x?x?xf32>) -> tensor<?x1x?x?xf32>
+  return %0 : tensor<?x1x?x?xf32>
+}
+
+func.func @conv_2d_nchw_fchw(%input: tensor<?x?x1x?xf32>, %filter: tensor<?x?x1x?xf32>, %init: tensor<?x?x1x?xf32>) -> tensor<?x?x1x?xf32> {
+  %0 = linalg.conv_2d_nchw_fchw {dilations = dense<1> : tensor<2xi64>,
+                                 strides = dense<1> : tensor<2xi64>}
+     ins (%input, %filter: tensor<?x?x1x?xf32>, tensor<?x?x1x?xf32>)
+    outs (%init: tensor<?x?x1x?xf32>) -> tensor<?x?x1x?xf32>
+  return %0 : tensor<?x?x1x?xf32>
+}
+
+// Depthwise conv with height=1 (downscales height dimension)
+func.func @depthwise_conv_2d_nhwc_hwc_height(%input: tensor<1x1x113x96xf32>, %filter: tensor<1x3x96xf32>) -> tensor<1x1x56x96xf32> {
+  %init = tensor.empty() : tensor<1x1x56x96xf32>
+  %0 = linalg.depthwise_conv_2d_nhwc_hwc {dilations = dense<1> : vector<2xi64>, strides = dense<2> : vector<2xi64>}
+         ins(%input, %filter: tensor<1x1x113x96xf32>, tensor<1x3x96xf32>)
+         outs(%init: tensor<1x1x56x96xf32>) -> tensor<1x1x56x96xf32>
+  return %0: tensor<1x1x56x96xf32>
+}
+
+// Depthwise conv with width=1 (downscales width dimension)
+func.func @depthwise_conv_2d_nhwc_hwc_width(%input: tensor<1x113x1x96xf32>, %filter: tensor<3x1x96xf32>) -> tensor<1x56x1x96xf32> {
+  %init = tensor.empty() : tensor<1x56x1x96xf32>
+  %0 = linalg.depthwise_conv_2d_nhwc_hwc {dilations = dense<1> : vector<2xi64>, strides = dense<2> : vector<2xi64>}
+         ins(%input, %filter: tensor<1x113x1x96xf32>, tensor<3x1x96xf32>)
+         outs(%init: tensor<1x56x1x96xf32>) -> tensor<1x56x1x96xf32>
+  return %0: tensor<1x56x1x96xf32>
+}
+
+func.func @conv_2d(%input: tensor<1x?xf32>, %filter: tensor<1x?xf32>, %init: tensor<1x?xf32>) -> tensor<1x?xf32> {
+  %0 = linalg.conv_2d
+     ins (%input, %filter: tensor<1x?xf32>, tensor<1x?xf32>)
+    outs (%init: tensor<1x?xf32>) -> tensor<1x?xf32>
+  return %0 : tensor<1x?xf32>
+}
+
+func.func @pooling_nhwc_sum(%input: tensor<?x1x?x?xf32>, %filter: tensor<1x?xf32>, %init: tensor<?x1x?x?xf32>) -> tensor<?x1x?x?xf32> {
+  %0 = linalg.pooling_nhwc_sum {dilations = dense<1> : tensor<2xi64>,
+                                strides = dense<1> : tensor<2xi64>}
+     ins (%input, %filter: tensor<?x1x?x?xf32>, tensor<1x?xf32>)
+    outs (%init: tensor<?x1x?x?xf32>) -> tensor<?x1x?x?xf32>
+  return %0 : tensor<?x1x?x?xf32>
+}
+
+func.func @pooling_nchw_sum(%input: tensor<?x?x1x?xf32>, %filter: tensor<1x?xf32>, %init: tensor<?x?x1x?xf32>) -> tensor<?x?x1x?xf32> {
+  %0 = linalg.pooling_nchw_sum {dilations = dense<1> : tensor<2xi64>,
+                                strides = dense<1> : tensor<2xi64>}
+     ins (%input, %filter: tensor<?x?x1x?xf32>, tensor<1x?xf32>)
+    outs (%init: tensor<?x?x1x?xf32>) -> tensor<?x?x1x?xf32>
+  return %0 : tensor<?x?x1x?xf32>
+}
+
+func.func @pooling_nhwc_max(%input: tensor<?x1x?x?xf32>, %filter: tensor<1x?xf32>, %init: tensor<?x1x?x?xf32>) -> tensor<?x1x?x?xf32> {
+  %0 = linalg.pooling_nhwc_max {dilations = dense<1> : tensor<2xi64>,
+                                strides = dense<1> : tensor<2xi64>}
+     ins (%input, %filter: tensor<?x1x?x?xf32>, tensor<1x?xf32>)
+    outs (%init: tensor<?x1x?x?xf32>) -> tensor<?x1x?x?xf32>
+  return %0 : tensor<?x1x?x?xf32>
+}
+
+func.func @pooling_nhwc_max_unsigned(%input: tensor<?x1x?x?xi32>, %filter: tensor<1x?xi32>, %init: tensor<?x1x?x?xi32>) -> tensor<?x1x?x?xi32> {
+  %0 = linalg.pooling_nhwc_max_unsigned {dilations = dense<1> : tensor<2xi64>,
+                                strides = dense<1> : tensor<2xi64>}
+     ins (%input, %filter: tensor<?x1x?x?xi32>, tensor<1x?xi32>)
+    outs (%init: tensor<?x1x?x?xi32>) -> tensor<?x1x?x?xi32>
+  return %0 : tensor<?x1x?x?xi32>
+}
+
+func.func @pooling_nhwc_min(%input: tensor<?x1x?x?xf32>, %filter: tensor<1x?xf32>, %init: tensor<?x1x?x?xf32>) -> tensor<?x1x?x?xf32> {
+  %0 = linalg.pooling_nhwc_min {dilations = dense<1> : tensor<2xi64>,
+                                strides = dense<1> : tensor<2xi64>}
+     ins (%input, %filter: tensor<?x1x?x?xf32>, tensor<1x?xf32>)
+    outs (%init: tensor<?x1x?x?xf32>) -> tensor<?x1x?x?xf32>
+  return %0 : tensor<?x1x?x?xf32>
+}
+
+func.func @pooling_nhwc_min_unsigned(%input: tensor<?x1x?x?xi32>, %filter: tensor<1x?xi32>, %init: tensor<?x1x?x?xi32>) -> tensor<?x1x?x?xi32> {
+  %0 = linalg.pooling_nhwc_min_unsigned {dilations = dense<1> : tensor<2xi64>,
+                                strides = dense<1> : tensor<2xi64>}
+     ins (%input, %filter: tensor<?x1x?x?xi32>, tensor<1x?xi32>)
+    outs (%init: tensor<?x1x?x?xi32>) -> tensor<?x1x?x?xi32>
+  return %0 : tensor<?x1x?x?xi32>
+}
+
+func.func @pooling_nchw_max(%input: tensor<?x?x1x?xf32>, %filter: tensor<1x?xf32>, %init: tensor<?x?x1x?xf32>) -> tensor<?x?x1x?xf32> {
+  %0 = linalg.pooling_nchw_max {dilations = dense<1> : tensor<2xi64>,
+                                strides = dense<1> : tensor<2xi64>}
+     ins (%input, %filter: tensor<?x?x1x?xf32>, tensor<1x?xf32>)
+    outs (%init: tensor<?x?x1x?xf32>) -> tensor<?x?x1x?xf32>
+  return %0 : tensor<?x?x1x?xf32>
+}
+
+#map_conv_i = affine_map<(oh, ow, f, kh, kw, c) -> (oh + kh, ow + kw, c)>
+#map_conv_f = affine_map<(oh, ow, f, kh, kw, c) -> (kh, kw, c, f)>
+#map_conv_o = affine_map<(oh, ow, f, kh, kw, c) -> (oh, ow, f)>
+
+func.func @batchless_conv_2d_hwc_hwcf(%input: tensor<1x14x8xf32>, %filter: tensor<1x3x8x16xf32>, %output: tensor<1x12x16xf32>) -> tensor<1x12x16xf32> {
+  %0 = linalg.generic {
+    indexing_maps = [#map_conv_i, #map_conv_f, #map_conv_o],
+    iterator_types = ["parallel", "parallel", "parallel", "reduction", "reduction", "reduction"]
+  } ins(%input, %filter : tensor<1x14x8xf32>, tensor<1x3x8x16xf32>)
+    outs(%output : tensor<1x12x16xf32>) {
+  ^bb0(%in: f32, %fil: f32, %out: f32):
+    %mul = arith.mulf %in, %fil : f32
+    %add = arith.addf %out, %mul : f32
+    linalg.yield %add : f32
+  } -> tensor<1x12x16xf32>
+  return %0 : tensor<1x12x16xf32>
+}
+
+#map_dw_i = affine_map<(oh, ow, c, kh, kw) -> (oh + kh, ow + kw, c)>
+#map_dw_f = affine_map<(oh, ow, c, kh, kw) -> (kh, kw, c)>
+#map_dw_o = affine_map<(oh, ow, c, kh, kw) -> (oh, ow, c)>
+
+func.func @batchless_depthwise_conv_2d_hwc_hwc(%input: tensor<1x14x8xf32>, %filter: tensor<1x3x8xf32>, %output: tensor<1x12x8xf32>) -> tensor<1x12x8xf32> {
+  %0 = linalg.generic {
+    indexing_maps = [#map_dw_i, #map_dw_f, #map_dw_o],
+    iterator_types = ["parallel", "parallel", "parallel", "reduction", "reduction"]
+  } ins(%input, %filter : tensor<1x14x8xf32>, tensor<1x3x8xf32>)
+    outs(%output : tensor<1x12x8xf32>) {
+  ^bb0(%in: f32, %fil: f32, %out: f32):
+    %mul = arith.mulf %in, %fil : f32
+    %add = arith.addf %out, %mul : f32
+    linalg.yield %add : f32
+  } -> tensor<1x12x8xf32>
+  return %0 : tensor<1x12x8xf32>
+}
+
+#map_pool_i = affine_map<(c, oh, ow, kh, kw) -> (c, oh + kh, ow + kw)>
+#map_pool_f = affine_map<(c, oh, ow, kh, kw) -> (kh, kw)>
+#map_pool_o = affine_map<(c, oh, ow, kh, kw) -> (c, oh, ow)>
+
+func.func @batchless_pooling_chw_min(%input: tensor<8x1x14xf32>, %filter: tensor<1x3xf32>, %output: tensor<8x1x12xf32>) -> tensor<8x1x12xf32> {
+  %0 = linalg.generic {
+    indexing_maps = [#map_pool_i, #map_pool_f, #map_pool_o],
+    iterator_types = ["parallel", "parallel", "parallel", "reduction", "reduction"]
+  } ins(%input, %filter : tensor<8x1x14xf32>, tensor<1x3xf32>)
+    outs(%output : tensor<8x1x12xf32>) {
+  ^bb0(%in: f32, %fil: f32, %out: f32):
+    %min = arith.minimumf %out, %in : f32
+    linalg.yield %min : f32
+  } -> tensor<8x1x12xf32>
+  return %0 : tensor<8x1x12xf32>
+}
+
+#map_cross_i = affine_map<(d0, d1, d2, d3) -> (d0 + d3, d1 + d2)>
+#map_cross_f = affine_map<(d0, d1, d2, d3) -> (d2, d3)>
+#map_cross_o = affine_map<(d0, d1, d2, d3) -> (d0, d1)>
+
+func.func @cross_conv_nonstandard_loop_order(%input: tensor<1x15xf32>, %filter: tensor<3x1xf32>, %output: tensor<1x12xf32>) -> tensor<1x12xf32> {
+  %0 = linalg.generic {
+    indexing_maps = [#map_cross_i, #map_cross_f, #map_cross_o],
+    iterator_types = ["parallel", "parallel", "reduction", "reduction"]
+  } ins(%input, %filter : tensor<1x15xf32>, tensor<3x1xf32>)
+    outs(%output : tensor<1x12xf32>) {
+  ^bb0(%in: f32, %fil: f32, %out: f32):
+    %mul = arith.mulf %in, %fil : f32
+    %add = arith.addf %out, %mul : f32
+    linalg.yield %add : f32
+  } -> tensor<1x12xf32>
+  return %0 : tensor<1x12xf32>
+}
+
+func.func @softmax(%arg0: tensor<2x16x32xf32>, %dst: tensor<2x16x32xf32>) -> tensor<2x16x32xf32> {
+  %1 = linalg.softmax dimension(2) ins(%arg0 : tensor<2x16x32xf32>) outs(%dst: tensor<2x16x32xf32>) -> tensor<2x16x32xf32>
+  return %1 : tensor<2x16x32xf32>
+}
+
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg1: !transform.any_op {transform.readonly}) {
+    %0 = transform.structured.match interface{LinalgOp} in %arg1 : (!transform.any_op) -> !transform.any_op
+    %1 = transform.structured.decompose %0 : (!transform.any_op) -> !transform.any_op
+
+    %2 = transform.structured.match ops{["linalg.softmax"]} in %arg1 : (!transform.any_op) -> !transform.any_op
+    %3 = transform.structured.decompose_interface %2 : (!transform.any_op) -> !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"#map = affine_map<(d0, d1, d2, d3, d4, d5) -> (d0 + d3, d1 + d4, d5)>
+#map1 = affine_map<(d0, d1, d2, d3, d4, d5) -> (d3, d4, d5, d2)>
+#map2 = affine_map<(d0, d1, d2, d3, d4, d5) -> (d0, d1, d2)>
+#map3 = affine_map<(d0, d1, d2, d3, d4) -> (d0 + d3, d1 + d4, d2)>
+#map4 = affine_map<(d0, d1, d2, d3, d4) -> (d3, d4, d2)>
+#map5 = affine_map<(d0, d1, d2, d3, d4) -> (d0, d1, d2)>
+#map6 = affine_map<(d0, d1, d2, d3, d4) -> (d0, d1 + d3, d2 + d4)>
+#map7 = affine_map<(d0, d1, d2, d3, d4) -> (d3, d4)>
+#map8 = affine_map<(d0, d1, d2, d3) -> (d0 + d3, d1 + d2)>
+#map9 = affine_map<(d0, d1, d2, d3) -> (d2, d3)>
+#map10 = affine_map<(d0, d1, d2, d3) -> (d0, d1)>
+module {
+  func.func @conv_2d_nhwc_hwcf(%arg0: tensor<?x1x?x?xf32>, %arg1: tensor<1x?x?x?xf32>, %arg2: tensor<?x1x?x?xf32>) -> tensor<?x1x?x?xf32> {
+    %0 = linalg.conv_2d_nhwc_hwcf {dilations = dense<1> : tensor<2xi64>, strides = dense<1> : tensor<2xi64>} ins(%arg0, %arg1 : tensor<?x1x?x?xf32>, tensor<1x?x?x?xf32>) outs(%arg2 : tensor<?x1x?x?xf32>) -> tensor<?x1x?x?xf32>
+    return %0 : tensor<?x1x?x?xf32>
+  }
+  func.func @conv_2d_nchw_fchw(%arg0: tensor<?x?x1x?xf32>, %arg1: tensor<?x?x1x?xf32>, %arg2: tensor<?x?x1x?xf32>) -> tensor<?x?x1x?xf32> {
+    %0 = linalg.conv_2d_nchw_fchw {dilations = dense<1> : tensor<2xi64>, strides = dense<1> : tensor<2xi64>} ins(%arg0, %arg1 : tensor<?x?x1x?xf32>, tensor<?x?x1x?xf32>) outs(%arg2 : tensor<?x?x1x?xf32>) -> tensor<?x?x1x?xf32>
+    return %0 : tensor<?x?x1x?xf32>
+  }
+  func.func @depthwise_conv_2d_nhwc_hwc_height(%arg0: tensor<1x1x113x96xf32>, %arg1: tensor<1x3x96xf32>) -> tensor<1x1x56x96xf32> {
+    %0 = tensor.empty() : tensor<1x1x56x96xf32>
+    %1 = linalg.depthwise_conv_2d_nhwc_hwc {dilations = dense<1> : vector<2xi64>, strides = dense<2> : vector<2xi64>} ins(%arg0, %arg1 : tensor<1x1x113x96xf32>, tensor<1x3x96xf32>) outs(%0 : tensor<1x1x56x96xf32>) -> tensor<1x1x56x96xf32>
+    return %1 : tensor<1x1x56x96xf32>
+  }
+  func.func @depthwise_conv_2d_nhwc_hwc_width(%arg0: tensor<1x113x1x96xf32>, %arg1: tensor<3x1x96xf32>) -> tensor<1x56x1x96xf32> {
+    %0 = tensor.empty() : tensor<1x56x1x96xf32>
+    %1 = linalg.depthwise_conv_2d_nhwc_hwc {dilations = dense<1> : vector<2xi64>, strides = dense<2> : vector<2xi64>} ins(%arg0, %arg1 : tensor<1x113x1x96xf32>, tensor<3x1x96xf32>) outs(%0 : tensor<1x56x1x96xf32>) -> tensor<1x56x1x96xf32>
+    return %1 : tensor<1x56x1x96xf32>
+  }
+  func.func @conv_2d(%arg0: tensor<1x?xf32>, %arg1: tensor<1x?xf32>, %arg2: tensor<1x?xf32>) -> tensor<1x?xf32> {
+    %0 = linalg.conv_2d ins(%arg0, %arg1 : tensor<1x?xf32>, tensor<1x?xf32>) outs(%arg2 : tensor<1x?xf32>) -> tensor<1x?xf32>
+    return %0 : tensor<1x?xf32>
+  }
+  func.func @pooling_nhwc_sum(%arg0: tensor<?x1x?x?xf32>, %arg1: tensor<1x?xf32>, %arg2: tensor<?x1x?x?xf32>) -> tensor<?x1x?x?xf32> {
+    %0 = linalg.pooling_nhwc_sum {dilations = dense<1> : tensor<2xi64>, strides = dense<1> : tensor<2xi64>} ins(%arg0, %arg1 : tensor<?x1x?x?xf32>, tensor<1x?xf32>) outs(%arg2 : tensor<?x1x?x?xf32>) -> tensor<?x1x?x?xf32>
+    return %0 : tensor<?x1x?x?xf32>
+  }
+  func.func @pooling_nchw_sum(%arg0: tensor<?x?x1x?xf32>, %arg1: tensor<1x?xf32>, %arg2: tensor<?x?x1x?xf32>) -> tensor<?x?x1x?xf32> {
+    %0 = linalg.pooling_nchw_sum {dilations = dense<1> : tensor<2xi64>, strides = dense<1> : tensor<2xi64>} ins(%arg0, %arg1 : tensor<?x?x1x?xf32>, tensor<1x?xf32>) outs(%arg2 : tensor<?x?x1x?xf32>) -> tensor<?x?x1x?xf32>
+    return %0 : tensor<?x?x1x?xf32>
+  }
+  func.func @pooling_nhwc_max(%arg0: tensor<?x1x?x?xf32>, %arg1: tensor<1x?xf32>, %arg2: tensor<?x1x?x?xf32>) -> tensor<?x1x?x?xf32> {
+    %0 = linalg.pooling_nhwc_max {dilations = dense<1> : tensor<2xi64>, strides = dense<1> : tensor<2xi64>} ins(%arg0, %arg1 : tensor<?x1x?x?xf32>, tensor<1x?xf32>) outs(%arg2 : tensor<?x1x?x?xf32>) -> tensor<?x1x?x?xf32>
+    return %0 : tensor<?x1x?x?xf32>
+  }
+  func.func @pooling_nhwc_max_unsigned(%arg0: tensor<?x1x?x?xi32>, %arg1: tensor<1x?xi32>, %arg2: tensor<?x1x?x?xi32>) -> tensor<?x1x?x?xi32> {
+    %0 = linalg.pooling_nhwc_max_unsigned {dilations = dense<1> : tensor<2xi64>, strides = dense<1> : tensor<2xi64>} ins(%arg0, %arg1 : tensor<?x1x?x?xi32>, tensor<1x?xi32>) outs(%arg2 : tensor<?x1x?x?xi32>) -> tensor<?x1x?x?xi32>
+    return %0 : tensor<?x1x?x?xi32>
+  }
+  func.func @pooling_nhwc_min(%arg0: tensor<?x1x?x?xf32>, %arg1: tensor<1x?xf32>, %arg2: tensor<?x1x?x?xf32>) -> tensor<?x1x?x?xf32> {
+    %0 = linalg.pooling_nhwc_min {dilations = dense<1> : tensor<2xi64>, strides = dense<1> : tensor<2xi64>} ins(%arg0, %arg1 : tensor<?x1x?x?xf32>, tensor<1x?xf32>) outs(%arg2 : tensor<?x1x?x?xf32>) -> tensor<?x1x?x?xf32>
+    return %0 : tensor<?x1x?x?xf32>
+  }
+  func.func @pooling_nhwc_min_unsigned(%arg0: tensor<?x1x?x?xi32>, %arg1: tensor<1x?xi32>, %arg2: tensor<?x1x?x?xi32>) -> tensor<?x1x?x?xi32> {
+    %0 = linalg.pooling_nhwc_min_unsigned {dilations = dense<1> : tensor<2xi64>, strides = dense<1> : tensor<2xi64>} ins(%arg0, %arg1 : tensor<?x1x?x?xi32>, tensor<1x?xi32>) outs(%arg2 : tensor<?x1x?x?xi32>) -> tensor<?x1x?x?xi32>
+    return %0 : tensor<?x1x?x?xi32>
+  }
+  func.func @pooling_nchw_max(%arg0: tensor<?x?x1x?xf32>, %arg1: tensor<1x?xf32>, %arg2: tensor<?x?x1x?xf32>) -> tensor<?x?x1x?xf32> {
+    %0 = linalg.pooling_nchw_max {dilations = dense<1> : tensor<2xi64>, strides = dense<1> : tensor<2xi64>} ins(%arg0, %arg1 : tensor<?x?x1x?xf32>, tensor<1x?xf32>) outs(%arg2 : tensor<?x?x1x?xf32>) -> tensor<?x?x1x?xf32>
+    return %0 : tensor<?x?x1x?xf32>
+  }
+  func.func @batchless_conv_2d_hwc_hwcf(%arg0: tensor<1x14x8xf32>, %arg1: tensor<1x3x8x16xf32>, %arg2: tensor<1x12x16xf32>) -> tensor<1x12x16xf32> {
+    %0 = linalg.generic {indexing_maps = [#map, #map1, #map2], iterator_types = ["parallel", "parallel", "parallel", "reduction", "reduction", "reduction"]} ins(%arg0, %arg1 : tensor<1x14x8xf32>, tensor<1x3x8x16xf32>) outs(%arg2 : tensor<1x12x16xf32>) {
+    ^bb0(%in: f32, %in_0: f32, %out: f32):
+      %1 = arith.mulf %in, %in_0 : f32
+      %2 = arith.addf %out, %1 : f32
+      linalg.yield %2 : f32
+    } -> tensor<1x12x16xf32>
+    return %0 : tensor<1x12x16xf32>
+  }
+  func.func @batchless_depthwise_conv_2d_hwc_hwc(%arg0: tensor<1x14x8xf32>, %arg1: tensor<1x3x8xf32>, %arg2: tensor<1x12x8xf32>) -> tensor<1x12x8xf32> {
+    %0 = linalg.generic {indexing_maps = [#map3, #map4, #map5], iterator_types = ["parallel", "parallel", "parallel", "reduction", "reduction"]} ins(%arg0, %arg1 : tensor<1x14x8xf32>, tensor<1x3x8xf32>) outs(%arg2 : tensor<1x12x8xf32>) {
+    ^bb0(%in: f32, %in_0: f32, %out: f32):
+      %1 = arith.mulf %in, %in_0 : f32
+      %2 = arith.addf %out, %1 : f32
+      linalg.yield %2 : f32
+    } -> tensor<1x12x8xf32>
+    return %0 : tensor<1x12x8xf32>
+  }
+  func.func @batchless_pooling_chw_min(%arg0: tensor<8x1x14xf32>, %arg1: tensor<1x3xf32>, %arg2: tensor<8x1x12xf32>) -> tensor<8x1x12xf32> {
+    %0 = linalg.generic {indexing_maps = [#map6, #map7, #map5], iterator_types = ["parallel", "parallel", "parallel", "reduction", "reduction"]} ins(%arg0, %arg1 : tensor<8x1x14xf32>, tensor<1x3xf32>) outs(%arg2 : tensor<8x1x12xf32>) {
+    ^bb0(%in: f32, %in_0: f32, %out: f32):
+      %1 = arith.minimumf %out, %in : f32
+      linalg.yield %1 : f32
+    } -> tensor<8x1x12xf32>
+    return %0 : tensor<8x1x12xf32>
+  }
+  func.func @cross_conv_nonstandard_loop_order(%arg0: tensor<1x15xf32>, %arg1: tensor<3x1xf32>, %arg2: tensor<1x12xf32>) -> tensor<1x12xf32> {
+    %0 = linalg.generic {indexing_maps = [#map8, #map9, #map10], iterator_types = ["parallel", "parallel", "reduction", "reduction"]} ins(%arg0, %arg1 : tensor<1x15xf32>, tensor<3x1xf32>) outs(%arg2 : tensor<1x12xf32>) {
+    ^bb0(%in: f32, %in_0: f32, %out: f32):
+      %1 = arith.mulf %in, %in_0 : f32
+      %2 = arith.addf %out, %1 : f32
+      linalg.yield %2 : f32
+    } -> tensor<1x12xf32>
+    return %0 : tensor<1x12xf32>
+  }
+  func.func @softmax(%arg0: tensor<2x16x32xf32>, %arg1: tensor<2x16x32xf32>) -> tensor<2x16x32xf32> {
+    %0 = linalg.softmax dimension(2) ins(%arg0 : tensor<2x16x32xf32>) outs(%arg1 : tensor<2x16x32xf32>) -> tensor<2x16x32xf32>
+    return %0 : tensor<2x16x32xf32>
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match interface{LinalgOp} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %1 = transform.structured.decompose %0 : (!transform.any_op) -> !transform.any_op
+      %2 = transform.structured.match ops{["linalg.softmax"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %3 = transform.structured.decompose_interface %2 : (!transform.any_op) -> !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> (d0, d1 + d4, d2 + d5, d6)>
+#map1 = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> (d4, d5, d6, d3)>
+#map2 = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> (d0, d1, d2, d3)>
+#map3 = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> (d0, d4, d2 + d5, d3 + d6)>
+#map4 = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> (d1, d4, d5, d6)>
+#map5 = affine_map<(d0, d1, d2, d3, d4, d5) -> (d0, d1 * 2 + d4, d2 * 2 + d5, d3)>
+#map6 = affine_map<(d0, d1, d2, d3, d4, d5) -> (d4, d5, d3)>
+#map7 = affine_map<(d0, d1, d2, d3, d4, d5) -> (d0, d1, d2, d3)>
+#map8 = affine_map<(d0, d1, d2, d3) -> (d0 + d2, d1 + d3)>
+#map9 = affine_map<(d0, d1, d2, d3) -> (d2, d3)>
+#map10 = affine_map<(d0, d1, d2, d3) -> (d0, d1)>
+#map11 = affine_map<(d0, d1, d2, d3, d4, d5) -> (d0, d1 + d4, d2 + d5, d3)>
+#map12 = affine_map<(d0, d1, d2, d3, d4, d5) -> (d4, d5)>
+#map13 = affine_map<(d0, d1, d2, d3, d4, d5) -> (d0, d1, d2 + d4, d3 + d5)>
+#map14 = affine_map<(d0, d1, d2, d3, d4, d5) -> (d0 + d3, d1 + d4, d5)>
+#map15 = affine_map<(d0, d1, d2, d3, d4, d5) -> (d3, d4, d5, d2)>
+#map16 = affine_map<(d0, d1, d2, d3, d4, d5) -> (d0, d1, d2)>
+#map17 = affine_map<(d0, d1, d2, d3, d4) -> (d0 + d3, d1 + d4, d2)>
+#map18 = affine_map<(d0, d1, d2, d3, d4) -> (d3, d4, d2)>
+#map19 = affine_map<(d0, d1, d2, d3, d4) -> (d0, d1, d2)>
+#map20 = affine_map<(d0, d1, d2, d3, d4) -> (d0, d1 + d3, d2 + d4)>
+#map21 = affine_map<(d0, d1, d2, d3, d4) -> (d3, d4)>
+#map22 = affine_map<(d0, d1, d2, d3) -> (d0 + d3, d1 + d2)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<?x1x?x?xf32>, tensor<1x?x?x?xf32>, tensor<?x1x?x?xf32>) -> tensor<?x1x?x?xf32>, sym_name = "conv_2d_nhwc_hwcf"}> ({
+  ^bb0(%arg91: tensor<?x1x?x?xf32>, %arg92: tensor<1x?x?x?xf32>, %arg93: tensor<?x1x?x?xf32>):
+    %44 = "linalg.conv_2d_nhwc_hwcf"(%arg91, %arg92, %arg93) <{dilations = dense<1> : tensor<2xi64>, operandSegmentSizes = array<i32: 2, 1>, strides = dense<1> : tensor<2xi64>}> ({
+    ^bb0(%arg94: f32, %arg95: f32, %arg96: f32):
+      %45 = "arith.mulf"(%arg94, %arg95) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %46 = "arith.addf"(%arg96, %45) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%46) : (f32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2]} : (tensor<?x1x?x?xf32>, tensor<1x?x?x?xf32>, tensor<?x1x?x?xf32>) -> tensor<?x1x?x?xf32>
+    "func.return"(%44) : (tensor<?x1x?x?xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<?x?x1x?xf32>, tensor<?x?x1x?xf32>, tensor<?x?x1x?xf32>) -> tensor<?x?x1x?xf32>, sym_name = "conv_2d_nchw_fchw"}> ({
+  ^bb0(%arg85: tensor<?x?x1x?xf32>, %arg86: tensor<?x?x1x?xf32>, %arg87: tensor<?x?x1x?xf32>):
+    %41 = "linalg.conv_2d_nchw_fchw"(%arg85, %arg86, %arg87) <{dilations = dense<1> : tensor<2xi64>, operandSegmentSizes = array<i32: 2, 1>, strides = dense<1> : tensor<2xi64>}> ({
+    ^bb0(%arg88: f32, %arg89: f32, %arg90: f32):
+      %42 = "arith.mulf"(%arg88, %arg89) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %43 = "arith.addf"(%arg90, %42) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%43) : (f32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map3, #map4, #map2]} : (tensor<?x?x1x?xf32>, tensor<?x?x1x?xf32>, tensor<?x?x1x?xf32>) -> tensor<?x?x1x?xf32>
+    "func.return"(%41) : (tensor<?x?x1x?xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<1x1x113x96xf32>, tensor<1x3x96xf32>) -> tensor<1x1x56x96xf32>, sym_name = "depthwise_conv_2d_nhwc_hwc_height"}> ({
+  ^bb0(%arg80: tensor<1x1x113x96xf32>, %arg81: tensor<1x3x96xf32>):
+    %37 = "tensor.empty"() : () -> tensor<1x1x56x96xf32>
+    %38 = "linalg.depthwise_conv_2d_nhwc_hwc"(%arg80, %arg81, %37) <{dilations = dense<1> : vector<2xi64>, operandSegmentSizes = array<i32: 2, 1>, strides = dense<2> : vector<2xi64>}> ({
+    ^bb0(%arg82: f32, %arg83: f32, %arg84: f32):
+      %39 = "arith.mulf"(%arg82, %arg83) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %40 = "arith.addf"(%arg84, %39) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%40) : (f32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map5, #map6, #map7]} : (tensor<1x1x113x96xf32>, tensor<1x3x96xf32>, tensor<1x1x56x96xf32>) -> tensor<1x1x56x96xf32>
+    "func.return"(%38) : (tensor<1x1x56x96xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<1x113x1x96xf32>, tensor<3x1x96xf32>) -> tensor<1x56x1x96xf32>, sym_name = "depthwise_conv_2d_nhwc_hwc_width"}> ({
+  ^bb0(%arg75: tensor<1x113x1x96xf32>, %arg76: tensor<3x1x96xf32>):
+    %33 = "tensor.empty"() : () -> tensor<1x56x1x96xf32>
+    %34 = "linalg.depthwise_conv_2d_nhwc_hwc"(%arg75, %arg76, %33) <{dilations = dense<1> : vector<2xi64>, operandSegmentSizes = array<i32: 2, 1>, strides = dense<2> : vector<2xi64>}> ({
+    ^bb0(%arg77: f32, %arg78: f32, %arg79: f32):
+      %35 = "arith.mulf"(%arg77, %arg78) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %36 = "arith.addf"(%arg79, %35) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%36) : (f32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map5, #map6, #map7]} : (tensor<1x113x1x96xf32>, tensor<3x1x96xf32>, tensor<1x56x1x96xf32>) -> tensor<1x56x1x96xf32>
+    "func.return"(%34) : (tensor<1x56x1x96xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<1x?xf32>, tensor<1x?xf32>, tensor<1x?xf32>) -> tensor<1x?xf32>, sym_name = "conv_2d"}> ({
+  ^bb0(%arg69: tensor<1x?xf32>, %arg70: tensor<1x?xf32>, %arg71: tensor<1x?xf32>):
+    %30 = "linalg.conv_2d"(%arg69, %arg70, %arg71) <{operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg72: f32, %arg73: f32, %arg74: f32):
+      %31 = "arith.mulf"(%arg72, %arg73) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %32 = "arith.addf"(%arg74, %31) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%32) : (f32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map8, #map9, #map10]} : (tensor<1x?xf32>, tensor<1x?xf32>, tensor<1x?xf32>) -> tensor<1x?xf32>
+    "func.return"(%30) : (tensor<1x?xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<?x1x?x?xf32>, tensor<1x?xf32>, tensor<?x1x?x?xf32>) -> tensor<?x1x?x?xf32>, sym_name = "pooling_nhwc_sum"}> ({
+  ^bb0(%arg63: tensor<?x1x?x?xf32>, %arg64: tensor<1x?xf32>, %arg65: tensor<?x1x?x?xf32>):
+    %28 = "linalg.pooling_nhwc_sum"(%arg63, %arg64, %arg65) <{dilations = dense<1> : tensor<2xi64>, operandSegmentSizes = array<i32: 2, 1>, strides = dense<1> : tensor<2xi64>}> ({
+    ^bb0(%arg66: f32, %arg67: f32, %arg68: f32):
+      %29 = "arith.addf"(%arg68, %arg66) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%29) : (f32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map11, #map12, #map7]} : (tensor<?x1x?x?xf32>, tensor<1x?xf32>, tensor<?x1x?x?xf32>) -> tensor<?x1x?x?xf32>
+    "func.return"(%28) : (tensor<?x1x?x?xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<?x?x1x?xf32>, tensor<1x?xf32>, tensor<?x?x1x?xf32>) -> tensor<?x?x1x?xf32>, sym_name = "pooling_nchw_sum"}> ({
+  ^bb0(%arg57: tensor<?x?x1x?xf32>, %arg58: tensor<1x?xf32>, %arg59: tensor<?x?x1x?xf32>):
+    %26 = "linalg.pooling_nchw_sum"(%arg57, %arg58, %arg59) <{dilations = dense<1> : tensor<2xi64>, operandSegmentSizes = array<i32: 2, 1>, strides = dense<1> : tensor<2xi64>}> ({
+    ^bb0(%arg60: f32, %arg61: f32, %arg62: f32):
+      %27 = "arith.addf"(%arg62, %arg60) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%27) : (f32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map13, #map12, #map7]} : (tensor<?x?x1x?xf32>, tensor<1x?xf32>, tensor<?x?x1x?xf32>) -> tensor<?x?x1x?xf32>
+    "func.return"(%26) : (tensor<?x?x1x?xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<?x1x?x?xf32>, tensor<1x?xf32>, tensor<?x1x?x?xf32>) -> tensor<?x1x?x?xf32>, sym_name = "pooling_nhwc_max"}> ({
+  ^bb0(%arg51: tensor<?x1x?x?xf32>, %arg52: tensor<1x?xf32>, %arg53: tensor<?x1x?x?xf32>):
+    %24 = "linalg.pooling_nhwc_max"(%arg51, %arg52, %arg53) <{dilations = dense<1> : tensor<2xi64>, operandSegmentSizes = array<i32: 2, 1>, strides = dense<1> : tensor<2xi64>}> ({
+    ^bb0(%arg54: f32, %arg55: f32, %arg56: f32):
+      %25 = "arith.maximumf"(%arg56, %arg54) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%25) : (f32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map11, #map12, #map7]} : (tensor<?x1x?x?xf32>, tensor<1x?xf32>, tensor<?x1x?x?xf32>) -> tensor<?x1x?x?xf32>
+    "func.return"(%24) : (tensor<?x1x?x?xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<?x1x?x?xi32>, tensor<1x?xi32>, tensor<?x1x?x?xi32>) -> tensor<?x1x?x?xi32>, sym_name = "pooling_nhwc_max_unsigned"}> ({
+  ^bb0(%arg45: tensor<?x1x?x?xi32>, %arg46: tensor<1x?xi32>, %arg47: tensor<?x1x?x?xi32>):
+    %22 = "linalg.pooling_nhwc_max_unsigned"(%arg45, %arg46, %arg47) <{dilations = dense<1> : tensor<2xi64>, operandSegmentSizes = array<i32: 2, 1>, strides = dense<1> : tensor<2xi64>}> ({
+    ^bb0(%arg48: i32, %arg49: i32, %arg50: i32):
+      %23 = "arith.maxui"(%arg50, %arg48) : (i32, i32) -> i32
+      "linalg.yield"(%23) : (i32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map11, #map12, #map7]} : (tensor<?x1x?x?xi32>, tensor<1x?xi32>, tensor<?x1x?x?xi32>) -> tensor<?x1x?x?xi32>
+    "func.return"(%22) : (tensor<?x1x?x?xi32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<?x1x?x?xf32>, tensor<1x?xf32>, tensor<?x1x?x?xf32>) -> tensor<?x1x?x?xf32>, sym_name = "pooling_nhwc_min"}> ({
+  ^bb0(%arg39: tensor<?x1x?x?xf32>, %arg40: tensor<1x?xf32>, %arg41: tensor<?x1x?x?xf32>):
+    %20 = "linalg.pooling_nhwc_min"(%arg39, %arg40, %arg41) <{dilations = dense<1> : tensor<2xi64>, operandSegmentSizes = array<i32: 2, 1>, strides = dense<1> : tensor<2xi64>}> ({
+    ^bb0(%arg42: f32, %arg43: f32, %arg44: f32):
+      %21 = "arith.minimumf"(%arg44, %arg42) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%21) : (f32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map11, #map12, #map7]} : (tensor<?x1x?x?xf32>, tensor<1x?xf32>, tensor<?x1x?x?xf32>) -> tensor<?x1x?x?xf32>
+    "func.return"(%20) : (tensor<?x1x?x?xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<?x1x?x?xi32>, tensor<1x?xi32>, tensor<?x1x?x?xi32>) -> tensor<?x1x?x?xi32>, sym_name = "pooling_nhwc_min_unsigned"}> ({
+  ^bb0(%arg33: tensor<?x1x?x?xi32>, %arg34: tensor<1x?xi32>, %arg35: tensor<?x1x?x?xi32>):
+    %18 = "linalg.pooling_nhwc_min_unsigned"(%arg33, %arg34, %arg35) <{dilations = dense<1> : tensor<2xi64>, operandSegmentSizes = array<i32: 2, 1>, strides = dense<1> : tensor<2xi64>}> ({
+    ^bb0(%arg36: i32, %arg37: i32, %arg38: i32):
+      %19 = "arith.minui"(%arg38, %arg36) : (i32, i32) -> i32
+      "linalg.yield"(%19) : (i32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map11, #map12, #map7]} : (tensor<?x1x?x?xi32>, tensor<1x?xi32>, tensor<?x1x?x?xi32>) -> tensor<?x1x?x?xi32>
+    "func.return"(%18) : (tensor<?x1x?x?xi32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<?x?x1x?xf32>, tensor<1x?xf32>, tensor<?x?x1x?xf32>) -> tensor<?x?x1x?xf32>, sym_name = "pooling_nchw_max"}> ({
+  ^bb0(%arg27: tensor<?x?x1x?xf32>, %arg28: tensor<1x?xf32>, %arg29: tensor<?x?x1x?xf32>):
+    %16 = "linalg.pooling_nchw_max"(%arg27, %arg28, %arg29) <{dilations = dense<1> : tensor<2xi64>, operandSegmentSizes = array<i32: 2, 1>, strides = dense<1> : tensor<2xi64>}> ({
+    ^bb0(%arg30: f32, %arg31: f32, %arg32: f32):
+      %17 = "arith.maximumf"(%arg32, %arg30) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%17) : (f32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map13, #map12, #map7]} : (tensor<?x?x1x?xf32>, tensor<1x?xf32>, tensor<?x?x1x?xf32>) -> tensor<?x?x1x?xf32>
+    "func.return"(%16) : (tensor<?x?x1x?xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<1x14x8xf32>, tensor<1x3x8x16xf32>, tensor<1x12x16xf32>) -> tensor<1x12x16xf32>, sym_name = "batchless_conv_2d_hwc_hwcf"}> ({
+  ^bb0(%arg21: tensor<1x14x8xf32>, %arg22: tensor<1x3x8x16xf32>, %arg23: tensor<1x12x16xf32>):
+    %13 = "linalg.generic"(%arg21, %arg22, %arg23) <{indexing_maps = [#map14, #map15, #map16], iterator_types = [#linalg.iterator_type<parallel>, #linalg.iterator_type<parallel>, #linalg.iterator_type<parallel>, #linalg.iterator_type<reduction>, #linalg.iterator_type<reduction>, #linalg.iterator_type<reduction>], operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg24: f32, %arg25: f32, %arg26: f32):
+      %14 = "arith.mulf"(%arg24, %arg25) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %15 = "arith.addf"(%arg26, %14) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%15) : (f32) -> ()
+    }) : (tensor<1x14x8xf32>, tensor<1x3x8x16xf32>, tensor<1x12x16xf32>) -> tensor<1x12x16xf32>
+    "func.return"(%13) : (tensor<1x12x16xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<1x14x8xf32>, tensor<1x3x8xf32>, tensor<1x12x8xf32>) -> tensor<1x12x8xf32>, sym_name = "batchless_depthwise_conv_2d_hwc_hwc"}> ({
+  ^bb0(%arg15: tensor<1x14x8xf32>, %arg16: tensor<1x3x8xf32>, %arg17: tensor<1x12x8xf32>):
+    %10 = "linalg.generic"(%arg15, %arg16, %arg17) <{indexing_maps = [#map17, #map18, #map19], iterator_types = [#linalg.iterator_type<parallel>, #linalg.iterator_type<parallel>, #linalg.iterator_type<parallel>, #linalg.iterator_type<reduction>, #linalg.iterator_type<reduction>], operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg18: f32, %arg19: f32, %arg20: f32):
+      %11 = "arith.mulf"(%arg18, %arg19) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %12 = "arith.addf"(%arg20, %11) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%12) : (f32) -> ()
+    }) : (tensor<1x14x8xf32>, tensor<1x3x8xf32>, tensor<1x12x8xf32>) -> tensor<1x12x8xf32>
+    "func.return"(%10) : (tensor<1x12x8xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<8x1x14xf32>, tensor<1x3xf32>, tensor<8x1x12xf32>) -> tensor<8x1x12xf32>, sym_name = "batchless_pooling_chw_min"}> ({
+  ^bb0(%arg9: tensor<8x1x14xf32>, %arg10: tensor<1x3xf32>, %arg11: tensor<8x1x12xf32>):
+    %8 = "linalg.generic"(%arg9, %arg10, %arg11) <{indexing_maps = [#map20, #map21, #map19], iterator_types = [#linalg.iterator_type<parallel>, #linalg.iterator_type<parallel>, #linalg.iterator_type<parallel>, #linalg.iterator_type<reduction>, #linalg.iterator_type<reduction>], operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg12: f32, %arg13: f32, %arg14: f32):
+      %9 = "arith.minimumf"(%arg14, %arg12) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%9) : (f32) -> ()
+    }) : (tensor<8x1x14xf32>, tensor<1x3xf32>, tensor<8x1x12xf32>) -> tensor<8x1x12xf32>
+    "func.return"(%8) : (tensor<8x1x12xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<1x15xf32>, tensor<3x1xf32>, tensor<1x12xf32>) -> tensor<1x12xf32>, sym_name = "cross_conv_nonstandard_loop_order"}> ({
+  ^bb0(%arg3: tensor<1x15xf32>, %arg4: tensor<3x1xf32>, %arg5: tensor<1x12xf32>):
+    %5 = "linalg.generic"(%arg3, %arg4, %arg5) <{indexing_maps = [#map22, #map9, #map10], iterator_types = [#linalg.iterator_type<parallel>, #linalg.iterator_type<parallel>, #linalg.iterator_type<reduction>, #linalg.iterator_type<reduction>], operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg6: f32, %arg7: f32, %arg8: f32):
+      %6 = "arith.mulf"(%arg6, %arg7) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %7 = "arith.addf"(%arg8, %6) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%7) : (f32) -> ()
+    }) : (tensor<1x15xf32>, tensor<3x1xf32>, tensor<1x12xf32>) -> tensor<1x12xf32>
+    "func.return"(%5) : (tensor<1x12xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<2x16x32xf32>, tensor<2x16x32xf32>) -> tensor<2x16x32xf32>, sym_name = "softmax"}> ({
+  ^bb0(%arg1: tensor<2x16x32xf32>, %arg2: tensor<2x16x32xf32>):
+    %4 = "linalg.softmax"(%arg1, %arg2) <{dimension = 2 : i64}> : (tensor<2x16x32xf32>, tensor<2x16x32xf32>) -> tensor<2x16x32xf32>
+    "func.return"(%4) : (tensor<2x16x32xf32>) -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{interface = 0 : i32}> : (!transform.any_op) -> !transform.any_op
+      %1 = "transform.structured.decompose"(%0) : (!transform.any_op) -> !transform.any_op
+      %2 = "transform.structured.match"(%arg0) <{ops = ["linalg.softmax"]}> : (!transform.any_op) -> !transform.any_op
+      %3 = "transform.structured.decompose_interface"(%2) : (!transform.any_op) -> !transform.any_op
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_88 {
+            input: r#"// Test lowering of vector.contract to BFMMLA operations.
+// For each iteration [I, J, K] sub-tiles are extracted from offsets as follows:
+//   LHS: [2*I, 4*K]
+//   RHS: [2*J, 4*K]
+//   ACC: [2*I, 2*J]
+// Sub-tile insert offsets for the result are as like ACC (there are redundant
+// inserts).
+
+
+// %[[INIT_RES:.+]] = arith.constant dense<0.000000e+00> : vector<4x4xf32>
+
+// Iteration [0, 0, 0]
+// Extract sib-tiles from each of LHS, RHS and ACC
+// %[[T0:.+]] = vector.extract_strided_slice %[[LHS]] {offsets = [0, 0], sizes = [2, 4], strides = [1, 1]} : vector<4x8xbf16> to vector<2x4xbf16>
+// %[[T1:.+]] = vector.extract_strided_slice %[[RHS]] {offsets = [0, 0], sizes = [2, 4], strides = [1, 1]} : vector<4x8xbf16> to vector<2x4xbf16>
+// %[[T2:.+]] = vector.extract_strided_slice %[[ACC]] {offsets = [0, 0], sizes = [2, 2], strides = [1, 1]} : vector<4x4xf32> to vector<2x2xf32>
+
+// Flatten the operands to fit the `bfmmla` operation types
+// %[[T3:.+]] = vector.shape_cast %[[T0]] : vector<2x4xbf16> to vector<8xbf16>
+// %[[T4:.+]] = vector.shape_cast %[[T1]] : vector<2x4xbf16> to vector<8xbf16>
+// %[[T5:.+]] = vector.shape_cast %[[T2]] : vector<2x2xf32> to vector<4xf32>
+
+// Perform the matrix multiply and accumulate
+// %[[K_ACC_0:.+]] = arm_neon.intr.bfmmla %[[T5]], %[[T3]], %[[T4]] : vector<8xbf16> to vector<4xf32>
+
+// Un-flatten the output sub-tile and inserr into the result
+// %[[T7:.+]] = vector.shape_cast %[[K_ACC_0]] : vectK_ACCor<4xf32> to vector<2x2xf32>
+// %[[TMP_RES_0:.+]] = vector.insert_strided_slice %[[T7]], %[[INIT_RES]] {offsets = [0, 0], strides = [1, 1]} : vector<2x2xf32> into vector<4x4xf32>
+
+// Iteration [0, 0, 1]
+// %[[T9:.+]] = vector.extract_strided_slice %[[LHS]] {offsets = [0, 4], sizes = [2, 4], strides = [1, 1]} : vector<4x8xbf16> to vector<2x4xbf16>
+// %[[T10:.+]] = vector.extract_strided_slice %[[RHS]] {offsets = [0, 4], sizes = [2, 4], strides = [1, 1]} : vector<4x8xbf16> to vector<2x4xbf16>
+// %[[T11:.+]] = vector.shape_cast %[[T9]] : vector<2x4xbf16> to vector<8xbf16>
+// %[[T12:.+]] = vector.shape_cast %[[T1]]0 : vector<2x4xbf16> to vector<8xbf16>
+// %[[T13:.+]] = arm_neon.intr.bfmmla %[[K_ACC_0]], %[[T1]]1, %[[T1]]2 : vector<8xbf16> to vector<4xf32>
+// %[[T14:.+]] = vector.shape_cast %[[T1]]3 : vector<4xf32> to vector<2x2xf32>
+// %[[TMP_RES_1:.+]] = vector.insert_strided_slice %[[T1]]4, %[[TMP_RES_0]] {offsets = [0, 0], strides = [1, 1]} : vector<2x2xf32> into vector<4x4xf32>
+
+// Iteration [0, 1, 0]
+// %[[T16:.+]] = vector.extract_strided_slice %[[LHS]] {offsets = [0, 0], sizes = [2, 4], strides = [1, 1]} : vector<4x8xbf16> to vector<2x4xbf16>
+// %[[T17:.+]] = vector.extract_strided_slice %[[RHS]] {offsets = [2, 0], sizes = [2, 4], strides = [1, 1]} : vector<4x8xbf16> to vector<2x4xbf16>
+// %[[T18:.+]] = vector.extract_strided_slice %[[ACC]] {offsets = [0, 2], sizes = [2, 2], strides = [1, 1]} : vector<4x4xf32> to vector<2x2xf32>
+// %[[T19:.+]] = vector.shape_cast %[[T1]]6 : vector<2x4xbf16> to vector<8xbf16>
+// %[[T20:.+]] = vector.shape_cast %[[T1]]7 : vector<2x4xbf16> to vector<8xbf16>
+// %[[T21:.+]] = vector.shape_cast %[[T1]]8 : vector<2x2xf32> to vector<4xf32>
+// %[[K_ACC_1:.+]] = arm_neon.intr.bfmmla %[[T2]]1, %[[T1]]9, %[[T2]]0 : vector<8xbf16> to vector<4xf32>
+// %[[T23:.+]] = vector.shape_cast %[[K_ACC_1]] : vector<4xf32> to vector<2x2xf32>
+// %[[TMP_RES_2:.+]] = vector.insert_strided_slice %[[T2]]3, %[[TMP_RES_1]] {offsets = [0, 2], strides = [1, 1]} : vector<2x2xf32> into vector<4x4xf32>
+
+// Iteration [0, 1, 1]
+// %[[T25:.+]] = vector.extract_strided_slice %[[LHS]] {offsets = [0, 4], sizes = [2, 4], strides = [1, 1]} : vector<4x8xbf16> to vector<2x4xbf16>
+// %[[T26:.+]] = vector.extract_strided_slice %[[RHS]] {offsets = [2, 4], sizes = [2, 4], strides = [1, 1]} : vector<4x8xbf16> to vector<2x4xbf16>
+// %[[T27:.+]] = vector.shape_cast %[[T2]]5 : vector<2x4xbf16> to vector<8xbf16>
+// %[[T28:.+]] = vector.shape_cast %[[T2]]6 : vector<2x4xbf16> to vector<8xbf16>
+// %[[T29:.+]] = arm_neon.intr.bfmmla %[[K_ACC_1]], %[[T2]]7, %[[T2]]8 : vector<8xbf16> to vector<4xf32>
+// %[[T30:.+]] = vector.shape_cast %[[T2]]9 : vector<4xf32> to vector<2x2xf32>
+// %[[TMP_RES_3:.+]] = vector.insert_strided_slice %[[T3]]0, %[[TMP_RES_2]] {offsets = [0, 2], strides = [1, 1]} : vector<2x2xf32> into vector<4x4xf32>
+
+// Iteration [1, 0, 0]
+// %[[T32:.+]] = vector.extract_strided_slice %[[LHS]] {offsets = [2, 0], sizes = [2, 4], strides = [1, 1]} : vector<4x8xbf16> to vector<2x4xbf16>
+// %[[T33:.+]] = vector.extract_strided_slice %[[RHS]] {offsets = [0, 0], sizes = [2, 4], strides = [1, 1]} : vector<4x8xbf16> to vector<2x4xbf16>
+// %[[T34:.+]] = vector.extract_strided_slice %[[ACC]] {offsets = [2, 0], sizes = [2, 2], strides = [1, 1]} : vector<4x4xf32> to vector<2x2xf32>
+// %[[T35:.+]] = vector.shape_cast %[[T3]]2 : vector<2x4xbf16> to vector<8xbf16>
+// %[[T36:.+]] = vector.shape_cast %[[T3]]3 : vector<2x4xbf16> to vector<8xbf16>
+// %[[T37:.+]] = vector.shape_cast %[[T3]]4 : vector<2x2xf32> to vector<4xf32>
+// %[[K_ACC_2:.+]] = arm_neon.intr.bfmmla %[[T3]]7, %[[T3]]5, %[[T3]]6 : vector<8xbf16> to vector<4xf32>
+// %[[T39:.+]] = vector.shape_cast %[[K_ACC_2]] : vector<4xf32> to vector<2x2xf32>
+//%[[TMP_RES_4:.+]] = vector.insert_strided_slice %[[T3]]9, %[[TMP_RES_3]] {offsets = [2, 0], strides = [1, 1]} : vector<2x2xf32> into vector<4x4xf32>
+
+// Iteration [1, 0, 1]
+// %[[T41:.+]] = vector.extract_strided_slice %[[LHS]] {offsets = [2, 4], sizes = [2, 4], strides = [1, 1]} : vector<4x8xbf16> to vector<2x4xbf16>
+// %[[T42:.+]] = vector.extract_strided_slice %[[RHS]] {offsets = [0, 4], sizes = [2, 4], strides = [1, 1]} : vector<4x8xbf16> to vector<2x4xbf16>
+// %[[T43:.+]] = vector.shape_cast %[[T4]]1 : vector<2x4xbf16> to vector<8xbf16>
+// %[[T44:.+]] = vector.shape_cast %[[T4]]2 : vector<2x4xbf16> to vector<8xbf16>
+// %[[T45:.+]] = arm_neon.intr.bfmmla %[[K_ACC_2]], %[[T4]]3, %[[T4]]4 : vector<8xbf16> to vector<4xf32>
+// %[[T46:.+]] = vector.shape_cast %[[T4]]5 : vector<4xf32> to vector<2x2xf32>
+//%[[TMP_RES_5:.+]] = vector.insert_strided_slice %[[T4]]6,%[[TMP_RES_4]] {offsets = [2, 0], strides = [1, 1]} : vector<2x2xf32> into vector<4x4xf32>
+
+// Iteration [1, 1, 0]
+// %[[T48:.+]] = vector.extract_strided_slice %[[LHS]] {offsets = [2, 0], sizes = [2, 4], strides = [1, 1]} : vector<4x8xbf16> to vector<2x4xbf16>
+// %[[T49:.+]] = vector.extract_strided_slice %[[RHS]] {offsets = [2, 0], sizes = [2, 4], strides = [1, 1]} : vector<4x8xbf16> to vector<2x4xbf16>
+// %[[T50:.+]] = vector.extract_strided_slice %[[ACC]] {offsets = [2, 2], sizes = [2, 2], strides = [1, 1]} : vector<4x4xf32> to vector<2x2xf32>
+// %[[T51:.+]] = vector.shape_cast %[[T4]]8 : vector<2x4xbf16> to vector<8xbf16>
+// %[[T52:.+]] = vector.shape_cast %[[T4]]9 : vector<2x4xbf16> to vector<8xbf16>
+// %[[T53:.+]] = vector.shape_cast %[[T5]]0 : vector<2x2xf32> to vector<4xf32>
+// %[[K_ACC_3:.+]] = arm_neon.intr.bfmmla %[[T5]]3, %[[T5]]1, %[[T5]]2 : vector<8xbf16> to vector<4xf32>
+// %[[T55:.+]] = vector.shape_cast %[[K_ACC_3]] : vector<4xf32> to vector<2x2xf32>
+//%[[TMP_RES_6:.+]] = vector.insert_strided_slice %[[T5]]5,%[[TMP_RES_5]] {offsets = [2, 2], strides = [1, 1]} : vector<2x2xf32> into vector<4x4xf32>
+
+// Iteration [1, 1, 1]
+// %[[T57:.+]] = vector.extract_strided_slice %[[LHS]] {offsets = [2, 4], sizes = [2, 4], strides = [1, 1]} : vector<4x8xbf16> to vector<2x4xbf16>
+// %[[T58:.+]] = vector.extract_strided_slice %[[RHS]] {offsets = [2, 4], sizes = [2, 4], strides = [1, 1]} : vector<4x8xbf16> to vector<2x4xbf16>
+// %[[T59:.+]] = vector.shape_cast %[[T5]]7 : vector<2x4xbf16> to vector<8xbf16>
+// %[[T60:.+]] = vector.shape_cast %[[T5]]8 : vector<2x4xbf16> to vector<8xbf16>
+// %[[T61:.+]] = arm_neon.intr.bfmmla %[[K_ACC_3]], %[[T5]]9, %[[T6]]0 : vector<8xbf16> to vector<4xf32>
+// %[[T62:.+]] = vector.shape_cast %[[T6]]1 : vector<4xf32> to vector<2x2xf32>
+// %[[RESULT:.+]] = vector.insert_strided_slice %[[T6]]2,%[[TMP_RES_6]] {offsets = [2, 2], strides = [1, 1]} : vector<2x2xf32> into vector<4x4xf32>
+
+// return %[[RESULT]] : vector<4x4xf32>
+
+func.func @vector_contract_to_bfmmla(%lhs: vector<4x8xbf16>,
+                                     %rhs: vector<4x8xbf16>,
+                                     %acc: vector<4x4xf32>) -> vector<4x4xf32> {
+  %0 = vector.contract { indexing_maps = [
+                          affine_map<(m, n, k) -> (m, k)>,
+                          affine_map<(m, n, k) -> (n, k)>,
+                          affine_map<(m, n, k) -> (m, n)>
+                        ],
+                        iterator_types = ["parallel", "parallel", "reduction"],
+                        kind = #vector.kind<add>
+                      }
+    %lhs, %rhs, %acc : vector<4x8xbf16>, vector<4x8xbf16> into vector<4x4xf32>
+
+  return %0 : vector<4x4xf32>
+}
+
+// Test lowering of vector.contract, representing vector by matrix multiply and
+// accumulate, to BFMMLA operations.
+
+// For each iteration [J, K] sub-tiles are extracted from offsets as follows:
+//   LHS: [4*K]
+//   RHS: [2*J, 4*K]
+//   ACC: [2*J]
+// Sub-tile insert offsets for the result are as like ACC (there are redundant
+// inserts).
+
+// Iteration [0, 0]
+// Extract sub-tiles
+
+// Pad LHS sub-tile/vector with an extra row of zeroes
+
+// Pad ACC sub-tile/vector with an extra row of zeroes
+
+// Flatten the operands to fit the `bfmmla` operation types
+
+// Perform the matrix multiply and accumulate
+
+// Un-flatten the output sub-tile
+
+// Extract the first rows (the second row is padding) and insert into the result
+
+// Iteration [0, 1]
+
+// Iteration [1, 0]
+
+// Iteration [1, 1]
+func.func @vector_contract_vecmat_to_bfmmla(%lhs: vector<8xbf16>,
+                                            %rhs: vector<4x8xbf16>,
+                                            %acc: vector<4xf32>) -> vector<4xf32> {
+  %0 = vector.contract { indexing_maps = [
+                          affine_map<(n, k) -> (k)>,
+                          affine_map<(n, k) -> (n, k)>,
+                          affine_map<(n, k) -> (n)>
+                        ],
+                        iterator_types = ["parallel", "reduction"],
+                        kind = #vector.kind<add>
+                      }
+    %lhs, %rhs, %acc : vector<8xbf16>, vector<4x8xbf16> into vector<4xf32>
+
+  return %0 : vector<4xf32>
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%module: !transform.any_op {transform.readonly}) {
+    %func = transform.structured.match ops{["func.func"]} in %module : (!transform.any_op) -> !transform.op<"func.func">
+
+    transform.apply_patterns to %func {
+      transform.apply_patterns.arm_neon.vector_contract_to_bfmmla
+    } : !transform.op<"func.func">
+
+    transform.yield
+  }
+}
+"#,
+            custom: r#"#map = affine_map<(d0, d1, d2) -> (d0, d2)>
+#map1 = affine_map<(d0, d1, d2) -> (d1, d2)>
+#map2 = affine_map<(d0, d1, d2) -> (d0, d1)>
+#map3 = affine_map<(d0, d1) -> (d1)>
+#map4 = affine_map<(d0, d1) -> (d0, d1)>
+#map5 = affine_map<(d0, d1) -> (d0)>
+module {
+  func.func @vector_contract_to_bfmmla(%arg0: vector<4x8xbf16>, %arg1: vector<4x8xbf16>, %arg2: vector<4x4xf32>) -> vector<4x4xf32> {
+    %0 = vector.contract {indexing_maps = [#map, #map1, #map2], iterator_types = ["parallel", "parallel", "reduction"], kind = #vector.kind<add>} %arg0, %arg1, %arg2 : vector<4x8xbf16>, vector<4x8xbf16> into vector<4x4xf32>
+    return %0 : vector<4x4xf32>
+  }
+  func.func @vector_contract_vecmat_to_bfmmla(%arg0: vector<8xbf16>, %arg1: vector<4x8xbf16>, %arg2: vector<4xf32>) -> vector<4xf32> {
+    %0 = vector.contract {indexing_maps = [#map3, #map4, #map5], iterator_types = ["parallel", "reduction"], kind = #vector.kind<add>} %arg0, %arg1, %arg2 : vector<8xbf16>, vector<4x8xbf16> into vector<4xf32>
+    return %0 : vector<4xf32>
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.op<"func.func">
+      transform.apply_patterns to %0 {
+        transform.apply_patterns.arm_neon.vector_contract_to_bfmmla
+      } : !transform.op<"func.func">
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2) -> (d0, d2)>
+#map1 = affine_map<(d0, d1, d2) -> (d1, d2)>
+#map2 = affine_map<(d0, d1, d2) -> (d0, d1)>
+#map3 = affine_map<(d0, d1) -> (d1)>
+#map4 = affine_map<(d0, d1) -> (d0, d1)>
+#map5 = affine_map<(d0, d1) -> (d0)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (vector<4x8xbf16>, vector<4x8xbf16>, vector<4x4xf32>) -> vector<4x4xf32>, sym_name = "vector_contract_to_bfmmla"}> ({
+  ^bb0(%arg4: vector<4x8xbf16>, %arg5: vector<4x8xbf16>, %arg6: vector<4x4xf32>):
+    %2 = "vector.contract"(%arg4, %arg5, %arg6) <{fastmath = #arith.fastmath<none>, indexing_maps = [#map, #map1, #map2], iterator_types = [#vector.iterator_type<parallel>, #vector.iterator_type<parallel>, #vector.iterator_type<reduction>], kind = #vector.kind<add>}> : (vector<4x8xbf16>, vector<4x8xbf16>, vector<4x4xf32>) -> vector<4x4xf32>
+    "func.return"(%2) : (vector<4x4xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<8xbf16>, vector<4x8xbf16>, vector<4xf32>) -> vector<4xf32>, sym_name = "vector_contract_vecmat_to_bfmmla"}> ({
+  ^bb0(%arg1: vector<8xbf16>, %arg2: vector<4x8xbf16>, %arg3: vector<4xf32>):
+    %1 = "vector.contract"(%arg1, %arg2, %arg3) <{fastmath = #arith.fastmath<none>, indexing_maps = [#map3, #map4, #map5], iterator_types = [#vector.iterator_type<parallel>, #vector.iterator_type<reduction>], kind = #vector.kind<add>}> : (vector<8xbf16>, vector<4x8xbf16>, vector<4xf32>) -> vector<4xf32>
+    "func.return"(%1) : (vector<4xf32>) -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.op<"func.func">
+      "transform.apply_patterns"(%0) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.arm_neon.vector_contract_to_bfmmla"() : () -> ()
+      }) : (!transform.op<"func.func">) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_89 {
+            input: r#"module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+    %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+    transform.apply_patterns to %0 {
+      transform.apply_patterns.gpu.eliminate_barriers
+    } : !transform.any_op
+    transform.yield
+  }
+}
+
+func.func @read_read_write(%arg0: memref<?xf32>, %arg1: index) attributes {__parallel_region_boundary_for_test} {
+  %0 = memref.load %arg0[%arg1] : memref<?xf32>
+  // The barrier between loads can be removed.
+  gpu.barrier
+  %1 = memref.load %arg0[%arg1] : memref<?xf32>
+  %2 = arith.addf %0, %1 : f32
+  // The barrier between load and store cannot be removed (unless we reason about accessed subsets).
+  gpu.barrier
+  memref.store %2, %arg0[%arg1] : memref<?xf32>
+  return
+}
+
+func.func @write_read_read(%arg0: memref<?xf32>, %arg1: index, %arg2: f32) -> f32
+attributes {__parallel_region_boundary_for_test} {
+  memref.store %arg2, %arg0[%arg1] : memref<?xf32>
+  // The barrier between load and store cannot be removed (unless we reason about accessed subsets).
+  gpu.barrier
+  %0 = memref.load %arg0[%arg1] : memref<?xf32>
+  gpu.barrier
+  %1 = memref.load %arg0[%arg1] : memref<?xf32>
+  %2 = arith.addf %0, %1 : f32
+  return %2 : f32
+}
+
+func.func @write_in_a_loop(%arg0: memref<?xf32>, %arg1: f32) attributes {__parallel_region_boundary_for_test} {
+  %c0 = arith.constant 0 : index
+  %c42 = arith.constant 42 : index
+  %c1 = arith.constant 1 : index
+  scf.for %i = %c0 to %c42 step %c1 {
+    memref.store %arg1, %arg0[%i] : memref<?xf32>
+    // Cannot remove this barrier because it guards write-after-write between different iterations.
+    gpu.barrier
+  }
+  return
+}
+
+func.func @read_read_write_loop(%arg0: memref<?xf32>, %arg1: f32) attributes {__parallel_region_boundary_for_test} {
+  %c0 = arith.constant 0 : index
+  %c42 = arith.constant 42 : index
+  %c1 = arith.constant 1 : index
+  scf.for %i = %c0 to %c42 step %c1 {
+    // (Note that if subscript were different, this would have been a race with the store at the end of the loop).
+    %0 = memref.load %arg0[%i] : memref<?xf32>
+    // Guards read-after-write where the write happens on the previous iteration.
+    gpu.barrier
+    %1 = memref.load %arg0[%i] : memref<?xf32>
+    %2 = arith.addf %0, %1 : f32
+    // Guards write-after-read.
+    gpu.barrier
+    memref.store %2, %arg0[%i] : memref<?xf32>
+  }
+  return
+}
+
+func.func @read_read_write_loop_trailing_sync(%arg0: memref<?xf32>, %arg1: f32) attributes {__parallel_region_boundary_for_test} {
+  %c0 = arith.constant 0 : index
+  %c42 = arith.constant 42 : index
+  %c1 = arith.constant 1 : index
+  scf.for %i = %c0 to %c42 step %c1 {
+    %0 = memref.load %arg0[%i] : memref<?xf32>
+    // This can be removed because it only guards a read-after-read.
+    gpu.barrier
+    %1 = memref.load %arg0[%i] : memref<?xf32>
+    %2 = arith.addf %0, %1 : f32
+    gpu.barrier
+    memref.store %2, %arg0[%i] : memref<?xf32>
+    gpu.barrier
+  }
+  return
+}
+
+func.func @read_read_write_loop_trailing_sync_non_memory_barrier(%arg0: memref<?xf32>, %arg1: f32) attributes {__parallel_region_boundary_for_test} {
+  %c0 = arith.constant 0 : index
+  %c42 = arith.constant 42 : index
+  %c1 = arith.constant 1 : index
+  scf.for %i = %c0 to %c42 step %c1 {
+    %0 = memref.load %arg0[%i] : memref<?xf32>
+    // This can't be removed because it's a barrier that isn't fencing memory. We
+    // don't know why it's here, so we leave it alone.
+    gpu.barrier memfence []
+    // However, this can be removed as with the previoius example.
+    gpu.barrier
+    %1 = memref.load %arg0[%i] : memref<?xf32>
+    %2 = arith.addf %0, %1 : f32
+    gpu.barrier
+    memref.store %2, %arg0[%i] : memref<?xf32>
+    gpu.barrier
+  }
+  return
+}
+
+func.func @write_write_noalias(%arg0: index, %arg1: f32) -> (memref<42xf32>, memref<10xf32>)
+attributes {__parallel_region_boundary_for_test} {
+  %0 = memref.alloc() : memref<42xf32>
+  %1 = memref.alloc() : memref<10xf32>
+  memref.store %arg1, %0[%arg0] : memref<42xf32>
+  // This can be removed because we can prove two allocations don't alias.
+  gpu.barrier
+  memref.store %arg1, %1[%arg0] : memref<10xf32>
+  return %0, %1 : memref<42xf32>, memref<10xf32>
+}
+
+func.func @write_write_alloc_arg_noalias(%arg0: index, %arg1: f32, %arg2: memref<?xf32>) -> (memref<42xf32>)
+attributes {__parallel_region_boundary_for_test} {
+  %0 = memref.alloc() : memref<42xf32>
+  memref.store %arg1, %0[%arg0] : memref<42xf32>
+  // This can be removed because we can prove local allocation doesn't alias with a function argument.
+  gpu.barrier
+  memref.store %arg1, %arg2[%arg0] : memref<?xf32>
+  return %0 : memref<42xf32>
+}
+
+func.func @repeated_barrier(%arg0: memref<?xf32>, %arg1: index, %arg2: f32) -> f32
+attributes {__parallel_region_boundary_for_test} {
+  %0 = memref.load %arg0[%arg1] : memref<?xf32>
+  gpu.barrier
+  gpu.barrier
+  memref.store %arg2, %arg0[%arg1] : memref<?xf32>
+  return %0 : f32
+}
+
+func.func @symmetric_stop(%val: f32) -> (f32, f32, f32, f32, f32)
+attributes {__parallel_region_boundary_for_test} {
+  %A = memref.alloc() : memref<f32>
+  %B = memref.alloc() : memref<f32>
+  %C = memref.alloc() : memref<f32>
+  memref.store %val, %A[] : memref<f32>
+  gpu.barrier
+  %0 = memref.load %A[] : memref<f32>
+  memref.store %val, %B[] : memref<f32>
+  // This barrier is eliminated because the surrounding barriers are sufficient
+  // to guard write/read on all memrefs.
+  gpu.barrier
+  %1 = memref.load %A[] : memref<f32>
+  memref.store %val, %C[] : memref<f32>
+  gpu.barrier
+  %2 = memref.load %A[] : memref<f32>
+  %3 = memref.load %B[] : memref<f32>
+  %4 = memref.load %C[] : memref<f32>
+  return %0, %1, %2, %3, %4 : f32, f32, f32, f32, f32
+}
+
+func.func @nested_loop_barrier_only() attributes {__parallel_region_boundary_for_test} {
+  %c0 = arith.constant 0 : index
+  %c42 = arith.constant 42 : index
+  %c1 = arith.constant 1 : index
+  // Note: the barrier can be removed and as consequence the loops get folded
+  // by the greedy rewriter.
+  scf.for %j = %c0 to %c42 step %c1 {
+    scf.for %i = %c0 to %c42 step %c1 {
+      gpu.barrier
+    }
+  }
+  return
+}
+
+
+func.func @workgroup_barrier_global_memory(
+    %global: memref<?xf32, #gpu.address_space<global>>,
+    %idx: index, %val: f32) -> f32
+attributes {__parallel_region_boundary_for_test} {
+  memref.store %val, %global[%idx] : memref<?xf32, #gpu.address_space<global>>
+  // The barrier only fences workgroup memory, so the global memory write/read
+  // conflict doesn't matter - barrier can be removed.
+  gpu.barrier memfence [#gpu.address_space<workgroup>]
+  %0 = memref.load %global[%idx] : memref<?xf32, #gpu.address_space<global>>
+  return %0 : f32
+}
+
+
+func.func @workgroup_barrier_workgroup_memory(
+    %workgroup: memref<?xf32, #gpu.address_space<workgroup>>,
+    %idx: index, %val: f32) -> f32
+attributes {__parallel_region_boundary_for_test} {
+  memref.store %val, %workgroup[%idx] : memref<?xf32, #gpu.address_space<workgroup>>
+  // The barrier fences workgroup memory and there's a write/read conflict on
+  // workgroup memory - barrier must be retained.
+  gpu.barrier memfence [#gpu.address_space<workgroup>]
+  %0 = memref.load %workgroup[%idx] : memref<?xf32, #gpu.address_space<workgroup>>
+  return %0 : f32
+}
+
+// Two barriers with non-overlapping address space sets: the inner workgroup
+// barrier should not stop at the outer global barrier.
+func.func @non_overlapping_barriers(
+    %global: memref<?xf32, #gpu.address_space<global>>,
+    %idx: index, %val: f32) -> f32
+attributes {__parallel_region_boundary_for_test} {
+  memref.store %val, %global[%idx] : memref<?xf32, #gpu.address_space<global>>
+  // This global barrier guards the write/read on global memory.
+  gpu.barrier memfence [#gpu.address_space<global>]
+  // This workgroup barrier can be removed, but shouldn't cause the barrier above
+  // to be removed.
+  gpu.barrier memfence [#gpu.address_space<workgroup>]
+  %0 = memref.load %global[%idx] : memref<?xf32, #gpu.address_space<global>>
+  return %0 : f32
+}
+
+func.func @unknown_address_space(
+    %unknown: memref<?xf32>,
+    %idx: index, %val: f32) -> f32
+attributes {__parallel_region_boundary_for_test} {
+  memref.store %val, %unknown[%idx] : memref<?xf32>
+  // This barrier cannot be removed because the unknown-memory-space memref could
+  // point to workgroup memory.
+  gpu.barrier memfence [#gpu.address_space<workgroup>]
+  %0 = memref.load %unknown[%idx] : memref<?xf32>
+  return %0 : f32
+}
+
+func.func @mixed_address_spaces(
+    %global: memref<?xf32, #gpu.address_space<global>>,
+    %workgroup: memref<?xf32, #gpu.address_space<workgroup>>,
+    %idx: index, %val: f32) -> f32
+attributes {__parallel_region_boundary_for_test} {
+  memref.store %val, %global[%idx] : memref<?xf32, #gpu.address_space<global>>
+  memref.store %val, %workgroup[%idx] : memref<?xf32, #gpu.address_space<workgroup>>
+  // Barrier fences both global and workgroup. There are conflicts on at least one of them,
+  // so the barrier must be retained.
+  gpu.barrier memfence [#gpu.address_space<global>, #gpu.address_space<workgroup>]
+  %0 = memref.load %global[%idx] : memref<?xf32, #gpu.address_space<global>>
+  %1 = memref.load %workgroup[%idx] : memref<?xf32, #gpu.address_space<workgroup>>
+  %2 = arith.addf %0, %1 : f32
+  return %2 : f32
+}
+
+func.func @full_barrier_with_global_conflict(
+    %global: memref<?xf32, #gpu.address_space<global>>,
+    %idx: index, %val: f32) -> f32
+attributes {__parallel_region_boundary_for_test} {
+  memref.store %val, %global[%idx] : memref<?xf32, #gpu.address_space<global>>
+  gpu.barrier
+  %0 = memref.load %global[%idx] : memref<?xf32, #gpu.address_space<global>>
+  return %0 : f32
+}
+
+func.func @barrier_fencing_nothing_removed()
+attributes {__parallel_region_boundary_for_test} {
+  gpu.barrier
+  return
+}
+
+func.func @non_workgroup_barrier_retained()
+attributes {__parallel_region_boundary_for_test} {
+  gpu.barrier scope <subgroup>
+  return
+}
+
+func.func @empty_barrrier_retained()
+attributes {__parallel_region_boundary_for_test} {
+  gpu.barrier memfence []
+  return
+}
+
+func.func @read_write_loop_no_workgroup(%arg0: memref<?xf32, #gpu.address_space<global>>, %arg1: f32) attributes {__parallel_region_boundary_for_test} {
+  %c0 = arith.constant 0 : index
+  %c42 = arith.constant 42 : index
+  %c1 = arith.constant 1 : index
+  scf.for %i = %c0 to %c42 step %c1 {
+    // Barrier can be eliminated because it only fences workgroup memory, which
+    // this loop does not use.
+    gpu.barrier memfence [#gpu.address_space<workgroup>]
+    %0 = memref.load %arg0[%i] : memref<?xf32, #gpu.address_space<global>>
+    %1 = arith.addf %0, %0 : f32
+    // Fences workgroup memory and so has no efect here.
+    gpu.barrier memfence [#gpu.address_space<workgroup>]
+    memref.store %0, %arg0[%i] : memref<?xf32, #gpu.address_space<global>>
+  }
+  return
+}
+
+func.func @global_barrier_buffer_cast(
+    %global: memref<?xf32, #gpu.address_space<global>>,
+    %idx: index, %val: f32) -> f32
+attributes {__parallel_region_boundary_for_test} {
+  memref.store %val, %global[%idx] : memref<?xf32, #gpu.address_space<global>>
+  // The buffer cast below shouldn't make this barrier go away
+  gpu.barrier memfence [#gpu.address_space<global>]
+  %cast = amdgpu.fat_raw_buffer_cast %global : memref<?xf32, #gpu.address_space<global>> to memref<?xf32, #amdgpu.address_space<fat_raw_buffer>>
+  %0 = memref.load %cast[%idx] : memref<?xf32, #amdgpu.address_space<fat_raw_buffer>>
+  return %0 : f32
+}
+
+func.func @workgroup_barrier_buffer_cast(
+    %global: memref<?xf32, #gpu.address_space<global>>,
+    %idx: index, %val: f32) -> f32
+attributes {__parallel_region_boundary_for_test} {
+  memref.store %val, %global[%idx] : memref<?xf32, #gpu.address_space<global>>
+  // The amdgpu buffer resource is formed from global memory, and so can't alias
+  // workgroup memory, so this barrier can be eliminated.
+  gpu.barrier memfence [#gpu.address_space<workgroup>]
+  %cast = amdgpu.fat_raw_buffer_cast %global : memref<?xf32, #gpu.address_space<global>> to memref<?xf32, #amdgpu.address_space<fat_raw_buffer>>
+  %0 = memref.load %cast[%idx] : memref<?xf32, #amdgpu.address_space<fat_raw_buffer>>
+  return %0 : f32
+}
+"#,
+            custom: r#"module {
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      transform.apply_patterns to %0 {
+        transform.apply_patterns.gpu.eliminate_barriers
+      } : !transform.any_op
+      transform.yield 
+    }
+  }
+  func.func @read_read_write(%arg0: memref<?xf32>, %arg1: index) attributes {__parallel_region_boundary_for_test} {
+    %0 = memref.load %arg0[%arg1] : memref<?xf32>
+    gpu.barrier
+    %1 = memref.load %arg0[%arg1] : memref<?xf32>
+    %2 = arith.addf %0, %1 : f32
+    gpu.barrier
+    memref.store %2, %arg0[%arg1] : memref<?xf32>
+    return
+  }
+  func.func @write_read_read(%arg0: memref<?xf32>, %arg1: index, %arg2: f32) -> f32 attributes {__parallel_region_boundary_for_test} {
+    memref.store %arg2, %arg0[%arg1] : memref<?xf32>
+    gpu.barrier
+    %0 = memref.load %arg0[%arg1] : memref<?xf32>
+    gpu.barrier
+    %1 = memref.load %arg0[%arg1] : memref<?xf32>
+    %2 = arith.addf %0, %1 : f32
+    return %2 : f32
+  }
+  func.func @write_in_a_loop(%arg0: memref<?xf32>, %arg1: f32) attributes {__parallel_region_boundary_for_test} {
+    %c0 = arith.constant 0 : index
+    %c42 = arith.constant 42 : index
+    %c1 = arith.constant 1 : index
+    scf.for %arg2 = %c0 to %c42 step %c1 {
+      memref.store %arg1, %arg0[%arg2] : memref<?xf32>
+      gpu.barrier
+    }
+    return
+  }
+  func.func @read_read_write_loop(%arg0: memref<?xf32>, %arg1: f32) attributes {__parallel_region_boundary_for_test} {
+    %c0 = arith.constant 0 : index
+    %c42 = arith.constant 42 : index
+    %c1 = arith.constant 1 : index
+    scf.for %arg2 = %c0 to %c42 step %c1 {
+      %0 = memref.load %arg0[%arg2] : memref<?xf32>
+      gpu.barrier
+      %1 = memref.load %arg0[%arg2] : memref<?xf32>
+      %2 = arith.addf %0, %1 : f32
+      gpu.barrier
+      memref.store %2, %arg0[%arg2] : memref<?xf32>
+    }
+    return
+  }
+  func.func @read_read_write_loop_trailing_sync(%arg0: memref<?xf32>, %arg1: f32) attributes {__parallel_region_boundary_for_test} {
+    %c0 = arith.constant 0 : index
+    %c42 = arith.constant 42 : index
+    %c1 = arith.constant 1 : index
+    scf.for %arg2 = %c0 to %c42 step %c1 {
+      %0 = memref.load %arg0[%arg2] : memref<?xf32>
+      gpu.barrier
+      %1 = memref.load %arg0[%arg2] : memref<?xf32>
+      %2 = arith.addf %0, %1 : f32
+      gpu.barrier
+      memref.store %2, %arg0[%arg2] : memref<?xf32>
+      gpu.barrier
+    }
+    return
+  }
+  func.func @read_read_write_loop_trailing_sync_non_memory_barrier(%arg0: memref<?xf32>, %arg1: f32) attributes {__parallel_region_boundary_for_test} {
+    %c0 = arith.constant 0 : index
+    %c42 = arith.constant 42 : index
+    %c1 = arith.constant 1 : index
+    scf.for %arg2 = %c0 to %c42 step %c1 {
+      %0 = memref.load %arg0[%arg2] : memref<?xf32>
+      gpu.barrier memfence []
+      gpu.barrier
+      %1 = memref.load %arg0[%arg2] : memref<?xf32>
+      %2 = arith.addf %0, %1 : f32
+      gpu.barrier
+      memref.store %2, %arg0[%arg2] : memref<?xf32>
+      gpu.barrier
+    }
+    return
+  }
+  func.func @write_write_noalias(%arg0: index, %arg1: f32) -> (memref<42xf32>, memref<10xf32>) attributes {__parallel_region_boundary_for_test} {
+    %alloc = memref.alloc() : memref<42xf32>
+    %alloc_0 = memref.alloc() : memref<10xf32>
+    memref.store %arg1, %alloc[%arg0] : memref<42xf32>
+    gpu.barrier
+    memref.store %arg1, %alloc_0[%arg0] : memref<10xf32>
+    return %alloc, %alloc_0 : memref<42xf32>, memref<10xf32>
+  }
+  func.func @write_write_alloc_arg_noalias(%arg0: index, %arg1: f32, %arg2: memref<?xf32>) -> memref<42xf32> attributes {__parallel_region_boundary_for_test} {
+    %alloc = memref.alloc() : memref<42xf32>
+    memref.store %arg1, %alloc[%arg0] : memref<42xf32>
+    gpu.barrier
+    memref.store %arg1, %arg2[%arg0] : memref<?xf32>
+    return %alloc : memref<42xf32>
+  }
+  func.func @repeated_barrier(%arg0: memref<?xf32>, %arg1: index, %arg2: f32) -> f32 attributes {__parallel_region_boundary_for_test} {
+    %0 = memref.load %arg0[%arg1] : memref<?xf32>
+    gpu.barrier
+    gpu.barrier
+    memref.store %arg2, %arg0[%arg1] : memref<?xf32>
+    return %0 : f32
+  }
+  func.func @symmetric_stop(%arg0: f32) -> (f32, f32, f32, f32, f32) attributes {__parallel_region_boundary_for_test} {
+    %alloc = memref.alloc() : memref<f32>
+    %alloc_0 = memref.alloc() : memref<f32>
+    %alloc_1 = memref.alloc() : memref<f32>
+    memref.store %arg0, %alloc[] : memref<f32>
+    gpu.barrier
+    %0 = memref.load %alloc[] : memref<f32>
+    memref.store %arg0, %alloc_0[] : memref<f32>
+    gpu.barrier
+    %1 = memref.load %alloc[] : memref<f32>
+    memref.store %arg0, %alloc_1[] : memref<f32>
+    gpu.barrier
+    %2 = memref.load %alloc[] : memref<f32>
+    %3 = memref.load %alloc_0[] : memref<f32>
+    %4 = memref.load %alloc_1[] : memref<f32>
+    return %0, %1, %2, %3, %4 : f32, f32, f32, f32, f32
+  }
+  func.func @nested_loop_barrier_only() attributes {__parallel_region_boundary_for_test} {
+    %c0 = arith.constant 0 : index
+    %c42 = arith.constant 42 : index
+    %c1 = arith.constant 1 : index
+    scf.for %arg0 = %c0 to %c42 step %c1 {
+      scf.for %arg1 = %c0 to %c42 step %c1 {
+        gpu.barrier
+      }
+    }
+    return
+  }
+  func.func @workgroup_barrier_global_memory(%arg0: memref<?xf32, #gpu.address_space<global>>, %arg1: index, %arg2: f32) -> f32 attributes {__parallel_region_boundary_for_test} {
+    memref.store %arg2, %arg0[%arg1] : memref<?xf32, #gpu.address_space<global>>
+    gpu.barrier memfence [#gpu.address_space<workgroup>]
+    %0 = memref.load %arg0[%arg1] : memref<?xf32, #gpu.address_space<global>>
+    return %0 : f32
+  }
+  func.func @workgroup_barrier_workgroup_memory(%arg0: memref<?xf32, #gpu.address_space<workgroup>>, %arg1: index, %arg2: f32) -> f32 attributes {__parallel_region_boundary_for_test} {
+    memref.store %arg2, %arg0[%arg1] : memref<?xf32, #gpu.address_space<workgroup>>
+    gpu.barrier memfence [#gpu.address_space<workgroup>]
+    %0 = memref.load %arg0[%arg1] : memref<?xf32, #gpu.address_space<workgroup>>
+    return %0 : f32
+  }
+  func.func @non_overlapping_barriers(%arg0: memref<?xf32, #gpu.address_space<global>>, %arg1: index, %arg2: f32) -> f32 attributes {__parallel_region_boundary_for_test} {
+    memref.store %arg2, %arg0[%arg1] : memref<?xf32, #gpu.address_space<global>>
+    gpu.barrier memfence [#gpu.address_space<global>]
+    gpu.barrier memfence [#gpu.address_space<workgroup>]
+    %0 = memref.load %arg0[%arg1] : memref<?xf32, #gpu.address_space<global>>
+    return %0 : f32
+  }
+  func.func @unknown_address_space(%arg0: memref<?xf32>, %arg1: index, %arg2: f32) -> f32 attributes {__parallel_region_boundary_for_test} {
+    memref.store %arg2, %arg0[%arg1] : memref<?xf32>
+    gpu.barrier memfence [#gpu.address_space<workgroup>]
+    %0 = memref.load %arg0[%arg1] : memref<?xf32>
+    return %0 : f32
+  }
+  func.func @mixed_address_spaces(%arg0: memref<?xf32, #gpu.address_space<global>>, %arg1: memref<?xf32, #gpu.address_space<workgroup>>, %arg2: index, %arg3: f32) -> f32 attributes {__parallel_region_boundary_for_test} {
+    memref.store %arg3, %arg0[%arg2] : memref<?xf32, #gpu.address_space<global>>
+    memref.store %arg3, %arg1[%arg2] : memref<?xf32, #gpu.address_space<workgroup>>
+    gpu.barrier memfence [#gpu.address_space<global>, #gpu.address_space<workgroup>]
+    %0 = memref.load %arg0[%arg2] : memref<?xf32, #gpu.address_space<global>>
+    %1 = memref.load %arg1[%arg2] : memref<?xf32, #gpu.address_space<workgroup>>
+    %2 = arith.addf %0, %1 : f32
+    return %2 : f32
+  }
+  func.func @full_barrier_with_global_conflict(%arg0: memref<?xf32, #gpu.address_space<global>>, %arg1: index, %arg2: f32) -> f32 attributes {__parallel_region_boundary_for_test} {
+    memref.store %arg2, %arg0[%arg1] : memref<?xf32, #gpu.address_space<global>>
+    gpu.barrier
+    %0 = memref.load %arg0[%arg1] : memref<?xf32, #gpu.address_space<global>>
+    return %0 : f32
+  }
+  func.func @barrier_fencing_nothing_removed() attributes {__parallel_region_boundary_for_test} {
+    gpu.barrier
+    return
+  }
+  func.func @non_workgroup_barrier_retained() attributes {__parallel_region_boundary_for_test} {
+    gpu.barrier scope <subgroup>
+    return
+  }
+  func.func @empty_barrrier_retained() attributes {__parallel_region_boundary_for_test} {
+    gpu.barrier memfence []
+    return
+  }
+  func.func @read_write_loop_no_workgroup(%arg0: memref<?xf32, #gpu.address_space<global>>, %arg1: f32) attributes {__parallel_region_boundary_for_test} {
+    %c0 = arith.constant 0 : index
+    %c42 = arith.constant 42 : index
+    %c1 = arith.constant 1 : index
+    scf.for %arg2 = %c0 to %c42 step %c1 {
+      gpu.barrier memfence [#gpu.address_space<workgroup>]
+      %0 = memref.load %arg0[%arg2] : memref<?xf32, #gpu.address_space<global>>
+      %1 = arith.addf %0, %0 : f32
+      gpu.barrier memfence [#gpu.address_space<workgroup>]
+      memref.store %0, %arg0[%arg2] : memref<?xf32, #gpu.address_space<global>>
+    }
+    return
+  }
+  func.func @global_barrier_buffer_cast(%arg0: memref<?xf32, #gpu.address_space<global>>, %arg1: index, %arg2: f32) -> f32 attributes {__parallel_region_boundary_for_test} {
+    memref.store %arg2, %arg0[%arg1] : memref<?xf32, #gpu.address_space<global>>
+    gpu.barrier memfence [#gpu.address_space<global>]
+    %0 = amdgpu.fat_raw_buffer_cast %arg0 : memref<?xf32, #gpu.address_space<global>> to memref<?xf32, #amdgpu.address_space<fat_raw_buffer>>
+    %1 = memref.load %0[%arg1] : memref<?xf32, #amdgpu.address_space<fat_raw_buffer>>
+    return %1 : f32
+  }
+  func.func @workgroup_barrier_buffer_cast(%arg0: memref<?xf32, #gpu.address_space<global>>, %arg1: index, %arg2: f32) -> f32 attributes {__parallel_region_boundary_for_test} {
+    memref.store %arg2, %arg0[%arg1] : memref<?xf32, #gpu.address_space<global>>
+    gpu.barrier memfence [#gpu.address_space<workgroup>]
+    %0 = amdgpu.fat_raw_buffer_cast %arg0 : memref<?xf32, #gpu.address_space<global>> to memref<?xf32, #amdgpu.address_space<fat_raw_buffer>>
+    %1 = memref.load %0[%arg1] : memref<?xf32, #amdgpu.address_space<fat_raw_buffer>>
+    return %1 : f32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg56: !transform.any_op):
+      %59 = "transform.structured.match"(%arg56) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.any_op
+      "transform.apply_patterns"(%59) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.gpu.eliminate_barriers"() : () -> ()
+      }) : (!transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+  "func.func"() <{function_type = (memref<?xf32>, index) -> (), sym_name = "read_read_write"}> ({
+  ^bb0(%arg54: memref<?xf32>, %arg55: index):
+    %56 = "memref.load"(%arg54, %arg55) : (memref<?xf32>, index) -> f32
+    "gpu.barrier"() <{scope = #gpu.barrier_scope<workgroup>}> : () -> ()
+    %57 = "memref.load"(%arg54, %arg55) : (memref<?xf32>, index) -> f32
+    %58 = "arith.addf"(%56, %57) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+    "gpu.barrier"() <{scope = #gpu.barrier_scope<workgroup>}> : () -> ()
+    "memref.store"(%58, %arg54, %arg55) : (f32, memref<?xf32>, index) -> ()
+    "func.return"() : () -> ()
+  }) {__parallel_region_boundary_for_test} : () -> ()
+  "func.func"() <{function_type = (memref<?xf32>, index, f32) -> f32, sym_name = "write_read_read"}> ({
+  ^bb0(%arg51: memref<?xf32>, %arg52: index, %arg53: f32):
+    "memref.store"(%arg53, %arg51, %arg52) : (f32, memref<?xf32>, index) -> ()
+    "gpu.barrier"() <{scope = #gpu.barrier_scope<workgroup>}> : () -> ()
+    %53 = "memref.load"(%arg51, %arg52) : (memref<?xf32>, index) -> f32
+    "gpu.barrier"() <{scope = #gpu.barrier_scope<workgroup>}> : () -> ()
+    %54 = "memref.load"(%arg51, %arg52) : (memref<?xf32>, index) -> f32
+    %55 = "arith.addf"(%53, %54) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+    "func.return"(%55) : (f32) -> ()
+  }) {__parallel_region_boundary_for_test} : () -> ()
+  "func.func"() <{function_type = (memref<?xf32>, f32) -> (), sym_name = "write_in_a_loop"}> ({
+  ^bb0(%arg48: memref<?xf32>, %arg49: f32):
+    %50 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %51 = "arith.constant"() <{value = 42 : index}> : () -> index
+    %52 = "arith.constant"() <{value = 1 : index}> : () -> index
+    "scf.for"(%50, %51, %52) ({
+    ^bb0(%arg50: index):
+      "memref.store"(%arg49, %arg48, %arg50) : (f32, memref<?xf32>, index) -> ()
+      "gpu.barrier"() <{scope = #gpu.barrier_scope<workgroup>}> : () -> ()
+      "scf.yield"() : () -> ()
+    }) : (index, index, index) -> ()
+    "func.return"() : () -> ()
+  }) {__parallel_region_boundary_for_test} : () -> ()
+  "func.func"() <{function_type = (memref<?xf32>, f32) -> (), sym_name = "read_read_write_loop"}> ({
+  ^bb0(%arg45: memref<?xf32>, %arg46: f32):
+    %44 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %45 = "arith.constant"() <{value = 42 : index}> : () -> index
+    %46 = "arith.constant"() <{value = 1 : index}> : () -> index
+    "scf.for"(%44, %45, %46) ({
+    ^bb0(%arg47: index):
+      %47 = "memref.load"(%arg45, %arg47) : (memref<?xf32>, index) -> f32
+      "gpu.barrier"() <{scope = #gpu.barrier_scope<workgroup>}> : () -> ()
+      %48 = "memref.load"(%arg45, %arg47) : (memref<?xf32>, index) -> f32
+      %49 = "arith.addf"(%47, %48) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "gpu.barrier"() <{scope = #gpu.barrier_scope<workgroup>}> : () -> ()
+      "memref.store"(%49, %arg45, %arg47) : (f32, memref<?xf32>, index) -> ()
+      "scf.yield"() : () -> ()
+    }) : (index, index, index) -> ()
+    "func.return"() : () -> ()
+  }) {__parallel_region_boundary_for_test} : () -> ()
+  "func.func"() <{function_type = (memref<?xf32>, f32) -> (), sym_name = "read_read_write_loop_trailing_sync"}> ({
+  ^bb0(%arg42: memref<?xf32>, %arg43: f32):
+    %38 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %39 = "arith.constant"() <{value = 42 : index}> : () -> index
+    %40 = "arith.constant"() <{value = 1 : index}> : () -> index
+    "scf.for"(%38, %39, %40) ({
+    ^bb0(%arg44: index):
+      %41 = "memref.load"(%arg42, %arg44) : (memref<?xf32>, index) -> f32
+      "gpu.barrier"() <{scope = #gpu.barrier_scope<workgroup>}> : () -> ()
+      %42 = "memref.load"(%arg42, %arg44) : (memref<?xf32>, index) -> f32
+      %43 = "arith.addf"(%41, %42) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "gpu.barrier"() <{scope = #gpu.barrier_scope<workgroup>}> : () -> ()
+      "memref.store"(%43, %arg42, %arg44) : (f32, memref<?xf32>, index) -> ()
+      "gpu.barrier"() <{scope = #gpu.barrier_scope<workgroup>}> : () -> ()
+      "scf.yield"() : () -> ()
+    }) : (index, index, index) -> ()
+    "func.return"() : () -> ()
+  }) {__parallel_region_boundary_for_test} : () -> ()
+  "func.func"() <{function_type = (memref<?xf32>, f32) -> (), sym_name = "read_read_write_loop_trailing_sync_non_memory_barrier"}> ({
+  ^bb0(%arg39: memref<?xf32>, %arg40: f32):
+    %32 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %33 = "arith.constant"() <{value = 42 : index}> : () -> index
+    %34 = "arith.constant"() <{value = 1 : index}> : () -> index
+    "scf.for"(%32, %33, %34) ({
+    ^bb0(%arg41: index):
+      %35 = "memref.load"(%arg39, %arg41) : (memref<?xf32>, index) -> f32
+      "gpu.barrier"() <{address_spaces = [], scope = #gpu.barrier_scope<workgroup>}> : () -> ()
+      "gpu.barrier"() <{scope = #gpu.barrier_scope<workgroup>}> : () -> ()
+      %36 = "memref.load"(%arg39, %arg41) : (memref<?xf32>, index) -> f32
+      %37 = "arith.addf"(%35, %36) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "gpu.barrier"() <{scope = #gpu.barrier_scope<workgroup>}> : () -> ()
+      "memref.store"(%37, %arg39, %arg41) : (f32, memref<?xf32>, index) -> ()
+      "gpu.barrier"() <{scope = #gpu.barrier_scope<workgroup>}> : () -> ()
+      "scf.yield"() : () -> ()
+    }) : (index, index, index) -> ()
+    "func.return"() : () -> ()
+  }) {__parallel_region_boundary_for_test} : () -> ()
+  "func.func"() <{function_type = (index, f32) -> (memref<42xf32>, memref<10xf32>), sym_name = "write_write_noalias"}> ({
+  ^bb0(%arg37: index, %arg38: f32):
+    %30 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<42xf32>
+    %31 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<10xf32>
+    "memref.store"(%arg38, %30, %arg37) : (f32, memref<42xf32>, index) -> ()
+    "gpu.barrier"() <{scope = #gpu.barrier_scope<workgroup>}> : () -> ()
+    "memref.store"(%arg38, %31, %arg37) : (f32, memref<10xf32>, index) -> ()
+    "func.return"(%30, %31) : (memref<42xf32>, memref<10xf32>) -> ()
+  }) {__parallel_region_boundary_for_test} : () -> ()
+  "func.func"() <{function_type = (index, f32, memref<?xf32>) -> memref<42xf32>, sym_name = "write_write_alloc_arg_noalias"}> ({
+  ^bb0(%arg34: index, %arg35: f32, %arg36: memref<?xf32>):
+    %29 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<42xf32>
+    "memref.store"(%arg35, %29, %arg34) : (f32, memref<42xf32>, index) -> ()
+    "gpu.barrier"() <{scope = #gpu.barrier_scope<workgroup>}> : () -> ()
+    "memref.store"(%arg35, %arg36, %arg34) : (f32, memref<?xf32>, index) -> ()
+    "func.return"(%29) : (memref<42xf32>) -> ()
+  }) {__parallel_region_boundary_for_test} : () -> ()
+  "func.func"() <{function_type = (memref<?xf32>, index, f32) -> f32, sym_name = "repeated_barrier"}> ({
+  ^bb0(%arg31: memref<?xf32>, %arg32: index, %arg33: f32):
+    %28 = "memref.load"(%arg31, %arg32) : (memref<?xf32>, index) -> f32
+    "gpu.barrier"() <{scope = #gpu.barrier_scope<workgroup>}> : () -> ()
+    "gpu.barrier"() <{scope = #gpu.barrier_scope<workgroup>}> : () -> ()
+    "memref.store"(%arg33, %arg31, %arg32) : (f32, memref<?xf32>, index) -> ()
+    "func.return"(%28) : (f32) -> ()
+  }) {__parallel_region_boundary_for_test} : () -> ()
+  "func.func"() <{function_type = (f32) -> (f32, f32, f32, f32, f32), sym_name = "symmetric_stop"}> ({
+  ^bb0(%arg30: f32):
+    %20 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<f32>
+    %21 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<f32>
+    %22 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<f32>
+    "memref.store"(%arg30, %20) : (f32, memref<f32>) -> ()
+    "gpu.barrier"() <{scope = #gpu.barrier_scope<workgroup>}> : () -> ()
+    %23 = "memref.load"(%20) : (memref<f32>) -> f32
+    "memref.store"(%arg30, %21) : (f32, memref<f32>) -> ()
+    "gpu.barrier"() <{scope = #gpu.barrier_scope<workgroup>}> : () -> ()
+    %24 = "memref.load"(%20) : (memref<f32>) -> f32
+    "memref.store"(%arg30, %22) : (f32, memref<f32>) -> ()
+    "gpu.barrier"() <{scope = #gpu.barrier_scope<workgroup>}> : () -> ()
+    %25 = "memref.load"(%20) : (memref<f32>) -> f32
+    %26 = "memref.load"(%21) : (memref<f32>) -> f32
+    %27 = "memref.load"(%22) : (memref<f32>) -> f32
+    "func.return"(%23, %24, %25, %26, %27) : (f32, f32, f32, f32, f32) -> ()
+  }) {__parallel_region_boundary_for_test} : () -> ()
+  "func.func"() <{function_type = () -> (), sym_name = "nested_loop_barrier_only"}> ({
+    %17 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %18 = "arith.constant"() <{value = 42 : index}> : () -> index
+    %19 = "arith.constant"() <{value = 1 : index}> : () -> index
+    "scf.for"(%17, %18, %19) ({
+    ^bb0(%arg28: index):
+      "scf.for"(%17, %18, %19) ({
+      ^bb0(%arg29: index):
+        "gpu.barrier"() <{scope = #gpu.barrier_scope<workgroup>}> : () -> ()
+        "scf.yield"() : () -> ()
+      }) : (index, index, index) -> ()
+      "scf.yield"() : () -> ()
+    }) : (index, index, index) -> ()
+    "func.return"() : () -> ()
+  }) {__parallel_region_boundary_for_test} : () -> ()
+  "func.func"() <{function_type = (memref<?xf32, #gpu.address_space<global>>, index, f32) -> f32, sym_name = "workgroup_barrier_global_memory"}> ({
+  ^bb0(%arg25: memref<?xf32, #gpu.address_space<global>>, %arg26: index, %arg27: f32):
+    "memref.store"(%arg27, %arg25, %arg26) : (f32, memref<?xf32, #gpu.address_space<global>>, index) -> ()
+    "gpu.barrier"() <{address_spaces = [#gpu.address_space<workgroup>], scope = #gpu.barrier_scope<workgroup>}> : () -> ()
+    %16 = "memref.load"(%arg25, %arg26) : (memref<?xf32, #gpu.address_space<global>>, index) -> f32
+    "func.return"(%16) : (f32) -> ()
+  }) {__parallel_region_boundary_for_test} : () -> ()
+  "func.func"() <{function_type = (memref<?xf32, #gpu.address_space<workgroup>>, index, f32) -> f32, sym_name = "workgroup_barrier_workgroup_memory"}> ({
+  ^bb0(%arg22: memref<?xf32, #gpu.address_space<workgroup>>, %arg23: index, %arg24: f32):
+    "memref.store"(%arg24, %arg22, %arg23) : (f32, memref<?xf32, #gpu.address_space<workgroup>>, index) -> ()
+    "gpu.barrier"() <{address_spaces = [#gpu.address_space<workgroup>], scope = #gpu.barrier_scope<workgroup>}> : () -> ()
+    %15 = "memref.load"(%arg22, %arg23) : (memref<?xf32, #gpu.address_space<workgroup>>, index) -> f32
+    "func.return"(%15) : (f32) -> ()
+  }) {__parallel_region_boundary_for_test} : () -> ()
+  "func.func"() <{function_type = (memref<?xf32, #gpu.address_space<global>>, index, f32) -> f32, sym_name = "non_overlapping_barriers"}> ({
+  ^bb0(%arg19: memref<?xf32, #gpu.address_space<global>>, %arg20: index, %arg21: f32):
+    "memref.store"(%arg21, %arg19, %arg20) : (f32, memref<?xf32, #gpu.address_space<global>>, index) -> ()
+    "gpu.barrier"() <{address_spaces = [#gpu.address_space<global>], scope = #gpu.barrier_scope<workgroup>}> : () -> ()
+    "gpu.barrier"() <{address_spaces = [#gpu.address_space<workgroup>], scope = #gpu.barrier_scope<workgroup>}> : () -> ()
+    %14 = "memref.load"(%arg19, %arg20) : (memref<?xf32, #gpu.address_space<global>>, index) -> f32
+    "func.return"(%14) : (f32) -> ()
+  }) {__parallel_region_boundary_for_test} : () -> ()
+  "func.func"() <{function_type = (memref<?xf32>, index, f32) -> f32, sym_name = "unknown_address_space"}> ({
+  ^bb0(%arg16: memref<?xf32>, %arg17: index, %arg18: f32):
+    "memref.store"(%arg18, %arg16, %arg17) : (f32, memref<?xf32>, index) -> ()
+    "gpu.barrier"() <{address_spaces = [#gpu.address_space<workgroup>], scope = #gpu.barrier_scope<workgroup>}> : () -> ()
+    %13 = "memref.load"(%arg16, %arg17) : (memref<?xf32>, index) -> f32
+    "func.return"(%13) : (f32) -> ()
+  }) {__parallel_region_boundary_for_test} : () -> ()
+  "func.func"() <{function_type = (memref<?xf32, #gpu.address_space<global>>, memref<?xf32, #gpu.address_space<workgroup>>, index, f32) -> f32, sym_name = "mixed_address_spaces"}> ({
+  ^bb0(%arg12: memref<?xf32, #gpu.address_space<global>>, %arg13: memref<?xf32, #gpu.address_space<workgroup>>, %arg14: index, %arg15: f32):
+    "memref.store"(%arg15, %arg12, %arg14) : (f32, memref<?xf32, #gpu.address_space<global>>, index) -> ()
+    "memref.store"(%arg15, %arg13, %arg14) : (f32, memref<?xf32, #gpu.address_space<workgroup>>, index) -> ()
+    "gpu.barrier"() <{address_spaces = [#gpu.address_space<global>, #gpu.address_space<workgroup>], scope = #gpu.barrier_scope<workgroup>}> : () -> ()
+    %10 = "memref.load"(%arg12, %arg14) : (memref<?xf32, #gpu.address_space<global>>, index) -> f32
+    %11 = "memref.load"(%arg13, %arg14) : (memref<?xf32, #gpu.address_space<workgroup>>, index) -> f32
+    %12 = "arith.addf"(%10, %11) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+    "func.return"(%12) : (f32) -> ()
+  }) {__parallel_region_boundary_for_test} : () -> ()
+  "func.func"() <{function_type = (memref<?xf32, #gpu.address_space<global>>, index, f32) -> f32, sym_name = "full_barrier_with_global_conflict"}> ({
+  ^bb0(%arg9: memref<?xf32, #gpu.address_space<global>>, %arg10: index, %arg11: f32):
+    "memref.store"(%arg11, %arg9, %arg10) : (f32, memref<?xf32, #gpu.address_space<global>>, index) -> ()
+    "gpu.barrier"() <{scope = #gpu.barrier_scope<workgroup>}> : () -> ()
+    %9 = "memref.load"(%arg9, %arg10) : (memref<?xf32, #gpu.address_space<global>>, index) -> f32
+    "func.return"(%9) : (f32) -> ()
+  }) {__parallel_region_boundary_for_test} : () -> ()
+  "func.func"() <{function_type = () -> (), sym_name = "barrier_fencing_nothing_removed"}> ({
+    "gpu.barrier"() <{scope = #gpu.barrier_scope<workgroup>}> : () -> ()
+    "func.return"() : () -> ()
+  }) {__parallel_region_boundary_for_test} : () -> ()
+  "func.func"() <{function_type = () -> (), sym_name = "non_workgroup_barrier_retained"}> ({
+    "gpu.barrier"() <{scope = #gpu.barrier_scope<subgroup>}> : () -> ()
+    "func.return"() : () -> ()
+  }) {__parallel_region_boundary_for_test} : () -> ()
+  "func.func"() <{function_type = () -> (), sym_name = "empty_barrrier_retained"}> ({
+    "gpu.barrier"() <{address_spaces = [], scope = #gpu.barrier_scope<workgroup>}> : () -> ()
+    "func.return"() : () -> ()
+  }) {__parallel_region_boundary_for_test} : () -> ()
+  "func.func"() <{function_type = (memref<?xf32, #gpu.address_space<global>>, f32) -> (), sym_name = "read_write_loop_no_workgroup"}> ({
+  ^bb0(%arg6: memref<?xf32, #gpu.address_space<global>>, %arg7: f32):
+    %4 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %5 = "arith.constant"() <{value = 42 : index}> : () -> index
+    %6 = "arith.constant"() <{value = 1 : index}> : () -> index
+    "scf.for"(%4, %5, %6) ({
+    ^bb0(%arg8: index):
+      "gpu.barrier"() <{address_spaces = [#gpu.address_space<workgroup>], scope = #gpu.barrier_scope<workgroup>}> : () -> ()
+      %7 = "memref.load"(%arg6, %arg8) : (memref<?xf32, #gpu.address_space<global>>, index) -> f32
+      %8 = "arith.addf"(%7, %7) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "gpu.barrier"() <{address_spaces = [#gpu.address_space<workgroup>], scope = #gpu.barrier_scope<workgroup>}> : () -> ()
+      "memref.store"(%7, %arg6, %arg8) : (f32, memref<?xf32, #gpu.address_space<global>>, index) -> ()
+      "scf.yield"() : () -> ()
+    }) : (index, index, index) -> ()
+    "func.return"() : () -> ()
+  }) {__parallel_region_boundary_for_test} : () -> ()
+  "func.func"() <{function_type = (memref<?xf32, #gpu.address_space<global>>, index, f32) -> f32, sym_name = "global_barrier_buffer_cast"}> ({
+  ^bb0(%arg3: memref<?xf32, #gpu.address_space<global>>, %arg4: index, %arg5: f32):
+    "memref.store"(%arg5, %arg3, %arg4) : (f32, memref<?xf32, #gpu.address_space<global>>, index) -> ()
+    "gpu.barrier"() <{address_spaces = [#gpu.address_space<global>], scope = #gpu.barrier_scope<workgroup>}> : () -> ()
+    %2 = "amdgpu.fat_raw_buffer_cast"(%arg3) <{boundsCheck = true, operandSegmentSizes = array<i32: 1, 0, 0>}> : (memref<?xf32, #gpu.address_space<global>>) -> memref<?xf32, #amdgpu.address_space<fat_raw_buffer>>
+    %3 = "memref.load"(%2, %arg4) : (memref<?xf32, #amdgpu.address_space<fat_raw_buffer>>, index) -> f32
+    "func.return"(%3) : (f32) -> ()
+  }) {__parallel_region_boundary_for_test} : () -> ()
+  "func.func"() <{function_type = (memref<?xf32, #gpu.address_space<global>>, index, f32) -> f32, sym_name = "workgroup_barrier_buffer_cast"}> ({
+  ^bb0(%arg0: memref<?xf32, #gpu.address_space<global>>, %arg1: index, %arg2: f32):
+    "memref.store"(%arg2, %arg0, %arg1) : (f32, memref<?xf32, #gpu.address_space<global>>, index) -> ()
+    "gpu.barrier"() <{address_spaces = [#gpu.address_space<workgroup>], scope = #gpu.barrier_scope<workgroup>}> : () -> ()
+    %0 = "amdgpu.fat_raw_buffer_cast"(%arg0) <{boundsCheck = true, operandSegmentSizes = array<i32: 1, 0, 0>}> : (memref<?xf32, #gpu.address_space<global>>) -> memref<?xf32, #amdgpu.address_space<fat_raw_buffer>>
+    %1 = "memref.load"(%0, %arg1) : (memref<?xf32, #amdgpu.address_space<fat_raw_buffer>>, index) -> f32
+    "func.return"(%1) : (f32) -> ()
+  }) {__parallel_region_boundary_for_test} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_90 {
+            input: r#"///----------------------------------------------------------------------------------------
+/// [Pattern: BubbleUpExpandShapeThroughExtractSlice]
+///
+/// IN: tensor.expand_shape(tensor.extract_slice)
+/// OUT:tensor.extract_slice(tensor.expand_shape)
+///
+/// Note: tensor.extract_slice is bubbled up to be before tensor.expand_shape.
+///       Some tests are negative tests for cases where the pattern cannot be applied.
+///----------------------------------------------------------------------------------------
+
+
+func.func @bubble_up_extract_slice_through_expand_shape(%src: tensor<60xf32>) -> tensor<1x1x5xf32> {
+  %expand = tensor.expand_shape %src [[0, 1, 2]] output_shape [2, 3, 10] : tensor<60xf32> into tensor<2x3x10xf32>
+  %extract = tensor.extract_slice %expand[0, 0, 5][1, 1, 5][1, 1, 1] : tensor<2x3x10xf32> to tensor<1x1x5xf32>
+  return %extract : tensor<1x1x5xf32>
+}
+
+
+func.func @no_bubble_up_extract_slice_on_non_contiguous(%src: tensor<60xf32>) -> tensor<1x2x5xf32> {
+  %expand = tensor.expand_shape %src [[0, 1, 2]] output_shape [2, 3, 10] : tensor<60xf32> into tensor<2x3x10xf32>
+  %extract = tensor.extract_slice %expand[0, 0, 5][1, 2, 5][1, 1, 1] : tensor<2x3x10xf32> to tensor<1x2x5xf32>
+  return %extract : tensor<1x2x5xf32>
+}
+
+
+func.func @no_bubble_up_extract_slice_on_stride(%src: tensor<60xf32>) -> tensor<1x1x5xf32> {
+  %expand = tensor.expand_shape %src [[0, 1, 2]] output_shape [2, 3, 10] : tensor<60xf32> into tensor<2x3x10xf32>
+  %extract = tensor.extract_slice %expand[0, 0, 0][1, 1, 5][1, 1, 2] : tensor<2x3x10xf32> to tensor<1x1x5xf32>
+  return %extract : tensor<1x1x5xf32>
+}
+
+
+func.func @no_bubble_up_extract_slice_on_rank_reducing(%src: tensor<60xf32>) -> tensor<1x5xf32> {
+  %expand = tensor.expand_shape %src [[0, 1, 2]] output_shape [2, 3, 10] : tensor<60xf32> into tensor<2x3x10xf32>
+  %extract = tensor.extract_slice %expand[0, 0, 5][1, 1, 5][1, 1, 1] : tensor<2x3x10xf32> to tensor<1x5xf32>
+  return %extract : tensor<1x5xf32>
+}
+
+
+func.func @bubble_up_extract_slice_through_expand_shape_multiple_expanded_dims(%src: tensor<120x56xf32>) -> tensor<1x2x10x1x4xf32> {
+  %expand = tensor.expand_shape %src [[0, 1, 2], [3, 4]] output_shape [3, 4, 10, 7, 8] : tensor<120x56xf32> into tensor<3x4x10x7x8xf32>
+  %extract = tensor.extract_slice %expand[0, 0, 0, 0, 0][1, 2, 10, 1, 4][1, 1, 1, 1, 1] : tensor<3x4x10x7x8xf32> to tensor<1x2x10x1x4xf32>
+  return %extract : tensor<1x2x10x1x4xf32>
+}
+
+func.func @bubble_up_extract_slice_with_trailing_full_dims(%src: tensor<60xf32>) -> tensor<2x5x2xf32> {
+  %expand = tensor.expand_shape %src [[0, 1, 2]] output_shape [6, 5, 2] : tensor<60xf32> into tensor<6x5x2xf32>
+  %extract = tensor.extract_slice %expand[0, 0, 0][2, 5, 2][1, 1, 1] : tensor<6x5x2xf32> to tensor<2x5x2xf32>
+  return %extract : tensor<2x5x2xf32>
+}
+
+func.func @bubble_up_extract_slice_dont_fold_linearize_index(%src: tensor<60xf32>, %offset_0 : index, %offset_1 : index) -> tensor<1x1x5xf32> {
+  %expand = tensor.expand_shape %src [[0, 1, 2]] output_shape [2, 3, 10] : tensor<60xf32> into tensor<2x3x10xf32>
+  %extract = tensor.extract_slice %expand[%offset_0, %offset_1, 5][1, 1, 5][1, 1, 1] : tensor<2x3x10xf32> to tensor<1x1x5xf32>
+  return %extract : tensor<1x1x5xf32>
+}
+
+func.func @bubble_up_extract_slice_not_all_dims_expanded(%src: tensor<60x12xf32>) -> tensor<1x1x5x12xf32> {
+  %expand = tensor.expand_shape %src [[0, 1, 2], [3]] output_shape [2, 3, 10, 12] : tensor<60x12xf32> into tensor<2x3x10x12xf32>
+  %extract = tensor.extract_slice %expand[0, 0, 5, 0][1, 1, 5, 12][1, 1, 1, 1] : tensor<2x3x10x12xf32> to tensor<1x1x5x12xf32>
+  return %extract : tensor<1x1x5x12xf32>
+}
+
+func.func @bubble_up_extract_slice_affine_apply_not_folded(%src: tensor<60xf32>, %slice_size : index) -> tensor<?x5x2xf32> {
+  %expand = tensor.expand_shape %src [[0, 1, 2]] output_shape [6, 5, 2] : tensor<60xf32> into tensor<6x5x2xf32>
+  %extract = tensor.extract_slice %expand[0, 0, 0][%slice_size, 5, 2][1, 1, 1] : tensor<6x5x2xf32> to tensor<?x5x2xf32>
+  return %extract : tensor<?x5x2xf32>
+}
+
+///----------------------------------------------------------------------------------------
+/// [Pattern: BubbleUpCollapseShapeThroughExtractSlice]
+///
+/// IN: tensor.collapse_shape(tensor.extract_slice)
+/// OUT:tensor.extract_slice(tensor.collapse_shape)
+///
+/// Note: tensor.extract_slice is bubbled up to be before tensor.collapse_shape.
+///       Some tests are negative tests for cases where the pattern cannot be applied.
+///----------------------------------------------------------------------------------------
+
+func.func @bubble_up_extract_slice_through_collapse_shape_single_reassoc_group(%src: tensor<6x5x2xf32>) -> tensor<1xf32> {
+  %collapse = tensor.collapse_shape %src [[0, 1, 2]] : tensor<6x5x2xf32> into tensor<60xf32>
+  %extract = tensor.extract_slice %collapse[0][1][1] : tensor<60xf32> to tensor<1xf32>
+  return %extract : tensor<1xf32>
+}
+
+func.func @bubble_up_extract_slice_through_collapse_shape_multiple_reassoc_group(%src: tensor<6x5x3x10xf32>) -> tensor<15x10xf32> {
+  %collapse = tensor.collapse_shape %src [[0, 1], [2, 3]] : tensor<6x5x3x10xf32> into tensor<30x30xf32>
+  %extract = tensor.extract_slice %collapse[5, 10][15, 10][1, 1] : tensor<30x30xf32> to tensor<15x10xf32>
+  return %extract : tensor<15x10xf32>
+}
+
+func.func @bubble_up_extract_slice_through_collapse_shape_offset_on_leading_dim(%src: tensor<6x5x2xf32>) -> tensor<4xf32> {
+  %collapse = tensor.collapse_shape %src [[0, 1, 2]] : tensor<6x5x2xf32> into tensor<60xf32>
+  %extract = tensor.extract_slice %collapse[20][4][1] : tensor<60xf32> to tensor<4xf32>
+  return %extract : tensor<4xf32>
+}
+
+func.func @bubble_up_extract_slice_through_collapse_shape_dynamic_size(%src: tensor<1x5x1xf32>, %size : index) -> tensor<?xf32> {
+  %collapse = tensor.collapse_shape %src [[0, 1, 2]] : tensor<1x5x1xf32> into tensor<5xf32>
+  %extract = tensor.extract_slice %collapse[0][%size][1] : tensor<5xf32> to tensor<?xf32>
+  return %extract : tensor<?xf32>
+}
+
+func.func @bubble_up_extract_slice_through_collapse_shape_dynamic_size_and_src(%src: tensor<1x?x1xf32>, %size : index) -> tensor<?xf32> {
+  %collapse = tensor.collapse_shape %src [[0, 1, 2]] : tensor<1x?x1xf32> into tensor<?xf32>
+  %extract = tensor.extract_slice %collapse[0][%size][1] : tensor<?xf32> to tensor<?xf32>
+  return %extract : tensor<?xf32>
+}
+
+func.func @bubble_up_extract_slice_through_collapse_shape_dynamic_offset(%src: tensor<1x5x1xf32>, %offset : index) -> tensor<3xf32> {
+  %collapse = tensor.collapse_shape %src [[0, 1, 2]] : tensor<1x5x1xf32> into tensor<5xf32>
+  %extract = tensor.extract_slice %collapse[%offset][3][1] : tensor<5xf32> to tensor<3xf32>
+  return %extract : tensor<3xf32>
+}
+
+func.func @bubble_up_extract_slice_through_collapse_shape_dynamic_offset_and_size(%src: tensor<14x1xf32>, %offset : index, %size : index) -> tensor<?xf32> {
+  %collapse = tensor.collapse_shape %src [[0, 1]] : tensor<14x1xf32> into tensor<14xf32>
+  %extract = tensor.extract_slice %collapse[%offset][%size][1] : tensor<14xf32> to tensor<?xf32>
+  return %extract : tensor<?xf32>
+}
+
+func.func @bubble_up_extract_slice_through_collapse_shape_dynamic_and_static_groups(%src: tensor<5x10x1x1x40xf32>, %offset : index, %size : index) -> tensor<20x?xf32> {
+  %collapse = tensor.collapse_shape %src [[0, 1], [2, 3, 4]] : tensor<5x10x1x1x40xf32> into tensor<50x40xf32>
+  %extract = tensor.extract_slice %collapse[10, %offset][20, %size][1, 1] : tensor<50x40xf32> to tensor<20x?xf32>
+  return %extract : tensor<20x?xf32>
+}
+
+func.func @bubble_up_extract_slice_through_collapse_shape_unit_size_dynamic_offset(%src: tensor<2x3x10xf32>, %offset : index) -> tensor<1xf32> {
+  %collapse = tensor.collapse_shape %src [[0, 1, 2]] : tensor<2x3x10xf32> into tensor<60xf32>
+  %extract = tensor.extract_slice %collapse[%offset][1][1] : tensor<60xf32> to tensor<1xf32>
+  return %extract : tensor<1xf32>
+}
+
+func.func @bubble_up_extract_slice_through_collapse_shape_unit_size_dynamic_offset_multi_group(%src: tensor<2x3x4x5xf32>, %offset0 : index, %offset1 : index) -> tensor<1x1xf32> {
+  %collapse = tensor.collapse_shape %src [[0, 1], [2, 3]] : tensor<2x3x4x5xf32> into tensor<6x20xf32>
+  %extract = tensor.extract_slice %collapse[%offset0, %offset1][1, 1][1, 1] : tensor<6x20xf32> to tensor<1x1xf32>
+  return %extract : tensor<1x1xf32>
+}
+
+func.func @bubble_up_extract_slice_through_collapse_shape_affine_apply_offset(%src: tensor<2x3x10xf32>, %idx : index) -> tensor<5xf32> {
+  %collapse = tensor.collapse_shape %src [[0, 1, 2]] : tensor<2x3x10xf32> into tensor<60xf32>
+  %offset = affine.apply affine_map<()[s0] -> (s0 * 5)>()[%idx]
+  %extract = tensor.extract_slice %collapse[%offset][5][1] : tensor<60xf32> to tensor<5xf32>
+  return %extract : tensor<5xf32>
+}
+
+func.func @bubble_up_extract_slice_through_collapse_shape_affine_apply_offset_full_inner_dim(%src: tensor<4x5x8xf32>, %idx : index) -> tensor<8xf32> {
+  %collapse = tensor.collapse_shape %src [[0, 1, 2]] : tensor<4x5x8xf32> into tensor<160xf32>
+  // offset = idx * 8, size = 8, innermost dim = 8, 8 % 8 == 0, should work
+  %offset = affine.apply affine_map<()[s0] -> (s0 * 8)>()[%idx]
+  %extract = tensor.extract_slice %collapse[%offset][8][1] : tensor<160xf32> to tensor<8xf32>
+  return %extract : tensor<8xf32>
+}
+
+func.func @bubble_up_extract_slice_through_collapse_shape_affine_apply_complex_expr(%src: tensor<3x4x8xf32>, %idx : index) -> tensor<4xf32> {
+  %collapse = tensor.collapse_shape %src [[0, 1, 2]] : tensor<3x4x8xf32> into tensor<96xf32>
+  // offset = idx * 4, size = 4, innermost dim = 8, 8 % 4 == 0, should work
+  %offset = affine.apply affine_map<()[s0] -> (s0 * 4)>()[%idx]
+  %extract = tensor.extract_slice %collapse[%offset][4][1] : tensor<96xf32> to tensor<4xf32>
+  return %extract : tensor<4xf32>
+}
+
+func.func @bubble_up_extract_slice_through_collapse_shape_affine_apply_multi_group(%src: tensor<2x3x4x6xf32>, %idx0 : index, %idx1 : index) -> tensor<3x2xf32> {
+  %collapse = tensor.collapse_shape %src [[0, 1], [2, 3]] : tensor<2x3x4x6xf32> into tensor<6x24xf32>
+  // For first group: size=3, innermost=3, 3%3==0, offset=idx0*3, works
+  // For second group: size=2, innermost=6, 6%2==0, offset=idx1*2, works
+  %offset0 = affine.apply affine_map<()[s0] -> (s0 * 3)>()[%idx0]
+  %offset1 = affine.apply affine_map<()[s0] -> (s0 * 2)>()[%idx1]
+  %extract = tensor.extract_slice %collapse[%offset0, %offset1][3, 2][1, 1] : tensor<6x24xf32> to tensor<3x2xf32>
+  return %extract : tensor<3x2xf32>
+}
+
+func.func @bubble_up_extract_slice_through_collapse_shape_affine_apply_nested(%src: tensor<2x4x8xf32>, %idx : index) -> tensor<4xf32> {
+  %collapse = tensor.collapse_shape %src [[0, 1, 2]] : tensor<2x4x8xf32> into tensor<64xf32>
+  // Nested affine.apply: offset = (idx * 2) * 2 = idx * 4, multiple of 4
+  %tmp = affine.apply affine_map<()[s0] -> (s0 * 2)>()[%idx]
+  %offset = affine.apply affine_map<()[s0] -> (s0 * 2)>()[%tmp]
+  %extract = tensor.extract_slice %collapse[%offset][4][1] : tensor<64xf32> to tensor<4xf32>
+  return %extract : tensor<4xf32>
+}
+
+func.func @no_bubble_up_extract_slice_affine_apply_offset_not_multiple(%src: tensor<2x3x10xf32>, %idx : index) -> tensor<4xf32> {
+  %collapse = tensor.collapse_shape %src [[0, 1, 2]] : tensor<2x3x10xf32> into tensor<60xf32>
+  // offset = idx * 3, but size = 4, 3 is not a multiple of 4
+  %offset = affine.apply affine_map<()[s0] -> (s0 * 3)>()[%idx]
+  %extract = tensor.extract_slice %collapse[%offset][4][1] : tensor<60xf32> to tensor<4xf32>
+  return %extract : tensor<4xf32>
+}
+
+func.func @no_bubble_up_extract_slice_affine_apply_size_not_dividing_inner(%src: tensor<2x3x10xf32>, %idx : index) -> tensor<3xf32> {
+  %collapse = tensor.collapse_shape %src [[0, 1, 2]] : tensor<2x3x10xf32> into tensor<60xf32>
+  // offset = idx * 3 (multiple of 3), but size = 3, innermost = 10, 10 % 3 != 0
+  %offset = affine.apply affine_map<()[s0] -> (s0 * 3)>()[%idx]
+  %extract = tensor.extract_slice %collapse[%offset][3][1] : tensor<60xf32> to tensor<3xf32>
+  return %extract : tensor<3xf32>
+}
+
+func.func @no_bubble_up_extract_slice_dynamic_offset_not_affine_apply(%src: tensor<2x3x10xf32>, %offset : index) -> tensor<5xf32> {
+  %collapse = tensor.collapse_shape %src [[0, 1, 2]] : tensor<2x3x10xf32> into tensor<60xf32>
+  // offset is a plain Value (not from affine.apply), can't prove it's a multiple of 5
+  %extract = tensor.extract_slice %collapse[%offset][5][1] : tensor<60xf32> to tensor<5xf32>
+  return %extract : tensor<5xf32>
+}
+
+/// The 2 following tests are cases where the bubble up cannot occur because the contiguous size extracted 
+/// from the collapsed shape cannot be expressed via a single extract_slice op.
+/// In the first test it is because the size extracted cannot be expressed as a slice
+/// of the form [ 1, 1, ..., 1, Sk, Ak + 1, Ak + 2, ...,An ] (see the pattern documentation for more details).
+/// In the second test, the size can be expressed as the required form, but the offset is such that the pattern
+/// cannot be applied.
+
+func.func @no_bubble_up_extract_slice_through_collapse_shape_on_non_contiguous_1(%src: tensor<2x3x10xf32>) -> tensor<15xf32> {
+  %collapse = tensor.collapse_shape %src [[0, 1, 2]] : tensor<2x3x10xf32> into tensor<60xf32>
+  %extract = tensor.extract_slice %collapse[0][15][1] : tensor<60xf32> to tensor<15xf32>
+  return %extract : tensor<15xf32>
+}
+
+func.func @no_bubble_up_extract_slice_through_collapse_shape_on_non_contiguous_2(%src: tensor<2x3x10xf32>) -> tensor<20xf32> {
+  %collapse = tensor.collapse_shape %src [[0, 1, 2]] : tensor<2x3x10xf32> into tensor<60xf32>
+  %extract = tensor.extract_slice %collapse[20][20][1] : tensor<60xf32> to tensor<20xf32>
+  return %extract : tensor<20xf32>
+}
+
+func.func @no_bubble_up_extract_slice_through_collapse_shape_on_stride(%src: tensor<2x3x10xf32>) -> tensor<5xf32> {
+  %collapse = tensor.collapse_shape %src [[0, 1, 2]] : tensor<2x3x10xf32> into tensor<60xf32>
+  %extract = tensor.extract_slice %collapse[0][5][2] : tensor<60xf32> to tensor<5xf32>
+  return %extract : tensor<5xf32>
+}
+
+func.func @no_bubble_up_extract_slice_through_collapse_shape_on_rank_reducing(%src: tensor<6x5x2x1xf32>) -> tensor<1xf32> {
+  %collapse = tensor.collapse_shape %src [[0, 1, 2], [3]] : tensor<6x5x2x1xf32> into tensor<60x1xf32>
+  %extract = tensor.extract_slice %collapse[0, 0][1, 1][1, 1] : tensor<60x1xf32> to tensor<1xf32>
+  return %extract : tensor<1xf32>
+}
+
+func.func @no_bubble_up_extract_slice_through_collapse_shape_on_unsupported_dynamic(%src: tensor<1x5x2xf32>, %size : index) -> tensor<?xf32> {
+  %collapse = tensor.collapse_shape %src [[0, 1, 2]] : tensor<1x5x2xf32> into tensor<10xf32>
+  %extract = tensor.extract_slice %collapse[0][%size][1] : tensor<10xf32> to tensor<?xf32>
+  return %extract : tensor<?xf32>
+}
+
+
+func.func @bubble_up_extract_slice_through_collapse_shape_boundary_offset(%src: tensor<3x10xf32>) -> tensor<5xf32> {
+  %collapsed = tensor.collapse_shape %src [[0, 1]] : tensor<3x10xf32> into tensor<30xf32>
+  %extracted_slice = tensor.extract_slice %collapsed[5] [5] [1] : tensor<30xf32> to tensor<5xf32>
+  return %extracted_slice : tensor<5xf32>
+}
+
+
+func.func @no_bubble_up_extract_slice_affine_apply_dynamic_offset_multi_trailing(%arg0: tensor<2x8x6xf32>, %arg1: index) -> tensor<24xf32> {
+  %collapsed = tensor.collapse_shape %arg0 [[0, 1, 2]] : tensor<2x8x6xf32> into tensor<96xf32>
+  %0 = affine.apply affine_map<()[s0] -> (s0 * 12)>()[%arg1]
+  %extracted_slice = tensor.extract_slice %collapsed[%0] [24] [1] : tensor<96xf32> to tensor<24xf32>
+  return %extracted_slice : tensor<24xf32>
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%root: !transform.any_op {transform.readonly}) {
+    %func_op = transform.structured.match ops{["func.func"]} in %root : (!transform.any_op) -> !transform.op<"func.func">
+    transform.apply_patterns to %func_op {
+      transform.apply_patterns.tensor.bubble_up_extract_slice
+    } : !transform.op<"func.func">
+    transform.yield
+  }
+}
+"#,
+            custom: r#"#map = affine_map<()[s0] -> (s0 * 5)>
+#map1 = affine_map<()[s0] -> (s0 * 8)>
+#map2 = affine_map<()[s0] -> (s0 * 4)>
+#map3 = affine_map<()[s0] -> (s0 * 3)>
+#map4 = affine_map<()[s0] -> (s0 * 2)>
+#map5 = affine_map<()[s0] -> (s0 * 12)>
+module {
+  func.func @bubble_up_extract_slice_through_expand_shape(%arg0: tensor<60xf32>) -> tensor<1x1x5xf32> {
+    %expanded = tensor.expand_shape %arg0 [[0, 1, 2]] output_shape [2, 3, 10] : tensor<60xf32> into tensor<2x3x10xf32>
+    %extracted_slice = tensor.extract_slice %expanded[0, 0, 5] [1, 1, 5] [1, 1, 1] : tensor<2x3x10xf32> to tensor<1x1x5xf32>
+    return %extracted_slice : tensor<1x1x5xf32>
+  }
+  func.func @no_bubble_up_extract_slice_on_non_contiguous(%arg0: tensor<60xf32>) -> tensor<1x2x5xf32> {
+    %expanded = tensor.expand_shape %arg0 [[0, 1, 2]] output_shape [2, 3, 10] : tensor<60xf32> into tensor<2x3x10xf32>
+    %extracted_slice = tensor.extract_slice %expanded[0, 0, 5] [1, 2, 5] [1, 1, 1] : tensor<2x3x10xf32> to tensor<1x2x5xf32>
+    return %extracted_slice : tensor<1x2x5xf32>
+  }
+  func.func @no_bubble_up_extract_slice_on_stride(%arg0: tensor<60xf32>) -> tensor<1x1x5xf32> {
+    %expanded = tensor.expand_shape %arg0 [[0, 1, 2]] output_shape [2, 3, 10] : tensor<60xf32> into tensor<2x3x10xf32>
+    %extracted_slice = tensor.extract_slice %expanded[0, 0, 0] [1, 1, 5] [1, 1, 2] : tensor<2x3x10xf32> to tensor<1x1x5xf32>
+    return %extracted_slice : tensor<1x1x5xf32>
+  }
+  func.func @no_bubble_up_extract_slice_on_rank_reducing(%arg0: tensor<60xf32>) -> tensor<1x5xf32> {
+    %expanded = tensor.expand_shape %arg0 [[0, 1, 2]] output_shape [2, 3, 10] : tensor<60xf32> into tensor<2x3x10xf32>
+    %extracted_slice = tensor.extract_slice %expanded[0, 0, 5] [1, 1, 5] [1, 1, 1] : tensor<2x3x10xf32> to tensor<1x5xf32>
+    return %extracted_slice : tensor<1x5xf32>
+  }
+  func.func @bubble_up_extract_slice_through_expand_shape_multiple_expanded_dims(%arg0: tensor<120x56xf32>) -> tensor<1x2x10x1x4xf32> {
+    %expanded = tensor.expand_shape %arg0 [[0, 1, 2], [3, 4]] output_shape [3, 4, 10, 7, 8] : tensor<120x56xf32> into tensor<3x4x10x7x8xf32>
+    %extracted_slice = tensor.extract_slice %expanded[0, 0, 0, 0, 0] [1, 2, 10, 1, 4] [1, 1, 1, 1, 1] : tensor<3x4x10x7x8xf32> to tensor<1x2x10x1x4xf32>
+    return %extracted_slice : tensor<1x2x10x1x4xf32>
+  }
+  func.func @bubble_up_extract_slice_with_trailing_full_dims(%arg0: tensor<60xf32>) -> tensor<2x5x2xf32> {
+    %expanded = tensor.expand_shape %arg0 [[0, 1, 2]] output_shape [6, 5, 2] : tensor<60xf32> into tensor<6x5x2xf32>
+    %extracted_slice = tensor.extract_slice %expanded[0, 0, 0] [2, 5, 2] [1, 1, 1] : tensor<6x5x2xf32> to tensor<2x5x2xf32>
+    return %extracted_slice : tensor<2x5x2xf32>
+  }
+  func.func @bubble_up_extract_slice_dont_fold_linearize_index(%arg0: tensor<60xf32>, %arg1: index, %arg2: index) -> tensor<1x1x5xf32> {
+    %expanded = tensor.expand_shape %arg0 [[0, 1, 2]] output_shape [2, 3, 10] : tensor<60xf32> into tensor<2x3x10xf32>
+    %extracted_slice = tensor.extract_slice %expanded[%arg1, %arg2, 5] [1, 1, 5] [1, 1, 1] : tensor<2x3x10xf32> to tensor<1x1x5xf32>
+    return %extracted_slice : tensor<1x1x5xf32>
+  }
+  func.func @bubble_up_extract_slice_not_all_dims_expanded(%arg0: tensor<60x12xf32>) -> tensor<1x1x5x12xf32> {
+    %expanded = tensor.expand_shape %arg0 [[0, 1, 2], [3]] output_shape [2, 3, 10, 12] : tensor<60x12xf32> into tensor<2x3x10x12xf32>
+    %extracted_slice = tensor.extract_slice %expanded[0, 0, 5, 0] [1, 1, 5, 12] [1, 1, 1, 1] : tensor<2x3x10x12xf32> to tensor<1x1x5x12xf32>
+    return %extracted_slice : tensor<1x1x5x12xf32>
+  }
+  func.func @bubble_up_extract_slice_affine_apply_not_folded(%arg0: tensor<60xf32>, %arg1: index) -> tensor<?x5x2xf32> {
+    %expanded = tensor.expand_shape %arg0 [[0, 1, 2]] output_shape [6, 5, 2] : tensor<60xf32> into tensor<6x5x2xf32>
+    %extracted_slice = tensor.extract_slice %expanded[0, 0, 0] [%arg1, 5, 2] [1, 1, 1] : tensor<6x5x2xf32> to tensor<?x5x2xf32>
+    return %extracted_slice : tensor<?x5x2xf32>
+  }
+  func.func @bubble_up_extract_slice_through_collapse_shape_single_reassoc_group(%arg0: tensor<6x5x2xf32>) -> tensor<1xf32> {
+    %collapsed = tensor.collapse_shape %arg0 [[0, 1, 2]] : tensor<6x5x2xf32> into tensor<60xf32>
+    %extracted_slice = tensor.extract_slice %collapsed[0] [1] [1] : tensor<60xf32> to tensor<1xf32>
+    return %extracted_slice : tensor<1xf32>
+  }
+  func.func @bubble_up_extract_slice_through_collapse_shape_multiple_reassoc_group(%arg0: tensor<6x5x3x10xf32>) -> tensor<15x10xf32> {
+    %collapsed = tensor.collapse_shape %arg0 [[0, 1], [2, 3]] : tensor<6x5x3x10xf32> into tensor<30x30xf32>
+    %extracted_slice = tensor.extract_slice %collapsed[5, 10] [15, 10] [1, 1] : tensor<30x30xf32> to tensor<15x10xf32>
+    return %extracted_slice : tensor<15x10xf32>
+  }
+  func.func @bubble_up_extract_slice_through_collapse_shape_offset_on_leading_dim(%arg0: tensor<6x5x2xf32>) -> tensor<4xf32> {
+    %collapsed = tensor.collapse_shape %arg0 [[0, 1, 2]] : tensor<6x5x2xf32> into tensor<60xf32>
+    %extracted_slice = tensor.extract_slice %collapsed[20] [4] [1] : tensor<60xf32> to tensor<4xf32>
+    return %extracted_slice : tensor<4xf32>
+  }
+  func.func @bubble_up_extract_slice_through_collapse_shape_dynamic_size(%arg0: tensor<1x5x1xf32>, %arg1: index) -> tensor<?xf32> {
+    %collapsed = tensor.collapse_shape %arg0 [[0, 1, 2]] : tensor<1x5x1xf32> into tensor<5xf32>
+    %extracted_slice = tensor.extract_slice %collapsed[0] [%arg1] [1] : tensor<5xf32> to tensor<?xf32>
+    return %extracted_slice : tensor<?xf32>
+  }
+  func.func @bubble_up_extract_slice_through_collapse_shape_dynamic_size_and_src(%arg0: tensor<1x?x1xf32>, %arg1: index) -> tensor<?xf32> {
+    %collapsed = tensor.collapse_shape %arg0 [[0, 1, 2]] : tensor<1x?x1xf32> into tensor<?xf32>
+    %extracted_slice = tensor.extract_slice %collapsed[0] [%arg1] [1] : tensor<?xf32> to tensor<?xf32>
+    return %extracted_slice : tensor<?xf32>
+  }
+  func.func @bubble_up_extract_slice_through_collapse_shape_dynamic_offset(%arg0: tensor<1x5x1xf32>, %arg1: index) -> tensor<3xf32> {
+    %collapsed = tensor.collapse_shape %arg0 [[0, 1, 2]] : tensor<1x5x1xf32> into tensor<5xf32>
+    %extracted_slice = tensor.extract_slice %collapsed[%arg1] [3] [1] : tensor<5xf32> to tensor<3xf32>
+    return %extracted_slice : tensor<3xf32>
+  }
+  func.func @bubble_up_extract_slice_through_collapse_shape_dynamic_offset_and_size(%arg0: tensor<14x1xf32>, %arg1: index, %arg2: index) -> tensor<?xf32> {
+    %collapsed = tensor.collapse_shape %arg0 [[0, 1]] : tensor<14x1xf32> into tensor<14xf32>
+    %extracted_slice = tensor.extract_slice %collapsed[%arg1] [%arg2] [1] : tensor<14xf32> to tensor<?xf32>
+    return %extracted_slice : tensor<?xf32>
+  }
+  func.func @bubble_up_extract_slice_through_collapse_shape_dynamic_and_static_groups(%arg0: tensor<5x10x1x1x40xf32>, %arg1: index, %arg2: index) -> tensor<20x?xf32> {
+    %collapsed = tensor.collapse_shape %arg0 [[0, 1], [2, 3, 4]] : tensor<5x10x1x1x40xf32> into tensor<50x40xf32>
+    %extracted_slice = tensor.extract_slice %collapsed[10, %arg1] [20, %arg2] [1, 1] : tensor<50x40xf32> to tensor<20x?xf32>
+    return %extracted_slice : tensor<20x?xf32>
+  }
+  func.func @bubble_up_extract_slice_through_collapse_shape_unit_size_dynamic_offset(%arg0: tensor<2x3x10xf32>, %arg1: index) -> tensor<1xf32> {
+    %collapsed = tensor.collapse_shape %arg0 [[0, 1, 2]] : tensor<2x3x10xf32> into tensor<60xf32>
+    %extracted_slice = tensor.extract_slice %collapsed[%arg1] [1] [1] : tensor<60xf32> to tensor<1xf32>
+    return %extracted_slice : tensor<1xf32>
+  }
+  func.func @bubble_up_extract_slice_through_collapse_shape_unit_size_dynamic_offset_multi_group(%arg0: tensor<2x3x4x5xf32>, %arg1: index, %arg2: index) -> tensor<1x1xf32> {
+    %collapsed = tensor.collapse_shape %arg0 [[0, 1], [2, 3]] : tensor<2x3x4x5xf32> into tensor<6x20xf32>
+    %extracted_slice = tensor.extract_slice %collapsed[%arg1, %arg2] [1, 1] [1, 1] : tensor<6x20xf32> to tensor<1x1xf32>
+    return %extracted_slice : tensor<1x1xf32>
+  }
+  func.func @bubble_up_extract_slice_through_collapse_shape_affine_apply_offset(%arg0: tensor<2x3x10xf32>, %arg1: index) -> tensor<5xf32> {
+    %collapsed = tensor.collapse_shape %arg0 [[0, 1, 2]] : tensor<2x3x10xf32> into tensor<60xf32>
+    %0 = affine.apply #map()[%arg1]
+    %extracted_slice = tensor.extract_slice %collapsed[%0] [5] [1] : tensor<60xf32> to tensor<5xf32>
+    return %extracted_slice : tensor<5xf32>
+  }
+  func.func @bubble_up_extract_slice_through_collapse_shape_affine_apply_offset_full_inner_dim(%arg0: tensor<4x5x8xf32>, %arg1: index) -> tensor<8xf32> {
+    %collapsed = tensor.collapse_shape %arg0 [[0, 1, 2]] : tensor<4x5x8xf32> into tensor<160xf32>
+    %0 = affine.apply #map1()[%arg1]
+    %extracted_slice = tensor.extract_slice %collapsed[%0] [8] [1] : tensor<160xf32> to tensor<8xf32>
+    return %extracted_slice : tensor<8xf32>
+  }
+  func.func @bubble_up_extract_slice_through_collapse_shape_affine_apply_complex_expr(%arg0: tensor<3x4x8xf32>, %arg1: index) -> tensor<4xf32> {
+    %collapsed = tensor.collapse_shape %arg0 [[0, 1, 2]] : tensor<3x4x8xf32> into tensor<96xf32>
+    %0 = affine.apply #map2()[%arg1]
+    %extracted_slice = tensor.extract_slice %collapsed[%0] [4] [1] : tensor<96xf32> to tensor<4xf32>
+    return %extracted_slice : tensor<4xf32>
+  }
+  func.func @bubble_up_extract_slice_through_collapse_shape_affine_apply_multi_group(%arg0: tensor<2x3x4x6xf32>, %arg1: index, %arg2: index) -> tensor<3x2xf32> {
+    %collapsed = tensor.collapse_shape %arg0 [[0, 1], [2, 3]] : tensor<2x3x4x6xf32> into tensor<6x24xf32>
+    %0 = affine.apply #map3()[%arg1]
+    %1 = affine.apply #map4()[%arg2]
+    %extracted_slice = tensor.extract_slice %collapsed[%0, %1] [3, 2] [1, 1] : tensor<6x24xf32> to tensor<3x2xf32>
+    return %extracted_slice : tensor<3x2xf32>
+  }
+  func.func @bubble_up_extract_slice_through_collapse_shape_affine_apply_nested(%arg0: tensor<2x4x8xf32>, %arg1: index) -> tensor<4xf32> {
+    %collapsed = tensor.collapse_shape %arg0 [[0, 1, 2]] : tensor<2x4x8xf32> into tensor<64xf32>
+    %0 = affine.apply #map4()[%arg1]
+    %1 = affine.apply #map4()[%0]
+    %extracted_slice = tensor.extract_slice %collapsed[%1] [4] [1] : tensor<64xf32> to tensor<4xf32>
+    return %extracted_slice : tensor<4xf32>
+  }
+  func.func @no_bubble_up_extract_slice_affine_apply_offset_not_multiple(%arg0: tensor<2x3x10xf32>, %arg1: index) -> tensor<4xf32> {
+    %collapsed = tensor.collapse_shape %arg0 [[0, 1, 2]] : tensor<2x3x10xf32> into tensor<60xf32>
+    %0 = affine.apply #map3()[%arg1]
+    %extracted_slice = tensor.extract_slice %collapsed[%0] [4] [1] : tensor<60xf32> to tensor<4xf32>
+    return %extracted_slice : tensor<4xf32>
+  }
+  func.func @no_bubble_up_extract_slice_affine_apply_size_not_dividing_inner(%arg0: tensor<2x3x10xf32>, %arg1: index) -> tensor<3xf32> {
+    %collapsed = tensor.collapse_shape %arg0 [[0, 1, 2]] : tensor<2x3x10xf32> into tensor<60xf32>
+    %0 = affine.apply #map3()[%arg1]
+    %extracted_slice = tensor.extract_slice %collapsed[%0] [3] [1] : tensor<60xf32> to tensor<3xf32>
+    return %extracted_slice : tensor<3xf32>
+  }
+  func.func @no_bubble_up_extract_slice_dynamic_offset_not_affine_apply(%arg0: tensor<2x3x10xf32>, %arg1: index) -> tensor<5xf32> {
+    %collapsed = tensor.collapse_shape %arg0 [[0, 1, 2]] : tensor<2x3x10xf32> into tensor<60xf32>
+    %extracted_slice = tensor.extract_slice %collapsed[%arg1] [5] [1] : tensor<60xf32> to tensor<5xf32>
+    return %extracted_slice : tensor<5xf32>
+  }
+  func.func @no_bubble_up_extract_slice_through_collapse_shape_on_non_contiguous_1(%arg0: tensor<2x3x10xf32>) -> tensor<15xf32> {
+    %collapsed = tensor.collapse_shape %arg0 [[0, 1, 2]] : tensor<2x3x10xf32> into tensor<60xf32>
+    %extracted_slice = tensor.extract_slice %collapsed[0] [15] [1] : tensor<60xf32> to tensor<15xf32>
+    return %extracted_slice : tensor<15xf32>
+  }
+  func.func @no_bubble_up_extract_slice_through_collapse_shape_on_non_contiguous_2(%arg0: tensor<2x3x10xf32>) -> tensor<20xf32> {
+    %collapsed = tensor.collapse_shape %arg0 [[0, 1, 2]] : tensor<2x3x10xf32> into tensor<60xf32>
+    %extracted_slice = tensor.extract_slice %collapsed[20] [20] [1] : tensor<60xf32> to tensor<20xf32>
+    return %extracted_slice : tensor<20xf32>
+  }
+  func.func @no_bubble_up_extract_slice_through_collapse_shape_on_stride(%arg0: tensor<2x3x10xf32>) -> tensor<5xf32> {
+    %collapsed = tensor.collapse_shape %arg0 [[0, 1, 2]] : tensor<2x3x10xf32> into tensor<60xf32>
+    %extracted_slice = tensor.extract_slice %collapsed[0] [5] [2] : tensor<60xf32> to tensor<5xf32>
+    return %extracted_slice : tensor<5xf32>
+  }
+  func.func @no_bubble_up_extract_slice_through_collapse_shape_on_rank_reducing(%arg0: tensor<6x5x2x1xf32>) -> tensor<1xf32> {
+    %collapsed = tensor.collapse_shape %arg0 [[0, 1, 2], [3]] : tensor<6x5x2x1xf32> into tensor<60x1xf32>
+    %extracted_slice = tensor.extract_slice %collapsed[0, 0] [1, 1] [1, 1] : tensor<60x1xf32> to tensor<1xf32>
+    return %extracted_slice : tensor<1xf32>
+  }
+  func.func @no_bubble_up_extract_slice_through_collapse_shape_on_unsupported_dynamic(%arg0: tensor<1x5x2xf32>, %arg1: index) -> tensor<?xf32> {
+    %collapsed = tensor.collapse_shape %arg0 [[0, 1, 2]] : tensor<1x5x2xf32> into tensor<10xf32>
+    %extracted_slice = tensor.extract_slice %collapsed[0] [%arg1] [1] : tensor<10xf32> to tensor<?xf32>
+    return %extracted_slice : tensor<?xf32>
+  }
+  func.func @bubble_up_extract_slice_through_collapse_shape_boundary_offset(%arg0: tensor<3x10xf32>) -> tensor<5xf32> {
+    %collapsed = tensor.collapse_shape %arg0 [[0, 1]] : tensor<3x10xf32> into tensor<30xf32>
+    %extracted_slice = tensor.extract_slice %collapsed[5] [5] [1] : tensor<30xf32> to tensor<5xf32>
+    return %extracted_slice : tensor<5xf32>
+  }
+  func.func @no_bubble_up_extract_slice_affine_apply_dynamic_offset_multi_trailing(%arg0: tensor<2x8x6xf32>, %arg1: index) -> tensor<24xf32> {
+    %collapsed = tensor.collapse_shape %arg0 [[0, 1, 2]] : tensor<2x8x6xf32> into tensor<96xf32>
+    %0 = affine.apply #map5()[%arg1]
+    %extracted_slice = tensor.extract_slice %collapsed[%0] [24] [1] : tensor<96xf32> to tensor<24xf32>
+    return %extracted_slice : tensor<24xf32>
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.op<"func.func">
+      transform.apply_patterns to %0 {
+        transform.apply_patterns.tensor.bubble_up_extract_slice
+      } : !transform.op<"func.func">
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<()[s0] -> (s0 * 5)>
+#map1 = affine_map<()[s0] -> (s0 * 8)>
+#map2 = affine_map<()[s0] -> (s0 * 4)>
+#map3 = affine_map<()[s0] -> (s0 * 3)>
+#map4 = affine_map<()[s0] -> (s0 * 2)>
+#map5 = affine_map<()[s0] -> (s0 * 12)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<60xf32>) -> tensor<1x1x5xf32>, sym_name = "bubble_up_extract_slice_through_expand_shape"}> ({
+  ^bb0(%arg58: tensor<60xf32>):
+    %77 = "tensor.expand_shape"(%arg58) <{reassociation = [[0, 1, 2]], static_output_shape = array<i64: 2, 3, 10>}> : (tensor<60xf32>) -> tensor<2x3x10xf32>
+    %78 = "tensor.extract_slice"(%77) <{operandSegmentSizes = array<i32: 1, 0, 0, 0>, static_offsets = array<i64: 0, 0, 5>, static_sizes = array<i64: 1, 1, 5>, static_strides = array<i64: 1, 1, 1>}> : (tensor<2x3x10xf32>) -> tensor<1x1x5xf32>
+    "func.return"(%78) : (tensor<1x1x5xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<60xf32>) -> tensor<1x2x5xf32>, sym_name = "no_bubble_up_extract_slice_on_non_contiguous"}> ({
+  ^bb0(%arg57: tensor<60xf32>):
+    %75 = "tensor.expand_shape"(%arg57) <{reassociation = [[0, 1, 2]], static_output_shape = array<i64: 2, 3, 10>}> : (tensor<60xf32>) -> tensor<2x3x10xf32>
+    %76 = "tensor.extract_slice"(%75) <{operandSegmentSizes = array<i32: 1, 0, 0, 0>, static_offsets = array<i64: 0, 0, 5>, static_sizes = array<i64: 1, 2, 5>, static_strides = array<i64: 1, 1, 1>}> : (tensor<2x3x10xf32>) -> tensor<1x2x5xf32>
+    "func.return"(%76) : (tensor<1x2x5xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<60xf32>) -> tensor<1x1x5xf32>, sym_name = "no_bubble_up_extract_slice_on_stride"}> ({
+  ^bb0(%arg56: tensor<60xf32>):
+    %73 = "tensor.expand_shape"(%arg56) <{reassociation = [[0, 1, 2]], static_output_shape = array<i64: 2, 3, 10>}> : (tensor<60xf32>) -> tensor<2x3x10xf32>
+    %74 = "tensor.extract_slice"(%73) <{operandSegmentSizes = array<i32: 1, 0, 0, 0>, static_offsets = array<i64: 0, 0, 0>, static_sizes = array<i64: 1, 1, 5>, static_strides = array<i64: 1, 1, 2>}> : (tensor<2x3x10xf32>) -> tensor<1x1x5xf32>
+    "func.return"(%74) : (tensor<1x1x5xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<60xf32>) -> tensor<1x5xf32>, sym_name = "no_bubble_up_extract_slice_on_rank_reducing"}> ({
+  ^bb0(%arg55: tensor<60xf32>):
+    %71 = "tensor.expand_shape"(%arg55) <{reassociation = [[0, 1, 2]], static_output_shape = array<i64: 2, 3, 10>}> : (tensor<60xf32>) -> tensor<2x3x10xf32>
+    %72 = "tensor.extract_slice"(%71) <{operandSegmentSizes = array<i32: 1, 0, 0, 0>, static_offsets = array<i64: 0, 0, 5>, static_sizes = array<i64: 1, 1, 5>, static_strides = array<i64: 1, 1, 1>}> : (tensor<2x3x10xf32>) -> tensor<1x5xf32>
+    "func.return"(%72) : (tensor<1x5xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<120x56xf32>) -> tensor<1x2x10x1x4xf32>, sym_name = "bubble_up_extract_slice_through_expand_shape_multiple_expanded_dims"}> ({
+  ^bb0(%arg54: tensor<120x56xf32>):
+    %69 = "tensor.expand_shape"(%arg54) <{reassociation = [[0, 1, 2], [3, 4]], static_output_shape = array<i64: 3, 4, 10, 7, 8>}> : (tensor<120x56xf32>) -> tensor<3x4x10x7x8xf32>
+    %70 = "tensor.extract_slice"(%69) <{operandSegmentSizes = array<i32: 1, 0, 0, 0>, static_offsets = array<i64: 0, 0, 0, 0, 0>, static_sizes = array<i64: 1, 2, 10, 1, 4>, static_strides = array<i64: 1, 1, 1, 1, 1>}> : (tensor<3x4x10x7x8xf32>) -> tensor<1x2x10x1x4xf32>
+    "func.return"(%70) : (tensor<1x2x10x1x4xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<60xf32>) -> tensor<2x5x2xf32>, sym_name = "bubble_up_extract_slice_with_trailing_full_dims"}> ({
+  ^bb0(%arg53: tensor<60xf32>):
+    %67 = "tensor.expand_shape"(%arg53) <{reassociation = [[0, 1, 2]], static_output_shape = array<i64: 6, 5, 2>}> : (tensor<60xf32>) -> tensor<6x5x2xf32>
+    %68 = "tensor.extract_slice"(%67) <{operandSegmentSizes = array<i32: 1, 0, 0, 0>, static_offsets = array<i64: 0, 0, 0>, static_sizes = array<i64: 2, 5, 2>, static_strides = array<i64: 1, 1, 1>}> : (tensor<6x5x2xf32>) -> tensor<2x5x2xf32>
+    "func.return"(%68) : (tensor<2x5x2xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<60xf32>, index, index) -> tensor<1x1x5xf32>, sym_name = "bubble_up_extract_slice_dont_fold_linearize_index"}> ({
+  ^bb0(%arg50: tensor<60xf32>, %arg51: index, %arg52: index):
+    %65 = "tensor.expand_shape"(%arg50) <{reassociation = [[0, 1, 2]], static_output_shape = array<i64: 2, 3, 10>}> : (tensor<60xf32>) -> tensor<2x3x10xf32>
+    %66 = "tensor.extract_slice"(%65, %arg51, %arg52) <{operandSegmentSizes = array<i32: 1, 2, 0, 0>, static_offsets = array<i64: -9223372036854775808, -9223372036854775808, 5>, static_sizes = array<i64: 1, 1, 5>, static_strides = array<i64: 1, 1, 1>}> : (tensor<2x3x10xf32>, index, index) -> tensor<1x1x5xf32>
+    "func.return"(%66) : (tensor<1x1x5xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<60x12xf32>) -> tensor<1x1x5x12xf32>, sym_name = "bubble_up_extract_slice_not_all_dims_expanded"}> ({
+  ^bb0(%arg49: tensor<60x12xf32>):
+    %63 = "tensor.expand_shape"(%arg49) <{reassociation = [[0, 1, 2], [3]], static_output_shape = array<i64: 2, 3, 10, 12>}> : (tensor<60x12xf32>) -> tensor<2x3x10x12xf32>
+    %64 = "tensor.extract_slice"(%63) <{operandSegmentSizes = array<i32: 1, 0, 0, 0>, static_offsets = array<i64: 0, 0, 5, 0>, static_sizes = array<i64: 1, 1, 5, 12>, static_strides = array<i64: 1, 1, 1, 1>}> : (tensor<2x3x10x12xf32>) -> tensor<1x1x5x12xf32>
+    "func.return"(%64) : (tensor<1x1x5x12xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<60xf32>, index) -> tensor<?x5x2xf32>, sym_name = "bubble_up_extract_slice_affine_apply_not_folded"}> ({
+  ^bb0(%arg47: tensor<60xf32>, %arg48: index):
+    %61 = "tensor.expand_shape"(%arg47) <{reassociation = [[0, 1, 2]], static_output_shape = array<i64: 6, 5, 2>}> : (tensor<60xf32>) -> tensor<6x5x2xf32>
+    %62 = "tensor.extract_slice"(%61, %arg48) <{operandSegmentSizes = array<i32: 1, 0, 1, 0>, static_offsets = array<i64: 0, 0, 0>, static_sizes = array<i64: -9223372036854775808, 5, 2>, static_strides = array<i64: 1, 1, 1>}> : (tensor<6x5x2xf32>, index) -> tensor<?x5x2xf32>
+    "func.return"(%62) : (tensor<?x5x2xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<6x5x2xf32>) -> tensor<1xf32>, sym_name = "bubble_up_extract_slice_through_collapse_shape_single_reassoc_group"}> ({
+  ^bb0(%arg46: tensor<6x5x2xf32>):
+    %59 = "tensor.collapse_shape"(%arg46) <{reassociation = [[0, 1, 2]]}> : (tensor<6x5x2xf32>) -> tensor<60xf32>
+    %60 = "tensor.extract_slice"(%59) <{operandSegmentSizes = array<i32: 1, 0, 0, 0>, static_offsets = array<i64: 0>, static_sizes = array<i64: 1>, static_strides = array<i64: 1>}> : (tensor<60xf32>) -> tensor<1xf32>
+    "func.return"(%60) : (tensor<1xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<6x5x3x10xf32>) -> tensor<15x10xf32>, sym_name = "bubble_up_extract_slice_through_collapse_shape_multiple_reassoc_group"}> ({
+  ^bb0(%arg45: tensor<6x5x3x10xf32>):
+    %57 = "tensor.collapse_shape"(%arg45) <{reassociation = [[0, 1], [2, 3]]}> : (tensor<6x5x3x10xf32>) -> tensor<30x30xf32>
+    %58 = "tensor.extract_slice"(%57) <{operandSegmentSizes = array<i32: 1, 0, 0, 0>, static_offsets = array<i64: 5, 10>, static_sizes = array<i64: 15, 10>, static_strides = array<i64: 1, 1>}> : (tensor<30x30xf32>) -> tensor<15x10xf32>
+    "func.return"(%58) : (tensor<15x10xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<6x5x2xf32>) -> tensor<4xf32>, sym_name = "bubble_up_extract_slice_through_collapse_shape_offset_on_leading_dim"}> ({
+  ^bb0(%arg44: tensor<6x5x2xf32>):
+    %55 = "tensor.collapse_shape"(%arg44) <{reassociation = [[0, 1, 2]]}> : (tensor<6x5x2xf32>) -> tensor<60xf32>
+    %56 = "tensor.extract_slice"(%55) <{operandSegmentSizes = array<i32: 1, 0, 0, 0>, static_offsets = array<i64: 20>, static_sizes = array<i64: 4>, static_strides = array<i64: 1>}> : (tensor<60xf32>) -> tensor<4xf32>
+    "func.return"(%56) : (tensor<4xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<1x5x1xf32>, index) -> tensor<?xf32>, sym_name = "bubble_up_extract_slice_through_collapse_shape_dynamic_size"}> ({
+  ^bb0(%arg42: tensor<1x5x1xf32>, %arg43: index):
+    %53 = "tensor.collapse_shape"(%arg42) <{reassociation = [[0, 1, 2]]}> : (tensor<1x5x1xf32>) -> tensor<5xf32>
+    %54 = "tensor.extract_slice"(%53, %arg43) <{operandSegmentSizes = array<i32: 1, 0, 1, 0>, static_offsets = array<i64: 0>, static_sizes = array<i64: -9223372036854775808>, static_strides = array<i64: 1>}> : (tensor<5xf32>, index) -> tensor<?xf32>
+    "func.return"(%54) : (tensor<?xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<1x?x1xf32>, index) -> tensor<?xf32>, sym_name = "bubble_up_extract_slice_through_collapse_shape_dynamic_size_and_src"}> ({
+  ^bb0(%arg40: tensor<1x?x1xf32>, %arg41: index):
+    %51 = "tensor.collapse_shape"(%arg40) <{reassociation = [[0, 1, 2]]}> : (tensor<1x?x1xf32>) -> tensor<?xf32>
+    %52 = "tensor.extract_slice"(%51, %arg41) <{operandSegmentSizes = array<i32: 1, 0, 1, 0>, static_offsets = array<i64: 0>, static_sizes = array<i64: -9223372036854775808>, static_strides = array<i64: 1>}> : (tensor<?xf32>, index) -> tensor<?xf32>
+    "func.return"(%52) : (tensor<?xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<1x5x1xf32>, index) -> tensor<3xf32>, sym_name = "bubble_up_extract_slice_through_collapse_shape_dynamic_offset"}> ({
+  ^bb0(%arg38: tensor<1x5x1xf32>, %arg39: index):
+    %49 = "tensor.collapse_shape"(%arg38) <{reassociation = [[0, 1, 2]]}> : (tensor<1x5x1xf32>) -> tensor<5xf32>
+    %50 = "tensor.extract_slice"(%49, %arg39) <{operandSegmentSizes = array<i32: 1, 1, 0, 0>, static_offsets = array<i64: -9223372036854775808>, static_sizes = array<i64: 3>, static_strides = array<i64: 1>}> : (tensor<5xf32>, index) -> tensor<3xf32>
+    "func.return"(%50) : (tensor<3xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<14x1xf32>, index, index) -> tensor<?xf32>, sym_name = "bubble_up_extract_slice_through_collapse_shape_dynamic_offset_and_size"}> ({
+  ^bb0(%arg35: tensor<14x1xf32>, %arg36: index, %arg37: index):
+    %47 = "tensor.collapse_shape"(%arg35) <{reassociation = [[0, 1]]}> : (tensor<14x1xf32>) -> tensor<14xf32>
+    %48 = "tensor.extract_slice"(%47, %arg36, %arg37) <{operandSegmentSizes = array<i32: 1, 1, 1, 0>, static_offsets = array<i64: -9223372036854775808>, static_sizes = array<i64: -9223372036854775808>, static_strides = array<i64: 1>}> : (tensor<14xf32>, index, index) -> tensor<?xf32>
+    "func.return"(%48) : (tensor<?xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<5x10x1x1x40xf32>, index, index) -> tensor<20x?xf32>, sym_name = "bubble_up_extract_slice_through_collapse_shape_dynamic_and_static_groups"}> ({
+  ^bb0(%arg32: tensor<5x10x1x1x40xf32>, %arg33: index, %arg34: index):
+    %45 = "tensor.collapse_shape"(%arg32) <{reassociation = [[0, 1], [2, 3, 4]]}> : (tensor<5x10x1x1x40xf32>) -> tensor<50x40xf32>
+    %46 = "tensor.extract_slice"(%45, %arg33, %arg34) <{operandSegmentSizes = array<i32: 1, 1, 1, 0>, static_offsets = array<i64: 10, -9223372036854775808>, static_sizes = array<i64: 20, -9223372036854775808>, static_strides = array<i64: 1, 1>}> : (tensor<50x40xf32>, index, index) -> tensor<20x?xf32>
+    "func.return"(%46) : (tensor<20x?xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<2x3x10xf32>, index) -> tensor<1xf32>, sym_name = "bubble_up_extract_slice_through_collapse_shape_unit_size_dynamic_offset"}> ({
+  ^bb0(%arg30: tensor<2x3x10xf32>, %arg31: index):
+    %43 = "tensor.collapse_shape"(%arg30) <{reassociation = [[0, 1, 2]]}> : (tensor<2x3x10xf32>) -> tensor<60xf32>
+    %44 = "tensor.extract_slice"(%43, %arg31) <{operandSegmentSizes = array<i32: 1, 1, 0, 0>, static_offsets = array<i64: -9223372036854775808>, static_sizes = array<i64: 1>, static_strides = array<i64: 1>}> : (tensor<60xf32>, index) -> tensor<1xf32>
+    "func.return"(%44) : (tensor<1xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<2x3x4x5xf32>, index, index) -> tensor<1x1xf32>, sym_name = "bubble_up_extract_slice_through_collapse_shape_unit_size_dynamic_offset_multi_group"}> ({
+  ^bb0(%arg27: tensor<2x3x4x5xf32>, %arg28: index, %arg29: index):
+    %41 = "tensor.collapse_shape"(%arg27) <{reassociation = [[0, 1], [2, 3]]}> : (tensor<2x3x4x5xf32>) -> tensor<6x20xf32>
+    %42 = "tensor.extract_slice"(%41, %arg28, %arg29) <{operandSegmentSizes = array<i32: 1, 2, 0, 0>, static_offsets = array<i64: -9223372036854775808, -9223372036854775808>, static_sizes = array<i64: 1, 1>, static_strides = array<i64: 1, 1>}> : (tensor<6x20xf32>, index, index) -> tensor<1x1xf32>
+    "func.return"(%42) : (tensor<1x1xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<2x3x10xf32>, index) -> tensor<5xf32>, sym_name = "bubble_up_extract_slice_through_collapse_shape_affine_apply_offset"}> ({
+  ^bb0(%arg25: tensor<2x3x10xf32>, %arg26: index):
+    %38 = "tensor.collapse_shape"(%arg25) <{reassociation = [[0, 1, 2]]}> : (tensor<2x3x10xf32>) -> tensor<60xf32>
+    %39 = "affine.apply"(%arg26) <{map = #map}> : (index) -> index
+    %40 = "tensor.extract_slice"(%38, %39) <{operandSegmentSizes = array<i32: 1, 1, 0, 0>, static_offsets = array<i64: -9223372036854775808>, static_sizes = array<i64: 5>, static_strides = array<i64: 1>}> : (tensor<60xf32>, index) -> tensor<5xf32>
+    "func.return"(%40) : (tensor<5xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<4x5x8xf32>, index) -> tensor<8xf32>, sym_name = "bubble_up_extract_slice_through_collapse_shape_affine_apply_offset_full_inner_dim"}> ({
+  ^bb0(%arg23: tensor<4x5x8xf32>, %arg24: index):
+    %35 = "tensor.collapse_shape"(%arg23) <{reassociation = [[0, 1, 2]]}> : (tensor<4x5x8xf32>) -> tensor<160xf32>
+    %36 = "affine.apply"(%arg24) <{map = #map1}> : (index) -> index
+    %37 = "tensor.extract_slice"(%35, %36) <{operandSegmentSizes = array<i32: 1, 1, 0, 0>, static_offsets = array<i64: -9223372036854775808>, static_sizes = array<i64: 8>, static_strides = array<i64: 1>}> : (tensor<160xf32>, index) -> tensor<8xf32>
+    "func.return"(%37) : (tensor<8xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<3x4x8xf32>, index) -> tensor<4xf32>, sym_name = "bubble_up_extract_slice_through_collapse_shape_affine_apply_complex_expr"}> ({
+  ^bb0(%arg21: tensor<3x4x8xf32>, %arg22: index):
+    %32 = "tensor.collapse_shape"(%arg21) <{reassociation = [[0, 1, 2]]}> : (tensor<3x4x8xf32>) -> tensor<96xf32>
+    %33 = "affine.apply"(%arg22) <{map = #map2}> : (index) -> index
+    %34 = "tensor.extract_slice"(%32, %33) <{operandSegmentSizes = array<i32: 1, 1, 0, 0>, static_offsets = array<i64: -9223372036854775808>, static_sizes = array<i64: 4>, static_strides = array<i64: 1>}> : (tensor<96xf32>, index) -> tensor<4xf32>
+    "func.return"(%34) : (tensor<4xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<2x3x4x6xf32>, index, index) -> tensor<3x2xf32>, sym_name = "bubble_up_extract_slice_through_collapse_shape_affine_apply_multi_group"}> ({
+  ^bb0(%arg18: tensor<2x3x4x6xf32>, %arg19: index, %arg20: index):
+    %28 = "tensor.collapse_shape"(%arg18) <{reassociation = [[0, 1], [2, 3]]}> : (tensor<2x3x4x6xf32>) -> tensor<6x24xf32>
+    %29 = "affine.apply"(%arg19) <{map = #map3}> : (index) -> index
+    %30 = "affine.apply"(%arg20) <{map = #map4}> : (index) -> index
+    %31 = "tensor.extract_slice"(%28, %29, %30) <{operandSegmentSizes = array<i32: 1, 2, 0, 0>, static_offsets = array<i64: -9223372036854775808, -9223372036854775808>, static_sizes = array<i64: 3, 2>, static_strides = array<i64: 1, 1>}> : (tensor<6x24xf32>, index, index) -> tensor<3x2xf32>
+    "func.return"(%31) : (tensor<3x2xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<2x4x8xf32>, index) -> tensor<4xf32>, sym_name = "bubble_up_extract_slice_through_collapse_shape_affine_apply_nested"}> ({
+  ^bb0(%arg16: tensor<2x4x8xf32>, %arg17: index):
+    %24 = "tensor.collapse_shape"(%arg16) <{reassociation = [[0, 1, 2]]}> : (tensor<2x4x8xf32>) -> tensor<64xf32>
+    %25 = "affine.apply"(%arg17) <{map = #map4}> : (index) -> index
+    %26 = "affine.apply"(%25) <{map = #map4}> : (index) -> index
+    %27 = "tensor.extract_slice"(%24, %26) <{operandSegmentSizes = array<i32: 1, 1, 0, 0>, static_offsets = array<i64: -9223372036854775808>, static_sizes = array<i64: 4>, static_strides = array<i64: 1>}> : (tensor<64xf32>, index) -> tensor<4xf32>
+    "func.return"(%27) : (tensor<4xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<2x3x10xf32>, index) -> tensor<4xf32>, sym_name = "no_bubble_up_extract_slice_affine_apply_offset_not_multiple"}> ({
+  ^bb0(%arg14: tensor<2x3x10xf32>, %arg15: index):
+    %21 = "tensor.collapse_shape"(%arg14) <{reassociation = [[0, 1, 2]]}> : (tensor<2x3x10xf32>) -> tensor<60xf32>
+    %22 = "affine.apply"(%arg15) <{map = #map3}> : (index) -> index
+    %23 = "tensor.extract_slice"(%21, %22) <{operandSegmentSizes = array<i32: 1, 1, 0, 0>, static_offsets = array<i64: -9223372036854775808>, static_sizes = array<i64: 4>, static_strides = array<i64: 1>}> : (tensor<60xf32>, index) -> tensor<4xf32>
+    "func.return"(%23) : (tensor<4xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<2x3x10xf32>, index) -> tensor<3xf32>, sym_name = "no_bubble_up_extract_slice_affine_apply_size_not_dividing_inner"}> ({
+  ^bb0(%arg12: tensor<2x3x10xf32>, %arg13: index):
+    %18 = "tensor.collapse_shape"(%arg12) <{reassociation = [[0, 1, 2]]}> : (tensor<2x3x10xf32>) -> tensor<60xf32>
+    %19 = "affine.apply"(%arg13) <{map = #map3}> : (index) -> index
+    %20 = "tensor.extract_slice"(%18, %19) <{operandSegmentSizes = array<i32: 1, 1, 0, 0>, static_offsets = array<i64: -9223372036854775808>, static_sizes = array<i64: 3>, static_strides = array<i64: 1>}> : (tensor<60xf32>, index) -> tensor<3xf32>
+    "func.return"(%20) : (tensor<3xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<2x3x10xf32>, index) -> tensor<5xf32>, sym_name = "no_bubble_up_extract_slice_dynamic_offset_not_affine_apply"}> ({
+  ^bb0(%arg10: tensor<2x3x10xf32>, %arg11: index):
+    %16 = "tensor.collapse_shape"(%arg10) <{reassociation = [[0, 1, 2]]}> : (tensor<2x3x10xf32>) -> tensor<60xf32>
+    %17 = "tensor.extract_slice"(%16, %arg11) <{operandSegmentSizes = array<i32: 1, 1, 0, 0>, static_offsets = array<i64: -9223372036854775808>, static_sizes = array<i64: 5>, static_strides = array<i64: 1>}> : (tensor<60xf32>, index) -> tensor<5xf32>
+    "func.return"(%17) : (tensor<5xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<2x3x10xf32>) -> tensor<15xf32>, sym_name = "no_bubble_up_extract_slice_through_collapse_shape_on_non_contiguous_1"}> ({
+  ^bb0(%arg9: tensor<2x3x10xf32>):
+    %14 = "tensor.collapse_shape"(%arg9) <{reassociation = [[0, 1, 2]]}> : (tensor<2x3x10xf32>) -> tensor<60xf32>
+    %15 = "tensor.extract_slice"(%14) <{operandSegmentSizes = array<i32: 1, 0, 0, 0>, static_offsets = array<i64: 0>, static_sizes = array<i64: 15>, static_strides = array<i64: 1>}> : (tensor<60xf32>) -> tensor<15xf32>
+    "func.return"(%15) : (tensor<15xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<2x3x10xf32>) -> tensor<20xf32>, sym_name = "no_bubble_up_extract_slice_through_collapse_shape_on_non_contiguous_2"}> ({
+  ^bb0(%arg8: tensor<2x3x10xf32>):
+    %12 = "tensor.collapse_shape"(%arg8) <{reassociation = [[0, 1, 2]]}> : (tensor<2x3x10xf32>) -> tensor<60xf32>
+    %13 = "tensor.extract_slice"(%12) <{operandSegmentSizes = array<i32: 1, 0, 0, 0>, static_offsets = array<i64: 20>, static_sizes = array<i64: 20>, static_strides = array<i64: 1>}> : (tensor<60xf32>) -> tensor<20xf32>
+    "func.return"(%13) : (tensor<20xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<2x3x10xf32>) -> tensor<5xf32>, sym_name = "no_bubble_up_extract_slice_through_collapse_shape_on_stride"}> ({
+  ^bb0(%arg7: tensor<2x3x10xf32>):
+    %10 = "tensor.collapse_shape"(%arg7) <{reassociation = [[0, 1, 2]]}> : (tensor<2x3x10xf32>) -> tensor<60xf32>
+    %11 = "tensor.extract_slice"(%10) <{operandSegmentSizes = array<i32: 1, 0, 0, 0>, static_offsets = array<i64: 0>, static_sizes = array<i64: 5>, static_strides = array<i64: 2>}> : (tensor<60xf32>) -> tensor<5xf32>
+    "func.return"(%11) : (tensor<5xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<6x5x2x1xf32>) -> tensor<1xf32>, sym_name = "no_bubble_up_extract_slice_through_collapse_shape_on_rank_reducing"}> ({
+  ^bb0(%arg6: tensor<6x5x2x1xf32>):
+    %8 = "tensor.collapse_shape"(%arg6) <{reassociation = [[0, 1, 2], [3]]}> : (tensor<6x5x2x1xf32>) -> tensor<60x1xf32>
+    %9 = "tensor.extract_slice"(%8) <{operandSegmentSizes = array<i32: 1, 0, 0, 0>, static_offsets = array<i64: 0, 0>, static_sizes = array<i64: 1, 1>, static_strides = array<i64: 1, 1>}> : (tensor<60x1xf32>) -> tensor<1xf32>
+    "func.return"(%9) : (tensor<1xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<1x5x2xf32>, index) -> tensor<?xf32>, sym_name = "no_bubble_up_extract_slice_through_collapse_shape_on_unsupported_dynamic"}> ({
+  ^bb0(%arg4: tensor<1x5x2xf32>, %arg5: index):
+    %6 = "tensor.collapse_shape"(%arg4) <{reassociation = [[0, 1, 2]]}> : (tensor<1x5x2xf32>) -> tensor<10xf32>
+    %7 = "tensor.extract_slice"(%6, %arg5) <{operandSegmentSizes = array<i32: 1, 0, 1, 0>, static_offsets = array<i64: 0>, static_sizes = array<i64: -9223372036854775808>, static_strides = array<i64: 1>}> : (tensor<10xf32>, index) -> tensor<?xf32>
+    "func.return"(%7) : (tensor<?xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<3x10xf32>) -> tensor<5xf32>, sym_name = "bubble_up_extract_slice_through_collapse_shape_boundary_offset"}> ({
+  ^bb0(%arg3: tensor<3x10xf32>):
+    %4 = "tensor.collapse_shape"(%arg3) <{reassociation = [[0, 1]]}> : (tensor<3x10xf32>) -> tensor<30xf32>
+    %5 = "tensor.extract_slice"(%4) <{operandSegmentSizes = array<i32: 1, 0, 0, 0>, static_offsets = array<i64: 5>, static_sizes = array<i64: 5>, static_strides = array<i64: 1>}> : (tensor<30xf32>) -> tensor<5xf32>
+    "func.return"(%5) : (tensor<5xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<2x8x6xf32>, index) -> tensor<24xf32>, sym_name = "no_bubble_up_extract_slice_affine_apply_dynamic_offset_multi_trailing"}> ({
+  ^bb0(%arg1: tensor<2x8x6xf32>, %arg2: index):
+    %1 = "tensor.collapse_shape"(%arg1) <{reassociation = [[0, 1, 2]]}> : (tensor<2x8x6xf32>) -> tensor<96xf32>
+    %2 = "affine.apply"(%arg2) <{map = #map5}> : (index) -> index
+    %3 = "tensor.extract_slice"(%1, %2) <{operandSegmentSizes = array<i32: 1, 1, 0, 0>, static_offsets = array<i64: -9223372036854775808>, static_sizes = array<i64: 24>, static_strides = array<i64: 1>}> : (tensor<96xf32>, index) -> tensor<24xf32>
+    "func.return"(%3) : (tensor<24xf32>) -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.op<"func.func">
+      "transform.apply_patterns"(%0) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.tensor.bubble_up_extract_slice"() : () -> ()
+      }) : (!transform.op<"func.func">) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_91 {
+            input: r#"func.func @verify_success(%arg0: f64) -> f64 {
+  return %arg0 : f64
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg0: !transform.any_op) {
+    %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+    transform.verify %0 : !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @verify_success(%arg0: f64) -> f64 {
+    return %arg0 : f64
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op) {
+      %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      transform.verify %0 : !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f64) -> f64, sym_name = "verify_success"}> ({
+  ^bb0(%arg1: f64):
+    "func.return"(%arg1) : (f64) -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.any_op
+      "transform.verify"(%0) : (!transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_92 {
+            input: r#"func.func @dead_alloc_escaped() -> memref<8x64xf32, 3> {
+  %0 = memref.alloc() : memref<8x64xf32, 3>
+  return %0 : memref<8x64xf32, 3>
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg1: !transform.any_op {transform.readonly}) {
+    %0 = transform.structured.match ops{["func.func"]} in %arg1 : (!transform.any_op) -> !transform.any_op
+    transform.memref.erase_dead_alloc_and_stores %0 : (!transform.any_op) -> ()
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @dead_alloc_escaped() -> memref<8x64xf32, 3> {
+    %alloc = memref.alloc() : memref<8x64xf32, 3>
+    return %alloc : memref<8x64xf32, 3>
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      transform.memref.erase_dead_alloc_and_stores %0 : (!transform.any_op) -> ()
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> memref<8x64xf32, 3>, sym_name = "dead_alloc_escaped"}> ({
+    %1 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<8x64xf32, 3>
+    "func.return"(%1) : (memref<8x64xf32, 3>) -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.any_op
+      "transform.memref.erase_dead_alloc_and_stores"(%0) : (!transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_93 {
+            input: r#"func.func @fill_memref(%cst: f32, %arg: memref<32x7xf32>) {
+    linalg.fill ins(%cst: f32) outs(%arg: memref<32x7xf32>)
+    return
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg1: !transform.any_op {transform.readonly}) {
+    %0 = transform.structured.match interface{LinalgOp} in %arg1 : (!transform.any_op) -> !transform.any_op
+    %flattened = transform.structured.flatten_elementwise %0
+      : (!transform.any_op) -> !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @fill_memref(%arg0: f32, %arg1: memref<32x7xf32>) {
+    linalg.fill ins(%arg0 : f32) outs(%arg1 : memref<32x7xf32>)
+    return
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match interface{LinalgOp} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %1 = transform.structured.flatten_elementwise %0 : (!transform.any_op) -> !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32, memref<32x7xf32>) -> (), sym_name = "fill_memref"}> ({
+  ^bb0(%arg1: f32, %arg2: memref<32x7xf32>):
+    "linalg.fill"(%arg1, %arg2) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg3: f32, %arg4: f32):
+      "linalg.yield"(%arg3) : (f32) -> ()
+    }) : (f32, memref<32x7xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{interface = 0 : i32}> : (!transform.any_op) -> !transform.any_op
+      %1 = "transform.structured.flatten_elementwise"(%0) : (!transform.any_op) -> !transform.any_op
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_94 {
+            input: r#"func.func @tensor_from_elements_0d(%arg0: index) -> tensor<index> {
+  %0 = tensor.from_elements %arg0 : tensor<index>
+  return %0 : tensor<index>
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg1: !transform.any_op {transform.readonly}) {
+    %0 = transform.structured.match ops{["tensor.from_elements"]} in %arg1
+      : (!transform.any_op) -> !transform.any_op
+    transform.structured.rewrite_in_destination_passing_style %0
+      : (!transform.any_op) -> !transform.any_op
+      transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @tensor_from_elements_0d(%arg0: index) -> tensor<index> {
+    %from_elements = tensor.from_elements %arg0 : tensor<index>
+    return %from_elements : tensor<index>
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["tensor.from_elements"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %1 = transform.structured.rewrite_in_destination_passing_style %0 : (!transform.any_op) -> !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index) -> tensor<index>, sym_name = "tensor_from_elements_0d"}> ({
+  ^bb0(%arg1: index):
+    %2 = "tensor.from_elements"(%arg1) : (index) -> tensor<index>
+    "func.return"(%2) : (tensor<index>) -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["tensor.from_elements"]}> : (!transform.any_op) -> !transform.any_op
+      %1 = "transform.structured.rewrite_in_destination_passing_style"(%0) : (!transform.any_op) -> !transform.any_op
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_95 {
+            input: r#"func.func @linalg_copy_to_memref_copy(%input : memref<128x64xf32>, %output : memref<128x64xf32>) {
+  linalg.copy ins(%input : memref<128x64xf32>) outs(%output : memref<128x64xf32>)
+  return
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg1: !transform.any_op {transform.readonly}) {
+    %0 = transform.structured.match ops{["linalg.copy"]} in %arg1 : (!transform.any_op) -> !transform.any_op
+    %1 = transform.structured.linalg_copy_to_memref %0 : (!transform.any_op) -> !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @linalg_copy_to_memref_copy(%arg0: memref<128x64xf32>, %arg1: memref<128x64xf32>) {
+    linalg.copy ins(%arg0 : memref<128x64xf32>) outs(%arg1 : memref<128x64xf32>)
+    return
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["linalg.copy"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %1 = transform.structured.linalg_copy_to_memref %0 : (!transform.any_op) -> !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<128x64xf32>, memref<128x64xf32>) -> (), sym_name = "linalg_copy_to_memref_copy"}> ({
+  ^bb0(%arg1: memref<128x64xf32>, %arg2: memref<128x64xf32>):
+    "linalg.copy"(%arg1, %arg2) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg3: f32, %arg4: f32):
+      "linalg.yield"(%arg3) : (f32) -> ()
+    }) : (memref<128x64xf32>, memref<128x64xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["linalg.copy"]}> : (!transform.any_op) -> !transform.any_op
+      %1 = "transform.structured.linalg_copy_to_memref"(%0) : (!transform.any_op) -> !transform.any_op
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_96 {
+            input: r#"func.func private @callee(%i: index, %j: index)
+
+func.func @two_iters(%ub1: index, %ub2: index) {
+  scf.forall (%i, %j) in (%ub1, %ub2) {
+    func.call @callee(%i, %j) : (index, index) -> ()
+  }
+  return
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+    %0 = transform.structured.match ops{["scf.forall"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+    transform.loop.forall_to_parallel %0 : (!transform.any_op) -> (!transform.any_op)
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func private @callee(index, index)
+  func.func @two_iters(%arg0: index, %arg1: index) {
+    scf.forall (%arg2, %arg3) in (%arg0, %arg1) {
+      func.call @callee(%arg2, %arg3) : (index, index) -> ()
+    }
+    return
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["scf.forall"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %1 = transform.loop.forall_to_parallel %0 : (!transform.any_op) -> !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index, index) -> (), sym_name = "callee", sym_visibility = "private"}> ({
+  }) : () -> ()
+  "func.func"() <{function_type = (index, index) -> (), sym_name = "two_iters"}> ({
+  ^bb0(%arg1: index, %arg2: index):
+    "scf.forall"(%arg1, %arg2) <{operandSegmentSizes = array<i32: 0, 2, 0, 0>, staticLowerBound = array<i64: 0, 0>, staticStep = array<i64: 1, 1>, staticUpperBound = array<i64: -9223372036854775808, -9223372036854775808>}> ({
+    ^bb0(%arg3: index, %arg4: index):
+      "func.call"(%arg3, %arg4) <{callee = @callee}> : (index, index) -> ()
+      "scf.forall.in_parallel"() ({
+      ^bb0:
+      }) : () -> ()
+    }) : (index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["scf.forall"]}> : (!transform.any_op) -> !transform.any_op
+      %1 = "transform.loop.forall_to_parallel"(%0) : (!transform.any_op) -> !transform.any_op
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_97 {
+            input: r#"func.func private @callee(%i: index, %j: index)
+
+func.func @two_iters(%ub1: index, %ub2: index) {
+  scf.forall (%i, %j) in (%ub1, %ub2) {
+    func.call @callee(%i, %j) : (index, index) -> ()
+  }
+  return
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+    %0 = transform.structured.match ops{["scf.forall"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+    transform.loop.forall_to_for %0 : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func private @callee(index, index)
+  func.func @two_iters(%arg0: index, %arg1: index) {
+    scf.forall (%arg2, %arg3) in (%arg0, %arg1) {
+      func.call @callee(%arg2, %arg3) : (index, index) -> ()
+    }
+    return
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["scf.forall"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %1:2 = transform.loop.forall_to_for %0 : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index, index) -> (), sym_name = "callee", sym_visibility = "private"}> ({
+  }) : () -> ()
+  "func.func"() <{function_type = (index, index) -> (), sym_name = "two_iters"}> ({
+  ^bb0(%arg1: index, %arg2: index):
+    "scf.forall"(%arg1, %arg2) <{operandSegmentSizes = array<i32: 0, 2, 0, 0>, staticLowerBound = array<i64: 0, 0>, staticStep = array<i64: 1, 1>, staticUpperBound = array<i64: -9223372036854775808, -9223372036854775808>}> ({
+    ^bb0(%arg3: index, %arg4: index):
+      "func.call"(%arg3, %arg4) <{callee = @callee}> : (index, index) -> ()
+      "scf.forall.in_parallel"() ({
+      ^bb0:
+      }) : () -> ()
+    }) : (index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["scf.forall"]}> : (!transform.any_op) -> !transform.any_op
+      %1:2 = "transform.loop.forall_to_for"(%0) : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_98 {
+            input: r#"func.func @matmul_16x8x4xf32_global(
+    %A: memref<16x4xf32>, %B: memref<4x8xf32>, %C: memref<16x8xf32>) {
+
+//
+//
+//
+//
+  linalg.matmul ins(%A, %B: memref<16x4xf32>, memref<4x8xf32>)
+            outs(%C: memref<16x8xf32>)
+  return
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg1: !transform.any_op {transform.readonly}) {
+    %matmul = transform.structured.match ops{["linalg.matmul"]} in %arg1
+      : (!transform.any_op) -> !transform.any_op
+    transform.nvgpu.rewrite_matmul_as_mma_sync %matmul
+      : (!transform.any_op) -> ()
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @matmul_16x8x4xf32_global(%arg0: memref<16x4xf32>, %arg1: memref<4x8xf32>, %arg2: memref<16x8xf32>) {
+    linalg.matmul ins(%arg0, %arg1 : memref<16x4xf32>, memref<4x8xf32>) outs(%arg2 : memref<16x8xf32>)
+    return
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["linalg.matmul"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      transform.nvgpu.rewrite_matmul_as_mma_sync %0 : (!transform.any_op) -> ()
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2) -> (d0, d2)>
+#map1 = affine_map<(d0, d1, d2) -> (d2, d1)>
+#map2 = affine_map<(d0, d1, d2) -> (d0, d1)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (memref<16x4xf32>, memref<4x8xf32>, memref<16x8xf32>) -> (), sym_name = "matmul_16x8x4xf32_global"}> ({
+  ^bb0(%arg1: memref<16x4xf32>, %arg2: memref<4x8xf32>, %arg3: memref<16x8xf32>):
+    "linalg.matmul"(%arg1, %arg2, %arg3) <{indexing_maps = [#map, #map1, #map2], operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg4: f32, %arg5: f32, %arg6: f32):
+      %1 = "arith.mulf"(%arg4, %arg5) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %2 = "arith.addf"(%arg6, %1) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%2) : (f32) -> ()
+    }) : (memref<16x4xf32>, memref<4x8xf32>, memref<16x8xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["linalg.matmul"]}> : (!transform.any_op) -> !transform.any_op
+      "transform.nvgpu.rewrite_matmul_as_mma_sync"(%0) : (!transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_99 {
+            input: r#"func.func private @callee(%i: index, %j: index)
+
+func.func @two_iters(%lb1: index, %lb2: index, %ub1: index, %ub2: index, %step1: index, %step2: index) {
+  scf.parallel (%i, %j) = (%lb1, %lb2) to (%ub1, %ub2) step (%step1, %step2) {
+    func.call @callee(%i, %j) : (index, index) -> ()
+  }
+  return
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+    %0 = transform.structured.match ops{["scf.parallel"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+    transform.loop.parallel_for_to_nested_fors %0 : (!transform.any_op) -> (!transform.any_op)
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func private @callee(index, index)
+  func.func @two_iters(%arg0: index, %arg1: index, %arg2: index, %arg3: index, %arg4: index, %arg5: index) {
+    scf.parallel (%arg6, %arg7) = (%arg0, %arg1) to (%arg2, %arg3) step (%arg4, %arg5) {
+      func.call @callee(%arg6, %arg7) : (index, index) -> ()
+      scf.reduce 
+    }
+    return
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["scf.parallel"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %1 = transform.loop.parallel_for_to_nested_fors %0 : (!transform.any_op) -> !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index, index) -> (), sym_name = "callee", sym_visibility = "private"}> ({
+  }) : () -> ()
+  "func.func"() <{function_type = (index, index, index, index, index, index) -> (), sym_name = "two_iters"}> ({
+  ^bb0(%arg1: index, %arg2: index, %arg3: index, %arg4: index, %arg5: index, %arg6: index):
+    "scf.parallel"(%arg1, %arg2, %arg3, %arg4, %arg5, %arg6) <{operandSegmentSizes = array<i32: 2, 2, 2, 0>}> ({
+    ^bb0(%arg7: index, %arg8: index):
+      "func.call"(%arg7, %arg8) <{callee = @callee}> : (index, index) -> ()
+      "scf.reduce"() : () -> ()
+    }) : (index, index, index, index, index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["scf.parallel"]}> : (!transform.any_op) -> !transform.any_op
+      %1 = "transform.loop.parallel_for_to_nested_fors"(%0) : (!transform.any_op) -> !transform.any_op
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_100 {
+            input: r#"module attributes {transform.with_named_sequence} {
+  transform.named_sequence @schedule_with_param_as_a_bool(%arg0: !transform.any_op {transform.readonly}) {
+    %param_as_param = transform.param.constant true -> !transform.param<i1>
+
+    transform.smt.constrain_params(%param_as_param) : (!transform.param<i1>) -> () {
+      ^bb0(%param_as_smt_var: !smt.bool):
+      %c0 = smt.int.constant 0
+      %c1 = smt.int.constant 1
+      %falsehood = smt.eq %c0, %c1 : !smt.int
+      %true_iff_param_is = smt.or %param_as_smt_var, %falsehood
+      smt.assert %true_iff_param_is
+    }
+    // NB: from here can rely on that %param_as_param holds true, even if its
+    //     definition changes.
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module attributes {transform.with_named_sequence} {
+  transform.named_sequence @schedule_with_param_as_a_bool(%arg0: !transform.any_op {transform.readonly}) {
+    %0 = transform.param.constant true -> !transform.param<i1>
+    transform.smt.constrain_params(%0) : (!transform.param<i1>) -> () {
+    ^bb0(%arg1: !smt.bool):
+      %c0 = smt.int.constant 0
+      %c1 = smt.int.constant 1
+      %1 = smt.eq %c0, %c1 : !smt.int
+      %2 = smt.or %arg1, %1
+      smt.assert %2
+    }
+    transform.yield 
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "schedule_with_param_as_a_bool"}> ({
+  ^bb0(%arg0: !transform.any_op):
+    %0 = "transform.param.constant"() <{value = true}> : () -> !transform.param<i1>
+    "transform.smt.constrain_params"(%0) ({
+    ^bb0(%arg1: !smt.bool):
+      %1 = "smt.int.constant"() <{value = 0 : ui64}> : () -> !smt.int
+      %2 = "smt.int.constant"() <{value = 1 : ui4}> : () -> !smt.int
+      %3 = "smt.eq"(%1, %2) : (!smt.int, !smt.int) -> !smt.bool
+      %4 = "smt.or"(%arg1, %3) : (!smt.bool, !smt.bool) -> !smt.bool
+      "smt.assert"(%4) : (!smt.bool) -> ()
+      "smt.yield"() : () -> ()
+    }) : (!transform.param<i1>) -> ()
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+}) {transform.with_named_sequence} : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_101 {
+            input: r#"#map = affine_map<(d0, d1) -> (d0, d1)>
+func.func @linalg_generic_inlined_constant_fill(%arg0: tensor<7x7xf32>) -> tensor<7x7xf32> {
+  %cst = arith.constant 0.000000e+00 : f32
+  %0 = linalg.generic {indexing_maps = [#map], iterator_types = ["parallel", "parallel"]} outs(%arg0 : tensor<7x7xf32>) {
+  ^bb0(%out: f32):
+    linalg.yield %cst : f32
+  } -> tensor<7x7xf32>
+  return %0 : tensor<7x7xf32>
+}
+
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg1: !transform.any_op {transform.readonly}) {
+    %0 = transform.structured.match interface{LinalgOp} in %arg1 : (!transform.any_op) -> !transform.any_op
+    %1 = transform.structured.specialize %0 : (!transform.any_op) -> !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"#map = affine_map<(d0, d1) -> (d0, d1)>
+module {
+  func.func @linalg_generic_inlined_constant_fill(%arg0: tensor<7x7xf32>) -> tensor<7x7xf32> {
+    %cst = arith.constant 0.000000e+00 : f32
+    %0 = linalg.generic {indexing_maps = [#map], iterator_types = ["parallel", "parallel"]} outs(%arg0 : tensor<7x7xf32>) {
+    ^bb0(%out: f32):
+      linalg.yield %cst : f32
+    } -> tensor<7x7xf32>
+    return %0 : tensor<7x7xf32>
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match interface{LinalgOp} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %1 = transform.structured.specialize %0 : (!transform.any_op) -> !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1) -> (d0, d1)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<7x7xf32>) -> tensor<7x7xf32>, sym_name = "linalg_generic_inlined_constant_fill"}> ({
+  ^bb0(%arg1: tensor<7x7xf32>):
+    %2 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+    %3 = "linalg.generic"(%arg1) <{indexing_maps = [#map], iterator_types = [#linalg.iterator_type<parallel>, #linalg.iterator_type<parallel>], operandSegmentSizes = array<i32: 0, 1>}> ({
+    ^bb0(%arg2: f32):
+      "linalg.yield"(%2) : (f32) -> ()
+    }) : (tensor<7x7xf32>) -> tensor<7x7xf32>
+    "func.return"(%3) : (tensor<7x7xf32>) -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{interface = 0 : i32}> : (!transform.any_op) -> !transform.any_op
+      %1 = "transform.structured.specialize"(%0) <{emit_category = false}> : (!transform.any_op) -> !transform.any_op
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_102 {
+            input: r#"func.func @vecdim_reduction_minf(%in: memref<256x512xf32>, %out: memref<256xf32>) {
+ %cst = arith.constant 0x7F800000 : f32
+ affine.for %i = 0 to 256 {
+   %final_red = affine.for %j = 0 to 512 iter_args(%red_iter = %cst) -> (f32) {
+     %ld = affine.load %in[%i, %j] : memref<256x512xf32>
+     %min = arith.minimumf %red_iter, %ld : f32
+     affine.yield %min : f32
+   }
+   affine.store %final_red, %out[%i] : memref<256xf32>
+ }
+ return
+}
+
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg1: !transform.any_op {transform.readonly}) {
+    %0 = transform.structured.match ops{["affine.for"]} in %arg1 : (!transform.any_op) -> !transform.any_op
+    transform.affine.super_vectorize %0 [128] vectorize_reductions=true : !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @vecdim_reduction_minf(%arg0: memref<256x512xf32>, %arg1: memref<256xf32>) {
+    %cst = arith.constant 0x7F800000 : f32
+    affine.for %arg2 = 0 to 256 {
+      %0 = affine.for %arg3 = 0 to 512 iter_args(%arg4 = %cst) -> (f32) {
+        %1 = affine.load %arg0[%arg2, %arg3] : memref<256x512xf32>
+        %2 = arith.minimumf %arg4, %1 : f32
+        affine.yield %2 : f32
+      }
+      affine.store %0, %arg1[%arg2] : memref<256xf32>
+    }
+    return
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["affine.for"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      transform.affine.super_vectorize %0 [128] vectorize_reductions = true : !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1) -> (d0, d1)>
+#map1 = affine_map<() -> (0)>
+#map2 = affine_map<() -> (512)>
+#map3 = affine_map<(d0) -> (d0)>
+#map4 = affine_map<() -> (256)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (memref<256x512xf32>, memref<256xf32>) -> (), sym_name = "vecdim_reduction_minf"}> ({
+  ^bb0(%arg1: memref<256x512xf32>, %arg2: memref<256xf32>):
+    %1 = "arith.constant"() <{value = 0x7F800000 : f32}> : () -> f32
+    "affine.for"() <{lowerBoundMap = #map1, operandSegmentSizes = array<i32: 0, 0, 0>, step = 1 : index, upperBoundMap = #map4}> ({
+    ^bb0(%arg3: index):
+      %2 = "affine.for"(%1) <{lowerBoundMap = #map1, operandSegmentSizes = array<i32: 0, 0, 1>, step = 1 : index, upperBoundMap = #map2}> ({
+      ^bb0(%arg4: index, %arg5: f32):
+        %3 = "affine.load"(%arg1, %arg3, %arg4) <{map = #map}> : (memref<256x512xf32>, index, index) -> f32
+        %4 = "arith.minimumf"(%arg5, %3) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+        "affine.yield"(%4) : (f32) -> ()
+      }) : (f32) -> f32
+      "affine.store"(%2, %arg2, %arg3) <{map = #map3}> : (f32, memref<256xf32>, index) -> ()
+      "affine.yield"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["affine.for"]}> : (!transform.any_op) -> !transform.any_op
+      "transform.affine.super_vectorize"(%0) <{vector_sizes = array<i64: 128>, vectorize_reductions = true}> : (!transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_103 {
+            input: r#"func.func @conv2d(%arg0: tensor<2x10x10x5xf32>, %arg1: tensor<2x3x3x5xf32>, %arg2: tensor<1xf32>, %arg3: tensor<2x8x8x2xf32>) -> tensor<2x8x8x2xf32> {
+  %0 = linalg.conv_2d_nhwc_fhwc {dilations = dense<1> : tensor<2xi64>, strides = dense<1> : tensor<2xi64>} ins(%arg0, %arg1 : tensor<2x10x10x5xf32>, tensor<2x3x3x5xf32>) outs(%arg3 : tensor<2x8x8x2xf32>) -> tensor<2x8x8x2xf32>
+  return %0 : tensor<2x8x8x2xf32>
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg1: !transform.any_op {transform.readonly}) {
+    %0 = transform.structured.match ops{["linalg.conv_2d_nhwc_fhwc"]} in %arg1 : (!transform.any_op) -> !transform.any_op
+    %1 = transform.structured.winograd_conv2d %0 { fmr = 1: i32 } : (!transform.any_op) -> (!transform.any_op)
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @conv2d(%arg0: tensor<2x10x10x5xf32>, %arg1: tensor<2x3x3x5xf32>, %arg2: tensor<1xf32>, %arg3: tensor<2x8x8x2xf32>) -> tensor<2x8x8x2xf32> {
+    %0 = linalg.conv_2d_nhwc_fhwc {dilations = dense<1> : tensor<2xi64>, strides = dense<1> : tensor<2xi64>} ins(%arg0, %arg1 : tensor<2x10x10x5xf32>, tensor<2x3x3x5xf32>) outs(%arg3 : tensor<2x8x8x2xf32>) -> tensor<2x8x8x2xf32>
+    return %0 : tensor<2x8x8x2xf32>
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["linalg.conv_2d_nhwc_fhwc"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %1 = transform.structured.winograd_conv2d %0 {fmr = 1 : i32} : (!transform.any_op) -> !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> (d0, d1 + d4, d2 + d5, d6)>
+#map1 = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> (d3, d4, d5, d6)>
+#map2 = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> (d0, d1, d2, d3)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<2x10x10x5xf32>, tensor<2x3x3x5xf32>, tensor<1xf32>, tensor<2x8x8x2xf32>) -> tensor<2x8x8x2xf32>, sym_name = "conv2d"}> ({
+  ^bb0(%arg1: tensor<2x10x10x5xf32>, %arg2: tensor<2x3x3x5xf32>, %arg3: tensor<1xf32>, %arg4: tensor<2x8x8x2xf32>):
+    %2 = "linalg.conv_2d_nhwc_fhwc"(%arg1, %arg2, %arg4) <{dilations = dense<1> : tensor<2xi64>, operandSegmentSizes = array<i32: 2, 1>, strides = dense<1> : tensor<2xi64>}> ({
+    ^bb0(%arg5: f32, %arg6: f32, %arg7: f32):
+      %3 = "arith.mulf"(%arg5, %arg6) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %4 = "arith.addf"(%arg7, %3) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%4) : (f32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2]} : (tensor<2x10x10x5xf32>, tensor<2x3x3x5xf32>, tensor<2x8x8x2xf32>) -> tensor<2x8x8x2xf32>
+    "func.return"(%2) : (tensor<2x8x8x2xf32>) -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["linalg.conv_2d_nhwc_fhwc"]}> : (!transform.any_op) -> !transform.any_op
+      %1 = "transform.structured.winograd_conv2d"(%0) <{fmr = 1 : i32}> : (!transform.any_op) -> !transform.any_op
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_104 {
+            input: r#"func.func @func(%lb: index, %ub: index) {
+  scf.forall (%arg0, %arg1) in (%lb, %ub) {
+    %cst = arith.constant 0.0 : f32
+    %mr0 = memref.alloca() : memref<2x32xf32>
+    %mr1 = memref.alloca() : memref<2x32xf32>
+    memref.store %cst, %mr0[%arg0, %arg1] : memref<2x32xf32>
+    memref.store %cst, %mr1[%arg0, %arg1] : memref<2x32xf32>
+  }
+  return
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+    %alloca = transform.structured.match ops{["memref.alloca"]} in %arg0
+        : (!transform.any_op) -> !transform.op<"memref.alloca">
+    %get_global, %global = transform.memref.alloca_to_global %alloca
+          : (!transform.op<"memref.alloca">)
+            -> (!transform.any_op, !transform.any_op)
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @func(%arg0: index, %arg1: index) {
+    scf.forall (%arg2, %arg3) in (%arg0, %arg1) {
+      %cst = arith.constant 0.000000e+00 : f32
+      %alloca = memref.alloca() : memref<2x32xf32>
+      %alloca_0 = memref.alloca() : memref<2x32xf32>
+      memref.store %cst, %alloca[%arg2, %arg3] : memref<2x32xf32>
+      memref.store %cst, %alloca_0[%arg2, %arg3] : memref<2x32xf32>
+    }
+    return
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["memref.alloca"]} in %arg0 : (!transform.any_op) -> !transform.op<"memref.alloca">
+      %getGlobal, %global = transform.memref.alloca_to_global %0 : (!transform.op<"memref.alloca">) -> (!transform.any_op, !transform.any_op)
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index, index) -> (), sym_name = "func"}> ({
+  ^bb0(%arg1: index, %arg2: index):
+    "scf.forall"(%arg1, %arg2) <{operandSegmentSizes = array<i32: 0, 2, 0, 0>, staticLowerBound = array<i64: 0, 0>, staticStep = array<i64: 1, 1>, staticUpperBound = array<i64: -9223372036854775808, -9223372036854775808>}> ({
+    ^bb0(%arg3: index, %arg4: index):
+      %2 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+      %3 = "memref.alloca"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<2x32xf32>
+      %4 = "memref.alloca"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<2x32xf32>
+      "memref.store"(%2, %3, %arg3, %arg4) : (f32, memref<2x32xf32>, index, index) -> ()
+      "memref.store"(%2, %4, %arg3, %arg4) : (f32, memref<2x32xf32>, index, index) -> ()
+      "scf.forall.in_parallel"() ({
+      ^bb0:
+      }) : () -> ()
+    }) : (index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["memref.alloca"]}> : (!transform.any_op) -> !transform.op<"memref.alloca">
+      %1:2 = "transform.memref.alloca_to_global"(%0) : (!transform.op<"memref.alloca">) -> (!transform.any_op, !transform.any_op)
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_105 {
+            input: r#"func.func @make_alloca_loop_independent_static(%step: index) {
+  %cst = arith.constant 5.5 : f32
+  %c0 = arith.constant 0 : index
+  %ub = arith.constant 128 : index
+  scf.for %i = %c0 to %ub step %step {
+    %sz = affine.apply affine_map<(d0)[s0] -> (-d0 + s0)>(%i)[%ub]
+
+    %alloc = memref.alloca(%sz) : memref<?xf32>
+
+    memref.store %cst, %alloc[%c0] : memref<?xf32>
+
+    %dim = memref.dim %alloc, %c0 : memref<?xf32>
+    vector.print %dim : index
+  }
+  return
+}
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg1: !transform.any_op {transform.readonly}) {
+    %0 = transform.structured.match ops{["memref.alloca"]} in %arg1 : (!transform.any_op) -> !transform.any_op
+    %1 = transform.memref.make_loop_independent %0 {num_loops = 1} : (!transform.any_op) -> !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"#map = affine_map<(d0)[s0] -> (-d0 + s0)>
+module {
+  func.func @make_alloca_loop_independent_static(%arg0: index) {
+    %cst = arith.constant 5.500000e+00 : f32
+    %c0 = arith.constant 0 : index
+    %c128 = arith.constant 128 : index
+    scf.for %arg1 = %c0 to %c128 step %arg0 {
+      %0 = affine.apply #map(%arg1)[%c128]
+      %alloca = memref.alloca(%0) : memref<?xf32>
+      memref.store %cst, %alloca[%c0] : memref<?xf32>
+      %dim = memref.dim %alloca, %c0 : memref<?xf32>
+      vector.print %dim : index
+    }
+    return
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["memref.alloca"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %1 = transform.memref.make_loop_independent %0 {num_loops = 1 : i64} : (!transform.any_op) -> !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0)[s0] -> (-d0 + s0)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (index) -> (), sym_name = "make_alloca_loop_independent_static"}> ({
+  ^bb0(%arg1: index):
+    %2 = "arith.constant"() <{value = 5.500000e+00 : f32}> : () -> f32
+    %3 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %4 = "arith.constant"() <{value = 128 : index}> : () -> index
+    "scf.for"(%3, %4, %arg1) ({
+    ^bb0(%arg2: index):
+      %5 = "affine.apply"(%arg2, %4) <{map = #map}> : (index, index) -> index
+      %6 = "memref.alloca"(%5) <{operandSegmentSizes = array<i32: 1, 0>}> : (index) -> memref<?xf32>
+      "memref.store"(%2, %6, %3) : (f32, memref<?xf32>, index) -> ()
+      %7 = "memref.dim"(%6, %3) : (memref<?xf32>, index) -> index
+      "vector.print"(%7) <{punctuation = #vector.punctuation<newline>}> : (index) -> ()
+      "scf.yield"() : () -> ()
+    }) : (index, index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["memref.alloca"]}> : (!transform.any_op) -> !transform.any_op
+      %1 = "transform.memref.make_loop_independent"(%0) <{num_loops = 1 : i64}> : (!transform.any_op) -> !transform.any_op
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_106 {
+            input: r#"func.func @async_depth_2_peeled(%global: memref<?xf32>) {
+  %c0 = arith.constant 0 : index
+  %c98 = arith.constant 98 : index
+  %c100 = arith.constant 100 : index
+  %c4 = arith.constant 4 : index
+  %shared = memref.alloc(%c100) : memref<?xf32, #gpu.address_space<workgroup>>
+  %c0f = arith.constant 0.0 : f32
+  scf.for %i = %c0 to %c98 step %c4 {
+    %c96 = arith.constant 96 : index
+    %cond = arith.cmpi slt, %i, %c96 : index
+    %c2 = arith.constant 2 : index
+    %read_size = arith.select %cond, %c4, %c2 : index
+    %token = nvgpu.device_async_copy %global[%i], %shared[%i], 4, %read_size
+      : memref<?xf32> to memref<?xf32, #gpu.address_space<workgroup>>
+    nvgpu.device_async_wait %token
+  }
+  return
+}
+
+
+!t = !transform.any_op
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg0: !t {transform.readonly}) {
+    %loop = transform.structured.match ops{["scf.for"]} in %arg0 : (!t) -> !t
+    transform.nvgpu.pipeline_shared_memory_copies failures(propagate) %loop { depth = 2, peel_epilogue } : (!t) -> !t
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @async_depth_2_peeled(%arg0: memref<?xf32>) {
+    %c0 = arith.constant 0 : index
+    %c98 = arith.constant 98 : index
+    %c100 = arith.constant 100 : index
+    %c4 = arith.constant 4 : index
+    %alloc = memref.alloc(%c100) : memref<?xf32, #gpu.address_space<workgroup>>
+    %cst = arith.constant 0.000000e+00 : f32
+    scf.for %arg1 = %c0 to %c98 step %c4 {
+      %c96 = arith.constant 96 : index
+      %0 = arith.cmpi slt, %arg1, %c96 : index
+      %c2 = arith.constant 2 : index
+      %1 = arith.select %0, %c4, %c2 : index
+      %2 = nvgpu.device_async_copy %arg0[%arg1], %alloc[%arg1], 4, %1 : memref<?xf32> to memref<?xf32, #gpu.address_space<workgroup>>
+      nvgpu.device_async_wait %2
+    }
+    return
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["scf.for"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %1 = transform.nvgpu.pipeline_shared_memory_copies failures(propagate) %0 {depth = 2 : i64, peel_epilogue} : (!transform.any_op) -> !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<?xf32>) -> (), sym_name = "async_depth_2_peeled"}> ({
+  ^bb0(%arg1: memref<?xf32>):
+    %2 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %3 = "arith.constant"() <{value = 98 : index}> : () -> index
+    %4 = "arith.constant"() <{value = 100 : index}> : () -> index
+    %5 = "arith.constant"() <{value = 4 : index}> : () -> index
+    %6 = "memref.alloc"(%4) <{operandSegmentSizes = array<i32: 1, 0>}> : (index) -> memref<?xf32, #gpu.address_space<workgroup>>
+    %7 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+    "scf.for"(%2, %3, %5) ({
+    ^bb0(%arg2: index):
+      %8 = "arith.constant"() <{value = 96 : index}> : () -> index
+      %9 = "arith.cmpi"(%arg2, %8) <{predicate = 2 : i64}> : (index, index) -> i1
+      %10 = "arith.constant"() <{value = 2 : index}> : () -> index
+      %11 = "arith.select"(%9, %5, %10) : (i1, index, index) -> index
+      %12 = "nvgpu.device_async_copy"(%6, %arg2, %arg1, %arg2, %11) <{dstElements = 4 : index, operandSegmentSizes = array<i32: 1, 1, 1, 1, 1>}> : (memref<?xf32, #gpu.address_space<workgroup>>, index, memref<?xf32>, index, index) -> !nvgpu.device.async.token
+      "nvgpu.device_async_wait"(%12) : (!nvgpu.device.async.token) -> ()
+      "scf.yield"() : () -> ()
+    }) : (index, index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["scf.for"]}> : (!transform.any_op) -> !transform.any_op
+      %1 = "transform.nvgpu.pipeline_shared_memory_copies"(%0) <{depth = 2 : i64, failure_propagation_mode = 1 : i32, peel_epilogue}> : (!transform.any_op) -> !transform.any_op
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_107 {
+            input: r#"memref.global "private" @bufferLhsGlobal : memref<64x32xf32, #gpu.address_space<workgroup>>
+memref.global "private" @bufferRhsGlobal : memref<8x32xf32, #gpu.address_space<workgroup>>
+
+func.func @main() {
+  %c1 = arith.constant 1 : index
+  %c128 = arith.constant 128 : index
+
+  %0 = gpu.wait async
+  %memref, %asyncToken = gpu.alloc async [%0] () : memref<64x32xf32>
+  %memref_1, %asyncToken_2 = gpu.alloc async [%0] () : memref<8x32xf32>
+
+  gpu.launch blocks(%bx, %by, %bz) in (%grid_x = %c1, %grid_y = %c1, %grid_z = %c1)
+            threads(%tx, %ty, %tz) in (%block_x = %c128, %block_y = %c1, %block_z = %c1) {
+    %out = memref.get_global @bufferLhsGlobal : memref<64x32xf32, #gpu.address_space<workgroup>>
+    %out_1 = memref.get_global @bufferRhsGlobal : memref<8x32xf32, #gpu.address_space<workgroup>>
+
+    //
+    //
+    //
+    //
+    //
+    //
+
+    /// Both copies are matched and end up in the same async group.
+    linalg.copy ins(%memref: memref<64x32xf32>) outs(%out: memref<64x32xf32, #gpu.address_space<workgroup>>)
+    linalg.copy ins(%memref_1: memref<8x32xf32>) outs(%out_1: memref<8x32xf32, #gpu.address_space<workgroup>>)
+
+    gpu.terminator
+  }
+
+  return
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg1: !transform.any_op {transform.readonly}) {
+    %copy = transform.structured.match ops{["linalg.copy"]} in %arg1
+      : (!transform.any_op) -> !transform.any_op
+    transform.nvgpu.rewrite_copy_as_tma %copy  : (!transform.any_op) -> ()
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  memref.global "private" @bufferLhsGlobal : memref<64x32xf32, #gpu.address_space<workgroup>>
+  memref.global "private" @bufferRhsGlobal : memref<8x32xf32, #gpu.address_space<workgroup>>
+  func.func @main() {
+    %c1 = arith.constant 1 : index
+    %c128 = arith.constant 128 : index
+    %0 = gpu.wait async
+    %memref, %asyncToken = gpu.alloc async [%0] () : memref<64x32xf32>
+    %memref_0, %asyncToken_1 = gpu.alloc async [%0] () : memref<8x32xf32>
+    gpu.launch blocks(%arg0, %arg1, %arg2) in (%arg6 = %c1, %arg7 = %c1, %arg8 = %c1) threads(%arg3, %arg4, %arg5) in (%arg9 = %c128, %arg10 = %c1, %arg11 = %c1) {
+      %1 = memref.get_global @bufferLhsGlobal : memref<64x32xf32, #gpu.address_space<workgroup>>
+      %2 = memref.get_global @bufferRhsGlobal : memref<8x32xf32, #gpu.address_space<workgroup>>
+      linalg.copy ins(%memref : memref<64x32xf32>) outs(%1 : memref<64x32xf32, #gpu.address_space<workgroup>>)
+      linalg.copy ins(%memref_0 : memref<8x32xf32>) outs(%2 : memref<8x32xf32, #gpu.address_space<workgroup>>)
+      gpu.terminator
+    }
+    return
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["linalg.copy"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      transform.nvgpu.rewrite_copy_as_tma %0 : (!transform.any_op) -> ()
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "memref.global"() <{sym_name = "bufferLhsGlobal", sym_visibility = "private", type = memref<64x32xf32, #gpu.address_space<workgroup>>}> : () -> ()
+  "memref.global"() <{sym_name = "bufferRhsGlobal", sym_visibility = "private", type = memref<8x32xf32, #gpu.address_space<workgroup>>}> : () -> ()
+  "func.func"() <{function_type = () -> (), sym_name = "main"}> ({
+    %1 = "arith.constant"() <{value = 1 : index}> : () -> index
+    %2 = "arith.constant"() <{value = 128 : index}> : () -> index
+    %3 = "gpu.wait"() : () -> !gpu.async.token
+    %4:2 = "gpu.alloc"(%3) <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (!gpu.async.token) -> (memref<64x32xf32>, !gpu.async.token)
+    %5:2 = "gpu.alloc"(%3) <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (!gpu.async.token) -> (memref<8x32xf32>, !gpu.async.token)
+    "gpu.launch"(%1, %1, %1, %2, %1, %1) <{operandSegmentSizes = array<i32: 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0>}> ({
+    ^bb0(%arg1: index, %arg2: index, %arg3: index, %arg4: index, %arg5: index, %arg6: index, %arg7: index, %arg8: index, %arg9: index, %arg10: index, %arg11: index, %arg12: index):
+      %6 = "memref.get_global"() <{name = @bufferLhsGlobal}> : () -> memref<64x32xf32, #gpu.address_space<workgroup>>
+      %7 = "memref.get_global"() <{name = @bufferRhsGlobal}> : () -> memref<8x32xf32, #gpu.address_space<workgroup>>
+      "linalg.copy"(%4#0, %6) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+      ^bb0(%arg15: f32, %arg16: f32):
+        "linalg.yield"(%arg15) : (f32) -> ()
+      }) : (memref<64x32xf32>, memref<64x32xf32, #gpu.address_space<workgroup>>) -> ()
+      "linalg.copy"(%5#0, %7) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+      ^bb0(%arg13: f32, %arg14: f32):
+        "linalg.yield"(%arg13) : (f32) -> ()
+      }) : (memref<8x32xf32>, memref<8x32xf32, #gpu.address_space<workgroup>>) -> ()
+      "gpu.terminator"() : () -> ()
+    }) : (index, index, index, index, index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["linalg.copy"]}> : (!transform.any_op) -> !transform.any_op
+      "transform.nvgpu.rewrite_copy_as_tma"(%0) : (!transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_108 {
+            input: r#"func.func @conv_2d_nhwc_fhwc_f64(%input: tensor<1x4x4x6xf64>, %filter: tensor<8x2x2x6xf64>, %init: tensor<1x2x2x8xf64>) -> tensor<1x2x2x8xf64> {
+  %0 = linalg.conv_2d_nhwc_fhwc {dilations = dense<1> : tensor<2xi64>,
+                                              strides = dense<2> : tensor<2xi64>}
+     ins (%input, %filter: tensor<1x4x4x6xf64>, tensor<8x2x2x6xf64>)
+    outs (%init: tensor<1x2x2x8xf64>) -> tensor<1x2x2x8xf64>
+  return %0 : tensor<1x2x2x8xf64>
+}
+
+func.func @conv_2d_nhwc_fhwc_f32(%input: tensor<1x4x4x6xf32>, %filter: tensor<8x2x2x6xf32>, %init: tensor<1x2x2x8xf32>) -> tensor<1x2x2x8xf32> {
+  %0 = linalg.conv_2d_nhwc_fhwc {dilations = dense<1> : tensor<2xi64>,
+                                              strides = dense<2> : tensor<2xi64>}
+     ins (%input, %filter: tensor<1x4x4x6xf32>, tensor<8x2x2x6xf32>)
+    outs (%init: tensor<1x2x2x8xf32>) -> tensor<1x2x2x8xf32>
+  return %0 : tensor<1x2x2x8xf32>
+}
+
+func.func @conv_2d_nhwc_fhwc_f16(%input: tensor<1x4x4x6xf16>, %filter: tensor<8x2x2x6xf16>, %init: tensor<1x2x2x8xf16>) -> tensor<1x2x2x8xf16> {
+  %0 = linalg.conv_2d_nhwc_fhwc {dilations = dense<1> : tensor<2xi64>,
+                                              strides = dense<2> : tensor<2xi64>}
+     ins (%input, %filter: tensor<1x4x4x6xf16>, tensor<8x2x2x6xf16>)
+    outs (%init: tensor<1x2x2x8xf16>) -> tensor<1x2x2x8xf16>
+  return %0 : tensor<1x2x2x8xf16>
+}
+
+func.func @conv_2d_nhwc_fhwc_b16(%input: tensor<1x4x4x6xbf16>, %filter: tensor<8x2x2x6xbf16>, %init: tensor<1x2x2x8xbf16>) -> tensor<1x2x2x8xbf16> {
+  %0 = linalg.conv_2d_nhwc_fhwc {dilations = dense<1> : tensor<2xi64>,
+                                              strides = dense<2> : tensor<2xi64>}
+     ins (%input, %filter: tensor<1x4x4x6xbf16>, tensor<8x2x2x6xbf16>)
+    outs (%init: tensor<1x2x2x8xbf16>) -> tensor<1x2x2x8xbf16>
+  return %0 : tensor<1x2x2x8xbf16>
+}
+
+func.func @conv_2d_nhwc_fhwc_i64(%input: tensor<1x4x4x6xi64>, %filter: tensor<8x2x2x6xi64>, %init: tensor<1x2x2x8xi64>) -> tensor<1x2x2x8xi64> {
+  %0 = linalg.conv_2d_nhwc_fhwc {dilations = dense<1> : tensor<2xi64>,
+                                              strides = dense<2> : tensor<2xi64>}
+     ins (%input, %filter: tensor<1x4x4x6xi64>, tensor<8x2x2x6xi64>)
+    outs (%init: tensor<1x2x2x8xi64>) -> tensor<1x2x2x8xi64>
+  return %0 : tensor<1x2x2x8xi64>
+}
+
+func.func @conv_2d_nhwc_fhwc_i32(%input: tensor<1x4x4x6xi32>, %filter: tensor<8x2x2x6xi32>, %init: tensor<1x2x2x8xi32>) -> tensor<1x2x2x8xi32> {
+  %0 = linalg.conv_2d_nhwc_fhwc {dilations = dense<1> : tensor<2xi64>,
+                                              strides = dense<2> : tensor<2xi64>}
+     ins (%input, %filter: tensor<1x4x4x6xi32>, tensor<8x2x2x6xi32>)
+    outs (%init: tensor<1x2x2x8xi32>) -> tensor<1x2x2x8xi32>
+  return %0 : tensor<1x2x2x8xi32>
+}
+
+func.func @conv_2d_nhwc_fhwc_i16(%input: tensor<1x4x4x6xi16>, %filter: tensor<8x2x2x6xi16>, %init: tensor<1x2x2x8xi16>) -> tensor<1x2x2x8xi16> {
+  %0 = linalg.conv_2d_nhwc_fhwc {dilations = dense<1> : tensor<2xi64>,
+                                              strides = dense<2> : tensor<2xi64>}
+     ins (%input, %filter: tensor<1x4x4x6xi16>, tensor<8x2x2x6xi16>)
+    outs (%init: tensor<1x2x2x8xi16>) -> tensor<1x2x2x8xi16>
+  return %0 : tensor<1x2x2x8xi16>
+}
+
+func.func @conv_2d_nhwc_fhwc_i8(%input: tensor<1x4x4x6xi8>, %filter: tensor<8x2x2x6xi8>, %init: tensor<1x2x2x8xi8>) -> tensor<1x2x2x8xi8> {
+  %0 = linalg.conv_2d_nhwc_fhwc {dilations = dense<1> : tensor<2xi64>,
+                                              strides = dense<2> : tensor<2xi64>}
+     ins (%input, %filter: tensor<1x4x4x6xi8>, tensor<8x2x2x6xi8>)
+    outs (%init: tensor<1x2x2x8xi8>) -> tensor<1x2x2x8xi8>
+  return %0 : tensor<1x2x2x8xi8>
+}
+
+  func.func @conv_2d_nhwc_fhwc_q(%input: tensor<1x4x4x6xf32>, %filter: tensor<8x2x2x6xf32>, %init: tensor<1x2x2x8xf32>, %a: i32, %b: i32) -> tensor<1x2x2x8xf32> {
+  %0 = linalg.conv_2d_nhwc_fhwc_q {dilations = dense<1> : tensor<2xi64>,
+                                              strides = dense<2> : tensor<2xi64>}
+     ins (%input, %filter, %a, %b: tensor<1x4x4x6xf32>, tensor<8x2x2x6xf32>, i32, i32)
+    outs (%init: tensor<1x2x2x8xf32>) -> tensor<1x2x2x8xf32>
+  return %0 : tensor<1x2x2x8xf32>
+}
+
+func.func @conv_2d_nhwc_fhwc_f32_unit_stride(%input: tensor<1x4x4x6xf32>, %filter: tensor<8x2x2x6xf32>, %init: tensor<1x3x3x8xf32>) -> tensor<1x3x3x8xf32> {
+  %0 = linalg.conv_2d_nhwc_fhwc {dilations = dense<1> : tensor<2xi64>,
+                                              strides = dense<1> : tensor<2xi64>}
+     ins (%input, %filter: tensor<1x4x4x6xf32>, tensor<8x2x2x6xf32>)
+    outs (%init: tensor<1x3x3x8xf32>) -> tensor<1x3x3x8xf32>
+  return %0 : tensor<1x3x3x8xf32>
+}
+
+func.func @conv_2d_nhwc_fhwc_f32_2_dialation(%input: tensor<1x4x4x6xf32>, %filter: tensor<8x2x2x6xf32>, %init: tensor<1x2x2x8xf32>) -> tensor<1x2x2x8xf32> {
+  %0 = linalg.conv_2d_nhwc_fhwc {dilations = dense<2> : tensor<2xi64>,
+                                              strides = dense<1> : tensor<2xi64>}
+     ins (%input, %filter: tensor<1x4x4x6xf32>, tensor<8x2x2x6xf32>)
+    outs (%init: tensor<1x2x2x8xf32>) -> tensor<1x2x2x8xf32>
+  return %0 : tensor<1x2x2x8xf32>
+}
+
+func.func @conv_2d_nhwc_fhwc_memref(%input: memref<1x4x4x6xf32>, %filter: memref<8x2x2x6xf32>, %init: memref<1x2x2x8xf32>) -> memref<1x2x2x8xf32> {
+  linalg.conv_2d_nhwc_fhwc {dilations = dense<1> : tensor<2xi64>,
+                            strides = dense<2> : tensor<2xi64>}
+     ins (%input, %filter: memref<1x4x4x6xf32>, memref<8x2x2x6xf32>)
+    outs (%init: memref<1x2x2x8xf32>)
+  return %init : memref<1x2x2x8xf32>
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg1: !transform.any_op {transform.readonly}) {
+    %0 = transform.structured.match ops{["linalg.conv_2d_nhwc_fhwc", "linalg.conv_2d_nhwc_fhwc_q"]} in %arg1 : (!transform.any_op) -> !transform.any_op
+    %1 = transform.structured.transpose_conv2d %0 : (!transform.any_op) -> (!transform.any_op)
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @conv_2d_nhwc_fhwc_f64(%arg0: tensor<1x4x4x6xf64>, %arg1: tensor<8x2x2x6xf64>, %arg2: tensor<1x2x2x8xf64>) -> tensor<1x2x2x8xf64> {
+    %0 = linalg.conv_2d_nhwc_fhwc {dilations = dense<1> : tensor<2xi64>, strides = dense<2> : tensor<2xi64>} ins(%arg0, %arg1 : tensor<1x4x4x6xf64>, tensor<8x2x2x6xf64>) outs(%arg2 : tensor<1x2x2x8xf64>) -> tensor<1x2x2x8xf64>
+    return %0 : tensor<1x2x2x8xf64>
+  }
+  func.func @conv_2d_nhwc_fhwc_f32(%arg0: tensor<1x4x4x6xf32>, %arg1: tensor<8x2x2x6xf32>, %arg2: tensor<1x2x2x8xf32>) -> tensor<1x2x2x8xf32> {
+    %0 = linalg.conv_2d_nhwc_fhwc {dilations = dense<1> : tensor<2xi64>, strides = dense<2> : tensor<2xi64>} ins(%arg0, %arg1 : tensor<1x4x4x6xf32>, tensor<8x2x2x6xf32>) outs(%arg2 : tensor<1x2x2x8xf32>) -> tensor<1x2x2x8xf32>
+    return %0 : tensor<1x2x2x8xf32>
+  }
+  func.func @conv_2d_nhwc_fhwc_f16(%arg0: tensor<1x4x4x6xf16>, %arg1: tensor<8x2x2x6xf16>, %arg2: tensor<1x2x2x8xf16>) -> tensor<1x2x2x8xf16> {
+    %0 = linalg.conv_2d_nhwc_fhwc {dilations = dense<1> : tensor<2xi64>, strides = dense<2> : tensor<2xi64>} ins(%arg0, %arg1 : tensor<1x4x4x6xf16>, tensor<8x2x2x6xf16>) outs(%arg2 : tensor<1x2x2x8xf16>) -> tensor<1x2x2x8xf16>
+    return %0 : tensor<1x2x2x8xf16>
+  }
+  func.func @conv_2d_nhwc_fhwc_b16(%arg0: tensor<1x4x4x6xbf16>, %arg1: tensor<8x2x2x6xbf16>, %arg2: tensor<1x2x2x8xbf16>) -> tensor<1x2x2x8xbf16> {
+    %0 = linalg.conv_2d_nhwc_fhwc {dilations = dense<1> : tensor<2xi64>, strides = dense<2> : tensor<2xi64>} ins(%arg0, %arg1 : tensor<1x4x4x6xbf16>, tensor<8x2x2x6xbf16>) outs(%arg2 : tensor<1x2x2x8xbf16>) -> tensor<1x2x2x8xbf16>
+    return %0 : tensor<1x2x2x8xbf16>
+  }
+  func.func @conv_2d_nhwc_fhwc_i64(%arg0: tensor<1x4x4x6xi64>, %arg1: tensor<8x2x2x6xi64>, %arg2: tensor<1x2x2x8xi64>) -> tensor<1x2x2x8xi64> {
+    %0 = linalg.conv_2d_nhwc_fhwc {dilations = dense<1> : tensor<2xi64>, strides = dense<2> : tensor<2xi64>} ins(%arg0, %arg1 : tensor<1x4x4x6xi64>, tensor<8x2x2x6xi64>) outs(%arg2 : tensor<1x2x2x8xi64>) -> tensor<1x2x2x8xi64>
+    return %0 : tensor<1x2x2x8xi64>
+  }
+  func.func @conv_2d_nhwc_fhwc_i32(%arg0: tensor<1x4x4x6xi32>, %arg1: tensor<8x2x2x6xi32>, %arg2: tensor<1x2x2x8xi32>) -> tensor<1x2x2x8xi32> {
+    %0 = linalg.conv_2d_nhwc_fhwc {dilations = dense<1> : tensor<2xi64>, strides = dense<2> : tensor<2xi64>} ins(%arg0, %arg1 : tensor<1x4x4x6xi32>, tensor<8x2x2x6xi32>) outs(%arg2 : tensor<1x2x2x8xi32>) -> tensor<1x2x2x8xi32>
+    return %0 : tensor<1x2x2x8xi32>
+  }
+  func.func @conv_2d_nhwc_fhwc_i16(%arg0: tensor<1x4x4x6xi16>, %arg1: tensor<8x2x2x6xi16>, %arg2: tensor<1x2x2x8xi16>) -> tensor<1x2x2x8xi16> {
+    %0 = linalg.conv_2d_nhwc_fhwc {dilations = dense<1> : tensor<2xi64>, strides = dense<2> : tensor<2xi64>} ins(%arg0, %arg1 : tensor<1x4x4x6xi16>, tensor<8x2x2x6xi16>) outs(%arg2 : tensor<1x2x2x8xi16>) -> tensor<1x2x2x8xi16>
+    return %0 : tensor<1x2x2x8xi16>
+  }
+  func.func @conv_2d_nhwc_fhwc_i8(%arg0: tensor<1x4x4x6xi8>, %arg1: tensor<8x2x2x6xi8>, %arg2: tensor<1x2x2x8xi8>) -> tensor<1x2x2x8xi8> {
+    %0 = linalg.conv_2d_nhwc_fhwc {dilations = dense<1> : tensor<2xi64>, strides = dense<2> : tensor<2xi64>} ins(%arg0, %arg1 : tensor<1x4x4x6xi8>, tensor<8x2x2x6xi8>) outs(%arg2 : tensor<1x2x2x8xi8>) -> tensor<1x2x2x8xi8>
+    return %0 : tensor<1x2x2x8xi8>
+  }
+  func.func @conv_2d_nhwc_fhwc_q(%arg0: tensor<1x4x4x6xf32>, %arg1: tensor<8x2x2x6xf32>, %arg2: tensor<1x2x2x8xf32>, %arg3: i32, %arg4: i32) -> tensor<1x2x2x8xf32> {
+    %0 = linalg.conv_2d_nhwc_fhwc_q {dilations = dense<1> : tensor<2xi64>, strides = dense<2> : tensor<2xi64>} ins(%arg0, %arg1, %arg3, %arg4 : tensor<1x4x4x6xf32>, tensor<8x2x2x6xf32>, i32, i32) outs(%arg2 : tensor<1x2x2x8xf32>) -> tensor<1x2x2x8xf32>
+    return %0 : tensor<1x2x2x8xf32>
+  }
+  func.func @conv_2d_nhwc_fhwc_f32_unit_stride(%arg0: tensor<1x4x4x6xf32>, %arg1: tensor<8x2x2x6xf32>, %arg2: tensor<1x3x3x8xf32>) -> tensor<1x3x3x8xf32> {
+    %0 = linalg.conv_2d_nhwc_fhwc {dilations = dense<1> : tensor<2xi64>, strides = dense<1> : tensor<2xi64>} ins(%arg0, %arg1 : tensor<1x4x4x6xf32>, tensor<8x2x2x6xf32>) outs(%arg2 : tensor<1x3x3x8xf32>) -> tensor<1x3x3x8xf32>
+    return %0 : tensor<1x3x3x8xf32>
+  }
+  func.func @conv_2d_nhwc_fhwc_f32_2_dialation(%arg0: tensor<1x4x4x6xf32>, %arg1: tensor<8x2x2x6xf32>, %arg2: tensor<1x2x2x8xf32>) -> tensor<1x2x2x8xf32> {
+    %0 = linalg.conv_2d_nhwc_fhwc {dilations = dense<2> : tensor<2xi64>, strides = dense<1> : tensor<2xi64>} ins(%arg0, %arg1 : tensor<1x4x4x6xf32>, tensor<8x2x2x6xf32>) outs(%arg2 : tensor<1x2x2x8xf32>) -> tensor<1x2x2x8xf32>
+    return %0 : tensor<1x2x2x8xf32>
+  }
+  func.func @conv_2d_nhwc_fhwc_memref(%arg0: memref<1x4x4x6xf32>, %arg1: memref<8x2x2x6xf32>, %arg2: memref<1x2x2x8xf32>) -> memref<1x2x2x8xf32> {
+    linalg.conv_2d_nhwc_fhwc {dilations = dense<1> : tensor<2xi64>, strides = dense<2> : tensor<2xi64>} ins(%arg0, %arg1 : memref<1x4x4x6xf32>, memref<8x2x2x6xf32>) outs(%arg2 : memref<1x2x2x8xf32>)
+    return %arg2 : memref<1x2x2x8xf32>
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["linalg.conv_2d_nhwc_fhwc", "linalg.conv_2d_nhwc_fhwc_q"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %1 = transform.structured.transpose_conv2d %0 : (!transform.any_op) -> !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> (d0, d1 * 2 + d4, d2 * 2 + d5, d6)>
+#map1 = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> (d3, d4, d5, d6)>
+#map2 = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> (d0, d1, d2, d3)>
+#map3 = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> ()>
+#map4 = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> (d0, d1 + d4, d2 + d5, d6)>
+#map5 = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> (d0, d1 + d4 * 2, d2 + d5 * 2, d6)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<1x4x4x6xf64>, tensor<8x2x2x6xf64>, tensor<1x2x2x8xf64>) -> tensor<1x2x2x8xf64>, sym_name = "conv_2d_nhwc_fhwc_f64"}> ({
+  ^bb0(%arg71: tensor<1x4x4x6xf64>, %arg72: tensor<8x2x2x6xf64>, %arg73: tensor<1x2x2x8xf64>):
+    %38 = "linalg.conv_2d_nhwc_fhwc"(%arg71, %arg72, %arg73) <{dilations = dense<1> : tensor<2xi64>, operandSegmentSizes = array<i32: 2, 1>, strides = dense<2> : tensor<2xi64>}> ({
+    ^bb0(%arg74: f64, %arg75: f64, %arg76: f64):
+      %39 = "arith.mulf"(%arg74, %arg75) <{fastmath = #arith.fastmath<none>}> : (f64, f64) -> f64
+      %40 = "arith.addf"(%arg76, %39) <{fastmath = #arith.fastmath<none>}> : (f64, f64) -> f64
+      "linalg.yield"(%40) : (f64) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2]} : (tensor<1x4x4x6xf64>, tensor<8x2x2x6xf64>, tensor<1x2x2x8xf64>) -> tensor<1x2x2x8xf64>
+    "func.return"(%38) : (tensor<1x2x2x8xf64>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<1x4x4x6xf32>, tensor<8x2x2x6xf32>, tensor<1x2x2x8xf32>) -> tensor<1x2x2x8xf32>, sym_name = "conv_2d_nhwc_fhwc_f32"}> ({
+  ^bb0(%arg65: tensor<1x4x4x6xf32>, %arg66: tensor<8x2x2x6xf32>, %arg67: tensor<1x2x2x8xf32>):
+    %35 = "linalg.conv_2d_nhwc_fhwc"(%arg65, %arg66, %arg67) <{dilations = dense<1> : tensor<2xi64>, operandSegmentSizes = array<i32: 2, 1>, strides = dense<2> : tensor<2xi64>}> ({
+    ^bb0(%arg68: f32, %arg69: f32, %arg70: f32):
+      %36 = "arith.mulf"(%arg68, %arg69) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %37 = "arith.addf"(%arg70, %36) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%37) : (f32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2]} : (tensor<1x4x4x6xf32>, tensor<8x2x2x6xf32>, tensor<1x2x2x8xf32>) -> tensor<1x2x2x8xf32>
+    "func.return"(%35) : (tensor<1x2x2x8xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<1x4x4x6xf16>, tensor<8x2x2x6xf16>, tensor<1x2x2x8xf16>) -> tensor<1x2x2x8xf16>, sym_name = "conv_2d_nhwc_fhwc_f16"}> ({
+  ^bb0(%arg59: tensor<1x4x4x6xf16>, %arg60: tensor<8x2x2x6xf16>, %arg61: tensor<1x2x2x8xf16>):
+    %32 = "linalg.conv_2d_nhwc_fhwc"(%arg59, %arg60, %arg61) <{dilations = dense<1> : tensor<2xi64>, operandSegmentSizes = array<i32: 2, 1>, strides = dense<2> : tensor<2xi64>}> ({
+    ^bb0(%arg62: f16, %arg63: f16, %arg64: f16):
+      %33 = "arith.mulf"(%arg62, %arg63) <{fastmath = #arith.fastmath<none>}> : (f16, f16) -> f16
+      %34 = "arith.addf"(%arg64, %33) <{fastmath = #arith.fastmath<none>}> : (f16, f16) -> f16
+      "linalg.yield"(%34) : (f16) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2]} : (tensor<1x4x4x6xf16>, tensor<8x2x2x6xf16>, tensor<1x2x2x8xf16>) -> tensor<1x2x2x8xf16>
+    "func.return"(%32) : (tensor<1x2x2x8xf16>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<1x4x4x6xbf16>, tensor<8x2x2x6xbf16>, tensor<1x2x2x8xbf16>) -> tensor<1x2x2x8xbf16>, sym_name = "conv_2d_nhwc_fhwc_b16"}> ({
+  ^bb0(%arg53: tensor<1x4x4x6xbf16>, %arg54: tensor<8x2x2x6xbf16>, %arg55: tensor<1x2x2x8xbf16>):
+    %29 = "linalg.conv_2d_nhwc_fhwc"(%arg53, %arg54, %arg55) <{dilations = dense<1> : tensor<2xi64>, operandSegmentSizes = array<i32: 2, 1>, strides = dense<2> : tensor<2xi64>}> ({
+    ^bb0(%arg56: bf16, %arg57: bf16, %arg58: bf16):
+      %30 = "arith.mulf"(%arg56, %arg57) <{fastmath = #arith.fastmath<none>}> : (bf16, bf16) -> bf16
+      %31 = "arith.addf"(%arg58, %30) <{fastmath = #arith.fastmath<none>}> : (bf16, bf16) -> bf16
+      "linalg.yield"(%31) : (bf16) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2]} : (tensor<1x4x4x6xbf16>, tensor<8x2x2x6xbf16>, tensor<1x2x2x8xbf16>) -> tensor<1x2x2x8xbf16>
+    "func.return"(%29) : (tensor<1x2x2x8xbf16>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<1x4x4x6xi64>, tensor<8x2x2x6xi64>, tensor<1x2x2x8xi64>) -> tensor<1x2x2x8xi64>, sym_name = "conv_2d_nhwc_fhwc_i64"}> ({
+  ^bb0(%arg47: tensor<1x4x4x6xi64>, %arg48: tensor<8x2x2x6xi64>, %arg49: tensor<1x2x2x8xi64>):
+    %26 = "linalg.conv_2d_nhwc_fhwc"(%arg47, %arg48, %arg49) <{dilations = dense<1> : tensor<2xi64>, operandSegmentSizes = array<i32: 2, 1>, strides = dense<2> : tensor<2xi64>}> ({
+    ^bb0(%arg50: i64, %arg51: i64, %arg52: i64):
+      %27 = "arith.muli"(%arg50, %arg51) <{overflowFlags = #arith.overflow<none>}> : (i64, i64) -> i64
+      %28 = "arith.addi"(%arg52, %27) <{overflowFlags = #arith.overflow<none>}> : (i64, i64) -> i64
+      "linalg.yield"(%28) : (i64) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2]} : (tensor<1x4x4x6xi64>, tensor<8x2x2x6xi64>, tensor<1x2x2x8xi64>) -> tensor<1x2x2x8xi64>
+    "func.return"(%26) : (tensor<1x2x2x8xi64>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<1x4x4x6xi32>, tensor<8x2x2x6xi32>, tensor<1x2x2x8xi32>) -> tensor<1x2x2x8xi32>, sym_name = "conv_2d_nhwc_fhwc_i32"}> ({
+  ^bb0(%arg41: tensor<1x4x4x6xi32>, %arg42: tensor<8x2x2x6xi32>, %arg43: tensor<1x2x2x8xi32>):
+    %23 = "linalg.conv_2d_nhwc_fhwc"(%arg41, %arg42, %arg43) <{dilations = dense<1> : tensor<2xi64>, operandSegmentSizes = array<i32: 2, 1>, strides = dense<2> : tensor<2xi64>}> ({
+    ^bb0(%arg44: i32, %arg45: i32, %arg46: i32):
+      %24 = "arith.muli"(%arg44, %arg45) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      %25 = "arith.addi"(%arg46, %24) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      "linalg.yield"(%25) : (i32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2]} : (tensor<1x4x4x6xi32>, tensor<8x2x2x6xi32>, tensor<1x2x2x8xi32>) -> tensor<1x2x2x8xi32>
+    "func.return"(%23) : (tensor<1x2x2x8xi32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<1x4x4x6xi16>, tensor<8x2x2x6xi16>, tensor<1x2x2x8xi16>) -> tensor<1x2x2x8xi16>, sym_name = "conv_2d_nhwc_fhwc_i16"}> ({
+  ^bb0(%arg35: tensor<1x4x4x6xi16>, %arg36: tensor<8x2x2x6xi16>, %arg37: tensor<1x2x2x8xi16>):
+    %20 = "linalg.conv_2d_nhwc_fhwc"(%arg35, %arg36, %arg37) <{dilations = dense<1> : tensor<2xi64>, operandSegmentSizes = array<i32: 2, 1>, strides = dense<2> : tensor<2xi64>}> ({
+    ^bb0(%arg38: i16, %arg39: i16, %arg40: i16):
+      %21 = "arith.muli"(%arg38, %arg39) <{overflowFlags = #arith.overflow<none>}> : (i16, i16) -> i16
+      %22 = "arith.addi"(%arg40, %21) <{overflowFlags = #arith.overflow<none>}> : (i16, i16) -> i16
+      "linalg.yield"(%22) : (i16) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2]} : (tensor<1x4x4x6xi16>, tensor<8x2x2x6xi16>, tensor<1x2x2x8xi16>) -> tensor<1x2x2x8xi16>
+    "func.return"(%20) : (tensor<1x2x2x8xi16>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<1x4x4x6xi8>, tensor<8x2x2x6xi8>, tensor<1x2x2x8xi8>) -> tensor<1x2x2x8xi8>, sym_name = "conv_2d_nhwc_fhwc_i8"}> ({
+  ^bb0(%arg29: tensor<1x4x4x6xi8>, %arg30: tensor<8x2x2x6xi8>, %arg31: tensor<1x2x2x8xi8>):
+    %17 = "linalg.conv_2d_nhwc_fhwc"(%arg29, %arg30, %arg31) <{dilations = dense<1> : tensor<2xi64>, operandSegmentSizes = array<i32: 2, 1>, strides = dense<2> : tensor<2xi64>}> ({
+    ^bb0(%arg32: i8, %arg33: i8, %arg34: i8):
+      %18 = "arith.muli"(%arg32, %arg33) <{overflowFlags = #arith.overflow<none>}> : (i8, i8) -> i8
+      %19 = "arith.addi"(%arg34, %18) <{overflowFlags = #arith.overflow<none>}> : (i8, i8) -> i8
+      "linalg.yield"(%19) : (i8) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2]} : (tensor<1x4x4x6xi8>, tensor<8x2x2x6xi8>, tensor<1x2x2x8xi8>) -> tensor<1x2x2x8xi8>
+    "func.return"(%17) : (tensor<1x2x2x8xi8>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<1x4x4x6xf32>, tensor<8x2x2x6xf32>, tensor<1x2x2x8xf32>, i32, i32) -> tensor<1x2x2x8xf32>, sym_name = "conv_2d_nhwc_fhwc_q"}> ({
+  ^bb0(%arg19: tensor<1x4x4x6xf32>, %arg20: tensor<8x2x2x6xf32>, %arg21: tensor<1x2x2x8xf32>, %arg22: i32, %arg23: i32):
+    %10 = "linalg.conv_2d_nhwc_fhwc_q"(%arg19, %arg20, %arg22, %arg23, %arg21) <{dilations = dense<1> : tensor<2xi64>, operandSegmentSizes = array<i32: 4, 1>, strides = dense<2> : tensor<2xi64>}> ({
+    ^bb0(%arg24: f32, %arg25: f32, %arg26: i32, %arg27: i32, %arg28: f32):
+      %11 = "arith.sitofp"(%arg26) : (i32) -> f32
+      %12 = "arith.subf"(%arg24, %11) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %13 = "arith.sitofp"(%arg27) : (i32) -> f32
+      %14 = "arith.subf"(%arg25, %13) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %15 = "arith.mulf"(%12, %14) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %16 = "arith.addf"(%arg28, %15) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%16) : (f32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map3, #map3, #map2]} : (tensor<1x4x4x6xf32>, tensor<8x2x2x6xf32>, i32, i32, tensor<1x2x2x8xf32>) -> tensor<1x2x2x8xf32>
+    "func.return"(%10) : (tensor<1x2x2x8xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<1x4x4x6xf32>, tensor<8x2x2x6xf32>, tensor<1x3x3x8xf32>) -> tensor<1x3x3x8xf32>, sym_name = "conv_2d_nhwc_fhwc_f32_unit_stride"}> ({
+  ^bb0(%arg13: tensor<1x4x4x6xf32>, %arg14: tensor<8x2x2x6xf32>, %arg15: tensor<1x3x3x8xf32>):
+    %7 = "linalg.conv_2d_nhwc_fhwc"(%arg13, %arg14, %arg15) <{dilations = dense<1> : tensor<2xi64>, operandSegmentSizes = array<i32: 2, 1>, strides = dense<1> : tensor<2xi64>}> ({
+    ^bb0(%arg16: f32, %arg17: f32, %arg18: f32):
+      %8 = "arith.mulf"(%arg16, %arg17) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %9 = "arith.addf"(%arg18, %8) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%9) : (f32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map4, #map1, #map2]} : (tensor<1x4x4x6xf32>, tensor<8x2x2x6xf32>, tensor<1x3x3x8xf32>) -> tensor<1x3x3x8xf32>
+    "func.return"(%7) : (tensor<1x3x3x8xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<1x4x4x6xf32>, tensor<8x2x2x6xf32>, tensor<1x2x2x8xf32>) -> tensor<1x2x2x8xf32>, sym_name = "conv_2d_nhwc_fhwc_f32_2_dialation"}> ({
+  ^bb0(%arg7: tensor<1x4x4x6xf32>, %arg8: tensor<8x2x2x6xf32>, %arg9: tensor<1x2x2x8xf32>):
+    %4 = "linalg.conv_2d_nhwc_fhwc"(%arg7, %arg8, %arg9) <{dilations = dense<2> : tensor<2xi64>, operandSegmentSizes = array<i32: 2, 1>, strides = dense<1> : tensor<2xi64>}> ({
+    ^bb0(%arg10: f32, %arg11: f32, %arg12: f32):
+      %5 = "arith.mulf"(%arg10, %arg11) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %6 = "arith.addf"(%arg12, %5) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%6) : (f32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map5, #map1, #map2]} : (tensor<1x4x4x6xf32>, tensor<8x2x2x6xf32>, tensor<1x2x2x8xf32>) -> tensor<1x2x2x8xf32>
+    "func.return"(%4) : (tensor<1x2x2x8xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (memref<1x4x4x6xf32>, memref<8x2x2x6xf32>, memref<1x2x2x8xf32>) -> memref<1x2x2x8xf32>, sym_name = "conv_2d_nhwc_fhwc_memref"}> ({
+  ^bb0(%arg1: memref<1x4x4x6xf32>, %arg2: memref<8x2x2x6xf32>, %arg3: memref<1x2x2x8xf32>):
+    "linalg.conv_2d_nhwc_fhwc"(%arg1, %arg2, %arg3) <{dilations = dense<1> : tensor<2xi64>, operandSegmentSizes = array<i32: 2, 1>, strides = dense<2> : tensor<2xi64>}> ({
+    ^bb0(%arg4: f32, %arg5: f32, %arg6: f32):
+      %2 = "arith.mulf"(%arg4, %arg5) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %3 = "arith.addf"(%arg6, %2) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%3) : (f32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2]} : (memref<1x4x4x6xf32>, memref<8x2x2x6xf32>, memref<1x2x2x8xf32>) -> ()
+    "func.return"(%arg3) : (memref<1x2x2x8xf32>) -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["linalg.conv_2d_nhwc_fhwc", "linalg.conv_2d_nhwc_fhwc_q"]}> : (!transform.any_op) -> !transform.any_op
+      %1 = "transform.structured.transpose_conv2d"(%0) : (!transform.any_op) -> !transform.any_op
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_109 {
+            input: r#"func.func private @func_with_duplicate_args(%arg0: memref<1xi8, 1>, %arg1: memref<2xi8, 1>, %arg2: memref<1xi8, 1>) {
+  %c0 = arith.constant 0 : index
+  %view = memref.view %arg0[%c0][] : memref<1xi8, 1> to memref<1xi8, 1>
+  %view0 = memref.view %arg1[%c0][] : memref<2xi8, 1> to memref<2xi8, 1>
+  %view1 = memref.view %arg2[%c0][] : memref<1xi8, 1> to memref<1xi8, 1>
+  return
+}
+
+func.func @func_with_duplicate_args_caller(%arg0: memref<1xi8, 1>, %arg1: memref<2xi8, 1>) {
+  call @func_with_duplicate_args(%arg0, %arg1, %arg0) : (memref<1xi8, 1>, memref<2xi8, 1>, memref<1xi8, 1>) -> ()
+  return
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%module: !transform.any_op) {
+    transform.func.deduplicate_func_args @func_with_duplicate_args at %module : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func private @func_with_duplicate_args(%arg0: memref<1xi8, 1>, %arg1: memref<2xi8, 1>, %arg2: memref<1xi8, 1>) {
+    %c0 = arith.constant 0 : index
+    %view = memref.view %arg0[%c0][] : memref<1xi8, 1> to memref<1xi8, 1>
+    %view_0 = memref.view %arg1[%c0][] : memref<2xi8, 1> to memref<2xi8, 1>
+    %view_1 = memref.view %arg2[%c0][] : memref<1xi8, 1> to memref<1xi8, 1>
+    return
+  }
+  func.func @func_with_duplicate_args_caller(%arg0: memref<1xi8, 1>, %arg1: memref<2xi8, 1>) {
+    call @func_with_duplicate_args(%arg0, %arg1, %arg0) : (memref<1xi8, 1>, memref<2xi8, 1>, memref<1xi8, 1>) -> ()
+    return
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op) {
+      %transformed_module, %transformed_function = transform.func.deduplicate_func_args @func_with_duplicate_args at %arg0 : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<1xi8, 1>, memref<2xi8, 1>, memref<1xi8, 1>) -> (), sym_name = "func_with_duplicate_args", sym_visibility = "private"}> ({
+  ^bb0(%arg3: memref<1xi8, 1>, %arg4: memref<2xi8, 1>, %arg5: memref<1xi8, 1>):
+    %1 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %2 = "memref.view"(%arg3, %1) : (memref<1xi8, 1>, index) -> memref<1xi8, 1>
+    %3 = "memref.view"(%arg4, %1) : (memref<2xi8, 1>, index) -> memref<2xi8, 1>
+    %4 = "memref.view"(%arg5, %1) : (memref<1xi8, 1>, index) -> memref<1xi8, 1>
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (memref<1xi8, 1>, memref<2xi8, 1>) -> (), sym_name = "func_with_duplicate_args_caller"}> ({
+  ^bb0(%arg1: memref<1xi8, 1>, %arg2: memref<2xi8, 1>):
+    "func.call"(%arg1, %arg2, %arg1) <{callee = @func_with_duplicate_args}> : (memref<1xi8, 1>, memref<2xi8, 1>, memref<1xi8, 1>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0:2 = "transform.func.deduplicate_func_args"(%arg0) <{function_name = @func_with_duplicate_args}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

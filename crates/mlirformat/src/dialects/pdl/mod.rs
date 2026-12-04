@@ -150,5 +150,307 @@ mod tests {
 
 "#,
         }
+        accept pdl_dialect_cover_0 {
+            input: r#"func.func @foo(%arg0: index) {
+  %0 = arith.addi %arg0, %arg0 : index
+  return
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%root: !transform.any_op) {
+    transform.with_pdl_patterns %root : !transform.any_op {
+    ^bb0(%arg0: !transform.any_op):
+      pdl.pattern @addi : benefit(1) {
+        %0 = pdl.operands
+        %1 = pdl.types
+        %2 = pdl.operation "arith.addi"(%0 : !pdl.range<value>) -> (%1 : !pdl.range<type>)
+        pdl.rewrite %2 with "transform.dialect"
+      }
+
+      transform.sequence %arg0 : !transform.any_op failures(propagate) {
+      ^bb0(%arg1: !transform.any_op):
+        %0 = pdl_match @addi in %arg1 : (!transform.any_op) -> !transform.any_op
+        %1 = pdl_match @addi in %arg1 : (!transform.any_op) -> !transform.any_op
+        %2 = merge_handles deduplicate %0, %1 : !transform.any_op
+        %3 = num_associations %2 : (!transform.any_op) -> !transform.param<i64>
+        transform.debug.emit_param_as_remark  %3 : !transform.param<i64>
+      }
+    }
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @foo(%arg0: index) {
+    %0 = arith.addi %arg0, %arg0 : index
+    return
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op) {
+      transform.with_pdl_patterns %arg0 : !transform.any_op {
+      ^bb0(%arg1: !transform.any_op):
+        pdl.pattern @addi : benefit(1) {
+          %0 = operands
+          %1 = types
+          %2 = operation "arith.addi"(%0 : !pdl.range<value>)  -> (%1 : !pdl.range<type>)
+          rewrite %2 with "transform.dialect"
+        }
+        sequence %arg1 : !transform.any_op failures(propagate) {
+        ^bb0(%arg2: !transform.any_op):
+          %0 = pdl_match @addi in %arg2 : (!transform.any_op) -> !transform.any_op
+          %1 = pdl_match @addi in %arg2 : (!transform.any_op) -> !transform.any_op
+          %2 = merge_handles deduplicate %0, %1 : !transform.any_op
+          %3 = num_associations %2 : (!transform.any_op) -> !transform.param<i64>
+          transform.debug.emit_param_as_remark %3 : !transform.param<i64>
+        }
+      }
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index) -> (), sym_name = "foo"}> ({
+  ^bb0(%arg3: index):
+    %7 = "arith.addi"(%arg3, %arg3) <{overflowFlags = #arith.overflow<none>}> : (index, index) -> index
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      "transform.with_pdl_patterns"(%arg0) ({
+      ^bb0(%arg1: !transform.any_op):
+        "pdl.pattern"() <{benefit = 1 : i16, sym_name = "addi"}> ({
+          %4 = "pdl.operands"() : () -> !pdl.range<value>
+          %5 = "pdl.types"() : () -> !pdl.range<type>
+          %6 = "pdl.operation"(%4, %5) <{attributeValueNames = [], opName = "arith.addi", operandSegmentSizes = array<i32: 1, 0, 1>}> : (!pdl.range<value>, !pdl.range<type>) -> !pdl.operation
+          "pdl.rewrite"(%6) <{name = "transform.dialect", operandSegmentSizes = array<i32: 1, 0>}> ({
+          }) : (!pdl.operation) -> ()
+        }) : () -> ()
+        "transform.sequence"(%arg1) <{failure_propagation_mode = 1 : i32, operandSegmentSizes = array<i32: 1, 0>}> ({
+        ^bb0(%arg2: !transform.any_op):
+          %0 = "transform.pdl_match"(%arg2) <{pattern_name = @addi}> : (!transform.any_op) -> !transform.any_op
+          %1 = "transform.pdl_match"(%arg2) <{pattern_name = @addi}> : (!transform.any_op) -> !transform.any_op
+          %2 = "transform.merge_handles"(%0, %1) <{deduplicate}> : (!transform.any_op, !transform.any_op) -> !transform.any_op
+          %3 = "transform.num_associations"(%2) : (!transform.any_op) -> !transform.param<i64>
+          "transform.debug.emit_param_as_remark"(%3) : (!transform.param<i64>) -> ()
+          "transform.yield"() : () -> ()
+        }) : (!transform.any_op) -> ()
+      }) : (!transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept pdl_dialect_cover_1 {
+            input: r#"module @type_literal {
+
+  // Check the correct lowering of a type that hasn't been bound.
+  pdl.pattern : benefit(1) {
+    %type = type : i32
+    %types = types : [i32, i64]
+    pdl.apply_native_constraint "constraint"(%type, %types: !pdl.type, !pdl.range<type>)
+
+    %root = operation
+    rewrite %root with "rewriter"
+  }
+}
+"#,
+            custom: r#"module @type_literal {
+  pdl.pattern : benefit(1) {
+    %0 = type : i32
+    %1 = types : [i32, i64]
+    apply_native_constraint "constraint"(%0, %1 : !pdl.type, !pdl.range<type>)
+    %2 = operation 
+    rewrite %2 with "rewriter"
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() <{sym_name = "type_literal"}> ({
+  "pdl.pattern"() <{benefit = 1 : i16}> ({
+    %0 = "pdl.type"() <{constantType = i32}> : () -> !pdl.type
+    %1 = "pdl.types"() <{constantTypes = [i32, i64]}> : () -> !pdl.range<type>
+    "pdl.apply_native_constraint"(%0, %1) <{isNegated = false, name = "constraint"}> : (!pdl.type, !pdl.range<type>) -> ()
+    %2 = "pdl.operation"() <{attributeValueNames = [], operandSegmentSizes = array<i32: 0, 0, 0>}> : () -> !pdl.operation
+    "pdl.rewrite"(%2) <{name = "rewriter", operandSegmentSizes = array<i32: 1, 0>}> ({
+    }) : (!pdl.operation) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept pdl_dialect_cover_2 {
+            input: r#"module @variadic_results_at {
+  // Check the correct lowering when using selected results of an operation
+  // and passing it them as an operand to another operation.
+
+  pdl.pattern @variadic_results_at : benefit(1) {
+    %type = type
+    %types = types
+    %val = operand
+    %op = operation -> (%types, %type : !pdl.range<type>, !pdl.type)
+    %vals = results 0 of %op -> !pdl.range<value>
+    %root1 = operation(%vals, %val : !pdl.range<value>, !pdl.value)
+    %root2 = operation(%val, %vals : !pdl.value, !pdl.range<value>)
+    rewrite with "rewriter"(%root1, %root2 : !pdl.operation, !pdl.operation)
+  }
+}
+"#,
+            custom: r#"module @variadic_results_at {
+  pdl.pattern @variadic_results_at : benefit(1) {
+    %0 = type
+    %1 = types
+    %2 = operand
+    %3 = operation  -> (%1, %0 : !pdl.range<type>, !pdl.type)
+    %4 = results 0 of %3  -> !pdl.range<value>
+    %5 = operation(%4, %2 : !pdl.range<value>, !pdl.value) 
+    %6 = operation(%2, %4 : !pdl.value, !pdl.range<value>) 
+    rewrite with "rewriter"(%5, %6 : !pdl.operation, !pdl.operation)
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() <{sym_name = "variadic_results_at"}> ({
+  "pdl.pattern"() <{benefit = 1 : i16, sym_name = "variadic_results_at"}> ({
+    %0 = "pdl.type"() : () -> !pdl.type
+    %1 = "pdl.types"() : () -> !pdl.range<type>
+    %2 = "pdl.operand"() : () -> !pdl.value
+    %3 = "pdl.operation"(%1, %0) <{attributeValueNames = [], operandSegmentSizes = array<i32: 0, 0, 2>}> : (!pdl.range<type>, !pdl.type) -> !pdl.operation
+    %4 = "pdl.results"(%3) <{index = 0 : i32}> : (!pdl.operation) -> !pdl.range<value>
+    %5 = "pdl.operation"(%4, %2) <{attributeValueNames = [], operandSegmentSizes = array<i32: 2, 0, 0>}> : (!pdl.range<value>, !pdl.value) -> !pdl.operation
+    %6 = "pdl.operation"(%2, %4) <{attributeValueNames = [], operandSegmentSizes = array<i32: 2, 0, 0>}> : (!pdl.value, !pdl.range<value>) -> !pdl.operation
+    "pdl.rewrite"(%5, %6) <{name = "rewriter", operandSegmentSizes = array<i32: 0, 2>}> ({
+    }) : (!pdl.operation, !pdl.operation) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept pdl_dialect_cover_3 {
+            input: r#"module @range_op {
+  pdl.pattern : benefit(1) {
+    %operand = pdl.operand
+    %root = operation "foo.op"(%operand : !pdl.value)
+    rewrite %root {
+      %emptyRange = pdl.range : !pdl.range<value>
+      %range = pdl.range %operand, %emptyRange : !pdl.value, !pdl.range<value>
+    }
+  }
+}
+"#,
+            custom: r#"module @range_op {
+  pdl.pattern : benefit(1) {
+    %0 = operand
+    %1 = operation "foo.op"(%0 : !pdl.value) 
+    rewrite %1 {
+      %2 = range : !pdl.range<value>
+      %3 = range %0, %2 : !pdl.value, !pdl.range<value> 
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() <{sym_name = "range_op"}> ({
+  "pdl.pattern"() <{benefit = 1 : i16}> ({
+    %0 = "pdl.operand"() : () -> !pdl.value
+    %1 = "pdl.operation"(%0) <{attributeValueNames = [], opName = "foo.op", operandSegmentSizes = array<i32: 1, 0, 0>}> : (!pdl.value) -> !pdl.operation
+    "pdl.rewrite"(%1) <{operandSegmentSizes = array<i32: 1, 0>}> ({
+      %2 = "pdl.range"() : () -> !pdl.range<value>
+      %3 = "pdl.range"(%0, %2) : (!pdl.value, !pdl.range<value>) -> !pdl.range<value>
+    }) : (!pdl.operation) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept pdl_dialect_cover_4 {
+            input: r#"pdl.pattern @operations : benefit(1) {
+  // Operation with attributes and results.
+  %attribute = attribute
+  %type = type
+  %op0 = operation {"attr" = %attribute} -> (%type : !pdl.type)
+  %op0_result = pdl.result 0 of %op0
+
+  // Operation with input.
+  %input = operand
+  %root = operation(%op0_result, %input : !pdl.value, !pdl.value)
+  rewrite %root with "rewriter"
+}
+"#,
+            custom: r#"module {
+  pdl.pattern @operations : benefit(1) {
+    %0 = attribute
+    %1 = type
+    %2 = operation  {"attr" = %0} -> (%1 : !pdl.type)
+    %3 = result 0 of %2
+    %4 = operand
+    %5 = operation(%3, %4 : !pdl.value, !pdl.value) 
+    rewrite %5 with "rewriter"
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "pdl.pattern"() <{benefit = 1 : i16, sym_name = "operations"}> ({
+    %0 = "pdl.attribute"() : () -> !pdl.attribute
+    %1 = "pdl.type"() : () -> !pdl.type
+    %2 = "pdl.operation"(%0, %1) <{attributeValueNames = ["attr"], operandSegmentSizes = array<i32: 0, 1, 1>}> : (!pdl.attribute, !pdl.type) -> !pdl.operation
+    %3 = "pdl.result"(%2) <{index = 0 : i32}> : (!pdl.operation) -> !pdl.value
+    %4 = "pdl.operand"() : () -> !pdl.value
+    %5 = "pdl.operation"(%3, %4) <{attributeValueNames = [], operandSegmentSizes = array<i32: 2, 0, 0>}> : (!pdl.value, !pdl.value) -> !pdl.operation
+    "pdl.rewrite"(%5) <{name = "rewriter", operandSegmentSizes = array<i32: 1, 0>}> ({
+    }) : (!pdl.operation) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept pdl_dialect_cover_5 {
+            input: r#"// Check that the result type of an operation within a rewrite can be inferred
+// from a pdl.replace.
+pdl.pattern @infer_type_from_operation_replace : benefit(1) {
+  %type1 = type : i32
+  %type2 = type
+  %root = operation -> (%type1, %type2 : !pdl.type, !pdl.type)
+  rewrite %root {
+    %type3 = type
+    %newOp = operation "foo.op" -> (%type1, %type3 : !pdl.type, !pdl.type)
+    replace %root with %newOp
+  }
+}
+"#,
+            custom: r#"module {
+  pdl.pattern @infer_type_from_operation_replace : benefit(1) {
+    %0 = type : i32
+    %1 = type
+    %2 = operation  -> (%0, %1 : !pdl.type, !pdl.type)
+    rewrite %2 {
+      %3 = type
+      %4 = operation "foo.op"  -> (%0, %3 : !pdl.type, !pdl.type)
+      replace %2 with %4
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "pdl.pattern"() <{benefit = 1 : i16, sym_name = "infer_type_from_operation_replace"}> ({
+    %0 = "pdl.type"() <{constantType = i32}> : () -> !pdl.type
+    %1 = "pdl.type"() : () -> !pdl.type
+    %2 = "pdl.operation"(%0, %1) <{attributeValueNames = [], operandSegmentSizes = array<i32: 0, 0, 2>}> : (!pdl.type, !pdl.type) -> !pdl.operation
+    "pdl.rewrite"(%2) <{operandSegmentSizes = array<i32: 1, 0>}> ({
+      %3 = "pdl.type"() : () -> !pdl.type
+      %4 = "pdl.operation"(%0, %3) <{attributeValueNames = [], opName = "foo.op", operandSegmentSizes = array<i32: 0, 0, 2>}> : (!pdl.type, !pdl.type) -> !pdl.operation
+      "pdl.replace"(%2, %4) <{operandSegmentSizes = array<i32: 1, 1, 0>}> : (!pdl.operation, !pdl.operation) -> ()
+    }) : (!pdl.operation) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

@@ -25,3 +25,28 @@ pub use module::*;
     ops = [ModuleOp, UnrealizedConversionCast]
 )]
 pub struct BuiltinDialect;
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept builtin_dialect_cover_0 {
+            input: r#"// The reduction passes are currently restricted to 'builtin.module'.
+
+func.func private @foo()
+"#,
+            custom: r#"module {
+  func.func private @foo()
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "foo", sym_visibility = "private"}> ({
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

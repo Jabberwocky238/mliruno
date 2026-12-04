@@ -938,5 +938,1383 @@ mod tests {
 
 "#,
         }
+        accept rocdl_dialect_cover_0 {
+            input: r#"llvm.func @rocdl.raw.buffer.f32(%rsrc : vector<4xi32>,
+                       %offset : i32, %soffset : i32,
+                       %aux : i32, %vdata1 : f32,
+                       %vdata2 : vector<2xf32>, %vdata4 : vector<4xf32>) {
+
+
+
+  %r1 = rocdl.raw.buffer.load %rsrc, %offset, %soffset, 0 : f32
+  %r2 = rocdl.raw.buffer.load %rsrc, %offset, %soffset, 0 : vector<2xf32>
+  %r4 = rocdl.raw.buffer.load %rsrc, %offset, %soffset, 0 : vector<4xf32>
+
+  rocdl.raw.buffer.store %vdata1, %rsrc, %offset, %soffset, 0 : f32
+  rocdl.raw.buffer.store %vdata2, %rsrc, %offset, %soffset, 0 : vector<2xf32>
+  rocdl.raw.buffer.store %vdata4, %rsrc, %offset, %offset, 0 : vector<4xf32>
+
+  %atomic_fadd = rocdl.raw.buffer.atomic.fadd %vdata1, %rsrc, %offset, %soffset, 0 : f32
+  %atomic_fmax = rocdl.raw.buffer.atomic.fmax %vdata1, %rsrc, %offset, %soffset, 0 : f32
+
+  llvm.return
+}
+
+
+llvm.func @rocdl.raw.buffer.i32(%rsrc : vector<4xi32>,
+                       %offset : i32, %soffset : i32,
+                       %aux : i32, %vdata1 : i32,
+                       %vdata2 : vector<2xi32>, %vdata4 : vector<4xi32>) {
+
+  %smax = rocdl.raw.buffer.atomic.smax %vdata1, %rsrc, %offset, %soffset, 0 : i32
+  %umin = rocdl.raw.buffer.atomic.umin %vdata1, %rsrc, %offset, %soffset, 0 : i32
+  %val = rocdl.raw.buffer.atomic.cmpswap(%vdata1, %vdata1, %rsrc, %offset, %soffset, 0) : i32, vector<4xi32>
+  llvm.return
+}
+
+llvm.func @rocdl_8bit_floats(%source: i32, %source_half: f16, %source_bfloat: bf16, %stoch: i32) -> i32 {
+  %c4 = llvm.mlir.constant(1.0 : f32) : f32
+  %v1 = rocdl.cvt.f32.bf8 %source[0] : f32
+  %v2 = rocdl.cvt.f32.fp8 %source[0] : f32
+  %v1_scaled = rocdl.cvt.scalef32.f32.bf8 %source[0], %c4 : f32
+  %v2_scaled = rocdl.cvt.scalef32.f32.fp8 %source[0], %c4 : f32
+  %v3_scaled = rocdl.cvt.scalef32.pk.f16.bf8 %source[false], %c4 : vector<2xf16>
+  %v4_scaled = rocdl.cvt.scalef32.pk.f16.fp8 %source[false], %c4 : vector<2xf16>
+  %v3_scaled_bf16 = rocdl.cvt.scalef32.pk.bf16.bf8 %source[false], %c4 : vector<2xbf16>
+  %v4_scaled_bf16 = rocdl.cvt.scalef32.pk.bf16.fp8 %source[false], %c4 : vector<2xbf16>
+  %v5 = rocdl.cvt.scalef32.f16.fp8 %source[0], %c4 -> %v3_scaled[false] : vector<2xf16>
+  %v6  = rocdl.cvt.scalef32.f16.bf8 %source[0], %c4 -> %v3_scaled[false] : vector<2xf16>
+  %source2 = rocdl.cvt.pk.bf8.f32 %v1, %v2 -> %source[false] : i32
+  %source3 = rocdl.cvt.pk.fp8.f32 %v1, %v2 -> %source2[false] : i32
+  %source2_ext = rocdl.cvt.pk.f32.bf8 %source[false] : vector<2xf32>
+  %source3_ext = rocdl.cvt.pk.f32.fp8 %source[false] : vector<2xf32>
+  %source4 = rocdl.cvt.sr.bf8.f32 %v1, %stoch -> %source3[2] : i32
+  %source5 = rocdl.cvt.sr.fp8.f32 %v2, %stoch -> %source4[3] : i32
+  %source5_scaled = rocdl.cvt.scalef32.sr.fp8.f32 %v2, %stoch, %c4 -> %source4[3] : i32
+  %source5_scaled_half = rocdl.cvt.scalef32.sr.fp8.f16 %source_half, %stoch, %c4 -> %source4[3] : i32
+  %source5_scaled_bfloat = rocdl.cvt.scalef32.sr.fp8.bf16 %source_bfloat, %stoch, %c4 -> %source4[3] : i32
+  %source6 = rocdl.cvt.sr.bf8.f32 %v1, %stoch -> %source3[3] : i32
+  %source6_scaled  = rocdl.cvt.scalef32.sr.bf8.f32 %v2, %stoch, %c4 -> %source3[3] : i32
+  %source6_scaled_half = rocdl.cvt.scalef32.sr.bf8.f16 %source_half, %stoch, %c4 -> %source3[3] : i32
+  %source6_scaled_bfloat =  rocdl.cvt.scalef32.sr.bf8.bf16 %source_bfloat, %stoch, %c4 -> %source3[3] : i32
+  %source7_scaled = rocdl.cvt.scalef32.pk.f32.fp8 %source[false], %c4 : vector<2xf32>
+  %source8_scaled = rocdl.cvt.scalef32.pk.f32.bf8 %source[false], %c4 : vector<2xf32>
+  llvm.return %source5 : i32
+}
+
+llvm.func @rocdl_8bit_packed_v2i16(%sourceA: f32, %sourceB: f32, %old: vector<2xi16>) -> vector<2xi16> {
+  %c0 = llvm.mlir.constant(1.0 : f32) : f32
+  %source_scaled = rocdl.cvt.scalef32.pk.fp8.f32 %sourceA, %sourceB, %c0 -> %old[false] : vector<2xi16>
+  %source2_scaled = rocdl.cvt.scalef32.pk.bf8.f32 %sourceA, %sourceB, %c0 -> %old[false] : vector<2xi16>
+  llvm.return %source_scaled : vector<2xi16>
+}
+
+llvm.func @rocdl_v2f16_v2i16(%source: vector<2xf16>, %source2: vector<2xbf16>, %old: vector<2xi16>) -> vector<2xi16> {
+  %c0 = llvm.mlir.constant(1.0 : f32) : f32
+  %source_scaled = rocdl.cvt.scalef32.pk.fp8.f16 %source, %c0 -> %old[false] : vector<2xi16>
+  %source2_scaled = rocdl.cvt.scalef32.pk.fp8.bf16 %source2, %c0 -> %old[false] : vector<2xi16>
+  %source3_scaled = rocdl.cvt.scalef32.pk.bf8.f16 %source, %c0 -> %old[false] : vector<2xi16>
+  %source4_scaled = rocdl.cvt.scalef32.pk.bf8.bf16 %source2, %c0 -> %old[false] : vector<2xi16>
+  llvm.return %source_scaled : vector<2xi16>
+}
+
+llvm.func @rocdl_6_bit_floats(
+    %v32f6: vector<6xi32>, %v16f32: vector<16xf32>, %v32f32: vector<32xf32>,
+    %v32f16: vector<32xf16>, %v32bf16: vector<32xbf16>, %seed: i32,
+    %scale: f32) {
+  %f32_to_bf6 = rocdl.cvt.scalef32.2xpk16.bf6.f32 %v16f32, %v16f32, %scale : vector<6xi32>
+  %f32_to_fp6 = rocdl.cvt.scalef32.2xpk16.fp6.f32 %v16f32, %v16f32, %scale : vector<6xi32>
+  %f16_to_bf6 = rocdl.cvt.scalef32.pk32.bf6.f16 %v32f16, %scale : vector<6xi32>
+  %f16_to_fp6 = rocdl.cvt.scalef32.pk32.fp6.f16 %v32f16, %scale : vector<6xi32>
+  %bf16_to_bf6 = rocdl.cvt.scalef32.pk32.bf6.bf16 %v32bf16, %scale : vector<6xi32>
+  %bf16_to_fp6 = rocdl.cvt.scalef32.pk32.fp6.bf16 %v32bf16, %scale : vector<6xi32>
+
+  %bf6_to_f32 = rocdl.cvt.scalef32.pk32.f32.bf6 %v32f6, %scale : vector<32xf32>
+  %fp6_to_f32 = rocdl.cvt.scalef32.pk32.f32.fp6 %v32f6, %scale : vector<32xf32>
+  %bf6_to_f16 = rocdl.cvt.scalef32.pk32.f16.bf6 %v32f6, %scale : vector<32xf16>
+  %fp6_to_f16 = rocdl.cvt.scalef32.pk32.f16.fp6 %v32f6, %scale : vector<32xf16>
+  %bf6_to_bf16 = rocdl.cvt.scalef32.pk32.bf16.bf6 %v32f6, %scale : vector<32xbf16>
+  %fp6_to_bf16 = rocdl.cvt.scalef32.pk32.bf16.fp6 %v32f6, %scale : vector<32xbf16>
+
+  %f32_to_bf6_sr = rocdl.cvt.scalef32.sr.pk32.bf6.f32 %v32f32, %seed, %scale : vector<6xi32>
+  %f32_to_fp6_sr = rocdl.cvt.scalef32.sr.pk32.fp6.f32 %v32f32, %seed, %scale : vector<6xi32>
+  %f16_to_bf6_sr = rocdl.cvt.scalef32.sr.pk32.bf6.f16 %v32f16, %seed, %scale : vector<6xi32>
+  %f16_to_fp6_sr = rocdl.cvt.scalef32.sr.pk32.fp6.f16 %v32f16, %seed, %scale : vector<6xi32>
+  %bf16_to_bf6_sr = rocdl.cvt.scalef32.sr.pk32.bf6.bf16 %v32bf16, %seed, %scale : vector<6xi32>
+  %bf16_to_fp6_sr = rocdl.cvt.scalef32.sr.pk32.fp6.bf16 %v32bf16, %seed, %scale : vector<6xi32>
+
+  llvm.return
+}
+
+llvm.func @rocdl_4_bit_floats(
+    %v8f4: i32, %f32: f32, %v2f32: vector<2xf32>, %v2f16: vector<2xf16>,
+    %v2bf16: vector<2xbf16>, %seed: i32, %scale: f32) {
+
+  %f32_to_fp4 = rocdl.cvt.scalef32.pk.fp4.f32 %f32, %f32, %scale -> %v8f4[0] : i32
+  %f16_to_fp4 = rocdl.cvt.scalef32.pk.fp4.f16 %v2f16, %scale -> %v8f4[1] : i32
+  %bf16_to_fp4 = rocdl.cvt.scalef32.pk.fp4.bf16 %v2bf16, %scale -> %v8f4[0] : i32
+
+  %fp4_to_f32 = rocdl.cvt.scalef32.pk.f32.fp4 %v8f4[0], %scale : vector<2xf32>
+  %fp4_to_f16 = rocdl.cvt.scalef32.pk.f16.fp4 %v8f4[1], %scale : vector<2xf16>
+  %fp4_to_bf16 = rocdl.cvt.scalef32.pk.bf16.fp4 %v8f4[0], %scale : vector<2xbf16>
+
+  %f32_to_fp4_sr = rocdl.cvt.scalef32.sr.pk.fp4.f32 %v2f32, %seed, %scale -> %v8f4[0] : i32
+  %f16_to_fp4_sr = rocdl.cvt.scalef32.sr.pk.fp4.f16 %v2f16, %seed, %scale -> %v8f4[1] : i32
+  %bf16_to_fp4_sr = rocdl.cvt.scalef32.sr.pk.fp4.bf16 %v2bf16, %seed, %scale -> %v8f4[0] : i32
+
+  llvm.return
+}
+
+llvm.func @rocdl.s.waitcnt() {
+  rocdl.s.waitcnt 0
+  llvm.return
+}
+
+llvm.func @rocdl.s.sleep() {
+  rocdl.s.sleep 0
+  llvm.return
+}
+
+llvm.func @rocdl.s.nop() {
+  rocdl.s.nop 0
+  llvm.return
+}
+
+llvm.func @rocdl.s.barrier() {
+  rocdl.s.barrier
+  llvm.return
+}
+
+llvm.func @rocdl.s.barrier.init(%ptr : !llvm.ptr<3>) {
+  rocdl.s.barrier.init %ptr member_cnt = 1 : !llvm.ptr<3>
+  llvm.return
+}
+
+llvm.func @rocdl.s.barrier.signal() {
+  rocdl.s.barrier.signal id = -1
+  llvm.return
+}
+
+llvm.func @rocdl.s.barrier.signal.var(%ptr : !llvm.ptr<3>) {
+  rocdl.s.barrier.signal.var %ptr member_cnt = 1 : !llvm.ptr<3>
+  llvm.return
+}
+
+llvm.func @rocdl.s.barrier.join(%ptr : !llvm.ptr<3>) {
+  rocdl.s.barrier.join %ptr : !llvm.ptr<3>
+  llvm.return
+}
+
+llvm.func @rocdl.s.barrier.leave() {
+  rocdl.s.barrier.leave id = 1
+  llvm.return
+}
+
+llvm.func @rocdl.s.barrier.wait() {
+  rocdl.s.barrier.wait id = -1
+  llvm.return
+}
+
+llvm.func @rocdl.s.barrier.signal.isfirst() {
+  %0 = rocdl.s.barrier.signal.isfirst id = 1 -> i1
+  llvm.return
+}
+
+llvm.func @rocdl.s.get.barrier.state() {
+  %0 = rocdl.s.get.barrier.state id = 1 -> i32
+  llvm.return
+}
+
+llvm.func @rocdl.s.get.named.barrier.state(%ptr : !llvm.ptr<3>) {
+  %0 = rocdl.s.get.named.barrier.state %ptr : !llvm.ptr<3> -> i32
+  llvm.return
+}
+
+llvm.func @rocdl.s.wakeup.barrier(%ptr : !llvm.ptr<3>) {
+  rocdl.s.wakeup.barrier %ptr : !llvm.ptr<3>
+  llvm.return
+}
+
+llvm.func @rocdl.s.wait.dscnt() {
+  rocdl.s.wait.dscnt 0
+  llvm.return
+}
+
+llvm.func @rocdl.s.wait.loadcnt() {
+  rocdl.s.wait.loadcnt 0
+  llvm.return
+}
+
+llvm.func @rocdl.s.wait.storecnt() {
+  rocdl.s.wait.storecnt 0
+  llvm.return
+}
+
+llvm.func @rocdl.s.wait.expcnt() {
+  rocdl.s.wait.expcnt 0
+  llvm.return
+}
+
+llvm.func @rocdl.s.wait.asynccnt() {
+  rocdl.s.wait.asynccnt 0
+  llvm.return
+}
+
+llvm.func @rocdl.s.wait.tensorcnt() {
+  rocdl.s.wait.tensorcnt 0
+  llvm.return
+}
+
+llvm.func @rocdl.asyncmark() {
+  rocdl.asyncmark
+  llvm.return
+}
+
+llvm.func @rocdl.wait.asyncmark() {
+  rocdl.wait.asyncmark 0
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @rocdl.raw.buffer.f32(%arg0: vector<4xi32>, %arg1: i32, %arg2: i32, %arg3: i32, %arg4: f32, %arg5: vector<2xf32>, %arg6: vector<4xf32>) {
+    %0 = rocdl.raw.buffer.load %arg0, %arg1, %arg2, 0 : f32
+    %1 = rocdl.raw.buffer.load %arg0, %arg1, %arg2, 0 : vector<2xf32>
+    %2 = rocdl.raw.buffer.load %arg0, %arg1, %arg2, 0 : vector<4xf32>
+    rocdl.raw.buffer.store %arg4, %arg0, %arg1, %arg2, 0 : f32
+    rocdl.raw.buffer.store %arg5, %arg0, %arg1, %arg2, 0 : vector<2xf32>
+    rocdl.raw.buffer.store %arg6, %arg0, %arg1, %arg1, 0 : vector<4xf32>
+    %3 = rocdl.raw.buffer.atomic.fadd %arg4, %arg0, %arg1, %arg2, 0 : f32
+    %4 = rocdl.raw.buffer.atomic.fmax %arg4, %arg0, %arg1, %arg2, 0 : f32
+    llvm.return
+  }
+  llvm.func @rocdl.raw.buffer.i32(%arg0: vector<4xi32>, %arg1: i32, %arg2: i32, %arg3: i32, %arg4: i32, %arg5: vector<2xi32>, %arg6: vector<4xi32>) {
+    %0 = rocdl.raw.buffer.atomic.smax %arg4, %arg0, %arg1, %arg2, 0 : i32
+    %1 = rocdl.raw.buffer.atomic.umin %arg4, %arg0, %arg1, %arg2, 0 : i32
+    %2 = rocdl.raw.buffer.atomic.cmpswap(%arg4, %arg4, %arg0, %arg1, %arg2, 0) : i32, vector<4xi32>
+    llvm.return
+  }
+  llvm.func @rocdl_8bit_floats(%arg0: i32, %arg1: f16, %arg2: bf16, %arg3: i32) -> i32 {
+    %0 = llvm.mlir.constant(1.000000e+00 : f32) : f32
+    %1 = rocdl.cvt.f32.bf8 %arg0[0] : f32
+    %2 = rocdl.cvt.f32.fp8 %arg0[0] : f32
+    %3 = rocdl.cvt.scalef32.f32.bf8 %arg0[0], %0 : f32
+    %4 = rocdl.cvt.scalef32.f32.fp8 %arg0[0], %0 : f32
+    %5 = rocdl.cvt.scalef32.pk.f16.bf8 %arg0[false], %0 : vector<2xf16>
+    %6 = rocdl.cvt.scalef32.pk.f16.fp8 %arg0[false], %0 : vector<2xf16>
+    %7 = rocdl.cvt.scalef32.pk.bf16.bf8 %arg0[false], %0 : vector<2xbf16>
+    %8 = rocdl.cvt.scalef32.pk.bf16.fp8 %arg0[false], %0 : vector<2xbf16>
+    %9 = rocdl.cvt.scalef32.f16.fp8 %arg0[0], %0 -> %5[false] : vector<2xf16>
+    %10 = rocdl.cvt.scalef32.f16.bf8 %arg0[0], %0 -> %5[false] : vector<2xf16>
+    %11 = rocdl.cvt.pk.bf8.f32 %1, %2 -> %arg0[false] : i32
+    %12 = rocdl.cvt.pk.fp8.f32 %1, %2 -> %11[false] : i32
+    %13 = rocdl.cvt.pk.f32.bf8 %arg0[false] : vector<2xf32>
+    %14 = rocdl.cvt.pk.f32.fp8 %arg0[false] : vector<2xf32>
+    %15 = rocdl.cvt.sr.bf8.f32 %1, %arg3 -> %12[2] : i32
+    %16 = rocdl.cvt.sr.fp8.f32 %2, %arg3 -> %15[3] : i32
+    %17 = rocdl.cvt.scalef32.sr.fp8.f32 %2, %arg3, %0 -> %15[3] : i32
+    %18 = rocdl.cvt.scalef32.sr.fp8.f16 %arg1, %arg3, %0 -> %15[3] : i32
+    %19 = rocdl.cvt.scalef32.sr.fp8.bf16 %arg2, %arg3, %0 -> %15[3] : i32
+    %20 = rocdl.cvt.sr.bf8.f32 %1, %arg3 -> %12[3] : i32
+    %21 = rocdl.cvt.scalef32.sr.bf8.f32 %2, %arg3, %0 -> %12[3] : i32
+    %22 = rocdl.cvt.scalef32.sr.bf8.f16 %arg1, %arg3, %0 -> %12[3] : i32
+    %23 = rocdl.cvt.scalef32.sr.bf8.bf16 %arg2, %arg3, %0 -> %12[3] : i32
+    %24 = rocdl.cvt.scalef32.pk.f32.fp8 %arg0[false], %0 : vector<2xf32>
+    %25 = rocdl.cvt.scalef32.pk.f32.bf8 %arg0[false], %0 : vector<2xf32>
+    llvm.return %16 : i32
+  }
+  llvm.func @rocdl_8bit_packed_v2i16(%arg0: f32, %arg1: f32, %arg2: vector<2xi16>) -> vector<2xi16> {
+    %0 = llvm.mlir.constant(1.000000e+00 : f32) : f32
+    %1 = rocdl.cvt.scalef32.pk.fp8.f32 %arg0, %arg1, %0 -> %arg2[false] : vector<2xi16>
+    %2 = rocdl.cvt.scalef32.pk.bf8.f32 %arg0, %arg1, %0 -> %arg2[false] : vector<2xi16>
+    llvm.return %1 : vector<2xi16>
+  }
+  llvm.func @rocdl_v2f16_v2i16(%arg0: vector<2xf16>, %arg1: vector<2xbf16>, %arg2: vector<2xi16>) -> vector<2xi16> {
+    %0 = llvm.mlir.constant(1.000000e+00 : f32) : f32
+    %1 = rocdl.cvt.scalef32.pk.fp8.f16 %arg0, %0 -> %arg2[false] : vector<2xi16>
+    %2 = rocdl.cvt.scalef32.pk.fp8.bf16 %arg1, %0 -> %arg2[false] : vector<2xi16>
+    %3 = rocdl.cvt.scalef32.pk.bf8.f16 %arg0, %0 -> %arg2[false] : vector<2xi16>
+    %4 = rocdl.cvt.scalef32.pk.bf8.bf16 %arg1, %0 -> %arg2[false] : vector<2xi16>
+    llvm.return %1 : vector<2xi16>
+  }
+  llvm.func @rocdl_6_bit_floats(%arg0: vector<6xi32>, %arg1: vector<16xf32>, %arg2: vector<32xf32>, %arg3: vector<32xf16>, %arg4: vector<32xbf16>, %arg5: i32, %arg6: f32) {
+    %0 = rocdl.cvt.scalef32.2xpk16.bf6.f32 %arg1, %arg1, %arg6 : vector<6xi32>
+    %1 = rocdl.cvt.scalef32.2xpk16.fp6.f32 %arg1, %arg1, %arg6 : vector<6xi32>
+    %2 = rocdl.cvt.scalef32.pk32.bf6.f16 %arg3, %arg6 : vector<6xi32>
+    %3 = rocdl.cvt.scalef32.pk32.fp6.f16 %arg3, %arg6 : vector<6xi32>
+    %4 = rocdl.cvt.scalef32.pk32.bf6.bf16 %arg4, %arg6 : vector<6xi32>
+    %5 = rocdl.cvt.scalef32.pk32.fp6.bf16 %arg4, %arg6 : vector<6xi32>
+    %6 = rocdl.cvt.scalef32.pk32.f32.bf6 %arg0, %arg6 : vector<32xf32>
+    %7 = rocdl.cvt.scalef32.pk32.f32.fp6 %arg0, %arg6 : vector<32xf32>
+    %8 = rocdl.cvt.scalef32.pk32.f16.bf6 %arg0, %arg6 : vector<32xf16>
+    %9 = rocdl.cvt.scalef32.pk32.f16.fp6 %arg0, %arg6 : vector<32xf16>
+    %10 = rocdl.cvt.scalef32.pk32.bf16.bf6 %arg0, %arg6 : vector<32xbf16>
+    %11 = rocdl.cvt.scalef32.pk32.bf16.fp6 %arg0, %arg6 : vector<32xbf16>
+    %12 = rocdl.cvt.scalef32.sr.pk32.bf6.f32 %arg2, %arg5, %arg6 : vector<6xi32>
+    %13 = rocdl.cvt.scalef32.sr.pk32.fp6.f32 %arg2, %arg5, %arg6 : vector<6xi32>
+    %14 = rocdl.cvt.scalef32.sr.pk32.bf6.f16 %arg3, %arg5, %arg6 : vector<6xi32>
+    %15 = rocdl.cvt.scalef32.sr.pk32.fp6.f16 %arg3, %arg5, %arg6 : vector<6xi32>
+    %16 = rocdl.cvt.scalef32.sr.pk32.bf6.bf16 %arg4, %arg5, %arg6 : vector<6xi32>
+    %17 = rocdl.cvt.scalef32.sr.pk32.fp6.bf16 %arg4, %arg5, %arg6 : vector<6xi32>
+    llvm.return
+  }
+  llvm.func @rocdl_4_bit_floats(%arg0: i32, %arg1: f32, %arg2: vector<2xf32>, %arg3: vector<2xf16>, %arg4: vector<2xbf16>, %arg5: i32, %arg6: f32) {
+    %0 = rocdl.cvt.scalef32.pk.fp4.f32 %arg1, %arg1, %arg6 -> %arg0[0] : i32
+    %1 = rocdl.cvt.scalef32.pk.fp4.f16 %arg3, %arg6 -> %arg0[1] : i32
+    %2 = rocdl.cvt.scalef32.pk.fp4.bf16 %arg4, %arg6 -> %arg0[0] : i32
+    %3 = rocdl.cvt.scalef32.pk.f32.fp4 %arg0[0], %arg6 : vector<2xf32>
+    %4 = rocdl.cvt.scalef32.pk.f16.fp4 %arg0[1], %arg6 : vector<2xf16>
+    %5 = rocdl.cvt.scalef32.pk.bf16.fp4 %arg0[0], %arg6 : vector<2xbf16>
+    %6 = rocdl.cvt.scalef32.sr.pk.fp4.f32 %arg2, %arg5, %arg6 -> %arg0[0] : i32
+    %7 = rocdl.cvt.scalef32.sr.pk.fp4.f16 %arg3, %arg5, %arg6 -> %arg0[1] : i32
+    %8 = rocdl.cvt.scalef32.sr.pk.fp4.bf16 %arg4, %arg5, %arg6 -> %arg0[0] : i32
+    llvm.return
+  }
+  llvm.func @rocdl.s.waitcnt() {
+    rocdl.s.waitcnt 0
+    llvm.return
+  }
+  llvm.func @rocdl.s.sleep() {
+    rocdl.s.sleep 0
+    llvm.return
+  }
+  llvm.func @rocdl.s.nop() {
+    rocdl.s.nop 0
+    llvm.return
+  }
+  llvm.func @rocdl.s.barrier() {
+    rocdl.s.barrier
+    llvm.return
+  }
+  llvm.func @rocdl.s.barrier.init(%arg0: !llvm.ptr<3>) {
+    rocdl.s.barrier.init %arg0 member_cnt = 1 : !llvm.ptr<3>
+    llvm.return
+  }
+  llvm.func @rocdl.s.barrier.signal() {
+    rocdl.s.barrier.signal id = -1
+    llvm.return
+  }
+  llvm.func @rocdl.s.barrier.signal.var(%arg0: !llvm.ptr<3>) {
+    rocdl.s.barrier.signal.var %arg0 member_cnt = 1 : !llvm.ptr<3>
+    llvm.return
+  }
+  llvm.func @rocdl.s.barrier.join(%arg0: !llvm.ptr<3>) {
+    rocdl.s.barrier.join %arg0 : !llvm.ptr<3>
+    llvm.return
+  }
+  llvm.func @rocdl.s.barrier.leave() {
+    rocdl.s.barrier.leave id = 1
+    llvm.return
+  }
+  llvm.func @rocdl.s.barrier.wait() {
+    rocdl.s.barrier.wait id = -1
+    llvm.return
+  }
+  llvm.func @rocdl.s.barrier.signal.isfirst() {
+    %0 = rocdl.s.barrier.signal.isfirst id = 1 -> i1
+    llvm.return
+  }
+  llvm.func @rocdl.s.get.barrier.state() {
+    %0 = rocdl.s.get.barrier.state id = 1 -> i32
+    llvm.return
+  }
+  llvm.func @rocdl.s.get.named.barrier.state(%arg0: !llvm.ptr<3>) {
+    %0 = rocdl.s.get.named.barrier.state %arg0 : !llvm.ptr<3> -> i32
+    llvm.return
+  }
+  llvm.func @rocdl.s.wakeup.barrier(%arg0: !llvm.ptr<3>) {
+    rocdl.s.wakeup.barrier %arg0 : !llvm.ptr<3>
+    llvm.return
+  }
+  llvm.func @rocdl.s.wait.dscnt() {
+    rocdl.s.wait.dscnt 0
+    llvm.return
+  }
+  llvm.func @rocdl.s.wait.loadcnt() {
+    rocdl.s.wait.loadcnt 0
+    llvm.return
+  }
+  llvm.func @rocdl.s.wait.storecnt() {
+    rocdl.s.wait.storecnt 0
+    llvm.return
+  }
+  llvm.func @rocdl.s.wait.expcnt() {
+    rocdl.s.wait.expcnt 0
+    llvm.return
+  }
+  llvm.func @rocdl.s.wait.asynccnt() {
+    rocdl.s.wait.asynccnt 0
+    llvm.return
+  }
+  llvm.func @rocdl.s.wait.tensorcnt() {
+    rocdl.s.wait.tensorcnt 0
+    llvm.return
+  }
+  llvm.func @rocdl.asyncmark() {
+    rocdl.asyncmark
+    llvm.return
+  }
+  llvm.func @rocdl.wait.asyncmark() {
+    rocdl.wait.asyncmark 0
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (vector<4xi32>, i32, i32, i32, f32, vector<2xf32>, vector<4xf32>)>, linkage = #llvm.linkage<external>, sym_name = "rocdl.raw.buffer.f32", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg36: vector<4xi32>, %arg37: i32, %arg38: i32, %arg39: i32, %arg40: f32, %arg41: vector<2xf32>, %arg42: vector<4xf32>):
+    %67 = "rocdl.raw.buffer.load"(%arg36, %arg37, %arg38) <{aux = 0 : i32}> : (vector<4xi32>, i32, i32) -> f32
+    %68 = "rocdl.raw.buffer.load"(%arg36, %arg37, %arg38) <{aux = 0 : i32}> : (vector<4xi32>, i32, i32) -> vector<2xf32>
+    %69 = "rocdl.raw.buffer.load"(%arg36, %arg37, %arg38) <{aux = 0 : i32}> : (vector<4xi32>, i32, i32) -> vector<4xf32>
+    "rocdl.raw.buffer.store"(%arg40, %arg36, %arg37, %arg38) <{aux = 0 : i32}> : (f32, vector<4xi32>, i32, i32) -> ()
+    "rocdl.raw.buffer.store"(%arg41, %arg36, %arg37, %arg38) <{aux = 0 : i32}> : (vector<2xf32>, vector<4xi32>, i32, i32) -> ()
+    "rocdl.raw.buffer.store"(%arg42, %arg36, %arg37, %arg37) <{aux = 0 : i32}> : (vector<4xf32>, vector<4xi32>, i32, i32) -> ()
+    %70 = "rocdl.raw.buffer.atomic.fadd"(%arg40, %arg36, %arg37, %arg38) <{aux = 0 : i32}> : (f32, vector<4xi32>, i32, i32) -> f32
+    %71 = "rocdl.raw.buffer.atomic.fmax"(%arg40, %arg36, %arg37, %arg38) <{aux = 0 : i32}> : (f32, vector<4xi32>, i32, i32) -> f32
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (vector<4xi32>, i32, i32, i32, i32, vector<2xi32>, vector<4xi32>)>, linkage = #llvm.linkage<external>, sym_name = "rocdl.raw.buffer.i32", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg29: vector<4xi32>, %arg30: i32, %arg31: i32, %arg32: i32, %arg33: i32, %arg34: vector<2xi32>, %arg35: vector<4xi32>):
+    %64 = "rocdl.raw.buffer.atomic.smax"(%arg33, %arg29, %arg30, %arg31) <{aux = 0 : i32}> : (i32, vector<4xi32>, i32, i32) -> i32
+    %65 = "rocdl.raw.buffer.atomic.umin"(%arg33, %arg29, %arg30, %arg31) <{aux = 0 : i32}> : (i32, vector<4xi32>, i32, i32) -> i32
+    %66 = "rocdl.raw.buffer.atomic.cmpswap"(%arg33, %arg33, %arg29, %arg30, %arg31) <{aux = 0 : i32}> : (i32, i32, vector<4xi32>, i32, i32) -> i32
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<i32 (i32, f16, bf16, i32)>, linkage = #llvm.linkage<external>, sym_name = "rocdl_8bit_floats", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg25: i32, %arg26: f16, %arg27: bf16, %arg28: i32):
+    %38 = "llvm.mlir.constant"() <{value = 1.000000e+00 : f32}> : () -> f32
+    %39 = "rocdl.cvt.f32.bf8"(%arg25) <{byteSel = 0 : i32}> : (i32) -> f32
+    %40 = "rocdl.cvt.f32.fp8"(%arg25) <{byteSel = 0 : i32}> : (i32) -> f32
+    %41 = "rocdl.cvt.scalef32.f32.bf8"(%arg25, %38) <{srcSelIndex = 0 : i32}> : (i32, f32) -> f32
+    %42 = "rocdl.cvt.scalef32.f32.fp8"(%arg25, %38) <{srcSelIndex = 0 : i32}> : (i32, f32) -> f32
+    %43 = "rocdl.cvt.scalef32.pk.f16.bf8"(%arg25, %38) <{srcLoHiSel = false}> : (i32, f32) -> vector<2xf16>
+    %44 = "rocdl.cvt.scalef32.pk.f16.fp8"(%arg25, %38) <{srcLoHiSel = false}> : (i32, f32) -> vector<2xf16>
+    %45 = "rocdl.cvt.scalef32.pk.bf16.bf8"(%arg25, %38) <{srcLoHiSel = false}> : (i32, f32) -> vector<2xbf16>
+    %46 = "rocdl.cvt.scalef32.pk.bf16.fp8"(%arg25, %38) <{srcLoHiSel = false}> : (i32, f32) -> vector<2xbf16>
+    %47 = "rocdl.cvt.scalef32.f16.fp8"(%43, %arg25, %38) <{dstLoHiSel = false, srcSelIndex = 0 : i32}> : (vector<2xf16>, i32, f32) -> vector<2xf16>
+    %48 = "rocdl.cvt.scalef32.f16.bf8"(%43, %arg25, %38) <{dstLoHiSel = false, srcSelIndex = 0 : i32}> : (vector<2xf16>, i32, f32) -> vector<2xf16>
+    %49 = "rocdl.cvt.pk.bf8.f32"(%39, %40, %arg25) <{wordSel = false}> : (f32, f32, i32) -> i32
+    %50 = "rocdl.cvt.pk.fp8.f32"(%39, %40, %49) <{wordSel = false}> : (f32, f32, i32) -> i32
+    %51 = "rocdl.cvt.pk.f32.bf8"(%arg25) <{wordSel = false}> : (i32) -> vector<2xf32>
+    %52 = "rocdl.cvt.pk.f32.fp8"(%arg25) <{wordSel = false}> : (i32) -> vector<2xf32>
+    %53 = "rocdl.cvt.sr.bf8.f32"(%39, %arg28, %50) <{byteSel = 2 : i32}> : (f32, i32, i32) -> i32
+    %54 = "rocdl.cvt.sr.fp8.f32"(%40, %arg28, %53) <{byteSel = 3 : i32}> : (f32, i32, i32) -> i32
+    %55 = "rocdl.cvt.scalef32.sr.fp8.f32"(%53, %40, %arg28, %38) <{dstSelIndex = 3 : i32}> : (i32, f32, i32, f32) -> i32
+    %56 = "rocdl.cvt.scalef32.sr.fp8.f16"(%53, %arg26, %arg28, %38) <{dstSelIndex = 3 : i32}> : (i32, f16, i32, f32) -> i32
+    %57 = "rocdl.cvt.scalef32.sr.fp8.bf16"(%53, %arg27, %arg28, %38) <{dstSelIndex = 3 : i32}> : (i32, bf16, i32, f32) -> i32
+    %58 = "rocdl.cvt.sr.bf8.f32"(%39, %arg28, %50) <{byteSel = 3 : i32}> : (f32, i32, i32) -> i32
+    %59 = "rocdl.cvt.scalef32.sr.bf8.f32"(%50, %40, %arg28, %38) <{dstSelIndex = 3 : i32}> : (i32, f32, i32, f32) -> i32
+    %60 = "rocdl.cvt.scalef32.sr.bf8.f16"(%50, %arg26, %arg28, %38) <{dstSelIndex = 3 : i32}> : (i32, f16, i32, f32) -> i32
+    %61 = "rocdl.cvt.scalef32.sr.bf8.bf16"(%50, %arg27, %arg28, %38) <{dstSelIndex = 3 : i32}> : (i32, bf16, i32, f32) -> i32
+    %62 = "rocdl.cvt.scalef32.pk.f32.fp8"(%arg25, %38) <{srcLoHiSel = false}> : (i32, f32) -> vector<2xf32>
+    %63 = "rocdl.cvt.scalef32.pk.f32.bf8"(%arg25, %38) <{srcLoHiSel = false}> : (i32, f32) -> vector<2xf32>
+    "llvm.return"(%54) : (i32) -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<vector<2xi16> (f32, f32, vector<2xi16>)>, linkage = #llvm.linkage<external>, sym_name = "rocdl_8bit_packed_v2i16", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg22: f32, %arg23: f32, %arg24: vector<2xi16>):
+    %35 = "llvm.mlir.constant"() <{value = 1.000000e+00 : f32}> : () -> f32
+    %36 = "rocdl.cvt.scalef32.pk.fp8.f32"(%arg24, %arg22, %arg23, %35) <{dstLoHiSel = false}> : (vector<2xi16>, f32, f32, f32) -> vector<2xi16>
+    %37 = "rocdl.cvt.scalef32.pk.bf8.f32"(%arg24, %arg22, %arg23, %35) <{dstLoHiSel = false}> : (vector<2xi16>, f32, f32, f32) -> vector<2xi16>
+    "llvm.return"(%36) : (vector<2xi16>) -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<vector<2xi16> (vector<2xf16>, vector<2xbf16>, vector<2xi16>)>, linkage = #llvm.linkage<external>, sym_name = "rocdl_v2f16_v2i16", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg19: vector<2xf16>, %arg20: vector<2xbf16>, %arg21: vector<2xi16>):
+    %30 = "llvm.mlir.constant"() <{value = 1.000000e+00 : f32}> : () -> f32
+    %31 = "rocdl.cvt.scalef32.pk.fp8.f16"(%arg21, %arg19, %30) <{dstLoHiSel = false}> : (vector<2xi16>, vector<2xf16>, f32) -> vector<2xi16>
+    %32 = "rocdl.cvt.scalef32.pk.fp8.bf16"(%arg21, %arg20, %30) <{dstLoHiSel = false}> : (vector<2xi16>, vector<2xbf16>, f32) -> vector<2xi16>
+    %33 = "rocdl.cvt.scalef32.pk.bf8.f16"(%arg21, %arg19, %30) <{dstLoHiSel = false}> : (vector<2xi16>, vector<2xf16>, f32) -> vector<2xi16>
+    %34 = "rocdl.cvt.scalef32.pk.bf8.bf16"(%arg21, %arg20, %30) <{dstLoHiSel = false}> : (vector<2xi16>, vector<2xbf16>, f32) -> vector<2xi16>
+    "llvm.return"(%31) : (vector<2xi16>) -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (vector<6xi32>, vector<16xf32>, vector<32xf32>, vector<32xf16>, vector<32xbf16>, i32, f32)>, linkage = #llvm.linkage<external>, sym_name = "rocdl_6_bit_floats", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg12: vector<6xi32>, %arg13: vector<16xf32>, %arg14: vector<32xf32>, %arg15: vector<32xf16>, %arg16: vector<32xbf16>, %arg17: i32, %arg18: f32):
+    %12 = "rocdl.cvt.scalef32.2xpk16.bf6.f32"(%arg13, %arg13, %arg18) : (vector<16xf32>, vector<16xf32>, f32) -> vector<6xi32>
+    %13 = "rocdl.cvt.scalef32.2xpk16.fp6.f32"(%arg13, %arg13, %arg18) : (vector<16xf32>, vector<16xf32>, f32) -> vector<6xi32>
+    %14 = "rocdl.cvt.scalef32.pk32.bf6.f16"(%arg15, %arg18) : (vector<32xf16>, f32) -> vector<6xi32>
+    %15 = "rocdl.cvt.scalef32.pk32.fp6.f16"(%arg15, %arg18) : (vector<32xf16>, f32) -> vector<6xi32>
+    %16 = "rocdl.cvt.scalef32.pk32.bf6.bf16"(%arg16, %arg18) : (vector<32xbf16>, f32) -> vector<6xi32>
+    %17 = "rocdl.cvt.scalef32.pk32.fp6.bf16"(%arg16, %arg18) : (vector<32xbf16>, f32) -> vector<6xi32>
+    %18 = "rocdl.cvt.scalef32.pk32.f32.bf6"(%arg12, %arg18) : (vector<6xi32>, f32) -> vector<32xf32>
+    %19 = "rocdl.cvt.scalef32.pk32.f32.fp6"(%arg12, %arg18) : (vector<6xi32>, f32) -> vector<32xf32>
+    %20 = "rocdl.cvt.scalef32.pk32.f16.bf6"(%arg12, %arg18) : (vector<6xi32>, f32) -> vector<32xf16>
+    %21 = "rocdl.cvt.scalef32.pk32.f16.fp6"(%arg12, %arg18) : (vector<6xi32>, f32) -> vector<32xf16>
+    %22 = "rocdl.cvt.scalef32.pk32.bf16.bf6"(%arg12, %arg18) : (vector<6xi32>, f32) -> vector<32xbf16>
+    %23 = "rocdl.cvt.scalef32.pk32.bf16.fp6"(%arg12, %arg18) : (vector<6xi32>, f32) -> vector<32xbf16>
+    %24 = "rocdl.cvt.scalef32.sr.pk32.bf6.f32"(%arg14, %arg17, %arg18) : (vector<32xf32>, i32, f32) -> vector<6xi32>
+    %25 = "rocdl.cvt.scalef32.sr.pk32.fp6.f32"(%arg14, %arg17, %arg18) : (vector<32xf32>, i32, f32) -> vector<6xi32>
+    %26 = "rocdl.cvt.scalef32.sr.pk32.bf6.f16"(%arg15, %arg17, %arg18) : (vector<32xf16>, i32, f32) -> vector<6xi32>
+    %27 = "rocdl.cvt.scalef32.sr.pk32.fp6.f16"(%arg15, %arg17, %arg18) : (vector<32xf16>, i32, f32) -> vector<6xi32>
+    %28 = "rocdl.cvt.scalef32.sr.pk32.bf6.bf16"(%arg16, %arg17, %arg18) : (vector<32xbf16>, i32, f32) -> vector<6xi32>
+    %29 = "rocdl.cvt.scalef32.sr.pk32.fp6.bf16"(%arg16, %arg17, %arg18) : (vector<32xbf16>, i32, f32) -> vector<6xi32>
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (i32, f32, vector<2xf32>, vector<2xf16>, vector<2xbf16>, i32, f32)>, linkage = #llvm.linkage<external>, sym_name = "rocdl_4_bit_floats", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg5: i32, %arg6: f32, %arg7: vector<2xf32>, %arg8: vector<2xf16>, %arg9: vector<2xbf16>, %arg10: i32, %arg11: f32):
+    %3 = "rocdl.cvt.scalef32.pk.fp4.f32"(%arg5, %arg6, %arg6, %arg11) <{dstSelIndex = 0 : i32}> : (i32, f32, f32, f32) -> i32
+    %4 = "rocdl.cvt.scalef32.pk.fp4.f16"(%arg5, %arg8, %arg11) <{dstSelIndex = 1 : i32}> : (i32, vector<2xf16>, f32) -> i32
+    %5 = "rocdl.cvt.scalef32.pk.fp4.bf16"(%arg5, %arg9, %arg11) <{dstSelIndex = 0 : i32}> : (i32, vector<2xbf16>, f32) -> i32
+    %6 = "rocdl.cvt.scalef32.pk.f32.fp4"(%arg5, %arg11) <{srcSelIndex = 0 : i32}> : (i32, f32) -> vector<2xf32>
+    %7 = "rocdl.cvt.scalef32.pk.f16.fp4"(%arg5, %arg11) <{srcSelIndex = 1 : i32}> : (i32, f32) -> vector<2xf16>
+    %8 = "rocdl.cvt.scalef32.pk.bf16.fp4"(%arg5, %arg11) <{srcSelIndex = 0 : i32}> : (i32, f32) -> vector<2xbf16>
+    %9 = "rocdl.cvt.scalef32.sr.pk.fp4.f32"(%arg5, %arg7, %arg10, %arg11) <{dstSelIndex = 0 : i32}> : (i32, vector<2xf32>, i32, f32) -> i32
+    %10 = "rocdl.cvt.scalef32.sr.pk.fp4.f16"(%arg5, %arg8, %arg10, %arg11) <{dstSelIndex = 1 : i32}> : (i32, vector<2xf16>, i32, f32) -> i32
+    %11 = "rocdl.cvt.scalef32.sr.pk.fp4.bf16"(%arg5, %arg9, %arg10, %arg11) <{dstSelIndex = 0 : i32}> : (i32, vector<2xbf16>, i32, f32) -> i32
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "rocdl.s.waitcnt", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    "rocdl.s.waitcnt"() <{bitfield = 0 : i32}> : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "rocdl.s.sleep", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    "rocdl.s.sleep"() <{count = 0 : i32}> : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "rocdl.s.nop", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    "rocdl.s.nop"() <{count = 0 : i16}> : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "rocdl.s.barrier", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    "rocdl.s.barrier"() : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr<3>)>, linkage = #llvm.linkage<external>, sym_name = "rocdl.s.barrier.init", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg4: !llvm.ptr<3>):
+    "rocdl.s.barrier.init"(%arg4) <{memberCnt = 1 : i32}> : (!llvm.ptr<3>) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "rocdl.s.barrier.signal", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    "rocdl.s.barrier.signal"() <{id = -1 : i32}> : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr<3>)>, linkage = #llvm.linkage<external>, sym_name = "rocdl.s.barrier.signal.var", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg3: !llvm.ptr<3>):
+    "rocdl.s.barrier.signal.var"(%arg3) <{memberCnt = 1 : i32}> : (!llvm.ptr<3>) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr<3>)>, linkage = #llvm.linkage<external>, sym_name = "rocdl.s.barrier.join", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg2: !llvm.ptr<3>):
+    "rocdl.s.barrier.join"(%arg2) : (!llvm.ptr<3>) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "rocdl.s.barrier.leave", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    "rocdl.s.barrier.leave"() <{id = 1 : i16}> : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "rocdl.s.barrier.wait", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    "rocdl.s.barrier.wait"() <{id = -1 : i16}> : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "rocdl.s.barrier.signal.isfirst", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    %2 = "rocdl.s.barrier.signal.isfirst"() <{id = 1 : i32}> : () -> i1
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "rocdl.s.get.barrier.state", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    %1 = "rocdl.s.get.barrier.state"() <{id = 1 : i32}> : () -> i32
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr<3>)>, linkage = #llvm.linkage<external>, sym_name = "rocdl.s.get.named.barrier.state", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg1: !llvm.ptr<3>):
+    %0 = "rocdl.s.get.named.barrier.state"(%arg1) : (!llvm.ptr<3>) -> i32
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr<3>)>, linkage = #llvm.linkage<external>, sym_name = "rocdl.s.wakeup.barrier", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr<3>):
+    "rocdl.s.wakeup.barrier"(%arg0) : (!llvm.ptr<3>) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "rocdl.s.wait.dscnt", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    "rocdl.s.wait.dscnt"() <{count = 0 : i16}> : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "rocdl.s.wait.loadcnt", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    "rocdl.s.wait.loadcnt"() <{count = 0 : i16}> : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "rocdl.s.wait.storecnt", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    "rocdl.s.wait.storecnt"() <{count = 0 : i16}> : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "rocdl.s.wait.expcnt", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    "rocdl.s.wait.expcnt"() <{count = 0 : i16}> : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "rocdl.s.wait.asynccnt", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    "rocdl.s.wait.asynccnt"() <{count = 0 : i16}> : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "rocdl.s.wait.tensorcnt", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    "rocdl.s.wait.tensorcnt"() <{count = 0 : i16}> : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "rocdl.asyncmark", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    "rocdl.asyncmark"() : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "rocdl.wait.asyncmark", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    "rocdl.wait.asyncmark"() <{count = 0 : i16}> : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept rocdl_dialect_cover_1 {
+            input: r#"llvm.func @rocdl.swmmac(%v32f16 : vector<32xf16>, %v32bf16 : vector<32xbf16>,
+                        %v16f16 : vector<16xf16>, %v16bf16 : vector<16xbf16>, %v16i32 : vector<16xi32>, %v16i16 : vector<16xi16>,
+                        %v8f32 : vector<8xf32>, %v8i32 : vector<8xi32>, %v8f16 : vector<8xf16>, %v8bf16 : vector<8xbf16>, %v8i16 : vector<8xi16>,
+                        %v4f32 : vector<4xf32>, %v4f16 : vector<4xf16>, %v4i32 : vector<4xi32>, %v4i16 : vector<4xi16>,
+                        %v2i32 : vector<2xi32>, %v1i32 : i32, %index : i32) -> vector<8xf32> {
+
+
+  // Wave32
+
+  %w32_0 = rocdl.swmmac.f32.16x16x32.f16 %v8f16, %v16f16, %v8f32, %index : (vector<8xf16>, vector<16xf16>, vector<8xf32>, i32) -> vector<8xf32>
+
+  %w32_1 = rocdl.swmmac.f32.16x16x32.bf16 %v8i16, %v16i16, %v8f32, %index : (vector<8xi16>, vector<16xi16>, vector<8xf32>, i32) -> vector<8xf32>
+
+  %w32_2 = rocdl.swmmac.f16.16x16x32.f16 %v8f16, %v16f16, %v8f16, %index : (vector<8xf16>, vector<16xf16>, vector<8xf16>, i32) -> vector<8xf16>
+
+  %w32_3 = rocdl.swmmac.bf16.16x16x32.bf16 %v8i16, %v16i16, %v8i16, %index : (vector<8xi16>, vector<16xi16>, vector<8xi16>, i32) -> vector<8xi16>
+
+  %w32_4 = rocdl.swmmac.i32.16x16x32.iu8 %v2i32, %v4i32, %v8i32, %index {signA = false, signB = false, clamp = false} : (vector<2xi32>, vector<4xi32>, vector<8xi32>, i32) -> vector<8xi32>
+
+  %w32_5 = rocdl.swmmac.i32.16x16x32.iu4 %v1i32, %v2i32, %v8i32, %index {signA = false, signB = false, clamp = false} : (i32, vector<2xi32>, vector<8xi32>, i32) -> vector<8xi32>
+
+  %w32_6 = rocdl.swmmac.i32.16x16x64.iu4 %v2i32, %v4i32, %v8i32, %index {signA = false, signB = false, clamp = false} : (vector<2xi32>, vector<4xi32>, vector<8xi32>, i32) -> vector<8xi32>
+
+  %w32_7 = rocdl.swmmac.f32.16x16x32.fp8.fp8 %v2i32, %v4i32, %v8f32, %index : (vector<2xi32>, vector<4xi32>, vector<8xf32>, i32) -> vector<8xf32>
+
+  %w32_8 = rocdl.swmmac.f32.16x16x32.fp8.bf8 %v2i32, %v4i32, %v8f32, %index : (vector<2xi32>, vector<4xi32>, vector<8xf32>, i32) -> vector<8xf32>
+
+  %w32_9 = rocdl.swmmac.f32.16x16x32.bf8.fp8 %v2i32, %v4i32, %v8f32, %index : (vector<2xi32>, vector<4xi32>, vector<8xf32>, i32) -> vector<8xf32>
+
+  %w32_10 = rocdl.swmmac.f32.16x16x32.bf8.bf8 %v2i32, %v4i32, %v8f32, %index : (vector<2xi32>, vector<4xi32>, vector<8xf32>, i32) -> vector<8xf32>
+
+  %w32_11 = rocdl.swmmac.f32.16x16x64.f16 %v16f16, %v32f16, %v8f32, %index {signA = false, signB = false, reuseA = false, reuseB = false} : (vector<16xf16>, vector<32xf16>, vector<8xf32>, i32) -> vector<8xf32>
+
+  %w32_12 = rocdl.swmmac.f32.16x16x64.bf16 %v16bf16, %v32bf16, %v8f32, %index {signA = false, signB = false, reuseA = false, reuseB = false} : (vector<16xbf16>, vector<32xbf16>, vector<8xf32>, i32) -> vector<8xf32>
+
+  %w32_13 = rocdl.swmmac.f16.16x16x64.f16 %v16f16, %v32f16, %v8f16, %index {signA = false, signB = false, reuseA = false, reuseB = false} : (vector<16xf16>, vector<32xf16>, vector<8xf16>, i32) -> vector<8xf16>
+
+  %w32_14 = rocdl.swmmac.bf16.16x16x64.bf16 %v16bf16, %v32bf16, %v8bf16, %index {signA = false, signB = false, reuseA = false, reuseB = false} : (vector<16xbf16>, vector<32xbf16>, vector<8xbf16>, i32) -> vector<8xbf16>
+
+  %w32_15 = rocdl.swmmac.bf16f32.16x16x64.bf16 %v16bf16, %v32bf16, %v8bf16, %index {signA = false, signB = false, reuseA = false, reuseB = false} : (vector<16xbf16>, vector<32xbf16>, vector<8xbf16>, i32) -> vector<8xbf16>
+
+  %w32_16 = rocdl.swmmac.f32.16x16x128.fp8.fp8 %v8i32, %v16i32, %v8f32, %index {reuseA = false, reuseB = false} : (vector<8xi32>, vector<16xi32>, vector<8xf32>, i32) -> vector<8xf32>
+
+  %w32_17 = rocdl.swmmac.f32.16x16x128.fp8.bf8 %v8i32, %v16i32, %v8f32, %index {reuseA = false, reuseB = false} : (vector<8xi32>, vector<16xi32>, vector<8xf32>, i32) -> vector<8xf32>
+
+  %w32_18 = rocdl.swmmac.f32.16x16x128.bf8.fp8 %v8i32, %v16i32, %v8f32, %index {reuseA = false, reuseB = false} : (vector<8xi32>, vector<16xi32>, vector<8xf32>, i32) -> vector<8xf32>
+
+  %w32_19 = rocdl.swmmac.f32.16x16x128.bf8.bf8 %v8i32, %v16i32, %v8f32, %index {reuseA = false, reuseB = false} : (vector<8xi32>, vector<16xi32>, vector<8xf32>, i32) -> vector<8xf32>
+
+  %w32_20 = rocdl.swmmac.f16.16x16x128.fp8.fp8 %v8i32, %v16i32, %v8f16, %index {reuseA = false, reuseB = false} : (vector<8xi32>, vector<16xi32>, vector<8xf16>, i32) -> vector<8xf16>
+
+  %w32_21 = rocdl.swmmac.f16.16x16x128.fp8.bf8 %v8i32, %v16i32, %v8f16, %index {reuseA = false, reuseB = false} : (vector<8xi32>, vector<16xi32>, vector<8xf16>, i32) -> vector<8xf16>
+
+  %w32_22 = rocdl.swmmac.f16.16x16x128.bf8.fp8 %v8i32, %v16i32, %v8f16, %index {reuseA = false, reuseB = false} : (vector<8xi32>, vector<16xi32>, vector<8xf16>, i32) -> vector<8xf16>
+
+  %w32_23 = rocdl.swmmac.f16.16x16x128.bf8.bf8 %v8i32, %v16i32, %v8f16, %index {reuseA = false, reuseB = false} : (vector<8xi32>, vector<16xi32>, vector<8xf16>, i32) -> vector<8xf16>
+
+  %w32_24 = rocdl.swmmac.i32.16x16x128.iu8 %v8i32, %v16i32, %v8i32, %index {signA = false, signB = false, reuseA = false, reuseB = false, clamp = false} : (vector<8xi32>, vector<16xi32>, vector<8xi32>, i32) -> vector<8xi32>
+
+
+  // Wave64
+
+  %w64_0 = rocdl.swmmac.f32.16x16x32.f16 %v4f16, %v8f16, %v4f32, %index : (vector<4xf16>, vector<8xf16>, vector<4xf32>, i32) -> vector<4xf32>
+
+  %w64_1 = rocdl.swmmac.f32.16x16x32.bf16 %v4i16, %v8i16, %v4f32, %index : (vector<4xi16>, vector<8xi16>, vector<4xf32>, i32) -> vector<4xf32>
+
+  %w64_2 = rocdl.swmmac.f16.16x16x32.f16 %v4f16, %v8f16, %v4f16, %index : (vector<4xf16>, vector<8xf16>, vector<4xf16>, i32) -> vector<4xf16>
+
+  %w64_3 = rocdl.swmmac.bf16.16x16x32.bf16 %v4i16, %v8i16, %v4i16, %index : (vector<4xi16>, vector<8xi16>, vector<4xi16>, i32) -> vector<4xi16>
+
+  %w64_4 = rocdl.swmmac.i32.16x16x32.iu8 %v1i32, %v2i32, %v4i32, %index {signA = false, signB = false, clamp = false} : (i32, vector<2xi32>, vector<4xi32>, i32) -> vector<4xi32>
+
+  %w64_5 = rocdl.swmmac.i32.16x16x32.iu4 %v1i32, %v1i32, %v4i32, %index {signA = false, signB = false, clamp = false} : (i32, i32, vector<4xi32>, i32) -> vector<4xi32>
+
+  %w64_6 = rocdl.swmmac.i32.16x16x64.iu4 %v1i32, %v2i32, %v4i32, %index {signA = false, signB = false, clamp = false} : (i32, vector<2xi32>, vector<4xi32>, i32) -> vector<4xi32>
+
+  %w64_7 = rocdl.swmmac.f32.16x16x32.fp8.fp8 %v1i32, %v2i32, %v4f32, %index : (i32, vector<2xi32>, vector<4xf32>, i32) -> vector<4xf32>
+
+  %w64_8 = rocdl.swmmac.f32.16x16x32.fp8.bf8 %v1i32, %v2i32, %v4f32, %index : (i32, vector<2xi32>, vector<4xf32>, i32) -> vector<4xf32>
+
+  %w64_9 = rocdl.swmmac.f32.16x16x32.bf8.fp8 %v1i32, %v2i32, %v4f32, %index : (i32, vector<2xi32>, vector<4xf32>, i32) -> vector<4xf32>
+
+  %w64_10 = rocdl.swmmac.f32.16x16x32.bf8.bf8 %v1i32, %v2i32, %v4f32, %index : (i32, vector<2xi32>, vector<4xf32>, i32) -> vector<4xf32>
+
+  llvm.return %w32_0 : vector<8xf32>
+}
+"#,
+            custom: r#"module {
+  llvm.func @rocdl.swmmac(%arg0: vector<32xf16>, %arg1: vector<32xbf16>, %arg2: vector<16xf16>, %arg3: vector<16xbf16>, %arg4: vector<16xi32>, %arg5: vector<16xi16>, %arg6: vector<8xf32>, %arg7: vector<8xi32>, %arg8: vector<8xf16>, %arg9: vector<8xbf16>, %arg10: vector<8xi16>, %arg11: vector<4xf32>, %arg12: vector<4xf16>, %arg13: vector<4xi32>, %arg14: vector<4xi16>, %arg15: vector<2xi32>, %arg16: i32, %arg17: i32) -> vector<8xf32> {
+    %0 = rocdl.swmmac.f32.16x16x32.f16 %arg8, %arg2, %arg6, %arg17 : (vector<8xf16>, vector<16xf16>, vector<8xf32>, i32) -> vector<8xf32>
+    %1 = rocdl.swmmac.f32.16x16x32.bf16 %arg10, %arg5, %arg6, %arg17 : (vector<8xi16>, vector<16xi16>, vector<8xf32>, i32) -> vector<8xf32>
+    %2 = rocdl.swmmac.f16.16x16x32.f16 %arg8, %arg2, %arg8, %arg17 : (vector<8xf16>, vector<16xf16>, vector<8xf16>, i32) -> vector<8xf16>
+    %3 = rocdl.swmmac.bf16.16x16x32.bf16 %arg10, %arg5, %arg10, %arg17 : (vector<8xi16>, vector<16xi16>, vector<8xi16>, i32) -> vector<8xi16>
+    %4 = rocdl.swmmac.i32.16x16x32.iu8 %arg15, %arg13, %arg7, %arg17 : (vector<2xi32>, vector<4xi32>, vector<8xi32>, i32) -> vector<8xi32>
+    %5 = rocdl.swmmac.i32.16x16x32.iu4 %arg16, %arg15, %arg7, %arg17 : (i32, vector<2xi32>, vector<8xi32>, i32) -> vector<8xi32>
+    %6 = rocdl.swmmac.i32.16x16x64.iu4 %arg15, %arg13, %arg7, %arg17 : (vector<2xi32>, vector<4xi32>, vector<8xi32>, i32) -> vector<8xi32>
+    %7 = rocdl.swmmac.f32.16x16x32.fp8.fp8 %arg15, %arg13, %arg6, %arg17 : (vector<2xi32>, vector<4xi32>, vector<8xf32>, i32) -> vector<8xf32>
+    %8 = rocdl.swmmac.f32.16x16x32.fp8.bf8 %arg15, %arg13, %arg6, %arg17 : (vector<2xi32>, vector<4xi32>, vector<8xf32>, i32) -> vector<8xf32>
+    %9 = rocdl.swmmac.f32.16x16x32.bf8.fp8 %arg15, %arg13, %arg6, %arg17 : (vector<2xi32>, vector<4xi32>, vector<8xf32>, i32) -> vector<8xf32>
+    %10 = rocdl.swmmac.f32.16x16x32.bf8.bf8 %arg15, %arg13, %arg6, %arg17 : (vector<2xi32>, vector<4xi32>, vector<8xf32>, i32) -> vector<8xf32>
+    %11 = rocdl.swmmac.f32.16x16x64.f16 %arg2, %arg0, %arg6, %arg17 : (vector<16xf16>, vector<32xf16>, vector<8xf32>, i32) -> vector<8xf32>
+    %12 = rocdl.swmmac.f32.16x16x64.bf16 %arg3, %arg1, %arg6, %arg17 : (vector<16xbf16>, vector<32xbf16>, vector<8xf32>, i32) -> vector<8xf32>
+    %13 = rocdl.swmmac.f16.16x16x64.f16 %arg2, %arg0, %arg8, %arg17 : (vector<16xf16>, vector<32xf16>, vector<8xf16>, i32) -> vector<8xf16>
+    %14 = rocdl.swmmac.bf16.16x16x64.bf16 %arg3, %arg1, %arg9, %arg17 : (vector<16xbf16>, vector<32xbf16>, vector<8xbf16>, i32) -> vector<8xbf16>
+    %15 = rocdl.swmmac.bf16f32.16x16x64.bf16 %arg3, %arg1, %arg9, %arg17 : (vector<16xbf16>, vector<32xbf16>, vector<8xbf16>, i32) -> vector<8xbf16>
+    %16 = rocdl.swmmac.f32.16x16x128.fp8.fp8 %arg7, %arg4, %arg6, %arg17 : (vector<8xi32>, vector<16xi32>, vector<8xf32>, i32) -> vector<8xf32>
+    %17 = rocdl.swmmac.f32.16x16x128.fp8.bf8 %arg7, %arg4, %arg6, %arg17 : (vector<8xi32>, vector<16xi32>, vector<8xf32>, i32) -> vector<8xf32>
+    %18 = rocdl.swmmac.f32.16x16x128.bf8.fp8 %arg7, %arg4, %arg6, %arg17 : (vector<8xi32>, vector<16xi32>, vector<8xf32>, i32) -> vector<8xf32>
+    %19 = rocdl.swmmac.f32.16x16x128.bf8.bf8 %arg7, %arg4, %arg6, %arg17 : (vector<8xi32>, vector<16xi32>, vector<8xf32>, i32) -> vector<8xf32>
+    %20 = rocdl.swmmac.f16.16x16x128.fp8.fp8 %arg7, %arg4, %arg8, %arg17 : (vector<8xi32>, vector<16xi32>, vector<8xf16>, i32) -> vector<8xf16>
+    %21 = rocdl.swmmac.f16.16x16x128.fp8.bf8 %arg7, %arg4, %arg8, %arg17 : (vector<8xi32>, vector<16xi32>, vector<8xf16>, i32) -> vector<8xf16>
+    %22 = rocdl.swmmac.f16.16x16x128.bf8.fp8 %arg7, %arg4, %arg8, %arg17 : (vector<8xi32>, vector<16xi32>, vector<8xf16>, i32) -> vector<8xf16>
+    %23 = rocdl.swmmac.f16.16x16x128.bf8.bf8 %arg7, %arg4, %arg8, %arg17 : (vector<8xi32>, vector<16xi32>, vector<8xf16>, i32) -> vector<8xf16>
+    %24 = rocdl.swmmac.i32.16x16x128.iu8 %arg7, %arg4, %arg7, %arg17 : (vector<8xi32>, vector<16xi32>, vector<8xi32>, i32) -> vector<8xi32>
+    %25 = rocdl.swmmac.f32.16x16x32.f16 %arg12, %arg8, %arg11, %arg17 : (vector<4xf16>, vector<8xf16>, vector<4xf32>, i32) -> vector<4xf32>
+    %26 = rocdl.swmmac.f32.16x16x32.bf16 %arg14, %arg10, %arg11, %arg17 : (vector<4xi16>, vector<8xi16>, vector<4xf32>, i32) -> vector<4xf32>
+    %27 = rocdl.swmmac.f16.16x16x32.f16 %arg12, %arg8, %arg12, %arg17 : (vector<4xf16>, vector<8xf16>, vector<4xf16>, i32) -> vector<4xf16>
+    %28 = rocdl.swmmac.bf16.16x16x32.bf16 %arg14, %arg10, %arg14, %arg17 : (vector<4xi16>, vector<8xi16>, vector<4xi16>, i32) -> vector<4xi16>
+    %29 = rocdl.swmmac.i32.16x16x32.iu8 %arg16, %arg15, %arg13, %arg17 : (i32, vector<2xi32>, vector<4xi32>, i32) -> vector<4xi32>
+    %30 = rocdl.swmmac.i32.16x16x32.iu4 %arg16, %arg16, %arg13, %arg17 : (i32, i32, vector<4xi32>, i32) -> vector<4xi32>
+    %31 = rocdl.swmmac.i32.16x16x64.iu4 %arg16, %arg15, %arg13, %arg17 : (i32, vector<2xi32>, vector<4xi32>, i32) -> vector<4xi32>
+    %32 = rocdl.swmmac.f32.16x16x32.fp8.fp8 %arg16, %arg15, %arg11, %arg17 : (i32, vector<2xi32>, vector<4xf32>, i32) -> vector<4xf32>
+    %33 = rocdl.swmmac.f32.16x16x32.fp8.bf8 %arg16, %arg15, %arg11, %arg17 : (i32, vector<2xi32>, vector<4xf32>, i32) -> vector<4xf32>
+    %34 = rocdl.swmmac.f32.16x16x32.bf8.fp8 %arg16, %arg15, %arg11, %arg17 : (i32, vector<2xi32>, vector<4xf32>, i32) -> vector<4xf32>
+    %35 = rocdl.swmmac.f32.16x16x32.bf8.bf8 %arg16, %arg15, %arg11, %arg17 : (i32, vector<2xi32>, vector<4xf32>, i32) -> vector<4xf32>
+    llvm.return %0 : vector<8xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<vector<8xf32> (vector<32xf16>, vector<32xbf16>, vector<16xf16>, vector<16xbf16>, vector<16xi32>, vector<16xi16>, vector<8xf32>, vector<8xi32>, vector<8xf16>, vector<8xbf16>, vector<8xi16>, vector<4xf32>, vector<4xf16>, vector<4xi32>, vector<4xi16>, vector<2xi32>, i32, i32)>, linkage = #llvm.linkage<external>, sym_name = "rocdl.swmmac", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: vector<32xf16>, %arg1: vector<32xbf16>, %arg2: vector<16xf16>, %arg3: vector<16xbf16>, %arg4: vector<16xi32>, %arg5: vector<16xi16>, %arg6: vector<8xf32>, %arg7: vector<8xi32>, %arg8: vector<8xf16>, %arg9: vector<8xbf16>, %arg10: vector<8xi16>, %arg11: vector<4xf32>, %arg12: vector<4xf16>, %arg13: vector<4xi32>, %arg14: vector<4xi16>, %arg15: vector<2xi32>, %arg16: i32, %arg17: i32):
+    %0 = "rocdl.swmmac.f32.16x16x32.f16"(%arg8, %arg2, %arg6, %arg17) : (vector<8xf16>, vector<16xf16>, vector<8xf32>, i32) -> vector<8xf32>
+    %1 = "rocdl.swmmac.f32.16x16x32.bf16"(%arg10, %arg5, %arg6, %arg17) : (vector<8xi16>, vector<16xi16>, vector<8xf32>, i32) -> vector<8xf32>
+    %2 = "rocdl.swmmac.f16.16x16x32.f16"(%arg8, %arg2, %arg8, %arg17) : (vector<8xf16>, vector<16xf16>, vector<8xf16>, i32) -> vector<8xf16>
+    %3 = "rocdl.swmmac.bf16.16x16x32.bf16"(%arg10, %arg5, %arg10, %arg17) : (vector<8xi16>, vector<16xi16>, vector<8xi16>, i32) -> vector<8xi16>
+    %4 = "rocdl.swmmac.i32.16x16x32.iu8"(%arg15, %arg13, %arg7, %arg17) <{clamp = false, signA = false, signB = false}> : (vector<2xi32>, vector<4xi32>, vector<8xi32>, i32) -> vector<8xi32>
+    %5 = "rocdl.swmmac.i32.16x16x32.iu4"(%arg16, %arg15, %arg7, %arg17) <{clamp = false, signA = false, signB = false}> : (i32, vector<2xi32>, vector<8xi32>, i32) -> vector<8xi32>
+    %6 = "rocdl.swmmac.i32.16x16x64.iu4"(%arg15, %arg13, %arg7, %arg17) <{clamp = false, signA = false, signB = false}> : (vector<2xi32>, vector<4xi32>, vector<8xi32>, i32) -> vector<8xi32>
+    %7 = "rocdl.swmmac.f32.16x16x32.fp8.fp8"(%arg15, %arg13, %arg6, %arg17) : (vector<2xi32>, vector<4xi32>, vector<8xf32>, i32) -> vector<8xf32>
+    %8 = "rocdl.swmmac.f32.16x16x32.fp8.bf8"(%arg15, %arg13, %arg6, %arg17) : (vector<2xi32>, vector<4xi32>, vector<8xf32>, i32) -> vector<8xf32>
+    %9 = "rocdl.swmmac.f32.16x16x32.bf8.fp8"(%arg15, %arg13, %arg6, %arg17) : (vector<2xi32>, vector<4xi32>, vector<8xf32>, i32) -> vector<8xf32>
+    %10 = "rocdl.swmmac.f32.16x16x32.bf8.bf8"(%arg15, %arg13, %arg6, %arg17) : (vector<2xi32>, vector<4xi32>, vector<8xf32>, i32) -> vector<8xf32>
+    %11 = "rocdl.swmmac.f32.16x16x64.f16"(%arg2, %arg0, %arg6, %arg17) <{reuseA = false, reuseB = false, signA = false, signB = false}> : (vector<16xf16>, vector<32xf16>, vector<8xf32>, i32) -> vector<8xf32>
+    %12 = "rocdl.swmmac.f32.16x16x64.bf16"(%arg3, %arg1, %arg6, %arg17) <{reuseA = false, reuseB = false, signA = false, signB = false}> : (vector<16xbf16>, vector<32xbf16>, vector<8xf32>, i32) -> vector<8xf32>
+    %13 = "rocdl.swmmac.f16.16x16x64.f16"(%arg2, %arg0, %arg8, %arg17) <{reuseA = false, reuseB = false, signA = false, signB = false}> : (vector<16xf16>, vector<32xf16>, vector<8xf16>, i32) -> vector<8xf16>
+    %14 = "rocdl.swmmac.bf16.16x16x64.bf16"(%arg3, %arg1, %arg9, %arg17) <{reuseA = false, reuseB = false, signA = false, signB = false}> : (vector<16xbf16>, vector<32xbf16>, vector<8xbf16>, i32) -> vector<8xbf16>
+    %15 = "rocdl.swmmac.bf16f32.16x16x64.bf16"(%arg3, %arg1, %arg9, %arg17) <{reuseA = false, reuseB = false, signA = false, signB = false}> : (vector<16xbf16>, vector<32xbf16>, vector<8xbf16>, i32) -> vector<8xbf16>
+    %16 = "rocdl.swmmac.f32.16x16x128.fp8.fp8"(%arg7, %arg4, %arg6, %arg17) <{reuseA = false, reuseB = false}> : (vector<8xi32>, vector<16xi32>, vector<8xf32>, i32) -> vector<8xf32>
+    %17 = "rocdl.swmmac.f32.16x16x128.fp8.bf8"(%arg7, %arg4, %arg6, %arg17) <{reuseA = false, reuseB = false}> : (vector<8xi32>, vector<16xi32>, vector<8xf32>, i32) -> vector<8xf32>
+    %18 = "rocdl.swmmac.f32.16x16x128.bf8.fp8"(%arg7, %arg4, %arg6, %arg17) <{reuseA = false, reuseB = false}> : (vector<8xi32>, vector<16xi32>, vector<8xf32>, i32) -> vector<8xf32>
+    %19 = "rocdl.swmmac.f32.16x16x128.bf8.bf8"(%arg7, %arg4, %arg6, %arg17) <{reuseA = false, reuseB = false}> : (vector<8xi32>, vector<16xi32>, vector<8xf32>, i32) -> vector<8xf32>
+    %20 = "rocdl.swmmac.f16.16x16x128.fp8.fp8"(%arg7, %arg4, %arg8, %arg17) <{reuseA = false, reuseB = false}> : (vector<8xi32>, vector<16xi32>, vector<8xf16>, i32) -> vector<8xf16>
+    %21 = "rocdl.swmmac.f16.16x16x128.fp8.bf8"(%arg7, %arg4, %arg8, %arg17) <{reuseA = false, reuseB = false}> : (vector<8xi32>, vector<16xi32>, vector<8xf16>, i32) -> vector<8xf16>
+    %22 = "rocdl.swmmac.f16.16x16x128.bf8.fp8"(%arg7, %arg4, %arg8, %arg17) <{reuseA = false, reuseB = false}> : (vector<8xi32>, vector<16xi32>, vector<8xf16>, i32) -> vector<8xf16>
+    %23 = "rocdl.swmmac.f16.16x16x128.bf8.bf8"(%arg7, %arg4, %arg8, %arg17) <{reuseA = false, reuseB = false}> : (vector<8xi32>, vector<16xi32>, vector<8xf16>, i32) -> vector<8xf16>
+    %24 = "rocdl.swmmac.i32.16x16x128.iu8"(%arg7, %arg4, %arg7, %arg17) <{clamp = false, reuseA = false, reuseB = false, signA = false, signB = false}> : (vector<8xi32>, vector<16xi32>, vector<8xi32>, i32) -> vector<8xi32>
+    %25 = "rocdl.swmmac.f32.16x16x32.f16"(%arg12, %arg8, %arg11, %arg17) : (vector<4xf16>, vector<8xf16>, vector<4xf32>, i32) -> vector<4xf32>
+    %26 = "rocdl.swmmac.f32.16x16x32.bf16"(%arg14, %arg10, %arg11, %arg17) : (vector<4xi16>, vector<8xi16>, vector<4xf32>, i32) -> vector<4xf32>
+    %27 = "rocdl.swmmac.f16.16x16x32.f16"(%arg12, %arg8, %arg12, %arg17) : (vector<4xf16>, vector<8xf16>, vector<4xf16>, i32) -> vector<4xf16>
+    %28 = "rocdl.swmmac.bf16.16x16x32.bf16"(%arg14, %arg10, %arg14, %arg17) : (vector<4xi16>, vector<8xi16>, vector<4xi16>, i32) -> vector<4xi16>
+    %29 = "rocdl.swmmac.i32.16x16x32.iu8"(%arg16, %arg15, %arg13, %arg17) <{clamp = false, signA = false, signB = false}> : (i32, vector<2xi32>, vector<4xi32>, i32) -> vector<4xi32>
+    %30 = "rocdl.swmmac.i32.16x16x32.iu4"(%arg16, %arg16, %arg13, %arg17) <{clamp = false, signA = false, signB = false}> : (i32, i32, vector<4xi32>, i32) -> vector<4xi32>
+    %31 = "rocdl.swmmac.i32.16x16x64.iu4"(%arg16, %arg15, %arg13, %arg17) <{clamp = false, signA = false, signB = false}> : (i32, vector<2xi32>, vector<4xi32>, i32) -> vector<4xi32>
+    %32 = "rocdl.swmmac.f32.16x16x32.fp8.fp8"(%arg16, %arg15, %arg11, %arg17) : (i32, vector<2xi32>, vector<4xf32>, i32) -> vector<4xf32>
+    %33 = "rocdl.swmmac.f32.16x16x32.fp8.bf8"(%arg16, %arg15, %arg11, %arg17) : (i32, vector<2xi32>, vector<4xf32>, i32) -> vector<4xf32>
+    %34 = "rocdl.swmmac.f32.16x16x32.bf8.fp8"(%arg16, %arg15, %arg11, %arg17) : (i32, vector<2xi32>, vector<4xf32>, i32) -> vector<4xf32>
+    %35 = "rocdl.swmmac.f32.16x16x32.bf8.bf8"(%arg16, %arg15, %arg11, %arg17) : (i32, vector<2xi32>, vector<4xf32>, i32) -> vector<4xf32>
+    "llvm.return"(%0) : (vector<8xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept rocdl_dialect_cover_2 {
+            input: r#"llvm.func @rocdl.cvt.scale.pk16(%v3xi32: vector<3xi32>, %scale:i32) {
+
+  %0 =      rocdl.cvt.scale.pk16.f16.fp6 %v3xi32, %scale[0] : vector<16xf16>
+  %1 =      rocdl.cvt.scale.pk16.bf16.fp6 %v3xi32, %scale[0] : vector<16xbf16>
+  %2 =      rocdl.cvt.scale.pk16.f32.fp6 %v3xi32, %scale[0] : vector<16xf32>
+
+  %3 =      rocdl.cvt.scale.pk16.f16.bf6 %v3xi32, %scale[0] : vector<16xf16>
+  %4 =      rocdl.cvt.scale.pk16.bf16.bf6 %v3xi32, %scale[0] : vector<16xbf16>
+  %5 =      rocdl.cvt.scale.pk16.f32.bf6 %v3xi32, %scale[0] : vector<16xf32>
+
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @rocdl.cvt.scale.pk16(%arg0: vector<3xi32>, %arg1: i32) {
+    %0 = rocdl.cvt.scale.pk16.f16.fp6 %arg0, %arg1[0] : vector<16xf16>
+    %1 = rocdl.cvt.scale.pk16.bf16.fp6 %arg0, %arg1[0] : vector<16xbf16>
+    %2 = rocdl.cvt.scale.pk16.f32.fp6 %arg0, %arg1[0] : vector<16xf32>
+    %3 = rocdl.cvt.scale.pk16.f16.bf6 %arg0, %arg1[0] : vector<16xf16>
+    %4 = rocdl.cvt.scale.pk16.bf16.bf6 %arg0, %arg1[0] : vector<16xbf16>
+    %5 = rocdl.cvt.scale.pk16.f32.bf6 %arg0, %arg1[0] : vector<16xf32>
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (vector<3xi32>, i32)>, linkage = #llvm.linkage<external>, sym_name = "rocdl.cvt.scale.pk16", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: vector<3xi32>, %arg1: i32):
+    %0 = "rocdl.cvt.scale.pk16.f16.fp6"(%arg0, %arg1) <{scaleSel = 0 : i32}> : (vector<3xi32>, i32) -> vector<16xf16>
+    %1 = "rocdl.cvt.scale.pk16.bf16.fp6"(%arg0, %arg1) <{scaleSel = 0 : i32}> : (vector<3xi32>, i32) -> vector<16xbf16>
+    %2 = "rocdl.cvt.scale.pk16.f32.fp6"(%arg0, %arg1) <{scaleSel = 0 : i32}> : (vector<3xi32>, i32) -> vector<16xf32>
+    %3 = "rocdl.cvt.scale.pk16.f16.bf6"(%arg0, %arg1) <{scaleSel = 0 : i32}> : (vector<3xi32>, i32) -> vector<16xf16>
+    %4 = "rocdl.cvt.scale.pk16.bf16.bf6"(%arg0, %arg1) <{scaleSel = 0 : i32}> : (vector<3xi32>, i32) -> vector<16xbf16>
+    %5 = "rocdl.cvt.scale.pk16.f32.bf6"(%arg0, %arg1) <{scaleSel = 0 : i32}> : (vector<3xi32>, i32) -> vector<16xf32>
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept rocdl_dialect_cover_3 {
+            input: r#"llvm.func @rocdl.cvt.scalef32.pk16(%v16xf32: vector<16xf32>,
+                                  %v16xf16: vector<16xf16>,
+                                  %v16xbf16: vector<16xbf16>,
+                                  %scale: f32) {
+
+  %0 =      rocdl.cvt.scalef32.pk16.fp6.f16 %v16xf16, %scale : vector<3xi32>
+  %1 =      rocdl.cvt.scalef32.pk16.fp6.bf16 %v16xbf16, %scale : vector<3xi32>
+  %2 =      rocdl.cvt.scalef32.pk16.fp6.f32 %v16xf32, %scale : vector<3xi32>
+
+  %3 =      rocdl.cvt.scalef32.pk16.bf6.f16 %v16xf16, %scale : vector<3xi32>
+  %4 =      rocdl.cvt.scalef32.pk16.bf6.bf16 %v16xbf16, %scale : vector<3xi32>
+  %5 =      rocdl.cvt.scalef32.pk16.bf6.f32 %v16xf32, %scale : vector<3xi32>
+
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @rocdl.cvt.scalef32.pk16(%arg0: vector<16xf32>, %arg1: vector<16xf16>, %arg2: vector<16xbf16>, %arg3: f32) {
+    %0 = rocdl.cvt.scalef32.pk16.fp6.f16 %arg1, %arg3 : vector<3xi32>
+    %1 = rocdl.cvt.scalef32.pk16.fp6.bf16 %arg2, %arg3 : vector<3xi32>
+    %2 = rocdl.cvt.scalef32.pk16.fp6.f32 %arg0, %arg3 : vector<3xi32>
+    %3 = rocdl.cvt.scalef32.pk16.bf6.f16 %arg1, %arg3 : vector<3xi32>
+    %4 = rocdl.cvt.scalef32.pk16.bf6.bf16 %arg2, %arg3 : vector<3xi32>
+    %5 = rocdl.cvt.scalef32.pk16.bf6.f32 %arg0, %arg3 : vector<3xi32>
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (vector<16xf32>, vector<16xf16>, vector<16xbf16>, f32)>, linkage = #llvm.linkage<external>, sym_name = "rocdl.cvt.scalef32.pk16", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: vector<16xf32>, %arg1: vector<16xf16>, %arg2: vector<16xbf16>, %arg3: f32):
+    %0 = "rocdl.cvt.scalef32.pk16.fp6.f16"(%arg1, %arg3) : (vector<16xf16>, f32) -> vector<3xi32>
+    %1 = "rocdl.cvt.scalef32.pk16.fp6.bf16"(%arg2, %arg3) : (vector<16xbf16>, f32) -> vector<3xi32>
+    %2 = "rocdl.cvt.scalef32.pk16.fp6.f32"(%arg0, %arg3) : (vector<16xf32>, f32) -> vector<3xi32>
+    %3 = "rocdl.cvt.scalef32.pk16.bf6.f16"(%arg1, %arg3) : (vector<16xf16>, f32) -> vector<3xi32>
+    %4 = "rocdl.cvt.scalef32.pk16.bf6.bf16"(%arg2, %arg3) : (vector<16xbf16>, f32) -> vector<3xi32>
+    %5 = "rocdl.cvt.scalef32.pk16.bf6.f32"(%arg0, %arg3) : (vector<16xf32>, f32) -> vector<3xi32>
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept rocdl_dialect_cover_4 {
+            input: r#"llvm.func @rocdl.cvt.scalef32.sr.pk16(%v16xf32: vector<16xf32>,
+                                     %v16xf16: vector<16xf16>,
+                                     %v16xbf16: vector<16xbf16>,
+                                     %seed: i32,
+                                     %scale: f32) {
+
+  %0 =      rocdl.cvt.scalef32.sr.pk16.fp6.f16 %v16xf16, %seed, %scale : vector<3xi32>
+  %1 =      rocdl.cvt.scalef32.sr.pk16.fp6.bf16 %v16xbf16, %seed, %scale : vector<3xi32>
+  %2 =      rocdl.cvt.scalef32.sr.pk16.fp6.f32 %v16xf32, %seed, %scale : vector<3xi32>
+
+  %3 =      rocdl.cvt.scalef32.sr.pk16.bf6.f16 %v16xf16, %seed, %scale : vector<3xi32>
+  %4 =      rocdl.cvt.scalef32.sr.pk16.bf6.bf16 %v16xbf16, %seed, %scale : vector<3xi32>
+  %5 =      rocdl.cvt.scalef32.sr.pk16.bf6.f32 %v16xf32, %seed, %scale : vector<3xi32>
+
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @rocdl.cvt.scalef32.sr.pk16(%arg0: vector<16xf32>, %arg1: vector<16xf16>, %arg2: vector<16xbf16>, %arg3: i32, %arg4: f32) {
+    %0 = rocdl.cvt.scalef32.sr.pk16.fp6.f16 %arg1, %arg3, %arg4 : vector<3xi32>
+    %1 = rocdl.cvt.scalef32.sr.pk16.fp6.bf16 %arg2, %arg3, %arg4 : vector<3xi32>
+    %2 = rocdl.cvt.scalef32.sr.pk16.fp6.f32 %arg0, %arg3, %arg4 : vector<3xi32>
+    %3 = rocdl.cvt.scalef32.sr.pk16.bf6.f16 %arg1, %arg3, %arg4 : vector<3xi32>
+    %4 = rocdl.cvt.scalef32.sr.pk16.bf6.bf16 %arg2, %arg3, %arg4 : vector<3xi32>
+    %5 = rocdl.cvt.scalef32.sr.pk16.bf6.f32 %arg0, %arg3, %arg4 : vector<3xi32>
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (vector<16xf32>, vector<16xf16>, vector<16xbf16>, i32, f32)>, linkage = #llvm.linkage<external>, sym_name = "rocdl.cvt.scalef32.sr.pk16", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: vector<16xf32>, %arg1: vector<16xf16>, %arg2: vector<16xbf16>, %arg3: i32, %arg4: f32):
+    %0 = "rocdl.cvt.scalef32.sr.pk16.fp6.f16"(%arg1, %arg3, %arg4) : (vector<16xf16>, i32, f32) -> vector<3xi32>
+    %1 = "rocdl.cvt.scalef32.sr.pk16.fp6.bf16"(%arg2, %arg3, %arg4) : (vector<16xbf16>, i32, f32) -> vector<3xi32>
+    %2 = "rocdl.cvt.scalef32.sr.pk16.fp6.f32"(%arg0, %arg3, %arg4) : (vector<16xf32>, i32, f32) -> vector<3xi32>
+    %3 = "rocdl.cvt.scalef32.sr.pk16.bf6.f16"(%arg1, %arg3, %arg4) : (vector<16xf16>, i32, f32) -> vector<3xi32>
+    %4 = "rocdl.cvt.scalef32.sr.pk16.bf6.bf16"(%arg2, %arg3, %arg4) : (vector<16xbf16>, i32, f32) -> vector<3xi32>
+    %5 = "rocdl.cvt.scalef32.sr.pk16.bf6.f32"(%arg0, %arg3, %arg4) : (vector<16xf32>, i32, f32) -> vector<3xi32>
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept rocdl_dialect_cover_5 {
+            input: r#"llvm.func @rocdl_dot_sdot_udot_family(%v2i16: vector<2xi16>, %i32: i32) -> i32 {
+  %r0 = rocdl.sdot2 %v2i16, %v2i16, %i32 : (vector<2xi16>, vector<2xi16>, i32) -> i32
+  %r0c = rocdl.sdot2 %v2i16, %v2i16, %i32 {clamp = true} : (vector<2xi16>, vector<2xi16>, i32) -> i32
+
+  %r1 = rocdl.udot2 %v2i16, %v2i16, %i32 : (vector<2xi16>, vector<2xi16>, i32) -> i32
+  %r1c = rocdl.udot2 %v2i16, %v2i16, %i32 {clamp = true} : (vector<2xi16>, vector<2xi16>, i32) -> i32
+
+  %r2 = rocdl.sdot4 %i32, %i32, %i32 : (i32, i32, i32) -> i32
+  %r2c = rocdl.sdot4 %i32, %i32, %i32 {clamp = true} : (i32, i32, i32) -> i32
+
+  %r3 = rocdl.udot4 %i32, %i32, %i32 : (i32, i32, i32) -> i32
+  %r3c = rocdl.udot4 %i32, %i32, %i32 {clamp = true} : (i32, i32, i32) -> i32
+
+  %r4 = rocdl.sdot8 %i32, %i32, %i32 : (i32, i32, i32) -> i32
+  %r4c = rocdl.sdot8 %i32, %i32, %i32 {clamp = true} : (i32, i32, i32) -> i32
+
+  %r5 = rocdl.udot8 %i32, %i32, %i32 : (i32, i32, i32) -> i32
+  %r5c = rocdl.udot8 %i32, %i32, %i32 {clamp = true} : (i32, i32, i32) -> i32
+
+  llvm.return %r0 : i32
+}
+"#,
+            custom: r#"module {
+  llvm.func @rocdl_dot_sdot_udot_family(%arg0: vector<2xi16>, %arg1: i32) -> i32 {
+    %0 = rocdl.sdot2 %arg0, %arg0, %arg1 : (vector<2xi16>, vector<2xi16>, i32) -> i32
+    %1 = rocdl.sdot2 %arg0, %arg0, %arg1 {clamp = true} : (vector<2xi16>, vector<2xi16>, i32) -> i32
+    %2 = rocdl.udot2 %arg0, %arg0, %arg1 : (vector<2xi16>, vector<2xi16>, i32) -> i32
+    %3 = rocdl.udot2 %arg0, %arg0, %arg1 {clamp = true} : (vector<2xi16>, vector<2xi16>, i32) -> i32
+    %4 = rocdl.sdot4 %arg1, %arg1, %arg1 : (i32, i32, i32) -> i32
+    %5 = rocdl.sdot4 %arg1, %arg1, %arg1 {clamp = true} : (i32, i32, i32) -> i32
+    %6 = rocdl.udot4 %arg1, %arg1, %arg1 : (i32, i32, i32) -> i32
+    %7 = rocdl.udot4 %arg1, %arg1, %arg1 {clamp = true} : (i32, i32, i32) -> i32
+    %8 = rocdl.sdot8 %arg1, %arg1, %arg1 : (i32, i32, i32) -> i32
+    %9 = rocdl.sdot8 %arg1, %arg1, %arg1 {clamp = true} : (i32, i32, i32) -> i32
+    %10 = rocdl.udot8 %arg1, %arg1, %arg1 : (i32, i32, i32) -> i32
+    %11 = rocdl.udot8 %arg1, %arg1, %arg1 {clamp = true} : (i32, i32, i32) -> i32
+    llvm.return %0 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<i32 (vector<2xi16>, i32)>, linkage = #llvm.linkage<external>, sym_name = "rocdl_dot_sdot_udot_family", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: vector<2xi16>, %arg1: i32):
+    %0 = "rocdl.sdot2"(%arg0, %arg0, %arg1) <{clamp = false}> : (vector<2xi16>, vector<2xi16>, i32) -> i32
+    %1 = "rocdl.sdot2"(%arg0, %arg0, %arg1) <{clamp = true}> : (vector<2xi16>, vector<2xi16>, i32) -> i32
+    %2 = "rocdl.udot2"(%arg0, %arg0, %arg1) <{clamp = false}> : (vector<2xi16>, vector<2xi16>, i32) -> i32
+    %3 = "rocdl.udot2"(%arg0, %arg0, %arg1) <{clamp = true}> : (vector<2xi16>, vector<2xi16>, i32) -> i32
+    %4 = "rocdl.sdot4"(%arg1, %arg1, %arg1) <{clamp = false}> : (i32, i32, i32) -> i32
+    %5 = "rocdl.sdot4"(%arg1, %arg1, %arg1) <{clamp = true}> : (i32, i32, i32) -> i32
+    %6 = "rocdl.udot4"(%arg1, %arg1, %arg1) <{clamp = false}> : (i32, i32, i32) -> i32
+    %7 = "rocdl.udot4"(%arg1, %arg1, %arg1) <{clamp = true}> : (i32, i32, i32) -> i32
+    %8 = "rocdl.sdot8"(%arg1, %arg1, %arg1) <{clamp = false}> : (i32, i32, i32) -> i32
+    %9 = "rocdl.sdot8"(%arg1, %arg1, %arg1) <{clamp = true}> : (i32, i32, i32) -> i32
+    %10 = "rocdl.udot8"(%arg1, %arg1, %arg1) <{clamp = false}> : (i32, i32, i32) -> i32
+    %11 = "rocdl.udot8"(%arg1, %arg1, %arg1) <{clamp = true}> : (i32, i32, i32) -> i32
+    "llvm.return"(%0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept rocdl_dialect_cover_6 {
+            input: r#"llvm.func @rocdl_dot_fp8_family(%i32: i32, %f32: f32) -> f32 {
+  %r0 = rocdl.dot4.f32.fp8.fp8 %i32, %i32, %f32 : (i32, i32, f32) -> f32
+  %r1 = rocdl.dot4.f32.fp8.bf8 %i32, %i32, %f32 : (i32, i32, f32) -> f32
+  %r2 = rocdl.dot4.f32.bf8.fp8 %i32, %i32, %f32 : (i32, i32, f32) -> f32
+  %r3 = rocdl.dot4.f32.bf8.bf8 %i32, %i32, %f32 : (i32, i32, f32) -> f32
+
+  llvm.return %r0 : f32
+}
+"#,
+            custom: r#"module {
+  llvm.func @rocdl_dot_fp8_family(%arg0: i32, %arg1: f32) -> f32 {
+    %0 = rocdl.dot4.f32.fp8.fp8 %arg0, %arg0, %arg1 : (i32, i32, f32) -> f32
+    %1 = rocdl.dot4.f32.fp8.bf8 %arg0, %arg0, %arg1 : (i32, i32, f32) -> f32
+    %2 = rocdl.dot4.f32.bf8.fp8 %arg0, %arg0, %arg1 : (i32, i32, f32) -> f32
+    %3 = rocdl.dot4.f32.bf8.bf8 %arg0, %arg0, %arg1 : (i32, i32, f32) -> f32
+    llvm.return %0 : f32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<f32 (i32, f32)>, linkage = #llvm.linkage<external>, sym_name = "rocdl_dot_fp8_family", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: i32, %arg1: f32):
+    %0 = "rocdl.dot4.f32.fp8.fp8"(%arg0, %arg0, %arg1) : (i32, i32, f32) -> f32
+    %1 = "rocdl.dot4.f32.fp8.bf8"(%arg0, %arg0, %arg1) : (i32, i32, f32) -> f32
+    %2 = "rocdl.dot4.f32.bf8.fp8"(%arg0, %arg0, %arg1) : (i32, i32, f32) -> f32
+    %3 = "rocdl.dot4.f32.bf8.bf8"(%arg0, %arg0, %arg1) : (i32, i32, f32) -> f32
+    "llvm.return"(%0) : (f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept rocdl_dialect_cover_7 {
+            input: r#"llvm.func @rocdl_dot_fdot2_family(%v2f16: vector<2xf16>, %v2bf16: vector<2xbf16>,
+                                  %f16: f16, %bf16: bf16, %f32: f32) -> f32 {
+  %r0 = rocdl.fdot2 %v2f16, %v2f16, %f32 : (vector<2xf16>, vector<2xf16>, f32) -> f32
+  %r0c = rocdl.fdot2 %v2f16, %v2f16, %f32 {clamp = true} : (vector<2xf16>, vector<2xf16>, f32) -> f32
+
+  %r1 = rocdl.fdot2.f32.bf16 %v2bf16, %v2bf16, %f32 : (vector<2xbf16>, vector<2xbf16>, f32) -> f32
+  %r1c = rocdl.fdot2.f32.bf16 %v2bf16, %v2bf16, %f32 {clamp = true} : (vector<2xbf16>, vector<2xbf16>, f32) -> f32
+
+  %r3 = rocdl.fdot2.f16.f16 %v2f16, %v2f16, %f16 : (vector<2xf16>, vector<2xf16>, f16) -> f16
+
+  %r4 = rocdl.fdot2.bf16.bf16 %v2bf16, %v2bf16, %bf16 : (vector<2xbf16>, vector<2xbf16>, bf16) -> bf16
+
+  llvm.return %r0 : f32
+}
+"#,
+            custom: r#"module {
+  llvm.func @rocdl_dot_fdot2_family(%arg0: vector<2xf16>, %arg1: vector<2xbf16>, %arg2: f16, %arg3: bf16, %arg4: f32) -> f32 {
+    %0 = rocdl.fdot2 %arg0, %arg0, %arg4 : (vector<2xf16>, vector<2xf16>, f32) -> f32
+    %1 = rocdl.fdot2 %arg0, %arg0, %arg4 {clamp = true} : (vector<2xf16>, vector<2xf16>, f32) -> f32
+    %2 = rocdl.fdot2.f32.bf16 %arg1, %arg1, %arg4 : (vector<2xbf16>, vector<2xbf16>, f32) -> f32
+    %3 = rocdl.fdot2.f32.bf16 %arg1, %arg1, %arg4 {clamp = true} : (vector<2xbf16>, vector<2xbf16>, f32) -> f32
+    %4 = rocdl.fdot2.f16.f16 %arg0, %arg0, %arg2 : (vector<2xf16>, vector<2xf16>, f16) -> f16
+    %5 = rocdl.fdot2.bf16.bf16 %arg1, %arg1, %arg3 : (vector<2xbf16>, vector<2xbf16>, bf16) -> bf16
+    llvm.return %0 : f32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<f32 (vector<2xf16>, vector<2xbf16>, f16, bf16, f32)>, linkage = #llvm.linkage<external>, sym_name = "rocdl_dot_fdot2_family", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: vector<2xf16>, %arg1: vector<2xbf16>, %arg2: f16, %arg3: bf16, %arg4: f32):
+    %0 = "rocdl.fdot2"(%arg0, %arg0, %arg4) <{clamp = false}> : (vector<2xf16>, vector<2xf16>, f32) -> f32
+    %1 = "rocdl.fdot2"(%arg0, %arg0, %arg4) <{clamp = true}> : (vector<2xf16>, vector<2xf16>, f32) -> f32
+    %2 = "rocdl.fdot2.f32.bf16"(%arg1, %arg1, %arg4) <{clamp = false}> : (vector<2xbf16>, vector<2xbf16>, f32) -> f32
+    %3 = "rocdl.fdot2.f32.bf16"(%arg1, %arg1, %arg4) <{clamp = true}> : (vector<2xbf16>, vector<2xbf16>, f32) -> f32
+    %4 = "rocdl.fdot2.f16.f16"(%arg0, %arg0, %arg2) : (vector<2xf16>, vector<2xf16>, f16) -> f16
+    %5 = "rocdl.fdot2.bf16.bf16"(%arg1, %arg1, %arg3) : (vector<2xbf16>, vector<2xbf16>, bf16) -> bf16
+    "llvm.return"(%0) : (f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept rocdl_dialect_cover_8 {
+            input: r#"llvm.func @rocdl_wmma_scale_ops(%a_f8: vector<8xi32>, %a_f4: vector<4xi32>, %c_f32: vector<4xf32>, %c16_f32: vector<16xf32>,
+                                 %scale_i32: i32, %scale_i64: i64) {
+  %r0 = rocdl.wmma.scale.f32.16x16x128.f8f6f4 %a_f8, %a_f8, %c_f32, %scale_i32, %scale_i32, fmtA = fp4_e2m1, fmtB = fp4_e2m1, modC = none, scaleAType = row0, fmtScaleA = e8, scaleBType = row0, fmtScaleB = e8 : (vector<8xi32>, vector<8xi32>, vector<4xf32>, i32, i32) -> vector<4xf32>
+
+  %r1 = rocdl.wmma.scale16.f32.16x16x128.f8f6f4 %a_f8, %a_f8, %c_f32, %scale_i64, %scale_i64, fmtA = fp4_e2m1, fmtB = fp4_e2m1, modC = none, scaleAType = row0, fmtScaleA = e8, scaleBType = row0, fmtScaleB = e8 : (vector<8xi32>, vector<8xi32>, vector<4xf32>, i64, i64) -> vector<4xf32>
+
+  %r2 = rocdl.wmma.scale.f32.32x16x128.f4 %a_f4, %a_f4, %c16_f32, %scale_i32, %scale_i32, modC = none, scaleAType = row0, fmtScaleA = e8, scaleBType = row0, fmtScaleB = e8 : (vector<4xi32>, vector<4xi32>, vector<16xf32>, i32, i32) -> vector<16xf32>
+
+  %r3 = rocdl.wmma.scale16.f32.32x16x128.f4 %a_f4, %a_f4, %c16_f32, %scale_i64, %scale_i64, modC = none, scaleAType = row0, fmtScaleA = e8, scaleBType = row0, fmtScaleB = e8 : (vector<4xi32>, vector<4xi32>, vector<16xf32>, i64, i64) -> vector<16xf32>
+
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @rocdl_wmma_scale_ops(%arg0: vector<8xi32>, %arg1: vector<4xi32>, %arg2: vector<4xf32>, %arg3: vector<16xf32>, %arg4: i32, %arg5: i64) {
+    %0 = rocdl.wmma.scale.f32.16x16x128.f8f6f4 %arg0, %arg0, %arg2, %arg4, %arg4, fmtA = fp4_e2m1, fmtB = fp4_e2m1, modC = none, scaleAType = row0, fmtScaleA = e8, scaleBType = row0, fmtScaleB = e8 : (vector<8xi32>, vector<8xi32>, vector<4xf32>, i32, i32) -> vector<4xf32>
+    %1 = rocdl.wmma.scale16.f32.16x16x128.f8f6f4 %arg0, %arg0, %arg2, %arg5, %arg5, fmtA = fp4_e2m1, fmtB = fp4_e2m1, modC = none, scaleAType = row0, fmtScaleA = e8, scaleBType = row0, fmtScaleB = e8 : (vector<8xi32>, vector<8xi32>, vector<4xf32>, i64, i64) -> vector<4xf32>
+    %2 = rocdl.wmma.scale.f32.32x16x128.f4 %arg1, %arg1, %arg3, %arg4, %arg4, modC = none, scaleAType = row0, fmtScaleA = e8, scaleBType = row0, fmtScaleB = e8 : (vector<4xi32>, vector<4xi32>, vector<16xf32>, i32, i32) -> vector<16xf32>
+    %3 = rocdl.wmma.scale16.f32.32x16x128.f4 %arg1, %arg1, %arg3, %arg5, %arg5, modC = none, scaleAType = row0, fmtScaleA = e8, scaleBType = row0, fmtScaleB = e8 : (vector<4xi32>, vector<4xi32>, vector<16xf32>, i64, i64) -> vector<16xf32>
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (vector<8xi32>, vector<4xi32>, vector<4xf32>, vector<16xf32>, i32, i64)>, linkage = #llvm.linkage<external>, sym_name = "rocdl_wmma_scale_ops", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: vector<8xi32>, %arg1: vector<4xi32>, %arg2: vector<4xf32>, %arg3: vector<16xf32>, %arg4: i32, %arg5: i64):
+    %0 = "rocdl.wmma.scale.f32.16x16x128.f8f6f4"(%arg0, %arg0, %arg2, %arg4, %arg4) <{fmtA = #rocdl<matrix_format fp4_e2m1>, fmtB = #rocdl<matrix_format fp4_e2m1>, fmtScaleA = #rocdl<wmma_matrix_scale_format e8>, fmtScaleB = #rocdl<wmma_matrix_scale_format e8>, modC = #rocdl<wmma_c_modifier none>, reuseA = false, reuseB = false, scaleAType = #rocdl<wmma_matrix_scale row0>, scaleBType = #rocdl<wmma_matrix_scale row0>}> : (vector<8xi32>, vector<8xi32>, vector<4xf32>, i32, i32) -> vector<4xf32>
+    %1 = "rocdl.wmma.scale16.f32.16x16x128.f8f6f4"(%arg0, %arg0, %arg2, %arg5, %arg5) <{fmtA = #rocdl<matrix_format fp4_e2m1>, fmtB = #rocdl<matrix_format fp4_e2m1>, fmtScaleA = #rocdl<wmma_matrix_scale_format e8>, fmtScaleB = #rocdl<wmma_matrix_scale_format e8>, modC = #rocdl<wmma_c_modifier none>, reuseA = false, reuseB = false, scaleAType = #rocdl<wmma_matrix_scale row0>, scaleBType = #rocdl<wmma_matrix_scale row0>}> : (vector<8xi32>, vector<8xi32>, vector<4xf32>, i64, i64) -> vector<4xf32>
+    %2 = "rocdl.wmma.scale.f32.32x16x128.f4"(%arg1, %arg1, %arg3, %arg4, %arg4) <{fmtScaleA = #rocdl<wmma_matrix_scale_format e8>, fmtScaleB = #rocdl<wmma_matrix_scale_format e8>, modC = #rocdl<wmma_c_modifier none>, reuseA = false, reuseB = false, scaleAType = #rocdl<wmma_matrix_scale row0>, scaleBType = #rocdl<wmma_matrix_scale row0>}> : (vector<4xi32>, vector<4xi32>, vector<16xf32>, i32, i32) -> vector<16xf32>
+    %3 = "rocdl.wmma.scale16.f32.32x16x128.f4"(%arg1, %arg1, %arg3, %arg5, %arg5) <{fmtScaleA = #rocdl<wmma_matrix_scale_format e8>, fmtScaleB = #rocdl<wmma_matrix_scale_format e8>, modC = #rocdl<wmma_c_modifier none>, reuseA = false, reuseB = false, scaleAType = #rocdl<wmma_matrix_scale row0>, scaleBType = #rocdl<wmma_matrix_scale row0>}> : (vector<4xi32>, vector<4xi32>, vector<16xf32>, i64, i64) -> vector<16xf32>
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept rocdl_dialect_cover_9 {
+            input: r#"llvm.func @rocdl.permlanex16.var(%src : i32) -> i32 {
+  %sel = llvm.mlir.constant(-1 : i32) : i32
+  %ret = rocdl.permlanex16.var %src, %src, %sel, false, true : (i32, i32, i32) -> i32
+  llvm.return %ret : i32
+}
+"#,
+            custom: r#"module {
+  llvm.func @rocdl.permlanex16.var(%arg0: i32) -> i32 {
+    %0 = llvm.mlir.constant(-1 : i32) : i32
+    %1 = rocdl.permlanex16.var %arg0, %arg0, %0, false, true : (i32, i32, i32) -> i32
+    llvm.return %1 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<i32 (i32)>, linkage = #llvm.linkage<external>, sym_name = "rocdl.permlanex16.var", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: i32):
+    %0 = "llvm.mlir.constant"() <{value = -1 : i32}> : () -> i32
+    %1 = "rocdl.permlanex16.var"(%arg0, %arg0, %0) <{boundControl = true, fi = false}> : (i32, i32, i32) -> i32
+    "llvm.return"(%1) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept rocdl_dialect_cover_10 {
+            input: r#"llvm.func @rocdl.readfirstlane(%src : f32) -> f32 {
+  %ret = rocdl.readfirstlane %src : f32
+  llvm.return %ret : f32
+}
+
+llvm.func @rocdl.readlane(%src : f32) -> f32 {
+  %cst0 = llvm.mlir.constant(0 : i32) : i32
+
+  %ret = rocdl.readlane %src, %cst0 : (f32, i32) -> f32
+  llvm.return %ret : f32
+}
+"#,
+            custom: r#"module {
+  llvm.func @rocdl.readfirstlane(%arg0: f32) -> f32 {
+    %0 = rocdl.readfirstlane %arg0 : f32
+    llvm.return %0 : f32
+  }
+  llvm.func @rocdl.readlane(%arg0: f32) -> f32 {
+    %0 = llvm.mlir.constant(0 : i32) : i32
+    %1 = rocdl.readlane %arg0, %0 : (f32, i32) -> f32
+    llvm.return %1 : f32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<f32 (f32)>, linkage = #llvm.linkage<external>, sym_name = "rocdl.readfirstlane", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg1: f32):
+    %2 = "rocdl.readfirstlane"(%arg1) : (f32) -> f32
+    "llvm.return"(%2) : (f32) -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<f32 (f32)>, linkage = #llvm.linkage<external>, sym_name = "rocdl.readlane", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: f32):
+    %0 = "llvm.mlir.constant"() <{value = 0 : i32}> : () -> i32
+    %1 = "rocdl.readlane"(%arg0, %0) : (f32, i32) -> f32
+    "llvm.return"(%1) : (f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept rocdl_dialect_cover_11 {
+            input: r#"llvm.func @rocdl.permlane16.swap(%src : i32) -> !llvm.struct<(i32, i32)> {
+  %res = rocdl.permlane16.swap %src, %src, 0, -1  : (i32, i32) -> !llvm.struct<(i32, i32)>
+  llvm.return %res : !llvm.struct<(i32, i32)>
+}
+
+llvm.func @rocdl.permlane32.swap(%src : i32) -> !llvm.struct<(i32, i32)> {
+  %res = rocdl.permlane32.swap %src, %src, 0, -1  : (i32, i32) -> !llvm.struct<(i32, i32)>
+  llvm.return %res : !llvm.struct<(i32, i32)>
+}
+"#,
+            custom: r#"module {
+  llvm.func @rocdl.permlane16.swap(%arg0: i32) -> !llvm.struct<(i32, i32)> {
+    %0 = rocdl.permlane16.swap %arg0, %arg0, false, true : (i32, i32) -> <(i32, i32)>
+    llvm.return %0 : !llvm.struct<(i32, i32)>
+  }
+  llvm.func @rocdl.permlane32.swap(%arg0: i32) -> !llvm.struct<(i32, i32)> {
+    %0 = rocdl.permlane32.swap %arg0, %arg0, false, true : (i32, i32) -> <(i32, i32)>
+    llvm.return %0 : !llvm.struct<(i32, i32)>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<struct<(i32, i32)> (i32)>, linkage = #llvm.linkage<external>, sym_name = "rocdl.permlane16.swap", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg1: i32):
+    %1 = "rocdl.permlane16.swap"(%arg1, %arg1) <{boundControl = true, fi = false}> : (i32, i32) -> !llvm.struct<(i32, i32)>
+    "llvm.return"(%1) : (!llvm.struct<(i32, i32)>) -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<struct<(i32, i32)> (i32)>, linkage = #llvm.linkage<external>, sym_name = "rocdl.permlane32.swap", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: i32):
+    %0 = "rocdl.permlane32.swap"(%arg0, %arg0) <{boundControl = true, fi = false}> : (i32, i32) -> !llvm.struct<(i32, i32)>
+    "llvm.return"(%0) : (!llvm.struct<(i32, i32)>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept rocdl_dialect_cover_12 {
+            input: r#"llvm.func @rocdl_dot_sudot_family(%i32: i32) -> i32 {
+  %r0 = rocdl.sudot4 %i32, %i32, %i32 : (i32, i32, i32) -> i32
+  %r0a = rocdl.sudot4 %i32, %i32, %i32 {signA = true, signB = false, clamp = false} : (i32, i32, i32) -> i32
+  %r0b = rocdl.sudot4 %i32, %i32, %i32 {signA = false, signB = true, clamp = false} : (i32, i32, i32) -> i32
+  %r0c = rocdl.sudot4 %i32, %i32, %i32 {signA = true, signB = true, clamp = true} : (i32, i32, i32) -> i32
+
+  %r1 = rocdl.sudot8 %i32, %i32, %i32 : (i32, i32, i32) -> i32
+  %r1a = rocdl.sudot8 %i32, %i32, %i32 {signA = true, signB = false, clamp = false} : (i32, i32, i32) -> i32
+  %r1b = rocdl.sudot8 %i32, %i32, %i32 {signA = false, signB = true, clamp = false} : (i32, i32, i32) -> i32
+  %r1c = rocdl.sudot8 %i32, %i32, %i32 {signA = true, signB = true, clamp = true} : (i32, i32, i32) -> i32
+
+  llvm.return %r0 : i32
+}
+"#,
+            custom: r#"module {
+  llvm.func @rocdl_dot_sudot_family(%arg0: i32) -> i32 {
+    %0 = rocdl.sudot4 %arg0, %arg0, %arg0 : (i32, i32, i32) -> i32
+    %1 = rocdl.sudot4 %arg0, %arg0, %arg0 {signA = true} : (i32, i32, i32) -> i32
+    %2 = rocdl.sudot4 %arg0, %arg0, %arg0 {signB = true} : (i32, i32, i32) -> i32
+    %3 = rocdl.sudot4 %arg0, %arg0, %arg0 {clamp = true, signA = true, signB = true} : (i32, i32, i32) -> i32
+    %4 = rocdl.sudot8 %arg0, %arg0, %arg0 : (i32, i32, i32) -> i32
+    %5 = rocdl.sudot8 %arg0, %arg0, %arg0 {signA = true} : (i32, i32, i32) -> i32
+    %6 = rocdl.sudot8 %arg0, %arg0, %arg0 {signB = true} : (i32, i32, i32) -> i32
+    %7 = rocdl.sudot8 %arg0, %arg0, %arg0 {clamp = true, signA = true, signB = true} : (i32, i32, i32) -> i32
+    llvm.return %0 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<i32 (i32)>, linkage = #llvm.linkage<external>, sym_name = "rocdl_dot_sudot_family", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: i32):
+    %0 = "rocdl.sudot4"(%arg0, %arg0, %arg0) <{clamp = false, signA = false, signB = false}> : (i32, i32, i32) -> i32
+    %1 = "rocdl.sudot4"(%arg0, %arg0, %arg0) <{clamp = false, signA = true, signB = false}> : (i32, i32, i32) -> i32
+    %2 = "rocdl.sudot4"(%arg0, %arg0, %arg0) <{clamp = false, signA = false, signB = true}> : (i32, i32, i32) -> i32
+    %3 = "rocdl.sudot4"(%arg0, %arg0, %arg0) <{clamp = true, signA = true, signB = true}> : (i32, i32, i32) -> i32
+    %4 = "rocdl.sudot8"(%arg0, %arg0, %arg0) <{clamp = false, signA = false, signB = false}> : (i32, i32, i32) -> i32
+    %5 = "rocdl.sudot8"(%arg0, %arg0, %arg0) <{clamp = false, signA = true, signB = false}> : (i32, i32, i32) -> i32
+    %6 = "rocdl.sudot8"(%arg0, %arg0, %arg0) <{clamp = false, signA = false, signB = true}> : (i32, i32, i32) -> i32
+    %7 = "rocdl.sudot8"(%arg0, %arg0, %arg0) <{clamp = true, signA = true, signB = true}> : (i32, i32, i32) -> i32
+    "llvm.return"(%0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept rocdl_dialect_cover_13 {
+            input: r#"llvm.func @foreign_op(%g: !llvm.ptr<1>, %l: !llvm.ptr<3>) {
+  rocdl.load.to.lds %g, %l, 4, 0, 0 {llvm.mmra = #llvm.mmra_tag<"fake":"example">} : !llvm.ptr<1>
+  llvm.return
+}
+"#,
+            custom: r#"#mmra_tag = #llvm.mmra_tag<"fake":"example">
+module {
+  llvm.func @foreign_op(%arg0: !llvm.ptr<1>, %arg1: !llvm.ptr<3>) {
+    rocdl.load.to.lds %arg0, %arg1, 4, 0, 0 {llvm.mmra = #mmra_tag} : <1>
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#"#mmra_tag = #llvm.mmra_tag<"fake":"example">
+"builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr<1>, ptr<3>)>, linkage = #llvm.linkage<external>, sym_name = "foreign_op", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr<1>, %arg1: !llvm.ptr<3>):
+    "rocdl.load.to.lds"(%arg0, %arg1) <{aux = 0 : i32, offset = 0 : i32, size = 4 : i32}> {llvm.mmra = #mmra_tag} : (!llvm.ptr<1>, !llvm.ptr<3>) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept rocdl_dialect_cover_14 {
+            input: r#"llvm.func @rocdl.permlanex16(%src : f32) -> f32 {
+  %cst0 = llvm.mlir.constant(-1 : i32) : i32
+  %ret = rocdl.permlanex16 %src, %src, %cst0, %cst0, 0, -1 : f32, i32
+  llvm.return %ret : f32
+}
+"#,
+            custom: r#"module {
+  llvm.func @rocdl.permlanex16(%arg0: f32) -> f32 {
+    %0 = llvm.mlir.constant(-1 : i32) : i32
+    %1 = rocdl.permlanex16 %arg0, %arg0, %0, %0, false, true : f32, i32
+    llvm.return %1 : f32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<f32 (f32)>, linkage = #llvm.linkage<external>, sym_name = "rocdl.permlanex16", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: f32):
+    %0 = "llvm.mlir.constant"() <{value = -1 : i32}> : () -> i32
+    %1 = "rocdl.permlanex16"(%arg0, %arg0, %0, %0) <{boundControl = true, fi = false}> : (f32, f32, i32, i32) -> f32
+    "llvm.return"(%1) : (f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept rocdl_dialect_cover_15 {
+            input: r#"llvm.func @threadidx() -> i32 {
+  %tid = rocdl.workitem.id.x : i32
+  llvm.return %tid : i32
+}
+
+llvm.func @caller() -> i32 {
+  %z = llvm.call @threadidx() : () -> (i32)
+  llvm.return %z : i32
+}
+"#,
+            custom: r#"module {
+  llvm.func @threadidx() -> i32 {
+    %0 = rocdl.workitem.id.x : i32
+    llvm.return %0 : i32
+  }
+  llvm.func @caller() -> i32 {
+    %0 = llvm.call @threadidx() : () -> i32
+    llvm.return %0 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<i32 ()>, linkage = #llvm.linkage<external>, sym_name = "threadidx", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    %1 = "rocdl.workitem.id.x"() : () -> i32
+    "llvm.return"(%1) : (i32) -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<i32 ()>, linkage = #llvm.linkage<external>, sym_name = "caller", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    %0 = "llvm.call"() <{CConv = #llvm.cconv<ccc>, TailCallKind = #llvm.tailcallkind<none>, callee = @threadidx, fastmathFlags = #llvm.fastmath<none>, op_bundle_sizes = array<i32>, operandSegmentSizes = array<i32: 0, 0>}> : () -> i32
+    "llvm.return"(%0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept rocdl_dialect_cover_16 {
+            input: r#"llvm.func @rocdl.permlane16.var(%src : i32) -> i32 {
+  %sel = llvm.mlir.constant(-1 : i32) : i32
+  %ret = rocdl.permlane16.var %src, %src, %sel, false, true : (i32, i32, i32) -> i32
+  llvm.return %ret : i32
+}
+"#,
+            custom: r#"module {
+  llvm.func @rocdl.permlane16.var(%arg0: i32) -> i32 {
+    %0 = llvm.mlir.constant(-1 : i32) : i32
+    %1 = rocdl.permlane16.var %arg0, %arg0, %0, false, true : (i32, i32, i32) -> i32
+    llvm.return %1 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<i32 (i32)>, linkage = #llvm.linkage<external>, sym_name = "rocdl.permlane16.var", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: i32):
+    %0 = "llvm.mlir.constant"() <{value = -1 : i32}> : () -> i32
+    %1 = "rocdl.permlane16.var"(%arg0, %arg0, %0) <{boundControl = true, fi = false}> : (i32, i32, i32) -> i32
+    "llvm.return"(%1) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

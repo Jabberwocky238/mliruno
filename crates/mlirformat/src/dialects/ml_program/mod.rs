@@ -175,5 +175,48 @@ func.func @global_load_store_tensor() -> tensor<4x75xf32> {
 
 "#,
         }
+        accept ml_program_dialect_cover_0 {
+            input: r#"// Verifies that regions with operations from the ml_program dialect can
+// be inlined.
+
+ml_program.global private @global(dense<4> : tensor<4xi32>) : tensor<4xi32>
+
+func.func @inline_into() -> tensor<4xi32> {
+  %0 = call @inline_from() : () -> tensor<4xi32>
+  return %0 : tensor<4xi32>
+}
+
+func.func @inline_from() -> tensor<4xi32> {
+  %0 = ml_program.global_load_const @global : tensor<4xi32>
+  return %0 : tensor<4xi32>
+}
+"#,
+            custom: r#"module {
+  ml_program.global private @global(dense<4> : tensor<4xi32>) : tensor<4xi32>
+  func.func @inline_into() -> tensor<4xi32> {
+    %0 = call @inline_from() : () -> tensor<4xi32>
+    return %0 : tensor<4xi32>
+  }
+  func.func @inline_from() -> tensor<4xi32> {
+    %global = ml_program.global_load_const @global : tensor<4xi32>
+    return %global : tensor<4xi32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "ml_program.global"() <{sym_name = "global", sym_visibility = "private", type = tensor<4xi32>, value = dense<4> : tensor<4xi32>}> : () -> ()
+  "func.func"() <{function_type = () -> tensor<4xi32>, sym_name = "inline_into"}> ({
+    %1 = "func.call"() <{callee = @inline_from}> : () -> tensor<4xi32>
+    "func.return"(%1) : (tensor<4xi32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = () -> tensor<4xi32>, sym_name = "inline_from"}> ({
+    %0 = "ml_program.global_load_const"() <{global = @global}> : () -> tensor<4xi32>
+    "func.return"(%0) : (tensor<4xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

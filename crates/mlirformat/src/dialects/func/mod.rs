@@ -166,5 +166,77 @@ func.func private @caller_using_constant(%arg0: tensor<1xi64>) -> tensor<1xi64> 
 
 "#,
         }
+        accept func_dialect_cover_0 {
+            input: r#"#map = affine_map<(d0) -> (d0)>
+func.func @handle_unused_operands(%arg0: tensor<8xf32>, %arg1: tensor<8xf32>) -> tensor<8xf32> {
+  %cst_0 = arith.constant 0.000000e+00 : f32
+  %cst_1 = arith.constant 1.000000e+00 : f32
+  %0:2 = linalg.generic {indexing_maps = [#map, #map], iterator_types = ["parallel"]} outs(%arg0, %arg1 : tensor<8xf32>, tensor<8xf32>) {
+  ^bb0(%out: f32, %out_2: f32):
+    %1 = linalg.index 0 : index
+    %2 = arith.index_cast %1 : index to i64
+    %3 = arith.sitofp %2 : i64 to f32
+    %4 = arith.divf %3, %cst_0 : f32
+    linalg.yield %3, %4 : f32, f32
+  } -> (tensor<8xf32>, tensor<8xf32>)
+  linalg.generic {indexing_maps = [#map], iterator_types = ["parallel"]} ins(%0#1 : tensor<8xf32>) {
+  ^bb0(%in: f32):
+    %2 = arith.cmpf one, %in, %cst_1 : f32
+    cf.assert %2, "Side effect op"
+    linalg.yield
+  }
+  func.return %arg1 : tensor<8xf32>
+}
+"#,
+            custom: r#"#map = affine_map<(d0) -> (d0)>
+module {
+  func.func @handle_unused_operands(%arg0: tensor<8xf32>, %arg1: tensor<8xf32>) -> tensor<8xf32> {
+    %cst = arith.constant 0.000000e+00 : f32
+    %cst_0 = arith.constant 1.000000e+00 : f32
+    %0:2 = linalg.generic {indexing_maps = [#map, #map], iterator_types = ["parallel"]} outs(%arg0, %arg1 : tensor<8xf32>, tensor<8xf32>) {
+    ^bb0(%out: f32, %out_1: f32):
+      %1 = linalg.index 0 : index
+      %2 = arith.index_cast %1 : index to i64
+      %3 = arith.sitofp %2 : i64 to f32
+      %4 = arith.divf %3, %cst : f32
+      linalg.yield %3, %4 : f32, f32
+    } -> (tensor<8xf32>, tensor<8xf32>)
+    linalg.generic {indexing_maps = [#map], iterator_types = ["parallel"]} ins(%0#1 : tensor<8xf32>) {
+    ^bb0(%in: f32):
+      %1 = arith.cmpf one, %in, %cst_0 : f32
+      cf.assert %1, "Side effect op"
+      linalg.yield
+    }
+    return %arg1 : tensor<8xf32>
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0) -> (d0)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<8xf32>, tensor<8xf32>) -> tensor<8xf32>, sym_name = "handle_unused_operands"}> ({
+  ^bb0(%arg0: tensor<8xf32>, %arg1: tensor<8xf32>):
+    %0 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+    %1 = "arith.constant"() <{value = 1.000000e+00 : f32}> : () -> f32
+    %2:2 = "linalg.generic"(%arg0, %arg1) <{indexing_maps = [#map, #map], iterator_types = [#linalg.iterator_type<parallel>], operandSegmentSizes = array<i32: 0, 2>}> ({
+    ^bb0(%arg3: f32, %arg4: f32):
+      %4 = "linalg.index"() <{dim = 0 : i64}> : () -> index
+      %5 = "arith.index_cast"(%4) : (index) -> i64
+      %6 = "arith.sitofp"(%5) : (i64) -> f32
+      %7 = "arith.divf"(%6, %0) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%6, %7) : (f32, f32) -> ()
+    }) : (tensor<8xf32>, tensor<8xf32>) -> (tensor<8xf32>, tensor<8xf32>)
+    "linalg.generic"(%2#1) <{indexing_maps = [#map], iterator_types = [#linalg.iterator_type<parallel>], operandSegmentSizes = array<i32: 1, 0>}> ({
+    ^bb0(%arg2: f32):
+      %3 = "arith.cmpf"(%arg2, %1) <{fastmath = #arith.fastmath<none>, predicate = 6 : i64}> : (f32, f32) -> i1
+      "cf.assert"(%3) <{msg = "Side effect op"}> : (i1) -> ()
+      "linalg.yield"() : () -> ()
+    }) : (tensor<8xf32>) -> ()
+    "func.return"(%arg1) : (tensor<8xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

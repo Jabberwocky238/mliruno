@@ -486,5 +486,1510 @@ wasmssa.return %0 : f64
 
 "#,
         }
+        accept wasmssa_dialect_cover_0 {
+            input: r#"wasmssa.func @func_0(%arg0 : !wasmssa<local ref to i32>) -> i32 {
+  %cond = wasmssa.local_get %arg0 : ref to i32
+  wasmssa.if %cond : {
+    %c0 = wasmssa.const 0.5 : f32
+    wasmssa.block_return %c0 : f32
+  } else {
+   %c1 = wasmssa.const 0.25 : f32
+   wasmssa.block_return %c1 : f32
+  } >^bb1
+ ^bb1(%retVal: f32):
+  wasmssa.return %retVal : f32
+}
+
+wasmssa.func @func_1(%arg0 : !wasmssa<local ref to i32>) -> i32 {
+  %cond = wasmssa.local_get %arg0 : ref to i32
+  %var = wasmssa.local of type i32
+  %zero = wasmssa.const 0
+  wasmssa.if %cond : {
+    %c1 = wasmssa.const 1 : i32
+    wasmssa.local_set %var : ref to i32 to %c1 : i32
+    wasmssa.block_return
+  } >^bb1
+ ^bb1:
+  %res = wasmssa.local_get %var : ref to i32
+  wasmssa.return %res : i32
+}
+"#,
+            custom: r#"module {
+  wasmssa.func @func_0(%arg0: !wasmssa<local ref to i32>) -> i32 {
+    %0 = wasmssa.local_get %arg0 : ref to i32
+    wasmssa.if %0 : {
+      %2 = wasmssa.const 5.000000e-01 : f32
+      wasmssa.block_return %2 : f32
+    } "else "{
+      %2 = wasmssa.const 2.500000e-01 : f32
+      wasmssa.block_return %2 : f32
+    }> ^bb1
+  ^bb1(%1: f32):  // pred: ^bb0
+    wasmssa.return %1 : f32
+  }
+  wasmssa.func @func_1(%arg0: !wasmssa<local ref to i32>) -> i32 {
+    %0 = wasmssa.local_get %arg0 : ref to i32
+    %1 = wasmssa.local of type i32
+    %2 = wasmssa.const 0 : i64
+    wasmssa.if %0 : {
+      %4 = wasmssa.const 1 : i32
+      wasmssa.local_set %1 : ref to i32 to %4 : i32
+      wasmssa.block_return
+    } > ^bb1
+  ^bb1:  // pred: ^bb0
+    %3 = wasmssa.local_get %1 : ref to i32
+    wasmssa.return %3 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "wasmssa.func"() <{functionType = (i32) -> i32, sym_name = "func_0"}> ({
+  ^bb0(%arg1: !wasmssa<local ref to i32>):
+    %5 = "wasmssa.local_get"(%arg1) : (!wasmssa<local ref to i32>) -> i32
+    "wasmssa.if"(%5)[^bb1] ({
+      %8 = "wasmssa.const"() <{value = 5.000000e-01 : f32}> : () -> f32
+      "wasmssa.block_return"(%8) : (f32) -> ()
+    }, {
+      %7 = "wasmssa.const"() <{value = 2.500000e-01 : f32}> : () -> f32
+      "wasmssa.block_return"(%7) : (f32) -> ()
+    }) : (i32) -> ()
+  ^bb1(%6: f32):  // pred: ^bb0
+    "wasmssa.return"(%6) : (f32) -> ()
+  }) : () -> ()
+  "wasmssa.func"() <{functionType = (i32) -> i32, sym_name = "func_1"}> ({
+  ^bb0(%arg0: !wasmssa<local ref to i32>):
+    %0 = "wasmssa.local_get"(%arg0) : (!wasmssa<local ref to i32>) -> i32
+    %1 = "wasmssa.local"() <{type = i32}> : () -> !wasmssa<local ref to i32>
+    %2 = "wasmssa.const"() <{value = 0 : i64}> : () -> i64
+    "wasmssa.if"(%0)[^bb1] ({
+      %4 = "wasmssa.const"() <{value = 1 : i32}> : () -> i32
+      "wasmssa.local_set"(%1, %4) : (!wasmssa<local ref to i32>, i32) -> ()
+      "wasmssa.block_return"() : () -> ()
+    }, {
+    }) : (i32) -> ()
+  ^bb1:  // pred: ^bb0
+    %3 = "wasmssa.local_get"(%1) : (!wasmssa<local ref to i32>) -> i32
+    "wasmssa.return"(%3) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept wasmssa_dialect_cover_1 {
+            input: r#"wasmssa.func @neg_f32(%arg0: !wasmssa<local ref to f32>) -> f32 {
+    %val = wasmssa.local_get %arg0 : ref to f32
+    %op = wasmssa.neg %val : f32
+    wasmssa.return %op : f32
+}
+
+wasmssa.func @neg_f64(%arg0: !wasmssa<local ref to f64>) -> f64 {
+    %val = wasmssa.local_get %arg0 : ref to f64
+    %op = wasmssa.neg %val : f64
+    wasmssa.return %op : f64
+}
+"#,
+            custom: r#"module {
+  wasmssa.func @neg_f32(%arg0: !wasmssa<local ref to f32>) -> f32 {
+    %0 = wasmssa.local_get %arg0 : ref to f32
+    %1 = wasmssa.neg %0 : f32
+    wasmssa.return %1 : f32
+  }
+  wasmssa.func @neg_f64(%arg0: !wasmssa<local ref to f64>) -> f64 {
+    %0 = wasmssa.local_get %arg0 : ref to f64
+    %1 = wasmssa.neg %0 : f64
+    wasmssa.return %1 : f64
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "wasmssa.func"() <{functionType = (f32) -> f32, sym_name = "neg_f32"}> ({
+  ^bb0(%arg1: !wasmssa<local ref to f32>):
+    %2 = "wasmssa.local_get"(%arg1) : (!wasmssa<local ref to f32>) -> f32
+    %3 = "wasmssa.neg"(%2) : (f32) -> f32
+    "wasmssa.return"(%3) : (f32) -> ()
+  }) : () -> ()
+  "wasmssa.func"() <{functionType = (f64) -> f64, sym_name = "neg_f64"}> ({
+  ^bb0(%arg0: !wasmssa<local ref to f64>):
+    %0 = "wasmssa.local_get"(%arg0) : (!wasmssa<local ref to f64>) -> f64
+    %1 = "wasmssa.neg"(%0) : (f64) -> f64
+    "wasmssa.return"(%1) : (f64) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept wasmssa_dialect_cover_2 {
+            input: r#"wasmssa.func exported @callee(%arg0: !wasmssa<local ref to i32>) -> i32 {
+%v0 = wasmssa.local_get %arg0 : ref to i32
+wasmssa.return %v0 : i32
+}
+
+wasmssa.func exported @caller(%arg0: !wasmssa<local ref to i32>) -> i32 {
+%v0 = wasmssa.local_get %arg0 : ref to i32
+%0 = wasmssa.call @callee (%v0) : (i32) -> i32
+wasmssa.return %0 : i32
+}
+
+wasmssa.import_func "foo" from "my_module" as @func_0 {sym_visibility = "nested", type = () -> (i32)}
+
+wasmssa.func exported @user_of_func0() -> i32 {
+%0 = wasmssa.call @func_0 : () -> i32
+wasmssa.return %0 : i32
+}
+"#,
+            custom: r#"module {
+  wasmssa.func exported @callee(%arg0: !wasmssa<local ref to i32>) -> i32 {
+    %0 = wasmssa.local_get %arg0 : ref to i32
+    wasmssa.return %0 : i32
+  }
+  wasmssa.func exported @caller(%arg0: !wasmssa<local ref to i32>) -> i32 {
+    %0 = wasmssa.local_get %arg0 : ref to i32
+    %1 = wasmssa.call @callee(%0) : (i32) -> i32
+    wasmssa.return %1 : i32
+  }
+  wasmssa.import_func "foo" from "my_module" as @func_0 {sym_visibility = "nested", type = () -> i32}
+  wasmssa.func exported @user_of_func0() -> i32 {
+    %0 = wasmssa.call @func_0 : () -> i32
+    wasmssa.return %0 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "wasmssa.func"() <{exported, functionType = (i32) -> i32, sym_name = "callee"}> ({
+  ^bb0(%arg1: !wasmssa<local ref to i32>):
+    %3 = "wasmssa.local_get"(%arg1) : (!wasmssa<local ref to i32>) -> i32
+    "wasmssa.return"(%3) : (i32) -> ()
+  }) : () -> ()
+  "wasmssa.func"() <{exported, functionType = (i32) -> i32, sym_name = "caller"}> ({
+  ^bb0(%arg0: !wasmssa<local ref to i32>):
+    %1 = "wasmssa.local_get"(%arg0) : (!wasmssa<local ref to i32>) -> i32
+    %2 = "wasmssa.call"(%1) <{callee = @callee}> : (i32) -> i32
+    "wasmssa.return"(%2) : (i32) -> ()
+  }) : () -> ()
+  "wasmssa.import_func"() <{importName = "foo", moduleName = "my_module", sym_name = "func_0", type = () -> i32}> {sym_visibility = "nested"} : () -> ()
+  "wasmssa.func"() <{exported, functionType = () -> i32, sym_name = "user_of_func0"}> ({
+    %0 = "wasmssa.call"() <{callee = @func_0}> : () -> i32
+    "wasmssa.return"(%0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept wasmssa_dialect_cover_3 {
+            input: r#"wasmssa.func exported @rem_ui_32(%arg0: !wasmssa<local ref to i32>, %arg1: !wasmssa<local ref to i32>) -> i32 {
+    %v0 = wasmssa.local_get %arg0: ref to i32
+    %v1 = wasmssa.local_get %arg1: ref to i32
+    %rem = wasmssa.rem_ui %v0 %v1 : i32
+    wasmssa.return %rem : i32
+}
+
+wasmssa.func exported @rem_si_32(%arg0: !wasmssa<local ref to i32>, %arg1: !wasmssa<local ref to i32>) -> i32 {
+    %v0 = wasmssa.local_get %arg0: ref to i32
+    %v1 = wasmssa.local_get %arg1: ref to i32
+    %rem = wasmssa.rem_si %v0 %v1 : i32
+    wasmssa.return %rem : i32
+}
+
+wasmssa.func exported @rem_ui_64(%arg0: !wasmssa<local ref to i64>, %arg1: !wasmssa<local ref to i64>) -> i64 {
+    %v0 = wasmssa.local_get %arg0: ref to i64
+    %v1 = wasmssa.local_get %arg1: ref to i64
+    %rem = wasmssa.rem_ui %v0 %v1 : i64
+    wasmssa.return %rem : i64
+}
+
+wasmssa.func exported @rem_si_64(%arg0: !wasmssa<local ref to i64>, %arg1: !wasmssa<local ref to i64>) -> i64 {
+    %v0 = wasmssa.local_get %arg0: ref to i64
+    %v1 = wasmssa.local_get %arg1: ref to i64
+    %rem = wasmssa.rem_si %v0 %v1 : i64
+    wasmssa.return %rem : i64
+}
+"#,
+            custom: r#"module {
+  wasmssa.func exported @rem_ui_32(%arg0: !wasmssa<local ref to i32>, %arg1: !wasmssa<local ref to i32>) -> i32 {
+    %0 = wasmssa.local_get %arg0 : ref to i32
+    %1 = wasmssa.local_get %arg1 : ref to i32
+    %2 = wasmssa.rem_ui %0 %1 : i32
+    wasmssa.return %2 : i32
+  }
+  wasmssa.func exported @rem_si_32(%arg0: !wasmssa<local ref to i32>, %arg1: !wasmssa<local ref to i32>) -> i32 {
+    %0 = wasmssa.local_get %arg0 : ref to i32
+    %1 = wasmssa.local_get %arg1 : ref to i32
+    %2 = wasmssa.rem_si %0 %1 : i32
+    wasmssa.return %2 : i32
+  }
+  wasmssa.func exported @rem_ui_64(%arg0: !wasmssa<local ref to i64>, %arg1: !wasmssa<local ref to i64>) -> i64 {
+    %0 = wasmssa.local_get %arg0 : ref to i64
+    %1 = wasmssa.local_get %arg1 : ref to i64
+    %2 = wasmssa.rem_ui %0 %1 : i64
+    wasmssa.return %2 : i64
+  }
+  wasmssa.func exported @rem_si_64(%arg0: !wasmssa<local ref to i64>, %arg1: !wasmssa<local ref to i64>) -> i64 {
+    %0 = wasmssa.local_get %arg0 : ref to i64
+    %1 = wasmssa.local_get %arg1 : ref to i64
+    %2 = wasmssa.rem_si %0 %1 : i64
+    wasmssa.return %2 : i64
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "wasmssa.func"() <{exported, functionType = (i32, i32) -> i32, sym_name = "rem_ui_32"}> ({
+  ^bb0(%arg6: !wasmssa<local ref to i32>, %arg7: !wasmssa<local ref to i32>):
+    %9 = "wasmssa.local_get"(%arg6) : (!wasmssa<local ref to i32>) -> i32
+    %10 = "wasmssa.local_get"(%arg7) : (!wasmssa<local ref to i32>) -> i32
+    %11 = "wasmssa.rem_ui"(%9, %10) : (i32, i32) -> i32
+    "wasmssa.return"(%11) : (i32) -> ()
+  }) : () -> ()
+  "wasmssa.func"() <{exported, functionType = (i32, i32) -> i32, sym_name = "rem_si_32"}> ({
+  ^bb0(%arg4: !wasmssa<local ref to i32>, %arg5: !wasmssa<local ref to i32>):
+    %6 = "wasmssa.local_get"(%arg4) : (!wasmssa<local ref to i32>) -> i32
+    %7 = "wasmssa.local_get"(%arg5) : (!wasmssa<local ref to i32>) -> i32
+    %8 = "wasmssa.rem_si"(%6, %7) : (i32, i32) -> i32
+    "wasmssa.return"(%8) : (i32) -> ()
+  }) : () -> ()
+  "wasmssa.func"() <{exported, functionType = (i64, i64) -> i64, sym_name = "rem_ui_64"}> ({
+  ^bb0(%arg2: !wasmssa<local ref to i64>, %arg3: !wasmssa<local ref to i64>):
+    %3 = "wasmssa.local_get"(%arg2) : (!wasmssa<local ref to i64>) -> i64
+    %4 = "wasmssa.local_get"(%arg3) : (!wasmssa<local ref to i64>) -> i64
+    %5 = "wasmssa.rem_ui"(%3, %4) : (i64, i64) -> i64
+    "wasmssa.return"(%5) : (i64) -> ()
+  }) : () -> ()
+  "wasmssa.func"() <{exported, functionType = (i64, i64) -> i64, sym_name = "rem_si_64"}> ({
+  ^bb0(%arg0: !wasmssa<local ref to i64>, %arg1: !wasmssa<local ref to i64>):
+    %0 = "wasmssa.local_get"(%arg0) : (!wasmssa<local ref to i64>) -> i64
+    %1 = "wasmssa.local_get"(%arg1) : (!wasmssa<local ref to i64>) -> i64
+    %2 = "wasmssa.rem_si"(%0, %1) : (i64, i64) -> i64
+    "wasmssa.return"(%2) : (i64) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept wasmssa_dialect_cover_4 {
+            input: r#"module {
+  wasmssa.func @i64_wrap(%arg0: !wasmssa<local ref to i64>) -> i32 {
+    %0 = wasmssa.local_get %arg0 :  ref to i64
+    %1 = wasmssa.wrap %0 : i64 to i32
+    wasmssa.return %1 : i32
+  }
+}
+"#,
+            custom: r#"module {
+  wasmssa.func @i64_wrap(%arg0: !wasmssa<local ref to i64>) -> i32 {
+    %0 = wasmssa.local_get %arg0 : ref to i64
+    %1 = wasmssa.wrap %0 : i64 to i32
+    wasmssa.return %1 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "wasmssa.func"() <{functionType = (i64) -> i32, sym_name = "i64_wrap"}> ({
+  ^bb0(%arg0: !wasmssa<local ref to i64>):
+    %0 = "wasmssa.local_get"(%arg0) : (!wasmssa<local ref to i64>) -> i64
+    %1 = "wasmssa.wrap"(%0) : (i64) -> i32
+    "wasmssa.return"(%1) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept wasmssa_dialect_cover_5 {
+            input: r#"wasmssa.func @mul_i32(%arg0: !wasmssa<local ref to i32>, %arg1: !wasmssa<local ref to i32>) -> i32 {
+%v0 = wasmssa.local_get %arg0 : ref to i32
+%v1 = wasmssa.local_get %arg1 : ref to i32
+%0 = wasmssa.mul %v0 %v1 : i32
+wasmssa.return %0 : i32
+}
+"#,
+            custom: r#"module {
+  wasmssa.func @mul_i32(%arg0: !wasmssa<local ref to i32>, %arg1: !wasmssa<local ref to i32>) -> i32 {
+    %0 = wasmssa.local_get %arg0 : ref to i32
+    %1 = wasmssa.local_get %arg1 : ref to i32
+    %2 = wasmssa.mul %0 %1 : i32
+    wasmssa.return %2 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "wasmssa.func"() <{functionType = (i32, i32) -> i32, sym_name = "mul_i32"}> ({
+  ^bb0(%arg0: !wasmssa<local ref to i32>, %arg1: !wasmssa<local ref to i32>):
+    %0 = "wasmssa.local_get"(%arg0) : (!wasmssa<local ref to i32>) -> i32
+    %1 = "wasmssa.local_get"(%arg1) : (!wasmssa<local ref to i32>) -> i32
+    %2 = "wasmssa.mul"(%0, %1) : (i32, i32) -> i32
+    "wasmssa.return"(%2) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept wasmssa_dialect_cover_6 {
+            input: r#"wasmssa.func @func_1(%arg0: !wasmssa<local ref to i32>, %arg1: !wasmssa<local ref to i32>) -> i32 {
+%v0 = wasmssa.local_get %arg0 : ref to i32
+%v1 = wasmssa.local_get %arg1 : ref to i32
+%res = wasmssa.sub %v0 %v1 : i32
+wasmssa.return %res : i32
+}
+"#,
+            custom: r#"module {
+  wasmssa.func @func_1(%arg0: !wasmssa<local ref to i32>, %arg1: !wasmssa<local ref to i32>) -> i32 {
+    %0 = wasmssa.local_get %arg0 : ref to i32
+    %1 = wasmssa.local_get %arg1 : ref to i32
+    %2 = wasmssa.sub %0 %1 : i32
+    wasmssa.return %2 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "wasmssa.func"() <{functionType = (i32, i32) -> i32, sym_name = "func_1"}> ({
+  ^bb0(%arg0: !wasmssa<local ref to i32>, %arg1: !wasmssa<local ref to i32>):
+    %0 = "wasmssa.local_get"(%arg0) : (!wasmssa<local ref to i32>) -> i32
+    %1 = "wasmssa.local_get"(%arg1) : (!wasmssa<local ref to i32>) -> i32
+    %2 = "wasmssa.sub"(%0, %1) : (i32, i32) -> i32
+    "wasmssa.return"(%2) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept wasmssa_dialect_cover_7 {
+            input: r#"wasmssa.func @abs_f32(%arg0: !wasmssa<local ref to f32>) -> f32 {
+    %val = wasmssa.local_get %arg0 : ref to f32
+    %op = wasmssa.abs %val : f32
+    wasmssa.return %op : f32
+}
+
+wasmssa.func @abs_f64(%arg0: !wasmssa<local ref to f64>) -> f64 {
+    %val = wasmssa.local_get %arg0 : ref to f64
+    %op = wasmssa.abs %val : f64
+    wasmssa.return %op : f64
+}
+"#,
+            custom: r#"module {
+  wasmssa.func @abs_f32(%arg0: !wasmssa<local ref to f32>) -> f32 {
+    %0 = wasmssa.local_get %arg0 : ref to f32
+    %1 = wasmssa.abs %0 : f32
+    wasmssa.return %1 : f32
+  }
+  wasmssa.func @abs_f64(%arg0: !wasmssa<local ref to f64>) -> f64 {
+    %0 = wasmssa.local_get %arg0 : ref to f64
+    %1 = wasmssa.abs %0 : f64
+    wasmssa.return %1 : f64
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "wasmssa.func"() <{functionType = (f32) -> f32, sym_name = "abs_f32"}> ({
+  ^bb0(%arg1: !wasmssa<local ref to f32>):
+    %2 = "wasmssa.local_get"(%arg1) : (!wasmssa<local ref to f32>) -> f32
+    %3 = "wasmssa.abs"(%2) : (f32) -> f32
+    "wasmssa.return"(%3) : (f32) -> ()
+  }) : () -> ()
+  "wasmssa.func"() <{functionType = (f64) -> f64, sym_name = "abs_f64"}> ({
+  ^bb0(%arg0: !wasmssa<local ref to f64>):
+    %0 = "wasmssa.local_get"(%arg0) : (!wasmssa<local ref to f64>) -> f64
+    %1 = "wasmssa.abs"(%0) : (f64) -> f64
+    "wasmssa.return"(%1) : (f64) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept wasmssa_dialect_cover_8 {
+            input: r#"wasmssa.func @sqrt_f32(%arg0: !wasmssa<local ref to f32>) -> f32 {
+    %local = wasmssa.local_get %arg0 : ref to f32
+    %op = wasmssa.sqrt %local : f32
+    wasmssa.return %op : f32
+}
+
+wasmssa.func @sqrt_f64(%arg0: !wasmssa<local ref to f64>) -> f64 {
+    %local = wasmssa.local_get %arg0 : ref to f64
+    %op = wasmssa.sqrt %local : f64
+    wasmssa.return %op : f64
+}
+"#,
+            custom: r#"module {
+  wasmssa.func @sqrt_f32(%arg0: !wasmssa<local ref to f32>) -> f32 {
+    %0 = wasmssa.local_get %arg0 : ref to f32
+    %1 = wasmssa.sqrt %0 : f32
+    wasmssa.return %1 : f32
+  }
+  wasmssa.func @sqrt_f64(%arg0: !wasmssa<local ref to f64>) -> f64 {
+    %0 = wasmssa.local_get %arg0 : ref to f64
+    %1 = wasmssa.sqrt %0 : f64
+    wasmssa.return %1 : f64
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "wasmssa.func"() <{functionType = (f32) -> f32, sym_name = "sqrt_f32"}> ({
+  ^bb0(%arg1: !wasmssa<local ref to f32>):
+    %2 = "wasmssa.local_get"(%arg1) : (!wasmssa<local ref to f32>) -> f32
+    %3 = "wasmssa.sqrt"(%2) : (f32) -> f32
+    "wasmssa.return"(%3) : (f32) -> ()
+  }) : () -> ()
+  "wasmssa.func"() <{functionType = (f64) -> f64, sym_name = "sqrt_f64"}> ({
+  ^bb0(%arg0: !wasmssa<local ref to f64>):
+    %0 = "wasmssa.local_get"(%arg0) : (!wasmssa<local ref to f64>) -> f64
+    %1 = "wasmssa.sqrt"(%0) : (f64) -> f64
+    "wasmssa.return"(%1) : (f64) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept wasmssa_dialect_cover_9 {
+            input: r#"wasmssa.func exported @clz_i32(%arg0: !wasmssa<local ref to i32>) -> i32 {
+    %v0 = wasmssa.local_get %arg0 : ref to i32
+    %op = wasmssa.clz %v0 : i32
+    wasmssa.return %op : i32
+}
+
+wasmssa.func exported @clz_i64(%arg0: !wasmssa<local ref to i64>) -> i64 {
+    %v0 = wasmssa.local_get %arg0 : ref to i64
+    %op = wasmssa.clz %v0 : i64
+    wasmssa.return %op : i64
+}
+"#,
+            custom: r#"module {
+  wasmssa.func exported @clz_i32(%arg0: !wasmssa<local ref to i32>) -> i32 {
+    %0 = wasmssa.local_get %arg0 : ref to i32
+    %1 = wasmssa.clz %0 : i32
+    wasmssa.return %1 : i32
+  }
+  wasmssa.func exported @clz_i64(%arg0: !wasmssa<local ref to i64>) -> i64 {
+    %0 = wasmssa.local_get %arg0 : ref to i64
+    %1 = wasmssa.clz %0 : i64
+    wasmssa.return %1 : i64
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "wasmssa.func"() <{exported, functionType = (i32) -> i32, sym_name = "clz_i32"}> ({
+  ^bb0(%arg1: !wasmssa<local ref to i32>):
+    %2 = "wasmssa.local_get"(%arg1) : (!wasmssa<local ref to i32>) -> i32
+    %3 = "wasmssa.clz"(%2) : (i32) -> i32
+    "wasmssa.return"(%3) : (i32) -> ()
+  }) : () -> ()
+  "wasmssa.func"() <{exported, functionType = (i64) -> i64, sym_name = "clz_i64"}> ({
+  ^bb0(%arg0: !wasmssa<local ref to i64>):
+    %0 = "wasmssa.local_get"(%arg0) : (!wasmssa<local ref to i64>) -> i64
+    %1 = "wasmssa.clz"(%0) : (i64) -> i64
+    "wasmssa.return"(%1) : (i64) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept wasmssa_dialect_cover_10 {
+            input: r#"wasmssa.func exported @ctz_i32(%arg0: !wasmssa<local ref to i32>) -> i32 {
+    %v0 = wasmssa.local_get %arg0 : ref to i32
+    %op = wasmssa.ctz %v0 : i32
+    wasmssa.return %op : i32
+}
+
+wasmssa.func exported @ctz_i64(%arg0: !wasmssa<local ref to i64>) -> i64 {
+    %v0 = wasmssa.local_get %arg0 : ref to i64
+    %op = wasmssa.ctz %v0 : i64
+    wasmssa.return %op : i64
+}
+"#,
+            custom: r#"module {
+  wasmssa.func exported @ctz_i32(%arg0: !wasmssa<local ref to i32>) -> i32 {
+    %0 = wasmssa.local_get %arg0 : ref to i32
+    %1 = wasmssa.ctz %0 : i32
+    wasmssa.return %1 : i32
+  }
+  wasmssa.func exported @ctz_i64(%arg0: !wasmssa<local ref to i64>) -> i64 {
+    %0 = wasmssa.local_get %arg0 : ref to i64
+    %1 = wasmssa.ctz %0 : i64
+    wasmssa.return %1 : i64
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "wasmssa.func"() <{exported, functionType = (i32) -> i32, sym_name = "ctz_i32"}> ({
+  ^bb0(%arg1: !wasmssa<local ref to i32>):
+    %2 = "wasmssa.local_get"(%arg1) : (!wasmssa<local ref to i32>) -> i32
+    %3 = "wasmssa.ctz"(%2) : (i32) -> i32
+    "wasmssa.return"(%3) : (i32) -> ()
+  }) : () -> ()
+  "wasmssa.func"() <{exported, functionType = (i64) -> i64, sym_name = "ctz_i64"}> ({
+  ^bb0(%arg0: !wasmssa<local ref to i64>):
+    %0 = "wasmssa.local_get"(%arg0) : (!wasmssa<local ref to i64>) -> i64
+    %1 = "wasmssa.ctz"(%0) : (i64) -> i64
+    "wasmssa.return"(%1) : (i64) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept wasmssa_dialect_cover_11 {
+            input: r#"wasmssa.func exported @popcnt_i32(%arg0: !wasmssa<local ref to i32>) -> i32 {
+    %v = wasmssa.local_get %arg0 : ref to i32
+    %op = wasmssa.popcnt %v : i32
+    wasmssa.return %op : i32
+}
+
+wasmssa.func exported @popcnt_i64(%arg0: !wasmssa<local ref to i64>) -> i64 {
+    %v = wasmssa.local_get %arg0 : ref to i64
+    %op = wasmssa.popcnt %v : i64
+    wasmssa.return %op : i64
+}
+"#,
+            custom: r#"module {
+  wasmssa.func exported @popcnt_i32(%arg0: !wasmssa<local ref to i32>) -> i32 {
+    %0 = wasmssa.local_get %arg0 : ref to i32
+    %1 = wasmssa.popcnt %0 : i32
+    wasmssa.return %1 : i32
+  }
+  wasmssa.func exported @popcnt_i64(%arg0: !wasmssa<local ref to i64>) -> i64 {
+    %0 = wasmssa.local_get %arg0 : ref to i64
+    %1 = wasmssa.popcnt %0 : i64
+    wasmssa.return %1 : i64
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "wasmssa.func"() <{exported, functionType = (i32) -> i32, sym_name = "popcnt_i32"}> ({
+  ^bb0(%arg1: !wasmssa<local ref to i32>):
+    %2 = "wasmssa.local_get"(%arg1) : (!wasmssa<local ref to i32>) -> i32
+    %3 = "wasmssa.popcnt"(%2) : (i32) -> i32
+    "wasmssa.return"(%3) : (i32) -> ()
+  }) : () -> ()
+  "wasmssa.func"() <{exported, functionType = (i64) -> i64, sym_name = "popcnt_i64"}> ({
+  ^bb0(%arg0: !wasmssa<local ref to i64>):
+    %0 = "wasmssa.local_get"(%arg0) : (!wasmssa<local ref to i64>) -> i64
+    %1 = "wasmssa.popcnt"(%0) : (i64) -> i64
+    "wasmssa.return"(%1) : (i64) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept wasmssa_dialect_cover_12 {
+            input: r#"wasmssa.func @xor_i32(%arg0: !wasmssa<local ref to i32>, %arg1: !wasmssa<local ref to i32>) -> i32 {
+    %v0 = wasmssa.local_get %arg0 : ref to i32
+    %v1 = wasmssa.local_get %arg1 : ref to i32
+    %xor = wasmssa.xor %v0 %v1 : i32
+    wasmssa.return %xor : i32
+}
+
+wasmssa.func @xor_i64(%arg0: !wasmssa<local ref to i64>, %arg1: !wasmssa<local ref to i64>) -> i64 {
+    %v0 = wasmssa.local_get %arg0 : ref to i64
+    %v1 = wasmssa.local_get %arg1 : ref to i64
+    %xor = wasmssa.xor %v0 %v1 : i64
+    wasmssa.return %xor : i64
+}
+"#,
+            custom: r#"module {
+  wasmssa.func @xor_i32(%arg0: !wasmssa<local ref to i32>, %arg1: !wasmssa<local ref to i32>) -> i32 {
+    %0 = wasmssa.local_get %arg0 : ref to i32
+    %1 = wasmssa.local_get %arg1 : ref to i32
+    %2 = wasmssa.xor %0 %1 : i32
+    wasmssa.return %2 : i32
+  }
+  wasmssa.func @xor_i64(%arg0: !wasmssa<local ref to i64>, %arg1: !wasmssa<local ref to i64>) -> i64 {
+    %0 = wasmssa.local_get %arg0 : ref to i64
+    %1 = wasmssa.local_get %arg1 : ref to i64
+    %2 = wasmssa.xor %0 %1 : i64
+    wasmssa.return %2 : i64
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "wasmssa.func"() <{functionType = (i32, i32) -> i32, sym_name = "xor_i32"}> ({
+  ^bb0(%arg2: !wasmssa<local ref to i32>, %arg3: !wasmssa<local ref to i32>):
+    %3 = "wasmssa.local_get"(%arg2) : (!wasmssa<local ref to i32>) -> i32
+    %4 = "wasmssa.local_get"(%arg3) : (!wasmssa<local ref to i32>) -> i32
+    %5 = "wasmssa.xor"(%3, %4) : (i32, i32) -> i32
+    "wasmssa.return"(%5) : (i32) -> ()
+  }) : () -> ()
+  "wasmssa.func"() <{functionType = (i64, i64) -> i64, sym_name = "xor_i64"}> ({
+  ^bb0(%arg0: !wasmssa<local ref to i64>, %arg1: !wasmssa<local ref to i64>):
+    %0 = "wasmssa.local_get"(%arg0) : (!wasmssa<local ref to i64>) -> i64
+    %1 = "wasmssa.local_get"(%arg1) : (!wasmssa<local ref to i64>) -> i64
+    %2 = "wasmssa.xor"(%0, %1) : (i64, i64) -> i64
+    "wasmssa.return"(%2) : (i64) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept wasmssa_dialect_cover_13 {
+            input: r#"wasmssa.func exported @or_i32(%arg0: !wasmssa<local ref to i32>, %arg1: !wasmssa<local ref to i32>) -> i32 {
+    %v0 = wasmssa.local_get %arg0 : ref to i32
+    %v1 = wasmssa.local_get %arg1 : ref to i32
+    %or = wasmssa.or %v0 %v1 : i32
+    wasmssa.return %or : i32
+}
+
+wasmssa.func exported @or_i64(%arg0: !wasmssa<local ref to i64>, %arg1: !wasmssa<local ref to i64>) -> i64 {
+    %v0 = wasmssa.local_get %arg0 : ref to i64
+    %v1 = wasmssa.local_get %arg1 : ref to i64
+    %or = wasmssa.or %v0 %v1 : i64
+    wasmssa.return %or : i64
+}
+"#,
+            custom: r#"module {
+  wasmssa.func exported @or_i32(%arg0: !wasmssa<local ref to i32>, %arg1: !wasmssa<local ref to i32>) -> i32 {
+    %0 = wasmssa.local_get %arg0 : ref to i32
+    %1 = wasmssa.local_get %arg1 : ref to i32
+    %2 = wasmssa.or %0 %1 : i32
+    wasmssa.return %2 : i32
+  }
+  wasmssa.func exported @or_i64(%arg0: !wasmssa<local ref to i64>, %arg1: !wasmssa<local ref to i64>) -> i64 {
+    %0 = wasmssa.local_get %arg0 : ref to i64
+    %1 = wasmssa.local_get %arg1 : ref to i64
+    %2 = wasmssa.or %0 %1 : i64
+    wasmssa.return %2 : i64
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "wasmssa.func"() <{exported, functionType = (i32, i32) -> i32, sym_name = "or_i32"}> ({
+  ^bb0(%arg2: !wasmssa<local ref to i32>, %arg3: !wasmssa<local ref to i32>):
+    %3 = "wasmssa.local_get"(%arg2) : (!wasmssa<local ref to i32>) -> i32
+    %4 = "wasmssa.local_get"(%arg3) : (!wasmssa<local ref to i32>) -> i32
+    %5 = "wasmssa.or"(%3, %4) : (i32, i32) -> i32
+    "wasmssa.return"(%5) : (i32) -> ()
+  }) : () -> ()
+  "wasmssa.func"() <{exported, functionType = (i64, i64) -> i64, sym_name = "or_i64"}> ({
+  ^bb0(%arg0: !wasmssa<local ref to i64>, %arg1: !wasmssa<local ref to i64>):
+    %0 = "wasmssa.local_get"(%arg0) : (!wasmssa<local ref to i64>) -> i64
+    %1 = "wasmssa.local_get"(%arg1) : (!wasmssa<local ref to i64>) -> i64
+    %2 = "wasmssa.or"(%0, %1) : (i64, i64) -> i64
+    "wasmssa.return"(%2) : (i64) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept wasmssa_dialect_cover_14 {
+            input: r#"wasmssa.func exported @max_f32(%arg0: !wasmssa<local ref to f32>, %arg1: !wasmssa<local ref to f32>) -> f32 {
+    %v0 = wasmssa.local_get %arg0 : ref to f32
+    %v1 = wasmssa.local_get %arg1 : ref to f32
+    %op = wasmssa.max %v0 %v1 : f32
+    wasmssa.return %op : f32
+}
+
+wasmssa.func exported @max_f64(%arg0: !wasmssa<local ref to f64>, %arg1: !wasmssa<local ref to f64>) -> f64 {
+    %v0 = wasmssa.local_get %arg0 : ref to f64
+    %v1 = wasmssa.local_get %arg1 : ref to f64
+    %op = wasmssa.max %v0 %v1 : f64
+    wasmssa.return %op : f64
+}
+"#,
+            custom: r#"module {
+  wasmssa.func exported @max_f32(%arg0: !wasmssa<local ref to f32>, %arg1: !wasmssa<local ref to f32>) -> f32 {
+    %0 = wasmssa.local_get %arg0 : ref to f32
+    %1 = wasmssa.local_get %arg1 : ref to f32
+    %2 = wasmssa.max %0 %1 : f32
+    wasmssa.return %2 : f32
+  }
+  wasmssa.func exported @max_f64(%arg0: !wasmssa<local ref to f64>, %arg1: !wasmssa<local ref to f64>) -> f64 {
+    %0 = wasmssa.local_get %arg0 : ref to f64
+    %1 = wasmssa.local_get %arg1 : ref to f64
+    %2 = wasmssa.max %0 %1 : f64
+    wasmssa.return %2 : f64
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "wasmssa.func"() <{exported, functionType = (f32, f32) -> f32, sym_name = "max_f32"}> ({
+  ^bb0(%arg2: !wasmssa<local ref to f32>, %arg3: !wasmssa<local ref to f32>):
+    %3 = "wasmssa.local_get"(%arg2) : (!wasmssa<local ref to f32>) -> f32
+    %4 = "wasmssa.local_get"(%arg3) : (!wasmssa<local ref to f32>) -> f32
+    %5 = "wasmssa.max"(%3, %4) : (f32, f32) -> f32
+    "wasmssa.return"(%5) : (f32) -> ()
+  }) : () -> ()
+  "wasmssa.func"() <{exported, functionType = (f64, f64) -> f64, sym_name = "max_f64"}> ({
+  ^bb0(%arg0: !wasmssa<local ref to f64>, %arg1: !wasmssa<local ref to f64>):
+    %0 = "wasmssa.local_get"(%arg0) : (!wasmssa<local ref to f64>) -> f64
+    %1 = "wasmssa.local_get"(%arg1) : (!wasmssa<local ref to f64>) -> f64
+    %2 = "wasmssa.max"(%0, %1) : (f64, f64) -> f64
+    "wasmssa.return"(%2) : (f64) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept wasmssa_dialect_cover_15 {
+            input: r#"wasmssa.func exported @min_f32(%arg0: !wasmssa<local ref to f32>, %arg1: !wasmssa<local ref to f32>) -> f32 {
+    %v0 = wasmssa.local_get %arg0 : ref to f32
+    %v1 = wasmssa.local_get %arg1 : ref to f32
+    %op = wasmssa.min %v0 %v1 : f32
+    wasmssa.return %op : f32
+}
+
+wasmssa.func exported @min_f64(%arg0: !wasmssa<local ref to f64>, %arg1: !wasmssa<local ref to f64>) -> f64 {
+    %v0 = wasmssa.local_get %arg0 : ref to f64
+    %v1 = wasmssa.local_get %arg1 : ref to f64
+    %op = wasmssa.min %v0 %v1 : f64
+    wasmssa.return %op : f64
+}
+"#,
+            custom: r#"module {
+  wasmssa.func exported @min_f32(%arg0: !wasmssa<local ref to f32>, %arg1: !wasmssa<local ref to f32>) -> f32 {
+    %0 = wasmssa.local_get %arg0 : ref to f32
+    %1 = wasmssa.local_get %arg1 : ref to f32
+    %2 = wasmssa.min %0 %1 : f32
+    wasmssa.return %2 : f32
+  }
+  wasmssa.func exported @min_f64(%arg0: !wasmssa<local ref to f64>, %arg1: !wasmssa<local ref to f64>) -> f64 {
+    %0 = wasmssa.local_get %arg0 : ref to f64
+    %1 = wasmssa.local_get %arg1 : ref to f64
+    %2 = wasmssa.min %0 %1 : f64
+    wasmssa.return %2 : f64
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "wasmssa.func"() <{exported, functionType = (f32, f32) -> f32, sym_name = "min_f32"}> ({
+  ^bb0(%arg2: !wasmssa<local ref to f32>, %arg3: !wasmssa<local ref to f32>):
+    %3 = "wasmssa.local_get"(%arg2) : (!wasmssa<local ref to f32>) -> f32
+    %4 = "wasmssa.local_get"(%arg3) : (!wasmssa<local ref to f32>) -> f32
+    %5 = "wasmssa.min"(%3, %4) : (f32, f32) -> f32
+    "wasmssa.return"(%5) : (f32) -> ()
+  }) : () -> ()
+  "wasmssa.func"() <{exported, functionType = (f64, f64) -> f64, sym_name = "min_f64"}> ({
+  ^bb0(%arg0: !wasmssa<local ref to f64>, %arg1: !wasmssa<local ref to f64>):
+    %0 = "wasmssa.local_get"(%arg0) : (!wasmssa<local ref to f64>) -> f64
+    %1 = "wasmssa.local_get"(%arg1) : (!wasmssa<local ref to f64>) -> f64
+    %2 = "wasmssa.min"(%0, %1) : (f64, f64) -> f64
+    "wasmssa.return"(%2) : (f64) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept wasmssa_dialect_cover_16 {
+            input: r#"wasmssa.func exported @and_i32(%arg0: !wasmssa<local ref to i32>, %arg1: !wasmssa<local ref to i32>) -> i32 {
+    %v0 = wasmssa.local_get %arg0 : ref to i32
+    %v1 = wasmssa.local_get %arg1 : ref to i32
+    %and = wasmssa.and %v0 %v1 : i32
+    wasmssa.return %and : i32
+}
+
+wasmssa.func exported @and_i64(%arg0: !wasmssa<local ref to i64>, %arg1: !wasmssa<local ref to i64>) -> i64 {
+    %v0 = wasmssa.local_get %arg0 : ref to i64
+    %v1 = wasmssa.local_get %arg1 : ref to i64
+    %and = wasmssa.and %v0 %v1 : i64
+    wasmssa.return %and : i64
+}
+"#,
+            custom: r#"module {
+  wasmssa.func exported @and_i32(%arg0: !wasmssa<local ref to i32>, %arg1: !wasmssa<local ref to i32>) -> i32 {
+    %0 = wasmssa.local_get %arg0 : ref to i32
+    %1 = wasmssa.local_get %arg1 : ref to i32
+    %2 = wasmssa.and %0 %1 : i32
+    wasmssa.return %2 : i32
+  }
+  wasmssa.func exported @and_i64(%arg0: !wasmssa<local ref to i64>, %arg1: !wasmssa<local ref to i64>) -> i64 {
+    %0 = wasmssa.local_get %arg0 : ref to i64
+    %1 = wasmssa.local_get %arg1 : ref to i64
+    %2 = wasmssa.and %0 %1 : i64
+    wasmssa.return %2 : i64
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "wasmssa.func"() <{exported, functionType = (i32, i32) -> i32, sym_name = "and_i32"}> ({
+  ^bb0(%arg2: !wasmssa<local ref to i32>, %arg3: !wasmssa<local ref to i32>):
+    %3 = "wasmssa.local_get"(%arg2) : (!wasmssa<local ref to i32>) -> i32
+    %4 = "wasmssa.local_get"(%arg3) : (!wasmssa<local ref to i32>) -> i32
+    %5 = "wasmssa.and"(%3, %4) : (i32, i32) -> i32
+    "wasmssa.return"(%5) : (i32) -> ()
+  }) : () -> ()
+  "wasmssa.func"() <{exported, functionType = (i64, i64) -> i64, sym_name = "and_i64"}> ({
+  ^bb0(%arg0: !wasmssa<local ref to i64>, %arg1: !wasmssa<local ref to i64>):
+    %0 = "wasmssa.local_get"(%arg0) : (!wasmssa<local ref to i64>) -> i64
+    %1 = "wasmssa.local_get"(%arg1) : (!wasmssa<local ref to i64>) -> i64
+    %2 = "wasmssa.and"(%0, %1) : (i64, i64) -> i64
+    "wasmssa.return"(%2) : (i64) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept wasmssa_dialect_cover_17 {
+            input: r#"wasmssa.func exported @shl_i32(%arg0: !wasmssa<local ref to i32>, %arg1: !wasmssa<local ref to i32>) -> i32 {
+    %v0 = wasmssa.local_get %arg0 : ref to i32
+    %v1 = wasmssa.local_get %arg1 : ref to i32
+    %op = wasmssa.shl %v0 by %v1 bits : i32
+    wasmssa.return %op : i32
+}
+
+wasmssa.func exported @shl_i64(%arg0: !wasmssa<local ref to i64>, %arg1: !wasmssa<local ref to i64>) -> i64 {
+    %v0 = wasmssa.local_get %arg0 : ref to i64
+    %v1 = wasmssa.local_get %arg1 : ref to i64
+    %op = wasmssa.shl %v0 by %v1 bits : i64
+    wasmssa.return %op : i64
+}
+"#,
+            custom: r#"module {
+  wasmssa.func exported @shl_i32(%arg0: !wasmssa<local ref to i32>, %arg1: !wasmssa<local ref to i32>) -> i32 {
+    %0 = wasmssa.local_get %arg0 : ref to i32
+    %1 = wasmssa.local_get %arg1 : ref to i32
+    %2 = wasmssa.shl %0 by %1 bits : i32
+    wasmssa.return %2 : i32
+  }
+  wasmssa.func exported @shl_i64(%arg0: !wasmssa<local ref to i64>, %arg1: !wasmssa<local ref to i64>) -> i64 {
+    %0 = wasmssa.local_get %arg0 : ref to i64
+    %1 = wasmssa.local_get %arg1 : ref to i64
+    %2 = wasmssa.shl %0 by %1 bits : i64
+    wasmssa.return %2 : i64
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "wasmssa.func"() <{exported, functionType = (i32, i32) -> i32, sym_name = "shl_i32"}> ({
+  ^bb0(%arg2: !wasmssa<local ref to i32>, %arg3: !wasmssa<local ref to i32>):
+    %3 = "wasmssa.local_get"(%arg2) : (!wasmssa<local ref to i32>) -> i32
+    %4 = "wasmssa.local_get"(%arg3) : (!wasmssa<local ref to i32>) -> i32
+    %5 = "wasmssa.shl"(%3, %4) : (i32, i32) -> i32
+    "wasmssa.return"(%5) : (i32) -> ()
+  }) : () -> ()
+  "wasmssa.func"() <{exported, functionType = (i64, i64) -> i64, sym_name = "shl_i64"}> ({
+  ^bb0(%arg0: !wasmssa<local ref to i64>, %arg1: !wasmssa<local ref to i64>):
+    %0 = "wasmssa.local_get"(%arg0) : (!wasmssa<local ref to i64>) -> i64
+    %1 = "wasmssa.local_get"(%arg1) : (!wasmssa<local ref to i64>) -> i64
+    %2 = "wasmssa.shl"(%0, %1) : (i64, i64) -> i64
+    "wasmssa.return"(%2) : (i64) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept wasmssa_dialect_cover_18 {
+            input: r#"wasmssa.func exported @copysign_f32(%arg0: !wasmssa<local ref to f32>, %arg1: !wasmssa<local ref to f32>) -> f32 {
+    %v0 = wasmssa.local_get %arg0 : ref to f32
+    %v1 = wasmssa.local_get %arg1 : ref to f32
+    %op = wasmssa.copysign %v0 %v1: f32
+    wasmssa.return %op : f32
+}
+
+wasmssa.func exported @copysign_f64(%arg0: !wasmssa<local ref to f64>, %arg1: !wasmssa<local ref to f64>) -> f64 {
+    %v0 = wasmssa.local_get %arg0 : ref to f64
+    %v1 = wasmssa.local_get %arg1 : ref to f64
+    %op = wasmssa.copysign %v0 %v1: f64
+    wasmssa.return %op : f64
+}
+"#,
+            custom: r#"module {
+  wasmssa.func exported @copysign_f32(%arg0: !wasmssa<local ref to f32>, %arg1: !wasmssa<local ref to f32>) -> f32 {
+    %0 = wasmssa.local_get %arg0 : ref to f32
+    %1 = wasmssa.local_get %arg1 : ref to f32
+    %2 = wasmssa.copysign %0 %1 : f32
+    wasmssa.return %2 : f32
+  }
+  wasmssa.func exported @copysign_f64(%arg0: !wasmssa<local ref to f64>, %arg1: !wasmssa<local ref to f64>) -> f64 {
+    %0 = wasmssa.local_get %arg0 : ref to f64
+    %1 = wasmssa.local_get %arg1 : ref to f64
+    %2 = wasmssa.copysign %0 %1 : f64
+    wasmssa.return %2 : f64
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "wasmssa.func"() <{exported, functionType = (f32, f32) -> f32, sym_name = "copysign_f32"}> ({
+  ^bb0(%arg2: !wasmssa<local ref to f32>, %arg3: !wasmssa<local ref to f32>):
+    %3 = "wasmssa.local_get"(%arg2) : (!wasmssa<local ref to f32>) -> f32
+    %4 = "wasmssa.local_get"(%arg3) : (!wasmssa<local ref to f32>) -> f32
+    %5 = "wasmssa.copysign"(%3, %4) : (f32, f32) -> f32
+    "wasmssa.return"(%5) : (f32) -> ()
+  }) : () -> ()
+  "wasmssa.func"() <{exported, functionType = (f64, f64) -> f64, sym_name = "copysign_f64"}> ({
+  ^bb0(%arg0: !wasmssa<local ref to f64>, %arg1: !wasmssa<local ref to f64>):
+    %0 = "wasmssa.local_get"(%arg0) : (!wasmssa<local ref to f64>) -> f64
+    %1 = "wasmssa.local_get"(%arg1) : (!wasmssa<local ref to f64>) -> f64
+    %2 = "wasmssa.copysign"(%0, %1) : (f64, f64) -> f64
+    "wasmssa.return"(%2) : (f64) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept wasmssa_dialect_cover_19 {
+            input: r#"wasmssa.func exported @shr_s_i32(%arg0: !wasmssa<local ref to i32>, %arg1: !wasmssa<local ref to i32>) -> i32 {
+    %v0 = wasmssa.local_get %arg0 : ref to i32
+    %v1 = wasmssa.local_get %arg1 : ref to i32
+    %op = wasmssa.shr_s %v0 by %v1 bits : i32
+    wasmssa.return %op : i32
+}
+
+wasmssa.func exported @shr_s_i64(%arg0: !wasmssa<local ref to i64>, %arg1: !wasmssa<local ref to i64>) -> i64 {
+    %v0 = wasmssa.local_get %arg0 : ref to i64
+    %v1 = wasmssa.local_get %arg1 : ref to i64
+    %op = wasmssa.shr_s %v0 by %v1 bits : i64
+    wasmssa.return %op : i64
+}
+"#,
+            custom: r#"module {
+  wasmssa.func exported @shr_s_i32(%arg0: !wasmssa<local ref to i32>, %arg1: !wasmssa<local ref to i32>) -> i32 {
+    %0 = wasmssa.local_get %arg0 : ref to i32
+    %1 = wasmssa.local_get %arg1 : ref to i32
+    %2 = wasmssa.shr_s %0 by %1 bits : i32
+    wasmssa.return %2 : i32
+  }
+  wasmssa.func exported @shr_s_i64(%arg0: !wasmssa<local ref to i64>, %arg1: !wasmssa<local ref to i64>) -> i64 {
+    %0 = wasmssa.local_get %arg0 : ref to i64
+    %1 = wasmssa.local_get %arg1 : ref to i64
+    %2 = wasmssa.shr_s %0 by %1 bits : i64
+    wasmssa.return %2 : i64
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "wasmssa.func"() <{exported, functionType = (i32, i32) -> i32, sym_name = "shr_s_i32"}> ({
+  ^bb0(%arg2: !wasmssa<local ref to i32>, %arg3: !wasmssa<local ref to i32>):
+    %3 = "wasmssa.local_get"(%arg2) : (!wasmssa<local ref to i32>) -> i32
+    %4 = "wasmssa.local_get"(%arg3) : (!wasmssa<local ref to i32>) -> i32
+    %5 = "wasmssa.shr_s"(%3, %4) : (i32, i32) -> i32
+    "wasmssa.return"(%5) : (i32) -> ()
+  }) : () -> ()
+  "wasmssa.func"() <{exported, functionType = (i64, i64) -> i64, sym_name = "shr_s_i64"}> ({
+  ^bb0(%arg0: !wasmssa<local ref to i64>, %arg1: !wasmssa<local ref to i64>):
+    %0 = "wasmssa.local_get"(%arg0) : (!wasmssa<local ref to i64>) -> i64
+    %1 = "wasmssa.local_get"(%arg1) : (!wasmssa<local ref to i64>) -> i64
+    %2 = "wasmssa.shr_s"(%0, %1) : (i64, i64) -> i64
+    "wasmssa.return"(%2) : (i64) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept wasmssa_dialect_cover_20 {
+            input: r#"wasmssa.func exported @shr_u_i32(%arg0: !wasmssa<local ref to i32>, %arg1: !wasmssa<local ref to i32>) -> i32 {
+    %v0 = wasmssa.local_get %arg0 : ref to i32
+    %v1 = wasmssa.local_get %arg1 : ref to i32
+    %op = wasmssa.shr_u %v0 by %v1 bits : i32
+    wasmssa.return %op : i32
+}
+
+wasmssa.func exported @shr_u_i64(%arg0: !wasmssa<local ref to i64>, %arg1: !wasmssa<local ref to i64>) -> i64 {
+    %v0 = wasmssa.local_get %arg0 : ref to i64
+    %v1 = wasmssa.local_get %arg1 : ref to i64
+    %op = wasmssa.shr_u %v0 by %v1 bits : i64
+    wasmssa.return %op : i64
+}
+"#,
+            custom: r#"module {
+  wasmssa.func exported @shr_u_i32(%arg0: !wasmssa<local ref to i32>, %arg1: !wasmssa<local ref to i32>) -> i32 {
+    %0 = wasmssa.local_get %arg0 : ref to i32
+    %1 = wasmssa.local_get %arg1 : ref to i32
+    %2 = wasmssa.shr_u %0 by %1 bits : i32
+    wasmssa.return %2 : i32
+  }
+  wasmssa.func exported @shr_u_i64(%arg0: !wasmssa<local ref to i64>, %arg1: !wasmssa<local ref to i64>) -> i64 {
+    %0 = wasmssa.local_get %arg0 : ref to i64
+    %1 = wasmssa.local_get %arg1 : ref to i64
+    %2 = wasmssa.shr_u %0 by %1 bits : i64
+    wasmssa.return %2 : i64
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "wasmssa.func"() <{exported, functionType = (i32, i32) -> i32, sym_name = "shr_u_i32"}> ({
+  ^bb0(%arg2: !wasmssa<local ref to i32>, %arg3: !wasmssa<local ref to i32>):
+    %3 = "wasmssa.local_get"(%arg2) : (!wasmssa<local ref to i32>) -> i32
+    %4 = "wasmssa.local_get"(%arg3) : (!wasmssa<local ref to i32>) -> i32
+    %5 = "wasmssa.shr_u"(%3, %4) : (i32, i32) -> i32
+    "wasmssa.return"(%5) : (i32) -> ()
+  }) : () -> ()
+  "wasmssa.func"() <{exported, functionType = (i64, i64) -> i64, sym_name = "shr_u_i64"}> ({
+  ^bb0(%arg0: !wasmssa<local ref to i64>, %arg1: !wasmssa<local ref to i64>):
+    %0 = "wasmssa.local_get"(%arg0) : (!wasmssa<local ref to i64>) -> i64
+    %1 = "wasmssa.local_get"(%arg1) : (!wasmssa<local ref to i64>) -> i64
+    %2 = "wasmssa.shr_u"(%0, %1) : (i64, i64) -> i64
+    "wasmssa.return"(%2) : (i64) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept wasmssa_dialect_cover_21 {
+            input: r#"module {
+  wasmssa.import_func "foo" from "my_module" as @func_0 {sym_visibility = "nested", type = (i32) -> ()}
+  wasmssa.import_func "bar" from "my_module" as @func_1 {sym_visibility = "nested", type = (i32) -> ()}
+  wasmssa.import_table "table" from "my_module" as @table_0 {sym_visibility = "nested", type = !wasmssa<tabletype !wasmssa.funcref [2:]>}
+  wasmssa.import_mem "mem" from "my_module" as @mem_0 {limits = !wasmssa<limit[2:]>, sym_visibility = "nested"}
+  wasmssa.import_global "glob" from "my_module" as @global_0 : i32
+  wasmssa.import_global "glob_mut" from "my_other_module" as @global_1 mutable : i32
+}
+"#,
+            custom: r#"module {
+  wasmssa.import_func "foo" from "my_module" as @func_0 {sym_visibility = "nested", type = (i32) -> ()}
+  wasmssa.import_func "bar" from "my_module" as @func_1 {sym_visibility = "nested", type = (i32) -> ()}
+  wasmssa.import_table "table" from "my_module" as @table_0 {sym_visibility = "nested", type = !wasmssa<tabletype !wasmssa.funcref [2:]>}
+  wasmssa.import_mem "mem" from "my_module" as @mem_0 {limits = !wasmssa<limit[2:]>, sym_visibility = "nested"}
+  wasmssa.import_global "glob" from "my_module" as @global_0 : i32
+  wasmssa.import_global "glob_mut" from "my_other_module" as @global_1 mutable : i32
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "wasmssa.import_func"() <{importName = "foo", moduleName = "my_module", sym_name = "func_0", type = (i32) -> ()}> {sym_visibility = "nested"} : () -> ()
+  "wasmssa.import_func"() <{importName = "bar", moduleName = "my_module", sym_name = "func_1", type = (i32) -> ()}> {sym_visibility = "nested"} : () -> ()
+  "wasmssa.import_table"() <{importName = "table", moduleName = "my_module", sym_name = "table_0", type = !wasmssa<tabletype !wasmssa.funcref [2:]>}> {sym_visibility = "nested"} : () -> ()
+  "wasmssa.import_mem"() <{importName = "mem", limits = !wasmssa<limit[2:]>, moduleName = "my_module", sym_name = "mem_0"}> {sym_visibility = "nested"} : () -> ()
+  "wasmssa.import_global"() <{importName = "glob", moduleName = "my_module", sym_name = "global_0", type = i32}> : () -> ()
+  "wasmssa.import_global"() <{importName = "glob_mut", isMutable, moduleName = "my_other_module", sym_name = "global_1", type = i32}> : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept wasmssa_dialect_cover_22 {
+            input: r#"wasmssa.func @convert_i32_u_to_f32() -> f32 {
+  %0 = wasmssa.const 10 : i32
+  %1 = wasmssa.convert_u %0 : i32 to f32
+  wasmssa.return %1 : f32
+}
+
+wasmssa.func @convert_i32_s_to_f32() -> f32 {
+  %0 = wasmssa.const 42 : i32
+  %1 = wasmssa.convert_s %0 : i32 to f32
+  wasmssa.return %1 : f32
+}
+
+wasmssa.func @convert_i64_u_to_f32() -> f32 {
+  %0 = wasmssa.const 17 : i64
+  %1 = wasmssa.convert_u %0 : i64 to f32
+  wasmssa.return %1 : f32
+}
+
+wasmssa.func @convert_i64s_to_f32() -> f32 {
+  %0 = wasmssa.const 10 : i64
+  %1 = wasmssa.convert_s %0 : i64 to f32
+  wasmssa.return %1 : f32
+}
+
+wasmssa.func @convert_i32_u_to_f64() -> f64 {
+  %0 = wasmssa.const 10 : i32
+  %1 = wasmssa.convert_u %0 : i32 to f64
+  wasmssa.return %1 : f64
+}
+
+wasmssa.func @convert_i32_s_to_f64() -> f64 {
+  %0 = wasmssa.const 42 : i32
+  %1 = wasmssa.convert_s %0 : i32 to f64
+  wasmssa.return %1 : f64
+}
+
+wasmssa.func @convert_i64_u_to_f64() -> f64 {
+  %0 = wasmssa.const 17 : i64
+  %1 = wasmssa.convert_u %0 : i64 to f64
+  wasmssa.return %1 : f64
+}
+
+wasmssa.func @convert_i64s_to_f64() -> f64 {
+  %0 = wasmssa.const 10 : i64
+  %1 = wasmssa.convert_s %0 : i64 to f64
+  wasmssa.return %1 : f64
+}
+"#,
+            custom: r#"module {
+  wasmssa.func @convert_i32_u_to_f32() -> f32 {
+    %0 = wasmssa.const 10 : i32
+    %1 = wasmssa.convert_u %0 : i32 to f32
+    wasmssa.return %1 : f32
+  }
+  wasmssa.func @convert_i32_s_to_f32() -> f32 {
+    %0 = wasmssa.const 42 : i32
+    %1 = wasmssa.convert_s %0 : i32 to f32
+    wasmssa.return %1 : f32
+  }
+  wasmssa.func @convert_i64_u_to_f32() -> f32 {
+    %0 = wasmssa.const 17 : i64
+    %1 = wasmssa.convert_u %0 : i64 to f32
+    wasmssa.return %1 : f32
+  }
+  wasmssa.func @convert_i64s_to_f32() -> f32 {
+    %0 = wasmssa.const 10 : i64
+    %1 = wasmssa.convert_s %0 : i64 to f32
+    wasmssa.return %1 : f32
+  }
+  wasmssa.func @convert_i32_u_to_f64() -> f64 {
+    %0 = wasmssa.const 10 : i32
+    %1 = wasmssa.convert_u %0 : i32 to f64
+    wasmssa.return %1 : f64
+  }
+  wasmssa.func @convert_i32_s_to_f64() -> f64 {
+    %0 = wasmssa.const 42 : i32
+    %1 = wasmssa.convert_s %0 : i32 to f64
+    wasmssa.return %1 : f64
+  }
+  wasmssa.func @convert_i64_u_to_f64() -> f64 {
+    %0 = wasmssa.const 17 : i64
+    %1 = wasmssa.convert_u %0 : i64 to f64
+    wasmssa.return %1 : f64
+  }
+  wasmssa.func @convert_i64s_to_f64() -> f64 {
+    %0 = wasmssa.const 10 : i64
+    %1 = wasmssa.convert_s %0 : i64 to f64
+    wasmssa.return %1 : f64
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "wasmssa.func"() <{functionType = () -> f32, sym_name = "convert_i32_u_to_f32"}> ({
+    %14 = "wasmssa.const"() <{value = 10 : i32}> : () -> i32
+    %15 = "wasmssa.convert_u"(%14) : (i32) -> f32
+    "wasmssa.return"(%15) : (f32) -> ()
+  }) : () -> ()
+  "wasmssa.func"() <{functionType = () -> f32, sym_name = "convert_i32_s_to_f32"}> ({
+    %12 = "wasmssa.const"() <{value = 42 : i32}> : () -> i32
+    %13 = "wasmssa.convert_s"(%12) : (i32) -> f32
+    "wasmssa.return"(%13) : (f32) -> ()
+  }) : () -> ()
+  "wasmssa.func"() <{functionType = () -> f32, sym_name = "convert_i64_u_to_f32"}> ({
+    %10 = "wasmssa.const"() <{value = 17 : i64}> : () -> i64
+    %11 = "wasmssa.convert_u"(%10) : (i64) -> f32
+    "wasmssa.return"(%11) : (f32) -> ()
+  }) : () -> ()
+  "wasmssa.func"() <{functionType = () -> f32, sym_name = "convert_i64s_to_f32"}> ({
+    %8 = "wasmssa.const"() <{value = 10 : i64}> : () -> i64
+    %9 = "wasmssa.convert_s"(%8) : (i64) -> f32
+    "wasmssa.return"(%9) : (f32) -> ()
+  }) : () -> ()
+  "wasmssa.func"() <{functionType = () -> f64, sym_name = "convert_i32_u_to_f64"}> ({
+    %6 = "wasmssa.const"() <{value = 10 : i32}> : () -> i32
+    %7 = "wasmssa.convert_u"(%6) : (i32) -> f64
+    "wasmssa.return"(%7) : (f64) -> ()
+  }) : () -> ()
+  "wasmssa.func"() <{functionType = () -> f64, sym_name = "convert_i32_s_to_f64"}> ({
+    %4 = "wasmssa.const"() <{value = 42 : i32}> : () -> i32
+    %5 = "wasmssa.convert_s"(%4) : (i32) -> f64
+    "wasmssa.return"(%5) : (f64) -> ()
+  }) : () -> ()
+  "wasmssa.func"() <{functionType = () -> f64, sym_name = "convert_i64_u_to_f64"}> ({
+    %2 = "wasmssa.const"() <{value = 17 : i64}> : () -> i64
+    %3 = "wasmssa.convert_u"(%2) : (i64) -> f64
+    "wasmssa.return"(%3) : (f64) -> ()
+  }) : () -> ()
+  "wasmssa.func"() <{functionType = () -> f64, sym_name = "convert_i64s_to_f64"}> ({
+    %0 = "wasmssa.const"() <{value = 10 : i64}> : () -> i64
+    %1 = "wasmssa.convert_s"(%0) : (i64) -> f64
+    "wasmssa.return"(%1) : (f64) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept wasmssa_dialect_cover_23 {
+            input: r#"wasmssa.func @promote_f32_to_f64() -> f64 {
+  %0 = wasmssa.const 3.14 : f32
+  %1 = wasmssa.promote %0 : f32 to f64
+  wasmssa.return %1 : f64
+}
+"#,
+            custom: r#"module {
+  wasmssa.func @promote_f32_to_f64() -> f64 {
+    %0 = wasmssa.const 3.140000e+00 : f32
+    %1 = wasmssa.promote %0 : f32 to f64
+    wasmssa.return %1 : f64
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "wasmssa.func"() <{functionType = () -> f64, sym_name = "promote_f32_to_f64"}> ({
+    %0 = "wasmssa.const"() <{value = 3.140000e+00 : f32}> : () -> f32
+    %1 = "wasmssa.promote"(%0) : (f32) -> f64
+    "wasmssa.return"(%1) : (f64) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept wasmssa_dialect_cover_24 {
+            input: r#"module {
+  wasmssa.func @func_0() -> f32 {
+    %0 = wasmssa.const 2.240000e+00 : f64
+    %1 = wasmssa.demote %0 : f64 to f32
+    wasmssa.return %1 : f32
+  }
+}
+"#,
+            custom: r#"module {
+  wasmssa.func @func_0() -> f32 {
+    %0 = wasmssa.const 2.240000e+00 : f64
+    %1 = wasmssa.demote %0 : f64 to f32
+    wasmssa.return %1 : f32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "wasmssa.func"() <{functionType = () -> f32, sym_name = "func_0"}> ({
+    %0 = "wasmssa.const"() <{value = 2.240000e+00 : f64}> : () -> f64
+    %1 = "wasmssa.demote"(%0) : (f64) -> f32
+    "wasmssa.return"(%1) : (f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept wasmssa_dialect_cover_25 {
+            input: r#"module {
+  wasmssa.func @func_0() -> f64 {
+    %0 = wasmssa.const -1.210000e+01 : f64
+    %1 = wasmssa.floor %0 : f64
+    wasmssa.return %1 : f64
+  }
+  wasmssa.func @func_1() -> f32 {
+    %0 = wasmssa.const 1.618000e+00 : f32
+    %1 = wasmssa.floor %0 : f32
+    wasmssa.return %1 : f32
+  }
+}
+"#,
+            custom: r#"module {
+  wasmssa.func @func_0() -> f64 {
+    %0 = wasmssa.const -1.210000e+01 : f64
+    %1 = wasmssa.floor %0 : f64
+    wasmssa.return %1 : f64
+  }
+  wasmssa.func @func_1() -> f32 {
+    %0 = wasmssa.const 1.618000e+00 : f32
+    %1 = wasmssa.floor %0 : f32
+    wasmssa.return %1 : f32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "wasmssa.func"() <{functionType = () -> f64, sym_name = "func_0"}> ({
+    %2 = "wasmssa.const"() <{value = -1.210000e+01 : f64}> : () -> f64
+    %3 = "wasmssa.floor"(%2) : (f64) -> f64
+    "wasmssa.return"(%3) : (f64) -> ()
+  }) : () -> ()
+  "wasmssa.func"() <{functionType = () -> f32, sym_name = "func_1"}> ({
+    %0 = "wasmssa.const"() <{value = 1.618000e+00 : f32}> : () -> f32
+    %1 = "wasmssa.floor"(%0) : (f32) -> f32
+    "wasmssa.return"(%1) : (f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept wasmssa_dialect_cover_26 {
+            input: r#"module {
+  wasmssa.func @func_4() -> f64 {
+    %0 = wasmssa.const -1.210000e+01 : f64
+    %1 = wasmssa.trunc %0 : f64
+    wasmssa.return %1 : f64
+  }
+  wasmssa.func @func_5() -> f32 {
+    %0 = wasmssa.const 1.618000e+00 : f32
+    %1 = wasmssa.trunc %0 : f32
+    wasmssa.return %1 : f32
+  }
+}
+"#,
+            custom: r#"module {
+  wasmssa.func @func_4() -> f64 {
+    %0 = wasmssa.const -1.210000e+01 : f64
+    %1 = wasmssa.trunc %0 : f64
+    wasmssa.return %1 : f64
+  }
+  wasmssa.func @func_5() -> f32 {
+    %0 = wasmssa.const 1.618000e+00 : f32
+    %1 = wasmssa.trunc %0 : f32
+    wasmssa.return %1 : f32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "wasmssa.func"() <{functionType = () -> f64, sym_name = "func_4"}> ({
+    %2 = "wasmssa.const"() <{value = -1.210000e+01 : f64}> : () -> f64
+    %3 = "wasmssa.trunc"(%2) : (f64) -> f64
+    "wasmssa.return"(%3) : (f64) -> ()
+  }) : () -> ()
+  "wasmssa.func"() <{functionType = () -> f32, sym_name = "func_5"}> ({
+    %0 = "wasmssa.const"() <{value = 1.618000e+00 : f32}> : () -> f32
+    %1 = "wasmssa.trunc"(%0) : (f32) -> f32
+    "wasmssa.return"(%1) : (f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept wasmssa_dialect_cover_27 {
+            input: r#"module {
+  wasmssa.func exported @func_0() -> f64 {
+    %0 = wasmssa.const -1.210000e+01 : f64
+    %1 = wasmssa.ceil %0 : f64
+    wasmssa.return %1 : f64
+  }
+  wasmssa.func exported @func_1() -> f32 {
+    %0 = wasmssa.const 1.618000e+00 : f32
+    %1 = wasmssa.ceil %0 : f32
+    wasmssa.return %1 : f32
+  }
+}
+"#,
+            custom: r#"module {
+  wasmssa.func exported @func_0() -> f64 {
+    %0 = wasmssa.const -1.210000e+01 : f64
+    %1 = wasmssa.ceil %0 : f64
+    wasmssa.return %1 : f64
+  }
+  wasmssa.func exported @func_1() -> f32 {
+    %0 = wasmssa.const 1.618000e+00 : f32
+    %1 = wasmssa.ceil %0 : f32
+    wasmssa.return %1 : f32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "wasmssa.func"() <{exported, functionType = () -> f64, sym_name = "func_0"}> ({
+    %2 = "wasmssa.const"() <{value = -1.210000e+01 : f64}> : () -> f64
+    %3 = "wasmssa.ceil"(%2) : (f64) -> f64
+    "wasmssa.return"(%3) : (f64) -> ()
+  }) : () -> ()
+  "wasmssa.func"() <{exported, functionType = () -> f32, sym_name = "func_1"}> ({
+    %0 = "wasmssa.const"() <{value = 1.618000e+00 : f32}> : () -> f32
+    %1 = "wasmssa.ceil"(%0) : (f32) -> f32
+    "wasmssa.return"(%1) : (f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept wasmssa_dialect_cover_28 {
+            input: r#"module {
+  wasmssa.func @i32.reinterpret_f32() -> i32 {
+    %0 = wasmssa.const -1.000000e+00 : f32
+    %1 = wasmssa.reinterpret %0 : f32 as i32
+    wasmssa.return %1 : i32
+  }
+
+  wasmssa.func @i64.reinterpret_f64() -> i64 {
+    %0 = wasmssa.const -1.000000e+00 : f64
+    %1 = wasmssa.reinterpret %0 : f64 as i64
+    wasmssa.return %1 : i64
+  }
+
+  wasmssa.func @f32.reinterpret_i32() -> f32 {
+    %0 = wasmssa.const -1 : i32
+    %1 = wasmssa.reinterpret %0 : i32 as f32
+    wasmssa.return %1 : f32
+  }
+
+  wasmssa.func @f64.reinterpret_i64() -> f64 {
+    %0 = wasmssa.const -1 : i64
+    %1 = wasmssa.reinterpret %0 : i64 as f64
+    wasmssa.return %1 : f64
+  }
+}
+"#,
+            custom: r#"module {
+  wasmssa.func @i32.reinterpret_f32() -> i32 {
+    %0 = wasmssa.const -1.000000e+00 : f32
+    %1 = wasmssa.reinterpret %0 : f32 as i32
+    wasmssa.return %1 : i32
+  }
+  wasmssa.func @i64.reinterpret_f64() -> i64 {
+    %0 = wasmssa.const -1.000000e+00 : f64
+    %1 = wasmssa.reinterpret %0 : f64 as i64
+    wasmssa.return %1 : i64
+  }
+  wasmssa.func @f32.reinterpret_i32() -> f32 {
+    %0 = wasmssa.const -1 : i32
+    %1 = wasmssa.reinterpret %0 : i32 as f32
+    wasmssa.return %1 : f32
+  }
+  wasmssa.func @f64.reinterpret_i64() -> f64 {
+    %0 = wasmssa.const -1 : i64
+    %1 = wasmssa.reinterpret %0 : i64 as f64
+    wasmssa.return %1 : f64
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "wasmssa.func"() <{functionType = () -> i32, sym_name = "i32.reinterpret_f32"}> ({
+    %6 = "wasmssa.const"() <{value = -1.000000e+00 : f32}> : () -> f32
+    %7 = "wasmssa.reinterpret"(%6) : (f32) -> i32
+    "wasmssa.return"(%7) : (i32) -> ()
+  }) : () -> ()
+  "wasmssa.func"() <{functionType = () -> i64, sym_name = "i64.reinterpret_f64"}> ({
+    %4 = "wasmssa.const"() <{value = -1.000000e+00 : f64}> : () -> f64
+    %5 = "wasmssa.reinterpret"(%4) : (f64) -> i64
+    "wasmssa.return"(%5) : (i64) -> ()
+  }) : () -> ()
+  "wasmssa.func"() <{functionType = () -> f32, sym_name = "f32.reinterpret_i32"}> ({
+    %2 = "wasmssa.const"() <{value = -1 : i32}> : () -> i32
+    %3 = "wasmssa.reinterpret"(%2) : (i32) -> f32
+    "wasmssa.return"(%3) : (f32) -> ()
+  }) : () -> ()
+  "wasmssa.func"() <{functionType = () -> f64, sym_name = "f64.reinterpret_i64"}> ({
+    %0 = "wasmssa.const"() <{value = -1 : i64}> : () -> i64
+    %1 = "wasmssa.reinterpret"(%0) : (i64) -> f64
+    "wasmssa.return"(%1) : (f64) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept wasmssa_dialect_cover_29 {
+            input: r#"wasmssa.table exported @tab0 !wasmssa<tabletype !wasmssa.externref [0:65536]>
+
+wasmssa.table @tab1 !wasmssa<tabletype !wasmssa.funcref [348:]>
+"#,
+            custom: r#"module {
+  wasmssa.table exported @tab0 !wasmssa<tabletype !wasmssa.externref [0: 65536]>
+  wasmssa.table @tab1 !wasmssa<tabletype !wasmssa.funcref [348:]>
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "wasmssa.table"() <{exported, sym_name = "tab0", type = !wasmssa<tabletype !wasmssa.externref [0: 65536]>}> : () -> ()
+  "wasmssa.table"() <{sym_name = "tab1", type = !wasmssa<tabletype !wasmssa.funcref [348:]>}> : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept wasmssa_dialect_cover_30 {
+            input: r#"wasmssa.memory @mem1 !wasmssa<limit[512:]>
+
+wasmssa.memory exported @mem2 !wasmssa<limit[0:65536]>
+"#,
+            custom: r#"module {
+  wasmssa.memory @mem1 !wasmssa<limit[512:]>
+  wasmssa.memory exported @mem2 !wasmssa<limit[0: 65536]>
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "wasmssa.memory"() <{limits = !wasmssa<limit[512:]>, sym_name = "mem1"}> : () -> ()
+  "wasmssa.memory"() <{exported, limits = !wasmssa<limit[0: 65536]>, sym_name = "mem2"}> : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

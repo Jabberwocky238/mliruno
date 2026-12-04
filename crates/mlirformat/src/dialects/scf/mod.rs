@@ -303,5 +303,286 @@ func.func @for() {
 
 "#,
         }
+        accept scf_dialect_cover_0 {
+            input: r#"#SparseVector = #sparse_tensor.encoding<{ map = (d0) -> (d0 : compressed) }>
+
+func.func @for(%in: tensor<1024xf32, #SparseVector>,
+               %lb: index, %ub: index, %step: index) -> tensor<1024xf32, #SparseVector> {
+  %1 = scf.for %i = %lb to %ub step %step iter_args(%vin = %in)
+     -> tensor<1024xf32, #SparseVector> {
+    scf.yield %vin : tensor<1024xf32, #SparseVector>
+  }
+  return %1 : tensor<1024xf32, #SparseVector>
+}
+
+func.func @if(%t: tensor<1024xf32, #SparseVector>,
+              %f: tensor<1024xf32, #SparseVector>,
+              %c: i1) -> tensor<1024xf32, #SparseVector> {
+  %1 = scf.if %c -> tensor<1024xf32, #SparseVector> {
+    scf.yield %t : tensor<1024xf32, #SparseVector>
+  } else {
+    scf.yield %f : tensor<1024xf32, #SparseVector>
+  }
+  return %1 : tensor<1024xf32, #SparseVector>
+}
+
+
+func.func @while(%arg0: tensor<1024xf32, #SparseVector>, %c: i1) -> tensor<1024xf32, #SparseVector> {
+  %0 = scf.while (%in = %arg0) : (tensor<1024xf32, #SparseVector>) -> tensor<1024xf32, #SparseVector> {
+    scf.condition(%c) %in : tensor<1024xf32, #SparseVector>
+  } do {
+  ^bb0(%arg1: tensor<1024xf32, #SparseVector>):
+    scf.yield %arg1 : tensor<1024xf32, #SparseVector>
+  }
+  return %0: tensor<1024xf32, #SparseVector>
+}
+
+
+
+
+func.func @index_switch(%pred: index, %a: tensor<5xf32, #SparseVector>,
+                        %b: tensor<5xf32, #SparseVector>,
+                        %c: tensor<5xf32, #SparseVector>) -> tensor<5xf32, #SparseVector> {
+  %0 = scf.index_switch %pred -> tensor<5xf32, #SparseVector>
+  case 1 {
+    scf.yield %a : tensor<5xf32, #SparseVector>
+  }
+  case 2 {
+    scf.yield %b : tensor<5xf32, #SparseVector>
+  }
+  default {
+    scf.yield %c : tensor<5xf32, #SparseVector>
+  }
+
+  return %0 : tensor<5xf32, #SparseVector>
+}
+"#,
+            custom: r#"#sparse = #sparse_tensor.encoding<{ map = (d0) -> (d0 : compressed) }>
+module {
+  func.func @for(%arg0: tensor<1024xf32, #sparse>, %arg1: index, %arg2: index, %arg3: index) -> tensor<1024xf32, #sparse> {
+    %0 = scf.for %arg4 = %arg1 to %arg2 step %arg3 iter_args(%arg5 = %arg0) -> (tensor<1024xf32, #sparse>) {
+      scf.yield %arg5 : tensor<1024xf32, #sparse>
+    }
+    return %0 : tensor<1024xf32, #sparse>
+  }
+  func.func @if(%arg0: tensor<1024xf32, #sparse>, %arg1: tensor<1024xf32, #sparse>, %arg2: i1) -> tensor<1024xf32, #sparse> {
+    %0 = scf.if %arg2 -> (tensor<1024xf32, #sparse>) {
+      scf.yield %arg0 : tensor<1024xf32, #sparse>
+    } else {
+      scf.yield %arg1 : tensor<1024xf32, #sparse>
+    }
+    return %0 : tensor<1024xf32, #sparse>
+  }
+  func.func @while(%arg0: tensor<1024xf32, #sparse>, %arg1: i1) -> tensor<1024xf32, #sparse> {
+    %0 = scf.while (%arg2 = %arg0) : (tensor<1024xf32, #sparse>) -> tensor<1024xf32, #sparse> {
+      scf.condition(%arg1) %arg2 : tensor<1024xf32, #sparse>
+    } do {
+    ^bb0(%arg2: tensor<1024xf32, #sparse>):
+      scf.yield %arg2 : tensor<1024xf32, #sparse>
+    }
+    return %0 : tensor<1024xf32, #sparse>
+  }
+  func.func @index_switch(%arg0: index, %arg1: tensor<5xf32, #sparse>, %arg2: tensor<5xf32, #sparse>, %arg3: tensor<5xf32, #sparse>) -> tensor<5xf32, #sparse> {
+    %0 = scf.index_switch %arg0 -> tensor<5xf32, #sparse> 
+    case 1 {
+      scf.yield %arg1 : tensor<5xf32, #sparse>
+    }
+    case 2 {
+      scf.yield %arg2 : tensor<5xf32, #sparse>
+    }
+    default {
+      scf.yield %arg3 : tensor<5xf32, #sparse>
+    }
+    return %0 : tensor<5xf32, #sparse>
+  }
+}
+
+"#,
+            generic: r#"#sparse = #sparse_tensor.encoding<{ map = (d0) -> (d0 : compressed) }>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<1024xf32, #sparse>, index, index, index) -> tensor<1024xf32, #sparse>, sym_name = "for"}> ({
+  ^bb0(%arg11: tensor<1024xf32, #sparse>, %arg12: index, %arg13: index, %arg14: index):
+    %3 = "scf.for"(%arg12, %arg13, %arg14, %arg11) ({
+    ^bb0(%arg15: index, %arg16: tensor<1024xf32, #sparse>):
+      "scf.yield"(%arg16) : (tensor<1024xf32, #sparse>) -> ()
+    }) : (index, index, index, tensor<1024xf32, #sparse>) -> tensor<1024xf32, #sparse>
+    "func.return"(%3) : (tensor<1024xf32, #sparse>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<1024xf32, #sparse>, tensor<1024xf32, #sparse>, i1) -> tensor<1024xf32, #sparse>, sym_name = "if"}> ({
+  ^bb0(%arg8: tensor<1024xf32, #sparse>, %arg9: tensor<1024xf32, #sparse>, %arg10: i1):
+    %2 = "scf.if"(%arg10) ({
+      "scf.yield"(%arg8) : (tensor<1024xf32, #sparse>) -> ()
+    }, {
+      "scf.yield"(%arg9) : (tensor<1024xf32, #sparse>) -> ()
+    }) : (i1) -> tensor<1024xf32, #sparse>
+    "func.return"(%2) : (tensor<1024xf32, #sparse>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<1024xf32, #sparse>, i1) -> tensor<1024xf32, #sparse>, sym_name = "while"}> ({
+  ^bb0(%arg4: tensor<1024xf32, #sparse>, %arg5: i1):
+    %1 = "scf.while"(%arg4) ({
+    ^bb0(%arg7: tensor<1024xf32, #sparse>):
+      "scf.condition"(%arg5, %arg7) : (i1, tensor<1024xf32, #sparse>) -> ()
+    }, {
+    ^bb0(%arg6: tensor<1024xf32, #sparse>):
+      "scf.yield"(%arg6) : (tensor<1024xf32, #sparse>) -> ()
+    }) : (tensor<1024xf32, #sparse>) -> tensor<1024xf32, #sparse>
+    "func.return"(%1) : (tensor<1024xf32, #sparse>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (index, tensor<5xf32, #sparse>, tensor<5xf32, #sparse>, tensor<5xf32, #sparse>) -> tensor<5xf32, #sparse>, sym_name = "index_switch"}> ({
+  ^bb0(%arg0: index, %arg1: tensor<5xf32, #sparse>, %arg2: tensor<5xf32, #sparse>, %arg3: tensor<5xf32, #sparse>):
+    %0 = "scf.index_switch"(%arg0) <{cases = array<i64: 1, 2>}> ({
+      "scf.yield"(%arg3) : (tensor<5xf32, #sparse>) -> ()
+    }, {
+      "scf.yield"(%arg1) : (tensor<5xf32, #sparse>) -> ()
+    }, {
+      "scf.yield"(%arg2) : (tensor<5xf32, #sparse>) -> ()
+    }) : (index) -> tensor<5xf32, #sparse>
+    "func.return"(%0) : (tensor<5xf32, #sparse>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept scf_dialect_cover_1 {
+            input: r#"func.func private @callee()
+
+func.func @foo(%lb: index, %ub: index, %step: index) {
+  scf.for %i = %lb to %ub step %step {
+    func.call @callee() : () -> ()
+    scf.yield
+  }
+  scf.parallel (%i) = (%lb) to (%ub) step (%step) {
+    func.call @callee() : () -> ()
+    scf.reduce
+  }
+  scf.forall (%i) in (%ub) {
+    func.call @callee() : () -> ()
+  }
+  return
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+    %matched = transform.structured.match interface{LoopLikeInterface} in %arg0 : (!transform.any_op) -> !transform.any_op
+    transform.debug.emit_remark_at %matched, "loop-like" : !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func private @callee()
+  func.func @foo(%arg0: index, %arg1: index, %arg2: index) {
+    scf.for %arg3 = %arg0 to %arg1 step %arg2 {
+      func.call @callee() : () -> ()
+    }
+    scf.parallel (%arg3) = (%arg0) to (%arg1) step (%arg2) {
+      func.call @callee() : () -> ()
+      scf.reduce 
+    }
+    scf.forall (%arg3) in (%arg1) {
+      func.call @callee() : () -> ()
+    }
+    return
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match interface{LoopLikeInterface} in %arg0 : (!transform.any_op) -> !transform.any_op
+      transform.debug.emit_remark_at %0, "loop-like" : !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "callee", sym_visibility = "private"}> ({
+  }) : () -> ()
+  "func.func"() <{function_type = (index, index, index) -> (), sym_name = "foo"}> ({
+  ^bb0(%arg1: index, %arg2: index, %arg3: index):
+    "scf.for"(%arg1, %arg2, %arg3) ({
+    ^bb0(%arg6: index):
+      "func.call"() <{callee = @callee}> : () -> ()
+      "scf.yield"() : () -> ()
+    }) : (index, index, index) -> ()
+    "scf.parallel"(%arg1, %arg2, %arg3) <{operandSegmentSizes = array<i32: 1, 1, 1, 0>}> ({
+    ^bb0(%arg5: index):
+      "func.call"() <{callee = @callee}> : () -> ()
+      "scf.reduce"() : () -> ()
+    }) : (index, index, index) -> ()
+    "scf.forall"(%arg2) <{operandSegmentSizes = array<i32: 0, 1, 0, 0>, staticLowerBound = array<i64: 0>, staticStep = array<i64: 1>, staticUpperBound = array<i64: -9223372036854775808>}> ({
+    ^bb0(%arg4: index):
+      "func.call"() <{callee = @callee}> : () -> ()
+      "scf.forall.in_parallel"() ({
+      ^bb0:
+      }) : () -> ()
+    }) : (index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{interface = 2 : i32}> : (!transform.any_op) -> !transform.any_op
+      "transform.debug.emit_remark_at"(%0) <{message = "loop-like"}> : (!transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept scf_dialect_cover_2 {
+            input: r#"func.func @reduction1(%arg0 : index, %arg1 : index, %arg2 : index,
+                 %arg3 : index, %arg4 : index) {
+  %step = arith.constant 1 : index
+  %zero = arith.constant 0.0 : f32
+  scf.parallel (%i0, %i1) = (%arg0, %arg1) to (%arg2, %arg3)
+                            step (%arg4, %step) init (%zero) -> (f32) {
+    %one = arith.constant 1.0 : f32
+    scf.reduce(%one : f32) {
+    ^bb0(%lhs : f32, %rhs: f32):
+      %res = arith.addf %lhs, %rhs : f32
+      scf.reduce.return %res : f32
+    }
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @reduction1(%arg0: index, %arg1: index, %arg2: index, %arg3: index, %arg4: index) {
+    %c1 = arith.constant 1 : index
+    %cst = arith.constant 0.000000e+00 : f32
+    %0 = scf.parallel (%arg5, %arg6) = (%arg0, %arg1) to (%arg2, %arg3) step (%arg4, %c1) init (%cst) -> f32 {
+      %cst_0 = arith.constant 1.000000e+00 : f32
+      scf.reduce(%cst_0 : f32) {
+      ^bb0(%arg7: f32, %arg8: f32):
+        %1 = arith.addf %arg7, %arg8 : f32
+        scf.reduce.return %1 : f32
+      }
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index, index, index, index, index) -> (), sym_name = "reduction1"}> ({
+  ^bb0(%arg0: index, %arg1: index, %arg2: index, %arg3: index, %arg4: index):
+    %0 = "arith.constant"() <{value = 1 : index}> : () -> index
+    %1 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+    %2 = "scf.parallel"(%arg0, %arg1, %arg2, %arg3, %arg4, %0, %1) <{operandSegmentSizes = array<i32: 2, 2, 2, 1>}> ({
+    ^bb0(%arg5: index, %arg6: index):
+      %3 = "arith.constant"() <{value = 1.000000e+00 : f32}> : () -> f32
+      "scf.reduce"(%3) ({
+      ^bb0(%arg7: f32, %arg8: f32):
+        %4 = "arith.addf"(%arg7, %arg8) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+        "scf.reduce.return"(%4) : (f32) -> ()
+      }) : (f32) -> ()
+    }) : (index, index, index, index, index, index, f32) -> f32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }
