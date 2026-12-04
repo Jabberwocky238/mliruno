@@ -1425,7 +1425,7 @@ const ALIASED: &[(&str, &str, bool)] = &[
 /// written by it, the definitions first (by depth, types first, then by name, then as first met;
 /// the second `map` is `map1`)
 fn realias(text: &str, read: &[(String, String)], visits: Option<&str>) -> String {
-    let canonical = |t: &str| canonical_di(&llvm_params(&canonical_dlti(&canonical_quant(&canonical_llvm(&canonical_block_scaled(&canonical_dialect_types(&canonical_dims(&canonical_affine(&canonical_struct_params(&canonical_locs(&one_line(&expand(t, read, 0)))))))))))));
+    let canonical = |t: &str| canonical_di(&llvm_params(&canonical_dlti(&canonical_quant(&canonical_llvm(&canonical_block_scaled(&canonical_dialect_types(&canonical_fastmath(&canonical_dims(&canonical_affine(&canonical_struct_params(&canonical_locs(&one_line(&expand(t, read, 0))))))))))))));
     let body = canonical(text);
     // where they are first met: in the order MLIR's alias walk visits them (the generic form), else
     // as written
@@ -2237,6 +2237,53 @@ fn canonical_dims(text: &str) -> String {
 
 /// The dialect types whose text a dialect reads and prints again (`!spirv.ptr<f32,Private>` as
 /// `!spirv.ptr<f32, Private>`), innermost first
+/// A fast-math flag set (`#arith.fastmath<..>`, `#llvm.fastmath<..>`, or the custom form
+/// `fastmath<..>`) as MLIR prints the bit enum: its flags in their order, `none` for none of them
+/// and `fast` for all, joined by `, ` in llvm's and `,` in arith's
+fn canonical_fastmath(text: &str) -> String {
+    const FLAGS: [&str; 7] = ["reassoc", "nnan", "ninf", "nsz", "arcp", "contract", "afn"];
+    const OPEN: &str = "fastmath<";
+    let mut out = String::new();
+    let (mut i, mut from) = (0, 0);
+    while let Some(k) = text[i..].find(OPEN) {
+        let at = i + k;
+        let body = at + OPEN.len();
+        i = body;
+        if text[..at].ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_') {
+            continue;
+        }
+        let Some(len) = text[body..].find('>') else { break };
+        let mut mask = 0u32;
+        let mut known = true;
+        for part in text[body..body + len].split(',').map(str::trim) {
+            match part {
+                "none" => {}
+                "fast" => mask |= (1 << FLAGS.len()) - 1,
+                _ => match FLAGS.iter().position(|f| *f == part) {
+                    Some(n) => mask |= 1 << n,
+                    None => known = false,
+                },
+            }
+        }
+        if !known {
+            continue;
+        }
+        out.push_str(&text[from..body]);
+        if mask == 0 {
+            out.push_str("none");
+        } else if mask == (1 << FLAGS.len()) - 1 {
+            out.push_str("fast");
+        } else {
+            let names: Vec<&str> = FLAGS.iter().enumerate().filter(|(n, _)| mask & (1 << n) != 0).map(|(_, f)| *f).collect();
+            out.push_str(&names.join(if text[..at].ends_with("#llvm.") { ", " } else { "," }));
+        }
+        from = body + len;
+        i = from;
+    }
+    out.push_str(&text[from..]);
+    out
+}
+
 fn canonical_dialect_types(text: &str) -> String {
     #[cfg(feature = "dialect.spirv")]
     {
