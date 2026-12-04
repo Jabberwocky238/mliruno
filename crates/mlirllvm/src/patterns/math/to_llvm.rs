@@ -1,61 +1,52 @@
 use alloc::vec;
 use alloc::vec::Vec;
+use mlirformat::math;
 
 use crate::{map_to_llvm, MapFlags};
 use crate::patterns;
-use mlirformat::{Attribute, NamedAttr, Type};
+use mlirformat::{Attribute, Type};
 
 use crate::llvm_fastmath;
-use crate::{ConversionRewriter, OpData, OpId, ValueId};
+use crate::{ConversionRewriter, LlvmPatterns, OpId, ValueId};
 use mlirformat::{ApFloat, Const, Scalar};
 use mlirformat::llvm_types::LlvmType;
 use crate::prelude::*;
+use mlirformat::llvm;
 
 pub struct MathToLlvm;
 
 #[patterns(converter, approximate_log1p: bool)]
-#[map(mlirformat::math::CtPopOp => "llvm.intr.ctpop", via = map_to_llvm(MapFlags::FP))]
-#[map(mlirformat::math::AbsF => "llvm.intr.fabs", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
-#[map(mlirformat::math::CeilOp => "llvm.intr.ceil", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
-#[map(mlirformat::math::CopySignOp => "llvm.intr.copysign", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
-#[map(mlirformat::math::CosOp => "llvm.intr.cos", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
-#[map(mlirformat::math::CoshOp => "llvm.intr.cosh", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
-#[map(mlirformat::math::AcosOp => "llvm.intr.acos", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
-#[map(mlirformat::math::Exp2Op => "llvm.intr.exp2", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
-#[map(mlirformat::math::ExpOp => "llvm.intr.exp", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
-#[map(mlirformat::math::FPowIOp => "llvm.intr.powi", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
-#[map(mlirformat::math::FloorOp => "llvm.intr.floor", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
-#[map(mlirformat::math::FmaOp => "llvm.intr.fma", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP | MapFlags::UNCONSTRAINED))]
-#[map(mlirformat::math::Log10Op => "llvm.intr.log10", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
-#[map(mlirformat::math::Log2Op => "llvm.intr.log2", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
-#[map(mlirformat::math::LogOp => "llvm.intr.log", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
-#[map(mlirformat::math::PowFOp => "llvm.intr.pow", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
-#[map(mlirformat::math::RoundEvenOp => "llvm.intr.roundeven", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
-#[map(mlirformat::math::RoundOp => "llvm.intr.round", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
-#[map(mlirformat::math::SinOp => "llvm.intr.sin", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
-#[map(mlirformat::math::SinhOp => "llvm.intr.sinh", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
-#[map(mlirformat::math::AsinOp => "llvm.intr.asin", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
-#[map(mlirformat::math::SqrtOp => "llvm.intr.sqrt", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
-#[map(mlirformat::math::TruncOp => "llvm.intr.trunc", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
-#[map(mlirformat::math::TanOp => "llvm.intr.tan", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
-#[map(mlirformat::math::TanhOp => "llvm.intr.tanh", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
-#[map(mlirformat::math::AtanOp => "llvm.intr.atan", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
-#[map(mlirformat::math::Atan2Op => "llvm.intr.atan2", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::math::CtPopOp => mlirformat::llvm::CtPopOp, via = map_to_llvm(MapFlags::FP))]
+#[map(mlirformat::math::AbsF => mlirformat::llvm::FAbsOp, via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::math::CeilOp => mlirformat::llvm::FCeilOp, via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::math::CopySignOp => mlirformat::llvm::CopySignOp, via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::math::CosOp => mlirformat::llvm::CosOp, via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::math::CoshOp => mlirformat::llvm::CoshOp, via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::math::AcosOp => mlirformat::llvm::ACosOp, via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::math::Exp2Op => mlirformat::llvm::Exp2Op, via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::math::ExpOp => mlirformat::llvm::ExpOp, via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::math::FPowIOp => mlirformat::llvm::PowIOp, via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::math::FloorOp => mlirformat::llvm::FFloorOp, via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::math::FmaOp => mlirformat::llvm::FMAOp, via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP | MapFlags::UNCONSTRAINED))]
+#[map(mlirformat::math::Log10Op => mlirformat::llvm::Log10Op, via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::math::Log2Op => mlirformat::llvm::Log2Op, via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::math::LogOp => mlirformat::llvm::LogOp, via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::math::PowFOp => mlirformat::llvm::PowOp, via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::math::RoundEvenOp => mlirformat::llvm::RoundEvenOp, via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::math::RoundOp => mlirformat::llvm::RoundOp, via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::math::SinOp => mlirformat::llvm::SinOp, via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::math::SinhOp => mlirformat::llvm::SinhOp, via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::math::AsinOp => mlirformat::llvm::ASinOp, via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::math::SqrtOp => mlirformat::llvm::SqrtOp, via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::math::TruncOp => mlirformat::llvm::FTruncOp, via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::math::TanOp => mlirformat::llvm::TanOp, via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::math::TanhOp => mlirformat::llvm::TanhOp, via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::math::AtanOp => mlirformat::llvm::ATanOp, via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::math::Atan2Op => mlirformat::llvm::ATan2Op, via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
 impl MathToLlvm {
-    fn fmf_attrs(cr: &ConversionRewriter<'_, '_, '_>, op: OpId) -> Vec<NamedAttr<'static>> {
-        let mut attrs: Vec<NamedAttr<'static>> = cr.all_attrs(op).iter().map(|a| NamedAttr { name: mlirformat::Str::Owned(alloc::string::String::from(&*a.name)), value: a.value.as_ref().map(Attribute::owned) }).collect();
-        if let Some(i) = attrs.iter().position(|a| a.name == "fastmath") {
-            let a = attrs.remove(i);
-            attrs.push(NamedAttr { name: "fastmathFlags".into(), value: Some(llvm_fastmath(a.value.as_ref())) });
-        }
-        attrs
-    }
-
-    fn with_attrs<'a>(mut d: OpData<'a>, attrs: &[NamedAttr<'a>]) -> OpData<'a> {
-        for a in attrs {
-            d.set(&a.name, a.value.clone().unwrap_or(Attribute::Unit));
-        }
-        d
+    /// A math op's fastmath flags as llvm's
+    fn fmf_attrs<'a>(fastmath: Option<&Attribute<'_>>) -> crate::LlvmAttrs<'a> {
+        crate::LlvmAttrs { fastmath: fastmath.map(|a| llvm_fastmath(Some(a))), ..Default::default() }
     }
 
     fn unsupported(cr: &ConversionRewriter<'_, '_, '_>, op: OpId) -> bool {
@@ -64,7 +55,8 @@ impl MathToLlvm {
         types.iter().any(|t| cr.unsupported_float(t))
     }
 
-    fn int_with_flag(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], name: &str, flag: &str) -> bool {
+    /// `make(operand, operand type, result type)`: the llvm op, its poison flag off
+    fn int_with_flag<'a>(cr: &mut ConversionRewriter<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], make: fn(ValueId, Type<'a>, Type<'a>) -> alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>) -> bool {
         if Self::unsupported(cr, op) {
             return false;
         }
@@ -73,47 +65,50 @@ impl MathToLlvm {
         let in_ty = cr.rw.body[x].ty.clone();
         let Some(llvm_in) = tc.convert(&in_ty) else { return false };
         let Some(res) = tc.convert(&cr.rw.body[cr.rw.body[op].results[0]].ty.clone()) else { return false };
-        let data = |o: &[ValueId]| OpData::build(name).operands(o).with(flag, Attribute::Bool(false));
         if !matches!(LlvmType::try_from(&llvm_in), Ok(LlvmType::Array(..))) {
-            cr.replace_new(op, data(&[x]), &[res]);
+            cr.replace_box(op, make(x, llvm_in, res));
             return true;
         }
         if !matches!(cr.rw.body[cr.rw.body[op].results[0]].ty, Type::Shaped(_)) {
             return false;
         }
-        cr.unroll_vectors(op, &[x], |cr, ty, p| cr.build(data(p), ty))
+        cr.unroll_vectors(op, &[x], |cr, ty, p| {
+            let in_ty = cr.ty(p[0]);
+            cr.emit_box(make(p[0], in_ty, ty))
+        })
     }
 
-    #[convert("math.ctlz")]
-    fn ctlz(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
-        Self::int_with_flag(cr, op, operands, "llvm.intr.ctlz", "is_zero_poison")
+    #[convert(math::CountLeadingZerosOp)]
+    fn ctlz<'a>(cr: &mut ConversionRewriter<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: math::CountLeadingZerosOp<'a>) -> bool {
+        Self::int_with_flag(cr, op, operands, |in_, _, res| alloc::boxed::Box::new(llvm::CountLeadingZerosOp { in_, is_zero_poison: Attribute::Bool(false), res, ..Default::default() }))
     }
 
-    #[convert("math.cttz")]
-    fn cttz(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
-        Self::int_with_flag(cr, op, operands, "llvm.intr.cttz", "is_zero_poison")
+    #[convert(math::CountTrailingZerosOp)]
+    fn cttz<'a>(cr: &mut ConversionRewriter<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: math::CountTrailingZerosOp<'a>) -> bool {
+        Self::int_with_flag(cr, op, operands, |in_, _, res| alloc::boxed::Box::new(llvm::CountTrailingZerosOp { in_, is_zero_poison: Attribute::Bool(false), res, ..Default::default() }))
     }
 
-    #[convert("math.fma")]
-    fn constrained_fma(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
-        crate::ArithToLlvm::constrained(cr, op, operands, "llvm.intr.experimental.constrained.fma")
+    #[convert(math::FmaOp)]
+    fn constrained_fma<'a>(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], fma: math::FmaOp<'a>) -> bool {
+        crate::ArithToLlvm::constrained(cr, op, operands, fma.roundingmode, crate::map_target!(mlirformat::llvm::ConstrainedFMAIntr))
     }
 
-    #[convert("math.absi")]
-    fn absi(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
-        Self::int_with_flag(cr, op, operands, "llvm.intr.abs", "is_int_min_poison")
+    #[convert(math::AbsIOp)]
+    fn absi<'a>(cr: &mut ConversionRewriter<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: math::AbsIOp<'a>) -> bool {
+        Self::int_with_flag(cr, op, operands, |in_, in_ty, res| alloc::boxed::Box::new(llvm::AbsOp { in_, is_int_min_poison: Attribute::Bool(false), in_ty, res, ..Default::default() }))
     }
 
-    #[convert("math.sincos")]
-    fn sincos(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
+    #[convert(math::SincosOp)]
+    fn sincos<'a>(cr: &mut ConversionRewriter<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], sincos: math::SincosOp<'a>) -> bool {
         if Self::unsupported(cr, op) {
             return false;
         }
         let Some([x]) = ConversionRewriter::one_to_one(operands).and_then(|v| <[ValueId; 1]>::try_from(v).ok()) else { return false };
         let Some(tc) = cr.type_converter() else { return false };
         let Some(t) = tc.convert(&cr.rw.body[x].ty.clone()) else { return false };
-        let attrs = Self::fmf_attrs(cr, op);
-        let s = cr.build(Self::with_attrs(OpData::build("llvm.intr.sincos").operands(&[x]), &attrs), LlvmType::literal(vec![t.clone(), t]));
+        let attrs = Self::fmf_attrs(sincos.fastmath.as_ref());
+        let res = LlvmType::literal(vec![t.clone(), t.clone()]);
+        let s = cr.emit(llvm::SincosOp { val: x, fastmath_flags: attrs.fastmath, val_ty: t, res, ..Default::default() });
         let (sin, cos) = (cr.extract(s, &[0]), cr.extract(s, &[1]));
         cr.replace_values(op, &[sin, cos]);
         true
@@ -129,30 +124,29 @@ impl MathToLlvm {
         Some(cr.llvm_constant(value, ty.clone()))
     }
 
-    fn two_step(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], kind: u8) -> bool {
+    fn two_step<'a>(cr: &mut ConversionRewriter<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], fastmath: Option<&Attribute<'_>>, kind: u8) -> bool {
         if Self::unsupported(cr, op) {
             return false;
         }
         let Some([x]) = ConversionRewriter::one_to_one(operands).and_then(|v| <[ValueId; 1]>::try_from(v).ok()) else { return false };
         let Some(tc) = cr.type_converter() else { return false };
         let Some(llvm_ty) = tc.convert(&cr.rw.body[x].ty.clone()) else { return false };
-        let attrs = Self::fmf_attrs(cr, op);
+        let attrs = Self::fmf_attrs(fastmath);
         let res_ty = cr.rw.body[cr.rw.body[op].results[0]].ty.clone();
-        let make = move |cr: &mut ConversionRewriter<'_, '_, '_>, ty: Type<'_>, x: ValueId| -> Option<ValueId> {
-            let ty = Type::owned(&ty);
+        let make = move |cr: &mut ConversionRewriter<'_, 'a, '_>, ty: Type<'a>, x: ValueId| -> Option<ValueId> {
             let one = Self::one(cr, &ty)?;
             Some(match kind {
                 0 => {
-                    let e = cr.build(Self::with_attrs(OpData::build("llvm.intr.exp").operands(&[x]), &attrs), ty.clone());
-                    cr.build(Self::with_attrs(OpData::build("llvm.fsub").operands(&[e, one]), &attrs), ty)
+                    let e = cr.llvm_op(crate::map_target!(llvm::ExpOp), &[x], ty.clone(), &attrs);
+                    cr.llvm_op(crate::map_target!(llvm::FSubOp), &[e, one], ty, &attrs)
                 }
                 1 => {
-                    let a = cr.build(Self::with_attrs(OpData::build("llvm.fadd").operands(&[one, x]), &attrs), ty.clone());
-                    cr.build(Self::with_attrs(OpData::build("llvm.intr.log").operands(&[a]), &attrs), ty)
+                    let a = cr.llvm_op(crate::map_target!(llvm::FAddOp), &[one, x], ty.clone(), &attrs);
+                    cr.llvm_op(crate::map_target!(llvm::LogOp), &[a], ty, &attrs)
                 }
                 _ => {
-                    let s = cr.build(Self::with_attrs(OpData::build("llvm.intr.sqrt").operands(&[x]), &attrs), ty.clone());
-                    cr.build(Self::with_attrs(OpData::build("llvm.fdiv").operands(&[one, s]), &attrs), ty)
+                    let s = cr.llvm_op(crate::map_target!(llvm::SqrtOp), &[x], ty.clone(), &attrs);
+                    cr.llvm_op(crate::map_target!(llvm::FDivOp), &[one, s], ty, &attrs)
                 }
             })
         };
@@ -167,19 +161,19 @@ impl MathToLlvm {
         cr.unroll_vectors(op, &[x], |cr, ty, p| make(cr, ty, p[0]).expect("float vector"))
     }
 
-    #[convert("math.expm1")]
-    fn expm1(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
-        Self::two_step(cr, op, operands, 0)
+    #[convert(math::ExpM1Op)]
+    fn expm1<'a>(cr: &mut ConversionRewriter<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], m: math::ExpM1Op<'a>) -> bool {
+        Self::two_step(cr, op, operands, m.fastmath.as_ref(), 0)
     }
 
-    #[convert("math.log1p", when = approximate_log1p)]
-    fn log1p(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
-        Self::two_step(cr, op, operands, 1)
+    #[convert(math::Log1pOp, when = approximate_log1p)]
+    fn log1p<'a>(cr: &mut ConversionRewriter<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], m: math::Log1pOp<'a>) -> bool {
+        Self::two_step(cr, op, operands, m.fastmath.as_ref(), 1)
     }
 
-    #[convert("math.rsqrt")]
-    fn rsqrt(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
-        Self::two_step(cr, op, operands, 2)
+    #[convert(math::RsqrtOp)]
+    fn rsqrt<'a>(cr: &mut ConversionRewriter<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], m: math::RsqrtOp<'a>) -> bool {
+        Self::two_step(cr, op, operands, m.fastmath.as_ref(), 2)
     }
 
     fn fpclass(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], bit: i64) -> bool {
@@ -190,17 +184,17 @@ impl MathToLlvm {
         let Some(tc) = cr.type_converter() else { return false };
         let Some(res) = tc.convert(&cr.rw.body[cr.rw.body[op].results[0]].ty.clone()) else { return false };
         let b = Attribute::i32(bit);
-        cr.replace_new(op, OpData::build("llvm.intr.is.fpclass").operands(&[x]).with("bit", b), &[res]);
+        cr.replace_by(op, llvm::IsFPClass { in_: x, bit: b, in_ty: cr.ty(x), res, ..Default::default() });
         true
     }
 
-    #[convert("math.isnan")]
-    fn isnan(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
+    #[convert(math::IsNaNOp)]
+    fn isnan<'a>(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: math::IsNaNOp<'a>) -> bool {
         Self::fpclass(cr, op, operands, 3)
     }
 
-    #[convert("math.isfinite")]
-    fn isfinite(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
+    #[convert(math::IsFiniteOp)]
+    fn isfinite<'a>(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: math::IsFiniteOp<'a>) -> bool {
         Self::fpclass(cr, op, operands, 504)
     }
 }

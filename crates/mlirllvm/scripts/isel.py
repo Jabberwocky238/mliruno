@@ -84,8 +84,16 @@ EXTRA = {
         ADDXri ADDWri SUBXri SUBWri CSINCWr CSINCXr CSELXr CSELWr FCMPDrr FCMPSrr FCSELDrrr FCSELSrrr
         Bcc B BL BLR RET CBNZW CBNZX CBZW CBZX SBFMXri UBFMXri SBFMWri UBFMWri
         SDIVXr UDIVXr SDIVWr UDIVWr MSUBXrrr MSUBWrrr MADDXrrr MADDWrrr LSLVXr LSRVXr ASRVXr LSLVWr LSRVWr ASRVWr
-        FMOVXDr FMOVDXr FMOVDr FMOVSr FMOVWSr FMOVSWr STPXpre LDPXpost BRK
+        FMOVXDr FMOVDXr FMOVDr FMOVSr FMOVWSr FMOVSWr STPXpre LDPXpost STPXi LDPXi STPDi LDPDi BRK
         LDRXl LDRSWl LDRXroX LDRWroX LDRHHroX LDRBBroX LDRDroX LDRSroX STRXroX STRWroX STRHHroX STRBBroX STRDroX STRSroX
+        LDRQui STRQui LDURQi STURQi LDRQroX STRQroX ORRv16i8 INSvi64gpr UMOVvi64 MOVIv2d_ns
+        INSvi8lane INSvi16lane INSvi32lane INSvi64lane
+        DUPv8i8gpr DUPv16i8gpr DUPv4i16gpr DUPv8i16gpr DUPv2i32gpr DUPv4i32gpr DUPv2i64gpr
+        DUPv8i8lane DUPv16i8lane DUPv4i16lane DUPv8i16lane DUPv2i32lane DUPv4i32lane DUPv2i64lane
+        REV64v8i8 REV64v16i8 REV64v4i16 REV64v8i16 REV64v2i32 REV64v4i32 EXTv8i8 EXTv16i8
+        ZIP1v8i8 ZIP1v16i8 ZIP1v4i16 ZIP1v8i16 ZIP1v2i32 ZIP1v4i32 ZIP1v2i64 ZIP2v8i8 ZIP2v16i8 ZIP2v4i16 ZIP2v8i16 ZIP2v2i32 ZIP2v4i32 ZIP2v2i64
+        UZP1v8i8 UZP1v16i8 UZP1v4i16 UZP1v8i16 UZP1v2i32 UZP1v4i32 UZP1v2i64 UZP2v8i8 UZP2v16i8 UZP2v4i16 UZP2v8i16 UZP2v2i32 UZP2v4i32 UZP2v2i64
+        TRN1v8i8 TRN1v16i8 TRN1v4i16 TRN1v8i16 TRN1v2i32 TRN1v4i32 TRN1v2i64 TRN2v8i8 TRN2v16i8 TRN2v4i16 TRN2v8i16 TRN2v2i32 TRN2v4i32 TRN2v2i64
     """.split(),
     "x86": """
         MOV8rm MOV16rm MOV32rm MOVZX32rm8 MOVZX32rm16 MOVSX32rm8 MOVSX32rm16
@@ -271,6 +279,14 @@ class Records:
             fmt, lo, hi = args
             step = 1 if lo <= hi else -1
             return [fmt.replace("%u", str(i)) for i in range(lo, hi + step, step)]
+        if op in ("trunc", "rotl", "rotr", "decimate"):
+            regs, n = self.members(args[0]), args[1]
+            if op == "trunc":
+                return regs[:n]
+            if op == "decimate":
+                return regs[::n]
+            n = n % len(regs) if regs else 0
+            return regs[n:] + regs[:n] if op == "rotl" else regs[len(regs) - n:] + regs[:len(regs) - n]
         sets = [self.members(a) for a in args]
         if op == "add":
             out = []
@@ -440,7 +456,9 @@ def a64_encoding(rec, inst, ops):
         if isinstance(b, int):
             fixed |= b << i
         elif b is None:
-            sys.exit(f"isel.py: {inst} has an unset encoding bit {i}")
+            # a bit the instruction ignores (`?`: an `ins` lane's low index bits): 0, as LLVM's
+            # `MCCodeEmitter` writes it
+            continue
         else:
             var, at = b["var"], b["index"]
             if var not in names:

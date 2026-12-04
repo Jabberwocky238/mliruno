@@ -18,6 +18,8 @@ pub enum Kid {
     V(ValueId),
     /// A shift amount: the patterns' amount type, whatever its own.
     Amt(ValueId),
+    /// An integer narrower than 32 bits as the `i32` its register holds it zero-extended to.
+    Wide(ValueId),
     /// The compare an `icmp` is.
     Cmp(OpId),
     /// The compare of a value against zero.
@@ -168,7 +170,9 @@ impl<'b, 'a, T: Lowering> Selector<'b, 'a, T> {
     fn claim(&mut self, m: &Match<T::Reg>, root: OpId, folded: &mut BTreeMap<OpId, OpId>) {
         for &f in &m.folded {
             self.taken.insert(f);
-            folded.insert(f, root);
+            // an address shared by several loads and stores: read where the last of them is
+            // (the roots are matched last to first)
+            folded.entry(f).or_insert(root);
         }
         if let Some(fl) = &m.flags {
             self.claim(fl, root, folded);
@@ -191,10 +195,14 @@ impl<'b, 'a, T: Lowering> Selector<'b, 'a, T> {
     /// The constant `v` is, sign-extended from its type.
     pub fn constant(&self, v: ValueId) -> Option<i64> {
         let d = self.body.def_op(v)?;
+        let t = self.mvt(v)?;
+        // a null pointer or an integer zero
+        if self.body[d].name() == "llvm.mlir.zero" && !t.is_float() {
+            return Some(0);
+        }
         if self.body[d].name() != "llvm.mlir.constant" {
             return None;
         }
-        let t = self.mvt(v)?;
         let bits = Constant::bits(self.body, d, t).ok()?;
         Some(match t {
             Mvt::I1 | Mvt::I8 => i64::from(bits as u8 as i8),
@@ -216,9 +224,22 @@ impl<'b, 'a, T: Lowering> Selector<'b, 'a, T> {
 
     /// `op` can become part of `root`'s instructions: used once, there, in the same block
     /// before it, not taken by another root, and (a load) no write to memory between them.
+    /// An op whose result's low bits only its operands' low bits make (`SimplifyDemandedBits`).
+    fn low_bits_only(body: &Body<'_>, op: OpId) -> bool {
+        use mlirformat::llvm;
+        let o = &body[op];
+        o.is::<llvm::AddOp>() || o.is::<llvm::SubOp>() || o.is::<llvm::MulOp>() || o.is::<llvm::AndOp>() || o.is::<llvm::OrOp>() || o.is::<llvm::XOrOp>()
+    }
+
     pub fn foldable(&self, op: OpId, root: OpId) -> bool {
+        self.foldable_into(op, root, &[])
+    }
+
+    /// As [`foldable`](Self::foldable), its one use `root` or an op already folded into it
+    /// (`inner`): a node under a node of the pattern.
+    pub fn foldable_into(&self, op: OpId, root: OpId, inner: &[OpId]) -> bool {
         let d = &self.body[op];
-        if self.taken.contains(&op) || d.results.len() != 1 || self.body[d.results[0]].uses.single().is_none_or(|u| u.op != root) {
+        if self.taken.contains(&op) || d.results.len() != 1 || self.body[d.results[0]].uses.single().is_none_or(|u| u.op != root && !inner.contains(&u.op)) {
             return false;
         }
         let (Some(&(b, i)), Some(&(rb, ri))) = (self.order.get(&op), self.order.get(&root)) else { return false };
@@ -229,6 +250,36 @@ impl<'b, 'a, T: Lowering> Selector<'b, 'a, T> {
             return true;
         }
         self.body.block_ops(b).into_iter().skip(i + 1).take(ri - i - 1).all(|o| !matches!(&*self.body[o].name(), "llvm.store" | "llvm.call"))
+    }
+
+    /// A `getelementptr` every use of which is the address of a load or store in its block after
+    /// it: each takes it into its addressing mode (as `CodeGenPrepare` sinks addresses), `root`
+    /// among them. Its operands are read where the last of them is (`claim`).
+    pub fn shared_address(&self, g: OpId, root: OpId) -> bool {
+        let d = &self.body[g];
+        let (Some(&(b, i)), Some(&(rb, ri))) = (self.order.get(&g), self.order.get(&root)) else { return false };
+        if b != rb || i >= ri || d.results.len() != 1 {
+            return false;
+        }
+        self.body[d.results[0]].uses.iter().all(|u| {
+            let n = self.body[u.op].name();
+            let addr = match &*n {
+                "llvm.load" => u.index == 0,
+                "llvm.store" => u.index == 1,
+                _ => false,
+            };
+            addr && self.order.get(&u.op).is_some_and(|&(ub, ui)| ub == b && ui > i)
+        })
+    }
+
+    /// `op` is used once, by `user`, and sits before `root` in its block: part of an operand
+    /// `root` folds in through `user` (an address's index, folded with its address).
+    pub fn through(&self, op: OpId, user: OpId, root: OpId) -> bool {
+        let d = &self.body[op];
+        if d.results.len() != 1 || self.body[d.results[0]].uses.single().is_none_or(|u| u.op != user) {
+            return false;
+        }
+        matches!((self.order.get(&op), self.order.get(&root)), (Some(&(b, i)), Some(&(rb, ri))) if b == rb && i < ri)
     }
 
     pub fn single_use(&self, def: Option<OpId>, root: OpId) -> bool {
@@ -261,8 +312,18 @@ impl<'b, 'a, T: Lowering> Selector<'b, 'a, T> {
                 }
                 match op {
                     Sd::Imm | Sd::Fpimm => {
-                        let (Kid::V(v) | Kid::Amt(v)) = k else { return false };
-                        let Some(c) = self.constant(v) else { return false };
+                        let c = match k {
+                            Kid::V(v) | Kid::Amt(v) => match self.constant(v) {
+                                Some(c) => c,
+                                None => return false,
+                            },
+                            Kid::Wide(v) => match (self.constant(v), self.mvt(v)) {
+                                (Some(c), Some(t)) if t.bits() < 32 => c & ((1 << t.bits()) - 1),
+                                _ => return false,
+                            },
+                            Kid::Const(c) => c,
+                            _ => return false,
+                        };
                         if matches!(k, Kid::Amt(_)) && !(0..i64::from(Mvt::I64.bits())).contains(&c) {
                             return false;
                         }
@@ -287,15 +348,15 @@ impl<'b, 'a, T: Lowering> Selector<'b, 'a, T> {
                     return false;
                 }
                 let def = match k {
-                    Kid::V(v) => self.body.def_op(v),
+                    Kid::V(v) | Kid::Wide(v) => self.body.def_op(v),
                     Kid::Cmp(o) | Kid::Root(o) => Some(o),
                     _ => None,
                 };
                 if !top {
                     match (k, def) {
-                        (Kid::V(_), Some(d)) if self.foldable(d, root) => m.folded.push(d),
+                        (Kid::V(_) | Kid::Wide(_), Some(d)) if self.foldable_into(d, root, &m.folded) => m.folded.push(d),
                         (Kid::Cmp(d), _) if self.foldable(d, root) => m.folded.push(d),
-                        (Kid::Test(_), _) => {}
+                        (Kid::Test(_) | Kid::Amt(_), _) => {}
                         _ => return false,
                     }
                 }
@@ -307,17 +368,51 @@ impl<'b, 'a, T: Lowering> Selector<'b, 'a, T> {
                         return false;
                     }
                 }
-                if let (Kid::V(v), Some(n)) = (k, name) {
+                if let (Kid::V(v) | Kid::Wide(v), Some(n)) = (k, name) {
                     m.set(n, Cap::Val(v));
                 }
                 true
             }
             DagSrc::Class { class, vt, preds, name } => {
-                let Kid::V(v) = k else { return false };
+                let (Kid::V(v) | Kid::Amt(v) | Kid::Wide(v)) = k else { return false };
                 let Some(t) = self.mvt(v) else { return false };
+                let t = if matches!(k, Kid::Wide(_)) && !t.is_float() && t.bits() < 32 { Mvt::I32 } else { t };
                 if vt.is_some_and(|w| w != t.legal()) || T::is_float(class) != t.is_float() || !preds.iter().all(|&p| T::node(p, self, self.body.def_op(v), root)) {
                     return false;
                 }
+                // a 32-bit operand truncated from a 64-bit value: that value's low half (the
+                // `EXTRACT_SUBREG` LLVM selects a `trunc` to, coalesced away), the trunc folded
+                let v = match self.body.def_op(v) {
+                    Some(d) if vt == Some(Mvt::I32) && self.mvt(v) == Some(Mvt::I32) && self.body[d].is::<mlirformat::llvm::TruncOp>() && self.foldable_into(d, root, &m.folded) => {
+                        let src = self.body[d].operands()[0];
+                        if self.mvt(src) == Some(Mvt::I64) {
+                            m.folded.push(d);
+                            src
+                        } else {
+                            v
+                        }
+                    }
+                    // a narrow operand (promoted to 32 bits) truncated from a wider value, of
+                    // an op whose low bits only its operands' low bits make (the result's are
+                    // cleared above its width when written): the wider value, the trunc folded
+                    Some(d)
+                        if matches!(k, Kid::Wide(_))
+                            && !t.is_float()
+                            && self.body[d].is::<mlirformat::llvm::TruncOp>()
+                            && self.mvt(v).is_some_and(|n| n.bits() < 32)
+                            && self.body[v].uses.single().is_some_and(|u| Self::low_bits_only(self.body, u.op))
+                            && self.foldable_into(d, root, &m.folded) =>
+                    {
+                        let src = self.body[d].operands()[0];
+                        if matches!(self.mvt(src), Some(Mvt::I32 | Mvt::I64)) {
+                            m.folded.push(d);
+                            src
+                        } else {
+                            v
+                        }
+                    }
+                    _ => v,
+                };
                 if let Some(n) = name {
                     m.set(n, Cap::Val(v));
                 }
@@ -381,18 +476,28 @@ impl<'b, 'a, T: Lowering> Selector<'b, 'a, T> {
         }
         let plain = Addr { base: Base::Val(p), index: None, disp: 0 };
         let Some(g) = self.body.def_op(p) else { return plain };
-        if self.body[g].name() != "llvm.getelementptr" || !self.foldable(g, root) {
+        if self.body[g].name() != "llvm.getelementptr" || !(self.foldable(g, root) || self.shared_address(g, root)) {
             return plain;
         }
+        let mut raw: Vec<i64> = match self.body[g].get("rawConstantIndices") {
+            Some(mlirformat::Attribute::DenseArray { values, .. }) => values.iter().filter_map(|v| v.parse::<i64>().ok()).collect(),
+            _ => return plain,
+        };
         let size = match self.body[g].get("elem_type") {
             Some(mlirformat::Attribute::Type(t)) => match Mvt::try_from(&t) {
                 Ok(m) => i64::from(m.bits().div_ceil(8)),
-                Err(_) => return plain,
+                // `[n x T]` indexed `0, i`: an element of `T`
+                Err(_) => match mlirformat::llvm_types::LlvmType::try_from(&t) {
+                    Ok(mlirformat::llvm_types::LlvmType::Array(_, elem)) if raw.first() == Some(&0) && raw.len() == 2 => match Mvt::try_from(&*elem) {
+                        Ok(m) => {
+                            raw.remove(0);
+                            i64::from(m.bits().div_ceil(8))
+                        }
+                        Err(_) => return plain,
+                    },
+                    _ => return plain,
+                },
             },
-            _ => return plain,
-        };
-        let raw: Vec<i64> = match self.body[g].get("rawConstantIndices") {
-            Some(mlirformat::Attribute::DenseArray { values, .. }) => values.iter().filter_map(|v| v.parse::<i64>().ok()).collect(),
             _ => return plain,
         };
         let base = self.body[g].operands()[0];

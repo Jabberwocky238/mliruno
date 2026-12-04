@@ -55,7 +55,25 @@ impl OpenClGlobal {
     }
 }
 
-const ILLEGAL: [&str; 14] = ["gpu.barrier", "gpu.block_dim", "gpu.block_id", "gpu.func", "gpu.global_id", "gpu.grid_dim", "gpu.lane_id", "gpu.num_subgroups", "gpu.return", "gpu.shuffle", "gpu.subgroup_id", "gpu.subgroup_size", "gpu.thread_id", "gpu.printf"];
+/// The ops the conversion makes illegal
+fn illegal() -> [core::any::TypeId; 14] {
+    [
+        mlirpass::op_key!(mlirformat::gpu::BarrierOp),
+        mlirpass::op_key!(mlirformat::gpu::BlockDimOp),
+        mlirpass::op_key!(mlirformat::gpu::BlockIdOp),
+        mlirpass::op_key!(mlirformat::gpu_hand::Func),
+        mlirpass::op_key!(mlirformat::gpu::GlobalIdOp),
+        mlirpass::op_key!(mlirformat::gpu::GridDimOp),
+        mlirpass::op_key!(mlirformat::gpu::LaneIdOp),
+        mlirpass::op_key!(mlirformat::gpu::NumSubgroupsOp),
+        mlirpass::op_key!(mlirformat::gpu::ReturnOp),
+        mlirpass::op_key!(mlirformat::gpu::ShuffleOp),
+        mlirpass::op_key!(mlirformat::gpu::SubgroupIdOp),
+        mlirpass::op_key!(mlirformat::gpu::SubgroupSizeOp),
+        mlirpass::op_key!(mlirformat::gpu::ThreadIdOp),
+        mlirpass::op_key!(mlirformat::gpu::PrintfOp),
+    ]
+}
 
 #[crate::pass("convert-gpu-to-llvm-spv", on = "gpu.module")]
 pub struct ConvertGpuToLlvmSpv {
@@ -86,7 +104,7 @@ impl crate::Run for ConvertGpuToLlvmSpv {
         GpuToLlvmSpv::populate(&mut patterns, i, llvm);
         GpuToLlvm::populate(&mut patterns, i, gpu);
         let mut target = crate::llvm_target();
-        for name in ILLEGAL {
+        for name in illegal() {
             target.illegal_op(name);
         }
         Converter::new(&target, &patterns, ConversionConfig::default()).apply(body, &[op], Mode::Partial)

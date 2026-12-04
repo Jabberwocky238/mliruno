@@ -19,3 +19,7 @@ pub use to_nvvm::{AssertToNvvm, GpuReduxToNvvm, GpuToNvvm};
 pub use wmma_to_nvvm::{convert_mma_types, WmmaToNvvm};
 #[cfg(all(feature = "dialect.amdgpu", feature = "dialect.math"))]
 pub use to_rocdl::{GpuRocdlOptions, GpuToRocdl};
+#[cfg(feature = "dialect.func")]
+mod runtime;
+#[cfg(feature = "dialect.func")]
+pub use runtime::{GpuRuntimeCalls, GpuRuntimeOptions};

@@ -26,7 +26,8 @@ pub use frame::*;
 pub use select::*;
 pub use template::*;
 
-/// LLVM's simple value types, the scalar ones.
+/// LLVM's simple value types: the scalar ones, and NEON's 64- and 128-bit vectors (only what a
+/// lowering with `Legal::vectors` keeps).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Mvt {
     I1,
@@ -36,6 +37,16 @@ pub enum Mvt {
     I64,
     F32,
     F64,
+    V8I8,
+    V16I8,
+    V4I16,
+    V8I16,
+    V2I32,
+    V4I32,
+    V2I64,
+    V2F32,
+    V4F32,
+    V2F64,
 }
 
 impl Mvt {
@@ -45,12 +56,58 @@ impl Mvt {
             Mvt::I8 => 8,
             Mvt::I16 => 16,
             Mvt::I32 | Mvt::F32 => 32,
-            Mvt::I64 | Mvt::F64 => 64,
+            Mvt::I64 | Mvt::F64 | Mvt::V8I8 | Mvt::V4I16 | Mvt::V2I32 | Mvt::V2F32 => 64,
+            Mvt::V16I8 | Mvt::V8I16 | Mvt::V4I32 | Mvt::V2I64 | Mvt::V4F32 | Mvt::V2F64 => 128,
         }
     }
 
+    /// Whether the value lives in a float register: a float, or a vector.
     pub const fn is_float(self) -> bool {
-        matches!(self, Mvt::F32 | Mvt::F64)
+        !matches!(self, Mvt::I1 | Mvt::I8 | Mvt::I16 | Mvt::I32 | Mvt::I64)
+    }
+
+    pub const fn is_vector(self) -> bool {
+        self.lanes() > 1
+    }
+
+    pub const fn lanes(self) -> u32 {
+        match self {
+            Mvt::V16I8 => 16,
+            Mvt::V8I8 | Mvt::V8I16 => 8,
+            Mvt::V4I16 | Mvt::V4I32 | Mvt::V4F32 => 4,
+            Mvt::V2I32 | Mvt::V2I64 | Mvt::V2F32 | Mvt::V2F64 => 2,
+            _ => 1,
+        }
+    }
+
+    /// A lane's type (a scalar's own).
+    pub const fn elem(self) -> Mvt {
+        match self {
+            Mvt::V8I8 | Mvt::V16I8 => Mvt::I8,
+            Mvt::V4I16 | Mvt::V8I16 => Mvt::I16,
+            Mvt::V2I32 | Mvt::V4I32 => Mvt::I32,
+            Mvt::V2I64 => Mvt::I64,
+            Mvt::V2F32 | Mvt::V4F32 => Mvt::F32,
+            Mvt::V2F64 => Mvt::F64,
+            t => t,
+        }
+    }
+
+    /// The vector of `n` lanes of `e`.
+    pub fn vector(n: u32, e: Mvt) -> Result<Mvt, Error> {
+        Ok(match (n, e) {
+            (8, Mvt::I8) => Mvt::V8I8,
+            (16, Mvt::I8) => Mvt::V16I8,
+            (4, Mvt::I16) => Mvt::V4I16,
+            (8, Mvt::I16) => Mvt::V8I16,
+            (2, Mvt::I32) => Mvt::V2I32,
+            (4, Mvt::I32) => Mvt::V4I32,
+            (2, Mvt::I64) => Mvt::V2I64,
+            (2, Mvt::F32) => Mvt::V2F32,
+            (4, Mvt::F32) => Mvt::V4F32,
+            (2, Mvt::F64) => Mvt::V2F64,
+            _ => return Err(Error(alloc::format!("vectors of {n} x {e:?} are not supported"))),
+        })
     }
 
     /// The type an integer of this width is selected as: `i1` as `i8`, as LLVM promotes it.
@@ -84,6 +141,10 @@ impl TryFrom<&Type<'_>> for Mvt {
             Type::Float(FloatKind::F32) => Ok(Mvt::F32),
             Type::Float(FloatKind::F64) => Ok(Mvt::F64),
             t if matches!(LlvmType::try_from(t), Ok(LlvmType::Ptr(_))) => Ok(Mvt::I64),
+            Type::Shaped(s) if s.kind == mlirformat::ShapedKind::Vector => {
+                let n = s.dims().unwrap_or_default().iter().product::<i64>();
+                Mvt::vector(u32::try_from(n).unwrap_or(0), Mvt::try_from(&*s.elem)?)
+            }
             t => Err(Error(alloc::format!("values of type {t} are not supported"))),
         }
     }
@@ -187,6 +248,10 @@ impl Isd {
             "llvm.intr.floor" => Isd::Ffloor,
             "llvm.intr.ceil" => Isd::Fceil,
             "llvm.intr.trunc" => Isd::Ftrunc,
+            "llvm.intr.round" => Isd::Fround,
+            "llvm.intr.rint" => Isd::Frint,
+            "llvm.intr.minnum" => Isd::Fminnum,
+            "llvm.intr.maxnum" => Isd::Fmaxnum,
             "llvm.intr.bswap" => Isd::Bswap,
             "llvm.intr.ctlz" => Isd::Ctlz,
             _ => return None,

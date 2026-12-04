@@ -17,7 +17,7 @@ use alloc::vec::Vec;
 use mlirformat::{Attribute, Error, FloatKind, Type};
 
 use super::super::{ArgAbi, Shape};
-use super::{T, Tr, V, int, int_attr, ptr};
+use super::{T, Tr, V, int, ptr};
 
 /// The parameter attributes the ABI depends on.
 #[derive(Clone, Debug, Default)]
@@ -48,8 +48,8 @@ impl Attrs {
     }
 
     /// Every entry of `attr` (`arg_attrs`, `res_attrs`) of `op`.
-    pub fn list(tr: &Tr<'_, '_>, op: crate::OpId, attr: &str) -> Vec<Self> {
-        match tr.body[op].get(attr) {
+    pub fn list(a: Option<&Attribute<'_>>) -> Vec<Self> {
+        match a {
             Some(Attribute::Array(v)) => v.iter().map(|a| Self::of(Some(a))).collect(),
             _ => Vec::new(),
         }
@@ -205,7 +205,7 @@ impl Tr<'_, '_> {
             let w = int(self.legal.reg_bits);
             for k in 0..words {
                 let q = self.at(tmp, k * u64::from(self.legal.reg_bits / 8));
-                out.push(self.v("llvm.load", &[q], w.clone(), vec![("ordering", int_attr(0, 64))]));
+                out.push(self.load1(q, w.clone()));
                 abi.push(ArgAbi { group, size: bytes as u32, align: align as u32, flags: ArgAbi::MEMORY | ArgAbi::COMPOSITE });
             }
             return Ok(());
@@ -267,7 +267,7 @@ impl Tr<'_, '_> {
                 let tmp = self.slot(bytes, align);
                 for (k, w) in words.into_iter().enumerate() {
                     let q = self.at(tmp, k as u64 * u64::from(self.legal.reg_bits / 8));
-                    self.emit("llvm.store", &[w, q], &[], vec![("ordering", int_attr(0, 64))], &[]);
+                    self.store1(w, q);
                 }
                 Ok(vec![tmp])
             }

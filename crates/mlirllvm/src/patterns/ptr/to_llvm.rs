@@ -1,24 +1,29 @@
 use alloc::vec;
 use alloc::vec::Vec;
+use mlirformat::ptr;
 
 use mlirformat::llvm_types::LlvmType;
 use mlirformat::{Attribute, Dim, MlirOpt, Parser, Shaped, ShapedKind, Type};
 
 use crate::patterns;
-use crate::{ConversionRewriter, LlvmOptions, MemrefLayout, OpData, OpId, TypeConverter, ValueId};
+use crate::{ConversionRewriter, LlvmOptions, MemrefLayout, OpId, TypeConverter, ValueId};
 use crate::prelude::*;
+use mlirformat::llvm;
 
 type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
 
 const GENERIC_SPACE: &str = "<#ptr.generic_space>";
 const GENERIC_ADDRESS_SPACE: u32 = 0;
 
-const PTR_ADD_FLAGS: [(i64, i64); 4] = [
-    (0, 0),
-    (1, 2),
-    (2, 4),
-    (3, 3),
-];
+/// The GEP no-wrap flags of a `ptr.ptr_add` flag
+fn gep_flags(f: Option<ptr::PtrAddFlags>) -> i64 {
+    match f {
+        None | Some(ptr::PtrAddFlags::None) => 0,
+        Some(ptr::PtrAddFlags::Nusw) => 2,
+        Some(ptr::PtrAddFlags::Nuw) => 4,
+        Some(ptr::PtrAddFlags::Inbounds) => 3,
+    }
+}
 
 const GEP_DYNAMIC: i64 = i32::MIN as i64;
 
@@ -80,15 +85,14 @@ impl PtrToLlvm {
         let raw = if dynamic.is_some() { GEP_DYNAMIC } else { constant };
         let raw = Attribute::DenseArray { ty: Type::int(32), values: vec![alloc::format!("{raw}").into()].into() };
         let ty = cr.rw.body[base].ty.clone();
-        let data = OpData::build("llvm.getelementptr").operands(&operands).with("elem_type", Attribute::Type(elem)).with("rawConstantIndices", raw).with("noWrapFlags", Attribute::i32(flags));
-        cr.build(data, ty)
+        { let o_: &[ValueId] = &operands; cr.emit(llvm::GEPOp { base: o_[0], dynamic_indices: o_[1..].to_vec(), raw_constant_indices: raw, elem_type: Attribute::Type(elem), no_wrap_flags: Some(Attribute::i32(flags)), base_ty: cr.ty(o_[0]), dynamic_indices_ty: cr.rw.body.types(&o_[1..]), res: ty, ..Default::default() }) }
     }
 }
 
 #[patterns(converter, options = LlvmOptions)]
 impl PtrToLlvm {
-    #[convert("ptr.from_ptr")]
-    fn from_ptr(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], o: LlvmOptions) -> bool {
+    #[convert(ptr::FromPtrOp)]
+    fn from_ptr<'a>(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], o: LlvmOptions, _: ptr::FromPtrOp<'a>) -> bool {
         let rt = cr.rw.body[cr.rw.body[op].results[0]].ty.clone();
         let Some(m) = Self::memref(&rt).cloned() else { return false };
         let Some(&md) = operands.get(1).and_then(|g| g.first()) else { return false };
@@ -97,7 +101,7 @@ impl PtrToLlvm {
         let shape = m.dims().unwrap_or_default();
         let idx = o.index();
         cr.rw.set_before(op);
-        let mut desc = cr.build(OpData::build("llvm.mlir.poison"), desc_ty);
+        let mut desc = cr.emit(llvm::PoisonOp { res: desc_ty, ..Default::default() });
         let allocated = cr.extract(md, &[0]);
         desc = cr.insert_value(desc, allocated, &[ALLOCATED]);
         desc = cr.insert_value(desc, operands[0][0], &[ALIGNED]);
@@ -125,8 +129,8 @@ impl PtrToLlvm {
         true
     }
 
-    #[convert("ptr.get_metadata")]
-    fn get_metadata(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], o: LlvmOptions) -> bool {
+    #[convert(ptr::GetMetadataOp)]
+    fn get_metadata<'a>(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], o: LlvmOptions, _: ptr::GetMetadataOp<'a>) -> bool {
         let src = cr.rw.body[cr.rw.body[op].operands()[0]].ty.clone();
         let Some(m) = Self::memref(&src).cloned() else { return false };
         let Some(md_ty) = Self::metadata_type(o, &m) else { return false };
@@ -134,7 +138,7 @@ impl PtrToLlvm {
         let shape = m.dims().unwrap_or_default();
         let desc = operands[0][0];
         cr.rw.set_before(op);
-        let mut s = cr.build(OpData::build("llvm.mlir.undef"), md_ty);
+        let mut s = cr.emit(llvm::UndefOp { res: md_ty, ..Default::default() });
         let allocated = cr.extract(desc, &[ALLOCATED]);
         s = cr.insert_value(s, allocated, &[0]);
         let mut field = 1;
@@ -158,25 +162,21 @@ impl PtrToLlvm {
         true
     }
 
-    #[convert("ptr.ptr_add")]
-    fn ptr_add(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: LlvmOptions) -> bool {
+    #[convert(ptr::PtrAddOp)]
+    fn ptr_add<'a>(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: LlvmOptions, add: ptr::PtrAddOp<'a>) -> bool {
         let (base, offset) = (operands[0][0], operands[1][0]);
         if !matches!(LlvmType::try_from(&cr.rw.body[base].ty), Ok(LlvmType::Ptr(_))) {
             return false;
         }
-        let flag = match cr.rw.body[op].get("flags") {
-            Some(Attribute::Int { lit, .. }) => lit.parse::<i64>().unwrap_or(0),
-            _ => 0,
-        };
-        let Some(&(_, flags)) = PTR_ADD_FLAGS.iter().find(|(p, _)| *p == flag) else { return false };
+        let flags = gep_flags(add.flags);
         cr.rw.set_before(op);
         let r = Self::gep(cr, Type::int(8), base, Some(offset), 0, flags);
         cr.replace(op, vec![vec![r]]);
         true
     }
 
-    #[convert("ptr.to_ptr")]
-    fn to_ptr(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: LlvmOptions) -> bool {
+    #[convert(ptr::ToPtrOp)]
+    fn to_ptr<'a>(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: LlvmOptions, _: ptr::ToPtrOp<'a>) -> bool {
         let src = cr.rw.body[cr.rw.body[op].operands()[0]].ty.clone();
         if Self::memref(&src).is_none() {
             return false;
@@ -187,34 +187,34 @@ impl PtrToLlvm {
         true
     }
 
-    #[convert("ptr.type_offset")]
-    fn type_offset(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>], _: LlvmOptions) -> bool {
-        let Some(Attribute::Type(t)) = cr.rw.body[op].get("elementType") else { return false };
-        let Some(elem) = cr.converted(&t) else { return false };
+    #[convert(ptr::TypeOffsetOp)]
+    fn type_offset<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: LlvmOptions, offset: ptr::TypeOffsetOp<'a>) -> bool {
+        let Attribute::Type(t) = &offset.element_type else { return false };
+        let Some(elem) = cr.converted(t) else { return false };
         let rt = cr.rw.body[cr.rw.body[op].results[0]].ty.clone();
         let Some(rt) = cr.converted(&rt) else { return false };
         cr.rw.set_before(op);
-        let zero = cr.build(OpData::build("llvm.mlir.zero"), LlvmType::ptr());
+        let zero = cr.emit(llvm::ZeroOp { res: LlvmType::ptr(), ..Default::default() });
         let p = Self::gep(cr, elem, zero, None, 1, 0);
-        let r = cr.build(OpData::build("llvm.ptrtoint").operands(&[p]), rt);
+        let r = cr.emit(llvm::PtrToIntOp { arg: p, arg_ty: cr.ty(p), res: rt, ..Default::default() });
         cr.replace(op, vec![vec![r]]);
         true
     }
 
-    #[convert("ptr.constant")]
-    fn constant(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>], _: LlvmOptions) -> bool {
+    #[convert(ptr::ConstantOp)]
+    fn constant<'a>(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>], _: LlvmOptions, constant: ptr::ConstantOp<'a>) -> bool {
         let rt = cr.rw.body[cr.rw.body[op].results[0]].ty.clone();
         let Some(rt) = cr.converted(&rt) else { return false };
-        let Some(Attribute::Extended { ext, .. }) = cr.rw.body[op].get("value") else { return false };
+        let Attribute::Extended { ext, .. } = &constant.value else { return false };
         cr.rw.set_before(op);
         let r = match &*ext.name {
-            "ptr.null" => cr.build(OpData::build("llvm.mlir.zero"), rt),
+            "ptr.null" => cr.emit(llvm::ZeroOp { res: rt, ..Default::default() }),
             "ptr.address" => {
                 const ADDRESS_BITS: u32 = 64;
                 let Some(n) = ext.inner().and_then(|b| b.trim().parse::<i64>().ok()) else { return false };
                 let ty = Type::int(ADDRESS_BITS);
                 let c = cr.llvm_constant(Attribute::of_int(n.into(), ty.clone()), ty);
-                cr.build(OpData::build("llvm.inttoptr").operands(&[c]), rt)
+                cr.emit(llvm::IntToPtrOp { arg: c, arg_ty: cr.ty(c), res: rt, ..Default::default() })
             }
             _ => return false,
         };

@@ -7,6 +7,8 @@ pub fn add_passes(p: &mut crate::Passes) {
     p.register::<crate::ConvertAmdgpuToRocdl>(); // convert-amdgpu-to-rocdl
     #[cfg(feature = "dialect.arith")]
     p.register::<crate::ConvertArithToLlvm>(); // convert-arith-to-llvm
+    #[cfg(all(feature = "dialect.func", feature = "dialect.arith"))]
+    p.register::<crate::ConvertAsyncToLlvm>(); // convert-async-to-llvm
     #[cfg(feature = "dialect.cf")]
     p.register::<crate::ConvertCfToLlvm>(); // convert-cf-to-llvm
     #[cfg(feature = "dialect.complex")]
@@ -19,6 +21,8 @@ pub fn add_passes(p: &mut crate::Passes) {
     p.register::<crate::ConvertGpuToNvvm>(); // convert-gpu-to-nvvm
     #[cfg(all(feature = "dialect.gpu", all(feature = "dialect.amdgpu", feature = "dialect.math")))]
     p.register::<crate::ConvertGpuToRocdl>(); // convert-gpu-to-rocdl
+    #[cfg(all(feature = "dialect.gpu", all(feature = "dialect.func", feature = "dialect.vector")))]
+    p.register::<crate::GpuToLlvmConversion>(); // gpu-to-llvm
     #[cfg(feature = "dialect.index")]
     p.register::<crate::ConvertIndexToLlvm>(); // convert-index-to-llvm
     p.register::<crate::ConvertToLlvm>(); // convert-to-llvm
@@ -36,6 +40,10 @@ pub fn add_passes(p: &mut crate::Passes) {
     p.register::<crate::ConvertNvgpuToNvvm>(); // convert-nvgpu-to-nvvm
     #[cfg(feature = "dialect.nvvm")]
     p.register::<crate::ConvertNvvmToLlvm>(); // convert-nvvm-to-llvm
+    #[cfg(feature = "target.spirv")]
+    p.register::<crate::ConvertSpirvToLlvm>(); // convert-spirv-to-llvm
+    #[cfg(all(feature = "target.spirv", all(feature = "dialect.gpu", feature = "dialect.func")))]
+    p.register::<crate::LowerHostToLlvm>(); // lower-host-to-llvm
     #[cfg(feature = "dialect.ub")]
     p.register::<crate::ConvertUbToLlvm>(); // convert-ub-to-llvm
     #[cfg(feature = "dialect.vector")]

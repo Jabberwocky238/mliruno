@@ -67,7 +67,7 @@ pub struct Host {
 impl Host {
     /// What the crates have built in.
     pub fn upstream() -> Self {
-        Self { opt: MlirOpt::upstream(), passes: crate::passes(), interfaces: Interfaces::upstream(), binaries: Binaries::builtin(), backends: Backends::default() }
+        Self { opt: MlirOpt::upstream(), passes: crate::passes(), interfaces: crate::interfaces(), binaries: Binaries::builtin(), backends: Backends::default() }
     }
 
     /// The registry a plugin adds to.

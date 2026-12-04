@@ -1,11 +1,15 @@
 use alloc::vec::Vec;
+use mlirformat::amdgpu;
 
 use mlirformat::llvm_types::LlvmType;
 use mlirformat::{Attribute, Type};
 
 use crate::patterns;
-use crate::{AmdChipset, AmdgpuRocdlOptions, ConversionRewriter, OpData, OpId, ValueId};
+use alloc::boxed::Box;
+use mlirformat::Op;
+use crate::{AmdChipset, AmdgpuRocdlOptions, ConversionRewriter, OpId, ValueId};
 use crate::prelude::*;
+use mlirformat::{llvm, rocdl};
 
 type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
 
@@ -36,7 +40,17 @@ enum Ordering {
     Release = 5,
 }
 
-const WAIT_COUNTERS: [(&str, &str); 5] = [("ds", "rocdl.s.wait.dscnt"), ("load", "rocdl.s.wait.loadcnt"), ("store", "rocdl.s.wait.storecnt"), ("exp", "rocdl.s.wait.expcnt"), ("tensor", "rocdl.s.wait.tensorcnt")];
+/// A gfx12 wait on one counter, made with its count
+type MakeWait = for<'a> fn(Attribute<'a>) -> Box<dyn Op<'a> + 'a>;
+
+/// The gfx12 waits, in the order they are made: ds, load, store, exp, tensor
+const WAITS: [MakeWait; 5] = [
+    |count| Box::new(rocdl::WaitDscntOp { count, ..Default::default() }),
+    |count| Box::new(rocdl::WaitLoadcntOp { count, ..Default::default() }),
+    |count| Box::new(rocdl::WaitStorecntOp { count, ..Default::default() }),
+    |count| Box::new(rocdl::WaitExpcntOp { count, ..Default::default() }),
+    |count| Box::new(rocdl::WaitTensorcntOp { count, ..Default::default() }),
+];
 
 pub struct AmdgpuToRocdl;
 
@@ -49,46 +63,44 @@ impl AmdgpuToRocdl {
         super::mma_to_rocdl::AmdgpuMmaToRocdl::populate(patterns, tc, o);
     }
 
-    fn int_attr(cr: &Cr<'_, '_, '_>, op: OpId, name: &str) -> Option<i64> {
-        match cr.rw.body[op].get(name)? {
+    fn int_attr(a: &Attribute<'_>) -> Option<i64> {
+        match a {
             Attribute::Int { lit, .. } => lit.parse().ok(),
             _ => None,
         }
     }
 
-    #[convert("amdgpu.sched_barrier")]
-    fn sched_barrier(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>], _: AmdgpuRocdlOptions) -> bool {
-        let Some(mask) = cr.rw.body[op].get("opts") else { return false };
-        cr.replace_new(op, OpData::build("rocdl.sched.barrier").with("mask", mask), &[]);
+    /// Whether a unit or bool attribute is set
+    fn flag(a: &Option<Attribute<'_>>) -> bool {
+        matches!(a, Some(Attribute::Unit | Attribute::Bool(true)))
+    }
+
+    #[convert(amdgpu::SchedBarrierOp)]
+    fn sched_barrier<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: AmdgpuRocdlOptions, barrier: amdgpu::SchedBarrierOp<'a>) -> bool {
+        cr.replace_by(op, rocdl::SchedBarrier { mask: barrier.opts, ..Default::default() });
         true
     }
 
     fn fence(cr: &mut Cr<'_, '_, '_>, ordering: Ordering) -> OpId {
-        let data = OpData::build("llvm.fence")
-            .with("ordering", Attribute::i64(ordering as i64))
-            .with("syncscope", Attribute::str("workgroup"))
-            .with("llvm.mmra", Attribute::dialect("llvm.mmra_tag", "<\"amdgpu-synchronize-as\":\"local\">"));
-        cr.rw.create(data, &[])
+        let ordering = llvm::AtomicOrdering::try_from(ordering as i64).expect("an llvm atomic ordering");
+        let o = cr.rw.emit(llvm::FenceOp { ordering, syncscope: Some(Attribute::str("workgroup")), ..Default::default() });
+        cr.rw.body[o].set("llvm.mmra", Attribute::dialect("llvm.mmra_tag", "<\"amdgpu-synchronize-as\":\"local\">"));
+        o
     }
 
-    #[convert("amdgpu.lds_barrier")]
-    fn lds_barrier(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>], o: AmdgpuRocdlOptions) -> bool {
+    #[convert(amdgpu::LDSBarrierOp)]
+    fn lds_barrier<'a>(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>], o: AmdgpuRocdlOptions, _: amdgpu::LDSBarrierOp<'a>) -> bool {
         let chipset = o.chipset;
         cr.rw.set_before(op);
         Self::fence(cr, Ordering::Release);
         if chipset < GFX90A {
-            let data = OpData::build("llvm.inline_asm")
-                .with("asm_dialect", Attribute::i64(0))
-                .with("asm_string", Attribute::str(";;;WARNING: BREAKS DEBUG WATCHES\ns_barrier"))
-                .with("constraints", Attribute::str(""))
-                .with("has_side_effects", Attribute::Unit)
-                .with("tail_call_kind", Attribute::dialect("llvm.tailcallkind", "<none>"));
-            cr.rw.create(data, &[]);
+            let tail = Attribute::dialect("llvm.tailcallkind", "<none>");
+            cr.rw.emit(llvm::InlineAsmOp { asm_string: Attribute::str(";;;WARNING: BREAKS DEBUG WATCHES\ns_barrier"), constraints: Attribute::str(""), has_side_effects: true, tail_call_kind: Some(tail), asm_dialect: Some(llvm::AsmDialect::Att), ..Default::default() });
         } else if chipset.major < 12 {
-            cr.rw.create(OpData::build("rocdl.s.barrier"), &[]);
+            cr.rw.emit(rocdl::SBarrierOp { ..Default::default() });
         } else {
-            cr.rw.create(OpData::build("rocdl.s.barrier.signal").with("id", Attribute::i32(-1)), &[]);
-            cr.rw.create(OpData::build("rocdl.s.barrier.wait").with("id", Attribute::of_int((-1).into(), Type::int(16))), &[]);
+            cr.rw.emit(rocdl::BarrierSignalOp { id: Attribute::i32(-1), ..Default::default() });
+            cr.rw.emit(rocdl::BarrierWaitOp { id: Attribute::of_int((-1).into(), Type::int(16)), ..Default::default() });
         }
         Self::fence(cr, Ordering::Acquire);
         cr.erase(op);
@@ -105,39 +117,40 @@ impl AmdgpuToRocdl {
         }
     }
 
-    #[convert("amdgpu.memory_counter_wait")]
-    fn memory_counter_wait(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>], o: AmdgpuRocdlOptions) -> bool {
+    #[convert(amdgpu::MemoryCounterWaitOp)]
+    fn memory_counter_wait<'a>(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>], o: AmdgpuRocdlOptions, wait: amdgpu::MemoryCounterWaitOp<'a>) -> bool {
         let chipset = o.chipset;
-        let count = |cr: &Cr<'_, '_, '_>, n: &str| Self::int_attr(cr, op, n);
+        let count = |a: &Option<Attribute<'_>>| a.as_ref().and_then(super::AmdgpuOperands::int_of);
+        let [ds, load, store, exp, tensor] = [&wait.ds, &wait.load, &wait.store, &wait.exp, &wait.tensor].map(count);
         if chipset.major >= 12 {
             cr.rw.set_before(op);
-            for (n, wait) in WAIT_COUNTERS {
-                if let Some(c) = count(cr, n) {
-                    cr.rw.create(OpData::build(wait).with("count", Attribute::of_int(c.into(), Type::int(16))), &[]);
+            for (make, c) in WAITS.iter().zip([ds, load, store, exp, tensor]) {
+                if let Some(c) = c {
+                    cr.rw.emit_box(make(Attribute::of_int(c.into(), Type::int(16))));
                 }
             }
             cr.erase(op);
             return true;
         }
-        if count(cr, "tensor").is_some() {
+        if tensor.is_some() {
             return false;
         }
         let or_max = |v: Option<i64>| v.unwrap_or(1024);
-        let vm = match (count(cr, "load"), count(cr, "store")) {
+        let vm = match (load, store) {
             (Some(l), Some(s)) => l + s,
             (l, s) => or_max(l.or(s)),
         };
-        let Some(bits) = Self::waitcnt(chipset, vm, or_max(count(cr, "exp")), or_max(count(cr, "ds"))) else { return false };
-        cr.replace_new(op, OpData::build("rocdl.s.waitcnt").with("bitfield", Attribute::i32(bits)), &[]);
+        let Some(bits) = Self::waitcnt(chipset, vm, or_max(exp), or_max(ds)) else { return false };
+        cr.replace_by(op, rocdl::SWaitcntOp { bitfield: Attribute::i32(bits), ..Default::default() });
         true
     }
 
-    fn dpp_ctrl(cr: &Cr<'_, '_, '_>, op: OpId) -> Option<u32> {
-        let Some(Attribute::Extended { ext, .. }) = cr.rw.body[op].get("kind") else { return None };
+    fn dpp_ctrl(dpp: &amdgpu::DPPOp<'_>) -> Option<u32> {
+        let Attribute::Extended { ext, .. } = &dpp.kind else { return None };
         let body = ext.inner()?.trim();
         let kind = body.strip_prefix("dpp_perm").map_or(body, str::trim);
         let &(name, base) = DPP_PERMS.iter().find(|(n, _)| *n == kind)?;
-        let arg = cr.rw.body[op].get("permArgument");
+        let arg = dpp.perm_argument.clone();
         Some(match (name, arg) {
             ("quad_perm", Some(Attribute::Array(lanes))) => lanes.iter().enumerate().try_fold(0, |acc, (i, l)| match l {
                 Attribute::Int { lit, .. } => Some(acc | (lit.parse::<u32>().ok()? << (i * 2))),
@@ -155,17 +168,17 @@ impl AmdgpuToRocdl {
         }
         let int = Type::int(w);
         if float {
-            v = cr.build(OpData::build("llvm.bitcast").operands(&[v]), int.clone());
+            v = cr.emit(llvm::BitcastOp { arg: v, arg_ty: cr.ty(v), res: int.clone(), ..Default::default() });
         }
         let vt = Type::vector(&[i64::from(32 / w)], &[false], int);
-        let u = cr.build(OpData::build("llvm.mlir.undef"), vt.clone());
+        let u = cr.emit(llvm::UndefOp { res: vt.clone(), ..Default::default() });
         let c = cr.llvm_constant(Attribute::i32(0), Type::int(32));
-        let v = cr.build(OpData::build("llvm.insertelement").operands(&[u, v, c]), vt);
-        cr.build(OpData::build("llvm.bitcast").operands(&[v]), wide)
+        let v = cr.emit(llvm::InsertElementOp { vector: u, value: v, position: c, value_ty: cr.ty(v), position_ty: cr.ty(c), res: vt, ..Default::default() });
+        cr.emit(llvm::BitcastOp { arg: v, arg_ty: cr.ty(v), res: wide, ..Default::default() })
     }
 
-    #[convert("amdgpu.dpp")]
-    fn dpp(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: AmdgpuRocdlOptions) -> bool {
+    #[convert(amdgpu::DPPOp)]
+    fn dpp<'a>(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: AmdgpuRocdlOptions, dpp: amdgpu::DPPOp<'a>) -> bool {
         let (old, src) = (operands[0][0], operands[1][0]);
         let src_ty = cr.rw.body[cr.rw.body[op].operands()[1]].ty.clone();
         let Some(w) = src_ty.bit_width() else { return false };
@@ -176,38 +189,32 @@ impl AmdgpuToRocdl {
             (false, false) => Type::int(w),
         };
         let int = Type::int(w);
-        let (Some(ctrl), Some(row), Some(bank)) = (Self::dpp_ctrl(cr, op), Self::int_attr(cr, op, "row_mask"), Self::int_attr(cr, op, "bank_mask")) else { return false };
-        let bound = cr.rw.body[op].has_flag("bound_ctrl");
+        let (Some(ctrl), Some(row), Some(bank)) = (Self::dpp_ctrl(&dpp), dpp.row_mask.as_ref().and_then(Self::int_attr), dpp.bank_mask.as_ref().and_then(Self::int_attr)) else { return false };
+        let bound = Self::flag(&dpp.bound_ctrl);
         cr.rw.set_before(op);
         let src = Self::dword(cr, src, w, float, wide.clone());
         let old = Self::dword(cr, old, w, float, wide.clone());
-        let data = OpData::build("rocdl.update.dpp")
-            .operands(&[old, src])
-            .with("dppCtrl", Attribute::i32(ctrl.into()))
-            .with("rowMask", Attribute::i32(row))
-            .with("bankMask", Attribute::i32(bank))
-            .with("boundCtrl", Attribute::Bool(bound));
-        let mut r = cr.build(data, wide.clone());
+        let mut r = cr.emit(rocdl::DPPUpdateOp { old, src, dpp_ctrl: Attribute::i32(ctrl.into()), row_mask: Attribute::i32(row), bank_mask: Attribute::i32(bank), bound_ctrl: Attribute::Bool(bound), res: wide.clone(), ..Default::default() });
         if w < 32 {
-            r = cr.build(OpData::build("llvm.trunc").operands(&[r]), int);
+            r = cr.emit(llvm::TruncOp { arg: r, arg_ty: cr.ty(r), res: int, ..Default::default() });
             if float {
-                r = cr.build(OpData::build("llvm.bitcast").operands(&[r]), src_ty);
+                r = cr.emit(llvm::BitcastOp { arg: r, arg_ty: cr.ty(r), res: src_ty, ..Default::default() });
             }
         }
         cr.replace(op, alloc::vec![alloc::vec![r]]);
         true
     }
 
-    #[convert("amdgpu.swizzle_bitmode")]
-    fn swizzle_bitmode(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: AmdgpuRocdlOptions) -> bool {
+    #[convert(amdgpu::SwizzleBitModeOp)]
+    fn swizzle_bitmode<'a>(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: AmdgpuRocdlOptions, swizzle: amdgpu::SwizzleBitModeOp<'a>) -> bool {
         let src = operands[0][0];
-        let (Some(and), Some(or), Some(xor)) = (Self::int_attr(cr, op, "and_mask"), Self::int_attr(cr, op, "or_mask"), Self::int_attr(cr, op, "xor_mask")) else { return false };
+        let (Some(and), Some(or), Some(xor)) = (Self::int_attr(&swizzle.and_mask), Self::int_attr(&swizzle.or_mask), Self::int_attr(&swizzle.xor_mask)) else { return false };
         cr.rw.set_before(op);
         let Some(parts) = cr.decompose(src, Type::int(32), false) else { return false };
         let mask = cr.llvm_constant(Attribute::i32(and | (or << 5) | (xor << 10)), Type::int(32));
         let swizzled: Vec<ValueId> = parts.iter().map(|v| {
             let t = cr.rw.body[*v].ty.clone();
-            cr.build(OpData::build("rocdl.ds_swizzle").operands(&[*v, mask]), t)
+            cr.emit(rocdl::DsSwizzleOp { src: *v, offset: mask, src_ty: Type::int(32), offset_ty: Type::int(32), res: t, ..Default::default() })
         }).collect();
         let ty = cr.rw.body[src].ty.clone();
         let r = cr.compose(&swizzled, ty);
@@ -215,48 +222,64 @@ impl AmdgpuToRocdl {
         true
     }
 
-    #[convert("amdgpu.permlane_var")]
-    fn permlane_var(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], o: AmdgpuRocdlOptions) -> bool {
+    #[convert(amdgpu::PermlaneVarOp)]
+    fn permlane_var<'a>(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], o: AmdgpuRocdlOptions, permlane: amdgpu::PermlaneVarOp<'a>) -> bool {
         if o.chipset < GFX1200 {
             return false;
         }
         let (src, selector) = (operands[0][0], operands[1][0]);
-        let name = if cr.rw.body[op].has_flag("cross") { "rocdl.permlanex16.var" } else { "rocdl.permlane16.var" };
-        let (fi, bound) = (cr.rw.body[op].has_flag("fetch_inactive"), cr.rw.body[op].has_flag("bound_ctrl"));
+        let cross = Self::flag(&permlane.cross);
+        let (fi, bound) = (Attribute::Bool(Self::flag(&permlane.fetch_inactive)), Attribute::Bool(Self::flag(&permlane.bound_ctrl)));
         cr.rw.set_before(op);
         let Some(parts) = cr.decompose(src, Type::int(32), false) else { return false };
-        let permuted: Vec<ValueId> = parts.into_iter().map(|v| cr.build(OpData::build(name).operands(&[v, v, selector]).with("fi", Attribute::Bool(fi)).with("boundControl", Attribute::Bool(bound)), Type::int(32))).collect();
+        let i32t = Type::int(32);
+        let permuted: Vec<ValueId> = parts
+            .into_iter()
+            .map(|v| {
+                let (fi, bound_control, ty) = (fi.clone(), bound.clone(), i32t.clone());
+                if cross {
+                    cr.emit(rocdl::PermlaneX16VarOp { old: v, src0: v, src1: selector, fi, bound_control, old_ty: ty.clone(), src0_ty: ty.clone(), src1_ty: cr.ty(selector), res: ty, ..Default::default() })
+                } else {
+                    cr.emit(rocdl::Permlane16VarOp { old: v, src0: v, src1: selector, fi, bound_control, old_ty: ty.clone(), src0_ty: ty.clone(), src1_ty: cr.ty(selector), res: ty, ..Default::default() })
+                }
+            })
+            .collect();
         let ty = cr.rw.body[src].ty.clone();
         let r = cr.compose(&permuted, ty);
         cr.replace(op, alloc::vec![alloc::vec![r]]);
         true
     }
 
-    #[convert("amdgpu.permlane_swap")]
-    fn permlane_swap(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], o: AmdgpuRocdlOptions) -> bool {
+    #[convert(amdgpu::PermlaneSwapOp)]
+    fn permlane_swap<'a>(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], o: AmdgpuRocdlOptions, swap: amdgpu::PermlaneSwapOp<'a>) -> bool {
         let chipset = o.chipset;
         if chipset < GFX950 {
             return false;
         }
         let src = operands[0][0];
-        let name = match Self::int_attr(cr, op, "row_length") {
-            Some(16) => "rocdl.permlane16.swap",
-            Some(32) => "rocdl.permlane32.swap",
+        let rows32 = match super::AmdgpuOperands::int_of(&swap.row_length) {
+            Some(16) => false,
+            Some(32) => true,
             _ => return false,
         };
-        let (fi, bound) = (cr.rw.body[op].has_flag("fetch_inactive"), cr.rw.body[op].has_flag("bound_ctrl"));
+        let (fi, bound) = (Attribute::Bool(Self::flag(&swap.fetch_inactive)), Attribute::Bool(Self::flag(&swap.bound_ctrl)));
         cr.rw.set_before(op);
         let Some(parts) = cr.decompose(src, Type::int(32), false) else { return false };
         let mut permuted = Vec::new();
         for v in parts {
             let t = cr.rw.body[v].ty.clone();
             let pair = LlvmType::literal(alloc::vec![t.clone(), t]);
-            let r = cr.build(OpData::build(name).operands(&[v, v]).with("fi", Attribute::Bool(fi)).with("boundControl", Attribute::Bool(bound)), pair);
+            let (fi, bound_control) = (fi.clone(), bound.clone());
+            let r = if rows32 {
+                cr.emit(rocdl::Permlane32SwapOp { old: v, src: v, fi, bound_control, old_ty: cr.ty(v), src_ty: cr.ty(v), res: pair, ..Default::default() })
+            } else {
+                cr.emit(rocdl::Permlane16SwapOp { old: v, src: v, fi, bound_control, old_ty: cr.ty(v), src_ty: cr.ty(v), res: pair, ..Default::default() })
+            };
             let d0 = cr.extract(r, &[0]);
             let d1 = cr.extract(r, &[1]);
-            let eq = cr.build(OpData::build("llvm.icmp").operands(&[d0, v]).with("predicate", Attribute::i64(0)), Type::int(1));
+            let eq = cr.emit(llvm::ICmpOp { lhs: d0, rhs: v, predicate: llvm::ICmpPredicate::Eq, lhs_ty: cr.ty(d0), res: Type::int(1), ..Default::default() });
             let t = cr.rw.body[d0].ty.clone();
-            permuted.push(cr.build(OpData::build("llvm.select").operands(&[eq, d1, d0]), t));
+            permuted.push(cr.emit(llvm::SelectOp { condition: eq, true_value: d1, false_value: d0, condition_ty: cr.ty(eq), res: t, ..Default::default() }));
         }
         let ty = cr.rw.body[src].ty.clone();
         let r = cr.compose(&permuted, ty);

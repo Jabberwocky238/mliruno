@@ -16,7 +16,7 @@ impl Run for ConvertUbToLlvm {
         let i = patterns.converter(&tc);
         UbToLlvm::populate(&mut patterns, i);
         let mut target = ConversionTarget::default();
-        target.legal_dialect("llvm").op("builtin.unrealized_conversion_cast", Action::Legal);
+        target.legal_dialect("llvm").op(mlirpass::op_key!(mlirformat::builtin::UnrealizedConversionCast), Action::Legal);
         Converter::new(&target, &patterns, ConversionConfig::default()).apply(body, &[op], Mode::Partial)
     }
 }

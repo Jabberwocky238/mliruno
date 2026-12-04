@@ -72,6 +72,21 @@ impl Layout {
                 let dims = s.dims().unwrap_or_default();
                 Shape::Vector(dims.iter().product::<i64>() as u64, s.elem.owned())
             }
+            // `!llvm.vec<n x ptr>`: what the importer writes for vectors of pointers (upstream
+            // now writes `vector<n x !llvm.ptr>`, the arm above)
+            Type::Extended(e) if e.name == "llvm.vec" => {
+                let body = e.body.as_deref().unwrap_or("").trim();
+                let body = body.strip_prefix('<').and_then(|b| b.strip_suffix('>')).unwrap_or(body);
+                let parsed = body.split_once('x').and_then(|(n, elem)| {
+                    let n = n.trim().parse::<u64>().ok()?;
+                    let elem = elem.trim();
+                    let elem = elem.strip_prefix("!llvm.").unwrap_or(elem);
+                    let space = if elem == "ptr" { Some(0) } else { elem.strip_prefix("ptr<").and_then(|a| a.strip_suffix('>')).and_then(|a| a.trim().parse::<u32>().ok()) }?;
+                    Some((n, Type::from(LlvmType::Ptr(space))))
+                });
+                let Some((n, elem)) = parsed else { return Err(Error(format!("values of type {t} are not supported"))) };
+                Shape::Vector(n, elem)
+            }
             t => match LlvmType::try_from(t) {
                 Ok(LlvmType::Ptr(_)) => Shape::Ptr,
                 Ok(LlvmType::Void) => Shape::Void,

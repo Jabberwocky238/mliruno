@@ -184,8 +184,40 @@ pub enum Sd {
     AArch64brcond,
     /// `AArch64csel`
     AArch64csel,
+    /// `AArch64dup`
+    AArch64dup,
+    /// `AArch64duplane16`
+    AArch64duplane16,
+    /// `AArch64duplane32`
+    AArch64duplane32,
+    /// `AArch64duplane64`
+    AArch64duplane64,
+    /// `AArch64duplane8`
+    AArch64duplane8,
+    /// `AArch64ext`
+    AArch64ext,
+    /// `AArch64rev16`
+    AArch64rev16,
+    /// `AArch64rev32`
+    AArch64rev32,
+    /// `AArch64rev64`
+    AArch64rev64,
     /// `AArch64sub_flag`
     AArch64subFlag,
+    /// `AArch64trn1`
+    AArch64trn1,
+    /// `AArch64trn2`
+    AArch64trn2,
+    /// `AArch64uaddv`
+    AArch64uaddv,
+    /// `AArch64uzp1`
+    AArch64uzp1,
+    /// `AArch64uzp2`
+    AArch64uzp2,
+    /// `AArch64zip1`
+    AArch64zip1,
+    /// `AArch64zip2`
+    AArch64zip2,
     /// `X86brcond`
     X86brcond,
     /// `X86cmov`
@@ -206,8 +238,12 @@ pub enum Sd {
     Fadd,
     /// `fdiv`
     Fdiv,
+    /// `fma`
+    Fma,
     /// `fmul`
     Fmul,
+    /// `fneg`
+    Fneg,
     /// `fp_to_sint`
     FpToSint,
     /// `fp_to_uint`
@@ -250,6 +286,10 @@ pub enum Sd {
     Trunc,
     /// `uint_to_fp`
     UintToFp,
+    /// `vector_extract`
+    VectorExtract,
+    /// `vector_insert`
+    VectorInsert,
     /// `xor`
     Xor,
     /// `zext`

@@ -17,6 +17,11 @@ libm = "0.2"
 smallvec = { version = "1.15", default-features = false, features = ["union", "const_generics"] }
 moremath = { workspace = true, features = ["alloc"] }
 
+# MLIR's `test` dialect, which the fixtures' `test.*` ops are read with: a plugin, never in src.
+[dev-dependencies]
+mliruno-test-dialect = { path = "../../tests/test_dialect" }
+mliruno-test-passes = { path = "../../tests/test_passes" }
+
 # The command line's global allocator: glibc malloc fragments on the exact-length lists the parser
 # allocates. The library leaves the allocator to the program that links it.
 [target.'cfg(not(target_env = "msvc"))'.dependencies]
@@ -29,7 +34,7 @@ std = ["mlirllvm/std", "mlirpass/std", "mlirformat/std", "mlirbytecode/std", "mo
 # its allocator (not on MSVC).
 cli = ["std", "dep:tikv-jemallocator"]
 # One feature per dialect, as mlirpass's: its lowerings into the targets here.
-all-dialects = ["dialect.acc", "dialect.affine", "dialect.amdgpu", "dialect.arith", "dialect.bufferization", "dialect.cf", "dialect.complex", "dialect.emitc", "dialect.func", "dialect.gpu", "dialect.index", "dialect.linalg", "dialect.llvm", "dialect.math", "dialect.memref", "dialect.ml_program", "dialect.mpi", "dialect.nvgpu", "dialect.nvvm", "dialect.omp", "dialect.ptr", "dialect.quant", "dialect.scf", "dialect.shape", "dialect.sparse_tensor", "dialect.spirv", "dialect.tensor", "dialect.test", "dialect.tosa", "dialect.ub", "dialect.vector", "dialect.x86", "dialect.xegpu", "dialect.xevm"]
+all-dialects = ["dialect.acc", "dialect.affine", "dialect.amdgpu", "dialect.arith", "dialect.bufferization", "dialect.cf", "dialect.complex", "dialect.emitc", "dialect.func", "dialect.gpu", "dialect.index", "dialect.linalg", "dialect.llvm", "dialect.math", "dialect.memref", "dialect.ml_program", "dialect.mpi", "dialect.nvgpu", "dialect.nvvm", "dialect.omp", "dialect.ptr", "dialect.quant", "dialect.scf", "dialect.shape", "dialect.sparse_tensor", "dialect.spirv", "dialect.tensor", "dialect.tosa", "dialect.ub", "dialect.vector", "dialect.x86", "dialect.xegpu", "dialect.xevm"]
 "dialect.acc" = ["mlirllvm/dialect.acc"]
 "dialect.affine" = ["mlirllvm/dialect.affine", "dialect.arith"]
 "dialect.amdgpu" = ["mlirllvm/dialect.amdgpu", "dialect.memref"]
@@ -57,7 +62,6 @@ all-dialects = ["dialect.acc", "dialect.affine", "dialect.amdgpu", "dialect.arit
 "dialect.sparse_tensor" = ["mlirllvm/dialect.sparse_tensor"]
 "dialect.spirv" = ["mlirllvm/dialect.spirv"]
 "dialect.tensor" = ["mlirllvm/dialect.tensor", "dialect.arith", "dialect.affine"]
-"dialect.test" = ["mlirllvm/dialect.test"]
 "dialect.tosa" = ["mlirllvm/dialect.tosa"]
 "dialect.ub" = ["mlirllvm/dialect.ub"]
 "dialect.vector" = ["mlirllvm/dialect.vector", "dialect.affine", "dialect.arith", "dialect.memref", "dialect.ub"]

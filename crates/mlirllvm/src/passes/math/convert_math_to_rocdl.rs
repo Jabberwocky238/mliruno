@@ -5,7 +5,24 @@ use mlirformat::Error;
 
 use crate::{AmdChipset, Body, ConversionConfig, ConversionPatterns, ConversionTarget, Converter, LlvmConverter, LlvmOptions, MathRocdlOptions, MathToRocdl, Mode, OpId};
 
-const ILLEGAL_LLVM: [&str; 13] = ["llvm.intr.cos", "llvm.intr.exp", "llvm.intr.exp2", "llvm.intr.fabs", "llvm.intr.ceil", "llvm.intr.floor", "llvm.frem", "llvm.intr.log", "llvm.intr.log10", "llvm.intr.log2", "llvm.intr.pow", "llvm.intr.sin", "llvm.intr.sqrt"];
+/// The ops the conversion makes illegal
+fn illegal_llvm() -> [core::any::TypeId; 13] {
+    [
+        mlirpass::op_key!(mlirformat::llvm::CosOp),
+        mlirpass::op_key!(mlirformat::llvm::ExpOp),
+        mlirpass::op_key!(mlirformat::llvm::Exp2Op),
+        mlirpass::op_key!(mlirformat::llvm::FAbsOp),
+        mlirpass::op_key!(mlirformat::llvm::FCeilOp),
+        mlirpass::op_key!(mlirformat::llvm::FFloorOp),
+        mlirpass::op_key!(mlirformat::llvm::FRemOp),
+        mlirpass::op_key!(mlirformat::llvm::LogOp),
+        mlirpass::op_key!(mlirformat::llvm::Log10Op),
+        mlirpass::op_key!(mlirformat::llvm::Log2Op),
+        mlirpass::op_key!(mlirformat::llvm::PowOp),
+        mlirpass::op_key!(mlirformat::llvm::SinOp),
+        mlirpass::op_key!(mlirformat::llvm::SqrtOp),
+    ]
+}
 
 #[crate::pass("convert-math-to-rocdl", on = "builtin.module")]
 pub struct ConvertMathToRocdl {
@@ -27,7 +44,7 @@ impl crate::Run for ConvertMathToRocdl {
         for d in ["builtin", "func", "vector", "llvm", "rocdl"] {
             target.legal_dialect(d);
         }
-        for o in ILLEGAL_LLVM {
+        for o in illegal_llvm() {
             target.illegal_op(o);
         }
         Converter::new(&target, &patterns, ConversionConfig::default()).apply(body, &[op], Mode::Partial)

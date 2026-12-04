@@ -4,9 +4,9 @@ use super::Format;
 
 /// Every instruction GFX10 encodes (Mesa ACO's table), named as ACO names it; [`Opcode::format`] and
 /// [`Opcode::code`] are what it encodes as.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
 pub enum Opcode {
-    BufferAtomicAdd,
+    #[default] BufferAtomicAdd,
     BufferAtomicAddX2,
     BufferAtomicAnd,
     BufferAtomicAndX2,

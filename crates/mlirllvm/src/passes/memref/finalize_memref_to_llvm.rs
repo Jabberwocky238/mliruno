@@ -22,7 +22,7 @@ impl Run for FinalizeMemrefToLlvm {
         let i = patterns.converter(&tc);
         MemrefToLlvm::populate(&mut patterns, i, options);
         let mut target = llvm_target();
-        target.legal_op("func.func");
+        target.legal_op(mlirpass::op_key!(mlirformat::func::FuncOp));
         Converter::new(&target, &patterns, ConversionConfig::default()).apply(body, &[op], Mode::Partial)
     }
 }

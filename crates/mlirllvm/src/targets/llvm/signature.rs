@@ -4,8 +4,9 @@ use alloc::vec::Vec;
 use mlirformat::llvm_types::LlvmType;
 use mlirformat::{Attribute, Dim, Shaped, ShapedKind, Type};
 
-use crate::{ConversionRewriter, LlvmConverter, LlvmOptions, MemrefLayout, OpData, OpId, SignatureConversion, ValueId};
+use crate::{ConversionRewriter, LlvmConverter, LlvmOptions, MemrefLayout, OpId, SignatureConversion, ValueId};
 use crate::prelude::*;
+use mlirformat::llvm;
 
 pub struct LlvmSignature<'a> {
     pub llvm: Type<'a>,
@@ -106,21 +107,22 @@ impl<'a> LlvmSignatures<'a> for ConversionRewriter<'_, 'a, '_> {
         let two = self.index_const(&idx, 2);
         let index_size = self.index_const(&idx, i64::from(opts.index_bitwidth.div_ceil(8)));
         let ptr_size = self.index_const(&idx, 8);
-        let arith = |cr: &mut Self, name: &str, a: ValueId, b: ValueId| cr.build(OpData::build(name).operands(&[a, b]), idx.clone());
-        let double_ptr = arith(self, "llvm.mul", two, ptr_size);
+        let mul = |cr: &mut Self, a: ValueId, b: ValueId| cr.emit(llvm::MulOp { lhs: a, rhs: b, res: idx.clone(), ..Default::default() });
+        let add = |cr: &mut Self, a: ValueId, b: ValueId| cr.emit(llvm::AddOp { lhs: a, rhs: b, res: idx.clone(), ..Default::default() });
+        let double_ptr = mul(self, two, ptr_size);
         let rank = self.extract(desc, &[0]);
-        let double_rank = arith(self, "llvm.mul", two, rank);
-        let inc = arith(self, "llvm.add", double_rank, one);
-        let rank_size = arith(self, "llvm.mul", inc, index_size);
-        let size = arith(self, "llvm.add", double_ptr, rank_size);
+        let double_rank = mul(self, two, rank);
+        let inc = add(self, double_rank, one);
+        let rank_size = mul(self, inc, index_size);
+        let size = add(self, double_ptr, rank_size);
         let memory = if to_dynamic {
             let c = self.llvm_call("malloc", &[size], &[LlvmType::ptr()]);
             self.rw.body[c].results[0]
         } else {
-            self.build(OpData::build("llvm.alloca").operands(&[size]).with("elem_type", Attribute::Type(Type::int(8))), LlvmType::ptr())
+            self.emit(llvm::AllocaOp { array_size: size, elem_type: Attribute::Type(Type::int(8)), array_size_ty: self.ty(size), res: LlvmType::ptr(), ..Default::default() })
         };
         let source = self.extract(desc, &[1]);
-        self.rw.create(OpData::build("llvm.intr.memcpy").operands(&[memory, source, size]).with("isVolatile", Attribute::Bool(false)), &[]);
+        self.rw.emit(llvm::MemcpyOp { dst: memory, src: source, len: size, is_volatile: Attribute::Bool(false), dst_ty: self.rw.body[memory].ty.clone(), src_ty: self.rw.body[source].ty.clone(), len_ty: self.rw.body[size].ty.clone(), ..Default::default() });
         if !to_dynamic {
             self.llvm_call("free", &[source], &[]);
         }
@@ -146,15 +148,12 @@ impl<'a> LlvmSignatures<'a> for ConversionRewriter<'_, 'a, '_> {
                 _ => updated.extend(adapted.iter().copied()),
             }
         }
-        let attrs = self.all_attrs(op);
-        let with_attrs = |mut d: OpData<'a>| -> OpData<'a> {
-            for a in &attrs {
-                d.set(&a.name, a.value.clone().unwrap_or(Attribute::Unit));
-            }
-            d
-        };
+        // the return keeps the discardable attributes of the one it replaces
+        let attrs = self.rw.body[op].op.parts().attrs.to_vec();
+        let ret = |cr: &mut Self, arg: Vec<ValueId>| llvm::ReturnOp { arg_ty: cr.rw.body.types(&arg), arg, attrs: attrs.clone(), ..Default::default() };
         if updated.len() <= 1 {
-            self.replace_new(op, with_attrs(OpData::build("llvm.return").operands(&updated)), &[]);
+            let r = ret(self, updated);
+            self.replace_by(op, r);
             return true;
         }
         let types = self.rw.body.types(&originals);
@@ -163,7 +162,8 @@ impl<'a> LlvmSignatures<'a> for ConversionRewriter<'_, 'a, '_> {
         for (i, v) in updated.into_iter().enumerate() {
             p = self.insert_value(p, v, &[i as i64]);
         }
-        self.replace_new(op, with_attrs(OpData::build("llvm.return").operands(&[p])), &[]);
+        let r = ret(self, vec![p]);
+        self.replace_by(op, r);
         true
     }
 }

@@ -37,11 +37,14 @@ type ToLlvmTargetFn = fn(&mut ConversionTarget<'_>);
 pub struct ToLlvmInterfaces {
     by_dialect: Vec<(&'static str, ToLlvmFn)>,
     targets: Vec<(&'static str, ToLlvmTargetFn)>,
+    /// The counter of the unique symbols the lowerings that `transform.apply_conversion_patterns`
+    /// runs make, which live as long as the context
+    pub counter: AtomicU32,
 }
 
 impl ToLlvmInterfaces {
     pub fn new() -> Self {
-        Self { by_dialect: Vec::new(), targets: Vec::new() }
+        Self { by_dialect: Vec::new(), targets: Vec::new(), counter: AtomicU32::new(0) }
     }
 
     pub fn register_target(&mut self, ns: &'static str, f: ToLlvmTargetFn) -> &mut Self {

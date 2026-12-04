@@ -349,7 +349,7 @@ fn main() {
     }
     out.push_str("];\n\n");
     for (op, name, _, fields) in &items {
-        writeln!(out, "/// `{op}`: Mesa's {name}.\n#[mlirformat::mlir::op(\"{op}\", format = \"attr-dict\")]\n#[derive(Default)]\npub struct {} {{", Name::camel(&op["agx.".len()..])).unwrap();
+        writeln!(out, "/// `{op}`: Mesa's {name}.\n#[mlirformat::mlir::op(\"{op}\", format = \"attr-dict\")]\npub struct {} {{", Name::camel(&op["agx.".len()..])).unwrap();
         for f in fields.iter().filter(|f| f.ty != "Ty::Exact") {
             let ty = match f.ty.as_str() {
                 "Ty::Bool" => "bool",

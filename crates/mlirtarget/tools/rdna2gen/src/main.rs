@@ -161,7 +161,7 @@ fn main() {
     }
     out.push_str("];\n\n");
     for i in &items {
-        writeln!(out, "/// `{}`: {}.\n#[mlirformat::mlir::op(\"{}\", format = \"attr-dict\")]\n#[derive(Default)]\npub struct {} {{", i.op, i.name, i.op, i.ty()).unwrap();
+        writeln!(out, "/// `{}`: {}.\n#[mlirformat::mlir::op(\"{}\", format = \"attr-dict\")]\npub struct {} {{", i.op, i.name, i.op, i.ty()).unwrap();
         for (n, ..) in &i.fields {
             let ident = if matches!(n.as_str(), "type" | "priv") { format!("r#{n}") } else { n.clone() };
             writeln!(out, "    pub {ident}: Option<crate::dialects::image::Fill>,").unwrap();
@@ -177,7 +177,7 @@ fn main() {
     out.push_str("])]\npub struct TypedRegOps;\n\n");
     let packets: Vec<&String> = opcodes.keys().filter(|o| !SETS.contains(&o.as_str())).collect();
     for op in &packets {
-        writeln!(out, "/// `{op}`: its body, and the header's predicate / compute bits.\n#[mlirformat::mlir::op(\"{op}\", format = \"attr-dict\")]\n#[derive(Default)]\npub struct Pm4{} {{\n    pub body: Vec<Word>,\n    pub predicate: bool,\n    pub compute: bool,\n}}\n", camel(&op["rdna2.pm4.".len()..])).unwrap();
+        writeln!(out, "/// `{op}`: its body, and the header's predicate / compute bits.\n#[mlirformat::mlir::op(\"{op}\", format = \"attr-dict\")]\npub struct Pm4{} {{\n    pub body: Vec<Word>,\n    pub predicate: bool,\n    pub compute: bool,\n}}\n", camel(&op["rdna2.pm4.".len()..])).unwrap();
     }
     out.push_str("/// The packets' typed ops.\npub struct Rdna2Packets;\n\nimpl Rdna2Packets {\n    /// ⭐ Reads `op` as its packet's typed op (`None`: not a packet).\n    pub fn verify(op: &mlirformat::Operation<'_>) -> Option<Result<(), mlirformat::Error>> {\n        Some(match &*op.name {\n");
     for op in &packets {

@@ -4,7 +4,9 @@ use alloc::vec::Vec;
 use mlirformat::{Attribute, FloatKind, Type};
 
 use super::to_nvvm::NvgpuToNvvm;
-use crate::{ConversionRewriter as Cr, OpData, OpId, Rewriter, ValueId};
+use alloc::boxed::Box;
+use crate::{Body, ConversionRewriter as Cr, OpId, Rewriter, ValueId};
+use mlirformat::{arith, llvm, nvgpu, nvvm, vector, Op};
 
 const REG_BITS: i64 = 32;
 
@@ -69,21 +71,43 @@ impl Trunc {
         Self::TABLE.iter().copied().find(|(a, b, _)| *a == s && *b == d)
     }
 
-    fn op(self) -> (&'static str, Option<u32>, bool) {
+    /// The integer width the conversion packs into (none: a vector of two halves), and whether it takes a rounding mode
+    fn op(self) -> (Option<u32>, bool) {
         match self {
-            Trunc::F32ToF16 => ("nvvm.convert.f32x2.to.f16x2", None, true),
-            Trunc::F32ToBf16 => ("nvvm.convert.f32x2.to.bf16x2", None, true),
-            Trunc::F32ToF8 => ("nvvm.convert.f32x2.to.f8x2", Some(16), true),
-            Trunc::F32ToF6 => ("nvvm.convert.f32x2.to.f6x2", Some(16), false),
-            Trunc::F32ToF4 => ("nvvm.convert.f32x2.to.f4x2", Some(8), false),
-            Trunc::F16ToF8 => ("nvvm.convert.f16x2.to.f8x2", Some(16), false),
-            Trunc::F16ToF6 => ("nvvm.convert.f16x2.to.f6x2", Some(16), false),
-            Trunc::F16ToF4 => ("nvvm.convert.f16x2.to.f4x2", Some(8), false),
-            Trunc::Bf16ToF8 => ("nvvm.convert.bf16x2.to.f8x2", Some(16), true),
-            Trunc::Bf16ToF6 => ("nvvm.convert.bf16x2.to.f6x2", Some(16), false),
-            Trunc::Bf16ToF4 => ("nvvm.convert.bf16x2.to.f4x2", Some(8), false),
+            Trunc::F32ToF16 | Trunc::F32ToBf16 => (None, true),
+            Trunc::F32ToF8 | Trunc::Bf16ToF8 => (Some(16), true),
+            Trunc::F32ToF6 | Trunc::F16ToF8 | Trunc::F16ToF6 | Trunc::Bf16ToF6 => (Some(16), false),
+            Trunc::F32ToF4 | Trunc::F16ToF4 | Trunc::Bf16ToF4 => (Some(8), false),
         }
     }
+
+    /// Its nvvm conversion of `v` (`hi`, `lo` from f32, else the one pair; then the random bits)
+    fn make<'a>(self, b: &Body<'a>, v: &[ValueId], at: TruncAttrs<'a>, dst: Type<'a>) -> Box<dyn Op<'a> + 'a> {
+        let ty = |i: usize| b[v[i]].ty.clone();
+        let TruncAttrs { rnd, sat, relu, dst_ty } = at;
+        match self {
+            Trunc::F32ToF16 => Box::new(nvvm::ConvertF32x2ToF16x2Op { src_hi: v[0], src_lo: v[1], random_bits: v[2..].to_vec(), rnd, sat, relu, src_hi_ty: ty(0), src_lo_ty: ty(1), random_bits_ty: Type::int(32), dst, ..Default::default() }),
+            Trunc::F32ToBf16 => Box::new(nvvm::ConvertF32x2ToBF16x2Op { src_hi: v[0], src_lo: v[1], random_bits: v[2..].to_vec(), rnd, sat, relu, src_hi_ty: ty(0), src_lo_ty: ty(1), random_bits_ty: Type::int(32), dst, ..Default::default() }),
+            Trunc::F32ToF8 => Box::new(nvvm::ConvertF32x2ToF8x2Op { a: v[0], b: v[1], rnd, sat, relu, dst_ty, a_ty: ty(0), b_ty: ty(1), dst, ..Default::default() }),
+            Trunc::F32ToF6 => Box::new(nvvm::ConvertF32x2ToF6x2Op { a: v[0], b: v[1], relu, dst_ty, a_ty: ty(0), b_ty: ty(1), dst, ..Default::default() }),
+            Trunc::F32ToF4 => Box::new(nvvm::ConvertF32x2ToF4x2Op { a: v[0], b: v[1], relu, dst_ty, a_ty: ty(0), b_ty: ty(1), dst, ..Default::default() }),
+            Trunc::F16ToF8 => Box::new(nvvm::ConvertF16x2ToF8x2Op { a: v[0], relu, dst_ty, a_ty: ty(0), dst, ..Default::default() }),
+            Trunc::F16ToF6 => Box::new(nvvm::ConvertF16x2ToF6x2Op { src: v[0], relu, dst_ty, src_ty: ty(0), dst, ..Default::default() }),
+            Trunc::F16ToF4 => Box::new(nvvm::ConvertF16x2ToF4x2Op { src: v[0], relu, dst_ty, src_ty: ty(0), dst, ..Default::default() }),
+            Trunc::Bf16ToF8 => Box::new(nvvm::ConvertBF16x2ToF8x2Op { src: v[0], rnd, sat, relu, dst_ty, src_ty: ty(0), dst, ..Default::default() }),
+            Trunc::Bf16ToF6 => Box::new(nvvm::ConvertBF16x2ToF6x2Op { src: v[0], relu, dst_ty, src_ty: ty(0), dst, ..Default::default() }),
+            Trunc::Bf16ToF4 => Box::new(nvvm::ConvertBF16x2ToF4x2Op { src: v[0], relu, dst_ty, src_ty: ty(0), dst, ..Default::default() }),
+        }
+    }
+}
+
+/// What a truncation's nvvm conversion carries over
+struct TruncAttrs<'a> {
+    rnd: Option<Attribute<'a>>,
+    sat: Option<Attribute<'a>>,
+    relu: Option<Attribute<'a>>,
+    /// The element type packed into an integer
+    dst_ty: Attribute<'a>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -111,14 +135,21 @@ impl Ext {
         Self::TABLE.iter().find(|(a, b, _)| *a == s && *b == d).map(|(_, _, e)| *e)
     }
 
-    fn op(self) -> (&'static str, bool) {
+    /// Whether it widens to bf16
+    fn bf16(self) -> bool {
+        matches!(self, Ext::F8ToBf16 | Ext::F6ToBf16 | Ext::F4ToBf16)
+    }
+
+    /// Its nvvm conversion of the pair `src` of `src_type` (an f16 one carries `relu`)
+    fn make<'a>(self, b: &Body<'a>, src: ValueId, src_type: Attribute<'a>, relu: Option<Attribute<'a>>, dst: Type<'a>) -> Box<dyn Op<'a> + 'a> {
+        let src_ty = b[src].ty.clone();
         match self {
-            Ext::F8ToF16 => ("nvvm.convert.f8x2.to.f16x2", false),
-            Ext::F8ToBf16 => ("nvvm.convert.f8x2.to.bf16x2", true),
-            Ext::F6ToF16 => ("nvvm.convert.f6x2.to.f16x2", false),
-            Ext::F6ToBf16 => ("nvvm.convert.f6x2.to.bf16x2", true),
-            Ext::F4ToF16 => ("nvvm.convert.f4x2.to.f16x2", false),
-            Ext::F4ToBf16 => ("nvvm.convert.f4x2.to.bf16x2", true),
+            Ext::F8ToF16 => Box::new(nvvm::ConvertF8x2ToF16x2Op { src, src_type, relu, src_ty, dst, ..Default::default() }),
+            Ext::F6ToF16 => Box::new(nvvm::ConvertF6x2ToF16x2Op { src, src_type, relu, src_ty, dst, ..Default::default() }),
+            Ext::F4ToF16 => Box::new(nvvm::ConvertF4x2ToF16x2Op { src, src_type, relu, src_ty, dst, ..Default::default() }),
+            Ext::F8ToBf16 => Box::new(nvvm::ConvertF8x2ToBF16x2Op { src, src_type, src_ty, dst, ..Default::default() }),
+            Ext::F6ToBf16 => Box::new(nvvm::ConvertF6x2ToBF16x2Op { src, src_type, src_ty, dst, ..Default::default() }),
+            Ext::F4ToBf16 => Box::new(nvvm::ConvertF4x2ToBF16x2Op { src, src_type, src_ty, dst, ..Default::default() }),
         }
     }
 }
@@ -131,8 +162,9 @@ fn vec_of<'a>(n: i64, elem: Type<'a>) -> Type<'a> {
     Type::vector(&[n], &[false], elem)
 }
 
-fn make<'a>(rw: &mut Rewriter<'_, 'a>, data: OpData<'a>, ty: Type<'a>) -> ValueId {
-    let o = rw.create(data, &[ty]);
+/// `op` put at `rw`'s insertion point: its result
+fn put<'a>(rw: &mut Rewriter<'_, 'a>, op: alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>) -> ValueId {
+    let o = rw.emit_box(op);
     rw.body[o].results[0]
 }
 
@@ -143,22 +175,22 @@ fn bit_width(t: &Type<'_>) -> i64 {
 impl NvgpuToNvvm {
     fn element<'a>(cr: &mut Cr<'_, 'a, '_>, v: ValueId, i: i64, elem: Type<'a>) -> ValueId {
         let idx = Self::c(cr, i, 64);
-        cr.build(OpData::build("llvm.extractelement").operands(&[v, idx]), elem)
+        cr.emit(llvm::ExtractElementOp { vector: v, position: idx, vector_ty: cr.ty(v), position_ty: cr.ty(idx), res: elem, ..Default::default() })
     }
 
     fn bitcast<'a>(cr: &mut Cr<'_, 'a, '_>, v: ValueId, to: Type<'a>) -> ValueId {
-        cr.build(OpData::build("llvm.bitcast").operands(&[v]), to)
+        cr.emit(llvm::BitcastOp { arg: v, arg_ty: cr.ty(v), res: to, ..Default::default() })
     }
 
     fn insert<'a>(cr: &mut Cr<'_, 'a, '_>, into: ValueId, v: ValueId, i: i64) -> ValueId {
         let ty = cr.rw.body[into].ty.clone();
         let idx = Self::c(cr, i, 64);
-        cr.build(OpData::build("llvm.insertelement").operands(&[into, v, idx]), ty)
+        cr.emit(llvm::InsertElementOp { vector: into, value: v, position: idx, value_ty: cr.ty(v), position_ty: cr.ty(idx), res: ty, ..Default::default() })
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn trunc_one<'a>(cr: &mut Cr<'_, 'a, '_>, conv: Trunc, src: ValueId, base: i64, modes: &[(&str, Attribute<'a>)], relu: &Attribute<'a>, dst_elem: &Type<'a>, random: Option<ValueId>) -> ValueId {
-        let (name, int, rounding) = conv.op();
+    fn trunc_one<'a>(cr: &mut Cr<'_, 'a, '_>, conv: Trunc, src: ValueId, base: i64, modes: &[Option<Attribute<'a>>; 2], relu: &Attribute<'a>, dst_elem: &Type<'a>, random: Option<ValueId>) -> ValueId {
+        let (int, rounding) = conv.op();
         let (f32t, f16t, bf16t) = (Type::Float(FloatKind::F32), Type::Float(FloatKind::F16), Type::Float(FloatKind::BF16));
         let from_f32 = matches!(conv, Trunc::F32ToF16 | Trunc::F32ToBf16 | Trunc::F32ToF8 | Trunc::F32ToF6 | Trunc::F32ToF4);
         let mut operands = Vec::new();
@@ -173,39 +205,31 @@ impl NvgpuToNvvm {
             let e = Self::element(cr, src, base, Type::int(32));
             operands.push(Self::bitcast(cr, e, vec_of(2, part)));
         }
-        let mut data = OpData::build(name);
         if let (Trunc::F32ToF16 | Trunc::F32ToBf16, Some(r)) = (conv, random) {
             operands.push(r);
         }
-        data = data.operands(&operands);
-        if rounding {
-            for (n, v) in modes {
-                data.set(n, v.clone());
-            }
-        }
-        data.set("relu", relu.clone());
+        let mode = |i: usize| if rounding { modes[i].clone() } else { None };
+        let at = TruncAttrs { rnd: mode(0), sat: mode(1), relu: Some(relu.clone()), dst_ty: Attribute::Type(dst_elem.clone()) };
         let packed = match (conv, int) {
             (Trunc::F32ToF16, _) => vec_of(2, f16t),
             (Trunc::F32ToBf16, _) => vec_of(2, bf16t),
-            (_, Some(w)) => {
-                data.set("dstTy", Attribute::Type(dst_elem.clone()));
-                Type::int(w)
-            }
+            (_, Some(w)) => Type::int(w),
             _ => unreachable!("the table gives the result"),
         };
-        let r = cr.build(data, packed);
+        let made = conv.make(&cr.rw.body, &operands, at, packed);
+        let r = cr.emit_box(made);
         if int.is_none() { Self::bitcast(cr, r, Type::int(32)) } else { r }
     }
 
-    pub(super) fn lower_truncf(cr: &mut Cr<'_, '_, '_>, op: OpId, input: ValueId, random: Option<ValueId>) -> bool {
+    pub(super) fn lower_truncf<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, input: ValueId, random: Option<ValueId>, trunc: &nvgpu::TruncfOp<'a>) -> bool {
         let b = &*cr.rw.body;
         let (src_ty, dst_ty) = (b[b[op].operands()[0]].ty.clone(), b[b[op].results[0]].ty.clone());
         let one_d = |t: &Type<'_>| t.dims().is_some_and(|d| d.len() == 1) && matches!(t, Type::Shaped(s) if s.kind == mlirformat::ShapedKind::Vector);
         if !one_d(&src_ty) || !one_d(&dst_ty) {
             return false;
         }
-        let modes: Vec<(&str, Attribute<'_>)> = ["rnd", "sat"].iter().filter_map(|n| b[op].get(n).map(|a| (*n, a.clone()))).collect();
-        let relu = b[op].get("relu").unwrap_or(Attribute::Bool(false));
+        let modes = [trunc.rnd.clone(), trunc.sat.clone()];
+        let relu = trunc.relu.clone().unwrap_or(Attribute::Bool(false));
         let n = src_ty.element_count().unwrap_or(0) as i64;
         let (mut src_elem, dst_elem) = (src_ty.element_type().owned(), dst_ty.element_type().owned());
         let (mut src_bw, dst_bw) = (bit_width(&src_ty), bit_width(&dst_ty));
@@ -214,12 +238,12 @@ impl NvgpuToNvvm {
         let mut input = input;
         if src_bw == 64 {
             if dst_bw >= 16 {
-                let r = cr.build(OpData::build("llvm.fptrunc").operands(&[input]), converted);
+                let r = cr.emit(llvm::FPTruncOp { arg: input, arg_ty: cr.ty(input), res: converted, ..Default::default() });
                 cr.replace(op, vec![vec![r]]);
                 return true;
             }
             let f32t = Type::Float(FloatKind::F32);
-            input = cr.build(OpData::build("llvm.fptrunc").operands(&[input]), vec_of(n, f32t.clone()));
+            input = cr.emit(llvm::FPTruncOp { arg: input, arg_ty: cr.ty(input), res: vec_of(n, f32t.clone()), ..Default::default() });
             src_elem = f32t;
             src_bw = 32;
         }
@@ -227,7 +251,7 @@ impl NvgpuToNvvm {
         let eff_dst = effective(dst_bw);
         let (src_regs, dst_regs) = (n * src_bw / REG_BITS, n * eff_dst / REG_BITS);
         let regs = Self::bitcast(cr, input, vec_of(src_regs, Type::int(32)));
-        let mut out = cr.build(OpData::build("llvm.mlir.undef"), vec_of(dst_regs, Type::int(32)));
+        let mut out = cr.emit(llvm::UndefOp { res: vec_of(dst_regs, Type::int(32)), ..Default::default() });
         let per_conv = if src_kind == FpKind::F32 { 2 } else { 1 };
         let step = src_bw / eff_dst;
         let result_bw = eff_dst * 2;
@@ -238,7 +262,7 @@ impl NvgpuToNvvm {
             let value = if convs_per_reg == 1 {
                 Self::trunc_one(cr, conv, regs, src_idx, &modes, &relu, &dst_elem, random)
             } else {
-                let mut sub = cr.build(OpData::build("llvm.mlir.undef"), vec_of(convs_per_reg, Type::int(result_bw as u32)));
+                let mut sub = cr.emit(llvm::UndefOp { res: vec_of(convs_per_reg, Type::int(result_bw as u32)), ..Default::default() });
                 let (mut at, mut cur) = (convs_per_reg - 1, step);
                 while cur > 0 {
                     cur -= per_conv;
@@ -249,12 +273,12 @@ impl NvgpuToNvvm {
                 Self::bitcast(cr, sub, Type::int(32))
             };
             let ty = cr.rw.body[out].ty.clone();
-            out = cr.build(OpData::build("llvm.insertelement").operands(&[out, value, dst_const]), ty);
+            out = cr.emit(llvm::InsertElementOp { vector: out, value, position: dst_const, value_ty: cr.ty(value), position_ty: cr.ty(dst_const), res: ty, ..Default::default() });
             src_idx += step;
         }
         let r = if dst_kind == FpKind::F6 {
             let bytes = Self::bitcast(cr, out, vec_of(n, Type::int(8)));
-            cr.build(OpData::build("llvm.trunc").operands(&[bytes]), converted)
+            cr.emit(llvm::TruncOp { arg: bytes, arg_ty: cr.ty(bytes), res: converted, ..Default::default() })
         } else {
             Self::bitcast(cr, out, converted)
         };
@@ -263,31 +287,28 @@ impl NvgpuToNvvm {
     }
 
     fn ext_one<'a>(cr: &mut Cr<'_, 'a, '_>, conv: Ext, src: ValueId, relu: &Attribute<'a>, src_elem: &Type<'a>) -> ValueId {
-        let (name, bf16) = conv.op();
-        let mut data = OpData::build(name).operands(&[src]).with("srcType", Attribute::Type(src_elem.clone()));
-        if !bf16 {
-            data.set("relu", relu.clone());
-        }
+        let bf16 = conv.bf16();
         let part = Type::Float(if bf16 { FloatKind::BF16 } else { FloatKind::F16 });
-        let r = cr.build(data, vec_of(2, part));
+        let made = conv.make(&cr.rw.body, src, Attribute::Type(src_elem.clone()), (!bf16).then(|| relu.clone()), vec_of(2, part));
+        let r = cr.emit_box(made);
         Self::bitcast(cr, r, Type::int(32))
     }
 
-    pub(super) fn lower_extf(cr: &mut Cr<'_, '_, '_>, op: OpId, input: ValueId) -> bool {
+    pub(super) fn lower_extf<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, input: ValueId, ext: &nvgpu::ExtfOp<'a>) -> bool {
         let b = &*cr.rw.body;
         let (src_ty, dst_ty) = (b[b[op].operands()[0]].ty.clone(), b[b[op].results[0]].ty.clone());
         let one_d = |t: &Type<'_>| t.dims().is_some_and(|d| d.len() == 1) && matches!(t, Type::Shaped(s) if s.kind == mlirformat::ShapedKind::Vector);
         if !one_d(&src_ty) || !one_d(&dst_ty) {
             return false;
         }
-        let relu = b[op].get("relu").unwrap_or(Attribute::Bool(false));
+        let relu = ext.relu.clone().unwrap_or(Attribute::Bool(false));
         let n = src_ty.element_count().unwrap_or(0) as i64;
         let (src_elem, dst_elem) = (src_ty.element_type().owned(), dst_ty.element_type().owned());
         let (src_bw, dst_bw) = (bit_width(&src_ty), bit_width(&dst_ty));
         let Some(converted) = cr.converted(&dst_ty) else { return false };
         cr.rw.set_before(op);
         if src_bw >= 16 && dst_bw >= 32 {
-            let r = if src_elem == dst_elem { input } else { cr.build(OpData::build("llvm.fpext").operands(&[input]), converted) };
+            let r = if src_elem == dst_elem { input } else { cr.emit(llvm::FPExtOp { arg: input, arg_ty: cr.ty(input), res: converted, ..Default::default() }) };
             cr.replace(op, vec![vec![r]]);
             return true;
         }
@@ -302,11 +323,11 @@ impl NvgpuToNvvm {
         let Some(conv) = Ext::of(&src_elem, &mid_elem) else { return false };
         let mut v = input;
         if src_bw == 6 {
-            v = cr.build(OpData::build("llvm.zext").operands(&[v]), vec_of(n, Type::int(8)));
+            v = cr.emit(llvm::ZExtOp { arg: v, arg_ty: cr.ty(v), res: vec_of(n, Type::int(8)), ..Default::default() });
         }
         let (src_regs, dst_regs) = (n * eff_src / REG_BITS, n * mid_bw / REG_BITS);
         let regs = Self::bitcast(cr, v, vec_of(src_regs, Type::int(32)));
-        let mut out = cr.build(OpData::build("llvm.mlir.undef"), vec_of(dst_regs, Type::int(32)));
+        let mut out = cr.emit(llvm::UndefOp { res: vec_of(dst_regs, Type::int(32)), ..Default::default() });
         let mut dst_idx = 0;
         for src_idx in 0..src_regs {
             let reg = Self::element(cr, regs, src_idx, Type::int(32));
@@ -331,7 +352,7 @@ impl NvgpuToNvvm {
         }
         let r = if final_ext {
             let mid = Self::bitcast(cr, out, vec_of(n, mid_elem));
-            cr.build(OpData::build("llvm.fpext").operands(&[mid]), converted)
+            cr.emit(llvm::FPExtOp { arg: mid, arg_ty: cr.ty(mid), res: converted, ..Default::default() })
         } else {
             Self::bitcast(cr, out, converted)
         };
@@ -368,37 +389,38 @@ impl NvgpuToNvvm {
         let mut input = b[op].operands()[0];
         rw.set_before(op);
         if !is_vector {
-            input = make(rw, OpData::build("vector.broadcast").operands(&[input]), vec_of(1, src_elem.clone()));
+            input = put(rw, alloc::boxed::Box::new(vector::BroadcastOp { source: input, source_ty: rw.body[input].ty.clone(), vector: vec_of(1, src_elem.clone()), ..Default::default() }));
         }
         if multi {
-            input = make(rw, OpData::build("vector.shape_cast").operands(&[input]), vec_of(n, src_elem.clone()));
+            input = put(rw, alloc::boxed::Box::new(vector::ShapeCastOp { source: input, source_ty: rw.body[input].ty.clone(), result: vec_of(n, src_elem.clone()), ..Default::default() }));
         }
         if pad {
             let pty = vec_of(padded, src_elem.clone());
             let zero = Attribute::Builtin { name: "dense".into(), body: "<0.000000e+00>".into(), ty: Some(pty.clone()) };
-            let z = make(rw, OpData::build("arith.constant").with("value", zero), pty.clone());
-            input = make(rw, OpData::build("vector.insert_strided_slice").operands(&[input, z]).with("offsets", Attribute::int_array(&[0])).with("strides", Attribute::int_array(&[1])), pty);
+            let z = put(rw, alloc::boxed::Box::new(arith::Constant { value: zero, result: pty.clone(), ..Default::default() }));
+            input = put(rw, alloc::boxed::Box::new(vector::InsertStridedSliceOp { value_to_store: input, dest: z, offsets: Attribute::int_array(&[0]), strides: Attribute::int_array(&[1]), value_to_store_ty: rw.body[input].ty.clone(), result: pty, ..Default::default() }));
         }
         let b = &*rw.body;
         let cvt_ty = vec_of(if pad { padded } else { n }, dst_elem);
         let mut operands = vec![input];
         operands.extend(b[op].operands().get(1).copied());
-        let mut data = OpData::build(&b[op].name()).operands(&operands);
-        for name in ["rnd", "sat", "relu"] {
-            if let Some(v) = b[op].get(name) {
-                data.set(name, v);
-            }
+        // the op itself on the padded vector: its operands and result type swapped, its modes kept
+        let mut cvt = b[op].op.clone_box();
+        {
+            let mut parts = cvt.parts_mut();
+            parts.operands.iter_mut().flat_map(|g| g.iter_mut()).zip(&operands).for_each(|(o, v)| *o = *v);
+            parts.results.iter_mut().flat_map(|g| g.iter_mut()).for_each(|t| *t = cvt_ty.clone());
         }
-        let mut result = make(rw, data, cvt_ty);
+        let mut result = put(rw, cvt);
         if pad {
             let ty = vec_of(n, out_ty.element_type().owned());
-            result = make(rw, OpData::build("vector.extract_strided_slice").operands(&[result]).with("offsets", Attribute::int_array(&[0])).with("sizes", Attribute::int_array(&[n])).with("strides", Attribute::int_array(&[1])), ty);
+            result = put(rw, alloc::boxed::Box::new(vector::ExtractStridedSliceOp { source: result, offsets: Attribute::int_array(&[0]), sizes: Attribute::int_array(&[n]), strides: Attribute::int_array(&[1]), source_ty: rw.body[result].ty.clone(), result: ty, ..Default::default() }));
         }
         if multi {
-            result = make(rw, OpData::build("vector.shape_cast").operands(&[result]), out_ty.clone());
+            result = put(rw, alloc::boxed::Box::new(vector::ShapeCastOp { source: result, source_ty: rw.body[result].ty.clone(), result: out_ty.clone(), ..Default::default() }));
         }
         if !is_vector {
-            result = make(rw, OpData::build("vector.extract").operands(&[result]).with("static_position", Attribute::dense_i64(&[0])), out_ty);
+            result = put(rw, alloc::boxed::Box::new(vector::ExtractOp { source: result, static_position: Attribute::dense_i64(&[0]), source_ty: rw.body[result].ty.clone(), dynamic_position_ty: Type::Index, result: out_ty, ..Default::default() }));
         }
         rw.replace_op(op, &[result]);
         true

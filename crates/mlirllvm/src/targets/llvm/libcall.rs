@@ -4,8 +4,9 @@ use alloc::vec::Vec;
 use mlirformat::llvm_types::LlvmType;
 use mlirformat::{Attribute, FloatKind, ShapedKind, Type};
 
-use crate::{ConversionRewriter, Fmf, OpData, OpId, ValueId};
+use crate::{ConversionRewriter, OpId, ValueId};
 use crate::prelude::*;
+use mlirformat::llvm;
 
 type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
 
@@ -54,7 +55,7 @@ pub trait LlvmLibcalls<'a> {
     fn declare_before_function(&mut self, op: OpId, name: &str, ty: Type<'a>) -> Option<()>;
     fn scalarize_1d(&mut self, op: OpId, operands: &[ValueId], vty: Type<'a>) -> ValueId;
     fn scalarize(&mut self, op: OpId, operands: &[ValueId]) -> bool;
-    fn lib_call(&mut self, op: OpId, operands: &[ValueId], fns: &LibFns) -> bool;
+    fn lib_call(&mut self, op: OpId, operands: &[ValueId], fns: &LibFns, approx: bool) -> bool;
 }
 
 impl<'a> LlvmLibcalls<'a> for Cr<'_, 'a, '_> {
@@ -75,7 +76,7 @@ impl<'a> LlvmLibcalls<'a> for Cr<'_, 'a, '_> {
         let mut at = b.parent_op(op);
         while let Some(o) = at {
             if b.is_symbol_table(o) {
-                return b.lookup(o, name).filter(|f| b[*f].name() == "llvm.func");
+                return b.lookup(o, name).filter(|f| b[*f].is::<llvm::LLVMFuncOp>());
             }
             at = b.parent_op(o);
         }
@@ -90,11 +91,9 @@ impl<'a> LlvmLibcalls<'a> for Cr<'_, 'a, '_> {
         let saved = self.rw.ip;
         self.rw.set_before(parent);
         let loc = self.rw.body[op].loc().as_deref().and_then(crate::file_line_col).map(Into::into);
-        let mut data = OpData::build("llvm.func").with("sym_name", Attribute::str(name)).with("function_type", Attribute::Type(ty)).with("linkage", Attribute::dialect("llvm.linkage", "<external>"));
-        data.loc = Some(loc.unwrap_or_else(|| "unknown".into()));
-        self.rw.create_with(data, &[], |b, f| {
-            b.add_region(f);
-        });
+        let body = self.rw.new_region();
+        let linkage = Some(Attribute::dialect("llvm.linkage", "<external>"));
+        self.rw.emit(llvm::LLVMFuncOp { linkage, loc: Some(loc.unwrap_or_else(|| "unknown".into())), ..crate::func_op(name, ty, body) });
         self.rw.ip = saved;
         Some(())
     }
@@ -104,21 +103,22 @@ impl<'a> LlvmLibcalls<'a> for Cr<'_, 'a, '_> {
         let n: i64 = s.dims().unwrap_or_default().iter().product();
         let elem = (*s.elem).clone();
         let idx = self.type_converter().and_then(|tc| tc.convert(&Type::Index)).unwrap_or(Type::int(64));
-        let name = alloc::string::String::from(self.rw.body[op].name());
-        let attrs = self.all_attrs(op);
         let mut r = self.poison(vty.clone());
         for i in 0..n {
             let index = self.llvm_constant(Attribute::of_int(i.into(), idx.clone()), idx.clone());
             let scalars: Vec<ValueId> = operands
                 .iter()
-                .map(|v| if matches!(&self.rw.body[*v].ty, Type::Shaped(s) if s.kind == ShapedKind::Vector) { self.build(OpData::build("llvm.extractelement").operands(&[*v, index]), elem.clone()) } else { *v })
+                .map(|v| if matches!(&self.rw.body[*v].ty, Type::Shaped(s) if s.kind == ShapedKind::Vector) { self.emit(llvm::ExtractElementOp { vector: *v, position: index, vector_ty: self.ty(*v), position_ty: self.ty(index), res: elem.clone(), ..Default::default() }) } else { *v })
                 .collect();
-            let mut data = OpData::build(&name).operands(&scalars);
-            for a in &attrs {
-                data.set(&a.name, a.value.clone().unwrap_or(Attribute::Unit));
+            // the op itself on the elements: its operands and result types swapped, its attributes kept
+            let mut scalar = self.rw.body[op].op.clone_box();
+            {
+                let mut parts = scalar.parts_mut();
+                parts.operands.iter_mut().flat_map(|g| g.iter_mut()).zip(&scalars).for_each(|(o, v)| *o = *v);
+                parts.results.iter_mut().flat_map(|g| g.iter_mut()).for_each(|t| *t = elem.clone());
             }
-            let x = self.build(data, elem.clone());
-            r = self.build(OpData::build("llvm.insertelement").operands(&[r, x, index]), vty.clone());
+            let x = self.emit_box(scalar);
+            r = self.emit(llvm::InsertElementOp { vector: r, value: x, position: index, value_ty: self.ty(x), position_ty: self.ty(index), res: vty.clone(), ..Default::default() });
         }
         r
     }
@@ -140,7 +140,7 @@ impl<'a> LlvmLibcalls<'a> for Cr<'_, 'a, '_> {
         false
     }
 
-    fn lib_call(&mut self, op: OpId, operands: &[ValueId], fns: &LibFns) -> bool {
+    fn lib_call(&mut self, op: OpId, operands: &[ValueId], fns: &LibFns, approx: bool) -> bool {
         let res = self.rw.body[self.rw.body[op].results[0]].ty.clone();
         let boolean = matches!(res, Type::Integer { width: 1, .. });
         if self.parent_function(op).is_none() {
@@ -152,11 +152,10 @@ impl<'a> LlvmLibcalls<'a> for Cr<'_, 'a, '_> {
         for v in operands {
             let t = self.rw.body[*v].ty.clone();
             let keep = !matches!(t, Type::Float(FloatKind::F16 | FloatKind::BF16)) || (!fns.f16.is_empty() && t == Type::Float(FloatKind::F16));
-            casted.push(if keep { *v } else { self.build(OpData::build("llvm.fpext").operands(&[*v]), f32t.clone()) });
+            casted.push(if keep { *v } else { self.emit(llvm::FPExtOp { arg: *v, arg_ty: self.ty(*v), res: f32t.clone(), ..Default::default() }) });
         }
         let cty = self.rw.body[casted[0]].ty.clone();
         let rty = if boolean { Type::int(32) } else { cty.clone() };
-        let approx = Fmf::of(self, op).afn();
         let name = fns.name(&cty, approx);
         if name.is_empty() {
             return false;
@@ -172,9 +171,9 @@ impl<'a> LlvmLibcalls<'a> for Cr<'_, 'a, '_> {
             r
         } else if boolean {
             let zero = self.llvm_constant(Attribute::i32(0), Type::int(32));
-            self.build(OpData::build("llvm.icmp").operands(&[r, zero]).with("predicate", Attribute::i64(1)), Type::int(1))
+            self.emit(llvm::ICmpOp { lhs: r, rhs: zero, predicate: llvm::ICmpPredicate::Ne, lhs_ty: self.ty(r), res: Type::int(1), ..Default::default() })
         } else {
-            self.build(OpData::build("llvm.fptrunc").operands(&[r]), orig)
+            self.emit(llvm::FPTruncOp { arg: r, arg_ty: self.ty(r), res: orig, ..Default::default() })
         };
         self.replace_values(op, &[out]);
         true

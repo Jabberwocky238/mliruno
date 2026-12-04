@@ -8,11 +8,41 @@ use crate::{Body, CConv, ConversionConfig, ConversionPatterns, Converter, Dialec
 
 const NVVM_SPACES: GpuSpaces = GpuSpaces { global: 1, workgroup: 3, private: 0, constant: 4 };
 
-const ILLEGAL_LLVM: [&str; 17] = [
-    "llvm.intr.copysign", "llvm.intr.cos", "llvm.intr.exp", "llvm.intr.exp2", "llvm.intr.fabs", "llvm.intr.ceil", "llvm.intr.floor", "llvm.frem", "llvm.intr.log", "llvm.intr.log10", "llvm.intr.log2", "llvm.intr.pow", "llvm.intr.roundeven", "llvm.intr.round", "llvm.intr.sin", "llvm.intr.sincos", "llvm.intr.sqrt",
-];
+/// The ops the conversion makes illegal
+fn illegal_llvm() -> [core::any::TypeId; 17] {
+    [
+        mlirpass::op_key!(mlirformat::llvm::CopySignOp),
+        mlirpass::op_key!(mlirformat::llvm::CosOp),
+        mlirpass::op_key!(mlirformat::llvm::ExpOp),
+        mlirpass::op_key!(mlirformat::llvm::Exp2Op),
+        mlirpass::op_key!(mlirformat::llvm::FAbsOp),
+        mlirpass::op_key!(mlirformat::llvm::FCeilOp),
+        mlirpass::op_key!(mlirformat::llvm::FFloorOp),
+        mlirpass::op_key!(mlirformat::llvm::FRemOp),
+        mlirpass::op_key!(mlirformat::llvm::LogOp),
+        mlirpass::op_key!(mlirformat::llvm::Log10Op),
+        mlirpass::op_key!(mlirformat::llvm::Log2Op),
+        mlirpass::op_key!(mlirformat::llvm::PowOp),
+        mlirpass::op_key!(mlirformat::llvm::RoundEvenOp),
+        mlirpass::op_key!(mlirformat::llvm::RoundOp),
+        mlirpass::op_key!(mlirformat::llvm::SinOp),
+        mlirpass::op_key!(mlirformat::llvm::SincosOp),
+        mlirpass::op_key!(mlirformat::llvm::SqrtOp),
+    ]
+}
 
 pub fn configure_nvvm<'p>(patterns: &mut ConversionPatterns<'p>, i: usize, llvm: LlvmOptions, target: &mut crate::ConversionTarget<'_>) {
+    nvvm_patterns(patterns, i, llvm);
+    target.illegal_op(mlirpass::op_key!(mlirformat::func::FuncOp)).illegal_op(mlirpass::op_key!(mlirformat::cf::Assert)).legal_dialect("llvm").legal_dialect("nvvm");
+    target.dialect("gpu", crate::Action::Illegal);
+    for o in illegal_llvm() {
+        target.illegal_op(o);
+    }
+    target.op(mlirpass::op_key!(mlirformat::gpu::YieldOp), crate::Action::Legal).op(mlirpass::op_key!(mlirformat::gpu::GPUModuleOp), crate::Action::Legal);
+}
+
+/// `populateGpuToNVVMConversionPatterns`
+pub fn nvvm_patterns<'p>(patterns: &mut ConversionPatterns<'p>, i: usize, llvm: LlvmOptions) {
     GpuToNvvm::populate(patterns, i, llvm);
     crate::AssertToNvvm::populate(patterns, i);
     let gpu = GpuLlvmOptions {
@@ -29,12 +59,16 @@ pub fn configure_nvvm<'p>(patterns: &mut ConversionPatterns<'p>, i: usize, llvm:
         dynamic_shmem_align: Some(128),
     };
     GpuToLlvm::populate(patterns, i, gpu);
-    target.illegal_op("func.func").illegal_op("cf.assert").legal_dialect("llvm").legal_dialect("nvvm");
-    target.dialect("gpu", crate::Action::Illegal);
-    for o in ILLEGAL_LLVM {
-        target.illegal_op(o);
-    }
-    target.op("gpu.yield", crate::Action::Legal).op("gpu.module", crate::Action::Legal);
+}
+
+/// `configureGpuToNVVMTypeConverter`: the NVVM address spaces, the MMA matrix types and the
+/// named barrier type
+pub fn nvvm_types(tc: &mut crate::TypeConverter<'_>, llvm: LlvmOptions) {
+    let llvm = LlvmOptions { gpu_spaces: Some(NVVM_SPACES), ..llvm };
+    tc.absorb(LlvmConverter::build(llvm));
+    tc.set_extension(llvm);
+    crate::convert_mma_types(tc);
+    tc.conversion(|t| matches!(t, mlirformat::Type::Extended(e) if e.name == "gpu.named_barrier").then(|| Some(alloc::vec![mlirformat::llvm_types::LlvmType::literal(alloc::vec![mlirformat::Type::int(32), mlirformat::Type::int(32)])])));
 }
 
 pub const NVVM_GPU_SPACES: GpuSpaces = NVVM_SPACES;
@@ -58,7 +92,7 @@ pub struct ConvertGpuToNvvm {
 impl crate::Run for ConvertGpuToNvvm {
     fn run<'a>(&self, body: &mut Body<'a>, op: OpId, _: &mlirpass::Exec<'_>) -> Result<(), Error> {
         let blk = body.top_block(op);
-        let funcs: Vec<OpId> = body.ops(blk).filter(|f| body[*f].name() == "func.func").collect();
+        let funcs: Vec<OpId> = body.ops(blk).filter(|f| body[*f].is::<mlirformat::func::FuncOp>()).collect();
         for f in funcs {
             body[f].set("llvm.emit_c_interface", Attribute::Unit);
         }

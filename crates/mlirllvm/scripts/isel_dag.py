@@ -12,8 +12,10 @@ LOWERED = {
     "x86_64": set("""bb add sub mul and or xor shl srl sra ld st imm timm fpimm X86cmp X86setcc X86brcond X86cmov
         trunc zext sext fadd fsub fmul fdiv fsqrt sint_to_fp fp_to_sint fpextend fpround bitconvert""".split()),
     "aarch64": set("""bb add sub mul and or xor shl srl sra ld st imm timm fpimm trunc zext sext fadd fsub fmul fdiv
-        fsqrt sint_to_fp uint_to_fp fp_to_sint fp_to_uint fpextend fpround bitconvert AArch64brcond AArch64csel
-        AArch64sub_flag""".split()),
+        fsqrt fma sint_to_fp uint_to_fp fp_to_sint fp_to_uint fpextend fpround bitconvert AArch64brcond AArch64csel
+        AArch64sub_flag fneg vector_extract vector_insert AArch64dup AArch64duplane8 AArch64duplane16 AArch64duplane32
+        AArch64duplane64 AArch64rev16 AArch64rev32 AArch64rev64 AArch64ext AArch64zip1 AArch64zip2 AArch64uzp1 AArch64uzp2
+        AArch64trn1 AArch64trn2 AArch64uaddv""".split()),
     # The fast selector alone so far: their lowerings build no nodes.
     "x86": set(),
     "mips32": set(),
@@ -28,6 +30,13 @@ PSEUDO = {"x86_64": {"MOV32r0"}, "aarch64": set(), "x86": {"MOV32r0"}, "mips32":
 SPECIAL = {"EXTRACT_SUBREG", "INSERT_SUBREG", "SUBREG_TO_REG", "IMPLICIT_DEF", "COPY", "COPY_TO_REGCLASS"}
 
 SCALAR = {"i1": "I1", "i8": "I8", "i16": "I16", "i32": "I32", "i64": "I64", "f32": "F32", "f64": "F64", "iPTR": "I64"}
+
+# The vector types a target's lowering keeps (`Legal::vectors`), as `Mvt` names them: NEON's 64-
+# and 128-bit ones.
+VECTOR = {
+    "aarch64": {"v8i8": "V8I8", "v16i8": "V16I8", "v4i16": "V4I16", "v8i16": "V8I16", "v2i32": "V2I32", "v4i32": "V4I32",
+                "v2i64": "V2I64", "v2f32": "V2F32", "v4f32": "V4F32", "v2f64": "V2F64"},
+}
 UNTYPED = {"isVoid", "Other", "untyped"}
 
 TOK = re.compile(r"\s*(\(|\)|,|<<P:\w+>>|<<X:\w+>>|\{ \*:\[[^\]]*\] \}|:|\$\w+|-?\d+|[A-Za-z_][\w.]*|\?)")
@@ -140,17 +149,41 @@ def pointer(iptr):
     SCALAR["iPTR"] = iptr
 
 
+def vectors(target):
+    """The target's vector types among the ones patterns may have."""
+    for k in [k for k in SCALAR if k.startswith("v")]:
+        del SCALAR[k]
+    SCALAR.update(VECTOR.get(target, {}))
+
+
+def combines(target):
+    """Patterns LLVM forms after selection (`MachineCombiner`'s multiply-accumulates), as
+    `-gen-dag-isel` writes its own: a product added to or taken from a value, the product used
+    there alone."""
+    if target != "aarch64":
+        return ""
+    out = []
+    for w, rc, t in (("W", "GPR32", "i32"), ("X", "GPR64", "i64")):
+        v = lambda n: f"{rc}:{{ *:[{t}] }}:${n}"
+        mul = f"(mul:{{ *:[{t}] }} {v('Rn')}, {v('Rm')})"
+        for src, inst in ((f"(add:{{ *:[{t}] }} {v('Ra')}, {mul})", "MADD"), (f"(add:{{ *:[{t}] }} {mul}, {v('Ra')})", "MADD"), (f"(sub:{{ *:[{t}] }} {v('Ra')}, {mul})", "MSUB")):
+            out.append(f"// Src: {src} - Complexity = 9")
+            out.append(f"// Dst: ({inst}{w}rrr:{{ *:[{t}] }} {v('Rn')}, {v('Rm')}, {v('Ra')})")
+    return "\n".join(out)
+
+
 class Dag:
     """The kept patterns of one target and the names they use, ready to write as Rust."""
 
     def __init__(self, rec, target, text, holds, camel, encodable, expand, iptr="I64", illegal=()):
         pointer(iptr)
+        vectors(target)
         self.rec, self.target, self.camel, self.expand = rec, target, camel, expand
         self.sd, self.preds, self.complex, self.xforms, self.subregs = set(), set(), set(), set(), set()
         self.insts, self.classes, self.regs = set(), set(), set()
         self.kept = []
         seen = set()
-        for src_text, cx, conds, dst_text in read(text):
+        for src_text, cx, conds, dst_text in read(text) + read(combines(target)):
             try:
                 src, dst = parse(src_text), parse(dst_text)
             except ValueError:

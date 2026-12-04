@@ -3,17 +3,33 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::sync::atomic::AtomicU32;
+use mlirformat::{vector, vector_hand};
 
 use crate::patterns;
 use mlirformat::{Attribute, Dim, FloatKind, Shaped, ShapedKind, Type};
 
 use crate::{LlvmGep as Gep, MemrefToLlvm as M};
+use mlirformat::{arith, llvm};
 type Cr<'r, 'a, 'p> = crate::ConversionRewriter<'r, 'a, 'p>;
-use crate::{LlvmOptions, MemrefLayout, OpData, OpId, ValueId};
+use crate::{LlvmOptions, MemrefLayout, OpId, ValueId};
 use mlirformat::llvm_types::LlvmType;
 use crate::prelude::*;
 
 pub struct VectorToLlvm;
+
+/// Which of the vector memory ops [`VectorToLlvm::load_store`] lowers
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Access {
+    Load,
+    Store,
+    MaskedLoad,
+    MaskedStore,
+}
+
+/// A `BoolAttr` property that is set
+fn flag(a: &Option<Attribute<'_>>) -> bool {
+    matches!(a, Some(Attribute::Bool(true) | Attribute::Unit))
+}
 
 #[derive(Clone, Copy)]
 pub struct VectorOptions<'c> {
@@ -72,7 +88,7 @@ impl VectorToLlvm {
     fn insert_one<'a>(cr: &mut Cr<'_, 'a, '_>, opts: LlvmOptions, agg: ValueId, v: ValueId, ty: Type<'a>, rank: usize, pos: i64) -> ValueId {
         if rank == 1 {
             let c = Self::idx_const(cr, opts, pos);
-            return cr.build(OpData::build("llvm.insertelement").operands(&[agg, v, c]), ty);
+            return cr.emit(llvm::InsertElementOp { vector: agg, value: v, position: c, value_ty: cr.ty(v), position_ty: cr.ty(c), res: ty, ..Default::default() });
         }
         cr.insert_value(agg, v, &[pos])
     }
@@ -80,7 +96,7 @@ impl VectorToLlvm {
     fn extract_one<'a>(cr: &mut Cr<'_, 'a, '_>, opts: LlvmOptions, v: ValueId, ty: Type<'a>, rank: usize, pos: i64) -> ValueId {
         if rank <= 1 {
             let c = Self::idx_const(cr, opts, pos);
-            return cr.build(OpData::build("llvm.extractelement").operands(&[v, c]), ty);
+            return cr.emit(llvm::ExtractElementOp { vector: v, position: c, vector_ty: cr.ty(v), position_ty: cr.ty(c), res: ty, ..Default::default() });
         }
         cr.extract(v, &[pos])
     }
@@ -113,8 +129,8 @@ impl VectorToLlvm {
         })
     }
 
-    fn alignment<'a>(cr: &Cr<'_, 'a, '_>, o: VectorOptions<'_>, op: OpId, vector: &Type<'a>, memref: &Shaped<'a>) -> Option<i64> {
-        if let Some(a) = cr.rw.body[op].get("alignment").and_then(|a| M::int(&a)).filter(|a| *a != 0) {
+    fn alignment<'a>(cr: &Cr<'_, 'a, '_>, o: VectorOptions<'_>, given: Option<&Attribute<'a>>, vector: &Type<'a>, memref: &Shaped<'a>) -> Option<i64> {
+        if let Some(a) = given.and_then(M::int).filter(|a| *a != 0) {
             return Some(a);
         }
         if o.use_vector_alignment {
@@ -130,63 +146,71 @@ impl VectorToLlvm {
         opts.address_space(s).is_some() && s.strides_and_offset().is_some_and(|(st, _)| st.last().is_none_or(|l| *l == 1))
     }
 
-    #[convert("vector.bitcast")]
-    fn bitcast<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: VectorOptions<'_>) -> bool {
+    #[convert(vector::BitCastOp)]
+    fn bitcast<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: VectorOptions<'_>, _: vector::BitCastOp<'a>) -> bool {
         let rt = Self::result_type(cr, op);
         if Self::vector(&rt).is_none_or(|s| Self::vrank(s) > 1) {
             return false;
         }
         let Some(t) = Self::convert(cr, &rt) else { return false };
-        cr.replace_new(op, OpData::build("llvm.bitcast").operands(&[operands[0][0]]), &[t]);
+        cr.replace_by(op, llvm::BitcastOp { arg: operands[0][0], arg_ty: cr.ty(operands[0][0]), res: t, ..Default::default() });
         true
     }
 
-    #[convert("vector.load", "vector.maskedload", "vector.store", "vector.maskedstore")]
-    fn load_store<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: VectorOptions<'_>) -> bool {
-        let name = String::from(&*cr.rw.body[op].name());
-        let base_at = usize::from(name == "vector.store");
+    #[convert(vector::LoadOp)]
+    fn load<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: VectorOptions<'_>, load: vector::LoadOp<'a>) -> bool {
+        Self::load_store(cr, op, operands, o, Access::Load, load.alignment.as_ref(), flag(&load.nontemporal))
+    }
+
+    #[convert(vector::StoreOp)]
+    fn store<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: VectorOptions<'_>, store: vector::StoreOp<'a>) -> bool {
+        Self::load_store(cr, op, operands, o, Access::Store, store.alignment.as_ref(), flag(&store.nontemporal))
+    }
+
+    #[convert(vector::MaskedLoadOp)]
+    fn masked_load<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: VectorOptions<'_>, load: vector::MaskedLoadOp<'a>) -> bool {
+        Self::load_store(cr, op, operands, o, Access::MaskedLoad, load.alignment.as_ref(), false)
+    }
+
+    #[convert(vector::MaskedStoreOp)]
+    fn masked_store<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: VectorOptions<'_>, store: vector::MaskedStoreOp<'a>) -> bool {
+        Self::load_store(cr, op, operands, o, Access::MaskedStore, store.alignment.as_ref(), false)
+    }
+
+    fn load_store<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: VectorOptions<'_>, access: Access, given: Option<&Attribute<'a>>, nontemporal: bool) -> bool {
+        let base_at = usize::from(access == Access::Store);
         let Some(m) = M::operand_memref(cr, op, base_at) else { return false };
-        let vt = match &*name {
-            "vector.store" => Self::operand_type(cr, op, 0),
-            "vector.maskedstore" => Self::operand_type(cr, op, operands.len() - 1),
-            _ => Self::result_type(cr, op),
+        let vt = match access {
+            Access::Store => Self::operand_type(cr, op, 0),
+            Access::MaskedStore => Self::operand_type(cr, op, operands.len() - 1),
+            Access::Load | Access::MaskedLoad => Self::result_type(cr, op),
         };
         let Some(vs) = Self::vector(&vt) else { return false };
         if Self::vrank(vs) > 1 {
             return false;
         }
-        let Some(align) = Self::alignment(cr, o, op, &vt, &m) else { return false };
+        let Some(align) = Self::alignment(cr, o, given, &vt, &m) else { return false };
         let Some(lt) = Self::convert(cr, &vt) else { return false };
         let rank = M::rank(&m);
         let indices: Vec<ValueId> = operands[base_at + 1..base_at + 1 + rank].iter().flatten().copied().collect();
-        let plain = matches!(&*name, "vector.load" | "vector.store");
+        let plain = matches!(access, Access::Load | Access::Store);
         let flags = if plain && o.gep_inbounds_nuw { M::NO_WRAP } else { 0 };
         let Some(ptr) = M::strided_ptr(cr, o.llvm, &m, operands[base_at][0], &indices, flags) else { return false };
         let rest: Vec<ValueId> = operands[base_at + 1 + rank..].iter().flatten().copied().collect();
-        let nontemporal = cr.rw.body[op].has_flag("nontemporal");
-        let mem = |mut d: OpData<'a>| -> OpData<'a> {
-            if align != 0 {
-                d.set("alignment", Attribute::i64(align));
+        let alignment = (align != 0).then(|| Attribute::i64(align));
+        match access {
+            Access::Load => {
+                cr.replace_by(op, llvm::LoadOp { addr: ptr, alignment, nontemporal, addr_ty: cr.ty(ptr), res: lt, ..Default::default() });
             }
-            if nontemporal {
-                d.set("nontemporal", Attribute::Unit);
+            Access::Store => {
+                let value = operands[0][0];
+                cr.replace_by(op, llvm::StoreOp { value, addr: ptr, alignment, nontemporal, value_ty: cr.ty(value), addr_ty: cr.ty(ptr), ..Default::default() });
             }
-            d
-        };
-        match &*name {
-            "vector.load" => {
-                cr.replace_new(op, mem(OpData::build("llvm.load").operands(&[ptr])), &[lt]);
+            Access::MaskedLoad => {
+                cr.replace_by(op, llvm::MaskedLoadOp { data: ptr, mask: rest[0], pass_thru: alloc::vec![rest[1]], alignment: Attribute::i32(align), data_ty: cr.ty(ptr), mask_ty: cr.ty(rest[0]), pass_thru_ty: alloc::vec![cr.ty(rest[1])], res: lt, ..Default::default() });
             }
-            "vector.store" => {
-                cr.replace_new(op, mem(OpData::build("llvm.store").operands(&[operands[0][0], ptr])), &[]);
-            }
-            "vector.maskedload" => {
-                let d = OpData::build("llvm.intr.masked.load").operands(&[ptr, rest[0], rest[1]]).with("alignment", Attribute::i32(align));
-                cr.replace_new(op, d, &[lt]);
-            }
-            _ => {
-                let d = OpData::build("llvm.intr.masked.store").operands(&[rest[1], ptr, rest[0]]).with("alignment", Attribute::i32(align));
-                cr.replace_new(op, d, &[]);
+            Access::MaskedStore => {
+                cr.replace_by(op, llvm::MaskedStoreOp { value: rest[1], data: ptr, mask: rest[0], alignment: Attribute::i32(align), value_ty: cr.ty(rest[1]), data_ty: cr.ty(ptr), mask_ty: cr.ty(rest[0]), ..Default::default() });
             }
         }
         true
@@ -199,9 +223,17 @@ impl VectorToLlvm {
         Some(M::gep(cr, ptrs, elem, base, &[Gep::V(index)], 0))
     }
 
-    #[convert("vector.gather", "vector.scatter")]
-    fn gather_scatter<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: VectorOptions<'_>) -> bool {
-        let scatter = cr.rw.body[op].name() == "vector.scatter";
+    #[convert(vector::GatherOp)]
+    fn gather<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: VectorOptions<'_>, gather: vector::GatherOp<'a>) -> bool {
+        Self::gather_scatter(cr, op, operands, o, false, gather.alignment.as_ref())
+    }
+
+    #[convert(vector::ScatterOp)]
+    fn scatter<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: VectorOptions<'_>, scatter: vector::ScatterOp<'a>) -> bool {
+        Self::gather_scatter(cr, op, operands, o, true, scatter.alignment.as_ref())
+    }
+
+    fn gather_scatter<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: VectorOptions<'_>, scatter: bool, given: Option<&Attribute<'a>>) -> bool {
         let Some(m) = M::operand_memref(cr, op, 0) else { return false };
         if !Self::memref_supported(o.llvm, &m) {
             return false;
@@ -211,59 +243,67 @@ impl VectorToLlvm {
         if Self::vrank(&vs) > 1 {
             return false;
         }
-        let Some(align) = Self::alignment(cr, o, op, &vt, &m) else { return false };
+        let Some(align) = Self::alignment(cr, o, given, &vt, &m) else { return false };
         let rank = M::rank(&m);
         let offsets: Vec<ValueId> = operands[1..1 + rank].iter().flatten().copied().collect();
         let Some(ptr) = M::strided_ptr(cr, o.llvm, &m, operands[0][0], &offsets, 0) else { return false };
         let rest: Vec<ValueId> = operands[1 + rank..].iter().flatten().copied().collect();
         let Some(ptrs) = Self::indexed_ptrs(cr, o, &m, &vs, ptr, rest[0]) else { return false };
         if scatter {
-            let d = OpData::build("llvm.intr.masked.scatter").operands(&[rest[2], ptrs, rest[1]]).with("alignment", Attribute::i32(align));
-            cr.replace_new(op, d, &[]);
+            cr.replace_by(op, llvm::masked_scatter { value: rest[2], ptrs, mask: rest[1], alignment: Attribute::i32(align), value_ty: cr.ty(rest[2]), ptrs_ty: cr.ty(ptrs), mask_ty: cr.ty(rest[1]), ..Default::default() });
         } else {
             let Some(lt) = Self::convert(cr, &vt) else { return false };
-            let d = OpData::build("llvm.intr.masked.gather").operands(&[ptrs, rest[1], rest[2]]).with("alignment", Attribute::i32(align));
-            cr.replace_new(op, d, &[lt]);
+            cr.replace_by(op, llvm::masked_gather { ptrs, mask: rest[1], pass_thru: alloc::vec![rest[2]], alignment: Attribute::i32(align), ptrs_ty: cr.ty(ptrs), mask_ty: cr.ty(rest[1]), pass_thru_ty: alloc::vec![cr.ty(rest[2])], res: lt, ..Default::default() });
         }
         true
     }
 
-    #[convert("vector.expandload", "vector.compressstore")]
-    fn expand_compress<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: VectorOptions<'_>) -> bool {
-        let compress = cr.rw.body[op].name() == "vector.compressstore";
+    #[convert(vector::ExpandLoadOp)]
+    fn expand_load<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: VectorOptions<'_>, load: vector::ExpandLoadOp<'a>) -> bool {
+        Self::expand_compress(cr, op, operands, o, false, load.alignment.as_ref())
+    }
+
+    #[convert(vector::CompressStoreOp)]
+    fn compress_store<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: VectorOptions<'_>, store: vector::CompressStoreOp<'a>) -> bool {
+        Self::expand_compress(cr, op, operands, o, true, store.alignment.as_ref())
+    }
+
+    fn expand_compress<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: VectorOptions<'_>, compress: bool, given: Option<&Attribute<'a>>) -> bool {
         let Some(m) = M::operand_memref(cr, op, 0) else { return false };
         let rank = M::rank(&m);
         let indices: Vec<ValueId> = operands[1..1 + rank].iter().flatten().copied().collect();
         let Some(ptr) = M::strided_ptr(cr, o.llvm, &m, operands[0][0], &indices, 0) else { return false };
         let rest: Vec<ValueId> = operands[1 + rank..].iter().flatten().copied().collect();
-        let align = cr.rw.body[op].get("alignment").and_then(|a| M::int(&a)).unwrap_or(1);
-        let with_align = |d: OpData<'a>, at: usize| -> OpData<'a> {
-            if align == 1 {
-                return d;
-            }
-            let mut dicts = vec![Attribute::Dict(Vec::new()); 3];
-            dicts[at] = Attribute::Dict(vec![mlirformat::NamedAttr { name: "llvm.align".into(), value: Some(Attribute::i64(align)) }]);
-            d.with("arg_attrs", Attribute::Array(dicts))
+        let align = given.and_then(M::int).unwrap_or(1);
+        // The pointer's alignment, as its argument attribute (the pointer is argument `at`)
+        let arg_attrs = |at: usize| {
+            (align != 1).then(|| {
+                let mut dicts = vec![Attribute::Dict(Vec::new()); 3];
+                dicts[at] = Attribute::Dict(vec![mlirformat::NamedAttr { name: "llvm.align".into(), value: Some(Attribute::i64(align)) }]);
+                Attribute::Array(dicts)
+            })
         };
         if compress {
-            cr.replace_new(op, with_align(OpData::build("llvm.intr.masked.compressstore").operands(&[rest[1], ptr, rest[0]]), 1), &[]);
+            let (value, mask) = (rest[1], rest[0]);
+            cr.replace_by(op, llvm::masked_compressstore { value, ptr, mask, arg_attrs: arg_attrs(1), value_ty: cr.ty(value), ptr_ty: cr.ty(ptr), mask_ty: cr.ty(mask), ..Default::default() });
         } else {
             let rt = Self::result_type(cr, op);
             let Some(lt) = Self::convert(cr, &rt) else { return false };
-            cr.replace_new(op, with_align(OpData::build("llvm.intr.masked.expandload").operands(&[ptr, rest[0], rest[1]]), 0), &[lt]);
+            let (mask, passthru) = (rest[0], rest[1]);
+            cr.replace_by(op, llvm::masked_expandload { ptr, mask, passthru, arg_attrs: arg_attrs(0), ptr_ty: cr.ty(ptr), mask_ty: cr.ty(mask), passthru_ty: cr.ty(passthru), res: lt, ..Default::default() });
         }
         true
     }
 
-    fn kind<'a>(cr: &Cr<'_, 'a, '_>, op: OpId) -> Option<String> {
-        match cr.rw.body[op].get("kind")? {
+    fn kind(kind: &Attribute<'_>) -> Option<String> {
+        match kind {
             Attribute::Extended { ext, .. } => Some(String::from(ext.inner()?)),
             _ => None,
         }
     }
 
-    fn fmf<'a>(cr: &Cr<'_, 'a, '_>, op: OpId, reassoc: bool) -> Attribute<'a> {
-        let a = crate::llvm_fastmath(cr.rw.body[op].get("fastmath").as_ref());
+    fn fmf<'a>(fastmath: Option<&Attribute<'a>>, reassoc: bool) -> Attribute<'a> {
+        let a = crate::llvm_fastmath(fastmath);
         if !reassoc {
             return a;
         }
@@ -302,40 +342,34 @@ impl VectorToLlvm {
         cr.llvm_constant(value, ty.clone())
     }
 
-    #[convert("vector.reduction")]
-    fn reduction<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: VectorOptions<'_>) -> bool {
-        let Some(kind) = Self::kind(cr, op) else { return false };
+    #[convert(vector::ReductionOp)]
+    fn reduction<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: VectorOptions<'_>, reduction: vector::ReductionOp<'a>) -> bool {
+        let Some(kind) = Self::kind(&reduction.kind) else { return false };
         let elt = Self::result_type(cr, op);
         let Some(lt) = Self::convert(cr, &elt) else { return false };
         let v = operands[0][0];
         let acc = operands.get(1).map(|a| a[0]);
         let int = matches!(elt, Type::Index | Type::Integer { .. });
-        let un = |cr: &mut Cr<'_, 'a, '_>, name: &str, extra: Option<Attribute<'a>>| {
-            let mut d = OpData::build(name).operands(&[v]);
-            if let Some(f) = extra {
-                d.set("fastmathFlags", f);
-            }
-            cr.build(d, lt.clone())
-        };
+        let none = crate::LlvmAttrs::default();
         let result = if int {
             let (intr, scalar, pred) = match &*kind {
-                "add" => ("add", Some("llvm.add"), None),
-                "mul" => ("mul", Some("llvm.mul"), None),
-                "minui" => ("umin", None, Some(7)),
-                "minsi" => ("smin", None, Some(3)),
-                "maxui" => ("umax", None, Some(9)),
-                "maxsi" => ("smax", None, Some(5)),
-                "and" => ("and", Some("llvm.and"), None),
-                "or" => ("or", Some("llvm.or"), None),
-                "xor" => ("xor", Some("llvm.xor"), None),
+                "add" => (crate::map_target!(llvm::vector_reduce_add), Some(crate::map_target!(llvm::AddOp)), None),
+                "mul" => (crate::map_target!(llvm::vector_reduce_mul), Some(crate::map_target!(llvm::MulOp)), None),
+                "minui" => (crate::map_target!(llvm::vector_reduce_umin), None, Some(7)),
+                "minsi" => (crate::map_target!(llvm::vector_reduce_smin), None, Some(3)),
+                "maxui" => (crate::map_target!(llvm::vector_reduce_umax), None, Some(9)),
+                "maxsi" => (crate::map_target!(llvm::vector_reduce_smax), None, Some(5)),
+                "and" => (crate::map_target!(llvm::vector_reduce_and), Some(crate::map_target!(llvm::AndOp)), None),
+                "or" => (crate::map_target!(llvm::vector_reduce_or), Some(crate::map_target!(llvm::OrOp)), None),
+                "xor" => (crate::map_target!(llvm::vector_reduce_xor), Some(crate::map_target!(llvm::XOrOp)), None),
                 _ => return false,
             };
-            let r = un(cr, &format!("llvm.intr.vector.reduce.{intr}"), None);
+            let r = cr.llvm_op(intr, &[v], lt.clone(), &none);
             match (acc, scalar, pred) {
-                (Some(a), Some(s), _) => cr.build(OpData::build(s).operands(&[a, r]), lt.clone()),
+                (Some(a), Some(s), _) => cr.llvm_op(s, &[a, r], lt.clone(), &none),
                 (Some(a), None, Some(p)) => {
-                    let c = cr.build(OpData::build("llvm.icmp").operands(&[a, r]).with("predicate", Attribute::i64(p)), Type::int(1));
-                    cr.build(OpData::build("llvm.select").operands(&[c, a, r]), lt.clone())
+                    let c = cr.emit(llvm::ICmpOp { lhs: a, rhs: r, predicate: llvm::ICmpPredicate::try_from((p) as i64).expect("case"), lhs_ty: cr.ty(a), res: Type::int(1), ..Default::default() });
+                    cr.emit(llvm::SelectOp { condition: c, true_value: a, false_value: r, condition_ty: cr.ty(c), res: lt.clone(), ..Default::default() })
                 }
                 _ => r,
             }
@@ -343,26 +377,26 @@ impl VectorToLlvm {
             if !matches!(elt, Type::Float(_)) {
                 return false;
             }
-            let fmf = Self::fmf(cr, op, o.reassociate_fp_reductions);
+            let fmf = Self::fmf(reduction.fastmath.as_ref(), o.reassociate_fp_reductions);
             match &*kind {
                 "add" | "mul" => {
                     let a = match acc {
                         Some(a) => a,
                         None => Self::neutral(cr, &lt, if kind == "add" { "zero" } else { "fpone" }),
                     };
-                    let name = if kind == "add" { "llvm.intr.vector.reduce.fadd" } else { "llvm.intr.vector.reduce.fmul" };
-                    cr.build(OpData::build(name).operands(&[a, v]).with("fastmathFlags", fmf), lt.clone())
+                    let to = if kind == "add" { crate::map_target!(llvm::vector_reduce_fadd) } else { crate::map_target!(llvm::vector_reduce_fmul) };
+                    cr.llvm_op(to, &[a, v], lt.clone(), &crate::LlvmAttrs { fastmath: Some(fmf), ..Default::default() })
                 }
                 k @ ("minimumf" | "maximumf" | "minnumf" | "maxnumf") => {
                     let (intr, scalar) = match k {
-                        "minimumf" => ("fminimum", "llvm.intr.minimum"),
-                        "maximumf" => ("fmaximum", "llvm.intr.maximum"),
-                        "minnumf" => ("fmin", "llvm.intr.minnum"),
-                        _ => ("fmax", "llvm.intr.maxnum"),
+                        "minimumf" => (crate::map_target!(llvm::vector_reduce_fminimum), crate::map_target!(llvm::MinimumOp)),
+                        "maximumf" => (crate::map_target!(llvm::vector_reduce_fmaximum), crate::map_target!(llvm::MaximumOp)),
+                        "minnumf" => (crate::map_target!(llvm::vector_reduce_fmin), crate::map_target!(llvm::MinNumOp)),
+                        _ => (crate::map_target!(llvm::vector_reduce_fmax), crate::map_target!(llvm::MaxNumOp)),
                     };
-                    let r = un(cr, &format!("llvm.intr.vector.reduce.{intr}"), Some(fmf));
+                    let r = cr.llvm_op(intr, &[v], lt.clone(), &crate::LlvmAttrs { fastmath: Some(fmf), ..Default::default() });
                     match acc {
-                        Some(a) => cr.build(OpData::build(scalar).operands(&[r, a]), lt.clone()),
+                        Some(a) => cr.llvm_op(scalar, &[r, a], lt.clone(), &none),
                         None => r,
                     }
                 }
@@ -373,23 +407,21 @@ impl VectorToLlvm {
         true
     }
 
-    #[convert("vector.mask")]
-    fn masked_reduction<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: VectorOptions<'_>) -> bool {
+    #[convert(vector::MaskOp)]
+    fn masked_reduction<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: VectorOptions<'_>, _: vector::MaskOp<'a>) -> bool {
         let region = cr.rw.body[op].regions()[0];
         let Some(&block) = cr.rw.body[region].blocks.first() else { return false };
         let Some(red) = cr.rw.body.first_op(block) else { return false };
-        if cr.rw.body[red].name() != "vector.reduction" {
-            return false;
-        }
-        let Some(kind) = Self::kind(cr, red) else { return false };
+        let Some(reduction) = cr.rw.body[red].typed::<vector::ReductionOp>().cloned() else { return false };
+        let Some(kind) = Self::kind(&reduction.kind) else { return false };
         let elt = Self::result_type(cr, red);
         let Some(lt) = Self::convert(cr, &elt) else { return false };
         let v = cr.rw.body[red].operands()[0];
         let acc = cr.rw.body[red].operands().get(1).copied();
         let mask = operands[0][0];
-        let fmf = crate::llvm_fastmath(cr.rw.body[red].get("fastmath").as_ref());
+        let fmf = crate::llvm_fastmath(reduction.fastmath.as_ref());
         let int = matches!(elt, Type::Index | Type::Integer { .. });
-        let vp = |cr: &mut Cr<'_, 'a, '_>, name: &str, neutral: &str| -> ValueId {
+        let vp = |cr: &mut Cr<'_, 'a, '_>, to: crate::LlvmTarget<'a>, neutral: &str| -> ValueId {
             let a = match acc {
                 Some(a) => a,
                 None => Self::neutral(cr, &lt, neutral),
@@ -398,28 +430,28 @@ impl VectorToLlvm {
             let n = Self::vector(&vt).and_then(|s| s.shape.as_ref()?.first().cloned()).unwrap_or(Dim::Static(1));
             let base = Self::i_const(cr, Self::dim(&n), Type::int(32), Type::int(32));
             let len = if matches!(n, Dim::Scalable(_)) {
-                let vscale = cr.build(OpData::build("vector.vscale"), Type::Index);
-                let cast = cr.build(OpData::build("arith.index_cast").operands(&[vscale]), Type::int(32));
-                cr.build(OpData::build("arith.muli").operands(&[base, cast]), Type::int(32))
+                let vscale = cr.emit(vector::VectorScaleOp { res: Type::Index, ..Default::default() });
+                let cast = cr.emit(arith::IndexCast { input: vscale, in_ty: cr.ty(vscale), out: Type::int(32), ..Default::default() });
+                cr.emit(arith::MulI { lhs: base, rhs: cast, result: Type::int(32), ..Default::default() })
             } else {
                 base
             };
-            cr.build(OpData::build(&format!("llvm.intr.vp.reduce.{name}")).operands(&[a, v, mask, len]), lt.clone())
+            cr.llvm_op(to, &[a, v, mask, len], lt.clone(), &crate::LlvmAttrs::default())
         };
         let result = match (&*kind, int) {
-            ("add", true) => vp(cr, "add", "zero"),
-            ("add", false) => vp(cr, "fadd", "zero"),
-            ("mul", true) => vp(cr, "mul", "intone"),
-            ("mul", false) => vp(cr, "fmul", "fpone"),
-            ("minui", _) => vp(cr, "umin", "uintmax"),
-            ("minsi", _) => vp(cr, "smin", "sintmax"),
-            ("maxui", _) => vp(cr, "umax", "uintmin"),
-            ("maxsi", _) => vp(cr, "smax", "sintmin"),
-            ("and", _) => vp(cr, "and", "allones"),
-            ("or", _) => vp(cr, "or", "zero"),
-            ("xor", _) => vp(cr, "xor", "zero"),
-            ("minnumf", _) => vp(cr, "fmin", "fpmax"),
-            ("maxnumf", _) => vp(cr, "fmax", "fpmin"),
+            ("add", true) => vp(cr, crate::map_target!(llvm::VPReduceAddOp), "zero"),
+            ("add", false) => vp(cr, crate::map_target!(llvm::VPReduceFAddOp), "zero"),
+            ("mul", true) => vp(cr, crate::map_target!(llvm::VPReduceMulOp), "intone"),
+            ("mul", false) => vp(cr, crate::map_target!(llvm::VPReduceFMulOp), "fpone"),
+            ("minui", _) => vp(cr, crate::map_target!(llvm::VPReduceUMinOp), "uintmax"),
+            ("minsi", _) => vp(cr, crate::map_target!(llvm::VPReduceSMinOp), "sintmax"),
+            ("maxui", _) => vp(cr, crate::map_target!(llvm::VPReduceUMaxOp), "uintmin"),
+            ("maxsi", _) => vp(cr, crate::map_target!(llvm::VPReduceSMaxOp), "sintmin"),
+            ("and", _) => vp(cr, crate::map_target!(llvm::VPReduceAndOp), "allones"),
+            ("or", _) => vp(cr, crate::map_target!(llvm::VPReduceOrOp), "zero"),
+            ("xor", _) => vp(cr, crate::map_target!(llvm::VPReduceXorOp), "zero"),
+            ("minnumf", _) => vp(cr, crate::map_target!(llvm::VPReduceFMinOp), "fpmax"),
+            ("maxnumf", _) => vp(cr, crate::map_target!(llvm::VPReduceFMaxOp), "fpmin"),
             (k @ ("maximumf" | "minimumf"), _) => {
                 let vt = cr.rw.body[v].ty.clone();
                 let (bits, lit) = match (k, lt.bit_width()) {
@@ -433,11 +465,15 @@ impl VectorToLlvm {
                 let _ = bits;
                 let dense = Attribute::Builtin { name: "dense".into(), body: format!("<{lit}>").into(), ty: Some(vt.clone()) };
                 let neutral = cr.llvm_constant(dense, vt.clone());
-                let sel = cr.build(OpData::build("llvm.select").operands(&[mask, v, neutral]), vt);
-                let (intr, scalar) = if k == "maximumf" { ("fmaximum", "llvm.intr.maximum") } else { ("fminimum", "llvm.intr.minimum") };
-                let r = cr.build(OpData::build(&format!("llvm.intr.vector.reduce.{intr}")).operands(&[sel]).with("fastmathFlags", fmf), lt.clone());
+                let sel = cr.emit(llvm::SelectOp { condition: mask, true_value: v, false_value: neutral, condition_ty: cr.ty(mask), res: vt, ..Default::default() });
+                let (intr, scalar) = if k == "maximumf" {
+                    (crate::map_target!(llvm::vector_reduce_fmaximum), crate::map_target!(llvm::MaximumOp))
+                } else {
+                    (crate::map_target!(llvm::vector_reduce_fminimum), crate::map_target!(llvm::MinimumOp))
+                };
+                let r = cr.llvm_op(intr, &[sel], lt.clone(), &crate::LlvmAttrs { fastmath: Some(fmf), ..Default::default() });
                 match acc {
-                    Some(a) => cr.build(OpData::build(scalar).operands(&[r, a]), lt.clone()),
+                    Some(a) => cr.llvm_op(scalar, &[r, a], lt.clone(), &crate::LlvmAttrs::default()),
                     None => r,
                 }
             }
@@ -448,15 +484,15 @@ impl VectorToLlvm {
         true
     }
 
-    #[convert("vector.shuffle")]
-    fn shuffle<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: VectorOptions<'_>) -> bool {
+    #[convert(vector_hand::Shuffle)]
+    fn shuffle<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: VectorOptions<'_>, _: vector_hand::Shuffle<'a>) -> bool {
         let (t1, t2, rt) = (Self::operand_type(cr, op, 0), Self::operand_type(cr, op, 1), Self::result_type(cr, op));
         let Some(lt) = Self::convert(cr, &rt) else { return false };
         let mask = cr.rw.body.dense_i64(op, "mask");
         let rank = Self::vector(&rt).map_or(0, Self::vrank);
         let (v1, v2) = (operands[0][0], operands[1][0]);
         if rank <= 1 && t1 == t2 {
-            cr.replace_new(op, OpData::build("llvm.shufflevector").operands(&[v1, v2]).with("mask", Attribute::dense_i32(&mask)), &[lt]);
+            cr.replace_by(op, llvm::ShuffleVectorOp { v1, v2, mask: Attribute::dense_i32(&mask), v1_ty: cr.ty(v1), res: lt, ..Default::default() });
             return true;
         }
         let v1_dim = Self::vector(&t1).and_then(|s| s.shape.as_ref()?.first().map(Self::dim)).unwrap_or(1);
@@ -489,8 +525,8 @@ impl VectorToLlvm {
         }
     }
 
-    #[convert("vector.extract")]
-    fn extract<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: VectorOptions<'_>) -> bool {
+    #[convert(vector::ExtractOp)]
+    fn extract<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: VectorOptions<'_>, _: vector::ExtractOp<'a>) -> bool {
         let rt = Self::result_type(cr, op);
         if Self::convert(cr, &rt).is_none() {
             return false;
@@ -517,15 +553,15 @@ impl VectorToLlvm {
                 Some(s) => (*s.elem).clone(),
                 None => return false,
             };
-            x = cr.build(OpData::build("llvm.extractelement").operands(&[x, idx]), et);
+            x = cr.emit(llvm::ExtractElementOp { vector: x, position: idx, vector_ty: cr.ty(x), position_ty: cr.ty(idx), res: et, ..Default::default() });
         }
         let _ = o;
         cr.replace(op, vec![vec![x]]);
         true
     }
 
-    #[convert("vector.insert")]
-    fn insert<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: VectorOptions<'_>) -> bool {
+    #[convert(vector::InsertOp)]
+    fn insert<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: VectorOptions<'_>, _: vector::InsertOp<'a>) -> bool {
         let dt = Self::operand_type(cr, op, 1);
         let Some(lt) = Self::convert(cr, &dt) else { return false };
         let rank = Self::vector(&dt).map_or(0, Self::vrank);
@@ -546,7 +582,7 @@ impl VectorToLlvm {
             }
             let idx = Self::position_value(cr, scalar_pos.expect("innermost"));
             let ty = cr.rw.body[agg].ty.clone();
-            agg = cr.build(OpData::build("llvm.insertelement").operands(&[agg, value, idx]), ty);
+            agg = cr.emit(llvm::InsertElementOp { vector: agg, value, position: idx, value_ty: cr.ty(value), position_ty: cr.ty(idx), res: ty, ..Default::default() });
         }
         let mut result = agg;
         if nested {
@@ -557,32 +593,31 @@ impl VectorToLlvm {
         true
     }
 
-    #[convert("vector.fma")]
-    fn fma<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: VectorOptions<'_>) -> bool {
+    #[convert(vector::FMAOp)]
+    fn fma<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: VectorOptions<'_>, _: vector::FMAOp<'a>) -> bool {
         let rt = Self::result_type(cr, op);
         if Self::vector(&rt).is_none_or(|s| Self::vrank(s) > 1) {
             return false;
         }
         let ty = cr.rw.body[operands[0][0]].ty.clone();
-        let d = OpData::build("llvm.intr.fmuladd").operands(&[operands[0][0], operands[1][0], operands[2][0]]);
-        cr.replace_new(op, d, &[ty]);
+        cr.replace_by(op, llvm::FMulAddOp { a: operands[0][0], b: operands[1][0], c: operands[2][0], res: ty, ..Default::default() });
         true
     }
 
-    #[convert("vector.scalable.insert")]
-    fn scalable_insert<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: VectorOptions<'_>) -> bool {
-        let Some(pos) = cr.rw.body[op].get("pos").and_then(|a| M::int(&a)) else { return false };
+    #[convert(vector::ScalableInsertOp)]
+    fn scalable_insert<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: VectorOptions<'_>, insert: vector::ScalableInsertOp<'a>) -> bool {
+        let Some(pos) = M::int(&insert.pos) else { return false };
         let ty = cr.rw.body[operands[1][0]].ty.clone();
-        cr.replace_new(op, OpData::build("llvm.intr.vector.insert").operands(&[operands[1][0], operands[0][0]]).with("pos", Attribute::i64(pos)), &[ty]);
+        cr.replace_by(op, llvm::vector_insert { dstvec: operands[1][0], srcvec: operands[0][0], pos: Attribute::i64(pos), srcvec_ty: cr.ty(operands[0][0]), res: ty, ..Default::default() });
         true
     }
 
-    #[convert("vector.scalable.extract")]
-    fn scalable_extract<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: VectorOptions<'_>) -> bool {
-        let Some(pos) = cr.rw.body[op].get("pos").and_then(|a| M::int(&a)) else { return false };
+    #[convert(vector::ScalableExtractOp)]
+    fn scalable_extract<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: VectorOptions<'_>, extract: vector::ScalableExtractOp<'a>) -> bool {
+        let Some(pos) = M::int(&extract.pos) else { return false };
         let rt = Self::result_type(cr, op);
         let Some(lt) = Self::convert(cr, &rt) else { return false };
-        cr.replace_new(op, OpData::build("llvm.intr.vector.extract").operands(&[operands[0][0]]).with("pos", Attribute::i64(pos)), &[lt]);
+        cr.replace_by(op, llvm::vector_extract { srcvec: operands[0][0], pos: Attribute::i64(pos), srcvec_ty: cr.ty(operands[0][0]), res: lt, ..Default::default() });
         true
     }
 
@@ -603,8 +638,8 @@ impl VectorToLlvm {
         Some(strides)
     }
 
-    #[convert("vector.type_cast")]
-    fn type_cast<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: VectorOptions<'_>) -> bool {
+    #[convert(vector::TypeCastOp)]
+    fn type_cast<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: VectorOptions<'_>, _: vector::TypeCastOp<'a>) -> bool {
         let (Some(src), Some(dst)) = (M::operand_memref(cr, op, 0), M::result_memref(cr, op)) else { return false };
         if src.dims().unwrap_or_default().contains(&Dim::DYNAMIC) || dst.dims().unwrap_or_default().contains(&Dim::DYNAMIC) || src.shape.is_none() || dst.shape.is_none() {
             return false;
@@ -639,8 +674,8 @@ impl VectorToLlvm {
         true
     }
 
-    #[convert("vector.create_mask", untyped)]
-    fn create_mask<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: VectorOptions<'_>) -> bool {
+    #[convert(vector::CreateMaskOp, untyped)]
+    fn create_mask<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: VectorOptions<'_>, _: vector::CreateMaskOp<'a>) -> bool {
         let rt = Self::result_type(cr, op);
         let Some(s) = Self::vector(&rt).cloned() else { return false };
         if Self::vrank(&s) != 1 || !Self::scalable(&s) {
@@ -649,26 +684,25 @@ impl VectorToLlvm {
         let it = Type::int(if o.force_32bit_indices { 32 } else { 64 });
         let d = s.shape.as_ref().expect("rank 1")[0].clone();
         let vt = Type::Shaped(alloc::boxed::Box::new(Shaped { kind: ShapedKind::Vector, shape: Some(vec![d]), elem: it.clone().into(), extras: Vec::new() }));
-        let indices = cr.build(OpData::build("llvm.intr.stepvector"), vt.clone());
+        let indices = cr.emit(llvm::StepVectorOp { res: vt.clone(), ..Default::default() });
         let bound = operands[0][0];
         let bound = if o.force_32bit_indices {
-            let max = cr.build(OpData::build("arith.constant").with("value", Attribute::index((i32::MAX).into())), Type::Index);
+            let max = cr.emit(arith::Constant { value: Attribute::index((i32::MAX).into()), result: Type::Index, ..Default::default() });
             let bt = cr.rw.body[bound].ty.clone();
-            cr.build(OpData::build("arith.minsi").operands(&[bound, max]), bt)
+            cr.emit(arith::MinSI { lhs: bound, rhs: max, result: bt, ..Default::default() })
         } else {
             bound
         };
         let bt = cr.rw.body[bound].ty.clone();
         let bound = match (bt.bit_width(), &bt) {
-            (_, Type::Index) => cr.build(OpData::build("arith.index_cast").operands(&[bound]), it.clone()),
-            (Some(w), _) if w > it.bit_width().unwrap_or(64) => cr.build(OpData::build("arith.trunci").operands(&[bound]), it.clone()),
-            (Some(w), _) if w < it.bit_width().unwrap_or(64) => cr.build(OpData::build("arith.extsi").operands(&[bound]), it.clone()),
+            (_, Type::Index) => cr.emit(arith::IndexCast { input: bound, in_ty: cr.ty(bound), out: it.clone(), ..Default::default() }),
+            (Some(w), _) if w > it.bit_width().unwrap_or(64) => cr.emit(arith::TruncI { input: bound, in_ty: cr.ty(bound), out: it.clone(), ..Default::default() }),
+            (Some(w), _) if w < it.bit_width().unwrap_or(64) => cr.emit(arith::ExtSI { input: bound, in_ty: cr.ty(bound), out: it.clone(), ..Default::default() }),
             _ => bound,
         };
-        let bounds = cr.build(OpData::build("vector.broadcast").operands(&[bound]), vt);
-        let cmp = OpData::build("arith.cmpi").operands(&[indices, bounds]).with("predicate", Attribute::i64(2));
+        let bounds = cr.emit(vector::BroadcastOp { source: bound, source_ty: cr.ty(bound), vector: vt, ..Default::default() });
         let mt = Type::Shaped(alloc::boxed::Box::new(Shaped { elem: Type::int(1).into(), ..s.clone() }));
-        let c = cr.build(cmp, mt);
+        let c = cr.emit(arith::CmpI { predicate: arith::CmpIPredicate::try_from((2) as i64).expect("case"), lhs: indices, rhs: bounds, ty: cr.ty(indices), result: mt, ..Default::default() });
         cr.replace(op, vec![vec![c]]);
         true
     }
@@ -680,8 +714,8 @@ impl VectorToLlvm {
         Some(())
     }
 
-    #[convert("vector.print")]
-    fn print<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: VectorOptions<'_>) -> bool {
+    #[convert(vector::PrintOp)]
+    fn print<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: VectorOptions<'_>, print: vector::PrintOp<'a>) -> bool {
         let Some(module) = cr.module_of(op) else { return false };
         if let Some(src) = operands.first().map(|v| v[0]) {
             let pt = Self::operand_type(cr, op, 0);
@@ -692,11 +726,11 @@ impl VectorToLlvm {
                 return false;
             }
         }
-        let punct = match cr.rw.body[op].get("punctuation") {
+        let punct = match &print.punctuation {
             Some(Attribute::Extended { ext, .. }) => String::from(ext.inner().unwrap_or("")),
             _ => String::from("newline"),
         };
-        if let Some(Attribute::Str { lit, .. }) = cr.rw.body[op].get("stringLiteral") {
+        if let Some(Attribute::Str { lit, .. }) = &print.string_literal {
             let bytes = crate::unescape(&lit);
             if cr.print_str_call(module, "vector_print_str", &bytes, "printString", o.counter).is_none() {
                 return false;
@@ -719,22 +753,27 @@ impl VectorToLlvm {
     fn print_scalar<'a>(cr: &mut Cr<'_, 'a, '_>, module: OpId, pt: &Type<'_>, value: ValueId) -> Option<()> {
         Self::convert(cr, &Type::owned(pt))?;
         let i64t = Type::int(64);
-        let (name, conv): (&str, Option<(&str, Type)>) = match pt {
+        // The cast to the runtime's parameter type, as (input, input type, result type) -> op
+        type Cast<'a> = fn(ValueId, Type<'a>, Type<'a>) -> alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>;
+        let bitcast: Cast<'a> = |arg, arg_ty, res| alloc::boxed::Box::new(llvm::BitcastOp { arg, arg_ty, res, ..Default::default() });
+        let extui: Cast<'a> = |input, in_ty, out| alloc::boxed::Box::new(arith::ExtUI { input, in_ty, out, ..Default::default() });
+        let extsi: Cast<'a> = |input, in_ty, out| alloc::boxed::Box::new(arith::ExtSI { input, in_ty, out, ..Default::default() });
+        let (name, conv): (&str, Option<(Cast<'a>, Type)>) = match pt {
             Type::Float(FloatKind::F32) => ("printF32", None),
             Type::Float(FloatKind::F64) => ("printF64", None),
-            Type::Float(FloatKind::F16) => ("printF16", Some(("llvm.bitcast", Type::int(16)))),
-            Type::Float(FloatKind::BF16) => ("printBF16", Some(("llvm.bitcast", Type::int(16)))),
+            Type::Float(FloatKind::F16) => ("printF16", Some((bitcast, Type::int(16)))),
+            Type::Float(FloatKind::BF16) => ("printBF16", Some((bitcast, Type::int(16)))),
             Type::Index => ("printU64", None),
             Type::Integer { width, signedness } => {
                 if *width > 64 {
                     return None;
                 }
                 if *signedness == mlirformat::Signedness::Unsigned {
-                    ("printU64", (*width < 64).then(|| ("arith.extui", i64t.clone())))
+                    ("printU64", (*width < 64).then(|| (extui, i64t.clone())))
                 } else if *width == 1 {
-                    ("printI64", Some(("arith.extui", i64t.clone())))
+                    ("printI64", Some((extui, i64t.clone())))
                 } else {
-                    ("printI64", (*width < 64).then(|| ("arith.extsi", i64t.clone())))
+                    ("printI64", (*width < 64).then(|| (extsi, i64t.clone())))
                 }
             }
             _ => return None,
@@ -747,15 +786,18 @@ impl VectorToLlvm {
         };
         cr.llvm_func(module, name, vec![param], LlvmType::void(), false)?;
         let v = match conv {
-            Some((op, t)) => cr.build(OpData::build(op).operands(&[value]), t),
+            Some((cast, t)) => {
+                let in_ty = cr.ty(value);
+                cr.emit_box(cast(value, in_ty, t))
+            }
             None => value,
         };
         cr.llvm_call(name, &[v], &[]);
         Some(())
     }
 
-    #[convert("vector.broadcast")]
-    fn broadcast<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: VectorOptions<'_>) -> bool {
+    #[convert(vector::BroadcastOp)]
+    fn broadcast<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: VectorOptions<'_>, _: vector::BroadcastOp<'a>) -> bool {
         let st = Self::operand_type(cr, op, 0);
         if Self::vector(&st).is_some() {
             return false;
@@ -769,13 +811,13 @@ impl VectorToLlvm {
         if shape.len() <= 1 {
             let poison = cr.poison(lt.clone());
             let zero = zero_i32(cr);
-            let v = cr.build(OpData::build("llvm.insertelement").operands(&[poison, src, zero]), lt.clone());
+            let v = cr.emit(llvm::InsertElementOp { vector: poison, value: src, position: zero, value_ty: cr.ty(src), position_ty: cr.ty(zero), res: lt.clone(), ..Default::default() });
             if shape.is_empty() {
                 cr.replace(op, vec![vec![v]]);
                 return true;
             }
             let width = Self::dim(&shape[0]);
-            let r = if width == 1 { v } else { cr.build(OpData::build("llvm.shufflevector").operands(&[v, poison]).with("mask", Attribute::dense_i32(&vec![0; width as usize])), lt.clone()) };
+            let r = if width == 1 { v } else { cr.emit(llvm::ShuffleVectorOp { v1: v, v2: poison, mask: Attribute::dense_i32(&vec![0; width as usize]), v1_ty: cr.ty(v), res: lt.clone(), ..Default::default() }) };
             cr.replace(op, vec![vec![r]]);
             return true;
         }
@@ -789,9 +831,9 @@ impl VectorToLlvm {
         let mut desc = cr.poison(lt);
         let vdesc = cr.poison(one_d.clone());
         let zero = zero_i32(cr);
-        let mut v = cr.build(OpData::build("llvm.insertelement").operands(&[vdesc, src, zero]), one_d.clone());
+        let mut v = cr.emit(llvm::InsertElementOp { vector: vdesc, value: src, position: zero, value_ty: cr.ty(src), position_ty: cr.ty(zero), res: one_d.clone(), ..Default::default() });
         let width = Self::dim(shape.last().expect("rank > 1"));
-        v = cr.build(OpData::build("llvm.shufflevector").operands(&[v, v]).with("mask", Attribute::dense_i32(&vec![0; width as usize])), one_d);
+        v = cr.emit(llvm::ShuffleVectorOp { v1: v, v2: v, mask: Attribute::dense_i32(&vec![0; width as usize]), v1_ty: cr.ty(v), res: one_d, ..Default::default() });
         let mut pos = vec![0i64; sizes.len()];
         'outer: loop {
             desc = cr.insert_value(desc, v, &pos);
@@ -808,8 +850,8 @@ impl VectorToLlvm {
         true
     }
 
-    #[convert("vector.interleave")]
-    fn interleave<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: VectorOptions<'_>) -> bool {
+    #[convert(vector::InterleaveOp)]
+    fn interleave<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: VectorOptions<'_>, _: vector::InterleaveOp<'a>) -> bool {
         let rt = Self::result_type(cr, op);
         let Some(rs) = Self::vector(&rt).cloned() else { return false };
         if Self::vrank(&rs) != 1 {
@@ -818,17 +860,17 @@ impl VectorToLlvm {
         let Some(lt) = Self::convert(cr, &rt) else { return false };
         let (l, r) = (operands[0][0], operands[1][0]);
         if Self::scalable(&rs) {
-            cr.replace_new(op, OpData::build("llvm.intr.vector.interleave2").operands(&[l, r]), &[lt]);
+            cr.replace_by(op, llvm::vector_interleave2 { vec1: l, vec2: r, vec1_ty: cr.ty(l), res: lt, ..Default::default() });
             return true;
         }
         let n = Self::dim(&rs.shape.as_ref().expect("rank 1")[0]);
         let mask: Vec<i64> = (0..n / 2).flat_map(|i| [i, n / 2 + i]).collect();
-        cr.replace_new(op, OpData::build("llvm.shufflevector").operands(&[l, r]).with("mask", Attribute::dense_i32(&mask)), &[lt]);
+        cr.replace_by(op, llvm::ShuffleVectorOp { v1: l, v2: r, mask: Attribute::dense_i32(&mask), v1_ty: cr.ty(l), res: lt, ..Default::default() });
         true
     }
 
-    #[convert("vector.deinterleave")]
-    fn deinterleave<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: VectorOptions<'_>) -> bool {
+    #[convert(vector::DeinterleaveOp)]
+    fn deinterleave<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: VectorOptions<'_>, _: vector::DeinterleaveOp<'a>) -> bool {
         let rt = Self::result_type(cr, op);
         let st = Self::operand_type(cr, op, 0);
         let Some(rs) = Self::vector(&rt).cloned() else { return false };
@@ -839,7 +881,7 @@ impl VectorToLlvm {
         let src = operands[0][0];
         if Self::scalable(&rs) {
             let packed = LlvmType::literal(vec![lt.clone(), lt]);
-            let i = cr.build(OpData::build("llvm.intr.vector.deinterleave2").operands(&[src]), packed);
+            let i = cr.emit(llvm::vector_deinterleave2 { vec: src, vec_ty: cr.ty(src), res: packed, ..Default::default() });
             let even = cr.extract(i, &[0]);
             let odd = cr.extract(i, &[1]);
             cr.replace(op, vec![vec![even], vec![odd]]);
@@ -849,14 +891,14 @@ impl VectorToLlvm {
         let even: Vec<i64> = (0..n).filter(|i| i % 2 == 0).collect();
         let odd: Vec<i64> = (0..n).filter(|i| i % 2 == 1).collect();
         let poison = cr.poison(st);
-        let e = cr.build(OpData::build("llvm.shufflevector").operands(&[src, poison]).with("mask", Attribute::dense_i32(&even)), lt.clone());
-        let o = cr.build(OpData::build("llvm.shufflevector").operands(&[src, poison]).with("mask", Attribute::dense_i32(&odd)), lt);
+        let e = cr.emit(llvm::ShuffleVectorOp { v1: src, v2: poison, mask: Attribute::dense_i32(&even), v1_ty: cr.ty(src), res: lt.clone(), ..Default::default() });
+        let o = cr.emit(llvm::ShuffleVectorOp { v1: src, v2: poison, mask: Attribute::dense_i32(&odd), v1_ty: cr.ty(src), res: lt, ..Default::default() });
         cr.replace(op, vec![vec![e], vec![o]]);
         true
     }
 
-    #[convert("vector.from_elements")]
-    fn from_elements<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: VectorOptions<'_>) -> bool {
+    #[convert(vector::FromElementsOp)]
+    fn from_elements<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: VectorOptions<'_>, _: vector::FromElementsOp<'a>) -> bool {
         let rt = Self::result_type(cr, op);
         if Self::vector(&rt).is_none_or(|s| Self::vrank(s) > 1) {
             return false;
@@ -865,14 +907,14 @@ impl VectorToLlvm {
         let mut r = cr.poison(lt.clone());
         for (i, v) in operands.iter().flatten().enumerate() {
             let c = Self::i_const(cr, i as i64, o.llvm.index(), o.llvm.index());
-            r = cr.build(OpData::build("llvm.insertelement").operands(&[r, *v, c]), lt.clone());
+            r = cr.emit(llvm::InsertElementOp { vector: r, value: *v, position: c, value_ty: cr.ty(*v), position_ty: cr.ty(c), res: lt.clone(), ..Default::default() });
         }
         cr.replace(op, vec![vec![r]]);
         true
     }
 
-    #[convert("vector.to_elements")]
-    fn to_elements<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: VectorOptions<'_>) -> bool {
+    #[convert(vector::ToElementsOp)]
+    fn to_elements<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: VectorOptions<'_>, _: vector::ToElementsOp<'a>) -> bool {
         let src = operands[0][0];
         let mut results = Vec::new();
         for (i, r) in cr.rw.body[op].results.clone().into_iter().enumerate() {
@@ -883,23 +925,23 @@ impl VectorToLlvm {
             let c = Self::i_const(cr, i as i64, o.llvm.index(), o.llvm.index());
             let rt = cr.rw.body[r].ty.clone();
             let Some(lt) = Self::convert(cr, &rt) else { return false };
-            results.push(vec![cr.build(OpData::build("llvm.extractelement").operands(&[src, c]), lt)]);
+            results.push(vec![cr.emit(llvm::ExtractElementOp { vector: src, position: c, vector_ty: cr.ty(src), position_ty: cr.ty(c), res: lt, ..Default::default() })]);
         }
         cr.replace(op, results);
         true
     }
 
-    #[convert("vector.step")]
-    fn step<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: VectorOptions<'_>) -> bool {
+    #[convert(vector::StepOp)]
+    fn step<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: VectorOptions<'_>, _: vector::StepOp<'a>) -> bool {
         let rt = Self::result_type(cr, op);
         let Some(lt) = Self::convert(cr, &rt) else { return false };
-        cr.replace_new(op, OpData::build("llvm.intr.stepvector"), &[lt]);
+        cr.replace_by(op, llvm::StepVectorOp { res: lt, ..Default::default() });
         true
     }
 
-    #[convert("vector.vscale")]
-    fn vscale<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], o: VectorOptions<'_>) -> bool {
-        cr.replace_new(op, OpData::build("llvm.intr.vscale"), &[o.llvm.index()]);
+    #[convert(vector::VectorScaleOp)]
+    fn vscale<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], o: VectorOptions<'_>, _: vector::VectorScaleOp<'a>) -> bool {
+        cr.replace_by(op, llvm::vscale { res: o.llvm.index(), ..Default::default() });
         true
     }
 }

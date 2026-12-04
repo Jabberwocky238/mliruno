@@ -1282,7 +1282,6 @@ pub const AGX_ITEMS: &[Item] = &[
 
 /// `agx.border`: Mesa's Border.
 #[mlirformat::mlir::op("agx.border", format = "attr-dict")]
-#[derive(Default)]
 pub struct Border {
     pub channel_0: Option<crate::dialects::image::Fill>,
     pub channel_1: Option<crate::dialects::image::Fill>,
@@ -1292,7 +1291,6 @@ pub struct Border {
 
 /// `agx.cdm_barrier`: Mesa's CDM Barrier.
 #[mlirformat::mlir::op("agx.cdm_barrier", format = "attr-dict")]
-#[derive(Default)]
 pub struct CdmBarrier {
     pub unk_0: Option<bool>,
     pub unk_1: Option<bool>,
@@ -1322,7 +1320,6 @@ pub struct CdmBarrier {
 
 /// `agx.cdm_global_size`: Mesa's CDM Global size.
 #[mlirformat::mlir::op("agx.cdm_global_size", format = "attr-dict")]
-#[derive(Default)]
 pub struct CdmGlobalSize {
     pub x: Option<crate::dialects::image::Fill>,
     pub y: Option<crate::dialects::image::Fill>,
@@ -1331,7 +1328,6 @@ pub struct CdmGlobalSize {
 
 /// `agx.cdm_indirect`: Mesa's CDM Indirect.
 #[mlirformat::mlir::op("agx.cdm_indirect", format = "attr-dict")]
-#[derive(Default)]
 pub struct CdmIndirect {
     pub address_hi: Option<crate::dialects::image::Fill>,
     pub address_lo: Option<crate::dialects::image::Fill>,
@@ -1339,7 +1335,6 @@ pub struct CdmIndirect {
 
 /// `agx.cdm_launch_word_0`: Mesa's CDM Launch Word 0.
 #[mlirformat::mlir::op("agx.cdm_launch_word_0", format = "attr-dict")]
-#[derive(Default)]
 pub struct CdmLaunchWord0 {
     pub uniform_register_count: Option<crate::dialects::image::Fill>,
     pub texture_state_register_count: Option<crate::dialects::image::Fill>,
@@ -1350,14 +1345,12 @@ pub struct CdmLaunchWord0 {
 
 /// `agx.cdm_launch_word_1`: Mesa's CDM Launch Word 1.
 #[mlirformat::mlir::op("agx.cdm_launch_word_1", format = "attr-dict")]
-#[derive(Default)]
 pub struct CdmLaunchWord1 {
     pub pipeline: Option<crate::dialects::image::Fill>,
 }
 
 /// `agx.cdm_local_size`: Mesa's CDM Local size.
 #[mlirformat::mlir::op("agx.cdm_local_size", format = "attr-dict")]
-#[derive(Default)]
 pub struct CdmLocalSize {
     pub x: Option<crate::dialects::image::Fill>,
     pub y: Option<crate::dialects::image::Fill>,
@@ -1366,7 +1359,6 @@ pub struct CdmLocalSize {
 
 /// `agx.cdm_stream_link`: Mesa's CDM Stream Link.
 #[mlirformat::mlir::op("agx.cdm_stream_link", format = "attr-dict")]
-#[derive(Default)]
 pub struct CdmStreamLink {
     pub target_hi: Option<crate::dialects::image::Fill>,
     pub with_return: Option<bool>,
@@ -1375,25 +1367,21 @@ pub struct CdmStreamLink {
 
 /// `agx.cdm_stream_return`: Mesa's CDM Stream Return.
 #[mlirformat::mlir::op("agx.cdm_stream_return", format = "attr-dict")]
-#[derive(Default)]
 pub struct CdmStreamReturn {
 }
 
 /// `agx.cdm_stream_terminate`: Mesa's CDM Stream Terminate.
 #[mlirformat::mlir::op("agx.cdm_stream_terminate", format = "attr-dict")]
-#[derive(Default)]
 pub struct CdmStreamTerminate {
 }
 
 /// `agx.cdm_unk_g14x`: Mesa's CDM Unk G14X.
 #[mlirformat::mlir::op("agx.cdm_unk_g14x", format = "attr-dict")]
-#[derive(Default)]
 pub struct CdmUnkG14x {
 }
 
 /// `agx.cf_binding`: Mesa's CF binding.
 #[mlirformat::mlir::op("agx.cf_binding", format = "attr-dict")]
-#[derive(Default)]
 pub struct CfBinding {
     pub components: Option<crate::dialects::image::Fill>,
     pub shade_model: Option<crate::dialects::image::Fill>,
@@ -1404,7 +1392,6 @@ pub struct CfBinding {
 
 /// `agx.cf_binding_header`: Mesa's CF binding header.
 #[mlirformat::mlir::op("agx.cf_binding_header", format = "attr-dict")]
-#[derive(Default)]
 pub struct CfBindingHeader {
     pub number_of_32_bit_slots: Option<crate::dialects::image::Fill>,
     pub number_of_coefficient_registers: Option<crate::dialects::image::Fill>,
@@ -1412,7 +1399,6 @@ pub struct CfBindingHeader {
 
 /// `agx.counts`: Mesa's Counts.
 #[mlirformat::mlir::op("agx.counts", format = "attr-dict")]
-#[derive(Default)]
 pub struct Counts {
     pub unknown_0: Option<crate::dialects::image::Fill>,
     pub uniform_register_count: Option<crate::dialects::image::Fill>,
@@ -1425,7 +1411,6 @@ pub struct Counts {
 
 /// `agx.cr_isp_zls_pixels`: Mesa's CR ISP ZLS Pixels.
 #[mlirformat::mlir::op("agx.cr_isp_zls_pixels", format = "attr-dict")]
-#[derive(Default)]
 pub struct CrIspZlsPixels {
     pub x: Option<crate::dialects::image::Fill>,
     pub y: Option<crate::dialects::image::Fill>,
@@ -1433,7 +1418,6 @@ pub struct CrIspZlsPixels {
 
 /// `agx.cr_ppp_control`: Mesa's CR PPP Control.
 #[mlirformat::mlir::op("agx.cr_ppp_control", format = "attr-dict")]
-#[derive(Default)]
 pub struct CrPppControl {
     pub opengl: Option<bool>,
     pub enable_w_clamp: Option<bool>,
@@ -1443,7 +1427,6 @@ pub struct CrPppControl {
 
 /// `agx.cull`: Mesa's Cull.
 #[mlirformat::mlir::op("agx.cull", format = "attr-dict")]
-#[derive(Default)]
 pub struct Cull {
     pub cull_front: Option<bool>,
     pub cull_back: Option<bool>,
@@ -1457,7 +1440,6 @@ pub struct Cull {
 
 /// `agx.cull_2`: Mesa's Cull 2.
 #[mlirformat::mlir::op("agx.cull_2", format = "attr-dict")]
-#[derive(Default)]
 pub struct Cull2 {
     pub clamp_w: Option<bool>,
     pub draw_clipped_edges: Option<bool>,
@@ -1467,7 +1449,6 @@ pub struct Cull2 {
 
 /// `agx.depth_bias`: Mesa's Depth bias.
 #[mlirformat::mlir::op("agx.depth_bias", format = "attr-dict")]
-#[derive(Default)]
 pub struct DepthBias {
     pub depth_bias: Option<crate::dialects::image::Real>,
     pub slope_scale: Option<crate::dialects::image::Real>,
@@ -1476,7 +1457,6 @@ pub struct DepthBias {
 
 /// `agx.depth_bias_scissor`: Mesa's Depth bias/Scissor.
 #[mlirformat::mlir::op("agx.depth_bias_scissor", format = "attr-dict")]
-#[derive(Default)]
 pub struct DepthBiasScissor {
     pub scissor: Option<crate::dialects::image::Fill>,
     pub depth_bias: Option<crate::dialects::image::Fill>,
@@ -1484,7 +1464,6 @@ pub struct DepthBiasScissor {
 
 /// `agx.fragment_control`: Mesa's Fragment control.
 #[mlirformat::mlir::op("agx.fragment_control", format = "attr-dict")]
-#[derive(Default)]
 pub struct FragmentControl {
     pub visibility_mode: Option<crate::dialects::image::Fill>,
     pub scissor_enable: Option<bool>,
@@ -1499,7 +1478,6 @@ pub struct FragmentControl {
 
 /// `agx.fragment_face`: Mesa's Fragment face.
 #[mlirformat::mlir::op("agx.fragment_face", format = "attr-dict")]
-#[derive(Default)]
 pub struct FragmentFace {
     pub stencil_reference: Option<crate::dialects::image::Fill>,
     pub line_width: Option<crate::dialects::image::Fill>,
@@ -1511,7 +1489,6 @@ pub struct FragmentFace {
 
 /// `agx.fragment_face_2`: Mesa's Fragment face 2.
 #[mlirformat::mlir::op("agx.fragment_face_2", format = "attr-dict")]
-#[derive(Default)]
 pub struct FragmentFace2 {
     pub disable_depth_write: Option<bool>,
     pub conservative_depth: Option<crate::dialects::image::Fill>,
@@ -1521,21 +1498,18 @@ pub struct FragmentFace2 {
 
 /// `agx.fragment_occlusion_query`: Mesa's Fragment occlusion query.
 #[mlirformat::mlir::op("agx.fragment_occlusion_query", format = "attr-dict")]
-#[derive(Default)]
 pub struct FragmentOcclusionQuery {
     pub index: Option<crate::dialects::image::Fill>,
 }
 
 /// `agx.fragment_occlusion_query_2`: Mesa's Fragment occlusion query 2.
 #[mlirformat::mlir::op("agx.fragment_occlusion_query_2", format = "attr-dict")]
-#[derive(Default)]
 pub struct FragmentOcclusionQuery2 {
     pub unknown: Option<crate::dialects::image::Fill>,
 }
 
 /// `agx.fragment_shader_word_0`: Mesa's Fragment Shader Word 0.
 #[mlirformat::mlir::op("agx.fragment_shader_word_0", format = "attr-dict")]
-#[derive(Default)]
 pub struct FragmentShaderWord0 {
     pub unknown_0: Option<crate::dialects::image::Fill>,
     pub uniform_register_count: Option<crate::dialects::image::Fill>,
@@ -1547,7 +1521,6 @@ pub struct FragmentShaderWord0 {
 
 /// `agx.fragment_shader_word_1`: Mesa's Fragment Shader Word 1.
 #[mlirformat::mlir::op("agx.fragment_shader_word_1", format = "attr-dict")]
-#[derive(Default)]
 pub struct FragmentShaderWord1 {
     pub unknown_10: Option<crate::dialects::image::Fill>,
     pub pipeline: Option<crate::dialects::image::Fill>,
@@ -1555,21 +1528,18 @@ pub struct FragmentShaderWord1 {
 
 /// `agx.fragment_shader_word_2`: Mesa's Fragment Shader Word 2.
 #[mlirformat::mlir::op("agx.fragment_shader_word_2", format = "attr-dict")]
-#[derive(Default)]
 pub struct FragmentShaderWord2 {
     pub cf_bindings: Option<crate::dialects::image::Fill>,
 }
 
 /// `agx.fragment_shader_word_3`: Mesa's Fragment Shader Word 3.
 #[mlirformat::mlir::op("agx.fragment_shader_word_3", format = "attr-dict")]
-#[derive(Default)]
 pub struct FragmentShaderWord3 {
     pub unknown: Option<crate::dialects::image::Fill>,
 }
 
 /// `agx.fragment_stencil`: Mesa's Fragment stencil.
 #[mlirformat::mlir::op("agx.fragment_stencil", format = "attr-dict")]
-#[derive(Default)]
 pub struct FragmentStencil {
     pub write_mask: Option<crate::dialects::image::Fill>,
     pub read_mask: Option<crate::dialects::image::Fill>,
@@ -1581,7 +1551,6 @@ pub struct FragmentStencil {
 
 /// `agx.index_list`: Mesa's Index List.
 #[mlirformat::mlir::op("agx.index_list", format = "attr-dict")]
-#[derive(Default)]
 pub struct IndexList {
     pub index_buffer_hi: Option<crate::dialects::image::Fill>,
     pub primitive: Option<crate::dialects::image::Fill>,
@@ -1599,28 +1568,24 @@ pub struct IndexList {
 
 /// `agx.index_list_buffer_lo`: Mesa's Index List: Buffer lo.
 #[mlirformat::mlir::op("agx.index_list_buffer_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct IndexListBufferLo {
     pub buffer_lo: Option<crate::dialects::image::Fill>,
 }
 
 /// `agx.index_list_buffer_size`: Mesa's Index List: Buffer size.
 #[mlirformat::mlir::op("agx.index_list_buffer_size", format = "attr-dict")]
-#[derive(Default)]
 pub struct IndexListBufferSize {
     pub size: Option<crate::dialects::image::Fill>,
 }
 
 /// `agx.index_list_count`: Mesa's Index List: Count.
 #[mlirformat::mlir::op("agx.index_list_count", format = "attr-dict")]
-#[derive(Default)]
 pub struct IndexListCount {
     pub count: Option<crate::dialects::image::Fill>,
 }
 
 /// `agx.index_list_indirect_buffer`: Mesa's Index List: Indirect buffer.
 #[mlirformat::mlir::op("agx.index_list_indirect_buffer", format = "attr-dict")]
-#[derive(Default)]
 pub struct IndexListIndirectBuffer {
     pub address_hi: Option<crate::dialects::image::Fill>,
     pub address_lo: Option<crate::dialects::image::Fill>,
@@ -1628,21 +1593,18 @@ pub struct IndexListIndirectBuffer {
 
 /// `agx.index_list_instances`: Mesa's Index List: Instances.
 #[mlirformat::mlir::op("agx.index_list_instances", format = "attr-dict")]
-#[derive(Default)]
 pub struct IndexListInstances {
     pub count: Option<crate::dialects::image::Fill>,
 }
 
 /// `agx.index_list_start`: Mesa's Index List: Start.
 #[mlirformat::mlir::op("agx.index_list_start", format = "attr-dict")]
-#[derive(Default)]
 pub struct IndexListStart {
     pub start: Option<crate::dialects::image::Fill>,
 }
 
 /// `agx.output_select`: Mesa's Output Select.
 #[mlirformat::mlir::op("agx.output_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct OutputSelect {
     pub clip_distance_plane_0: Option<bool>,
     pub clip_distance_plane_1: Option<bool>,
@@ -1670,20 +1632,17 @@ pub struct OutputSelect {
 
 /// `agx.output_size`: Mesa's Output Size.
 #[mlirformat::mlir::op("agx.output_size", format = "attr-dict")]
-#[derive(Default)]
 pub struct OutputSize {
     pub count: Option<crate::dialects::image::Fill>,
 }
 
 /// `agx.output_unknown`: Mesa's Output Unknown.
 #[mlirformat::mlir::op("agx.output_unknown", format = "attr-dict")]
-#[derive(Default)]
 pub struct OutputUnknown {
 }
 
 /// `agx.pbe`: Mesa's PBE.
 #[mlirformat::mlir::op("agx.pbe", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pbe {
     pub dimension: Option<crate::dialects::image::Fill>,
     pub layout: Option<crate::dialects::image::Fill>,
@@ -1724,7 +1683,6 @@ pub struct Pbe {
 
 /// `agx.ppp_header`: Mesa's PPP Header.
 #[mlirformat::mlir::op("agx.ppp_header", format = "attr-dict")]
-#[derive(Default)]
 pub struct PppHeader {
     pub fragment_control: Option<bool>,
     pub fragment_control_2: Option<bool>,
@@ -1754,7 +1712,6 @@ pub struct PppHeader {
 
 /// `agx.ppp_state`: Mesa's PPP State.
 #[mlirformat::mlir::op("agx.ppp_state", format = "attr-dict")]
-#[derive(Default)]
 pub struct PppState {
     pub pointer_hi: Option<crate::dialects::image::Fill>,
     pub size_words: Option<crate::dialects::image::Fill>,
@@ -1763,7 +1720,6 @@ pub struct PppState {
 
 /// `agx.region_clip`: Mesa's Region clip.
 #[mlirformat::mlir::op("agx.region_clip", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegionClip {
     pub max_x: Option<crate::dialects::image::Fill>,
     pub min_x: Option<crate::dialects::image::Fill>,
@@ -1774,7 +1730,6 @@ pub struct RegionClip {
 
 /// `agx.sampler`: Mesa's Sampler.
 #[mlirformat::mlir::op("agx.sampler", format = "attr-dict")]
-#[derive(Default)]
 pub struct Sampler {
     pub minimum_lod: Option<crate::dialects::image::Real>,
     pub maximum_lod: Option<crate::dialects::image::Real>,
@@ -1794,7 +1749,6 @@ pub struct Sampler {
 
 /// `agx.scissor`: Mesa's Scissor.
 #[mlirformat::mlir::op("agx.scissor", format = "attr-dict")]
-#[derive(Default)]
 pub struct Scissor {
     pub max_x: Option<crate::dialects::image::Fill>,
     pub min_x: Option<crate::dialects::image::Fill>,
@@ -1806,7 +1760,6 @@ pub struct Scissor {
 
 /// `agx.sparse_block`: Mesa's Sparse block.
 #[mlirformat::mlir::op("agx.sparse_block", format = "attr-dict")]
-#[derive(Default)]
 pub struct SparseBlock {
     pub address: Option<crate::dialects::image::Fill>,
     pub unknown: Option<bool>,
@@ -1815,7 +1768,6 @@ pub struct SparseBlock {
 
 /// `agx.texture`: Mesa's Texture.
 #[mlirformat::mlir::op("agx.texture", format = "attr-dict")]
-#[derive(Default)]
 pub struct Texture {
     pub dimension: Option<crate::dialects::image::Fill>,
     pub layout: Option<crate::dialects::image::Fill>,
@@ -1850,7 +1802,6 @@ pub struct Texture {
 
 /// `agx.usc_fragment_properties`: Mesa's USC Fragment Properties.
 #[mlirformat::mlir::op("agx.usc_fragment_properties", format = "attr-dict")]
-#[derive(Default)]
 pub struct UscFragmentProperties {
     pub early_z_testing: Option<bool>,
     pub unk_2: Option<bool>,
@@ -1863,20 +1814,17 @@ pub struct UscFragmentProperties {
 
 /// `agx.usc_no_preshader`: Mesa's USC No Preshader.
 #[mlirformat::mlir::op("agx.usc_no_preshader", format = "attr-dict")]
-#[derive(Default)]
 pub struct UscNoPreshader {
 }
 
 /// `agx.usc_preshader`: Mesa's USC Preshader.
 #[mlirformat::mlir::op("agx.usc_preshader", format = "attr-dict")]
-#[derive(Default)]
 pub struct UscPreshader {
     pub code: Option<crate::dialects::image::Fill>,
 }
 
 /// `agx.usc_registers`: Mesa's USC Registers.
 #[mlirformat::mlir::op("agx.usc_registers", format = "attr-dict")]
-#[derive(Default)]
 pub struct UscRegisters {
     pub register_count: Option<crate::dialects::image::Fill>,
     pub unk_1: Option<bool>,
@@ -1886,7 +1834,6 @@ pub struct UscRegisters {
 
 /// `agx.usc_sampler`: Mesa's USC Sampler.
 #[mlirformat::mlir::op("agx.usc_sampler", format = "attr-dict")]
-#[derive(Default)]
 pub struct UscSampler {
     pub start: Option<crate::dialects::image::Fill>,
     pub count: Option<crate::dialects::image::Fill>,
@@ -1895,7 +1842,6 @@ pub struct UscSampler {
 
 /// `agx.usc_shader`: Mesa's USC Shader.
 #[mlirformat::mlir::op("agx.usc_shader", format = "attr-dict")]
-#[derive(Default)]
 pub struct UscShader {
     pub loads_varyings: Option<bool>,
     pub unk_1: Option<bool>,
@@ -1905,7 +1851,6 @@ pub struct UscShader {
 
 /// `agx.usc_shared`: Mesa's USC Shared.
 #[mlirformat::mlir::op("agx.usc_shared", format = "attr-dict")]
-#[derive(Default)]
 pub struct UscShared {
     pub uses_shared_memory: Option<bool>,
     pub layout: Option<crate::dialects::image::Fill>,
@@ -1916,7 +1861,6 @@ pub struct UscShared {
 
 /// `agx.usc_texture`: Mesa's USC Texture.
 #[mlirformat::mlir::op("agx.usc_texture", format = "attr-dict")]
-#[derive(Default)]
 pub struct UscTexture {
     pub start: Option<crate::dialects::image::Fill>,
     pub count: Option<crate::dialects::image::Fill>,
@@ -1925,7 +1869,6 @@ pub struct UscTexture {
 
 /// `agx.usc_uniform`: Mesa's USC Uniform.
 #[mlirformat::mlir::op("agx.usc_uniform", format = "attr-dict")]
-#[derive(Default)]
 pub struct UscUniform {
     pub start_halfs: Option<crate::dialects::image::Fill>,
     pub size_halfs: Option<crate::dialects::image::Fill>,
@@ -1934,7 +1877,6 @@ pub struct UscUniform {
 
 /// `agx.usc_uniform_high`: Mesa's USC Uniform High.
 #[mlirformat::mlir::op("agx.usc_uniform_high", format = "attr-dict")]
-#[derive(Default)]
 pub struct UscUniformHigh {
     pub start_halfs: Option<crate::dialects::image::Fill>,
     pub size_halfs: Option<crate::dialects::image::Fill>,
@@ -1943,13 +1885,11 @@ pub struct UscUniformHigh {
 
 /// `agx.varying_2`: Mesa's Varying 2.
 #[mlirformat::mlir::op("agx.varying_2", format = "attr-dict")]
-#[derive(Default)]
 pub struct Varying2 {
 }
 
 /// `agx.varying_counts`: Mesa's Varying Counts.
 #[mlirformat::mlir::op("agx.varying_counts", format = "attr-dict")]
-#[derive(Default)]
 pub struct VaryingCounts {
     pub smooth: Option<crate::dialects::image::Fill>,
     pub flat: Option<crate::dialects::image::Fill>,
@@ -1958,7 +1898,6 @@ pub struct VaryingCounts {
 
 /// `agx.vdm_barrier`: Mesa's VDM Barrier.
 #[mlirformat::mlir::op("agx.vdm_barrier", format = "attr-dict")]
-#[derive(Default)]
 pub struct VdmBarrier {
     pub usc_cache_inval: Option<bool>,
     pub unk_4: Option<bool>,
@@ -1974,7 +1913,6 @@ pub struct VdmBarrier {
 
 /// `agx.vdm_state`: Mesa's VDM State.
 #[mlirformat::mlir::op("agx.vdm_state", format = "attr-dict")]
-#[derive(Default)]
 pub struct VdmState {
     pub restart_index_present: Option<bool>,
     pub vertex_shader_word_0_present: Option<bool>,
@@ -1987,14 +1925,12 @@ pub struct VdmState {
 
 /// `agx.vdm_state_restart_index`: Mesa's VDM State Restart Index.
 #[mlirformat::mlir::op("agx.vdm_state_restart_index", format = "attr-dict")]
-#[derive(Default)]
 pub struct VdmStateRestartIndex {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `agx.vdm_state_tessellation`: Mesa's VDM State Tessellation.
 #[mlirformat::mlir::op("agx.vdm_state_tessellation", format = "attr-dict")]
-#[derive(Default)]
 pub struct VdmStateTessellation {
     pub unknown: Option<crate::dialects::image::Fill>,
     pub step_function: Option<crate::dialects::image::Fill>,
@@ -2008,14 +1944,12 @@ pub struct VdmStateTessellation {
 
 /// `agx.vdm_state_tessellation_scale`: Mesa's VDM State Tessellation Scale.
 #[mlirformat::mlir::op("agx.vdm_state_tessellation_scale", format = "attr-dict")]
-#[derive(Default)]
 pub struct VdmStateTessellationScale {
     pub scale: Option<crate::dialects::image::Real>,
 }
 
 /// `agx.vdm_state_vertex_outputs`: Mesa's VDM State Vertex Outputs.
 #[mlirformat::mlir::op("agx.vdm_state_vertex_outputs", format = "attr-dict")]
-#[derive(Default)]
 pub struct VdmStateVertexOutputs {
     pub output_count_1: Option<crate::dialects::image::Fill>,
     pub output_count_2: Option<crate::dialects::image::Fill>,
@@ -2023,7 +1957,6 @@ pub struct VdmStateVertexOutputs {
 
 /// `agx.vdm_state_vertex_shader_word_0`: Mesa's VDM State Vertex Shader Word 0.
 #[mlirformat::mlir::op("agx.vdm_state_vertex_shader_word_0", format = "attr-dict")]
-#[derive(Default)]
 pub struct VdmStateVertexShaderWord0 {
     pub unknown_0: Option<crate::dialects::image::Fill>,
     pub uniform_register_count: Option<crate::dialects::image::Fill>,
@@ -2034,7 +1967,6 @@ pub struct VdmStateVertexShaderWord0 {
 
 /// `agx.vdm_state_vertex_shader_word_1`: Mesa's VDM State Vertex Shader Word 1.
 #[mlirformat::mlir::op("agx.vdm_state_vertex_shader_word_1", format = "attr-dict")]
-#[derive(Default)]
 pub struct VdmStateVertexShaderWord1 {
     pub unknown_10: Option<crate::dialects::image::Fill>,
     pub pipeline: Option<crate::dialects::image::Fill>,
@@ -2042,7 +1974,6 @@ pub struct VdmStateVertexShaderWord1 {
 
 /// `agx.vdm_state_vertex_unknown`: Mesa's VDM State Vertex Unknown.
 #[mlirformat::mlir::op("agx.vdm_state_vertex_unknown", format = "attr-dict")]
-#[derive(Default)]
 pub struct VdmStateVertexUnknown {
     pub flat_shading_control: Option<crate::dialects::image::Fill>,
     pub unknown_4: Option<bool>,
@@ -2052,7 +1983,6 @@ pub struct VdmStateVertexUnknown {
 
 /// `agx.vdm_stream_link`: Mesa's VDM Stream Link.
 #[mlirformat::mlir::op("agx.vdm_stream_link", format = "attr-dict")]
-#[derive(Default)]
 pub struct VdmStreamLink {
     pub target_hi: Option<crate::dialects::image::Fill>,
     pub with_return: Option<bool>,
@@ -2061,13 +1991,11 @@ pub struct VdmStreamLink {
 
 /// `agx.vdm_stream_terminate`: Mesa's VDM Stream Terminate.
 #[mlirformat::mlir::op("agx.vdm_stream_terminate", format = "attr-dict")]
-#[derive(Default)]
 pub struct VdmStreamTerminate {
 }
 
 /// `agx.vdm_tessellate`: Mesa's VDM Tessellate.
 #[mlirformat::mlir::op("agx.vdm_tessellate", format = "attr-dict")]
-#[derive(Default)]
 pub struct VdmTessellate {
     pub factor_buffer_hi: Option<crate::dialects::image::Fill>,
     pub unknown_0: Option<crate::dialects::image::Fill>,
@@ -2085,35 +2013,30 @@ pub struct VdmTessellate {
 
 /// `agx.vdm_tessellate_base_instance`: Mesa's VDM Tessellate: Base instance.
 #[mlirformat::mlir::op("agx.vdm_tessellate_base_instance", format = "attr-dict")]
-#[derive(Default)]
 pub struct VdmTessellateBaseInstance {
     pub base_instance: Option<crate::dialects::image::Fill>,
 }
 
 /// `agx.vdm_tessellate_base_patch`: Mesa's VDM Tessellate: Base patch.
 #[mlirformat::mlir::op("agx.vdm_tessellate_base_patch", format = "attr-dict")]
-#[derive(Default)]
 pub struct VdmTessellateBasePatch {
     pub base_patch: Option<crate::dialects::image::Fill>,
 }
 
 /// `agx.vdm_tessellate_factor_buffer`: Mesa's VDM Tessellate: Factor buffer.
 #[mlirformat::mlir::op("agx.vdm_tessellate_factor_buffer", format = "attr-dict")]
-#[derive(Default)]
 pub struct VdmTessellateFactorBuffer {
     pub factor_buffer_lo: Option<crate::dialects::image::Fill>,
 }
 
 /// `agx.vdm_tessellate_factor_buffer_size`: Mesa's VDM Tessellate: Factor buffer size.
 #[mlirformat::mlir::op("agx.vdm_tessellate_factor_buffer_size", format = "attr-dict")]
-#[derive(Default)]
 pub struct VdmTessellateFactorBufferSize {
     pub size_words: Option<crate::dialects::image::Fill>,
 }
 
 /// `agx.vdm_tessellate_indirect`: Mesa's VDM Tessellate: Indirect.
 #[mlirformat::mlir::op("agx.vdm_tessellate_indirect", format = "attr-dict")]
-#[derive(Default)]
 pub struct VdmTessellateIndirect {
     pub address_hi: Option<crate::dialects::image::Fill>,
     pub address_lo: Option<crate::dialects::image::Fill>,
@@ -2122,28 +2045,24 @@ pub struct VdmTessellateIndirect {
 
 /// `agx.vdm_tessellate_instance_count`: Mesa's VDM Tessellate: Instance count.
 #[mlirformat::mlir::op("agx.vdm_tessellate_instance_count", format = "attr-dict")]
-#[derive(Default)]
 pub struct VdmTessellateInstanceCount {
     pub instance_count: Option<crate::dialects::image::Fill>,
 }
 
 /// `agx.vdm_tessellate_instance_stride`: Mesa's VDM Tessellate: Instance stride.
 #[mlirformat::mlir::op("agx.vdm_tessellate_instance_stride", format = "attr-dict")]
-#[derive(Default)]
 pub struct VdmTessellateInstanceStride {
     pub instance_stride: Option<crate::dialects::image::Fill>,
 }
 
 /// `agx.vdm_tessellate_patch_count`: Mesa's VDM Tessellate: Patch count.
 #[mlirformat::mlir::op("agx.vdm_tessellate_patch_count", format = "attr-dict")]
-#[derive(Default)]
 pub struct VdmTessellatePatchCount {
     pub patch_count: Option<crate::dialects::image::Fill>,
 }
 
 /// `agx.viewport`: Mesa's Viewport.
 #[mlirformat::mlir::op("agx.viewport", format = "attr-dict")]
-#[derive(Default)]
 pub struct Viewport {
     pub translate_x: Option<crate::dialects::image::Real>,
     pub scale_x: Option<crate::dialects::image::Real>,
@@ -2155,20 +2074,17 @@ pub struct Viewport {
 
 /// `agx.viewport_control`: Mesa's Viewport control.
 #[mlirformat::mlir::op("agx.viewport_control", format = "attr-dict")]
-#[derive(Default)]
 pub struct ViewportControl {
 }
 
 /// `agx.w_clamp`: Mesa's W Clamp.
 #[mlirformat::mlir::op("agx.w_clamp", format = "attr-dict")]
-#[derive(Default)]
 pub struct WClamp {
     pub w_clamp: Option<crate::dialects::image::Real>,
 }
 
 /// `agx.zls_control`: Mesa's ZLS Control.
 #[mlirformat::mlir::op("agx.zls_control", format = "attr-dict")]
-#[derive(Default)]
 pub struct ZlsControl {
     pub unknown_0: Option<bool>,
     pub z_load_tiling: Option<crate::dialects::image::Fill>,

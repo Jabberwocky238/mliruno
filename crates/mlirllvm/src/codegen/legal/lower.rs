@@ -8,13 +8,13 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use mlirformat::llvm_types::LlvmType;
-use mlirformat::{Attribute, Error, FloatKind, Str, Type};
+use mlirformat::{llvm, Attribute, Error, FloatKind, NamedAttr, Str, Type};
 
 use super::{ArgAbi, Layout, Legal, Shape, VaList};
 
 #[path = "abi.rs"]
 mod abi;
-use crate::{BlockId, Body, OpData, OpId, RegionId, ValueId};
+use crate::{BlockId, Body, LlvmAttrs, LlvmTarget, OpId, RegionId, ValueId};
 
 type V = ValueId;
 type T = Type<'static>;
@@ -32,6 +32,229 @@ const ULT: i64 = 6;
 /// The most scalars one value may become.
 const MAX_LEAVES: usize = 4096;
 
+/// The first variant whose op struct `$n` is, else `None`
+macro_rules! first_of {
+    ($n:expr; $($t:ty => $v:expr),* $(,)?) => {
+        $(if $n.is::<$t>() { Some($v) } else)* { None }
+    };
+}
+
+/// The binary ops of the input, each as its op struct
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Bin {
+    Add,
+    Sub,
+    Mul,
+    And,
+    Or,
+    Xor,
+    Shl,
+    LShr,
+    AShr,
+    SDiv,
+    UDiv,
+    SRem,
+    URem,
+    FAdd,
+    FSub,
+    FMul,
+    FDiv,
+    FRem,
+}
+
+impl Bin {
+    fn of(n: &crate::OpNode<'_>) -> Option<Self> {
+        first_of!(n;
+            llvm::AddOp => Self::Add, llvm::SubOp => Self::Sub, llvm::MulOp => Self::Mul,
+            llvm::AndOp => Self::And, llvm::OrOp => Self::Or, llvm::XOrOp => Self::Xor,
+            llvm::ShlOp => Self::Shl, llvm::LShrOp => Self::LShr, llvm::AShrOp => Self::AShr,
+            llvm::SDivOp => Self::SDiv, llvm::UDivOp => Self::UDiv, llvm::SRemOp => Self::SRem, llvm::URemOp => Self::URem,
+            llvm::FAddOp => Self::FAdd, llvm::FSubOp => Self::FSub, llvm::FMulOp => Self::FMul, llvm::FDivOp => Self::FDiv, llvm::FRemOp => Self::FRem,
+        )
+    }
+
+    /// The op struct it is made as
+    fn target<'a>(self) -> Result<LlvmTarget<'a>, Error> {
+        Ok(match self {
+            Self::Add => crate::map_target!(llvm::AddOp),
+            Self::Sub => crate::map_target!(llvm::SubOp),
+            Self::Mul => crate::map_target!(llvm::MulOp),
+            Self::And => crate::map_target!(llvm::AndOp),
+            Self::Or => crate::map_target!(llvm::OrOp),
+            Self::Xor => crate::map_target!(llvm::XOrOp),
+            Self::Shl => crate::map_target!(llvm::ShlOp),
+            Self::LShr => crate::map_target!(llvm::LShrOp),
+            Self::AShr => crate::map_target!(llvm::AShrOp),
+            Self::SDiv => crate::map_target!(llvm::SDivOp),
+            Self::UDiv => crate::map_target!(llvm::UDivOp),
+            Self::SRem => crate::map_target!(llvm::SRemOp),
+            Self::URem => crate::map_target!(llvm::URemOp),
+            Self::FAdd => crate::map_target!(llvm::FAddOp),
+            Self::FSub => crate::map_target!(llvm::FSubOp),
+            Self::FMul => crate::map_target!(llvm::FMulOp),
+            Self::FDiv => crate::map_target!(llvm::FDivOp),
+            Self::FRem => return Err(Error("frem is a libcall".into())),
+        })
+    }
+
+    /// The libgcc soft-float routine's stem (`__addsf3`)
+    fn soft(self) -> Option<&'static str> {
+        Some(match self {
+            Self::FAdd => "add",
+            Self::FSub => "sub",
+            Self::FMul => "mul",
+            Self::FDiv => "div",
+            _ => return None,
+        })
+    }
+
+    /// The libgcc routine's stem for an integer of two registers (`__muldi3`)
+    fn wide(self) -> Option<&'static str> {
+        Some(match self {
+            Self::Mul => "mul",
+            Self::SDiv => "div",
+            Self::UDiv => "udiv",
+            Self::SRem => "mod",
+            Self::URem => "umod",
+            Self::Shl => "ashl",
+            Self::LShr => "lshr",
+            Self::AShr => "ashr",
+            _ => return None,
+        })
+    }
+
+    fn shift(self) -> bool {
+        matches!(self, Self::Shl | Self::LShr | Self::AShr)
+    }
+}
+
+/// The casts of the input, each as its op struct
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Cast {
+    ZExt,
+    SExt,
+    Trunc,
+    PtrToInt,
+    IntToPtr,
+    SIToFP,
+    UIToFP,
+    FPToSI,
+    FPToUI,
+    FPExt,
+    FPTrunc,
+}
+
+impl Cast {
+    fn of(n: &crate::OpNode<'_>) -> Option<Self> {
+        first_of!(n;
+            llvm::ZExtOp => Self::ZExt, llvm::SExtOp => Self::SExt, llvm::TruncOp => Self::Trunc,
+            llvm::PtrToIntOp => Self::PtrToInt, llvm::IntToPtrOp => Self::IntToPtr,
+            llvm::SIToFPOp => Self::SIToFP, llvm::UIToFPOp => Self::UIToFP,
+            llvm::FPToSIOp => Self::FPToSI, llvm::FPToUIOp => Self::FPToUI,
+            llvm::FPExtOp => Self::FPExt, llvm::FPTruncOp => Self::FPTrunc,
+        )
+    }
+}
+
+/// What the walk does with an op of the input, read off its op struct
+enum Kind<'a> {
+    Constant(Attribute<'a>),
+    Zero,
+    Bin(Bin),
+    FNeg,
+    ICmp(i64),
+    FCmp(i64),
+    Select,
+    Cast(Cast),
+    Bitcast,
+    Freeze,
+    Load(i64),
+    Store(i64),
+    Gep,
+    Alloca,
+    Call,
+    Intrinsic(String),
+    Return,
+    Br,
+    CondBr(usize, usize),
+    Switch,
+    ExtractValue(Attribute<'a>),
+    InsertValue(Attribute<'a>),
+    ExtractElement,
+    InsertElement,
+    Shuffle(Attribute<'a>),
+    AddressOf(Attribute<'a>),
+    AtomicRmw(i64, i64),
+    CmpXchg(i64, i64),
+    VaArg,
+    Exception,
+    Keep,
+}
+
+impl<'a> Kind<'a> {
+    fn of(n: &crate::OpNode<'a>) -> Self {
+        if let Some(c) = n.typed::<llvm::ConstantOp>() {
+            return Self::Constant(c.value.clone());
+        }
+        if let Some(b) = Bin::of(n) {
+            return Self::Bin(b);
+        }
+        if let Some(c) = Cast::of(n) {
+            return Self::Cast(c);
+        }
+        if let Some(c) = n.typed::<llvm::ICmpOp>() {
+            return Self::ICmp(c.predicate as i64);
+        }
+        if let Some(c) = n.typed::<llvm::FCmpOp>() {
+            return Self::FCmp(c.predicate as i64);
+        }
+        if let Some(l) = n.typed::<llvm::LoadOp>() {
+            return Self::Load(l.ordering.map_or(0, |o| o as i64));
+        }
+        if let Some(st) = n.typed::<llvm::StoreOp>() {
+            return Self::Store(st.ordering.map_or(0, |o| o as i64));
+        }
+        if let Some(i) = n.typed::<llvm::CallIntrinsicOp>() {
+            return Self::Intrinsic(match &i.intrin {
+                Attribute::Str { lit, .. } => String::from(&**lit),
+                a => a.to_string(),
+            });
+        }
+        if let Some(b) = n.typed::<llvm::CondBrOp>() {
+            return Self::CondBr(b.true_dest_operands.len(), b.false_dest_operands.len());
+        }
+        if let Some(e) = n.typed::<llvm::ExtractValueOp>() {
+            return Self::ExtractValue(e.position.clone());
+        }
+        if let Some(e) = n.typed::<llvm::InsertValueOp>() {
+            return Self::InsertValue(e.position.clone());
+        }
+        if let Some(sh) = n.typed::<llvm::ShuffleVectorOp>() {
+            return Self::Shuffle(sh.mask.clone());
+        }
+        if let Some(a) = n.typed::<llvm::AddressOfOp>() {
+            return Self::AddressOf(a.global_name.clone());
+        }
+        if let Some(a) = n.typed::<llvm::AtomicRMWOp>() {
+            return Self::AtomicRmw(a.bin_op as i64, a.ordering as i64);
+        }
+        if let Some(a) = n.typed::<llvm::AtomicCmpXchgOp>() {
+            return Self::CmpXchg(a.success_ordering as i64, a.failure_ordering as i64);
+        }
+        // `ub.poison` is what `remove-dead-values` leaves for a value no one reads
+        first_of!(n;
+            llvm::ZeroOp => Self::Zero, llvm::UndefOp => Self::Zero, llvm::PoisonOp => Self::Zero, mlirformat::ub::PoisonOp => Self::Zero,
+            llvm::FNegOp => Self::FNeg, llvm::SelectOp => Self::Select, llvm::BitcastOp => Self::Bitcast, llvm::FreezeOp => Self::Freeze,
+            llvm::GEPOp => Self::Gep, llvm::AllocaOp => Self::Alloca, llvm::CallOp => Self::Call,
+            llvm::ReturnOp => Self::Return, llvm::BrOp => Self::Br, llvm::SwitchOp => Self::Switch,
+            llvm::ExtractElementOp => Self::ExtractElement, llvm::InsertElementOp => Self::InsertElement,
+            llvm::VaArgOp => Self::VaArg,
+            llvm::InvokeOp => Self::Exception, llvm::LandingpadOp => Self::Exception, llvm::ResumeOp => Self::Exception,
+        )
+        .unwrap_or(Self::Keep)
+    }
+}
+
 pub struct Tr<'x, 'a> {
     body: &'x mut Body<'a>,
     legal: &'x Legal,
@@ -45,6 +268,8 @@ pub struct Tr<'x, 'a> {
     tls: &'x alloc::collections::BTreeSet<String>,
     /// How the function returns (`abi::Ret`).
     ret: abi::Ret,
+    /// Vectors are kept ([`Legal::vectors`]); off while an op works on the lanes.
+    packing: bool,
 }
 
 fn int(w: u32) -> T {
@@ -126,9 +351,10 @@ impl<'x, 'a> Tr<'x, 'a> {
         let region = body[f].regions()[0];
         let old: Vec<BlockId> = body[region].blocks.iter().copied().collect();
         let order = rpo(body, old[0]);
-        let mut tr = Tr { body, legal, layout, map: BTreeMap::new(), blocks: BTreeMap::new(), region, cur: old[0], loc: None, tls, ret: abi::Ret::default() };
-        let arg_attrs = abi::Attrs::list(&tr, f, "arg_attrs");
-        let res_attrs = abi::Attrs::list(&tr, f, "res_attrs");
+        let mut tr = Tr { body, legal, layout, map: BTreeMap::new(), blocks: BTreeMap::new(), region, cur: old[0], loc: None, tls, ret: abi::Ret::default(), packing: legal.vectors };
+        let Some(func) = tr.body[f].typed::<llvm::LLVMFuncOp>() else { return Err(Error("not an llvm.func".into())) };
+        let (arg_attrs, res_attrs) = (abi::Attrs::list(func.arg_attrs.as_ref()), abi::Attrs::list(func.res_attrs.as_ref()));
+        let fty = func.function_type.clone();
         let mut params = Vec::new();
         let mut abis = Vec::new();
         for &b in &order {
@@ -153,7 +379,11 @@ impl<'x, 'a> Tr<'x, 'a> {
                 }
                 let before = tr.body[nb].args.len();
                 let attrs = arg_attrs.get(i).cloned().unwrap_or_default();
-                let p = tr.param(nb, &t, &attrs, i as u32, &mut abis)?;
+                // the ABI's parameters are the lanes
+                let packing = core::mem::replace(&mut tr.packing, false);
+                let p = tr.param(nb, &t, &attrs, i as u32, &mut abis);
+                tr.packing = packing;
+                let p = p?;
                 for k in before..tr.body[nb].args.len() {
                     let lt = tr.body[tr.body[nb].args[k]].ty.owned();
                     words += tr.words(&lt);
@@ -167,11 +397,15 @@ impl<'x, 'a> Tr<'x, 'a> {
         // the parameters made from what the entry receives
         tr.cur = tr.blocks[&old[0]];
         for (a, p) in params {
-            let leaves = tr.entry(p)?;
+            let t = tr.ty(a);
+            let packing = core::mem::replace(&mut tr.packing, false);
+            let leaves = tr.entry(p);
+            tr.packing = packing;
+            let leaves = tr.pack_lanes(&t, &leaves?)?;
             tr.map.insert(a, leaves);
         }
-        if let Some(Attribute::Type(ft)) = tr.body[f].get("function_type")
-            && let Ok(LlvmType::Func { ret, .. }) = LlvmType::try_from(&ft)
+        if let Attribute::Type(ft) = &fty
+            && let Ok(LlvmType::Func { ret, .. }) = LlvmType::try_from(ft)
         {
             let ret: T = (*ret).clone();
             let r = res_attrs.first().cloned().unwrap_or_default();
@@ -196,6 +430,7 @@ impl<'x, 'a> Tr<'x, 'a> {
                 tr.op(op).map_err(|e| Error(format!("{name}: {}", e.0)))?;
             }
         }
+        tr.packing = false;
         let entry = tr.blocks[&old[0]];
         let params: Vec<T> = tr.body[entry].args.iter().map(|&a| tr.body[a].ty.owned()).collect();
         let rets: Vec<T> = match (&tr.ret.ty, tr.ret.sret, tr.ret.ext) {
@@ -211,19 +446,21 @@ impl<'x, 'a> Tr<'x, 'a> {
         }
         let keep: Vec<BlockId> = body[region].blocks.iter().copied().filter(|b| !old.contains(b)).collect();
         body[region].blocks = keep.into();
-        if let Some(Attribute::Type(ft)) = body[f].get("function_type")
-            && let Ok(LlvmType::Func { vararg, .. }) = LlvmType::try_from(&ft)
-        {
-            let ret = match rets.len() {
-                0 => LlvmType::void(),
-                1 => rets[0].clone(),
-                _ => LlvmType::literal(rets),
-            };
-            let ft: T = LlvmType::Func { ret: ret.into(), params, vararg }.into();
-            body[f].set("function_type", Attribute::Type(ft));
+        let vararg = match &fty {
+            Attribute::Type(ft) => matches!(LlvmType::try_from(ft), Ok(LlvmType::Func { vararg: true, .. })),
+            _ => false,
+        };
+        let ret = match rets.len() {
+            0 => LlvmType::void(),
+            1 => rets[0].clone(),
+            _ => LlvmType::literal(rets),
+        };
+        let ft: T = LlvmType::Func { ret: ret.into(), params, vararg }.into();
+        if let Some(func) = body[f].typed_mut::<llvm::LLVMFuncOp>() {
+            func.function_type = Attribute::Type(ft);
+            func.arg_attrs = None;
+            func.res_attrs = None;
         }
-        body[f].remove("arg_attrs");
-        body[f].remove("res_attrs");
         body[f].set("legal.params", Attribute::dense_i64(&abis.iter().map(|a| a.encode()).collect::<Vec<_>>()));
         Ok(())
     }
@@ -231,16 +468,38 @@ impl<'x, 'a> Tr<'x, 'a> {
     // ---- types ----
 
     fn leaves(&self, t: &Type<'_>) -> Result<Vec<(T, u64)>, Error> {
-        Self::leaves_of(self.layout, self.legal, t)
-    }
-
-    fn leaves_of(layout: &Layout, legal: &Legal, t: &Type<'_>) -> Result<Vec<(T, u64)>, Error> {
         let mut out = Vec::new();
-        Self::leaves_at(layout, legal, t, 0, &mut out)?;
+        Self::leaves_at(self.layout, self.legal, self.packing, t, 0, &mut out)?;
         Ok(out)
     }
 
-    fn leaves_at(layout: &Layout, legal: &Legal, t: &Type<'_>, at: u64, out: &mut Vec<(T, u64)>) -> Result<(), Error> {
+    /// The lanes of each piece a vector of `n` elements of `e` is kept as ([`Legal::vectors`]):
+    /// all of them when it is 64 or 128 bits wide, 128 bits' worth when it is a multiple of that.
+    fn chunk(layout: &Layout, n: u64, e: &Type<'_>) -> Option<u64> {
+        let bits = match layout.shape(e).ok()? {
+            Shape::Int(w @ (8 | 16 | 32 | 64)) => u64::from(w),
+            Shape::Float(FloatKind::F32) => 32,
+            Shape::Float(FloatKind::F64) => 64,
+            _ => return None,
+        };
+        match n * bits {
+            64 | 128 if n > 1 => Some(n),
+            w if w > 128 && w % 128 == 0 => Some(128 / bits),
+            _ => None,
+        }
+    }
+
+    /// Whether `t` has a vector that is kept ([`chunk`](Self::chunk)) in it.
+    fn has_packed(&self, t: &Type<'_>) -> bool {
+        match self.layout.shape(t) {
+            Ok(Shape::Vector(n, e)) => Self::chunk(self.layout, n, &e).is_some(),
+            Ok(Shape::Struct(fields, _)) => fields.iter().any(|f| self.has_packed(f)),
+            Ok(Shape::Array(_, e)) => self.has_packed(&e),
+            _ => false,
+        }
+    }
+
+    fn leaves_at(layout: &Layout, legal: &Legal, pack: bool, t: &Type<'_>, at: u64, out: &mut Vec<(T, u64)>) -> Result<(), Error> {
         if out.len() > MAX_LEAVES {
             return Err(Error(format!("a value of type {t} is too large")));
         }
@@ -253,7 +512,7 @@ impl<'x, 'a> Tr<'x, 'a> {
             }
             Shape::Int(w) => return Err(Error(format!("i{w} is wider than two registers"))),
             Shape::Float(FloatKind::F32) if legal.soft_float => out.push((int(32), at)),
-            Shape::Float(FloatKind::F64) if legal.soft_float => Self::leaves_at(layout, legal, &int(64), at, out)?,
+            Shape::Float(FloatKind::F64) if legal.soft_float => Self::leaves_at(layout, legal, pack, &int(64), at, out)?,
             Shape::Float(k @ (FloatKind::F32 | FloatKind::F64)) => out.push((Type::Float(k), at)),
             Shape::Float(k) => return Err(Error(format!("{} is not supported", Type::Float(k)))),
             Shape::Ptr => out.push((ptr(), at)),
@@ -261,19 +520,26 @@ impl<'x, 'a> Tr<'x, 'a> {
             Shape::Struct(fields, packed) => {
                 let offs = layout.offsets(&fields, packed)?;
                 for (f, o) in fields.iter().zip(offs) {
-                    Self::leaves_at(layout, legal, f, at + o, out)?;
+                    Self::leaves_at(layout, legal, pack, f, at + o, out)?;
                 }
             }
             Shape::Array(n, e) => {
                 let s = layout.size(&e)?;
                 for i in 0..n {
-                    Self::leaves_at(layout, legal, &e, at + i * s, out)?;
+                    Self::leaves_at(layout, legal, pack, &e, at + i * s, out)?;
+                }
+            }
+            Shape::Vector(n, e) if pack && let Some(c) = Self::chunk(layout, n, &e) => {
+                let piece = Type::vector(&[c as i64], &[false], e.clone());
+                let s = c * u64::from(layout.bits(&e)?) / 8;
+                for i in 0..n / c {
+                    out.push((piece.clone(), at + i * s));
                 }
             }
             Shape::Vector(n, e) => {
                 let s = u64::from(layout.bits(&e)?).div_ceil(8);
                 for i in 0..n {
-                    Self::leaves_at(layout, legal, &e, at + i * s, out)?;
+                    Self::leaves_at(layout, legal, pack, &e, at + i * s, out)?;
                 }
             }
         }
@@ -327,39 +593,88 @@ impl<'x, 'a> Tr<'x, 'a> {
 
     // ---- building ----
 
-    fn emit(&mut self, name: &'static str, ops: &[V], tys: &[T], attrs: Vec<(&str, Attribute<'a>)>, succ: &[BlockId]) -> OpId {
-        let mut d = OpData::named(name);
-        d.operands = ops.to_vec().into();
-        for (k, v) in attrs {
-            d.set(k, v);
-        }
-        d.loc = self.loc.clone();
-        let d = d.successors(succ);
-        let tys: Vec<Type<'a>> = tys.to_vec();
-        let op = self.body.create(d, &tys);
+    /// Puts `op` at the end of the current block, at the current location
+    fn put(&mut self, op: alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>) -> OpId {
+        let op = self.body.create_op(op);
+        self.body[op].set_loc(self.loc.clone());
         self.body.insert(op, self.cur, None);
         op
     }
 
-    fn v(&mut self, name: &'static str, ops: &[V], t: T, attrs: Vec<(&str, Attribute<'a>)>) -> V {
-        let op = self.emit(name, ops, &[t], attrs, &[]);
+    /// [`put`](Self::put): the op's result
+    fn val(&mut self, op: alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>) -> V {
+        let op = self.put(op);
         self.body[op].results[0]
+    }
+
+    /// The llvm op `to` of `ops`, of type `t`
+    fn llvm(&mut self, to: LlvmTarget<'a>, ops: &[V], t: T) -> V {
+        let op = to.make(self.body, ops, t, &LlvmAttrs::default());
+        self.val(op)
+    }
+
+    /// An `llvm.icmp` or `llvm.fcmp` of `predicate` (its number)
+    fn cmp1(&mut self, float: bool, predicate: i64, lhs: V, rhs: V) -> Result<V, Error> {
+        let lhs_ty = self.ty(lhs);
+        let bad = || Error(format!("compare predicate {predicate}"));
+        Ok(if float {
+            let predicate = llvm::FCmpPredicate::try_from(predicate).map_err(|_| bad())?;
+            self.val(alloc::boxed::Box::new(llvm::FCmpOp { lhs, rhs, predicate, lhs_ty, res: int(1), ..Default::default() }))
+        } else {
+            let predicate = llvm::ICmpPredicate::try_from(predicate).map_err(|_| bad())?;
+            self.val(alloc::boxed::Box::new(llvm::ICmpOp { lhs, rhs, predicate, lhs_ty, res: int(1), ..Default::default() }))
+        })
+    }
+
+    /// An `llvm.getelementptr` of `p` by bytes: the constant ones `raw`, [`DYNAMIC`] where `dynamic` says
+    fn gep_bytes(&mut self, p: V, raw: i64, dynamic: Vec<V>) -> V {
+        let base_ty = self.ty(p);
+        let dynamic_indices_ty = dynamic.iter().map(|d| self.ty(*d)).collect();
+        let gep = llvm::GEPOp { base: p, dynamic_indices: dynamic, raw_constant_indices: dense(&[raw]), elem_type: Attribute::Type(i8t()), base_ty, dynamic_indices_ty, res: ptr(), ..Default::default() };
+        self.val(alloc::boxed::Box::new(gep))
+    }
+
+    pub(super) fn load1(&mut self, addr: V, res: T) -> V {
+        let addr_ty = self.ty(addr);
+        self.val(alloc::boxed::Box::new(llvm::LoadOp { addr, ordering: Some(llvm::AtomicOrdering::NotAtomic), addr_ty, res, ..Default::default() }))
+    }
+
+    pub(super) fn store1(&mut self, value: V, addr: V) {
+        let (value_ty, addr_ty) = (self.ty(value), self.ty(addr));
+        self.put(alloc::boxed::Box::new(llvm::StoreOp { value, addr, ordering: Some(llvm::AtomicOrdering::NotAtomic), value_ty, addr_ty, ..Default::default() }));
+    }
+
+    fn alloca1(&mut self, n: V, elem: T, align: i64) -> V {
+        let array_size_ty = self.ty(n);
+        self.val(alloc::boxed::Box::new(llvm::AllocaOp { array_size: n, alignment: Some(int_attr(align, 64)), elem_type: Attribute::Type(elem), array_size_ty, res: ptr(), ..Default::default() }))
+    }
+
+    fn br(&mut self, dest: BlockId, dest_operands: Vec<V>) {
+        let dest_operands_ty = dest_operands.iter().map(|v| self.ty(*v)).collect();
+        self.put(alloc::boxed::Box::new(llvm::BrOp { dest, dest_operands, dest_operands_ty, ..Default::default() }));
+    }
+
+    fn cond_br1(&mut self, condition: V, true_dest: BlockId, t: Vec<V>, false_dest: BlockId, f: Vec<V>) {
+        let true_dest_operands_ty = t.iter().map(|v| self.ty(*v)).collect();
+        let false_dest_operands_ty = f.iter().map(|v| self.ty(*v)).collect();
+        let br = llvm::CondBrOp { condition, true_dest_operands: t, false_dest_operands: f, true_dest, false_dest, condition_ty: int(1), true_dest_operands_ty, false_dest_operands_ty, ..Default::default() };
+        self.put(alloc::boxed::Box::new(br));
     }
 
     fn cint(&mut self, t: T, v: i128) -> V {
         if matches!(self.shape(&t), Ok(Shape::Ptr)) {
-            return self.v("llvm.mlir.zero", &[], t, vec![]);
+            return self.val(alloc::boxed::Box::new(llvm::ZeroOp { res: t, ..Default::default() }));
         }
         let w = self.width(&t).unwrap_or(64);
         let v = if w >= 128 { v } else { (v << (128 - w)) >> (128 - w) };
         let a = Attribute::integer(v, t.clone());
-        self.v("llvm.mlir.constant", &[], t, vec![("value", a)])
+        self.val(alloc::boxed::Box::new(llvm::ConstantOp { value: a, res: t, ..Default::default() }))
     }
 
     fn cfloat(&mut self, t: T, bits: u64) -> V {
         let lit = if self.width(&t).unwrap_or(64) == 32 { format!("0x{bits:08X}") } else { format!("0x{bits:016X}") };
         let a = Attribute::Float { lit: Str::Owned(lit), ty: Some(t.clone()) };
-        self.v("llvm.mlir.constant", &[], t, vec![("value", a)])
+        self.val(alloc::boxed::Box::new(llvm::ConstantOp { value: a, res: t, ..Default::default() }))
     }
 
     /// The scalars of `t` holding `bits` (an integer's, a float's).
@@ -381,6 +696,7 @@ impl<'x, 'a> Tr<'x, 'a> {
         let mut out = Vec::new();
         for (lt, _) in self.leaves(t)? {
             out.push(match self.shape(&lt)? {
+                Shape::Vector(..) => self.val(alloc::boxed::Box::new(llvm::ZeroOp { res: lt, ..Default::default() })),
                 Shape::Float(_) => self.cfloat(lt, 0),
                 _ => self.cint(lt, 0),
             });
@@ -389,27 +705,23 @@ impl<'x, 'a> Tr<'x, 'a> {
     }
 
     fn call(&mut self, callee: &str, args: &[V], rets: &[T]) -> Vec<V> {
-        let attrs = vec![
-            ("callee", Attribute::SymbolRef(vec![Str::Owned(String::from(callee))])),
-            ("operandSegmentSizes", dense(&[args.len() as i64, 0])),
-            ("op_bundle_sizes", dense(&[])),
-        ];
-        let op = self.emit("llvm.call", args, rets, attrs, &[]);
+        let arg_tys = args.iter().map(|a| self.ty(*a)).collect();
+        let op = self.put(alloc::boxed::Box::new(crate::call_op(callee, args.to_vec(), arg_tys, rets.to_vec())));
         self.body[op].results.iter().copied().collect()
     }
 
     fn icmp1(&mut self, pred: i64, a: V, b: V) -> V {
-        self.v("llvm.icmp", &[a, b], int(1), vec![("predicate", int_attr(pred, 64))])
+        self.cmp1(false, pred, a, b).expect("an icmp predicate")
     }
 
-    fn op2(&mut self, name: &'static str, a: V, b: V) -> V {
+    fn op2(&mut self, to: LlvmTarget<'a>, a: V, b: V) -> V {
         let t = self.ty(a);
-        self.v(name, &[a, b], t, vec![])
+        self.llvm(to, &[a, b], t)
     }
 
     fn sel1(&mut self, c: V, a: V, b: V) -> V {
         let t = self.ty(a);
-        self.v("llvm.select", &[c, a, b], t, vec![])
+        self.llvm(crate::map_target!(llvm::SelectOp), &[c, a, b], t)
     }
 
     fn sel(&mut self, c: V, a: &[V], b: &[V]) -> Vec<V> {
@@ -421,18 +733,18 @@ impl<'x, 'a> Tr<'x, 'a> {
         if off == 0 {
             return p;
         }
-        self.v("llvm.getelementptr", &[p], ptr(), vec![("elem_type", Attribute::Type(i8t())), ("rawConstantIndices", dense(&[off as i64]))])
+        self.gep_bytes(p, off as i64, Vec::new())
     }
 
     fn at_dyn(&mut self, p: V, off: V) -> V {
-        self.v("llvm.getelementptr", &[p, off], ptr(), vec![("elem_type", Attribute::Type(i8t())), ("rawConstantIndices", dense(&[DYNAMIC]))])
+        self.gep_bytes(p, DYNAMIC, vec![off])
     }
 
     fn load_leaves(&mut self, t: &T, p: V) -> Result<Vec<V>, Error> {
         let mut out = Vec::new();
         for (lt, off) in self.leaves(t)? {
             let q = self.at(p, off);
-            out.push(self.v("llvm.load", &[q], lt, vec![("ordering", int_attr(0, 64))]));
+            out.push(self.load1(q, lt));
         }
         Ok(out)
     }
@@ -440,7 +752,7 @@ impl<'x, 'a> Tr<'x, 'a> {
     fn store_leaves(&mut self, t: &T, vals: &[V], p: V) -> Result<(), Error> {
         for ((_, off), &v) in self.leaves(t)?.into_iter().zip(vals) {
             let q = self.at(p, off);
-            self.emit("llvm.store", &[v, q], &[], vec![("ordering", int_attr(0, 64))], &[]);
+            self.store1(v, q);
         }
         Ok(())
     }
@@ -449,7 +761,7 @@ impl<'x, 'a> Tr<'x, 'a> {
     fn slot(&mut self, bytes: u64, align: u64) -> V {
         let one = self.cint(int(32), 1);
         let ty: T = LlvmType::array(bytes.max(1), i8t());
-        self.v("llvm.alloca", &[one], ptr(), vec![("elem_type", Attribute::Type(ty)), ("alignment", int_attr(align.max(1) as i64, 64))])
+        self.alloca1(one, ty, align.max(1) as i64)
     }
 
     /// The integer `v` of `w` bits at the width of a pointer.
@@ -459,49 +771,300 @@ impl<'x, 'a> Tr<'x, 'a> {
         let xw = self.width(&self.ty(x)).unwrap_or(w);
         match xw.cmp(&p) {
             core::cmp::Ordering::Equal => x,
-            core::cmp::Ordering::Less => self.v("llvm.sext", &[x], int(p), vec![]),
-            core::cmp::Ordering::Greater => self.v("llvm.trunc", &[x], int(p), vec![]),
+            core::cmp::Ordering::Less => self.llvm(crate::map_target!(llvm::SExtOp), &[x], int(p)),
+            core::cmp::Ordering::Greater => self.llvm(crate::map_target!(llvm::TruncOp), &[x], int(p)),
         }
     }
 
     // ---- the ops ----
 
     fn op(&mut self, op: OpId) -> Result<(), Error> {
-        let name = self.body[op].name().to_string();
+        if self.packing {
+            let ins: Vec<V> = self.body[op].operands().iter().copied().collect();
+            let outs: Vec<V> = self.body[op].results.iter().copied().collect();
+            if ins.iter().chain(&outs).any(|&v| self.has_packed(&self.ty(v))) {
+                return match self.vector_op(op, &ins, &outs)? {
+                    true => Ok(()),
+                    false => self.on_lanes(op, &ins, &outs),
+                };
+            }
+        }
+        self.scalar_op(op)
+    }
+
+    /// An op on kept vectors ([`Legal::vectors`]) as the vector ops the backend selects: false
+    /// (nothing built) when it is not one of them.
+    fn vector_op(&mut self, op: OpId, ins: &[V], outs: &[V]) -> Result<bool, Error> {
+        let one = |tr: &Self, v: V| -> Result<bool, Error> {
+            let t = tr.ty(v);
+            let l = tr.leaves(&t)?;
+            Ok(l.len() == 1 && l[0].0 == t)
+        };
+        match Kind::of(&self.body[op]) {
+            // as they are on each piece (a store / load of a value of several, by their offsets)
+            Kind::Zero | Kind::Freeze | Kind::Load(0 | 1) | Kind::Store(0 | 1) | Kind::Br | Kind::CondBr(..) | Kind::ExtractValue(_) | Kind::InsertValue(_) => {
+                self.scalar_op(op)?;
+                Ok(true)
+            }
+            Kind::Constant(value) => {
+                self.vector_constant(outs[0], &value)?;
+                Ok(true)
+            }
+            // on one condition: each piece selected
+            Kind::Select if self.vector(&self.ty(ins[0]))?.is_none() => {
+                self.scalar_op(op)?;
+                Ok(true)
+            }
+            // what NEON computes: no divisions, no shifts by a vector, no product of 64-bit lanes
+            Kind::Bin(bin)
+                if matches!(bin, Bin::Add | Bin::Sub | Bin::And | Bin::Or | Bin::Xor | Bin::FAdd | Bin::FSub | Bin::FMul | Bin::FDiv)
+                    || (bin == Bin::Mul && self.vector(&self.ty(outs[0]))?.is_some_and(|(_, e)| self.width(&e).is_ok_and(|w| w < 64))) =>
+            {
+                let t = self.ty(outs[0]);
+                let (a, b) = (self.get(ins[0])?, self.get(ins[1])?);
+                let to = bin.target()?;
+                let r = a.iter().zip(&b).map(|(&x, &y)| self.op2(to, x, y)).collect();
+                let _ = t;
+                self.set(outs[0], r);
+                Ok(true)
+            }
+            Kind::FNeg => {
+                let a = self.get(ins[0])?;
+                let r = a.iter().map(|&x| {
+                    let t = self.ty(x);
+                    self.llvm(crate::map_target!(llvm::FNegOp), &[x], t)
+                }).collect();
+                self.set(outs[0], r);
+                Ok(true)
+            }
+            // the same bits in one register
+            Kind::Bitcast if one(self, ins[0])? && one(self, outs[0])? && self.width(&self.ty(ins[0]))? == self.width(&self.ty(outs[0]))? => {
+                let a = self.get(ins[0])?[0];
+                let r = self.llvm(crate::map_target!(llvm::BitcastOp), &[a], self.ty(outs[0]));
+                self.set(outs[0], vec![r]);
+                Ok(true)
+            }
+            Kind::ExtractElement if let Some(i) = self.const_of(ins[1]) => {
+                let a = self.get(ins[0])?;
+                let lanes = (self.vector(&self.ty(ins[0]))?.map_or(1, |(n, _)| n) / a.len()) as i128;
+                let piece = a[(i / lanes) as usize];
+                let at = self.cint(int(64), i % lanes);
+                let et = self.ty(outs[0]);
+                let r = self.val(alloc::boxed::Box::new(llvm::ExtractElementOp { vector: piece, position: at, vector_ty: self.ty(piece), position_ty: int(64), res: et, ..Default::default() }));
+                self.set(outs[0], vec![r]);
+                Ok(true)
+            }
+            Kind::InsertElement if let Some(i) = self.const_of(ins[2]) => {
+                let mut a = self.get(ins[0])?;
+                let x = self.get(ins[1])?[0];
+                let lanes = (self.vector(&self.ty(ins[0]))?.map_or(1, |(n, _)| n) / a.len()) as i128;
+                let k = (i / lanes) as usize;
+                let at = self.cint(int(64), i % lanes);
+                let pt = self.ty(a[k]);
+                a[k] = self.val(alloc::boxed::Box::new(llvm::InsertElementOp { vector: a[k], value: x, position: at, value_ty: self.ty(x), position_ty: int(64), res: pt, ..Default::default() }));
+                self.set(outs[0], a);
+                Ok(true)
+            }
+            // the float intrinsics NEON has (`fmla`, `fsqrt`): on each piece
+            Kind::Intrinsic(name)
+                if matches!(name.strip_prefix("llvm.").unwrap_or(&name).split('.').next(), Some("fmuladd" | "fma")) && self.legal.fma && !self.legal.soft_float
+                    || matches!(name.strip_prefix("llvm.").unwrap_or(&name).split('.').next(), Some("sqrt")) =>
+            {
+                let args: Vec<Vec<V>> = ins.iter().map(|&v| self.get(v)).collect::<Result<_, _>>()?;
+                let r = (0..args[0].len())
+                    .map(|k| {
+                        let res = self.ty(args[0][k]);
+                        let f: alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a> = match args.len() {
+                            1 => alloc::boxed::Box::new(llvm::SqrtOp { in_: args[0][k], res, ..Default::default() }),
+                            _ => alloc::boxed::Box::new(llvm::FMulAddOp { a: args[0][k], b: args[1][k], c: args[2][k], res, ..Default::default() }),
+                        };
+                        self.val(f)
+                    })
+                    .collect();
+                self.set(outs[0], r);
+                Ok(true)
+            }
+            // of one piece (or two) into one: as it is
+            Kind::Shuffle(_) if one(self, ins[0])? && one(self, ins[1])? && one(self, outs[0])? => {
+                self.keep(op)?;
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+
+    /// A constant of kept vectors: each piece its 64-bit words (`i64` constants, a `<2 x i64>` of
+    /// them for a 128-bit piece) as its own type; zero as `llvm.mlir.zero`.
+    fn vector_constant(&mut self, r: V, value: &Attribute<'_>) -> Result<(), Error> {
+        let t = self.ty(r);
+        let (n, e) = self.vector(&t)?.ok_or_else(|| Error(format!("a constant {value} of {t}")))?;
+        let elems: Vec<String> = match value {
+            Attribute::Int { lit, .. } | Attribute::Float { lit, .. } => vec![String::from(&**lit)],
+            a => numbers(a),
+        };
+        if !(elems.len() == n || elems.len() == 1) {
+            return Err(Error(format!("constant {value} of {t}")));
+        }
+        let eb = self.width(&e)?;
+        let mut bytes: Vec<u8> = Vec::new();
+        for i in 0..n {
+            let s = &elems[if elems.len() == 1 { 0 } else { i }];
+            let bits: u128 = match self.shape(&e)? {
+                Shape::Float(k) => u128::from(parse_float(s, super::float_bits(k)).ok_or_else(|| Error(format!("bad float {s}")))?),
+                _ => parse_int(s).ok_or_else(|| Error(format!("bad integer {s}")))? as u128,
+            };
+            bytes.extend_from_slice(&bits.to_le_bytes()[..(eb / 8) as usize]);
+        }
+        let mut out = Vec::new();
+        for (lt, off) in self.leaves(&t)? {
+            let size = self.layout.size(&lt)? as usize;
+            let piece = &bytes[off as usize..off as usize + size];
+            if piece.iter().all(|&b| b == 0) {
+                out.push(self.val(alloc::boxed::Box::new(llvm::ZeroOp { res: lt, ..Default::default() })));
+                continue;
+            }
+            let words: Vec<i128> = piece.chunks(8).map(|w| i128::from(i64::from_le_bytes(w.try_into().unwrap_or([0; 8])))).collect();
+            let v = if let [w] = words[..] {
+                let c = self.cint(int(64), w);
+                self.llvm(crate::map_target!(llvm::BitcastOp), &[c], lt)
+            } else {
+                let vt = Type::vector(&[2], &[false], int(64));
+                let mut v = self.val(alloc::boxed::Box::new(llvm::ZeroOp { res: vt.clone(), ..Default::default() }));
+                for (i, &w) in words.iter().enumerate() {
+                    if w == 0 {
+                        continue;
+                    }
+                    let c = self.cint(int(64), w);
+                    let at = self.cint(int(64), i as i128);
+                    v = self.val(alloc::boxed::Box::new(llvm::InsertElementOp { vector: v, value: c, position: at, value_ty: int(64), position_ty: int(64), res: vt.clone(), ..Default::default() }));
+                }
+                if vt == lt { v } else { self.llvm(crate::map_target!(llvm::BitcastOp), &[v], lt) }
+            };
+            out.push(v);
+        }
+        self.set(r, out);
+        Ok(())
+    }
+
+    /// The op on the lanes of its kept vectors, as it is without [`Legal::vectors`]: its
+    /// operands taken apart, its results put together.
+    fn on_lanes(&mut self, op: OpId, ins: &[V], outs: &[V]) -> Result<(), Error> {
+        let mut saved = Vec::new();
+        for &v in ins {
+            let t = self.ty(v);
+            if self.has_packed(&t) && !saved.iter().any(|(s, _)| *s == v) {
+                let old = self.get(v)?;
+                // a constant's lanes as constants (a divisor stays one), not read out of it
+                let lanes = match self.body.def_op(v).filter(|&d| self.body[d].is::<llvm::ConstantOp>()) {
+                    Some(d) => {
+                        self.packing = false;
+                        let r = self.scalar_op(d);
+                        self.packing = true;
+                        r?;
+                        self.get(v)?
+                    }
+                    None => self.unpack_lanes(&t, &old)?,
+                };
+                saved.push((v, old));
+                self.set(v, lanes);
+            }
+        }
+        self.packing = false;
+        let r = self.scalar_op(op);
+        self.packing = true;
+        for (v, old) in saved {
+            self.set(v, old);
+        }
+        r?;
+        for &v in outs {
+            let t = self.ty(v);
+            if self.has_packed(&t) {
+                let lanes = self.get(v)?;
+                let packed = self.pack_lanes(&t, &lanes)?;
+                self.set(v, packed);
+            }
+        }
+        Ok(())
+    }
+
+    /// The lanes of the kept vectors among `t`'s values `vals`, each scalar as it is.
+    fn unpack_lanes(&mut self, t: &T, vals: &[V]) -> Result<Vec<V>, Error> {
+        let mut out = Vec::new();
+        for ((lt, _), &v) in self.leaves(t)?.into_iter().zip(vals) {
+            match self.shape(&lt)? {
+                Shape::Vector(n, e) => {
+                    for i in 0..n {
+                        let at = self.cint(int(64), i as i128);
+                        out.push(self.val(alloc::boxed::Box::new(llvm::ExtractElementOp { vector: v, position: at, vector_ty: lt.clone(), position_ty: int(64), res: e.clone(), ..Default::default() })));
+                    }
+                }
+                _ => out.push(v),
+            }
+        }
+        Ok(out)
+    }
+
+    /// `t`'s values from its lanes ([`unpack_lanes`](Self::unpack_lanes) undone).
+    fn pack_lanes(&mut self, t: &T, lanes: &[V]) -> Result<Vec<V>, Error> {
+        let mut out = Vec::new();
+        let mut it = lanes.iter().copied();
+        for (lt, _) in self.leaves(t)? {
+            match self.shape(&lt)? {
+                Shape::Vector(n, e) => {
+                    let mut v = self.val(alloc::boxed::Box::new(llvm::PoisonOp { res: lt.clone(), ..Default::default() }));
+                    for i in 0..n {
+                        let x = it.next().ok_or_else(|| Error("too few lanes".into()))?;
+                        let at = self.cint(int(64), i as i128);
+                        v = self.val(alloc::boxed::Box::new(llvm::InsertElementOp { vector: v, value: x, position: at, value_ty: e.clone(), position_ty: int(64), res: lt.clone(), ..Default::default() }));
+                    }
+                    out.push(v);
+                }
+                _ => out.push(it.next().ok_or_else(|| Error("too few lanes".into()))?),
+            }
+        }
+        Ok(out)
+    }
+
+    fn scalar_op(&mut self, op: OpId) -> Result<(), Error> {
         let ins: Vec<V> = self.body[op].operands().iter().copied().collect();
         let outs: Vec<V> = self.body[op].results.iter().copied().collect();
-        match name.as_str() {
-            "llvm.mlir.constant" => self.constant(op),
-            // `ub.poison` is what `remove-dead-values` leaves for a value no one reads
-            "llvm.mlir.zero" | "llvm.mlir.undef" | "llvm.mlir.poison" | "ub.poison" => {
+        match Kind::of(&self.body[op]) {
+            Kind::Constant(value) => self.constant(op, &value),
+            Kind::Zero => {
                 let t = self.ty(outs[0]);
                 let z = self.zeros(&t)?;
                 self.set(outs[0], z);
                 Ok(())
             }
-            "llvm.add" | "llvm.sub" | "llvm.mul" | "llvm.and" | "llvm.or" | "llvm.xor" | "llvm.shl" | "llvm.lshr" | "llvm.ashr" | "llvm.sdiv" | "llvm.udiv" | "llvm.srem" | "llvm.urem" | "llvm.fadd" | "llvm.fsub" | "llvm.fmul" | "llvm.fdiv" | "llvm.frem" => {
+            Kind::Bin(bin) => {
                 let t = self.ty(outs[0]);
                 let (a, b) = (self.get(ins[0])?, self.get(ins[1])?);
-                let r = self.bin(&name, &t, &a, &b)?;
+                let r = self.bin(bin, &t, &a, &b)?;
                 self.set(outs[0], r);
                 Ok(())
             }
-            "llvm.fneg" => {
+            Kind::FNeg => {
                 let t = self.ty(outs[0]);
                 let a = self.get(ins[0])?;
                 let r = self.fneg(&t, &a)?;
                 self.set(outs[0], r);
                 Ok(())
             }
-            "llvm.icmp" | "llvm.fcmp" => {
-                let p = self.pred(op)?;
+            Kind::ICmp(p) => {
                 let t = self.ty(ins[0]);
                 let (a, b) = (self.get(ins[0])?, self.get(ins[1])?);
-                let r = if name == "llvm.icmp" { self.icmp(p, &t, &a, &b)? } else { self.fcmp(p, &t, &a, &b)? };
+                let r = self.icmp(p, &t, &a, &b)?;
                 self.set(outs[0], r);
                 Ok(())
             }
-            "llvm.select" => {
+            Kind::FCmp(p) => {
+                let t = self.ty(ins[0]);
+                let (a, b) = (self.get(ins[0])?, self.get(ins[1])?);
+                let r = self.fcmp(p, &t, &a, &b)?;
+                self.set(outs[0], r);
+                Ok(())
+            }
+            Kind::Select => {
                 let (c, a, b) = (self.get(ins[0])?, self.get(ins[1])?, self.get(ins[2])?);
                 let r = if c.len() == 1 {
                     self.sel(c[0], &a, &b)
@@ -516,32 +1079,32 @@ impl<'x, 'a> Tr<'x, 'a> {
                 self.set(outs[0], r);
                 Ok(())
             }
-            "llvm.zext" | "llvm.sext" | "llvm.trunc" | "llvm.ptrtoint" | "llvm.inttoptr" | "llvm.sitofp" | "llvm.uitofp" | "llvm.fptosi" | "llvm.fptoui" | "llvm.fpext" | "llvm.fptrunc" => {
+            Kind::Cast(cast) => {
                 let (from, to) = (self.ty(ins[0]), self.ty(outs[0]));
                 let a = self.get(ins[0])?;
-                let r = self.cast(&name, &from, &to, &a)?;
+                let r = self.cast(cast, &from, &to, &a)?;
                 self.set(outs[0], r);
                 Ok(())
             }
-            "llvm.bitcast" => {
+            Kind::Bitcast => {
                 let (from, to) = (self.ty(ins[0]), self.ty(outs[0]));
                 let a = self.get(ins[0])?;
                 let r = self.bitcast(&from, &to, &a)?;
                 self.set(outs[0], r);
                 Ok(())
             }
-            "llvm.freeze" => {
+            Kind::Freeze => {
                 let a = self.get(ins[0])?;
                 self.set(outs[0], a);
                 Ok(())
             }
-            "llvm.load" => self.load(op),
-            "llvm.store" => self.store(op),
-            "llvm.getelementptr" => self.gep(op),
-            "llvm.alloca" => self.alloca(op),
-            "llvm.call" => self.call_op(op),
-            "llvm.call_intrinsic" => self.intrinsic(op),
-            "llvm.return" => {
+            Kind::Load(ordering) => self.load(op, ordering),
+            Kind::Store(ordering) => self.store(op, ordering),
+            Kind::Gep => self.gep(op),
+            Kind::Alloca => self.alloca(op),
+            Kind::Call => self.call_op(op),
+            Kind::Intrinsic(name) => self.intrinsic(op, &name),
+            Kind::Return => {
                 let mut vals = Vec::new();
                 for &v in &ins {
                     vals.extend(self.get(v)?);
@@ -556,31 +1119,32 @@ impl<'x, 'a> Tr<'x, 'a> {
                     (Some(t), _, None) => vals = self.pack(&t, &vals)?,
                     _ => {}
                 }
-                self.emit("llvm.return", &vals, &[], vec![], &[]);
+                let arg_ty = vals.iter().map(|v| self.ty(*v)).collect();
+                self.put(alloc::boxed::Box::new(llvm::ReturnOp { arg: vals, arg_ty, ..Default::default() }));
                 Ok(())
             }
-            "llvm.br" => {
+            Kind::Br => {
                 let to = self.target(self.body[op].successors()[0])?;
                 let mut vals = Vec::new();
                 for &v in &ins {
                     vals.extend(self.get(v)?);
                 }
-                self.emit("llvm.br", &vals, &[], vec![], &[to]);
+                self.br(to, vals);
                 Ok(())
             }
-            "llvm.cond_br" => self.cond_br(op),
-            "llvm.switch" => self.switch(op),
-            "llvm.extractvalue" => {
+            Kind::CondBr(nt, nf) => self.cond_br(op, nt, nf),
+            Kind::Switch => self.switch(op),
+            Kind::ExtractValue(position) => {
                 let t = self.ty(ins[0]);
-                let path = self.positions(op, "position")?;
+                let path = positions(&position)?;
                 let (s, n) = self.range(&t, &path)?;
                 let a = self.get(ins[0])?;
                 self.set(outs[0], a[s..s + n].to_vec());
                 Ok(())
             }
-            "llvm.insertvalue" => {
+            Kind::InsertValue(position) => {
                 let t = self.ty(ins[0]);
-                let path = self.positions(op, "position")?;
+                let path = positions(&position)?;
                 let (s, n) = self.range(&t, &path)?;
                 let mut a = self.get(ins[0])?;
                 let x = self.get(ins[1])?;
@@ -591,7 +1155,7 @@ impl<'x, 'a> Tr<'x, 'a> {
                 self.set(outs[0], a);
                 Ok(())
             }
-            "llvm.extractelement" => {
+            Kind::ExtractElement => {
                 let t = self.ty(ins[0]);
                 let (n, e) = self.vector(&t)?.ok_or_else(|| Error("extractelement of a scalar".into()))?;
                 let k = self.count(&e)?;
@@ -613,7 +1177,7 @@ impl<'x, 'a> Tr<'x, 'a> {
                 self.set(outs[0], r);
                 Ok(())
             }
-            "llvm.insertelement" => {
+            Kind::InsertElement => {
                 let t = self.ty(ins[0]);
                 let (n, e) = self.vector(&t)?.ok_or_else(|| Error("insertelement into a scalar".into()))?;
                 let k = self.count(&e)?;
@@ -638,13 +1202,13 @@ impl<'x, 'a> Tr<'x, 'a> {
                 self.set(outs[0], a);
                 Ok(())
             }
-            "llvm.shufflevector" => {
+            Kind::Shuffle(mask) => {
                 let t = self.ty(ins[0]);
                 let (_, e) = self.vector(&t)?.ok_or_else(|| Error("shufflevector of scalars".into()))?;
                 let k = self.count(&e)?;
                 let mut all = self.get(ins[0])?;
                 all.extend(self.get(ins[1])?);
-                let mask = self.positions(op, "mask")?;
+                let mask = positions(&mask)?;
                 let mut r = Vec::new();
                 for m in mask {
                     if m < 0 {
@@ -657,17 +1221,17 @@ impl<'x, 'a> Tr<'x, 'a> {
                 self.set(outs[0], r);
                 Ok(())
             }
-            "llvm.mlir.addressof" if self.body[op].get("global_name").as_ref().and_then(|a| crate::Attrs::as_symbol(a).ok()).is_some_and(|g| self.tls.contains(g)) => {
-                let g = self.body[op].get("global_name").expect("a global");
-                let p = self.v("llvm.intr.threadlocal.address", &[], ptr(), vec![("global_name", g)]);
+            Kind::AddressOf(g) if crate::Attrs::as_symbol(&g).ok().is_some_and(|s| self.tls.contains(s)) => {
+                let addr = self.val(alloc::boxed::Box::new(llvm::AddressOfOp { global_name: g, res: ptr(), ..Default::default() }));
+                let p = self.val(alloc::boxed::Box::new(llvm::ThreadlocalAddressOp { global: addr, global_ty: ptr(), res: ptr(), ..Default::default() }));
                 self.set(outs[0], vec![p]);
                 Ok(())
             }
-            "llvm.atomicrmw" => self.atomicrmw(op),
-            "llvm.cmpxchg" => self.cmpxchg(op),
-            "llvm.va_arg" => self.va_arg(op),
-            "llvm.invoke" | "llvm.landingpad" | "llvm.resume" => Err(Error("exceptions are not supported yet".into())),
-            _ => self.keep(op),
+            Kind::AtomicRmw(bin, ordering) => self.atomicrmw(op, bin, ordering),
+            Kind::CmpXchg(success, failure) => self.cmpxchg(op, success, failure),
+            Kind::VaArg => self.va_arg(op),
+            Kind::Exception => Err(Error("exceptions are not supported yet".into())),
+            Kind::AddressOf(_) | Kind::Keep => self.keep(op),
         }
     }
 
@@ -695,11 +1259,11 @@ impl<'x, 'a> Tr<'x, 'a> {
         if !self.body[op].successors().is_empty() || !self.body[op].regions().is_empty() {
             return Err(Error("successors or regions are not supported".into()));
         }
-        let mut d = op_data(self.body, op);
-        d.operands = vals.into();
-        let tys: Vec<Type<'a>> = tys;
-        let n = self.body.create(d, &tys);
-        self.body.insert(n, self.cur, None);
+        // The same op on the operands' scalars: as many operands, of the same types, so only they change
+        let _ = tys;
+        let mut copy = self.body[op].op.clone_box();
+        copy.parts_mut().operands.into_iter().flat_map(|g| g.iter_mut()).zip(vals).for_each(|(o, v)| *o = v);
+        let n = self.put(copy);
         for (i, &r) in outs.iter().enumerate() {
             let nr = self.body[n].results[i];
             self.set(r, vec![nr]);
@@ -711,24 +1275,11 @@ impl<'x, 'a> Tr<'x, 'a> {
         self.blocks.get(&b).copied().ok_or_else(|| Error("a branch to a block left out".into()))
     }
 
-    fn pred(&self, op: OpId) -> Result<i64, Error> {
-        let a = self.body[op].get("predicate").ok_or_else(|| Error("no predicate".into()))?;
-        numbers(&a).first().and_then(|s| parse_int(s)).map(|v| v as i64).ok_or_else(|| Error(format!("bad predicate {a}")))
-    }
-
-    fn positions(&self, op: OpId, attr: &str) -> Result<Vec<i64>, Error> {
-        let a = self.body[op].get(attr).ok_or_else(|| Error(format!("no {attr}")))?;
-        numbers(&a).iter().map(|s| parse_int(s).map(|v| v as i64).ok_or_else(|| Error(format!("bad {attr} {s}")))).collect()
-    }
-
     /// The value of the constant integer an op of the old function defines.
     fn const_of(&self, v: V) -> Option<i128> {
         let d = self.body.def_op(v)?;
-        if self.body[d].name() != "llvm.mlir.constant" {
-            return None;
-        }
-        match self.body[d].get("value")? {
-            Attribute::Bool(b) => Some(i128::from(b)),
+        match &self.body[d].typed::<llvm::ConstantOp>()?.value {
+            Attribute::Bool(b) => Some(i128::from(*b)),
             Attribute::Int { lit, .. } => parse_int(&lit),
             _ => None,
         }
@@ -757,16 +1308,15 @@ impl<'x, 'a> Tr<'x, 'a> {
         Ok((start, self.count(&cur)?))
     }
 
-    fn constant(&mut self, op: OpId) -> Result<(), Error> {
+    fn constant(&mut self, op: OpId, value: &Attribute<'_>) -> Result<(), Error> {
         let r = self.body[op].results[0];
         let t = self.ty(r);
-        let value = self.body[op].get("value").ok_or_else(|| Error("no value".into()))?;
         let leaves = self.leaves(&t)?;
         if leaves.len() == 1 && leaves[0].0 == t {
             return self.keep(op);
         }
         // a scalar's bits, or each element of a vector or array
-        let elems: Vec<String> = match &value {
+        let elems: Vec<String> = match value {
             Attribute::Bool(b) => vec![String::from(if *b { "1" } else { "0" })],
             Attribute::Int { lit, .. } | Attribute::Float { lit, .. } => vec![String::from(&**lit)],
             Attribute::Str { lit, .. } => {
@@ -797,20 +1347,20 @@ impl<'x, 'a> Tr<'x, 'a> {
 
     // ---- arithmetic ----
 
-    fn bin(&mut self, name: &str, t: &T, a: &[V], b: &[V]) -> Result<Vec<V>, Error> {
+    fn bin(&mut self, bin: Bin, t: &T, a: &[V], b: &[V]) -> Result<Vec<V>, Error> {
         if let Some((n, e)) = self.vector(t)? {
             let k = a.len() / n;
             let mut out = Vec::new();
             for i in 0..n {
-                out.extend(self.bin(name, &e, &a[i * k..(i + 1) * k], &b[i * k..(i + 1) * k])?);
+                out.extend(self.bin(bin, &e, &a[i * k..(i + 1) * k], &b[i * k..(i + 1) * k])?);
             }
             return Ok(out);
         }
         if self.is_wide(t)? {
-            return self.wide_bin(name, self.width(t)?, a, b);
+            return self.wide_bin(bin, self.width(t)?, a, b);
         }
         if let Shape::Float(k) = self.shape(t)? {
-            if name == "llvm.frem" {
+            if bin == Bin::FRem {
                 let f = if k == FloatKind::F32 { "fmodf" } else { "fmod" };
                 let rets: Vec<T> = self.leaves(t)?.into_iter().map(|(t, _)| t).collect();
                 let mut args = a.to_vec();
@@ -818,13 +1368,7 @@ impl<'x, 'a> Tr<'x, 'a> {
                 return Ok(self.call(f, &args, &rets));
             }
             if self.legal.soft_float {
-                let base = match name {
-                    "llvm.fadd" => "add",
-                    "llvm.fsub" => "sub",
-                    "llvm.fmul" => "mul",
-                    "llvm.fdiv" => "div",
-                    _ => return Err(Error(format!("{name} without an FPU"))),
-                };
+                let base = bin.soft().ok_or_else(|| Error(format!("{bin:?} without an FPU")))?;
                 let f = format!("__{base}{}f3", if k == FloatKind::F32 { "s" } else { "d" });
                 let rets: Vec<T> = self.leaves(t)?.into_iter().map(|(t, _)| t).collect();
                 let mut args = a.to_vec();
@@ -832,52 +1376,42 @@ impl<'x, 'a> Tr<'x, 'a> {
                 return Ok(self.call(&f, &args, &rets));
             }
         }
-        let n = op_name(name)?;
-        Ok(vec![self.v(n, &[a[0], b[0]], t.clone(), vec![])])
+        let to = bin.target()?;
+        Ok(vec![self.llvm(to, &[a[0], b[0]], t.clone())])
     }
 
-    fn wide_bin(&mut self, name: &str, w: u32, a: &[V], b: &[V]) -> Result<Vec<V>, Error> {
+    fn wide_bin(&mut self, bin: Bin, w: u32, a: &[V], b: &[V]) -> Result<Vec<V>, Error> {
         let r = self.reg();
         let (lt, ht) = (int(r), int(w - r));
-        Ok(match name {
-            "llvm.and" | "llvm.or" | "llvm.xor" => {
-                let n = op_name(name)?;
-                vec![self.v(n, &[a[0], b[0]], lt, vec![]), self.v(n, &[a[1], b[1]], ht, vec![])]
+        Ok(match bin {
+            Bin::And | Bin::Or | Bin::Xor => {
+                let to = bin.target()?;
+                vec![self.llvm(to, &[a[0], b[0]], lt), self.llvm(to, &[a[1], b[1]], ht)]
             }
-            "llvm.add" => {
-                let lo = self.op2("llvm.add", a[0], b[0]);
+            Bin::Add => {
+                let lo = self.op2(crate::map_target!(llvm::AddOp), a[0], b[0]);
                 let c = self.icmp1(ULT, lo, a[0]);
-                let c = self.v("llvm.zext", &[c], ht.clone(), vec![]);
-                let hi = self.op2("llvm.add", a[1], b[1]);
-                let hi = self.op2("llvm.add", hi, c);
+                let c = self.llvm(crate::map_target!(llvm::ZExtOp), &[c], ht.clone());
+                let hi = self.op2(crate::map_target!(llvm::AddOp), a[1], b[1]);
+                let hi = self.op2(crate::map_target!(llvm::AddOp), hi, c);
                 vec![lo, hi]
             }
-            "llvm.sub" => {
-                let lo = self.op2("llvm.sub", a[0], b[0]);
+            Bin::Sub => {
+                let lo = self.op2(crate::map_target!(llvm::SubOp), a[0], b[0]);
                 let c = self.icmp1(ULT, a[0], b[0]);
-                let c = self.v("llvm.zext", &[c], ht.clone(), vec![]);
-                let hi = self.op2("llvm.sub", a[1], b[1]);
-                let hi = self.op2("llvm.sub", hi, c);
+                let c = self.llvm(crate::map_target!(llvm::ZExtOp), &[c], ht.clone());
+                let hi = self.op2(crate::map_target!(llvm::SubOp), a[1], b[1]);
+                let hi = self.op2(crate::map_target!(llvm::SubOp), hi, c);
                 vec![lo, hi]
             }
             _ => {
                 if w != 2 * r {
-                    return Err(Error(format!("{name} of i{w}")));
+                    return Err(Error(format!("{bin:?} of i{w}")));
                 }
-                let base = match name {
-                    "llvm.mul" => "mul",
-                    "llvm.sdiv" => "div",
-                    "llvm.udiv" => "udiv",
-                    "llvm.srem" => "mod",
-                    "llvm.urem" => "umod",
-                    "llvm.shl" => "ashl",
-                    "llvm.lshr" => "lshr",
-                    "llvm.ashr" => "ashr",
-                    _ => return Err(Error(format!("{name} of i{w}"))),
-                };
+                let base = bin.wide().ok_or_else(|| Error(format!("{bin:?} of i{w}")))?;
                 let f = format!("__{base}{}i3", if w == 128 { "t" } else { "d" });
-                if matches!(name, "llvm.shl" | "llvm.lshr" | "llvm.ashr") {
-                    let amt = if r == 32 { b[0] } else { self.v("llvm.trunc", &[b[0]], int(32), vec![]) };
+                if bin.shift() {
+                    let amt = if r == 32 { b[0] } else { self.llvm(crate::map_target!(llvm::TruncOp), &[b[0]], int(32)) };
                     self.call(&f, &[a[0], a[1], amt], &[lt, ht])
                 } else {
                     self.call(&f, &[a[0], a[1], b[0], b[1]], &[lt, ht])
@@ -902,10 +1436,10 @@ impl<'x, 'a> Tr<'x, 'a> {
             let w = self.width(&tt)?;
             let m = self.cint(tt, 1i128 << (w - 1));
             let last = out.len() - 1;
-            out[last] = self.op2("llvm.xor", top, m);
+            out[last] = self.op2(crate::map_target!(llvm::XOrOp), top, m);
             return Ok(out);
         }
-        Ok(vec![self.v("llvm.fneg", &[a[0]], t.clone(), vec![])])
+        Ok(vec![self.llvm(crate::map_target!(llvm::FNegOp), &[a[0]], t.clone())])
     }
 
     fn icmp(&mut self, p: i64, t: &T, a: &[V], b: &[V]) -> Result<Vec<V>, Error> {
@@ -919,10 +1453,10 @@ impl<'x, 'a> Tr<'x, 'a> {
         }
         if a.len() == 2 {
             if p == EQ || p == NE {
-                let x = self.op2("llvm.xor", a[0], b[0]);
-                let y = self.op2("llvm.xor", a[1], b[1]);
-                let y = if self.ty(y) == self.ty(x) { y } else { self.v("llvm.zext", &[y], self.ty(x), vec![]) };
-                let o = self.op2("llvm.or", x, y);
+                let x = self.op2(crate::map_target!(llvm::XOrOp), a[0], b[0]);
+                let y = self.op2(crate::map_target!(llvm::XOrOp), a[1], b[1]);
+                let y = if self.ty(y) == self.ty(x) { y } else { self.llvm(crate::map_target!(llvm::ZExtOp), &[y], self.ty(x)) };
+                let o = self.op2(crate::map_target!(llvm::OrOp), x, y);
                 let z = self.cint(self.ty(o), 0);
                 return Ok(vec![self.icmp1(p, o, z)]);
             }
@@ -945,7 +1479,7 @@ impl<'x, 'a> Tr<'x, 'a> {
             return Ok(out);
         }
         if !self.is_soft(t)? {
-            return Ok(vec![self.v("llvm.fcmp", &[a[0], b[0]], int(1), vec![("predicate", int_attr(p, 64))])]);
+            return Ok(vec![self.cmp1(true, p, a[0], b[0])?]);
         }
         let s = if matches!(self.shape(t)?, Shape::Float(FloatKind::F32)) { "sf2" } else { "df2" };
         let mut args = a.to_vec();
@@ -969,13 +1503,13 @@ impl<'x, 'a> Tr<'x, 'a> {
             6 => {
                 let o = test(self, "unord", EQ);
                 let n = test(self, "ne", NE);
-                self.op2("llvm.and", o, n)
+                self.op2(crate::map_target!(llvm::AndOp), o, n)
             }
             7 => test(self, "unord", EQ),
             8 => {
                 let u = test(self, "unord", NE);
                 let e = test(self, "eq", EQ);
-                self.op2("llvm.or", u, e)
+                self.op2(crate::map_target!(llvm::OrOp), u, e)
             }
             9 => test(self, "le", SGT),
             10 => test(self, "lt", SGE),
@@ -995,27 +1529,27 @@ impl<'x, 'a> Tr<'x, 'a> {
         }
         match (fw <= r, tw <= r) {
             (true, true) => {
-                let n = if tw > fw {
-                    if signed { "llvm.sext" } else { "llvm.zext" }
+                let to = if tw > fw {
+                    if signed { crate::map_target!(llvm::SExtOp) } else { crate::map_target!(llvm::ZExtOp) }
                 } else {
-                    "llvm.trunc"
+                    crate::map_target!(llvm::TruncOp)
                 };
-                vec![self.v(n, &[a[0]], int(tw), vec![])]
+                vec![self.llvm(to, &[a[0]], int(tw))]
             }
             (true, false) => {
-                let lo = if fw < r { self.v(if signed { "llvm.sext" } else { "llvm.zext" }, &[a[0]], int(r), vec![]) } else { a[0] };
+                let lo = if fw < r { self.llvm(if signed { crate::map_target!(llvm::SExtOp) } else { crate::map_target!(llvm::ZExtOp) }, &[a[0]], int(r)) } else { a[0] };
                 let hi = if signed {
                     let s = self.cint(int(r), i128::from(r - 1));
-                    self.op2("llvm.ashr", lo, s)
+                    self.op2(crate::map_target!(llvm::AShrOp), lo, s)
                 } else {
                     self.cint(int(r), 0)
                 };
-                let hi = if tw - r < r { self.v("llvm.trunc", &[hi], int(tw - r), vec![]) } else { hi };
+                let hi = if tw - r < r { self.llvm(crate::map_target!(llvm::TruncOp), &[hi], int(tw - r)) } else { hi };
                 vec![lo, hi]
             }
             (false, true) => {
                 if tw < r {
-                    vec![self.v("llvm.trunc", &[a[0]], int(tw), vec![])]
+                    vec![self.llvm(crate::map_target!(llvm::TruncOp), &[a[0]], int(tw))]
                 } else {
                     vec![a[0]]
                 }
@@ -1027,67 +1561,66 @@ impl<'x, 'a> Tr<'x, 'a> {
         }
     }
 
-    fn cast(&mut self, name: &str, from: &T, to: &T, a: &[V]) -> Result<Vec<V>, Error> {
+    fn cast(&mut self, cast: Cast, from: &T, to: &T, a: &[V]) -> Result<Vec<V>, Error> {
         if let (Some((n, fe)), Some((_, te))) = (self.vector(from)?, self.vector(to)?) {
             let k = a.len() / n;
             let mut out = Vec::new();
             for i in 0..n {
-                out.extend(self.cast(name, &fe, &te, &a[i * k..(i + 1) * k])?);
+                out.extend(self.cast(cast, &fe, &te, &a[i * k..(i + 1) * k])?);
             }
             return Ok(out);
         }
         let (fs, ts) = (self.shape(from)?, self.shape(to)?);
         let r = self.reg();
         let rets = |tr: &Self, t: &T| -> Result<Vec<T>, Error> { Ok(tr.leaves(t)?.into_iter().map(|(t, _)| t).collect()) };
-        Ok(match name {
-            "llvm.zext" | "llvm.sext" | "llvm.trunc" => {
-                let (Shape::Int(fw), Shape::Int(tw)) = (fs, ts) else { return Err(Error(format!("{name} from {from} to {to}"))) };
-                self.resize(fw, tw, name == "llvm.sext", a)
+        Ok(match cast {
+            Cast::ZExt | Cast::SExt | Cast::Trunc => {
+                let (Shape::Int(fw), Shape::Int(tw)) = (fs, ts) else { return Err(Error(format!("{cast:?} from {from} to {to}"))) };
+                self.resize(fw, tw, cast == Cast::SExt, a)
             }
-            "llvm.ptrtoint" => {
+            Cast::PtrToInt => {
                 let Shape::Int(w) = ts else { return Err(Error(format!("ptrtoint to {to}"))) };
                 let p = self.legal.ptr_bits;
                 if w <= r {
-                    vec![self.v("llvm.ptrtoint", &[a[0]], int(w), vec![])]
+                    vec![self.llvm(crate::map_target!(llvm::PtrToIntOp), &[a[0]], int(w))]
                 } else {
-                    let lo = self.v("llvm.ptrtoint", &[a[0]], int(p), vec![]);
+                    let lo = self.llvm(crate::map_target!(llvm::PtrToIntOp), &[a[0]], int(p));
                     self.resize(p, w, false, &[lo])
                 }
             }
-            "llvm.inttoptr" => vec![self.v("llvm.inttoptr", &[a[0]], ptr(), vec![])],
-            "llvm.sitofp" | "llvm.uitofp" => {
-                let (Shape::Int(w), Shape::Float(k)) = (fs, ts) else { return Err(Error(format!("{name} from {from} to {to}"))) };
+            Cast::IntToPtr => vec![self.llvm(crate::map_target!(llvm::IntToPtrOp), &[a[0]], ptr())],
+            Cast::SIToFP | Cast::UIToFP => {
+                let (Shape::Int(w), Shape::Float(k)) = (fs, ts) else { return Err(Error(format!("{cast:?} from {from} to {to}"))) };
                 if !self.legal.soft_float && w <= r {
-                    return Ok(vec![self.v(if name == "llvm.sitofp" { "llvm.sitofp" } else { "llvm.uitofp" }, &[a[0]], to.clone(), vec![])]);
+                    return Ok(vec![self.llvm(if cast == Cast::SIToFP { crate::map_target!(llvm::SIToFPOp) } else { crate::map_target!(llvm::UIToFPOp) }, &[a[0]], to.clone())]);
                 }
-                let signed = name == "llvm.sitofp";
+                let signed = cast == Cast::SIToFP;
                 let (ew, src) = if w <= 32 { (32, "si") } else if w <= 64 { (64, "di") } else { (128, "ti") };
                 let x = self.resize(w, ew, signed, a);
                 let f = format!("__float{}{src}{}", if signed { "" } else { "un" }, fsuffix(k));
                 let rt = rets(self, to)?;
                 self.call(&f, &x, &rt)
             }
-            "llvm.fptosi" | "llvm.fptoui" => {
-                let (Shape::Float(k), Shape::Int(w)) = (fs, ts) else { return Err(Error(format!("{name} from {from} to {to}"))) };
+            Cast::FPToSI | Cast::FPToUI => {
+                let (Shape::Float(k), Shape::Int(w)) = (fs, ts) else { return Err(Error(format!("{cast:?} from {from} to {to}"))) };
                 if !self.legal.soft_float && w <= r {
-                    return Ok(vec![self.v(if name == "llvm.fptosi" { "llvm.fptosi" } else { "llvm.fptoui" }, &[a[0]], to.clone(), vec![])]);
+                    return Ok(vec![self.llvm(if cast == Cast::FPToSI { crate::map_target!(llvm::FPToSIOp) } else { crate::map_target!(llvm::FPToUIOp) }, &[a[0]], to.clone())]);
                 }
-                let signed = name == "llvm.fptosi";
+                let signed = cast == Cast::FPToSI;
                 let (ew, dst) = if w <= 32 { (32, "si") } else if w <= 64 { (64, "di") } else { (128, "ti") };
                 let f = format!("__fix{}{}{dst}", if signed { "" } else { "uns" }, fsuffix(k));
                 let rt = rets(self, &int(ew))?;
                 let x = self.call(&f, a, &rt);
                 self.resize(ew, w, signed, &x)
             }
-            "llvm.fpext" | "llvm.fptrunc" => {
+            Cast::FPExt | Cast::FPTrunc => {
                 if !self.legal.soft_float {
-                    return Ok(vec![self.v(if name == "llvm.fpext" { "llvm.fpext" } else { "llvm.fptrunc" }, &[a[0]], to.clone(), vec![])]);
+                    return Ok(vec![self.llvm(if cast == Cast::FPExt { crate::map_target!(llvm::FPExtOp) } else { crate::map_target!(llvm::FPTruncOp) }, &[a[0]], to.clone())]);
                 }
-                let f = if name == "llvm.fpext" { "__extendsfdf2" } else { "__truncdfsf2" };
+                let f = if cast == Cast::FPExt { "__extendsfdf2" } else { "__truncdfsf2" };
                 let rt = rets(self, to)?;
                 self.call(f, a, &rt)
             }
-            _ => return Err(Error(format!("{name} is not a cast"))),
         })
     }
 
@@ -1108,11 +1641,10 @@ impl<'x, 'a> Tr<'x, 'a> {
 
     // ---- memory ----
 
-    fn load(&mut self, op: OpId) -> Result<(), Error> {
+    fn load(&mut self, op: OpId, ordering: i64) -> Result<(), Error> {
         let r = self.body[op].results[0];
         let t = self.ty(r);
         let p = self.get(self.body[op].operands()[0])?[0];
-        let ordering = self.body[op].get("ordering").as_ref().and_then(|a| numbers(a).first().and_then(|s| parse_int(s))).unwrap_or(0) as i64;
         if ordering > 1 {
             let n = self.layout.size(&t)?;
             let o = self.cint(int(32), i128::from(c_order(ordering)));
@@ -1132,12 +1664,11 @@ impl<'x, 'a> Tr<'x, 'a> {
         Ok(())
     }
 
-    fn store(&mut self, op: OpId) -> Result<(), Error> {
+    fn store(&mut self, op: OpId, ordering: i64) -> Result<(), Error> {
         let (x, q) = (self.body[op].operands()[0], self.body[op].operands()[1]);
         let t = self.ty(x);
         let vals = self.get(x)?;
         let p = self.get(q)?[0];
-        let ordering = self.body[op].get("ordering").as_ref().and_then(|a| numbers(a).first().and_then(|s| parse_int(s))).unwrap_or(0) as i64;
         if ordering > 1 {
             let n = self.layout.size(&t)?;
             let it = int((n * 8) as u32);
@@ -1157,8 +1688,8 @@ impl<'x, 'a> Tr<'x, 'a> {
     /// Between an integer and a pointer or float of its size.
     fn bitcast_int(&mut self, from: &T, to: &T, a: &[V]) -> Result<Vec<V>, Error> {
         match (self.shape(from)?, self.shape(to)?) {
-            (Shape::Int(_), Shape::Ptr) => Ok(vec![self.v("llvm.inttoptr", &[a[0]], ptr(), vec![])]),
-            (Shape::Ptr, Shape::Int(w)) => Ok(vec![self.v("llvm.ptrtoint", &[a[0]], int(w), vec![])]),
+            (Shape::Int(_), Shape::Ptr) => Ok(vec![self.llvm(crate::map_target!(llvm::IntToPtrOp), &[a[0]], ptr())]),
+            (Shape::Ptr, Shape::Int(w)) => Ok(vec![self.llvm(crate::map_target!(llvm::PtrToIntOp), &[a[0]], int(w))]),
             _ => self.bitcast(from, to, a),
         }
     }
@@ -1170,11 +1701,9 @@ impl<'x, 'a> Tr<'x, 'a> {
         if base.len() != 1 {
             return Err(Error("a getelementptr over a vector of pointers".into()));
         }
-        let elem = match self.body[op].get("elem_type") {
-            Some(Attribute::Type(t)) => t.owned(),
-            _ => return Err(Error("no element type".into())),
-        };
-        let raw = self.positions(op, "rawConstantIndices")?;
+        let Some(g) = self.body[op].typed::<llvm::GEPOp>() else { return Err(Error("not a getelementptr".into())) };
+        let Attribute::Type(elem) = &g.elem_type else { return Err(Error("no element type".into())) };
+        let (elem, raw) = (elem.owned(), positions(&g.raw_constant_indices)?);
         let mut dynamic = ins[1..].iter().copied();
         let pw = self.legal.ptr_bits;
         let mut konst: i64 = 0;
@@ -1210,7 +1739,7 @@ impl<'x, 'a> Tr<'x, 'a> {
                         x
                     } else {
                         let s = self.cint(int(pw), i128::from(stride));
-                        self.op2("llvm.mul", x, s)
+                        self.op2(crate::map_target!(llvm::MulOp), x, s)
                     };
                     terms.push(term);
                 }
@@ -1223,18 +1752,18 @@ impl<'x, 'a> Tr<'x, 'a> {
         for t in terms {
             off = Some(match off {
                 None => t,
-                Some(o) => self.op2("llvm.add", o, t),
+                Some(o) => self.op2(crate::map_target!(llvm::AddOp), o, t),
             });
         }
         let p = match off {
             None if konst == 0 => base[0],
-            None if i32::try_from(konst).is_ok() => self.v("llvm.getelementptr", &[base[0]], ptr(), vec![("elem_type", Attribute::Type(i8t())), ("rawConstantIndices", dense(&[konst]))]),
+            None if i32::try_from(konst).is_ok() => self.gep_bytes(base[0], konst, Vec::new()),
             o => {
                 let o = match o {
                     Some(o) if konst == 0 => o,
                     Some(o) => {
                         let c = self.cint(int(pw), i128::from(konst));
-                        self.op2("llvm.add", o, c)
+                        self.op2(crate::map_target!(llvm::AddOp), o, c)
                     }
                     None => self.cint(int(pw), i128::from(konst)),
                 };
@@ -1248,12 +1777,11 @@ impl<'x, 'a> Tr<'x, 'a> {
     fn alloca(&mut self, op: OpId) -> Result<(), Error> {
         let r = self.body[op].results[0];
         let n = self.body[op].operands()[0];
-        let elem = match self.body[op].get("elem_type") {
-            Some(Attribute::Type(t)) => t.owned(),
-            _ => return Err(Error("no element type".into())),
-        };
+        let Some(a) = self.body[op].typed::<llvm::AllocaOp>() else { return Err(Error("not an alloca".into())) };
+        let Attribute::Type(elem) = &a.elem_type else { return Err(Error("no element type".into())) };
+        let elem = elem.owned();
+        let given = a.alignment.as_ref().and_then(|a| numbers(a).first().and_then(|s| parse_int(s))).unwrap_or(0) as u64;
         let size = self.layout.size(&elem)?;
-        let given = self.body[op].get("alignment").as_ref().and_then(|a| numbers(a).first().and_then(|s| parse_int(s))).unwrap_or(0) as u64;
         let align = given.max(self.layout.align(&elem)?);
         let p = match self.const_of(n) {
             Some(c) => self.slot(c as u64 * size, align),
@@ -1266,9 +1794,9 @@ impl<'x, 'a> Tr<'x, 'a> {
                     x
                 } else {
                     let s = self.cint(int(pw), i128::from(size));
-                    self.op2("llvm.mul", x, s)
+                    self.op2(crate::map_target!(llvm::MulOp), x, s)
                 };
-                self.v("llvm.alloca", &[bytes], ptr(), vec![("elem_type", Attribute::Type(i8t())), ("alignment", int_attr(align as i64, 64))])
+                self.alloca1(bytes, i8t(), align as i64)
             }
         };
         self.set(r, vec![p]);
@@ -1298,16 +1826,17 @@ impl<'x, 'a> Tr<'x, 'a> {
     fn call_op(&mut self, op: OpId) -> Result<(), Error> {
         let ins: Vec<V> = self.body[op].operands().iter().copied().collect();
         let outs: Vec<V> = self.body[op].results.iter().copied().collect();
+        let Some(call) = self.body[op].typed::<llvm::CallOp>() else { return Err(Error("an llvm.call that is not one".into())) };
         // the fixed operands (the callee's address first when indirect); the rest are variadic
-        let nfixed = match self.body[op].get("var_callee_type") {
-            Some(Attribute::Type(ft)) => match LlvmType::try_from(&ft) {
-                Ok(LlvmType::Func { params, .. }) => params.len() + usize::from(self.body[op].get("callee").is_none()),
+        let indirect = usize::from(call.callee.is_none());
+        let nfixed = match &call.var_callee_type {
+            Some(Attribute::Type(ft)) => match LlvmType::try_from(ft) {
+                Ok(LlvmType::Func { params, .. }) => params.len() + indirect,
                 _ => ins.len(),
             },
             _ => ins.len(),
         };
-        let indirect = usize::from(self.body[op].get("callee").is_none());
-        let attrs = abi::Attrs::list(self, op, "arg_attrs");
+        let attrs = abi::Attrs::list(call.arg_attrs.as_ref());
         let mut args = Vec::new();
         let mut abis = Vec::new();
         let (mut words, mut fixed_leaves) = (0, 0);
@@ -1346,22 +1875,25 @@ impl<'x, 'a> Tr<'x, 'a> {
             let t = self.ty(r);
             rets.extend(self.packed_types(&t)?);
         }
-        let mut d = op_data(self.body, op);
-        d.operands = args.clone().into();
-        d.set("operandSegmentSizes", dense(&[args.len() as i64, 0]));
-        d.set("op_bundle_sizes", dense(&[]));
-        d.remove("arg_attrs");
-        d.remove("res_attrs");
-        d.set("legal.args", Attribute::dense_i64(&abis.iter().map(|a| a.encode()).collect::<Vec<_>>()));
-        if let Some(Attribute::Type(ft)) = d.get("var_callee_type")
+        let Some(call) = self.body[op].typed::<llvm::CallOp>() else { return Err(Error("an llvm.call that is not one".into())) };
+        let mut call = call.clone();
+        // `legal.args` / `legal.fixed`: the ABI of each argument word and how many are fixed, for the call's lowering
+        call.attrs.push(NamedAttr { name: "legal.args".into(), value: Some(Attribute::dense_i64(&abis.iter().map(|a| a.encode()).collect::<Vec<_>>())) });
+        if let Some(Attribute::Type(ft)) = &call.var_callee_type
             && let Ok(LlvmType::Func { params, .. }) = LlvmType::try_from(ft)
         {
             let fixed = if params.is_empty() && indirect == 0 { 0 } else { fixed_leaves };
-            d.set("legal.fixed", int_attr(fixed as i64, 32));
+            call.attrs.push(NamedAttr { name: "legal.fixed".into(), value: Some(int_attr(fixed as i64, 32)) });
         }
-        let rets: Vec<Type<'a>> = rets;
-        let n = self.body.create(d, &rets);
-        self.body.insert(n, self.cur, None);
+        call.callee_operands_ty = args.iter().map(|a| self.ty(*a)).collect();
+        call.callee_operands = args.clone();
+        call.op_bundle_operands = Vec::new();
+        call.op_bundle_operands_ty = Vec::new();
+        call.op_bundle_sizes = dense(&[]);
+        call.arg_attrs = None;
+        call.res_attrs = None;
+        call.result = rets;
+        let n = self.put(alloc::boxed::Box::new(call));
         let results: Vec<V> = self.body[n].results.iter().copied().collect();
         let mut at = 0;
         for &r in &outs {
@@ -1374,15 +1906,9 @@ impl<'x, 'a> Tr<'x, 'a> {
         Ok(())
     }
 
-    fn segments(&self, op: OpId) -> Vec<usize> {
-        crate::targets::operand_segments(self.body, op).unwrap_or_default()
-    }
-
-    fn cond_br(&mut self, op: OpId) -> Result<(), Error> {
+    fn cond_br(&mut self, op: OpId, nt: usize, nf: usize) -> Result<(), Error> {
         let ins: Vec<V> = self.body[op].operands().iter().copied().collect();
         let succ: Vec<BlockId> = self.body[op].successors().iter().copied().collect();
-        let seg = self.segments(op);
-        let (nt, nf) = (seg.get(1).copied().unwrap_or(0), seg.get(2).copied().unwrap_or(0));
         let c = self.get(ins[0])?[0];
         let mut t = Vec::new();
         for &v in &ins[1..1 + nt] {
@@ -1393,11 +1919,7 @@ impl<'x, 'a> Tr<'x, 'a> {
             f.extend(self.get(v)?);
         }
         let (bt, bf) = (self.target(succ[0])?, self.target(succ[1])?);
-        let mut ops = vec![c];
-        ops.extend(&t);
-        ops.extend(&f);
-        let seg = dense(&[1, t.len() as i64, f.len() as i64]);
-        self.emit("llvm.cond_br", &ops, &[], vec![("operandSegmentSizes", seg)], &[bt, bf]);
+        self.cond_br1(c, bt, t, bf, f);
         Ok(())
     }
 
@@ -1405,19 +1927,17 @@ impl<'x, 'a> Tr<'x, 'a> {
     fn switch(&mut self, op: OpId) -> Result<(), Error> {
         let ins: Vec<V> = self.body[op].operands().iter().copied().collect();
         let succ: Vec<BlockId> = self.body[op].successors().iter().copied().collect();
-        let seg = self.segments(op);
-        let nd = seg.get(1).copied().unwrap_or(0);
+        let Some(sw) = self.body[op].typed::<llvm::SwitchOp>() else { return Err(Error("not a switch".into())) };
+        let nd = sw.default_operands.len();
+        let values: Vec<i128> = match &sw.case_values {
+            Some(a) => numbers(a).iter().map(|s| parse_int(s).ok_or_else(|| Error(format!("bad case {s}")))).collect::<Result<_, _>>()?,
+            None => Vec::new(),
+        };
+        let counts: Vec<usize> = numbers(&sw.case_operand_segments).iter().filter_map(|s| s.parse().ok()).collect();
+        let counts = if counts.is_empty() { vec![0; values.len()] } else { counts };
         let x = ins[0];
         let t = self.ty(x);
         let xv = self.get(x)?;
-        let values: Vec<i128> = match self.body[op].get("case_values") {
-            Some(a) => numbers(&a).iter().map(|s| parse_int(s).ok_or_else(|| Error(format!("bad case {s}")))).collect::<Result<_, _>>()?,
-            None => Vec::new(),
-        };
-        let counts: Vec<usize> = match self.body[op].get("case_operand_segments") {
-            Some(a) => numbers(&a).iter().filter_map(|s| s.parse().ok()).collect(),
-            None => vec![0; values.len()],
-        };
         let mut def_args = Vec::new();
         for &v in &ins[1..1 + nd] {
             def_args.extend(self.get(v)?);
@@ -1434,29 +1954,21 @@ impl<'x, 'a> Tr<'x, 'a> {
             let c = self.icmp(EQ, &t, &xv, &cv)?[0];
             let to = self.target(succ[k + 1])?;
             let next = self.body.add_block(self.region, &[]);
-            let mut ops = vec![c];
-            ops.extend(&args);
-            let seg = dense(&[1, args.len() as i64, 0]);
-            self.emit("llvm.cond_br", &ops, &[], vec![("operandSegmentSizes", seg)], &[to, next]);
+            self.cond_br1(c, to, args, next, Vec::new());
             self.cur = next;
         }
         let d = self.target(succ[0])?;
-        self.emit("llvm.br", &def_args, &[], vec![], &[d]);
+        self.br(d, def_args);
         Ok(())
     }
 
     // ---- atomics and va_arg ----
 
-    fn ordering(&self, op: OpId, attr: &str) -> i64 {
-        self.body[op].get(attr).as_ref().and_then(|a| numbers(a).first().and_then(|s| parse_int(s))).unwrap_or(7) as i64
-    }
-
-    fn atomicrmw(&mut self, op: OpId) -> Result<(), Error> {
+    fn atomicrmw(&mut self, op: OpId, bin: i64, ordering: i64) -> Result<(), Error> {
         let (p, x) = (self.body[op].operands()[0], self.body[op].operands()[1]);
         let r = self.body[op].results[0];
         let t = self.ty(x);
         let n = self.layout.size(&t)?;
-        let bin = self.body[op].get("bin_op").as_ref().and_then(|a| numbers(a).first().and_then(|s| parse_int(s))).unwrap_or(-1);
         let f = match bin {
             0 => "exchange",
             1 => "fetch_add",
@@ -1472,7 +1984,7 @@ impl<'x, 'a> Tr<'x, 'a> {
         let mut args = vec![p];
         let xv = self.get(x)?;
         args.extend(self.bitcast_int(&t, &it, &xv)?);
-        args.push(self.cint(int(32), i128::from(c_order(self.ordering(op, "ordering")))));
+        args.push(self.cint(int(32), i128::from(c_order(ordering))));
         let rt: Vec<T> = self.leaves(&it)?.into_iter().map(|(t, _)| t).collect();
         let res = self.call(&format!("__atomic_{f}_{n}"), &args, &rt);
         let v = self.bitcast_int(&it, &t, &res)?;
@@ -1480,7 +1992,7 @@ impl<'x, 'a> Tr<'x, 'a> {
         Ok(())
     }
 
-    fn cmpxchg(&mut self, op: OpId) -> Result<(), Error> {
+    fn cmpxchg(&mut self, op: OpId, success: i64, failure: i64) -> Result<(), Error> {
         let ins: Vec<V> = self.body[op].operands().iter().copied().collect();
         let r = self.body[op].results[0];
         let t = self.ty(ins[1]);
@@ -1493,8 +2005,8 @@ impl<'x, 'a> Tr<'x, 'a> {
         let nv = self.get(ins[2])?;
         let mut args = vec![p, tmp];
         args.extend(self.bitcast_int(&t, &it, &nv)?);
-        args.push(self.cint(int(32), i128::from(c_order(self.ordering(op, "success_ordering")))));
-        args.push(self.cint(int(32), i128::from(c_order(self.ordering(op, "failure_ordering")))));
+        args.push(self.cint(int(32), i128::from(c_order(success))));
+        args.push(self.cint(int(32), i128::from(c_order(failure))));
         let ok = self.call(&format!("__atomic_compare_exchange_{n}"), &args, &[int(8)])[0];
         let z = self.cint(int(8), 0);
         let ok = self.icmp1(NE, ok, z);
@@ -1511,32 +2023,31 @@ impl<'x, 'a> Tr<'x, 'a> {
         let r = self.body[op].results[0];
         let t = self.ty(r);
         let ap = self.get(self.body[op].operands()[0])?[0];
-        let mut p = self.v("llvm.load", &[ap], ptr(), vec![("ordering", int_attr(0, 64))]);
+        let mut p = self.load1(ap, ptr());
         let align = self.layout.align(&t)?.min(max_align);
         if align > slot {
             let pw = self.legal.ptr_bits;
-            let i = self.v("llvm.ptrtoint", &[p], int(pw), vec![]);
+            let i = self.llvm(crate::map_target!(llvm::PtrToIntOp), &[p], int(pw));
             let a = self.cint(int(pw), i128::from(align - 1));
-            let i = self.op2("llvm.add", i, a);
+            let i = self.op2(crate::map_target!(llvm::AddOp), i, a);
             let m = self.cint(int(pw), -i128::from(align));
-            let i = self.op2("llvm.and", i, m);
-            p = self.v("llvm.inttoptr", &[i], ptr(), vec![]);
+            let i = self.op2(crate::map_target!(llvm::AndOp), i, m);
+            p = self.llvm(crate::map_target!(llvm::IntToPtrOp), &[i], ptr());
         }
         let v = self.load_leaves(&t, p)?;
         let size = self.layout.size(&t)?.div_ceil(slot) * slot;
         let np = self.at(p, size);
-        self.emit("llvm.store", &[np, ap], &[], vec![("ordering", int_attr(0, 64))], &[]);
+        self.store1(np, ap);
         self.set(r, v);
         Ok(())
     }
 
     // ---- intrinsics ----
 
-    fn intrinsic(&mut self, op: OpId) -> Result<(), Error> {
-        let name = self.body[op].get_str("intrin").map(String::from).ok_or_else(|| Error("no intrinsic name".into()))?;
+    fn intrinsic(&mut self, op: OpId, name: &str) -> Result<(), Error> {
         let ins: Vec<V> = self.body[op].operands().iter().copied().collect();
         let outs: Vec<V> = self.body[op].results.iter().copied().collect();
-        let base = name.strip_prefix("llvm.").unwrap_or(&name);
+        let base = name.strip_prefix("llvm.").unwrap_or(name);
         let head = base.split('.').next().unwrap_or("");
         let mut args: Vec<Vec<V>> = Vec::new();
         for &v in &ins {
@@ -1558,21 +2069,23 @@ impl<'x, 'a> Tr<'x, 'a> {
                 let len = {
                     let w = self.width(&self.ty(len))?;
                     let p = self.legal.ptr_bits;
-                    if w > p { self.v("llvm.trunc", &[len], int(p), vec![]) } else if w < p { self.v("llvm.zext", &[len], int(p), vec![]) } else { len }
+                    if w > p { self.llvm(crate::map_target!(llvm::TruncOp), &[len], int(p)) } else if w < p { self.llvm(crate::map_target!(llvm::ZExtOp), &[len], int(p)) } else { len }
                 };
-                let x = if head == "memset" { self.v("llvm.zext", &[args[1][0]], int(32), vec![]) } else { args[1][0] };
+                let x = if head == "memset" { self.llvm(crate::map_target!(llvm::ZExtOp), &[args[1][0]], int(32)) } else { args[1][0] };
                 self.call(head, &[args[0][0], x, len], &[]);
                 None
             }
             "va_start" => {
-                self.emit("llvm.intr.vastart", &[args[0][0]], &[], vec![], &[]);
+                let arg_list = args[0][0];
+                let arg_list_ty = self.ty(arg_list);
+                self.put(alloc::boxed::Box::new(llvm::VaStartOp { arg_list, arg_list_ty, ..Default::default() }));
                 None
             }
             "va_copy" => {
                 match self.legal.va_list {
                     VaList::Pointer { .. } => {
-                        let x = self.v("llvm.load", &[args[1][0]], ptr(), vec![("ordering", int_attr(0, 64))]);
-                        self.emit("llvm.store", &[x, args[0][0]], &[], vec![("ordering", int_attr(0, 64))], &[]);
+                        let x = self.load1(args[1][0], ptr());
+                        self.store1(x, args[0][0]);
                     }
                     VaList::Struct { size } => {
                         let n = self.cint(int(self.legal.ptr_bits), i128::from(size));
@@ -1581,9 +2094,11 @@ impl<'x, 'a> Tr<'x, 'a> {
                 }
                 None
             }
-            "stacksave" => Some(vec![self.v("llvm.intr.stacksave", &[], ptr(), vec![])]),
+            "stacksave" => Some(vec![self.val(alloc::boxed::Box::new(llvm::StackSaveOp { res: ptr(), ..Default::default() }))]),
             "stackrestore" => {
-                self.emit("llvm.intr.stackrestore", &[args[0][0]], &[], vec![], &[]);
+                let p = args[0][0];
+                let ptr_ty = self.ty(p);
+                self.put(alloc::boxed::Box::new(llvm::StackRestoreOp { ptr: p, ptr_ty, ..Default::default() }));
                 None
             }
             "threadlocal" => Some(args[0].clone()),
@@ -1593,8 +2108,14 @@ impl<'x, 'a> Tr<'x, 'a> {
             }
             "fmuladd" => {
                 let t = res_t.clone().ok_or_else(|| Error("fmuladd without a result".into()))?;
-                let m = self.bin("llvm.fmul", &t, &args[0], &args[1])?;
-                Some(self.bin("llvm.fadd", &t, &m, &args[2])?)
+                let scalar = matches!(self.shape(&t)?, Shape::Float(FloatKind::F32 | FloatKind::F64)) && args.iter().all(|a| a.len() == 1);
+                if self.legal.fma && !self.legal.soft_float && scalar {
+                    let fused = llvm::FMulAddOp { a: args[0][0], b: args[1][0], c: args[2][0], res: t, ..Default::default() };
+                    Some(vec![self.val(alloc::boxed::Box::new(fused))])
+                } else {
+                    let m = self.bin(Bin::FMul, &t, &args[0], &args[1])?;
+                    Some(self.bin(Bin::FAdd, &t, &m, &args[2])?)
+                }
             }
             "abs" | "smin" | "smax" | "umin" | "umax" => {
                 let t = self.ty(ins[0]);
@@ -1621,11 +2142,24 @@ impl<'x, 'a> Tr<'x, 'a> {
                 let t = res_t.clone().ok_or_else(|| Error("a reduction without a result".into()))?;
                 Some(self.sum(&t, &args[0], false)?)
             }
+            "vector" if base.starts_with("vector.reduce.") => {
+                let t = res_t.clone().ok_or_else(|| Error("a reduction without a result".into()))?;
+                let kind = base["vector.reduce.".len()..].split('.').next().unwrap_or("");
+                Some(self.reduce(kind, &t, &args).map_err(|e| Error(format!("{name}: {}", e.0)))?)
+            }
             "aarch64" if base.starts_with("aarch64.neon.saddv") || base.starts_with("aarch64.neon.uaddv") => {
                 let t = res_t.clone().ok_or_else(|| Error("a reduction without a result".into()))?;
                 Some(self.sum(&t, &args[0], base.starts_with("aarch64.neon.saddv"))?)
             }
             "eh" => return Err(Error(format!("{name}: exceptions are not supported yet"))),
+            _ if hw_math(head).is_some() && self.legal.hw_math && !self.legal.soft_float && res_t.as_ref().is_some_and(|t| matches!(self.shape(t), Ok(Shape::Float(FloatKind::F32 | FloatKind::F64)))) && args.iter().all(|a| a.len() == 1) => {
+                let (Some((arity, make)), Some(t)) = (hw_math(head), res_t.clone()) else { unreachable!("checked above") };
+                if args.len() != arity {
+                    return Err(Error(format!("{name}: {} arguments, not {arity}", args.len())));
+                }
+                let x: Vec<V> = args.iter().map(|a| a[0]).collect();
+                Some(vec![self.val(make(&x, t))])
+            }
             _ => match libm(head) {
                 Some(f) => {
                     let t = res_t.clone().ok_or_else(|| Error(format!("{name} without a result")))?;
@@ -1668,7 +2202,7 @@ impl<'x, 'a> Tr<'x, 'a> {
         }
         if f == "abs" {
             let z = self.zeros(t)?;
-            let neg = self.bin("llvm.sub", t, &z, a)?;
+            let neg = self.bin(Bin::Sub, t, &z, a)?;
             let c = self.icmp(SLT, t, a, &z)?[0];
             return Ok(self.sel(c, &neg, a));
         }
@@ -1702,7 +2236,7 @@ impl<'x, 'a> Tr<'x, 'a> {
         let mut x = self.resize(w, ew, false, a);
         if f == "cttz" && w < ew {
             let bit = self.consts(&int(ew), 1u128 << w)?;
-            x = self.wide_or_bin("llvm.or", ew, &x, &bit)?;
+            x = self.wide_or_bin(Bin::Or, ew, &x, &bit)?;
         }
         let r = match f {
             "bswap" => {
@@ -1710,7 +2244,7 @@ impl<'x, 'a> Tr<'x, 'a> {
                 let r = self.call(&format!("__bswap{suffix}"), &x, &rt);
                 let r = if w < ew {
                     let s = self.consts(&int(ew), u128::from(ew - w))?;
-                    self.wide_or_bin("llvm.lshr", ew, &r, &s)?
+                    self.wide_or_bin(Bin::LShr, ew, &r, &s)?
                 } else {
                     r
                 };
@@ -1721,7 +2255,7 @@ impl<'x, 'a> Tr<'x, 'a> {
                 let r = self.call(&format!("__clz{suffix}"), &x, &[int(32)])[0];
                 if w < ew {
                     let d = self.cint(int(32), i128::from(ew - w));
-                    self.op2("llvm.sub", r, d)
+                    self.op2(crate::map_target!(llvm::SubOp), r, d)
                 } else {
                     r
                 }
@@ -1740,19 +2274,19 @@ impl<'x, 'a> Tr<'x, 'a> {
     }
 
     /// `bin` on an integer of `w` bits, wide or not.
-    fn wide_or_bin(&mut self, name: &str, w: u32, a: &[V], b: &[V]) -> Result<Vec<V>, Error> {
-        self.bin(name, &int(w), a, b)
+    fn wide_or_bin(&mut self, bin: Bin, w: u32, a: &[V], b: &[V]) -> Result<Vec<V>, Error> {
+        self.bin(bin, &int(w), a, b)
     }
 
     fn funnel(&mut self, left: bool, t: &T, a: &[V], b: &[V], c: &[V]) -> Result<Vec<V>, Error> {
         let w = self.width(t)?;
         let wv = self.consts(t, u128::from(w))?;
-        let n = self.bin("llvm.urem", t, c, &wv)?;
-        let rest = self.bin("llvm.sub", t, &wv, &n)?;
+        let n = self.bin(Bin::URem, t, c, &wv)?;
+        let rest = self.bin(Bin::Sub, t, &wv, &n)?;
         let (sl, sr) = if left { (n.clone(), rest) } else { (rest, n.clone()) };
-        let hi = self.bin("llvm.shl", t, a, &sl)?;
-        let lo = self.bin("llvm.lshr", t, b, &sr)?;
-        let r = self.bin("llvm.or", t, &hi, &lo)?;
+        let hi = self.bin(Bin::Shl, t, a, &sl)?;
+        let lo = self.bin(Bin::LShr, t, b, &sr)?;
+        let r = self.bin(Bin::Or, t, &hi, &lo)?;
         let z = self.zeros(t)?;
         let c0 = self.icmp(EQ, t, &n, &z)?[0];
         Ok(self.sel(c0, if left { a } else { b }, &r))
@@ -1762,30 +2296,30 @@ impl<'x, 'a> Tr<'x, 'a> {
         let z = self.zeros(t)?;
         let (r, ov) = match f {
             "uadd" => {
-                let r = self.bin("llvm.add", t, a, b)?;
+                let r = self.bin(Bin::Add, t, a, b)?;
                 let ov = self.icmp(ULT, t, &r, a)?[0];
                 (r, ov)
             }
             "usub" => {
-                let r = self.bin("llvm.sub", t, a, b)?;
+                let r = self.bin(Bin::Sub, t, a, b)?;
                 let ov = self.icmp(ULT, t, a, b)?[0];
                 (r, ov)
             }
             "sadd" | "ssub" => {
                 let add = f == "sadd";
-                let r = self.bin(if add { "llvm.add" } else { "llvm.sub" }, t, a, b)?;
-                let ar = self.bin("llvm.xor", t, a, &r)?;
-                let other = if add { self.bin("llvm.xor", t, b, &r)? } else { self.bin("llvm.xor", t, a, b)? };
-                let both = self.bin("llvm.and", t, &ar, &other)?;
+                let r = self.bin(if add { Bin::Add } else { Bin::Sub }, t, a, b)?;
+                let ar = self.bin(Bin::Xor, t, a, &r)?;
+                let other = if add { self.bin(Bin::Xor, t, b, &r)? } else { self.bin(Bin::Xor, t, a, b)? };
+                let both = self.bin(Bin::And, t, &ar, &other)?;
                 let ov = self.icmp(SLT, t, &both, &z)?[0];
                 (r, ov)
             }
             "umul" | "smul" => {
-                let r = self.bin("llvm.mul", t, a, b)?;
+                let r = self.bin(Bin::Mul, t, a, b)?;
                 let nz = self.icmp(NE, t, a, &z)?[0];
                 let one = self.consts(t, 1)?;
                 let safe = self.sel(nz, a, &one);
-                let q = self.bin(if f == "umul" { "llvm.udiv" } else { "llvm.sdiv" }, t, &r, &safe)?;
+                let q = self.bin(if f == "umul" { Bin::UDiv } else { Bin::SDiv }, t, &r, &safe)?;
                 let mut bad = self.icmp(NE, t, &q, b)?[0];
                 if f == "smul" {
                     let w = self.width(t)?;
@@ -1793,10 +2327,10 @@ impl<'x, 'a> Tr<'x, 'a> {
                     let min = self.consts(t, 1u128 << (w - 1))?;
                     let am = self.icmp(EQ, t, a, &m1)?[0];
                     let bm = self.icmp(EQ, t, b, &min)?[0];
-                    let both = self.op2("llvm.and", am, bm);
-                    bad = self.op2("llvm.or", bad, both);
+                    let both = self.op2(crate::map_target!(llvm::AndOp), am, bm);
+                    bad = self.op2(crate::map_target!(llvm::OrOp), bad, both);
                 }
-                let ov = self.op2("llvm.and", nz, bad);
+                let ov = self.op2(crate::map_target!(llvm::AndOp), nz, bad);
                 (r, ov)
             }
             _ => return Err(Error(format!("{f}.with.overflow"))),
@@ -1825,6 +2359,31 @@ impl<'x, 'a> Tr<'x, 'a> {
         Ok(self.sel(ov, &sat, &o))
     }
 
+    /// `vector.reduce.<kind>` of the lanes of the vector: the integer ones folded lane by lane,
+    /// `fadd`/`fmul` in order from their start value (`args[0]`), which is right whatever the
+    /// reassoc flag says
+    fn reduce(&mut self, kind: &str, t: &T, args: &[Vec<V>]) -> Result<Vec<V>, Error> {
+        let (start, lanes) = match kind {
+            "fadd" | "fmul" => (Some(args[0].clone()), &args[1]),
+            _ => (None, &args[0]),
+        };
+        let mut lanes = lanes.iter().map(|l| alloc::vec![*l]);
+        let Some(mut acc) = start.or_else(|| lanes.next()) else { return Err(Error("a reduction of no lanes".into())) };
+        for x in lanes {
+            acc = match kind {
+                "and" => self.bin(Bin::And, t, &acc, &x)?,
+                "or" => self.bin(Bin::Or, t, &acc, &x)?,
+                "xor" => self.bin(Bin::Xor, t, &acc, &x)?,
+                "mul" => self.bin(Bin::Mul, t, &acc, &x)?,
+                "fadd" => self.bin(Bin::FAdd, t, &acc, &x)?,
+                "fmul" => self.bin(Bin::FMul, t, &acc, &x)?,
+                "smin" | "smax" | "umin" | "umax" => self.minmax(kind, t, &acc, Some(&x))?,
+                _ => return Err(Error(format!("the reduction `{kind}` is not supported"))),
+            };
+        }
+        Ok(acc)
+    }
+
     /// The lanes of the vector `a` added, each extended to `t` first.
     fn sum(&mut self, t: &T, a: &[V], signed: bool) -> Result<Vec<V>, Error> {
         let w = self.width(t)?;
@@ -1834,39 +2393,42 @@ impl<'x, 'a> Tr<'x, 'a> {
             let x = self.resize(lw, w, signed, &[lane]);
             acc = Some(match acc {
                 None => x,
-                Some(s) => self.bin("llvm.add", t, &s, &x)?,
+                Some(s) => self.bin(Bin::Add, t, &s, &x)?,
             });
         }
         acc.ok_or_else(|| Error("a reduction of no lanes".into()))
     }
 }
 
-fn op_name(name: &str) -> Result<&'static str, Error> {
-    Ok(match name {
-        "llvm.add" => "llvm.add",
-        "llvm.sub" => "llvm.sub",
-        "llvm.mul" => "llvm.mul",
-        "llvm.and" => "llvm.and",
-        "llvm.or" => "llvm.or",
-        "llvm.xor" => "llvm.xor",
-        "llvm.shl" => "llvm.shl",
-        "llvm.lshr" => "llvm.lshr",
-        "llvm.ashr" => "llvm.ashr",
-        "llvm.sdiv" => "llvm.sdiv",
-        "llvm.udiv" => "llvm.udiv",
-        "llvm.srem" => "llvm.srem",
-        "llvm.urem" => "llvm.urem",
-        "llvm.fadd" => "llvm.fadd",
-        "llvm.fsub" => "llvm.fsub",
-        "llvm.fmul" => "llvm.fmul",
-        "llvm.fdiv" => "llvm.fdiv",
-        other => return Err(Error(format!("{other} is not a binary op"))),
-    })
+/// The integers of an array attribute (`position`, `mask`, `rawConstantIndices`)
+fn positions(a: &Attribute<'_>) -> Result<Vec<i64>, Error> {
+    numbers(a).iter().map(|s| parse_int(s).map(|v| v as i64).ok_or_else(|| Error(format!("bad index {s}")))).collect()
 }
 
 /// `sf` / `df`: a libcall's name for a float type.
 fn fsuffix(k: FloatKind) -> &'static str {
     if k == FloatKind::F32 { "sf" } else { "df" }
+}
+
+/// An llvm float op made of its arguments and its result type
+type MakeMath = for<'a> fn(&[V], Type<'a>) -> alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>;
+
+/// The float intrinsics a target with [`Legal::hw_math`] keeps as llvm ops (for scalar `f32` and
+/// `f64`), by their arity and op.
+fn hw_math(head: &str) -> Option<(usize, MakeMath)> {
+    let make: (usize, MakeMath) = match head {
+        "sqrt" => (1, |x, res| alloc::boxed::Box::new(llvm::SqrtOp { in_: x[0], res, ..Default::default() })),
+        "fabs" => (1, |x, res| alloc::boxed::Box::new(llvm::FAbsOp { in_: x[0], res, ..Default::default() })),
+        "floor" => (1, |x, res| alloc::boxed::Box::new(llvm::FFloorOp { in_: x[0], res, ..Default::default() })),
+        "ceil" => (1, |x, res| alloc::boxed::Box::new(llvm::FCeilOp { in_: x[0], res, ..Default::default() })),
+        "trunc" => (1, |x, res| alloc::boxed::Box::new(llvm::FTruncOp { in_: x[0], res, ..Default::default() })),
+        "round" => (1, |x, res| alloc::boxed::Box::new(llvm::RoundOp { in_: x[0], res, ..Default::default() })),
+        "rint" => (1, |x, res| alloc::boxed::Box::new(llvm::RintOp { in_: x[0], res, ..Default::default() })),
+        "minnum" => (2, |x, res| alloc::boxed::Box::new(llvm::MinNumOp { a: x[0], b: x[1], res, ..Default::default() })),
+        "maxnum" => (2, |x, res| alloc::boxed::Box::new(llvm::MaxNumOp { a: x[0], b: x[1], res, ..Default::default() })),
+        _ => return None,
+    };
+    Some(make)
 }
 
 /// The libm function of an intrinsic (`llvm.sqrt` is `sqrt`, `llvm.minnum` is `fmin`).
@@ -1979,16 +2541,3 @@ fn rpo(body: &Body<'_>, entry: BlockId) -> Vec<BlockId> {
     post
 }
 
-/// `op` as data to build a new op from: its name, operands, successors, regions, attributes and
-/// location
-fn op_data<'a>(body: &crate::Body<'a>, op: OpId) -> crate::OpData<'a> {
-    let n = &body[op];
-    let mut d = crate::OpData::named(alloc::string::String::from(n.name()));
-    d.operands = n.operands();
-    d.successors = n.successors();
-    d.regions = n.regions();
-    d.properties = n.properties();
-    d.attributes = n.attributes();
-    d.loc = n.loc();
-    d
-}

@@ -119,7 +119,7 @@ impl Target {
             _ => Pairs::None,
         };
         let apple64 = self.arch == Arch::AArch64 && self.format == Format::MachO;
-        Legal { ptr_bits, reg_bits, soft_float: self.arch == Arch::Riscv32, va_list, pairs, promote: !apple64, pack_v2f32: self.arch == Arch::X86_64 }
+        Legal { ptr_bits, reg_bits, soft_float: self.arch == Arch::Riscv32, va_list, pairs, promote: !apple64, pack_v2f32: self.arch == Arch::X86_64, fma: self.arch == Arch::AArch64, hw_math: self.arch == Arch::AArch64, vectors: false }
     }
 }
 
@@ -127,7 +127,9 @@ impl Target {
 /// the module legalized for the target first (`mlirllvm::legalize`, on a copy), calls
 /// PC-relative where the target has them (`CodeModel::Small`); the functions are compiled on `x`.
 pub fn compile<X: moremath::Executor + Sync>(body: &Body<'_>, root: OpId, target: Target, level: OptLevel, x: &X) -> Result<Module, Error> {
-    let legal = target.legal();
+    let mut legal = target.legal();
+    // NEON vectors through the DAG selector (the fast selector of `O0` takes the lanes)
+    legal.vectors = target.arch == Arch::AArch64 && level != OptLevel::O0;
     let spec = match body[root].get("llvm.data_layout") {
         Some(mlirformat::Attribute::Str { lit, .. }) => String::from(&*lit),
         _ => String::new(),
@@ -136,6 +138,9 @@ pub fn compile<X: moremath::Executor + Sync>(body: &Body<'_>, root: OpId, target
     let data = ModuleData::of(body, root, &layout)?;
     let mut body = body.clone();
     mlirllvm::legalize(&mut body, root, &legal)?;
+    if level != OptLevel::O0 {
+        mlirllvm::prepare(&mut body, root, x)?;
+    }
     let body = &body;
     #[allow(unused_variables)]
     let optimism = match level {

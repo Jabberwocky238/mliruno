@@ -1,11 +1,14 @@
 use alloc::vec;
 use alloc::vec::Vec;
+use mlirformat::amdgpu;
 
 use mlirformat::{Attribute, Shaped, ShapedKind, Type};
 
 use super::AmdgpuOperands;
 use crate::patterns;
-use crate::{AmdChipset, AmdgpuRocdlOptions, ConversionRewriter, MemrefToLlvm, OpData, OpId, ValueId};
+use crate::{AmdChipset, AmdgpuRocdlOptions, ConversionRewriter, MemrefToLlvm, OpId, ValueId};
+use mlirformat::{llvm, rocdl, Op};
+use alloc::boxed::Box;
 
 type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
 
@@ -15,14 +18,30 @@ const GFX1200: AmdChipset = AmdChipset::new(12, 0, 0);
 
 const GFX1250: AmdChipset = AmdChipset::new(12, 5, 0);
 
-const TRANSPOSE_LOADS: [(u32, &str, &str, usize, usize); 4] = [
-    (4, "rocdl.ds.read.tr4.b64", "rocdl.ds.load.tr4.b64", 16, 16),
-    (6, "rocdl.ds.read.tr6.b96", "rocdl.ds.load.tr6.b96", 16, 16),
-    (8, "rocdl.ds.read.tr8.b64", "rocdl.ds.load.tr8.b64", 8, 8),
-    (16, "rocdl.ds.read.tr16.b64", "rocdl.ds.load.tr16.b128", 4, 8),
+/// A rocdl load of the pointer `ptr` (of type `ptr_ty`), its result of type `res`
+type MakeLoad = for<'a> fn(ValueId, Type<'a>, Type<'a>) -> Box<dyn Op<'a> + 'a>;
+
+macro_rules! ptr_load {
+    ($op:ident) => {
+        |ptr, ptr_ty, res| Box::new(rocdl::$op { ptr, ptr_ty, res, ..Default::default() })
+    };
+}
+
+/// (bits, gfx950 op, gfx1250 op, gfx950 count, gfx1250 count)
+const TRANSPOSE_LOADS: [(u32, MakeLoad, MakeLoad, usize, usize); 4] = [
+    (4, ptr_load!(ds_read_tr4_b64), ptr_load!(DsLoadTr4_B64), 16, 16),
+    (6, ptr_load!(ds_read_tr6_b96), ptr_load!(DsLoadTr6_B96), 16, 16),
+    (8, ptr_load!(ds_read_tr8_b64), ptr_load!(DsLoadTr8_B64), 8, 8),
+    (16, ptr_load!(ds_read_tr16_b64), ptr_load!(DsLoadTr16_B128), 4, 8),
 ];
 
-const GLOBAL_TRANSPOSE_LOADS: [(u32, &str, bool); 4] = [(4, "rocdl.global.load.tr4.b64", true), (6, "rocdl.global.load.tr6.b96", true), (8, "rocdl.global.load.tr.b64", false), (16, "rocdl.global.load.tr.b128", false)];
+/// (bits, op, gfx1250 only)
+const GLOBAL_TRANSPOSE_LOADS: [(u32, MakeLoad, bool); 4] = [
+    (4, ptr_load!(GlobalLoadTr4_B64), true),
+    (6, ptr_load!(GlobalLoadTr6_B96), true),
+    (8, ptr_load!(GlobalLoadTr8_B64), false),
+    (16, ptr_load!(GlobalLoadTr8_B128), false),
+];
 
 const INBOUNDS_NUW: i64 = 7;
 
@@ -51,8 +70,8 @@ impl AmdgpuMemToRocdl {
         MemrefToLlvm::strided_ptr(cr, o.llvm, &s, desc, &indices, flags)
     }
 
-    #[convert("amdgpu.transpose_load")]
-    fn transpose_load(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], o: AmdgpuRocdlOptions) -> bool {
+    #[convert(amdgpu::TransposeLoadOp)]
+    fn transpose_load<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: AmdgpuRocdlOptions, _: amdgpu::TransposeLoadOp<'a>) -> bool {
         let new = o.chipset >= GFX1250;
         if o.chipset != GFX950 && !new {
             return false;
@@ -65,7 +84,7 @@ impl AmdgpuMemToRocdl {
         }
         let (Some(n), Some(w)) = (res_ty.element_count(), res_ty.element_type().bit_width()) else { return false };
         let Some(&(_, old_name, new_name, old_n, new_n)) = TRANSPOSE_LOADS.iter().find(|(bits, ..)| *bits == w) else { return false };
-        let (name, want) = if new { (new_name, new_n) } else { (old_name, old_n) };
+        let (make, want) = if new { (new_name, new_n) } else { (old_name, old_n) };
         if n != want {
             return false;
         }
@@ -74,9 +93,9 @@ impl AmdgpuMemToRocdl {
         cr.rw.set_before(op);
         let Some(ptr) = Self::element_ptr(cr, op, &seg, 0, 0, 0, o) else { return false };
         let raw = Self::transpose_type(n, w, &llvm_ty);
-        let mut r = cr.build(OpData::build(name).operands(&[ptr]), raw.clone());
+        let mut r = cr.emit_box(make(ptr, cr.ty(ptr), raw.clone()));
         if raw != llvm_ty {
-            r = cr.build(OpData::build("llvm.bitcast").operands(&[r]), llvm_ty);
+            r = cr.emit(llvm::BitcastOp { arg: r, arg_ty: cr.ty(r), res: llvm_ty, ..Default::default() });
         }
         cr.replace(op, vec![vec![r]]);
         true
@@ -86,14 +105,14 @@ impl AmdgpuMemToRocdl {
         if w < 16 { Type::vector(&[(n as i64 * i64::from(w)) / 32], &[false], Type::int(32)) } else { llvm.clone() }
     }
 
-    #[convert("amdgpu.global_transpose_load")]
-    fn global_transpose_load(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], o: AmdgpuRocdlOptions) -> bool {
+    #[convert(amdgpu::GlobalTransposeLoadOp)]
+    fn global_transpose_load<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: AmdgpuRocdlOptions, _: amdgpu::GlobalTransposeLoadOp<'a>) -> bool {
         if o.chipset < GFX1200 {
             return false;
         }
         let res_ty = cr.rw.body[cr.rw.body[op].results[0]].ty.clone();
         let (Some(n), Some(w)) = (res_ty.element_count(), res_ty.element_type().bit_width()) else { return false };
-        let Some(&(_, name, gfx1250)) = GLOBAL_TRANSPOSE_LOADS.iter().find(|(bits, ..)| *bits == w) else { return false };
+        let Some(&(_, make, gfx1250)) = GLOBAL_TRANSPOSE_LOADS.iter().find(|(bits, ..)| *bits == w) else { return false };
         if gfx1250 && o.chipset < GFX1250 {
             return false;
         }
@@ -102,27 +121,26 @@ impl AmdgpuMemToRocdl {
         cr.rw.set_before(op);
         let Some(ptr) = Self::element_ptr(cr, op, &seg, 0, 0, INBOUNDS_NUW, o) else { return false };
         let r = if w == 16 {
-            cr.build(OpData::build(name).operands(&[ptr]), llvm_ty)
+            cr.emit_box(make(ptr, cr.ty(ptr), llvm_ty))
         } else {
-            let r = cr.build(OpData::build(name).operands(&[ptr]), Self::transpose_type(n, w, &llvm_ty));
-            cr.build(OpData::build("llvm.bitcast").operands(&[r]), llvm_ty)
+            let r = cr.emit_box(make(ptr, cr.ty(ptr), Self::transpose_type(n, w, &llvm_ty)));
+            cr.emit(llvm::BitcastOp { arg: r, arg_ty: cr.ty(r), res: llvm_ty, ..Default::default() })
         };
         cr.replace(op, vec![vec![r]]);
         true
     }
 
-    #[convert("amdgpu.global_prefetch")]
-    fn global_prefetch(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], o: AmdgpuRocdlOptions) -> bool {
+    #[convert(amdgpu::GlobalPrefetchOp)]
+    fn global_prefetch<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: AmdgpuRocdlOptions, prefetch: amdgpu::GlobalPrefetchOp<'a>) -> bool {
         if o.chipset < GFX1250 {
             return false;
         }
-        let b = &*cr.rw.body;
-        let case = |name: &str| match b[op].get(name) {
-            Some(Attribute::Extended { ext, .. }) => ext.body.as_deref().and_then(|s| s.trim_end_matches('>').split_whitespace().last()).map(alloc::string::String::from),
+        let case = |a: &Attribute<'_>| match a {
+            Attribute::Extended { ext, .. } => ext.body.as_deref().and_then(|s| s.trim_end_matches('>').split_whitespace().last()).map(alloc::string::String::from),
             _ => None,
         };
-        let speculative = b[op].get("speculative").is_some();
-        let (Some(hint), Some(scope)) = (case("temporalHint"), case("cacheScope")) else { return false };
+        let speculative = prefetch.speculative;
+        let (Some(hint), Some(scope)) = (case(&prefetch.temporal_hint), case(&prefetch.cache_scope)) else { return false };
         let (Some(&(_, mut h)), Some(&(_, sc))) = (PREFETCH_HINTS.iter().find(|(n, _)| *n == hint), PREFETCH_SCOPES.iter().find(|(n, _)| *n == scope)) else { return false };
         if matches!(hint.as_str(), "RT" | "HT") && !speculative {
             h |= 1;
@@ -132,17 +150,17 @@ impl AmdgpuMemToRocdl {
         let seg = AmdgpuOperands::new(cr, op, operands);
         cr.rw.set_before(op);
         let Some(ptr) = Self::element_ptr(cr, op, &seg, 0, 0, if speculative { 0 } else { INBOUNDS_NUW }, o) else { return false };
-        let data = OpData::build("rocdl.global.prefetch").operands(&[ptr]).with("cachePolicy", Attribute::dialect_with("rocdl", format_args!("gfx12_cache_policy {policy}")));
-        cr.replace_new(op, data, &[]);
+        let cache_policy = Some(Attribute::dialect_with("rocdl", format_args!("gfx12_cache_policy {policy}")));
+        cr.replace_by(op, rocdl::GlobalPrefetchOp { ptr, cache_policy, ptr_ty: cr.ty(ptr), ..Default::default() });
         true
     }
 
-    #[convert("amdgpu.gather_to_lds")]
-    fn gather_to_lds(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], o: AmdgpuRocdlOptions) -> bool {
+    #[convert(amdgpu::GatherToLDSOp)]
+    fn gather_to_lds<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: AmdgpuRocdlOptions, gather: amdgpu::GatherToLDSOp<'a>) -> bool {
         if !(9..=10).contains(&o.chipset.major) {
             return false;
         }
-        let Some(Attribute::Type(t)) = cr.rw.body[op].get("transferType") else { return false };
+        let Attribute::Type(t) = &gather.transfer_type else { return false };
         let Some(width) = t.element_count().zip(t.element_type().bit_width()).map(|(n, w)| n as u32 * w / 8) else { return false };
         if ![1, 2, 4, 12, 16].contains(&width) || (o.chipset != GFX950 && width >= 12) {
             return false;
@@ -152,9 +170,12 @@ impl AmdgpuMemToRocdl {
         cr.rw.set_before(op);
         let (Some(src), Some(dst)) = (Self::element_ptr(cr, op, &seg, 0, 0, 0, o), Self::element_ptr(cr, op, &seg, dst, 2, 0, o)) else { return false };
         let i32a = |v: u32| Attribute::i32(v.into());
-        let name = if cr.rw.body[op].get("async").is_some() { "rocdl.load.async.to.lds" } else { "rocdl.load.to.lds" };
-        let data = OpData::build(name).operands(&[src, dst]).with("size", i32a(width)).with("offset", i32a(0)).with("aux", i32a(0));
-        cr.replace_new(op, data, &[]);
+        let (global_ptr_ty, lds_ptr_ty) = (cr.ty(src), cr.ty(dst));
+        if gather.async_ {
+            cr.replace_by(op, rocdl::LoadAsyncToLDSOp { global_ptr: src, lds_ptr: dst, size: i32a(width), offset: i32a(0), aux: Some(i32a(0)), global_ptr_ty, lds_ptr_ty, ..Default::default() });
+        } else {
+            cr.replace_by(op, rocdl::LoadToLDSOp { global_ptr: src, lds_ptr: dst, size: i32a(width), offset: i32a(0), aux: Some(i32a(0)), global_ptr_ty, lds_ptr_ty, ..Default::default() });
+        }
         true
     }
 }

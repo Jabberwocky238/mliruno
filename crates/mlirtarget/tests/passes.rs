@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use common::Fixtures;
 use mlirformat::MlirOpt;
-use mlirpass::{Body, Ctx, Interfaces, Invocation};
+use mlirpass::{Body, Ctx, Invocation};
 
 const FLOOR: usize = 7616;
 
@@ -40,18 +40,25 @@ fn first_diff(a: &str, b: &str) -> String {
 
 #[test]
 fn passes() {
-    let (opt, interfaces) = (MlirOpt::upstream(), Interfaces::upstream());
+    // the upstream dialects, passes and interfaces, and the `test` dialect's plugin
+    let test = mliruno_test_passes::TestPasses;
+    let (mut opt, mut passes, mut interfaces) = (MlirOpt::upstream(), mlirtarget::passes(), mlirtarget::interfaces());
+    mlirpass::Registry { format: &mut opt, passes: &mut passes, interfaces: &mut interfaces }.plugin(&test);
     let ctx = Ctx::new(&opt, &interfaces);
     let pool = moremath::ThreadMulti::default();
-    let passes = mlirtarget::passes();
     let filter = std::env::var("FILTER").ok();
     let show = std::env::var_os("SHOW").is_some();
     let full = std::env::var("SHOW").is_ok_and(|s| s == "full");
+    // `UNSUP` names each unsupported case and why
+    let unsup = std::env::var_os("UNSUP").is_some();
     let mut groups: BTreeMap<String, Tally> = BTreeMap::new();
     let mut unsupported: BTreeMap<String, usize> = BTreeMap::new();
     for run in Fixtures::runs() {
         if filter.as_deref().is_some_and(|f| !run.stem.contains(f)) {
             continue;
+        }
+        if std::env::var_os("TRACE").is_some() {
+            eprintln!("  run {}", run.stem);
         }
         let input = Fixtures::read(&run.stem, "in");
         let expected = Fixtures::read(&run.stem, "generic");
@@ -61,6 +68,9 @@ fn passes() {
             Err(e) => {
                 let n = Invocation { split: Some("// -----".into()), ..Invocation::parse(&passes, &[] as &[&str]).unwrap() }.chunks(&input).len();
                 t.unsupported += n;
+                if unsup {
+                    eprintln!("  unsupported {} (all {n}): {}", run.stem, e.0);
+                }
                 *unsupported.entry(e.0).or_default() += n;
                 continue;
             }
@@ -73,7 +83,22 @@ fn passes() {
         assert_eq!(ins.len(), outs.len(), "{}: chunk counts differ", run.stem);
         let x = inv.executor(&pool);
         for (i, (chunk, want)) in ins.into_iter().zip(outs).enumerate() {
-            let want = if want.trim().is_empty() { String::new() } else { inv.print(&mut Body::parse(ctx, want, &moremath::ThreadSingle).unwrap(), &x) };
+            // mlir-opt's output naming ops no struct reads (`foo.op`, the test dialect's) is unsupported
+            let want = if want.trim().is_empty() {
+                String::new()
+            } else {
+                match Body::parse(ctx, want, &moremath::ThreadSingle) {
+                    Ok(mut b) => inv.print(&mut b, &x),
+                    Err(e) => {
+                        t.unsupported += 1;
+                        if unsup {
+                            eprintln!("  unsupported {} #{i} (output): {}", run.stem, e.0);
+                        }
+                        *unsupported.entry(e.0.split_once(": ").map_or(e.0.clone(), |(_, m)| m.into())).or_default() += 1;
+                        continue;
+                    }
+                }
+            };
             let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| inv.run_chunk(ctx, chunk, &x)));
             let Ok(ran) = ran else {
                 t.error += 1;
@@ -92,6 +117,15 @@ fn passes() {
                             eprintln!("--- mlir-opt\n{want}--- mlirpass\n{got}---");
                         }
                     }
+                }
+                // an input naming an op of no dialect (`test.three`, read upstream only through
+                // `allowUnknownOperations`) is unsupported as an output naming one is
+                Err(e) if e.0.contains("unregistered op `") => {
+                    t.unsupported += 1;
+                    if unsup {
+                        eprintln!("  unsupported {} #{i}: {}", run.stem, e.0);
+                    }
+                    *unsupported.entry(e.0.split_once(": ").map_or(e.0.clone(), |(_, m)| m.into())).or_default() += 1;
                 }
                 Err(e) => {
                     t.error += 1;

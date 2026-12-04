@@ -1,16 +1,22 @@
 use alloc::vec;
+use crate::{LlvmAttrs, LlvmTarget};
 use alloc::vec::Vec;
+use mlirformat::gpu;
 
 use mlirformat::llvm_types::LlvmType;
 use mlirformat::{Attribute, FloatKind, ShapedKind, Type};
 
 use crate::{AddressSpace, BarrierScope, BroadcastType, Dimension, ShuffleMode};
-use super::index::{constant_range, IndexKind};
+use super::index::{constant_range, IndexKind, IndexLowering};
 use crate::patterns;
-use crate::{AmdChipset, ConversionRewriter, LlvmOptions, OpData, OpId, ValueId};
+use crate::{AmdChipset, ConversionRewriter, LlvmOptions, OpId, ValueId};
 use crate::prelude::*;
+use mlirformat::{arith, llvm, rocdl};
 
 type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
+
+const THREAD_ID: IndexLowering = IndexLowering { axes: crate::index_axes!(rocdl::ThreadIdXOp, rocdl::ThreadIdYOp, rocdl::ThreadIdZOp), kind: IndexKind::Block, dim: false };
+const BLOCK_ID: IndexLowering = IndexLowering { axes: crate::index_axes!(rocdl::BlockIdXOp, rocdl::BlockIdYOp, rocdl::BlockIdZOp), kind: IndexKind::Grid, dim: false };
 
 #[derive(Debug, Clone, Copy)]
 pub struct GpuRocdlOptions {
@@ -42,31 +48,30 @@ pub struct GpuToRocdl;
 
 #[patterns(converter, options = GpuRocdlOptions)]
 impl GpuToRocdl {
-    #[convert("gpu.thread_id")]
-    fn thread_id(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>], o: GpuRocdlOptions) -> bool {
-        cr.gpu_index(op, o.llvm, "rocdl.workitem.id", IndexKind::Block, false)
+    #[convert(gpu::ThreadIdOp)]
+    fn thread_id<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], o: GpuRocdlOptions, index: gpu::ThreadIdOp<'a>) -> bool {
+        cr.gpu_index(op, o.llvm, &THREAD_ID, &index.dimension, index.upper_bound.as_ref())
     }
 
-    #[convert("gpu.block_id")]
-    fn block_id(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>], o: GpuRocdlOptions) -> bool {
-        cr.gpu_index(op, o.llvm, "rocdl.workgroup.id", IndexKind::Grid, false)
+    #[convert(gpu::BlockIdOp)]
+    fn block_id<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], o: GpuRocdlOptions, index: gpu::BlockIdOp<'a>) -> bool {
+        cr.gpu_index(op, o.llvm, &BLOCK_ID, &index.dimension, index.upper_bound.as_ref())
     }
 
-    #[convert("gpu.block_dim")]
-    fn block_dim(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>], o: GpuRocdlOptions) -> bool {
-        Self::dim_call(cr, op, o, IndexKind::Block)
+    #[convert(gpu::BlockDimOp)]
+    fn block_dim<'a>(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>], o: GpuRocdlOptions, dim: gpu::BlockDimOp<'a>) -> bool {
+        Self::dim_call(cr, op, o, IndexKind::Block, &dim.dimension, dim.upper_bound.as_ref())
     }
 
-    #[convert("gpu.grid_dim")]
-    fn grid_dim(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>], o: GpuRocdlOptions) -> bool {
-        Self::dim_call(cr, op, o, IndexKind::Grid)
+    #[convert(gpu::GridDimOp)]
+    fn grid_dim<'a>(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>], o: GpuRocdlOptions, dim: gpu::GridDimOp<'a>) -> bool {
+        Self::dim_call(cr, op, o, IndexKind::Grid, &dim.dimension, dim.upper_bound.as_ref())
     }
 
-    #[convert("gpu.barrier")]
-    fn barrier(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], o: GpuRocdlOptions) -> bool {
-        let b = &*cr.rw.body;
-        let scope = b[op].get("scope").and_then(|a| BarrierScope::try_from(&a).ok()).unwrap_or(BarrierScope::Workgroup);
-        let spaces: Option<Vec<AddressSpace>> = match b[op].get("address_spaces") {
+    #[convert(gpu::BarrierOp)]
+    fn barrier<'a>(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], o: GpuRocdlOptions, barrier: gpu::BarrierOp<'a>) -> bool {
+        let scope = barrier.scope.as_ref().and_then(|a| BarrierScope::try_from(a).ok()).unwrap_or(BarrierScope::Workgroup);
+        let spaces: Option<Vec<AddressSpace>> = match &barrier.address_spaces {
             Some(Attribute::Array(xs)) => xs.iter().map(|x| AddressSpace::try_from(x).ok()).collect(),
             _ => None,
         };
@@ -77,15 +82,15 @@ impl GpuToRocdl {
             }
             cr.rw.set_before(op);
             Self::fence(cr, spaces.as_deref(), "workgroup", ORDERING_RELEASE);
-            cr.rw.create(OpData::build("rocdl.s.barrier.join").operands(&[named]), &[]);
-            cr.rw.create(OpData::build("rocdl.s.barrier.signal.var").operands(&[named]).with("memberCnt", Attribute::i32(0)), &[]);
-            cr.rw.create(OpData::build("rocdl.s.barrier.wait").with("id", Attribute::of_int(NAMED_BARRIER_WAIT.into(), Type::int(16))), &[]);
+            cr.rw.emit(rocdl::BarrierJoinOp { ptr: named, ptr_ty: cr.rw.body[named].ty.clone(), ..Default::default() });
+            cr.rw.emit(rocdl::BarrierSignalVarOp { ptr: named, member_cnt: Attribute::i32(0), ptr_ty: cr.rw.body[named].ty.clone(), ..Default::default() });
+            cr.rw.emit(rocdl::BarrierWaitOp { id: Attribute::of_int(NAMED_BARRIER_WAIT.into(), Type::int(16)), ..Default::default() });
             Self::fence(cr, spaces.as_deref(), "workgroup", ORDERING_ACQUIRE);
             cr.erase(op);
             return true;
         }
-        let (sync, ops): (&str, Vec<OpData<'_>>) = match scope {
-            BarrierScope::Subgroup => ("wavefront", vec![OpData::build("rocdl.wave.barrier")]),
+        let (sync, ops): (&str, Vec<alloc::boxed::Box<dyn mlirformat::Op<'_> + '_>>) = match scope {
+            BarrierScope::Subgroup => ("wavefront", vec![alloc::boxed::Box::new(rocdl::WaveBarrierOp::default())]),
             BarrierScope::Cluster => {
                 if o.chipset < CLUSTER_BARRIERS {
                     return false;
@@ -93,20 +98,20 @@ impl GpuToRocdl {
                 ("cluster", Self::signal_wait(WHOLE_CLUSTER_BARRIER))
             }
             BarrierScope::Workgroup if gfx12 => ("workgroup", Self::signal_wait(WHOLE_WORKGROUP_BARRIER)),
-            BarrierScope::Workgroup => ("workgroup", vec![OpData::build("rocdl.s.barrier")]),
+            BarrierScope::Workgroup => ("workgroup", vec![alloc::boxed::Box::new(rocdl::SBarrierOp::default())]),
         };
         cr.rw.set_before(op);
         Self::fence(cr, spaces.as_deref(), sync, ORDERING_RELEASE);
-        for d in ops {
-            cr.rw.create(d, &[]);
+        for o in ops {
+            cr.rw.emit_box(o);
         }
         Self::fence(cr, spaces.as_deref(), sync, ORDERING_ACQUIRE);
         cr.erase(op);
         true
     }
 
-    #[convert("gpu.initialize_named_barrier")]
-    fn initialize_named_barrier(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>], o: GpuRocdlOptions) -> bool {
+    #[convert(gpu::InitializeNamedBarrierOp)]
+    fn initialize_named_barrier<'a>(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>], o: GpuRocdlOptions, _: gpu::InitializeNamedBarrierOp<'a>) -> bool {
         if o.chipset.major < GFX12 {
             return false;
         }
@@ -124,90 +129,94 @@ impl GpuToRocdl {
         let saved = cr.rw.ip;
         let block = cr.rw.body.top_block(table);
         cr.rw.set_end(block);
-        let data = OpData::build("llvm.mlir.global").located(loc.clone())
-            .with("addr_space", Attribute::i32(LDS_ADDRESS_SPACE.into()))
-            .with("global_type", Attribute::Type(target.clone()))
-            .with("linkage", Attribute::dialect("llvm.linkage", "<internal>"))
-            .with("sym_name", Attribute::str(&name));
-        let global = cr.rw.create_with(data, &[], |b, g| {
-            let r = b.add_region(g);
-            b.add_block(r, &[]);
+        let initializer = cr.rw.new_region();
+        cr.rw.emit(llvm::GlobalOp {
+            addr_space: Some(Attribute::i32(LDS_ADDRESS_SPACE.into())),
+            global_type: Attribute::Type(target.clone()),
+            linkage: Attribute::dialect("llvm.linkage", "<internal>"),
+            sym_name: Attribute::str(&name),
+            initializer,
+            loc: loc.clone(),
+            ..Default::default()
         });
-        let init = cr.rw.body[cr.rw.body[global].regions()[0]].blocks[0];
+        let init = cr.rw.body.add_block(initializer, &[]);
         cr.rw.set_start(init);
-        let poison = cr.rw.create(OpData::build("llvm.mlir.poison").located(loc.clone()), &[target]);
-        let pv = cr.rw.body[poison].results[0];
-        cr.rw.create(OpData::build("llvm.return").operands(&[pv]).located(loc), &[]);
+        let pv = cr.emit(llvm::PoisonOp { res: target, loc: loc.clone(), ..Default::default() });
+        cr.rw.emit(llvm::ReturnOp { arg: vec![pv], arg_ty: vec![cr.ty(pv)], loc, ..Default::default() });
         cr.rw.ip = saved;
         cr.rw.set_before(op);
-        let addr = cr.build(OpData::build("llvm.mlir.addressof").with("global_name", Attribute::SymbolRef(vec![name.into()])), lds);
-        cr.rw.create(OpData::build("rocdl.s.barrier.init").operands(&[addr]).with("memberCnt", Attribute::of_int(count, Type::int(32))), &[]);
+        let addr = cr.emit(llvm::AddressOfOp { global_name: Attribute::SymbolRef(vec![name.into()]), res: lds, ..Default::default() });
+        cr.rw.emit(rocdl::BarrierInitOp { ptr: addr, member_cnt: Attribute::of_int(count, Type::int(32)), ptr_ty: cr.rw.body[addr].ty.clone(), ..Default::default() });
         cr.replace(op, vec![vec![addr]]);
         true
     }
 
-    #[convert("gpu.subgroup_id")]
-    fn subgroup_id(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>], o: GpuRocdlOptions) -> bool {
+    #[convert(gpu::SubgroupIdOp)]
+    fn subgroup_id<'a>(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>], o: GpuRocdlOptions, id: gpu::SubgroupIdOp<'a>) -> bool {
         let i32t = Type::int(32);
         cr.rw.set_before(op);
         let id = if o.chipset.major >= GFX12 {
-            let mut d = OpData::build("rocdl.wave.id");
-            if let Some(Attribute::Int { lit, .. }) = cr.rw.body[op].get("upper_bound") {
-                d.set("range", constant_range(0, lit.parse().unwrap_or(0)));
-            }
-            cr.build(d, i32t.clone())
+            let range = match &id.upper_bound {
+                Some(Attribute::Int { lit, .. }) => Some(constant_range(0, lit.parse().unwrap_or(0))),
+                _ => None,
+            };
+            cr.emit(rocdl::WaveId { range, res: i32t.clone(), ..Default::default() })
         } else {
             let mut tid = Vec::new();
-            for (axis, d) in [("x", Dimension::X), ("y", Dimension::Y), ("z", Dimension::Z)] {
-                let mut data = OpData::build(&alloc::format!("rocdl.workitem.id.{axis}"));
-                if let Some(ub) = cr.known_bound(op, IndexKind::Block, d) {
-                    data.set("range", constant_range(0, ub));
-                }
-                tid.push(cr.build(data, i32t.clone()));
+            for d in [Dimension::X, Dimension::Y, Dimension::Z] {
+                let range = cr.known_bound(op, IndexKind::Block, d).map(|ub| constant_range(0, ub));
+                tid.push(match d {
+                    Dimension::X => cr.emit(rocdl::ThreadIdXOp { range, res: i32t.clone(), ..Default::default() }),
+                    Dimension::Y => cr.emit(rocdl::ThreadIdYOp { range, res: i32t.clone(), ..Default::default() }),
+                    Dimension::Z => cr.emit(rocdl::ThreadIdZOp { range, res: i32t.clone(), ..Default::default() }),
+                });
             }
             let flags = || Attribute::i32(LLVM_NSW_NUW);
             let mut dim = Vec::new();
             for d in [Dimension::X, Dimension::Y] {
                 let v = Self::known_or_ockl(cr, op, IndexKind::Block, d, None);
-                dim.push(cr.build(OpData::build("llvm.trunc").operands(&[v]).with("overflowFlags", flags()), i32t.clone()));
+                dim.push(cr.emit(llvm::TruncOp { arg: v, overflow_flags: Some(flags()), arg_ty: cr.ty(v), res: i32t.clone(), ..Default::default() }));
             }
-            let arith = |cr: &mut Cr<'_, '_, '_>, name: &str, a: ValueId, b: ValueId| cr.build(OpData::build(name).operands(&[a, b]).with("overflowFlags", flags()), Type::int(32));
-            let yz = arith(cr, "llvm.mul", dim[1], tid[2]);
-            let inner = arith(cr, "llvm.add", tid[1], yz);
-            let xi = arith(cr, "llvm.mul", dim[0], inner);
-            let linear = arith(cr, "llvm.add", tid[0], xi);
-            let size = cr.build(OpData::build("rocdl.wavefrontsize"), i32t.clone());
-            cr.build(OpData::build("llvm.udiv").operands(&[linear, size]), i32t)
+            /// `to` of `a` and `b`, an i32 with no signed or unsigned wrap
+            fn arith<'a>(cr: &mut Cr<'_, 'a, '_>, to: LlvmTarget<'a>, a: ValueId, b: ValueId) -> ValueId {
+                cr.llvm_op(to, &[a, b], Type::int(32), &LlvmAttrs { overflow: Some(Attribute::i32(LLVM_NSW_NUW)), ..LlvmAttrs::default() })
+            }
+            let yz = arith(cr, crate::map_target!(mlirformat::llvm::MulOp), dim[1], tid[2]);
+            let inner = arith(cr, crate::map_target!(mlirformat::llvm::AddOp), tid[1], yz);
+            let xi = arith(cr, crate::map_target!(mlirformat::llvm::MulOp), dim[0], inner);
+            let linear = arith(cr, crate::map_target!(mlirformat::llvm::AddOp), tid[0], xi);
+            let size = cr.emit(rocdl::WavefrontSizeOp { res: i32t.clone(), ..Default::default() });
+            cr.emit(llvm::UDivOp { lhs: linear, rhs: size, res: i32t, ..Default::default() })
         };
         let r = cr.fit_index(id, o.llvm);
         cr.replace(op, vec![vec![r]]);
         true
     }
 
-    #[convert("gpu.ballot")]
-    fn ballot(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: GpuRocdlOptions) -> bool {
+    #[convert(gpu::BallotOp)]
+    fn ballot<'a>(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: GpuRocdlOptions, _: gpu::BallotOp<'a>) -> bool {
         let t = cr.rw.body[cr.rw.body[op].results[0]].ty.clone();
         if !matches!(t.bit_width(), Some(32 | 64)) || !matches!(t, Type::Integer { .. }) {
             return false;
         }
-        cr.replace_new(op, OpData::build("rocdl.ballot").operands(&[operands[0][0]]), &[t]);
+        cr.replace_by(op, rocdl::BallotOp { pred: operands[0][0], pred_ty: Type::I1, res: t, ..Default::default() });
         true
     }
 
     fn lane(cr: &mut Cr<'_, '_, '_>) -> ValueId {
         let i32t = Type::int(32);
-        let zero = cr.build(OpData::build("arith.constant").with("value", Attribute::of_int(0, i32t.clone())), i32t.clone());
-        let minus1 = cr.build(OpData::build("arith.constant").with("value", Attribute::of_int(-1, i32t.clone())), i32t.clone());
+        let zero = cr.emit(arith::Constant { value: Attribute::of_int(0, i32t.clone()), result: i32t.clone(), ..Default::default() });
+        let minus1 = cr.emit(arith::Constant { value: Attribute::of_int(-1, i32t.clone()), result: i32t.clone(), ..Default::default() });
         let res_attrs = |hi: i64| Attribute::Array(vec![Attribute::Dict(vec![
             mlirformat::NamedAttr { name: "llvm.noundef".into(), value: None },
             mlirformat::NamedAttr { name: "llvm.range".into(), value: Some(constant_range(0, hi)) },
         ])]);
-        let lo = cr.build(OpData::build("rocdl.mbcnt.lo").operands(&[minus1, zero]).with("res_attrs", res_attrs(32)), i32t.clone());
-        cr.build(OpData::build("rocdl.mbcnt.hi").operands(&[minus1, lo]).with("res_attrs", res_attrs(64)), i32t)
+        let lo = cr.emit(rocdl::MbcntLoOp { in0: minus1, in1: zero, res_attrs: Some(res_attrs(32)), in0_ty: cr.ty(minus1), in1_ty: cr.ty(zero), res: i32t.clone(), ..Default::default() });
+        cr.emit(rocdl::MbcntHiOp { in0: minus1, in1: lo, res_attrs: Some(res_attrs(64)), in0_ty: cr.ty(minus1), in1_ty: cr.ty(lo), res: i32t, ..Default::default() })
     }
 
-    #[convert("gpu.lane_id")]
-    fn lane_id(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>], o: GpuRocdlOptions) -> bool {
+    #[convert(gpu::LaneIdOp)]
+    fn lane_id<'a>(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>], o: GpuRocdlOptions, _: gpu::LaneIdOp<'a>) -> bool {
         cr.rw.set_before(op);
         let l = Self::lane(cr);
         let l = cr.fit_index(l, o.llvm);
@@ -215,15 +224,14 @@ impl GpuToRocdl {
         true
     }
 
-    #[convert("gpu.subgroup_size")]
-    fn subgroup_size(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>], o: GpuRocdlOptions) -> bool {
-        let mut data = OpData::build("rocdl.wavefrontsize");
-        if let Some(Attribute::Int { lit, .. }) = cr.rw.body[op].get("upper_bound") {
-            let ub: i64 = lit.parse().unwrap_or(0);
-            data.set("range", constant_range(if o.chipset.major < 10 { 64 } else { 32 }, ub + 1));
-        }
+    #[convert(gpu::SubgroupSizeOp)]
+    fn subgroup_size<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], o: GpuRocdlOptions, size: gpu::SubgroupSizeOp<'a>) -> bool {
+        let range = match size.upper_bound {
+            Some(Attribute::Int { lit, .. }) => Some(constant_range(if o.chipset.major < 10 { 64 } else { 32 }, lit.parse::<i64>().unwrap_or(0) + 1)),
+            _ => None,
+        };
         cr.rw.set_before(op);
-        let r = cr.build(data, Type::int(32));
+        let r = cr.emit(rocdl::WavefrontSizeOp { range, res: Type::int(32), ..Default::default() });
         let r = cr.fit_index(r, o.llvm);
         cr.replace(op, vec![vec![r]]);
         true
@@ -241,17 +249,17 @@ impl GpuToRocdl {
         }
     }
 
-    #[convert("gpu.subgroup_broadcast")]
-    fn subgroup_broadcast(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: GpuRocdlOptions) -> bool {
+    #[convert(gpu::SubgroupBroadcastOp)]
+    fn subgroup_broadcast<'a>(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: GpuRocdlOptions, broadcast: gpu::SubgroupBroadcastOp<'a>) -> bool {
         let src = operands[0][0];
         let lane = operands.get(1).and_then(|l| l.first()).copied();
-        let specific = cr.rw.body[op].get("broadcast_type").and_then(|a| BroadcastType::try_from(&a).ok()) == Some(BroadcastType::SpecificLane);
+        let specific = BroadcastType::try_from(&broadcast.broadcast_type).ok() == Some(BroadcastType::SpecificLane);
         cr.rw.set_before(op);
         let read = |cr: &mut Cr<'_, '_, '_>, v: ValueId| {
             let t = cr.rw.body[v].ty.clone();
             match (specific, lane) {
-                (true, Some(l)) => cr.build(OpData::build("rocdl.readlane").operands(&[v, l]), t),
-                _ => cr.build(OpData::build("rocdl.readfirstlane").operands(&[v]), t),
+                (true, Some(l)) => cr.emit(rocdl::ReadlaneOp { src0: v, src1: l, src1_ty: Type::int(32), res: t, ..Default::default() }),
+                _ => cr.emit(rocdl::ReadfirstlaneOp { src: v, res: t, ..Default::default() }),
             }
         };
         let ty = cr.rw.body[src].ty.clone();
@@ -266,31 +274,34 @@ impl GpuToRocdl {
         true
     }
 
-    #[convert("gpu.shuffle")]
-    fn shuffle(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: GpuRocdlOptions) -> bool {
-        let Some(mode) = cr.rw.body[op].get("mode").and_then(|a| ShuffleMode::try_from(&a).ok()) else { return false };
+    #[convert(gpu::ShuffleOp)]
+    fn shuffle<'a>(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: GpuRocdlOptions, shuffle: gpu::ShuffleOp<'a>) -> bool {
+        let Ok(mode) = ShuffleMode::try_from(&shuffle.mode) else { return false };
         let (value, offset, width) = (operands[0][0], operands[1][0], operands[2][0]);
         let i32t = Type::int(32);
         cr.rw.set_before(op);
         let src_lane = Self::lane(cr);
         let c = |cr: &mut Cr<'_, '_, '_>, v: i64| cr.llvm_constant(Attribute::i32(v), Type::int(32));
-        let bin = |cr: &mut Cr<'_, '_, '_>, n: &str, a: ValueId, b: ValueId| cr.build(OpData::build(n).operands(&[a, b]), Type::int(32));
+        /// `to` of `a` and `b`, an i32
+        fn bin<'a>(cr: &mut Cr<'_, 'a, '_>, to: LlvmTarget<'a>, a: ValueId, b: ValueId) -> ValueId {
+            cr.llvm_op(to, &[a, b], Type::int(32), &LlvmAttrs::default())
+        }
         let zero = c(cr, 0);
-        let negw = bin(cr, "llvm.sub", zero, width);
-        let add = bin(cr, "llvm.add", src_lane, width);
-        let bound = bin(cr, "llvm.and", add, negw);
+        let negw = bin(cr, crate::map_target!(mlirformat::llvm::SubOp), zero, width);
+        let add = bin(cr, crate::map_target!(mlirformat::llvm::AddOp), src_lane, width);
+        let bound = bin(cr, crate::map_target!(mlirformat::llvm::AndOp), add, negw);
         let dst = match mode {
-            ShuffleMode::Up => bin(cr, "llvm.sub", src_lane, offset),
-            ShuffleMode::Down => bin(cr, "llvm.add", src_lane, offset),
-            ShuffleMode::Xor => bin(cr, "llvm.xor", src_lane, offset),
+            ShuffleMode::Up => bin(cr, crate::map_target!(mlirformat::llvm::SubOp), src_lane, offset),
+            ShuffleMode::Down => bin(cr, crate::map_target!(mlirformat::llvm::AddOp), src_lane, offset),
+            ShuffleMode::Xor => bin(cr, crate::map_target!(mlirformat::llvm::XOrOp), src_lane, offset),
             ShuffleMode::Idx => offset,
         };
-        let active = cr.build(OpData::build("llvm.icmp").operands(&[dst, bound]).with("predicate", Attribute::i64(2)), Type::int(1));
-        let sel = cr.build(OpData::build("llvm.select").operands(&[active, dst, src_lane]), i32t.clone());
+        let active = cr.emit(llvm::ICmpOp { lhs: dst, rhs: bound, predicate: llvm::ICmpPredicate::Slt, lhs_ty: cr.ty(dst), res: Type::int(1), ..Default::default() });
+        let sel = cr.emit(llvm::SelectOp { condition: active, true_value: dst, false_value: src_lane, condition_ty: cr.ty(active), res: i32t.clone(), ..Default::default() });
         let two = c(cr, 2);
-        let aligned = bin(cr, "llvm.shl", sel, two);
+        let aligned = bin(cr, crate::map_target!(mlirformat::llvm::ShlOp), sel, two);
         let Some(parts) = cr.decompose(value, i32t.clone(), false) else { return false };
-        let swizzled: Vec<ValueId> = parts.into_iter().map(|p| cr.build(OpData::build("rocdl.ds_bpermute").operands(&[aligned, p]), Type::int(32))).collect();
+        let swizzled: Vec<ValueId> = parts.into_iter().map(|p| cr.emit(rocdl::DsBpermuteOp { index: aligned, src: p, index_ty: Type::int(32), src_ty: Type::int(32), res: Type::int(32), ..Default::default() })).collect();
         let ty = cr.rw.body[value].ty.clone();
         let r = cr.compose(&swizzled, ty);
         cr.replace(op, vec![vec![r], vec![active]]);
@@ -299,10 +310,10 @@ impl GpuToRocdl {
 }
 
 impl GpuToRocdl {
-    fn signal_wait<'a>(id: i64) -> Vec<OpData<'a>> {
+    fn signal_wait<'a>(id: i64) -> Vec<alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>> {
         vec![
-            OpData::build("rocdl.s.barrier.signal").with("id", Attribute::i32(id)),
-            OpData::build("rocdl.s.barrier.wait").with("id", Attribute::of_int(id.into(), Type::int(16))),
+            alloc::boxed::Box::new(rocdl::BarrierSignalOp { id: Attribute::i32(id), ..Default::default() }),
+            alloc::boxed::Box::new(rocdl::BarrierWaitOp { id: Attribute::of_int(id.into(), Type::int(16)), ..Default::default() }),
         ]
     }
 
@@ -314,13 +325,15 @@ impl GpuToRocdl {
         if !global && !lds {
             return;
         }
-        let mut d = OpData::build("llvm.fence").with("ordering", Attribute::i64(ordering)).with("syncscope", Attribute::str(scope));
-        match (global, lds) {
-            (false, true) => d.set("llvm.mmra", Attribute::dialect("llvm.mmra_tag", "<\"amdgpu-synchronize-as\":\"local\">")),
-            (true, false) => d.set("llvm.mmra", Attribute::dialect("llvm.mmra_tag", "<\"amdgpu-synchronize-as\":\"global\">")),
-            _ => {}
-        }
-        cr.rw.create(d, &[]);
+        let mmra = match (global, lds) {
+            (false, true) => Some("<\"amdgpu-synchronize-as\":\"local\">"),
+            (true, false) => Some("<\"amdgpu-synchronize-as\":\"global\">"),
+            _ => None,
+        };
+        // `llvm.mmra` is discardable: the memory model relaxation the fence carries
+        let attrs = mmra.map(|tag| mlirformat::NamedAttr { name: "llvm.mmra".into(), value: Some(Attribute::dialect("llvm.mmra_tag", tag)) }).into_iter().collect();
+        let ordering = llvm::AtomicOrdering::try_from(ordering).expect("an atomic ordering");
+        cr.rw.emit(llvm::FenceOp { ordering, syncscope: Some(Attribute::str(scope)), attrs, ..Default::default() });
     }
 
     fn known_or_ockl(cr: &mut Cr<'_, '_, '_>, op: OpId, kind: IndexKind, d: Dimension, bound: Option<i64>) -> ValueId {
@@ -351,9 +364,9 @@ impl GpuToRocdl {
         cr.rw.body[call].results[0]
     }
 
-    fn dim_call(cr: &mut Cr<'_, '_, '_>, op: OpId, o: GpuRocdlOptions, kind: IndexKind) -> bool {
-        let Some(d) = cr.rw.body[op].get("dimension").and_then(|a| Dimension::try_from(&a).ok()) else { return false };
-        let bound = match cr.rw.body[op].get("upper_bound") {
+    fn dim_call(cr: &mut Cr<'_, '_, '_>, op: OpId, o: GpuRocdlOptions, kind: IndexKind, dimension: &Attribute<'_>, upper_bound: Option<&Attribute<'_>>) -> bool {
+        let Ok(d) = Dimension::try_from(dimension) else { return false };
+        let bound = match upper_bound {
             Some(Attribute::Int { lit, .. }) => lit.parse().ok(),
             _ => None,
         };
@@ -361,7 +374,7 @@ impl GpuToRocdl {
         let v = Self::known_or_ockl(cr, op, kind, d, bound);
         let r = match o.llvm.index_bitwidth {
             64 => v,
-            w => cr.build(OpData::build("llvm.trunc").operands(&[v]), Type::int(w)),
+            w => cr.emit(llvm::TruncOp { arg: v, arg_ty: cr.ty(v), res: Type::int(w), ..Default::default() }),
         };
         cr.replace(op, vec![vec![r]]);
         true

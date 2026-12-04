@@ -10,7 +10,20 @@ const ROCDL_SPACES: GpuSpaces = GpuSpaces { global: 1, workgroup: 3, private: 5,
 
 const AMDGCN_DATA_LAYOUT: &str = "e-p:64:64-p1:64:64-p2:32:32-p3:32:32-p4:64:64-p5:32:32-p6:32:32-p7:160:256:256:32-p8:128:128:128:48-p9:192:256:256:32-i64:64-v16:16-v24:32-v32:32-v48:64-v96:128-v192:256-v256:256-v512:512-v1024:1024-v2048:2048-n32:64-S32-A5-G1-ni:7:8:9";
 
-const ILLEGAL_LLVM: [&str; 9] = ["llvm.intr.cos", "llvm.intr.exp2", "llvm.intr.ceil", "llvm.intr.floor", "llvm.frem", "llvm.intr.log10", "llvm.intr.log2", "llvm.intr.pow", "llvm.intr.sin"];
+/// The ops the conversion makes illegal
+fn illegal_llvm() -> [core::any::TypeId; 9] {
+    [
+        mlirpass::op_key!(mlirformat::llvm::CosOp),
+        mlirpass::op_key!(mlirformat::llvm::Exp2Op),
+        mlirpass::op_key!(mlirformat::llvm::FCeilOp),
+        mlirpass::op_key!(mlirformat::llvm::FFloorOp),
+        mlirpass::op_key!(mlirformat::llvm::FRemOp),
+        mlirpass::op_key!(mlirformat::llvm::Log10Op),
+        mlirpass::op_key!(mlirformat::llvm::Log2Op),
+        mlirpass::op_key!(mlirformat::llvm::PowOp),
+        mlirpass::op_key!(mlirformat::llvm::SinOp),
+    ]
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum AmdRuntime {
@@ -50,8 +63,8 @@ pub struct ConvertGpuToRocdl {
 
 impl ConvertGpuToRocdl {
     fn bare_ptr_ok(body: &Body<'_>, op: OpId) -> bool {
-        body.ops_in(op).into_iter().filter(|f| body[*f].name() == "gpu.func").all(|f| match body[f].get("function_type") {
-            Some(Attribute::Type(Type::Function(fty))) => fty.inputs.iter().all(|t| match t {
+        body.ops_in(op).into_iter().filter_map(|f| body[f].typed::<mlirformat::gpu::Func>()).all(|f| match &f.function_type {
+            Type::Function(fty) => fty.inputs.iter().all(|t| match t {
                 Type::Shaped(s) if s.kind == mlirformat::ShapedKind::MemRef => s.shape.as_ref().is_some_and(|sh| sh.iter().all(|d| matches!(d, mlirformat::Dim::Static(_)))) && s.extras.iter().all(|a| !a.is_layout()),
                 _ => true,
             }),
@@ -66,7 +79,7 @@ impl crate::Run for ConvertGpuToRocdl {
             body[op].set("llvm.data_layout", Attribute::str(AMDGCN_DATA_LAYOUT));
         }
         let blk = body.top_block(op);
-        let funcs: Vec<OpId> = body.ops(blk).filter(|f| body[*f].name() == "func.func").collect();
+        let funcs: Vec<OpId> = body.ops(blk).filter(|f| body[*f].is::<mlirformat::func::FuncOp>()).collect();
         for f in funcs {
             body[f].set("llvm.emit_c_interface", Attribute::Unit);
         }
@@ -126,17 +139,17 @@ impl crate::Run for ConvertGpuToRocdl {
             dynamic_shmem_align: Some(0),
         };
         GpuToLlvm::populate(&mut patterns, i, gpu);
-        target.illegal_op("func.func").legal_dialect("llvm").legal_dialect("rocdl");
+        target.illegal_op(mlirpass::op_key!(mlirformat::func::FuncOp)).legal_dialect("llvm").legal_dialect("rocdl");
         target.dialect("gpu", crate::Action::Illegal);
-        for o in ILLEGAL_LLVM {
+        for o in illegal_llvm() {
             target.illegal_op(o);
         }
         let f32_operand = |b: &Body<'_>, o: OpId| Some(b[o].operands().iter().any(|v| b[*v].ty == Type::Float(FloatKind::F32)));
-        target.op("llvm.intr.exp", crate::Action::Dynamic(alloc::boxed::Box::new(f32_operand)));
-        target.op("llvm.intr.log", crate::Action::Dynamic(alloc::boxed::Box::new(f32_operand)));
-        target.op("gpu.yield", crate::Action::Legal).op("gpu.module", crate::Action::Legal);
+        target.op(mlirpass::op_key!(mlirformat::llvm::ExpOp), crate::Action::Dynamic(alloc::boxed::Box::new(f32_operand)));
+        target.op(mlirpass::op_key!(mlirformat::llvm::LogOp), crate::Action::Dynamic(alloc::boxed::Box::new(f32_operand)));
+        target.op(mlirpass::op_key!(mlirformat::gpu::YieldOp), crate::Action::Legal).op(mlirpass::op_key!(mlirformat::gpu::GPUModuleOp), crate::Action::Legal);
         Converter::new(&target, &patterns, ConversionConfig::default()).apply(body, &[op], Mode::Partial)?;
-        let funcs: Vec<OpId> = body.ops_in(op).into_iter().filter(|f| body[*f].name() == "llvm.func").collect();
+        let funcs: Vec<OpId> = body.ops_in(op).into_iter().filter(|f| body[*f].is::<mlirformat::llvm::LLVMFuncOp>()).collect();
         for f in funcs {
             let Some(sizes) = body[f].get("rocdl.reqd_work_group_size").and_then(|a| Attribute::dense_values(&a)) else { continue };
             let flat: i64 = sizes.iter().product();

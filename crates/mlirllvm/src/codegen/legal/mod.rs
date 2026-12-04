@@ -28,7 +28,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlirformat::{Attribute, Error};
+use mlirformat::{llvm, Attribute, Error};
 
 use crate::{Body, OpId};
 pub use data::{DataKind, DataReloc, Linkage, MachineData, ModuleData};
@@ -54,6 +54,19 @@ pub struct Legal {
     /// A `<2 x float>` crosses a call (argument, result) as the one `double` of its bits: x86-64
     /// SysV passes it in one SSE register.
     pub pack_v2f32: bool,
+    /// The target has a fused multiply-add: a scalar float `llvm.intr.fmuladd` stays one (AArch64's
+    /// `fmadd`); otherwise it is an `llvm.fmul` and an `llvm.fadd`.
+    pub fma: bool,
+    /// The target has the float operations of [`lower`]'s `hw_math` (square root, absolute value,
+    /// rounding, min/max): a scalar float intrinsic of them stays its llvm op (AArch64's `fsqrt`,
+    /// `fabs`, `frintm`...); otherwise it is a libm call.
+    pub hw_math: bool,
+    /// The target has 64- and 128-bit vector registers (AArch64's NEON): a vector of `i8` to
+    /// `i64`, `f32` or `f64` elements 64 or 128 bits wide stays one value, a wider one is its
+    /// 128-bit pieces, and the ops the backend selects on them (loads, stores, the arithmetic,
+    /// shuffles, the lanes' extraction and insertion...) stay vector ops; the others work on the
+    /// lanes as they do without it.
+    pub vectors: bool,
 }
 
 /// What the legalizer says of each scalar argument of a call (`legal.args`, the callee's address
@@ -134,14 +147,14 @@ pub fn legalize(body: &mut Body<'_>, root: OpId, legal: &Legal) -> Result<(), Er
     if let Some(&r) = body[root].regions().first() {
         for &b in body[r].blocks.iter() {
             for op in body.block_ops(b) {
-                if body[op].name() == "llvm.mlir.global" && body[op].has_flag("thread_local_") {
-                    tls.insert(body[op].get_str("sym_name").unwrap_or_default());
+                if let Some(g) = body[op].typed::<llvm::GlobalOp>().filter(|g| g.thread_local_) {
+                    tls.insert(data::symbol(&g.sym_name));
                 }
             }
         }
     }
     for f in fs {
-        let name = body[f].get_str("sym_name").map(String::from).unwrap_or_default();
+        let name = body[f].typed::<llvm::LLVMFuncOp>().map(|f| data::symbol(&f.sym_name)).unwrap_or_default();
         lower::Tr::run(body, f, legal, &layout, &tls).map_err(|e| Error(format!("@{name}: {}", e.0)))?;
     }
     Ok(())
@@ -149,7 +162,7 @@ pub fn legalize(body: &mut Body<'_>, root: OpId, legal: &Legal) -> Result<(), Er
 
 /// The `llvm.func`s with a body in `op`.
 fn functions(body: &Body<'_>, op: OpId, out: &mut Vec<OpId>) {
-    if body[op].name() == "llvm.func" {
+    if body[op].is::<llvm::LLVMFuncOp>() {
         if body[op].regions().first().is_some_and(|&r| !body[r].blocks.is_empty()) {
             out.push(op);
         }

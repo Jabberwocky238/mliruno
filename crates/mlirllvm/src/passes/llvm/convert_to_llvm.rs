@@ -21,11 +21,11 @@ pub struct ConvertToLlvm {
 impl ConvertToLlvm {
     fn nvvm_target(body: &Body<'_>, op: OpId) -> bool {
         let mut at = Some(op);
-        while let Some(o) = at.filter(|o| body[*o].name() != "gpu.module") {
+        while let Some(o) = at.filter(|o| !body[*o].is::<mlirformat::gpu::GPUModuleOp>()) {
             at = body.parent_op(o);
         }
-        let Some(m) = at else { return false };
-        matches!(body[m].get("targets"), Some(mlirformat::Attribute::Array(ts)) if ts.iter().any(|t| matches!(t, mlirformat::Attribute::Extended { ext, .. } if ext.name == "nvvm.target")))
+        let Some(m) = at.and_then(|m| body[m].typed::<mlirformat::gpu::GPUModuleOp>()) else { return false };
+        matches!(&m.targets, Some(mlirformat::Attribute::Array(ts)) if ts.iter().any(|t| matches!(t, mlirformat::Attribute::Extended { ext, .. } if ext.name == "nvvm.target")))
     }
 }
 

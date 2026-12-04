@@ -1,6 +1,10 @@
 #[cfg(feature = "dialect.amdgpu")]
 mod amdgpu;
 mod llvm;
+#[cfg(all(feature = "dialect.func", feature = "dialect.arith"))]
+mod async_runtime;
+#[cfg(all(feature = "dialect.func", feature = "dialect.arith"))]
+pub use async_runtime::*;
 #[cfg(feature = "dialect.nvgpu")]
 mod nvgpu;
 #[cfg(feature = "dialect.nvvm")]
@@ -60,3 +64,7 @@ pub use ub::*;
 mod vector;
 #[cfg(feature = "dialect.vector")]
 pub use vector::*;
+#[cfg(feature = "target.spirv")]
+mod spirv;
+#[cfg(feature = "target.spirv")]
+pub use spirv::*;

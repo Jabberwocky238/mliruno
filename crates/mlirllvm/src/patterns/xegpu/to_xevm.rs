@@ -1,5 +1,6 @@
 use alloc::vec;
 use alloc::vec::Vec;
+use mlirformat::{arith, xegpu};
 
 use mlirformat::llvm_types::LlvmType;
 use mlirformat::{ApFloat, ApInt, Attribute, Const, Dim, FloatKind, Scalar, Shaped, ShapedKind, Signedness, Type};
@@ -7,7 +8,9 @@ use mlirformat::{ApFloat, ApInt, Attribute, Const, Dim, FloatKind, Scalar, Shape
 use crate::{CachePolicy, Chip, FenceScope, MemDesc, TensorDesc, XegpuMemorySpace as MemorySpace};
 use crate::patterns;
 use mlirformat::interfaces::types::Ofr;
-use crate::{ConversionRewriter, GpuAddressSpace, LlvmConverter, LlvmOptions, LoadCacheControl, MemrefLayout, OpData, OpId, Rewriter, StoreCacheControl, TypeConverter, ValueId};
+use crate::{ConversionRewriter, GpuAddressSpace, LlvmConverter, LlvmOptions, LoadCacheControl, MemrefLayout, OpId, Rewriter, StoreCacheControl, TypeConverter, ValueId};
+use mlirformat::{gpu, index, llvm, memref, scf, vector, Op};
+use mlirformat::xevm;
 
 type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
 
@@ -114,46 +117,60 @@ fn store_cache(l1: Option<CachePolicy>, l3: Option<CachePolicy>) -> Option<Store
     })
 }
 
-fn xevm<'a>(name: &str, operands: &[ValueId], attrs: Vec<(&str, Attribute<'a>)>) -> OpData<'a> {
-    let mut d = OpData::build(name).operands(operands);
-    for (n, v) in attrs {
-        d.set(n, v);
-    }
-    d
-}
+/// Ops put at the insertion point, by their one result
+trait Build<'a>: Sized {
+    fn put_box(&mut self, op: alloc::boxed::Box<dyn Op<'a> + 'a>) -> ValueId;
 
-trait Build<'a> {
-    fn mk(&mut self, data: OpData<'a>, ty: Type<'a>) -> ValueId;
+    fn body(&self) -> &crate::Body<'a>;
+
+    fn put<O: Op<'a> + 'a>(&mut self, op: O) -> ValueId {
+        self.put_box(alloc::boxed::Box::new(op))
+    }
 
     fn int(&mut self, v: i64, ty: Type<'a>) -> ValueId {
         let w = ty.bit_width().unwrap_or(64);
         let value = if matches!(ty, Type::Index) { Attribute::index(v) } else { Const::int(ApInt::new(w, v.into()), ty.clone()).into() };
-        self.mk(OpData::build("arith.constant").with("value", value), ty)
-    }
-
-    fn unary(&mut self, name: &str, v: ValueId, ty: Type<'a>) -> ValueId {
-        self.mk(OpData::build(name).operands(&[v]), ty)
+        self.put(arith::Constant { value, result: ty, ..Default::default() })
     }
 
     fn vextract(&mut self, v: ValueId, at: i64, ty: Type<'a>) -> ValueId {
-        self.mk(OpData::build("vector.extract").operands(&[v]).with("static_position", Attribute::dense_i64(&[at])), ty)
+        self.put(vector::ExtractOp { source: v, static_position: Attribute::dense_i64(&[at]), source_ty: self.body()[v].ty.clone(), dynamic_position_ty: Type::Index, result: ty, ..Default::default() })
     }
 }
 
 impl<'a> Build<'a> for Rewriter<'_, 'a> {
-    fn mk(&mut self, data: OpData<'a>, ty: Type<'a>) -> ValueId {
-        let o = self.create(data, &[ty]);
+    fn put_box(&mut self, op: alloc::boxed::Box<dyn Op<'a> + 'a>) -> ValueId {
+        let o = self.emit_box(op);
         self.body[o].results[0]
+    }
+
+    fn body(&self) -> &crate::Body<'a> {
+        &self.body
     }
 }
 
 impl<'a> Build<'a> for Cr<'_, 'a, '_> {
-    fn mk(&mut self, data: OpData<'a>, ty: Type<'a>) -> ValueId {
-        self.build(data, ty)
+    fn put_box(&mut self, op: alloc::boxed::Box<dyn Op<'a> + 'a>) -> ValueId {
+        self.emit_box(op)
+    }
+
+    fn body(&self) -> &crate::Body<'a> {
+        &self.rw.body
     }
 }
 
 pub struct XegpuToXevm;
+
+/// The fields of an nd load, store or prefetch [`XegpuToXevm::nd`] lowers
+struct Nd<'r, 'a> {
+    store: bool,
+    prefetch: bool,
+    const_offsets: &'r Attribute<'a>,
+    l1: Option<&'r Attribute<'a>>,
+    l3: Option<&'r Attribute<'a>>,
+    packed: bool,
+    transpose: Option<&'r Attribute<'a>>,
+}
 
 impl XegpuToXevm {
     pub fn is_xevm_extf(b: &crate::Body<'_>, op: OpId) -> bool {
@@ -200,23 +217,22 @@ impl XegpuToXevm {
         let s = memref_of(&rw.body[*input].ty)?.clone();
         let (addr, offset) = match s.strides_and_offset() {
             Some((_, off)) if off != Dim::DYNAMIC => {
-                let a = rw.mk(OpData::build("memref.extract_aligned_pointer_as_index").operands(&[*input]), Type::Index);
+                let a = rw.put(memref::ExtractAlignedPointerAsIndexOp { source: *input, source_ty: rw.body[*input].ty.clone(), aligned_pointer: Type::Index, ..Default::default() });
                 (a, rw.int(off, Type::Index))
             }
             _ => {
                 let rank = s.shape.as_ref().map_or(0, Vec::len);
                 let base = Type::Shaped(alloc::boxed::Box::new(Shaped { shape: Some(Vec::new()), extras: s.memory_space().cloned().into_iter().collect(), ..s.clone() }));
-                let types: Vec<Type<'a>> = [base, Type::Index].into_iter().chain(core::iter::repeat_n(Type::Index, 2 * rank)).collect();
-                let meta = rw.create(OpData::build("memref.extract_strided_metadata").operands(&[*input]), &types);
+                let meta = rw.emit(memref::ExtractStridedMetadataOp { source: *input, source_ty: rw.body[*input].ty.clone(), base_buffer: base, offset: Type::Index, sizes: vec![Type::Index; rank], strides: vec![Type::Index; rank], ..Default::default() });
                 let r = rw.body[meta].results.clone();
-                (rw.mk(OpData::build("memref.extract_aligned_pointer_as_index").operands(&[r[0]]), Type::Index), r[1])
+                (rw.put(memref::ExtractAlignedPointerAsIndexOp { source: r[0], source_ty: rw.body[r[0]].ty.clone(), aligned_pointer: Type::Index, ..Default::default() }), r[1])
             }
         };
-        let addr = rw.unary("arith.index_castui", addr, ty.clone());
-        let offset = rw.unary("arith.index_castui", offset, ty.clone());
+        let addr = rw.put(arith::IndexCastUI { input: addr, in_ty: rw.body[addr].ty.clone(), out: ty.clone(), ..Default::default() });
+        let offset = rw.put(arith::IndexCastUI { input: offset, in_ty: rw.body[offset].ty.clone(), out: ty.clone(), ..Default::default() });
         let size = rw.int(i64::from(s.elem.bit_width()? / 8), ty.clone());
-        let bytes = rw.mk(OpData::build("arith.muli").operands(&[offset, size]), ty.clone());
-        Some(rw.mk(OpData::build("arith.addi").operands(&[addr, bytes]), ty.clone()))
+        let bytes = rw.put(arith::MulI { lhs: offset, rhs: size, result: ty.clone(), ..Default::default() });
+        Some(rw.put(arith::AddI { lhs: addr, rhs: bytes, result: ty.clone(), ..Default::default() }))
     }
 
     fn unsigned<'a>(rw: &mut Rewriter<'_, 'a>, ty: &Type<'a>, inputs: &[ValueId], width: u32) -> Option<ValueId> {
@@ -224,8 +240,8 @@ impl XegpuToXevm {
         if rw.body[*input].ty != (Type::Integer { signedness: Signedness::Unsigned, width }) {
             return None;
         }
-        let i = rw.unary("index.castu", *input, Type::Index);
-        Some(rw.unary("arith.index_castui", i, ty.clone()))
+        let i = rw.put(index::CastUOp { input: *input, in_ty: rw.body[*input].ty.clone(), output: Type::Index, ..Default::default() });
+        Some(rw.put(arith::IndexCastUI { input: i, in_ty: rw.body[i].ty.clone(), out: ty.clone(), ..Default::default() }))
     }
 
     fn vector_cast<'a>(rw: &mut Rewriter<'_, 'a>, ty: &Type<'a>, inputs: &[ValueId]) -> Option<ValueId> {
@@ -235,19 +251,19 @@ impl XegpuToXevm {
         let elem = elem.clone();
         if shape.iter().product::<i64>() == 1 {
             let at = alloc::vec![0; shape.len()];
-            let mut v = rw.mk(OpData::build("vector.extract").operands(&[*input]).with("static_position", Attribute::dense_i64(&at)), elem.clone());
+            let mut v = rw.put(vector::ExtractOp { source: *input, static_position: Attribute::dense_i64(&at), source_ty: rw.body[*input].ty.clone(), dynamic_position_ty: Type::Index, result: elem.clone(), ..Default::default() });
             if matches!(elem, Type::Index) {
-                v = rw.unary("arith.index_castui", v, ty.clone());
+                v = rw.put(arith::IndexCastUI { input: v, in_ty: rw.body[v].ty.clone(), out: ty.clone(), ..Default::default() });
             } else if elem != *ty && vector_of(ty).is_none() {
-                v = rw.unary("arith.bitcast", v, ty.clone());
+                v = rw.put(arith::Bitcast { input: v, in_ty: rw.body[v].ty.clone(), out: ty.clone(), ..Default::default() });
             }
             return Some(v);
         }
         let (to_shape, to_elem) = vector_of(ty)?;
         if to_shape.len() == shape.len() {
-            return Some(rw.unary("vector.bitcast", *input, ty.clone()));
+            return Some(rw.put(vector::BitCastOp { source: *input, source_ty: rw.body[*input].ty.clone(), result: ty.clone(), ..Default::default() }));
         }
-        (*to_elem == elem).then(|| rw.unary("vector.shape_cast", *input, ty.clone()))
+        (*to_elem == elem).then(|| rw.put(vector::ShapeCastOp { source: *input, source_ty: rw.body[*input].ty.clone(), result: ty.clone(), ..Default::default() }))
     }
 
     fn single_element_vector<'a>(rw: &mut Rewriter<'_, 'a>, ty: &Type<'a>, inputs: &[ValueId]) -> Option<ValueId> {
@@ -261,11 +277,11 @@ impl XegpuToXevm {
         }
         let elem = elem.clone();
         let v = match elem {
-            Type::Index => rw.unary("arith.index_castui", *input, Type::Index),
-            ref e if *e != rw.body[*input].ty => rw.unary("arith.bitcast", *input, elem.clone()),
+            Type::Index => rw.put(arith::IndexCastUI { input: *input, in_ty: rw.body[*input].ty.clone(), out: Type::Index, ..Default::default() }),
+            ref e if *e != rw.body[*input].ty => rw.put(arith::Bitcast { input: *input, in_ty: rw.body[*input].ty.clone(), out: elem.clone(), ..Default::default() }),
             _ => *input,
         };
-        Some(rw.unary("vector.broadcast", v, ty.clone()))
+        Some(rw.put(vector::BroadcastOp { source: v, source_ty: rw.body[v].ty.clone(), vector: ty.clone(), ..Default::default() }))
     }
 }
 
@@ -296,30 +312,33 @@ impl XegpuToXevm {
             return v;
         }
         if matches!(to, Type::Index) != matches!(from, Type::Index) {
-            return cr.unary("arith.index_cast", v, to);
+            return cr.put(arith::IndexCast { input: v, in_ty: cr.body()[v].ty.clone(), out: to, ..Default::default() });
         }
-        let name = if to.bit_width() > from.bit_width() { "arith.extsi" } else { "arith.trunci" };
-        cr.unary(name, v, to)
+        if to.bit_width() > from.bit_width() {
+            cr.put(arith::ExtSI { input: v, in_ty: cr.body()[v].ty.clone(), out: to, ..Default::default() })
+        } else {
+            cr.put(arith::TruncI { input: v, in_ty: cr.body()[v].ty.clone(), out: to, ..Default::default() })
+        }
     }
 
-    fn offsets(cr: &Cr<'_, '_, '_>, op: OpId, dynamics: &[ValueId]) -> Vec<Ofr> {
-        let statics = cr.rw.body.dense_i64(op, "const_offsets");
+    fn offsets(const_offsets: &Attribute<'_>, dynamics: &[ValueId]) -> Vec<Ofr> {
+        let statics = const_offsets.dense_values().unwrap_or_default();
         if statics.is_empty() && dynamics.is_empty() {
             return Vec::new();
         }
         Self::mixed(&statics, dynamics)
     }
 
-    fn hint(cr: &Cr<'_, '_, '_>, op: OpId, name: &str) -> Option<CachePolicy> {
-        cr.rw.body[op].get(name).and_then(|a| CachePolicy::try_from(&a).ok())
+    fn hint(a: Option<&Attribute<'_>>) -> Option<CachePolicy> {
+        a.and_then(|a| CachePolicy::try_from(a).ok())
     }
 
     fn ptr<'a>(space: u32) -> Type<'a> {
         LlvmType::Ptr(space).into()
     }
 
-    #[convert("xegpu.create_nd_tdesc")]
-    fn create_nd_tdesc<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
+    #[convert(xegpu::CreateNdDescOp)]
+    fn create_nd_tdesc<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], desc: xegpu::CreateNdDescOp<'a>) -> bool {
         let b = &*cr.rw.body;
         let ops = b[op].operands().clone();
         let seg: Vec<i64> = crate::targets::operand_segments(b, op).unwrap_or_default().iter().map(|&n| n as i64).collect();
@@ -335,21 +354,21 @@ impl XegpuToXevm {
         } else if matches!(&src_ty, Type::Shaped(s) if s.kind == ShapedKind::MemRef) {
             return false;
         }
-        if b[op].get("const_shape").is_some() {
-            sizes = b.dense_i64(op, "const_shape");
+        if let Some(shape) = &desc.const_shape {
+            sizes = shape.dense_values().unwrap_or_default();
         }
-        if b[op].get("const_strides").is_some() {
-            strides = b.dense_i64(op, "const_strides");
+        if let Some(st) = &desc.const_strides {
+            strides = st.dense_values().unwrap_or_default();
         }
         let (sizes, strides) = (Self::mixed(&sizes, shape_ops), Self::mixed(&strides, stride_ops));
         let i32t = Type::int(32);
         let i64t = Type::int(64);
         cr.rw.set_before(op);
         let zero: Attribute<'a> = Const::splat(Scalar::Int(ApInt::new(32, 0)), vector(8, i32t.clone())).into();
-        let mut payload = cr.mk(OpData::build("arith.constant").with("value", zero), vector(8, i32t.clone()));
+        let mut payload = cr.emit(arith::Constant { value: zero, result: vector(8, i32t.clone()), ..Default::default() });
         let mut base = operands[0][0];
         if memref_of(&src_ty).is_none() && cr.rw.body[base].ty != i64t {
-            base = cr.unary("arith.extui", base, i64t.clone());
+            base = cr.put(arith::ExtUI { input: base, in_ty: cr.body()[base].ty.clone(), out: i64t.clone(), ..Default::default() });
         }
         if sizes.len() == 1 {
             cr.replace(op, vec![vec![base]]);
@@ -362,24 +381,40 @@ impl XegpuToXevm {
         let w = field(cr, &sizes[1]);
         let h = field(cr, &sizes[0]);
         let pitch = field(cr, &strides[0]);
-        let as_i64 = cr.unary("vector.bitcast", payload, vector(4, i64t.clone()));
-        let as_i64 = cr.mk(OpData::build("vector.insert").operands(&[base, as_i64]).with("static_position", Attribute::dense_i64(&[BASE_PTR])), vector(4, i64t));
-        payload = cr.unary("vector.bitcast", as_i64, vector(8, i32t.clone()));
+        let as_i64 = cr.put(vector::BitCastOp { source: payload, source_ty: cr.body()[payload].ty.clone(), result: vector(4, i64t.clone()), ..Default::default() });
+        let as_i64 = cr.emit(vector::InsertOp { value_to_store: base, dest: as_i64, static_position: Attribute::dense_i64(&[BASE_PTR]), value_to_store_ty: cr.ty(base), dynamic_position_ty: Type::Index, result: vector(4, i64t), ..Default::default() });
+        payload = cr.put(vector::BitCastOp { source: as_i64, source_ty: cr.body()[as_i64].ty.clone(), result: vector(8, i32t.clone()), ..Default::default() });
         for (v, at) in [(w, BASE_SHAPE_W), (h, BASE_SHAPE_H), (pitch, BASE_PITCH)] {
-            payload = cr.mk(OpData::build("vector.insert").operands(&[v, payload]).with("static_position", Attribute::dense_i64(&[at])), vector(8, i32t.clone()));
+            payload = cr.emit(vector::InsertOp { value_to_store: v, dest: payload, static_position: Attribute::dense_i64(&[at]), value_to_store_ty: cr.ty(v), dynamic_position_ty: Type::Index, result: vector(8, i32t.clone()), ..Default::default() });
         }
         cr.replace(op, vec![vec![payload]]);
         true
     }
 
-    #[convert("xegpu.load_nd", "xegpu.store_nd", "xegpu.prefetch_nd")]
-    fn nd<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
-        let name = alloc::string::String::from(cr.rw.body[op].name());
-        let (store, prefetch) = (name == "xegpu.store_nd", name == "xegpu.prefetch_nd");
+    #[convert(xegpu::LoadNdOp)]
+    fn load_nd<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], l: xegpu::LoadNdOp<'a>) -> bool {
+        let nd = Nd { store: false, prefetch: false, const_offsets: &l.const_offsets, l1: l.l1_hint.as_ref(), l3: l.l3_hint.as_ref(), packed: l.packed, transpose: l.transpose.as_ref() };
+        Self::nd(cr, op, operands, &nd)
+    }
+
+    #[convert(xegpu::StoreNdOp)]
+    fn store_nd<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], s: xegpu::StoreNdOp<'a>) -> bool {
+        let nd = Nd { store: true, prefetch: false, const_offsets: &s.const_offsets, l1: s.l1_hint.as_ref(), l3: s.l3_hint.as_ref(), packed: false, transpose: None };
+        Self::nd(cr, op, operands, &nd)
+    }
+
+    #[convert(xegpu::PrefetchNdOp)]
+    fn prefetch_nd<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], p: xegpu::PrefetchNdOp<'a>) -> bool {
+        let nd = Nd { store: false, prefetch: true, const_offsets: &p.const_offsets, l1: p.l1_hint.as_ref(), l3: p.l3_hint.as_ref(), packed: false, transpose: None };
+        Self::nd(cr, op, operands, &nd)
+    }
+
+    fn nd<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], nd: &Nd<'_, '_>) -> bool {
+        let (store, prefetch) = (nd.store, nd.prefetch);
         let td_at = usize::from(store);
         let ops = cr.rw.body[op].operands().clone();
         let Ok(td) = TensorDesc::try_from(&cr.rw.body[ops[td_at]].ty) else { return false };
-        let offsets = Self::offsets(cr, op, &ops[td_at + 1..]);
+        let offsets = Self::offsets(nd.const_offsets, &ops[td_at + 1..]);
         let rank = td.shape.len();
         if offsets.len() != rank {
             return false;
@@ -394,7 +429,7 @@ impl XegpuToXevm {
             }
             let sub = 8 / bits;
             let tile_h = td.shape[0];
-            if !store && !prefetch && cr.rw.body[op].get("packed").is_some() && tile_h == SYSTOLIC_DEPTH * 4 && tile_w == EXECUTION_SIZE * sub {
+            if !store && !prefetch && nd.packed && tile_h == SYSTOLIC_DEPTH * 4 && tile_w == EXECUTION_SIZE * sub {
                 elem = Type::int(8);
                 tile_w = EXECUTION_SIZE;
                 w_scale = sub;
@@ -411,7 +446,7 @@ impl XegpuToXevm {
         } else if bits % 8 != 0 {
             return false;
         }
-        let (l1, l3) = (Self::hint(cr, op, "l1_hint"), Self::hint(cr, op, "l3_hint"));
+        let (l1, l3) = (Self::hint(nd.l1), Self::hint(nd.l3));
         let ptr_ty = Self::ptr(td.space.xevm());
         let tdesc = operands[td_at][0];
         let (i32t, i64t) = (Type::int(32), Type::int(64));
@@ -424,11 +459,11 @@ impl XegpuToXevm {
             let ty = cr.rw.body[src].ty.clone();
             vector_of(&ty)?;
             let flat = encode(&ty, Type::int(bits as u32));
-            Some(if flat != ty { cr.unary("vector.bitcast", src, flat) } else { src })
+            Some(if flat != ty { cr.put(vector::BitCastOp { source: src, source_ty: cr.body()[src].ty.clone(), result: flat, ..Default::default() }) } else { src })
         };
         if rank == 2 {
             let size = cr.int(bits / 8, i32t.clone());
-            let as_i64 = cr.unary("vector.bitcast", tdesc, vector(4, i64t.clone()));
+            let as_i64 = cr.put(vector::BitCastOp { source: tdesc, source_ty: cr.body()[tdesc].ty.clone(), result: vector(4, i64t.clone()), ..Default::default() });
             let base = cr.vextract(as_i64, BASE_PTR, i64t.clone());
             let w = cr.vextract(tdesc, BASE_SHAPE_W, i32t.clone());
             let h = cr.vextract(tdesc, BASE_SHAPE_H, i32t.clone());
@@ -437,13 +472,13 @@ impl XegpuToXevm {
             let mut ow = Self::cast_index_like(cr, i32t.clone(), ow);
             let oh = Self::int_value(cr, &offsets[0]);
             let oh = Self::cast_index_like(cr, i32t.clone(), oh);
-            let base = cr.unary("llvm.inttoptr", base, ptr_ty);
-            let mul = |cr: &mut Cr<'_, 'a, '_>, a: ValueId, b: ValueId| cr.mk(OpData::build("arith.muli").operands(&[a, b]), Type::int(32));
+            let base = cr.put(llvm::IntToPtrOp { arg: base, arg_ty: cr.body()[base].ty.clone(), res: ptr_ty, ..Default::default() });
+            let mul = |cr: &mut Cr<'_, 'a, '_>, a: ValueId, b: ValueId| cr.emit(arith::MulI { lhs: a, rhs: b, result: Type::int(32), ..Default::default() });
             let mut w_bytes = mul(cr, w, size);
             let mut pitch_bytes = mul(cr, pitch, size);
             if w_scale > 1 {
                 let log2 = cr.int(i64::from(w_scale.trailing_zeros()), i32t.clone());
-                let shr = |cr: &mut Cr<'_, 'a, '_>, a: ValueId| cr.mk(OpData::build("arith.shrsi").operands(&[a, log2]), Type::int(32));
+                let shr = |cr: &mut Cr<'_, 'a, '_>, a: ValueId| cr.emit(arith::ShRSI { lhs: a, rhs: log2, result: Type::int(32), ..Default::default() });
                 w_bytes = shr(cr, w_bytes);
                 pitch_bytes = shr(cr, pitch_bytes);
                 ow = shr(cr, ow);
@@ -454,51 +489,115 @@ impl XegpuToXevm {
             if store {
                 let Some(src) = store_src(cr) else { return false };
                 let Some(cc) = store_cache(l1, l3) else { return false };
-                let mut a = args.to_vec();
-                a.push(src);
-                cr.rw.create(xevm("xevm.blockstore2d", &a, vec![("elem_size_in_bits", i32a(bits)), ("tile_width", i32a(tile_w)), ("tile_height", i32a(tile_h)), ("cache_control", cc.into())]), &[]);
+                let [ptr_ty, base_width_ty, base_height_ty, base_pitch_ty, x_ty, y_ty] = args.map(|v| cr.rw.body[v].ty.clone());
+                let [ptr, base_width, base_height, base_pitch, x, y] = args;
+                cr.rw.emit(xevm::BlockStore2dOp {
+                    ptr,
+                    base_width,
+                    base_height,
+                    base_pitch,
+                    x,
+                    y,
+                    stored_val: src,
+                    elem_size_in_bits: i32a(bits),
+                    tile_width: i32a(tile_w),
+                    tile_height: i32a(tile_h),
+                    cache_control: Some(cc.into()),
+                    ptr_ty,
+                    base_width_ty,
+                    base_height_ty,
+                    base_pitch_ty,
+                    x_ty,
+                    y_ty,
+                    stored_val_ty: cr.rw.body[src].ty.clone(),
+                    ..Default::default()
+                });
                 cr.erase(op);
                 return true;
             }
             let Some(cc) = load_cache(l1, l3) else { return false };
             if prefetch {
-                cr.rw.create(xevm("xevm.blockprefetch2d", &args, vec![("elem_size_in_bits", i32a(bits)), ("tile_width", i32a(tile_w)), ("tile_height", i32a(tile_h)), ("v_blocks", i32a(td.array_length)), ("cache_control", cc.into())]), &[]);
+                let [ptr_ty, base_width_ty, base_height_ty, base_pitch_ty, x_ty, y_ty] = args.map(|v| cr.rw.body[v].ty.clone());
+                let [ptr, base_width, base_height, base_pitch, x, y] = args;
+                cr.rw.emit(xevm::BlockPrefetch2dOp {
+                    ptr,
+                    base_width,
+                    base_height,
+                    base_pitch,
+                    x,
+                    y,
+                    elem_size_in_bits: i32a(bits),
+                    tile_width: i32a(tile_w),
+                    tile_height: i32a(tile_h),
+                    v_blocks: i32a(td.array_length),
+                    cache_control: Some(cc.into()),
+                    ptr_ty,
+                    base_width_ty,
+                    base_height_ty,
+                    base_pitch_ty,
+                    x_ty,
+                    y_ty,
+                    ..Default::default()
+                });
                 cr.erase(op);
                 return true;
             }
             let dst = cr.rw.body[cr.rw.body[op].results[0]].ty.clone();
             let Some((_, dst_elem)) = vector_of(&dst) else { return false };
             let dst_elem = dst_elem.clone();
-            let mut vnni = cr.rw.body[op].get("packed").is_some();
-            let transpose = cr.rw.body.dense_i64(op, "transpose").first() == Some(&1);
+            let mut vnni = nd.packed;
+            let transpose = nd.transpose.and_then(Attribute::dense_values).unwrap_or_default().first() == Some(&1);
             if bits == 8 && tile_w == 16 && tile_h == 32 && !vnni && !transpose {
                 vnni = true;
             }
             let (mut args, mut bits, mut tile_w) = (args, bits, tile_w);
             if transpose && bits < 32 {
                 let log2 = cr.int(i64::from((32 / bits).trailing_zeros()), i32t.clone());
-                args[4] = cr.mk(OpData::build("arith.shrsi").operands(&[args[4], log2]), Type::int(32));
+                args[4] = cr.emit(arith::ShRSI { lhs: args[4], rhs: log2, result: Type::int(32), ..Default::default() });
                 tile_w = tile_w * bits / 32;
                 bits = 32;
             }
             let loaded = encode(&dst, if vnni { i32t.clone() } else { Type::int(bits as u32) });
-            let data = xevm("xevm.blockload2d", &args, vec![("elem_size_in_bits", i32a(bits)), ("tile_width", i32a(tile_w)), ("tile_height", i32a(tile_h)), ("v_blocks", i32a(td.array_length)), ("transpose", Attribute::Bool(transpose)), ("pack_register", Attribute::Bool(vnni)), ("cache_control", cc.into())]);
-            let r = cr.mk(data, loaded.clone());
-            let r = cr.unary("vector.bitcast", r, encode(&loaded, dst_elem));
+            let [ptr_ty, base_width_ty, base_height_ty, base_pitch_ty, x_ty, y_ty] = args.map(|v| cr.rw.body[v].ty.clone());
+            let [ptr, base_width, base_height, base_pitch, x, y] = args;
+            let r = cr.emit(xevm::BlockLoad2dOp {
+                ptr,
+                base_width,
+                base_height,
+                base_pitch,
+                x,
+                y,
+                elem_size_in_bits: i32a(bits),
+                tile_width: i32a(tile_w),
+                tile_height: i32a(tile_h),
+                v_blocks: i32a(td.array_length),
+                transpose: Attribute::Bool(transpose),
+                pack_register: Attribute::Bool(vnni),
+                cache_control: Some(cc.into()),
+                ptr_ty,
+                base_width_ty,
+                base_height_ty,
+                base_pitch_ty,
+                x_ty,
+                y_ty,
+                res: loaded.clone(),
+                ..Default::default()
+            });
+            let r = cr.put(vector::BitCastOp { source: r, source_ty: cr.body()[r].ty.clone(), result: encode(&loaded, dst_elem), ..Default::default() });
             cr.replace(op, vec![vec![r]]);
             return true;
         }
         let offset = Self::int_value(cr, &offsets[0]);
         let offset = Self::cast_index_like(cr, i64t.clone(), offset);
         let size = cr.int(bits / 8, i64t.clone());
-        let byte_offset = cr.rw.create_or_fold(OpData::build("arith.muli").operands(&[offset, size]), &[i64t.clone()])[0];
+        let byte_offset = cr.rw.emit_or_fold(arith::MulI { lhs: offset, rhs: size, result: i64t.clone(), ..Default::default() })[0];
         let byte_offset = Self::cast_index_like(cr, i64t.clone(), byte_offset);
-        let addr = cr.rw.create_or_fold(OpData::build("arith.addi").operands(&[tdesc, byte_offset]), &[i64t])[0];
-        let ptr = cr.unary("llvm.inttoptr", addr, ptr_ty);
+        let addr = cr.rw.emit_or_fold(arith::AddI { lhs: tdesc, rhs: byte_offset, result: i64t, ..Default::default() })[0];
+        let ptr = cr.put(llvm::IntToPtrOp { arg: addr, arg_ty: cr.body()[addr].ty.clone(), res: ptr_ty, ..Default::default() });
         if store {
             let Some(src) = store_src(cr) else { return false };
             let Some(cc) = store_cache(l1, l3) else { return false };
-            cr.rw.create(xevm("xevm.blockstore", &[ptr, src], vec![("cache_control", cc.into())]), &[]);
+            cr.rw.emit(xevm::BlockStoreOp { ptr, val: src, cache_control: Some(cc.into()), ptr_ty: cr.rw.body[ptr].ty.clone(), val_ty: cr.rw.body[src].ty.clone(), ..Default::default() });
             cr.erase(op);
             return true;
         }
@@ -508,9 +607,9 @@ impl XegpuToXevm {
         let Some(cc) = load_cache(l1, l3) else { return false };
         let res = cr.rw.body[cr.rw.body[op].results[0]].ty.clone();
         let loaded = encode(&res, Type::int(bits as u32));
-        let mut r = cr.mk(xevm("xevm.blockload", &[ptr], vec![("cache_control", cc.into())]), loaded.clone());
+        let mut r = cr.emit(xevm::BlockLoadOp { ptr, cache_control: Some(cc.into()), ptr_ty: cr.rw.body[ptr].ty.clone(), res: loaded.clone(), ..Default::default() });
         if loaded != res {
-            r = cr.unary("vector.bitcast", r, res);
+            r = cr.put(vector::BitCastOp { source: r, source_ty: cr.body()[r].ty.clone(), result: res, ..Default::default() });
         }
         cr.replace(op, vec![vec![r]]);
         true
@@ -519,26 +618,29 @@ impl XegpuToXevm {
     fn add_offset(cr: &mut Cr<'_, '_, '_>, base: ValueId, offset: ValueId, size: i64) -> ValueId {
         let ty = cr.rw.body[base].ty.clone();
         let s = cr.int(size, ty.clone());
-        let bytes = cr.mk(OpData::build("arith.muli").operands(&[offset, s]), ty.clone());
-        cr.mk(OpData::build("arith.addi").operands(&[base, bytes]), ty)
+        let bytes = cr.emit(arith::MulI { lhs: offset, rhs: s, result: ty.clone(), ..Default::default() });
+        cr.emit(arith::AddI { lhs: base, rhs: bytes, result: ty, ..Default::default() })
     }
 
     fn scf_if<'a>(cr: &mut Cr<'_, 'a, '_>, cond: ValueId, types: &[Type<'a>], with_else: bool) -> (OpId, crate::BlockId, Option<crate::BlockId>) {
-        let mut blocks = (None, None);
-        let op = cr.rw.create_with(OpData::build("scf.if").operands(&[cond]), types, |b, o| {
-            let then = b.add_region(o);
-            let els = b.add_region(o);
-            blocks.0 = Some(b.add_block(then, &[]));
-            if with_else {
-                blocks.1 = Some(b.add_block(els, &[]));
-            }
-        });
-        (op, blocks.0.expect("then block"), blocks.1)
+        let (then_region, else_region) = (cr.rw.new_region(), cr.rw.new_region());
+        let then = cr.rw.body.add_block(then_region, &[]);
+        let els = with_else.then(|| cr.rw.body.add_block(else_region, &[]));
+        let op = cr.rw.emit(scf::If { condition: cond, then_region, else_region, condition_ty: cr.rw.body[cond].ty.clone(), results: types.to_vec(), ..Default::default() });
+        (op, then, els)
     }
 
-    #[convert("xegpu.load", "xegpu.store")]
-    fn gather_scatter<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
-        let store = cr.rw.body[op].name() == "xegpu.store";
+    #[convert(xegpu::LoadGatherOp)]
+    fn load_gather<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], l: xegpu::LoadGatherOp<'a>) -> bool {
+        Self::gather_scatter(cr, op, operands, false, l.l1_hint.as_ref(), l.l3_hint.as_ref())
+    }
+
+    #[convert(xegpu::StoreScatterOp)]
+    fn store_scatter<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], s: xegpu::StoreScatterOp<'a>) -> bool {
+        Self::gather_scatter(cr, op, operands, true, s.l1_hint.as_ref(), s.l3_hint.as_ref())
+    }
+
+    fn gather_scatter<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], store: bool, l1: Option<&Attribute<'_>>, l3: Option<&Attribute<'_>>) -> bool {
         let ops = cr.rw.body[op].operands().clone();
         let (src_at, n) = (usize::from(store), ops.len());
         if n != src_at + 3 {
@@ -567,21 +669,24 @@ impl XegpuToXevm {
         let mut base = operands[src_at][0];
         cr.rw.set_before(op);
         if cr.rw.body[base].ty != Type::int(64) {
-            base = cr.unary("arith.extui", base, Type::int(64));
+            base = cr.put(arith::ExtUI { input: base, in_ty: cr.body()[base].ty.clone(), out: Type::int(64), ..Default::default() });
         }
         if vector_of(&cr.rw.body[offset].ty).is_some() || vector_of(&cr.rw.body[mask].ty).is_some() {
             return false;
         }
         let base = Self::add_offset(cr, base, offset, i64::from(bits / 8));
-        let ptr = cr.unary("llvm.inttoptr", base, Self::ptr(space));
-        let (l1, l3) = (Self::hint(cr, op, "l1_hint"), Self::hint(cr, op, "l3_hint"));
+        let ptr = cr.put(llvm::IntToPtrOp { arg: base, arg_ty: cr.body()[base].ty.clone(), res: Self::ptr(space), ..Default::default() });
+        let (l1, l3) = (Self::hint(l1), Self::hint(l3));
         if store {
             let Some(cc) = store_cache(l1, l3) else { return false };
             let (_, then, _) = Self::scf_if(cr, mask, &[], false);
             let saved = cr.rw.ip;
             cr.rw.set_end(then);
-            cr.rw.create(OpData::build("llvm.store").operands(&[operands[0][0], ptr]).with("ordering", Attribute::i64(0)).with("cache_control", cc.into()), &[]);
-            cr.rw.create(OpData::build("scf.yield"), &[]);
+            {
+                let o = cr.rw.emit(llvm::StoreOp { value: operands[0][0], addr: ptr, ordering: Some(llvm::AtomicOrdering::NotAtomic), value_ty: cr.rw.body[operands[0][0]].ty.clone(), addr_ty: cr.rw.body[ptr].ty.clone(), ..Default::default() });
+                cr.rw.body[o].set("cache_control", cc.into());
+            };
+            cr.rw.emit(scf::YieldOp { ..Default::default() });
             cr.rw.ip = saved;
             cr.erase(op);
             return true;
@@ -591,8 +696,12 @@ impl XegpuToXevm {
         let saved = cr.rw.ip;
         cr.rw.set_end(then);
         let load_ty = vec.as_ref().map_or(val_ty.clone(), |(s, e)| vector(s.iter().product(), e.clone()));
-        let loaded = cr.mk(OpData::build("llvm.load").operands(&[ptr]).with("ordering", Attribute::i64(0)).with("cache_control", cc.into()), load_ty);
-        cr.rw.create(OpData::build("scf.yield").operands(&[loaded]), &[]);
+        let loaded = {
+            let o = cr.rw.emit(llvm::LoadOp { addr: ptr, ordering: Some(llvm::AtomicOrdering::NotAtomic), addr_ty: cr.rw.body[ptr].ty.clone(), res: load_ty, ..Default::default() });
+            cr.rw.body[o].set("cache_control", cc.into());
+            cr.rw.body[o].results[0]
+        };
+        cr.rw.emit(scf::YieldOp { results: alloc::vec![loaded], results_ty: alloc::vec![cr.rw.body[loaded].ty.clone()], ..Default::default() });
         cr.rw.set_end(els.expect("else block"));
         let e = vec.as_ref().map_or(val_ty.clone(), |(_, e)| e.clone());
         let zero = match &e {
@@ -600,29 +709,33 @@ impl XegpuToXevm {
             t => Scalar::Int(ApInt::new(t.bit_width().unwrap_or(64), 0)),
         };
         let value: Attribute<'a> = if vec.is_some() { Const::splat(zero, val_ty.clone()).into() } else { Const::scalar(zero, val_ty.clone()).into() };
-        let z = cr.mk(OpData::build("arith.constant").with("value", value), val_ty);
-        cr.rw.create(OpData::build("scf.yield").operands(&[z]), &[]);
+        let z = cr.emit(arith::Constant { value, result: val_ty, ..Default::default() });
+        cr.rw.emit(scf::YieldOp { results: alloc::vec![z], results_ty: alloc::vec![cr.rw.body[z].ty.clone()], ..Default::default() });
         cr.rw.ip = saved;
         let r = cr.rw.body[iff].results[0];
         cr.replace(op, vec![vec![r]]);
         true
     }
 
-    #[convert("xegpu.create_mem_desc")]
-    fn create_mem_desc(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
+    #[convert(xegpu::CreateMemDescOp)]
+    fn create_mem_desc<'a>(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: xegpu::CreateMemDescOp<'a>) -> bool {
         cr.replace(op, vec![operands[0].clone()]);
         true
     }
 
-    fn linear_offset(cr: &mut Cr<'_, '_, '_>, md: &MemDesc, offsets: &[Ofr]) -> ValueId {
+    fn linear_offset<'a>(cr: &mut Cr<'_, 'a, '_>, md: &MemDesc, offsets: &[Ofr]) -> ValueId {
         let shape = md.shape.clone();
         let block = md.block_shape();
         let mut strides = md.stride_shape();
         let mut offs: Vec<Ofr> = offsets.to_vec();
-        let bin = |cr: &mut Cr<'_, '_, '_>, name: &str, a: &Ofr, b: i64| {
+        type MakeBin<'a> = fn(ValueId, ValueId) -> alloc::boxed::Box<dyn Op<'a> + 'a>;
+        let div: MakeBin<'a> = |lhs, rhs| alloc::boxed::Box::new(arith::DivSI { lhs, rhs, result: Type::Index, ..Default::default() });
+        let rem: MakeBin<'a> = |lhs, rhs| alloc::boxed::Box::new(arith::RemSI { lhs, rhs, result: Type::Index, ..Default::default() });
+        let mul: MakeBin<'a> = |lhs, rhs| alloc::boxed::Box::new(arith::MulI { lhs, rhs, result: Type::Index, ..Default::default() });
+        let bin = |cr: &mut Cr<'_, 'a, '_>, make: MakeBin<'a>, a: &Ofr, b: i64| {
             let a = Self::index_value(cr, a);
             let b = cr.int(b, Type::Index);
-            Ofr::V(cr.mk(OpData::build(name).operands(&[a, b]), Type::Index))
+            Ofr::V(cr.put_box(make(a, b)))
         };
         if block == shape {
             strides.drain(..shape.len());
@@ -630,16 +743,16 @@ impl XegpuToXevm {
             let mut divs = Vec::new();
             let mut rems = Vec::new();
             for (o, b) in offsets.iter().zip(&block) {
-                divs.push(bin(cr, "arith.divsi", o, *b));
-                rems.push(bin(cr, "arith.remsi", o, *b));
+                divs.push(bin(cr, div, o, *b));
+                rems.push(bin(cr, rem, o, *b));
             }
             offs = divs.into_iter().chain(rems).collect();
         }
         let mut linear = cr.int(0, Type::Index);
         for (o, s) in offs.iter().zip(strides) {
-            let m = bin(cr, "arith.muli", o, s);
+            let m = bin(cr, mul, o, s);
             let m = Self::index_value(cr, &m);
-            linear = cr.mk(OpData::build("arith.addi").operands(&[m, linear]), Type::Index);
+            linear = cr.emit(arith::AddI { lhs: m, rhs: linear, result: Type::Index, ..Default::default() });
         }
         linear
     }
@@ -647,19 +760,27 @@ impl XegpuToXevm {
     fn chip(cr: &Cr<'_, '_, '_>, op: OpId) -> Option<Chip> {
         let b = &*cr.rw.body;
         let mut at = b.parent_op(op);
-        while let Some(o) = at.filter(|o| b[*o].name() != "gpu.module") {
+        while let Some(o) = at.filter(|o| b[*o].typed::<gpu::GPUModuleOp>().is_none()) {
             at = b.parent_op(o);
         }
-        let Attribute::Array(ts) = b[at?].get("targets")? else { return None };
+        let Some(Attribute::Array(ts)) = &b[at?].typed::<gpu::GPUModuleOp>()?.targets else { return None };
         ts.iter().find_map(Chip::of_target)
     }
 
-    #[convert("xegpu.load_matrix", "xegpu.store_matrix")]
-    fn matrix<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
-        let load = cr.rw.body[op].name() == "xegpu.load_matrix";
+    #[convert(xegpu::LoadMatrixOp)]
+    fn load_matrix<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], l: xegpu::LoadMatrixOp<'a>) -> bool {
+        Self::matrix(cr, op, operands, true, &l.const_offsets, l.subgroup_block_io)
+    }
+
+    #[convert(xegpu::StoreMatrixOp)]
+    fn store_matrix<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], s: xegpu::StoreMatrixOp<'a>) -> bool {
+        Self::matrix(cr, op, operands, false, &s.const_offsets, s.subgroup_block_io)
+    }
+
+    fn matrix<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], load: bool, const_offsets: &Attribute<'_>, block_io: bool) -> bool {
         let ops = cr.rw.body[op].operands().clone();
         let md_at = usize::from(!load);
-        let offsets = Self::offsets(cr, op, &ops[md_at + 1..]);
+        let offsets = Self::offsets(const_offsets, &ops[md_at + 1..]);
         if offsets.is_empty() {
             return false;
         }
@@ -683,23 +804,23 @@ impl XegpuToXevm {
         let ptr_ty = Self::ptr(MemorySpace::Slm.xevm());
         cr.rw.set_before(op);
         let linear = Self::linear_offset(cr, &md, &offsets);
-        let linear = cr.unary("arith.index_castui", linear, Type::int(32));
+        let linear = cr.put(arith::IndexCastUI { input: linear, in_ty: cr.body()[linear].ty.clone(), out: Type::int(32), ..Default::default() });
         let addr = Self::add_offset(cr, base, linear, i64::from(bits / 8));
-        let ptr = cr.unary("llvm.inttoptr", addr, ptr_ty);
-        if cr.rw.body[op].get("subgroup_block_io").is_some() {
+        let ptr = cr.put(llvm::IntToPtrOp { arg: addr, arg_ty: cr.body()[addr].ty.clone(), res: ptr_ty, ..Default::default() });
+        if block_io {
             let int_ty = Type::Shaped(alloc::boxed::Box::new(Shaped { kind: ShapedKind::Vector, shape: Some(shape.iter().map(|&n| Dim::Static(n)).collect()), elem: Type::int(bits).into(), extras: Vec::new() }));
             if load {
-                let mut r = cr.mk(xevm("xevm.blockload", &[ptr], vec![]), int_ty.clone());
+                let mut r = cr.emit(xevm::BlockLoadOp { ptr, ptr_ty: cr.rw.body[ptr].ty.clone(), res: int_ty.clone(), ..Default::default() });
                 if int_ty != vec_ty {
-                    r = cr.unary("vector.bitcast", r, vec_ty);
+                    r = cr.put(vector::BitCastOp { source: r, source_ty: cr.body()[r].ty.clone(), result: vec_ty, ..Default::default() });
                 }
                 cr.replace(op, vec![vec![r]]);
             } else {
                 let mut d = operands[0][0];
                 if vec_ty != int_ty {
-                    d = cr.unary("vector.bitcast", d, int_ty);
+                    d = cr.put(vector::BitCastOp { source: d, source_ty: cr.body()[d].ty.clone(), result: int_ty, ..Default::default() });
                 }
-                cr.rw.create(xevm("xevm.blockstore", &[ptr, d], vec![]), &[]);
+                cr.rw.emit(xevm::BlockStoreOp { ptr, val: d, ptr_ty: cr.rw.body[ptr].ty.clone(), val_ty: cr.rw.body[d].ty.clone(), ..Default::default() });
                 cr.erase(op);
             }
             return true;
@@ -710,24 +831,24 @@ impl XegpuToXevm {
         if load {
             let res = cr.rw.body[cr.rw.body[op].results[0]].ty.clone();
             let Some(ty) = cr.converted(&res) else { return false };
-            let r = cr.mk(OpData::build("llvm.load").operands(&[ptr]).with("ordering", Attribute::i64(0)), ty);
+            let r = cr.emit(llvm::LoadOp { addr: ptr, ordering: Some(llvm::AtomicOrdering::NotAtomic), addr_ty: cr.rw.body[ptr].ty.clone(), res: ty, ..Default::default() });
             cr.replace(op, vec![vec![r]]);
         } else {
-            cr.rw.create(OpData::build("llvm.store").operands(&[operands[0][0], ptr]).with("ordering", Attribute::i64(0)), &[]);
+            cr.rw.emit(llvm::StoreOp { value: operands[0][0], addr: ptr, ordering: Some(llvm::AtomicOrdering::NotAtomic), value_ty: cr.rw.body[operands[0][0]].ty.clone(), addr_ty: cr.rw.body[ptr].ty.clone(), ..Default::default() });
             cr.erase(op);
         }
         true
     }
 
-    #[convert("xegpu.prefetch")]
-    fn prefetch<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
+    #[convert(xegpu::PrefetchOp)]
+    fn prefetch<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], prefetch: xegpu::PrefetchOp<'a>) -> bool {
         let ops = cr.rw.body[op].operands().clone();
         let src_ty = cr.rw.body[ops[0]].ty.clone();
         let td = TensorDesc::try_from(&src_ty).ok();
         let mut base = operands[0][0];
         cr.rw.set_before(op);
         if cr.rw.body[base].ty != Type::int(64) {
-            base = cr.unary("arith.extui", base, Type::int(64));
+            base = cr.put(arith::ExtUI { input: base, in_ty: cr.body()[base].ty.clone(), out: Type::int(64), ..Default::default() });
         }
         if let Some(offset) = operands.get(1).map(|o| o[0]) {
             if vector_of(&cr.rw.body[offset].ty).is_some() {
@@ -741,7 +862,7 @@ impl XegpuToXevm {
             let size = match bits {
                 Some(b) if b % 8 != 0 => return false,
                 Some(b) => i64::from(b / 8),
-                None => match cr.rw.body[op].get("offset_align_byte") {
+                None => match &prefetch.offset_align_byte {
                     Some(Attribute::Int { lit, .. }) => lit.parse().unwrap_or(1),
                     _ => return false,
                 },
@@ -754,18 +875,17 @@ impl XegpuToXevm {
         {
             space = space_int(s);
         }
-        let ptr = cr.unary("llvm.inttoptr", base, Self::ptr(space));
-        let Some(cc) = load_cache(Self::hint(cr, op, "l1_hint"), Self::hint(cr, op, "l3_hint")) else { return false };
-        cr.rw.create(xevm("xevm.prefetch", &[ptr], vec![("cache_control", cc.into())]), &[]);
+        let ptr = cr.put(llvm::IntToPtrOp { arg: base, arg_ty: cr.body()[base].ty.clone(), res: Self::ptr(space), ..Default::default() });
+        let Some(cc) = load_cache(Self::hint(prefetch.l1_hint.as_ref()), Self::hint(prefetch.l3_hint.as_ref())) else { return false };
+        cr.rw.emit(xevm::PrefetchOp { ptr, cache_control: Some(cc.into()), ptr_ty: cr.rw.body[ptr].ty.clone(), ..Default::default() });
         cr.erase(op);
         true
     }
 
-    #[convert("xegpu.fence")]
-    fn fence(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
-        let b = &*cr.rw.body;
-        let Some(scope) = b[op].get("fence_scope").and_then(|a| FenceScope::try_from(&a).ok()) else { return false };
-        let Some(kind) = b[op].get("memory_kind").and_then(|a| MemorySpace::kind(&a)) else { return false };
+    #[convert(xegpu::FenceOp)]
+    fn fence<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], fence: xegpu::FenceOp<'a>) -> bool {
+        let Ok(scope) = FenceScope::try_from(&fence.fence_scope) else { return false };
+        let Some(kind) = MemorySpace::kind(&fence.memory_kind) else { return false };
         let scope = match scope {
             FenceScope::Workgroup => "<workgroup>",
             FenceScope::Gpu => "<device>",
@@ -775,7 +895,7 @@ impl XegpuToXevm {
             MemorySpace::Slm => "<shared>",
         };
         cr.rw.set_before(op);
-        cr.rw.create(xevm("xevm.memfence", &[], vec![("addrspace", Attribute::dialect("xevm.addr_space", space)), ("scope", Attribute::dialect("xevm.mem_scope", scope))]), &[]);
+        cr.rw.emit(xevm::MemfenceOp { addrspace: Some(Attribute::dialect("xevm.addr_space", space)), scope: Attribute::dialect("xevm.mem_scope", scope), ..Default::default() });
         cr.erase(op);
         true
     }
@@ -793,8 +913,8 @@ impl XegpuToXevm {
         })
     }
 
-    #[convert("arith.extf")]
-    fn extf<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
+    #[convert(arith::ExtF)]
+    fn extf<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: arith::ExtF<'a>) -> bool {
         if !Self::is_xevm_extf(cr.rw.body, op) {
             return false;
         }
@@ -808,17 +928,16 @@ impl XegpuToXevm {
         if let Some((shape, e)) = vector_of(&conv).filter(|(_, e)| e.bit_width() == Some(4)) {
             let n: i64 = shape.iter().product();
             let _ = e;
-            src = cr.unary("vector.bitcast", src, vector(n / 2, Type::int(8)));
+            src = cr.put(vector::BitCastOp { source: src, source_ty: cr.body()[src].ty.clone(), result: vector(n / 2, Type::int(8)), ..Default::default() });
         }
         let Some(rt) = cr.converted(&dst_t) else { return false };
-        let data = OpData::build("xevm.extf").operands(&[src]).with("src_etype", Attribute::dialect_with("xevm", format_args!("ext_src_etype src_etype = {narrow}"))).with("dst_etype", Attribute::dialect_with("xevm", format_args!("ext_dst_etype dst_etype = {wide}")));
-        let r = cr.mk(data, rt);
+        let r = cr.emit(xevm::ExtfOp { src, src_etype: Attribute::dialect_with("xevm", format_args!("ext_src_etype src_etype = {narrow}")), dst_etype: Attribute::dialect_with("xevm", format_args!("ext_dst_etype dst_etype = {wide}")), src_ty: cr.ty(src), dst: rt, ..Default::default() });
         cr.replace(op, vec![vec![r]]);
         true
     }
 
-    #[convert("arith.truncf")]
-    fn truncf<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
+    #[convert(arith::TruncF)]
+    fn truncf<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: arith::TruncF<'a>) -> bool {
         if !Self::is_xevm_truncf(cr.rw.body, op) {
             return false;
         }
@@ -828,18 +947,17 @@ impl XegpuToXevm {
         let Some(narrow) = mx_name(de) else { return false };
         let wide = if *se == Type::Float(FloatKind::F16) { "f16" } else { "bf16" };
         let bits = ds.iter().product::<i64>() * i64::from(de.bit_width().unwrap_or(8));
-        let data = OpData::build("xevm.truncf").operands(&[operands[0][0]]).with("src_etype", Attribute::dialect_with("xevm", format_args!("src_etype src_etype = {wide}"))).with("dst_etype", Attribute::dialect_with("xevm", format_args!("dst_etype dst_etype = {narrow}")));
-        let mut r = cr.mk(data, vector(bits / 8, Type::int(8)));
+        let mut r = cr.emit(xevm::TruncfOp { src: operands[0][0], src_etype: Attribute::dialect_with("xevm", format_args!("src_etype src_etype = {wide}")), dst_etype: Attribute::dialect_with("xevm", format_args!("dst_etype dst_etype = {narrow}")), src_ty: cr.ty(operands[0][0]), dst: vector(bits / 8, Type::int(8)), ..Default::default() });
         let Some(rt) = cr.converted(&dst_t) else { return false };
         if cr.rw.body[r].ty != rt {
-            r = cr.unary("vector.bitcast", r, rt);
+            r = cr.put(vector::BitCastOp { source: r, source_ty: cr.body()[r].ty.clone(), result: rt, ..Default::default() });
         }
         cr.replace(op, vec![vec![r]]);
         true
     }
 
-    #[convert("xegpu.dpas_mx")]
-    fn dpas_mx<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
+    #[convert(xegpu::DpasMxOp)]
+    fn dpas_mx<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: xegpu::DpasMxOp<'a>) -> bool {
         if Self::chip(cr, op).is_none() {
             return false;
         }
@@ -862,12 +980,12 @@ impl XegpuToXevm {
                 Type::Float(k) => Scalar::Float(ApFloat::from_f64(*k, 0.0).expect("a float")),
                 t => Scalar::Int(ApInt::new(t.bit_width().unwrap_or(32), 0)),
             };
-            cr.mk(OpData::build("arith.constant").with("value", Const::splat(zero, res.clone()).into()), res.clone())
+            cr.emit(arith::Constant { value: Const::splat(zero, res.clone()).into(), result: res.clone(), ..Default::default() })
         };
         let [a, bv] = [flat[0], flat[1]].map(|v| match vector_of(&cr.rw.body[v].ty).filter(|(_, e)| e.bit_width() == Some(4)) {
             Some((shape, _)) => {
                 let n: i64 = shape.iter().product();
-                cr.unary("vector.bitcast", v, vector(n / 2, Type::int(8)))
+                cr.put(vector::BitCastOp { source: v, source_ty: cr.body()[v].ty.clone(), result: vector(n / 2, Type::int(8)), ..Default::default() })
             }
             None => v,
         });
@@ -877,13 +995,15 @@ impl XegpuToXevm {
         let m: i64 = cs.iter().product();
         let shape = Attribute::dialect_with("xevm.mma_shape", format_args!("m = {m}, n = {EXECUTION_SIZE}, k = {}", SYSTOLIC_DEPTH * pa.1));
         let types = Attribute::dialect_with("xevm.mma_types", format_args!("d = {}, a = {}, b = {}, c = {}", pd.0, pa.0, pb.0, pc.0));
-        let r = cr.mk(xevm("xevm.mma_mx", &[a, bv, scale_a, scale_b, c], vec![("shape", shape), ("types", types)]), res);
+        let ty = |v: ValueId| cr.rw.body[v].ty.clone();
+        let mma = xevm::MMAMxOp { a, b: bv, scale_a, scale_b, c: vec![c], shape, types, a_ty: ty(a), b_ty: ty(bv), scale_a_ty: ty(scale_a), scale_b_ty: ty(scale_b), c_ty: vec![ty(c)], d: res, ..Default::default() };
+        let r = cr.emit(mma);
         cr.replace(op, vec![vec![r]]);
         true
     }
 
-    #[convert("xegpu.dpas")]
-    fn dpas<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
+    #[convert(xegpu::DpasOp)]
+    fn dpas<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: xegpu::DpasOp<'a>) -> bool {
         let b = &*cr.rw.body;
         let ops = b[op].operands().clone();
         let res = b[b[op].results[0]].ty.clone();
@@ -898,7 +1018,7 @@ impl XegpuToXevm {
                     Type::Float(k) => Scalar::Float(ApFloat::from_f64(*k, 0.0).expect("a float")),
                     t => Scalar::Int(ApInt::new(t.bit_width().unwrap_or(32), 0)),
                 };
-                cr.mk(OpData::build("arith.constant").with("value", Const::splat(zero, res.clone()).into()), res.clone())
+                cr.emit(arith::Constant { value: Const::splat(zero, res.clone()).into(), result: res.clone(), ..Default::default() })
             }
         };
         let c_ty = cr.rw.body[c].ty.clone();
@@ -907,12 +1027,14 @@ impl XegpuToXevm {
         let Some(pc) = Self::precision(&ce) else { return false };
         let n: i64 = cs.iter().product();
         let flat = vector(n, ce);
-        let c = if flat != c_ty { cr.unary("vector.shape_cast", c, flat.clone()) } else { c };
+        let c = if flat != c_ty { cr.put(vector::ShapeCastOp { source: c, source_ty: cr.body()[c].ty.clone(), result: flat.clone(), ..Default::default() }) } else { c };
         let shape = Attribute::dialect_with("xevm.mma_shape", format_args!("m = {n}, n = {EXECUTION_SIZE}, k = {}", SYSTOLIC_DEPTH * pa.1));
         let types = Attribute::dialect_with("xevm.mma_types", format_args!("d = {}, a = {}, b = {}, c = {}", pd.0, pa.0, pb.0, pc.0));
-        let mut r = cr.mk(xevm("xevm.mma", &[ops[0], ops[1], c], vec![("shape", shape), ("types", types)]), flat.clone());
+        let ty = |v: ValueId| cr.rw.body[v].ty.clone();
+        let mma = xevm::MMAOp { a: ops[0], b: ops[1], c: vec![c], shape, types, a_ty: ty(ops[0]), b_ty: ty(ops[1]), c_ty: vec![ty(c)], d: flat.clone(), ..Default::default() };
+        let mut r = cr.emit(mma);
         if flat != c_ty {
-            r = cr.unary("vector.shape_cast", r, res);
+            r = cr.put(vector::ShapeCastOp { source: r, source_ty: cr.body()[r].ty.clone(), result: res, ..Default::default() });
         }
         cr.replace(op, vec![vec![r]]);
         true

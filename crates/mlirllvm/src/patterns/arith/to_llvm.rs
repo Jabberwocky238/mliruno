@@ -1,13 +1,13 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::{map_to_llvm, MapFlags};
+use crate::{map_to_llvm, LlvmAttrs, LlvmTarget, MapFlags};
 use crate::{ops, patterns};
 use mlirformat::arith::CmpIPredicate;
-use mlirformat::{arith, Attribute, NamedAttr, Type};
+use mlirformat::{arith, llvm, Attribute, Type};
 
 use crate::llvm_fastmath;
-use crate::{ConversionRewriter, OpData, OpId, ValueId};
+use crate::{ConversionRewriter, LlvmPatterns, OpId, ValueId};
 use mlirformat::{ApInt, Const, Scalar};
 use mlirformat::llvm_types::LlvmType;
 use crate::prelude::*;
@@ -26,91 +26,92 @@ impl Ar<'_, '_, '_, '_> {
             Type::Shaped(_) => Const::splat(Scalar::Int(ApInt::new(w, v)), ty.clone()).into(),
             _ => Const::int(ApInt::new(w, v), e).into(),
         };
-        self.cr.emit(arith::Constant::new(value, ty))
+        self.cr.emit(arith::Constant { value, result: ty, ..Default::default() })
     }
 
     fn cmp(&mut self, pred: i64, l: ValueId, r: ValueId) -> ValueId {
         let ty = self.cr.rw.body[l].ty.clone().with_element(Type::I1);
-        self.cr.build(OpData::build("arith.cmpi").operands(&[l, r]).with("predicate", Attribute::i64(pred)), ty)
-    }
-
-    fn arith(&mut self, name: &str, l: ValueId, r: ValueId) -> ValueId {
-        let ty = self.cr.rw.body[l].ty.clone();
-        self.cr.build(OpData::build(name).operands(&[l, r]), ty)
+        self.cr.emit(arith::CmpI { predicate: arith::CmpIPredicate::try_from((pred) as i64).expect("case"), lhs: l, rhs: r, ty: self.cr.ty(l), result: ty, ..Default::default() })
     }
 
     fn add(&mut self, l: ValueId, r: ValueId) -> ValueId {
-        self.arith("arith.addi", l, r)
+        let ty = self.cr.rw.body[l].ty.clone();
+        self.cr.emit(arith::AddI { lhs: l, rhs: r, result: ty, ..Default::default() })
     }
 
     fn sub(&mut self, l: ValueId, r: ValueId) -> ValueId {
-        self.arith("arith.subi", l, r)
+        let ty = self.cr.rw.body[l].ty.clone();
+        self.cr.emit(arith::SubI { lhs: l, rhs: r, result: ty, ..Default::default() })
     }
 
     fn mul(&mut self, l: ValueId, r: ValueId) -> ValueId {
-        self.arith("arith.muli", l, r)
+        let ty = self.cr.rw.body[l].ty.clone();
+        self.cr.emit(arith::MulI { lhs: l, rhs: r, result: ty, ..Default::default() })
     }
 
     fn div(&mut self, l: ValueId, r: ValueId) -> ValueId {
-        self.arith("arith.divsi", l, r)
+        let ty = self.cr.rw.body[l].ty.clone();
+        self.cr.emit(arith::DivSI { lhs: l, rhs: r, result: ty, ..Default::default() })
     }
 
     fn divui(&mut self, l: ValueId, r: ValueId) -> ValueId {
-        self.arith("arith.divui", l, r)
+        let ty = self.cr.rw.body[l].ty.clone();
+        self.cr.emit(arith::DivUI { lhs: l, rhs: r, result: ty, ..Default::default() })
     }
 
     fn and(&mut self, l: ValueId, r: ValueId) -> ValueId {
-        self.arith("arith.andi", l, r)
+        let ty = self.cr.rw.body[l].ty.clone();
+        self.cr.emit(arith::AndI { lhs: l, rhs: r, result: ty, ..Default::default() })
     }
 
     fn select(&mut self, c: ValueId, a: ValueId, b: ValueId) -> ValueId {
         let ty = self.ty.clone();
-        self.cr.build(OpData::build("arith.select").operands(&[c, a, b]), ty)
+        self.cr.emit(arith::Select { condition: c, true_value: a, false_value: b, condition_ty: self.cr.ty(c), result: ty, ..Default::default() })
     }
 }
 
 pub struct ArithToLlvm;
 
 #[patterns(converter, builder = Self::ar)]
-#[map(mlirformat::arith::TruncF => "llvm.fptrunc", via = map_to_llvm(MapFlags::FP | MapFlags::UNCONSTRAINED))]
-#[map(mlirformat::arith::AddF => "llvm.fadd", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP | MapFlags::UNCONSTRAINED))]
-#[map(mlirformat::arith::AddI => "llvm.add", via = map_to_llvm(MapFlags::OVERFLOW))]
-#[map(mlirformat::arith::AndI => "llvm.and", via = map_to_llvm(MapFlags::NONE))]
-#[map(mlirformat::arith::Bitcast => "llvm.bitcast", via = map_to_llvm(MapFlags::NONE))]
-#[map(mlirformat::arith::DivF => "llvm.fdiv", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP | MapFlags::UNCONSTRAINED))]
-#[map(mlirformat::arith::DivSI => "llvm.sdiv", via = map_to_llvm(MapFlags::NONE))]
-#[map(mlirformat::arith::DivUI => "llvm.udiv", via = map_to_llvm(MapFlags::NONE))]
-#[map(mlirformat::arith::ExtF => "llvm.fpext", via = map_to_llvm(MapFlags::FP))]
-#[map(mlirformat::arith::ExtSI => "llvm.sext", via = map_to_llvm(MapFlags::NONE))]
-#[map(mlirformat::arith::FPToSI => "llvm.fptosi", via = map_to_llvm(MapFlags::FP))]
-#[map(mlirformat::arith::FPToUI => "llvm.fptoui", via = map_to_llvm(MapFlags::FP))]
-#[map(mlirformat::arith::MaximumF => "llvm.intr.maximum", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
-#[map(mlirformat::arith::MaxNumF => "llvm.intr.maxnum", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
-#[map(mlirformat::arith::MaxSI => "llvm.intr.smax", via = map_to_llvm(MapFlags::NONE))]
-#[map(mlirformat::arith::MaxUI => "llvm.intr.umax", via = map_to_llvm(MapFlags::NONE))]
-#[map(mlirformat::arith::MinimumF => "llvm.intr.minimum", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
-#[map(mlirformat::arith::MinNumF => "llvm.intr.minnum", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
-#[map(mlirformat::arith::MinSI => "llvm.intr.smin", via = map_to_llvm(MapFlags::NONE))]
-#[map(mlirformat::arith::MinUI => "llvm.intr.umin", via = map_to_llvm(MapFlags::NONE))]
-#[map(mlirformat::arith::MulF => "llvm.fmul", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP | MapFlags::UNCONSTRAINED))]
-#[map(mlirformat::arith::MulI => "llvm.mul", via = map_to_llvm(MapFlags::OVERFLOW))]
-#[map(mlirformat::arith::NegF => "llvm.fneg", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
-#[map(mlirformat::arith::OrI => "llvm.or", via = map_to_llvm(MapFlags::NONE))]
-#[map(mlirformat::arith::RemF => "llvm.frem", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
-#[map(mlirformat::arith::RemSI => "llvm.srem", via = map_to_llvm(MapFlags::NONE))]
-#[map(mlirformat::arith::RemUI => "llvm.urem", via = map_to_llvm(MapFlags::NONE))]
-#[map(mlirformat::arith::Select => "llvm.select", via = map_to_llvm(MapFlags::NONE))]
-#[map(mlirformat::arith::ShLI => "llvm.shl", via = map_to_llvm(MapFlags::OVERFLOW))]
-#[map(mlirformat::arith::ShRSI => "llvm.ashr", via = map_to_llvm(MapFlags::NONE))]
-#[map(mlirformat::arith::ShRUI => "llvm.lshr", via = map_to_llvm(MapFlags::NONE))]
-#[map(mlirformat::arith::SIToFP => "llvm.sitofp", via = map_to_llvm(MapFlags::NONE))]
-#[map(mlirformat::arith::SubF => "llvm.fsub", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP | MapFlags::UNCONSTRAINED))]
-#[map(mlirformat::arith::SubI => "llvm.sub", via = map_to_llvm(MapFlags::OVERFLOW))]
-#[map(mlirformat::arith::TruncI => "llvm.trunc", via = map_to_llvm(MapFlags::OVERFLOW))]
-#[map(mlirformat::arith::XOrI => "llvm.xor", via = map_to_llvm(MapFlags::NONE))]
+#[map(mlirformat::arith::TruncF => mlirformat::llvm::FPTruncOp, via = map_to_llvm(MapFlags::FP | MapFlags::UNCONSTRAINED))]
+#[map(mlirformat::arith::AddF => mlirformat::llvm::FAddOp, via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP | MapFlags::UNCONSTRAINED))]
+#[map(mlirformat::arith::AddI => mlirformat::llvm::AddOp, via = map_to_llvm(MapFlags::OVERFLOW))]
+#[map(mlirformat::arith::AndI => mlirformat::llvm::AndOp, via = map_to_llvm(MapFlags::NONE))]
+#[map(mlirformat::arith::Bitcast => mlirformat::llvm::BitcastOp, via = map_to_llvm(MapFlags::NONE))]
+#[map(mlirformat::arith::DivF => mlirformat::llvm::FDivOp, via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP | MapFlags::UNCONSTRAINED))]
+#[map(mlirformat::arith::DivSI => mlirformat::llvm::SDivOp, via = map_to_llvm(MapFlags::NONE))]
+#[map(mlirformat::arith::DivUI => mlirformat::llvm::UDivOp, via = map_to_llvm(MapFlags::NONE))]
+#[map(mlirformat::arith::ExtF => mlirformat::llvm::FPExtOp, via = map_to_llvm(MapFlags::FP))]
+#[map(mlirformat::arith::ExtSI => mlirformat::llvm::SExtOp, via = map_to_llvm(MapFlags::NONE))]
+#[map(mlirformat::arith::FPToSI => mlirformat::llvm::FPToSIOp, via = map_to_llvm(MapFlags::FP))]
+#[map(mlirformat::arith::FPToUI => mlirformat::llvm::FPToUIOp, via = map_to_llvm(MapFlags::FP))]
+#[map(mlirformat::arith::MaximumF => mlirformat::llvm::MaximumOp, via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::arith::MaxNumF => mlirformat::llvm::MaxNumOp, via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::arith::MaxSI => mlirformat::llvm::SMaxOp, via = map_to_llvm(MapFlags::NONE))]
+#[map(mlirformat::arith::MaxUI => mlirformat::llvm::UMaxOp, via = map_to_llvm(MapFlags::NONE))]
+#[map(mlirformat::arith::MinimumF => mlirformat::llvm::MinimumOp, via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::arith::MinNumF => mlirformat::llvm::MinNumOp, via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::arith::MinSI => mlirformat::llvm::SMinOp, via = map_to_llvm(MapFlags::NONE))]
+#[map(mlirformat::arith::MinUI => mlirformat::llvm::UMinOp, via = map_to_llvm(MapFlags::NONE))]
+#[map(mlirformat::arith::MulF => mlirformat::llvm::FMulOp, via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP | MapFlags::UNCONSTRAINED))]
+#[map(mlirformat::arith::MulI => mlirformat::llvm::MulOp, via = map_to_llvm(MapFlags::OVERFLOW))]
+#[map(mlirformat::arith::NegF => mlirformat::llvm::FNegOp, via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::arith::OrI => mlirformat::llvm::OrOp, via = map_to_llvm(MapFlags::NONE))]
+#[map(mlirformat::arith::RemF => mlirformat::llvm::FRemOp, via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::arith::RemSI => mlirformat::llvm::SRemOp, via = map_to_llvm(MapFlags::NONE))]
+#[map(mlirformat::arith::RemUI => mlirformat::llvm::URemOp, via = map_to_llvm(MapFlags::NONE))]
+#[map(mlirformat::arith::Select => mlirformat::llvm::SelectOp, via = map_to_llvm(MapFlags::NONE))]
+#[map(mlirformat::arith::ShLI => mlirformat::llvm::ShlOp, via = map_to_llvm(MapFlags::OVERFLOW))]
+#[map(mlirformat::arith::ShRSI => mlirformat::llvm::AShrOp, via = map_to_llvm(MapFlags::NONE))]
+#[map(mlirformat::arith::ShRUI => mlirformat::llvm::LShrOp, via = map_to_llvm(MapFlags::NONE))]
+#[map(mlirformat::arith::SIToFP => mlirformat::llvm::SIToFPOp, via = map_to_llvm(MapFlags::NONE))]
+#[map(mlirformat::arith::SubF => mlirformat::llvm::FSubOp, via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP | MapFlags::UNCONSTRAINED))]
+#[map(mlirformat::arith::SubI => mlirformat::llvm::SubOp, via = map_to_llvm(MapFlags::OVERFLOW))]
+#[map(mlirformat::arith::TruncI => mlirformat::llvm::TruncOp, via = map_to_llvm(MapFlags::OVERFLOW))]
+#[map(mlirformat::arith::XOrI => mlirformat::llvm::XOrOp, via = map_to_llvm(MapFlags::NONE))]
 impl ArithToLlvm {
-    #[convert("arith.bitcast", benefit = 10)]
-    fn identity_bitcast(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
+    #[convert(arith::Bitcast, benefit = 10)]
+    fn identity_bitcast<'a>(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: arith::Bitcast<'a>) -> bool {
         let Some([src]) = ConversionRewriter::one_to_one(operands).as_deref().map(|s| <[ValueId; 1]>::try_from(s).ok()).flatten() else { return false };
         let res = cr.type_converter().and_then(|tc| tc.convert(&cr.rw.body[cr.rw.body[op].results[0]].ty));
         if res.as_ref() != Some(&cr.rw.body[src].ty) {
@@ -120,33 +121,35 @@ impl ArithToLlvm {
         true
     }
 
-    #[convert("arith.constant")]
-    fn constant(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
+    #[convert(arith::Constant)]
+    fn constant<'a>(cr: &mut ConversionRewriter<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], constant: arith::Constant<'a>) -> bool {
         let Some(operands) = ConversionRewriter::one_to_one(operands) else { return false };
-        let attrs = cr.all_attrs(op);
-        cr.one_to_one_rewrite(op, "llvm.mlir.constant", &operands, &attrs)
+        let attrs = LlvmAttrs { value: Some(constant.value), ..LlvmAttrs::default() };
+        cr.one_to_one_rewrite(op, crate::map_target!(mlirformat::llvm::ConstantOp), &operands, &attrs)
     }
 
-    fn nneg_cast(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], to: &str) -> bool {
-        if to == "llvm.uitofp" && cr.unsupported_fp_op(op) {
+    /// `op` as `to`, a cast keeping `op`'s `nonNeg` (checking the float types of one to a float)
+    fn nneg_cast<'a>(cr: &mut ConversionRewriter<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], non_neg: bool, fp: bool, to: LlvmTarget<'a>) -> bool {
+        if fp && cr.unsupported_fp_op(op) {
             return false;
         }
         let Some(ops) = ConversionRewriter::one_to_one(operands) else { return false };
-        let attrs = cr.all_attrs(op);
+        let attrs = LlvmAttrs { non_neg, ..LlvmAttrs::default() };
         cr.vector_one_to_one(op, to, &ops, &attrs)
     }
 
-    #[convert("arith.extui")]
-    fn extui(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
-        Self::nneg_cast(cr, op, operands, "llvm.zext")
+    #[convert(arith::ExtUI)]
+    fn extui<'a>(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], ext: arith::ExtUI<'a>) -> bool {
+        Self::nneg_cast(cr, op, operands, ext.non_neg, false, crate::map_target!(mlirformat::llvm::ZExtOp))
     }
 
-    #[convert("arith.uitofp")]
-    fn uitofp(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
-        Self::nneg_cast(cr, op, operands, "llvm.uitofp")
+    #[convert(arith::UIToFP)]
+    fn uitofp<'a>(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], cast: arith::UIToFP<'a>) -> bool {
+        Self::nneg_cast(cr, op, operands, cast.non_neg, true, crate::map_target!(mlirformat::llvm::UIToFPOp))
     }
 
-    fn index_cast(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], ext: &str) -> bool {
+    /// `ext` widens; `non_neg`: the cast's `nneg`, carried to a widening `zext`
+    fn index_cast<'a>(cr: &mut ConversionRewriter<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], ext: crate::LlvmTarget<'a>, non_neg: bool) -> bool {
         let Some([src]) = ConversionRewriter::one_to_one(operands).and_then(|s| <[ValueId; 1]>::try_from(s).ok()) else { return false };
         let Some(tc) = cr.type_converter() else { return false };
         let b = &*cr.rw.body;
@@ -156,46 +159,43 @@ impl ArithToLlvm {
             cr.replace_values(op, &[src]);
             return true;
         }
-        let nneg = ext == "llvm.zext" && b[op].get("nonNeg").is_some();
         let (Some(t), Some(s)) = (tc.convert(res_ty.element_type()), tc.convert(in_ty.element_type())) else { return false };
         let (tb, sb) = (t.bit_width(), s.bit_width());
         if tb == sb {
             cr.replace_values(op, &[src]);
             return true;
         }
-        let name = if tb < sb { "llvm.trunc" } else { ext };
-        let data = |p: &[ValueId]| {
-            let d = OpData::build(name).operands(p);
-            if nneg && tb > sb { d.flag("nonNeg") } else { d }
-        };
+        let to = if tb < sb { crate::map_target!(llvm::TruncOp) } else { ext };
+        let attrs = crate::LlvmAttrs { non_neg: non_neg && tb > sb, ..Default::default() };
         if !matches!(LlvmType::try_from(&cr.rw.body[src].ty), Ok(LlvmType::Array(..))) {
             let Some(target) = tc.convert(&res_ty) else { return false };
-            cr.replace_new(op, data(&[src]), &[target]);
+            let new = to.make(cr.rw.body, &[src], target, &attrs);
+            cr.replace_box(op, new);
             return true;
         }
         if !matches!(res_ty, Type::Shaped(_)) {
             return false;
         }
-        cr.unroll_vectors(op, &[src], |cr, ty, p| cr.build(data(p), ty))
+        cr.unroll_vectors(op, &[src], |cr, ty, p| cr.llvm_op(to, p, ty, &attrs))
     }
 
-    #[convert("arith.index_cast")]
-    fn index_cast_si(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
-        Self::index_cast(cr, op, operands, "llvm.sext")
+    #[convert(arith::IndexCast)]
+    fn index_cast_si<'a>(cr: &mut ConversionRewriter<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: arith::IndexCast<'a>) -> bool {
+        Self::index_cast(cr, op, operands, crate::map_target!(llvm::SExtOp), false)
     }
 
-    #[convert("arith.index_castui")]
-    fn index_cast_ui(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
-        Self::index_cast(cr, op, operands, "llvm.zext")
+    #[convert(arith::IndexCastUI)]
+    fn index_cast_ui<'a>(cr: &mut ConversionRewriter<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], cast: arith::IndexCastUI<'a>) -> bool {
+        Self::index_cast(cr, op, operands, crate::map_target!(llvm::ZExtOp), cast.non_neg)
     }
 
-    #[convert("arith.subui_extended")]
-    fn subui_extended(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
-        Self::with_overflow(cr, op, operands, "llvm.intr.usub.with.overflow")
+    #[convert(arith::SubUIExtended)]
+    fn subui_extended<'a>(cr: &mut ConversionRewriter<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: arith::SubUIExtended<'a>) -> bool {
+        Self::with_overflow(cr, op, operands, |l, r, ty, res| alloc::boxed::Box::new(llvm::USubWithOverflowOp { operand0: l, operand1: r, operand0_ty: ty.clone(), operand1_ty: ty, res, ..Default::default() }))
     }
 
-    #[convert("arith.convertf")]
-    fn convertf(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
+    #[convert(arith::ConvertF)]
+    fn convertf<'a>(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: arith::ConvertF<'a>) -> bool {
         if cr.unsupported_fp_op(op) {
             return false;
         }
@@ -215,16 +215,17 @@ impl ArithToLlvm {
 
     fn via_f32<'a>(cr: &mut ConversionRewriter<'_, 'a, '_>, ty: Type<'a>, v: ValueId) -> ValueId {
         let f32_ty = ty.with_element(Type::Float(mlirformat::FloatKind::F32));
-        let ext = cr.build(OpData::build("llvm.fpext").operands(&[v]), f32_ty);
-        cr.build(OpData::build("llvm.fptrunc").operands(&[ext]), ty)
+        let ext = cr.emit(llvm::FPExtOp { arg: v, arg_ty: cr.ty(v), res: f32_ty, ..Default::default() });
+        cr.emit(llvm::FPTruncOp { arg: ext, arg_ty: cr.ty(ext), res: ty, ..Default::default() })
     }
 
-    #[convert("arith.addui_extended")]
-    fn addui_extended(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
-        Self::with_overflow(cr, op, operands, "llvm.intr.uadd.with.overflow")
+    #[convert(arith::AddUIExtended)]
+    fn addui_extended<'a>(cr: &mut ConversionRewriter<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: arith::AddUIExtended<'a>) -> bool {
+        Self::with_overflow(cr, op, operands, |l, r, ty, res| alloc::boxed::Box::new(llvm::UAddWithOverflowOp { operand0: l, operand1: r, operand0_ty: ty.clone(), operand1_ty: ty, res, ..Default::default() }))
     }
 
-    fn with_overflow(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], intr: &str) -> bool {
+    /// `make(lhs, rhs, operand type, {sum, overflow} type)`: the llvm `*.with.overflow` intrinsic
+    fn with_overflow<'a>(cr: &mut ConversionRewriter<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], make: fn(ValueId, ValueId, Type<'a>, Type<'a>) -> alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>) -> bool {
         let Some(ops) = ConversionRewriter::one_to_one(operands) else { return false };
         let ty = cr.rw.body[ops[0]].ty.clone();
         if !LlvmType::compatible(&ty) || matches!(LlvmType::try_from(&ty), Ok(LlvmType::Array(..))) {
@@ -235,13 +236,13 @@ impl ArithToLlvm {
         let (sum_ty, ovf_ty) = (b[b[op].results[0]].ty.clone(), b[b[op].results[1]].ty.clone());
         let Some(ovf) = tc.convert(&ovf_ty) else { return false };
         let st = LlvmType::literal(vec![sum_ty, ovf]);
-        let r = cr.build(OpData::build(intr).operands(&ops), st);
+        let r = cr.emit_box(make(ops[0], ops[1], ty, st));
         let (s, o) = (cr.extract(r, &[0]), cr.extract(r, &[1]));
         cr.replace_values(op, &[s, o]);
         true
     }
 
-    fn mul_extended(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], signed: bool) -> bool {
+    fn mul_extended<'a>(cr: &mut ConversionRewriter<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], signed: bool) -> bool {
         let Some(ops) = ConversionRewriter::one_to_one(operands) else { return false };
         let ty = cr.rw.body[ops[0]].ty.clone();
         if !LlvmType::compatible(&ty) || matches!(LlvmType::try_from(&ty), Ok(LlvmType::Array(..))) {
@@ -255,65 +256,66 @@ impl ArithToLlvm {
                 (wt.clone(), Const::splat(Scalar::Int(ApInt::new(2 * w, w as i128)), wt).into())
             }
         };
-        let ext = if signed { "llvm.sext" } else { "llvm.zext" };
-        let l = cr.build(OpData::build(ext).operands(&[ops[0]]), wide.clone());
-        let r = cr.build(OpData::build(ext).operands(&[ops[1]]), wide.clone());
-        let m = cr.build(OpData::build("llvm.mul").operands(&[l, r]), wide.clone());
-        let low = cr.build(OpData::build("llvm.trunc").operands(&[m]), ty.clone());
+        let ext = if signed { crate::map_target!(llvm::SExtOp) } else { crate::map_target!(llvm::ZExtOp) };
+        let none = crate::LlvmAttrs::default();
+        let l = cr.llvm_op(ext, &[ops[0]], wide.clone(), &none);
+        let r = cr.llvm_op(ext, &[ops[1]], wide.clone(), &none);
+        let m = cr.emit(llvm::MulOp { lhs: l, rhs: r, res: wide.clone(), ..Default::default() });
+        let low = cr.emit(llvm::TruncOp { arg: m, arg_ty: cr.ty(m), res: ty.clone(), ..Default::default() });
         let s = cr.llvm_constant(shift, wide.clone());
-        let h = cr.build(OpData::build("llvm.lshr").operands(&[m, s]), wide);
-        let high = cr.build(OpData::build("llvm.trunc").operands(&[h]), ty);
+        let h = cr.emit(llvm::LShrOp { lhs: m, rhs: s, res: wide, ..Default::default() });
+        let high = cr.emit(llvm::TruncOp { arg: h, arg_ty: cr.ty(h), res: ty, ..Default::default() });
         cr.replace_values(op, &[low, high]);
         true
     }
 
-    #[convert("arith.mulsi_extended")]
-    fn mulsi_extended(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
+    #[convert(arith::MulSIExtended)]
+    fn mulsi_extended<'a>(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: arith::MulSIExtended<'a>) -> bool {
         Self::mul_extended(cr, op, operands, true)
     }
 
-    #[convert("arith.mului_extended")]
-    fn mului_extended(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
+    #[convert(arith::MulUIExtended)]
+    fn mului_extended<'a>(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: arith::MulUIExtended<'a>) -> bool {
         Self::mul_extended(cr, op, operands, false)
     }
 
-    fn cmp(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], float: bool) -> bool {
+    /// `make(lhs, rhs, operand type, result type)`: the llvm compare
+    fn cmp<'a>(cr: &mut ConversionRewriter<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], float: bool, make: &dyn Fn(ValueId, ValueId, Type<'a>, Type<'a>) -> alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>) -> bool {
         let Some(ops) = ConversionRewriter::one_to_one(operands) else { return false };
+        let [l, r] = ops[..] else { return false };
         if float && cr.unsupported_float(&cr.rw.body[cr.rw.body[op].operands()[0]].ty.clone()) {
             return false;
         }
         let Some(tc) = cr.type_converter() else { return false };
         let b = &*cr.rw.body;
         let res_ty = b[b[op].results[0]].ty.clone();
-        let pred = b[op].get("predicate").unwrap_or(Attribute::i64(0));
-        let fmf = float.then(|| llvm_fastmath(b[op].get("fastmath").as_ref()));
-        let name = if float { "llvm.fcmp" } else { "llvm.icmp" };
-        let data = |operands: &[ValueId]| {
-            let mut d = OpData::build(name).operands(operands).with("predicate", pred.clone());
-            if let Some(f) = &fmf {
-                d = d.with("fastmathFlags", f.clone());
-            }
-            d
-        };
-        if !matches!(LlvmType::try_from(&cr.rw.body[ops[0]].ty), Ok(LlvmType::Array(..))) {
+        if !matches!(LlvmType::try_from(&cr.rw.body[l].ty), Ok(LlvmType::Array(..))) {
             let Some(t) = tc.convert(&res_ty) else { return false };
-            cr.replace_new(op, data(&ops), &[t]);
+            let new = make(l, r, cr.ty(l), t);
+            cr.replace_box(op, new);
             return true;
         }
         if !matches!(res_ty, Type::Shaped(_)) {
             return false;
         }
-        cr.unroll_vectors(op, &ops, |cr, ty, p| cr.build(data(p), ty))
+        cr.unroll_vectors(op, &ops, |cr, ty, p| {
+            let lt = cr.ty(p[0]);
+            cr.emit_box(make(p[0], p[1], lt, ty))
+        })
     }
 
-    #[convert("arith.cmpi")]
-    fn cmpi(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
-        Self::cmp(cr, op, operands, false)
+    #[convert(arith::CmpI)]
+    fn cmpi<'a>(cr: &mut ConversionRewriter<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], c: arith::CmpI<'a>) -> bool {
+        // arith's and llvm's predicates are listed in one order
+        let Ok(predicate) = llvm::ICmpPredicate::try_from(c.predicate as i64) else { return false };
+        Self::cmp(cr, op, operands, false, &|lhs, rhs, lhs_ty, res| alloc::boxed::Box::new(llvm::ICmpOp { lhs, rhs, predicate, lhs_ty, res, ..Default::default() }))
     }
 
-    #[convert("arith.cmpf")]
-    fn cmpf(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
-        Self::cmp(cr, op, operands, true)
+    #[convert(arith::CmpF)]
+    fn cmpf<'a>(cr: &mut ConversionRewriter<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], c: arith::CmpF<'a>) -> bool {
+        let Ok(predicate) = llvm::FCmpPredicate::try_from(c.predicate as i64) else { return false };
+        let fastmath_flags = Some(llvm_fastmath(c.fastmath.as_ref()));
+        Self::cmp(cr, op, operands, true, &|lhs, rhs, lhs_ty, res| alloc::boxed::Box::new(llvm::FCmpOp { lhs, rhs, predicate, fastmath_flags: fastmath_flags.clone(), lhs_ty, res, ..Default::default() }))
     }
 
     fn ar<'c, 'r, 'a, 'p>(cr: &'c mut ConversionRewriter<'r, 'a, 'p>, op: OpId) -> Ar<'c, 'r, 'a, 'p> {
@@ -321,7 +323,7 @@ impl ArithToLlvm {
         Ar { cr, ty }
     }
 
-    #[convert("arith.ceildivui", untyped)]
+    #[convert(arith::CeilDivUI, untyped)]
     #[ops(b)]
     fn ceildivui(b: &mut Ar<'_, '_, '_, '_>, x: ValueId, y: ValueId) -> ValueId {
         let zero = b.int(0);
@@ -331,7 +333,7 @@ impl ArithToLlvm {
         b.select(is_zero, zero, q + one)
     }
 
-    #[convert("arith.ceildivsi", untyped)]
+    #[convert(arith::CeilDivSI, untyped)]
     #[ops(b)]
     fn ceildivsi(b: &mut Ar<'_, '_, '_, '_>, x: ValueId, y: ValueId) -> ValueId {
         let zero = b.int(0);
@@ -343,7 +345,7 @@ impl ArithToLlvm {
         b.select(cond, q + one, q)
     }
 
-    #[convert("arith.floordivsi", untyped)]
+    #[convert(arith::FloorDivSI, untyped)]
     #[ops(b)]
     fn floordivsi(b: &mut Ar<'_, '_, '_, '_>, x: ValueId, y: ValueId) -> ValueId {
         let q = x / y;
@@ -355,50 +357,46 @@ impl ArithToLlvm {
         b.select(cond, q + minus_one, q)
     }
 
-    #[convert("arith.truncf")]
-    fn truncf(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
-        Self::constrained(cr, op, operands, "llvm.intr.experimental.constrained.fptrunc")
+    #[convert(arith::TruncF)]
+    fn truncf<'a>(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], x: arith::TruncF<'a>) -> bool {
+        Self::constrained(cr, op, operands, x.roundingmode, crate::map_target!(mlirformat::llvm::ConstrainedFPTruncIntr))
     }
 
-    #[convert("arith.addf")]
-    fn constrained_addf(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
-        Self::constrained(cr, op, operands, "llvm.intr.experimental.constrained.fadd")
+    #[convert(arith::AddF)]
+    fn constrained_addf<'a>(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], x: arith::AddF<'a>) -> bool {
+        Self::constrained(cr, op, operands, x.roundingmode, crate::map_target!(mlirformat::llvm::ConstrainedFAddIntr))
     }
 
-    #[convert("arith.subf")]
-    fn constrained_subf(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
-        Self::constrained(cr, op, operands, "llvm.intr.experimental.constrained.fsub")
+    #[convert(arith::SubF)]
+    fn constrained_subf<'a>(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], x: arith::SubF<'a>) -> bool {
+        Self::constrained(cr, op, operands, x.roundingmode, crate::map_target!(mlirformat::llvm::ConstrainedFSubIntr))
     }
 
-    #[convert("arith.mulf")]
-    fn constrained_mulf(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
-        Self::constrained(cr, op, operands, "llvm.intr.experimental.constrained.fmul")
+    #[convert(arith::MulF)]
+    fn constrained_mulf<'a>(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], x: arith::MulF<'a>) -> bool {
+        Self::constrained(cr, op, operands, x.roundingmode, crate::map_target!(mlirformat::llvm::ConstrainedFMulIntr))
     }
 
-    #[convert("arith.divf")]
-    fn constrained_divf(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
-        Self::constrained(cr, op, operands, "llvm.intr.experimental.constrained.fdiv")
+    #[convert(arith::DivF)]
+    fn constrained_divf<'a>(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], x: arith::DivF<'a>) -> bool {
+        Self::constrained(cr, op, operands, x.roundingmode, crate::map_target!(mlirformat::llvm::ConstrainedFDivIntr))
     }
 
-    pub(crate) fn constrained(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], intr: &str) -> bool {
-        let Some(mode) = cr.rw.body[op].get("roundingmode") else { return false };
+    /// `op` with a `roundingmode` as the constrained intrinsic `to`
+    pub(crate) fn constrained<'a>(cr: &mut ConversionRewriter<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], mode: Option<arith::RoundingMode>, to: LlvmTarget<'a>) -> bool {
+        let Some(mode) = mode else { return false };
         if cr.unsupported_fp_op(op) {
             return false;
         }
         let Some(ops) = ConversionRewriter::one_to_one(operands) else { return false };
-        let llvm_mode = match mode {
-            Attribute::Int { lit, .. } => match &*lit {
-                "1" => 3,
-                "2" => 2,
-                "3" => 0,
-                "4" => 4,
-                _ => 1,
-            },
-            _ => 1,
+        let mode = match mode {
+            arith::RoundingMode::to_nearest_even => llvm::RoundingMode::Tonearest,
+            arith::RoundingMode::downward => llvm::RoundingMode::Downward,
+            arith::RoundingMode::upward => llvm::RoundingMode::Upward,
+            arith::RoundingMode::toward_zero => llvm::RoundingMode::Towardzero,
+            arith::RoundingMode::to_nearest_away => llvm::RoundingMode::Tonearestaway,
         };
-        let mut attrs: Vec<NamedAttr> = cr.all_attrs(op).into_iter().filter(|a| a.name != "roundingmode" && a.name != "fastmath").collect();
-        attrs.push(NamedAttr { name: "roundingmode".into(), value: Some(Attribute::i64(llvm_mode)) });
-        attrs.push(NamedAttr { name: "fpExceptionBehavior".into(), value: Some(Attribute::i64(0)) });
-        cr.vector_one_to_one(op, intr, &ops, &attrs)
+        let attrs = LlvmAttrs { rounding: Some((mode, llvm::FPExceptionBehavior::Ignore)), ..LlvmAttrs::default() };
+        cr.vector_one_to_one(op, to, &ops, &attrs)
     }
 }

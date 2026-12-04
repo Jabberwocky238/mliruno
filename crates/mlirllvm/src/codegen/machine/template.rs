@@ -10,12 +10,17 @@ use mlirformat::Attribute;
 
 use crate::{Attrs, Body, BlockId, OpId, ValueId};
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 #[cfg_attr(not(any(feature = "target.x86_64", feature = "target.aarch64")), allow(dead_code, reason = "the slot backends' allocation reads only the bounds"))]
 pub struct Interval {
     pub value: ValueId,
     pub lo: u32,
     pub hi: u32,
+    /// Where the value is defined (a block argument: its block's start).
+    pub def: u32,
+    /// Where it is live, `lo..=hi` with the holes taken out: one range per block it is live in,
+    /// adjacent ones joined, in order.
+    pub ranges: smallvec::SmallVec<[(u32, u32); 2]>,
     pub float: bool,
     pub across_call: bool,
 }
@@ -81,6 +86,8 @@ impl Interval {
             pos += 1;
         }
         let mut seen = alloc::vec![u32::MAX; values.len()];
+        // the last read of each value in each block it is read in
+        let mut last: BTreeMap<(u32, usize), u32> = BTreeMap::new();
         for (bi, &b) in blocks.iter().enumerate() {
             let mut at = start[bi];
             for &k in &defs[bi] {
@@ -92,6 +99,8 @@ impl Interval {
                 for &v in body[op].operands().iter() {
                     let k = *index.get(&v).ok_or_else(|| Error("a value defined outside the function".into()))?;
                     used[k as usize] = used[k as usize].max(read);
+                    let l = last.entry((k, bi)).or_insert(read);
+                    *l = (*l).max(read);
                     let local = seen[k as usize] == u32::try_from(bi).unwrap_or(u32::MAX) && def[k as usize] < at;
                     if !local {
                         uses[bi].push(k);
@@ -150,12 +159,39 @@ impl Interval {
                 }
             }
         }
+        // the block each value is defined in
+        let mut home = alloc::vec![usize::MAX; n];
+        for (i, d) in defs.iter().enumerate() {
+            for &k in d {
+                home[k as usize] = i;
+            }
+        }
+        let has = |w: &[u64], k: usize| w[k / 64] >> (k % 64) & 1 != 0;
         let mut out = Vec::with_capacity(n);
         for (k, &value) in values.iter().enumerate() {
             let float = matches!(body[value].ty, Type::Float(FloatKind::F64));
-            let first = calls.partition_point(|&c| c <= lo[k]);
-            let across_call = calls.get(first).is_some_and(|&c| c < hi[k]);
-            out.push(Interval { value, lo: lo[k], hi: hi[k], float, across_call });
+            let mut ranges: smallvec::SmallVec<[(u32, u32); 2]> = smallvec::SmallVec::new();
+            for i in 0..blocks.len() {
+                let (inn, out_) = (has(&live_in[i], k), has(&live_out[i], k));
+                if !inn && !out_ && home[k] != i {
+                    continue;
+                }
+                let a = if inn { start[i] } else { def[k] };
+                let b = if out_ { end[i] } else { last.get(&(k as u32, i)).copied().unwrap_or(a).max(a) };
+                match ranges.last_mut() {
+                    Some(r) if r.1 + 1 >= a => r.1 = r.1.max(b),
+                    _ => ranges.push((a, b)),
+                }
+            }
+            if ranges.is_empty() {
+                ranges.push((def[k], def[k]));
+            }
+            // a call strictly inside a range: one the value is live across
+            let across_call = ranges.iter().any(|&(a, b)| {
+                let first = calls.partition_point(|&c| c <= a);
+                calls.get(first).is_some_and(|&c| c < b)
+            });
+            out.push(Interval { value, lo: lo[k], hi: hi[k], def: def[k], ranges, float, across_call });
         }
         out.sort_by_key(|iv| (iv.lo, iv.hi));
         Ok(out)

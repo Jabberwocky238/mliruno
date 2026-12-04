@@ -1069,6 +1069,7 @@ impl<'b, 'a> Lower<'b, 'a> {
             Mvt::I64 => (Opcode::MOV64rm, Reg::RAX),
             Mvt::F32 => (Opcode::MOVSSrm, Pool::FTEMPS[0]),
             Mvt::F64 => (Opcode::MOVSDrm, Pool::FTEMPS[0]),
+            t => return Err(Error(alloc::format!("{t:?} values are not supported"))),
         };
         let placed = self.inst(opcode, &[X::R(dst), X::M(m)]);
         if let (Some(name), Some(at)) = (hole, placed.disp) {
@@ -1094,6 +1095,7 @@ impl<'b, 'a> Lower<'b, 'a> {
             Mvt::I64 => Opcode::MOV64mr,
             Mvt::F32 => Opcode::MOVSSmr,
             Mvt::F64 => Opcode::MOVSDmr,
+            t => return Err(Error(alloc::format!("{t:?} values are not supported"))),
         };
         let placed = self.inst(opcode, &[X::M(m), X::R(src)]);
         if let (Some(name), Some(at)) = (hole, placed.disp) {
@@ -1374,12 +1376,20 @@ impl Lower<'_, '_> {
 
     /// A symbol's address: `mov rax, [rip + sym@GOTPCREL]` in an object file (the writer makes it
     /// a `lea` of a symbol it defines), a literal in a JIT's code.
+    /// The symbol `op`'s `llvm.mlir.addressof` names
+    fn global_symbol(&self, op: OpId) -> Option<String> {
+        let addr = self.body[op].typed::<mlirformat::llvm::AddressOfOp>()?;
+        crate::Attrs::as_symbol(&addr.global_name).ok().map(str::to_string)
+    }
+
     fn addressof(&mut self, op: OpId) -> Result<(), Error> {
         let r = self.result(op)?;
-        let sym = match self.body[op].get("global_name") {
-            Some(a) => crate::Attrs::as_symbol(&a)?.to_string(),
-            None => return Err(Error("llvm.mlir.addressof without a symbol".into())),
-        };
+        // a thread-local global's address is only `llvm.intr.threadlocal.address`'s, which makes it itself
+        let uses = &self.body[r].uses;
+        if !uses.is_empty() && uses.iter().all(|u| self.body[u.op].typed::<mlirformat::llvm::ThreadlocalAddressOp>().is_some()) {
+            return Ok(());
+        }
+        let Some(sym) = self.global_symbol(op) else { return Err(Error("llvm.mlir.addressof without a symbol".into())) };
         if self.stencil.is_none() && self.model == CodeModel::Small {
             self.asm.bytes.extend_from_slice(&[0x48, 0x8b, 0x05]);
             let at = self.asm.here();
@@ -1437,9 +1447,9 @@ impl Lower<'_, '_> {
     /// address, every other register kept); on ELF `fs:0` plus its offset (local-exec).
     fn tls_address(&mut self, op: OpId) -> Result<(), Error> {
         let r = self.result(op)?;
-        let sym = match self.body[op].get("global_name") {
-            Some(a) => crate::Attrs::as_symbol(&a)?.to_string(),
-            None => return Err(Error("a thread-local address without a symbol".into())),
+        let global = self.operand(op, 0)?;
+        let Some(sym) = self.body.def_op(global).and_then(|g| self.global_symbol(g)) else {
+            return Err(Error("a thread-local address without a symbol".into()));
         };
         let apple = matches!(self.body[self.body.root].get("llvm.target_triple"), Some(mlirformat::Attribute::Str { lit, .. }) if lit.contains("apple") || lit.contains("darwin"));
         if apple {

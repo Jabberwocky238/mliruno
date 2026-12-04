@@ -1,13 +1,18 @@
 use alloc::vec;
+use crate::{LlvmAttrs, LlvmTarget};
 use alloc::vec::Vec;
+use mlirformat::amdgpu;
 
 use mlirformat::{Attribute, Dim, Shaped, ShapedKind, Type};
 
 use super::AmdgpuOperands;
 use crate::patterns;
-use crate::{AmdChipset, AmdgpuRocdlOptions, ConversionRewriter, MemrefLayout, MemrefToLlvm, OpData, OpId, ValueId};
+use alloc::boxed::Box;
+use mlirformat::Op;
+use crate::{AmdChipset, AmdgpuRocdlOptions, Body, ConversionRewriter, MemrefLayout, MemrefToLlvm, OpId, ValueId};
 use mlirformat::llvm_types::LlvmType;
 use crate::prelude::*;
+use mlirformat::{llvm, rocdl};
 
 type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
 
@@ -17,15 +22,48 @@ const GFX1250: AmdChipset = AmdChipset::new(12, 5, 0);
 
 const MAX_VECTOR_BITS: u32 = 128;
 
-const RAW_BUFFER_OPS: [(&str, &str); 7] = [
-    ("amdgpu.raw_buffer_load", "rocdl.raw.ptr.buffer.load"),
-    ("amdgpu.raw_buffer_store", "rocdl.raw.ptr.buffer.store"),
-    ("amdgpu.raw_buffer_atomic_fadd", "rocdl.raw.ptr.buffer.atomic.fadd"),
-    ("amdgpu.raw_buffer_atomic_fmax", "rocdl.raw.ptr.buffer.atomic.fmax"),
-    ("amdgpu.raw_buffer_atomic_smax", "rocdl.raw.ptr.buffer.atomic.smax"),
-    ("amdgpu.raw_buffer_atomic_umin", "rocdl.raw.ptr.buffer.atomic.umin"),
-    ("amdgpu.raw_buffer_atomic_cmpswap", "rocdl.raw.ptr.buffer.atomic.cmpswap"),
-];
+/// A raw buffer intrinsic made from its operands (the data, the compared value, then `rsrc`,
+/// `offset`, `soffset`) and its result type, if it has one
+type MakeBuffer = for<'a> fn(&Body<'a>, &[ValueId], Option<Type<'a>>) -> Box<dyn Op<'a> + 'a>;
+
+/// How an amdgpu raw buffer op lowers: its intrinsic, and whether it is the float add (which
+/// keeps bf16 and f16 vectors as they are)
+struct RawBuffer {
+    make: MakeBuffer,
+    fadd: bool,
+}
+
+fn aux<'a>() -> Option<Attribute<'a>> {
+    Some(Attribute::i32(0))
+}
+
+const LOAD: RawBuffer = RawBuffer {
+    make: |b, v, res| Box::new(rocdl::RawPtrBufferLoadOp { rsrc: v[0], rsrc_ty: b[v[0]].ty.clone(), offset: v[1], offset_ty: b[v[1]].ty.clone(), soffset: v[2], soffset_ty: b[v[2]].ty.clone(), aux: aux(), res: res.unwrap_or_default(), ..Default::default() }),
+    fadd: false,
+};
+const STORE: RawBuffer = RawBuffer {
+    make: |b, v, _| Box::new(rocdl::RawPtrBufferStoreOp { vdata: v[0], vdata_ty: b[v[0]].ty.clone(), rsrc: v[1], rsrc_ty: b[v[1]].ty.clone(), offset: v[2], offset_ty: b[v[2]].ty.clone(), soffset: v[3], soffset_ty: b[v[3]].ty.clone(), aux: aux(), ..Default::default() }),
+    fadd: false,
+};
+
+/// An atomic of the data operand: `$op`
+macro_rules! buffer_atomic {
+    ($op:ident, $fadd:literal) => {
+        RawBuffer {
+            make: |b, v, res| Box::new(rocdl::$op { vdata: v[0], rsrc: v[1], rsrc_ty: b[v[1]].ty.clone(), offset: v[2], offset_ty: b[v[2]].ty.clone(), soffset: v[3], soffset_ty: b[v[3]].ty.clone(), aux: aux(), res: res.unwrap_or_default(), ..Default::default() }),
+            fadd: $fadd,
+        }
+    };
+}
+
+const ATOMIC_FADD: RawBuffer = buffer_atomic!(RawPtrBufferAtomicFaddOp, true);
+const ATOMIC_FMAX: RawBuffer = buffer_atomic!(RawPtrBufferAtomicFmaxOp, false);
+const ATOMIC_SMAX: RawBuffer = buffer_atomic!(RawPtrBufferAtomicSmaxOp, false);
+const ATOMIC_UMIN: RawBuffer = buffer_atomic!(RawPtrBufferAtomicUminOp, false);
+const ATOMIC_CMPSWAP: RawBuffer = RawBuffer {
+    make: |b, v, res| Box::new(rocdl::RawPtrBufferAtomicCmpSwap { src: v[0], cmp: v[1], rsrc: v[2], rsrc_ty: b[v[2]].ty.clone(), offset: v[3], offset_ty: b[v[3]].ty.clone(), soffset: v[4], soffset_ty: b[v[4]].ty.clone(), aux: aux(), res: res.unwrap_or_default(), ..Default::default() }),
+    fadd: false,
+};
 
 pub struct AmdgpuBufferToRocdl;
 
@@ -35,16 +73,18 @@ impl AmdgpuBufferToRocdl {
         cr.llvm_constant(Attribute::of_int(v.into(), Type::int(w)), Type::int(w))
     }
 
-    fn arith<'a>(cr: &mut Cr<'_, 'a, '_>, name: &str, a: ValueId, b: ValueId) -> ValueId {
+    /// `to` of `a` and `b`, of `a`'s type, with no overflow flags
+    fn arith<'a>(cr: &mut Cr<'_, 'a, '_>, to: LlvmTarget<'a>, a: ValueId, b: ValueId) -> ValueId {
         let ty = cr.rw.body[a].ty.clone();
-        cr.build(OpData::build(name).operands(&[a, b]).with("overflowFlags", Attribute::i32(0)), ty)
+        let op = to.make(&cr.rw.body, &[a, b], ty, &LlvmAttrs { overflow: Some(Attribute::i32(0)), ..LlvmAttrs::default() });
+        cr.emit_box(op)
     }
 
     fn unsigned_to<'a>(cr: &mut Cr<'_, 'a, '_>, v: ValueId, w: u32) -> ValueId {
         match cr.rw.body[v].ty.int_width() {
             Some((have, _)) if have == w => v,
-            Some((have, _)) if have > w => cr.build(OpData::build("llvm.trunc").operands(&[v]).with("overflowFlags", Attribute::i32(0)), Type::int(w)),
-            _ => cr.build(OpData::build("llvm.zext").operands(&[v]), Type::int(w)),
+            Some((have, _)) if have > w => cr.emit(llvm::TruncOp { arg: v, overflow_flags: Some(Attribute::i32(0)), arg_ty: cr.ty(v), res: Type::int(w), ..Default::default() }),
+            _ => cr.emit(llvm::ZExtOp { arg: v, arg_ty: cr.ty(v), res: Type::int(w), ..Default::default() }),
         }
     }
 
@@ -75,9 +115,9 @@ impl AmdgpuBufferToRocdl {
         for i in 0..shape.len() as i64 {
             let size = cr.extract(desc, &[3, i]);
             let stride = cr.extract(desc, &[4, i]);
-            let dim = Self::arith(cr, "llvm.mul", size, stride);
+            let dim = Self::arith(cr, crate::map_target!(mlirformat::llvm::MulOp), size, stride);
             max = Some(match max {
-                Some(m) => cr.build(OpData::build("llvm.intr.umax").operands(&[m, dim]), Type::int(64)),
+                Some(m) => cr.emit(llvm::UMaxOp { a: m, b: dim, res: Type::int(64), ..Default::default() }),
                 None => dim,
             });
         }
@@ -86,15 +126,15 @@ impl AmdgpuBufferToRocdl {
             None => Self::constant(cr, 0, 64),
         };
         let bytes = Self::constant(cr, bytes, 64);
-        Self::arith(cr, "llvm.mul", max, bytes)
+        Self::arith(cr, crate::map_target!(mlirformat::llvm::MulOp), max, bytes)
     }
 
     fn rsrc(cr: &mut Cr<'_, '_, '_>, base: ValueId, records: ValueId, bounds: bool, chipset: AmdChipset, swizzle: Option<ValueId>, space: u32) -> ValueId {
         let stride = match swizzle {
             Some(sw) if chipset.major == 9 && chipset >= GFX942 => {
-                let z = cr.build(OpData::build("llvm.zext").operands(&[sw]), Type::int(16));
+                let z = cr.emit(llvm::ZExtOp { arg: sw, arg_ty: cr.ty(sw), res: Type::int(16), ..Default::default() });
                 let bit = Self::constant(cr, 1 << 14, 16);
-                cr.build(OpData::build("llvm.or").operands(&[z, bit]).with("isDisjoint", Attribute::Unit), Type::int(16))
+                cr.emit(llvm::OrOp { lhs: z, rhs: bit, is_disjoint: true, res: Type::int(16), ..Default::default() })
             }
             _ => Self::constant(cr, 0, 16),
         };
@@ -106,22 +146,22 @@ impl AmdgpuBufferToRocdl {
             }
         }
         let flags = Self::constant(cr, flags, 32);
-        cr.build(OpData::build("rocdl.make.buffer.rsrc").operands(&[base, stride, records, flags]), LlvmType::Ptr(space).into())
+        cr.emit(rocdl::MakeBufferRsrcOp { base, stride, num_records: records, flags, base_ty: cr.ty(base), stride_ty: cr.ty(stride), num_records_ty: Type::int(64), flags_ty: Type::int(32), res: LlvmType::Ptr(space).into(), ..Default::default() })
     }
 
-    fn bounds_check(cr: &Cr<'_, '_, '_>, op: OpId) -> bool {
-        !matches!(cr.rw.body[op].get("boundsCheck"), Some(Attribute::Bool(false)))
+    fn bounds_check(bounds_check: Option<&Attribute<'_>>) -> bool {
+        !matches!(bounds_check, Some(Attribute::Bool(false)))
     }
 
-    #[convert("amdgpu.fat_raw_buffer_cast")]
-    fn fat_raw_buffer_cast(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], o: AmdgpuRocdlOptions) -> bool {
+    #[convert(amdgpu::FatRawBufferCastOp)]
+    fn fat_raw_buffer_cast<'a>(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], o: AmdgpuRocdlOptions, cast: amdgpu::FatRawBufferCastOp<'a>) -> bool {
         let body = &cr.rw.body;
         let (src, res) = (body[op].operands()[0], body[body[op].results[0]].ty.clone());
         let Some(s) = Self::memref(cr, src) else { return false };
         let (Some(bytes), Some((strides, _))) = (Self::byte_width(&s.elem), s.strides_and_offset()) else { return false };
         let Some(res_ty) = cr.converted(&res) else { return false };
-        let reset = cr.rw.body[op].get("resetOffset").is_some();
-        let bounds = Self::bounds_check(cr, op);
+        let reset = cast.reset_offset;
+        let bounds = Self::bounds_check(cast.bounds_check.as_ref());
         let seg = AmdgpuOperands::new(cr, op, operands);
         let (Some(desc), valid, swizzle) = (seg.one(0), seg.one(1), seg.one(2)) else { return false };
         cr.rw.set_before(op);
@@ -161,10 +201,10 @@ impl AmdgpuBufferToRocdl {
                 } else {
                     Self::constant(cr, st, 32)
                 };
-                inc = Self::arith(cr, "llvm.mul", inc, stride);
+                inc = Self::arith(cr, crate::map_target!(mlirformat::llvm::MulOp), inc, stride);
             }
             index = Some(match index {
-                Some(acc) => Self::arith(cr, "llvm.add", acc, inc),
+                Some(acc) => Self::arith(cr, crate::map_target!(mlirformat::llvm::AddOp), acc, inc),
                 None => inc,
             });
         }
@@ -201,13 +241,53 @@ impl AmdgpuBufferToRocdl {
         Some(t)
     }
 
-    #[convert("amdgpu.raw_buffer_load", "amdgpu.raw_buffer_store", "amdgpu.raw_buffer_atomic_fadd", "amdgpu.raw_buffer_atomic_fmax", "amdgpu.raw_buffer_atomic_smax", "amdgpu.raw_buffer_atomic_umin", "amdgpu.raw_buffer_atomic_cmpswap")]
-    fn raw_buffer(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], o: AmdgpuRocdlOptions) -> bool {
+    #[convert(amdgpu::RawBufferLoadOp)]
+    fn raw_buffer_load<'a>(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], o: AmdgpuRocdlOptions, x: amdgpu::RawBufferLoadOp<'a>) -> bool {
+        let index_offset = x.index_offset.as_ref().and_then(AmdgpuOperands::int_of);
+        Self::raw_buffer(cr, op, operands, o, &LOAD, Self::bounds_check(x.bounds_check.as_ref()), index_offset)
+    }
+
+    #[convert(amdgpu::RawBufferStoreOp)]
+    fn raw_buffer_store<'a>(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], o: AmdgpuRocdlOptions, x: amdgpu::RawBufferStoreOp<'a>) -> bool {
+        let index_offset = x.index_offset.as_ref().and_then(AmdgpuOperands::int_of);
+        Self::raw_buffer(cr, op, operands, o, &STORE, Self::bounds_check(x.bounds_check.as_ref()), index_offset)
+    }
+
+    #[convert(amdgpu::RawBufferAtomicFaddOp)]
+    fn raw_buffer_atomic_fadd<'a>(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], o: AmdgpuRocdlOptions, x: amdgpu::RawBufferAtomicFaddOp<'a>) -> bool {
+        let index_offset = x.index_offset.as_ref().and_then(AmdgpuOperands::int_of);
+        Self::raw_buffer(cr, op, operands, o, &ATOMIC_FADD, Self::bounds_check(x.bounds_check.as_ref()), index_offset)
+    }
+
+    #[convert(amdgpu::RawBufferAtomicFmaxOp)]
+    fn raw_buffer_atomic_fmax<'a>(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], o: AmdgpuRocdlOptions, x: amdgpu::RawBufferAtomicFmaxOp<'a>) -> bool {
+        let index_offset = x.index_offset.as_ref().and_then(AmdgpuOperands::int_of);
+        Self::raw_buffer(cr, op, operands, o, &ATOMIC_FMAX, Self::bounds_check(x.bounds_check.as_ref()), index_offset)
+    }
+
+    #[convert(amdgpu::RawBufferAtomicSmaxOp)]
+    fn raw_buffer_atomic_smax<'a>(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], o: AmdgpuRocdlOptions, x: amdgpu::RawBufferAtomicSmaxOp<'a>) -> bool {
+        let index_offset = x.index_offset.as_ref().and_then(AmdgpuOperands::int_of);
+        Self::raw_buffer(cr, op, operands, o, &ATOMIC_SMAX, Self::bounds_check(x.bounds_check.as_ref()), index_offset)
+    }
+
+    #[convert(amdgpu::RawBufferAtomicUminOp)]
+    fn raw_buffer_atomic_umin<'a>(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], o: AmdgpuRocdlOptions, x: amdgpu::RawBufferAtomicUminOp<'a>) -> bool {
+        let index_offset = x.index_offset.as_ref().and_then(AmdgpuOperands::int_of);
+        Self::raw_buffer(cr, op, operands, o, &ATOMIC_UMIN, Self::bounds_check(x.bounds_check.as_ref()), index_offset)
+    }
+
+    #[convert(amdgpu::RawBufferAtomicCmpswapOp)]
+    fn raw_buffer_atomic_cmpswap<'a>(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], o: AmdgpuRocdlOptions, x: amdgpu::RawBufferAtomicCmpswapOp<'a>) -> bool {
+        let index_offset = x.index_offset.as_ref().and_then(AmdgpuOperands::int_of);
+        Self::raw_buffer(cr, op, operands, o, &ATOMIC_CMPSWAP, Self::bounds_check(x.bounds_check.as_ref()), index_offset)
+    }
+
+    /// Lowers the raw buffer op `op` with `how`, checking bounds or not, its indices offset by `index_offset`
+    fn raw_buffer(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], o: AmdgpuRocdlOptions, how: &RawBuffer, bounds: bool, index_offset: Option<i64>) -> bool {
         if o.chipset.major < 9 {
             return false;
         }
-        let name = alloc::string::String::from(cr.rw.body[op].name());
-        let Some(&(_, intrinsic)) = RAW_BUFFER_OPS.iter().find(|(n, _)| *n == &*name) else { return false };
         let seg = AmdgpuOperands::new(cr, op, operands);
         let data = seg.groups.len().saturating_sub(3);
         let (store, cmp) = (seg.one(0).filter(|_| data >= 1), seg.one(1).filter(|_| data >= 2));
@@ -221,14 +301,12 @@ impl AmdgpuBufferToRocdl {
         let Some(s) = Self::memref(cr, mem) else { return false };
         let (Some(bytes), Some((strides, _))) = (Self::byte_width(&s.elem), s.strides_and_offset()) else { return false };
         let Some(llvm) = cr.converted(&wanted) else { return false };
-        let Some(buf) = Self::buffer_type(cr, &wanted, &llvm, cmp.is_some(), &*name == "amdgpu.raw_buffer_atomic_fadd") else { return false };
-        let bounds = Self::bounds_check(cr, op);
-        let index_offset = AmdgpuOperands::int(cr, op, "indexOffset");
+        let Some(buf) = Self::buffer_type(cr, &wanted, &llvm, cmp.is_some(), how.fadd) else { return false };
         cr.rw.set_before(op);
         let width = Self::constant(cr, bytes, 32);
         let mut args = Vec::new();
         for v in [store, cmp].into_iter().flatten() {
-            args.push(if buf != llvm { cr.build(OpData::build("llvm.bitcast").operands(&[v]), buf.clone()) } else { v });
+            args.push(if buf != llvm { cr.emit(llvm::BitcastOp { arg: v, arg_ty: cr.ty(v), res: buf.clone(), ..Default::default() }) } else { v });
         }
         let Some(ptr) = MemrefToLlvm::buffer_ptr(cr, o.llvm, &s, desc) else { return false };
         let records = Self::num_records(cr, &s, desc, &strides, bytes, o.chipset, bounds);
@@ -237,17 +315,18 @@ impl AmdgpuBufferToRocdl {
         let mut voffset = Self::linear_index(cr, desc, &indices, &strides);
         if let Some(extra) = index_offset.filter(|i| *i > 0) {
             let c = Self::constant(cr, extra, 32);
-            voffset = Self::arith(cr, "llvm.add", voffset, c);
+            voffset = Self::arith(cr, crate::map_target!(mlirformat::llvm::AddOp), voffset, c);
         }
-        args.push(Self::arith(cr, "llvm.mul", voffset, width));
+        args.push(Self::arith(cr, crate::map_target!(mlirformat::llvm::MulOp), voffset, width));
         let sgpr = sgpr.unwrap_or_else(|| Self::constant(cr, 0, 32));
-        args.push(Self::arith(cr, "llvm.mul", sgpr, width));
-        let results = if cr.rw.body[op].results.is_empty() { vec![] } else { vec![buf.clone()] };
-        let lowered = cr.rw.create(OpData::build(intrinsic).operands(&args).with("aux", Attribute::i32(0)), &results);
+        args.push(Self::arith(cr, crate::map_target!(mlirformat::llvm::MulOp), sgpr, width));
+        let res = (!cr.rw.body[op].results.is_empty()).then(|| buf.clone());
+        let made = (how.make)(&cr.rw.body, &args, res);
+        let lowered = cr.rw.emit_box(made);
         match cr.rw.body[lowered].results.first().copied() {
             Some(mut r) => {
                 if buf != llvm {
-                    r = cr.build(OpData::build("llvm.bitcast").operands(&[r]), llvm);
+                    r = cr.emit(llvm::BitcastOp { arg: r, arg_ty: cr.ty(r), res: llvm, ..Default::default() });
                 }
                 cr.replace(op, vec![vec![r]]);
             }

@@ -25,6 +25,7 @@ mod plugin;
 #[path = "registry.gen.rs"]
 mod registry;
 mod targets;
+mod transform;
 
 pub use codegen::*;
 // Empty when no dialect the crate lowers is on.
@@ -35,6 +36,7 @@ pub use patterns::*;
 pub use plugin::{Plugin, Registry};
 pub use registry::{add_passes, passes};
 pub use targets::*;
+pub use transform::{implement, interfaces};
 
 /// The extension traits the lowerings into llvm call on mlirpass's rewriters.
 pub mod prelude {

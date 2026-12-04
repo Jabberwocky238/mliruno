@@ -1,6 +1,7 @@
 mod buffer_to_rocdl;
 mod cvt_to_rocdl;
 mod mem_to_rocdl;
+mod mma_make;
 mod mma_to_rocdl;
 mod to_rocdl;
 pub use to_rocdl::AmdgpuToRocdl;
@@ -35,8 +36,9 @@ impl<'o> AmdgpuOperands<'o> {
         self.group(k).next()
     }
 
-    fn int(cr: &crate::ConversionRewriter<'_, '_, '_>, op: crate::OpId, name: &str) -> Option<i64> {
-        match cr.rw.body[op].get(name)? {
+    /// An integer attribute's value
+    fn int_of(a: &mlirformat::Attribute<'_>) -> Option<i64> {
+        match a {
             mlirformat::Attribute::Int { lit, .. } => lit.parse().ok(),
             _ => None,
         }

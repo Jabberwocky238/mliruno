@@ -24729,7 +24729,6 @@ pub const RDNA2_PM4_OPCODES: &[(&str, u32)] = &[
 
 /// `rdna2.pkt.gcr_cntl`: GCR_CNTL.
 #[mlirformat::mlir::op("rdna2.pkt.gcr_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct PktGcrCntl {
     pub gli_inv: Option<crate::dialects::image::Fill>,
     pub gl1_range: Option<crate::dialects::image::Fill>,
@@ -24750,21 +24749,18 @@ pub struct PktGcrCntl {
 
 /// `rdna2.pkt.ib_base_hi`: IB_BASE_HI.
 #[mlirformat::mlir::op("rdna2.pkt.ib_base_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct PktIbBaseHi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.pkt.ib_base_lo`: IB_BASE_LO.
 #[mlirformat::mlir::op("rdna2.pkt.ib_base_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct PktIbBaseLo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.pkt.ib_control`: IB_CONTROL.
 #[mlirformat::mlir::op("rdna2.pkt.ib_control", format = "attr-dict")]
-#[derive(Default)]
 pub struct PktIbControl {
     pub ib_size: Option<crate::dialects::image::Fill>,
     pub chain: Option<crate::dialects::image::Fill>,
@@ -24774,7 +24770,6 @@ pub struct PktIbControl {
 
 /// `rdna2.pkt.release_mem_op`: RELEASE_MEM_OP.
 #[mlirformat::mlir::op("rdna2.pkt.release_mem_op", format = "attr-dict")]
-#[derive(Default)]
 pub struct PktReleaseMemOp {
     pub glm_wb: Option<crate::dialects::image::Fill>,
     pub glm_inv: Option<crate::dialects::image::Fill>,
@@ -24790,7 +24785,6 @@ pub struct PktReleaseMemOp {
 
 /// `rdna2.reg.cb_blend0_control`: CB_BLEND0_CONTROL.
 #[mlirformat::mlir::op("rdna2.reg.cb_blend0_control", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbBlend0Control {
     pub color_srcblend: Option<crate::dialects::image::Fill>,
     pub color_comb_fcn: Option<crate::dialects::image::Fill>,
@@ -24805,7 +24799,6 @@ pub struct RegCbBlend0Control {
 
 /// `rdna2.reg.cb_blend1_control`: CB_BLEND1_CONTROL.
 #[mlirformat::mlir::op("rdna2.reg.cb_blend1_control", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbBlend1Control {
     pub color_srcblend: Option<crate::dialects::image::Fill>,
     pub color_comb_fcn: Option<crate::dialects::image::Fill>,
@@ -24820,7 +24813,6 @@ pub struct RegCbBlend1Control {
 
 /// `rdna2.reg.cb_blend2_control`: CB_BLEND2_CONTROL.
 #[mlirformat::mlir::op("rdna2.reg.cb_blend2_control", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbBlend2Control {
     pub color_srcblend: Option<crate::dialects::image::Fill>,
     pub color_comb_fcn: Option<crate::dialects::image::Fill>,
@@ -24835,7 +24827,6 @@ pub struct RegCbBlend2Control {
 
 /// `rdna2.reg.cb_blend3_control`: CB_BLEND3_CONTROL.
 #[mlirformat::mlir::op("rdna2.reg.cb_blend3_control", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbBlend3Control {
     pub color_srcblend: Option<crate::dialects::image::Fill>,
     pub color_comb_fcn: Option<crate::dialects::image::Fill>,
@@ -24850,7 +24841,6 @@ pub struct RegCbBlend3Control {
 
 /// `rdna2.reg.cb_blend4_control`: CB_BLEND4_CONTROL.
 #[mlirformat::mlir::op("rdna2.reg.cb_blend4_control", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbBlend4Control {
     pub color_srcblend: Option<crate::dialects::image::Fill>,
     pub color_comb_fcn: Option<crate::dialects::image::Fill>,
@@ -24865,7 +24855,6 @@ pub struct RegCbBlend4Control {
 
 /// `rdna2.reg.cb_blend5_control`: CB_BLEND5_CONTROL.
 #[mlirformat::mlir::op("rdna2.reg.cb_blend5_control", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbBlend5Control {
     pub color_srcblend: Option<crate::dialects::image::Fill>,
     pub color_comb_fcn: Option<crate::dialects::image::Fill>,
@@ -24880,7 +24869,6 @@ pub struct RegCbBlend5Control {
 
 /// `rdna2.reg.cb_blend6_control`: CB_BLEND6_CONTROL.
 #[mlirformat::mlir::op("rdna2.reg.cb_blend6_control", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbBlend6Control {
     pub color_srcblend: Option<crate::dialects::image::Fill>,
     pub color_comb_fcn: Option<crate::dialects::image::Fill>,
@@ -24895,7 +24883,6 @@ pub struct RegCbBlend6Control {
 
 /// `rdna2.reg.cb_blend7_control`: CB_BLEND7_CONTROL.
 #[mlirformat::mlir::op("rdna2.reg.cb_blend7_control", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbBlend7Control {
     pub color_srcblend: Option<crate::dialects::image::Fill>,
     pub color_comb_fcn: Option<crate::dialects::image::Fill>,
@@ -24910,35 +24897,30 @@ pub struct RegCbBlend7Control {
 
 /// `rdna2.reg.cb_blend_alpha`: CB_BLEND_ALPHA.
 #[mlirformat::mlir::op("rdna2.reg.cb_blend_alpha", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbBlendAlpha {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_blend_blue`: CB_BLEND_BLUE.
 #[mlirformat::mlir::op("rdna2.reg.cb_blend_blue", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbBlendBlue {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_blend_green`: CB_BLEND_GREEN.
 #[mlirformat::mlir::op("rdna2.reg.cb_blend_green", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbBlendGreen {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_blend_red`: CB_BLEND_RED.
 #[mlirformat::mlir::op("rdna2.reg.cb_blend_red", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbBlendRed {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color0_attrib`: CB_COLOR0_ATTRIB.
 #[mlirformat::mlir::op("rdna2.reg.cb_color0_attrib", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor0Attrib {
     pub tile_mode_index: Option<crate::dialects::image::Fill>,
     pub fmask_tile_mode_index: Option<crate::dialects::image::Fill>,
@@ -24952,7 +24934,6 @@ pub struct RegCbColor0Attrib {
 
 /// `rdna2.reg.cb_color0_attrib2`: CB_COLOR0_ATTRIB2.
 #[mlirformat::mlir::op("rdna2.reg.cb_color0_attrib2", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor0Attrib2 {
     pub mip0_height: Option<crate::dialects::image::Fill>,
     pub mip0_width: Option<crate::dialects::image::Fill>,
@@ -24961,7 +24942,6 @@ pub struct RegCbColor0Attrib2 {
 
 /// `rdna2.reg.cb_color0_attrib3`: CB_COLOR0_ATTRIB3.
 #[mlirformat::mlir::op("rdna2.reg.cb_color0_attrib3", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor0Attrib3 {
     pub mip0_depth: Option<crate::dialects::image::Fill>,
     pub meta_linear: Option<crate::dialects::image::Fill>,
@@ -24976,70 +24956,60 @@ pub struct RegCbColor0Attrib3 {
 
 /// `rdna2.reg.cb_color0_base`: CB_COLOR0_BASE.
 #[mlirformat::mlir::op("rdna2.reg.cb_color0_base", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor0Base {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color0_base_ext`: CB_COLOR0_BASE_EXT.
 #[mlirformat::mlir::op("rdna2.reg.cb_color0_base_ext", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor0BaseExt {
     pub base_256b: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color0_clear_word0`: CB_COLOR0_CLEAR_WORD0.
 #[mlirformat::mlir::op("rdna2.reg.cb_color0_clear_word0", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor0ClearWord0 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color0_clear_word1`: CB_COLOR0_CLEAR_WORD1.
 #[mlirformat::mlir::op("rdna2.reg.cb_color0_clear_word1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor0ClearWord1 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color0_cmask`: CB_COLOR0_CMASK.
 #[mlirformat::mlir::op("rdna2.reg.cb_color0_cmask", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor0Cmask {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color0_cmask_base_ext`: CB_COLOR0_CMASK_BASE_EXT.
 #[mlirformat::mlir::op("rdna2.reg.cb_color0_cmask_base_ext", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor0CmaskBaseExt {
     pub base_256b: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color0_cmask_slice`: CB_COLOR0_CMASK_SLICE.
 #[mlirformat::mlir::op("rdna2.reg.cb_color0_cmask_slice", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor0CmaskSlice {
     pub tile_max: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color0_dcc_base`: CB_COLOR0_DCC_BASE.
 #[mlirformat::mlir::op("rdna2.reg.cb_color0_dcc_base", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor0DccBase {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color0_dcc_base_ext`: CB_COLOR0_DCC_BASE_EXT.
 #[mlirformat::mlir::op("rdna2.reg.cb_color0_dcc_base_ext", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor0DccBaseExt {
     pub base_256b: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color0_dcc_control`: CB_COLOR0_DCC_CONTROL.
 #[mlirformat::mlir::op("rdna2.reg.cb_color0_dcc_control", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor0DccControl {
     pub overwrite_combiner_disable: Option<crate::dialects::image::Fill>,
     pub key_clear_enable: Option<crate::dialects::image::Fill>,
@@ -25059,28 +25029,24 @@ pub struct RegCbColor0DccControl {
 
 /// `rdna2.reg.cb_color0_fmask`: CB_COLOR0_FMASK.
 #[mlirformat::mlir::op("rdna2.reg.cb_color0_fmask", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor0Fmask {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color0_fmask_base_ext`: CB_COLOR0_FMASK_BASE_EXT.
 #[mlirformat::mlir::op("rdna2.reg.cb_color0_fmask_base_ext", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor0FmaskBaseExt {
     pub base_256b: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color0_fmask_slice`: CB_COLOR0_FMASK_SLICE.
 #[mlirformat::mlir::op("rdna2.reg.cb_color0_fmask_slice", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor0FmaskSlice {
     pub tile_max: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color0_info`: CB_COLOR0_INFO.
 #[mlirformat::mlir::op("rdna2.reg.cb_color0_info", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor0Info {
     pub endian: Option<crate::dialects::image::Fill>,
     pub format: Option<crate::dialects::image::Fill>,
@@ -25105,7 +25071,6 @@ pub struct RegCbColor0Info {
 
 /// `rdna2.reg.cb_color0_pitch`: CB_COLOR0_PITCH.
 #[mlirformat::mlir::op("rdna2.reg.cb_color0_pitch", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor0Pitch {
     pub tile_max: Option<crate::dialects::image::Fill>,
     pub fmask_tile_max: Option<crate::dialects::image::Fill>,
@@ -25113,14 +25078,12 @@ pub struct RegCbColor0Pitch {
 
 /// `rdna2.reg.cb_color0_slice`: CB_COLOR0_SLICE.
 #[mlirformat::mlir::op("rdna2.reg.cb_color0_slice", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor0Slice {
     pub tile_max: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color0_view`: CB_COLOR0_VIEW.
 #[mlirformat::mlir::op("rdna2.reg.cb_color0_view", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor0View {
     pub slice_start: Option<crate::dialects::image::Fill>,
     pub slice_max: Option<crate::dialects::image::Fill>,
@@ -25129,7 +25092,6 @@ pub struct RegCbColor0View {
 
 /// `rdna2.reg.cb_color1_attrib`: CB_COLOR1_ATTRIB.
 #[mlirformat::mlir::op("rdna2.reg.cb_color1_attrib", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor1Attrib {
     pub tile_mode_index: Option<crate::dialects::image::Fill>,
     pub fmask_tile_mode_index: Option<crate::dialects::image::Fill>,
@@ -25143,7 +25105,6 @@ pub struct RegCbColor1Attrib {
 
 /// `rdna2.reg.cb_color1_attrib2`: CB_COLOR1_ATTRIB2.
 #[mlirformat::mlir::op("rdna2.reg.cb_color1_attrib2", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor1Attrib2 {
     pub mip0_height: Option<crate::dialects::image::Fill>,
     pub mip0_width: Option<crate::dialects::image::Fill>,
@@ -25152,7 +25113,6 @@ pub struct RegCbColor1Attrib2 {
 
 /// `rdna2.reg.cb_color1_attrib3`: CB_COLOR1_ATTRIB3.
 #[mlirformat::mlir::op("rdna2.reg.cb_color1_attrib3", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor1Attrib3 {
     pub mip0_depth: Option<crate::dialects::image::Fill>,
     pub meta_linear: Option<crate::dialects::image::Fill>,
@@ -25167,70 +25127,60 @@ pub struct RegCbColor1Attrib3 {
 
 /// `rdna2.reg.cb_color1_base`: CB_COLOR1_BASE.
 #[mlirformat::mlir::op("rdna2.reg.cb_color1_base", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor1Base {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color1_base_ext`: CB_COLOR1_BASE_EXT.
 #[mlirformat::mlir::op("rdna2.reg.cb_color1_base_ext", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor1BaseExt {
     pub base_256b: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color1_clear_word0`: CB_COLOR1_CLEAR_WORD0.
 #[mlirformat::mlir::op("rdna2.reg.cb_color1_clear_word0", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor1ClearWord0 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color1_clear_word1`: CB_COLOR1_CLEAR_WORD1.
 #[mlirformat::mlir::op("rdna2.reg.cb_color1_clear_word1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor1ClearWord1 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color1_cmask`: CB_COLOR1_CMASK.
 #[mlirformat::mlir::op("rdna2.reg.cb_color1_cmask", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor1Cmask {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color1_cmask_base_ext`: CB_COLOR1_CMASK_BASE_EXT.
 #[mlirformat::mlir::op("rdna2.reg.cb_color1_cmask_base_ext", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor1CmaskBaseExt {
     pub base_256b: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color1_cmask_slice`: CB_COLOR1_CMASK_SLICE.
 #[mlirformat::mlir::op("rdna2.reg.cb_color1_cmask_slice", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor1CmaskSlice {
     pub tile_max: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color1_dcc_base`: CB_COLOR1_DCC_BASE.
 #[mlirformat::mlir::op("rdna2.reg.cb_color1_dcc_base", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor1DccBase {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color1_dcc_base_ext`: CB_COLOR1_DCC_BASE_EXT.
 #[mlirformat::mlir::op("rdna2.reg.cb_color1_dcc_base_ext", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor1DccBaseExt {
     pub base_256b: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color1_dcc_control`: CB_COLOR1_DCC_CONTROL.
 #[mlirformat::mlir::op("rdna2.reg.cb_color1_dcc_control", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor1DccControl {
     pub overwrite_combiner_disable: Option<crate::dialects::image::Fill>,
     pub key_clear_enable: Option<crate::dialects::image::Fill>,
@@ -25250,28 +25200,24 @@ pub struct RegCbColor1DccControl {
 
 /// `rdna2.reg.cb_color1_fmask`: CB_COLOR1_FMASK.
 #[mlirformat::mlir::op("rdna2.reg.cb_color1_fmask", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor1Fmask {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color1_fmask_base_ext`: CB_COLOR1_FMASK_BASE_EXT.
 #[mlirformat::mlir::op("rdna2.reg.cb_color1_fmask_base_ext", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor1FmaskBaseExt {
     pub base_256b: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color1_fmask_slice`: CB_COLOR1_FMASK_SLICE.
 #[mlirformat::mlir::op("rdna2.reg.cb_color1_fmask_slice", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor1FmaskSlice {
     pub tile_max: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color1_info`: CB_COLOR1_INFO.
 #[mlirformat::mlir::op("rdna2.reg.cb_color1_info", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor1Info {
     pub endian: Option<crate::dialects::image::Fill>,
     pub format: Option<crate::dialects::image::Fill>,
@@ -25296,7 +25242,6 @@ pub struct RegCbColor1Info {
 
 /// `rdna2.reg.cb_color1_pitch`: CB_COLOR1_PITCH.
 #[mlirformat::mlir::op("rdna2.reg.cb_color1_pitch", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor1Pitch {
     pub tile_max: Option<crate::dialects::image::Fill>,
     pub fmask_tile_max: Option<crate::dialects::image::Fill>,
@@ -25304,14 +25249,12 @@ pub struct RegCbColor1Pitch {
 
 /// `rdna2.reg.cb_color1_slice`: CB_COLOR1_SLICE.
 #[mlirformat::mlir::op("rdna2.reg.cb_color1_slice", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor1Slice {
     pub tile_max: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color1_view`: CB_COLOR1_VIEW.
 #[mlirformat::mlir::op("rdna2.reg.cb_color1_view", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor1View {
     pub slice_start: Option<crate::dialects::image::Fill>,
     pub slice_max: Option<crate::dialects::image::Fill>,
@@ -25320,7 +25263,6 @@ pub struct RegCbColor1View {
 
 /// `rdna2.reg.cb_color2_attrib`: CB_COLOR2_ATTRIB.
 #[mlirformat::mlir::op("rdna2.reg.cb_color2_attrib", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor2Attrib {
     pub tile_mode_index: Option<crate::dialects::image::Fill>,
     pub fmask_tile_mode_index: Option<crate::dialects::image::Fill>,
@@ -25334,7 +25276,6 @@ pub struct RegCbColor2Attrib {
 
 /// `rdna2.reg.cb_color2_attrib2`: CB_COLOR2_ATTRIB2.
 #[mlirformat::mlir::op("rdna2.reg.cb_color2_attrib2", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor2Attrib2 {
     pub mip0_height: Option<crate::dialects::image::Fill>,
     pub mip0_width: Option<crate::dialects::image::Fill>,
@@ -25343,7 +25284,6 @@ pub struct RegCbColor2Attrib2 {
 
 /// `rdna2.reg.cb_color2_attrib3`: CB_COLOR2_ATTRIB3.
 #[mlirformat::mlir::op("rdna2.reg.cb_color2_attrib3", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor2Attrib3 {
     pub mip0_depth: Option<crate::dialects::image::Fill>,
     pub meta_linear: Option<crate::dialects::image::Fill>,
@@ -25358,70 +25298,60 @@ pub struct RegCbColor2Attrib3 {
 
 /// `rdna2.reg.cb_color2_base`: CB_COLOR2_BASE.
 #[mlirformat::mlir::op("rdna2.reg.cb_color2_base", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor2Base {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color2_base_ext`: CB_COLOR2_BASE_EXT.
 #[mlirformat::mlir::op("rdna2.reg.cb_color2_base_ext", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor2BaseExt {
     pub base_256b: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color2_clear_word0`: CB_COLOR2_CLEAR_WORD0.
 #[mlirformat::mlir::op("rdna2.reg.cb_color2_clear_word0", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor2ClearWord0 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color2_clear_word1`: CB_COLOR2_CLEAR_WORD1.
 #[mlirformat::mlir::op("rdna2.reg.cb_color2_clear_word1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor2ClearWord1 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color2_cmask`: CB_COLOR2_CMASK.
 #[mlirformat::mlir::op("rdna2.reg.cb_color2_cmask", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor2Cmask {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color2_cmask_base_ext`: CB_COLOR2_CMASK_BASE_EXT.
 #[mlirformat::mlir::op("rdna2.reg.cb_color2_cmask_base_ext", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor2CmaskBaseExt {
     pub base_256b: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color2_cmask_slice`: CB_COLOR2_CMASK_SLICE.
 #[mlirformat::mlir::op("rdna2.reg.cb_color2_cmask_slice", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor2CmaskSlice {
     pub tile_max: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color2_dcc_base`: CB_COLOR2_DCC_BASE.
 #[mlirformat::mlir::op("rdna2.reg.cb_color2_dcc_base", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor2DccBase {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color2_dcc_base_ext`: CB_COLOR2_DCC_BASE_EXT.
 #[mlirformat::mlir::op("rdna2.reg.cb_color2_dcc_base_ext", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor2DccBaseExt {
     pub base_256b: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color2_dcc_control`: CB_COLOR2_DCC_CONTROL.
 #[mlirformat::mlir::op("rdna2.reg.cb_color2_dcc_control", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor2DccControl {
     pub overwrite_combiner_disable: Option<crate::dialects::image::Fill>,
     pub key_clear_enable: Option<crate::dialects::image::Fill>,
@@ -25441,28 +25371,24 @@ pub struct RegCbColor2DccControl {
 
 /// `rdna2.reg.cb_color2_fmask`: CB_COLOR2_FMASK.
 #[mlirformat::mlir::op("rdna2.reg.cb_color2_fmask", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor2Fmask {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color2_fmask_base_ext`: CB_COLOR2_FMASK_BASE_EXT.
 #[mlirformat::mlir::op("rdna2.reg.cb_color2_fmask_base_ext", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor2FmaskBaseExt {
     pub base_256b: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color2_fmask_slice`: CB_COLOR2_FMASK_SLICE.
 #[mlirformat::mlir::op("rdna2.reg.cb_color2_fmask_slice", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor2FmaskSlice {
     pub tile_max: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color2_info`: CB_COLOR2_INFO.
 #[mlirformat::mlir::op("rdna2.reg.cb_color2_info", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor2Info {
     pub endian: Option<crate::dialects::image::Fill>,
     pub format: Option<crate::dialects::image::Fill>,
@@ -25487,7 +25413,6 @@ pub struct RegCbColor2Info {
 
 /// `rdna2.reg.cb_color2_pitch`: CB_COLOR2_PITCH.
 #[mlirformat::mlir::op("rdna2.reg.cb_color2_pitch", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor2Pitch {
     pub tile_max: Option<crate::dialects::image::Fill>,
     pub fmask_tile_max: Option<crate::dialects::image::Fill>,
@@ -25495,14 +25420,12 @@ pub struct RegCbColor2Pitch {
 
 /// `rdna2.reg.cb_color2_slice`: CB_COLOR2_SLICE.
 #[mlirformat::mlir::op("rdna2.reg.cb_color2_slice", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor2Slice {
     pub tile_max: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color2_view`: CB_COLOR2_VIEW.
 #[mlirformat::mlir::op("rdna2.reg.cb_color2_view", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor2View {
     pub slice_start: Option<crate::dialects::image::Fill>,
     pub slice_max: Option<crate::dialects::image::Fill>,
@@ -25511,7 +25434,6 @@ pub struct RegCbColor2View {
 
 /// `rdna2.reg.cb_color3_attrib`: CB_COLOR3_ATTRIB.
 #[mlirformat::mlir::op("rdna2.reg.cb_color3_attrib", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor3Attrib {
     pub tile_mode_index: Option<crate::dialects::image::Fill>,
     pub fmask_tile_mode_index: Option<crate::dialects::image::Fill>,
@@ -25525,7 +25447,6 @@ pub struct RegCbColor3Attrib {
 
 /// `rdna2.reg.cb_color3_attrib2`: CB_COLOR3_ATTRIB2.
 #[mlirformat::mlir::op("rdna2.reg.cb_color3_attrib2", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor3Attrib2 {
     pub mip0_height: Option<crate::dialects::image::Fill>,
     pub mip0_width: Option<crate::dialects::image::Fill>,
@@ -25534,7 +25455,6 @@ pub struct RegCbColor3Attrib2 {
 
 /// `rdna2.reg.cb_color3_attrib3`: CB_COLOR3_ATTRIB3.
 #[mlirformat::mlir::op("rdna2.reg.cb_color3_attrib3", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor3Attrib3 {
     pub mip0_depth: Option<crate::dialects::image::Fill>,
     pub meta_linear: Option<crate::dialects::image::Fill>,
@@ -25549,70 +25469,60 @@ pub struct RegCbColor3Attrib3 {
 
 /// `rdna2.reg.cb_color3_base`: CB_COLOR3_BASE.
 #[mlirformat::mlir::op("rdna2.reg.cb_color3_base", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor3Base {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color3_base_ext`: CB_COLOR3_BASE_EXT.
 #[mlirformat::mlir::op("rdna2.reg.cb_color3_base_ext", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor3BaseExt {
     pub base_256b: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color3_clear_word0`: CB_COLOR3_CLEAR_WORD0.
 #[mlirformat::mlir::op("rdna2.reg.cb_color3_clear_word0", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor3ClearWord0 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color3_clear_word1`: CB_COLOR3_CLEAR_WORD1.
 #[mlirformat::mlir::op("rdna2.reg.cb_color3_clear_word1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor3ClearWord1 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color3_cmask`: CB_COLOR3_CMASK.
 #[mlirformat::mlir::op("rdna2.reg.cb_color3_cmask", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor3Cmask {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color3_cmask_base_ext`: CB_COLOR3_CMASK_BASE_EXT.
 #[mlirformat::mlir::op("rdna2.reg.cb_color3_cmask_base_ext", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor3CmaskBaseExt {
     pub base_256b: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color3_cmask_slice`: CB_COLOR3_CMASK_SLICE.
 #[mlirformat::mlir::op("rdna2.reg.cb_color3_cmask_slice", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor3CmaskSlice {
     pub tile_max: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color3_dcc_base`: CB_COLOR3_DCC_BASE.
 #[mlirformat::mlir::op("rdna2.reg.cb_color3_dcc_base", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor3DccBase {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color3_dcc_base_ext`: CB_COLOR3_DCC_BASE_EXT.
 #[mlirformat::mlir::op("rdna2.reg.cb_color3_dcc_base_ext", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor3DccBaseExt {
     pub base_256b: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color3_dcc_control`: CB_COLOR3_DCC_CONTROL.
 #[mlirformat::mlir::op("rdna2.reg.cb_color3_dcc_control", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor3DccControl {
     pub overwrite_combiner_disable: Option<crate::dialects::image::Fill>,
     pub key_clear_enable: Option<crate::dialects::image::Fill>,
@@ -25632,28 +25542,24 @@ pub struct RegCbColor3DccControl {
 
 /// `rdna2.reg.cb_color3_fmask`: CB_COLOR3_FMASK.
 #[mlirformat::mlir::op("rdna2.reg.cb_color3_fmask", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor3Fmask {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color3_fmask_base_ext`: CB_COLOR3_FMASK_BASE_EXT.
 #[mlirformat::mlir::op("rdna2.reg.cb_color3_fmask_base_ext", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor3FmaskBaseExt {
     pub base_256b: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color3_fmask_slice`: CB_COLOR3_FMASK_SLICE.
 #[mlirformat::mlir::op("rdna2.reg.cb_color3_fmask_slice", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor3FmaskSlice {
     pub tile_max: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color3_info`: CB_COLOR3_INFO.
 #[mlirformat::mlir::op("rdna2.reg.cb_color3_info", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor3Info {
     pub endian: Option<crate::dialects::image::Fill>,
     pub format: Option<crate::dialects::image::Fill>,
@@ -25678,7 +25584,6 @@ pub struct RegCbColor3Info {
 
 /// `rdna2.reg.cb_color3_pitch`: CB_COLOR3_PITCH.
 #[mlirformat::mlir::op("rdna2.reg.cb_color3_pitch", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor3Pitch {
     pub tile_max: Option<crate::dialects::image::Fill>,
     pub fmask_tile_max: Option<crate::dialects::image::Fill>,
@@ -25686,14 +25591,12 @@ pub struct RegCbColor3Pitch {
 
 /// `rdna2.reg.cb_color3_slice`: CB_COLOR3_SLICE.
 #[mlirformat::mlir::op("rdna2.reg.cb_color3_slice", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor3Slice {
     pub tile_max: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color3_view`: CB_COLOR3_VIEW.
 #[mlirformat::mlir::op("rdna2.reg.cb_color3_view", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor3View {
     pub slice_start: Option<crate::dialects::image::Fill>,
     pub slice_max: Option<crate::dialects::image::Fill>,
@@ -25702,7 +25605,6 @@ pub struct RegCbColor3View {
 
 /// `rdna2.reg.cb_color4_attrib`: CB_COLOR4_ATTRIB.
 #[mlirformat::mlir::op("rdna2.reg.cb_color4_attrib", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor4Attrib {
     pub tile_mode_index: Option<crate::dialects::image::Fill>,
     pub fmask_tile_mode_index: Option<crate::dialects::image::Fill>,
@@ -25716,7 +25618,6 @@ pub struct RegCbColor4Attrib {
 
 /// `rdna2.reg.cb_color4_attrib2`: CB_COLOR4_ATTRIB2.
 #[mlirformat::mlir::op("rdna2.reg.cb_color4_attrib2", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor4Attrib2 {
     pub mip0_height: Option<crate::dialects::image::Fill>,
     pub mip0_width: Option<crate::dialects::image::Fill>,
@@ -25725,7 +25626,6 @@ pub struct RegCbColor4Attrib2 {
 
 /// `rdna2.reg.cb_color4_attrib3`: CB_COLOR4_ATTRIB3.
 #[mlirformat::mlir::op("rdna2.reg.cb_color4_attrib3", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor4Attrib3 {
     pub mip0_depth: Option<crate::dialects::image::Fill>,
     pub meta_linear: Option<crate::dialects::image::Fill>,
@@ -25740,70 +25640,60 @@ pub struct RegCbColor4Attrib3 {
 
 /// `rdna2.reg.cb_color4_base`: CB_COLOR4_BASE.
 #[mlirformat::mlir::op("rdna2.reg.cb_color4_base", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor4Base {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color4_base_ext`: CB_COLOR4_BASE_EXT.
 #[mlirformat::mlir::op("rdna2.reg.cb_color4_base_ext", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor4BaseExt {
     pub base_256b: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color4_clear_word0`: CB_COLOR4_CLEAR_WORD0.
 #[mlirformat::mlir::op("rdna2.reg.cb_color4_clear_word0", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor4ClearWord0 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color4_clear_word1`: CB_COLOR4_CLEAR_WORD1.
 #[mlirformat::mlir::op("rdna2.reg.cb_color4_clear_word1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor4ClearWord1 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color4_cmask`: CB_COLOR4_CMASK.
 #[mlirformat::mlir::op("rdna2.reg.cb_color4_cmask", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor4Cmask {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color4_cmask_base_ext`: CB_COLOR4_CMASK_BASE_EXT.
 #[mlirformat::mlir::op("rdna2.reg.cb_color4_cmask_base_ext", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor4CmaskBaseExt {
     pub base_256b: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color4_cmask_slice`: CB_COLOR4_CMASK_SLICE.
 #[mlirformat::mlir::op("rdna2.reg.cb_color4_cmask_slice", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor4CmaskSlice {
     pub tile_max: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color4_dcc_base`: CB_COLOR4_DCC_BASE.
 #[mlirformat::mlir::op("rdna2.reg.cb_color4_dcc_base", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor4DccBase {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color4_dcc_base_ext`: CB_COLOR4_DCC_BASE_EXT.
 #[mlirformat::mlir::op("rdna2.reg.cb_color4_dcc_base_ext", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor4DccBaseExt {
     pub base_256b: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color4_dcc_control`: CB_COLOR4_DCC_CONTROL.
 #[mlirformat::mlir::op("rdna2.reg.cb_color4_dcc_control", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor4DccControl {
     pub overwrite_combiner_disable: Option<crate::dialects::image::Fill>,
     pub key_clear_enable: Option<crate::dialects::image::Fill>,
@@ -25823,28 +25713,24 @@ pub struct RegCbColor4DccControl {
 
 /// `rdna2.reg.cb_color4_fmask`: CB_COLOR4_FMASK.
 #[mlirformat::mlir::op("rdna2.reg.cb_color4_fmask", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor4Fmask {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color4_fmask_base_ext`: CB_COLOR4_FMASK_BASE_EXT.
 #[mlirformat::mlir::op("rdna2.reg.cb_color4_fmask_base_ext", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor4FmaskBaseExt {
     pub base_256b: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color4_fmask_slice`: CB_COLOR4_FMASK_SLICE.
 #[mlirformat::mlir::op("rdna2.reg.cb_color4_fmask_slice", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor4FmaskSlice {
     pub tile_max: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color4_info`: CB_COLOR4_INFO.
 #[mlirformat::mlir::op("rdna2.reg.cb_color4_info", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor4Info {
     pub endian: Option<crate::dialects::image::Fill>,
     pub format: Option<crate::dialects::image::Fill>,
@@ -25869,7 +25755,6 @@ pub struct RegCbColor4Info {
 
 /// `rdna2.reg.cb_color4_pitch`: CB_COLOR4_PITCH.
 #[mlirformat::mlir::op("rdna2.reg.cb_color4_pitch", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor4Pitch {
     pub tile_max: Option<crate::dialects::image::Fill>,
     pub fmask_tile_max: Option<crate::dialects::image::Fill>,
@@ -25877,14 +25762,12 @@ pub struct RegCbColor4Pitch {
 
 /// `rdna2.reg.cb_color4_slice`: CB_COLOR4_SLICE.
 #[mlirformat::mlir::op("rdna2.reg.cb_color4_slice", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor4Slice {
     pub tile_max: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color4_view`: CB_COLOR4_VIEW.
 #[mlirformat::mlir::op("rdna2.reg.cb_color4_view", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor4View {
     pub slice_start: Option<crate::dialects::image::Fill>,
     pub slice_max: Option<crate::dialects::image::Fill>,
@@ -25893,7 +25776,6 @@ pub struct RegCbColor4View {
 
 /// `rdna2.reg.cb_color5_attrib`: CB_COLOR5_ATTRIB.
 #[mlirformat::mlir::op("rdna2.reg.cb_color5_attrib", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor5Attrib {
     pub tile_mode_index: Option<crate::dialects::image::Fill>,
     pub fmask_tile_mode_index: Option<crate::dialects::image::Fill>,
@@ -25907,7 +25789,6 @@ pub struct RegCbColor5Attrib {
 
 /// `rdna2.reg.cb_color5_attrib2`: CB_COLOR5_ATTRIB2.
 #[mlirformat::mlir::op("rdna2.reg.cb_color5_attrib2", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor5Attrib2 {
     pub mip0_height: Option<crate::dialects::image::Fill>,
     pub mip0_width: Option<crate::dialects::image::Fill>,
@@ -25916,7 +25797,6 @@ pub struct RegCbColor5Attrib2 {
 
 /// `rdna2.reg.cb_color5_attrib3`: CB_COLOR5_ATTRIB3.
 #[mlirformat::mlir::op("rdna2.reg.cb_color5_attrib3", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor5Attrib3 {
     pub mip0_depth: Option<crate::dialects::image::Fill>,
     pub meta_linear: Option<crate::dialects::image::Fill>,
@@ -25931,70 +25811,60 @@ pub struct RegCbColor5Attrib3 {
 
 /// `rdna2.reg.cb_color5_base`: CB_COLOR5_BASE.
 #[mlirformat::mlir::op("rdna2.reg.cb_color5_base", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor5Base {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color5_base_ext`: CB_COLOR5_BASE_EXT.
 #[mlirformat::mlir::op("rdna2.reg.cb_color5_base_ext", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor5BaseExt {
     pub base_256b: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color5_clear_word0`: CB_COLOR5_CLEAR_WORD0.
 #[mlirformat::mlir::op("rdna2.reg.cb_color5_clear_word0", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor5ClearWord0 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color5_clear_word1`: CB_COLOR5_CLEAR_WORD1.
 #[mlirformat::mlir::op("rdna2.reg.cb_color5_clear_word1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor5ClearWord1 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color5_cmask`: CB_COLOR5_CMASK.
 #[mlirformat::mlir::op("rdna2.reg.cb_color5_cmask", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor5Cmask {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color5_cmask_base_ext`: CB_COLOR5_CMASK_BASE_EXT.
 #[mlirformat::mlir::op("rdna2.reg.cb_color5_cmask_base_ext", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor5CmaskBaseExt {
     pub base_256b: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color5_cmask_slice`: CB_COLOR5_CMASK_SLICE.
 #[mlirformat::mlir::op("rdna2.reg.cb_color5_cmask_slice", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor5CmaskSlice {
     pub tile_max: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color5_dcc_base`: CB_COLOR5_DCC_BASE.
 #[mlirformat::mlir::op("rdna2.reg.cb_color5_dcc_base", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor5DccBase {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color5_dcc_base_ext`: CB_COLOR5_DCC_BASE_EXT.
 #[mlirformat::mlir::op("rdna2.reg.cb_color5_dcc_base_ext", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor5DccBaseExt {
     pub base_256b: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color5_dcc_control`: CB_COLOR5_DCC_CONTROL.
 #[mlirformat::mlir::op("rdna2.reg.cb_color5_dcc_control", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor5DccControl {
     pub overwrite_combiner_disable: Option<crate::dialects::image::Fill>,
     pub key_clear_enable: Option<crate::dialects::image::Fill>,
@@ -26014,28 +25884,24 @@ pub struct RegCbColor5DccControl {
 
 /// `rdna2.reg.cb_color5_fmask`: CB_COLOR5_FMASK.
 #[mlirformat::mlir::op("rdna2.reg.cb_color5_fmask", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor5Fmask {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color5_fmask_base_ext`: CB_COLOR5_FMASK_BASE_EXT.
 #[mlirformat::mlir::op("rdna2.reg.cb_color5_fmask_base_ext", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor5FmaskBaseExt {
     pub base_256b: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color5_fmask_slice`: CB_COLOR5_FMASK_SLICE.
 #[mlirformat::mlir::op("rdna2.reg.cb_color5_fmask_slice", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor5FmaskSlice {
     pub tile_max: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color5_info`: CB_COLOR5_INFO.
 #[mlirformat::mlir::op("rdna2.reg.cb_color5_info", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor5Info {
     pub endian: Option<crate::dialects::image::Fill>,
     pub format: Option<crate::dialects::image::Fill>,
@@ -26060,7 +25926,6 @@ pub struct RegCbColor5Info {
 
 /// `rdna2.reg.cb_color5_pitch`: CB_COLOR5_PITCH.
 #[mlirformat::mlir::op("rdna2.reg.cb_color5_pitch", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor5Pitch {
     pub tile_max: Option<crate::dialects::image::Fill>,
     pub fmask_tile_max: Option<crate::dialects::image::Fill>,
@@ -26068,14 +25933,12 @@ pub struct RegCbColor5Pitch {
 
 /// `rdna2.reg.cb_color5_slice`: CB_COLOR5_SLICE.
 #[mlirformat::mlir::op("rdna2.reg.cb_color5_slice", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor5Slice {
     pub tile_max: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color5_view`: CB_COLOR5_VIEW.
 #[mlirformat::mlir::op("rdna2.reg.cb_color5_view", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor5View {
     pub slice_start: Option<crate::dialects::image::Fill>,
     pub slice_max: Option<crate::dialects::image::Fill>,
@@ -26084,7 +25947,6 @@ pub struct RegCbColor5View {
 
 /// `rdna2.reg.cb_color6_attrib`: CB_COLOR6_ATTRIB.
 #[mlirformat::mlir::op("rdna2.reg.cb_color6_attrib", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor6Attrib {
     pub tile_mode_index: Option<crate::dialects::image::Fill>,
     pub fmask_tile_mode_index: Option<crate::dialects::image::Fill>,
@@ -26098,7 +25960,6 @@ pub struct RegCbColor6Attrib {
 
 /// `rdna2.reg.cb_color6_attrib2`: CB_COLOR6_ATTRIB2.
 #[mlirformat::mlir::op("rdna2.reg.cb_color6_attrib2", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor6Attrib2 {
     pub mip0_height: Option<crate::dialects::image::Fill>,
     pub mip0_width: Option<crate::dialects::image::Fill>,
@@ -26107,7 +25968,6 @@ pub struct RegCbColor6Attrib2 {
 
 /// `rdna2.reg.cb_color6_attrib3`: CB_COLOR6_ATTRIB3.
 #[mlirformat::mlir::op("rdna2.reg.cb_color6_attrib3", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor6Attrib3 {
     pub mip0_depth: Option<crate::dialects::image::Fill>,
     pub meta_linear: Option<crate::dialects::image::Fill>,
@@ -26122,70 +25982,60 @@ pub struct RegCbColor6Attrib3 {
 
 /// `rdna2.reg.cb_color6_base`: CB_COLOR6_BASE.
 #[mlirformat::mlir::op("rdna2.reg.cb_color6_base", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor6Base {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color6_base_ext`: CB_COLOR6_BASE_EXT.
 #[mlirformat::mlir::op("rdna2.reg.cb_color6_base_ext", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor6BaseExt {
     pub base_256b: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color6_clear_word0`: CB_COLOR6_CLEAR_WORD0.
 #[mlirformat::mlir::op("rdna2.reg.cb_color6_clear_word0", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor6ClearWord0 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color6_clear_word1`: CB_COLOR6_CLEAR_WORD1.
 #[mlirformat::mlir::op("rdna2.reg.cb_color6_clear_word1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor6ClearWord1 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color6_cmask`: CB_COLOR6_CMASK.
 #[mlirformat::mlir::op("rdna2.reg.cb_color6_cmask", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor6Cmask {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color6_cmask_base_ext`: CB_COLOR6_CMASK_BASE_EXT.
 #[mlirformat::mlir::op("rdna2.reg.cb_color6_cmask_base_ext", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor6CmaskBaseExt {
     pub base_256b: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color6_cmask_slice`: CB_COLOR6_CMASK_SLICE.
 #[mlirformat::mlir::op("rdna2.reg.cb_color6_cmask_slice", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor6CmaskSlice {
     pub tile_max: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color6_dcc_base`: CB_COLOR6_DCC_BASE.
 #[mlirformat::mlir::op("rdna2.reg.cb_color6_dcc_base", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor6DccBase {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color6_dcc_base_ext`: CB_COLOR6_DCC_BASE_EXT.
 #[mlirformat::mlir::op("rdna2.reg.cb_color6_dcc_base_ext", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor6DccBaseExt {
     pub base_256b: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color6_dcc_control`: CB_COLOR6_DCC_CONTROL.
 #[mlirformat::mlir::op("rdna2.reg.cb_color6_dcc_control", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor6DccControl {
     pub overwrite_combiner_disable: Option<crate::dialects::image::Fill>,
     pub key_clear_enable: Option<crate::dialects::image::Fill>,
@@ -26205,28 +26055,24 @@ pub struct RegCbColor6DccControl {
 
 /// `rdna2.reg.cb_color6_fmask`: CB_COLOR6_FMASK.
 #[mlirformat::mlir::op("rdna2.reg.cb_color6_fmask", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor6Fmask {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color6_fmask_base_ext`: CB_COLOR6_FMASK_BASE_EXT.
 #[mlirformat::mlir::op("rdna2.reg.cb_color6_fmask_base_ext", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor6FmaskBaseExt {
     pub base_256b: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color6_fmask_slice`: CB_COLOR6_FMASK_SLICE.
 #[mlirformat::mlir::op("rdna2.reg.cb_color6_fmask_slice", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor6FmaskSlice {
     pub tile_max: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color6_info`: CB_COLOR6_INFO.
 #[mlirformat::mlir::op("rdna2.reg.cb_color6_info", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor6Info {
     pub endian: Option<crate::dialects::image::Fill>,
     pub format: Option<crate::dialects::image::Fill>,
@@ -26251,7 +26097,6 @@ pub struct RegCbColor6Info {
 
 /// `rdna2.reg.cb_color6_pitch`: CB_COLOR6_PITCH.
 #[mlirformat::mlir::op("rdna2.reg.cb_color6_pitch", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor6Pitch {
     pub tile_max: Option<crate::dialects::image::Fill>,
     pub fmask_tile_max: Option<crate::dialects::image::Fill>,
@@ -26259,14 +26104,12 @@ pub struct RegCbColor6Pitch {
 
 /// `rdna2.reg.cb_color6_slice`: CB_COLOR6_SLICE.
 #[mlirformat::mlir::op("rdna2.reg.cb_color6_slice", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor6Slice {
     pub tile_max: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color6_view`: CB_COLOR6_VIEW.
 #[mlirformat::mlir::op("rdna2.reg.cb_color6_view", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor6View {
     pub slice_start: Option<crate::dialects::image::Fill>,
     pub slice_max: Option<crate::dialects::image::Fill>,
@@ -26275,7 +26118,6 @@ pub struct RegCbColor6View {
 
 /// `rdna2.reg.cb_color7_attrib`: CB_COLOR7_ATTRIB.
 #[mlirformat::mlir::op("rdna2.reg.cb_color7_attrib", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor7Attrib {
     pub tile_mode_index: Option<crate::dialects::image::Fill>,
     pub fmask_tile_mode_index: Option<crate::dialects::image::Fill>,
@@ -26289,7 +26131,6 @@ pub struct RegCbColor7Attrib {
 
 /// `rdna2.reg.cb_color7_attrib2`: CB_COLOR7_ATTRIB2.
 #[mlirformat::mlir::op("rdna2.reg.cb_color7_attrib2", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor7Attrib2 {
     pub mip0_height: Option<crate::dialects::image::Fill>,
     pub mip0_width: Option<crate::dialects::image::Fill>,
@@ -26298,7 +26139,6 @@ pub struct RegCbColor7Attrib2 {
 
 /// `rdna2.reg.cb_color7_attrib3`: CB_COLOR7_ATTRIB3.
 #[mlirformat::mlir::op("rdna2.reg.cb_color7_attrib3", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor7Attrib3 {
     pub mip0_depth: Option<crate::dialects::image::Fill>,
     pub meta_linear: Option<crate::dialects::image::Fill>,
@@ -26313,70 +26153,60 @@ pub struct RegCbColor7Attrib3 {
 
 /// `rdna2.reg.cb_color7_base`: CB_COLOR7_BASE.
 #[mlirformat::mlir::op("rdna2.reg.cb_color7_base", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor7Base {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color7_base_ext`: CB_COLOR7_BASE_EXT.
 #[mlirformat::mlir::op("rdna2.reg.cb_color7_base_ext", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor7BaseExt {
     pub base_256b: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color7_clear_word0`: CB_COLOR7_CLEAR_WORD0.
 #[mlirformat::mlir::op("rdna2.reg.cb_color7_clear_word0", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor7ClearWord0 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color7_clear_word1`: CB_COLOR7_CLEAR_WORD1.
 #[mlirformat::mlir::op("rdna2.reg.cb_color7_clear_word1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor7ClearWord1 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color7_cmask`: CB_COLOR7_CMASK.
 #[mlirformat::mlir::op("rdna2.reg.cb_color7_cmask", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor7Cmask {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color7_cmask_base_ext`: CB_COLOR7_CMASK_BASE_EXT.
 #[mlirformat::mlir::op("rdna2.reg.cb_color7_cmask_base_ext", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor7CmaskBaseExt {
     pub base_256b: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color7_cmask_slice`: CB_COLOR7_CMASK_SLICE.
 #[mlirformat::mlir::op("rdna2.reg.cb_color7_cmask_slice", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor7CmaskSlice {
     pub tile_max: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color7_dcc_base`: CB_COLOR7_DCC_BASE.
 #[mlirformat::mlir::op("rdna2.reg.cb_color7_dcc_base", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor7DccBase {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color7_dcc_base_ext`: CB_COLOR7_DCC_BASE_EXT.
 #[mlirformat::mlir::op("rdna2.reg.cb_color7_dcc_base_ext", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor7DccBaseExt {
     pub base_256b: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color7_dcc_control`: CB_COLOR7_DCC_CONTROL.
 #[mlirformat::mlir::op("rdna2.reg.cb_color7_dcc_control", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor7DccControl {
     pub overwrite_combiner_disable: Option<crate::dialects::image::Fill>,
     pub key_clear_enable: Option<crate::dialects::image::Fill>,
@@ -26396,28 +26226,24 @@ pub struct RegCbColor7DccControl {
 
 /// `rdna2.reg.cb_color7_fmask`: CB_COLOR7_FMASK.
 #[mlirformat::mlir::op("rdna2.reg.cb_color7_fmask", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor7Fmask {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color7_fmask_base_ext`: CB_COLOR7_FMASK_BASE_EXT.
 #[mlirformat::mlir::op("rdna2.reg.cb_color7_fmask_base_ext", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor7FmaskBaseExt {
     pub base_256b: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color7_fmask_slice`: CB_COLOR7_FMASK_SLICE.
 #[mlirformat::mlir::op("rdna2.reg.cb_color7_fmask_slice", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor7FmaskSlice {
     pub tile_max: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color7_info`: CB_COLOR7_INFO.
 #[mlirformat::mlir::op("rdna2.reg.cb_color7_info", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor7Info {
     pub endian: Option<crate::dialects::image::Fill>,
     pub format: Option<crate::dialects::image::Fill>,
@@ -26442,7 +26268,6 @@ pub struct RegCbColor7Info {
 
 /// `rdna2.reg.cb_color7_pitch`: CB_COLOR7_PITCH.
 #[mlirformat::mlir::op("rdna2.reg.cb_color7_pitch", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor7Pitch {
     pub tile_max: Option<crate::dialects::image::Fill>,
     pub fmask_tile_max: Option<crate::dialects::image::Fill>,
@@ -26450,14 +26275,12 @@ pub struct RegCbColor7Pitch {
 
 /// `rdna2.reg.cb_color7_slice`: CB_COLOR7_SLICE.
 #[mlirformat::mlir::op("rdna2.reg.cb_color7_slice", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor7Slice {
     pub tile_max: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_color7_view`: CB_COLOR7_VIEW.
 #[mlirformat::mlir::op("rdna2.reg.cb_color7_view", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColor7View {
     pub slice_start: Option<crate::dialects::image::Fill>,
     pub slice_max: Option<crate::dialects::image::Fill>,
@@ -26466,7 +26289,6 @@ pub struct RegCbColor7View {
 
 /// `rdna2.reg.cb_color_control`: CB_COLOR_CONTROL.
 #[mlirformat::mlir::op("rdna2.reg.cb_color_control", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbColorControl {
     pub disable_dual_quad: Option<crate::dialects::image::Fill>,
     pub enable_1frag_ps_invoke: Option<crate::dialects::image::Fill>,
@@ -26477,7 +26299,6 @@ pub struct RegCbColorControl {
 
 /// `rdna2.reg.cb_coverage_out_control`: CB_COVERAGE_OUT_CONTROL.
 #[mlirformat::mlir::op("rdna2.reg.cb_coverage_out_control", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbCoverageOutControl {
     pub coverage_out_enable: Option<crate::dialects::image::Fill>,
     pub coverage_out_mrt: Option<crate::dialects::image::Fill>,
@@ -26487,7 +26308,6 @@ pub struct RegCbCoverageOutControl {
 
 /// `rdna2.reg.cb_dcc_control`: CB_DCC_CONTROL.
 #[mlirformat::mlir::op("rdna2.reg.cb_dcc_control", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbDccControl {
     pub overwrite_combiner_disable: Option<crate::dialects::image::Fill>,
     pub overwrite_combiner_watermark: Option<crate::dialects::image::Fill>,
@@ -26501,21 +26321,18 @@ pub struct RegCbDccControl {
 
 /// `rdna2.reg.cb_perfcounter0_hi`: CB_PERFCOUNTER0_HI.
 #[mlirformat::mlir::op("rdna2.reg.cb_perfcounter0_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbPerfcounter0Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_perfcounter0_lo`: CB_PERFCOUNTER0_LO.
 #[mlirformat::mlir::op("rdna2.reg.cb_perfcounter0_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbPerfcounter0Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_perfcounter0_select`: CB_PERFCOUNTER0_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.cb_perfcounter0_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbPerfcounter0Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -26526,7 +26343,6 @@ pub struct RegCbPerfcounter0Select {
 
 /// `rdna2.reg.cb_perfcounter0_select1`: CB_PERFCOUNTER0_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.cb_perfcounter0_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbPerfcounter0Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -26536,21 +26352,18 @@ pub struct RegCbPerfcounter0Select1 {
 
 /// `rdna2.reg.cb_perfcounter1_hi`: CB_PERFCOUNTER1_HI.
 #[mlirformat::mlir::op("rdna2.reg.cb_perfcounter1_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbPerfcounter1Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_perfcounter1_lo`: CB_PERFCOUNTER1_LO.
 #[mlirformat::mlir::op("rdna2.reg.cb_perfcounter1_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbPerfcounter1Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_perfcounter1_select`: CB_PERFCOUNTER1_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.cb_perfcounter1_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbPerfcounter1Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_mode: Option<crate::dialects::image::Fill>,
@@ -26558,21 +26371,18 @@ pub struct RegCbPerfcounter1Select {
 
 /// `rdna2.reg.cb_perfcounter2_hi`: CB_PERFCOUNTER2_HI.
 #[mlirformat::mlir::op("rdna2.reg.cb_perfcounter2_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbPerfcounter2Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_perfcounter2_lo`: CB_PERFCOUNTER2_LO.
 #[mlirformat::mlir::op("rdna2.reg.cb_perfcounter2_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbPerfcounter2Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_perfcounter2_select`: CB_PERFCOUNTER2_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.cb_perfcounter2_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbPerfcounter2Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_mode: Option<crate::dialects::image::Fill>,
@@ -26580,21 +26390,18 @@ pub struct RegCbPerfcounter2Select {
 
 /// `rdna2.reg.cb_perfcounter3_hi`: CB_PERFCOUNTER3_HI.
 #[mlirformat::mlir::op("rdna2.reg.cb_perfcounter3_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbPerfcounter3Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_perfcounter3_lo`: CB_PERFCOUNTER3_LO.
 #[mlirformat::mlir::op("rdna2.reg.cb_perfcounter3_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbPerfcounter3Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cb_perfcounter3_select`: CB_PERFCOUNTER3_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.cb_perfcounter3_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbPerfcounter3Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_mode: Option<crate::dialects::image::Fill>,
@@ -26602,7 +26409,6 @@ pub struct RegCbPerfcounter3Select {
 
 /// `rdna2.reg.cb_perfcounter_filter`: CB_PERFCOUNTER_FILTER.
 #[mlirformat::mlir::op("rdna2.reg.cb_perfcounter_filter", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbPerfcounterFilter {
     pub op_filter_enable: Option<crate::dialects::image::Fill>,
     pub op_filter_sel: Option<crate::dialects::image::Fill>,
@@ -26620,7 +26426,6 @@ pub struct RegCbPerfcounterFilter {
 
 /// `rdna2.reg.cb_rmi_gl2_cache_control`: CB_RMI_GL2_CACHE_CONTROL.
 #[mlirformat::mlir::op("rdna2.reg.cb_rmi_gl2_cache_control", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbRmiGl2CacheControl {
     pub cmask_wr_policy: Option<crate::dialects::image::Fill>,
     pub fmask_wr_policy: Option<crate::dialects::image::Fill>,
@@ -26640,7 +26445,6 @@ pub struct RegCbRmiGl2CacheControl {
 
 /// `rdna2.reg.cb_shader_mask`: CB_SHADER_MASK.
 #[mlirformat::mlir::op("rdna2.reg.cb_shader_mask", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbShaderMask {
     pub output0_enable: Option<crate::dialects::image::Fill>,
     pub output1_enable: Option<crate::dialects::image::Fill>,
@@ -26654,7 +26458,6 @@ pub struct RegCbShaderMask {
 
 /// `rdna2.reg.cb_target_mask`: CB_TARGET_MASK.
 #[mlirformat::mlir::op("rdna2.reg.cb_target_mask", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCbTargetMask {
     pub target0_enable: Option<crate::dialects::image::Fill>,
     pub target1_enable: Option<crate::dialects::image::Fill>,
@@ -26668,21 +26471,18 @@ pub struct RegCbTargetMask {
 
 /// `rdna2.reg.cha_perfcounter0_hi`: CHA_PERFCOUNTER0_HI.
 #[mlirformat::mlir::op("rdna2.reg.cha_perfcounter0_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegChaPerfcounter0Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cha_perfcounter0_lo`: CHA_PERFCOUNTER0_LO.
 #[mlirformat::mlir::op("rdna2.reg.cha_perfcounter0_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegChaPerfcounter0Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cha_perfcounter0_select`: CHA_PERFCOUNTER0_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.cha_perfcounter0_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegChaPerfcounter0Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -26693,7 +26493,6 @@ pub struct RegChaPerfcounter0Select {
 
 /// `rdna2.reg.cha_perfcounter0_select1`: CHA_PERFCOUNTER0_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.cha_perfcounter0_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegChaPerfcounter0Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -26703,21 +26502,18 @@ pub struct RegChaPerfcounter0Select1 {
 
 /// `rdna2.reg.cha_perfcounter1_hi`: CHA_PERFCOUNTER1_HI.
 #[mlirformat::mlir::op("rdna2.reg.cha_perfcounter1_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegChaPerfcounter1Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cha_perfcounter1_lo`: CHA_PERFCOUNTER1_LO.
 #[mlirformat::mlir::op("rdna2.reg.cha_perfcounter1_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegChaPerfcounter1Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cha_perfcounter1_select`: CHA_PERFCOUNTER1_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.cha_perfcounter1_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegChaPerfcounter1Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub cntr_mode: Option<crate::dialects::image::Fill>,
@@ -26726,21 +26522,18 @@ pub struct RegChaPerfcounter1Select {
 
 /// `rdna2.reg.cha_perfcounter2_hi`: CHA_PERFCOUNTER2_HI.
 #[mlirformat::mlir::op("rdna2.reg.cha_perfcounter2_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegChaPerfcounter2Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cha_perfcounter2_lo`: CHA_PERFCOUNTER2_LO.
 #[mlirformat::mlir::op("rdna2.reg.cha_perfcounter2_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegChaPerfcounter2Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cha_perfcounter2_select`: CHA_PERFCOUNTER2_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.cha_perfcounter2_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegChaPerfcounter2Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub cntr_mode: Option<crate::dialects::image::Fill>,
@@ -26749,21 +26542,18 @@ pub struct RegChaPerfcounter2Select {
 
 /// `rdna2.reg.cha_perfcounter3_hi`: CHA_PERFCOUNTER3_HI.
 #[mlirformat::mlir::op("rdna2.reg.cha_perfcounter3_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegChaPerfcounter3Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cha_perfcounter3_lo`: CHA_PERFCOUNTER3_LO.
 #[mlirformat::mlir::op("rdna2.reg.cha_perfcounter3_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegChaPerfcounter3Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cha_perfcounter3_select`: CHA_PERFCOUNTER3_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.cha_perfcounter3_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegChaPerfcounter3Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub cntr_mode: Option<crate::dialects::image::Fill>,
@@ -26772,21 +26562,18 @@ pub struct RegChaPerfcounter3Select {
 
 /// `rdna2.reg.chc_perfcounter0_hi`: CHC_PERFCOUNTER0_HI.
 #[mlirformat::mlir::op("rdna2.reg.chc_perfcounter0_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegChcPerfcounter0Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.chc_perfcounter0_lo`: CHC_PERFCOUNTER0_LO.
 #[mlirformat::mlir::op("rdna2.reg.chc_perfcounter0_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegChcPerfcounter0Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.chc_perfcounter0_select`: CHC_PERFCOUNTER0_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.chc_perfcounter0_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegChcPerfcounter0Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -26797,7 +26584,6 @@ pub struct RegChcPerfcounter0Select {
 
 /// `rdna2.reg.chc_perfcounter0_select1`: CHC_PERFCOUNTER0_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.chc_perfcounter0_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegChcPerfcounter0Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -26807,21 +26593,18 @@ pub struct RegChcPerfcounter0Select1 {
 
 /// `rdna2.reg.chc_perfcounter1_hi`: CHC_PERFCOUNTER1_HI.
 #[mlirformat::mlir::op("rdna2.reg.chc_perfcounter1_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegChcPerfcounter1Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.chc_perfcounter1_lo`: CHC_PERFCOUNTER1_LO.
 #[mlirformat::mlir::op("rdna2.reg.chc_perfcounter1_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegChcPerfcounter1Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.chc_perfcounter1_select`: CHC_PERFCOUNTER1_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.chc_perfcounter1_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegChcPerfcounter1Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub cntr_mode: Option<crate::dialects::image::Fill>,
@@ -26830,21 +26613,18 @@ pub struct RegChcPerfcounter1Select {
 
 /// `rdna2.reg.chc_perfcounter2_hi`: CHC_PERFCOUNTER2_HI.
 #[mlirformat::mlir::op("rdna2.reg.chc_perfcounter2_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegChcPerfcounter2Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.chc_perfcounter2_lo`: CHC_PERFCOUNTER2_LO.
 #[mlirformat::mlir::op("rdna2.reg.chc_perfcounter2_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegChcPerfcounter2Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.chc_perfcounter2_select`: CHC_PERFCOUNTER2_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.chc_perfcounter2_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegChcPerfcounter2Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub cntr_mode: Option<crate::dialects::image::Fill>,
@@ -26853,21 +26633,18 @@ pub struct RegChcPerfcounter2Select {
 
 /// `rdna2.reg.chc_perfcounter3_hi`: CHC_PERFCOUNTER3_HI.
 #[mlirformat::mlir::op("rdna2.reg.chc_perfcounter3_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegChcPerfcounter3Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.chc_perfcounter3_lo`: CHC_PERFCOUNTER3_LO.
 #[mlirformat::mlir::op("rdna2.reg.chc_perfcounter3_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegChcPerfcounter3Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.chc_perfcounter3_select`: CHC_PERFCOUNTER3_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.chc_perfcounter3_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegChcPerfcounter3Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub cntr_mode: Option<crate::dialects::image::Fill>,
@@ -26876,21 +26653,18 @@ pub struct RegChcPerfcounter3Select {
 
 /// `rdna2.reg.chcg_perfcounter0_hi`: CHCG_PERFCOUNTER0_HI.
 #[mlirformat::mlir::op("rdna2.reg.chcg_perfcounter0_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegChcgPerfcounter0Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.chcg_perfcounter0_lo`: CHCG_PERFCOUNTER0_LO.
 #[mlirformat::mlir::op("rdna2.reg.chcg_perfcounter0_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegChcgPerfcounter0Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.chcg_perfcounter0_select`: CHCG_PERFCOUNTER0_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.chcg_perfcounter0_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegChcgPerfcounter0Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -26901,7 +26675,6 @@ pub struct RegChcgPerfcounter0Select {
 
 /// `rdna2.reg.chcg_perfcounter0_select1`: CHCG_PERFCOUNTER0_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.chcg_perfcounter0_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegChcgPerfcounter0Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -26911,21 +26684,18 @@ pub struct RegChcgPerfcounter0Select1 {
 
 /// `rdna2.reg.chcg_perfcounter1_hi`: CHCG_PERFCOUNTER1_HI.
 #[mlirformat::mlir::op("rdna2.reg.chcg_perfcounter1_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegChcgPerfcounter1Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.chcg_perfcounter1_lo`: CHCG_PERFCOUNTER1_LO.
 #[mlirformat::mlir::op("rdna2.reg.chcg_perfcounter1_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegChcgPerfcounter1Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.chcg_perfcounter1_select`: CHCG_PERFCOUNTER1_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.chcg_perfcounter1_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegChcgPerfcounter1Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub cntr_mode: Option<crate::dialects::image::Fill>,
@@ -26934,21 +26704,18 @@ pub struct RegChcgPerfcounter1Select {
 
 /// `rdna2.reg.chcg_perfcounter2_hi`: CHCG_PERFCOUNTER2_HI.
 #[mlirformat::mlir::op("rdna2.reg.chcg_perfcounter2_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegChcgPerfcounter2Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.chcg_perfcounter2_lo`: CHCG_PERFCOUNTER2_LO.
 #[mlirformat::mlir::op("rdna2.reg.chcg_perfcounter2_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegChcgPerfcounter2Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.chcg_perfcounter2_select`: CHCG_PERFCOUNTER2_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.chcg_perfcounter2_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegChcgPerfcounter2Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub cntr_mode: Option<crate::dialects::image::Fill>,
@@ -26957,21 +26724,18 @@ pub struct RegChcgPerfcounter2Select {
 
 /// `rdna2.reg.chcg_perfcounter3_hi`: CHCG_PERFCOUNTER3_HI.
 #[mlirformat::mlir::op("rdna2.reg.chcg_perfcounter3_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegChcgPerfcounter3Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.chcg_perfcounter3_lo`: CHCG_PERFCOUNTER3_LO.
 #[mlirformat::mlir::op("rdna2.reg.chcg_perfcounter3_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegChcgPerfcounter3Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.chcg_perfcounter3_select`: CHCG_PERFCOUNTER3_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.chcg_perfcounter3_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegChcgPerfcounter3Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub cntr_mode: Option<crate::dialects::image::Fill>,
@@ -26980,133 +26744,114 @@ pub struct RegChcgPerfcounter3Select {
 
 /// `rdna2.reg.coher_dest_base_0`: COHER_DEST_BASE_0.
 #[mlirformat::mlir::op("rdna2.reg.coher_dest_base_0", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCoherDestBase0 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.coher_dest_base_1`: COHER_DEST_BASE_1.
 #[mlirformat::mlir::op("rdna2.reg.coher_dest_base_1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCoherDestBase1 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.coher_dest_base_2`: COHER_DEST_BASE_2.
 #[mlirformat::mlir::op("rdna2.reg.coher_dest_base_2", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCoherDestBase2 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.coher_dest_base_3`: COHER_DEST_BASE_3.
 #[mlirformat::mlir::op("rdna2.reg.coher_dest_base_3", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCoherDestBase3 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.coher_dest_base_hi_0`: COHER_DEST_BASE_HI_0.
 #[mlirformat::mlir::op("rdna2.reg.coher_dest_base_hi_0", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCoherDestBaseHi0 {
     pub dest_base_hi_256b: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.coher_dest_base_hi_1`: COHER_DEST_BASE_HI_1.
 #[mlirformat::mlir::op("rdna2.reg.coher_dest_base_hi_1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCoherDestBaseHi1 {
     pub dest_base_hi_256b: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.coher_dest_base_hi_2`: COHER_DEST_BASE_HI_2.
 #[mlirformat::mlir::op("rdna2.reg.coher_dest_base_hi_2", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCoherDestBaseHi2 {
     pub dest_base_hi_256b: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.coher_dest_base_hi_3`: COHER_DEST_BASE_HI_3.
 #[mlirformat::mlir::op("rdna2.reg.coher_dest_base_hi_3", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCoherDestBaseHi3 {
     pub dest_base_hi_256b: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.compute_ddid_index`: COMPUTE_DDID_INDEX.
 #[mlirformat::mlir::op("rdna2.reg.compute_ddid_index", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeDdidIndex {
     pub index: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.compute_destination_en_se0`: COMPUTE_DESTINATION_EN_SE0.
 #[mlirformat::mlir::op("rdna2.reg.compute_destination_en_se0", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeDestinationEnSe0 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.compute_destination_en_se1`: COMPUTE_DESTINATION_EN_SE1.
 #[mlirformat::mlir::op("rdna2.reg.compute_destination_en_se1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeDestinationEnSe1 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.compute_destination_en_se2`: COMPUTE_DESTINATION_EN_SE2.
 #[mlirformat::mlir::op("rdna2.reg.compute_destination_en_se2", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeDestinationEnSe2 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.compute_destination_en_se3`: COMPUTE_DESTINATION_EN_SE3.
 #[mlirformat::mlir::op("rdna2.reg.compute_destination_en_se3", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeDestinationEnSe3 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.compute_dim_x`: COMPUTE_DIM_X.
 #[mlirformat::mlir::op("rdna2.reg.compute_dim_x", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeDimX {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.compute_dim_y`: COMPUTE_DIM_Y.
 #[mlirformat::mlir::op("rdna2.reg.compute_dim_y", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeDimY {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.compute_dim_z`: COMPUTE_DIM_Z.
 #[mlirformat::mlir::op("rdna2.reg.compute_dim_z", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeDimZ {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.compute_dispatch_end`: COMPUTE_DISPATCH_END.
 #[mlirformat::mlir::op("rdna2.reg.compute_dispatch_end", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeDispatchEnd {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.compute_dispatch_id`: COMPUTE_DISPATCH_ID.
 #[mlirformat::mlir::op("rdna2.reg.compute_dispatch_id", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeDispatchId {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.compute_dispatch_initiator`: COMPUTE_DISPATCH_INITIATOR.
 #[mlirformat::mlir::op("rdna2.reg.compute_dispatch_initiator", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeDispatchInitiator {
     pub compute_shader_en: Option<crate::dialects::image::Fill>,
     pub partial_tg_en: Option<crate::dialects::image::Fill>,
@@ -27125,35 +26870,30 @@ pub struct RegComputeDispatchInitiator {
 
 /// `rdna2.reg.compute_dispatch_pkt_addr_hi`: COMPUTE_DISPATCH_PKT_ADDR_HI.
 #[mlirformat::mlir::op("rdna2.reg.compute_dispatch_pkt_addr_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeDispatchPktAddrHi {
     pub data: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.compute_dispatch_pkt_addr_lo`: COMPUTE_DISPATCH_PKT_ADDR_LO.
 #[mlirformat::mlir::op("rdna2.reg.compute_dispatch_pkt_addr_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeDispatchPktAddrLo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.compute_dispatch_scratch_base_hi`: COMPUTE_DISPATCH_SCRATCH_BASE_HI.
 #[mlirformat::mlir::op("rdna2.reg.compute_dispatch_scratch_base_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeDispatchScratchBaseHi {
     pub data: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.compute_dispatch_scratch_base_lo`: COMPUTE_DISPATCH_SCRATCH_BASE_LO.
 #[mlirformat::mlir::op("rdna2.reg.compute_dispatch_scratch_base_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeDispatchScratchBaseLo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.compute_dispatch_tunnel`: COMPUTE_DISPATCH_TUNNEL.
 #[mlirformat::mlir::op("rdna2.reg.compute_dispatch_tunnel", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeDispatchTunnel {
     pub off_delay: Option<crate::dialects::image::Fill>,
     pub immediate: Option<crate::dialects::image::Fill>,
@@ -27161,7 +26901,6 @@ pub struct RegComputeDispatchTunnel {
 
 /// `rdna2.reg.compute_misc_reserved`: COMPUTE_MISC_RESERVED.
 #[mlirformat::mlir::op("rdna2.reg.compute_misc_reserved", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeMiscReserved {
     pub send_seid: Option<crate::dialects::image::Fill>,
     pub reserved2: Option<crate::dialects::image::Fill>,
@@ -27172,14 +26911,12 @@ pub struct RegComputeMiscReserved {
 
 /// `rdna2.reg.compute_nowhere`: COMPUTE_NOWHERE.
 #[mlirformat::mlir::op("rdna2.reg.compute_nowhere", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeNowhere {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.compute_num_thread_x`: COMPUTE_NUM_THREAD_X.
 #[mlirformat::mlir::op("rdna2.reg.compute_num_thread_x", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeNumThreadX {
     pub num_thread_full: Option<crate::dialects::image::Fill>,
     pub num_thread_partial: Option<crate::dialects::image::Fill>,
@@ -27187,7 +26924,6 @@ pub struct RegComputeNumThreadX {
 
 /// `rdna2.reg.compute_num_thread_y`: COMPUTE_NUM_THREAD_Y.
 #[mlirformat::mlir::op("rdna2.reg.compute_num_thread_y", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeNumThreadY {
     pub num_thread_full: Option<crate::dialects::image::Fill>,
     pub num_thread_partial: Option<crate::dialects::image::Fill>,
@@ -27195,7 +26931,6 @@ pub struct RegComputeNumThreadY {
 
 /// `rdna2.reg.compute_num_thread_z`: COMPUTE_NUM_THREAD_Z.
 #[mlirformat::mlir::op("rdna2.reg.compute_num_thread_z", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeNumThreadZ {
     pub num_thread_full: Option<crate::dialects::image::Fill>,
     pub num_thread_partial: Option<crate::dialects::image::Fill>,
@@ -27203,28 +26938,24 @@ pub struct RegComputeNumThreadZ {
 
 /// `rdna2.reg.compute_perfcount_enable`: COMPUTE_PERFCOUNT_ENABLE.
 #[mlirformat::mlir::op("rdna2.reg.compute_perfcount_enable", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputePerfcountEnable {
     pub perfcount_enable: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.compute_pgm_hi`: COMPUTE_PGM_HI.
 #[mlirformat::mlir::op("rdna2.reg.compute_pgm_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputePgmHi {
     pub data: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.compute_pgm_lo`: COMPUTE_PGM_LO.
 #[mlirformat::mlir::op("rdna2.reg.compute_pgm_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputePgmLo {
     pub address: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.compute_pgm_rsrc1`: COMPUTE_PGM_RSRC1.
 #[mlirformat::mlir::op("rdna2.reg.compute_pgm_rsrc1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputePgmRsrc1 {
     pub vgprs: Option<crate::dialects::image::Fill>,
     pub sgprs: Option<crate::dialects::image::Fill>,
@@ -27242,7 +26973,6 @@ pub struct RegComputePgmRsrc1 {
 
 /// `rdna2.reg.compute_pgm_rsrc2`: COMPUTE_PGM_RSRC2.
 #[mlirformat::mlir::op("rdna2.reg.compute_pgm_rsrc2", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputePgmRsrc2 {
     pub scratch_en: Option<crate::dialects::image::Fill>,
     pub user_sgpr: Option<crate::dialects::image::Fill>,
@@ -27259,21 +26989,18 @@ pub struct RegComputePgmRsrc2 {
 
 /// `rdna2.reg.compute_pgm_rsrc3`: COMPUTE_PGM_RSRC3.
 #[mlirformat::mlir::op("rdna2.reg.compute_pgm_rsrc3", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputePgmRsrc3 {
     pub shared_vgpr_cnt: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.compute_pipelinestat_enable`: COMPUTE_PIPELINESTAT_ENABLE.
 #[mlirformat::mlir::op("rdna2.reg.compute_pipelinestat_enable", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputePipelinestatEnable {
     pub pipelinestat_enable: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.compute_relaunch`: COMPUTE_RELAUNCH.
 #[mlirformat::mlir::op("rdna2.reg.compute_relaunch", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeRelaunch {
     pub payload: Option<crate::dialects::image::Fill>,
     pub is_event: Option<crate::dialects::image::Fill>,
@@ -27282,7 +27009,6 @@ pub struct RegComputeRelaunch {
 
 /// `rdna2.reg.compute_relaunch2`: COMPUTE_RELAUNCH2.
 #[mlirformat::mlir::op("rdna2.reg.compute_relaunch2", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeRelaunch2 {
     pub payload: Option<crate::dialects::image::Fill>,
     pub is_event: Option<crate::dialects::image::Fill>,
@@ -27291,7 +27017,6 @@ pub struct RegComputeRelaunch2 {
 
 /// `rdna2.reg.compute_req_ctrl`: COMPUTE_REQ_CTRL.
 #[mlirformat::mlir::op("rdna2.reg.compute_req_ctrl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeReqCtrl {
     pub soft_grouping_en: Option<crate::dialects::image::Fill>,
     pub number_of_requests_per_cu: Option<crate::dialects::image::Fill>,
@@ -27306,7 +27031,6 @@ pub struct RegComputeReqCtrl {
 
 /// `rdna2.reg.compute_resource_limits`: COMPUTE_RESOURCE_LIMITS.
 #[mlirformat::mlir::op("rdna2.reg.compute_resource_limits", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeResourceLimits {
     pub waves_per_sh: Option<crate::dialects::image::Fill>,
     pub tg_per_cu: Option<crate::dialects::image::Fill>,
@@ -27318,56 +27042,48 @@ pub struct RegComputeResourceLimits {
 
 /// `rdna2.reg.compute_restart_x`: COMPUTE_RESTART_X.
 #[mlirformat::mlir::op("rdna2.reg.compute_restart_x", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeRestartX {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.compute_restart_y`: COMPUTE_RESTART_Y.
 #[mlirformat::mlir::op("rdna2.reg.compute_restart_y", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeRestartY {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.compute_restart_z`: COMPUTE_RESTART_Z.
 #[mlirformat::mlir::op("rdna2.reg.compute_restart_z", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeRestartZ {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.compute_shader_chksum`: COMPUTE_SHADER_CHKSUM.
 #[mlirformat::mlir::op("rdna2.reg.compute_shader_chksum", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeShaderChksum {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.compute_start_x`: COMPUTE_START_X.
 #[mlirformat::mlir::op("rdna2.reg.compute_start_x", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeStartX {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.compute_start_y`: COMPUTE_START_Y.
 #[mlirformat::mlir::op("rdna2.reg.compute_start_y", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeStartY {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.compute_start_z`: COMPUTE_START_Z.
 #[mlirformat::mlir::op("rdna2.reg.compute_start_z", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeStartZ {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.compute_static_thread_mgmt_se0`: COMPUTE_STATIC_THREAD_MGMT_SE0.
 #[mlirformat::mlir::op("rdna2.reg.compute_static_thread_mgmt_se0", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeStaticThreadMgmtSe0 {
     pub sh0_cu_en: Option<crate::dialects::image::Fill>,
     pub sh1_cu_en: Option<crate::dialects::image::Fill>,
@@ -27375,7 +27091,6 @@ pub struct RegComputeStaticThreadMgmtSe0 {
 
 /// `rdna2.reg.compute_static_thread_mgmt_se1`: COMPUTE_STATIC_THREAD_MGMT_SE1.
 #[mlirformat::mlir::op("rdna2.reg.compute_static_thread_mgmt_se1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeStaticThreadMgmtSe1 {
     pub sh0_cu_en: Option<crate::dialects::image::Fill>,
     pub sh1_cu_en: Option<crate::dialects::image::Fill>,
@@ -27383,7 +27098,6 @@ pub struct RegComputeStaticThreadMgmtSe1 {
 
 /// `rdna2.reg.compute_static_thread_mgmt_se2`: COMPUTE_STATIC_THREAD_MGMT_SE2.
 #[mlirformat::mlir::op("rdna2.reg.compute_static_thread_mgmt_se2", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeStaticThreadMgmtSe2 {
     pub sh0_cu_en: Option<crate::dialects::image::Fill>,
     pub sh1_cu_en: Option<crate::dialects::image::Fill>,
@@ -27391,7 +27105,6 @@ pub struct RegComputeStaticThreadMgmtSe2 {
 
 /// `rdna2.reg.compute_static_thread_mgmt_se3`: COMPUTE_STATIC_THREAD_MGMT_SE3.
 #[mlirformat::mlir::op("rdna2.reg.compute_static_thread_mgmt_se3", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeStaticThreadMgmtSe3 {
     pub sh0_cu_en: Option<crate::dialects::image::Fill>,
     pub sh1_cu_en: Option<crate::dialects::image::Fill>,
@@ -27399,21 +27112,18 @@ pub struct RegComputeStaticThreadMgmtSe3 {
 
 /// `rdna2.reg.compute_thread_trace_enable`: COMPUTE_THREAD_TRACE_ENABLE.
 #[mlirformat::mlir::op("rdna2.reg.compute_thread_trace_enable", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeThreadTraceEnable {
     pub thread_trace_enable: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.compute_threadgroup_id`: COMPUTE_THREADGROUP_ID.
 #[mlirformat::mlir::op("rdna2.reg.compute_threadgroup_id", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeThreadgroupId {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.compute_tmpring_size`: COMPUTE_TMPRING_SIZE.
 #[mlirformat::mlir::op("rdna2.reg.compute_tmpring_size", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeTmpringSize {
     pub waves: Option<crate::dialects::image::Fill>,
     pub wavesize: Option<crate::dialects::image::Fill>,
@@ -27421,182 +27131,156 @@ pub struct RegComputeTmpringSize {
 
 /// `rdna2.reg.compute_user_accum_0`: COMPUTE_USER_ACCUM_0.
 #[mlirformat::mlir::op("rdna2.reg.compute_user_accum_0", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeUserAccum0 {
     pub contribution: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.compute_user_accum_1`: COMPUTE_USER_ACCUM_1.
 #[mlirformat::mlir::op("rdna2.reg.compute_user_accum_1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeUserAccum1 {
     pub contribution: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.compute_user_accum_2`: COMPUTE_USER_ACCUM_2.
 #[mlirformat::mlir::op("rdna2.reg.compute_user_accum_2", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeUserAccum2 {
     pub contribution: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.compute_user_accum_3`: COMPUTE_USER_ACCUM_3.
 #[mlirformat::mlir::op("rdna2.reg.compute_user_accum_3", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeUserAccum3 {
     pub contribution: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.compute_user_data_0`: COMPUTE_USER_DATA_0.
 #[mlirformat::mlir::op("rdna2.reg.compute_user_data_0", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeUserData0 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.compute_user_data_1`: COMPUTE_USER_DATA_1.
 #[mlirformat::mlir::op("rdna2.reg.compute_user_data_1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeUserData1 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.compute_user_data_10`: COMPUTE_USER_DATA_10.
 #[mlirformat::mlir::op("rdna2.reg.compute_user_data_10", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeUserData10 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.compute_user_data_11`: COMPUTE_USER_DATA_11.
 #[mlirformat::mlir::op("rdna2.reg.compute_user_data_11", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeUserData11 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.compute_user_data_12`: COMPUTE_USER_DATA_12.
 #[mlirformat::mlir::op("rdna2.reg.compute_user_data_12", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeUserData12 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.compute_user_data_13`: COMPUTE_USER_DATA_13.
 #[mlirformat::mlir::op("rdna2.reg.compute_user_data_13", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeUserData13 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.compute_user_data_14`: COMPUTE_USER_DATA_14.
 #[mlirformat::mlir::op("rdna2.reg.compute_user_data_14", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeUserData14 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.compute_user_data_15`: COMPUTE_USER_DATA_15.
 #[mlirformat::mlir::op("rdna2.reg.compute_user_data_15", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeUserData15 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.compute_user_data_2`: COMPUTE_USER_DATA_2.
 #[mlirformat::mlir::op("rdna2.reg.compute_user_data_2", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeUserData2 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.compute_user_data_3`: COMPUTE_USER_DATA_3.
 #[mlirformat::mlir::op("rdna2.reg.compute_user_data_3", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeUserData3 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.compute_user_data_4`: COMPUTE_USER_DATA_4.
 #[mlirformat::mlir::op("rdna2.reg.compute_user_data_4", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeUserData4 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.compute_user_data_5`: COMPUTE_USER_DATA_5.
 #[mlirformat::mlir::op("rdna2.reg.compute_user_data_5", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeUserData5 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.compute_user_data_6`: COMPUTE_USER_DATA_6.
 #[mlirformat::mlir::op("rdna2.reg.compute_user_data_6", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeUserData6 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.compute_user_data_7`: COMPUTE_USER_DATA_7.
 #[mlirformat::mlir::op("rdna2.reg.compute_user_data_7", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeUserData7 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.compute_user_data_8`: COMPUTE_USER_DATA_8.
 #[mlirformat::mlir::op("rdna2.reg.compute_user_data_8", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeUserData8 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.compute_user_data_9`: COMPUTE_USER_DATA_9.
 #[mlirformat::mlir::op("rdna2.reg.compute_user_data_9", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeUserData9 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.compute_vmid`: COMPUTE_VMID.
 #[mlirformat::mlir::op("rdna2.reg.compute_vmid", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeVmid {
     pub data: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.compute_wave_restore_addr_hi`: COMPUTE_WAVE_RESTORE_ADDR_HI.
 #[mlirformat::mlir::op("rdna2.reg.compute_wave_restore_addr_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeWaveRestoreAddrHi {
     pub addr: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.compute_wave_restore_addr_lo`: COMPUTE_WAVE_RESTORE_ADDR_LO.
 #[mlirformat::mlir::op("rdna2.reg.compute_wave_restore_addr_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegComputeWaveRestoreAddrLo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.context_reserved_reg0`: CONTEXT_RESERVED_REG0.
 #[mlirformat::mlir::op("rdna2.reg.context_reserved_reg0", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegContextReservedReg0 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.context_reserved_reg1`: CONTEXT_RESERVED_REG1.
 #[mlirformat::mlir::op("rdna2.reg.context_reserved_reg1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegContextReservedReg1 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_append_addr_hi`: CP_APPEND_ADDR_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_append_addr_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpAppendAddrHi {
     pub mem_addr_hi: Option<crate::dialects::image::Fill>,
     pub cs_ps_sel: Option<crate::dialects::image::Fill>,
@@ -27606,14 +27290,12 @@ pub struct RegCpAppendAddrHi {
 
 /// `rdna2.reg.cp_append_addr_lo`: CP_APPEND_ADDR_LO.
 #[mlirformat::mlir::op("rdna2.reg.cp_append_addr_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpAppendAddrLo {
     pub mem_addr_lo: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_append_cmd_addr_hi`: CP_APPEND_CMD_ADDR_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_append_cmd_addr_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpAppendCmdAddrHi {
     pub addr_hi: Option<crate::dialects::image::Fill>,
     pub rsvd: Option<crate::dialects::image::Fill>,
@@ -27621,7 +27303,6 @@ pub struct RegCpAppendCmdAddrHi {
 
 /// `rdna2.reg.cp_append_cmd_addr_lo`: CP_APPEND_CMD_ADDR_LO.
 #[mlirformat::mlir::op("rdna2.reg.cp_append_cmd_addr_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpAppendCmdAddrLo {
     pub rsvd: Option<crate::dialects::image::Fill>,
     pub addr_lo: Option<crate::dialects::image::Fill>,
@@ -27629,280 +27310,240 @@ pub struct RegCpAppendCmdAddrLo {
 
 /// `rdna2.reg.cp_append_data`: CP_APPEND_DATA.
 #[mlirformat::mlir::op("rdna2.reg.cp_append_data", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpAppendData {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_append_data_hi`: CP_APPEND_DATA_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_append_data_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpAppendDataHi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_append_ddid_cnt`: CP_APPEND_DDID_CNT.
 #[mlirformat::mlir::op("rdna2.reg.cp_append_ddid_cnt", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpAppendDdidCnt {
     pub data: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_append_last_cs_fence`: CP_APPEND_LAST_CS_FENCE.
 #[mlirformat::mlir::op("rdna2.reg.cp_append_last_cs_fence", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpAppendLastCsFence {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_append_last_cs_fence_hi`: CP_APPEND_LAST_CS_FENCE_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_append_last_cs_fence_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpAppendLastCsFenceHi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_append_last_ps_fence`: CP_APPEND_LAST_PS_FENCE.
 #[mlirformat::mlir::op("rdna2.reg.cp_append_last_ps_fence", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpAppendLastPsFence {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_append_last_ps_fence_hi`: CP_APPEND_LAST_PS_FENCE_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_append_last_ps_fence_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpAppendLastPsFenceHi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_atomic_preop_hi`: CP_ATOMIC_PREOP_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_atomic_preop_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpAtomicPreopHi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_atomic_preop_lo`: CP_ATOMIC_PREOP_LO.
 #[mlirformat::mlir::op("rdna2.reg.cp_atomic_preop_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpAtomicPreopLo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_ce_atomic_preop_hi`: CP_CE_ATOMIC_PREOP_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_ce_atomic_preop_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpCeAtomicPreopHi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_ce_atomic_preop_lo`: CP_CE_ATOMIC_PREOP_LO.
 #[mlirformat::mlir::op("rdna2.reg.cp_ce_atomic_preop_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpCeAtomicPreopLo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_ce_completion_status`: CP_CE_COMPLETION_STATUS.
 #[mlirformat::mlir::op("rdna2.reg.cp_ce_completion_status", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpCeCompletionStatus {
     pub status: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_ce_counter`: CP_CE_COUNTER.
 #[mlirformat::mlir::op("rdna2.reg.cp_ce_counter", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpCeCounter {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_ce_db_base_hi`: CP_CE_DB_BASE_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_ce_db_base_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpCeDbBaseHi {
     pub db_base_hi: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_ce_db_base_lo`: CP_CE_DB_BASE_LO.
 #[mlirformat::mlir::op("rdna2.reg.cp_ce_db_base_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpCeDbBaseLo {
     pub db_base_lo: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_ce_db_bufsz`: CP_CE_DB_BUFSZ.
 #[mlirformat::mlir::op("rdna2.reg.cp_ce_db_bufsz", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpCeDbBufsz {
     pub db_bufsz: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_ce_db_cmd_bufsz`: CP_CE_DB_CMD_BUFSZ.
 #[mlirformat::mlir::op("rdna2.reg.cp_ce_db_cmd_bufsz", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpCeDbCmdBufsz {
     pub db_cmd_reqsz: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_ce_gds_atomic0_preop_hi`: CP_CE_GDS_ATOMIC0_PREOP_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_ce_gds_atomic0_preop_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpCeGdsAtomic0PreopHi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_ce_gds_atomic0_preop_lo`: CP_CE_GDS_ATOMIC0_PREOP_LO.
 #[mlirformat::mlir::op("rdna2.reg.cp_ce_gds_atomic0_preop_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpCeGdsAtomic0PreopLo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_ce_gds_atomic1_preop_hi`: CP_CE_GDS_ATOMIC1_PREOP_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_ce_gds_atomic1_preop_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpCeGdsAtomic1PreopHi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_ce_gds_atomic1_preop_lo`: CP_CE_GDS_ATOMIC1_PREOP_LO.
 #[mlirformat::mlir::op("rdna2.reg.cp_ce_gds_atomic1_preop_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpCeGdsAtomic1PreopLo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_ce_ib1_base_hi`: CP_CE_IB1_BASE_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_ce_ib1_base_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpCeIb1BaseHi {
     pub ib1_base_hi: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_ce_ib1_base_lo`: CP_CE_IB1_BASE_LO.
 #[mlirformat::mlir::op("rdna2.reg.cp_ce_ib1_base_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpCeIb1BaseLo {
     pub ib1_base_lo: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_ce_ib1_bufsz`: CP_CE_IB1_BUFSZ.
 #[mlirformat::mlir::op("rdna2.reg.cp_ce_ib1_bufsz", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpCeIb1Bufsz {
     pub ib1_bufsz: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_ce_ib1_cmd_bufsz`: CP_CE_IB1_CMD_BUFSZ.
 #[mlirformat::mlir::op("rdna2.reg.cp_ce_ib1_cmd_bufsz", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpCeIb1CmdBufsz {
     pub ib1_cmd_reqsz: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_ce_ib1_offset`: CP_CE_IB1_OFFSET.
 #[mlirformat::mlir::op("rdna2.reg.cp_ce_ib1_offset", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpCeIb1Offset {
     pub ib1_offset: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_ce_ib2_base_hi`: CP_CE_IB2_BASE_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_ce_ib2_base_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpCeIb2BaseHi {
     pub ib2_base_hi: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_ce_ib2_base_lo`: CP_CE_IB2_BASE_LO.
 #[mlirformat::mlir::op("rdna2.reg.cp_ce_ib2_base_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpCeIb2BaseLo {
     pub ib2_base_lo: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_ce_ib2_bufsz`: CP_CE_IB2_BUFSZ.
 #[mlirformat::mlir::op("rdna2.reg.cp_ce_ib2_bufsz", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpCeIb2Bufsz {
     pub ib2_bufsz: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_ce_ib2_cmd_bufsz`: CP_CE_IB2_CMD_BUFSZ.
 #[mlirformat::mlir::op("rdna2.reg.cp_ce_ib2_cmd_bufsz", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpCeIb2CmdBufsz {
     pub ib2_cmd_reqsz: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_ce_ib2_offset`: CP_CE_IB2_OFFSET.
 #[mlirformat::mlir::op("rdna2.reg.cp_ce_ib2_offset", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpCeIb2Offset {
     pub ib2_offset: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_ce_init_base_hi`: CP_CE_INIT_BASE_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_ce_init_base_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpCeInitBaseHi {
     pub init_base_hi: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_ce_init_base_lo`: CP_CE_INIT_BASE_LO.
 #[mlirformat::mlir::op("rdna2.reg.cp_ce_init_base_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpCeInitBaseLo {
     pub init_base_lo: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_ce_init_bufsz`: CP_CE_INIT_BUFSZ.
 #[mlirformat::mlir::op("rdna2.reg.cp_ce_init_bufsz", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpCeInitBufsz {
     pub init_bufsz: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_ce_init_cmd_bufsz`: CP_CE_INIT_CMD_BUFSZ.
 #[mlirformat::mlir::op("rdna2.reg.cp_ce_init_cmd_bufsz", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpCeInitCmdBufsz {
     pub init_cmd_reqsz: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_ce_metadata_base_addr`: CP_CE_METADATA_BASE_ADDR.
 #[mlirformat::mlir::op("rdna2.reg.cp_ce_metadata_base_addr", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpCeMetadataBaseAddr {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_ce_metadata_base_addr_hi`: CP_CE_METADATA_BASE_ADDR_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_ce_metadata_base_addr_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpCeMetadataBaseAddrHi {
     pub addr_hi: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_coher_base`: CP_COHER_BASE.
 #[mlirformat::mlir::op("rdna2.reg.cp_coher_base", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpCoherBase {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_coher_base_hi`: CP_COHER_BASE_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_coher_base_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpCoherBaseHi {
     pub coher_base_hi_256b: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_coher_cntl`: CP_COHER_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.cp_coher_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpCoherCntl {
     pub tc_nc_action_ena: Option<crate::dialects::image::Fill>,
     pub tc_wc_action_ena: Option<crate::dialects::image::Fill>,
@@ -27921,28 +27562,24 @@ pub struct RegCpCoherCntl {
 
 /// `rdna2.reg.cp_coher_size`: CP_COHER_SIZE.
 #[mlirformat::mlir::op("rdna2.reg.cp_coher_size", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpCoherSize {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_coher_size_hi`: CP_COHER_SIZE_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_coher_size_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpCoherSizeHi {
     pub coher_size_hi_256b: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_coher_start_delay`: CP_COHER_START_DELAY.
 #[mlirformat::mlir::op("rdna2.reg.cp_coher_start_delay", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpCoherStartDelay {
     pub start_delay_count: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_coher_status`: CP_COHER_STATUS.
 #[mlirformat::mlir::op("rdna2.reg.cp_coher_status", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpCoherStatus {
     pub meid: Option<crate::dialects::image::Fill>,
     pub status: Option<crate::dialects::image::Fill>,
@@ -27950,7 +27587,6 @@ pub struct RegCpCoherStatus {
 
 /// `rdna2.reg.cp_cpc_busy_stat`: CP_CPC_BUSY_STAT.
 #[mlirformat::mlir::op("rdna2.reg.cp_cpc_busy_stat", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpCpcBusyStat {
     pub mec1_load_busy: Option<crate::dialects::image::Fill>,
     pub mec1_semapohre_busy: Option<crate::dialects::image::Fill>,
@@ -27984,7 +27620,6 @@ pub struct RegCpCpcBusyStat {
 
 /// `rdna2.reg.cp_cpc_busy_stat2`: CP_CPC_BUSY_STAT2.
 #[mlirformat::mlir::op("rdna2.reg.cp_cpc_busy_stat2", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpCpcBusyStat2 {
     pub mes_load_busy: Option<crate::dialects::image::Fill>,
     pub mes_mutex_busy: Option<crate::dialects::image::Fill>,
@@ -27999,35 +27634,30 @@ pub struct RegCpCpcBusyStat2 {
 
 /// `rdna2.reg.cp_cpc_grbm_free_count`: CP_CPC_GRBM_FREE_COUNT.
 #[mlirformat::mlir::op("rdna2.reg.cp_cpc_grbm_free_count", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpCpcGrbmFreeCount {
     pub free_count: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_cpc_halt_hyst_count`: CP_CPC_HALT_HYST_COUNT.
 #[mlirformat::mlir::op("rdna2.reg.cp_cpc_halt_hyst_count", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpCpcHaltHystCount {
     pub count: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_cpc_priv_violation_addr`: CP_CPC_PRIV_VIOLATION_ADDR.
 #[mlirformat::mlir::op("rdna2.reg.cp_cpc_priv_violation_addr", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpCpcPrivViolationAddr {
     pub priv_violation_addr: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_cpc_scratch_data`: CP_CPC_SCRATCH_DATA.
 #[mlirformat::mlir::op("rdna2.reg.cp_cpc_scratch_data", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpCpcScratchData {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_cpc_scratch_index`: CP_CPC_SCRATCH_INDEX.
 #[mlirformat::mlir::op("rdna2.reg.cp_cpc_scratch_index", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpCpcScratchIndex {
     pub scratch_index: Option<crate::dialects::image::Fill>,
     pub scratch_index_64bit_mode: Option<crate::dialects::image::Fill>,
@@ -28035,7 +27665,6 @@ pub struct RegCpCpcScratchIndex {
 
 /// `rdna2.reg.cp_cpc_stalled_stat1`: CP_CPC_STALLED_STAT1.
 #[mlirformat::mlir::op("rdna2.reg.cp_cpc_stalled_stat1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpCpcStalledStat1 {
     pub rciu_tx_free_stall: Option<crate::dialects::image::Fill>,
     pub rciu_priv_violation: Option<crate::dialects::image::Fill>,
@@ -28056,7 +27685,6 @@ pub struct RegCpCpcStalledStat1 {
 
 /// `rdna2.reg.cp_cpc_status`: CP_CPC_STATUS.
 #[mlirformat::mlir::op("rdna2.reg.cp_cpc_status", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpCpcStatus {
     pub mec1_busy: Option<crate::dialects::image::Fill>,
     pub mec2_busy: Option<crate::dialects::image::Fill>,
@@ -28083,7 +27711,6 @@ pub struct RegCpCpcStatus {
 
 /// `rdna2.reg.cp_cpf_busy_stat`: CP_CPF_BUSY_STAT.
 #[mlirformat::mlir::op("rdna2.reg.cp_cpf_busy_stat", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpCpfBusyStat {
     pub reg_bus_fifo_busy: Option<crate::dialects::image::Fill>,
     pub csf_ring_busy: Option<crate::dialects::image::Fill>,
@@ -28121,7 +27748,6 @@ pub struct RegCpCpfBusyStat {
 
 /// `rdna2.reg.cp_cpf_busy_stat2`: CP_CPF_BUSY_STAT2.
 #[mlirformat::mlir::op("rdna2.reg.cp_cpf_busy_stat2", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpCpfBusyStat2 {
     pub mes_hqd_dispatch_busy: Option<crate::dialects::image::Fill>,
     pub mes_hqd_dma_offload_busy: Option<crate::dialects::image::Fill>,
@@ -28136,14 +27762,12 @@ pub struct RegCpCpfBusyStat2 {
 
 /// `rdna2.reg.cp_cpf_grbm_free_count`: CP_CPF_GRBM_FREE_COUNT.
 #[mlirformat::mlir::op("rdna2.reg.cp_cpf_grbm_free_count", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpCpfGrbmFreeCount {
     pub free_count: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_cpf_stalled_stat1`: CP_CPF_STALLED_STAT1.
 #[mlirformat::mlir::op("rdna2.reg.cp_cpf_stalled_stat1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpCpfStalledStat1 {
     pub ring_fetching_data: Option<crate::dialects::image::Fill>,
     pub indr1_fetching_data: Option<crate::dialects::image::Fill>,
@@ -28162,7 +27786,6 @@ pub struct RegCpCpfStalledStat1 {
 
 /// `rdna2.reg.cp_cpf_status`: CP_CPF_STATUS.
 #[mlirformat::mlir::op("rdna2.reg.cp_cpf_status", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpCpfStatus {
     pub post_wptr_gfx_busy: Option<crate::dialects::image::Fill>,
     pub csf_busy: Option<crate::dialects::image::Fill>,
@@ -28196,49 +27819,42 @@ pub struct RegCpCpfStatus {
 
 /// `rdna2.reg.cp_db_base_hi`: CP_DB_BASE_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_db_base_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpDbBaseHi {
     pub db_base_hi: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_db_base_lo`: CP_DB_BASE_LO.
 #[mlirformat::mlir::op("rdna2.reg.cp_db_base_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpDbBaseLo {
     pub db_base_lo: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_db_bufsz`: CP_DB_BUFSZ.
 #[mlirformat::mlir::op("rdna2.reg.cp_db_bufsz", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpDbBufsz {
     pub db_bufsz: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_db_cmd_bufsz`: CP_DB_CMD_BUFSZ.
 #[mlirformat::mlir::op("rdna2.reg.cp_db_cmd_bufsz", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpDbCmdBufsz {
     pub db_cmd_reqsz: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_dispatch_indr_addr`: CP_DISPATCH_INDR_ADDR.
 #[mlirformat::mlir::op("rdna2.reg.cp_dispatch_indr_addr", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpDispatchIndrAddr {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_dispatch_indr_addr_hi`: CP_DISPATCH_INDR_ADDR_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_dispatch_indr_addr_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpDispatchIndrAddrHi {
     pub addr_hi: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_dma_cntl`: CP_DMA_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.cp_dma_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpDmaCntl {
     pub utcl1_fault_control: Option<crate::dialects::image::Fill>,
     pub watch_control: Option<crate::dialects::image::Fill>,
@@ -28251,7 +27867,6 @@ pub struct RegCpDmaCntl {
 
 /// `rdna2.reg.cp_dma_me_cmd_addr_hi`: CP_DMA_ME_CMD_ADDR_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_dma_me_cmd_addr_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpDmaMeCmdAddrHi {
     pub addr_hi: Option<crate::dialects::image::Fill>,
     pub rsvd: Option<crate::dialects::image::Fill>,
@@ -28259,7 +27874,6 @@ pub struct RegCpDmaMeCmdAddrHi {
 
 /// `rdna2.reg.cp_dma_me_cmd_addr_lo`: CP_DMA_ME_CMD_ADDR_LO.
 #[mlirformat::mlir::op("rdna2.reg.cp_dma_me_cmd_addr_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpDmaMeCmdAddrLo {
     pub rsvd: Option<crate::dialects::image::Fill>,
     pub addr_lo: Option<crate::dialects::image::Fill>,
@@ -28267,7 +27881,6 @@ pub struct RegCpDmaMeCmdAddrLo {
 
 /// `rdna2.reg.cp_dma_me_command`: CP_DMA_ME_COMMAND.
 #[mlirformat::mlir::op("rdna2.reg.cp_dma_me_command", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpDmaMeCommand {
     pub byte_count: Option<crate::dialects::image::Fill>,
     pub sas: Option<crate::dialects::image::Fill>,
@@ -28280,7 +27893,6 @@ pub struct RegCpDmaMeCommand {
 
 /// `rdna2.reg.cp_dma_me_control`: CP_DMA_ME_CONTROL.
 #[mlirformat::mlir::op("rdna2.reg.cp_dma_me_control", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpDmaMeControl {
     pub memlog_clear: Option<crate::dialects::image::Fill>,
     pub src_cache_policy: Option<crate::dialects::image::Fill>,
@@ -28293,35 +27905,30 @@ pub struct RegCpDmaMeControl {
 
 /// `rdna2.reg.cp_dma_me_dst_addr`: CP_DMA_ME_DST_ADDR.
 #[mlirformat::mlir::op("rdna2.reg.cp_dma_me_dst_addr", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpDmaMeDstAddr {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_dma_me_dst_addr_hi`: CP_DMA_ME_DST_ADDR_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_dma_me_dst_addr_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpDmaMeDstAddrHi {
     pub dst_addr_hi: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_dma_me_src_addr`: CP_DMA_ME_SRC_ADDR.
 #[mlirformat::mlir::op("rdna2.reg.cp_dma_me_src_addr", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpDmaMeSrcAddr {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_dma_me_src_addr_hi`: CP_DMA_ME_SRC_ADDR_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_dma_me_src_addr_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpDmaMeSrcAddrHi {
     pub src_addr_hi: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_dma_pfp_cmd_addr_hi`: CP_DMA_PFP_CMD_ADDR_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_dma_pfp_cmd_addr_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpDmaPfpCmdAddrHi {
     pub addr_hi: Option<crate::dialects::image::Fill>,
     pub rsvd: Option<crate::dialects::image::Fill>,
@@ -28329,7 +27936,6 @@ pub struct RegCpDmaPfpCmdAddrHi {
 
 /// `rdna2.reg.cp_dma_pfp_cmd_addr_lo`: CP_DMA_PFP_CMD_ADDR_LO.
 #[mlirformat::mlir::op("rdna2.reg.cp_dma_pfp_cmd_addr_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpDmaPfpCmdAddrLo {
     pub rsvd: Option<crate::dialects::image::Fill>,
     pub addr_lo: Option<crate::dialects::image::Fill>,
@@ -28337,7 +27943,6 @@ pub struct RegCpDmaPfpCmdAddrLo {
 
 /// `rdna2.reg.cp_dma_pfp_command`: CP_DMA_PFP_COMMAND.
 #[mlirformat::mlir::op("rdna2.reg.cp_dma_pfp_command", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpDmaPfpCommand {
     pub byte_count: Option<crate::dialects::image::Fill>,
     pub sas: Option<crate::dialects::image::Fill>,
@@ -28350,7 +27955,6 @@ pub struct RegCpDmaPfpCommand {
 
 /// `rdna2.reg.cp_dma_pfp_control`: CP_DMA_PFP_CONTROL.
 #[mlirformat::mlir::op("rdna2.reg.cp_dma_pfp_control", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpDmaPfpControl {
     pub memlog_clear: Option<crate::dialects::image::Fill>,
     pub src_cache_policy: Option<crate::dialects::image::Fill>,
@@ -28363,35 +27967,30 @@ pub struct RegCpDmaPfpControl {
 
 /// `rdna2.reg.cp_dma_pfp_dst_addr`: CP_DMA_PFP_DST_ADDR.
 #[mlirformat::mlir::op("rdna2.reg.cp_dma_pfp_dst_addr", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpDmaPfpDstAddr {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_dma_pfp_dst_addr_hi`: CP_DMA_PFP_DST_ADDR_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_dma_pfp_dst_addr_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpDmaPfpDstAddrHi {
     pub dst_addr_hi: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_dma_pfp_src_addr`: CP_DMA_PFP_SRC_ADDR.
 #[mlirformat::mlir::op("rdna2.reg.cp_dma_pfp_src_addr", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpDmaPfpSrcAddr {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_dma_pfp_src_addr_hi`: CP_DMA_PFP_SRC_ADDR_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_dma_pfp_src_addr_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpDmaPfpSrcAddrHi {
     pub src_addr_hi: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_dma_read_tags`: CP_DMA_READ_TAGS.
 #[mlirformat::mlir::op("rdna2.reg.cp_dma_read_tags", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpDmaReadTags {
     pub dma_read_tag: Option<crate::dialects::image::Fill>,
     pub dma_read_tag_valid: Option<crate::dialects::image::Fill>,
@@ -28399,35 +27998,30 @@ pub struct RegCpDmaReadTags {
 
 /// `rdna2.reg.cp_draw_indx_indr_addr`: CP_DRAW_INDX_INDR_ADDR.
 #[mlirformat::mlir::op("rdna2.reg.cp_draw_indx_indr_addr", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpDrawIndxIndrAddr {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_draw_indx_indr_addr_hi`: CP_DRAW_INDX_INDR_ADDR_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_draw_indx_indr_addr_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpDrawIndxIndrAddrHi {
     pub addr_hi: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_draw_object`: CP_DRAW_OBJECT.
 #[mlirformat::mlir::op("rdna2.reg.cp_draw_object", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpDrawObject {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_draw_object_counter`: CP_DRAW_OBJECT_COUNTER.
 #[mlirformat::mlir::op("rdna2.reg.cp_draw_object_counter", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpDrawObjectCounter {
     pub count: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_draw_window_cntl`: CP_DRAW_WINDOW_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.cp_draw_window_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpDrawWindowCntl {
     pub disable_draw_window_lo_max: Option<crate::dialects::image::Fill>,
     pub disable_draw_window_lo_min: Option<crate::dialects::image::Fill>,
@@ -28437,14 +28031,12 @@ pub struct RegCpDrawWindowCntl {
 
 /// `rdna2.reg.cp_draw_window_hi`: CP_DRAW_WINDOW_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_draw_window_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpDrawWindowHi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_draw_window_lo`: CP_DRAW_WINDOW_LO.
 #[mlirformat::mlir::op("rdna2.reg.cp_draw_window_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpDrawWindowLo {
     pub min: Option<crate::dialects::image::Fill>,
     pub max: Option<crate::dialects::image::Fill>,
@@ -28452,35 +28044,30 @@ pub struct RegCpDrawWindowLo {
 
 /// `rdna2.reg.cp_draw_window_mask_hi`: CP_DRAW_WINDOW_MASK_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_draw_window_mask_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpDrawWindowMaskHi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_eop_done_addr_hi`: CP_EOP_DONE_ADDR_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_eop_done_addr_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpEopDoneAddrHi {
     pub addr_hi: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_eop_done_addr_lo`: CP_EOP_DONE_ADDR_LO.
 #[mlirformat::mlir::op("rdna2.reg.cp_eop_done_addr_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpEopDoneAddrLo {
     pub addr_lo: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_eop_done_cntx_id`: CP_EOP_DONE_CNTX_ID.
 #[mlirformat::mlir::op("rdna2.reg.cp_eop_done_cntx_id", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpEopDoneCntxId {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_eop_done_data_cntl`: CP_EOP_DONE_DATA_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.cp_eop_done_data_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpEopDoneDataCntl {
     pub dst_sel: Option<crate::dialects::image::Fill>,
     pub action_pipe_id: Option<crate::dialects::image::Fill>,
@@ -28491,21 +28078,18 @@ pub struct RegCpEopDoneDataCntl {
 
 /// `rdna2.reg.cp_eop_done_data_hi`: CP_EOP_DONE_DATA_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_eop_done_data_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpEopDoneDataHi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_eop_done_data_lo`: CP_EOP_DONE_DATA_LO.
 #[mlirformat::mlir::op("rdna2.reg.cp_eop_done_data_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpEopDoneDataLo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_eop_done_event_cntl`: CP_EOP_DONE_EVENT_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.cp_eop_done_event_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpEopDoneEventCntl {
     pub gcr_cntl: Option<crate::dialects::image::Fill>,
     pub cache_policy: Option<crate::dialects::image::Fill>,
@@ -28515,168 +28099,144 @@ pub struct RegCpEopDoneEventCntl {
 
 /// `rdna2.reg.cp_eop_last_fence_hi`: CP_EOP_LAST_FENCE_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_eop_last_fence_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpEopLastFenceHi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_eop_last_fence_lo`: CP_EOP_LAST_FENCE_LO.
 #[mlirformat::mlir::op("rdna2.reg.cp_eop_last_fence_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpEopLastFenceLo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_gds_atomic0_preop_hi`: CP_GDS_ATOMIC0_PREOP_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_gds_atomic0_preop_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpGdsAtomic0PreopHi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_gds_atomic0_preop_lo`: CP_GDS_ATOMIC0_PREOP_LO.
 #[mlirformat::mlir::op("rdna2.reg.cp_gds_atomic0_preop_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpGdsAtomic0PreopLo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_gds_atomic1_preop_hi`: CP_GDS_ATOMIC1_PREOP_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_gds_atomic1_preop_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpGdsAtomic1PreopHi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_gds_atomic1_preop_lo`: CP_GDS_ATOMIC1_PREOP_LO.
 #[mlirformat::mlir::op("rdna2.reg.cp_gds_atomic1_preop_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpGdsAtomic1PreopLo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_gds_bkup_addr`: CP_GDS_BKUP_ADDR.
 #[mlirformat::mlir::op("rdna2.reg.cp_gds_bkup_addr", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpGdsBkupAddr {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_gds_bkup_addr_hi`: CP_GDS_BKUP_ADDR_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_gds_bkup_addr_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpGdsBkupAddrHi {
     pub addr_hi: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_ib1_base_hi`: CP_IB1_BASE_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_ib1_base_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpIb1BaseHi {
     pub ib1_base_hi: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_ib1_base_lo`: CP_IB1_BASE_LO.
 #[mlirformat::mlir::op("rdna2.reg.cp_ib1_base_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpIb1BaseLo {
     pub ib1_base_lo: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_ib1_bufsz`: CP_IB1_BUFSZ.
 #[mlirformat::mlir::op("rdna2.reg.cp_ib1_bufsz", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpIb1Bufsz {
     pub ib1_bufsz: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_ib2_base_hi`: CP_IB2_BASE_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_ib2_base_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpIb2BaseHi {
     pub ib2_base_hi: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_ib2_base_lo`: CP_IB2_BASE_LO.
 #[mlirformat::mlir::op("rdna2.reg.cp_ib2_base_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpIb2BaseLo {
     pub ib2_base_lo: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_ib2_bufsz`: CP_IB2_BUFSZ.
 #[mlirformat::mlir::op("rdna2.reg.cp_ib2_bufsz", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpIb2Bufsz {
     pub ib2_bufsz: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_ib2_cmd_bufsz`: CP_IB2_CMD_BUFSZ.
 #[mlirformat::mlir::op("rdna2.reg.cp_ib2_cmd_bufsz", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpIb2CmdBufsz {
     pub ib2_cmd_reqsz: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_ib2_offset`: CP_IB2_OFFSET.
 #[mlirformat::mlir::op("rdna2.reg.cp_ib2_offset", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpIb2Offset {
     pub ib2_offset: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_ib2_preamble_begin`: CP_IB2_PREAMBLE_BEGIN.
 #[mlirformat::mlir::op("rdna2.reg.cp_ib2_preamble_begin", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpIb2PreambleBegin {
     pub ib2_preamble_begin: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_ib2_preamble_end`: CP_IB2_PREAMBLE_END.
 #[mlirformat::mlir::op("rdna2.reg.cp_ib2_preamble_end", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpIb2PreambleEnd {
     pub ib2_preamble_end: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_index_base_addr`: CP_INDEX_BASE_ADDR.
 #[mlirformat::mlir::op("rdna2.reg.cp_index_base_addr", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpIndexBaseAddr {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_index_base_addr_hi`: CP_INDEX_BASE_ADDR_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_index_base_addr_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpIndexBaseAddrHi {
     pub addr_hi: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_index_type`: CP_INDEX_TYPE.
 #[mlirformat::mlir::op("rdna2.reg.cp_index_type", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpIndexType {
     pub index_type: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_me_coher_base`: CP_ME_COHER_BASE.
 #[mlirformat::mlir::op("rdna2.reg.cp_me_coher_base", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpMeCoherBase {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_me_coher_base_hi`: CP_ME_COHER_BASE_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_me_coher_base_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpMeCoherBaseHi {
     pub coher_base_hi_256b: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_me_coher_cntl`: CP_ME_COHER_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.cp_me_coher_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpMeCoherCntl {
     pub dest_base_0_ena: Option<crate::dialects::image::Fill>,
     pub dest_base_1_ena: Option<crate::dialects::image::Fill>,
@@ -28695,21 +28255,18 @@ pub struct RegCpMeCoherCntl {
 
 /// `rdna2.reg.cp_me_coher_size`: CP_ME_COHER_SIZE.
 #[mlirformat::mlir::op("rdna2.reg.cp_me_coher_size", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpMeCoherSize {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_me_coher_size_hi`: CP_ME_COHER_SIZE_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_me_coher_size_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpMeCoherSizeHi {
     pub coher_size_hi_256b: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_me_coher_status`: CP_ME_COHER_STATUS.
 #[mlirformat::mlir::op("rdna2.reg.cp_me_coher_status", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpMeCoherStatus {
     pub matching_gfx_cntx: Option<crate::dialects::image::Fill>,
     pub status: Option<crate::dialects::image::Fill>,
@@ -28717,7 +28274,6 @@ pub struct RegCpMeCoherStatus {
 
 /// `rdna2.reg.cp_me_mc_raddr_hi`: CP_ME_MC_RADDR_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_me_mc_raddr_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpMeMcRaddrHi {
     pub me_mc_raddr_hi: Option<crate::dialects::image::Fill>,
     pub cache_policy: Option<crate::dialects::image::Fill>,
@@ -28725,14 +28281,12 @@ pub struct RegCpMeMcRaddrHi {
 
 /// `rdna2.reg.cp_me_mc_raddr_lo`: CP_ME_MC_RADDR_LO.
 #[mlirformat::mlir::op("rdna2.reg.cp_me_mc_raddr_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpMeMcRaddrLo {
     pub me_mc_raddr_lo: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_me_mc_waddr_hi`: CP_ME_MC_WADDR_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_me_mc_waddr_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpMeMcWaddrHi {
     pub me_mc_waddr_hi: Option<crate::dialects::image::Fill>,
     pub cache_policy: Option<crate::dialects::image::Fill>,
@@ -28740,168 +28294,144 @@ pub struct RegCpMeMcWaddrHi {
 
 /// `rdna2.reg.cp_me_mc_waddr_lo`: CP_ME_MC_WADDR_LO.
 #[mlirformat::mlir::op("rdna2.reg.cp_me_mc_waddr_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpMeMcWaddrLo {
     pub me_mc_waddr_lo: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_me_mc_wdata_hi`: CP_ME_MC_WDATA_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_me_mc_wdata_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpMeMcWdataHi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_me_mc_wdata_lo`: CP_ME_MC_WDATA_LO.
 #[mlirformat::mlir::op("rdna2.reg.cp_me_mc_wdata_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpMeMcWdataLo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_num_prim_needed_count0_hi`: CP_NUM_PRIM_NEEDED_COUNT0_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_num_prim_needed_count0_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpNumPrimNeededCount0Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_num_prim_needed_count0_lo`: CP_NUM_PRIM_NEEDED_COUNT0_LO.
 #[mlirformat::mlir::op("rdna2.reg.cp_num_prim_needed_count0_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpNumPrimNeededCount0Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_num_prim_needed_count1_hi`: CP_NUM_PRIM_NEEDED_COUNT1_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_num_prim_needed_count1_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpNumPrimNeededCount1Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_num_prim_needed_count1_lo`: CP_NUM_PRIM_NEEDED_COUNT1_LO.
 #[mlirformat::mlir::op("rdna2.reg.cp_num_prim_needed_count1_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpNumPrimNeededCount1Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_num_prim_needed_count2_hi`: CP_NUM_PRIM_NEEDED_COUNT2_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_num_prim_needed_count2_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpNumPrimNeededCount2Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_num_prim_needed_count2_lo`: CP_NUM_PRIM_NEEDED_COUNT2_LO.
 #[mlirformat::mlir::op("rdna2.reg.cp_num_prim_needed_count2_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpNumPrimNeededCount2Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_num_prim_needed_count3_hi`: CP_NUM_PRIM_NEEDED_COUNT3_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_num_prim_needed_count3_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpNumPrimNeededCount3Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_num_prim_needed_count3_lo`: CP_NUM_PRIM_NEEDED_COUNT3_LO.
 #[mlirformat::mlir::op("rdna2.reg.cp_num_prim_needed_count3_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpNumPrimNeededCount3Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_num_prim_written_count0_hi`: CP_NUM_PRIM_WRITTEN_COUNT0_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_num_prim_written_count0_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpNumPrimWrittenCount0Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_num_prim_written_count0_lo`: CP_NUM_PRIM_WRITTEN_COUNT0_LO.
 #[mlirformat::mlir::op("rdna2.reg.cp_num_prim_written_count0_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpNumPrimWrittenCount0Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_num_prim_written_count1_hi`: CP_NUM_PRIM_WRITTEN_COUNT1_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_num_prim_written_count1_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpNumPrimWrittenCount1Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_num_prim_written_count1_lo`: CP_NUM_PRIM_WRITTEN_COUNT1_LO.
 #[mlirformat::mlir::op("rdna2.reg.cp_num_prim_written_count1_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpNumPrimWrittenCount1Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_num_prim_written_count2_hi`: CP_NUM_PRIM_WRITTEN_COUNT2_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_num_prim_written_count2_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpNumPrimWrittenCount2Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_num_prim_written_count2_lo`: CP_NUM_PRIM_WRITTEN_COUNT2_LO.
 #[mlirformat::mlir::op("rdna2.reg.cp_num_prim_written_count2_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpNumPrimWrittenCount2Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_num_prim_written_count3_hi`: CP_NUM_PRIM_WRITTEN_COUNT3_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_num_prim_written_count3_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpNumPrimWrittenCount3Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_num_prim_written_count3_lo`: CP_NUM_PRIM_WRITTEN_COUNT3_LO.
 #[mlirformat::mlir::op("rdna2.reg.cp_num_prim_written_count3_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpNumPrimWrittenCount3Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_pa_cinvoc_count_hi`: CP_PA_CINVOC_COUNT_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_pa_cinvoc_count_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpPaCinvocCountHi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_pa_cinvoc_count_lo`: CP_PA_CINVOC_COUNT_LO.
 #[mlirformat::mlir::op("rdna2.reg.cp_pa_cinvoc_count_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpPaCinvocCountLo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_pa_cprim_count_hi`: CP_PA_CPRIM_COUNT_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_pa_cprim_count_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpPaCprimCountHi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_pa_cprim_count_lo`: CP_PA_CPRIM_COUNT_LO.
 #[mlirformat::mlir::op("rdna2.reg.cp_pa_cprim_count_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpPaCprimCountLo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_perfmon_cntl`: CP_PERFMON_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.cp_perfmon_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpPerfmonCntl {
     pub perfmon_state: Option<crate::dialects::image::Fill>,
     pub spm_perfmon_state: Option<crate::dialects::image::Fill>,
@@ -28911,70 +28441,60 @@ pub struct RegCpPerfmonCntl {
 
 /// `rdna2.reg.cp_perfmon_cntx_cntl`: CP_PERFMON_CNTX_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.cp_perfmon_cntx_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpPerfmonCntxCntl {
     pub perfmon_enable: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_pfp_atomic_preop_hi`: CP_PFP_ATOMIC_PREOP_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_pfp_atomic_preop_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpPfpAtomicPreopHi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_pfp_atomic_preop_lo`: CP_PFP_ATOMIC_PREOP_LO.
 #[mlirformat::mlir::op("rdna2.reg.cp_pfp_atomic_preop_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpPfpAtomicPreopLo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_pfp_completion_status`: CP_PFP_COMPLETION_STATUS.
 #[mlirformat::mlir::op("rdna2.reg.cp_pfp_completion_status", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpPfpCompletionStatus {
     pub status: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_pfp_gds_atomic0_preop_hi`: CP_PFP_GDS_ATOMIC0_PREOP_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_pfp_gds_atomic0_preop_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpPfpGdsAtomic0PreopHi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_pfp_gds_atomic0_preop_lo`: CP_PFP_GDS_ATOMIC0_PREOP_LO.
 #[mlirformat::mlir::op("rdna2.reg.cp_pfp_gds_atomic0_preop_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpPfpGdsAtomic0PreopLo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_pfp_gds_atomic1_preop_hi`: CP_PFP_GDS_ATOMIC1_PREOP_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_pfp_gds_atomic1_preop_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpPfpGdsAtomic1PreopHi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_pfp_gds_atomic1_preop_lo`: CP_PFP_GDS_ATOMIC1_PREOP_LO.
 #[mlirformat::mlir::op("rdna2.reg.cp_pfp_gds_atomic1_preop_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpPfpGdsAtomic1PreopLo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_pfp_ib_control`: CP_PFP_IB_CONTROL.
 #[mlirformat::mlir::op("rdna2.reg.cp_pfp_ib_control", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpPfpIbControl {
     pub ib_en: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_pfp_load_control`: CP_PFP_LOAD_CONTROL.
 #[mlirformat::mlir::op("rdna2.reg.cp_pfp_load_control", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpPfpLoadControl {
     pub config_reg_en: Option<crate::dialects::image::Fill>,
     pub cntx_reg_en: Option<crate::dialects::image::Fill>,
@@ -28985,63 +28505,54 @@ pub struct RegCpPfpLoadControl {
 
 /// `rdna2.reg.cp_pfp_metadata_base_addr`: CP_PFP_METADATA_BASE_ADDR.
 #[mlirformat::mlir::op("rdna2.reg.cp_pfp_metadata_base_addr", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpPfpMetadataBaseAddr {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_pfp_metadata_base_addr_hi`: CP_PFP_METADATA_BASE_ADDR_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_pfp_metadata_base_addr_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpPfpMetadataBaseAddrHi {
     pub addr_hi: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_pipe_stats_addr_hi`: CP_PIPE_STATS_ADDR_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_pipe_stats_addr_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpPipeStatsAddrHi {
     pub pipe_stats_addr_hi: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_pipe_stats_addr_lo`: CP_PIPE_STATS_ADDR_LO.
 #[mlirformat::mlir::op("rdna2.reg.cp_pipe_stats_addr_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpPipeStatsAddrLo {
     pub pipe_stats_addr_lo: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_pipe_stats_control`: CP_PIPE_STATS_CONTROL.
 #[mlirformat::mlir::op("rdna2.reg.cp_pipe_stats_control", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpPipeStatsControl {
     pub cache_policy: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_pipeid`: CP_PIPEID.
 #[mlirformat::mlir::op("rdna2.reg.cp_pipeid", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpPipeid {
     pub pipe_id: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_pred_not_visible`: CP_PRED_NOT_VISIBLE.
 #[mlirformat::mlir::op("rdna2.reg.cp_pred_not_visible", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpPredNotVisible {
     pub not_visible: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_rb_offset`: CP_RB_OFFSET.
 #[mlirformat::mlir::op("rdna2.reg.cp_rb_offset", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpRbOffset {
     pub rb_offset: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_sample_status`: CP_SAMPLE_STATUS.
 #[mlirformat::mlir::op("rdna2.reg.cp_sample_status", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpSampleStatus {
     pub z_pass_acitve: Option<crate::dialects::image::Fill>,
     pub streamout_active: Option<crate::dialects::image::Fill>,
@@ -29055,42 +28566,36 @@ pub struct RegCpSampleStatus {
 
 /// `rdna2.reg.cp_sc_psinvoc_count0_hi`: CP_SC_PSINVOC_COUNT0_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_sc_psinvoc_count0_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpScPsinvocCount0Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_sc_psinvoc_count0_lo`: CP_SC_PSINVOC_COUNT0_LO.
 #[mlirformat::mlir::op("rdna2.reg.cp_sc_psinvoc_count0_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpScPsinvocCount0Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_sc_psinvoc_count1_hi`: CP_SC_PSINVOC_COUNT1_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_sc_psinvoc_count1_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpScPsinvocCount1Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_sc_psinvoc_count1_lo`: CP_SC_PSINVOC_COUNT1_LO.
 #[mlirformat::mlir::op("rdna2.reg.cp_sc_psinvoc_count1_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpScPsinvocCount1Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_scratch_data`: CP_SCRATCH_DATA.
 #[mlirformat::mlir::op("rdna2.reg.cp_scratch_data", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpScratchData {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_scratch_index`: CP_SCRATCH_INDEX.
 #[mlirformat::mlir::op("rdna2.reg.cp_scratch_index", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpScratchIndex {
     pub scratch_index: Option<crate::dialects::image::Fill>,
     pub scratch_index_64bit_mode: Option<crate::dialects::image::Fill>,
@@ -29098,14 +28603,12 @@ pub struct RegCpScratchIndex {
 
 /// `rdna2.reg.cp_sem_wait_timer`: CP_SEM_WAIT_TIMER.
 #[mlirformat::mlir::op("rdna2.reg.cp_sem_wait_timer", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpSemWaitTimer {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_sig_sem_addr_hi`: CP_SIG_SEM_ADDR_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_sig_sem_addr_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpSigSemAddrHi {
     pub sem_addr_hi: Option<crate::dialects::image::Fill>,
     pub sem_use_mailbox: Option<crate::dialects::image::Fill>,
@@ -29116,7 +28619,6 @@ pub struct RegCpSigSemAddrHi {
 
 /// `rdna2.reg.cp_sig_sem_addr_lo`: CP_SIG_SEM_ADDR_LO.
 #[mlirformat::mlir::op("rdna2.reg.cp_sig_sem_addr_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpSigSemAddrLo {
     pub sem_priv: Option<crate::dialects::image::Fill>,
     pub sem_addr_lo: Option<crate::dialects::image::Fill>,
@@ -29124,189 +28626,162 @@ pub struct RegCpSigSemAddrLo {
 
 /// `rdna2.reg.cp_st_base_hi`: CP_ST_BASE_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_st_base_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpStBaseHi {
     pub st_base_hi: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_st_base_lo`: CP_ST_BASE_LO.
 #[mlirformat::mlir::op("rdna2.reg.cp_st_base_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpStBaseLo {
     pub st_base_lo: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_st_bufsz`: CP_ST_BUFSZ.
 #[mlirformat::mlir::op("rdna2.reg.cp_st_bufsz", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpStBufsz {
     pub st_bufsz: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_st_cmd_bufsz`: CP_ST_CMD_BUFSZ.
 #[mlirformat::mlir::op("rdna2.reg.cp_st_cmd_bufsz", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpStCmdBufsz {
     pub st_cmd_reqsz: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_stream_out_addr_hi`: CP_STREAM_OUT_ADDR_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_stream_out_addr_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpStreamOutAddrHi {
     pub stream_out_addr_hi: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_stream_out_addr_lo`: CP_STREAM_OUT_ADDR_LO.
 #[mlirformat::mlir::op("rdna2.reg.cp_stream_out_addr_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpStreamOutAddrLo {
     pub stream_out_addr_lo: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_stream_out_control`: CP_STREAM_OUT_CONTROL.
 #[mlirformat::mlir::op("rdna2.reg.cp_stream_out_control", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpStreamOutControl {
     pub cache_policy: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_strmout_cntl`: CP_STRMOUT_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.cp_strmout_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpStrmoutCntl {
     pub offset_update_done: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_vgt_csinvoc_count_hi`: CP_VGT_CSINVOC_COUNT_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_vgt_csinvoc_count_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpVgtCsinvocCountHi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_vgt_csinvoc_count_lo`: CP_VGT_CSINVOC_COUNT_LO.
 #[mlirformat::mlir::op("rdna2.reg.cp_vgt_csinvoc_count_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpVgtCsinvocCountLo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_vgt_dsinvoc_count_hi`: CP_VGT_DSINVOC_COUNT_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_vgt_dsinvoc_count_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpVgtDsinvocCountHi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_vgt_dsinvoc_count_lo`: CP_VGT_DSINVOC_COUNT_LO.
 #[mlirformat::mlir::op("rdna2.reg.cp_vgt_dsinvoc_count_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpVgtDsinvocCountLo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_vgt_gsinvoc_count_hi`: CP_VGT_GSINVOC_COUNT_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_vgt_gsinvoc_count_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpVgtGsinvocCountHi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_vgt_gsinvoc_count_lo`: CP_VGT_GSINVOC_COUNT_LO.
 #[mlirformat::mlir::op("rdna2.reg.cp_vgt_gsinvoc_count_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpVgtGsinvocCountLo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_vgt_gsprim_count_hi`: CP_VGT_GSPRIM_COUNT_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_vgt_gsprim_count_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpVgtGsprimCountHi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_vgt_gsprim_count_lo`: CP_VGT_GSPRIM_COUNT_LO.
 #[mlirformat::mlir::op("rdna2.reg.cp_vgt_gsprim_count_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpVgtGsprimCountLo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_vgt_hsinvoc_count_hi`: CP_VGT_HSINVOC_COUNT_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_vgt_hsinvoc_count_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpVgtHsinvocCountHi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_vgt_hsinvoc_count_lo`: CP_VGT_HSINVOC_COUNT_LO.
 #[mlirformat::mlir::op("rdna2.reg.cp_vgt_hsinvoc_count_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpVgtHsinvocCountLo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_vgt_iaprim_count_hi`: CP_VGT_IAPRIM_COUNT_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_vgt_iaprim_count_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpVgtIaprimCountHi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_vgt_iaprim_count_lo`: CP_VGT_IAPRIM_COUNT_LO.
 #[mlirformat::mlir::op("rdna2.reg.cp_vgt_iaprim_count_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpVgtIaprimCountLo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_vgt_iavert_count_hi`: CP_VGT_IAVERT_COUNT_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_vgt_iavert_count_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpVgtIavertCountHi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_vgt_iavert_count_lo`: CP_VGT_IAVERT_COUNT_LO.
 #[mlirformat::mlir::op("rdna2.reg.cp_vgt_iavert_count_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpVgtIavertCountLo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_vgt_vsinvoc_count_hi`: CP_VGT_VSINVOC_COUNT_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_vgt_vsinvoc_count_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpVgtVsinvocCountHi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_vgt_vsinvoc_count_lo`: CP_VGT_VSINVOC_COUNT_LO.
 #[mlirformat::mlir::op("rdna2.reg.cp_vgt_vsinvoc_count_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpVgtVsinvocCountLo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_vmid`: CP_VMID.
 #[mlirformat::mlir::op("rdna2.reg.cp_vmid", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpVmid {
     pub vmid: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_wait_reg_mem_timeout`: CP_WAIT_REG_MEM_TIMEOUT.
 #[mlirformat::mlir::op("rdna2.reg.cp_wait_reg_mem_timeout", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpWaitRegMemTimeout {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cp_wait_sem_addr_hi`: CP_WAIT_SEM_ADDR_HI.
 #[mlirformat::mlir::op("rdna2.reg.cp_wait_sem_addr_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpWaitSemAddrHi {
     pub sem_addr_hi: Option<crate::dialects::image::Fill>,
     pub sem_use_mailbox: Option<crate::dialects::image::Fill>,
@@ -29317,7 +28792,6 @@ pub struct RegCpWaitSemAddrHi {
 
 /// `rdna2.reg.cp_wait_sem_addr_lo`: CP_WAIT_SEM_ADDR_LO.
 #[mlirformat::mlir::op("rdna2.reg.cp_wait_sem_addr_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpWaitSemAddrLo {
     pub sem_priv: Option<crate::dialects::image::Fill>,
     pub sem_addr_lo: Option<crate::dialects::image::Fill>,
@@ -29325,14 +28799,12 @@ pub struct RegCpWaitSemAddrLo {
 
 /// `rdna2.reg.cpc_latency_stats_data`: CPC_LATENCY_STATS_DATA.
 #[mlirformat::mlir::op("rdna2.reg.cpc_latency_stats_data", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpcLatencyStatsData {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cpc_latency_stats_select`: CPC_LATENCY_STATS_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.cpc_latency_stats_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpcLatencyStatsSelect {
     pub index: Option<crate::dialects::image::Fill>,
     pub clear: Option<crate::dialects::image::Fill>,
@@ -29341,21 +28813,18 @@ pub struct RegCpcLatencyStatsSelect {
 
 /// `rdna2.reg.cpc_perfcounter0_hi`: CPC_PERFCOUNTER0_HI.
 #[mlirformat::mlir::op("rdna2.reg.cpc_perfcounter0_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpcPerfcounter0Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cpc_perfcounter0_lo`: CPC_PERFCOUNTER0_LO.
 #[mlirformat::mlir::op("rdna2.reg.cpc_perfcounter0_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpcPerfcounter0Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cpc_perfcounter0_select`: CPC_PERFCOUNTER0_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.cpc_perfcounter0_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpcPerfcounter0Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -29366,7 +28835,6 @@ pub struct RegCpcPerfcounter0Select {
 
 /// `rdna2.reg.cpc_perfcounter0_select1`: CPC_PERFCOUNTER0_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.cpc_perfcounter0_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpcPerfcounter0Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -29376,21 +28844,18 @@ pub struct RegCpcPerfcounter0Select1 {
 
 /// `rdna2.reg.cpc_perfcounter1_hi`: CPC_PERFCOUNTER1_HI.
 #[mlirformat::mlir::op("rdna2.reg.cpc_perfcounter1_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpcPerfcounter1Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cpc_perfcounter1_lo`: CPC_PERFCOUNTER1_LO.
 #[mlirformat::mlir::op("rdna2.reg.cpc_perfcounter1_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpcPerfcounter1Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cpc_perfcounter1_select`: CPC_PERFCOUNTER1_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.cpc_perfcounter1_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpcPerfcounter1Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -29401,14 +28866,12 @@ pub struct RegCpcPerfcounter1Select {
 
 /// `rdna2.reg.cpf_latency_stats_data`: CPF_LATENCY_STATS_DATA.
 #[mlirformat::mlir::op("rdna2.reg.cpf_latency_stats_data", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpfLatencyStatsData {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cpf_latency_stats_select`: CPF_LATENCY_STATS_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.cpf_latency_stats_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpfLatencyStatsSelect {
     pub index: Option<crate::dialects::image::Fill>,
     pub clear: Option<crate::dialects::image::Fill>,
@@ -29417,21 +28880,18 @@ pub struct RegCpfLatencyStatsSelect {
 
 /// `rdna2.reg.cpf_perfcounter0_hi`: CPF_PERFCOUNTER0_HI.
 #[mlirformat::mlir::op("rdna2.reg.cpf_perfcounter0_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpfPerfcounter0Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cpf_perfcounter0_lo`: CPF_PERFCOUNTER0_LO.
 #[mlirformat::mlir::op("rdna2.reg.cpf_perfcounter0_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpfPerfcounter0Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cpf_perfcounter0_select`: CPF_PERFCOUNTER0_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.cpf_perfcounter0_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpfPerfcounter0Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -29442,7 +28902,6 @@ pub struct RegCpfPerfcounter0Select {
 
 /// `rdna2.reg.cpf_perfcounter0_select1`: CPF_PERFCOUNTER0_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.cpf_perfcounter0_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpfPerfcounter0Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -29452,21 +28911,18 @@ pub struct RegCpfPerfcounter0Select1 {
 
 /// `rdna2.reg.cpf_perfcounter1_hi`: CPF_PERFCOUNTER1_HI.
 #[mlirformat::mlir::op("rdna2.reg.cpf_perfcounter1_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpfPerfcounter1Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cpf_perfcounter1_lo`: CPF_PERFCOUNTER1_LO.
 #[mlirformat::mlir::op("rdna2.reg.cpf_perfcounter1_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpfPerfcounter1Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cpf_perfcounter1_select`: CPF_PERFCOUNTER1_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.cpf_perfcounter1_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpfPerfcounter1Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -29477,7 +28933,6 @@ pub struct RegCpfPerfcounter1Select {
 
 /// `rdna2.reg.cpf_tc_perf_counter_window_select`: CPF_TC_PERF_COUNTER_WINDOW_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.cpf_tc_perf_counter_window_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpfTcPerfCounterWindowSelect {
     pub index: Option<crate::dialects::image::Fill>,
     pub always: Option<crate::dialects::image::Fill>,
@@ -29486,14 +28941,12 @@ pub struct RegCpfTcPerfCounterWindowSelect {
 
 /// `rdna2.reg.cpg_latency_stats_data`: CPG_LATENCY_STATS_DATA.
 #[mlirformat::mlir::op("rdna2.reg.cpg_latency_stats_data", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpgLatencyStatsData {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cpg_latency_stats_select`: CPG_LATENCY_STATS_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.cpg_latency_stats_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpgLatencyStatsSelect {
     pub index: Option<crate::dialects::image::Fill>,
     pub clear: Option<crate::dialects::image::Fill>,
@@ -29502,21 +28955,18 @@ pub struct RegCpgLatencyStatsSelect {
 
 /// `rdna2.reg.cpg_perfcounter0_hi`: CPG_PERFCOUNTER0_HI.
 #[mlirformat::mlir::op("rdna2.reg.cpg_perfcounter0_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpgPerfcounter0Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cpg_perfcounter0_lo`: CPG_PERFCOUNTER0_LO.
 #[mlirformat::mlir::op("rdna2.reg.cpg_perfcounter0_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpgPerfcounter0Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cpg_perfcounter0_select`: CPG_PERFCOUNTER0_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.cpg_perfcounter0_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpgPerfcounter0Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -29527,7 +28977,6 @@ pub struct RegCpgPerfcounter0Select {
 
 /// `rdna2.reg.cpg_perfcounter0_select1`: CPG_PERFCOUNTER0_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.cpg_perfcounter0_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpgPerfcounter0Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -29537,21 +28986,18 @@ pub struct RegCpgPerfcounter0Select1 {
 
 /// `rdna2.reg.cpg_perfcounter1_hi`: CPG_PERFCOUNTER1_HI.
 #[mlirformat::mlir::op("rdna2.reg.cpg_perfcounter1_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpgPerfcounter1Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cpg_perfcounter1_lo`: CPG_PERFCOUNTER1_LO.
 #[mlirformat::mlir::op("rdna2.reg.cpg_perfcounter1_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpgPerfcounter1Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.cpg_perfcounter1_select`: CPG_PERFCOUNTER1_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.cpg_perfcounter1_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpgPerfcounter1Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -29562,7 +29008,6 @@ pub struct RegCpgPerfcounter1Select {
 
 /// `rdna2.reg.cpg_tc_perf_counter_window_select`: CPG_TC_PERF_COUNTER_WINDOW_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.cpg_tc_perf_counter_window_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCpgTcPerfCounterWindowSelect {
     pub index: Option<crate::dialects::image::Fill>,
     pub always: Option<crate::dialects::image::Fill>,
@@ -29571,14 +29016,12 @@ pub struct RegCpgTcPerfCounterWindowSelect {
 
 /// `rdna2.reg.cs_copy_state`: CS_COPY_STATE.
 #[mlirformat::mlir::op("rdna2.reg.cs_copy_state", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegCsCopyState {
     pub src_state_id: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.db_alpha_to_mask`: DB_ALPHA_TO_MASK.
 #[mlirformat::mlir::op("rdna2.reg.db_alpha_to_mask", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbAlphaToMask {
     pub alpha_to_mask_enable: Option<crate::dialects::image::Fill>,
     pub alpha_to_mask_offset0: Option<crate::dialects::image::Fill>,
@@ -29590,7 +29033,6 @@ pub struct RegDbAlphaToMask {
 
 /// `rdna2.reg.db_count_control`: DB_COUNT_CONTROL.
 #[mlirformat::mlir::op("rdna2.reg.db_count_control", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbCountControl {
     pub zpass_increment_disable: Option<crate::dialects::image::Fill>,
     pub perfect_zpass_counts: Option<crate::dialects::image::Fill>,
@@ -29607,28 +29049,24 @@ pub struct RegDbCountControl {
 
 /// `rdna2.reg.db_depth_bounds_max`: DB_DEPTH_BOUNDS_MAX.
 #[mlirformat::mlir::op("rdna2.reg.db_depth_bounds_max", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbDepthBoundsMax {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.db_depth_bounds_min`: DB_DEPTH_BOUNDS_MIN.
 #[mlirformat::mlir::op("rdna2.reg.db_depth_bounds_min", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbDepthBoundsMin {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.db_depth_clear`: DB_DEPTH_CLEAR.
 #[mlirformat::mlir::op("rdna2.reg.db_depth_clear", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbDepthClear {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.db_depth_control`: DB_DEPTH_CONTROL.
 #[mlirformat::mlir::op("rdna2.reg.db_depth_control", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbDepthControl {
     pub stencil_enable: Option<crate::dialects::image::Fill>,
     pub z_enable: Option<crate::dialects::image::Fill>,
@@ -29644,7 +29082,6 @@ pub struct RegDbDepthControl {
 
 /// `rdna2.reg.db_depth_size_xy`: DB_DEPTH_SIZE_XY.
 #[mlirformat::mlir::op("rdna2.reg.db_depth_size_xy", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbDepthSizeXy {
     pub x_max: Option<crate::dialects::image::Fill>,
     pub y_max: Option<crate::dialects::image::Fill>,
@@ -29652,7 +29089,6 @@ pub struct RegDbDepthSizeXy {
 
 /// `rdna2.reg.db_depth_view`: DB_DEPTH_VIEW.
 #[mlirformat::mlir::op("rdna2.reg.db_depth_view", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbDepthView {
     pub slice_start: Option<crate::dialects::image::Fill>,
     pub slice_start_hi: Option<crate::dialects::image::Fill>,
@@ -29665,7 +29101,6 @@ pub struct RegDbDepthView {
 
 /// `rdna2.reg.db_dfsm_control`: DB_DFSM_CONTROL.
 #[mlirformat::mlir::op("rdna2.reg.db_dfsm_control", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbDfsmControl {
     pub punchout_mode: Option<crate::dialects::image::Fill>,
     pub pops_drain_ps_on_overlap: Option<crate::dialects::image::Fill>,
@@ -29674,7 +29109,6 @@ pub struct RegDbDfsmControl {
 
 /// `rdna2.reg.db_eqaa`: DB_EQAA.
 #[mlirformat::mlir::op("rdna2.reg.db_eqaa", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbEqaa {
     pub max_anchor_samples: Option<crate::dialects::image::Fill>,
     pub ps_iter_samples: Option<crate::dialects::image::Fill>,
@@ -29692,21 +29126,18 @@ pub struct RegDbEqaa {
 
 /// `rdna2.reg.db_htile_data_base`: DB_HTILE_DATA_BASE.
 #[mlirformat::mlir::op("rdna2.reg.db_htile_data_base", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbHtileDataBase {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.db_htile_data_base_hi`: DB_HTILE_DATA_BASE_HI.
 #[mlirformat::mlir::op("rdna2.reg.db_htile_data_base_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbHtileDataBaseHi {
     pub base_hi: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.db_htile_surface`: DB_HTILE_SURFACE.
 #[mlirformat::mlir::op("rdna2.reg.db_htile_surface", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbHtileSurface {
     pub reserved_field_1: Option<crate::dialects::image::Fill>,
     pub full_cache: Option<crate::dialects::image::Fill>,
@@ -29722,77 +29153,66 @@ pub struct RegDbHtileSurface {
 
 /// `rdna2.reg.db_occlusion_count0_hi`: DB_OCCLUSION_COUNT0_HI.
 #[mlirformat::mlir::op("rdna2.reg.db_occlusion_count0_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbOcclusionCount0Hi {
     pub count_hi: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.db_occlusion_count0_low`: DB_OCCLUSION_COUNT0_LOW.
 #[mlirformat::mlir::op("rdna2.reg.db_occlusion_count0_low", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbOcclusionCount0Low {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.db_occlusion_count1_hi`: DB_OCCLUSION_COUNT1_HI.
 #[mlirformat::mlir::op("rdna2.reg.db_occlusion_count1_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbOcclusionCount1Hi {
     pub count_hi: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.db_occlusion_count1_low`: DB_OCCLUSION_COUNT1_LOW.
 #[mlirformat::mlir::op("rdna2.reg.db_occlusion_count1_low", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbOcclusionCount1Low {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.db_occlusion_count2_hi`: DB_OCCLUSION_COUNT2_HI.
 #[mlirformat::mlir::op("rdna2.reg.db_occlusion_count2_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbOcclusionCount2Hi {
     pub count_hi: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.db_occlusion_count2_low`: DB_OCCLUSION_COUNT2_LOW.
 #[mlirformat::mlir::op("rdna2.reg.db_occlusion_count2_low", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbOcclusionCount2Low {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.db_occlusion_count3_hi`: DB_OCCLUSION_COUNT3_HI.
 #[mlirformat::mlir::op("rdna2.reg.db_occlusion_count3_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbOcclusionCount3Hi {
     pub count_hi: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.db_occlusion_count3_low`: DB_OCCLUSION_COUNT3_LOW.
 #[mlirformat::mlir::op("rdna2.reg.db_occlusion_count3_low", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbOcclusionCount3Low {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.db_perfcounter0_hi`: DB_PERFCOUNTER0_HI.
 #[mlirformat::mlir::op("rdna2.reg.db_perfcounter0_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbPerfcounter0Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.db_perfcounter0_lo`: DB_PERFCOUNTER0_LO.
 #[mlirformat::mlir::op("rdna2.reg.db_perfcounter0_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbPerfcounter0Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.db_perfcounter0_select`: DB_PERFCOUNTER0_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.db_perfcounter0_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbPerfcounter0Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -29803,7 +29223,6 @@ pub struct RegDbPerfcounter0Select {
 
 /// `rdna2.reg.db_perfcounter0_select1`: DB_PERFCOUNTER0_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.db_perfcounter0_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbPerfcounter0Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -29813,21 +29232,18 @@ pub struct RegDbPerfcounter0Select1 {
 
 /// `rdna2.reg.db_perfcounter1_hi`: DB_PERFCOUNTER1_HI.
 #[mlirformat::mlir::op("rdna2.reg.db_perfcounter1_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbPerfcounter1Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.db_perfcounter1_lo`: DB_PERFCOUNTER1_LO.
 #[mlirformat::mlir::op("rdna2.reg.db_perfcounter1_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbPerfcounter1Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.db_perfcounter1_select`: DB_PERFCOUNTER1_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.db_perfcounter1_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbPerfcounter1Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -29838,7 +29254,6 @@ pub struct RegDbPerfcounter1Select {
 
 /// `rdna2.reg.db_perfcounter1_select1`: DB_PERFCOUNTER1_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.db_perfcounter1_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbPerfcounter1Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -29848,21 +29263,18 @@ pub struct RegDbPerfcounter1Select1 {
 
 /// `rdna2.reg.db_perfcounter2_hi`: DB_PERFCOUNTER2_HI.
 #[mlirformat::mlir::op("rdna2.reg.db_perfcounter2_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbPerfcounter2Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.db_perfcounter2_lo`: DB_PERFCOUNTER2_LO.
 #[mlirformat::mlir::op("rdna2.reg.db_perfcounter2_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbPerfcounter2Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.db_perfcounter2_select`: DB_PERFCOUNTER2_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.db_perfcounter2_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbPerfcounter2Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -29873,21 +29285,18 @@ pub struct RegDbPerfcounter2Select {
 
 /// `rdna2.reg.db_perfcounter3_hi`: DB_PERFCOUNTER3_HI.
 #[mlirformat::mlir::op("rdna2.reg.db_perfcounter3_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbPerfcounter3Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.db_perfcounter3_lo`: DB_PERFCOUNTER3_LO.
 #[mlirformat::mlir::op("rdna2.reg.db_perfcounter3_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbPerfcounter3Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.db_perfcounter3_select`: DB_PERFCOUNTER3_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.db_perfcounter3_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbPerfcounter3Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -29898,7 +29307,6 @@ pub struct RegDbPerfcounter3Select {
 
 /// `rdna2.reg.db_preload_control`: DB_PRELOAD_CONTROL.
 #[mlirformat::mlir::op("rdna2.reg.db_preload_control", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbPreloadControl {
     pub start_x: Option<crate::dialects::image::Fill>,
     pub start_y: Option<crate::dialects::image::Fill>,
@@ -29908,7 +29316,6 @@ pub struct RegDbPreloadControl {
 
 /// `rdna2.reg.db_render_control`: DB_RENDER_CONTROL.
 #[mlirformat::mlir::op("rdna2.reg.db_render_control", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbRenderControl {
     pub depth_clear_enable: Option<crate::dialects::image::Fill>,
     pub stencil_clear_enable: Option<crate::dialects::image::Fill>,
@@ -29925,7 +29332,6 @@ pub struct RegDbRenderControl {
 
 /// `rdna2.reg.db_render_override`: DB_RENDER_OVERRIDE.
 #[mlirformat::mlir::op("rdna2.reg.db_render_override", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbRenderOverride {
     pub force_hiz_enable: Option<crate::dialects::image::Fill>,
     pub force_his_enable0: Option<crate::dialects::image::Fill>,
@@ -29954,7 +29360,6 @@ pub struct RegDbRenderOverride {
 
 /// `rdna2.reg.db_render_override2`: DB_RENDER_OVERRIDE2.
 #[mlirformat::mlir::op("rdna2.reg.db_render_override2", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbRenderOverride2 {
     pub partial_squad_launch_control: Option<crate::dialects::image::Fill>,
     pub partial_squad_launch_countdown: Option<crate::dialects::image::Fill>,
@@ -29978,7 +29383,6 @@ pub struct RegDbRenderOverride2 {
 
 /// `rdna2.reg.db_reserved_reg_1`: DB_RESERVED_REG_1.
 #[mlirformat::mlir::op("rdna2.reg.db_reserved_reg_1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbReservedReg1 {
     pub field_1: Option<crate::dialects::image::Fill>,
     pub field_2: Option<crate::dialects::image::Fill>,
@@ -29986,7 +29390,6 @@ pub struct RegDbReservedReg1 {
 
 /// `rdna2.reg.db_reserved_reg_2`: DB_RESERVED_REG_2.
 #[mlirformat::mlir::op("rdna2.reg.db_reserved_reg_2", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbReservedReg2 {
     pub field_1: Option<crate::dialects::image::Fill>,
     pub field_2: Option<crate::dialects::image::Fill>,
@@ -30000,14 +29403,12 @@ pub struct RegDbReservedReg2 {
 
 /// `rdna2.reg.db_reserved_reg_3`: DB_RESERVED_REG_3.
 #[mlirformat::mlir::op("rdna2.reg.db_reserved_reg_3", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbReservedReg3 {
     pub field_1: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.db_rmi_l2_cache_control`: DB_RMI_L2_CACHE_CONTROL.
 #[mlirformat::mlir::op("rdna2.reg.db_rmi_l2_cache_control", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbRmiL2CacheControl {
     pub z_wr_policy: Option<crate::dialects::image::Fill>,
     pub s_wr_policy: Option<crate::dialects::image::Fill>,
@@ -30026,7 +29427,6 @@ pub struct RegDbRmiL2CacheControl {
 
 /// `rdna2.reg.db_shader_control`: DB_SHADER_CONTROL.
 #[mlirformat::mlir::op("rdna2.reg.db_shader_control", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbShaderControl {
     pub z_export_enable: Option<crate::dialects::image::Fill>,
     pub stencil_test_val_export_enable: Option<crate::dialects::image::Fill>,
@@ -30049,7 +29449,6 @@ pub struct RegDbShaderControl {
 
 /// `rdna2.reg.db_sresults_compare_state0`: DB_SRESULTS_COMPARE_STATE0.
 #[mlirformat::mlir::op("rdna2.reg.db_sresults_compare_state0", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbSresultsCompareState0 {
     pub comparefunc0: Option<crate::dialects::image::Fill>,
     pub comparevalue0: Option<crate::dialects::image::Fill>,
@@ -30059,7 +29458,6 @@ pub struct RegDbSresultsCompareState0 {
 
 /// `rdna2.reg.db_sresults_compare_state1`: DB_SRESULTS_COMPARE_STATE1.
 #[mlirformat::mlir::op("rdna2.reg.db_sresults_compare_state1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbSresultsCompareState1 {
     pub comparefunc1: Option<crate::dialects::image::Fill>,
     pub comparevalue1: Option<crate::dialects::image::Fill>,
@@ -30069,14 +29467,12 @@ pub struct RegDbSresultsCompareState1 {
 
 /// `rdna2.reg.db_stencil_clear`: DB_STENCIL_CLEAR.
 #[mlirformat::mlir::op("rdna2.reg.db_stencil_clear", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbStencilClear {
     pub clear: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.db_stencil_control`: DB_STENCIL_CONTROL.
 #[mlirformat::mlir::op("rdna2.reg.db_stencil_control", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbStencilControl {
     pub stencilfail: Option<crate::dialects::image::Fill>,
     pub stencilzpass: Option<crate::dialects::image::Fill>,
@@ -30088,7 +29484,6 @@ pub struct RegDbStencilControl {
 
 /// `rdna2.reg.db_stencil_info`: DB_STENCIL_INFO.
 #[mlirformat::mlir::op("rdna2.reg.db_stencil_info", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbStencilInfo {
     pub format: Option<crate::dialects::image::Fill>,
     pub sw_mode: Option<crate::dialects::image::Fill>,
@@ -30103,35 +29498,30 @@ pub struct RegDbStencilInfo {
 
 /// `rdna2.reg.db_stencil_read_base`: DB_STENCIL_READ_BASE.
 #[mlirformat::mlir::op("rdna2.reg.db_stencil_read_base", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbStencilReadBase {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.db_stencil_read_base_hi`: DB_STENCIL_READ_BASE_HI.
 #[mlirformat::mlir::op("rdna2.reg.db_stencil_read_base_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbStencilReadBaseHi {
     pub base_hi: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.db_stencil_write_base`: DB_STENCIL_WRITE_BASE.
 #[mlirformat::mlir::op("rdna2.reg.db_stencil_write_base", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbStencilWriteBase {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.db_stencil_write_base_hi`: DB_STENCIL_WRITE_BASE_HI.
 #[mlirformat::mlir::op("rdna2.reg.db_stencil_write_base_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbStencilWriteBaseHi {
     pub base_hi: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.db_stencilrefmask`: DB_STENCILREFMASK.
 #[mlirformat::mlir::op("rdna2.reg.db_stencilrefmask", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbStencilrefmask {
     pub stenciltestval: Option<crate::dialects::image::Fill>,
     pub stencilmask: Option<crate::dialects::image::Fill>,
@@ -30141,7 +29531,6 @@ pub struct RegDbStencilrefmask {
 
 /// `rdna2.reg.db_stencilrefmask_bf`: DB_STENCILREFMASK_BF.
 #[mlirformat::mlir::op("rdna2.reg.db_stencilrefmask_bf", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbStencilrefmaskBf {
     pub stenciltestval_bf: Option<crate::dialects::image::Fill>,
     pub stencilmask_bf: Option<crate::dialects::image::Fill>,
@@ -30151,7 +29540,6 @@ pub struct RegDbStencilrefmaskBf {
 
 /// `rdna2.reg.db_vrs_override_cntl`: DB_VRS_OVERRIDE_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.db_vrs_override_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbVrsOverrideCntl {
     pub vrs_override_rate_combiner_mode: Option<crate::dialects::image::Fill>,
     pub vrs_override_rate_x: Option<crate::dialects::image::Fill>,
@@ -30160,7 +29548,6 @@ pub struct RegDbVrsOverrideCntl {
 
 /// `rdna2.reg.db_z_info`: DB_Z_INFO.
 #[mlirformat::mlir::op("rdna2.reg.db_z_info", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbZInfo {
     pub format: Option<crate::dialects::image::Fill>,
     pub num_samples: Option<crate::dialects::image::Fill>,
@@ -30180,49 +29567,42 @@ pub struct RegDbZInfo {
 
 /// `rdna2.reg.db_z_read_base`: DB_Z_READ_BASE.
 #[mlirformat::mlir::op("rdna2.reg.db_z_read_base", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbZReadBase {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.db_z_read_base_hi`: DB_Z_READ_BASE_HI.
 #[mlirformat::mlir::op("rdna2.reg.db_z_read_base_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbZReadBaseHi {
     pub base_hi: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.db_z_write_base`: DB_Z_WRITE_BASE.
 #[mlirformat::mlir::op("rdna2.reg.db_z_write_base", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbZWriteBase {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.db_z_write_base_hi`: DB_Z_WRITE_BASE_HI.
 #[mlirformat::mlir::op("rdna2.reg.db_z_write_base_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbZWriteBaseHi {
     pub base_hi: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.db_zpass_count_hi`: DB_ZPASS_COUNT_HI.
 #[mlirformat::mlir::op("rdna2.reg.db_zpass_count_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbZpassCountHi {
     pub count_hi: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.db_zpass_count_low`: DB_ZPASS_COUNT_LOW.
 #[mlirformat::mlir::op("rdna2.reg.db_zpass_count_low", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegDbZpassCountLow {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gb_addr_config`: GB_ADDR_CONFIG.
 #[mlirformat::mlir::op("rdna2.reg.gb_addr_config", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGbAddrConfig {
     pub num_pipes: Option<crate::dialects::image::Fill>,
     pub pipe_interleave_size: Option<crate::dialects::image::Fill>,
@@ -30234,7 +29614,6 @@ pub struct RegGbAddrConfig {
 
 /// `rdna2.reg.gcea_perfcounter0_cfg`: GCEA_PERFCOUNTER0_CFG.
 #[mlirformat::mlir::op("rdna2.reg.gcea_perfcounter0_cfg", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGceaPerfcounter0Cfg {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel_end: Option<crate::dialects::image::Fill>,
@@ -30245,7 +29624,6 @@ pub struct RegGceaPerfcounter0Cfg {
 
 /// `rdna2.reg.gcea_perfcounter1_cfg`: GCEA_PERFCOUNTER1_CFG.
 #[mlirformat::mlir::op("rdna2.reg.gcea_perfcounter1_cfg", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGceaPerfcounter1Cfg {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel_end: Option<crate::dialects::image::Fill>,
@@ -30256,21 +29634,18 @@ pub struct RegGceaPerfcounter1Cfg {
 
 /// `rdna2.reg.gcea_perfcounter2_hi`: GCEA_PERFCOUNTER2_HI.
 #[mlirformat::mlir::op("rdna2.reg.gcea_perfcounter2_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGceaPerfcounter2Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gcea_perfcounter2_lo`: GCEA_PERFCOUNTER2_LO.
 #[mlirformat::mlir::op("rdna2.reg.gcea_perfcounter2_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGceaPerfcounter2Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gcea_perfcounter2_mode`: GCEA_PERFCOUNTER2_MODE.
 #[mlirformat::mlir::op("rdna2.reg.gcea_perfcounter2_mode", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGceaPerfcounter2Mode {
     pub compare_mode0: Option<crate::dialects::image::Fill>,
     pub compare_mode1: Option<crate::dialects::image::Fill>,
@@ -30284,7 +29659,6 @@ pub struct RegGceaPerfcounter2Mode {
 
 /// `rdna2.reg.gcea_perfcounter2_select`: GCEA_PERFCOUNTER2_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.gcea_perfcounter2_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGceaPerfcounter2Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -30295,7 +29669,6 @@ pub struct RegGceaPerfcounter2Select {
 
 /// `rdna2.reg.gcea_perfcounter2_select1`: GCEA_PERFCOUNTER2_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.gcea_perfcounter2_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGceaPerfcounter2Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -30305,7 +29678,6 @@ pub struct RegGceaPerfcounter2Select1 {
 
 /// `rdna2.reg.gcea_perfcounter_hi`: GCEA_PERFCOUNTER_HI.
 #[mlirformat::mlir::op("rdna2.reg.gcea_perfcounter_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGceaPerfcounterHi {
     pub counter_hi: Option<crate::dialects::image::Fill>,
     pub compare_value: Option<crate::dialects::image::Fill>,
@@ -30313,14 +29685,12 @@ pub struct RegGceaPerfcounterHi {
 
 /// `rdna2.reg.gcea_perfcounter_lo`: GCEA_PERFCOUNTER_LO.
 #[mlirformat::mlir::op("rdna2.reg.gcea_perfcounter_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGceaPerfcounterLo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gcea_perfcounter_rslt_cntl`: GCEA_PERFCOUNTER_RSLT_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.gcea_perfcounter_rslt_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGceaPerfcounterRsltCntl {
     pub perf_counter_select: Option<crate::dialects::image::Fill>,
     pub start_trigger: Option<crate::dialects::image::Fill>,
@@ -30332,7 +29702,6 @@ pub struct RegGceaPerfcounterRsltCntl {
 
 /// `rdna2.reg.gcmc_vm_l2_perfcounter0_cfg`: GCMC_VM_L2_PERFCOUNTER0_CFG.
 #[mlirformat::mlir::op("rdna2.reg.gcmc_vm_l2_perfcounter0_cfg", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGcmcVmL2Perfcounter0Cfg {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel_end: Option<crate::dialects::image::Fill>,
@@ -30343,7 +29712,6 @@ pub struct RegGcmcVmL2Perfcounter0Cfg {
 
 /// `rdna2.reg.gcmc_vm_l2_perfcounter1_cfg`: GCMC_VM_L2_PERFCOUNTER1_CFG.
 #[mlirformat::mlir::op("rdna2.reg.gcmc_vm_l2_perfcounter1_cfg", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGcmcVmL2Perfcounter1Cfg {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel_end: Option<crate::dialects::image::Fill>,
@@ -30354,7 +29722,6 @@ pub struct RegGcmcVmL2Perfcounter1Cfg {
 
 /// `rdna2.reg.gcmc_vm_l2_perfcounter2_cfg`: GCMC_VM_L2_PERFCOUNTER2_CFG.
 #[mlirformat::mlir::op("rdna2.reg.gcmc_vm_l2_perfcounter2_cfg", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGcmcVmL2Perfcounter2Cfg {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel_end: Option<crate::dialects::image::Fill>,
@@ -30365,7 +29732,6 @@ pub struct RegGcmcVmL2Perfcounter2Cfg {
 
 /// `rdna2.reg.gcmc_vm_l2_perfcounter3_cfg`: GCMC_VM_L2_PERFCOUNTER3_CFG.
 #[mlirformat::mlir::op("rdna2.reg.gcmc_vm_l2_perfcounter3_cfg", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGcmcVmL2Perfcounter3Cfg {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel_end: Option<crate::dialects::image::Fill>,
@@ -30376,7 +29742,6 @@ pub struct RegGcmcVmL2Perfcounter3Cfg {
 
 /// `rdna2.reg.gcmc_vm_l2_perfcounter4_cfg`: GCMC_VM_L2_PERFCOUNTER4_CFG.
 #[mlirformat::mlir::op("rdna2.reg.gcmc_vm_l2_perfcounter4_cfg", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGcmcVmL2Perfcounter4Cfg {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel_end: Option<crate::dialects::image::Fill>,
@@ -30387,7 +29752,6 @@ pub struct RegGcmcVmL2Perfcounter4Cfg {
 
 /// `rdna2.reg.gcmc_vm_l2_perfcounter5_cfg`: GCMC_VM_L2_PERFCOUNTER5_CFG.
 #[mlirformat::mlir::op("rdna2.reg.gcmc_vm_l2_perfcounter5_cfg", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGcmcVmL2Perfcounter5Cfg {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel_end: Option<crate::dialects::image::Fill>,
@@ -30398,7 +29762,6 @@ pub struct RegGcmcVmL2Perfcounter5Cfg {
 
 /// `rdna2.reg.gcmc_vm_l2_perfcounter6_cfg`: GCMC_VM_L2_PERFCOUNTER6_CFG.
 #[mlirformat::mlir::op("rdna2.reg.gcmc_vm_l2_perfcounter6_cfg", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGcmcVmL2Perfcounter6Cfg {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel_end: Option<crate::dialects::image::Fill>,
@@ -30409,7 +29772,6 @@ pub struct RegGcmcVmL2Perfcounter6Cfg {
 
 /// `rdna2.reg.gcmc_vm_l2_perfcounter7_cfg`: GCMC_VM_L2_PERFCOUNTER7_CFG.
 #[mlirformat::mlir::op("rdna2.reg.gcmc_vm_l2_perfcounter7_cfg", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGcmcVmL2Perfcounter7Cfg {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel_end: Option<crate::dialects::image::Fill>,
@@ -30420,7 +29782,6 @@ pub struct RegGcmcVmL2Perfcounter7Cfg {
 
 /// `rdna2.reg.gcmc_vm_l2_perfcounter_hi`: GCMC_VM_L2_PERFCOUNTER_HI.
 #[mlirformat::mlir::op("rdna2.reg.gcmc_vm_l2_perfcounter_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGcmcVmL2PerfcounterHi {
     pub counter_hi: Option<crate::dialects::image::Fill>,
     pub compare_value: Option<crate::dialects::image::Fill>,
@@ -30428,14 +29789,12 @@ pub struct RegGcmcVmL2PerfcounterHi {
 
 /// `rdna2.reg.gcmc_vm_l2_perfcounter_lo`: GCMC_VM_L2_PERFCOUNTER_LO.
 #[mlirformat::mlir::op("rdna2.reg.gcmc_vm_l2_perfcounter_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGcmcVmL2PerfcounterLo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gcmc_vm_l2_perfcounter_rslt_cntl`: GCMC_VM_L2_PERFCOUNTER_RSLT_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.gcmc_vm_l2_perfcounter_rslt_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGcmcVmL2PerfcounterRsltCntl {
     pub perf_counter_select: Option<crate::dialects::image::Fill>,
     pub start_trigger: Option<crate::dialects::image::Fill>,
@@ -30447,21 +29806,18 @@ pub struct RegGcmcVmL2PerfcounterRsltCntl {
 
 /// `rdna2.reg.gcr_perfcounter0_hi`: GCR_PERFCOUNTER0_HI.
 #[mlirformat::mlir::op("rdna2.reg.gcr_perfcounter0_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGcrPerfcounter0Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gcr_perfcounter0_lo`: GCR_PERFCOUNTER0_LO.
 #[mlirformat::mlir::op("rdna2.reg.gcr_perfcounter0_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGcrPerfcounter0Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gcr_perfcounter0_select`: GCR_PERFCOUNTER0_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.gcr_perfcounter0_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGcrPerfcounter0Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -30472,7 +29828,6 @@ pub struct RegGcrPerfcounter0Select {
 
 /// `rdna2.reg.gcr_perfcounter0_select1`: GCR_PERFCOUNTER0_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.gcr_perfcounter0_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGcrPerfcounter0Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -30482,21 +29837,18 @@ pub struct RegGcrPerfcounter0Select1 {
 
 /// `rdna2.reg.gcr_perfcounter1_hi`: GCR_PERFCOUNTER1_HI.
 #[mlirformat::mlir::op("rdna2.reg.gcr_perfcounter1_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGcrPerfcounter1Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gcr_perfcounter1_lo`: GCR_PERFCOUNTER1_LO.
 #[mlirformat::mlir::op("rdna2.reg.gcr_perfcounter1_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGcrPerfcounter1Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gcr_perfcounter1_select`: GCR_PERFCOUNTER1_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.gcr_perfcounter1_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGcrPerfcounter1Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_mode: Option<crate::dialects::image::Fill>,
@@ -30505,7 +29857,6 @@ pub struct RegGcrPerfcounter1Select {
 
 /// `rdna2.reg.gcutcl2_perfcounter0_cfg`: GCUTCL2_PERFCOUNTER0_CFG.
 #[mlirformat::mlir::op("rdna2.reg.gcutcl2_perfcounter0_cfg", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGcutcl2Perfcounter0Cfg {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel_end: Option<crate::dialects::image::Fill>,
@@ -30516,7 +29867,6 @@ pub struct RegGcutcl2Perfcounter0Cfg {
 
 /// `rdna2.reg.gcutcl2_perfcounter1_cfg`: GCUTCL2_PERFCOUNTER1_CFG.
 #[mlirformat::mlir::op("rdna2.reg.gcutcl2_perfcounter1_cfg", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGcutcl2Perfcounter1Cfg {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel_end: Option<crate::dialects::image::Fill>,
@@ -30527,7 +29877,6 @@ pub struct RegGcutcl2Perfcounter1Cfg {
 
 /// `rdna2.reg.gcutcl2_perfcounter2_cfg`: GCUTCL2_PERFCOUNTER2_CFG.
 #[mlirformat::mlir::op("rdna2.reg.gcutcl2_perfcounter2_cfg", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGcutcl2Perfcounter2Cfg {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel_end: Option<crate::dialects::image::Fill>,
@@ -30538,7 +29887,6 @@ pub struct RegGcutcl2Perfcounter2Cfg {
 
 /// `rdna2.reg.gcutcl2_perfcounter3_cfg`: GCUTCL2_PERFCOUNTER3_CFG.
 #[mlirformat::mlir::op("rdna2.reg.gcutcl2_perfcounter3_cfg", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGcutcl2Perfcounter3Cfg {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel_end: Option<crate::dialects::image::Fill>,
@@ -30549,7 +29897,6 @@ pub struct RegGcutcl2Perfcounter3Cfg {
 
 /// `rdna2.reg.gcutcl2_perfcounter_hi`: GCUTCL2_PERFCOUNTER_HI.
 #[mlirformat::mlir::op("rdna2.reg.gcutcl2_perfcounter_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGcutcl2PerfcounterHi {
     pub counter_hi: Option<crate::dialects::image::Fill>,
     pub compare_value: Option<crate::dialects::image::Fill>,
@@ -30557,14 +29904,12 @@ pub struct RegGcutcl2PerfcounterHi {
 
 /// `rdna2.reg.gcutcl2_perfcounter_lo`: GCUTCL2_PERFCOUNTER_LO.
 #[mlirformat::mlir::op("rdna2.reg.gcutcl2_perfcounter_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGcutcl2PerfcounterLo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gcutcl2_perfcounter_rslt_cntl`: GCUTCL2_PERFCOUNTER_RSLT_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.gcutcl2_perfcounter_rslt_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGcutcl2PerfcounterRsltCntl {
     pub perf_counter_select: Option<crate::dialects::image::Fill>,
     pub start_trigger: Option<crate::dialects::image::Fill>,
@@ -30576,7 +29921,6 @@ pub struct RegGcutcl2PerfcounterRsltCntl {
 
 /// `rdna2.reg.gcvm_l2_protection_fault_status`: GCVM_L2_PROTECTION_FAULT_STATUS.
 #[mlirformat::mlir::op("rdna2.reg.gcvm_l2_protection_fault_status", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGcvmL2ProtectionFaultStatus {
     pub more_faults: Option<crate::dialects::image::Fill>,
     pub walker_error: Option<crate::dialects::image::Fill>,
@@ -30592,21 +29936,18 @@ pub struct RegGcvmL2ProtectionFaultStatus {
 
 /// `rdna2.reg.gcvml2_perfcounter2_0_hi`: GCVML2_PERFCOUNTER2_0_HI.
 #[mlirformat::mlir::op("rdna2.reg.gcvml2_perfcounter2_0_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGcvml2Perfcounter20Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gcvml2_perfcounter2_0_lo`: GCVML2_PERFCOUNTER2_0_LO.
 #[mlirformat::mlir::op("rdna2.reg.gcvml2_perfcounter2_0_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGcvml2Perfcounter20Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gcvml2_perfcounter2_0_mode`: GCVML2_PERFCOUNTER2_0_MODE.
 #[mlirformat::mlir::op("rdna2.reg.gcvml2_perfcounter2_0_mode", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGcvml2Perfcounter20Mode {
     pub compare_mode0: Option<crate::dialects::image::Fill>,
     pub compare_mode1: Option<crate::dialects::image::Fill>,
@@ -30620,7 +29961,6 @@ pub struct RegGcvml2Perfcounter20Mode {
 
 /// `rdna2.reg.gcvml2_perfcounter2_0_select`: GCVML2_PERFCOUNTER2_0_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.gcvml2_perfcounter2_0_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGcvml2Perfcounter20Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -30631,7 +29971,6 @@ pub struct RegGcvml2Perfcounter20Select {
 
 /// `rdna2.reg.gcvml2_perfcounter2_0_select1`: GCVML2_PERFCOUNTER2_0_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.gcvml2_perfcounter2_0_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGcvml2Perfcounter20Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -30641,21 +29980,18 @@ pub struct RegGcvml2Perfcounter20Select1 {
 
 /// `rdna2.reg.gcvml2_perfcounter2_1_hi`: GCVML2_PERFCOUNTER2_1_HI.
 #[mlirformat::mlir::op("rdna2.reg.gcvml2_perfcounter2_1_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGcvml2Perfcounter21Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gcvml2_perfcounter2_1_lo`: GCVML2_PERFCOUNTER2_1_LO.
 #[mlirformat::mlir::op("rdna2.reg.gcvml2_perfcounter2_1_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGcvml2Perfcounter21Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gcvml2_perfcounter2_1_mode`: GCVML2_PERFCOUNTER2_1_MODE.
 #[mlirformat::mlir::op("rdna2.reg.gcvml2_perfcounter2_1_mode", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGcvml2Perfcounter21Mode {
     pub compare_mode0: Option<crate::dialects::image::Fill>,
     pub compare_mode1: Option<crate::dialects::image::Fill>,
@@ -30669,7 +30005,6 @@ pub struct RegGcvml2Perfcounter21Mode {
 
 /// `rdna2.reg.gcvml2_perfcounter2_1_select`: GCVML2_PERFCOUNTER2_1_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.gcvml2_perfcounter2_1_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGcvml2Perfcounter21Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -30680,7 +30015,6 @@ pub struct RegGcvml2Perfcounter21Select {
 
 /// `rdna2.reg.gcvml2_perfcounter2_1_select1`: GCVML2_PERFCOUNTER2_1_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.gcvml2_perfcounter2_1_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGcvml2Perfcounter21Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -30690,7 +30024,6 @@ pub struct RegGcvml2Perfcounter21Select1 {
 
 /// `rdna2.reg.gds_atom_base`: GDS_ATOM_BASE.
 #[mlirformat::mlir::op("rdna2.reg.gds_atom_base", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGdsAtomBase {
     pub base: Option<crate::dialects::image::Fill>,
     pub unused: Option<crate::dialects::image::Fill>,
@@ -30698,7 +30031,6 @@ pub struct RegGdsAtomBase {
 
 /// `rdna2.reg.gds_atom_cntl`: GDS_ATOM_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.gds_atom_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGdsAtomCntl {
     pub ainc: Option<crate::dialects::image::Fill>,
     pub unused1: Option<crate::dialects::image::Fill>,
@@ -30708,7 +30040,6 @@ pub struct RegGdsAtomCntl {
 
 /// `rdna2.reg.gds_atom_complete`: GDS_ATOM_COMPLETE.
 #[mlirformat::mlir::op("rdna2.reg.gds_atom_complete", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGdsAtomComplete {
     pub complete: Option<crate::dialects::image::Fill>,
     pub unused: Option<crate::dialects::image::Fill>,
@@ -30716,14 +30047,12 @@ pub struct RegGdsAtomComplete {
 
 /// `rdna2.reg.gds_atom_dst`: GDS_ATOM_DST.
 #[mlirformat::mlir::op("rdna2.reg.gds_atom_dst", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGdsAtomDst {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gds_atom_offset0`: GDS_ATOM_OFFSET0.
 #[mlirformat::mlir::op("rdna2.reg.gds_atom_offset0", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGdsAtomOffset0 {
     pub offset0: Option<crate::dialects::image::Fill>,
     pub unused: Option<crate::dialects::image::Fill>,
@@ -30731,7 +30060,6 @@ pub struct RegGdsAtomOffset0 {
 
 /// `rdna2.reg.gds_atom_offset1`: GDS_ATOM_OFFSET1.
 #[mlirformat::mlir::op("rdna2.reg.gds_atom_offset1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGdsAtomOffset1 {
     pub offset1: Option<crate::dialects::image::Fill>,
     pub unused: Option<crate::dialects::image::Fill>,
@@ -30739,7 +30067,6 @@ pub struct RegGdsAtomOffset1 {
 
 /// `rdna2.reg.gds_atom_op`: GDS_ATOM_OP.
 #[mlirformat::mlir::op("rdna2.reg.gds_atom_op", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGdsAtomOp {
     pub op: Option<crate::dialects::image::Fill>,
     pub unused: Option<crate::dialects::image::Fill>,
@@ -30747,35 +30074,30 @@ pub struct RegGdsAtomOp {
 
 /// `rdna2.reg.gds_atom_read0`: GDS_ATOM_READ0.
 #[mlirformat::mlir::op("rdna2.reg.gds_atom_read0", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGdsAtomRead0 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gds_atom_read0_u`: GDS_ATOM_READ0_U.
 #[mlirformat::mlir::op("rdna2.reg.gds_atom_read0_u", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGdsAtomRead0U {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gds_atom_read1`: GDS_ATOM_READ1.
 #[mlirformat::mlir::op("rdna2.reg.gds_atom_read1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGdsAtomRead1 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gds_atom_read1_u`: GDS_ATOM_READ1_U.
 #[mlirformat::mlir::op("rdna2.reg.gds_atom_read1_u", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGdsAtomRead1U {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gds_atom_size`: GDS_ATOM_SIZE.
 #[mlirformat::mlir::op("rdna2.reg.gds_atom_size", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGdsAtomSize {
     pub size: Option<crate::dialects::image::Fill>,
     pub unused: Option<crate::dialects::image::Fill>,
@@ -30783,35 +30105,30 @@ pub struct RegGdsAtomSize {
 
 /// `rdna2.reg.gds_atom_src0`: GDS_ATOM_SRC0.
 #[mlirformat::mlir::op("rdna2.reg.gds_atom_src0", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGdsAtomSrc0 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gds_atom_src0_u`: GDS_ATOM_SRC0_U.
 #[mlirformat::mlir::op("rdna2.reg.gds_atom_src0_u", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGdsAtomSrc0U {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gds_atom_src1`: GDS_ATOM_SRC1.
 #[mlirformat::mlir::op("rdna2.reg.gds_atom_src1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGdsAtomSrc1 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gds_atom_src1_u`: GDS_ATOM_SRC1_U.
 #[mlirformat::mlir::op("rdna2.reg.gds_atom_src1_u", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGdsAtomSrc1U {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gds_gws_resource`: GDS_GWS_RESOURCE.
 #[mlirformat::mlir::op("rdna2.reg.gds_gws_resource", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGdsGwsResource {
     pub flag: Option<crate::dialects::image::Fill>,
     pub counter: Option<crate::dialects::image::Fill>,
@@ -30828,7 +30145,6 @@ pub struct RegGdsGwsResource {
 
 /// `rdna2.reg.gds_gws_resource_cnt`: GDS_GWS_RESOURCE_CNT.
 #[mlirformat::mlir::op("rdna2.reg.gds_gws_resource_cnt", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGdsGwsResourceCnt {
     pub resource_cnt: Option<crate::dialects::image::Fill>,
     pub unused: Option<crate::dialects::image::Fill>,
@@ -30836,7 +30152,6 @@ pub struct RegGdsGwsResourceCnt {
 
 /// `rdna2.reg.gds_gws_resource_cntl`: GDS_GWS_RESOURCE_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.gds_gws_resource_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGdsGwsResourceCntl {
     pub index: Option<crate::dialects::image::Fill>,
     pub unused: Option<crate::dialects::image::Fill>,
@@ -30844,7 +30159,6 @@ pub struct RegGdsGwsResourceCntl {
 
 /// `rdna2.reg.gds_oa_address`: GDS_OA_ADDRESS.
 #[mlirformat::mlir::op("rdna2.reg.gds_oa_address", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGdsOaAddress {
     pub ds_address: Option<crate::dialects::image::Fill>,
     pub crawler_type: Option<crate::dialects::image::Fill>,
@@ -30856,7 +30170,6 @@ pub struct RegGdsOaAddress {
 
 /// `rdna2.reg.gds_oa_cntl`: GDS_OA_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.gds_oa_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGdsOaCntl {
     pub index: Option<crate::dialects::image::Fill>,
     pub unused: Option<crate::dialects::image::Fill>,
@@ -30864,14 +30177,12 @@ pub struct RegGdsOaCntl {
 
 /// `rdna2.reg.gds_oa_counter`: GDS_OA_COUNTER.
 #[mlirformat::mlir::op("rdna2.reg.gds_oa_counter", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGdsOaCounter {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gds_oa_incdec`: GDS_OA_INCDEC.
 #[mlirformat::mlir::op("rdna2.reg.gds_oa_incdec", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGdsOaIncdec {
     pub value: Option<crate::dialects::image::Fill>,
     pub incdec: Option<crate::dialects::image::Fill>,
@@ -30879,28 +30190,24 @@ pub struct RegGdsOaIncdec {
 
 /// `rdna2.reg.gds_oa_ring_size`: GDS_OA_RING_SIZE.
 #[mlirformat::mlir::op("rdna2.reg.gds_oa_ring_size", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGdsOaRingSize {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gds_perfcounter0_hi`: GDS_PERFCOUNTER0_HI.
 #[mlirformat::mlir::op("rdna2.reg.gds_perfcounter0_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGdsPerfcounter0Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gds_perfcounter0_lo`: GDS_PERFCOUNTER0_LO.
 #[mlirformat::mlir::op("rdna2.reg.gds_perfcounter0_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGdsPerfcounter0Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gds_perfcounter0_select`: GDS_PERFCOUNTER0_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.gds_perfcounter0_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGdsPerfcounter0Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -30911,7 +30218,6 @@ pub struct RegGdsPerfcounter0Select {
 
 /// `rdna2.reg.gds_perfcounter0_select1`: GDS_PERFCOUNTER0_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.gds_perfcounter0_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGdsPerfcounter0Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -30921,21 +30227,18 @@ pub struct RegGdsPerfcounter0Select1 {
 
 /// `rdna2.reg.gds_perfcounter1_hi`: GDS_PERFCOUNTER1_HI.
 #[mlirformat::mlir::op("rdna2.reg.gds_perfcounter1_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGdsPerfcounter1Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gds_perfcounter1_lo`: GDS_PERFCOUNTER1_LO.
 #[mlirformat::mlir::op("rdna2.reg.gds_perfcounter1_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGdsPerfcounter1Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gds_perfcounter1_select`: GDS_PERFCOUNTER1_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.gds_perfcounter1_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGdsPerfcounter1Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -30946,7 +30249,6 @@ pub struct RegGdsPerfcounter1Select {
 
 /// `rdna2.reg.gds_perfcounter1_select1`: GDS_PERFCOUNTER1_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.gds_perfcounter1_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGdsPerfcounter1Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -30956,21 +30258,18 @@ pub struct RegGdsPerfcounter1Select1 {
 
 /// `rdna2.reg.gds_perfcounter2_hi`: GDS_PERFCOUNTER2_HI.
 #[mlirformat::mlir::op("rdna2.reg.gds_perfcounter2_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGdsPerfcounter2Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gds_perfcounter2_lo`: GDS_PERFCOUNTER2_LO.
 #[mlirformat::mlir::op("rdna2.reg.gds_perfcounter2_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGdsPerfcounter2Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gds_perfcounter2_select`: GDS_PERFCOUNTER2_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.gds_perfcounter2_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGdsPerfcounter2Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -30981,7 +30280,6 @@ pub struct RegGdsPerfcounter2Select {
 
 /// `rdna2.reg.gds_perfcounter2_select1`: GDS_PERFCOUNTER2_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.gds_perfcounter2_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGdsPerfcounter2Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -30991,21 +30289,18 @@ pub struct RegGdsPerfcounter2Select1 {
 
 /// `rdna2.reg.gds_perfcounter3_hi`: GDS_PERFCOUNTER3_HI.
 #[mlirformat::mlir::op("rdna2.reg.gds_perfcounter3_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGdsPerfcounter3Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gds_perfcounter3_lo`: GDS_PERFCOUNTER3_LO.
 #[mlirformat::mlir::op("rdna2.reg.gds_perfcounter3_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGdsPerfcounter3Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gds_perfcounter3_select`: GDS_PERFCOUNTER3_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.gds_perfcounter3_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGdsPerfcounter3Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -31016,7 +30311,6 @@ pub struct RegGdsPerfcounter3Select {
 
 /// `rdna2.reg.gds_perfcounter3_select1`: GDS_PERFCOUNTER3_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.gds_perfcounter3_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGdsPerfcounter3Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -31026,91 +30320,78 @@ pub struct RegGdsPerfcounter3Select1 {
 
 /// `rdna2.reg.gds_rd_addr`: GDS_RD_ADDR.
 #[mlirformat::mlir::op("rdna2.reg.gds_rd_addr", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGdsRdAddr {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gds_rd_burst_addr`: GDS_RD_BURST_ADDR.
 #[mlirformat::mlir::op("rdna2.reg.gds_rd_burst_addr", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGdsRdBurstAddr {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gds_rd_burst_count`: GDS_RD_BURST_COUNT.
 #[mlirformat::mlir::op("rdna2.reg.gds_rd_burst_count", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGdsRdBurstCount {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gds_rd_burst_data`: GDS_RD_BURST_DATA.
 #[mlirformat::mlir::op("rdna2.reg.gds_rd_burst_data", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGdsRdBurstData {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gds_rd_data`: GDS_RD_DATA.
 #[mlirformat::mlir::op("rdna2.reg.gds_rd_data", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGdsRdData {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gds_wr_addr`: GDS_WR_ADDR.
 #[mlirformat::mlir::op("rdna2.reg.gds_wr_addr", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGdsWrAddr {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gds_wr_burst_addr`: GDS_WR_BURST_ADDR.
 #[mlirformat::mlir::op("rdna2.reg.gds_wr_burst_addr", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGdsWrBurstAddr {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gds_wr_burst_data`: GDS_WR_BURST_DATA.
 #[mlirformat::mlir::op("rdna2.reg.gds_wr_burst_data", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGdsWrBurstData {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gds_wr_data`: GDS_WR_DATA.
 #[mlirformat::mlir::op("rdna2.reg.gds_wr_data", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGdsWrData {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gds_write_complete`: GDS_WRITE_COMPLETE.
 #[mlirformat::mlir::op("rdna2.reg.gds_write_complete", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGdsWriteComplete {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.ge1_perfcounter0_hi`: GE1_PERFCOUNTER0_HI.
 #[mlirformat::mlir::op("rdna2.reg.ge1_perfcounter0_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGe1Perfcounter0Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.ge1_perfcounter0_lo`: GE1_PERFCOUNTER0_LO.
 #[mlirformat::mlir::op("rdna2.reg.ge1_perfcounter0_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGe1Perfcounter0Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.ge1_perfcounter0_select`: GE1_PERFCOUNTER0_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.ge1_perfcounter0_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGe1Perfcounter0Select {
     pub perf_sel0: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -31121,7 +30402,6 @@ pub struct RegGe1Perfcounter0Select {
 
 /// `rdna2.reg.ge1_perfcounter0_select1`: GE1_PERFCOUNTER0_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.ge1_perfcounter0_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGe1Perfcounter0Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -31131,21 +30411,18 @@ pub struct RegGe1Perfcounter0Select1 {
 
 /// `rdna2.reg.ge1_perfcounter1_hi`: GE1_PERFCOUNTER1_HI.
 #[mlirformat::mlir::op("rdna2.reg.ge1_perfcounter1_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGe1Perfcounter1Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.ge1_perfcounter1_lo`: GE1_PERFCOUNTER1_LO.
 #[mlirformat::mlir::op("rdna2.reg.ge1_perfcounter1_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGe1Perfcounter1Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.ge1_perfcounter1_select`: GE1_PERFCOUNTER1_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.ge1_perfcounter1_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGe1Perfcounter1Select {
     pub perf_sel0: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -31156,7 +30433,6 @@ pub struct RegGe1Perfcounter1Select {
 
 /// `rdna2.reg.ge1_perfcounter1_select1`: GE1_PERFCOUNTER1_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.ge1_perfcounter1_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGe1Perfcounter1Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -31166,21 +30442,18 @@ pub struct RegGe1Perfcounter1Select1 {
 
 /// `rdna2.reg.ge1_perfcounter2_hi`: GE1_PERFCOUNTER2_HI.
 #[mlirformat::mlir::op("rdna2.reg.ge1_perfcounter2_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGe1Perfcounter2Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.ge1_perfcounter2_lo`: GE1_PERFCOUNTER2_LO.
 #[mlirformat::mlir::op("rdna2.reg.ge1_perfcounter2_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGe1Perfcounter2Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.ge1_perfcounter2_select`: GE1_PERFCOUNTER2_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.ge1_perfcounter2_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGe1Perfcounter2Select {
     pub perf_sel0: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -31191,7 +30464,6 @@ pub struct RegGe1Perfcounter2Select {
 
 /// `rdna2.reg.ge1_perfcounter2_select1`: GE1_PERFCOUNTER2_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.ge1_perfcounter2_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGe1Perfcounter2Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -31201,21 +30473,18 @@ pub struct RegGe1Perfcounter2Select1 {
 
 /// `rdna2.reg.ge1_perfcounter3_hi`: GE1_PERFCOUNTER3_HI.
 #[mlirformat::mlir::op("rdna2.reg.ge1_perfcounter3_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGe1Perfcounter3Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.ge1_perfcounter3_lo`: GE1_PERFCOUNTER3_LO.
 #[mlirformat::mlir::op("rdna2.reg.ge1_perfcounter3_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGe1Perfcounter3Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.ge1_perfcounter3_select`: GE1_PERFCOUNTER3_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.ge1_perfcounter3_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGe1Perfcounter3Select {
     pub perf_sel0: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -31226,7 +30495,6 @@ pub struct RegGe1Perfcounter3Select {
 
 /// `rdna2.reg.ge1_perfcounter3_select1`: GE1_PERFCOUNTER3_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.ge1_perfcounter3_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGe1Perfcounter3Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -31236,21 +30504,18 @@ pub struct RegGe1Perfcounter3Select1 {
 
 /// `rdna2.reg.ge2_dist_perfcounter0_hi`: GE2_DIST_PERFCOUNTER0_HI.
 #[mlirformat::mlir::op("rdna2.reg.ge2_dist_perfcounter0_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGe2DistPerfcounter0Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.ge2_dist_perfcounter0_lo`: GE2_DIST_PERFCOUNTER0_LO.
 #[mlirformat::mlir::op("rdna2.reg.ge2_dist_perfcounter0_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGe2DistPerfcounter0Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.ge2_dist_perfcounter0_select`: GE2_DIST_PERFCOUNTER0_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.ge2_dist_perfcounter0_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGe2DistPerfcounter0Select {
     pub perf_sel0: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -31261,7 +30526,6 @@ pub struct RegGe2DistPerfcounter0Select {
 
 /// `rdna2.reg.ge2_dist_perfcounter0_select1`: GE2_DIST_PERFCOUNTER0_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.ge2_dist_perfcounter0_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGe2DistPerfcounter0Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -31271,21 +30535,18 @@ pub struct RegGe2DistPerfcounter0Select1 {
 
 /// `rdna2.reg.ge2_dist_perfcounter1_hi`: GE2_DIST_PERFCOUNTER1_HI.
 #[mlirformat::mlir::op("rdna2.reg.ge2_dist_perfcounter1_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGe2DistPerfcounter1Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.ge2_dist_perfcounter1_lo`: GE2_DIST_PERFCOUNTER1_LO.
 #[mlirformat::mlir::op("rdna2.reg.ge2_dist_perfcounter1_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGe2DistPerfcounter1Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.ge2_dist_perfcounter1_select`: GE2_DIST_PERFCOUNTER1_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.ge2_dist_perfcounter1_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGe2DistPerfcounter1Select {
     pub perf_sel0: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -31296,7 +30557,6 @@ pub struct RegGe2DistPerfcounter1Select {
 
 /// `rdna2.reg.ge2_dist_perfcounter1_select1`: GE2_DIST_PERFCOUNTER1_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.ge2_dist_perfcounter1_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGe2DistPerfcounter1Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -31306,21 +30566,18 @@ pub struct RegGe2DistPerfcounter1Select1 {
 
 /// `rdna2.reg.ge2_dist_perfcounter2_hi`: GE2_DIST_PERFCOUNTER2_HI.
 #[mlirformat::mlir::op("rdna2.reg.ge2_dist_perfcounter2_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGe2DistPerfcounter2Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.ge2_dist_perfcounter2_lo`: GE2_DIST_PERFCOUNTER2_LO.
 #[mlirformat::mlir::op("rdna2.reg.ge2_dist_perfcounter2_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGe2DistPerfcounter2Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.ge2_dist_perfcounter2_select`: GE2_DIST_PERFCOUNTER2_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.ge2_dist_perfcounter2_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGe2DistPerfcounter2Select {
     pub perf_sel0: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -31331,7 +30588,6 @@ pub struct RegGe2DistPerfcounter2Select {
 
 /// `rdna2.reg.ge2_dist_perfcounter2_select1`: GE2_DIST_PERFCOUNTER2_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.ge2_dist_perfcounter2_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGe2DistPerfcounter2Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -31341,21 +30597,18 @@ pub struct RegGe2DistPerfcounter2Select1 {
 
 /// `rdna2.reg.ge2_dist_perfcounter3_hi`: GE2_DIST_PERFCOUNTER3_HI.
 #[mlirformat::mlir::op("rdna2.reg.ge2_dist_perfcounter3_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGe2DistPerfcounter3Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.ge2_dist_perfcounter3_lo`: GE2_DIST_PERFCOUNTER3_LO.
 #[mlirformat::mlir::op("rdna2.reg.ge2_dist_perfcounter3_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGe2DistPerfcounter3Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.ge2_dist_perfcounter3_select`: GE2_DIST_PERFCOUNTER3_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.ge2_dist_perfcounter3_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGe2DistPerfcounter3Select {
     pub perf_sel0: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -31366,7 +30619,6 @@ pub struct RegGe2DistPerfcounter3Select {
 
 /// `rdna2.reg.ge2_dist_perfcounter3_select1`: GE2_DIST_PERFCOUNTER3_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.ge2_dist_perfcounter3_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGe2DistPerfcounter3Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -31376,21 +30628,18 @@ pub struct RegGe2DistPerfcounter3Select1 {
 
 /// `rdna2.reg.ge2_se_perfcounter0_hi`: GE2_SE_PERFCOUNTER0_HI.
 #[mlirformat::mlir::op("rdna2.reg.ge2_se_perfcounter0_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGe2SePerfcounter0Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.ge2_se_perfcounter0_lo`: GE2_SE_PERFCOUNTER0_LO.
 #[mlirformat::mlir::op("rdna2.reg.ge2_se_perfcounter0_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGe2SePerfcounter0Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.ge2_se_perfcounter0_select`: GE2_SE_PERFCOUNTER0_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.ge2_se_perfcounter0_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGe2SePerfcounter0Select {
     pub perf_sel0: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -31401,7 +30650,6 @@ pub struct RegGe2SePerfcounter0Select {
 
 /// `rdna2.reg.ge2_se_perfcounter0_select1`: GE2_SE_PERFCOUNTER0_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.ge2_se_perfcounter0_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGe2SePerfcounter0Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -31411,21 +30659,18 @@ pub struct RegGe2SePerfcounter0Select1 {
 
 /// `rdna2.reg.ge2_se_perfcounter1_hi`: GE2_SE_PERFCOUNTER1_HI.
 #[mlirformat::mlir::op("rdna2.reg.ge2_se_perfcounter1_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGe2SePerfcounter1Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.ge2_se_perfcounter1_lo`: GE2_SE_PERFCOUNTER1_LO.
 #[mlirformat::mlir::op("rdna2.reg.ge2_se_perfcounter1_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGe2SePerfcounter1Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.ge2_se_perfcounter1_select`: GE2_SE_PERFCOUNTER1_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.ge2_se_perfcounter1_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGe2SePerfcounter1Select {
     pub perf_sel0: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -31436,7 +30681,6 @@ pub struct RegGe2SePerfcounter1Select {
 
 /// `rdna2.reg.ge2_se_perfcounter1_select1`: GE2_SE_PERFCOUNTER1_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.ge2_se_perfcounter1_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGe2SePerfcounter1Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -31446,21 +30690,18 @@ pub struct RegGe2SePerfcounter1Select1 {
 
 /// `rdna2.reg.ge2_se_perfcounter2_hi`: GE2_SE_PERFCOUNTER2_HI.
 #[mlirformat::mlir::op("rdna2.reg.ge2_se_perfcounter2_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGe2SePerfcounter2Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.ge2_se_perfcounter2_lo`: GE2_SE_PERFCOUNTER2_LO.
 #[mlirformat::mlir::op("rdna2.reg.ge2_se_perfcounter2_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGe2SePerfcounter2Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.ge2_se_perfcounter2_select`: GE2_SE_PERFCOUNTER2_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.ge2_se_perfcounter2_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGe2SePerfcounter2Select {
     pub perf_sel0: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -31471,7 +30712,6 @@ pub struct RegGe2SePerfcounter2Select {
 
 /// `rdna2.reg.ge2_se_perfcounter2_select1`: GE2_SE_PERFCOUNTER2_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.ge2_se_perfcounter2_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGe2SePerfcounter2Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -31481,21 +30721,18 @@ pub struct RegGe2SePerfcounter2Select1 {
 
 /// `rdna2.reg.ge2_se_perfcounter3_hi`: GE2_SE_PERFCOUNTER3_HI.
 #[mlirformat::mlir::op("rdna2.reg.ge2_se_perfcounter3_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGe2SePerfcounter3Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.ge2_se_perfcounter3_lo`: GE2_SE_PERFCOUNTER3_LO.
 #[mlirformat::mlir::op("rdna2.reg.ge2_se_perfcounter3_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGe2SePerfcounter3Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.ge2_se_perfcounter3_select`: GE2_SE_PERFCOUNTER3_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.ge2_se_perfcounter3_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGe2SePerfcounter3Select {
     pub perf_sel0: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -31506,7 +30743,6 @@ pub struct RegGe2SePerfcounter3Select {
 
 /// `rdna2.reg.ge2_se_perfcounter3_select1`: GE2_SE_PERFCOUNTER3_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.ge2_se_perfcounter3_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGe2SePerfcounter3Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -31516,7 +30752,6 @@ pub struct RegGe2SePerfcounter3Select1 {
 
 /// `rdna2.reg.ge_cntl`: GE_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.ge_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGeCntl {
     pub prim_grp_size: Option<crate::dialects::image::Fill>,
     pub vert_grp_size: Option<crate::dialects::image::Fill>,
@@ -31526,42 +30761,36 @@ pub struct RegGeCntl {
 
 /// `rdna2.reg.ge_dma_first_index`: GE_DMA_FIRST_INDEX.
 #[mlirformat::mlir::op("rdna2.reg.ge_dma_first_index", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGeDmaFirstIndex {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.ge_indx_offset`: GE_INDX_OFFSET.
 #[mlirformat::mlir::op("rdna2.reg.ge_indx_offset", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGeIndxOffset {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.ge_max_output_per_subgroup`: GE_MAX_OUTPUT_PER_SUBGROUP.
 #[mlirformat::mlir::op("rdna2.reg.ge_max_output_per_subgroup", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGeMaxOutputPerSubgroup {
     pub max_verts_per_subgroup: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.ge_max_vtx_indx`: GE_MAX_VTX_INDX.
 #[mlirformat::mlir::op("rdna2.reg.ge_max_vtx_indx", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGeMaxVtxIndx {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.ge_min_vtx_indx`: GE_MIN_VTX_INDX.
 #[mlirformat::mlir::op("rdna2.reg.ge_min_vtx_indx", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGeMinVtxIndx {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.ge_multi_prim_ib_reset_en`: GE_MULTI_PRIM_IB_RESET_EN.
 #[mlirformat::mlir::op("rdna2.reg.ge_multi_prim_ib_reset_en", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGeMultiPrimIbResetEn {
     pub reset_en: Option<crate::dialects::image::Fill>,
     pub match_all_bits: Option<crate::dialects::image::Fill>,
@@ -31569,7 +30798,6 @@ pub struct RegGeMultiPrimIbResetEn {
 
 /// `rdna2.reg.ge_ngg_subgrp_cntl`: GE_NGG_SUBGRP_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.ge_ngg_subgrp_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGeNggSubgrpCntl {
     pub prim_amp_factor: Option<crate::dialects::image::Fill>,
     pub thds_per_subgrp: Option<crate::dialects::image::Fill>,
@@ -31577,7 +30805,6 @@ pub struct RegGeNggSubgrpCntl {
 
 /// `rdna2.reg.ge_pc_alloc`: GE_PC_ALLOC.
 #[mlirformat::mlir::op("rdna2.reg.ge_pc_alloc", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGePcAlloc {
     pub oversub_en: Option<crate::dialects::image::Fill>,
     pub num_pc_lines: Option<crate::dialects::image::Fill>,
@@ -31585,7 +30812,6 @@ pub struct RegGePcAlloc {
 
 /// `rdna2.reg.ge_stereo_cntl`: GE_STEREO_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.ge_stereo_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGeStereoCntl {
     pub rt_slice: Option<crate::dialects::image::Fill>,
     pub viewport: Option<crate::dialects::image::Fill>,
@@ -31594,28 +30820,24 @@ pub struct RegGeStereoCntl {
 
 /// `rdna2.reg.ge_user_vgpr1`: GE_USER_VGPR1.
 #[mlirformat::mlir::op("rdna2.reg.ge_user_vgpr1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGeUserVgpr1 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.ge_user_vgpr2`: GE_USER_VGPR2.
 #[mlirformat::mlir::op("rdna2.reg.ge_user_vgpr2", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGeUserVgpr2 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.ge_user_vgpr3`: GE_USER_VGPR3.
 #[mlirformat::mlir::op("rdna2.reg.ge_user_vgpr3", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGeUserVgpr3 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.ge_user_vgpr_en`: GE_USER_VGPR_EN.
 #[mlirformat::mlir::op("rdna2.reg.ge_user_vgpr_en", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGeUserVgprEn {
     pub en_user_vgpr1: Option<crate::dialects::image::Fill>,
     pub en_user_vgpr2: Option<crate::dialects::image::Fill>,
@@ -31624,28 +30846,24 @@ pub struct RegGeUserVgprEn {
 
 /// `rdna2.reg.gfx_copy_state`: GFX_COPY_STATE.
 #[mlirformat::mlir::op("rdna2.reg.gfx_copy_state", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGfxCopyState {
     pub src_state_id: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gl1a_perfcounter0_hi`: GL1A_PERFCOUNTER0_HI.
 #[mlirformat::mlir::op("rdna2.reg.gl1a_perfcounter0_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGl1aPerfcounter0Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gl1a_perfcounter0_lo`: GL1A_PERFCOUNTER0_LO.
 #[mlirformat::mlir::op("rdna2.reg.gl1a_perfcounter0_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGl1aPerfcounter0Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gl1a_perfcounter0_select`: GL1A_PERFCOUNTER0_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.gl1a_perfcounter0_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGl1aPerfcounter0Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -31656,7 +30874,6 @@ pub struct RegGl1aPerfcounter0Select {
 
 /// `rdna2.reg.gl1a_perfcounter0_select1`: GL1A_PERFCOUNTER0_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.gl1a_perfcounter0_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGl1aPerfcounter0Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -31666,21 +30883,18 @@ pub struct RegGl1aPerfcounter0Select1 {
 
 /// `rdna2.reg.gl1a_perfcounter1_hi`: GL1A_PERFCOUNTER1_HI.
 #[mlirformat::mlir::op("rdna2.reg.gl1a_perfcounter1_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGl1aPerfcounter1Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gl1a_perfcounter1_lo`: GL1A_PERFCOUNTER1_LO.
 #[mlirformat::mlir::op("rdna2.reg.gl1a_perfcounter1_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGl1aPerfcounter1Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gl1a_perfcounter1_select`: GL1A_PERFCOUNTER1_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.gl1a_perfcounter1_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGl1aPerfcounter1Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub cntr_mode: Option<crate::dialects::image::Fill>,
@@ -31689,21 +30903,18 @@ pub struct RegGl1aPerfcounter1Select {
 
 /// `rdna2.reg.gl1a_perfcounter2_hi`: GL1A_PERFCOUNTER2_HI.
 #[mlirformat::mlir::op("rdna2.reg.gl1a_perfcounter2_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGl1aPerfcounter2Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gl1a_perfcounter2_lo`: GL1A_PERFCOUNTER2_LO.
 #[mlirformat::mlir::op("rdna2.reg.gl1a_perfcounter2_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGl1aPerfcounter2Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gl1a_perfcounter2_select`: GL1A_PERFCOUNTER2_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.gl1a_perfcounter2_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGl1aPerfcounter2Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub cntr_mode: Option<crate::dialects::image::Fill>,
@@ -31712,21 +30923,18 @@ pub struct RegGl1aPerfcounter2Select {
 
 /// `rdna2.reg.gl1a_perfcounter3_hi`: GL1A_PERFCOUNTER3_HI.
 #[mlirformat::mlir::op("rdna2.reg.gl1a_perfcounter3_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGl1aPerfcounter3Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gl1a_perfcounter3_lo`: GL1A_PERFCOUNTER3_LO.
 #[mlirformat::mlir::op("rdna2.reg.gl1a_perfcounter3_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGl1aPerfcounter3Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gl1a_perfcounter3_select`: GL1A_PERFCOUNTER3_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.gl1a_perfcounter3_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGl1aPerfcounter3Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub cntr_mode: Option<crate::dialects::image::Fill>,
@@ -31735,21 +30943,18 @@ pub struct RegGl1aPerfcounter3Select {
 
 /// `rdna2.reg.gl1c_perfcounter0_hi`: GL1C_PERFCOUNTER0_HI.
 #[mlirformat::mlir::op("rdna2.reg.gl1c_perfcounter0_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGl1cPerfcounter0Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gl1c_perfcounter0_lo`: GL1C_PERFCOUNTER0_LO.
 #[mlirformat::mlir::op("rdna2.reg.gl1c_perfcounter0_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGl1cPerfcounter0Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gl1c_perfcounter0_select`: GL1C_PERFCOUNTER0_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.gl1c_perfcounter0_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGl1cPerfcounter0Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -31760,7 +30965,6 @@ pub struct RegGl1cPerfcounter0Select {
 
 /// `rdna2.reg.gl1c_perfcounter0_select1`: GL1C_PERFCOUNTER0_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.gl1c_perfcounter0_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGl1cPerfcounter0Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -31770,21 +30974,18 @@ pub struct RegGl1cPerfcounter0Select1 {
 
 /// `rdna2.reg.gl1c_perfcounter1_hi`: GL1C_PERFCOUNTER1_HI.
 #[mlirformat::mlir::op("rdna2.reg.gl1c_perfcounter1_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGl1cPerfcounter1Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gl1c_perfcounter1_lo`: GL1C_PERFCOUNTER1_LO.
 #[mlirformat::mlir::op("rdna2.reg.gl1c_perfcounter1_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGl1cPerfcounter1Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gl1c_perfcounter1_select`: GL1C_PERFCOUNTER1_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.gl1c_perfcounter1_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGl1cPerfcounter1Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub cntr_mode: Option<crate::dialects::image::Fill>,
@@ -31793,21 +30994,18 @@ pub struct RegGl1cPerfcounter1Select {
 
 /// `rdna2.reg.gl1c_perfcounter2_hi`: GL1C_PERFCOUNTER2_HI.
 #[mlirformat::mlir::op("rdna2.reg.gl1c_perfcounter2_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGl1cPerfcounter2Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gl1c_perfcounter2_lo`: GL1C_PERFCOUNTER2_LO.
 #[mlirformat::mlir::op("rdna2.reg.gl1c_perfcounter2_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGl1cPerfcounter2Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gl1c_perfcounter2_select`: GL1C_PERFCOUNTER2_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.gl1c_perfcounter2_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGl1cPerfcounter2Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub cntr_mode: Option<crate::dialects::image::Fill>,
@@ -31816,21 +31014,18 @@ pub struct RegGl1cPerfcounter2Select {
 
 /// `rdna2.reg.gl1c_perfcounter3_hi`: GL1C_PERFCOUNTER3_HI.
 #[mlirformat::mlir::op("rdna2.reg.gl1c_perfcounter3_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGl1cPerfcounter3Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gl1c_perfcounter3_lo`: GL1C_PERFCOUNTER3_LO.
 #[mlirformat::mlir::op("rdna2.reg.gl1c_perfcounter3_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGl1cPerfcounter3Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gl1c_perfcounter3_select`: GL1C_PERFCOUNTER3_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.gl1c_perfcounter3_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGl1cPerfcounter3Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub cntr_mode: Option<crate::dialects::image::Fill>,
@@ -31839,21 +31034,18 @@ pub struct RegGl1cPerfcounter3Select {
 
 /// `rdna2.reg.gl2a_perfcounter0_hi`: GL2A_PERFCOUNTER0_HI.
 #[mlirformat::mlir::op("rdna2.reg.gl2a_perfcounter0_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGl2aPerfcounter0Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gl2a_perfcounter0_lo`: GL2A_PERFCOUNTER0_LO.
 #[mlirformat::mlir::op("rdna2.reg.gl2a_perfcounter0_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGl2aPerfcounter0Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gl2a_perfcounter0_select`: GL2A_PERFCOUNTER0_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.gl2a_perfcounter0_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGl2aPerfcounter0Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -31864,7 +31056,6 @@ pub struct RegGl2aPerfcounter0Select {
 
 /// `rdna2.reg.gl2a_perfcounter0_select1`: GL2A_PERFCOUNTER0_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.gl2a_perfcounter0_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGl2aPerfcounter0Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -31874,21 +31065,18 @@ pub struct RegGl2aPerfcounter0Select1 {
 
 /// `rdna2.reg.gl2a_perfcounter1_hi`: GL2A_PERFCOUNTER1_HI.
 #[mlirformat::mlir::op("rdna2.reg.gl2a_perfcounter1_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGl2aPerfcounter1Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gl2a_perfcounter1_lo`: GL2A_PERFCOUNTER1_LO.
 #[mlirformat::mlir::op("rdna2.reg.gl2a_perfcounter1_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGl2aPerfcounter1Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gl2a_perfcounter1_select`: GL2A_PERFCOUNTER1_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.gl2a_perfcounter1_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGl2aPerfcounter1Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -31899,7 +31087,6 @@ pub struct RegGl2aPerfcounter1Select {
 
 /// `rdna2.reg.gl2a_perfcounter1_select1`: GL2A_PERFCOUNTER1_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.gl2a_perfcounter1_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGl2aPerfcounter1Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -31909,21 +31096,18 @@ pub struct RegGl2aPerfcounter1Select1 {
 
 /// `rdna2.reg.gl2a_perfcounter2_hi`: GL2A_PERFCOUNTER2_HI.
 #[mlirformat::mlir::op("rdna2.reg.gl2a_perfcounter2_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGl2aPerfcounter2Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gl2a_perfcounter2_lo`: GL2A_PERFCOUNTER2_LO.
 #[mlirformat::mlir::op("rdna2.reg.gl2a_perfcounter2_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGl2aPerfcounter2Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gl2a_perfcounter2_select`: GL2A_PERFCOUNTER2_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.gl2a_perfcounter2_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGl2aPerfcounter2Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub cntr_mode: Option<crate::dialects::image::Fill>,
@@ -31932,21 +31116,18 @@ pub struct RegGl2aPerfcounter2Select {
 
 /// `rdna2.reg.gl2a_perfcounter3_hi`: GL2A_PERFCOUNTER3_HI.
 #[mlirformat::mlir::op("rdna2.reg.gl2a_perfcounter3_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGl2aPerfcounter3Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gl2a_perfcounter3_lo`: GL2A_PERFCOUNTER3_LO.
 #[mlirformat::mlir::op("rdna2.reg.gl2a_perfcounter3_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGl2aPerfcounter3Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gl2a_perfcounter3_select`: GL2A_PERFCOUNTER3_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.gl2a_perfcounter3_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGl2aPerfcounter3Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub cntr_mode: Option<crate::dialects::image::Fill>,
@@ -31955,21 +31136,18 @@ pub struct RegGl2aPerfcounter3Select {
 
 /// `rdna2.reg.gl2c_perfcounter0_hi`: GL2C_PERFCOUNTER0_HI.
 #[mlirformat::mlir::op("rdna2.reg.gl2c_perfcounter0_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGl2cPerfcounter0Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gl2c_perfcounter0_lo`: GL2C_PERFCOUNTER0_LO.
 #[mlirformat::mlir::op("rdna2.reg.gl2c_perfcounter0_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGl2cPerfcounter0Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gl2c_perfcounter0_select`: GL2C_PERFCOUNTER0_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.gl2c_perfcounter0_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGl2cPerfcounter0Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -31980,7 +31158,6 @@ pub struct RegGl2cPerfcounter0Select {
 
 /// `rdna2.reg.gl2c_perfcounter0_select1`: GL2C_PERFCOUNTER0_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.gl2c_perfcounter0_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGl2cPerfcounter0Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -31990,21 +31167,18 @@ pub struct RegGl2cPerfcounter0Select1 {
 
 /// `rdna2.reg.gl2c_perfcounter1_hi`: GL2C_PERFCOUNTER1_HI.
 #[mlirformat::mlir::op("rdna2.reg.gl2c_perfcounter1_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGl2cPerfcounter1Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gl2c_perfcounter1_lo`: GL2C_PERFCOUNTER1_LO.
 #[mlirformat::mlir::op("rdna2.reg.gl2c_perfcounter1_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGl2cPerfcounter1Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gl2c_perfcounter1_select`: GL2C_PERFCOUNTER1_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.gl2c_perfcounter1_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGl2cPerfcounter1Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -32015,7 +31189,6 @@ pub struct RegGl2cPerfcounter1Select {
 
 /// `rdna2.reg.gl2c_perfcounter1_select1`: GL2C_PERFCOUNTER1_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.gl2c_perfcounter1_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGl2cPerfcounter1Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -32025,21 +31198,18 @@ pub struct RegGl2cPerfcounter1Select1 {
 
 /// `rdna2.reg.gl2c_perfcounter2_hi`: GL2C_PERFCOUNTER2_HI.
 #[mlirformat::mlir::op("rdna2.reg.gl2c_perfcounter2_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGl2cPerfcounter2Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gl2c_perfcounter2_lo`: GL2C_PERFCOUNTER2_LO.
 #[mlirformat::mlir::op("rdna2.reg.gl2c_perfcounter2_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGl2cPerfcounter2Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gl2c_perfcounter2_select`: GL2C_PERFCOUNTER2_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.gl2c_perfcounter2_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGl2cPerfcounter2Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub cntr_mode: Option<crate::dialects::image::Fill>,
@@ -32048,21 +31218,18 @@ pub struct RegGl2cPerfcounter2Select {
 
 /// `rdna2.reg.gl2c_perfcounter3_hi`: GL2C_PERFCOUNTER3_HI.
 #[mlirformat::mlir::op("rdna2.reg.gl2c_perfcounter3_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGl2cPerfcounter3Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gl2c_perfcounter3_lo`: GL2C_PERFCOUNTER3_LO.
 #[mlirformat::mlir::op("rdna2.reg.gl2c_perfcounter3_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGl2cPerfcounter3Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gl2c_perfcounter3_select`: GL2C_PERFCOUNTER3_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.gl2c_perfcounter3_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGl2cPerfcounter3Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub cntr_mode: Option<crate::dialects::image::Fill>,
@@ -32071,7 +31238,6 @@ pub struct RegGl2cPerfcounter3Select {
 
 /// `rdna2.reg.grbm_gfx_index`: GRBM_GFX_INDEX.
 #[mlirformat::mlir::op("rdna2.reg.grbm_gfx_index", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGrbmGfxIndex {
     pub instance_index: Option<crate::dialects::image::Fill>,
     pub sa_index: Option<crate::dialects::image::Fill>,
@@ -32083,21 +31249,18 @@ pub struct RegGrbmGfxIndex {
 
 /// `rdna2.reg.grbm_perfcounter0_hi`: GRBM_PERFCOUNTER0_HI.
 #[mlirformat::mlir::op("rdna2.reg.grbm_perfcounter0_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGrbmPerfcounter0Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.grbm_perfcounter0_lo`: GRBM_PERFCOUNTER0_LO.
 #[mlirformat::mlir::op("rdna2.reg.grbm_perfcounter0_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGrbmPerfcounter0Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.grbm_perfcounter0_select`: GRBM_PERFCOUNTER0_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.grbm_perfcounter0_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGrbmPerfcounter0Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub db_clean_user_defined_mask: Option<crate::dialects::image::Fill>,
@@ -32123,7 +31286,6 @@ pub struct RegGrbmPerfcounter0Select {
 
 /// `rdna2.reg.grbm_perfcounter0_select_hi`: GRBM_PERFCOUNTER0_SELECT_HI.
 #[mlirformat::mlir::op("rdna2.reg.grbm_perfcounter0_select_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGrbmPerfcounter0SelectHi {
     pub utcl1_busy_user_defined_mask: Option<crate::dialects::image::Fill>,
     pub gl2cc_busy_user_defined_mask: Option<crate::dialects::image::Fill>,
@@ -32137,21 +31299,18 @@ pub struct RegGrbmPerfcounter0SelectHi {
 
 /// `rdna2.reg.grbm_perfcounter1_hi`: GRBM_PERFCOUNTER1_HI.
 #[mlirformat::mlir::op("rdna2.reg.grbm_perfcounter1_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGrbmPerfcounter1Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.grbm_perfcounter1_lo`: GRBM_PERFCOUNTER1_LO.
 #[mlirformat::mlir::op("rdna2.reg.grbm_perfcounter1_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGrbmPerfcounter1Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.grbm_perfcounter1_select`: GRBM_PERFCOUNTER1_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.grbm_perfcounter1_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGrbmPerfcounter1Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub db_clean_user_defined_mask: Option<crate::dialects::image::Fill>,
@@ -32177,7 +31336,6 @@ pub struct RegGrbmPerfcounter1Select {
 
 /// `rdna2.reg.grbm_perfcounter1_select_hi`: GRBM_PERFCOUNTER1_SELECT_HI.
 #[mlirformat::mlir::op("rdna2.reg.grbm_perfcounter1_select_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGrbmPerfcounter1SelectHi {
     pub utcl1_busy_user_defined_mask: Option<crate::dialects::image::Fill>,
     pub gl2cc_busy_user_defined_mask: Option<crate::dialects::image::Fill>,
@@ -32191,21 +31349,18 @@ pub struct RegGrbmPerfcounter1SelectHi {
 
 /// `rdna2.reg.grbm_se0_perfcounter_hi`: GRBM_SE0_PERFCOUNTER_HI.
 #[mlirformat::mlir::op("rdna2.reg.grbm_se0_perfcounter_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGrbmSe0PerfcounterHi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.grbm_se0_perfcounter_lo`: GRBM_SE0_PERFCOUNTER_LO.
 #[mlirformat::mlir::op("rdna2.reg.grbm_se0_perfcounter_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGrbmSe0PerfcounterLo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.grbm_se0_perfcounter_select`: GRBM_SE0_PERFCOUNTER_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.grbm_se0_perfcounter_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGrbmSe0PerfcounterSelect {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub db_clean_user_defined_mask: Option<crate::dialects::image::Fill>,
@@ -32226,21 +31381,18 @@ pub struct RegGrbmSe0PerfcounterSelect {
 
 /// `rdna2.reg.grbm_se1_perfcounter_hi`: GRBM_SE1_PERFCOUNTER_HI.
 #[mlirformat::mlir::op("rdna2.reg.grbm_se1_perfcounter_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGrbmSe1PerfcounterHi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.grbm_se1_perfcounter_lo`: GRBM_SE1_PERFCOUNTER_LO.
 #[mlirformat::mlir::op("rdna2.reg.grbm_se1_perfcounter_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGrbmSe1PerfcounterLo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.grbm_se1_perfcounter_select`: GRBM_SE1_PERFCOUNTER_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.grbm_se1_perfcounter_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGrbmSe1PerfcounterSelect {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub db_clean_user_defined_mask: Option<crate::dialects::image::Fill>,
@@ -32261,21 +31413,18 @@ pub struct RegGrbmSe1PerfcounterSelect {
 
 /// `rdna2.reg.grbm_se2_perfcounter_hi`: GRBM_SE2_PERFCOUNTER_HI.
 #[mlirformat::mlir::op("rdna2.reg.grbm_se2_perfcounter_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGrbmSe2PerfcounterHi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.grbm_se2_perfcounter_lo`: GRBM_SE2_PERFCOUNTER_LO.
 #[mlirformat::mlir::op("rdna2.reg.grbm_se2_perfcounter_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGrbmSe2PerfcounterLo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.grbm_se2_perfcounter_select`: GRBM_SE2_PERFCOUNTER_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.grbm_se2_perfcounter_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGrbmSe2PerfcounterSelect {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub db_clean_user_defined_mask: Option<crate::dialects::image::Fill>,
@@ -32296,21 +31445,18 @@ pub struct RegGrbmSe2PerfcounterSelect {
 
 /// `rdna2.reg.grbm_se3_perfcounter_hi`: GRBM_SE3_PERFCOUNTER_HI.
 #[mlirformat::mlir::op("rdna2.reg.grbm_se3_perfcounter_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGrbmSe3PerfcounterHi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.grbm_se3_perfcounter_lo`: GRBM_SE3_PERFCOUNTER_LO.
 #[mlirformat::mlir::op("rdna2.reg.grbm_se3_perfcounter_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGrbmSe3PerfcounterLo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.grbm_se3_perfcounter_select`: GRBM_SE3_PERFCOUNTER_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.grbm_se3_perfcounter_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGrbmSe3PerfcounterSelect {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub db_clean_user_defined_mask: Option<crate::dialects::image::Fill>,
@@ -32331,7 +31477,6 @@ pub struct RegGrbmSe3PerfcounterSelect {
 
 /// `rdna2.reg.grbm_status`: GRBM_STATUS.
 #[mlirformat::mlir::op("rdna2.reg.grbm_status", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGrbmStatus {
     pub me0pipe0_cmdfifo_avail: Option<crate::dialects::image::Fill>,
     pub me0pipe0_cf_rq_pending: Option<crate::dialects::image::Fill>,
@@ -32357,7 +31502,6 @@ pub struct RegGrbmStatus {
 
 /// `rdna2.reg.grbm_status2`: GRBM_STATUS2.
 #[mlirformat::mlir::op("rdna2.reg.grbm_status2", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGrbmStatus2 {
     pub me0pipe1_cmdfifo_avail: Option<crate::dialects::image::Fill>,
     pub me0pipe1_cf_rq_pending: Option<crate::dialects::image::Fill>,
@@ -32392,7 +31536,6 @@ pub struct RegGrbmStatus2 {
 
 /// `rdna2.reg.grbm_status3`: GRBM_STATUS3.
 #[mlirformat::mlir::op("rdna2.reg.grbm_status3", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGrbmStatus3 {
     pub grbm_rlc_intr_credit_pending: Option<crate::dialects::image::Fill>,
     pub grbm_utcl2_intr_credit_pending: Option<crate::dialects::image::Fill>,
@@ -32413,7 +31556,6 @@ pub struct RegGrbmStatus3 {
 
 /// `rdna2.reg.grbm_status_se0`: GRBM_STATUS_SE0.
 #[mlirformat::mlir::op("rdna2.reg.grbm_status_se0", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGrbmStatusSe0 {
     pub db_clean: Option<crate::dialects::image::Fill>,
     pub cb_clean: Option<crate::dialects::image::Fill>,
@@ -32433,7 +31575,6 @@ pub struct RegGrbmStatusSe0 {
 
 /// `rdna2.reg.grbm_status_se1`: GRBM_STATUS_SE1.
 #[mlirformat::mlir::op("rdna2.reg.grbm_status_se1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGrbmStatusSe1 {
     pub db_clean: Option<crate::dialects::image::Fill>,
     pub cb_clean: Option<crate::dialects::image::Fill>,
@@ -32453,7 +31594,6 @@ pub struct RegGrbmStatusSe1 {
 
 /// `rdna2.reg.grbm_status_se2`: GRBM_STATUS_SE2.
 #[mlirformat::mlir::op("rdna2.reg.grbm_status_se2", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGrbmStatusSe2 {
     pub db_clean: Option<crate::dialects::image::Fill>,
     pub cb_clean: Option<crate::dialects::image::Fill>,
@@ -32473,7 +31613,6 @@ pub struct RegGrbmStatusSe2 {
 
 /// `rdna2.reg.grbm_status_se3`: GRBM_STATUS_SE3.
 #[mlirformat::mlir::op("rdna2.reg.grbm_status_se3", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGrbmStatusSe3 {
     pub db_clean: Option<crate::dialects::image::Fill>,
     pub cb_clean: Option<crate::dialects::image::Fill>,
@@ -32493,7 +31632,6 @@ pub struct RegGrbmStatusSe3 {
 
 /// `rdna2.reg.gus_perfcounter0_cfg`: GUS_PERFCOUNTER0_CFG.
 #[mlirformat::mlir::op("rdna2.reg.gus_perfcounter0_cfg", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGusPerfcounter0Cfg {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel_end: Option<crate::dialects::image::Fill>,
@@ -32504,7 +31642,6 @@ pub struct RegGusPerfcounter0Cfg {
 
 /// `rdna2.reg.gus_perfcounter1_cfg`: GUS_PERFCOUNTER1_CFG.
 #[mlirformat::mlir::op("rdna2.reg.gus_perfcounter1_cfg", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGusPerfcounter1Cfg {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel_end: Option<crate::dialects::image::Fill>,
@@ -32515,21 +31652,18 @@ pub struct RegGusPerfcounter1Cfg {
 
 /// `rdna2.reg.gus_perfcounter2_hi`: GUS_PERFCOUNTER2_HI.
 #[mlirformat::mlir::op("rdna2.reg.gus_perfcounter2_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGusPerfcounter2Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gus_perfcounter2_lo`: GUS_PERFCOUNTER2_LO.
 #[mlirformat::mlir::op("rdna2.reg.gus_perfcounter2_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGusPerfcounter2Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gus_perfcounter2_mode`: GUS_PERFCOUNTER2_MODE.
 #[mlirformat::mlir::op("rdna2.reg.gus_perfcounter2_mode", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGusPerfcounter2Mode {
     pub compare_mode0: Option<crate::dialects::image::Fill>,
     pub compare_mode1: Option<crate::dialects::image::Fill>,
@@ -32543,7 +31677,6 @@ pub struct RegGusPerfcounter2Mode {
 
 /// `rdna2.reg.gus_perfcounter2_select`: GUS_PERFCOUNTER2_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.gus_perfcounter2_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGusPerfcounter2Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -32554,7 +31687,6 @@ pub struct RegGusPerfcounter2Select {
 
 /// `rdna2.reg.gus_perfcounter2_select1`: GUS_PERFCOUNTER2_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.gus_perfcounter2_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGusPerfcounter2Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -32564,7 +31696,6 @@ pub struct RegGusPerfcounter2Select1 {
 
 /// `rdna2.reg.gus_perfcounter_hi`: GUS_PERFCOUNTER_HI.
 #[mlirformat::mlir::op("rdna2.reg.gus_perfcounter_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGusPerfcounterHi {
     pub counter_hi: Option<crate::dialects::image::Fill>,
     pub compare_value: Option<crate::dialects::image::Fill>,
@@ -32572,14 +31703,12 @@ pub struct RegGusPerfcounterHi {
 
 /// `rdna2.reg.gus_perfcounter_lo`: GUS_PERFCOUNTER_LO.
 #[mlirformat::mlir::op("rdna2.reg.gus_perfcounter_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGusPerfcounterLo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.gus_perfcounter_rslt_cntl`: GUS_PERFCOUNTER_RSLT_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.gus_perfcounter_rslt_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegGusPerfcounterRsltCntl {
     pub perf_counter_select: Option<crate::dialects::image::Fill>,
     pub start_trigger: Option<crate::dialects::image::Fill>,
@@ -32591,14 +31720,12 @@ pub struct RegGusPerfcounterRsltCntl {
 
 /// `rdna2.reg.ia_enhance`: IA_ENHANCE.
 #[mlirformat::mlir::op("rdna2.reg.ia_enhance", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegIaEnhance {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.ia_multi_vgt_param`: IA_MULTI_VGT_PARAM.
 #[mlirformat::mlir::op("rdna2.reg.ia_multi_vgt_param", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegIaMultiVgtParam {
     pub primgroup_size: Option<crate::dialects::image::Fill>,
     pub partial_vs_wave_on: Option<crate::dialects::image::Fill>,
@@ -32610,7 +31737,6 @@ pub struct RegIaMultiVgtParam {
 
 /// `rdna2.reg.ia_multi_vgt_param_piped`: IA_MULTI_VGT_PARAM_PIPED.
 #[mlirformat::mlir::op("rdna2.reg.ia_multi_vgt_param_piped", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegIaMultiVgtParamPiped {
     pub primgroup_size: Option<crate::dialects::image::Fill>,
     pub partial_vs_wave_on: Option<crate::dialects::image::Fill>,
@@ -32625,7 +31751,6 @@ pub struct RegIaMultiVgtParamPiped {
 
 /// `rdna2.reg.pa_cl_clip_cntl`: PA_CL_CLIP_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_clip_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClClipCntl {
     pub ucp_ena_0: Option<crate::dialects::image::Fill>,
     pub ucp_ena_1: Option<crate::dialects::image::Fill>,
@@ -32651,35 +31776,30 @@ pub struct RegPaClClipCntl {
 
 /// `rdna2.reg.pa_cl_gb_horz_clip_adj`: PA_CL_GB_HORZ_CLIP_ADJ.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_gb_horz_clip_adj", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClGbHorzClipAdj {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_gb_horz_disc_adj`: PA_CL_GB_HORZ_DISC_ADJ.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_gb_horz_disc_adj", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClGbHorzDiscAdj {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_gb_vert_clip_adj`: PA_CL_GB_VERT_CLIP_ADJ.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_gb_vert_clip_adj", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClGbVertClipAdj {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_gb_vert_disc_adj`: PA_CL_GB_VERT_DISC_ADJ.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_gb_vert_disc_adj", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClGbVertDiscAdj {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_naninf_cntl`: PA_CL_NANINF_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_naninf_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClNaninfCntl {
     pub vte_xy_inf_discard: Option<crate::dialects::image::Fill>,
     pub vte_z_inf_discard: Option<crate::dialects::image::Fill>,
@@ -32701,7 +31821,6 @@ pub struct RegPaClNaninfCntl {
 
 /// `rdna2.reg.pa_cl_ngg_cntl`: PA_CL_NGG_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_ngg_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClNggCntl {
     pub vertex_reuse_off: Option<crate::dialects::image::Fill>,
     pub index_buf_edge_flag_ena: Option<crate::dialects::image::Fill>,
@@ -32710,882 +31829,756 @@ pub struct RegPaClNggCntl {
 
 /// `rdna2.reg.pa_cl_point_cull_rad`: PA_CL_POINT_CULL_RAD.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_point_cull_rad", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClPointCullRad {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_point_size`: PA_CL_POINT_SIZE.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_point_size", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClPointSize {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_point_x_rad`: PA_CL_POINT_X_RAD.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_point_x_rad", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClPointXRad {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_point_y_rad`: PA_CL_POINT_Y_RAD.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_point_y_rad", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClPointYRad {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_prog_near_clip_z`: PA_CL_PROG_NEAR_CLIP_Z.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_prog_near_clip_z", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClProgNearClipZ {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_ucp_0_w`: PA_CL_UCP_0_W.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_ucp_0_w", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClUcp0W {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_ucp_0_x`: PA_CL_UCP_0_X.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_ucp_0_x", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClUcp0X {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_ucp_0_y`: PA_CL_UCP_0_Y.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_ucp_0_y", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClUcp0Y {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_ucp_0_z`: PA_CL_UCP_0_Z.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_ucp_0_z", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClUcp0Z {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_ucp_1_w`: PA_CL_UCP_1_W.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_ucp_1_w", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClUcp1W {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_ucp_1_x`: PA_CL_UCP_1_X.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_ucp_1_x", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClUcp1X {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_ucp_1_y`: PA_CL_UCP_1_Y.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_ucp_1_y", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClUcp1Y {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_ucp_1_z`: PA_CL_UCP_1_Z.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_ucp_1_z", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClUcp1Z {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_ucp_2_w`: PA_CL_UCP_2_W.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_ucp_2_w", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClUcp2W {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_ucp_2_x`: PA_CL_UCP_2_X.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_ucp_2_x", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClUcp2X {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_ucp_2_y`: PA_CL_UCP_2_Y.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_ucp_2_y", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClUcp2Y {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_ucp_2_z`: PA_CL_UCP_2_Z.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_ucp_2_z", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClUcp2Z {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_ucp_3_w`: PA_CL_UCP_3_W.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_ucp_3_w", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClUcp3W {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_ucp_3_x`: PA_CL_UCP_3_X.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_ucp_3_x", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClUcp3X {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_ucp_3_y`: PA_CL_UCP_3_Y.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_ucp_3_y", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClUcp3Y {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_ucp_3_z`: PA_CL_UCP_3_Z.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_ucp_3_z", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClUcp3Z {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_ucp_4_w`: PA_CL_UCP_4_W.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_ucp_4_w", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClUcp4W {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_ucp_4_x`: PA_CL_UCP_4_X.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_ucp_4_x", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClUcp4X {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_ucp_4_y`: PA_CL_UCP_4_Y.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_ucp_4_y", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClUcp4Y {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_ucp_4_z`: PA_CL_UCP_4_Z.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_ucp_4_z", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClUcp4Z {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_ucp_5_w`: PA_CL_UCP_5_W.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_ucp_5_w", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClUcp5W {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_ucp_5_x`: PA_CL_UCP_5_X.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_ucp_5_x", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClUcp5X {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_ucp_5_y`: PA_CL_UCP_5_Y.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_ucp_5_y", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClUcp5Y {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_ucp_5_z`: PA_CL_UCP_5_Z.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_ucp_5_z", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClUcp5Z {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_xoffset`: PA_CL_VPORT_XOFFSET.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_xoffset", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportXoffset {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_xoffset_1`: PA_CL_VPORT_XOFFSET_1.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_xoffset_1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportXoffset1 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_xoffset_10`: PA_CL_VPORT_XOFFSET_10.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_xoffset_10", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportXoffset10 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_xoffset_11`: PA_CL_VPORT_XOFFSET_11.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_xoffset_11", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportXoffset11 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_xoffset_12`: PA_CL_VPORT_XOFFSET_12.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_xoffset_12", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportXoffset12 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_xoffset_13`: PA_CL_VPORT_XOFFSET_13.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_xoffset_13", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportXoffset13 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_xoffset_14`: PA_CL_VPORT_XOFFSET_14.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_xoffset_14", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportXoffset14 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_xoffset_15`: PA_CL_VPORT_XOFFSET_15.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_xoffset_15", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportXoffset15 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_xoffset_2`: PA_CL_VPORT_XOFFSET_2.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_xoffset_2", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportXoffset2 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_xoffset_3`: PA_CL_VPORT_XOFFSET_3.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_xoffset_3", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportXoffset3 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_xoffset_4`: PA_CL_VPORT_XOFFSET_4.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_xoffset_4", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportXoffset4 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_xoffset_5`: PA_CL_VPORT_XOFFSET_5.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_xoffset_5", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportXoffset5 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_xoffset_6`: PA_CL_VPORT_XOFFSET_6.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_xoffset_6", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportXoffset6 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_xoffset_7`: PA_CL_VPORT_XOFFSET_7.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_xoffset_7", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportXoffset7 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_xoffset_8`: PA_CL_VPORT_XOFFSET_8.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_xoffset_8", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportXoffset8 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_xoffset_9`: PA_CL_VPORT_XOFFSET_9.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_xoffset_9", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportXoffset9 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_xscale`: PA_CL_VPORT_XSCALE.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_xscale", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportXscale {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_xscale_1`: PA_CL_VPORT_XSCALE_1.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_xscale_1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportXscale1 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_xscale_10`: PA_CL_VPORT_XSCALE_10.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_xscale_10", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportXscale10 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_xscale_11`: PA_CL_VPORT_XSCALE_11.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_xscale_11", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportXscale11 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_xscale_12`: PA_CL_VPORT_XSCALE_12.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_xscale_12", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportXscale12 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_xscale_13`: PA_CL_VPORT_XSCALE_13.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_xscale_13", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportXscale13 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_xscale_14`: PA_CL_VPORT_XSCALE_14.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_xscale_14", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportXscale14 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_xscale_15`: PA_CL_VPORT_XSCALE_15.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_xscale_15", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportXscale15 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_xscale_2`: PA_CL_VPORT_XSCALE_2.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_xscale_2", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportXscale2 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_xscale_3`: PA_CL_VPORT_XSCALE_3.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_xscale_3", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportXscale3 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_xscale_4`: PA_CL_VPORT_XSCALE_4.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_xscale_4", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportXscale4 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_xscale_5`: PA_CL_VPORT_XSCALE_5.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_xscale_5", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportXscale5 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_xscale_6`: PA_CL_VPORT_XSCALE_6.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_xscale_6", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportXscale6 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_xscale_7`: PA_CL_VPORT_XSCALE_7.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_xscale_7", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportXscale7 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_xscale_8`: PA_CL_VPORT_XSCALE_8.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_xscale_8", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportXscale8 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_xscale_9`: PA_CL_VPORT_XSCALE_9.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_xscale_9", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportXscale9 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_yoffset`: PA_CL_VPORT_YOFFSET.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_yoffset", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportYoffset {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_yoffset_1`: PA_CL_VPORT_YOFFSET_1.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_yoffset_1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportYoffset1 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_yoffset_10`: PA_CL_VPORT_YOFFSET_10.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_yoffset_10", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportYoffset10 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_yoffset_11`: PA_CL_VPORT_YOFFSET_11.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_yoffset_11", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportYoffset11 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_yoffset_12`: PA_CL_VPORT_YOFFSET_12.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_yoffset_12", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportYoffset12 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_yoffset_13`: PA_CL_VPORT_YOFFSET_13.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_yoffset_13", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportYoffset13 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_yoffset_14`: PA_CL_VPORT_YOFFSET_14.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_yoffset_14", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportYoffset14 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_yoffset_15`: PA_CL_VPORT_YOFFSET_15.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_yoffset_15", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportYoffset15 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_yoffset_2`: PA_CL_VPORT_YOFFSET_2.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_yoffset_2", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportYoffset2 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_yoffset_3`: PA_CL_VPORT_YOFFSET_3.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_yoffset_3", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportYoffset3 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_yoffset_4`: PA_CL_VPORT_YOFFSET_4.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_yoffset_4", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportYoffset4 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_yoffset_5`: PA_CL_VPORT_YOFFSET_5.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_yoffset_5", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportYoffset5 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_yoffset_6`: PA_CL_VPORT_YOFFSET_6.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_yoffset_6", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportYoffset6 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_yoffset_7`: PA_CL_VPORT_YOFFSET_7.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_yoffset_7", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportYoffset7 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_yoffset_8`: PA_CL_VPORT_YOFFSET_8.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_yoffset_8", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportYoffset8 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_yoffset_9`: PA_CL_VPORT_YOFFSET_9.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_yoffset_9", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportYoffset9 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_yscale`: PA_CL_VPORT_YSCALE.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_yscale", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportYscale {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_yscale_1`: PA_CL_VPORT_YSCALE_1.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_yscale_1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportYscale1 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_yscale_10`: PA_CL_VPORT_YSCALE_10.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_yscale_10", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportYscale10 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_yscale_11`: PA_CL_VPORT_YSCALE_11.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_yscale_11", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportYscale11 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_yscale_12`: PA_CL_VPORT_YSCALE_12.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_yscale_12", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportYscale12 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_yscale_13`: PA_CL_VPORT_YSCALE_13.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_yscale_13", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportYscale13 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_yscale_14`: PA_CL_VPORT_YSCALE_14.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_yscale_14", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportYscale14 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_yscale_15`: PA_CL_VPORT_YSCALE_15.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_yscale_15", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportYscale15 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_yscale_2`: PA_CL_VPORT_YSCALE_2.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_yscale_2", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportYscale2 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_yscale_3`: PA_CL_VPORT_YSCALE_3.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_yscale_3", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportYscale3 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_yscale_4`: PA_CL_VPORT_YSCALE_4.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_yscale_4", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportYscale4 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_yscale_5`: PA_CL_VPORT_YSCALE_5.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_yscale_5", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportYscale5 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_yscale_6`: PA_CL_VPORT_YSCALE_6.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_yscale_6", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportYscale6 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_yscale_7`: PA_CL_VPORT_YSCALE_7.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_yscale_7", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportYscale7 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_yscale_8`: PA_CL_VPORT_YSCALE_8.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_yscale_8", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportYscale8 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_yscale_9`: PA_CL_VPORT_YSCALE_9.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_yscale_9", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportYscale9 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_zoffset`: PA_CL_VPORT_ZOFFSET.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_zoffset", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportZoffset {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_zoffset_1`: PA_CL_VPORT_ZOFFSET_1.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_zoffset_1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportZoffset1 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_zoffset_10`: PA_CL_VPORT_ZOFFSET_10.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_zoffset_10", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportZoffset10 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_zoffset_11`: PA_CL_VPORT_ZOFFSET_11.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_zoffset_11", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportZoffset11 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_zoffset_12`: PA_CL_VPORT_ZOFFSET_12.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_zoffset_12", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportZoffset12 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_zoffset_13`: PA_CL_VPORT_ZOFFSET_13.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_zoffset_13", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportZoffset13 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_zoffset_14`: PA_CL_VPORT_ZOFFSET_14.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_zoffset_14", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportZoffset14 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_zoffset_15`: PA_CL_VPORT_ZOFFSET_15.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_zoffset_15", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportZoffset15 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_zoffset_2`: PA_CL_VPORT_ZOFFSET_2.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_zoffset_2", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportZoffset2 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_zoffset_3`: PA_CL_VPORT_ZOFFSET_3.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_zoffset_3", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportZoffset3 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_zoffset_4`: PA_CL_VPORT_ZOFFSET_4.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_zoffset_4", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportZoffset4 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_zoffset_5`: PA_CL_VPORT_ZOFFSET_5.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_zoffset_5", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportZoffset5 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_zoffset_6`: PA_CL_VPORT_ZOFFSET_6.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_zoffset_6", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportZoffset6 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_zoffset_7`: PA_CL_VPORT_ZOFFSET_7.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_zoffset_7", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportZoffset7 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_zoffset_8`: PA_CL_VPORT_ZOFFSET_8.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_zoffset_8", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportZoffset8 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_zoffset_9`: PA_CL_VPORT_ZOFFSET_9.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_zoffset_9", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportZoffset9 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_zscale`: PA_CL_VPORT_ZSCALE.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_zscale", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportZscale {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_zscale_1`: PA_CL_VPORT_ZSCALE_1.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_zscale_1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportZscale1 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_zscale_10`: PA_CL_VPORT_ZSCALE_10.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_zscale_10", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportZscale10 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_zscale_11`: PA_CL_VPORT_ZSCALE_11.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_zscale_11", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportZscale11 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_zscale_12`: PA_CL_VPORT_ZSCALE_12.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_zscale_12", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportZscale12 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_zscale_13`: PA_CL_VPORT_ZSCALE_13.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_zscale_13", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportZscale13 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_zscale_14`: PA_CL_VPORT_ZSCALE_14.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_zscale_14", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportZscale14 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_zscale_15`: PA_CL_VPORT_ZSCALE_15.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_zscale_15", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportZscale15 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_zscale_2`: PA_CL_VPORT_ZSCALE_2.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_zscale_2", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportZscale2 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_zscale_3`: PA_CL_VPORT_ZSCALE_3.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_zscale_3", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportZscale3 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_zscale_4`: PA_CL_VPORT_ZSCALE_4.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_zscale_4", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportZscale4 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_zscale_5`: PA_CL_VPORT_ZSCALE_5.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_zscale_5", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportZscale5 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_zscale_6`: PA_CL_VPORT_ZSCALE_6.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_zscale_6", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportZscale6 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_zscale_7`: PA_CL_VPORT_ZSCALE_7.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_zscale_7", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportZscale7 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_zscale_8`: PA_CL_VPORT_ZSCALE_8.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_zscale_8", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportZscale8 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vport_zscale_9`: PA_CL_VPORT_ZSCALE_9.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vport_zscale_9", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVportZscale9 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_cl_vrs_cntl`: PA_CL_VRS_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vrs_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVrsCntl {
     pub vertex_rate_combiner_mode: Option<crate::dialects::image::Fill>,
     pub primitive_rate_combiner_mode: Option<crate::dialects::image::Fill>,
@@ -33597,7 +32590,6 @@ pub struct RegPaClVrsCntl {
 
 /// `rdna2.reg.pa_cl_vs_out_cntl`: PA_CL_VS_OUT_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vs_out_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVsOutCntl {
     pub clip_dist_ena_0: Option<crate::dialects::image::Fill>,
     pub clip_dist_ena_1: Option<crate::dialects::image::Fill>,
@@ -33633,7 +32625,6 @@ pub struct RegPaClVsOutCntl {
 
 /// `rdna2.reg.pa_cl_vte_cntl`: PA_CL_VTE_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.pa_cl_vte_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaClVteCntl {
     pub vport_x_scale_ena: Option<crate::dialects::image::Fill>,
     pub vport_x_offset_ena: Option<crate::dialects::image::Fill>,
@@ -33649,21 +32640,18 @@ pub struct RegPaClVteCntl {
 
 /// `rdna2.reg.pa_ph_perfcounter0_hi`: PA_PH_PERFCOUNTER0_HI.
 #[mlirformat::mlir::op("rdna2.reg.pa_ph_perfcounter0_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaPhPerfcounter0Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_ph_perfcounter0_lo`: PA_PH_PERFCOUNTER0_LO.
 #[mlirformat::mlir::op("rdna2.reg.pa_ph_perfcounter0_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaPhPerfcounter0Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_ph_perfcounter0_select`: PA_PH_PERFCOUNTER0_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.pa_ph_perfcounter0_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaPhPerfcounter0Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -33674,7 +32662,6 @@ pub struct RegPaPhPerfcounter0Select {
 
 /// `rdna2.reg.pa_ph_perfcounter0_select1`: PA_PH_PERFCOUNTER0_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.pa_ph_perfcounter0_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaPhPerfcounter0Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -33684,21 +32671,18 @@ pub struct RegPaPhPerfcounter0Select1 {
 
 /// `rdna2.reg.pa_ph_perfcounter1_hi`: PA_PH_PERFCOUNTER1_HI.
 #[mlirformat::mlir::op("rdna2.reg.pa_ph_perfcounter1_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaPhPerfcounter1Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_ph_perfcounter1_lo`: PA_PH_PERFCOUNTER1_LO.
 #[mlirformat::mlir::op("rdna2.reg.pa_ph_perfcounter1_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaPhPerfcounter1Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_ph_perfcounter1_select`: PA_PH_PERFCOUNTER1_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.pa_ph_perfcounter1_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaPhPerfcounter1Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -33709,7 +32693,6 @@ pub struct RegPaPhPerfcounter1Select {
 
 /// `rdna2.reg.pa_ph_perfcounter1_select1`: PA_PH_PERFCOUNTER1_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.pa_ph_perfcounter1_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaPhPerfcounter1Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -33719,21 +32702,18 @@ pub struct RegPaPhPerfcounter1Select1 {
 
 /// `rdna2.reg.pa_ph_perfcounter2_hi`: PA_PH_PERFCOUNTER2_HI.
 #[mlirformat::mlir::op("rdna2.reg.pa_ph_perfcounter2_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaPhPerfcounter2Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_ph_perfcounter2_lo`: PA_PH_PERFCOUNTER2_LO.
 #[mlirformat::mlir::op("rdna2.reg.pa_ph_perfcounter2_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaPhPerfcounter2Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_ph_perfcounter2_select`: PA_PH_PERFCOUNTER2_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.pa_ph_perfcounter2_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaPhPerfcounter2Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -33744,7 +32724,6 @@ pub struct RegPaPhPerfcounter2Select {
 
 /// `rdna2.reg.pa_ph_perfcounter2_select1`: PA_PH_PERFCOUNTER2_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.pa_ph_perfcounter2_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaPhPerfcounter2Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -33754,21 +32733,18 @@ pub struct RegPaPhPerfcounter2Select1 {
 
 /// `rdna2.reg.pa_ph_perfcounter3_hi`: PA_PH_PERFCOUNTER3_HI.
 #[mlirformat::mlir::op("rdna2.reg.pa_ph_perfcounter3_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaPhPerfcounter3Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_ph_perfcounter3_lo`: PA_PH_PERFCOUNTER3_LO.
 #[mlirformat::mlir::op("rdna2.reg.pa_ph_perfcounter3_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaPhPerfcounter3Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_ph_perfcounter3_select`: PA_PH_PERFCOUNTER3_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.pa_ph_perfcounter3_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaPhPerfcounter3Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -33779,7 +32755,6 @@ pub struct RegPaPhPerfcounter3Select {
 
 /// `rdna2.reg.pa_ph_perfcounter3_select1`: PA_PH_PERFCOUNTER3_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.pa_ph_perfcounter3_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaPhPerfcounter3Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -33789,91 +32764,78 @@ pub struct RegPaPhPerfcounter3Select1 {
 
 /// `rdna2.reg.pa_ph_perfcounter4_hi`: PA_PH_PERFCOUNTER4_HI.
 #[mlirformat::mlir::op("rdna2.reg.pa_ph_perfcounter4_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaPhPerfcounter4Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_ph_perfcounter4_lo`: PA_PH_PERFCOUNTER4_LO.
 #[mlirformat::mlir::op("rdna2.reg.pa_ph_perfcounter4_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaPhPerfcounter4Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_ph_perfcounter4_select`: PA_PH_PERFCOUNTER4_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.pa_ph_perfcounter4_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaPhPerfcounter4Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_ph_perfcounter5_hi`: PA_PH_PERFCOUNTER5_HI.
 #[mlirformat::mlir::op("rdna2.reg.pa_ph_perfcounter5_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaPhPerfcounter5Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_ph_perfcounter5_lo`: PA_PH_PERFCOUNTER5_LO.
 #[mlirformat::mlir::op("rdna2.reg.pa_ph_perfcounter5_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaPhPerfcounter5Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_ph_perfcounter5_select`: PA_PH_PERFCOUNTER5_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.pa_ph_perfcounter5_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaPhPerfcounter5Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_ph_perfcounter6_hi`: PA_PH_PERFCOUNTER6_HI.
 #[mlirformat::mlir::op("rdna2.reg.pa_ph_perfcounter6_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaPhPerfcounter6Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_ph_perfcounter6_lo`: PA_PH_PERFCOUNTER6_LO.
 #[mlirformat::mlir::op("rdna2.reg.pa_ph_perfcounter6_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaPhPerfcounter6Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_ph_perfcounter6_select`: PA_PH_PERFCOUNTER6_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.pa_ph_perfcounter6_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaPhPerfcounter6Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_ph_perfcounter7_hi`: PA_PH_PERFCOUNTER7_HI.
 #[mlirformat::mlir::op("rdna2.reg.pa_ph_perfcounter7_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaPhPerfcounter7Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_ph_perfcounter7_lo`: PA_PH_PERFCOUNTER7_LO.
 #[mlirformat::mlir::op("rdna2.reg.pa_ph_perfcounter7_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaPhPerfcounter7Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_ph_perfcounter7_select`: PA_PH_PERFCOUNTER7_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.pa_ph_perfcounter7_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaPhPerfcounter7Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_aa_config`: PA_SC_AA_CONFIG.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_aa_config", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScAaConfig {
     pub msaa_num_samples: Option<crate::dialects::image::Fill>,
     pub aa_mask_centroid_dtmn: Option<crate::dialects::image::Fill>,
@@ -33887,7 +32849,6 @@ pub struct RegPaScAaConfig {
 
 /// `rdna2.reg.pa_sc_aa_mask_x0y0_x1y0`: PA_SC_AA_MASK_X0Y0_X1Y0.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_aa_mask_x0y0_x1y0", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScAaMaskX0y0X1y0 {
     pub aa_mask_x0y0: Option<crate::dialects::image::Fill>,
     pub aa_mask_x1y0: Option<crate::dialects::image::Fill>,
@@ -33895,7 +32856,6 @@ pub struct RegPaScAaMaskX0y0X1y0 {
 
 /// `rdna2.reg.pa_sc_aa_mask_x0y1_x1y1`: PA_SC_AA_MASK_X0Y1_X1Y1.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_aa_mask_x0y1_x1y1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScAaMaskX0y1X1y1 {
     pub aa_mask_x0y1: Option<crate::dialects::image::Fill>,
     pub aa_mask_x1y1: Option<crate::dialects::image::Fill>,
@@ -33903,7 +32863,6 @@ pub struct RegPaScAaMaskX0y1X1y1 {
 
 /// `rdna2.reg.pa_sc_aa_sample_locs_pixel_x0y0_0`: PA_SC_AA_SAMPLE_LOCS_PIXEL_X0Y0_0.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_aa_sample_locs_pixel_x0y0_0", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScAaSampleLocsPixelX0y00 {
     pub s0_x: Option<crate::dialects::image::Fill>,
     pub s0_y: Option<crate::dialects::image::Fill>,
@@ -33917,7 +32876,6 @@ pub struct RegPaScAaSampleLocsPixelX0y00 {
 
 /// `rdna2.reg.pa_sc_aa_sample_locs_pixel_x0y0_1`: PA_SC_AA_SAMPLE_LOCS_PIXEL_X0Y0_1.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_aa_sample_locs_pixel_x0y0_1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScAaSampleLocsPixelX0y01 {
     pub s4_x: Option<crate::dialects::image::Fill>,
     pub s4_y: Option<crate::dialects::image::Fill>,
@@ -33931,7 +32889,6 @@ pub struct RegPaScAaSampleLocsPixelX0y01 {
 
 /// `rdna2.reg.pa_sc_aa_sample_locs_pixel_x0y0_2`: PA_SC_AA_SAMPLE_LOCS_PIXEL_X0Y0_2.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_aa_sample_locs_pixel_x0y0_2", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScAaSampleLocsPixelX0y02 {
     pub s8_x: Option<crate::dialects::image::Fill>,
     pub s8_y: Option<crate::dialects::image::Fill>,
@@ -33945,7 +32902,6 @@ pub struct RegPaScAaSampleLocsPixelX0y02 {
 
 /// `rdna2.reg.pa_sc_aa_sample_locs_pixel_x0y0_3`: PA_SC_AA_SAMPLE_LOCS_PIXEL_X0Y0_3.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_aa_sample_locs_pixel_x0y0_3", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScAaSampleLocsPixelX0y03 {
     pub s12_x: Option<crate::dialects::image::Fill>,
     pub s12_y: Option<crate::dialects::image::Fill>,
@@ -33959,7 +32915,6 @@ pub struct RegPaScAaSampleLocsPixelX0y03 {
 
 /// `rdna2.reg.pa_sc_aa_sample_locs_pixel_x0y1_0`: PA_SC_AA_SAMPLE_LOCS_PIXEL_X0Y1_0.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_aa_sample_locs_pixel_x0y1_0", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScAaSampleLocsPixelX0y10 {
     pub s0_x: Option<crate::dialects::image::Fill>,
     pub s0_y: Option<crate::dialects::image::Fill>,
@@ -33973,7 +32928,6 @@ pub struct RegPaScAaSampleLocsPixelX0y10 {
 
 /// `rdna2.reg.pa_sc_aa_sample_locs_pixel_x0y1_1`: PA_SC_AA_SAMPLE_LOCS_PIXEL_X0Y1_1.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_aa_sample_locs_pixel_x0y1_1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScAaSampleLocsPixelX0y11 {
     pub s4_x: Option<crate::dialects::image::Fill>,
     pub s4_y: Option<crate::dialects::image::Fill>,
@@ -33987,7 +32941,6 @@ pub struct RegPaScAaSampleLocsPixelX0y11 {
 
 /// `rdna2.reg.pa_sc_aa_sample_locs_pixel_x0y1_2`: PA_SC_AA_SAMPLE_LOCS_PIXEL_X0Y1_2.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_aa_sample_locs_pixel_x0y1_2", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScAaSampleLocsPixelX0y12 {
     pub s8_x: Option<crate::dialects::image::Fill>,
     pub s8_y: Option<crate::dialects::image::Fill>,
@@ -34001,7 +32954,6 @@ pub struct RegPaScAaSampleLocsPixelX0y12 {
 
 /// `rdna2.reg.pa_sc_aa_sample_locs_pixel_x0y1_3`: PA_SC_AA_SAMPLE_LOCS_PIXEL_X0Y1_3.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_aa_sample_locs_pixel_x0y1_3", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScAaSampleLocsPixelX0y13 {
     pub s12_x: Option<crate::dialects::image::Fill>,
     pub s12_y: Option<crate::dialects::image::Fill>,
@@ -34015,7 +32967,6 @@ pub struct RegPaScAaSampleLocsPixelX0y13 {
 
 /// `rdna2.reg.pa_sc_aa_sample_locs_pixel_x1y0_0`: PA_SC_AA_SAMPLE_LOCS_PIXEL_X1Y0_0.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_aa_sample_locs_pixel_x1y0_0", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScAaSampleLocsPixelX1y00 {
     pub s0_x: Option<crate::dialects::image::Fill>,
     pub s0_y: Option<crate::dialects::image::Fill>,
@@ -34029,7 +32980,6 @@ pub struct RegPaScAaSampleLocsPixelX1y00 {
 
 /// `rdna2.reg.pa_sc_aa_sample_locs_pixel_x1y0_1`: PA_SC_AA_SAMPLE_LOCS_PIXEL_X1Y0_1.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_aa_sample_locs_pixel_x1y0_1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScAaSampleLocsPixelX1y01 {
     pub s4_x: Option<crate::dialects::image::Fill>,
     pub s4_y: Option<crate::dialects::image::Fill>,
@@ -34043,7 +32993,6 @@ pub struct RegPaScAaSampleLocsPixelX1y01 {
 
 /// `rdna2.reg.pa_sc_aa_sample_locs_pixel_x1y0_2`: PA_SC_AA_SAMPLE_LOCS_PIXEL_X1Y0_2.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_aa_sample_locs_pixel_x1y0_2", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScAaSampleLocsPixelX1y02 {
     pub s8_x: Option<crate::dialects::image::Fill>,
     pub s8_y: Option<crate::dialects::image::Fill>,
@@ -34057,7 +33006,6 @@ pub struct RegPaScAaSampleLocsPixelX1y02 {
 
 /// `rdna2.reg.pa_sc_aa_sample_locs_pixel_x1y0_3`: PA_SC_AA_SAMPLE_LOCS_PIXEL_X1Y0_3.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_aa_sample_locs_pixel_x1y0_3", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScAaSampleLocsPixelX1y03 {
     pub s12_x: Option<crate::dialects::image::Fill>,
     pub s12_y: Option<crate::dialects::image::Fill>,
@@ -34071,7 +33019,6 @@ pub struct RegPaScAaSampleLocsPixelX1y03 {
 
 /// `rdna2.reg.pa_sc_aa_sample_locs_pixel_x1y1_0`: PA_SC_AA_SAMPLE_LOCS_PIXEL_X1Y1_0.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_aa_sample_locs_pixel_x1y1_0", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScAaSampleLocsPixelX1y10 {
     pub s0_x: Option<crate::dialects::image::Fill>,
     pub s0_y: Option<crate::dialects::image::Fill>,
@@ -34085,7 +33032,6 @@ pub struct RegPaScAaSampleLocsPixelX1y10 {
 
 /// `rdna2.reg.pa_sc_aa_sample_locs_pixel_x1y1_1`: PA_SC_AA_SAMPLE_LOCS_PIXEL_X1Y1_1.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_aa_sample_locs_pixel_x1y1_1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScAaSampleLocsPixelX1y11 {
     pub s4_x: Option<crate::dialects::image::Fill>,
     pub s4_y: Option<crate::dialects::image::Fill>,
@@ -34099,7 +33045,6 @@ pub struct RegPaScAaSampleLocsPixelX1y11 {
 
 /// `rdna2.reg.pa_sc_aa_sample_locs_pixel_x1y1_2`: PA_SC_AA_SAMPLE_LOCS_PIXEL_X1Y1_2.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_aa_sample_locs_pixel_x1y1_2", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScAaSampleLocsPixelX1y12 {
     pub s8_x: Option<crate::dialects::image::Fill>,
     pub s8_y: Option<crate::dialects::image::Fill>,
@@ -34113,7 +33058,6 @@ pub struct RegPaScAaSampleLocsPixelX1y12 {
 
 /// `rdna2.reg.pa_sc_aa_sample_locs_pixel_x1y1_3`: PA_SC_AA_SAMPLE_LOCS_PIXEL_X1Y1_3.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_aa_sample_locs_pixel_x1y1_3", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScAaSampleLocsPixelX1y13 {
     pub s12_x: Option<crate::dialects::image::Fill>,
     pub s12_y: Option<crate::dialects::image::Fill>,
@@ -34127,7 +33071,6 @@ pub struct RegPaScAaSampleLocsPixelX1y13 {
 
 /// `rdna2.reg.pa_sc_binner_cntl_0`: PA_SC_BINNER_CNTL_0.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_binner_cntl_0", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScBinnerCntl0 {
     pub binning_mode: Option<crate::dialects::image::Fill>,
     pub bin_size_x: Option<crate::dialects::image::Fill>,
@@ -34145,7 +33088,6 @@ pub struct RegPaScBinnerCntl0 {
 
 /// `rdna2.reg.pa_sc_binner_cntl_1`: PA_SC_BINNER_CNTL_1.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_binner_cntl_1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScBinnerCntl1 {
     pub max_alloc_count: Option<crate::dialects::image::Fill>,
     pub max_prim_per_batch: Option<crate::dialects::image::Fill>,
@@ -34153,7 +33095,6 @@ pub struct RegPaScBinnerCntl1 {
 
 /// `rdna2.reg.pa_sc_centroid_priority_0`: PA_SC_CENTROID_PRIORITY_0.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_centroid_priority_0", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScCentroidPriority0 {
     pub distance_0: Option<crate::dialects::image::Fill>,
     pub distance_1: Option<crate::dialects::image::Fill>,
@@ -34167,7 +33108,6 @@ pub struct RegPaScCentroidPriority0 {
 
 /// `rdna2.reg.pa_sc_centroid_priority_1`: PA_SC_CENTROID_PRIORITY_1.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_centroid_priority_1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScCentroidPriority1 {
     pub distance_8: Option<crate::dialects::image::Fill>,
     pub distance_9: Option<crate::dialects::image::Fill>,
@@ -34181,7 +33121,6 @@ pub struct RegPaScCentroidPriority1 {
 
 /// `rdna2.reg.pa_sc_cliprect_0_br`: PA_SC_CLIPRECT_0_BR.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_cliprect_0_br", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScCliprect0Br {
     pub br_x: Option<crate::dialects::image::Fill>,
     pub br_y: Option<crate::dialects::image::Fill>,
@@ -34189,7 +33128,6 @@ pub struct RegPaScCliprect0Br {
 
 /// `rdna2.reg.pa_sc_cliprect_0_tl`: PA_SC_CLIPRECT_0_TL.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_cliprect_0_tl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScCliprect0Tl {
     pub tl_x: Option<crate::dialects::image::Fill>,
     pub tl_y: Option<crate::dialects::image::Fill>,
@@ -34197,7 +33135,6 @@ pub struct RegPaScCliprect0Tl {
 
 /// `rdna2.reg.pa_sc_cliprect_1_br`: PA_SC_CLIPRECT_1_BR.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_cliprect_1_br", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScCliprect1Br {
     pub br_x: Option<crate::dialects::image::Fill>,
     pub br_y: Option<crate::dialects::image::Fill>,
@@ -34205,7 +33142,6 @@ pub struct RegPaScCliprect1Br {
 
 /// `rdna2.reg.pa_sc_cliprect_1_tl`: PA_SC_CLIPRECT_1_TL.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_cliprect_1_tl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScCliprect1Tl {
     pub tl_x: Option<crate::dialects::image::Fill>,
     pub tl_y: Option<crate::dialects::image::Fill>,
@@ -34213,7 +33149,6 @@ pub struct RegPaScCliprect1Tl {
 
 /// `rdna2.reg.pa_sc_cliprect_2_br`: PA_SC_CLIPRECT_2_BR.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_cliprect_2_br", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScCliprect2Br {
     pub br_x: Option<crate::dialects::image::Fill>,
     pub br_y: Option<crate::dialects::image::Fill>,
@@ -34221,7 +33156,6 @@ pub struct RegPaScCliprect2Br {
 
 /// `rdna2.reg.pa_sc_cliprect_2_tl`: PA_SC_CLIPRECT_2_TL.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_cliprect_2_tl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScCliprect2Tl {
     pub tl_x: Option<crate::dialects::image::Fill>,
     pub tl_y: Option<crate::dialects::image::Fill>,
@@ -34229,7 +33163,6 @@ pub struct RegPaScCliprect2Tl {
 
 /// `rdna2.reg.pa_sc_cliprect_3_br`: PA_SC_CLIPRECT_3_BR.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_cliprect_3_br", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScCliprect3Br {
     pub br_x: Option<crate::dialects::image::Fill>,
     pub br_y: Option<crate::dialects::image::Fill>,
@@ -34237,7 +33170,6 @@ pub struct RegPaScCliprect3Br {
 
 /// `rdna2.reg.pa_sc_cliprect_3_tl`: PA_SC_CLIPRECT_3_TL.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_cliprect_3_tl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScCliprect3Tl {
     pub tl_x: Option<crate::dialects::image::Fill>,
     pub tl_y: Option<crate::dialects::image::Fill>,
@@ -34245,14 +33177,12 @@ pub struct RegPaScCliprect3Tl {
 
 /// `rdna2.reg.pa_sc_cliprect_rule`: PA_SC_CLIPRECT_RULE.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_cliprect_rule", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScCliprectRule {
     pub clip_rule: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_conservative_rasterization_cntl`: PA_SC_CONSERVATIVE_RASTERIZATION_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_conservative_rasterization_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScConservativeRasterizationCntl {
     pub over_rast_enable: Option<crate::dialects::image::Fill>,
     pub over_rast_sample_select: Option<crate::dialects::image::Fill>,
@@ -34278,7 +33208,6 @@ pub struct RegPaScConservativeRasterizationCntl {
 
 /// `rdna2.reg.pa_sc_edgerule`: PA_SC_EDGERULE.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_edgerule", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScEdgerule {
     pub er_tri: Option<crate::dialects::image::Fill>,
     pub er_point: Option<crate::dialects::image::Fill>,
@@ -34291,7 +33220,6 @@ pub struct RegPaScEdgerule {
 
 /// `rdna2.reg.pa_sc_generic_scissor_br`: PA_SC_GENERIC_SCISSOR_BR.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_generic_scissor_br", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScGenericScissorBr {
     pub br_x: Option<crate::dialects::image::Fill>,
     pub br_y: Option<crate::dialects::image::Fill>,
@@ -34299,7 +33227,6 @@ pub struct RegPaScGenericScissorBr {
 
 /// `rdna2.reg.pa_sc_generic_scissor_tl`: PA_SC_GENERIC_SCISSOR_TL.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_generic_scissor_tl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScGenericScissorTl {
     pub tl_x: Option<crate::dialects::image::Fill>,
     pub tl_y: Option<crate::dialects::image::Fill>,
@@ -34308,21 +33235,18 @@ pub struct RegPaScGenericScissorTl {
 
 /// `rdna2.reg.pa_sc_hp3d_trap_screen_count`: PA_SC_HP3D_TRAP_SCREEN_COUNT.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_hp3d_trap_screen_count", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScHp3dTrapScreenCount {
     pub count: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_hp3d_trap_screen_h`: PA_SC_HP3D_TRAP_SCREEN_H.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_hp3d_trap_screen_h", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScHp3dTrapScreenH {
     pub x_coord: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_hp3d_trap_screen_hv_en`: PA_SC_HP3D_TRAP_SCREEN_HV_EN.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_hp3d_trap_screen_hv_en", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScHp3dTrapScreenHvEn {
     pub enable_hv_pre_shader: Option<crate::dialects::image::Fill>,
     pub force_pre_shader_all_pixels: Option<crate::dialects::image::Fill>,
@@ -34330,21 +33254,18 @@ pub struct RegPaScHp3dTrapScreenHvEn {
 
 /// `rdna2.reg.pa_sc_hp3d_trap_screen_occurrence`: PA_SC_HP3D_TRAP_SCREEN_OCCURRENCE.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_hp3d_trap_screen_occurrence", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScHp3dTrapScreenOccurrence {
     pub count: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_hp3d_trap_screen_v`: PA_SC_HP3D_TRAP_SCREEN_V.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_hp3d_trap_screen_v", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScHp3dTrapScreenV {
     pub y_coord: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_line_cntl`: PA_SC_LINE_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_line_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScLineCntl {
     pub expand_line_width: Option<crate::dialects::image::Fill>,
     pub last_pixel: Option<crate::dialects::image::Fill>,
@@ -34355,7 +33276,6 @@ pub struct RegPaScLineCntl {
 
 /// `rdna2.reg.pa_sc_line_stipple`: PA_SC_LINE_STIPPLE.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_line_stipple", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScLineStipple {
     pub line_pattern: Option<crate::dialects::image::Fill>,
     pub repeat_count: Option<crate::dialects::image::Fill>,
@@ -34365,7 +33285,6 @@ pub struct RegPaScLineStipple {
 
 /// `rdna2.reg.pa_sc_line_stipple_state`: PA_SC_LINE_STIPPLE_STATE.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_line_stipple_state", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScLineStippleState {
     pub current_ptr: Option<crate::dialects::image::Fill>,
     pub current_count: Option<crate::dialects::image::Fill>,
@@ -34373,7 +33292,6 @@ pub struct RegPaScLineStippleState {
 
 /// `rdna2.reg.pa_sc_mode_cntl_0`: PA_SC_MODE_CNTL_0.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_mode_cntl_0", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScModeCntl0 {
     pub msaa_enable: Option<crate::dialects::image::Fill>,
     pub vport_scissor_enable: Option<crate::dialects::image::Fill>,
@@ -34385,7 +33303,6 @@ pub struct RegPaScModeCntl0 {
 
 /// `rdna2.reg.pa_sc_mode_cntl_1`: PA_SC_MODE_CNTL_1.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_mode_cntl_1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScModeCntl1 {
     pub walk_size: Option<crate::dialects::image::Fill>,
     pub walk_alignment: Option<crate::dialects::image::Fill>,
@@ -34415,7 +33332,6 @@ pub struct RegPaScModeCntl1 {
 
 /// `rdna2.reg.pa_sc_ngg_mode_cntl`: PA_SC_NGG_MODE_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_ngg_mode_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScNggModeCntl {
     pub max_deallocs_in_wave: Option<crate::dialects::image::Fill>,
     pub max_fpovs_in_wave: Option<crate::dialects::image::Fill>,
@@ -34423,21 +33339,18 @@ pub struct RegPaScNggModeCntl {
 
 /// `rdna2.reg.pa_sc_p3d_trap_screen_count`: PA_SC_P3D_TRAP_SCREEN_COUNT.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_p3d_trap_screen_count", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScP3dTrapScreenCount {
     pub count: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_p3d_trap_screen_h`: PA_SC_P3D_TRAP_SCREEN_H.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_p3d_trap_screen_h", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScP3dTrapScreenH {
     pub x_coord: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_p3d_trap_screen_hv_en`: PA_SC_P3D_TRAP_SCREEN_HV_EN.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_p3d_trap_screen_hv_en", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScP3dTrapScreenHvEn {
     pub enable_hv_pre_shader: Option<crate::dialects::image::Fill>,
     pub force_pre_shader_all_pixels: Option<crate::dialects::image::Fill>,
@@ -34445,35 +33358,30 @@ pub struct RegPaScP3dTrapScreenHvEn {
 
 /// `rdna2.reg.pa_sc_p3d_trap_screen_occurrence`: PA_SC_P3D_TRAP_SCREEN_OCCURRENCE.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_p3d_trap_screen_occurrence", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScP3dTrapScreenOccurrence {
     pub count: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_p3d_trap_screen_v`: PA_SC_P3D_TRAP_SCREEN_V.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_p3d_trap_screen_v", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScP3dTrapScreenV {
     pub y_coord: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_perfcounter0_hi`: PA_SC_PERFCOUNTER0_HI.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_perfcounter0_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScPerfcounter0Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_perfcounter0_lo`: PA_SC_PERFCOUNTER0_LO.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_perfcounter0_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScPerfcounter0Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_perfcounter0_select`: PA_SC_PERFCOUNTER0_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_perfcounter0_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScPerfcounter0Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -34484,7 +33392,6 @@ pub struct RegPaScPerfcounter0Select {
 
 /// `rdna2.reg.pa_sc_perfcounter0_select1`: PA_SC_PERFCOUNTER0_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_perfcounter0_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScPerfcounter0Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -34494,154 +33401,132 @@ pub struct RegPaScPerfcounter0Select1 {
 
 /// `rdna2.reg.pa_sc_perfcounter1_hi`: PA_SC_PERFCOUNTER1_HI.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_perfcounter1_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScPerfcounter1Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_perfcounter1_lo`: PA_SC_PERFCOUNTER1_LO.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_perfcounter1_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScPerfcounter1Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_perfcounter1_select`: PA_SC_PERFCOUNTER1_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_perfcounter1_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScPerfcounter1Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_perfcounter2_hi`: PA_SC_PERFCOUNTER2_HI.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_perfcounter2_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScPerfcounter2Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_perfcounter2_lo`: PA_SC_PERFCOUNTER2_LO.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_perfcounter2_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScPerfcounter2Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_perfcounter2_select`: PA_SC_PERFCOUNTER2_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_perfcounter2_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScPerfcounter2Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_perfcounter3_hi`: PA_SC_PERFCOUNTER3_HI.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_perfcounter3_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScPerfcounter3Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_perfcounter3_lo`: PA_SC_PERFCOUNTER3_LO.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_perfcounter3_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScPerfcounter3Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_perfcounter3_select`: PA_SC_PERFCOUNTER3_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_perfcounter3_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScPerfcounter3Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_perfcounter4_hi`: PA_SC_PERFCOUNTER4_HI.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_perfcounter4_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScPerfcounter4Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_perfcounter4_lo`: PA_SC_PERFCOUNTER4_LO.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_perfcounter4_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScPerfcounter4Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_perfcounter4_select`: PA_SC_PERFCOUNTER4_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_perfcounter4_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScPerfcounter4Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_perfcounter5_hi`: PA_SC_PERFCOUNTER5_HI.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_perfcounter5_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScPerfcounter5Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_perfcounter5_lo`: PA_SC_PERFCOUNTER5_LO.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_perfcounter5_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScPerfcounter5Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_perfcounter5_select`: PA_SC_PERFCOUNTER5_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_perfcounter5_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScPerfcounter5Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_perfcounter6_hi`: PA_SC_PERFCOUNTER6_HI.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_perfcounter6_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScPerfcounter6Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_perfcounter6_lo`: PA_SC_PERFCOUNTER6_LO.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_perfcounter6_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScPerfcounter6Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_perfcounter6_select`: PA_SC_PERFCOUNTER6_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_perfcounter6_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScPerfcounter6Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_perfcounter7_hi`: PA_SC_PERFCOUNTER7_HI.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_perfcounter7_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScPerfcounter7Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_perfcounter7_lo`: PA_SC_PERFCOUNTER7_LO.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_perfcounter7_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScPerfcounter7Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_perfcounter7_select`: PA_SC_PERFCOUNTER7_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_perfcounter7_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScPerfcounter7Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_raster_config`: PA_SC_RASTER_CONFIG.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_raster_config", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScRasterConfig {
     pub rb_map_pkr0: Option<crate::dialects::image::Fill>,
     pub rb_map_pkr1: Option<crate::dialects::image::Fill>,
@@ -34662,7 +33547,6 @@ pub struct RegPaScRasterConfig {
 
 /// `rdna2.reg.pa_sc_raster_config_1`: PA_SC_RASTER_CONFIG_1.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_raster_config_1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScRasterConfig1 {
     pub se_pair_map: Option<crate::dialects::image::Fill>,
     pub se_pair_xsel: Option<crate::dialects::image::Fill>,
@@ -34671,7 +33555,6 @@ pub struct RegPaScRasterConfig1 {
 
 /// `rdna2.reg.pa_sc_screen_extent_control`: PA_SC_SCREEN_EXTENT_CONTROL.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_screen_extent_control", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScScreenExtentControl {
     pub slice_even_enable: Option<crate::dialects::image::Fill>,
     pub slice_odd_enable: Option<crate::dialects::image::Fill>,
@@ -34679,7 +33562,6 @@ pub struct RegPaScScreenExtentControl {
 
 /// `rdna2.reg.pa_sc_screen_extent_max_0`: PA_SC_SCREEN_EXTENT_MAX_0.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_screen_extent_max_0", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScScreenExtentMax0 {
     pub x: Option<crate::dialects::image::Fill>,
     pub y: Option<crate::dialects::image::Fill>,
@@ -34687,7 +33569,6 @@ pub struct RegPaScScreenExtentMax0 {
 
 /// `rdna2.reg.pa_sc_screen_extent_max_1`: PA_SC_SCREEN_EXTENT_MAX_1.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_screen_extent_max_1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScScreenExtentMax1 {
     pub x: Option<crate::dialects::image::Fill>,
     pub y: Option<crate::dialects::image::Fill>,
@@ -34695,7 +33576,6 @@ pub struct RegPaScScreenExtentMax1 {
 
 /// `rdna2.reg.pa_sc_screen_extent_min_0`: PA_SC_SCREEN_EXTENT_MIN_0.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_screen_extent_min_0", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScScreenExtentMin0 {
     pub x: Option<crate::dialects::image::Fill>,
     pub y: Option<crate::dialects::image::Fill>,
@@ -34703,7 +33583,6 @@ pub struct RegPaScScreenExtentMin0 {
 
 /// `rdna2.reg.pa_sc_screen_extent_min_1`: PA_SC_SCREEN_EXTENT_MIN_1.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_screen_extent_min_1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScScreenExtentMin1 {
     pub x: Option<crate::dialects::image::Fill>,
     pub y: Option<crate::dialects::image::Fill>,
@@ -34711,7 +33590,6 @@ pub struct RegPaScScreenExtentMin1 {
 
 /// `rdna2.reg.pa_sc_screen_scissor_br`: PA_SC_SCREEN_SCISSOR_BR.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_screen_scissor_br", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScScreenScissorBr {
     pub br_x: Option<crate::dialects::image::Fill>,
     pub br_y: Option<crate::dialects::image::Fill>,
@@ -34719,7 +33597,6 @@ pub struct RegPaScScreenScissorBr {
 
 /// `rdna2.reg.pa_sc_screen_scissor_tl`: PA_SC_SCREEN_SCISSOR_TL.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_screen_scissor_tl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScScreenScissorTl {
     pub tl_x: Option<crate::dialects::image::Fill>,
     pub tl_y: Option<crate::dialects::image::Fill>,
@@ -34727,7 +33604,6 @@ pub struct RegPaScScreenScissorTl {
 
 /// `rdna2.reg.pa_sc_shader_control`: PA_SC_SHADER_CONTROL.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_shader_control", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScShaderControl {
     pub realign_dquads_after_n_waves: Option<crate::dialects::image::Fill>,
     pub load_collision_waveid: Option<crate::dialects::image::Fill>,
@@ -34737,7 +33613,6 @@ pub struct RegPaScShaderControl {
 
 /// `rdna2.reg.pa_sc_tile_steering_override`: PA_SC_TILE_STEERING_OVERRIDE.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_tile_steering_override", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScTileSteeringOverride {
     pub enable: Option<crate::dialects::image::Fill>,
     pub num_se: Option<crate::dialects::image::Fill>,
@@ -34749,21 +33624,18 @@ pub struct RegPaScTileSteeringOverride {
 
 /// `rdna2.reg.pa_sc_trap_screen_count`: PA_SC_TRAP_SCREEN_COUNT.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_trap_screen_count", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScTrapScreenCount {
     pub count: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_trap_screen_h`: PA_SC_TRAP_SCREEN_H.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_trap_screen_h", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScTrapScreenH {
     pub x_coord: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_trap_screen_hv_en`: PA_SC_TRAP_SCREEN_HV_EN.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_trap_screen_hv_en", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScTrapScreenHvEn {
     pub enable_hv_pre_shader: Option<crate::dialects::image::Fill>,
     pub force_pre_shader_all_pixels: Option<crate::dialects::image::Fill>,
@@ -34771,21 +33643,18 @@ pub struct RegPaScTrapScreenHvEn {
 
 /// `rdna2.reg.pa_sc_trap_screen_occurrence`: PA_SC_TRAP_SCREEN_OCCURRENCE.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_trap_screen_occurrence", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScTrapScreenOccurrence {
     pub count: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_trap_screen_v`: PA_SC_TRAP_SCREEN_V.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_trap_screen_v", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScTrapScreenV {
     pub y_coord: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_vport_scissor_0_br`: PA_SC_VPORT_SCISSOR_0_BR.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_scissor_0_br", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportScissor0Br {
     pub br_x: Option<crate::dialects::image::Fill>,
     pub br_y: Option<crate::dialects::image::Fill>,
@@ -34793,7 +33662,6 @@ pub struct RegPaScVportScissor0Br {
 
 /// `rdna2.reg.pa_sc_vport_scissor_0_tl`: PA_SC_VPORT_SCISSOR_0_TL.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_scissor_0_tl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportScissor0Tl {
     pub tl_x: Option<crate::dialects::image::Fill>,
     pub tl_y: Option<crate::dialects::image::Fill>,
@@ -34802,7 +33670,6 @@ pub struct RegPaScVportScissor0Tl {
 
 /// `rdna2.reg.pa_sc_vport_scissor_10_br`: PA_SC_VPORT_SCISSOR_10_BR.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_scissor_10_br", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportScissor10Br {
     pub br_x: Option<crate::dialects::image::Fill>,
     pub br_y: Option<crate::dialects::image::Fill>,
@@ -34810,7 +33677,6 @@ pub struct RegPaScVportScissor10Br {
 
 /// `rdna2.reg.pa_sc_vport_scissor_10_tl`: PA_SC_VPORT_SCISSOR_10_TL.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_scissor_10_tl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportScissor10Tl {
     pub tl_x: Option<crate::dialects::image::Fill>,
     pub tl_y: Option<crate::dialects::image::Fill>,
@@ -34819,7 +33685,6 @@ pub struct RegPaScVportScissor10Tl {
 
 /// `rdna2.reg.pa_sc_vport_scissor_11_br`: PA_SC_VPORT_SCISSOR_11_BR.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_scissor_11_br", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportScissor11Br {
     pub br_x: Option<crate::dialects::image::Fill>,
     pub br_y: Option<crate::dialects::image::Fill>,
@@ -34827,7 +33692,6 @@ pub struct RegPaScVportScissor11Br {
 
 /// `rdna2.reg.pa_sc_vport_scissor_11_tl`: PA_SC_VPORT_SCISSOR_11_TL.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_scissor_11_tl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportScissor11Tl {
     pub tl_x: Option<crate::dialects::image::Fill>,
     pub tl_y: Option<crate::dialects::image::Fill>,
@@ -34836,7 +33700,6 @@ pub struct RegPaScVportScissor11Tl {
 
 /// `rdna2.reg.pa_sc_vport_scissor_12_br`: PA_SC_VPORT_SCISSOR_12_BR.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_scissor_12_br", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportScissor12Br {
     pub br_x: Option<crate::dialects::image::Fill>,
     pub br_y: Option<crate::dialects::image::Fill>,
@@ -34844,7 +33707,6 @@ pub struct RegPaScVportScissor12Br {
 
 /// `rdna2.reg.pa_sc_vport_scissor_12_tl`: PA_SC_VPORT_SCISSOR_12_TL.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_scissor_12_tl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportScissor12Tl {
     pub tl_x: Option<crate::dialects::image::Fill>,
     pub tl_y: Option<crate::dialects::image::Fill>,
@@ -34853,7 +33715,6 @@ pub struct RegPaScVportScissor12Tl {
 
 /// `rdna2.reg.pa_sc_vport_scissor_13_br`: PA_SC_VPORT_SCISSOR_13_BR.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_scissor_13_br", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportScissor13Br {
     pub br_x: Option<crate::dialects::image::Fill>,
     pub br_y: Option<crate::dialects::image::Fill>,
@@ -34861,7 +33722,6 @@ pub struct RegPaScVportScissor13Br {
 
 /// `rdna2.reg.pa_sc_vport_scissor_13_tl`: PA_SC_VPORT_SCISSOR_13_TL.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_scissor_13_tl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportScissor13Tl {
     pub tl_x: Option<crate::dialects::image::Fill>,
     pub tl_y: Option<crate::dialects::image::Fill>,
@@ -34870,7 +33730,6 @@ pub struct RegPaScVportScissor13Tl {
 
 /// `rdna2.reg.pa_sc_vport_scissor_14_br`: PA_SC_VPORT_SCISSOR_14_BR.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_scissor_14_br", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportScissor14Br {
     pub br_x: Option<crate::dialects::image::Fill>,
     pub br_y: Option<crate::dialects::image::Fill>,
@@ -34878,7 +33737,6 @@ pub struct RegPaScVportScissor14Br {
 
 /// `rdna2.reg.pa_sc_vport_scissor_14_tl`: PA_SC_VPORT_SCISSOR_14_TL.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_scissor_14_tl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportScissor14Tl {
     pub tl_x: Option<crate::dialects::image::Fill>,
     pub tl_y: Option<crate::dialects::image::Fill>,
@@ -34887,7 +33745,6 @@ pub struct RegPaScVportScissor14Tl {
 
 /// `rdna2.reg.pa_sc_vport_scissor_15_br`: PA_SC_VPORT_SCISSOR_15_BR.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_scissor_15_br", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportScissor15Br {
     pub br_x: Option<crate::dialects::image::Fill>,
     pub br_y: Option<crate::dialects::image::Fill>,
@@ -34895,7 +33752,6 @@ pub struct RegPaScVportScissor15Br {
 
 /// `rdna2.reg.pa_sc_vport_scissor_15_tl`: PA_SC_VPORT_SCISSOR_15_TL.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_scissor_15_tl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportScissor15Tl {
     pub tl_x: Option<crate::dialects::image::Fill>,
     pub tl_y: Option<crate::dialects::image::Fill>,
@@ -34904,7 +33760,6 @@ pub struct RegPaScVportScissor15Tl {
 
 /// `rdna2.reg.pa_sc_vport_scissor_1_br`: PA_SC_VPORT_SCISSOR_1_BR.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_scissor_1_br", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportScissor1Br {
     pub br_x: Option<crate::dialects::image::Fill>,
     pub br_y: Option<crate::dialects::image::Fill>,
@@ -34912,7 +33767,6 @@ pub struct RegPaScVportScissor1Br {
 
 /// `rdna2.reg.pa_sc_vport_scissor_1_tl`: PA_SC_VPORT_SCISSOR_1_TL.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_scissor_1_tl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportScissor1Tl {
     pub tl_x: Option<crate::dialects::image::Fill>,
     pub tl_y: Option<crate::dialects::image::Fill>,
@@ -34921,7 +33775,6 @@ pub struct RegPaScVportScissor1Tl {
 
 /// `rdna2.reg.pa_sc_vport_scissor_2_br`: PA_SC_VPORT_SCISSOR_2_BR.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_scissor_2_br", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportScissor2Br {
     pub br_x: Option<crate::dialects::image::Fill>,
     pub br_y: Option<crate::dialects::image::Fill>,
@@ -34929,7 +33782,6 @@ pub struct RegPaScVportScissor2Br {
 
 /// `rdna2.reg.pa_sc_vport_scissor_2_tl`: PA_SC_VPORT_SCISSOR_2_TL.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_scissor_2_tl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportScissor2Tl {
     pub tl_x: Option<crate::dialects::image::Fill>,
     pub tl_y: Option<crate::dialects::image::Fill>,
@@ -34938,7 +33790,6 @@ pub struct RegPaScVportScissor2Tl {
 
 /// `rdna2.reg.pa_sc_vport_scissor_3_br`: PA_SC_VPORT_SCISSOR_3_BR.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_scissor_3_br", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportScissor3Br {
     pub br_x: Option<crate::dialects::image::Fill>,
     pub br_y: Option<crate::dialects::image::Fill>,
@@ -34946,7 +33797,6 @@ pub struct RegPaScVportScissor3Br {
 
 /// `rdna2.reg.pa_sc_vport_scissor_3_tl`: PA_SC_VPORT_SCISSOR_3_TL.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_scissor_3_tl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportScissor3Tl {
     pub tl_x: Option<crate::dialects::image::Fill>,
     pub tl_y: Option<crate::dialects::image::Fill>,
@@ -34955,7 +33805,6 @@ pub struct RegPaScVportScissor3Tl {
 
 /// `rdna2.reg.pa_sc_vport_scissor_4_br`: PA_SC_VPORT_SCISSOR_4_BR.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_scissor_4_br", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportScissor4Br {
     pub br_x: Option<crate::dialects::image::Fill>,
     pub br_y: Option<crate::dialects::image::Fill>,
@@ -34963,7 +33812,6 @@ pub struct RegPaScVportScissor4Br {
 
 /// `rdna2.reg.pa_sc_vport_scissor_4_tl`: PA_SC_VPORT_SCISSOR_4_TL.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_scissor_4_tl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportScissor4Tl {
     pub tl_x: Option<crate::dialects::image::Fill>,
     pub tl_y: Option<crate::dialects::image::Fill>,
@@ -34972,7 +33820,6 @@ pub struct RegPaScVportScissor4Tl {
 
 /// `rdna2.reg.pa_sc_vport_scissor_5_br`: PA_SC_VPORT_SCISSOR_5_BR.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_scissor_5_br", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportScissor5Br {
     pub br_x: Option<crate::dialects::image::Fill>,
     pub br_y: Option<crate::dialects::image::Fill>,
@@ -34980,7 +33827,6 @@ pub struct RegPaScVportScissor5Br {
 
 /// `rdna2.reg.pa_sc_vport_scissor_5_tl`: PA_SC_VPORT_SCISSOR_5_TL.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_scissor_5_tl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportScissor5Tl {
     pub tl_x: Option<crate::dialects::image::Fill>,
     pub tl_y: Option<crate::dialects::image::Fill>,
@@ -34989,7 +33835,6 @@ pub struct RegPaScVportScissor5Tl {
 
 /// `rdna2.reg.pa_sc_vport_scissor_6_br`: PA_SC_VPORT_SCISSOR_6_BR.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_scissor_6_br", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportScissor6Br {
     pub br_x: Option<crate::dialects::image::Fill>,
     pub br_y: Option<crate::dialects::image::Fill>,
@@ -34997,7 +33842,6 @@ pub struct RegPaScVportScissor6Br {
 
 /// `rdna2.reg.pa_sc_vport_scissor_6_tl`: PA_SC_VPORT_SCISSOR_6_TL.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_scissor_6_tl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportScissor6Tl {
     pub tl_x: Option<crate::dialects::image::Fill>,
     pub tl_y: Option<crate::dialects::image::Fill>,
@@ -35006,7 +33850,6 @@ pub struct RegPaScVportScissor6Tl {
 
 /// `rdna2.reg.pa_sc_vport_scissor_7_br`: PA_SC_VPORT_SCISSOR_7_BR.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_scissor_7_br", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportScissor7Br {
     pub br_x: Option<crate::dialects::image::Fill>,
     pub br_y: Option<crate::dialects::image::Fill>,
@@ -35014,7 +33857,6 @@ pub struct RegPaScVportScissor7Br {
 
 /// `rdna2.reg.pa_sc_vport_scissor_7_tl`: PA_SC_VPORT_SCISSOR_7_TL.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_scissor_7_tl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportScissor7Tl {
     pub tl_x: Option<crate::dialects::image::Fill>,
     pub tl_y: Option<crate::dialects::image::Fill>,
@@ -35023,7 +33865,6 @@ pub struct RegPaScVportScissor7Tl {
 
 /// `rdna2.reg.pa_sc_vport_scissor_8_br`: PA_SC_VPORT_SCISSOR_8_BR.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_scissor_8_br", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportScissor8Br {
     pub br_x: Option<crate::dialects::image::Fill>,
     pub br_y: Option<crate::dialects::image::Fill>,
@@ -35031,7 +33872,6 @@ pub struct RegPaScVportScissor8Br {
 
 /// `rdna2.reg.pa_sc_vport_scissor_8_tl`: PA_SC_VPORT_SCISSOR_8_TL.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_scissor_8_tl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportScissor8Tl {
     pub tl_x: Option<crate::dialects::image::Fill>,
     pub tl_y: Option<crate::dialects::image::Fill>,
@@ -35040,7 +33880,6 @@ pub struct RegPaScVportScissor8Tl {
 
 /// `rdna2.reg.pa_sc_vport_scissor_9_br`: PA_SC_VPORT_SCISSOR_9_BR.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_scissor_9_br", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportScissor9Br {
     pub br_x: Option<crate::dialects::image::Fill>,
     pub br_y: Option<crate::dialects::image::Fill>,
@@ -35048,7 +33887,6 @@ pub struct RegPaScVportScissor9Br {
 
 /// `rdna2.reg.pa_sc_vport_scissor_9_tl`: PA_SC_VPORT_SCISSOR_9_TL.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_scissor_9_tl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportScissor9Tl {
     pub tl_x: Option<crate::dialects::image::Fill>,
     pub tl_y: Option<crate::dialects::image::Fill>,
@@ -35057,231 +33895,198 @@ pub struct RegPaScVportScissor9Tl {
 
 /// `rdna2.reg.pa_sc_vport_zmax_0`: PA_SC_VPORT_ZMAX_0.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_zmax_0", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportZmax0 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_vport_zmax_1`: PA_SC_VPORT_ZMAX_1.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_zmax_1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportZmax1 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_vport_zmax_10`: PA_SC_VPORT_ZMAX_10.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_zmax_10", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportZmax10 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_vport_zmax_11`: PA_SC_VPORT_ZMAX_11.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_zmax_11", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportZmax11 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_vport_zmax_12`: PA_SC_VPORT_ZMAX_12.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_zmax_12", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportZmax12 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_vport_zmax_13`: PA_SC_VPORT_ZMAX_13.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_zmax_13", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportZmax13 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_vport_zmax_14`: PA_SC_VPORT_ZMAX_14.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_zmax_14", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportZmax14 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_vport_zmax_15`: PA_SC_VPORT_ZMAX_15.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_zmax_15", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportZmax15 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_vport_zmax_2`: PA_SC_VPORT_ZMAX_2.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_zmax_2", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportZmax2 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_vport_zmax_3`: PA_SC_VPORT_ZMAX_3.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_zmax_3", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportZmax3 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_vport_zmax_4`: PA_SC_VPORT_ZMAX_4.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_zmax_4", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportZmax4 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_vport_zmax_5`: PA_SC_VPORT_ZMAX_5.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_zmax_5", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportZmax5 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_vport_zmax_6`: PA_SC_VPORT_ZMAX_6.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_zmax_6", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportZmax6 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_vport_zmax_7`: PA_SC_VPORT_ZMAX_7.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_zmax_7", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportZmax7 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_vport_zmax_8`: PA_SC_VPORT_ZMAX_8.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_zmax_8", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportZmax8 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_vport_zmax_9`: PA_SC_VPORT_ZMAX_9.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_zmax_9", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportZmax9 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_vport_zmin_0`: PA_SC_VPORT_ZMIN_0.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_zmin_0", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportZmin0 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_vport_zmin_1`: PA_SC_VPORT_ZMIN_1.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_zmin_1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportZmin1 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_vport_zmin_10`: PA_SC_VPORT_ZMIN_10.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_zmin_10", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportZmin10 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_vport_zmin_11`: PA_SC_VPORT_ZMIN_11.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_zmin_11", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportZmin11 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_vport_zmin_12`: PA_SC_VPORT_ZMIN_12.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_zmin_12", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportZmin12 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_vport_zmin_13`: PA_SC_VPORT_ZMIN_13.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_zmin_13", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportZmin13 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_vport_zmin_14`: PA_SC_VPORT_ZMIN_14.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_zmin_14", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportZmin14 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_vport_zmin_15`: PA_SC_VPORT_ZMIN_15.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_zmin_15", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportZmin15 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_vport_zmin_2`: PA_SC_VPORT_ZMIN_2.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_zmin_2", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportZmin2 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_vport_zmin_3`: PA_SC_VPORT_ZMIN_3.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_zmin_3", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportZmin3 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_vport_zmin_4`: PA_SC_VPORT_ZMIN_4.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_zmin_4", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportZmin4 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_vport_zmin_5`: PA_SC_VPORT_ZMIN_5.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_zmin_5", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportZmin5 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_vport_zmin_6`: PA_SC_VPORT_ZMIN_6.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_zmin_6", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportZmin6 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_vport_zmin_7`: PA_SC_VPORT_ZMIN_7.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_zmin_7", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportZmin7 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_vport_zmin_8`: PA_SC_VPORT_ZMIN_8.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_zmin_8", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportZmin8 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_vport_zmin_9`: PA_SC_VPORT_ZMIN_9.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_vport_zmin_9", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScVportZmin9 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_sc_window_offset`: PA_SC_WINDOW_OFFSET.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_window_offset", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScWindowOffset {
     pub window_x_offset: Option<crate::dialects::image::Fill>,
     pub window_y_offset: Option<crate::dialects::image::Fill>,
@@ -35289,7 +34094,6 @@ pub struct RegPaScWindowOffset {
 
 /// `rdna2.reg.pa_sc_window_scissor_br`: PA_SC_WINDOW_SCISSOR_BR.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_window_scissor_br", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScWindowScissorBr {
     pub br_x: Option<crate::dialects::image::Fill>,
     pub br_y: Option<crate::dialects::image::Fill>,
@@ -35297,7 +34101,6 @@ pub struct RegPaScWindowScissorBr {
 
 /// `rdna2.reg.pa_sc_window_scissor_tl`: PA_SC_WINDOW_SCISSOR_TL.
 #[mlirformat::mlir::op("rdna2.reg.pa_sc_window_scissor_tl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaScWindowScissorTl {
     pub tl_x: Option<crate::dialects::image::Fill>,
     pub tl_y: Option<crate::dialects::image::Fill>,
@@ -35306,14 +34109,12 @@ pub struct RegPaScWindowScissorTl {
 
 /// `rdna2.reg.pa_state_stereo_x`: PA_STATE_STEREO_X.
 #[mlirformat::mlir::op("rdna2.reg.pa_state_stereo_x", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaStateStereoX {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_stereo_cntl`: PA_STEREO_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.pa_stereo_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaStereoCntl {
     pub stereo_mode: Option<crate::dialects::image::Fill>,
     pub rt_slice_mode: Option<crate::dialects::image::Fill>,
@@ -35324,7 +34125,6 @@ pub struct RegPaStereoCntl {
 
 /// `rdna2.reg.pa_su_hardware_screen_offset`: PA_SU_HARDWARE_SCREEN_OFFSET.
 #[mlirformat::mlir::op("rdna2.reg.pa_su_hardware_screen_offset", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaSuHardwareScreenOffset {
     pub hw_screen_offset_x: Option<crate::dialects::image::Fill>,
     pub hw_screen_offset_y: Option<crate::dialects::image::Fill>,
@@ -35332,14 +34132,12 @@ pub struct RegPaSuHardwareScreenOffset {
 
 /// `rdna2.reg.pa_su_line_cntl`: PA_SU_LINE_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.pa_su_line_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaSuLineCntl {
     pub width: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_su_line_stipple_cntl`: PA_SU_LINE_STIPPLE_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.pa_su_line_stipple_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaSuLineStippleCntl {
     pub line_stipple_reset: Option<crate::dialects::image::Fill>,
     pub expand_full_length: Option<crate::dialects::image::Fill>,
@@ -35349,21 +34147,18 @@ pub struct RegPaSuLineStippleCntl {
 
 /// `rdna2.reg.pa_su_line_stipple_scale`: PA_SU_LINE_STIPPLE_SCALE.
 #[mlirformat::mlir::op("rdna2.reg.pa_su_line_stipple_scale", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaSuLineStippleScale {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_su_line_stipple_value`: PA_SU_LINE_STIPPLE_VALUE.
 #[mlirformat::mlir::op("rdna2.reg.pa_su_line_stipple_value", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaSuLineStippleValue {
     pub line_stipple_value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_su_over_rasterization_cntl`: PA_SU_OVER_RASTERIZATION_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.pa_su_over_rasterization_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaSuOverRasterizationCntl {
     pub discard_0_area_triangles: Option<crate::dialects::image::Fill>,
     pub discard_0_area_lines: Option<crate::dialects::image::Fill>,
@@ -35374,21 +34169,18 @@ pub struct RegPaSuOverRasterizationCntl {
 
 /// `rdna2.reg.pa_su_perfcounter0_hi`: PA_SU_PERFCOUNTER0_HI.
 #[mlirformat::mlir::op("rdna2.reg.pa_su_perfcounter0_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaSuPerfcounter0Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_su_perfcounter0_lo`: PA_SU_PERFCOUNTER0_LO.
 #[mlirformat::mlir::op("rdna2.reg.pa_su_perfcounter0_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaSuPerfcounter0Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_su_perfcounter0_select`: PA_SU_PERFCOUNTER0_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.pa_su_perfcounter0_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaSuPerfcounter0Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -35399,7 +34191,6 @@ pub struct RegPaSuPerfcounter0Select {
 
 /// `rdna2.reg.pa_su_perfcounter0_select1`: PA_SU_PERFCOUNTER0_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.pa_su_perfcounter0_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaSuPerfcounter0Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -35409,21 +34200,18 @@ pub struct RegPaSuPerfcounter0Select1 {
 
 /// `rdna2.reg.pa_su_perfcounter1_hi`: PA_SU_PERFCOUNTER1_HI.
 #[mlirformat::mlir::op("rdna2.reg.pa_su_perfcounter1_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaSuPerfcounter1Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_su_perfcounter1_lo`: PA_SU_PERFCOUNTER1_LO.
 #[mlirformat::mlir::op("rdna2.reg.pa_su_perfcounter1_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaSuPerfcounter1Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_su_perfcounter1_select`: PA_SU_PERFCOUNTER1_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.pa_su_perfcounter1_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaSuPerfcounter1Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -35434,7 +34222,6 @@ pub struct RegPaSuPerfcounter1Select {
 
 /// `rdna2.reg.pa_su_perfcounter1_select1`: PA_SU_PERFCOUNTER1_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.pa_su_perfcounter1_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaSuPerfcounter1Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -35444,21 +34231,18 @@ pub struct RegPaSuPerfcounter1Select1 {
 
 /// `rdna2.reg.pa_su_perfcounter2_hi`: PA_SU_PERFCOUNTER2_HI.
 #[mlirformat::mlir::op("rdna2.reg.pa_su_perfcounter2_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaSuPerfcounter2Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_su_perfcounter2_lo`: PA_SU_PERFCOUNTER2_LO.
 #[mlirformat::mlir::op("rdna2.reg.pa_su_perfcounter2_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaSuPerfcounter2Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_su_perfcounter2_select`: PA_SU_PERFCOUNTER2_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.pa_su_perfcounter2_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaSuPerfcounter2Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -35469,7 +34253,6 @@ pub struct RegPaSuPerfcounter2Select {
 
 /// `rdna2.reg.pa_su_perfcounter2_select1`: PA_SU_PERFCOUNTER2_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.pa_su_perfcounter2_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaSuPerfcounter2Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -35479,21 +34262,18 @@ pub struct RegPaSuPerfcounter2Select1 {
 
 /// `rdna2.reg.pa_su_perfcounter3_hi`: PA_SU_PERFCOUNTER3_HI.
 #[mlirformat::mlir::op("rdna2.reg.pa_su_perfcounter3_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaSuPerfcounter3Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_su_perfcounter3_lo`: PA_SU_PERFCOUNTER3_LO.
 #[mlirformat::mlir::op("rdna2.reg.pa_su_perfcounter3_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaSuPerfcounter3Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_su_perfcounter3_select`: PA_SU_PERFCOUNTER3_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.pa_su_perfcounter3_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaSuPerfcounter3Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -35504,7 +34284,6 @@ pub struct RegPaSuPerfcounter3Select {
 
 /// `rdna2.reg.pa_su_perfcounter3_select1`: PA_SU_PERFCOUNTER3_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.pa_su_perfcounter3_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaSuPerfcounter3Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -35514,7 +34293,6 @@ pub struct RegPaSuPerfcounter3Select1 {
 
 /// `rdna2.reg.pa_su_point_minmax`: PA_SU_POINT_MINMAX.
 #[mlirformat::mlir::op("rdna2.reg.pa_su_point_minmax", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaSuPointMinmax {
     pub min_size: Option<crate::dialects::image::Fill>,
     pub max_size: Option<crate::dialects::image::Fill>,
@@ -35522,7 +34300,6 @@ pub struct RegPaSuPointMinmax {
 
 /// `rdna2.reg.pa_su_point_size`: PA_SU_POINT_SIZE.
 #[mlirformat::mlir::op("rdna2.reg.pa_su_point_size", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaSuPointSize {
     pub height: Option<crate::dialects::image::Fill>,
     pub width: Option<crate::dialects::image::Fill>,
@@ -35530,28 +34307,24 @@ pub struct RegPaSuPointSize {
 
 /// `rdna2.reg.pa_su_poly_offset_back_offset`: PA_SU_POLY_OFFSET_BACK_OFFSET.
 #[mlirformat::mlir::op("rdna2.reg.pa_su_poly_offset_back_offset", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaSuPolyOffsetBackOffset {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_su_poly_offset_back_scale`: PA_SU_POLY_OFFSET_BACK_SCALE.
 #[mlirformat::mlir::op("rdna2.reg.pa_su_poly_offset_back_scale", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaSuPolyOffsetBackScale {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_su_poly_offset_clamp`: PA_SU_POLY_OFFSET_CLAMP.
 #[mlirformat::mlir::op("rdna2.reg.pa_su_poly_offset_clamp", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaSuPolyOffsetClamp {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_su_poly_offset_db_fmt_cntl`: PA_SU_POLY_OFFSET_DB_FMT_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.pa_su_poly_offset_db_fmt_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaSuPolyOffsetDbFmtCntl {
     pub poly_offset_neg_num_db_bits: Option<crate::dialects::image::Fill>,
     pub poly_offset_db_is_float_fmt: Option<crate::dialects::image::Fill>,
@@ -35559,21 +34332,18 @@ pub struct RegPaSuPolyOffsetDbFmtCntl {
 
 /// `rdna2.reg.pa_su_poly_offset_front_offset`: PA_SU_POLY_OFFSET_FRONT_OFFSET.
 #[mlirformat::mlir::op("rdna2.reg.pa_su_poly_offset_front_offset", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaSuPolyOffsetFrontOffset {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_su_poly_offset_front_scale`: PA_SU_POLY_OFFSET_FRONT_SCALE.
 #[mlirformat::mlir::op("rdna2.reg.pa_su_poly_offset_front_scale", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaSuPolyOffsetFrontScale {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.pa_su_prim_filter_cntl`: PA_SU_PRIM_FILTER_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.pa_su_prim_filter_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaSuPrimFilterCntl {
     pub triangle_filter_disable: Option<crate::dialects::image::Fill>,
     pub line_filter_disable: Option<crate::dialects::image::Fill>,
@@ -35590,7 +34360,6 @@ pub struct RegPaSuPrimFilterCntl {
 
 /// `rdna2.reg.pa_su_sc_mode_cntl`: PA_SU_SC_MODE_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.pa_su_sc_mode_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaSuScModeCntl {
     pub cull_front: Option<crate::dialects::image::Fill>,
     pub cull_back: Option<crate::dialects::image::Fill>,
@@ -35612,7 +34381,6 @@ pub struct RegPaSuScModeCntl {
 
 /// `rdna2.reg.pa_su_small_prim_filter_cntl`: PA_SU_SMALL_PRIM_FILTER_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.pa_su_small_prim_filter_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaSuSmallPrimFilterCntl {
     pub small_prim_filter_enable: Option<crate::dialects::image::Fill>,
     pub triangle_filter_disable: Option<crate::dialects::image::Fill>,
@@ -35623,7 +34391,6 @@ pub struct RegPaSuSmallPrimFilterCntl {
 
 /// `rdna2.reg.pa_su_vtx_cntl`: PA_SU_VTX_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.pa_su_vtx_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegPaSuVtxCntl {
     pub pix_center: Option<crate::dialects::image::Fill>,
     pub round_mode: Option<crate::dialects::image::Fill>,
@@ -35632,7 +34399,6 @@ pub struct RegPaSuVtxCntl {
 
 /// `rdna2.reg.rlc_gpm_perf_count_0`: RLC_GPM_PERF_COUNT_0.
 #[mlirformat::mlir::op("rdna2.reg.rlc_gpm_perf_count_0", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcGpmPerfCount0 {
     pub feature_sel: Option<crate::dialects::image::Fill>,
     pub se_index: Option<crate::dialects::image::Fill>,
@@ -35646,7 +34412,6 @@ pub struct RegRlcGpmPerfCount0 {
 
 /// `rdna2.reg.rlc_gpm_perf_count_1`: RLC_GPM_PERF_COUNT_1.
 #[mlirformat::mlir::op("rdna2.reg.rlc_gpm_perf_count_1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcGpmPerfCount1 {
     pub feature_sel: Option<crate::dialects::image::Fill>,
     pub se_index: Option<crate::dialects::image::Fill>,
@@ -35660,7 +34425,6 @@ pub struct RegRlcGpmPerfCount1 {
 
 /// `rdna2.reg.rlc_gpu_iov_perf_cnt_cntl`: RLC_GPU_IOV_PERF_CNT_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.rlc_gpu_iov_perf_cnt_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcGpuIovPerfCntCntl {
     pub enable: Option<crate::dialects::image::Fill>,
     pub mode_select: Option<crate::dialects::image::Fill>,
@@ -35670,7 +34434,6 @@ pub struct RegRlcGpuIovPerfCntCntl {
 
 /// `rdna2.reg.rlc_gpu_iov_perf_cnt_rd_addr`: RLC_GPU_IOV_PERF_CNT_RD_ADDR.
 #[mlirformat::mlir::op("rdna2.reg.rlc_gpu_iov_perf_cnt_rd_addr", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcGpuIovPerfCntRdAddr {
     pub vfid: Option<crate::dialects::image::Fill>,
     pub cnt_id: Option<crate::dialects::image::Fill>,
@@ -35679,14 +34442,12 @@ pub struct RegRlcGpuIovPerfCntRdAddr {
 
 /// `rdna2.reg.rlc_gpu_iov_perf_cnt_rd_data`: RLC_GPU_IOV_PERF_CNT_RD_DATA.
 #[mlirformat::mlir::op("rdna2.reg.rlc_gpu_iov_perf_cnt_rd_data", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcGpuIovPerfCntRdData {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.rlc_gpu_iov_perf_cnt_wr_addr`: RLC_GPU_IOV_PERF_CNT_WR_ADDR.
 #[mlirformat::mlir::op("rdna2.reg.rlc_gpu_iov_perf_cnt_wr_addr", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcGpuIovPerfCntWrAddr {
     pub vfid: Option<crate::dialects::image::Fill>,
     pub cnt_id: Option<crate::dialects::image::Fill>,
@@ -35695,63 +34456,54 @@ pub struct RegRlcGpuIovPerfCntWrAddr {
 
 /// `rdna2.reg.rlc_gpu_iov_perf_cnt_wr_data`: RLC_GPU_IOV_PERF_CNT_WR_DATA.
 #[mlirformat::mlir::op("rdna2.reg.rlc_gpu_iov_perf_cnt_wr_data", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcGpuIovPerfCntWrData {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.rlc_perfcounter0_hi`: RLC_PERFCOUNTER0_HI.
 #[mlirformat::mlir::op("rdna2.reg.rlc_perfcounter0_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcPerfcounter0Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.rlc_perfcounter0_lo`: RLC_PERFCOUNTER0_LO.
 #[mlirformat::mlir::op("rdna2.reg.rlc_perfcounter0_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcPerfcounter0Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.rlc_perfcounter0_select`: RLC_PERFCOUNTER0_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.rlc_perfcounter0_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcPerfcounter0Select {
     pub perfcounter_select: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.rlc_perfcounter1_hi`: RLC_PERFCOUNTER1_HI.
 #[mlirformat::mlir::op("rdna2.reg.rlc_perfcounter1_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcPerfcounter1Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.rlc_perfcounter1_lo`: RLC_PERFCOUNTER1_LO.
 #[mlirformat::mlir::op("rdna2.reg.rlc_perfcounter1_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcPerfcounter1Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.rlc_perfcounter1_select`: RLC_PERFCOUNTER1_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.rlc_perfcounter1_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcPerfcounter1Select {
     pub perfcounter_select: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.rlc_perfmon_clk_cntl`: RLC_PERFMON_CLK_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.rlc_perfmon_clk_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcPerfmonClkCntl {
     pub perfmon_clock_state: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.rlc_perfmon_cntl`: RLC_PERFMON_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.rlc_perfmon_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcPerfmonCntl {
     pub perfmon_state: Option<crate::dialects::image::Fill>,
     pub perfmon_sample_enable: Option<crate::dialects::image::Fill>,
@@ -35759,7 +34511,6 @@ pub struct RegRlcPerfmonCntl {
 
 /// `rdna2.reg.rlc_spm_accum_ctrl`: RLC_SPM_ACCUM_CTRL.
 #[mlirformat::mlir::op("rdna2.reg.rlc_spm_accum_ctrl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcSpmAccumCtrl {
     pub stroberesetperfmonitors: Option<crate::dialects::image::Fill>,
     pub strobestartaccumulation: Option<crate::dialects::image::Fill>,
@@ -35774,7 +34525,6 @@ pub struct RegRlcSpmAccumCtrl {
 
 /// `rdna2.reg.rlc_spm_accum_ctrlram_addr`: RLC_SPM_ACCUM_CTRLRAM_ADDR.
 #[mlirformat::mlir::op("rdna2.reg.rlc_spm_accum_ctrlram_addr", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcSpmAccumCtrlramAddr {
     pub addr: Option<crate::dialects::image::Fill>,
     pub reserved: Option<crate::dialects::image::Fill>,
@@ -35782,7 +34532,6 @@ pub struct RegRlcSpmAccumCtrlramAddr {
 
 /// `rdna2.reg.rlc_spm_accum_ctrlram_addr_offset`: RLC_SPM_ACCUM_CTRLRAM_ADDR_OFFSET.
 #[mlirformat::mlir::op("rdna2.reg.rlc_spm_accum_ctrlram_addr_offset", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcSpmAccumCtrlramAddrOffset {
     pub global_offset: Option<crate::dialects::image::Fill>,
     pub spmwithaccum_se_offset: Option<crate::dialects::image::Fill>,
@@ -35792,7 +34541,6 @@ pub struct RegRlcSpmAccumCtrlramAddrOffset {
 
 /// `rdna2.reg.rlc_spm_accum_ctrlram_data`: RLC_SPM_ACCUM_CTRLRAM_DATA.
 #[mlirformat::mlir::op("rdna2.reg.rlc_spm_accum_ctrlram_data", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcSpmAccumCtrlramData {
     pub data: Option<crate::dialects::image::Fill>,
     pub reserved: Option<crate::dialects::image::Fill>,
@@ -35800,7 +34548,6 @@ pub struct RegRlcSpmAccumCtrlramData {
 
 /// `rdna2.reg.rlc_spm_accum_dataram_32bitcntrs_regions`: RLC_SPM_ACCUM_DATARAM_32BITCNTRS_REGIONS.
 #[mlirformat::mlir::op("rdna2.reg.rlc_spm_accum_dataram_32bitcntrs_regions", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcSpmAccumDataram32bitcntrsRegions {
     pub spp_addr_region: Option<crate::dialects::image::Fill>,
     pub swa_addr_region: Option<crate::dialects::image::Fill>,
@@ -35809,7 +34556,6 @@ pub struct RegRlcSpmAccumDataram32bitcntrsRegions {
 
 /// `rdna2.reg.rlc_spm_accum_dataram_addr`: RLC_SPM_ACCUM_DATARAM_ADDR.
 #[mlirformat::mlir::op("rdna2.reg.rlc_spm_accum_dataram_addr", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcSpmAccumDataramAddr {
     pub addr: Option<crate::dialects::image::Fill>,
     pub reserved: Option<crate::dialects::image::Fill>,
@@ -35817,14 +34563,12 @@ pub struct RegRlcSpmAccumDataramAddr {
 
 /// `rdna2.reg.rlc_spm_accum_dataram_data`: RLC_SPM_ACCUM_DATARAM_DATA.
 #[mlirformat::mlir::op("rdna2.reg.rlc_spm_accum_dataram_data", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcSpmAccumDataramData {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.rlc_spm_accum_dataram_wrcount`: RLC_SPM_ACCUM_DATARAM_WRCOUNT.
 #[mlirformat::mlir::op("rdna2.reg.rlc_spm_accum_dataram_wrcount", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcSpmAccumDataramWrcount {
     pub dataramwrcount: Option<crate::dialects::image::Fill>,
     pub reserved: Option<crate::dialects::image::Fill>,
@@ -35832,7 +34576,6 @@ pub struct RegRlcSpmAccumDataramWrcount {
 
 /// `rdna2.reg.rlc_spm_accum_mode`: RLC_SPM_ACCUM_MODE.
 #[mlirformat::mlir::op("rdna2.reg.rlc_spm_accum_mode", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcSpmAccumMode {
     pub enableaccum: Option<crate::dialects::image::Fill>,
     pub enablespmwithaccummode: Option<crate::dialects::image::Fill>,
@@ -35857,14 +34600,12 @@ pub struct RegRlcSpmAccumMode {
 
 /// `rdna2.reg.rlc_spm_accum_samples_requested`: RLC_SPM_ACCUM_SAMPLES_REQUESTED.
 #[mlirformat::mlir::op("rdna2.reg.rlc_spm_accum_samples_requested", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcSpmAccumSamplesRequested {
     pub samplesrequested: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.rlc_spm_accum_status`: RLC_SPM_ACCUM_STATUS.
 #[mlirformat::mlir::op("rdna2.reg.rlc_spm_accum_status", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcSpmAccumStatus {
     pub numbsamplescompleted: Option<crate::dialects::image::Fill>,
     pub accumdone: Option<crate::dialects::image::Fill>,
@@ -35887,7 +34628,6 @@ pub struct RegRlcSpmAccumStatus {
 
 /// `rdna2.reg.rlc_spm_accum_swa_dataram_addr`: RLC_SPM_ACCUM_SWA_DATARAM_ADDR.
 #[mlirformat::mlir::op("rdna2.reg.rlc_spm_accum_swa_dataram_addr", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcSpmAccumSwaDataramAddr {
     pub addr: Option<crate::dialects::image::Fill>,
     pub reserved: Option<crate::dialects::image::Fill>,
@@ -35895,21 +34635,18 @@ pub struct RegRlcSpmAccumSwaDataramAddr {
 
 /// `rdna2.reg.rlc_spm_accum_swa_dataram_data`: RLC_SPM_ACCUM_SWA_DATARAM_DATA.
 #[mlirformat::mlir::op("rdna2.reg.rlc_spm_accum_swa_dataram_data", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcSpmAccumSwaDataramData {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.rlc_spm_accum_threshold`: RLC_SPM_ACCUM_THRESHOLD.
 #[mlirformat::mlir::op("rdna2.reg.rlc_spm_accum_threshold", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcSpmAccumThreshold {
     pub threshold: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.rlc_spm_deser_start_skew`: RLC_SPM_DESER_START_SKEW.
 #[mlirformat::mlir::op("rdna2.reg.rlc_spm_deser_start_skew", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcSpmDeserStartSkew {
     pub deser_start_skew: Option<crate::dialects::image::Fill>,
     pub reserved: Option<crate::dialects::image::Fill>,
@@ -35917,28 +34654,24 @@ pub struct RegRlcSpmDeserStartSkew {
 
 /// `rdna2.reg.rlc_spm_gfxclock_highcount`: RLC_SPM_GFXCLOCK_HIGHCOUNT.
 #[mlirformat::mlir::op("rdna2.reg.rlc_spm_gfxclock_highcount", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcSpmGfxclockHighcount {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.rlc_spm_gfxclock_lowcount`: RLC_SPM_GFXCLOCK_LOWCOUNT.
 #[mlirformat::mlir::op("rdna2.reg.rlc_spm_gfxclock_lowcount", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcSpmGfxclockLowcount {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.rlc_spm_glb_sampledelay_ind_addr`: RLC_SPM_GLB_SAMPLEDELAY_IND_ADDR.
 #[mlirformat::mlir::op("rdna2.reg.rlc_spm_glb_sampledelay_ind_addr", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcSpmGlbSampledelayIndAddr {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.rlc_spm_glb_sampledelay_ind_data`: RLC_SPM_GLB_SAMPLEDELAY_IND_DATA.
 #[mlirformat::mlir::op("rdna2.reg.rlc_spm_glb_sampledelay_ind_data", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcSpmGlbSampledelayIndData {
     pub data: Option<crate::dialects::image::Fill>,
     pub reserved: Option<crate::dialects::image::Fill>,
@@ -35946,7 +34679,6 @@ pub struct RegRlcSpmGlbSampledelayIndData {
 
 /// `rdna2.reg.rlc_spm_global_muxsel_addr`: RLC_SPM_GLOBAL_MUXSEL_ADDR.
 #[mlirformat::mlir::op("rdna2.reg.rlc_spm_global_muxsel_addr", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcSpmGlobalMuxselAddr {
     pub perfmon_sel_addr: Option<crate::dialects::image::Fill>,
     pub reserved: Option<crate::dialects::image::Fill>,
@@ -35954,7 +34686,6 @@ pub struct RegRlcSpmGlobalMuxselAddr {
 
 /// `rdna2.reg.rlc_spm_global_muxsel_addr_offset`: RLC_SPM_GLOBAL_MUXSEL_ADDR_OFFSET.
 #[mlirformat::mlir::op("rdna2.reg.rlc_spm_global_muxsel_addr_offset", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcSpmGlobalMuxselAddrOffset {
     pub offset: Option<crate::dialects::image::Fill>,
     pub reserved: Option<crate::dialects::image::Fill>,
@@ -35962,14 +34693,12 @@ pub struct RegRlcSpmGlobalMuxselAddrOffset {
 
 /// `rdna2.reg.rlc_spm_global_muxsel_data`: RLC_SPM_GLOBAL_MUXSEL_DATA.
 #[mlirformat::mlir::op("rdna2.reg.rlc_spm_global_muxsel_data", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcSpmGlobalMuxselData {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.rlc_spm_globals_muxsel_skew`: RLC_SPM_GLOBALS_MUXSEL_SKEW.
 #[mlirformat::mlir::op("rdna2.reg.rlc_spm_globals_muxsel_skew", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcSpmGlobalsMuxselSkew {
     pub globals_muxsel_skew: Option<crate::dialects::image::Fill>,
     pub reserved: Option<crate::dialects::image::Fill>,
@@ -35977,7 +34706,6 @@ pub struct RegRlcSpmGlobalsMuxselSkew {
 
 /// `rdna2.reg.rlc_spm_globals_sample_skew`: RLC_SPM_GLOBALS_SAMPLE_SKEW.
 #[mlirformat::mlir::op("rdna2.reg.rlc_spm_globals_sample_skew", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcSpmGlobalsSampleSkew {
     pub globals_sample_skew: Option<crate::dialects::image::Fill>,
     pub reserved: Option<crate::dialects::image::Fill>,
@@ -35985,7 +34713,6 @@ pub struct RegRlcSpmGlobalsSampleSkew {
 
 /// `rdna2.reg.rlc_spm_perfmon_cntl`: RLC_SPM_PERFMON_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.rlc_spm_perfmon_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcSpmPerfmonCntl {
     pub reserved1: Option<crate::dialects::image::Fill>,
     pub perfmon_ring_mode: Option<crate::dialects::image::Fill>,
@@ -35995,7 +34722,6 @@ pub struct RegRlcSpmPerfmonCntl {
 
 /// `rdna2.reg.rlc_spm_perfmon_glb_segment_size`: RLC_SPM_PERFMON_GLB_SEGMENT_SIZE.
 #[mlirformat::mlir::op("rdna2.reg.rlc_spm_perfmon_glb_segment_size", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcSpmPerfmonGlbSegmentSize {
     pub perfmon_segment_size: Option<crate::dialects::image::Fill>,
     pub global_num_line: Option<crate::dialects::image::Fill>,
@@ -36004,7 +34730,6 @@ pub struct RegRlcSpmPerfmonGlbSegmentSize {
 
 /// `rdna2.reg.rlc_spm_perfmon_ring_base_hi`: RLC_SPM_PERFMON_RING_BASE_HI.
 #[mlirformat::mlir::op("rdna2.reg.rlc_spm_perfmon_ring_base_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcSpmPerfmonRingBaseHi {
     pub ring_base_hi: Option<crate::dialects::image::Fill>,
     pub reserved: Option<crate::dialects::image::Fill>,
@@ -36012,21 +34737,18 @@ pub struct RegRlcSpmPerfmonRingBaseHi {
 
 /// `rdna2.reg.rlc_spm_perfmon_ring_base_lo`: RLC_SPM_PERFMON_RING_BASE_LO.
 #[mlirformat::mlir::op("rdna2.reg.rlc_spm_perfmon_ring_base_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcSpmPerfmonRingBaseLo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.rlc_spm_perfmon_ring_size`: RLC_SPM_PERFMON_RING_SIZE.
 #[mlirformat::mlir::op("rdna2.reg.rlc_spm_perfmon_ring_size", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcSpmPerfmonRingSize {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.rlc_spm_perfmon_se3to0_segment_size`: RLC_SPM_PERFMON_SE3TO0_SEGMENT_SIZE.
 #[mlirformat::mlir::op("rdna2.reg.rlc_spm_perfmon_se3to0_segment_size", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcSpmPerfmonSe3to0SegmentSize {
     pub se0_num_line: Option<crate::dialects::image::Fill>,
     pub se1_num_line: Option<crate::dialects::image::Fill>,
@@ -36036,7 +34758,6 @@ pub struct RegRlcSpmPerfmonSe3to0SegmentSize {
 
 /// `rdna2.reg.rlc_spm_perfmon_segment_size`: RLC_SPM_PERFMON_SEGMENT_SIZE.
 #[mlirformat::mlir::op("rdna2.reg.rlc_spm_perfmon_segment_size", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcSpmPerfmonSegmentSize {
     pub perfmon_segment_size: Option<crate::dialects::image::Fill>,
     pub reserved1: Option<crate::dialects::image::Fill>,
@@ -36049,7 +34770,6 @@ pub struct RegRlcSpmPerfmonSegmentSize {
 
 /// `rdna2.reg.rlc_spm_perfmon_swa_glb_segment_size`: RLC_SPM_PERFMON_SWA_GLB_SEGMENT_SIZE.
 #[mlirformat::mlir::op("rdna2.reg.rlc_spm_perfmon_swa_glb_segment_size", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcSpmPerfmonSwaGlbSegmentSize {
     pub perfmon_segment_size: Option<crate::dialects::image::Fill>,
     pub global_num_line: Option<crate::dialects::image::Fill>,
@@ -36058,7 +34778,6 @@ pub struct RegRlcSpmPerfmonSwaGlbSegmentSize {
 
 /// `rdna2.reg.rlc_spm_perfmon_swa_se3to0_segment_size`: RLC_SPM_PERFMON_SWA_SE3TO0_SEGMENT_SIZE.
 #[mlirformat::mlir::op("rdna2.reg.rlc_spm_perfmon_swa_se3to0_segment_size", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcSpmPerfmonSwaSe3to0SegmentSize {
     pub se0_num_line: Option<crate::dialects::image::Fill>,
     pub se1_num_line: Option<crate::dialects::image::Fill>,
@@ -36068,7 +34787,6 @@ pub struct RegRlcSpmPerfmonSwaSe3to0SegmentSize {
 
 /// `rdna2.reg.rlc_spm_perfmon_swa_segment_size`: RLC_SPM_PERFMON_SWA_SEGMENT_SIZE.
 #[mlirformat::mlir::op("rdna2.reg.rlc_spm_perfmon_swa_segment_size", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcSpmPerfmonSwaSegmentSize {
     pub perfmon_segment_size: Option<crate::dialects::image::Fill>,
     pub reserved1: Option<crate::dialects::image::Fill>,
@@ -36081,14 +34799,12 @@ pub struct RegRlcSpmPerfmonSwaSegmentSize {
 
 /// `rdna2.reg.rlc_spm_ring_rdptr`: RLC_SPM_RING_RDPTR.
 #[mlirformat::mlir::op("rdna2.reg.rlc_spm_ring_rdptr", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcSpmRingRdptr {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.rlc_spm_ring_wrptr`: RLC_SPM_RING_WRPTR.
 #[mlirformat::mlir::op("rdna2.reg.rlc_spm_ring_wrptr", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcSpmRingWrptr {
     pub reserved: Option<crate::dialects::image::Fill>,
     pub perfmon_ring_wrptr: Option<crate::dialects::image::Fill>,
@@ -36096,7 +34812,6 @@ pub struct RegRlcSpmRingWrptr {
 
 /// `rdna2.reg.rlc_spm_se_muxsel_addr`: RLC_SPM_SE_MUXSEL_ADDR.
 #[mlirformat::mlir::op("rdna2.reg.rlc_spm_se_muxsel_addr", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcSpmSeMuxselAddr {
     pub perfmon_sel_addr: Option<crate::dialects::image::Fill>,
     pub reserved: Option<crate::dialects::image::Fill>,
@@ -36104,7 +34819,6 @@ pub struct RegRlcSpmSeMuxselAddr {
 
 /// `rdna2.reg.rlc_spm_se_muxsel_addr_offset`: RLC_SPM_SE_MUXSEL_ADDR_OFFSET.
 #[mlirformat::mlir::op("rdna2.reg.rlc_spm_se_muxsel_addr_offset", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcSpmSeMuxselAddrOffset {
     pub offset: Option<crate::dialects::image::Fill>,
     pub reserved: Option<crate::dialects::image::Fill>,
@@ -36112,14 +34826,12 @@ pub struct RegRlcSpmSeMuxselAddrOffset {
 
 /// `rdna2.reg.rlc_spm_se_muxsel_data`: RLC_SPM_SE_MUXSEL_DATA.
 #[mlirformat::mlir::op("rdna2.reg.rlc_spm_se_muxsel_data", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcSpmSeMuxselData {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.rlc_spm_se_muxsel_skew`: RLC_SPM_SE_MUXSEL_SKEW.
 #[mlirformat::mlir::op("rdna2.reg.rlc_spm_se_muxsel_skew", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcSpmSeMuxselSkew {
     pub se_muxsel_skew: Option<crate::dialects::image::Fill>,
     pub reserved: Option<crate::dialects::image::Fill>,
@@ -36127,7 +34839,6 @@ pub struct RegRlcSpmSeMuxselSkew {
 
 /// `rdna2.reg.rlc_spm_se_sample_skew`: RLC_SPM_SE_SAMPLE_SKEW.
 #[mlirformat::mlir::op("rdna2.reg.rlc_spm_se_sample_skew", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcSpmSeSampleSkew {
     pub se_sample_skew: Option<crate::dialects::image::Fill>,
     pub reserved: Option<crate::dialects::image::Fill>,
@@ -36135,14 +34846,12 @@ pub struct RegRlcSpmSeSampleSkew {
 
 /// `rdna2.reg.rlc_spm_se_sampledelay_ind_addr`: RLC_SPM_SE_SAMPLEDELAY_IND_ADDR.
 #[mlirformat::mlir::op("rdna2.reg.rlc_spm_se_sampledelay_ind_addr", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcSpmSeSampledelayIndAddr {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.rlc_spm_se_sampledelay_ind_data`: RLC_SPM_SE_SAMPLEDELAY_IND_DATA.
 #[mlirformat::mlir::op("rdna2.reg.rlc_spm_se_sampledelay_ind_data", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcSpmSeSampledelayIndData {
     pub data: Option<crate::dialects::image::Fill>,
     pub reserved: Option<crate::dialects::image::Fill>,
@@ -36150,7 +34859,6 @@ pub struct RegRlcSpmSeSampledelayIndData {
 
 /// `rdna2.reg.rlc_spm_segment_threshold`: RLC_SPM_SEGMENT_THRESHOLD.
 #[mlirformat::mlir::op("rdna2.reg.rlc_spm_segment_threshold", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcSpmSegmentThreshold {
     pub num_segment_threshold: Option<crate::dialects::image::Fill>,
     pub reserved: Option<crate::dialects::image::Fill>,
@@ -36158,21 +34866,18 @@ pub struct RegRlcSpmSegmentThreshold {
 
 /// `rdna2.reg.rlc_spm_virt_ctrl`: RLC_SPM_VIRT_CTRL.
 #[mlirformat::mlir::op("rdna2.reg.rlc_spm_virt_ctrl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcSpmVirtCtrl {
     pub pausespmsamplingrequest: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.rlc_spm_virt_status`: RLC_SPM_VIRT_STATUS.
 #[mlirformat::mlir::op("rdna2.reg.rlc_spm_virt_status", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRlcSpmVirtStatus {
     pub spmsamplingpaused: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.rmi_perf_counter_cntl`: RMI_PERF_COUNTER_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.rmi_perf_counter_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRmiPerfCounterCntl {
     pub trans_based_perf_en_sel: Option<crate::dialects::image::Fill>,
     pub event_based_perf_en_sel: Option<crate::dialects::image::Fill>,
@@ -36188,21 +34893,18 @@ pub struct RegRmiPerfCounterCntl {
 
 /// `rdna2.reg.rmi_perfcounter0_hi`: RMI_PERFCOUNTER0_HI.
 #[mlirformat::mlir::op("rdna2.reg.rmi_perfcounter0_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRmiPerfcounter0Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.rmi_perfcounter0_lo`: RMI_PERFCOUNTER0_LO.
 #[mlirformat::mlir::op("rdna2.reg.rmi_perfcounter0_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRmiPerfcounter0Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.rmi_perfcounter0_select`: RMI_PERFCOUNTER0_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.rmi_perfcounter0_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRmiPerfcounter0Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -36213,7 +34915,6 @@ pub struct RegRmiPerfcounter0Select {
 
 /// `rdna2.reg.rmi_perfcounter0_select1`: RMI_PERFCOUNTER0_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.rmi_perfcounter0_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRmiPerfcounter0Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -36223,21 +34924,18 @@ pub struct RegRmiPerfcounter0Select1 {
 
 /// `rdna2.reg.rmi_perfcounter1_hi`: RMI_PERFCOUNTER1_HI.
 #[mlirformat::mlir::op("rdna2.reg.rmi_perfcounter1_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRmiPerfcounter1Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.rmi_perfcounter1_lo`: RMI_PERFCOUNTER1_LO.
 #[mlirformat::mlir::op("rdna2.reg.rmi_perfcounter1_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRmiPerfcounter1Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.rmi_perfcounter1_select`: RMI_PERFCOUNTER1_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.rmi_perfcounter1_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRmiPerfcounter1Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_mode: Option<crate::dialects::image::Fill>,
@@ -36245,21 +34943,18 @@ pub struct RegRmiPerfcounter1Select {
 
 /// `rdna2.reg.rmi_perfcounter2_hi`: RMI_PERFCOUNTER2_HI.
 #[mlirformat::mlir::op("rdna2.reg.rmi_perfcounter2_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRmiPerfcounter2Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.rmi_perfcounter2_lo`: RMI_PERFCOUNTER2_LO.
 #[mlirformat::mlir::op("rdna2.reg.rmi_perfcounter2_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRmiPerfcounter2Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.rmi_perfcounter2_select`: RMI_PERFCOUNTER2_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.rmi_perfcounter2_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRmiPerfcounter2Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -36270,7 +34965,6 @@ pub struct RegRmiPerfcounter2Select {
 
 /// `rdna2.reg.rmi_perfcounter2_select1`: RMI_PERFCOUNTER2_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.rmi_perfcounter2_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRmiPerfcounter2Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -36280,21 +34974,18 @@ pub struct RegRmiPerfcounter2Select1 {
 
 /// `rdna2.reg.rmi_perfcounter3_hi`: RMI_PERFCOUNTER3_HI.
 #[mlirformat::mlir::op("rdna2.reg.rmi_perfcounter3_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRmiPerfcounter3Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.rmi_perfcounter3_lo`: RMI_PERFCOUNTER3_LO.
 #[mlirformat::mlir::op("rdna2.reg.rmi_perfcounter3_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRmiPerfcounter3Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.rmi_perfcounter3_select`: RMI_PERFCOUNTER3_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.rmi_perfcounter3_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegRmiPerfcounter3Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_mode: Option<crate::dialects::image::Fill>,
@@ -36302,70 +34993,60 @@ pub struct RegRmiPerfcounter3Select {
 
 /// `rdna2.reg.scratch_addr`: SCRATCH_ADDR.
 #[mlirformat::mlir::op("rdna2.reg.scratch_addr", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegScratchAddr {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.scratch_reg0`: SCRATCH_REG0.
 #[mlirformat::mlir::op("rdna2.reg.scratch_reg0", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegScratchReg0 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.scratch_reg1`: SCRATCH_REG1.
 #[mlirformat::mlir::op("rdna2.reg.scratch_reg1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegScratchReg1 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.scratch_reg2`: SCRATCH_REG2.
 #[mlirformat::mlir::op("rdna2.reg.scratch_reg2", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegScratchReg2 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.scratch_reg3`: SCRATCH_REG3.
 #[mlirformat::mlir::op("rdna2.reg.scratch_reg3", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegScratchReg3 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.scratch_reg4`: SCRATCH_REG4.
 #[mlirformat::mlir::op("rdna2.reg.scratch_reg4", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegScratchReg4 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.scratch_reg5`: SCRATCH_REG5.
 #[mlirformat::mlir::op("rdna2.reg.scratch_reg5", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegScratchReg5 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.scratch_reg6`: SCRATCH_REG6.
 #[mlirformat::mlir::op("rdna2.reg.scratch_reg6", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegScratchReg6 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.scratch_reg7`: SCRATCH_REG7.
 #[mlirformat::mlir::op("rdna2.reg.scratch_reg7", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegScratchReg7 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.scratch_reg_atomic`: SCRATCH_REG_ATOMIC.
 #[mlirformat::mlir::op("rdna2.reg.scratch_reg_atomic", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegScratchRegAtomic {
     pub immed: Option<crate::dialects::image::Fill>,
     pub id: Option<crate::dialects::image::Fill>,
@@ -36376,7 +35057,6 @@ pub struct RegScratchRegAtomic {
 
 /// `rdna2.reg.scratch_umsk`: SCRATCH_UMSK.
 #[mlirformat::mlir::op("rdna2.reg.scratch_umsk", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegScratchUmsk {
     pub obsolete_umsk: Option<crate::dialects::image::Fill>,
     pub obsolete_swap: Option<crate::dialects::image::Fill>,
@@ -36384,14 +35064,12 @@ pub struct RegScratchUmsk {
 
 /// `rdna2.reg.sdma0_perfcnt_misc_cntl`: SDMA0_PERFCNT_MISC_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.sdma0_perfcnt_misc_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSdma0PerfcntMiscCntl {
     pub cmd_op: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sdma0_perfcnt_perfcounter0_cfg`: SDMA0_PERFCNT_PERFCOUNTER0_CFG.
 #[mlirformat::mlir::op("rdna2.reg.sdma0_perfcnt_perfcounter0_cfg", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSdma0PerfcntPerfcounter0Cfg {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel_end: Option<crate::dialects::image::Fill>,
@@ -36402,7 +35080,6 @@ pub struct RegSdma0PerfcntPerfcounter0Cfg {
 
 /// `rdna2.reg.sdma0_perfcnt_perfcounter1_cfg`: SDMA0_PERFCNT_PERFCOUNTER1_CFG.
 #[mlirformat::mlir::op("rdna2.reg.sdma0_perfcnt_perfcounter1_cfg", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSdma0PerfcntPerfcounter1Cfg {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel_end: Option<crate::dialects::image::Fill>,
@@ -36413,7 +35090,6 @@ pub struct RegSdma0PerfcntPerfcounter1Cfg {
 
 /// `rdna2.reg.sdma0_perfcnt_perfcounter_hi`: SDMA0_PERFCNT_PERFCOUNTER_HI.
 #[mlirformat::mlir::op("rdna2.reg.sdma0_perfcnt_perfcounter_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSdma0PerfcntPerfcounterHi {
     pub counter_hi: Option<crate::dialects::image::Fill>,
     pub compare_value: Option<crate::dialects::image::Fill>,
@@ -36421,14 +35097,12 @@ pub struct RegSdma0PerfcntPerfcounterHi {
 
 /// `rdna2.reg.sdma0_perfcnt_perfcounter_lo`: SDMA0_PERFCNT_PERFCOUNTER_LO.
 #[mlirformat::mlir::op("rdna2.reg.sdma0_perfcnt_perfcounter_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSdma0PerfcntPerfcounterLo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sdma0_perfcnt_perfcounter_rslt_cntl`: SDMA0_PERFCNT_PERFCOUNTER_RSLT_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.sdma0_perfcnt_perfcounter_rslt_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSdma0PerfcntPerfcounterRsltCntl {
     pub perf_counter_select: Option<crate::dialects::image::Fill>,
     pub start_trigger: Option<crate::dialects::image::Fill>,
@@ -36440,21 +35114,18 @@ pub struct RegSdma0PerfcntPerfcounterRsltCntl {
 
 /// `rdna2.reg.sdma0_perfcounter0_hi`: SDMA0_PERFCOUNTER0_HI.
 #[mlirformat::mlir::op("rdna2.reg.sdma0_perfcounter0_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSdma0Perfcounter0Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sdma0_perfcounter0_lo`: SDMA0_PERFCOUNTER0_LO.
 #[mlirformat::mlir::op("rdna2.reg.sdma0_perfcounter0_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSdma0Perfcounter0Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sdma0_perfcounter0_select`: SDMA0_PERFCOUNTER0_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.sdma0_perfcounter0_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSdma0Perfcounter0Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -36465,7 +35136,6 @@ pub struct RegSdma0Perfcounter0Select {
 
 /// `rdna2.reg.sdma0_perfcounter0_select1`: SDMA0_PERFCOUNTER0_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.sdma0_perfcounter0_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSdma0Perfcounter0Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -36475,21 +35145,18 @@ pub struct RegSdma0Perfcounter0Select1 {
 
 /// `rdna2.reg.sdma0_perfcounter1_hi`: SDMA0_PERFCOUNTER1_HI.
 #[mlirformat::mlir::op("rdna2.reg.sdma0_perfcounter1_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSdma0Perfcounter1Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sdma0_perfcounter1_lo`: SDMA0_PERFCOUNTER1_LO.
 #[mlirformat::mlir::op("rdna2.reg.sdma0_perfcounter1_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSdma0Perfcounter1Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sdma0_perfcounter1_select`: SDMA0_PERFCOUNTER1_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.sdma0_perfcounter1_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSdma0Perfcounter1Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -36500,7 +35167,6 @@ pub struct RegSdma0Perfcounter1Select {
 
 /// `rdna2.reg.sdma0_perfcounter1_select1`: SDMA0_PERFCOUNTER1_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.sdma0_perfcounter1_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSdma0Perfcounter1Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -36510,14 +35176,12 @@ pub struct RegSdma0Perfcounter1Select1 {
 
 /// `rdna2.reg.sdma1_perfcnt_misc_cntl`: SDMA1_PERFCNT_MISC_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.sdma1_perfcnt_misc_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSdma1PerfcntMiscCntl {
     pub cmd_op: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sdma1_perfcnt_perfcounter0_cfg`: SDMA1_PERFCNT_PERFCOUNTER0_CFG.
 #[mlirformat::mlir::op("rdna2.reg.sdma1_perfcnt_perfcounter0_cfg", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSdma1PerfcntPerfcounter0Cfg {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel_end: Option<crate::dialects::image::Fill>,
@@ -36528,7 +35192,6 @@ pub struct RegSdma1PerfcntPerfcounter0Cfg {
 
 /// `rdna2.reg.sdma1_perfcnt_perfcounter1_cfg`: SDMA1_PERFCNT_PERFCOUNTER1_CFG.
 #[mlirformat::mlir::op("rdna2.reg.sdma1_perfcnt_perfcounter1_cfg", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSdma1PerfcntPerfcounter1Cfg {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel_end: Option<crate::dialects::image::Fill>,
@@ -36539,7 +35202,6 @@ pub struct RegSdma1PerfcntPerfcounter1Cfg {
 
 /// `rdna2.reg.sdma1_perfcnt_perfcounter_hi`: SDMA1_PERFCNT_PERFCOUNTER_HI.
 #[mlirformat::mlir::op("rdna2.reg.sdma1_perfcnt_perfcounter_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSdma1PerfcntPerfcounterHi {
     pub counter_hi: Option<crate::dialects::image::Fill>,
     pub compare_value: Option<crate::dialects::image::Fill>,
@@ -36547,14 +35209,12 @@ pub struct RegSdma1PerfcntPerfcounterHi {
 
 /// `rdna2.reg.sdma1_perfcnt_perfcounter_lo`: SDMA1_PERFCNT_PERFCOUNTER_LO.
 #[mlirformat::mlir::op("rdna2.reg.sdma1_perfcnt_perfcounter_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSdma1PerfcntPerfcounterLo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sdma1_perfcnt_perfcounter_rslt_cntl`: SDMA1_PERFCNT_PERFCOUNTER_RSLT_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.sdma1_perfcnt_perfcounter_rslt_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSdma1PerfcntPerfcounterRsltCntl {
     pub perf_counter_select: Option<crate::dialects::image::Fill>,
     pub start_trigger: Option<crate::dialects::image::Fill>,
@@ -36566,21 +35226,18 @@ pub struct RegSdma1PerfcntPerfcounterRsltCntl {
 
 /// `rdna2.reg.sdma1_perfcounter0_hi`: SDMA1_PERFCOUNTER0_HI.
 #[mlirformat::mlir::op("rdna2.reg.sdma1_perfcounter0_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSdma1Perfcounter0Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sdma1_perfcounter0_lo`: SDMA1_PERFCOUNTER0_LO.
 #[mlirformat::mlir::op("rdna2.reg.sdma1_perfcounter0_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSdma1Perfcounter0Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sdma1_perfcounter0_select`: SDMA1_PERFCOUNTER0_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.sdma1_perfcounter0_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSdma1Perfcounter0Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -36591,7 +35248,6 @@ pub struct RegSdma1Perfcounter0Select {
 
 /// `rdna2.reg.sdma1_perfcounter0_select1`: SDMA1_PERFCOUNTER0_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.sdma1_perfcounter0_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSdma1Perfcounter0Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -36601,21 +35257,18 @@ pub struct RegSdma1Perfcounter0Select1 {
 
 /// `rdna2.reg.sdma1_perfcounter1_hi`: SDMA1_PERFCOUNTER1_HI.
 #[mlirformat::mlir::op("rdna2.reg.sdma1_perfcounter1_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSdma1Perfcounter1Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sdma1_perfcounter1_lo`: SDMA1_PERFCOUNTER1_LO.
 #[mlirformat::mlir::op("rdna2.reg.sdma1_perfcounter1_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSdma1Perfcounter1Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sdma1_perfcounter1_select`: SDMA1_PERFCOUNTER1_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.sdma1_perfcounter1_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSdma1Perfcounter1Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -36626,7 +35279,6 @@ pub struct RegSdma1Perfcounter1Select {
 
 /// `rdna2.reg.sdma1_perfcounter1_select1`: SDMA1_PERFCOUNTER1_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.sdma1_perfcounter1_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSdma1Perfcounter1Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -36636,14 +35288,12 @@ pub struct RegSdma1Perfcounter1Select1 {
 
 /// `rdna2.reg.sdma2_perfcnt_misc_cntl`: SDMA2_PERFCNT_MISC_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.sdma2_perfcnt_misc_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSdma2PerfcntMiscCntl {
     pub cmd_op: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sdma2_perfcnt_perfcounter0_cfg`: SDMA2_PERFCNT_PERFCOUNTER0_CFG.
 #[mlirformat::mlir::op("rdna2.reg.sdma2_perfcnt_perfcounter0_cfg", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSdma2PerfcntPerfcounter0Cfg {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel_end: Option<crate::dialects::image::Fill>,
@@ -36654,7 +35304,6 @@ pub struct RegSdma2PerfcntPerfcounter0Cfg {
 
 /// `rdna2.reg.sdma2_perfcnt_perfcounter1_cfg`: SDMA2_PERFCNT_PERFCOUNTER1_CFG.
 #[mlirformat::mlir::op("rdna2.reg.sdma2_perfcnt_perfcounter1_cfg", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSdma2PerfcntPerfcounter1Cfg {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel_end: Option<crate::dialects::image::Fill>,
@@ -36665,7 +35314,6 @@ pub struct RegSdma2PerfcntPerfcounter1Cfg {
 
 /// `rdna2.reg.sdma2_perfcnt_perfcounter_hi`: SDMA2_PERFCNT_PERFCOUNTER_HI.
 #[mlirformat::mlir::op("rdna2.reg.sdma2_perfcnt_perfcounter_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSdma2PerfcntPerfcounterHi {
     pub counter_hi: Option<crate::dialects::image::Fill>,
     pub compare_value: Option<crate::dialects::image::Fill>,
@@ -36673,14 +35321,12 @@ pub struct RegSdma2PerfcntPerfcounterHi {
 
 /// `rdna2.reg.sdma2_perfcnt_perfcounter_lo`: SDMA2_PERFCNT_PERFCOUNTER_LO.
 #[mlirformat::mlir::op("rdna2.reg.sdma2_perfcnt_perfcounter_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSdma2PerfcntPerfcounterLo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sdma2_perfcnt_perfcounter_rslt_cntl`: SDMA2_PERFCNT_PERFCOUNTER_RSLT_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.sdma2_perfcnt_perfcounter_rslt_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSdma2PerfcntPerfcounterRsltCntl {
     pub perf_counter_select: Option<crate::dialects::image::Fill>,
     pub start_trigger: Option<crate::dialects::image::Fill>,
@@ -36692,21 +35338,18 @@ pub struct RegSdma2PerfcntPerfcounterRsltCntl {
 
 /// `rdna2.reg.sdma2_perfcounter0_hi`: SDMA2_PERFCOUNTER0_HI.
 #[mlirformat::mlir::op("rdna2.reg.sdma2_perfcounter0_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSdma2Perfcounter0Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sdma2_perfcounter0_lo`: SDMA2_PERFCOUNTER0_LO.
 #[mlirformat::mlir::op("rdna2.reg.sdma2_perfcounter0_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSdma2Perfcounter0Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sdma2_perfcounter0_select`: SDMA2_PERFCOUNTER0_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.sdma2_perfcounter0_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSdma2Perfcounter0Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -36717,7 +35360,6 @@ pub struct RegSdma2Perfcounter0Select {
 
 /// `rdna2.reg.sdma2_perfcounter0_select1`: SDMA2_PERFCOUNTER0_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.sdma2_perfcounter0_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSdma2Perfcounter0Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -36727,21 +35369,18 @@ pub struct RegSdma2Perfcounter0Select1 {
 
 /// `rdna2.reg.sdma2_perfcounter1_hi`: SDMA2_PERFCOUNTER1_HI.
 #[mlirformat::mlir::op("rdna2.reg.sdma2_perfcounter1_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSdma2Perfcounter1Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sdma2_perfcounter1_lo`: SDMA2_PERFCOUNTER1_LO.
 #[mlirformat::mlir::op("rdna2.reg.sdma2_perfcounter1_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSdma2Perfcounter1Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sdma2_perfcounter1_select`: SDMA2_PERFCOUNTER1_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.sdma2_perfcounter1_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSdma2Perfcounter1Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -36752,7 +35391,6 @@ pub struct RegSdma2Perfcounter1Select {
 
 /// `rdna2.reg.sdma2_perfcounter1_select1`: SDMA2_PERFCOUNTER1_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.sdma2_perfcounter1_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSdma2Perfcounter1Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -36762,14 +35400,12 @@ pub struct RegSdma2Perfcounter1Select1 {
 
 /// `rdna2.reg.sdma3_perfcnt_misc_cntl`: SDMA3_PERFCNT_MISC_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.sdma3_perfcnt_misc_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSdma3PerfcntMiscCntl {
     pub cmd_op: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sdma3_perfcnt_perfcounter0_cfg`: SDMA3_PERFCNT_PERFCOUNTER0_CFG.
 #[mlirformat::mlir::op("rdna2.reg.sdma3_perfcnt_perfcounter0_cfg", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSdma3PerfcntPerfcounter0Cfg {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel_end: Option<crate::dialects::image::Fill>,
@@ -36780,7 +35416,6 @@ pub struct RegSdma3PerfcntPerfcounter0Cfg {
 
 /// `rdna2.reg.sdma3_perfcnt_perfcounter1_cfg`: SDMA3_PERFCNT_PERFCOUNTER1_CFG.
 #[mlirformat::mlir::op("rdna2.reg.sdma3_perfcnt_perfcounter1_cfg", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSdma3PerfcntPerfcounter1Cfg {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel_end: Option<crate::dialects::image::Fill>,
@@ -36791,7 +35426,6 @@ pub struct RegSdma3PerfcntPerfcounter1Cfg {
 
 /// `rdna2.reg.sdma3_perfcnt_perfcounter_hi`: SDMA3_PERFCNT_PERFCOUNTER_HI.
 #[mlirformat::mlir::op("rdna2.reg.sdma3_perfcnt_perfcounter_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSdma3PerfcntPerfcounterHi {
     pub counter_hi: Option<crate::dialects::image::Fill>,
     pub compare_value: Option<crate::dialects::image::Fill>,
@@ -36799,14 +35433,12 @@ pub struct RegSdma3PerfcntPerfcounterHi {
 
 /// `rdna2.reg.sdma3_perfcnt_perfcounter_lo`: SDMA3_PERFCNT_PERFCOUNTER_LO.
 #[mlirformat::mlir::op("rdna2.reg.sdma3_perfcnt_perfcounter_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSdma3PerfcntPerfcounterLo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sdma3_perfcnt_perfcounter_rslt_cntl`: SDMA3_PERFCNT_PERFCOUNTER_RSLT_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.sdma3_perfcnt_perfcounter_rslt_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSdma3PerfcntPerfcounterRsltCntl {
     pub perf_counter_select: Option<crate::dialects::image::Fill>,
     pub start_trigger: Option<crate::dialects::image::Fill>,
@@ -36818,21 +35450,18 @@ pub struct RegSdma3PerfcntPerfcounterRsltCntl {
 
 /// `rdna2.reg.sdma3_perfcounter0_hi`: SDMA3_PERFCOUNTER0_HI.
 #[mlirformat::mlir::op("rdna2.reg.sdma3_perfcounter0_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSdma3Perfcounter0Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sdma3_perfcounter0_lo`: SDMA3_PERFCOUNTER0_LO.
 #[mlirformat::mlir::op("rdna2.reg.sdma3_perfcounter0_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSdma3Perfcounter0Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sdma3_perfcounter0_select`: SDMA3_PERFCOUNTER0_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.sdma3_perfcounter0_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSdma3Perfcounter0Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -36843,7 +35472,6 @@ pub struct RegSdma3Perfcounter0Select {
 
 /// `rdna2.reg.sdma3_perfcounter0_select1`: SDMA3_PERFCOUNTER0_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.sdma3_perfcounter0_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSdma3Perfcounter0Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -36853,21 +35481,18 @@ pub struct RegSdma3Perfcounter0Select1 {
 
 /// `rdna2.reg.sdma3_perfcounter1_hi`: SDMA3_PERFCOUNTER1_HI.
 #[mlirformat::mlir::op("rdna2.reg.sdma3_perfcounter1_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSdma3Perfcounter1Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sdma3_perfcounter1_lo`: SDMA3_PERFCOUNTER1_LO.
 #[mlirformat::mlir::op("rdna2.reg.sdma3_perfcounter1_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSdma3Perfcounter1Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sdma3_perfcounter1_select`: SDMA3_PERFCOUNTER1_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.sdma3_perfcounter1_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSdma3Perfcounter1Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -36878,7 +35503,6 @@ pub struct RegSdma3Perfcounter1Select {
 
 /// `rdna2.reg.sdma3_perfcounter1_select1`: SDMA3_PERFCOUNTER1_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.sdma3_perfcounter1_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSdma3Perfcounter1Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -36888,7 +35512,6 @@ pub struct RegSdma3Perfcounter1Select1 {
 
 /// `rdna2.reg.spi_baryc_cntl`: SPI_BARYC_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.spi_baryc_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiBarycCntl {
     pub persp_center_cntl: Option<crate::dialects::image::Fill>,
     pub persp_centroid_cntl: Option<crate::dialects::image::Fill>,
@@ -36901,7 +35524,6 @@ pub struct RegSpiBarycCntl {
 
 /// `rdna2.reg.spi_config_cntl`: SPI_CONFIG_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.spi_config_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiConfigCntl {
     pub gpr_write_priority: Option<crate::dialects::image::Fill>,
     pub exp_priority_order: Option<crate::dialects::image::Fill>,
@@ -36916,28 +35538,24 @@ pub struct RegSpiConfigCntl {
 
 /// `rdna2.reg.spi_config_cntl_1_remap`: SPI_CONFIG_CNTL_1_REMAP.
 #[mlirformat::mlir::op("rdna2.reg.spi_config_cntl_1_remap", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiConfigCntl1Remap {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_config_cntl_2_remap`: SPI_CONFIG_CNTL_2_REMAP.
 #[mlirformat::mlir::op("rdna2.reg.spi_config_cntl_2_remap", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiConfigCntl2Remap {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_config_cntl_remap`: SPI_CONFIG_CNTL_REMAP.
 #[mlirformat::mlir::op("rdna2.reg.spi_config_cntl_remap", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiConfigCntlRemap {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_interp_control_0`: SPI_INTERP_CONTROL_0.
 #[mlirformat::mlir::op("rdna2.reg.spi_interp_control_0", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiInterpControl0 {
     pub flat_shade_ena: Option<crate::dialects::image::Fill>,
     pub pnt_sprite_ena: Option<crate::dialects::image::Fill>,
@@ -36950,21 +35568,18 @@ pub struct RegSpiInterpControl0 {
 
 /// `rdna2.reg.spi_perfcounter0_hi`: SPI_PERFCOUNTER0_HI.
 #[mlirformat::mlir::op("rdna2.reg.spi_perfcounter0_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiPerfcounter0Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_perfcounter0_lo`: SPI_PERFCOUNTER0_LO.
 #[mlirformat::mlir::op("rdna2.reg.spi_perfcounter0_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiPerfcounter0Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_perfcounter0_select`: SPI_PERFCOUNTER0_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.spi_perfcounter0_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiPerfcounter0Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -36975,7 +35590,6 @@ pub struct RegSpiPerfcounter0Select {
 
 /// `rdna2.reg.spi_perfcounter0_select1`: SPI_PERFCOUNTER0_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.spi_perfcounter0_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiPerfcounter0Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -36985,21 +35599,18 @@ pub struct RegSpiPerfcounter0Select1 {
 
 /// `rdna2.reg.spi_perfcounter1_hi`: SPI_PERFCOUNTER1_HI.
 #[mlirformat::mlir::op("rdna2.reg.spi_perfcounter1_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiPerfcounter1Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_perfcounter1_lo`: SPI_PERFCOUNTER1_LO.
 #[mlirformat::mlir::op("rdna2.reg.spi_perfcounter1_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiPerfcounter1Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_perfcounter1_select`: SPI_PERFCOUNTER1_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.spi_perfcounter1_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiPerfcounter1Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -37010,7 +35621,6 @@ pub struct RegSpiPerfcounter1Select {
 
 /// `rdna2.reg.spi_perfcounter1_select1`: SPI_PERFCOUNTER1_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.spi_perfcounter1_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiPerfcounter1Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -37020,21 +35630,18 @@ pub struct RegSpiPerfcounter1Select1 {
 
 /// `rdna2.reg.spi_perfcounter2_hi`: SPI_PERFCOUNTER2_HI.
 #[mlirformat::mlir::op("rdna2.reg.spi_perfcounter2_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiPerfcounter2Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_perfcounter2_lo`: SPI_PERFCOUNTER2_LO.
 #[mlirformat::mlir::op("rdna2.reg.spi_perfcounter2_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiPerfcounter2Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_perfcounter2_select`: SPI_PERFCOUNTER2_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.spi_perfcounter2_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiPerfcounter2Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -37045,7 +35652,6 @@ pub struct RegSpiPerfcounter2Select {
 
 /// `rdna2.reg.spi_perfcounter2_select1`: SPI_PERFCOUNTER2_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.spi_perfcounter2_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiPerfcounter2Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -37055,21 +35661,18 @@ pub struct RegSpiPerfcounter2Select1 {
 
 /// `rdna2.reg.spi_perfcounter3_hi`: SPI_PERFCOUNTER3_HI.
 #[mlirformat::mlir::op("rdna2.reg.spi_perfcounter3_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiPerfcounter3Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_perfcounter3_lo`: SPI_PERFCOUNTER3_LO.
 #[mlirformat::mlir::op("rdna2.reg.spi_perfcounter3_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiPerfcounter3Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_perfcounter3_select`: SPI_PERFCOUNTER3_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.spi_perfcounter3_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiPerfcounter3Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -37080,7 +35683,6 @@ pub struct RegSpiPerfcounter3Select {
 
 /// `rdna2.reg.spi_perfcounter3_select1`: SPI_PERFCOUNTER3_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.spi_perfcounter3_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiPerfcounter3Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -37090,49 +35692,42 @@ pub struct RegSpiPerfcounter3Select1 {
 
 /// `rdna2.reg.spi_perfcounter4_hi`: SPI_PERFCOUNTER4_HI.
 #[mlirformat::mlir::op("rdna2.reg.spi_perfcounter4_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiPerfcounter4Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_perfcounter4_lo`: SPI_PERFCOUNTER4_LO.
 #[mlirformat::mlir::op("rdna2.reg.spi_perfcounter4_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiPerfcounter4Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_perfcounter4_select`: SPI_PERFCOUNTER4_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.spi_perfcounter4_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiPerfcounter4Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_perfcounter5_hi`: SPI_PERFCOUNTER5_HI.
 #[mlirformat::mlir::op("rdna2.reg.spi_perfcounter5_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiPerfcounter5Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_perfcounter5_lo`: SPI_PERFCOUNTER5_LO.
 #[mlirformat::mlir::op("rdna2.reg.spi_perfcounter5_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiPerfcounter5Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_perfcounter5_select`: SPI_PERFCOUNTER5_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.spi_perfcounter5_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiPerfcounter5Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_perfcounter_bins`: SPI_PERFCOUNTER_BINS.
 #[mlirformat::mlir::op("rdna2.reg.spi_perfcounter_bins", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiPerfcounterBins {
     pub bin0_min: Option<crate::dialects::image::Fill>,
     pub bin0_max: Option<crate::dialects::image::Fill>,
@@ -37146,7 +35741,6 @@ pub struct RegSpiPerfcounterBins {
 
 /// `rdna2.reg.spi_ps_in_control`: SPI_PS_IN_CONTROL.
 #[mlirformat::mlir::op("rdna2.reg.spi_ps_in_control", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiPsInControl {
     pub num_interp: Option<crate::dialects::image::Fill>,
     pub offchip_param_en: Option<crate::dialects::image::Fill>,
@@ -37158,7 +35752,6 @@ pub struct RegSpiPsInControl {
 
 /// `rdna2.reg.spi_ps_input_addr`: SPI_PS_INPUT_ADDR.
 #[mlirformat::mlir::op("rdna2.reg.spi_ps_input_addr", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiPsInputAddr {
     pub persp_sample_ena: Option<crate::dialects::image::Fill>,
     pub persp_center_ena: Option<crate::dialects::image::Fill>,
@@ -37180,7 +35773,6 @@ pub struct RegSpiPsInputAddr {
 
 /// `rdna2.reg.spi_ps_input_cntl_0`: SPI_PS_INPUT_CNTL_0.
 #[mlirformat::mlir::op("rdna2.reg.spi_ps_input_cntl_0", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiPsInputCntl0 {
     pub offset: Option<crate::dialects::image::Fill>,
     pub default_val: Option<crate::dialects::image::Fill>,
@@ -37199,7 +35791,6 @@ pub struct RegSpiPsInputCntl0 {
 
 /// `rdna2.reg.spi_ps_input_cntl_1`: SPI_PS_INPUT_CNTL_1.
 #[mlirformat::mlir::op("rdna2.reg.spi_ps_input_cntl_1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiPsInputCntl1 {
     pub offset: Option<crate::dialects::image::Fill>,
     pub default_val: Option<crate::dialects::image::Fill>,
@@ -37218,7 +35809,6 @@ pub struct RegSpiPsInputCntl1 {
 
 /// `rdna2.reg.spi_ps_input_cntl_10`: SPI_PS_INPUT_CNTL_10.
 #[mlirformat::mlir::op("rdna2.reg.spi_ps_input_cntl_10", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiPsInputCntl10 {
     pub offset: Option<crate::dialects::image::Fill>,
     pub default_val: Option<crate::dialects::image::Fill>,
@@ -37237,7 +35827,6 @@ pub struct RegSpiPsInputCntl10 {
 
 /// `rdna2.reg.spi_ps_input_cntl_11`: SPI_PS_INPUT_CNTL_11.
 #[mlirformat::mlir::op("rdna2.reg.spi_ps_input_cntl_11", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiPsInputCntl11 {
     pub offset: Option<crate::dialects::image::Fill>,
     pub default_val: Option<crate::dialects::image::Fill>,
@@ -37256,7 +35845,6 @@ pub struct RegSpiPsInputCntl11 {
 
 /// `rdna2.reg.spi_ps_input_cntl_12`: SPI_PS_INPUT_CNTL_12.
 #[mlirformat::mlir::op("rdna2.reg.spi_ps_input_cntl_12", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiPsInputCntl12 {
     pub offset: Option<crate::dialects::image::Fill>,
     pub default_val: Option<crate::dialects::image::Fill>,
@@ -37275,7 +35863,6 @@ pub struct RegSpiPsInputCntl12 {
 
 /// `rdna2.reg.spi_ps_input_cntl_13`: SPI_PS_INPUT_CNTL_13.
 #[mlirformat::mlir::op("rdna2.reg.spi_ps_input_cntl_13", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiPsInputCntl13 {
     pub offset: Option<crate::dialects::image::Fill>,
     pub default_val: Option<crate::dialects::image::Fill>,
@@ -37294,7 +35881,6 @@ pub struct RegSpiPsInputCntl13 {
 
 /// `rdna2.reg.spi_ps_input_cntl_14`: SPI_PS_INPUT_CNTL_14.
 #[mlirformat::mlir::op("rdna2.reg.spi_ps_input_cntl_14", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiPsInputCntl14 {
     pub offset: Option<crate::dialects::image::Fill>,
     pub default_val: Option<crate::dialects::image::Fill>,
@@ -37313,7 +35899,6 @@ pub struct RegSpiPsInputCntl14 {
 
 /// `rdna2.reg.spi_ps_input_cntl_15`: SPI_PS_INPUT_CNTL_15.
 #[mlirformat::mlir::op("rdna2.reg.spi_ps_input_cntl_15", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiPsInputCntl15 {
     pub offset: Option<crate::dialects::image::Fill>,
     pub default_val: Option<crate::dialects::image::Fill>,
@@ -37332,7 +35917,6 @@ pub struct RegSpiPsInputCntl15 {
 
 /// `rdna2.reg.spi_ps_input_cntl_16`: SPI_PS_INPUT_CNTL_16.
 #[mlirformat::mlir::op("rdna2.reg.spi_ps_input_cntl_16", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiPsInputCntl16 {
     pub offset: Option<crate::dialects::image::Fill>,
     pub default_val: Option<crate::dialects::image::Fill>,
@@ -37351,7 +35935,6 @@ pub struct RegSpiPsInputCntl16 {
 
 /// `rdna2.reg.spi_ps_input_cntl_17`: SPI_PS_INPUT_CNTL_17.
 #[mlirformat::mlir::op("rdna2.reg.spi_ps_input_cntl_17", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiPsInputCntl17 {
     pub offset: Option<crate::dialects::image::Fill>,
     pub default_val: Option<crate::dialects::image::Fill>,
@@ -37370,7 +35953,6 @@ pub struct RegSpiPsInputCntl17 {
 
 /// `rdna2.reg.spi_ps_input_cntl_18`: SPI_PS_INPUT_CNTL_18.
 #[mlirformat::mlir::op("rdna2.reg.spi_ps_input_cntl_18", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiPsInputCntl18 {
     pub offset: Option<crate::dialects::image::Fill>,
     pub default_val: Option<crate::dialects::image::Fill>,
@@ -37389,7 +35971,6 @@ pub struct RegSpiPsInputCntl18 {
 
 /// `rdna2.reg.spi_ps_input_cntl_19`: SPI_PS_INPUT_CNTL_19.
 #[mlirformat::mlir::op("rdna2.reg.spi_ps_input_cntl_19", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiPsInputCntl19 {
     pub offset: Option<crate::dialects::image::Fill>,
     pub default_val: Option<crate::dialects::image::Fill>,
@@ -37408,7 +35989,6 @@ pub struct RegSpiPsInputCntl19 {
 
 /// `rdna2.reg.spi_ps_input_cntl_2`: SPI_PS_INPUT_CNTL_2.
 #[mlirformat::mlir::op("rdna2.reg.spi_ps_input_cntl_2", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiPsInputCntl2 {
     pub offset: Option<crate::dialects::image::Fill>,
     pub default_val: Option<crate::dialects::image::Fill>,
@@ -37427,7 +36007,6 @@ pub struct RegSpiPsInputCntl2 {
 
 /// `rdna2.reg.spi_ps_input_cntl_20`: SPI_PS_INPUT_CNTL_20.
 #[mlirformat::mlir::op("rdna2.reg.spi_ps_input_cntl_20", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiPsInputCntl20 {
     pub offset: Option<crate::dialects::image::Fill>,
     pub default_val: Option<crate::dialects::image::Fill>,
@@ -37443,7 +36022,6 @@ pub struct RegSpiPsInputCntl20 {
 
 /// `rdna2.reg.spi_ps_input_cntl_21`: SPI_PS_INPUT_CNTL_21.
 #[mlirformat::mlir::op("rdna2.reg.spi_ps_input_cntl_21", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiPsInputCntl21 {
     pub offset: Option<crate::dialects::image::Fill>,
     pub default_val: Option<crate::dialects::image::Fill>,
@@ -37459,7 +36037,6 @@ pub struct RegSpiPsInputCntl21 {
 
 /// `rdna2.reg.spi_ps_input_cntl_22`: SPI_PS_INPUT_CNTL_22.
 #[mlirformat::mlir::op("rdna2.reg.spi_ps_input_cntl_22", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiPsInputCntl22 {
     pub offset: Option<crate::dialects::image::Fill>,
     pub default_val: Option<crate::dialects::image::Fill>,
@@ -37475,7 +36052,6 @@ pub struct RegSpiPsInputCntl22 {
 
 /// `rdna2.reg.spi_ps_input_cntl_23`: SPI_PS_INPUT_CNTL_23.
 #[mlirformat::mlir::op("rdna2.reg.spi_ps_input_cntl_23", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiPsInputCntl23 {
     pub offset: Option<crate::dialects::image::Fill>,
     pub default_val: Option<crate::dialects::image::Fill>,
@@ -37491,7 +36067,6 @@ pub struct RegSpiPsInputCntl23 {
 
 /// `rdna2.reg.spi_ps_input_cntl_24`: SPI_PS_INPUT_CNTL_24.
 #[mlirformat::mlir::op("rdna2.reg.spi_ps_input_cntl_24", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiPsInputCntl24 {
     pub offset: Option<crate::dialects::image::Fill>,
     pub default_val: Option<crate::dialects::image::Fill>,
@@ -37507,7 +36082,6 @@ pub struct RegSpiPsInputCntl24 {
 
 /// `rdna2.reg.spi_ps_input_cntl_25`: SPI_PS_INPUT_CNTL_25.
 #[mlirformat::mlir::op("rdna2.reg.spi_ps_input_cntl_25", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiPsInputCntl25 {
     pub offset: Option<crate::dialects::image::Fill>,
     pub default_val: Option<crate::dialects::image::Fill>,
@@ -37523,7 +36097,6 @@ pub struct RegSpiPsInputCntl25 {
 
 /// `rdna2.reg.spi_ps_input_cntl_26`: SPI_PS_INPUT_CNTL_26.
 #[mlirformat::mlir::op("rdna2.reg.spi_ps_input_cntl_26", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiPsInputCntl26 {
     pub offset: Option<crate::dialects::image::Fill>,
     pub default_val: Option<crate::dialects::image::Fill>,
@@ -37539,7 +36112,6 @@ pub struct RegSpiPsInputCntl26 {
 
 /// `rdna2.reg.spi_ps_input_cntl_27`: SPI_PS_INPUT_CNTL_27.
 #[mlirformat::mlir::op("rdna2.reg.spi_ps_input_cntl_27", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiPsInputCntl27 {
     pub offset: Option<crate::dialects::image::Fill>,
     pub default_val: Option<crate::dialects::image::Fill>,
@@ -37555,7 +36127,6 @@ pub struct RegSpiPsInputCntl27 {
 
 /// `rdna2.reg.spi_ps_input_cntl_28`: SPI_PS_INPUT_CNTL_28.
 #[mlirformat::mlir::op("rdna2.reg.spi_ps_input_cntl_28", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiPsInputCntl28 {
     pub offset: Option<crate::dialects::image::Fill>,
     pub default_val: Option<crate::dialects::image::Fill>,
@@ -37571,7 +36142,6 @@ pub struct RegSpiPsInputCntl28 {
 
 /// `rdna2.reg.spi_ps_input_cntl_29`: SPI_PS_INPUT_CNTL_29.
 #[mlirformat::mlir::op("rdna2.reg.spi_ps_input_cntl_29", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiPsInputCntl29 {
     pub offset: Option<crate::dialects::image::Fill>,
     pub default_val: Option<crate::dialects::image::Fill>,
@@ -37587,7 +36157,6 @@ pub struct RegSpiPsInputCntl29 {
 
 /// `rdna2.reg.spi_ps_input_cntl_3`: SPI_PS_INPUT_CNTL_3.
 #[mlirformat::mlir::op("rdna2.reg.spi_ps_input_cntl_3", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiPsInputCntl3 {
     pub offset: Option<crate::dialects::image::Fill>,
     pub default_val: Option<crate::dialects::image::Fill>,
@@ -37606,7 +36175,6 @@ pub struct RegSpiPsInputCntl3 {
 
 /// `rdna2.reg.spi_ps_input_cntl_30`: SPI_PS_INPUT_CNTL_30.
 #[mlirformat::mlir::op("rdna2.reg.spi_ps_input_cntl_30", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiPsInputCntl30 {
     pub offset: Option<crate::dialects::image::Fill>,
     pub default_val: Option<crate::dialects::image::Fill>,
@@ -37622,7 +36190,6 @@ pub struct RegSpiPsInputCntl30 {
 
 /// `rdna2.reg.spi_ps_input_cntl_31`: SPI_PS_INPUT_CNTL_31.
 #[mlirformat::mlir::op("rdna2.reg.spi_ps_input_cntl_31", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiPsInputCntl31 {
     pub offset: Option<crate::dialects::image::Fill>,
     pub default_val: Option<crate::dialects::image::Fill>,
@@ -37638,7 +36205,6 @@ pub struct RegSpiPsInputCntl31 {
 
 /// `rdna2.reg.spi_ps_input_cntl_4`: SPI_PS_INPUT_CNTL_4.
 #[mlirformat::mlir::op("rdna2.reg.spi_ps_input_cntl_4", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiPsInputCntl4 {
     pub offset: Option<crate::dialects::image::Fill>,
     pub default_val: Option<crate::dialects::image::Fill>,
@@ -37657,7 +36223,6 @@ pub struct RegSpiPsInputCntl4 {
 
 /// `rdna2.reg.spi_ps_input_cntl_5`: SPI_PS_INPUT_CNTL_5.
 #[mlirformat::mlir::op("rdna2.reg.spi_ps_input_cntl_5", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiPsInputCntl5 {
     pub offset: Option<crate::dialects::image::Fill>,
     pub default_val: Option<crate::dialects::image::Fill>,
@@ -37676,7 +36241,6 @@ pub struct RegSpiPsInputCntl5 {
 
 /// `rdna2.reg.spi_ps_input_cntl_6`: SPI_PS_INPUT_CNTL_6.
 #[mlirformat::mlir::op("rdna2.reg.spi_ps_input_cntl_6", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiPsInputCntl6 {
     pub offset: Option<crate::dialects::image::Fill>,
     pub default_val: Option<crate::dialects::image::Fill>,
@@ -37695,7 +36259,6 @@ pub struct RegSpiPsInputCntl6 {
 
 /// `rdna2.reg.spi_ps_input_cntl_7`: SPI_PS_INPUT_CNTL_7.
 #[mlirformat::mlir::op("rdna2.reg.spi_ps_input_cntl_7", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiPsInputCntl7 {
     pub offset: Option<crate::dialects::image::Fill>,
     pub default_val: Option<crate::dialects::image::Fill>,
@@ -37714,7 +36277,6 @@ pub struct RegSpiPsInputCntl7 {
 
 /// `rdna2.reg.spi_ps_input_cntl_8`: SPI_PS_INPUT_CNTL_8.
 #[mlirformat::mlir::op("rdna2.reg.spi_ps_input_cntl_8", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiPsInputCntl8 {
     pub offset: Option<crate::dialects::image::Fill>,
     pub default_val: Option<crate::dialects::image::Fill>,
@@ -37733,7 +36295,6 @@ pub struct RegSpiPsInputCntl8 {
 
 /// `rdna2.reg.spi_ps_input_cntl_9`: SPI_PS_INPUT_CNTL_9.
 #[mlirformat::mlir::op("rdna2.reg.spi_ps_input_cntl_9", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiPsInputCntl9 {
     pub offset: Option<crate::dialects::image::Fill>,
     pub default_val: Option<crate::dialects::image::Fill>,
@@ -37752,7 +36313,6 @@ pub struct RegSpiPsInputCntl9 {
 
 /// `rdna2.reg.spi_ps_input_ena`: SPI_PS_INPUT_ENA.
 #[mlirformat::mlir::op("rdna2.reg.spi_ps_input_ena", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiPsInputEna {
     pub persp_sample_ena: Option<crate::dialects::image::Fill>,
     pub persp_center_ena: Option<crate::dialects::image::Fill>,
@@ -37774,7 +36334,6 @@ pub struct RegSpiPsInputEna {
 
 /// `rdna2.reg.spi_shader_col_format`: SPI_SHADER_COL_FORMAT.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_col_format", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderColFormat {
     pub col0_export_format: Option<crate::dialects::image::Fill>,
     pub col1_export_format: Option<crate::dialects::image::Fill>,
@@ -37788,161 +36347,138 @@ pub struct RegSpiShaderColFormat {
 
 /// `rdna2.reg.spi_shader_idx_format`: SPI_SHADER_IDX_FORMAT.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_idx_format", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderIdxFormat {
     pub idx0_export_format: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_late_alloc_vs`: SPI_SHADER_LATE_ALLOC_VS.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_late_alloc_vs", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderLateAllocVs {
     pub limit: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_pgm_chksum_gs`: SPI_SHADER_PGM_CHKSUM_GS.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_pgm_chksum_gs", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderPgmChksumGs {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_pgm_chksum_hs`: SPI_SHADER_PGM_CHKSUM_HS.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_pgm_chksum_hs", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderPgmChksumHs {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_pgm_chksum_ps`: SPI_SHADER_PGM_CHKSUM_PS.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_pgm_chksum_ps", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderPgmChksumPs {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_pgm_chksum_vs`: SPI_SHADER_PGM_CHKSUM_VS.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_pgm_chksum_vs", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderPgmChksumVs {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_pgm_hi_es`: SPI_SHADER_PGM_HI_ES.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_pgm_hi_es", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderPgmHiEs {
     pub mem_base: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_pgm_hi_es_gs`: SPI_SHADER_PGM_HI_ES_GS.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_pgm_hi_es_gs", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderPgmHiEsGs {
     pub mem_base: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_pgm_hi_gs`: SPI_SHADER_PGM_HI_GS.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_pgm_hi_gs", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderPgmHiGs {
     pub mem_base: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_pgm_hi_hs`: SPI_SHADER_PGM_HI_HS.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_pgm_hi_hs", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderPgmHiHs {
     pub mem_base: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_pgm_hi_ls`: SPI_SHADER_PGM_HI_LS.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_pgm_hi_ls", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderPgmHiLs {
     pub mem_base: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_pgm_hi_ls_hs`: SPI_SHADER_PGM_HI_LS_HS.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_pgm_hi_ls_hs", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderPgmHiLsHs {
     pub mem_base: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_pgm_hi_ps`: SPI_SHADER_PGM_HI_PS.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_pgm_hi_ps", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderPgmHiPs {
     pub mem_base: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_pgm_hi_vs`: SPI_SHADER_PGM_HI_VS.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_pgm_hi_vs", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderPgmHiVs {
     pub mem_base: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_pgm_lo_es`: SPI_SHADER_PGM_LO_ES.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_pgm_lo_es", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderPgmLoEs {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_pgm_lo_es_gs`: SPI_SHADER_PGM_LO_ES_GS.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_pgm_lo_es_gs", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderPgmLoEsGs {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_pgm_lo_gs`: SPI_SHADER_PGM_LO_GS.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_pgm_lo_gs", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderPgmLoGs {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_pgm_lo_hs`: SPI_SHADER_PGM_LO_HS.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_pgm_lo_hs", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderPgmLoHs {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_pgm_lo_ls`: SPI_SHADER_PGM_LO_LS.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_pgm_lo_ls", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderPgmLoLs {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_pgm_lo_ls_hs`: SPI_SHADER_PGM_LO_LS_HS.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_pgm_lo_ls_hs", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderPgmLoLsHs {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_pgm_lo_ps`: SPI_SHADER_PGM_LO_PS.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_pgm_lo_ps", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderPgmLoPs {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_pgm_lo_vs`: SPI_SHADER_PGM_LO_VS.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_pgm_lo_vs", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderPgmLoVs {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_pgm_rsrc1_gs`: SPI_SHADER_PGM_RSRC1_GS.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_pgm_rsrc1_gs", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderPgmRsrc1Gs {
     pub vgprs: Option<crate::dialects::image::Fill>,
     pub sgprs: Option<crate::dialects::image::Fill>,
@@ -37961,7 +36497,6 @@ pub struct RegSpiShaderPgmRsrc1Gs {
 
 /// `rdna2.reg.spi_shader_pgm_rsrc1_hs`: SPI_SHADER_PGM_RSRC1_HS.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_pgm_rsrc1_hs", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderPgmRsrc1Hs {
     pub vgprs: Option<crate::dialects::image::Fill>,
     pub sgprs: Option<crate::dialects::image::Fill>,
@@ -37979,7 +36514,6 @@ pub struct RegSpiShaderPgmRsrc1Hs {
 
 /// `rdna2.reg.spi_shader_pgm_rsrc1_ps`: SPI_SHADER_PGM_RSRC1_PS.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_pgm_rsrc1_ps", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderPgmRsrc1Ps {
     pub vgprs: Option<crate::dialects::image::Fill>,
     pub sgprs: Option<crate::dialects::image::Fill>,
@@ -37997,7 +36531,6 @@ pub struct RegSpiShaderPgmRsrc1Ps {
 
 /// `rdna2.reg.spi_shader_pgm_rsrc1_vs`: SPI_SHADER_PGM_RSRC1_VS.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_pgm_rsrc1_vs", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderPgmRsrc1Vs {
     pub vgprs: Option<crate::dialects::image::Fill>,
     pub sgprs: Option<crate::dialects::image::Fill>,
@@ -38015,7 +36548,6 @@ pub struct RegSpiShaderPgmRsrc1Vs {
 
 /// `rdna2.reg.spi_shader_pgm_rsrc2_gs`: SPI_SHADER_PGM_RSRC2_GS.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_pgm_rsrc2_gs", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderPgmRsrc2Gs {
     pub scratch_en: Option<crate::dialects::image::Fill>,
     pub user_sgpr: Option<crate::dialects::image::Fill>,
@@ -38030,7 +36562,6 @@ pub struct RegSpiShaderPgmRsrc2Gs {
 
 /// `rdna2.reg.spi_shader_pgm_rsrc2_gs_vs`: SPI_SHADER_PGM_RSRC2_GS_VS.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_pgm_rsrc2_gs_vs", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderPgmRsrc2GsVs {
     pub scratch_en: Option<crate::dialects::image::Fill>,
     pub user_sgpr: Option<crate::dialects::image::Fill>,
@@ -38045,7 +36576,6 @@ pub struct RegSpiShaderPgmRsrc2GsVs {
 
 /// `rdna2.reg.spi_shader_pgm_rsrc2_hs`: SPI_SHADER_PGM_RSRC2_HS.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_pgm_rsrc2_hs", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderPgmRsrc2Hs {
     pub scratch_en: Option<crate::dialects::image::Fill>,
     pub user_sgpr: Option<crate::dialects::image::Fill>,
@@ -38060,7 +36590,6 @@ pub struct RegSpiShaderPgmRsrc2Hs {
 
 /// `rdna2.reg.spi_shader_pgm_rsrc2_ps`: SPI_SHADER_PGM_RSRC2_PS.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_pgm_rsrc2_ps", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderPgmRsrc2Ps {
     pub scratch_en: Option<crate::dialects::image::Fill>,
     pub user_sgpr: Option<crate::dialects::image::Fill>,
@@ -38076,7 +36605,6 @@ pub struct RegSpiShaderPgmRsrc2Ps {
 
 /// `rdna2.reg.spi_shader_pgm_rsrc2_vs`: SPI_SHADER_PGM_RSRC2_VS.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_pgm_rsrc2_vs", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderPgmRsrc2Vs {
     pub scratch_en: Option<crate::dialects::image::Fill>,
     pub user_sgpr: Option<crate::dialects::image::Fill>,
@@ -38096,7 +36624,6 @@ pub struct RegSpiShaderPgmRsrc2Vs {
 
 /// `rdna2.reg.spi_shader_pgm_rsrc3_gs`: SPI_SHADER_PGM_RSRC3_GS.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_pgm_rsrc3_gs", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderPgmRsrc3Gs {
     pub cu_en: Option<crate::dialects::image::Fill>,
     pub wave_limit: Option<crate::dialects::image::Fill>,
@@ -38106,7 +36633,6 @@ pub struct RegSpiShaderPgmRsrc3Gs {
 
 /// `rdna2.reg.spi_shader_pgm_rsrc3_hs`: SPI_SHADER_PGM_RSRC3_HS.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_pgm_rsrc3_hs", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderPgmRsrc3Hs {
     pub wave_limit: Option<crate::dialects::image::Fill>,
     pub lock_low_threshold: Option<crate::dialects::image::Fill>,
@@ -38116,7 +36642,6 @@ pub struct RegSpiShaderPgmRsrc3Hs {
 
 /// `rdna2.reg.spi_shader_pgm_rsrc3_ps`: SPI_SHADER_PGM_RSRC3_PS.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_pgm_rsrc3_ps", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderPgmRsrc3Ps {
     pub cu_en: Option<crate::dialects::image::Fill>,
     pub wave_limit: Option<crate::dialects::image::Fill>,
@@ -38125,7 +36650,6 @@ pub struct RegSpiShaderPgmRsrc3Ps {
 
 /// `rdna2.reg.spi_shader_pgm_rsrc3_vs`: SPI_SHADER_PGM_RSRC3_VS.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_pgm_rsrc3_vs", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderPgmRsrc3Vs {
     pub cu_en: Option<crate::dialects::image::Fill>,
     pub wave_limit: Option<crate::dialects::image::Fill>,
@@ -38134,7 +36658,6 @@ pub struct RegSpiShaderPgmRsrc3Vs {
 
 /// `rdna2.reg.spi_shader_pgm_rsrc4_gs`: SPI_SHADER_PGM_RSRC4_GS.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_pgm_rsrc4_gs", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderPgmRsrc4Gs {
     pub cu_en: Option<crate::dialects::image::Fill>,
     pub spi_shader_late_alloc_gs: Option<crate::dialects::image::Fill>,
@@ -38142,28 +36665,24 @@ pub struct RegSpiShaderPgmRsrc4Gs {
 
 /// `rdna2.reg.spi_shader_pgm_rsrc4_hs`: SPI_SHADER_PGM_RSRC4_HS.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_pgm_rsrc4_hs", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderPgmRsrc4Hs {
     pub cu_en: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_pgm_rsrc4_ps`: SPI_SHADER_PGM_RSRC4_PS.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_pgm_rsrc4_ps", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderPgmRsrc4Ps {
     pub cu_en: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_pgm_rsrc4_vs`: SPI_SHADER_PGM_RSRC4_VS.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_pgm_rsrc4_vs", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderPgmRsrc4Vs {
     pub cu_en: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_pos_format`: SPI_SHADER_POS_FORMAT.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_pos_format", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderPosFormat {
     pub pos0_export_format: Option<crate::dialects::image::Fill>,
     pub pos1_export_format: Option<crate::dialects::image::Fill>,
@@ -38174,7 +36693,6 @@ pub struct RegSpiShaderPosFormat {
 
 /// `rdna2.reg.spi_shader_req_ctrl_esgs`: SPI_SHADER_REQ_CTRL_ESGS.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_req_ctrl_esgs", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderReqCtrlEsgs {
     pub soft_grouping_en: Option<crate::dialects::image::Fill>,
     pub number_of_requests_per_cu: Option<crate::dialects::image::Fill>,
@@ -38188,7 +36706,6 @@ pub struct RegSpiShaderReqCtrlEsgs {
 
 /// `rdna2.reg.spi_shader_req_ctrl_lshs`: SPI_SHADER_REQ_CTRL_LSHS.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_req_ctrl_lshs", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderReqCtrlLshs {
     pub soft_grouping_en: Option<crate::dialects::image::Fill>,
     pub number_of_requests_per_cu: Option<crate::dialects::image::Fill>,
@@ -38202,7 +36719,6 @@ pub struct RegSpiShaderReqCtrlLshs {
 
 /// `rdna2.reg.spi_shader_req_ctrl_ps`: SPI_SHADER_REQ_CTRL_PS.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_req_ctrl_ps", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderReqCtrlPs {
     pub soft_grouping_en: Option<crate::dialects::image::Fill>,
     pub number_of_requests_per_cu: Option<crate::dialects::image::Fill>,
@@ -38216,7 +36732,6 @@ pub struct RegSpiShaderReqCtrlPs {
 
 /// `rdna2.reg.spi_shader_req_ctrl_vs`: SPI_SHADER_REQ_CTRL_VS.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_req_ctrl_vs", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderReqCtrlVs {
     pub soft_grouping_en: Option<crate::dialects::image::Fill>,
     pub number_of_requests_per_cu: Option<crate::dialects::image::Fill>,
@@ -38230,1050 +36745,900 @@ pub struct RegSpiShaderReqCtrlVs {
 
 /// `rdna2.reg.spi_shader_user_accum_esgs_0`: SPI_SHADER_USER_ACCUM_ESGS_0.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_accum_esgs_0", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserAccumEsgs0 {
     pub contribution: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_accum_esgs_1`: SPI_SHADER_USER_ACCUM_ESGS_1.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_accum_esgs_1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserAccumEsgs1 {
     pub contribution: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_accum_esgs_2`: SPI_SHADER_USER_ACCUM_ESGS_2.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_accum_esgs_2", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserAccumEsgs2 {
     pub contribution: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_accum_esgs_3`: SPI_SHADER_USER_ACCUM_ESGS_3.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_accum_esgs_3", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserAccumEsgs3 {
     pub contribution: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_accum_lshs_0`: SPI_SHADER_USER_ACCUM_LSHS_0.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_accum_lshs_0", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserAccumLshs0 {
     pub contribution: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_accum_lshs_1`: SPI_SHADER_USER_ACCUM_LSHS_1.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_accum_lshs_1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserAccumLshs1 {
     pub contribution: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_accum_lshs_2`: SPI_SHADER_USER_ACCUM_LSHS_2.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_accum_lshs_2", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserAccumLshs2 {
     pub contribution: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_accum_lshs_3`: SPI_SHADER_USER_ACCUM_LSHS_3.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_accum_lshs_3", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserAccumLshs3 {
     pub contribution: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_accum_ps_0`: SPI_SHADER_USER_ACCUM_PS_0.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_accum_ps_0", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserAccumPs0 {
     pub contribution: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_accum_ps_1`: SPI_SHADER_USER_ACCUM_PS_1.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_accum_ps_1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserAccumPs1 {
     pub contribution: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_accum_ps_2`: SPI_SHADER_USER_ACCUM_PS_2.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_accum_ps_2", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserAccumPs2 {
     pub contribution: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_accum_ps_3`: SPI_SHADER_USER_ACCUM_PS_3.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_accum_ps_3", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserAccumPs3 {
     pub contribution: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_accum_vs_0`: SPI_SHADER_USER_ACCUM_VS_0.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_accum_vs_0", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserAccumVs0 {
     pub contribution: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_accum_vs_1`: SPI_SHADER_USER_ACCUM_VS_1.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_accum_vs_1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserAccumVs1 {
     pub contribution: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_accum_vs_2`: SPI_SHADER_USER_ACCUM_VS_2.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_accum_vs_2", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserAccumVs2 {
     pub contribution: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_accum_vs_3`: SPI_SHADER_USER_ACCUM_VS_3.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_accum_vs_3", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserAccumVs3 {
     pub contribution: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_addr_hi_gs`: SPI_SHADER_USER_DATA_ADDR_HI_GS.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_addr_hi_gs", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataAddrHiGs {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_addr_hi_hs`: SPI_SHADER_USER_DATA_ADDR_HI_HS.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_addr_hi_hs", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataAddrHiHs {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_addr_lo_gs`: SPI_SHADER_USER_DATA_ADDR_LO_GS.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_addr_lo_gs", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataAddrLoGs {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_addr_lo_hs`: SPI_SHADER_USER_DATA_ADDR_LO_HS.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_addr_lo_hs", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataAddrLoHs {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_gs_0`: SPI_SHADER_USER_DATA_GS_0.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_gs_0", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataGs0 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_gs_1`: SPI_SHADER_USER_DATA_GS_1.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_gs_1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataGs1 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_gs_10`: SPI_SHADER_USER_DATA_GS_10.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_gs_10", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataGs10 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_gs_11`: SPI_SHADER_USER_DATA_GS_11.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_gs_11", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataGs11 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_gs_12`: SPI_SHADER_USER_DATA_GS_12.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_gs_12", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataGs12 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_gs_13`: SPI_SHADER_USER_DATA_GS_13.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_gs_13", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataGs13 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_gs_14`: SPI_SHADER_USER_DATA_GS_14.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_gs_14", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataGs14 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_gs_15`: SPI_SHADER_USER_DATA_GS_15.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_gs_15", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataGs15 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_gs_16`: SPI_SHADER_USER_DATA_GS_16.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_gs_16", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataGs16 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_gs_17`: SPI_SHADER_USER_DATA_GS_17.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_gs_17", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataGs17 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_gs_18`: SPI_SHADER_USER_DATA_GS_18.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_gs_18", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataGs18 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_gs_19`: SPI_SHADER_USER_DATA_GS_19.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_gs_19", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataGs19 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_gs_2`: SPI_SHADER_USER_DATA_GS_2.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_gs_2", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataGs2 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_gs_20`: SPI_SHADER_USER_DATA_GS_20.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_gs_20", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataGs20 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_gs_21`: SPI_SHADER_USER_DATA_GS_21.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_gs_21", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataGs21 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_gs_22`: SPI_SHADER_USER_DATA_GS_22.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_gs_22", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataGs22 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_gs_23`: SPI_SHADER_USER_DATA_GS_23.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_gs_23", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataGs23 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_gs_24`: SPI_SHADER_USER_DATA_GS_24.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_gs_24", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataGs24 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_gs_25`: SPI_SHADER_USER_DATA_GS_25.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_gs_25", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataGs25 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_gs_26`: SPI_SHADER_USER_DATA_GS_26.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_gs_26", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataGs26 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_gs_27`: SPI_SHADER_USER_DATA_GS_27.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_gs_27", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataGs27 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_gs_28`: SPI_SHADER_USER_DATA_GS_28.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_gs_28", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataGs28 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_gs_29`: SPI_SHADER_USER_DATA_GS_29.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_gs_29", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataGs29 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_gs_3`: SPI_SHADER_USER_DATA_GS_3.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_gs_3", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataGs3 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_gs_30`: SPI_SHADER_USER_DATA_GS_30.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_gs_30", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataGs30 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_gs_31`: SPI_SHADER_USER_DATA_GS_31.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_gs_31", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataGs31 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_gs_4`: SPI_SHADER_USER_DATA_GS_4.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_gs_4", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataGs4 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_gs_5`: SPI_SHADER_USER_DATA_GS_5.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_gs_5", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataGs5 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_gs_6`: SPI_SHADER_USER_DATA_GS_6.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_gs_6", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataGs6 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_gs_7`: SPI_SHADER_USER_DATA_GS_7.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_gs_7", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataGs7 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_gs_8`: SPI_SHADER_USER_DATA_GS_8.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_gs_8", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataGs8 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_gs_9`: SPI_SHADER_USER_DATA_GS_9.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_gs_9", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataGs9 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_hs_0`: SPI_SHADER_USER_DATA_HS_0.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_hs_0", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataHs0 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_hs_1`: SPI_SHADER_USER_DATA_HS_1.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_hs_1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataHs1 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_hs_10`: SPI_SHADER_USER_DATA_HS_10.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_hs_10", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataHs10 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_hs_11`: SPI_SHADER_USER_DATA_HS_11.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_hs_11", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataHs11 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_hs_12`: SPI_SHADER_USER_DATA_HS_12.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_hs_12", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataHs12 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_hs_13`: SPI_SHADER_USER_DATA_HS_13.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_hs_13", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataHs13 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_hs_14`: SPI_SHADER_USER_DATA_HS_14.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_hs_14", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataHs14 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_hs_15`: SPI_SHADER_USER_DATA_HS_15.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_hs_15", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataHs15 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_hs_16`: SPI_SHADER_USER_DATA_HS_16.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_hs_16", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataHs16 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_hs_17`: SPI_SHADER_USER_DATA_HS_17.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_hs_17", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataHs17 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_hs_18`: SPI_SHADER_USER_DATA_HS_18.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_hs_18", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataHs18 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_hs_19`: SPI_SHADER_USER_DATA_HS_19.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_hs_19", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataHs19 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_hs_2`: SPI_SHADER_USER_DATA_HS_2.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_hs_2", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataHs2 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_hs_20`: SPI_SHADER_USER_DATA_HS_20.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_hs_20", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataHs20 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_hs_21`: SPI_SHADER_USER_DATA_HS_21.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_hs_21", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataHs21 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_hs_22`: SPI_SHADER_USER_DATA_HS_22.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_hs_22", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataHs22 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_hs_23`: SPI_SHADER_USER_DATA_HS_23.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_hs_23", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataHs23 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_hs_24`: SPI_SHADER_USER_DATA_HS_24.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_hs_24", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataHs24 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_hs_25`: SPI_SHADER_USER_DATA_HS_25.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_hs_25", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataHs25 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_hs_26`: SPI_SHADER_USER_DATA_HS_26.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_hs_26", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataHs26 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_hs_27`: SPI_SHADER_USER_DATA_HS_27.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_hs_27", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataHs27 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_hs_28`: SPI_SHADER_USER_DATA_HS_28.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_hs_28", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataHs28 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_hs_29`: SPI_SHADER_USER_DATA_HS_29.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_hs_29", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataHs29 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_hs_3`: SPI_SHADER_USER_DATA_HS_3.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_hs_3", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataHs3 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_hs_30`: SPI_SHADER_USER_DATA_HS_30.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_hs_30", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataHs30 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_hs_31`: SPI_SHADER_USER_DATA_HS_31.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_hs_31", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataHs31 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_hs_4`: SPI_SHADER_USER_DATA_HS_4.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_hs_4", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataHs4 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_hs_5`: SPI_SHADER_USER_DATA_HS_5.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_hs_5", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataHs5 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_hs_6`: SPI_SHADER_USER_DATA_HS_6.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_hs_6", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataHs6 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_hs_7`: SPI_SHADER_USER_DATA_HS_7.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_hs_7", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataHs7 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_hs_8`: SPI_SHADER_USER_DATA_HS_8.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_hs_8", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataHs8 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_hs_9`: SPI_SHADER_USER_DATA_HS_9.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_hs_9", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataHs9 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_ps_0`: SPI_SHADER_USER_DATA_PS_0.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_ps_0", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataPs0 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_ps_1`: SPI_SHADER_USER_DATA_PS_1.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_ps_1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataPs1 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_ps_10`: SPI_SHADER_USER_DATA_PS_10.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_ps_10", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataPs10 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_ps_11`: SPI_SHADER_USER_DATA_PS_11.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_ps_11", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataPs11 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_ps_12`: SPI_SHADER_USER_DATA_PS_12.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_ps_12", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataPs12 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_ps_13`: SPI_SHADER_USER_DATA_PS_13.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_ps_13", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataPs13 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_ps_14`: SPI_SHADER_USER_DATA_PS_14.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_ps_14", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataPs14 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_ps_15`: SPI_SHADER_USER_DATA_PS_15.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_ps_15", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataPs15 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_ps_16`: SPI_SHADER_USER_DATA_PS_16.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_ps_16", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataPs16 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_ps_17`: SPI_SHADER_USER_DATA_PS_17.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_ps_17", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataPs17 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_ps_18`: SPI_SHADER_USER_DATA_PS_18.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_ps_18", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataPs18 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_ps_19`: SPI_SHADER_USER_DATA_PS_19.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_ps_19", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataPs19 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_ps_2`: SPI_SHADER_USER_DATA_PS_2.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_ps_2", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataPs2 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_ps_20`: SPI_SHADER_USER_DATA_PS_20.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_ps_20", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataPs20 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_ps_21`: SPI_SHADER_USER_DATA_PS_21.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_ps_21", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataPs21 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_ps_22`: SPI_SHADER_USER_DATA_PS_22.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_ps_22", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataPs22 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_ps_23`: SPI_SHADER_USER_DATA_PS_23.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_ps_23", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataPs23 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_ps_24`: SPI_SHADER_USER_DATA_PS_24.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_ps_24", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataPs24 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_ps_25`: SPI_SHADER_USER_DATA_PS_25.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_ps_25", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataPs25 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_ps_26`: SPI_SHADER_USER_DATA_PS_26.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_ps_26", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataPs26 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_ps_27`: SPI_SHADER_USER_DATA_PS_27.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_ps_27", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataPs27 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_ps_28`: SPI_SHADER_USER_DATA_PS_28.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_ps_28", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataPs28 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_ps_29`: SPI_SHADER_USER_DATA_PS_29.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_ps_29", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataPs29 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_ps_3`: SPI_SHADER_USER_DATA_PS_3.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_ps_3", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataPs3 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_ps_30`: SPI_SHADER_USER_DATA_PS_30.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_ps_30", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataPs30 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_ps_31`: SPI_SHADER_USER_DATA_PS_31.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_ps_31", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataPs31 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_ps_4`: SPI_SHADER_USER_DATA_PS_4.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_ps_4", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataPs4 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_ps_5`: SPI_SHADER_USER_DATA_PS_5.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_ps_5", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataPs5 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_ps_6`: SPI_SHADER_USER_DATA_PS_6.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_ps_6", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataPs6 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_ps_7`: SPI_SHADER_USER_DATA_PS_7.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_ps_7", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataPs7 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_ps_8`: SPI_SHADER_USER_DATA_PS_8.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_ps_8", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataPs8 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_ps_9`: SPI_SHADER_USER_DATA_PS_9.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_ps_9", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataPs9 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_vs_0`: SPI_SHADER_USER_DATA_VS_0.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_vs_0", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataVs0 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_vs_1`: SPI_SHADER_USER_DATA_VS_1.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_vs_1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataVs1 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_vs_10`: SPI_SHADER_USER_DATA_VS_10.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_vs_10", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataVs10 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_vs_11`: SPI_SHADER_USER_DATA_VS_11.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_vs_11", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataVs11 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_vs_12`: SPI_SHADER_USER_DATA_VS_12.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_vs_12", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataVs12 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_vs_13`: SPI_SHADER_USER_DATA_VS_13.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_vs_13", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataVs13 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_vs_14`: SPI_SHADER_USER_DATA_VS_14.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_vs_14", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataVs14 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_vs_15`: SPI_SHADER_USER_DATA_VS_15.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_vs_15", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataVs15 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_vs_16`: SPI_SHADER_USER_DATA_VS_16.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_vs_16", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataVs16 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_vs_17`: SPI_SHADER_USER_DATA_VS_17.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_vs_17", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataVs17 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_vs_18`: SPI_SHADER_USER_DATA_VS_18.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_vs_18", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataVs18 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_vs_19`: SPI_SHADER_USER_DATA_VS_19.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_vs_19", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataVs19 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_vs_2`: SPI_SHADER_USER_DATA_VS_2.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_vs_2", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataVs2 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_vs_20`: SPI_SHADER_USER_DATA_VS_20.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_vs_20", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataVs20 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_vs_21`: SPI_SHADER_USER_DATA_VS_21.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_vs_21", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataVs21 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_vs_22`: SPI_SHADER_USER_DATA_VS_22.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_vs_22", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataVs22 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_vs_23`: SPI_SHADER_USER_DATA_VS_23.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_vs_23", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataVs23 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_vs_24`: SPI_SHADER_USER_DATA_VS_24.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_vs_24", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataVs24 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_vs_25`: SPI_SHADER_USER_DATA_VS_25.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_vs_25", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataVs25 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_vs_26`: SPI_SHADER_USER_DATA_VS_26.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_vs_26", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataVs26 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_vs_27`: SPI_SHADER_USER_DATA_VS_27.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_vs_27", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataVs27 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_vs_28`: SPI_SHADER_USER_DATA_VS_28.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_vs_28", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataVs28 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_vs_29`: SPI_SHADER_USER_DATA_VS_29.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_vs_29", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataVs29 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_vs_3`: SPI_SHADER_USER_DATA_VS_3.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_vs_3", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataVs3 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_vs_30`: SPI_SHADER_USER_DATA_VS_30.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_vs_30", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataVs30 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_vs_31`: SPI_SHADER_USER_DATA_VS_31.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_vs_31", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataVs31 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_vs_4`: SPI_SHADER_USER_DATA_VS_4.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_vs_4", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataVs4 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_vs_5`: SPI_SHADER_USER_DATA_VS_5.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_vs_5", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataVs5 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_vs_6`: SPI_SHADER_USER_DATA_VS_6.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_vs_6", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataVs6 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_vs_7`: SPI_SHADER_USER_DATA_VS_7.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_vs_7", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataVs7 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_vs_8`: SPI_SHADER_USER_DATA_VS_8.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_vs_8", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataVs8 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_user_data_vs_9`: SPI_SHADER_USER_DATA_VS_9.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_user_data_vs_9", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderUserDataVs9 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_shader_z_format`: SPI_SHADER_Z_FORMAT.
 #[mlirformat::mlir::op("rdna2.reg.spi_shader_z_format", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiShaderZFormat {
     pub z_export_format: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.spi_tmpring_size`: SPI_TMPRING_SIZE.
 #[mlirformat::mlir::op("rdna2.reg.spi_tmpring_size", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiTmpringSize {
     pub waves: Option<crate::dialects::image::Fill>,
     pub wavesize: Option<crate::dialects::image::Fill>,
@@ -39281,7 +37646,6 @@ pub struct RegSpiTmpringSize {
 
 /// `rdna2.reg.spi_vs_out_config`: SPI_VS_OUT_CONFIG.
 #[mlirformat::mlir::op("rdna2.reg.spi_vs_out_config", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiVsOutConfig {
     pub vs_export_count: Option<crate::dialects::image::Fill>,
     pub vs_half_pack: Option<crate::dialects::image::Fill>,
@@ -39291,28 +37655,24 @@ pub struct RegSpiVsOutConfig {
 
 /// `rdna2.reg.spi_wave_limit_cntl_remap`: SPI_WAVE_LIMIT_CNTL_REMAP.
 #[mlirformat::mlir::op("rdna2.reg.spi_wave_limit_cntl_remap", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSpiWaveLimitCntlRemap {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_perfcounter0_hi`: SQ_PERFCOUNTER0_HI.
 #[mlirformat::mlir::op("rdna2.reg.sq_perfcounter0_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqPerfcounter0Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_perfcounter0_lo`: SQ_PERFCOUNTER0_LO.
 #[mlirformat::mlir::op("rdna2.reg.sq_perfcounter0_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqPerfcounter0Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_perfcounter0_select`: SQ_PERFCOUNTER0_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.sq_perfcounter0_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqPerfcounter0Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub spm_mode: Option<crate::dialects::image::Fill>,
@@ -39321,21 +37681,18 @@ pub struct RegSqPerfcounter0Select {
 
 /// `rdna2.reg.sq_perfcounter10_hi`: SQ_PERFCOUNTER10_HI.
 #[mlirformat::mlir::op("rdna2.reg.sq_perfcounter10_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqPerfcounter10Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_perfcounter10_lo`: SQ_PERFCOUNTER10_LO.
 #[mlirformat::mlir::op("rdna2.reg.sq_perfcounter10_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqPerfcounter10Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_perfcounter10_select`: SQ_PERFCOUNTER10_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.sq_perfcounter10_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqPerfcounter10Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub spm_mode: Option<crate::dialects::image::Fill>,
@@ -39344,21 +37701,18 @@ pub struct RegSqPerfcounter10Select {
 
 /// `rdna2.reg.sq_perfcounter11_hi`: SQ_PERFCOUNTER11_HI.
 #[mlirformat::mlir::op("rdna2.reg.sq_perfcounter11_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqPerfcounter11Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_perfcounter11_lo`: SQ_PERFCOUNTER11_LO.
 #[mlirformat::mlir::op("rdna2.reg.sq_perfcounter11_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqPerfcounter11Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_perfcounter11_select`: SQ_PERFCOUNTER11_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.sq_perfcounter11_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqPerfcounter11Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub spm_mode: Option<crate::dialects::image::Fill>,
@@ -39367,21 +37721,18 @@ pub struct RegSqPerfcounter11Select {
 
 /// `rdna2.reg.sq_perfcounter12_hi`: SQ_PERFCOUNTER12_HI.
 #[mlirformat::mlir::op("rdna2.reg.sq_perfcounter12_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqPerfcounter12Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_perfcounter12_lo`: SQ_PERFCOUNTER12_LO.
 #[mlirformat::mlir::op("rdna2.reg.sq_perfcounter12_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqPerfcounter12Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_perfcounter12_select`: SQ_PERFCOUNTER12_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.sq_perfcounter12_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqPerfcounter12Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub spm_mode: Option<crate::dialects::image::Fill>,
@@ -39390,21 +37741,18 @@ pub struct RegSqPerfcounter12Select {
 
 /// `rdna2.reg.sq_perfcounter13_hi`: SQ_PERFCOUNTER13_HI.
 #[mlirformat::mlir::op("rdna2.reg.sq_perfcounter13_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqPerfcounter13Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_perfcounter13_lo`: SQ_PERFCOUNTER13_LO.
 #[mlirformat::mlir::op("rdna2.reg.sq_perfcounter13_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqPerfcounter13Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_perfcounter13_select`: SQ_PERFCOUNTER13_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.sq_perfcounter13_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqPerfcounter13Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub spm_mode: Option<crate::dialects::image::Fill>,
@@ -39413,21 +37761,18 @@ pub struct RegSqPerfcounter13Select {
 
 /// `rdna2.reg.sq_perfcounter14_hi`: SQ_PERFCOUNTER14_HI.
 #[mlirformat::mlir::op("rdna2.reg.sq_perfcounter14_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqPerfcounter14Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_perfcounter14_lo`: SQ_PERFCOUNTER14_LO.
 #[mlirformat::mlir::op("rdna2.reg.sq_perfcounter14_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqPerfcounter14Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_perfcounter14_select`: SQ_PERFCOUNTER14_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.sq_perfcounter14_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqPerfcounter14Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub spm_mode: Option<crate::dialects::image::Fill>,
@@ -39436,21 +37781,18 @@ pub struct RegSqPerfcounter14Select {
 
 /// `rdna2.reg.sq_perfcounter15_hi`: SQ_PERFCOUNTER15_HI.
 #[mlirformat::mlir::op("rdna2.reg.sq_perfcounter15_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqPerfcounter15Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_perfcounter15_lo`: SQ_PERFCOUNTER15_LO.
 #[mlirformat::mlir::op("rdna2.reg.sq_perfcounter15_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqPerfcounter15Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_perfcounter15_select`: SQ_PERFCOUNTER15_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.sq_perfcounter15_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqPerfcounter15Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub spm_mode: Option<crate::dialects::image::Fill>,
@@ -39459,21 +37801,18 @@ pub struct RegSqPerfcounter15Select {
 
 /// `rdna2.reg.sq_perfcounter1_hi`: SQ_PERFCOUNTER1_HI.
 #[mlirformat::mlir::op("rdna2.reg.sq_perfcounter1_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqPerfcounter1Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_perfcounter1_lo`: SQ_PERFCOUNTER1_LO.
 #[mlirformat::mlir::op("rdna2.reg.sq_perfcounter1_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqPerfcounter1Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_perfcounter1_select`: SQ_PERFCOUNTER1_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.sq_perfcounter1_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqPerfcounter1Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub spm_mode: Option<crate::dialects::image::Fill>,
@@ -39482,21 +37821,18 @@ pub struct RegSqPerfcounter1Select {
 
 /// `rdna2.reg.sq_perfcounter2_hi`: SQ_PERFCOUNTER2_HI.
 #[mlirformat::mlir::op("rdna2.reg.sq_perfcounter2_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqPerfcounter2Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_perfcounter2_lo`: SQ_PERFCOUNTER2_LO.
 #[mlirformat::mlir::op("rdna2.reg.sq_perfcounter2_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqPerfcounter2Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_perfcounter2_select`: SQ_PERFCOUNTER2_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.sq_perfcounter2_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqPerfcounter2Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub spm_mode: Option<crate::dialects::image::Fill>,
@@ -39505,21 +37841,18 @@ pub struct RegSqPerfcounter2Select {
 
 /// `rdna2.reg.sq_perfcounter3_hi`: SQ_PERFCOUNTER3_HI.
 #[mlirformat::mlir::op("rdna2.reg.sq_perfcounter3_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqPerfcounter3Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_perfcounter3_lo`: SQ_PERFCOUNTER3_LO.
 #[mlirformat::mlir::op("rdna2.reg.sq_perfcounter3_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqPerfcounter3Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_perfcounter3_select`: SQ_PERFCOUNTER3_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.sq_perfcounter3_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqPerfcounter3Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub spm_mode: Option<crate::dialects::image::Fill>,
@@ -39528,21 +37861,18 @@ pub struct RegSqPerfcounter3Select {
 
 /// `rdna2.reg.sq_perfcounter4_hi`: SQ_PERFCOUNTER4_HI.
 #[mlirformat::mlir::op("rdna2.reg.sq_perfcounter4_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqPerfcounter4Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_perfcounter4_lo`: SQ_PERFCOUNTER4_LO.
 #[mlirformat::mlir::op("rdna2.reg.sq_perfcounter4_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqPerfcounter4Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_perfcounter4_select`: SQ_PERFCOUNTER4_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.sq_perfcounter4_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqPerfcounter4Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub spm_mode: Option<crate::dialects::image::Fill>,
@@ -39551,21 +37881,18 @@ pub struct RegSqPerfcounter4Select {
 
 /// `rdna2.reg.sq_perfcounter5_hi`: SQ_PERFCOUNTER5_HI.
 #[mlirformat::mlir::op("rdna2.reg.sq_perfcounter5_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqPerfcounter5Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_perfcounter5_lo`: SQ_PERFCOUNTER5_LO.
 #[mlirformat::mlir::op("rdna2.reg.sq_perfcounter5_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqPerfcounter5Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_perfcounter5_select`: SQ_PERFCOUNTER5_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.sq_perfcounter5_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqPerfcounter5Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub spm_mode: Option<crate::dialects::image::Fill>,
@@ -39574,21 +37901,18 @@ pub struct RegSqPerfcounter5Select {
 
 /// `rdna2.reg.sq_perfcounter6_hi`: SQ_PERFCOUNTER6_HI.
 #[mlirformat::mlir::op("rdna2.reg.sq_perfcounter6_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqPerfcounter6Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_perfcounter6_lo`: SQ_PERFCOUNTER6_LO.
 #[mlirformat::mlir::op("rdna2.reg.sq_perfcounter6_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqPerfcounter6Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_perfcounter6_select`: SQ_PERFCOUNTER6_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.sq_perfcounter6_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqPerfcounter6Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub spm_mode: Option<crate::dialects::image::Fill>,
@@ -39597,21 +37921,18 @@ pub struct RegSqPerfcounter6Select {
 
 /// `rdna2.reg.sq_perfcounter7_hi`: SQ_PERFCOUNTER7_HI.
 #[mlirformat::mlir::op("rdna2.reg.sq_perfcounter7_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqPerfcounter7Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_perfcounter7_lo`: SQ_PERFCOUNTER7_LO.
 #[mlirformat::mlir::op("rdna2.reg.sq_perfcounter7_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqPerfcounter7Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_perfcounter7_select`: SQ_PERFCOUNTER7_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.sq_perfcounter7_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqPerfcounter7Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub spm_mode: Option<crate::dialects::image::Fill>,
@@ -39620,21 +37941,18 @@ pub struct RegSqPerfcounter7Select {
 
 /// `rdna2.reg.sq_perfcounter8_hi`: SQ_PERFCOUNTER8_HI.
 #[mlirformat::mlir::op("rdna2.reg.sq_perfcounter8_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqPerfcounter8Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_perfcounter8_lo`: SQ_PERFCOUNTER8_LO.
 #[mlirformat::mlir::op("rdna2.reg.sq_perfcounter8_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqPerfcounter8Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_perfcounter8_select`: SQ_PERFCOUNTER8_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.sq_perfcounter8_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqPerfcounter8Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub spm_mode: Option<crate::dialects::image::Fill>,
@@ -39643,21 +37961,18 @@ pub struct RegSqPerfcounter8Select {
 
 /// `rdna2.reg.sq_perfcounter9_hi`: SQ_PERFCOUNTER9_HI.
 #[mlirformat::mlir::op("rdna2.reg.sq_perfcounter9_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqPerfcounter9Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_perfcounter9_lo`: SQ_PERFCOUNTER9_LO.
 #[mlirformat::mlir::op("rdna2.reg.sq_perfcounter9_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqPerfcounter9Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_perfcounter9_select`: SQ_PERFCOUNTER9_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.sq_perfcounter9_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqPerfcounter9Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub spm_mode: Option<crate::dialects::image::Fill>,
@@ -39666,7 +37981,6 @@ pub struct RegSqPerfcounter9Select {
 
 /// `rdna2.reg.sq_perfcounter_ctrl`: SQ_PERFCOUNTER_CTRL.
 #[mlirformat::mlir::op("rdna2.reg.sq_perfcounter_ctrl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqPerfcounterCtrl {
     pub ps_en: Option<crate::dialects::image::Fill>,
     pub vs_en: Option<crate::dialects::image::Fill>,
@@ -39687,21 +38001,18 @@ pub struct RegSqPerfcounterCtrl {
 
 /// `rdna2.reg.sq_perfcounter_ctrl2`: SQ_PERFCOUNTER_CTRL2.
 #[mlirformat::mlir::op("rdna2.reg.sq_perfcounter_ctrl2", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqPerfcounterCtrl2 {
     pub force_en: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_thread_trace_buf0_base`: SQ_THREAD_TRACE_BUF0_BASE.
 #[mlirformat::mlir::op("rdna2.reg.sq_thread_trace_buf0_base", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqThreadTraceBuf0Base {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_thread_trace_buf0_size`: SQ_THREAD_TRACE_BUF0_SIZE.
 #[mlirformat::mlir::op("rdna2.reg.sq_thread_trace_buf0_size", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqThreadTraceBuf0Size {
     pub base_hi: Option<crate::dialects::image::Fill>,
     pub size: Option<crate::dialects::image::Fill>,
@@ -39709,14 +38020,12 @@ pub struct RegSqThreadTraceBuf0Size {
 
 /// `rdna2.reg.sq_thread_trace_buf1_base`: SQ_THREAD_TRACE_BUF1_BASE.
 #[mlirformat::mlir::op("rdna2.reg.sq_thread_trace_buf1_base", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqThreadTraceBuf1Base {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_thread_trace_buf1_size`: SQ_THREAD_TRACE_BUF1_SIZE.
 #[mlirformat::mlir::op("rdna2.reg.sq_thread_trace_buf1_size", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqThreadTraceBuf1Size {
     pub base_hi: Option<crate::dialects::image::Fill>,
     pub size: Option<crate::dialects::image::Fill>,
@@ -39724,7 +38033,6 @@ pub struct RegSqThreadTraceBuf1Size {
 
 /// `rdna2.reg.sq_thread_trace_ctrl`: SQ_THREAD_TRACE_CTRL.
 #[mlirformat::mlir::op("rdna2.reg.sq_thread_trace_ctrl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqThreadTraceCtrl {
     pub mode: Option<crate::dialects::image::Fill>,
     pub all_vmid: Option<crate::dialects::image::Fill>,
@@ -39750,42 +38058,36 @@ pub struct RegSqThreadTraceCtrl {
 
 /// `rdna2.reg.sq_thread_trace_dropped_cntr`: SQ_THREAD_TRACE_DROPPED_CNTR.
 #[mlirformat::mlir::op("rdna2.reg.sq_thread_trace_dropped_cntr", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqThreadTraceDroppedCntr {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_thread_trace_gfx_draw_cntr`: SQ_THREAD_TRACE_GFX_DRAW_CNTR.
 #[mlirformat::mlir::op("rdna2.reg.sq_thread_trace_gfx_draw_cntr", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqThreadTraceGfxDrawCntr {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_thread_trace_gfx_marker_cntr`: SQ_THREAD_TRACE_GFX_MARKER_CNTR.
 #[mlirformat::mlir::op("rdna2.reg.sq_thread_trace_gfx_marker_cntr", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqThreadTraceGfxMarkerCntr {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_thread_trace_hp3d_draw_cntr`: SQ_THREAD_TRACE_HP3D_DRAW_CNTR.
 #[mlirformat::mlir::op("rdna2.reg.sq_thread_trace_hp3d_draw_cntr", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqThreadTraceHp3dDrawCntr {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_thread_trace_hp3d_marker_cntr`: SQ_THREAD_TRACE_HP3D_MARKER_CNTR.
 #[mlirformat::mlir::op("rdna2.reg.sq_thread_trace_hp3d_marker_cntr", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqThreadTraceHp3dMarkerCntr {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_thread_trace_mask`: SQ_THREAD_TRACE_MASK.
 #[mlirformat::mlir::op("rdna2.reg.sq_thread_trace_mask", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqThreadTraceMask {
     pub simd_sel: Option<crate::dialects::image::Fill>,
     pub wgp_sel: Option<crate::dialects::image::Fill>,
@@ -39795,7 +38097,6 @@ pub struct RegSqThreadTraceMask {
 
 /// `rdna2.reg.sq_thread_trace_status`: SQ_THREAD_TRACE_STATUS.
 #[mlirformat::mlir::op("rdna2.reg.sq_thread_trace_status", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqThreadTraceStatus {
     pub finish_pending: Option<crate::dialects::image::Fill>,
     pub finish_done: Option<crate::dialects::image::Fill>,
@@ -39808,7 +38109,6 @@ pub struct RegSqThreadTraceStatus {
 
 /// `rdna2.reg.sq_thread_trace_status2`: SQ_THREAD_TRACE_STATUS2.
 #[mlirformat::mlir::op("rdna2.reg.sq_thread_trace_status2", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqThreadTraceStatus2 {
     pub buf0_full: Option<crate::dialects::image::Fill>,
     pub buf1_full: Option<crate::dialects::image::Fill>,
@@ -39817,7 +38117,6 @@ pub struct RegSqThreadTraceStatus2 {
 
 /// `rdna2.reg.sq_thread_trace_token_mask`: SQ_THREAD_TRACE_TOKEN_MASK.
 #[mlirformat::mlir::op("rdna2.reg.sq_thread_trace_token_mask", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqThreadTraceTokenMask {
     pub token_exclude: Option<crate::dialects::image::Fill>,
     pub bop_events_token_include: Option<crate::dialects::image::Fill>,
@@ -39829,63 +38128,54 @@ pub struct RegSqThreadTraceTokenMask {
 
 /// `rdna2.reg.sq_thread_trace_userdata_0`: SQ_THREAD_TRACE_USERDATA_0.
 #[mlirformat::mlir::op("rdna2.reg.sq_thread_trace_userdata_0", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqThreadTraceUserdata0 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_thread_trace_userdata_1`: SQ_THREAD_TRACE_USERDATA_1.
 #[mlirformat::mlir::op("rdna2.reg.sq_thread_trace_userdata_1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqThreadTraceUserdata1 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_thread_trace_userdata_2`: SQ_THREAD_TRACE_USERDATA_2.
 #[mlirformat::mlir::op("rdna2.reg.sq_thread_trace_userdata_2", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqThreadTraceUserdata2 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_thread_trace_userdata_3`: SQ_THREAD_TRACE_USERDATA_3.
 #[mlirformat::mlir::op("rdna2.reg.sq_thread_trace_userdata_3", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqThreadTraceUserdata3 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_thread_trace_userdata_4`: SQ_THREAD_TRACE_USERDATA_4.
 #[mlirformat::mlir::op("rdna2.reg.sq_thread_trace_userdata_4", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqThreadTraceUserdata4 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_thread_trace_userdata_5`: SQ_THREAD_TRACE_USERDATA_5.
 #[mlirformat::mlir::op("rdna2.reg.sq_thread_trace_userdata_5", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqThreadTraceUserdata5 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_thread_trace_userdata_6`: SQ_THREAD_TRACE_USERDATA_6.
 #[mlirformat::mlir::op("rdna2.reg.sq_thread_trace_userdata_6", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqThreadTraceUserdata6 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_thread_trace_userdata_7`: SQ_THREAD_TRACE_USERDATA_7.
 #[mlirformat::mlir::op("rdna2.reg.sq_thread_trace_userdata_7", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqThreadTraceUserdata7 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_thread_trace_wptr`: SQ_THREAD_TRACE_WPTR.
 #[mlirformat::mlir::op("rdna2.reg.sq_thread_trace_wptr", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqThreadTraceWptr {
     pub offset: Option<crate::dialects::image::Fill>,
     pub buffer_id: Option<crate::dialects::image::Fill>,
@@ -39893,49 +38183,42 @@ pub struct RegSqThreadTraceWptr {
 
 /// `rdna2.reg.sq_wave_active`: SQ_WAVE_ACTIVE.
 #[mlirformat::mlir::op("rdna2.reg.sq_wave_active", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqWaveActive {
     pub wave_slot: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_wave_exec_hi`: SQ_WAVE_EXEC_HI.
 #[mlirformat::mlir::op("rdna2.reg.sq_wave_exec_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqWaveExecHi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_wave_exec_lo`: SQ_WAVE_EXEC_LO.
 #[mlirformat::mlir::op("rdna2.reg.sq_wave_exec_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqWaveExecLo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_wave_flat_scratch_hi`: SQ_WAVE_FLAT_SCRATCH_HI.
 #[mlirformat::mlir::op("rdna2.reg.sq_wave_flat_scratch_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqWaveFlatScratchHi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_wave_flat_scratch_lo`: SQ_WAVE_FLAT_SCRATCH_LO.
 #[mlirformat::mlir::op("rdna2.reg.sq_wave_flat_scratch_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqWaveFlatScratchLo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_wave_flush_ib`: SQ_WAVE_FLUSH_IB.
 #[mlirformat::mlir::op("rdna2.reg.sq_wave_flush_ib", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqWaveFlushIb {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_wave_gpr_alloc`: SQ_WAVE_GPR_ALLOC.
 #[mlirformat::mlir::op("rdna2.reg.sq_wave_gpr_alloc", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqWaveGprAlloc {
     pub vgpr_base: Option<crate::dialects::image::Fill>,
     pub vgpr_size: Option<crate::dialects::image::Fill>,
@@ -39945,7 +38228,6 @@ pub struct RegSqWaveGprAlloc {
 
 /// `rdna2.reg.sq_wave_hw_id1`: SQ_WAVE_HW_ID1.
 #[mlirformat::mlir::op("rdna2.reg.sq_wave_hw_id1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqWaveHwId1 {
     pub wave_id: Option<crate::dialects::image::Fill>,
     pub simd_id: Option<crate::dialects::image::Fill>,
@@ -39956,7 +38238,6 @@ pub struct RegSqWaveHwId1 {
 
 /// `rdna2.reg.sq_wave_hw_id2`: SQ_WAVE_HW_ID2.
 #[mlirformat::mlir::op("rdna2.reg.sq_wave_hw_id2", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqWaveHwId2 {
     pub queue_id: Option<crate::dialects::image::Fill>,
     pub pipe_id: Option<crate::dialects::image::Fill>,
@@ -39968,7 +38249,6 @@ pub struct RegSqWaveHwId2 {
 
 /// `rdna2.reg.sq_wave_hw_id_legacy`: SQ_WAVE_HW_ID_LEGACY.
 #[mlirformat::mlir::op("rdna2.reg.sq_wave_hw_id_legacy", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqWaveHwIdLegacy {
     pub wave_id: Option<crate::dialects::image::Fill>,
     pub simd_id: Option<crate::dialects::image::Fill>,
@@ -39986,7 +38266,6 @@ pub struct RegSqWaveHwIdLegacy {
 
 /// `rdna2.reg.sq_wave_ib_dbg1`: SQ_WAVE_IB_DBG1.
 #[mlirformat::mlir::op("rdna2.reg.sq_wave_ib_dbg1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqWaveIbDbg1 {
     pub wave_idle: Option<crate::dialects::image::Fill>,
     pub misc_cnt: Option<crate::dialects::image::Fill>,
@@ -39994,7 +38273,6 @@ pub struct RegSqWaveIbDbg1 {
 
 /// `rdna2.reg.sq_wave_ib_sts`: SQ_WAVE_IB_STS.
 #[mlirformat::mlir::op("rdna2.reg.sq_wave_ib_sts", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqWaveIbSts {
     pub vm_cnt: Option<crate::dialects::image::Fill>,
     pub exp_cnt: Option<crate::dialects::image::Fill>,
@@ -40008,7 +38286,6 @@ pub struct RegSqWaveIbSts {
 
 /// `rdna2.reg.sq_wave_ib_sts2`: SQ_WAVE_IB_STS2.
 #[mlirformat::mlir::op("rdna2.reg.sq_wave_ib_sts2", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqWaveIbSts2 {
     pub inst_prefetch: Option<crate::dialects::image::Fill>,
     pub resource_override: Option<crate::dialects::image::Fill>,
@@ -40019,14 +38296,12 @@ pub struct RegSqWaveIbSts2 {
 
 /// `rdna2.reg.sq_wave_inst_dw0`: SQ_WAVE_INST_DW0.
 #[mlirformat::mlir::op("rdna2.reg.sq_wave_inst_dw0", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqWaveInstDw0 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_wave_lds_alloc`: SQ_WAVE_LDS_ALLOC.
 #[mlirformat::mlir::op("rdna2.reg.sq_wave_lds_alloc", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqWaveLdsAlloc {
     pub lds_base: Option<crate::dialects::image::Fill>,
     pub lds_size: Option<crate::dialects::image::Fill>,
@@ -40035,14 +38310,12 @@ pub struct RegSqWaveLdsAlloc {
 
 /// `rdna2.reg.sq_wave_m0`: SQ_WAVE_M0.
 #[mlirformat::mlir::op("rdna2.reg.sq_wave_m0", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqWaveM0 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_wave_mode`: SQ_WAVE_MODE.
 #[mlirformat::mlir::op("rdna2.reg.sq_wave_mode", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqWaveMode {
     pub fp_round: Option<crate::dialects::image::Fill>,
     pub fp_denorm: Option<crate::dialects::image::Fill>,
@@ -40056,21 +38329,18 @@ pub struct RegSqWaveMode {
 
 /// `rdna2.reg.sq_wave_pc_hi`: SQ_WAVE_PC_HI.
 #[mlirformat::mlir::op("rdna2.reg.sq_wave_pc_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqWavePcHi {
     pub pc_hi: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_wave_pc_lo`: SQ_WAVE_PC_LO.
 #[mlirformat::mlir::op("rdna2.reg.sq_wave_pc_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqWavePcLo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_wave_pops_packer`: SQ_WAVE_POPS_PACKER.
 #[mlirformat::mlir::op("rdna2.reg.sq_wave_pops_packer", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqWavePopsPacker {
     pub pops_en: Option<crate::dialects::image::Fill>,
     pub pops_packer_id: Option<crate::dialects::image::Fill>,
@@ -40078,21 +38348,18 @@ pub struct RegSqWavePopsPacker {
 
 /// `rdna2.reg.sq_wave_sched_mode`: SQ_WAVE_SCHED_MODE.
 #[mlirformat::mlir::op("rdna2.reg.sq_wave_sched_mode", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqWaveSchedMode {
     pub dep_mode: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_wave_shader_cycles`: SQ_WAVE_SHADER_CYCLES.
 #[mlirformat::mlir::op("rdna2.reg.sq_wave_shader_cycles", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqWaveShaderCycles {
     pub cycles: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_wave_status`: SQ_WAVE_STATUS.
 #[mlirformat::mlir::op("rdna2.reg.sq_wave_status", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqWaveStatus {
     pub scc: Option<crate::dialects::image::Fill>,
     pub spi_prio: Option<crate::dialects::image::Fill>,
@@ -40118,7 +38385,6 @@ pub struct RegSqWaveStatus {
 
 /// `rdna2.reg.sq_wave_trapsts`: SQ_WAVE_TRAPSTS.
 #[mlirformat::mlir::op("rdna2.reg.sq_wave_trapsts", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqWaveTrapsts {
     pub excp: Option<crate::dialects::image::Fill>,
     pub savectx: Option<crate::dialects::image::Fill>,
@@ -40134,126 +38400,108 @@ pub struct RegSqWaveTrapsts {
 
 /// `rdna2.reg.sq_wave_ttmp0`: SQ_WAVE_TTMP0.
 #[mlirformat::mlir::op("rdna2.reg.sq_wave_ttmp0", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqWaveTtmp0 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_wave_ttmp1`: SQ_WAVE_TTMP1.
 #[mlirformat::mlir::op("rdna2.reg.sq_wave_ttmp1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqWaveTtmp1 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_wave_ttmp10`: SQ_WAVE_TTMP10.
 #[mlirformat::mlir::op("rdna2.reg.sq_wave_ttmp10", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqWaveTtmp10 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_wave_ttmp11`: SQ_WAVE_TTMP11.
 #[mlirformat::mlir::op("rdna2.reg.sq_wave_ttmp11", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqWaveTtmp11 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_wave_ttmp12`: SQ_WAVE_TTMP12.
 #[mlirformat::mlir::op("rdna2.reg.sq_wave_ttmp12", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqWaveTtmp12 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_wave_ttmp13`: SQ_WAVE_TTMP13.
 #[mlirformat::mlir::op("rdna2.reg.sq_wave_ttmp13", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqWaveTtmp13 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_wave_ttmp14`: SQ_WAVE_TTMP14.
 #[mlirformat::mlir::op("rdna2.reg.sq_wave_ttmp14", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqWaveTtmp14 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_wave_ttmp15`: SQ_WAVE_TTMP15.
 #[mlirformat::mlir::op("rdna2.reg.sq_wave_ttmp15", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqWaveTtmp15 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_wave_ttmp2`: SQ_WAVE_TTMP2.
 #[mlirformat::mlir::op("rdna2.reg.sq_wave_ttmp2", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqWaveTtmp2 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_wave_ttmp3`: SQ_WAVE_TTMP3.
 #[mlirformat::mlir::op("rdna2.reg.sq_wave_ttmp3", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqWaveTtmp3 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_wave_ttmp4`: SQ_WAVE_TTMP4.
 #[mlirformat::mlir::op("rdna2.reg.sq_wave_ttmp4", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqWaveTtmp4 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_wave_ttmp5`: SQ_WAVE_TTMP5.
 #[mlirformat::mlir::op("rdna2.reg.sq_wave_ttmp5", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqWaveTtmp5 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_wave_ttmp6`: SQ_WAVE_TTMP6.
 #[mlirformat::mlir::op("rdna2.reg.sq_wave_ttmp6", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqWaveTtmp6 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_wave_ttmp7`: SQ_WAVE_TTMP7.
 #[mlirformat::mlir::op("rdna2.reg.sq_wave_ttmp7", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqWaveTtmp7 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_wave_ttmp8`: SQ_WAVE_TTMP8.
 #[mlirformat::mlir::op("rdna2.reg.sq_wave_ttmp8", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqWaveTtmp8 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_wave_ttmp9`: SQ_WAVE_TTMP9.
 #[mlirformat::mlir::op("rdna2.reg.sq_wave_ttmp9", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqWaveTtmp9 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_wave_valid_and_idle`: SQ_WAVE_VALID_AND_IDLE.
 #[mlirformat::mlir::op("rdna2.reg.sq_wave_valid_and_idle", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqWaveValidAndIdle {
     pub wave_slot: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sq_wave_vgpr_offset`: SQ_WAVE_VGPR_OFFSET.
 #[mlirformat::mlir::op("rdna2.reg.sq_wave_vgpr_offset", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqWaveVgprOffset {
     pub src0: Option<crate::dialects::image::Fill>,
     pub src1: Option<crate::dialects::image::Fill>,
@@ -40263,7 +38511,6 @@ pub struct RegSqWaveVgprOffset {
 
 /// `rdna2.reg.sqc_caches`: SQC_CACHES.
 #[mlirformat::mlir::op("rdna2.reg.sqc_caches", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSqcCaches {
     pub target_inst: Option<crate::dialects::image::Fill>,
     pub target_data: Option<crate::dialects::image::Fill>,
@@ -40274,7 +38521,6 @@ pub struct RegSqcCaches {
 
 /// `rdna2.reg.sx_blend_opt_control`: SX_BLEND_OPT_CONTROL.
 #[mlirformat::mlir::op("rdna2.reg.sx_blend_opt_control", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSxBlendOptControl {
     pub mrt0_color_opt_disable: Option<crate::dialects::image::Fill>,
     pub mrt0_alpha_opt_disable: Option<crate::dialects::image::Fill>,
@@ -40297,7 +38543,6 @@ pub struct RegSxBlendOptControl {
 
 /// `rdna2.reg.sx_blend_opt_epsilon`: SX_BLEND_OPT_EPSILON.
 #[mlirformat::mlir::op("rdna2.reg.sx_blend_opt_epsilon", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSxBlendOptEpsilon {
     pub mrt0_epsilon: Option<crate::dialects::image::Fill>,
     pub mrt1_epsilon: Option<crate::dialects::image::Fill>,
@@ -40311,7 +38556,6 @@ pub struct RegSxBlendOptEpsilon {
 
 /// `rdna2.reg.sx_mrt0_blend_opt`: SX_MRT0_BLEND_OPT.
 #[mlirformat::mlir::op("rdna2.reg.sx_mrt0_blend_opt", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSxMrt0BlendOpt {
     pub color_src_opt: Option<crate::dialects::image::Fill>,
     pub color_dst_opt: Option<crate::dialects::image::Fill>,
@@ -40323,7 +38567,6 @@ pub struct RegSxMrt0BlendOpt {
 
 /// `rdna2.reg.sx_mrt1_blend_opt`: SX_MRT1_BLEND_OPT.
 #[mlirformat::mlir::op("rdna2.reg.sx_mrt1_blend_opt", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSxMrt1BlendOpt {
     pub color_src_opt: Option<crate::dialects::image::Fill>,
     pub color_dst_opt: Option<crate::dialects::image::Fill>,
@@ -40335,7 +38578,6 @@ pub struct RegSxMrt1BlendOpt {
 
 /// `rdna2.reg.sx_mrt2_blend_opt`: SX_MRT2_BLEND_OPT.
 #[mlirformat::mlir::op("rdna2.reg.sx_mrt2_blend_opt", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSxMrt2BlendOpt {
     pub color_src_opt: Option<crate::dialects::image::Fill>,
     pub color_dst_opt: Option<crate::dialects::image::Fill>,
@@ -40347,7 +38589,6 @@ pub struct RegSxMrt2BlendOpt {
 
 /// `rdna2.reg.sx_mrt3_blend_opt`: SX_MRT3_BLEND_OPT.
 #[mlirformat::mlir::op("rdna2.reg.sx_mrt3_blend_opt", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSxMrt3BlendOpt {
     pub color_src_opt: Option<crate::dialects::image::Fill>,
     pub color_dst_opt: Option<crate::dialects::image::Fill>,
@@ -40359,7 +38600,6 @@ pub struct RegSxMrt3BlendOpt {
 
 /// `rdna2.reg.sx_mrt4_blend_opt`: SX_MRT4_BLEND_OPT.
 #[mlirformat::mlir::op("rdna2.reg.sx_mrt4_blend_opt", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSxMrt4BlendOpt {
     pub color_src_opt: Option<crate::dialects::image::Fill>,
     pub color_dst_opt: Option<crate::dialects::image::Fill>,
@@ -40371,7 +38611,6 @@ pub struct RegSxMrt4BlendOpt {
 
 /// `rdna2.reg.sx_mrt5_blend_opt`: SX_MRT5_BLEND_OPT.
 #[mlirformat::mlir::op("rdna2.reg.sx_mrt5_blend_opt", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSxMrt5BlendOpt {
     pub color_src_opt: Option<crate::dialects::image::Fill>,
     pub color_dst_opt: Option<crate::dialects::image::Fill>,
@@ -40383,7 +38622,6 @@ pub struct RegSxMrt5BlendOpt {
 
 /// `rdna2.reg.sx_mrt6_blend_opt`: SX_MRT6_BLEND_OPT.
 #[mlirformat::mlir::op("rdna2.reg.sx_mrt6_blend_opt", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSxMrt6BlendOpt {
     pub color_src_opt: Option<crate::dialects::image::Fill>,
     pub color_dst_opt: Option<crate::dialects::image::Fill>,
@@ -40395,7 +38633,6 @@ pub struct RegSxMrt6BlendOpt {
 
 /// `rdna2.reg.sx_mrt7_blend_opt`: SX_MRT7_BLEND_OPT.
 #[mlirformat::mlir::op("rdna2.reg.sx_mrt7_blend_opt", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSxMrt7BlendOpt {
     pub color_src_opt: Option<crate::dialects::image::Fill>,
     pub color_dst_opt: Option<crate::dialects::image::Fill>,
@@ -40407,21 +38644,18 @@ pub struct RegSxMrt7BlendOpt {
 
 /// `rdna2.reg.sx_perfcounter0_hi`: SX_PERFCOUNTER0_HI.
 #[mlirformat::mlir::op("rdna2.reg.sx_perfcounter0_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSxPerfcounter0Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sx_perfcounter0_lo`: SX_PERFCOUNTER0_LO.
 #[mlirformat::mlir::op("rdna2.reg.sx_perfcounter0_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSxPerfcounter0Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sx_perfcounter0_select`: SX_PERFCOUNTER0_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.sx_perfcounter0_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSxPerfcounter0Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -40432,7 +38666,6 @@ pub struct RegSxPerfcounter0Select {
 
 /// `rdna2.reg.sx_perfcounter0_select1`: SX_PERFCOUNTER0_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.sx_perfcounter0_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSxPerfcounter0Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -40442,21 +38675,18 @@ pub struct RegSxPerfcounter0Select1 {
 
 /// `rdna2.reg.sx_perfcounter1_hi`: SX_PERFCOUNTER1_HI.
 #[mlirformat::mlir::op("rdna2.reg.sx_perfcounter1_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSxPerfcounter1Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sx_perfcounter1_lo`: SX_PERFCOUNTER1_LO.
 #[mlirformat::mlir::op("rdna2.reg.sx_perfcounter1_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSxPerfcounter1Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sx_perfcounter1_select`: SX_PERFCOUNTER1_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.sx_perfcounter1_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSxPerfcounter1Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -40467,7 +38697,6 @@ pub struct RegSxPerfcounter1Select {
 
 /// `rdna2.reg.sx_perfcounter1_select1`: SX_PERFCOUNTER1_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.sx_perfcounter1_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSxPerfcounter1Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -40477,21 +38706,18 @@ pub struct RegSxPerfcounter1Select1 {
 
 /// `rdna2.reg.sx_perfcounter2_hi`: SX_PERFCOUNTER2_HI.
 #[mlirformat::mlir::op("rdna2.reg.sx_perfcounter2_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSxPerfcounter2Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sx_perfcounter2_lo`: SX_PERFCOUNTER2_LO.
 #[mlirformat::mlir::op("rdna2.reg.sx_perfcounter2_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSxPerfcounter2Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sx_perfcounter2_select`: SX_PERFCOUNTER2_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.sx_perfcounter2_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSxPerfcounter2Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub cntr_mode: Option<crate::dialects::image::Fill>,
@@ -40500,21 +38726,18 @@ pub struct RegSxPerfcounter2Select {
 
 /// `rdna2.reg.sx_perfcounter3_hi`: SX_PERFCOUNTER3_HI.
 #[mlirformat::mlir::op("rdna2.reg.sx_perfcounter3_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSxPerfcounter3Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sx_perfcounter3_lo`: SX_PERFCOUNTER3_LO.
 #[mlirformat::mlir::op("rdna2.reg.sx_perfcounter3_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSxPerfcounter3Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.sx_perfcounter3_select`: SX_PERFCOUNTER3_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.sx_perfcounter3_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSxPerfcounter3Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub cntr_mode: Option<crate::dialects::image::Fill>,
@@ -40523,7 +38746,6 @@ pub struct RegSxPerfcounter3Select {
 
 /// `rdna2.reg.sx_ps_downconvert`: SX_PS_DOWNCONVERT.
 #[mlirformat::mlir::op("rdna2.reg.sx_ps_downconvert", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSxPsDownconvert {
     pub mrt0: Option<crate::dialects::image::Fill>,
     pub mrt1: Option<crate::dialects::image::Fill>,
@@ -40537,7 +38759,6 @@ pub struct RegSxPsDownconvert {
 
 /// `rdna2.reg.sx_ps_downconvert_control`: SX_PS_DOWNCONVERT_CONTROL.
 #[mlirformat::mlir::op("rdna2.reg.sx_ps_downconvert_control", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegSxPsDownconvertControl {
     pub mrt0_fmt_mapping_disable: Option<crate::dialects::image::Fill>,
     pub mrt1_fmt_mapping_disable: Option<crate::dialects::image::Fill>,
@@ -40551,49 +38772,42 @@ pub struct RegSxPsDownconvertControl {
 
 /// `rdna2.reg.ta_bc_base_addr`: TA_BC_BASE_ADDR.
 #[mlirformat::mlir::op("rdna2.reg.ta_bc_base_addr", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegTaBcBaseAddr {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.ta_bc_base_addr_hi`: TA_BC_BASE_ADDR_HI.
 #[mlirformat::mlir::op("rdna2.reg.ta_bc_base_addr_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegTaBcBaseAddrHi {
     pub address: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.ta_cs_bc_base_addr`: TA_CS_BC_BASE_ADDR.
 #[mlirformat::mlir::op("rdna2.reg.ta_cs_bc_base_addr", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegTaCsBcBaseAddr {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.ta_cs_bc_base_addr_hi`: TA_CS_BC_BASE_ADDR_HI.
 #[mlirformat::mlir::op("rdna2.reg.ta_cs_bc_base_addr_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegTaCsBcBaseAddrHi {
     pub address: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.ta_perfcounter0_hi`: TA_PERFCOUNTER0_HI.
 #[mlirformat::mlir::op("rdna2.reg.ta_perfcounter0_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegTaPerfcounter0Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.ta_perfcounter0_lo`: TA_PERFCOUNTER0_LO.
 #[mlirformat::mlir::op("rdna2.reg.ta_perfcounter0_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegTaPerfcounter0Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.ta_perfcounter0_select`: TA_PERFCOUNTER0_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.ta_perfcounter0_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegTaPerfcounter0Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -40604,7 +38818,6 @@ pub struct RegTaPerfcounter0Select {
 
 /// `rdna2.reg.ta_perfcounter0_select1`: TA_PERFCOUNTER0_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.ta_perfcounter0_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegTaPerfcounter0Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -40614,21 +38827,18 @@ pub struct RegTaPerfcounter0Select1 {
 
 /// `rdna2.reg.ta_perfcounter1_hi`: TA_PERFCOUNTER1_HI.
 #[mlirformat::mlir::op("rdna2.reg.ta_perfcounter1_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegTaPerfcounter1Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.ta_perfcounter1_lo`: TA_PERFCOUNTER1_LO.
 #[mlirformat::mlir::op("rdna2.reg.ta_perfcounter1_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegTaPerfcounter1Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.ta_perfcounter1_select`: TA_PERFCOUNTER1_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.ta_perfcounter1_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegTaPerfcounter1Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub cntr_mode: Option<crate::dialects::image::Fill>,
@@ -40637,21 +38847,18 @@ pub struct RegTaPerfcounter1Select {
 
 /// `rdna2.reg.tcp_perfcounter0_hi`: TCP_PERFCOUNTER0_HI.
 #[mlirformat::mlir::op("rdna2.reg.tcp_perfcounter0_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegTcpPerfcounter0Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.tcp_perfcounter0_lo`: TCP_PERFCOUNTER0_LO.
 #[mlirformat::mlir::op("rdna2.reg.tcp_perfcounter0_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegTcpPerfcounter0Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.tcp_perfcounter0_select`: TCP_PERFCOUNTER0_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.tcp_perfcounter0_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegTcpPerfcounter0Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -40662,7 +38869,6 @@ pub struct RegTcpPerfcounter0Select {
 
 /// `rdna2.reg.tcp_perfcounter0_select1`: TCP_PERFCOUNTER0_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.tcp_perfcounter0_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegTcpPerfcounter0Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -40672,21 +38878,18 @@ pub struct RegTcpPerfcounter0Select1 {
 
 /// `rdna2.reg.tcp_perfcounter1_hi`: TCP_PERFCOUNTER1_HI.
 #[mlirformat::mlir::op("rdna2.reg.tcp_perfcounter1_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegTcpPerfcounter1Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.tcp_perfcounter1_lo`: TCP_PERFCOUNTER1_LO.
 #[mlirformat::mlir::op("rdna2.reg.tcp_perfcounter1_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegTcpPerfcounter1Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.tcp_perfcounter1_select`: TCP_PERFCOUNTER1_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.tcp_perfcounter1_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegTcpPerfcounter1Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -40697,7 +38900,6 @@ pub struct RegTcpPerfcounter1Select {
 
 /// `rdna2.reg.tcp_perfcounter1_select1`: TCP_PERFCOUNTER1_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.tcp_perfcounter1_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegTcpPerfcounter1Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -40707,21 +38909,18 @@ pub struct RegTcpPerfcounter1Select1 {
 
 /// `rdna2.reg.tcp_perfcounter2_hi`: TCP_PERFCOUNTER2_HI.
 #[mlirformat::mlir::op("rdna2.reg.tcp_perfcounter2_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegTcpPerfcounter2Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.tcp_perfcounter2_lo`: TCP_PERFCOUNTER2_LO.
 #[mlirformat::mlir::op("rdna2.reg.tcp_perfcounter2_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegTcpPerfcounter2Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.tcp_perfcounter2_select`: TCP_PERFCOUNTER2_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.tcp_perfcounter2_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegTcpPerfcounter2Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub cntr_mode: Option<crate::dialects::image::Fill>,
@@ -40730,21 +38929,18 @@ pub struct RegTcpPerfcounter2Select {
 
 /// `rdna2.reg.tcp_perfcounter3_hi`: TCP_PERFCOUNTER3_HI.
 #[mlirformat::mlir::op("rdna2.reg.tcp_perfcounter3_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegTcpPerfcounter3Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.tcp_perfcounter3_lo`: TCP_PERFCOUNTER3_LO.
 #[mlirformat::mlir::op("rdna2.reg.tcp_perfcounter3_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegTcpPerfcounter3Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.tcp_perfcounter3_select`: TCP_PERFCOUNTER3_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.tcp_perfcounter3_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegTcpPerfcounter3Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub cntr_mode: Option<crate::dialects::image::Fill>,
@@ -40753,21 +38949,18 @@ pub struct RegTcpPerfcounter3Select {
 
 /// `rdna2.reg.td_perfcounter0_hi`: TD_PERFCOUNTER0_HI.
 #[mlirformat::mlir::op("rdna2.reg.td_perfcounter0_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegTdPerfcounter0Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.td_perfcounter0_lo`: TD_PERFCOUNTER0_LO.
 #[mlirformat::mlir::op("rdna2.reg.td_perfcounter0_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegTdPerfcounter0Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.td_perfcounter0_select`: TD_PERFCOUNTER0_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.td_perfcounter0_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegTdPerfcounter0Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub perf_sel1: Option<crate::dialects::image::Fill>,
@@ -40778,7 +38971,6 @@ pub struct RegTdPerfcounter0Select {
 
 /// `rdna2.reg.td_perfcounter0_select1`: TD_PERFCOUNTER0_SELECT1.
 #[mlirformat::mlir::op("rdna2.reg.td_perfcounter0_select1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegTdPerfcounter0Select1 {
     pub perf_sel2: Option<crate::dialects::image::Fill>,
     pub perf_sel3: Option<crate::dialects::image::Fill>,
@@ -40788,21 +38980,18 @@ pub struct RegTdPerfcounter0Select1 {
 
 /// `rdna2.reg.td_perfcounter1_hi`: TD_PERFCOUNTER1_HI.
 #[mlirformat::mlir::op("rdna2.reg.td_perfcounter1_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegTdPerfcounter1Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.td_perfcounter1_lo`: TD_PERFCOUNTER1_LO.
 #[mlirformat::mlir::op("rdna2.reg.td_perfcounter1_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegTdPerfcounter1Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.td_perfcounter1_select`: TD_PERFCOUNTER1_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.td_perfcounter1_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegTdPerfcounter1Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub cntr_mode: Option<crate::dialects::image::Fill>,
@@ -40811,35 +39000,30 @@ pub struct RegTdPerfcounter1Select {
 
 /// `rdna2.reg.uconfig_reserved_reg0`: UCONFIG_RESERVED_REG0.
 #[mlirformat::mlir::op("rdna2.reg.uconfig_reserved_reg0", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegUconfigReservedReg0 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.uconfig_reserved_reg1`: UCONFIG_RESERVED_REG1.
 #[mlirformat::mlir::op("rdna2.reg.uconfig_reserved_reg1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegUconfigReservedReg1 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.utcl1_perfcounter0_hi`: UTCL1_PERFCOUNTER0_HI.
 #[mlirformat::mlir::op("rdna2.reg.utcl1_perfcounter0_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegUtcl1Perfcounter0Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.utcl1_perfcounter0_lo`: UTCL1_PERFCOUNTER0_LO.
 #[mlirformat::mlir::op("rdna2.reg.utcl1_perfcounter0_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegUtcl1Perfcounter0Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.utcl1_perfcounter0_select`: UTCL1_PERFCOUNTER0_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.utcl1_perfcounter0_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegUtcl1Perfcounter0Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub counter_mode: Option<crate::dialects::image::Fill>,
@@ -40847,21 +39031,18 @@ pub struct RegUtcl1Perfcounter0Select {
 
 /// `rdna2.reg.utcl1_perfcounter1_hi`: UTCL1_PERFCOUNTER1_HI.
 #[mlirformat::mlir::op("rdna2.reg.utcl1_perfcounter1_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegUtcl1Perfcounter1Hi {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.utcl1_perfcounter1_lo`: UTCL1_PERFCOUNTER1_LO.
 #[mlirformat::mlir::op("rdna2.reg.utcl1_perfcounter1_lo", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegUtcl1Perfcounter1Lo {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.utcl1_perfcounter1_select`: UTCL1_PERFCOUNTER1_SELECT.
 #[mlirformat::mlir::op("rdna2.reg.utcl1_perfcounter1_select", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegUtcl1Perfcounter1Select {
     pub perf_sel: Option<crate::dialects::image::Fill>,
     pub counter_mode: Option<crate::dialects::image::Fill>,
@@ -40869,28 +39050,24 @@ pub struct RegUtcl1Perfcounter1Select {
 
 /// `rdna2.reg.vgt_dispatch_draw_index`: VGT_DISPATCH_DRAW_INDEX.
 #[mlirformat::mlir::op("rdna2.reg.vgt_dispatch_draw_index", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtDispatchDrawIndex {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_dma_base`: VGT_DMA_BASE.
 #[mlirformat::mlir::op("rdna2.reg.vgt_dma_base", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtDmaBase {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_dma_base_hi`: VGT_DMA_BASE_HI.
 #[mlirformat::mlir::op("rdna2.reg.vgt_dma_base_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtDmaBaseHi {
     pub base_addr: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_dma_event_initiator`: VGT_DMA_EVENT_INITIATOR.
 #[mlirformat::mlir::op("rdna2.reg.vgt_dma_event_initiator", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtDmaEventInitiator {
     pub event_type: Option<crate::dialects::image::Fill>,
     pub address_hi: Option<crate::dialects::image::Fill>,
@@ -40899,7 +39076,6 @@ pub struct RegVgtDmaEventInitiator {
 
 /// `rdna2.reg.vgt_dma_index_type`: VGT_DMA_INDEX_TYPE.
 #[mlirformat::mlir::op("rdna2.reg.vgt_dma_index_type", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtDmaIndexType {
     pub index_type: Option<crate::dialects::image::Fill>,
     pub swap_mode: Option<crate::dialects::image::Fill>,
@@ -40914,28 +39090,24 @@ pub struct RegVgtDmaIndexType {
 
 /// `rdna2.reg.vgt_dma_max_size`: VGT_DMA_MAX_SIZE.
 #[mlirformat::mlir::op("rdna2.reg.vgt_dma_max_size", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtDmaMaxSize {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_dma_num_instances`: VGT_DMA_NUM_INSTANCES.
 #[mlirformat::mlir::op("rdna2.reg.vgt_dma_num_instances", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtDmaNumInstances {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_dma_size`: VGT_DMA_SIZE.
 #[mlirformat::mlir::op("rdna2.reg.vgt_dma_size", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtDmaSize {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_draw_initiator`: VGT_DRAW_INITIATOR.
 #[mlirformat::mlir::op("rdna2.reg.vgt_draw_initiator", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtDrawInitiator {
     pub source_select: Option<crate::dialects::image::Fill>,
     pub major_mode: Option<crate::dialects::image::Fill>,
@@ -40947,7 +39119,6 @@ pub struct RegVgtDrawInitiator {
 
 /// `rdna2.reg.vgt_draw_payload_cntl`: VGT_DRAW_PAYLOAD_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.vgt_draw_payload_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtDrawPayloadCntl {
     pub en_reg_rt_index: Option<crate::dialects::image::Fill>,
     pub en_prim_payload: Option<crate::dialects::image::Fill>,
@@ -40957,42 +39128,36 @@ pub struct RegVgtDrawPayloadCntl {
 
 /// `rdna2.reg.vgt_enhance`: VGT_ENHANCE.
 #[mlirformat::mlir::op("rdna2.reg.vgt_enhance", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtEnhance {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_es_per_gs`: VGT_ES_PER_GS.
 #[mlirformat::mlir::op("rdna2.reg.vgt_es_per_gs", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtEsPerGs {
     pub es_per_gs: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_esgs_ring_itemsize`: VGT_ESGS_RING_ITEMSIZE.
 #[mlirformat::mlir::op("rdna2.reg.vgt_esgs_ring_itemsize", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtEsgsRingItemsize {
     pub itemsize: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_esgs_ring_size`: VGT_ESGS_RING_SIZE.
 #[mlirformat::mlir::op("rdna2.reg.vgt_esgs_ring_size", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtEsgsRingSize {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_event_address_reg`: VGT_EVENT_ADDRESS_REG.
 #[mlirformat::mlir::op("rdna2.reg.vgt_event_address_reg", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtEventAddressReg {
     pub address_low: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_event_initiator`: VGT_EVENT_INITIATOR.
 #[mlirformat::mlir::op("rdna2.reg.vgt_event_initiator", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtEventInitiator {
     pub event_type: Option<crate::dialects::image::Fill>,
     pub address_hi: Option<crate::dialects::image::Fill>,
@@ -41001,21 +39166,18 @@ pub struct RegVgtEventInitiator {
 
 /// `rdna2.reg.vgt_group_decr`: VGT_GROUP_DECR.
 #[mlirformat::mlir::op("rdna2.reg.vgt_group_decr", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtGroupDecr {
     pub decr: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_group_first_decr`: VGT_GROUP_FIRST_DECR.
 #[mlirformat::mlir::op("rdna2.reg.vgt_group_first_decr", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtGroupFirstDecr {
     pub first_decr: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_group_prim_type`: VGT_GROUP_PRIM_TYPE.
 #[mlirformat::mlir::op("rdna2.reg.vgt_group_prim_type", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtGroupPrimType {
     pub prim_type: Option<crate::dialects::image::Fill>,
     pub retain_order: Option<crate::dialects::image::Fill>,
@@ -41025,7 +39187,6 @@ pub struct RegVgtGroupPrimType {
 
 /// `rdna2.reg.vgt_group_vect_0_cntl`: VGT_GROUP_VECT_0_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.vgt_group_vect_0_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtGroupVect0Cntl {
     pub comp_x_en: Option<crate::dialects::image::Fill>,
     pub comp_y_en: Option<crate::dialects::image::Fill>,
@@ -41037,7 +39198,6 @@ pub struct RegVgtGroupVect0Cntl {
 
 /// `rdna2.reg.vgt_group_vect_0_fmt_cntl`: VGT_GROUP_VECT_0_FMT_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.vgt_group_vect_0_fmt_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtGroupVect0FmtCntl {
     pub x_conv: Option<crate::dialects::image::Fill>,
     pub x_offset: Option<crate::dialects::image::Fill>,
@@ -41051,7 +39211,6 @@ pub struct RegVgtGroupVect0FmtCntl {
 
 /// `rdna2.reg.vgt_group_vect_1_cntl`: VGT_GROUP_VECT_1_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.vgt_group_vect_1_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtGroupVect1Cntl {
     pub comp_x_en: Option<crate::dialects::image::Fill>,
     pub comp_y_en: Option<crate::dialects::image::Fill>,
@@ -41063,7 +39222,6 @@ pub struct RegVgtGroupVect1Cntl {
 
 /// `rdna2.reg.vgt_group_vect_1_fmt_cntl`: VGT_GROUP_VECT_1_FMT_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.vgt_group_vect_1_fmt_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtGroupVect1FmtCntl {
     pub x_conv: Option<crate::dialects::image::Fill>,
     pub x_offset: Option<crate::dialects::image::Fill>,
@@ -41077,7 +39235,6 @@ pub struct RegVgtGroupVect1FmtCntl {
 
 /// `rdna2.reg.vgt_gs_instance_cnt`: VGT_GS_INSTANCE_CNT.
 #[mlirformat::mlir::op("rdna2.reg.vgt_gs_instance_cnt", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtGsInstanceCnt {
     pub enable: Option<crate::dialects::image::Fill>,
     pub cnt: Option<crate::dialects::image::Fill>,
@@ -41086,14 +39243,12 @@ pub struct RegVgtGsInstanceCnt {
 
 /// `rdna2.reg.vgt_gs_max_vert_out`: VGT_GS_MAX_VERT_OUT.
 #[mlirformat::mlir::op("rdna2.reg.vgt_gs_max_vert_out", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtGsMaxVertOut {
     pub max_vert_out: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_gs_mode`: VGT_GS_MODE.
 #[mlirformat::mlir::op("rdna2.reg.vgt_gs_mode", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtGsMode {
     pub mode: Option<crate::dialects::image::Fill>,
     pub reserved_0: Option<crate::dialects::image::Fill>,
@@ -41114,7 +39269,6 @@ pub struct RegVgtGsMode {
 
 /// `rdna2.reg.vgt_gs_onchip_cntl`: VGT_GS_ONCHIP_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.vgt_gs_onchip_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtGsOnchipCntl {
     pub es_verts_per_subgrp: Option<crate::dialects::image::Fill>,
     pub gs_prims_per_subgrp: Option<crate::dialects::image::Fill>,
@@ -41123,7 +39277,6 @@ pub struct RegVgtGsOnchipCntl {
 
 /// `rdna2.reg.vgt_gs_out_prim_type`: VGT_GS_OUT_PRIM_TYPE.
 #[mlirformat::mlir::op("rdna2.reg.vgt_gs_out_prim_type", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtGsOutPrimType {
     pub outprim_type: Option<crate::dialects::image::Fill>,
     pub outprim_type_1: Option<crate::dialects::image::Fill>,
@@ -41134,112 +39287,96 @@ pub struct RegVgtGsOutPrimType {
 
 /// `rdna2.reg.vgt_gs_per_es`: VGT_GS_PER_ES.
 #[mlirformat::mlir::op("rdna2.reg.vgt_gs_per_es", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtGsPerEs {
     pub gs_per_es: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_gs_per_vs`: VGT_GS_PER_VS.
 #[mlirformat::mlir::op("rdna2.reg.vgt_gs_per_vs", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtGsPerVs {
     pub gs_per_vs: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_gs_vert_itemsize`: VGT_GS_VERT_ITEMSIZE.
 #[mlirformat::mlir::op("rdna2.reg.vgt_gs_vert_itemsize", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtGsVertItemsize {
     pub itemsize: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_gs_vert_itemsize_1`: VGT_GS_VERT_ITEMSIZE_1.
 #[mlirformat::mlir::op("rdna2.reg.vgt_gs_vert_itemsize_1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtGsVertItemsize1 {
     pub itemsize: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_gs_vert_itemsize_2`: VGT_GS_VERT_ITEMSIZE_2.
 #[mlirformat::mlir::op("rdna2.reg.vgt_gs_vert_itemsize_2", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtGsVertItemsize2 {
     pub itemsize: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_gs_vert_itemsize_3`: VGT_GS_VERT_ITEMSIZE_3.
 #[mlirformat::mlir::op("rdna2.reg.vgt_gs_vert_itemsize_3", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtGsVertItemsize3 {
     pub itemsize: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_gsvs_ring_itemsize`: VGT_GSVS_RING_ITEMSIZE.
 #[mlirformat::mlir::op("rdna2.reg.vgt_gsvs_ring_itemsize", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtGsvsRingItemsize {
     pub itemsize: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_gsvs_ring_offset_1`: VGT_GSVS_RING_OFFSET_1.
 #[mlirformat::mlir::op("rdna2.reg.vgt_gsvs_ring_offset_1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtGsvsRingOffset1 {
     pub offset: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_gsvs_ring_offset_2`: VGT_GSVS_RING_OFFSET_2.
 #[mlirformat::mlir::op("rdna2.reg.vgt_gsvs_ring_offset_2", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtGsvsRingOffset2 {
     pub offset: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_gsvs_ring_offset_3`: VGT_GSVS_RING_OFFSET_3.
 #[mlirformat::mlir::op("rdna2.reg.vgt_gsvs_ring_offset_3", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtGsvsRingOffset3 {
     pub offset: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_gsvs_ring_size`: VGT_GSVS_RING_SIZE.
 #[mlirformat::mlir::op("rdna2.reg.vgt_gsvs_ring_size", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtGsvsRingSize {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_hos_cntl`: VGT_HOS_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.vgt_hos_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtHosCntl {
     pub tess_mode: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_hos_max_tess_level`: VGT_HOS_MAX_TESS_LEVEL.
 #[mlirformat::mlir::op("rdna2.reg.vgt_hos_max_tess_level", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtHosMaxTessLevel {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_hos_min_tess_level`: VGT_HOS_MIN_TESS_LEVEL.
 #[mlirformat::mlir::op("rdna2.reg.vgt_hos_min_tess_level", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtHosMinTessLevel {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_hos_reuse_depth`: VGT_HOS_REUSE_DEPTH.
 #[mlirformat::mlir::op("rdna2.reg.vgt_hos_reuse_depth", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtHosReuseDepth {
     pub reuse_depth: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_hs_offchip_param`: VGT_HS_OFFCHIP_PARAM.
 #[mlirformat::mlir::op("rdna2.reg.vgt_hs_offchip_param", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtHsOffchipParam {
     pub offchip_buffering: Option<crate::dialects::image::Fill>,
     pub offchip_granularity: Option<crate::dialects::image::Fill>,
@@ -41247,14 +39384,12 @@ pub struct RegVgtHsOffchipParam {
 
 /// `rdna2.reg.vgt_immed_data`: VGT_IMMED_DATA.
 #[mlirformat::mlir::op("rdna2.reg.vgt_immed_data", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtImmedData {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_index_type`: VGT_INDEX_TYPE.
 #[mlirformat::mlir::op("rdna2.reg.vgt_index_type", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtIndexType {
     pub index_type: Option<crate::dialects::image::Fill>,
     pub disable_instance_packing: Option<crate::dialects::image::Fill>,
@@ -41262,35 +39397,30 @@ pub struct RegVgtIndexType {
 
 /// `rdna2.reg.vgt_indx_offset`: VGT_INDX_OFFSET.
 #[mlirformat::mlir::op("rdna2.reg.vgt_indx_offset", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtIndxOffset {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_instance_base_id`: VGT_INSTANCE_BASE_ID.
 #[mlirformat::mlir::op("rdna2.reg.vgt_instance_base_id", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtInstanceBaseId {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_instance_step_rate_0`: VGT_INSTANCE_STEP_RATE_0.
 #[mlirformat::mlir::op("rdna2.reg.vgt_instance_step_rate_0", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtInstanceStepRate0 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_instance_step_rate_1`: VGT_INSTANCE_STEP_RATE_1.
 #[mlirformat::mlir::op("rdna2.reg.vgt_instance_step_rate_1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtInstanceStepRate1 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_ls_hs_config`: VGT_LS_HS_CONFIG.
 #[mlirformat::mlir::op("rdna2.reg.vgt_ls_hs_config", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtLsHsConfig {
     pub num_patches: Option<crate::dialects::image::Fill>,
     pub hs_num_input_cp: Option<crate::dialects::image::Fill>,
@@ -41299,21 +39429,18 @@ pub struct RegVgtLsHsConfig {
 
 /// `rdna2.reg.vgt_max_vtx_indx`: VGT_MAX_VTX_INDX.
 #[mlirformat::mlir::op("rdna2.reg.vgt_max_vtx_indx", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtMaxVtxIndx {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_min_vtx_indx`: VGT_MIN_VTX_INDX.
 #[mlirformat::mlir::op("rdna2.reg.vgt_min_vtx_indx", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtMinVtxIndx {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_multi_prim_ib_reset_en`: VGT_MULTI_PRIM_IB_RESET_EN.
 #[mlirformat::mlir::op("rdna2.reg.vgt_multi_prim_ib_reset_en", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtMultiPrimIbResetEn {
     pub reset_en: Option<crate::dialects::image::Fill>,
     pub match_all_bits: Option<crate::dialects::image::Fill>,
@@ -41321,49 +39448,42 @@ pub struct RegVgtMultiPrimIbResetEn {
 
 /// `rdna2.reg.vgt_multi_prim_ib_reset_indx`: VGT_MULTI_PRIM_IB_RESET_INDX.
 #[mlirformat::mlir::op("rdna2.reg.vgt_multi_prim_ib_reset_indx", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtMultiPrimIbResetIndx {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_num_indices`: VGT_NUM_INDICES.
 #[mlirformat::mlir::op("rdna2.reg.vgt_num_indices", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtNumIndices {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_num_instances`: VGT_NUM_INSTANCES.
 #[mlirformat::mlir::op("rdna2.reg.vgt_num_instances", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtNumInstances {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_out_dealloc_cntl`: VGT_OUT_DEALLOC_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.vgt_out_dealloc_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtOutDeallocCntl {
     pub dealloc_dist: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_output_path_cntl`: VGT_OUTPUT_PATH_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.vgt_output_path_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtOutputPathCntl {
     pub path_select: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_primitive_type`: VGT_PRIMITIVE_TYPE.
 #[mlirformat::mlir::op("rdna2.reg.vgt_primitive_type", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtPrimitiveType {
     pub prim_type: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_primitiveid_en`: VGT_PRIMITIVEID_EN.
 #[mlirformat::mlir::op("rdna2.reg.vgt_primitiveid_en", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtPrimitiveidEn {
     pub primitiveid_en: Option<crate::dialects::image::Fill>,
     pub disable_reset_on_eoi: Option<crate::dialects::image::Fill>,
@@ -41372,21 +39492,18 @@ pub struct RegVgtPrimitiveidEn {
 
 /// `rdna2.reg.vgt_primitiveid_reset`: VGT_PRIMITIVEID_RESET.
 #[mlirformat::mlir::op("rdna2.reg.vgt_primitiveid_reset", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtPrimitiveidReset {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_reuse_off`: VGT_REUSE_OFF.
 #[mlirformat::mlir::op("rdna2.reg.vgt_reuse_off", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtReuseOff {
     pub reuse_off: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_shader_stages_en`: VGT_SHADER_STAGES_EN.
 #[mlirformat::mlir::op("rdna2.reg.vgt_shader_stages_en", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtShaderStagesEn {
     pub ls_en: Option<crate::dialects::image::Fill>,
     pub hs_en: Option<crate::dialects::image::Fill>,
@@ -41412,7 +39529,6 @@ pub struct RegVgtShaderStagesEn {
 
 /// `rdna2.reg.vgt_strmout_buffer_config`: VGT_STRMOUT_BUFFER_CONFIG.
 #[mlirformat::mlir::op("rdna2.reg.vgt_strmout_buffer_config", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtStrmoutBufferConfig {
     pub stream_0_buffer_en: Option<crate::dialects::image::Fill>,
     pub stream_1_buffer_en: Option<crate::dialects::image::Fill>,
@@ -41422,91 +39538,78 @@ pub struct RegVgtStrmoutBufferConfig {
 
 /// `rdna2.reg.vgt_strmout_buffer_filled_size_0`: VGT_STRMOUT_BUFFER_FILLED_SIZE_0.
 #[mlirformat::mlir::op("rdna2.reg.vgt_strmout_buffer_filled_size_0", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtStrmoutBufferFilledSize0 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_strmout_buffer_filled_size_1`: VGT_STRMOUT_BUFFER_FILLED_SIZE_1.
 #[mlirformat::mlir::op("rdna2.reg.vgt_strmout_buffer_filled_size_1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtStrmoutBufferFilledSize1 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_strmout_buffer_filled_size_2`: VGT_STRMOUT_BUFFER_FILLED_SIZE_2.
 #[mlirformat::mlir::op("rdna2.reg.vgt_strmout_buffer_filled_size_2", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtStrmoutBufferFilledSize2 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_strmout_buffer_filled_size_3`: VGT_STRMOUT_BUFFER_FILLED_SIZE_3.
 #[mlirformat::mlir::op("rdna2.reg.vgt_strmout_buffer_filled_size_3", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtStrmoutBufferFilledSize3 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_strmout_buffer_offset_0`: VGT_STRMOUT_BUFFER_OFFSET_0.
 #[mlirformat::mlir::op("rdna2.reg.vgt_strmout_buffer_offset_0", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtStrmoutBufferOffset0 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_strmout_buffer_offset_1`: VGT_STRMOUT_BUFFER_OFFSET_1.
 #[mlirformat::mlir::op("rdna2.reg.vgt_strmout_buffer_offset_1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtStrmoutBufferOffset1 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_strmout_buffer_offset_2`: VGT_STRMOUT_BUFFER_OFFSET_2.
 #[mlirformat::mlir::op("rdna2.reg.vgt_strmout_buffer_offset_2", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtStrmoutBufferOffset2 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_strmout_buffer_offset_3`: VGT_STRMOUT_BUFFER_OFFSET_3.
 #[mlirformat::mlir::op("rdna2.reg.vgt_strmout_buffer_offset_3", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtStrmoutBufferOffset3 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_strmout_buffer_size_0`: VGT_STRMOUT_BUFFER_SIZE_0.
 #[mlirformat::mlir::op("rdna2.reg.vgt_strmout_buffer_size_0", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtStrmoutBufferSize0 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_strmout_buffer_size_1`: VGT_STRMOUT_BUFFER_SIZE_1.
 #[mlirformat::mlir::op("rdna2.reg.vgt_strmout_buffer_size_1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtStrmoutBufferSize1 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_strmout_buffer_size_2`: VGT_STRMOUT_BUFFER_SIZE_2.
 #[mlirformat::mlir::op("rdna2.reg.vgt_strmout_buffer_size_2", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtStrmoutBufferSize2 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_strmout_buffer_size_3`: VGT_STRMOUT_BUFFER_SIZE_3.
 #[mlirformat::mlir::op("rdna2.reg.vgt_strmout_buffer_size_3", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtStrmoutBufferSize3 {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_strmout_config`: VGT_STRMOUT_CONFIG.
 #[mlirformat::mlir::op("rdna2.reg.vgt_strmout_config", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtStrmoutConfig {
     pub streamout_0_en: Option<crate::dialects::image::Fill>,
     pub streamout_1_en: Option<crate::dialects::image::Fill>,
@@ -41520,56 +39623,48 @@ pub struct RegVgtStrmoutConfig {
 
 /// `rdna2.reg.vgt_strmout_draw_opaque_buffer_filled_size`: VGT_STRMOUT_DRAW_OPAQUE_BUFFER_FILLED_SIZE.
 #[mlirformat::mlir::op("rdna2.reg.vgt_strmout_draw_opaque_buffer_filled_size", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtStrmoutDrawOpaqueBufferFilledSize {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_strmout_draw_opaque_offset`: VGT_STRMOUT_DRAW_OPAQUE_OFFSET.
 #[mlirformat::mlir::op("rdna2.reg.vgt_strmout_draw_opaque_offset", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtStrmoutDrawOpaqueOffset {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_strmout_draw_opaque_vertex_stride`: VGT_STRMOUT_DRAW_OPAQUE_VERTEX_STRIDE.
 #[mlirformat::mlir::op("rdna2.reg.vgt_strmout_draw_opaque_vertex_stride", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtStrmoutDrawOpaqueVertexStride {
     pub vertex_stride: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_strmout_vtx_stride_0`: VGT_STRMOUT_VTX_STRIDE_0.
 #[mlirformat::mlir::op("rdna2.reg.vgt_strmout_vtx_stride_0", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtStrmoutVtxStride0 {
     pub stride: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_strmout_vtx_stride_1`: VGT_STRMOUT_VTX_STRIDE_1.
 #[mlirformat::mlir::op("rdna2.reg.vgt_strmout_vtx_stride_1", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtStrmoutVtxStride1 {
     pub stride: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_strmout_vtx_stride_2`: VGT_STRMOUT_VTX_STRIDE_2.
 #[mlirformat::mlir::op("rdna2.reg.vgt_strmout_vtx_stride_2", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtStrmoutVtxStride2 {
     pub stride: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_strmout_vtx_stride_3`: VGT_STRMOUT_VTX_STRIDE_3.
 #[mlirformat::mlir::op("rdna2.reg.vgt_strmout_vtx_stride_3", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtStrmoutVtxStride3 {
     pub stride: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_tess_distribution`: VGT_TESS_DISTRIBUTION.
 #[mlirformat::mlir::op("rdna2.reg.vgt_tess_distribution", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtTessDistribution {
     pub accum_isoline: Option<crate::dialects::image::Fill>,
     pub accum_tri: Option<crate::dialects::image::Fill>,
@@ -41580,21 +39675,18 @@ pub struct RegVgtTessDistribution {
 
 /// `rdna2.reg.vgt_tf_memory_base`: VGT_TF_MEMORY_BASE.
 #[mlirformat::mlir::op("rdna2.reg.vgt_tf_memory_base", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtTfMemoryBase {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_tf_memory_base_hi`: VGT_TF_MEMORY_BASE_HI.
 #[mlirformat::mlir::op("rdna2.reg.vgt_tf_memory_base_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtTfMemoryBaseHi {
     pub base_hi: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_tf_param`: VGT_TF_PARAM.
 #[mlirformat::mlir::op("rdna2.reg.vgt_tf_param", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtTfParam {
     pub r#type: Option<crate::dialects::image::Fill>,
     pub partitioning: Option<crate::dialects::image::Fill>,
@@ -41612,70 +39704,60 @@ pub struct RegVgtTfParam {
 
 /// `rdna2.reg.vgt_tf_ring_size`: VGT_TF_RING_SIZE.
 #[mlirformat::mlir::op("rdna2.reg.vgt_tf_ring_size", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtTfRingSize {
     pub size: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_vertex_reuse_block_cntl`: VGT_VERTEX_REUSE_BLOCK_CNTL.
 #[mlirformat::mlir::op("rdna2.reg.vgt_vertex_reuse_block_cntl", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtVertexReuseBlockCntl {
     pub vtx_reuse_depth: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.vgt_vtx_cnt_en`: VGT_VTX_CNT_EN.
 #[mlirformat::mlir::op("rdna2.reg.vgt_vtx_cnt_en", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegVgtVtxCntEn {
     pub vtx_cnt_en: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.wd_cntl_sb_buf_base`: WD_CNTL_SB_BUF_BASE.
 #[mlirformat::mlir::op("rdna2.reg.wd_cntl_sb_buf_base", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegWdCntlSbBufBase {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.wd_cntl_sb_buf_base_hi`: WD_CNTL_SB_BUF_BASE_HI.
 #[mlirformat::mlir::op("rdna2.reg.wd_cntl_sb_buf_base_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegWdCntlSbBufBaseHi {
     pub base_hi: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.wd_enhance`: WD_ENHANCE.
 #[mlirformat::mlir::op("rdna2.reg.wd_enhance", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegWdEnhance {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.wd_index_buf_base`: WD_INDEX_BUF_BASE.
 #[mlirformat::mlir::op("rdna2.reg.wd_index_buf_base", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegWdIndexBufBase {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.wd_index_buf_base_hi`: WD_INDEX_BUF_BASE_HI.
 #[mlirformat::mlir::op("rdna2.reg.wd_index_buf_base_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegWdIndexBufBaseHi {
     pub base_hi: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.wd_pos_buf_base`: WD_POS_BUF_BASE.
 #[mlirformat::mlir::op("rdna2.reg.wd_pos_buf_base", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegWdPosBufBase {
     pub value: Option<crate::dialects::image::Fill>,
 }
 
 /// `rdna2.reg.wd_pos_buf_base_hi`: WD_POS_BUF_BASE_HI.
 #[mlirformat::mlir::op("rdna2.reg.wd_pos_buf_base_hi", format = "attr-dict")]
-#[derive(Default)]
 pub struct RegWdPosBufBaseHi {
     pub base_hi: Option<crate::dialects::image::Fill>,
 }
@@ -43615,7 +41697,6 @@ pub struct TypedRegOps;
 
 /// `rdna2.pm4.acquire_mem`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.acquire_mem", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4AcquireMem {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -43624,7 +41705,6 @@ pub struct Pm4AcquireMem {
 
 /// `rdna2.pm4.atomic_mem`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.atomic_mem", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4AtomicMem {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -43633,7 +41713,6 @@ pub struct Pm4AtomicMem {
 
 /// `rdna2.pm4.clear_state`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.clear_state", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4ClearState {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -43642,7 +41721,6 @@ pub struct Pm4ClearState {
 
 /// `rdna2.pm4.cond_exec`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.cond_exec", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4CondExec {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -43651,7 +41729,6 @@ pub struct Pm4CondExec {
 
 /// `rdna2.pm4.cond_write`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.cond_write", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4CondWrite {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -43660,7 +41737,6 @@ pub struct Pm4CondWrite {
 
 /// `rdna2.pm4.context_control`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.context_control", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4ContextControl {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -43669,7 +41745,6 @@ pub struct Pm4ContextControl {
 
 /// `rdna2.pm4.context_reg_rmw`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.context_reg_rmw", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4ContextRegRmw {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -43678,7 +41753,6 @@ pub struct Pm4ContextRegRmw {
 
 /// `rdna2.pm4.copy_data`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.copy_data", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4CopyData {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -43687,7 +41761,6 @@ pub struct Pm4CopyData {
 
 /// `rdna2.pm4.cp_dma`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.cp_dma", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4CpDma {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -43696,7 +41769,6 @@ pub struct Pm4CpDma {
 
 /// `rdna2.pm4.dispatch_direct`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.dispatch_direct", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4DispatchDirect {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -43705,7 +41777,6 @@ pub struct Pm4DispatchDirect {
 
 /// `rdna2.pm4.dispatch_direct_interleaved`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.dispatch_direct_interleaved", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4DispatchDirectInterleaved {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -43714,7 +41785,6 @@ pub struct Pm4DispatchDirectInterleaved {
 
 /// `rdna2.pm4.dispatch_indirect`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.dispatch_indirect", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4DispatchIndirect {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -43723,7 +41793,6 @@ pub struct Pm4DispatchIndirect {
 
 /// `rdna2.pm4.dispatch_indirect_interleaved`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.dispatch_indirect_interleaved", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4DispatchIndirectInterleaved {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -43732,7 +41801,6 @@ pub struct Pm4DispatchIndirectInterleaved {
 
 /// `rdna2.pm4.dispatch_mesh_direct`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.dispatch_mesh_direct", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4DispatchMeshDirect {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -43741,7 +41809,6 @@ pub struct Pm4DispatchMeshDirect {
 
 /// `rdna2.pm4.dispatch_mesh_indirect_multi`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.dispatch_mesh_indirect_multi", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4DispatchMeshIndirectMulti {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -43750,7 +41817,6 @@ pub struct Pm4DispatchMeshIndirectMulti {
 
 /// `rdna2.pm4.dispatch_task_state_init`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.dispatch_task_state_init", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4DispatchTaskStateInit {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -43759,7 +41825,6 @@ pub struct Pm4DispatchTaskStateInit {
 
 /// `rdna2.pm4.dispatch_taskmesh_direct_ace`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.dispatch_taskmesh_direct_ace", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4DispatchTaskmeshDirectAce {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -43768,7 +41833,6 @@ pub struct Pm4DispatchTaskmeshDirectAce {
 
 /// `rdna2.pm4.dispatch_taskmesh_gfx`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.dispatch_taskmesh_gfx", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4DispatchTaskmeshGfx {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -43777,7 +41841,6 @@ pub struct Pm4DispatchTaskmeshGfx {
 
 /// `rdna2.pm4.dispatch_taskmesh_indirect_multi_ace`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.dispatch_taskmesh_indirect_multi_ace", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4DispatchTaskmeshIndirectMultiAce {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -43786,7 +41849,6 @@ pub struct Pm4DispatchTaskmeshIndirectMultiAce {
 
 /// `rdna2.pm4.dma_data`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.dma_data", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4DmaData {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -43795,7 +41857,6 @@ pub struct Pm4DmaData {
 
 /// `rdna2.pm4.draw_index_2`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.draw_index_2", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4DrawIndex2 {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -43804,7 +41865,6 @@ pub struct Pm4DrawIndex2 {
 
 /// `rdna2.pm4.draw_index_auto`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.draw_index_auto", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4DrawIndexAuto {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -43813,7 +41873,6 @@ pub struct Pm4DrawIndexAuto {
 
 /// `rdna2.pm4.draw_index_immd`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.draw_index_immd", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4DrawIndexImmd {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -43822,7 +41881,6 @@ pub struct Pm4DrawIndexImmd {
 
 /// `rdna2.pm4.draw_index_indirect`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.draw_index_indirect", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4DrawIndexIndirect {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -43831,7 +41889,6 @@ pub struct Pm4DrawIndexIndirect {
 
 /// `rdna2.pm4.draw_index_indirect_multi`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.draw_index_indirect_multi", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4DrawIndexIndirectMulti {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -43840,7 +41897,6 @@ pub struct Pm4DrawIndexIndirectMulti {
 
 /// `rdna2.pm4.draw_index_multi_auto`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.draw_index_multi_auto", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4DrawIndexMultiAuto {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -43849,7 +41905,6 @@ pub struct Pm4DrawIndexMultiAuto {
 
 /// `rdna2.pm4.draw_index_offset_2`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.draw_index_offset_2", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4DrawIndexOffset2 {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -43858,7 +41913,6 @@ pub struct Pm4DrawIndexOffset2 {
 
 /// `rdna2.pm4.draw_indirect`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.draw_indirect", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4DrawIndirect {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -43867,7 +41921,6 @@ pub struct Pm4DrawIndirect {
 
 /// `rdna2.pm4.draw_indirect_multi`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.draw_indirect_multi", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4DrawIndirectMulti {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -43876,7 +41929,6 @@ pub struct Pm4DrawIndirectMulti {
 
 /// `rdna2.pm4.dump_const_ram`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.dump_const_ram", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4DumpConstRam {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -43885,7 +41937,6 @@ pub struct Pm4DumpConstRam {
 
 /// `rdna2.pm4.event_write`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.event_write", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4EventWrite {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -43894,7 +41945,6 @@ pub struct Pm4EventWrite {
 
 /// `rdna2.pm4.event_write_eop`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.event_write_eop", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4EventWriteEop {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -43903,7 +41953,6 @@ pub struct Pm4EventWriteEop {
 
 /// `rdna2.pm4.event_write_eos`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.event_write_eos", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4EventWriteEos {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -43912,7 +41961,6 @@ pub struct Pm4EventWriteEos {
 
 /// `rdna2.pm4.event_write_zpass`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.event_write_zpass", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4EventWriteZpass {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -43921,7 +41969,6 @@ pub struct Pm4EventWriteZpass {
 
 /// `rdna2.pm4.fence_wait_multi`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.fence_wait_multi", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4FenceWaitMulti {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -43930,7 +41977,6 @@ pub struct Pm4FenceWaitMulti {
 
 /// `rdna2.pm4.frame_control`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.frame_control", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4FrameControl {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -43939,7 +41985,6 @@ pub struct Pm4FrameControl {
 
 /// `rdna2.pm4.hdp_flush`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.hdp_flush", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4HdpFlush {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -43948,7 +41993,6 @@ pub struct Pm4HdpFlush {
 
 /// `rdna2.pm4.increment_ce_counter`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.increment_ce_counter", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4IncrementCeCounter {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -43957,7 +42001,6 @@ pub struct Pm4IncrementCeCounter {
 
 /// `rdna2.pm4.increment_de_counter`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.increment_de_counter", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4IncrementDeCounter {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -43966,7 +42009,6 @@ pub struct Pm4IncrementDeCounter {
 
 /// `rdna2.pm4.index_base`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.index_base", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4IndexBase {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -43975,7 +42017,6 @@ pub struct Pm4IndexBase {
 
 /// `rdna2.pm4.index_buffer_size`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.index_buffer_size", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4IndexBufferSize {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -43984,7 +42025,6 @@ pub struct Pm4IndexBufferSize {
 
 /// `rdna2.pm4.index_type`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.index_type", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4IndexType {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -43993,7 +42033,6 @@ pub struct Pm4IndexType {
 
 /// `rdna2.pm4.indirect_buffer`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.indirect_buffer", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4IndirectBuffer {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -44002,7 +42041,6 @@ pub struct Pm4IndirectBuffer {
 
 /// `rdna2.pm4.indirect_buffer_const`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.indirect_buffer_const", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4IndirectBufferConst {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -44011,7 +42049,6 @@ pub struct Pm4IndirectBufferConst {
 
 /// `rdna2.pm4.indirect_buffer_si`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.indirect_buffer_si", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4IndirectBufferSi {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -44020,7 +42057,6 @@ pub struct Pm4IndirectBufferSi {
 
 /// `rdna2.pm4.load_const_ram`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.load_const_ram", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4LoadConstRam {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -44029,7 +42065,6 @@ pub struct Pm4LoadConstRam {
 
 /// `rdna2.pm4.load_context_reg`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.load_context_reg", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4LoadContextReg {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -44038,7 +42073,6 @@ pub struct Pm4LoadContextReg {
 
 /// `rdna2.pm4.load_context_reg_index`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.load_context_reg_index", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4LoadContextRegIndex {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -44047,7 +42081,6 @@ pub struct Pm4LoadContextRegIndex {
 
 /// `rdna2.pm4.load_sh_reg`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.load_sh_reg", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4LoadShReg {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -44056,7 +42089,6 @@ pub struct Pm4LoadShReg {
 
 /// `rdna2.pm4.load_sh_reg_index`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.load_sh_reg_index", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4LoadShRegIndex {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -44065,7 +42097,6 @@ pub struct Pm4LoadShRegIndex {
 
 /// `rdna2.pm4.load_uconfig_reg`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.load_uconfig_reg", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4LoadUconfigReg {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -44074,7 +42105,6 @@ pub struct Pm4LoadUconfigReg {
 
 /// `rdna2.pm4.me_initialize`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.me_initialize", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4MeInitialize {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -44083,7 +42113,6 @@ pub struct Pm4MeInitialize {
 
 /// `rdna2.pm4.mem_semaphore`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.mem_semaphore", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4MemSemaphore {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -44092,7 +42121,6 @@ pub struct Pm4MemSemaphore {
 
 /// `rdna2.pm4.mem_write`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.mem_write", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4MemWrite {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -44101,7 +42129,6 @@ pub struct Pm4MemWrite {
 
 /// `rdna2.pm4.mpeg_index`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.mpeg_index", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4MpegIndex {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -44110,7 +42137,6 @@ pub struct Pm4MpegIndex {
 
 /// `rdna2.pm4.nop`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.nop", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4Nop {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -44119,7 +42145,6 @@ pub struct Pm4Nop {
 
 /// `rdna2.pm4.num_instances`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.num_instances", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4NumInstances {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -44128,7 +42153,6 @@ pub struct Pm4NumInstances {
 
 /// `rdna2.pm4.occlusion_query`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.occlusion_query", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4OcclusionQuery {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -44137,7 +42161,6 @@ pub struct Pm4OcclusionQuery {
 
 /// `rdna2.pm4.one_reg_write`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.one_reg_write", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4OneRegWrite {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -44146,7 +42169,6 @@ pub struct Pm4OneRegWrite {
 
 /// `rdna2.pm4.pfp_sync_me`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.pfp_sync_me", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4PfpSyncMe {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -44155,7 +42177,6 @@ pub struct Pm4PfpSyncMe {
 
 /// `rdna2.pm4.pred_exec`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.pred_exec", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4PredExec {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -44164,7 +42185,6 @@ pub struct Pm4PredExec {
 
 /// `rdna2.pm4.prime_utcl2`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.prime_utcl2", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4PrimeUtcl2 {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -44173,7 +42193,6 @@ pub struct Pm4PrimeUtcl2 {
 
 /// `rdna2.pm4.protected_fence_signal`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.protected_fence_signal", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4ProtectedFenceSignal {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -44182,7 +42201,6 @@ pub struct Pm4ProtectedFenceSignal {
 
 /// `rdna2.pm4.release_mem`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.release_mem", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4ReleaseMem {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -44191,7 +42209,6 @@ pub struct Pm4ReleaseMem {
 
 /// `rdna2.pm4.rewind`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.rewind", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4Rewind {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -44200,7 +42217,6 @@ pub struct Pm4Rewind {
 
 /// `rdna2.pm4.set_base`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.set_base", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4SetBase {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -44209,7 +42225,6 @@ pub struct Pm4SetBase {
 
 /// `rdna2.pm4.set_context_reg_pairs`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.set_context_reg_pairs", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4SetContextRegPairs {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -44218,7 +42233,6 @@ pub struct Pm4SetContextRegPairs {
 
 /// `rdna2.pm4.set_context_reg_pairs_packed`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.set_context_reg_pairs_packed", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4SetContextRegPairsPacked {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -44227,7 +42241,6 @@ pub struct Pm4SetContextRegPairsPacked {
 
 /// `rdna2.pm4.set_predication`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.set_predication", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4SetPredication {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -44236,7 +42249,6 @@ pub struct Pm4SetPredication {
 
 /// `rdna2.pm4.set_sh_reg_index`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.set_sh_reg_index", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4SetShRegIndex {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -44245,7 +42257,6 @@ pub struct Pm4SetShRegIndex {
 
 /// `rdna2.pm4.set_sh_reg_offset`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.set_sh_reg_offset", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4SetShRegOffset {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -44254,7 +42265,6 @@ pub struct Pm4SetShRegOffset {
 
 /// `rdna2.pm4.set_sh_reg_pairs`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.set_sh_reg_pairs", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4SetShRegPairs {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -44263,7 +42273,6 @@ pub struct Pm4SetShRegPairs {
 
 /// `rdna2.pm4.set_sh_reg_pairs_packed`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.set_sh_reg_pairs_packed", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4SetShRegPairsPacked {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -44272,7 +42281,6 @@ pub struct Pm4SetShRegPairsPacked {
 
 /// `rdna2.pm4.set_sh_reg_pairs_packed_n`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.set_sh_reg_pairs_packed_n", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4SetShRegPairsPackedN {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -44281,7 +42289,6 @@ pub struct Pm4SetShRegPairsPackedN {
 
 /// `rdna2.pm4.set_uconfig_reg_index`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.set_uconfig_reg_index", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4SetUconfigRegIndex {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -44290,7 +42297,6 @@ pub struct Pm4SetUconfigRegIndex {
 
 /// `rdna2.pm4.set_uconfig_reg_pairs`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.set_uconfig_reg_pairs", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4SetUconfigRegPairs {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -44299,7 +42305,6 @@ pub struct Pm4SetUconfigRegPairs {
 
 /// `rdna2.pm4.strmout_buffer_update`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.strmout_buffer_update", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4StrmoutBufferUpdate {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -44308,7 +42313,6 @@ pub struct Pm4StrmoutBufferUpdate {
 
 /// `rdna2.pm4.surface_sync`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.surface_sync", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4SurfaceSync {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -44317,7 +42321,6 @@ pub struct Pm4SurfaceSync {
 
 /// `rdna2.pm4.update_db_summarizer_timeout`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.update_db_summarizer_timeout", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4UpdateDbSummarizerTimeout {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -44326,7 +42329,6 @@ pub struct Pm4UpdateDbSummarizerTimeout {
 
 /// `rdna2.pm4.wait_on_ce_counter`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.wait_on_ce_counter", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4WaitOnCeCounter {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -44335,7 +42337,6 @@ pub struct Pm4WaitOnCeCounter {
 
 /// `rdna2.pm4.wait_reg_mem`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.wait_reg_mem", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4WaitRegMem {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -44344,7 +42345,6 @@ pub struct Pm4WaitRegMem {
 
 /// `rdna2.pm4.write_const_ram`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.write_const_ram", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4WriteConstRam {
     pub body: Vec<Word>,
     pub predicate: bool,
@@ -44353,7 +42353,6 @@ pub struct Pm4WriteConstRam {
 
 /// `rdna2.pm4.write_data`: its body, and the header's predicate / compute bits.
 #[mlirformat::mlir::op("rdna2.pm4.write_data", format = "attr-dict")]
-#[derive(Default)]
 pub struct Pm4WriteData {
     pub body: Vec<Word>,
     pub predicate: bool,

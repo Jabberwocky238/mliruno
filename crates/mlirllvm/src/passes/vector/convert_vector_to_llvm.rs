@@ -69,8 +69,8 @@ impl Run for ConvertVectorToLlvm {
         }
         let mut patterns = ConversionPatterns::default();
         let i = patterns.converter(&tc);
-        patterns.add(Lowering { root: "vector.transfer_read", benefit: 1, f: |cr, op, _| transfer_read_to_load(cr, op, None) });
-        patterns.add(Lowering { root: "vector.transfer_write", benefit: 1, f: |cr, op, _| transfer_write_to_store(cr, op, None) });
+        patterns.add(Lowering { name: "TransferReadToLoad", root: Some(mlirpass::op_key!(mlirformat::vector::TransferReadOp)), benefit: 1, f: |cr, op, _| transfer_read_to_load(cr, op, None) });
+        patterns.add(Lowering { name: "TransferWriteToStore", root: Some(mlirpass::op_key!(mlirformat::vector::TransferWriteOp)), benefit: 1, f: |cr, op, _| transfer_write_to_store(cr, op, None) });
         VectorToLlvm::populate(&mut patterns, i, VectorOptions { llvm: opts, reassociate_fp_reductions: self.reassociate, force_32bit_indices: self.force32, use_vector_alignment: self.vector_alignment, gep_inbounds_nuw: self.gep_inbounds_nuw, counter: &self.counter });
         #[cfg(feature = "dialect.x86")]
         if self.x86 {

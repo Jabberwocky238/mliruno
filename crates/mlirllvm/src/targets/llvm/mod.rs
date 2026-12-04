@@ -1,11 +1,13 @@
 mod interfaces;
 mod libcall;
+mod map_to;
 mod memref_desc;
 mod pattern;
 mod signature;
 
 pub use interfaces::{LlvmEnv, ToLlvmInterfaces};
 pub use libcall::{file_line_col, LibFns, LlvmLibcalls};
+pub use map_to::{LlvmAttrs, LlvmMapTo, LlvmTarget, MakeLlvm};
 pub use memref_desc::{MemrefDescAccess, MemrefDescBuild};
 pub use pattern::{map_to_llvm, LlvmPatterns, MapFlags};
 pub use signature::{LlvmSignature, LlvmSignatures};
@@ -16,9 +18,11 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use mlirformat::llvm_types::LlvmType;
-use mlirformat::{Attribute, Dim, FloatKind, NamedAttr, Shaped, ShapedKind, Signedness, Type};
+use mlirformat::{Attribute, Dim, FloatKind, Shaped, ShapedKind, Signedness, Type};
 
-use crate::{Action, ConversionRewriter, ConversionTarget, MemrefLayout, OpData, OpId, TypeConverter, ValueId};
+use crate::{Action, ConversionRewriter, ConversionTarget, MemrefLayout, OpId, TypeConverter, ValueId};
+use mlirformat::llvm;
+use mlirformat::builtin;
 
 #[derive(Debug, Clone, Copy)]
 pub struct LlvmOptions {
@@ -383,7 +387,7 @@ impl LlvmConverter {
     }
 
     fn cast<'a, L: crate::Listener<'a> + ?Sized>(rw: &mut crate::Rewriter<'_, 'a, L>, ty: &Type<'a>, inputs: &[crate::ValueId]) -> crate::ValueId {
-        let c = rw.create(crate::OpData::named("builtin.unrealized_conversion_cast").operands(inputs), core::slice::from_ref(ty));
+        let c = { let o_: &[ValueId] = inputs; rw.emit(builtin::UnrealizedConversionCast { inputs: o_[0..].to_vec(), input_types: rw.body.types(&o_[0..]), outputs: (core::slice::from_ref(ty)).to_vec(), ..Default::default() }) };
         rw.body[c].results[0]
     }
 
@@ -455,7 +459,7 @@ pub fn llvm_overflow<'a>(arith: Option<&Attribute<'_>>) -> Attribute<'a> {
 
 pub fn llvm_target<'c>() -> ConversionTarget<'c> {
     let mut t = ConversionTarget::default();
-    t.legal_dialect("llvm").op("builtin.unrealized_conversion_cast", Action::Legal);
+    t.legal_dialect("llvm").op(mlirpass::op_key!(mlirformat::builtin::UnrealizedConversionCast), Action::Legal);
     t
 }
 
@@ -467,8 +471,6 @@ pub trait LlvmTypes<'a> {
     fn llvm_constant(&mut self, value: Attribute<'a>, ty: Type<'a>) -> ValueId;
     fn unsupported_float(&self, t: &Type<'a>) -> bool;
     fn unsupported_fp_op(&self, op: OpId) -> bool;
-    fn fastmath_to_llvm(attrs: &mut Vec<NamedAttr<'a>>);
-    fn overflow_to_llvm(attrs: &mut Vec<NamedAttr<'a>>);
 }
 
 impl<'a> LlvmTypes<'a> for crate::ConversionRewriter<'_, 'a, '_> {
@@ -481,20 +483,20 @@ impl<'a> LlvmTypes<'a> for crate::ConversionRewriter<'_, 'a, '_> {
                 _ => ty,
             };
         }
-        self.build(OpData::build("llvm.extractvalue").operands(&[agg]).with("position", Attribute::dense_i64(pos)), ty)
+        self.emit(llvm::ExtractValueOp { container: agg, position: Attribute::dense_i64(pos), container_ty: self.ty(agg), res: ty, ..Default::default() })
     }
 
     fn insert_value(&mut self, agg: ValueId, v: ValueId, pos: &[i64]) -> ValueId {
         let ty = self.rw.body[agg].ty.clone();
-        self.build(OpData::build("llvm.insertvalue").operands(&[agg, v]).with("position", Attribute::dense_i64(pos)), ty)
+        self.emit(llvm::InsertValueOp { container: agg, value: v, position: Attribute::dense_i64(pos), value_ty: self.ty(v), res: ty, ..Default::default() })
     }
 
     fn poison(&mut self, ty: Type<'a>) -> ValueId {
-        self.build(OpData::build("llvm.mlir.poison"), ty)
+        self.emit(llvm::PoisonOp { res: ty, ..Default::default() })
     }
 
     fn llvm_constant(&mut self, value: Attribute<'a>, ty: Type<'a>) -> ValueId {
-        self.build(OpData::build("llvm.mlir.constant").with("value", value), ty)
+        self.emit(llvm::ConstantOp { value, res: ty, ..Default::default() })
     }
 
     fn unsupported_float(&self, t: &Type<'a>) -> bool {
@@ -510,19 +512,17 @@ impl<'a> LlvmTypes<'a> for crate::ConversionRewriter<'_, 'a, '_> {
         b[op].operands().iter().chain(&b[op].results).any(|v| self.unsupported_float(&b[*v].ty))
     }
 
-    fn fastmath_to_llvm(attrs: &mut Vec<NamedAttr<'a>>) {
-        if let Some(i) = attrs.iter().position(|a| a.name == "fastmath") {
-            let a = attrs.remove(i);
-            attrs.push(NamedAttr { name: "fastmathFlags".into(), value: Some(llvm_fastmath(a.value.as_ref())) });
-        }
-    }
 
-    fn overflow_to_llvm(attrs: &mut Vec<NamedAttr<'a>>) {
-        if let Some(i) = attrs.iter().position(|a| a.name == "overflowFlags") {
-            let a = attrs.remove(i);
-            attrs.push(NamedAttr { name: "overflowFlags".into(), value: Some(llvm_overflow(a.value.as_ref())) });
-        }
-    }
+}
+
+/// `llvm.call @callee(args)`, of `results`, with no other attributes
+pub fn call_op<'a>(callee: &str, args: Vec<ValueId>, arg_tys: Vec<Type<'a>>, results: Vec<Type<'a>>) -> llvm::CallOp<'a> {
+    llvm::CallOp { callee_operands: args, callee: Some(Attribute::SymbolRef(vec![mlirformat::Str::Owned(String::from(callee))])), op_bundle_sizes: Attribute::dense_i32::<i32>(&[]), callee_operands_ty: arg_tys, result: results, ..Default::default() }
+}
+
+/// An `llvm.func` named `name` of type `fty`, its body the region `body`
+pub fn func_op<'a>(name: &str, fty: Type<'a>, body: crate::RegionId) -> llvm::LLVMFuncOp<'a> {
+    llvm::LLVMFuncOp { sym_name: Attribute::str(name), function_type: Attribute::Type(fty), body, ..Default::default() }
 }
 
 /// llvm dialect values built with a conversion rewriter: constants, poison, inserts and extracts.
@@ -548,23 +548,20 @@ impl<'a> LlvmValues<'a> for ConversionRewriter<'_, 'a, '_> {
 
     fn llvm_func(&mut self, module: OpId, name: &str, params: Vec<Type<'a>>, ret: Type<'a>, vararg: bool) -> Option<OpId> {
         let fty: Type<'a> = LlvmType::Func { ret: ret.into(), params, vararg }.into();
+        let same = |f: &crate::OpNode<'a>| f.typed::<llvm::LLVMFuncOp>().is_some_and(|f| f.function_type == Attribute::Type(fty.clone()));
         if let Some(f) = self.rw.body.find_symbol(module, name) {
-            if self.rw.body[f].name() != "llvm.func" {
-                return None;
-            }
-            return (self.rw.body[f].get("function_type") == Some(Attribute::Type(fty))).then_some(f);
+            return same(&self.rw.body[f]).then_some(f);
         }
-        if self.rw.body.outside_symbol(module, name).is_some_and(|f| f.name() != "llvm.func" || f.get("function_type") != Some(Attribute::Type(fty.clone()))) {
+        if self.rw.body.outside_symbol(module, name).is_some_and(|f| !same(f)) {
             return None;
         }
         let saved = self.rw.ip;
         let block = self.rw.body.top_block(module);
         self.rw.set_start(block);
         let loc = self.rw.body[module].loc().clone();
-        let data = OpData::build("llvm.func").with("function_type", Attribute::Type(fty)).with("sym_name", Attribute::str(name)).located(loc);
-        let f = self.rw.create_with(data, &[], |b, f| {
-            b.add_region(f);
-        });
+        let body = self.rw.new_region();
+        let f = self.rw.emit(func_op(name, fty, body));
+        self.rw.body[f].set_loc(loc);
         self.rw.ip = saved;
         if module == self.rw.body.root {
             self.rw.body.declared(f);
@@ -573,8 +570,8 @@ impl<'a> LlvmValues<'a> for ConversionRewriter<'_, 'a, '_> {
     }
 
     fn llvm_call(&mut self, callee: &str, args: &[ValueId], results: &[Type<'a>]) -> OpId {
-        let data = OpData::build("llvm.call").operands(args).with("callee", Attribute::SymbolRef(vec![mlirformat::Str::Owned(String::from(callee))])).segments(&[args.len(), 0]);
-        self.rw.create(data, results)
+        let arg_tys = self.rw.body.types(args);
+        self.rw.emit(call_op(callee, args.to_vec(), arg_tys, results.to_vec()))
     }
 
     fn unique_symbol(&self, module: OpId, base: &str, counter: &core::sync::atomic::AtomicU32) -> String {
@@ -597,13 +594,21 @@ impl<'a> LlvmValues<'a> for ConversionRewriter<'_, 'a, '_> {
         let block = self.rw.body.top_block(module);
         self.rw.set_start(block);
         let loc = saved.and_then(|ip| ip.before).and_then(|o| self.rw.body[o].loc().clone());
-        let g = OpData::build("llvm.mlir.global").flag("constant").with("global_type", Attribute::Type(arr.clone())).with("linkage", Attribute::dialect("llvm.linkage", "<private>")).with("sym_name", Attribute::str(&name)).with("value", value.into()).located(loc);
-        self.rw.create_with(g, &[], |b, g| {
-            b.add_region(g);
+        let init = self.rw.new_region();
+        let g = self.rw.emit(llvm::GlobalOp {
+            global_type: Attribute::Type(arr.clone()),
+            constant: true,
+            sym_name: Attribute::str(&name),
+            linkage: Attribute::dialect("llvm.linkage", "<private>"),
+            value: Some(value.into()),
+            addr_space: Some(Attribute::i32(0)),
+            initializer: init,
+            ..Default::default()
         });
+        self.rw.body[g].set_loc(loc);
         self.rw.ip = saved;
-        let addr = self.build(OpData::build("llvm.mlir.addressof").with("global_name", Attribute::SymbolRef(vec![mlirformat::Str::Owned(name)])), LlvmType::ptr());
-        let gep = self.build(OpData::build("llvm.getelementptr").operands(&[addr]).with("elem_type", Attribute::Type(arr)).with("rawConstantIndices", Attribute::DenseArray { ty: Type::int(32), values: vec![mlirformat::Str::Borrowed("0")].into() }), LlvmType::ptr());
+        let addr = self.emit(llvm::AddressOfOp { global_name: Attribute::SymbolRef(vec![mlirformat::Str::Owned(name)]), res: LlvmType::ptr(), ..Default::default() });
+        let gep = self.emit(llvm::GEPOp { base: addr, raw_constant_indices: Attribute::DenseArray { ty: Type::int(32), values: vec![mlirformat::Str::Borrowed("0")].into() }, elem_type: Attribute::Type(arr), base_ty: self.ty(addr), res: LlvmType::ptr(), ..Default::default() });
         self.llvm_func(module, runtime, vec![LlvmType::ptr()], LlvmType::void(), false)?;
         self.llvm_call(runtime, &[gep], &[]);
         Some(())

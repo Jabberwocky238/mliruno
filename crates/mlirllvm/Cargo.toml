@@ -13,12 +13,14 @@ mlirpass = { workspace = true, features = ["dialect.llvm"] }
 libm = "0.2"
 smallvec = { version = "1.15", default-features = false, features = ["union", "const_generics"] }
 moremath = { workspace = true, features = ["alloc"] }
+# SPIR-V's enum values, for the lowering of spirv into llvm.
+mlirbytecode = { workspace = true, optional = true }
 
 [features]
 default = ["std", "all-dialects"]
-std = ["mlirpass/std", "mlirformat/std", "moremath/std"]
+std = ["mlirpass/std", "mlirformat/std", "moremath/std", "mlirbytecode?/std"]
 # One feature per dialect, as mlirpass's: its lowerings into llvm.
-all-dialects = ["dialect.acc", "dialect.affine", "dialect.amdgpu", "dialect.arith", "dialect.bufferization", "dialect.cf", "dialect.complex", "dialect.emitc", "dialect.func", "dialect.gpu", "dialect.index", "dialect.linalg", "dialect.llvm", "dialect.math", "dialect.memref", "dialect.ml_program", "dialect.mpi", "dialect.nvgpu", "dialect.nvvm", "dialect.omp", "dialect.ptr", "dialect.quant", "dialect.scf", "dialect.shape", "dialect.sparse_tensor", "dialect.spirv", "dialect.tensor", "dialect.test", "dialect.tosa", "dialect.ub", "dialect.vector", "dialect.x86", "dialect.xegpu", "dialect.xevm"]
+all-dialects = ["dialect.acc", "dialect.affine", "dialect.amdgpu", "dialect.arith", "dialect.bufferization", "dialect.cf", "dialect.complex", "dialect.emitc", "dialect.func", "dialect.gpu", "dialect.index", "dialect.linalg", "dialect.llvm", "dialect.math", "dialect.memref", "dialect.ml_program", "dialect.mpi", "dialect.nvgpu", "dialect.nvvm", "dialect.omp", "dialect.ptr", "dialect.quant", "dialect.scf", "dialect.shape", "dialect.sparse_tensor", "dialect.spirv", "dialect.tensor", "dialect.tosa", "dialect.ub", "dialect.vector", "dialect.x86", "dialect.xegpu", "dialect.xevm"]
 "dialect.acc" = ["mlirpass/dialect.acc"]
 "dialect.affine" = ["mlirpass/dialect.affine", "dialect.arith"]
 "dialect.amdgpu" = ["mlirpass/dialect.amdgpu", "dialect.memref"]
@@ -46,7 +48,6 @@ all-dialects = ["dialect.acc", "dialect.affine", "dialect.amdgpu", "dialect.arit
 "dialect.sparse_tensor" = ["mlirpass/dialect.sparse_tensor"]
 "dialect.spirv" = ["mlirpass/dialect.spirv"]
 "dialect.tensor" = ["mlirpass/dialect.tensor", "dialect.arith", "dialect.affine"]
-"dialect.test" = ["mlirpass/dialect.test"]
 "dialect.tosa" = ["mlirpass/dialect.tosa"]
 "dialect.ub" = ["mlirpass/dialect.ub"]
 "dialect.vector" = ["mlirpass/dialect.vector", "dialect.affine", "dialect.arith", "dialect.memref", "dialect.ub"]
@@ -58,7 +59,7 @@ all-dialects = ["dialect.acc", "dialect.affine", "dialect.amdgpu", "dialect.arit
 # mlirpass's conversions into spirv and emitc; CPU machine code from the llvm dialect (`codegen`).
 all-targets = ["target.emitc", "target.spirv", "target.glsl", "target.x86_64", "target.aarch64", "target.x86", "target.mips32", "target.mips64", "target.riscv32"]
 "target.emitc" = ["mlirpass/target.emitc", "dialect.emitc"]
-"target.spirv" = ["mlirpass/target.spirv", "dialect.spirv"]
+"target.spirv" = ["mlirpass/target.spirv", "dialect.spirv", "dep:mlirbytecode"]
 "target.glsl" = ["mlirpass/target.glsl", "dialect.glsl", "target.spirv"]
 # CPU machine code from the llvm dialect: whole functions and a JIT's stencils (`StencilEmit`).
 "target.x86_64" = ["dialect.llvm"]

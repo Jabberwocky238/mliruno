@@ -17,9 +17,13 @@ mod riscv32;
 #[cfg(any(feature = "target.x86_64", feature = "target.aarch64", feature = "target.x86", feature = "target.mips32", feature = "target.mips64", feature = "target.riscv32"))]
 mod machine;
 mod legal;
+mod prep;
+mod simplify;
 mod stencil;
+mod tre;
 
 pub use legal::{ArgAbi, DataKind, DataReloc, Layout, Legal, Linkage, MachineData, ModuleData, Pairs, Shape, VaList, float_bits, legalize};
+pub use prep::prepare;
 pub use stencil::*;
 #[cfg(feature = "target.x86_64")]
 pub use x86_64::X86_64Emit;

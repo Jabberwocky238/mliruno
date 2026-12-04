@@ -8,8 +8,9 @@ use mlirformat::{Attribute, Const, FloatKind, Scalar, Shaped, Type};
 
 use crate::patterns;
 
-use crate::{ConversionRewriter, LlvmOptions, MemrefLayout, MemrefToLlvm, OpData, OpId, TypeConverter, ValueId};
+use crate::{ConversionRewriter, LlvmOptions, MemrefLayout, MemrefToLlvm, OpId, TypeConverter, ValueId};
 use crate::prelude::*;
+use mlirformat::{llvm, x86};
 
 type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
 
@@ -31,53 +32,28 @@ impl X86ToLlvm {
         cr.rw.body[v].ty.clone()
     }
 
-    fn intrinsic(cr: &Cr<'_, '_, '_>, op: OpId) -> Option<String> {
-        let b = &cr.rw.body;
-        let operand = |i: usize| b[b[op].operands()[i]].ty.clone();
-        let result = || b[b[op].results[0]].ty.clone();
-        let suffix = |t: &Type<'_>| Some(format!(".{}", Self::bits(t)?));
-        let pspd = |t: &Type<'_>| if *t.element_type() == Type::Float(mlirformat::FloatKind::F32) { "ps" } else { "pd" };
-        let half = |t: &Type<'_>, bf: &str, f: &str| match t.element_type() {
-            Type::Float(mlirformat::FloatKind::BF16) => String::from(bf),
-            Type::Float(mlirformat::FloatKind::F16) => String::from(f),
+    fn suffix(t: &Type<'_>) -> Option<String> {
+        Some(format!(".{}", Self::bits(t)?))
+    }
+
+    fn pspd(t: &Type<'_>) -> &'static str {
+        if *t.element_type() == Type::Float(FloatKind::F32) { "ps" } else { "pd" }
+    }
+
+    fn half(t: &Type<'_>, bf: &str, f: &str) -> String {
+        match t.element_type() {
+            Type::Float(FloatKind::BF16) => String::from(bf),
+            Type::Float(FloatKind::F16) => String::from(f),
             _ => String::new(),
-        };
-        Some(match &*b[op].name() {
-            "x86.avx512.mask.compress" => String::from("llvm.x86.avx512.mask.compress"),
-            "x86.avx512.mask.rndscale" => format!("llvm.x86.avx512.mask.rndscale.{}{}", pspd(&operand(0)), suffix(&operand(0))?),
-            "x86.avx512.mask.scalef" => format!("llvm.x86.avx512.mask.scalef.{}{}", pspd(&operand(0)), suffix(&operand(0))?),
-            "x86.avx512.vp2intersect" => format!("llvm.x86.avx512.vp2intersect.{}{}", if *operand(0).element_type() == Type::int(32) { "d" } else { "q" }, suffix(&operand(0))?),
-            "x86.avx512.dot" => format!("llvm.x86.avx512bf16.dpbf16ps{}", suffix(&operand(0))?),
-            "x86.avx512.cvt.packed.f32_to_bf16" => format!("llvm.x86.avx512bf16.cvtneps2bf16{}", suffix(&operand(0))?),
-            "x86.avx10.dot.i8" => String::from("llvm.x86.avx10.vpdpbssd.512"),
-            "x86.avx.rsqrt" => String::from("llvm.x86.avx.rsqrt.ps.256"),
-            "x86.avx.intr.dot" => String::from("llvm.x86.avx.dp.ps.256"),
-            "x86.avx.dot.i8" => format!("llvm.x86.avx2.vpdpbssd{}", suffix(&operand(0))?),
-            "x86.avx.bcst_to_f32.packed" => format!("llvm.x86.{}{}", half(&operand(0), "vbcstnebf162ps", "vbcstnesh2ps"), Self::bits(&result())?),
-            "x86.avx.cvt.packed.even.indexed_to_f32" => format!("llvm.x86.{}{}", half(&operand(0), "vcvtneebf162ps", "vcvtneeph2ps"), Self::bits(&result())?),
-            "x86.avx.cvt.packed.odd.indexed_to_f32" => format!("llvm.x86.{}{}", half(&operand(0), "vcvtneobf162ps", "vcvtneoph2ps"), Self::bits(&result())?),
-            "x86.amx.tile_zero" => String::from("llvm.x86.tilezero.internal"),
-            "x86.amx.tile_load" => String::from("llvm.x86.tileloadd64.internal"),
-            "x86.amx.tile_store" => String::from("llvm.x86.tilestored64.internal"),
-            "x86.amx.tile_mulf" => {
-                let elem = |i: usize| Self::with_tile(&operand(i), |t| match t.element_type() {
-                    Type::Float(k) => Some(*k),
-                    _ => None,
-                });
-                let (lhs, rhs) = (elem(0)?, elem(1)?);
-                let fp8 = |k: FloatKind| if k == FloatKind::F8E4M3FN { "b" } else { "h" };
-                let kind = match lhs {
-                    FloatKind::F16 => String::from("fp16"),
-                    FloatKind::BF16 => String::from("bf16"),
-                    FloatKind::F8E4M3FN | FloatKind::F8E5M2 if lhs == rhs => format!("{}f8", fp8(lhs)),
-                    FloatKind::F8E4M3FN | FloatKind::F8E5M2 => format!("{}{}f8", fp8(lhs), fp8(rhs)),
-                    _ => String::new(),
-                };
-                format!("llvm.x86.tdp{kind}ps.internal")
-            }
-            "x86.amx.tile_muli" => format!("llvm.x86.tdpb{}{}d.internal", if b[op].get("isZextLhs").is_some() { "u" } else { "s" }, if b[op].get("isZextRhs").is_some() { "u" } else { "s" }),
-            _ => return None,
-        })
+        }
+    }
+
+    fn operand<'a>(cr: &Cr<'_, 'a, '_>, op: OpId, i: usize) -> Type<'a> {
+        cr.rw.body[cr.rw.body[op].operands()[i]].ty.clone()
+    }
+
+    fn result<'a>(cr: &Cr<'_, 'a, '_>, op: OpId) -> Type<'a> {
+        cr.rw.body[cr.rw.body[op].results[0]].ty.clone()
     }
 
     fn int<'a>(cr: &mut Cr<'_, 'a, '_>, width: u32, v: i128) -> ValueId {
@@ -97,7 +73,7 @@ impl X86ToLlvm {
 
     fn stride_bytes(cr: &mut Cr<'_, '_, '_>, s: &Shaped<'_>, stride: ValueId) -> Option<ValueId> {
         let scale = Self::int(cr, 64, i128::from(s.elem.bit_width()? / 8));
-        Some(cr.build(OpData::build("llvm.mul").operands(&[scale, stride]), Type::int(64)))
+        Some(cr.emit(llvm::MulOp { lhs: scale, rhs: stride, res: Type::int(64), ..Default::default() }))
     }
 
     fn infer_stride(cr: &mut Cr<'_, '_, '_>, s: &Shaped<'_>, desc: ValueId) -> Option<ValueId> {
@@ -112,10 +88,9 @@ impl X86ToLlvm {
         Some(Self::int(cr, 64, i128::from(strides[pre]) * bytes))
     }
 
-    fn transfer(cr: &mut Cr<'_, '_, '_>, op: OpId, ops: &[ValueId], opts: LlvmOptions) -> Option<Vec<ValueId>> {
+    fn transfer(cr: &mut Cr<'_, '_, '_>, op: OpId, ops: &[ValueId], opts: LlvmOptions, store: bool) -> Option<Vec<ValueId>> {
         let b = &cr.rw.body;
         let segs = crate::targets::operand_segments(b, op)?;
-        let store = b[op].name() == "x86.amx.tile_store";
         let mem = b[b[op].operands()[0]].ty.clone();
         let tile = if store { b[b[op].operands()[1 + segs[1]]].ty.clone() } else { b[b[op].results[0]].ty.clone() };
         let Type::Shaped(s) = mem else { return None };
@@ -132,69 +107,176 @@ impl X86ToLlvm {
         }
         Some(out)
     }
-
-    fn operands(cr: &mut Cr<'_, '_, '_>, op: OpId, ops: Vec<ValueId>, opts: LlvmOptions) -> Option<Vec<ValueId>> {
-        let name = alloc::string::String::from(cr.rw.body[op].name());
-        Some(match &*name {
-            "x86.avx512.mask.compress" => {
-                let ty = Self::ty(cr, ops[1]);
-                let src = match ops.get(2) {
-                    Some(s) => *s,
-                    None => {
-                        let value = cr.rw.body[op].get("constant_src").unwrap_or_else(|| {
-                            let zero = match ty.element_type() {
-                                Type::Float(k) => Scalar::Float(mlirformat::ApFloat::from_f64(*k, 0.0).expect("a float")),
-                                e => Scalar::Int(mlirformat::ApInt::zero(e.bit_width().unwrap_or(32))),
-                            };
-                            Const::splat(zero, ty.clone()).into()
-                        });
-                        cr.llvm_constant(value, ty)
-                    }
-                };
-                vec![ops[1], src, ops[0]]
-            }
-            "x86.avx.intr.dot" => {
-                let scale = Self::int(cr, 8, -1);
-                vec![ops[0], ops[1], scale]
-            }
-            "x86.avx.bcst_to_f32.packed" | "x86.avx.cvt.packed.even.indexed_to_f32" | "x86.avx.cvt.packed.odd.indexed_to_f32" => {
-                let Type::Shaped(s) = cr.rw.body[cr.rw.body[op].operands()[0]].ty.clone() else { return None };
-                vec![MemrefToLlvm::buffer_ptr(cr, opts, &s, ops[0])?]
-            }
-            "x86.amx.tile_zero" => {
-                let t = cr.rw.body[cr.rw.body[op].results[0]].ty.clone();
-                Vec::from(Self::tile_sizes(cr, &t)?)
-            }
-            "x86.amx.tile_load" | "x86.amx.tile_store" => Self::transfer(cr, op, &ops, opts)?,
-            "x86.amx.tile_mulf" | "x86.amx.tile_muli" => {
-                let (lt, rt) = (cr.rw.body[cr.rw.body[op].operands()[0]].ty.clone(), cr.rw.body[cr.rw.body[op].operands()[1]].ty.clone());
-                let a = Self::tile_sizes(cr, &lt)?;
-                let b = Self::tile_sizes(cr, &rt)?;
-                vec![a[0], b[1], a[1], ops[2], ops[0], ops[1]]
-            }
-            _ => ops,
-        })
-    }
 }
 
 #[patterns(converter, options = LlvmOptions)]
 impl X86ToLlvm {
-    #[convert(
-        "x86.avx512.mask.compress", "x86.avx512.mask.rndscale", "x86.avx512.mask.scalef", "x86.avx512.vp2intersect",
-        "x86.avx512.dot", "x86.avx512.cvt.packed.f32_to_bf16", "x86.avx10.dot.i8", "x86.avx.rsqrt", "x86.avx.intr.dot", "x86.avx.dot.i8",
-        "x86.avx.bcst_to_f32.packed", "x86.avx.cvt.packed.even.indexed_to_f32", "x86.avx.cvt.packed.odd.indexed_to_f32",
-        "x86.amx.tile_zero", "x86.amx.tile_load", "x86.amx.tile_store", "x86.amx.tile_mulf", "x86.amx.tile_muli"
-    )]
-    fn call(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], opts: LlvmOptions) -> bool {
-        Self::intrinsic_call(cr, op, operands, opts)
+    #[convert(x86::MaskCompressOp)]
+    fn mask_compress<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: LlvmOptions, compress: x86::MaskCompressOp<'a>) -> bool {
+        let Some(ops) = Cr::one_to_one(operands) else { return false };
+        let ty = Self::ty(cr, ops[1]);
+        let src = match ops.get(2) {
+            Some(s) => *s,
+            None => {
+                let value = compress.constant_src.unwrap_or_else(|| {
+                    let zero = match ty.element_type() {
+                        Type::Float(k) => Scalar::Float(mlirformat::ApFloat::from_f64(*k, 0.0).expect("a float")),
+                        e => Scalar::Int(mlirformat::ApInt::zero(e.bit_width().unwrap_or(32))),
+                    };
+                    Const::splat(zero, ty.clone()).into()
+                });
+                cr.llvm_constant(value, ty)
+            }
+        };
+        Self::intrinsic_call(cr, op, "llvm.x86.avx512.mask.compress", vec![ops[1], src, ops[0]])
+    }
+
+    #[convert(x86::MaskRndScaleOp)]
+    fn mask_rndscale<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: LlvmOptions, _: x86::MaskRndScaleOp<'a>) -> bool {
+        let t = Self::operand(cr, op, 0);
+        Self::plain(cr, op, operands, Self::suffix(&t).map(|s| format!("llvm.x86.avx512.mask.rndscale.{}{s}", Self::pspd(&t))))
+    }
+
+    #[convert(x86::MaskScaleFOp)]
+    fn mask_scalef<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: LlvmOptions, _: x86::MaskScaleFOp<'a>) -> bool {
+        let t = Self::operand(cr, op, 0);
+        Self::plain(cr, op, operands, Self::suffix(&t).map(|s| format!("llvm.x86.avx512.mask.scalef.{}{s}", Self::pspd(&t))))
+    }
+
+    #[convert(x86::Vp2IntersectOp)]
+    fn vp2intersect<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: LlvmOptions, _: x86::Vp2IntersectOp<'a>) -> bool {
+        let t = Self::operand(cr, op, 0);
+        let dq = if *t.element_type() == Type::int(32) { "d" } else { "q" };
+        Self::plain(cr, op, operands, Self::suffix(&t).map(|s| format!("llvm.x86.avx512.vp2intersect.{dq}{s}")))
+    }
+
+    #[convert(x86::DotBF16Op)]
+    fn dot_bf16<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: LlvmOptions, _: x86::DotBF16Op<'a>) -> bool {
+        let t = Self::operand(cr, op, 0);
+        Self::plain(cr, op, operands, Self::suffix(&t).map(|s| format!("llvm.x86.avx512bf16.dpbf16ps{s}")))
+    }
+
+    #[convert(x86::CvtPackedF32ToBF16Op)]
+    fn cvt_f32_to_bf16<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: LlvmOptions, _: x86::CvtPackedF32ToBF16Op<'a>) -> bool {
+        let t = Self::operand(cr, op, 0);
+        Self::plain(cr, op, operands, Self::suffix(&t).map(|s| format!("llvm.x86.avx512bf16.cvtneps2bf16{s}")))
+    }
+
+    #[convert(x86::AVX10DotInt8Op)]
+    fn avx10_dot_i8<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: LlvmOptions, _: x86::AVX10DotInt8Op<'a>) -> bool {
+        Self::plain(cr, op, operands, Some(String::from("llvm.x86.avx10.vpdpbssd.512")))
+    }
+
+    #[convert(x86::RsqrtOp)]
+    fn rsqrt<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: LlvmOptions, _: x86::RsqrtOp<'a>) -> bool {
+        Self::plain(cr, op, operands, Some(String::from("llvm.x86.avx.rsqrt.ps.256")))
+    }
+
+    #[convert(x86::DotOp)]
+    fn dot<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: LlvmOptions, _: x86::DotOp<'a>) -> bool {
+        let Some(ops) = Cr::one_to_one(operands) else { return false };
+        let scale = Self::int(cr, 8, -1);
+        Self::intrinsic_call(cr, op, "llvm.x86.avx.dp.ps.256", vec![ops[0], ops[1], scale])
+    }
+
+    #[convert(x86::DotInt8Op)]
+    fn dot_i8<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: LlvmOptions, _: x86::DotInt8Op<'a>) -> bool {
+        let t = Self::operand(cr, op, 0);
+        Self::plain(cr, op, operands, Self::suffix(&t).map(|s| format!("llvm.x86.avx2.vpdpbssd{s}")))
+    }
+
+    #[convert(x86::BcstToPackedF32Op)]
+    fn bcst_to_f32<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], opts: LlvmOptions, _: x86::BcstToPackedF32Op<'a>) -> bool {
+        Self::from_buffer(cr, op, operands, opts, ("vbcstnebf162ps", "vbcstnesh2ps"))
+    }
+
+    #[convert(x86::CvtPackedEvenIndexedToF32Op)]
+    fn cvt_even_to_f32<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], opts: LlvmOptions, _: x86::CvtPackedEvenIndexedToF32Op<'a>) -> bool {
+        Self::from_buffer(cr, op, operands, opts, ("vcvtneebf162ps", "vcvtneeph2ps"))
+    }
+
+    #[convert(x86::CvtPackedOddIndexedToF32Op)]
+    fn cvt_odd_to_f32<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], opts: LlvmOptions, _: x86::CvtPackedOddIndexedToF32Op<'a>) -> bool {
+        Self::from_buffer(cr, op, operands, opts, ("vcvtneobf162ps", "vcvtneoph2ps"))
+    }
+
+    #[convert(x86::TileZeroOp)]
+    fn tile_zero<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: LlvmOptions, _: x86::TileZeroOp<'a>) -> bool {
+        if Cr::one_to_one(operands).is_none() {
+            return false;
+        }
+        let t = Self::result(cr, op);
+        let Some(sizes) = Self::tile_sizes(cr, &t) else { return false };
+        Self::intrinsic_call(cr, op, "llvm.x86.tilezero.internal", Vec::from(sizes))
+    }
+
+    #[convert(x86::TileLoadOp)]
+    fn tile_load<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], opts: LlvmOptions, _: x86::TileLoadOp<'a>) -> bool {
+        let Some(ops) = Cr::one_to_one(operands) else { return false };
+        let Some(args) = Self::transfer(cr, op, &ops, opts, false) else { return false };
+        Self::intrinsic_call(cr, op, "llvm.x86.tileloadd64.internal", args)
+    }
+
+    #[convert(x86::TileStoreOp)]
+    fn tile_store<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], opts: LlvmOptions, _: x86::TileStoreOp<'a>) -> bool {
+        let Some(ops) = Cr::one_to_one(operands) else { return false };
+        let Some(args) = Self::transfer(cr, op, &ops, opts, true) else { return false };
+        Self::intrinsic_call(cr, op, "llvm.x86.tilestored64.internal", args)
+    }
+
+    #[convert(x86::TileMulFOp)]
+    fn tile_mulf<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: LlvmOptions, _: x86::TileMulFOp<'a>) -> bool {
+        let elem = |i: usize| Self::with_tile(&Self::operand(cr, op, i), |t| match t.element_type() {
+            Type::Float(k) => Some(*k),
+            _ => None,
+        });
+        let (Some(lhs), Some(rhs)) = (elem(0), elem(1)) else { return false };
+        let fp8 = |k: FloatKind| if k == FloatKind::F8E4M3FN { "b" } else { "h" };
+        let kind = match lhs {
+            FloatKind::F16 => String::from("fp16"),
+            FloatKind::BF16 => String::from("bf16"),
+            FloatKind::F8E4M3FN | FloatKind::F8E5M2 if lhs == rhs => format!("{}f8", fp8(lhs)),
+            FloatKind::F8E4M3FN | FloatKind::F8E5M2 => format!("{}{}f8", fp8(lhs), fp8(rhs)),
+            _ => String::new(),
+        };
+        Self::tile_mul(cr, op, operands, &format!("llvm.x86.tdp{kind}ps.internal"))
+    }
+
+    #[convert(x86::TileMulIOp)]
+    fn tile_muli<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: LlvmOptions, mul: x86::TileMulIOp<'a>) -> bool {
+        let su = |zext: bool| if zext { "u" } else { "s" };
+        Self::tile_mul(cr, op, operands, &format!("llvm.x86.tdpb{}{}d.internal", su(mul.is_zext_lhs), su(mul.is_zext_rhs)))
     }
 }
 
 impl X86ToLlvm {
-    fn intrinsic_call(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], opts: LlvmOptions) -> bool {
+    /// The intrinsic `name` called with the op's operands as they are
+    fn plain(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], name: Option<String>) -> bool {
+        let (Some(ops), Some(name)) = (Cr::one_to_one(operands), name) else { return false };
+        Self::intrinsic_call(cr, op, &name, ops)
+    }
+
+    /// An op reading a memref (its operand) into packed f32: `names` is the intrinsic stem for
+    /// bf16 and for f16 elements, the result's bit count completing the name
+    fn from_buffer(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], opts: LlvmOptions, names: (&str, &str)) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
-        let Some(name) = Self::intrinsic(cr, op) else { return false };
-        let Some(args) = Self::operands(cr, op, ops, opts) else { return false };
+        let (src, res) = (Self::operand(cr, op, 0), Self::result(cr, op));
+        let Some(bits) = Self::bits(&res) else { return false };
+        let name = format!("llvm.x86.{}{bits}", Self::half(&src, names.0, names.1));
+        let Type::Shaped(s) = src else { return false };
+        let Some(ptr) = MemrefToLlvm::buffer_ptr(cr, opts, &s, ops[0]) else { return false };
+        Self::intrinsic_call(cr, op, &name, vec![ptr])
+    }
+
+    /// An AMX tile multiply: the tile shapes go first
+    fn tile_mul(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], name: &str) -> bool {
+        let Some(ops) = Cr::one_to_one(operands) else { return false };
+        let (lt, rt) = (Self::operand(cr, op, 0), Self::operand(cr, op, 1));
+        let (Some(a), Some(b)) = (Self::tile_sizes(cr, &lt), Self::tile_sizes(cr, &rt)) else { return false };
+        Self::intrinsic_call(cr, op, name, vec![a[0], b[1], a[1], ops[2], ops[0], ops[1]])
+    }
+
+    fn intrinsic_call(cr: &mut Cr<'_, '_, '_>, op: OpId, name: &str, args: Vec<ValueId>) -> bool {
         if !args.iter().all(|v| LlvmType::compatible(&cr.rw.body[*v].ty)) {
             return false;
         }
@@ -206,12 +288,16 @@ impl X86ToLlvm {
             [t] => Some(t.clone()),
             ts => Some(LlvmType::literal(ts.to_vec())),
         };
-        let attrs = cr.rw.body[op].all_attrs();
-        let mut data = OpData::build("llvm.call_intrinsic").operands(&args).with("intrin", Attribute::str(&name)).segments(&[args.len(), 0]);
-        for a in attrs.into_iter().filter(|a| a.name != "operandSegmentSizes") {
-            data.attributes.push(a);
-        }
-        let call = cr.rw.create(data, packed.as_slice());
+        let attrs = cr.rw.body[op].all_attrs().into_iter().filter(|a| a.name != "operandSegmentSizes").collect();
+        let call = cr.rw.emit(llvm::CallIntrinsicOp {
+            args_ty: cr.rw.body.types(&args),
+            args,
+            intrin: Attribute::str(name),
+            op_bundle_sizes: Attribute::dense_i32::<i32>(&[]),
+            results: packed.into_iter().collect(),
+            attrs,
+            ..Default::default()
+        });
         if results.len() <= 1 {
             let rs = cr.rw.body[call].results.clone();
             cr.replace_values(op, &rs);

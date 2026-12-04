@@ -1,14 +1,17 @@
 use alloc::format;
+use crate::{LlvmAttrs, LlvmTarget};
 use alloc::vec;
 use alloc::vec::Vec;
+use mlirformat::gpu;
 
 use mlirformat::llvm_types::LlvmType;
 use mlirformat::{Attribute, FloatKind, Signedness, Type};
 
 use super::wmma_nvvm_gen as tables;
 use crate::patterns;
-use crate::{ConversionRewriter, LlvmOptions, MemrefToLlvm, OpData, OpId, TypeConverter, ValueId};
+use crate::{ConversionRewriter, LlvmOptions, MemrefToLlvm, OpId, TypeConverter, ValueId};
 use crate::prelude::*;
+use mlirformat::{llvm, nvvm};
 
 type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
 
@@ -198,13 +201,6 @@ impl WmmaToNvvm {
         MmaMatrix::try_from(&cr.rw.body[v].ty).ok()
     }
 
-    fn attrs<'a>(mut d: OpData<'a>, m: i64, n: i64, k: i64) -> OpData<'a> {
-        for (name, v) in [("m", m), ("n", n), ("k", k)] {
-            d.set(name, Attribute::i32(v));
-        }
-        d
-    }
-
     fn layout<'a>(l: MmaLayout) -> Attribute<'a> {
         Attribute::dialect_with("nvvm.mma_layout", l.name())
     }
@@ -213,23 +209,22 @@ impl WmmaToNvvm {
         Attribute::dialect_with("nvvm.mma_type", t.name())
     }
 
-    fn ptr_and_stride(cr: &mut Cr<'_, '_, '_>, op: OpId, memref: usize, desc: ValueId, indices: &[ValueId], o: LlvmOptions) -> Option<(ValueId, ValueId)> {
+    fn ptr_and_stride<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, memref: usize, desc: ValueId, indices: &[ValueId], lead: Attribute<'a>, o: LlvmOptions) -> Option<(ValueId, ValueId)> {
         let mt = cr.rw.body[cr.rw.body[op].operands()[memref]].ty.clone();
         let mlirformat::Type::Shaped(s) = &mt else { return None };
         let s = s.clone();
-        let lead = cr.rw.body[op].get("leadDimension")?.clone();
         cr.rw.set_before(op);
         let ptr = MemrefToLlvm::strided_ptr(cr, o, &s, desc, indices, 0)?;
         let stride = cr.llvm_constant(lead, Type::int(32));
         Some((ptr, stride))
     }
 
-    #[convert("gpu.subgroup_mma_load_matrix")]
-    fn load(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], o: LlvmOptions) -> bool {
+    #[convert(gpu::SubgroupMmaLoadMatrixOp)]
+    fn load<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: LlvmOptions, load: gpu::SubgroupMmaLoadMatrixOp<'a>) -> bool {
         if !Self::llvm_operands(cr, operands) {
             return false;
         }
-        let layout = MmaLayout::of(cr.rw.body[op].get("transpose").is_some());
+        let layout = MmaLayout::of(load.transpose);
         let Some(ret) = Self::matrix(cr, cr.rw.body[op].results[0]) else { return false };
         let Some(el) = ret.mma_type() else { return false };
         let (m, n, k) = match ret.frag {
@@ -242,19 +237,32 @@ impl WmmaToNvvm {
         }
         let Some(res) = ret.llvm() else { return false };
         let indices: Vec<ValueId> = operands[1..].iter().flatten().copied().collect();
-        let Some((ptr, stride)) = Self::ptr_and_stride(cr, op, 0, operands[0][0], &indices, o) else { return false };
-        let data = Self::attrs(OpData::build("nvvm.wmma.load").operands(&[ptr, stride]), m, n, k).with("layout", Self::layout(layout)).with("eltype", Self::mma_type(el)).with("frag", Attribute::dialect_with("nvvm.mma_frag", ret.frag.name()));
-        cr.replace_new(op, data, &[res]);
+        let Some((ptr, stride)) = Self::ptr_and_stride(cr, op, 0, operands[0][0], &indices, load.lead_dimension, o) else { return false };
+        let (ptr_ty, stride_ty) = (cr.rw.body[ptr].ty.clone(), cr.rw.body[stride].ty.clone());
+        cr.replace_by(op, nvvm::WMMALoadOp {
+            ptr,
+            stride,
+            m: Attribute::i32(m),
+            n: Attribute::i32(n),
+            k: Attribute::i32(k),
+            layout: Self::layout(layout),
+            eltype: Self::mma_type(el),
+            frag: Attribute::dialect_with("nvvm.mma_frag", ret.frag.name()),
+            ptr_ty,
+            stride_ty,
+            res,
+            ..Default::default()
+        });
         true
     }
 
-    #[convert("gpu.subgroup_mma_store_matrix")]
-    fn store(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], o: LlvmOptions) -> bool {
+    #[convert(gpu::SubgroupMmaStoreMatrixOp)]
+    fn store<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: LlvmOptions, store: gpu::SubgroupMmaStoreMatrixOp<'a>) -> bool {
         if !Self::llvm_operands(cr, operands) {
             return false;
         }
         let Some(src) = Self::matrix(cr, cr.rw.body[op].operands()[0]) else { return false };
-        let layout = MmaLayout::of(cr.rw.body[op].get("transpose").is_some());
+        let layout = MmaLayout::of(store.transpose);
         let Some(el) = src.mma_type() else { return false };
         let (m, n) = (src.rows, src.cols);
         let k = infer(&tables::STORE_INFER_K, m, n, el);
@@ -264,26 +272,38 @@ impl WmmaToNvvm {
         let value = operands[0][0];
         let Ok(LlvmType::Struct { body: Some(fields), .. }) = LlvmType::try_from(&cr.rw.body[value].ty) else { return false };
         cr.rw.set_before(op);
-        let mut args: Vec<ValueId> = (0..fields.len()).map(|i| cr.extract(value, &[i as i64])).collect();
+        let args: Vec<ValueId> = (0..fields.len()).map(|i| cr.extract(value, &[i as i64])).collect();
         let indices: Vec<ValueId> = operands[2..].iter().flatten().copied().collect();
-        let Some((ptr, stride)) = Self::ptr_and_stride(cr, op, 1, operands[1][0], &indices, o) else { return false };
-        args.insert(0, ptr);
-        args.push(stride);
-        let data = Self::attrs(OpData::build("nvvm.wmma.store").operands(&args), m, n, k).with("layout", Self::layout(layout)).with("eltype", Self::mma_type(el));
-        cr.replace_new(op, data, &[]);
+        let Some((ptr, stride)) = Self::ptr_and_stride(cr, op, 1, operands[1][0], &indices, store.lead_dimension, o) else { return false };
+        let (ptr_ty, stride_ty) = (cr.rw.body[ptr].ty.clone(), cr.rw.body[stride].ty.clone());
+        let args_ty = args.iter().map(|&a| cr.rw.body[a].ty.clone()).collect();
+        cr.replace_by(op, nvvm::WMMAStoreOp {
+            ptr,
+            args,
+            stride,
+            m: Attribute::i32(m),
+            n: Attribute::i32(n),
+            k: Attribute::i32(k),
+            layout: Self::layout(layout),
+            eltype: Self::mma_type(el),
+            ptr_ty,
+            args_ty,
+            stride_ty,
+            ..Default::default()
+        });
         true
     }
 
-    #[convert("gpu.subgroup_mma_compute")]
-    fn compute(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: LlvmOptions) -> bool {
+    #[convert(gpu::SubgroupMmaComputeOp)]
+    fn compute<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: LlvmOptions, compute: gpu::SubgroupMmaComputeOp<'a>) -> bool {
         if !Self::llvm_operands(cr, operands) {
             return false;
         }
         let ops = cr.rw.body[op].operands().clone();
         let (Some(a), Some(b), Some(c)) = (Self::matrix(cr, ops[0]), Self::matrix(cr, ops[1]), Self::matrix(cr, ops[2])) else { return false };
         let (m, n, k) = (c.rows, c.cols, a.cols);
-        let la = MmaLayout::of(cr.rw.body[op].get("a_transpose").is_some());
-        let lb = MmaLayout::of(cr.rw.body[op].get("b_transpose").is_some());
+        let la = MmaLayout::of(compute.a_transpose);
+        let lb = MmaLayout::of(compute.b_transpose);
         let (Some(src), Some(dst)) = (a.mma_type(), c.mma_type()) else { return false };
         if !tables::MMA.contains(&(la, lb, m, n, k, src, dst)) || b.mma_type() != Some(src) {
             return false;
@@ -297,13 +317,25 @@ impl WmmaToNvvm {
             }
         }
         let rt = cr.rw.body[operands[2][0]].ty.clone();
-        let data = Self::attrs(OpData::build("nvvm.wmma.mma").operands(&unpacked), m, n, k).with("layoutA", Self::layout(la)).with("layoutB", Self::layout(lb)).with("eltypeA", Self::mma_type(src)).with("eltypeB", Self::mma_type(dst));
-        cr.replace_new(op, data, &[rt]);
+        let args_ty = unpacked.iter().map(|&a| cr.rw.body[a].ty.clone()).collect();
+        cr.replace_by(op, nvvm::WMMAMmaOp {
+            args: unpacked,
+            m: Attribute::i32(m),
+            n: Attribute::i32(n),
+            k: Attribute::i32(k),
+            layout_a: Self::layout(la),
+            layout_b: Self::layout(lb),
+            eltype_a: Self::mma_type(src),
+            eltype_b: Self::mma_type(dst),
+            args_ty,
+            res: rt,
+            ..Default::default()
+        });
         true
     }
 
-    #[convert("gpu.subgroup_mma_constant_matrix")]
-    fn constant(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: LlvmOptions) -> bool {
+    #[convert(gpu::SubgroupMmaConstantMatrixOp)]
+    fn constant<'a>(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: LlvmOptions, _: gpu::SubgroupMmaConstantMatrixOp<'a>) -> bool {
         if !Self::llvm_operands(cr, operands) {
             return false;
         }
@@ -320,7 +352,7 @@ impl WmmaToNvvm {
             let mut vec_cst = cr.poison(vt.clone());
             for i in 0..lanes {
                 let idx = cr.llvm_constant(Attribute::i32(i), Type::int(32));
-                vec_cst = cr.build(OpData::build("llvm.insertelement").operands(&[vec_cst, cst, idx]), vt.clone());
+                vec_cst = cr.emit(llvm::InsertElementOp { vector: vec_cst, value: cst, position: idx, value_ty: cr.ty(cst), position_ty: cr.ty(idx), res: vt.clone(), ..Default::default() });
             }
             cst = vec_cst;
         }
@@ -338,36 +370,36 @@ impl WmmaToNvvm {
             Type::Shaped(s) => Type::vector(&s.dims().unwrap_or_default(), &[], Type::int(1)).owned(),
             _ => Type::int(1),
         };
-        let fcmp = |cr: &mut Cr<'_, '_, '_>, pred: i64, i1: &Type<'_>| cr.build(OpData::build("llvm.fcmp").operands(&[a, b]).with("predicate", Attribute::i64(pred)).with("fastmathFlags", Attribute::dialect("llvm.fastmath", "<none>")), i1.clone().owned());
+        let fcmp = |cr: &mut Cr<'_, '_, '_>, pred: i64, i1: &Type<'_>| cr.emit(llvm::FCmpOp { lhs: a, rhs: b, predicate: llvm::FCmpPredicate::try_from((pred) as i64).expect("case"), fastmath_flags: Some(Attribute::dialect("llvm.fastmath", "<none>")), lhs_ty: cr.ty(a), res: i1.clone().owned(), ..Default::default() });
         let cmp = fcmp(cr, if min { 4 } else { 2 }, &i1);
-        let sel = cr.build(OpData::build("llvm.select").operands(&[cmp, a, b]), ty.clone());
+        let sel = cr.emit(llvm::SelectOp { condition: cmp, true_value: a, false_value: b, condition_ty: cr.ty(cmp), res: ty.clone(), ..Default::default() });
         let nan_c = fcmp(cr, 14, &i1);
         let elem = ty.element_type().clone();
         let Type::Float(k) = elem else { return sel };
         let nan = mlirformat::ApFloat::nan(k);
         let value: Attribute<'_> = mlirformat::Const::scalar(mlirformat::Scalar::Float(nan), Type::Float(k)).into();
         let n = cr.llvm_constant(value, ty.clone());
-        cr.build(OpData::build("llvm.select").operands(&[nan_c, n, sel]), ty)
+        cr.emit(llvm::SelectOp { condition: nan_c, true_value: n, false_value: sel, condition_ty: cr.ty(nan_c), res: ty, ..Default::default() })
     }
 
     fn scalar<'a>(cr: &mut Cr<'_, 'a, '_>, kind: Elementwise, ops: &[ValueId]) -> ValueId {
         let ty = cr.rw.body[ops[0]].ty.clone();
-        let bin = |cr: &mut Cr<'_, 'a, '_>, name: &str| cr.build(OpData::build(name).operands(ops).with("fastmathFlags", Attribute::dialect("llvm.fastmath", "<none>")), ty.clone());
+        let bin = |cr: &mut Cr<'_, 'a, '_>, to: LlvmTarget<'a>| cr.llvm_op(to, ops, ty.clone(), &LlvmAttrs { fastmath: Some(Attribute::dialect("llvm.fastmath", "<none>")), ..LlvmAttrs::default() });
         match kind {
-            Elementwise::AddF => bin(cr, "llvm.fadd"),
-            Elementwise::MulF => bin(cr, "llvm.fmul"),
-            Elementwise::DivF => bin(cr, "llvm.fdiv"),
+            Elementwise::AddF => bin(cr, crate::map_target!(mlirformat::llvm::FAddOp)),
+            Elementwise::MulF => bin(cr, crate::map_target!(mlirformat::llvm::FMulOp)),
+            Elementwise::DivF => bin(cr, crate::map_target!(mlirformat::llvm::FDivOp)),
             Elementwise::MaxF => Self::min_max(cr, ops[0], ops[1], false),
             Elementwise::MinF => Self::min_max(cr, ops[0], ops[1], true),
         }
     }
 
-    #[convert("gpu.subgroup_mma_elementwise")]
-    fn elementwise(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: LlvmOptions) -> bool {
+    #[convert(gpu::SubgroupMmaElementwiseOp)]
+    fn elementwise<'a>(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: LlvmOptions, elementwise: gpu::SubgroupMmaElementwiseOp<'a>) -> bool {
         if !Self::llvm_operands(cr, operands) {
             return false;
         }
-        let Some(kind) = cr.rw.body[op].get("opType").and_then(|a| Elementwise::try_from(&a).ok()) else { return false };
+        let Ok(kind) = Elementwise::try_from(&elementwise.op_type) else { return false };
         let Some(dest) = Self::matrix(cr, cr.rw.body[op].results[0]).and_then(|m| m.llvm()) else { return false };
         let ops: Vec<ValueId> = operands.iter().flatten().copied().collect();
         cr.rw.set_before(op);

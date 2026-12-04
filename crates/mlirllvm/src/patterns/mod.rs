@@ -1,3 +1,9 @@
+mod async_structural;
+pub use async_structural::AsyncStructural;
+#[cfg(all(feature = "dialect.func", feature = "dialect.arith"))]
+mod async_to_llvm;
+#[cfg(all(feature = "dialect.func", feature = "dialect.arith"))]
+pub use async_to_llvm::{AsyncRuntimeStorage, AsyncToLlvm};
 #[cfg(feature = "dialect.nvgpu")]
 mod nvgpu;
 #[cfg(feature = "dialect.nvvm")]
@@ -66,3 +72,7 @@ pub use x86::*;
 mod xegpu;
 #[cfg(feature = "dialect.xegpu")]
 pub use xegpu::*;
+#[cfg(feature = "target.spirv")]
+mod spirv;
+#[cfg(feature = "target.spirv")]
+pub use spirv::*;

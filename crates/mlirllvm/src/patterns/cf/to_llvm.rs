@@ -1,12 +1,12 @@
-use alloc::vec;
 use alloc::vec::Vec;
 use core::sync::atomic::AtomicU32;
+use mlirformat::{cf, llvm};
 
 use crate::patterns;
 use mlirformat::Attribute;
 
 use crate::unescape;
-use crate::{BlockId, ConversionRewriter, OpData, OpId, ValueId};
+use crate::{BlockId, ConversionRewriter, OpId, ValueId};
 use mlirformat::llvm_types::LlvmType;
 use crate::prelude::*;
 
@@ -31,50 +31,53 @@ impl CfToLlvm {
         operands.iter().flatten().copied().collect()
     }
 
-    #[convert("cf.br")]
-    fn br(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
+    #[convert(cf::Br)]
+    fn br<'a>(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: cf::Br<'a>) -> bool {
         let flat = Self::flatten(operands);
         let types = cr.rw.body.types(&flat);
         let dest = cr.rw.body[op].successors()[0];
         let Some(dest) = Self::converted_block(cr, dest, &types) else { return false };
-        let attrs = cr.all_attrs(op);
-        let mut data = OpData::build("llvm.br").operands(&flat).successors(&[dest]);
-        for a in attrs {
-            data.set(&a.name, a.value.unwrap_or(Attribute::Unit));
-        }
-        cr.replace_new(op, data, &[]);
+        let br = llvm::BrOp { dest_operands: flat, dest_operands_ty: types, dest, attrs: cr.rw.body.discardable(op), ..Default::default() };
+        cr.replace_by(op, br);
         true
     }
 
-    #[convert("cf.cond_br")]
-    fn cond_br(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
+    #[convert(cf::CondBr)]
+    fn cond_br<'a>(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], cond_br: cf::CondBr<'a>) -> bool {
         let b = &*cr.rw.body;
         let (tr, fr) = (b.successor_operands(op, 0).expect("cond_br"), b.successor_operands(op, 1).expect("cond_br"));
         let (t, f) = (Self::flatten(&operands[tr]), Self::flatten(&operands[fr]));
         let [cond] = operands[0][..] else { return false };
-        let weights = b[op].get("branch_weights");
         let discardable = b.discardable(op);
         let (tt, ft) = (cr.rw.body.types(&t), cr.rw.body.types(&f));
         let td = cr.rw.body[op].successors()[0];
         let Some(td) = Self::converted_block(cr, td, &tt) else { return false };
         let fd = cr.rw.body[op].successors()[1];
         let Some(fd) = Self::converted_block(cr, fd, &ft) else { return false };
-        let mut data = OpData::build("llvm.cond_br").operands(&[&[cond][..], &t, &f].concat()).successors(&[td, fd]).segments(&[1, t.len(), f.len()]).attrs(discardable);
-        if let Some(w) = weights {
-            data = data.with("branch_weights", w);
-        }
-        cr.replace_new(op, data, &[]);
+        let br = llvm::CondBrOp {
+            condition: cond,
+            true_dest_operands: t,
+            false_dest_operands: f,
+            branch_weights: cond_br.branch_weights.map(|w| Attribute::dense_i32(&w)),
+            true_dest: td,
+            false_dest: fd,
+            condition_ty: mlirformat::Type::int(1),
+            true_dest_operands_ty: tt,
+            false_dest_operands_ty: ft,
+            attrs: discardable,
+            ..Default::default()
+        };
+        cr.replace_by(op, br);
         true
     }
 
-    #[convert("cf.switch")]
-    fn switch(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
+    #[convert(cf::Switch)]
+    fn switch<'a>(cr: &mut ConversionRewriter<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], switch: cf::Switch<'a>) -> bool {
         let Some(ops) = ConversionRewriter::one_to_one(operands) else { return false };
         let b = &*cr.rw.body;
         let n = b[op].successors().len();
         let ranges: Vec<_> = (0..n).map(|i| b.successor_operands(op, i).expect("switch")).collect();
         let groups: Vec<Vec<ValueId>> = ranges.iter().map(|r| ops[r.clone()].to_vec()).collect();
-        let case_values = b[op].get("case_values");
         let mut dests = Vec::new();
         for (i, g) in groups.iter().enumerate() {
             let s = cr.rw.body[op].successors()[i];
@@ -82,30 +85,31 @@ impl CfToLlvm {
             let Some(d) = Self::converted_block(cr, s, &types) else { return false };
             dests.push(d);
         }
-        let mut all = vec![ops[0]];
-        all.extend(&groups[0]);
-        let mut segs = Vec::new();
-        for g in &groups[1..] {
-            all.extend(g);
-            segs.push(g.len());
-        }
-        let segments = Attribute::DenseArray { ty: mlirformat::Type::int(32), values: segs.iter().map(|s| mlirformat::Str::Owned(alloc::format!("{s}"))).collect() };
-        let mut data = OpData::build("llvm.switch").operands(&all).successors(&dests).segments(&[1, groups[0].len(), segs.iter().sum()]).with("case_operand_segments", segments);
-        if let Some(cv) = case_values {
-            data = data.with("case_values", cv);
-        }
-        cr.replace_new(op, data, &[]);
+        let segs: Vec<usize> = groups[1..].iter().map(Vec::len).collect();
+        let case_operands: Vec<ValueId> = groups[1..].concat();
+        let b = &*cr.rw.body;
+        let sw = llvm::SwitchOp {
+            value: ops[0],
+            value_ty: b[ops[0]].ty.clone(),
+            default_operands_ty: b.types(&groups[0]),
+            case_operands_ty: b.types(&case_operands),
+            default_operands: groups[0].clone(),
+            case_operands,
+            case_values: switch.case_values,
+            case_operand_segments: Attribute::dense_i32(&segs),
+            default_destination: dests[0],
+            case_destinations: dests[1..].to_vec(),
+            ..Default::default()
+        };
+        cr.replace_by(op, sw);
         true
     }
 
-    pub fn assert(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], counter: &AtomicU32) -> bool {
+    pub fn assert<'a>(cr: &mut ConversionRewriter<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], assert: &cf::Assert<'a>, counter: &AtomicU32) -> bool {
         let [arg] = operands[0][..] else { return false };
         let Some(module) = cr.module_of(op) else { return false };
         let loc = cr.rw.body[op].loc().clone();
-        let msg = match cr.rw.body[op].get("msg") {
-            Some(Attribute::Str { lit, .. }) => unescape(&lit),
-            _ => Vec::new(),
-        };
+        let msg = unescape(&assert.msg);
         let block = cr.rw.body[op].parent.expect("placed");
         let at = cr.rw.ip.and_then(|ip| ip.before).unwrap_or(op);
         let cont = cr.rw.split_block(block, at);
@@ -118,11 +122,9 @@ impl CfToLlvm {
             return false;
         }
         cr.llvm_call("abort", &[], &[]);
-        cr.rw.create(OpData::build("llvm.unreachable").located(loc.clone()), &[]);
+        cr.rw.emit(llvm::UnreachableOp { loc: loc.clone(), ..Default::default() });
         cr.rw.set_end(block);
-        let data = OpData::build("llvm.cond_br").operands(&[arg]).successors(&[cont, failure]).segments(&[1, 0, 0]).located(loc);
-        let n = cr.rw.create(data, &[]);
-        let _ = n;
+        cr.rw.emit(llvm::CondBrOp { condition: arg, true_dest: cont, false_dest: failure, condition_ty: mlirformat::Type::int(1), loc, ..Default::default() });
         cr.erase(op);
         true
     }
@@ -135,11 +137,12 @@ impl crate::ConversionPattern for AssertLowering<'_> {
         "AssertOpLowering"
     }
 
-    fn root(&self) -> Option<&str> {
-        Some("cf.assert")
+    fn root(&self) -> Option<core::any::TypeId> {
+        Some(mlirpass::op_key!(mlirformat::cf::Assert))
     }
 
     fn rewrite(&self, cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
-        CfToLlvm::assert(cr, op, operands, self.0)
+        let Some(assert) = cr.rw.body[op].typed::<cf::Assert>().cloned() else { return false };
+        CfToLlvm::assert(cr, op, operands, &assert, self.0)
     }
 }

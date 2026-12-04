@@ -114,7 +114,7 @@ impl Lowering for X86 {
             Kid::Amt(v) => s.constant(v).map(|_| View { op: Sd::Imm, vt: Some(Mvt::I8), kids: SmallVec::new() }),
             Kid::Cond(_) => Some(View { op: Sd::Timm, vt: Some(Mvt::I8), kids: SmallVec::new() }),
             Kid::Bb(_) => Some(View { op: Sd::Bb, vt: None, kids: SmallVec::new() }),
-            Kid::Const(_) => None,
+            Kid::Const(_) | Kid::Wide(_) => None,
         }
     }
 

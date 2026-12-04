@@ -34,3 +34,8 @@ pub use plugin::{Backend, Backends, Host, Plugin, Registry};
 pub use registry::{add_passes, passes};
 pub use targets::*;
 
+/// The interfaces of the crates below this one
+pub fn interfaces<'i>() -> Interfaces<'i> {
+    mlirllvm::interfaces()
+}
+

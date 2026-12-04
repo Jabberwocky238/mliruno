@@ -2,17 +2,21 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use mlirformat::llvm_types::LlvmType;
-use mlirformat::{Attribute, NamedAttr, Type};
+use mlirformat::{Attribute, Type};
 
-use crate::{ConversionRewriter, OpData, OpId, TypeConverter, ValueId};
+use super::{LlvmAttrs, LlvmTarget};
+use crate::{ConversionRewriter, OpId, TypeConverter, ValueId};
 use crate::prelude::*;
+use mlirformat::llvm;
 
 /// What the lowerings into llvm share: unrolling vectors, one-to-one rewrites, aggregates.
 pub trait LlvmPatterns<'a> {
     fn pack_results(tc: &TypeConverter<'_>, types: &[Type<'a>]) -> Option<Type<'a>>;
-    fn one_to_one_rewrite(&mut self, op: OpId, target: &str, operands: &[ValueId], attrs: &[NamedAttr<'a>]) -> bool;
+    /// `to` of `operands`, of type `ty`: its result
+    fn llvm_op(&mut self, to: LlvmTarget<'a>, operands: &[ValueId], ty: Type<'a>, attrs: &LlvmAttrs<'a>) -> ValueId;
+    fn one_to_one_rewrite(&mut self, op: OpId, to: LlvmTarget<'a>, operands: &[ValueId], attrs: &LlvmAttrs<'a>) -> bool;
     fn unroll_vectors(&mut self, op: OpId, operands: &[ValueId], make: impl FnMut(&mut Self, Type<'a>, &[ValueId]) -> ValueId) -> bool;
-    fn vector_one_to_one(&mut self, op: OpId, target: &str, operands: &[ValueId], attrs: &[NamedAttr<'a>]) -> bool;
+    fn vector_one_to_one(&mut self, op: OpId, to: LlvmTarget<'a>, operands: &[ValueId], attrs: &LlvmAttrs<'a>) -> bool;
     fn value_bits(t: &Type<'_>) -> u32;
     fn i32_const(&mut self, v: i64) -> ValueId;
     fn sized_leaf(t: &Type<'_>) -> bool;
@@ -35,20 +39,20 @@ impl<'a> LlvmPatterns<'a> for ConversionRewriter<'_, 'a, '_> {
         }
     }
 
-    fn one_to_one_rewrite(&mut self, op: OpId, target: &str, operands: &[ValueId], attrs: &[NamedAttr<'a>]) -> bool {
+    fn llvm_op(&mut self, to: LlvmTarget<'a>, operands: &[ValueId], ty: Type<'a>, attrs: &LlvmAttrs<'a>) -> ValueId {
+        let op = to.make(&self.rw.body, operands, ty, attrs);
+        self.emit_box(op)
+    }
+
+    fn one_to_one_rewrite(&mut self, op: OpId, to: LlvmTarget<'a>, operands: &[ValueId], attrs: &LlvmAttrs<'a>) -> bool {
         let Some(tc) = self.type_converter() else { return false };
         let types = self.rw.body.types(&self.rw.body[op].results.clone());
-        let mut data = OpData::build(target).operands(operands);
-        for a in attrs {
-            data.set(&a.name, a.value.clone().unwrap_or(Attribute::Unit));
-        }
         if types.is_empty() {
-            self.rw.create(data, &[]);
-            self.erase(op);
-            return true;
+            return false;
         }
         let Some(packed) = Self::pack_results(tc, &types) else { return false };
-        let n = self.build(data, packed);
+        let new = to.make(&self.rw.body, operands, packed, attrs);
+        let n = self.emit_box(new);
         if types.len() == 1 {
             self.replace_values(op, &[n]);
             return true;
@@ -86,20 +90,16 @@ impl<'a> LlvmPatterns<'a> for ConversionRewriter<'_, 'a, '_> {
         true
     }
 
-    fn vector_one_to_one(&mut self, op: OpId, target: &str, operands: &[ValueId], attrs: &[NamedAttr<'a>]) -> bool {
+    fn vector_one_to_one(&mut self, op: OpId, to: LlvmTarget<'a>, operands: &[ValueId], attrs: &LlvmAttrs<'a>) -> bool {
         if operands.is_empty() || !operands.iter().all(|v| LlvmType::compatible(&self.rw.body[*v].ty)) {
             return false;
         }
         if !matches!(LlvmType::try_from(&self.rw.body[operands[0]].ty), Ok(LlvmType::Array(..))) {
-            return self.one_to_one_rewrite(op, target, operands, attrs);
+            return self.one_to_one_rewrite(op, to, operands, attrs);
         }
-        let attrs = attrs.to_vec();
         self.unroll_vectors(op, operands, |cr, ty, pieces| {
-            let mut data = OpData::build(target).operands(pieces);
-            for a in &attrs {
-                data.set(&a.name, a.value.clone().unwrap_or(Attribute::Unit));
-            }
-            cr.build(data, ty)
+            let new = to.make(&cr.rw.body, pieces, ty, attrs);
+            cr.emit_box(new)
         })
     }
 
@@ -153,7 +153,7 @@ impl<'a> LlvmPatterns<'a> for ConversionRewriter<'_, 'a, '_> {
         }
         if let Some(fields) = Self::aggregate_fields(&st) {
             for (i, f) in fields.into_iter().enumerate() {
-                let e = self.build(OpData::build("llvm.extractvalue").operands(&[src]).with("position", Attribute::dense_i64(&[i as i64])), f);
+                let e = self.emit(llvm::ExtractValueOp { container: src, position: Attribute::dense_i64(&[i as i64]), container_ty: self.ty(src), res: f, ..Default::default() });
                 self.decompose_into(e, dst, out);
             }
             return;
@@ -164,15 +164,15 @@ impl<'a> LlvmPatterns<'a> for ConversionRewriter<'_, 'a, '_> {
         }
         let (sb, db) = (Self::value_bits(&st), Self::value_bits(dst));
         if sb == db {
-            out.push(self.build(OpData::build("llvm.bitcast").operands(&[src]), dst.clone()));
+            out.push(self.emit(llvm::BitcastOp { arg: src, arg_ty: self.ty(src), res: dst.clone(), ..Default::default() }));
             return;
         }
         if db > sb {
             let mut v = src;
             if st != Type::int(sb) {
-                v = self.build(OpData::build("llvm.bitcast").operands(&[v]), Type::int(sb));
+                v = self.emit(llvm::BitcastOp { arg: v, arg_ty: self.ty(v), res: Type::int(sb), ..Default::default() });
             }
-            out.push(self.build(OpData::build("llvm.zext").operands(&[v]), Type::int(db)));
+            out.push(self.emit(llvm::ZExtOp { arg: v, arg_ty: self.ty(v), res: Type::int(db), ..Default::default() }));
             return;
         }
         let n = i64::from(sb.div_ceil(db));
@@ -180,15 +180,15 @@ impl<'a> LlvmPatterns<'a> for ConversionRewriter<'_, 'a, '_> {
         let mut v = src;
         if rounded != sb {
             if st != Type::int(sb) {
-                v = self.build(OpData::build("llvm.bitcast").operands(&[v]), Type::int(sb));
+                v = self.emit(llvm::BitcastOp { arg: v, arg_ty: self.ty(v), res: Type::int(sb), ..Default::default() });
             }
-            v = self.build(OpData::build("llvm.zext").operands(&[v]), Type::int(rounded));
+            v = self.emit(llvm::ZExtOp { arg: v, arg_ty: self.ty(v), res: Type::int(rounded), ..Default::default() });
         }
         let vt = Type::vector(&[n], &[], dst.clone());
-        let v = self.build(OpData::build("llvm.bitcast").operands(&[v]), vt);
+        let v = self.emit(llvm::BitcastOp { arg: v, arg_ty: self.ty(v), res: vt, ..Default::default() });
         for i in 0..n {
             let idx = self.i32_const(i);
-            out.push(self.build(OpData::build("llvm.extractelement").operands(&[v, idx]), dst.clone()));
+            out.push(self.emit(llvm::ExtractElementOp { vector: v, position: idx, vector_ty: self.ty(v), position_ty: self.ty(idx), res: dst.clone(), ..Default::default() }));
         }
     }
 
@@ -202,7 +202,7 @@ impl<'a> LlvmPatterns<'a> for ConversionRewriter<'_, 'a, '_> {
             let mut r = self.poison(dst.clone());
             for (i, f) in fields.iter().enumerate() {
                 let v = self.compose_from(src, at, f);
-                r = self.build(OpData::build("llvm.insertvalue").operands(&[r, v]).with("position", Attribute::dense_i64(&[i as i64])), dst.clone());
+                r = self.emit(llvm::InsertValueOp { container: r, value: v, position: Attribute::dense_i64(&[i as i64]), value_ty: self.ty(v), res: dst.clone(), ..Default::default() });
             }
             return r;
         }
@@ -223,12 +223,12 @@ impl<'a> LlvmPatterns<'a> for ConversionRewriter<'_, 'a, '_> {
             let mut r = front;
             if db < sb {
                 if ft != Type::int(sb) {
-                    r = self.build(OpData::build("llvm.bitcast").operands(&[r]), Type::int(sb));
+                    r = self.emit(llvm::BitcastOp { arg: r, arg_ty: self.ty(r), res: Type::int(sb), ..Default::default() });
                 }
-                r = self.build(OpData::build("llvm.trunc").operands(&[r]), Type::int(db));
+                r = self.emit(llvm::TruncOp { arg: r, arg_ty: self.ty(r), res: Type::int(db), ..Default::default() });
             }
             if self.rw.body[r].ty != *dst {
-                r = self.build(OpData::build("llvm.bitcast").operands(&[r]), dst.clone());
+                r = self.emit(llvm::BitcastOp { arg: r, arg_ty: self.ty(r), res: dst.clone(), ..Default::default() });
             }
             return r;
         }
@@ -239,23 +239,23 @@ impl<'a> LlvmPatterns<'a> for ConversionRewriter<'_, 'a, '_> {
         let mut r = self.poison(vt.clone());
         for i in 0..n {
             let idx = self.i32_const(i);
-            r = self.build(OpData::build("llvm.insertelement").operands(&[r, src[*at], idx]), vt.clone());
+            r = { let v1 = src[*at]; self.emit(llvm::InsertElementOp { vector: r, value: v1, position: idx, value_ty: self.ty(v1), position_ty: self.ty(idx), res: vt.clone(), ..Default::default() }) };
             *at += 1;
         }
         if rounded != db {
-            r = self.build(OpData::build("llvm.bitcast").operands(&[r]), Type::int(rounded));
-            r = self.build(OpData::build("llvm.trunc").operands(&[r]), Type::int(db));
+            r = self.emit(llvm::BitcastOp { arg: r, arg_ty: self.ty(r), res: Type::int(rounded), ..Default::default() });
+            r = self.emit(llvm::TruncOp { arg: r, arg_ty: self.ty(r), res: Type::int(db), ..Default::default() });
             if Type::int(db) != *dst {
-                r = self.build(OpData::build("llvm.bitcast").operands(&[r]), dst.clone());
+                r = self.emit(llvm::BitcastOp { arg: r, arg_ty: self.ty(r), res: dst.clone(), ..Default::default() });
             }
         } else if vt != *dst {
-            r = self.build(OpData::build("llvm.bitcast").operands(&[r]), dst.clone());
+            r = self.emit(llvm::BitcastOp { arg: r, arg_ty: self.ty(r), res: dst.clone(), ..Default::default() });
         }
         r
     }
 }
 
-/// What a `#[map(From => "llvm.op", via = map_to_llvm(..))]` does on its way: the checks and
+/// What a `#[map(From => llvm::Op, via = map_to_llvm(..))]` does on its way: the checks and
 /// attribute rewrites a one-to-one lowering into llvm needs.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct MapFlags(u8);
@@ -286,8 +286,8 @@ impl core::ops::BitOr for MapFlags {
     }
 }
 
-/// `op` as the llvm op `target`, one to one (unrolled over vectors unless [`MapFlags::SCALAR`])
-pub fn map_to_llvm(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], target: &str, flags: MapFlags) -> bool {
+/// `op` as the llvm op `to`, one to one (unrolled over vectors unless [`MapFlags::SCALAR`])
+pub fn map_to_llvm<'a>(cr: &mut ConversionRewriter<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], to: LlvmTarget<'a>, flags: MapFlags) -> bool {
     if flags.has(MapFlags::UNCONSTRAINED) && cr.rw.body[op].get("roundingmode").is_some() {
         return false;
     }
@@ -295,12 +295,13 @@ pub fn map_to_llvm(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: 
         return false;
     }
     let Some(ops) = ConversionRewriter::one_to_one(operands) else { return false };
-    let mut attrs = cr.all_attrs(op);
-    if flags.has(MapFlags::FASTMATH) {
-        ConversionRewriter::fastmath_to_llvm(&mut attrs);
-    }
-    if flags.has(MapFlags::OVERFLOW) {
-        ConversionRewriter::overflow_to_llvm(&mut attrs);
-    }
-    if flags.has(MapFlags::SCALAR) { cr.one_to_one_rewrite(op, target, &ops, &attrs) } else { cr.vector_one_to_one(op, target, &ops, &attrs) }
+    let o = &cr.rw.body[op];
+    let attrs = LlvmAttrs {
+        fastmath: flags.has(MapFlags::FASTMATH).then(|| super::llvm_fastmath(o.get("fastmath").as_ref())),
+        overflow: flags.has(MapFlags::OVERFLOW).then(|| super::llvm_overflow(o.get("overflowFlags").as_ref())),
+        exact: o.has_flag("isExact"),
+        value: o.get("value"),
+        ..LlvmAttrs::default()
+    };
+    if flags.has(MapFlags::SCALAR) { cr.one_to_one_rewrite(op, to, &ops, &attrs) } else { cr.vector_one_to_one(op, to, &ops, &attrs) }
 }

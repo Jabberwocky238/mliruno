@@ -1,15 +1,17 @@
 use alloc::format;
-use alloc::string::String;
+use crate::{LlvmAttrs, LlvmTarget};
 use alloc::vec;
 use alloc::vec::Vec;
+use mlirformat::memref;
 
 use crate::patterns;
 use mlirformat::{Attribute, Dim, Shaped, ShapedKind, Type};
 
-use crate::{BlockId, ConversionRewriter, LlvmConverter, LlvmOptions, MemrefLayout, OpData, OpId, ValueId};
+use crate::{BlockId, ConversionRewriter, LlvmConverter, LlvmOptions, MemrefLayout, OpId, ValueId};
 use mlirformat::interfaces::types::Visibility;
 use mlirformat::llvm_types::LlvmType;
 use crate::prelude::*;
+use mlirformat::llvm;
 
 pub struct MemrefToLlvm;
 
@@ -69,61 +71,72 @@ impl MemrefToLlvm {
         cr.index_const(&opts.index(), v)
     }
 
-    pub fn arith<'a>(cr: &mut Cr<'_, 'a, '_>, name: &str, a: ValueId, b: ValueId) -> ValueId {
+    /// `to` of `a` and `b`, of `a`'s type
+    pub fn arith<'a>(cr: &mut Cr<'_, 'a, '_>, to: LlvmTarget<'a>, a: ValueId, b: ValueId) -> ValueId {
         let ty = cr.rw.body[a].ty.clone();
-        cr.build(OpData::build(name).operands(&[a, b]), ty)
+        let op = to.make(&cr.rw.body, &[a, b], ty, &LlvmAttrs::default());
+        cr.emit_box(op)
     }
 
-    fn arith_flags<'a>(cr: &mut Cr<'_, 'a, '_>, name: &str, a: ValueId, b: ValueId, flags: i64) -> ValueId {
+    /// [`arith`](Self::arith) with the overflow flags `flags`
+    fn arith_flags<'a>(cr: &mut Cr<'_, 'a, '_>, to: LlvmTarget<'a>, a: ValueId, b: ValueId, flags: i64) -> ValueId {
         let ty = cr.rw.body[a].ty.clone();
-        cr.build(OpData::build(name).operands(&[a, b]).with("overflowFlags", Attribute::i32(flags)), ty)
+        let op = to.make(&cr.rw.body, &[a, b], ty, &LlvmAttrs { overflow: Some(Attribute::i32(flags)), ..LlvmAttrs::default() });
+        cr.emit_box(op)
     }
 
     pub fn gep<'a>(cr: &mut Cr<'_, 'a, '_>, res: Type<'a>, elem: Type<'a>, base: ValueId, idx: &[Gep], flags: i64) -> ValueId {
-        let mut operands = vec![base];
+        let mut dynamic = Vec::new();
         let mut raw = Vec::new();
         for i in idx {
             match *i {
                 Gep::C(c) => raw.push(c),
                 Gep::V(v) => {
-                    operands.push(v);
+                    dynamic.push(v);
                     raw.push(GEP_DYNAMIC);
                 }
             }
         }
-        let raw = Attribute::DenseArray { ty: Type::int(32), values: raw.into_iter().map(|r| format!("{r}").into()).collect() };
-        let data = OpData::build("llvm.getelementptr").operands(&operands).with("elem_type", Attribute::Type(elem)).with("rawConstantIndices", raw).with("noWrapFlags", Attribute::i32(flags));
-        cr.build(data, res)
+        cr.emit(llvm::GEPOp {
+            base,
+            base_ty: cr.ty(base),
+            dynamic_indices_ty: cr.rw.body.types(&dynamic),
+            dynamic_indices: dynamic,
+            raw_constant_indices: Attribute::dense_i32(&raw),
+            elem_type: Attribute::Type(elem),
+            no_wrap_flags: Some(Attribute::i32(flags)),
+            res,
+            ..Default::default()
+        })
     }
 
     pub fn load<'a>(cr: &mut Cr<'_, 'a, '_>, ty: Type<'a>, ptr: ValueId) -> ValueId {
-        cr.build(OpData::build("llvm.load").operands(&[ptr]), ty)
+        cr.emit(llvm::LoadOp { addr: ptr, addr_ty: cr.ty(ptr), res: ty, ..Default::default() })
     }
 
     pub fn store<'a>(cr: &mut Cr<'_, 'a, '_>, v: ValueId, ptr: ValueId) {
-        cr.rw.create(OpData::build("llvm.store").operands(&[v, ptr]), &[]);
+        cr.rw.emit(llvm::StoreOp { value: v, addr: ptr, value_ty: cr.rw.body[v].ty.clone(), addr_ty: cr.rw.body[ptr].ty.clone(), ..Default::default() });
     }
 
     pub fn alloca<'a>(cr: &mut Cr<'_, 'a, '_>, res: Type<'a>, elem: Type<'a>, n: ValueId, align: i64) -> ValueId {
-        let mut d = OpData::build("llvm.alloca").operands(&[n]).with("elem_type", Attribute::Type(elem));
-        if align != 0 {
-            d.set("alignment", Attribute::i64(align));
-        }
-        cr.build(d, res)
+        let alignment = (align != 0).then(|| Attribute::i64(align));
+        cr.emit(llvm::AllocaOp { array_size: n, alignment, elem_type: Attribute::Type(elem), array_size_ty: cr.ty(n), res, ..Default::default() })
     }
 
-    fn cast<'a>(cr: &mut Cr<'_, 'a, '_>, name: &str, v: ValueId, ty: Type<'a>) -> ValueId {
-        cr.build(OpData::build(name).operands(&[v]), ty)
+    /// `to` of `v`, of type `ty`
+    fn cast<'a>(cr: &mut Cr<'_, 'a, '_>, to: LlvmTarget<'a>, v: ValueId, ty: Type<'a>) -> ValueId {
+        let op = to.make(&cr.rw.body, &[v], ty, &LlvmAttrs::default());
+        cr.emit_box(op)
     }
 
     fn memcpy<'a>(cr: &mut Cr<'_, 'a, '_>, dst: ValueId, src: ValueId, len: ValueId) {
-        cr.rw.create(OpData::build("llvm.intr.memcpy").operands(&[dst, src, len]).with("isVolatile", Attribute::Bool(false)), &[]);
+        cr.rw.emit(llvm::MemcpyOp { dst, src, len, is_volatile: Attribute::Bool(false), dst_ty: cr.rw.body[dst].ty.clone(), src_ty: cr.rw.body[src].ty.clone(), len_ty: cr.rw.body[len].ty.clone(), ..Default::default() });
     }
 
     fn size_in_bytes<'a>(cr: &mut Cr<'_, 'a, '_>, opts: LlvmOptions, llvm: Type<'a>) -> ValueId {
-        let null = cr.build(OpData::build("llvm.mlir.zero"), LlvmType::ptr());
+        let null = cr.emit(llvm::ZeroOp { res: LlvmType::ptr(), ..Default::default() });
         let g = Self::gep(cr, LlvmType::ptr(), llvm, null, &[Gep::C(1)], 0);
-        Self::cast(cr, "llvm.ptrtoint", g, opts.index())
+        Self::cast(cr, crate::map_target!(mlirformat::llvm::PtrToIntOp), g, opts.index())
     }
 
     pub(crate) fn desc_sizes<'a>(cr: &mut Cr<'_, 'a, '_>, opts: LlvmOptions, s: &Shaped<'a>, dynamic: &[ValueId], bytes: bool) -> Option<(Vec<ValueId>, Vec<ValueId>, ValueId)> {
@@ -138,7 +151,7 @@ impl MemrefToLlvm {
         let mut running = Self::const_index(cr, opts, 1);
         let mut strides = vec![running; shape.len()];
         for i in (0..shape.len()).rev() {
-            strides[i] = if overflowed { cr.build(OpData::build("llvm.mlir.poison"), opts.index()) } else { running };
+            strides[i] = if overflowed { cr.emit(llvm::PoisonOp { res: opts.index(), ..Default::default() }) } else { running };
             let use_size = stride == 1;
             if shape[i] == Dim::DYNAMIC {
                 stride = Dim::DYNAMIC;
@@ -150,20 +163,20 @@ impl MemrefToLlvm {
                 }
             }
             running = if overflowed {
-                cr.build(OpData::build("llvm.mlir.poison"), opts.index())
+                cr.emit(llvm::PoisonOp { res: opts.index(), ..Default::default() })
             } else if use_size {
                 sizes[i]
             } else if stride == Dim::DYNAMIC {
-                Self::arith(cr, "llvm.mul", running, sizes[i])
+                Self::arith(cr, crate::map_target!(mlirformat::llvm::MulOp), running, sizes[i])
             } else {
                 Self::const_index(cr, opts, stride)
             };
         }
         let size = if bytes {
             let elem = Self::elem(cr, &s.elem)?;
-            let null = cr.build(OpData::build("llvm.mlir.zero"), LlvmType::ptr());
+            let null = cr.emit(llvm::ZeroOp { res: LlvmType::ptr(), ..Default::default() });
             let g = Self::gep(cr, LlvmType::ptr(), elem, null, &[Gep::V(running)], 0);
-            Self::cast(cr, "llvm.ptrtoint", g, opts.index())
+            Self::cast(cr, crate::map_target!(mlirformat::llvm::PtrToIntOp), g, opts.index())
         } else {
             running
         };
@@ -218,10 +231,10 @@ impl MemrefToLlvm {
             let mut inc = idx;
             if strides[i] != 1 {
                 let st = if strides[i] == Dim::DYNAMIC { cr.extract(desc, &[4, i as i64]) } else { Self::const_index(cr, opts, strides[i]) };
-                inc = Self::arith_flags(cr, "llvm.mul", inc, st, overflow);
+                inc = Self::arith_flags(cr, crate::map_target!(mlirformat::llvm::MulOp), inc, st, overflow);
             }
             index = Some(match index {
-                Some(acc) => Self::arith_flags(cr, "llvm.add", acc, inc, overflow),
+                Some(acc) => Self::arith_flags(cr, crate::map_target!(mlirformat::llvm::AddOp), acc, inc, overflow),
                 None => inc,
             });
         }
@@ -236,12 +249,12 @@ impl MemrefToLlvm {
         let two = Self::const_index(cr, opts, 2);
         let index_size = Self::const_index(cr, opts, i64::from(opts.index_bitwidth.div_ceil(8)));
         let ptr_size = Self::const_index(cr, opts, 8);
-        let double_ptr = Self::arith(cr, "llvm.mul", two, ptr_size);
+        let double_ptr = Self::arith(cr, crate::map_target!(mlirformat::llvm::MulOp), two, ptr_size);
         let rank = cr.extract(desc, &[0]);
-        let double_rank = Self::arith(cr, "llvm.mul", two, rank);
-        let inc = Self::arith(cr, "llvm.add", double_rank, one);
-        let rank_size = Self::arith(cr, "llvm.mul", inc, index_size);
-        Self::arith(cr, "llvm.add", double_ptr, rank_size)
+        let double_rank = Self::arith(cr, crate::map_target!(mlirformat::llvm::MulOp), two, rank);
+        let inc = Self::arith(cr, crate::map_target!(mlirformat::llvm::AddOp), double_rank, one);
+        let rank_size = Self::arith(cr, crate::map_target!(mlirformat::llvm::MulOp), inc, index_size);
+        Self::arith(cr, crate::map_target!(mlirformat::llvm::AddOp), double_ptr, rank_size)
     }
 
     fn unranked_field<'a>(cr: &mut Cr<'_, 'a, '_>, elem_ptr: Type<'a>, ptr: ValueId, field: i64) -> ValueId {
@@ -262,11 +275,11 @@ impl MemrefToLlvm {
     }
 
     fn stack_save<'a>(cr: &mut Cr<'_, 'a, '_>) -> ValueId {
-        cr.build(OpData::build("llvm.intr.stacksave"), LlvmType::ptr())
+        cr.emit(llvm::StackSaveOp { res: LlvmType::ptr(), ..Default::default() })
     }
 
     fn stack_restore<'a>(cr: &mut Cr<'_, 'a, '_>, p: ValueId) {
-        cr.rw.create(OpData::build("llvm.intr.stackrestore").operands(&[p]), &[]);
+        cr.rw.emit(llvm::StackRestoreOp { ptr: p, ptr_ty: cr.rw.body[p].ty.clone(), ..Default::default() });
     }
 
     fn runtime<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, name: &str, params: Vec<Type<'a>>, ret: Type<'a>) -> Option<()> {
@@ -280,11 +293,13 @@ impl MemrefToLlvm {
     }
 
     fn known_int<'a>(cr: &Cr<'_, 'a, '_>, v: ValueId) -> Option<i64> {
-        let d = cr.rw.body.def_op(v)?;
-        if !matches!(&*cr.rw.body[d].name(), "arith.constant" | "llvm.mlir.constant") {
-            return None;
+        let b = &*cr.rw.body;
+        let d = &b[b.def_op(v)?];
+        match (d.typed::<mlirformat::arith::Constant>(), d.typed::<llvm::ConstantOp>()) {
+            (Some(c), _) => Self::int(&c.value),
+            (_, Some(c)) => Self::int(&c.value),
+            _ => None,
         }
-        Self::int(&cr.rw.body[d].get("value")?)
     }
 
     pub fn int(a: &Attribute<'_>) -> Option<i64> {
@@ -298,16 +313,16 @@ impl MemrefToLlvm {
     fn aligned<'a>(cr: &mut Cr<'_, 'a, '_>, input: ValueId, alignment: ValueId) -> ValueId {
         let ty = cr.rw.body[alignment].ty.clone();
         let one = cr.llvm_constant(Attribute::index(1), ty);
-        let bump = Self::arith(cr, "llvm.sub", alignment, one);
-        let bumped = Self::arith(cr, "llvm.add", input, bump);
-        let m = Self::arith(cr, "llvm.urem", bumped, alignment);
-        Self::arith(cr, "llvm.sub", bumped, m)
+        let bump = Self::arith(cr, crate::map_target!(mlirformat::llvm::SubOp), alignment, one);
+        let bumped = Self::arith(cr, crate::map_target!(mlirformat::llvm::AddOp), input, bump);
+        let m = Self::arith(cr, crate::map_target!(mlirformat::llvm::URemOp), bumped, alignment);
+        Self::arith(cr, crate::map_target!(mlirformat::llvm::SubOp), bumped, m)
     }
 
     fn cast_alloc<'a>(cr: &mut Cr<'_, 'a, '_>, opts: LlvmOptions, s: &Shaped<'a>, p: ValueId) -> ValueId {
         match opts.address_space(s) {
             Some(0) | None => p,
-            Some(n) => Self::cast(cr, "llvm.addrspacecast", p, LlvmType::Ptr(n).into()),
+            Some(n) => Self::cast(cr, crate::map_target!(mlirformat::llvm::AddrSpaceCastOp), p, LlvmType::Ptr(n).into()),
         }
     }
 
@@ -326,8 +341,8 @@ impl MemrefToLlvm {
         })
     }
 
-    #[convert("memref.alloc")]
-    fn alloc<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: MemrefOptions) -> bool {
+    #[convert(memref::AllocOp)]
+    fn alloc<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: MemrefOptions, alloc: memref::AllocOp<'a>) -> bool {
         let opts = o.llvm;
         let Some(s) = Self::result_memref(cr, op) else { return false };
         if !Self::convertible_identity(cr, opts, &s) {
@@ -346,7 +361,7 @@ impl MemrefToLlvm {
                 Some(e) => e,
                 None => return false,
             };
-            let alignment = match cr.rw.body[op].get("alignment").and_then(|a| Self::int(&a)) {
+            let alignment = match alloc.alignment.as_ref().and_then(Self::int) {
                 Some(a) => a,
                 None => 16.max(elt.next_power_of_two() as i64),
             };
@@ -367,7 +382,7 @@ impl MemrefToLlvm {
         }
         let Some((sizes, strides, mut bytes)) = Self::desc_sizes(cr, opts, &s, &dynamic, true) else { return false };
         let scalar = matches!(&*s.elem, Type::Index | Type::Float(_)) || s.elem.int_width().is_some_and(|(_, sg)| sg == mlirformat::Signedness::Signless);
-        let alignment = match cr.rw.body[op].get("alignment").and_then(|a| Self::int(&a)) {
+        let alignment = match alloc.alignment.as_ref().and_then(Self::int) {
             Some(a) => Some(Self::const_index(cr, opts, a)),
             None if !scalar => {
                 let Some(e) = Self::elem(cr, &s.elem) else { return false };
@@ -376,23 +391,23 @@ impl MemrefToLlvm {
             None => None,
         };
         if let Some(a) = alignment {
-            bytes = Self::arith(cr, "llvm.add", bytes, a);
+            bytes = Self::arith(cr, crate::map_target!(mlirformat::llvm::AddOp), bytes, a);
         }
         let p = Self::call1(cr, name, &[bytes], ptr);
         let allocated = Self::cast_alloc(cr, opts, &s, p);
         let mut aligned = allocated;
         if let Some(a) = alignment {
-            let int = Self::cast(cr, "llvm.ptrtoint", allocated, idx);
+            let int = Self::cast(cr, crate::map_target!(mlirformat::llvm::PtrToIntOp), allocated, idx);
             let al = Self::aligned(cr, int, a);
-            aligned = Self::cast(cr, "llvm.inttoptr", al, Self::ptr_in(opts, &s));
+            aligned = Self::cast(cr, crate::map_target!(mlirformat::llvm::IntToPtrOp), al, Self::ptr_in(opts, &s));
         }
         let Some(d) = Self::create_desc(cr, opts, &s, allocated, aligned, &sizes, &strides) else { return false };
         cr.replace(op, vec![vec![d]]);
         true
     }
 
-    #[convert("memref.alloca")]
-    fn alloca_op<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: MemrefOptions) -> bool {
+    #[convert(memref::AllocaOp)]
+    fn alloca_op<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: MemrefOptions, alloca: memref::AllocaOp<'a>) -> bool {
         let opts = o.llvm;
         let Some(s) = Self::result_memref(cr, op) else { return false };
         if !Self::convertible_identity(cr, opts, &s) {
@@ -401,7 +416,7 @@ impl MemrefToLlvm {
         let dynamic: Vec<ValueId> = operands.iter().flatten().copied().collect();
         let Some((sizes, strides, size)) = Self::desc_sizes(cr, opts, &s, &dynamic, false) else { return false };
         let Some(elem) = Self::elem(cr, &s.elem) else { return false };
-        let align = cr.rw.body[op].get("alignment").and_then(|a| Self::int(&a)).unwrap_or(0);
+        let align = alloca.alignment.as_ref().and_then(Self::int).unwrap_or(0);
         let p = Self::alloca(cr, Self::ptr_in(opts, &s), elem, size, align);
         let Some(d) = Self::create_desc(cr, opts, &s, p, p, &sizes, &strides) else { return false };
         cr.replace(op, vec![vec![d]]);
@@ -419,8 +434,8 @@ impl MemrefToLlvm {
         b
     }
 
-    #[convert("memref.alloca_scope")]
-    fn alloca_scope<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: MemrefOptions) -> bool {
+    #[convert(memref::AllocaScopeOp)]
+    fn alloca_scope<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: MemrefOptions, _: memref::AllocaScopeOp<'a>) -> bool {
         let loc = cr.rw.body[op].loc().clone();
         let current = cr.rw.body[op].parent.expect("placed");
         let at = cr.rw.ip.and_then(|ip| ip.before).unwrap_or(op);
@@ -430,7 +445,7 @@ impl MemrefToLlvm {
             remaining
         } else {
             let b = Self::block_before(cr, remaining, &types, loc.clone());
-            cr.rw.create(OpData::build("llvm.br").successors(&[remaining]).located(loc.clone()), &[]);
+            cr.rw.emit(llvm::BrOp { dest: remaining, loc: loc.clone(), ..Default::default() });
             b
         };
         let body = cr.rw.body[op].regions()[0];
@@ -439,10 +454,10 @@ impl MemrefToLlvm {
         cr.inline_region(body, region, Some(cont));
         cr.rw.set_end(current);
         let saved = Self::stack_save(cr);
-        cr.rw.create(OpData::build("llvm.br").successors(&[first]).located(loc.clone()), &[]);
+        cr.rw.emit(llvm::BrOp { dest: first, loc: loc.clone(), ..Default::default() });
         let Some(ret) = cr.rw.body.last_op(last) else { return false };
         let values = cr.rw.body[ret].operands().clone();
-        let br = cr.replace_new(ret, OpData::build("llvm.br").operands(&values).successors(&[cont]).located(loc), &[]);
+        let br = cr.replace_by(ret, llvm::BrOp { dest: cont, dest_operands_ty: cr.rw.body.types(&values), dest_operands: values.to_vec(), loc, ..Default::default() });
         cr.rw.set_before(br);
         Self::stack_restore(cr, saved);
         let args = cr.rw.body[cont].args.clone();
@@ -450,12 +465,12 @@ impl MemrefToLlvm {
         true
     }
 
-    #[convert("memref.assume_alignment")]
-    fn assume_alignment<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: MemrefOptions) -> bool {
+    #[convert(memref::AssumeAlignmentOp)]
+    fn assume_alignment<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: MemrefOptions, assume: memref::AssumeAlignmentOp<'a>) -> bool {
         let opts = o.llvm;
         let Some(s) = Self::operand_memref(cr, op, 0) else { return false };
         let desc = operands[0][0];
-        let align = cr.rw.body[op].get("alignment").and_then(|a| Self::int(&a)).unwrap_or(0);
+        let align = Self::int(&assume.alignment).unwrap_or(0);
         let Some(ptr) = Self::strided_ptr(cr, opts, &s, desc, &[], 0) else { return false };
         let t = cr.llvm_constant(Attribute::Bool(true), Type::int(1));
         let a = Self::const_index(cr, opts, align);
@@ -467,11 +482,11 @@ impl MemrefToLlvm {
     fn assume<'a>(cr: &mut Cr<'_, 'a, '_>, operands: &[ValueId], tag: &str) {
         let tags = Attribute::Array(vec![Attribute::str(tag)]);
         let sizes = Attribute::DenseArray { ty: Type::int(32), values: vec!["2".into()].into() };
-        cr.rw.create(OpData::build("llvm.intr.assume").operands(operands).with("op_bundle_sizes", sizes).with("op_bundle_tags", tags), &[]);
+        { let o_: &[ValueId] = operands; cr.rw.emit(llvm::AssumeOp { cond: o_[0], op_bundle_operands: o_[1..].to_vec(), op_bundle_sizes: sizes, op_bundle_tags: Some(tags), cond_ty: Type::I1, op_bundle_operands_ty: cr.rw.body.types(&o_[1..]), ..Default::default() }) };
     }
 
-    #[convert("memref.distinct_objects")]
-    fn distinct_objects<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: MemrefOptions) -> bool {
+    #[convert(memref::DistinctObjectsOp)]
+    fn distinct_objects<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: MemrefOptions, _: memref::DistinctObjectsOp<'a>) -> bool {
         let flat: Vec<ValueId> = operands.iter().flatten().copied().collect();
         if flat.len() > 1 {
             let mut ptrs = Vec::new();
@@ -491,8 +506,8 @@ impl MemrefToLlvm {
         true
     }
 
-    #[convert("memref.dealloc")]
-    fn dealloc<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: MemrefOptions) -> bool {
+    #[convert(memref::DeallocOp)]
+    fn dealloc<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: MemrefOptions, _: memref::DeallocOp<'a>) -> bool {
         let name = if o.generic { "_mlir_memref_to_llvm_free" } else { "free" };
         if Self::runtime(cr, op, name, vec![LlvmType::ptr()], LlvmType::void()).is_none() {
             return false;
@@ -506,13 +521,13 @@ impl MemrefToLlvm {
         } else {
             cr.extract(operands[0][0], &[0])
         };
-        let call = OpData::build("llvm.call").operands(&[allocated]).with("callee", Attribute::SymbolRef(vec![String::from(name).into()])).segments(&[1, 0]);
-        cr.replace_new(op, call, &[]);
+        let arg_ty = cr.ty(allocated);
+        cr.replace_by(op, crate::call_op(name, vec![allocated], vec![arg_ty], Vec::new()));
         true
     }
 
-    #[convert("memref.dim")]
-    fn dim<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: MemrefOptions) -> bool {
+    #[convert(memref::DimOp)]
+    fn dim<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: MemrefOptions, _: memref::DimOp<'a>) -> bool {
         let opts = o.llvm;
         let Some(s) = Self::operand_memref(cr, op, 0) else { return false };
         let (desc, index) = (operands[0][0], operands[1][0]);
@@ -525,7 +540,7 @@ impl MemrefToLlvm {
             let ptr: Type = LlvmType::Ptr(space).into();
             let offset = Self::gep(cr, ptr.clone(), elem, ranked, &[Gep::C(0), Gep::C(2)], 0);
             let one = Self::const_index(cr, opts, 1);
-            let plus = Self::arith(cr, "llvm.add", one, index);
+            let plus = Self::arith(cr, crate::map_target!(mlirformat::llvm::AddOp), one, index);
             let size = Self::gep(cr, ptr, idx.clone(), offset, &[Gep::V(plus)], 0);
             let v = Self::load(cr, idx, size);
             cr.replace(op, vec![vec![v]]);
@@ -556,8 +571,8 @@ impl MemrefToLlvm {
         true
     }
 
-    #[convert("memref.generic_atomic_rmw")]
-    fn generic_atomic_rmw<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: MemrefOptions) -> bool {
+    #[convert(memref::GenericAtomicRMWOp)]
+    fn generic_atomic_rmw<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: MemrefOptions, _: memref::GenericAtomicRMWOp<'a>) -> bool {
         let opts = o.llvm;
         let loc = cr.rw.body[op].loc().clone();
         let Some(s) = Self::operand_memref(cr, op, 0) else { return false };
@@ -597,11 +612,11 @@ impl MemrefToLlvm {
         let Some(elem) = Self::elem(cr, &s.elem) else { return false };
         let mut init = Self::load(cr, elem, ptr);
         if swap_ty.is_some() {
-            init = Self::cast(cr, "llvm.bitcast", init, cmp_ty.clone());
+            init = Self::cast(cr, crate::map_target!(mlirformat::llvm::BitcastOp), init, cmp_ty.clone());
         }
-        cr.rw.create(OpData::build("llvm.br").operands(&[init]).successors(&[loop_block]).located(loc.clone()), &[]);
+        cr.rw.emit(llvm::BrOp { dest: loop_block, dest_operands_ty: cr.rw.body.types(&[init]), dest_operands: alloc::vec![init], loc: loc.clone(), ..Default::default() });
         cr.rw.set_start(loop_block);
-        let current = if swap_ty.is_some() { Self::cast(cr, "llvm.bitcast", arg, value_ty.clone()) } else { arg };
+        let current = if swap_ty.is_some() { Self::cast(cr, crate::map_target!(mlirformat::llvm::BitcastOp), arg, value_ty.clone()) } else { arg };
         let mut map = crate::Mapping::default();
         map.map(cr.rw.body[entry].args[0], current);
         let ops = cr.rw.body.block_ops(entry);
@@ -611,15 +626,15 @@ impl MemrefToLlvm {
         }
         let mut result = map.get(cr.rw.body[term].operands()[0]);
         if swap_ty.is_some() {
-            result = Self::cast(cr, "llvm.bitcast", result, cmp_ty.clone());
+            result = Self::cast(cr, crate::map_target!(mlirformat::llvm::BitcastOp), result, cmp_ty.clone());
         }
         let pair = LlvmType::literal(vec![cmp_ty, Type::int(1)]);
-        let cmpxchg = cr.build(OpData::build("llvm.cmpxchg").operands(&[ptr, arg, result]).with("success_ordering", Attribute::i64(6)).with("failure_ordering", Attribute::i64(2)), pair);
+        let cmpxchg = cr.emit(llvm::AtomicCmpXchgOp { ptr, cmp: arg, val: result, success_ordering: llvm::AtomicOrdering::try_from((6) as i64).expect("case"), failure_ordering: llvm::AtomicOrdering::try_from((2) as i64).expect("case"), ptr_ty: cr.ty(ptr), cmp_ty: cr.ty(arg), res: pair, ..Default::default() });
         let new_loaded = cr.extract(cmpxchg, &[0]);
         let ok = cr.extract(cmpxchg, &[1]);
-        cr.rw.create(OpData::build("llvm.cond_br").operands(&[ok, new_loaded]).successors(&[end, loop_block]).segments(&[1, 0, 1]).located(loc), &[]);
+        cr.rw.emit(llvm::CondBrOp { condition: ok, condition_ty: mlirformat::Type::int(1), true_dest: end, false_dest: loop_block, false_dest_operands_ty: cr.rw.body.types(&[new_loaded]), false_dest_operands: alloc::vec![new_loaded], loc, ..Default::default() });
         cr.rw.set_start(end);
-        let new_loaded = if swap_ty.is_some() { Self::cast(cr, "llvm.bitcast", new_loaded, value_ty) } else { new_loaded };
+        let new_loaded = if swap_ty.is_some() { Self::cast(cr, crate::map_target!(mlirformat::llvm::BitcastOp), new_loaded, value_ty) } else { new_loaded };
         cr.replace(op, vec![vec![new_loaded]]);
         true
     }
@@ -632,10 +647,10 @@ impl MemrefToLlvm {
         Some(t)
     }
 
-    #[convert("memref.global")]
-    fn global<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], o: MemrefOptions) -> bool {
+    #[convert(memref::GlobalOp)]
+    fn global<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], o: MemrefOptions, global: memref::GlobalOp<'a>) -> bool {
         let opts = o.llvm;
-        let Some(Attribute::Type(Type::Shaped(s))) = cr.rw.body[op].get("type") else { return false };
+        let Attribute::Type(Type::Shaped(s)) = global.type_ else { return false };
         if !Self::convertible_identity(cr, opts, &s) {
             return false;
         }
@@ -643,40 +658,40 @@ impl MemrefToLlvm {
         let Some(space) = opts.address_space(&s) else { return false };
         let b = &cr.rw.body;
         let public = b.visibility(op) == Visibility::Public;
-        let init = b[op].get("initial_value");
+        let init = global.initial_value;
         let uninitialized = init == Some(Attribute::Unit);
-        let mut data = OpData::build("llvm.mlir.global").with("global_type", Attribute::Type(arr.clone())).with("linkage", Attribute::dialect("llvm.linkage", if public { "<external>" } else { "<private>" })).with("sym_name", b[op].get("sym_name").unwrap_or(Attribute::Unit)).with("addr_space", Attribute::i32(space.into()));
-        if b[op].get("constant").is_some() {
-            data.set("constant", Attribute::Unit);
-        }
-        if let Some(a) = b[op].get("alignment").and_then(|a| Self::int(&a)).filter(|a| *a != 0) {
-            data.set("alignment", Attribute::i64(a));
-        }
-        if let Some(v) = init.filter(|_| !uninitialized) {
-            let v = match mlirformat::Const::try_from(&v).ok().and_then(|c| c.splat_value()) {
-                Some(x) if Self::rank(&s) == 0 => Attribute::from(mlirformat::Const::scalar(x, (*s.elem).clone())),
-                _ => v,
-            };
-            data.set("value", v);
-        }
-        data.loc = b[op].loc().clone();
-        let loc = data.loc.clone();
+        let loc = b[op].loc().clone();
+        let value = init.filter(|_| !uninitialized).map(|v| match mlirformat::Const::try_from(&v).ok().and_then(|c| c.splat_value()) {
+            Some(x) if Self::rank(&s) == 0 => Attribute::from(mlirformat::Const::scalar(x, (*s.elem).clone())),
+            _ => v,
+        });
+        let alignment = global.alignment.as_ref().and_then(Self::int).filter(|a| *a != 0).map(Attribute::i64);
         cr.rw.set_before(op);
-        let g = cr.rw.create_with(data, &[], |b, g| {
-            b.add_region(g);
+        let initializer = cr.rw.new_region();
+        let linkage = if public { "<external>" } else { "<private>" };
+        cr.rw.emit(llvm::GlobalOp {
+            global_type: Attribute::Type(arr.clone()),
+            constant: global.constant,
+            sym_name: global.sym_name,
+            linkage: Attribute::dialect("llvm.linkage", linkage),
+            value,
+            alignment,
+            addr_space: Some(Attribute::i32(space.into())),
+            initializer,
+            loc: loc.clone(),
+            ..Default::default()
         });
         if uninitialized {
-            let r = cr.rw.body[g].regions()[0];
-            cr.rw.create_block(r, &[]);
-            let u = cr.build(OpData::build("llvm.mlir.undef").located(loc.clone()), arr);
-            cr.rw.create(OpData::build("llvm.return").operands(&[u]).located(loc), &[]);
+            cr.rw.create_block(initializer, &[]);
+            let u = cr.emit(llvm::UndefOp { res: arr, loc: loc.clone(), ..Default::default() });
+            cr.rw.emit(llvm::ReturnOp { arg: vec![u], arg_ty: vec![cr.ty(u)], loc, ..Default::default() });
         }
         cr.erase(op);
         true
     }
 
-    #[convert("memref.get_global")]
-    fn get_global<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], o: MemrefOptions) -> bool {
+    #[convert(memref::GetGlobalOp)]
+    fn get_global<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], o: MemrefOptions, get: memref::GetGlobalOp<'a>) -> bool {
         let opts = o.llvm;
         let Some(s) = Self::result_memref(cr, op) else { return false };
         if !Self::convertible_identity(cr, opts, &s) {
@@ -686,67 +701,80 @@ impl MemrefToLlvm {
         let Some(space) = opts.address_space(&s) else { return false };
         let Some(arr) = Self::global_type(cr, &s) else { return false };
         let ptr: Type = LlvmType::Ptr(space).into();
-        let Some(name) = cr.rw.body[op].get("name") else { return false };
-        let addr = cr.build(OpData::build("llvm.mlir.addressof").with("global_name", name), ptr.clone());
+        let addr = cr.emit(llvm::AddressOfOp { global_name: get.name, res: ptr.clone(), ..Default::default() });
         let zeros = vec![Gep::C(0); Self::rank(&s) + 1];
         let gep = Self::gep(cr, ptr.clone(), arr, addr, &zeros, 0);
         let int_ptr = Type::int(64);
         let beef = cr.index_const(&int_ptr, 0xdeadbeef);
-        let dead = Self::cast(cr, "llvm.inttoptr", beef, ptr);
+        let dead = Self::cast(cr, crate::map_target!(mlirformat::llvm::IntToPtrOp), beef, ptr);
         let Some(d) = Self::create_desc(cr, opts, &s, dead, gep, &sizes, &strides) else { return false };
         cr.replace(op, vec![vec![d]]);
         true
     }
 
-    #[convert("memref.load")]
-    fn load_op<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: MemrefOptions) -> bool {
+    #[convert(memref::LoadOp)]
+    fn load_op<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: MemrefOptions, load: memref::LoadOp<'a>) -> bool {
         let Some(s) = Self::operand_memref(cr, op, 0) else { return false };
         let indices: Vec<ValueId> = operands[1..].iter().flatten().copied().collect();
         let Some(ptr) = Self::strided_ptr(cr, o.llvm, &s, operands[0][0], &indices, Self::load_store_flags(&s)) else { return false };
         let Some(elem) = Self::elem(cr, &s.elem) else { return false };
-        let data = Self::access(cr, op, OpData::build("llvm.load").operands(&[ptr]));
-        cr.replace_new(op, data, &[elem]);
+        let l = llvm::LoadOp {
+            addr: ptr,
+            alignment: Self::alignment(&load.alignment),
+            nontemporal: Self::flag(&load.nontemporal),
+            invariant: Self::flag(&load.invariant),
+            addr_ty: cr.ty(ptr),
+            res: elem,
+            ..Default::default()
+        };
+        cr.replace_by(op, l);
         true
     }
 
-    #[convert("memref.store")]
-    fn store_op<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: MemrefOptions) -> bool {
+    #[convert(memref::StoreOp)]
+    fn store_op<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: MemrefOptions, store: memref::StoreOp<'a>) -> bool {
         let Some(s) = Self::operand_memref(cr, op, 1) else { return false };
         let indices: Vec<ValueId> = operands[2..].iter().flatten().copied().collect();
         let Some(ptr) = Self::strided_ptr(cr, o.llvm, &s, operands[1][0], &indices, Self::load_store_flags(&s)) else { return false };
-        let data = Self::access(cr, op, OpData::build("llvm.store").operands(&[operands[0][0], ptr]));
-        cr.replace_new(op, data, &[]);
+        let value = operands[0][0];
+        let st = llvm::StoreOp {
+            value,
+            addr: ptr,
+            alignment: Self::alignment(&store.alignment),
+            nontemporal: Self::flag(&store.nontemporal),
+            value_ty: cr.ty(value),
+            addr_ty: cr.ty(ptr),
+            ..Default::default()
+        };
+        cr.replace_by(op, st);
         true
     }
 
-    fn access<'a>(cr: &Cr<'_, 'a, '_>, op: OpId, mut d: OpData<'a>) -> OpData<'a> {
-        if let Some(a) = cr.rw.body[op].get("alignment").and_then(|a| Self::int(&a)).filter(|a| *a != 0) {
-            d.set("alignment", Attribute::i64(a));
-        }
-        for flag in ["nontemporal", "invariant"] {
-            if cr.rw.body[op].has_flag(flag) {
-                d.set(flag, Attribute::Unit);
-            }
-        }
-        d
+    /// A memref access's alignment as llvm's: none for 0
+    fn alignment<'a>(a: &Option<Attribute<'_>>) -> Option<Attribute<'a>> {
+        a.as_ref().and_then(Self::int).filter(|a| *a != 0).map(Attribute::i64)
     }
 
-    #[convert("memref.prefetch")]
-    fn prefetch<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: MemrefOptions) -> bool {
+    /// A unit flag set (present, and not `false`)
+    fn flag(a: &Option<Attribute<'_>>) -> bool {
+        matches!(a, Some(Attribute::Bool(true) | Attribute::Unit))
+    }
+
+    #[convert(memref::PrefetchOp)]
+    fn prefetch<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: MemrefOptions, p: memref::PrefetchOp<'a>) -> bool {
         let Some(s) = Self::operand_memref(cr, op, 0) else { return false };
         let indices: Vec<ValueId> = operands[1..].iter().flatten().copied().collect();
         let Some(ptr) = Self::strided_ptr(cr, o.llvm, &s, operands[0][0], &indices, 0) else { return false };
-        let b = &cr.rw.body[op];
-        let flag = |n: &str| Attribute::i32(b.has_flag(n).into());
-        let (rw, cache) = (flag("isWrite"), flag("isDataCache"));
-        let hint = b.get("localityHint").unwrap_or(Attribute::Unit);
-        let data = OpData::build("llvm.intr.prefetch").operands(&[ptr]).with("rw", rw).with("hint", hint).with("cache", cache);
-        cr.replace_new(op, data, &[]);
+        let flag = |a: &Attribute<'_>| Attribute::i32(matches!(a, Attribute::Bool(true) | Attribute::Unit).into());
+        let (rw, cache) = (flag(&p.is_write), flag(&p.is_data_cache));
+        let hint = p.locality_hint;
+        let addr_ty = cr.ty(ptr);
+        cr.replace_by(op, llvm::Prefetch { addr: ptr, rw, hint, cache, addr_ty, ..Default::default() });
         true
     }
 
-    #[convert("memref.rank")]
-    fn rank_op<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: MemrefOptions) -> bool {
+    #[convert(memref::RankOp)]
+    fn rank_op<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: MemrefOptions, _: memref::RankOp<'a>) -> bool {
         let Some(s) = Self::operand_memref(cr, op, 0) else { return false };
         let v = match s.shape {
             None => cr.extract(operands[0][0], &[0]),
@@ -756,8 +784,8 @@ impl MemrefToLlvm {
         true
     }
 
-    #[convert("memref.cast")]
-    fn cast_op<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: MemrefOptions) -> bool {
+    #[convert(memref::CastOp)]
+    fn cast_op<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: MemrefOptions, _: memref::CastOp<'a>) -> bool {
         let opts = o.llvm;
         let (Some(src), Some(dst)) = (Self::operand_memref(cr, op, 0), Self::result_memref(cr, op)) else { return false };
         let conv = |s: &Shaped<'a>| LlvmConverter::convert_memref(opts, s);
@@ -789,8 +817,8 @@ impl MemrefToLlvm {
         true
     }
 
-    #[convert("memref.copy")]
-    fn copy<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: MemrefOptions) -> bool {
+    #[convert(memref::CopyOp)]
+    fn copy<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: MemrefOptions, _: memref::CopyOp<'a>) -> bool {
         let opts = o.llvm;
         let (Some(src), Some(dst)) = (Self::operand_memref(cr, op, 0), Self::operand_memref(cr, op, 1)) else { return false };
         let contiguous = |s: &Shaped<'a>| s.shape.is_some() && (s.identity_layout() || (!s.dims().unwrap_or_default().contains(&Dim::DYNAMIC) && s.dims().unwrap_or_default().iter().product::<i64>() > 0 && s.contiguous_row_major()));
@@ -799,11 +827,11 @@ impl MemrefToLlvm {
             let mut n = Self::const_index(cr, opts, 1);
             for i in 0..Self::rank(&src) {
                 let size = cr.extract(sd, &[3, i as i64]);
-                n = Self::arith(cr, "llvm.mul", n, size);
+                n = Self::arith(cr, crate::map_target!(mlirformat::llvm::MulOp), n, size);
             }
             let Some(elem) = Self::elem(cr, &src.elem) else { return false };
             let bytes = Self::size_in_bytes(cr, opts, elem.clone());
-            let total = Self::arith(cr, "llvm.mul", n, bytes);
+            let total = Self::arith(cr, crate::map_target!(mlirformat::llvm::MulOp), n, bytes);
             let ptr_of = |cr: &mut Cr<'_, 'a, '_>, d: ValueId| {
                 let base = cr.extract(d, &[1]);
                 let off = cr.extract(d, &[2]);
@@ -847,8 +875,8 @@ impl MemrefToLlvm {
         true
     }
 
-    #[convert("memref.memory_space_cast")]
-    fn memory_space_cast<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: MemrefOptions) -> bool {
+    #[convert(memref::MemorySpaceCastOp)]
+    fn memory_space_cast<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: MemrefOptions, _: memref::MemorySpaceCastOp<'a>) -> bool {
         let opts = o.llvm;
         let (Some(src), Some(dst)) = (Self::operand_memref(cr, op, 0), Self::result_memref(cr, op)) else { return false };
         let desc = operands[0][0];
@@ -857,8 +885,8 @@ impl MemrefToLlvm {
             let new_ptr = Self::ptr_in(opts, &dst);
             let rank = Self::rank(&dst);
             let mut vals = cr.unpack_desc(desc, rank);
-            vals[0] = Self::cast(cr, "llvm.addrspacecast", vals[0], new_ptr.clone());
-            vals[1] = Self::cast(cr, "llvm.addrspacecast", vals[1], new_ptr);
+            vals[0] = Self::cast(cr, crate::map_target!(mlirformat::llvm::AddrSpaceCastOp), vals[0], new_ptr.clone());
+            vals[1] = Self::cast(cr, crate::map_target!(mlirformat::llvm::AddrSpaceCastOp), vals[1], new_ptr);
             let d = cr.pack_desc(ty, rank, &vals);
             cr.replace(op, vec![vec![d]]);
             return true;
@@ -876,15 +904,15 @@ impl MemrefToLlvm {
         let allocated = Self::load(cr, sp.clone(), src_desc);
         let aligned_at = Self::unranked_field(cr, sp.clone(), src_desc, 1);
         let aligned = Self::load(cr, sp.clone(), aligned_at);
-        let allocated = Self::cast(cr, "llvm.addrspacecast", allocated, dp.clone());
-        let aligned = Self::cast(cr, "llvm.addrspacecast", aligned, dp.clone());
+        let allocated = Self::cast(cr, crate::map_target!(mlirformat::llvm::AddrSpaceCastOp), allocated, dp.clone());
+        let aligned = Self::cast(cr, crate::map_target!(mlirformat::llvm::AddrSpaceCastOp), aligned, dp.clone());
         Self::store(cr, allocated, mem);
         let at = Self::unranked_field(cr, dp.clone(), mem, 1);
         Self::store(cr, aligned, at);
         let src_idx = Self::unranked_field(cr, sp, src_desc, 2);
         let dst_idx = Self::unranked_field(cr, dp, mem, 2);
         let skip = Self::const_index(cr, opts, 16);
-        let len = Self::arith(cr, "llvm.sub", size, skip);
+        let len = Self::arith(cr, crate::map_target!(mlirformat::llvm::SubOp), size, skip);
         Self::memcpy(cr, dst_idx, src_idx, len);
         cr.replace(op, vec![vec![result]]);
         true
@@ -909,8 +937,8 @@ impl MemrefToLlvm {
         (a, b, o)
     }
 
-    #[convert("memref.reinterpret_cast")]
-    fn reinterpret_cast<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: MemrefOptions) -> bool {
+    #[convert(memref::ReinterpretCastOp)]
+    fn reinterpret_cast<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: MemrefOptions, _: memref::ReinterpretCastOp<'a>) -> bool {
         let opts = o.llvm;
         let (Some(src), Some(dst)) = (Self::operand_memref(cr, op, 0), Self::result_memref(cr, op)) else { return false };
         let Some(ty) = LlvmConverter::convert_memref(opts, &dst) else { return false };
@@ -939,8 +967,8 @@ impl MemrefToLlvm {
         true
     }
 
-    #[convert("memref.reshape")]
-    fn reshape<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: MemrefOptions) -> bool {
+    #[convert(memref::ReshapeOp)]
+    fn reshape<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: MemrefOptions, _: memref::ReshapeOp<'a>) -> bool {
         let opts = o.llvm;
         let (Some(src), Some(shape), Some(dst)) = (Self::operand_memref(cr, op, 0), Self::operand_memref(cr, op, 1), Self::result_memref(cr, op)) else { return false };
         let (sd, shd) = (operands[0][0], operands[1][0]);
@@ -971,13 +999,18 @@ impl MemrefToLlvm {
                     let index = Self::const_index(cr, opts, i as i64);
                     let original = cr.rw.body[op].operands()[1];
                     let elem = (*shape.elem).clone();
-                    let l = cr.build(OpData::build("memref.load").operands(&[original, index]), elem.clone());
-                    if elem == idx { l } else { Self::cast(cr, "builtin.unrealized_conversion_cast", l, idx.clone()) }
+                    let l = cr.emit(memref::LoadOp { memref: original, indices: alloc::vec![index], memref_ty: cr.ty(original), indices_ty: Type::Index, result: elem.clone(), ..Default::default() });
+                    if elem == idx {
+                        l
+                    } else {
+                        let lt = cr.ty(l);
+                        cr.emit(mlirformat::builtin::UnrealizedConversionCast { inputs: vec![l], input_types: vec![lt], outputs: vec![idx.clone()], ..Default::default() })
+                    }
                 };
                 let st = stride.expect("set above");
                 d = cr.insert_value(d, size, &[3, i as i64]);
                 d = cr.insert_value(d, st, &[4, i as i64]);
-                stride = Some(Self::arith(cr, "llvm.mul", st, size));
+                stride = Some(Self::arith(cr, crate::map_target!(mlirformat::llvm::MulOp), st, size));
             }
             cr.replace(op, vec![vec![d]]);
             return true;
@@ -1001,7 +1034,7 @@ impl MemrefToLlvm {
         let strides_base = Self::gep(cr, LlvmType::ptr(), idx.clone(), sizes_base, &[Gep::V(rank)], 0);
         let shape_ptr = cr.extract(shd, &[1]);
         let one = Self::const_index(cr, opts, 1);
-        let rank_m1 = Self::arith(cr, "llvm.sub", rank, one);
+        let rank_m1 = Self::arith(cr, crate::map_target!(mlirformat::llvm::SubOp), rank, one);
         let init = cr.rw.ip.map(|ip| ip.block).expect("insertion point");
         let rest_at = cr.rw.ip.and_then(|ip| ip.before);
         let region = cr.rw.body[init].parent.expect("in region");
@@ -1014,11 +1047,11 @@ impl MemrefToLlvm {
             cr.rw.merge_blocks(remaining, cond, &[]);
         }
         cr.rw.set_end(init);
-        cr.rw.create(OpData::build("llvm.br").operands(&[rank_m1, one]).successors(&[cond]).located(loc.clone()), &[]);
+        cr.rw.emit(llvm::BrOp { dest: cond, dest_operands_ty: cr.rw.body.types(&[rank_m1, one]), dest_operands: alloc::vec![rank_m1, one], loc: loc.clone(), ..Default::default() });
         cr.rw.set_start(cond);
         let (index_arg, stride_arg) = (cr.rw.body[cond].args[0], cr.rw.body[cond].args[1]);
         let zero = Self::const_index(cr, opts, 0);
-        let pred = cr.build(OpData::build("llvm.icmp").operands(&[index_arg, zero]).with("predicate", Attribute::i64(5)), Type::int(1));
+        let pred = cr.emit(llvm::ICmpOp { lhs: index_arg, rhs: zero, predicate: llvm::ICmpPredicate::Sge, lhs_ty: cr.ty(index_arg), res: Type::int(1), ..Default::default() });
         let Some(after_pred) = cr.rw.ip.and_then(|ip| ip.before) else { return false };
         let body = cr.rw.split_block(cond, after_pred);
         cr.rw.set_start(body);
@@ -1029,9 +1062,9 @@ impl MemrefToLlvm {
         Self::store(cr, sz, g);
         let g = Self::gep(cr, LlvmType::ptr(), idx.clone(), strides_base, &[Gep::V(index_arg)], 0);
         Self::store(cr, stride_arg, g);
-        let next = Self::arith(cr, "llvm.mul", stride_arg, sz);
-        let dec = Self::arith(cr, "llvm.sub", index_arg, one);
-        let br = cr.rw.create(OpData::build("llvm.br").operands(&[dec, next]).successors(&[cond]).located(loc.clone()), &[]);
+        let next = Self::arith(cr, crate::map_target!(mlirformat::llvm::MulOp), stride_arg, sz);
+        let dec = Self::arith(cr, crate::map_target!(mlirformat::llvm::SubOp), index_arg, one);
+        let br = cr.rw.emit(llvm::BrOp { dest: cond, dest_operands_ty: cr.rw.body.types(&[dec, next]), dest_operands: alloc::vec![dec, next], loc: loc.clone(), ..Default::default() });
         let remainder = match cr.rw.body.next_op(br) {
             Some(n) => cr.rw.split_block(body, n),
             None => {
@@ -1040,7 +1073,7 @@ impl MemrefToLlvm {
             }
         };
         cr.rw.set_end(cond);
-        cr.rw.create(OpData::build("llvm.cond_br").operands(&[pred]).successors(&[body, remainder]).segments(&[1, 0, 0]).located(loc), &[]);
+        cr.rw.emit(llvm::CondBrOp { condition: pred, condition_ty: mlirformat::Type::int(1), true_dest: body, false_dest: remainder, loc, ..Default::default() });
         cr.rw.set_start(remainder);
         cr.replace(op, vec![vec![target]]);
         true
@@ -1055,11 +1088,11 @@ impl MemrefToLlvm {
         b
     }
 
-    #[convert("memref.transpose")]
-    fn transpose<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: MemrefOptions) -> bool {
+    #[convert(memref::TransposeOp)]
+    fn transpose<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: MemrefOptions, transpose: memref::TransposeOp<'a>) -> bool {
         let opts = o.llvm;
         let Some(src) = Self::operand_memref(cr, op, 0) else { return false };
-        let Some(Attribute::Builtin { body: perm, .. }) = cr.rw.body[op].get("permutation") else { return false };
+        let Attribute::Builtin { body: perm, .. } = &transpose.permutation else { return false };
         let Some((_, results)) = perm.split_once("->") else { return false };
         let results: Vec<usize> = results.trim().trim_end_matches('>').trim().trim_matches(|c| c == '(' || c == ')').split(',').filter_map(|d| d.trim().strip_prefix('d')?.parse().ok()).collect();
         let desc = operands[0][0];
@@ -1085,8 +1118,8 @@ impl MemrefToLlvm {
         true
     }
 
-    #[convert("memref.view")]
-    fn view<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: MemrefOptions) -> bool {
+    #[convert(memref::ViewOp)]
+    fn view<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: MemrefOptions, _: memref::ViewOp<'a>) -> bool {
         let opts = o.llvm;
         let (Some(src), Some(dst)) = (Self::operand_memref(cr, op, 0), Self::result_memref(cr, op)) else { return false };
         let (Some(_), Some(ty)) = (Self::elem(cr, &dst.elem), LlvmConverter::convert_memref(opts, &dst)) else { return false };
@@ -1116,7 +1149,7 @@ impl MemrefToLlvm {
                 Self::const_index(cr, opts, strides[i])
             } else if let Some(n) = next {
                 match stride {
-                    Some(r) => Self::arith(cr, "llvm.mul", r, n),
+                    Some(r) => Self::arith(cr, crate::map_target!(mlirformat::llvm::MulOp), r, n),
                     None => n,
                 }
             } else {
@@ -1130,29 +1163,32 @@ impl MemrefToLlvm {
         true
     }
 
-    fn atomic_bin_op(kind: i64) -> Option<i64> {
+    /// The llvm atomic operation of a memref one (`mulf` and `muli` have none)
+    fn atomic_bin_op(kind: memref::AtomicRMWKind) -> Option<llvm::AtomicBinOp> {
+        use llvm::AtomicBinOp as L;
+        use memref::AtomicRMWKind as K;
         Some(match kind {
-            0 => 11,
-            1 => 1,
-            2 => 3,
-            3 => 0,
-            4 => 19,
-            5 => 13,
-            6 => 7,
-            7 => 9,
-            8 => 20,
-            9 => 14,
-            10 => 8,
-            11 => 10,
-            14 => 5,
-            15 => 6,
-            _ => return None,
+            K::Addf => L::Fadd,
+            K::Addi => L::Add,
+            K::Andi => L::And,
+            K::Assign => L::Xchg,
+            K::Maximumf => L::Fmaximum,
+            K::Maxnumf => L::Fmax,
+            K::Maxs => L::Max,
+            K::Maxu => L::Umax,
+            K::Minimumf => L::Fminimum,
+            K::Minnumf => L::Fmin,
+            K::Mins => L::Min,
+            K::Minu => L::Umin,
+            K::Ori => L::Or,
+            K::Xori => L::Xor,
+            K::Mulf | K::Muli => return None,
         })
     }
 
-    #[convert("memref.atomic_rmw")]
-    fn atomic_rmw<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: MemrefOptions) -> bool {
-        let Some(kind) = cr.rw.body[op].get("kind").and_then(|a| Self::int(&a)).and_then(Self::atomic_bin_op) else { return false };
+    #[convert(memref::AtomicRMWOp)]
+    fn atomic_rmw<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: MemrefOptions, rmw: memref::AtomicRMWOp<'a>) -> bool {
+        let Some(bin_op) = Self::atomic_bin_op(rmw.kind) else { return false };
         let Some(s) = Self::operand_memref(cr, op, 1) else { return false };
         if s.strides_and_offset().is_none() {
             return false;
@@ -1160,13 +1196,12 @@ impl MemrefToLlvm {
         let indices: Vec<ValueId> = operands[2..].iter().flatten().copied().collect();
         let Some(ptr) = Self::strided_ptr(cr, o.llvm, &s, operands[1][0], &indices, 0) else { return false };
         let ty = cr.rw.body[operands[0][0]].ty.clone();
-        let data = OpData::build("llvm.atomicrmw").operands(&[ptr, operands[0][0]]).with("bin_op", Attribute::i64(kind)).with("ordering", Attribute::i64(6));
-        cr.replace_new(op, data, &[ty]);
+        cr.replace_by(op, llvm::AtomicRMWOp { ptr, val: operands[0][0], bin_op, ordering: llvm::AtomicOrdering::AcqRel, ptr_ty: cr.ty(ptr), res: ty, ..Default::default() });
         true
     }
 
-    #[convert("memref.extract_aligned_pointer_as_index")]
-    fn extract_aligned_pointer<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: MemrefOptions) -> bool {
+    #[convert(memref::ExtractAlignedPointerAsIndexOp)]
+    fn extract_aligned_pointer<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: MemrefOptions, _: memref::ExtractAlignedPointerAsIndexOp<'a>) -> bool {
         let Some(s) = Self::operand_memref(cr, op, 0) else { return false };
         let desc = operands[0][0];
         let aligned = if s.shape.is_some() {
@@ -1177,12 +1212,12 @@ impl MemrefToLlvm {
             let g = Self::unranked_field(cr, ep.clone(), p, 1);
             Self::load(cr, ep, g)
         };
-        cr.replace_new(op, OpData::build("llvm.ptrtoint").operands(&[aligned]), &[o.llvm.index()]);
+        cr.replace_by(op, llvm::PtrToIntOp { arg: aligned, arg_ty: cr.ty(aligned), res: o.llvm.index(), ..Default::default() });
         true
     }
 
-    #[convert("memref.extract_strided_metadata")]
-    fn extract_strided_metadata<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: MemrefOptions) -> bool {
+    #[convert(memref::ExtractStridedMetadataOp)]
+    fn extract_strided_metadata<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: MemrefOptions, _: memref::ExtractStridedMetadataOp<'a>) -> bool {
         let opts = o.llvm;
         let desc = operands[0][0];
         if !LlvmType::compatible(&cr.rw.body[desc].ty) {
@@ -1208,7 +1243,7 @@ impl MemrefToLlvm {
         true
     }
 
-    #[convert("memref.collapse_shape", "memref.expand_shape", "memref.subview")]
+    #[convert(mlirformat::memref::CollapseShapeOp, mlirformat::memref::ExpandShapeOp, mlirformat::memref::SubViewOp)]
     fn fail<'a>(_: &mut Cr<'_, 'a, '_>, _: OpId, _: &[Vec<ValueId>], _: MemrefOptions) -> bool {
         false
     }
