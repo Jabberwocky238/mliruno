@@ -35,12 +35,13 @@ pub struct ZipX4Op<'a> {
     pub source_v3: ValueId,
     #[slot(result_v1, name = "sourceV4")]
     pub source_v4: ValueId,
+    #[dtype(name = "resultV1")]
     pub result_v1: Type<'a>,
-    #[dtype(eq = result_v1)]
+    #[dtype(name = "resultV2", eq = result_v1)]
     pub result_v2: Type<'a>,
-    #[dtype(eq = result_v1)]
+    #[dtype(name = "resultV3", eq = result_v1)]
     pub result_v3: Type<'a>,
-    #[dtype(eq = result_v1)]
+    #[dtype(name = "resultV4", eq = result_v1)]
     pub result_v4: Type<'a>,
 }
 

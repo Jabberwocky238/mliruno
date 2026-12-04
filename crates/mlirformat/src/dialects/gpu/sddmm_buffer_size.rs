@@ -45,7 +45,7 @@ pub struct SDDMMBufferSizeOp<'a> {
     pub dnmat_b_ty: Type<'a>,
     #[dtype(is = "!gpu.sparse.spmat_handle")]
     pub spmat_c_ty: Type<'a>,
-    #[dtype(is = index)]
+    #[dtype(name = "bufferSz", is = index)]
     pub buffer_sz: Type<'a>,
     #[dtype(name = "asyncToken", is = "!gpu.async.token")]
     pub async_token: Vec<Type<'a>>,

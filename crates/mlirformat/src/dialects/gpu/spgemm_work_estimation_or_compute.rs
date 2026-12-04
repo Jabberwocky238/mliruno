@@ -65,7 +65,7 @@ pub struct SpGEMMWorkEstimationOrComputeOp<'a> {
     #[dtype(is = index)]
     pub buffer_sz_ty: Type<'a>,
     pub buffer_ty: Type<'a>,
-    #[dtype(is = index)]
+    #[dtype(name = "bufferSzNew", is = index)]
     pub buffer_sz_new: Type<'a>,
     #[dtype(name = "asyncToken", is = "!gpu.async.token")]
     pub async_token: Vec<Type<'a>>,

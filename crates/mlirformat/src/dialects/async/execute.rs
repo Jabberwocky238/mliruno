@@ -16,6 +16,7 @@ pub struct ExecuteOp<'a> {
     pub body_operands_ty: Vec<Type<'a>>,
     #[dtype(is = "!async.token")]
     pub token: Type<'a>,
+    #[dtype(name = "bodyResults")]
     pub body_results: Vec<Type<'a>>,
 }
 

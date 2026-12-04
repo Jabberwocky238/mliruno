@@ -66,6 +66,7 @@ pub struct ShuffleOp<'a> {
     pub offset_ty: Type<'a>,
     #[dtype(is = i32)]
     pub width_ty: Type<'a>,
+    #[dtype(name = "shuffleResult")]
     pub shuffle_result: Type<'a>,
     #[dtype(is = i1)]
     pub valid: Type<'a>,

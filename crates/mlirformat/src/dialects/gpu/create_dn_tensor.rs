@@ -30,7 +30,7 @@ pub struct CreateDnTensorOp<'a> {
     pub memref_ty: Type<'a>,
     #[dtype(is = index)]
     pub dims_ty: Type<'a>,
-    #[dtype(is = "!gpu.sparse.dntensor_handle")]
+    #[dtype(name = "dnTensor", is = "!gpu.sparse.dntensor_handle")]
     pub dn_tensor: Type<'a>,
     #[dtype(name = "asyncToken", is = "!gpu.async.token")]
     pub async_token: Vec<Type<'a>>,

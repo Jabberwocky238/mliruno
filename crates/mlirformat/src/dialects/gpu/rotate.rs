@@ -37,6 +37,7 @@ pub struct RotateOp<'a> {
     pub offset: Attribute<'a>,
     #[attr(int = "i32")]
     pub width: Attribute<'a>,
+    #[dtype(name = "rotateResult")]
     pub rotate_result: Type<'a>,
     #[dtype(is = i1)]
     pub valid: Type<'a>,

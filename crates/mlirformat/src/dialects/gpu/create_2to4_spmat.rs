@@ -37,7 +37,7 @@ pub struct Create2To4SpMatOp<'a> {
     #[dtype(is = index)]
     pub cols_ty: Type<'a>,
     pub memref_ty: Type<'a>,
-    #[dtype(is = "!gpu.sparse.spmat_handle")]
+    #[dtype(name = "spMat", is = "!gpu.sparse.spmat_handle")]
     pub sp_mat: Type<'a>,
     #[dtype(name = "asyncToken", is = "!gpu.async.token")]
     pub async_token: Vec<Type<'a>>,

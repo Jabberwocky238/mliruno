@@ -43,7 +43,7 @@ pub struct SpMVBufferSizeOp<'a> {
     pub dn_x_ty: Type<'a>,
     #[dtype(is = "!gpu.sparse.dntensor_handle")]
     pub dn_y_ty: Type<'a>,
-    #[dtype(is = index)]
+    #[dtype(name = "bufferSz", is = index)]
     pub buffer_sz: Type<'a>,
     #[dtype(name = "asyncToken", is = "!gpu.async.token")]
     pub async_token: Vec<Type<'a>>,

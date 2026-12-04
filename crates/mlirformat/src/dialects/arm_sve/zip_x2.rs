@@ -24,8 +24,9 @@ pub struct ZipX2Op<'a> {
     pub source_v1: ValueId,
     #[slot(result_v1, name = "sourceV2")]
     pub source_v2: ValueId,
+    #[dtype(name = "resultV1")]
     pub result_v1: Type<'a>,
-    #[dtype(eq = result_v1)]
+    #[dtype(name = "resultV2", eq = result_v1)]
     pub result_v2: Type<'a>,
 }
 

@@ -60,8 +60,9 @@ pub struct PushBackOp<'a> {
     pub value_ty: Type<'a>,
     #[dtype(is = index)]
     pub n_ty: Type<'a>,
+    #[dtype(name = "outBuffer")]
     pub out_buffer: Type<'a>,
-    #[dtype(is = index)]
+    #[dtype(name = "newSize", is = index)]
     pub new_size: Type<'a>,
 }
 

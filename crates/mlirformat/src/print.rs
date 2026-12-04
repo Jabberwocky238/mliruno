@@ -870,7 +870,13 @@ impl Canon {
         if n == 0 {
             return;
         }
-        let own = if generic { Vec::new() } else { opt.template(&op.name).map(|t| (t.result_names)(op)).unwrap_or_default() };
+        let own = match opt.template(&op.name).filter(|_| !generic) {
+            Some(t) => {
+                let spec = (t.spec)();
+                if spec.asm.name.is_none() && spec.asm.results.is_none() { ods_result_names(spec, op) } else { (t.result_names)(op) }
+            }
+            None => Vec::new(),
+        };
         let mut starts = vec![0usize];
         let mut heads: Vec<Option<String>> = vec![None; n];
         for (k, name) in own.into_iter().enumerate().take(n) {
@@ -946,6 +952,37 @@ impl Canon {
     fn preds(&self, b: BlockId) -> &str {
         self.preds.get(&b).map_or("", |s| s)
     }
+}
+
+/// The names mlir-tblgen gives the results of an op of several ODS results that names none
+/// itself: each non-empty group's first value takes its result's ODS name (`%sum, %overflow`)
+fn ods_result_names(spec: &crate::OpSpec, op: &Operation<'_>) -> crate::AsmNamed {
+    let fields: Vec<&crate::Field> = spec.fields.iter().filter(|f| matches!(f.role, crate::Role::Type { result: Some(_), .. })).collect();
+    if fields.len() < 2 {
+        return Vec::new();
+    }
+    let n = op.results.len();
+    let sizes: Vec<usize> = match crate::prop(op, "resultSegmentSizes") {
+        Some(Attribute::DenseArray { values, .. }) if spec.segments.results => match values.iter().map(|v| v.trim().parse().ok()).collect::<Option<Vec<usize>>>() {
+            Some(s) => s,
+            None => return Vec::new(),
+        },
+        _ => {
+            let variadic = fields.iter().filter(|f| f.variadic).count();
+            let fixed = fields.len() - variadic;
+            let each = if variadic == 0 { 0 } else { n.saturating_sub(fixed) / variadic };
+            fields.iter().map(|f| if f.variadic { each } else { 1 }).collect()
+        }
+    };
+    let mut names = vec![None; n];
+    let mut at = 0;
+    for (f, size) in fields.iter().zip(sizes) {
+        if size > 0 && at < n {
+            names[at] = Some(String::from(f.name));
+        }
+        at += size;
+    }
+    names
 }
 
 /// `a` with its numbers as MLIR prints their values: scalars, dense elements, inside arrays and
