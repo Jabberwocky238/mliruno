@@ -478,7 +478,109 @@ impl Spirv {
                 return Err("operands must have the same number of elements".into());
             }
         }
-        Self::functions(v, op)
+        Self::functions(v, op)?;
+        Self::values(v, op)
+    }
+
+    /// The bit width of a scalar or a vector of scalars (`None`: another type)
+    fn bits(t: &Type<'_>) -> Option<u32> {
+        match t {
+            Type::Integer { .. } | Type::Float(_) => t.bit_width(),
+            Type::Shaped(s) if s.kind == ShapedKind::Vector => Some(t.bit_width()? * u32::try_from(t.element_count()?).ok()?),
+            _ => None,
+        }
+    }
+
+    /// The element count of a vector
+    fn lanes(t: &Type<'_>) -> Option<usize> {
+        match t {
+            Type::Shaped(s) if s.kind == ShapedKind::Vector => t.element_count(),
+            _ => None,
+        }
+    }
+
+    /// The storage class of a `!spirv.ptr<T, SC>`
+    fn storage_class<'t>(t: &'t Type<'_>) -> Option<&'t str> {
+        let crate::Extended { name, body: Some(body), .. } = t.extended()? else { return None };
+        (name == "spirv.ptr").then_some(())?;
+        Some(body.trim().strip_suffix('>')?.rsplit(',').next()?.trim())
+    }
+
+    /// Checks of single ops' verifiers on their values' types and attributes
+    fn values(v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), String> {
+        let typed = op.ty.inputs.len() == op.operands.len() && op.ty.results.len() == op.results.len();
+        let (ins, outs) = (&op.ty.inputs, &op.ty.results);
+        match &*op.name {
+            "spirv.FConvert" | "spirv.SConvert" | "spirv.UConvert" if typed => {
+                if let (Some(a), Some(b)) = (ins.first(), outs.first())
+                    && matches!(a, Type::Integer { .. } | Type::Float(_) | Type::Shaped(_))
+                    && let (Some(x), Some(y)) = (a.bit_width(), b.bit_width())
+                    && x == y
+                {
+                    return Err(alloc::format!("expected the different bit widths for operand type and result type, but provided {} and {}", a.element_type(), b.element_type()));
+                }
+            }
+            "spirv.Bitcast" if typed => {
+                if let (Some(a), Some(b)) = (ins.first(), outs.first())
+                    && let (Some(x), Some(y)) = (Self::bits(a), Self::bits(b))
+                    && x != y
+                {
+                    return Err(alloc::format!("mismatch in result type bitwidth {y} and operand type bitwidth {x}"));
+                }
+            }
+            "spirv.Select" if typed => {
+                if let (Some(c), Some(r)) = (ins.first().and_then(Self::lanes), outs.first()) {
+                    match Self::lanes(r) {
+                        None if !matches!(r, Type::Shaped(s) if s.kind == ShapedKind::Vector) => return Err("result expected to be of vector type when condition is of vector type".into()),
+                        Some(k) if k != c => return Err("result should have the same number of elements as the condition when condition is of vector type".into()),
+                        _ => {}
+                    }
+                }
+            }
+            "spirv.VectorShuffle" if typed => {
+                let Some(Attribute::Array(cs)) = crate::op::prop(op, "components") else { return Ok(()) };
+                if let Some(k) = outs.first().and_then(Self::lanes)
+                    && k != cs.len()
+                {
+                    return Err(alloc::format!("result type element count ({k}) mismatch with the number of component selectors ({})", cs.len()));
+                }
+                if let [a, b] = ins.as_slice()
+                    && let (Some(x), Some(y)) = (Self::lanes(a), Self::lanes(b))
+                {
+                    for c in cs {
+                        if let Attribute::Int { lit, .. } = c
+                            && let Ok(i) = lit.trim().parse::<i64>()
+                            && i >= (x + y) as i64
+                            && i != 0xffff_ffff
+                            && i != -1
+                        {
+                            return Err(alloc::format!("component selector {i} out of range: expected to be in [0, {}) or 0xffffffff", x + y));
+                        }
+                    }
+                }
+            }
+            "spirv.GlobalVariable" => {
+                if let Some(Attribute::Type(t)) = crate::op::prop(op, "type")
+                    && let Some(sc @ ("Generic" | "Function")) = Self::storage_class(t)
+                {
+                    return Err(alloc::format!("storage class cannot be '{sc}'"));
+                }
+            }
+            "spirv.Variable" => {
+                if let Some(init) = op.operands.first()
+                    && matches!(v.producer(*init), Some(p) if !p.is_some_and(|p| matches!(&*p.name, "spirv.Constant" | "spirv.mlir.referenceof" | "spirv.mlir.addressof")))
+                {
+                    return Err("initializer must be the result of a constant or spirv.GlobalVariable op".into());
+                }
+                for d in ["descriptor_set", "binding", "built_in"] {
+                    if op.attributes.iter().any(|a| a.name == d) {
+                        return Err(alloc::format!("cannot have '{d}' attribute (only allowed in spirv.GlobalVariable)"));
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ok(())
     }
 
     /// Whether two types are one, a SPIR-V type written with spaces or not
