@@ -411,7 +411,7 @@ impl<'p, 'd> Printer<'p, 'd> {
                 xs.sort_by(|a, b| a.name.cmp(&b.name));
             }
             for a in &mut own.attributes {
-                a.value = a.value.as_ref().map(canonical_attr);
+                a.value = a.value.as_ref().map(canonical_value);
             }
             // the attributes as MLIR's DictionaryAttr keeps them: by name
             own.attributes.sort_by(|a, b| a.name.cmp(&b.name));
@@ -1059,6 +1059,15 @@ fn escaped(lit: &str) -> String {
 
 /// `a` with its numbers as MLIR prints their values: scalars, dense elements, inside arrays and
 /// dictionaries
+/// A dictionary's value as [`canonical_attr`] makes it, an integer written without a type typed
+/// `i64` (MLIR's default, printed in a dictionary: `len = 2 : i64`)
+fn canonical_value<'a>(a: &Attribute<'a>) -> Attribute<'a> {
+    match canonical_attr(a) {
+        Attribute::Int { lit, ty: None } => Attribute::Int { lit, ty: Some(Type::int(64)) },
+        x => x,
+    }
+}
+
 fn canonical_attr<'a>(a: &Attribute<'a>) -> Attribute<'a> {
     match a {
         // an element's `: i64` MLIR elides (`AttrTypeElision::May`)
@@ -1072,7 +1081,7 @@ fn canonical_attr<'a>(a: &Attribute<'a>) -> Attribute<'a> {
         ),
         // a dictionary by name, as MLIR's DictionaryAttr keeps it
         Attribute::Dict(xs) => {
-            let mut xs: Vec<NamedAttr<'a>> = xs.iter().map(|n| NamedAttr { name: n.name.clone(), value: n.value.as_ref().map(canonical_attr) }).collect();
+            let mut xs: Vec<NamedAttr<'a>> = xs.iter().map(|n| NamedAttr { name: n.name.clone(), value: n.value.as_ref().map(canonical_value) }).collect();
             xs.sort_by(|a, b| a.name.cmp(&b.name));
             Attribute::Dict(xs)
         }
