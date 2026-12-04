@@ -17,6 +17,7 @@ mod codegen;
 mod intrinsics;
 mod ir;
 mod object;
+mod plugin;
 
 #[cfg(feature = "target.aarch64")]
 pub use codegen::AArch64Emit;
@@ -42,3 +43,4 @@ pub use ir::{
     Global, IPred, InlineAsm, Inst, InstId, IntFlags, Module, Op, Ordering, Param, ParamAttrs, RmwOp, Tail, Type, Value, parse,
 };
 pub use object::{Arch, Compiled, Format, Target, compile, write};
+pub use plugin::{Plugin, Registry};
