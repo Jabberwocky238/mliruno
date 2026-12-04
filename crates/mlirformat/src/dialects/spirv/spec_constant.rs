@@ -15,30 +15,24 @@ pub struct SpecConstantOp<'a> {
     pub default_value: Attribute<'a>,
 }
 
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-impl crate::op::Print for SpecConstantOp<'_> {
-    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
-        let spec_id = self.attrs.iter().find(|a| a.name == "spec_id").and_then(|a| a.value.as_ref());
-        let others = self.attrs.iter().any(|a| a.name != "spec_id");
-        let (Some(name), false) = (symbol_text(&self.sym_name), others) else { return self.print_generic(p) };
+impl<'a> crate::Print<'a> for SpecConstantOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = SpecConstantOp::parts(p.ssa(), op);
+        let attrs = p.attributes(op);
+        let spec_id = attrs.iter().find(|a| a.name == "spec_id").and_then(|a| a.value.as_ref());
+        let others = attrs.iter().any(|a| a.name != "spec_id");
+        let (Some(name), false) = (symbol_text(&self.sym_name), others) else { return p.generic(op) };
         if spec_id.is_some_and(|s| !matches!(s, Attribute::Int { .. })) {
-            return self.print_generic(p);
+            return p.generic(op);
         }
-        p.op_name(Self::spec().name)?;
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
         p.write_char(' ')?;
         p.sym_name(&name)?;
         if let Some(Attribute::Int { lit, .. }) = spec_id {
             write!(p, " spec_id({lit})")?;
         }
         write!(p, " = {}", self.default_value)?;
-        p.loc(&self.loc)
-    }
-}
-
-// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
-impl<'a> crate::Print<'a> for SpecConstantOp<'a> {
-    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
-        p.generic(op)
+        p.loc(&None)
     }
 }
 

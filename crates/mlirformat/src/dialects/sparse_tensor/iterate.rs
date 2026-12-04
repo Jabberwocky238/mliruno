@@ -38,22 +38,22 @@ pub struct IterateOp<'a> {
     pub results: Vec<Type<'a>>,
 }
 
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-impl Print for IterateOp<'_> {
-    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
+impl<'a> crate::Print<'a> for IterateOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = IterateOp::parts(p.ssa(), op);
         let used = self.crd_used_lvls.int().ok().and_then(|v| u64::try_from(v).ok());
-        let args = p.entry_args(self.region);
-        let (Some(used), Some(args), Some(dim)) = (used, args, space_dim(&self.iter_space_ty)) else { return self.print_generic(p) };
+        let args = p.entry_args(parts.region);
+        let (Some(used), Some(args), Some(dim)) = (used, args, space_dim(&parts.iter_space_ty)) else { return p.generic(op) };
         let crds = used.count_ones() as usize;
-        let n = self.init_args.len();
-        if args.len() != n + crds + 1 || self.results.len() != n {
-            return self.print_generic(p);
+        let n = parts.init_args.len();
+        if args.len() != n + crds + 1 || parts.results.len() != n {
+            return p.generic(op);
         }
-        p.op_name(Self::spec().name)?;
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
         p.write_char(' ')?;
-        p.value(args[n + crds].value)?;
+        p.value(args[n + crds])?;
         p.write_str(" in ")?;
-        p.value(self.iter_space)?;
+        p.value(parts.iter_space)?;
         if used != 0 {
             p.write_str(" at(")?;
             let mut next = n;
@@ -62,7 +62,7 @@ impl Print for IterateOp<'_> {
                     p.write_str(", ")?;
                 }
                 if used & (1 << i) != 0 {
-                    p.value(args[next].value)?;
+                    p.value(args[next])?;
                     next += 1;
                 } else {
                     p.write_char('_')?;
@@ -72,34 +72,27 @@ impl Print for IterateOp<'_> {
         }
         if n > 0 {
             p.write_str(" iter_args(")?;
-            for (i, (a, v)) in args[..n].iter().zip(&self.init_args).enumerate() {
+            for (i, (a, v)) in args[..n].iter().zip(&parts.init_args).enumerate() {
                 if i > 0 {
                     p.write_str(", ")?;
                 }
-                p.value(a.value)?;
+                p.value(*a)?;
                 p.write_str(" = ")?;
                 p.value(*v)?;
             }
             p.write_char(')')?;
         }
-        write!(p, " : {} ", self.iter_space_ty)?;
+        write!(p, " : {} ", parts.iter_space_ty)?;
         // (MLIR's printArrowTypeList writes ` -> `, after the space before it)
-        match self.init_args_ty.as_slice() {
+        match parts.init_args_ty.as_slice() {
             [] => {}
             [t] if !matches!(t, Type::Function(_)) => write!(p, " -> {t}")?,
             ts => write!(p, " -> ({})", Sep(ts, ", "))?,
         }
         p.write_char(' ')?;
-        if n > 0 { p.region(self.region, false)? } else { p.region_body(self.region, "sparse_tensor.yield")? }
-        p.attr_dict("", &self.attrs, &[])?;
-        p.loc(&self.loc)
-    }
-}
-
-// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
-impl<'a> crate::Print<'a> for IterateOp<'a> {
-    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
-        p.generic(op)
+        if n > 0 { p.region(parts.region, false)? } else { p.region_body(parts.region, "sparse_tensor.yield")? }
+        p.attr_dict("", &p.attributes(op), &[])?;
+        p.loc(&None)
     }
 }
 

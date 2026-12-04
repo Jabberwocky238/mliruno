@@ -60,41 +60,34 @@ impl<'a> ExecuteOp<'a> {
     }
 }
 
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-impl Print for ExecuteOp<'_> {
-    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
-        let args = p.entry_args(self.body_region).unwrap_or_default();
-        if args.len() != self.body_operands.len() || self.body_operands_ty.len() != self.body_operands.len() {
-            return self.print_generic(p);
+impl<'a> crate::Print<'a> for ExecuteOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = ExecuteOp::parts(p.ssa(), op);
+        let args = p.entry_args(parts.body_region).unwrap_or_default();
+        if args.len() != parts.body_operands.len() || parts.body_operands_ty.len() != parts.body_operands.len() {
+            return p.generic(op);
         }
-        p.op_name(Self::spec().name)?;
-        let v = p.ids();
-        if !self.dependencies.is_empty() {
-            write!(p, " [{}]", v.vs(&self.dependencies, ", "))?;
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
+        if !parts.dependencies.is_empty() {
+            write!(p, " [{}]", parts.dependencies.iter().map(|d| p.value_text(*d)).collect::<Vec<_>>().join(", "))?;
         }
-        if !self.body_operands.is_empty() {
+        if !parts.body_operands.is_empty() {
             p.write_str(" (")?;
-            for (i, ((o, a), t)) in self.body_operands.iter().zip(&args).zip(&self.body_operands_ty).enumerate() {
-                write!(p, "{}{} as {}: {t}", if i > 0 { ", " } else { "" }, v.v(*o), v.v(a.value))?;
+            for (i, ((o, a), t)) in parts.body_operands.iter().zip(args.iter()).zip(&parts.body_operands_ty).enumerate() {
+                let (o, a) = (p.value_text(*o), p.value_text(*a));
+                write!(p, "{}{o} as {a}: {t}", if i > 0 { ", " } else { "" })?;
             }
             p.write_char(')')?;
         }
-        match self.body_results.as_slice() {
+        match parts.body_results.as_slice() {
             [] => {}
             [t] if !matches!(t, Type::Function(_)) => write!(p, " -> {t}")?,
             ts => write!(p, " -> ({})", Sep(ts, ", "))?,
         }
-        p.attr_dict("attributes ", &self.attrs, &[])?;
+        p.attr_dict("attributes ", &p.attributes(op), &[])?;
         p.write_char(' ')?;
-        p.region(self.body_region, false)?;
-        p.loc(&self.loc)
-    }
-}
-
-// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
-impl<'a> crate::Print<'a> for ExecuteOp<'a> {
-    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
-        p.generic(op)
+        p.region(parts.body_region, false)?;
+        p.loc(&None)
     }
 }
 

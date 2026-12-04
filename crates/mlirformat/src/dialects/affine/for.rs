@@ -54,24 +54,24 @@ impl For<'_> {
     }
 }
 
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-impl Print for For<'_> {
-    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
+impl<'a> crate::Print<'a> for For<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = For::parts(p.ssa(), op);
         let bounds = {
             let alias = |n: &str| p.alias(n).map(String::from);
-            let lo = bound_write(p, &self.lower_bound_map, &self.lower_bound_operands, "max", &alias);
-            let hi = bound_write(p, &self.upper_bound_map, &self.upper_bound_operands, "min", &alias);
+            let lo = bound_write(p, &self.lower_bound_map, &parts.lower_bound_operands, "max", &alias);
+            let hi = bound_write(p, &self.upper_bound_map, &parts.upper_bound_operands, "min", &alias);
             lo.zip(hi)
         };
-        let args = p.blocks_of(self.region).first().map(|b| p.args_of(*b));
-        let shaped = args.filter(|a| a.len() == 1 + self.inits.len() && self.results.len() == self.inits.len());
+        let args = p.blocks_of(parts.region).first().map(|b| p.args_of(*b));
+        let shaped = args.filter(|a| a.len() == 1 + parts.inits.len() && parts.results.len() == parts.inits.len());
         let (Some((lo, hi)), Some(args), Some(step)) = (bounds, shaped, self.step_of()) else {
-            return self.print_generic(p);
+            return p.generic(op);
         };
-        p.op_name(Self::spec().name)?;
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
         p.write_char(' ')?;
-        p.value(args[0].value)?;
-        p.loc(&args[0].loc)?;
+        p.value(args[0])?;
+        p.loc(&None)?;
         p.write_str(" = ")?;
         bound_put(p, &lo)?;
         p.write_str(" to ")?;
@@ -79,29 +79,22 @@ impl Print for For<'_> {
         if step != 1 {
             write!(p, " step {step}")?;
         }
-        if !self.inits.is_empty() {
+        if !parts.inits.is_empty() {
             p.write_str(" iter_args(")?;
-            for (i, (a, v)) in args[1..].iter().zip(&self.inits).enumerate() {
+            for (i, (a, v)) in args[1..].iter().zip(&parts.inits).enumerate() {
                 if i > 0 {
                     p.write_str(", ")?;
                 }
-                p.value(a.value)?;
+                p.value(*a)?;
                 p.write_str(" = ")?;
                 p.value(*v)?;
             }
-            write!(p, ") -> ({})", Sep(&self.results, ", "))?;
+            write!(p, ") -> ({})", Sep(&parts.results, ", "))?;
         }
         p.write_char(' ')?;
-        p.region_body(self.region, "affine.yield")?;
-        p.attr_dict("", &self.attrs, &[])?;
-        p.loc(&self.loc)
-    }
-}
-
-// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
-impl<'a> crate::Print<'a> for For<'a> {
-    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
-        p.generic(op)
+        p.region_body(parts.region, "affine.yield")?;
+        p.attr_dict("", &p.attributes(op), &[])?;
+        p.loc(&None)
     }
 }
 

@@ -414,26 +414,19 @@ pub struct CompositeInsertOp<'a> {
     pub result: crate::Type<'a>,
 }
 
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-impl crate::op::Print for CompositeInsertOp<'_> {
-    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
-        if !self.attrs.is_empty() || self.result != self.composite_ty {
-            return self.print_generic(p);
-        }
-        p.op_name(Self::spec().name)?;
-        p.write_char(' ')?;
-        p.value(self.object)?;
-        p.write_str(", ")?;
-        p.value(self.composite)?;
-        write!(p, "{} : {} into {}", self.indices, self.object_ty, self.composite_ty)?;
-        p.loc(&self.loc)
-    }
-}
-
-// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
 impl<'a> crate::Print<'a> for CompositeInsertOp<'a> {
     fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
-        p.generic(op)
+        let parts = CompositeInsertOp::parts(p.ssa(), op);
+        if !p.attributes(op).is_empty() || parts.result != parts.composite_ty {
+            return p.generic(op);
+        }
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
+        p.write_char(' ')?;
+        p.value(parts.object)?;
+        p.write_str(", ")?;
+        p.value(parts.composite)?;
+        write!(p, "{} : {} into {}", self.indices, parts.object_ty, parts.composite_ty)?;
+        p.loc(&None)
     }
 }
 

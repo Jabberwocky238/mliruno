@@ -32,32 +32,25 @@ pub struct CanonicalLoopOp<'a> {
     pub cli_ty: Type<'a>,
 }
 
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-impl crate::op::Print for CanonicalLoopOp<'_> {
-    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
-        let args = p.entry_args(self.region);
-        let Some([iv]) = args.as_deref() else { return self.print_generic(p) };
-        let iv = iv.value;
-        p.op_name(Self::spec().name)?;
-        if let Some(c) = self.cli.first() {
+impl<'a> crate::Print<'a> for CanonicalLoopOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = CanonicalLoopOp::parts(p.ssa(), op);
+        let args = p.entry_args(parts.region);
+        let Some([iv]) = args.as_deref() else { return p.generic(op) };
+        let iv = iv.clone();
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
+        if let Some(c) = parts.cli.first() {
             p.write_char('(')?;
             p.value(*c)?;
             p.write_char(')')?;
         }
         p.write_char(' ')?;
         p.value(iv)?;
-        write!(p, " : {} in range(", self.trip_count_ty)?;
-        p.value(self.trip_count)?;
+        write!(p, " : {} in range(", parts.trip_count_ty)?;
+        p.value(parts.trip_count)?;
         p.write_str(") ")?;
-        p.region(self.region, false)?;
-        p.attr_dict("", &self.attrs, &[])
-    }
-}
-
-// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
-impl<'a> crate::Print<'a> for CanonicalLoopOp<'a> {
-    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
-        p.generic(op)
+        p.region(parts.region, false)?;
+        p.attr_dict("", &p.attributes(op), &[])
     }
 }
 

@@ -52,65 +52,58 @@ pub struct Parallel<'a> {
     pub results: Vec<Type<'a>>,
 }
 
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-impl Print for Parallel<'_> {
-    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
+impl<'a> crate::Print<'a> for Parallel<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = Parallel::parts(p.ssa(), op);
         let (lo, hi) = {
             let alias = |n: &str| p.alias(n).map(String::from);
             (map_body(&self.lower_bounds_map, &alias), map_body(&self.upper_bounds_map, &alias))
         };
-        let entry = p.blocks_of(self.region).first().map(|b| p.args_of(*b));
+        let entry = p.blocks_of(parts.region).first().map(|b| p.args_of(*b));
         let (Some(lo_text), Some(hi_text), Some(steps), Some(entry)) = (lo, hi, self.steps.int_values(), entry) else {
-            return self.print_generic(p);
+            return p.generic(op);
         };
         let (Some(lm), Some(hm)) = (AffineMap::parse(&lo_text), AffineMap::parse(&hi_text)) else {
-            return self.print_generic(p);
+            return p.generic(op);
         };
         let ivs = entry.len();
         let inputs = |m: &AffineMap| (m.dims as usize) + (m.syms as usize);
         let split = inputs(&lm);
         let (Some(lg), Some(ug)) = (groups_of(&self.lower_bounds_groups, ivs), groups_of(&self.upper_bounds_groups, ivs)) else {
-            return self.print_generic(p);
+            return p.generic(op);
         };
         let shaped = lm.results.len() == lg.iter().sum::<usize>()
             && hm.results.len() == ug.iter().sum::<usize>()
             && steps.len() == ivs
-            && split + inputs(&hm) == self.map_operands.len();
+            && split + inputs(&hm) == parts.map_operands.len();
         let kinds: Option<Vec<&str>> = match &self.reductions {
             Attribute::Array(xs) => xs.iter().map(|x| ATOMIC_RMW_KINDS.get(usize::try_from(x.int().ok()?).ok()?).copied()).collect(),
             _ => None,
         };
-        let Some(kinds) = kinds.filter(|k| k.len() == self.results.len()) else {
-            return self.print_generic(p);
+        let Some(kinds) = kinds.filter(|k| k.len() == parts.results.len()) else {
+            return p.generic(op);
         };
         if !shaped {
-            return self.print_generic(p);
+            return p.generic(op);
         }
-        let (lt, ht) = (indices_texts(p, &self.map_operands[..split]), indices_texts(p, &self.map_operands[split..]));
+        let (lt, ht) = (indices_texts(p, &parts.map_operands[..split]), indices_texts(p, &parts.map_operands[split..]));
         if indices_read(&indices_write(&lm, &lt)) != Some((lo_text.clone(), lt.clone())) || indices_read(&indices_write(&hm, &ht)) != Some((hi_text.clone(), ht.clone())) {
-            return self.print_generic(p);
+            return p.generic(op);
         }
         let (lows, highs) = (grouped(&lm, &lt, &lg, "max"), grouped(&hm, &ht, &ug, "min"));
-        p.op_name(Self::spec().name)?;
-        let names = entry.iter().map(|x| p.value_text(x.value)).collect::<Vec<_>>().join(", ");
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
+        let names = entry.iter().map(|x| p.value_text(*x)).collect::<Vec<_>>().join(", ");
         write!(p, " ({names}) = ({lows}) to ({highs})")?;
         if steps.iter().any(|s| *s != 1) {
             write!(p, " step ({})", steps.iter().map(|s| format!("{s}")).collect::<Vec<_>>().join(", "))?;
         }
         if !kinds.is_empty() {
-            write!(p, " reduce ({}) -> ({})", kinds.iter().map(|k| format!("\"{k}\"")).collect::<Vec<_>>().join(", "), Sep(&self.results, ", "))?;
+            write!(p, " reduce ({}) -> ({})", kinds.iter().map(|k| format!("\"{k}\"")).collect::<Vec<_>>().join(", "), Sep(&parts.results, ", "))?;
         }
         p.write_char(' ')?;
-        p.region_body(self.region, "affine.yield")?;
-        p.attr_dict("", &self.attrs, &[])?;
-        p.loc(&self.loc)
-    }
-}
-
-// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
-impl<'a> crate::Print<'a> for Parallel<'a> {
-    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
-        p.generic(op)
+        p.region_body(parts.region, "affine.yield")?;
+        p.attr_dict("", &p.attributes(op), &[])?;
+        p.loc(&None)
     }
 }
 

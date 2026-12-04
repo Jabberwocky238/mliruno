@@ -27,27 +27,20 @@ pub struct ExpressionOp<'a> {
     pub result: crate::Type<'a>,
 }
 
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-impl Print for ExpressionOp<'_> {
-    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
-        p.op_name(Self::spec().name)?;
-        if !self.defs.is_empty() {
-            p.write_char(' ')?;
-            p.values(&self.defs, ", ")?;
-        }
-        // (MLIR 23.1.5's ExpressionOp::print writes no `noinline`: the custom form drops it)
-        let ty = crate::FunctionType { inputs: self.defs_ty.clone(), results: alloc::vec![self.result.clone()] };
-        write!(p, " : {ty} ")?;
-        let distinct = self.defs.iter().enumerate().all(|(i, v)| !self.defs[..i].contains(v));
-        if distinct { p.region_shadowing(self.region, &self.defs, None) } else { p.region(self.region, true) }?;
-        p.loc(&self.loc)
-    }
-}
-
-// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
 impl<'a> crate::Print<'a> for ExpressionOp<'a> {
     fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
-        p.generic(op)
+        let parts = ExpressionOp::parts(p.ssa(), op);
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
+        if !parts.defs.is_empty() {
+            p.write_char(' ')?;
+            p.values(&parts.defs, ", ")?;
+        }
+        // (MLIR 23.1.5's ExpressionOp::print writes no `noinline`: the custom form drops it)
+        let ty = crate::FunctionType { inputs: parts.defs_ty.clone(), results: alloc::vec![parts.result.clone()] };
+        write!(p, " : {ty} ")?;
+        let distinct = parts.defs.iter().enumerate().all(|(i, v)| !parts.defs[..i].contains(v));
+        if distinct { p.region_shadowing(parts.region, &parts.defs, None) } else { p.region(parts.region, true) }?;
+        p.loc(&None)
     }
 }
 

@@ -35,7 +35,6 @@ pub(super) struct Cursor<'s> {
     pub(super) s: &'s str,
 }
 
-#[cfg(any())] // phase 4 2c: gated
 impl<'s> Cursor<'s> {
     #[inline]
     pub(super) fn ws(&mut self) {
@@ -79,8 +78,8 @@ impl<'s> Cursor<'s> {
 
     pub(super) fn ty(&mut self) -> Option<Type<'static>> {
         self.ws();
-        let opt = MlirOpt::new();
-        let mut p = Parser::new(self.s, &opt);
+        // a type alone: a parser of no op
+        let mut p = crate::parse::Parser::<'_, '_, crate::parse::NoOps>::new(self.s);
         let ty = p.ty().ok().and_then(|t| Content::convert(&t).ok())?;
         self.s = &self.s[p.pos()..];
         Some(ty)
@@ -321,7 +320,6 @@ impl<'a> SpirvType<'a> {
     }
 }
 
-#[cfg(any())] // phase 4 2c: gated
 impl TryFrom<&Type<'_>> for SpirvType<'static> {
     type Error = ();
 

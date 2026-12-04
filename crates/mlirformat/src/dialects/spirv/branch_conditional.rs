@@ -388,33 +388,26 @@ pub struct BranchConditionalOp<'a> {
     pub false_target_operands_ty: Vec<crate::Type<'a>>,
 }
 
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-impl crate::op::Print for BranchConditionalOp<'_> {
-    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
+impl<'a> crate::Print<'a> for BranchConditionalOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = BranchConditionalOp::parts(p.ssa(), op);
         let weights: Option<Option<Vec<&str>>> = match &self.branch_weights {
             None => Some(None),
             Some(Attribute::Array(ws)) => ws.iter().map(|w| if let Attribute::Int { lit, .. } = w { Some(&**lit) } else { None }).collect::<Option<Vec<_>>>().map(Some),
             Some(_) => None,
         };
-        let (Some(weights), true) = (weights, self.attrs.is_empty()) else { return self.print_generic(p) };
-        p.op_name(Self::spec().name)?;
+        let (Some(weights), true) = (weights, p.attributes(op).is_empty()) else { return p.generic(op) };
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
         p.write_char(' ')?;
-        p.value(self.condition)?;
+        p.value(parts.condition)?;
         if let Some(ws) = weights {
             write!(p, " [{}]", ws.join(", "))?;
         }
         p.write_str(", ")?;
-        write_successor(p, self.true_target, &self.true_target_operands, &self.true_target_operands_ty)?;
+        write_successor(p, parts.true_target, &parts.true_target_operands, &parts.true_target_operands_ty)?;
         p.write_str(", ")?;
-        write_successor(p, self.false_target, &self.false_target_operands, &self.false_target_operands_ty)?;
-        p.loc(&self.loc)
-    }
-}
-
-// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
-impl<'a> crate::Print<'a> for BranchConditionalOp<'a> {
-    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
-        p.generic(op)
+        write_successor(p, parts.false_target, &parts.false_target_operands, &parts.false_target_operands_ty)?;
+        p.loc(&None)
     }
 }
 

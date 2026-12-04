@@ -53,30 +53,23 @@ pub struct VariableOp<'a> {
     pub pointer: crate::Type<'a>,
 }
 
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-impl crate::op::Print for VariableOp<'_> {
-    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
-        let Some((class, pointee)) = pointer(&self.pointer) else { return self.print_generic(p) };
+impl<'a> crate::Print<'a> for VariableOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = VariableOp::parts(p.ssa(), op);
+        let Some((class, pointee)) = pointer(&parts.pointer) else { return p.generic(op) };
         let stored = matches!(&self.storage_class, Attribute::Extended { ext, .. } if ext.inner() == Some(&*class));
-        if !stored || self.initializer.len() > 1 || self.initializer_ty.iter().any(|t| *t != pointee) || self.attrs.iter().any(|a| a.name == "storage_class") {
-            return self.print_generic(p);
+        if !stored || parts.initializer.len() > 1 || parts.initializer_ty.iter().any(|t| *t != pointee) || p.attributes(op).iter().any(|a| a.name == "storage_class") {
+            return p.generic(op);
         }
-        p.op_name(Self::spec().name)?;
-        if let [init] = self.initializer.as_slice() {
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
+        if let [init] = parts.initializer.as_slice() {
             p.write_str(" init(")?;
             p.value(*init)?;
             p.write_char(')')?;
         }
-        write_decorations(p, &self.attrs, &[])?;
-        write!(p, " : {}", self.pointer)?;
-        p.loc(&self.loc)
-    }
-}
-
-// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
-impl<'a> crate::Print<'a> for VariableOp<'a> {
-    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
-        p.generic(op)
+        write_decorations(p, &p.attributes(op), &[])?;
+        write!(p, " : {}", parts.pointer)?;
+        p.loc(&None)
     }
 }
 

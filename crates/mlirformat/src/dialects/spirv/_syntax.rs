@@ -188,7 +188,6 @@ pub(super) fn memory_access<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O
     Ok((Some(Attribute::dialect_with("spirv.memory_access", case)), alignment))
 }
 
-#[cfg(any())] // phase 4 2c: gated
 /// The storage class and the pointee of a `!spirv.ptr<pointee, class>`
 pub(super) fn pointer<'t>(t: &crate::Type<'t>) -> Option<(alloc::string::String, crate::Type<'static>)> {
     match crate::dialects::spirv::SpirvType::try_from(t).ok()? {
@@ -240,7 +239,6 @@ pub(super) fn decorations<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>)
     Ok(attrs)
 }
 
-#[cfg(any())] // phase 4 2c: gated
 /// The type of what `indices` pick out of `t`, nothing where they pick nothing
 pub(super) fn element_at<'t>(t: &crate::Type<'t>, indices: &Attribute<'_>) -> Option<crate::Type<'static>> {
     use crate::dialects::spirv::SpirvType;

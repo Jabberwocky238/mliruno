@@ -39,28 +39,28 @@ pub struct CoIterateOp<'a> {
     pub results: Vec<Type<'a>>,
 }
 
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-impl Print for CoIterateOp<'_> {
-    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
+impl<'a> crate::Print<'a> for CoIterateOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = CoIterateOp::parts(p.ssa(), op);
         let bits = |a: &Attribute<'_>| a.int().ok().and_then(|v| u64::try_from(v).ok());
         let used = bits(&self.crd_used_lvls);
         let cases: Option<Vec<u64>> = match &self.cases {
             Attribute::Array(xs) => xs.iter().map(bits).collect(),
             _ => None,
         };
-        let dim = self.iter_spaces_ty.first().and_then(space_dim);
-        let (Some(used), Some(cases), Some(dim)) = (used, cases, dim) else { return self.print_generic(p) };
-        let (n, crds) = (self.init_args.len(), used.count_ones() as usize);
-        let args: Option<Vec<Vec<ValueId>>> = self.case_regions.iter().map(|r| p.entry_args(*r).map(|a| a.iter().map(|a| a.value).collect())).collect();
-        let Some(args) = args else { return self.print_generic(p) };
+        let dim = parts.iter_spaces_ty.first().and_then(space_dim);
+        let (Some(used), Some(cases), Some(dim)) = (used, cases, dim) else { return p.generic(op) };
+        let (n, crds) = (parts.init_args.len(), used.count_ones() as usize);
+        let args: Option<Vec<Vec<ValueId>>> = parts.case_regions.iter().map(|r| p.entry_args(*r).map(|a| a.to_vec())).collect();
+        let Some(args) = args else { return p.generic(op) };
         let fits = cases.len() == args.len() && args.iter().zip(&cases).all(|(a, c)| a.len() == n + crds + c.count_ones() as usize);
-        if !fits || args.is_empty() || !self.attrs.is_empty() || self.results.len() != n {
-            return self.print_generic(p);
+        if !fits || args.is_empty() || !p.attributes(op).is_empty() || parts.results.len() != n {
+            return p.generic(op);
         }
         let first = &args[0];
-        p.op_name(Self::spec().name)?;
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
         p.write_str(" (")?;
-        p.values(&self.iter_spaces, ", ")?;
+        p.values(&parts.iter_spaces, ", ")?;
         p.write_char(')')?;
         if used != 0 {
             p.write_str(" at(")?;
@@ -69,7 +69,7 @@ impl Print for CoIterateOp<'_> {
         }
         if n > 0 {
             p.write_str(" iter_args(")?;
-            for (i, (a, v)) in first[..n].iter().zip(&self.init_args).enumerate() {
+            for (i, (a, v)) in first[..n].iter().zip(&parts.init_args).enumerate() {
                 if i > 0 {
                     p.write_str(", ")?;
                 }
@@ -79,27 +79,20 @@ impl Print for CoIterateOp<'_> {
             }
             p.write_char(')')?;
         }
-        write!(p, " : ({})", Sep(&self.iter_spaces_ty, ", "))?;
-        match self.init_args_ty.as_slice() {
+        write!(p, " : ({})", Sep(&parts.iter_spaces_ty, ", "))?;
+        match parts.init_args_ty.as_slice() {
             [] => {}
             [t] if !matches!(t, Type::Function(_)) => write!(p, " -> {t}")?,
             ts => write!(p, " -> ({})", Sep(ts, ", "))?,
         }
-        for ((r, a), c) in self.case_regions.iter().zip(&args).zip(&cases) {
+        for ((r, a), c) in parts.case_regions.iter().zip(&args).zip(&cases) {
             p.nl()?;
             p.write_str("case ")?;
-            print_defined(p, self.iter_spaces.len(), &a[n + crds..], *c)?;
+            print_defined(p, parts.iter_spaces.len(), &a[n + crds..], *c)?;
             p.write_char(' ')?;
             p.region_shadowing(*r, &first[..n + crds], (n == 0).then_some("sparse_tensor.yield"))?;
         }
-        p.loc(&self.loc)
-    }
-}
-
-// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
-impl<'a> crate::Print<'a> for CoIterateOp<'a> {
-    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
-        p.generic(op)
+        p.loc(&None)
     }
 }
 

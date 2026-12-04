@@ -38,32 +38,25 @@ pub struct CopyMemoryOp<'a> {
     pub source_ty: crate::Type<'a>,
 }
 
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-impl crate::op::Print for CopyMemoryOp<'_> {
-    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
-        let (Some((target_class, pointee)), Some((source_class, _))) = (pointer(&self.target_ty), pointer(&self.source_ty)) else { return self.print_generic(p) };
-        let Some(first) = memory_access_text(&self.memory_access, &self.alignment) else { return self.print_generic(p) };
+impl<'a> crate::Print<'a> for CopyMemoryOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = CopyMemoryOp::parts(p.ssa(), op);
+        let (Some((target_class, pointee)), Some((source_class, _))) = (pointer(&parts.target_ty), pointer(&parts.source_ty)) else { return p.generic(op) };
+        let Some(first) = memory_access_text(&self.memory_access, &self.alignment) else { return p.generic(op) };
         // (MLIR's printSourceMemoryAccessAttribute: the target's where the source has none, its
         // alignment too, as mlir-opt writes it; read back, it is the source's)
         let source_access = self.source_memory_access.clone().or_else(|| self.memory_access.clone());
         let aligned = source_access.as_ref().is_some_and(|a| alloc::format!("{a}").contains("Aligned"));
         let source_alignment = self.source_alignment.clone().or_else(|| self.alignment.clone().filter(|_| aligned));
-        let Some(second) = memory_access_text(&source_access, &source_alignment) else { return self.print_generic(p) };
-        p.op_name(Self::spec().name)?;
+        let Some(second) = memory_access_text(&source_access, &source_alignment) else { return p.generic(op) };
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
         write!(p, "  \"{target_class}\" ")?;
-        p.value(self.target)?;
+        p.value(parts.target)?;
         write!(p, ",  \"{source_class}\" ")?;
-        p.value(self.source)?;
+        p.value(parts.source)?;
         write!(p, "{first}, {second}")?;
-        p.attr_dict("", &self.attrs, &[])?;
+        p.attr_dict("", &p.attributes(op), &[])?;
         write!(p, " : {pointee}")
-    }
-}
-
-// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
-impl<'a> crate::Print<'a> for CopyMemoryOp<'a> {
-    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
-        p.generic(op)
     }
 }
 

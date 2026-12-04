@@ -120,7 +120,7 @@ def kind(fname, ty, attrs, results):
         return fname, None
     if '#[attr' in a:
         return 'prop', None
-    if re.fullmatch(r"(Vec<|Option<)?Type<'a>>?", ty) or '#[dtype' in a:
+    if re.fullmatch(r"(Vec<|Option<)?(crate::)?Type<'a>>?", ty) or '#[dtype' in a:
         return 'tyvar', None
     return 'prop', None
 

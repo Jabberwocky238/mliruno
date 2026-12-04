@@ -49,24 +49,24 @@ pub struct ComputeRegionOp<'a> {
     pub results: Vec<Type<'a>>,
 }
 
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-impl Print for ComputeRegionOp<'_> {
-    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
-        let (nl, ni) = (self.launch_args.len(), self.input_args.len());
-        let args = p.entry_args(self.region);
-        let Some(args) = args.filter(|a| a.len() == nl + ni && self.input_args_ty.len() == ni) else { return self.print_generic(p) };
-        p.op_name(Self::spec().name)?;
-        if let (Some(s), Some(t)) = (self.stream.first(), self.stream_ty.first()) {
+impl<'a> crate::Print<'a> for ComputeRegionOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = ComputeRegionOp::parts(p.ssa(), op);
+        let (nl, ni) = (parts.launch_args.len(), parts.input_args.len());
+        let args = p.entry_args(parts.region);
+        let Some(args) = args.filter(|a| a.len() == nl + ni && parts.input_args_ty.len() == ni) else { return p.generic(op) };
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
+        if let (Some(s), Some(t)) = (parts.stream.first(), parts.stream_ty.first()) {
             p.write_str(" stream(")?;
             p.value(*s)?;
             write!(p, " : {t})")?;
         }
-        let bind = |p: &mut Printer<'_, '_, 'a, O>, args: &[crate::BlockArg<'_>], vs: &[ValueId]| -> fmt::Result {
+        let bind = |p: &mut Printer<'_, '_, 'a, O>, args: &[ValueId], vs: &[ValueId]| -> fmt::Result {
             for (i, (a, v)) in args.iter().zip(vs).enumerate() {
                 if i > 0 {
                     p.write_str(", ")?;
                 }
-                p.value(a.value)?;
+                p.value(*a)?;
                 p.write_str(" = ")?;
                 p.value(*v)?;
             }
@@ -74,38 +74,31 @@ impl Print for ComputeRegionOp<'_> {
         };
         if nl > 0 {
             p.write_str(" launch(")?;
-            bind(p, &args[..nl], &self.launch_args)?;
+            bind(p, &args[..nl], &parts.launch_args)?;
             p.write_char(')')?;
         }
         if ni > 0 {
             p.write_str(" ins(")?;
-            bind(p, &args[nl..], &self.input_args)?;
-            write!(p, ") : ({})", Sep(&self.input_args_ty, ", "))?;
+            bind(p, &args[nl..], &parts.input_args)?;
+            write!(p, ") : ({})", Sep(&parts.input_args_ty, ", "))?;
         }
-        match self.results.as_slice() {
+        match parts.results.as_slice() {
             [] => {}
             [t] if !matches!(t, Type::Function(_)) => write!(p, " -> {t}")?,
             ts => write!(p, " -> ({})", Sep(ts, ", "))?,
         }
         p.write_char(' ')?;
-        p.region(self.region, false)?;
+        p.region(parts.region, false)?;
         let mut all = alloc::vec![NamedAttr::of("origin", self.origin.clone())];
         for (name, a) in [("kernel_func_name", &self.kernel_func_name), ("kernel_module_name", &self.kernel_module_name)] {
             if let Some(a) = a {
                 all.push(NamedAttr::of(name, a.clone()));
             }
         }
-        all.extend(self.attrs.iter().cloned());
+        all.extend(p.attributes(op).iter().cloned());
         all.sort_by(|a, b| a.name.cmp(&b.name));
         p.attr_dict("", &all, &[])?;
-        p.loc(&self.loc)
-    }
-}
-
-// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
-impl<'a> crate::Print<'a> for ComputeRegionOp<'a> {
-    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
-        p.generic(op)
+        p.loc(&None)
     }
 }
 

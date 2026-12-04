@@ -34,33 +34,27 @@ pub struct ForOp<'a> {
     pub lower_bound_ty: crate::Type<'a>,
 }
 
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-impl Print for ForOp<'_> {
-    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
-        let Some([iv]) = p.entry_args(self.region).and_then(|a| <[_; 1]>::try_from(a).ok()) else { return self.print_generic(p) };
-        p.op_name(Self::spec().name)?;
-        p.write_char(' ')?;
-        p.value(iv.value)?;
-        p.write_str(" = ")?;
-        p.value(self.lower_bound)?;
-        p.write_str(" to ")?;
-        p.value(self.upper_bound)?;
-        p.write_str(" step ")?;
-        p.value(self.step)?;
-        p.write_char(' ')?;
-        if iv.ty != crate::Type::Index {
-            write!(p, " : {} ", iv.ty)?;
-        }
-        p.region_body(self.region, "emitc.yield")?;
-        p.attr_dict("", &self.attrs, &[])?;
-        p.loc(&self.loc)
-    }
-}
-
-// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
 impl<'a> crate::Print<'a> for ForOp<'a> {
     fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
-        p.generic(op)
+        let parts = ForOp::parts(p.ssa(), op);
+        let Some([iv]) = p.entry_args(parts.region).and_then(|a| <[_; 1]>::try_from(a).ok()) else { return p.generic(op) };
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
+        p.write_char(' ')?;
+        p.value(iv.clone())?;
+        p.write_str(" = ")?;
+        p.value(parts.lower_bound)?;
+        p.write_str(" to ")?;
+        p.value(parts.upper_bound)?;
+        p.write_str(" step ")?;
+        p.value(parts.step)?;
+        p.write_char(' ')?;
+        if *p.ssa().value_type(iv.clone()) != crate::Type::Index {
+            let ty = p.ssa().value_type(iv.clone());
+            write!(p, " : {ty} ")?;
+        }
+        p.region_body(parts.region, "emitc.yield")?;
+        p.attr_dict("", &p.attributes(op), &[])?;
+        p.loc(&None)
     }
 }
 
