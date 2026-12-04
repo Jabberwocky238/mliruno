@@ -89,7 +89,8 @@ enum Plan {
     Dead,
     Leave,
     /// Its slices, sorted, its partitions with the type of each, and the geps into it.
-    Split(Vec<Slice>, Vec<(Part, Type)>, Vec<InstId>),
+    /// Each partition with whether it is promoted.
+    Split(Vec<Slice>, Vec<(Part, Type, bool)>, Vec<InstId>),
 }
 
 /// The users of each instruction (in program order, a new one last) and its block, kept as
@@ -351,13 +352,17 @@ pub fn run(f: &mut Function, layout: &Layout) -> bool {
         let mut split: Vec<InstId> = Vec::new();
         // the names of the loads renamed, freed when the alloca is done
         let mut renamed: Vec<String> = Vec::new();
-        for (p, ty) in &parts {
+        for (p, ty, promote) in &parts {
             let part = if *ty == elem && p.begin == 0 {
                 reused = true;
                 a
             } else {
                 let name = st.name(f, &format!("{base}.sroa.{}", p.si));
-                let align = align.map(|x| common_align(x, p.begin));
+                // no more than the type's own: the type's (LLVM's `IsUnconstrained`)
+                let align = align.map(|x| common_align(x, p.begin)).map(|x| match layout.align(ty) {
+                    Ok(t) if x <= t => t,
+                    _ => x,
+                });
                 st.insert(f, a, Inst { op: Op::Alloca { elem: ty.clone(), align, addrspace }, ty: Type::Ptr(addrspace), args: Vec::new(), name: Some(name) })
             };
             let part_name = f.inst(part).name.clone().unwrap_or_default();
@@ -374,6 +379,10 @@ pub fn run(f: &mut Function, layout: &Layout) -> bool {
                     let old = if widen && s.ty.is_int() { "load" } else { f.inst(s.inst).name.as_deref().unwrap_or("") };
                     format!("{part_name}.{}.{old}", s.begin)
                 };
+                if !promote {
+                    rewrite_unpromoted(f, &mut st, s, p, part, part_align, &mut work);
+                    continue;
+                }
                 match s.kind {
                     Kind::Load if s.begin >= p.begin && s.end <= p.end && s.ty == *ty => {
                         // a new load in LLVM, the old one going with the alloca's dead
@@ -433,15 +442,7 @@ pub fn run(f: &mut Function, layout: &Layout) -> bool {
                         };
                         let off = p.begin - s.begin;
                         let other_align = common_align(other_align, off);
-                        let adj = if off == 0 {
-                            other.clone()
-                        } else if let Value::Const(c) = &other {
-                            Value::Const(Constant { ty: c.ty.clone(), kind: ConstKind::Expr(Box::new(ConstExpr::Gep { flags: GepFlags { inbounds: true, ..Default::default() }, elem: Type::Int(8), base: c.clone(), indices: vec![Constant::int(64, u128::from(off))] })) })
-                        } else {
-                            let name = st.name(f, &format!("{prefix}{}.sroa_idx", name_of(f, &other)));
-                            let g = Inst { op: Op::Gep { elem: Type::Int(8), flags: GepFlags { inbounds: true, ..Default::default() } }, ty: f.value_type(&other), args: vec![other.clone(), Value::Const(Constant::int(64, u128::from(off)))], name: Some(name) };
-                            Value::Inst(st.insert(f, s.inst, g))
-                        };
+                        let adj = adjusted(f, &mut st, s.inst, &other, off, &prefix);
                         let (from, to) = if into { (adj, Value::Inst(part)) } else { (Value::Inst(part), adj) };
                         let from_align = if into { Some(other_align) } else { part_align };
                         let name = st.name(f, &format!("{prefix}copyload"));
@@ -457,7 +458,9 @@ pub fn run(f: &mut Function, layout: &Layout) -> bool {
                     Kind::Lifetime => {}
                 }
             }
-            promotable.push(part);
+            if *promote {
+                promotable.push(part);
+            }
         }
         for s in &slices {
             if matches!(s.kind, Kind::MemSet(_) | Kind::MemCpy(_) | Kind::Lifetime) {
@@ -486,6 +489,62 @@ pub fn run(f: &mut Function, layout: &Layout) -> bool {
         promote_these(f, promotable);
     }
     changed
+}
+
+/// `other` `off` bytes on (LLVM's `getAdjustedPtr`): a constant `getelementptr` of a constant,
+/// else an `i8` one before `at` named `<prefix><other>.sroa_idx`.
+fn adjusted(f: &mut Function, st: &mut State, at: InstId, other: &Value, off: u64, prefix: &str) -> Value {
+    if off == 0 {
+        return other.clone();
+    }
+    let flags = GepFlags { inbounds: true, ..Default::default() };
+    if let Value::Const(c) = other {
+        return Value::Const(Constant { ty: c.ty.clone(), kind: ConstKind::Expr(Box::new(ConstExpr::Gep { flags, elem: Type::Int(8), base: c.clone(), indices: vec![Constant::int(64, u128::from(off))] })) });
+    }
+    let name = st.name(f, &format!("{prefix}{}.sroa_idx", name_of(f, other)));
+    let g = Inst { op: Op::Gep { elem: Type::Int(8), flags }, ty: f.value_type(other), args: vec![other.clone(), Value::Const(Constant::int(64, u128::from(off)))], name: Some(name) };
+    Value::Inst(st.insert(f, at, g))
+}
+
+/// A slice of a partition not promoted (only `memcpy`s and lifetime markers cover it) made
+/// one of the new alloca `part`: a `memcpy` of the partition's bytes between it and the other
+/// side, a lifetime marker of it.
+fn rewrite_unpromoted(f: &mut Function, st: &mut State, s: &Slice, p: &Part, part: InstId, part_align: Option<u64>, work: &mut Vec<InstId>) {
+    let mut call = f.inst(s.inst).clone();
+    match s.kind {
+        Kind::MemCpy(into) => {
+            let part_name = f.inst(part).name.clone().unwrap_or_default();
+            let prefix = format!("{part_name}.{}.", s.begin);
+            let k = if into { 2 } else { 1 };
+            let other = call.args[k].clone();
+            let Op::Call(c) = &mut call.op else { unreachable!() };
+            let other_align = c.attrs.args.get(k - 1).and_then(|x| x.align()).unwrap_or(1);
+            let off = p.begin - s.begin;
+            let other_align = common_align(other_align, off);
+            let adj = adjusted(f, st, s.inst, &other, off, &prefix);
+            let (dst, src, dst_align, src_align) = if into { (Value::Inst(part), adj.clone(), part_align, Some(other_align)) } else { (adj.clone(), Value::Inst(part), Some(other_align), part_align) };
+            // LLVM's `CreateMemCpy`: the alignments, nothing else
+            let attr = |a: Option<u64>| crate::ir::ParamAttrs(a.map(crate::ir::Attr::Align).into_iter().collect());
+            c.attrs.args = vec![attr(dst_align), attr(src_align)];
+            let len_ty = f.value_type(&call.args[3]);
+            let Type::Int(w) = len_ty else { unreachable!() };
+            call.args[1] = dst;
+            call.args[2] = src;
+            call.args[3] = Value::Const(Constant::int(w, u128::from(p.end - p.begin)));
+            call.name = None;
+            st.insert(f, s.inst, call);
+            if let Some(o) = alloca_of(f, &other)
+                && !work.contains(&o)
+            {
+                work.push(o);
+            }
+        }
+        Kind::Lifetime => {
+            call.args[s.operand] = Value::Inst(part);
+            st.insert(f, s.inst, call);
+        }
+        _ => unreachable!("only memcpys and lifetime markers cover a partition not promoted"),
+    }
 }
 
 /// `v` as a `ty` of the same size (LLVM's `convertValue`): itself, or a cast before `at`.
@@ -696,84 +755,92 @@ fn bits(layout: &Layout, t: &Type) -> u64 {
     }
 }
 
-/// LLVM's `getTypePartition`: the type of `ty` at `off` of `size` bytes, an array of integers
-/// as a native integer; `Ok(None)` where it has none (padding, parts of several elements),
-/// `Err` where it is an aggregate.
-fn type_part(layout: &Layout, ty: &Type, off: u64, size: u64) -> Result<Option<Type>, ()> {
-    let (mut ty, mut off) = (ty.clone(), off);
-    let native = |size: u64| if layout.legal_int(size * 8) { Ok(Some(Type::Int((size * 8) as u32))) } else { Err(()) };
+/// LLVM's `stripAggregateTypeWrapping`: a struct's first field or an array's element, while
+/// it is all of it.
+fn strip_wrapping(layout: &Layout, ty: Type) -> Option<Type> {
+    let mut ty = ty;
     loop {
-        let total = layout.size(&ty).map_err(|_| ())?;
-        if off == 0 && total == size {
-            // `stripAggregateTypeWrapping`
-            loop {
-                match layout.shape(&ty).map_err(|_| ())? {
-                    Shape::Struct(fs, _) if fs.len() == 1 && layout.size(&fs[0]).map_err(|_| ())? == size => ty = fs[0].clone(),
-                    Shape::Array(1, e) => ty = e,
-                    _ => break,
+        let size = layout.size(&ty).ok()?;
+        let inner = match layout.shape(&ty).ok()? {
+            Shape::Struct(fs, _) => fs.first().cloned(),
+            Shape::Array(_, e) => Some(e),
+            _ => None,
+        };
+        match inner {
+            Some(t) if layout.size(&t).ok()? >= size => ty = t,
+            _ => return Some(ty),
+        }
+    }
+}
+
+/// LLVM's `getTypePartition`: the type of `ty` at `off` of `size` bytes, if it has one there.
+fn type_part(layout: &Layout, ty: &Type, off: u64, size: u64) -> Option<Type> {
+    let total = layout.size(ty).ok()?;
+    if off == 0 && total == size {
+        return strip_wrapping(layout, ty.clone());
+    }
+    if off > total || total - off < size {
+        return None;
+    }
+    match layout.shape(ty).ok()? {
+        Shape::Array(n, e) | Shape::Vector(n, e) => {
+            let es = layout.size(&e).ok()?;
+            if es == 0 {
+                return None;
+            }
+            let skipped = off / es;
+            if skipped >= n {
+                return None;
+            }
+            let off = off - skipped * es;
+            if off > 0 || size < es {
+                if off + size > es {
+                    return None;
+                }
+                return type_part(layout, &e, off, size);
+            }
+            if size == es {
+                return strip_wrapping(layout, e);
+            }
+            if !size.is_multiple_of(es) {
+                return None;
+            }
+            Some(Type::Array(size / es, Box::new(e)))
+        }
+        Shape::Struct(fs, packed) => {
+            let offs = layout.offsets(&fs, packed).ok()?;
+            if off >= total || off + size > total {
+                return None;
+            }
+            let k = offs.iter().rposition(|&o| o <= off)?;
+            let inner = off - offs[k];
+            let es = layout.size(&fs[k]).ok()?;
+            if inner >= es {
+                // padding
+                return None;
+            }
+            if inner > 0 || size < es {
+                if inner + size > es {
+                    return None;
+                }
+                return type_part(layout, &fs[k], inner, size);
+            }
+            if size == es {
+                return strip_wrapping(layout, fs[k].clone());
+            }
+            let end = off + size;
+            let mut ek = fs.len();
+            if end < total {
+                ek = offs.iter().rposition(|&o| o <= end)?;
+                if ek == k || offs[ek] != end {
+                    return None;
                 }
             }
-            return match layout.shape(&ty).map_err(|_| ())? {
-                Shape::Array(_, Type::Int(_)) => native(size),
-                Shape::Int(_) | Shape::Float(_) | Shape::Ptr => Ok(Some(ty)),
-                _ => Err(()),
-            };
+            // a sub-struct of the fields
+            let sub = Type::Struct { packed, fields: fs[k..ek].to_vec() };
+            (layout.size(&sub).ok()? == size).then_some(sub)
         }
-        if off + size > total {
-            return Ok(None);
-        }
-        match layout.shape(&ty).map_err(|_| ())? {
-            Shape::Struct(fs, packed) => {
-                let offs = layout.offsets(&fs, packed).map_err(|_| ())?;
-                let Some(k) = offs.iter().rposition(|&o| o <= off) else { return Ok(None) };
-                let fsize = layout.size(&fs[k]).map_err(|_| ())?;
-                let inner = off - offs[k];
-                if inner >= fsize {
-                    // padding
-                    return Ok(None);
-                }
-                if inner + size > fsize {
-                    // several fields: a struct of them if it starts and ends where fields do
-                    if inner != 0 {
-                        return Ok(None);
-                    }
-                    let end = off + size;
-                    if end < total {
-                        let Some(ek) = offs.iter().rposition(|&o| o <= end) else { return Ok(None) };
-                        if ek == k || offs[ek] != end {
-                            return Ok(None);
-                        }
-                    }
-                    return Err(());
-                }
-                off = inner;
-                ty = fs[k].clone();
-            }
-            Shape::Array(_, e) => {
-                let es = layout.size(&e).map_err(|_| ())?;
-                if es == 0 {
-                    return Err(());
-                }
-                let k = off % es;
-                if k == 0 && size >= es {
-                    if !size.is_multiple_of(es) {
-                        return Ok(None);
-                    }
-                    if size == es {
-                        off = 0;
-                        ty = e;
-                        continue;
-                    }
-                    return if matches!(e, Type::Int(_)) { native(size) } else { Err(()) };
-                }
-                if k + size > es {
-                    return Ok(None);
-                }
-                off = k;
-                ty = e;
-            }
-            _ => return Ok(None),
-        }
+        _ => None,
     }
 }
 
@@ -975,12 +1042,14 @@ fn plan(f: &Function, layout: &Layout, st: &State, promotable: &[InstId], a: Ins
         // LLVM's `selectPartitionType`
         let (common, widest) = common_type(&slices, &p);
         let mut ty = common.filter(|t| layout.size(t).is_ok_and(|n| n >= len));
-        if ty.is_none() {
-            match type_part(layout, elem, p.begin, len) {
-                Ok(t) => ty = t,
-                Err(()) if accesses || !bytes.is_empty() || copies => return Plan::Leave,
-                Err(()) => {}
-            }
+        if ty.is_none()
+            && let Some(t) = type_part(layout, elem, p.begin, len)
+        {
+            // an integer array a native integer spans: that integer
+            ty = Some(match t {
+                Type::Array(_, e) if e.is_int() && layout.legal_int(len * 8) => Type::Int((len * 8) as u32),
+                t => t,
+            });
         }
         if ty.is_none() {
             ty = widest.filter(|t| layout.size(t).is_ok_and(|n| n >= len));
@@ -988,17 +1057,39 @@ fn plan(f: &Function, layout: &Layout, st: &State, promotable: &[InstId], a: Ins
         if ty.is_none() && layout.legal_int(len * 8) {
             ty = Some(Type::Int((len * 8) as u32));
         }
-        let ty = match ty {
-            Some(t) => t,
-            None if accesses || !bytes.is_empty() || copies => return Plan::Leave,
-            None if p.begin == 0 && p.end == size => elem.clone(),
-            None => Type::Array(len, Box::new(Type::Int(8))),
-        };
+        let mut ty = ty.unwrap_or_else(|| Type::Array(len, Box::new(Type::Int(8))));
+        // only stored to, of an aggregate type (padding): LLVM's stores go as they are into a
+        // new alloca of that type, which the next round splits as what they store
+        if !scalar(&ty) && accesses && bytes.is_empty() && !copies {
+            let mut whole: Option<Type> = None;
+            let only_stores = p.slices().all(|k| {
+                let s = &slices[k];
+                match s.kind {
+                    Kind::Store if s.begin == p.begin && s.end == p.end => {
+                        let same = whole.as_ref().is_none_or(|t| *t == s.ty);
+                        whole = Some(s.ty.clone());
+                        same
+                    }
+                    Kind::Store => s.splittable && s.begin <= p.begin && s.end >= p.end,
+                    Kind::Lifetime => true,
+                    _ => false,
+                }
+            });
+            if only_stores {
+                ty = whole.unwrap_or(Type::Int((len * 8) as u32));
+            }
+        }
+        // a partition only memcpys (and lifetime markers) cover, of an aggregate: a new alloca
+        // of its own, not promoted, the memcpys of it (LLVM's `EmitMemCpy`)
+        let mut promote = true;
         if (accesses || !bytes.is_empty() || copies) && !scalar(&ty) {
-            return Plan::Leave;
+            if accesses || !bytes.is_empty() {
+                return Plan::Leave;
+            }
+            promote = false;
         }
         // only memsets and memcpys: a native scalar, which promotion takes away
-        if !accesses && (!bytes.is_empty() || copies) && !layout.legal_int(bits(layout, &ty)) {
+        if promote && !accesses && (!bytes.is_empty() || copies) && !layout.legal_int(bits(layout, &ty)) {
             return Plan::Leave;
         }
         for s in p.slices() {
@@ -1018,7 +1109,14 @@ fn plan(f: &Function, layout: &Layout, st: &State, promotable: &[InstId], a: Ins
         if bytes.iter().any(|&b| splat(&ty, b).is_none()) {
             return Plan::Leave;
         }
-        parts.push((p, ty));
+        parts.push((p, ty, promote));
+    }
+    // all of it, as it is: nothing to do
+    if let [(p, ty, false)] = parts.as_slice()
+        && p.begin == 0
+        && ty == elem
+    {
+        return Plan::Leave;
     }
     Plan::Split(slices, parts, geps)
 }
@@ -1055,5 +1153,10 @@ mod tests {
     #[test]
     fn names() {
         check("sroa", include_str!("../../tests/opt/sroa/names.ll"), include_str!("../../tests/opt/sroa/names.expected.ll"));
+    }
+
+    #[test]
+    fn unpromoted() {
+        check("sroa", include_str!("../../tests/opt/sroa/unpromoted.ll"), include_str!("../../tests/opt/sroa/unpromoted.expected.ll"));
     }
 }
