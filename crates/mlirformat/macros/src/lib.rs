@@ -12,6 +12,7 @@ use syn::{parse_macro_input, Error, ItemEnum, ItemStruct};
 
 mod cases;
 mod dialect;
+mod layout;
 mod mlir_cases;
 mod op;
 mod registry;
@@ -19,6 +20,9 @@ mod syntax;
 
 #[proc_macro_attribute]
 pub fn op(args: TokenStream, item: TokenStream) -> TokenStream {
+    if let Err(e) = layout::check(&args, "#[op]") {
+        return e.into_compile_error().into();
+    }
     let args = parse_macro_input!(args as op::OpArgs);
     let item = parse_macro_input!(item as ItemStruct);
     args.expand(item).unwrap_or_else(Error::into_compile_error).into()
@@ -26,6 +30,9 @@ pub fn op(args: TokenStream, item: TokenStream) -> TokenStream {
 
 #[proc_macro_attribute]
 pub fn dialect(args: TokenStream, item: TokenStream) -> TokenStream {
+    if let Err(e) = layout::check(&args, "#[dialect]") {
+        return e.into_compile_error().into();
+    }
     let args = parse_macro_input!(args as dialect::Args);
     let item = parse_macro_input!(item as ItemEnum);
     dialect::expand(args, item).unwrap_or_else(Error::into_compile_error).into()
