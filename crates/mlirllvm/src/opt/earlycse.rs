@@ -92,7 +92,7 @@ pub(super) fn and_flags(b: &mut Op, a: &Op) {
 }
 
 /// Whether an instruction is a floating-point operation (LLVM's `FPMathOperator`).
-fn fp_math(inst: &Inst) -> bool {
+pub(super) fn fp_math(inst: &Inst) -> bool {
     match &inst.op {
         Op::FNeg(_) | Op::FCmp(..) => true,
         Op::Bin(b, _) => b.is_float(),

@@ -8,11 +8,14 @@
 //! condition, the arms' cheap instructions hoisted (`foldTwoEntryPHINode`); an arm of one
 //! cheap instruction executed speculatively (`SpeculativelyExecuteBB`).
 //!
-//! Not (yet): hoisting and sinking common code, branches
+//! Arms the same instruction for instruction hoisted whole (`hoistCommonCodeFromSuccessors`).
+//!
+//! Not (yet): hoisting part of the arms, sinking common code, branches
 //! folded into their predecessors' conditions, switch formation, `unreachable` propagated
-//! into branches, returns merged.
+//! into branches.
 
 use alloc::collections::BTreeSet;
+use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -357,6 +360,10 @@ fn simplify_once(f: &mut Function, b: BlockId, headers: &BTreeSet<BlockId>, cach
     }
     let Some(t) = f.terminator(b) else { return (changed, false) };
     if let Op::CondBr(s0, s1) = f.inst(t).op {
+        if cache.single(f, s0).is_some() && cache.single(f, s1).is_some() && hoist_common(f, b, s0, s1) {
+            cache.clear();
+            return (true, true);
+        }
         let then = if cache.single(f, s0).is_some() {
             (cache.single(f, s1).is_none() && f.terminator(s0).map(|x| &f.inst(x).op) == Some(&Op::Br(s1))).then_some(s0)
         } else {
@@ -703,6 +710,161 @@ fn fold_two_entry_phi(f: &mut Function, b: BlockId, cache: &mut Preds) -> (bool,
     (true, true)
 }
 
+/// LLVM's `areIdenticalUpToCommutativity`.
+fn identical_commuted(a: &Inst, b: &Inst) -> bool {
+    use super::earlycse::unflagged;
+    if a.ty != b.ty {
+        return false;
+    }
+    let (oa, ob) = (unflagged(&a.op), unflagged(&b.op));
+    if oa == ob && a.args == b.args {
+        return true;
+    }
+    let crossed = a.args.len() == 2 && b.args.len() == 2 && a.args[0] == b.args[1] && a.args[1] == b.args[0];
+    match (&oa, &ob) {
+        (Op::ICmp(p, _), Op::ICmp(q, _)) => *p == q.swapped() && crossed,
+        (Op::Bin(x, _), Op::Bin(y, _)) => x == y && x.is_commutative() && crossed,
+        _ => false,
+    }
+}
+
+/// The name LLVM's `getName` gives `v`: an instruction's or a parameter's (empty if it is
+/// numbered), a global's, else empty.
+fn value_name(f: &Function, v: &Value) -> String {
+    match v {
+        Value::Inst(i) => f.inst(*i).name.clone().unwrap_or_default(),
+        Value::Arg(n) => f.params[*n as usize].name.clone().unwrap_or_default(),
+        Value::Const(c) => match &c.kind {
+            crate::ir::ConstKind::Global(g) => g.clone(),
+            _ => String::new(),
+        },
+    }
+}
+
+/// LLVM's `hoistCommonCodeFromSuccessors` with its default `AllInstsEqOnly`: the two arms of
+/// `b`'s conditional branch (each reached only from `b`), instruction for instruction the
+/// same, hoisted into `b`, their common terminator too (`hoistSuccIdenticalTerminatorToSwitchOrIf`),
+/// the `phi`s after made `select`s of the condition. Whether it changed something.
+fn hoist_common(f: &mut Function, b: BlockId, s0: BlockId, s1: BlockId) -> bool {
+    if s0 == s1 {
+        return false;
+    }
+    let (i0, i1) = (f.block(s0).insts.clone(), f.block(s1).insts.clone());
+    if i0.len() != i1.len() || i0.is_empty() || f.is_phi(i0[0]) || f.is_phi(i1[0]) {
+        return false;
+    }
+    let (t0, t1) = (f.inst(*i0.last().unwrap()), f.inst(*i1.last().unwrap()));
+    if super::earlycse::unflagged(&t0.op) != super::earlycse::unflagged(&t1.op) || t0.args != t1.args {
+        return false;
+    }
+    if i0.iter().zip(&i1).any(|(&x, &y)| !identical_commuted(f.inst(x), f.inst(y))) {
+        return false;
+    }
+    let Some(bi) = f.terminator(b) else { return false };
+    let n = i0.len() - 1;
+    let mut changed = false;
+    for k in 0..n {
+        let (x, y) = (i0[k], i1[k]);
+        // isSafeToHoistInstr (nothing skipped) and shouldHoistCommonInstructions
+        let in_arm = |f: &Function, i: InstId, arm: BlockId| f.inst(i).args.iter().any(|a| matches!(a, Value::Inst(d) if f.block(arm).insts.contains(d)));
+        let unmergeable = |i: &Inst| match &i.op {
+            Op::Call(c) => c.attrs.func.iter().any(|a| a == "nomerge" || a == "convergent"),
+            _ => false,
+        };
+        let tails = |i: &Inst| matches!(&i.op, Op::Call(c) if c.tail == crate::ir::Tail::MustTail);
+        if in_arm(f, x, s0) || in_arm(f, y, s1) || unmergeable(f.inst(x)) || unmergeable(f.inst(y)) || tails(f.inst(x)) != tails(f.inst(y)) {
+            return changed;
+        }
+        f.remove(s0, x);
+        let at = f.block(b).insts.len() - 1;
+        f.block_mut(b).insts.insert(at, x);
+        let other = f.inst(y).op.clone();
+        super::earlycse::and_flags(&mut f.inst_mut(x).op, &other);
+        f.replace_all_uses(&Value::Inst(y), &Value::Inst(x));
+        f.remove(s1, y);
+        changed = true;
+    }
+    // hoistSuccIdenticalTerminatorToSwitchOrIf
+    let t0 = *i0.last().unwrap();
+    if matches!(f.inst(t0).op, Op::Invoke { .. }) {
+        return changed;
+    }
+    let succs = f.inst(t0).op.successors();
+    for &sc in &succs {
+        for pn in phis(f, sc) {
+            let inst = f.inst(pn);
+            let (v0, v1) = (incoming(inst, s0).unwrap(), incoming(inst, s1).unwrap());
+            if v0 != v1 && (always_undefined(f, v0, pn, sc) || always_undefined(f, v1, pn, sc)) {
+                return changed;
+            }
+        }
+    }
+    let nt = f.new_inst(f.inst(t0).clone());
+    let at = f.block(b).insts.len() - 1;
+    f.block_mut(b).insts.insert(at, nt);
+    let cond = f.inst(bi).args[0].clone();
+    let mut names: Option<BTreeSet<String>> = None;
+    let mut inserted: Vec<((Value, Value), InstId)> = Vec::new();
+    let mut done: Vec<BlockId> = Vec::new();
+    for &sc in &succs {
+        if done.contains(&sc) {
+            continue;
+        }
+        done.push(sc);
+        for pn in phis(f, sc) {
+            let inst = f.inst(pn).clone();
+            let (v0, v1) = (incoming(&inst, s0).unwrap().clone(), incoming(&inst, s1).unwrap().clone());
+            let mut v = v0.clone();
+            if v0 != v1 {
+                let key = (v0.clone(), v1.clone());
+                let sel = match inserted.iter().find(|(k, _)| *k == key) {
+                    Some(&(_, sel)) => sel,
+                    None => {
+                        let fmf = match inst.op {
+                            Op::Phi { fmf, .. } if super::earlycse::fp_math(&inst) => fmf,
+                            _ => Default::default(),
+                        };
+                        let base = alloc::format!("{}.{}", value_name(f, &v0), value_name(f, &v1));
+                        let names = names.get_or_insert_with(|| f.names());
+                        let name = f.unique_name(&base, names);
+                        let sel = f.new_inst(Inst { op: Op::Select(fmf), ty: inst.ty.clone(), args: vec![cond.clone(), v0, v1], name: Some(name) });
+                        let at = f.block(b).insts.len() - 2;
+                        f.block_mut(b).insts.insert(at, sel);
+                        inserted.push((key, sel));
+                        sel
+                    }
+                };
+                v = Value::Inst(sel);
+                let blocks = phi_blocks(&inst).to_vec();
+                let phi = f.inst_mut(pn);
+                for (k, &x) in blocks.iter().enumerate() {
+                    if x == s0 || x == s1 {
+                        phi.args[k] = v.clone();
+                    }
+                }
+            }
+            // addPredecessorToBlock
+            let phi = f.inst_mut(pn);
+            if let Op::Phi { blocks, .. } = &mut phi.op {
+                blocks.push(b);
+            }
+            phi.args.push(v);
+        }
+    }
+    // EraseTerminatorAndDCECond
+    f.remove(b, bi);
+    if let Value::Inst(c) = cond
+        && f.walk().all(|(_, u)| !f.inst(u).args.contains(&Value::Inst(c)))
+        && removable(f.inst(c))
+    {
+        let cb = f.walk().find(|&(_, i)| i == c).map(|(x, _)| x);
+        if let Some(cb) = cb {
+            f.remove(cb, c);
+        }
+    }
+    true
+}
+
 /// LLVM's `PHINodeFoldingThreshold` (times `TCC_Basic`).
 const PHI_FOLDING_BUDGET: u32 = 2;
 
@@ -1026,5 +1188,10 @@ mod tests {
     #[test]
     fn selects() {
         check("simplifycfg", include_str!("../../tests/opt/simplifycfg/select.ll"), include_str!("../../tests/opt/simplifycfg/select.expected.ll"));
+    }
+
+    #[test]
+    fn hoisting() {
+        check("simplifycfg", include_str!("../../tests/opt/simplifycfg/hoist.ll"), include_str!("../../tests/opt/simplifycfg/hoist.expected.ll"));
     }
 }
