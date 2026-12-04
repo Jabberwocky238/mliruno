@@ -39,6 +39,7 @@ mod demanded;
 mod libcall;
 mod float;
 mod gep;
+mod into_phi;
 mod memcpy;
 mod negator;
 mod select;
@@ -1012,6 +1013,12 @@ impl<'f> Combiner<'f> {
         let min_signed = 1u128 << (w - 1);
         match op {
             BinOp::Add => {
+                // foldAddWithConstant: into a phi
+                if c.is_some()
+                    && let Some(a) = self.bin_into_phi(i)
+                {
+                    return a;
+                }
                 // foldAddWithConstant: X + signmask -> X ^ signmask
                 if c == Some(min_signed) {
                     return new(BinOp::Xor, Flags::default(), x, konst(min_signed));
@@ -1308,7 +1315,10 @@ impl<'f> Combiner<'f> {
                 if let Some(a) = self.and_neg_bit(i) {
                     return a;
                 }
-                self.and_bool(i).unwrap_or(Act::Nothing)
+                if let Some(a) = self.and_bool(i) {
+                    return a;
+                }
+                self.bin_into_phi(i).unwrap_or(Act::Nothing)
             }
             BinOp::Or => {
                 if !flags.int.disjoint {
@@ -1320,7 +1330,10 @@ impl<'f> Combiner<'f> {
                         return Act::Same;
                     }
                 }
-                self.signum(i, w).unwrap_or(Act::Nothing)
+                if let Some(a) = self.signum(i, w) {
+                    return a;
+                }
+                self.bin_into_phi(i).unwrap_or(Act::Nothing)
             }
             BinOp::Xor => {
                 // foldNot: not (cmp) -> the inverse cmp, if it has no other use
@@ -1332,7 +1345,7 @@ impl<'f> Combiner<'f> {
                     self.f.inst_mut(d).op = Op::ICmp(pred.inverse(), samesign);
                     return self.replace(i, x);
                 }
-                Act::Nothing
+                self.bin_into_phi(i).unwrap_or(Act::Nothing)
             }
             _ => Act::Nothing,
         }

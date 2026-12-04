@@ -98,6 +98,15 @@ mod tests {
     use super::super::check;
 
     #[test]
+    fn thread_over_select_and_phi() {
+        check(
+            "instsimplify",
+            include_str!("../../tests/opt/instsimplify/thread.ll"),
+            include_str!("../../tests/opt/instsimplify/thread.expected.ll"),
+        );
+    }
+
+    #[test]
     fn arithmetic() {
         check(
             "instsimplify",

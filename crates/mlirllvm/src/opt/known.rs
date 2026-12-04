@@ -727,6 +727,11 @@ fn phi(f: &Function, p: InstId, w: u32, depth: u32, cx: Option<&Cx<'_>>) -> Know
         {
             return k;
         }
+        let (a, from) = break_self(f, p, a, from);
+        if a == Value::Inst(p) {
+            continue;
+        }
+        let a = &a;
         let at = cx.map(|c| Cx { block: from, ..*c });
         let x = known_at(f, a, MAX_DEPTH - 1, at.as_ref());
         let m = match out {
@@ -739,6 +744,36 @@ fn phi(f: &Function, p: InstId, w: u32, depth: u32, cx: Option<&Cx<'_>>) -> Know
         out = Some(m);
     }
     out.unwrap_or(k)
+}
+
+/// The incoming value `a` of phi `p` from `from`, made not to go round through `p` (LLVM's
+/// `breakSelfRecursivePHI`): of a `select` with `p` as an arm, the other arm; of a phi of two
+/// incoming values one of which is `p`, the other (from its block).
+fn break_self(f: &Function, p: InstId, a: &Value, from: BlockId) -> (Value, BlockId) {
+    let me = Value::Inst(p);
+    let mut v = a.clone();
+    if let Some(i) = v.as_inst()
+        && let Op::Select(_) = f.inst(i).op
+    {
+        let args = &f.inst(i).args;
+        if args[1] == me {
+            v = args[2].clone();
+        } else if args[2] == me {
+            v = args[1].clone();
+        }
+    }
+    if let Some(i) = v.as_inst()
+        && let Op::Phi { blocks, .. } = &f.inst(i).op
+        && blocks.len() == 2
+    {
+        let args = &f.inst(i).args;
+        for k in 0..2 {
+            if args[k] == me {
+                return (args[1 - k].clone(), blocks[1 - k]);
+            }
+        }
+    }
+    (v, from)
 }
 
 /// Whether the edge `src` to `dst` dominates `b` (LLVM's `dominates(BasicBlockEdge, BB)`).

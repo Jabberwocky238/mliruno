@@ -5,8 +5,10 @@
 //! (`x + 0`, `x - x`, `x & x`, `x * undef`, `x udiv 1`, a shift by 0 or out of range, `i1`
 //! compares, `select` of a constant or of equal arms, a cast of a cast back, `gep p, 0`,
 //! `freeze` of what is never poison, `extractvalue` of an `insertvalue`); reassociation of an
-//! associative operation (`(a + b) + c`); a `phi` of one value. Not (yet): known bits, ranges,
-//! a dominating condition, threading over a `select` or `phi`.
+//! associative operation (`(a + b) + c`); a binary operation on the arms of a `select`
+//! (`threadBinOpOverSelect`) or the incoming values of a `phi` (`threadBinOpOverPHI`); a
+//! `phi` of one value. Not (yet): known bits, ranges,
+//! a dominating condition.
 
 use alloc::vec::Vec;
 
@@ -185,6 +187,122 @@ impl Query<'_> {
 
     /// `a op b`, its operands those given (LLVM's `simplifyBinOp`).
     pub(super) fn bin(&self, op: BinOp, a: Value, b: Value, flags: Flags, depth: u32) -> Option<Value> {
+        if let Some(v) = self.bin_own(op, a.clone(), b.clone(), flags, depth) {
+            return Some(v);
+        }
+        // the operation on either arm of a select operand (`threadBinOpOverSelect`), of those
+        // LLVM does it for
+        let threads = matches!(
+            op,
+            BinOp::Mul | BinOp::And | BinOp::Or | BinOp::UDiv | BinOp::SDiv | BinOp::URem | BinOp::SRem | BinOp::Shl | BinOp::LShr | BinOp::AShr
+        );
+        if threads && (self.is_select(&a) || self.is_select(&b))
+            && let Some(v) = self.over_select(op, &a, &b, depth)
+        {
+            return Some(v);
+        }
+        if threads && (self.is_phi(&a) || self.is_phi(&b)) {
+            return self.over_phi(op, &a, &b, depth);
+        }
+        None
+    }
+
+    fn is_phi(&self, v: &Value) -> bool {
+        self.def(v).is_some_and(|d| matches!(d.op, Op::Phi { .. }))
+    }
+
+    /// The block of `i`, and where in it.
+    fn place(&self, i: InstId) -> Option<(crate::ir::BlockId, usize)> {
+        self.f.layout.iter().find_map(|&b| self.f.block(b).insts.iter().position(|&x| x == i).map(|k| (b, k)))
+    }
+
+    /// Whether `v` dominates phi `p` (LLVM's `valueDominatesPHI`).
+    fn dominates_phi(&self, v: &Value, p: InstId) -> bool {
+        let Some(i) = v.as_inst() else { return true };
+        let (Some((vb, vk)), Some((pb, pk))) = (self.place(i), self.place(p)) else {
+            return false;
+        };
+        if vb == pb { vk < pk } else { self.dt.dominates(vb, pb) }
+    }
+
+    /// LLVM's `threadBinOpOverPHI`: the operation on each incoming value, in the block it comes
+    /// from, all one value.
+    fn over_phi(&self, op: BinOp, l: &Value, r: &Value, depth: u32) -> Option<Value> {
+        let d = depth.checked_sub(1)?;
+        let on_left = self.is_phi(l);
+        let (pv, other) = if on_left { (l, r) } else { (r, l) };
+        let p = pv.as_inst()?;
+        if !self.dominates_phi(other, p) {
+            return None;
+        }
+        let phi = self.f.inst(p);
+        let Op::Phi { blocks, .. } = &phi.op else { return None };
+        let mut common: Option<Value> = None;
+        for (v, &b) in phi.args.iter().zip(blocks) {
+            if v == pv {
+                continue;
+            }
+            let at = self.f.terminator(b)?;
+            let q = Query { f: self.f, dt: self.dt, at };
+            let (x, y) = if on_left { (v.clone(), other.clone()) } else { (other.clone(), v.clone()) };
+            let s = q.bin(op, x, y, Flags::default(), d)?;
+            if common.as_ref().is_some_and(|c| *c != s) {
+                return None;
+            }
+            common = Some(s);
+        }
+        common
+    }
+
+    fn is_select(&self, v: &Value) -> bool {
+        self.def(v).is_some_and(|d| matches!(d.op, Op::Select(_)))
+    }
+
+    /// LLVM's `threadBinOpOverSelect`.
+    fn over_select(&self, op: BinOp, l: &Value, r: &Value, depth: u32) -> Option<Value> {
+        let d = depth.checked_sub(1)?;
+        let on_left = self.is_select(l);
+        let sel = if on_left { l } else { r };
+        let s = self.def(sel)?;
+        let (t, e) = (s.args[1].clone(), s.args[2].clone());
+        let none = Flags::default();
+        let (tv, fv) = if on_left {
+            (self.bin(op, t.clone(), r.clone(), none, d), self.bin(op, e.clone(), r.clone(), none, d))
+        } else {
+            (self.bin(op, l.clone(), t.clone(), none, d), self.bin(op, l.clone(), e.clone(), none, d))
+        };
+        if tv == fv {
+            return tv;
+        }
+        if tv.as_ref().is_some_and(is_undef) {
+            return fv;
+        }
+        if fv.as_ref().is_some_and(is_undef) {
+            return tv;
+        }
+        if tv.as_ref() == Some(&t) && fv.as_ref() == Some(&e) {
+            return Some(sel.clone());
+        }
+        // one arm simplified to the operation on the other: that
+        let (simplified, other) = match (&tv, &fv) {
+            (Some(v), None) => (v, &e),
+            (None, Some(v)) => (v, &t),
+            _ => return None,
+        };
+        let inst = self.def(simplified)?;
+        let Op::Bin(sop, sf) = inst.op else { return None };
+        if sop != op || sf.int != Default::default() {
+            return None;
+        }
+        let (ul, ur) = if on_left { (other, r) } else { (l, other) };
+        let (x, y) = (&inst.args[0], &inst.args[1]);
+        if (x == ul && y == ur) || (op.is_commutative() && x == ur && y == ul) {
+            return Some(simplified.clone());
+        }
+        None
+    }
+
+    fn bin_own(&self, op: BinOp, a: Value, b: Value, flags: Flags, depth: u32) -> Option<Value> {
         let (mut a, mut b) = (a, b);
         // foldOrCommuteConstant
         if let (Some(x), Some(y)) = (konst(&a), konst(&b)) {
