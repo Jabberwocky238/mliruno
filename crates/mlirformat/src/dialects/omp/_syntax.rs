@@ -272,7 +272,8 @@ pub(super) fn print_construct<O: Op<'static>>(op: &Operation<'_>, p: &mut Printe
         let mut at = 0;
         for a in d.args {
             let n = v.seg(a.seg()).0.len();
-            if n == 0 && a.all_props().iter().any(|x| hand::has_prop(op, x)) {
+            // (a clause of no variables MLIR does not print, its modifier with it)
+            if n == 0 && a.all_props().iter().any(|x| *x != "reduction_mod" && hand::has_prop(op, x)) {
                 return None;
             }
             bound += &a.text(&v, p, args.get(at..at + n)?)?;
