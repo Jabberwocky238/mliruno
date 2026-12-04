@@ -4149,5 +4149,335 @@ gpu.func @prefetch_i64_src_value_offset(%src: i64, %offset: vector<1xindex>) {
 
 "#,
         }
+        accept xegpu_types_cover_3 {
+            input: r#"gpu.module @m {
+  gpu.func @f(%t: !xegpu.tensor_desc<16xf32>, %v: vector<16xf32>, %m: vector<16xi1>) {
+    %r = xegpu.atomic_rmw addi %t, %m, %v : !xegpu.tensor_desc<16xf32>, vector<16xi1>, vector<16xf32> -> vector<16xf32>
+    gpu.return
+  }
+}
+"#,
+            custom: r#"module {
+  gpu.module @m {
+    gpu.func @f(%arg0: !xegpu.tensor_desc<16xf32>, %arg1: vector<16xf32>, %arg2: vector<16xi1>) {
+      %0 = xegpu.atomic_rmw addi %arg0, %arg2, %arg1 : !xegpu.tensor_desc<16xf32>, vector<16xi1>, vector<16xf32> -> vector<16xf32>
+      gpu.return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "m"}> ({
+    "gpu.func"() <{function_type = (!xegpu.tensor_desc<16xf32>, vector<16xf32>, vector<16xi1>) -> ()}> ({
+    ^bb0(%arg0: !xegpu.tensor_desc<16xf32>, %arg1: vector<16xf32>, %arg2: vector<16xi1>):
+      %0 = "xegpu.atomic_rmw"(%arg0, %arg2, %arg1) <{kind = 1 : i64}> : (!xegpu.tensor_desc<16xf32>, vector<16xi1>, vector<16xf32>) -> vector<16xf32>
+      "gpu.return"() : () -> ()
+    }) {sym_name = "f"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept xegpu_types_cover_4 {
+            input: r#"gpu.module @m {
+  gpu.func @f(%t: !xegpu.tensor_desc<16xf32>, %v: vector<16xf32>, %m: vector<16xi1>) {
+    %r = xegpu.atomic_rmw andi %t, %m, %v : !xegpu.tensor_desc<16xf32>, vector<16xi1>, vector<16xf32> -> vector<16xf32>
+    gpu.return
+  }
+}
+"#,
+            custom: r#"module {
+  gpu.module @m {
+    gpu.func @f(%arg0: !xegpu.tensor_desc<16xf32>, %arg1: vector<16xf32>, %arg2: vector<16xi1>) {
+      %0 = xegpu.atomic_rmw andi %arg0, %arg2, %arg1 : !xegpu.tensor_desc<16xf32>, vector<16xi1>, vector<16xf32> -> vector<16xf32>
+      gpu.return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "m"}> ({
+    "gpu.func"() <{function_type = (!xegpu.tensor_desc<16xf32>, vector<16xf32>, vector<16xi1>) -> ()}> ({
+    ^bb0(%arg0: !xegpu.tensor_desc<16xf32>, %arg1: vector<16xf32>, %arg2: vector<16xi1>):
+      %0 = "xegpu.atomic_rmw"(%arg0, %arg2, %arg1) <{kind = 2 : i64}> : (!xegpu.tensor_desc<16xf32>, vector<16xi1>, vector<16xf32>) -> vector<16xf32>
+      "gpu.return"() : () -> ()
+    }) {sym_name = "f"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept xegpu_types_cover_5 {
+            input: r#"gpu.module @m {
+  gpu.func @f(%t: !xegpu.tensor_desc<16xf32>, %v: vector<16xf32>, %m: vector<16xi1>) {
+    %r = xegpu.atomic_rmw assign %t, %m, %v : !xegpu.tensor_desc<16xf32>, vector<16xi1>, vector<16xf32> -> vector<16xf32>
+    gpu.return
+  }
+}
+"#,
+            custom: r#"module {
+  gpu.module @m {
+    gpu.func @f(%arg0: !xegpu.tensor_desc<16xf32>, %arg1: vector<16xf32>, %arg2: vector<16xi1>) {
+      %0 = xegpu.atomic_rmw assign %arg0, %arg2, %arg1 : !xegpu.tensor_desc<16xf32>, vector<16xi1>, vector<16xf32> -> vector<16xf32>
+      gpu.return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "m"}> ({
+    "gpu.func"() <{function_type = (!xegpu.tensor_desc<16xf32>, vector<16xf32>, vector<16xi1>) -> ()}> ({
+    ^bb0(%arg0: !xegpu.tensor_desc<16xf32>, %arg1: vector<16xf32>, %arg2: vector<16xi1>):
+      %0 = "xegpu.atomic_rmw"(%arg0, %arg2, %arg1) <{kind = 3 : i64}> : (!xegpu.tensor_desc<16xf32>, vector<16xi1>, vector<16xf32>) -> vector<16xf32>
+      "gpu.return"() : () -> ()
+    }) {sym_name = "f"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept xegpu_types_cover_6 {
+            input: r#"gpu.module @m {
+  gpu.func @f(%t: !xegpu.tensor_desc<16xf32>, %v: vector<16xf32>, %m: vector<16xi1>) {
+    %r = xegpu.atomic_rmw maxs %t, %m, %v : !xegpu.tensor_desc<16xf32>, vector<16xi1>, vector<16xf32> -> vector<16xf32>
+    gpu.return
+  }
+}
+"#,
+            custom: r#"module {
+  gpu.module @m {
+    gpu.func @f(%arg0: !xegpu.tensor_desc<16xf32>, %arg1: vector<16xf32>, %arg2: vector<16xi1>) {
+      %0 = xegpu.atomic_rmw maxs %arg0, %arg2, %arg1 : !xegpu.tensor_desc<16xf32>, vector<16xi1>, vector<16xf32> -> vector<16xf32>
+      gpu.return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "m"}> ({
+    "gpu.func"() <{function_type = (!xegpu.tensor_desc<16xf32>, vector<16xf32>, vector<16xi1>) -> ()}> ({
+    ^bb0(%arg0: !xegpu.tensor_desc<16xf32>, %arg1: vector<16xf32>, %arg2: vector<16xi1>):
+      %0 = "xegpu.atomic_rmw"(%arg0, %arg2, %arg1) <{kind = 6 : i64}> : (!xegpu.tensor_desc<16xf32>, vector<16xi1>, vector<16xf32>) -> vector<16xf32>
+      "gpu.return"() : () -> ()
+    }) {sym_name = "f"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept xegpu_types_cover_7 {
+            input: r#"gpu.module @m {
+  gpu.func @f(%t: !xegpu.tensor_desc<16xf32>, %v: vector<16xf32>, %m: vector<16xi1>) {
+    %r = xegpu.atomic_rmw maxu %t, %m, %v : !xegpu.tensor_desc<16xf32>, vector<16xi1>, vector<16xf32> -> vector<16xf32>
+    gpu.return
+  }
+}
+"#,
+            custom: r#"module {
+  gpu.module @m {
+    gpu.func @f(%arg0: !xegpu.tensor_desc<16xf32>, %arg1: vector<16xf32>, %arg2: vector<16xi1>) {
+      %0 = xegpu.atomic_rmw maxu %arg0, %arg2, %arg1 : !xegpu.tensor_desc<16xf32>, vector<16xi1>, vector<16xf32> -> vector<16xf32>
+      gpu.return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "m"}> ({
+    "gpu.func"() <{function_type = (!xegpu.tensor_desc<16xf32>, vector<16xf32>, vector<16xi1>) -> ()}> ({
+    ^bb0(%arg0: !xegpu.tensor_desc<16xf32>, %arg1: vector<16xf32>, %arg2: vector<16xi1>):
+      %0 = "xegpu.atomic_rmw"(%arg0, %arg2, %arg1) <{kind = 7 : i64}> : (!xegpu.tensor_desc<16xf32>, vector<16xi1>, vector<16xf32>) -> vector<16xf32>
+      "gpu.return"() : () -> ()
+    }) {sym_name = "f"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept xegpu_types_cover_8 {
+            input: r#"gpu.module @m {
+  gpu.func @f(%t: !xegpu.tensor_desc<16xf32>, %v: vector<16xf32>, %m: vector<16xi1>) {
+    %r = xegpu.atomic_rmw mins %t, %m, %v : !xegpu.tensor_desc<16xf32>, vector<16xi1>, vector<16xf32> -> vector<16xf32>
+    gpu.return
+  }
+}
+"#,
+            custom: r#"module {
+  gpu.module @m {
+    gpu.func @f(%arg0: !xegpu.tensor_desc<16xf32>, %arg1: vector<16xf32>, %arg2: vector<16xi1>) {
+      %0 = xegpu.atomic_rmw mins %arg0, %arg2, %arg1 : !xegpu.tensor_desc<16xf32>, vector<16xi1>, vector<16xf32> -> vector<16xf32>
+      gpu.return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "m"}> ({
+    "gpu.func"() <{function_type = (!xegpu.tensor_desc<16xf32>, vector<16xf32>, vector<16xi1>) -> ()}> ({
+    ^bb0(%arg0: !xegpu.tensor_desc<16xf32>, %arg1: vector<16xf32>, %arg2: vector<16xi1>):
+      %0 = "xegpu.atomic_rmw"(%arg0, %arg2, %arg1) <{kind = 10 : i64}> : (!xegpu.tensor_desc<16xf32>, vector<16xi1>, vector<16xf32>) -> vector<16xf32>
+      "gpu.return"() : () -> ()
+    }) {sym_name = "f"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept xegpu_types_cover_9 {
+            input: r#"gpu.module @m {
+  gpu.func @f(%t: !xegpu.tensor_desc<16xf32>, %v: vector<16xf32>, %m: vector<16xi1>) {
+    %r = xegpu.atomic_rmw minu %t, %m, %v : !xegpu.tensor_desc<16xf32>, vector<16xi1>, vector<16xf32> -> vector<16xf32>
+    gpu.return
+  }
+}
+"#,
+            custom: r#"module {
+  gpu.module @m {
+    gpu.func @f(%arg0: !xegpu.tensor_desc<16xf32>, %arg1: vector<16xf32>, %arg2: vector<16xi1>) {
+      %0 = xegpu.atomic_rmw minu %arg0, %arg2, %arg1 : !xegpu.tensor_desc<16xf32>, vector<16xi1>, vector<16xf32> -> vector<16xf32>
+      gpu.return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "m"}> ({
+    "gpu.func"() <{function_type = (!xegpu.tensor_desc<16xf32>, vector<16xf32>, vector<16xi1>) -> ()}> ({
+    ^bb0(%arg0: !xegpu.tensor_desc<16xf32>, %arg1: vector<16xf32>, %arg2: vector<16xi1>):
+      %0 = "xegpu.atomic_rmw"(%arg0, %arg2, %arg1) <{kind = 11 : i64}> : (!xegpu.tensor_desc<16xf32>, vector<16xi1>, vector<16xf32>) -> vector<16xf32>
+      "gpu.return"() : () -> ()
+    }) {sym_name = "f"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept xegpu_types_cover_10 {
+            input: r#"gpu.module @m {
+  gpu.func @f(%t: !xegpu.tensor_desc<16xf32>, %v: vector<16xf32>, %m: vector<16xi1>) {
+    %r = xegpu.atomic_rmw mulf %t, %m, %v : !xegpu.tensor_desc<16xf32>, vector<16xi1>, vector<16xf32> -> vector<16xf32>
+    gpu.return
+  }
+}
+"#,
+            custom: r#"module {
+  gpu.module @m {
+    gpu.func @f(%arg0: !xegpu.tensor_desc<16xf32>, %arg1: vector<16xf32>, %arg2: vector<16xi1>) {
+      %0 = xegpu.atomic_rmw mulf %arg0, %arg2, %arg1 : !xegpu.tensor_desc<16xf32>, vector<16xi1>, vector<16xf32> -> vector<16xf32>
+      gpu.return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "m"}> ({
+    "gpu.func"() <{function_type = (!xegpu.tensor_desc<16xf32>, vector<16xf32>, vector<16xi1>) -> ()}> ({
+    ^bb0(%arg0: !xegpu.tensor_desc<16xf32>, %arg1: vector<16xf32>, %arg2: vector<16xi1>):
+      %0 = "xegpu.atomic_rmw"(%arg0, %arg2, %arg1) <{kind = 12 : i64}> : (!xegpu.tensor_desc<16xf32>, vector<16xi1>, vector<16xf32>) -> vector<16xf32>
+      "gpu.return"() : () -> ()
+    }) {sym_name = "f"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept xegpu_types_cover_11 {
+            input: r#"gpu.module @m {
+  gpu.func @f(%t: !xegpu.tensor_desc<16xf32>, %v: vector<16xf32>, %m: vector<16xi1>) {
+    %r = xegpu.atomic_rmw muli %t, %m, %v : !xegpu.tensor_desc<16xf32>, vector<16xi1>, vector<16xf32> -> vector<16xf32>
+    gpu.return
+  }
+}
+"#,
+            custom: r#"module {
+  gpu.module @m {
+    gpu.func @f(%arg0: !xegpu.tensor_desc<16xf32>, %arg1: vector<16xf32>, %arg2: vector<16xi1>) {
+      %0 = xegpu.atomic_rmw muli %arg0, %arg2, %arg1 : !xegpu.tensor_desc<16xf32>, vector<16xi1>, vector<16xf32> -> vector<16xf32>
+      gpu.return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "m"}> ({
+    "gpu.func"() <{function_type = (!xegpu.tensor_desc<16xf32>, vector<16xf32>, vector<16xi1>) -> ()}> ({
+    ^bb0(%arg0: !xegpu.tensor_desc<16xf32>, %arg1: vector<16xf32>, %arg2: vector<16xi1>):
+      %0 = "xegpu.atomic_rmw"(%arg0, %arg2, %arg1) <{kind = 13 : i64}> : (!xegpu.tensor_desc<16xf32>, vector<16xi1>, vector<16xf32>) -> vector<16xf32>
+      "gpu.return"() : () -> ()
+    }) {sym_name = "f"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept xegpu_types_cover_12 {
+            input: r#"gpu.module @m {
+  gpu.func @f(%t: !xegpu.tensor_desc<16xf32>, %v: vector<16xf32>, %m: vector<16xi1>) {
+    %r = xegpu.atomic_rmw ori %t, %m, %v : !xegpu.tensor_desc<16xf32>, vector<16xi1>, vector<16xf32> -> vector<16xf32>
+    gpu.return
+  }
+}
+"#,
+            custom: r#"module {
+  gpu.module @m {
+    gpu.func @f(%arg0: !xegpu.tensor_desc<16xf32>, %arg1: vector<16xf32>, %arg2: vector<16xi1>) {
+      %0 = xegpu.atomic_rmw ori %arg0, %arg2, %arg1 : !xegpu.tensor_desc<16xf32>, vector<16xi1>, vector<16xf32> -> vector<16xf32>
+      gpu.return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "m"}> ({
+    "gpu.func"() <{function_type = (!xegpu.tensor_desc<16xf32>, vector<16xf32>, vector<16xi1>) -> ()}> ({
+    ^bb0(%arg0: !xegpu.tensor_desc<16xf32>, %arg1: vector<16xf32>, %arg2: vector<16xi1>):
+      %0 = "xegpu.atomic_rmw"(%arg0, %arg2, %arg1) <{kind = 14 : i64}> : (!xegpu.tensor_desc<16xf32>, vector<16xi1>, vector<16xf32>) -> vector<16xf32>
+      "gpu.return"() : () -> ()
+    }) {sym_name = "f"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept xegpu_types_cover_13 {
+            input: r#"gpu.module @m {
+  gpu.func @f(%t: !xegpu.tensor_desc<16xf32>, %v: vector<16xf32>, %m: vector<16xi1>) {
+    %r = xegpu.atomic_rmw xori %t, %m, %v : !xegpu.tensor_desc<16xf32>, vector<16xi1>, vector<16xf32> -> vector<16xf32>
+    gpu.return
+  }
+}
+"#,
+            custom: r#"module {
+  gpu.module @m {
+    gpu.func @f(%arg0: !xegpu.tensor_desc<16xf32>, %arg1: vector<16xf32>, %arg2: vector<16xi1>) {
+      %0 = xegpu.atomic_rmw xori %arg0, %arg2, %arg1 : !xegpu.tensor_desc<16xf32>, vector<16xi1>, vector<16xf32> -> vector<16xf32>
+      gpu.return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "m"}> ({
+    "gpu.func"() <{function_type = (!xegpu.tensor_desc<16xf32>, vector<16xf32>, vector<16xi1>) -> ()}> ({
+    ^bb0(%arg0: !xegpu.tensor_desc<16xf32>, %arg1: vector<16xf32>, %arg2: vector<16xi1>):
+      %0 = "xegpu.atomic_rmw"(%arg0, %arg2, %arg1) <{kind = 15 : i64}> : (!xegpu.tensor_desc<16xf32>, vector<16xi1>, vector<16xf32>) -> vector<16xf32>
+      "gpu.return"() : () -> ()
+    }) {sym_name = "f"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

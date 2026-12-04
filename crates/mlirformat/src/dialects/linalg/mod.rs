@@ -7074,5 +7074,53 @@ func.func @binary_ops_complex(%A: memref<10xcomplex<f32>>, %B: memref<10xcomplex
 
 "#,
         }
+        accept linalg_types_cover_1 {
+            input: r#"func.func @f(%f: tensor<2x3x3x5xf32>, %o: tensor<4x4x5x2xf32>) -> tensor<4x4x5x2xf32> {
+  %r = linalg.winograd_filter_transform fmr(F_2_3) ins(%f : tensor<2x3x3x5xf32>) outs(%o : tensor<4x4x5x2xf32>) -> tensor<4x4x5x2xf32>
+  return %r : tensor<4x4x5x2xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: tensor<2x3x3x5xf32>, %arg1: tensor<4x4x5x2xf32>) -> tensor<4x4x5x2xf32> {
+    %0 = linalg.winograd_filter_transform fmr(F_2_3) ins(%arg0 : tensor<2x3x3x5xf32>) outs(%arg1 : tensor<4x4x5x2xf32>) -> tensor<4x4x5x2xf32>
+    return %0 : tensor<4x4x5x2xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<2x3x3x5xf32>, tensor<4x4x5x2xf32>) -> tensor<4x4x5x2xf32>, sym_name = "f"}> ({
+  ^bb0(%arg0: tensor<2x3x3x5xf32>, %arg1: tensor<4x4x5x2xf32>):
+    %0 = "linalg.winograd_filter_transform"(%arg0, %arg1) <{fmr = 0 : i32}> : (tensor<2x3x3x5xf32>, tensor<4x4x5x2xf32>) -> tensor<4x4x5x2xf32>
+    "func.return"(%0) : (tensor<4x4x5x2xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept linalg_types_cover_2 {
+            input: r#"func.func @f(%f: tensor<2x5x5x5xf32>, %o: tensor<6x6x5x2xf32>) -> tensor<6x6x5x2xf32> {
+  %r = linalg.winograd_filter_transform fmr(F_2_5) ins(%f : tensor<2x5x5x5xf32>) outs(%o : tensor<6x6x5x2xf32>) -> tensor<6x6x5x2xf32>
+  return %r : tensor<6x6x5x2xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: tensor<2x5x5x5xf32>, %arg1: tensor<6x6x5x2xf32>) -> tensor<6x6x5x2xf32> {
+    %0 = linalg.winograd_filter_transform fmr(F_2_5) ins(%arg0 : tensor<2x5x5x5xf32>) outs(%arg1 : tensor<6x6x5x2xf32>) -> tensor<6x6x5x2xf32>
+    return %0 : tensor<6x6x5x2xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<2x5x5x5xf32>, tensor<6x6x5x2xf32>) -> tensor<6x6x5x2xf32>, sym_name = "f"}> ({
+  ^bb0(%arg0: tensor<2x5x5x5xf32>, %arg1: tensor<6x6x5x2xf32>):
+    %0 = "linalg.winograd_filter_transform"(%arg0, %arg1) <{fmr = 2 : i32}> : (tensor<2x5x5x5xf32>, tensor<6x6x5x2xf32>) -> tensor<6x6x5x2xf32>
+    "func.return"(%0) : (tensor<6x6x5x2xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

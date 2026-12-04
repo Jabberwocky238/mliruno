@@ -2586,5 +2586,13 @@ func.func @ptr_diff_tensor_2d_ops(%ptrs1: tensor<4x8x!ptr.ptr<#ptr.generic_space
 
 "#,
         }
+        reject_verify ptr_types_cover_3 {
+            input: r#"func.func @f(%p: !ptr.ptr<#ptr.generic_space>) -> i32 {
+  %r = ptr.load %p atomic acq_rel alignment = 4 : !ptr.ptr<#ptr.generic_space> -> i32
+  return %r : i32
+}
+"#,
+            error: r#"'ptr.load' op unsupported ordering 'acq_rel'"#,
+        }
     }
 }

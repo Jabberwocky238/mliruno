@@ -25,6 +25,22 @@ BUSY = set(subprocess.run(["git", "diff", "--name-only"], capture_output=True, t
 DIALECTS = FMT / "src/dialects"
 
 
+# what neither has: an input written here, an accept case if mlir-opt verifies it, else a
+# reject_verify case if it reads it (a spelling an op takes in no valid use, as ptr's acq_rel)
+HAND = {
+    "linalg": [
+        "func.func @f(%f: tensor<2x3x3x5xf32>, %o: tensor<4x4x5x2xf32>) -> tensor<4x4x5x2xf32> {\n  %r = linalg.winograd_filter_transform fmr(F_2_3) ins(%f : tensor<2x3x3x5xf32>) outs(%o : tensor<4x4x5x2xf32>) -> tensor<4x4x5x2xf32>\n  return %r : tensor<4x4x5x2xf32>\n}\n",
+        "func.func @f(%f: tensor<2x5x5x5xf32>, %o: tensor<6x6x5x2xf32>) -> tensor<6x6x5x2xf32> {\n  %r = linalg.winograd_filter_transform fmr(F_2_5) ins(%f : tensor<2x5x5x5xf32>) outs(%o : tensor<6x6x5x2xf32>) -> tensor<6x6x5x2xf32>\n  return %r : tensor<6x6x5x2xf32>\n}\n",
+    ],
+    "ptr": [
+        "func.func @f(%p: !ptr.ptr<#ptr.generic_space>) -> i32 {\n  %r = ptr.load %p atomic acq_rel alignment = 4 : !ptr.ptr<#ptr.generic_space> -> i32\n  return %r : i32\n}\n",
+    ],
+    "spirv": [
+        "func.func private @types(!spirv.rtarray<f32, stride=4>, !spirv.sampled_image<!spirv.image<f32, Dim1D, NoDepth, NonArrayed, SingleSampled, NoSampler, Unknown>>, !spirv.coopmatrix<4x4xf32, Subgroup, MatrixA>, !spirv.arm.tensor<1x16xi8>) -> ()\n",
+    ],
+}
+
+
 def spellings(d):
     f = DIALECTS / d / "_types.rs"
     if not f.is_file():
@@ -38,11 +54,13 @@ def spellings(d):
 
 def words_of(text):
     """The words of `text` that are not inside an op name (`a.b`), a value (`%x`), a block
-    (`^bb`) or a symbol (`@f`)"""
+    (`^bb`) or a symbol (`@f`); and what a type or an attribute of a dialect is called after its
+    dialect (`rtarray` of `!spirv.rtarray<..>`, `arm.tensor` of `!spirv.arm.tensor<..>`)"""
+    named = set(re.findall(r"[!#][a-z_]\w*\.([\w.]*\w)", text))
     text = re.sub(r"[%^@][\w$.#-]+", " ", text)
     text = re.sub(r'"[\w]+\.[\w.]+"', " ", text)
     text = re.sub(r"\b[a-z_]\w*\.[\w.]+", " ", text)
-    return set(re.findall(r"[A-Za-z_]\w*", text))
+    return set(re.findall(r"[A-Za-z_]\w*", text)) | named
 
 
 def case_inputs(text):
@@ -113,6 +131,18 @@ def work(item):
                         added.append((q, custom, generic))
                         missing = missing - words_of(q)
                         break
+    for q in HAND.get(d, []):
+        if not (words_of(q) & missing):
+            continue
+        rc, custom, error = run([], q)
+        if rc == 0:
+            rc2, generic, _ = run(["--mlir-print-op-generic"], q)
+            if rc2 == 0:
+                added.append((q, custom, generic))
+                missing = missing - words_of(q)
+        elif run([vc.UNCHECKED], q)[0] == 0:
+            added.append(("reject_verify", q, error))
+            missing = missing - words_of(q)
     return d, added, missing
 
 
@@ -157,7 +187,7 @@ def main():
             if "mlir_cases!" in text:
                 text = vc.insert(text, added, f"{d}_types")
             else:
-                text = text.rstrip("\n") + "\n\n" + tests_block([("accept", f"{d}_types_cover_{i}", c, a, b) for i, (c, a, b) in enumerate(added)])
+                text = text.rstrip("\n") + "\n\n" + tests_block([(c, f"{d}_types_cover_{i}", a, b, None) if c == "reject_verify" else ("accept", f"{d}_types_cover_{i}", c, a, b) for i, (c, a, b) in enumerate(added)])
             path.write_text(text)
             total += len(added)
         print(f"{d}: {len(added)} cases added, {len(missing)} spellings in none")

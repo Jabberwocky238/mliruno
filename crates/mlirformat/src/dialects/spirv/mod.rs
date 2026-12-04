@@ -13025,5 +13025,20 @@ func.func @view_memref_as_rank0(%offset: index, %mem: memref<2xi8>) {
 
 "#,
         }
+        accept spirv_types_cover_3 {
+            input: r#"spirv.func @runtime_array_vector(!spirv.rtarray< vector<4xf32> >) "None"
+"#,
+            custom: r#"module {
+  spirv.func @runtime_array_vector(!spirv.rtarray<vector<4xf32>>) "None"
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (!spirv.rtarray<vector<4xf32>>) -> (), sym_name = "runtime_array_vector"}> ({
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }
