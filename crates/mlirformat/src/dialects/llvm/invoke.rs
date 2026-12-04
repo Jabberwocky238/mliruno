@@ -5,6 +5,7 @@ use super::*;
 /// Generic form only (custom C++ syntax).
 #[mlir::op(
     "llvm.invoke",
+    custom,
     results(result),
     traits(
         AttrSizedOperandSegments,
@@ -55,6 +56,112 @@ pub struct InvokeOp<'a> {
     pub unwind_dest_operands_ty: Vec<Type<'a>>,
     pub op_bundle_operands_ty: Vec<Type<'a>>,
     pub result: Vec<Type<'a>>,
+}
+
+/// `llvm.invoke cconv? @f(%a) to ^ok(..) unwind ^err(..) vararg(t)? [bundles] {attrs} : (t) -> r`
+impl<'a> crate::Parse<'a> for InvokeOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        let mut cconv = None;
+        if { p.ws(); p.peek() }.is_some_and(|c| c.is_ascii_alphabetic() || c == b'_') {
+            cconv = Some(p.ident()?);
+        }
+        let mut callee_operands = alloc::vec::Vec::new();
+        let callee = if { p.ws(); p.peek() } == Some(b'@') {
+            Some(p.symbol()?)
+        } else {
+            callee_operands.push(p.value()?);
+            None
+        };
+        p.expect("(")?;
+        callee_operands.extend(p.list(")", crate::Parser::value)?);
+        p.expect_lit("to")?;
+        let (normal_dest, normal_dest_operands, normal_dest_operands_ty) = LlvmHand::parse_dest(p)?;
+        p.expect_lit("unwind")?;
+        let (unwind_dest, unwind_dest_operands, unwind_dest_operands_ty) = LlvmHand::parse_dest(p)?;
+        let var_callee_type = if p.eat_kw("vararg") {
+            p.expect("(")?;
+            let t = p.ty()?;
+            p.expect(")")?;
+            Some(t)
+        } else {
+            None
+        };
+        let (op_bundle_operands, op_bundle_operands_ty, bundle_sizes, tags) = LlvmHand::parse_bundles(p)?;
+        let mut dict = p.opt_dict()?;
+        p.expect(":")?;
+        let mut callee_operands_ty = alloc::vec::Vec::new();
+        if callee.is_none() {
+            callee_operands_ty.push(p.ty()?);
+            p.expect(",")?;
+        }
+        let (arg_types, arg_dicts) = LlvmHand::parse_types_with_attrs(p)?;
+        callee_operands_ty.extend(arg_types);
+        let (result, res_dicts) = LlvmHand::parse_results(p)?;
+        if callee_operands_ty.len() != callee_operands.len() {
+            return p.err("`llvm.invoke`: a type for each operand");
+        }
+        dict.push(crate::op::named("op_bundle_sizes", Attribute::dense_i32(&bundle_sizes)));
+        if !tags.is_empty() {
+            dict.push(crate::op::named("op_bundle_tags", Attribute::Array(tags)));
+        }
+        if let Some(c) = callee {
+            dict.push(crate::op::named("callee", Attribute::SymbolRef(alloc::vec![c.into()])));
+        }
+        dict.push(crate::op::named("CConv", Attribute::dialect_with("llvm.cconv", cconv.unwrap_or("ccc"))));
+        if let Some(t) = var_callee_type {
+            dict.push(crate::op::named("var_callee_type", Attribute::Type(t)));
+        }
+        if let Some(a) = Attribute::dicts(arg_dicts) {
+            dict.push(crate::op::named("arg_attrs", a));
+        }
+        if let Some(a) = Attribute::dicts(res_dicts) {
+            dict.push(crate::op::named("res_attrs", a));
+        }
+        let mut op = InvokeOp::default();
+        let attrs = op.take_inherent(dict);
+        let loc = p.opt_loc()?;
+        let parts = InvokeOpParts { callee_operands, normal_dest_operands, unwind_dest_operands, op_bundle_operands, normal_dest, unwind_dest, callee_operands_ty, normal_dest_operands_ty, unwind_dest_operands_ty, op_bundle_operands_ty, result };
+        Ok((op, InvokeOp::state(parts.typed(p), attrs, loc)))
+    }
+}
+
+impl<'a> crate::Print<'a> for InvokeOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = InvokeOp::parts(p.ssa(), op);
+        let (Some(sizes), Some(tags)) = (self.op_bundle_sizes.dense_values(), LlvmHand::bundle_tags(self.op_bundle_tags.as_ref())) else { return p.generic(op) };
+        let skip = usize::from(self.callee.is_none());
+        if parts.callee_operands.len() < skip {
+            return p.generic(op);
+        }
+        let cconv = self.c_conv.as_ref().and_then(|a| a.case_of("llvm.cconv")).filter(|c| *c != "ccc");
+        let attrs = crate::op::visible(p, op, &["callee", "operandSegmentSizes", "CConv", "var_callee_type", "op_bundle_sizes", "op_bundle_tags", "arg_attrs", "res_attrs"]);
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
+        p.write_char(' ')?;
+        if let Some(c) = cconv {
+            write!(p, "{c} ")?;
+        }
+        match &self.callee {
+            Some(c) => write!(p, "{c}")?,
+            None => p.value(parts.callee_operands[0])?,
+        }
+        p.write_char('(')?;
+        p.values(&parts.callee_operands[skip..], ", ")?;
+        p.write_str(") to ")?;
+        LlvmHand::print_dest(p, parts.normal_dest, &parts.normal_dest_operands, &parts.normal_dest_operands_ty)?;
+        p.write_str(" unwind ")?;
+        LlvmHand::print_dest(p, parts.unwind_dest, &parts.unwind_dest_operands, &parts.unwind_dest_operands_ty)?;
+        if let Some(Attribute::Type(t)) = &self.var_callee_type {
+            write!(p, " vararg({t})")?;
+        }
+        LlvmHand::print_bundles(p, &tags, &sizes, &parts.op_bundle_operands, &parts.op_bundle_operands_ty)?;
+        p.attr_dict("", &attrs, &[])?;
+        p.write_str(" : ")?;
+        if skip == 1 {
+            write!(p, "{}, ", parts.callee_operands_ty[0])?;
+        }
+        LlvmHand::types_with_attrs(p, &parts.callee_operands_ty[skip..], self.arg_attrs.as_ref())?;
+        LlvmHand::print_result_types(p, &parts.result, self.res_attrs.as_ref())
+    }
 }
 
 #[cfg(test)]
