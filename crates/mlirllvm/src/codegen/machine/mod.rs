@@ -7,6 +7,7 @@ mod code;
 mod isd;
 mod dag;
 mod func;
+mod ops;
 #[cfg(any(feature = "target.x86", feature = "target.mips32", feature = "target.mips64", feature = "target.riscv32"))]
 mod frame;
 #[cfg(any(feature = "target.x86_64", feature = "target.aarch64"))]
@@ -20,6 +21,7 @@ pub use code::*;
 pub use isd::*;
 pub use dag::*;
 pub use func::Func;
+pub use ops::Ops;
 #[cfg(any(feature = "target.x86", feature = "target.mips32", feature = "target.mips64", feature = "target.riscv32"))]
 pub use frame::*;
 #[cfg(any(feature = "target.x86_64", feature = "target.aarch64"))]

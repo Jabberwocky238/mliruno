@@ -208,7 +208,6 @@ impl Template {
     pub const SAVED_END: i32 = -8 * 5;
     pub const SPILL_TOP: i32 = Self::SAVED_END;
     pub const SPILL_WORDS: i32 = 16;
-    pub const ATTR: &str = "stencil";
     pub const HOLE: &str = "hole.";
     pub const SLOT: &str = "slot.";
     pub const JUMP: &str = "jump.";

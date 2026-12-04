@@ -7,7 +7,7 @@ use core::ops::Deref;
 
 use smallvec::SmallVec;
 
-use crate::codegen::lir::{BlockId, Function, Inst, InstId, Op, Val};
+use crate::codegen::lir::{BlockId, Function, InstId, Op, Val};
 
 pub struct Func<'f> {
     f: &'f Function,
@@ -44,10 +44,6 @@ impl<'f> Func<'f> {
         Func { f, def, users, at }
     }
 
-    pub fn function(&self) -> &'f Function {
-        self.f
-    }
-
     /// The instruction whose result `v` is (a block parameter has none).
     pub fn def_of(&self, v: Val) -> Option<InstId> {
         self.def[v.0 as usize]
@@ -82,11 +78,6 @@ impl<'f> Func<'f> {
     /// The first result of `i`.
     pub fn result(&self, i: InstId) -> Option<Val> {
         self.f.inst(i).results.first().copied()
-    }
-
-    /// The instruction that defines `v` and what it is.
-    pub fn def_inst(&self, v: Val) -> Option<(InstId, &'f Inst)> {
-        self.def_of(v).map(|i| (i, self.f.inst(i)))
     }
 
     /// The instructions of `b` in order.

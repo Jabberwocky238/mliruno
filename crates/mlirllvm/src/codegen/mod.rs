@@ -15,7 +15,9 @@ mod x86_64;
 use alloc::vec::Vec;
 
 pub use legal::{legalize, DataKind, DataReloc, Layout, Legal, Linkage, MachineData, ModuleData, Pairs, Shape, VaList};
-pub use machine::{CodeModel, MachineCode, MachineReloc, Optimism, RelocKind};
+pub use machine::{CodeModel, MachineCode, MachineReloc, RelocKind};
+#[cfg(any(feature = "target.x86", feature = "target.mips32", feature = "target.mips64", feature = "target.riscv32"))]
+pub use machine::Optimism;
 pub use stencil::{Hole, HoleKind, Stencil, StencilEmit, Stencils};
 #[cfg(feature = "target.aarch64")]
 pub use aarch64::AArch64Emit;

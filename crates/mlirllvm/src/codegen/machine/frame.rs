@@ -16,7 +16,7 @@ use crate::codegen::lir::{BlockId, Function, InstId, Op, Val};
 use crate::codegen::OptLevel;
 use crate::ir::{Error, FloatKind, IPred, Type};
 
-use super::{Allocas, Constant, Func, Interval, MachineCode, Mvt};
+use super::{Allocas, Func, Interval, Mvt, Ops};
 
 /// How much a slot backend optimizes, chosen when it is made (`X86Emit { optimism }`).
 ///
@@ -293,19 +293,9 @@ pub enum Index {
     Scaled(Val, u32),
 }
 
-/// The legalized instructions as the slot backends read them; `ptr` is the pointer's type (`i32`
-/// or `i64`).
-pub struct Ops;
-
+/// What the slot backends read of the legalized instructions besides [`Ops`]'s; `ptr` is the
+/// pointer's type (`i32` or `i64`).
 impl Ops {
-    pub fn operand(f: &Func<'_>, i: InstId, k: usize) -> Result<Val, Error> {
-        f.args(i).get(k).copied().ok_or_else(|| Error(format!("{:?} needs operand {k}", f.op(i))))
-    }
-
-    pub fn result(f: &Func<'_>, i: InstId) -> Result<Val, Error> {
-        f.result(i).ok_or_else(|| Error(format!("{:?} has no result", f.op(i))))
-    }
-
     /// The value type of `v`, a pointer a `ptr`; wider integers than `ptr` are not supported.
     pub fn mvt(f: &Func<'_>, v: Val, ptr: Mvt) -> Result<Mvt, Error> {
         Self::of_type(f.ty(v), ptr)
@@ -332,24 +322,6 @@ impl Ops {
         })
     }
 
-    /// The constant `v` is, sign-extended, if an integer constant defines it.
-    pub fn constant(f: &Func<'_>, v: Val) -> Option<i64> {
-        let def = f.def_of(v)?;
-        let Type::Int(width) = *f.ty(v) else { return None };
-        if !matches!(f.op(def), Op::Int(_)) {
-            return None;
-        }
-        let bits = Constant::bits(f, def, Mvt::I64)?.cast_signed();
-        Some(if width >= 64 { bits } else { bits << (64 - width) >> (64 - width) })
-    }
-
-    /// A conditional branch's condition and its two successors with their arguments.
-    pub fn cond_br(f: &Func<'_>, i: InstId) -> Result<(Val, [(BlockId, Vec<Val>); 2]), Error> {
-        let Op::CondBr { then, else_, .. } = *f.op(i) else { return Err(Error("not a conditional branch".into())) };
-        let c = Self::operand(f, i, 0)?;
-        Ok((c, [(then, f.branch_args(i, 0).to_vec()), (else_, f.branch_args(i, 1).to_vec())]))
-    }
-
     /// The copies a jump to `to` with `values` makes: (source, block parameter), the ones that
     /// change.
     pub fn moves(f: &Func<'_>, values: &[Val], to: BlockId) -> Result<Vec<(Val, Val)>, Error> {
@@ -368,11 +340,5 @@ impl Ops {
             Some(c) => Index::Bytes(c),
             None => Index::Scaled(Self::operand(f, i, 1)?, 0),
         }))
-    }
-
-    /// The machine code of every function of `fs` by `code`, on `x`: in the order they come.
-    pub fn codes<X: moremath::Executor + Sync>(fs: &[Function], x: &X, code: &(dyn Fn(&Function) -> Result<MachineCode, Error> + Sync)) -> Result<Vec<MachineCode>, Error> {
-        let tasks: Vec<_> = fs.iter().map(|f| move || code(f)).collect();
-        moremath::Executor::execute(x, tasks).into_iter().collect()
     }
 }
