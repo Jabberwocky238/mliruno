@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 use core::fmt;
 
 pub use crate::common::*;
-pub use crate::dialects::{affine, affine_ops, arith, bufferization, bufferization_ops as bufferization_hand, tosa_ops as tosa_hand, transform_ops as transform_hand, spirv_ops as spirv_hand, wasmssa_ops as wasmssa_hand, omp_ops as omp_hand, scf_ops as scf_hand, vector_ops as vector_hand, gpu_ops as gpu_hand, llvm_ops as llvm_hand, linalg_ops as linalg_hand, builtin, cf, complex, emitc, emitc_types, func, gpu, index, linalg, llvm, llvm_types, math, memref, pdl, r#async, scf, shape, spirv, spirv_types, tensor, tosa, ub, vector, x86, amdgpu, arm_neon, arm_sme, arm_sve, nvgpu, nvvm, rocdl, xegpu, xevm, acc, irdl, ml_program, mpi, omp, pdl_interp, ptr, quant, shard, smt, sparse_tensor, transform, vcix, wasmssa};
+pub use crate::dialects::{affine, affine, arith, bufferization, bufferization, tosa, transform, spirv, wasmssa, omp, scf, vector, gpu, llvm, linalg, builtin, cf, complex, emitc, emitc, func, gpu, index, linalg, llvm, llvm, math, memref, pdl, r#async, scf, shape, spirv, spirv, tensor, tosa, ub, vector, x86, amdgpu, arm_neon, arm_sme, arm_sve, nvgpu, nvvm, rocdl, xegpu, xevm, acc, irdl, ml_program, mpi, omp, pdl_interp, ptr, quant, shard, smt, sparse_tensor, transform, vcix, wasmssa};
 pub use crate::print::{Emit, IdText, Ids, IntoStatic, Printer, Reborrow, Sep, Shown, ShownFrom, ShownIn, Signature, Spacer, Untyped};
 use crate::Source;
 pub use crate::parse::{Fields, Parser, R, Read};
@@ -127,8 +127,8 @@ impl MlirOpt {
             .load(transform::TransformDialect)
             .load(vcix::VcixDialect)
             .load(wasmssa::WasmssaDialect);
-        for t in llvm_hand::LlvmHand::templates().into_iter().chain(tosa_hand::templates()).chain(affine_ops::by_hand::templates()).chain(transform_hand::templates()).chain(spirv_hand::templates()).chain(wasmssa_hand::templates()).chain(vector_hand::by_hand::templates()).chain(scf_hand::by_hand::templates()).chain(omp_hand::templates())
-            .chain(crate::dialects::llvm_more_ops::templates()).chain(crate::dialects::nvvm_ops::templates()) {
+        for t in llvm::LlvmHand::templates().into_iter().chain(tosa::templates()).chain(affine::by_hand::templates()).chain(transform::templates()).chain(spirv::templates()).chain(wasmssa::templates()).chain(vector::by_hand::templates()).chain(scf::by_hand::templates()).chain(omp::templates())
+            .chain(crate::dialects::llvm::templates()).chain(crate::dialects::nvvm::templates()) {
             opt.inject(t);
         }
         opt

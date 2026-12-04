@@ -280,13 +280,13 @@ pub fn map_attr<'a>(p: &Parser<'a, '_>, body: &str) -> Attribute<'a> {
 /// The body of the affine map `a`, through an alias, as the parser has it
 pub fn map_text(p: &Parser<'_, '_>, a: &Attribute<'_>) -> Option<String> {
     let alias = |n: &str| p.alias(n).map(String::from);
-    super::affine_ops::map_body(a, &alias)
+    super::affine::map_body(a, &alias)
 }
 
 /// The body of the affine map `a`, through an alias, as the printer has it
 pub fn map_shown(p: &Printer<'_, '_>, a: &Attribute<'_>) -> Option<String> {
     let alias = |n: &str| p.alias(n).map(String::from);
-    super::affine_ops::map_body(a, &alias)
+    super::affine::map_body(a, &alias)
 }
 
 /// `(d0, .., d{n-1}) -> (d{n-k}, .., d{n-1})`
