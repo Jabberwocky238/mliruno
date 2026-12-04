@@ -107,7 +107,7 @@ pub struct AffineDelinearizeIndexOp<'a> {
 impl<'a> crate::VerifyOp<'a> for AffineDelinearizeIndexOp<'a> {
     fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
-            let Some(basis) = Rules::ints(op, "static_basis") else { return Ok(()) };
+            let Some(basis) = Rules::ints(v.ssa(), op, "static_basis") else { return Ok(()) };
             let n = v.ssa().results(op).len();
             if n != basis.len() && n != basis.len() + 1 {
                 return Err("should return an index for each basis element and up to one extra index".into());

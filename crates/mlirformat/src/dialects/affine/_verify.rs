@@ -56,10 +56,10 @@ impl Affine {
         None
     }
 
-    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-    pub(super) fn map(v: &VerifyCx<'_, '_>, op: &Operation<'_>, name: &str) -> Option<Map> {
-        let a = crate::op::prop(op, name)?;
-        let Attribute::Builtin { name: kind, body, .. } = v.unalias(a) else { return None };
+    pub(super) fn map<'a, O: crate::Registry<'a>>(v: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId, name: &str) -> Option<Map> {
+        // (aliases are expanded where they are read)
+        let a = v.ssa().op(op).prop(name)?;
+        let Attribute::Builtin { name: kind, body, .. } = &a else { return None };
         (kind == "affine_map").then_some(())?;
         let body = body.trim();
         let body = body.strip_prefix('<').and_then(|b| b.strip_suffix('>')).unwrap_or(body);
@@ -73,9 +73,8 @@ impl Affine {
         Some(Map { dims: Self::items(dims), syms, results: Self::items(results) })
     }
 
-    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-    pub(super) fn ints(op: &Operation<'_>, name: &str) -> Option<Vec<i64>> {
-        match crate::op::prop(op, name)? {
+    pub(super) fn ints<'a, O: crate::Registry<'a>>(ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId, name: &str) -> Option<Vec<i64>> {
+        match ssa.op(op).prop(name)? {
             Attribute::DenseArray { values, .. } => values.iter().map(|v| v.trim().parse().ok()).collect(),
             _ => None,
         }
