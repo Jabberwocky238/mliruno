@@ -9,7 +9,8 @@ mod builtin;
 
 mod llvm;
 
-pub mod ods;
+mod ods;
+pub use ods::{Elem as OdsElem, Order as OdsOrder, Pick as OdsPick, Sign as OdsSign, TypeOf as OdsTypeOf, C as OdsAttr, K as OdsKind};
 
 mod ptr;
 

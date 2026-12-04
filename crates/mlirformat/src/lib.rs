@@ -45,14 +45,14 @@ mod common;
 mod dialects;
 mod directives;
 mod ids;
-pub mod numbering;
+mod numbering;
 mod ir;
 mod mliropt;
 mod names;
 mod plugin;
 mod text;
 
-pub mod syntax;
+mod syntax;
 
 mod traits;
 
@@ -64,7 +64,7 @@ mod parse;
 
 pub use mlirformat_macros as mlir;
 pub use ids::{BlockId, OpId, RegionId, ValueId};
-pub use numbering::Index;
+pub use numbering::{DenseBlock, DenseBlockId, DenseOp, DenseOpId, DenseRegion, DenseRegionId, DenseValue, DenseValueId, Index};
 pub use ir::{BlockNode, Ir, Source};
 pub use mliropt::*;
 pub use names::{Head, Id, IdVec, Name, NameTable, StrAt};
@@ -74,7 +74,7 @@ pub use parse::{Slots, View};
 
 pub use traits::{Effect, EffectKind, EffectOn, Effects, OpRef, OpTraits, TraitSet, Traits};
 pub use values::*;
-pub use verifier::{ods, DialectRules, Invalid, Verifier, Verify};
+pub use verifier::{DialectRules, Invalid, OdsAttr, OdsElem, OdsKind, OdsOrder, OdsPick, OdsSign, OdsTypeOf, Verifier, Verify};
 
 #[doc(hidden)]
 pub use {alloc::boxed::Box as __Box, alloc::vec as __vec, alloc::vec::Vec as __Vec, serde as __serde};

@@ -11,30 +11,30 @@ use crate::{Attribute, Error, Ir, NamedAttr, Operation, Str, Type};
 
 /// An op of an `Index`, by its place in the walk
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct OpId(pub u32);
+pub struct DenseOpId(pub u32);
 
 /// An SSA value of an `Index`: an op's result or a block's argument
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ValueId(pub u32);
+pub struct DenseValueId(pub u32);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct BlockId(pub u32);
+pub struct DenseBlockId(pub u32);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct RegionId(pub u32);
+pub struct DenseRegionId(pub u32);
 
-pub struct OpNode<'o, 'a> {
+pub struct DenseOp<'o, 'a> {
     pub op: &'o Operation<'a>,
     pub name: &'o str,
-    pub operands: Vec<ValueId>,
-    pub results: Vec<ValueId>,
-    pub successors: Vec<BlockId>,
-    pub regions: Vec<RegionId>,
-    pub parent: Option<BlockId>,
+    pub operands: Vec<DenseValueId>,
+    pub results: Vec<DenseValueId>,
+    pub successors: Vec<DenseBlockId>,
+    pub regions: Vec<DenseRegionId>,
+    pub parent: Option<DenseBlockId>,
     attrs: Vec<NamedAttr<'a>>,
 }
 
-impl<'a> OpNode<'_, 'a> {
+impl<'a> DenseOp<'_, 'a> {
     /// A property or attribute
     pub fn get(&self, name: &str) -> Option<&Attribute<'a>> {
         self.attrs.iter().find(|a| a.name == name).map(|a| a.value.as_ref().unwrap_or(&Attribute::Unit))
@@ -46,38 +46,38 @@ impl<'a> OpNode<'_, 'a> {
     }
 }
 
-pub struct ValueNode<'a> {
+pub struct DenseValue<'a> {
     pub ty: Type<'a>,
     /// A block argument's location
     pub loc: Option<Str<'a>>,
 }
 
-pub struct BlockEntry {
-    pub args: Vec<ValueId>,
-    pub ops: Vec<OpId>,
-    pub parent: Option<RegionId>,
+pub struct DenseBlock {
+    pub args: Vec<DenseValueId>,
+    pub ops: Vec<DenseOpId>,
+    pub parent: Option<DenseRegionId>,
 }
 
-pub struct RegionNode {
-    pub blocks: Vec<BlockId>,
-    pub parent: OpId,
+pub struct DenseRegion {
+    pub blocks: Vec<DenseBlockId>,
+    pub parent: DenseOpId,
 }
 
 /// A read-only index over an op and the [`Ir`] it points into: every op, value, block and region
 /// numbered densely, in walk order.
 pub struct Index<'o, 'a> {
-    ops: Vec<OpNode<'o, 'a>>,
-    values: Vec<ValueNode<'a>>,
-    blocks: Vec<BlockEntry>,
-    regions: Vec<RegionNode>,
-    pub root: OpId,
+    ops: Vec<DenseOp<'o, 'a>>,
+    values: Vec<DenseValue<'a>>,
+    blocks: Vec<DenseBlock>,
+    regions: Vec<DenseRegion>,
+    pub root: DenseOpId,
 }
 
 /// The dense ids given to the [`Ir`]'s values and blocks
 #[derive(Default)]
 struct Dense {
-    values: BTreeMap<crate::ValueId, ValueId>,
-    blocks: BTreeMap<crate::BlockId, BlockId>,
+    values: BTreeMap<crate::ValueId, DenseValueId>,
+    blocks: BTreeMap<crate::BlockId, DenseBlockId>,
 }
 
 impl<'o, 'a> Index<'o, 'a> {
@@ -90,7 +90,7 @@ impl<'o, 'a> Index<'o, 'a> {
         if let Some(e) = ir.problems.first() {
             return Err(e.clone());
         }
-        let mut index = Index { ops: Vec::new(), values: Vec::new(), blocks: Vec::new(), regions: Vec::new(), root: OpId(0) };
+        let mut index = Index { ops: Vec::new(), values: Vec::new(), blocks: Vec::new(), regions: Vec::new(), root: DenseOpId(0) };
         let mut dense = Dense::default();
         index.root = index.declare(ir, root, None, &mut dense)?;
         for k in 0..index.ops.len() {
@@ -103,13 +103,13 @@ impl<'o, 'a> Index<'o, 'a> {
         Ok(index)
     }
 
-    fn value(&mut self, ty: Type<'a>, loc: Option<Str<'a>>) -> ValueId {
-        self.values.push(ValueNode { ty, loc });
-        ValueId(self.values.len() as u32 - 1)
+    fn value(&mut self, ty: Type<'a>, loc: Option<Str<'a>>) -> DenseValueId {
+        self.values.push(DenseValue { ty, loc });
+        DenseValueId(self.values.len() as u32 - 1)
     }
 
     /// Numbers `op`, its results and (depth first) its regions' blocks and ops
-    fn declare(&mut self, ir: &'o Ir<'a>, op: &'o Operation<'a>, parent: Option<BlockId>, dense: &mut Dense) -> Result<OpId, Error> {
+    fn declare(&mut self, ir: &'o Ir<'a>, op: &'o Operation<'a>, parent: Option<DenseBlockId>, dense: &mut Dense) -> Result<DenseOpId, Error> {
         if op.results.len() != op.ty.results.len() {
             return Err(Error(format!("{}: {} results, {} result types", op.name, op.results.len(), op.ty.results.len())));
         }
@@ -125,11 +125,11 @@ impl<'o, 'a> Index<'o, 'a> {
         };
         attrs.extend(op.attributes.iter().cloned());
         attrs.sort_by(|a, b| a.name.cmp(&b.name));
-        self.ops.push(OpNode { op, name: &op.name, operands: Vec::new(), results, successors: Vec::new(), regions: Vec::new(), parent, attrs });
-        let id = OpId(self.ops.len() as u32 - 1);
+        self.ops.push(DenseOp { op, name: &op.name, operands: Vec::new(), results, successors: Vec::new(), regions: Vec::new(), parent, attrs });
+        let id = DenseOpId(self.ops.len() as u32 - 1);
         for r in &op.regions {
-            self.regions.push(RegionNode { blocks: Vec::new(), parent: id });
-            let region = RegionId(self.regions.len() as u32 - 1);
+            self.regions.push(DenseRegion { blocks: Vec::new(), parent: id });
+            let region = DenseRegionId(self.regions.len() as u32 - 1);
             self.ops[id.0 as usize].regions.push(region);
             for b in ir.blocks(*r) {
                 let node = ir.node(*b);
@@ -138,8 +138,8 @@ impl<'o, 'a> Index<'o, 'a> {
                     dense.values.insert(a.value, v);
                     v
                 }).collect();
-                self.blocks.push(BlockEntry { args, ops: Vec::new(), parent: Some(region) });
-                let block = BlockId(self.blocks.len() as u32 - 1);
+                self.blocks.push(DenseBlock { args, ops: Vec::new(), parent: Some(region) });
+                let block = DenseBlockId(self.blocks.len() as u32 - 1);
                 dense.blocks.insert(*b, block);
                 self.regions[region.0 as usize].blocks.push(block);
                 for o in &node.ops {
@@ -156,24 +156,24 @@ impl<'o, 'a> Index<'o, 'a> {
         (self.ops.len(), self.values.len(), self.blocks.len(), self.regions.len())
     }
 
-    pub fn block_ops(&self, b: BlockId) -> Vec<OpId> {
+    pub fn block_ops(&self, b: DenseBlockId) -> Vec<DenseOpId> {
         self[b].ops.clone()
     }
 
-    pub fn first_op(&self, b: BlockId) -> Option<OpId> {
+    pub fn first_op(&self, b: DenseBlockId) -> Option<DenseOpId> {
         self[b].ops.first().copied()
     }
 
-    pub fn last_op(&self, b: BlockId) -> Option<OpId> {
+    pub fn last_op(&self, b: DenseBlockId) -> Option<DenseOpId> {
         self[b].ops.last().copied()
     }
 
     /// The first block of `op`'s first region
-    pub fn top_block(&self, op: OpId) -> BlockId {
+    pub fn top_block(&self, op: DenseOpId) -> DenseBlockId {
         self[self[op].regions[0]].blocks[0]
     }
 
-    pub fn segments(&self, op: OpId, name: &str) -> Option<Vec<usize>> {
+    pub fn segments(&self, op: DenseOpId, name: &str) -> Option<Vec<usize>> {
         match self[op].get(name)? {
             Attribute::DenseArray { values, .. } => Some(values.iter().map(|v| v.parse().unwrap_or(0)).collect()),
             _ => None,
@@ -183,7 +183,7 @@ impl<'o, 'a> Index<'o, 'a> {
     /// The operands `op` forwards to its `i`th successor: all of them; with operand segments, the
     /// `i`th group after the groups that go to no successor; for a switch, the default's group
     /// first and then the cases' group cut by `case_operand_segments`
-    pub fn successor_operands(&self, op: OpId, i: usize) -> Option<Range<usize>> {
+    pub fn successor_operands(&self, op: DenseOpId, i: usize) -> Option<Range<usize>> {
         let n = self[op].successors.len();
         if let (Some(sizes), Some(cases)) = (self.segments(op, Self::SEGMENTS), self.segments(op, Self::CASE_SEGMENTS)) {
             let [lead @ .., default, all] = &sizes[..] else { return None };
@@ -207,34 +207,34 @@ impl<'o, 'a> Index<'o, 'a> {
     }
 }
 
-impl<'o, 'a> core::ops::Index<OpId> for Index<'o, 'a> {
-    type Output = OpNode<'o, 'a>;
+impl<'o, 'a> core::ops::Index<DenseOpId> for Index<'o, 'a> {
+    type Output = DenseOp<'o, 'a>;
 
-    fn index(&self, i: OpId) -> &OpNode<'o, 'a> {
+    fn index(&self, i: DenseOpId) -> &DenseOp<'o, 'a> {
         &self.ops[i.0 as usize]
     }
 }
 
-impl<'a> core::ops::Index<ValueId> for Index<'_, 'a> {
-    type Output = ValueNode<'a>;
+impl<'a> core::ops::Index<DenseValueId> for Index<'_, 'a> {
+    type Output = DenseValue<'a>;
 
-    fn index(&self, i: ValueId) -> &ValueNode<'a> {
+    fn index(&self, i: DenseValueId) -> &DenseValue<'a> {
         &self.values[i.0 as usize]
     }
 }
 
-impl core::ops::Index<BlockId> for Index<'_, '_> {
-    type Output = BlockEntry;
+impl core::ops::Index<DenseBlockId> for Index<'_, '_> {
+    type Output = DenseBlock;
 
-    fn index(&self, i: BlockId) -> &BlockEntry {
+    fn index(&self, i: DenseBlockId) -> &DenseBlock {
         &self.blocks[i.0 as usize]
     }
 }
 
-impl core::ops::Index<RegionId> for Index<'_, '_> {
-    type Output = RegionNode;
+impl core::ops::Index<DenseRegionId> for Index<'_, '_> {
+    type Output = DenseRegion;
 
-    fn index(&self, i: RegionId) -> &RegionNode {
+    fn index(&self, i: DenseRegionId) -> &DenseRegion {
         &self.regions[i.0 as usize]
     }
 }
