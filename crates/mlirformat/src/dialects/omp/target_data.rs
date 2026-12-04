@@ -31,7 +31,7 @@ use super::*;
 /// The optional `use_device_ptr_vars` specifies the device pointers to the
 /// corresponding list items in the device data environment.
 ///
-#[mlir::op("omp.target_data", traits(AttrSizedOperandSegments), types("device" = Tp::Int(None, None), "if_expr" = Tp::Int(Some(1), Some(Sign::Signless)), "map_iterated" = Tp::Dialect("omp.iterated")))]
+#[mlir::op("omp.target_data", traits(AttrSizedOperandSegments), types("device" = Tp::Int(None, None), "if_expr" = Tp::Int(Some(1), Some(Sign::Signless)), "map_vars" = Tp::Or(&[Tp::MemRef, Tp::Dialect("llvm.ptr")]), "map_iterated" = Tp::Dialect("omp.iterated"), "use_device_addr_vars" = Tp::Or(&[Tp::MemRef, Tp::Dialect("llvm.ptr")]), "use_device_ptr_vars" = Tp::Or(&[Tp::MemRef, Tp::Dialect("llvm.ptr")])))]
 pub struct TargetDataOp<'a> {
     #[slot(device_ty)]
     pub device: Vec<ValueId>,

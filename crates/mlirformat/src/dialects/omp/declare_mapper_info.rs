@@ -12,7 +12,7 @@ use super::*;
 /// The optional `map_iterated` holds iterator-produced handles (from
 /// `omp.iterator`) whose bodies create `omp.map.info` ops, specifying
 /// map entries expanded at runtime via an iterator modifier.
-#[mlir::op("omp.declare_mapper.info", format = "oilist( `map_entries` `(` $map_vars `:` type($map_vars) `)` | `map_iterated` `(` $map_iterated `:` type($map_iterated) `)` ) attr-dict", traits(AttrSizedOperandSegments, HasParent = [DeclareMapperOp], IsTerminator), types("map_iterated" = Tp::Dialect("omp.iterated")))]
+#[mlir::op("omp.declare_mapper.info", format = "oilist( `map_entries` `(` $map_vars `:` type($map_vars) `)` | `map_iterated` `(` $map_iterated `:` type($map_iterated) `)` ) attr-dict", traits(AttrSizedOperandSegments, HasParent = [DeclareMapperOp], IsTerminator), types("map_vars" = Tp::Or(&[Tp::MemRef, Tp::Dialect("llvm.ptr")]), "map_iterated" = Tp::Dialect("omp.iterated")))]
 pub struct DeclareMapperInfoOp<'a> {
     #[slot(map_vars_ty)]
     pub map_vars: Vec<ValueId>,

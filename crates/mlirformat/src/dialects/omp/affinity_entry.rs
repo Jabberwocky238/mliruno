@@ -9,7 +9,7 @@ use super::*;
 // ---- from omp.gen.rs ----
 
 /// `omp.affinity_entry`: OpenMP affinity clause entry value
-#[mlir::op("omp.affinity_entry", format = "$addr `,` $len `:` `(` type($addr) `,` type($len) `)` `->` qualified(type($entry)) attr-dict", results(entry), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("len" = Tp::Or(&[Tp::Int(None, None), Tp::Index]), "entry" = Tp::Dialect("omp.affinity_entry_ty")))]
+#[mlir::op("omp.affinity_entry", format = "$addr `,` $len `:` `(` type($addr) `,` type($len) `)` `->` qualified(type($entry)) attr-dict", results(entry), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("addr" = Tp::Or(&[Tp::MemRef, Tp::Dialect("llvm.ptr")]), "len" = Tp::Or(&[Tp::Int(None, None), Tp::Index]), "entry" = Tp::Dialect("omp.affinity_entry_ty")))]
 pub struct AffinityEntryOp<'a> {
     #[slot(addr_ty)]
     pub addr: ValueId,

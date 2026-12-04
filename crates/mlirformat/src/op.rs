@@ -1960,6 +1960,8 @@ impl MlirOpt {
         opt.load(mpi::MpiDialect);
         #[cfg(feature = "dialect.omp")]
         opt.load(omp::OmpDialect);
+        #[cfg(feature = "dialect.omp")]
+        opt.rules(crate::dialects::omp::Rules);
         #[cfg(feature = "dialect.pdl_interp")]
         opt.load(pdl_interp::PdlInterpDialect);
         #[cfg(feature = "dialect.ptr")]

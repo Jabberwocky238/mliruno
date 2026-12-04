@@ -17,7 +17,7 @@ use super::*;
 ///
 /// The `sym_addr` refers to the address of the symbol, which is a pointer to
 /// the original variable.
-#[mlir::op("omp.threadprivate", format = "$sym_addr `:` type($sym_addr) `->` type($tls_addr) attr-dict", results(tls_addr), matches("all of {sym_addr, tls_addr} have same type" = Same(What::Type, &["sym_addr", "tls_addr"])))]
+#[mlir::op("omp.threadprivate", format = "$sym_addr `:` type($sym_addr) `->` type($tls_addr) attr-dict", results(tls_addr), types("sym_addr" = Tp::Or(&[Tp::MemRef, Tp::Dialect("llvm.ptr")]), "tls_addr" = Tp::Or(&[Tp::MemRef, Tp::Dialect("llvm.ptr")])), matches("all of {sym_addr, tls_addr} have same type" = Same(What::Type, &["sym_addr", "tls_addr"])))]
 pub struct ThreadprivateOp<'a> {
     #[slot(tls_addr)]
     pub sym_addr: ValueId,

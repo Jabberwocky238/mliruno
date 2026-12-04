@@ -17,7 +17,7 @@ use super::*;
 /// The optional `nowait` attribute, when present, eliminates the implicit
 /// barrier at the end of the construct, so the parent operation can make
 /// progress even if the child operation has not completed yet.
-#[mlir::op("omp.taskwait", format = "oilist( `depend` `(` custom<DependVarList>($depend_vars, type($depend_vars), $depend_kinds, $depend_iterated, type($depend_iterated), $depend_iterated_kinds) `)` | `nowait` $nowait ) attr-dict", traits(AttrSizedOperandSegments), ods("nowait" = C::Unit), types("depend_iterated" = Tp::Dialect("omp.iterated")))]
+#[mlir::op("omp.taskwait", format = "oilist( `depend` `(` custom<DependVarList>($depend_vars, type($depend_vars), $depend_kinds, $depend_iterated, type($depend_iterated), $depend_iterated_kinds) `)` | `nowait` $nowait ) attr-dict", traits(AttrSizedOperandSegments), ods("nowait" = C::Unit), types("depend_vars" = Tp::Or(&[Tp::MemRef, Tp::Dialect("llvm.ptr")]), "depend_iterated" = Tp::Dialect("omp.iterated")))]
 pub struct TaskwaitOp<'a> {
     #[slot(depend_vars_ty)]
     pub depend_vars: Vec<ValueId>,

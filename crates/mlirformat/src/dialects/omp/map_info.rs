@@ -63,7 +63,7 @@ use super::*;
 ///    it may be used however, in a mapping to bind it's mapped components together.
 ///
 /// Generic form only (directive `custom<MapClause>`).
-#[mlir::op("omp.map.info", results(omp_ptr), traits(AttrSizedOperandSegments), ods("var_ptr_type" = C::Type(None), "map_type" = C::Dialect("omp.clause_map_flags"), "map_capture_type" = C::DialectCases("omp.variable_capture_kind", Pick::OneOf(&["This", "ByRef", "ByCopy", "VLAType"])), "var_ptr_ptr_type" = C::Type(None), "mapper_id" = C::FlatSymbolRef, "name" = C::Str, "partial_map" = C::Bool), types("bounds" = Tp::Dialect("omp.map_bounds_ty")))]
+#[mlir::op("omp.map.info", results(omp_ptr), traits(AttrSizedOperandSegments), ods("var_ptr_type" = C::Type(None), "map_type" = C::Dialect("omp.clause_map_flags"), "map_capture_type" = C::DialectCases("omp.variable_capture_kind", Pick::OneOf(&["This", "ByRef", "ByCopy", "VLAType"])), "var_ptr_ptr_type" = C::Type(None), "mapper_id" = C::FlatSymbolRef, "name" = C::Str, "partial_map" = C::Bool), types("var_ptr" = Tp::Or(&[Tp::MemRef, Tp::Dialect("llvm.ptr")]), "var_ptr_ptr" = Tp::Or(&[Tp::MemRef, Tp::Dialect("llvm.ptr")]), "members" = Tp::Or(&[Tp::MemRef, Tp::Dialect("llvm.ptr")]), "bounds" = Tp::Dialect("omp.map_bounds_ty"), "omp_ptr" = Tp::Or(&[Tp::MemRef, Tp::Dialect("llvm.ptr")])))]
 pub struct MapInfoOp<'a> {
     #[slot(var_ptr_ty)]
     pub var_ptr: ValueId,

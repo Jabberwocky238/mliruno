@@ -39,6 +39,8 @@ use mlirformat::BlockId;
 mod _syntax;
 pub use _syntax::*;
 mod _types;
+mod _verify;
+pub(crate) use _verify::Omp as Rules;
 use _types::*;
 mod affinity_entry;
 pub use affinity_entry::*;

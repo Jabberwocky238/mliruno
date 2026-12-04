@@ -131,8 +131,17 @@ def leaf(code: str, types: dict[str, str]) -> str:
     return UNKNOWN
 
 
+# The type interfaces whose types are all known: the types the dialect attaches it to (MLIR's
+# `attachInterface` in the dialect's `initialize`)
+INTERFACES = {
+    "::mlir::omp::PointerLikeType": 'Tp::Or(&[Tp::MemRef, Tp::Dialect("llvm.ptr")])',
+}
+
+
 def leaf_class(cls: str, types: dict[str, str]) -> str:
     full = cls if cls.startswith("::") else "::" + cls
+    if full in INTERFACES:
+        return INTERFACES[full]
     if m := re.fullmatch(r"::mlir::(\w+)", full):
         name = m[1]
         if name in BUILTIN:
