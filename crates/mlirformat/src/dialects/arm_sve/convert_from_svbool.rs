@@ -28,6 +28,7 @@ use super::*;
 /// the original predicate type after loading.
 #[mlir::op(
     "arm_sve.convert_from_svbool",
+    verifier,
     format = "$source attr-dict `:` type($result)",
     results(result),
     traits(
@@ -70,6 +71,21 @@ pub struct ConvertFromSvboolOp<'a> {
     #[dtype(svbool = result)]
     pub source_ty: Type<'a>,
     pub result: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for ConvertFromSvboolOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            let ins: alloc::vec::Vec<&crate::Type<'_>> = ssa.operands(op).iter().map(|x| ssa.value_type(*x)).collect();
+            let outs: alloc::vec::Vec<&crate::Type<'_>> = ssa.results(op).iter().map(|x| ssa.value_type(*x)).collect();
+            let bad = ins.first().filter(|t| !sve_mask(t, &[16])).or_else(|| outs.first().filter(|t| !sve_mask(t, &[16, 8, 4, 2, 1])));
+            if let Some(t) = bad {
+                return Err(alloc::format!("'{t}' is not a mask of the op's sizes"));
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

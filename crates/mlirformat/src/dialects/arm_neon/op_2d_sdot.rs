@@ -13,6 +13,7 @@ use super::*;
 /// ```
 #[mlir::op(
     "arm_neon.2d.sdot",
+    verifier,
     format = "$a `,` $b `,` $c attr-dict `:` type($b) `,` type($c) `to` type($res)",
     results(res),
     traits(
@@ -140,6 +141,37 @@ pub struct Sdot2dOp<'a> {
     pub c: ValueId,
     pub b_ty: Type<'a>,
     pub res: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for Sdot2dOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            let ins: alloc::vec::Vec<&crate::Type<'_>> = ssa.operands(op).iter().map(|x| ssa.value_type(*x)).collect();
+            let shape = |i: usize| match ins.get(i) {
+                Some(crate::Type::Shaped(s)) => s.shape.clone(),
+                _ => None,
+            };
+            let (Some(a), Some(b)) = (shape(0), shape(1)) else { return Ok(()) };
+            let size = |d: &crate::Dim| match d {
+                crate::Dim::Static(k) | crate::Dim::Scalable(k) => Some(*k),
+                crate::Dim::Dynamic => None,
+            };
+            let why = if a.len() != 1 {
+                "operand `a` should be 1-dimensional"
+            } else if b.len() != 2 {
+                "operand `b` should be 2-dimensional"
+            } else if size(&b[1]) != Some(4) {
+                "operand `b` should have 4 columns"
+            } else if size(&b[0]) != size(&a[0]) {
+                "operand `b` should have as many rows as the size of operand `a`"
+            } else {
+                return Ok(());
+            };
+            return Err(alloc::format!("failed to verify that {why}"));
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

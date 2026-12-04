@@ -147,8 +147,8 @@ pub use zip_x4::*;
 pub enum ArmSveDialect<'a> {}
 
 // the dialect's verification rules (registered with the dialect by MlirOpt::upstream)
-mod _verify;
-pub(crate) use _verify::ArmSve as Rules;
+mod _syntax;
+use _syntax::*;
 
 #[cfg(test)]
 mod tests {
