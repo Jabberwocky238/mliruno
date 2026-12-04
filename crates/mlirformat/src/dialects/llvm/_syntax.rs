@@ -278,7 +278,8 @@ pub(super) fn print_shuffle(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Opti
         }
         p.write_char(']')?;
         p.attr_dict("", &attrs, &[])?;
-        write!(p, " : {ta}")?;
+        // (`custom<ShuffleType>` after it prints nothing, its space before it stays)
+        write!(p, " : {ta} ")?;
         p.loc(&op.loc)
     })())
 }
