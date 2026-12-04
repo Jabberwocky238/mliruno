@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 /// `spirv.ARM.GraphEntryPoint @graph, @var1, @var2`
 #[mlir::op("spirv.ARM.GraphEntryPoint", custom, ods("fn" = C::FlatSymbolRef))]
@@ -21,15 +23,19 @@ impl crate::op::Print for GraphEntryPointARMOp<'_> {
     }
 }
 
-impl crate::op::Parse for GraphEntryPointARMOp<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for GraphEntryPointARMOp<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let fn_ = p.attr()?;
         let mut vars = Vec::new();
         while p.eat(",") {
             vars.push(p.attr()?);
         }
-        let op = GraphEntryPointARMOp { fn_, interface: Attribute::Array(vars), attrs: Vec::new(), loc: p.opt_loc()? };
-        Self::owned(op, p)
+        let (__fn_, __interface, __attrs, __loc,) = (fn_, Attribute::Array(vars), Vec::new(), p.opt_loc()?,);
+        let op = GraphEntryPointARMOp { fn_: __fn_, interface: __interface, ..Default::default() };
+        let mut state = OperationState::default();
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

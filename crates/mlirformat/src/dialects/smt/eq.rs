@@ -1,6 +1,8 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use crate::Read;
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 // ---- from smt_ops.rs ----
 
@@ -26,15 +28,20 @@ impl Print for EqOp<'_> {
     }
 }
 
-impl Parse for EqOp<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for EqOp<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let inputs = p.values()?;
         let attrs = p.opt_dict()?;
         p.expect(":")?;
         let ty = p.ty()?;
         let inputs_ty = alloc::vec![ty; inputs.len()];
-        let op = EqOp { inputs, inputs_ty, result: Type::from_text("!smt.bool").or_else(|e| p.err(e.msg))?, attrs, loc: p.opt_loc()? };
-        Self::owned(op, p)
+        let (__inputs, __inputs_ty, __result, __attrs, __loc,) = (inputs, inputs_ty, Type::from_text("!smt.bool").or_else(|e| p.err(e.msg))?, attrs, p.opt_loc()?,);
+        for (v, t) in __inputs.iter().zip(&__inputs_ty) { p.typed(*v, t.clone()); }
+        let op = EqOp { ..Default::default() };
+        let mut state = OperationState::default().operands(__inputs).result(__result);
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

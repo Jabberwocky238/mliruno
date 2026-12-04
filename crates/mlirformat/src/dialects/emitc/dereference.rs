@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 /// `emitc.dereference %p : !emitc.ptr<t>` (EmitC.td): the result `!emitc.lvalue<t>`
 #[mlir::op("emitc.dereference", custom, results(result), types("pointer" = Tp::Dialect("emitc.ptr"), "result" = Tp::Dialect("emitc.lvalue")))]
@@ -21,8 +23,8 @@ impl Print for DereferenceOp<'_> {
     }
 }
 
-impl Parse for DereferenceOp<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for DereferenceOp<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let pointer = p.value()?;
         p.expect(":")?;
         let pointer_ty = p.ty()?;
@@ -33,8 +35,12 @@ impl Parse for DereferenceOp<'_> {
             Ok(t) => t.owned(),
             Err(e) => return p.err(alloc::format!("{e:?}")),
         };
-        let op = DereferenceOp { pointer, pointer_ty, result, attrs, loc: p.opt_loc()? };
-        Self::owned(op, p)
+        let (__pointer, __pointer_ty, __result, __attrs, __loc,) = (pointer, pointer_ty, result, attrs, p.opt_loc()?,);
+        let op = DereferenceOp { pointer_ty: __pointer_ty, ..Default::default() };
+        let mut state = OperationState::default().operand(__pointer).result(__result);
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

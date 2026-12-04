@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 use super::_verify::Spirv as Rules;
 use super::_verify::bare;
 use alloc::string::ToString;
@@ -27,15 +29,19 @@ impl crate::op::Print for CompositeExtractOp<'_> {
     }
 }
 
-impl crate::op::Parse for CompositeExtractOp<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for CompositeExtractOp<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let composite = p.value()?;
         let indices = p.attr()?;
         p.expect(":")?;
         let composite_ty = p.ty()?;
         let Some(component) = element_at(&composite_ty, &indices) else { return p.err("indices pick no element of the composite type") };
-        let op = CompositeExtractOp { composite, indices, composite_ty, component, attrs: Vec::new(), loc: p.opt_loc()? };
-        Self::owned(op, p)
+        let (__composite, __indices, __composite_ty, __component, __attrs, __loc,) = (composite, indices, composite_ty, component, Vec::new(), p.opt_loc()?,);
+        let op = CompositeExtractOp { indices: __indices, composite_ty: __composite_ty, ..Default::default() };
+        let mut state = OperationState::default().operand(__composite).result(__component);
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

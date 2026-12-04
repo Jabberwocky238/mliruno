@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 /// `emitc.expression %a, %b noinline : (t, u) -> r { .. }` (EmitC.cpp): when the operands are
 /// distinct, the region's arguments take their names and its entry block is written without them
@@ -29,8 +31,8 @@ impl Print for ExpressionOp<'_> {
     }
 }
 
-impl Parse for ExpressionOp<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for ExpressionOp<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let (mut names, mut defs) = (alloc::vec::Vec::new(), alloc::vec::Vec::new());
         p.ws();
         while p.at(b'%') {
@@ -60,8 +62,12 @@ impl Parse for ExpressionOp<'_> {
         } else if !p.has_entry_args(region) {
             return p.err("with recurring operands expected block arguments");
         }
-        let op = ExpressionOp { defs, do_not_inline, region, defs_ty: ty.inputs, result, attrs: alloc::vec::Vec::new(), loc: p.opt_loc()? };
-        Self::owned(op, p)
+        let (__defs, __do_not_inline, __region, __defs_ty, __result, __attrs, __loc,) = (defs, do_not_inline, region, ty.inputs, result, alloc::vec::Vec::new(), p.opt_loc()?,);
+        let op = ExpressionOp { do_not_inline: __do_not_inline, defs_ty: __defs_ty, ..Default::default() };
+        let mut state = OperationState::default().operand(__defs).result(__result).region();
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

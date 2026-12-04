@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 // ---- from gpu_ops.rs ----
 
@@ -55,7 +57,7 @@ impl<'a> Func<'a> {
         p.write_char(')')
     }
 
-    pub(super) fn parse_attributions(p: &mut Parser<'a, '_>, keyword: &str) -> R<(Vec<BlockArg<'a>>, Vec<Vec<NamedAttr<'a>>>)> {
+    pub(super) fn parse_attributions<O: Registry<'a>>(p: &mut Parser<'a, '_, O>, keyword: &str) -> R<(Vec<BlockArg<'a>>, Vec<Vec<NamedAttr<'a>>>)> {
         if !p.eat_kw(keyword) {
             return Ok((Vec::new(), Vec::new()));
         }
@@ -104,8 +106,8 @@ impl Print for Func<'_> {
     }
 }
 
-impl Parse for Func<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for Func<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let sym_name = p.sym_name()?;
         p.expect("(")?;
         let entries = p.list(")", |p| {
@@ -145,22 +147,12 @@ impl Parse for Func<'_> {
         args.extend(private);
         p.set_entry(body, args);
         let (results, res_dicts): (Vec<_>, Vec<_>) = results.into_iter().unzip();
-        let op = Func {
-            function_type: Type::Function(alloc::boxed::Box::new(FunctionType { inputs, results })),
-            arg_attrs: Attribute::dicts(arg_dicts),
-            res_attrs: Attribute::dicts(res_dicts),
-            workgroup_attrib_attrs: Attribute::dicts(workgroup_dicts),
-            private_attrib_attrs: Attribute::dicts(private_dicts),
-            known_block_size,
-            known_grid_size,
-            known_cluster_size,
-            workgroup_attributions,
-            kernel,
-            body,
-            attrs,
-            loc: p.opt_loc()?,
-        };
-        Self::owned(op, p)
+        let (__function_type, __arg_attrs, __res_attrs, __workgroup_attrib_attrs, __private_attrib_attrs, __known_block_size, __known_grid_size, __known_cluster_size, __workgroup_attributions, __kernel, __body, __attrs, __loc,) = (Type::Function(alloc::boxed::Box::new(FunctionType { inputs, results })), Attribute::dicts(arg_dicts), Attribute::dicts(res_dicts), Attribute::dicts(workgroup_dicts), Attribute::dicts(private_dicts), known_block_size, known_grid_size, known_cluster_size, workgroup_attributions, kernel, body, attrs, p.opt_loc()?,);
+        let op = Func { arg_attrs: __arg_attrs, res_attrs: __res_attrs, workgroup_attrib_attrs: __workgroup_attrib_attrs, private_attrib_attrs: __private_attrib_attrs, known_block_size: __known_block_size, known_grid_size: __known_grid_size, known_cluster_size: __known_cluster_size, workgroup_attributions: __workgroup_attributions, kernel: __kernel, ..Default::default() };
+        let mut state = OperationState::default().region();
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

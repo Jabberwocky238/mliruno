@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 /// `emitc.address_of %v : !emitc.lvalue<t>` (EmitC.td): the result `!emitc.ptr<t>`
 #[mlir::op("emitc.address_of", custom, results(result), types("reference" = Tp::Dialect("emitc.lvalue"), "result" = Tp::Dialect("emitc.ptr")))]
@@ -21,8 +23,8 @@ impl Print for AddressOfOp<'_> {
     }
 }
 
-impl Parse for AddressOfOp<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for AddressOfOp<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let reference = p.value()?;
         p.expect(":")?;
         let reference_ty = p.ty()?;
@@ -33,8 +35,12 @@ impl Parse for AddressOfOp<'_> {
             Ok(t) => t.owned(),
             Err(e) => return p.err(alloc::format!("{e:?}")),
         };
-        let op = AddressOfOp { reference, reference_ty, result, attrs, loc: p.opt_loc()? };
-        Self::owned(op, p)
+        let (__reference, __reference_ty, __result, __attrs, __loc,) = (reference, reference_ty, result, attrs, p.opt_loc()?,);
+        let op = AddressOfOp { reference_ty: __reference_ty, ..Default::default() };
+        let mut state = OperationState::default().operand(__reference).result(__result);
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

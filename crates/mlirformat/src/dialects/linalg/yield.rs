@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 #[mlir::op("linalg.yield", custom, traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator, ReturnLike), effects(), types("values" = Tp::Not(&Tp::Token)))]
 pub struct Yield<'a> {
@@ -23,8 +25,8 @@ impl Print for Yield<'_> {
     }
 }
 
-impl Parse for Yield<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for Yield<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let mut values = Vec::new();
         if p.at(b'%') {
             values.push(p.value()?);
@@ -41,8 +43,13 @@ impl Parse for Yield<'_> {
             }
             ts
         };
-        let op = Yield { values, values_ty, attrs, loc: p.opt_loc()? };
-        Self::owned(op, p)
+        let (__values, __values_ty, __attrs, __loc,) = (values, values_ty, attrs, p.opt_loc()?,);
+        for (v, t) in __values.iter().zip(&__values_ty) { p.typed(*v, t.clone()); }
+        let op = Yield { ..Default::default() };
+        let mut state = OperationState::default().operands(__values);
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

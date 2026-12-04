@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 #[mlir::op("scf.for", custom, results(results), traits(AutomaticAllocationScope, ConditionallySpeculatable, HasRecursiveMemoryEffects, SingleBlock, SingleBlockImplicitTerminator = crate::dialects::scf::YieldOp), ods("unsignedCmp" = C::Unit), types("lowerBound" = Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::Index]), "upperBound" = Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::Index]), "step" = Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::Index]), "initArgs" = Tp::Not(&Tp::Token), "results" = Tp::Not(&Tp::Token)), matches("all of {lowerBound, upperBound, step} have same type" = Same(What::Type, &["lowerBound", "upperBound", "step"])))]
 pub struct For<'a> {
@@ -50,8 +52,8 @@ impl Print for For<'_> {
     }
 }
 
-impl Parse for For<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for For<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let unsigned_cmp = p.eat_kw("unsigned");
         let iv = String::from(p.sigil('%')?);
         p.expect("=")?;
@@ -86,8 +88,16 @@ impl Parse for For<'_> {
             args.push(p.new_arg(name, ty.clone(), None));
         }
         p.set_entry_args(region, args);
-        let op = For { lower_bound, upper_bound, step, init_args, unsigned_cmp, region, lower_bound_ty, results, attrs, loc: p.opt_loc()? };
-        Self::owned(op, p)
+        let (__lower_bound, __upper_bound, __step, __init_args, __unsigned_cmp, __region, __lower_bound_ty, __results, __attrs, __loc,) = (lower_bound, upper_bound, step, init_args, unsigned_cmp, region, lower_bound_ty, results, attrs, p.opt_loc()?,);
+        p.typed(__lower_bound, __lower_bound_ty.clone());
+        p.typed(__upper_bound, __lower_bound_ty.clone());
+        p.typed(__step, __lower_bound_ty.clone());
+        for (v, t) in __init_args.iter().zip(&__results) { p.typed(*v, t.clone()); }
+        let op = For { unsigned_cmp: __unsigned_cmp, ..Default::default() };
+        let mut state = OperationState::default().operand(__lower_bound).operand(__upper_bound).operand(__step).operands(__init_args).results(__results).region();
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

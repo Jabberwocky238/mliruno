@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 /// `emitc.for %i = %lb to %ub step %s  : t { .. } {attrs}` (EmitC.cpp): the induction variable
 /// written before the region, `: t` when it is no `index`, the `emitc.yield` left out
@@ -37,8 +39,8 @@ impl Print for ForOp<'_> {
     }
 }
 
-impl Parse for ForOp<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for ForOp<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let iv = p.sigil('%')?;
         p.expect("=")?;
         let lower_bound = p.value()?;
@@ -55,8 +57,12 @@ impl Parse for ForOp<'_> {
         let arg = p.new_arg(iv, ty.clone(), None);
         p.set_entry_args(region, alloc::vec![arg]);
         let attrs = p.opt_dict()?;
-        let op = ForOp { lower_bound, upper_bound, step, region, lower_bound_ty: ty, attrs, loc: p.opt_loc()? };
-        Self::owned(op, p)
+        let (__lower_bound, __upper_bound, __step, __region, __lower_bound_ty, __attrs, __loc,) = (lower_bound, upper_bound, step, region, ty, attrs, p.opt_loc()?,);
+        let op = ForOp { lower_bound_ty: __lower_bound_ty, ..Default::default() };
+        let mut state = OperationState::default().operand(__lower_bound).operand(__upper_bound).operand(__step).region();
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

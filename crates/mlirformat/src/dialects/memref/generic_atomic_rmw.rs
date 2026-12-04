@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 use alloc::format;
 
 /// `memref.generic_atomic_rmw %m[%i] : t { ^bb0(%cur: e): .. } {attrs}` (MemRefOps.cpp): the
@@ -31,16 +33,21 @@ impl Print for GenericAtomicRMWOp<'_> {
     }
 }
 
-impl Parse for GenericAtomicRMWOp<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for GenericAtomicRMWOp<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let (memref, indices) = subscript(p)?;
         p.expect(":")?;
         let memref_ty = p.ty()?;
         let atomic_body = p.region()?;
         let attrs = p.opt_dict()?;
         let Some(result) = memref_ty.shaped().map(|s| (*s.elem).clone()) else { return p.err("expected a memref") };
-        let op = GenericAtomicRMWOp { memref, indices, atomic_body, memref_ty, indices_ty: Type::Index, result, attrs, loc: p.opt_loc()? };
-        Self::owned(op, p)
+        let (__memref, __indices, __atomic_body, __memref_ty, __indices_ty, __result, __attrs, __loc,) = (memref, indices, atomic_body, memref_ty, Type::Index, result, attrs, p.opt_loc()?,);
+        p.typed(__memref, __memref_ty.clone());
+        let op = GenericAtomicRMWOp { ..Default::default() };
+        let mut state = OperationState::default().operand(__memref).operands(__indices).result(__result).region();
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

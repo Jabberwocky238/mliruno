@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 #[doc = "`linalg.div`（OpDSL）。"]
 #[mlir::op("linalg.div", custom, results(result_tensors), types("inputs" = Tp::Not(&Tp::Token), "outputs" = Tp::And(&[Tp::Shaped, Tp::Elem(&Tp::Not(&Tp::Token))]), "result_tensors" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))])))]
@@ -25,8 +27,8 @@ impl Print for Div<'_> {
     }
 }
 
-impl Parse for Div<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for Div<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
         let mut n = Named::parse(p)?;
         let all = n.attrs.clone();
@@ -36,18 +38,14 @@ impl Parse for Div<'_> {
                                 &Scalar::Arg(1))]) else {
                 return p.err("linalg.div: the region builder cannot build a body for these types");
             };
-        let op =
-            Div {
-                inputs: n.inputs,
-                outputs: n.outputs,
-                region,
-                inputs_ty: n.inputs_ty,
-                outputs_ty: n.outputs_ty,
-                result_tensors: n.results,
-                attrs: n.attrs,
-                loc: p.opt_loc()?,
-            };
-        Self::owned(op, p)
+        let (__inputs, __outputs, __region, __inputs_ty, __outputs_ty, __result_tensors, __attrs, __loc,) = (n.inputs, n.outputs, region, n.inputs_ty, n.outputs_ty, n.results, n.attrs, p.opt_loc()?,);
+        for (v, t) in __inputs.iter().zip(&__inputs_ty) { p.typed(*v, t.clone()); }
+        for (v, t) in __outputs.iter().zip(&__outputs_ty) { p.typed(*v, t.clone()); }
+        let op = Div { ..Default::default() };
+        let mut state = OperationState::default().operands(__inputs).operands(__outputs).results(__result_tensors).region();
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 use crate::Attribute;
 
 /// `spirv.BranchConditional %c [1, 2], ^bb1(%x : i32), ^bb2`
@@ -44,8 +46,8 @@ impl crate::op::Print for BranchConditionalOp<'_> {
     }
 }
 
-impl crate::op::Parse for BranchConditionalOp<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for BranchConditionalOp<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let condition = p.value()?;
         let mut branch_weights = None;
         if p.eat("[") {
@@ -59,20 +61,14 @@ impl crate::op::Parse for BranchConditionalOp<'_> {
         let (true_target, true_target_operands, true_target_operands_ty) = successor(p)?;
         p.expect(",")?;
         let (false_target, false_target_operands, false_target_operands_ty) = successor(p)?;
-        let op = BranchConditionalOp {
-            condition,
-            true_target_operands,
-            false_target_operands,
-            branch_weights,
-            true_target,
-            false_target,
-            condition_ty: crate::Type::I1,
-            true_target_operands_ty,
-            false_target_operands_ty,
-            attrs: Vec::new(),
-            loc: p.opt_loc()?,
-        };
-        Self::owned(op, p)
+        let (__condition, __true_target_operands, __false_target_operands, __branch_weights, __true_target, __false_target, __condition_ty, __true_target_operands_ty, __false_target_operands_ty, __attrs, __loc,) = (condition, true_target_operands, false_target_operands, branch_weights, true_target, false_target, crate::Type::I1, true_target_operands_ty, false_target_operands_ty, Vec::new(), p.opt_loc()?,);
+        for (v, t) in __true_target_operands.iter().zip(&__true_target_operands_ty) { p.typed(*v, t.clone()); }
+        for (v, t) in __false_target_operands.iter().zip(&__false_target_operands_ty) { p.typed(*v, t.clone()); }
+        let op = BranchConditionalOp { branch_weights: __branch_weights, true_target_operands_ty: __true_target_operands_ty, false_target_operands_ty: __false_target_operands_ty, ..Default::default() };
+        let mut state = OperationState::default().operand(__condition).operands(__true_target_operands).operands(__false_target_operands).successor(__true_target).successor(__false_target);
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

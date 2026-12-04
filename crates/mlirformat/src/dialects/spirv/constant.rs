@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 use alloc::{format, string::String, vec};
 use crate::{AsmNamed, Operation, asm_int, prop};
 use crate::Attribute;
@@ -36,8 +38,8 @@ impl crate::op::Print for ConstantOp<'_> {
     }
 }
 
-impl crate::op::Parse for ConstantOp<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for ConstantOp<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let value = p.attr()?;
         let mut ty = attr_type(&value);
         let tensor = |t: &Option<crate::Type<'_>>| matches!(t, Some(crate::Type::Shaped(s)) if s.kind == crate::ShapedKind::Tensor);
@@ -48,8 +50,12 @@ impl crate::op::Parse for ConstantOp<'_> {
             ty = Some(p.ty()?);
         }
         let Some(constant) = ty else { return p.err("expected a type") };
-        let op = ConstantOp { value, constant, attrs: Vec::new(), loc: p.opt_loc()? };
-        Self::owned(op, p)
+        let (__value, __constant, __attrs, __loc,) = (value, constant, Vec::new(), p.opt_loc()?,);
+        let op = ConstantOp { value: __value, ..Default::default() };
+        let mut state = OperationState::default().result(__constant);
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

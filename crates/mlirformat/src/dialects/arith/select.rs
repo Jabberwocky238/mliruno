@@ -1,4 +1,6 @@
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 #[mlir::op("arith.select", custom, results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, Scalarizable, Tensorizable, Vectorizable), effects(), types("condition" = Tp::Or(&[Tp::Int(Some(1), Some(Sign::Signless)), Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless)))]), "true_value" = Tp::Not(&Tp::Token), "false_value" = Tp::Not(&Tp::Token), "result" = Tp::Not(&Tp::Token)), matches("all of {true_value, false_value, result} have same type" = Same(What::Type, &["true_value", "false_value", "result"])))]
 pub struct Select<'a> {
@@ -26,8 +28,8 @@ impl Print for Select<'_> {
     }
 }
 
-impl Parse for Select<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for Select<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let condition = p.value()?;
         p.expect(",")?;
         let true_value = p.value()?;
@@ -37,8 +39,15 @@ impl Parse for Select<'_> {
         p.expect(":")?;
         let first = p.ty()?;
         let (condition_ty, result) = if p.eat(",") { (first, p.ty()?) } else { (Type::I1, first) };
-        let op = Select { condition, true_value, false_value, condition_ty, result, attrs, loc: p.opt_loc()? };
-        Self::owned(op, p)
+        let (__condition, __true_value, __false_value, __condition_ty, __result, __attrs, __loc,) = (condition, true_value, false_value, condition_ty, result, attrs, p.opt_loc()?,);
+        p.typed(__condition, __condition_ty.clone());
+        p.typed(__true_value, __result.clone());
+        p.typed(__false_value, __result.clone());
+        let op = Select { ..Default::default() };
+        let mut state = OperationState::default().operand(__condition).operand(__true_value).operand(__false_value).result(__result);
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

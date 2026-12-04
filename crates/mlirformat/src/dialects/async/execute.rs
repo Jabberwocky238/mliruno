@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 // ---- from async_ops.rs ----
 
@@ -64,8 +66,8 @@ impl Print for ExecuteOp<'_> {
     }
 }
 
-impl Parse for ExecuteOp<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for ExecuteOp<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let dependencies = if p.eat("[") { p.list("]", Parser::value)? } else { Vec::new() };
         let (mut body_operands, mut body_operands_ty, mut args) = (Vec::new(), Vec::new(), Vec::new());
         if p.eat("(") {
@@ -92,8 +94,13 @@ impl Parse for ExecuteOp<'_> {
         let attrs = if p.eat_kw("attributes") { p.dict()? } else { Vec::new() };
         let body_region = p.region()?;
         p.set_entry(body_region, args);
-        let op = ExecuteOp { dependencies_ty: ExecuteOp::token(), dependencies, body_operands, body_operands_ty, body_region, token: ExecuteOp::token(), body_results, attrs, loc: p.opt_loc()? };
-        Self::owned(op, p)
+        let (__dependencies_ty, __dependencies, __body_operands, __body_operands_ty, __body_region, __token, __body_results, __attrs, __loc,) = (ExecuteOp::token(), dependencies, body_operands, body_operands_ty, body_region, ExecuteOp::token(), body_results, attrs, p.opt_loc()?,);
+        for (v, t) in __body_operands.iter().zip(&__body_operands_ty) { p.typed(*v, t.clone()); }
+        let op = ExecuteOp { ..Default::default() };
+        let mut state = OperationState::default().operands(__dependencies).operands(__body_operands).result(__token).results(__body_results).region();
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

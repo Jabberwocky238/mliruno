@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 use alloc::format;
 
 /// `memref.prefetch %m[%i, ..], read|write, locality<3>, data|instr {attrs} : t` (MemRefOps.cpp)
@@ -34,8 +36,8 @@ impl Print for PrefetchOp<'_> {
     }
 }
 
-impl Parse for PrefetchOp<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for PrefetchOp<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let (memref, indices) = subscript(p)?;
         p.expect(",")?;
         let is_write = match p.ident()? {
@@ -58,18 +60,13 @@ impl Parse for PrefetchOp<'_> {
         let attrs = p.opt_dict()?;
         p.expect(":")?;
         let memref_ty = p.ty()?;
-        let op = PrefetchOp {
-            memref,
-            indices,
-            is_write: Attribute::Bool(is_write),
-            locality_hint: Attribute::of_int(hint.into(), Type::int(32)),
-            is_data_cache: Attribute::Bool(is_data_cache),
-            memref_ty,
-            indices_ty: Type::Index,
-            attrs,
-            loc: p.opt_loc()?,
-        };
-        Self::owned(op, p)
+        let (__memref, __indices, __is_write, __locality_hint, __is_data_cache, __memref_ty, __indices_ty, __attrs, __loc,) = (memref, indices, Attribute::Bool(is_write), Attribute::of_int(hint.into(), Type::int(32)), Attribute::Bool(is_data_cache), memref_ty, Type::Index, attrs, p.opt_loc()?,);
+        p.typed(__memref, __memref_ty.clone());
+        let op = PrefetchOp { is_write: __is_write, locality_hint: __locality_hint, is_data_cache: __is_data_cache, ..Default::default() };
+        let mut state = OperationState::default().operand(__memref).operands(__indices);
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

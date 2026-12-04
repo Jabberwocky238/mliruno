@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 #[doc = "`affine.load %A[%i + 1]`: the map's results against the operands."]
 #[mlir::op("affine.load", custom, results(result), traits(MemRefsNormalizable), effects(read(operand = 0)), types("memref" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), "indices" = Tp::Index, "result" = Tp::Not(&Tp::Token)))]
@@ -44,8 +46,8 @@ impl Print for Load<'_> {
     }
 }
 
-impl Parse for Load<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for Load<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let memref = p.value()?;
         let list = p.group()?;
         let inner = list.get(1..list.len() - 1).unwrap_or_default();
@@ -69,18 +71,13 @@ impl Parse for Load<'_> {
                 None => return p.err("affine index list: an operand"),
             }
         }
-        let op =
-            Load {
-                memref,
-                indices,
-                map,
-                memref_ty: memref_ty.clone(),
-                indices_ty: Type::Index,
-                result,
-                attrs,
-                loc: p.opt_loc()?,
-            };
-        Self::owned(op, p)
+        let (__memref, __indices, __map, __memref_ty, __indices_ty, __result, __attrs, __loc,) = (memref, indices, map, memref_ty.clone(), Type::Index, result, attrs, p.opt_loc()?,);
+        p.typed(__memref, __memref_ty.clone());
+        let op = Load { map: __map, ..Default::default() };
+        let mut state = OperationState::default().operand(__memref).operands(__indices).result(__result);
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

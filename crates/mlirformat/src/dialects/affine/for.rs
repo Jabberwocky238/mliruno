@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 use super::_verify::Affine as Rules;
 
 #[mlir::op("affine.for", custom, results(results), traits(AttrSizedOperandSegments, AutomaticAllocationScope, ConditionallySpeculatable, HasRecursiveMemoryEffects, SingleBlock, SingleBlockImplicitTerminator = crate::dialects::affine::AffineYieldOp), ods("step" = C::Index), types("lowerBoundOperands" = Tp::Index, "upperBoundOperands" = Tp::Index, "inits" = Tp::Not(&Tp::Token), "results" = Tp::Not(&Tp::Token)), verifier)]
@@ -75,8 +77,8 @@ impl Print for For<'_> {
     }
 }
 
-impl Parse for For<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for For<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let iv = String::from(p.sigil('%')?);
         let iv_loc = p.opt_loc()?.map(|l| Str::Owned(String::from(&*l)));
         p.expect("=")?;
@@ -115,21 +117,13 @@ impl Parse for For<'_> {
             args.push(p.new_arg(name, ty.clone(), None));
         }
         p.set_entry_args(region, args);
-        let op = For {
-            lower_bound_operands,
-            upper_bound_operands,
-            inits,
-            lower_bound_map,
-            upper_bound_map,
-            step,
-            region,
-            lower_bound_operands_ty: Type::Index,
-            upper_bound_operands_ty: Type::Index,
-            results,
-            attrs,
-            loc: p.opt_loc()?,
-        };
-        Self::owned(op, p)
+        let (__lower_bound_operands, __upper_bound_operands, __inits, __lower_bound_map, __upper_bound_map, __step, __region, __lower_bound_operands_ty, __upper_bound_operands_ty, __results, __attrs, __loc,) = (lower_bound_operands, upper_bound_operands, inits, lower_bound_map, upper_bound_map, step, region, Type::Index, Type::Index, results, attrs, p.opt_loc()?,);
+        for (v, t) in __inits.iter().zip(&__results) { p.typed(*v, t.clone()); }
+        let op = For { lower_bound_map: __lower_bound_map, upper_bound_map: __upper_bound_map, step: __step, ..Default::default() };
+        let mut state = OperationState::default().operands(__lower_bound_operands).operands(__upper_bound_operands).operands(__inits).results(__results).region();
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

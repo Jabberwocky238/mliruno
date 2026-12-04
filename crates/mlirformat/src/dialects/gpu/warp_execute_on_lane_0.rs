@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 /// `gpu.warp_execute_on_lane_0(%id)[32] args(%a : t) -> (types) { ^bb0(..): .. } {attrs}`: the
 /// terminator left out where nothing is yielded
@@ -45,8 +47,8 @@ impl Print for WarpExecuteOnLane0Op<'_> {
     }
 }
 
-impl Parse for WarpExecuteOnLane0Op<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for WarpExecuteOnLane0Op<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         p.expect("(")?;
         let laneid = p.value()?;
         p.expect(")")?;
@@ -68,8 +70,14 @@ impl Parse for WarpExecuteOnLane0Op<'_> {
         let warp_region = p.region()?;
         p.close_region(warp_region, "gpu.yield");
         let warp_size = Attribute::of_int(size.into(), Type::int(64));
-        let op = WarpExecuteOnLane0Op { laneid, args, warp_size, warp_region, laneid_ty: Type::Index, args_ty, results, attrs: p.opt_dict()?, loc: p.opt_loc()? };
-        Self::owned(op, p)
+        let (__laneid, __args, __warp_size, __warp_region, __laneid_ty, __args_ty, __results, __attrs, __loc,) = (laneid, args, warp_size, warp_region, Type::Index, args_ty, results, p.opt_dict()?, p.opt_loc()?,);
+        p.typed(__laneid, __laneid_ty.clone());
+        for (v, t) in __args.iter().zip(&__args_ty) { p.typed(*v, t.clone()); }
+        let op = WarpExecuteOnLane0Op { warp_size: __warp_size, ..Default::default() };
+        let mut state = OperationState::default().operand(__laneid).operands(__args).results(__results).region();
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

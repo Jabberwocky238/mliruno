@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 /// `spirv.EXT.SpecConstantCompositeReplicate @sym (@a) : !spirv.array<2 x i32>`
 #[mlir::op("spirv.EXT.SpecConstantCompositeReplicate", custom, ods("type" = C::Type(None), "sym_name" = C::Str, "constituent" = C::SymbolRef))]
@@ -21,8 +23,8 @@ impl crate::op::Print for EXTSpecConstantCompositeReplicateOp<'_> {
     }
 }
 
-impl crate::op::Parse for EXTSpecConstantCompositeReplicateOp<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for EXTSpecConstantCompositeReplicateOp<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let sym_name = Attribute::str(&p.sym_name()?);
         p.expect("(")?;
         p.ws();
@@ -33,8 +35,12 @@ impl crate::op::Parse for EXTSpecConstantCompositeReplicateOp<'_> {
         p.expect(")")?;
         p.expect(":")?;
         let type_ = Attribute::Type(p.ty()?);
-        let op = EXTSpecConstantCompositeReplicateOp { type_, sym_name, constituent, attrs: Vec::new(), loc: p.opt_loc()? };
-        Self::owned(op, p)
+        let (__type_, __sym_name, __constituent, __attrs, __loc,) = (type_, sym_name, constituent, Vec::new(), p.opt_loc()?,);
+        let op = EXTSpecConstantCompositeReplicateOp { type_: __type_, sym_name: __sym_name, constituent: __constituent, ..Default::default() };
+        let mut state = OperationState::default();
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

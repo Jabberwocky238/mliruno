@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 #[mlir::op("scf.while", custom, results(results), traits(HasRecursiveMemoryEffects, SingleBlock), types("inits" = Tp::Not(&Tp::Token), "results" = Tp::Not(&Tp::Token)))]
 pub struct While<'a> {
@@ -33,8 +35,8 @@ impl Print for While<'_> {
     }
 }
 
-impl Parse for While<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for While<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let (mut names, mut inits) = (Vec::new(), Vec::new());
         if p.eat("(") {
             while !p.eat(")") {
@@ -57,8 +59,13 @@ impl Parse for While<'_> {
         p.expect_lit("do")?;
         let after = p.region()?;
         let attrs = if p.eat_kw("attributes") { p.dict()? } else { Vec::new() };
-        let op = While { inits, before, after, inits_ty, results, attrs, loc: p.opt_loc()? };
-        Self::owned(op, p)
+        let (__inits, __before, __after, __inits_ty, __results, __attrs, __loc,) = (inits, before, after, inits_ty, results, attrs, p.opt_loc()?,);
+        for (v, t) in __inits.iter().zip(&__inits_ty) { p.typed(*v, t.clone()); }
+        let op = While { ..Default::default() };
+        let mut state = OperationState::default().operands(__inits).results(__results).region().region();
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

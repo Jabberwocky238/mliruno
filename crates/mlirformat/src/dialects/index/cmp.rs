@@ -1,4 +1,6 @@
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 #[mlir::op("index.cmp", custom, results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("pred" = C::DialectCases("index.cmp_predicate", Pick::OneOf(&["eq", "ne", "slt", "sle", "sgt", "sge", "ult", "ule", "ugt", "uge"]))), kinds(operands = [K::Index, K::Index], results = [K::Integer]), types("lhs" = Tp::Index, "rhs" = Tp::Index, "result" = Tp::Int(Some(1), Some(Sign::Signless))))]
 pub struct CmpOp<'a> {
@@ -34,8 +36,8 @@ impl Print for CmpOp<'_> {
     }
 }
 
-impl Parse for CmpOp<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for CmpOp<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let predicate = p.ident()?;
         p.expect("(")?;
         let lhs = p.value()?;
@@ -43,8 +45,14 @@ impl Parse for CmpOp<'_> {
         let rhs = p.value()?;
         p.expect(")")?;
         let pred = Attribute::Extended { ext: alloc::boxed::Box::new(Extended { name: Str::Borrowed("index"), body: Some(Str::Owned(format!("<cmp_predicate {predicate}>"))), params: alloc::vec::Vec::new() }), ty: None };
-        let op = CmpOp { pred, lhs, rhs, ty: Type::Index, result: Type::I1, attrs: p.opt_dict()?, loc: p.opt_loc()? };
-        Self::owned(op, p)
+        let (__pred, __lhs, __rhs, __ty, __result, __attrs, __loc,) = (pred, lhs, rhs, Type::Index, Type::I1, p.opt_dict()?, p.opt_loc()?,);
+        p.typed(__lhs, __ty.clone());
+        p.typed(__rhs, __ty.clone());
+        let op = CmpOp { pred: __pred, ..Default::default() };
+        let mut state = OperationState::default().operand(__lhs).operand(__rhs).result(__result);
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

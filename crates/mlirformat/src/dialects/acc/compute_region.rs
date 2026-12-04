@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 // ---- from acc_ops.rs ----
 
@@ -77,8 +79,8 @@ impl Print for ComputeRegionOp<'_> {
     }
 }
 
-impl Parse for ComputeRegionOp<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for ComputeRegionOp<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let (mut stream, mut stream_ty) = (Vec::new(), Vec::new());
         if p.eat_kw("stream") {
             p.expect("(")?;
@@ -115,22 +117,14 @@ impl Parse for ComputeRegionOp<'_> {
         let mut take = |name: &str| attrs.iter().position(|a| a.name == name).and_then(|i| attrs.remove(i).value);
         let Some(origin) = take("origin") else { return p.err("`acc.compute_region` needs `origin`") };
         let (kernel_func_name, kernel_module_name) = (take("kernel_func_name"), take("kernel_module_name"));
-        let op = ComputeRegionOp {
-            launch_args,
-            input_args,
-            stream,
-            origin,
-            kernel_func_name,
-            kernel_module_name,
-            region,
-            launch_args_ty: Type::Index,
-            input_args_ty,
-            stream_ty,
-            results,
-            attrs,
-            loc: p.opt_loc()?,
-        };
-        Self::owned(op, p)
+        let (__launch_args, __input_args, __stream, __origin, __kernel_func_name, __kernel_module_name, __region, __launch_args_ty, __input_args_ty, __stream_ty, __results, __attrs, __loc,) = (launch_args, input_args, stream, origin, kernel_func_name, kernel_module_name, region, Type::Index, input_args_ty, stream_ty, results, attrs, p.opt_loc()?,);
+        for (v, t) in __input_args.iter().zip(&__input_args_ty) { p.typed(*v, t.clone()); }
+        for (v, t) in __stream.iter().zip(&__stream_ty) { p.typed(*v, t.clone()); }
+        let op = ComputeRegionOp { origin: __origin, kernel_func_name: __kernel_func_name, kernel_module_name: __kernel_module_name, ..Default::default() };
+        let mut state = OperationState::default().operands(__launch_args).operands(__input_args).operands(__stream).results(__results).region();
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

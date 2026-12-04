@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 /// `wasmssa.import_global "name" from "module" as @g mutable : i32` (WasmSSAOps.cpp): no
 /// attribute dictionary (an op with more is generic)
@@ -33,8 +35,8 @@ impl crate::op::Print for GlobalImportOp<'_> {
     }
 }
 
-impl crate::op::Parse for GlobalImportOp<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for GlobalImportOp<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         use crate::op::Op;
         let import_name = Attribute::Str { lit: p.string()?.into(), ty: None };
         p.expect_lit("from")?;
@@ -50,8 +52,12 @@ impl crate::op::Parse for GlobalImportOp<'_> {
         };
         p.expect(":")?;
         let type_ = Attribute::Type(p.ty()?);
-        let op = GlobalImportOp { sym_name, module_name, import_name, type_, is_mutable, attrs: Vec::new(), loc: p.opt_loc()? };
-        Self::owned(op, p)
+        let (__sym_name, __module_name, __import_name, __type_, __is_mutable, __attrs, __loc,) = (sym_name, module_name, import_name, type_, is_mutable, Vec::new(), p.opt_loc()?,);
+        let op = GlobalImportOp { sym_name: __sym_name, module_name: __module_name, import_name: __import_name, type_: __type_, is_mutable: __is_mutable, ..Default::default() };
+        let mut state = OperationState::default();
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

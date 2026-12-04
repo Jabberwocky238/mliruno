@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
@@ -37,8 +39,8 @@ impl Print for Map<'_> {
     }
 }
 
-impl Parse for Map<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for Map<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let short = Dst::parse_short(p)?;
         let (inputs, inputs_ty) = if p.eat_kw("ins") { Generic::operands(p)? } else { (Vec::new(), Vec::new()) };
         let Some((outs, outs_ty)) = p.eat_kw("outs").then(|| Generic::operands(p)).transpose()? else { return p.err("linalg.map: outs(..)") };
@@ -51,8 +53,14 @@ impl Parse for Map<'_> {
             }
             None => Dst::parse_long(p)?,
         };
-        let op = Map { inputs, init: init.clone(), mapper, inputs_ty, init_ty: init_ty.clone(), result: Dst::results(&outs_ty), attrs, loc: p.opt_loc()? };
-        Self::owned(op, p)
+        let (__inputs, __init, __mapper, __inputs_ty, __init_ty, __result, __attrs, __loc,) = (inputs, init.clone(), mapper, inputs_ty, init_ty.clone(), Dst::results(&outs_ty), attrs, p.opt_loc()?,);
+        for (v, t) in __inputs.iter().zip(&__inputs_ty) { p.typed(*v, t.clone()); }
+        p.typed(__init, __init_ty.clone());
+        let op = Map { ..Default::default() };
+        let mut state = OperationState::default().operands(__inputs).operand(__init).results(__result).region();
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

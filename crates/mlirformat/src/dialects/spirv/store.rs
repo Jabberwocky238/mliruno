@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 /// `spirv.Store "Function" %ptr, %value ["Aligned", 4] : f32 {..}`
 #[mlir::op("spirv.Store", custom, ods("memory_access" = C::Dialect("spirv.memory_access")), types("ptr" = Tp::Dialect("spirv.ptr"), "value" = Tp::Or(&[Tp::NoneType, Tp::Int(Some(1), Some(Sign::Signless)), Tp::Int(Some(8), None), Tp::Int(Some(16), None), Tp::Int(Some(32), None), Tp::Int(Some(64), None), Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64), Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F8E5M2), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Or(&[Tp::Int(Some(1), Some(Sign::Signless)), Tp::Int(Some(8), None), Tp::Int(Some(16), None), Tp::Int(Some(32), None), Tp::Int(Some(64), None), Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])]), Tp::Dialect("spirv.ptr"), Tp::Dialect("spirv.array"), Tp::Dialect("spirv.rtarray"), Tp::Dialect("spirv.struct"), Tp::Dialect("spirv.coopmatrix"), Tp::Dialect("spirv.matrix"), Tp::Dialect("spirv.sampled_image"), Tp::Dialect("spirv.sampler"), Tp::Dialect("spirv.image"), Tp::Dialect("spirv.arm.tensor"), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])]), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F8E5M2)])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])])])))]
@@ -35,8 +37,8 @@ impl crate::op::Print for StoreOp<'_> {
     }
 }
 
-impl crate::op::Parse for StoreOp<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for StoreOp<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let class = class_and_pointer(p)?;
         let ptr = p.value()?;
         p.expect(",")?;
@@ -46,8 +48,12 @@ impl crate::op::Parse for StoreOp<'_> {
         let value_ty = p.ty()?;
         let attrs = p.opt_dict()?;
         let ptr_ty = crate::dialects::spirv::SpirvType::ptr(value_ty.clone(), &class);
-        let op = StoreOp { ptr, value, memory_access, alignment, ptr_ty, value_ty, attrs, loc: p.opt_loc()? };
-        Self::owned(op, p)
+        let (__ptr, __value, __memory_access, __alignment, __ptr_ty, __value_ty, __attrs, __loc,) = (ptr, value, memory_access, alignment, ptr_ty, value_ty, attrs, p.opt_loc()?,);
+        let op = StoreOp { memory_access: __memory_access, alignment: __alignment, ptr_ty: __ptr_ty, value_ty: __value_ty, ..Default::default() };
+        let mut state = OperationState::default().operand(__ptr).operand(__value);
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

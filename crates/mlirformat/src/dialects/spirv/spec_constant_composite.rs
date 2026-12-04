@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 /// `spirv.SpecConstantComposite @sym (@a, @b) : !spirv.array<2 x i32>`
 #[mlir::op("spirv.SpecConstantComposite", custom, ods("type" = C::Type(None), "sym_name" = C::Str))]
@@ -24,15 +26,19 @@ impl crate::op::Print for SpecConstantCompositeOp<'_> {
     }
 }
 
-impl crate::op::Parse for SpecConstantCompositeOp<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for SpecConstantCompositeOp<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let sym_name = Attribute::str(&p.sym_name()?);
         p.expect("(")?;
         let parts = p.list(")", Parser::attr)?;
         p.expect(":")?;
         let type_ = Attribute::Type(p.ty()?);
-        let op = SpecConstantCompositeOp { type_, sym_name, constituents: Attribute::Array(parts), attrs: Vec::new(), loc: p.opt_loc()? };
-        Self::owned(op, p)
+        let (__type_, __sym_name, __constituents, __attrs, __loc,) = (type_, sym_name, Attribute::Array(parts), Vec::new(), p.opt_loc()?,);
+        let op = SpecConstantCompositeOp { type_: __type_, sym_name: __sym_name, constituents: __constituents, ..Default::default() };
+        let mut state = OperationState::default();
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

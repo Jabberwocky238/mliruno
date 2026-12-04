@@ -1,6 +1,8 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use crate::Read;
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 /// `omp.unroll_heuristic(%cli)` (OpenMPDialect.cpp): `-> ()` after it read and left out
 #[mlir::op("omp.unroll_heuristic", custom, types("applyee" = Tp::Dialect("omp.cli")))]
@@ -21,8 +23,8 @@ impl crate::op::Print for UnrollHeuristicOp<'_> {
     }
 }
 
-impl crate::op::Parse for UnrollHeuristicOp<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for UnrollHeuristicOp<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         p.expect("(")?;
         let applyee = p.value()?;
         p.expect(")")?;
@@ -32,8 +34,13 @@ impl crate::op::Parse for UnrollHeuristicOp<'_> {
         }
         let attrs = p.opt_dict()?;
         let applyee_ty = Type::from_text("!omp.cli").or_else(|e| p.err(e.msg))?.owned();
-        let op = UnrollHeuristicOp { applyee, applyee_ty, attrs, loc: p.opt_loc()? };
-        Self::owned(op, p)
+        let (__applyee, __applyee_ty, __attrs, __loc,) = (applyee, applyee_ty, attrs, p.opt_loc()?,);
+        p.typed(__applyee, __applyee_ty.clone());
+        let op = UnrollHeuristicOp { ..Default::default() };
+        let mut state = OperationState::default().operand(__applyee);
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

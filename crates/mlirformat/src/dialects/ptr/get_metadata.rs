@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 // ---- from ptr_ops.rs ----
 
@@ -23,15 +25,20 @@ impl Print for GetMetadataOp<'_> {
     }
 }
 
-impl Parse for GetMetadataOp<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for GetMetadataOp<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let ptr = p.value()?;
         let attrs = p.opt_dict()?;
         p.expect(":")?;
         let ptr_ty = p.ty()?;
         let Some(result) = metadata_of(&ptr_ty) else { return p.err("no metadata type of the pointer") };
-        let op = GetMetadataOp { ptr, ptr_ty, result, attrs, loc: p.opt_loc()? };
-        Self::owned(op, p)
+        let (__ptr, __ptr_ty, __result, __attrs, __loc,) = (ptr, ptr_ty, result, attrs, p.opt_loc()?,);
+        p.typed(__ptr, __ptr_ty.clone());
+        let op = GetMetadataOp { ..Default::default() };
+        let mut state = OperationState::default().operand(__ptr).result(__result);
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

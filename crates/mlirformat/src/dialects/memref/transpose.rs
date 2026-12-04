@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 /// `memref.transpose %in (d0, d1) -> (d1, d0) {attrs} : t to u` (MemRefOps.cpp): the
 /// permutation a bare affine map
@@ -25,8 +27,8 @@ impl Print for TransposeOp<'_> {
     }
 }
 
-impl Parse for TransposeOp<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for TransposeOp<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let in_ = p.value()?;
         p.ws();
         let dims = p.group()?;
@@ -39,8 +41,13 @@ impl Parse for TransposeOp<'_> {
         let in_ty = p.ty()?;
         p.expect_lit("to")?;
         let result = p.ty()?;
-        let op = TransposeOp { in_, permutation, in_ty, result, attrs, loc: p.opt_loc()? };
-        Self::owned(op, p)
+        let (__in_, __permutation, __in_ty, __result, __attrs, __loc,) = (in_, permutation, in_ty, result, attrs, p.opt_loc()?,);
+        p.typed(__in_, __in_ty.clone());
+        let op = TransposeOp { permutation: __permutation, ..Default::default() };
+        let mut state = OperationState::default().operand(__in_).result(__result);
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

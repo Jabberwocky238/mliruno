@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 #[doc = "`linalg.vecmat`（OpDSL）。"]
 #[mlir::op("linalg.vecmat", custom, results(result_tensors), types("inputs" = Tp::Not(&Tp::Token), "outputs" = Tp::And(&[Tp::Shaped, Tp::Elem(&Tp::Not(&Tp::Token))]), "result_tensors" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))])))]
@@ -25,8 +27,8 @@ impl Print for Vecmat<'_> {
     }
 }
 
-impl Parse for Vecmat<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for Vecmat<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
         let mut n = Named::parse(p)?;
         n.memoize(Self::spec().name);
@@ -40,18 +42,14 @@ impl Parse for Vecmat<'_> {
                                                 &Scalar::Arg(1))))]) else {
                 return p.err("linalg.vecmat: the region builder cannot build a body for these types");
             };
-        let op =
-            Vecmat {
-                inputs: n.inputs,
-                outputs: n.outputs,
-                region,
-                inputs_ty: n.inputs_ty,
-                outputs_ty: n.outputs_ty,
-                result_tensors: n.results,
-                attrs: n.attrs,
-                loc: p.opt_loc()?,
-            };
-        Self::owned(op, p)
+        let (__inputs, __outputs, __region, __inputs_ty, __outputs_ty, __result_tensors, __attrs, __loc,) = (n.inputs, n.outputs, region, n.inputs_ty, n.outputs_ty, n.results, n.attrs, p.opt_loc()?,);
+        for (v, t) in __inputs.iter().zip(&__inputs_ty) { p.typed(*v, t.clone()); }
+        for (v, t) in __outputs.iter().zip(&__outputs_ty) { p.typed(*v, t.clone()); }
+        let op = Vecmat { ..Default::default() };
+        let mut state = OperationState::default().operands(__inputs).operands(__outputs).results(__result_tensors).region();
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

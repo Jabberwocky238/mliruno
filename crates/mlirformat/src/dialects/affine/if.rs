@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 #[mlir::op("affine.if", custom, results(results), traits(ConditionallySpeculatable, HasRecursiveMemoryEffects, NoRegionArguments, RecursivelySpeculatableImplTrait, SingleBlock, SingleBlockImplicitTerminator = crate::dialects::affine::AffineYieldOp), types("results" = Tp::Not(&Tp::Token)), verifier)]
 pub struct If<'a> {
@@ -46,8 +48,8 @@ impl Print for If<'_> {
     }
 }
 
-impl Parse for If<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for If<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let condition = p.attr()?;
         let args = read_call(p)?;
         let results = match p.eat("->") {
@@ -64,17 +66,12 @@ impl Parse for If<'_> {
             }
             false => p.empty_region(),
         };
-        let op = If {
-            args,
-            condition,
-            then_region,
-            else_region,
-            args_ty: Type::Index,
-            results,
-            attrs: p.opt_dict()?,
-            loc: p.opt_loc()?,
-        };
-        Self::owned(op, p)
+        let (__args, __condition, __then_region, __else_region, __args_ty, __results, __attrs, __loc,) = (args, condition, then_region, else_region, Type::Index, results, p.opt_dict()?, p.opt_loc()?,);
+        let op = If { condition: __condition, ..Default::default() };
+        let mut state = OperationState::default().operands(__args).results(__results).region().region();
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

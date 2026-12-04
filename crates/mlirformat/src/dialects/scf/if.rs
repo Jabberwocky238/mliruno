@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 #[mlir::op("scf.if", custom, results(results), traits(ConditionallySpeculatable, HasRecursiveMemoryEffects, NoRegionArguments, RecursivelySpeculatableImplTrait, SingleBlock, SingleBlockImplicitTerminator = crate::dialects::scf::YieldOp), kinds(operands = [K::Integer]), types("condition" = Tp::Int(Some(1), Some(Sign::Signless)), "results" = Tp::Not(&Tp::Token)))]
 pub struct If<'a> {
@@ -36,8 +38,8 @@ impl Print for If<'_> {
     }
 }
 
-impl Parse for If<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for If<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let condition = p.value()?;
         let results = match p.eat("->") {
             true => p.results_ty()?,
@@ -53,8 +55,13 @@ impl Parse for If<'_> {
             }
             false => p.empty_region(),
         };
-        let op = If { condition, then_region, else_region, condition_ty: Type::I1, results, attrs: p.opt_dict()?, loc: p.opt_loc()? };
-        Self::owned(op, p)
+        let (__condition, __then_region, __else_region, __condition_ty, __results, __attrs, __loc,) = (condition, then_region, else_region, Type::I1, results, p.opt_dict()?, p.opt_loc()?,);
+        p.typed(__condition, __condition_ty.clone());
+        let op = If { ..Default::default() };
+        let mut state = OperationState::default().operand(__condition).results(__results).region().region();
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

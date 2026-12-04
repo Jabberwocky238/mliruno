@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 #[mlir::op("scf.index_switch", custom, results(results), traits(HasRecursiveMemoryEffects, SingleBlock, SingleBlockImplicitTerminator = crate::dialects::scf::YieldOp), ods("cases" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }), kinds(operands = [K::Index]), types("arg" = Tp::Index, "results" = Tp::Not(&Tp::Token)))]
 pub struct IndexSwitch<'a> {
@@ -43,8 +45,8 @@ impl Print for IndexSwitch<'_> {
     }
 }
 
-impl Parse for IndexSwitch<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for IndexSwitch<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let arg = p.value()?;
         let attrs = p.opt_dict()?;
         let results = match p.eat("->") {
@@ -69,8 +71,13 @@ impl Parse for IndexSwitch<'_> {
         p.expect_lit("default")?;
         let default_region = p.region()?;
         p.close_region(default_region, "scf.yield");
-        let op = IndexSwitch { arg, cases: crate::Attribute::dense_i64(&values), default_region, case_regions, arg_ty: Type::Index, results, attrs, loc: p.opt_loc()? };
-        Self::owned(op, p)
+        let (__arg, __cases, __default_region, __case_regions, __arg_ty, __results, __attrs, __loc,) = (arg, crate::Attribute::dense_i64(&values), default_region, case_regions, Type::Index, results, attrs, p.opt_loc()?,);
+        p.typed(__arg, __arg_ty.clone());
+        let op = IndexSwitch { cases: __cases, ..Default::default() };
+        let mut state = OperationState::default().operand(__arg).results(__results).region().regions(__case_regions.len() as u32);
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

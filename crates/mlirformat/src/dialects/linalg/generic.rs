@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
@@ -46,7 +48,7 @@ impl<'a> Generic<'a> {
         types.collect::<Option<_>>().map(Attribute::Array)
     }
 
-    pub(super) fn operands(p: &mut Parser<'a, '_>) -> R<(Vec<ValueId>, Vec<Type<'a>>)> {
+    pub(super) fn operands<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Vec<ValueId>, Vec<Type<'a>>)> {
         p.expect("(")?;
         let mut values = alloc::vec![p.value()?];
         while p.eat(",") {
@@ -95,8 +97,8 @@ impl Print for Generic<'_> {
     }
 }
 
-impl Parse for Generic<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for Generic<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let (mut indexing_maps, mut iterator_types, mut doc, mut library_call, mut attrs) = (None, None, None, None, Vec::new());
         for a in p.dict_or_alias()? {
             match (&*a.name, a.value) {
@@ -119,8 +121,14 @@ impl Parse for Generic<'_> {
         }
         let region = p.region()?;
         let result_tensors = if p.eat("->") { p.results_ty()? } else { Vec::new() };
-        let op = Generic { inputs, outputs, indexing_maps, iterator_types, doc, library_call, region, inputs_ty, outputs_ty, result_tensors, attrs, loc: p.opt_loc()? };
-        Self::owned(op, p)
+        let (__inputs, __outputs, __indexing_maps, __iterator_types, __doc, __library_call, __region, __inputs_ty, __outputs_ty, __result_tensors, __attrs, __loc,) = (inputs, outputs, indexing_maps, iterator_types, doc, library_call, region, inputs_ty, outputs_ty, result_tensors, attrs, p.opt_loc()?,);
+        for (v, t) in __inputs.iter().zip(&__inputs_ty) { p.typed(*v, t.clone()); }
+        for (v, t) in __outputs.iter().zip(&__outputs_ty) { p.typed(*v, t.clone()); }
+        let op = Generic { indexing_maps: __indexing_maps, iterator_types: __iterator_types, doc: __doc, library_call: __library_call, ..Default::default() };
+        let mut state = OperationState::default().operands(__inputs).operands(__outputs).results(__result_tensors).region();
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

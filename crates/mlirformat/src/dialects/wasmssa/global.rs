@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 /// `wasmssa.global exported @g i32 mutable : { .. }` (WasmSSAOps.cpp): the region with its
 /// terminator, left out when empty; no attribute dictionary (an op with more is generic)
@@ -39,8 +41,8 @@ impl crate::op::Print for GlobalOp<'_> {
     }
 }
 
-impl crate::op::Parse for GlobalOp<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for GlobalOp<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         use crate::op::Op;
         let exported = p.eat_kw("exported");
         let sym_name = Attribute::Str { lit: p.sym_name()?.into(), ty: None };
@@ -49,8 +51,12 @@ impl crate::op::Parse for GlobalOp<'_> {
         p.expect(":")?;
         p.ws();
         let initializer = if p.at(b'{') { p.region()? } else { p.empty_region() };
-        let op = GlobalOp { sym_name, type_, is_mutable, exported, initializer, attrs: Vec::new(), loc: p.opt_loc()? };
-        Self::owned(op, p)
+        let (__sym_name, __type_, __is_mutable, __exported, __initializer, __attrs, __loc,) = (sym_name, type_, is_mutable, exported, initializer, Vec::new(), p.opt_loc()?,);
+        let op = GlobalOp { sym_name: __sym_name, type_: __type_, is_mutable: __is_mutable, exported: __exported, ..Default::default() };
+        let mut state = OperationState::default().region();
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

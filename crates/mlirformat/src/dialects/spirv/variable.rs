@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 /// `spirv.Variable init(%v) bind(0, 1) {..} : !spirv.ptr<f32, Function>`
 #[mlir::op("spirv.Variable", custom, results(pointer), ods("storage_class" = C::DialectCases("spirv.storage_class", Pick::OneOf(&["UniformConstant", "Input", "Uniform", "Output", "Workgroup", "CrossWorkgroup", "Private", "Function", "Generic", "PushConstant", "AtomicCounter", "Image", "StorageBuffer", "CallableDataKHR", "IncomingCallableDataKHR", "RayPayloadKHR", "HitAttributeKHR", "IncomingRayPayloadKHR", "ShaderRecordBufferKHR", "PhysicalStorageBuffer", "TaskPayloadWorkgroupEXT", "CodeSectionINTEL", "DeviceOnlyINTEL", "HostOnlyINTEL"]))), types("initializer" = Tp::Not(&Tp::Token), "pointer" = Tp::Dialect("spirv.ptr")), verifier)]
@@ -31,8 +33,8 @@ impl crate::op::Print for VariableOp<'_> {
     }
 }
 
-impl crate::op::Parse for VariableOp<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for VariableOp<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let mut initializer = Vec::new();
         if p.eat_kw("init") {
             p.expect("(")?;
@@ -45,8 +47,13 @@ impl crate::op::Parse for VariableOp<'_> {
         let Some((class, pointee)) = pointer(&pointer_ty) else { return p.err("expected spirv.ptr type") };
         let initializer_ty = if initializer.is_empty() { Vec::new() } else { alloc::vec![pointee] };
         let storage_class = Attribute::dialect_with("spirv.storage_class", &class);
-        let op = VariableOp { initializer, storage_class, initializer_ty, pointer: pointer_ty, attrs, loc: p.opt_loc()? };
-        Self::owned(op, p)
+        let (__initializer, __storage_class, __initializer_ty, __pointer, __attrs, __loc,) = (initializer, storage_class, initializer_ty, pointer_ty, attrs, p.opt_loc()?,);
+        for (v, t) in __initializer.iter().zip(&__initializer_ty) { p.typed(*v, t.clone()); }
+        let op = VariableOp { storage_class: __storage_class, initializer_ty: __initializer_ty, ..Default::default() };
+        let mut state = OperationState::default().operands(__initializer).result(__pointer);
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

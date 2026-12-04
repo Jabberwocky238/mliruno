@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 /// `sparse_tensor.iterate %it in %space at(%c0, _) iter_args(%a = %init) : space_ty -> t { .. }`:
 /// the entry block's arguments the iteration arguments, the coordinates used and the iterator, as
@@ -76,8 +78,8 @@ impl Print for IterateOp<'_> {
     }
 }
 
-impl Parse for IterateOp<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for IterateOp<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let iterator = String::from(p.sigil('%')?);
         p.expect_lit("in")?;
         let iter_space = p.value()?;
@@ -125,8 +127,14 @@ impl Parse for IterateOp<'_> {
         let attrs = p.opt_dict()?;
         let crd_used_lvls = Attribute::Int { lit: Str::Owned(format!("{used}")), ty: Some(Type::int(64)) };
         let results = init_args_ty.clone();
-        let op = IterateOp { iter_space, init_args, crd_used_lvls, region, iter_space_ty, init_args_ty, results, attrs, loc: p.opt_loc()? };
-        Self::owned(op, p)
+        let (__iter_space, __init_args, __crd_used_lvls, __region, __iter_space_ty, __init_args_ty, __results, __attrs, __loc,) = (iter_space, init_args, crd_used_lvls, region, iter_space_ty, init_args_ty, results, attrs, p.opt_loc()?,);
+        p.typed(__iter_space, __iter_space_ty.clone());
+        for (v, t) in __init_args.iter().zip(&__init_args_ty) { p.typed(*v, t.clone()); }
+        let op = IterateOp { crd_used_lvls: __crd_used_lvls, ..Default::default() };
+        let mut state = OperationState::default().operand(__iter_space).operands(__init_args).results(__results).region();
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

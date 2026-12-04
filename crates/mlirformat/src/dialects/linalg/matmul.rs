@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 #[doc = "`linalg.matmul`。"]
 #[mlir::op("linalg.matmul", custom, results(result_tensors), traits(AttrSizedOperandSegments, ConditionallySpeculatable, HasRecursiveMemoryEffects, LinalgOp, SingleBlock, SingleBlockImplicitTerminator = Yield), effects(custom), ods("cast" = C::DialectCases("linalg.type_fn", Pick::OneOf(&["cast_signed", "cast_unsigned"]))), types("inputs" = Tp::Not(&Tp::Token), "outputs" = Tp::And(&[Tp::Shaped, Tp::Elem(&Tp::Not(&Tp::Token))]), "result_tensors" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))])))]
@@ -32,8 +34,8 @@ impl Print for Matmul<'_> {
     }
 }
 
-impl Parse for Matmul<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for Matmul<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let given =
             if p.eat_kw("indexing_maps") {
                 p.expect("=")?;
@@ -54,20 +56,14 @@ impl Parse for Matmul<'_> {
                 &Contraction::body(true)) else {
                 return p.err("linalg.matmul: the region builder cannot build a body for these types");
             };
-        let op =
-            Matmul {
-                inputs: n.inputs,
-                outputs: n.outputs,
-                indexing_maps: Some(indexing_maps),
-                cast,
-                region,
-                inputs_ty: n.inputs_ty,
-                outputs_ty: n.outputs_ty,
-                result_tensors: n.results,
-                attrs: n.attrs,
-                loc: p.opt_loc()?,
-            };
-        Self::owned(op, p)
+        let (__inputs, __outputs, __indexing_maps, __cast, __region, __inputs_ty, __outputs_ty, __result_tensors, __attrs, __loc,) = (n.inputs, n.outputs, Some(indexing_maps), cast, region, n.inputs_ty, n.outputs_ty, n.results, n.attrs, p.opt_loc()?,);
+        for (v, t) in __inputs.iter().zip(&__inputs_ty) { p.typed(*v, t.clone()); }
+        for (v, t) in __outputs.iter().zip(&__outputs_ty) { p.typed(*v, t.clone()); }
+        let op = Matmul { indexing_maps: __indexing_maps, cast: __cast, ..Default::default() };
+        let mut state = OperationState::default().operands(__inputs).operands(__outputs).results(__result_tensors).region();
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 #[mlir::op("linalg.elementwise", custom, results(result_tensors), traits(AttrSizedOperandSegments, ConditionallySpeculatable, HasRecursiveMemoryEffects, LinalgOp, SingleBlock, SingleBlockImplicitTerminator = Yield), effects(custom), ods("kind" = C::DialectCases("linalg.elementwise_kind", Pick::OneOf(&["exp", "log", "abs", "ceil", "floor", "negf", "reciprocal", "round", "sqrt", "rsqrt", "square", "tanh", "erf", "sin", "cos", "tan", "acos", "acosh", "asin", "asinh", "atan", "atanh", "log10", "log1p", "log2", "add", "sub", "mul", "div", "div_unsigned", "max_signed", "min_signed", "max_unsigned", "min_unsigned", "powf", "select"]))), types("inputs" = Tp::Not(&Tp::Token), "outputs" = Tp::And(&[Tp::Shaped, Tp::Elem(&Tp::Not(&Tp::Token))]), "result_tensors" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))])))]
 pub struct Elementwise<'a> {
@@ -53,8 +55,8 @@ impl Print for Elementwise<'_> {
     }
 }
 
-impl Parse for Elementwise<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for Elementwise<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         if !p.eat_kw("kind") {
             return p.err("linalg.elementwise: expected `kind`");
         }
@@ -82,8 +84,14 @@ impl Parse for Elementwise<'_> {
         let Some(region) = n.region(p, &[], &[], core::slice::from_ref(&body)) else {
             return p.err("linalg.elementwise: the region builder cannot build a body for these types");
         };
-        let op = Elementwise { inputs: n.inputs, outputs: n.outputs, kind, indexing_maps: Some(indexing_maps), region, inputs_ty: n.inputs_ty, outputs_ty: n.outputs_ty, result_tensors: n.results, attrs: n.attrs, loc: p.opt_loc()? };
-        Self::owned(op, p)
+        let (__inputs, __outputs, __kind, __indexing_maps, __region, __inputs_ty, __outputs_ty, __result_tensors, __attrs, __loc,) = (n.inputs, n.outputs, kind, Some(indexing_maps), region, n.inputs_ty, n.outputs_ty, n.results, n.attrs, p.opt_loc()?,);
+        for (v, t) in __inputs.iter().zip(&__inputs_ty) { p.typed(*v, t.clone()); }
+        for (v, t) in __outputs.iter().zip(&__outputs_ty) { p.typed(*v, t.clone()); }
+        let op = Elementwise { kind: __kind, indexing_maps: __indexing_maps, ..Default::default() };
+        let mut state = OperationState::default().operands(__inputs).operands(__outputs).results(__result_tensors).region();
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

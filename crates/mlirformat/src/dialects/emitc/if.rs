@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 /// `emitc.if %c { .. } else { .. } {attrs}` (EmitC.cpp): the `emitc.yield`s left out, the else
 /// region where it has a block
@@ -31,8 +33,8 @@ impl Print for IfOp<'_> {
     }
 }
 
-impl Parse for IfOp<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for IfOp<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let condition = p.value()?;
         let then_region = p.region()?;
         p.close_region(then_region, "emitc.yield");
@@ -44,8 +46,12 @@ impl Parse for IfOp<'_> {
             p.empty_region()
         };
         let attrs = p.opt_dict()?;
-        let op = IfOp { condition, then_region, else_region, condition_ty: crate::Type::I1, attrs, loc: p.opt_loc()? };
-        Self::owned(op, p)
+        let (__condition, __then_region, __else_region, __condition_ty, __attrs, __loc,) = (condition, then_region, else_region, crate::Type::I1, attrs, p.opt_loc()?,);
+        let op = IfOp { ..Default::default() };
+        let mut state = OperationState::default().operand(__condition).region().region();
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

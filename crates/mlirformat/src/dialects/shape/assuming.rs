@@ -1,6 +1,8 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use crate::Read;
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 use crate::Operation;
 use alloc::format;
 
@@ -37,15 +39,20 @@ impl Print for AssumingOp<'_> {
     }
 }
 
-impl Parse for AssumingOp<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for AssumingOp<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let witness = p.value()?;
         let results = if p.eat("->") { p.results_ty()? } else { Vec::new() };
         let do_region = p.region()?;
         p.close_region(do_region, "shape.assuming_yield");
         let witness_ty = Type::from_text("!shape.witness").or_else(|e| p.err(e.msg))?;
-        let op = AssumingOp { witness, do_region, witness_ty, results, attrs: p.opt_dict()?, loc: p.opt_loc()? };
-        Self::owned(op, p)
+        let (__witness, __do_region, __witness_ty, __results, __attrs, __loc,) = (witness, do_region, witness_ty, results, p.opt_dict()?, p.opt_loc()?,);
+        p.typed(__witness, __witness_ty.clone());
+        let op = AssumingOp { ..Default::default() };
+        let mut state = OperationState::default().operand(__witness).results(__results).region();
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

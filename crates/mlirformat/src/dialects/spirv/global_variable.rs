@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 use super::_verify::Spirv as Rules;
 use crate::Attribute;
 use crate::Type;
@@ -74,8 +76,8 @@ impl crate::op::Print for GlobalVariableOp<'_> {
     }
 }
 
-impl crate::op::Parse for GlobalVariableOp<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for GlobalVariableOp<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let sym_name = Attribute::str(&p.sym_name()?);
         let mut initializer = None;
         if p.eat_kw("initializer") {
@@ -114,8 +116,12 @@ impl crate::op::Parse for GlobalVariableOp<'_> {
             return p.err("expected spirv.ptr type");
         }
         let type_ = Attribute::Type(ty);
-        let op = GlobalVariableOp { type_, sym_name, initializer, location, binding, descriptor_set, built_in, linkage_attributes, attrs, loc: p.opt_loc()? };
-        Self::owned(op, p)
+        let (__type_, __sym_name, __initializer, __location, __binding, __descriptor_set, __built_in, __linkage_attributes, __attrs, __loc,) = (type_, sym_name, initializer, location, binding, descriptor_set, built_in, linkage_attributes, attrs, p.opt_loc()?,);
+        let op = GlobalVariableOp { type_: __type_, sym_name: __sym_name, initializer: __initializer, location: __location, binding: __binding, descriptor_set: __descriptor_set, built_in: __built_in, linkage_attributes: __linkage_attributes, ..Default::default() };
+        let mut state = OperationState::default();
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

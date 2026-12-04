@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 #[doc = "`linalg.conv_2d_nhwgc_gfhwc_q`（OpDSL）。"]
 #[mlir::op("linalg.conv_2d_nhwgc_gfhwc_q", custom, results(result_tensors), ods("strides" = C::Elements { elem: Elem::Int(64), shape: Some(&[2]) }, "dilations" = C::Elements { elem: Elem::Int(64), shape: Some(&[2]) }), types("inputs" = Tp::Not(&Tp::Token), "outputs" = Tp::And(&[Tp::Shaped, Tp::Elem(&Tp::Not(&Tp::Token))]), "result_tensors" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))])))]
@@ -32,8 +34,8 @@ impl Print for Conv2dNhwgcGfhwcQ<'_> {
     }
 }
 
-impl Parse for Conv2dNhwgcGfhwcQ<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for Conv2dNhwgcGfhwcQ<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
         let mut n = Named::parse(p)?;
         n.memoize(Self::spec().name);
@@ -53,20 +55,14 @@ impl Parse for Conv2dNhwgcGfhwcQ<'_> {
                                                         &Scalar::Arg(3)))))]) else {
                 return p.err("linalg.conv_2d_nhwgc_gfhwc_q: the region builder cannot build a body for these types");
             };
-        let op =
-            Conv2dNhwgcGfhwcQ {
-                inputs: n.inputs,
-                outputs: n.outputs,
-                strides,
-                dilations,
-                region,
-                inputs_ty: n.inputs_ty,
-                outputs_ty: n.outputs_ty,
-                result_tensors: n.results,
-                attrs: n.attrs,
-                loc: p.opt_loc()?,
-            };
-        Self::owned(op, p)
+        let (__inputs, __outputs, __strides, __dilations, __region, __inputs_ty, __outputs_ty, __result_tensors, __attrs, __loc,) = (n.inputs, n.outputs, strides, dilations, region, n.inputs_ty, n.outputs_ty, n.results, n.attrs, p.opt_loc()?,);
+        for (v, t) in __inputs.iter().zip(&__inputs_ty) { p.typed(*v, t.clone()); }
+        for (v, t) in __outputs.iter().zip(&__outputs_ty) { p.typed(*v, t.clone()); }
+        let op = Conv2dNhwgcGfhwcQ { strides: __strides, dilations: __dilations, ..Default::default() };
+        let mut state = OperationState::default().operands(__inputs).operands(__outputs).results(__result_tensors).region();
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 /// `smt.bv.repeat 3 times %x : !smt.bv<w>` (SMTOps.cpp): the result `!smt.bv<3 w>`, the count
 /// its width over the input's
@@ -26,8 +28,8 @@ impl Print for RepeatOp<'_> {
     }
 }
 
-impl Parse for RepeatOp<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for RepeatOp<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         p.ws();
         let count: u64 = p.number()?;
         if count == 0 {
@@ -42,8 +44,13 @@ impl Parse for RepeatOp<'_> {
         let Some(result) = w.checked_mul(count).filter(|r| *r < 1 << 63).and_then(bv_of) else {
             return p.err("result bit-width (provided integer times bit-width of the input type) must fit into 63 bits");
         };
-        let op = RepeatOp { input, input_ty, result, attrs, loc: p.opt_loc()? };
-        Self::owned(op, p)
+        let (__input, __input_ty, __result, __attrs, __loc,) = (input, input_ty, result, attrs, p.opt_loc()?,);
+        p.typed(__input, __input_ty.clone());
+        let op = RepeatOp { ..Default::default() };
+        let mut state = OperationState::default().operand(__input).result(__result);
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

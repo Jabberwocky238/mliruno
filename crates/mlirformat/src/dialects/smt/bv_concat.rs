@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 /// `smt.bv.concat %a, %b : !smt.bv<m>, !smt.bv<n>` (SMTOps.cpp): the result `!smt.bv<m + n>`
 #[mlir::op("smt.bv.concat", custom, results(result), types("lhs" = Tp::Dialect("smt.bv"), "rhs" = Tp::Dialect("smt.bv"), "result" = Tp::Dialect("smt.bv")))]
@@ -26,8 +28,8 @@ impl Print for ConcatOp<'_> {
     }
 }
 
-impl Parse for ConcatOp<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for ConcatOp<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let lhs = p.value()?;
         p.expect(",")?;
         let rhs = p.value()?;
@@ -41,8 +43,14 @@ impl Parse for ConcatOp<'_> {
             Ok(t) => t.owned(),
             Err(e) => return p.err(alloc::format!("{e:?}")),
         };
-        let op = ConcatOp { lhs, rhs, lhs_ty, rhs_ty, result, attrs, loc: p.opt_loc()? };
-        Self::owned(op, p)
+        let (__lhs, __rhs, __lhs_ty, __rhs_ty, __result, __attrs, __loc,) = (lhs, rhs, lhs_ty, rhs_ty, result, attrs, p.opt_loc()?,);
+        p.typed(__lhs, __lhs_ty.clone());
+        p.typed(__rhs, __rhs_ty.clone());
+        let op = ConcatOp { ..Default::default() };
+        let mut state = OperationState::default().operand(__lhs).operand(__rhs).result(__result);
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

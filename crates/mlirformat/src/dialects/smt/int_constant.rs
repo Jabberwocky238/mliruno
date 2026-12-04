@@ -1,6 +1,8 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use crate::Read;
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
@@ -34,8 +36,8 @@ impl Print for IntConstantOp<'_> {
     }
 }
 
-impl Parse for IntConstantOp<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for IntConstantOp<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         p.ws();
         let negative = p.eat("-");
         p.ws();
@@ -60,8 +62,12 @@ impl Parse for IntConstantOp<'_> {
         let value = Attribute::Int { lit: Str::Owned(limbs_text(&limbs)), ty: Some(Type::Integer { signedness: crate::Signedness::Unsigned, width }) };
         let attrs = p.opt_dict()?;
         let result = Type::from_text("!smt.int").or_else(|e| p.err(e.msg))?.owned();
-        let op = IntConstantOp { value, result, attrs, loc: p.opt_loc()? };
-        Self::owned(op, p)
+        let (__value, __result, __attrs, __loc,) = (value, result, attrs, p.opt_loc()?,);
+        let op = IntConstantOp { value: __value, ..Default::default() };
+        let mut state = OperationState::default().result(__result);
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

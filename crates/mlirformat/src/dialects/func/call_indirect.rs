@@ -1,4 +1,6 @@
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 #[mlir::op("func.call_indirect", custom, results(results), types("callee" = Tp::Function, "callee_operands" = Tp::Not(&Tp::Token), "results" = Tp::Not(&Tp::Token)))]
 pub struct CallIndirect<'a> {
@@ -25,8 +27,8 @@ impl Print for CallIndirect<'_> {
     }
 }
 
-impl Parse for CallIndirect<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for CallIndirect<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let callee = p.value()?;
         p.expect("(")?;
         let callee_operands = p.list(")", Parser::value)?;
@@ -34,8 +36,14 @@ impl Parse for CallIndirect<'_> {
         p.expect(":")?;
         let ty = p.fn_ty()?;
         let (arg_types, results) = (ty.inputs.clone(), ty.results.clone());
-        let op = CallIndirect { callee, callee_operands, callee_ty: Type::Function(alloc::boxed::Box::new(ty)), arg_types, results, attrs, loc: p.opt_loc()? };
-        Self::owned(op, p)
+        let (__callee, __callee_operands, __callee_ty, __arg_types, __results, __attrs, __loc,) = (callee, callee_operands, Type::Function(alloc::boxed::Box::new(ty)), arg_types, results, attrs, p.opt_loc()?,);
+        p.typed(__callee, __callee_ty.clone());
+        for (v, t) in __callee_operands.iter().zip(&__arg_types) { p.typed(*v, t.clone()); }
+        let op = CallIndirect { ..Default::default() };
+        let mut state = OperationState::default().operand(__callee).operands(__callee_operands).results(__results);
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

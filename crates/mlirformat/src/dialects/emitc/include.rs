@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 // ---- from emitc_ops.rs ----
 
@@ -23,8 +25,8 @@ impl Print for IncludeOp<'_> {
     }
 }
 
-impl Parse for IncludeOp<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for IncludeOp<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let is_standard_include = p.eat("<");
         p.ws();
         if !p.at(b'"') {
@@ -34,8 +36,12 @@ impl Parse for IncludeOp<'_> {
         if is_standard_include && !p.eat(">") {
             return p.err("expected trailing '>' for standard include");
         }
-        let op = IncludeOp { include, is_standard_include, attrs: alloc::vec::Vec::new(), loc: p.opt_loc()? };
-        Self::owned(op, p)
+        let (__include, __is_standard_include, __attrs, __loc,) = (include, is_standard_include, alloc::vec::Vec::new(), p.opt_loc()?,);
+        let op = IncludeOp { include: __include, is_standard_include: __is_standard_include, ..Default::default() };
+        let mut state = OperationState::default();
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

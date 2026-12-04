@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 // ---- from vector_ops.rs ----
 
@@ -45,8 +47,8 @@ impl Print for Shuffle<'_> {
     }
 }
 
-impl Parse for Shuffle<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for Shuffle<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let v1 = p.value()?;
         p.expect(",")?;
         let v2 = p.value()?;
@@ -63,8 +65,14 @@ impl Parse for Shuffle<'_> {
         let v2_ty = p.ty()?;
         let Some(vector) = Self::inferred(&v1_ty, values.len()) else { return p.err(format!("vector.shuffle of {v1_ty}: expected a vector")) };
         let mask = Attribute::DenseArray { ty: Type::int(Self::MASK_BITS), values: values.into() };
-        let op = Shuffle { v1, v2, mask, v1_ty, v2_ty, vector, attrs, loc: p.opt_loc()? };
-        Self::owned(op, p)
+        let (__v1, __v2, __mask, __v1_ty, __v2_ty, __vector, __attrs, __loc,) = (v1, v2, mask, v1_ty, v2_ty, vector, attrs, p.opt_loc()?,);
+        p.typed(__v1, __v1_ty.clone());
+        p.typed(__v2, __v2_ty.clone());
+        let op = Shuffle { mask: __mask, ..Default::default() };
+        let mut state = OperationState::default().operand(__v1).operand(__v2).result(__vector);
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

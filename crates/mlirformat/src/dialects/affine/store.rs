@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 use super::_verify::Affine as Rules;
 use crate::ShapedKind;
 
@@ -50,8 +52,8 @@ impl Print for Store<'_> {
     }
 }
 
-impl Parse for Store<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for Store<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let value = { let v = p.value()?; p.expect(",")?; v };
         let memref = p.value()?;
         let list = p.group()?;
@@ -76,19 +78,14 @@ impl Parse for Store<'_> {
                 None => return p.err("affine index list: an operand"),
             }
         }
-        let op =
-            Store {
-                value,
-                memref,
-                indices,
-                map,
-                memref_ty: memref_ty.clone(),
-                indices_ty: Type::Index,
-                result,
-                attrs,
-                loc: p.opt_loc()?,
-            };
-        Self::owned(op, p)
+        let (__value, __memref, __indices, __map, __memref_ty, __indices_ty, __result, __attrs, __loc,) = (value, memref, indices, map, memref_ty.clone(), Type::Index, result, attrs, p.opt_loc()?,);
+        p.typed(__value, __result.clone());
+        p.typed(__memref, __memref_ty.clone());
+        let op = Store { map: __map, ..Default::default() };
+        let mut state = OperationState::default().operand(__value).operand(__memref).operands(__indices);
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

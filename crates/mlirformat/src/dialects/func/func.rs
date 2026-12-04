@@ -1,4 +1,6 @@
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 use super::_verify::Func as Rules;
 use crate::Attribute;
 use alloc::format;
@@ -43,8 +45,8 @@ impl Print for FuncOp<'_> {
     }
 }
 
-impl Parse for FuncOp<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for FuncOp<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let sym_visibility = ["private", "public", "nested"].into_iter().find(|v| p.eat_kw(v)).map(String::from);
         let sym_name = p.sym_name()?;
         p.expect("(")?;
@@ -92,18 +94,12 @@ impl Parse for FuncOp<'_> {
             p.set_entry(body, args);
         }
         let (results, res_dicts): (Vec<_>, Vec<_>) = results.into_iter().unzip();
-        let op = FuncOp {
-            sym_name,
-            function_type: Type::Function(alloc::boxed::Box::new(FunctionType { inputs, results })),
-            sym_visibility,
-            arg_attrs: Attribute::dicts(arg_dicts),
-            res_attrs: Attribute::dicts(res_dicts),
-            no_inline,
-            body,
-            attrs,
-            loc: p.opt_loc()?,
-        };
-        Self::owned(op, p)
+        let (__sym_name, __function_type, __sym_visibility, __arg_attrs, __res_attrs, __no_inline, __body, __attrs, __loc,) = (sym_name, Type::Function(alloc::boxed::Box::new(FunctionType { inputs, results })), sym_visibility, Attribute::dicts(arg_dicts), Attribute::dicts(res_dicts), no_inline, body, attrs, p.opt_loc()?,);
+        let op = FuncOp { sym_name: __sym_name, sym_visibility: __sym_visibility, arg_attrs: __arg_attrs, res_attrs: __res_attrs, no_inline: __no_inline, ..Default::default() };
+        let mut state = OperationState::default().region();
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

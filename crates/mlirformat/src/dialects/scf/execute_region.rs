@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 #[mlir::op("scf.execute_region", custom, results(result), traits(HasRecursiveMemoryEffects), ods("no_inline" = C::Unit))]
 pub struct ExecuteRegion<'a> {
@@ -26,16 +28,20 @@ impl Print for ExecuteRegion<'_> {
     }
 }
 
-impl Parse for ExecuteRegion<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for ExecuteRegion<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let result = match p.eat("->") {
             true => p.results_ty()?,
             false => Vec::new(),
         };
         let no_inline = p.eat_kw("no_inline");
         let region = p.region()?;
-        let op = ExecuteRegion { no_inline, region, result, attrs: p.opt_dict()?, loc: p.opt_loc()? };
-        Self::owned(op, p)
+        let (__no_inline, __region, __result, __attrs, __loc,) = (no_inline, region, result, p.opt_dict()?, p.opt_loc()?,);
+        let op = ExecuteRegion { no_inline: __no_inline, ..Default::default() };
+        let mut state = OperationState::default().results(__result).region();
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

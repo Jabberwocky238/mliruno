@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 // ---- from bufferization_ops.rs ----
 
@@ -38,8 +40,8 @@ impl Print for MaterializeInDestination<'_> {
     }
 }
 
-impl Parse for MaterializeInDestination<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for MaterializeInDestination<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let source = p.value()?;
         p.expect_lit("in")?;
         let restrict = p.eat_kw("restrict");
@@ -49,8 +51,14 @@ impl Parse for MaterializeInDestination<'_> {
         p.expect(":")?;
         let ft = p.fn_ty()?;
         let [source_ty, dest_ty]: [Type<'_>; 2] = ft.inputs.try_into().or_else(|_| p.err("materialize_in_destination 要两个操作数类型"))?;
-        let op = MaterializeInDestination { source, dest, restrict, writable, source_ty, dest_ty, result: ft.results, attrs, loc: p.opt_loc()? };
-        Self::owned(op, p)
+        let (__source, __dest, __restrict, __writable, __source_ty, __dest_ty, __result, __attrs, __loc,) = (source, dest, restrict, writable, source_ty, dest_ty, ft.results, attrs, p.opt_loc()?,);
+        p.typed(__source, __source_ty.clone());
+        p.typed(__dest, __dest_ty.clone());
+        let op = MaterializeInDestination { restrict: __restrict, writable: __writable, ..Default::default() };
+        let mut state = OperationState::default().operand(__source).operand(__dest).results(__result);
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

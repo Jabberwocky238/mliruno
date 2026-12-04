@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 /// `ptr.from_ptr %p [metadata %m] : t -> u` (PtrOps.td): the metadata `!ptr.ptr_metadata<u>`
 #[mlir::op("ptr.from_ptr", custom, results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("ptr" = Tp::Dialect("ptr.ptr"), "metadata" = Tp::Dialect("ptr.ptr_metadata")))]
@@ -31,8 +33,8 @@ impl Print for FromPtrOp<'_> {
     }
 }
 
-impl Parse for FromPtrOp<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for FromPtrOp<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let ptr = p.value()?;
         let metadata: alloc::vec::Vec<ValueId> = if p.eat_kw("metadata") { alloc::vec![p.value()?] } else { alloc::vec::Vec::new() };
         let attrs = p.opt_dict()?;
@@ -47,8 +49,13 @@ impl Parse for FromPtrOp<'_> {
                 None => return p.err("no metadata type of the result"),
             },
         };
-        let op = FromPtrOp { ptr, metadata, ptr_ty, metadata_ty, result, attrs, loc: p.opt_loc()? };
-        Self::owned(op, p)
+        let (__ptr, __metadata, __ptr_ty, __metadata_ty, __result, __attrs, __loc,) = (ptr, metadata, ptr_ty, metadata_ty, result, attrs, p.opt_loc()?,);
+        p.typed(__ptr, __ptr_ty.clone());
+        let op = FromPtrOp { metadata_ty: __metadata_ty, ..Default::default() };
+        let mut state = OperationState::default().operand(__ptr).operand(__metadata).result(__result);
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 /// `spirv.EntryPoint "GLCompute" @fn, @var1, @var2`
 #[mlir::op("spirv.EntryPoint", custom, ods("execution_model" = C::DialectCases("spirv.execution_model", Pick::OneOf(&["Vertex", "TessellationControl", "TessellationEvaluation", "Geometry", "Fragment", "GLCompute", "Kernel", "RayGenerationKHR", "IntersectionKHR", "AnyHitKHR", "ClosestHitKHR", "MissKHR", "CallableKHR", "TaskEXT", "MeshEXT"])), "fn" = C::FlatSymbolRef))]
@@ -26,8 +28,8 @@ impl crate::op::Print for EntryPointOp<'_> {
     }
 }
 
-impl crate::op::Parse for EntryPointOp<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for EntryPointOp<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let model = p.string()?;
         let fn_ = p.attr()?;
         let mut vars = Vec::new();
@@ -35,8 +37,12 @@ impl crate::op::Parse for EntryPointOp<'_> {
             vars.push(p.attr()?);
         }
         let execution_model = Attribute::dialect_with("spirv.execution_model", model);
-        let op = EntryPointOp { execution_model, fn_, interface: Attribute::Array(vars), attrs: Vec::new(), loc: p.opt_loc()? };
-        Self::owned(op, p)
+        let (__execution_model, __fn_, __interface, __attrs, __loc,) = (execution_model, fn_, Attribute::Array(vars), Vec::new(), p.opt_loc()?,);
+        let op = EntryPointOp { execution_model: __execution_model, fn_: __fn_, interface: __interface, ..Default::default() };
+        let mut state = OperationState::default();
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

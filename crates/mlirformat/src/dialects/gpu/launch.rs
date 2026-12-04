@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 #[mlir::op("gpu.launch", custom, results(async_token), traits(AffineScope, AttrSizedOperandSegments, AutomaticAllocationScope, HasRecursiveMemoryEffects), ods("cooperative" = C::Unit, "module" = C::FlatSymbolRef, "function" = C::FlatSymbolRef, "workgroup_attributions" = C::Int { width: 64, sign: Sign::Signless, min: Some(0), cases: None }), types("gridSizeX" = Tp::Index, "gridSizeY" = Tp::Index, "gridSizeZ" = Tp::Index, "blockSizeX" = Tp::Index, "blockSizeY" = Tp::Index, "blockSizeZ" = Tp::Index, "clusterSizeX" = Tp::Index, "clusterSizeY" = Tp::Index, "clusterSizeZ" = Tp::Index, "dynamicSharedMemorySize" = Tp::Int(Some(32), Some(Sign::Signless))))]
 pub struct LaunchOp<'a> {
@@ -53,7 +55,7 @@ impl<'a> LaunchOp<'a> {
         p.write_char(')')
     }
 
-    pub(super) fn parse_assignment(p: &mut Parser<'a, '_>) -> R<([&'a str; 3], [&'a str; 3], [ValueId; 3])> {
+    pub(super) fn parse_assignment<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<([&'a str; 3], [&'a str; 3], [ValueId; 3])> {
         p.expect("(")?;
         let a = p.sigil('%')?;
         p.expect(",")?;
@@ -139,8 +141,8 @@ impl Print for LaunchOp<'_> {
     }
 }
 
-impl Parse for LaunchOp<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for LaunchOp<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let async_token = if p.eat_kw("async") { vec![LaunchFunc::token()] } else { Vec::new() };
         let async_dependencies = if !async_token.is_empty() && p.eat("[") { p.list("]", Parser::value)? } else { Vec::new() };
         let clusters = if p.eat_kw("clusters") { Some(LaunchOp::parse_assignment(p)?) } else { None };
@@ -185,31 +187,19 @@ impl Parse for LaunchOp<'_> {
         p.set_entry(body, args);
         let attrs = p.opt_dict()?;
         let [cluster_size_x, cluster_size_y, cluster_size_z] = clusters.map_or_else(|| [Vec::new(), Vec::new(), Vec::new()], |(_, _, c)| c.map(|v| vec![v]));
-        let op = LaunchOp {
-            async_dependencies_ty: vec![LaunchFunc::token(); async_dependencies.len()],
-            async_dependencies,
-            grid_size_x: grid[0],
-            grid_size_y: grid[1],
-            grid_size_z: grid[2],
-            block_size_x: block[0],
-            block_size_y: block[1],
-            block_size_z: block[2],
-            cluster_size_x,
-            cluster_size_y,
-            cluster_size_z,
-            dynamic_shared_memory_size,
-            cooperative,
-            module,
-            function,
-            workgroup_attributions,
-            body,
-            index_ty: Type::Index,
-            i32_ty: Type::int(32),
-            async_token,
-            attrs,
-            loc: p.opt_loc()?,
-        };
-        Self::owned(op, p)
+        let (__async_dependencies_ty, __async_dependencies, __grid_size_x, __grid_size_y, __grid_size_z, __block_size_x, __block_size_y, __block_size_z, __cluster_size_x, __cluster_size_y, __cluster_size_z, __dynamic_shared_memory_size, __cooperative, __module, __function, __workgroup_attributions, __body, __index_ty, __i32_ty, __async_token, __attrs, __loc,) = (vec![LaunchFunc::token(); async_dependencies.len()], async_dependencies, grid[0], grid[1], grid[2], block[0], block[1], block[2], cluster_size_x, cluster_size_y, cluster_size_z, dynamic_shared_memory_size, cooperative, module, function, workgroup_attributions, body, Type::Index, Type::int(32), async_token, attrs, p.opt_loc()?,);
+        for (v, t) in __async_dependencies.iter().zip(&__async_dependencies_ty) { p.typed(*v, t.clone()); }
+        p.typed(__grid_size_x, __index_ty.clone());
+        p.typed(__grid_size_y, __index_ty.clone());
+        p.typed(__grid_size_z, __index_ty.clone());
+        p.typed(__block_size_x, __index_ty.clone());
+        p.typed(__block_size_y, __index_ty.clone());
+        p.typed(__block_size_z, __index_ty.clone());
+        let op = LaunchOp { cooperative: __cooperative, module: __module, function: __function, workgroup_attributions: __workgroup_attributions, ..Default::default() };
+        let mut state = OperationState::default().operands(__async_dependencies).operand(__grid_size_x).operand(__grid_size_y).operand(__grid_size_z).operand(__block_size_x).operand(__block_size_y).operand(__block_size_z).operands(__cluster_size_x).operands(__cluster_size_y).operands(__cluster_size_z).operands(__dynamic_shared_memory_size).results(__async_token).region();
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

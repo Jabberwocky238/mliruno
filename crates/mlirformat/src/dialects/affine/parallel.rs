@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 use super::_verify::Affine as Rules;
 
 #[mlir::op("affine.parallel", custom, results(results), traits(AutomaticAllocationScope, ConditionallySpeculatable, HasRecursiveMemoryEffects, MemRefsNormalizable, RecursivelySpeculatableImplTrait, SingleBlock, SingleBlockImplicitTerminator = crate::dialects::affine::AffineYieldOp), ods("lowerBoundsGroups" = C::Elements { elem: Elem::Int(32), shape: None }, "upperBoundsGroups" = C::Elements { elem: Elem::Int(32), shape: None }), types("mapOperands" = Tp::Index, "results" = Tp::Not(&Tp::Token)), verifier)]
@@ -76,8 +78,8 @@ impl Print for Parallel<'_> {
     }
 }
 
-impl Parse for Parallel<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for Parallel<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let ivs = read_names(p)?;
         p.expect("=")?;
         let (lower_bounds_map, lower_ops, lower_groups) = read_bounds(p)?;
@@ -105,21 +107,12 @@ impl Parse for Parallel<'_> {
         p.set_entry_args(region, args);
         let mut map_operands = lower_ops;
         map_operands.extend(upper_ops);
-        let op = Parallel {
-            map_operands,
-            reductions: Attribute::Array(reductions),
-            lower_bounds_map,
-            lower_bounds_groups: groups_attr(&lower_groups),
-            upper_bounds_map,
-            upper_bounds_groups: groups_attr(&upper_groups),
-            steps: Attribute::int_array(&steps),
-            region,
-            map_operands_ty: Type::Index,
-            results,
-            attrs: p.opt_dict()?,
-            loc: p.opt_loc()?,
-        };
-        Self::owned(op, p)
+        let (__map_operands, __reductions, __lower_bounds_map, __lower_bounds_groups, __upper_bounds_map, __upper_bounds_groups, __steps, __region, __map_operands_ty, __results, __attrs, __loc,) = (map_operands, Attribute::Array(reductions), lower_bounds_map, groups_attr(&lower_groups), upper_bounds_map, groups_attr(&upper_groups), Attribute::int_array(&steps), region, Type::Index, results, p.opt_dict()?, p.opt_loc()?,);
+        let op = Parallel { reductions: __reductions, lower_bounds_map: __lower_bounds_map, lower_bounds_groups: __lower_bounds_groups, upper_bounds_map: __upper_bounds_map, upper_bounds_groups: __upper_bounds_groups, steps: __steps, ..Default::default() };
+        let mut state = OperationState::default().operands(__map_operands).results(__results).region();
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

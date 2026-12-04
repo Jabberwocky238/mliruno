@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 use super::_verify::Spirv as Rules;
 use super::_verify::bare;
 use alloc::string::ToString;
@@ -32,8 +34,8 @@ impl crate::op::Print for CompositeInsertOp<'_> {
     }
 }
 
-impl crate::op::Parse for CompositeInsertOp<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for CompositeInsertOp<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let object = p.value()?;
         p.expect(",")?;
         let composite = p.value()?;
@@ -42,8 +44,12 @@ impl crate::op::Parse for CompositeInsertOp<'_> {
         let object_ty = p.ty()?;
         p.expect_lit("into")?;
         let composite_ty = p.ty()?;
-        let op = CompositeInsertOp { object, composite, indices, object_ty, result: composite_ty.clone(), composite_ty, attrs: Vec::new(), loc: p.opt_loc()? };
-        Self::owned(op, p)
+        let (__object, __composite, __indices, __object_ty, __result, __composite_ty, __attrs, __loc,) = (object, composite, indices, object_ty, composite_ty.clone(), composite_ty, Vec::new(), p.opt_loc()?,);
+        let op = CompositeInsertOp { indices: __indices, object_ty: __object_ty, composite_ty: __composite_ty, ..Default::default() };
+        let mut state = OperationState::default().operand(__object).operand(__composite).result(__result);
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

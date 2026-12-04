@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 /// `spirv.SpecConstant @sym spec_id(1) = 42 : i32`
 #[mlir::op("spirv.SpecConstant", custom, ods("sym_name" = C::Str))]
@@ -27,8 +29,8 @@ impl crate::op::Print for SpecConstantOp<'_> {
     }
 }
 
-impl crate::op::Parse for SpecConstantOp<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for SpecConstantOp<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let sym_name = Attribute::str(&p.sym_name()?);
         let mut attrs = Vec::new();
         if p.eat_kw("spec_id") {
@@ -43,8 +45,12 @@ impl crate::op::Parse for SpecConstantOp<'_> {
         }
         p.expect("=")?;
         let default_value = p.attr()?;
-        let op = SpecConstantOp { sym_name, default_value, attrs, loc: p.opt_loc()? };
-        Self::owned(op, p)
+        let (__sym_name, __default_value, __attrs, __loc,) = (sym_name, default_value, attrs, p.opt_loc()?,);
+        let op = SpecConstantOp { sym_name: __sym_name, default_value: __default_value, ..Default::default() };
+        let mut state = OperationState::default();
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

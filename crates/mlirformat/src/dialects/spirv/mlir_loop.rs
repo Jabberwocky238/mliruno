@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 /// `spirv.mlir.loop control(Unroll) -> i32 { .. }`
 #[mlir::op("spirv.mlir.loop", custom, results(results), ods("loop_control" = C::Dialect("spirv.loop_control")), types("results" = Tp::Not(&Tp::Token)))]
@@ -22,11 +24,15 @@ impl crate::op::Print for LoopOp<'_> {
     }
 }
 
-impl crate::op::Parse for LoopOp<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for LoopOp<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let (loop_control, results, body) = structured(p, "spirv.loop_control")?;
-        let op = LoopOp { loop_control, body, results, attrs: Vec::new(), loc: p.opt_loc()? };
-        Self::owned(op, p)
+        let (__loop_control, __body, __results, __attrs, __loc,) = (loop_control, body, results, Vec::new(), p.opt_loc()?,);
+        let op = LoopOp { loop_control: __loop_control, ..Default::default() };
+        let mut state = OperationState::default().results(__results).region();
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

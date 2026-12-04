@@ -1,6 +1,8 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use crate::Read;
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 /// `omp.unroll_partial(%cli) {unroll_factor = 4 : i64}` (OpenMPDialect.cpp): the factor among the
 /// attributes
@@ -27,8 +29,8 @@ impl crate::op::Print for UnrollPartialOp<'_> {
     }
 }
 
-impl crate::op::Parse for UnrollPartialOp<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for UnrollPartialOp<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         p.expect("(")?;
         let applyee = p.value()?;
         p.expect(")")?;
@@ -36,8 +38,13 @@ impl crate::op::Parse for UnrollPartialOp<'_> {
         let Some(at) = attrs.iter().position(|a| a.name == "unroll_factor") else { return p.err("expected `unroll_factor`") };
         let Some(unroll_factor) = attrs.remove(at).value else { return p.err("`unroll_factor` takes a value") };
         let applyee_ty = Type::from_text("!omp.cli").or_else(|e| p.err(e.msg))?.owned();
-        let op = UnrollPartialOp { applyee, unroll_factor, applyee_ty, attrs, loc: p.opt_loc()? };
-        Self::owned(op, p)
+        let (__applyee, __unroll_factor, __applyee_ty, __attrs, __loc,) = (applyee, unroll_factor, applyee_ty, attrs, p.opt_loc()?,);
+        p.typed(__applyee, __applyee_ty.clone());
+        let op = UnrollPartialOp { unroll_factor: __unroll_factor, ..Default::default() };
+        let mut state = OperationState::default().operand(__applyee);
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

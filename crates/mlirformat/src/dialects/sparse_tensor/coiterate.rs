@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 /// `sparse_tensor.coiterate (%s0, %s1) at(%c, _) iter_args(%a = %init) : (t0, t1) -> t` then a
 /// `case %it0, _ { .. }` for each region: each region's arguments the iteration arguments, the
@@ -77,8 +79,8 @@ impl Print for CoIterateOp<'_> {
     }
 }
 
-impl Parse for CoIterateOp<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for CoIterateOp<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         p.expect("(")?;
         let iter_spaces = p.list(")", Parser::value)?;
         let (used, crds) = if p.eat_kw("at") {
@@ -131,8 +133,14 @@ impl Parse for CoIterateOp<'_> {
         }
         let attrs = p.opt_dict()?;
         let crd_used_lvls = Attribute::Int { lit: Str::Owned(format!("{used}")), ty: Some(Type::int(64)) };
-        let op = CoIterateOp { iter_spaces, init_args, crd_used_lvls, cases: Attribute::Array(cases), case_regions, iter_spaces_ty, init_args_ty: results.clone(), results, attrs, loc: p.opt_loc()? };
-        Self::owned(op, p)
+        let (__iter_spaces, __init_args, __crd_used_lvls, __cases, __case_regions, __iter_spaces_ty, __init_args_ty, __results, __attrs, __loc,) = (iter_spaces, init_args, crd_used_lvls, Attribute::Array(cases), case_regions, iter_spaces_ty, results.clone(), results, attrs, p.opt_loc()?,);
+        for (v, t) in __iter_spaces.iter().zip(&__iter_spaces_ty) { p.typed(*v, t.clone()); }
+        for (v, t) in __init_args.iter().zip(&__init_args_ty) { p.typed(*v, t.clone()); }
+        let op = CoIterateOp { crd_used_lvls: __crd_used_lvls, cases: __cases, ..Default::default() };
+        let mut state = OperationState::default().operands(__iter_spaces).operands(__init_args).results(__results).regions(__case_regions.len() as u32);
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

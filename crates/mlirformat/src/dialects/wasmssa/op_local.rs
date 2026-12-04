@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 /// `wasmssa.local of type i32` (WasmSSAOps.td): the result `!wasmssa<local ref to i32>`
 #[mlir::op("wasmssa.local", custom, results(result), types("type" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless)), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64), Tp::Int(Some(128), Some(Sign::Signless)), Tp::Dialect("wasmssa.funcref"), Tp::Dialect("wasmssa.externref")]), "result" = Tp::Dialect("wasmssa.local")))]
@@ -20,8 +22,8 @@ impl crate::op::Print for LocalOp<'_> {
     }
 }
 
-impl crate::op::Parse for LocalOp<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for LocalOp<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         use crate::op::Op;
         p.expect_lit("of")?;
         p.expect_lit("type")?;
@@ -31,8 +33,12 @@ impl crate::op::Parse for LocalOp<'_> {
             Ok(r) => r.owned(),
             Err(e) => return p.err(format!("{e:?}")),
         };
-        let op = LocalOp { type_: Attribute::Type(t), result, attrs, loc: p.opt_loc()? };
-        Self::owned(op, p)
+        let (__type_, __result, __attrs, __loc,) = (Attribute::Type(t), result, attrs, p.opt_loc()?,);
+        let op = LocalOp { type_: __type_, ..Default::default() };
+        let mut state = OperationState::default().result(__result);
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

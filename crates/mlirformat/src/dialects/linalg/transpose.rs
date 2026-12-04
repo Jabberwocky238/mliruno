@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 #[doc = "`linalg.transpose`。"]
 #[mlir::op("linalg.transpose", asm_name = "transposed", custom, results(result), traits(ConditionallySpeculatable, HasRecursiveMemoryEffects, LinalgOp, SingleBlock, SingleBlockImplicitTerminator = Yield), effects(custom), ods("permutation" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }), types("input" = Tp::Or(&[Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))])]), "init" = Tp::Or(&[Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))])]), "result" = Tp::And(&[Tp::Tensor, Tp::Elem(&Tp::Not(&Tp::Token))])))]
@@ -29,8 +31,8 @@ impl Print for Transpose<'_> {
     }
 }
 
-impl Parse for Transpose<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for Transpose<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let (Some((ins, ins_ty)), Some((outs, outs_ty))) =
             (p.eat_kw("ins").then(|| Generic::operands(p)).transpose()?,
                 p.eat_kw("outs").then(||
@@ -47,19 +49,14 @@ impl Parse for Transpose<'_> {
         let region =
             RegionBuilder::new(p, &[], &[],
                     &[input_ty.clone(), init_ty.clone()]).identity();
-        let op =
-            Transpose {
-                input: input.clone(),
-                init: init.clone(),
-                permutation,
-                region,
-                input_ty: input_ty.clone(),
-                init_ty: init_ty.clone(),
-                result: Dst::results(&outs_ty),
-                attrs,
-                loc: p.opt_loc()?,
-            };
-        Self::owned(op, p)
+        let (__input, __init, __permutation, __region, __input_ty, __init_ty, __result, __attrs, __loc,) = (input.clone(), init.clone(), permutation, region, input_ty.clone(), init_ty.clone(), Dst::results(&outs_ty), attrs, p.opt_loc()?,);
+        p.typed(__input, __input_ty.clone());
+        p.typed(__init, __init_ty.clone());
+        let op = Transpose { permutation: __permutation, ..Default::default() };
+        let mut state = OperationState::default().operand(__input).operand(__init).results(__result).region();
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

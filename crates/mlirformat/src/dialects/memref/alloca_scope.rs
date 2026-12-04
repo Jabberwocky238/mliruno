@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 // ---- from memref_ops.rs ----
 
@@ -30,13 +32,17 @@ impl Print for AllocaScopeOp<'_> {
     }
 }
 
-impl Parse for AllocaScopeOp<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for AllocaScopeOp<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let results = if p.eat("->") { p.results_ty()? } else { Vec::new() };
         let body_region = p.region()?;
         p.close_region(body_region, "memref.alloca_scope.return");
-        let op = AllocaScopeOp { body_region, results, attrs: p.opt_dict()?, loc: p.opt_loc()? };
-        Self::owned(op, p)
+        let (__body_region, __results, __attrs, __loc,) = (body_region, results, p.opt_dict()?, p.opt_loc()?,);
+        let op = AllocaScopeOp { ..Default::default() };
+        let mut state = OperationState::default().results(__results).region();
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

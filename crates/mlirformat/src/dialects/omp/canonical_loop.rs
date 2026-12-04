@@ -1,6 +1,8 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use crate::Read;
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 /// `omp.canonical_loop(%cli) %iv : i32 in range(%n) { .. }` (OpenMPDialect.cpp): the induction
 /// variable the entry block's argument, the terminators written
@@ -37,8 +39,8 @@ impl crate::op::Print for CanonicalLoopOp<'_> {
     }
 }
 
-impl crate::op::Parse for CanonicalLoopOp<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for CanonicalLoopOp<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let mut cli = Vec::new();
         if p.eat("(") {
             cli.push(p.value()?);
@@ -57,8 +59,13 @@ impl crate::op::Parse for CanonicalLoopOp<'_> {
         p.set_entry_args(region, vec![arg]);
         let attrs = p.opt_dict()?;
         let cli_ty = Type::from_text("!omp.cli").or_else(|e| p.err(e.msg))?.owned();
-        let op = CanonicalLoopOp { trip_count, cli, region, trip_count_ty, cli_ty, attrs, loc: p.opt_loc()? };
-        Self::owned(op, p)
+        let (__trip_count, __cli, __region, __trip_count_ty, __cli_ty, __attrs, __loc,) = (trip_count, cli, region, trip_count_ty, cli_ty, attrs, p.opt_loc()?,);
+        p.typed(__trip_count, __trip_count_ty.clone());
+        let op = CanonicalLoopOp { ..Default::default() };
+        let mut state = OperationState::default().operand(__trip_count).operands(__cli).region();
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

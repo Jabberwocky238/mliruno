@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 /// `shape.const_shape [1, 2] : tensor<2xindex>` (Shape.cpp): the extents of the `dense<..>` index
 /// tensor the op holds
@@ -41,8 +43,8 @@ impl Print for ConstShapeOp<'_> {
     }
 }
 
-impl Parse for ConstShapeOp<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for ConstShapeOp<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let attrs = p.opt_dict()?;
         p.expect("[")?;
         let extents = p.list("]", |p| {
@@ -60,8 +62,12 @@ impl Parse for ConstShapeOp<'_> {
             _ => alloc::format!("<[{}]>", Sep(&extents, ", ")),
         };
         let shape = Attribute::Builtin { name: Str::Borrowed("dense"), body: Str::Owned(body), ty: Some(ty) };
-        let op = ConstShapeOp { shape, result, attrs, loc: p.opt_loc()? };
-        Self::owned(op, p)
+        let (__shape, __result, __attrs, __loc,) = (shape, result, attrs, p.opt_loc()?,);
+        let op = ConstShapeOp { shape: __shape, ..Default::default() };
+        let mut state = OperationState::default().result(__result);
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

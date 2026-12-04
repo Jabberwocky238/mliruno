@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 /// `transform.structured.split %t after 42 {dimension = 0} : !transform.any_op`, or
 /// `after %p {..} : t, tp` (LinalgTransformOps.cpp): the inherent attributes but the chunk size in
@@ -47,8 +49,8 @@ impl Print for SplitOp<'_> {
     }
 }
 
-impl Parse for SplitOp<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for SplitOp<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let target = p.value()?;
         p.expect_lit("after")?;
         p.ws();
@@ -75,19 +77,14 @@ impl Parse for SplitOp<'_> {
             None => return p.err("`transform.structured.split` needs `dimension`"),
         };
         let multiway = take("multiway").is_some();
-        let op = SplitOp {
-            target,
-            dynamic_chunk_sizes,
-            dimension,
-            static_chunk_sizes,
-            multiway,
-            split_list: target_ty.clone(),
-            target_ty,
-            dynamic_chunk_sizes_ty,
-            attrs,
-            loc: p.opt_loc()?,
-        };
-        Self::owned(op, p)
+        let (__target, __dynamic_chunk_sizes, __dimension, __static_chunk_sizes, __multiway, __split_list, __target_ty, __dynamic_chunk_sizes_ty, __attrs, __loc,) = (target, dynamic_chunk_sizes, dimension, static_chunk_sizes, multiway, target_ty.clone(), target_ty, dynamic_chunk_sizes_ty, attrs, p.opt_loc()?,);
+        p.typed(__target, __target_ty.clone());
+        for (v, t) in __dynamic_chunk_sizes.iter().zip(&__dynamic_chunk_sizes_ty) { p.typed(*v, t.clone()); }
+        let op = SplitOp { dimension: __dimension, static_chunk_sizes: __static_chunk_sizes, multiway: __multiway, ..Default::default() };
+        let mut state = OperationState::default().operand(__target).operands(__dynamic_chunk_sizes).result(__split_list);
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

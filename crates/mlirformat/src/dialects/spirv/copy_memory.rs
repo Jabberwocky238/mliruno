@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 use super::_verify::Spirv as Rules;
 use super::_verify::bare;
 
@@ -44,8 +46,8 @@ impl crate::op::Print for CopyMemoryOp<'_> {
     }
 }
 
-impl crate::op::Parse for CopyMemoryOp<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for CopyMemoryOp<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let target_class = p.string()?;
         let target = p.value()?;
         p.expect(",")?;
@@ -59,8 +61,12 @@ impl crate::op::Parse for CopyMemoryOp<'_> {
         let pointee = p.ty()?;
         attrs.extend(p.opt_dict()?);
         let (Some(target_ty), Some(source_ty)) = (pointer_to(&pointee, &target_class), pointer_to(&pointee, &source_class)) else { return p.err("no pointer of the storage class") };
-        let op = CopyMemoryOp { target, source, memory_access, alignment, source_memory_access, source_alignment, target_ty, source_ty, attrs, loc: p.opt_loc()? };
-        Self::owned(op, p)
+        let (__target, __source, __memory_access, __alignment, __source_memory_access, __source_alignment, __target_ty, __source_ty, __attrs, __loc,) = (target, source, memory_access, alignment, source_memory_access, source_alignment, target_ty, source_ty, attrs, p.opt_loc()?,);
+        let op = CopyMemoryOp { memory_access: __memory_access, alignment: __alignment, source_memory_access: __source_memory_access, source_alignment: __source_alignment, target_ty: __target_ty, source_ty: __source_ty, ..Default::default() };
+        let mut state = OperationState::default().operand(__target).operand(__source);
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 use super::_verify::Affine as Rules;
 
 #[doc = "`affine.apply #map(%i)[%n]`: the map applied to its operands."]
@@ -28,20 +30,16 @@ impl Print for Apply<'_> {
     }
 }
 
-impl Parse for Apply<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for Apply<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let map = p.attr()?;
         let map_operands = read_call(p)?;
-        let op =
-            Apply {
-                map_operands,
-                map,
-                operands_ty: Type::Index,
-                result: Type::Index,
-                attrs: p.opt_dict()?,
-                loc: p.opt_loc()?,
-            };
-        Self::owned(op, p)
+        let (__map_operands, __map, __operands_ty, __result, __attrs, __loc,) = (map_operands, map, Type::Index, Type::Index, p.opt_dict()?, p.opt_loc()?,);
+        let op = Apply { map: __map, ..Default::default() };
+        let mut state = OperationState::default().operands(__map_operands).result(__result);
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

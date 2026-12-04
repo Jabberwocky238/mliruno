@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 use alloc::format;
 
 /// `shape.reduce(%shape, %a, %b) : t -> (u, v) { ^bb0(..): .. } {attrs}` (Shape.cpp): the init
@@ -35,8 +37,8 @@ impl Print for ReduceOp<'_> {
     }
 }
 
-impl Parse for ReduceOp<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for ReduceOp<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         p.expect("(")?;
         let shape = p.value()?;
         let mut init_vals = Vec::new();
@@ -55,8 +57,14 @@ impl Parse for ReduceOp<'_> {
         }
         let region = p.region()?;
         let attrs = p.opt_dict()?;
-        let op = ReduceOp { shape, init_vals, region, shape_ty, init_vals_ty: result.clone(), result, attrs, loc: p.opt_loc()? };
-        Self::owned(op, p)
+        let (__shape, __init_vals, __region, __shape_ty, __init_vals_ty, __result, __attrs, __loc,) = (shape, init_vals, region, shape_ty, result.clone(), result, attrs, p.opt_loc()?,);
+        p.typed(__shape, __shape_ty.clone());
+        for (v, t) in __init_vals.iter().zip(&__init_vals_ty) { p.typed(*v, t.clone()); }
+        let op = ReduceOp { ..Default::default() };
+        let mut state = OperationState::default().operand(__shape).operands(__init_vals).results(__result).region();
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

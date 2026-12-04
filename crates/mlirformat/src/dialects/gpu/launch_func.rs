@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 #[mlir::op("gpu.launch_func", custom, results(async_token), traits(AttrSizedOperandSegments), ods("kernel" = C::SymbolRef, "cooperative" = C::Unit), types("gridSizeX" = Tp::Or(&[Tp::Index, Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))]), "gridSizeY" = Tp::Or(&[Tp::Index, Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))]), "gridSizeZ" = Tp::Or(&[Tp::Index, Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))]), "blockSizeX" = Tp::Or(&[Tp::Index, Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))]), "blockSizeY" = Tp::Or(&[Tp::Index, Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))]), "blockSizeZ" = Tp::Or(&[Tp::Index, Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))]), "clusterSizeX" = Tp::Or(&[Tp::Index, Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))]), "clusterSizeY" = Tp::Or(&[Tp::Index, Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))]), "clusterSizeZ" = Tp::Or(&[Tp::Index, Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))]), "dynamicSharedMemorySize" = Tp::Int(Some(32), Some(Sign::Signless)), "kernelOperands" = Tp::Not(&Tp::Token), "asyncObject" = Tp::Not(&Tp::Token)), matches("all of {gridSizeX, gridSizeY, gridSizeZ, blockSizeX, blockSizeY, blockSizeZ} have same type" = Same(What::Type, &["gridSizeX", "gridSizeY", "gridSizeZ", "blockSizeX", "blockSizeY", "blockSizeZ"])))]
 pub struct LaunchFunc<'a> {
@@ -57,7 +59,7 @@ impl<'a> LaunchFunc<'a> {
         Type::Extended(alloc::boxed::Box::new(crate::Extended { name: "gpu.async.token".into(), body: None, params: Vec::new() }))
     }
 
-    pub(super) fn triple(p: &mut Parser<'a, '_>) -> R<[ValueId; 3]> {
+    pub(super) fn triple<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<[ValueId; 3]> {
         p.expect("(")?;
         let x = p.value()?;
         p.expect(",")?;
@@ -120,8 +122,8 @@ impl Print for LaunchFunc<'_> {
     }
 }
 
-impl Parse for LaunchFunc<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for LaunchFunc<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let async_token = if p.eat_kw("async") { vec![LaunchFunc::token()] } else { Vec::new() };
         let async_dependencies = if p.eat("[") { p.list("]", Parser::value)? } else { Vec::new() };
         let (mut async_object, mut async_object_ty) = (Vec::new(), Vec::new());
@@ -162,35 +164,24 @@ impl Parse for LaunchFunc<'_> {
         let attrs = p.opt_dict()?;
         let cluster_ty = if clusters.is_some() { vec![grid_size_x_ty.clone()] } else { Vec::new() };
         let [cluster_size_x, cluster_size_y, cluster_size_z] = clusters.map_or_else(|| [Vec::new(), Vec::new(), Vec::new()], |c| c.map(|v| vec![v]));
-        let op = LaunchFunc {
-            async_dependencies_ty: vec![LaunchFunc::token(); async_dependencies.len()],
-            async_dependencies,
-            grid_size_x,
-            grid_size_y,
-            grid_size_z,
-            block_size_x,
-            block_size_y,
-            block_size_z,
-            cluster_size_x,
-            cluster_size_y,
-            cluster_size_z,
-            dynamic_shared_memory_size,
-            kernel_operands,
-            async_object,
-            kernel,
-            cooperative,
-            grid_size_x_ty,
-            cluster_size_x_ty: cluster_ty.clone(),
-            cluster_size_y_ty: cluster_ty.clone(),
-            cluster_size_z_ty: cluster_ty,
-            dynamic_shared_memory_size_ty: Type::int(32),
-            kernel_operands_ty,
-            async_object_ty,
-            async_token,
-            attrs,
-            loc: p.opt_loc()?,
-        };
-        Self::owned(op, p)
+        let (__async_dependencies_ty, __async_dependencies, __grid_size_x, __grid_size_y, __grid_size_z, __block_size_x, __block_size_y, __block_size_z, __cluster_size_x, __cluster_size_y, __cluster_size_z, __dynamic_shared_memory_size, __kernel_operands, __async_object, __kernel, __cooperative, __grid_size_x_ty, __cluster_size_x_ty, __cluster_size_y_ty, __cluster_size_z_ty, __dynamic_shared_memory_size_ty, __kernel_operands_ty, __async_object_ty, __async_token, __attrs, __loc,) = (vec![LaunchFunc::token(); async_dependencies.len()], async_dependencies, grid_size_x, grid_size_y, grid_size_z, block_size_x, block_size_y, block_size_z, cluster_size_x, cluster_size_y, cluster_size_z, dynamic_shared_memory_size, kernel_operands, async_object, kernel, cooperative, grid_size_x_ty, cluster_ty.clone(), cluster_ty.clone(), cluster_ty, Type::int(32), kernel_operands_ty, async_object_ty, async_token, attrs, p.opt_loc()?,);
+        for (v, t) in __async_dependencies.iter().zip(&__async_dependencies_ty) { p.typed(*v, t.clone()); }
+        p.typed(__grid_size_x, __grid_size_x_ty.clone());
+        p.typed(__grid_size_y, __grid_size_x_ty.clone());
+        p.typed(__grid_size_z, __grid_size_x_ty.clone());
+        p.typed(__block_size_x, __grid_size_x_ty.clone());
+        p.typed(__block_size_y, __grid_size_x_ty.clone());
+        p.typed(__block_size_z, __grid_size_x_ty.clone());
+        for (v, t) in __cluster_size_x.iter().zip(&__cluster_size_x_ty) { p.typed(*v, t.clone()); }
+        for (v, t) in __cluster_size_y.iter().zip(&__cluster_size_y_ty) { p.typed(*v, t.clone()); }
+        for (v, t) in __cluster_size_z.iter().zip(&__cluster_size_z_ty) { p.typed(*v, t.clone()); }
+        for (v, t) in __kernel_operands.iter().zip(&__kernel_operands_ty) { p.typed(*v, t.clone()); }
+        for (v, t) in __async_object.iter().zip(&__async_object_ty) { p.typed(*v, t.clone()); }
+        let op = LaunchFunc { kernel: __kernel, cooperative: __cooperative, ..Default::default() };
+        let mut state = OperationState::default().operands(__async_dependencies).operand(__grid_size_x).operand(__grid_size_y).operand(__grid_size_z).operand(__block_size_x).operand(__block_size_y).operand(__block_size_z).operands(__cluster_size_x).operands(__cluster_size_y).operands(__cluster_size_z).operands(__dynamic_shared_memory_size).operands(__kernel_operands).operands(__async_object).results(__async_token);
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

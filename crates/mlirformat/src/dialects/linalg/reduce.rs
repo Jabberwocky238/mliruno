@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
@@ -37,8 +39,8 @@ impl Print for Reduce<'_> {
     }
 }
 
-impl Parse for Reduce<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for Reduce<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let short = Dst::parse_short(p)?;
         let (Some((mut operands, mut operands_ty)), Some((inits, inits_ty))) = (p.eat_kw("ins").then(|| Generic::operands(p)).transpose()?, p.eat_kw("outs").then(|| Generic::operands(p)).transpose()?) else {
             return p.err("linalg.reduce: ins(..) outs(..)");
@@ -52,8 +54,13 @@ impl Parse for Reduce<'_> {
             Some((name, given)) => RegionBuilder::new(p, &[], &[], &operands_ty).payload(&name, given, true, true),
             None => Dst::parse_long(p)?,
         };
-        let op = Reduce { operands, dimensions, combiner, operands_ty, result, attrs, loc: p.opt_loc()? };
-        Self::owned(op, p)
+        let (__operands, __dimensions, __combiner, __operands_ty, __result, __attrs, __loc,) = (operands, dimensions, combiner, operands_ty, result, attrs, p.opt_loc()?,);
+        for (v, t) in __operands.iter().zip(&__operands_ty) { p.typed(*v, t.clone()); }
+        let op = Reduce { dimensions: __dimensions, ..Default::default() };
+        let mut state = OperationState::default().operands(__operands).results(__result).region();
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 

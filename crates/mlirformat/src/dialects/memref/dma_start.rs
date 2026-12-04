@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Registry;
+use mlircontext::OperationState;
 
 /// `memref.dma_start %src[..], %dst[..], %n, %tag[..][, %stride, %per] {attrs} : src, dst, tag`
 /// (MemRefOps.cpp): one operand list, split by the ranks of the three memrefs
@@ -49,8 +51,8 @@ impl Print for DmaStartOp<'_> {
     }
 }
 
-impl Parse for DmaStartOp<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for DmaStartOp<'a> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let src = subscript(p)?;
         p.expect(",")?;
         let dst = subscript(p)?;
@@ -82,8 +84,13 @@ impl Parse for DmaStartOp<'_> {
         }
         operands_ty.extend(stride.iter().map(|_| Type::Index));
         operands.extend(stride);
-        let op = DmaStartOp { operands, operands_ty, attrs, loc: p.opt_loc()? };
-        Self::owned(op, p)
+        let (__operands, __operands_ty, __attrs, __loc,) = (operands, operands_ty, attrs, p.opt_loc()?,);
+        for (v, t) in __operands.iter().zip(&__operands_ty) { p.typed(*v, t.clone()); }
+        let op = DmaStartOp { ..Default::default() };
+        let mut state = OperationState::default().operands(__operands);
+        state.attrs = __attrs;
+        state.loc = __loc;
+        Ok((op, state))
     }
 }
 
