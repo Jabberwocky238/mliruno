@@ -2899,6 +2899,9 @@ impl Format<'_> {
                 Role::Prop { int: None, .. } if p.at(b'"') || p.at(b'@') || p.at(b'#') => p.bare_attr().is_ok_and(|a| crate::ir::admits_attr(p.opt, self.schema.name, n, &a)),
                 // an integer property: its number
                 Role::Prop { int: Some(_), .. } if { p.ws(); p.peek().is_some_and(|c| c.is_ascii_digit() || c == b'-') } => true,
+                // a string attribute (ODS `StrAttr`) is a string, never a bare word (the op on the
+                // next line, `rewrite` or `apply_native_constraint` under a default dialect)
+                Role::Prop { .. } if p.opt.spec(self.schema.name).is_some_and(|s| s.ods.iter().any(|(m, c)| *m == *n && matches!(c, crate::OdsAttr::Str))) => false,
                 // a bare word, not the name of the op on the next line (`pdl.rewrite`)
                 Role::Prop { .. } => p.ident().is_ok_and(|w| !w.contains('.') && !self.literal(w) && !(w == "attributes" && self.keyword_dict())),
                 _ => false,
