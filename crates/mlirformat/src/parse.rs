@@ -568,10 +568,11 @@ impl<'a, 'd> Parser<'a, 'd> {
         self.skip_string().map(|s| &s[1..s.len() - 1])
     }
 
+    /// A symbol's name; a quoted one without its quotes where MLIR prints it bare
     #[inline]
     pub fn symbol(&mut self) -> R<&'a str> {
         self.expect("@")?;
-        if self.peek() == Some(b'"') { self.skip_string() } else { self.nonempty("symbol", is_suffix) }
+        if self.peek() == Some(b'"') { self.skip_string().map(unquote_bare) } else { self.nonempty("symbol", is_suffix) }
     }
 
     pub fn sym_name(&mut self) -> R<String> {
@@ -1010,7 +1011,7 @@ impl<'a, 'd> Parser<'a, 'd> {
         self.expect("{")?;
         self.list("}", |p| {
             p.ws();
-            let name = if p.peek() == Some(b'"') { p.skip_string()? } else { p.ident()? };
+            let name = if p.peek() == Some(b'"') { unquote_bare(p.skip_string()?) } else { p.ident()? };
             let value = if p.eat("=") { Some(p.attr()?) } else { None };
             Ok(NamedAttr { name: name.into(), value })
         })
@@ -3304,3 +3305,13 @@ pub(crate) fn prop_default(spec: &str, text: &'static str) -> Option<Attribute<'
         }
     }
 }
+
+/// `"name"` as `name` where MLIR writes it without quotes (its `isBareIdentifier`: a letter or `_`,
+/// then letters, digits and `_$.`), as it was otherwise
+fn unquote_bare(quoted: &str) -> &str {
+    let inner = &quoted[1..quoted.len() - 1];
+    let mut cs = inner.chars();
+    let bare = cs.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') && cs.all(|c| c.is_ascii_alphanumeric() || "_$.".contains(c));
+    if bare { inner } else { quoted }
+}
+
