@@ -8,6 +8,7 @@ use mlirformat::arith::{AddF, AddI, AddUIExtended, AndI, Bitcast, CeilDivSI, Cei
 use crate::rewrite::{Canonicalize, DialectRewrites, Materialize, Rewriter};
 
 mod _canonicalize;
+mod _fastmath;
 mod _fold;
 mod constant;
 mod addi;
@@ -63,6 +64,7 @@ mod mulsi_extended;
 mod mului_extended;
 
 use _fold::ArithRegistry;
+pub(crate) use _fastmath::Fmf;
 pub(crate) use _fold::{float_layout, Folder};
 
 impl<'a, O: ArithRegistry<'a> + Contains<Constant<'a>> + Contains<AddI<'a>> + Contains<SubI<'a>> + Contains<MulI<'a>> + Contains<DivUI<'a>> + Contains<DivSI<'a>> + Contains<CeilDivUI<'a>> + Contains<CeilDivSI<'a>> + Contains<FloorDivSI<'a>> + Contains<RemUI<'a>> + Contains<RemSI<'a>> + Contains<AndI<'a>> + Contains<OrI<'a>> + Contains<XOrI<'a>> + Contains<NegF<'a>> + Contains<AddF<'a>> + Contains<SubF<'a>> + Contains<MaximumF<'a>> + Contains<MinimumF<'a>> + Contains<MaxNumF<'a>> + Contains<MinNumF<'a>> + Contains<MaxSI<'a>> + Contains<MaxUI<'a>> + Contains<MinSI<'a>> + Contains<MinUI<'a>> + Contains<MulF<'a>> + Contains<DivF<'a>> + Contains<FlushDenormals<'a>> + Contains<ConvertF<'a>> + Contains<RemF<'a>> + Contains<ExtUI<'a>> + Contains<ExtSI<'a>> + Contains<TruncI<'a>> + Contains<ExtF<'a>> + Contains<TruncF<'a>> + Contains<UIToFP<'a>> + Contains<SIToFP<'a>> + Contains<FPToUI<'a>> + Contains<FPToSI<'a>> + Contains<IndexCast<'a>> + Contains<IndexCastUI<'a>> + Contains<Bitcast<'a>> + Contains<CmpI<'a>> + Contains<CmpF<'a>> + Contains<Select<'a>> + Contains<ShLI<'a>> + Contains<ShRUI<'a>> + Contains<ShRSI<'a>> + Contains<AddUIExtended<'a>> + Contains<SubUIExtended<'a>> + Contains<MulSIExtended<'a>> + Contains<MulUIExtended<'a>>> DialectRewrites<'a, O> for mlirformat::arith::ArithDialect<'a> {

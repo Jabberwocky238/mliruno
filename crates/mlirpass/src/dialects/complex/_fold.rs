@@ -1,13 +1,52 @@
+//! The folds of complex's ops (upstream `ComplexOps.cpp`) and what its patterns share: the parts of
+//! a complex constant, ops that undo each other, adds and subtracts of zero, multiplies and
+//! divides by one
+
 use alloc::vec;
-use mlirformat::arith;
-
-use mlirformat::{ApFloat, Attribute, Type};
-
-use crate::{Body, Fmf, Fold, Folded, OpId, ValueId};
+use mlircontext::{ApFloat, Attribute, Contains, FloatKind, OpId, Registry, Type, ValueId, SSA};
 use mlirformat::complex;
 
+use crate::dialects::arith::Fmf;
+use crate::rewrite::{FoldResult, Folded, Operands};
+
+/// What complex's folds ask of a registry: the ops they look for among the definitions of operands
+pub(super) trait ComplexRegistry<'a>:
+    mlirformat::Registry<'a>
+    + Contains<complex::ConstantOp<'a>>
+    + Contains<complex::ReOp<'a>>
+    + Contains<complex::ImOp<'a>>
+    + Contains<complex::CreateOp<'a>>
+    + Contains<complex::AddOp<'a>>
+    + Contains<complex::SubOp<'a>>
+    + Contains<complex::NegOp<'a>>
+    + Contains<complex::LogOp<'a>>
+    + Contains<complex::ExpOp<'a>>
+    + Contains<complex::ConjOp<'a>>
+{
+}
+
+impl<'a, O> ComplexRegistry<'a> for O where
+    O: mlirformat::Registry<'a>
+        + Contains<complex::ConstantOp<'a>>
+        + Contains<complex::ReOp<'a>>
+        + Contains<complex::ImOp<'a>>
+        + Contains<complex::CreateOp<'a>>
+        + Contains<complex::AddOp<'a>>
+        + Contains<complex::SubOp<'a>>
+        + Contains<complex::NegOp<'a>>
+        + Contains<complex::LogOp<'a>>
+        + Contains<complex::ExpOp<'a>>
+        + Contains<complex::ConjOp<'a>>
+{
+}
+
+pub(super) fn def_of<O: Registry + Contains<T>, T>(ssa: &SSA<'_, O>, v: ValueId) -> Option<OpId> {
+    ssa.defining_op(v).filter(|d| ssa.is::<T>(*d))
+}
+
+/// The ops with a fold
 #[derive(Clone, Copy)]
-enum Op {
+pub(super) enum Kind {
     Constant,
     Bitcast,
     Create,
@@ -23,24 +62,7 @@ enum Op {
     Div,
 }
 
-crate::patterns::canonicalize::op_folds!(implement_folds, ComplexCanon::fold;
-    complex::ConstantOp => Op::Constant,
-    complex::BitcastOp => Op::Bitcast,
-    complex::CreateOp => Op::Create,
-    complex::ReOp => Op::Re,
-    complex::ImOp => Op::Im,
-    complex::AddOp => Op::Add,
-    complex::SubOp => Op::Sub,
-    complex::NegOp => Op::Neg,
-    complex::LogOp => Op::Log,
-    complex::ExpOp => Op::Exp,
-    complex::ConjOp => Op::Conj,
-    complex::MulOp => Op::Mul,
-    complex::DivOp => Op::Div,
-);
-
-pub struct ComplexCanon;
-
+/// One part of a complex constant: its value, or its literal when the float kind has no value here
 #[derive(Clone, Copy)]
 enum Part<'s> {
     Value(ApFloat),
@@ -91,169 +113,104 @@ impl Part<'_> {
     }
 }
 
-impl ComplexCanon {
-    fn parts<'s>(a: Option<&'s Attribute<'_>>) -> Option<[Part<'s>; 2]> {
-        let Some(Attribute::Array(xs)) = a else { return None };
-        let [re, im] = &xs[..] else { return None };
-        let part = |x: &'s Attribute<'_>| -> Option<Part<'s>> {
-            let (Attribute::Float { lit, ty } | Attribute::Int { lit, ty: ty @ Some(Type::Float(_)) }) = x else { return None };
-            let kind = match ty {
-                None => mlirformat::FloatKind::F64,
-                Some(Type::Float(k)) => *k,
-                Some(_) => return None,
+fn parts<'s>(a: Option<&'s Attribute<'_>>) -> Option<[Part<'s>; 2]> {
+    let Some(Attribute::Array(xs)) = a else { return None };
+    let [re, im] = &xs[..] else { return None };
+    let part = |x: &'s Attribute<'_>| -> Option<Part<'s>> {
+        let (Attribute::Float { lit, ty } | Attribute::Int { lit, ty: ty @ Some(Type::Float(_)) }) = x else { return None };
+        let kind = match ty {
+            None => FloatKind::F64,
+            Some(Type::Float(k)) => *k,
+            Some(_) => return None,
+        };
+        Some(if ApFloat::supported(kind) { Part::Value(ApFloat::parse(kind, lit)?) } else { Part::Literal(lit) })
+    };
+    Some([part(re)?, part(im)?])
+}
+
+fn constant_value<'a, O: ComplexRegistry<'a>>(ssa: &SSA<'a, O>, v: ValueId) -> Option<Attribute<'a>> {
+    def_of::<O, complex::ConstantOp<'a>>(ssa, v).and_then(|c| ssa.get::<complex::ConstantOp<'a>>(c)).map(|c| c.value.clone())
+}
+
+pub(super) fn fold<'a, O: ComplexRegistry<'a>>(ssa: &SSA<'a, O>, op: OpId, c: Operands<'_, 'a>, k: Kind) -> FoldResult<'a> {
+    let value = |v: ValueId| Folded::Value(v).into();
+    let x = |i: usize| ssa.operand(op, i);
+    match k {
+        Kind::Constant => ssa.get::<complex::ConstantOp<'a>>(op).map_or(FoldResult::Failed, |o| Folded::Attr(o.value.clone()).into()),
+        Kind::Bitcast if ssa.value_type(x(0)) == ssa.value_type(ssa.result(op, 0)) => value(x(0)),
+        Kind::Bitcast => FoldResult::Failed,
+        Kind::Create => match (def_of::<O, complex::ReOp<'a>>(ssa, x(0)), def_of::<O, complex::ImOp<'a>>(ssa, x(1))) {
+            (Some(re), Some(im)) if ssa.operand(re, 0) == ssa.operand(im, 0) => value(ssa.operand(re, 0)),
+            _ => FoldResult::Failed,
+        },
+        Kind::Re | Kind::Im => {
+            let i = usize::from(matches!(k, Kind::Im));
+            if let Some(Attribute::Array(xs)) = &c[0]
+                && xs.len() == 2
+            {
+                return Folded::Attr(xs[i].clone()).into();
+            }
+            def_of::<O, complex::CreateOp<'a>>(ssa, x(0)).map_or(FoldResult::Failed, |cr| value(ssa.operand(cr, i)))
+        }
+        Kind::Add => {
+            let (l, r) = (x(0), x(1));
+            if let Some(s) = def_of::<O, complex::SubOp<'a>>(ssa, l)
+                && r == ssa.operand(s, 1)
+            {
+                return value(ssa.operand(s, 0));
+            }
+            if let Some(s) = def_of::<O, complex::SubOp<'a>>(ssa, r)
+                && l == ssa.operand(s, 1)
+            {
+                return value(ssa.operand(s, 0));
+            }
+            if parts(constant_value(ssa, r).as_ref()).is_some_and(|p| p.iter().all(|f| f.is_zero())) {
+                return value(l);
+            }
+            FoldResult::Failed
+        }
+        Kind::Sub => {
+            let (l, r) = (x(0), x(1));
+            if let Some(a) = def_of::<O, complex::AddOp<'a>>(ssa, l)
+                && r == ssa.operand(a, 1)
+            {
+                return value(ssa.operand(a, 0));
+            }
+            if parts(constant_value(ssa, r).as_ref()).is_some_and(|p| p.iter().all(|f| f.is_zero())) {
+                return value(l);
+            }
+            FoldResult::Failed
+        }
+        Kind::Neg | Kind::Log | Kind::Exp | Kind::Conj => {
+            let undoes = match k {
+                Kind::Log => def_of::<O, complex::ExpOp<'a>>(ssa, x(0)),
+                Kind::Exp => def_of::<O, complex::LogOp<'a>>(ssa, x(0)),
+                Kind::Neg => def_of::<O, complex::NegOp<'a>>(ssa, x(0)),
+                _ => def_of::<O, complex::ConjOp<'a>>(ssa, x(0)),
             };
-            Some(if ApFloat::supported(kind) { Part::Value(ApFloat::parse(kind, lit)?) } else { Part::Literal(lit) })
-        };
-        Some([part(re)?, part(im)?])
-    }
-
-    fn constant_value<'a>(b: &Body<'a>, v: ValueId) -> Option<Attribute<'a>> {
-        b.def_of::<complex::ConstantOp>(v).and_then(|c| b[c].get("value"))
-    }
-
-    fn fold<'a>(b: &mut Body<'a>, op: OpId, c: &[Option<Attribute<'a>>], k: Op) -> Fold<'a> {
-        let d = &b[op];
-        let value = |v: ValueId| Folded::Value(v).into();
-        match k {
-            Op::Constant => d.get("value").map_or(Fold::Failed, |a| Folded::Attr(a).into()),
-            Op::Bitcast if b[d.operands()[0]].ty == b[d.results[0]].ty => value(d.operands()[0]),
-            Op::Create => match (b.def_of::<complex::ReOp>(d.operands()[0]), b.def_of::<complex::ImOp>(d.operands()[1])) {
-                (Some(re), Some(im)) if b[re].operands()[0] == b[im].operands()[0] => value(b[re].operands()[0]),
-                _ => Fold::Failed,
-            },
-            Op::Re | Op::Im => {
-                let i = usize::from(matches!(k, Op::Im));
-                if let Some(Attribute::Array(xs)) = &c[0]
-                    && xs.len() == 2
-                {
-                    return Folded::Attr(xs[i].clone()).into();
-                }
-                b.def_of::<complex::CreateOp>(d.operands()[0]).map_or(Fold::Failed, |cr| value(b[cr].operands()[i]))
-            }
-            Op::Add => {
-                let (l, r) = (d.operands()[0], d.operands()[1]);
-                if let Some(s) = b.def_of::<complex::SubOp>(l)
-                    && r == b[s].operands()[1]
-                {
-                    return value(b[s].operands()[0]);
-                }
-                if let Some(s) = b.def_of::<complex::SubOp>(r)
-                    && l == b[s].operands()[1]
-                {
-                    return value(b[s].operands()[0]);
-                }
-                if Self::parts(Self::constant_value(b, r).as_ref()).is_some_and(|p| p.iter().all(|f| f.is_zero())) {
-                    return value(l);
-                }
-                Fold::Failed
-            }
-            Op::Sub => {
-                let (l, r) = (d.operands()[0], d.operands()[1]);
-                if let Some(a) = b.def_of::<complex::AddOp>(l)
-                    && r == b[a].operands()[1]
-                {
-                    return value(b[a].operands()[0]);
-                }
-                if Self::parts(Self::constant_value(b, r).as_ref()).is_some_and(|p| p.iter().all(|f| f.is_zero())) {
-                    return value(l);
-                }
-                Fold::Failed
-            }
-            Op::Neg | Op::Log | Op::Exp | Op::Conj => {
-                let x = d.operands()[0];
-                let undoes = match k {
-                    Op::Log => b.def_of::<complex::ExpOp>(x),
-                    Op::Exp => b.def_of::<complex::LogOp>(x),
-                    Op::Neg => b.def_of::<complex::NegOp>(x),
-                    _ => b.def_of::<complex::ConjOp>(x),
-                };
-                undoes.map_or(Fold::Failed, |p| value(b[p].operands()[0]))
-            }
-            Op::Mul => match Self::parts(Self::constant_value(b, d.operands()[1]).as_ref()) {
-                Some([re, im]) if im.is_zero() && re.is_one() => value(d.operands()[0]),
-                _ => Fold::Failed,
-            },
-            Op::Div => {
-                let lhs = Self::parts(c[0].as_ref());
-                if let (Some([re, im]), Some(Attribute::Array(xs))) = (lhs, &c[0])
-                    && (re.is_nan() || im.is_nan())
-                {
-                    let nan = xs[usize::from(!re.is_nan())].clone();
-                    return Folded::Attr(Attribute::Array(vec![nan.clone(), nan])).into();
-                }
-                let Some([re, im]) = Self::parts(c[1].as_ref()) else { return Fold::Failed };
-                if !im.is_zero() || !re.is_one() {
-                    return Fold::Failed;
-                }
-                if lhs.is_some() || Fmf::from(d.get("fastmath").as_ref()).nnan() {
-                    return value(d.operands()[0]);
-                }
-                Fold::Failed
-            }
-            Op::Bitcast => Fold::Failed,
+            undoes.map_or(FoldResult::Failed, |p| value(ssa.operand(p, 0)))
         }
-    }
-
-    pub fn materialize<'a>(value: &Attribute<'a>, ty: &Type<'a>) -> Option<alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>> {
-        Body::complex_constant(value, ty).or_else(|| crate::ArithCanon::materialize(value, ty))
-    }
-}
-
-#[crate::patterns]
-impl ComplexCanon {
-    #[rewrite(complex::BitcastOp)]
-    fn merge_complex_bitcast<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: OpId, _: complex::BitcastOp<'a>) -> bool {
-        let b = &*rw.body;
-        let ty = b[b[op].results[0]].ty.clone();
-        let src = b[op].operands()[0];
-        let (complex, from) = if let Some(d) = b.def_of::<complex::BitcastOp>(src) {
-            let from = b[d].operands()[0];
-            (matches!(ty, Type::Complex(_)) || matches!(b[from].ty, Type::Complex(_)), from)
-        } else if let Some(d) = b.def_of::<arith::Bitcast>(src) {
-            (true, b[d].operands()[0])
-        } else {
-            return false;
-        };
-        let ft = b[from].ty.clone();
-        if complex {
-            rw.replace_by(op, complex::BitcastOp { operand: from, in_ty: ft, result: ty, ..Default::default() });
-        } else {
-            rw.replace_by(op, arith::Bitcast { input: from, in_ty: ft, out: ty, ..Default::default() });
+        Kind::Mul => match parts(constant_value(ssa, x(1)).as_ref()) {
+            Some([re, im]) if im.is_zero() && re.is_one() => value(x(0)),
+            _ => FoldResult::Failed,
+        },
+        Kind::Div => {
+            let lhs = parts(c[0].as_ref());
+            if let (Some([re, im]), Some(Attribute::Array(xs))) = (lhs, &c[0])
+                && (re.is_nan() || im.is_nan())
+            {
+                let nan = xs[usize::from(!re.is_nan())].clone();
+                return Folded::Attr(Attribute::Array(vec![nan.clone(), nan])).into();
+            }
+            let Some([re, im]) = parts(c[1].as_ref()) else { return FoldResult::Failed };
+            if !im.is_zero() || !re.is_one() {
+                return FoldResult::Failed;
+            }
+            let fmf = mlirformat::Registry::prop(ssa.op(op), "fastmath");
+            if lhs.is_some() || Fmf::from(fmf.as_ref()).nnan() {
+                return value(x(0));
+            }
+            FoldResult::Failed
         }
-        true
-    }
-
-    #[rewrite(arith::Bitcast)]
-    fn merge_arith_bitcast<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: OpId, _: arith::Bitcast<'a>) -> bool {
-        let b = &*rw.body;
-        let Some(d) = b.def_of::<complex::BitcastOp>(b[op].operands()[0]) else { return false };
-        let (from, ty) = (b[d].operands()[0], b[b[op].results[0]].ty.clone());
-        rw.replace_by(op, complex::BitcastOp { operand: from, in_ty: rw.body[from].ty.clone(), result: ty, ..Default::default() });
-        true
-    }
-
-    #[rewrite(complex::ReOp, name = "FoldComponentNegRe")]
-    fn fold_component_neg_re<'a>(rw: &mut crate::Rewriter<'_, '_>, op: OpId, _: complex::ReOp<'a>) -> bool {
-        Self::component_neg(rw, op, 0)
-    }
-
-    #[rewrite(complex::ImOp, name = "FoldComponentNegIm")]
-    fn fold_component_neg_im<'a>(rw: &mut crate::Rewriter<'_, '_>, op: OpId, _: complex::ImOp<'a>) -> bool {
-        Self::component_neg(rw, op, 1)
-    }
-}
-
-impl ComplexCanon {
-    fn component_neg(rw: &mut crate::Rewriter<'_, '_>, op: OpId, part: usize) -> bool {
-        let b = &*rw.body;
-        let Some(neg) = b.def_of::<complex::NegOp>(b[op].operands()[0]) else { return false };
-        let Some(create) = b.def_of::<complex::CreateOp>(b[neg].operands()[0]) else { return false };
-        let (v, ty) = (b[create].operands()[part], b[b[op].results[0]].ty.clone());
-        rw.replace_by(op, arith::NegF { operand: v, fastmath: Some(Fmf::NONE.attr()), result: ty, ..Default::default() });
-        true
-    }
-
-    pub fn canonicalization(set: &mut crate::PatternSet) {
-        set.add(MergeComplexBitcast).add(MergeArithBitcast).add(FoldComponentNegIm).add(FoldComponentNegRe);
     }
 }

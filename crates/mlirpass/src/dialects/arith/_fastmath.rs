@@ -1,37 +1,37 @@
+//! arith's fast-math flags (`#arith.fastmath<..>`), as the folds and patterns of several dialects
+//! read and write them
+
 use alloc::vec::Vec;
 
-use mlirformat::Attribute;
+use mlircontext::Attribute;
 
-use crate::{ConversionRewriter, OpId};
-
+/// A set of fast-math flags
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub struct Fmf(u8);
+pub(crate) struct Fmf(u8);
 
+// the lowerings that read the other flags (math and complex to libm / llvm) are not ported yet
+#[allow(dead_code)]
 impl Fmf {
     const NAMES: [&'static str; 7] = ["reassoc", "nnan", "ninf", "nsz", "arcp", "contract", "afn"];
-    pub const NONE: Fmf = Fmf(0);
+    pub(crate) const NONE: Fmf = Fmf(0);
     const NNAN: u8 = 0b10;
     const NNAN_NINF: u8 = 0b110;
     const AFN: u8 = 0b100_0000;
     const CONTRACT: u8 = 0b10_0000;
 
-    pub fn of(cr: &ConversionRewriter<'_, '_, '_>, op: OpId) -> Self {
-        cr.rw.body[op].get("fastmath").as_ref().into()
-    }
-
-    pub fn nnan(self) -> bool {
+    pub(crate) fn nnan(self) -> bool {
         self.0 & Self::NNAN != 0
     }
 
-    pub fn without_nan_inf(self) -> Self {
+    pub(crate) fn without_nan_inf(self) -> Self {
         Self(self.0 & !Self::NNAN_NINF)
     }
 
-    pub fn finite(self) -> bool {
+    pub(crate) fn finite(self) -> bool {
         self.0 & Self::NNAN_NINF == Self::NNAN_NINF
     }
 
-    pub fn attr<'a>(self) -> Attribute<'a> {
+    pub(crate) fn attr<'a>(self) -> Attribute<'a> {
         let body = match self.0 {
             0 => alloc::string::String::from("<none>"),
             0x7f => alloc::string::String::from("<fast>"),
@@ -40,11 +40,11 @@ impl Fmf {
         Attribute::dialect("arith.fastmath", &body)
     }
 
-    pub fn contract(self) -> bool {
+    pub(crate) fn contract(self) -> bool {
         self.0 & Self::CONTRACT != 0
     }
 
-    pub fn afn(self) -> bool {
+    pub(crate) fn afn(self) -> bool {
         self.0 & Self::AFN != 0
     }
 }
