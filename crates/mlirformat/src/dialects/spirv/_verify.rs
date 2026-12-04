@@ -1253,6 +1253,14 @@ impl Spirv {
     fn values(v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), String> {
         let typed = op.ty.inputs.len() == op.operands.len() && op.ty.results.len() == op.results.len();
         let (ins, outs) = (&op.ty.inputs, &op.ty.results);
+        // `InModuleScope`: right in a symbol table's block
+        const IN_MODULE: &[&str] = &["spirv.SpecConstant", "spirv.SpecConstantComposite", "spirv.EXT.SpecConstantCompositeReplicate", "spirv.GlobalVariable", "spirv.func", "spirv.EntryPoint", "spirv.ExecutionMode", "spirv.ARM.Graph", "spirv.ARM.GraphEntryPoint"];
+        if IN_MODULE.contains(&&*op.name)
+            && let Some(p) = v.parents().last()
+            && !v.opt.traits(&p.name).is_some_and(|t| t.set.symbol_table)
+        {
+            return Err("failed to verify that op must appear in a module-like op's block".into());
+        }
         match &*op.name {
             "spirv.FConvert" | "spirv.SConvert" | "spirv.UConvert" if typed => {
                 if let (Some(a), Some(b)) = (ins.first(), outs.first())
@@ -1300,6 +1308,27 @@ impl Spirv {
                             return Err(alloc::format!("component selector {i} out of range: expected to be in [0, {}) or 0xffffffff", x + y));
                         }
                     }
+                }
+            }
+            "spirv.Constant" => {
+                match crate::op::prop(op, "value") {
+                    Some(Attribute::Unit) => return Err("cannot have attribute: unit".into()),
+                    Some(Attribute::Array(_)) => {
+                        if let Some(r) = outs.first()
+                            && let Some(b) = r.to_string().trim().strip_prefix("!spirv.struct<")
+                            && !b.trim_start().starts_with('(')
+                        {
+                            return Err("cannot have an identified struct as a constant type".into());
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            "spirv.module" => {
+                if let (Some(ir), Some(r)) = (v.ir(), op.regions.first())
+                    && ir.blocks(*r).len() > 1
+                {
+                    return Err("expects region #0 to have 0 or 1 blocks".into());
                 }
             }
             "spirv.VectorTimesScalar" if typed => {

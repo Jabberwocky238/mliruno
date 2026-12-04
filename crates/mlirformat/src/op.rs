@@ -1923,6 +1923,8 @@ impl MlirOpt {
         opt.load(bufferization::BufferizationDialect);
         #[cfg(feature = "dialect.emitc")]
         opt.load(emitc::EmitcDialect);
+        #[cfg(feature = "dialect.emitc")]
+        opt.rules(crate::dialects::emitc::Rules);
         #[cfg(feature = "dialect.gpu")]
         opt.load(gpu::GpuDialect);
         #[cfg(feature = "dialect.gpu")]
