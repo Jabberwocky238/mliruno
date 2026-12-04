@@ -1,0 +1,26 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `spirv.GL.Acosh`: Arc hyperbolic cosine of operand in radians.
+///
+/// Arc hyperbolic cosine; result is the non-negative inverse of cosh. The resulting
+/// value is NaN if x < 1.
+///
+/// The operand x must be a scalar or vector whose component type is 16-bit or
+/// 32-bit floating-point.
+///
+/// Result Type and the type of x must be the same type. Results are computed
+/// per component.
+///
+/// #### Example:
+///
+/// ```mlir
+/// %2 = spirv.GL.Acosh %0 : f32
+/// %3 = spirv.GL.Acosh %1 : vector<3xf16>
+/// ```
+#[mlir::op("spirv.GL.Acosh", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
+pub struct GLAcoshOp<'a> {
+    #[slot(result)]
+    pub operand: ValueId,
+    pub result: Type<'a>,
+}

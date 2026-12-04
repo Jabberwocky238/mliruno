@@ -1,0 +1,25 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `pdl_interp.get_operand`: Get a specified operand from an `Operation`
+///
+/// `pdl_interp.get_operand` operations try to get a specific operand from an
+/// operation If the operation does not have an operand for the given index, a
+/// null value is returned.
+///
+/// Example:
+///
+/// ```mlir
+/// %operand = pdl_interp.get_operand 1 of %op
+/// ```
+#[mlir::op("pdl_interp.get_operand", format = "$index `of` $inputOp attr-dict", results(value), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+pub struct GetOperandOp<'a> {
+    #[slot(input_op_ty, name = "inputOp")]
+    pub input_op: ValueId,
+    #[attr(int = "i32")]
+    pub index: Attribute<'a>,
+    #[dtype(is = "!pdl.operation")]
+    pub input_op_ty: Type<'a>,
+    #[dtype(is = "!pdl.value")]
+    pub value: Type<'a>,
+}

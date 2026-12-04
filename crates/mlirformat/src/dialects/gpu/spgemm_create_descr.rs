@@ -1,0 +1,30 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `gpu.spgemm_create_descr`: SpGEMM Create Descr operation
+///
+/// The `gpu.spgemm_create_descr` creates a descriptor for the SpGEMM operation.
+/// The descriptor describes the SpGEMM operation and stores the internal data
+/// throughout the computation. It needs to be passed as an argument to
+/// spgemm_* operations.
+///
+/// If the `async` keyword is present, the op is executed asynchronously (i.e.
+/// it does not block until the execution has finished on the device). In
+/// that case, it returns a `!gpu.async.token` in addition to the environment.
+///
+/// Example:
+///
+/// ```mlir
+/// %desc, %token = gpu.spgemm_create_descr async [%dep]
+/// ```
+#[mlir::op("gpu.spgemm_create_descr", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) attr-dict", results(desc, async_token))]
+pub struct SpGEMMCreateDescrOp<'a> {
+    #[slot(async_dependencies_ty, name = "asyncDependencies")]
+    pub async_dependencies: Vec<ValueId>,
+    #[dtype(is = "!gpu.async.token")]
+    pub async_dependencies_ty: Type<'a>,
+    #[dtype(is = "!gpu.sparse.spgemmop_handle")]
+    pub desc: Type<'a>,
+    #[dtype(name = "asyncToken", is = "!gpu.async.token")]
+    pub async_token: Vec<Type<'a>>,
+}

@@ -1,0 +1,42 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `nvvm.shfl.sync`: NVVM Dialect Op for shfl.sync
+///
+/// The `shfl.sync` Op implements data shuffle within threads of a warp.
+/// The `thread_mask` denotes the threads participating in the Op where
+/// the bit position corresponds to a particular thread's laneid.
+/// The `offset` specifies a source lane or source lane offset
+/// (depending on `kind`). The `val` is the input value to be copied from
+/// the source. The `mask_and_clamp` contains two packed values specifying
+/// a mask for logically splitting warps into sub-segments and an upper bound
+/// for clamping the source lane index.
+///
+/// The `return_value_and_is_valid` unit attribute can be specified to indicate
+/// that the return value is a two-element struct, where the first element is
+/// the result value and the second element is a predicate indicating if the
+/// computed source lane index is valid.
+///
+/// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#data-movement-and-conversion-instructions-shfl-sync)
+#[mlir::op("nvvm.shfl.sync", format = "$kind $thread_mask `,` $val `,` $offset `,` $mask_and_clamp attr-dict `:` type($val) `->` type($res)", results(res), traits(NVVMRequiresSM = [300]))]
+pub struct ShflOp<'a> {
+    #[slot(thread_mask_ty)]
+    pub thread_mask: ValueId,
+    #[slot(val_ty)]
+    pub val: ValueId,
+    #[slot(offset_ty)]
+    pub offset: ValueId,
+    #[slot(mask_and_clamp_ty)]
+    pub mask_and_clamp: ValueId,
+    #[attr(dialect = "nvvm<shfl_kind")]
+    pub kind: Attribute<'a>,
+    pub return_value_and_is_valid: bool,
+    #[dtype(is = i32)]
+    pub thread_mask_ty: Type<'a>,
+    pub val_ty: Type<'a>,
+    #[dtype(is = i32)]
+    pub offset_ty: Type<'a>,
+    #[dtype(is = i32)]
+    pub mask_and_clamp_ty: Type<'a>,
+    pub res: Type<'a>,
+}

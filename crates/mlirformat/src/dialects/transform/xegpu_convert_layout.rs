@@ -1,0 +1,51 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `transform.xegpu.convert_layout`: Convert xegpu.layout attribute for a value.
+///
+/// Adds an `xegpu.convert_layout` op to convert the `xegpu.layout` attribute
+/// of a value before its first use. The input and target layouts are defined
+/// by the `*sg_layout`, `*sg_data` and optional `*inst_data` and `*order`
+/// attributes. Returns a handle to the emitted `xegpu.convert_layout` op.
+#[mlir::op("transform.xegpu.convert_layout", format = "$target `input_sg_layout` `=` custom<DynamicIndexList>($input_sg_layout, $static_input_sg_layout) `input_sg_data` `=` custom<DynamicIndexList>($input_sg_data, $static_input_sg_data) (`input_inst_data` `=` custom<DynamicIndexList>($input_inst_data, $static_input_inst_data)^)? (`input_order` `=` $input_order^)? `target_sg_layout` `=` custom<DynamicIndexList>($target_sg_layout, $static_target_sg_layout) `target_sg_data` `=` custom<DynamicIndexList>($target_sg_data, $static_target_sg_data) (`target_inst_data` `=` custom<DynamicIndexList>($target_inst_data, $static_target_inst_data)^)? (`target_order` `=` $target_order^)? attr-dict `:` functional-type($target $input_sg_layout $input_sg_data $input_inst_data $target_sg_layout $target_sg_data $target_inst_data, $newConvertOp)", results(new_convert_op))]
+pub struct ConvertLayoutOp<'a> {
+    #[slot(target_ty)]
+    pub target: ValueId,
+    #[slot(input_sg_layout_ty)]
+    pub input_sg_layout: Vec<ValueId>,
+    #[slot(input_sg_data_ty)]
+    pub input_sg_data: Vec<ValueId>,
+    #[slot(input_inst_data_ty)]
+    pub input_inst_data: Vec<ValueId>,
+    #[slot(target_sg_layout_ty)]
+    pub target_sg_layout: Vec<ValueId>,
+    #[slot(target_sg_data_ty)]
+    pub target_sg_data: Vec<ValueId>,
+    #[slot(target_inst_data_ty)]
+    pub target_inst_data: Vec<ValueId>,
+    #[attr(dense = "i32", default = "{}", optional)]
+    pub input_order: Option<Attribute<'a>>,
+    #[attr(dense = "i64", default = "{}", optional)]
+    pub static_input_sg_layout: Option<Attribute<'a>>,
+    #[attr(dense = "i64", default = "{}", optional)]
+    pub static_input_sg_data: Option<Attribute<'a>>,
+    #[attr(dense = "i64", default = "{}", optional)]
+    pub static_input_inst_data: Option<Attribute<'a>>,
+    #[attr(dense = "i64", default = "{}", optional)]
+    pub static_target_sg_layout: Option<Attribute<'a>>,
+    #[attr(dense = "i64", default = "{}", optional)]
+    pub static_target_sg_data: Option<Attribute<'a>>,
+    #[attr(dense = "i64", default = "{}", optional)]
+    pub static_target_inst_data: Option<Attribute<'a>>,
+    #[attr(dense = "i32", default = "{}", optional)]
+    pub target_order: Option<Attribute<'a>>,
+    pub target_ty: Type<'a>,
+    pub input_sg_layout_ty: Vec<Type<'a>>,
+    pub input_sg_data_ty: Vec<Type<'a>>,
+    pub input_inst_data_ty: Vec<Type<'a>>,
+    pub target_sg_layout_ty: Vec<Type<'a>>,
+    pub target_sg_data_ty: Vec<Type<'a>>,
+    pub target_inst_data_ty: Vec<Type<'a>>,
+    #[dtype(name = "newConvertOp")]
+    pub new_convert_op: Type<'a>,
+}

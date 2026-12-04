@@ -1,0 +1,40 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `vector.scalable.insert`: insert subvector into scalable vector operation
+///
+/// This operations takes a rank-1 fixed-length or scalable subvector and
+/// inserts it within the destination scalable vector starting from the
+/// position specificed by `pos`. If the source vector is scalable, the
+/// insertion position will be scaled by the runtime scaling factor of the
+/// source subvector.
+///
+/// The insertion position must be a multiple of the minimum size of the source
+/// vector. For the operation to be well defined, the source vector must fit in
+/// the destination vector from the specified position. Since the destination
+/// vector is scalable and its runtime length is unknown, the validity of the
+/// operation can't be verified nor guaranteed at compile time.
+///
+/// Example:
+///
+/// ```mlir
+/// %2 = vector.scalable.insert %0, %1[8] : vector<4xf32> into vector<[16]xf32>
+/// %5 = vector.scalable.insert %3, %4[0] : vector<8xf32> into vector<[4]xf32>
+/// %8 = vector.scalable.insert %6, %7[0] : vector<[4]xf32> into vector<[8]xf32>
+/// ```
+///
+/// Invalid example:
+/// ```mlir
+/// %2 = vector.scalable.insert %0, %1[5] : vector<4xf32> into vector<[16]xf32>
+/// ```
+#[mlir::op("vector.scalable.insert", format = "$valueToStore `,` $dest `[` $pos `]` attr-dict `:` type($valueToStore) `into` type($dest)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+pub struct ScalableInsertOp<'a> {
+    #[slot(value_to_store_ty, name = "valueToStore")]
+    pub value_to_store: ValueId,
+    #[slot(result)]
+    pub dest: ValueId,
+    #[attr(int = "i64")]
+    pub pos: Attribute<'a>,
+    pub value_to_store_ty: Type<'a>,
+    pub result: Type<'a>,
+}

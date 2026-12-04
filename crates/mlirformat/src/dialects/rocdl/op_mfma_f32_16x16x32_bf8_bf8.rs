@@ -1,0 +1,35 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+///
+/// Matrix fused multiply-add (MFMA) intrinsic. Computes `D = A * B + C`
+/// with matrix operands. The `cbsz`, `abid`, and `blgp` attributes control
+/// broadcast and block layout modes.
+///
+/// Example:
+/// ```mlir
+/// %r0 = mfma.f32.16x16x32.bf8.bf8 %a0, %b0, %c0, 0, 0, none : (i64, i64, vector<4xf32>) -> vector<4xf32>
+/// ```
+#[mlir::op("rocdl.mfma.f32.16x16x32.bf8.bf8", format = "$a `,` $b `,` $c `,` $cbsz `,` $abid `,` $blgp attr-dict `:` functional-type($a $b $c, $res)", results(res))]
+pub struct mfma_f32_16x16x32_bf8_bf8<'a> {
+    #[slot(a_ty)]
+    pub a: ValueId,
+    #[slot(b_ty)]
+    pub b: ValueId,
+    #[slot(c_ty)]
+    pub c: ValueId,
+    #[attr(int = "i32")]
+    pub cbsz: Attribute<'a>,
+    #[attr(int = "i32")]
+    pub abid: Attribute<'a>,
+    #[attr(dialect = "rocdl<mfma_perm_b")]
+    pub blgp: Attribute<'a>,
+    #[dtype(is = i64)]
+    pub a_ty: Type<'a>,
+    #[dtype(is = i64)]
+    pub b_ty: Type<'a>,
+    #[dtype(is = "vector<4xf32>")]
+    pub c_ty: Type<'a>,
+    #[dtype(is = "vector<4xf32>")]
+    pub res: Type<'a>,
+}

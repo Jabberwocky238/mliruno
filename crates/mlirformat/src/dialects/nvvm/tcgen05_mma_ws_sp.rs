@@ -1,0 +1,62 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `nvvm.tcgen05.mma.ws.sp`: Performs weight stationary convolution MMA with sparse A matrix on 5th-gen tensor cores
+///
+/// The `tcgen05.mma.ws.sp` operation is an asynchronous tensor core instruction
+/// that performs weight stationary convolution matrix multiplication, accumulation
+/// with sparse `A` matrix in a single fused operation. It targets 5th-generation
+/// tensor cores, providing developers with fine-grained control over execution,
+/// and scheduling.
+///
+/// ```text
+/// D = A * B`      // if `enableInputD` is false
+/// D = A * B + D`  // otherwise
+/// ```
+///
+/// where:
+/// - A is an M x (K / 2) matrix in memory or descriptor format
+/// - B is a K x N matrix
+/// - D is an M x N accumulator matrix
+/// - sparseMetadata located in tensor memory specifies the mapping of the `K / 2`
+/// non-zero elements to the K elements before performing the MMA operation
+///
+/// Other attributes and operands are similar to that of tcgen05.mma.ws Op
+///
+/// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#tcgen05-mma-instructions-mma-ws-sp)
+#[mlir::op("nvvm.tcgen05.mma.ws.sp", format = "$matrixD `,` $matrixA `,` $matrixB `,` $idesc `,` $enableInputD `,` $sparseMetadata (`,` $zeroColMask^)? attr-dict `:` `(` type($matrixD, $matrixA, $matrixB, $idesc, $enableInputD, $sparseMetadata, $zeroColMask) `)`", traits(NVVMRequiresSM = [1002, 1012, 1102]))]
+pub struct Tcgen05MMAWsSparseOp<'a> {
+    #[slot(matrix_d_ty, name = "matrixD")]
+    pub matrix_d: ValueId,
+    #[slot(matrix_a_ty, name = "matrixA")]
+    pub matrix_a: ValueId,
+    #[slot(matrix_b_ty, name = "matrixB")]
+    pub matrix_b: ValueId,
+    #[slot(idesc_ty)]
+    pub idesc: ValueId,
+    #[slot(enable_input_d_ty, name = "enableInputD")]
+    pub enable_input_d: ValueId,
+    #[slot(sparse_metadata_ty, name = "sparseMetadata")]
+    pub sparse_metadata: ValueId,
+    #[slot(zero_col_mask_ty, name = "zeroColMask")]
+    pub zero_col_mask: Vec<ValueId>,
+    #[attr(dialect = "nvvm.tcgen05_mma_kind")]
+    pub kind: Attribute<'a>,
+    #[attr(name = "collectorBBuffer", dialect = "nvvm.tcgen05_mma_collectorb", default = "<b0>")]
+    pub collector_b_buffer: Option<Attribute<'a>>,
+    #[attr(name = "collectorOp", dialect = "nvvm.tcgen05_mma_collectorop", default = "<discard>")]
+    pub collector_op: Option<Attribute<'a>>,
+    #[dtype(is = "!llvm.ptr<6>", strip = "llvm.ptr")]
+    pub matrix_d_ty: Type<'a>,
+    pub matrix_a_ty: Type<'a>,
+    #[dtype(is = i64)]
+    pub matrix_b_ty: Type<'a>,
+    #[dtype(is = i32)]
+    pub idesc_ty: Type<'a>,
+    #[dtype(is = i1)]
+    pub enable_input_d_ty: Type<'a>,
+    #[dtype(is = "!llvm.ptr<6>", strip = "llvm.ptr")]
+    pub sparse_metadata_ty: Type<'a>,
+    #[dtype(is = i64)]
+    pub zero_col_mask_ty: Type<'a>,
+}

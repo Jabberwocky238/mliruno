@@ -1,0 +1,35 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+// ---- from ml_program.gen.rs ----
+
+/// `ml_program.func`: Function containing a single `SSACFG` region
+///
+/// This simple function container represents callables in an ML program where
+/// the body is an `SSACFG` region. It must be terminated by a `return` op which
+/// yields values with the same arity and types as the `FunctionType` results
+/// of the containing `func`.
+///
+/// This op is a `Symbol` but does not introduce a new `SymbolTable`. As such,
+/// it cannot represent nested symbols.
+///
+/// Example:
+///
+/// ```mlir
+/// ml_program.func private @some_extern(i32) -> i32
+/// ml_program.func @compute(%arg0 : i32) -> i32 {
+///   ml_program.return %arg0 : i32
+/// }
+/// ```
+///
+/// Generic form only (custom C++ syntax).
+#[mlir::op("ml_program.func", traits(IsIsolatedFromAbove))]
+pub struct FuncOp<'a> {
+    #[attr(symbol)]
+    pub sym_name: Attribute<'a>,
+    pub function_type: Attribute<'a>,
+    pub arg_attrs: Option<Attribute<'a>>,
+    pub res_attrs: Option<Attribute<'a>>,
+    pub sym_visibility: Option<Attribute<'a>>,
+    pub body: RegionId,
+}

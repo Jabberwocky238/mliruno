@@ -1,0 +1,27 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `spirv.UConvert`: Convert unsigned width. This is either a truncate or a zero extend.
+///
+/// Result Type must be a scalar or vector of integer type, whose Signedness
+/// operand is 0.
+///
+/// Unsigned Value must be a scalar or vector of integer type.  It must have
+/// the same number of components as Result Type.  The component width
+/// cannot equal the component width in Result Type.
+///
+/// Results are computed per component.
+///
+/// #### Example:
+///
+/// ```mlir
+/// %1 = spirv.UConvert %0 : i32 to i64
+/// %3 = spirv.UConvert %2 : vector<3xi32> to vector<3xi64>
+/// ```
+#[mlir::op("spirv.UConvert", format = "$operand attr-dict `:` type($operand) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultShape, UnsignedOp, UsableInSpecConstantOp), effects())]
+pub struct UConvertOp<'a> {
+    #[slot(operand_ty)]
+    pub operand: ValueId,
+    pub operand_ty: Type<'a>,
+    pub result: Type<'a>,
+}

@@ -1,0 +1,66 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `acc.serial`: serial construct
+///
+/// The "acc.serial" operation represents a serial construct block. It has
+/// one region to be executed in serial on the current device.
+///
+/// Example:
+///
+/// ```mlir
+/// acc.serial private(%c : memref<10xf32>) {
+///   // serial region
+/// }
+/// ```
+///
+/// `async` and `wait` operands are supported with `device_type` information.
+/// They should only be accessed by the extra provided getters. If modified,
+/// the corresponding `device_type` attributes must be modified as well.
+#[mlir::op("acc.serial", format = "( `combined` `(` `loop` `)` $combined^)? oilist( `dataOperands` `(` $dataClauseOperands `:` type($dataClauseOperands) `)` | `async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly) | `firstprivate` `(` $firstprivateOperands `:` type($firstprivateOperands) `)` | `private` `(` $privateOperands `:` type($privateOperands) `)` | `wait` `` custom<WaitClause>($waitOperands, type($waitOperands), $waitOperandsDeviceType, $waitOperandsSegments, $hasWaitDevnum, $waitOnly) | `self` `(` $selfCond `)` | `if` `(` $ifCond `)` | `reduction` `(` $reductionOperands `:` type($reductionOperands) `)` ) $region attr-dict-with-keyword", traits(AttrSizedOperandSegments, AutomaticAllocationScope, HasRecursiveMemoryEffects), effects(write(op, resource = "ConstructResource"), read(op, resource = "CurrentDeviceIdResource")))]
+pub struct SerialOp<'a> {
+    #[slot(async_operands_ty, name = "asyncOperands")]
+    pub async_operands: Vec<ValueId>,
+    #[slot(wait_operands_ty, name = "waitOperands")]
+    pub wait_operands: Vec<ValueId>,
+    #[slot(if_cond_ty, name = "ifCond")]
+    pub if_cond: Vec<ValueId>,
+    #[slot(self_cond_ty, name = "selfCond")]
+    pub self_cond: Vec<ValueId>,
+    #[slot(reduction_operands_ty, name = "reductionOperands")]
+    pub reduction_operands: Vec<ValueId>,
+    #[slot(private_operands_ty, name = "privateOperands")]
+    pub private_operands: Vec<ValueId>,
+    #[slot(firstprivate_operands_ty, name = "firstprivateOperands")]
+    pub firstprivate_operands: Vec<ValueId>,
+    #[slot(data_clause_operands_ty, name = "dataClauseOperands")]
+    pub data_clause_operands: Vec<ValueId>,
+    #[attr(name = "asyncOperandsDeviceType")]
+    pub async_operands_device_type: Option<Attribute<'a>>,
+    #[attr(name = "asyncOnly")]
+    pub async_only: Option<Attribute<'a>>,
+    #[attr(name = "waitOperandsSegments", dense = "i32")]
+    pub wait_operands_segments: Option<Attribute<'a>>,
+    #[attr(name = "waitOperandsDeviceType")]
+    pub wait_operands_device_type: Option<Attribute<'a>>,
+    #[attr(name = "hasWaitDevnum")]
+    pub has_wait_devnum: Option<Attribute<'a>>,
+    #[attr(name = "waitOnly")]
+    pub wait_only: Option<Attribute<'a>>,
+    #[attr(name = "selfAttr")]
+    pub self_attr: bool,
+    #[attr(name = "defaultAttr", dialect = "acc<defaultvalue")]
+    pub default_attr: Option<Attribute<'a>>,
+    pub combined: bool,
+    pub region: RegionId,
+    pub async_operands_ty: Vec<Type<'a>>,
+    pub wait_operands_ty: Vec<Type<'a>>,
+    #[dtype(is = i1)]
+    pub if_cond_ty: Type<'a>,
+    #[dtype(is = i1)]
+    pub self_cond_ty: Type<'a>,
+    pub reduction_operands_ty: Vec<Type<'a>>,
+    pub private_operands_ty: Vec<Type<'a>>,
+    pub firstprivate_operands_ty: Vec<Type<'a>>,
+    pub data_clause_operands_ty: Vec<Type<'a>>,
+}

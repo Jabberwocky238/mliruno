@@ -1,0 +1,42 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+///
+/// Masked bit count of threads below the current lane in a wavefront.
+///
+/// `in0` is a 32-bit mask that is AND-ed with the relevant half of the
+/// execution mask and the bits below the current lane; `in1` is added
+/// to the resulting popcount:
+///
+/// - **lo**: `in1 + popcount(in0 & exec_lo & ((1 << min(lane_id, 32)) - 1))`
+/// - **hi**: `in1 + popcount(in0 & exec_hi & ((1 << saturating_usub(lane_id, 32)) - 1))`
+///
+/// To obtain a unique thread index within a wave64, chain the two ops
+/// with `in0 = -1` (all bits set):
+///
+/// Example:
+/// ```mlir
+/// %all_ones = arith.constant -1 : i32
+/// %zero = arith.constant 0 : i32
+///
+/// // Count active threads below this lane in the low 32 lanes.
+/// %lo = rocdl.mbcnt.lo %all_ones, %zero : (i32, i32) -> i32
+///
+/// // Add the count from the high 32 lanes to get the full lane index.
+/// %hi = rocdl.mbcnt.hi %all_ones, %lo : (i32, i32) -> i32
+/// ```
+#[mlir::op("rocdl.mbcnt.lo", format = "$in0 `,` $in1 attr-dict `:` `(` type($in0) `,` type($in1) `)` `->` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+pub struct MbcntLoOp<'a> {
+    #[slot(in0_ty)]
+    pub in0: ValueId,
+    #[slot(in1_ty)]
+    pub in1: ValueId,
+    pub arg_attrs: Option<Attribute<'a>>,
+    pub res_attrs: Option<Attribute<'a>>,
+    #[dtype(is = i32)]
+    pub in0_ty: Type<'a>,
+    #[dtype(is = i32)]
+    pub in1_ty: Type<'a>,
+    #[dtype(is = i32)]
+    pub res: Type<'a>,
+}

@@ -1,0 +1,45 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+///
+/// Represents a Wasm function definition.
+///
+/// In Wasm function, locals and function arguments are interchangeable.
+/// They are for instance both accessed using `local.get` instruction.
+///
+/// On the other hand, a function type is defined as a pair of tuples of Wasm value types.
+/// To model this, the wasm.func operation has:
+///
+/// - A function type that represents the corresponding Wasm type (tuples of value types)
+///
+/// - Arguments of the entry block of type `!wasm<local T>`, with T the corresponding type
+///  in the function type.
+///
+/// By default, `wasmssa.func` have nested visibility. Functions exported by the module
+/// are marked with the exported attribute. This gives them public visibility.
+///
+///  Example:
+///
+/// ```mlir
+///  // Internal function with no arguments that returns a float32
+///  wasmssa.func @my_f32_func() -> f32
+///
+///  // Exported function with no arguments that returns a float32
+///  wasmssa.func exported @my_f32_func() -> f32
+///
+///  // A function that takes a local ref argument
+///  wasmssa.func @i64_wrap(%a: !wasmssa<local ref to i64>) -> i32
+/// ```
+///
+/// Generic form only (custom C++ syntax).
+#[mlir::op("wasmssa.func", traits(AffineScope, AutomaticAllocationScope, IsIsolatedFromAbove))]
+pub struct FuncOp<'a> {
+    #[attr(symbol)]
+    pub sym_name: Attribute<'a>,
+    #[attr(name = "functionType")]
+    pub function_type: Attribute<'a>,
+    pub arg_attrs: Option<Attribute<'a>>,
+    pub res_attrs: Option<Attribute<'a>>,
+    pub exported: bool,
+    pub body: RegionId,
+}

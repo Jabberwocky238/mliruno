@@ -1,0 +1,21 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `rocdl.cvt.scale.pk16.f32.fp6`: Scales 16 fp6 and converts them to 16 f32.
+///
+/// Available on gfx1250+.
+#[mlir::op("rocdl.cvt.scale.pk16.f32.fp6", format = "attr-dict $src `,` $scale `[` $scaleSel `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+pub struct CvtPkScalePk16F32Fp6Op<'a> {
+    #[slot(src_ty)]
+    pub src: ValueId,
+    #[slot(scale_ty)]
+    pub scale: ValueId,
+    #[attr(name = "scaleSel", int = "i32")]
+    pub scale_sel: Attribute<'a>,
+    #[dtype(is = "vector<3xi32>")]
+    pub src_ty: Type<'a>,
+    #[dtype(is = i32)]
+    pub scale_ty: Type<'a>,
+    #[dtype(is = "vector<16xf32>")]
+    pub res: Type<'a>,
+}

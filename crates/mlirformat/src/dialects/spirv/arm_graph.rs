@@ -1,0 +1,44 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `spirv.ARM.Graph`: Declare or define a SPIR-V graph
+///
+/// This op declares or defines a SPIR-V graph using one region, which
+/// contains one or more blocks.
+///
+/// This op is not allowed to implicitly capture global values, and all external
+/// references must use function arguments or symbol references. This op itself
+/// defines a symbol that is unique in the enclosing module op.
+///
+/// Note that this op does not have a 1:1 mapping to the SPIR-V ops representing
+/// a graph. Indeed during serialization a single GraphARMOp is serialized into
+/// several different SPIR-V ops: OpGraphARM, OpGraphInputARM and OpGraphEndARM.
+/// There are as many occurences of OpGraphInputARM ops as many inputs in the
+/// graph. Deserialization maps that set of operations into a single GraphARMOp.
+///
+/// This op itself takes no operands and generates no results. Its region
+/// can take zero or more arguments and return one or more values.
+///
+/// ```text
+/// spv-graph-arm-op ::= `spirv.ARM.Graph` function-signature
+///                     region
+/// ```
+///
+/// #### Example:
+///
+/// ```mlir
+/// spirv.ARM.Graph @graph(%arg0: !spirv.arm.tensor<14x19xi16>) -> !spirv.arm.tensor<14x19xi16> {
+///     spirv.ARM.GraphOutputs %arg0 : !spirv.arm.tensor<14x19xi16>
+/// }
+/// ```
+///
+/// Generic form only (custom C++ syntax).
+#[mlir::op("spirv.ARM.Graph", traits(AutomaticAllocationScope, IsIsolatedFromAbove))]
+pub struct GraphARMOp<'a> {
+    pub function_type: Attribute<'a>,
+    pub arg_attrs: Option<Attribute<'a>>,
+    pub res_attrs: Option<Attribute<'a>>,
+    pub entry_point: Option<Attribute<'a>>,
+    pub sym_name: Attribute<'a>,
+    pub body: RegionId,
+}

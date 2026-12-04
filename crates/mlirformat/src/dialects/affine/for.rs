@@ -1,0 +1,133 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+#[mlir::op("affine.for", custom, results(results), traits(AttrSizedOperandSegments, AutomaticAllocationScope, ConditionallySpeculatable, HasRecursiveMemoryEffects, SingleBlock, SingleBlockImplicitTerminator = crate::dialects::affine::AffineYieldOp))]
+pub struct For<'a> {
+    #[slot(lower_bound_operands_ty, name = "lowerBoundOperands")]
+    pub lower_bound_operands: Vec<ValueId>,
+    #[slot(upper_bound_operands_ty, name = "upperBoundOperands")]
+    pub upper_bound_operands: Vec<ValueId>,
+    #[slot(results)]
+    pub inits: Vec<ValueId>,
+    #[attr(name = "lowerBoundMap")]
+    pub lower_bound_map: Attribute<'a>,
+    #[attr(name = "upperBoundMap")]
+    pub upper_bound_map: Attribute<'a>,
+    pub step: Attribute<'a>,
+    pub region: RegionId,
+    #[dtype(name = "lowerBoundOperands_ty", is = index)]
+    pub lower_bound_operands_ty: Type<'a>,
+    #[dtype(name = "upperBoundOperands_ty", is = index)]
+    pub upper_bound_operands_ty: Type<'a>,
+    pub results: Vec<Type<'a>>,
+}
+
+impl For<'_> {
+    pub(super) fn step_of(&self) -> Option<i64> {
+        match &self.step {
+            Attribute::Int { lit, .. } => lit.parse().ok(),
+            _ => None,
+        }
+    }
+}
+
+impl Print for For<'_> {
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        let bounds = {
+            let alias = |n: &str| p.alias(n).map(String::from);
+            let lo = bound::write(p, &self.lower_bound_map, &self.lower_bound_operands, "max", &alias);
+            let hi = bound::write(p, &self.upper_bound_map, &self.upper_bound_operands, "min", &alias);
+            lo.zip(hi)
+        };
+        let args = p.blocks_of(self.region).first().map(|b| p.args_of(*b));
+        let shaped = args.filter(|a| a.len() == 1 + self.inits.len() && self.results.len() == self.inits.len());
+        let (Some((lo, hi)), Some(args), Some(step)) = (bounds, shaped, self.step_of()) else {
+            return self.print_generic(p);
+        };
+        p.op_name(Self::spec().name)?;
+        p.write_char(' ')?;
+        p.value(args[0].value)?;
+        p.loc(&args[0].loc)?;
+        p.write_str(" = ")?;
+        bound::put(p, &lo)?;
+        p.write_str(" to ")?;
+        bound::put(p, &hi)?;
+        if step != 1 {
+            write!(p, " step {step}")?;
+        }
+        if !self.inits.is_empty() {
+            p.write_str(" iter_args(")?;
+            for (i, (a, v)) in args[1..].iter().zip(&self.inits).enumerate() {
+                if i > 0 {
+                    p.write_str(", ")?;
+                }
+                p.value(a.value)?;
+                p.write_str(" = ")?;
+                p.value(*v)?;
+            }
+            write!(p, ") -> ({})", Sep(&self.results, ", "))?;
+        }
+        p.write_char(' ')?;
+        p.region_body(self.region, "affine.yield")?;
+        p.attr_dict("", &self.attrs, &[])?;
+        p.loc(&self.loc)
+    }
+}
+
+impl Parse for For<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        let iv = String::from(p.sigil('%')?);
+        let iv_loc = p.opt_loc()?.map(|l| Str::Owned(String::from(&*l)));
+        p.expect("=")?;
+        let (lower_bound_map, lower_bound_operands) = read_bound(p, "max")?;
+        p.expect_lit("to")?;
+        let (upper_bound_map, upper_bound_operands) = read_bound(p, "min")?;
+        let step = match p.eat_kw("step") {
+            true => {
+                let n = p.attr()?.int().or_else(|e| p.err(e.0))?;
+                if n <= 0 {
+                    return p.err("affine.for: expected step to be representable as a positive signed integer");
+                }
+                Attribute::Int { lit: Str::Owned(format!("{n}")), ty: Some(Type::Index) }
+            }
+            false => Attribute::Int { lit: Str::Borrowed("1"), ty: Some(Type::Index) },
+        };
+        let (mut names, mut inits) = (Vec::new(), Vec::new());
+        if p.eat_kw("iter_args") {
+            p.expect("(")?;
+            while !p.eat(")") {
+                names.push(String::from(p.sigil('%')?));
+                p.expect("=")?;
+                inits.push(p.value()?);
+                p.eat(",");
+            }
+        }
+        let results = match p.eat("->") {
+            true => p.results_ty()?,
+            false => Vec::new(),
+        };
+        let region = p.region()?;
+        let attrs = p.opt_dict()?;
+        p.close_region(region, "affine.yield");
+        let mut args = alloc::vec![p.new_arg(iv, Type::Index, iv_loc)];
+        for (name, ty) in names.into_iter().zip(&results) {
+            args.push(p.new_arg(name, ty.clone(), None));
+        }
+        p.set_entry_args(region, args);
+        let op = For {
+            lower_bound_operands,
+            upper_bound_operands,
+            inits,
+            lower_bound_map,
+            upper_bound_map,
+            step,
+            region,
+            lower_bound_operands_ty: Type::Index,
+            upper_bound_operands_ty: Type::Index,
+            results,
+            attrs,
+            loc: p.opt_loc()?,
+        };
+        Self::owned(op, p)
+    }
+}

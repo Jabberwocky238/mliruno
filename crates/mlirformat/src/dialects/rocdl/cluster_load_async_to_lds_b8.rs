@@ -1,0 +1,34 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+///
+/// Broadcasts memory load of 8 bits of data for a cluster of workgroups.
+///
+/// Available on gfx1250+.
+///
+/// Example:
+/// ```mlir
+/// // Cluster broadcast 8-bit load to LDS.
+/// rocdl.cluster.load.async.to.lds.b8 %src, %dst, 0, 0, %mask : !llvm.ptr<1>, !llvm.ptr<3>
+/// ```
+#[mlir::op("rocdl.cluster.load.async.to.lds.b8", format = "$globalPtr `,` $ldsPtr `,` $offset `,` custom<CachePolicy>($cpol) `,` $mask attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))", effects(read(operand = 0), write(operand = 1)))]
+pub struct ClusterLoadAsyncToLDSB8Op<'a> {
+    #[slot(global_ptr_ty, name = "globalPtr")]
+    pub global_ptr: ValueId,
+    #[slot(lds_ptr_ty, name = "ldsPtr")]
+    pub lds_ptr: ValueId,
+    #[slot(mask_ty)]
+    pub mask: ValueId,
+    #[attr(int = "i32")]
+    pub offset: Attribute<'a>,
+    pub cpol: Option<Attribute<'a>>,
+    pub alias_scopes: Option<Attribute<'a>>,
+    pub noalias_scopes: Option<Attribute<'a>>,
+    pub tbaa: Option<Attribute<'a>>,
+    #[dtype(is = "!llvm.ptr<1>", strip = "llvm.ptr")]
+    pub global_ptr_ty: Type<'a>,
+    #[dtype(is = "!llvm.ptr<3>", strip = "llvm.ptr")]
+    pub lds_ptr_ty: Type<'a>,
+    #[dtype(is = i32)]
+    pub mask_ty: Type<'a>,
+}

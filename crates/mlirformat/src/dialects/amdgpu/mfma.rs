@@ -1,0 +1,74 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `amdgpu.mfma`: MLIR wrapper for CDNA mfma instructions
+///
+/// The `amdgpu.mfma` op is an MLIR wrapper around intrinsics
+/// for various `mfma` instructions in the CDNA architecture, which perform
+/// multiple outer products in order to allow fast matrix multiplication.
+///
+/// The wrapper will select an appropriate `mfma` instruction, if one is available,
+/// based on the provided `m`, `k`, `n`, and `nBlks` attributes, along with the
+/// types of the source and destination arguments.
+///
+/// For information on the layouts of the input and output matrices (which are stored
+/// in `sourceA`, `sourceB`, `destC`, and `destD`), see the CDNA ISA documentation.
+///
+/// The `cbsz`, `abid`, and `blgp` parameters control how the lanes of the wave
+/// are permuted when matrix data is being loaded: `blgp` can be any number of
+/// fixed permutations, `cbsz` specifies the log_2 of the number of chunks the lanes
+/// holding sourceA are split into, and `abid` selects one of those chunks.
+///
+/// Note, this wrapper allows specifying `vector<4Kxi8>` arguments to MFMA
+/// intrinsics that take an integer type of width `4K`. For example,
+/// one can provide a vector<4xi8> as an argument to an MFMA instruction that
+/// logically takes 4 i8s but whose intrinsics are specified to take an i32.
+/// In these cases, the bytes in the vector will be concatenated in little-endian
+/// order (that is, v[0] will go to arg[7:0], v[1] to arg[15:8] and so on).
+///
+/// The negateA, negateB, and negateC flags are only supported for double-precision
+/// operations on gfx94x.
+///
+/// Example:
+/// ```mlir
+///   %0 = amdgpu.mfma 16x16x16 %matA * %matB + %matC
+///     : vector<4xf16>, vector<4xf16>, vector<4xf32>
+///
+///   %1 = amdgpu.mfma 32x32x1 %matD * %matE + %matF
+///     { abid = 1 : i32, cbsz = 1 : i32, blocks = 2 : i32 }
+///     blgp = bcast_second_32 : f32, f32, vector<32xf32>
+/// ```
+#[mlir::op("amdgpu.mfma", format = "custom<MNKDimensionList>($m, $n, $k) $sourceA `*` $sourceB `+` $destC attr-dict `blgp` `=` $blgp `:` type($sourceA) `,` type($sourceB) `,` type($destC)", results(dest_d), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+pub struct MFMAOp<'a> {
+    #[slot(source_a_ty, name = "sourceA")]
+    pub source_a: ValueId,
+    #[slot(source_b_ty, name = "sourceB")]
+    pub source_b: ValueId,
+    #[slot(dest_d, name = "destC")]
+    pub dest_c: ValueId,
+    #[attr(int = "i32")]
+    pub m: Attribute<'a>,
+    #[attr(int = "i32")]
+    pub n: Attribute<'a>,
+    #[attr(int = "i32")]
+    pub k: Attribute<'a>,
+    #[attr(int = "i32", default = "1")]
+    pub blocks: Option<Attribute<'a>>,
+    #[attr(int = "i32", default = "0")]
+    pub cbsz: Option<Attribute<'a>>,
+    #[attr(int = "i32", default = "0")]
+    pub abid: Option<Attribute<'a>>,
+    #[attr(dialect = "rocdl<mfma_perm_b", default = "none")]
+    pub blgp: Option<Attribute<'a>>,
+    #[attr(name = "reducePrecision")]
+    pub reduce_precision: bool,
+    #[attr(name = "negateA")]
+    pub negate_a: bool,
+    #[attr(name = "negateB")]
+    pub negate_b: bool,
+    #[attr(name = "negateC")]
+    pub negate_c: bool,
+    pub source_a_ty: Type<'a>,
+    pub source_b_ty: Type<'a>,
+    pub dest_d: Type<'a>,
+}

@@ -1,0 +1,38 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `spirv.SMulExtended`: Result is the full value of the signed integer multiplication of Operand     1 and Operand 2.
+///
+/// Result Type must be from OpTypeStruct.  The struct must have two
+/// members, and the two members must be the same type.  The member type
+/// must be a scalar or vector of integer type.
+///
+/// Operand 1 and Operand 2 must have the same type as the members of Result
+/// Type. These are consumed as signed integers.
+///
+/// Results are computed per component.
+///
+/// Member 0 of the result gets the low-order bits of the multiplication.
+///
+/// Member 1 of the result gets the high-order bits of the multiplication.
+///
+/// <!-- End of AutoGen section -->
+///
+/// #### Example:
+///
+/// ```mlir
+/// %2 = spirv.SMulExtended %0, %1 : !spirv.struct<(i32, i32)>
+/// %2 = spirv.SMulExtended %0, %1 : !spirv.struct<(vector<2xi32>, vector<2xi32>)>
+/// ```
+///
+/// Generic form only (custom C++ syntax).
+#[mlir::op("spirv.SMulExtended", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative), effects())]
+pub struct SMulExtendedOp<'a> {
+    #[slot(operand1_ty)]
+    pub operand1: ValueId,
+    #[slot(operand2_ty)]
+    pub operand2: ValueId,
+    pub operand1_ty: Type<'a>,
+    pub operand2_ty: Type<'a>,
+    pub result: Type<'a>,
+}

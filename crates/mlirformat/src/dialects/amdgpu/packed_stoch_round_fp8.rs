@@ -1,0 +1,32 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `amdgpu.packed_stoch_round_fp8`: Round float stochiastically into a packed vector of 8-bit floats
+///
+/// Round the input `source`, adding in `stochiasticParam`, and place it into
+/// the `storeIndex`th element of `res`.
+///
+/// If `existing` is passed in, elements of `res` other than the one at `storeIndex`
+/// are copied from `existing`.
+///
+/// The reason for this odd signature is that AMD GPUs cannot easily work with
+/// sub-registers, and so the conversion intrinsics (which are currently the
+/// only way to work with 8-bit float types) take packed vectors of 4 8-bit
+/// values.
+#[mlir::op("amdgpu.packed_stoch_round_fp8", format = "attr-dict $source `+` $stochiasticParam `into` ($existing^):(`undef`)? `[` $storeIndex `]` `:` type($source) `to` type($res) (`into` type($existing)^)?", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+pub struct PackedStochRoundFp8Op<'a> {
+    #[slot(source_ty)]
+    pub source: ValueId,
+    #[slot(stochiastic_param_ty, name = "stochiasticParam")]
+    pub stochiastic_param: ValueId,
+    #[slot(existing_ty)]
+    pub existing: Vec<ValueId>,
+    #[attr(name = "storeIndex", int = "i32")]
+    pub store_index: Attribute<'a>,
+    #[dtype(is = f32)]
+    pub source_ty: Type<'a>,
+    #[dtype(is = i32)]
+    pub stochiastic_param_ty: Type<'a>,
+    pub existing_ty: Vec<Type<'a>>,
+    pub res: Type<'a>,
+}

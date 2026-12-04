@@ -1,0 +1,46 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `ptr.ptr_diff`: Pointer difference operation
+///
+/// The `ptr_diff` operation computes the difference between two pointers,
+/// returning an integer or index value representing the number of bytes
+/// between them.
+///
+/// The operation supports both scalar and shaped types with value semantics:
+/// - When both operands are scalar: produces a single difference value
+/// - When both are shaped: performs element-wise subtraction,
+///   shapes must be the same
+///
+/// The operation also supports the following flags:
+/// - `none`: No flags are set.
+/// - `nuw`: No Unsigned Wrap, if the subtraction causes an unsigned overflow
+///   (that is: the result would be negative), the result is a poison value.
+/// - `nsw`: No Signed Wrap, if the subtraction causes a signed overflow, the
+///   result is a poison value.
+///
+/// NOTE: The pointer difference is calculated using an integer type specified
+/// by the data layout. The final result will be sign-extended or truncated to
+/// fit the result type as necessary.
+///
+/// Example:
+///
+/// ```mlir
+/// // Scalar pointers
+/// %diff = ptr.ptr_diff %p1, %p2 : !ptr.ptr<#ptr.generic_space> -> i64
+///
+/// // Shaped pointers
+/// %diffs = ptr.ptr_diff nsw %ptrs1, %ptrs2 :
+///   vector<4x!ptr.ptr<#ptr.generic_space>> -> vector<4xi64>
+/// ```
+#[mlir::op("ptr.ptr_diff", format = "($flags^)? $lhs `,` $rhs attr-dict `:` type($lhs) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultShape), effects())]
+pub struct PtrDiffOp<'a> {
+    #[slot(lhs_ty)]
+    pub lhs: ValueId,
+    #[slot(lhs_ty)]
+    pub rhs: ValueId,
+    #[attr(int = "i8", default = "0", bits = "/|/none=0;nuw=1;nsw=2")]
+    pub flags: Option<Attribute<'a>>,
+    pub lhs_ty: Type<'a>,
+    pub result: Type<'a>,
+}

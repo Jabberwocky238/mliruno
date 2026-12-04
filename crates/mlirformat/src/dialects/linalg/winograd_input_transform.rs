@@ -1,0 +1,32 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `linalg.winograd_input_transform`: Winograd input transform operator
+///
+/// Winograd Conv2D algorithm will convert linalg Conv2D operator into batched
+/// matrix multiply. Before the matrix multiply, it will convert filter and
+/// input into a format suitable for batched matrix multiply. After the matrix
+/// multiply, it will convert output to the final result tensor.
+///
+/// The algorithm F(m x m, r x r) is
+///
+/// Y = A^T x [(G x g x G^T) @ (B^T x d x B)] x A
+///
+/// The size of output Y is m x m. The size of filter g is r x r. The size of
+/// input d is (m + r - 1) x (m + r - 1). A^T, A, G^T, G, B^T, and B are
+/// transformation matrices.
+///
+/// This operator is defined to represent the high level concept of input
+/// transformation (B^T x d x B) in the Winograd Conv2D algorithm.
+#[mlir::op("linalg.winograd_input_transform", format = "attr-dict `fmr` `(` $fmr `)` `ins` `(` $input `:` type($input) `)` `outs` `(` $output `:` type($output) `)` `->` type($result)", results(result))]
+pub struct WinogradInputTransformOp<'a> {
+    #[slot(input_ty)]
+    pub input: ValueId,
+    #[slot(output_ty)]
+    pub output: ValueId,
+    #[attr(int = "i32")]
+    pub fmr: WinogradConv2DFmr,
+    pub input_ty: Type<'a>,
+    pub output_ty: Type<'a>,
+    pub result: Type<'a>,
+}

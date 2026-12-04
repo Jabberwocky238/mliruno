@@ -1,0 +1,27 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+///
+/// Returns the number of thread blocks in the cluster along
+/// the x, y, or z `dimension`.
+///
+/// Example:
+///
+/// ```mlir
+/// %cDimBlocksX = gpu.cluster_dim_blocks x
+/// ```
+///
+/// If `upper_bound` is set, then executing (a lowering of) this operation in an
+/// environment where the thread blocks per cluster  is greater than `upper_bound`
+/// causes undefined behavior.
+///
+/// There is an implicit upper bound of `kMaxClusterDim` (currently 8).
+#[mlir::op("gpu.cluster_dim_blocks", format = "$dimension (`upper_bound` $upper_bound^)? attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+pub struct ClusterDimBlocksOp<'a> {
+    #[attr(dialect = "gpu<dim")]
+    pub dimension: Attribute<'a>,
+    #[attr(int = "index")]
+    pub upper_bound: Option<Attribute<'a>>,
+    #[dtype(is = index)]
+    pub result: Type<'a>,
+}

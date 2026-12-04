@@ -1,0 +1,120 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+// ---- from linalg_ops.rs ----
+
+#[mlir::op("linalg.generic", custom, results(result_tensors), traits(AttrSizedOperandSegments, ConditionallySpeculatable, HasRecursiveMemoryEffects, LinalgOp, SingleBlock, SingleBlockImplicitTerminator = Yield), effects(custom))]
+pub struct Generic<'a> {
+    #[slot(inputs_ty)]
+    pub inputs: Vec<ValueId>,
+    #[slot(outputs_ty)]
+    pub outputs: Vec<ValueId>,
+    pub indexing_maps: Attribute<'a>,
+    pub iterator_types: Attribute<'a>,
+    pub doc: Option<Attribute<'a>>,
+    pub library_call: Option<Attribute<'a>>,
+    pub region: RegionId,
+    pub inputs_ty: Vec<Type<'a>>,
+    pub outputs_ty: Vec<Type<'a>>,
+    pub result_tensors: Vec<Type<'a>>,
+}
+
+impl<'a> Generic<'a> {
+    pub(super) fn iterator_names(types: &Attribute<'_>) -> Option<Vec<String>> {
+        let Attribute::Array(xs) = types else { return None };
+        xs.iter()
+            .map(|x| match x {
+                Attribute::Extended { ext, .. } if let Extended { name, body: Some(b), .. } = &**ext && name == "linalg.iterator_type" => {
+                    b.strip_prefix('<').and_then(|b| b.strip_suffix('>')).map(String::from)
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    pub(super) fn iterator_types(names: &Attribute<'a>) -> Option<Attribute<'a>> {
+        let Attribute::Array(xs) = names else { return None };
+        let types = xs.iter().map(|x| match x {
+            Attribute::Str { lit, ty: None } => Some(Attribute::Extended { ext: alloc::boxed::Box::new(Extended { name: Str::Borrowed("linalg.iterator_type"), body: Some(Str::Owned(alloc::format!("<{lit}>"))), params: Vec::new() }), ty: None }),
+            _ => None,
+        });
+        types.collect::<Option<_>>().map(Attribute::Array)
+    }
+
+    pub(super) fn operands(p: &mut Parser<'a, '_>) -> R<(Vec<ValueId>, Vec<Type<'a>>)> {
+        p.expect("(")?;
+        let mut values = alloc::vec![p.value()?];
+        while p.eat(",") {
+            values.push(p.value()?);
+        }
+        p.expect(":")?;
+        let types = p.list(")", |p| p.ty())?;
+        Ok((values, types))
+    }
+}
+
+impl Print for Generic<'_> {
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        let Some(names) = Self::iterator_names(&self.iterator_types) else { return self.print_generic(p) };
+        p.op_name(Self::spec().name)?;
+        p.write_str(" {")?;
+        if let Some(d) = &self.doc {
+            write!(p, "doc = {d}, ")?;
+        }
+        write!(p, "indexing_maps = {}, iterator_types = [", self.indexing_maps)?;
+        for (i, n) in names.iter().enumerate() {
+            write!(p, "{}\"{n}\"", if i > 0 { ", " } else { "" })?;
+        }
+        p.write_char(']')?;
+        if let Some(l) = &self.library_call {
+            write!(p, ", library_call = {l}")?;
+        }
+        p.write_char('}')?;
+        if !self.inputs.is_empty() {
+            operands(p, "ins", &self.inputs, &self.inputs_ty)?;
+        }
+        if !self.outputs.is_empty() {
+            operands(p, "outs", &self.outputs, &self.outputs_ty)?;
+        }
+        p.attr_dict("attrs =  ", &self.attrs, &[])?;
+        if !p.region_empty(self.region) {
+            p.write_char(' ')?;
+            p.region(self.region, true)?;
+        }
+        match &self.result_tensors[..] {
+            [] => {}
+            [t] => write!(p, " -> {t}")?,
+            ts => write!(p, " -> ({})", Sep(ts, ", "))?,
+        }
+        p.loc(&self.loc)
+    }
+}
+
+impl Parse for Generic<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        let (mut indexing_maps, mut iterator_types, mut doc, mut library_call, mut attrs) = (None, None, None, None, Vec::new());
+        for a in p.dict_or_alias()? {
+            match (&*a.name, a.value) {
+                ("indexing_maps", Some(v)) => indexing_maps = Some(v),
+                ("iterator_types", Some(v)) => iterator_types = Generic::iterator_types(&v),
+                ("doc", Some(v)) => doc = Some(v),
+                ("library_call", Some(v)) => library_call = Some(v),
+                (name, value) => attrs.push(NamedAttr { name: Str::Owned(String::from(name)), value }),
+            }
+        }
+        let (Some(indexing_maps), Some(iterator_types)) = (indexing_maps, iterator_types) else {
+            return p.err("linalg.generic: indexing_maps and iterator_types (strings)");
+        };
+        attrs.extend(p.opt_dict()?);
+        let (inputs, inputs_ty) = if p.eat_kw("ins") { Generic::operands(p)? } else { (Vec::new(), Vec::new()) };
+        let (outputs, outputs_ty) = if p.eat_kw("outs") { Generic::operands(p)? } else { (Vec::new(), Vec::new()) };
+        if p.eat_kw("attrs") {
+            p.expect("=")?;
+            attrs.extend(p.opt_dict()?);
+        }
+        let region = p.region()?;
+        let result_tensors = if p.eat("->") { p.results_ty()? } else { Vec::new() };
+        let op = Generic { inputs, outputs, indexing_maps, iterator_types, doc, library_call, region, inputs_ty, outputs_ty, result_tensors, attrs, loc: p.opt_loc()? };
+        Self::owned(op, p)
+    }
+}

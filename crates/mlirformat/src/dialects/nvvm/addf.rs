@@ -1,0 +1,35 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+// The nvvm ops of a custom form of MLIR's C++ (`NVVMDialect.cpp`): the matrix multiply-accumulate
+// ops, their operands in fragments `A[..] B[..] C[..]` and the PTX types of the multiplicands
+// left out where the operand types tell them
+
+
+// ---- from nvvm.gen.rs ----
+
+/// `nvvm.addf`: Performs floating point addition of the given arguments `lhs` and `rhs`
+///
+/// The `nvvm.addf` operation performs floating point addition of two floating
+/// point operands of the same type.
+///
+/// The rounding mode is specified by the `rnd` attribute, saturation mode by
+/// the `sat` attribute, and flush-to-zero by the `ftz` attribute.
+///
+/// For more information, see PTX ISA:
+/// - [floating point addition](https://docs.nvidia.com/cuda/parallel-thread-execution/#floating-point-instructions-add)
+/// - [half-precision floating point addition](https://docs.nvidia.com/cuda/parallel-thread-execution/#half-precision-floating-point-instructions-add)
+#[mlir::op("nvvm.addf", format = "$lhs `,` $rhs attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative, SameOperandsAndResultType), effects())]
+pub struct AddFOp<'a> {
+    #[slot(res)]
+    pub lhs: ValueId,
+    #[slot(res)]
+    pub rhs: ValueId,
+    #[attr(dialect = "nvvm.fp_rnd_mode", default = "<none>")]
+    pub rnd: Option<Attribute<'a>>,
+    #[attr(dialect = "nvvm.sat_mode", default = "<none>")]
+    pub sat: Option<Attribute<'a>>,
+    #[attr(default = "false")]
+    pub ftz: Option<Attribute<'a>>,
+    pub res: Type<'a>,
+}

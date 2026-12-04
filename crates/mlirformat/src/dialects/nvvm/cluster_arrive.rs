@@ -1,0 +1,16 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `nvvm.cluster.arrive`: Cluster Barrier Arrive Op
+///
+/// The `cluster.arrive` can be used by the threads within the cluster for synchronization and
+/// communication. The `cluster.arrive` instruction marks the warps' arrival at the barrier
+/// without causing the executing thread to wait for other participating threads.
+///
+/// The `aligned` attribute, when provided, generates the .aligned version of the PTX instruction.
+///
+/// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#parallel-synchronization-and-communication-instructions-barrier-cluster)
+#[mlir::op("nvvm.cluster.arrive", format = "attr-dict")]
+pub struct ClusterArriveOp<'a> {
+    pub aligned: bool,
+}

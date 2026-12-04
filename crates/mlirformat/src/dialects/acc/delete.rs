@@ -1,0 +1,55 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `acc.delete`: Represents acc delete semantics - reverse of create.
+///
+/// - `accVar`: The acc variable. This is the link from the data-entry
+/// operation used.
+/// - `bounds`: Used when copying just slice of array or array's bounds are not
+/// encoded in type. They are in rank order where rank 0 is inner-most dimension.
+/// - `asyncOperands` and `asyncOperandsDeviceType`:
+/// pair-wise lists of the async clause values associated with device_type's.
+/// - `asyncOnly`: a list of device_type's for which async clause
+/// does not specify a value (default is acc_async_noval - OpenACC 3.3 2.16.1).
+/// - `dataClause`: Keeps track of the data clause the user used. This is because
+/// the acc operations are decomposed. So a 'copy' clause is decomposed to both
+/// `acc.copyin` and `acc.copyout` operations, but both have dataClause that
+/// specifies `acc_copy` in this field.
+/// - `structured`: Flag to note whether this is associated with structured region
+/// (parallel, kernels, data) or unstructured (enter data, exit data). This is
+/// important due to spec specifically calling out structured and dynamic reference
+/// counters (2.6.7).
+/// - `implicit`: Whether this is an implicitly generated operation, such as copies
+/// done to satisfy "Variables with Implicitly Determined Data Attributes" in 2.6.2.
+/// - `modifiers`: Keeps track of the data clause modifiers (eg zero, always, etc)
+/// - `name`: Holds the name of variable as specified in user clause (including bounds).
+///
+/// The async values attached to the data exit operation imply that the data
+/// action applies to all device types specified by the device_type clauses
+/// using the activity queues on these devices as defined by the async values.
+#[mlir::op("acc.delete", format = "custom<AccVar>($accVar, type($accVar)) (`bounds` `(` $bounds^ `)` )? (`async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly)^)? attr-dict", traits(AttrSizedOperandSegments), effects(custom))]
+pub struct DeleteOp<'a> {
+    #[slot(acc_var_ty, name = "accVar")]
+    pub acc_var: ValueId,
+    #[slot(bounds_ty)]
+    pub bounds: Vec<ValueId>,
+    #[slot(async_operands_ty, name = "asyncOperands")]
+    pub async_operands: Vec<ValueId>,
+    #[attr(name = "asyncOperandsDeviceType")]
+    pub async_operands_device_type: Option<Attribute<'a>>,
+    #[attr(name = "asyncOnly")]
+    pub async_only: Option<Attribute<'a>>,
+    #[attr(name = "dataClause", dialect = "acc<data_clause", default = "acc_delete")]
+    pub data_clause: Option<Attribute<'a>>,
+    #[attr(default = "true")]
+    pub structured: Option<Attribute<'a>>,
+    #[attr(default = "false")]
+    pub implicit: Option<Attribute<'a>>,
+    #[attr(dialect = "acc<data_clause_modifier", default = "none")]
+    pub modifiers: Option<Attribute<'a>>,
+    pub name: Option<Attribute<'a>>,
+    pub acc_var_ty: Type<'a>,
+    #[dtype(is = "!acc.data_bounds_ty")]
+    pub bounds_ty: Type<'a>,
+    pub async_operands_ty: Vec<Type<'a>>,
+}

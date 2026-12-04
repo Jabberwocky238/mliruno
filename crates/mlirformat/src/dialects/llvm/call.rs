@@ -1,0 +1,101 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `llvm.call`: Call to an LLVM function.
+///
+/// In LLVM IR, functions may return either 0 or 1 value. LLVM IR dialect
+/// implements this behavior by providing a variadic `call` operation for 0- and
+/// 1-result functions. Even though MLIR supports multi-result functions, LLVM
+/// IR dialect disallows them.
+///
+/// The `call` instruction supports both direct and indirect calls. Direct calls
+/// start with a function name (`@`-prefixed) and indirect calls start with an
+/// SSA value (`%`-prefixed). The direct callee, if present, is stored as a
+/// function attribute `callee`. For indirect calls, the callee is of `!llvm.ptr` type
+/// and is stored as the first value in `callee_operands`. If and only if the
+/// callee is a variadic function, the `var_callee_type` attribute must carry
+/// the variadic LLVM function type. The trailing type list contains the
+/// optional indirect callee type and the MLIR function type, which differs from
+/// the LLVM function type that uses an explicit void type to model functions
+/// that do not return a value.
+///
+/// If this operatin has the `no_inline` attribute, then this specific function call
+/// will never be inlined. The opposite behavior will occur if the call has `always_inline`
+/// attribute. The `inline_hint` attribute indicates that it is desirable to inline
+/// this function call.
+///
+/// Examples:
+///
+/// ```mlir
+/// // Direct call without arguments and with one result.
+/// %0 = llvm.call @foo() : () -> (f32)
+///
+/// // Direct call with arguments and without a result.
+/// llvm.call @bar(%0) : (f32) -> ()
+///
+/// // Indirect call with an argument and without a result.
+/// %1 = llvm.mlir.addressof @foo : !llvm.ptr
+/// llvm.call %1(%0) : !llvm.ptr, (f32) -> ()
+///
+/// // Direct variadic call.
+/// llvm.call @printf(%0, %1) vararg(!llvm.func<i32 (ptr, ...)>) : (!llvm.ptr, i32) -> i32
+///
+/// // Indirect variadic call
+/// llvm.call %1(%0) vararg(!llvm.func<void (...)>) : !llvm.ptr, (i32) -> ()
+/// ```
+///
+/// Generic form only (custom C++ syntax).
+#[mlir::op("llvm.call", results(result), traits(AttrSizedOperandSegments))]
+pub struct CallOp<'a> {
+    #[slot(callee_operands_ty)]
+    pub callee_operands: Vec<ValueId>,
+    #[slot(op_bundle_operands_ty, groups = "op_bundle_sizes")]
+    pub op_bundle_operands: Vec<ValueId>,
+    pub var_callee_type: Option<Attribute<'a>>,
+    pub callee: Option<Attribute<'a>>,
+    #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
+    pub fastmath_flags: Option<Attribute<'a>>,
+    #[attr(name = "CConv", dialect = "llvm.cconv", default = "<ccc>")]
+    pub c_conv: Option<Attribute<'a>>,
+    #[attr(name = "TailCallKind", dialect = "llvm.tailcallkind", default = "<none>")]
+    pub tail_call_kind: Option<Attribute<'a>>,
+    #[attr(dialect = "llvm.memory_effects")]
+    pub memory_effects: Option<Attribute<'a>>,
+    pub convergent: bool,
+    pub no_unwind: bool,
+    pub will_return: bool,
+    pub noreturn: bool,
+    pub returns_twice: bool,
+    pub hot: bool,
+    pub cold: bool,
+    pub noduplicate: bool,
+    pub no_caller_saved_registers: bool,
+    pub nocallback: bool,
+    pub modular_format: Option<Attribute<'a>>,
+    pub nobuiltins: Option<Attribute<'a>>,
+    #[attr(dense = "i32")]
+    pub allocsize: Option<Attribute<'a>>,
+    pub optsize: bool,
+    pub minsize: bool,
+    pub builtin: bool,
+    pub nobuiltin: bool,
+    pub save_reg_params: bool,
+    pub zero_call_used_regs: Option<Attribute<'a>>,
+    pub trap_func_name: Option<Attribute<'a>>,
+    pub default_func_attrs: Option<Attribute<'a>>,
+    #[attr(dense = "i32")]
+    pub op_bundle_sizes: Attribute<'a>,
+    pub op_bundle_tags: Option<Attribute<'a>>,
+    pub arg_attrs: Option<Attribute<'a>>,
+    pub res_attrs: Option<Attribute<'a>>,
+    pub no_inline: bool,
+    pub always_inline: bool,
+    pub inline_hint: bool,
+    pub access_groups: Option<Attribute<'a>>,
+    pub alias_scopes: Option<Attribute<'a>>,
+    pub noalias_scopes: Option<Attribute<'a>>,
+    pub tbaa: Option<Attribute<'a>>,
+    pub callee_operands_ty: Vec<Type<'a>>,
+    pub op_bundle_operands_ty: Vec<Type<'a>>,
+    pub result: Vec<Type<'a>>,
+}

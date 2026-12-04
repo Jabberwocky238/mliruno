@@ -1,0 +1,37 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+///
+/// Initiates an asynchronous copy of the tensor data from shared::cta
+/// memory to global memory. This Op supports all the store modes specified in
+/// `TMAStoreMode`.
+///
+/// The `l2CacheHint` operand is optional, and it is used to specify cache
+/// eviction policy that may be used during the memory access.
+///
+/// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#data-movement-and-conversion-instructions-cp-async-bulk-tensor)
+#[mlir::op("nvvm.cp.async.bulk.tensor.global.shared.cta", format = "$tmaDescriptor `,` $srcMem `,` `box` `[`$coordinates `]` (`l2_cache_hint` `=` $l2CacheHint^)? (`,` `predicate` `=` $predicate^)? attr-dict `:` type($tmaDescriptor) `,` type($srcMem)", traits(AttrSizedOperandSegments))]
+pub struct CpAsyncBulkTensorSharedCTAToGlobalOp<'a> {
+    #[slot(tma_descriptor_ty, name = "tmaDescriptor")]
+    pub tma_descriptor: ValueId,
+    #[slot(src_mem_ty, name = "srcMem")]
+    pub src_mem: ValueId,
+    #[slot(coordinates_ty)]
+    pub coordinates: Vec<ValueId>,
+    #[slot(l2_cache_hint_ty, name = "l2CacheHint")]
+    pub l2_cache_hint: Vec<ValueId>,
+    #[slot(predicate_ty)]
+    pub predicate: Vec<ValueId>,
+    #[attr(dialect = "nvvm.tma_store_mode", default = "<tile>")]
+    pub mode: Option<Attribute<'a>>,
+    #[dtype(is = "!llvm.ptr", strip = "llvm.ptr")]
+    pub tma_descriptor_ty: Type<'a>,
+    #[dtype(is = "!llvm.ptr<3>", strip = "llvm.ptr")]
+    pub src_mem_ty: Type<'a>,
+    #[dtype(is = i32)]
+    pub coordinates_ty: Type<'a>,
+    #[dtype(is = i64)]
+    pub l2_cache_hint_ty: Type<'a>,
+    #[dtype(is = i1)]
+    pub predicate_ty: Type<'a>,
+}

@@ -1,0 +1,25 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `rocdl.cvt.scalef32.sr.pk32.bf6.f16`: Scale and convert packed f16 to packed bf6 with stochiastic rounding
+///
+/// Convert 32 packed f16 values to packed bf6, dividing by the exponent part of `scale`
+/// before doing so and applying random rounding derived from
+/// `seed`.
+#[mlir::op("rocdl.cvt.scalef32.sr.pk32.bf6.f16", format = "attr-dict $src `,` $seed `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+pub struct CvtScaleF32SrPk32Bf6F16Op<'a> {
+    #[slot(src_ty)]
+    pub src: ValueId,
+    #[slot(seed_ty)]
+    pub seed: ValueId,
+    #[slot(scale_ty)]
+    pub scale: ValueId,
+    #[dtype(is = "vector<32xf16>")]
+    pub src_ty: Type<'a>,
+    #[dtype(is = i32)]
+    pub seed_ty: Type<'a>,
+    #[dtype(is = f32)]
+    pub scale_ty: Type<'a>,
+    #[dtype(is = "vector<6xi32>")]
+    pub res: Type<'a>,
+}

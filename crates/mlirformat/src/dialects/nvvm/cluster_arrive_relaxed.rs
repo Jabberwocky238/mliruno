@@ -1,0 +1,19 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `nvvm.cluster.arrive.relaxed`: Cluster Barrier Relaxed Arrive Op
+///
+/// The `cluster.arrive` can be used by the threads within the cluster for synchronization and
+/// communication. The `cluster.arrive` instruction marks the warps' arrival at the barrier
+/// without causing the executing thread to wait for other participating threads.
+///
+/// The `aligned` attribute, when provided, generates the .aligned version of the PTX instruction.
+/// The .relaxed qualifier on `cluster.arrive` specifies that there are no memory
+/// ordering and visibility guarantees provided for the memory accesses performed prior to
+/// `cluster.arrive`.
+///
+/// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#parallel-synchronization-and-communication-instructions-barrier-cluster)
+#[mlir::op("nvvm.cluster.arrive.relaxed", format = "attr-dict", traits(NVVMRequiresSM = [900]))]
+pub struct ClusterArriveRelaxedOp<'a> {
+    pub aligned: bool,
+}

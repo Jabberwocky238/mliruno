@@ -1,0 +1,31 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+///
+/// Wave Matrix Multiply-Accumulate (WMMA) with modC and reuse controls.
+///
+/// Example:
+/// ```mlir
+/// // WMMA f32 with fp8 inputs and modC/reuse controls.
+/// %r = rocdl.wmma.f32.16x16x64.fp8_fp8 %a, %b, %c, modC = none :
+///   (vector<16xi32>, vector<16xi32>, vector<8xf32>) -> vector<8xf32>
+/// ```
+#[mlir::op("rocdl.wmma.f32.16x16x128.bf8_bf8", format = "$a `,` $b `,` $c `,` `modC` `=` $modC attr-dict `:` functional-type($a $b $c, $res)", results(res))]
+pub struct wmma_f32_16x16x128_bf8_bf8<'a> {
+    #[slot(a_ty)]
+    pub a: ValueId,
+    #[slot(b_ty)]
+    pub b: ValueId,
+    #[slot(c_ty)]
+    pub c: ValueId,
+    #[attr(name = "modC", dialect = "rocdl<wmma_c_modifier", default = "none")]
+    pub mod_c: Option<Attribute<'a>>,
+    #[attr(name = "reuseA", int = "i1", default = "0")]
+    pub reuse_a: Option<Attribute<'a>>,
+    #[attr(name = "reuseB", int = "i1", default = "0")]
+    pub reuse_b: Option<Attribute<'a>>,
+    pub a_ty: Type<'a>,
+    pub b_ty: Type<'a>,
+    pub c_ty: Type<'a>,
+    pub res: Type<'a>,
+}

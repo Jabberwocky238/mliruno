@@ -1,0 +1,83 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `vector.gather`: Gathers elements from memory or ranked tensor into a vector as defined by an     index vector and a mask vector.
+///
+/// The gather operation returns an n-D vector whose elements are either loaded
+/// from a k-D memref or tensor, or taken from an n-D pass-through vector, depending
+/// on the values of an n-D mask vector.
+///
+/// If a mask bit is set, the corresponding result element is taken from `base`
+/// at an index defined by k indices and n-D `index_vec`. Otherwise, the element
+/// is taken from the pass-through vector. As an example, suppose that `base` is
+/// 3-D and the result is 2-D:
+///
+/// ```mlir
+/// func.func @gather_3D_to_2D(
+///     %base: memref<?x10x?xf32>, %ofs_0: index, %ofs_1: index, %ofs_2: index,
+///     %indices: vector<2x3xi32>, %mask: vector<2x3xi1>,
+///     %fall_thru: vector<2x3xf32>) -> vector<2x3xf32> {
+///         %result = vector.gather %base[%ofs_0, %ofs_1, %ofs_2]
+///                                [%indices], %mask, %fall_thru : [...]
+///         return %result : vector<2x3xf32>
+/// }
+/// ```
+///
+/// The indexing semantics are then,
+///
+/// ```text
+/// result[i,j] := if mask[i,j] then base[i0, i1, i2 + indices[i,j]]
+///                else pass_thru[i,j]
+/// ```
+/// The index into `base` only varies in the innermost ((k-1)-th) dimension.
+///
+/// If a mask bit is set and the corresponding index is out-of-bounds for the
+/// given base, the behavior is undefined. If a mask bit is not set, the value
+/// comes from the pass-through vector regardless of the index, and the index is
+/// allowed to be out-of-bounds.
+///
+/// The gather operation can be used directly where applicable, or can be used
+/// during progressively lowering to bring other memory operations closer to
+/// hardware ISA support for a gather.
+///
+/// The memref must have non-negative strides. Negative strides are not supported
+/// and will trigger a verification error.
+///
+/// An optional `alignment` attribute allows to specify the byte alignment of the
+/// gather operation. It must be a positive power of 2. The operation must access
+/// memory at an address aligned to this boundary. Violating this requirement
+/// triggers immediate undefined behavior.
+///
+/// Examples:
+///
+/// ```mlir
+/// // 1-D memref gathered to 2-D vector.
+/// %0 = vector.gather %base[%c0][%v], %mask, %pass_thru
+///    : memref<?xf32>, vector<2x16xi32>, vector<2x16xi1>, vector<2x16xf32> into vector<2x16xf32>
+///
+/// // 2-D memref gathered to 1-D vector.
+/// %1 = vector.gather %base[%i, %j][%v], %mask, %pass_thru
+///    : memref<16x16xf32>, vector<16xi32>, vector<16xi1>, vector<16xf32> into vector<16xf32>
+/// ```
+#[mlir::op("vector.gather", format = "$base `[` $offsets `]` `[` $indices `]` `,` $mask `,` $pass_thru attr-dict `:` type($base) `,` type($indices) `,` type($mask) `,` type($pass_thru) `into` type($result)", results(result), effects(read(operand = 0)))]
+pub struct GatherOp<'a> {
+    #[slot(base_ty)]
+    pub base: ValueId,
+    #[slot(offsets_ty)]
+    pub offsets: Vec<ValueId>,
+    #[slot(indices_ty)]
+    pub indices: ValueId,
+    #[slot(mask_ty)]
+    pub mask: ValueId,
+    #[slot(pass_thru_ty)]
+    pub pass_thru: ValueId,
+    #[attr(int = "i64")]
+    pub alignment: Option<Attribute<'a>>,
+    pub base_ty: Type<'a>,
+    #[dtype(is = index)]
+    pub offsets_ty: Type<'a>,
+    pub indices_ty: Type<'a>,
+    pub mask_ty: Type<'a>,
+    pub pass_thru_ty: Type<'a>,
+    pub result: Type<'a>,
+}

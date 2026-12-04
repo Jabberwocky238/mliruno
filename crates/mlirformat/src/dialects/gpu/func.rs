@@ -1,0 +1,168 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+// ---- from gpu_ops.rs ----
+
+#[mlir::op("gpu.func", custom, traits(AffineScope, AutomaticAllocationScope, HasParent = [crate::dialects::gpu::GPUModuleOp], IsIsolatedFromAbove))]
+pub struct Func<'a> {
+    #[attr]
+    pub function_type: Type<'a>,
+    pub arg_attrs: Option<Attribute<'a>>,
+    pub res_attrs: Option<Attribute<'a>>,
+    pub workgroup_attrib_attrs: Option<Attribute<'a>>,
+    pub private_attrib_attrs: Option<Attribute<'a>>,
+    pub known_block_size: Option<Attribute<'a>>,
+    pub known_grid_size: Option<Attribute<'a>>,
+    pub known_cluster_size: Option<Attribute<'a>>,
+    pub workgroup_attributions: Option<Attribute<'a>>,
+    pub kernel: bool,
+    pub body: RegionId,
+}
+
+impl<'a> Func<'a> {
+    #[inline]
+    pub(super) fn attr(&self, name: &str) -> Option<&Option<Attribute<'a>>> {
+        self.attrs.iter().find(|a| a.name == name).map(|a| &a.value)
+    }
+
+    pub(super) fn known(&self) -> [(&'static str, &Option<Attribute<'a>>); 3] {
+        [("known_block_size", &self.known_block_size), ("known_cluster_size", &self.known_cluster_size), ("known_grid_size", &self.known_grid_size)]
+    }
+
+    pub(super) fn workgroups(&self) -> Option<usize> {
+        match &self.workgroup_attributions {
+            None => Some(0),
+            Some(Attribute::Int { lit, .. }) => lit.parse().ok(),
+            Some(_) => None,
+        }
+    }
+
+    pub(super) fn attributions(p: &mut Printer<'_, '_>, keyword: &str, args: &[BlockArg<'_>], dicts: &Option<Attribute<'a>>) -> fmt::Result {
+        if args.is_empty() {
+            return Ok(());
+        }
+        write!(p, " {keyword}(")?;
+        for (i, a) in args.iter().enumerate() {
+            if i > 0 {
+                p.write_str(", ")?;
+            }
+            p.value(a.value)?;
+            write!(p, " : {}", a.ty)?;
+            if let Some(d) = dicts.as_ref().and_then(|a| a.dict_at(i)) {
+                write!(p, " {d}")?;
+            }
+        }
+        p.write_char(')')
+    }
+
+    pub(super) fn parse_attributions(p: &mut Parser<'a, '_>, keyword: &str) -> R<(Vec<BlockArg<'a>>, Vec<Vec<NamedAttr<'a>>>)> {
+        if !p.eat_kw(keyword) {
+            return Ok((Vec::new(), Vec::new()));
+        }
+        p.expect("(")?;
+        let entries = p.list(")", |p| {
+            let name = p.sigil('%')?;
+            p.expect(":")?;
+            let ty = p.ty()?;
+            Ok((p.new_arg(name, ty, None), p.opt_dict()?))
+        })?;
+        Ok(entries.into_iter().unzip())
+    }
+}
+
+impl Print for Func<'_> {
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        let (Type::Function(ty), Some(Some(Attribute::Str { lit: name, .. })), Some(workgroups)) = (&self.function_type, self.attr("sym_name"), self.workgroups()) else {
+            return self.print_generic(p);
+        };
+        if workgroups == 0 && self.workgroup_attributions.is_some() {
+            return self.print_generic(p);
+        };
+        let args = p.entry_args(self.body).unwrap_or_default();
+        if args.len() < ty.inputs.len() + workgroups {
+            return self.print_generic(p);
+        }
+        p.op_name(Self::spec().name)?;
+        p.write_char(' ')?;
+        p.sym_name(name)?;
+        p.func_signature(ty, &args[..ty.inputs.len()], self.arg_attrs.as_ref(), self.res_attrs.as_ref())?;
+        let extra = &args[ty.inputs.len()..];
+        let (workgroup, private) = extra.split_at(workgroups);
+        Self::attributions(p, "workgroup", workgroup, &self.workgroup_attrib_attrs)?;
+        Self::attributions(p, "private", private, &self.private_attrib_attrs)?;
+        if self.kernel || self.attr("gpu.kernel").is_some() {
+            p.write_str(" kernel")?;
+        }
+        let mut attrs = self.attrs.clone();
+        for (name, a) in self.known() {
+            if let Some(a) = a {
+                attrs.push(NamedAttr { name: name.into(), value: Some(a.clone()) });
+            }
+        }
+        attrs.sort_by(|a, b| a.name.cmp(&b.name));
+        p.attr_dict("attributes ", &attrs, &HEAD)?;
+        p.write_char(' ')?;
+        p.region(self.body, false)?;
+        p.loc(&self.loc)
+    }
+}
+
+impl Parse for Func<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        let sym_name = p.sym_name()?;
+        p.expect("(")?;
+        let entries = p.list(")", |p| {
+            let start = p.here();
+            let name = p.sigil('%')?;
+            p.expect(":")?;
+            let ty = p.ty()?;
+            let attrs = p.opt_dict()?;
+            let loc = p.opt_loc()?;
+            let loc = p.loc_or_file(loc, start);
+            Ok((p.new_arg(name, ty.clone(), loc), ty, attrs))
+        })?;
+        let results = if !p.eat("->") {
+            Vec::new()
+        } else if p.eat("(") {
+            p.list(")", |p| Ok((p.ty()?, p.opt_dict()?)))?
+        } else {
+            vec![(p.ty()?, Vec::new())]
+        };
+        let (workgroup, workgroup_dicts) = Func::parse_attributions(p, "workgroup")?;
+        let (private, private_dicts) = Func::parse_attributions(p, "private")?;
+        let kernel = p.eat_kw("kernel");
+        let mut attrs = if p.eat_kw("attributes") { p.dict()? } else { Vec::new() };
+        let body = p.region()?;
+        let (mut args, mut inputs, mut arg_dicts) = (Vec::new(), Vec::new(), Vec::new());
+        for (arg, ty, d) in entries {
+            args.push(arg);
+            inputs.push(ty);
+            arg_dicts.push(d);
+        }
+        attrs.push(NamedAttr { name: "sym_name".into(), value: Some(Attribute::Str { lit: Str::Owned(sym_name), ty: None }) });
+        let workgroup_attributions = (!workgroup.is_empty()).then(|| Attribute::Int { lit: Str::Owned(alloc::format!("{}", workgroup.len())), ty: Some(Type::int(64)) });
+        attrs.sort_by(|a, b| a.name.cmp(&b.name));
+        let mut known = |name: &str| attrs.iter().position(|a| a.name == name).and_then(|i| attrs.remove(i).value);
+        let (known_block_size, known_grid_size, known_cluster_size) = (known("known_block_size"), known("known_grid_size"), known("known_cluster_size"));
+        args.extend(workgroup);
+        args.extend(private);
+        p.set_entry(body, args);
+        let (results, res_dicts): (Vec<_>, Vec<_>) = results.into_iter().unzip();
+        let op = Func {
+            function_type: Type::Function(alloc::boxed::Box::new(FunctionType { inputs, results })),
+            arg_attrs: Attribute::dicts(arg_dicts),
+            res_attrs: Attribute::dicts(res_dicts),
+            workgroup_attrib_attrs: Attribute::dicts(workgroup_dicts),
+            private_attrib_attrs: Attribute::dicts(private_dicts),
+            known_block_size,
+            known_grid_size,
+            known_cluster_size,
+            workgroup_attributions,
+            kernel,
+            body,
+            attrs,
+            loc: p.opt_loc()?,
+        };
+        Self::owned(op, p)
+    }
+}

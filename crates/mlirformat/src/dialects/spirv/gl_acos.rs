@@ -1,0 +1,28 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `spirv.GL.Acos`: Arc Cosine of operand in radians
+///
+/// The standard trigonometric arc cosine of x radians.
+///
+/// Result is an angle, in radians, whose cosine is x. The range of result
+/// values is [0, π]. The resulting value is NaN if abs x > 1.
+///
+/// The operand x must be a scalar or vector whose component type is 16-bit or
+/// 32-bit floating-point.
+///
+/// Result Type and the type of x must be the same type. Results are computed
+/// per component.
+///
+/// #### Example:
+///
+/// ```mlir
+/// %2 = spirv.GL.Acos %0 : f32
+/// %3 = spirv.GL.Acos %1 : vector<3xf16>
+/// ```
+#[mlir::op("spirv.GL.Acos", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
+pub struct GLAcosOp<'a> {
+    #[slot(result)]
+    pub operand: ValueId,
+    pub result: Type<'a>,
+}

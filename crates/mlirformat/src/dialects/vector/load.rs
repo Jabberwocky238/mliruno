@@ -1,0 +1,86 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `vector.load`: reads an n-D slice of memory into an n-D vector
+///
+/// The 'vector.load' operation reads an n-D slice of memory into an n-D
+/// vector. It takes a 'base' memref, an index for each memref dimension and a
+/// result vector type as arguments. It returns a value of the result vector
+/// type. The 'base' memref and indices determine the start memory address from
+/// which to read. Each index provides an offset for each memref dimension
+/// based on the element type of the memref. The shape of the result vector
+/// type determines the shape of the slice read from the start memory address.
+/// The elements along each dimension of the slice are strided by the memref
+/// strides. When loading more than 1 element, only unit strides are allowed
+/// along the most minor memref dimension. These constraints guarantee that
+/// elements read along the first dimension of the slice are contiguous in
+/// memory.
+///
+/// The memref element type can be a scalar or a vector type. If the memref
+/// element type is a scalar, it should match the element type of the result
+/// vector. If the memref element type is vector, it should match the result
+/// vector type.
+///
+/// Example: 0-D vector load on a scalar memref.
+/// ```mlir
+/// %result = vector.load %base[%i, %j] : memref<100x100xf32>, vector<f32>
+/// ```
+///
+/// Example: 1-D vector load on a scalar memref.
+/// ```mlir
+/// %result = vector.load %base[%i, %j] : memref<100x100xf32>, vector<8xf32>
+/// ```
+///
+/// Example: 1-D vector load on a vector memref.
+/// ```mlir
+/// %result = vector.load %memref[%i, %j] : memref<200x100xvector<8xf32>>, vector<8xf32>
+/// ```
+///
+/// Example:  2-D vector load on a scalar memref.
+/// ```mlir
+/// %result = vector.load %memref[%i, %j] : memref<200x100xf32>, vector<4x8xf32>
+/// ```
+///
+/// Example:  2-D vector load on a vector memref.
+/// ```mlir
+/// %result = vector.load %memref[%i, %j] : memref<200x100xvector<4x8xf32>>, vector<4x8xf32>
+/// ```
+///
+/// The memref must have non-negative strides. Negative strides are not supported
+/// and will trigger a verification error.
+///
+/// Representation-wise, the 'vector.load' operation permits out-of-bounds
+/// reads. Support and implementation of out-of-bounds vector loads is
+/// target-specific. No assumptions should be made on the value of elements
+/// loaded out of bounds. Not all targets may support out-of-bounds vector
+/// loads.
+///
+/// Example:  Potential out-of-bound vector load.
+/// ```mlir
+/// %result = vector.load %memref[%index] : memref<?xf32>, vector<8xf32>
+/// ```
+///
+/// Example:  Explicit out-of-bound vector load.
+/// ```mlir
+/// %result = vector.load %memref[%c0] : memref<7xf32>, vector<8xf32>
+/// ```
+///
+/// An optional `alignment` attribute allows to specify the byte alignment of the
+/// load operation. It must be a positive power of 2. The operation must access
+/// memory at an address aligned to this boundary. Violating this requirement
+/// triggers immediate undefined behavior.
+#[mlir::op("vector.load", format = "$base `[` $indices `]` attr-dict `:` type($base) `,` type($result)", results(result), effects(read(operand = 0)))]
+pub struct LoadOp<'a> {
+    #[slot(base_ty)]
+    pub base: ValueId,
+    #[slot(indices_ty)]
+    pub indices: Vec<ValueId>,
+    #[attr(default = "false", optional)]
+    pub nontemporal: Option<Attribute<'a>>,
+    #[attr(int = "i64")]
+    pub alignment: Option<Attribute<'a>>,
+    pub base_ty: Type<'a>,
+    #[dtype(is = index)]
+    pub indices_ty: Type<'a>,
+    pub result: Type<'a>,
+}

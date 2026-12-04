@@ -1,0 +1,33 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `ml_program.subgraph`: An function containing a single `Graph` region
+///
+/// This simple function container represents callables in an ML program where
+/// the body is a `Graph` region containing a single block. It must be
+/// terminated by an `output` op which yields values with the same arity and
+/// types as the `FunctionType` results of the containing `subgraph`.
+///
+/// This op is a `Symbol` but does not introduce a new `SymbolTable`. As such,
+/// it cannot represented nested symbols.
+///
+/// Example:
+///
+/// ```mlir
+/// ml_program.subgraph private @some_extern(i32) -> i32
+/// ml_program.subgraph @compute(%arg0 : i32) -> i32 {
+///   ml_program.output %arg0 : i32
+/// }
+/// ```
+///
+/// Generic form only (custom C++ syntax).
+#[mlir::op("ml_program.subgraph", traits(HasOnlyGraphRegion, IsIsolatedFromAbove, SingleBlock))]
+pub struct SubgraphOp<'a> {
+    #[attr(symbol)]
+    pub sym_name: Attribute<'a>,
+    pub function_type: Attribute<'a>,
+    pub arg_attrs: Option<Attribute<'a>>,
+    pub res_attrs: Option<Attribute<'a>>,
+    pub sym_visibility: Option<Attribute<'a>>,
+    pub body: RegionId,
+}

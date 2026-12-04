@@ -1,0 +1,18 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+///
+/// Available on gfx1200+.
+///
+/// Example:
+/// ```mlir
+/// // Query barrier state by id.
+/// %0 = rocdl.s.get.barrier.state id = 1 -> i32
+/// ```
+#[mlir::op("rocdl.s.get.barrier.state", format = "`id` `=` $id attr-dict `->` type($res)", results(res))]
+pub struct GetBarrierStateOp<'a> {
+    #[attr(int = "i32")]
+    pub id: Attribute<'a>,
+    #[dtype(is = i32)]
+    pub res: Type<'a>,
+}

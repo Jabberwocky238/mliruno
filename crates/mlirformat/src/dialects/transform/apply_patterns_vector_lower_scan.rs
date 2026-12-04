@@ -1,0 +1,9 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+///
+/// Indicates that vector.scan operations should be lowered to
+/// finer-grained vector primitives.
+#[mlir::op("transform.apply_patterns.vector.lower_scan", format = "attr-dict")]
+pub struct ApplyLowerScanPatternsOp<'a> {
+}

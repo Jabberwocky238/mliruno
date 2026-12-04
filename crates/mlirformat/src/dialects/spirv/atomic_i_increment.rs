@@ -1,0 +1,38 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `spirv.AtomicIIncrement`: Perform the following steps atomically with respect to any other atomic     accesses within Scope to the same location:
+///
+/// 1) load through Pointer to get an Original Value,
+///
+/// 2) get a New Value through integer addition of 1 to Original Value, and
+///
+/// 3) store the New Value back through Pointer.
+///
+/// The instruction’s result is the Original Value.
+///
+/// Result Type must be an integer type scalar.  The type of the value
+/// pointed to by Pointer must be the same as Result Type.
+///
+/// Memory must be a valid memory Scope.
+///
+/// <!-- End of AutoGen section -->
+///
+/// #### Example:
+///
+/// ```mlir
+/// %0 = spirv.AtomicIIncrement <Device> <None> %pointer :
+///                            !spirv.ptr<i32, StorageBuffer>
+/// ```
+#[mlir::op("spirv.AtomicIIncrement", format = "$memory_scope $semantics $pointer attr-dict `:` type($pointer)", results(result))]
+pub struct AtomicIIncrementOp<'a> {
+    #[slot(pointer_ty)]
+    pub pointer: ValueId,
+    #[attr(dialect = "spirv.scope")]
+    pub memory_scope: Attribute<'a>,
+    #[attr(dialect = "spirv.memory_semantics")]
+    pub semantics: Attribute<'a>,
+    pub pointer_ty: Type<'a>,
+    #[dtype(el = pointer_ty)]
+    pub result: Type<'a>,
+}

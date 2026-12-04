@@ -1,0 +1,29 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `spirv.GL.Atan2`: Arc tangent of y / x in radians
+///
+/// Result is the arc tangent of y / x. The signs of x and y are used to
+/// determine what quadrant the angle is in. The range of result values is
+/// [-π, π]. Result is poison if x and y are both 0.
+///
+/// The operand y and x must be a scalar or vector whose component type is
+/// 16-bit or 32-bit floating-point.
+///
+/// Result Type and the type of all operands must be the same type. Results are
+/// computed per component.
+///
+/// #### Example:
+///
+/// ```mlir
+/// %2 = spirv.GL.Atan2 %0, %1 : f32
+/// %3 = spirv.GL.Atan2 %0, %1 : vector<3xf16>
+/// ```
+#[mlir::op("spirv.GL.Atan2", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result), traits(SameOperandsAndResultType), effects())]
+pub struct GLAtan2Op<'a> {
+    #[slot(result)]
+    pub lhs: ValueId,
+    #[slot(result)]
+    pub rhs: ValueId,
+    pub result: Type<'a>,
+}

@@ -1,0 +1,56 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `spirv.module`: The top-level op that defines a SPIR-V module
+///
+/// This op defines a SPIR-V module using a MLIR region. The region contains
+/// one block. Module-level operations, including functions definitions,
+/// are all placed in this block.
+///
+/// Using an op with a region to define a SPIR-V module enables "embedding"
+/// SPIR-V modules in other dialects in a clean manner: this op guarantees
+/// the validity and serializability of a SPIR-V module and thus serves as
+/// a clear-cut boundary.
+///
+/// This op takes no operands and generates no results. This op should not
+/// implicitly capture values from the enclosing environment.
+///
+/// This op has only one region, which only contains one block. The block
+/// has no terminator.
+///
+/// <!-- End of AutoGen section -->
+///
+/// ```text
+/// addressing-model ::= `Logical` | `Physical32` | `Physical64` | ...
+/// memory-model ::= `Simple` | `GLSL450` | `OpenCL` | `Vulkan` | ...
+/// spv-module-op ::= `spirv.module` addressing-model memory-model
+///                   (requires  spirv-vce-attribute)?
+///                   (`attributes` attribute-dict)?
+///                   region
+/// ```
+///
+/// #### Example:
+///
+/// ```mlir
+/// spirv.module Logical GLSL450  {}
+///
+/// spirv.module Logical Vulkan
+///     requires #spirv.vce<v1.0, [Shader], [SPV_KHR_vulkan_memory_model]>
+///     attributes { some_additional_attr = ... } {
+///   spirv.func @do_nothing() -> () {
+///     spirv.Return
+///   }
+/// }
+/// ```
+///
+/// Generic form only (custom C++ syntax).
+#[mlir::op("spirv.module", traits(IsIsolatedFromAbove, NoRegionArguments, NoTerminator, SingleBlock, SymbolTable))]
+pub struct ModuleOp<'a> {
+    #[attr(dialect = "spirv.addressing_model")]
+    pub addressing_model: Attribute<'a>,
+    #[attr(dialect = "spirv.memory_model")]
+    pub memory_model: Attribute<'a>,
+    pub vce_triple: Option<Attribute<'a>>,
+    pub sym_name: Option<Attribute<'a>>,
+    pub region: RegionId,
+}

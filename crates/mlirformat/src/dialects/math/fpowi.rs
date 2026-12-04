@@ -1,0 +1,13 @@
+use super::*;
+
+#[mlir::op("math.fpowi", format = "$lhs `,` $rhs (`fastmath` `` $fastmath^)? attr-dict `:` type($lhs) `,` type($rhs)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultShape, Scalarizable, Tensorizable, Vectorizable), effects())]
+pub struct FPowIOp<'a> {
+    #[slot(result)]
+    pub lhs: ValueId,
+    #[slot(rhs_ty)]
+    pub rhs: ValueId,
+    #[attr(dialect = "arith.fastmath", default = "<none>")]
+    pub fastmath: Option<Attribute<'a>>,
+    pub result: Type<'a>,
+    pub rhs_ty: Type<'a>,
+}

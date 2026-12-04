@@ -1,0 +1,58 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `omp.scope`: scope directive
+///
+/// The scope construct defines a structured block that is executed by all
+/// threads in the current team, providing a lexical scope for
+/// privatization. An implicit barrier occurs at the end of the region
+/// unless the `nowait` clause is present.
+///
+/// Introduced in OpenMP 5.1.
+///
+/// The `allocator_vars` and `allocate_vars` parameters are a variadic list of
+/// values that specify the memory allocator to be used to obtain storage for
+/// private values.
+///
+/// The optional `nowait` attribute, when present, eliminates the implicit
+/// barrier at the end of the construct, so the parent operation can make
+/// progress even if the child operation has not completed yet.
+///
+/// Reductions can be performed by specifying the reduction modifer
+/// (`default`, `inscan` or `task`) in `reduction_mod`, reduction accumulator
+/// variables in `reduction_vars`, symbols referring to reduction declarations
+/// in the `reduction_syms` attribute, and whether the reduction variable
+/// should be passed into the reduction region by value or by reference in
+/// `reduction_byref`. Each reduction is identified by the accumulator it uses
+/// and accumulators must not be repeated in the same reduction. A private
+/// variable corresponding to the accumulator is used in place of the
+/// accumulator inside the body of the operation. The reduction declaration
+/// specifies how to combine the values from each iteration, section, team,
+/// thread or simd lane defined by the operation's region into the final value,
+/// which is available in the accumulator after they all complete.
+///
+/// Generic form only (directive `custom<PrivateReductionRegion>`).
+#[mlir::op("omp.scope", traits(AttrSizedOperandSegments))]
+pub struct ScopeOp<'a> {
+    #[slot(allocate_vars_ty)]
+    pub allocate_vars: Vec<ValueId>,
+    #[slot(allocator_vars_ty)]
+    pub allocator_vars: Vec<ValueId>,
+    #[slot(private_vars_ty)]
+    pub private_vars: Vec<ValueId>,
+    #[slot(reduction_vars_ty)]
+    pub reduction_vars: Vec<ValueId>,
+    pub nowait: bool,
+    pub private_syms: Option<Attribute<'a>>,
+    pub private_needs_barrier: bool,
+    #[attr(dialect = "omp<reduction_modifier")]
+    pub reduction_mod: Option<Attribute<'a>>,
+    #[attr(dense = "i1")]
+    pub reduction_byref: Option<Attribute<'a>>,
+    pub reduction_syms: Option<Attribute<'a>>,
+    pub region: RegionId,
+    pub allocate_vars_ty: Vec<Type<'a>>,
+    pub allocator_vars_ty: Vec<Type<'a>>,
+    pub private_vars_ty: Vec<Type<'a>>,
+    pub reduction_vars_ty: Vec<Type<'a>>,
+}

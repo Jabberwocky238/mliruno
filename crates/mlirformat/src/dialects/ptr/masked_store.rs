@@ -1,0 +1,38 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `ptr.masked_store`: Masked store operation
+///
+/// The `masked_store` operation performs a conditional store to memory based
+/// on  a mask. Only elements corresponding to set bits in the mask are written
+/// to memory.
+///
+/// The mask operand is a shaped type of `i1` elements that must have the same
+/// shape as the value being stored.
+///
+/// Examples:
+/// ```mlir
+/// // Masked store
+/// ptr.masked_store %value, %ptr, %mask :
+///   vector<4xf32>, !ptr.ptr<#ptr.generic_space>
+///
+/// // Masked store with alignment
+/// ptr.masked_store %value, %ptr, %mask alignment = 8 :
+///   vector<4xf32>, !ptr.ptr<#ptr.generic_space>
+/// ```
+#[mlir::op("ptr.masked_store", format = "$value `,` $ptr `,` $mask (`alignment` `=` $alignment^)? attr-dict `:` type($value) `,` qualified(type($ptr))", effects(custom))]
+pub struct MaskedStoreOp<'a> {
+    #[slot(value_ty)]
+    pub value: ValueId,
+    #[slot(ptr_ty)]
+    pub ptr: ValueId,
+    #[slot(mask_ty)]
+    pub mask: ValueId,
+    #[attr(prop = "?i64", default = "[]")]
+    pub alignment: Option<Attribute<'a>>,
+    pub value_ty: Type<'a>,
+    #[dtype(strip = "ptr.ptr")]
+    pub ptr_ty: Type<'a>,
+    #[dtype(i1 = value_ty)]
+    pub mask_ty: Type<'a>,
+}

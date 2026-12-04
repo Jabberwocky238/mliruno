@@ -1,0 +1,42 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `rocdl.wait.asyncmark`: Wait until N or fewer async operation groups are unexecuted
+///
+/// This operation, along with `rocdl.asyncmark`, forms the compiler-provided
+/// framework for explicitly tracking asynchronous operations.
+///
+/// At the point where a wait.asyncmark operation is executed, all async operations
+/// that were parts of any async group (established by asyncmark in program order)
+/// other than the `count` previously-added ones will have finished executing.
+///
+/// For more detail, including on how this mechanism composes with function calls,
+/// see [the LLVM documentation on async tracking](/llvm/docs/AMDGPUAsyncOperations.rst).
+///
+/// Available on gfx9 and later.
+///
+/// Example:
+/// ```mlir
+/// // Wait until at most N async groups remain outstanding.
+/// rocdl.wait.asyncmark 1
+/// ```
+///
+/// Usage example:
+/// ```mlir
+/// rocdl.tensor.load.to.lds ...
+/// rocdl.global.async.load.to.lds ...
+///
+/// rocdl.asyncmark
+///
+/// rocdl.tensor.load.to.lds ...
+/// rocdl.global.async.load.to.lds ...
+///
+/// rocdl.asyncmark
+///
+/// rocdl.wait.asyncmark 1 // First group of loads completes after this
+/// ```
+#[mlir::op("rocdl.wait.asyncmark", format = "$count attr-dict")]
+pub struct WaitAsyncmarkOp<'a> {
+    #[attr(int = "i16")]
+    pub count: Attribute<'a>,
+}

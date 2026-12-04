@@ -1,0 +1,109 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `omp.teams`: teams construct
+///
+/// The teams construct defines a region of code that triggers the creation of a
+/// league of teams. Once created, the number of teams remains constant for the
+/// duration of its code region.
+///
+/// If the `if_expr` is present and it evaluates to `false`, the number of teams
+/// created is one.
+///
+/// The `allocator_vars` and `allocate_vars` parameters are a variadic list of
+/// values that specify the memory allocator to be used to obtain storage for
+/// private values.
+///
+/// The `dyn_groupprivate_access_group` attribute specifies the access group
+/// modifier for the dynamically allocated group-private memory. The
+/// `dyn_groupprivate_fallback` attribute specifies the fallback behavior when
+/// allocation fails. The `dyn_groupprivate_size` operand specifies the size in
+/// bytes to allocate.
+///
+/// The `num_teams` clause specifies the bounds on the league space formed by the
+/// construct on which it appears.
+///
+/// Multi-dimensional (OpenMP 6.1 dims modifier):
+/// - Uses `num_teams_upper_vars` with multiple values (one per dimension)
+/// - Values may have different types; they will be cast at LLVM IR translation
+/// - Format: `num_teams(to %v0, %v1, ... : type0, type1, ...)`
+/// - Example: `num_teams(to %ub0, %ub1, %ub2 : i32, i64, i32)`
+/// - The number of dimensions is implicitly `num_teams_upper_vars.size()`
+///
+/// Uni-dimensional (legacy format):
+/// - Uses `num_teams_upper_vars` with one value and optional `num_teams_lower`
+/// - If lower bound not specified, it defaults to upper bound value
+/// - Format: `num_teams(%lb : type to %ub : type)` or `num_teams(to %ub : type)`
+/// - Example: `num_teams(%lb : i32 to %ub : i32)` or `num_teams(to %ub : i32)`
+///
+/// Reductions can be performed by specifying the reduction modifer
+/// (`default`, `inscan` or `task`) in `reduction_mod`, reduction accumulator
+/// variables in `reduction_vars`, symbols referring to reduction declarations
+/// in the `reduction_syms` attribute, and whether the reduction variable
+/// should be passed into the reduction region by value or by reference in
+/// `reduction_byref`. Each reduction is identified by the accumulator it uses
+/// and accumulators must not be repeated in the same reduction. A private
+/// variable corresponding to the accumulator is used in place of the
+/// accumulator inside the body of the operation. The reduction declaration
+/// specifies how to combine the values from each iteration, section, team,
+/// thread or simd lane defined by the operation's region into the final value,
+/// which is available in the accumulator after they all complete.
+///
+/// The `thread_limit` clause specifies the limit on the number of threads.
+///
+/// Multi-dimensional format (dims modifier):
+/// - Multiple values can be specified for multi-dimensional thread limits.
+/// - The number of dimensions is derived from the number of values.
+/// - Values can have different integer types.
+/// - Format: `thread_limit(%v1, %v2, ... : type1, type2, ...)`
+/// - Example: `thread_limit(%n, %m : i32, i64)`
+///
+/// Single value format:
+/// - A single value specifies the thread limit.
+/// - Format: `thread_limit(%value : type)`
+/// - Example: `thread_limit(%n : i32)`
+///
+/// Generic form only (directive `custom<DynGroupprivateClause>`).
+#[mlir::op("omp.teams", traits(AttrSizedOperandSegments, HasRecursiveMemoryEffects))]
+pub struct TeamsOp<'a> {
+    #[slot(allocate_vars_ty)]
+    pub allocate_vars: Vec<ValueId>,
+    #[slot(allocator_vars_ty)]
+    pub allocator_vars: Vec<ValueId>,
+    #[slot(dyn_groupprivate_size_ty)]
+    pub dyn_groupprivate_size: Vec<ValueId>,
+    #[slot(if_expr_ty)]
+    pub if_expr: Vec<ValueId>,
+    #[slot(num_teams_lower_ty)]
+    pub num_teams_lower: Vec<ValueId>,
+    #[slot(num_teams_upper_vars_ty)]
+    pub num_teams_upper_vars: Vec<ValueId>,
+    #[slot(private_vars_ty)]
+    pub private_vars: Vec<ValueId>,
+    #[slot(reduction_vars_ty)]
+    pub reduction_vars: Vec<ValueId>,
+    #[slot(thread_limit_vars_ty)]
+    pub thread_limit_vars: Vec<ValueId>,
+    #[attr(dialect = "omp<access_group_modifier")]
+    pub dyn_groupprivate_access_group: Option<Attribute<'a>>,
+    #[attr(dialect = "omp<fallback_modifier")]
+    pub dyn_groupprivate_fallback: Option<Attribute<'a>>,
+    pub private_syms: Option<Attribute<'a>>,
+    pub private_needs_barrier: bool,
+    #[attr(dialect = "omp<reduction_modifier")]
+    pub reduction_mod: Option<Attribute<'a>>,
+    #[attr(dense = "i1")]
+    pub reduction_byref: Option<Attribute<'a>>,
+    pub reduction_syms: Option<Attribute<'a>>,
+    pub region: RegionId,
+    pub allocate_vars_ty: Vec<Type<'a>>,
+    pub allocator_vars_ty: Vec<Type<'a>>,
+    pub dyn_groupprivate_size_ty: Vec<Type<'a>>,
+    #[dtype(is = i1)]
+    pub if_expr_ty: Type<'a>,
+    pub num_teams_lower_ty: Vec<Type<'a>>,
+    pub num_teams_upper_vars_ty: Vec<Type<'a>>,
+    pub private_vars_ty: Vec<Type<'a>>,
+    pub reduction_vars_ty: Vec<Type<'a>>,
+    pub thread_limit_vars_ty: Vec<Type<'a>>,
+}

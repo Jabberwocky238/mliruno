@@ -1,0 +1,33 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `spirv.MatrixTimesMatrix`: Linear-algebraic multiply of LeftMatrix X RightMatrix.
+///
+/// Result Type must be an OpTypeMatrix whose Column Type is a vector of
+/// floating-point type.
+///
+/// LeftMatrix must be a matrix whose Column Type is the same as the Column
+/// Type in Result Type.
+///
+/// RightMatrix must be a matrix with the same Component Type as the
+/// Component Type in Result Type. Its number of columns must equal the
+/// number of columns in Result Type. Its columns must have the same number
+/// of components as the number of columns in LeftMatrix.
+///
+/// #### Example:
+///
+/// ```mlir
+/// %0 = spirv.MatrixTimesMatrix %matrix_1, %matrix_2 :
+///     !spirv.matrix<4 x vector<3xf32>>, !spirv.matrix<3 x vector<4xf32>> ->
+///     !spirv.matrix<4 x vector<4xf32>>
+/// ```
+#[mlir::op("spirv.MatrixTimesMatrix", format = "$leftmatrix `,` $rightmatrix attr-dict `:` type($leftmatrix) `,` type($rightmatrix) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+pub struct MatrixTimesMatrixOp<'a> {
+    #[slot(leftmatrix_ty)]
+    pub leftmatrix: ValueId,
+    #[slot(rightmatrix_ty)]
+    pub rightmatrix: ValueId,
+    pub leftmatrix_ty: Type<'a>,
+    pub rightmatrix_ty: Type<'a>,
+    pub result: Type<'a>,
+}

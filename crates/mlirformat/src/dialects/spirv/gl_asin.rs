@@ -1,0 +1,28 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `spirv.GL.Asin`: Arc Sine of operand in radians
+///
+/// The standard trigonometric arc sine of x radians.
+///
+/// Result is an angle, in radians, whose sine is x. The range of result values
+/// is [-π / 2, π / 2]. The resulting value is NaN if abs x > 1.
+///
+/// The operand x must be a scalar or vector whose component type is 16-bit or
+/// 32-bit floating-point.
+///
+/// Result Type and the type of x must be the same type. Results are computed
+/// per component.
+///
+/// #### Example:
+///
+/// ```mlir
+/// %2 = spirv.GL.Asin %0 : f32
+/// %3 = spirv.GL.Asin %1 : vector<3xf16>
+/// ```
+#[mlir::op("spirv.GL.Asin", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
+pub struct GLAsinOp<'a> {
+    #[slot(result)]
+    pub operand: ValueId,
+    pub result: Type<'a>,
+}

@@ -1,0 +1,29 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `spirv.FUnordEqual`: Floating-point comparison for being unordered or equal.
+///
+/// Result Type must be a scalar or vector of Boolean type.
+///
+/// The type of Operand 1 and Operand 2  must be a scalar or vector of
+/// floating-point type.  They must have the same type, and they must have
+/// the same number of components as Result Type.
+///
+/// Results are computed per component.
+///
+/// #### Example:
+///
+/// ```mlir
+/// %4 = spirv.FUnordEqual %0, %1 : f32
+/// %5 = spirv.FUnordEqual %2, %3 : vector<4xf32>
+/// ```
+#[mlir::op("spirv.FUnordEqual", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative, SameOperandsAndResultShape, SameTypeOperands), effects())]
+pub struct FUnordEqualOp<'a> {
+    #[slot(operand1_ty)]
+    pub operand1: ValueId,
+    #[slot(operand1_ty)]
+    pub operand2: ValueId,
+    pub operand1_ty: Type<'a>,
+    #[dtype(i1 = operand1_ty)]
+    pub result: Type<'a>,
+}

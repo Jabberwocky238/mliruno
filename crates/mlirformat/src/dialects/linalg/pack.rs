@@ -1,0 +1,126 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `linalg.pack`: linalg.pack operation
+///
+/// The "pack" operation converts a source tensor of rank `n` into a result
+/// tensor of rank `n + k` with a tiled and packed layout (maybe with padding)
+/// and optionally transposes the tiled source tensor dimensions.
+///
+/// `inner_tiles` (mandatory) specifies `k` tile sizes. These tile sizes
+/// correspond to the least significant ("inner") result tensor dimension sizes,
+/// in the same order. Tile sizes can be static or dynamic.
+///
+/// `inner_dims_pos` (mandatory) specifies `k` source tensor dimensions that are
+/// being tiled, where `0 <= k <= n`.
+///  - `inner_dims_pos[i]` specifies the source tensor dimension tiled by
+/// `inner_tiles[i]` where `0 <= i < k`. All the values in `inner_dims_pos` are
+/// within [0, n).
+///  - The tiled dimensions (of size `inner_tiles`) are added to the end of the
+///  result tensor in the order in which they appear, i.e.
+///  `shape(result)[rank(source) + i] = inner_tiles[i]` for `0 <= i < k`.
+///  - The following relationship for the tiled dimensions holds:
+///  `shape(result)[inner_dims_pos[i]] = shape(source)[inner_dims_pos[i]] / inner_tiles[i]`,
+///  where (⌈/⌉ indicates CeilDiv).
+///
+///
+/// Example: If `inner_tiles = [16, 32]`, the result tensor has a shape of
+/// `...x16x32`. If `inner_dims_pos = [0, 1]`, the 0th source dimension is tiled
+/// by 16 and the 1st source dimension is tiled by 32. Other source dimensions
+/// (if any) are not tiled. If `inner_dims_pos = [1, 0]`, the 1st dimension is
+/// tiled by 16 and the 0th dimension is tiled by 32.
+///
+/// Example:
+/// ```mlir
+/// // NC to NCnc
+/// %0 = linalg.pack %source inner_dims_pos = [0, 1] inner_tiles = [8, 32]
+///     into %dest : tensor<128x256xf32> -> tensor<16x8 x 8x32 xf32>
+/// //                                             \  /   \  /
+/// //                                 Outer Dims: 16x8   Inner Dims: 8x32
+///
+/// // CHW to CHWhw
+/// %0 = linalg.pack %source inner_dims_pos = [2, 1] inner_tiles = [4, 2]
+///     into %dest : tensor<3x20x24xf32> -> tensor<3x10x6 x 4x2 xf32>
+/// //                                              \  /    \ /
+/// //                                 Outer Dims: 3x10x6  Inner Dims: 4x2
+///
+/// // HCW to HCWhw
+/// %0 = linalg.pack %source inner_dims_pos = [2, 0] inner_tiles = [4, 2]
+///     into %dest : tensor<18x3x32xf32> -> tensor<9x3x8 x 4x2 xf32>
+/// //                                              \  /   \ /
+/// //                                 Outer Dims: 9x3x8  Inner Dims: 4x2
+/// ```
+///
+/// `outer_dims_perm` (optional) specifies a permutation for the outer
+/// dimensions. If specified, it must have `n` elements.
+///
+/// Example:
+/// ```mlir
+/// // CK to KCck
+/// %0 = linalg.pack %source outer_dims_perm = [1, 0] inner_dims_pos = [0, 1]
+///     inner_tiles = [8, 32] into %dest
+///     : tensor<128x256xf32> -> tensor<8x16 x 8x32 xf32>
+/// //                                  \  /
+/// //            compare with "NC to NCnc": outer dims are transposed
+/// ```
+///
+/// `padding_value` specifies a padding value at the boundary on non-perfectly
+/// divisible dimensions. Padding is optional:
+/// - If absent, it is assumed that for all inner tiles,
+///   `shape(source)[inner_dims_pos[i]] % inner_tiles[i] == 0`, i.e. all inner
+///   tiles divide perfectly the corresponding outer dimension in the result
+///   tensor. It is UB if the tile does not perfectly divide the dimension.
+/// - If present, it will pad along high dimensions (high-padding) to make the
+///   tile complete. Note that it is not allowed to have artificial padding that
+///   is not strictly required by linalg.pack (i.e., padding past what is needed
+///   to complete the last tile along each packed dimension). It is UB if extra
+///   padding is requested.
+/// It is not possible to verify the requirements statically with dynamic
+/// shapes, so they are treated as UB.
+///
+/// Example:
+/// ```mlir
+/// %0 = linalg.pack %arg0 padding_value(%pad : f32) outer_dims_perm = [2, 1, 0]
+///     inner_dims_pos = [1] inner_tiles = [2] into %arg1
+///     : tensor<200x127x256xf32> -> tensor<256x64x200x2xf32>
+/// //                 \
+/// //                padded and tiled dim
+/// //
+/// // Source dimension 1 is tiled. 64 does not divide 127 evenly, so 1 padded
+/// // element is added at the end.
+/// //
+/// // Note: Only tiled dimensions can be padded.
+/// ```
+///
+/// Invalid example that has artificial padding:
+/// ```mlir
+/// %0 = linalg.pack %src padding_value(%cst : f32) inner_dims_pos = [0]
+///     inner_tiles = [8] into %dest
+///     : tensor<9xf32> -> tensor<3x8xf32>
+/// //                             \
+/// //            expect tensor<2x8xf32> because CeilDiv(9, 8) = 2
+/// ```
+#[mlir::op("linalg.pack", format = "$source (`padding_value` `(` $padding_value^ `:` type($padding_value) `)`)? (`outer_dims_perm` `=` $outer_dims_perm^)? `inner_dims_pos` `=` $inner_dims_pos `inner_tiles` `=` custom<DynamicIndexList>($inner_tiles, $static_inner_tiles) `into` $dest attr-dict `:` type($source) `->` type($dest)", results(result), traits(AttrSizedOperandSegments, ConditionallySpeculatable), effects(custom))]
+pub struct PackOp<'a> {
+    #[slot(source_ty)]
+    pub source: ValueId,
+    #[slot(dest_ty)]
+    pub dest: ValueId,
+    #[slot(padding_value_ty)]
+    pub padding_value: Vec<ValueId>,
+    #[slot(inner_tiles_ty)]
+    pub inner_tiles: Vec<ValueId>,
+    #[attr(dense = "i64", default = "{}", optional)]
+    pub outer_dims_perm: Option<Attribute<'a>>,
+    #[attr(dense = "i64")]
+    pub inner_dims_pos: Attribute<'a>,
+    #[attr(dense = "i64")]
+    pub static_inner_tiles: Attribute<'a>,
+    pub source_ty: Type<'a>,
+    pub dest_ty: Type<'a>,
+    pub padding_value_ty: Vec<Type<'a>>,
+    #[dtype(is = index)]
+    pub inner_tiles_ty: Type<'a>,
+    #[dtype(tensor = dest_ty)]
+    pub result: Vec<Type<'a>>,
+}

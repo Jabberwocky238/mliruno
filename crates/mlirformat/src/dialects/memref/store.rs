@@ -1,0 +1,51 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `memref.store`: store operation
+///
+/// The `store` op stores an element into a memref at the specified indices.
+///
+/// The number of indices must match the rank of the memref. The indices must
+/// be in-bounds: `0 <= idx < dim_size`.
+///
+/// Lowerings of `memref.store` may emit no-wrap flags on
+/// `llvm.getelementptr` when converting to LLVM. The `inbounds` flag is
+/// always emitted (valid since indices are guaranteed in-bounds) and causes
+/// undefined behavior if that precondition is violated. The `nuw` flag is
+/// emitted only when all strides of the memref are statically non-negative;
+/// with negative strides, `nuw` would propagate to intermediate `mul`
+/// operations and cause unsigned overflow (poison) even for in-bounds
+/// indices.
+///
+/// A set `nontemporal` attribute indicates that this store is not expected to
+/// be reused in the cache. For details, refer to the
+/// [LLVM store instruction](https://llvm.org/docs/LangRef.html#store-instruction).
+///
+/// An optional `alignment` attribute allows to specify the byte alignment of the
+/// store operation. It must be a positive power of 2. The operation must access
+/// memory at an address aligned to this boundary. Violations may lead to
+/// architecture-specific faults or performance penalties.
+/// A value of 0 indicates no specific alignment requirement.
+/// Example:
+///
+/// ```mlir
+/// memref.store %val, %A[%a, %b] : memref<8x?xi32, #layout, memspace0>
+/// ```
+#[mlir::op("memref.store", format = "$value `,` $memref `[` $indices `]` attr-dict `:` type($memref)", traits(MemRefsNormalizable), effects(write(operand = 1)))]
+pub struct StoreOp<'a> {
+    #[slot(value_ty)]
+    pub value: ValueId,
+    #[slot(memref_ty)]
+    pub memref: ValueId,
+    #[slot(indices_ty)]
+    pub indices: Vec<ValueId>,
+    #[attr(default = "false", optional)]
+    pub nontemporal: Option<Attribute<'a>>,
+    #[attr(int = "i64")]
+    pub alignment: Option<Attribute<'a>>,
+    #[dtype(el = memref_ty)]
+    pub value_ty: Type<'a>,
+    pub memref_ty: Type<'a>,
+    #[dtype(is = index)]
+    pub indices_ty: Type<'a>,
+}

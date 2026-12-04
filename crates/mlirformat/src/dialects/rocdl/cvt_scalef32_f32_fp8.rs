@@ -1,0 +1,24 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `rocdl.cvt.scalef32.f32.fp8`: Scaled convert fp8 from packed vector to f32
+///
+/// Convert a fp8 byte from `src`, selected by
+/// `srcSelIndex`, to f32, multiplying it by the exponent of `scale`.
+///
+/// The bytes are stored in an `i32`, not a `<4 x i8>`.
+#[mlir::op("rocdl.cvt.scalef32.f32.fp8", format = "attr-dict $src `[` $srcSelIndex `]` `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+pub struct CvtScaleF32F32Fp8Op<'a> {
+    #[slot(src_ty)]
+    pub src: ValueId,
+    #[slot(scale_ty)]
+    pub scale: ValueId,
+    #[attr(name = "srcSelIndex", int = "i32")]
+    pub src_sel_index: Attribute<'a>,
+    #[dtype(is = i32)]
+    pub src_ty: Type<'a>,
+    #[dtype(is = f32)]
+    pub scale_ty: Type<'a>,
+    #[dtype(is = f32)]
+    pub res: Type<'a>,
+}

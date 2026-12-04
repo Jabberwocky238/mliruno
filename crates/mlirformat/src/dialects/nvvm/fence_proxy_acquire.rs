@@ -1,0 +1,34 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `nvvm.fence.proxy.acquire`: Uni-directional proxy fence operation with acquire semantics
+///
+/// `fence.proxy.acquire` is a uni-directional fence used to establish ordering
+/// between a prior memory access performed via the generic proxy and a
+/// subsequent memory access performed via the tensormap proxy
+///
+/// The address operand `addr` and the operand `size` together specify the
+/// memory range `[addr, addr+size)` on which the ordering guarantees on the
+/// memory accesses across the proxies is to be provided. The only supported
+/// value for the `size` operand is 128 and must be an immediate. Generic Addressing
+/// is used unconditionally, and the address specified by the operand `addr` must
+/// fall within the `.global` state space. Otherwise, the behavior is undefined
+///
+/// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#parallel-synchronization-and-communication-instructions-membar)
+#[mlir::op("nvvm.fence.proxy.acquire", format = "$scope $addr `,` $size (`from_proxy` `=` $fromProxy^)? (`to_proxy` `=` $toProxy^)? attr-dict")]
+pub struct FenceProxyAcquireOp<'a> {
+    #[slot(addr_ty)]
+    pub addr: ValueId,
+    #[slot(size_ty)]
+    pub size: ValueId,
+    #[attr(dialect = "nvvm.mem_scope")]
+    pub scope: Attribute<'a>,
+    #[attr(name = "fromProxy", dialect = "nvvm.proxy_kind", default = "<generic>")]
+    pub from_proxy: Option<Attribute<'a>>,
+    #[attr(name = "toProxy", dialect = "nvvm.proxy_kind", default = "<tensormap>")]
+    pub to_proxy: Option<Attribute<'a>>,
+    #[dtype(is = "!llvm.ptr", strip = "llvm.ptr")]
+    pub addr_ty: Type<'a>,
+    #[dtype(is = i32)]
+    pub size_ty: Type<'a>,
+}

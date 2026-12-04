@@ -1,0 +1,48 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `spirv.Tosa.TransposeConv2D`: Transpose 2D Convolution operator.
+///
+/// Performs a 2D transposed convolution over the given tensor input, using the
+/// weights tensor. Implementations may choose to skip calculation of multiplies
+/// by zero at fractional input positions.
+///
+/// Input and weight have respective zero point values provided in input_zp and weight_zp.
+///
+/// The behaviour is undefined if the accumulated result overflows or underflows.
+///
+/// References:
+///   * https://github.khronos.org/SPIRV-Registry/extended/TOSA.001000.1.html#_transpose_conv2d
+///   * https://www.mlplatform.org/tosa/tosa_spec_1_0_1.html#_transpose_conv2d
+///
+/// #### Example:
+/// ```mlir
+/// %6 = spirv.Tosa.TransposeConv2D out_pad = [0, 0, 0, 0], stride = [1, 1], acc_type = <INT48>, local_bound = false, %input, %weight, %bias, %input_zp, %weight_zp : !spirv.arm.tensor<1x13x33x3xi16>, !spirv.arm.tensor<11x1x3x3xi8>, !spirv.arm.tensor<1xi64>, !spirv.arm.tensor<1xi16>, !spirv.arm.tensor<1xi8> -> !spirv.arm.tensor<1x13x35x11xi64>
+/// %6 = spirv.Tosa.TransposeConv2D out_pad = [0, 1, 0, 0], stride = [1, 8], acc_type = <FP16>, local_bound = true, %input, %weight, %bias, %input_zp, %weight_zp : !spirv.arm.tensor<10x24x9x13xf16>, !spirv.arm.tensor<14x1x1x13xf16>, !spirv.arm.tensor<14xf16>, !spirv.arm.tensor<1xf16>, !spirv.arm.tensor<1xf16> -> !spirv.arm.tensor<10x25x65x14xf16>
+/// ```
+///
+/// Generic form only (directive `custom<SPIRV_I32_1DArmTensor>`).
+#[mlir::op("spirv.Tosa.TransposeConv2D", results(output), effects())]
+pub struct TosaTransposeConv2DOp<'a> {
+    #[slot(input_ty)]
+    pub input: ValueId,
+    #[slot(weight_ty)]
+    pub weight: ValueId,
+    #[slot(bias_ty)]
+    pub bias: ValueId,
+    #[slot(input_zp_ty)]
+    pub input_zp: ValueId,
+    #[slot(weight_zp_ty)]
+    pub weight_zp: ValueId,
+    pub out_pad: Attribute<'a>,
+    pub stride: Attribute<'a>,
+    #[attr(dialect = "spirv.tosa_ext_acc_type")]
+    pub acc_type: Attribute<'a>,
+    pub local_bound: Attribute<'a>,
+    pub input_ty: Type<'a>,
+    pub weight_ty: Type<'a>,
+    pub bias_ty: Type<'a>,
+    pub input_zp_ty: Type<'a>,
+    pub weight_zp_ty: Type<'a>,
+    pub output: Type<'a>,
+}

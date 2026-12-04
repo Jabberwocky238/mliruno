@@ -1,0 +1,46 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `spirv.GroupNonUniformBitwiseOr`: A bitwise `or` group operation of all Value operands contributed by active     invocations in the group.
+///
+/// Result Type must be a scalar or vector of integer type.
+///
+/// Execution is a Scope. It must be either Workgroup or Subgroup.
+///
+/// The identity I for Operation is 0. If Operation is ClusteredReduce,
+/// ClusterSize must be present.
+///
+/// The type of Value must be the same as Result Type.
+///
+/// ClusterSize is the size of cluster to use. ClusterSize must be a scalar
+/// of integer type, whose Signedness operand is 0. ClusterSize must come
+/// from a constant instruction. ClusterSize must be at least 1, and must be
+/// a power of 2. If ClusterSize is greater than the declared SubGroupSize,
+/// executing this instruction results in undefined behavior.
+///
+/// <!-- End of AutoGen section -->
+///
+/// #### Example:
+///
+/// ```mlir
+/// %four = spirv.Constant 4 : i32
+/// %scalar = ... : i32
+/// %vector = ... : vector<4xi32>
+/// %0 = spirv.GroupNonUniformBitwiseOr <Workgroup> <Reduce> %scalar : i32 -> i32
+/// %1 = spirv.GroupNonUniformBitwiseOr <Subgroup> <ClusteredReduce>
+///        %vector cluster_size(%four) : vector<4xi32>, i32 -> vector<4xi32>
+/// ```
+#[mlir::op("spirv.GroupNonUniformBitwiseOr", format = "$execution_scope $group_operation $value (`cluster_size``(` $cluster_size^ `)`)? attr-dict `:` type($value) (`,` type($cluster_size)^)? `->` qualified(type($result))", results(result))]
+pub struct GroupNonUniformBitwiseOrOp<'a> {
+    #[slot(value_ty)]
+    pub value: ValueId,
+    #[slot(cluster_size_ty)]
+    pub cluster_size: Vec<ValueId>,
+    #[attr(dialect = "spirv.scope")]
+    pub execution_scope: Attribute<'a>,
+    #[attr(dialect = "spirv.group_operation")]
+    pub group_operation: Attribute<'a>,
+    pub value_ty: Type<'a>,
+    pub cluster_size_ty: Vec<Type<'a>>,
+    pub result: Type<'a>,
+}

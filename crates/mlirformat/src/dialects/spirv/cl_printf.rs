@@ -1,0 +1,32 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `spirv.CL.printf`: The printf extended instruction writes output to an implementation-     defined stream such as stdout under control of the string pointed to by     format that specifies how subsequent arguments are converted for output.
+///
+/// printf returns 0 if it was executed successfully and -1 otherwise.
+///
+/// Result Type must be i32.
+///
+/// Format must be a pointer(constant) to i8. If there are insufficient
+/// arguments for the format, the behavior is undefined. If the format
+/// is exhausted while arguments remain, the excess arguments are evaluated
+/// (as always) but are otherwise ignored. The printf instruction returns
+/// when the end of the format string is encountered.
+///
+/// <!-- End of AutoGen section -->
+///
+/// #### Example:
+///
+/// ```mlir
+/// %0 = spirv.CL.printf %fmt %1, %2  : !spirv.ptr<i8, UniformConstant>, i32, i32 -> i32
+/// ```
+#[mlir::op("spirv.CL.printf", format = "$format ( $arguments^)? attr-dict `:` type($format) ( `,` type($arguments)^)? `->` type($result)", results(result))]
+pub struct CLPrintfOp<'a> {
+    #[slot(format_ty)]
+    pub format: ValueId,
+    #[slot(arguments_ty)]
+    pub arguments: Vec<ValueId>,
+    pub format_ty: Type<'a>,
+    pub arguments_ty: Vec<Type<'a>>,
+    pub result: Type<'a>,
+}

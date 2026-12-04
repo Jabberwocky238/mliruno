@@ -1,0 +1,62 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `vector.maskedload`: loads elements from memory into a vector as defined by a mask vector
+///
+/// The masked load reads elements from memory into a vector as defined
+/// by a base with indices and a mask vector. When the mask is set, the
+/// element is read from memory. Otherwise, the corresponding element is taken
+/// from a pass-through vector. Informally the semantics are:
+/// ```text
+/// result[0] := if mask[0] then base[i + 0] else pass_thru[0]
+/// result[1] := if mask[1] then base[i + 1] else pass_thru[1]
+/// etc.
+/// ```
+///
+/// If a mask bit is set and the corresponding index is out-of-bounds for the
+/// given base, the behavior is undefined. If a mask bit is not set, the value
+/// comes from the pass-through vector regardless of the index, and the index is
+/// allowed to be out-of-bounds.
+///
+/// The masked load can be used directly where applicable, or can be used
+/// during progressively lowering to bring other memory operations closer to
+/// hardware ISA support for a masked load. The semantics of the operation
+/// closely correspond to those of the `llvm.masked.load`
+/// [intrinsic](https://llvm.org/docs/LangRef.html#llvm-masked-load-intrinsics).
+///
+/// Examples:
+///
+/// ```mlir
+/// %0 = vector.maskedload %base[%i], %mask, %pass_thru
+///    : memref<?xf32>, vector<8xi1>, vector<8xf32> into vector<8xf32>
+///
+/// %1 = vector.maskedload %base[%i, %j], %mask, %pass_thru
+///    : memref<?x?xf32>, vector<16xi1>, vector<16xf32> into vector<16xf32>
+/// ```
+///
+/// The memref must have non-negative strides. Negative strides are not supported
+/// and will trigger a verification error.
+///
+/// An optional `alignment` attribute allows to specify the byte alignment of the
+/// load operation. It must be a positive power of 2. The operation must access
+/// memory at an address aligned to this boundary. Violating this requirement
+/// triggers immediate undefined behavior.
+#[mlir::op("vector.maskedload", format = "$base `[` $indices `]` `,` $mask `,` $pass_thru attr-dict `:` type($base) `,` type($mask) `,` type($pass_thru) `into` type($result)", results(result), effects(read(operand = 0)))]
+pub struct MaskedLoadOp<'a> {
+    #[slot(base_ty)]
+    pub base: ValueId,
+    #[slot(indices_ty)]
+    pub indices: Vec<ValueId>,
+    #[slot(mask_ty)]
+    pub mask: ValueId,
+    #[slot(pass_thru_ty)]
+    pub pass_thru: ValueId,
+    #[attr(int = "i64")]
+    pub alignment: Option<Attribute<'a>>,
+    pub base_ty: Type<'a>,
+    #[dtype(is = index)]
+    pub indices_ty: Type<'a>,
+    pub mask_ty: Type<'a>,
+    pub pass_thru_ty: Type<'a>,
+    pub result: Type<'a>,
+}

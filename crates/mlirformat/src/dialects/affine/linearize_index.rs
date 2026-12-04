@@ -1,0 +1,68 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `affine.linearize_index`: linearize an index
+///
+/// The `affine.linearize_index` operation takes a sequence of index values and a
+/// basis of the same length and linearizes the indices using that basis.
+///
+/// That is, for indices `%idx_0` to `%idx_{N-1}` and basis elements `b_0`
+/// (or `b_1`) up to `b_{N-1}` it computes
+///
+/// ```text
+/// sum(i = 0 to N-1) %idx_i * product(j = i + 1 to N-1) B_j
+/// ```
+///
+/// In other words, `%0 = affine.linearize_index [%z, %y, %x] by (Z, Y, X)`
+/// gives `%0 = %x + %y * X + %z * X * Y`, or `%0 = %x + X * (%y + Y * (%z))`.
+///
+/// The basis may either have `N` or `N-1` elements, where `N` is the number of
+/// inputs to linearize_index. If `N` inputs are provided, the first one is not used
+/// in computation, but may be used during analysis or canonicalization as a bound
+/// on `%idx_0`.
+///
+/// If all `N` basis elements are provided, the linearize_index operation is said to
+/// "have an outer bound".
+///
+/// As a convenience, and for symmetry with `getPaddedBasis()`, if the first
+/// element of a set of `OpFoldResult`s passed to the builders of this operation is
+/// `nullptr`, that element is ignored.
+///
+/// If the `disjoint` property is present, this is an optimization hint that,
+/// for all `i`, `0 <= %idx_i < B_i` - that is, no index affects any other index,
+/// except that `%idx_0` may be negative to make the index as a whole negative.
+/// In addition, `disjoint` is an assertion that all bases elements are non-negative.
+///
+/// Note that the outputs of `affine.delinearize_index` are, by definition, `disjoint`.
+///
+/// As with other affine ops, undefined behavior occurs if the linearization
+/// computation overflows in the signed sense.
+///
+/// Example:
+///
+/// ```mlir
+/// %linear_index = affine.linearize_index [%index_0, %index_1, %index_2] by (2, 3, 5) : index
+/// // Same effect
+/// %linear_index = affine.linearize_index [%index_0, %index_1, %index_2] by (3, 5) : index
+/// ```
+///
+/// In the above example, `%linear_index` conceptually holds the following:
+///
+/// ```mlir
+/// #map = affine_map<()[s0, s1, s2] -> (s0 * 15 + s1 * 5 + s2)>
+/// %linear_index = affine.apply #map()[%index_0, %index_1, %index_2]
+/// ```
+#[mlir::op("affine.linearize_index", format = "(`disjoint` $disjoint^)? ` ` `[` $multi_index `]` `by` custom<DynamicIndexList>($dynamic_basis, $static_basis, \"{}\", \"::mlir::AsmParser::Delimiter::Paren\") attr-dict `:` type($linear_index)", results(linear_index), traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable, Elementwise), effects())]
+pub struct AffineLinearizeIndexOp<'a> {
+    #[slot(linear_index)]
+    pub multi_index: Vec<ValueId>,
+    #[slot(dynamic_basis_ty)]
+    pub dynamic_basis: Vec<ValueId>,
+    #[attr(dense = "i64")]
+    pub static_basis: Attribute<'a>,
+    #[attr(unit_prop)]
+    pub disjoint: bool,
+    #[dtype(is = index)]
+    pub dynamic_basis_ty: Type<'a>,
+    pub linear_index: Type<'a>,
+}

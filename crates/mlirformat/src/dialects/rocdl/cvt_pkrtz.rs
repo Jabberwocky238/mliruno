@@ -1,0 +1,24 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `rocdl.cvt.pkrtz`: Convert two f32 input into a vector<2xf16>
+///
+/// Convert two f32 values into a packed vector<2xf16>.
+///
+/// Example:
+/// ```mlir
+/// // Pack two f32 values into a vector<2xf16> with round-to-zero.
+/// %0 = rocdl.cvt.pkrtz %a, %b : vector<2xf16>
+/// ```
+#[mlir::op("rocdl.cvt.pkrtz", format = "attr-dict $srcA `,` $srcB `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+pub struct CvtPkRtz<'a> {
+    #[slot(src_a_ty, name = "srcA")]
+    pub src_a: ValueId,
+    #[slot(src_b_ty, name = "srcB")]
+    pub src_b: ValueId,
+    #[dtype(is = f32)]
+    pub src_a_ty: Type<'a>,
+    #[dtype(is = f32)]
+    pub src_b_ty: Type<'a>,
+    pub res: Type<'a>,
+}

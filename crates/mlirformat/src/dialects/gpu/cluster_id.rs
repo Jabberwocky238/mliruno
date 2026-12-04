@@ -1,0 +1,27 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+///
+/// Returns the cluster id, i.e. the index of the current cluster within the
+/// grid along the x, y, or z `dimension`.
+///
+/// Example:
+///
+/// ```mlir
+/// %cIdY = gpu.cluster_id y
+/// ```
+///
+/// If `upper_bound` is set, then executing (a lowering of) this operation in an
+/// environment where the number of clusters in the grid along `dimension` is
+/// greater than `upper_bound` causes undefined behavior.
+///
+/// There is an implicit upper bound of `kMaxDim` (currently uint32_t::max).
+#[mlir::op("gpu.cluster_id", format = "$dimension (`upper_bound` $upper_bound^)? attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+pub struct ClusterIdOp<'a> {
+    #[attr(dialect = "gpu<dim")]
+    pub dimension: Attribute<'a>,
+    #[attr(int = "index")]
+    pub upper_bound: Option<Attribute<'a>>,
+    #[dtype(is = index)]
+    pub result: Type<'a>,
+}

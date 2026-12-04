@@ -1,0 +1,31 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `rocdl.cvt.sr.bf8.f32`: Convert f32 to bf8, stochiastic rounding
+///
+/// Convert `srcA` to bf8, adding the rounding factor from `srcB`,
+/// and store into the `byteSel`th byte of `old`, preserving the others.
+///
+/// Example:
+/// ```mlir
+/// // Stochastic rounding convert f32 to bf8 in byte 2 of old.
+/// %0 = rocdl.cvt.sr.bf8.f32 %val, %stoch -> %old[2] : i32
+/// ```
+#[mlir::op("rocdl.cvt.sr.bf8.f32", format = "attr-dict $srcA `,` $srcB `->` $old `[` $byteSel `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+pub struct CvtSrBf8F32Op<'a> {
+    #[slot(src_a_ty, name = "srcA")]
+    pub src_a: ValueId,
+    #[slot(src_b_ty, name = "srcB")]
+    pub src_b: ValueId,
+    #[slot(old_ty)]
+    pub old: ValueId,
+    #[attr(name = "byteSel", int = "i32")]
+    pub byte_sel: Attribute<'a>,
+    #[dtype(is = f32)]
+    pub src_a_ty: Type<'a>,
+    #[dtype(is = i32)]
+    pub src_b_ty: Type<'a>,
+    #[dtype(is = i32)]
+    pub old_ty: Type<'a>,
+    pub res: Type<'a>,
+}

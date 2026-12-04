@@ -1,0 +1,40 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `spirv.Tosa.Mul`: Multiplication operator.
+///
+/// Elementwise Multiplication (Hadamard product) of input1 and input2.
+/// Axis of size 1 will be broadcast, as necessary. Rank of input tensors must
+/// match.  Integer element types are always interpreted as signed.
+/// The shift value is used to right shift the result (rounded up) and
+/// it is used only if input element type is i32 and it must be zero for the
+/// other element types. The behavior is undefined if the integer
+/// multiplication overflows or underflows the signed integer range or the
+/// shift value exceeds the bitwidth of i32.
+///
+/// References:
+///   * https://github.khronos.org/SPIRV-Registry/extended/TOSA.001000.1.html#_mul
+///   * https://www.mlplatform.org/tosa/tosa_spec_1_0_1.html#_mul
+///
+/// #### Example:
+/// ```mlir
+/// %1 = spirv.Tosa.Mul %input1, %input2, %shift : !spirv.arm.tensor<34x21x39xi32>, !spirv.arm.tensor<34x21x1xi32>, !spirv.arm.tensor<1xi8> -> !spirv.arm.tensor<34x21x39xi32>
+/// %1 = spirv.Tosa.Mul %input1, %input2, %shift : !spirv.arm.tensor<57x1x55xf16>, !spirv.arm.tensor<57x37x55xf16>, !spirv.arm.tensor<1xi8> -> !spirv.arm.tensor<57x37x55xf16>
+/// ```
+///
+/// For integer multiplication, `%shift = [7]` would round the product and
+/// shift it right by 7 bits; for floating-point inputs the shift tensor must
+/// be `[0]`.
+#[mlir::op("spirv.Tosa.Mul", format = "$input1 `,` $input2 `,` $shift attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `,` qualified(type($shift)) `->` qualified(type($output))", results(output), effects())]
+pub struct TosaMulOp<'a> {
+    #[slot(input1_ty)]
+    pub input1: ValueId,
+    #[slot(input2_ty)]
+    pub input2: ValueId,
+    #[slot(shift_ty)]
+    pub shift: ValueId,
+    pub input1_ty: Type<'a>,
+    pub input2_ty: Type<'a>,
+    pub shift_ty: Type<'a>,
+    pub output: Type<'a>,
+}

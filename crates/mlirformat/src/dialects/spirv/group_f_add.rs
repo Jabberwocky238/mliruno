@@ -1,0 +1,34 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `spirv.GroupFAdd`: A floating-point add group operation specified for all values of X     specified by invocations in the group.
+///
+/// Behavior is undefined if not all invocations of this module within
+/// Execution reach this point of execution.
+///
+/// Behavior is undefined unless all invocations within Execution execute
+/// the same dynamic instance of this instruction.
+///
+/// Result Type  must be a scalar or vector of floating-point type.
+///
+/// Execution is a Scope. It must be either Workgroup or Subgroup.
+///
+/// The identity I for Operation is 0.
+///
+/// The type of X must be the same as Result Type.
+///
+/// #### Example:
+///
+/// ```mlir
+/// %0 = spirv.GroupFAdd <Workgroup> <Reduce> %value : f32
+/// ```
+#[mlir::op("spirv.GroupFAdd", format = "$execution_scope $group_operation $x attr-dict `:` type($x)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+pub struct GroupFAddOp<'a> {
+    #[slot(result)]
+    pub x: ValueId,
+    #[attr(dialect = "spirv.scope")]
+    pub execution_scope: Attribute<'a>,
+    #[attr(dialect = "spirv.group_operation")]
+    pub group_operation: Attribute<'a>,
+    pub result: Type<'a>,
+}

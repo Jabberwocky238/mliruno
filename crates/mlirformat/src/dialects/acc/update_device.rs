@@ -1,0 +1,71 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `acc.update_device`: Represents acc update device semantics.
+///
+/// Description of arguments:
+/// - `var`: The variable to copy. Must be either `MappableType` or
+/// `PointerLikeType`.
+/// - `varType`: The type of the variable that is being copied. When `var` is
+/// a `MappableType`, this matches the type of `var`. When `var` is a
+/// `PointerLikeType`, this type holds information about the target of the
+/// pointer.
+/// - `varPtrPtr`: Specifies the address of the address of `var` - only used
+/// when the variable copied is a field in a struct. This is important for
+/// OpenACC due to implicit attach semantics on data clauses (2.6.4).
+/// - `bounds`: Used when copying just slice of array or array's bounds are not
+/// encoded in type. They are in rank order where rank 0 is inner-most dimension.
+/// - `asyncOperands` and `asyncOperandsDeviceType`:
+/// pair-wise lists of the async clause values associated with device_type's.
+/// - `asyncOnly`: a list of device_type's for which async clause
+/// does not specify a value (default is acc_async_noval - OpenACC 3.3 2.16.1).
+/// - `dataClause`: Keeps track of the data clause the user used. This is because
+/// the acc operations are decomposed. So a 'copy' clause is decomposed to both
+/// `acc.copyin` and `acc.copyout` operations, but both have dataClause that
+/// specifies `acc_copy` in this field.
+/// - `structured`: Flag to note whether this is associated with structured region
+/// (parallel, kernels, data) or unstructured (enter data, exit data). This is
+/// important due to spec specifically calling out structured and dynamic reference
+/// counters (2.6.7).
+/// - `implicit`: Whether this is an implicitly generated operation, such as copies
+/// done to satisfy "Variables with Implicitly Determined Data Attributes" in 2.6.2.
+/// - `modifiers`: Keeps track of the data clause modifiers (eg zero, readonly, etc)
+/// - `name`: Holds the name of variable as specified in user clause (including bounds).
+///
+/// The async values attached to the data entry operation imply that the data
+/// action applies to all device types specified by the device_type clauses
+/// using the activity queues on these devices as defined by the async values.
+#[mlir::op("acc.update_device", format = "custom<Var>($var) `:` custom<VarPtrType>(type($var), $varType) oilist( `varPtrPtr` `(` $varPtrPtr `:` type($varPtrPtr) `)` | `bounds` `(` $bounds `)` | `async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly) | `recipe` `(` custom<RecipeSym>($recipe) `)` ) `->` type($accVar) attr-dict", results(acc_var), traits(AttrSizedOperandSegments), effects(custom))]
+pub struct UpdateDeviceOp<'a> {
+    #[slot(var_ty)]
+    pub var: ValueId,
+    #[slot(var_ptr_ptr_ty, name = "varPtrPtr")]
+    pub var_ptr_ptr: Vec<ValueId>,
+    #[slot(bounds_ty)]
+    pub bounds: Vec<ValueId>,
+    #[slot(async_operands_ty, name = "asyncOperands")]
+    pub async_operands: Vec<ValueId>,
+    #[attr(name = "varType")]
+    pub var_type: Attribute<'a>,
+    #[attr(name = "asyncOperandsDeviceType")]
+    pub async_operands_device_type: Option<Attribute<'a>>,
+    #[attr(name = "asyncOnly")]
+    pub async_only: Option<Attribute<'a>>,
+    #[attr(name = "dataClause", dialect = "acc<data_clause", default = "acc_update_device")]
+    pub data_clause: Option<Attribute<'a>>,
+    #[attr(default = "true")]
+    pub structured: Option<Attribute<'a>>,
+    #[attr(default = "false")]
+    pub implicit: Option<Attribute<'a>>,
+    #[attr(dialect = "acc<data_clause_modifier", default = "none")]
+    pub modifiers: Option<Attribute<'a>>,
+    pub name: Option<Attribute<'a>>,
+    pub recipe: Option<Attribute<'a>>,
+    pub var_ty: Type<'a>,
+    pub var_ptr_ptr_ty: Vec<Type<'a>>,
+    #[dtype(is = "!acc.data_bounds_ty")]
+    pub bounds_ty: Type<'a>,
+    pub async_operands_ty: Vec<Type<'a>>,
+    #[dtype(name = "accVar")]
+    pub acc_var: Type<'a>,
+}

@@ -1,0 +1,68 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `omp.declare_simd`: declare simd directive
+///
+/// "omp.declare_simd" models the OpenMP `declare simd` directive.
+///
+/// This is a declarative operation (no region) intended to appear inside
+/// a function body. It attaches clauses of declare simd to the enclosing
+/// function.
+///
+/// Example:
+/// ```mlir
+/// func.func @add(%a: memref<16xi32>) {
+///   omp.declare_simd simdlen(8) aligned(%a : memref<16xi32> -> 64 : i64)
+///   ...
+/// }
+/// ```
+///
+/// The `alignments` attribute additionally specifies alignment of each
+/// corresponding aligned operand. Note that `aligned_vars` and `alignments`
+/// must contain the same number of elements.
+///
+/// The `inbranch` clause indicates that the generated SIMD function variant
+/// is intended for use in conditional branches.
+///
+/// The `linear_step_vars` operand additionally specifies the step for each
+/// associated linear operand. Note that the `linear_vars` and
+/// `linear_step_vars` variadic lists should contain the same number of
+/// elements.
+///
+/// The `linear_modifiers` attribute optionally specifies a per-variable
+/// linear-modifier: `val`, `ref`, or `uval`. When omitted, the default
+/// modifier is determined by the language semantics.
+///
+/// The `notinbranch` clause indicates that the generated SIMD function variant
+/// is intended for use when not in conditional branches.
+///
+/// When a `simdlen` clause is present, the preferred number of iterations to be
+/// executed concurrently is the value provided to the `simdlen` clause.
+///
+/// The `uniform` clause declares one or more arguments to have an invariant
+/// value for all concurrent invocations of the function in the execution of
+/// a single SIMD loop.
+///
+/// Generic form only (directive `custom<AlignedClause>`).
+#[mlir::op("omp.declare_simd", traits(AttrSizedOperandSegments))]
+pub struct DeclareSimdOp<'a> {
+    #[slot(aligned_vars_ty)]
+    pub aligned_vars: Vec<ValueId>,
+    #[slot(linear_vars_ty)]
+    pub linear_vars: Vec<ValueId>,
+    #[slot(linear_step_vars_ty)]
+    pub linear_step_vars: Vec<ValueId>,
+    #[slot(uniform_vars_ty)]
+    pub uniform_vars: Vec<ValueId>,
+    pub alignments: Option<Attribute<'a>>,
+    pub inbranch: bool,
+    pub linear_var_types: Option<Attribute<'a>>,
+    pub linear_modifiers: Option<Attribute<'a>>,
+    pub notinbranch: bool,
+    #[attr(int = "i64")]
+    pub simdlen: Option<Attribute<'a>>,
+    pub aligned_vars_ty: Vec<Type<'a>>,
+    pub linear_vars_ty: Vec<Type<'a>>,
+    pub linear_step_vars_ty: Vec<Type<'a>>,
+    pub uniform_vars_ty: Vec<Type<'a>>,
+}

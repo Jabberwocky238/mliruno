@@ -1,0 +1,10 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+///
+/// Collects patterns for canonicalizing operations inside SCF loop bodies.
+/// At the moment, only affine.min/max computations with iteration variables,
+/// loop bounds and loop steps are canonicalized.
+#[mlir::op("transform.apply_patterns.scf.for_loop_canonicalization", format = "attr-dict")]
+pub struct ApplyForLoopCanonicalizationPatternsOp<'a> {
+}

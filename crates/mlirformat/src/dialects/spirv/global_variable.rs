@@ -1,0 +1,117 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `spirv.GlobalVariable @var initializer(@init) bind(0, 1) built_in("..") {..} : !spirv.ptr<..>`
+#[mlir::op("spirv.GlobalVariable", custom)]
+pub struct GlobalVariableOp<'a> {
+    #[attr(name = "type")]
+    pub type_: Attribute<'a>,
+    pub sym_name: Attribute<'a>,
+    pub initializer: Option<Attribute<'a>>,
+    #[attr(int = "i32")]
+    pub location: Option<Attribute<'a>>,
+    #[attr(int = "i32")]
+    pub binding: Option<Attribute<'a>>,
+    #[attr(int = "i32")]
+    pub descriptor_set: Option<Attribute<'a>>,
+    pub built_in: Option<Attribute<'a>>,
+    #[attr(dialect = "spirv.linkage_attributes")]
+    pub linkage_attributes: Option<Attribute<'a>>,
+}
+
+impl crate::common::Print for GlobalVariableOp<'_> {
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        let (Some(name), Attribute::Type(ty)) = (symbol_text(&self.sym_name), &self.type_) else { return self.print_generic(p) };
+        let initializer = match &self.initializer {
+            None => None,
+            Some(Attribute::SymbolRef(path)) if path.len() == 1 => Some(&*path[0]),
+            Some(_) => return self.print_generic(p),
+        };
+        let bind = match (&self.descriptor_set, &self.binding) {
+            (Some(Attribute::Int { lit: set, .. }), Some(Attribute::Int { lit: b, .. })) => Some((set, b)),
+            _ => None,
+        };
+        let built_in = match &self.built_in {
+            Some(a @ Attribute::Str { .. }) => a.text().ok(),
+            _ => None,
+        };
+        // the rest in the attribute dictionary, by name
+        let mut rest: Vec<crate::common::NamedAttr<'_>> = self.attrs.iter().filter(|a| a.name != "storage_class").cloned().collect();
+        let none = None;
+        let kept = [
+            ("location", &self.location),
+            ("linkage_attributes", &self.linkage_attributes),
+            ("descriptor_set", if bind.is_none() { &self.descriptor_set } else { &none }),
+            ("binding", if bind.is_none() { &self.binding } else { &none }),
+            ("built_in", if built_in.is_none() { &self.built_in } else { &none }),
+        ];
+        for (name, a) in kept {
+            if let Some(a) = a {
+                rest.push(crate::common::NamedAttr { name: name.into(), value: Some(a.clone()) });
+            }
+        }
+        rest.sort_by(|a, b| a.name.cmp(&b.name));
+        p.op_name(Self::spec().name)?;
+        p.write_char(' ')?;
+        p.sym_name(&name)?;
+        if let Some(init) = initializer {
+            p.write_str(" initializer(")?;
+            p.sym_name(init)?;
+            p.write_char(')')?;
+        }
+        if let Some((set, b)) = bind {
+            write!(p, " bind({set}, {b})")?;
+        }
+        if let Some(b) = built_in {
+            write!(p, " built_in({})", Attribute::str(&b))?;
+        }
+        p.attr_dict("", &rest, &[])?;
+        write!(p, " : {ty}")?;
+        p.loc(&self.loc)
+    }
+}
+
+impl crate::common::Parse for GlobalVariableOp<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        let sym_name = Attribute::str(&p.sym_name()?);
+        let mut initializer = None;
+        if p.eat_kw("initializer") {
+            p.expect("(")?;
+            initializer = Some(p.attr()?);
+            p.expect(")")?;
+        }
+        let (mut descriptor_set, mut binding, mut built_in) = (None, None, None);
+        if p.eat_kw("bind") {
+            p.expect("(")?;
+            descriptor_set = Some(i32(p.attr()?));
+            p.expect(",")?;
+            binding = Some(i32(p.attr()?));
+            p.expect(")")?;
+        } else if p.eat_kw("built_in") {
+            p.expect("(")?;
+            built_in = Some(p.attr()?);
+            p.expect(")")?;
+        }
+        let (mut location, mut linkage_attributes, mut attrs) = (None, None, Vec::new());
+        for a in p.opt_dict()? {
+            let v = a.value.clone();
+            match &*a.name {
+                "location" => location = v,
+                "linkage_attributes" => linkage_attributes = v,
+                "descriptor_set" => descriptor_set = v,
+                "binding" => binding = v,
+                "built_in" => built_in = v,
+                "initializer" => initializer = v,
+                _ => attrs.push(a),
+            }
+        }
+        p.expect(":")?;
+        let ty = p.ty()?;
+        if pointer(&ty).is_none() {
+            return p.err("expected spirv.ptr type");
+        }
+        let type_ = Attribute::Type(ty);
+        let op = GlobalVariableOp { type_, sym_name, initializer, location, binding, descriptor_set, built_in, linkage_attributes, attrs, loc: p.opt_loc()? };
+        Self::owned(op, p)
+    }
+}

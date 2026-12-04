@@ -1,0 +1,43 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `gpu.rotate`: Rotate values within a subgroup.
+///
+/// The "rotate" op moves values across lanes in a subgroup (a.k.a., local
+/// invocations) within the same subgroup. The `width` attribute specifies the
+/// number of lanes that participate in the rotation, and must be uniform across
+/// all participating lanes. Further, the first `width` lanes of the subgroup
+/// must be active.
+///
+/// `width` must be a power of two, and `offset` must be in the range
+/// `[0, width)`.
+///
+/// Return the `rotateResult` of the invocation whose id within the group is
+/// calculated as follows:
+///
+/// ```mlir
+/// Invocation ID = ((LaneId + offset) & (width - 1)) + (LaneId & ~(width - 1))
+/// ```
+///
+/// Returns the `rotateResult` and `true` if the current lane id is smaller than
+/// `width`, and poison value and `false` otherwise.
+///
+/// example:
+///
+/// ```mlir
+/// %1, %2 = gpu.rotate %0, 1, 16 : f32
+/// ```
+///
+/// For lane `k`, returns the value from lane `(k + cst1) % width`.
+#[mlir::op("gpu.rotate", format = "$value `,` $offset `,` $width attr-dict `:` type($value)", results(rotate_result, valid), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+pub struct RotateOp<'a> {
+    #[slot(rotate_result)]
+    pub value: ValueId,
+    #[attr(int = "i32")]
+    pub offset: Attribute<'a>,
+    #[attr(int = "i32")]
+    pub width: Attribute<'a>,
+    pub rotate_result: Type<'a>,
+    #[dtype(is = i1)]
+    pub valid: Type<'a>,
+}

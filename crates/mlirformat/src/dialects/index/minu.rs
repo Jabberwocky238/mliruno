@@ -1,0 +1,11 @@
+use super::*;
+
+#[mlir::op("index.minu", format = "$lhs `,` $rhs attr-dict", results(ty), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative), effects())]
+pub struct MinUOp<'a> {
+    #[slot(ty)]
+    pub lhs: ValueId,
+    #[slot(ty)]
+    pub rhs: ValueId,
+    #[dtype(is = index)]
+    pub ty: Type<'a>,
+}

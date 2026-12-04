@@ -1,0 +1,73 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `omp.loop`: loop construct
+///
+/// A loop construct specifies that the logical iterations of the associated loops
+/// may execute concurrently and permits the encountering threads to execute the
+/// loop accordingly. A loop construct can have 3 different types of binding:
+///   1. teams: in which case the binding region is the innermost enclosing `teams`
+///      region.
+///   2. parallel: in which case the binding region is the innermost enclosing `parallel`
+///      region.
+///   3. thread: in which case the binding region is not defined.
+///
+/// The body region can only contain a single block which must contain a single
+/// operation, this operation must be an `omp.loop_nest`.
+///
+/// ```text
+/// omp.loop <clauses> {
+///   omp.loop_nest (%i1, %i2) : index = (%c0, %c0) to (%c10, %c10) step (%c1, %c1) {
+///     %a = load %arrA[%i1, %i2] : memref<?x?xf32>
+///     %b = load %arrB[%i1, %i2] : memref<?x?xf32>
+///     %sum = arith.addf %a, %b : f32
+///     store %sum, %arrC[%i1, %i2] : memref<?x?xf32>
+///     omp.yield
+///   }
+/// }
+/// ```
+///
+/// The `bind` clause specifies the binding region of the construct on which it
+/// appears.
+///
+/// The optional `order` attribute specifies which order the iterations of the
+/// associated loops are executed in. Currently the only option for this
+/// attribute is "concurrent".
+///
+/// Reductions can be performed by specifying the reduction modifer
+/// (`default`, `inscan` or `task`) in `reduction_mod`, reduction accumulator
+/// variables in `reduction_vars`, symbols referring to reduction declarations
+/// in the `reduction_syms` attribute, and whether the reduction variable
+/// should be passed into the reduction region by value or by reference in
+/// `reduction_byref`. Each reduction is identified by the accumulator it uses
+/// and accumulators must not be repeated in the same reduction. A private
+/// variable corresponding to the accumulator is used in place of the
+/// accumulator inside the body of the operation. The reduction declaration
+/// specifies how to combine the values from each iteration, section, team,
+/// thread or simd lane defined by the operation's region into the final value,
+/// which is available in the accumulator after they all complete.
+///
+/// Generic form only (directive `custom<OrderClause>`).
+#[mlir::op("omp.loop", traits(AttrSizedOperandSegments, NoTerminator, SingleBlock))]
+pub struct LoopOp<'a> {
+    #[slot(private_vars_ty)]
+    pub private_vars: Vec<ValueId>,
+    #[slot(reduction_vars_ty)]
+    pub reduction_vars: Vec<ValueId>,
+    #[attr(dialect = "omp<bindkind")]
+    pub bind_kind: Option<Attribute<'a>>,
+    pub private_syms: Option<Attribute<'a>>,
+    pub private_needs_barrier: bool,
+    #[attr(dialect = "omp<orderkind")]
+    pub order: Option<Attribute<'a>>,
+    #[attr(dialect = "omp<order_mod")]
+    pub order_mod: Option<Attribute<'a>>,
+    #[attr(dialect = "omp<reduction_modifier")]
+    pub reduction_mod: Option<Attribute<'a>>,
+    #[attr(dense = "i1")]
+    pub reduction_byref: Option<Attribute<'a>>,
+    pub reduction_syms: Option<Attribute<'a>>,
+    pub region: RegionId,
+    pub private_vars_ty: Vec<Type<'a>>,
+    pub reduction_vars_ty: Vec<Type<'a>>,
+}

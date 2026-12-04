@@ -1,0 +1,42 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `pdl.results`: Extract a result group from an operation
+///
+/// `pdl.results` operations extract a result group from an operation within a
+/// pattern or rewrite region. If an index is provided, this operation extracts
+/// a result group as defined by the ODS definition of the operation. In this
+/// case the result of this operation may be either a single `pdl.value` or
+/// a `pdl.range<value>`, depending on the constraint of the result in ODS. If
+/// no index is provided, this operation extracts the full result range of the
+/// operation.
+///
+/// Example:
+///
+/// ```mlir
+/// // Extract all of the results of an operation:
+/// %operation = pdl.operation ...
+/// %results = pdl.results of %operation
+///
+/// // Extract the results in the first result group of an operation, which is
+/// // variadic:
+/// %operation = pdl.operation ...
+/// %results = pdl.results 0 of %operation -> !pdl.range<value>
+///
+/// // Extract the results in the second result group of an operation, which is
+/// // not variadic:
+/// %operation = pdl.operation ...
+/// %results = pdl.results 1 of %operation -> !pdl.value
+/// ```
+///
+/// Generic form only (directive `custom<ResultsValueType>`).
+#[mlir::op("pdl.results", results(val), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+pub struct ResultsOp<'a> {
+    #[slot(parent_ty)]
+    pub parent: ValueId,
+    #[attr(int = "i32")]
+    pub index: Option<Attribute<'a>>,
+    #[dtype(is = "!pdl.operation")]
+    pub parent_ty: Type<'a>,
+    pub val: Type<'a>,
+}

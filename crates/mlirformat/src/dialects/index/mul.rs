@@ -1,0 +1,11 @@
+use super::*;
+
+#[mlir::op("index.mul", format = "$lhs `,` $rhs attr-dict", results(ty), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative), effects())]
+pub struct MulOp<'a> {
+    #[slot(ty)]
+    pub lhs: ValueId,
+    #[slot(ty)]
+    pub rhs: ValueId,
+    #[dtype(is = index)]
+    pub ty: Type<'a>,
+}

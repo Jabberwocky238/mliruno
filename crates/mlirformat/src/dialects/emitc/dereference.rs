@@ -1,0 +1,39 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `emitc.dereference %p : !emitc.ptr<t>` (EmitC.td): the result `!emitc.lvalue<t>`
+#[mlir::op("emitc.dereference", custom, results(result))]
+pub struct DereferenceOp<'a> {
+    #[slot(pointer_ty)]
+    pub pointer: crate::ValueId,
+    pub pointer_ty: crate::Type<'a>,
+    pub result: crate::Type<'a>,
+}
+
+impl Print for DereferenceOp<'_> {
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::spec().name)?;
+        p.write_char(' ')?;
+        p.value(self.pointer)?;
+        write!(p, " : {}", self.pointer_ty)?;
+        p.attr_dict("", &self.attrs, &[])?;
+        p.loc(&self.loc)
+    }
+}
+
+impl Parse for DereferenceOp<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        let pointer = p.value()?;
+        p.expect(":")?;
+        let pointer_ty = p.ty()?;
+        let attrs = p.opt_dict()?;
+        let crate::Type::Extended(e) = &pointer_ty else { return p.err("expected an `!emitc.ptr`") };
+        let (true, Some(inner)) = (e.name == "emitc.ptr", e.inner()) else { return p.err("expected an `!emitc.ptr`") };
+        let result = match Parser::read(&alloc::format!("!emitc.lvalue<{inner}>"), |q| q.ty()) {
+            Ok(t) => t.owned(),
+            Err(e) => return p.err(alloc::format!("{e:?}")),
+        };
+        let op = DereferenceOp { pointer, pointer_ty, result, attrs, loc: p.opt_loc()? };
+        Self::owned(op, p)
+    }
+}

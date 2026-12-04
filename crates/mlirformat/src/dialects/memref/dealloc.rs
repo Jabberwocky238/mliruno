@@ -1,0 +1,22 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `memref.dealloc`: memory deallocation operation
+///
+/// The `dealloc` operation frees the region of memory referenced by a memref
+/// which was originally created by the `alloc` operation.
+/// The `dealloc` operation should not be called on memrefs which alias an
+/// alloc'd memref (e.g. memrefs returned by `view` operations).
+///
+/// Example:
+///
+/// ```mlir
+/// %0 = memref.alloc() : memref<8x64xf32, affine_map<(d0, d1) -> (d0, d1)>, 1>
+/// memref.dealloc %0 : memref<8x64xf32,  affine_map<(d0, d1) -> (d0, d1)>, 1>
+/// ```
+#[mlir::op("memref.dealloc", format = "$memref attr-dict `:` type($memref)", traits(MemRefsNormalizable), effects(free(operand = 0)))]
+pub struct DeallocOp<'a> {
+    #[slot(memref_ty)]
+    pub memref: ValueId,
+    pub memref_ty: Type<'a>,
+}

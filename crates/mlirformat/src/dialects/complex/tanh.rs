@@ -1,0 +1,10 @@
+use super::*;
+
+#[mlir::op("complex.tanh", format = "$complex (`fastmath` `` $fastmath^)? attr-dict `:` type($complex)", results(ty), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType), effects())]
+pub struct TanhOp<'a> {
+    #[slot(ty)]
+    pub complex: ValueId,
+    #[attr(dialect = "arith.fastmath", default = "<none>")]
+    pub fastmath: Option<Attribute<'a>>,
+    pub ty: Type<'a>,
+}

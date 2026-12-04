@@ -1,0 +1,33 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+///
+/// Wave Matrix Multiply-Accumulate (WMMA) for integer types with
+/// sign and clamp control.
+///
+/// Example:
+/// ```mlir
+/// // WMMA i32 with unsigned i8 inputs.
+/// %r = rocdl.wmma.i32.16x16x16.iu8 %a, %b, %c
+///   {signA = false, signB = false, clamp = false} :
+///   (vector<4xi32>, vector<4xi32>, vector<8xi32>) -> vector<8xi32>
+/// ```
+#[mlir::op("rocdl.wmma.i32.16x16x16.iu8", format = "$a `,` $b `,` $c attr-dict `:` functional-type($a $b $c, $res)", results(res))]
+pub struct wmma_i32_16x16x16_iu8<'a> {
+    #[slot(a_ty)]
+    pub a: ValueId,
+    #[slot(b_ty)]
+    pub b: ValueId,
+    #[slot(c_ty)]
+    pub c: ValueId,
+    #[attr(name = "signA", int = "i1", default = "0")]
+    pub sign_a: Option<Attribute<'a>>,
+    #[attr(name = "signB", int = "i1", default = "0")]
+    pub sign_b: Option<Attribute<'a>>,
+    #[attr(int = "i1", default = "0")]
+    pub clamp: Option<Attribute<'a>>,
+    pub a_ty: Type<'a>,
+    pub b_ty: Type<'a>,
+    pub c_ty: Type<'a>,
+    pub res: Type<'a>,
+}

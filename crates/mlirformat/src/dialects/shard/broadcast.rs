@@ -1,0 +1,52 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `shard.broadcast`: Broadcast over a device grid.
+///
+/// Copies the input tensor on `root` to all devices in each group defined by
+/// `grid_axes`. The `root` device is defined by its in-group multi-index.
+/// The contents of input tensors on non-root devices are ignored.
+///
+/// Example:
+/// ```text
+/// shard.grid @grid0(shape = 2x2)
+///
+/// %1 = shard.broadcast %0 on @grid0
+///   grid_axes = [0]
+///   root = [0]
+///   : (tensor<2xi8>) -> tensor<2xi8>
+/// ```
+///
+/// Input:
+/// ```text
+///                  +-------+-------+                   | broadcast
+/// device (0, 0) -> |  1  2 |  3  4 | <- device (0, 1)  | along axis 0
+///                  +-------+-------+                   ↓
+/// device (1, 0) -> |  *  * |  *  * | <- device (1, 1)
+///                  +-------+-------+
+/// ```
+///
+/// Output:
+/// ```text
+///                  +-------+-------+
+/// device (0, 0) -> |  1  2 |  3  4 | <- device (0, 1)
+///                  +-------+-------+
+/// device (1, 0) -> |  1  2 |  3  4 | <- device (1, 1)
+///                  +-------+-------+
+/// ```
+#[mlir::op("shard.broadcast", format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? `root` `=` custom<DynamicIndexList>($root_dynamic, $root) attr-dict `:` functional-type($input $root_dynamic, $result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+pub struct BroadcastOp<'a> {
+    #[slot(input_ty)]
+    pub input: ValueId,
+    #[slot(root_dynamic_ty)]
+    pub root_dynamic: Vec<ValueId>,
+    pub grid: Attribute<'a>,
+    #[attr(dense = "i16", default = "{}")]
+    pub grid_axes: Option<Attribute<'a>>,
+    #[attr(dense = "i64")]
+    pub root: Attribute<'a>,
+    pub input_ty: Type<'a>,
+    #[dtype(is = index)]
+    pub root_dynamic_ty: Type<'a>,
+    pub result: Type<'a>,
+}

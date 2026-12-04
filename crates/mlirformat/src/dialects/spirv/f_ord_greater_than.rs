@@ -1,0 +1,29 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `spirv.FOrdGreaterThan`: Floating-point comparison if operands are ordered and Operand 1 is     greater than  Operand 2.
+///
+/// Result Type must be a scalar or vector of Boolean type.
+///
+/// The type of Operand 1 and Operand 2  must be a scalar or vector of
+/// floating-point type.  They must have the same type, and they must have
+/// the same number of components as Result Type.
+///
+/// Results are computed per component.
+///
+/// #### Example:
+///
+/// ```mlir
+/// %4 = spirv.FOrdGreaterThan %0, %1 : f32
+/// %5 = spirv.FOrdGreaterThan %2, %3 : vector<4xf32>
+/// ```
+#[mlir::op("spirv.FOrdGreaterThan", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultShape, SameTypeOperands), effects())]
+pub struct FOrdGreaterThanOp<'a> {
+    #[slot(operand1_ty)]
+    pub operand1: ValueId,
+    #[slot(operand1_ty)]
+    pub operand2: ValueId,
+    pub operand1_ty: Type<'a>,
+    #[dtype(i1 = operand1_ty)]
+    pub result: Type<'a>,
+}

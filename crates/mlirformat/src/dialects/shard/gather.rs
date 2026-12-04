@@ -1,0 +1,60 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `shard.gather`: Gather over a device grid.
+///
+/// Concatenates all tensor slices from a device group defined by `grid_axes` along
+/// the tensor dimension `gather_axis` and returns the resulting tensor on each
+/// `root` device. The result on all other (non-root) devices is undefined.
+/// The `root` device is defined by its in-group multi-index.
+///
+/// Example:
+/// ```mlir
+/// shard.grid @grid0(shape = 2x2)
+/// ...
+/// %1 = shard.gather %0 on @grid0 grid_axes = [1]
+///   gather_axis = 1 root = [1]
+///   : (tensor<2x2xi8>) -> tensor<2x4xi8>
+/// ```
+/// Input:
+/// ```text
+///                   gather tensor
+///                   axis 1
+///                   ------------>
+///                  +-------+-------+
+/// device (0, 0) -> |  1  2 |  5  6 | <- device (0, 1)
+///                  |  3  4 |  7  8 |
+///                  +-------+-------+
+/// device (1, 0) -> |  9 10 | 13 14 | <- device (1, 1)
+///                  | 11 12 | 15 16 |
+///                  +-------+-------+
+/// ```
+/// Result:
+/// ```text
+/// +-------------+
+/// |  1  2  5  6 | <- devices (0, 1)
+/// |  3  4  7  8 |
+/// +-------------+
+/// |  9 10 13 14 | <- devices (1, 1)
+/// | 11 12 15 16 |
+/// +-------------+
+/// ```
+/// Devices `(0, 0)` and `(1, 0)` have undefined result.
+#[mlir::op("shard.gather", format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? `gather_axis` `=` $gather_axis `root` `=` custom<DynamicIndexList>($root_dynamic, $root) attr-dict `:` functional-type($input $root_dynamic, $result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+pub struct GatherOp<'a> {
+    #[slot(input_ty)]
+    pub input: ValueId,
+    #[slot(root_dynamic_ty)]
+    pub root_dynamic: Vec<ValueId>,
+    pub grid: Attribute<'a>,
+    #[attr(dense = "i16", default = "{}")]
+    pub grid_axes: Option<Attribute<'a>>,
+    #[attr(int = "index")]
+    pub gather_axis: Attribute<'a>,
+    #[attr(dense = "i64")]
+    pub root: Attribute<'a>,
+    pub input_ty: Type<'a>,
+    #[dtype(is = index)]
+    pub root_dynamic_ty: Type<'a>,
+    pub result: Type<'a>,
+}

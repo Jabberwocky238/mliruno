@@ -1,0 +1,32 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `rocdl.cvt.scalef32.sr.bf8.f32`: Scaled convert f32to bf8 with stochiastic rounding, updating packed vector
+///
+/// Convert a f32 value in `src0` to a bf8 bytes, dividing by the exponent in `scale` and using `seed`
+/// for stochiastic rounding. Place the resulting byte in the
+/// `dstSelIndex`th bit of `oldVdst` and return the entire packed vector,
+/// which is stored as an `i32`.
+#[mlir::op("rocdl.cvt.scalef32.sr.bf8.f32", format = "attr-dict $src0 `,` $seed `,` $scale `->` $oldVdst `[` $dstSelIndex `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+pub struct CvtScaleF32SrBf8F32Op<'a> {
+    #[slot(old_vdst_ty, name = "oldVdst")]
+    pub old_vdst: ValueId,
+    #[slot(src0_ty)]
+    pub src0: ValueId,
+    #[slot(seed_ty)]
+    pub seed: ValueId,
+    #[slot(scale_ty)]
+    pub scale: ValueId,
+    #[attr(name = "dstSelIndex", int = "i32")]
+    pub dst_sel_index: Attribute<'a>,
+    #[dtype(is = i32)]
+    pub old_vdst_ty: Type<'a>,
+    #[dtype(is = f32)]
+    pub src0_ty: Type<'a>,
+    #[dtype(is = i32)]
+    pub seed_ty: Type<'a>,
+    #[dtype(is = f32)]
+    pub scale_ty: Type<'a>,
+    #[dtype(is = i32)]
+    pub res: Type<'a>,
+}

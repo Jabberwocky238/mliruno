@@ -1,0 +1,19 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `wasmssa.extend_i32_u`: Zero extend i32 to i64.
+///
+/// Example:
+///
+/// ```mlir
+/// %a = wasmssa.extend_i32_s %b to i64
+/// ```
+#[mlir::op("wasmssa.extend_i32_u", format = "$input `to` type($result) attr-dict", results(result))]
+pub struct ExtendUI32Op<'a> {
+    #[slot(input_ty)]
+    pub input: ValueId,
+    #[dtype(is = i32)]
+    pub input_ty: Type<'a>,
+    #[dtype(is = i64)]
+    pub result: Type<'a>,
+}

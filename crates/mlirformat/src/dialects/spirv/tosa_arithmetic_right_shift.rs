@@ -1,0 +1,34 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `spirv.Tosa.ArithmeticRightShift`: Arithmetic Right Shift.
+///
+/// Elementwise Arithmetic Right Shift of input1 by the amount specified in
+/// input2. Axis of size 1 will be broadcast, as necessary. Rank of input
+/// tensors must match. Integer element types are always interpreted as signed.
+/// The behavior is undefined if the shift value is negative or greater or
+/// equal to the bitwidth of the element type.
+///
+/// References:
+///   * https://github.khronos.org/SPIRV-Registry/extended/TOSA.001000.1.html#_arithmetic_right_shift
+///   * https://www.mlplatform.org/tosa/tosa_spec_1_0_1.html#_arithmetic_right_shift
+///
+/// #### Example:
+/// ```mlir
+/// %1 = spirv.Tosa.ArithmeticRightShift round = true, %input1, %shift : !spirv.arm.tensor<1x47x22xi16>, !spirv.arm.tensor<49x47x22xi16> -> !spirv.arm.tensor<49x47x22xi16>
+/// ```
+///
+/// If an element of `%shift` is `3`, the matching element of `%input1` is
+/// shifted right by 3 bits; because this is an arithmetic shift, the sign bit
+/// is preserved.
+#[mlir::op("spirv.Tosa.ArithmeticRightShift", format = "`round` `=` $round `,` $input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output), effects())]
+pub struct TosaArithmeticRightShiftOp<'a> {
+    #[slot(input1_ty)]
+    pub input1: ValueId,
+    #[slot(input2_ty)]
+    pub input2: ValueId,
+    pub round: Attribute<'a>,
+    pub input1_ty: Type<'a>,
+    pub input2_ty: Type<'a>,
+    pub output: Type<'a>,
+}

@@ -1,0 +1,53 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `gpu.sddmm`: SDDMM operation
+///
+/// The `gpu.sddmm` operation performs the SDDMM operation on the given sparse and
+/// dense matrices, and buffer.  The operation expects handles returned by previous
+/// sparse operations to construct an environment and the operands for SDDMM. The
+/// buffer must have been allocated on the device.
+///
+/// If the `async` keyword is present, the op is executed asynchronously (i.e.
+/// it does not block until the execution has finished on the device). In
+/// that case, it returns a !gpu.async.token in addition to the environment.
+///
+/// Example:
+///
+/// ```mlir
+/// %token = gpu.sddmm async [%dep] %dnmatA{TRANSPOSE}, %dnmatB{TRANSPOSE}, %spmatC, %buffer into f32
+/// ```
+///
+/// The matrix arguments can also be associated with one of the following
+/// operators: NON_TRANSPOSE, TRANSPOSE, CONJUGATE_TRANSPOSE. The default value
+/// is NON_TRANSPOSE.
+#[mlir::op("gpu.sddmm", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $dnmatA (`{` $modeA^ `}`)? `,` $dnmatB (`{` $modeB^ `}`)? `,` $spmatC `,` $buffer attr-dict `:` type($buffer) `into` $computeType", results(async_token))]
+pub struct SDDMMOp<'a> {
+    #[slot(async_dependencies_ty, name = "asyncDependencies")]
+    pub async_dependencies: Vec<ValueId>,
+    #[slot(dnmat_a_ty, name = "dnmatA")]
+    pub dnmat_a: ValueId,
+    #[slot(dnmat_b_ty, name = "dnmatB")]
+    pub dnmat_b: ValueId,
+    #[slot(spmat_c_ty, name = "spmatC")]
+    pub spmat_c: ValueId,
+    #[slot(buffer_ty)]
+    pub buffer: ValueId,
+    #[attr(name = "modeA", dialect = "gpu<mat_transpose_mode", default = "NON_TRANSPOSE")]
+    pub mode_a: Option<Attribute<'a>>,
+    #[attr(name = "modeB", dialect = "gpu<mat_transpose_mode", default = "NON_TRANSPOSE")]
+    pub mode_b: Option<Attribute<'a>>,
+    #[attr(name = "computeType")]
+    pub compute_type: Attribute<'a>,
+    #[dtype(is = "!gpu.async.token")]
+    pub async_dependencies_ty: Type<'a>,
+    #[dtype(is = "!gpu.sparse.dntensor_handle")]
+    pub dnmat_a_ty: Type<'a>,
+    #[dtype(is = "!gpu.sparse.dntensor_handle")]
+    pub dnmat_b_ty: Type<'a>,
+    #[dtype(is = "!gpu.sparse.spmat_handle")]
+    pub spmat_c_ty: Type<'a>,
+    pub buffer_ty: Type<'a>,
+    #[dtype(name = "asyncToken", is = "!gpu.async.token")]
+    pub async_token: Vec<Type<'a>>,
+}

@@ -1,0 +1,28 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `spirv.InBoundsPtrAccessChain`: Has the same semantics as OpPtrAccessChain, with the addition that the     resulting pointer is known to point within the base object.
+///
+/// <!-- End of AutoGen section -->
+///
+/// #### Example:
+///
+/// ```mlir
+/// func @inbounds_ptr_access_chain(%arg0: !spirv.ptr<f32, CrossWorkgroup>, %arg1 : i64) -> () {
+///   %0 = spirv.InBoundsPtrAccessChain %arg0[%arg1] : !spirv.ptr<f32, CrossWorkgroup>, i64 -> !spirv.ptr<f32, CrossWorkgroup>
+///   ...
+/// }
+/// ```
+#[mlir::op("spirv.InBoundsPtrAccessChain", format = "$base_ptr `[` $element ($indices^)? `]` attr-dict `:` type($base_ptr) `,` type($element) (`,` type($indices)^)? `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+pub struct InBoundsPtrAccessChainOp<'a> {
+    #[slot(base_ptr_ty)]
+    pub base_ptr: ValueId,
+    #[slot(element_ty)]
+    pub element: ValueId,
+    #[slot(indices_ty)]
+    pub indices: Vec<ValueId>,
+    pub base_ptr_ty: Type<'a>,
+    pub element_ty: Type<'a>,
+    pub indices_ty: Vec<Type<'a>>,
+    pub result: Type<'a>,
+}

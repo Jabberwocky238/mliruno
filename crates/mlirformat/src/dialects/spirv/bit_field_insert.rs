@@ -1,0 +1,46 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `spirv.BitFieldInsert`: Make a copy of an object, with a modified bit field that comes from     another object.
+///
+/// Results are computed per component.
+///
+/// Result Type must be a scalar or vector of integer type.
+///
+/// The type of Base and Insert must be the same as Result Type.
+///
+/// Any result bits numbered outside [Offset, Offset + Count -  1]
+/// (inclusive) will come from the corresponding bits in Base.
+///
+/// Any result bits numbered in [Offset, Offset + Count -  1] come, in
+/// order, from the bits numbered [0, Count - 1] of Insert.
+///
+/// Count  must be an integer type scalar. Count is the number of bits taken
+/// from Insert. It will be consumed as an unsigned value. Count can be 0,
+/// in which case the result will be Base.
+///
+/// Offset  must be an integer type scalar. Offset is the lowest-order bit
+/// of the bit field.  It will be consumed as an unsigned value.
+///
+/// The resulting value is undefined if Count or Offset or their sum is
+/// greater than the number of bits in the result.
+///
+/// #### Example:
+///
+/// ```mlir
+/// %0 = spirv.BitFieldInsert %base, %insert, %offset, %count : vector<3xi32>, i8, i8
+/// ```
+#[mlir::op("spirv.BitFieldInsert", format = "$base `,` $insert `,` $offset `,` $count attr-dict `:` type($base) `,` type($offset) `,` type($count)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+pub struct BitFieldInsertOp<'a> {
+    #[slot(result)]
+    pub base: ValueId,
+    #[slot(result)]
+    pub insert: ValueId,
+    #[slot(offset_ty)]
+    pub offset: ValueId,
+    #[slot(count_ty)]
+    pub count: ValueId,
+    pub offset_ty: Type<'a>,
+    pub count_ty: Type<'a>,
+    pub result: Type<'a>,
+}

@@ -1,0 +1,22 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `spirv.Tosa.Reciprocal`: Reciprocal operator.
+///
+/// Elementwise Reciprocal operation. Input and Output types must match. For
+/// integer operation, a table should be used with the appropriate ranges.
+///
+/// References:
+///   * https://github.khronos.org/SPIRV-Registry/extended/TOSA.001000.1.html#_reciprocal
+///   * https://www.mlplatform.org/tosa/tosa_spec_1_0_1.html#_reciprocal
+///
+/// #### Example:
+/// ```mlir
+/// %0 = spirv.Tosa.Reciprocal %input1 : !spirv.arm.tensor<38x47x44xf32> -> !spirv.arm.tensor<38x47x44xf32>
+/// ```
+#[mlir::op("spirv.Tosa.Reciprocal", format = "$input1 attr-dict `:` qualified(type($input1)) `->` qualified(type($output))", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+pub struct TosaReciprocalOp<'a> {
+    #[slot(output)]
+    pub input1: ValueId,
+    pub output: Type<'a>,
+}

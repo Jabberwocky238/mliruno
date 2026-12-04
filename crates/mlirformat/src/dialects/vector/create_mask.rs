@@ -1,0 +1,39 @@
+#![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use super::*;
+
+/// `vector.create_mask`: creates a vector mask
+///
+/// Creates and returns a vector mask where elements of the result vector
+/// are set to '0' or '1', based on whether the element indices are contained
+/// within a hyper-rectangular region specified by the operands. Specifically,
+/// each operand specifies a range [0, operand-value) for a unique dimension in
+/// the vector result. The conjunction of the operand ranges define a
+/// hyper-rectangular region within which elements values are set to 1
+/// (otherwise element values are set to 0). If operand-value is negative, it is
+/// treated as if it were zero, and if it is greater than the corresponding
+/// dimension size, it is treated as if it were equal to the dimension size.
+///
+/// Example:
+///
+/// ```mlir
+/// // create a vector mask of size 4x3xi1 where elements in range
+/// // 0 <= row <= 2 and 0 <= col <= 1 are set to 1 (others to 0).
+/// %1 = vector.create_mask %c3, %c2 : vector<4x3xi1>
+///
+/// print %1
+///               columns
+///             0    1    2
+///           |------------
+///         0 | 1    1    0
+///   rows  1 | 1    1    0
+///         2 | 1    1    0
+///         3 | 0    0    0
+/// ```
+#[mlir::op("vector.create_mask", format = "$mask_dim_sizes attr-dict `:` qualified(type($result))", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+pub struct CreateMaskOp<'a> {
+    #[slot(mask_dim_sizes_ty)]
+    pub mask_dim_sizes: Vec<ValueId>,
+    #[dtype(is = index)]
+    pub mask_dim_sizes_ty: Type<'a>,
+    pub result: Type<'a>,
+}
