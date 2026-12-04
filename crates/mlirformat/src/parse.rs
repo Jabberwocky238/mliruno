@@ -23,13 +23,13 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use alloc::vec;
+use alloc::collections::BTreeMap;
+use alloc::rc::Rc;
+use smallvec::SmallVec;
+use mlircontext::{At, OperationState, SSA};
 use core::fmt;
-use crate::BlockNode;
-use crate::Ir;
-use crate::Name;
 use crate::ir::*;
 use crate::op::*;
-use crate::op::MlirOpt;
 use serde::Deserialize;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -52,10 +52,28 @@ struct ResultDef<'a> {
     count: Option<u32>,
 }
 
-pub struct Parser<'a, 'd> {
+/// The names in scope where a region is read: its values and block labels, and the uses read before
+/// their definitions (MLIR's `OperationParser` scopes)
+#[derive(Default)]
+struct Scope<'a> {
+    /// `%x` (a pack: `%x#1`) defined in the region
+    values: BTreeMap<Str<'a>, SmallVec<[ValueId; 1]>>,
+    /// `%x#k` used before its definition: the placeholder for it
+    forward: Vec<(Str<'a>, u32, ValueId)>,
+    /// `^bb` of the region, made where first named (a successor before its block)
+    blocks: BTreeMap<Str<'a>, BlockId>,
+    /// A region of an op `IsolatedFromAbove`: no name outside it is seen
+    isolated: bool,
+}
+
+/// Reads MLIR text into an [`SSA`] of registry `O` (its ops are those `O` has). Without a
+/// registry (`NoOps`) it reads types and attributes alone.
+pub struct Parser<'a, 'd, O = NoOps> {
     src: &'a str,
     pos: usize,
-    opt: &'d MlirOpt,
+    pub(crate) ssa: SSA<'a, O>,
+    /// The ops of `O` by name, made once
+    specs: Rc<BTreeMap<&'static str, &'static mlircontext::OpSpec>>,
     default_ns: Option<&'static str>,
     /// The default dialect of the op whose custom form is being read: its regions' (MLIR's
     /// `defaultDialectStack`, pushed for a custom op, `""` for one without `getDefaultDialect`)
@@ -66,69 +84,88 @@ pub struct Parser<'a, 'd> {
     results: usize,
     /// The names the op being read is written with, `%a, %b:2 = `: each name and its count
     written: Vec<(Str<'a>, u32)>,
-    fork: Option<&'d dyn for<'x> Fork<'x>>,
     file: Option<&'d str>,
-    /// What the ops read so far point at, and the names read
-    pub(crate) ir: Ir<'a>,
-    /// The segment this parser makes its ids in
-    seg: u32,
-    /// The segments handed out to the runs read apart
-    segs: Option<&'d core::sync::atomic::AtomicU32>,
+    scopes: Vec<Scope<'a>>,
+    /// The regions read for the op being read, in order (they go onto it once it is made)
+    regions: Vec<Vec<RegionId>>,
+    /// Whether the regions of the op being read are isolated from above
+    isolating: bool,
+    pub(crate) problems: Vec<Error>,
+    /// The formats of the ops read so far, each read once
+    formats: BTreeMap<&'static str, Rc<Format<'static>>>,
 }
 
-pub(crate) type Chunk<'a, 't> = Box<dyn FnOnce() -> R<(Vec<Operation<'a>>, Ir<'a>)> + Send + 't>;
+/// No op: the registry of a parser that reads types and attributes alone
+#[derive(Debug, Clone, PartialEq)]
+pub enum NoOps {}
 
-pub(crate) trait Fork<'a>: Sync {
-    fn threads(&self) -> usize;
-
-    fn fork<'t>(&self, chunks: Vec<Chunk<'a, 't>>) -> Vec<R<(Vec<Operation<'a>>, Ir<'a>)>>
-    where
-        'a: 't;
-}
-
-impl<'a, X: moremath::Executor + Sync> Fork<'a> for X {
-    #[inline]
-    fn threads(&self) -> usize {
-        moremath::Executor::threads(self)
+impl mlircontext::Registry for NoOps {
+    fn spec(&self) -> &'static mlircontext::OpSpec {
+        match *self {}
     }
 
-    #[inline]
-    fn fork<'t>(&self, chunks: Vec<Chunk<'a, 't>>) -> Vec<R<(Vec<Operation<'a>>, Ir<'a>)>>
-    where
-        'a: 't,
-    {
-        self.execute(chunks)
+    fn specs() -> Vec<&'static mlircontext::OpSpec> {
+        Vec::new()
+    }
+}
+
+impl<'a> crate::Registry<'a> for NoOps {
+    fn format_of(_: &str) -> Option<&'static crate::FormatSpec> {
+        None
+    }
+    fn parse_custom<O: crate::Registry<'a>>(_: &str, _: &mut Parser<'a, '_, O>) -> Option<R<(Self, OperationState<'a>)>> {
+        None
+    }
+    fn from_props(_: &str, _: &mut Fields) -> Option<Result<Self, Error>> {
+        None
+    }
+    fn props(&self) -> Result<Vec<(&'static str, Content)>, Error> {
+        match *self {}
+    }
+    fn prop(&self, _: &str) -> Option<Attribute<'a>> {
+        match *self {}
+    }
+    fn set_prop(&mut self, _: &str, _: Option<Attribute<'a>>) -> Result<bool, Error> {
+        match *self {}
+    }
+    fn print<O: crate::Registry<'a>>(&self, _: &SSA<'a, O>, _: OpId, _: &mut crate::Printer<'_, '_>) -> fmt::Result {
+        match *self {}
+    }
+    fn verify<O: crate::Registry<'a>>(&self, _: &crate::VerifyCx<'_, 'a, O>, _: OpId) -> Result<(), crate::Invalid> {
+        match *self {}
+    }
+    fn verify_regions<O: crate::Registry<'a>>(&self, _: &crate::VerifyCx<'_, 'a, O>, _: OpId) -> Result<(), crate::Invalid> {
+        match *self {}
+    }
+    fn verify_type<O: crate::Registry<'a>>(_: &crate::VerifyCx<'_, 'a, O>, _: &Type<'_>) -> Option<Result<(), crate::Invalid>> {
+        None
+    }
+    fn verify_attr<O: crate::Registry<'a>>(_: &crate::VerifyCx<'_, 'a, O>, _: &Attribute<'_>) -> Option<Result<(), crate::Invalid>> {
+        None
     }
 }
 
 pub trait Read<'a>: Sized {
-    fn read(p: &mut Parser<'a, '_>) -> R<Self>;
+    fn read<O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Self>;
 
     /// It, from all of `src` (`Type::from_text("i32")`)
     #[inline]
     fn from_text(src: &'a str) -> R<Self> {
-        Parser::read(src, |p| Self::read(p))
+        Parser::<'a, '_, NoOps>::read(src, |p| Self::read(p))
     }
 }
 
-macro_rules! entry {
-    ($($ty:ident => $m:ident),* $(,)?) => {$(
-        impl<'a> Read<'a> for $ty<'a> {
-            #[inline]
-            fn read(p: &mut Parser<'a, '_>) -> R<Self> {
-                p.$m()
-            }
-        }
-    )*};
+impl<'a> Read<'a> for Type<'a> {
+    #[inline]
+    fn read<O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Self> {
+        p.ty()
+    }
 }
 
-entry!(Type => ty, Attribute => attr);
-
-/// A module reads with the dialects of an [`MlirOpt`] alone: `MlirOpt::parse`, not from a `&str`
-impl<'a> Read<'a> for Module<'a> {
+impl<'a> Read<'a> for Attribute<'a> {
     #[inline]
-    fn read(p: &mut Parser<'a, '_>) -> R<Self> {
-        p.module()
+    fn read<O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Self> {
+        p.attr()
     }
 }
 
@@ -149,7 +186,7 @@ const fn closer(c: u8) -> u8 {
     }
 }
 
-impl<'a, 'd> Parser<'a, 'd> {
+impl<'a, 'd, O: crate::Registry<'a>> Parser<'a, 'd, O> {
     /// How many results the op being read is written with (`%a, %b:2 = ` is 3); 0 where none
     /// are named. Read it before the op's regions: an op in them is read after.
     #[inline]
@@ -198,11 +235,11 @@ impl<'a, 'd> Parser<'a, 'd> {
     }
 
     /// `(%x = %v, ...)`: the names of a region's arguments, and the values bound to them
-    pub fn bindings(&mut self) -> R<(Vec<String>, Vec<ValueId>)> {
+    pub fn bindings(&mut self) -> R<(Vec<Str<'a>>, Vec<ValueId>)> {
         let (mut names, mut values) = (Vec::new(), Vec::new());
         self.expect("(")?;
         while !self.eat(")") {
-            names.push(String::from(self.sigil('%')?));
+            names.push(Str::from(self.sigil('%')?));
             self.expect("=")?;
             values.push(self.value()?);
             self.eat(",");
@@ -210,128 +247,137 @@ impl<'a, 'd> Parser<'a, 'd> {
         Ok((names, values))
     }
 
-    /// The entry block of `r` gets arguments named `names` of `types` where it has none (the
-    /// arguments a custom form writes before the region, like a loop's variable)
-    pub fn bind_entry(&mut self, r: RegionId, names: Vec<String>, types: &[Type<'a>]) {
-        let has = self.ir.blocks(r).first().is_some_and(|b| !self.ir.node(*b).args.is_empty());
-        if has || names.is_empty() {
-            return;
+    /// A parser of `src` into an SSA of its own
+    pub fn new(src: &'a str) -> Self {
+        let specs = O::specs().into_iter().map(|s| (s.name, s)).collect();
+        Self::with(src, SSA::new(), Rc::new(specs))
+    }
+
+    fn with(src: &'a str, ssa: SSA<'a, O>, specs: Rc<BTreeMap<&'static str, &'static mlircontext::OpSpec>>) -> Self {
+        Self {
+            src,
+            pos: 0,
+            ssa,
+            specs,
+            default_ns: None,
+            op_ns: None,
+            bare: false,
+            aliases: Vec::new(),
+            type_aliases: Vec::new(),
+            results: 0,
+            written: Vec::new(),
+            file: None,
+            scopes: alloc::vec![Scope::default()],
+            regions: Vec::new(),
+            isolating: false,
+            problems: Vec::new(),
+            formats: BTreeMap::new(),
         }
-        let args = names.into_iter().zip(types).map(|(n, t)| self.new_arg(n, t.clone(), None)).collect();
-        self.set_entry_args(r, args);
     }
 
+    /// The SSA read so far
     #[inline]
-    pub fn opt(&self) -> &'d MlirOpt {
-        self.opt
+    pub fn ssa(&self) -> &SSA<'a, O> {
+        &self.ssa
     }
 
+    /// The SSA read so far, to build part of an op's IR an op's custom form leaves out
     #[inline]
-    pub fn new(src: &'a str, opt: &'d MlirOpt) -> Self {
-        Self { src, pos: 0, opt, default_ns: None, op_ns: None, bare: false, aliases: Vec::new(), type_aliases: Vec::new(), results: 0, written: Vec::new(), fork: None, file: None, ir: Ir::default(), seg: 0, segs: None }
+    pub fn ssa_mut(&mut self) -> &mut SSA<'a, O> {
+        &mut self.ssa
     }
 
-    /// The IR the ops read so far point at
+    /// The SSA read, once all of it is
+    pub fn into_ssa(mut self) -> R<SSA<'a, O>> {
+        self.close_scope()?;
+        Ok(self.ssa)
+    }
+
+    /// The spec of op `name`, if the registry has it
     #[inline]
-    pub fn ir(&self) -> &Ir<'a> {
-        &self.ir
+    pub fn spec_of(&self, name: &str) -> Option<&'static mlircontext::OpSpec> {
+        self.specs.get(name).copied()
     }
 
-    /// The IR being read and the segment this parser makes ids in, for an op that builds part
-    /// of its IR itself (a region its custom form leaves out)
-    pub fn ir_mut(&mut self) -> (&mut Ir<'a>, u32) {
-        (&mut self.ir, self.seg)
-    }
-
-    /// A region without blocks
+    /// A region of no block, for the op being read
     pub fn empty_region(&mut self) -> RegionId {
-        self.ir.region(self.seg)
-    }
-
-    /// A new value, named `name` as a block argument is
-    pub fn new_arg(&mut self, name: impl Into<Str<'a>>, ty: Type<'a>, loc: Option<Str<'a>>) -> BlockArg<'a> {
-        let value = self.ir.value(self.seg);
-        let head = self.ir.names.head(self.seg, name);
-        self.ir.names.name(value, Some(Name { head, index: None }));
-        BlockArg { value, ty, loc }
-    }
-
-    /// The entry block of `r` gets `args`, labeled `^bb0` when it has any and unlabeled when not
-    /// (as `func.func @f(%a: i32) {` reads); nothing when `r` has no block
-    pub fn set_entry(&mut self, r: RegionId, args: Vec<BlockArg<'a>>) {
-        if let Some(&b) = self.ir.blocks(r).first() {
-            if args.is_empty() {
-                self.ir.names.unlabel(b);
-            } else {
-                let head = self.ir.names.head(self.seg, "bb0");
-                self.ir.names.label_as(b, head);
-            }
-            self.ir.node_mut(b).args = args;
+        let r = self.ssa.create_region();
+        if let Some(rs) = self.regions.last_mut() {
+            rs.push(r);
         }
+        r
+    }
+
+    /// A new argument of `b`, named `name` as a block's argument is
+    pub fn new_arg(&mut self, b: BlockId, name: impl Into<Str<'a>>, ty: Type<'a>, loc: Option<Str<'a>>) -> R<ValueId> {
+        let v = self.ssa.add_arg(b, ty, loc);
+        self.define(name.into(), &[v])?;
+        Ok(v)
+    }
+
+    /// The entry block of `r` (made where `r` has none) gets arguments named `names` of `types` where
+    /// it has none (the arguments a custom form writes before the region, as `scf.for %iv = ..`
+    /// writes its induction variable). Read before the region: its ops see them.
+    pub fn bind_entry(&mut self, r: RegionId, names: Vec<Str<'a>>, types: &[Type<'a>]) -> R<()> {
+        let b = match self.ssa.blocks(r).first() {
+            Some(&b) => b,
+            None => self.ssa.add_block(r),
+        };
+        if !self.ssa.args(b).is_empty() {
+            return Ok(());
+        }
+        for (n, t) in names.into_iter().zip(types) {
+            let v = self.ssa.add_arg(b, t.clone(), None);
+            self.bind(n, &[v]);
+        }
+        Ok(())
     }
 
     /// Whether the entry block of `r` has arguments
     pub fn has_entry_args(&self, r: RegionId) -> bool {
-        self.ir.blocks(r).first().is_some_and(|b| !self.ir.node(*b).args.is_empty())
-    }
-
-    /// The entry arguments of `r` may shadow the names around it (MLIR's `enableNameShadowing`)
-    pub fn shadow_region(&mut self, r: RegionId) {
-        self.ir.shadow(r);
-    }
-
-    /// The arguments of `r`'s entry block become `args` (written before the region, as
-    /// `scf.for %iv = ...` writes its induction variable); nothing when `r` has no block
-    pub fn set_entry_args(&mut self, r: RegionId, args: Vec<BlockArg<'a>>) {
-        if let Some(&b) = self.ir.blocks(r).first() {
-            if !self.ir.names.is_labeled(b) {
-                let head = self.ir.names.head(self.seg, "bb0");
-                self.ir.names.label_as(b, head);
-            }
-            self.ir.node_mut(b).args = args;
-        }
+        self.ssa.blocks(r).first().is_some_and(|b| !self.ssa.args(*b).is_empty())
     }
 
     /// Gives `r` a block when it has none and ends its last block with `terminator` when it does
     /// not (an op whose terminator its custom form leaves out)
-    pub fn close_region(&mut self, r: RegionId, terminator: &str) {
-        if self.ir.blocks(r).is_empty() {
-            self.ir.block(r, BlockNode::default());
+    pub fn close_region(&mut self, r: RegionId, terminator: &str) -> R<()> {
+        let last = match self.ssa.blocks(r).last() {
+            Some(&b) => b,
+            None => self.ssa.add_block(r),
+        };
+        if self.ssa.last_op(last).is_some_and(|op| self.ssa.name(op) == terminator) {
+            return Ok(());
         }
-        let last = *self.ir.blocks(r).last().expect("a block");
-        let ops = &mut self.ir.node_mut(last).ops;
-        if !ops.last().is_some_and(|op| op.name == terminator) {
-            ops.reserve_exact(1);
-            ops.push(Operation { name: Str::Owned(String::from(terminator)), ..Operation::default() });
-        }
+        let mut f = Fields::default();
+        let op = match O::from_props(terminator, &mut f) {
+            Some(Ok(op)) => op,
+            Some(Err(e)) => return self.err(e.0),
+            None => return self.err(format!("unregistered op `{terminator}`")),
+        };
+        let spec = op.spec();
+        let state = OperationState { operands: spec.operands.iter().map(|_| Vec::new()).collect(), results: spec.results.iter().map(|_| Vec::new()).collect(), successors: spec.successors.iter().map(|_| Vec::new()).collect(), regions: spec.regions.iter().map(|_| 0).collect(), ..OperationState::default() };
+        let t = self.ssa.try_create_op(op, state).or_else(|e| self.err(e.to_string()))?;
+        self.ssa.insert(t, At::End(last));
+        Ok(())
     }
 
     /// Whether the last block of `r` ends in an op of `IsTerminator`
     pub fn ends_in_terminator(&self, r: RegionId) -> bool {
-        let last = self.ir.blocks(r).last().and_then(|&b| self.ir.node(b).ops.last());
-        last.is_some_and(|op| self.opt.traits(&op.name).is_some_and(|t| t.set.is_terminator))
+        let last = self.ssa.blocks(r).last().and_then(|&b| self.ssa.last_op(b));
+        last.is_some_and(|op| self.ssa.spec(op).traits.set.is_terminator)
     }
 
-    /// Gives `r` an empty block labeled `label` when it has none (as MLIR does for an op whose
-    /// region always has one)
-    pub fn ensure_block(&mut self, r: RegionId, label: &'static str) {
-        if self.ir.blocks(r).is_empty() {
-            let b = self.ir.block(r, BlockNode::default());
-            let head = self.ir.names.head(self.seg, label);
-            self.ir.names.label_as(b, head);
+    /// Gives `r` an empty block when it has none (as MLIR does for an op whose region always has one)
+    pub fn ensure_block(&mut self, r: RegionId) {
+        if self.ssa.blocks(r).is_empty() {
+            self.ssa.add_block(r);
         }
     }
 
-    /// Looks up the names `ops` (read at the top) and the regions in them use, and hands over the
-    /// IR they point at
-    pub(crate) fn finish(&mut self, ops: &mut [Operation<'a>]) -> Ir<'a> {
-        self.ir.resolve(ops);
-        core::mem::take(&mut self.ir)
-    }
-
+    /// Reads all of `src` with `f`, with no registry: a type, an attribute
     #[inline]
-    pub fn read<T>(src: &'a str, f: impl FnOnce(&mut Parser<'a, '_>) -> R<T>) -> R<T> {
-        Parser::new(src, &MlirOpt::new()).all(f)
+    pub fn read<T>(src: &'a str, f: impl FnOnce(&mut Parser<'a, '_, O>) -> R<T>) -> R<T> {
+        Parser::<'a, '_, O>::new(src).all(f)
     }
 
     #[must_use]
@@ -368,13 +414,6 @@ impl<'a, 'd> Parser<'a, 'd> {
         }
         out.push_str(&format!("\":{line}:{col}"));
         Some(Str::Owned(out))
-    }
-
-    #[inline]
-    pub(crate) fn with_fork(mut self, fork: &'d dyn for<'x> Fork<'x>, segs: &'d core::sync::atomic::AtomicU32) -> Self {
-        self.fork = (fork.threads() > 1).then_some(fork);
-        self.segs = Some(segs);
-        self
     }
 
     #[inline]
@@ -1032,39 +1071,23 @@ impl<'a, 'd> Parser<'a, 'd> {
         if self.at(b'{') { self.dict() } else { Ok(Vec::new()) }
     }
 
-    pub fn module(&mut self) -> R<Module<'a>> {
-        let mut items = Vec::new();
+    /// A file of MLIR: its aliases, its metadata and its ops, the ops into the SSA's top block
+    pub fn module(&mut self) -> R<()> {
         loop {
             self.ws();
-            let item = match self.peek() {
-                None => {
-                    let mut ops: Vec<Operation<'a>> = Vec::new();
-                    let mut at = Vec::new();
-                    for (k, i) in items.iter_mut().enumerate() {
-                        if let Item::Op(op) = i {
-                            ops.push(core::mem::take(op));
-                            at.push(k);
-                        }
-                    }
-                    let ir = self.finish(&mut ops);
-                    for (k, op) in at.into_iter().zip(ops) {
-                        items[k] = Item::Op(op);
-                    }
-                    return Ok(Module { items, ir });
-                }
+            match self.peek() {
+                None => return Ok(()),
                 Some(b'#') => {
-                    let name: Str<'a> = self.sigil('#')?.into();
+                    let name = self.sigil('#')?;
                     self.expect("=")?;
                     let value = self.attr()?;
-                    self.aliases.push((String::from(&*name), alloc::format!("{value}")));
-                    Item::AttrAlias { name, value }
+                    self.aliases.push((String::from(name), alloc::format!("{value}")));
                 }
                 Some(b'!') => {
                     let name = self.sigil('!')?;
                     self.expect("=")?;
                     let ty = self.ty()?;
-                    self.type_aliases.push((name, ty.clone()));
-                    Item::TypeAlias { name: name.into(), ty }
+                    self.type_aliases.push((name, ty));
                 }
                 Some(b'{') if self.rest().starts_with("{-#") => {
                     self.pos += 3;
@@ -1073,131 +1096,183 @@ impl<'a, 'd> Parser<'a, 'd> {
                     };
                     let body = Str::Borrowed(&self.rest()[..end]);
                     self.pos += end + 3;
-                    Item::Metadata { body }
+                    // the file's metadata as it is written; its dialect resources are the SSA's
+                    self.ssa.set_resource(mlircontext::Resource { dialect: Str::Borrowed(""), key: Str::Borrowed(""), value: body });
                 }
-                Some(_) => Item::Op(self.op()?),
-            };
-            items.push(item);
+                Some(_) => {
+                    let op = self.op()?;
+                    let top = self.ssa.top();
+                    self.ssa.insert(op, At::End(top));
+                }
+            }
         }
     }
 
-    /// One op and what it points at: a module of it alone
-    pub fn lone_op(&mut self) -> R<Module<'a>> {
+    /// One op, and what it points at
+    pub fn lone_op(&mut self) -> R<OpId> {
         let op = self.op()?;
-        let mut ops = alloc::vec![op];
-        let ir = self.finish(&mut ops);
-        Ok(Module { items: ops.into_iter().map(Item::Op).collect(), ir })
+        let top = self.ssa.top();
+        self.ssa.insert(op, At::End(top));
+        Ok(op)
     }
 
-    pub fn op(&mut self) -> R<Operation<'a>> {
+    /// An op, made in the SSA (in no block: the caller puts it), its results named as written
+    pub fn op(&mut self) -> R<OpId> {
         let start = self.pos;
-        let mut results = smallvec::SmallVec::<[ResultDef<'a>; 2]>::new();
+        let mut results = SmallVec::<[(Str<'a>, Option<u32>); 2]>::new();
         if self.at(b'%') {
             loop {
-                let name = self.sigil('%')?.into();
+                let name: Str<'a> = self.sigil('%')?.into();
                 let count = if self.peek() == Some(b':') && self.peek_at(1).is_some_and(|c| c.is_ascii_digit()) {
                     self.pos += 1;
                     Some(self.number()?)
                 } else {
                     None
                 };
-                results.push(ResultDef { name, count });
+                results.push((name, count));
                 if !self.eat(",") {
                     break;
                 }
             }
             self.expect("=")?;
         }
-        let named: u32 = results.iter().map(|r| r.count.unwrap_or(1)).sum();
+        let named: u32 = results.iter().map(|r| r.1.unwrap_or(1)).sum();
+        let (saved_results, saved_written) = (self.results, core::mem::take(&mut self.written));
         self.results = named.try_into().unwrap_or(0);
-        self.written = results.iter().map(|r| (r.name.clone(), r.count.unwrap_or(1))).collect();
-        let mut op = if self.at(b'"') { self.generic()? } else { self.custom()? };
-        let typed = op.ty.results.len();
+        self.written = results.iter().map(|r| (r.0.clone(), r.1.unwrap_or(1))).collect();
+        self.regions.push(Vec::new());
+        let read = if self.at(b'"') { self.generic() } else { self.custom() };
+        let regions = self.regions.pop().unwrap_or_default();
+        self.results = saved_results;
+        self.written = saved_written;
+        let (op, mut state) = read?;
+        if state.loc.is_none() {
+            state.loc = self.file_loc(start);
+        }
+        let typed: usize = state.results.iter().map(Vec::len).sum();
         if named != 0 && named as usize != typed {
-            self.ir.problems.push(Error(format!("`{}`: {} result names for {typed} result types", op.name, results.len())));
+            self.problems.push(Error(format!("`{}`: {} result names for {typed} result types", op.name(), results.len())));
         }
-        let n = if named != 0 { named as usize } else { typed };
-        op.results = (0..n).map(|_| self.ir.value(self.seg)).collect();
-        self.name_results(&op.results, &results);
-        if op.loc.is_none() {
-            op.loc = self.file_loc(start);
+        let id = self.ssa.try_create_op(op, state).or_else(|e| self.err(e.to_string()))?;
+        // the regions read, onto the op's
+        let own = self.ssa.regions(id).to_vec();
+        if own.len() != regions.len() {
+            return self.err(format!("`{}` has {} regions, {} read", self.ssa.name(id), own.len(), regions.len()));
         }
-        op.shrink_to_fit();
-        Ok(op)
-    }
-
-    /// Names `ids` as `%a, %b:2 = ...` reads: in packs, each value with its place in its pack;
-    /// `%a:1` is `%a`, as MLIR prints it
-    fn name_results(&mut self, ids: &[ValueId], defs: &[ResultDef<'a>]) {
-        let (mut at, mut starts) = (0usize, Vec::with_capacity(defs.len()));
-        for d in defs {
-            let head = self.ir.names.head(self.seg, d.name.clone());
-            let k = d.count.unwrap_or(1) as usize;
-            starts.push(at as u32);
-            for (i, v) in ids.iter().skip(at).take(k).enumerate() {
-                self.ir.names.name(*v, Some(Name { head, index: d.count.filter(|n| *n > 1).map(|_| i as u32) }));
-            }
+        for (into, read) in own.into_iter().zip(regions) {
+            self.ssa.splice_region(read, into, 0);
+            self.ssa.drop_region(read);
+        }
+        // the results named as written, in packs
+        let values = self.ssa.results(id).to_vec();
+        let mut at = 0usize;
+        for (name, count) in results {
+            let k = count.unwrap_or(1) as usize;
+            let pack: Vec<ValueId> = values.iter().skip(at).take(k).copied().collect();
+            self.define(name, &pack)?;
             at += k;
         }
-        if starts.len() > 1 && let Some(first) = ids.first() {
-            self.ir.names.packs(*first, starts);
+        Ok(id)
+    }
+
+    /// Names `values` `%name` (a pack: `%name#k`) in the scope being read, and puts them where
+    /// they were used before
+    fn define(&mut self, name: Str<'a>, values: &[ValueId]) -> R<()> {
+        let scope = self.scopes.last_mut().expect("a scope");
+        if scope.values.contains_key(&name) {
+            return self.err(format!("redefinition of SSA value '%{name}'"));
+        }
+        self.bind(name, values);
+        Ok(())
+    }
+
+    /// As [`define`](Self::define), a name that may shadow one around it (MLIR's name shadowing)
+    fn bind(&mut self, name: Str<'a>, values: &[ValueId]) {
+        let scope = self.scopes.last_mut().expect("a scope");
+        let mut placed = Vec::new();
+        scope.forward.retain(|(n, k, ph)| {
+            if *n == name && let Some(v) = values.get(*k as usize) {
+                placed.push((*ph, *v));
+                false
+            } else {
+                true
+            }
+        });
+        scope.values.insert(name, values.iter().copied().collect());
+        for (ph, v) in placed {
+            self.ssa.define(ph, v);
         }
     }
 
-    /// A use of a value, `%x` or `%x#1`
+    /// A use of a value, `%x` or `%x#1`: the value of the name in scope, else a placeholder until
+    /// it is defined
     pub fn value(&mut self) -> R<ValueId> {
-        let name = self.sigil('%')?.into();
+        let name: Str<'a> = self.sigil('%')?.into();
         let index = if self.peek() == Some(b'#') {
             self.pos += 1;
-            Some(self.number()?)
+            self.number()?
         } else {
-            None
+            0
         };
-        Ok(self.ir.value_ref(self.seg, name, index))
+        Ok(self.value_ref(name, index))
     }
 
-    /// An op in the generic form inside the text of another (`spirv.SpecConstantOperation wraps
-    /// "spirv.IAdd"(..) : ..`), its results values of names of their own
-    pub fn nested_generic(&mut self) -> R<Operation<'a>> {
-        let mut op = self.generic()?;
-        op.results = (0..op.ty.results.len())
-            .map(|_| {
-                // a name no text has: the printer writes it where the op is generic
-                let v = self.ir.value(self.seg);
-                let head = self.ir.names.head(self.seg, Str::Owned(format!("__w{}", v.raw() as u32)));
-                self.ir.names.name(v, Some(Name { head, index: None }));
-                v
-            })
-            .collect();
-        Ok(op)
-    }
-
-    /// Region `r` gets a block of `ops`, of no arguments
-    pub fn block_of(&mut self, r: RegionId, ops: Vec<Operation<'a>>) {
-        self.ir.block(r, BlockNode { args: Vec::new(), ops });
+    fn value_ref(&mut self, name: Str<'a>, index: u32) -> ValueId {
+        for scope in self.scopes.iter().rev() {
+            if let Some(pack) = scope.values.get(&name)
+                && let Some(v) = pack.get(index as usize)
+            {
+                return *v;
+            }
+            if let Some((_, _, ph)) = scope.forward.iter().find(|(n, k, _)| *n == name && *k == index) {
+                return *ph;
+            }
+            if scope.isolated {
+                break;
+            }
+        }
+        let ph = self.ssa.forward(Type::NoneType);
+        self.scopes.last_mut().expect("a scope").forward.push((name, index, ph));
+        ph
     }
 
     /// A use of the value spelled `text` (`%x` or `%x#1`), read out of text an op parses itself
     pub fn value_named(&mut self, text: &str) -> Option<ValueId> {
         let bare = text.strip_prefix('%')?;
         let (name, index) = match bare.split_once('#') {
-            Some((name, k)) => (name, Some(k.parse().ok()?)),
-            None => (bare, None),
+            Some((name, k)) => (name, k.parse().ok()?),
+            None => (bare, 0),
         };
-        Some(self.ir.value_ref(self.seg, Str::Owned(String::from(name)), index))
+        Some(self.value_ref(Str::Owned(String::from(name)), index))
     }
 
-    /// A use of a block, `^bb1`
-    pub fn successor(&mut self) -> R<BlockId> {
-        let name = self.sigil('^')?.into();
-        Ok(self.ir.block_ref(self.seg, name))
-    }
-
-    fn generic(&mut self) -> R<Operation<'a>> {
-        let name: Str<'a> = self.string()?.into();
-        if self.opt.template(&name).is_none() {
-            return self.err(format!("unregistered op `{name}`"));
+    /// The type of `v`, a placeholder's set where it has none yet (a value used before its
+    /// definition takes the type its use reads)
+    pub fn typed(&mut self, v: ValueId, ty: Type<'a>) {
+        if self.ssa.def(v) == mlircontext::Def::Forward {
+            self.ssa.set_value_type(v, ty);
         }
+    }
+
+    /// A use of a block, `^bb1`: the block of the label in the region being read, made where it is
+    /// named before its block is read
+    pub fn successor(&mut self) -> R<BlockId> {
+        let name: Str<'a> = self.sigil('^')?.into();
+        let scope = self.scopes.last_mut().expect("a scope");
+        if let Some(b) = scope.blocks.get(&name) {
+            return Ok(*b);
+        }
+        let b = self.ssa.create_block();
+        self.scopes.last_mut().expect("a scope").blocks.insert(name, b);
+        Ok(b)
+    }
+
+    fn generic(&mut self) -> R<(O, OperationState<'a>)> {
+        let name: &'a str = self.string()?;
+        let Some(spec) = self.spec_of(name) else {
+            return self.err(format!("unregistered op `{name}`"));
+        };
+        let format = O::format_of(name).expect("a format of each op");
         self.expect("(")?;
         let operands = self.list(")", Self::value)?;
         let successors = self.opt_list("[", "]", Self::successor)?;
@@ -1208,105 +1283,70 @@ impl<'a, 'd> Parser<'a, 'd> {
         } else {
             None
         };
-        let regions = self.opt_list("(", ")", Self::region)?;
-        let mut attributes = self.opt_dict()?;
-        let mut properties = properties;
-        // an op's segment sizes are inherent too where it has such segments
-        let segments = self.opt.template(&name).map(|t| (t.schema)().segments);
-        let sized = |n: &str| segments.as_ref().is_some_and(|s| (n == "operandSegmentSizes" && s.operands) || (n == "resultSegmentSizes" && s.results));
-        if properties.is_none() {
-            // without `<{...}>`, the op's inherent attributes in the dictionary are its properties,
-            // as MLIR reads them
-            let spec = self.opt.spec(&name);
-            let (mut props, rest): (Vec<NamedAttr<'a>>, Vec<NamedAttr<'a>>) = attributes.into_iter().partition(|a| spec.is_some_and(|s| s.is_inherent(&a.name)) || sized(&a.name));
-            attributes = rest;
-            // each against its ODS constraint first (MLIR's `verifyInherentAttrs`: one that cannot
-            // be its property would be dropped)
-            if let Some(a) = props.iter().find(|a| a.value.as_ref().is_some_and(|v| !crate::ir::admits_attr(self.opt, &name, &a.name, v))) {
-                return self.err(format!("'{name}' op attribute '{}' failed to satisfy its constraint", a.name));
-            }
-            if !props.is_empty() {
-                props.sort_by(|a, b| a.name.cmp(&b.name));
-                properties = Some(Attribute::Dict(props));
-            }
-        } else if let Some(Attribute::Dict(props)) = &mut properties
-            && let Some(spec) = self.opt.spec(&name)
-            && attributes.iter().any(|a| spec.is_inherent(&a.name) || sized(&a.name))
-        {
-            // with them too: MLIR sets each inherent one of the dictionary over the properties
-            let (moved, rest): (Vec<NamedAttr<'a>>, Vec<NamedAttr<'a>>) = attributes.into_iter().partition(|a| spec.is_inherent(&a.name) || sized(&a.name));
-            attributes = rest;
-            props.retain(|p| !moved.iter().any(|m| m.name == p.name));
-            props.extend(moved);
-            props.sort_by(|a, b| a.name.cmp(&b.name));
-        }
-        // a segment sizes property of an op without such segments: not one MLIR keeps (its
-        // setPropertiesFromAttr reads only the op's own)
-        if let (Some(Attribute::Dict(props)), Some(t)) = (&mut properties, self.opt.template(&name)) {
-            let segments = (t.schema)().segments;
-            props.retain(|a| !((a.name == "operandSegmentSizes" && !segments.operands) || (a.name == "resultSegmentSizes" && !segments.results)));
-        }
-        // an op of operand segments with no operands and no sizes written: its sizes property as
-        // it starts, all zero (MLIR's properties are zero-initialized)
-        if operands.is_empty()
-            && let (Some(t), Some(spec)) = (self.opt.template(&name), self.opt.spec(&name))
-            && (t.schema)().segments.operands
-            && !matches!(&properties, Some(Attribute::Dict(ps)) if ps.iter().any(|a| a.name == "operandSegmentSizes"))
-        {
-            let groups = spec.fields.iter().filter(|f| matches!(f.role, crate::op::Role::Operand { .. })).count();
-            let zeros = Attribute::DenseArray { ty: Type::int(32), values: (0..groups).map(|_| Str::Borrowed("0")).collect() };
-            let named = NamedAttr { name: Str::Borrowed("operandSegmentSizes"), value: Some(zeros) };
-            match &mut properties {
-                Some(Attribute::Dict(ps)) => {
-                    ps.push(named);
-                    ps.sort_by(|a, b| a.name.cmp(&b.name));
-                }
-                _ => properties = Some(Attribute::Dict(alloc::vec![named])),
-            }
-        }
-        // the properties of a default the text leaves out, as MLIR's properties start from them
-        let defaults = self.opt.defaults(&name);
-        if !defaults.is_empty() {
-            match &mut properties {
-                Some(Attribute::Dict(props)) => {
-                    for d in defaults {
-                        if !props.iter().any(|a| a.name == d.name) {
-                            props.push(d);
-                        }
-                    }
-                    props.sort_by(|a, b| a.name.cmp(&b.name));
-                }
-                Some(_) => {}
-                None => properties = Some(Attribute::Dict(defaults)),
-            }
-        }
+        let saved = core::mem::replace(&mut self.isolating, spec.traits.set.is_isolated_from_above);
+        let regions = self.opt_list("(", ")", Self::region);
+        self.isolating = saved;
+        let regions = regions?;
+        let attributes = self.opt_dict()?;
         self.expect(":")?;
         let ty = self.fn_ty()?;
         let loc = self.opt_loc()?;
-        Ok(Operation { name, operands, successors, properties, regions, attributes, ty, loc, ..Operation::default() })
+        let (props, attrs) = match crate::op::generic_props(format, properties, attributes, operands.is_empty()) {
+            Ok(x) => x,
+            Err(e) => return self.err(format!("'{name}' op {}", e.0)),
+        };
+        for (v, t) in operands.iter().zip(&ty.inputs) {
+            self.typed(*v, t.clone());
+        }
+        let mut fields = Fields::of_attrs(format, &props);
+        let op = match O::from_props(name, &mut fields) {
+            Some(Ok(op)) => op,
+            Some(Err(e)) => return self.err(format!("'{name}' op {}", e.0)),
+            None => return self.err(format!("unregistered op `{name}`")),
+        };
+        let sizes = |key: &str| props.iter().find(|a| a.name == key).and_then(|a| a.value.as_ref()).and_then(Attribute::dense_values);
+        let group = |groups: &[mlircontext::Group], n: usize, sizes: Option<Vec<i64>>| crate::op::split_groups(groups, n, sizes.as_deref());
+        let (Some(og), Some(rg), Some(sg)) = (group(spec.operands, operands.len(), sizes("operandSegmentSizes")), group(spec.results, ty.results.len(), sizes("resultSegmentSizes")), group(spec.successors, successors.len(), None)) else {
+            return self.err(format!("'{name}' op: the operands, results or successors do not make its groups"));
+        };
+        let Some(regs) = group(spec.regions, regions.len(), None) else {
+            return self.err(format!("'{name}' op: requires {} regions", spec.regions.len()));
+        };
+        let take = |xs: &[ValueId], g: &[usize]| -> Vec<Vec<ValueId>> {
+            let mut at = 0;
+            g.iter().map(|n| { let v = xs[at..at + n].to_vec(); at += n; v }).collect()
+        };
+        let mut at = 0;
+        let results = rg.iter().map(|n| { let v = ty.results[at..at + n].to_vec(); at += n; v }).collect();
+        at = 0;
+        let successors = sg.iter().map(|n| { let v = successors[at..at + n].to_vec(); at += n; v }).collect();
+        let state = OperationState { operands: take(&operands, &og), results, successors, regions: regs.iter().map(|n| *n as u32).collect(), attrs, loc };
+        Ok((op, state))
     }
 
-    fn custom(&mut self) -> R<Operation<'a>> {
+    fn custom(&mut self) -> R<(O, OperationState<'a>)> {
         let name = self.ident()?;
         let start = self.pos;
-        let opt = self.opt;
-        let qualified = || [self.default_ns, Some("builtin")].into_iter().flatten().filter_map(move |ns| opt.template(&format!("{ns}.{name}")));
-        let written = name.contains('.').then(|| opt.template(name)).flatten();
-        let templates: Vec<&Template> = match written {
-            Some(t) => alloc::vec![t],
-            None => qualified().collect(),
-        };
+        let candidates: Vec<String> = if name.contains('.') { alloc::vec![String::from(name)] } else { [self.default_ns, Some("builtin")].into_iter().flatten().map(|ns| format!("{ns}.{name}")).collect() };
         let mut first = None;
-        for t in templates {
-            let saved = core::mem::replace(&mut self.op_ns, (t.spec)().asm.dialect);
-            let parsed = (t.parse)(self);
-            self.op_ns = saved;
-            match parsed {
-                Ok(op) => return Ok(op),
-                Err(e) => {
+        for full in candidates {
+            let Some(spec) = self.spec_of(&full) else { continue };
+            let format = O::format_of(&full).expect("a format of each op");
+            let saved_ns = core::mem::replace(&mut self.op_ns, format.asm.dialect);
+            let saved_iso = core::mem::replace(&mut self.isolating, spec.traits.set.is_isolated_from_above);
+            let read = O::parse_custom(&full, self);
+            self.op_ns = saved_ns;
+            self.isolating = saved_iso;
+            match read {
+                Some(Ok(x)) => return Ok(x),
+                Some(Err(e)) => {
                     first.get_or_insert(e);
                     self.pos = start;
+                    if let Some(rs) = self.regions.last_mut() {
+                        rs.clear();
+                    }
                 }
+                None => {}
             }
         }
         match first {
@@ -1315,172 +1355,179 @@ impl<'a, 'd> Parser<'a, 'd> {
         }
     }
 
+    /// A region of the op being read: `{ ^bb0(..): .. }`, its names in a scope of its own
     #[inline]
     pub fn region(&mut self) -> R<RegionId> {
         self.region_in(self.op_ns)
     }
 
-    fn region_body(&mut self) -> R<RegionId> {
-        self.expect("{")?;
-        let r = self.ir.region(self.seg);
-        while !self.eat("}") {
-            if self.peek().is_none() {
-                return self.err("unterminated region");
-            }
-            self.block(r)?;
+    pub fn region_in(&mut self, ns: Option<&'static str>) -> R<RegionId> {
+        let saved = core::mem::replace(&mut self.default_ns, ns);
+        let r = self.region_body();
+        self.default_ns = saved;
+        let r = r?;
+        if let Some(rs) = self.regions.last_mut() {
+            rs.push(r);
         }
         Ok(r)
     }
 
-    /// A block's argument, `%x: i32 loc(...)`: a new value named as it is written
-    #[inline]
-    pub fn block_arg(&mut self) -> R<BlockArg<'a>> {
+    fn region_body(&mut self) -> R<RegionId> {
+        self.expect("{")?;
+        let r = self.ssa.create_region();
+        self.scopes.push(Scope { isolated: self.isolating, ..Scope::default() });
+        // an op inside reads its own regions' isolation
+        let saved = core::mem::replace(&mut self.isolating, false);
+        let read = (|| {
+            while !self.eat("}") {
+                if self.peek().is_none() {
+                    return self.err("unterminated region");
+                }
+                self.block(r)?;
+            }
+            Ok(())
+        })();
+        self.isolating = saved;
+        read?;
+        self.close_scope()?;
+        Ok(r)
+    }
+
+    /// Closes the scope of the region read: its uses not defined go to the scope around it (a
+    /// region that is not isolated sees the names defined after it there), or are errors
+    fn close_scope(&mut self) -> R<()> {
+        let scope = self.scopes.pop().expect("a scope");
+        if let Some((label, _)) = scope.blocks.iter().find(|(_, b)| self.ssa.block_parent(**b).is_none()) {
+            return self.err(format!("reference to an undefined block '^{label}'"));
+        }
+        match self.scopes.last_mut() {
+            Some(outer) if !scope.isolated => {
+                for (name, k, ph) in scope.forward {
+                    match outer.forward.iter().find(|(n, i, _)| *n == name && *i == k) {
+                        Some((_, _, other)) => {
+                            let other = *other;
+                            self.ssa.define(ph, other);
+                        }
+                        None => outer.forward.push((name, k, ph)),
+                    }
+                }
+                Ok(())
+            }
+            _ => match scope.forward.first() {
+                Some((name, ..)) => self.err(format!("use of undeclared SSA value name '%{name}'")),
+                None => Ok(()),
+            },
+        }
+    }
+
+    /// A block's argument, `%x: i32 loc(...)`, of block `b`
+    pub fn block_arg(&mut self, b: BlockId) -> R<ValueId> {
         let start = self.here();
         let name: Str<'a> = self.sigil('%')?.into();
         self.expect(":")?;
         let ty = self.ty()?;
         let loc = self.opt_loc()?;
         let loc = self.loc_or_file(loc, start);
-        let value = self.ir.value(self.seg);
-        let head = self.ir.names.head(self.seg, name);
-        self.ir.names.name(value, Some(Name { head, index: None }));
-        Ok(BlockArg { value, ty, loc })
+        self.new_arg(b, name, ty, loc)
     }
 
     fn block(&mut self, r: RegionId) -> R<BlockId> {
-        let (mut label, mut args) = (None, Vec::new());
-        if self.at(b'^') {
-            label = Some(self.sigil('^')?);
-            args = self.opt_list("(", ")", Self::block_arg)?;
+        let b = if self.at(b'^') {
+            let label: Str<'a> = self.sigil('^')?.into();
+            let scope = self.scopes.last_mut().expect("a scope");
+            let b = match scope.blocks.get(&label) {
+                Some(&b) if self.ssa.block_parent(b).is_some() => return self.err(format!("redefinition of block '^{label}'")),
+                Some(&b) => b,
+                None => {
+                    let b = self.ssa.create_block();
+                    self.scopes.last_mut().expect("a scope").blocks.insert(label, b);
+                    b
+                }
+            };
+            let n = self.ssa.blocks(r).len();
+            self.ssa.move_block(b, r, n);
+            if self.eat("(") && !self.eat(")") {
+                loop {
+                    self.block_arg(b)?;
+                    if !self.eat(",") {
+                        break;
+                    }
+                }
+                self.expect(")")?;
+            }
             self.expect(":")?;
-        }
-        let fork = self.fork.take();
-        let mut ops = fork.and_then(|f| self.forked(f)).unwrap_or_default();
-        let read = loop {
-            self.ws();
-            if matches!(self.peek(), None | Some(b'}' | b'^')) {
-                ops.shrink_to_fit();
-                break Ok(());
-            }
-            match self.op() {
-                Ok(op) => ops.push(op),
-                Err(e) => break Err(e),
-            }
+            b
+        } else {
+            self.ssa.add_block(r)
         };
-        self.fork = fork;
-        read?;
-        let b = self.ir.block(r, BlockNode { args, ops });
-        if let Some(label) = label {
-            let head = self.ir.names.head(self.seg, label);
-            self.ir.names.label_as(b, head);
-        }
+        self.ops_into(b)?;
         Ok(b)
     }
 
-    fn forked(&mut self, fork: &'d dyn for<'x> Fork<'x>) -> Option<Vec<Operation<'a>>> {
-        self.ws();
-        let starts = self.op_starts()?;
-        let (&first, &end) = (starts.first()?, starts.last()?);
-        if end - first < MlirOpt::PARALLEL_BYTES {
-            return None;
-        }
-        let step = (end - first) / (fork.threads() * 4) + 1;
-        let mut runs: Vec<(usize, usize, bool)> = Vec::new();
-        let mut from = first;
-        for w in starts.windows(2) {
-            let (s, e) = (w[0], w[1]);
-            if e - s >= step {
-                if s > from {
-                    runs.push((from, s, false));
-                }
-                runs.push((s, e, e - s >= MlirOpt::PARALLEL_BYTES));
-                from = e;
-            } else if e - from >= step || e == end {
-                runs.push((from, e, false));
-                from = e;
+    /// The ops of a block up to its end (the next label or the region's `}`), into `b`
+    fn ops_into(&mut self, b: BlockId) -> R<()> {
+        loop {
+            self.ws();
+            if matches!(self.peek(), None | Some(b'}' | b'^')) {
+                return Ok(());
             }
+            let op = self.op()?;
+            self.ssa.insert(op, At::End(b));
         }
-        let segs = self.segs?;
-        let (src, opt, ns, aliases, types, file) = (self.src, self.opt, self.default_ns, &self.aliases, &self.type_aliases, self.file);
-        let chunks: Vec<Chunk<'a, '_>> = runs
-            .into_iter()
-            .map(|(from, to, alone)| {
-                Box::new(move || {
-                    let seg = segs.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-                    let mut p = Parser { pos: from, default_ns: ns, aliases: aliases.clone(), type_aliases: types.clone(), fork: alone.then_some(fork), file, seg, segs: Some(segs), ..Parser::new(src, opt) };
-                    let mut ops = Vec::new();
-                    loop {
-                        p.ws();
-                        if p.pos >= to {
-                            return if p.pos == to { Ok((ops, p.ir)) } else { p.err("an op runs past its run") };
-                        }
-                        ops.push(p.op()?);
-                    }
-                }) as Chunk<'a, '_>
-            })
-            .collect();
-        let runs: Vec<(Vec<Operation<'a>>, Ir<'a>)> = fork.fork(chunks).into_iter().collect::<R<_>>().ok()?;
-        let mut ops = Vec::with_capacity(runs.iter().map(|r| r.0.len()).sum());
-        for (r, mut ir) in runs {
-            ops.extend(r);
-            self.ir.absorb(&mut ir);
-        }
-        self.pos = end;
-        Some(ops)
     }
 
-    fn op_starts(&self) -> Option<Vec<usize>> {
-        let b = self.src.as_bytes();
-        let starts_op = |j: usize| match b.get(j) {
-            Some(b'%' | b'"') => true,
-            Some(c) if c.is_ascii_alphabetic() => {
-                let word = b[j..].iter().take_while(|c| is_id(**c)).count();
-                b[j..j + word].contains(&b'.')
-            }
-            _ => false,
-        };
-        let mut starts = Vec::new();
-        if !starts_op(self.pos) {
-            return None;
+    /// A region whose entry block's arguments the custom form writes before it (`scf.for %iv = ..`,
+    /// `func.func @f(%arg0: i32)`): an entry block with arguments named and typed as `args`, in
+    /// scope in the region, and the ops the region writes before any label go into it
+    pub fn region_with_entry(&mut self, args: Vec<(Str<'a>, Type<'a>, Option<Str<'a>>)>) -> R<RegionId> {
+        self.region_with_entry_in(self.op_ns, args)
+    }
+
+    /// [`Self::region_with_entry`] with `ns` the default dialect of the ops in the region
+    pub fn region_with_entry_in(&mut self, ns: Option<&'static str>, args: Vec<(Str<'a>, Type<'a>, Option<Str<'a>>)>) -> R<RegionId> {
+        // none written before it: the region's own text names its entry block's arguments, if any
+        if args.is_empty() {
+            return self.region_in(ns);
         }
-        starts.push(self.pos);
-        let (mut i, mut depth) = (self.pos, 0usize);
-        while let Some(&c) = b.get(i) {
-            match c {
-                b'"' => {
-                    i += 1;
-                    while *b.get(i)? != b'"' {
-                        i += if b[i] == b'\\' { 2 } else { 1 };
-                    }
-                }
-                b'/' if b.get(i + 1) == Some(&b'/') => {
-                    while b.get(i + 1).is_some_and(|c| *c != b'\n') {
-                        i += 1;
-                    }
-                }
-                b'(' | b'[' | b'{' => depth += 1,
-                b'}' if depth == 0 => {
-                    starts.push(i);
-                    return Some(starts);
-                }
-                b')' | b']' | b'}' => depth = depth.checked_sub(1)?,
-                b'\n' if depth == 0 => {
-                    let j = i + 1 + b[i + 1..].iter().take_while(|c| matches!(c, b' ' | b'\t' | b'\r')).count();
-                    if b.get(j) == Some(&b'^') {
-                        starts.push(j);
-                        return Some(starts);
-                    }
-                    if starts_op(j) {
-                        starts.push(j);
-                    }
-                    i = j;
-                    continue;
-                }
-                _ => {}
-            }
-            i += 1;
+        let saved_ns = core::mem::replace(&mut self.default_ns, ns);
+        let r = self.region_with_entry_body(args);
+        self.default_ns = saved_ns;
+        let r = r?;
+        if let Some(rs) = self.regions.last_mut() {
+            rs.push(r);
         }
-        None
+        Ok(r)
+    }
+
+    fn region_with_entry_body(&mut self, args: Vec<(Str<'a>, Type<'a>, Option<Str<'a>>)>) -> R<RegionId> {
+        self.expect("{")?;
+        let r = self.ssa.create_region();
+        self.scopes.push(Scope { isolated: self.isolating, ..Scope::default() });
+        let saved = core::mem::replace(&mut self.isolating, false);
+        let read = self.entry_and_blocks(r, args);
+        self.isolating = saved;
+        read?;
+        self.close_scope()?;
+        Ok(r)
+    }
+
+    fn entry_and_blocks(&mut self, r: RegionId, args: Vec<(Str<'a>, Type<'a>, Option<Str<'a>>)>) -> R<()> {
+        let b = self.ssa.add_block(r);
+        for (name, ty, loc) in args {
+            let v = self.ssa.add_arg(b, ty, loc);
+            self.bind(name, &[v]);
+        }
+        self.ws();
+        if !self.at(b'^') {
+            self.ops_into(b)?;
+        }
+        while !self.eat("}") {
+            if self.peek().is_none() {
+                return self.err("unterminated region");
+            }
+            self.block(r)?;
+        }
+        Ok(())
     }
 }
 /// What reads the body of a dialect type or attribute with the parser
@@ -1948,7 +1995,9 @@ impl<'de> Visitor<'de> for Keyed {
     }
 }
 
+#[derive(Debug, Default)]
 pub struct Fields(Vec<(&'static str, Content)>);
+
 
 impl TryFrom<Content> for Fields {
     type Error = Error;
@@ -1962,6 +2011,14 @@ impl TryFrom<Content> for Fields {
 }
 
 impl Fields {
+    /// The properties `props` of an op of format `format`, by the names of its fields
+    pub fn of_attrs(format: &FormatSpec, props: &[NamedAttr<'_>]) -> Self {
+        Self(props.iter().filter_map(|a| {
+            let key = format.keys.iter().find(|k| **k == &*a.name)?;
+            Some((*key, Content::Attr(a.value.clone().unwrap_or(Attribute::Unit).into_static())))
+        }).collect())
+    }
+
     #[inline]
     fn pop(&mut self, key: &str) -> Option<Content> {
         self.0.iter().position(|(k, _)| *k == key).map(|i| self.0.swap_remove(i).1)
@@ -2438,26 +2495,25 @@ pub(crate) const SENTINEL: &str = "-9223372036854775808";
 const ATTR_WORDS: &[&str] = &["true", "false", "unit", "dense", "dense_resource", "array", "affine_map", "affine_set", "sparse", "strided", "distinct", "opaque", "loc"];
 
 impl Format<'_> {
-    pub fn parse<'o, O: Op<'o>>(&self, p: &mut Parser<'_, '_>) -> R<O> {
+    /// Op `T`'s custom form read by the format: its properties, and its groups as the SSA takes them
+    pub fn parse<'a, T: crate::Op<'a>, O: crate::Registry<'a>>(&self, p: &mut Parser<'a, '_, O>) -> R<(T, OperationState<'a>)> {
         let results = p.results;
         let mut r = Slots::default();
         self.read(&self.elems, None, &mut r, p)?;
         let loc = p.opt_loc()?;
-        self.finish(r, loc, results).and_then(O::from_content).or_else(|e| p.err(e.0))
+        let (props, state, inputs) = self.to_state(r, loc, results).or_else(|e| p.err(e.0))?;
+        for (v, t) in state.operands.iter().flatten().zip(inputs) {
+            p.typed(*v, t);
+        }
+        let mut f = Fields::of_attrs(T::FORMAT, &props);
+        let op = T::from_props(&mut f).or_else(|e| p.err(e.0))?;
+        Ok((op, state))
     }
 
-    pub fn parse_op<'a>(&self, p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
-        let results = p.results;
-        let mut r = Slots::default();
-        self.read(&self.elems, None, &mut r, p)?;
-        let loc = p.opt_loc()?;
-        self.to_operation(r, loc, results).or_else(|e| p.err(e.0))
-    }
-
-    pub(crate) fn read<'a>(&self, elems: &[Elem<'_>], after: Option<&Elem<'_>>, r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    pub(crate) fn read<'a, O: crate::Registry<'a>>(&self, elems: &[Elem<'_>], after: Option<&Elem<'_>>, r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
         let outer = elems;
-        let field = |p: &Parser<'a, '_>, n: &str| self.field(n).copied().or_else(|e| p.err(e.0));
-        let ty_var = |p: &Parser<'a, '_>, n: &str| self.type_var(n).copied().or_else(|e| p.err(e.0));
+        let field = |p: &Parser<'a, '_, O>, n: &str| self.field(n).copied().or_else(|e| p.err(e.0));
+        let ty_var = |p: &Parser<'a, '_, O>, n: &str| self.type_var(n).copied().or_else(|e| p.err(e.0));
         let first = elems.iter().position(|e| !matches!(e, Elem::Lit(l) if l.trim().is_empty() || *l == "\\n"));
         for (i, e) in elems.iter().enumerate() {
             match e {
@@ -2746,7 +2802,7 @@ impl Format<'_> {
                 }
                 Elem::TypeOf(n, qualified) => {
                     let var = ty_var(p, n)?;
-                    let one = |p: &mut Parser<'a, '_>| match var.role {
+                    let one = |p: &mut Parser<'a, '_, O>| match var.role {
                         Role::Type { strip: Some(d), .. } if !*qualified && { p.ws(); p.at(b'<') } => p.stripped_ty(d).map(|t| vec![t]),
                         // `ref to t`: `!wasmssa<local ref to t>`
                         Role::Type { strip: Some("wasmssa.local"), .. } if !*qualified && p.rest().starts_with("ref ") => {
@@ -2831,7 +2887,7 @@ impl Format<'_> {
         Ok(())
     }
 
-    fn bind_side<'a>(&self, names: &[&str], ts: Vec<Type<'a>>, r: &mut Slots<'a>, p: &Parser<'a, '_>) -> R<()> {
+    fn bind_side<'a, O: crate::Registry<'a>>(&self, names: &[&str], ts: Vec<Type<'a>>, r: &mut Slots<'a>, p: &Parser<'a, '_, O>) -> R<()> {
         let vars = names.iter().map(|n| self.type_var(n).copied().or_else(|e| p.err(e.0))).collect::<R<Vec<Field>>>()?;
         let open = |(n, v): (&&str, &Field)| v.variadic || self.schema.field(n).is_some_and(|f| f.variadic && matches!(f.role, Role::Operand { .. }));
         // how many types each name takes: one, or as many as its operands read already, or (one
@@ -2865,7 +2921,7 @@ impl Format<'_> {
         Ok(())
     }
 
-    fn types<'a>(&self, f: &Field, p: &mut Parser<'a, '_>) -> R<Vec<Type<'a>>> {
+    fn types<'a, O: crate::Registry<'a>>(&self, f: &Field, p: &mut Parser<'a, '_, O>) -> R<Vec<Type<'a>>> {
         let save = p.pos();
         let mut ts = match p.ty() {
             Ok(t) => vec![t],
@@ -2881,7 +2937,7 @@ impl Format<'_> {
         Ok(ts)
     }
 
-    fn absent<'a>(&self, anchor: &str, elems: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    fn absent<'a, O: crate::Registry<'a>>(&self, anchor: &str, elems: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
         // the variables of the group, those of its directives (`custom<..>`, `zip`) too
         let vars = Elem::all_names(elems);
         for name in core::iter::once(anchor).chain(vars) {
@@ -2925,7 +2981,7 @@ impl Format<'_> {
         Ok(())
     }
 
-    fn group_ahead(&self, elems: &[Elem<'_>], p: &mut Parser<'_, '_>) -> Result<bool, Error> {
+    fn group_ahead<'a, O: crate::Registry<'a>>(&self, elems: &[Elem<'_>], p: &mut Parser<'a, '_, O>) -> Result<bool, Error> {
         let save = p.pos();
         let hit = match elems.iter().find(|e| !matches!(e, Elem::Lit(l) if l.trim().is_empty())) {
             Some(Elem::Lit(l)) => p.eat_lit(l),
@@ -3134,44 +3190,20 @@ impl Format<'_> {
             .collect()
     }
 
-    fn finish(&self, mut r: Slots<'_>, loc: Option<Str<'_>>, results: usize) -> Result<Content, Error> {
-        for (name, vs) in core::mem::take(&mut r.values) {
-            let Some(f) = self.schema.field(name) else { continue };
-            let c = if f.variadic { Content::of(&vs)? } else { Content::of(vs.first().ok_or_else(|| Error(format!("missing field `{name}`")))?)? };
-            r.set(f, c);
-        }
-        for (name, ts) in self.complete(&mut r, results)? {
-            let Some(f) = self.schema.field(name) else { continue };
-            let c = if f.variadic { Content::of(&ts)? } else { Content::of(&ts[0])? };
-            r.set(f, c);
-        }
-        if let Some(f) = self.schema.of_role(|r| *r == Role::Loc).next() {
-            r.set(f, Content::of(&loc)?);
-        }
-        if let Some(f) = self.schema.of_role(|r| *r == Role::Attrs).next()
-            && r.get(f).is_none()
-        {
-            r.set(f, Content::Seq(Vec::new()));
-        }
-        let fields = r.fields.into_iter().map(|(k, g)| Content::try_from(g).map(|c| (k, c))).collect::<Result<_, _>>()?;
-        Ok(Content::Struct(self.schema.name, fields))
-    }
-
-    fn to_operation<'a>(&self, mut r: Slots<'a>, loc: Option<Str<'a>>, results: usize) -> Result<Operation<'a>, Error> {
+    /// What the format read, as the op's properties, its groups (and the types of its operands, for
+    /// those used before their definitions)
+    #[allow(clippy::type_complexity)]
+    fn to_state<'a>(&self, mut r: Slots<'a>, loc: Option<Str<'a>>, results: usize) -> Result<(Vec<NamedAttr<'a>>, OperationState<'a>, Vec<Type<'a>>), Error> {
         let types = self.complete(&mut r, results)?;
         let missing = |name: &str| Error(format!("missing field `{name}`"));
         let mut take = |name: &str| r.fields.iter().position(|(k, _)| *k == name).map(|i| r.fields.swap_remove(i).1);
         let ty_of = |name: &str| types.iter().find(|(n, _)| *n == name).map(|(_, ts)| ts.as_slice()).ok_or_else(|| Error(format!("no type variable `{name}`")));
-        let mut regions: Vec<RegionId> = Vec::new();
+        let mut regions: Vec<u32> = Vec::new();
         for f in self.schema.of_role(|r| *r == Role::Region) {
             let c = Content::try_from(take(f.name).ok_or_else(|| missing(f.name))?)?;
-            if f.variadic {
-                regions.extend(c.to::<Vec<RegionId>>()?);
-            } else {
-                regions.push(c.to()?);
-            }
+            regions.push(if f.variadic { c.to::<Vec<RegionId>>()?.len() as u32 } else { c.to::<RegionId>().map(|_| 1)? });
         }
-        let (mut operands, mut inputs, mut sizes) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut operands, mut inputs) = (Vec::new(), Vec::new());
         for f in self.schema.of_role(|r| matches!(r, Role::Operand { .. })) {
             let Role::Operand { ty, .. } = f.role else { continue };
             let group = match r.values.iter().position(|(k, _)| *k == f.name) {
@@ -3187,16 +3219,13 @@ impl Format<'_> {
                 ts if var.variadic && ts.len() == group.len() => inputs.extend(ts.iter().cloned()),
                 _ => return Err(format!("`{}`: one type per operand", f.name).into()),
             }
-            sizes.push(group.len());
-            operands.extend(group);
+            operands.push(group);
         }
         let mut result_vars: Vec<(usize, &str)> = self.schema.fields.iter().filter_map(|f| if let Role::Type { result: Some(k), .. } = f.role { Some((k, f.name)) } else { None }).collect();
         result_vars.sort_by_key(|(k, _)| *k);
-        let (mut result_tys, mut result_sizes) = (Vec::new(), Vec::new());
+        let mut result_tys = Vec::new();
         for (_, name) in result_vars {
-            let ts = ty_of(name)?;
-            result_sizes.push(ts.len());
-            result_tys.extend(ts.iter().cloned());
+            result_tys.push(ty_of(name)?.to_vec());
         }
         let mut props = smallvec::SmallVec::<[NamedAttr<'a>; 4]>::new();
         for f in self.schema.of_role(|r| matches!(r, Role::Prop { .. })) {
@@ -3220,18 +3249,12 @@ impl Format<'_> {
             };
             props.extend(f.retype(a)?.map(|a| NamedAttr::of(f.name, a)));
         }
-        for (on, key, sizes) in [(self.schema.segments.operands, SEGMENTS, &sizes), (self.schema.segments.results, RESULT_SEGMENTS, &result_sizes)] {
-            if on {
-                let values = sizes.iter().map(|n| Str::Owned(format!("{n}"))).collect();
-                props.push(NamedAttr::of(key, Attribute::DenseArray { ty: Type::int(32), values }));
-            }
-        }
         props.sort_by(|a, b| a.name.cmp(&b.name));
         let mut successors = Vec::new();
         for f in self.schema.of_role(|r| *r == Role::Successor) {
             match take(f.name).ok_or_else(|| missing(f.name))? {
-                g if f.variadic => successors.extend(Content::try_from(g)?.to::<Vec<BlockId>>()?),
-                g => successors.push(Content::try_from(g)?.to::<BlockId>()?),
+                g if f.variadic => successors.push(Content::try_from(g)?.to::<Vec<BlockId>>()?),
+                g => successors.push(alloc::vec![Content::try_from(g)?.to::<BlockId>()?]),
             }
         }
         let attributes = match self.schema.of_role(|r| *r == Role::Attrs).next().and_then(|f| take(f.name)) {
@@ -3239,18 +3262,25 @@ impl Format<'_> {
             Some(g) => Content::try_from(g)?.to::<Vec<NamedAttr<'static>>>()?,
             None => Vec::new(),
         };
-        Ok(Operation {
-            name: Str::Borrowed(self.schema.name),
-            operands,
-            successors,
-            properties: (!props.is_empty()).then(|| Attribute::Dict(Parser::exact(props))),
-            regions,
-            attributes,
-            ty: FunctionType { inputs, results: result_tys },
-            loc,
-            ..Operation::default()
-        })
+        Ok((props.into_vec(), OperationState { operands, results: result_tys, successors, regions, attrs: attributes, loc }, inputs))
     }
+}
+
+/// Op `T`'s custom form read by its format (what `Op::parse` does but for an op of a syntax of its own)
+pub(crate) fn by_format<'a, T: crate::Op<'a>, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(T, OperationState<'a>)> {
+    let spec = T::FORMAT;
+    if !spec.custom {
+        return p.err(format!("`{}` has no custom form", spec.name));
+    }
+    let f = match p.formats.get(spec.name) {
+        Some(f) => f.clone(),
+        None => {
+            let f = Rc::new(Format::new(spec.format, spec.schema()).or_else(|e| p.err(e.0))?);
+            p.formats.insert(spec.name, f.clone());
+            f
+        }
+    };
+    f.parse::<T, O>(p)
 }
 
 // ---- from props ----
@@ -3317,12 +3347,12 @@ fn prop_int_attr<'a>(value: i128, width: u32, nested: bool) -> Attribute<'a> {
 }
 
 /// Reads a property of `spec`
-pub(crate) fn parse_prop<'a>(spec: &str, p: &mut Parser<'a, '_>) -> R<Attribute<'a>> {
+pub(crate) fn parse_prop<'a, O: crate::Registry<'a>>(spec: &str, p: &mut Parser<'a, '_, O>) -> R<Attribute<'a>> {
     read_prop(spec, p, false)
 }
 
 /// [`parse`], `nested` in an array (an optional's too)
-fn read_prop<'a>(spec: &str, p: &mut Parser<'a, '_>, nested: bool) -> R<Attribute<'a>> {
+fn read_prop<'a, O: crate::Registry<'a>>(spec: &str, p: &mut Parser<'a, '_, O>, nested: bool) -> R<Attribute<'a>> {
     if let Some(inner) = spec.strip_prefix("?!") {
         if p.eat_kw("none") {
             return Ok(Attribute::Array(Vec::new()));
@@ -3369,14 +3399,14 @@ fn read_prop<'a>(spec: &str, p: &mut Parser<'a, '_>, nested: bool) -> R<Attribut
 }
 
 /// An integer, `-` before it or not
-fn prop_number(p: &mut Parser<'_, '_>) -> R<i128> {
+fn prop_number<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<i128> {
     let neg = p.eat("-");
     let n: i128 = p.number()?;
     Ok(if neg { -n } else { n })
 }
 
 /// Whether the text at `p` begins a property of `spec` (its `optionalParser` would read one)
-pub(crate) fn prop_ahead(spec: &str, p: &mut Parser<'_, '_>) -> bool {
+pub(crate) fn prop_ahead<'a, O: crate::Registry<'a>>(spec: &str, p: &mut Parser<'a, '_, O>) -> bool {
     p.ws();
     if spec.starts_with("?!") {
         return p.ident().is_ok_and(|w| w == "none" || w == "some");

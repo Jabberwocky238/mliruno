@@ -210,6 +210,85 @@ impl AsmNames {
 }
 
 impl FormatSpec {
+    /// Its fields as the format engine reads them
+    #[inline]
+    pub const fn schema(&self) -> Schema {
+        Schema { name: self.name, fields: self.fields, segments: self.segments }
+    }
+
+    /// Whether `name` is the size attribute of its operand or result groups
+    #[inline]
+    pub fn is_segments(&self, name: &str) -> bool {
+        (name == "operandSegmentSizes" && self.segments.operands) || (name == "resultSegmentSizes" && self.segments.results)
+    }
+
+    /// Whether attribute `a` meets the ODS constraint of property `name` (true where ODS has none)
+    pub fn admits(&self, name: &str, a: &Attribute<'_>) -> bool {
+        self.ods.iter().find(|(n, _)| *n == name).is_none_or(|(_, c)| c.admits(Some(a)))
+    }
+}
+
+/// The properties and the discardable attributes of an op in the generic form, as MLIR reads them:
+/// `<{..}>`, else the op's inherent attributes in the dictionary (each against its ODS constraint);
+/// an inherent one of the dictionary set over `<{..}>`; group sizes of an op without such groups
+/// dropped; zero sizes where it has operand groups and none is read; the defaults the text leaves
+/// out. Sorted by name.
+pub fn generic_props<'a>(format: &FormatSpec, properties: Option<Attribute<'a>>, attributes: Vec<NamedAttr<'a>>, no_operands: bool) -> Result<(Vec<NamedAttr<'a>>, Vec<NamedAttr<'a>>), Error> {
+    let inherent = |n: &str| format.is_inherent(n) || format.is_segments(n);
+    let (mut props, attrs): (Vec<NamedAttr<'a>>, Vec<NamedAttr<'a>>) = match properties {
+        None => {
+            let (props, rest): (Vec<_>, Vec<_>) = attributes.into_iter().partition(|a| inherent(&a.name));
+            if let Some(a) = props.iter().find(|a| a.value.as_ref().is_some_and(|v| !format.admits(&a.name, v))) {
+                return Err(format!("attribute '{}' failed to satisfy its constraint", a.name).into());
+            }
+            (props, rest)
+        }
+        Some(Attribute::Dict(mut props)) => {
+            let (moved, rest): (Vec<_>, Vec<_>) = attributes.into_iter().partition(|a| inherent(&a.name));
+            props.retain(|p| !moved.iter().any(|m| m.name == p.name));
+            props.extend(moved);
+            (props, rest)
+        }
+        Some(other) => return Err(format!("properties must be a dictionary, not `{other}`").into()),
+    };
+    props.retain(|a| !((a.name == "operandSegmentSizes" && !format.segments.operands) || (a.name == "resultSegmentSizes" && !format.segments.results)));
+    if no_operands && format.segments.operands && !props.iter().any(|a| a.name == "operandSegmentSizes") {
+        let groups = format.fields.iter().filter(|f| matches!(f.role, Role::Operand { .. })).count();
+        props.push(NamedAttr { name: Str::Borrowed("operandSegmentSizes"), value: Some(Attribute::DenseArray { ty: Type::int(32), values: (0..groups).map(|_| Str::Borrowed("0")).collect() }) });
+    }
+    for d in format.schema().defaults() {
+        if !props.iter().any(|a| a.name == d.name) {
+            props.push(d);
+        }
+    }
+    props.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok((props, attrs))
+}
+
+/// The sizes of the groups `groups` of `n` values: `sizes` where told (`operandSegmentSizes`);
+/// else each `One` one, the rest shared evenly by the optional and variadic ones (one of them takes
+/// it all; several take as much each: ODS's `SameVariadic*Size`). `None`: they cannot make `n`.
+pub fn split_groups(groups: &[mlircontext::Group], n: usize, sizes: Option<&[i64]>) -> Option<Vec<usize>> {
+    use mlircontext::Arity;
+    if let Some(sizes) = sizes {
+        let sizes: Vec<usize> = sizes.iter().map(|s| usize::try_from(*s).ok()).collect::<Option<_>>()?;
+        return (sizes.len() == groups.len() && sizes.iter().sum::<usize>() == n && groups.iter().zip(&sizes).all(|(g, s)| g.arity.admits(*s))).then_some(sizes);
+    }
+    let ones = groups.iter().filter(|g| g.arity == Arity::One).count();
+    let free = groups.len() - ones;
+    let rest = n.checked_sub(ones)?;
+    let each = match free {
+        0 => return (rest == 0).then(|| alloc::vec![1; groups.len()]),
+        f if rest % f == 0 => rest / f,
+        _ => return None,
+    };
+    groups.iter().map(|g| match g.arity {
+        Arity::One => Some(1),
+        a => a.admits(each).then_some(each),
+    }).collect()
+}
+
+impl FormatSpec {
     /// The names of the op's inherent attributes: its property fields (the sizes of its variadic
     /// groups, `operandSegmentSizes` / `resultSegmentSizes`, are [`segments`](Self::segments))
     pub fn inherent(&self) -> impl Iterator<Item = &'static str> + '_ {
@@ -966,187 +1045,8 @@ impl<'f> Elem<'f> {
     }
 }
 
-// ---- traits.rs ----
+// The traits and memory effects an op declares are mlircontext's (`Traits`, `TraitSet`, `Effects`).
 
-// The traits and memory effects an op declares on its `#[mlir::op(..)]`
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EffectKind {
-    Read,
-    Write,
-    Allocate,
-    Free,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EffectOn {
-    Op,
-    Operand(u32),
-    Result(u32),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Effect {
-    pub kind: EffectKind,
-    pub on: EffectOn,
-    pub resource: &'static str,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Effects {
-    Unknown,
-    Known(&'static [Effect]),
-    Custom,
-}
-
-macro_rules! trait_set {
-    ($($(#[$m:meta])* $field:ident),* $(,)?) => {
-        /// The traits of an op that take no parameter (ODS `NativeOpTrait`s and the structural
-        /// ones), one flag each, as the `traits(..)` of an op attribute declares them
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-        pub struct TraitSet {
-            $($(#[$m])* pub $field: bool,)*
-        }
-
-        impl TraitSet {
-            /// No trait
-            pub const EMPTY: Self = Self { $($field: false,)* };
-        }
-    };
-}
-
-trait_set! {
-    affine_scope,
-    always_speculatable_impl_trait,
-    attr_sized_operand_segments,
-    attr_sized_result_segments,
-    automatic_allocation_scope,
-    conditionally_speculatable,
-    constant_expr_op_trait,
-    constant_expression_initializer_op_trait,
-    constant_like,
-    distinct_objects_trait,
-    elementwise,
-    functional_style_transform_op_trait,
-    has_default_dlti_data_layout,
-    has_only_graph_region,
-    has_parallel_region,
-    has_recursive_memory_effects,
-    is_commutative,
-    is_idempotent,
-    is_involution,
-    is_isolated_from_above,
-    is_terminator,
-    linalg_op,
-    mem_refs_normalizable,
-    navigation_transform_op_trait,
-    no_region_arguments,
-    no_terminator,
-    param_producer_transform_op_trait,
-    possible_top_level_transform_op_trait,
-    recursively_speculatable_impl_trait,
-    report_tracking_listener_failures_op_trait,
-    results_are_float_like,
-    results_broadcastable_shape,
-    return_like,
-    same_operands_and_result_element_type,
-    same_operands_and_result_rank,
-    same_operands_and_result_shape,
-    same_operands_and_result_type,
-    same_operands_element_type,
-    same_operands_shape,
-    same_type_operands,
-    scalarizable,
-    signed_op,
-    single_block,
-    single_op_matcher_op_trait,
-    at_most_one_op_matcher_op_trait,
-    stage_with_sort_sparse_op,
-    symbol_table,
-    tensorizable,
-    token_consumer_trait,
-    token_producer_trait,
-    tosa_elementwise_operator,
-    tosa_op,
-    tosa_resolvable_shape_operands,
-    tosa_shape_operator,
-    tosa_shape_operator_with_same_ranks,
-    transform_each_op_trait,
-    unsigned_op,
-    usable_in_spec_constant_op,
-    vectorizable,
-    x86_intrinsic_op,
-}
-
-/// An op struct, named by its spec: a parameter of a trait (`SingleBlockImplicitTerminator<T>`,
-/// `HasParent<A, B>`), checked when the op declaring it compiles
-pub type OpRef = fn() -> &'static crate::OpSpec;
-
-/// What `#[mlir::op(.., traits(..), effects(..))]` declares of an op: its traits without a
-/// parameter, those with one and their parameters, and its memory effects
-#[derive(Debug, Clone, Copy)]
-pub struct Traits {
-    pub set: TraitSet,
-    /// `SingleBlockImplicitTerminator<T>`: the terminator the op's regions leave out of the text
-    pub implicit_terminator: Option<OpRef>,
-    /// `HasParent<A, B, ..>`: the ops this one may be directly inside (empty: any)
-    pub parents: &'static [OpRef],
-    /// `HasAncestor<A>`: an op this one must be somewhere inside
-    pub ancestor: Option<OpRef>,
-    /// `AtMostOneChildOf<A, B, ..>`: of these, at most one may be among the op's children
-    pub at_most_one_child_of: &'static [OpRef],
-    /// `NVVMRequiresSM<..>`: the SM versions the op needs, one of them
-    pub requires_sm: &'static [u32],
-    pub effects: Effects,
-}
-
-impl Traits {
-    /// No trait, effects unknown: an op that declares none
-    pub const NONE: Self = Self { set: TraitSet::EMPTY, implicit_terminator: None, parents: &[], ancestor: None, at_most_one_child_of: &[], requires_sm: &[], effects: Effects::Unknown };
-
-    /// The name of the implicit terminator, if the op has one
-    #[inline]
-    pub fn implicit_terminator_name(&self) -> Option<&'static str> {
-        self.implicit_terminator.map(|t| t().name)
-    }
-}
-
-/// The traits of an op struct, written by `#[mlir::op]`
-///
-/// `#[mlir::op]` checks a declaration against the struct: an op of `SameOperandsAndResultType`
-/// takes its operands and results of one type variable, so this does not compile:
-///
-/// ```compile_fail
-/// use mlirformat::{mlir, Type, ValueId};
-///
-/// #[mlir::op("demo.add", format = "$lhs `,` $rhs attr-dict `:` type($lhs) `,` type($result)", results(result), traits(SameOperandsAndResultType))]
-/// pub struct Add<'a> {
-///     #[slot(lhs_ty)]
-///     pub lhs: ValueId,
-///     #[slot(lhs_ty)]
-///     pub rhs: ValueId,
-///     pub lhs_ty: Type<'a>,
-///     pub result: Type<'a>,
-/// }
-/// ```
-///
-/// and with one type variable it does:
-///
-/// ```
-/// use mlirformat::{mlir, Type, ValueId};
-///
-/// #[mlir::op("demo.add", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result), traits(SameOperandsAndResultType))]
-/// pub struct Add<'a> {
-///     #[slot(result)]
-///     pub lhs: ValueId,
-///     #[slot(result)]
-///     pub rhs: ValueId,
-///     pub result: Type<'a>,
-/// }
-/// ```
-pub trait OpTraits {
-    const TRAITS: Traits;
-}
 
 // ---- verifier/ods.rs ----
 
@@ -1676,490 +1576,6 @@ impl C<'_> {
 
 
 
-
-#[derive(Clone)]
-struct Loaded {
-    dialect: Arc<dyn Dialect>,
-    /// The dialect's type, which a [`VerifyGroup`](crate::VerifyGroup) depends on
-    key: TypeId,
-    ops: Vec<&'static str>,
-}
-
-#[derive(Clone, Default)]
-pub struct MlirOpt {
-    dialects: BTreeMap<&'static str, Loaded>,
-    ops: BTreeMap<&'static str, Template>,
-    formats: BTreeMap<&'static str, Arc<Format<'static>>>,
-    /// The `custom<..>` directives plugins brought, by name
-    directives: BTreeMap<String, crate::op::Directive>,
-    /// The rules plugins brought for their dialects
-    rules: Vec<Arc<dyn crate::ir::DialectRules>>,
-    /// The cross-dialect checks registered
-    groups: Vec<crate::VerifyGroup>,
-}
-
-impl MlirOpt {
-    #[inline]
-    pub fn dialect(&self, ns: &str) -> Option<&dyn Dialect> {
-        self.dialects.get(ns).map(|d| &*d.dialect)
-    }
-
-    /// The spec of the op struct registered for `name`: its fields, traits and effects
-    #[inline]
-    pub fn spec(&self, name: &str) -> Option<&'static crate::OpSpec> {
-        self.ops.get(name).map(|t| (t.spec)())
-    }
-
-    /// The traits and effects `#[mlir::op]` declares for the op `name`
-    #[inline]
-    pub fn traits(&self, name: &str) -> Option<crate::Traits> {
-        self.spec(name).map(|s| s.traits)
-    }
-
-    #[inline]
-    pub fn knows_dialect(&self, ns: &str) -> bool {
-        self.dialects.contains_key(ns)
-    }
-
-    #[inline]
-    pub fn knows_dialect_of(&self, op: &str) -> bool {
-        op.split_once('.').is_some_and(|(ns, _)| self.knows_dialect(ns))
-    }
-
-    #[inline]
-    pub fn defaults(&self, op: &str) -> Vec<NamedAttr<'static>> {
-        self.template(op).map_or_else(Vec::new, |t| (t.defaults)())
-    }
-
-    #[inline]
-    pub const fn new() -> Self {
-        Self { dialects: BTreeMap::new(), ops: BTreeMap::new(), formats: BTreeMap::new(), directives: BTreeMap::new(), rules: Vec::new(), groups: Vec::new() }
-    }
-
-    pub fn upstream() -> Self {
-        let mut opt = Self::new();
-        #[cfg(feature = "dialect.arith")]
-        opt.load(arith::ArithDialect);
-        #[cfg(feature = "dialect.func")]
-        opt.load(func::FuncDialect);
-        #[cfg(feature = "dialect.cf")]
-        opt.load(cf::CfDialect);
-        opt.load(builtin::BuiltinDialect);
-        #[cfg(feature = "dialect.math")]
-        opt.load(math::MathDialect);
-        #[cfg(feature = "dialect.index")]
-        opt.load(index::IndexDialect);
-        #[cfg(feature = "dialect.ub")]
-        opt.load(ub::UbDialect);
-        #[cfg(feature = "dialect.complex")]
-        opt.load(complex::ComplexDialect);
-        #[cfg(feature = "dialect.affine")]
-        opt.load(affine::AffineDialect);
-        #[cfg(feature = "dialect.affine")]
-        opt.rules(crate::dialects::affine::Rules);
-        #[cfg(feature = "dialect.async")]
-        opt.load(r#async::AsyncDialect);
-        #[cfg(feature = "dialect.bufferization")]
-        opt.load(bufferization::BufferizationDialect);
-        #[cfg(feature = "dialect.emitc")]
-        opt.load(emitc::EmitcDialect);
-        #[cfg(feature = "dialect.emitc")]
-        opt.rules(crate::dialects::emitc::Rules);
-        #[cfg(feature = "dialect.gpu")]
-        opt.load(gpu::GpuDialect);
-        #[cfg(feature = "dialect.linalg")]
-        opt.load(linalg::LinalgDialect);
-        #[cfg(feature = "dialect.linalg")]
-        opt.rules(crate::dialects::linalg::Rules);
-        #[cfg(feature = "dialect.llvm")]
-        opt.load(llvm::LlvmDialect);
-        #[cfg(feature = "dialect.memref")]
-        opt.load(memref::MemrefDialect);
-        #[cfg(feature = "dialect.pdl")]
-        opt.load(pdl::PdlDialect);
-        #[cfg(feature = "dialect.scf")]
-        opt.load(scf::ScfDialect);
-        #[cfg(feature = "dialect.scf")]
-        opt.rules(crate::dialects::scf::Rules);
-        #[cfg(feature = "dialect.shape")]
-        opt.load(shape::ShapeDialect);
-        #[cfg(feature = "dialect.tensor")]
-        opt.load(tensor::TensorDialect);
-        #[cfg(feature = "dialect.spirv")]
-        opt.load(spirv::SpirvDialect);
-        #[cfg(feature = "dialect.spirv")]
-        opt.rules(crate::dialects::spirv::Rules);
-        #[cfg(feature = "dialect.tosa")]
-        opt.load(tosa::TosaDialect);
-        #[cfg(feature = "dialect.tosa")]
-        opt.rules(crate::dialects::tosa::Rules);
-        #[cfg(feature = "dialect.vector")]
-        opt.load(vector::VectorDialect);
-        #[cfg(feature = "dialect.vector")]
-        opt.rules(crate::dialects::vector::Rules);
-        #[cfg(feature = "dialect.x86")]
-        opt.load(x86::X86Dialect);
-        #[cfg(feature = "dialect.x86")]
-        opt.rules(crate::dialects::x86::Rules);
-        #[cfg(feature = "dialect.arm_neon")]
-        opt.load(arm_neon::ArmNeonDialect);
-        #[cfg(feature = "dialect.arm_neon")]
-        opt.rules(crate::dialects::arm_neon::Rules);
-        #[cfg(feature = "dialect.arm_sve")]
-        opt.load(arm_sve::ArmSveDialect);
-        #[cfg(feature = "dialect.arm_sve")]
-        opt.rules(crate::dialects::arm_sve::Rules);
-        #[cfg(feature = "dialect.arm_sme")]
-        opt.load(arm_sme::ArmSmeDialect);
-        #[cfg(feature = "dialect.arm_sme")]
-        opt.rules(crate::dialects::arm_sme::Rules);
-        #[cfg(feature = "dialect.nvgpu")]
-        opt.load(nvgpu::NvgpuDialect);
-        #[cfg(feature = "dialect.nvgpu")]
-        opt.rules(crate::dialects::nvgpu::Rules);
-        #[cfg(feature = "dialect.nvvm")]
-        opt.load(nvvm::NvvmDialect);
-        #[cfg(feature = "dialect.nvvm")]
-        opt.rules(crate::dialects::nvvm::Rules);
-        #[cfg(feature = "dialect.amdgpu")]
-        opt.load(amdgpu::AmdgpuDialect);
-        #[cfg(feature = "dialect.amdgpu")]
-        opt.rules(crate::dialects::amdgpu::Rules);
-        #[cfg(feature = "dialect.rocdl")]
-        opt.load(rocdl::RocdlDialect);
-        #[cfg(feature = "dialect.xegpu")]
-        opt.load(xegpu::XegpuDialect);
-        #[cfg(feature = "dialect.xegpu")]
-        opt.rules(crate::dialects::xegpu::Rules);
-        #[cfg(feature = "dialect.xevm")]
-        opt.load(xevm::XevmDialect);
-        #[cfg(feature = "dialect.acc")]
-        opt.load(acc::AccDialect);
-        #[cfg(feature = "dialect.acc")]
-        opt.rules(crate::dialects::acc::Rules);
-        #[cfg(feature = "dialect.async")]
-        opt.rules(crate::dialects::r#async::Rules);
-        #[cfg(feature = "dialect.async")]
-        opt.rules(crate::dialects::r#async::Rules);
-        #[cfg(feature = "dialect.irdl")]
-        opt.load(irdl::IrdlDialect);
-        #[cfg(feature = "dialect.irdl")]
-        opt.rules(crate::dialects::irdl::Rules);
-        #[cfg(feature = "dialect.ml_program")]
-        opt.load(ml_program::MlProgramDialect);
-        #[cfg(feature = "dialect.ml_program")]
-        opt.rules(crate::dialects::ml_program::Rules);
-        #[cfg(feature = "dialect.mpi")]
-        opt.load(mpi::MpiDialect);
-        #[cfg(feature = "dialect.omp")]
-        opt.load(omp::OmpDialect);
-        #[cfg(feature = "dialect.omp")]
-        opt.rules(crate::dialects::omp::Rules);
-        #[cfg(feature = "dialect.pdl_interp")]
-        opt.load(pdl_interp::PdlInterpDialect);
-        #[cfg(feature = "dialect.ptr")]
-        opt.load(ptr::PtrDialect);
-        #[cfg(feature = "dialect.quant")]
-        opt.load(quant::QuantDialect);
-        #[cfg(feature = "dialect.shard")]
-        opt.load(shard::ShardDialect);
-        #[cfg(feature = "dialect.smt")]
-        opt.load(smt::SmtDialect);
-        #[cfg(feature = "dialect.smt")]
-        opt.rules(crate::dialects::smt::Rules);
-        #[cfg(feature = "dialect.sparse_tensor")]
-        opt.load(sparse_tensor::SparseTensorDialect);
-        #[cfg(feature = "dialect.transform")]
-        opt.load(transform::TransformDialect);
-        #[cfg(feature = "dialect.vcix")]
-        opt.load(vcix::VcixDialect);
-        #[cfg(feature = "dialect.wasmssa")]
-        opt.load(wasmssa::WasmssaDialect);
-        #[cfg(feature = "dialect.llvm")]
-        for t in llvm::LlvmHand::templates() {
-            opt.inject(t);
-        }
-        #[cfg(feature = "dialect.tosa")]
-        for t in tosa::templates() {
-            opt.inject(t);
-        }
-        #[cfg(feature = "dialect.affine")]
-        for t in affine::hand_templates() {
-            opt.inject(t);
-        }
-        #[cfg(feature = "dialect.transform")]
-        for t in transform::templates() {
-            opt.inject(t);
-        }
-        #[cfg(feature = "dialect.spirv")]
-        for t in spirv::templates() {
-            opt.inject(t);
-        }
-        #[cfg(feature = "dialect.wasmssa")]
-        for t in wasmssa::templates() {
-            opt.inject(t);
-        }
-        #[cfg(feature = "dialect.vector")]
-        for t in vector::hand_templates() {
-            opt.inject(t);
-        }
-        #[cfg(feature = "dialect.scf")]
-        for t in scf::hand_templates() {
-            opt.inject(t);
-        }
-        #[cfg(feature = "dialect.omp")]
-        for t in omp::templates() {
-            opt.inject(t);
-        }
-        #[cfg(feature = "dialect.llvm")]
-        for t in crate::dialects::llvm::templates() {
-            opt.inject(t);
-        }
-        #[cfg(feature = "dialect.nvvm")]
-        for t in crate::dialects::nvvm::templates() {
-            opt.inject(t);
-        }
-        opt
-    }
-
-    /// Registers directive `custom<name>` for the formats of the ops loaded (a dialect's own
-    /// C++ `parseName` / `printName`); MLIR's own directives cannot be replaced
-    pub fn directive(&mut self, name: &str, d: crate::op::Directive) -> &mut Self {
-        self.directives.insert(String::from(name), d);
-        self
-    }
-
-    /// Registers the op checks of a dialect not yet moved to its ops' `impl VerifyOp`
-    pub(crate) fn rules(&mut self, r: impl crate::ir::DialectRules + 'static) -> &mut Self {
-        self.rules.push(Arc::new(r));
-        self
-    }
-
-    /// The op checks registered for dialect `ns`
-    pub(crate) fn dialect_rules(&self, ns: &str) -> Option<&dyn crate::ir::DialectRules> {
-        self.rules.iter().rev().find(|r| r.namespace() == ns).map(|r| &**r)
-    }
-
-    /// Registers the cross-dialect checks `g`, run where every dialect it depends on is loaded
-    pub fn verify_group(&mut self, g: crate::VerifyGroup) -> &mut Self {
-        self.groups.push(g);
-        self
-    }
-
-    /// The cross-dialect checks that apply: those whose dialects are all loaded
-    pub(crate) fn live_groups(&self) -> impl Iterator<Item = &crate::VerifyGroup> {
-        self.groups.iter().filter(|g| g.dependencies().iter().all(|k| self.dialects.values().any(|l| l.key == *k)))
-    }
-
-    /// The type of the dialect loaded as `ns`
-    #[inline]
-    pub(crate) fn dialect_key(&self, ns: &str) -> Option<TypeId> {
-        self.dialects.get(ns).map(|l| l.key)
-    }
-
-    /// Directive `custom<name>`: MLIR's own, or one a plugin registered
-    pub fn find_directive(&self, name: &str) -> Option<crate::op::Directive> {
-        crate::op::find(name).or_else(|| self.directives.get(name).copied())
-    }
-
-    pub fn load<D: Dialect + 'static>(&mut self, dialect: D) -> &mut Self {
-        let ns = dialect.namespace();
-        self.unregister(ns);
-        let templates = dialect.ops();
-        let ops = templates.iter().map(|t| t.name).collect();
-        for t in templates {
-            self.inject(t);
-        }
-        self.dialects.insert(ns, Loaded { dialect: Arc::new(dialect), key: TypeId::of::<D>(), ops });
-        self
-    }
-
-    #[inline]
-    pub fn unregister(&mut self, ns: &str) -> bool {
-        let Some(loaded) = self.dialects.remove(ns) else { return false };
-        self.ops.retain(|name, _| !loaded.ops.contains(name));
-        self.formats.retain(|name, _| !loaded.ops.contains(name));
-        true
-    }
-
-    #[inline]
-    pub fn inject(&mut self, t: Template) -> &mut Self {
-        match (t.format)() {
-            Some(f) => self.formats.insert(t.name, Arc::new(f)),
-            None => self.formats.remove(t.name),
-        };
-        self.ops.insert(t.name, t);
-        self
-    }
-
-    #[inline]
-    pub fn eject(&mut self, name: &str) -> Option<Template> {
-        self.formats.remove(name);
-        self.ops.remove(name)
-    }
-
-    #[inline]
-    pub fn format(&self, name: &str) -> Option<&Format<'static>> {
-        self.formats.get(name).map(|f| &**f)
-    }
-
-    /// `op` as its op struct, or `op` back where no struct of its name takes it
-    pub fn build<'a>(&self, op: Operation<'a>) -> Result<Box<dyn Op<'a> + 'a>, Operation<'a>> {
-        match self.ops.get(&*op.name) {
-            Some(t) => (t.build)(op).map_err(|(_, op)| op),
-            None => Err(op),
-        }
-    }
-
-    #[inline]
-    pub fn template(&self, name: &str) -> Option<&Template> {
-        self.ops.get(name)
-    }
-
-    #[inline]
-    pub fn namespaces(&self) -> impl Iterator<Item = &'static str> + '_ {
-        self.dialects.keys().copied()
-    }
-
-    #[inline]
-    pub fn op_names(&self) -> impl Iterator<Item = &'static str> + '_ {
-        self.ops.keys().copied()
-    }
-
-    /// Reads the module `src`; its top-level ops are read as tasks of `x`
-    #[inline]
-    pub fn parse<'a, X: moremath::Executor + Sync>(&self, src: &'a str, x: &X) -> R<Module<'a>> {
-        let segs = core::sync::atomic::AtomicU32::new(1);
-        Parser::new(src, self).with_fork(x, &segs).all(Parser::module)
-    }
-
-    /// As [`parse`](Self::parse), the locations of `src` naming the file `name`
-    #[inline]
-    pub fn parse_file<'a, X: moremath::Executor + Sync>(&self, src: &'a str, name: &str, x: &X) -> R<Module<'a>> {
-        let segs = core::sync::atomic::AtomicU32::new(1);
-        Parser::new(src, self).with_file(name).with_fork(x, &segs).all(Parser::module)
-    }
-
-    pub const PARALLEL_BYTES: usize = 1 << 16;
-
-    /// Reads one op, `src`, with the aliases `aliases` in scope
-    #[inline]
-    pub fn parse_op<'a, X: moremath::Executor + Sync>(&self, aliases: &[(String, String)], src: &'a str, x: &X) -> R<Module<'a>> {
-        let segs = core::sync::atomic::AtomicU32::new(1);
-        Parser::new(src, self).with_aliases(aliases).with_fork(x, &segs).all(Parser::lone_op)
-    }
-
-    /// `item` as text: the ids it holds named by the IR `source` (`None` for an item that holds
-    /// its own, a module), the aliases `aliases` in scope, its top-level ops written as tasks of `x`
-    #[inline]
-    pub fn print<T: Emit + ?Sized, X: moremath::Executor + Sync>(&self, item: &T, source: Option<&(dyn Source + Sync)>, aliases: &[(String, String)], x: &X) -> Result<String, fmt::Error> {
-        crate::print::text(self, item, source, aliases, x)
-    }
-}
-
-impl Template {
-    #[inline]
-    pub fn of<O: Op<'static> + Parse>() -> Self {
-        let s = O::spec();
-        Self { name: s.name, custom: s.custom, parse: Self::parse_as::<O>, print: Self::print_as::<O>, defaults: Self::defaults_of::<O>, format: Self::format_of::<O>, schema: Schema::of::<O>, spec: O::spec, build: O::build, result_names: Self::names_of::<O> }
-    }
-
-    /// The [`Template::result_names`] of an op that names no result
-    #[inline]
-    pub fn no_names(_: &Operation<'_>) -> Vec<Option<String>> {
-        Vec::new()
-    }
-
-    /// The [`Template::result_names`] of `O`: those its spec declares
-    #[inline]
-    fn names_of<O: Op<'static> + Parse>(op: &Operation<'_>) -> Vec<Option<String>> {
-        O::spec().asm.of_results(op)
-    }
-
-    #[inline]
-    fn format_of<O: Op<'static> + Parse>() -> Option<Format<'static>> {
-        (O::spec().custom && !O::spec().format.is_empty()).then(|| Format::of::<O>().ok()).flatten()
-    }
-
-    #[inline]
-    fn defaults_of<O: Op<'static> + Parse>() -> Vec<NamedAttr<'static>> {
-        Schema::of::<O>().defaults()
-    }
-
-    #[inline]
-    fn parse_as<'a, O: Op<'static> + Parse>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
-        if O::spec().custom && !O::spec().format.is_empty() {
-            let opt = p.opt();
-            return match opt.format(O::spec().name) {
-                Some(f) => f.parse_op(p),
-                None => Format::of::<O>().or_else(|e| p.err(e.0))?.parse_op(p),
-            };
-        }
-        let op = O::parse(p)?;
-        Operation::of_owned_op(op).or_else(|e| p.err(e.0))
-    }
-
-    fn print_as<O: Op<'static> + Parse>(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
-        O::spec().custom.then_some(())?;
-        match O::spec().format {
-            "" => {
-                let typed = op.to_op::<O>().ok()?;
-                p.attempt(|q| Some(typed.print(q)))
-            }
-            _ => {
-                let opt = p.opt();
-                let built;
-                let format = match opt.format(O::spec().name) {
-                    Some(f) => f,
-                    None => {
-                        built = Format::of::<O>().ok()?;
-                        &built
-                    }
-                };
-                p.attempt(|q| Some(format.print_op(op, q).map_err(|_| fmt::Error)))
-            }
-        }
-    }
-}
-
-impl fmt::Debug for Template {
-    #[inline]
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Template({})", self.name)
-    }
-}
-
-impl fmt::Debug for MlirOpt {
-    #[inline]
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("MlirOpt").field("dialects", &self.dialects.keys()).field("ops", &self.ops.keys()).finish()
-    }
-}
-
-// ---- plugin.rs ----
-
-/// What an outside crate adds to mlirformat.
-pub trait Plugin: Send + Sync {
-    /// The plugin's name, for diagnostics ("sample").
-    fn name(&self) -> &str;
-
-    /// Adds the plugin's dialects (`MlirOpt::load`) to `opt`.
-    fn register(&self, opt: &mut MlirOpt);
-}
-
-impl MlirOpt {
-    /// Adds `plugin`'s dialects.
-    pub fn plugin(&mut self, plugin: &dyn Plugin) -> &mut Self {
-        plugin.register(self);
-        self
-    }
-}
-
-// ---- syntax.rs ----
-
-crate::mlir::syntax! {
-    DynamicIndexList($values, $integers) = "[" zip($integers, $values) "]";
-}
 
 // ---- directives.rs ----
 

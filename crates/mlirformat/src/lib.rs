@@ -25,17 +25,12 @@ pub use mlirformat_macros as mlir;
 // The IR's data and values are mlircontext's (SPEC phase 4): named here for the crate's own paths
 // (`crate::Type`), not exported
 #[allow(unused_imports)]
-use mlircontext::{AffineBin, AffineExpr, AffineMap, ApFloat, ApInt, Attribute, BlockId, Const, Dim, Error, Extended, FloatKind, FunctionType, Id, IntegerSet, IntoStatic, Loc, NamedAttr, OpId, Reborrow, RegionId, Scalar, Sep, Shaped, ShapedKind, Signature, Signedness, Str, StridedLayout, Type, UNKNOWN_LOC, Untyped, ValueId, WideFloat};
-pub use ir::{DenseBlock, DenseBlockId, DenseOp, DenseOpId, DenseRegion, DenseRegionId, DenseValue, DenseValueId, Index};
-pub use ir::{BlockNode, Ir, Source};
-pub use ir::{Head, IdVec, Name, NameTable, StrAt};
-pub use op::Plugin;
+use mlircontext::{Effect, EffectKind, EffectOn, Effects, OpRef, OpTraits, TraitSet, Traits, AffineBin, AffineExpr, AffineMap, ApFloat, ApInt, Attribute, BlockId, Const, Dim, Error, Extended, FloatKind, FunctionType, Id, IntegerSet, IntoStatic, Loc, NamedAttr, OpId, Reborrow, RegionId, Scalar, Sep, Shaped, ShapedKind, Signature, Signedness, Str, StridedLayout, Type, UNKNOWN_LOC, Untyped, ValueId, WideFloat};
 pub use op::{never_ahead, Directive};
 pub use parse::{ParseAttr, ParseExtended, Read, Slots, View};
 
-pub use op::{Effect, EffectKind, EffectOn, Effects, OpRef, OpTraits, TraitSet, Traits};
 pub use values::*;
-pub use ir::{GroupCheck, Invalid, VerifyCx, VerifyDialect, VerifyGroup, VerifyOp};
+pub use ir::{verify, Invalid, VerifyCx, VerifyDialect, VerifyOp};
 pub use op::{OdsElem, Order as OdsOrder, Pick as OdsPick, Sign as OdsSign, TypeOf as OdsTypeOf, C as OdsAttr, K as OdsKind, Cmp as OdsCmp, Tp as OdsType, Match as OdsMatch, What as OdsWhat, Xf as OdsXf};
 
 #[doc(hidden)]

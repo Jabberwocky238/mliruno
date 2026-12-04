@@ -20,16 +20,7 @@ use core::ops;
 use alloc::collections::BTreeMap;
 use core::ops::Range;
 use alloc::string::ToString;
-use crate::MlirOpt;
 
-macro_rules! ast {
-    ($($(#[$m:meta])* $vis:vis $kw:ident $name:ident $(<$lt:lifetime>)? { $($body:tt)* })*) => {$(
-        $(#[$m])*
-        #[repr(C)]
-        #[derive(Debug, Clone, PartialEq, ::serde::Serialize, ::serde::Deserialize)]
-        $vis $kw $name $(<$lt>)? { $($body)* }
-    )*};
-}
 macro_rules! keywords {
     ($($(#[$m:meta])* $vis:vis enum $name:ident { $($var:ident = $s:literal),* $(,)? })*) => {$(
         $(#[$m])*
@@ -52,58 +43,6 @@ macro_rules! keywords {
             }
         }
     )*};
-}
-
-/// A file of MLIR: its items, and the IR their ops' blocks and regions are in
-#[derive(Debug, Clone, Default)]
-pub struct Module<'a> {
-    pub items: Vec<Item<'a>>,
-    /// The blocks and regions of the items' ops, and the names of their values and blocks
-    pub ir: crate::Ir<'a>,
-}
-
-ast! {
-    pub enum Item<'a> {
-        AttrAlias { name: Str<'a>, value: Attribute<'a> },
-        TypeAlias { name: Str<'a>, ty: Type<'a> },
-        Metadata { body: Str<'a> },
-        Op(Operation<'a>),
-    }
-
-    /// An op: its values, blocks and regions are ids of the [`Ir`](crate::Ir) that holds it
-    #[derive(Default)]
-    pub struct Operation<'a> {
-        pub results: Vec<ValueId>,
-        pub name: Str<'a>,
-        pub operands: Vec<ValueId>,
-        pub successors: Vec<BlockId>,
-        pub properties: Option<Attribute<'a>>,
-        pub regions: Vec<RegionId>,
-        pub attributes: Vec<NamedAttr<'a>>,
-        pub ty: FunctionType<'a>,
-        pub loc: Option<Str<'a>>,
-    }
-
-    pub struct BlockArg<'a> {
-        pub value: ValueId,
-        pub ty: Type<'a>,
-        pub loc: Option<Str<'a>>,
-    }
-}
-
-impl Operation<'_> {
-    pub(crate) fn shrink_to_fit(&mut self) {
-        self.results.shrink_to_fit();
-        self.operands.shrink_to_fit();
-        self.successors.shrink_to_fit();
-        self.regions.shrink_to_fit();
-        self.attributes.shrink_to_fit();
-        if let Some(Attribute::Dict(d)) = &mut self.properties {
-            d.shrink_to_fit();
-        }
-        self.ty.inputs.shrink_to_fit();
-        self.ty.results.shrink_to_fit();
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -148,1041 +87,6 @@ impl SymKind {
             Self::Type => '!',
             Self::Attr => '#',
         }
-    }
-}
-
-/// An [`Operation`] is the form an op takes in text, never an op
-impl<'a> !Op<'a> for Operation<'a> {}
-
-impl crate::IntoStatic for Module<'_> {
-    type Static = Module<'static>;
-
-    fn into_static(self) -> Module<'static> {
-        Module { items: self.items.into_iter().map(|i| crate::IntoStatic::into_static(i)).collect(), ir: crate::IntoStatic::into_static(self.ir) }
-    }
-}
-
-impl<'a> Module<'a> {
-    /// The ops at its top, in order
-    pub fn ops(&self) -> impl Iterator<Item = &Operation<'a>> {
-        self.items.iter().filter_map(|i| if let Item::Op(op) = i { Some(op) } else { None })
-    }
-
-    /// Its first op at the top
-    pub fn first_op(&self) -> Option<&Operation<'a>> {
-        self.ops().next()
-    }
-
-    pub fn aliases(&self) -> Vec<(String, String)> {
-        self.items
-            .iter()
-            .filter_map(|i| match i {
-                Item::AttrAlias { name, value } => Some((String::from(&**name), alloc::format!("{value}"))),
-                _ => None,
-            })
-            .collect()
-    }
-}
-
-/// A `T` for each id `K`, by segment; an id never set reads as the fill
-#[derive(Debug, Clone)]
-pub struct IdVec<K, T> {
-    base: u32,
-    segs: Vec<Vec<T>>,
-    fill: T,
-    _k: core::marker::PhantomData<K>,
-}
-
-impl<K: Id, T: Clone + Default> Default for IdVec<K, T> {
-    fn default() -> Self {
-        Self::new(T::default())
-    }
-}
-
-impl<K, T> IdVec<K, T> {
-    pub const fn new(fill: T) -> Self {
-        Self { base: 0, segs: Vec::new(), fill, _k: core::marker::PhantomData }
-    }
-}
-
-impl<K: Id, T: Clone> IdVec<K, T> {
-    #[inline]
-    pub fn get(&self, k: K) -> &T {
-        self.segs.get(k.seg().wrapping_sub(self.base) as usize).and_then(|s| s.get(k.index() as usize)).unwrap_or(&self.fill)
-    }
-
-    pub fn get_mut(&mut self, k: K) -> &mut T {
-        let fill = self.fill.clone();
-        let (row, i) = (self.row(k.seg()), k.index() as usize);
-        if row.len() <= i {
-            row.resize(i + 1, fill);
-        }
-        &mut row[i]
-    }
-
-    fn row(&mut self, seg: u32) -> &mut Vec<T> {
-        if self.segs.is_empty() {
-            self.base = seg;
-        } else if seg < self.base {
-            self.segs.splice(0..0, (seg..self.base).map(|_| Vec::new()));
-            self.base = seg;
-        }
-        let s = (seg - self.base) as usize;
-        if self.segs.len() <= s {
-            self.segs.resize_with(s + 1, Vec::new);
-        }
-        &mut self.segs[s]
-    }
-
-    pub fn push(&mut self, seg: u32, v: T) -> u32 {
-        let row = self.row(seg);
-        row.push(v);
-        row.len() as u32 - 1
-    }
-
-    pub fn take_row(&mut self, seg: u32) -> Vec<T> {
-        core::mem::take(self.row(seg))
-    }
-
-    pub fn put_row(&mut self, seg: u32, row: Vec<T>) {
-        *self.row(seg) = row;
-    }
-
-    pub fn entries_mut(&mut self) -> impl Iterator<Item = &mut T> {
-        self.segs.iter_mut().flatten()
-    }
-
-    #[inline]
-    pub fn set(&mut self, k: K, v: T) {
-        *self.get_mut(k) = v;
-    }
-
-    /// Each `T` mapped by `f`
-    pub fn map<U>(self, mut f: impl FnMut(T) -> U) -> IdVec<K, U> {
-        IdVec { base: self.base, segs: self.segs.into_iter().map(|r| r.into_iter().map(&mut f).collect()).collect(), fill: f(self.fill), _k: core::marker::PhantomData }
-    }
-
-    /// Takes over every segment `other` has rows in
-    pub fn absorb(&mut self, other: &mut Self) {
-        let base = other.base;
-        for (k, row) in other.segs.iter_mut().enumerate() {
-            if !row.is_empty() {
-                *self.row(base + k as u32) = core::mem::take(row);
-            }
-        }
-    }
-}
-
-/// How a written name begins: a number (`%3`), or a string the table keeps (`%arg0`, `%c42`)
-#[derive(Clone, Copy, Debug)]
-pub enum Head {
-    Num(u32),
-    Str(u32),
-}
-
-/// A written value's name: its head, and its place in its pack (`%x#1`) when it has one
-#[derive(Clone, Copy, Debug)]
-pub struct Name {
-    pub head: Head,
-    pub index: Option<u32>,
-}
-
-/// Where a string head is kept: the segment of the id it names, its place there
-#[derive(Debug, Clone, Copy)]
-pub struct StrAt(pub u32, pub u32);
-
-impl Id for StrAt {
-    fn seg(self) -> u32 {
-        self.0
-    }
-
-    fn index(self) -> u32 {
-        self.1
-    }
-}
-
-/// The names of one region
-#[derive(Debug, Clone)]
-struct Scope<'a, V, B> {
-    /// A pack's name, where its values start in `ids`, how many there are; sorted once sealed
-    values: Vec<(Str<'a>, u32, u32)>,
-    ids: Vec<V>,
-    labels: Vec<(Str<'a>, B)>,
-    /// How many values the scope around had when this one opened: the names this one may not take
-    cut: u32,
-}
-
-/// The names of an IR's values `V` and blocks `B`: read in, a stack of scopes from name to id;
-/// written out, each id's name
-#[derive(Debug, Clone)]
-pub struct NameTable<'a, V, B> {
-    scopes: Vec<Scope<'a, V, B>>,
-    /// Written: each value's name
-    names: IdVec<V, Option<Name>>,
-    /// Written: each block's label: its number in its region (`^bb<n>`) or the name it was read with
-    labels: IdVec<B, Option<Head>>,
-    /// Written: the packs an op's results are named in, by their first result: where each starts
-    packs: BTreeMap<V, Vec<u32>>,
-    strs: IdVec<StrAt, Str<'a>>,
-    nums: Vec<String>,
-    bbs: Vec<String>,
-}
-
-impl<V, B> Default for NameTable<'_, V, B> {
-    fn default() -> Self {
-        Self {
-            scopes: alloc::vec![Scope { values: Vec::new(), ids: Vec::new(), labels: Vec::new(), cut: 0 }],
-            names: IdVec::new(None),
-            labels: IdVec::new(None),
-            packs: BTreeMap::new(),
-            strs: IdVec::new(Str::Borrowed("")),
-            nums: Vec::new(),
-            bbs: Vec::new(),
-        }
-    }
-}
-
-impl<'a, V: Copy, B: Copy> NameTable<'a, V, B> {
-    /// How many values the innermost scope holds: the `cut` of a region opened now
-    pub fn mark(&self) -> u32 {
-        self.top().ids.len() as u32
-    }
-
-    /// Opens a region's scope; `cut` is the [`mark`](Self::mark) of the scope around when the
-    /// region's op was defined: an inner name may not shadow an outer one defined before
-    pub fn push(&mut self, cut: u32) {
-        self.scopes.push(Scope { values: Vec::new(), ids: Vec::new(), labels: Vec::new(), cut });
-    }
-
-    pub fn pop(&mut self) {
-        self.scopes.pop();
-    }
-
-    /// Names the pack `ids` (an op's results, or one block argument) in the innermost scope
-    pub fn define(&mut self, name: Str<'a>, ids: &[V]) {
-        let s = self.top_mut();
-        s.values.push((name, s.ids.len() as u32, ids.len() as u32));
-        s.ids.extend_from_slice(ids);
-    }
-
-    /// Names a block of the innermost scope's region
-    pub fn label(&mut self, name: Str<'a>, block: B) {
-        self.top_mut().labels.push((name, block));
-    }
-
-    /// Ends the innermost scope's definitions: a name defined twice, or shadowing a visible outer
-    /// one, is an error. Lookups in it come after.
-    pub fn seal(&mut self) -> Result<(), Error> {
-        self.seal_shadowing(0)
-    }
-
-    /// [`seal`](Self::seal), but the first `shadows` values defined in the scope (a region's entry
-    /// arguments named after its op's operands, as `emitc.expression` reads) may shadow outer names
-    pub fn seal_shadowing(&mut self, shadows: u32) -> Result<(), Error> {
-        let (scope, outer) = self.scopes.split_last_mut().expect("a scope");
-        sort(&mut scope.values, |v| &v.0).map_err(|n| format!("redefinition of SSA value '%{n}'"))?;
-        sort(&mut scope.labels, |l| &l.0).map_err(|n| format!("redefinition of block '^{n}'"))?;
-        let cuts = outer.iter().skip(1).map(|s| s.cut).chain([scope.cut]);
-        let seen = |name: &str| outer.iter().zip(cuts.clone()).any(|(s, cut)| s.values.binary_search_by(|(k, ..)| (**k).cmp(name)).is_ok_and(|i| s.values[i].1 < cut));
-        match scope.values.iter().find(|(n, at, _)| *at >= shadows && seen(n)) {
-            Some((n, ..)) => Err(format!("redefinition of SSA value '%{n}'").into()),
-            None => Ok(()),
-        }
-    }
-
-    /// The value `%name#index` names, from the innermost sealed scope out
-    pub fn value(&self, name: &str, index: Option<u32>) -> Result<V, Error> {
-        let pack = self.scopes.iter().rev().find_map(|s| s.pack(name)).ok_or_else(|| format!("use of undefined value %{name}"))?;
-        pack.get(index.unwrap_or(0) as usize).copied().ok_or_else(|| format!("%{name}#{} is out of range", index.unwrap_or(0)).into())
-    }
-
-    /// The block `name` labels in the innermost (sealed) scope: a successor is its region's
-    pub fn block(&self, name: &str) -> Result<B, Error> {
-        let s = self.top();
-        s.labels.binary_search_by(|(k, _)| (**k).cmp(name)).map(|i| s.labels[i].1).map_err(|_| format!("reference to an undefined block ^{name}").into())
-    }
-
-    fn top(&self) -> &Scope<'a, V, B> {
-        self.scopes.last().expect("a scope")
-    }
-
-    fn top_mut(&mut self) -> &mut Scope<'a, V, B> {
-        self.scopes.last_mut().expect("a scope")
-    }
-}
-
-/// Writing
-impl<'a, V: Id + Ord, B: Id> NameTable<'a, V, B> {
-    /// Names `v`
-    pub fn name(&mut self, v: V, name: Option<Name>) {
-        self.names.set(v, name);
-    }
-
-    pub fn is_named(&self, v: V) -> bool {
-        self.names.get(v).is_some()
-    }
-
-    /// Numbers `b` in its region: it is written `^bb<n>`
-    pub fn number(&mut self, b: B, n: u32) {
-        self.labels.set(b, Some(Head::Num(n)));
-    }
-
-    /// Labels `b` as `head` says (a name it was read with: [`head`](Self::head))
-    pub fn label_as(&mut self, b: B, head: Head) {
-        self.labels.set(b, Some(head));
-    }
-
-    /// Takes `b`'s label away: it is written without one
-    pub fn unlabel(&mut self, b: B) {
-        self.labels.set(b, None);
-    }
-
-    /// Keeps the string head `s` of a name in segment `seg`
-    pub fn head(&mut self, seg: u32, s: impl Into<Str<'a>>) -> Head {
-        Head::Str(self.strs.push(seg, s.into()))
-    }
-
-    /// Names an op's results in packs starting at `starts`; `first` is its first result
-    pub fn packs(&mut self, first: V, starts: Vec<u32>) {
-        self.packs.insert(first, starts);
-    }
-
-    /// Where the packs of the op whose first result is `first` start (one pack unless set)
-    pub fn packs_of(&self, first: V) -> &[u32] {
-        self.packs.get(&first).map_or(&[0][..], |g| &g[..])
-    }
-
-    /// Moves the numbers of the names by `values`, and respells the `%arg<k>` heads at `args` from
-    /// `arg`: a segment named apart, taking its place after the others
-    pub fn shift(&mut self, values: u32, args: &[(StrAt, u32)], arg: u32) {
-        for name in self.names.entries_mut().flatten() {
-            if let Head::Num(i) = &mut name.head {
-                *i += values;
-            }
-        }
-        for (at, k) in args {
-            *self.strs.get_mut(*at) = Str::Owned(format!("arg{}", k + arg));
-        }
-    }
-
-    /// Takes over every segment of names `apart` wrote
-    pub fn absorb(&mut self, apart: &mut Self) {
-        self.names.absorb(&mut apart.names);
-        self.labels.absorb(&mut apart.labels);
-        self.strs.absorb(&mut apart.strs);
-        self.packs.append(&mut apart.packs);
-    }
-
-    /// The name `v` was read with (a string head), and its place in its pack
-    pub fn read_name(&self, v: V) -> Option<(Str<'a>, Option<u32>)> {
-        match *self.names.get(v) {
-            Some(Name { head: Head::Str(i), index }) => Some((self.strs.get(StrAt(v.seg(), i)).clone(), index)),
-            _ => None,
-        }
-    }
-
-    /// The label `b` was read with
-    pub fn read_label(&self, b: B) -> Option<Str<'a>> {
-        match *self.labels.get(b) {
-            Some(Head::Str(i)) => Some(self.strs.get(StrAt(b.seg(), i)).clone()),
-            _ => None,
-        }
-    }
-
-    /// Takes the names `apart` wrote for segment `seg`
-    pub fn take_seg(&mut self, seg: u32, apart: &mut Self) {
-        self.names.put_row(seg, apart.names.take_row(seg));
-        self.labels.put_row(seg, apart.labels.take_row(seg));
-        self.strs.put_row(seg, apart.strs.take_row(seg));
-        self.packs.append(&mut apart.packs);
-    }
-
-    /// Spells the numbers below `max` and the block labels below `bbs`, in parallel on `x`
-    pub fn spell<X: moremath::Executor + Sync>(&mut self, max: u32, bbs: usize, x: &X) {
-        let max = max as usize;
-        let step = max.div_ceil(x.threads() * 4).max(1);
-        let runs: Vec<_> = (0..max).step_by(step).map(|from| move || (from..(from + step).min(max)).map(|i| format!("{i}")).collect::<Vec<_>>()).collect();
-        self.nums = x.execute(runs).into_iter().flatten().collect();
-        self.bbs = (0..bbs).map(|i| format!("bb{i}")).collect();
-    }
-
-    fn spelled(&self, h: Head, seg: u32) -> &str {
-        match h {
-            Head::Num(i) => &self.nums[i as usize],
-            Head::Str(i) => self.strs.get(StrAt(seg, i)),
-        }
-    }
-
-    /// `v`'s name and its place in its pack, as it is written; `None` when it was not named
-    pub fn spelling(&self, v: V) -> Option<(&str, Option<u32>)> {
-        let Name { head, index } = (*self.names.get(v))?;
-        Some((self.spelled(head, v.seg()), index))
-    }
-
-    /// `v` written with its sigil, `%x#1`
-    pub fn print(&self, v: V) -> String {
-        match self.spelling(v) {
-            Some((name, Some(k))) => format!("%{name}#{k}"),
-            Some((name, None)) => format!("%{name}"),
-            None => String::from("%<<UNKNOWN SSA VALUE>>"),
-        }
-    }
-
-    /// Writes `v` with its sigil, `%x#1`
-    pub fn write(&self, v: V, out: &mut dyn core::fmt::Write) -> core::fmt::Result {
-        match self.spelling(v) {
-            Some((name, Some(k))) => write!(out, "%{name}#{k}"),
-            Some((name, None)) => write!(out, "%{name}"),
-            None => out.write_str("%<<UNKNOWN SSA VALUE>>"),
-        }
-    }
-
-    /// The label `b` is written with, without its sigil (`bb0`, or the name it was read with)
-    pub fn label_of(&self, b: B) -> &str {
-        match (*self.labels.get(b)).expect("a labeled block") {
-            Head::Num(n) => &self.bbs[n as usize],
-            head => self.spelled(head, b.seg()),
-        }
-    }
-
-    /// Whether `b` has a label
-    pub fn is_labeled(&self, b: B) -> bool {
-        self.labels.get(b).is_some()
-    }
-}
-
-impl<V, B> Scope<'_, V, B> {
-    fn pack(&self, name: &str) -> Option<&[V]> {
-        let i = self.values.binary_search_by(|(k, ..)| (**k).cmp(name)).ok()?;
-        let (_, start, len) = self.values[i];
-        Some(&self.ids[start as usize..(start + len) as usize])
-    }
-}
-
-fn sort<'a, T>(xs: &mut [T], key: impl Fn(&T) -> &Str<'a>) -> Result<(), Str<'a>> {
-    xs.sort_unstable_by(|a, b| key(a).cmp(key(b)));
-    xs.windows(2).find(|w| key(&w[0]) == key(&w[1])).map_or(Ok(()), |w| Err(key(&w[0]).clone()))
-}
-
-impl<V, B> crate::IntoStatic for NameTable<'_, V, B> {
-    type Static = NameTable<'static, V, B>;
-
-    fn into_static(self) -> NameTable<'static, V, B> {
-        NameTable {
-            scopes: self
-                .scopes
-                .into_iter()
-                .map(|s| Scope { values: s.values.into_iter().map(|(n, at, len)| (n.into_static(), at, len)).collect(), ids: s.ids, labels: s.labels.into_iter().map(|(n, b)| (n.into_static(), b)).collect(), cut: s.cut })
-                .collect(),
-            names: self.names,
-            labels: self.labels,
-            packs: self.packs,
-            strs: self.strs.map(crate::IntoStatic::into_static),
-            nums: self.nums,
-            bbs: self.bbs,
-        }
-    }
-}
-
-// ---- ir.rs ----
-
-/// The index bit of an id that stands for a name not yet looked up (a use read before the names
-/// of its scopes are all known)
-const REF: u32 = 1 << 31;
-
-/// Where a name read but not yet looked up is kept: its segment, its place there
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct RefAt(u32, u32);
-
-impl Id for RefAt {
-    fn seg(self) -> u32 {
-        self.0
-    }
-
-    fn index(self) -> u32 {
-        self.1
-    }
-}
-
-/// A block: its arguments and its ops
-#[derive(Debug, Clone, Default)]
-pub struct BlockNode<'a> {
-    pub args: Vec<BlockArg<'a>>,
-    pub ops: Vec<Operation<'a>>,
-}
-
-/// The blocks and regions ops point at by id, and the names of their values and blocks
-#[derive(Debug, Clone)]
-pub struct Ir<'a> {
-    regions: IdVec<RegionId, Vec<BlockId>>,
-    blocks: IdVec<BlockId, BlockNode<'a>>,
-    /// How many values each segment has made
-    values: Vec<u32>,
-    pub names: NameTable<'a, ValueId, BlockId>,
-    /// What the names in it got wrong, in the order MLIR finds it: a value or block used but not
-    /// defined, a name defined twice, result names that do not match the result types
-    pub problems: Vec<Error>,
-    value_refs: IdVec<RefAt, (Str<'a>, Option<u32>)>,
-    block_refs: IdVec<RefAt, Str<'a>>,
-    /// The regions whose entry arguments may shadow outer names
-    shadowing: Vec<RegionId>,
-}
-
-impl Default for Ir<'_> {
-    fn default() -> Self {
-        Self {
-            regions: IdVec::new(Vec::new()),
-            blocks: IdVec::new(BlockNode { args: Vec::new(), ops: Vec::new() }),
-            values: Vec::new(),
-            names: NameTable::default(),
-            problems: Vec::new(),
-            value_refs: IdVec::new((Str::Borrowed(""), None)),
-            block_refs: IdVec::new(Str::Borrowed("")),
-            shadowing: Vec::new(),
-        }
-    }
-}
-
-impl<'a> Ir<'a> {
-    /// A new value of segment `seg`
-    pub fn value(&mut self, seg: u32) -> ValueId {
-        let s = seg as usize;
-        if self.values.len() <= s {
-            self.values.resize(s + 1, 0);
-        }
-        self.values[s] += 1;
-        ValueId::at(seg, self.values[s] - 1)
-    }
-
-    /// A new region of segment `seg`, without blocks
-    pub fn region(&mut self, seg: u32) -> RegionId {
-        RegionId::at(seg, self.regions.push(seg, Vec::new()))
-    }
-
-    /// Adds block `b` at the end of region `r` (a block of `r`'s segment)
-    pub fn block(&mut self, r: RegionId, b: BlockNode<'a>) -> BlockId {
-        let id = BlockId::at(r.seg(), self.blocks.push(r.seg(), b));
-        self.regions.get_mut(r).push(id);
-        id
-    }
-
-    /// Puts region `r` with `blocks` at the id it already has (an IR built elsewhere, its ids kept)
-    pub fn put_region(&mut self, r: RegionId, blocks: Vec<BlockId>) {
-        self.regions.set(r, blocks);
-    }
-
-    /// Puts block `b` at the id it already has (an IR built elsewhere, its ids kept)
-    pub fn put_block(&mut self, b: BlockId, node: BlockNode<'a>) {
-        self.blocks.set(b, node);
-    }
-
-    /// Makes segment `seg` count at least `n` values, so that [`value`](Self::value) gives none of
-    /// the ids below `n` again
-    pub fn reserve_values(&mut self, seg: u32, n: u32) {
-        let s = seg as usize;
-        if self.values.len() <= s {
-            self.values.resize(s + 1, 0);
-        }
-        self.values[s] = self.values[s].max(n);
-    }
-
-    /// The blocks of `r`, in order
-    #[inline]
-    pub fn blocks(&self, r: RegionId) -> &[BlockId] {
-        self.regions.get(r)
-    }
-
-    #[inline]
-    pub fn node(&self, b: BlockId) -> &BlockNode<'a> {
-        self.blocks.get(b)
-    }
-
-    #[inline]
-    pub fn node_mut(&mut self, b: BlockId) -> &mut BlockNode<'a> {
-        self.blocks.get_mut(b)
-    }
-
-    /// Takes over what `apart` made in segment `seg`: its regions, blocks, values and names
-    pub fn take_seg(&mut self, seg: u32, apart: &mut Self) {
-        self.regions.put_row(seg, apart.regions.take_row(seg));
-        self.blocks.put_row(seg, apart.blocks.take_row(seg));
-        let s = seg as usize;
-        if self.values.len() <= s {
-            self.values.resize(s + 1, 0);
-        }
-        self.values[s] = apart.values.get(s).copied().unwrap_or(0);
-        self.names.take_seg(seg, &mut apart.names);
-        self.shadowing.extend(apart.shadowing.iter().filter(|r| r.seg() == seg));
-        apart.shadowing.retain(|r| r.seg() != seg);
-    }
-
-    /// Takes over every segment `apart` made
-    pub fn absorb(&mut self, apart: &mut Self) {
-        self.regions.absorb(&mut apart.regions);
-        self.blocks.absorb(&mut apart.blocks);
-        if self.values.len() < apart.values.len() {
-            self.values.resize(apart.values.len(), 0);
-        }
-        for (mine, theirs) in self.values.iter_mut().zip(&apart.values) {
-            *mine = (*mine).max(*theirs);
-        }
-        self.names.absorb(&mut apart.names);
-        self.problems.append(&mut apart.problems);
-        self.value_refs.absorb(&mut apart.value_refs);
-        self.block_refs.absorb(&mut apart.block_refs);
-        self.shadowing.append(&mut apart.shadowing);
-    }
-
-    /// Lets the entry arguments of `r` shadow the names around it
-    pub(crate) fn shadow(&mut self, r: RegionId) {
-        self.shadowing.push(r);
-    }
-
-    /// Whether the entry arguments of `r` may shadow the names around it
-    pub(crate) fn shadows(&self, r: RegionId) -> bool {
-        self.shadowing.contains(&r)
-    }
-
-    /// A use of the value `%name#index`, read in segment `seg`, to look up once the names are known
-    pub(crate) fn value_ref(&mut self, seg: u32, name: Str<'a>, index: Option<u32>) -> ValueId {
-        ValueId::at(seg, REF | self.value_refs.push(seg, (name, index)))
-    }
-
-    /// A use of the block `^name`, read in segment `seg`, to look up once the labels are known
-    pub(crate) fn block_ref(&mut self, seg: u32, name: Str<'a>) -> BlockId {
-        BlockId::at(seg, REF | self.block_refs.push(seg, name))
-    }
-
-    /// A block in no region: one a successor names that no region has
-    pub fn lost_block(&mut self, seg: u32) -> BlockId {
-        BlockId::at(seg, self.blocks.push(seg, BlockNode::default()))
-    }
-
-    /// Looks up the names `ops` and the regions in them use (the ops at the top of a module, read
-    /// in segment `seg`), as MLIR scopes them: a region's names are all defined before a use in
-    /// it is looked up, from the region out. A name no scope has is a problem and a value (or
-    /// block) of its own, written as it was read.
-    pub(crate) fn resolve(&mut self, ops: &mut [Operation<'a>]) {
-        let mut free = BTreeMap::new();
-        let cuts = self.define(ops);
-        if let Err(e) = self.names.seal() {
-            self.problems.push(e);
-        }
-        for (op, cut) in ops.iter_mut().zip(cuts) {
-            self.resolve_op(op, cut, &mut free);
-        }
-    }
-
-    /// Defines the names of `ops`' results; for each op, how many values its scope had before
-    fn define(&mut self, ops: &[Operation<'a>]) -> Vec<u32> {
-        let mut cuts = Vec::with_capacity(ops.len());
-        for op in ops {
-            cuts.push(self.names.mark());
-            let Some(&first) = op.results.first() else { continue };
-            let starts = self.names.packs_of(first).to_vec();
-            for (k, s) in starts.iter().enumerate() {
-                let end = starts.get(k + 1).map_or(op.results.len(), |e| *e as usize);
-                if let Some((name, _)) = self.names.read_name(op.results[*s as usize]) {
-                    self.names.define(name, &op.results[*s as usize..end]);
-                }
-            }
-        }
-        cuts
-    }
-
-    fn resolve_op(&mut self, op: &mut Operation<'a>, cut: u32, free: &mut BTreeMap<(Str<'a>, Option<u32>), ValueId>) {
-        for v in &mut op.operands {
-            *v = self.resolved(*v, free);
-        }
-        for b in &mut op.successors {
-            *b = self.resolved_block(*b);
-        }
-        for r in op.regions.clone() {
-            self.resolve_region(r, cut, free);
-        }
-    }
-
-    fn resolve_region(&mut self, r: RegionId, cut: u32, free: &mut BTreeMap<(Str<'a>, Option<u32>), ValueId>) {
-        self.names.push(cut);
-        let blocks = self.blocks(r).to_vec();
-        let shadows = match blocks.first() {
-            Some(b) if self.shadowing.contains(&r) => self.node(*b).args.len() as u32,
-            _ => 0,
-        };
-        let mut cuts = Vec::with_capacity(blocks.len());
-        for b in &blocks {
-            if let Some(label) = self.names.read_label(*b) {
-                self.names.label(label, *b);
-            }
-            for k in 0..self.node(*b).args.len() {
-                let v = self.node(*b).args[k].value;
-                if let Some((name, _)) = self.names.read_name(v) {
-                    self.names.define(name, &[v]);
-                }
-            }
-            let ops = core::mem::take(&mut self.node_mut(*b).ops);
-            cuts.push(self.define(&ops));
-            self.node_mut(*b).ops = ops;
-        }
-        if let Err(e) = self.names.seal_shadowing(shadows) {
-            self.problems.push(e);
-        }
-        for (b, cs) in blocks.into_iter().zip(cuts) {
-            let mut ops = core::mem::take(&mut self.node_mut(b).ops);
-            for (op, c) in ops.iter_mut().zip(cs) {
-                self.resolve_op(op, c, free);
-            }
-            self.node_mut(b).ops = ops;
-        }
-        self.names.pop();
-    }
-
-    fn resolved(&mut self, v: ValueId, free: &mut BTreeMap<(Str<'a>, Option<u32>), ValueId>) -> ValueId {
-        if v.index() & REF == 0 {
-            return v;
-        }
-        let (name, index) = self.value_refs.get(RefAt(v.seg(), v.index() & !REF)).clone();
-        match self.names.value(&name, index) {
-            Ok(found) => found,
-            Err(e) => {
-                self.problems.push(e);
-                if let Some(v) = free.get(&(name.clone(), index)) {
-                    return *v;
-                }
-                let new = self.value(v.seg());
-                let head = self.names.head(v.seg(), name.clone());
-                self.names.name(new, Some(Name { head, index }));
-                free.insert((name, index), new);
-                new
-            }
-        }
-    }
-
-    fn resolved_block(&mut self, b: BlockId) -> BlockId {
-        if b.index() & REF == 0 {
-            return b;
-        }
-        let name = self.block_refs.get(RefAt(b.seg(), b.index() & !REF)).clone();
-        match self.names.block(&name) {
-            Ok(found) => found,
-            Err(e) => {
-                self.problems.push(e);
-                let lost = self.lost_block(b.seg());
-                let head: Head = self.names.head(b.seg(), name);
-                self.names.label_as(lost, head);
-                lost
-            }
-        }
-    }
-
-    /// The ops of `r` and of the regions in them, outermost first, each with its block
-    pub fn walk(&self, r: RegionId, f: &mut dyn FnMut(BlockId, &Operation<'a>)) {
-        for b in self.blocks(r) {
-            for op in &self.node(*b).ops {
-                f(*b, op);
-                for inner in &op.regions {
-                    self.walk(*inner, f);
-                }
-            }
-        }
-    }
-}
-
-/// An IR the printer reads: the blocks of a region, the arguments and ops of a block, the names
-pub trait Source {
-    fn names(&self) -> &NameTable<'_, ValueId, BlockId>;
-
-    fn blocks(&self, r: RegionId) -> Cow<'_, [BlockId]>;
-
-    fn args(&self, b: BlockId) -> Cow<'_, [BlockArg<'_>]>;
-
-    /// How many ops `b` has
-    fn len(&self, b: BlockId) -> usize;
-
-    /// The ops of `b` at `range`
-    fn ops<'s>(&'s self, b: BlockId, range: Range<usize>) -> Box<dyn Iterator<Item = Cow<'s, Operation<'s>>> + 's>;
-}
-
-impl Source for Ir<'_> {
-    #[inline]
-    fn names(&self) -> &NameTable<'_, ValueId, BlockId> {
-        &self.names
-    }
-
-    #[inline]
-    fn blocks(&self, r: RegionId) -> Cow<'_, [BlockId]> {
-        Cow::Borrowed(Ir::blocks(self, r))
-    }
-
-    #[inline]
-    fn args(&self, b: BlockId) -> Cow<'_, [BlockArg<'_>]> {
-        Cow::Borrowed(&self.node(b).args)
-    }
-
-    #[inline]
-    fn len(&self, b: BlockId) -> usize {
-        self.node(b).ops.len()
-    }
-
-    fn ops<'s>(&'s self, b: BlockId, range: Range<usize>) -> Box<dyn Iterator<Item = Cow<'s, Operation<'s>>> + 's> {
-        Box::new(self.node(b).ops[range].iter().map(Cow::Borrowed))
-    }
-}
-
-impl crate::IntoStatic for BlockNode<'_> {
-    type Static = BlockNode<'static>;
-
-    fn into_static(self) -> BlockNode<'static> {
-        BlockNode { args: self.args.into_iter().map(|a| a.into_static()).collect(), ops: self.ops.into_iter().map(|o| o.into_static()).collect() }
-    }
-}
-
-impl crate::IntoStatic for Ir<'_> {
-    type Static = Ir<'static>;
-
-    fn into_static(self) -> Ir<'static> {
-        Ir {
-            regions: self.regions,
-            blocks: self.blocks.map(BlockNode::into_static),
-            values: self.values,
-            names: self.names.into_static(),
-            problems: self.problems,
-            value_refs: self.value_refs.map(|(n, k)| (n.into_static(), k)),
-            block_refs: self.block_refs.map(crate::IntoStatic::into_static),
-            shadowing: self.shadowing,
-        }
-    }
-}
-
-// ---- numbering.rs ----
-
-/// An op of an `Index`, by its place in the walk
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct DenseOpId(pub u32);
-
-/// An SSA value of an `Index`: an op's result or a block's argument
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct DenseValueId(pub u32);
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct DenseBlockId(pub u32);
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct DenseRegionId(pub u32);
-
-pub struct DenseOp<'o, 'a> {
-    pub op: &'o Operation<'a>,
-    pub name: &'o str,
-    pub operands: Vec<DenseValueId>,
-    pub results: Vec<DenseValueId>,
-    pub successors: Vec<DenseBlockId>,
-    pub regions: Vec<DenseRegionId>,
-    pub parent: Option<DenseBlockId>,
-    attrs: Vec<NamedAttr<'a>>,
-}
-
-impl<'a> DenseOp<'_, 'a> {
-    /// A property or attribute
-    pub fn get(&self, name: &str) -> Option<&Attribute<'a>> {
-        self.attrs.iter().find(|a| a.name == name).map(|a| a.value.as_ref().unwrap_or(&Attribute::Unit))
-    }
-
-    /// Properties and attributes together, by name
-    pub fn all_attrs(&self) -> Vec<NamedAttr<'a>> {
-        self.attrs.clone()
-    }
-}
-
-pub struct DenseValue<'a> {
-    pub ty: Type<'a>,
-    /// A block argument's location
-    pub loc: Option<Str<'a>>,
-}
-
-pub struct DenseBlock {
-    pub args: Vec<DenseValueId>,
-    pub ops: Vec<DenseOpId>,
-    pub parent: Option<DenseRegionId>,
-}
-
-pub struct DenseRegion {
-    pub blocks: Vec<DenseBlockId>,
-    pub parent: DenseOpId,
-}
-
-/// A read-only index over an op and the [`Ir`] it points into: every op, value, block and region
-/// numbered densely, in walk order.
-pub struct Index<'o, 'a> {
-    ops: Vec<DenseOp<'o, 'a>>,
-    values: Vec<DenseValue<'a>>,
-    blocks: Vec<DenseBlock>,
-    regions: Vec<DenseRegion>,
-    pub root: DenseOpId,
-}
-
-/// The dense ids given to the [`Ir`]'s values and blocks
-#[derive(Default)]
-struct Dense {
-    values: BTreeMap<crate::ValueId, DenseValueId>,
-    blocks: BTreeMap<crate::BlockId, DenseBlockId>,
-}
-
-impl<'o, 'a> Index<'o, 'a> {
-    const SEGMENTS: &'static str = "operandSegmentSizes";
-    /// A switch's case operands, case by case, after its default's (`spirv.Switch`, `cf.switch`)
-    const CASE_SEGMENTS: &'static str = "case_operand_segments";
-
-    /// The index of `root`, an op whose regions are `ir`'s
-    pub fn new(ir: &'o Ir<'a>, root: &'o Operation<'a>) -> Result<Self, Error> {
-        if let Some(e) = ir.problems.first() {
-            return Err(e.clone());
-        }
-        let mut index = Index { ops: Vec::new(), values: Vec::new(), blocks: Vec::new(), regions: Vec::new(), root: DenseOpId(0) };
-        let mut dense = Dense::default();
-        index.root = index.declare(ir, root, None, &mut dense)?;
-        for k in 0..index.ops.len() {
-            let o = index.ops[k].op;
-            let value = |v: &crate::ValueId| dense.values.get(v).copied().ok_or_else(|| Error(format!("{}: use of undefined value {}", o.name, ir.names.print(*v))));
-            let block = |b: &crate::BlockId| dense.blocks.get(b).copied().ok_or_else(|| Error(format!("{}: reference to a block of no region", o.name)));
-            index.ops[k].operands = o.operands.iter().map(value).collect::<Result<_, _>>()?;
-            index.ops[k].successors = o.successors.iter().map(block).collect::<Result<_, _>>()?;
-        }
-        Ok(index)
-    }
-
-    fn value(&mut self, ty: Type<'a>, loc: Option<Str<'a>>) -> DenseValueId {
-        self.values.push(DenseValue { ty, loc });
-        DenseValueId(self.values.len() as u32 - 1)
-    }
-
-    /// Numbers `op`, its results and (depth first) its regions' blocks and ops
-    fn declare(&mut self, ir: &'o Ir<'a>, op: &'o Operation<'a>, parent: Option<DenseBlockId>, dense: &mut Dense) -> Result<DenseOpId, Error> {
-        if op.results.len() != op.ty.results.len() {
-            return Err(Error(format!("{}: {} results, {} result types", op.name, op.results.len(), op.ty.results.len())));
-        }
-        let mut results = Vec::with_capacity(op.results.len());
-        for (r, t) in op.results.iter().zip(&op.ty.results) {
-            let v = self.value(t.clone(), None);
-            dense.values.insert(*r, v);
-            results.push(v);
-        }
-        let mut attrs: Vec<NamedAttr<'a>> = match &op.properties {
-            Some(Attribute::Dict(p)) => p.clone(),
-            _ => Vec::new(),
-        };
-        attrs.extend(op.attributes.iter().cloned());
-        attrs.sort_by(|a, b| a.name.cmp(&b.name));
-        self.ops.push(DenseOp { op, name: &op.name, operands: Vec::new(), results, successors: Vec::new(), regions: Vec::new(), parent, attrs });
-        let id = DenseOpId(self.ops.len() as u32 - 1);
-        for r in &op.regions {
-            self.regions.push(DenseRegion { blocks: Vec::new(), parent: id });
-            let region = DenseRegionId(self.regions.len() as u32 - 1);
-            self.ops[id.0 as usize].regions.push(region);
-            for b in ir.blocks(*r) {
-                let node = ir.node(*b);
-                let args = node.args.iter().map(|a| {
-                    let v = self.value(a.ty.clone(), a.loc.clone());
-                    dense.values.insert(a.value, v);
-                    v
-                }).collect();
-                self.blocks.push(DenseBlock { args, ops: Vec::new(), parent: Some(region) });
-                let block = DenseBlockId(self.blocks.len() as u32 - 1);
-                dense.blocks.insert(*b, block);
-                self.regions[region.0 as usize].blocks.push(block);
-                for o in &node.ops {
-                    let at = self.declare(ir, o, Some(block), dense)?;
-                    self.blocks[block.0 as usize].ops.push(at);
-                }
-            }
-        }
-        Ok(id)
-    }
-
-    /// How many ops, values, blocks and regions there are; each id is below its count
-    pub fn counts(&self) -> (usize, usize, usize, usize) {
-        (self.ops.len(), self.values.len(), self.blocks.len(), self.regions.len())
-    }
-
-    pub fn block_ops(&self, b: DenseBlockId) -> Vec<DenseOpId> {
-        self[b].ops.clone()
-    }
-
-    pub fn first_op(&self, b: DenseBlockId) -> Option<DenseOpId> {
-        self[b].ops.first().copied()
-    }
-
-    pub fn last_op(&self, b: DenseBlockId) -> Option<DenseOpId> {
-        self[b].ops.last().copied()
-    }
-
-    /// The first block of `op`'s first region
-    pub fn top_block(&self, op: DenseOpId) -> DenseBlockId {
-        self[self[op].regions[0]].blocks[0]
-    }
-
-    pub fn segments(&self, op: DenseOpId, name: &str) -> Option<Vec<usize>> {
-        match self[op].get(name)? {
-            Attribute::DenseArray { values, .. } => Some(values.iter().map(|v| v.parse().unwrap_or(0)).collect()),
-            _ => None,
-        }
-    }
-
-    /// The operands `op` forwards to its `i`th successor: all of them; with operand segments, the
-    /// `i`th group after the groups that go to no successor; for a switch, the default's group
-    /// first and then the cases' group cut by `case_operand_segments`
-    pub fn successor_operands(&self, op: DenseOpId, i: usize) -> Option<Range<usize>> {
-        let n = self[op].successors.len();
-        if let (Some(sizes), Some(cases)) = (self.segments(op, Self::SEGMENTS), self.segments(op, Self::CASE_SEGMENTS)) {
-            let [lead @ .., default, all] = &sizes[..] else { return None };
-            let (default, all) = (*default, *all);
-            let start: usize = lead.iter().sum();
-            if i == 0 {
-                return Some(start..start + default);
-            }
-            let first = start + default + cases[..i - 1].iter().sum::<usize>();
-            let len = *cases.get(i - 1)?;
-            return (cases.iter().sum::<usize>() == all).then_some(first..first + len);
-        }
-        match self.segments(op, Self::SEGMENTS) {
-            None => (n == 1 && i == 0).then(|| 0..self[op].operands.len()),
-            Some(sizes) => {
-                let g = sizes.len().checked_sub(n)? + i;
-                let start: usize = sizes[..g].iter().sum();
-                Some(start..start + *sizes.get(g)?)
-            }
-        }
-    }
-}
-
-impl<'o, 'a> core::ops::Index<DenseOpId> for Index<'o, 'a> {
-    type Output = DenseOp<'o, 'a>;
-
-    fn index(&self, i: DenseOpId) -> &DenseOp<'o, 'a> {
-        &self.ops[i.0 as usize]
-    }
-}
-
-impl<'a> core::ops::Index<DenseValueId> for Index<'_, 'a> {
-    type Output = DenseValue<'a>;
-
-    fn index(&self, i: DenseValueId) -> &DenseValue<'a> {
-        &self.values[i.0 as usize]
-    }
-}
-
-impl core::ops::Index<DenseBlockId> for Index<'_, '_> {
-    type Output = DenseBlock;
-
-    fn index(&self, i: DenseBlockId) -> &DenseBlock {
-        &self.blocks[i.0 as usize]
-    }
-}
-
-impl core::ops::Index<DenseRegionId> for Index<'_, '_> {
-    type Output = DenseRegion;
-
-    fn index(&self, i: DenseRegionId) -> &DenseRegion {
-        &self.regions[i.0 as usize]
     }
 }
 
@@ -1250,264 +154,274 @@ impl From<Invalid> for crate::Error {
     }
 }
 
-pub(crate) struct Verifier<'x> {
-    pub opt: &'x MlirOpt,
-    /// The IR the ops verified point at: their regions, the names of their values
-    ir: Option<&'x Ir<'x>>,
-    attr_aliases: Vec<(&'x str, &'x Attribute<'x>)>,
-    type_aliases: Vec<&'x str>,
-    loc_aliases: Vec<&'x str>,
-    scopes: Vec<Vec<(&'x str, Vec<Option<Cow<'x, Type<'x>>>>)>>,
-    floor: usize,
-    forward: Vec<Vec<(&'x str, Vec<(u32, &'x Type<'x>)>)>>,
-    opaque: usize,
-    /// The op of each value verified so far (`None`: a block's argument)
-    producers: BTreeMap<ValueId, Option<&'x Operation<'x>>>,
-    /// The ops whose regions hold the op verified, the innermost last
-    parents: Vec<&'x Operation<'x>>,
-    /// The items of the module verified (its implicit `builtin.module`'s ops)
-    top: &'x [Item<'x>],
+/// Checks the IR of `ssa`: each op in order (its ODS constraints, its traits' rules, its own checks
+/// before and after its regions'), its types and attributes by their dialects' checks
+pub fn verify<'a, O: crate::Registry<'a>>(ssa: &SSA<'a, O>) -> Result<(), Invalid> {
+    let top: Vec<OpId> = ssa.block_ops(ssa.top()).collect();
+    for op in top {
+        verify_op(ssa, op)?;
+    }
+    Ok(())
 }
 
-impl<'x> Verifier<'x> {
-    /// The IR the ops verified point at, where it is known
-    #[inline]
-    pub(crate) fn ir(&self) -> Option<&'x Ir<'x>> {
-        self.ir
+fn verify_op<'a, O: crate::Registry<'a>>(ssa: &SSA<'a, O>, op: OpId) -> Result<(), Invalid> {
+    let cx = VerifyCx { ssa, op: Some(op) };
+    let name = ssa.name(op);
+    let spec = ssa.spec(op);
+    let format = O::format_of(name);
+    let bad = |why: String| Invalid::DialectOp { op: name.to_string(), why };
+    let ins: Vec<Type<'a>> = ssa.operands(op).iter().map(|v| ssa.value_type(*v).clone()).collect();
+    let outs: Vec<Type<'a>> = ssa.results(op).iter().map(|v| ssa.value_type(*v).clone()).collect();
+    // its types and attributes, by their dialects' checks
+    for t in ins.iter().chain(&outs) {
+        walk_type(&cx, t)?;
     }
-
-    /// The ops whose regions hold the op verified, the innermost last
-    /// An attribute with its alias (`#map`) written out
-    pub(crate) fn unalias<'a>(&'a self, a: &'a Attribute<'a>) -> &'a Attribute<'a> {
-        match a {
-            Attribute::Extended { ext, .. } if ext.body.is_none() && ext.params.is_empty() => self.attr_aliases.iter().find(|(n, _)| *n == &*ext.name).map_or(a, |(_, v)| *v),
-            a => a,
+    let props: Vec<NamedAttr<'a>> = format.map_or_else(Vec::new, |f| f.inherent().filter_map(|k| ssa.op(op).prop(k).map(|a| NamedAttr::of(k, a))).collect());
+    for a in props.iter().chain(ssa.attrs(op)) {
+        if let Some(v) = &a.value {
+            walk_attr(&cx, v)?;
         }
     }
+    if let Some(f) = format {
+        // each property against its ODS constraint
+        for (key, c) in f.ods {
+            let a = props.iter().find(|a| a.name == *key).or_else(|| ssa.attrs(op).iter().find(|a| a.name == *key));
+            let unset = |a: &&NamedAttr<'_>| matches!((c, &a.value), (crate::op::C::Unit, Some(Attribute::Bool(false))));
+            if let Some(a) = a.filter(|a| !unset(a))
+                && !c.admits(a.value.as_ref())
+            {
+                return Err(Invalid::AttrConstraint { op: name.to_string(), attr: (*key).into() });
+            }
+        }
+        // the kinds of the operands' and results' types
+        for (what, ks, tys) in [("operand", f.operand_kinds, &ins), ("result", f.result_kinds, &outs)] {
+            if let Some(ks) = ks.filter(|ks| ks.len() == tys.len())
+                && let Some((index, t)) = tys.iter().enumerate().find(|(i, t)| !ks[*i].admits(t))
+            {
+                return Err(Invalid::TypeKind { op: name.to_string(), what, index, ty: t.to_string() });
+            }
+        }
+        // each group against its ODS type constraint, then the ODS traits relating their types:
+        // a group's types are those of its values in the SSA
+        let group = |key: &str| -> Option<Vec<Type<'a>>> {
+            let field = f.fields.iter().find(|x| x.name == key)?;
+            let k = |pick: fn(&crate::op::Role) -> bool| f.fields.iter().filter(|x| pick(&x.role)).position(|x| x.name == key);
+            let values = match field.role {
+                crate::op::Role::Operand { .. } => ssa.operand_group(op, k(|r| matches!(r, crate::op::Role::Operand { .. }))?),
+                crate::op::Role::Type { result: Some(i), .. } => ssa.result_group(op, i),
+                _ => return None,
+            };
+            Some(values.iter().map(|v| ssa.value_type(*v).clone()).collect())
+        };
+        for (key, c) in f.types {
+            let Some(field) = f.fields.iter().find(|x| x.name == *key) else { continue };
+            let what = match field.role {
+                crate::op::Role::Operand { .. } => "operand",
+                crate::op::Role::Type { result: Some(_), .. } => "result",
+                // a `TypeAttrOf<..>`: its type
+                crate::op::Role::Prop { .. } => {
+                    if let Some(NamedAttr { value: Some(Attribute::Type(t)), .. }) = props.iter().find(|a| a.name == *key)
+                        && c.admits(t) == Some(false)
+                    {
+                        return Err(Invalid::AttrConstraint { op: name.to_string(), attr: (*key).into() });
+                    }
+                    continue;
+                }
+                _ => continue,
+            };
+            let index = f.fields.iter().filter(|g| core::mem::discriminant(&g.role) == core::mem::discriminant(&field.role)).position(|g| g.name == field.name).unwrap_or(0);
+            if let Some(t) = group(key).unwrap_or_default().iter().find(|t| c.admits(t) == Some(false)) {
+                return Err(Invalid::TypeKind { op: name.to_string(), what, index, ty: t.to_string() });
+            }
+        }
+        let one = |key: &str| group(key).filter(|g| g.len() == 1).and_then(|g| g.into_iter().next());
+        for (summary, m) in f.matches {
+            let holds = match m {
+                crate::op::Match::Same(what, names) => {
+                    let parts: Vec<Vec<String>> = names.iter().filter_map(|n| group(n)).filter_map(|g| g.iter().map(|t| what.of(t)).collect()).collect();
+                    parts.windows(2).all(|w| w[0] == w[1])
+                }
+                crate::op::Match::With(lhs, rhs, xf) => match (one(lhs), one(rhs)) {
+                    (Some(l), Some(r)) => xf.of(&l).is_none_or(|want| want == r.to_string()),
+                    _ => true,
+                },
+            };
+            if !holds {
+                return Err(bad(format!("failed to verify that {summary}")));
+            }
+        }
+    }
+    // MLIR's structural traits on its types
+    trait_rules(&spec.traits.set, &ins, &outs).map_err(|why| bad(why.into()))?;
+    // the op's own checks
+    ssa.op(op).verify(&cx, op)?;
+    for &r in ssa.regions(op) {
+        for &b in ssa.blocks(r) {
+            for &v in ssa.args(b) {
+                walk_type(&cx, ssa.value_type(v))?;
+            }
+            let ops: Vec<OpId> = ssa.block_ops(b).collect();
+            for &child in &ops {
+                check_parent(ssa, child, spec)?;
+            }
+            // a terminator ends its block
+            if let Some(t) = ops.iter().rev().skip(1).find(|o| ssa.spec(**o).traits.set.is_terminator) {
+                return Err(Invalid::DialectOp { op: ssa.name(*t).to_string(), why: "must be the last operation in the parent block".into() });
+            }
+            // MLIR's `verifyBlock`: unless the op is `NoTerminator`, each block ends with a terminator
+            if !spec.traits.set.no_terminator {
+                match ops.last() {
+                    None => return Err(bad("empty block: expect at least a terminator".into())),
+                    Some(last) if !ssa.spec(*last).traits.set.is_terminator => return Err(bad(format!("block with no terminator, has `{}`", ssa.name(*last)))),
+                    Some(_) => {}
+                }
+            }
+            for child in ops {
+                verify_op(ssa, child)?;
+            }
+        }
+    }
+    ssa.op(op).verify_regions(&cx, op)
+}
 
-    /// The ops of the module verified, outside any op (those of its implicit `builtin.module`)
-    pub(crate) fn top_ops(&self) -> impl Iterator<Item = &'x Operation<'x>> {
-        self.top.iter().filter_map(|i| match i {
-            Item::Op(op) => Some(op),
-            _ => None,
+/// `HasParent`: an op that asks for a parent among some ops is in one of them
+fn check_parent<'a, O: crate::Registry<'a>>(ssa: &SSA<'a, O>, child: OpId, parent: &mlircontext::OpSpec) -> Result<(), Invalid> {
+    let parents = ssa.spec(child).traits.parents;
+    if parents.is_empty() || parents.iter().any(|p| p().name == parent.name) {
+        return Ok(());
+    }
+    let names: Vec<&str> = parents.iter().map(|p| p().name).collect();
+    Err(Invalid::DialectOp { op: ssa.name(child).to_string(), why: format!("expects parent op {}'{}'", if names.len() > 1 { "to be one of " } else { "" }, names.join("', '")) })
+}
+
+fn walk_type<'a, O: crate::Registry<'a>>(cx: &VerifyCx<'_, 'a, O>, t: &Type<'_>) -> Result<(), Invalid> {
+    match O::verify_type(cx, t) {
+        Some(r) => r?,
+        None if !matches!(t, Type::Extended(_)) => Builtin::verify_type(cx, t)?,
+        None => {}
+    }
+    match t {
+        Type::Complex(t) => walk_type(cx, t),
+        Type::Tuple(ts) => ts.iter().try_for_each(|t| walk_type(cx, t)),
+        Type::Function(f) => f.inputs.iter().chain(&f.results).try_for_each(|t| walk_type(cx, t)),
+        Type::Shaped(s) => {
+            walk_type(cx, &s.elem)?;
+            s.extras.iter().try_for_each(|a| walk_attr(cx, a))
+        }
+        Type::Extended(e) => e.params.iter().try_for_each(|a| walk_attr(cx, a)),
+        Type::Integer { .. } | Type::Float(_) | Type::Index | Type::NoneType | Type::Token => Ok(()),
+    }
+}
+
+fn walk_attr<'a, O: crate::Registry<'a>>(cx: &VerifyCx<'_, 'a, O>, a: &Attribute<'_>) -> Result<(), Invalid> {
+    match O::verify_attr(cx, a) {
+        Some(r) => r?,
+        None if !matches!(a, Attribute::Extended { .. }) => Builtin::verify_attr(cx, a)?,
+        None => {}
+    }
+    match a {
+        Attribute::Builtin { ty, .. } | Attribute::Int { ty, .. } | Attribute::Float { ty, .. } | Attribute::Str { ty, .. } => ty.as_ref().map_or(Ok(()), |t| walk_type(cx, t)),
+        Attribute::Type(t) => walk_type(cx, t),
+        Attribute::Array(xs) => xs.iter().try_for_each(|x| walk_attr(cx, x)),
+        Attribute::Dict(xs) => xs.iter().filter_map(|x| x.value.as_ref()).try_for_each(|x| walk_attr(cx, x)),
+        Attribute::DenseArray { ty, .. } => walk_type(cx, ty),
+        Attribute::Extended { ext, ty } => {
+            ext.params.iter().try_for_each(|x| walk_attr(cx, x))?;
+            ty.as_ref().map_or(Ok(()), |t| walk_type(cx, t))
+        }
+        Attribute::Unit | Attribute::Bool(_) | Attribute::SymbolRef(_) => Ok(()),
+    }
+}
+
+/// What the checks of an op, a type or an attribute see of the IR around it: the SSA, the op
+/// checked, the ops holding it, the symbols in scope
+pub struct VerifyCx<'v, 'a, O> {
+    ssa: &'v SSA<'a, O>,
+    op: Option<OpId>,
+}
+
+impl<'v, 'a, O: crate::Registry<'a>> VerifyCx<'v, 'a, O> {
+    /// The IR checked
+    #[inline]
+    pub fn ssa(&self) -> &'v SSA<'a, O> {
+        self.ssa
+    }
+
+    /// The op checked (`None`: a type or attribute checked outside an op)
+    #[inline]
+    pub fn op(&self) -> Option<OpId> {
+        self.op
+    }
+
+    /// The ops whose regions hold the op checked, the innermost first
+    pub fn parents(&self) -> Vec<OpId> {
+        self.op.map_or_else(Vec::new, |op| self.ssa.ancestors(op).collect())
+    }
+
+    /// MLIR's `getDefiningOp`: `None` of a block's argument
+    #[inline]
+    pub fn producer(&self, v: ValueId) -> Option<OpId> {
+        self.ssa.defining_op(v)
+    }
+
+    /// MLIR's `lookupNearestSymbolFrom`: the op named `name` (its `sym_name`) in the nearest symbol
+    /// table around the op checked
+    pub fn nearest_symbol(&self, name: &str) -> Option<OpId> {
+        let table = self.parents().into_iter().find(|p| self.ssa.spec(*p).traits.set.symbol_table)?;
+        let ssa = self.ssa;
+        ssa.regions(table).iter().flat_map(|r| ssa.blocks(*r)).flat_map(|b| ssa.block_ops(*b)).find(|o| match ssa.op(*o).prop("sym_name") {
+            Some(Attribute::Str { lit, .. }) => lit == name,
+            _ => false,
         })
     }
 
-    #[inline]
-    pub(crate) fn parents(&self) -> &[&'x Operation<'x>] {
-        &self.parents
-    }
-
-    /// MLIR's `lookupNearestSymbolFrom` of the op verified: the op named `name` (its `sym_name`)
-    /// in the nearest symbol table around it, or the implicit module's (`None`: none there, or the
-    /// IR not known)
-    pub(crate) fn nearest_symbol(&self, name: &str) -> Option<&'x Operation<'x>> {
-        let named = |o: &&'x Operation<'x>| matches!(crate::op::prop(o, "sym_name"), Some(Attribute::Str { lit, .. }) if lit.trim_matches('"') == name);
-        match self.parents.iter().rev().find(|p| self.opt.traits(&p.name).is_some_and(|t| t.set.symbol_table)) {
-            Some(table) => {
-                let ir = self.ir?;
-                table.regions.iter().flat_map(|r| ir.blocks(*r)).flat_map(|b| &ir.node(*b).ops).find(named)
-            }
-            None => self.top_ops().find(named),
-        }
-    }
-
-    /// MLIR's `getDefiningOp` of a value verified before: `Some(None)` of a block's argument,
-    /// `None` where not known (a value used before the op of it is verified)
-    #[inline]
-    pub(crate) fn producer(&self, v: ValueId) -> Option<Option<&'x Operation<'x>>> {
-        self.producers.get(&v).copied()
-    }
-
-    #[inline]
-    pub fn new(opt: &'x MlirOpt) -> Self {
-        Self { opt, ir: None, attr_aliases: Vec::new(), type_aliases: Vec::new(), loc_aliases: Vec::new(), scopes: alloc::vec![Vec::new()], floor: 0, forward: alloc::vec![Vec::new()], opaque: 0, producers: BTreeMap::new(), parents: Vec::new(), top: &[] }
-    }
-
-    #[inline]
-    fn visible(&self, name: &str) -> Option<&[Option<Cow<'x, Type<'x>>>]> {
-        self.scopes[self.floor..].iter().rev().find_map(|s| s.iter().find(|(n, _)| *n == name)).map(|(_, t)| t.as_slice())
-    }
-
-    #[inline]
-    fn same(a: &Type<'_>, b: &Type<'_>) -> bool {
-        Builtin::same(a, b)
-    }
-
-    fn define(&mut self, name: &'x str, tys: Vec<Option<Cow<'x, Type<'x>>>>) -> Result<(), Invalid> {
-        if self.visible(name).is_some() {
-            return Err(Invalid::RedefinedValue(name.into()));
-        }
-        if let Some(f) = self.forward.last_mut()
-            && let Some(i) = f.iter().position(|(n, _)| *n == name)
-        {
-            let (_, used) = f.remove(i);
-            if let Some((_, t)) = used.iter().find(|(k, t)| tys.get(*k as usize).and_then(Option::as_deref).is_some_and(|d| !Self::same(d, t))) {
-                return Err(Invalid::ValueType(name.into(), t.to_string()));
-            }
-        }
-        if let Some(s) = self.scopes.last_mut() {
-            s.push((name, tys));
-        }
-        Ok(())
-    }
-
-    /// The name `v` is written with and its index in its pack
-    fn spelled(&self, v: ValueId) -> Option<(&'x str, Option<u32>)> {
-        self.ir?.names.spelling(v)
-    }
-
-    /// The blocks of `r`
-    fn blocks(&self, r: RegionId) -> &'x [BlockId] {
-        self.ir.map_or(&[], |ir| ir.blocks(r))
-    }
-
-    fn use_value(&mut self, value: ValueId, ty: Option<&'x Type<'x>>) -> Result<(), Invalid> {
-        if self.opaque > 0 {
-            return Ok(());
-        }
-        let Some((name, index)) = self.spelled(value) else { return Ok(()) };
-        let k = index.unwrap_or(0);
-        if let Some(tys) = self.visible(name) {
-            return match (tys.get(k as usize).and_then(Option::as_deref), ty) {
-                (Some(d), Some(t)) if !Self::same(d, t) => Err(Invalid::ValueType(name.into(), t.to_string())),
-                _ => Ok(()),
-            };
-        }
-        let Some(f) = self.forward.last_mut() else { return Ok(()) };
-        let used = match f.iter_mut().find(|(n, _)| *n == name) {
-            Some((_, used)) => used,
-            None => {
-                f.push((name, Vec::new()));
-                &mut f.last_mut().expect("just pushed").1
-            }
-        };
-        if let Some(t) = ty {
-            match used.iter().find(|(i, _)| *i == k) {
-                Some((_, u)) if !Self::same(u, t) => return Err(Invalid::ValueType(name.into(), t.to_string())),
-                Some(_) => {}
-                None => used.push((k, t)),
-            }
-        }
-        Ok(())
-    }
-
-    fn close(&mut self) -> Result<(), Invalid> {
-        match self.forward.last_mut().and_then(|f| f.first()) {
-            Some((name, _)) => Err(Invalid::UndeclaredValue((*name).into())),
-            None => Ok(()),
-        }
-    }
-
-    fn regions(&mut self, regions: impl Iterator<Item = RegionId>, isolated: bool, opaque: bool) -> Result<(), Invalid> {
-        let floor = self.floor;
-        if isolated {
-            self.floor = self.scopes.len();
-            self.forward.push(Vec::new());
-        }
-        self.opaque += usize::from(opaque);
-        let mut r = regions.into_iter().try_for_each(|region| {
-            self.scopes.push(Vec::new());
-            let r = self.blocks(region).iter().try_for_each(|b| self.block(*b));
-            self.scopes.pop();
-            r
-        });
-        if isolated {
-            r = r.and_then(|()| self.close());
-            self.forward.pop();
-        }
-        self.opaque -= usize::from(opaque);
-        self.floor = floor;
-        r
-    }
-
-    fn raw_text(&mut self, text: &str) -> Result<(), Invalid> {
-        let bytes = text.as_bytes();
-        let mut i = 0;
-        while i < bytes.len() {
-            let sigil = bytes[i];
-            let name = text[i + 1..].bytes().take_while(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.')).count();
-            let word_start = i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || matches!(bytes[i - 1], b'_' | b'.' | b'$' | b'%' | b'#' | b'!' | b'@'));
-            if word_start && ["dense<", "affine_map<", "affine_set<", "array<"].iter().any(|k| text[i..].starts_with(k)) {
-                if let Some((len, r)) = Self::check_raw(crate::Parser::new(&text[i..], self.opt), false, self.opt) {
-                    r?;
-                    i += len.max(1);
-                    continue;
-                }
-            }
-            let word = &text[i + 1..i + 1 + name];
-            if matches!(sigil, b'!' | b'#') && (word.contains('.') || (sigil == b'#' && text[i + 1 + name..].starts_with('<') && of_dialect(self.opt, word).is_some())) {
-                let rest = &text[i..];
-                let opt = self.opt;
-                let read = crate::Parser::new(rest, opt);
-                let r = Self::check_raw(read, sigil == b'!', opt);
-                if let Some((len, r)) = r {
-                    r?;
-                    i += len.max(1);
-                    continue;
-                }
-            }
-            i += 1;
-        }
-        Ok(())
-    }
-
-    fn check_raw(mut p: crate::Parser<'_, '_>, ty: bool, opt: &MlirOpt) -> Option<(usize, Result<(), Invalid>)> {
-        let v = Verifier::new(opt);
-        let r = if ty {
-            let t = p.ty().ok()?;
-            match &t {
-                Type::Extended(e) => rules(opt, &e.name).map_or(Ok(()), |d| d.verify_type(&VerifyCx::new(&v, None), &t)),
-                _ => Ok(()),
-            }
-        } else {
-            let a = p.attr().ok()?;
-            match &a {
-                Attribute::Extended { ext, .. } => owner(opt, ext).map_or(Ok(()), |d| d.verify_attr(&VerifyCx::new(&v, None), &a)).and_then(|()| match &ext.body {
-                    Some(b) => Verifier::new(opt).raw_text(b.get(1..).unwrap_or("")),
-                    None => Ok(()),
-                }),
-                a => Builtin.verify_attr(&VerifyCx::new(&v, None), a),
-            }
-        };
-        Some((p.pos(), r))
-    }
-
-    fn loc(&mut self, loc: &'x Option<crate::Str<'x>>) -> Result<(), Invalid> {
-        match loc.as_deref().map(str::trim) {
-            Some("") => Err(Invalid::EmptyLocation),
-            Some(l) if let Some(name) = l.strip_prefix('#').filter(|n| n.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'$' | b'.' | b'-'))) => {
-                self.loc_aliases.push(name);
-                Ok(())
-            }
-            _ => Ok(()),
-        }
+    /// The checks `why` of the op checked, a failure an [`Invalid::DialectOp`]
+    pub fn check(&self, why: impl FnOnce(&Self, OpId) -> Result<(), String>) -> Result<(), Invalid> {
+        let Some(op) = self.op else { return Ok(()) };
+        why(self, op).map_err(|why| Invalid::DialectOp { op: self.ssa.name(op).to_string(), why })
     }
 }
 
-/// A node of the IR the verifier walks
-trait Walk<'x> {
-    fn walk(&'x self, v: &mut Verifier<'x>) -> Result<(), Invalid>;
+/// An op's own checks (MLIR's `hasVerifier` / `hasRegionVerifier`): those its declaration, its
+/// traits and its interfaces do not make. `#[mlir::op(.., verifier)]` calls them
+pub trait VerifyOp<'a> {
+    /// Before its regions are checked (MLIR's `verify()`)
+    #[inline]
+    fn verify<O: crate::Registry<'a>>(&self, cx: &VerifyCx<'_, 'a, O>, op: OpId) -> Result<(), Invalid> {
+        let _ = (cx, op);
+        Ok(())
+    }
+
+    /// After the ops of its regions are checked (MLIR's `verifyRegions()`)
+    #[inline]
+    fn verify_regions<O: crate::Registry<'a>>(&self, cx: &VerifyCx<'_, 'a, O>, op: OpId) -> Result<(), Invalid> {
+        let _ = (cx, op);
+        Ok(())
+    }
 }
 
-macro_rules! verify_each {
-    ($($(#[$m:meta])* $ty:ty => |$x:ident| $iter:expr;)*) => {$(
-        $(#[$m])*
-        impl<'x, T: Walk<'x>> Walk<'x> for $ty {
-            #[inline]
-            fn walk(&'x self, v: &mut Verifier<'x>) -> Result<(), Invalid> {
-                let $x = self;
-                $iter.try_for_each(|t| t.walk(v))
-            }
-        }
-    )*};
-}
+/// A dialect's checks of its own types and attributes (`#[mlir::dialect(.., verifier)]` writes its
+/// own; without, they check nothing)
+pub trait VerifyDialect {
+    #[inline]
+    fn verify_type<'a, O: crate::Registry<'a>>(cx: &VerifyCx<'_, 'a, O>, t: &Type<'_>) -> Result<(), Invalid> {
+        let _ = (cx, t);
+        Ok(())
+    }
 
-verify_each! {
-    [T] => |xs| xs.iter();
-    Vec<T> => |xs| xs.iter();
-    Option<T> => |x| x.iter();
-    alloc::boxed::Box<T> => |x| core::iter::once(&**x);
+    #[inline]
+    fn verify_attr<'a, O: crate::Registry<'a>>(cx: &VerifyCx<'_, 'a, O>, a: &Attribute<'_>) -> Result<(), Invalid> {
+        let _ = (cx, a);
+        Ok(())
+    }
+
+    /// Whether `a` is an element of a `dense<..>` of element type `elem`, a type of this dialect
+    /// (`None`: not told)
+    #[inline]
+    fn dense_element(elem: &Type<'_>, a: &Attribute<'_>) -> Option<bool> {
+        let _ = (elem, a);
+        None
+    }
 }
 
 /// A type's shape as MLIR's shape checks see it: `None` of a scalar
@@ -1667,587 +581,6 @@ fn trait_rules(t: &crate::TraitSet, ins: &[Type<'_>], outs: &[Type<'_>]) -> Resu
 }
 
 /// `HasParent`: `child` in an op named `parent` where its traits ask for one of some ops
-fn check_parent(opt: &MlirOpt, child: &Operation<'_>, parent: &str) -> Result<(), Invalid> {
-    let Some(t) = opt.traits(&child.name) else { return Ok(()) };
-    if t.parents.is_empty() || t.parents.iter().any(|p| p().name == parent) {
-        return Ok(());
-    }
-    let names: Vec<String> = t.parents.iter().map(|p| format!("'{}'", p().name)).collect();
-    let why = match names.as_slice() {
-        [one] => format!("expects parent op {one}"),
-        many => format!("expects parent op to be one of {}", many.join(", ")),
-    };
-    Err(Invalid::DialectOp { op: child.name.to_string(), why })
-}
-
-impl<'x> Walk<'x> for Module<'x> {
-    fn walk(&'x self, v: &mut Verifier<'x>) -> Result<(), Invalid> {
-        v.ir = Some(&self.ir);
-        v.top = &self.items;
-        // the ops of the implicit module are in a `builtin.module`
-        for item in &self.items {
-            if let Item::Op(op) = item {
-                check_parent(v.opt, op, "builtin.module")?;
-            }
-        }
-        self.items.walk(v)?;
-        v.close()?;
-        for name in core::mem::take(&mut v.loc_aliases) {
-            match v.attr_aliases.iter().find(|(n, _)| *n == name) {
-                None => return Err(Invalid::LocationAlias(name.into())),
-                Some((_, Attribute::Builtin { name: kind, .. })) if kind == "loc" => {}
-                Some(_) => return Err(Invalid::NotLocation(name.into())),
-            }
-        }
-        Ok(())
-    }
-}
-
-impl<'x> Walk<'x> for Item<'x> {
-    fn walk(&'x self, v: &mut Verifier<'x>) -> Result<(), Invalid> {
-        match self {
-            Item::AttrAlias { name, value } => {
-                if v.attr_aliases.iter().any(|(n, _)| n == name) {
-                    return Err(Invalid::AttrAliasRedefined(name.to_string()));
-                }
-                v.attr_aliases.push((name, value));
-                value.walk(v)
-            }
-            Item::TypeAlias { name, ty } => {
-                if v.type_aliases.contains(&&**name) {
-                    return Err(Invalid::TypeAliasRedefined(name.to_string()));
-                }
-                v.type_aliases.push(name);
-                ty.walk(v)
-            }
-            Item::Metadata { .. } => Ok(()),
-            Item::Op(op) => op.walk(v),
-        }
-    }
-}
-
-impl<'x> Walk<'x> for Operation<'x> {
-    fn walk(&'x self, v: &mut Verifier<'x>) -> Result<(), Invalid> {
-        v.loc(&self.loc)?;
-        for r in &self.results {
-            v.producers.insert(*r, Some(self));
-        }
-        if let Some(ir) = v.ir {
-            let entry_names = || self.regions.iter().filter(|r| !ir.shadows(**r)).filter_map(|r| ir.blocks(*r).first()).flat_map(|b| &ir.node(*b).args).filter_map(|a| v.spelled(a.value)).map(|(n, _)| n);
-            if let Some((name, _)) = self.operands.iter().filter_map(|u| v.spelled(*u)).find(|(n, _)| entry_names().any(|a| a == *n)) {
-                return Err(Invalid::RegionArgInUse(name.into()));
-            }
-        }
-        let typed = self.ty.inputs.len() == self.operands.len();
-        for (i, u) in self.operands.iter().enumerate() {
-            v.use_value(*u, typed.then(|| &self.ty.inputs[i]))?;
-        }
-        if let Some(d) = self.name.split_once('.').and_then(|(ns, _)| if ns == "builtin" { Some(&Builtin as &dyn DialectRules) } else { v.opt.dialect_rules(ns) }) {
-            d.op(&VerifyCx::new(v, Some(self)), self)?;
-        }
-        // the op's own checks and the cross-dialect ones, on its struct
-        let typed: Option<Box<dyn Op<'x> + 'x>> = v.opt.template(&self.name).and_then(|t| (t.build)(self.clone()).ok());
-        if let Some(t) = &typed {
-            let cx = VerifyCx::new(v, Some(self));
-            t.verify_op(&cx)?;
-            let key = self.name.split_once('.').and_then(|(ns, _)| v.opt.dialect_key(ns));
-            for g in v.opt.live_groups().filter(|g| key.is_some_and(|k| g.dependencies().contains(&k))) {
-                g.run_op(&cx, &**t)?;
-            }
-        }
-        let props = match &self.properties {
-            Some(Attribute::Dict(xs)) => xs.as_slice(),
-            _ => &[],
-        };
-        let spec = v.opt.spec(&self.name);
-        let constraints: &[(&str, crate::op::C<'_>)] = spec.map_or(&[], |s| s.ods);
-        for (name, c) in constraints {
-            // a unit property unset is `false` in the dictionary of properties
-            let unset = |a: &NamedAttr<'_>| matches!((c, &a.value), (crate::op::C::Unit, Some(Attribute::Bool(false))));
-            if let Some(a) = props.iter().find(|a| a.name == *name).filter(|a| !unset(a)).or_else(|| self.attributes.iter().find(|a| a.name == *name))
-                && !c.admits(a.value.as_ref())
-            {
-                return Err(Invalid::AttrConstraint { op: self.name.to_string(), attr: (*name).into() });
-            }
-        }
-        let (ins, outs) = spec.map_or((None, None), |s| (s.operand_kinds, s.result_kinds));
-        for (what, ks, tys) in [("operand", ins, &self.ty.inputs), ("result", outs, &self.ty.results)] {
-            if let Some(ks) = ks.filter(|ks| ks.len() == tys.len())
-                && let Some((index, t)) = tys.iter().enumerate().find(|(i, t)| !ks[*i].admits(t))
-            {
-                return Err(Invalid::TypeKind { op: self.name.to_string(), what, index, ty: t.to_string() });
-            }
-        }
-        // each operand and result group against its ODS type constraint, then the ODS traits
-        // relating the types of its values
-        if let Some(spec) = spec.filter(|s| !s.types.is_empty() || !s.matches.is_empty())
-            && let Some(schema) = v.opt.template(&self.name).map(|t| (t.schema)())
-        {
-            let view = self.view(&schema).ok();
-            // the operand groups as `operandSegmentSizes` cuts them (where the op's struct cannot
-            // hold them, as groups of one type field)
-            let cut: Option<Vec<(&str, &[Type<'_>])>> = crate::op::operand_segments(self).filter(|_| self.ty.inputs.len() == self.operands.len()).and_then(|sizes| {
-                let names: Vec<&str> = schema.fields.iter().filter(|f| matches!(f.role, crate::op::Role::Operand { .. })).map(|f| f.name).collect();
-                (names.len() == sizes.len() && sizes.iter().sum::<usize>() == self.ty.inputs.len()).then(|| {
-                    let mut at = 0;
-                    names.into_iter().zip(sizes).map(|(n, k)| {
-                        at += k;
-                        (n, &self.ty.inputs[at - k..at])
-                    }).collect()
-                })
-            });
-            // where the view cannot be made (its type variables bound to different types), the
-            // types by position, of the operands where none is variadic and of the results where
-            // none is
-            let fixed: Option<Vec<(&str, &Type<'_>)>> = view.is_none().then(|| {
-                let ops: Vec<&crate::op::Field> = schema.fields.iter().filter(|f| matches!(f.role, crate::op::Role::Operand { .. })).collect();
-                let res: Vec<(usize, &crate::op::Field)> = schema.fields.iter().filter_map(|f| match f.role {
-                    crate::op::Role::Type { result: Some(i), .. } => Some((i, f)),
-                    _ => None,
-                }).collect();
-                let ops = (ops.iter().all(|f| !f.variadic) && ops.len() == self.ty.inputs.len()).then_some(ops).unwrap_or_default();
-                let res = (res.iter().all(|(i, f)| !f.variadic && *i < res.len()) && res.len() == self.ty.results.len()).then_some(res).unwrap_or_default();
-                Some(ops.iter().zip(&self.ty.inputs).map(|(f, t)| (f.name, t)).chain(res.iter().map(|(i, f)| (f.name, &self.ty.results[*i]))).collect())
-            }).flatten();
-            // a value's types (a group's all, as ODS compares a range's `getType()`), none where
-            // not known; an operand group cut by its sizes may be empty
-            let group = |name: &str| -> Option<Vec<Type<'_>>> {
-                if let Some((_, tys)) = cut.as_ref().and_then(|c| c.iter().find(|(n, _)| *n == name)) {
-                    return Some(tys.to_vec());
-                }
-                if let Some((_, t)) = fixed.as_ref().and_then(|c| c.iter().find(|(n, _)| *n == name)) {
-                    return Some(alloc::vec![(*t).clone()]);
-                }
-                let (f, view) = (schema.field(name)?, view.as_ref()?);
-                let tys = match f.role {
-                    crate::op::Role::Operand { ty, .. } => view.types(schema.field(ty)?).ok()?,
-                    crate::op::Role::Type { result: Some(_), .. } => view.types(f).ok()?,
-                    _ => return None,
-                };
-                (!tys.is_empty()).then(|| tys.to_vec())
-            };
-            for (name, c) in spec.types {
-                let Some(f) = schema.field(name) else { continue };
-                let what = match f.role {
-                    crate::op::Role::Operand { .. } => "operand",
-                    crate::op::Role::Type { result: Some(_), .. } => "result",
-                    // a `TypeAttrOf<..>`: its type
-                    crate::op::Role::Prop { .. } => {
-                        let a = props.iter().find(|a| a.name == *name).or_else(|| self.attributes.iter().find(|a| a.name == *name));
-                        if let Some(NamedAttr { value: Some(Attribute::Type(t)), .. }) = a
-                            && c.admits(t) == Some(false)
-                        {
-                            return Err(Invalid::AttrConstraint { op: self.name.to_string(), attr: (*name).into() });
-                        }
-                        continue;
-                    }
-                    _ => continue,
-                };
-                let index = schema.fields.iter().filter(|g| core::mem::discriminant(&g.role) == core::mem::discriminant(&f.role)).position(|g| g.name == f.name).unwrap_or(0);
-                if let Some(t) = group(name).unwrap_or_default().iter().find(|t| c.admits(t) == Some(false)) {
-                    return Err(Invalid::TypeKind { op: self.name.to_string(), what, index, ty: t.to_string() });
-                }
-            }
-            let one = |name: &str| group(name).filter(|g| g.len() == 1).and_then(|g| g.into_iter().next());
-            for (summary, m) in spec.matches {
-                let holds = match m {
-                    crate::op::Match::Same(what, names) => {
-                        let parts: Vec<Vec<String>> = names.iter().filter_map(|n| group(n)).filter_map(|g| g.iter().map(|t| what.of(t)).collect()).collect();
-                        parts.windows(2).all(|w| w[0] == w[1])
-                    }
-                    crate::op::Match::With(lhs, rhs, xf) => match (one(lhs), one(rhs)) {
-                        (Some(l), Some(r)) => xf.of(&l).is_none_or(|want| want == r.to_string()),
-                        _ => true,
-                    },
-                };
-                if !holds {
-                    return Err(Invalid::DialectOp { op: self.name.to_string(), why: format!("failed to verify that {summary}") });
-                }
-            }
-        }
-        // ODS's `NSuccessors` / `AtLeastNSuccessors`, of an op of successors
-        if let Some(schema) = v.opt.template(&self.name).map(|t| (t.schema)()) {
-            let succ: Vec<&crate::op::Field> = schema.fields.iter().filter(|f| matches!(f.role, crate::op::Role::Successor)).collect();
-            let fixed = succ.iter().filter(|f| !f.variadic).count();
-            let (n, at_least) = (self.successors.len(), succ.iter().any(|f| f.variadic));
-            if !succ.is_empty() && (n < fixed || (!at_least && n != fixed)) {
-                let why = match (at_least, fixed) {
-                    (true, k) => format!("requires at least {k} successors but found {n}"),
-                    (false, 1) => format!("requires 1 successor but found {n}"),
-                    (false, k) => format!("requires {k} successors but found {n}"),
-                };
-                return Err(Invalid::DialectOp { op: self.name.to_string(), why });
-            }
-        }
-        self.properties.walk(v)?;
-        self.attributes.walk(v)?;
-        self.ty.walk(v)?;
-        let isolated = v.opt.traits(&self.name).is_some_and(|t| t.set.is_isolated_from_above);
-        // MLIR's structural traits on its types
-        if let Some(t) = v.opt.traits(&self.name)
-            && self.ty.inputs.len() == self.operands.len()
-            && self.ty.results.len() == self.results.len()
-        {
-            trait_rules(&t.set, &self.ty.inputs, &self.ty.results).map_err(|why| Invalid::DialectOp { op: self.name.to_string(), why: why.into() })?;
-        }
-        // the ops in its regions that ask for a parent of some ops
-        if let Some(ir) = v.ir {
-            for b in self.regions.iter().flat_map(|r| ir.blocks(*r)) {
-                let ops = &ir.node(*b).ops;
-                ops.iter().try_for_each(|child| check_parent(v.opt, child, &self.name))?;
-                // a terminator ends its block
-                if let Some(t) = ops.iter().rev().skip(1).find(|o| v.opt.traits(&o.name).is_some_and(|t| t.set.is_terminator)) {
-                    return Err(Invalid::DialectOp { op: t.name.to_string(), why: "must be the last operation in the parent block".into() });
-                }
-            }
-        }
-        // MLIR's `verifyBlock`: unless the op is `NoTerminator`, each block of its regions ends
-        // with an op that may be a terminator (one not known here may)
-        if let (Some(ir), Some(t)) = (v.ir, v.opt.traits(&self.name))
-            && !t.set.no_terminator
-        {
-            for b in self.regions.iter().flat_map(|r| ir.blocks(*r)) {
-                let why = match ir.node(*b).ops.last() {
-                    None => "empty block: expect at least a terminator".to_string(),
-                    Some(last) if v.opt.traits(&last.name).is_some_and(|t| !t.set.is_terminator) => format!("block with no terminator, has `{}`", last.name),
-                    Some(_) => continue,
-                };
-                return Err(Invalid::DialectOp { op: self.name.to_string(), why });
-            }
-        }
-        v.parents.push(self);
-        let walked = v.regions(self.regions.iter().copied(), isolated, false);
-        v.parents.pop();
-        walked?;
-        if let Some(t) = &typed {
-            let cx = VerifyCx::new(v, Some(self));
-            t.verify_op_regions(&cx)?;
-            let key = self.name.split_once('.').and_then(|(ns, _)| v.opt.dialect_key(ns));
-            for g in v.opt.live_groups().filter(|g| key.is_some_and(|k| g.dependencies().contains(&k))) {
-                g.run_regions(&cx, &**t)?;
-            }
-        }
-        let counts = self.results.len();
-        let given: Vec<Cow<'x, Type<'x>>> = self.ty.results.iter().map(Cow::Borrowed).collect();
-        let typed = counts == given.len();
-        let mut tys = given.into_iter().map(Some).chain(core::iter::repeat(None)).map(|t| t.filter(|_| typed));
-        let Some(ir) = v.ir else { return Ok(()) };
-        let Some(&first) = self.results.first() else { return Ok(()) };
-        let starts = ir.names.packs_of(first);
-        for (k, s) in starts.iter().enumerate() {
-            let end = starts.get(k + 1).map_or(counts, |e| *e as usize);
-            let pack: Vec<_> = tys.by_ref().take(end - *s as usize).collect();
-            if let Some((name, _)) = v.spelled(self.results[*s as usize]) {
-                v.define(name, pack)?;
-            }
-        }
-        Ok(())
-    }
-}
-
-impl<'x> Verifier<'x> {
-    fn block(&mut self, b: BlockId) -> Result<(), Invalid> {
-        let Some(ir) = self.ir else { return Ok(()) };
-        let node = ir.node(b);
-        node.args.walk(self)?;
-        for a in &node.args {
-            self.producers.insert(a.value, None);
-            if let Some((name, _)) = self.spelled(a.value) {
-                self.define(name, alloc::vec![Some(Cow::Borrowed(&a.ty))])?;
-            }
-        }
-        node.ops.walk(self)
-    }
-}
-
-impl<'x> Walk<'x> for BlockArg<'x> {
-    #[inline]
-    fn walk(&'x self, v: &mut Verifier<'x>) -> Result<(), Invalid> {
-        v.loc(&self.loc)?;
-        self.ty.walk(v)
-    }
-}
-
-impl<'x> Walk<'x> for NamedAttr<'x> {
-    #[inline]
-    fn walk(&'x self, v: &mut Verifier<'x>) -> Result<(), Invalid> {
-        self.value.walk(v)
-    }
-}
-
-impl<'x> Walk<'x> for FunctionType<'x> {
-    #[inline]
-    fn walk(&'x self, v: &mut Verifier<'x>) -> Result<(), Invalid> {
-        self.inputs.walk(v)?;
-        self.results.walk(v)
-    }
-}
-
-impl<'x> Walk<'x> for Type<'x> {
-    fn walk(&'x self, v: &mut Verifier<'x>) -> Result<(), Invalid> {
-        match self {
-            Type::Extended(e) => rules(v.opt, &e.name).map_or(Ok(()), |d| d.verify_type(&VerifyCx::new(v, None), self))?,
-            _ => Builtin.verify_type(&VerifyCx::new(v, None), self)?,
-        }
-        match self {
-            Type::Complex(t) => t.walk(v),
-            Type::Tuple(ts) => ts.walk(v),
-            Type::Function(f) => f.walk(v),
-            Type::Shaped(s) => s.walk(v),
-            Type::Extended(e) => e.walk(v),
-            Type::Integer { .. } | Type::Float(_) | Type::Index | Type::NoneType | Type::Token => Ok(()),
-        }
-    }
-}
-
-impl<'x> Walk<'x> for Shaped<'x> {
-    fn walk(&'x self, v: &mut Verifier<'x>) -> Result<(), Invalid> {
-        self.elem.walk(v)?;
-        self.extras.walk(v)
-    }
-}
-
-impl<'x> Walk<'x> for Extended<'x> {
-    #[inline]
-    fn walk(&'x self, v: &mut Verifier<'x>) -> Result<(), Invalid> {
-        self.params.walk(v)
-    }
-}
-
-impl<'x> Walk<'x> for Attribute<'x> {
-    fn walk(&'x self, v: &mut Verifier<'x>) -> Result<(), Invalid> {
-        match self {
-            Attribute::Extended { ext, .. } => owner(v.opt, ext).map_or(Ok(()), |d| d.verify_attr(&VerifyCx::new(v, None), self))?,
-            _ => Builtin.verify_attr(&VerifyCx::new(v, None), self)?,
-        }
-        match self {
-            Attribute::Builtin { ty, .. } | Attribute::Int { ty, .. } | Attribute::Float { ty, .. } | Attribute::Str { ty, .. } => ty.walk(v),
-            Attribute::Type(t) => t.walk(v),
-            Attribute::Array(xs) => xs.walk(v),
-            Attribute::Dict(xs) => xs.walk(v),
-            Attribute::DenseArray { ty, .. } => ty.walk(v),
-            Attribute::Extended { ext, ty } => {
-                if let Some(b) = &ext.body {
-                    v.raw_text(b.get(1..).unwrap_or(""))?;
-                }
-                ext.walk(v)?;
-                ty.walk(v)
-            }
-            Attribute::Unit | Attribute::Bool(_) | Attribute::SymbolRef(_) => Ok(()),
-        }
-    }
-}
-
-/// What the checks of an op, a type or an attribute see of the IR around it: the ops holding it,
-/// the ops of the values it uses, the symbols in scope, the regions and blocks
-pub struct VerifyCx<'v, 'x> {
-    v: &'v Verifier<'x>,
-    op: Option<&'x Operation<'x>>,
-}
-
-impl<'v, 'x> VerifyCx<'v, 'x> {
-    #[inline]
-    fn new(v: &'v Verifier<'x>, op: Option<&'x Operation<'x>>) -> Self {
-        Self { v, op }
-    }
-
-    #[inline]
-    pub fn opt(&self) -> &'x MlirOpt {
-        self.v.opt
-    }
-
-    /// The IR the ops verified point at, where it is known
-    #[inline]
-    pub fn ir(&self) -> Option<&'x Ir<'x>> {
-        self.v.ir()
-    }
-
-    /// The ops whose regions hold the op verified, the innermost last
-    #[inline]
-    pub fn parents(&self) -> &[&'x Operation<'x>] {
-        self.v.parents()
-    }
-
-    /// MLIR's `getDefiningOp` of a value verified before: `Some(None)` of a block's argument,
-    /// `None` where not known
-    #[inline]
-    pub fn producer(&self, v: ValueId) -> Option<Option<&'x Operation<'x>>> {
-        self.v.producer(v)
-    }
-
-    /// MLIR's `lookupNearestSymbolFrom`: the op named `name` in the nearest symbol table around
-    /// the op verified
-    #[inline]
-    pub fn nearest_symbol(&self, name: &str) -> Option<&'x Operation<'x>> {
-        self.v.nearest_symbol(name)
-    }
-
-    /// The ops of the module verified, outside any op
-    #[inline]
-    pub(crate) fn top_ops(&self) -> impl Iterator<Item = &'x Operation<'x>> {
-        self.v.top_ops()
-    }
-
-    /// An attribute with its alias (`#map`) written out
-    #[inline]
-    pub(crate) fn unalias<'a>(&'a self, a: &'a Attribute<'a>) -> &'a Attribute<'a> {
-        self.v.unalias(a)
-    }
-
-    /// The op verified, as read (`None`: a type or attribute checked outside an op's checks)
-    #[inline]
-    pub(crate) fn operation(&self) -> Option<&'x Operation<'x>> {
-        self.op
-    }
-
-    /// The op checks `why` of the op verified, a failure an [`Invalid::DialectOp`]
-    pub(crate) fn check(&self, why: impl FnOnce(&Self, &'x Operation<'x>) -> Result<(), String>) -> Result<(), Invalid> {
-        let Some(op) = self.op else { return Ok(()) };
-        why(self, op).map_err(|why| Invalid::DialectOp { op: op.name.to_string(), why })
-    }
-}
-
-/// An op's own checks (MLIR's `hasVerifier` / `hasRegionVerifier`): those its struct, its traits
-/// and its interfaces do not make. `#[mlir::op(.., verifier)]` calls them
-pub trait VerifyOp {
-    /// Before its regions are verified (MLIR's `verify()`)
-    #[inline]
-    fn verify(&self, cx: &VerifyCx<'_, '_>) -> Result<(), Invalid> {
-        let _ = cx;
-        Ok(())
-    }
-
-    /// After the ops of its regions are verified (MLIR's `verifyRegions()`)
-    #[inline]
-    fn verify_regions(&self, cx: &VerifyCx<'_, '_>) -> Result<(), Invalid> {
-        let _ = cx;
-        Ok(())
-    }
-}
-
-/// A dialect's checks of its own types and attributes
-pub trait VerifyDialect {
-    #[inline]
-    fn verify_type(&self, cx: &VerifyCx<'_, '_>, t: &Type<'_>) -> Result<(), Invalid> {
-        let _ = (cx, t);
-        Ok(())
-    }
-
-    #[inline]
-    fn verify_attr(&self, cx: &VerifyCx<'_, '_>, a: &Attribute<'_>) -> Result<(), Invalid> {
-        let _ = (cx, a);
-        Ok(())
-    }
-
-    /// Whether `a` is an element of a `dense<..>` of element type `elem`, a type of this dialect
-    /// (`None`: not told)
-    #[inline]
-    fn dense_element(&self, elem: &Type<'_>, a: &Attribute<'_>) -> Option<bool> {
-        let _ = (elem, a);
-        None
-    }
-}
-
-/// The checks of an op, given the IR around it
-pub type GroupCheck = for<'c, 'v, 'x, 'o> fn(&'c VerifyCx<'v, 'x>, &'o (dyn Op<'x> + 'x)) -> Result<(), Invalid>;
-
-/// Checks that name more than one dialect (`#nvvm.target` on a `gpu.module` deciding which nvvm
-/// ops may be used): run, on each op of the dialects it depends on, only where every one of them
-/// is loaded. Registered with [`MlirOpt::verify_group`]
-#[derive(Clone)]
-pub struct VerifyGroup {
-    name: String,
-    dependencies: Vec<core::any::TypeId>,
-    verify_op: GroupCheck,
-    verify_regions: GroupCheck,
-}
-
-impl VerifyGroup {
-    #[inline]
-    pub fn new(name: impl Into<String>) -> Self {
-        fn none(_: &VerifyCx<'_, '_>, _: &dyn Op<'_>) -> Result<(), Invalid> {
-            Ok(())
-        }
-        Self { name: name.into(), dependencies: Vec::new(), verify_op: none, verify_regions: none }
-    }
-
-    /// The group runs only where dialect `D` is loaded, on its ops among others
-    #[inline]
-    pub fn depends<D: crate::Dialect + 'static>(mut self) -> Self {
-        self.dependencies.push(core::any::TypeId::of::<D>());
-        self
-    }
-
-    /// `f` checks each op of the dialects depended on, after the op's own [`VerifyOp::verify`]
-    #[inline]
-    pub fn verify_op(mut self, f: GroupCheck) -> Self {
-        self.verify_op = f;
-        self
-    }
-
-    /// `f` checks each op of the dialects depended on, after its [`VerifyOp::verify_regions`]
-    #[inline]
-    pub fn verify_regions(mut self, f: GroupCheck) -> Self {
-        self.verify_regions = f;
-        self
-    }
-
-    /// The name diagnostics give it (`"nvvm-target"`)
-    #[inline]
-    pub fn name(&self) -> &str {
-        &self.name
-    }
-
-    #[inline]
-    fn run_op<'x>(&self, cx: &VerifyCx<'_, 'x>, op: &(dyn Op<'x> + 'x)) -> Result<(), Invalid> {
-        (self.verify_op)(cx, op)
-    }
-
-    #[inline]
-    fn run_regions<'x>(&self, cx: &VerifyCx<'_, 'x>, op: &(dyn Op<'x> + 'x)) -> Result<(), Invalid> {
-        (self.verify_regions)(cx, op)
-    }
-
-    #[inline]
-    pub(crate) fn dependencies(&self) -> &[core::any::TypeId] {
-        &self.dependencies
-    }
-}
-
-/// The op checks of a dialect not yet moved to its ops' `impl VerifyOp`
-pub(crate) trait DialectRules: Send + Sync {
-    fn namespace(&self) -> &str;
-
-    fn op(&self, v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), Invalid>;
-}
-
-/// The checks of dialect `ns`'s types and attributes
-fn of_dialect<'o>(opt: &'o MlirOpt, ns: &str) -> Option<&'o dyn VerifyDialect> {
-    if ns == "builtin" { Some(&Builtin) } else { opt.dialect(ns).map(|d| d as &dyn VerifyDialect) }
-}
-
-#[inline]
-fn rules<'o>(opt: &'o MlirOpt, name: &str) -> Option<&'o dyn VerifyDialect> {
-    of_dialect(opt, name.split_once('.')?.0)
-}
-
-fn owner<'o>(opt: &'o MlirOpt, ext: &Extended<'_>) -> Option<&'o dyn VerifyDialect> {
-    rules(opt, &ext.name).or_else(|| ext.body.as_ref().and_then(|_| of_dialect(opt, &ext.name)))
-}
-
-impl MlirOpt {
-    #[inline]
-    pub fn verify<'x>(&'x self, m: &'x Module<'x>) -> Result<(), Invalid> {
-        m.walk(&mut Verifier::new(self))
-    }
-}
-
-/// Whether attribute `a` meets the ODS constraint of attribute `name` of op `op` (true where MLIR's
-/// ODS has none), for a parser deciding whether an optional attribute is there
-pub(crate) fn admits_attr(opt: &MlirOpt, op: &str, name: &str, a: &Attribute<'_>) -> bool {
-    opt.spec(op).map_or(&[][..], |s| s.ods).iter().find(|(n, _)| *n == name).is_none_or(|(_, c)| c.admits(Some(a)))
-}
-
 // ---- verifier/builtin.rs ----
 
 pub(super) struct Builtin;
@@ -2364,9 +697,8 @@ impl Keyword {
         matches!(elem, Some(Type::Integer { .. } | Type::Float(_) | Type::Index | Type::Complex(_)))
     }
 
-    fn dense_typed(inner: &str, rules: &MlirOpt) -> Option<bool> {
-        let opt = crate::MlirOpt::new();
-        let mut p = Parser::new(inner, &opt);
+    fn dense_typed(inner: &str) -> Option<bool> {
+        let mut p = Parser::<crate::parse::NoOps>::new(inner);
         p.ws();
         if p.rest().starts_with('(') {
             return None;
@@ -2393,7 +725,7 @@ impl Keyword {
             if p.rest().is_empty() { Ok(elems) } else { p.err("expected '>' to close dense attribute") }
         })();
         let Ok(elems) = ok else { return Some(false) };
-        elems.iter().map(|a| Self::converts(&s.elem, a, rules)).collect::<Option<Vec<bool>>>().map(|ok| ok.into_iter().all(|x| x))
+        elems.iter().map(|a| Self::converts(&s.elem, a)).collect::<Option<Vec<bool>>>().map(|ok| ok.into_iter().all(|x| x))
     }
 
     fn dense_elements<'a>(p: &mut Parser<'a, '_>, dims: &[i64], out: &mut Vec<Attribute<'a>>) -> crate::R<()> {
@@ -2419,21 +751,22 @@ impl Keyword {
         Ok(())
     }
 
-    fn converts(elem: &Type<'_>, a: &Attribute<'_>, rules: &MlirOpt) -> Option<bool> {
+    fn converts(elem: &Type<'_>, a: &Attribute<'_>) -> Option<bool> {
         Some(match elem {
             Type::Integer { .. } | Type::Index => matches!(a, Attribute::Int { ty: Some(t), .. } if t == elem),
             Type::Float(_) => matches!(a, Attribute::Float { ty: Some(t), .. } if t == elem),
             Type::Complex(e) => match a {
-                Attribute::Array(xs) if xs.len() == 2 => xs.iter().all(|x| Self::converts(e, x, rules) == Some(true)),
+                Attribute::Array(xs) if xs.len() == 2 => xs.iter().all(|x| Self::converts(e, x) == Some(true)),
                 _ => false,
             },
             // a dialect's own element type: its rules tell
-            t @ Type::Extended(e) => return crate::ir::rules(rules, &e.name).and_then(|d| d.dense_element(t, a)),
+            // (a dialect's `VerifyDialect::dense_element`, once registries offer it)
+            Type::Extended(_) => return None,
             _ => return None,
         })
     }
 
-    fn verify(self, body: &str, ty: Option<&Type<'_>>, rules: &MlirOpt) -> Result<(), Invalid> {
+    fn verify(self, body: &str, ty: Option<&Type<'_>>) -> Result<(), Invalid> {
         let inner = body.trim().strip_prefix('<').and_then(|b| b.strip_suffix('>')).unwrap_or(body);
         match self {
             Keyword::AffineMap => AffineMap::parse(inner).map(drop).ok_or_else(|| Invalid::AffineMap(body.into())),
@@ -2441,7 +774,7 @@ impl Keyword {
             Keyword::Dense => match inner.trim().strip_prefix('"').and_then(|h| h.strip_suffix('"')) {
                 Some(hex) if ty.map(Type::element_type).is_some_and(|t| matches!(t, Type::Integer { .. } | Type::Float(_) | Type::Index | Type::Complex(_))) && !Self::dense_hex(hex, ty) => Err(Invalid::DenseHex(body.into())),
                 Some(_) => Ok(()),
-                None if Self::dense_typed(inner, rules) == Some(false) => Err(Invalid::DenseLiteral(body.into())),
+                None if Self::dense_typed(inner) == Some(false) => Err(Invalid::DenseLiteral(body.into())),
                 None if !inner.trim().is_empty() && Self::numeric(ty) && !Self::dense_literal(inner, ty) => Err(Invalid::DenseLiteral(body.into())),
                 None => Ok(()),
             },
@@ -2510,45 +843,16 @@ impl Builtin {
 }
 
 impl Builtin {
-    /// `builtin.module`'s verifier and its `NoRegionArguments` trait
-    fn module(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
-        if op.name != "builtin.module" {
-            return Ok(());
-        }
-        if let (Some(ir), Some(r)) = (v.ir(), op.regions.first())
-            && ir.blocks(*r).first().is_some_and(|b| !ir.node(*b).args.is_empty())
-        {
-            return Err("region should have no arguments".into());
-        }
-        if let Some(a) = op.attributes.iter().find(|a| !a.name.contains('.') && !matches!(&*a.name, "sym_name" | "sym_visibility")) {
-            return Err(alloc::format!("can only contain attributes with dialect-prefixed names, found: '{}'", a.name));
-        }
-        Ok(())
-    }
-}
-
-impl DialectRules for Builtin {
-    #[inline]
-    fn namespace(&self) -> &str {
-        "builtin"
-    }
-
-    fn op(&self, v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), Invalid> {
-        Self::module(v, op).map_err(|why| Invalid::DialectOp { op: op.name.to_string(), why })
-    }
-}
-
-impl VerifyDialect for Builtin {
-    fn verify_type(&self, _: &VerifyCx<'_, '_>, t: &Type<'_>) -> Result<(), Invalid> {
+    fn verify_type<'a, O: crate::Registry<'a>>(_: &VerifyCx<'_, 'a, O>, t: &Type<'_>) -> Result<(), Invalid> {
         match t {
             Type::Shaped(s) if s.kind == ShapedKind::Vector && matches!(*s.elem, Type::Shaped(_) | Type::Function(_) | Type::Tuple(_) | Type::NoneType | Type::Token | Type::Complex(_)) => Err(Invalid::VectorElement(s.elem.to_string())),
             _ => Ok(()),
         }
     }
 
-    fn verify_attr(&self, v: &VerifyCx<'_, '_>, a: &Attribute<'_>) -> Result<(), Invalid> {
+    fn verify_attr<'a, O: crate::Registry<'a>>(_: &VerifyCx<'_, 'a, O>, a: &Attribute<'_>) -> Result<(), Invalid> {
         match a {
-            Attribute::Builtin { name, body, ty } => Keyword::try_from(&**name).map_or(Ok(()), |k| k.verify(body, ty.as_ref(), v.opt())),
+            Attribute::Builtin { name, body, ty } => Keyword::try_from(&**name).map_or(Ok(()), |k| k.verify(body, ty.as_ref())),
             Attribute::Int { lit, ty: Some(t @ Type::Float(_)) } if !Self::float_bits(lit, t.bit_width().unwrap_or(128)) => Err(Invalid::FloatLiteral(a.to_string())),
             Attribute::Float { ty: Some(t), .. } if !matches!(t, Type::Float(_)) && !matches!(t, Type::Extended(e) if !e.name.contains('.')) => Err(Invalid::FloatType(a.to_string())),
             Attribute::Int { lit, ty: Some(Type::Integer { signedness, width }) } if !Self::fits(lit, *signedness, *width) => Err(Invalid::IntRange(a.to_string())),
