@@ -3,7 +3,134 @@ use super::*;
 use crate::Registry;
 use mlircontext::OperationState;
 
-#[mlir::op("gpu.launch_func", custom, results(async_token), traits(AttrSizedOperandSegments), ods("kernel" = C::SymbolRef, "cooperative" = C::Unit), types("gridSizeX" = Tp::Or(&[Tp::Index, Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))]), "gridSizeY" = Tp::Or(&[Tp::Index, Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))]), "gridSizeZ" = Tp::Or(&[Tp::Index, Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))]), "blockSizeX" = Tp::Or(&[Tp::Index, Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))]), "blockSizeY" = Tp::Or(&[Tp::Index, Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))]), "blockSizeZ" = Tp::Or(&[Tp::Index, Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))]), "clusterSizeX" = Tp::Or(&[Tp::Index, Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))]), "clusterSizeY" = Tp::Or(&[Tp::Index, Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))]), "clusterSizeZ" = Tp::Or(&[Tp::Index, Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))]), "dynamicSharedMemorySize" = Tp::Int(Some(32), Some(Sign::Signless)), "kernelOperands" = Tp::Not(&Tp::Token), "asyncObject" = Tp::Not(&Tp::Token)), matches("all of {gridSizeX, gridSizeY, gridSizeZ, blockSizeX, blockSizeY, blockSizeZ} have same type" = Same(What::Type, &["gridSizeX", "gridSizeY", "gridSizeZ", "blockSizeX", "blockSizeY", "blockSizeZ"])))]
+#[mlir::op(
+    "gpu.launch_func",
+    custom,
+    results(async_token),
+    traits(AttrSizedOperandSegments),
+    ods(
+        "kernel" = C::SymbolRef,
+        "cooperative" = C::Unit
+    ),
+    types(
+        "gridSizeX" = Tp::Or(&[
+            Tp::Index,
+            Tp::Int(
+                Some(32),
+                Some(Sign::Signless)
+            ),
+            Tp::Int(
+                Some(64),
+                Some(Sign::Signless)
+            )
+        ]),
+        "gridSizeY" = Tp::Or(&[
+            Tp::Index,
+            Tp::Int(
+                Some(32),
+                Some(Sign::Signless)
+            ),
+            Tp::Int(
+                Some(64),
+                Some(Sign::Signless)
+            )
+        ]),
+        "gridSizeZ" = Tp::Or(&[
+            Tp::Index,
+            Tp::Int(
+                Some(32),
+                Some(Sign::Signless)
+            ),
+            Tp::Int(
+                Some(64),
+                Some(Sign::Signless)
+            )
+        ]),
+        "blockSizeX" = Tp::Or(&[
+            Tp::Index,
+            Tp::Int(
+                Some(32),
+                Some(Sign::Signless)
+            ),
+            Tp::Int(
+                Some(64),
+                Some(Sign::Signless)
+            )
+        ]),
+        "blockSizeY" = Tp::Or(&[
+            Tp::Index,
+            Tp::Int(
+                Some(32),
+                Some(Sign::Signless)
+            ),
+            Tp::Int(
+                Some(64),
+                Some(Sign::Signless)
+            )
+        ]),
+        "blockSizeZ" = Tp::Or(&[
+            Tp::Index,
+            Tp::Int(
+                Some(32),
+                Some(Sign::Signless)
+            ),
+            Tp::Int(
+                Some(64),
+                Some(Sign::Signless)
+            )
+        ]),
+        "clusterSizeX" = Tp::Or(&[
+            Tp::Index,
+            Tp::Int(
+                Some(32),
+                Some(Sign::Signless)
+            ),
+            Tp::Int(
+                Some(64),
+                Some(Sign::Signless)
+            )
+        ]),
+        "clusterSizeY" = Tp::Or(&[
+            Tp::Index,
+            Tp::Int(
+                Some(32),
+                Some(Sign::Signless)
+            ),
+            Tp::Int(
+                Some(64),
+                Some(Sign::Signless)
+            )
+        ]),
+        "clusterSizeZ" = Tp::Or(&[
+            Tp::Index,
+            Tp::Int(
+                Some(32),
+                Some(Sign::Signless)
+            ),
+            Tp::Int(
+                Some(64),
+                Some(Sign::Signless)
+            )
+        ]),
+        "dynamicSharedMemorySize" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        ),
+        "kernelOperands" = Tp::Not(&Tp::Token),
+        "asyncObject" = Tp::Not(&Tp::Token)
+    ),
+    matches("all of {gridSizeX, gridSizeY, gridSizeZ, blockSizeX, blockSizeY, blockSizeZ} have same type" = Same(
+        What::Type,
+        &[
+            "gridSizeX",
+            "gridSizeY",
+            "gridSizeZ",
+            "blockSizeX",
+            "blockSizeY",
+            "blockSizeZ"
+        ]
+    ))
+)]
 pub struct LaunchFunc<'a> {
     #[slot(async_dependencies_ty, name = "asyncDependencies")]
     pub async_dependencies: Vec<ValueId>,

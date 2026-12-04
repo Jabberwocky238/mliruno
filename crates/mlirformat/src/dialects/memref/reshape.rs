@@ -34,7 +34,49 @@ use super::*;
 /// %dst = memref.reshape %src(%shape)
 ///          : (memref<*xf32>, memref<?xi32>) -> memref<*xf32>
 /// ```
-#[mlir::op("memref.reshape", asm_name = "reshape", format = "$source `(` $shape `)` attr-dict `:` functional-type($source $shape, $result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(read(operand = 1)), kinds(operands = [K::MemRef, K::MemRef], results = [K::MemRef]), types("source" = Tp::And(&[Tp::BaseMemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), "shape" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::Index])), Tp::HasRank, Tp::Rank(Cmp::Eq, 1)]), "result" = Tp::And(&[Tp::BaseMemRef, Tp::Elem(&Tp::Not(&Tp::Token))])))]
+#[mlir::op(
+    "memref.reshape",
+    asm_name = "reshape",
+    format = "$source `(` $shape `)` attr-dict `:` functional-type($source $shape, $result)",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(read(operand = 1)),
+    kinds(
+        operands = [
+            K::MemRef,
+            K::MemRef
+        ],
+        results = [K::MemRef]
+    ),
+    types(
+        "source" = Tp::And(&[
+            Tp::BaseMemRef,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "shape" = Tp::And(&[
+            Tp::MemRef,
+            Tp::Elem(&Tp::Or(&[
+                Tp::Int(
+                    None,
+                    Some(Sign::Signless)
+                ),
+                Tp::Index
+            ])),
+            Tp::HasRank,
+            Tp::Rank(
+                Cmp::Eq,
+                1
+            )
+        ]),
+        "result" = Tp::And(&[
+            Tp::BaseMemRef,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ])
+    )
+)]
 pub struct ReshapeOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

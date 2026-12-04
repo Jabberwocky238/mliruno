@@ -101,7 +101,41 @@ use super::*;
 /// ```
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("vector.transfer_write", results(result), traits(AttrSizedOperandSegments, ConditionallySpeculatable), effects(custom), types("valueToStore" = Tp::And(&[Tp::Vector, Tp::Elem(&Tp::Not(&Tp::Token))]), "base" = Tp::And(&[Tp::Shaped, Tp::Elem(&Tp::Not(&Tp::Token))]), "indices" = Tp::Index, "mask" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless)))]), "result" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))])))]
+#[mlir::op(
+    "vector.transfer_write",
+    results(result),
+    traits(
+        AttrSizedOperandSegments,
+        ConditionallySpeculatable
+    ),
+    effects(custom),
+    types(
+        "valueToStore" = Tp::And(&[
+            Tp::Vector,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "base" = Tp::And(&[
+            Tp::Shaped,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "indices" = Tp::Index,
+        "mask" = Tp::And(&[
+            Tp::Vector,
+            Tp::Rank(
+                Cmp::Ge,
+                1
+            ),
+            Tp::Elem(&Tp::Int(
+                Some(1),
+                Some(Sign::Signless)
+            ))
+        ]),
+        "result" = Tp::And(&[
+            Tp::RankedTensor,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ])
+    )
+)]
 pub struct TransferWriteOp<'a> {
     #[slot(value_to_store_ty, name = "valueToStore")]
     pub value_to_store: ValueId,

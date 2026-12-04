@@ -77,7 +77,7 @@ pub use truncf::*;
         StoreMatrixOp<'a>,
         StoreNdOp<'a>,
         StoreScatterOp<'a>,
-        TruncfOp<'a>,
+        TruncfOp<'a>
     ],
     verifier
 )]

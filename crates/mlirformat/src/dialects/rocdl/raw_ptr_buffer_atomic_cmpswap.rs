@@ -1,7 +1,55 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
 
-#[mlir::op("rocdl.raw.ptr.buffer.atomic.cmpswap", format = "$src `,` $cmp `,` $rsrc `,` $offset `,` $soffset `,` custom<CachePolicy>($aux) attr-dict `:` type($res)", results(res), effects(read(operand = 2), write(operand = 2)), ods("aux" = C::AnyOf(&[C::Dialect("rocdl.pre_gfx12_cache_policy"), C::Dialect("rocdl.gfx942_cache_policy"), C::Dialect("rocdl.gfx12_atomic_cache_policy"), C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }])), kinds(operands = [K::Any, K::Any, K::Any, K::Integer, K::Integer]), types("rsrc" = Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(8)]), "offset" = Tp::Int(Some(32), Some(Sign::Signless)), "soffset" = Tp::Int(Some(32), Some(Sign::Signless))), matches("all of {res, src, cmp} have same type" = Same(What::Type, &["res", "src", "cmp"])))]
+#[mlir::op(
+    "rocdl.raw.ptr.buffer.atomic.cmpswap",
+    format = "$src `,` $cmp `,` $rsrc `,` $offset `,` $soffset `,` custom<CachePolicy>($aux) attr-dict `:` type($res)",
+    results(res),
+    effects(
+        read(operand = 2),
+        write(operand = 2)
+    ),
+    ods("aux" = C::AnyOf(&[
+        C::Dialect("rocdl.pre_gfx12_cache_policy"),
+        C::Dialect("rocdl.gfx942_cache_policy"),
+        C::Dialect("rocdl.gfx12_atomic_cache_policy"),
+        C::Int {
+            width: 32,
+            sign: Sign::Signless,
+            min: None,
+            cases: None
+        }
+    ])),
+    kinds(operands = [
+        K::Any,
+        K::Any,
+        K::Any,
+        K::Integer,
+        K::Integer
+    ]),
+    types(
+        "rsrc" = Tp::And(&[
+            Tp::Dialect("llvm.ptr"),
+            Tp::AddressSpace(8)
+        ]),
+        "offset" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        ),
+        "soffset" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        )
+    ),
+    matches("all of {res, src, cmp} have same type" = Same(
+        What::Type,
+        &[
+            "res",
+            "src",
+            "cmp"
+        ]
+    ))
+)]
 pub struct RawPtrBufferAtomicCmpSwap<'a> {
     #[slot(res)]
     pub src: ValueId,

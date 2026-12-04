@@ -12,7 +12,17 @@ use super::*;
 /// ```mlir
 /// pdl_interp.check_attribute %attr is 10 -> ^matchDest, ^failureDest
 /// ```
-#[mlir::op("pdl_interp.check_attribute", format = "$attribute `is` $constantValue attr-dict `->` $trueDest `,` $falseDest", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator), effects(), types("attribute" = Tp::Dialect("pdl.attribute")))]
+#[mlir::op(
+    "pdl_interp.check_attribute",
+    format = "$attribute `is` $constantValue attr-dict `->` $trueDest `,` $falseDest",
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        IsTerminator
+    ),
+    effects(),
+    types("attribute" = Tp::Dialect("pdl.attribute"))
+)]
 pub struct CheckAttributeOp<'a> {
     #[slot(attribute_ty)]
     pub attribute: ValueId,

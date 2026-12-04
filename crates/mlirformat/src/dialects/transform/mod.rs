@@ -740,7 +740,7 @@ pub use r#yield::*;
         WinogradConv2DOp<'a>,
         WithPDLPatternsOp<'a>,
         YieldOp<'a>,
-        crate::dialects::transform::SplitOp<'a>,
+        crate::dialects::transform::SplitOp<'a>
     ]
 )]
 pub enum TransformDialect<'a> {}

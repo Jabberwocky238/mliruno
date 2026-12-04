@@ -16,7 +16,74 @@ use super::*;
 ///
 /// Source:
 /// https://developer.arm.com/documentation/100987/0000
-#[mlir::op("arm_sve.intr.bfmmla", format = "$acc `,` $src1 `,` $src2 attr-dict `:` type($src1) `to` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector, K::Vector, K::Vector], results = [K::Vector]), types("acc" = Tp::And(&[Tp::ScalableVector, Tp::Elem(&Tp::Float(FloatKind::F32)), Tp::NumElements(Cmp::Eq, 4)]), "src1" = Tp::And(&[Tp::ScalableVector, Tp::Elem(&Tp::Float(FloatKind::BF16)), Tp::NumElements(Cmp::Eq, 8)]), "src2" = Tp::And(&[Tp::ScalableVector, Tp::Elem(&Tp::Float(FloatKind::BF16)), Tp::NumElements(Cmp::Eq, 8)]), "res" = Tp::And(&[Tp::ScalableVector, Tp::Elem(&Tp::Float(FloatKind::F32)), Tp::NumElements(Cmp::Eq, 4)])), matches("all of {src1, src2} have same type" = Same(What::Type, &["src1", "src2"]), "all of {acc, res} have same type" = Same(What::Type, &["acc", "res"])))]
+#[mlir::op(
+    "arm_sve.intr.bfmmla",
+    format = "$acc `,` $src1 `,` $src2 attr-dict `:` type($src1) `to` type($res)",
+    results(res),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    kinds(
+        operands = [
+            K::Vector,
+            K::Vector,
+            K::Vector
+        ],
+        results = [K::Vector]
+    ),
+    types(
+        "acc" = Tp::And(&[
+            Tp::ScalableVector,
+            Tp::Elem(&Tp::Float(FloatKind::F32)),
+            Tp::NumElements(
+                Cmp::Eq,
+                4
+            )
+        ]),
+        "src1" = Tp::And(&[
+            Tp::ScalableVector,
+            Tp::Elem(&Tp::Float(FloatKind::BF16)),
+            Tp::NumElements(
+                Cmp::Eq,
+                8
+            )
+        ]),
+        "src2" = Tp::And(&[
+            Tp::ScalableVector,
+            Tp::Elem(&Tp::Float(FloatKind::BF16)),
+            Tp::NumElements(
+                Cmp::Eq,
+                8
+            )
+        ]),
+        "res" = Tp::And(&[
+            Tp::ScalableVector,
+            Tp::Elem(&Tp::Float(FloatKind::F32)),
+            Tp::NumElements(
+                Cmp::Eq,
+                4
+            )
+        ])
+    ),
+    matches(
+        "all of {src1, src2} have same type" = Same(
+            What::Type,
+            &[
+                "src1",
+                "src2"
+            ]
+        ),
+        "all of {acc, res} have same type" = Same(
+            What::Type,
+            &[
+                "acc",
+                "res"
+            ]
+        )
+    )
+)]
 pub struct BfmmlaOp<'a> {
     #[slot(res)]
     pub acc: ValueId,

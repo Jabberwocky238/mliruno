@@ -12,7 +12,15 @@ use super::*;
 /// op.
 ///
 /// This transform reads the target handle.
-#[mlir::op("transform.verify", format = "$target attr-dict `:` type($target)", traits(ReportTrackingListenerFailuresOpTrait, TransformEachOpTrait), effects(custom))]
+#[mlir::op(
+    "transform.verify",
+    format = "$target attr-dict `:` type($target)",
+    traits(
+        ReportTrackingListenerFailuresOpTrait,
+        TransformEachOpTrait
+    ),
+    effects(custom)
+)]
 pub struct VerifyOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

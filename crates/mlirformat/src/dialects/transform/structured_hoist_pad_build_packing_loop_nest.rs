@@ -16,7 +16,11 @@ use super::*;
 ///
 /// The return handle points to only the subset of successfully created packing
 /// loop nests, which can be empty.
-#[mlir::op("transform.structured.hoist_pad.build_packing_loop_nest", format = "$target `above` $loop (`,` `transpose` `by` $transpose^)? attr-dict `:` functional-type($target $loop, $packing_loop)", results(packing_loop))]
+#[mlir::op(
+    "transform.structured.hoist_pad.build_packing_loop_nest",
+    format = "$target `above` $loop (`,` `transpose` `by` $transpose^)? attr-dict `:` functional-type($target $loop, $packing_loop)",
+    results(packing_loop)
+)]
 pub struct HoistPadBuildPackingLoopNestOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

@@ -12,7 +12,16 @@ use super::*;
 /// ```mlir
 /// pdl_interp.branch ^dest
 /// ```
-#[mlir::op("pdl_interp.branch", format = "$dest attr-dict", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator), effects())]
+#[mlir::op(
+    "pdl_interp.branch",
+    format = "$dest attr-dict",
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        IsTerminator
+    ),
+    effects()
+)]
 pub struct BranchOp<'a> {
     #[successor]
     pub dest: BlockId,

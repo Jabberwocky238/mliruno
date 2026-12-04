@@ -6,7 +6,11 @@ use mlircontext::OperationState;
 /// `transform.structured.split %t after 42 {dimension = 0} : !transform.any_op`, or
 /// `after %p {..} : t, tp` (LinalgTransformOps.cpp): the inherent attributes but the chunk size in
 /// the dictionary
-#[mlir::op("transform.structured.split", custom, results(split_list))]
+#[mlir::op(
+    "transform.structured.split",
+    custom,
+    results(split_list)
+)]
 pub struct SplitOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

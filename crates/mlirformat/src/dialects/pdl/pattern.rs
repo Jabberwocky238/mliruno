@@ -23,7 +23,24 @@ use super::*;
 ///   }
 /// }
 /// ```
-#[mlir::op("pdl.pattern", default_dialect = "pdl", format = "($sym_name^)? `:` `benefit` `(` $benefit `)` attr-dict-with-keyword $bodyRegion", traits(IsIsolatedFromAbove, SingleBlock), ods("benefit" = C::Int { width: 16, sign: Sign::Signless, min: Some(0), cases: None }, "sym_name" = C::Str))]
+#[mlir::op(
+    "pdl.pattern",
+    default_dialect = "pdl",
+    format = "($sym_name^)? `:` `benefit` `(` $benefit `)` attr-dict-with-keyword $bodyRegion",
+    traits(
+        IsIsolatedFromAbove,
+        SingleBlock
+    ),
+    ods(
+        "benefit" = C::Int {
+            width: 16,
+            sign: Sign::Signless,
+            min: Some(0),
+            cases: None
+        },
+        "sym_name" = C::Str
+    )
+)]
 pub struct PatternOp<'a> {
     #[attr(int = "i16")]
     pub benefit: Attribute<'a>,

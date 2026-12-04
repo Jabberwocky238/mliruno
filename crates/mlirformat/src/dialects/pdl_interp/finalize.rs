@@ -11,7 +11,16 @@ use super::*;
 /// ```mlir
 /// pdl_interp.finalize
 /// ```
-#[mlir::op("pdl_interp.finalize", format = "attr-dict", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator), effects())]
+#[mlir::op(
+    "pdl_interp.finalize",
+    format = "attr-dict",
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        IsTerminator
+    ),
+    effects()
+)]
 pub struct FinalizeOp<'a> {
 }
 

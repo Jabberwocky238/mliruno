@@ -22,7 +22,30 @@ use super::*;
 /// // with 2 scalable dimensions (number of which must be preserved).
 /// %3 = vector.shape_cast %2 : vector<[2]x3x[4]xi8> to vector<3x[1]x[8]xi8>
 /// ```
-#[mlir::op("vector.shape_cast", format = "$source attr-dict `:` type($source) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector], results = [K::Vector]), types("source" = Tp::And(&[Tp::Vector, Tp::Elem(&Tp::Not(&Tp::Token))]), "result" = Tp::And(&[Tp::Vector, Tp::Elem(&Tp::Not(&Tp::Token))])))]
+#[mlir::op(
+    "vector.shape_cast",
+    format = "$source attr-dict `:` type($source) `to` type($result)",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    kinds(
+        operands = [K::Vector],
+        results = [K::Vector]
+    ),
+    types(
+        "source" = Tp::And(&[
+            Tp::Vector,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "result" = Tp::And(&[
+            Tp::Vector,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ])
+    )
+)]
 pub struct ShapeCastOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

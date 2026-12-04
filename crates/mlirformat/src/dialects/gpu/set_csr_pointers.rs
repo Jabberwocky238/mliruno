@@ -17,7 +17,25 @@ use super::*;
 /// %token = gpu.set_csr_pointers async [%dep] %positions, %coordinates, %values
 ///       : memref<?xf32>, memref<?xindex>, memref<?xindex>
 /// ```
-#[mlir::op("gpu.set_csr_pointers", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $spmat `,` $positions `,` $coordinates `,` $values attr-dict `:` type($positions) `,` type($coordinates) `,` type($values)", results(async_token), types("positions" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), "coordinates" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), "values" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))])))]
+#[mlir::op(
+    "gpu.set_csr_pointers",
+    format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $spmat `,` $positions `,` $coordinates `,` $values attr-dict `:` type($positions) `,` type($coordinates) `,` type($values)",
+    results(async_token),
+    types(
+        "positions" = Tp::And(&[
+            Tp::MemRef,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "coordinates" = Tp::And(&[
+            Tp::MemRef,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "values" = Tp::And(&[
+            Tp::MemRef,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ])
+    )
+)]
 pub struct SetCsrPointersOp<'a> {
     #[slot(async_dependencies_ty, name = "asyncDependencies")]
     pub async_dependencies: Vec<ValueId>,

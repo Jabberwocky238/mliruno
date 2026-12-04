@@ -19,7 +19,14 @@ use super::*;
 /// handle.
 ///
 /// Produces a definite failure if outlining failed for any of the targets.
-#[mlir::op("transform.loop.outline", format = "$target attr-dict `:` functional-type($target, $function $call)", results(function, call))]
+#[mlir::op(
+    "transform.loop.outline",
+    format = "$target attr-dict `:` functional-type($target, $function $call)",
+    results(
+        function,
+        call
+    )
+)]
 pub struct LoopOutlineOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

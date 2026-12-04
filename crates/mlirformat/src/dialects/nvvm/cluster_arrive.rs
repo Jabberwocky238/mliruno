@@ -10,7 +10,11 @@ use super::*;
 /// The `aligned` attribute, when provided, generates the .aligned version of the PTX instruction.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#parallel-synchronization-and-communication-instructions-barrier-cluster)
-#[mlir::op("nvvm.cluster.arrive", format = "attr-dict", ods("aligned" = C::Unit))]
+#[mlir::op(
+    "nvvm.cluster.arrive",
+    format = "attr-dict",
+    ods("aligned" = C::Unit)
+)]
 pub struct ClusterArriveOp<'a> {
     pub aligned: bool,
 }

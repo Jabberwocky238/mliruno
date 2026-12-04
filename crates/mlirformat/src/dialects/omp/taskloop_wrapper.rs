@@ -31,7 +31,15 @@ use super::*;
 ///   omp.terminator
 /// }
 /// ```
-#[mlir::op("omp.taskloop.wrapper", format = "$region attr-dict", traits(HasRecursiveMemoryEffects, NoTerminator, SingleBlock))]
+#[mlir::op(
+    "omp.taskloop.wrapper",
+    format = "$region attr-dict",
+    traits(
+        HasRecursiveMemoryEffects,
+        NoTerminator,
+        SingleBlock
+    )
+)]
 pub struct TaskloopWrapperOp<'a> {
     pub region: RegionId,
 }

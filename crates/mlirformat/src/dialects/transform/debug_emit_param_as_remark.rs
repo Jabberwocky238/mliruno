@@ -12,7 +12,10 @@ use super::*;
 ///     diagnostic is emitted for all of their respective locations.
 ///
 /// This operation always succeeds.
-#[mlir::op("transform.debug.emit_param_as_remark", format = "$param (`,` $message^)? (`at` $anchor^)?attr-dict `:` type($param) (`,` type($anchor)^)?")]
+#[mlir::op(
+    "transform.debug.emit_param_as_remark",
+    format = "$param (`,` $message^)? (`at` $anchor^)?attr-dict `:` type($param) (`,` type($anchor)^)?"
+)]
 pub struct EmitParamAsRemarkOp<'a> {
     #[slot(param_ty)]
     pub param: ValueId,

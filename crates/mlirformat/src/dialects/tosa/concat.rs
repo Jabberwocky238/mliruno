@@ -9,7 +9,50 @@ use alloc::format;
 ///
 /// Concatenate a list of tensors along a given axis.
 /// No data conversion happens during a concat operation.
-#[mlir::op("tosa.concat", format = "$input1 attr-dict `:` functional-type($input1, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands), effects(), ods("axis" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }), kinds(results = [K::Tensor]), types("input1" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::Rank(Cmp::Ge, 1)])]), "output" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::Rank(Cmp::Ge, 1)])])), verifier)]
+#[mlir::op(
+    "tosa.concat",
+    format = "$input1 attr-dict `:` functional-type($input1, $output)",
+    results(output),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        TosaOp,
+        TosaResolvableShapeOperands
+    ),
+    effects(),
+    ods("axis" = C::Int {
+        width: 32,
+        sign: Sign::Signless,
+        min: None,
+        cases: None
+    }),
+    kinds(results = [K::Tensor]),
+    types(
+        "input1" = Tp::Or(&[
+            Tp::UnrankedTensor,
+            Tp::And(&[
+                Tp::RankedTensor,
+                Tp::DimsNonZero,
+                Tp::Rank(
+                    Cmp::Ge,
+                    1
+                )
+            ])
+        ]),
+        "output" = Tp::Or(&[
+            Tp::UnrankedTensor,
+            Tp::And(&[
+                Tp::RankedTensor,
+                Tp::DimsNonZero,
+                Tp::Rank(
+                    Cmp::Ge,
+                    1
+                )
+            ])
+        ])
+    ),
+    verifier
+)]
 pub struct ConcatOp<'a> {
     #[slot(input1_ty)]
     pub input1: Vec<ValueId>,

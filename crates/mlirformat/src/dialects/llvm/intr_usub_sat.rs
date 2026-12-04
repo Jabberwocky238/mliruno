@@ -1,7 +1,39 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
 
-#[mlir::op("llvm.intr.usub.sat", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects(), types("a" = Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::Elem(&Tp::Int(None, Some(Sign::Signless)))]), "b" = Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::Elem(&Tp::Int(None, Some(Sign::Signless)))])))]
+#[mlir::op(
+    "llvm.intr.usub.sat",
+    format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)",
+    results(res),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        SameOperandsAndResultType
+    ),
+    effects(),
+    types(
+        "a" = Tp::Or(&[
+            Tp::Int(
+                None,
+                Some(Sign::Signless)
+            ),
+            Tp::Elem(&Tp::Int(
+                None,
+                Some(Sign::Signless)
+            ))
+        ]),
+        "b" = Tp::Or(&[
+            Tp::Int(
+                None,
+                Some(Sign::Signless)
+            ),
+            Tp::Elem(&Tp::Int(
+                None,
+                Some(Sign::Signless)
+            ))
+        ])
+    )
+)]
 pub struct USubSat<'a> {
     #[slot(res)]
     pub a: ValueId,

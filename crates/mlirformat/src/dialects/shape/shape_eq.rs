@@ -8,7 +8,36 @@ use super::*;
 /// regarded as their equivalent non-error shapes. Error shapes can be tested
 /// for equality like any other shape value, meaning that the error value is
 /// equal to itself.
-#[mlir::op("shape.shape_eq", format = "$shapes attr-dict `:` type($shapes)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative), effects(), kinds(results = [K::Integer]), types("shapes" = Tp::Or(&[Tp::Dialect("shape.shape"), Tp::And(&[Tp::RankedTensor, Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Index)])]), "result" = Tp::Int(Some(1), Some(Sign::Signless))))]
+#[mlir::op(
+    "shape.shape_eq",
+    format = "$shapes attr-dict `:` type($shapes)",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        IsCommutative
+    ),
+    effects(),
+    kinds(results = [K::Integer]),
+    types(
+        "shapes" = Tp::Or(&[
+            Tp::Dialect("shape.shape"),
+            Tp::And(&[
+                Tp::RankedTensor,
+                Tp::HasRank,
+                Tp::Rank(
+                    Cmp::Eq,
+                    1
+                ),
+                Tp::Elem(&Tp::Index)
+            ])
+        ]),
+        "result" = Tp::Int(
+            Some(1),
+            Some(Sign::Signless)
+        )
+    )
+)]
 pub struct ShapeEqOp<'a> {
     #[slot(shapes_ty)]
     pub shapes: Vec<ValueId>,

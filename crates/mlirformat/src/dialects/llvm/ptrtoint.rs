@@ -1,7 +1,32 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
 
-#[mlir::op("llvm.ptrtoint", format = "$arg attr-dict `:` type($arg) `to` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("arg" = Tp::Or(&[Tp::Dialect("llvm.ptr"), Tp::Elem(&Tp::Dialect("llvm.ptr"))]), "res" = Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::Elem(&Tp::Int(None, Some(Sign::Signless)))])))]
+#[mlir::op(
+    "llvm.ptrtoint",
+    format = "$arg attr-dict `:` type($arg) `to` type($res)",
+    results(res),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    types(
+        "arg" = Tp::Or(&[
+            Tp::Dialect("llvm.ptr"),
+            Tp::Elem(&Tp::Dialect("llvm.ptr"))
+        ]),
+        "res" = Tp::Or(&[
+            Tp::Int(
+                None,
+                Some(Sign::Signless)
+            ),
+            Tp::Elem(&Tp::Int(
+                None,
+                Some(Sign::Signless)
+            ))
+        ])
+    )
+)]
 pub struct PtrToIntOp<'a> {
     #[slot(arg_ty)]
     pub arg: ValueId,

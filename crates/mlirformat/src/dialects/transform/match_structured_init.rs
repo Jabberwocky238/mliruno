@@ -60,7 +60,11 @@ use super::*;
 /// failure otherwise. Additionally, when the result is an operation handle,
 /// produces a silenceable failure if the init(outs) specification defines
 /// more than one init(outs) or if the operand is not an operation result.
-#[mlir::op("transform.match.structured.init", format = "$operand_handle `[`custom<TransformMatchDims>($raw_position_list, $is_inverted, $is_all)`]` attr-dict `:` custom<SemiFunctionType>(type($operand_handle), type($result))", results(result))]
+#[mlir::op(
+    "transform.match.structured.init",
+    format = "$operand_handle `[`custom<TransformMatchDims>($raw_position_list, $is_inverted, $is_all)`]` attr-dict `:` custom<SemiFunctionType>(type($operand_handle), type($result))",
+    results(result)
+)]
 pub struct MatchStructuredInitOp<'a> {
     #[slot(operand_handle_ty)]
     pub operand_handle: ValueId,

@@ -16,7 +16,44 @@ use super::*;
 /// // Scaled convert two f32 values to packed fp4 in byte 0 of old.
 /// %0 = rocdl.cvt.scalef32.pk.fp4.f32 %a, %b, %scale -> %old[0] : i32
 /// ```
-#[mlir::op("rocdl.cvt.scalef32.pk.fp4.f32", format = "attr-dict $src0 `,` $src1 `,` $scale `->` $oldVdst `[` $dstSelIndex `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("dstSelIndex" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Integer, K::Float, K::Float, K::Float], results = [K::Integer]), types("oldVdst" = Tp::Int(Some(32), Some(Sign::Signless)), "src0" = Tp::Float(FloatKind::F32), "src1" = Tp::Float(FloatKind::F32), "scale" = Tp::Float(FloatKind::F32), "res" = Tp::Int(Some(32), Some(Sign::Signless))))]
+#[mlir::op(
+    "rocdl.cvt.scalef32.pk.fp4.f32",
+    format = "attr-dict $src0 `,` $src1 `,` $scale `->` $oldVdst `[` $dstSelIndex `]` `:` type($res)",
+    results(res),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    ods("dstSelIndex" = C::Int {
+        width: 32,
+        sign: Sign::Signless,
+        min: None,
+        cases: None
+    }),
+    kinds(
+        operands = [
+            K::Integer,
+            K::Float,
+            K::Float,
+            K::Float
+        ],
+        results = [K::Integer]
+    ),
+    types(
+        "oldVdst" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        ),
+        "src0" = Tp::Float(FloatKind::F32),
+        "src1" = Tp::Float(FloatKind::F32),
+        "scale" = Tp::Float(FloatKind::F32),
+        "res" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        )
+    )
+)]
 pub struct CvtScaleF32PkFp4F32Op<'a> {
     #[slot(old_vdst_ty, name = "oldVdst")]
     pub old_vdst: ValueId,

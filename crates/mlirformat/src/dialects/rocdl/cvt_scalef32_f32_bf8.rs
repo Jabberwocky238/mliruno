@@ -7,7 +7,37 @@ use super::*;
 /// `srcSelIndex`, to f32, multiplying it by the exponent of `scale`.
 ///
 /// The bytes are stored in an `i32`, not a `<4 x i8>`.
-#[mlir::op("rocdl.cvt.scalef32.f32.bf8", format = "attr-dict $src `[` $srcSelIndex `]` `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("srcSelIndex" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Integer, K::Float], results = [K::Float]), types("src" = Tp::Int(Some(32), Some(Sign::Signless)), "scale" = Tp::Float(FloatKind::F32), "res" = Tp::Float(FloatKind::F32)))]
+#[mlir::op(
+    "rocdl.cvt.scalef32.f32.bf8",
+    format = "attr-dict $src `[` $srcSelIndex `]` `,` $scale `:` type($res)",
+    results(res),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    ods("srcSelIndex" = C::Int {
+        width: 32,
+        sign: Sign::Signless,
+        min: None,
+        cases: None
+    }),
+    kinds(
+        operands = [
+            K::Integer,
+            K::Float
+        ],
+        results = [K::Float]
+    ),
+    types(
+        "src" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        ),
+        "scale" = Tp::Float(FloatKind::F32),
+        "res" = Tp::Float(FloatKind::F32)
+    )
+)]
 pub struct CvtScaleF32F32Bf8Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,

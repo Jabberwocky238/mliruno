@@ -69,7 +69,25 @@ use super::*;
 /// load operation. It must be a positive power of 2. The operation must access
 /// memory at an address aligned to this boundary. Violating this requirement
 /// triggers immediate undefined behavior.
-#[mlir::op("vector.load", format = "$base `[` $indices `]` attr-dict `:` type($base) `,` type($result)", results(result), effects(read(operand = 0)), ods("nontemporal" = C::Bool), kinds(results = [K::Vector]), types("base" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), "indices" = Tp::Index, "result" = Tp::And(&[Tp::Vector, Tp::Elem(&Tp::Not(&Tp::Token))])))]
+#[mlir::op(
+    "vector.load",
+    format = "$base `[` $indices `]` attr-dict `:` type($base) `,` type($result)",
+    results(result),
+    effects(read(operand = 0)),
+    ods("nontemporal" = C::Bool),
+    kinds(results = [K::Vector]),
+    types(
+        "base" = Tp::And(&[
+            Tp::MemRef,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "indices" = Tp::Index,
+        "result" = Tp::And(&[
+            Tp::Vector,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ])
+    )
+)]
 pub struct LoadOp<'a> {
     #[slot(base_ty)]
     pub base: ValueId,

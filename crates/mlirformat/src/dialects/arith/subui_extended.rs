@@ -1,6 +1,120 @@
 use super::*;
 
-#[mlir::op("arith.subui_extended", format = "$lhs `,` $rhs attr-dict `:` type($diff) `,` type($borrow)", results(diff, borrow), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, Scalarizable, Tensorizable, Vectorizable), effects(), types("lhs" = Tp::Or(&[Tp::And(&[Tp::Int(None, Some(Sign::Signless)), Tp::Not(&Tp::Int(Some(0), None))]), Tp::Index, Tp::Elem(&Tp::Or(&[Tp::And(&[Tp::Int(None, Some(Sign::Signless)), Tp::Not(&Tp::Int(Some(0), None))]), Tp::Index]))]), "rhs" = Tp::Or(&[Tp::And(&[Tp::Int(None, Some(Sign::Signless)), Tp::Not(&Tp::Int(Some(0), None))]), Tp::Index, Tp::Elem(&Tp::Or(&[Tp::And(&[Tp::Int(None, Some(Sign::Signless)), Tp::Not(&Tp::Int(Some(0), None))]), Tp::Index]))]), "diff" = Tp::Or(&[Tp::And(&[Tp::Int(None, Some(Sign::Signless)), Tp::Not(&Tp::Int(Some(0), None))]), Tp::Index, Tp::Elem(&Tp::Or(&[Tp::And(&[Tp::Int(None, Some(Sign::Signless)), Tp::Not(&Tp::Int(Some(0), None))]), Tp::Index]))]), "borrow" = Tp::Or(&[Tp::Int(Some(1), Some(Sign::Signless)), Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless)))])), matches("all of {lhs, rhs, diff} have same type" = Same(What::Type, &["lhs", "rhs", "diff"])))]
+#[mlir::op(
+    "arith.subui_extended",
+    format = "$lhs `,` $rhs attr-dict `:` type($diff) `,` type($borrow)",
+    results(
+        diff,
+        borrow
+    ),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        Elementwise,
+        Scalarizable,
+        Tensorizable,
+        Vectorizable
+    ),
+    effects(),
+    types(
+        "lhs" = Tp::Or(&[
+            Tp::And(&[
+                Tp::Int(
+                    None,
+                    Some(Sign::Signless)
+                ),
+                Tp::Not(&Tp::Int(
+                    Some(0),
+                    None
+                ))
+            ]),
+            Tp::Index,
+            Tp::Elem(&Tp::Or(&[
+                Tp::And(&[
+                    Tp::Int(
+                        None,
+                        Some(Sign::Signless)
+                    ),
+                    Tp::Not(&Tp::Int(
+                        Some(0),
+                        None
+                    ))
+                ]),
+                Tp::Index
+            ]))
+        ]),
+        "rhs" = Tp::Or(&[
+            Tp::And(&[
+                Tp::Int(
+                    None,
+                    Some(Sign::Signless)
+                ),
+                Tp::Not(&Tp::Int(
+                    Some(0),
+                    None
+                ))
+            ]),
+            Tp::Index,
+            Tp::Elem(&Tp::Or(&[
+                Tp::And(&[
+                    Tp::Int(
+                        None,
+                        Some(Sign::Signless)
+                    ),
+                    Tp::Not(&Tp::Int(
+                        Some(0),
+                        None
+                    ))
+                ]),
+                Tp::Index
+            ]))
+        ]),
+        "diff" = Tp::Or(&[
+            Tp::And(&[
+                Tp::Int(
+                    None,
+                    Some(Sign::Signless)
+                ),
+                Tp::Not(&Tp::Int(
+                    Some(0),
+                    None
+                ))
+            ]),
+            Tp::Index,
+            Tp::Elem(&Tp::Or(&[
+                Tp::And(&[
+                    Tp::Int(
+                        None,
+                        Some(Sign::Signless)
+                    ),
+                    Tp::Not(&Tp::Int(
+                        Some(0),
+                        None
+                    ))
+                ]),
+                Tp::Index
+            ]))
+        ]),
+        "borrow" = Tp::Or(&[
+            Tp::Int(
+                Some(1),
+                Some(Sign::Signless)
+            ),
+            Tp::Elem(&Tp::Int(
+                Some(1),
+                Some(Sign::Signless)
+            ))
+        ])
+    ),
+    matches("all of {lhs, rhs, diff} have same type" = Same(
+        What::Type,
+        &[
+            "lhs",
+            "rhs",
+            "diff"
+        ]
+    ))
+)]
 pub struct SubUIExtended<'a> {
     #[slot(diff)]
     pub lhs: ValueId,

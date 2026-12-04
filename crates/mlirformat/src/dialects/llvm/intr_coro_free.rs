@@ -1,7 +1,15 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
 
-#[mlir::op("llvm.intr.coro.free", format = "$id `,` $handle attr-dict `:` functional-type($id $handle, $res)", results(res), types("id" = Tp::Token, "handle" = Tp::Dialect("llvm.ptr")))]
+#[mlir::op(
+    "llvm.intr.coro.free",
+    format = "$id `,` $handle attr-dict `:` functional-type($id $handle, $res)",
+    results(res),
+    types(
+        "id" = Tp::Token,
+        "handle" = Tp::Dialect("llvm.ptr")
+    )
+)]
 pub struct CoroFreeOp<'a> {
     #[slot(id_ty)]
     pub id: ValueId,

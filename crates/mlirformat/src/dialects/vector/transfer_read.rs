@@ -186,7 +186,39 @@ use super::*;
 /// ```
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("vector.transfer_read", results(vector), traits(AttrSizedOperandSegments, ConditionallySpeculatable), effects(custom), kinds(results = [K::Vector]), types("base" = Tp::And(&[Tp::Shaped, Tp::Elem(&Tp::Not(&Tp::Token))]), "indices" = Tp::Index, "padding" = Tp::Not(&Tp::Token), "mask" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless)))]), "vector" = Tp::And(&[Tp::Vector, Tp::Elem(&Tp::Not(&Tp::Token))])))]
+#[mlir::op(
+    "vector.transfer_read",
+    results(vector),
+    traits(
+        AttrSizedOperandSegments,
+        ConditionallySpeculatable
+    ),
+    effects(custom),
+    kinds(results = [K::Vector]),
+    types(
+        "base" = Tp::And(&[
+            Tp::Shaped,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "indices" = Tp::Index,
+        "padding" = Tp::Not(&Tp::Token),
+        "mask" = Tp::And(&[
+            Tp::Vector,
+            Tp::Rank(
+                Cmp::Ge,
+                1
+            ),
+            Tp::Elem(&Tp::Int(
+                Some(1),
+                Some(Sign::Signless)
+            ))
+        ]),
+        "vector" = Tp::And(&[
+            Tp::Vector,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ])
+    )
+)]
 pub struct TransferReadOp<'a> {
     #[slot(base_ty)]
     pub base: ValueId,

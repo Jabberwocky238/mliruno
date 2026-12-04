@@ -12,7 +12,75 @@ use super::*;
 ///   scaleBType = row0, fmtScaleB = e8 :
 ///   (vector<8xi32>, vector<8xi32>, vector<8xf32>, i32, i32) -> vector<8xf32>
 /// ```
-#[mlir::op("rocdl.wmma.scale.f32.32x16x128.f4", format = "$a `,` $b `,` $c `,` $scaleA `,` $scaleB `,` `modC` `=` $modC `,` `scaleAType` `=` $scaleAType `,` `fmtScaleA` `=` $fmtScaleA `,` `scaleBType` `=` $scaleBType `,` `fmtScaleB` `=` $fmtScaleB attr-dict `:` functional-type($a $b $c $scaleA $scaleB, $res)", results(res), ods("modC" = C::Dialect("rocdl.wmma_c_modifier"), "scaleAType" = C::Dialect("rocdl.wmma_matrix_scale"), "fmtScaleA" = C::Dialect("rocdl.wmma_matrix_scale_format"), "scaleBType" = C::Dialect("rocdl.wmma_matrix_scale"), "fmtScaleB" = C::Dialect("rocdl.wmma_matrix_scale_format"), "reuseA" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }, "reuseB" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Any, K::Any, K::Any, K::Integer, K::Integer]), types("a" = Tp::Or(&[Tp::Int(None, None), Tp::Elem(&Tp::Int(None, None))]), "b" = Tp::Or(&[Tp::Int(None, None), Tp::Elem(&Tp::Int(None, None))]), "c" = Tp::Or(&[Tp::Float(FloatKind::F32), Tp::Elem(&Tp::Float(FloatKind::F32))]), "scaleA" = Tp::Int(Some(32), Some(Sign::Signless)), "scaleB" = Tp::Int(Some(32), Some(Sign::Signless)), "res" = Tp::Or(&[Tp::Float(FloatKind::F32), Tp::Elem(&Tp::Float(FloatKind::F32))])))]
+#[mlir::op(
+    "rocdl.wmma.scale.f32.32x16x128.f4",
+    format = "$a `,` $b `,` $c `,` $scaleA `,` $scaleB `,` `modC` `=` $modC `,` `scaleAType` `=` $scaleAType `,` `fmtScaleA` `=` $fmtScaleA `,` `scaleBType` `=` $scaleBType `,` `fmtScaleB` `=` $fmtScaleB attr-dict `:` functional-type($a $b $c $scaleA $scaleB, $res)",
+    results(res),
+    ods(
+        "modC" = C::Dialect("rocdl.wmma_c_modifier"),
+        "scaleAType" = C::Dialect("rocdl.wmma_matrix_scale"),
+        "fmtScaleA" = C::Dialect("rocdl.wmma_matrix_scale_format"),
+        "scaleBType" = C::Dialect("rocdl.wmma_matrix_scale"),
+        "fmtScaleB" = C::Dialect("rocdl.wmma_matrix_scale_format"),
+        "reuseA" = C::Int {
+            width: 1,
+            sign: Sign::Signless,
+            min: None,
+            cases: None
+        },
+        "reuseB" = C::Int {
+            width: 1,
+            sign: Sign::Signless,
+            min: None,
+            cases: None
+        }
+    ),
+    kinds(operands = [
+        K::Any,
+        K::Any,
+        K::Any,
+        K::Integer,
+        K::Integer
+    ]),
+    types(
+        "a" = Tp::Or(&[
+            Tp::Int(
+                None,
+                None
+            ),
+            Tp::Elem(&Tp::Int(
+                None,
+                None
+            ))
+        ]),
+        "b" = Tp::Or(&[
+            Tp::Int(
+                None,
+                None
+            ),
+            Tp::Elem(&Tp::Int(
+                None,
+                None
+            ))
+        ]),
+        "c" = Tp::Or(&[
+            Tp::Float(FloatKind::F32),
+            Tp::Elem(&Tp::Float(FloatKind::F32))
+        ]),
+        "scaleA" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        ),
+        "scaleB" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        ),
+        "res" = Tp::Or(&[
+            Tp::Float(FloatKind::F32),
+            Tp::Elem(&Tp::Float(FloatKind::F32))
+        ])
+    )
+)]
 pub struct wmma_scale_f32_32x16x128_f4<'a> {
     #[slot(a_ty)]
     pub a: ValueId,

@@ -35,7 +35,16 @@ use super::*;
 ///
 /// rocdl.wait.asyncmark 1 // First group of loads completes after this
 /// ```
-#[mlir::op("rocdl.wait.asyncmark", format = "$count attr-dict", ods("count" = C::Int { width: 16, sign: Sign::Signless, min: None, cases: None }))]
+#[mlir::op(
+    "rocdl.wait.asyncmark",
+    format = "$count attr-dict",
+    ods("count" = C::Int {
+        width: 16,
+        sign: Sign::Signless,
+        min: None,
+        cases: None
+    })
+)]
 pub struct WaitAsyncmarkOp<'a> {
     #[attr(int = "i16")]
     pub count: Attribute<'a>,

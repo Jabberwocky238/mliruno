@@ -12,7 +12,15 @@ use super::*;
 ///
 /// This transform reads the target handle and modifies the payload. Note that
 /// this transform may silently remove payload ops from handles.
-#[mlir::op("transform.apply_dce", format = "`to` $target attr-dict `:` type($target)", traits(ReportTrackingListenerFailuresOpTrait, TransformEachOpTrait), effects(custom))]
+#[mlir::op(
+    "transform.apply_dce",
+    format = "`to` $target attr-dict `:` type($target)",
+    traits(
+        ReportTrackingListenerFailuresOpTrait,
+        TransformEachOpTrait
+    ),
+    effects(custom)
+)]
 pub struct ApplyDeadCodeEliminationOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

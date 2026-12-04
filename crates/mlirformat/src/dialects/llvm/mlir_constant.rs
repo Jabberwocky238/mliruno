@@ -50,7 +50,17 @@ use super::*;
 /// // Splat dense vector constant.
 /// %3 = llvm.mlir.constant(dense<1.0> : vector<4xf32>) : vector<4xf32>
 /// ```
-#[mlir::op("llvm.mlir.constant", format = "`(` $value `)` attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike), effects())]
+#[mlir::op(
+    "llvm.mlir.constant",
+    format = "`(` $value `)` attr-dict `:` type($res)",
+    results(res),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        ConstantLike
+    ),
+    effects()
+)]
 pub struct ConstantOp<'a> {
     pub value: Attribute<'a>,
     pub res: Type<'a>,

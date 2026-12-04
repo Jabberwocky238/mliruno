@@ -13,7 +13,36 @@ use super::*;
 /// // Atomic barrier arrive with return of old barrier state.
 /// %res = rocdl.ds.atomic.barrier.arrive.rtn.b64 %ptr, %val : !llvm.ptr<3>, i64 -> i64
 /// ```
-#[mlir::op("rocdl.ds.atomic.barrier.arrive.rtn.b64", format = "$barrierPtr `,` $val attr-dict `:` qualified(type($barrierPtr)) `,` type($val) `->` type($res)", results(res), effects(read(operand = 0), write(operand = 0)), kinds(operands = [K::Any, K::Integer], results = [K::Integer]), types("barrierPtr" = Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(3)]), "val" = Tp::Int(Some(64), Some(Sign::Signless)), "res" = Tp::Int(Some(64), Some(Sign::Signless))))]
+#[mlir::op(
+    "rocdl.ds.atomic.barrier.arrive.rtn.b64",
+    format = "$barrierPtr `,` $val attr-dict `:` qualified(type($barrierPtr)) `,` type($val) `->` type($res)",
+    results(res),
+    effects(
+        read(operand = 0),
+        write(operand = 0)
+    ),
+    kinds(
+        operands = [
+            K::Any,
+            K::Integer
+        ],
+        results = [K::Integer]
+    ),
+    types(
+        "barrierPtr" = Tp::And(&[
+            Tp::Dialect("llvm.ptr"),
+            Tp::AddressSpace(3)
+        ]),
+        "val" = Tp::Int(
+            Some(64),
+            Some(Sign::Signless)
+        ),
+        "res" = Tp::Int(
+            Some(64),
+            Some(Sign::Signless)
+        )
+    )
+)]
 pub struct DsAtomicBarrierArriveRtnOp<'a> {
     #[slot(barrier_ptr_ty, name = "barrierPtr")]
     pub barrier_ptr: ValueId,

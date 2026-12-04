@@ -22,7 +22,22 @@ use super::*;
 /// values that are not at least 2 make sense. It is not specified what happens
 /// when smaller values are used, but should still result in a loop nest that
 /// executes each logical iteration once.
-#[mlir::op("omp.tile", format = "custom<LoopTransformClis>($generatees, $applyees) oilist( `sizes` `(` $sizes `:` type($sizes) `)` ) attr-dict", traits(AttrSizedOperandSegments), types("generatees" = Tp::Dialect("omp.cli"), "applyees" = Tp::Dialect("omp.cli"), "sizes" = Tp::Or(&[Tp::Int(None, None), Tp::Index])))]
+#[mlir::op(
+    "omp.tile",
+    format = "custom<LoopTransformClis>($generatees, $applyees) oilist(`sizes` `(` $sizes `:` type($sizes) `)`) attr-dict",
+    traits(AttrSizedOperandSegments),
+    types(
+        "generatees" = Tp::Dialect("omp.cli"),
+        "applyees" = Tp::Dialect("omp.cli"),
+        "sizes" = Tp::Or(&[
+            Tp::Int(
+                None,
+                None
+            ),
+            Tp::Index
+        ])
+    )
+)]
 pub struct TileOp<'a> {
     #[slot(generatees_ty)]
     pub generatees: Vec<ValueId>,

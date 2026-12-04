@@ -144,7 +144,7 @@ pub use trunc::*;
         FPowIOp<'a>,
         FmaOp<'a>,
         SincosOp<'a>,
-        ClampFOp<'a>,
+        ClampFOp<'a>
     ]
 )]
 pub enum MathDialect<'a> {}

@@ -15,7 +15,25 @@ use super::*;
 /// ```mlir
 ///   nvgpu.mbarrier.try_wait.parity %barrier, %phaseParity, %ticks : !nvgpu.mbarrier.barrier<memorySpace = #gpu.address_space<workgroup>>
 /// ```
-#[mlir::op("nvgpu.mbarrier.try_wait.parity", format = "$barriers `[` $mbarId `]` `,` $phaseParity `,` $ticks attr-dict `:` type($barriers)", kinds(operands = [K::Any, K::Integer, K::Index, K::Index]), types("barriers" = Tp::Dialect("nvgpu.mbarrier.group"), "phaseParity" = Tp::Int(Some(1), Some(Sign::Signless)), "ticks" = Tp::Index, "mbarId" = Tp::Index))]
+#[mlir::op(
+    "nvgpu.mbarrier.try_wait.parity",
+    format = "$barriers `[` $mbarId `]` `,` $phaseParity `,` $ticks attr-dict `:` type($barriers)",
+    kinds(operands = [
+        K::Any,
+        K::Integer,
+        K::Index,
+        K::Index
+    ]),
+    types(
+        "barriers" = Tp::Dialect("nvgpu.mbarrier.group"),
+        "phaseParity" = Tp::Int(
+            Some(1),
+            Some(Sign::Signless)
+        ),
+        "ticks" = Tp::Index,
+        "mbarId" = Tp::Index
+    )
+)]
 pub struct MBarrierTryWaitParityOp<'a> {
     #[slot(barriers_ty)]
     pub barriers: ValueId,

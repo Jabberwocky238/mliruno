@@ -17,7 +17,14 @@ use super::*;
 ///  - The function with the given name does not exist in the module.
 ///  - The interchange arrays do not match the number of arguments/results.
 ///  - The interchange arrays contain out of bound indices.
-#[mlir::op("transform.func.replace_func_signature", format = "$function_name `args_interchange` `=` $args_interchange `results_interchange` `=` $results_interchange `at` $module attr-dict `:` functional-type($module, $transformed_module $transformed_function)", results(transformed_module, transformed_function))]
+#[mlir::op(
+    "transform.func.replace_func_signature",
+    format = "$function_name `args_interchange` `=` $args_interchange `results_interchange` `=` $results_interchange `at` $module attr-dict `:` functional-type($module, $transformed_module $transformed_function)",
+    results(
+        transformed_module,
+        transformed_function
+    )
+)]
 pub struct ReplaceFuncSignatureOp<'a> {
     #[slot(module_ty)]
     pub module: ValueId,

@@ -5,7 +5,19 @@ use mlircontext::OperationState;
 use super::_verify::Affine as Rules;
 
 #[doc = "`affine.apply #map(%i)[%n]`: the map applied to its operands."]
-#[mlir::op("affine.apply", custom, results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(results = [K::Index]), types("mapOperands" = Tp::Index), verifier)]
+#[mlir::op(
+    "affine.apply",
+    custom,
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    kinds(results = [K::Index]),
+    types("mapOperands" = Tp::Index),
+    verifier
+)]
 pub struct Apply<'a> {
     #[slot(operands_ty, name = "mapOperands")]
     pub map_operands: Vec<ValueId>,

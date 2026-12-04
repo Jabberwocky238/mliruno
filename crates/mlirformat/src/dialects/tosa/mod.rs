@@ -338,7 +338,7 @@ pub use r#yield::*;
         VariableReadOp<'a>,
         VariableWriteOp<'a>,
         WhileOp<'a>,
-        YieldOp<'a>,
+        YieldOp<'a>
     ],
     verifier
 )]

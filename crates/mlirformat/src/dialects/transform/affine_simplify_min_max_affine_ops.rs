@@ -19,7 +19,10 @@ use super::*;
 /// failed to converge.
 /// This transform silently fails if none of the operations were simplified.
 /// Otherwise, it succeeds.
-#[mlir::op("transform.affine.simplify_min_max_affine_ops", format = "$target attr-dict `:` type($target)")]
+#[mlir::op(
+    "transform.affine.simplify_min_max_affine_ops",
+    format = "$target attr-dict `:` type($target)"
+)]
 pub struct SimplifyMinMaxAffineOpsOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

@@ -243,7 +243,7 @@ pub use r#yield::*;
         WorkshareLoopWrapperOp<'a>,
         WorkshareOp<'a>,
         WsloopOp<'a>,
-        YieldOp<'a>,
+        YieldOp<'a>
     ]
 )]
 pub enum OmpDialect<'a> {}

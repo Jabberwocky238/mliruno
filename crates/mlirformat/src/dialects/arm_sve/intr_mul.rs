@@ -3,7 +3,15 @@ use super::*;
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("arm_sve.intr.mul", results(res), kinds(operands = [K::Vector, K::Vector, K::Vector]))]
+#[mlir::op(
+    "arm_sve.intr.mul",
+    results(res),
+    kinds(operands = [
+        K::Vector,
+        K::Vector,
+        K::Vector
+    ])
+)]
 pub struct ScalableMaskedMulIIntrOp<'a> {
     #[slot(operand0_ty)]
     pub operand0: ValueId,

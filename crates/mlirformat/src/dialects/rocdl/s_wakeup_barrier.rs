@@ -12,7 +12,14 @@ use super::*;
 /// // Wake up waves waiting on a named barrier.
 /// rocdl.s.wakeup.barrier %ptr : !llvm.ptr<3>
 /// ```
-#[mlir::op("rocdl.s.wakeup.barrier", format = "$ptr attr-dict `:` qualified(type($ptr))", types("ptr" = Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(3)])))]
+#[mlir::op(
+    "rocdl.s.wakeup.barrier",
+    format = "$ptr attr-dict `:` qualified(type($ptr))",
+    types("ptr" = Tp::And(&[
+        Tp::Dialect("llvm.ptr"),
+        Tp::AddressSpace(3)
+    ]))
+)]
 pub struct WakeupBarrierOp<'a> {
     #[slot(ptr_ty)]
     pub ptr: ValueId,

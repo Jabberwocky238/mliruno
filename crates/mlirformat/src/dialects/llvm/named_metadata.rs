@@ -33,7 +33,11 @@ use super::*;
 ///   >
 /// ]
 /// ```
-#[mlir::op("llvm.named_metadata", format = "$metadata_name $nodes attr-dict", ods("metadata_name" = C::Str))]
+#[mlir::op(
+    "llvm.named_metadata",
+    format = "$metadata_name $nodes attr-dict",
+    ods("metadata_name" = C::Str)
+)]
 pub struct NamedMetadataOp<'a> {
     pub metadata_name: Attribute<'a>,
     pub nodes: Attribute<'a>,

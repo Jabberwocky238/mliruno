@@ -2,7 +2,11 @@
 use super::*;
 
 /// `llvm.intr.vastart`: Initializes `arg_list` for subsequent variadic argument extractions.
-#[mlir::op("llvm.intr.vastart", format = "$arg_list attr-dict `:` qualified(type($arg_list))", types("arg_list" = Tp::Dialect("llvm.ptr")))]
+#[mlir::op(
+    "llvm.intr.vastart",
+    format = "$arg_list attr-dict `:` qualified(type($arg_list))",
+    types("arg_list" = Tp::Dialect("llvm.ptr"))
+)]
 pub struct VaStartOp<'a> {
     #[slot(arg_list_ty)]
     pub arg_list: ValueId,

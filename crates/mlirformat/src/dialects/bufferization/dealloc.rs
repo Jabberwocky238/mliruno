@@ -52,7 +52,30 @@ use super::*;
 /// cost in terms of memory space is `O(|memrefs|+|retained|)`. As a result, it
 /// is recommended to place it carefully in the IR such that most operands can
 /// be optimized away by running the `buffer-deallocation-simplification` pass.
-#[mlir::op("bufferization.dealloc", format = "(` ``(` $memrefs^ `:` type($memrefs) `)` `if` ` ` `(` $conditions `)` )? (`retain` ` ` `(` $retained^ `:` type($retained) `)` )? attr-dict", results(updated_conditions), traits(AttrSizedOperandSegments), types("memrefs" = Tp::And(&[Tp::BaseMemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), "conditions" = Tp::Int(Some(1), Some(Sign::Signless)), "retained" = Tp::And(&[Tp::BaseMemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), "updatedConditions" = Tp::Int(Some(1), Some(Sign::Signless))))]
+#[mlir::op(
+    "bufferization.dealloc",
+    format = "(` ``(` $memrefs^ `:` type($memrefs) `)` `if` ` ` `(` $conditions `)`)? (`retain` ` ` `(` $retained^ `:` type($retained) `)`)? attr-dict",
+    results(updated_conditions),
+    traits(AttrSizedOperandSegments),
+    types(
+        "memrefs" = Tp::And(&[
+            Tp::BaseMemRef,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "conditions" = Tp::Int(
+            Some(1),
+            Some(Sign::Signless)
+        ),
+        "retained" = Tp::And(&[
+            Tp::BaseMemRef,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "updatedConditions" = Tp::Int(
+            Some(1),
+            Some(Sign::Signless)
+        )
+    )
+)]
 pub struct DeallocOp<'a> {
     #[slot(memrefs_ty)]
     pub memrefs: Vec<ValueId>,

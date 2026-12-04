@@ -20,7 +20,19 @@ use alloc::format;
 ///  ...
 ///  dma_wait %tag[%index], %num_elements : memref<1 x i32, affine_map<(d0) -> (d0)>, 2>
 /// ```
-#[mlir::op("memref.dma_wait", format = "$tagMemRef `[` $tagIndices `]` `,` $numElements attr-dict `:` type($tagMemRef)", types("tagMemRef" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), "tagIndices" = Tp::Index, "numElements" = Tp::Index), verifier)]
+#[mlir::op(
+    "memref.dma_wait",
+    format = "$tagMemRef `[` $tagIndices `]` `,` $numElements attr-dict `:` type($tagMemRef)",
+    types(
+        "tagMemRef" = Tp::And(&[
+            Tp::MemRef,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "tagIndices" = Tp::Index,
+        "numElements" = Tp::Index
+    ),
+    verifier
+)]
 pub struct DmaWaitOp<'a> {
     #[slot(tag_mem_ref_ty, name = "tagMemRef")]
     pub tag_mem_ref: ValueId,

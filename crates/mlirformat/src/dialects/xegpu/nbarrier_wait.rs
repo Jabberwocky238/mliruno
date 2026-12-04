@@ -6,7 +6,11 @@ use super::*;
 /// NbarrierWaitOp signals the hardware which named barrier
 /// the current thread is waiting for, such that it can get notified when the
 /// named barrier is completed.
-#[mlir::op("xegpu.nbarrier_wait", format = "$nbarrier attr-dict `:` qualified(type($nbarrier))", types("nbarrier" = Tp::Dialect("xegpu.nbarrier")))]
+#[mlir::op(
+    "xegpu.nbarrier_wait",
+    format = "$nbarrier attr-dict `:` qualified(type($nbarrier))",
+    types("nbarrier" = Tp::Dialect("xegpu.nbarrier"))
+)]
 pub struct NbarrierWaitOp<'a> {
     #[slot(nbarrier_ty)]
     pub nbarrier: ValueId,

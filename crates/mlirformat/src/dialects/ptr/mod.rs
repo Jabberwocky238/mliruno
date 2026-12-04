@@ -66,7 +66,7 @@ pub use type_offset::*;
         ScatterOp<'a>,
         StoreOp<'a>,
         ToPtrOp<'a>,
-        TypeOffsetOp<'a>,
+        TypeOffsetOp<'a>
     ],
     verifier
 )]

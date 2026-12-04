@@ -6,7 +6,15 @@ use super::*;
 /// Store tensors of up to five dimensions from LDS to global memory.
 ///
 /// This operation was introduced in gfx1250.
-#[mlir::op("amdgpu.tensor_store_from_lds", format = "$desc attr-dict `:` qualified(type($desc))", effects(write(op), read(op)), types("desc" = Tp::Dialect("amdgpu.tdm_descriptor")))]
+#[mlir::op(
+    "amdgpu.tensor_store_from_lds",
+    format = "$desc attr-dict `:` qualified(type($desc))",
+    effects(
+        write(op),
+        read(op)
+    ),
+    types("desc" = Tp::Dialect("amdgpu.tdm_descriptor"))
+)]
 pub struct TensorStoreFromLDSOp<'a> {
     #[slot(desc_ty)]
     pub desc: ValueId,

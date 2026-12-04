@@ -18,7 +18,26 @@ use super::*;
 /// // Check for at least N operands.
 /// pdl_interp.check_operand_count of %op is at_least 2 -> ^matchDest, ^failureDest
 /// ```
-#[mlir::op("pdl_interp.check_operand_count", format = "`of` $inputOp `is` (`at_least` $compareAtLeast^)? $count attr-dict `->` $trueDest `,` $falseDest", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator), effects(), ods("count" = C::Int { width: 32, sign: Sign::Signless, min: Some(0), cases: None }, "compareAtLeast" = C::Unit), types("inputOp" = Tp::Dialect("pdl.operation")))]
+#[mlir::op(
+    "pdl_interp.check_operand_count",
+    format = "`of` $inputOp `is` (`at_least` $compareAtLeast^)? $count attr-dict `->` $trueDest `,` $falseDest",
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        IsTerminator
+    ),
+    effects(),
+    ods(
+        "count" = C::Int {
+            width: 32,
+            sign: Sign::Signless,
+            min: Some(0),
+            cases: None
+        },
+        "compareAtLeast" = C::Unit
+    ),
+    types("inputOp" = Tp::Dialect("pdl.operation"))
+)]
 pub struct CheckOperandCountOp<'a> {
     #[slot(input_op_ty, name = "inputOp")]
     pub input_op: ValueId,

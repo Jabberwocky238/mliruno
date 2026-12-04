@@ -1,7 +1,65 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
 
-#[mlir::op("rocdl.swmmac.f16.16x16x128.fp8.bf8", format = "$a `,` $b `,` $c `,` $index attr-dict `:` functional-type($a $b $c $index, $res)", results(res), ods("reuseA" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }, "reuseB" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Any, K::Any, K::Any, K::Integer]), types("a" = Tp::Or(&[Tp::Int(None, None), Tp::Elem(&Tp::Int(None, None))]), "b" = Tp::Or(&[Tp::Int(None, None), Tp::Elem(&Tp::Int(None, None))]), "c" = Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Elem(&Tp::Float(FloatKind::F16))]), "index" = Tp::Int(Some(32), Some(Sign::Signless)), "res" = Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Elem(&Tp::Float(FloatKind::F16))])))]
+#[mlir::op(
+    "rocdl.swmmac.f16.16x16x128.fp8.bf8",
+    format = "$a `,` $b `,` $c `,` $index attr-dict `:` functional-type($a $b $c $index, $res)",
+    results(res),
+    ods(
+        "reuseA" = C::Int {
+            width: 1,
+            sign: Sign::Signless,
+            min: None,
+            cases: None
+        },
+        "reuseB" = C::Int {
+            width: 1,
+            sign: Sign::Signless,
+            min: None,
+            cases: None
+        }
+    ),
+    kinds(operands = [
+        K::Any,
+        K::Any,
+        K::Any,
+        K::Integer
+    ]),
+    types(
+        "a" = Tp::Or(&[
+            Tp::Int(
+                None,
+                None
+            ),
+            Tp::Elem(&Tp::Int(
+                None,
+                None
+            ))
+        ]),
+        "b" = Tp::Or(&[
+            Tp::Int(
+                None,
+                None
+            ),
+            Tp::Elem(&Tp::Int(
+                None,
+                None
+            ))
+        ]),
+        "c" = Tp::Or(&[
+            Tp::Float(FloatKind::F16),
+            Tp::Elem(&Tp::Float(FloatKind::F16))
+        ]),
+        "index" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        ),
+        "res" = Tp::Or(&[
+            Tp::Float(FloatKind::F16),
+            Tp::Elem(&Tp::Float(FloatKind::F16))
+        ])
+    )
+)]
 pub struct swmmac_f16_16x16x128_fp8_bf8<'a> {
     #[slot(a_ty)]
     pub a: ValueId,

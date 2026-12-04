@@ -21,7 +21,70 @@ use super::*;
 /// %result = ptr.gather %ptrs, %mask, %passthrough alignment = 8 :
 ///   vector<4x!ptr.ptr<#ptr.generic_space>> -> vector<4xf32>
 /// ```
-#[mlir::op("ptr.gather", format = "$ptrs `,` $mask `,` $passthrough (`alignment` `=` $alignment^)? attr-dict `:` type($ptrs) `->` type($result)", results(result), effects(custom), types("ptrs" = Tp::And(&[Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Dialect("ptr.ptr"))]), "mask" = Tp::And(&[Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless)))]), "passthrough" = Tp::And(&[Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Not(&Tp::Token))]), "result" = Tp::And(&[Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Not(&Tp::Token))])), matches("result and mask must be compatible" = With("result", "mask", Xf::I1Shape), "all of {result, passthrough} have same type" = Same(What::Type, &["result", "passthrough"]), "all of {result, ptrs} have same shape" = Same(What::Shape, &["result", "ptrs"])))]
+#[mlir::op(
+    "ptr.gather",
+    format = "$ptrs `,` $mask `,` $passthrough (`alignment` `=` $alignment^)? attr-dict `:` type($ptrs) `->` type($result)",
+    results(result),
+    effects(custom),
+    types(
+        "ptrs" = Tp::And(&[
+            Tp::HasRank,
+            Tp::Rank(
+                Cmp::Eq,
+                1
+            ),
+            Tp::Elem(&Tp::Dialect("ptr.ptr"))
+        ]),
+        "mask" = Tp::And(&[
+            Tp::HasRank,
+            Tp::Rank(
+                Cmp::Eq,
+                1
+            ),
+            Tp::Elem(&Tp::Int(
+                Some(1),
+                Some(Sign::Signless)
+            ))
+        ]),
+        "passthrough" = Tp::And(&[
+            Tp::HasRank,
+            Tp::Rank(
+                Cmp::Eq,
+                1
+            ),
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "result" = Tp::And(&[
+            Tp::HasRank,
+            Tp::Rank(
+                Cmp::Eq,
+                1
+            ),
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ])
+    ),
+    matches(
+        "result and mask must be compatible" = With(
+            "result",
+            "mask",
+            Xf::I1Shape
+        ),
+        "all of {result, passthrough} have same type" = Same(
+            What::Type,
+            &[
+                "result",
+                "passthrough"
+            ]
+        ),
+        "all of {result, ptrs} have same shape" = Same(
+            What::Shape,
+            &[
+                "result",
+                "ptrs"
+            ]
+        )
+    )
+)]
 pub struct GatherOp<'a> {
     #[slot(ptrs_ty)]
     pub ptrs: ValueId,

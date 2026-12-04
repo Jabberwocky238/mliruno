@@ -12,7 +12,26 @@ use super::*;
 /// ```mlir
 /// %operand = pdl_interp.get_operand 1 of %op
 /// ```
-#[mlir::op("pdl_interp.get_operand", format = "$index `of` $inputOp attr-dict", results(value), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("index" = C::Int { width: 32, sign: Sign::Signless, min: Some(0), cases: None }), types("inputOp" = Tp::Dialect("pdl.operation"), "value" = Tp::Dialect("pdl.value")))]
+#[mlir::op(
+    "pdl_interp.get_operand",
+    format = "$index `of` $inputOp attr-dict",
+    results(value),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    ods("index" = C::Int {
+        width: 32,
+        sign: Sign::Signless,
+        min: Some(0),
+        cases: None
+    }),
+    types(
+        "inputOp" = Tp::Dialect("pdl.operation"),
+        "value" = Tp::Dialect("pdl.value")
+    )
+)]
 pub struct GetOperandOp<'a> {
     #[slot(input_op_ty, name = "inputOp")]
     pub input_op: ValueId,

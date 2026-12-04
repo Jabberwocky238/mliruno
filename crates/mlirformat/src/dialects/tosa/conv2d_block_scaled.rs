@@ -15,7 +15,154 @@ use alloc::format;
 /// result overflows.
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("tosa.conv2d_block_scaled", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects(), ods("block_size" = C::DialectCases("tosa.block_size", Pick::OneOf(&["BLOCK_SIZE_1", "BLOCK_SIZE_32"]))), kinds(operands = [K::Any, K::Any, K::Any, K::Any, K::Tensor, K::Any, K::Any, K::Any], results = [K::Tensor]), types("input_data" = Tp::Or(&[Tp::And(&[Tp::UnrankedTensor, Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F8E5M2), Tp::Float(FloatKind::F4E2M1FN), Tp::Float(FloatKind::F6E2M3FN), Tp::Float(FloatKind::F6E3M2FN), Tp::Dialect("tosa.mxint8")]))]), Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 4), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F8E5M2), Tp::Float(FloatKind::F4E2M1FN), Tp::Float(FloatKind::F6E2M3FN), Tp::Float(FloatKind::F6E3M2FN), Tp::Dialect("tosa.mxint8")]))])]), "input_scale" = Tp::Or(&[Tp::And(&[Tp::UnrankedTensor, Tp::Elem(&Tp::Float(FloatKind::F8E8M0FNU))]), Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 4), Tp::Elem(&Tp::Float(FloatKind::F8E8M0FNU))])]), "weight_data" = Tp::Or(&[Tp::And(&[Tp::UnrankedTensor, Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F8E5M2), Tp::Float(FloatKind::F4E2M1FN), Tp::Float(FloatKind::F6E2M3FN), Tp::Float(FloatKind::F6E3M2FN), Tp::Dialect("tosa.mxint8")]))]), Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 4), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F8E5M2), Tp::Float(FloatKind::F4E2M1FN), Tp::Float(FloatKind::F6E2M3FN), Tp::Float(FloatKind::F6E3M2FN), Tp::Dialect("tosa.mxint8")]))])]), "weight_scale" = Tp::Or(&[Tp::And(&[Tp::UnrankedTensor, Tp::Elem(&Tp::Float(FloatKind::F8E8M0FNU))]), Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 4), Tp::Elem(&Tp::Float(FloatKind::F8E8M0FNU))])]), "bias" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 1)])]), "output" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 4)])])), verifier)]
+#[mlir::op(
+    "tosa.conv2d_block_scaled",
+    results(output),
+    traits(
+        TosaOp,
+        TosaResolvableShapeOperands
+    ),
+    effects(),
+    ods("block_size" = C::DialectCases(
+        "tosa.block_size",
+        Pick::OneOf(&[
+            "BLOCK_SIZE_1",
+            "BLOCK_SIZE_32"
+        ])
+    )),
+    kinds(
+        operands = [
+            K::Any,
+            K::Any,
+            K::Any,
+            K::Any,
+            K::Tensor,
+            K::Any,
+            K::Any,
+            K::Any
+        ],
+        results = [K::Tensor]
+    ),
+    types(
+        "input_data" = Tp::Or(&[
+            Tp::And(&[
+                Tp::UnrankedTensor,
+                Tp::Elem(&Tp::Or(&[
+                    Tp::Float(FloatKind::F8E4M3FN),
+                    Tp::Float(FloatKind::F8E5M2),
+                    Tp::Float(FloatKind::F4E2M1FN),
+                    Tp::Float(FloatKind::F6E2M3FN),
+                    Tp::Float(FloatKind::F6E3M2FN),
+                    Tp::Dialect("tosa.mxint8")
+                ]))
+            ]),
+            Tp::And(&[
+                Tp::RankedTensor,
+                Tp::DimsNonZero,
+                Tp::HasRank,
+                Tp::Rank(
+                    Cmp::Eq,
+                    4
+                ),
+                Tp::Elem(&Tp::Or(&[
+                    Tp::Float(FloatKind::F8E4M3FN),
+                    Tp::Float(FloatKind::F8E5M2),
+                    Tp::Float(FloatKind::F4E2M1FN),
+                    Tp::Float(FloatKind::F6E2M3FN),
+                    Tp::Float(FloatKind::F6E3M2FN),
+                    Tp::Dialect("tosa.mxint8")
+                ]))
+            ])
+        ]),
+        "input_scale" = Tp::Or(&[
+            Tp::And(&[
+                Tp::UnrankedTensor,
+                Tp::Elem(&Tp::Float(FloatKind::F8E8M0FNU))
+            ]),
+            Tp::And(&[
+                Tp::RankedTensor,
+                Tp::DimsNonZero,
+                Tp::HasRank,
+                Tp::Rank(
+                    Cmp::Eq,
+                    4
+                ),
+                Tp::Elem(&Tp::Float(FloatKind::F8E8M0FNU))
+            ])
+        ]),
+        "weight_data" = Tp::Or(&[
+            Tp::And(&[
+                Tp::UnrankedTensor,
+                Tp::Elem(&Tp::Or(&[
+                    Tp::Float(FloatKind::F8E4M3FN),
+                    Tp::Float(FloatKind::F8E5M2),
+                    Tp::Float(FloatKind::F4E2M1FN),
+                    Tp::Float(FloatKind::F6E2M3FN),
+                    Tp::Float(FloatKind::F6E3M2FN),
+                    Tp::Dialect("tosa.mxint8")
+                ]))
+            ]),
+            Tp::And(&[
+                Tp::RankedTensor,
+                Tp::DimsNonZero,
+                Tp::HasRank,
+                Tp::Rank(
+                    Cmp::Eq,
+                    4
+                ),
+                Tp::Elem(&Tp::Or(&[
+                    Tp::Float(FloatKind::F8E4M3FN),
+                    Tp::Float(FloatKind::F8E5M2),
+                    Tp::Float(FloatKind::F4E2M1FN),
+                    Tp::Float(FloatKind::F6E2M3FN),
+                    Tp::Float(FloatKind::F6E3M2FN),
+                    Tp::Dialect("tosa.mxint8")
+                ]))
+            ])
+        ]),
+        "weight_scale" = Tp::Or(&[
+            Tp::And(&[
+                Tp::UnrankedTensor,
+                Tp::Elem(&Tp::Float(FloatKind::F8E8M0FNU))
+            ]),
+            Tp::And(&[
+                Tp::RankedTensor,
+                Tp::DimsNonZero,
+                Tp::HasRank,
+                Tp::Rank(
+                    Cmp::Eq,
+                    4
+                ),
+                Tp::Elem(&Tp::Float(FloatKind::F8E8M0FNU))
+            ])
+        ]),
+        "bias" = Tp::Or(&[
+            Tp::UnrankedTensor,
+            Tp::And(&[
+                Tp::RankedTensor,
+                Tp::DimsNonZero,
+                Tp::HasRank,
+                Tp::Rank(
+                    Cmp::Eq,
+                    1
+                )
+            ])
+        ]),
+        "output" = Tp::Or(&[
+            Tp::UnrankedTensor,
+            Tp::And(&[
+                Tp::RankedTensor,
+                Tp::DimsNonZero,
+                Tp::HasRank,
+                Tp::Rank(
+                    Cmp::Eq,
+                    4
+                )
+            ])
+        ])
+    ),
+    verifier
+)]
 pub struct Conv2DBlockScaledOp<'a> {
     #[slot(input_data_ty)]
     pub input_data: ValueId,

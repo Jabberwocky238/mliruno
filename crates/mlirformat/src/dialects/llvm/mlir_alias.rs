@@ -37,7 +37,40 @@ use super::*;
 /// ```
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("llvm.mlir.alias", traits(IsIsolatedFromAbove, SingleBlock, SingleBlockImplicitTerminator = ReturnOp), ods("alias_type" = C::Type(None), "sym_name" = C::Str, "dso_local" = C::Unit, "thread_local_" = C::Unit, "unnamed_addr" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: Some(&[0, 1, 2]) }, "visibility_" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: Some(&[0, 1, 2]) }))]
+#[mlir::op(
+    "llvm.mlir.alias",
+    traits(
+        IsIsolatedFromAbove,
+        SingleBlock,
+        SingleBlockImplicitTerminator = ReturnOp
+    ),
+    ods(
+        "alias_type" = C::Type(None),
+        "sym_name" = C::Str,
+        "dso_local" = C::Unit,
+        "thread_local_" = C::Unit,
+        "unnamed_addr" = C::Int {
+            width: 64,
+            sign: Sign::Signless,
+            min: None,
+            cases: Some(&[
+                0,
+                1,
+                2
+            ])
+        },
+        "visibility_" = C::Int {
+            width: 64,
+            sign: Sign::Signless,
+            min: None,
+            cases: Some(&[
+                0,
+                1,
+                2
+            ])
+        }
+    )
+)]
 pub struct AliasOp<'a> {
     pub alias_type: Attribute<'a>,
     pub sym_name: Attribute<'a>,

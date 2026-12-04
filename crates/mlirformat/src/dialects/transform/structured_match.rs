@@ -33,7 +33,11 @@ use super::*;
 ///
 /// This operation does not consume the target handle and produces new handles:
 /// it is a navigation op.
-#[mlir::op("transform.structured.match", format = "(`ops` `{` $ops^ `}`)? (`interface` `{` $interface^ `}`)? (`attributes` $op_attrs^)? (`filter_result_type` `=` $filter_result_type^)? (`filter_operand_types` `=` $filter_operand_types^)? `in` $target attr-dict `:` functional-type($target, $results)", results(results))]
+#[mlir::op(
+    "transform.structured.match",
+    format = "(`ops` `{` $ops^ `}`)? (`interface` `{` $interface^ `}`)? (`attributes` $op_attrs^)? (`filter_result_type` `=` $filter_result_type^)? (`filter_operand_types` `=` $filter_operand_types^)? `in` $target attr-dict `:` functional-type($target, $results)",
+    results(results)
+)]
 pub struct MatchOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

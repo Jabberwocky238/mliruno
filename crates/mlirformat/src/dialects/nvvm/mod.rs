@@ -660,7 +660,7 @@ pub use wmma_store::*;
         WgmmaFenceAlignedOp<'a>,
         WgmmaGroupSyncAlignedOp<'a>,
         WgmmaMmaAsyncOp<'a>,
-        WgmmaWaitGroupSyncOp<'a>,
+        WgmmaWaitGroupSyncOp<'a>
     ]
 )]
 pub enum NvvmDialect<'a> {}

@@ -16,7 +16,79 @@ use super::*;
 /// ```mlir
 /// %x = memref.atomic_rmw "addf" %value, %I[%i] : (f32, memref<10xf32>) -> f32
 /// ```
-#[mlir::op("memref.atomic_rmw", format = "$kind $value `,` $memref `[` $indices `]` attr-dict `:` `(` type($value) `,` type($memref) `)` `->` type($result)", results(result), effects(read(operand = 2), write(operand = 2)), ods("kind" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: Some(&[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]) }), types("value" = Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::AnyFloat]), "memref" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::AnyFloat]))]), "indices" = Tp::Index, "result" = Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::AnyFloat])), matches("all of {value, result} have same type" = Same(What::Type, &["value", "result"]), "value type matches element type of memref" = With("memref", "value", Xf::Elem)))]
+#[mlir::op(
+    "memref.atomic_rmw",
+    format = "$kind $value `,` $memref `[` $indices `]` attr-dict `:` `(` type($value) `,` type($memref) `)` `->` type($result)",
+    results(result),
+    effects(
+        read(operand = 2),
+        write(operand = 2)
+    ),
+    ods("kind" = C::Int {
+        width: 64,
+        sign: Sign::Signless,
+        min: None,
+        cases: Some(&[
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15
+        ])
+    }),
+    types(
+        "value" = Tp::Or(&[
+            Tp::Int(
+                None,
+                Some(Sign::Signless)
+            ),
+            Tp::AnyFloat
+        ]),
+        "memref" = Tp::And(&[
+            Tp::MemRef,
+            Tp::Elem(&Tp::Or(&[
+                Tp::Int(
+                    None,
+                    Some(Sign::Signless)
+                ),
+                Tp::AnyFloat
+            ]))
+        ]),
+        "indices" = Tp::Index,
+        "result" = Tp::Or(&[
+            Tp::Int(
+                None,
+                Some(Sign::Signless)
+            ),
+            Tp::AnyFloat
+        ])
+    ),
+    matches(
+        "all of {value, result} have same type" = Same(
+            What::Type,
+            &[
+                "value",
+                "result"
+            ]
+        ),
+        "value type matches element type of memref" = With(
+            "memref",
+            "value",
+            Xf::Elem
+        )
+    )
+)]
 pub struct AtomicRMWOp<'a> {
     #[slot(result)]
     pub value: ValueId,

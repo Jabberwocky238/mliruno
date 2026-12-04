@@ -31,7 +31,44 @@ use super::*;
 ///   1: ^bb3(%c : i32)
 /// ]
 /// ```
-#[mlir::op("spirv.Switch", format = "$selector `:` type($selector) `,` `[` `\\n` custom<SwitchOpCases>(ref(type($selector)),$defaultTarget, $defaultOperands, type($defaultOperands), $literals, $targets, $targetOperands, type($targetOperands)) `]` attr-dict", traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable, IsTerminator), effects(), ods("case_operand_segments" = C::DenseArray { elem: Elem::Int(32), order: None, min: None }), types("selector" = Tp::Or(&[Tp::Int(Some(8), None), Tp::Int(Some(16), None), Tp::Int(Some(32), None), Tp::Int(Some(64), None)]), "defaultOperands" = Tp::Not(&Tp::Token), "targetOperands" = Tp::Not(&Tp::Token)))]
+#[mlir::op(
+    "spirv.Switch",
+    format = "$selector `:` type($selector) `,` `[` `\\n` custom<SwitchOpCases>(ref(type($selector)),$defaultTarget, $defaultOperands, type($defaultOperands), $literals, $targets, $targetOperands, type($targetOperands)) `]` attr-dict",
+    traits(
+        AlwaysSpeculatableImplTrait,
+        AttrSizedOperandSegments,
+        ConditionallySpeculatable,
+        IsTerminator
+    ),
+    effects(),
+    ods("case_operand_segments" = C::DenseArray {
+        elem: Elem::Int(32),
+        order: None,
+        min: None
+    }),
+    types(
+        "selector" = Tp::Or(&[
+            Tp::Int(
+                Some(8),
+                None
+            ),
+            Tp::Int(
+                Some(16),
+                None
+            ),
+            Tp::Int(
+                Some(32),
+                None
+            ),
+            Tp::Int(
+                Some(64),
+                None
+            )
+        ]),
+        "defaultOperands" = Tp::Not(&Tp::Token),
+        "targetOperands" = Tp::Not(&Tp::Token)
+    )
+)]
 pub struct SwitchOp<'a> {
     #[slot(selector_ty)]
     pub selector: ValueId,

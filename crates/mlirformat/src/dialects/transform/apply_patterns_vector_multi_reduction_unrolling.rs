@@ -13,7 +13,10 @@ use super::*;
 /// * `OneDimMultiReductionToReduction`
 /// * `TwoDimMultiReductionToReduction` (innerreduction)
 /// * `TwoDimMultiReductionToElementWise` (innerparallel)
-#[mlir::op("transform.apply_patterns.vector.multi_reduction_unrolling", format = "(`lowering_strategy` `=` $lowering_strategy^)? attr-dict")]
+#[mlir::op(
+    "transform.apply_patterns.vector.multi_reduction_unrolling",
+    format = "(`lowering_strategy` `=` $lowering_strategy^)? attr-dict"
+)]
 pub struct ApplyMultiReductionUnrollingPatternsOp<'a> {
     #[attr(int = "i32", default = "0")]
     pub lowering_strategy: Option<VectorMultiReductionLowering>,

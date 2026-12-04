@@ -7,7 +7,24 @@ use super::*;
 /// inverse, `index_to_size`, facilitate index conversion between the standard
 /// and the shape dialect. The behavior is undefined for unknown and invalid
 /// arguments.
-#[mlir::op("shape.size_to_index", format = "$arg attr-dict `:` type($arg)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(results = [K::Index]), types("arg" = Tp::Or(&[Tp::Dialect("shape.size"), Tp::Index]), "result" = Tp::Index))]
+#[mlir::op(
+    "shape.size_to_index",
+    format = "$arg attr-dict `:` type($arg)",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    kinds(results = [K::Index]),
+    types(
+        "arg" = Tp::Or(&[
+            Tp::Dialect("shape.size"),
+            Tp::Index
+        ]),
+        "result" = Tp::Index
+    )
+)]
 pub struct SizeToIndexOp<'a> {
     #[slot(arg_ty)]
     pub arg: ValueId,

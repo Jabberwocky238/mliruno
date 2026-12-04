@@ -9,7 +9,16 @@ use super::*;
 /// // Wait on barrier with id -1 (all barriers).
 /// rocdl.s.barrier.wait id = -1
 /// ```
-#[mlir::op("rocdl.s.barrier.wait", format = "`id` `=` $id attr-dict", ods("id" = C::Int { width: 16, sign: Sign::Signless, min: None, cases: None }))]
+#[mlir::op(
+    "rocdl.s.barrier.wait",
+    format = "`id` `=` $id attr-dict",
+    ods("id" = C::Int {
+        width: 16,
+        sign: Sign::Signless,
+        min: None,
+        cases: None
+    })
+)]
 pub struct BarrierWaitOp<'a> {
     #[attr(int = "i16")]
     pub id: Attribute<'a>,

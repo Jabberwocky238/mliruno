@@ -12,7 +12,48 @@ use super::*;
 /// sub-registers, and so the conversion intrinsics (which are currently the
 /// only way to work with 8-bit float types) take packed vectors of 4 8-bit
 /// values.
-#[mlir::op("amdgpu.packed_trunc_2xfp8", format = "attr-dict $sourceA `,` ($sourceB^):(`undef`)? `into` ($existing^):(`undef`)? `[` `word` $wordIndex `]` `:` type($sourceA) `to` type($res) (`into` type($existing)^)?", results(res), traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable), effects(), kinds(results = [K::Vector]), types("sourceA" = Tp::Float(FloatKind::F32), "sourceB" = Tp::Float(FloatKind::F32), "existing" = Tp::And(&[Tp::FixedVector, Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F8E4M3FNUZ), Tp::Float(FloatKind::F8E5M2FNUZ), Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F8E5M2)])), Tp::NumElements(Cmp::Eq, 4)]), "res" = Tp::And(&[Tp::FixedVector, Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F8E4M3FNUZ), Tp::Float(FloatKind::F8E5M2FNUZ), Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F8E5M2)])), Tp::NumElements(Cmp::Eq, 4)])))]
+#[mlir::op(
+    "amdgpu.packed_trunc_2xfp8",
+    format = "attr-dict $sourceA `,` ($sourceB^):(`undef`)? `into` ($existing^):(`undef`)? `[` `word` $wordIndex `]` `:` type($sourceA) `to` type($res) (`into` type($existing)^)?",
+    results(res),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        AttrSizedOperandSegments,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    kinds(results = [K::Vector]),
+    types(
+        "sourceA" = Tp::Float(FloatKind::F32),
+        "sourceB" = Tp::Float(FloatKind::F32),
+        "existing" = Tp::And(&[
+            Tp::FixedVector,
+            Tp::Elem(&Tp::Or(&[
+                Tp::Float(FloatKind::F8E4M3FNUZ),
+                Tp::Float(FloatKind::F8E5M2FNUZ),
+                Tp::Float(FloatKind::F8E4M3FN),
+                Tp::Float(FloatKind::F8E5M2)
+            ])),
+            Tp::NumElements(
+                Cmp::Eq,
+                4
+            )
+        ]),
+        "res" = Tp::And(&[
+            Tp::FixedVector,
+            Tp::Elem(&Tp::Or(&[
+                Tp::Float(FloatKind::F8E4M3FNUZ),
+                Tp::Float(FloatKind::F8E5M2FNUZ),
+                Tp::Float(FloatKind::F8E4M3FN),
+                Tp::Float(FloatKind::F8E5M2)
+            ])),
+            Tp::NumElements(
+                Cmp::Eq,
+                4
+            )
+        ])
+    )
+)]
 pub struct PackedTrunc2xFp8Op<'a> {
     #[slot(source_a_ty, name = "sourceA")]
     pub source_a: ValueId,

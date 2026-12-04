@@ -5,7 +5,15 @@ use mlircontext::OperationState;
 
 /// `smt.bv.repeat 3 times %x : !smt.bv<w>` (SMTOps.cpp): the result `!smt.bv<3 w>`, the count
 /// its width over the input's
-#[mlir::op("smt.bv.repeat", custom, results(result), types("input" = Tp::Dialect("smt.bv"), "result" = Tp::Dialect("smt.bv")))]
+#[mlir::op(
+    "smt.bv.repeat",
+    custom,
+    results(result),
+    types(
+        "input" = Tp::Dialect("smt.bv"),
+        "result" = Tp::Dialect("smt.bv")
+    )
+)]
 pub struct RepeatOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

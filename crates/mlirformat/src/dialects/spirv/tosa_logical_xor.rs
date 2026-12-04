@@ -14,7 +14,144 @@ use super::*;
 /// ```mlir
 /// %0 = spirv.Tosa.LogicalXor %input1, %input2 : !spirv.arm.tensor<11x4x9x12xi1>, !spirv.arm.tensor<11x4x9x1xi1> -> !spirv.arm.tensor<11x4x9x12xi1>
 /// ```
-#[mlir::op("spirv.Tosa.LogicalXor", format = "$input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("input1" = Tp::And(&[Tp::Dialect("spirv.arm.tensor"), Tp::HasRank, Tp::Or(&[Tp::Rank(Cmp::Eq, 1), Tp::Rank(Cmp::Eq, 2), Tp::Rank(Cmp::Eq, 3), Tp::Rank(Cmp::Eq, 4), Tp::Rank(Cmp::Eq, 5), Tp::Rank(Cmp::Eq, 6)]), Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless)))]), "input2" = Tp::And(&[Tp::Dialect("spirv.arm.tensor"), Tp::HasRank, Tp::Or(&[Tp::Rank(Cmp::Eq, 1), Tp::Rank(Cmp::Eq, 2), Tp::Rank(Cmp::Eq, 3), Tp::Rank(Cmp::Eq, 4), Tp::Rank(Cmp::Eq, 5), Tp::Rank(Cmp::Eq, 6)]), Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless)))]), "output" = Tp::And(&[Tp::Dialect("spirv.arm.tensor"), Tp::HasRank, Tp::Or(&[Tp::Rank(Cmp::Eq, 1), Tp::Rank(Cmp::Eq, 2), Tp::Rank(Cmp::Eq, 3), Tp::Rank(Cmp::Eq, 4), Tp::Rank(Cmp::Eq, 5), Tp::Rank(Cmp::Eq, 6)]), Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless)))])), matches("all of {input1, output} have same element type" = Same(What::Elem, &["input1", "output"]), "all of {input1, input2} have same element type" = Same(What::Elem, &["input1", "input2"]), "all of {input1, input2, output} have same rank" = Same(What::Rank, &["input1", "input2", "output"])))]
+#[mlir::op(
+    "spirv.Tosa.LogicalXor",
+    format = "$input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))",
+    results(output),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    types(
+        "input1" = Tp::And(&[
+            Tp::Dialect("spirv.arm.tensor"),
+            Tp::HasRank,
+            Tp::Or(&[
+                Tp::Rank(
+                    Cmp::Eq,
+                    1
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    2
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    3
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    4
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    5
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    6
+                )
+            ]),
+            Tp::Elem(&Tp::Int(
+                Some(1),
+                Some(Sign::Signless)
+            ))
+        ]),
+        "input2" = Tp::And(&[
+            Tp::Dialect("spirv.arm.tensor"),
+            Tp::HasRank,
+            Tp::Or(&[
+                Tp::Rank(
+                    Cmp::Eq,
+                    1
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    2
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    3
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    4
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    5
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    6
+                )
+            ]),
+            Tp::Elem(&Tp::Int(
+                Some(1),
+                Some(Sign::Signless)
+            ))
+        ]),
+        "output" = Tp::And(&[
+            Tp::Dialect("spirv.arm.tensor"),
+            Tp::HasRank,
+            Tp::Or(&[
+                Tp::Rank(
+                    Cmp::Eq,
+                    1
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    2
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    3
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    4
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    5
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    6
+                )
+            ]),
+            Tp::Elem(&Tp::Int(
+                Some(1),
+                Some(Sign::Signless)
+            ))
+        ])
+    ),
+    matches(
+        "all of {input1, output} have same element type" = Same(
+            What::Elem,
+            &[
+                "input1",
+                "output"
+            ]
+        ),
+        "all of {input1, input2} have same element type" = Same(
+            What::Elem,
+            &[
+                "input1",
+                "input2"
+            ]
+        ),
+        "all of {input1, input2, output} have same rank" = Same(
+            What::Rank,
+            &[
+                "input1",
+                "input2",
+                "output"
+            ]
+        )
+    )
+)]
 pub struct TosaLogicalXorOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,

@@ -39,7 +39,7 @@ pub use r#return::*;
         Return<'a>,
         Call<'a>,
         Constant<'a>,
-        CallIndirect<'a>,
+        CallIndirect<'a>
     ]
 )]
 pub enum FuncDialect<'a> {}

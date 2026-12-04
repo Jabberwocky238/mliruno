@@ -5,7 +5,17 @@ use super::*;
 ///
 /// Converts a privatization handle (`acc.private_type<T>`) to a pointer-like
 /// view of the underlying private storage.
-#[mlir::op("acc.unwrap_private", format = "$handle attr-dict `:` qualified(type($handle)) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("handle" = Tp::Dialect("acc.private_type")))]
+#[mlir::op(
+    "acc.unwrap_private",
+    format = "$handle attr-dict `:` qualified(type($handle)) `to` type($result)",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    types("handle" = Tp::Dialect("acc.private_type"))
+)]
 pub struct UnwrapPrivateOp<'a> {
     #[slot(handle_ty)]
     pub handle: ValueId,

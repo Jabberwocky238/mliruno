@@ -10,7 +10,16 @@ use super::*;
 ///   is that a workgroup is partitioned into N subgroups of threads (N <= 32),
 ///   and each subgroup coordinating their work with a separate barrier with id
 ///   range from 0 to N respectively.
-#[mlir::op("xegpu.alloc_nbarrier", format = "$nbarrier_num attr-dict", ods("nbarrier_num" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }))]
+#[mlir::op(
+    "xegpu.alloc_nbarrier",
+    format = "$nbarrier_num attr-dict",
+    ods("nbarrier_num" = C::Int {
+        width: 64,
+        sign: Sign::Signless,
+        min: None,
+        cases: None
+    })
+)]
 pub struct AllocNbarrierOp<'a> {
     #[attr(int = "i64")]
     pub nbarrier_num: Attribute<'a>,

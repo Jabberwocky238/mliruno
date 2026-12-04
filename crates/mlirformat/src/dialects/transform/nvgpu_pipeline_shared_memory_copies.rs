@@ -33,7 +33,11 @@ use super::*;
 /// TODO: the shared memory part and behavior specific to NVGPU should be
 /// made orthogonal to pipelining so that `transform.loop.pipeline` becomes
 /// usable here.
-#[mlir::op("transform.nvgpu.pipeline_shared_memory_copies", format = "`failures` `(` $failure_propagation_mode `)` $for_op attr-dict `:` functional-type($for_op, $result)", results(result))]
+#[mlir::op(
+    "transform.nvgpu.pipeline_shared_memory_copies",
+    format = "`failures` `(` $failure_propagation_mode `)` $for_op attr-dict `:` functional-type($for_op, $result)",
+    results(result)
+)]
 pub struct PipelineSharedMemoryCopiesOp<'a> {
     #[slot(for_op_ty)]
     pub for_op: ValueId,

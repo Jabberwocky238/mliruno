@@ -11,7 +11,31 @@ use super::*;
 /// // Sets `%d`, to the value of `%c`
 /// wasmssa.local_set %d :  ref to i32 to %c : i32
 /// ```
-#[mlir::op("wasmssa.local_set", format = "$localVar `:` type($localVar) `to` $value `:` type($value) attr-dict", types("localVar" = Tp::Dialect("wasmssa.local"), "value" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless)), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64), Tp::Int(Some(128), Some(Sign::Signless)), Tp::Dialect("wasmssa.funcref"), Tp::Dialect("wasmssa.externref")])))]
+#[mlir::op(
+    "wasmssa.local_set",
+    format = "$localVar `:` type($localVar) `to` $value `:` type($value) attr-dict",
+    types(
+        "localVar" = Tp::Dialect("wasmssa.local"),
+        "value" = Tp::Or(&[
+            Tp::Int(
+                Some(32),
+                Some(Sign::Signless)
+            ),
+            Tp::Int(
+                Some(64),
+                Some(Sign::Signless)
+            ),
+            Tp::Float(FloatKind::F32),
+            Tp::Float(FloatKind::F64),
+            Tp::Int(
+                Some(128),
+                Some(Sign::Signless)
+            ),
+            Tp::Dialect("wasmssa.funcref"),
+            Tp::Dialect("wasmssa.externref")
+        ])
+    )
+)]
 pub struct LocalSetOp<'a> {
     #[slot(local_var_ty, name = "localVar")]
     pub local_var: ValueId,

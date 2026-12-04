@@ -20,7 +20,10 @@ use super::*;
 /// ```
 ///
 /// Available on gfx9 and later.
-#[mlir::op("rocdl.asyncmark", format = "attr-dict")]
+#[mlir::op(
+    "rocdl.asyncmark",
+    format = "attr-dict"
+)]
 pub struct AsyncmarkOp<'a> {
 }
 

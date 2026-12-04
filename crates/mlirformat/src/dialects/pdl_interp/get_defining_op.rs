@@ -13,7 +13,23 @@ use super::*;
 /// ```mlir
 /// %op = pdl_interp.get_defining_op of %value : !pdl.value
 /// ```
-#[mlir::op("pdl_interp.get_defining_op", format = "`of` $value `:` type($value) attr-dict", results(input_op), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("value" = Tp::Or(&[Tp::Dialect("pdl.value"), Tp::Dialect("pdl.range")]), "inputOp" = Tp::Dialect("pdl.operation")))]
+#[mlir::op(
+    "pdl_interp.get_defining_op",
+    format = "`of` $value `:` type($value) attr-dict",
+    results(input_op),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    types(
+        "value" = Tp::Or(&[
+            Tp::Dialect("pdl.value"),
+            Tp::Dialect("pdl.range")
+        ]),
+        "inputOp" = Tp::Dialect("pdl.operation")
+    )
+)]
 pub struct GetDefiningOpOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,

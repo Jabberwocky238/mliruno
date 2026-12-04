@@ -17,7 +17,29 @@ use super::*;
 /// takes priority over bounds inferrable from context.
 ///
 /// There is an implicit upper bound of `kMaxDim` (currently uint32_t::max).
-#[mlir::op("gpu.block_id", asm_names = index_names, format = "$dimension (`upper_bound` $upper_bound^)? attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("dimension" = C::DialectCases("gpu.dim", Pick::OneOf(&["x", "y", "z"])), "upper_bound" = C::Index), kinds(results = [K::Index]))]
+#[mlir::op(
+    "gpu.block_id",
+    asm_names = index_names,
+    format = "$dimension (`upper_bound` $upper_bound^)? attr-dict",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    ods(
+        "dimension" = C::DialectCases(
+            "gpu.dim",
+            Pick::OneOf(&[
+                "x",
+                "y",
+                "z"
+            ])
+        ),
+        "upper_bound" = C::Index
+    ),
+    kinds(results = [K::Index])
+)]
 pub struct BlockIdOp<'a> {
     #[attr(dialect = "gpu<dim")]
     pub dimension: Attribute<'a>,

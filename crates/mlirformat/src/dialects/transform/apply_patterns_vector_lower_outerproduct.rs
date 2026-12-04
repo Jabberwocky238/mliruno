@@ -7,7 +7,10 @@ use super::*;
 ///
 /// This is usually a late step that is run after bufferization as part of the
 /// process of lowering to e.g. LLVM or NVVM.
-#[mlir::op("transform.apply_patterns.vector.lower_outerproduct", format = "attr-dict")]
+#[mlir::op(
+    "transform.apply_patterns.vector.lower_outerproduct",
+    format = "attr-dict"
+)]
 pub struct ApplyLowerOuterProductPatternsOp<'a> {
 }
 

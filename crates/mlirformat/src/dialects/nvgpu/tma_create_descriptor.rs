@@ -13,7 +13,19 @@ use super::*;
 ///
 /// For more information see below:
 /// https://docs.nvidia.com/cuda/cuda-driver-api/group__CUDA__TENSOR__MEMORY.html
-#[mlir::op("nvgpu.tma.create.descriptor", format = "$tensor `box` `[` $boxDimensions `]` attr-dict `:` type($tensor) `->` type($tensorMap)", results(tensor_map), types("tensor" = Tp::And(&[Tp::UnrankedMemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), "boxDimensions" = Tp::Index, "tensorMap" = Tp::Dialect("nvgpu.tensormap.descriptor")))]
+#[mlir::op(
+    "nvgpu.tma.create.descriptor",
+    format = "$tensor `box` `[` $boxDimensions `]` attr-dict `:` type($tensor) `->` type($tensorMap)",
+    results(tensor_map),
+    types(
+        "tensor" = Tp::And(&[
+            Tp::UnrankedMemRef,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "boxDimensions" = Tp::Index,
+        "tensorMap" = Tp::Dialect("nvgpu.tensormap.descriptor")
+    )
+)]
 pub struct TmaCreateDescriptorOp<'a> {
     #[slot(tensor_ty)]
     pub tensor: ValueId,

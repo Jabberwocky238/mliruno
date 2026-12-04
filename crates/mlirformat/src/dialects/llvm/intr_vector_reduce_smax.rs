@@ -3,7 +3,21 @@ use super::*;
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vector.reduce.smax", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultElementType), effects(), kinds(operands = [K::Vector]), types("in" = Tp::Elem(&Tp::Int(None, Some(Sign::Signless)))))]
+#[mlir::op(
+    "llvm.intr.vector.reduce.smax",
+    results(res),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        SameOperandsAndResultElementType
+    ),
+    effects(),
+    kinds(operands = [K::Vector]),
+    types("in" = Tp::Elem(&Tp::Int(
+        None,
+        Some(Sign::Signless)
+    )))
+)]
 pub struct vector_reduce_smax<'a> {
     #[slot(in_ty, name = "in")]
     pub in_: ValueId,

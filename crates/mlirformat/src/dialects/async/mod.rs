@@ -115,7 +115,7 @@ pub use r#yield::*;
         RuntimeSetAvailableOp<'a>,
         RuntimeSetErrorOp<'a>,
         RuntimeStoreOp<'a>,
-        YieldOp<'a>,
+        YieldOp<'a>
     ]
 )]
 pub enum AsyncDialect<'a> {}

@@ -192,7 +192,7 @@ pub use r#yield::*;
         SetLogicOp<'a>,
         SolverOp<'a>,
         XOrOp<'a>,
-        YieldOp<'a>,
+        YieldOp<'a>
     ]
 )]
 pub enum SmtDialect<'a> {}

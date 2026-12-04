@@ -5,7 +5,15 @@ use super::*;
 ///
 /// The `async.runtime.create` operation creates an async dialect token or
 /// value. Tokens and values are created in the non-ready state.
-#[mlir::op("async.runtime.create", format = "attr-dict `:` type($result)", results(result), types("result" = Tp::Or(&[Tp::Dialect("async.value"), Tp::Dialect("async.token")])))]
+#[mlir::op(
+    "async.runtime.create",
+    format = "attr-dict `:` type($result)",
+    results(result),
+    types("result" = Tp::Or(&[
+        Tp::Dialect("async.value"),
+        Tp::Dialect("async.token")
+    ]))
+)]
 pub struct RuntimeCreateOp<'a> {
     pub result: Type<'a>,
 }

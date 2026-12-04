@@ -3,7 +3,21 @@ use super::*;
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.is.fpclass", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("bit" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }))]
+#[mlir::op(
+    "llvm.intr.is.fpclass",
+    results(res),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    ods("bit" = C::Int {
+        width: 32,
+        sign: Sign::Signless,
+        min: None,
+        cases: None
+    })
+)]
 pub struct IsFPClass<'a> {
     #[slot(in_ty, name = "in")]
     pub in_: ValueId,

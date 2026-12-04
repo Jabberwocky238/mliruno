@@ -33,7 +33,49 @@ use super::*;
 /// %dst = tensor.reshape %src(%shape)
 ///          : (tensor<*xf32>, tensor<?xi32>) -> tensor<*xf32>
 /// ```
-#[mlir::op("tensor.reshape", asm_name = "reshape", format = "$source `(` $shape `)` attr-dict `:` functional-type($source $shape, $result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Tensor, K::Tensor], results = [K::Tensor]), types("source" = Tp::And(&[Tp::Tensor, Tp::Elem(&Tp::Not(&Tp::Token))]), "shape" = Tp::And(&[Tp::RankedTensor, Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::Index]))]), "result" = Tp::And(&[Tp::Tensor, Tp::Elem(&Tp::Not(&Tp::Token))])))]
+#[mlir::op(
+    "tensor.reshape",
+    asm_name = "reshape",
+    format = "$source `(` $shape `)` attr-dict `:` functional-type($source $shape, $result)",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    kinds(
+        operands = [
+            K::Tensor,
+            K::Tensor
+        ],
+        results = [K::Tensor]
+    ),
+    types(
+        "source" = Tp::And(&[
+            Tp::Tensor,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "shape" = Tp::And(&[
+            Tp::RankedTensor,
+            Tp::HasRank,
+            Tp::Rank(
+                Cmp::Eq,
+                1
+            ),
+            Tp::Elem(&Tp::Or(&[
+                Tp::Int(
+                    None,
+                    Some(Sign::Signless)
+                ),
+                Tp::Index
+            ]))
+        ]),
+        "result" = Tp::And(&[
+            Tp::Tensor,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ])
+    )
+)]
 pub struct ReshapeOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

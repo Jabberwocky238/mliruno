@@ -9,7 +9,10 @@ use super::*;
 ///   `memref.generic_atomic_rmw` with the expanded code.
 /// - Converts `memref.reshape` that has a target shape of a statically-known
 ///   size to `memref.reinterpret_cast`.
-#[mlir::op("transform.apply_patterns.memref.expand_ops", format = "attr-dict")]
+#[mlir::op(
+    "transform.apply_patterns.memref.expand_ops",
+    format = "attr-dict"
+)]
 pub struct ApplyExpandOpsPatternsOp<'a> {
 }
 

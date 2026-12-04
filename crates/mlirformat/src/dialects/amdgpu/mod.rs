@@ -158,7 +158,7 @@ pub use wmma::*;
         TensorLoadToLDSOp<'a>,
         TensorStoreFromLDSOp<'a>,
         TransposeLoadOp<'a>,
-        WMMAOp<'a>,
+        WMMAOp<'a>
     ]
 )]
 pub enum AmdgpuDialect<'a> {}

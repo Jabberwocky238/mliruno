@@ -4,7 +4,49 @@ use super::*;
 /// `tosa.floor`: Elementwise floor operator.
 ///
 /// Elementwise floor operation.
-#[mlir::op("tosa.floor", format = "$input1 attr-dict `:` functional-type($input1, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ResultsBroadcastableShape, SameOperandsAndResultElementType, SameOperandsAndResultRank, SameOperandsAndResultShape, TosaElementwiseOperator, TosaOp, TosaResolvableShapeOperands), effects(), kinds(operands = [K::Tensor], results = [K::Tensor]), types("input1" = Tp::And(&[Tp::Tensor, Tp::Or(&[Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero]), Tp::UnrankedTensor])]), "output" = Tp::And(&[Tp::Tensor, Tp::Or(&[Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero]), Tp::UnrankedTensor])])))]
+#[mlir::op(
+    "tosa.floor",
+    format = "$input1 attr-dict `:` functional-type($input1, $output)",
+    results(output),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        ResultsBroadcastableShape,
+        SameOperandsAndResultElementType,
+        SameOperandsAndResultRank,
+        SameOperandsAndResultShape,
+        TosaElementwiseOperator,
+        TosaOp,
+        TosaResolvableShapeOperands
+    ),
+    effects(),
+    kinds(
+        operands = [K::Tensor],
+        results = [K::Tensor]
+    ),
+    types(
+        "input1" = Tp::And(&[
+            Tp::Tensor,
+            Tp::Or(&[
+                Tp::And(&[
+                    Tp::RankedTensor,
+                    Tp::DimsNonZero
+                ]),
+                Tp::UnrankedTensor
+            ])
+        ]),
+        "output" = Tp::And(&[
+            Tp::Tensor,
+            Tp::Or(&[
+                Tp::And(&[
+                    Tp::RankedTensor,
+                    Tp::DimsNonZero
+                ]),
+                Tp::UnrankedTensor
+            ])
+        ])
+    )
+)]
 pub struct FloorOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,

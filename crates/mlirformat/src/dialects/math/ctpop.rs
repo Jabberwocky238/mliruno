@@ -1,6 +1,50 @@
 use super::*;
 
-#[mlir::op("math.ctpop", format = "$operand attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects(), types("operand" = Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::Index, Tp::Elem(&Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::Index]))]), "result" = Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::Index, Tp::Elem(&Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::Index]))])))]
+#[mlir::op(
+    "math.ctpop",
+    format = "$operand attr-dict `:` type($result)",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        Elementwise,
+        SameOperandsAndResultType,
+        Scalarizable,
+        Tensorizable,
+        Vectorizable
+    ),
+    effects(),
+    types(
+        "operand" = Tp::Or(&[
+            Tp::Int(
+                None,
+                Some(Sign::Signless)
+            ),
+            Tp::Index,
+            Tp::Elem(&Tp::Or(&[
+                Tp::Int(
+                    None,
+                    Some(Sign::Signless)
+                ),
+                Tp::Index
+            ]))
+        ]),
+        "result" = Tp::Or(&[
+            Tp::Int(
+                None,
+                Some(Sign::Signless)
+            ),
+            Tp::Index,
+            Tp::Elem(&Tp::Or(&[
+                Tp::Int(
+                    None,
+                    Some(Sign::Signless)
+                ),
+                Tp::Index
+            ]))
+        ])
+    )
+)]
 pub struct CtPopOp<'a> {
     #[slot(result)]
     pub operand: ValueId,

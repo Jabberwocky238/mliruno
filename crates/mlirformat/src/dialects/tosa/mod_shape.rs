@@ -4,7 +4,25 @@ use super::*;
 /// `tosa.mod_shape`: Elementwise modulo of shapes.
 ///
 /// Elementwise modulo of input1 divided by input2.
-#[mlir::op("tosa.mod_shape", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands, TosaShapeOperator, TosaShapeOperatorWithSameRanks), effects(), types("input1" = Tp::Dialect("tosa.shape"), "input2" = Tp::Dialect("tosa.shape"), "output" = Tp::Dialect("tosa.shape")))]
+#[mlir::op(
+    "tosa.mod_shape",
+    format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)",
+    results(output),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        TosaOp,
+        TosaResolvableShapeOperands,
+        TosaShapeOperator,
+        TosaShapeOperatorWithSameRanks
+    ),
+    effects(),
+    types(
+        "input1" = Tp::Dialect("tosa.shape"),
+        "input2" = Tp::Dialect("tosa.shape"),
+        "output" = Tp::Dialect("tosa.shape")
+    )
+)]
 pub struct ModShapeOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,

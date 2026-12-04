@@ -11,7 +11,21 @@ use super::*;
 /// reason. If all the operations referred to by the `target` are rewritten,
 /// the transform succeeds. Return handles to the newly produced pad,
 /// expand_shape and transpose ops.
-#[mlir::op("transform.structured.lower_pack", format = "$target attr-dict `:` functional-type($target, $pad_op $expand_shape_op $transpose_op)", results(pad_op, expand_shape_op, transpose_op), types("target" = Tp::Dialect("transform.op"), "pad_op" = Tp::Dialect("transform.op"), "expand_shape_op" = Tp::Dialect("transform.op"), "transpose_op" = Tp::Dialect("transform.op")))]
+#[mlir::op(
+    "transform.structured.lower_pack",
+    format = "$target attr-dict `:` functional-type($target, $pad_op $expand_shape_op $transpose_op)",
+    results(
+        pad_op,
+        expand_shape_op,
+        transpose_op
+    ),
+    types(
+        "target" = Tp::Dialect("transform.op"),
+        "pad_op" = Tp::Dialect("transform.op"),
+        "expand_shape_op" = Tp::Dialect("transform.op"),
+        "transpose_op" = Tp::Dialect("transform.op")
+    )
+)]
 pub struct LowerPackOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

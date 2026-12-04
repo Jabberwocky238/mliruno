@@ -35,7 +35,11 @@ use super::*;
 /// ```
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("emitc.variable", results(result), effects(alloc(result = 0)))]
+#[mlir::op(
+    "emitc.variable",
+    results(result),
+    effects(alloc(result = 0))
+)]
 pub struct VariableOp<'a> {
     pub value: Attribute<'a>,
     pub result: Type<'a>,

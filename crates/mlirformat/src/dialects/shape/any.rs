@@ -15,7 +15,43 @@ use super::*;
 /// %s0 = shape.any [2,?], [?,3] // [2,3]
 /// %s1 = shape.any [?,?], [1,2] // [1,2]
 /// ```
-#[mlir::op("shape.any", format = "$inputs attr-dict `:` type($inputs) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative), effects(), types("inputs" = Tp::Or(&[Tp::Dialect("shape.shape"), Tp::And(&[Tp::RankedTensor, Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Index)])]), "result" = Tp::Or(&[Tp::Dialect("shape.shape"), Tp::And(&[Tp::RankedTensor, Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Index)])])))]
+#[mlir::op(
+    "shape.any",
+    format = "$inputs attr-dict `:` type($inputs) `->` type($result)",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        IsCommutative
+    ),
+    effects(),
+    types(
+        "inputs" = Tp::Or(&[
+            Tp::Dialect("shape.shape"),
+            Tp::And(&[
+                Tp::RankedTensor,
+                Tp::HasRank,
+                Tp::Rank(
+                    Cmp::Eq,
+                    1
+                ),
+                Tp::Elem(&Tp::Index)
+            ])
+        ]),
+        "result" = Tp::Or(&[
+            Tp::Dialect("shape.shape"),
+            Tp::And(&[
+                Tp::RankedTensor,
+                Tp::HasRank,
+                Tp::Rank(
+                    Cmp::Eq,
+                    1
+                ),
+                Tp::Elem(&Tp::Index)
+            ])
+        ])
+    )
+)]
 pub struct AnyOp<'a> {
     #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,

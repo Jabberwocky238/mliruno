@@ -4,7 +4,51 @@ use crate::Registry;
 use mlircontext::OperationState;
 
 #[doc = "`linalg.transpose`。"]
-#[mlir::op("linalg.transpose", asm_name = "transposed", custom, results(result), traits(ConditionallySpeculatable, HasRecursiveMemoryEffects, LinalgOp, SingleBlock, SingleBlockImplicitTerminator = Yield), effects(custom), ods("permutation" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }), types("input" = Tp::Or(&[Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))])]), "init" = Tp::Or(&[Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))])]), "result" = Tp::And(&[Tp::Tensor, Tp::Elem(&Tp::Not(&Tp::Token))])))]
+#[mlir::op(
+    "linalg.transpose",
+    asm_name = "transposed",
+    custom,
+    results(result),
+    traits(
+        ConditionallySpeculatable,
+        HasRecursiveMemoryEffects,
+        LinalgOp,
+        SingleBlock,
+        SingleBlockImplicitTerminator = Yield
+    ),
+    effects(custom),
+    ods("permutation" = C::DenseArray {
+        elem: Elem::Int(64),
+        order: None,
+        min: None
+    }),
+    types(
+        "input" = Tp::Or(&[
+            Tp::And(&[
+                Tp::MemRef,
+                Tp::Elem(&Tp::Not(&Tp::Token))
+            ]),
+            Tp::And(&[
+                Tp::RankedTensor,
+                Tp::Elem(&Tp::Not(&Tp::Token))
+            ])
+        ]),
+        "init" = Tp::Or(&[
+            Tp::And(&[
+                Tp::MemRef,
+                Tp::Elem(&Tp::Not(&Tp::Token))
+            ]),
+            Tp::And(&[
+                Tp::RankedTensor,
+                Tp::Elem(&Tp::Not(&Tp::Token))
+            ])
+        ]),
+        "result" = Tp::And(&[
+            Tp::Tensor,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ])
+    )
+)]
 pub struct Transpose<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

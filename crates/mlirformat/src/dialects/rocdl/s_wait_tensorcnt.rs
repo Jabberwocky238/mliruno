@@ -13,7 +13,16 @@ use super::*;
 /// // Wait for tensor counter to drain.
 /// rocdl.s.wait.tensorcnt 0
 /// ```
-#[mlir::op("rocdl.s.wait.tensorcnt", format = "$count attr-dict", ods("count" = C::Int { width: 16, sign: Sign::Signless, min: None, cases: None }))]
+#[mlir::op(
+    "rocdl.s.wait.tensorcnt",
+    format = "$count attr-dict",
+    ods("count" = C::Int {
+        width: 16,
+        sign: Sign::Signless,
+        min: None,
+        cases: None
+    })
+)]
 pub struct WaitTensorcntOp<'a> {
     #[attr(int = "i16")]
     pub count: Attribute<'a>,

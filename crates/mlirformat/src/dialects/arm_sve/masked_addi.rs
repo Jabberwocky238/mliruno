@@ -6,7 +6,107 @@ use super::*;
 /// The `arm_sve.masked.addi` operation takes one scalable vector mask
 /// and two scalable vector operands, and perform integer addition on active lanes. Inactive lanes will keep the value of
 /// the first operand.
-#[mlir::op("arm_sve.masked.addi", format = "$mask `,` $src1 `,` $src2 attr-dict `:` type($mask) `,` type($res)", results(res), traits(IsCommutative), kinds(operands = [K::Vector, K::Vector, K::Vector], results = [K::Vector]), types("mask" = Tp::And(&[Tp::ScalableVector, Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless)))]), "src1" = Tp::And(&[Tp::ScalableVector, Tp::Elem(&Tp::Or(&[Tp::Int(Some(8), Some(Sign::Signless)), Tp::Int(Some(16), Some(Sign::Signless)), Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))]))]), "src2" = Tp::And(&[Tp::ScalableVector, Tp::Elem(&Tp::Or(&[Tp::Int(Some(8), Some(Sign::Signless)), Tp::Int(Some(16), Some(Sign::Signless)), Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))]))]), "res" = Tp::And(&[Tp::ScalableVector, Tp::Elem(&Tp::Or(&[Tp::Int(Some(8), Some(Sign::Signless)), Tp::Int(Some(16), Some(Sign::Signless)), Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))]))])), matches("all of {src1, src2, res} have same type" = Same(What::Type, &["src1", "src2", "res"]), "mask has i1 element type and same shape as operands" = With("src1", "mask", Xf::I1Shape)))]
+#[mlir::op(
+    "arm_sve.masked.addi",
+    format = "$mask `,` $src1 `,` $src2 attr-dict `:` type($mask) `,` type($res)",
+    results(res),
+    traits(IsCommutative),
+    kinds(
+        operands = [
+            K::Vector,
+            K::Vector,
+            K::Vector
+        ],
+        results = [K::Vector]
+    ),
+    types(
+        "mask" = Tp::And(&[
+            Tp::ScalableVector,
+            Tp::Elem(&Tp::Int(
+                Some(1),
+                Some(Sign::Signless)
+            ))
+        ]),
+        "src1" = Tp::And(&[
+            Tp::ScalableVector,
+            Tp::Elem(&Tp::Or(&[
+                Tp::Int(
+                    Some(8),
+                    Some(Sign::Signless)
+                ),
+                Tp::Int(
+                    Some(16),
+                    Some(Sign::Signless)
+                ),
+                Tp::Int(
+                    Some(32),
+                    Some(Sign::Signless)
+                ),
+                Tp::Int(
+                    Some(64),
+                    Some(Sign::Signless)
+                )
+            ]))
+        ]),
+        "src2" = Tp::And(&[
+            Tp::ScalableVector,
+            Tp::Elem(&Tp::Or(&[
+                Tp::Int(
+                    Some(8),
+                    Some(Sign::Signless)
+                ),
+                Tp::Int(
+                    Some(16),
+                    Some(Sign::Signless)
+                ),
+                Tp::Int(
+                    Some(32),
+                    Some(Sign::Signless)
+                ),
+                Tp::Int(
+                    Some(64),
+                    Some(Sign::Signless)
+                )
+            ]))
+        ]),
+        "res" = Tp::And(&[
+            Tp::ScalableVector,
+            Tp::Elem(&Tp::Or(&[
+                Tp::Int(
+                    Some(8),
+                    Some(Sign::Signless)
+                ),
+                Tp::Int(
+                    Some(16),
+                    Some(Sign::Signless)
+                ),
+                Tp::Int(
+                    Some(32),
+                    Some(Sign::Signless)
+                ),
+                Tp::Int(
+                    Some(64),
+                    Some(Sign::Signless)
+                )
+            ]))
+        ])
+    ),
+    matches(
+        "all of {src1, src2, res} have same type" = Same(
+            What::Type,
+            &[
+                "src1",
+                "src2",
+                "res"
+            ]
+        ),
+        "mask has i1 element type and same shape as operands" = With(
+            "src1",
+            "mask",
+            Xf::I1Shape
+        )
+    )
+)]
 pub struct ScalableMaskedAddIOp<'a> {
     #[slot(mask_ty)]
     pub mask: ValueId,

@@ -18,7 +18,26 @@ use super::*;
 /// // Check for at least N results.
 /// pdl_interp.check_result_count of %op is at_least 2 -> ^matchDest, ^failureDest
 /// ```
-#[mlir::op("pdl_interp.check_result_count", format = "`of` $inputOp `is` (`at_least` $compareAtLeast^)? $count attr-dict `->` $trueDest `,` $falseDest", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator), effects(), ods("count" = C::Int { width: 32, sign: Sign::Signless, min: Some(0), cases: None }, "compareAtLeast" = C::Unit), types("inputOp" = Tp::Dialect("pdl.operation")))]
+#[mlir::op(
+    "pdl_interp.check_result_count",
+    format = "`of` $inputOp `is` (`at_least` $compareAtLeast^)? $count attr-dict `->` $trueDest `,` $falseDest",
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        IsTerminator
+    ),
+    effects(),
+    ods(
+        "count" = C::Int {
+            width: 32,
+            sign: Sign::Signless,
+            min: Some(0),
+            cases: None
+        },
+        "compareAtLeast" = C::Unit
+    ),
+    types("inputOp" = Tp::Dialect("pdl.operation"))
+)]
 pub struct CheckResultCountOp<'a> {
     #[slot(input_op_ty, name = "inputOp")]
     pub input_op: ValueId,

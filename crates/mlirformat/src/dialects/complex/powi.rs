@@ -1,6 +1,37 @@
 use super::*;
 
-#[mlir::op("complex.powi", format = "$lhs `,` $rhs (`fastmath` `` $fastmath^)? attr-dict `:` type($result) `,` type($rhs)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultShape), effects(), ods("fastmath" = C::Dialect("arith.fastmath")), kinds(operands = [K::Any, K::Integer]), types("lhs" = Tp::Complex, "rhs" = Tp::Int(None, Some(Sign::Signless)), "result" = Tp::Complex), matches("all of {lhs, result} have same type" = Same(What::Type, &["lhs", "result"])))]
+#[mlir::op(
+    "complex.powi",
+    format = "$lhs `,` $rhs (`fastmath` `` $fastmath^)? attr-dict `:` type($result) `,` type($rhs)",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        Elementwise,
+        SameOperandsAndResultShape
+    ),
+    effects(),
+    ods("fastmath" = C::Dialect("arith.fastmath")),
+    kinds(operands = [
+        K::Any,
+        K::Integer
+    ]),
+    types(
+        "lhs" = Tp::Complex,
+        "rhs" = Tp::Int(
+            None,
+            Some(Sign::Signless)
+        ),
+        "result" = Tp::Complex
+    ),
+    matches("all of {lhs, result} have same type" = Same(
+        What::Type,
+        &[
+            "lhs",
+            "result"
+        ]
+    ))
+)]
 pub struct PowiOp<'a> {
     #[slot(result)]
     pub lhs: ValueId,

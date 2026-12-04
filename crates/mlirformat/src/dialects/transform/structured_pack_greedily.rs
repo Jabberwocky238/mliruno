@@ -57,7 +57,11 @@ use super::*;
 /// This operation ignores non-Linalg ops and drops them in the return.
 /// It returns the list of packed Linalg ops or the original op when all available
 /// packing strategies failed to apply.
-#[mlir::op("transform.structured.pack_greedily", format = "$target oilist( `matmul_packed_sizes` `=` custom<DynamicIndexList>($matmul_packed_sizes, $static_matmul_packed_sizes) (`matmul_padded_sizes_next_multiple_of` `=` $matmul_padded_sizes_next_multiple_of^)? `matmul_inner_dims_order` `=` $matmul_inner_dims_order ) attr-dict `:` functional-type($target $matmul_packed_sizes, $packed_op)", results(packed_op))]
+#[mlir::op(
+    "transform.structured.pack_greedily",
+    format = "$target oilist(`matmul_packed_sizes` `=` custom<DynamicIndexList>($matmul_packed_sizes, $static_matmul_packed_sizes) (`matmul_padded_sizes_next_multiple_of` `=` $matmul_padded_sizes_next_multiple_of^)? `matmul_inner_dims_order` `=` $matmul_inner_dims_order) attr-dict `:` functional-type($target $matmul_packed_sizes, $packed_op)",
+    results(packed_op)
+)]
 pub struct PackGreedilyOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

@@ -13,7 +13,20 @@ use super::*;
 /// ```mlir
 ///   %token = nvgpu.mbarrier.arrive %barrier : !nvgpu.mbarrier.barrier<memorySpace = #gpu.address_space<workgroup>> -> !nvgpu.mbarrier.token
 /// ```
-#[mlir::op("nvgpu.mbarrier.arrive", format = "$barriers `[` $mbarId `]` attr-dict `:` type($barriers) `->` type($token)", results(token), kinds(operands = [K::Any, K::Index]), types("barriers" = Tp::Dialect("nvgpu.mbarrier.group"), "mbarId" = Tp::Index, "token" = Tp::Dialect("nvgpu.mbarrier.token")))]
+#[mlir::op(
+    "nvgpu.mbarrier.arrive",
+    format = "$barriers `[` $mbarId `]` attr-dict `:` type($barriers) `->` type($token)",
+    results(token),
+    kinds(operands = [
+        K::Any,
+        K::Index
+    ]),
+    types(
+        "barriers" = Tp::Dialect("nvgpu.mbarrier.group"),
+        "mbarId" = Tp::Index,
+        "token" = Tp::Dialect("nvgpu.mbarrier.token")
+    )
+)]
 pub struct MBarrierArriveOp<'a> {
     #[slot(barriers_ty)]
     pub barriers: ValueId,

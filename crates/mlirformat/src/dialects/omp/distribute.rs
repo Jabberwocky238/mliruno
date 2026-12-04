@@ -46,7 +46,42 @@ use super::*;
 /// associated loops are executed in. Currently the only option for this
 /// attribute is "concurrent".
 ///
-#[mlir::op("omp.distribute", traits(AttrSizedOperandSegments, HasRecursiveMemoryEffects, NoTerminator, SingleBlock), ods("dist_schedule_static" = C::Unit, "order" = C::DialectCases("omp.orderkind", Pick::OneOf(&["concurrent"])), "order_mod" = C::DialectCases("omp.order_mod", Pick::OneOf(&["reproducible", "unconstrained"])), "private_needs_barrier" = C::Unit), types("allocate_vars" = Tp::Not(&Tp::Token), "allocator_vars" = Tp::Not(&Tp::Token), "dist_schedule_chunk_size" = Tp::Or(&[Tp::Int(None, None), Tp::Index]), "private_vars" = Tp::Not(&Tp::Token)))]
+#[mlir::op(
+    "omp.distribute",
+    traits(
+        AttrSizedOperandSegments,
+        HasRecursiveMemoryEffects,
+        NoTerminator,
+        SingleBlock
+    ),
+    ods(
+        "dist_schedule_static" = C::Unit,
+        "order" = C::DialectCases(
+            "omp.orderkind",
+            Pick::OneOf(&["concurrent"])
+        ),
+        "order_mod" = C::DialectCases(
+            "omp.order_mod",
+            Pick::OneOf(&[
+                "reproducible",
+                "unconstrained"
+            ])
+        ),
+        "private_needs_barrier" = C::Unit
+    ),
+    types(
+        "allocate_vars" = Tp::Not(&Tp::Token),
+        "allocator_vars" = Tp::Not(&Tp::Token),
+        "dist_schedule_chunk_size" = Tp::Or(&[
+            Tp::Int(
+                None,
+                None
+            ),
+            Tp::Index
+        ]),
+        "private_vars" = Tp::Not(&Tp::Token)
+    )
+)]
 pub struct DistributeOp<'a> {
     #[slot(allocate_vars_ty)]
     pub allocate_vars: Vec<ValueId>,

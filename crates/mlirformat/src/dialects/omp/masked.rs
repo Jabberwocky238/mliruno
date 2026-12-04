@@ -11,7 +11,17 @@ use super::*;
 /// parallel region are not expected to execute the region specified within
 /// the `masked` directive. If `filter` is not specified, master thread is
 /// expected to execute the region enclosed within `masked` directive.
-#[mlir::op("omp.masked", format = "oilist( `filter` `(` $filtered_thread_id `:` type($filtered_thread_id) `)` ) $region attr-dict", types("filtered_thread_id" = Tp::Or(&[Tp::Int(None, None), Tp::Index])))]
+#[mlir::op(
+    "omp.masked",
+    format = "oilist(`filter` `(` $filtered_thread_id `:` type($filtered_thread_id) `)`) $region attr-dict",
+    types("filtered_thread_id" = Tp::Or(&[
+        Tp::Int(
+            None,
+            None
+        ),
+        Tp::Index
+    ]))
+)]
 pub struct MaskedOp<'a> {
     #[slot(filtered_thread_id_ty)]
     pub filtered_thread_id: Vec<ValueId>,

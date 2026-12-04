@@ -8,7 +8,51 @@ use super::*;
 /// `arrive_drop` operation instead of only an `arrive` operation.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#parallel-synchronization-and-communication-instructions-mbarrier-arrive-drop)
-#[mlir::op("nvvm.mbarrier.arrive_drop.expect_tx", format = "$addr `,` $txcount attr-dict `:` qualified(type($addr)) `,` qualified(type($txcount)) (`->` type($res)^)?", results(res), ods("scope" = C::DialectCases("nvvm.mem_scope", Pick::OneOf(&["cta", "cluster", "gpu", "sys"])), "relaxed" = C::Bool), kinds(operands = [K::Any, K::Integer]), types("addr" = Tp::Or(&[Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(0)]), Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(3)]), Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(7)])]), "txcount" = Tp::Int(Some(32), Some(Sign::Signless)), "res" = Tp::Int(Some(64), Some(Sign::Signless))))]
+#[mlir::op(
+    "nvvm.mbarrier.arrive_drop.expect_tx",
+    format = "$addr `,` $txcount attr-dict `:` qualified(type($addr)) `,` qualified(type($txcount)) (`->` type($res)^)?",
+    results(res),
+    ods(
+        "scope" = C::DialectCases(
+            "nvvm.mem_scope",
+            Pick::OneOf(&[
+                "cta",
+                "cluster",
+                "gpu",
+                "sys"
+            ])
+        ),
+        "relaxed" = C::Bool
+    ),
+    kinds(operands = [
+        K::Any,
+        K::Integer
+    ]),
+    types(
+        "addr" = Tp::Or(&[
+            Tp::And(&[
+                Tp::Dialect("llvm.ptr"),
+                Tp::AddressSpace(0)
+            ]),
+            Tp::And(&[
+                Tp::Dialect("llvm.ptr"),
+                Tp::AddressSpace(3)
+            ]),
+            Tp::And(&[
+                Tp::Dialect("llvm.ptr"),
+                Tp::AddressSpace(7)
+            ])
+        ]),
+        "txcount" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        ),
+        "res" = Tp::Int(
+            Some(64),
+            Some(Sign::Signless)
+        )
+    )
+)]
 pub struct MBarrierArriveDropExpectTxOp<'a> {
     #[slot(addr_ty)]
     pub addr: ValueId,

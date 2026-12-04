@@ -25,7 +25,11 @@ use super::*;
 ///   // Selects the object with the `#rocdl.target` target attribute.
 ///   gpu.binary @myobject <#gpu.select_object<#rocdl.target>> [#gpu.object<...>, #gpu.object<#rocdl.target, ...>]
 /// ```
-#[mlir::op("gpu.binary", format = "$sym_name custom<OffloadingHandler>($offloadingHandler) attr-dict $objects", ods("sym_name" = C::Str))]
+#[mlir::op(
+    "gpu.binary",
+    format = "$sym_name custom<OffloadingHandler>($offloadingHandler) attr-dict $objects",
+    ods("sym_name" = C::Str)
+)]
 pub struct BinaryOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,

@@ -12,7 +12,23 @@ use super::*;
 /// // Rank 0 shape.
 /// %s1 = shape.from_extents
 /// ```
-#[mlir::op("shape.from_extents", format = "$extents attr-dict `:` type($extents)", results(shape), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("extents" = Tp::Or(&[Tp::Dialect("shape.size"), Tp::Index]), "shape" = Tp::Dialect("shape.shape")))]
+#[mlir::op(
+    "shape.from_extents",
+    format = "$extents attr-dict `:` type($extents)",
+    results(shape),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    types(
+        "extents" = Tp::Or(&[
+            Tp::Dialect("shape.size"),
+            Tp::Index
+        ]),
+        "shape" = Tp::Dialect("shape.shape")
+    )
+)]
 pub struct FromExtentsOp<'a> {
     #[slot(extents_ty)]
     pub extents: Vec<ValueId>,

@@ -27,7 +27,16 @@ use super::*;
 ///
 /// Succeeds if the operation has the contraction-like dimensions, produces a
 /// silenceable failure otherwise.
-#[mlir::op("transform.match.structured.classify_contraction_dims", format = "$operand_handle attr-dict `:` functional-type($operand_handle, $batch $m $n $k)", results(batch, m, n, k))]
+#[mlir::op(
+    "transform.match.structured.classify_contraction_dims",
+    format = "$operand_handle attr-dict `:` functional-type($operand_handle, $batch $m $n $k)",
+    results(
+        batch,
+        m,
+        n,
+        k
+    )
+)]
 pub struct MatchStructuredClassifyContractionDimsOp<'a> {
     #[slot(operand_handle_ty)]
     pub operand_handle: ValueId,

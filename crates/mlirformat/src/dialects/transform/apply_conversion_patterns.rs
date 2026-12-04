@@ -44,7 +44,21 @@ use super::*;
 ///
 /// This transform produces a silenceable failure if the dialect conversion was
 /// unsuccessful or the tracking listener failed to find a replacement op.
-#[mlir::op("transform.apply_conversion_patterns", format = "`to` $target $patterns (`with` `type_converter` $default_type_converter_region^)? attr-dict `:` type($target)", traits(HasOnlyGraphRegion, NoTerminator, ReportTrackingListenerFailuresOpTrait, SingleBlock), effects(custom), ods("partial_conversion" = C::Unit, "preserve_handles" = C::Unit))]
+#[mlir::op(
+    "transform.apply_conversion_patterns",
+    format = "`to` $target $patterns (`with` `type_converter` $default_type_converter_region^)? attr-dict `:` type($target)",
+    traits(
+        HasOnlyGraphRegion,
+        NoTerminator,
+        ReportTrackingListenerFailuresOpTrait,
+        SingleBlock
+    ),
+    effects(custom),
+    ods(
+        "partial_conversion" = C::Unit,
+        "preserve_handles" = C::Unit
+    )
+)]
 pub struct ApplyConversionPatternsOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

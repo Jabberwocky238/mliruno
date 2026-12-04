@@ -53,7 +53,49 @@ use super::_verify::Affine as Rules;
 /// #map = affine_map<()[s0, s1, s2] -> (s0 * 15 + s1 * 5 + s2)>
 /// %linear_index = affine.apply #map()[%index_0, %index_1, %index_2]
 /// ```
-#[mlir::op("affine.linearize_index", format = "(`disjoint` $disjoint^)? ` ` `[` $multi_index `]` `by` custom<DynamicIndexList>($dynamic_basis, $static_basis, \"{}\", \"::mlir::AsmParser::Delimiter::Paren\") attr-dict `:` type($linear_index)", results(linear_index), traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable, Elementwise), effects(), ods("static_basis" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }, "disjoint" = C::Unit), types("multi_index" = Tp::Or(&[Tp::Index, Tp::And(&[Tp::Vector, Tp::Elem(&Tp::Index)])]), "dynamic_basis" = Tp::Index, "linear_index" = Tp::Or(&[Tp::Index, Tp::And(&[Tp::Vector, Tp::Elem(&Tp::Index)])])), matches("multi_index types must match result type" = With("linear_index", "multi_index", Xf::Same)), verifier)]
+#[mlir::op(
+    "affine.linearize_index",
+    format = "(`disjoint` $disjoint^)? ` ` `[` $multi_index `]` `by` custom<DynamicIndexList>($dynamic_basis, $static_basis, \"{}\", \"::mlir::AsmParser::Delimiter::Paren\") attr-dict `:` type($linear_index)",
+    results(linear_index),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        AttrSizedOperandSegments,
+        ConditionallySpeculatable,
+        Elementwise
+    ),
+    effects(),
+    ods(
+        "static_basis" = C::DenseArray {
+            elem: Elem::Int(64),
+            order: None,
+            min: None
+        },
+        "disjoint" = C::Unit
+    ),
+    types(
+        "multi_index" = Tp::Or(&[
+            Tp::Index,
+            Tp::And(&[
+                Tp::Vector,
+                Tp::Elem(&Tp::Index)
+            ])
+        ]),
+        "dynamic_basis" = Tp::Index,
+        "linear_index" = Tp::Or(&[
+            Tp::Index,
+            Tp::And(&[
+                Tp::Vector,
+                Tp::Elem(&Tp::Index)
+            ])
+        ])
+    ),
+    matches("multi_index types must match result type" = With(
+        "linear_index",
+        "multi_index",
+        Xf::Same
+    )),
+    verifier
+)]
 pub struct AffineLinearizeIndexOp<'a> {
     #[slot(linear_index)]
     pub multi_index: Vec<ValueId>,

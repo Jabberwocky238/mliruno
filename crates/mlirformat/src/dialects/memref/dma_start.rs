@@ -5,7 +5,12 @@ use mlircontext::OperationState;
 
 /// `memref.dma_start %src[..], %dst[..], %n, %tag[..][, %stride, %per] {attrs} : src, dst, tag`
 /// (MemRefOps.cpp): one operand list, split by the ranks of the three memrefs
-#[mlir::op("memref.dma_start", custom, types("operands" = Tp::Not(&Tp::Token)), verifier)]
+#[mlir::op(
+    "memref.dma_start",
+    custom,
+    types("operands" = Tp::Not(&Tp::Token)),
+    verifier
+)]
 pub struct DmaStartOp<'a> {
     #[slot(operands_ty)]
     pub operands: Vec<ValueId>,

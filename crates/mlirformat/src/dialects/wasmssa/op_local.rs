@@ -4,7 +4,32 @@ use crate::Registry;
 use mlircontext::OperationState;
 
 /// `wasmssa.local of type i32` (WasmSSAOps.td): the result `!wasmssa<local ref to i32>`
-#[mlir::op("wasmssa.local", custom, results(result), types("type" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless)), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64), Tp::Int(Some(128), Some(Sign::Signless)), Tp::Dialect("wasmssa.funcref"), Tp::Dialect("wasmssa.externref")]), "result" = Tp::Dialect("wasmssa.local")))]
+#[mlir::op(
+    "wasmssa.local",
+    custom,
+    results(result),
+    types(
+        "type" = Tp::Or(&[
+            Tp::Int(
+                Some(32),
+                Some(Sign::Signless)
+            ),
+            Tp::Int(
+                Some(64),
+                Some(Sign::Signless)
+            ),
+            Tp::Float(FloatKind::F32),
+            Tp::Float(FloatKind::F64),
+            Tp::Int(
+                Some(128),
+                Some(Sign::Signless)
+            ),
+            Tp::Dialect("wasmssa.funcref"),
+            Tp::Dialect("wasmssa.externref")
+        ]),
+        "result" = Tp::Dialect("wasmssa.local")
+    )
+)]
 pub struct LocalOp<'a> {
     #[attr(name = "type")]
     pub type_: Attribute<'a>,

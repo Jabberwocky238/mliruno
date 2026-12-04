@@ -87,7 +87,46 @@ use super::*;
 ///     tensor.yield %pad_value : f32
 ///   } : tensor<2x3xf32> to tensor<2x3xf32>
 /// ```
-#[mlir::op("tensor.pad", asm_name = "padded", format = "$source (`nofold` $nofold^)? `low` `` custom<DynamicIndexList>($low, $static_low) `high` `` custom<DynamicIndexList>($high, $static_high) $region attr-dict `:` type($source) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable, SingleBlock, SingleBlockImplicitTerminator = YieldOp), effects(), ods("static_low" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }, "static_high" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }, "nofold" = C::Unit), kinds(results = [K::Tensor]), types("source" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))]), "low" = Tp::Index, "high" = Tp::Index, "result" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))])))]
+#[mlir::op(
+    "tensor.pad",
+    asm_name = "padded",
+    format = "$source (`nofold` $nofold^)? `low` `` custom<DynamicIndexList>($low, $static_low) `high` `` custom<DynamicIndexList>($high, $static_high) $region attr-dict `:` type($source) `to` type($result)",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        AttrSizedOperandSegments,
+        ConditionallySpeculatable,
+        SingleBlock,
+        SingleBlockImplicitTerminator = YieldOp
+    ),
+    effects(),
+    ods(
+        "static_low" = C::DenseArray {
+            elem: Elem::Int(64),
+            order: None,
+            min: None
+        },
+        "static_high" = C::DenseArray {
+            elem: Elem::Int(64),
+            order: None,
+            min: None
+        },
+        "nofold" = C::Unit
+    ),
+    kinds(results = [K::Tensor]),
+    types(
+        "source" = Tp::And(&[
+            Tp::RankedTensor,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "low" = Tp::Index,
+        "high" = Tp::Index,
+        "result" = Tp::And(&[
+            Tp::RankedTensor,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ])
+    )
+)]
 pub struct PadOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

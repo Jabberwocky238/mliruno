@@ -2,7 +2,11 @@
 use super::*;
 
 /// `smt.assert`: assert that a boolean expression holds
-#[mlir::op("smt.assert", format = "$input attr-dict", types("input" = Tp::Dialect("smt.bool")))]
+#[mlir::op(
+    "smt.assert",
+    format = "$input attr-dict",
+    types("input" = Tp::Dialect("smt.bool"))
+)]
 pub struct AssertOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

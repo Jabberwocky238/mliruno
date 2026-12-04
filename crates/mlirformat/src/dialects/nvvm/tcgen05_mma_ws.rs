@@ -34,7 +34,76 @@ use super::*;
 /// - collectorOp is a Tcgen05MMACollectorOp attribute with matrix B as the collector buffer
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#tcgen05-mma-instructions-mma-ws)
-#[mlir::op("nvvm.tcgen05.mma.ws", format = "$matrixD `,` $matrixA `,` $matrixB `,` $idesc `,` $enableInputD (`,` $zeroColMask^)? attr-dict `:` `(` type($matrixD, $matrixA, $matrixB, $idesc, $enableInputD, $zeroColMask) `)`", traits(NVVMRequiresSM = [1002, 1012, 1102]), ods("kind" = C::DialectCases("nvvm.tcgen05_mma_kind", Pick::OneOf(&["f16", "tf32", "f8f6f4", "i8"])), "collectorBBuffer" = C::DialectCases("nvvm.tcgen05_mma_collectorb", Pick::OneOf(&["b0", "b1", "b2", "b3"])), "collectorOp" = C::DialectCases("nvvm.tcgen05_mma_collectorop", Pick::OneOf(&["discard", "lastuse", "fill", "use"]))), types("matrixD" = Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(6)]), "matrixA" = Tp::Or(&[Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(6)]), Tp::Int(Some(64), Some(Sign::Signless))]), "matrixB" = Tp::Int(Some(64), Some(Sign::Signless)), "idesc" = Tp::Int(Some(32), Some(Sign::Signless)), "enableInputD" = Tp::Int(Some(1), Some(Sign::Signless)), "zeroColMask" = Tp::Int(Some(64), Some(Sign::Signless))))]
+#[mlir::op(
+    "nvvm.tcgen05.mma.ws",
+    format = "$matrixD `,` $matrixA `,` $matrixB `,` $idesc `,` $enableInputD (`,` $zeroColMask^)? attr-dict `:` `(` type($matrixD, $matrixA, $matrixB, $idesc, $enableInputD, $zeroColMask) `)`",
+    traits(NVVMRequiresSM = [
+        1002,
+        1012,
+        1102
+    ]),
+    ods(
+        "kind" = C::DialectCases(
+            "nvvm.tcgen05_mma_kind",
+            Pick::OneOf(&[
+                "f16",
+                "tf32",
+                "f8f6f4",
+                "i8"
+            ])
+        ),
+        "collectorBBuffer" = C::DialectCases(
+            "nvvm.tcgen05_mma_collectorb",
+            Pick::OneOf(&[
+                "b0",
+                "b1",
+                "b2",
+                "b3"
+            ])
+        ),
+        "collectorOp" = C::DialectCases(
+            "nvvm.tcgen05_mma_collectorop",
+            Pick::OneOf(&[
+                "discard",
+                "lastuse",
+                "fill",
+                "use"
+            ])
+        )
+    ),
+    types(
+        "matrixD" = Tp::And(&[
+            Tp::Dialect("llvm.ptr"),
+            Tp::AddressSpace(6)
+        ]),
+        "matrixA" = Tp::Or(&[
+            Tp::And(&[
+                Tp::Dialect("llvm.ptr"),
+                Tp::AddressSpace(6)
+            ]),
+            Tp::Int(
+                Some(64),
+                Some(Sign::Signless)
+            )
+        ]),
+        "matrixB" = Tp::Int(
+            Some(64),
+            Some(Sign::Signless)
+        ),
+        "idesc" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        ),
+        "enableInputD" = Tp::Int(
+            Some(1),
+            Some(Sign::Signless)
+        ),
+        "zeroColMask" = Tp::Int(
+            Some(64),
+            Some(Sign::Signless)
+        )
+    )
+)]
 pub struct Tcgen05MMAWsOp<'a> {
     #[slot(matrix_d_ty, name = "matrixD")]
     pub matrix_d: ValueId,

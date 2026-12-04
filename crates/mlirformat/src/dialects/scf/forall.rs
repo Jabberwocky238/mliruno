@@ -169,7 +169,46 @@ use mlircontext::OperationState;
 /// ```
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("scf.forall", custom, results(results), traits(AttrSizedOperandSegments, AutomaticAllocationScope, HasParallelRegion, HasRecursiveMemoryEffects, SingleBlock, SingleBlockImplicitTerminator = InParallelOp), ods("staticLowerBound" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }, "staticUpperBound" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }, "staticStep" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }), types("dynamicLowerBound" = Tp::Index, "dynamicUpperBound" = Tp::Index, "dynamicStep" = Tp::Index, "outputs" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))]), "results" = Tp::Not(&Tp::Token)))]
+#[mlir::op(
+    "scf.forall",
+    custom,
+    results(results),
+    traits(
+        AttrSizedOperandSegments,
+        AutomaticAllocationScope,
+        HasParallelRegion,
+        HasRecursiveMemoryEffects,
+        SingleBlock,
+        SingleBlockImplicitTerminator = InParallelOp
+    ),
+    ods(
+        "staticLowerBound" = C::DenseArray {
+            elem: Elem::Int(64),
+            order: None,
+            min: None
+        },
+        "staticUpperBound" = C::DenseArray {
+            elem: Elem::Int(64),
+            order: None,
+            min: None
+        },
+        "staticStep" = C::DenseArray {
+            elem: Elem::Int(64),
+            order: None,
+            min: None
+        }
+    ),
+    types(
+        "dynamicLowerBound" = Tp::Index,
+        "dynamicUpperBound" = Tp::Index,
+        "dynamicStep" = Tp::Index,
+        "outputs" = Tp::And(&[
+            Tp::RankedTensor,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "results" = Tp::Not(&Tp::Token)
+    )
+)]
 pub struct ForallOp<'a> {
     #[slot(dynamic_lower_bound_ty, name = "dynamicLowerBound")]
     pub dynamic_lower_bound: Vec<ValueId>,

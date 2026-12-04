@@ -8,7 +8,20 @@ use super::*;
 ///
 /// The format string is a C-style printf string, subject to any restrictions
 /// imposed by one's target platform.
-#[mlir::op("gpu.printf", format = "$format attr-dict (`,` $args^ `:` type($args))?", effects(write(op)), ods("format" = C::Str), types("args" = Tp::Or(&[Tp::Int(None, None), Tp::Index, Tp::AnyFloat])))]
+#[mlir::op(
+    "gpu.printf",
+    format = "$format attr-dict (`,` $args^ `:` type($args))?",
+    effects(write(op)),
+    ods("format" = C::Str),
+    types("args" = Tp::Or(&[
+        Tp::Int(
+            None,
+            None
+        ),
+        Tp::Index,
+        Tp::AnyFloat
+    ]))
+)]
 pub struct PrintfOp<'a> {
     #[slot(args_ty)]
     pub args: Vec<ValueId>,

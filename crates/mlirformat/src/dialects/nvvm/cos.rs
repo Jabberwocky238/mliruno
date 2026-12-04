@@ -6,7 +6,26 @@ use super::*;
 /// Computes a fast approximation of the cosine of the input value (in
 /// radians). The `ftz` attribute, when set, flushes subnormal inputs
 /// and results to sign-preserving zero.
-#[mlir::op("nvvm.cos", format = "$src attr-dict `:` type($src)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects(), ods("ftz" = C::Bool), kinds(operands = [K::Float], results = [K::Float]), types("src" = Tp::Float(FloatKind::F32), "res" = Tp::Float(FloatKind::F32)))]
+#[mlir::op(
+    "nvvm.cos",
+    format = "$src attr-dict `:` type($src)",
+    results(res),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        SameOperandsAndResultType
+    ),
+    effects(),
+    ods("ftz" = C::Bool),
+    kinds(
+        operands = [K::Float],
+        results = [K::Float]
+    ),
+    types(
+        "src" = Tp::Float(FloatKind::F32),
+        "res" = Tp::Float(FloatKind::F32)
+    )
+)]
 pub struct CosOp<'a> {
     #[slot(res)]
     pub src: ValueId,

@@ -5,7 +5,10 @@ use super::*;
 ///
 /// The taskyield construct specifies that the current task can be suspended
 /// in favor of execution of a different task.
-#[mlir::op("omp.taskyield", format = "attr-dict")]
+#[mlir::op(
+    "omp.taskyield",
+    format = "attr-dict"
+)]
 pub struct TaskyieldOp<'a> {
 }
 

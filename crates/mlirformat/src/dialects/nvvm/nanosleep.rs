@@ -12,7 +12,15 @@ use super::*;
 /// within a warp such that all sleeping threads in the warp wake up together.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#miscellaneous-instructions-nanosleep)
-#[mlir::op("nvvm.nanosleep", format = "attr-dict $duration", kinds(operands = [K::Integer]), types("duration" = Tp::Int(Some(32), Some(Sign::Signless))))]
+#[mlir::op(
+    "nvvm.nanosleep",
+    format = "attr-dict $duration",
+    kinds(operands = [K::Integer]),
+    types("duration" = Tp::Int(
+        Some(32),
+        Some(Sign::Signless)
+    ))
+)]
 pub struct NanosleepOp<'a> {
     #[slot(duration_ty)]
     pub duration: ValueId,

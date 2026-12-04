@@ -4,7 +4,12 @@ use super::*;
 /// `async.coro.id`: returns a switched-resume coroutine identifier
 ///
 /// The `async.coro.id` returns a switched-resume coroutine identifier.
-#[mlir::op("async.coro.id", format = "attr-dict", results(id), types("id" = Tp::Dialect("async.coro.id")))]
+#[mlir::op(
+    "async.coro.id",
+    format = "attr-dict",
+    results(id),
+    types("id" = Tp::Dialect("async.coro.id"))
+)]
 pub struct CoroIdOp<'a> {
     #[dtype(is = "!async.coro.id")]
     pub id: Type<'a>,

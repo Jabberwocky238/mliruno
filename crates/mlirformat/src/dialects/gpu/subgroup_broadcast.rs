@@ -14,7 +14,41 @@ use super::*;
 /// must be uniform and within the subgroup size. The result is poison if the
 /// lane index is invalid, non subgroup-uniform, or if the source lane is not
 /// active.
-#[mlir::op("gpu.subgroup_broadcast", format = "$src `,` $broadcast_type ($lane^)? attr-dict `:` type($result)", results(result), traits(ConditionallySpeculatable, Elementwise, Scalarizable, Tensorizable, Vectorizable), effects(), ods("broadcast_type" = C::DialectCases("gpu.broadcast", Pick::OneOf(&["first_active_lane", "specific_lane"]))), types("src" = Tp::Not(&Tp::Token), "lane" = Tp::Int(Some(32), Some(Sign::Signless)), "result" = Tp::Not(&Tp::Token)), matches("all of {result, src} have same type" = Same(What::Type, &["result", "src"])))]
+#[mlir::op(
+    "gpu.subgroup_broadcast",
+    format = "$src `,` $broadcast_type ($lane^)? attr-dict `:` type($result)",
+    results(result),
+    traits(
+        ConditionallySpeculatable,
+        Elementwise,
+        Scalarizable,
+        Tensorizable,
+        Vectorizable
+    ),
+    effects(),
+    ods("broadcast_type" = C::DialectCases(
+        "gpu.broadcast",
+        Pick::OneOf(&[
+            "first_active_lane",
+            "specific_lane"
+        ])
+    )),
+    types(
+        "src" = Tp::Not(&Tp::Token),
+        "lane" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        ),
+        "result" = Tp::Not(&Tp::Token)
+    ),
+    matches("all of {result, src} have same type" = Same(
+        What::Type,
+        &[
+            "result",
+            "src"
+        ]
+    ))
+)]
 pub struct SubgroupBroadcastOp<'a> {
     #[slot(result)]
     pub src: ValueId,

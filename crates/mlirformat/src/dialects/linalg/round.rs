@@ -4,7 +4,22 @@ use crate::Registry;
 use mlircontext::OperationState;
 
 #[doc = "`linalg.round`（OpDSL）。"]
-#[mlir::op("linalg.round", custom, results(result_tensors), types("inputs" = Tp::Not(&Tp::Token), "outputs" = Tp::And(&[Tp::Shaped, Tp::Elem(&Tp::Not(&Tp::Token))]), "result_tensors" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))])))]
+#[mlir::op(
+    "linalg.round",
+    custom,
+    results(result_tensors),
+    types(
+        "inputs" = Tp::Not(&Tp::Token),
+        "outputs" = Tp::And(&[
+            Tp::Shaped,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "result_tensors" = Tp::And(&[
+            Tp::RankedTensor,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ])
+    )
+)]
 pub struct Round<'a> {
     #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,

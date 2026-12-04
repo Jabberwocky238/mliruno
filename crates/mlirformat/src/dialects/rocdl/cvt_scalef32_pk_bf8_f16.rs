@@ -6,7 +6,63 @@ use super::*;
 /// Convert two f16 values in `src0` to two bf8 bytes, dividing by the exponent in `scale`. The bytes are
 /// packed into a 16-bit value which is inserted into `oldVdst` at the
 /// `dstLoHiSel` position, with the entire updated vector being returned.
-#[mlir::op("rocdl.cvt.scalef32.pk.bf8.f16", format = "attr-dict $src0 `,` $scale `->` $oldVdst `[` $dstLoHiSel `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("dstLoHiSel" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Vector, K::Vector, K::Float], results = [K::Vector]), types("oldVdst" = Tp::And(&[Tp::FixedVector, Tp::Elem(&Tp::Int(Some(16), Some(Sign::Signless))), Tp::NumElements(Cmp::Eq, 2)]), "src0" = Tp::And(&[Tp::FixedVector, Tp::Elem(&Tp::Float(FloatKind::F16)), Tp::NumElements(Cmp::Eq, 2)]), "scale" = Tp::Float(FloatKind::F32), "res" = Tp::And(&[Tp::FixedVector, Tp::Elem(&Tp::Int(Some(16), Some(Sign::Signless))), Tp::NumElements(Cmp::Eq, 2)])))]
+#[mlir::op(
+    "rocdl.cvt.scalef32.pk.bf8.f16",
+    format = "attr-dict $src0 `,` $scale `->` $oldVdst `[` $dstLoHiSel `]` `:` type($res)",
+    results(res),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    ods("dstLoHiSel" = C::Int {
+        width: 1,
+        sign: Sign::Signless,
+        min: None,
+        cases: None
+    }),
+    kinds(
+        operands = [
+            K::Vector,
+            K::Vector,
+            K::Float
+        ],
+        results = [K::Vector]
+    ),
+    types(
+        "oldVdst" = Tp::And(&[
+            Tp::FixedVector,
+            Tp::Elem(&Tp::Int(
+                Some(16),
+                Some(Sign::Signless)
+            )),
+            Tp::NumElements(
+                Cmp::Eq,
+                2
+            )
+        ]),
+        "src0" = Tp::And(&[
+            Tp::FixedVector,
+            Tp::Elem(&Tp::Float(FloatKind::F16)),
+            Tp::NumElements(
+                Cmp::Eq,
+                2
+            )
+        ]),
+        "scale" = Tp::Float(FloatKind::F32),
+        "res" = Tp::And(&[
+            Tp::FixedVector,
+            Tp::Elem(&Tp::Int(
+                Some(16),
+                Some(Sign::Signless)
+            )),
+            Tp::NumElements(
+                Cmp::Eq,
+                2
+            )
+        ])
+    )
+)]
 pub struct CvtScaleF32PkBf8F16Op<'a> {
     #[slot(old_vdst_ty, name = "oldVdst")]
     pub old_vdst: ValueId,

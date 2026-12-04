@@ -16,7 +16,11 @@ use super::*;
 /// ```mlir
 /// %token = gpu.destroy_dn_tensor async [%dep] %dnTensor
 /// ```
-#[mlir::op("gpu.destroy_dn_tensor", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $dnTensor attr-dict", results(async_token))]
+#[mlir::op(
+    "gpu.destroy_dn_tensor",
+    format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $dnTensor attr-dict",
+    results(async_token)
+)]
 pub struct DestroyDnTensorOp<'a> {
     #[slot(async_dependencies_ty, name = "asyncDependencies")]
     pub async_dependencies: Vec<ValueId>,

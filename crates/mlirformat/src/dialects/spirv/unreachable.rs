@@ -4,7 +4,12 @@ use super::*;
 /// `spirv.Unreachable`: Behavior is undefined if this instruction is executed.
 ///
 /// This instruction must be the last instruction in a block.
-#[mlir::op("spirv.Unreachable", format = "attr-dict", traits(IsTerminator), verifier)]
+#[mlir::op(
+    "spirv.Unreachable",
+    format = "attr-dict",
+    traits(IsTerminator),
+    verifier
+)]
 pub struct UnreachableOp<'a> {
 }
 

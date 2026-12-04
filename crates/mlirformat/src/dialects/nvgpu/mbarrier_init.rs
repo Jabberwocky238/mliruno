@@ -11,7 +11,19 @@ use super::*;
 ///   %barrier = nvgpu.mbarrier.create -> !nvgpu.mbarrier.barrier<memorySpace = #gpu.address_space<workgroup>>
 ///   nvgpu.mbarrier.init %barrier, %num_threads : !nvgpu.mbarrier.barrier<memorySpace = #gpu.address_space<workgroup>>
 /// ```
-#[mlir::op("nvgpu.mbarrier.init", format = "$barriers `[` $mbarId `]` `,` $count (`,` `predicate` `=` $predicate^)? attr-dict `:` type($barriers)", types("barriers" = Tp::Dialect("nvgpu.mbarrier.group"), "count" = Tp::Index, "mbarId" = Tp::Index, "predicate" = Tp::Int(Some(1), Some(Sign::Signless))))]
+#[mlir::op(
+    "nvgpu.mbarrier.init",
+    format = "$barriers `[` $mbarId `]` `,` $count (`,` `predicate` `=` $predicate^)? attr-dict `:` type($barriers)",
+    types(
+        "barriers" = Tp::Dialect("nvgpu.mbarrier.group"),
+        "count" = Tp::Index,
+        "mbarId" = Tp::Index,
+        "predicate" = Tp::Int(
+            Some(1),
+            Some(Sign::Signless)
+        )
+    )
+)]
 pub struct MBarrierInitOp<'a> {
     #[slot(barriers_ty)]
     pub barriers: ValueId,

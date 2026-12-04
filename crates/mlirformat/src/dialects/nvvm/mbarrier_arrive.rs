@@ -34,7 +34,47 @@ use super::*;
 ///   and does not provide any ordering or visibility guarantees.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#parallel-synchronization-and-communication-instructions-mbarrier-arrive)
-#[mlir::op("nvvm.mbarrier.arrive", format = "$addr (`,` $count^)? attr-dict `:` type($addr) (`->` type($res)^)?", results(res), ods("scope" = C::DialectCases("nvvm.mem_scope", Pick::OneOf(&["cta", "cluster", "gpu", "sys"])), "relaxed" = C::Bool), types("addr" = Tp::Or(&[Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(0)]), Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(3)]), Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(7)])]), "count" = Tp::Int(Some(32), Some(Sign::Signless)), "res" = Tp::Int(Some(64), Some(Sign::Signless))))]
+#[mlir::op(
+    "nvvm.mbarrier.arrive",
+    format = "$addr (`,` $count^)? attr-dict `:` type($addr) (`->` type($res)^)?",
+    results(res),
+    ods(
+        "scope" = C::DialectCases(
+            "nvvm.mem_scope",
+            Pick::OneOf(&[
+                "cta",
+                "cluster",
+                "gpu",
+                "sys"
+            ])
+        ),
+        "relaxed" = C::Bool
+    ),
+    types(
+        "addr" = Tp::Or(&[
+            Tp::And(&[
+                Tp::Dialect("llvm.ptr"),
+                Tp::AddressSpace(0)
+            ]),
+            Tp::And(&[
+                Tp::Dialect("llvm.ptr"),
+                Tp::AddressSpace(3)
+            ]),
+            Tp::And(&[
+                Tp::Dialect("llvm.ptr"),
+                Tp::AddressSpace(7)
+            ])
+        ]),
+        "count" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        ),
+        "res" = Tp::Int(
+            Some(64),
+            Some(Sign::Signless)
+        )
+    )
+)]
 pub struct MBarrierArriveOp<'a> {
     #[slot(addr_ty)]
     pub addr: ValueId,

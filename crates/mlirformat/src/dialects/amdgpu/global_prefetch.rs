@@ -16,7 +16,29 @@ use super::*;
 /// ```mlir
 /// amdgpu.global_prefetch %src[%i, %j] RT SE speculative : memref<64x64xf16, #gpu.address_space<global>>
 /// ```
-#[mlir::op("amdgpu.global_prefetch", format = "$src `[` $indices `]` $temporalHint $cacheScope (`speculative` $speculative^)? attr-dict `:` qualified(type($src))", effects(write(op), read(op)), ods("temporalHint" = C::Dialect("amdgpu.load_temporal_hint"), "cacheScope" = C::Dialect("amdgpu.cache_scope"), "speculative" = C::Unit), types("src" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), "indices" = Tp::Int(Some(64), Some(Sign::Signless))))]
+#[mlir::op(
+    "amdgpu.global_prefetch",
+    format = "$src `[` $indices `]` $temporalHint $cacheScope (`speculative` $speculative^)? attr-dict `:` qualified(type($src))",
+    effects(
+        write(op),
+        read(op)
+    ),
+    ods(
+        "temporalHint" = C::Dialect("amdgpu.load_temporal_hint"),
+        "cacheScope" = C::Dialect("amdgpu.cache_scope"),
+        "speculative" = C::Unit
+    ),
+    types(
+        "src" = Tp::And(&[
+            Tp::MemRef,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "indices" = Tp::Int(
+            Some(64),
+            Some(Sign::Signless)
+        )
+    )
+)]
 pub struct GlobalPrefetchOp<'a> {
     #[slot(src_ty)]
     pub src: ValueId,

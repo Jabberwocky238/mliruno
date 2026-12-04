@@ -22,7 +22,11 @@ use super::*;
 ///
 /// This operation consumes the `target` handle and produces the `transformed`
 /// handle.
-#[mlir::op("transform.bufferization.one_shot_bufferize", format = "(`layout` `{` $function_boundary_type_conversion^ `}`)? $target attr-dict `:` functional-type($target, $transformed)", results(transformed))]
+#[mlir::op(
+    "transform.bufferization.one_shot_bufferize",
+    format = "(`layout` `{` $function_boundary_type_conversion^ `}`)? $target attr-dict `:` functional-type($target, $transformed)",
+    results(transformed)
+)]
 pub struct OneShotBufferizeOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

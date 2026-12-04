@@ -10,7 +10,10 @@ use super::*;
 /// ```mlir
 /// spirv.EmitVertex
 /// ```
-#[mlir::op("spirv.EmitVertex", format = "attr-dict")]
+#[mlir::op(
+    "spirv.EmitVertex",
+    format = "attr-dict"
+)]
 pub struct EmitVertexOp<'a> {
 }
 

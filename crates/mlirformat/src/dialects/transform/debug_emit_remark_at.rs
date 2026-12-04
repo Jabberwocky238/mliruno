@@ -8,7 +8,10 @@ use super::*;
 /// may be an operation or a value handle.
 ///
 /// This operation always succeeds.
-#[mlir::op("transform.debug.emit_remark_at", format = "$at `,` $message attr-dict `:` type($at)")]
+#[mlir::op(
+    "transform.debug.emit_remark_at",
+    format = "$at `,` $message attr-dict `:` type($at)"
+)]
 pub struct EmitRemarkAtOp<'a> {
     #[slot(at_ty)]
     pub at: ValueId,

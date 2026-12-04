@@ -10,7 +10,33 @@ use super::*;
 ///     memory operations prior to the fence.
 ///   * `addrspace` - specify the address space of work-item's memory accesses
 ///     to be affected by the fence.
-#[mlir::op("xevm.memfence", format = "prop-dict attr-dict", ods("scope" = C::DialectCases("xevm.mem_scope", Pick::OneOf(&["lane", "subgroup", "workgroup", "cluster", "device", "system"])), "addrspace" = C::DialectCases("xevm.addr_space", Pick::OneOf(&["private", "global", "constant", "shared", "generic"]))))]
+#[mlir::op(
+    "xevm.memfence",
+    format = "prop-dict attr-dict",
+    ods(
+        "scope" = C::DialectCases(
+            "xevm.mem_scope",
+            Pick::OneOf(&[
+                "lane",
+                "subgroup",
+                "workgroup",
+                "cluster",
+                "device",
+                "system"
+            ])
+        ),
+        "addrspace" = C::DialectCases(
+            "xevm.addr_space",
+            Pick::OneOf(&[
+                "private",
+                "global",
+                "constant",
+                "shared",
+                "generic"
+            ])
+        )
+    )
+)]
 pub struct MemfenceOp<'a> {
     #[attr(dialect = "xevm.mem_scope")]
     pub scope: Attribute<'a>,

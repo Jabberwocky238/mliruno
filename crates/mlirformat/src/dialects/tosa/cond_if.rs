@@ -7,7 +7,53 @@ use super::*;
 /// paths. This implements the semantic If-then-else structure.
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("tosa.cond_if", results(output_list), traits(HasRecursiveMemoryEffects, SingleBlock, SingleBlockImplicitTerminator = YieldOp, TosaOp, TosaResolvableShapeOperands), types("condition" = Tp::And(&[Tp::Tensor, Tp::Or(&[Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero]), Tp::UnrankedTensor]), Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless)))]), "input_list" = Tp::And(&[Tp::Tensor, Tp::Or(&[Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero]), Tp::UnrankedTensor])]), "output_list" = Tp::And(&[Tp::Tensor, Tp::Or(&[Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero]), Tp::UnrankedTensor])])))]
+#[mlir::op(
+    "tosa.cond_if",
+    results(output_list),
+    traits(
+        HasRecursiveMemoryEffects,
+        SingleBlock,
+        SingleBlockImplicitTerminator = YieldOp,
+        TosaOp,
+        TosaResolvableShapeOperands
+    ),
+    types(
+        "condition" = Tp::And(&[
+            Tp::Tensor,
+            Tp::Or(&[
+                Tp::And(&[
+                    Tp::RankedTensor,
+                    Tp::DimsNonZero
+                ]),
+                Tp::UnrankedTensor
+            ]),
+            Tp::Elem(&Tp::Int(
+                Some(1),
+                Some(Sign::Signless)
+            ))
+        ]),
+        "input_list" = Tp::And(&[
+            Tp::Tensor,
+            Tp::Or(&[
+                Tp::And(&[
+                    Tp::RankedTensor,
+                    Tp::DimsNonZero
+                ]),
+                Tp::UnrankedTensor
+            ])
+        ]),
+        "output_list" = Tp::And(&[
+            Tp::Tensor,
+            Tp::Or(&[
+                Tp::And(&[
+                    Tp::RankedTensor,
+                    Tp::DimsNonZero
+                ]),
+                Tp::UnrankedTensor
+            ])
+        ])
+    )
+)]
 pub struct IfOp<'a> {
     #[slot(condition_ty)]
     pub condition: ValueId,

@@ -11,7 +11,19 @@ use super::*;
 /// ```mlir
 /// memref.alloca_scope.return %value : f32
 /// ```
-#[mlir::op("memref.alloca_scope.return", format = "attr-dict ($results^ `:` type($results))?", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasParent = [crate::dialects::memref::AllocaScopeOp], IsTerminator, ReturnLike), effects(), types("results" = Tp::Not(&Tp::Token)))]
+#[mlir::op(
+    "memref.alloca_scope.return",
+    format = "attr-dict ($results^ `:` type($results))?",
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        HasParent = [crate::dialects::memref::AllocaScopeOp],
+        IsTerminator,
+        ReturnLike
+    ),
+    effects(),
+    types("results" = Tp::Not(&Tp::Token))
+)]
 pub struct AllocaScopeReturnOp<'a> {
     #[slot(results_ty)]
     pub results: Vec<ValueId>,

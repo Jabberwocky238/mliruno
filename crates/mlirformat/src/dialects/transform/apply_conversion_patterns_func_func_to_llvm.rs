@@ -4,7 +4,10 @@ use super::*;
 ///
 /// Collects patterns that convert Func dialect ops to LLVM dialect ops.
 /// These patterns require an "LLVMTypeConverter".
-#[mlir::op("transform.apply_conversion_patterns.func.func_to_llvm", format = "attr-dict")]
+#[mlir::op(
+    "transform.apply_conversion_patterns.func.func_to_llvm",
+    format = "attr-dict"
+)]
 pub struct ApplyFuncToLLVMConversionPatternsOp<'a> {
 }
 

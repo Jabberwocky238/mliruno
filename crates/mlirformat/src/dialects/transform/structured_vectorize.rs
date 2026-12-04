@@ -33,7 +33,10 @@ use super::*;
 /// not a Linalg op or fails to vectorize. It produces a definite failure if
 /// the dynamic vector sizes (SSA values) do not satisfy the constraints
 /// mentioned above.
-#[mlir::op("transform.structured.vectorize", format = "$target oilist( `vector_sizes` custom<DynamicIndexList>( $vector_sizes, $static_vector_sizes, $scalable_sizes)) attr-dict `:` type($target)(`,`type($vector_sizes)^)?")]
+#[mlir::op(
+    "transform.structured.vectorize",
+    format = "$target oilist(`vector_sizes` custom<DynamicIndexList>($vector_sizes, $static_vector_sizes, $scalable_sizes)) attr-dict `:` type($target)(`,`type($vector_sizes)^)?"
+)]
 pub struct VectorizeOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

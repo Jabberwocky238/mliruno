@@ -33,7 +33,32 @@ use super::*;
 /// `memory_order` indicates the memory ordering behavior of the construct. It
 /// can be one of `seq_cst`, `acq_rel`, `release`, `acquire` or `relaxed`.
 ///
-#[mlir::op("omp.atomic.capture", traits(HasRecursiveMemoryEffects, SingleBlock, SingleBlockImplicitTerminator = TerminatorOp), ods("hint" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }, "memory_order" = C::DialectCases("omp.memoryorderkind", Pick::OneOf(&["seq_cst", "acq_rel", "acquire", "release", "relaxed"]))))]
+#[mlir::op(
+    "omp.atomic.capture",
+    traits(
+        HasRecursiveMemoryEffects,
+        SingleBlock,
+        SingleBlockImplicitTerminator = TerminatorOp
+    ),
+    ods(
+        "hint" = C::Int {
+            width: 64,
+            sign: Sign::Signless,
+            min: None,
+            cases: None
+        },
+        "memory_order" = C::DialectCases(
+            "omp.memoryorderkind",
+            Pick::OneOf(&[
+                "seq_cst",
+                "acq_rel",
+                "acquire",
+                "release",
+                "relaxed"
+            ])
+        )
+    )
+)]
 pub struct AtomicCaptureOp<'a> {
     #[attr(int = "i64", default = "0", optional)]
     pub hint: Option<Attribute<'a>>,

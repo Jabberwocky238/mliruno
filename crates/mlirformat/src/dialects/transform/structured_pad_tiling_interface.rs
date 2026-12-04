@@ -34,7 +34,14 @@ use super::*;
 /// transform succeeds. Otherwise the transform produces a silenceable failure.
 /// The return handle points to only the subset of successfully produced
 /// padded operations, which can be empty.
-#[mlir::op("transform.structured.pad_tiling_interface", format = "$target `to` (`padding_sizes` custom<DynamicIndexList>($padding_sizes, $static_padding_sizes)^)? (`pad_to_multiple_of` $pad_to_multiple_of^)? attr-dict `:` functional-type($target $padding_sizes, $padded $pad)", results(padded, pad))]
+#[mlir::op(
+    "transform.structured.pad_tiling_interface",
+    format = "$target `to` (`padding_sizes` custom<DynamicIndexList>($padding_sizes, $static_padding_sizes)^)? (`pad_to_multiple_of` $pad_to_multiple_of^)? attr-dict `:` functional-type($target $padding_sizes, $padded $pad)",
+    results(
+        padded,
+        pad
+    )
+)]
 pub struct PadTilingInterfaceOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

@@ -33,7 +33,99 @@ use super::*;
 /// // %c_len = 6 (3x2)
 /// // %v_len = 3
 /// ```
-#[mlir::op("sparse_tensor.disassemble", format = "$tensor attr-dict `:` type($tensor)`out_lvls` `(` $out_levels `:` type($out_levels) `)` `out_vals` `(` $out_values `:` type($out_values) `)` `->``(` type($ret_levels) `)` `,` type($ret_values) `,` `(` type($lvl_lens) `)` `,` type($val_len)", results(ret_levels, ret_values, lvl_lens, val_len), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("tensor" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))]), "out_levels" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::Index]))]), "out_values" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))]), "ret_levels" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::Index]))]), "ret_values" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))]), "lvl_lens" = Tp::Or(&[Tp::And(&[Tp::RankedTensor, Tp::HasRank, Tp::Rank(Cmp::Eq, 0), Tp::Elem(&Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::Index]))]), Tp::Int(None, Some(Sign::Signless)), Tp::Index]), "val_len" = Tp::Or(&[Tp::And(&[Tp::RankedTensor, Tp::HasRank, Tp::Rank(Cmp::Eq, 0), Tp::Elem(&Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::Index]))]), Tp::Int(None, Some(Sign::Signless)), Tp::Index])))]
+#[mlir::op(
+    "sparse_tensor.disassemble",
+    format = "$tensor attr-dict `:` type($tensor)`out_lvls` `(` $out_levels `:` type($out_levels) `)` `out_vals` `(` $out_values `:` type($out_values) `)` `->``(` type($ret_levels) `)` `,` type($ret_values) `,` `(` type($lvl_lens) `)` `,` type($val_len)",
+    results(
+        ret_levels,
+        ret_values,
+        lvl_lens,
+        val_len
+    ),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    types(
+        "tensor" = Tp::And(&[
+            Tp::RankedTensor,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "out_levels" = Tp::And(&[
+            Tp::RankedTensor,
+            Tp::Elem(&Tp::Or(&[
+                Tp::Int(
+                    None,
+                    Some(Sign::Signless)
+                ),
+                Tp::Index
+            ]))
+        ]),
+        "out_values" = Tp::And(&[
+            Tp::RankedTensor,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "ret_levels" = Tp::And(&[
+            Tp::RankedTensor,
+            Tp::Elem(&Tp::Or(&[
+                Tp::Int(
+                    None,
+                    Some(Sign::Signless)
+                ),
+                Tp::Index
+            ]))
+        ]),
+        "ret_values" = Tp::And(&[
+            Tp::RankedTensor,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "lvl_lens" = Tp::Or(&[
+            Tp::And(&[
+                Tp::RankedTensor,
+                Tp::HasRank,
+                Tp::Rank(
+                    Cmp::Eq,
+                    0
+                ),
+                Tp::Elem(&Tp::Or(&[
+                    Tp::Int(
+                        None,
+                        Some(Sign::Signless)
+                    ),
+                    Tp::Index
+                ]))
+            ]),
+            Tp::Int(
+                None,
+                Some(Sign::Signless)
+            ),
+            Tp::Index
+        ]),
+        "val_len" = Tp::Or(&[
+            Tp::And(&[
+                Tp::RankedTensor,
+                Tp::HasRank,
+                Tp::Rank(
+                    Cmp::Eq,
+                    0
+                ),
+                Tp::Elem(&Tp::Or(&[
+                    Tp::Int(
+                        None,
+                        Some(Sign::Signless)
+                    ),
+                    Tp::Index
+                ]))
+            ]),
+            Tp::Int(
+                None,
+                Some(Sign::Signless)
+            ),
+            Tp::Index
+        ])
+    )
+)]
 pub struct DisassembleOp<'a> {
     #[slot(tensor_ty)]
     pub tensor: ValueId,

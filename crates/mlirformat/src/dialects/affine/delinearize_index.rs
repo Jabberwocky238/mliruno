@@ -56,7 +56,40 @@ use super::_verify::Affine as Rules;
 /// As with other affine operations, lowerings of delinearize_index may assume
 /// that the underlying computations do not overflow the index type in a signed sense
 /// - that is, the product of all basis elements is positive as an `index` as well.
-#[mlir::op("affine.delinearize_index", format = "$linear_index `into` custom<DynamicIndexList>($dynamic_basis, $static_basis, \"{}\", \"::mlir::AsmParser::Delimiter::Paren\") attr-dict `:` type($multi_index)", results(multi_index), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise), effects(), ods("static_basis" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }), types("linear_index" = Tp::Or(&[Tp::Index, Tp::And(&[Tp::Vector, Tp::Elem(&Tp::Index)])]), "dynamic_basis" = Tp::Index, "multi_index" = Tp::Or(&[Tp::Index, Tp::And(&[Tp::Vector, Tp::Elem(&Tp::Index)])])), verifier)]
+#[mlir::op(
+    "affine.delinearize_index",
+    format = "$linear_index `into` custom<DynamicIndexList>($dynamic_basis, $static_basis, \"{}\", \"::mlir::AsmParser::Delimiter::Paren\") attr-dict `:` type($multi_index)",
+    results(multi_index),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        Elementwise
+    ),
+    effects(),
+    ods("static_basis" = C::DenseArray {
+        elem: Elem::Int(64),
+        order: None,
+        min: None
+    }),
+    types(
+        "linear_index" = Tp::Or(&[
+            Tp::Index,
+            Tp::And(&[
+                Tp::Vector,
+                Tp::Elem(&Tp::Index)
+            ])
+        ]),
+        "dynamic_basis" = Tp::Index,
+        "multi_index" = Tp::Or(&[
+            Tp::Index,
+            Tp::And(&[
+                Tp::Vector,
+                Tp::Elem(&Tp::Index)
+            ])
+        ])
+    ),
+    verifier
+)]
 pub struct AffineDelinearizeIndexOp<'a> {
     #[slot(linear_index_ty)]
     pub linear_index: ValueId,

@@ -4,7 +4,10 @@ use super::*;
 /// `transform.xegpu.set_gpu_launch_threads`: Set number of threads for a given gpu.launch operation
 ///
 /// Overrides the x,y,z threads operands of a given `gpu.launch` operation in-place.
-#[mlir::op("transform.xegpu.set_gpu_launch_threads", format = "$target `threads` `=` custom<DynamicIndexList>($threads, $static_threads) attr-dict `:` qualified(type($target, $threads))")]
+#[mlir::op(
+    "transform.xegpu.set_gpu_launch_threads",
+    format = "$target `threads` `=` custom<DynamicIndexList>($threads, $static_threads) attr-dict `:` qualified(type($target, $threads))"
+)]
 pub struct SetGPULaunchThreadsOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

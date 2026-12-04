@@ -19,7 +19,129 @@ use super::*;
 /// %3 = spirv.Tosa.Clamp min_val = -102 : i8, max_val = -100 : i8, nan_mode = <Propagate>, %input : !spirv.arm.tensor<27x44x55xi8> -> !spirv.arm.tensor<27x44x55xi8>
 /// %3 = spirv.Tosa.Clamp min_val = -1.19339396E+38 : f32, max_val = 2.38255944E+38 : f32, nan_mode = <Ignore>, %input : !spirv.arm.tensor<18x5x17x6xf32> -> !spirv.arm.tensor<18x5x17x6xf32>
 /// ```
-#[mlir::op("spirv.Tosa.Clamp", format = "`min_val` `=` $min_val `,` `max_val` `=` $max_val `,` `nan_mode` `=` $nan_mode `,` $input attr-dict `:` qualified(type($input)) `->` qualified(type($output))", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("nan_mode" = C::DialectCases("spirv.tosa_ext_nan_propagation_mode_type", Pick::OneOf(&["Propagate", "Ignore"]))), types("input" = Tp::And(&[Tp::Dialect("spirv.arm.tensor"), Tp::HasRank, Tp::Or(&[Tp::Rank(Cmp::Eq, 1), Tp::Rank(Cmp::Eq, 2), Tp::Rank(Cmp::Eq, 3), Tp::Rank(Cmp::Eq, 4), Tp::Rank(Cmp::Eq, 5), Tp::Rank(Cmp::Eq, 6)]), Tp::Elem(&Tp::Or(&[Tp::Int(Some(8), None), Tp::Int(Some(16), None), Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::BF16)]))]), "output" = Tp::And(&[Tp::Dialect("spirv.arm.tensor"), Tp::HasRank, Tp::Or(&[Tp::Rank(Cmp::Eq, 1), Tp::Rank(Cmp::Eq, 2), Tp::Rank(Cmp::Eq, 3), Tp::Rank(Cmp::Eq, 4), Tp::Rank(Cmp::Eq, 5), Tp::Rank(Cmp::Eq, 6)]), Tp::Elem(&Tp::Or(&[Tp::Int(Some(8), None), Tp::Int(Some(16), None), Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::BF16)]))])), matches("all of {input, output} have same type" = Same(What::Type, &["input", "output"]), "all of {input, output, min_val, max_val} have same element type" = Same(What::Elem, &["input", "output", "min_val", "max_val"])))]
+#[mlir::op(
+    "spirv.Tosa.Clamp",
+    format = "`min_val` `=` $min_val `,` `max_val` `=` $max_val `,` `nan_mode` `=` $nan_mode `,` $input attr-dict `:` qualified(type($input)) `->` qualified(type($output))",
+    results(output),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    ods("nan_mode" = C::DialectCases(
+        "spirv.tosa_ext_nan_propagation_mode_type",
+        Pick::OneOf(&[
+            "Propagate",
+            "Ignore"
+        ])
+    )),
+    types(
+        "input" = Tp::And(&[
+            Tp::Dialect("spirv.arm.tensor"),
+            Tp::HasRank,
+            Tp::Or(&[
+                Tp::Rank(
+                    Cmp::Eq,
+                    1
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    2
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    3
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    4
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    5
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    6
+                )
+            ]),
+            Tp::Elem(&Tp::Or(&[
+                Tp::Int(
+                    Some(8),
+                    None
+                ),
+                Tp::Int(
+                    Some(16),
+                    None
+                ),
+                Tp::Float(FloatKind::F16),
+                Tp::Float(FloatKind::F32),
+                Tp::Float(FloatKind::BF16)
+            ]))
+        ]),
+        "output" = Tp::And(&[
+            Tp::Dialect("spirv.arm.tensor"),
+            Tp::HasRank,
+            Tp::Or(&[
+                Tp::Rank(
+                    Cmp::Eq,
+                    1
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    2
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    3
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    4
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    5
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    6
+                )
+            ]),
+            Tp::Elem(&Tp::Or(&[
+                Tp::Int(
+                    Some(8),
+                    None
+                ),
+                Tp::Int(
+                    Some(16),
+                    None
+                ),
+                Tp::Float(FloatKind::F16),
+                Tp::Float(FloatKind::F32),
+                Tp::Float(FloatKind::BF16)
+            ]))
+        ])
+    ),
+    matches(
+        "all of {input, output} have same type" = Same(
+            What::Type,
+            &[
+                "input",
+                "output"
+            ]
+        ),
+        "all of {input, output, min_val, max_val} have same element type" = Same(
+            What::Elem,
+            &[
+                "input",
+                "output",
+                "min_val",
+                "max_val"
+            ]
+        )
+    )
+)]
 pub struct TosaClampOp<'a> {
     #[slot(output)]
     pub input: ValueId,

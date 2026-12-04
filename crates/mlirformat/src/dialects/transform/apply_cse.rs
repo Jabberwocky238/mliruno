@@ -11,7 +11,15 @@ use super::*;
 /// necessary. Note that this can lead to situations where a handle, that was
 /// previously mapped to multiple distinct (but equivalent) operations, is now
 /// mapped to the same operation multiple times.
-#[mlir::op("transform.apply_cse", format = "`to` $target attr-dict `:` type($target)", traits(ReportTrackingListenerFailuresOpTrait, TransformEachOpTrait), effects(custom))]
+#[mlir::op(
+    "transform.apply_cse",
+    format = "`to` $target attr-dict `:` type($target)",
+    traits(
+        ReportTrackingListenerFailuresOpTrait,
+        TransformEachOpTrait
+    ),
+    effects(custom)
+)]
 pub struct ApplyCommonSubexpressionEliminationOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

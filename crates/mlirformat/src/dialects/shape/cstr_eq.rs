@@ -12,7 +12,27 @@ use super::*;
 /// %w0 = shape.cstr_eq [1,2], [1,2], [1,2] // Passing
 /// %w1 = shape.cstr_eq [2,2], [1,2] // Failure
 /// ```
-#[mlir::op("shape.cstr_eq", format = "$shapes attr-dict `:` type($shapes)", results(result), traits(IsCommutative), types("shapes" = Tp::Or(&[Tp::Dialect("shape.shape"), Tp::And(&[Tp::RankedTensor, Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Index)])]), "result" = Tp::Dialect("shape.witness")))]
+#[mlir::op(
+    "shape.cstr_eq",
+    format = "$shapes attr-dict `:` type($shapes)",
+    results(result),
+    traits(IsCommutative),
+    types(
+        "shapes" = Tp::Or(&[
+            Tp::Dialect("shape.shape"),
+            Tp::And(&[
+                Tp::RankedTensor,
+                Tp::HasRank,
+                Tp::Rank(
+                    Cmp::Eq,
+                    1
+                ),
+                Tp::Elem(&Tp::Index)
+            ])
+        ]),
+        "result" = Tp::Dialect("shape.witness")
+    )
+)]
 pub struct CstrEqOp<'a> {
     #[slot(shapes_ty)]
     pub shapes: Vec<ValueId>,

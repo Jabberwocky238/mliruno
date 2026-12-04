@@ -2,7 +2,10 @@
 use super::*;
 
 /// `llvm.intr.dbg.label`: Relates the program to a debug information label.
-#[mlir::op("llvm.intr.dbg.label", format = "$label attr-dict")]
+#[mlir::op(
+    "llvm.intr.dbg.label",
+    format = "$label attr-dict"
+)]
 pub struct DbgLabelOp<'a> {
     #[attr(dialect = "llvm.di_label")]
     pub label: Attribute<'a>,

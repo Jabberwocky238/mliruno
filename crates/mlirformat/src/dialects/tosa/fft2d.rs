@@ -14,7 +14,88 @@ use super::*;
 /// ```mlir
 ///  %output_real, %output_imag = tosa.fft2d %input_real, %input_imag : (tensor<8x9xf32>, tensor<8x9xf32>) -> (tensor<8x9xf32>, tensor<8x9xf32>)
 /// ```
-#[mlir::op("tosa.fft2d", format = "$input_real `,` $input_imag attr-dict `:` functional-type($input_real $input_imag, $output_real $output_imag)", results(output_real, output_imag), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ResultsAreFloatLike, SameOperandsAndResultElementType, SameOperandsAndResultShape, TosaOp, TosaResolvableShapeOperands), effects(), ods("inverse" = C::Bool, "local_bound" = C::Bool), kinds(operands = [K::Tensor, K::Tensor], results = [K::Tensor, K::Tensor]), types("input_real" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 3)])]), "input_imag" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 3)])]), "output_real" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 3)])]), "output_imag" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 3)])])))]
+#[mlir::op(
+    "tosa.fft2d",
+    format = "$input_real `,` $input_imag attr-dict `:` functional-type($input_real $input_imag, $output_real $output_imag)",
+    results(
+        output_real,
+        output_imag
+    ),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        ResultsAreFloatLike,
+        SameOperandsAndResultElementType,
+        SameOperandsAndResultShape,
+        TosaOp,
+        TosaResolvableShapeOperands
+    ),
+    effects(),
+    ods(
+        "inverse" = C::Bool,
+        "local_bound" = C::Bool
+    ),
+    kinds(
+        operands = [
+            K::Tensor,
+            K::Tensor
+        ],
+        results = [
+            K::Tensor,
+            K::Tensor
+        ]
+    ),
+    types(
+        "input_real" = Tp::Or(&[
+            Tp::UnrankedTensor,
+            Tp::And(&[
+                Tp::RankedTensor,
+                Tp::DimsNonZero,
+                Tp::HasRank,
+                Tp::Rank(
+                    Cmp::Eq,
+                    3
+                )
+            ])
+        ]),
+        "input_imag" = Tp::Or(&[
+            Tp::UnrankedTensor,
+            Tp::And(&[
+                Tp::RankedTensor,
+                Tp::DimsNonZero,
+                Tp::HasRank,
+                Tp::Rank(
+                    Cmp::Eq,
+                    3
+                )
+            ])
+        ]),
+        "output_real" = Tp::Or(&[
+            Tp::UnrankedTensor,
+            Tp::And(&[
+                Tp::RankedTensor,
+                Tp::DimsNonZero,
+                Tp::HasRank,
+                Tp::Rank(
+                    Cmp::Eq,
+                    3
+                )
+            ])
+        ]),
+        "output_imag" = Tp::Or(&[
+            Tp::UnrankedTensor,
+            Tp::And(&[
+                Tp::RankedTensor,
+                Tp::DimsNonZero,
+                Tp::HasRank,
+                Tp::Rank(
+                    Cmp::Eq,
+                    3
+                )
+            ])
+        ])
+    )
+)]
 pub struct FFT2dOp<'a> {
     #[slot(input_real_ty)]
     pub input_real: ValueId,

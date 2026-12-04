@@ -9,7 +9,10 @@ use super::*;
 /// This populates the patterns from
 /// `populateVectorMultiReductionReorderPatterns`, i.e.:
 /// * `InnerOuterDimReductionConversion`
-#[mlir::op("transform.apply_patterns.vector.reorder_multi_reduction_dims", format = "(`lowering_strategy` `=` $lowering_strategy^)? attr-dict")]
+#[mlir::op(
+    "transform.apply_patterns.vector.reorder_multi_reduction_dims",
+    format = "(`lowering_strategy` `=` $lowering_strategy^)? attr-dict"
+)]
 pub struct ApplyReorderMultiReductionPatternsOp<'a> {
     #[attr(int = "i32", default = "0")]
     pub lowering_strategy: Option<VectorMultiReductionLowering>,

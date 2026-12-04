@@ -39,7 +39,24 @@ use super::*;
 /// // %0#4 = %v3[2, 0, 0]
 /// // %0#5 = %v3[2, 0, 1]
 /// ```
-#[mlir::op("vector.to_elements", format = "$source attr-dict `:` type($source)", results(elements), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector]), types("source" = Tp::And(&[Tp::Vector, Tp::Elem(&Tp::Not(&Tp::Token))]), "elements" = Tp::Not(&Tp::Token)))]
+#[mlir::op(
+    "vector.to_elements",
+    format = "$source attr-dict `:` type($source)",
+    results(elements),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    kinds(operands = [K::Vector]),
+    types(
+        "source" = Tp::And(&[
+            Tp::Vector,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "elements" = Tp::Not(&Tp::Token)
+    )
+)]
 pub struct ToElementsOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

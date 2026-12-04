@@ -6,7 +6,22 @@ use super::_verify::Affine as Rules;
 use crate::ShapedKind;
 
 #[doc = "`affine.store %v, %A[%i + 1]`: the value stored where the map says."]
-#[mlir::op("affine.store", custom, results(), traits(MemRefsNormalizable), effects(write(operand = 1)), types("value" = Tp::Not(&Tp::Token), "memref" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), "indices" = Tp::Index), verifier)]
+#[mlir::op(
+    "affine.store",
+    custom,
+    results(),
+    traits(MemRefsNormalizable),
+    effects(write(operand = 1)),
+    types(
+        "value" = Tp::Not(&Tp::Token),
+        "memref" = Tp::And(&[
+            Tp::MemRef,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "indices" = Tp::Index
+    ),
+    verifier
+)]
 pub struct Store<'a> {
     #[slot(result, name = "value")]
     pub value: ValueId,

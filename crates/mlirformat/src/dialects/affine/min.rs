@@ -5,7 +5,19 @@ use mlircontext::OperationState;
 use super::_verify::Affine as Rules;
 
 #[doc = "`affine.min #map(%i)[%n]`: the least of the map's results."]
-#[mlir::op("affine.min", custom, results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(results = [K::Index]), types("operands" = Tp::Index), verifier)]
+#[mlir::op(
+    "affine.min",
+    custom,
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    kinds(results = [K::Index]),
+    types("operands" = Tp::Index),
+    verifier
+)]
 pub struct Min<'a> {
     #[slot(operands_ty, name = "mapOperands")]
     pub map_operands: Vec<ValueId>,

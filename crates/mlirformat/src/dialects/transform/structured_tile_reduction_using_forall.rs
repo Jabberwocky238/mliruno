@@ -65,7 +65,16 @@ use super::*;
 ///     linalg.yield %4 : f32
 ///   } -> tensor<?xf32>
 /// ```
-#[mlir::op("transform.structured.tile_reduction_using_forall", format = "$target (`reduction_dims` `=` $reduction_dims^)? `by` (`num_threads` `=` $num_threads^)? (`tile_sizes` `=` $tile_sizes^)? (`mapping` `=` $mapping^)? attr-dict `:` functional-type($target, $fill_op $split_op $combining_op $forall_op)", results(fill_op, split_op, combining_op, forall_op))]
+#[mlir::op(
+    "transform.structured.tile_reduction_using_forall",
+    format = "$target (`reduction_dims` `=` $reduction_dims^)? `by` (`num_threads` `=` $num_threads^)? (`tile_sizes` `=` $tile_sizes^)? (`mapping` `=` $mapping^)? attr-dict `:` functional-type($target, $fill_op $split_op $combining_op $forall_op)",
+    results(
+        fill_op,
+        split_op,
+        combining_op,
+        forall_op
+    )
+)]
 pub struct TileReductionUsingForallOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

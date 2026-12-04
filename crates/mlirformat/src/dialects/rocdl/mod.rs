@@ -1134,7 +1134,7 @@ pub use workitem_id_z::*;
         wmma_scale16_f32_16x16x128_f8f6f4<'a>,
         wmma_scale16_f32_32x16x128_f4<'a>,
         wmma_scale_f32_16x16x128_f8f6f4<'a>,
-        wmma_scale_f32_32x16x128_f4<'a>,
+        wmma_scale_f32_32x16x128_f4<'a>
     ],
     verifier
 )]

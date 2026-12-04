@@ -16,7 +16,10 @@ use super::*;
 ///
 /// Does not return handles as the operation may result in the loop being
 /// removed after a full unrolling.
-#[mlir::op("transform.loop.unroll_and_jam", format = "$target attr-dict `:` type($target)")]
+#[mlir::op(
+    "transform.loop.unroll_and_jam",
+    format = "$target attr-dict `:` type($target)"
+)]
 pub struct LoopUnrollAndJamOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

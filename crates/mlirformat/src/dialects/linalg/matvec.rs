@@ -4,7 +4,22 @@ use crate::Registry;
 use mlircontext::OperationState;
 
 #[doc = "`linalg.matvec`（OpDSL）。"]
-#[mlir::op("linalg.matvec", custom, results(result_tensors), types("inputs" = Tp::Not(&Tp::Token), "outputs" = Tp::And(&[Tp::Shaped, Tp::Elem(&Tp::Not(&Tp::Token))]), "result_tensors" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))])))]
+#[mlir::op(
+    "linalg.matvec",
+    custom,
+    results(result_tensors),
+    types(
+        "inputs" = Tp::Not(&Tp::Token),
+        "outputs" = Tp::And(&[
+            Tp::Shaped,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "result_tensors" = Tp::And(&[
+            Tp::RankedTensor,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ])
+    )
+)]
 pub struct Matvec<'a> {
     #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,

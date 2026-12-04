@@ -22,7 +22,110 @@ use crate::Type;
 /// For more information, see PTX ISA:
 /// - [floating point addition](https://docs.nvidia.com/cuda/parallel-thread-execution/#floating-point-instructions-add)
 /// - [half-precision floating point addition](https://docs.nvidia.com/cuda/parallel-thread-execution/#half-precision-floating-point-instructions-add)
-#[mlir::op("nvvm.addf", format = "$lhs `,` $rhs attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative, SameOperandsAndResultType), effects(), ods("rnd" = C::DialectCases("nvvm.fp_rnd_mode", Pick::OneOf(&["none", "rm", "rn", "rp", "rz"])), "sat" = C::DialectCases("nvvm.sat_mode", Pick::OneOf(&["none", "sat"])), "ftz" = C::Bool), types("lhs" = Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), Tp::NumElements(Cmp::Eq, 2)])]), "rhs" = Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), Tp::NumElements(Cmp::Eq, 2)])]), "res" = Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), Tp::NumElements(Cmp::Eq, 2)])])), verifier)]
+#[mlir::op(
+    "nvvm.addf",
+    format = "$lhs `,` $rhs attr-dict `:` type($res)",
+    results(res),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        IsCommutative,
+        SameOperandsAndResultType
+    ),
+    effects(),
+    ods(
+        "rnd" = C::DialectCases(
+            "nvvm.fp_rnd_mode",
+            Pick::OneOf(&[
+                "none",
+                "rm",
+                "rn",
+                "rp",
+                "rz"
+            ])
+        ),
+        "sat" = C::DialectCases(
+            "nvvm.sat_mode",
+            Pick::OneOf(&[
+                "none",
+                "sat"
+            ])
+        ),
+        "ftz" = C::Bool
+    ),
+    types(
+        "lhs" = Tp::Or(&[
+            Tp::Float(FloatKind::F16),
+            Tp::Float(FloatKind::BF16),
+            Tp::Float(FloatKind::F32),
+            Tp::Float(FloatKind::F64),
+            Tp::And(&[
+                Tp::Vector,
+                Tp::Rank(
+                    Cmp::Ge,
+                    1
+                ),
+                Tp::Elem(&Tp::Or(&[
+                    Tp::Float(FloatKind::F16),
+                    Tp::Float(FloatKind::BF16),
+                    Tp::Float(FloatKind::F32),
+                    Tp::Float(FloatKind::F64)
+                ])),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    2
+                )
+            ])
+        ]),
+        "rhs" = Tp::Or(&[
+            Tp::Float(FloatKind::F16),
+            Tp::Float(FloatKind::BF16),
+            Tp::Float(FloatKind::F32),
+            Tp::Float(FloatKind::F64),
+            Tp::And(&[
+                Tp::Vector,
+                Tp::Rank(
+                    Cmp::Ge,
+                    1
+                ),
+                Tp::Elem(&Tp::Or(&[
+                    Tp::Float(FloatKind::F16),
+                    Tp::Float(FloatKind::BF16),
+                    Tp::Float(FloatKind::F32),
+                    Tp::Float(FloatKind::F64)
+                ])),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    2
+                )
+            ])
+        ]),
+        "res" = Tp::Or(&[
+            Tp::Float(FloatKind::F16),
+            Tp::Float(FloatKind::BF16),
+            Tp::Float(FloatKind::F32),
+            Tp::Float(FloatKind::F64),
+            Tp::And(&[
+                Tp::Vector,
+                Tp::Rank(
+                    Cmp::Ge,
+                    1
+                ),
+                Tp::Elem(&Tp::Or(&[
+                    Tp::Float(FloatKind::F16),
+                    Tp::Float(FloatKind::BF16),
+                    Tp::Float(FloatKind::F32),
+                    Tp::Float(FloatKind::F64)
+                ])),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    2
+                )
+            ])
+        ])
+    ),
+    verifier
+)]
 pub struct AddFOp<'a> {
     #[slot(res)]
     pub lhs: ValueId,

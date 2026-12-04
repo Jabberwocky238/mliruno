@@ -10,7 +10,10 @@ use super::*;
 ///   reductions for speed.
 /// - `force_32bit_vector_indices`: Allows the compiler to assume that vector
 ///   indices fit in 32-bit if that yields faster code.
-#[mlir::op("transform.apply_conversion_patterns.vector.vector_to_llvm", format = "attr-dict")]
+#[mlir::op(
+    "transform.apply_conversion_patterns.vector.vector_to_llvm",
+    format = "attr-dict"
+)]
 pub struct ApplyVectorToLLVMConversionPatternsOp<'a> {
     #[attr(default = "false")]
     pub reassociate_fp_reductions: Option<Attribute<'a>>,

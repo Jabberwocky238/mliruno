@@ -10,7 +10,41 @@ use super::*;
 /// ```mlir
 /// wasmssa.branch_if %a to level 0 with args(%b : i32) else ^bb1
 /// ```
-#[mlir::op("wasmssa.branch_if", format = "$condition `to` `level` $exitLevel (`with` `args` `(`$inputs^ `:` type($inputs)`)`)? `else` $elseSuccessor attr-dict", traits(IsTerminator), ods("exitLevel" = C::Int { width: 32, sign: Sign::Unsigned, min: None, cases: None }), types("condition" = Tp::Int(Some(32), Some(Sign::Signless)), "inputs" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless)), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64), Tp::Int(Some(128), Some(Sign::Signless)), Tp::Dialect("wasmssa.funcref"), Tp::Dialect("wasmssa.externref")])))]
+#[mlir::op(
+    "wasmssa.branch_if",
+    format = "$condition `to` `level` $exitLevel (`with` `args` `(`$inputs^ `:` type($inputs)`)`)? `else` $elseSuccessor attr-dict",
+    traits(IsTerminator),
+    ods("exitLevel" = C::Int {
+        width: 32,
+        sign: Sign::Unsigned,
+        min: None,
+        cases: None
+    }),
+    types(
+        "condition" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        ),
+        "inputs" = Tp::Or(&[
+            Tp::Int(
+                Some(32),
+                Some(Sign::Signless)
+            ),
+            Tp::Int(
+                Some(64),
+                Some(Sign::Signless)
+            ),
+            Tp::Float(FloatKind::F32),
+            Tp::Float(FloatKind::F64),
+            Tp::Int(
+                Some(128),
+                Some(Sign::Signless)
+            ),
+            Tp::Dialect("wasmssa.funcref"),
+            Tp::Dialect("wasmssa.externref")
+        ])
+    )
+)]
 pub struct BranchIfOp<'a> {
     #[slot(condition_ty)]
     pub condition: ValueId,

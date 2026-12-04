@@ -14,7 +14,17 @@ use super::*;
 /// %0 = memref.alloc() : memref<8x64xf32, affine_map<(d0, d1) -> (d0, d1)>, 1>
 /// memref.dealloc %0 : memref<8x64xf32,  affine_map<(d0, d1) -> (d0, d1)>, 1>
 /// ```
-#[mlir::op("memref.dealloc", format = "$memref attr-dict `:` type($memref)", traits(MemRefsNormalizable), effects(free(operand = 0)), kinds(operands = [K::MemRef]), types("memref" = Tp::And(&[Tp::BaseMemRef, Tp::Elem(&Tp::Not(&Tp::Token))])))]
+#[mlir::op(
+    "memref.dealloc",
+    format = "$memref attr-dict `:` type($memref)",
+    traits(MemRefsNormalizable),
+    effects(free(operand = 0)),
+    kinds(operands = [K::MemRef]),
+    types("memref" = Tp::And(&[
+        Tp::BaseMemRef,
+        Tp::Elem(&Tp::Not(&Tp::Token))
+    ]))
+)]
 pub struct DeallocOp<'a> {
     #[slot(memref_ty)]
     pub memref: ValueId,

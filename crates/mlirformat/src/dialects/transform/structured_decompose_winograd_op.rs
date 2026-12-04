@@ -12,7 +12,11 @@ use super::*;
 /// This operation fails if `target` is unsupported. Otherwise, the operation
 /// succeeds and returns a handle of the sequence that replaces the original
 /// operations.
-#[mlir::op("transform.structured.decompose_winograd_op", format = "$target attr-dict `:` functional-type($target, $transformed)", results(transformed))]
+#[mlir::op(
+    "transform.structured.decompose_winograd_op",
+    format = "$target attr-dict `:` functional-type($target, $transformed)",
+    results(transformed)
+)]
 pub struct DecomposeWinogradOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

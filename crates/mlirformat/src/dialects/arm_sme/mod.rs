@@ -221,7 +221,7 @@ pub(crate) use _verify::ArmSme as Rules;
         UMops4WayOp<'a>,
         UsMopa4WayOp<'a>,
         UsMops4WayOp<'a>,
-        ZeroOp<'a>,
+        ZeroOp<'a>
     ]
 )]
 pub enum ArmSmeDialect<'a> {}

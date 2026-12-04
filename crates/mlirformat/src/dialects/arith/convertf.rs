@@ -4,7 +4,16 @@ use super::*;
     "arith.convertf",
     format = "$in ($roundingmode^)? (`fastmath` `` $fastmath^)? attr-dict `:` type($in) `to` type($out)",
     results(out),
-    types("in" = Tp::Or(&[Tp::AnyFloat, Tp::Elem(&Tp::AnyFloat)]), "out" = Tp::Or(&[Tp::AnyFloat, Tp::Elem(&Tp::AnyFloat)]))
+    types(
+        "in" = Tp::Or(&[
+            Tp::AnyFloat,
+            Tp::Elem(&Tp::AnyFloat)
+        ]),
+        "out" = Tp::Or(&[
+            Tp::AnyFloat,
+            Tp::Elem(&Tp::AnyFloat)
+        ])
+    )
 )]
 pub struct ConvertF<'a> {
     #[slot(in_ty, name = "in")]

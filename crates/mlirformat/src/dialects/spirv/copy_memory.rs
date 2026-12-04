@@ -7,7 +7,19 @@ use super::_verify::bare;
 
 /// `spirv.CopyMemory  "Function" %t,  "Function" %s ["Volatile"],  ["Aligned", 4] : f32`
 /// (MemoryOps.cpp), MLIR's spacing kept
-#[mlir::op("spirv.CopyMemory", custom, ods("memory_access" = C::Dialect("spirv.memory_access"), "source_memory_access" = C::Dialect("spirv.memory_access")), types("target" = Tp::Dialect("spirv.ptr"), "source" = Tp::Dialect("spirv.ptr")), verifier)]
+#[mlir::op(
+    "spirv.CopyMemory",
+    custom,
+    ods(
+        "memory_access" = C::Dialect("spirv.memory_access"),
+        "source_memory_access" = C::Dialect("spirv.memory_access")
+    ),
+    types(
+        "target" = Tp::Dialect("spirv.ptr"),
+        "source" = Tp::Dialect("spirv.ptr")
+    ),
+    verifier
+)]
 pub struct CopyMemoryOp<'a> {
     #[slot(target_ty)]
     pub target: crate::ValueId,

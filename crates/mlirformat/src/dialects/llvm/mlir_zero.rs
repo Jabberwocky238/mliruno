@@ -15,7 +15,17 @@ use super::*;
 /// // followed by a float.
 /// %0 = llvm.mlir.zero : !llvm.struct<(i32, f32)>
 /// ```
-#[mlir::op("llvm.mlir.zero", format = "attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike), effects())]
+#[mlir::op(
+    "llvm.mlir.zero",
+    format = "attr-dict `:` type($res)",
+    results(res),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        ConstantLike
+    ),
+    effects()
+)]
 pub struct ZeroOp<'a> {
     pub res: Type<'a>,
 }

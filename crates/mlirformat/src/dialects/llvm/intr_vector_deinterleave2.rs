@@ -3,7 +3,16 @@ use super::*;
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vector.deinterleave2", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector]))]
+#[mlir::op(
+    "llvm.intr.vector.deinterleave2",
+    results(res),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    kinds(operands = [K::Vector])
+)]
 pub struct vector_deinterleave2<'a> {
     #[slot(vec_ty)]
     pub vec: ValueId,

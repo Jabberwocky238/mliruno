@@ -7,7 +7,13 @@ use super::*;
 /// type(s) of the value(s) associated with the operand handle.
 ///
 /// This transform never fails.
-#[mlir::op("transform.get_type", format = "(`elemental` $elemental^)? $value attr-dict `:`functional-type($value, $type_param)", results(type_param), effects(custom), ods("elemental" = C::Unit))]
+#[mlir::op(
+    "transform.get_type",
+    format = "(`elemental` $elemental^)? $value attr-dict `:`functional-type($value, $type_param)",
+    results(type_param),
+    effects(custom),
+    ods("elemental" = C::Unit)
+)]
 pub struct GetTypeOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,

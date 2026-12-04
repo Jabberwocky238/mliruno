@@ -10,7 +10,39 @@ use super::*;
 /// eviction policy that may be used during the memory access.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#data-movement-and-conversion-instructions-cp-async-bulk-prefetch-tensor)
-#[mlir::op("nvvm.cp.async.bulk.tensor.prefetch", format = "$tmaDescriptor `,` `box` `[`$coordinates `]` (`im2col` `[` $im2colOffsets^ `]` )? (`l2_cache_hint` `=` $l2CacheHint^)? attr-dict `:` type($tmaDescriptor)", traits(AttrSizedOperandSegments), ods("mode" = C::DialectCases("nvvm.tma_load_mode", Pick::OneOf(&["tile", "im2col", "im2col_w", "im2col_w_128", "tile_gather4"]))), types("tmaDescriptor" = Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(0)]), "coordinates" = Tp::Int(Some(32), Some(Sign::Signless)), "im2colOffsets" = Tp::Int(Some(16), Some(Sign::Signless)), "l2CacheHint" = Tp::Int(Some(64), Some(Sign::Signless))))]
+#[mlir::op(
+    "nvvm.cp.async.bulk.tensor.prefetch",
+    format = "$tmaDescriptor `,` `box` `[`$coordinates `]` (`im2col` `[` $im2colOffsets^ `]`)? (`l2_cache_hint` `=` $l2CacheHint^)? attr-dict `:` type($tmaDescriptor)",
+    traits(AttrSizedOperandSegments),
+    ods("mode" = C::DialectCases(
+        "nvvm.tma_load_mode",
+        Pick::OneOf(&[
+            "tile",
+            "im2col",
+            "im2col_w",
+            "im2col_w_128",
+            "tile_gather4"
+        ])
+    )),
+    types(
+        "tmaDescriptor" = Tp::And(&[
+            Tp::Dialect("llvm.ptr"),
+            Tp::AddressSpace(0)
+        ]),
+        "coordinates" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        ),
+        "im2colOffsets" = Tp::Int(
+            Some(16),
+            Some(Sign::Signless)
+        ),
+        "l2CacheHint" = Tp::Int(
+            Some(64),
+            Some(Sign::Signless)
+        )
+    )
+)]
 pub struct CpAsyncBulkTensorPrefetchOp<'a> {
     #[slot(tma_descriptor_ty, name = "tmaDescriptor")]
     pub tma_descriptor: ValueId,

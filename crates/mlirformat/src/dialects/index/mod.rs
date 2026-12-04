@@ -95,7 +95,7 @@ pub use xor::*;
         ConstantOp<'a>,
         BoolConstantOp<'a>,
         SizeOfOp<'a>,
-        CmpOp<'a>,
+        CmpOp<'a>
     ]
 )]
 pub enum IndexDialect<'a> {}

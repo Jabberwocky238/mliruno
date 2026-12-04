@@ -3,7 +3,39 @@ use super::*;
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vp.reduce.add", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Integer, K::Vector, K::Vector, K::Integer]), types("satrt_value" = Tp::Int(None, Some(Sign::Signless)), "val" = Tp::Elem(&Tp::Int(None, Some(Sign::Signless))), "mask" = Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless))), "evl" = Tp::Int(Some(32), Some(Sign::Signless))))]
+#[mlir::op(
+    "llvm.intr.vp.reduce.add",
+    results(res),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    kinds(operands = [
+        K::Integer,
+        K::Vector,
+        K::Vector,
+        K::Integer
+    ]),
+    types(
+        "satrt_value" = Tp::Int(
+            None,
+            Some(Sign::Signless)
+        ),
+        "val" = Tp::Elem(&Tp::Int(
+            None,
+            Some(Sign::Signless)
+        )),
+        "mask" = Tp::Elem(&Tp::Int(
+            Some(1),
+            Some(Sign::Signless)
+        )),
+        "evl" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        )
+    )
+)]
 pub struct VPReduceAddOp<'a> {
     #[slot(satrt_value_ty)]
     pub satrt_value: ValueId,

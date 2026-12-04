@@ -5,7 +5,10 @@ use super::*;
 /// Collects patterns that resolve `memref.dim` operations with values that are
 /// defined by operations that implement the `ReifyRankedShapedTypeOpInterface`,
 /// in terms of shapes of its input operands.
-#[mlir::op("transform.apply_patterns.memref.resolve_ranked_shaped_type_result_dims", format = "attr-dict")]
+#[mlir::op(
+    "transform.apply_patterns.memref.resolve_ranked_shaped_type_result_dims",
+    format = "attr-dict"
+)]
 pub struct ApplyResolveRankedShapedTypeResultDimsPatternsOp<'a> {
 }
 

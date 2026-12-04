@@ -14,7 +14,36 @@ use super::*;
 /// ```
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("tosa.const", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike, TosaOp, TosaResolvableShapeOperands), effects(), kinds(results = [K::Tensor]), types("output" = Tp::And(&[Tp::Tensor, Tp::Or(&[Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero]), Tp::UnrankedTensor])])), matches("all of {values, output} have same shape" = Same(What::Shape, &["values", "output"])))]
+#[mlir::op(
+    "tosa.const",
+    results(output),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        ConstantLike,
+        TosaOp,
+        TosaResolvableShapeOperands
+    ),
+    effects(),
+    kinds(results = [K::Tensor]),
+    types("output" = Tp::And(&[
+        Tp::Tensor,
+        Tp::Or(&[
+            Tp::And(&[
+                Tp::RankedTensor,
+                Tp::DimsNonZero
+            ]),
+            Tp::UnrankedTensor
+        ])
+    ])),
+    matches("all of {values, output} have same shape" = Same(
+        What::Shape,
+        &[
+            "values",
+            "output"
+        ]
+    ))
+)]
 pub struct ConstOp<'a> {
     pub values: Attribute<'a>,
     pub output: Type<'a>,

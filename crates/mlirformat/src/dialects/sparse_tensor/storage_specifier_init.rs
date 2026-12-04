@@ -28,7 +28,20 @@ use super::*;
 ///      : !sparse_tensor.storage_specifier<#CSR> to
 ///        !sparse_tensor.storage_specifier<#CSR_SLICE>
 /// ```
-#[mlir::op("sparse_tensor.storage_specifier.init", format = "attr-dict (`with` $source^)? `:` (`from` qualified(type($source))^ `to`)? qualified(type($result))", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("source" = Tp::Dialect("sparse_tensor.storage_specifier"), "result" = Tp::Dialect("sparse_tensor.storage_specifier")))]
+#[mlir::op(
+    "sparse_tensor.storage_specifier.init",
+    format = "attr-dict (`with` $source^)? `:` (`from` qualified(type($source))^ `to`)? qualified(type($result))",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    types(
+        "source" = Tp::Dialect("sparse_tensor.storage_specifier"),
+        "result" = Tp::Dialect("sparse_tensor.storage_specifier")
+    )
+)]
 pub struct StorageSpecifierInitOp<'a> {
     #[slot(source_ty)]
     pub source: Vec<ValueId>,

@@ -24,7 +24,43 @@ use super::*;
 /// %x = "memref.dim"(%A, %c0) : (memref<4 x ? x f32>, index) -> index
 /// %y = "memref.dim"(%A, %c1) : (memref<4 x ? x f32>, index) -> index
 /// ```
-#[mlir::op("memref.dim", asm_name = "dim", format = "attr-dict $source `,` $index `:` type($source)", results(result), traits(ConditionallySpeculatable, MemRefsNormalizable), effects(), kinds(operands = [K::Any, K::Index], results = [K::Index]), types("source" = Tp::Or(&[Tp::And(&[Tp::UnrankedMemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token)), Tp::HasRank, Tp::Rank(Cmp::Ge, 1)])]), "index" = Tp::Index, "result" = Tp::Index))]
+#[mlir::op(
+    "memref.dim",
+    asm_name = "dim",
+    format = "attr-dict $source `,` $index `:` type($source)",
+    results(result),
+    traits(
+        ConditionallySpeculatable,
+        MemRefsNormalizable
+    ),
+    effects(),
+    kinds(
+        operands = [
+            K::Any,
+            K::Index
+        ],
+        results = [K::Index]
+    ),
+    types(
+        "source" = Tp::Or(&[
+            Tp::And(&[
+                Tp::UnrankedMemRef,
+                Tp::Elem(&Tp::Not(&Tp::Token))
+            ]),
+            Tp::And(&[
+                Tp::MemRef,
+                Tp::Elem(&Tp::Not(&Tp::Token)),
+                Tp::HasRank,
+                Tp::Rank(
+                    Cmp::Ge,
+                    1
+                )
+            ])
+        ]),
+        "index" = Tp::Index,
+        "result" = Tp::Index
+    )
+)]
 pub struct DimOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

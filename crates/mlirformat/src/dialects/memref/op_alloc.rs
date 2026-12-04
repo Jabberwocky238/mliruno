@@ -41,7 +41,19 @@ use alloc::format;
 /// %0 = memref.alloc()[%s] {alignment = 8} :
 ///   memref<8x64xf32, affine_map<(d0, d1)[s0] -> ((d0 + s0), d1)>, 1>
 /// ```
-#[mlir::op("memref.alloc", asm_name = "alloc", format = "`(`$dynamicSizes`)` (`` `[` $symbolOperands^ `]`)? attr-dict `:` type($memref)", results(memref), traits(AttrSizedOperandSegments), effects(alloc(result = 0)), types("dynamicSizes" = Tp::Index, "symbolOperands" = Tp::Index), verifier)]
+#[mlir::op(
+    "memref.alloc",
+    asm_name = "alloc",
+    format = "`(`$dynamicSizes`)` (`` `[` $symbolOperands^ `]`)? attr-dict `:` type($memref)",
+    results(memref),
+    traits(AttrSizedOperandSegments),
+    effects(alloc(result = 0)),
+    types(
+        "dynamicSizes" = Tp::Index,
+        "symbolOperands" = Tp::Index
+    ),
+    verifier
+)]
 pub struct AllocOp<'a> {
     #[slot(dynamic_sizes_ty, name = "dynamicSizes")]
     pub dynamic_sizes: Vec<ValueId>,

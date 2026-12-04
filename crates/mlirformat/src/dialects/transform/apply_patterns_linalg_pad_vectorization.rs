@@ -13,7 +13,10 @@ use super::*;
 ///
 /// In both cases, these patterns look at producers and consumers for the
 /// matched tensor.pad Op to find opportunities for vectorization.
-#[mlir::op("transform.apply_patterns.linalg.pad_vectorization", format = "attr-dict")]
+#[mlir::op(
+    "transform.apply_patterns.linalg.pad_vectorization",
+    format = "attr-dict"
+)]
 pub struct ApplyPadVectorizationPatternsOp<'a> {
 }
 

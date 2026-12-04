@@ -26,7 +26,25 @@ use super::*;
 /// If any of the given Payload IR ops has no such suitable parent, then:
 ///   - if `allow_empty_results` is set, the result handle is empty
 ///   - otherwise, the transformation produces a silenceable failure.
-#[mlir::op("transform.get_parent_op", format = "$target attr-dict `:` functional-type($target, $parent)", results(parent), traits(NavigationTransformOpTrait), effects(custom), ods("isolated_from_above" = C::Unit, "allow_empty_results" = C::Unit, "op_name" = C::Str, "deduplicate" = C::Unit, "nth_parent" = C::Int { width: 64, sign: Sign::Signless, min: Some(1), cases: None }))]
+#[mlir::op(
+    "transform.get_parent_op",
+    format = "$target attr-dict `:` functional-type($target, $parent)",
+    results(parent),
+    traits(NavigationTransformOpTrait),
+    effects(custom),
+    ods(
+        "isolated_from_above" = C::Unit,
+        "allow_empty_results" = C::Unit,
+        "op_name" = C::Str,
+        "deduplicate" = C::Unit,
+        "nth_parent" = C::Int {
+            width: 64,
+            sign: Sign::Signless,
+            min: Some(1),
+            cases: None
+        }
+    )
+)]
 pub struct GetParentOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

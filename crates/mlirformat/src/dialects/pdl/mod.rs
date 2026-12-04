@@ -61,7 +61,7 @@ mod _verify;
         ResultsOp<'a>,
         RewriteOp<'a>,
         TypeOp<'a>,
-        TypesOp<'a>,
+        TypesOp<'a>
     ]
 )]
 pub enum PdlDialect<'a> {}

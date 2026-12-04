@@ -179,7 +179,7 @@ pub use r#yield::*;
         UnaryPlusOp<'a>,
         VariableOp<'a>,
         VerbatimOp<'a>,
-        YieldOp<'a>,
+        YieldOp<'a>
     ]
 )]
 pub enum EmitcDialect<'a> {}

@@ -33,7 +33,24 @@ use super::*;
 /// %1 = vector.broadcast %0 : f32 to vector<16xf32>
 /// %2 = vector.broadcast %1 : vector<16xf32> to vector<4x16xf32>
 /// ```
-#[mlir::op("vector.broadcast", format = "$source attr-dict `:` type($source) `to` type($vector)", results(vector), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(results = [K::Vector]), types("source" = Tp::Not(&Tp::Token), "vector" = Tp::And(&[Tp::Vector, Tp::Elem(&Tp::Not(&Tp::Token))])))]
+#[mlir::op(
+    "vector.broadcast",
+    format = "$source attr-dict `:` type($source) `to` type($vector)",
+    results(vector),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    kinds(results = [K::Vector]),
+    types(
+        "source" = Tp::Not(&Tp::Token),
+        "vector" = Tp::And(&[
+            Tp::Vector,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ])
+    )
+)]
 pub struct BroadcastOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

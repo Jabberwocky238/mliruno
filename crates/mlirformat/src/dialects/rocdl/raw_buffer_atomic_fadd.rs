@@ -1,7 +1,56 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
 
-#[mlir::op("rocdl.raw.buffer.atomic.fadd", format = "$vdata `,` $rsrc `,` $offset `,` $soffset `,` custom<CachePolicy>($aux) attr-dict `:` type($vdata)", results(res), ods("aux" = C::AnyOf(&[C::Dialect("rocdl.pre_gfx12_cache_policy"), C::Dialect("rocdl.gfx942_cache_policy"), C::Dialect("rocdl.gfx12_atomic_cache_policy"), C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }])), kinds(operands = [K::Any, K::Vector, K::Integer, K::Integer]), types("rsrc" = Tp::And(&[Tp::FixedVector, Tp::Elem(&Tp::Int(Some(32), Some(Sign::Signless))), Tp::NumElements(Cmp::Eq, 4)]), "offset" = Tp::Int(Some(32), Some(Sign::Signless)), "soffset" = Tp::Int(Some(32), Some(Sign::Signless))), matches("all of {res, vdata} have same type" = Same(What::Type, &["res", "vdata"])))]
+#[mlir::op(
+    "rocdl.raw.buffer.atomic.fadd",
+    format = "$vdata `,` $rsrc `,` $offset `,` $soffset `,` custom<CachePolicy>($aux) attr-dict `:` type($vdata)",
+    results(res),
+    ods("aux" = C::AnyOf(&[
+        C::Dialect("rocdl.pre_gfx12_cache_policy"),
+        C::Dialect("rocdl.gfx942_cache_policy"),
+        C::Dialect("rocdl.gfx12_atomic_cache_policy"),
+        C::Int {
+            width: 32,
+            sign: Sign::Signless,
+            min: None,
+            cases: None
+        }
+    ])),
+    kinds(operands = [
+        K::Any,
+        K::Vector,
+        K::Integer,
+        K::Integer
+    ]),
+    types(
+        "rsrc" = Tp::And(&[
+            Tp::FixedVector,
+            Tp::Elem(&Tp::Int(
+                Some(32),
+                Some(Sign::Signless)
+            )),
+            Tp::NumElements(
+                Cmp::Eq,
+                4
+            )
+        ]),
+        "offset" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        ),
+        "soffset" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        )
+    ),
+    matches("all of {res, vdata} have same type" = Same(
+        What::Type,
+        &[
+            "res",
+            "vdata"
+        ]
+    ))
+)]
 pub struct RawBufferAtomicFAddOp<'a> {
     #[slot(res)]
     pub vdata: ValueId,

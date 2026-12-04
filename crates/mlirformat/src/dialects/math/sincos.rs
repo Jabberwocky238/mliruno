@@ -1,6 +1,38 @@
 use super::*;
 
-#[mlir::op("math.sincos", format = "$operand (`fastmath` `` $fastmath^)? attr-dict `:` type($operand)", results(sin, cos), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects(), ods("fastmath" = C::Dialect("arith.fastmath")), types("operand" = Tp::Or(&[Tp::AnyFloat, Tp::Elem(&Tp::AnyFloat)]), "sin" = Tp::Or(&[Tp::AnyFloat, Tp::Elem(&Tp::AnyFloat)]), "cos" = Tp::Or(&[Tp::AnyFloat, Tp::Elem(&Tp::AnyFloat)])))]
+#[mlir::op(
+    "math.sincos",
+    format = "$operand (`fastmath` `` $fastmath^)? attr-dict `:` type($operand)",
+    results(
+        sin,
+        cos
+    ),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        Elementwise,
+        SameOperandsAndResultType,
+        Scalarizable,
+        Tensorizable,
+        Vectorizable
+    ),
+    effects(),
+    ods("fastmath" = C::Dialect("arith.fastmath")),
+    types(
+        "operand" = Tp::Or(&[
+            Tp::AnyFloat,
+            Tp::Elem(&Tp::AnyFloat)
+        ]),
+        "sin" = Tp::Or(&[
+            Tp::AnyFloat,
+            Tp::Elem(&Tp::AnyFloat)
+        ]),
+        "cos" = Tp::Or(&[
+            Tp::AnyFloat,
+            Tp::Elem(&Tp::AnyFloat)
+        ])
+    )
+)]
 pub struct SincosOp<'a> {
     #[slot(sin)]
     pub operand: ValueId,

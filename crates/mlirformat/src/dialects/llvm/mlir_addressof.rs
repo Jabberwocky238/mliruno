@@ -39,7 +39,20 @@ use alloc::string::ToString;
 ///   llvm.return %0 : !llvm.ptr
 /// }
 /// ```
-#[mlir::op("llvm.mlir.addressof", format = "$global_name attr-dict `:` qualified(type($res))", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike), effects(), ods("global_name" = C::FlatSymbolRef), types("res" = Tp::Dialect("llvm.ptr")), verifier)]
+#[mlir::op(
+    "llvm.mlir.addressof",
+    format = "$global_name attr-dict `:` qualified(type($res))",
+    results(res),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        ConstantLike
+    ),
+    effects(),
+    ods("global_name" = C::FlatSymbolRef),
+    types("res" = Tp::Dialect("llvm.ptr")),
+    verifier
+)]
 pub struct AddressOfOp<'a> {
     pub global_name: Attribute<'a>,
     pub res: Type<'a>,

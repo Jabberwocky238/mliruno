@@ -26,7 +26,57 @@ use super::*;
 /// ```mlir
 /// %c = shape.meet %a, %b, error="<reason>" : !shape.shape, !shape.shape -> !shape.shape
 /// ```
-#[mlir::op("shape.meet", format = "$arg0 `,` $arg1 (`,` `error` `=` $error^)? attr-dict `:` type($arg0) `,` type($arg1) `->` type($result)", results(result), traits(IsCommutative), ods("error" = C::Str), types("arg0" = Tp::Or(&[Tp::Dialect("shape.size"), Tp::Index, Tp::Dialect("shape.shape"), Tp::And(&[Tp::RankedTensor, Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Index)])]), "arg1" = Tp::Or(&[Tp::Dialect("shape.size"), Tp::Index, Tp::Dialect("shape.shape"), Tp::And(&[Tp::RankedTensor, Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Index)])]), "result" = Tp::Or(&[Tp::Dialect("shape.size"), Tp::Index, Tp::Dialect("shape.shape"), Tp::And(&[Tp::RankedTensor, Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Index)])])))]
+#[mlir::op(
+    "shape.meet",
+    format = "$arg0 `,` $arg1 (`,` `error` `=` $error^)? attr-dict `:` type($arg0) `,` type($arg1) `->` type($result)",
+    results(result),
+    traits(IsCommutative),
+    ods("error" = C::Str),
+    types(
+        "arg0" = Tp::Or(&[
+            Tp::Dialect("shape.size"),
+            Tp::Index,
+            Tp::Dialect("shape.shape"),
+            Tp::And(&[
+                Tp::RankedTensor,
+                Tp::HasRank,
+                Tp::Rank(
+                    Cmp::Eq,
+                    1
+                ),
+                Tp::Elem(&Tp::Index)
+            ])
+        ]),
+        "arg1" = Tp::Or(&[
+            Tp::Dialect("shape.size"),
+            Tp::Index,
+            Tp::Dialect("shape.shape"),
+            Tp::And(&[
+                Tp::RankedTensor,
+                Tp::HasRank,
+                Tp::Rank(
+                    Cmp::Eq,
+                    1
+                ),
+                Tp::Elem(&Tp::Index)
+            ])
+        ]),
+        "result" = Tp::Or(&[
+            Tp::Dialect("shape.size"),
+            Tp::Index,
+            Tp::Dialect("shape.shape"),
+            Tp::And(&[
+                Tp::RankedTensor,
+                Tp::HasRank,
+                Tp::Rank(
+                    Cmp::Eq,
+                    1
+                ),
+                Tp::Elem(&Tp::Index)
+            ])
+        ])
+    )
+)]
 pub struct MeetOp<'a> {
     #[slot(arg0_ty)]
     pub arg0: ValueId,

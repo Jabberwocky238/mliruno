@@ -9,7 +9,138 @@ use alloc::format;
 ///
 /// This operation is not pure. Undefined behaviour may occur if the accumulated
 /// result overflows.
-#[mlir::op("tosa.matmul", format = "$a `,` $b `,` $a_zp `,` $b_zp attr-dict `:` functional-type($a $b $a_zp $b_zp, $output)", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects(), kinds(operands = [K::Tensor, K::Tensor, K::Any, K::Any], results = [K::Tensor]), types("a" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 3)])]), "b" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 3)])]), "a_zp" = Tp::Or(&[Tp::And(&[Tp::UnrankedTensor, Tp::Elem(&Tp::Or(&[Tp::Int(None, Some(Sign::Unsigned)), Tp::Int(None, Some(Sign::Signless)), Tp::AnyFloat]))]), Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::DimsOne, Tp::Elem(&Tp::Or(&[Tp::Int(None, Some(Sign::Unsigned)), Tp::Int(None, Some(Sign::Signless)), Tp::AnyFloat]))])]), "b_zp" = Tp::Or(&[Tp::And(&[Tp::UnrankedTensor, Tp::Elem(&Tp::Or(&[Tp::Int(None, Some(Sign::Unsigned)), Tp::Int(None, Some(Sign::Signless)), Tp::AnyFloat]))]), Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::DimsOne, Tp::Elem(&Tp::Or(&[Tp::Int(None, Some(Sign::Unsigned)), Tp::Int(None, Some(Sign::Signless)), Tp::AnyFloat]))])]), "output" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 3)])])), verifier)]
+#[mlir::op(
+    "tosa.matmul",
+    format = "$a `,` $b `,` $a_zp `,` $b_zp attr-dict `:` functional-type($a $b $a_zp $b_zp, $output)",
+    results(output),
+    traits(
+        TosaOp,
+        TosaResolvableShapeOperands
+    ),
+    effects(),
+    kinds(
+        operands = [
+            K::Tensor,
+            K::Tensor,
+            K::Any,
+            K::Any
+        ],
+        results = [K::Tensor]
+    ),
+    types(
+        "a" = Tp::Or(&[
+            Tp::UnrankedTensor,
+            Tp::And(&[
+                Tp::RankedTensor,
+                Tp::DimsNonZero,
+                Tp::HasRank,
+                Tp::Rank(
+                    Cmp::Eq,
+                    3
+                )
+            ])
+        ]),
+        "b" = Tp::Or(&[
+            Tp::UnrankedTensor,
+            Tp::And(&[
+                Tp::RankedTensor,
+                Tp::DimsNonZero,
+                Tp::HasRank,
+                Tp::Rank(
+                    Cmp::Eq,
+                    3
+                )
+            ])
+        ]),
+        "a_zp" = Tp::Or(&[
+            Tp::And(&[
+                Tp::UnrankedTensor,
+                Tp::Elem(&Tp::Or(&[
+                    Tp::Int(
+                        None,
+                        Some(Sign::Unsigned)
+                    ),
+                    Tp::Int(
+                        None,
+                        Some(Sign::Signless)
+                    ),
+                    Tp::AnyFloat
+                ]))
+            ]),
+            Tp::And(&[
+                Tp::RankedTensor,
+                Tp::DimsNonZero,
+                Tp::HasRank,
+                Tp::Rank(
+                    Cmp::Eq,
+                    1
+                ),
+                Tp::DimsOne,
+                Tp::Elem(&Tp::Or(&[
+                    Tp::Int(
+                        None,
+                        Some(Sign::Unsigned)
+                    ),
+                    Tp::Int(
+                        None,
+                        Some(Sign::Signless)
+                    ),
+                    Tp::AnyFloat
+                ]))
+            ])
+        ]),
+        "b_zp" = Tp::Or(&[
+            Tp::And(&[
+                Tp::UnrankedTensor,
+                Tp::Elem(&Tp::Or(&[
+                    Tp::Int(
+                        None,
+                        Some(Sign::Unsigned)
+                    ),
+                    Tp::Int(
+                        None,
+                        Some(Sign::Signless)
+                    ),
+                    Tp::AnyFloat
+                ]))
+            ]),
+            Tp::And(&[
+                Tp::RankedTensor,
+                Tp::DimsNonZero,
+                Tp::HasRank,
+                Tp::Rank(
+                    Cmp::Eq,
+                    1
+                ),
+                Tp::DimsOne,
+                Tp::Elem(&Tp::Or(&[
+                    Tp::Int(
+                        None,
+                        Some(Sign::Unsigned)
+                    ),
+                    Tp::Int(
+                        None,
+                        Some(Sign::Signless)
+                    ),
+                    Tp::AnyFloat
+                ]))
+            ])
+        ]),
+        "output" = Tp::Or(&[
+            Tp::UnrankedTensor,
+            Tp::And(&[
+                Tp::RankedTensor,
+                Tp::DimsNonZero,
+                Tp::HasRank,
+                Tp::Rank(
+                    Cmp::Eq,
+                    3
+                )
+            ])
+        ])
+    ),
+    verifier
+)]
 pub struct MatMulOp<'a> {
     #[slot(a_ty)]
     pub a: ValueId,

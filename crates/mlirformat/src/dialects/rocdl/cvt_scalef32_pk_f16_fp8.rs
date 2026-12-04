@@ -7,7 +7,44 @@ use super::*;
 /// The two values to be converted are selected from the low or high half
 /// of `src` (a packed vector represented as an `i32`)
 /// on the basis of `srcLoHiSel`.
-#[mlir::op("rocdl.cvt.scalef32.pk.f16.fp8", format = "attr-dict $src `[` $srcLoHiSel `]` `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("srcLoHiSel" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Integer, K::Float], results = [K::Vector]), types("src" = Tp::Int(Some(32), Some(Sign::Signless)), "scale" = Tp::Float(FloatKind::F32), "res" = Tp::And(&[Tp::FixedVector, Tp::Elem(&Tp::Float(FloatKind::F16)), Tp::NumElements(Cmp::Eq, 2)])))]
+#[mlir::op(
+    "rocdl.cvt.scalef32.pk.f16.fp8",
+    format = "attr-dict $src `[` $srcLoHiSel `]` `,` $scale `:` type($res)",
+    results(res),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    ods("srcLoHiSel" = C::Int {
+        width: 1,
+        sign: Sign::Signless,
+        min: None,
+        cases: None
+    }),
+    kinds(
+        operands = [
+            K::Integer,
+            K::Float
+        ],
+        results = [K::Vector]
+    ),
+    types(
+        "src" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        ),
+        "scale" = Tp::Float(FloatKind::F32),
+        "res" = Tp::And(&[
+            Tp::FixedVector,
+            Tp::Elem(&Tp::Float(FloatKind::F16)),
+            Tp::NumElements(
+                Cmp::Eq,
+                2
+            )
+        ])
+    )
+)]
 pub struct CvtScaleF32PkF16Fp8Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,

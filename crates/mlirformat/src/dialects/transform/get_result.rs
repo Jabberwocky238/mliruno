@@ -23,7 +23,22 @@ use super::*;
 /// This transform produces a silenceable failure if any of the result indices
 /// exceeds the number of results returned by the target. It reads the target
 /// handle and produces the result handle.
-#[mlir::op("transform.get_result", format = "$target `[`custom<TransformMatchDims>($raw_position_list, $is_inverted, $is_all)`]` attr-dict `:` functional-type($target, $result)", results(result), traits(NavigationTransformOpTrait), effects(custom), ods("raw_position_list" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }, "is_inverted" = C::Unit, "is_all" = C::Unit))]
+#[mlir::op(
+    "transform.get_result",
+    format = "$target `[`custom<TransformMatchDims>($raw_position_list, $is_inverted, $is_all)`]` attr-dict `:` functional-type($target, $result)",
+    results(result),
+    traits(NavigationTransformOpTrait),
+    effects(custom),
+    ods(
+        "raw_position_list" = C::DenseArray {
+            elem: Elem::Int(64),
+            order: None,
+            min: None
+        },
+        "is_inverted" = C::Unit,
+        "is_all" = C::Unit
+    )
+)]
 pub struct GetResultOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

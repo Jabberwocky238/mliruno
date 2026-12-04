@@ -145,7 +145,7 @@ pub use r#yield::*;
         ValueAsShapeOp<'a>,
         ValueOfOp<'a>,
         WithOp<'a>,
-        YieldOp<'a>,
+        YieldOp<'a>
     ]
 )]
 pub enum ShapeDialect<'a> {}

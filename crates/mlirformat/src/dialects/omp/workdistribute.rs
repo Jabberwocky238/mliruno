@@ -13,7 +13,10 @@ use super::*;
 ///     !$omp end workdistribute
 /// !$omp end target teams
 /// ```
-#[mlir::op("omp.workdistribute", format = "$region attr-dict")]
+#[mlir::op(
+    "omp.workdistribute",
+    format = "$region attr-dict"
+)]
 pub struct WorkdistributeOp<'a> {
     pub region: RegionId,
 }

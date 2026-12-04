@@ -4,7 +4,25 @@ use super::*;
 /// `tosa.sub_shape`: Elementwise subtraction of shapes.
 ///
 /// Elementwise subtraction of input1 and input2. Size of shapes must match.
-#[mlir::op("tosa.sub_shape", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands, TosaShapeOperator, TosaShapeOperatorWithSameRanks), effects(), types("input1" = Tp::Dialect("tosa.shape"), "input2" = Tp::Dialect("tosa.shape"), "output" = Tp::Dialect("tosa.shape")))]
+#[mlir::op(
+    "tosa.sub_shape",
+    format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)",
+    results(output),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        TosaOp,
+        TosaResolvableShapeOperands,
+        TosaShapeOperator,
+        TosaShapeOperatorWithSameRanks
+    ),
+    effects(),
+    types(
+        "input1" = Tp::Dialect("tosa.shape"),
+        "input2" = Tp::Dialect("tosa.shape"),
+        "output" = Tp::Dialect("tosa.shape")
+    )
+)]
 pub struct SubShapeOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,

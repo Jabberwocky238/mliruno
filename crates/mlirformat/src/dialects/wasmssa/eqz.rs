@@ -8,7 +8,28 @@ use super::*;
 /// ```mlir
 /// %a = wasmssa.eqz %b : i64 -> i32
 /// ```
-#[mlir::op("wasmssa.eqz", format = "$input`:` type($input) `->` type($result) attr-dict", results(result), kinds(results = [K::Integer]), types("input" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))]), "result" = Tp::Int(Some(32), Some(Sign::Signless))))]
+#[mlir::op(
+    "wasmssa.eqz",
+    format = "$input`:` type($input) `->` type($result) attr-dict",
+    results(result),
+    kinds(results = [K::Integer]),
+    types(
+        "input" = Tp::Or(&[
+            Tp::Int(
+                Some(32),
+                Some(Sign::Signless)
+            ),
+            Tp::Int(
+                Some(64),
+                Some(Sign::Signless)
+            )
+        ]),
+        "result" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        )
+    )
+)]
 pub struct EqzOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

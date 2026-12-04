@@ -13,7 +13,11 @@ use super::*;
 /// silenceable failure.  The return handle points to only the subset of
 /// successfully produced equivalent generic operations, which can be empty or
 /// contain the original ops if they were already in generic form.
-#[mlir::op("transform.structured.generalize", format = "$target attr-dict `:` custom<SemiFunctionType>(type($target), type($transformed), \"false\")", results(transformed))]
+#[mlir::op(
+    "transform.structured.generalize",
+    format = "$target attr-dict `:` custom<SemiFunctionType>(type($target), type($transformed), \"false\")",
+    results(transformed)
+)]
 pub struct GeneralizeOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

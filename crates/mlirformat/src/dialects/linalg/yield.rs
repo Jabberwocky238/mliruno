@@ -3,7 +3,18 @@ use super::*;
 use crate::Registry;
 use mlircontext::OperationState;
 
-#[mlir::op("linalg.yield", custom, traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator, ReturnLike), effects(), types("values" = Tp::Not(&Tp::Token)))]
+#[mlir::op(
+    "linalg.yield",
+    custom,
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        IsTerminator,
+        ReturnLike
+    ),
+    effects(),
+    types("values" = Tp::Not(&Tp::Token))
+)]
 pub struct Yield<'a> {
     #[slot(values_ty)]
     pub values: Vec<ValueId>,

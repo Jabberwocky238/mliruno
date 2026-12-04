@@ -21,7 +21,34 @@ use super::*;
 /// The matrix arguments can also be associated with one of the following
 /// operators: NON_TRANSPOSE, TRANSPOSE, CONJUGATE_TRANSPOSE. The default value
 /// is NON_TRANSPOSE.
-#[mlir::op("gpu.sddmm", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $dnmatA (`{` $modeA^ `}`)? `,` $dnmatB (`{` $modeB^ `}`)? `,` $spmatC `,` $buffer attr-dict `:` type($buffer) `into` $computeType", results(async_token), ods("modeA" = C::DialectCases("gpu.mat_transpose_mode", Pick::OneOf(&["NON_TRANSPOSE", "TRANSPOSE", "CONJUGATE_TRANSPOSE"])), "modeB" = C::DialectCases("gpu.mat_transpose_mode", Pick::OneOf(&["NON_TRANSPOSE", "TRANSPOSE", "CONJUGATE_TRANSPOSE"])), "computeType" = C::Type(None)), types("buffer" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))])))]
+#[mlir::op(
+    "gpu.sddmm",
+    format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $dnmatA (`{` $modeA^ `}`)? `,` $dnmatB (`{` $modeB^ `}`)? `,` $spmatC `,` $buffer attr-dict `:` type($buffer) `into` $computeType",
+    results(async_token),
+    ods(
+        "modeA" = C::DialectCases(
+            "gpu.mat_transpose_mode",
+            Pick::OneOf(&[
+                "NON_TRANSPOSE",
+                "TRANSPOSE",
+                "CONJUGATE_TRANSPOSE"
+            ])
+        ),
+        "modeB" = C::DialectCases(
+            "gpu.mat_transpose_mode",
+            Pick::OneOf(&[
+                "NON_TRANSPOSE",
+                "TRANSPOSE",
+                "CONJUGATE_TRANSPOSE"
+            ])
+        ),
+        "computeType" = C::Type(None)
+    ),
+    types("buffer" = Tp::And(&[
+        Tp::MemRef,
+        Tp::Elem(&Tp::Not(&Tp::Token))
+    ]))
+)]
 pub struct SDDMMOp<'a> {
     #[slot(async_dependencies_ty, name = "asyncDependencies")]
     pub async_dependencies: Vec<ValueId>,

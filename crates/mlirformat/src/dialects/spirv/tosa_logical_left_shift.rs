@@ -20,7 +20,170 @@ use super::*;
 ///
 /// If an element of `%shift` is `2`, the matching element of `%input1` is
 /// shifted left by 2 bits.
-#[mlir::op("spirv.Tosa.LogicalLeftShift", format = "$input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output), effects(), types("input1" = Tp::And(&[Tp::Dialect("spirv.arm.tensor"), Tp::HasRank, Tp::Or(&[Tp::Rank(Cmp::Eq, 1), Tp::Rank(Cmp::Eq, 2), Tp::Rank(Cmp::Eq, 3), Tp::Rank(Cmp::Eq, 4), Tp::Rank(Cmp::Eq, 5), Tp::Rank(Cmp::Eq, 6)]), Tp::Elem(&Tp::Or(&[Tp::Int(Some(8), None), Tp::Int(Some(16), None), Tp::Int(Some(32), None)]))]), "input2" = Tp::And(&[Tp::Dialect("spirv.arm.tensor"), Tp::HasRank, Tp::Or(&[Tp::Rank(Cmp::Eq, 1), Tp::Rank(Cmp::Eq, 2), Tp::Rank(Cmp::Eq, 3), Tp::Rank(Cmp::Eq, 4), Tp::Rank(Cmp::Eq, 5), Tp::Rank(Cmp::Eq, 6)]), Tp::Elem(&Tp::Or(&[Tp::Int(Some(8), None), Tp::Int(Some(16), None), Tp::Int(Some(32), None)]))]), "output" = Tp::And(&[Tp::Dialect("spirv.arm.tensor"), Tp::HasRank, Tp::Or(&[Tp::Rank(Cmp::Eq, 1), Tp::Rank(Cmp::Eq, 2), Tp::Rank(Cmp::Eq, 3), Tp::Rank(Cmp::Eq, 4), Tp::Rank(Cmp::Eq, 5), Tp::Rank(Cmp::Eq, 6)]), Tp::Elem(&Tp::Or(&[Tp::Int(Some(8), None), Tp::Int(Some(16), None), Tp::Int(Some(32), None)]))])), matches("all of {input1, output} have same element type" = Same(What::Elem, &["input1", "output"]), "all of {input1, input2} have same element type" = Same(What::Elem, &["input1", "input2"]), "all of {input1, input2, output} have same rank" = Same(What::Rank, &["input1", "input2", "output"])))]
+#[mlir::op(
+    "spirv.Tosa.LogicalLeftShift",
+    format = "$input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))",
+    results(output),
+    effects(),
+    types(
+        "input1" = Tp::And(&[
+            Tp::Dialect("spirv.arm.tensor"),
+            Tp::HasRank,
+            Tp::Or(&[
+                Tp::Rank(
+                    Cmp::Eq,
+                    1
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    2
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    3
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    4
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    5
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    6
+                )
+            ]),
+            Tp::Elem(&Tp::Or(&[
+                Tp::Int(
+                    Some(8),
+                    None
+                ),
+                Tp::Int(
+                    Some(16),
+                    None
+                ),
+                Tp::Int(
+                    Some(32),
+                    None
+                )
+            ]))
+        ]),
+        "input2" = Tp::And(&[
+            Tp::Dialect("spirv.arm.tensor"),
+            Tp::HasRank,
+            Tp::Or(&[
+                Tp::Rank(
+                    Cmp::Eq,
+                    1
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    2
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    3
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    4
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    5
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    6
+                )
+            ]),
+            Tp::Elem(&Tp::Or(&[
+                Tp::Int(
+                    Some(8),
+                    None
+                ),
+                Tp::Int(
+                    Some(16),
+                    None
+                ),
+                Tp::Int(
+                    Some(32),
+                    None
+                )
+            ]))
+        ]),
+        "output" = Tp::And(&[
+            Tp::Dialect("spirv.arm.tensor"),
+            Tp::HasRank,
+            Tp::Or(&[
+                Tp::Rank(
+                    Cmp::Eq,
+                    1
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    2
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    3
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    4
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    5
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    6
+                )
+            ]),
+            Tp::Elem(&Tp::Or(&[
+                Tp::Int(
+                    Some(8),
+                    None
+                ),
+                Tp::Int(
+                    Some(16),
+                    None
+                ),
+                Tp::Int(
+                    Some(32),
+                    None
+                )
+            ]))
+        ])
+    ),
+    matches(
+        "all of {input1, output} have same element type" = Same(
+            What::Elem,
+            &[
+                "input1",
+                "output"
+            ]
+        ),
+        "all of {input1, input2} have same element type" = Same(
+            What::Elem,
+            &[
+                "input1",
+                "input2"
+            ]
+        ),
+        "all of {input1, input2, output} have same rank" = Same(
+            What::Rank,
+            &[
+                "input1",
+                "input2",
+                "output"
+            ]
+        )
+    )
+)]
 pub struct TosaLogicalLeftShiftOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,

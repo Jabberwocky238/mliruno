@@ -38,7 +38,7 @@ pub(crate) use _verify::ArmNeon as Rules;
         SdotOp<'a>,
         SmmlaOp<'a>,
         UmmlaOp<'a>,
-        UsmmlaOp<'a>,
+        UsmmlaOp<'a>
     ]
 )]
 pub enum ArmNeonDialect<'a> {}

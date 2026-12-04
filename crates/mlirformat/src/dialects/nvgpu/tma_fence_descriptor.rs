@@ -6,7 +6,11 @@ use super::*;
 /// The Op fences the given `$tmaDescriptor`. This is necessary if the tensor map
 /// descriptor was modified from the host using cudaMemcpy. In this case, the
 /// kernel needs a fence after which it is safe to use `tensor.map`.
-#[mlir::op("nvgpu.tma.fence.descriptor", format = "$tensorMapDescriptor attr-dict `:` type($tensorMapDescriptor)", types("tensorMapDescriptor" = Tp::Dialect("nvgpu.tensormap.descriptor")))]
+#[mlir::op(
+    "nvgpu.tma.fence.descriptor",
+    format = "$tensorMapDescriptor attr-dict `:` type($tensorMapDescriptor)",
+    types("tensorMapDescriptor" = Tp::Dialect("nvgpu.tensormap.descriptor"))
+)]
 pub struct TmaFenceOp<'a> {
     #[slot(tensor_map_descriptor_ty, name = "tensorMapDescriptor")]
     pub tensor_map_descriptor: ValueId,

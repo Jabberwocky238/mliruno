@@ -10,7 +10,10 @@ use super::*;
 /// ```mlir
 /// spirv.EndPrimitive
 /// ```
-#[mlir::op("spirv.EndPrimitive", format = "attr-dict")]
+#[mlir::op(
+    "spirv.EndPrimitive",
+    format = "attr-dict"
+)]
 pub struct EndPrimitiveOp<'a> {
 }
 

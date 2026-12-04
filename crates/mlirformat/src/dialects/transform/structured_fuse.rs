@@ -22,7 +22,14 @@ use super::*;
 /// These are only used to hint alignment or equality between the pack/unpack
 /// operations inner tile sizes, and the loop tile sizes. No other operation
 /// needs them.
-#[mlir::op("transform.structured.fuse", format = "$target oilist( `tile_sizes` custom<PackedOrDynamicIndexList>($packed_tile_sizes, $tile_sizes, $static_tile_sizes) | `interchange` custom<DynamicIndexList>($tile_interchange, $static_tile_interchange) ) (`inner_tile_alignments` `=` custom<InnerTileAlignmentArray>($inner_tile_alignments)^)? attr-dict `:` functional-type($target $tile_sizes $tile_interchange $packed_tile_sizes, $transformed $loops)", results(transformed, loops))]
+#[mlir::op(
+    "transform.structured.fuse",
+    format = "$target oilist(`tile_sizes` custom<PackedOrDynamicIndexList>($packed_tile_sizes, $tile_sizes, $static_tile_sizes) | `interchange` custom<DynamicIndexList>($tile_interchange, $static_tile_interchange)) (`inner_tile_alignments` `=` custom<InnerTileAlignmentArray>($inner_tile_alignments)^)? attr-dict `:` functional-type($target $tile_sizes $tile_interchange $packed_tile_sizes, $transformed $loops)",
+    results(
+        transformed,
+        loops
+    )
+)]
 pub struct FuseOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

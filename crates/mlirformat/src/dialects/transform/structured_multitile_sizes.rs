@@ -56,7 +56,15 @@ use super::*;
 ///          : !transform.any_op, !transform.any_op
 /// // ...
 /// ```
-#[mlir::op("transform.structured.multitile_sizes", format = "$target attr-dict `:` custom<MultitileSizesTypes>(type($target), type($low_size), type($high_size), type($split_point))", results(low_size, high_size, split_point))]
+#[mlir::op(
+    "transform.structured.multitile_sizes",
+    format = "$target attr-dict `:` custom<MultitileSizesTypes>(type($target), type($low_size), type($high_size), type($split_point))",
+    results(
+        low_size,
+        high_size,
+        split_point
+    )
+)]
 pub struct MultiTileSizesOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

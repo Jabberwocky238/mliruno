@@ -14,7 +14,21 @@ use mlircontext::OperationState;
 /// The result number corresponds to the position of the op in the terminator.
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("scf.forall.in_parallel", custom, traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasOnlyGraphRegion, HasParent = [ForallOp], IsTerminator, NoTerminator, ReturnLike, SingleBlock), effects())]
+#[mlir::op(
+    "scf.forall.in_parallel",
+    custom,
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        HasOnlyGraphRegion,
+        HasParent = [ForallOp],
+        IsTerminator,
+        NoTerminator,
+        ReturnLike,
+        SingleBlock
+    ),
+    effects()
+)]
 pub struct InParallelOp<'a> {
     pub region: RegionId,
 }

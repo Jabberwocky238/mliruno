@@ -1,6 +1,31 @@
 use super::*;
 
-#[mlir::op("index.casts", format = "$input attr-dict `:` type($input) `to` type($output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("input" = Tp::Or(&[Tp::Int(None, None), Tp::Index]), "output" = Tp::Or(&[Tp::Int(None, None), Tp::Index])))]
+#[mlir::op(
+    "index.casts",
+    format = "$input attr-dict `:` type($input) `to` type($output)",
+    results(output),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    types(
+        "input" = Tp::Or(&[
+            Tp::Int(
+                None,
+                None
+            ),
+            Tp::Index
+        ]),
+        "output" = Tp::Or(&[
+            Tp::Int(
+                None,
+                None
+            ),
+            Tp::Index
+        ])
+    )
+)]
 pub struct CastSOp<'a> {
     #[slot(in_ty)]
     pub input: ValueId,

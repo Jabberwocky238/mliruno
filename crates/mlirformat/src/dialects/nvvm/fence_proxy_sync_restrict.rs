@@ -9,7 +9,41 @@ use super::*;
 /// restricts `acquire` memory semantics to `shared_cluster` and `release` memory
 /// semantics to `shared_cta` with cluster scope.
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#parallel-synchronization-and-communication-instructions-membar)
-#[mlir::op("nvvm.fence.proxy.sync_restrict", format = "attr-dict", ods("order" = C::DialectCases("nvvm.mem_order", Pick::OneOf(&["acquire", "release"])), "fromProxy" = C::DialectCases("nvvm.proxy_kind", Pick::OneOf(&["alias", "async", "async.global", "async.shared", "tensormap", "generic"])), "toProxy" = C::DialectCases("nvvm.proxy_kind", Pick::OneOf(&["alias", "async", "async.global", "async.shared", "tensormap", "generic"]))))]
+#[mlir::op(
+    "nvvm.fence.proxy.sync_restrict",
+    format = "attr-dict",
+    ods(
+        "order" = C::DialectCases(
+            "nvvm.mem_order",
+            Pick::OneOf(&[
+                "acquire",
+                "release"
+            ])
+        ),
+        "fromProxy" = C::DialectCases(
+            "nvvm.proxy_kind",
+            Pick::OneOf(&[
+                "alias",
+                "async",
+                "async.global",
+                "async.shared",
+                "tensormap",
+                "generic"
+            ])
+        ),
+        "toProxy" = C::DialectCases(
+            "nvvm.proxy_kind",
+            Pick::OneOf(&[
+                "alias",
+                "async",
+                "async.global",
+                "async.shared",
+                "tensormap",
+                "generic"
+            ])
+        )
+    )
+)]
 pub struct FenceProxySyncRestrictOp<'a> {
     #[attr(dialect = "nvvm.mem_order")]
     pub order: Attribute<'a>,

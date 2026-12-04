@@ -16,7 +16,19 @@ use super::*;
 /// %1 = emitc.subscript %arg1[%i] : (!emitc.ptr<i32>, index)
 ///        -> !emitc.lvalue<i32>
 /// ```
-#[mlir::op("emitc.subscript", format = "$value `[` $indices `]` attr-dict `:` functional-type($value $indices, $result)", results(result), types("value" = Tp::Or(&[Tp::Dialect("emitc.array"), Tp::Dialect("emitc.opaque"), Tp::Dialect("emitc.ptr")]), "result" = Tp::Dialect("emitc.lvalue")))]
+#[mlir::op(
+    "emitc.subscript",
+    format = "$value `[` $indices `]` attr-dict `:` functional-type($value $indices, $result)",
+    results(result),
+    types(
+        "value" = Tp::Or(&[
+            Tp::Dialect("emitc.array"),
+            Tp::Dialect("emitc.opaque"),
+            Tp::Dialect("emitc.ptr")
+        ]),
+        "result" = Tp::Dialect("emitc.lvalue")
+    )
+)]
 pub struct SubscriptOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,

@@ -15,7 +15,11 @@ use super::*;
 /// // Code emitted for the operation above.
 /// int32_t v2 = ~v1;
 /// ```
-#[mlir::op("emitc.bitwise_not", format = "$operand attr-dict `:` functional-type($operand, $result)", results(result))]
+#[mlir::op(
+    "emitc.bitwise_not",
+    format = "$operand attr-dict `:` functional-type($operand, $result)",
+    results(result)
+)]
 pub struct BitwiseNotOp<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,

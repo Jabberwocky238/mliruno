@@ -14,7 +14,17 @@ use super::*;
 /// // Create a structure with a 32-bit integer followed by a float.
 /// %0 = llvm.mlir.undef : !llvm.struct<(i32, f32)>
 /// ```
-#[mlir::op("llvm.mlir.undef", format = "attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike), effects())]
+#[mlir::op(
+    "llvm.mlir.undef",
+    format = "attr-dict `:` type($res)",
+    results(res),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        ConstantLike
+    ),
+    effects()
+)]
 pub struct UndefOp<'a> {
     pub res: Type<'a>,
 }

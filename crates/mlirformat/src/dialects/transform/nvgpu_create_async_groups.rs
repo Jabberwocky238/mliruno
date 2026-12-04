@@ -17,7 +17,11 @@ use super::*;
 /// This op consumes the `target` handle and produces the `result` handle, which
 /// is mapped to the same payload operations as the `target` handle. The op
 /// modifies the payload.
-#[mlir::op("transform.nvgpu.create_async_groups", format = "$target attr-dict `:` functional-type($target, $result)", results(result))]
+#[mlir::op(
+    "transform.nvgpu.create_async_groups",
+    format = "$target attr-dict `:` functional-type($target, $result)",
+    results(result)
+)]
 pub struct CreateAsyncGroupsOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

@@ -54,7 +54,21 @@ use super::*;
 /// }
 /// }
 /// ```
-#[mlir::op("emitc.switch", default_dialect = "emitc", format = "$arg `:` type($arg) attr-dict custom<SwitchCases>($cases, $caseRegions) `\\n` `` `default` $defaultRegion", traits(HasRecursiveMemoryEffects, SingleBlock, SingleBlockImplicitTerminator = YieldOp), ods("cases" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }))]
+#[mlir::op(
+    "emitc.switch",
+    default_dialect = "emitc",
+    format = "$arg `:` type($arg) attr-dict custom<SwitchCases>($cases, $caseRegions) `\\n` `` `default` $defaultRegion",
+    traits(
+        HasRecursiveMemoryEffects,
+        SingleBlock,
+        SingleBlockImplicitTerminator = YieldOp
+    ),
+    ods("cases" = C::DenseArray {
+        elem: Elem::Int(64),
+        order: None,
+        min: None
+    })
+)]
 pub struct SwitchOp<'a> {
     #[slot(arg_ty)]
     pub arg: ValueId,

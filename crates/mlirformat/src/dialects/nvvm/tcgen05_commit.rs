@@ -12,7 +12,35 @@ use super::*;
 /// that each bit position in the 16-bit `multicastMask` operand
 /// corresponds to the `nvvm.read.ptx.sreg.ctaid` of the destination CTA.
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#tcgen-async-sync-operations-commit)
-#[mlir::op("nvvm.tcgen05.commit", format = "$addr (`,` `multicast_mask` `=` $multicastMask^)? attr-dict `:` type($addr, $multicastMask)", traits(NVVMRequiresSM = [1002, 1012, 1102]), ods("group" = C::DialectCases("nvvm.cta_group", Pick::OneOf(&["cta_1", "cta_2"]))), types("addr" = Tp::Or(&[Tp::Dialect("llvm.ptr"), Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(3)])]), "multicastMask" = Tp::Int(Some(16), Some(Sign::Signless))))]
+#[mlir::op(
+    "nvvm.tcgen05.commit",
+    format = "$addr (`,` `multicast_mask` `=` $multicastMask^)? attr-dict `:` type($addr, $multicastMask)",
+    traits(NVVMRequiresSM = [
+        1002,
+        1012,
+        1102
+    ]),
+    ods("group" = C::DialectCases(
+        "nvvm.cta_group",
+        Pick::OneOf(&[
+            "cta_1",
+            "cta_2"
+        ])
+    )),
+    types(
+        "addr" = Tp::Or(&[
+            Tp::Dialect("llvm.ptr"),
+            Tp::And(&[
+                Tp::Dialect("llvm.ptr"),
+                Tp::AddressSpace(3)
+            ])
+        ]),
+        "multicastMask" = Tp::Int(
+            Some(16),
+            Some(Sign::Signless)
+        )
+    )
+)]
 pub struct Tcgen05CommitOp<'a> {
     #[slot(addr_ty)]
     pub addr: ValueId,

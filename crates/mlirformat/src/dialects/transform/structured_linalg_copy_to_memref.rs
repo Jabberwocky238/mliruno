@@ -7,7 +7,11 @@ use super::*;
 /// transformations, and then rewriting the copy into a memref.copy.
 /// If the element types of the source and destination differ, or if the source
 /// is a scalar, the transform produces a silenceable failure.
-#[mlir::op("transform.structured.linalg_copy_to_memref", format = "$target attr-dict `:` functional-type($target, $transformed)", results(transformed))]
+#[mlir::op(
+    "transform.structured.linalg_copy_to_memref",
+    format = "$target attr-dict `:` functional-type($target, $transformed)",
+    results(transformed)
+)]
 pub struct LinalgCopyToMemrefOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

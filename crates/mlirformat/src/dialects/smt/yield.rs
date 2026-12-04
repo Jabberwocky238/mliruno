@@ -2,7 +2,18 @@
 use super::*;
 
 /// `smt.yield`: terminator operation for various regions of SMT operations
-#[mlir::op("smt.yield", format = "($values^ `:` qualified(type($values)))? attr-dict", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator, ReturnLike), effects(), types("values" = Tp::Not(&Tp::Token)))]
+#[mlir::op(
+    "smt.yield",
+    format = "($values^ `:` qualified(type($values)))? attr-dict",
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        IsTerminator,
+        ReturnLike
+    ),
+    effects(),
+    types("values" = Tp::Not(&Tp::Token))
+)]
 pub struct YieldOp<'a> {
     #[slot(values_ty)]
     pub values: Vec<ValueId>,

@@ -23,7 +23,18 @@ use super::*;
 ///
 /// The above program defines a type `complex` inside the dialect `cmath`. The
 /// type has a single parameter that should be either `i32` or `i64`.
-#[mlir::op("irdl.type", format = "$sym_name attr-dict-with-keyword custom<SingleBlockRegion>($body)", traits(AtMostOneChildOf = [ParametersOp], HasParent = [DialectOp], IsIsolatedFromAbove, NoRegionArguments, NoTerminator), ods("sym_name" = C::Str))]
+#[mlir::op(
+    "irdl.type",
+    format = "$sym_name attr-dict-with-keyword custom<SingleBlockRegion>($body)",
+    traits(
+        AtMostOneChildOf = [ParametersOp],
+        HasParent = [DialectOp],
+        IsIsolatedFromAbove,
+        NoRegionArguments,
+        NoTerminator
+    ),
+    ods("sym_name" = C::Str)
+)]
 pub struct TypeOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,

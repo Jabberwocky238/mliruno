@@ -21,7 +21,7 @@ pub use v_sv::*;
     "vcix",
     ops = [
         BinaryImmOp<'a>,
-        BinaryOp<'a>,
+        BinaryOp<'a>
     ]
 )]
 pub enum VcixDialect<'a> {}

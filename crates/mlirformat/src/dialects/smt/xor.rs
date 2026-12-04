@@ -11,7 +11,20 @@ use super::*;
 /// It supports a variadic number of operands, but requires at least two.
 /// This is because the operator is annotated with the `:left-assoc` attribute
 /// which means that `op a b c` is equivalent to `(op (op a b) c)`.
-#[mlir::op("smt.xor", format = "$inputs attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("inputs" = Tp::Dialect("smt.bool"), "result" = Tp::Dialect("smt.bool")))]
+#[mlir::op(
+    "smt.xor",
+    format = "$inputs attr-dict",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    types(
+        "inputs" = Tp::Dialect("smt.bool"),
+        "result" = Tp::Dialect("smt.bool")
+    )
+)]
 pub struct XOrOp<'a> {
     #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,

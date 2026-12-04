@@ -8,7 +8,21 @@ use super::*;
 /// ```mlir
 /// %a = wasmssa.wrap %b : i64 to i32
 /// ```
-#[mlir::op("wasmssa.wrap", format = "$input `:` type($input) `to` type($result) attr-dict", results(result), types("input" = Tp::Int(Some(64), Some(Sign::Signless)), "result" = Tp::Int(Some(32), Some(Sign::Signless))))]
+#[mlir::op(
+    "wasmssa.wrap",
+    format = "$input `:` type($input) `to` type($result) attr-dict",
+    results(result),
+    types(
+        "input" = Tp::Int(
+            Some(64),
+            Some(Sign::Signless)
+        ),
+        "result" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        )
+    )
+)]
 pub struct WrapOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

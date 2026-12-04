@@ -4,7 +4,10 @@ use super::*;
 ///
 /// Collects patterns that promote inputs to outputs and remove unused inputs of
 /// `linalg.generic` ops.
-#[mlir::op("transform.apply_patterns.linalg.erase_unnecessary_inputs", format = "attr-dict")]
+#[mlir::op(
+    "transform.apply_patterns.linalg.erase_unnecessary_inputs",
+    format = "attr-dict"
+)]
 pub struct ApplyEraseUnnecessaryInputsPatternsOp<'a> {
 }
 

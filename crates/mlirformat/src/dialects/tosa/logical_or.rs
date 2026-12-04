@@ -5,7 +5,74 @@ use super::*;
 ///
 /// Elementwise logical OR of input1 and input2. Axis of size 1 will be
 /// broadcast as necessary. Rank of input tensors must match.
-#[mlir::op("tosa.logical_or", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative, ResultsBroadcastableShape, SameOperandsAndResultElementType, SameOperandsAndResultRank, TosaElementwiseOperator, TosaOp, TosaResolvableShapeOperands), effects(), kinds(operands = [K::Tensor, K::Tensor], results = [K::Tensor]), types("input1" = Tp::And(&[Tp::Tensor, Tp::Or(&[Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero]), Tp::UnrankedTensor]), Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless)))]), "input2" = Tp::And(&[Tp::Tensor, Tp::Or(&[Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero]), Tp::UnrankedTensor]), Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless)))]), "output" = Tp::And(&[Tp::Tensor, Tp::Or(&[Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero]), Tp::UnrankedTensor]), Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless)))])))]
+#[mlir::op(
+    "tosa.logical_or",
+    format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)",
+    results(output),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        IsCommutative,
+        ResultsBroadcastableShape,
+        SameOperandsAndResultElementType,
+        SameOperandsAndResultRank,
+        TosaElementwiseOperator,
+        TosaOp,
+        TosaResolvableShapeOperands
+    ),
+    effects(),
+    kinds(
+        operands = [
+            K::Tensor,
+            K::Tensor
+        ],
+        results = [K::Tensor]
+    ),
+    types(
+        "input1" = Tp::And(&[
+            Tp::Tensor,
+            Tp::Or(&[
+                Tp::And(&[
+                    Tp::RankedTensor,
+                    Tp::DimsNonZero
+                ]),
+                Tp::UnrankedTensor
+            ]),
+            Tp::Elem(&Tp::Int(
+                Some(1),
+                Some(Sign::Signless)
+            ))
+        ]),
+        "input2" = Tp::And(&[
+            Tp::Tensor,
+            Tp::Or(&[
+                Tp::And(&[
+                    Tp::RankedTensor,
+                    Tp::DimsNonZero
+                ]),
+                Tp::UnrankedTensor
+            ]),
+            Tp::Elem(&Tp::Int(
+                Some(1),
+                Some(Sign::Signless)
+            ))
+        ]),
+        "output" = Tp::And(&[
+            Tp::Tensor,
+            Tp::Or(&[
+                Tp::And(&[
+                    Tp::RankedTensor,
+                    Tp::DimsNonZero
+                ]),
+                Tp::UnrankedTensor
+            ]),
+            Tp::Elem(&Tp::Int(
+                Some(1),
+                Some(Sign::Signless)
+            ))
+        ])
+    )
+)]
 pub struct LogicalOrOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,

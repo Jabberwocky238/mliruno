@@ -18,7 +18,11 @@ use super::*;
 /// // Assign emitted as `... = ...;`
 /// "emitc.assign"(%0, %1) : (!emitc.lvalue<i32>, i32) -> ()
 /// ```
-#[mlir::op("emitc.assign", format = "$value `:` type($value) `to` $var `:` type($var) attr-dict", effects(write(operand = 0)))]
+#[mlir::op(
+    "emitc.assign",
+    format = "$value `:` type($value) `to` $var `:` type($var) attr-dict",
+    effects(write(operand = 0))
+)]
 pub struct AssignOp<'a> {
     #[slot(var_ty)]
     pub var: ValueId,

@@ -1,6 +1,39 @@
 use super::*;
 
-#[mlir::op("math.clampf", format = "$operand `to` ` ` `[` $min `,` $max `]` (`fastmath` `` $fastmath^)? attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects(), ods("fastmath" = C::Dialect("arith.fastmath")), types("value" = Tp::Or(&[Tp::AnyFloat, Tp::Elem(&Tp::AnyFloat)]), "min" = Tp::Or(&[Tp::AnyFloat, Tp::Elem(&Tp::AnyFloat)]), "max" = Tp::Or(&[Tp::AnyFloat, Tp::Elem(&Tp::AnyFloat)]), "result" = Tp::Or(&[Tp::AnyFloat, Tp::Elem(&Tp::AnyFloat)])))]
+#[mlir::op(
+    "math.clampf",
+    format = "$operand `to` ` ` `[` $min `,` $max `]` (`fastmath` `` $fastmath^)? attr-dict `:` type($result)",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        Elementwise,
+        SameOperandsAndResultType,
+        Scalarizable,
+        Tensorizable,
+        Vectorizable
+    ),
+    effects(),
+    ods("fastmath" = C::Dialect("arith.fastmath")),
+    types(
+        "value" = Tp::Or(&[
+            Tp::AnyFloat,
+            Tp::Elem(&Tp::AnyFloat)
+        ]),
+        "min" = Tp::Or(&[
+            Tp::AnyFloat,
+            Tp::Elem(&Tp::AnyFloat)
+        ]),
+        "max" = Tp::Or(&[
+            Tp::AnyFloat,
+            Tp::Elem(&Tp::AnyFloat)
+        ]),
+        "result" = Tp::Or(&[
+            Tp::AnyFloat,
+            Tp::Elem(&Tp::AnyFloat)
+        ])
+    )
+)]
 pub struct ClampFOp<'a> {
     #[slot(result)]
     pub operand: ValueId,

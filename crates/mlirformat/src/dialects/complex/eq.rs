@@ -1,6 +1,32 @@
 use super::*;
 
-#[mlir::op("complex.eq", format = "$lhs `,` $rhs attr-dict `:` type($lhs)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise), effects(), kinds(results = [K::Integer]), types("lhs" = Tp::Complex, "rhs" = Tp::Complex, "result" = Tp::Int(Some(1), Some(Sign::Signless))), matches("all of {lhs, rhs} have same type" = Same(What::Type, &["lhs", "rhs"])))]
+#[mlir::op(
+    "complex.eq",
+    format = "$lhs `,` $rhs attr-dict `:` type($lhs)",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        Elementwise
+    ),
+    effects(),
+    kinds(results = [K::Integer]),
+    types(
+        "lhs" = Tp::Complex,
+        "rhs" = Tp::Complex,
+        "result" = Tp::Int(
+            Some(1),
+            Some(Sign::Signless)
+        )
+    ),
+    matches("all of {lhs, rhs} have same type" = Same(
+        What::Type,
+        &[
+            "lhs",
+            "rhs"
+        ]
+    ))
+)]
 pub struct EqualOp<'a> {
     #[slot(ty)]
     pub lhs: ValueId,

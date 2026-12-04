@@ -11,7 +11,16 @@ use super::*;
 /// ```mlir
 /// %0 = rocdl.sqrt %a f32 -> f32
 /// ```
-#[mlir::op("rocdl.sqrt", format = "$arg qualified(type($arg)) attr-dict `->` qualified(type($res))", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op(
+    "rocdl.sqrt",
+    format = "$arg qualified(type($arg)) attr-dict `->` qualified(type($res))",
+    results(res),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects()
+)]
 pub struct ROCDLSqrt<'a> {
     #[slot(arg_ty)]
     pub arg: ValueId,

@@ -3,7 +3,20 @@ use super::*;
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.is.constant", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(results = [K::Integer]), types("res" = Tp::Int(Some(1), Some(Sign::Signless))))]
+#[mlir::op(
+    "llvm.intr.is.constant",
+    results(res),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    kinds(results = [K::Integer]),
+    types("res" = Tp::Int(
+        Some(1),
+        Some(Sign::Signless)
+    ))
+)]
 pub struct IsConstantOp<'a> {
     #[slot(val_ty)]
     pub val: ValueId,

@@ -9,7 +9,11 @@ use super::*;
 /// supported. Any conversion target modifications by interface implementations
 /// are currently ignored. The conversion target is fully specified by the
 /// enclosing "apply_conversion_patterns" op.
-#[mlir::op("transform.apply_conversion_patterns.dialect_to_llvm", format = "$dialect_name attr-dict", ods("dialect_name" = C::Str))]
+#[mlir::op(
+    "transform.apply_conversion_patterns.dialect_to_llvm",
+    format = "$dialect_name attr-dict",
+    ods("dialect_name" = C::Str)
+)]
 pub struct ApplyToLLVMConversionPatternsOp<'a> {
     pub dialect_name: Attribute<'a>,
 }

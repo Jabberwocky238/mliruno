@@ -9,7 +9,13 @@ use super::*;
 /// associated with the argument.
 ///
 /// Always succeeds.
-#[mlir::op("transform.num_associations", format = "$handle attr-dict `:` functional-type($handle, $num)", results(num), traits(ParamProducerTransformOpTrait), effects(custom))]
+#[mlir::op(
+    "transform.num_associations",
+    format = "$handle attr-dict `:` functional-type($handle, $num)",
+    results(num),
+    traits(ParamProducerTransformOpTrait),
+    effects(custom)
+)]
 pub struct NumAssociationsOp<'a> {
     #[slot(handle_ty)]
     pub handle: ValueId,

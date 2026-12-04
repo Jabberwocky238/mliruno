@@ -34,7 +34,18 @@ use super::_verify::Transform as Rules;
 /// sequence fails immediately with the same failure, leaving the payload IR in
 /// a potentially invalid state, i.e., this operation offers no transformation
 /// rollback capabilities.
-#[mlir::op("transform.foreach", format = "$targets oilist(`with_zip_shortest` $with_zip_shortest) `:` type($targets) (`->` type($results)^)? $body attr-dict", results(results), traits(SingleBlock, SingleBlockImplicitTerminator = YieldOp), effects(custom), ods("with_zip_shortest" = C::Unit), verifier)]
+#[mlir::op(
+    "transform.foreach",
+    format = "$targets oilist(`with_zip_shortest` $with_zip_shortest) `:` type($targets) (`->` type($results)^)? $body attr-dict",
+    results(results),
+    traits(
+        SingleBlock,
+        SingleBlockImplicitTerminator = YieldOp
+    ),
+    effects(custom),
+    ods("with_zip_shortest" = C::Unit),
+    verifier
+)]
 pub struct ForeachOp<'a> {
     #[slot(targets_ty)]
     pub targets: Vec<ValueId>,

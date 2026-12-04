@@ -37,7 +37,16 @@ use super::*;
 ///   smt.yield %arg0, %1 : i8, i32
 /// }
 /// ```
-#[mlir::op("smt.solver", format = "`(` $inputs `)` attr-dict `:` functional-type($inputs, $results) $bodyRegion", results(results), traits(IsIsolatedFromAbove, SingleBlock, SingleBlockImplicitTerminator = YieldOp))]
+#[mlir::op(
+    "smt.solver",
+    format = "`(` $inputs `)` attr-dict `:` functional-type($inputs, $results) $bodyRegion",
+    results(results),
+    traits(
+        IsIsolatedFromAbove,
+        SingleBlock,
+        SingleBlockImplicitTerminator = YieldOp
+    )
+)]
 pub struct SolverOp<'a> {
     #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,

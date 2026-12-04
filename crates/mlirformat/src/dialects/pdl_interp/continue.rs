@@ -12,7 +12,17 @@ use super::*;
 /// ```mlir
 /// pdl_interp.continue
 /// ```
-#[mlir::op("pdl_interp.continue", format = "attr-dict", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasParent = [ForEachOp], IsTerminator), effects())]
+#[mlir::op(
+    "pdl_interp.continue",
+    format = "attr-dict",
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        HasParent = [ForEachOp],
+        IsTerminator
+    ),
+    effects()
+)]
 pub struct ContinueOp<'a> {
 }
 

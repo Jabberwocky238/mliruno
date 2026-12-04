@@ -5,7 +5,25 @@ use mlircontext::OperationState;
 
 /// `memref.transpose %in (d0, d1) -> (d1, d0) {attrs} : t to u` (MemRefOps.cpp): the
 /// permutation a bare affine map
-#[mlir::op("memref.transpose", asm_name = "transpose", custom, results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::MemRef], results = [K::MemRef]), types("in" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))])))]
+#[mlir::op(
+    "memref.transpose",
+    asm_name = "transpose",
+    custom,
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    kinds(
+        operands = [K::MemRef],
+        results = [K::MemRef]
+    ),
+    types("in" = Tp::And(&[
+        Tp::MemRef,
+        Tp::Elem(&Tp::Not(&Tp::Token))
+    ]))
+)]
 pub struct TransposeOp<'a> {
     #[slot(in_ty, name = "in")]
     pub in_: ValueId,

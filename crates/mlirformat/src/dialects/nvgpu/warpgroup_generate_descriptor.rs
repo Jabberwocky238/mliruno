@@ -9,7 +9,24 @@ use super::*;
 ///
 /// The descriptor specifies the properties of the matrix in shared memory that
 /// is a multiplicand in the matrix multiply and accumulate operation.
-#[mlir::op("nvgpu.warpgroup.generate.descriptor", format = "$tensor `,` $tensorMap attr-dict `:` type($tensor) `,` type($tensorMap) `->` type($descriptor)", results(descriptor), effects(read(operand = 0)), kinds(operands = [K::MemRef, K::Any]), types("tensor" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), "tensorMap" = Tp::Dialect("nvgpu.tensormap.descriptor"), "descriptor" = Tp::Dialect("nvgpu.warpgroup.descriptor")))]
+#[mlir::op(
+    "nvgpu.warpgroup.generate.descriptor",
+    format = "$tensor `,` $tensorMap attr-dict `:` type($tensor) `,` type($tensorMap) `->` type($descriptor)",
+    results(descriptor),
+    effects(read(operand = 0)),
+    kinds(operands = [
+        K::MemRef,
+        K::Any
+    ]),
+    types(
+        "tensor" = Tp::And(&[
+            Tp::MemRef,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "tensorMap" = Tp::Dialect("nvgpu.tensormap.descriptor"),
+        "descriptor" = Tp::Dialect("nvgpu.warpgroup.descriptor")
+    )
+)]
 pub struct WarpgroupGenerateDescriptorOp<'a> {
     #[slot(tensor_ty)]
     pub tensor: ValueId,

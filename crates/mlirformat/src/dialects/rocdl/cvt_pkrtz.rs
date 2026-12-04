@@ -10,7 +10,24 @@ use super::*;
 /// // Pack two f32 values into a vector<2xf16> with round-to-zero.
 /// %0 = rocdl.cvt.pkrtz %a, %b : vector<2xf16>
 /// ```
-#[mlir::op("rocdl.cvt.pkrtz", format = "attr-dict $srcA `,` $srcB `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Float, K::Float]), types("srcA" = Tp::Float(FloatKind::F32), "srcB" = Tp::Float(FloatKind::F32)))]
+#[mlir::op(
+    "rocdl.cvt.pkrtz",
+    format = "attr-dict $srcA `,` $srcB `:` type($res)",
+    results(res),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    kinds(operands = [
+        K::Float,
+        K::Float
+    ]),
+    types(
+        "srcA" = Tp::Float(FloatKind::F32),
+        "srcB" = Tp::Float(FloatKind::F32)
+    )
+)]
 pub struct CvtPkRtz<'a> {
     #[slot(src_a_ty, name = "srcA")]
     pub src_a: ValueId,

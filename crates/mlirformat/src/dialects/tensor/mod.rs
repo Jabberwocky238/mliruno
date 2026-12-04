@@ -79,7 +79,7 @@ pub use r#yield::*;
         ReshapeOp<'a>,
         ScatterOp<'a>,
         SplatOp<'a>,
-        YieldOp<'a>,
+        YieldOp<'a>
     ]
 )]
 pub enum TensorDialect<'a> {}

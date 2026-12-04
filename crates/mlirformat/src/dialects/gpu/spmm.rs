@@ -21,7 +21,35 @@ use super::*;
 /// ```mlir
 /// %token = gpu.spmm async [%dep] %spmatA{TRANSPOSE}, %dnmatB{TRANSPOSE}, %dnmatC, %buffers : type($buffers) into f32
 /// ```
-#[mlir::op("gpu.spmm", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $spmatA (`{` $modeA^ `}`)? `,` $dnmatB (`{` $modeB^ `}`)? `,` $dnmatC `,` $buffers attr-dict `:` type($buffers) `into` $computeType", results(async_token), traits(AttrSizedOperandSegments), ods("modeA" = C::DialectCases("gpu.mat_transpose_mode", Pick::OneOf(&["NON_TRANSPOSE", "TRANSPOSE", "CONJUGATE_TRANSPOSE"])), "modeB" = C::DialectCases("gpu.mat_transpose_mode", Pick::OneOf(&["NON_TRANSPOSE", "TRANSPOSE", "CONJUGATE_TRANSPOSE"])), "computeType" = C::Type(None)), types("buffers" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))])))]
+#[mlir::op(
+    "gpu.spmm",
+    format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $spmatA (`{` $modeA^ `}`)? `,` $dnmatB (`{` $modeB^ `}`)? `,` $dnmatC `,` $buffers attr-dict `:` type($buffers) `into` $computeType",
+    results(async_token),
+    traits(AttrSizedOperandSegments),
+    ods(
+        "modeA" = C::DialectCases(
+            "gpu.mat_transpose_mode",
+            Pick::OneOf(&[
+                "NON_TRANSPOSE",
+                "TRANSPOSE",
+                "CONJUGATE_TRANSPOSE"
+            ])
+        ),
+        "modeB" = C::DialectCases(
+            "gpu.mat_transpose_mode",
+            Pick::OneOf(&[
+                "NON_TRANSPOSE",
+                "TRANSPOSE",
+                "CONJUGATE_TRANSPOSE"
+            ])
+        ),
+        "computeType" = C::Type(None)
+    ),
+    types("buffers" = Tp::And(&[
+        Tp::MemRef,
+        Tp::Elem(&Tp::Not(&Tp::Token))
+    ]))
+)]
 pub struct SpMMOp<'a> {
     #[slot(async_dependencies_ty, name = "asyncDependencies")]
     pub async_dependencies: Vec<ValueId>,

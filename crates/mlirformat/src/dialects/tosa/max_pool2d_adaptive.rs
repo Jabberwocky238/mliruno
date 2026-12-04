@@ -10,7 +10,59 @@ use super::*;
 /// pad arguments as inputs rather than attributes.
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("tosa.max_pool2d_adaptive", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands), effects(), ods("nan_mode" = C::DialectCases("tosa.nan_mode", Pick::OneOf(&["PROPAGATE", "IGNORE"]))), kinds(operands = [K::Tensor, K::Any, K::Any, K::Any], results = [K::Tensor]), types("input" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 4)])]), "output" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 4)])])))]
+#[mlir::op(
+    "tosa.max_pool2d_adaptive",
+    results(output),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        TosaOp,
+        TosaResolvableShapeOperands
+    ),
+    effects(),
+    ods("nan_mode" = C::DialectCases(
+        "tosa.nan_mode",
+        Pick::OneOf(&[
+            "PROPAGATE",
+            "IGNORE"
+        ])
+    )),
+    kinds(
+        operands = [
+            K::Tensor,
+            K::Any,
+            K::Any,
+            K::Any
+        ],
+        results = [K::Tensor]
+    ),
+    types(
+        "input" = Tp::Or(&[
+            Tp::UnrankedTensor,
+            Tp::And(&[
+                Tp::RankedTensor,
+                Tp::DimsNonZero,
+                Tp::HasRank,
+                Tp::Rank(
+                    Cmp::Eq,
+                    4
+                )
+            ])
+        ]),
+        "output" = Tp::Or(&[
+            Tp::UnrankedTensor,
+            Tp::And(&[
+                Tp::RankedTensor,
+                Tp::DimsNonZero,
+                Tp::HasRank,
+                Tp::Rank(
+                    Cmp::Eq,
+                    4
+                )
+            ])
+        ])
+    )
+)]
 pub struct MaxPool2dAdaptiveOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

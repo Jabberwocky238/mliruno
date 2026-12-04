@@ -1,7 +1,83 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
 
-#[mlir::op("rocdl.swmmac.i32.16x16x32.iu8", format = "$a `,` $b `,` $c `,` $index attr-dict `:` functional-type($a $b $c $index, $res)", results(res), ods("signA" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }, "signB" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }, "clamp" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Any, K::Any, K::Any, K::Integer]), types("a" = Tp::Or(&[Tp::Int(None, None), Tp::Elem(&Tp::Int(None, None))]), "b" = Tp::Or(&[Tp::Int(None, None), Tp::Elem(&Tp::Int(None, None))]), "c" = Tp::Or(&[Tp::Int(None, None), Tp::Elem(&Tp::Int(None, None))]), "index" = Tp::Int(Some(32), Some(Sign::Signless)), "res" = Tp::Or(&[Tp::Int(None, None), Tp::Elem(&Tp::Int(None, None))])))]
+#[mlir::op(
+    "rocdl.swmmac.i32.16x16x32.iu8",
+    format = "$a `,` $b `,` $c `,` $index attr-dict `:` functional-type($a $b $c $index, $res)",
+    results(res),
+    ods(
+        "signA" = C::Int {
+            width: 1,
+            sign: Sign::Signless,
+            min: None,
+            cases: None
+        },
+        "signB" = C::Int {
+            width: 1,
+            sign: Sign::Signless,
+            min: None,
+            cases: None
+        },
+        "clamp" = C::Int {
+            width: 1,
+            sign: Sign::Signless,
+            min: None,
+            cases: None
+        }
+    ),
+    kinds(operands = [
+        K::Any,
+        K::Any,
+        K::Any,
+        K::Integer
+    ]),
+    types(
+        "a" = Tp::Or(&[
+            Tp::Int(
+                None,
+                None
+            ),
+            Tp::Elem(&Tp::Int(
+                None,
+                None
+            ))
+        ]),
+        "b" = Tp::Or(&[
+            Tp::Int(
+                None,
+                None
+            ),
+            Tp::Elem(&Tp::Int(
+                None,
+                None
+            ))
+        ]),
+        "c" = Tp::Or(&[
+            Tp::Int(
+                None,
+                None
+            ),
+            Tp::Elem(&Tp::Int(
+                None,
+                None
+            ))
+        ]),
+        "index" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        ),
+        "res" = Tp::Or(&[
+            Tp::Int(
+                None,
+                None
+            ),
+            Tp::Elem(&Tp::Int(
+                None,
+                None
+            ))
+        ])
+    )
+)]
 pub struct swmmac_i32_16x16x32_iu8<'a> {
     #[slot(a_ty)]
     pub a: ValueId,

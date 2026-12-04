@@ -5,7 +5,38 @@ use super::*;
 ///
 /// Gets the extent indexed by `dim` from the `shape` operand. If the shape is
 /// an error then it returns an invalid size.
-#[mlir::op("shape.get_extent", format = "$shape `,` $dim attr-dict `:` type($shape) `,` type($dim) `->` type($extent)", results(extent), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("shape" = Tp::Or(&[Tp::Dialect("shape.shape"), Tp::And(&[Tp::RankedTensor, Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Index)])]), "dim" = Tp::Or(&[Tp::Dialect("shape.size"), Tp::Index]), "extent" = Tp::Or(&[Tp::Dialect("shape.size"), Tp::Index])))]
+#[mlir::op(
+    "shape.get_extent",
+    format = "$shape `,` $dim attr-dict `:` type($shape) `,` type($dim) `->` type($extent)",
+    results(extent),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    types(
+        "shape" = Tp::Or(&[
+            Tp::Dialect("shape.shape"),
+            Tp::And(&[
+                Tp::RankedTensor,
+                Tp::HasRank,
+                Tp::Rank(
+                    Cmp::Eq,
+                    1
+                ),
+                Tp::Elem(&Tp::Index)
+            ])
+        ]),
+        "dim" = Tp::Or(&[
+            Tp::Dialect("shape.size"),
+            Tp::Index
+        ]),
+        "extent" = Tp::Or(&[
+            Tp::Dialect("shape.size"),
+            Tp::Index
+        ])
+    )
+)]
 pub struct GetExtentOp<'a> {
     #[slot(shape_ty)]
     pub shape: ValueId,

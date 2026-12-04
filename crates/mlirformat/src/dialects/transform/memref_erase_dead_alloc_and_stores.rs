@@ -13,7 +13,10 @@ use super::*;
 /// The transformation does not consume the target handle. It modifies the
 /// payload. Dead allocations, loads and stores are silently dropped from all
 /// mappings.
-#[mlir::op("transform.memref.erase_dead_alloc_and_stores", format = "$target attr-dict `:` functional-type($target, )")]
+#[mlir::op(
+    "transform.memref.erase_dead_alloc_and_stores",
+    format = "$target attr-dict `:` functional-type($target,)"
+)]
 pub struct MemRefEraseDeadAllocAndStoresOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

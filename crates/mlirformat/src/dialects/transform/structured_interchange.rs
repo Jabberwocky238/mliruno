@@ -14,7 +14,11 @@ use super::*;
 /// If any interchange fails, the transform produces a definite failure.
 /// The return handle points to only the subset of successfully produced
 /// interchanged operations, which can be empty.
-#[mlir::op("transform.structured.interchange", format = "$target (`iterator_interchange` `=` $iterator_interchange^)? attr-dict `:` custom<SemiFunctionType>(type($target), type($transformed), \"false\")", results(transformed))]
+#[mlir::op(
+    "transform.structured.interchange",
+    format = "$target (`iterator_interchange` `=` $iterator_interchange^)? attr-dict `:` custom<SemiFunctionType>(type($target), type($transformed), \"false\")",
+    results(transformed)
+)]
 pub struct InterchangeOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

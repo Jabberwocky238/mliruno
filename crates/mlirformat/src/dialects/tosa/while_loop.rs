@@ -9,7 +9,39 @@ use super::*;
 /// implements the semantic foreach or while iterative loop structure.
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("tosa.while_loop", results(output_list), traits(HasRecursiveMemoryEffects, SingleBlock, SingleBlockImplicitTerminator = YieldOp, TosaOp, TosaResolvableShapeOperands), types("input_list" = Tp::And(&[Tp::Tensor, Tp::Or(&[Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero]), Tp::UnrankedTensor])]), "output_list" = Tp::And(&[Tp::Tensor, Tp::Or(&[Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero]), Tp::UnrankedTensor])])))]
+#[mlir::op(
+    "tosa.while_loop",
+    results(output_list),
+    traits(
+        HasRecursiveMemoryEffects,
+        SingleBlock,
+        SingleBlockImplicitTerminator = YieldOp,
+        TosaOp,
+        TosaResolvableShapeOperands
+    ),
+    types(
+        "input_list" = Tp::And(&[
+            Tp::Tensor,
+            Tp::Or(&[
+                Tp::And(&[
+                    Tp::RankedTensor,
+                    Tp::DimsNonZero
+                ]),
+                Tp::UnrankedTensor
+            ])
+        ]),
+        "output_list" = Tp::And(&[
+            Tp::Tensor,
+            Tp::Or(&[
+                Tp::And(&[
+                    Tp::RankedTensor,
+                    Tp::DimsNonZero
+                ]),
+                Tp::UnrankedTensor
+            ])
+        ])
+    )
+)]
 pub struct WhileOp<'a> {
     #[slot(input_list_ty)]
     pub input_list: Vec<ValueId>,

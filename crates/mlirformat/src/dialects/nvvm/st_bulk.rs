@@ -10,7 +10,36 @@ use super::*;
 /// only supported value is 0.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#data-movement-and-conversion-instructions-st-bulk)
-#[mlir::op("nvvm.st.bulk", format = "$addr `,` `size` `=` $size (`,` `init` `=` $initVal^)? attr-dict `:` type($addr)", ods("initVal" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Any, K::Integer]), types("addr" = Tp::Or(&[Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(0)]), Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(3)])]), "size" = Tp::Int(Some(64), Some(Sign::Signless))))]
+#[mlir::op(
+    "nvvm.st.bulk",
+    format = "$addr `,` `size` `=` $size (`,` `init` `=` $initVal^)? attr-dict `:` type($addr)",
+    ods("initVal" = C::Int {
+        width: 64,
+        sign: Sign::Signless,
+        min: None,
+        cases: None
+    }),
+    kinds(operands = [
+        K::Any,
+        K::Integer
+    ]),
+    types(
+        "addr" = Tp::Or(&[
+            Tp::And(&[
+                Tp::Dialect("llvm.ptr"),
+                Tp::AddressSpace(0)
+            ]),
+            Tp::And(&[
+                Tp::Dialect("llvm.ptr"),
+                Tp::AddressSpace(3)
+            ])
+        ]),
+        "size" = Tp::Int(
+            Some(64),
+            Some(Sign::Signless)
+        )
+    )
+)]
 pub struct BulkStoreOp<'a> {
     #[slot(addr_ty)]
     pub addr: ValueId,

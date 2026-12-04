@@ -1,6 +1,64 @@
 use super::*;
 
-#[mlir::op("math.ipowi", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects(), types("lhs" = Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::Index, Tp::Elem(&Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::Index]))]), "rhs" = Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::Index, Tp::Elem(&Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::Index]))]), "result" = Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::Index, Tp::Elem(&Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::Index]))])))]
+#[mlir::op(
+    "math.ipowi",
+    format = "$lhs `,` $rhs attr-dict `:` type($result)",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        Elementwise,
+        SameOperandsAndResultType,
+        Scalarizable,
+        Tensorizable,
+        Vectorizable
+    ),
+    effects(),
+    types(
+        "lhs" = Tp::Or(&[
+            Tp::Int(
+                None,
+                Some(Sign::Signless)
+            ),
+            Tp::Index,
+            Tp::Elem(&Tp::Or(&[
+                Tp::Int(
+                    None,
+                    Some(Sign::Signless)
+                ),
+                Tp::Index
+            ]))
+        ]),
+        "rhs" = Tp::Or(&[
+            Tp::Int(
+                None,
+                Some(Sign::Signless)
+            ),
+            Tp::Index,
+            Tp::Elem(&Tp::Or(&[
+                Tp::Int(
+                    None,
+                    Some(Sign::Signless)
+                ),
+                Tp::Index
+            ]))
+        ]),
+        "result" = Tp::Or(&[
+            Tp::Int(
+                None,
+                Some(Sign::Signless)
+            ),
+            Tp::Index,
+            Tp::Elem(&Tp::Or(&[
+                Tp::Int(
+                    None,
+                    Some(Sign::Signless)
+                ),
+                Tp::Index
+            ]))
+        ])
+    )
+)]
 pub struct IPowIOp<'a> {
     #[slot(result)]
     pub lhs: ValueId,

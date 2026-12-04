@@ -5,7 +5,11 @@ use super::*;
 ///
 /// The `async.runtime.resume` operation resumes the coroutine on a thread
 /// managed by the runtime.
-#[mlir::op("async.runtime.resume", format = "$handle attr-dict", types("handle" = Tp::Dialect("async.coro.handle")))]
+#[mlir::op(
+    "async.runtime.resume",
+    format = "$handle attr-dict",
+    types("handle" = Tp::Dialect("async.coro.handle"))
+)]
 pub struct RuntimeResumeOp<'a> {
     #[slot(handle_ty)]
     pub handle: ValueId,

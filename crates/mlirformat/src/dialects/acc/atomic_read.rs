@@ -7,7 +7,15 @@ use super::*;
 ///
 /// The operand `x` is the address from where the value is atomically read.
 /// The operand `v` is the address where the value is stored after reading.
-#[mlir::op("acc.atomic.read", format = "oilist( `if` `(` $ifCond `)` ) $v `=` $x `:` type($v) `,` type($x) `,` $element_type attr-dict", ods("element_type" = C::Type(None)), types("ifCond" = Tp::Int(Some(1), Some(Sign::Signless))))]
+#[mlir::op(
+    "acc.atomic.read",
+    format = "oilist(`if` `(` $ifCond `)`) $v `=` $x `:` type($v) `,` type($x) `,` $element_type attr-dict",
+    ods("element_type" = C::Type(None)),
+    types("ifCond" = Tp::Int(
+        Some(1),
+        Some(Sign::Signless)
+    ))
+)]
 pub struct AtomicReadOp<'a> {
     #[slot(x_ty)]
     pub x: ValueId,

@@ -17,7 +17,11 @@ use super::*;
 /// For each target, the handle contains one value per its result. That is,
 /// the handle contains at most as many ops as the targets had results.
 /// The handle can be empty.
-#[mlir::op("transform.structured.decompose_interface", format = "$target attr-dict `:` functional-type($target, $transformed)", results(transformed))]
+#[mlir::op(
+    "transform.structured.decompose_interface",
+    format = "$target attr-dict `:` functional-type($target, $transformed)",
+    results(transformed)
+)]
 pub struct DecomposeInterfaceOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

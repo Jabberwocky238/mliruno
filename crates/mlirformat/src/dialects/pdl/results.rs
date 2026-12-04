@@ -30,7 +30,29 @@ use super::*;
 /// ```
 ///
 /// Generic form only (directive `custom<ResultsValueType>`).
-#[mlir::op("pdl.results", format = "($index^)? `of` $parent custom<ResultsValueType>(ref($index), type($val)) attr-dict", results(val), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("index" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }), types("parent" = Tp::Dialect("pdl.operation"), "val" = Tp::Or(&[Tp::Dialect("pdl.value"), Tp::Dialect("pdl.range")])))]
+#[mlir::op(
+    "pdl.results",
+    format = "($index^)? `of` $parent custom<ResultsValueType>(ref($index), type($val)) attr-dict",
+    results(val),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    ods("index" = C::Int {
+        width: 32,
+        sign: Sign::Signless,
+        min: None,
+        cases: None
+    }),
+    types(
+        "parent" = Tp::Dialect("pdl.operation"),
+        "val" = Tp::Or(&[
+            Tp::Dialect("pdl.value"),
+            Tp::Dialect("pdl.range")
+        ])
+    )
+)]
 pub struct ResultsOp<'a> {
     #[slot(parent_ty)]
     pub parent: ValueId,

@@ -26,7 +26,33 @@ use super::*;
 ///
 /// The $kind is the OpenACC reduction operator that determines how to
 /// accumulate the two values.
-#[mlir::op("acc.reduction_combine", format = "$srcMemref `into` $destMemref $reductionOperator `:` type($destMemref) attr-dict", traits(SameTypeOperands), effects(custom), ods("reductionOperator" = C::DialectCases("acc.reduction_operator", Pick::OneOf(&["none", "add", "mul", "max", "min", "iand", "ior", "xor", "eqv", "neqv", "land", "lor", "maximumf", "minimumf", "maxnumf", "minnumf"]))))]
+#[mlir::op(
+    "acc.reduction_combine",
+    format = "$srcMemref `into` $destMemref $reductionOperator `:` type($destMemref) attr-dict",
+    traits(SameTypeOperands),
+    effects(custom),
+    ods("reductionOperator" = C::DialectCases(
+        "acc.reduction_operator",
+        Pick::OneOf(&[
+            "none",
+            "add",
+            "mul",
+            "max",
+            "min",
+            "iand",
+            "ior",
+            "xor",
+            "eqv",
+            "neqv",
+            "land",
+            "lor",
+            "maximumf",
+            "minimumf",
+            "maxnumf",
+            "minnumf"
+        ])
+    ))
+)]
 pub struct ReductionCombineOp<'a> {
     #[slot(dest_memref_ty, name = "destMemref")]
     pub dest_memref: ValueId,

@@ -6,7 +6,12 @@ use super::*;
 /// Create a new CLI that can be passed as an argument to a CanonicalLoopOp
 /// and to loop transformation operations to handle dependencies between
 /// loop transformation operations.
-#[mlir::op("omp.new_cli", format = "attr-dict", results(result), types("result" = Tp::Dialect("omp.cli")))]
+#[mlir::op(
+    "omp.new_cli",
+    format = "attr-dict",
+    results(result),
+    types("result" = Tp::Dialect("omp.cli"))
+)]
 pub struct NewCliOp<'a> {
     #[dtype(is = "!omp.cli")]
     pub result: Type<'a>,

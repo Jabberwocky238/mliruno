@@ -16,7 +16,17 @@ use super::*;
 ///     spirv.ARM.GraphOutputs %arg0 : !spirv.arm.tensor<14x19xi16>
 /// }
 /// ```
-#[mlir::op("spirv.ARM.GraphOutputs", format = "$value attr-dict `:` type($value)", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator), effects(), types("value" = Tp::Dialect("spirv.arm.tensor")))]
+#[mlir::op(
+    "spirv.ARM.GraphOutputs",
+    format = "$value attr-dict `:` type($value)",
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        IsTerminator
+    ),
+    effects(),
+    types("value" = Tp::Dialect("spirv.arm.tensor"))
+)]
 pub struct GraphOutputsARMOp<'a> {
     #[slot(value_ty)]
     pub value: Vec<ValueId>,

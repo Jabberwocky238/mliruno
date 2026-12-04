@@ -39,7 +39,11 @@ use super::*;
 /// reason.
 /// The operation always returns the handle to the target op that is expected
 /// to be isolated from above.
-#[mlir::op("transform.structured.vectorize_children_and_apply_patterns", format = "$target attr-dict `:`functional-type($target, $transformed)", results(transformed))]
+#[mlir::op(
+    "transform.structured.vectorize_children_and_apply_patterns",
+    format = "$target attr-dict `:`functional-type($target, $transformed)",
+    results(transformed)
+)]
 pub struct VectorizeChildrenAndApplyPatternsOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

@@ -10,7 +10,16 @@ use super::*;
 ///
 /// This operation can optionally return an `!mpi.retval` value that can be used
 /// to check for errors.
-#[mlir::op("mpi.init", format = "attr-dict (`:` type($retval)^)?", results(retval), effects(read(op), write(op)), types("retval" = Tp::Dialect("mpi.retval")))]
+#[mlir::op(
+    "mpi.init",
+    format = "attr-dict (`:` type($retval)^)?",
+    results(retval),
+    effects(
+        read(op),
+        write(op)
+    ),
+    types("retval" = Tp::Dialect("mpi.retval"))
+)]
 pub struct InitOp<'a> {
     #[dtype(is = "!mpi.retval")]
     pub retval: Vec<Type<'a>>,

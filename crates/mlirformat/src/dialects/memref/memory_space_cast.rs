@@ -28,7 +28,34 @@ use super::*;
 /// %6 = memref.memory_space_cast %5
 ///   : memref<*xmemref<?xf32>, 5> to memref<*xmemref<?xf32>, 3>
 /// ```
-#[mlir::op("memref.memory_space_cast", asm_name = "memspacecast", format = "$source attr-dict `:` type($source) `to` type($dest)", results(dest), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, MemRefsNormalizable, SameOperandsAndResultElementType, SameOperandsAndResultShape), effects(), kinds(operands = [K::MemRef], results = [K::MemRef]), types("source" = Tp::And(&[Tp::BaseMemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), "dest" = Tp::And(&[Tp::BaseMemRef, Tp::Elem(&Tp::Not(&Tp::Token))])))]
+#[mlir::op(
+    "memref.memory_space_cast",
+    asm_name = "memspacecast",
+    format = "$source attr-dict `:` type($source) `to` type($dest)",
+    results(dest),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        MemRefsNormalizable,
+        SameOperandsAndResultElementType,
+        SameOperandsAndResultShape
+    ),
+    effects(),
+    kinds(
+        operands = [K::MemRef],
+        results = [K::MemRef]
+    ),
+    types(
+        "source" = Tp::And(&[
+            Tp::BaseMemRef,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "dest" = Tp::And(&[
+            Tp::BaseMemRef,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ])
+    )
+)]
 pub struct MemorySpaceCastOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

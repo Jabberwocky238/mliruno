@@ -25,7 +25,15 @@ use super::*;
 /// silenceable failure.
 /// The return handle points to only the subset of successfully produced
 /// padded operations, which can be empty.
-#[mlir::op("transform.structured.pad", format = "$target (`pad_to_multiple_of` custom<DynamicIndexList>($pad_to_multiple_of, $static_pad_to_multiple_of)^)? (`use_prescribed_tensor_shapes` $use_prescribed_tensor_shapes^)? attr-dict `:` functional-type($target $pad_to_multiple_of, $padded $pad $copy)", results(padded, pad, copy))]
+#[mlir::op(
+    "transform.structured.pad",
+    format = "$target (`pad_to_multiple_of` custom<DynamicIndexList>($pad_to_multiple_of, $static_pad_to_multiple_of)^)? (`use_prescribed_tensor_shapes` $use_prescribed_tensor_shapes^)? attr-dict `:` functional-type($target $pad_to_multiple_of, $padded $pad $copy)",
+    results(
+        padded,
+        pad,
+        copy
+    )
+)]
 pub struct PadOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

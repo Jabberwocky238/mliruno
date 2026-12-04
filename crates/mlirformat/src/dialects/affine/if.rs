@@ -3,7 +3,21 @@ use super::*;
 use crate::Registry;
 use mlircontext::OperationState;
 
-#[mlir::op("affine.if", custom, results(results), traits(ConditionallySpeculatable, HasRecursiveMemoryEffects, NoRegionArguments, RecursivelySpeculatableImplTrait, SingleBlock, SingleBlockImplicitTerminator = crate::dialects::affine::AffineYieldOp), types("results" = Tp::Not(&Tp::Token)), verifier)]
+#[mlir::op(
+    "affine.if",
+    custom,
+    results(results),
+    traits(
+        ConditionallySpeculatable,
+        HasRecursiveMemoryEffects,
+        NoRegionArguments,
+        RecursivelySpeculatableImplTrait,
+        SingleBlock,
+        SingleBlockImplicitTerminator = crate::dialects::affine::AffineYieldOp
+    ),
+    types("results" = Tp::Not(&Tp::Token)),
+    verifier
+)]
 pub struct If<'a> {
     #[slot(args_ty)]
     pub args: Vec<ValueId>,

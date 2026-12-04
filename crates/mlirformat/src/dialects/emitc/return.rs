@@ -16,7 +16,18 @@ use super::*;
 ///   emitc.return %0 : i32
 /// }
 /// ```
-#[mlir::op("emitc.return", format = "attr-dict ($operand^ `:` type($operand))?", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasParent = [FuncOp], IsTerminator, ReturnLike), effects())]
+#[mlir::op(
+    "emitc.return",
+    format = "attr-dict ($operand^ `:` type($operand))?",
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        HasParent = [FuncOp],
+        IsTerminator,
+        ReturnLike
+    ),
+    effects()
+)]
 pub struct ReturnOp<'a> {
     #[slot(operand_ty)]
     pub operand: Vec<ValueId>,

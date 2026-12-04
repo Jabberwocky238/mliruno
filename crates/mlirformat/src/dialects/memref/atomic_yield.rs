@@ -5,7 +5,19 @@ use super::*;
 ///
 /// "memref.atomic_yield" yields an SSA value from a
 /// GenericAtomicRMWOp region.
-#[mlir::op("memref.atomic_yield", format = "$result attr-dict `:` type($result)", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasParent = [crate::dialects::memref::GenericAtomicRMWOp], IsTerminator, ReturnLike), effects(), types("result" = Tp::Not(&Tp::Token)))]
+#[mlir::op(
+    "memref.atomic_yield",
+    format = "$result attr-dict `:` type($result)",
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        HasParent = [crate::dialects::memref::GenericAtomicRMWOp],
+        IsTerminator,
+        ReturnLike
+    ),
+    effects(),
+    types("result" = Tp::Not(&Tp::Token))
+)]
 pub struct AtomicYieldOp<'a> {
     #[slot(result_ty)]
     pub result: ValueId,

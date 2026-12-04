@@ -19,7 +19,16 @@ use super::*;
 /// ```mlir
 /// %token = gpu.dealloc async [%dep] %memref : memref<8x64xf32, 1>
 /// ```
-#[mlir::op("gpu.dealloc", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $memref attr-dict `:` type($memref)", results(async_token), effects(free(operand = 1)), types("memref" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))])))]
+#[mlir::op(
+    "gpu.dealloc",
+    format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $memref attr-dict `:` type($memref)",
+    results(async_token),
+    effects(free(operand = 1)),
+    types("memref" = Tp::And(&[
+        Tp::MemRef,
+        Tp::Elem(&Tp::Not(&Tp::Token))
+    ]))
+)]
 pub struct DeallocOp<'a> {
     #[slot(async_dependencies_ty, name = "asyncDependencies")]
     pub async_dependencies: Vec<ValueId>,

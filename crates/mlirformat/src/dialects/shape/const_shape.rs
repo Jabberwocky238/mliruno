@@ -5,7 +5,33 @@ use mlircontext::OperationState;
 
 /// `shape.const_shape [1, 2] : tensor<2xindex>` (Shape.cpp): the extents of the `dense<..>` index
 /// tensor the op holds
-#[mlir::op("shape.const_shape", custom, results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike), effects(), ods("shape" = C::Elements { elem: Elem::Index, shape: None }), types("result" = Tp::Or(&[Tp::Dialect("shape.shape"), Tp::And(&[Tp::RankedTensor, Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Index)])])))]
+#[mlir::op(
+    "shape.const_shape",
+    custom,
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        ConstantLike
+    ),
+    effects(),
+    ods("shape" = C::Elements {
+        elem: Elem::Index,
+        shape: None
+    }),
+    types("result" = Tp::Or(&[
+        Tp::Dialect("shape.shape"),
+        Tp::And(&[
+            Tp::RankedTensor,
+            Tp::HasRank,
+            Tp::Rank(
+                Cmp::Eq,
+                1
+            ),
+            Tp::Elem(&Tp::Index)
+        ])
+    ]))
+)]
 pub struct ConstShapeOp<'a> {
     pub shape: Attribute<'a>,
     pub result: Type<'a>,

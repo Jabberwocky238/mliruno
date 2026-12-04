@@ -5,7 +5,23 @@ use super::*;
 ///
 /// This operation can optionally return an `!mpi.retval` value that can be used
 /// to check for errors.
-#[mlir::op("mpi.comm_rank", format = "`(` $comm `)` attr-dict `:` type($retval, $rank)", results(retval, rank), effects(), types("comm" = Tp::Dialect("mpi.comm"), "retval" = Tp::Dialect("mpi.retval"), "rank" = Tp::Int(Some(32), Some(Sign::Signless))))]
+#[mlir::op(
+    "mpi.comm_rank",
+    format = "`(` $comm `)` attr-dict `:` type($retval, $rank)",
+    results(
+        retval,
+        rank
+    ),
+    effects(),
+    types(
+        "comm" = Tp::Dialect("mpi.comm"),
+        "retval" = Tp::Dialect("mpi.retval"),
+        "rank" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        )
+    )
+)]
 pub struct CommRankOp<'a> {
     #[slot(comm_ty)]
     pub comm: ValueId,

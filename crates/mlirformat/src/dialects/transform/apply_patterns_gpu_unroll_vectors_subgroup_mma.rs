@@ -10,7 +10,10 @@ use super::*;
 ///
 /// This operation applies to pure vector operations and should be applied before
 /// lowering to subgroup_mma ops.
-#[mlir::op("transform.apply_patterns.gpu.unroll_vectors_subgroup_mma", format = "`[` $m `,` $n `,` $k `]` attr-dict")]
+#[mlir::op(
+    "transform.apply_patterns.gpu.unroll_vectors_subgroup_mma",
+    format = "`[` $m `,` $n `,` $k `]` attr-dict"
+)]
 pub struct ApplyUnrollVectorsSubgroupMmaOp<'a> {
     #[attr(int = "i64")]
     pub m: Attribute<'a>,

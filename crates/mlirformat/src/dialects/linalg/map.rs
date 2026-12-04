@@ -8,7 +8,47 @@ use alloc::vec;
 use alloc::vec::Vec;
 use crate::{AsmNamed, Operation};
 
-#[mlir::op("linalg.map", asm_arg_names = arg_names, asm_name = "mapped", custom, results(result), traits(ConditionallySpeculatable, HasRecursiveMemoryEffects, LinalgOp, SingleBlock, SingleBlockImplicitTerminator = Yield), effects(custom), types("inputs" = Tp::Or(&[Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))])]), "init" = Tp::Or(&[Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))])]), "result" = Tp::And(&[Tp::Tensor, Tp::Elem(&Tp::Not(&Tp::Token))])))]
+#[mlir::op(
+    "linalg.map",
+    asm_arg_names = arg_names,
+    asm_name = "mapped",
+    custom,
+    results(result),
+    traits(
+        ConditionallySpeculatable,
+        HasRecursiveMemoryEffects,
+        LinalgOp,
+        SingleBlock,
+        SingleBlockImplicitTerminator = Yield
+    ),
+    effects(custom),
+    types(
+        "inputs" = Tp::Or(&[
+            Tp::And(&[
+                Tp::MemRef,
+                Tp::Elem(&Tp::Not(&Tp::Token))
+            ]),
+            Tp::And(&[
+                Tp::RankedTensor,
+                Tp::Elem(&Tp::Not(&Tp::Token))
+            ])
+        ]),
+        "init" = Tp::Or(&[
+            Tp::And(&[
+                Tp::MemRef,
+                Tp::Elem(&Tp::Not(&Tp::Token))
+            ]),
+            Tp::And(&[
+                Tp::RankedTensor,
+                Tp::Elem(&Tp::Not(&Tp::Token))
+            ])
+        ]),
+        "result" = Tp::And(&[
+            Tp::Tensor,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ])
+    )
+)]
 pub struct Map<'a> {
     #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,

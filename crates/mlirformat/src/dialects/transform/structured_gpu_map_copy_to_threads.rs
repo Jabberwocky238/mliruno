@@ -21,7 +21,14 @@ use super::*;
 /// linalg.copy / tensor.pad) among the targeted op. Otherwise, the operation
 /// always succeeds and returns a handle to the relevant tiled linalg.copy /
 /// tensor.pad op and the enclosing scf.forall op.
-#[mlir::op("transform.structured.gpu.map_copy_to_threads", format = "$target `total_num_threads` `=` $total_num_threads `desired_bit_alignment` `=` $desired_bit_alignment attr-dict `:` functional-type($target, $forall_op $tiled_op)", results(forall_op, tiled_op))]
+#[mlir::op(
+    "transform.structured.gpu.map_copy_to_threads",
+    format = "$target `total_num_threads` `=` $total_num_threads `desired_bit_alignment` `=` $desired_bit_alignment attr-dict `:` functional-type($target, $forall_op $tiled_op)",
+    results(
+        forall_op,
+        tiled_op
+    )
+)]
 pub struct MapCopyToThreadsOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

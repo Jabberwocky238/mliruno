@@ -1,7 +1,28 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
 
-#[mlir::op("llvm.intr.masked.load", format = "$data `,` $mask (`,` $pass_thru^)? attr-dict `:` functional-type($data $mask $pass_thru, $res)", results(res), ods("alignment" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "nontemporal" = C::Unit), kinds(results = [K::Vector]), types("data" = Tp::Dialect("llvm.ptr"), "mask" = Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless)))))]
+#[mlir::op(
+    "llvm.intr.masked.load",
+    format = "$data `,` $mask (`,` $pass_thru^)? attr-dict `:` functional-type($data $mask $pass_thru, $res)",
+    results(res),
+    ods(
+        "alignment" = C::Int {
+            width: 32,
+            sign: Sign::Signless,
+            min: None,
+            cases: None
+        },
+        "nontemporal" = C::Unit
+    ),
+    kinds(results = [K::Vector]),
+    types(
+        "data" = Tp::Dialect("llvm.ptr"),
+        "mask" = Tp::Elem(&Tp::Int(
+            Some(1),
+            Some(Sign::Signless)
+        ))
+    )
+)]
 pub struct MaskedLoadOp<'a> {
     #[slot(data_ty)]
     pub data: ValueId,

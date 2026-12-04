@@ -22,7 +22,11 @@ use super::*;
 /// ```mlir
 /// spirv.Kill
 /// ```
-#[mlir::op("spirv.Kill", format = "attr-dict", traits(IsTerminator))]
+#[mlir::op(
+    "spirv.Kill",
+    format = "attr-dict",
+    traits(IsTerminator)
+)]
 pub struct KillOp<'a> {
 }
 

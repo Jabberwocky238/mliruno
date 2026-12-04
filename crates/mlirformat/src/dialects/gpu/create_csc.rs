@@ -22,7 +22,31 @@ use super::*;
 /// %spmat, %token = gpu.create_csc async [%dep] %rows, %cols, %nnz, %colPos,
 ///     %rowIdx, %values : memref<?xindex>, memref<?xindex>, memref<?xf64>
 /// ```
-#[mlir::op("gpu.create_csc", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $rows `,` $cols `,` $nnz `,` $colPos `,` $rowIdxs `,` $values attr-dict `:` type($colPos) `,` type($rowIdxs) `,` type($values)", results(spmat, async_token), types("rows" = Tp::Index, "cols" = Tp::Index, "nnz" = Tp::Index, "colPos" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), "rowIdxs" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), "values" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))])))]
+#[mlir::op(
+    "gpu.create_csc",
+    format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $rows `,` $cols `,` $nnz `,` $colPos `,` $rowIdxs `,` $values attr-dict `:` type($colPos) `,` type($rowIdxs) `,` type($values)",
+    results(
+        spmat,
+        async_token
+    ),
+    types(
+        "rows" = Tp::Index,
+        "cols" = Tp::Index,
+        "nnz" = Tp::Index,
+        "colPos" = Tp::And(&[
+            Tp::MemRef,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "rowIdxs" = Tp::And(&[
+            Tp::MemRef,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "values" = Tp::And(&[
+            Tp::MemRef,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ])
+    )
+)]
 pub struct CreateCscOp<'a> {
     #[slot(async_dependencies_ty, name = "asyncDependencies")]
     pub async_dependencies: Vec<ValueId>,

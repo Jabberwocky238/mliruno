@@ -4,7 +4,11 @@ use crate::Registry;
 use mlircontext::OperationState;
 
 /// `spirv.ARM.GraphEntryPoint @graph, @var1, @var2`
-#[mlir::op("spirv.ARM.GraphEntryPoint", custom, ods("fn" = C::FlatSymbolRef))]
+#[mlir::op(
+    "spirv.ARM.GraphEntryPoint",
+    custom,
+    ods("fn" = C::FlatSymbolRef)
+)]
 pub struct GraphEntryPointARMOp<'a> {
     #[attr(name = "fn")]
     pub fn_: Attribute<'a>,

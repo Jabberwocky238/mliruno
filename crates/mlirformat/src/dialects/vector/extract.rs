@@ -21,7 +21,29 @@ use super::*;
 /// %5 = vector.extract %0[2, %b]: vector<16xf32> from vector<4x8x16xf32>
 /// %6 = vector.extract %10[-1, %c]: f32 from vector<4x16xf32>
 /// ```
-#[mlir::op("vector.extract", format = "$source `` custom<DynamicIndexList>($dynamic_position, $static_position) attr-dict `:` type($result) `from` type($source)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("static_position" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }), types("source" = Tp::And(&[Tp::Vector, Tp::Elem(&Tp::Not(&Tp::Token))]), "dynamic_position" = Tp::Index, "result" = Tp::Not(&Tp::Token)))]
+#[mlir::op(
+    "vector.extract",
+    format = "$source `` custom<DynamicIndexList>($dynamic_position, $static_position) attr-dict `:` type($result) `from` type($source)",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    ods("static_position" = C::DenseArray {
+        elem: Elem::Int(64),
+        order: None,
+        min: None
+    }),
+    types(
+        "source" = Tp::And(&[
+            Tp::Vector,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "dynamic_position" = Tp::Index,
+        "result" = Tp::Not(&Tp::Token)
+    )
+)]
 pub struct ExtractOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

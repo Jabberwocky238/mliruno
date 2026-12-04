@@ -11,7 +11,15 @@ use super::*;
 /// // Async atomic barrier arrive (fire-and-forget).
 /// rocdl.ds.atomic.async.barrier.arrive.b64 %ptr : !llvm.ptr<3>
 /// ```
-#[mlir::op("rocdl.ds.atomic.async.barrier.arrive.b64", format = "$barrierPtr attr-dict `:` qualified(type($barrierPtr))", effects(write(operand = 0)), types("barrierPtr" = Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(3)])))]
+#[mlir::op(
+    "rocdl.ds.atomic.async.barrier.arrive.b64",
+    format = "$barrierPtr attr-dict `:` qualified(type($barrierPtr))",
+    effects(write(operand = 0)),
+    types("barrierPtr" = Tp::And(&[
+        Tp::Dialect("llvm.ptr"),
+        Tp::AddressSpace(3)
+    ]))
+)]
 pub struct DsAtomicAsyncBarrierArriveOp<'a> {
     #[slot(barrier_ptr_ty, name = "barrierPtr")]
     pub barrier_ptr: ValueId,

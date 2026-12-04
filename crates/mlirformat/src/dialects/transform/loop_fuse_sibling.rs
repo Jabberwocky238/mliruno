@@ -20,7 +20,11 @@ use super::*;
 ///
 /// This operation consumes the `target` and `source` handles and produces the
 /// `fused_loop` handle, which points to the fused loop.
-#[mlir::op("transform.loop.fuse_sibling", format = "$target `into` $source attr-dict `:` functional-type($target $source, $fused_loop)", results(fused_loop))]
+#[mlir::op(
+    "transform.loop.fuse_sibling",
+    format = "$target `into` $source attr-dict `:` functional-type($target $source, $fused_loop)",
+    results(fused_loop)
+)]
 pub struct LoopFuseSiblingOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

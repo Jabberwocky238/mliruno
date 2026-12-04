@@ -141,7 +141,7 @@ pub use r#yield::*;
         ToSliceStrideOp<'a>,
         ToValuesOp<'a>,
         UnaryOp<'a>,
-        YieldOp<'a>,
+        YieldOp<'a>
     ]
 )]
 pub enum SparseTensorDialect<'a> {}

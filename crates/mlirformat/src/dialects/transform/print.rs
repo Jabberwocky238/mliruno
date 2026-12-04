@@ -18,7 +18,17 @@ use super::*;
 ///   printing within the full module.
 /// * `skip_regions` -- does not print regions of operations when the unit
 ///   attribute is specified.
-#[mlir::op("transform.print", format = "$target attr-dict (`:` type($target)^)?", effects(custom), ods("name" = C::Str, "assume_verified" = C::Unit, "use_local_scope" = C::Unit, "skip_regions" = C::Unit))]
+#[mlir::op(
+    "transform.print",
+    format = "$target attr-dict (`:` type($target)^)?",
+    effects(custom),
+    ods(
+        "name" = C::Str,
+        "assume_verified" = C::Unit,
+        "use_local_scope" = C::Unit,
+        "skip_regions" = C::Unit
+    )
+)]
 pub struct PrintOp<'a> {
     #[slot(target_ty)]
     pub target: Vec<ValueId>,

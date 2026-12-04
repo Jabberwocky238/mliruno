@@ -18,7 +18,11 @@ use super::*;
 ///
 /// The operation always succeeds and returns a handle to the transformed
 /// function op.
-#[mlir::op("transform.structured.hoist_redundant_vector_transfers", format = "$target attr-dict `:` functional-type($target, $transformed)", results(transformed))]
+#[mlir::op(
+    "transform.structured.hoist_redundant_vector_transfers",
+    format = "$target attr-dict `:` functional-type($target, $transformed)",
+    results(transformed)
+)]
 pub struct HoistRedundantVectorTransfersOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

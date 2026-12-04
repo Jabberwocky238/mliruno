@@ -13,7 +13,26 @@ use super::*;
 /// // Vector readlane.
 /// %1 = rocdl.readlane %src1, %idx : (vector<2xf32>, i32) -> vector<2xf32>
 /// ```
-#[mlir::op("rocdl.readlane", format = "$src0 `,` $src1 attr-dict `:` `(` type($src0) `,` type($src1) `)` `->` type($res)", results(res), kinds(operands = [K::Any, K::Integer]), types("src1" = Tp::Int(Some(32), Some(Sign::Signless))), matches("all of {res, src0} have same type" = Same(What::Type, &["res", "src0"])))]
+#[mlir::op(
+    "rocdl.readlane",
+    format = "$src0 `,` $src1 attr-dict `:` `(` type($src0) `,` type($src1) `)` `->` type($res)",
+    results(res),
+    kinds(operands = [
+        K::Any,
+        K::Integer
+    ]),
+    types("src1" = Tp::Int(
+        Some(32),
+        Some(Sign::Signless)
+    )),
+    matches("all of {res, src0} have same type" = Same(
+        What::Type,
+        &[
+            "res",
+            "src0"
+        ]
+    ))
+)]
 pub struct ReadlaneOp<'a> {
     #[slot(res)]
     pub src0: ValueId,

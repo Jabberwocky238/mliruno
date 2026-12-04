@@ -41,7 +41,10 @@ use super::*;
 /// transform does not invalidate any handles, but loop-like ops are replaced
 /// with new loop-like ops when a subset op is hoisted. The transform rewriter
 /// updates all handles accordingly.
-#[mlir::op("transform.loop.hoist_loop_invariant_subsets", format = "$target attr-dict `:` type($target)")]
+#[mlir::op(
+    "transform.loop.hoist_loop_invariant_subsets",
+    format = "$target attr-dict `:` type($target)"
+)]
 pub struct HoistLoopInvariantSubsetsOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

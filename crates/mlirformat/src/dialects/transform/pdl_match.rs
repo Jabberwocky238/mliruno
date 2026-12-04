@@ -17,7 +17,11 @@ use super::*;
 /// The transformation is considered successful regardless of whether some
 /// Payload IR ops actually matched the pattern and only fails if the pattern
 /// could not be looked up or compiled.
-#[mlir::op("transform.pdl_match", format = "$pattern_name `in` $root attr-dict `:` functional-type($root, $matched)", results(matched))]
+#[mlir::op(
+    "transform.pdl_match",
+    format = "$pattern_name `in` $root attr-dict `:` functional-type($root, $matched)",
+    results(matched)
+)]
 pub struct PDLMatchOp<'a> {
     #[slot(root_ty)]
     pub root: ValueId,

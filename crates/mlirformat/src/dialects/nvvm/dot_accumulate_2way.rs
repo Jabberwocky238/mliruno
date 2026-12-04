@@ -26,7 +26,76 @@ use super::*;
 /// signed.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#integer-arithmetic-instructions-dp2a)
-#[mlir::op("nvvm.dot.accumulate.2way", format = "$a $a_type `,` $b $b_type `,` $c attr-dict `:` type($a) `,` type($b)", results(res), ods("a_type" = C::DialectCases("nvvm.dot_accumulate_type", Pick::OneOf(&["signed", "unsigned"])), "b_type" = C::DialectCases("nvvm.dot_accumulate_type", Pick::OneOf(&["signed", "unsigned"])), "b_hi" = C::Bool), kinds(operands = [K::Vector, K::Vector, K::Integer], results = [K::Integer]), types("a" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Int(Some(16), Some(Sign::Signless))), Tp::NumElements(Cmp::Eq, 2)]), "b" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Int(Some(8), Some(Sign::Signless))), Tp::NumElements(Cmp::Eq, 4)]), "c" = Tp::Int(Some(32), Some(Sign::Signless)), "res" = Tp::Int(Some(32), Some(Sign::Signless))))]
+#[mlir::op(
+    "nvvm.dot.accumulate.2way",
+    format = "$a $a_type `,` $b $b_type `,` $c attr-dict `:` type($a) `,` type($b)",
+    results(res),
+    ods(
+        "a_type" = C::DialectCases(
+            "nvvm.dot_accumulate_type",
+            Pick::OneOf(&[
+                "signed",
+                "unsigned"
+            ])
+        ),
+        "b_type" = C::DialectCases(
+            "nvvm.dot_accumulate_type",
+            Pick::OneOf(&[
+                "signed",
+                "unsigned"
+            ])
+        ),
+        "b_hi" = C::Bool
+    ),
+    kinds(
+        operands = [
+            K::Vector,
+            K::Vector,
+            K::Integer
+        ],
+        results = [K::Integer]
+    ),
+    types(
+        "a" = Tp::And(&[
+            Tp::Vector,
+            Tp::Rank(
+                Cmp::Ge,
+                1
+            ),
+            Tp::Elem(&Tp::Int(
+                Some(16),
+                Some(Sign::Signless)
+            )),
+            Tp::NumElements(
+                Cmp::Eq,
+                2
+            )
+        ]),
+        "b" = Tp::And(&[
+            Tp::Vector,
+            Tp::Rank(
+                Cmp::Ge,
+                1
+            ),
+            Tp::Elem(&Tp::Int(
+                Some(8),
+                Some(Sign::Signless)
+            )),
+            Tp::NumElements(
+                Cmp::Eq,
+                4
+            )
+        ]),
+        "c" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        ),
+        "res" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        )
+    )
+)]
 pub struct DotAccumulate2WayOp<'a> {
     #[slot(a_ty)]
     pub a: ValueId,

@@ -15,7 +15,137 @@ use super::*;
 /// %0 = spirv.Tosa.Greater %input1, %input2 : !spirv.arm.tensor<11x10x10x2xi32>, !spirv.arm.tensor<11x10x10x1xi32> -> !spirv.arm.tensor<11x10x10x2xi1>
 /// %0 = spirv.Tosa.Greater %input1, %input2 : !spirv.arm.tensor<6x3x12x4xf16>, !spirv.arm.tensor<6x3x1x4xf16> -> !spirv.arm.tensor<6x3x12x4xi1>
 /// ```
-#[mlir::op("spirv.Tosa.Greater", format = "$input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("input1" = Tp::And(&[Tp::Dialect("spirv.arm.tensor"), Tp::HasRank, Tp::Or(&[Tp::Rank(Cmp::Eq, 1), Tp::Rank(Cmp::Eq, 2), Tp::Rank(Cmp::Eq, 3), Tp::Rank(Cmp::Eq, 4), Tp::Rank(Cmp::Eq, 5), Tp::Rank(Cmp::Eq, 6)]), Tp::Elem(&Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::BF16)]))]), "input2" = Tp::And(&[Tp::Dialect("spirv.arm.tensor"), Tp::HasRank, Tp::Or(&[Tp::Rank(Cmp::Eq, 1), Tp::Rank(Cmp::Eq, 2), Tp::Rank(Cmp::Eq, 3), Tp::Rank(Cmp::Eq, 4), Tp::Rank(Cmp::Eq, 5), Tp::Rank(Cmp::Eq, 6)]), Tp::Elem(&Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::BF16)]))]), "output" = Tp::And(&[Tp::Dialect("spirv.arm.tensor"), Tp::HasRank, Tp::Or(&[Tp::Rank(Cmp::Eq, 1), Tp::Rank(Cmp::Eq, 2), Tp::Rank(Cmp::Eq, 3), Tp::Rank(Cmp::Eq, 4), Tp::Rank(Cmp::Eq, 5), Tp::Rank(Cmp::Eq, 6)]), Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless)))])), matches("all of {input1, input2} have same element type" = Same(What::Elem, &["input1", "input2"])))]
+#[mlir::op(
+    "spirv.Tosa.Greater",
+    format = "$input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))",
+    results(output),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    types(
+        "input1" = Tp::And(&[
+            Tp::Dialect("spirv.arm.tensor"),
+            Tp::HasRank,
+            Tp::Or(&[
+                Tp::Rank(
+                    Cmp::Eq,
+                    1
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    2
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    3
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    4
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    5
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    6
+                )
+            ]),
+            Tp::Elem(&Tp::Or(&[
+                Tp::Int(
+                    Some(32),
+                    Some(Sign::Signless)
+                ),
+                Tp::Float(FloatKind::F16),
+                Tp::Float(FloatKind::F32),
+                Tp::Float(FloatKind::BF16)
+            ]))
+        ]),
+        "input2" = Tp::And(&[
+            Tp::Dialect("spirv.arm.tensor"),
+            Tp::HasRank,
+            Tp::Or(&[
+                Tp::Rank(
+                    Cmp::Eq,
+                    1
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    2
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    3
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    4
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    5
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    6
+                )
+            ]),
+            Tp::Elem(&Tp::Or(&[
+                Tp::Int(
+                    Some(32),
+                    Some(Sign::Signless)
+                ),
+                Tp::Float(FloatKind::F16),
+                Tp::Float(FloatKind::F32),
+                Tp::Float(FloatKind::BF16)
+            ]))
+        ]),
+        "output" = Tp::And(&[
+            Tp::Dialect("spirv.arm.tensor"),
+            Tp::HasRank,
+            Tp::Or(&[
+                Tp::Rank(
+                    Cmp::Eq,
+                    1
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    2
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    3
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    4
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    5
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    6
+                )
+            ]),
+            Tp::Elem(&Tp::Int(
+                Some(1),
+                Some(Sign::Signless)
+            ))
+        ])
+    ),
+    matches("all of {input1, input2} have same element type" = Same(
+        What::Elem,
+        &[
+            "input1",
+            "input2"
+        ]
+    ))
+)]
 pub struct TosaGreaterOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,

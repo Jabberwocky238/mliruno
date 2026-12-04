@@ -7,7 +7,10 @@ use super::*;
 /// deallocation ops in the IR.
 ///
 /// This transform reads the `target` handle and modifies the payload.
-#[mlir::op("transform.bufferization.buffer_loop_hoisting", format = "$target attr-dict `:` type($target)")]
+#[mlir::op(
+    "transform.bufferization.buffer_loop_hoisting",
+    format = "$target attr-dict `:` type($target)"
+)]
 pub struct BufferLoopHoistingOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

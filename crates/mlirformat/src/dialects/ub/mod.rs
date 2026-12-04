@@ -11,7 +11,7 @@ pub use unreachable::*;
     "ub",
     ops = [
         PoisonOp<'a>,
-        UnreachableOp<'a>,
+        UnreachableOp<'a>
     ]
 )]
 pub enum UbDialect<'a> {}

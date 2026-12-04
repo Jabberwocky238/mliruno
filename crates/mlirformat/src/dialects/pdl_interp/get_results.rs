@@ -22,7 +22,29 @@ use super::*;
 /// // Get all of the results from an operation.
 /// %results = pdl_interp.get_results of %op : !pdl.range<value>
 /// ```
-#[mlir::op("pdl_interp.get_results", format = "($index^)? `of` $inputOp `:` type($value) attr-dict", results(value), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("index" = C::Int { width: 32, sign: Sign::Signless, min: Some(0), cases: None }), types("inputOp" = Tp::Dialect("pdl.operation"), "value" = Tp::Or(&[Tp::Dialect("pdl.value"), Tp::Dialect("pdl.range")])))]
+#[mlir::op(
+    "pdl_interp.get_results",
+    format = "($index^)? `of` $inputOp `:` type($value) attr-dict",
+    results(value),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    ods("index" = C::Int {
+        width: 32,
+        sign: Sign::Signless,
+        min: Some(0),
+        cases: None
+    }),
+    types(
+        "inputOp" = Tp::Dialect("pdl.operation"),
+        "value" = Tp::Or(&[
+            Tp::Dialect("pdl.value"),
+            Tp::Dialect("pdl.range")
+        ])
+    )
+)]
 pub struct GetResultsOp<'a> {
     #[slot(input_op_ty, name = "inputOp")]
     pub input_op: ValueId,

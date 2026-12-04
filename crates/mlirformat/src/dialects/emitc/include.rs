@@ -6,7 +6,14 @@ use mlircontext::OperationState;
 // ---- from emitc_ops.rs ----
 
 /// `emitc.include <"header.h">` (standard) or `emitc.include "header.h"`
-#[mlir::op("emitc.include", custom, ods("include" = C::Str, "is_standard_include" = C::Unit))]
+#[mlir::op(
+    "emitc.include",
+    custom,
+    ods(
+        "include" = C::Str,
+        "is_standard_include" = C::Unit
+    )
+)]
 pub struct IncludeOp<'a> {
     pub include: Attribute<'a>,
     pub is_standard_include: bool,

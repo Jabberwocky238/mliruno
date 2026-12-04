@@ -9,7 +9,10 @@ use super::*;
 /// bitwidth of 0 leaves them untouched (e.g. to defer to a later, target-aware
 /// lowering). It must not exceed the index storage bitwidth. Integer-typed
 /// steps are unaffected by this option.
-#[mlir::op("transform.apply_patterns.vector.lower_step", format = "`index_bitwidth` `=` $index_bitwidth attr-dict")]
+#[mlir::op(
+    "transform.apply_patterns.vector.lower_step",
+    format = "`index_bitwidth` `=` $index_bitwidth attr-dict"
+)]
 pub struct ApplyLowerStepPatternsOp<'a> {
     #[attr(int = "i64")]
     pub index_bitwidth: Attribute<'a>,

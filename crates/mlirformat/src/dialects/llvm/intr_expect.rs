@@ -1,7 +1,31 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
 
-#[mlir::op("llvm.intr.expect", format = "$val `,` $expected attr-dict `:` type($val)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects(), kinds(operands = [K::Integer, K::Integer]), types("val" = Tp::Int(None, Some(Sign::Signless)), "expected" = Tp::Int(None, Some(Sign::Signless))))]
+#[mlir::op(
+    "llvm.intr.expect",
+    format = "$val `,` $expected attr-dict `:` type($val)",
+    results(res),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        SameOperandsAndResultType
+    ),
+    effects(),
+    kinds(operands = [
+        K::Integer,
+        K::Integer
+    ]),
+    types(
+        "val" = Tp::Int(
+            None,
+            Some(Sign::Signless)
+        ),
+        "expected" = Tp::Int(
+            None,
+            Some(Sign::Signless)
+        )
+    )
+)]
 pub struct ExpectOp<'a> {
     #[slot(res)]
     pub val: ValueId,

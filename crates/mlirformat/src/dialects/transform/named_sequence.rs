@@ -31,7 +31,16 @@ use crate::Attribute;
 /// but recursion is *not* allowed.
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("transform.named_sequence", traits(IsIsolatedFromAbove), effects(custom), ods("sym_name" = C::Str, "sym_visibility" = C::Str), verifier)]
+#[mlir::op(
+    "transform.named_sequence",
+    traits(IsIsolatedFromAbove),
+    effects(custom),
+    ods(
+        "sym_name" = C::Str,
+        "sym_visibility" = C::Str
+    ),
+    verifier
+)]
 pub struct NamedSequenceOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,

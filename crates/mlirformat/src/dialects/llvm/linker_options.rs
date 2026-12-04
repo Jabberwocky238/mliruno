@@ -15,7 +15,10 @@ use super::*;
 /// // Link against aarch64 compiler-rt builtins
 /// llvm.linker_options ["-l", "clang_rt.builtins-aarch64"]
 /// ```
-#[mlir::op("llvm.linker_options", format = "$options attr-dict")]
+#[mlir::op(
+    "llvm.linker_options",
+    format = "$options attr-dict"
+)]
 pub struct LinkerOptionsOp<'a> {
     pub options: Attribute<'a>,
 }

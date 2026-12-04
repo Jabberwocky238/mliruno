@@ -17,7 +17,100 @@ use super::*;
 /// %2 = spirv.Tosa.ArgMax axis = 3, nan_mode = <Propagate>, %input : !spirv.arm.tensor<3x28x17x17xi8> -> !spirv.arm.tensor<3x28x17xi32>
 /// %2 = spirv.Tosa.ArgMax axis = 2, nan_mode = <Propagate>, %input : !spirv.arm.tensor<2x2x7x14xf32> -> !spirv.arm.tensor<2x2x14xi32>
 /// ```
-#[mlir::op("spirv.Tosa.ArgMax", format = "`axis` `=` $axis `,` `nan_mode` `=` $nan_mode `,` $input attr-dict `:` qualified(type($input)) `->` qualified(type($output))", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("nan_mode" = C::DialectCases("spirv.tosa_ext_nan_propagation_mode_type", Pick::OneOf(&["Propagate", "Ignore"]))), types("input" = Tp::And(&[Tp::Dialect("spirv.arm.tensor"), Tp::HasRank, Tp::Or(&[Tp::Rank(Cmp::Eq, 1), Tp::Rank(Cmp::Eq, 2), Tp::Rank(Cmp::Eq, 3), Tp::Rank(Cmp::Eq, 4), Tp::Rank(Cmp::Eq, 5), Tp::Rank(Cmp::Eq, 6)]), Tp::Elem(&Tp::Or(&[Tp::Int(Some(8), None), Tp::Int(Some(16), None), Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F8E5M2)]))]), "output" = Tp::And(&[Tp::Dialect("spirv.arm.tensor"), Tp::HasRank, Tp::Or(&[Tp::Rank(Cmp::Eq, 1), Tp::Rank(Cmp::Eq, 2), Tp::Rank(Cmp::Eq, 3), Tp::Rank(Cmp::Eq, 4), Tp::Rank(Cmp::Eq, 5)]), Tp::Elem(&Tp::Int(Some(32), Some(Sign::Signless)))])))]
+#[mlir::op(
+    "spirv.Tosa.ArgMax",
+    format = "`axis` `=` $axis `,` `nan_mode` `=` $nan_mode `,` $input attr-dict `:` qualified(type($input)) `->` qualified(type($output))",
+    results(output),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    ods("nan_mode" = C::DialectCases(
+        "spirv.tosa_ext_nan_propagation_mode_type",
+        Pick::OneOf(&[
+            "Propagate",
+            "Ignore"
+        ])
+    )),
+    types(
+        "input" = Tp::And(&[
+            Tp::Dialect("spirv.arm.tensor"),
+            Tp::HasRank,
+            Tp::Or(&[
+                Tp::Rank(
+                    Cmp::Eq,
+                    1
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    2
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    3
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    4
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    5
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    6
+                )
+            ]),
+            Tp::Elem(&Tp::Or(&[
+                Tp::Int(
+                    Some(8),
+                    None
+                ),
+                Tp::Int(
+                    Some(16),
+                    None
+                ),
+                Tp::Float(FloatKind::F16),
+                Tp::Float(FloatKind::F32),
+                Tp::Float(FloatKind::BF16),
+                Tp::Float(FloatKind::F8E4M3FN),
+                Tp::Float(FloatKind::F8E5M2)
+            ]))
+        ]),
+        "output" = Tp::And(&[
+            Tp::Dialect("spirv.arm.tensor"),
+            Tp::HasRank,
+            Tp::Or(&[
+                Tp::Rank(
+                    Cmp::Eq,
+                    1
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    2
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    3
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    4
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    5
+                )
+            ]),
+            Tp::Elem(&Tp::Int(
+                Some(32),
+                Some(Sign::Signless)
+            ))
+        ])
+    )
+)]
 pub struct TosaArgMaxOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

@@ -15,7 +15,16 @@ use super::*;
 /// ```
 ///
 /// The above program defines a `cmath` dialect.
-#[mlir::op("irdl.dialect", format = "$sym_name attr-dict-with-keyword custom<SingleBlockRegion>($body)", traits(IsIsolatedFromAbove, NoTerminator, SymbolTable), ods("sym_name" = C::Str))]
+#[mlir::op(
+    "irdl.dialect",
+    format = "$sym_name attr-dict-with-keyword custom<SingleBlockRegion>($body)",
+    traits(
+        IsIsolatedFromAbove,
+        NoTerminator,
+        SymbolTable
+    ),
+    ods("sym_name" = C::Str)
+)]
 pub struct DialectOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,

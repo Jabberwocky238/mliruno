@@ -3,7 +3,43 @@ use super::*;
 use crate::Registry;
 use mlircontext::OperationState;
 
-#[mlir::op("gpu.launch", custom, results(async_token), traits(AffineScope, AttrSizedOperandSegments, AutomaticAllocationScope, HasRecursiveMemoryEffects), ods("cooperative" = C::Unit, "module" = C::FlatSymbolRef, "function" = C::FlatSymbolRef, "workgroup_attributions" = C::Int { width: 64, sign: Sign::Signless, min: Some(0), cases: None }), types("gridSizeX" = Tp::Index, "gridSizeY" = Tp::Index, "gridSizeZ" = Tp::Index, "blockSizeX" = Tp::Index, "blockSizeY" = Tp::Index, "blockSizeZ" = Tp::Index, "clusterSizeX" = Tp::Index, "clusterSizeY" = Tp::Index, "clusterSizeZ" = Tp::Index, "dynamicSharedMemorySize" = Tp::Int(Some(32), Some(Sign::Signless))))]
+#[mlir::op(
+    "gpu.launch",
+    custom,
+    results(async_token),
+    traits(
+        AffineScope,
+        AttrSizedOperandSegments,
+        AutomaticAllocationScope,
+        HasRecursiveMemoryEffects
+    ),
+    ods(
+        "cooperative" = C::Unit,
+        "module" = C::FlatSymbolRef,
+        "function" = C::FlatSymbolRef,
+        "workgroup_attributions" = C::Int {
+            width: 64,
+            sign: Sign::Signless,
+            min: Some(0),
+            cases: None
+        }
+    ),
+    types(
+        "gridSizeX" = Tp::Index,
+        "gridSizeY" = Tp::Index,
+        "gridSizeZ" = Tp::Index,
+        "blockSizeX" = Tp::Index,
+        "blockSizeY" = Tp::Index,
+        "blockSizeZ" = Tp::Index,
+        "clusterSizeX" = Tp::Index,
+        "clusterSizeY" = Tp::Index,
+        "clusterSizeZ" = Tp::Index,
+        "dynamicSharedMemorySize" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        )
+    )
+)]
 pub struct LaunchOp<'a> {
     #[slot(async_dependencies_ty, name = "asyncDependencies")]
     pub async_dependencies: Vec<ValueId>,

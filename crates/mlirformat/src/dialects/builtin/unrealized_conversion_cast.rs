@@ -4,7 +4,10 @@ use super::*;
     "builtin.unrealized_conversion_cast",
     format = "($inputs^ `:` type($inputs))? `to` type($outputs) attr-dict",
     results(outputs),
-    types("inputs" = Tp::Not(&Tp::Token), "outputs" = Tp::Not(&Tp::Token))
+    types(
+        "inputs" = Tp::Not(&Tp::Token),
+        "outputs" = Tp::Not(&Tp::Token)
+    )
 )]
 pub struct UnrealizedConversionCast<'a> {
     #[slot(input_types)]

@@ -24,7 +24,7 @@ pub use module::*;
     "builtin",
     ops = [
         ModuleOp<'a>,
-        UnrealizedConversionCast<'a>,
+        UnrealizedConversionCast<'a>
     ]
 )]
 pub enum BuiltinDialect<'a> {}

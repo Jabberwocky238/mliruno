@@ -28,7 +28,44 @@ use super::*;
 /// represented as `vector<[16]xi1>`. Smaller SVE predicate types
 /// (`vector<[1|2|4|8]xi1>`) must be converted to a `svbool` before they can be
 /// stored.
-#[mlir::op("arm_sve.convert_to_svbool", format = "$source attr-dict `:` type($source)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector], results = [K::Vector]), types("source" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless)))]), "result" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless)))])))]
+#[mlir::op(
+    "arm_sve.convert_to_svbool",
+    format = "$source attr-dict `:` type($source)",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    kinds(
+        operands = [K::Vector],
+        results = [K::Vector]
+    ),
+    types(
+        "source" = Tp::And(&[
+            Tp::Vector,
+            Tp::Rank(
+                Cmp::Ge,
+                1
+            ),
+            Tp::Elem(&Tp::Int(
+                Some(1),
+                Some(Sign::Signless)
+            ))
+        ]),
+        "result" = Tp::And(&[
+            Tp::Vector,
+            Tp::Rank(
+                Cmp::Ge,
+                1
+            ),
+            Tp::Elem(&Tp::Int(
+                Some(1),
+                Some(Sign::Signless)
+            ))
+        ])
+    )
+)]
 pub struct ConvertToSvboolOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

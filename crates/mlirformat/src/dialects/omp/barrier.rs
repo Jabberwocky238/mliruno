@@ -5,7 +5,10 @@ use super::*;
 ///
 /// The barrier construct specifies an explicit barrier at the point at which
 /// the construct appears.
-#[mlir::op("omp.barrier", format = "attr-dict")]
+#[mlir::op(
+    "omp.barrier",
+    format = "attr-dict"
+)]
 pub struct BarrierOp<'a> {
 }
 

@@ -29,7 +29,14 @@ use super::*;
 /// and `getEffects()` reports no effects. It is UB if the `pure` attribute is
 /// set and the actual conversion is not pure, e.g. when the user-defined
 /// conversion has memory effects.
-#[mlir::op("emitc.cast", format = "$source attr-dict `:` type($source) `to` type($dest)", results(dest), traits(ConditionallySpeculatable), effects(custom), ods("pure" = C::Unit))]
+#[mlir::op(
+    "emitc.cast",
+    format = "$source attr-dict `:` type($source) `to` type($dest)",
+    results(dest),
+    traits(ConditionallySpeculatable),
+    effects(custom),
+    ods("pure" = C::Unit)
+)]
 pub struct CastOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

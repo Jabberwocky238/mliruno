@@ -16,7 +16,13 @@ use super::*;
 /// // Code emitted for the operation above.
 /// int32_t v2 = v1;
 /// ```
-#[mlir::op("emitc.load", format = "$operand attr-dict `:` type($operand)", results(result), effects(read(operand = 0)), types("result" = Tp::Not(&Tp::Token)))]
+#[mlir::op(
+    "emitc.load",
+    format = "$operand attr-dict `:` type($operand)",
+    results(result),
+    effects(read(operand = 0)),
+    types("result" = Tp::Not(&Tp::Token))
+)]
 pub struct LoadOp<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,

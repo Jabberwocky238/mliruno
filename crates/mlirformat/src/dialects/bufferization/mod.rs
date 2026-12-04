@@ -45,7 +45,7 @@ pub use to_tensor::*;
         DeallocTensorOp<'a>,
         crate::dialects::bufferization::MaterializeInDestination<'a>,
         ToBufferOp<'a>,
-        ToTensorOp<'a>,
+        ToTensorOp<'a>
     ]
 )]
 pub enum BufferizationDialect<'a> {}

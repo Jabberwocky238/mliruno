@@ -3,7 +3,74 @@ use super::*;
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("arm_sve.intr.psel", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector, K::Vector, K::Integer]), types("p1" = Tp::And(&[Tp::ScalableVector, Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless))), Tp::NumElements(Cmp::Eq, 16)]), "p2" = Tp::And(&[Tp::ScalableVector, Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless))), Tp::Or(&[Tp::NumElements(Cmp::Eq, 16), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 1)])]), "index" = Tp::Int(Some(32), Some(Sign::Signless))))]
+#[mlir::op(
+    "arm_sve.intr.psel",
+    results(res),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    kinds(operands = [
+        K::Vector,
+        K::Vector,
+        K::Integer
+    ]),
+    types(
+        "p1" = Tp::And(&[
+            Tp::ScalableVector,
+            Tp::Rank(
+                Cmp::Eq,
+                1
+            ),
+            Tp::Elem(&Tp::Int(
+                Some(1),
+                Some(Sign::Signless)
+            )),
+            Tp::NumElements(
+                Cmp::Eq,
+                16
+            )
+        ]),
+        "p2" = Tp::And(&[
+            Tp::ScalableVector,
+            Tp::Rank(
+                Cmp::Eq,
+                1
+            ),
+            Tp::Elem(&Tp::Int(
+                Some(1),
+                Some(Sign::Signless)
+            )),
+            Tp::Or(&[
+                Tp::NumElements(
+                    Cmp::Eq,
+                    16
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    8
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    4
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    2
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    1
+                )
+            ])
+        ]),
+        "index" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        )
+    )
+)]
 pub struct PselIntrOp<'a> {
     #[slot(p1_ty)]
     pub p1: ValueId,

@@ -46,7 +46,16 @@ use super::*;
 /// * `$byref_element_type`: For by-ref reductions, we want to keep track of the
 ///   boxed/allocated type.  For example, for a `real, allocatable` variable,
 ///   `real` should be stored in this attribute.
-#[mlir::op("omp.declare_reduction", format = "$sym_name `:` $type attr-dict-with-keyword ( `alloc` $allocRegion^)? `init` $initializerRegion `combiner` $reductionRegion ( `atomic` $atomicReductionRegion^)? ( `cleanup` $cleanupRegion^)? ( `data_ptr_ptr` $dataPtrPtrRegion^)?", traits(IsIsolatedFromAbove), ods("sym_name" = C::Str, "type" = C::Type(None), "byref_element_type" = C::Type(None)))]
+#[mlir::op(
+    "omp.declare_reduction",
+    format = "$sym_name `:` $type attr-dict-with-keyword (`alloc` $allocRegion^)? `init` $initializerRegion `combiner` $reductionRegion (`atomic` $atomicReductionRegion^)? (`cleanup` $cleanupRegion^)? (`data_ptr_ptr` $dataPtrPtrRegion^)?",
+    traits(IsIsolatedFromAbove),
+    ods(
+        "sym_name" = C::Str,
+        "type" = C::Type(None),
+        "byref_element_type" = C::Type(None)
+    )
+)]
 pub struct DeclareReductionOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,

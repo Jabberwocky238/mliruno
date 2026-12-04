@@ -18,7 +18,27 @@ use super::*;
 /// %0 = spirv.Transpose %matrix: !spirv.matrix<2 x vector<3xf32>> ->
 /// !spirv.matrix<3 x vector<2xf32>>
 /// ```
-#[mlir::op("spirv.Transpose", format = "$matrix attr-dict `:` type($matrix) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("matrix" = Tp::Dialect("spirv.matrix"), "result" = Tp::Dialect("spirv.matrix")), matches("all of {matrix, result} have same element type" = Same(What::Elem, &["matrix", "result"])))]
+#[mlir::op(
+    "spirv.Transpose",
+    format = "$matrix attr-dict `:` type($matrix) `->` type($result)",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    types(
+        "matrix" = Tp::Dialect("spirv.matrix"),
+        "result" = Tp::Dialect("spirv.matrix")
+    ),
+    matches("all of {matrix, result} have same element type" = Same(
+        What::Elem,
+        &[
+            "matrix",
+            "result"
+        ]
+    ))
+)]
 pub struct TransposeOp<'a> {
     #[slot(matrix_ty)]
     pub matrix: ValueId,

@@ -26,7 +26,38 @@ use super::*;
 ///   Must be in the valid range as specified in the *mbarrier object* contents.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#parallel-synchronization-and-communication-instructions-mbarrier-arrive)
-#[mlir::op("nvvm.mbarrier.arrive.nocomplete", format = "$addr `,` $count attr-dict `:` qualified(type($addr)) `,` qualified(type($count)) `->` type($res)", results(res), kinds(operands = [K::Any, K::Integer], results = [K::Integer]), types("addr" = Tp::Or(&[Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(0)]), Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(3)])]), "count" = Tp::Int(Some(32), Some(Sign::Signless)), "res" = Tp::Int(Some(64), Some(Sign::Signless))))]
+#[mlir::op(
+    "nvvm.mbarrier.arrive.nocomplete",
+    format = "$addr `,` $count attr-dict `:` qualified(type($addr)) `,` qualified(type($count)) `->` type($res)",
+    results(res),
+    kinds(
+        operands = [
+            K::Any,
+            K::Integer
+        ],
+        results = [K::Integer]
+    ),
+    types(
+        "addr" = Tp::Or(&[
+            Tp::And(&[
+                Tp::Dialect("llvm.ptr"),
+                Tp::AddressSpace(0)
+            ]),
+            Tp::And(&[
+                Tp::Dialect("llvm.ptr"),
+                Tp::AddressSpace(3)
+            ])
+        ]),
+        "count" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        ),
+        "res" = Tp::Int(
+            Some(64),
+            Some(Sign::Signless)
+        )
+    )
+)]
 pub struct MBarrierArriveNocompleteOp<'a> {
     #[slot(addr_ty)]
     pub addr: ValueId,

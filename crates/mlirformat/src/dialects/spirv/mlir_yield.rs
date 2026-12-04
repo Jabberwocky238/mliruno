@@ -15,7 +15,18 @@ use super::*;
 /// %0 = ... (some op supported by SPIR-V OpSpecConstantOp)
 /// spirv.mlir.yield %0
 /// ```
-#[mlir::op("spirv.mlir.yield", format = "attr-dict $operand `:` type($operand)", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasParent = [SpecConstantOperationOp], IsTerminator), effects(), types("operand" = Tp::Not(&Tp::Token)))]
+#[mlir::op(
+    "spirv.mlir.yield",
+    format = "attr-dict $operand `:` type($operand)",
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        HasParent = [SpecConstantOperationOp],
+        IsTerminator
+    ),
+    effects(),
+    types("operand" = Tp::Not(&Tp::Token))
+)]
 pub struct YieldOp<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,

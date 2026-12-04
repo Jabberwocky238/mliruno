@@ -6,7 +6,21 @@ use super::*;
 /// Calls an operation encoded using the Arm.ExperimentalMLOperations extended
 /// instruction set. The `opcode` attribute is serialized as the operation
 /// opcode literal integer operand of CALL.
-#[mlir::op("spirv.ExperimentalML.Call", format = "`opcode` `=` $opcode `,` $parameters attr-dict `:` functional-type($parameters, $output)", results(output), ods("opcode" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }), types("parameters" = Tp::Not(&Tp::Token), "output" = Tp::Not(&Tp::Token)))]
+#[mlir::op(
+    "spirv.ExperimentalML.Call",
+    format = "`opcode` `=` $opcode `,` $parameters attr-dict `:` functional-type($parameters, $output)",
+    results(output),
+    ods("opcode" = C::Int {
+        width: 32,
+        sign: Sign::Signless,
+        min: None,
+        cases: None
+    }),
+    types(
+        "parameters" = Tp::Not(&Tp::Token),
+        "output" = Tp::Not(&Tp::Token)
+    )
+)]
 pub struct ExperimentalMLCallOp<'a> {
     #[slot(parameters_ty)]
     pub parameters: Vec<ValueId>,

@@ -4,7 +4,25 @@ use super::*;
 /// `tosa.div_floor_shape`: Elementwise floor divide of shapes.
 ///
 /// Elementwise integer divide of input1 by input2. The result of the divide is rounded down.
-#[mlir::op("tosa.div_floor_shape", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands, TosaShapeOperator, TosaShapeOperatorWithSameRanks), effects(), types("input1" = Tp::Dialect("tosa.shape"), "input2" = Tp::Dialect("tosa.shape"), "output" = Tp::Dialect("tosa.shape")))]
+#[mlir::op(
+    "tosa.div_floor_shape",
+    format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)",
+    results(output),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        TosaOp,
+        TosaResolvableShapeOperands,
+        TosaShapeOperator,
+        TosaShapeOperatorWithSameRanks
+    ),
+    effects(),
+    types(
+        "input1" = Tp::Dialect("tosa.shape"),
+        "input2" = Tp::Dialect("tosa.shape"),
+        "output" = Tp::Dialect("tosa.shape")
+    )
+)]
 pub struct DivFloorShapeOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,

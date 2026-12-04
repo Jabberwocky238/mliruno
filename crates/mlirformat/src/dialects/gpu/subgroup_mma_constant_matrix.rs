@@ -22,7 +22,32 @@ use super::*;
 ///  %1 = gpu.subgroup_mma_constant_matrix %b :
 ///    !gpu.mma_matrix<16x16xf32, "COp">
 /// ```
-#[mlir::op("gpu.subgroup_mma_constant_matrix", format = "$value attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("value" = Tp::Or(&[Tp::Int(Some(8), Some(Sign::Signed)), Tp::Int(Some(8), Some(Sign::Unsigned)), Tp::Int(Some(32), Some(Sign::Signless)), Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32)])))]
+#[mlir::op(
+    "gpu.subgroup_mma_constant_matrix",
+    format = "$value attr-dict `:` type($res)",
+    results(res),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    types("value" = Tp::Or(&[
+        Tp::Int(
+            Some(8),
+            Some(Sign::Signed)
+        ),
+        Tp::Int(
+            Some(8),
+            Some(Sign::Unsigned)
+        ),
+        Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        ),
+        Tp::Float(FloatKind::F16),
+        Tp::Float(FloatKind::F32)
+    ]))
+)]
 pub struct SubgroupMmaConstantMatrixOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,

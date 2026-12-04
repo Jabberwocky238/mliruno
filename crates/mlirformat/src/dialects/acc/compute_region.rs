@@ -8,7 +8,29 @@ use mlircontext::OperationState;
 /// `acc.compute_region stream(%s : t) launch(%a = %w) ins(%b = %x) : (tx) -> (r) { .. } {origin = ..}`:
 /// the entry block's arguments the launch and input arguments; the op's attributes, its own
 /// among them, after the region
-#[mlir::op("acc.compute_region", custom, results(results), traits(AffineScope, AttrSizedOperandSegments, HasRecursiveMemoryEffects, IsIsolatedFromAbove, SingleBlock, SingleBlockImplicitTerminator = crate::dialects::acc::YieldOp), ods("origin" = C::Str, "kernel_func_name" = C::FlatSymbolRef, "kernel_module_name" = C::FlatSymbolRef), types("launchArgs" = Tp::Index, "inputArgs" = Tp::Not(&Tp::Token), "results" = Tp::Not(&Tp::Token)))]
+#[mlir::op(
+    "acc.compute_region",
+    custom,
+    results(results),
+    traits(
+        AffineScope,
+        AttrSizedOperandSegments,
+        HasRecursiveMemoryEffects,
+        IsIsolatedFromAbove,
+        SingleBlock,
+        SingleBlockImplicitTerminator = crate::dialects::acc::YieldOp
+    ),
+    ods(
+        "origin" = C::Str,
+        "kernel_func_name" = C::FlatSymbolRef,
+        "kernel_module_name" = C::FlatSymbolRef
+    ),
+    types(
+        "launchArgs" = Tp::Index,
+        "inputArgs" = Tp::Not(&Tp::Token),
+        "results" = Tp::Not(&Tp::Token)
+    )
+)]
 pub struct ComputeRegionOp<'a> {
     #[slot(launch_args_ty, name = "launchArgs")]
     pub launch_args: Vec<ValueId>,

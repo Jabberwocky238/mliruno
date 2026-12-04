@@ -5,7 +5,17 @@ use super::*;
 ///
 /// Token values are used to chain side effecting ops in a graph so as to
 /// establish an execution order. This op produces a token.
-#[mlir::op("ml_program.token", format = "attr-dict", results(token), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("token" = Tp::Dialect("ml_program.token")))]
+#[mlir::op(
+    "ml_program.token",
+    format = "attr-dict",
+    results(token),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    types("token" = Tp::Dialect("ml_program.token"))
+)]
 pub struct TokenOp<'a> {
     #[dtype(is = "!ml_program.token")]
     pub token: Type<'a>,

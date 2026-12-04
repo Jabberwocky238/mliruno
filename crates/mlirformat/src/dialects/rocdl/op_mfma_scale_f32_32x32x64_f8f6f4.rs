@@ -20,7 +20,57 @@ use super::*;
 /// %r2 = rocdl.mfma.scale.f32.32x32x64.f8f6f4 %a, %b6, %c, fp8_e4m3, fp6_e2m3, 0, %scaleA, 0, %scaleB :
 ///   (vector<8xi32>, vector<6xi32>, vector<16xf32>, i32, i32) -> vector<16xf32>
 /// ```
-#[mlir::op("rocdl.mfma.scale.f32.32x32x64.f8f6f4", format = "$a `,` $b `,` $c `,` $cbsz `,` $blgp `,` $opselA `,` $scaleA `,` $opselB `,` $scaleB attr-dict `:` functional-type($a $b $c $scaleA $scaleB, $res)", results(res), ods("cbsz" = C::Dialect("rocdl.matrix_format"), "blgp" = C::Dialect("rocdl.matrix_format"), "opselA" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "opselB" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Vector, K::Vector, K::Vector, K::Integer, K::Integer]), types("a" = Tp::Elem(&Tp::Int(Some(32), Some(Sign::Signless))), "b" = Tp::Elem(&Tp::Int(Some(32), Some(Sign::Signless))), "c" = Tp::Elem(&Tp::Float(FloatKind::F32)), "scaleA" = Tp::Int(Some(32), Some(Sign::Signless)), "scaleB" = Tp::Int(Some(32), Some(Sign::Signless)), "res" = Tp::Or(&[Tp::Float(FloatKind::F32), Tp::Elem(&Tp::Float(FloatKind::F32))])))]
+#[mlir::op(
+    "rocdl.mfma.scale.f32.32x32x64.f8f6f4",
+    format = "$a `,` $b `,` $c `,` $cbsz `,` $blgp `,` $opselA `,` $scaleA `,` $opselB `,` $scaleB attr-dict `:` functional-type($a $b $c $scaleA $scaleB, $res)",
+    results(res),
+    ods(
+        "cbsz" = C::Dialect("rocdl.matrix_format"),
+        "blgp" = C::Dialect("rocdl.matrix_format"),
+        "opselA" = C::Int {
+            width: 32,
+            sign: Sign::Signless,
+            min: None,
+            cases: None
+        },
+        "opselB" = C::Int {
+            width: 32,
+            sign: Sign::Signless,
+            min: None,
+            cases: None
+        }
+    ),
+    kinds(operands = [
+        K::Vector,
+        K::Vector,
+        K::Vector,
+        K::Integer,
+        K::Integer
+    ]),
+    types(
+        "a" = Tp::Elem(&Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        )),
+        "b" = Tp::Elem(&Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        )),
+        "c" = Tp::Elem(&Tp::Float(FloatKind::F32)),
+        "scaleA" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        ),
+        "scaleB" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        ),
+        "res" = Tp::Or(&[
+            Tp::Float(FloatKind::F32),
+            Tp::Elem(&Tp::Float(FloatKind::F32))
+        ])
+    )
+)]
 pub struct mfma_scale_f32_32x32x64_f8f6f4<'a> {
     #[slot(a_ty)]
     pub a: ValueId,

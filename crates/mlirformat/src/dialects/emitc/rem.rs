@@ -16,7 +16,11 @@ use super::*;
 /// // Code emitted for the operation above.
 /// int32_t v5 = v1 % v2;
 /// ```
-#[mlir::op("emitc.rem", format = "$operand0 `,` $operand1 attr-dict `:` functional-type($operand0 $operand1, $result)", results(result))]
+#[mlir::op(
+    "emitc.rem",
+    format = "$operand0 `,` $operand1 attr-dict `:` functional-type($operand0 $operand1, $result)",
+    results(result)
+)]
 pub struct RemOp<'a> {
     #[slot(operand0_ty)]
     pub operand0: ValueId,

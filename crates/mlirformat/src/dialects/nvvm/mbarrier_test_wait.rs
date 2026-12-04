@@ -53,7 +53,50 @@ use super::*;
 ///    between `mbarrier.arrive` and this wait.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#parallel-synchronization-and-communication-instructions-mbarrier-test-wait-try-wait)
-#[mlir::op("nvvm.mbarrier.test.wait", format = "$addr `,` $stateOrPhase attr-dict `:` qualified(type($addr)) `,` qualified(type($stateOrPhase)) `->` type($res)", results(res), ods("scope" = C::DialectCases("nvvm.mem_scope", Pick::OneOf(&["cta", "cluster", "gpu", "sys"])), "relaxed" = C::Bool), kinds(results = [K::Integer]), types("addr" = Tp::Or(&[Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(0)]), Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(3)])]), "stateOrPhase" = Tp::Or(&[Tp::Int(Some(64), Some(Sign::Signless)), Tp::Int(Some(32), Some(Sign::Signless))]), "res" = Tp::Int(Some(1), Some(Sign::Signless))))]
+#[mlir::op(
+    "nvvm.mbarrier.test.wait",
+    format = "$addr `,` $stateOrPhase attr-dict `:` qualified(type($addr)) `,` qualified(type($stateOrPhase)) `->` type($res)",
+    results(res),
+    ods(
+        "scope" = C::DialectCases(
+            "nvvm.mem_scope",
+            Pick::OneOf(&[
+                "cta",
+                "cluster",
+                "gpu",
+                "sys"
+            ])
+        ),
+        "relaxed" = C::Bool
+    ),
+    kinds(results = [K::Integer]),
+    types(
+        "addr" = Tp::Or(&[
+            Tp::And(&[
+                Tp::Dialect("llvm.ptr"),
+                Tp::AddressSpace(0)
+            ]),
+            Tp::And(&[
+                Tp::Dialect("llvm.ptr"),
+                Tp::AddressSpace(3)
+            ])
+        ]),
+        "stateOrPhase" = Tp::Or(&[
+            Tp::Int(
+                Some(64),
+                Some(Sign::Signless)
+            ),
+            Tp::Int(
+                Some(32),
+                Some(Sign::Signless)
+            )
+        ]),
+        "res" = Tp::Int(
+            Some(1),
+            Some(Sign::Signless)
+        )
+    )
+)]
 pub struct MBarrierTestWaitOp<'a> {
     #[slot(addr_ty)]
     pub addr: ValueId,

@@ -22,7 +22,11 @@ use super::*;
 /// ```
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("emitc.constant", results(result), traits(ConstantLike))]
+#[mlir::op(
+    "emitc.constant",
+    results(result),
+    traits(ConstantLike)
+)]
 pub struct ConstantOp<'a> {
     pub value: Attribute<'a>,
     pub result: Type<'a>,

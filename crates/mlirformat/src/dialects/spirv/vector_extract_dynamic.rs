@@ -21,7 +21,134 @@ use super::*;
 /// ```text
 /// %2 = spirv.VectorExtractDynamic %0[%1] : vector<8xf32>, i32
 /// ```
-#[mlir::op("spirv.VectorExtractDynamic", format = "$vector `[` $index `]` attr-dict `:` type($vector) `,` type($index)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector, K::Integer]), types("vector" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Or(&[Tp::Int(Some(1), Some(Sign::Signless)), Tp::Int(Some(8), None), Tp::Int(Some(16), None), Tp::Int(Some(32), None), Tp::Int(Some(64), None), Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64), Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F8E5M2)])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])]), "index" = Tp::Or(&[Tp::Int(Some(8), None), Tp::Int(Some(16), None), Tp::Int(Some(32), None), Tp::Int(Some(64), None)]), "result" = Tp::Or(&[Tp::Int(Some(8), None), Tp::Int(Some(16), None), Tp::Int(Some(32), None), Tp::Int(Some(64), None), Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64), Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F8E5M2), Tp::Int(Some(1), Some(Sign::Signless))])), matches("type of 'result' matches element type of 'vector'" = With("vector", "result", Xf::Elem)))]
+#[mlir::op(
+    "spirv.VectorExtractDynamic",
+    format = "$vector `[` $index `]` attr-dict `:` type($vector) `,` type($index)",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    kinds(operands = [
+        K::Vector,
+        K::Integer
+    ]),
+    types(
+        "vector" = Tp::And(&[
+            Tp::Vector,
+            Tp::Rank(
+                Cmp::Ge,
+                1
+            ),
+            Tp::Rank(
+                Cmp::Eq,
+                1
+            ),
+            Tp::Elem(&Tp::Or(&[
+                Tp::Int(
+                    Some(1),
+                    Some(Sign::Signless)
+                ),
+                Tp::Int(
+                    Some(8),
+                    None
+                ),
+                Tp::Int(
+                    Some(16),
+                    None
+                ),
+                Tp::Int(
+                    Some(32),
+                    None
+                ),
+                Tp::Int(
+                    Some(64),
+                    None
+                ),
+                Tp::Float(FloatKind::F16),
+                Tp::Float(FloatKind::F32),
+                Tp::Float(FloatKind::F64),
+                Tp::Float(FloatKind::BF16),
+                Tp::Float(FloatKind::F8E4M3FN),
+                Tp::Float(FloatKind::F8E5M2)
+            ])),
+            Tp::Or(&[
+                Tp::NumElements(
+                    Cmp::Eq,
+                    2
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    3
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    4
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    8
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    16
+                )
+            ])
+        ]),
+        "index" = Tp::Or(&[
+            Tp::Int(
+                Some(8),
+                None
+            ),
+            Tp::Int(
+                Some(16),
+                None
+            ),
+            Tp::Int(
+                Some(32),
+                None
+            ),
+            Tp::Int(
+                Some(64),
+                None
+            )
+        ]),
+        "result" = Tp::Or(&[
+            Tp::Int(
+                Some(8),
+                None
+            ),
+            Tp::Int(
+                Some(16),
+                None
+            ),
+            Tp::Int(
+                Some(32),
+                None
+            ),
+            Tp::Int(
+                Some(64),
+                None
+            ),
+            Tp::Float(FloatKind::F16),
+            Tp::Float(FloatKind::F32),
+            Tp::Float(FloatKind::F64),
+            Tp::Float(FloatKind::BF16),
+            Tp::Float(FloatKind::F8E4M3FN),
+            Tp::Float(FloatKind::F8E5M2),
+            Tp::Int(
+                Some(1),
+                Some(Sign::Signless)
+            )
+        ])
+    ),
+    matches("type of 'result' matches element type of 'vector'" = With(
+        "vector",
+        "result",
+        Xf::Elem
+    ))
+)]
 pub struct VectorExtractDynamicOp<'a> {
     #[slot(vector_ty)]
     pub vector: ValueId,

@@ -18,7 +18,26 @@ use super::*;
 ///   }
 /// }
 /// ```
-#[mlir::op("sparse_tensor.yield", format = "$results attr-dict `:` type($results)", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasParent = [BinaryOp, UnaryOp, ReduceOp, SelectOp, ForeachOp, crate::dialects::sparse_tensor::IterateOp, crate::dialects::sparse_tensor::CoIterateOp], IsTerminator), effects(), types("results" = Tp::Not(&Tp::Token)))]
+#[mlir::op(
+    "sparse_tensor.yield",
+    format = "$results attr-dict `:` type($results)",
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        HasParent = [
+            BinaryOp,
+            UnaryOp,
+            ReduceOp,
+            SelectOp,
+            ForeachOp,
+            crate::dialects::sparse_tensor::IterateOp,
+            crate::dialects::sparse_tensor::CoIterateOp
+        ],
+        IsTerminator
+    ),
+    effects(),
+    types("results" = Tp::Not(&Tp::Token))
+)]
 pub struct YieldOp<'a> {
     #[slot(results_ty)]
     pub results: Vec<ValueId>,

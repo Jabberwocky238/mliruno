@@ -13,7 +13,17 @@ use super::*;
 /// ```mlir
 /// pdl_interp.switch_types %type is [[i32], [i64, i64]] -> ^i32Dest, ^i64Dest, ^defaultDest
 /// ```
-#[mlir::op("pdl_interp.switch_types", format = "$value `to` $caseValues `(` $cases `)` attr-dict `->` $defaultDest", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator), effects(), types("value" = Tp::Dialect("pdl.range")))]
+#[mlir::op(
+    "pdl_interp.switch_types",
+    format = "$value `to` $caseValues `(` $cases `)` attr-dict `->` $defaultDest",
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        IsTerminator
+    ),
+    effects(),
+    types("value" = Tp::Dialect("pdl.range"))
+)]
 pub struct SwitchTypesOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,

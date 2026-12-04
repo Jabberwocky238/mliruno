@@ -8,7 +8,12 @@ use super::*;
 ///
 /// If more than one payload operation is associated with the operand handle,
 /// produces a definite failure.
-#[mlir::op("transform.match.operation_name", format = "$operand_handle $op_names attr-dict `:` type($operand_handle)", traits(SingleOpMatcherOpTrait), effects(custom))]
+#[mlir::op(
+    "transform.match.operation_name",
+    format = "$operand_handle $op_names attr-dict `:` type($operand_handle)",
+    traits(SingleOpMatcherOpTrait),
+    effects(custom)
+)]
 pub struct MatchOperationNameOp<'a> {
     #[slot(operand_handle_ty)]
     pub operand_handle: ValueId,

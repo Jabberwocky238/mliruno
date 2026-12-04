@@ -9,7 +9,10 @@ use super::*;
 /// ```mlir
 /// rocdl.wave.barrier
 /// ```
-#[mlir::op("rocdl.wave.barrier", format = "attr-dict")]
+#[mlir::op(
+    "rocdl.wave.barrier",
+    format = "attr-dict"
+)]
 pub struct WaveBarrierOp<'a> {
 }
 

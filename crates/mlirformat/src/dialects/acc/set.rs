@@ -10,7 +10,47 @@ use super::*;
 /// ```mlir
 /// acc.set device_num(%dev1 : i32)
 /// ```
-#[mlir::op("acc.set", format = "oilist(`default_async` `(` $defaultAsync `:` type($defaultAsync) `)` | `device_num` `(` $deviceNum `:` type($deviceNum) `)` | `if` `(` $ifCond `)` ) attr-dict-with-keyword", traits(AttrSizedOperandSegments), effects(write(op, resource = "CurrentDeviceIdResource")), ods("device_type" = C::DialectCases("acc.device_type", Pick::OneOf(&["none", "star", "default", "host", "multicore", "nvidia", "radeon"]))), types("defaultAsync" = Tp::Or(&[Tp::Int(None, None), Tp::Index]), "deviceNum" = Tp::Or(&[Tp::Int(None, None), Tp::Index]), "ifCond" = Tp::Int(Some(1), Some(Sign::Signless))))]
+#[mlir::op(
+    "acc.set",
+    format = "oilist(`default_async` `(` $defaultAsync `:` type($defaultAsync) `)` | `device_num` `(` $deviceNum `:` type($deviceNum) `)` | `if` `(` $ifCond `)`) attr-dict-with-keyword",
+    traits(AttrSizedOperandSegments),
+    effects(write(
+        op,
+        resource = "CurrentDeviceIdResource"
+    )),
+    ods("device_type" = C::DialectCases(
+        "acc.device_type",
+        Pick::OneOf(&[
+            "none",
+            "star",
+            "default",
+            "host",
+            "multicore",
+            "nvidia",
+            "radeon"
+        ])
+    )),
+    types(
+        "defaultAsync" = Tp::Or(&[
+            Tp::Int(
+                None,
+                None
+            ),
+            Tp::Index
+        ]),
+        "deviceNum" = Tp::Or(&[
+            Tp::Int(
+                None,
+                None
+            ),
+            Tp::Index
+        ]),
+        "ifCond" = Tp::Int(
+            Some(1),
+            Some(Sign::Signless)
+        )
+    )
+)]
 pub struct SetOp<'a> {
     #[slot(default_async_ty, name = "defaultAsync")]
     pub default_async: Vec<ValueId>,

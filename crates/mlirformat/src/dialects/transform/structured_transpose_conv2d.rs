@@ -18,7 +18,11 @@ use super::*;
 ///
 /// Returns a definite failure if target is not isolated from above.
 /// Returns a silenceable failure if the pattern application failed.
-#[mlir::op("transform.structured.transpose_conv2d", format = "$target attr-dict `:` functional-type($target, $transformed)", results(transformed))]
+#[mlir::op(
+    "transform.structured.transpose_conv2d",
+    format = "$target attr-dict `:` functional-type($target, $transformed)",
+    results(transformed)
+)]
 pub struct TransposeConv2DOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

@@ -13,7 +13,56 @@ use super::*;
 ///   ...
 /// }
 /// ```
-#[mlir::op("spirv.InBoundsPtrAccessChain", format = "$base_ptr `[` $element ($indices^)? `]` attr-dict `:` type($base_ptr) `,` type($element) (`,` type($indices)^)? `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("base_ptr" = Tp::Dialect("spirv.ptr"), "element" = Tp::Or(&[Tp::Int(Some(8), None), Tp::Int(Some(16), None), Tp::Int(Some(32), None), Tp::Int(Some(64), None)]), "indices" = Tp::Or(&[Tp::Int(Some(8), None), Tp::Int(Some(16), None), Tp::Int(Some(32), None), Tp::Int(Some(64), None)]), "result" = Tp::Dialect("spirv.ptr")))]
+#[mlir::op(
+    "spirv.InBoundsPtrAccessChain",
+    format = "$base_ptr `[` $element ($indices^)? `]` attr-dict `:` type($base_ptr) `,` type($element) (`,` type($indices)^)? `->` type($result)",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    types(
+        "base_ptr" = Tp::Dialect("spirv.ptr"),
+        "element" = Tp::Or(&[
+            Tp::Int(
+                Some(8),
+                None
+            ),
+            Tp::Int(
+                Some(16),
+                None
+            ),
+            Tp::Int(
+                Some(32),
+                None
+            ),
+            Tp::Int(
+                Some(64),
+                None
+            )
+        ]),
+        "indices" = Tp::Or(&[
+            Tp::Int(
+                Some(8),
+                None
+            ),
+            Tp::Int(
+                Some(16),
+                None
+            ),
+            Tp::Int(
+                Some(32),
+                None
+            ),
+            Tp::Int(
+                Some(64),
+                None
+            )
+        ]),
+        "result" = Tp::Dialect("spirv.ptr")
+    )
+)]
 pub struct InBoundsPtrAccessChainOp<'a> {
     #[slot(base_ptr_ty)]
     pub base_ptr: ValueId,

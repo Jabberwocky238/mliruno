@@ -41,7 +41,37 @@ use super::*;
 /// ```
 ///
 /// These tensor DMA operations were introduced in gfx1250.
-#[mlir::op("amdgpu.make_dma_base", format = "$global `[` $global_indices `]` `,` $lds `[` $lds_indices `]` attr-dict `:` type($global) `,` type($lds) `->` qualified(type($base))", results(base), traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable), effects(), types("global" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), "global_indices" = Tp::Index, "lds" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), "lds_indices" = Tp::Index, "base" = Tp::Dialect("amdgpu.tdm_base")), matches("all of {global, lds} have same element type" = Same(What::Elem, &["global", "lds"])))]
+#[mlir::op(
+    "amdgpu.make_dma_base",
+    format = "$global `[` $global_indices `]` `,` $lds `[` $lds_indices `]` attr-dict `:` type($global) `,` type($lds) `->` qualified(type($base))",
+    results(base),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        AttrSizedOperandSegments,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    types(
+        "global" = Tp::And(&[
+            Tp::MemRef,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "global_indices" = Tp::Index,
+        "lds" = Tp::And(&[
+            Tp::MemRef,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "lds_indices" = Tp::Index,
+        "base" = Tp::Dialect("amdgpu.tdm_base")
+    ),
+    matches("all of {global, lds} have same element type" = Same(
+        What::Elem,
+        &[
+            "global",
+            "lds"
+        ]
+    ))
+)]
 pub struct MakeDmaBaseOp<'a> {
     #[slot(global_ty)]
     pub global: ValueId,

@@ -47,7 +47,85 @@ use super::*;
 /// ```
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#tcgen05-instructions-tcgen05-st)
-#[mlir::op("nvvm.tcgen05.ld", format = "$tmemAddr (`,` $offset^)? (`pack` $pack^)? attr-dict `:` type($res)", results(res), traits(NVVMRequiresSM = [1002, 1012, 1102]), ods("pack" = C::Unit, "shape" = C::DialectCases("nvvm.tcgen05_ldst_shape", Pick::OneOf(&["shape_16x64b", "shape_16x128b", "shape_16x256b", "shape_32x32b", "shape_16x32bx2"]))), kinds(results = [K::Vector]), types("tmemAddr" = Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(6)]), "offset" = Tp::Int(Some(64), Some(Sign::Signless)), "res" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Int(Some(32), Some(Sign::Signless))), Tp::Or(&[Tp::NumElements(Cmp::Eq, 1), Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16), Tp::NumElements(Cmp::Eq, 32), Tp::NumElements(Cmp::Eq, 64), Tp::NumElements(Cmp::Eq, 128)])])))]
+#[mlir::op(
+    "nvvm.tcgen05.ld",
+    format = "$tmemAddr (`,` $offset^)? (`pack` $pack^)? attr-dict `:` type($res)",
+    results(res),
+    traits(NVVMRequiresSM = [
+        1002,
+        1012,
+        1102
+    ]),
+    ods(
+        "pack" = C::Unit,
+        "shape" = C::DialectCases(
+            "nvvm.tcgen05_ldst_shape",
+            Pick::OneOf(&[
+                "shape_16x64b",
+                "shape_16x128b",
+                "shape_16x256b",
+                "shape_32x32b",
+                "shape_16x32bx2"
+            ])
+        )
+    ),
+    kinds(results = [K::Vector]),
+    types(
+        "tmemAddr" = Tp::And(&[
+            Tp::Dialect("llvm.ptr"),
+            Tp::AddressSpace(6)
+        ]),
+        "offset" = Tp::Int(
+            Some(64),
+            Some(Sign::Signless)
+        ),
+        "res" = Tp::And(&[
+            Tp::Vector,
+            Tp::Rank(
+                Cmp::Ge,
+                1
+            ),
+            Tp::Elem(&Tp::Int(
+                Some(32),
+                Some(Sign::Signless)
+            )),
+            Tp::Or(&[
+                Tp::NumElements(
+                    Cmp::Eq,
+                    1
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    2
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    4
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    8
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    16
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    32
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    64
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    128
+                )
+            ])
+        ])
+    )
+)]
 pub struct Tcgen05LdOp<'a> {
     #[slot(tmem_addr_ty, name = "tmemAddr")]
     pub tmem_addr: ValueId,

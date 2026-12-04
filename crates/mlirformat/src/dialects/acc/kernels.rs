@@ -20,7 +20,91 @@ use super::*;
 /// `tile` operands are supported with `device_type` information. They should
 /// only be accessed by the extra provided getters. If modified, the
 /// corresponding `device_type` attributes must be modified as well.
-#[mlir::op("acc.kernels", format = "( `combined` `(` `loop` `)` $combined^)? oilist( `dataOperands` `(` $dataClauseOperands `:` type($dataClauseOperands) `)` | `async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly) | `firstprivate` `(` $firstprivateOperands `:` type($firstprivateOperands) `)` | `num_gangs` `(` custom<NumGangs>($numGangs, type($numGangs), $numGangsDeviceType, $numGangsSegments) `)` | `num_workers` `(` custom<DeviceTypeOperands>($numWorkers, type($numWorkers), $numWorkersDeviceType) `)` | `private` `(` $privateOperands `:` type($privateOperands) `)` | `vector_length` `(` custom<DeviceTypeOperands>($vectorLength, type($vectorLength), $vectorLengthDeviceType) `)` | `wait` `` custom<WaitClause>($waitOperands, type($waitOperands), $waitOperandsDeviceType, $waitOperandsSegments, $hasWaitDevnum, $waitOnly) | `self` `(` $selfCond `)` | `if` `(` $ifCond `)` | `reduction` `(` $reductionOperands `:` type($reductionOperands) `)` ) $region attr-dict-with-keyword", traits(AttrSizedOperandSegments, AutomaticAllocationScope, HasRecursiveMemoryEffects), effects(write(op, resource = "ConstructResource"), read(op, resource = "CurrentDeviceIdResource")), ods("waitOperandsSegments" = C::DenseArray { elem: Elem::Int(32), order: None, min: None }, "numGangsSegments" = C::DenseArray { elem: Elem::Int(32), order: None, min: None }, "selfAttr" = C::Unit, "defaultAttr" = C::DialectCases("acc.defaultvalue", Pick::OneOf(&["present", "none"])), "combined" = C::Unit), types("asyncOperands" = Tp::Or(&[Tp::Int(None, None), Tp::Index]), "waitOperands" = Tp::Or(&[Tp::Int(None, None), Tp::Index]), "numGangs" = Tp::Or(&[Tp::Int(None, None), Tp::Index]), "numWorkers" = Tp::Or(&[Tp::Int(None, None), Tp::Index]), "vectorLength" = Tp::Or(&[Tp::Int(None, None), Tp::Index]), "ifCond" = Tp::Int(Some(1), Some(Sign::Signless)), "selfCond" = Tp::Int(Some(1), Some(Sign::Signless))))]
+#[mlir::op(
+    "acc.kernels",
+    format = "(`combined` `(` `loop` `)` $combined^)? oilist(`dataOperands` `(` $dataClauseOperands `:` type($dataClauseOperands) `)` | `async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly) | `firstprivate` `(` $firstprivateOperands `:` type($firstprivateOperands) `)` | `num_gangs` `(` custom<NumGangs>($numGangs, type($numGangs), $numGangsDeviceType, $numGangsSegments) `)` | `num_workers` `(` custom<DeviceTypeOperands>($numWorkers, type($numWorkers), $numWorkersDeviceType) `)` | `private` `(` $privateOperands `:` type($privateOperands) `)` | `vector_length` `(` custom<DeviceTypeOperands>($vectorLength, type($vectorLength), $vectorLengthDeviceType) `)` | `wait` `` custom<WaitClause>($waitOperands, type($waitOperands), $waitOperandsDeviceType, $waitOperandsSegments, $hasWaitDevnum, $waitOnly) | `self` `(` $selfCond `)` | `if` `(` $ifCond `)` | `reduction` `(` $reductionOperands `:` type($reductionOperands) `)`) $region attr-dict-with-keyword",
+    traits(
+        AttrSizedOperandSegments,
+        AutomaticAllocationScope,
+        HasRecursiveMemoryEffects
+    ),
+    effects(
+        write(
+            op,
+            resource = "ConstructResource"
+        ),
+        read(
+            op,
+            resource = "CurrentDeviceIdResource"
+        )
+    ),
+    ods(
+        "waitOperandsSegments" = C::DenseArray {
+            elem: Elem::Int(32),
+            order: None,
+            min: None
+        },
+        "numGangsSegments" = C::DenseArray {
+            elem: Elem::Int(32),
+            order: None,
+            min: None
+        },
+        "selfAttr" = C::Unit,
+        "defaultAttr" = C::DialectCases(
+            "acc.defaultvalue",
+            Pick::OneOf(&[
+                "present",
+                "none"
+            ])
+        ),
+        "combined" = C::Unit
+    ),
+    types(
+        "asyncOperands" = Tp::Or(&[
+            Tp::Int(
+                None,
+                None
+            ),
+            Tp::Index
+        ]),
+        "waitOperands" = Tp::Or(&[
+            Tp::Int(
+                None,
+                None
+            ),
+            Tp::Index
+        ]),
+        "numGangs" = Tp::Or(&[
+            Tp::Int(
+                None,
+                None
+            ),
+            Tp::Index
+        ]),
+        "numWorkers" = Tp::Or(&[
+            Tp::Int(
+                None,
+                None
+            ),
+            Tp::Index
+        ]),
+        "vectorLength" = Tp::Or(&[
+            Tp::Int(
+                None,
+                None
+            ),
+            Tp::Index
+        ]),
+        "ifCond" = Tp::Int(
+            Some(1),
+            Some(Sign::Signless)
+        ),
+        "selfCond" = Tp::Int(
+            Some(1),
+            Some(Sign::Signless)
+        )
+    )
+)]
 pub struct KernelsOp<'a> {
     #[slot(async_operands_ty, name = "asyncOperands")]
     pub async_operands: Vec<ValueId>,

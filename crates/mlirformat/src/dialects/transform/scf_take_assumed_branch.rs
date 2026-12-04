@@ -19,7 +19,10 @@ use super::*;
 /// The transform only consumes its operand and does not produce any result.
 /// The transform definitely fails if `take_else_branch` is specified and the
 /// `else` region is empty.
-#[mlir::op("transform.scf.take_assumed_branch", format = "$target (`take_else_branch` $take_else_branch^)? attr-dict `:` functional-type($target, )")]
+#[mlir::op(
+    "transform.scf.take_assumed_branch",
+    format = "$target (`take_else_branch` $take_else_branch^)? attr-dict `:` functional-type($target,)"
+)]
 pub struct TakeAssumedBranchOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

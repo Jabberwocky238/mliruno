@@ -10,7 +10,59 @@ use super::*;
 /// %r = rocdl.wmma.f16.16x16x16.f16 %a, %b, %c {opsel = false} :
 ///   (vector<16xf16>, vector<16xf16>, vector<16xf16>) -> vector<16xf16>
 /// ```
-#[mlir::op("rocdl.wmma.bf16.16x16x16.bf16", format = "$a `,` $b `,` $c attr-dict `:` functional-type($a $b $c, $res)", results(res), ods("opsel" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }), types("a" = Tp::Or(&[Tp::Int(None, None), Tp::Elem(&Tp::Int(None, None))]), "b" = Tp::Or(&[Tp::Int(None, None), Tp::Elem(&Tp::Int(None, None))]), "c" = Tp::Or(&[Tp::Int(None, None), Tp::Elem(&Tp::Int(None, None))]), "res" = Tp::Or(&[Tp::Int(None, None), Tp::Elem(&Tp::Int(None, None))])))]
+#[mlir::op(
+    "rocdl.wmma.bf16.16x16x16.bf16",
+    format = "$a `,` $b `,` $c attr-dict `:` functional-type($a $b $c, $res)",
+    results(res),
+    ods("opsel" = C::Int {
+        width: 1,
+        sign: Sign::Signless,
+        min: None,
+        cases: None
+    }),
+    types(
+        "a" = Tp::Or(&[
+            Tp::Int(
+                None,
+                None
+            ),
+            Tp::Elem(&Tp::Int(
+                None,
+                None
+            ))
+        ]),
+        "b" = Tp::Or(&[
+            Tp::Int(
+                None,
+                None
+            ),
+            Tp::Elem(&Tp::Int(
+                None,
+                None
+            ))
+        ]),
+        "c" = Tp::Or(&[
+            Tp::Int(
+                None,
+                None
+            ),
+            Tp::Elem(&Tp::Int(
+                None,
+                None
+            ))
+        ]),
+        "res" = Tp::Or(&[
+            Tp::Int(
+                None,
+                None
+            ),
+            Tp::Elem(&Tp::Int(
+                None,
+                None
+            ))
+        ])
+    )
+)]
 pub struct wmma_bf16_16x16x16_bf16<'a> {
     #[slot(a_ty)]
     pub a: ValueId,

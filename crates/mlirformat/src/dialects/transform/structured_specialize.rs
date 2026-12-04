@@ -14,7 +14,11 @@ use super::*;
 /// handle points to only the subset of successfully produced equivalent specialized
 /// operations, which can be empty or contain the original ops if they were already
 /// in the target form.
-#[mlir::op("transform.structured.specialize", format = "$target attr-dict `:` custom<SemiFunctionType>(type($target), type($transformed), \"false\")", results(transformed))]
+#[mlir::op(
+    "transform.structured.specialize",
+    format = "$target attr-dict `:` custom<SemiFunctionType>(type($target), type($transformed), \"false\")",
+    results(transformed)
+)]
 pub struct SpecializeOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

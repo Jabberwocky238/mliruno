@@ -7,7 +7,35 @@ use crate::Attribute;
 use crate::Type;
 
 /// `spirv.GlobalVariable @var initializer(@init) bind(0, 1) built_in("..") {..} : !spirv.ptr<..>`
-#[mlir::op("spirv.GlobalVariable", custom, ods("type" = C::Type(None), "sym_name" = C::Str, "initializer" = C::FlatSymbolRef, "location" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "binding" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "descriptor_set" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "built_in" = C::Str), verifier)]
+#[mlir::op(
+    "spirv.GlobalVariable",
+    custom,
+    ods(
+        "type" = C::Type(None),
+        "sym_name" = C::Str,
+        "initializer" = C::FlatSymbolRef,
+        "location" = C::Int {
+            width: 32,
+            sign: Sign::Signless,
+            min: None,
+            cases: None
+        },
+        "binding" = C::Int {
+            width: 32,
+            sign: Sign::Signless,
+            min: None,
+            cases: None
+        },
+        "descriptor_set" = C::Int {
+            width: 32,
+            sign: Sign::Signless,
+            min: None,
+            cases: None
+        },
+        "built_in" = C::Str
+    ),
+    verifier
+)]
 pub struct GlobalVariableOp<'a> {
     #[attr(name = "type")]
     pub type_: Attribute<'a>,

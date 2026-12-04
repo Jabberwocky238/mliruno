@@ -1,7 +1,26 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
 
-#[mlir::op("llvm.bitcast", format = "$arg attr-dict `:` type($arg) `to` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("arg" = Tp::Not(&Tp::Or(&[Tp::Dialect("llvm.struct"), Tp::Dialect("llvm.array")])), "res" = Tp::Not(&Tp::Or(&[Tp::Dialect("llvm.struct"), Tp::Dialect("llvm.array")]))))]
+#[mlir::op(
+    "llvm.bitcast",
+    format = "$arg attr-dict `:` type($arg) `to` type($res)",
+    results(res),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    types(
+        "arg" = Tp::Not(&Tp::Or(&[
+            Tp::Dialect("llvm.struct"),
+            Tp::Dialect("llvm.array")
+        ])),
+        "res" = Tp::Not(&Tp::Or(&[
+            Tp::Dialect("llvm.struct"),
+            Tp::Dialect("llvm.array")
+        ]))
+    )
+)]
 pub struct BitcastOp<'a> {
     #[slot(arg_ty)]
     pub arg: ValueId,

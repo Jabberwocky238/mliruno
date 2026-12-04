@@ -5,7 +5,10 @@ use super::*;
 ///
 /// The master construct specifies a structured block that is executed by
 /// the master thread of the team.
-#[mlir::op("omp.master", format = "$region attr-dict")]
+#[mlir::op(
+    "omp.master",
+    format = "$region attr-dict"
+)]
 pub struct MasterOp<'a> {
     pub region: RegionId,
 }

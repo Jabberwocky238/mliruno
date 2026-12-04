@@ -8,7 +8,15 @@ use super::*;
 /// ```mlir
 /// %a = wasmssa.demote %b : f64 to f32
 /// ```
-#[mlir::op("wasmssa.demote", format = "$input `:` type($input) `to` type($result) attr-dict", results(result), types("input" = Tp::Float(FloatKind::F64), "result" = Tp::Float(FloatKind::F32)))]
+#[mlir::op(
+    "wasmssa.demote",
+    format = "$input `:` type($input) `to` type($result) attr-dict",
+    results(result),
+    types(
+        "input" = Tp::Float(FloatKind::F64),
+        "result" = Tp::Float(FloatKind::F32)
+    )
+)]
 pub struct DemoteOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

@@ -4,7 +4,34 @@ use super::*;
 /// `llvm.shufflevector`: Construct a permutation of two vectors.
 ///
 /// Generic form only (directive `custom<ShuffleType>`).
-#[mlir::op("llvm.shufflevector", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("mask" = C::DenseArray { elem: Elem::Int(32), order: None, min: None }), kinds(operands = [K::Vector, K::Vector], results = [K::Vector]), matches("all of {v1, v2} have same type" = Same(What::Type, &["v1", "v2"])))]
+#[mlir::op(
+    "llvm.shufflevector",
+    results(res),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    ods("mask" = C::DenseArray {
+        elem: Elem::Int(32),
+        order: None,
+        min: None
+    }),
+    kinds(
+        operands = [
+            K::Vector,
+            K::Vector
+        ],
+        results = [K::Vector]
+    ),
+    matches("all of {v1, v2} have same type" = Same(
+        What::Type,
+        &[
+            "v1",
+            "v2"
+        ]
+    ))
+)]
 pub struct ShuffleVectorOp<'a> {
     #[slot(v1_ty)]
     pub v1: ValueId,

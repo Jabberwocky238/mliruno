@@ -16,7 +16,10 @@ use super::*;
 /// %new_base = memref.subview %base[%off0,...][1,...][1,...]
 /// memref.load %new_base[%c0,...]
 /// ```
-#[mlir::op("transform.apply_patterns.memref.extract_address_computations", format = "attr-dict")]
+#[mlir::op(
+    "transform.apply_patterns.memref.extract_address_computations",
+    format = "attr-dict"
+)]
 pub struct ApplyExtractAddressComputationsPatternsOp<'a> {
 }
 

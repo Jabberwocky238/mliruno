@@ -28,7 +28,26 @@ use super::*;
 /// attribute, and whether the reduction variable should be passed into the
 /// reduction region by value or by reference in `task_reduction_byref`.
 ///
-#[mlir::op("omp.taskgroup", traits(AttrSizedOperandSegments, AutomaticAllocationScope), ods("task_reduction_byref" = C::DenseArray { elem: Elem::Int(1), order: None, min: None }), types("allocate_vars" = Tp::Not(&Tp::Token), "allocator_vars" = Tp::Not(&Tp::Token), "task_reduction_vars" = Tp::Or(&[Tp::MemRef, Tp::Dialect("llvm.ptr")])))]
+#[mlir::op(
+    "omp.taskgroup",
+    traits(
+        AttrSizedOperandSegments,
+        AutomaticAllocationScope
+    ),
+    ods("task_reduction_byref" = C::DenseArray {
+        elem: Elem::Int(1),
+        order: None,
+        min: None
+    }),
+    types(
+        "allocate_vars" = Tp::Not(&Tp::Token),
+        "allocator_vars" = Tp::Not(&Tp::Token),
+        "task_reduction_vars" = Tp::Or(&[
+            Tp::MemRef,
+            Tp::Dialect("llvm.ptr")
+        ])
+    )
+)]
 pub struct TaskgroupOp<'a> {
     #[slot(allocate_vars_ty)]
     pub allocate_vars: Vec<ValueId>,

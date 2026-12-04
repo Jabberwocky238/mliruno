@@ -9,7 +9,42 @@ use super::*;
 /// Counters can lower to different instructions on different architectires,
 /// including clamping to the some HW supported max value or combining multiple
 /// counters into one.
-#[mlir::op("amdgpu.memory_counter_wait", format = "oilist( `load` `(` $load `)` | `store` `(` $store `)` | `ds` `(` $ds `)` | `exp` `(` $exp `)` | `tensor` `(` $tensor `)` ) attr-dict", ods("load" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "store" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "ds" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "exp" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "tensor" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }))]
+#[mlir::op(
+    "amdgpu.memory_counter_wait",
+    format = "oilist(`load` `(` $load `)` | `store` `(` $store `)` | `ds` `(` $ds `)` | `exp` `(` $exp `)` | `tensor` `(` $tensor `)`) attr-dict",
+    ods(
+        "load" = C::Int {
+            width: 32,
+            sign: Sign::Signless,
+            min: None,
+            cases: None
+        },
+        "store" = C::Int {
+            width: 32,
+            sign: Sign::Signless,
+            min: None,
+            cases: None
+        },
+        "ds" = C::Int {
+            width: 32,
+            sign: Sign::Signless,
+            min: None,
+            cases: None
+        },
+        "exp" = C::Int {
+            width: 32,
+            sign: Sign::Signless,
+            min: None,
+            cases: None
+        },
+        "tensor" = C::Int {
+            width: 32,
+            sign: Sign::Signless,
+            min: None,
+            cases: None
+        }
+    )
+)]
 pub struct MemoryCounterWaitOp<'a> {
     #[attr(int = "i32")]
     pub load: Option<Attribute<'a>>,

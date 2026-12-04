@@ -17,7 +17,62 @@ use super::*;
 ///        {signA = true, signB = false, clamp = true} :
 ///      (i32, i32, i32) -> i32
 /// ```
-#[mlir::op("rocdl.sudot4", format = "$a `,` $b `,` $c attr-dict `:` functional-type($a $b $c, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("signA" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }, "signB" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }, "clamp" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Integer, K::Integer, K::Integer], results = [K::Integer]), types("a" = Tp::Int(Some(32), Some(Sign::Signless)), "b" = Tp::Int(Some(32), Some(Sign::Signless)), "c" = Tp::Int(Some(32), Some(Sign::Signless)), "res" = Tp::Int(Some(32), Some(Sign::Signless))))]
+#[mlir::op(
+    "rocdl.sudot4",
+    format = "$a `,` $b `,` $c attr-dict `:` functional-type($a $b $c, $res)",
+    results(res),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    ods(
+        "signA" = C::Int {
+            width: 1,
+            sign: Sign::Signless,
+            min: None,
+            cases: None
+        },
+        "signB" = C::Int {
+            width: 1,
+            sign: Sign::Signless,
+            min: None,
+            cases: None
+        },
+        "clamp" = C::Int {
+            width: 1,
+            sign: Sign::Signless,
+            min: None,
+            cases: None
+        }
+    ),
+    kinds(
+        operands = [
+            K::Integer,
+            K::Integer,
+            K::Integer
+        ],
+        results = [K::Integer]
+    ),
+    types(
+        "a" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        ),
+        "b" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        ),
+        "c" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        ),
+        "res" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        )
+    )
+)]
 pub struct sudot4<'a> {
     #[slot(a_ty)]
     pub a: ValueId,

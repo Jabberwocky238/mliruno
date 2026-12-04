@@ -19,7 +19,51 @@ use super::*;
 /// as the type of the scale-factor currently.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#data-movement-and-conversion-instructions-cvt)
-#[mlir::op("nvvm.convert.bf16x2.to.s2f6x2", format = "$src (`,` $scaleFactor^)? attr-dict `:` type($src) `->` type($dst)", results(dst), ods("relu" = C::Bool), types("src" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Float(FloatKind::BF16)), Tp::NumElements(Cmp::Eq, 2)]), "scaleFactor" = Tp::Int(Some(16), Some(Sign::Signless)), "dst" = Tp::Or(&[Tp::Int(Some(16), Some(Sign::Signless)), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Int(Some(8), Some(Sign::Signless))), Tp::NumElements(Cmp::Eq, 2)])])))]
+#[mlir::op(
+    "nvvm.convert.bf16x2.to.s2f6x2",
+    format = "$src (`,` $scaleFactor^)? attr-dict `:` type($src) `->` type($dst)",
+    results(dst),
+    ods("relu" = C::Bool),
+    types(
+        "src" = Tp::And(&[
+            Tp::Vector,
+            Tp::Rank(
+                Cmp::Ge,
+                1
+            ),
+            Tp::Elem(&Tp::Float(FloatKind::BF16)),
+            Tp::NumElements(
+                Cmp::Eq,
+                2
+            )
+        ]),
+        "scaleFactor" = Tp::Int(
+            Some(16),
+            Some(Sign::Signless)
+        ),
+        "dst" = Tp::Or(&[
+            Tp::Int(
+                Some(16),
+                Some(Sign::Signless)
+            ),
+            Tp::And(&[
+                Tp::Vector,
+                Tp::Rank(
+                    Cmp::Ge,
+                    1
+                ),
+                Tp::Elem(&Tp::Int(
+                    Some(8),
+                    Some(Sign::Signless)
+                )),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    2
+                )
+            ])
+        ])
+    )
+)]
 pub struct ConvertBF16x2ToS2F6x2Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,

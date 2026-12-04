@@ -20,7 +20,11 @@ use super::*;
 /// ```
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("affine.dma_wait", traits(MemRefsNormalizable), effects(custom))]
+#[mlir::op(
+    "affine.dma_wait",
+    traits(MemRefsNormalizable),
+    effects(custom)
+)]
 pub struct AffineDmaWaitOp<'a> {
     #[slot(operand_ty)]
     pub operand: Vec<ValueId>,

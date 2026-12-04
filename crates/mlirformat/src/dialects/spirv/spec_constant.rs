@@ -4,7 +4,11 @@ use crate::Registry;
 use mlircontext::OperationState;
 
 /// `spirv.SpecConstant @sym spec_id(1) = 42 : i32`
-#[mlir::op("spirv.SpecConstant", custom, ods("sym_name" = C::Str))]
+#[mlir::op(
+    "spirv.SpecConstant",
+    custom,
+    ods("sym_name" = C::Str)
+)]
 pub struct SpecConstantOp<'a> {
     pub sym_name: Attribute<'a>,
     pub default_value: Attribute<'a>,

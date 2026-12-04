@@ -309,7 +309,11 @@ fn print_no_terminator(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fm
 }
 
 /// `test.region_if %a, %b: t, u -> (r) then {..} else {..} join {..}`
-#[mlir::op("test.region_if", custom, results(results))]
+#[mlir::op(
+    "test.region_if",
+    custom,
+    results(results)
+)]
 pub struct RegionIfOp<'a> {
     #[slot(operand_ty)]
     pub operand: Vec<ValueId>,

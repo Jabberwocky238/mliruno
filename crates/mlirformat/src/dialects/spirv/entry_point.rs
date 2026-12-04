@@ -4,7 +4,33 @@ use crate::Registry;
 use mlircontext::OperationState;
 
 /// `spirv.EntryPoint "GLCompute" @fn, @var1, @var2`
-#[mlir::op("spirv.EntryPoint", custom, ods("execution_model" = C::DialectCases("spirv.execution_model", Pick::OneOf(&["Vertex", "TessellationControl", "TessellationEvaluation", "Geometry", "Fragment", "GLCompute", "Kernel", "RayGenerationKHR", "IntersectionKHR", "AnyHitKHR", "ClosestHitKHR", "MissKHR", "CallableKHR", "TaskEXT", "MeshEXT"])), "fn" = C::FlatSymbolRef))]
+#[mlir::op(
+    "spirv.EntryPoint",
+    custom,
+    ods(
+        "execution_model" = C::DialectCases(
+            "spirv.execution_model",
+            Pick::OneOf(&[
+                "Vertex",
+                "TessellationControl",
+                "TessellationEvaluation",
+                "Geometry",
+                "Fragment",
+                "GLCompute",
+                "Kernel",
+                "RayGenerationKHR",
+                "IntersectionKHR",
+                "AnyHitKHR",
+                "ClosestHitKHR",
+                "MissKHR",
+                "CallableKHR",
+                "TaskEXT",
+                "MeshEXT"
+            ])
+        ),
+        "fn" = C::FlatSymbolRef
+    )
+)]
 pub struct EntryPointOp<'a> {
     #[attr(dialect = "spirv.execution_model")]
     pub execution_model: Attribute<'a>,

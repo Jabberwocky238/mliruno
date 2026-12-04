@@ -23,7 +23,23 @@ use super::*;
 /// the core update operation is directly translated like regular operations by
 /// the host dialect. The front-end must handle semantic checks for allowed
 /// operations.
-#[mlir::op("acc.atomic.update", format = "oilist( `if` `(` $ifCond `)` ) $x `:` type($x) $region attr-dict", traits(HasRecursiveMemoryEffects, SingleBlock, SingleBlockImplicitTerminator = YieldOp), effects(read(operand = 0), write(operand = 0)), types("ifCond" = Tp::Int(Some(1), Some(Sign::Signless))))]
+#[mlir::op(
+    "acc.atomic.update",
+    format = "oilist(`if` `(` $ifCond `)`) $x `:` type($x) $region attr-dict",
+    traits(
+        HasRecursiveMemoryEffects,
+        SingleBlock,
+        SingleBlockImplicitTerminator = YieldOp
+    ),
+    effects(
+        read(operand = 0),
+        write(operand = 0)
+    ),
+    types("ifCond" = Tp::Int(
+        Some(1),
+        Some(Sign::Signless)
+    ))
+)]
 pub struct AtomicUpdateOp<'a> {
     #[slot(x_ty)]
     pub x: ValueId,

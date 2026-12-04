@@ -42,7 +42,29 @@ use crate::ShapedKind;
 /// (see [vector.transfer_read](../Vector/#vectortransfer_read-mlirvectortransferreadop)).
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("affine.vector_load", results(result), traits(MemRefsNormalizable), effects(read(operand = 0)), kinds(results = [K::Vector]), types("memref" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), "indices" = Tp::Index, "result" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Not(&Tp::Token))])), verifier)]
+#[mlir::op(
+    "affine.vector_load",
+    results(result),
+    traits(MemRefsNormalizable),
+    effects(read(operand = 0)),
+    kinds(results = [K::Vector]),
+    types(
+        "memref" = Tp::And(&[
+            Tp::MemRef,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "indices" = Tp::Index,
+        "result" = Tp::And(&[
+            Tp::Vector,
+            Tp::Rank(
+                Cmp::Ge,
+                1
+            ),
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ])
+    ),
+    verifier
+)]
 pub struct AffineVectorLoadOp<'a> {
     #[slot(memref_ty)]
     pub memref: ValueId,

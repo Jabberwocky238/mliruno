@@ -30,7 +30,14 @@ impl Interface for dyn Named<'static> {
 }
 
 /// A branch of the test's, offering two interfaces through `interfaces(..)`
-#[mlir::op("itest.br", format = "$dest (`(` $dest_operands^ `:` type($dest_operands) `)`)? attr-dict", interfaces(BranchOpInterface<Test>, Named))]
+#[mlir::op(
+    "itest.br",
+    format = "$dest (`(` $dest_operands^ `:` type($dest_operands) `)`)? attr-dict",
+    interfaces(
+        BranchOpInterface<Test>,
+        Named
+    )
+)]
 pub struct Br<'a> {
     #[successor]
     pub dest: BlockId,
@@ -64,7 +71,11 @@ impl<'a> Named<'a> for Br<'a> {
 }
 
 /// An op whose file writes its `impl OpInterface` by hand
-#[mlir::op("itest.nop", format = "attr-dict", interfaces(hand))]
+#[mlir::op(
+    "itest.nop",
+    format = "attr-dict",
+    interfaces(hand)
+)]
 pub struct Nop<'a> {}
 
 impl<'a> OpInterface<'a> for Nop<'a> {
@@ -80,7 +91,10 @@ impl<'a> Named<'a> for Nop<'a> {
 }
 
 /// An op of no interface: `as_interface` is the default
-#[mlir::op("itest.plain", format = "attr-dict")]
+#[mlir::op(
+    "itest.plain",
+    format = "attr-dict"
+)]
 pub struct Plain<'a> {}
 
 #[test]

@@ -49,7 +49,21 @@ use super::*;
 ///     linalg.yield %result : f64
 /// } -> tensor<?x?xf64, #CSR>
 /// ```
-#[mlir::op("sparse_tensor.select", format = "$x attr-dict `:` type($x) $region", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects(), types("x" = Tp::Not(&Tp::Token), "output" = Tp::Not(&Tp::Token)))]
+#[mlir::op(
+    "sparse_tensor.select",
+    format = "$x attr-dict `:` type($x) $region",
+    results(output),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        SameOperandsAndResultType
+    ),
+    effects(),
+    types(
+        "x" = Tp::Not(&Tp::Token),
+        "output" = Tp::Not(&Tp::Token)
+    )
+)]
 pub struct SelectOp<'a> {
     #[slot(output)]
     pub x: ValueId,

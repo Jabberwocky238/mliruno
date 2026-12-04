@@ -9,7 +9,11 @@ use super::*;
 /// which corespond to the block arguments of the surrounding `omp.sections`
 /// operation. This is done to reflect situations where these block arguments
 /// represent variables private to each section.
-#[mlir::op("omp.section", format = "$region attr-dict", traits(HasParent = [SectionsOp]))]
+#[mlir::op(
+    "omp.section",
+    format = "$region attr-dict",
+    traits(HasParent = [SectionsOp])
+)]
 pub struct SectionOp<'a> {
     pub region: RegionId,
 }

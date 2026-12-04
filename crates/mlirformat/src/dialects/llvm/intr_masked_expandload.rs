@@ -3,7 +3,22 @@ use super::*;
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.masked.expandload", results(res), kinds(operands = [K::Any, K::Vector, K::Vector]), types("ptr" = Tp::Dialect("llvm.ptr"), "mask" = Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless)))))]
+#[mlir::op(
+    "llvm.intr.masked.expandload",
+    results(res),
+    kinds(operands = [
+        K::Any,
+        K::Vector,
+        K::Vector
+    ]),
+    types(
+        "ptr" = Tp::Dialect("llvm.ptr"),
+        "mask" = Tp::Elem(&Tp::Int(
+            Some(1),
+            Some(Sign::Signless)
+        ))
+    )
+)]
 pub struct masked_expandload<'a> {
     #[slot(ptr_ty)]
     pub ptr: ValueId,

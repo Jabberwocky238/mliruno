@@ -4,7 +4,22 @@ use crate::Registry;
 use mlircontext::OperationState;
 
 #[doc = "`linalg.mul`（OpDSL）。"]
-#[mlir::op("linalg.mul", custom, results(result_tensors), types("inputs" = Tp::Not(&Tp::Token), "outputs" = Tp::And(&[Tp::Shaped, Tp::Elem(&Tp::Not(&Tp::Token))]), "result_tensors" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))])))]
+#[mlir::op(
+    "linalg.mul",
+    custom,
+    results(result_tensors),
+    types(
+        "inputs" = Tp::Not(&Tp::Token),
+        "outputs" = Tp::And(&[
+            Tp::Shaped,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "result_tensors" = Tp::And(&[
+            Tp::RankedTensor,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ])
+    )
+)]
 pub struct Mul<'a> {
     #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,

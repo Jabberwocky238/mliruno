@@ -332,7 +332,7 @@ pub use r#yield::*;
         crate::dialects::linalg::Sub<'a>,
         crate::dialects::linalg::Tanh<'a>,
         crate::dialects::linalg::Transpose<'a>,
-        crate::dialects::linalg::Vecmat<'a>,
+        crate::dialects::linalg::Vecmat<'a>
     ]
 )]
 pub enum LinalgDialect<'a> {}

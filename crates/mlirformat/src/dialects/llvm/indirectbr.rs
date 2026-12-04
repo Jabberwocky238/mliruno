@@ -30,7 +30,25 @@ use super::*;
 /// ^tail(%r1 : i32, %r2 : i32):
 ///   ...
 /// ```
-#[mlir::op("llvm.indirectbr", format = "$addr `:` type($addr) `,` custom<IndirectBrOpSucessors>(ref(type($addr)), $successors, $succOperands, type($succOperands)) attr-dict", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator), effects(), ods("indbr_operand_segments" = C::DenseArray { elem: Elem::Int(32), order: None, min: None }), types("addr" = Tp::Dialect("llvm.ptr"), "succOperands" = Tp::Not(&Tp::Token)))]
+#[mlir::op(
+    "llvm.indirectbr",
+    format = "$addr `:` type($addr) `,` custom<IndirectBrOpSucessors>(ref(type($addr)), $successors, $succOperands, type($succOperands)) attr-dict",
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        IsTerminator
+    ),
+    effects(),
+    ods("indbr_operand_segments" = C::DenseArray {
+        elem: Elem::Int(32),
+        order: None,
+        min: None
+    }),
+    types(
+        "addr" = Tp::Dialect("llvm.ptr"),
+        "succOperands" = Tp::Not(&Tp::Token)
+    )
+)]
 pub struct IndirectBrOp<'a> {
     #[slot(addr_ty)]
     pub addr: ValueId,

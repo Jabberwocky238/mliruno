@@ -23,7 +23,21 @@ use super::*;
 /// ```
 ///
 /// This operation is only available on gfx1250+.
-#[mlir::op("amdgpu.ds_async_barrier_arrive", format = "$base `[` $indices `]` attr-dict `:` type($base)", effects(read(operand = 0), write(operand = 0)), types("base" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Dialect("amdgpu.ds_barrier_state"))]), "indices" = Tp::Index))]
+#[mlir::op(
+    "amdgpu.ds_async_barrier_arrive",
+    format = "$base `[` $indices `]` attr-dict `:` type($base)",
+    effects(
+        read(operand = 0),
+        write(operand = 0)
+    ),
+    types(
+        "base" = Tp::And(&[
+            Tp::MemRef,
+            Tp::Elem(&Tp::Dialect("amdgpu.ds_barrier_state"))
+        ]),
+        "indices" = Tp::Index
+    )
+)]
 pub struct DsAsyncBarrierArriveOp<'a> {
     #[slot(base_ty)]
     pub base: ValueId,

@@ -33,7 +33,62 @@ use super::*;
 /// %values, %filled, %added, %count = sparse_tensor.expand %tensor
 ///   : tensor<4x4xf64, #CSR> to memref<?xf64>, memref<?xi1>, memref<?xindex>
 /// ```
-#[mlir::op("sparse_tensor.expand", format = "$tensor attr-dict `:` type($tensor) `to` type($values) `,` type($filled) `,` type($added)", results(values, filled, added, count), kinds(operands = [K::Tensor], results = [K::Any, K::MemRef, K::MemRef, K::Index]), types("tensor" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))]), "values" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token)), Tp::HasRank, Tp::Rank(Cmp::Eq, 1)]), "filled" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless))), Tp::HasRank, Tp::Rank(Cmp::Eq, 1)]), "added" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Index), Tp::HasRank, Tp::Rank(Cmp::Eq, 1)]), "count" = Tp::Index))]
+#[mlir::op(
+    "sparse_tensor.expand",
+    format = "$tensor attr-dict `:` type($tensor) `to` type($values) `,` type($filled) `,` type($added)",
+    results(
+        values,
+        filled,
+        added,
+        count
+    ),
+    kinds(
+        operands = [K::Tensor],
+        results = [
+            K::Any,
+            K::MemRef,
+            K::MemRef,
+            K::Index
+        ]
+    ),
+    types(
+        "tensor" = Tp::And(&[
+            Tp::RankedTensor,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "values" = Tp::And(&[
+            Tp::MemRef,
+            Tp::Elem(&Tp::Not(&Tp::Token)),
+            Tp::HasRank,
+            Tp::Rank(
+                Cmp::Eq,
+                1
+            )
+        ]),
+        "filled" = Tp::And(&[
+            Tp::MemRef,
+            Tp::Elem(&Tp::Int(
+                Some(1),
+                Some(Sign::Signless)
+            )),
+            Tp::HasRank,
+            Tp::Rank(
+                Cmp::Eq,
+                1
+            )
+        ]),
+        "added" = Tp::And(&[
+            Tp::MemRef,
+            Tp::Elem(&Tp::Index),
+            Tp::HasRank,
+            Tp::Rank(
+                Cmp::Eq,
+                1
+            )
+        ]),
+        "count" = Tp::Index
+    )
+)]
 pub struct ExpandOp<'a> {
     #[slot(tensor_ty)]
     pub tensor: ValueId,

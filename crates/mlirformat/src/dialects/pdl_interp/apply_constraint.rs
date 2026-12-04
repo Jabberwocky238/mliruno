@@ -20,7 +20,16 @@ use super::*;
 /// // `op`.
 /// pdl_interp.apply_constraint "myConstraint"(%input, %attr, %op : !pdl.value, !pdl.attribute, !pdl.operation) -> ^matchDest, ^failureDest
 /// ```
-#[mlir::op("pdl_interp.apply_constraint", format = "$name `(` $args `:` type($args) `)` (`:` type($results)^)? attr-dict `->` $trueDest `,` $falseDest", results(results), traits(IsTerminator), ods("name" = C::Str, "isNegated" = C::Bool))]
+#[mlir::op(
+    "pdl_interp.apply_constraint",
+    format = "$name `(` $args `:` type($args) `)` (`:` type($results)^)? attr-dict `->` $trueDest `,` $falseDest",
+    results(results),
+    traits(IsTerminator),
+    ods(
+        "name" = C::Str,
+        "isNegated" = C::Bool
+    )
+)]
 pub struct ApplyConstraintOp<'a> {
     #[slot(args_ty)]
     pub args: Vec<ValueId>,

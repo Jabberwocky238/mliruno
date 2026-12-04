@@ -72,7 +72,186 @@ use super::*;
 ///   %result = xegpu.load_nd %tdesc[0, 0, 0] <{l1_hint = #xegpu.cache_hint<cached>}>
 ///     : !xegpu.tensor_desc<4x8x16xf16> -> vector<4x8x16xf16>
 /// ```
-#[mlir::op("xegpu.load_nd", format = "$TensorDesc `` custom<DynamicIndexList>($offsets, $const_offsets) prop-dict attr-dict `:` qualified(type($TensorDesc)) `->` type($value)", results(value), effects(read(op)), ods("const_offsets" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }, "packed" = C::Unit, "transpose" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }, "l1_hint" = C::DialectCases("xegpu.cache_hint", Pick::OneOf(&["cached", "uncached", "streaming", "read_invalidate", "write_back", "write_through"])), "l2_hint" = C::DialectCases("xegpu.cache_hint", Pick::OneOf(&["cached", "uncached", "streaming", "read_invalidate", "write_back", "write_through"])), "l3_hint" = C::DialectCases("xegpu.cache_hint", Pick::OneOf(&["cached", "uncached", "streaming", "read_invalidate", "write_back", "write_through"]))), kinds(results = [K::Vector]), types("TensorDesc" = Tp::Dialect("xegpu.tensor_desc"), "offsets" = Tp::Index, "value" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Or(&[Tp::Int(Some(1), Some(Sign::Signless)), Tp::Int(Some(4), Some(Sign::Signless)), Tp::Int(Some(8), Some(Sign::Signless)), Tp::Int(Some(16), Some(Sign::Signless)), Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless)), Tp::Int(Some(1), Some(Sign::Signed)), Tp::Int(Some(8), Some(Sign::Signed)), Tp::Int(Some(16), Some(Sign::Signed)), Tp::Int(Some(32), Some(Sign::Signed)), Tp::Int(Some(64), Some(Sign::Signed)), Tp::Int(Some(1), Some(Sign::Unsigned)), Tp::Int(Some(8), Some(Sign::Unsigned)), Tp::Int(Some(16), Some(Sign::Unsigned)), Tp::Int(Some(32), Some(Sign::Unsigned)), Tp::Int(Some(64), Some(Sign::Unsigned)), Tp::Float(FloatKind::F4E2M1FN), Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F8E5M2), Tp::Float(FloatKind::F8E8M0FNU), Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64), Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::TF32)])), Tp::Or(&[Tp::Rank(Cmp::Eq, 1), Tp::Rank(Cmp::Eq, 2), Tp::Rank(Cmp::Eq, 3), Tp::Rank(Cmp::Eq, 4), Tp::Rank(Cmp::Eq, 5), Tp::Rank(Cmp::Eq, 6), Tp::Rank(Cmp::Eq, 7), Tp::Rank(Cmp::Eq, 8)])])), matches("all of {value, TensorDesc} have same element type" = Same(What::Elem, &["value", "TensorDesc"])))]
+#[mlir::op(
+    "xegpu.load_nd",
+    format = "$TensorDesc `` custom<DynamicIndexList>($offsets, $const_offsets) prop-dict attr-dict `:` qualified(type($TensorDesc)) `->` type($value)",
+    results(value),
+    effects(read(op)),
+    ods(
+        "const_offsets" = C::DenseArray {
+            elem: Elem::Int(64),
+            order: None,
+            min: None
+        },
+        "packed" = C::Unit,
+        "transpose" = C::DenseArray {
+            elem: Elem::Int(64),
+            order: None,
+            min: None
+        },
+        "l1_hint" = C::DialectCases(
+            "xegpu.cache_hint",
+            Pick::OneOf(&[
+                "cached",
+                "uncached",
+                "streaming",
+                "read_invalidate",
+                "write_back",
+                "write_through"
+            ])
+        ),
+        "l2_hint" = C::DialectCases(
+            "xegpu.cache_hint",
+            Pick::OneOf(&[
+                "cached",
+                "uncached",
+                "streaming",
+                "read_invalidate",
+                "write_back",
+                "write_through"
+            ])
+        ),
+        "l3_hint" = C::DialectCases(
+            "xegpu.cache_hint",
+            Pick::OneOf(&[
+                "cached",
+                "uncached",
+                "streaming",
+                "read_invalidate",
+                "write_back",
+                "write_through"
+            ])
+        )
+    ),
+    kinds(results = [K::Vector]),
+    types(
+        "TensorDesc" = Tp::Dialect("xegpu.tensor_desc"),
+        "offsets" = Tp::Index,
+        "value" = Tp::And(&[
+            Tp::Vector,
+            Tp::Rank(
+                Cmp::Ge,
+                1
+            ),
+            Tp::Elem(&Tp::Or(&[
+                Tp::Int(
+                    Some(1),
+                    Some(Sign::Signless)
+                ),
+                Tp::Int(
+                    Some(4),
+                    Some(Sign::Signless)
+                ),
+                Tp::Int(
+                    Some(8),
+                    Some(Sign::Signless)
+                ),
+                Tp::Int(
+                    Some(16),
+                    Some(Sign::Signless)
+                ),
+                Tp::Int(
+                    Some(32),
+                    Some(Sign::Signless)
+                ),
+                Tp::Int(
+                    Some(64),
+                    Some(Sign::Signless)
+                ),
+                Tp::Int(
+                    Some(1),
+                    Some(Sign::Signed)
+                ),
+                Tp::Int(
+                    Some(8),
+                    Some(Sign::Signed)
+                ),
+                Tp::Int(
+                    Some(16),
+                    Some(Sign::Signed)
+                ),
+                Tp::Int(
+                    Some(32),
+                    Some(Sign::Signed)
+                ),
+                Tp::Int(
+                    Some(64),
+                    Some(Sign::Signed)
+                ),
+                Tp::Int(
+                    Some(1),
+                    Some(Sign::Unsigned)
+                ),
+                Tp::Int(
+                    Some(8),
+                    Some(Sign::Unsigned)
+                ),
+                Tp::Int(
+                    Some(16),
+                    Some(Sign::Unsigned)
+                ),
+                Tp::Int(
+                    Some(32),
+                    Some(Sign::Unsigned)
+                ),
+                Tp::Int(
+                    Some(64),
+                    Some(Sign::Unsigned)
+                ),
+                Tp::Float(FloatKind::F4E2M1FN),
+                Tp::Float(FloatKind::F8E4M3FN),
+                Tp::Float(FloatKind::F8E5M2),
+                Tp::Float(FloatKind::F8E8M0FNU),
+                Tp::Float(FloatKind::F16),
+                Tp::Float(FloatKind::F32),
+                Tp::Float(FloatKind::F64),
+                Tp::Float(FloatKind::BF16),
+                Tp::Float(FloatKind::TF32)
+            ])),
+            Tp::Or(&[
+                Tp::Rank(
+                    Cmp::Eq,
+                    1
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    2
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    3
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    4
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    5
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    6
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    7
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    8
+                )
+            ])
+        ])
+    ),
+    matches("all of {value, TensorDesc} have same element type" = Same(
+        What::Elem,
+        &[
+            "value",
+            "TensorDesc"
+        ]
+    ))
+)]
 pub struct LoadNdOp<'a> {
     #[slot(tensor_desc_ty, name = "TensorDesc")]
     pub tensor_desc: ValueId,

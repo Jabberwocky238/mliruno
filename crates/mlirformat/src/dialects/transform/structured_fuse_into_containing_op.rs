@@ -40,7 +40,14 @@ use super::*;
 /// These are only used to hint alignment or equality between the pack/unpack
 /// operations inner tile sizes, and the loop tile sizes. No other operation
 /// needs them.
-#[mlir::op("transform.structured.fuse_into_containing_op", format = "$producer_op `into` $containing_op (`inner_tile_alignments` `=` custom<InnerTileAlignmentArray>($inner_tile_alignments)^)? attr-dict `:` functional-type($producer_op $containing_op, $fused_op $new_containing_op)", results(fused_op, new_containing_op))]
+#[mlir::op(
+    "transform.structured.fuse_into_containing_op",
+    format = "$producer_op `into` $containing_op (`inner_tile_alignments` `=` custom<InnerTileAlignmentArray>($inner_tile_alignments)^)? attr-dict `:` functional-type($producer_op $containing_op, $fused_op $new_containing_op)",
+    results(
+        fused_op,
+        new_containing_op
+    )
+)]
 pub struct FuseIntoContainingOp<'a> {
     #[slot(producer_op_ty)]
     pub producer_op: ValueId,

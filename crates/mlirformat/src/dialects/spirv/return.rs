@@ -11,7 +11,18 @@ use super::_verify::Spirv as Rules;
 /// ```mlir
 /// spirv.Return
 /// ```
-#[mlir::op("spirv.Return", format = "attr-dict", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator, ReturnLike), effects(), verifier)]
+#[mlir::op(
+    "spirv.Return",
+    format = "attr-dict",
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        IsTerminator,
+        ReturnLike
+    ),
+    effects(),
+    verifier
+)]
 pub struct ReturnOp<'a> {
 }
 

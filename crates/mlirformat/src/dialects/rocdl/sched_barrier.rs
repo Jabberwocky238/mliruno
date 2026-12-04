@@ -16,7 +16,11 @@ use super::*;
 /// // Allow VALU and all VMEM instructions to cross.
 /// rocdl.sched.barrier valu|all_vmem
 /// ```
-#[mlir::op("rocdl.sched.barrier", format = "$mask attr-dict", ods("mask" = C::Dialect("rocdl.sched_group_mask")))]
+#[mlir::op(
+    "rocdl.sched.barrier",
+    format = "$mask attr-dict",
+    ods("mask" = C::Dialect("rocdl.sched_group_mask"))
+)]
 pub struct SchedBarrier<'a> {
     #[attr(dialect = "rocdl<sched_group_mask")]
     pub mask: Attribute<'a>,

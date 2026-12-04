@@ -4,7 +4,14 @@ use super::*;
     "cf.cond_br",
     format = "$condition (`weights` `(` $branch_weights^ `)`)? `,` $trueDest (`(` $trueDestOperands^ `:` type($trueDestOperands) `)`)? `,` $falseDest (`(` $falseDestOperands^ `:` type($falseDestOperands) `)`)? attr-dict",
     traits(IsTerminator),
-    types("condition" = Tp::Int(Some(1), Some(Sign::Signless)), "trueDestOperands" = Tp::Not(&Tp::Token), "falseDestOperands" = Tp::Not(&Tp::Token))
+    types(
+        "condition" = Tp::Int(
+            Some(1),
+            Some(Sign::Signless)
+        ),
+        "trueDestOperands" = Tp::Not(&Tp::Token),
+        "falseDestOperands" = Tp::Not(&Tp::Token)
+    )
 )]
 pub struct CondBr<'a> {
     #[slot(condition_ty)]

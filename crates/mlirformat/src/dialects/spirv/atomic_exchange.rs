@@ -26,7 +26,83 @@ use super::*;
 /// %0 = spirv.AtomicExchange <Workgroup> <Acquire> %pointer, %value,
 ///                         : !spirv.ptr<i32, WorkGroup>
 /// ```
-#[mlir::op("spirv.AtomicExchange", format = "$memory_scope $semantics $pointer `,` $value attr-dict `:` type($pointer)", results(result), ods("memory_scope" = C::DialectCases("spirv.scope", Pick::OneOf(&["CrossDevice", "Device", "Workgroup", "Subgroup", "Invocation", "QueueFamily", "ShaderCallKHR"])), "semantics" = C::Dialect("spirv.memory_semantics")), types("pointer" = Tp::Dialect("spirv.ptr"), "value" = Tp::Or(&[Tp::Int(Some(8), None), Tp::Int(Some(16), None), Tp::Int(Some(32), None), Tp::Int(Some(64), None), Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)]), "result" = Tp::Or(&[Tp::Int(Some(8), None), Tp::Int(Some(16), None), Tp::Int(Some(32), None), Tp::Int(Some(64), None), Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), matches("`value` type matches pointee type of `pointer`" = With("pointer", "value", Xf::SpirvPointee), "`result` type matches pointee type of `pointer`" = With("pointer", "result", Xf::SpirvPointee)))]
+#[mlir::op(
+    "spirv.AtomicExchange",
+    format = "$memory_scope $semantics $pointer `,` $value attr-dict `:` type($pointer)",
+    results(result),
+    ods(
+        "memory_scope" = C::DialectCases(
+            "spirv.scope",
+            Pick::OneOf(&[
+                "CrossDevice",
+                "Device",
+                "Workgroup",
+                "Subgroup",
+                "Invocation",
+                "QueueFamily",
+                "ShaderCallKHR"
+            ])
+        ),
+        "semantics" = C::Dialect("spirv.memory_semantics")
+    ),
+    types(
+        "pointer" = Tp::Dialect("spirv.ptr"),
+        "value" = Tp::Or(&[
+            Tp::Int(
+                Some(8),
+                None
+            ),
+            Tp::Int(
+                Some(16),
+                None
+            ),
+            Tp::Int(
+                Some(32),
+                None
+            ),
+            Tp::Int(
+                Some(64),
+                None
+            ),
+            Tp::Float(FloatKind::F16),
+            Tp::Float(FloatKind::F32),
+            Tp::Float(FloatKind::F64)
+        ]),
+        "result" = Tp::Or(&[
+            Tp::Int(
+                Some(8),
+                None
+            ),
+            Tp::Int(
+                Some(16),
+                None
+            ),
+            Tp::Int(
+                Some(32),
+                None
+            ),
+            Tp::Int(
+                Some(64),
+                None
+            ),
+            Tp::Float(FloatKind::F16),
+            Tp::Float(FloatKind::F32),
+            Tp::Float(FloatKind::F64)
+        ])
+    ),
+    matches(
+        "`value` type matches pointee type of `pointer`" = With(
+            "pointer",
+            "value",
+            Xf::SpirvPointee
+        ),
+        "`result` type matches pointee type of `pointer`" = With(
+            "pointer",
+            "result",
+            Xf::SpirvPointee
+        )
+    )
+)]
 pub struct AtomicExchangeOp<'a> {
     #[slot(pointer_ty)]
     pub pointer: ValueId,

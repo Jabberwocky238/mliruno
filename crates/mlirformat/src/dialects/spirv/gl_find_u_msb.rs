@@ -12,7 +12,107 @@ use super::*;
 /// computed per component.
 ///
 /// This instruction is currently limited to 32-bit width components.
-#[mlir::op("spirv.GL.FindUMsb", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects(), types("operand" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1), Tp::FixedVector, Tp::Elem(&Tp::Int(Some(32), Some(Sign::Signless))), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])])]), "result" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1), Tp::FixedVector, Tp::Elem(&Tp::Int(Some(32), Some(Sign::Signless))), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])])])))]
+#[mlir::op(
+    "spirv.GL.FindUMsb",
+    format = "$operand `:` type($operand) attr-dict",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        SameOperandsAndResultType
+    ),
+    effects(),
+    types(
+        "operand" = Tp::Or(&[
+            Tp::Int(
+                Some(32),
+                Some(Sign::Signless)
+            ),
+            Tp::And(&[
+                Tp::Vector,
+                Tp::Rank(
+                    Cmp::Ge,
+                    1
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    1
+                ),
+                Tp::FixedVector,
+                Tp::Elem(&Tp::Int(
+                    Some(32),
+                    Some(Sign::Signless)
+                )),
+                Tp::Or(&[
+                    Tp::NumElements(
+                        Cmp::Eq,
+                        2
+                    ),
+                    Tp::NumElements(
+                        Cmp::Eq,
+                        3
+                    ),
+                    Tp::NumElements(
+                        Cmp::Eq,
+                        4
+                    ),
+                    Tp::NumElements(
+                        Cmp::Eq,
+                        8
+                    ),
+                    Tp::NumElements(
+                        Cmp::Eq,
+                        16
+                    )
+                ])
+            ])
+        ]),
+        "result" = Tp::Or(&[
+            Tp::Int(
+                Some(32),
+                Some(Sign::Signless)
+            ),
+            Tp::And(&[
+                Tp::Vector,
+                Tp::Rank(
+                    Cmp::Ge,
+                    1
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    1
+                ),
+                Tp::FixedVector,
+                Tp::Elem(&Tp::Int(
+                    Some(32),
+                    Some(Sign::Signless)
+                )),
+                Tp::Or(&[
+                    Tp::NumElements(
+                        Cmp::Eq,
+                        2
+                    ),
+                    Tp::NumElements(
+                        Cmp::Eq,
+                        3
+                    ),
+                    Tp::NumElements(
+                        Cmp::Eq,
+                        4
+                    ),
+                    Tp::NumElements(
+                        Cmp::Eq,
+                        8
+                    ),
+                    Tp::NumElements(
+                        Cmp::Eq,
+                        16
+                    )
+                ])
+            ])
+        ])
+    )
+)]
 pub struct GLFindUMsbOp<'a> {
     #[slot(result)]
     pub operand: ValueId,

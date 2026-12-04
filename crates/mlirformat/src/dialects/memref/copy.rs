@@ -12,7 +12,32 @@ use super::*;
 ///
 /// Source and destination are expected to have the same element type and shape.
 /// Otherwise, the result is undefined. They may have different layouts.
-#[mlir::op("memref.copy", format = "$source `,` $target attr-dict `:` type($source) `to` type($target)", traits(SameOperandsElementType, SameOperandsShape), effects(read(operand = 0), write(operand = 1)), kinds(operands = [K::MemRef, K::MemRef]), types("source" = Tp::And(&[Tp::BaseMemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), "target" = Tp::And(&[Tp::BaseMemRef, Tp::Elem(&Tp::Not(&Tp::Token))])))]
+#[mlir::op(
+    "memref.copy",
+    format = "$source `,` $target attr-dict `:` type($source) `to` type($target)",
+    traits(
+        SameOperandsElementType,
+        SameOperandsShape
+    ),
+    effects(
+        read(operand = 0),
+        write(operand = 1)
+    ),
+    kinds(operands = [
+        K::MemRef,
+        K::MemRef
+    ]),
+    types(
+        "source" = Tp::And(&[
+            Tp::BaseMemRef,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "target" = Tp::And(&[
+            Tp::BaseMemRef,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ])
+    )
+)]
 pub struct CopyOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

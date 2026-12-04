@@ -3,7 +3,31 @@ use super::*;
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.experimental.vp.strided.load", results(res), kinds(operands = [K::Any, K::Integer, K::Vector, K::Integer]), types("ptr" = Tp::Dialect("llvm.ptr"), "stride" = Tp::Int(None, Some(Sign::Signless)), "mask" = Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless))), "evl" = Tp::Int(Some(32), Some(Sign::Signless))))]
+#[mlir::op(
+    "llvm.intr.experimental.vp.strided.load",
+    results(res),
+    kinds(operands = [
+        K::Any,
+        K::Integer,
+        K::Vector,
+        K::Integer
+    ]),
+    types(
+        "ptr" = Tp::Dialect("llvm.ptr"),
+        "stride" = Tp::Int(
+            None,
+            Some(Sign::Signless)
+        ),
+        "mask" = Tp::Elem(&Tp::Int(
+            Some(1),
+            Some(Sign::Signless)
+        )),
+        "evl" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        )
+    )
+)]
 pub struct VPStridedLoadOp<'a> {
     #[slot(ptr_ty)]
     pub ptr: ValueId,

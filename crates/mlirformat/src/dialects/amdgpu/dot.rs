@@ -35,7 +35,158 @@ use super::*;
 /// %r5 = amdgpu.dot %a * %b + %c
 ///     : vector<4xf8E4M3FN>, vector<4xf8E5M2>, f32
 /// ```
-#[mlir::op("amdgpu.dot", format = "$sourceA `*` $sourceB `+` $destC attr-dict `:` type($sourceA) `,` type($sourceB) `,` type($destC)", results(dest_d), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("unsignedA" = C::Unit, "unsignedB" = C::Unit, "clamp" = C::Unit), types("sourceA" = Tp::Or(&[Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::BF16), Tp::Int(Some(16), Some(Sign::Signless))])), Tp::NumElements(Cmp::Eq, 2)]), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Or(&[Tp::Int(Some(8), Some(Sign::Signless)), Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F8E5M2)])), Tp::NumElements(Cmp::Eq, 4)]), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Int(Some(4), Some(Sign::Signless))), Tp::NumElements(Cmp::Eq, 8)])]), "sourceB" = Tp::Or(&[Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::BF16), Tp::Int(Some(16), Some(Sign::Signless))])), Tp::NumElements(Cmp::Eq, 2)]), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Or(&[Tp::Int(Some(8), Some(Sign::Signless)), Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F8E5M2)])), Tp::NumElements(Cmp::Eq, 4)]), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Int(Some(4), Some(Sign::Signless))), Tp::NumElements(Cmp::Eq, 8)])]), "destC" = Tp::Or(&[Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F16), Tp::Float(FloatKind::BF16), Tp::Int(Some(32), Some(Sign::Signless))]), "destD" = Tp::Or(&[Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F16), Tp::Float(FloatKind::BF16), Tp::Int(Some(32), Some(Sign::Signless))])), matches("all of {destC, destD} have same type" = Same(What::Type, &["destC", "destD"])))]
+#[mlir::op(
+    "amdgpu.dot",
+    format = "$sourceA `*` $sourceB `+` $destC attr-dict `:` type($sourceA) `,` type($sourceB) `,` type($destC)",
+    results(dest_d),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    ods(
+        "unsignedA" = C::Unit,
+        "unsignedB" = C::Unit,
+        "clamp" = C::Unit
+    ),
+    types(
+        "sourceA" = Tp::Or(&[
+            Tp::And(&[
+                Tp::Vector,
+                Tp::Rank(
+                    Cmp::Ge,
+                    1
+                ),
+                Tp::Elem(&Tp::Or(&[
+                    Tp::Float(FloatKind::F16),
+                    Tp::Float(FloatKind::BF16),
+                    Tp::Int(
+                        Some(16),
+                        Some(Sign::Signless)
+                    )
+                ])),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    2
+                )
+            ]),
+            Tp::And(&[
+                Tp::Vector,
+                Tp::Rank(
+                    Cmp::Ge,
+                    1
+                ),
+                Tp::Elem(&Tp::Or(&[
+                    Tp::Int(
+                        Some(8),
+                        Some(Sign::Signless)
+                    ),
+                    Tp::Float(FloatKind::F8E4M3FN),
+                    Tp::Float(FloatKind::F8E5M2)
+                ])),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    4
+                )
+            ]),
+            Tp::And(&[
+                Tp::Vector,
+                Tp::Rank(
+                    Cmp::Ge,
+                    1
+                ),
+                Tp::Elem(&Tp::Int(
+                    Some(4),
+                    Some(Sign::Signless)
+                )),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    8
+                )
+            ])
+        ]),
+        "sourceB" = Tp::Or(&[
+            Tp::And(&[
+                Tp::Vector,
+                Tp::Rank(
+                    Cmp::Ge,
+                    1
+                ),
+                Tp::Elem(&Tp::Or(&[
+                    Tp::Float(FloatKind::F16),
+                    Tp::Float(FloatKind::BF16),
+                    Tp::Int(
+                        Some(16),
+                        Some(Sign::Signless)
+                    )
+                ])),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    2
+                )
+            ]),
+            Tp::And(&[
+                Tp::Vector,
+                Tp::Rank(
+                    Cmp::Ge,
+                    1
+                ),
+                Tp::Elem(&Tp::Or(&[
+                    Tp::Int(
+                        Some(8),
+                        Some(Sign::Signless)
+                    ),
+                    Tp::Float(FloatKind::F8E4M3FN),
+                    Tp::Float(FloatKind::F8E5M2)
+                ])),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    4
+                )
+            ]),
+            Tp::And(&[
+                Tp::Vector,
+                Tp::Rank(
+                    Cmp::Ge,
+                    1
+                ),
+                Tp::Elem(&Tp::Int(
+                    Some(4),
+                    Some(Sign::Signless)
+                )),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    8
+                )
+            ])
+        ]),
+        "destC" = Tp::Or(&[
+            Tp::Float(FloatKind::F32),
+            Tp::Float(FloatKind::F16),
+            Tp::Float(FloatKind::BF16),
+            Tp::Int(
+                Some(32),
+                Some(Sign::Signless)
+            )
+        ]),
+        "destD" = Tp::Or(&[
+            Tp::Float(FloatKind::F32),
+            Tp::Float(FloatKind::F16),
+            Tp::Float(FloatKind::BF16),
+            Tp::Int(
+                Some(32),
+                Some(Sign::Signless)
+            )
+        ])
+    ),
+    matches("all of {destC, destD} have same type" = Same(
+        What::Type,
+        &[
+            "destC",
+            "destD"
+        ]
+    ))
+)]
 pub struct DotOp<'a> {
     #[slot(source_a_ty, name = "sourceA")]
     pub source_a: ValueId,

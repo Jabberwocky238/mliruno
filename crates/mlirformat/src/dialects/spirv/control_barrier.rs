@@ -34,7 +34,37 @@ use super::*;
 /// ```mlir
 /// spirv.ControlBarrier <Workgroup>, <Device>, <Acquire|UniformMemory>
 /// ```
-#[mlir::op("spirv.ControlBarrier", format = "$execution_scope `,` $memory_scope `,` $memory_semantics attr-dict", ods("execution_scope" = C::DialectCases("spirv.scope", Pick::OneOf(&["CrossDevice", "Device", "Workgroup", "Subgroup", "Invocation", "QueueFamily", "ShaderCallKHR"])), "memory_scope" = C::DialectCases("spirv.scope", Pick::OneOf(&["CrossDevice", "Device", "Workgroup", "Subgroup", "Invocation", "QueueFamily", "ShaderCallKHR"])), "memory_semantics" = C::Dialect("spirv.memory_semantics")))]
+#[mlir::op(
+    "spirv.ControlBarrier",
+    format = "$execution_scope `,` $memory_scope `,` $memory_semantics attr-dict",
+    ods(
+        "execution_scope" = C::DialectCases(
+            "spirv.scope",
+            Pick::OneOf(&[
+                "CrossDevice",
+                "Device",
+                "Workgroup",
+                "Subgroup",
+                "Invocation",
+                "QueueFamily",
+                "ShaderCallKHR"
+            ])
+        ),
+        "memory_scope" = C::DialectCases(
+            "spirv.scope",
+            Pick::OneOf(&[
+                "CrossDevice",
+                "Device",
+                "Workgroup",
+                "Subgroup",
+                "Invocation",
+                "QueueFamily",
+                "ShaderCallKHR"
+            ])
+        ),
+        "memory_semantics" = C::Dialect("spirv.memory_semantics")
+    )
+)]
 pub struct ControlBarrierOp<'a> {
     #[attr(dialect = "spirv.scope")]
     pub execution_scope: Attribute<'a>,

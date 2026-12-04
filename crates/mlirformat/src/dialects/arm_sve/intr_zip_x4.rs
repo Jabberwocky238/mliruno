@@ -3,7 +3,34 @@ use super::*;
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("arm_sve.intr.zip.x4", results(res), kinds(operands = [K::Vector, K::Vector, K::Vector, K::Vector]), types("v1" = Tp::And(&[Tp::ScalableVector, Tp::Elem(&Tp::Not(&Tp::Token))]), "v2" = Tp::And(&[Tp::ScalableVector, Tp::Elem(&Tp::Not(&Tp::Token))]), "v3" = Tp::And(&[Tp::ScalableVector, Tp::Elem(&Tp::Not(&Tp::Token))]), "v4" = Tp::And(&[Tp::ScalableVector, Tp::Elem(&Tp::Not(&Tp::Token))])))]
+#[mlir::op(
+    "arm_sve.intr.zip.x4",
+    results(res),
+    kinds(operands = [
+        K::Vector,
+        K::Vector,
+        K::Vector,
+        K::Vector
+    ]),
+    types(
+        "v1" = Tp::And(&[
+            Tp::ScalableVector,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "v2" = Tp::And(&[
+            Tp::ScalableVector,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "v3" = Tp::And(&[
+            Tp::ScalableVector,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "v4" = Tp::And(&[
+            Tp::ScalableVector,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ])
+    )
+)]
 pub struct ZipX4IntrOp<'a> {
     #[slot(v1_ty)]
     pub v1: ValueId,

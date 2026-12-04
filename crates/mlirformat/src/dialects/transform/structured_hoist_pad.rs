@@ -19,7 +19,11 @@ use super::*;
 ///
 /// The return handle points to only the subset of successfully hoisted
 /// tensor.pad operations, which can be empty.
-#[mlir::op("transform.structured.hoist_pad", format = "$target `by` $num_loops `loops` (`,` `transpose` `by` $transpose^)? attr-dict `:` functional-type($target, $transformed)", results(transformed))]
+#[mlir::op(
+    "transform.structured.hoist_pad",
+    format = "$target `by` $num_loops `loops` (`,` `transpose` `by` $transpose^)? attr-dict `:` functional-type($target, $transformed)",
+    results(transformed)
+)]
 pub struct HoistPadOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

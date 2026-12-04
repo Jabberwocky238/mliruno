@@ -12,7 +12,25 @@ use super::*;
 /// %host = arith.constant 1 : i32
 /// %on_host = acc.on_device %host : i32 -> i1
 /// ```
-#[mlir::op("acc.on_device", format = "$deviceType attr-dict `:` type($deviceType) `->` type($result)", results(result), kinds(results = [K::Integer]), types("deviceType" = Tp::Or(&[Tp::Int(None, None), Tp::Index]), "result" = Tp::Int(Some(1), Some(Sign::Signless))))]
+#[mlir::op(
+    "acc.on_device",
+    format = "$deviceType attr-dict `:` type($deviceType) `->` type($result)",
+    results(result),
+    kinds(results = [K::Integer]),
+    types(
+        "deviceType" = Tp::Or(&[
+            Tp::Int(
+                None,
+                None
+            ),
+            Tp::Index
+        ]),
+        "result" = Tp::Int(
+            Some(1),
+            Some(Sign::Signless)
+        )
+    )
+)]
 pub struct OnDeviceOp<'a> {
     #[slot(device_type_ty, name = "deviceType")]
     pub device_type: ValueId,

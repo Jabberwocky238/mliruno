@@ -4,7 +4,24 @@ use super::*;
 /// `tosa.exp2_shape`: Elementwise base-2 exponential of shapes.
 ///
 /// Computation of raising two to the power of each element in input.
-#[mlir::op("tosa.exp2_shape", format = "$input attr-dict `:` functional-type($input, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands, TosaShapeOperator, TosaShapeOperatorWithSameRanks), effects(), types("input" = Tp::Dialect("tosa.shape"), "output" = Tp::Dialect("tosa.shape")))]
+#[mlir::op(
+    "tosa.exp2_shape",
+    format = "$input attr-dict `:` functional-type($input, $output)",
+    results(output),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        TosaOp,
+        TosaResolvableShapeOperands,
+        TosaShapeOperator,
+        TosaShapeOperatorWithSameRanks
+    ),
+    effects(),
+    types(
+        "input" = Tp::Dialect("tosa.shape"),
+        "output" = Tp::Dialect("tosa.shape")
+    )
+)]
 pub struct Exp2ShapeOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

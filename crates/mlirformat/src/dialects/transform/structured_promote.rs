@@ -17,7 +17,11 @@ use super::*;
 ///
 /// When successful, the return handle points to the $target operation that
 /// was modified inplace.
-#[mlir::op("transform.structured.promote", format = "$target attr-dict `:` custom<SemiFunctionType>(type($target), type($transformed), \"false\")", results(transformed))]
+#[mlir::op(
+    "transform.structured.promote",
+    format = "$target attr-dict `:` custom<SemiFunctionType>(type($target), type($transformed), \"false\")",
+    results(transformed)
+)]
 pub struct PromoteOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

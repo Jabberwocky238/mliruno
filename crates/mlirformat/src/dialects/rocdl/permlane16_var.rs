@@ -15,7 +15,51 @@ use super::*;
 /// ```mlir
 /// %res = rocdl.permlane16.var %old, %src, %selector, false, true : (i32, i32, i32) -> i32
 /// ```
-#[mlir::op("rocdl.permlane16.var", format = "attr-dict $old `,` $src0 `,` $src1 `,` $fi `,` $boundControl `:` functional-type($old $src0 $src1, $res)", results(res), ods("fi" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }, "boundControl" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Integer, K::Integer, K::Integer], results = [K::Integer]), types("old" = Tp::Int(Some(32), Some(Sign::Signless)), "src0" = Tp::Int(Some(32), Some(Sign::Signless)), "src1" = Tp::Int(Some(32), Some(Sign::Signless)), "res" = Tp::Int(Some(32), Some(Sign::Signless))))]
+#[mlir::op(
+    "rocdl.permlane16.var",
+    format = "attr-dict $old `,` $src0 `,` $src1 `,` $fi `,` $boundControl `:` functional-type($old $src0 $src1, $res)",
+    results(res),
+    ods(
+        "fi" = C::Int {
+            width: 1,
+            sign: Sign::Signless,
+            min: None,
+            cases: None
+        },
+        "boundControl" = C::Int {
+            width: 1,
+            sign: Sign::Signless,
+            min: None,
+            cases: None
+        }
+    ),
+    kinds(
+        operands = [
+            K::Integer,
+            K::Integer,
+            K::Integer
+        ],
+        results = [K::Integer]
+    ),
+    types(
+        "old" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        ),
+        "src0" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        ),
+        "src1" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        ),
+        "res" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        )
+    )
+)]
 pub struct Permlane16VarOp<'a> {
     #[slot(old_ty)]
     pub old: ValueId,

@@ -13,7 +13,16 @@ use super::*;
 /// ```mlir
 /// pdl_interp.is_not_null %value : !pdl.value -> ^matchDest, ^failureDest
 /// ```
-#[mlir::op("pdl_interp.is_not_null", format = "$value `:` type($value) attr-dict `->` $trueDest `,` $falseDest", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator), effects())]
+#[mlir::op(
+    "pdl_interp.is_not_null",
+    format = "$value `:` type($value) attr-dict `->` $trueDest `,` $falseDest",
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        IsTerminator
+    ),
+    effects()
+)]
 pub struct IsNotNullOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,

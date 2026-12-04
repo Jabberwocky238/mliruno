@@ -10,7 +10,11 @@ use super::*;
 ///
 /// The return handle points to the coalesced loop if coalescing happens, or
 /// the given input loop if coalescing does not happen.
-#[mlir::op("transform.loop.coalesce", format = "$target attr-dict `:` functional-type($target, $transformed)", results(transformed))]
+#[mlir::op(
+    "transform.loop.coalesce",
+    format = "$target attr-dict `:` functional-type($target, $transformed)",
+    results(transformed)
+)]
 pub struct LoopCoalesceOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

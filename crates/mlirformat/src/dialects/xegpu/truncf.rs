@@ -12,7 +12,74 @@ use super::*;
 /// ```mlir
 ///   %res = xegpu.truncf %src : vector<16xf16> -> vector<16xf8E5M2>
 /// ```
-#[mlir::op("xegpu.truncf", format = "$source attr-dict `:` qualified(type($source)) `->` qualified(type($result))", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector], results = [K::Vector]), types("source" = Tp::And(&[Tp::FixedVector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F4E2M1FN), Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F8E5M2), Tp::Float(FloatKind::F8E8M0FNU), Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64), Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::TF32)]))]), "result" = Tp::And(&[Tp::FixedVector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F4E2M1FN), Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F8E5M2), Tp::Float(FloatKind::F8E8M0FNU), Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64), Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::TF32)]))])), matches("all of {source, result} have same rank" = Same(What::Rank, &["source", "result"]), "all of {source, result} have same shape" = Same(What::Shape, &["source", "result"])))]
+#[mlir::op(
+    "xegpu.truncf",
+    format = "$source attr-dict `:` qualified(type($source)) `->` qualified(type($result))",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    kinds(
+        operands = [K::Vector],
+        results = [K::Vector]
+    ),
+    types(
+        "source" = Tp::And(&[
+            Tp::FixedVector,
+            Tp::Rank(
+                Cmp::Ge,
+                1
+            ),
+            Tp::Elem(&Tp::Or(&[
+                Tp::Float(FloatKind::F4E2M1FN),
+                Tp::Float(FloatKind::F8E4M3FN),
+                Tp::Float(FloatKind::F8E5M2),
+                Tp::Float(FloatKind::F8E8M0FNU),
+                Tp::Float(FloatKind::F16),
+                Tp::Float(FloatKind::F32),
+                Tp::Float(FloatKind::F64),
+                Tp::Float(FloatKind::BF16),
+                Tp::Float(FloatKind::TF32)
+            ]))
+        ]),
+        "result" = Tp::And(&[
+            Tp::FixedVector,
+            Tp::Rank(
+                Cmp::Ge,
+                1
+            ),
+            Tp::Elem(&Tp::Or(&[
+                Tp::Float(FloatKind::F4E2M1FN),
+                Tp::Float(FloatKind::F8E4M3FN),
+                Tp::Float(FloatKind::F8E5M2),
+                Tp::Float(FloatKind::F8E8M0FNU),
+                Tp::Float(FloatKind::F16),
+                Tp::Float(FloatKind::F32),
+                Tp::Float(FloatKind::F64),
+                Tp::Float(FloatKind::BF16),
+                Tp::Float(FloatKind::TF32)
+            ]))
+        ])
+    ),
+    matches(
+        "all of {source, result} have same rank" = Same(
+            What::Rank,
+            &[
+                "source",
+                "result"
+            ]
+        ),
+        "all of {source, result} have same shape" = Same(
+            What::Shape,
+            &[
+                "source",
+                "result"
+            ]
+        )
+    )
+)]
 pub struct TruncfOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

@@ -20,7 +20,12 @@ use super::*;
 ///   acc.declare_enter dataOperands(%1 : !llvm.ptr)
 /// }
 /// ```
-#[mlir::op("acc.global_ctor", format = "$sym_name $region attr-dict-with-keyword", traits(IsIsolatedFromAbove), ods("sym_name" = C::Str))]
+#[mlir::op(
+    "acc.global_ctor",
+    format = "$sym_name $region attr-dict-with-keyword",
+    traits(IsIsolatedFromAbove),
+    ods("sym_name" = C::Str)
+)]
 pub struct GlobalConstructorOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,

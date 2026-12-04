@@ -29,7 +29,23 @@ use super::*;
 /// The above program defines an operation `norm` inside the dialect `cmath`.
 /// The operation expects a single operand of base type `cmath.complex`, and
 /// returns a single result of the element type of the operand.
-#[mlir::op("irdl.operation", format = "$sym_name attr-dict-with-keyword custom<SingleBlockRegion>($body)", traits(AtMostOneChildOf = [OperandsOp, ResultsOp, AttributesOp, RegionsOp], HasParent = [DialectOp], IsIsolatedFromAbove, NoRegionArguments, NoTerminator), ods("sym_name" = C::Str))]
+#[mlir::op(
+    "irdl.operation",
+    format = "$sym_name attr-dict-with-keyword custom<SingleBlockRegion>($body)",
+    traits(
+        AtMostOneChildOf = [
+            OperandsOp,
+            ResultsOp,
+            AttributesOp,
+            RegionsOp
+        ],
+        HasParent = [DialectOp],
+        IsIsolatedFromAbove,
+        NoRegionArguments,
+        NoTerminator
+    ),
+    ods("sym_name" = C::Str)
+)]
 pub struct OperationOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,

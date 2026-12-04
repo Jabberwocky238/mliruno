@@ -44,7 +44,15 @@ use super::*;
 ///   acc.yield
 /// } {origin = "acc.parallel"}
 /// ```
-#[mlir::op("acc.predicate_region", format = "$region attr-dict", traits(HasRecursiveMemoryEffects, NoTerminator), verifier)]
+#[mlir::op(
+    "acc.predicate_region",
+    format = "$region attr-dict",
+    traits(
+        HasRecursiveMemoryEffects,
+        NoTerminator
+    ),
+    verifier
+)]
 pub struct PredicateRegionOp<'a> {
     pub region: RegionId,
 }

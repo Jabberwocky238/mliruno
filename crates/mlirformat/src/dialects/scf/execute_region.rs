@@ -3,7 +3,13 @@ use super::*;
 use crate::Registry;
 use mlircontext::OperationState;
 
-#[mlir::op("scf.execute_region", custom, results(result), traits(HasRecursiveMemoryEffects), ods("no_inline" = C::Unit))]
+#[mlir::op(
+    "scf.execute_region",
+    custom,
+    results(result),
+    traits(HasRecursiveMemoryEffects),
+    ods("no_inline" = C::Unit)
+)]
 pub struct ExecuteRegion<'a> {
     pub no_inline: bool,
     pub region: RegionId,

@@ -86,7 +86,7 @@ pub use r#yield::*;
         crate::dialects::affine::Store<'a>,
         AffineVectorLoadOp<'a>,
         AffineVectorStoreOp<'a>,
-        AffineYieldOp<'a>,
+        AffineYieldOp<'a>
     ]
 )]
 pub enum AffineDialect<'a> {}

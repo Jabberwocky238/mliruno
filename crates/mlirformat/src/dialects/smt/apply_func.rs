@@ -6,7 +6,17 @@ use super::*;
 /// This operation performs a function application as described in the
 /// [SMT-LIB 2.7 standard](https://smt-lib.org/papers/smt-lib-reference-v2.7-r2025-02-05.pdf).
 /// It is part of the language itself rather than a theory or logic.
-#[mlir::op("smt.apply_func", format = "$func `(` $args `)` attr-dict `:` qualified(type($func))", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("func" = Tp::Dialect("smt.func")))]
+#[mlir::op(
+    "smt.apply_func",
+    format = "$func `(` $args `)` attr-dict `:` qualified(type($func))",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    types("func" = Tp::Dialect("smt.func"))
+)]
 pub struct ApplyFuncOp<'a> {
     #[slot(func_ty)]
     pub func: ValueId,

@@ -18,7 +18,109 @@ use super::*;
 /// %0 = spirv.OuterProduct %vector1, %vector2 :
 ///     vector<3xf32>, vector<2xf32> -> !spirv.matrix<2 x vector<3xf32>>
 /// ```
-#[mlir::op("spirv.OuterProduct", format = "$vector1 `,` $vector2 attr-dict `:` type($vector1) `,` type($vector2) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector, K::Vector]), types("vector1" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1), Tp::FixedVector, Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])]), "vector2" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1), Tp::FixedVector, Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])]), "result" = Tp::Dialect("spirv.matrix")), matches("all of {vector1, vector2, result} have same element type" = Same(What::Elem, &["vector1", "vector2", "result"])))]
+#[mlir::op(
+    "spirv.OuterProduct",
+    format = "$vector1 `,` $vector2 attr-dict `:` type($vector1) `,` type($vector2) `->` type($result)",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    kinds(operands = [
+        K::Vector,
+        K::Vector
+    ]),
+    types(
+        "vector1" = Tp::And(&[
+            Tp::Vector,
+            Tp::Rank(
+                Cmp::Ge,
+                1
+            ),
+            Tp::Rank(
+                Cmp::Eq,
+                1
+            ),
+            Tp::FixedVector,
+            Tp::Elem(&Tp::Or(&[
+                Tp::Float(FloatKind::F16),
+                Tp::Float(FloatKind::F32),
+                Tp::Float(FloatKind::F64)
+            ])),
+            Tp::Or(&[
+                Tp::NumElements(
+                    Cmp::Eq,
+                    2
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    3
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    4
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    8
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    16
+                )
+            ])
+        ]),
+        "vector2" = Tp::And(&[
+            Tp::Vector,
+            Tp::Rank(
+                Cmp::Ge,
+                1
+            ),
+            Tp::Rank(
+                Cmp::Eq,
+                1
+            ),
+            Tp::FixedVector,
+            Tp::Elem(&Tp::Or(&[
+                Tp::Float(FloatKind::F16),
+                Tp::Float(FloatKind::F32),
+                Tp::Float(FloatKind::F64)
+            ])),
+            Tp::Or(&[
+                Tp::NumElements(
+                    Cmp::Eq,
+                    2
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    3
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    4
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    8
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    16
+                )
+            ])
+        ]),
+        "result" = Tp::Dialect("spirv.matrix")
+    ),
+    matches("all of {vector1, vector2, result} have same element type" = Same(
+        What::Elem,
+        &[
+            "vector1",
+            "vector2",
+            "result"
+        ]
+    ))
+)]
 pub struct OuterProductOp<'a> {
     #[slot(vector1_ty)]
     pub vector1: ValueId,

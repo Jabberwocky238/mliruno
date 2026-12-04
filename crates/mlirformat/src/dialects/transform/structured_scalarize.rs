@@ -23,7 +23,11 @@ use super::*;
 /// dimensions after multiple transformations have been applied).
 /// Loops can always be recovered by navigating from the tiled operations if
 /// needed.
-#[mlir::op("transform.structured.scalarize", format = "$target attr-dict `:` custom<SemiFunctionType>(type($target), type($result), \"false\")", results(result))]
+#[mlir::op(
+    "transform.structured.scalarize",
+    format = "$target attr-dict `:` custom<SemiFunctionType>(type($target), type($result), \"false\")",
+    results(result)
+)]
 pub struct ScalarizeOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

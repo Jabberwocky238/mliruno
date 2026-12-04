@@ -93,7 +93,7 @@ pub use tanh::*;
         ConstantOp<'a>,
         CreateOp<'a>,
         BitcastOp<'a>,
-        PowiOp<'a>,
+        PowiOp<'a>
     ]
 )]
 pub enum ComplexDialect<'a> {}

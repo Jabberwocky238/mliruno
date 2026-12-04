@@ -25,7 +25,41 @@ use super::*;
 /// `memory_order` indicates the memory ordering behavior of the construct. It
 /// can be one of `seq_cst`, `acq_rel`, `release`, `acquire` or `relaxed`.
 ///
-#[mlir::op("omp.atomic.compare", traits(HasRecursiveMemoryEffects, SingleBlock, SingleBlockImplicitTerminator = YieldOp), effects(read(operand = 0), write(operand = 0)), ods("weak" = C::Unit, "hint" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }, "memory_order" = C::DialectCases("omp.memoryorderkind", Pick::OneOf(&["seq_cst", "acq_rel", "acquire", "release", "relaxed"]))), types("x" = Tp::Or(&[Tp::MemRef, Tp::Dialect("llvm.ptr")])))]
+#[mlir::op(
+    "omp.atomic.compare",
+    traits(
+        HasRecursiveMemoryEffects,
+        SingleBlock,
+        SingleBlockImplicitTerminator = YieldOp
+    ),
+    effects(
+        read(operand = 0),
+        write(operand = 0)
+    ),
+    ods(
+        "weak" = C::Unit,
+        "hint" = C::Int {
+            width: 64,
+            sign: Sign::Signless,
+            min: None,
+            cases: None
+        },
+        "memory_order" = C::DialectCases(
+            "omp.memoryorderkind",
+            Pick::OneOf(&[
+                "seq_cst",
+                "acq_rel",
+                "acquire",
+                "release",
+                "relaxed"
+            ])
+        )
+    ),
+    types("x" = Tp::Or(&[
+        Tp::MemRef,
+        Tp::Dialect("llvm.ptr")
+    ]))
+)]
 pub struct AtomicCompareOp<'a> {
     #[slot(x_ty)]
     pub x: ValueId,

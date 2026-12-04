@@ -5,7 +5,18 @@ use crate::Registry;
 use mlircontext::OperationState;
 
 /// `smt.distinct %a, %b : t`, as `smt.eq`
-#[mlir::op("smt.distinct", custom, results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameTypeOperands), effects(), types("result" = Tp::Dialect("smt.bool")))]
+#[mlir::op(
+    "smt.distinct",
+    custom,
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        SameTypeOperands
+    ),
+    effects(),
+    types("result" = Tp::Dialect("smt.bool"))
+)]
 pub struct DistinctOp<'a> {
     #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,

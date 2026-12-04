@@ -17,7 +17,11 @@ use super::*;
 /// properly, the transform succeeds. Otherwise the transform produces a
 /// silenceable failure. The return handle points to only the subset of
 /// successfully produced computational operations, which can be empty.
-#[mlir::op("transform.structured.decompose", format = "$target attr-dict `:` functional-type($target, $transformed)", results(transformed))]
+#[mlir::op(
+    "transform.structured.decompose",
+    format = "$target attr-dict `:` functional-type($target, $transformed)",
+    results(transformed)
+)]
 pub struct DecomposeOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

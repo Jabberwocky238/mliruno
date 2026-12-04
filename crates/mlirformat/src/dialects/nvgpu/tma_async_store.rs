@@ -8,7 +8,27 @@ use super::*;
 ///
 /// `$tensorMapDescriptor` is tensor map descriptor which has information about
 /// tile shape. The descriptor is created by `nvgpu.tma.create.descriptor`
-#[mlir::op("nvgpu.tma.async.store", format = "$src `to` $tensorMapDescriptor `[` $coordinates `]` (`,` `predicate` `=` $predicate^)? attr-dict `:` type($src) `->` type($tensorMapDescriptor)", traits(AttrSizedOperandSegments), effects(read(operand = 0), write(operand = 1)), types("src" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), "tensorMapDescriptor" = Tp::Dialect("nvgpu.tensormap.descriptor"), "coordinates" = Tp::Index, "predicate" = Tp::Int(Some(1), Some(Sign::Signless))))]
+#[mlir::op(
+    "nvgpu.tma.async.store",
+    format = "$src `to` $tensorMapDescriptor `[` $coordinates `]` (`,` `predicate` `=` $predicate^)? attr-dict `:` type($src) `->` type($tensorMapDescriptor)",
+    traits(AttrSizedOperandSegments),
+    effects(
+        read(operand = 0),
+        write(operand = 1)
+    ),
+    types(
+        "src" = Tp::And(&[
+            Tp::MemRef,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "tensorMapDescriptor" = Tp::Dialect("nvgpu.tensormap.descriptor"),
+        "coordinates" = Tp::Index,
+        "predicate" = Tp::Int(
+            Some(1),
+            Some(Sign::Signless)
+        )
+    )
+)]
 pub struct TmaAsyncStoreOp<'a> {
     #[slot(src_ty)]
     pub src: ValueId,

@@ -935,7 +935,7 @@ pub use zext::*;
         vector_reduce_umax<'a>,
         vector_reduce_umin<'a>,
         vector_reduce_xor<'a>,
-        vscale<'a>,
+        vscale<'a>
     ],
     verifier
 )]

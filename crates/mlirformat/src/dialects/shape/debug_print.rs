@@ -8,7 +8,20 @@ use super::*;
 /// Note: This is intended for testing and debugging only.
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("shape.debug_print", results(output), types("input" = Tp::Or(&[Tp::Dialect("shape.size"), Tp::Dialect("shape.shape")]), "output" = Tp::Or(&[Tp::Dialect("shape.size"), Tp::Dialect("shape.shape")])))]
+#[mlir::op(
+    "shape.debug_print",
+    results(output),
+    types(
+        "input" = Tp::Or(&[
+            Tp::Dialect("shape.size"),
+            Tp::Dialect("shape.shape")
+        ]),
+        "output" = Tp::Or(&[
+            Tp::Dialect("shape.size"),
+            Tp::Dialect("shape.shape")
+        ])
+    )
+)]
 pub struct DebugPrintOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

@@ -5,7 +5,39 @@ use mlircontext::OperationState;
 
 /// `wasmssa.global exported @g i32 mutable : { .. }` (WasmSSAOps.cpp): the region with its
 /// terminator, left out when empty; no attribute dictionary (an op with more is generic)
-#[mlir::op("wasmssa.global", custom, traits(AffineScope, AutomaticAllocationScope, ConstantExpressionInitializerOpTrait, IsIsolatedFromAbove), ods("sym_name" = C::Str, "isMutable" = C::Unit, "exported" = C::Unit), types("type" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless)), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64), Tp::Int(Some(128), Some(Sign::Signless)), Tp::Dialect("wasmssa.funcref"), Tp::Dialect("wasmssa.externref")])))]
+#[mlir::op(
+    "wasmssa.global",
+    custom,
+    traits(
+        AffineScope,
+        AutomaticAllocationScope,
+        ConstantExpressionInitializerOpTrait,
+        IsIsolatedFromAbove
+    ),
+    ods(
+        "sym_name" = C::Str,
+        "isMutable" = C::Unit,
+        "exported" = C::Unit
+    ),
+    types("type" = Tp::Or(&[
+        Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        ),
+        Tp::Int(
+            Some(64),
+            Some(Sign::Signless)
+        ),
+        Tp::Float(FloatKind::F32),
+        Tp::Float(FloatKind::F64),
+        Tp::Int(
+            Some(128),
+            Some(Sign::Signless)
+        ),
+        Tp::Dialect("wasmssa.funcref"),
+        Tp::Dialect("wasmssa.externref")
+    ]))
+)]
 pub struct GlobalOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,

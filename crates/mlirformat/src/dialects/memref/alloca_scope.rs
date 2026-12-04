@@ -7,7 +7,19 @@ use mlircontext::OperationState;
 
 /// `memref.alloca_scope -> (types) { .. } {attrs}` (MemRefOps.cpp): the terminator left out
 /// where nothing is returned
-#[mlir::op("memref.alloca_scope", custom, results(results), traits(AutomaticAllocationScope, HasRecursiveMemoryEffects, NoRegionArguments, SingleBlock, SingleBlockImplicitTerminator = crate::dialects::memref::AllocaScopeReturnOp), types("results" = Tp::Not(&Tp::Token)))]
+#[mlir::op(
+    "memref.alloca_scope",
+    custom,
+    results(results),
+    traits(
+        AutomaticAllocationScope,
+        HasRecursiveMemoryEffects,
+        NoRegionArguments,
+        SingleBlock,
+        SingleBlockImplicitTerminator = crate::dialects::memref::AllocaScopeReturnOp
+    ),
+    types("results" = Tp::Not(&Tp::Token))
+)]
 pub struct AllocaScopeOp<'a> {
     #[region(name = "bodyRegion")]
     pub body_region: RegionId,

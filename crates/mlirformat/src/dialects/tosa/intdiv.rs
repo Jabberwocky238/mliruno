@@ -10,7 +10,89 @@ use super::*;
 /// Quantized integer divide should use TABLE (for 1/x) and MUL.
 ///
 /// This operation is not pure. Undefined behaviour may occur on division by zero.
-#[mlir::op("tosa.intdiv", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output), traits(ResultsBroadcastableShape, SameOperandsAndResultElementType, SameOperandsAndResultRank, TosaElementwiseOperator, TosaOp, TosaResolvableShapeOperands), effects(), kinds(operands = [K::Tensor, K::Tensor], results = [K::Tensor]), types("input1" = Tp::And(&[Tp::Tensor, Tp::Or(&[Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero]), Tp::UnrankedTensor]), Tp::Elem(&Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))]))]), "input2" = Tp::And(&[Tp::Tensor, Tp::Or(&[Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero]), Tp::UnrankedTensor]), Tp::Elem(&Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))]))]), "output" = Tp::And(&[Tp::Tensor, Tp::Or(&[Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero]), Tp::UnrankedTensor]), Tp::Elem(&Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))]))])))]
+#[mlir::op(
+    "tosa.intdiv",
+    format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)",
+    results(output),
+    traits(
+        ResultsBroadcastableShape,
+        SameOperandsAndResultElementType,
+        SameOperandsAndResultRank,
+        TosaElementwiseOperator,
+        TosaOp,
+        TosaResolvableShapeOperands
+    ),
+    effects(),
+    kinds(
+        operands = [
+            K::Tensor,
+            K::Tensor
+        ],
+        results = [K::Tensor]
+    ),
+    types(
+        "input1" = Tp::And(&[
+            Tp::Tensor,
+            Tp::Or(&[
+                Tp::And(&[
+                    Tp::RankedTensor,
+                    Tp::DimsNonZero
+                ]),
+                Tp::UnrankedTensor
+            ]),
+            Tp::Elem(&Tp::Or(&[
+                Tp::Int(
+                    Some(32),
+                    Some(Sign::Signless)
+                ),
+                Tp::Int(
+                    Some(64),
+                    Some(Sign::Signless)
+                )
+            ]))
+        ]),
+        "input2" = Tp::And(&[
+            Tp::Tensor,
+            Tp::Or(&[
+                Tp::And(&[
+                    Tp::RankedTensor,
+                    Tp::DimsNonZero
+                ]),
+                Tp::UnrankedTensor
+            ]),
+            Tp::Elem(&Tp::Or(&[
+                Tp::Int(
+                    Some(32),
+                    Some(Sign::Signless)
+                ),
+                Tp::Int(
+                    Some(64),
+                    Some(Sign::Signless)
+                )
+            ]))
+        ]),
+        "output" = Tp::And(&[
+            Tp::Tensor,
+            Tp::Or(&[
+                Tp::And(&[
+                    Tp::RankedTensor,
+                    Tp::DimsNonZero
+                ]),
+                Tp::UnrankedTensor
+            ]),
+            Tp::Elem(&Tp::Or(&[
+                Tp::Int(
+                    Some(32),
+                    Some(Sign::Signless)
+                ),
+                Tp::Int(
+                    Some(64),
+                    Some(Sign::Signless)
+                )
+            ]))
+        ])
+    )
+)]
 pub struct IntDivOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,

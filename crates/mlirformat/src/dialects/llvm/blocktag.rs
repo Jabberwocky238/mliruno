@@ -20,7 +20,10 @@ use super::*;
 ///   llvm.return %addr : !llvm.ptr
 /// }
 /// ```
-#[mlir::op("llvm.blocktag", format = "$tag attr-dict")]
+#[mlir::op(
+    "llvm.blocktag",
+    format = "$tag attr-dict"
+)]
 pub struct BlockTagOp<'a> {
     #[attr(dialect = "llvm.blocktag")]
     pub tag: Attribute<'a>,

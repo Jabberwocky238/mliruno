@@ -1,6 +1,98 @@
 use super::*;
 
-#[mlir::op("arith.extsi", format = "$in attr-dict `:` type($in) `to` type($out)", results(out), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultShape, Scalarizable, Tensorizable, Vectorizable), effects(), types("in" = Tp::Or(&[Tp::And(&[Tp::Int(None, Some(Sign::Signless)), Tp::Not(&Tp::Int(Some(0), None))]), Tp::And(&[Tp::Vector, Tp::Elem(&Tp::And(&[Tp::Int(None, Some(Sign::Signless)), Tp::Not(&Tp::Int(Some(0), None))]))]), Tp::And(&[Tp::Tensor, Tp::Elem(&Tp::And(&[Tp::Int(None, Some(Sign::Signless)), Tp::Not(&Tp::Int(Some(0), None))]))])]), "out" = Tp::Or(&[Tp::And(&[Tp::Int(None, Some(Sign::Signless)), Tp::Not(&Tp::Int(Some(0), None))]), Tp::And(&[Tp::Vector, Tp::Elem(&Tp::And(&[Tp::Int(None, Some(Sign::Signless)), Tp::Not(&Tp::Int(Some(0), None))]))]), Tp::And(&[Tp::Tensor, Tp::Elem(&Tp::And(&[Tp::Int(None, Some(Sign::Signless)), Tp::Not(&Tp::Int(Some(0), None))]))])])))]
+#[mlir::op(
+    "arith.extsi",
+    format = "$in attr-dict `:` type($in) `to` type($out)",
+    results(out),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        Elementwise,
+        SameOperandsAndResultShape,
+        Scalarizable,
+        Tensorizable,
+        Vectorizable
+    ),
+    effects(),
+    types(
+        "in" = Tp::Or(&[
+            Tp::And(&[
+                Tp::Int(
+                    None,
+                    Some(Sign::Signless)
+                ),
+                Tp::Not(&Tp::Int(
+                    Some(0),
+                    None
+                ))
+            ]),
+            Tp::And(&[
+                Tp::Vector,
+                Tp::Elem(&Tp::And(&[
+                    Tp::Int(
+                        None,
+                        Some(Sign::Signless)
+                    ),
+                    Tp::Not(&Tp::Int(
+                        Some(0),
+                        None
+                    ))
+                ]))
+            ]),
+            Tp::And(&[
+                Tp::Tensor,
+                Tp::Elem(&Tp::And(&[
+                    Tp::Int(
+                        None,
+                        Some(Sign::Signless)
+                    ),
+                    Tp::Not(&Tp::Int(
+                        Some(0),
+                        None
+                    ))
+                ]))
+            ])
+        ]),
+        "out" = Tp::Or(&[
+            Tp::And(&[
+                Tp::Int(
+                    None,
+                    Some(Sign::Signless)
+                ),
+                Tp::Not(&Tp::Int(
+                    Some(0),
+                    None
+                ))
+            ]),
+            Tp::And(&[
+                Tp::Vector,
+                Tp::Elem(&Tp::And(&[
+                    Tp::Int(
+                        None,
+                        Some(Sign::Signless)
+                    ),
+                    Tp::Not(&Tp::Int(
+                        Some(0),
+                        None
+                    ))
+                ]))
+            ]),
+            Tp::And(&[
+                Tp::Tensor,
+                Tp::Elem(&Tp::And(&[
+                    Tp::Int(
+                        None,
+                        Some(Sign::Signless)
+                    ),
+                    Tp::Not(&Tp::Int(
+                        Some(0),
+                        None
+                    ))
+                ]))
+            ])
+        ])
+    )
+)]
 pub struct ExtSI<'a> {
     #[slot(in_ty, name = "in")]
     pub input: ValueId,

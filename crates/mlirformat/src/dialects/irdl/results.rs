@@ -38,7 +38,12 @@ use super::*;
 /// When more than one result is marked as optional or variadic, the operation
 /// will expect a 'resultSegmentSizes' attribute that defines the number of
 /// results in each segment.
-#[mlir::op("irdl.results", format = "`` custom<NamedValueListWithVariadicity>($args, $names, $variadicity) attr-dict", traits(HasParent = [OperationOp]), types("args" = Tp::Dialect("irdl.attribute")))]
+#[mlir::op(
+    "irdl.results",
+    format = "`` custom<NamedValueListWithVariadicity>($args, $names, $variadicity) attr-dict",
+    traits(HasParent = [OperationOp]),
+    types("args" = Tp::Dialect("irdl.attribute"))
+)]
 pub struct ResultsOp<'a> {
     #[slot(args_ty)]
     pub args: Vec<ValueId>,

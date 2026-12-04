@@ -8,7 +8,33 @@ use super::*;
 /// ```mlir
 /// %a = wasmssa.lt %b %c : i32
 /// ```
-#[mlir::op("wasmssa.lt", format = "$lhs $rhs `:` type($lhs) `->` type($result) attr-dict", results(result), kinds(results = [K::Integer]), types("lhs" = Tp::Or(&[Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)]), "rhs" = Tp::Or(&[Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)]), "result" = Tp::Int(Some(32), Some(Sign::Signless))), matches("all of {lhs, rhs} have same type" = Same(What::Type, &["lhs", "rhs"])))]
+#[mlir::op(
+    "wasmssa.lt",
+    format = "$lhs $rhs `:` type($lhs) `->` type($result) attr-dict",
+    results(result),
+    kinds(results = [K::Integer]),
+    types(
+        "lhs" = Tp::Or(&[
+            Tp::Float(FloatKind::F32),
+            Tp::Float(FloatKind::F64)
+        ]),
+        "rhs" = Tp::Or(&[
+            Tp::Float(FloatKind::F32),
+            Tp::Float(FloatKind::F64)
+        ]),
+        "result" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        )
+    ),
+    matches("all of {lhs, rhs} have same type" = Same(
+        What::Type,
+        &[
+            "lhs",
+            "rhs"
+        ]
+    ))
+)]
 pub struct LtOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,

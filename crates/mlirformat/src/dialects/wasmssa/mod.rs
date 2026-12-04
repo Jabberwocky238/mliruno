@@ -259,7 +259,7 @@ pub use xor::*;
         TruncSIOp<'a>,
         TruncUIOp<'a>,
         WrapOp<'a>,
-        XOrOp<'a>,
+        XOrOp<'a>
     ]
 )]
 pub enum WasmssaDialect<'a> {}

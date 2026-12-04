@@ -32,7 +32,11 @@ use super::*;
 /// // The gpu.wait op blocks until gpu.foo and gpu.bar have completed.
 /// gpu.wait [%t0, %t1]
 /// ```
-#[mlir::op("gpu.wait", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) attr-dict", results(async_token))]
+#[mlir::op(
+    "gpu.wait",
+    format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) attr-dict",
+    results(async_token)
+)]
 pub struct WaitOp<'a> {
     #[slot(async_dependencies_ty, name = "asyncDependencies")]
     pub async_dependencies: Vec<ValueId>,

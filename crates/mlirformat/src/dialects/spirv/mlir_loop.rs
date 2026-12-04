@@ -4,7 +4,13 @@ use crate::Registry;
 use mlircontext::OperationState;
 
 /// `spirv.mlir.loop control(Unroll) -> i32 { .. }`
-#[mlir::op("spirv.mlir.loop", custom, results(results), ods("loop_control" = C::Dialect("spirv.loop_control")), types("results" = Tp::Not(&Tp::Token)))]
+#[mlir::op(
+    "spirv.mlir.loop",
+    custom,
+    results(results),
+    ods("loop_control" = C::Dialect("spirv.loop_control")),
+    types("results" = Tp::Not(&Tp::Token))
+)]
 pub struct LoopOp<'a> {
     #[attr(dialect = "spirv.loop_control")]
     pub loop_control: Attribute<'a>,

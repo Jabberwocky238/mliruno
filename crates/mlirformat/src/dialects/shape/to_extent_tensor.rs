@@ -8,7 +8,35 @@ use super::*;
 /// extents of the shape.
 ///
 /// If the shape represents an error, this op's behavior is undefined.
-#[mlir::op("shape.to_extent_tensor", format = "$input attr-dict `:` type($input) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(results = [K::Tensor]), types("input" = Tp::Or(&[Tp::Dialect("shape.shape"), Tp::And(&[Tp::RankedTensor, Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Index)])]), "result" = Tp::And(&[Tp::Tensor, Tp::Elem(&Tp::Index)])))]
+#[mlir::op(
+    "shape.to_extent_tensor",
+    format = "$input attr-dict `:` type($input) `->` type($result)",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    kinds(results = [K::Tensor]),
+    types(
+        "input" = Tp::Or(&[
+            Tp::Dialect("shape.shape"),
+            Tp::And(&[
+                Tp::RankedTensor,
+                Tp::HasRank,
+                Tp::Rank(
+                    Cmp::Eq,
+                    1
+                ),
+                Tp::Elem(&Tp::Index)
+            ])
+        ]),
+        "result" = Tp::And(&[
+            Tp::Tensor,
+            Tp::Elem(&Tp::Index)
+        ])
+    )
+)]
 pub struct ToExtentTensorOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

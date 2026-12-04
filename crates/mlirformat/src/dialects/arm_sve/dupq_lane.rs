@@ -22,7 +22,119 @@ use super::*;
 ///
 /// Note: The semantics of the operation match those of the `svdupq_lane` intrinsics.
 /// [Source](https://developer.arm.com/architectures/instruction-sets/intrinsics/#q=svdupq_lane)
-#[mlir::op("arm_sve.dupq_lane", format = "$src `[` $lane `]` attr-dict `:` type($dst)", results(dst), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("lane" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }), types("src" = Tp::Or(&[Tp::And(&[Tp::Shape(&[2]), Tp::ScalableVector, Tp::Elem(&Tp::Or(&[Tp::Int(Some(64), Some(Sign::Signless)), Tp::Float(FloatKind::F64)]))]), Tp::And(&[Tp::Shape(&[4]), Tp::ScalableVector, Tp::Elem(&Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Float(FloatKind::F32)]))]), Tp::And(&[Tp::Shape(&[8]), Tp::ScalableVector, Tp::Elem(&Tp::Or(&[Tp::Int(Some(16), Some(Sign::Signless)), Tp::Float(FloatKind::F16), Tp::Float(FloatKind::BF16)]))]), Tp::And(&[Tp::Shape(&[16]), Tp::ScalableVector, Tp::Elem(&Tp::Int(Some(8), Some(Sign::Signless)))])]), "dst" = Tp::Or(&[Tp::And(&[Tp::Shape(&[2]), Tp::ScalableVector, Tp::Elem(&Tp::Or(&[Tp::Int(Some(64), Some(Sign::Signless)), Tp::Float(FloatKind::F64)]))]), Tp::And(&[Tp::Shape(&[4]), Tp::ScalableVector, Tp::Elem(&Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Float(FloatKind::F32)]))]), Tp::And(&[Tp::Shape(&[8]), Tp::ScalableVector, Tp::Elem(&Tp::Or(&[Tp::Int(Some(16), Some(Sign::Signless)), Tp::Float(FloatKind::F16), Tp::Float(FloatKind::BF16)]))]), Tp::And(&[Tp::Shape(&[16]), Tp::ScalableVector, Tp::Elem(&Tp::Int(Some(8), Some(Sign::Signless)))])])), matches("all of {src, dst} have same type" = Same(What::Type, &["src", "dst"])))]
+#[mlir::op(
+    "arm_sve.dupq_lane",
+    format = "$src `[` $lane `]` attr-dict `:` type($dst)",
+    results(dst),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    ods("lane" = C::Int {
+        width: 64,
+        sign: Sign::Signless,
+        min: None,
+        cases: None
+    }),
+    types(
+        "src" = Tp::Or(&[
+            Tp::And(&[
+                Tp::Shape(&[2]),
+                Tp::ScalableVector,
+                Tp::Elem(&Tp::Or(&[
+                    Tp::Int(
+                        Some(64),
+                        Some(Sign::Signless)
+                    ),
+                    Tp::Float(FloatKind::F64)
+                ]))
+            ]),
+            Tp::And(&[
+                Tp::Shape(&[4]),
+                Tp::ScalableVector,
+                Tp::Elem(&Tp::Or(&[
+                    Tp::Int(
+                        Some(32),
+                        Some(Sign::Signless)
+                    ),
+                    Tp::Float(FloatKind::F32)
+                ]))
+            ]),
+            Tp::And(&[
+                Tp::Shape(&[8]),
+                Tp::ScalableVector,
+                Tp::Elem(&Tp::Or(&[
+                    Tp::Int(
+                        Some(16),
+                        Some(Sign::Signless)
+                    ),
+                    Tp::Float(FloatKind::F16),
+                    Tp::Float(FloatKind::BF16)
+                ]))
+            ]),
+            Tp::And(&[
+                Tp::Shape(&[16]),
+                Tp::ScalableVector,
+                Tp::Elem(&Tp::Int(
+                    Some(8),
+                    Some(Sign::Signless)
+                ))
+            ])
+        ]),
+        "dst" = Tp::Or(&[
+            Tp::And(&[
+                Tp::Shape(&[2]),
+                Tp::ScalableVector,
+                Tp::Elem(&Tp::Or(&[
+                    Tp::Int(
+                        Some(64),
+                        Some(Sign::Signless)
+                    ),
+                    Tp::Float(FloatKind::F64)
+                ]))
+            ]),
+            Tp::And(&[
+                Tp::Shape(&[4]),
+                Tp::ScalableVector,
+                Tp::Elem(&Tp::Or(&[
+                    Tp::Int(
+                        Some(32),
+                        Some(Sign::Signless)
+                    ),
+                    Tp::Float(FloatKind::F32)
+                ]))
+            ]),
+            Tp::And(&[
+                Tp::Shape(&[8]),
+                Tp::ScalableVector,
+                Tp::Elem(&Tp::Or(&[
+                    Tp::Int(
+                        Some(16),
+                        Some(Sign::Signless)
+                    ),
+                    Tp::Float(FloatKind::F16),
+                    Tp::Float(FloatKind::BF16)
+                ]))
+            ]),
+            Tp::And(&[
+                Tp::Shape(&[16]),
+                Tp::ScalableVector,
+                Tp::Elem(&Tp::Int(
+                    Some(8),
+                    Some(Sign::Signless)
+                ))
+            ])
+        ])
+    ),
+    matches("all of {src, dst} have same type" = Same(
+        What::Type,
+        &[
+            "src",
+            "dst"
+        ]
+    ))
+)]
 pub struct DupQLaneOp<'a> {
     #[slot(dst)]
     pub src: ValueId,

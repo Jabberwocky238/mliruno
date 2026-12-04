@@ -12,7 +12,10 @@ use super::*;
 /// considered loops if they implement the `LoopLikeOpInterface`. Otherwise,
 /// this transform always succeeds. The transform consumes the target handle and
 /// modifies the payload.
-#[mlir::op("transform.loop.promote_if_one_iteration", format = "$target attr-dict `:` type($target)")]
+#[mlir::op(
+    "transform.loop.promote_if_one_iteration",
+    format = "$target attr-dict `:` type($target)"
+)]
 pub struct LoopPromoteIfOneIterationOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

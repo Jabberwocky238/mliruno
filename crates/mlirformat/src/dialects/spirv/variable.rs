@@ -4,7 +4,45 @@ use crate::Registry;
 use mlircontext::OperationState;
 
 /// `spirv.Variable init(%v) bind(0, 1) {..} : !spirv.ptr<f32, Function>`
-#[mlir::op("spirv.Variable", custom, results(pointer), ods("storage_class" = C::DialectCases("spirv.storage_class", Pick::OneOf(&["UniformConstant", "Input", "Uniform", "Output", "Workgroup", "CrossWorkgroup", "Private", "Function", "Generic", "PushConstant", "AtomicCounter", "Image", "StorageBuffer", "CallableDataKHR", "IncomingCallableDataKHR", "RayPayloadKHR", "HitAttributeKHR", "IncomingRayPayloadKHR", "ShaderRecordBufferKHR", "PhysicalStorageBuffer", "TaskPayloadWorkgroupEXT", "CodeSectionINTEL", "DeviceOnlyINTEL", "HostOnlyINTEL"]))), types("initializer" = Tp::Not(&Tp::Token), "pointer" = Tp::Dialect("spirv.ptr")), verifier)]
+#[mlir::op(
+    "spirv.Variable",
+    custom,
+    results(pointer),
+    ods("storage_class" = C::DialectCases(
+        "spirv.storage_class",
+        Pick::OneOf(&[
+            "UniformConstant",
+            "Input",
+            "Uniform",
+            "Output",
+            "Workgroup",
+            "CrossWorkgroup",
+            "Private",
+            "Function",
+            "Generic",
+            "PushConstant",
+            "AtomicCounter",
+            "Image",
+            "StorageBuffer",
+            "CallableDataKHR",
+            "IncomingCallableDataKHR",
+            "RayPayloadKHR",
+            "HitAttributeKHR",
+            "IncomingRayPayloadKHR",
+            "ShaderRecordBufferKHR",
+            "PhysicalStorageBuffer",
+            "TaskPayloadWorkgroupEXT",
+            "CodeSectionINTEL",
+            "DeviceOnlyINTEL",
+            "HostOnlyINTEL"
+        ])
+    )),
+    types(
+        "initializer" = Tp::Not(&Tp::Token),
+        "pointer" = Tp::Dialect("spirv.ptr")
+    ),
+    verifier
+)]
 pub struct VariableOp<'a> {
     #[slot(initializer_ty)]
     pub initializer: Vec<crate::ValueId>,

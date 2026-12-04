@@ -30,7 +30,27 @@ use super::*;
 ///   !gpu.mma_matrix<16x16xf16, "AOp">, !gpu.mma_matrix<16x16xf16, "BOp">>
 ///   -> !gpu.mma_matrix<16x16xf16, "COp">
 /// ```
-#[mlir::op("gpu.subgroup_mma_compute", format = "$opA`,` $opB`,` $opC attr-dict `:` type($opA)`,` type($opB) `->` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("a_transpose" = C::Unit, "b_transpose" = C::Unit), matches("all of {opC, res} have same type" = Same(What::Type, &["opC", "res"])))]
+#[mlir::op(
+    "gpu.subgroup_mma_compute",
+    format = "$opA`,` $opB`,` $opC attr-dict `:` type($opA)`,` type($opB) `->` type($res)",
+    results(res),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    ods(
+        "a_transpose" = C::Unit,
+        "b_transpose" = C::Unit
+    ),
+    matches("all of {opC, res} have same type" = Same(
+        What::Type,
+        &[
+            "opC",
+            "res"
+        ]
+    ))
+)]
 pub struct SubgroupMmaComputeOp<'a> {
     #[slot(op_a_ty, name = "opA")]
     pub op_a: ValueId,

@@ -5,7 +5,14 @@ use super::*;
 ///
 /// The `async.runtime.set_available` operation switches async token or value
 /// state to available.
-#[mlir::op("async.runtime.set_available", format = "$operand attr-dict `:` type($operand)", types("operand" = Tp::Or(&[Tp::Dialect("async.value"), Tp::Dialect("async.token")])))]
+#[mlir::op(
+    "async.runtime.set_available",
+    format = "$operand attr-dict `:` type($operand)",
+    types("operand" = Tp::Or(&[
+        Tp::Dialect("async.value"),
+        Tp::Dialect("async.token")
+    ]))
+)]
 pub struct RuntimeSetAvailableOp<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,

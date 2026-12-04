@@ -5,7 +5,10 @@ use super::*;
 ///
 /// This op populates all canonicalization patterns of all loaded dialects in
 /// an `apply_patterns` transform.
-#[mlir::op("transform.apply_patterns.canonicalization", format = "attr-dict")]
+#[mlir::op(
+    "transform.apply_patterns.canonicalization",
+    format = "attr-dict"
+)]
 pub struct ApplyCanonicalizationPatternsOp<'a> {
 }
 

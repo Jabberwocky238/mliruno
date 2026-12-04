@@ -22,7 +22,79 @@ use super::*;
 /// nvgpu.mma.sp.sync (%a, %b, %c) metadata (%meta) {mmaShape = [16, 8, 32]} :
 ///   (vector<4x2xf16>, vector<2x2xf16>, vector<2x2xf16>) -> vector<2x2xf16>
 /// ```
-#[mlir::op("nvgpu.mma.sp.sync", format = "`(` $matrixA`,` $matrixB`,` $matrixC `)` `metadata` `(` $sparseMetadata `)` attr-dict `:` `(` type($matrixA) `,` type($matrixB) `,` type($matrixC) `)` `->` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("sparsitySelector" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "tf32Enabled" = C::Unit), kinds(operands = [K::Vector, K::Vector, K::Vector, K::Vector], results = [K::Vector]), types("matrixA" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Not(&Tp::Token))]), "matrixB" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Not(&Tp::Token))]), "matrixC" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Not(&Tp::Token))]), "sparseMetadata" = Tp::And(&[Tp::FixedVector, Tp::Elem(&Tp::Int(Some(16), Some(Sign::Signless))), Tp::NumElements(Cmp::Eq, 2)]), "res" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Not(&Tp::Token))])))]
+#[mlir::op(
+    "nvgpu.mma.sp.sync",
+    format = "`(` $matrixA`,` $matrixB`,` $matrixC `)` `metadata` `(` $sparseMetadata `)` attr-dict `:` `(` type($matrixA) `,` type($matrixB) `,` type($matrixC) `)` `->` type($res)",
+    results(res),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    ods(
+        "sparsitySelector" = C::Int {
+            width: 32,
+            sign: Sign::Signless,
+            min: None,
+            cases: None
+        },
+        "tf32Enabled" = C::Unit
+    ),
+    kinds(
+        operands = [
+            K::Vector,
+            K::Vector,
+            K::Vector,
+            K::Vector
+        ],
+        results = [K::Vector]
+    ),
+    types(
+        "matrixA" = Tp::And(&[
+            Tp::Vector,
+            Tp::Rank(
+                Cmp::Ge,
+                1
+            ),
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "matrixB" = Tp::And(&[
+            Tp::Vector,
+            Tp::Rank(
+                Cmp::Ge,
+                1
+            ),
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "matrixC" = Tp::And(&[
+            Tp::Vector,
+            Tp::Rank(
+                Cmp::Ge,
+                1
+            ),
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "sparseMetadata" = Tp::And(&[
+            Tp::FixedVector,
+            Tp::Elem(&Tp::Int(
+                Some(16),
+                Some(Sign::Signless)
+            )),
+            Tp::NumElements(
+                Cmp::Eq,
+                2
+            )
+        ]),
+        "res" = Tp::And(&[
+            Tp::Vector,
+            Tp::Rank(
+                Cmp::Ge,
+                1
+            ),
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ])
+    )
+)]
 pub struct MmaSparseSyncOp<'a> {
     #[slot(matrix_a_ty, name = "matrixA")]
     pub matrix_a: ValueId,

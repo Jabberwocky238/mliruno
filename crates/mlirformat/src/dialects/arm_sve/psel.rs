@@ -18,7 +18,133 @@ use super::*;
 /// ```
 ///
 /// Note: This requires SME or SVE2.1 (`+sme` or `+sve2p1` in LLVM target features).
-#[mlir::op("arm_sve.psel", format = "$p1 `,` $p2 `[` $index `]` attr-dict `:` type($p1) `,` type($p2)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector, K::Vector, K::Index], results = [K::Vector]), types("p1" = Tp::And(&[Tp::ScalableVector, Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless))), Tp::Or(&[Tp::NumElements(Cmp::Eq, 16), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 1)])]), "p2" = Tp::And(&[Tp::ScalableVector, Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless))), Tp::Or(&[Tp::NumElements(Cmp::Eq, 16), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 1)])]), "index" = Tp::Index, "result" = Tp::And(&[Tp::ScalableVector, Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless))), Tp::Or(&[Tp::NumElements(Cmp::Eq, 16), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 1)])])), matches("all of {p1, result} have same type" = Same(What::Type, &["p1", "result"])))]
+#[mlir::op(
+    "arm_sve.psel",
+    format = "$p1 `,` $p2 `[` $index `]` attr-dict `:` type($p1) `,` type($p2)",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    kinds(
+        operands = [
+            K::Vector,
+            K::Vector,
+            K::Index
+        ],
+        results = [K::Vector]
+    ),
+    types(
+        "p1" = Tp::And(&[
+            Tp::ScalableVector,
+            Tp::Rank(
+                Cmp::Eq,
+                1
+            ),
+            Tp::Elem(&Tp::Int(
+                Some(1),
+                Some(Sign::Signless)
+            )),
+            Tp::Or(&[
+                Tp::NumElements(
+                    Cmp::Eq,
+                    16
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    8
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    4
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    2
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    1
+                )
+            ])
+        ]),
+        "p2" = Tp::And(&[
+            Tp::ScalableVector,
+            Tp::Rank(
+                Cmp::Eq,
+                1
+            ),
+            Tp::Elem(&Tp::Int(
+                Some(1),
+                Some(Sign::Signless)
+            )),
+            Tp::Or(&[
+                Tp::NumElements(
+                    Cmp::Eq,
+                    16
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    8
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    4
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    2
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    1
+                )
+            ])
+        ]),
+        "index" = Tp::Index,
+        "result" = Tp::And(&[
+            Tp::ScalableVector,
+            Tp::Rank(
+                Cmp::Eq,
+                1
+            ),
+            Tp::Elem(&Tp::Int(
+                Some(1),
+                Some(Sign::Signless)
+            )),
+            Tp::Or(&[
+                Tp::NumElements(
+                    Cmp::Eq,
+                    16
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    8
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    4
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    2
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    1
+                )
+            ])
+        ])
+    ),
+    matches("all of {p1, result} have same type" = Same(
+        What::Type,
+        &[
+            "p1",
+            "result"
+        ]
+    ))
+)]
 pub struct PselOp<'a> {
     #[slot(result)]
     pub p1: ValueId,

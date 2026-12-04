@@ -15,7 +15,11 @@ use super::*;
 /// // Code emitted for the operation above.
 /// int32_t v3 = v1 & v2;
 /// ```
-#[mlir::op("emitc.bitwise_and", format = "$lhs `,` $rhs attr-dict `:` functional-type($lhs $rhs, $result)", results(result))]
+#[mlir::op(
+    "emitc.bitwise_and",
+    format = "$lhs `,` $rhs attr-dict `:` functional-type($lhs $rhs, $result)",
+    results(result)
+)]
 pub struct BitwiseAndOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,

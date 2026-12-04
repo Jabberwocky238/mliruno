@@ -38,7 +38,31 @@ use super::*;
 /// // runtime assertion that the source's dimension size is actually 100).
 /// %4 = sparse_tensor.convert %d : tensor<?xf64> to tensor<100xf64, #SV>
 /// ```
-#[mlir::op("sparse_tensor.convert", format = "$source attr-dict `:` type($source) `to` type($dest)", results(dest), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, StageWithSortSparseOp), effects(), kinds(operands = [K::Tensor], results = [K::Tensor]), types("source" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))]), "dest" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))])))]
+#[mlir::op(
+    "sparse_tensor.convert",
+    format = "$source attr-dict `:` type($source) `to` type($dest)",
+    results(dest),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        StageWithSortSparseOp
+    ),
+    effects(),
+    kinds(
+        operands = [K::Tensor],
+        results = [K::Tensor]
+    ),
+    types(
+        "source" = Tp::And(&[
+            Tp::RankedTensor,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "dest" = Tp::And(&[
+            Tp::RankedTensor,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ])
+    )
+)]
 pub struct ConvertOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

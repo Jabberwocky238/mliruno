@@ -12,7 +12,12 @@ use super::*;
 /// ```mlir
 /// pdl.erase %root
 /// ```
-#[mlir::op("pdl.erase", format = "$opValue attr-dict", traits(HasParent = [RewriteOp]), types("opValue" = Tp::Dialect("pdl.operation")))]
+#[mlir::op(
+    "pdl.erase",
+    format = "$opValue attr-dict",
+    traits(HasParent = [RewriteOp]),
+    types("opValue" = Tp::Dialect("pdl.operation"))
+)]
 pub struct EraseOp<'a> {
     #[slot(op_value_ty, name = "opValue")]
     pub op_value: ValueId,

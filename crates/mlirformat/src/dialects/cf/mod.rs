@@ -37,7 +37,7 @@ pub use switch::*;
         Br<'a>,
         CondBr<'a>,
         Assert<'a>,
-        Switch<'a>,
+        Switch<'a>
     ]
 )]
 pub enum CfDialect<'a> {}

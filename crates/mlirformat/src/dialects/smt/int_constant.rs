@@ -11,7 +11,13 @@ use crate::{AsmNamed, Operation};
 
 /// `smt.int.constant -123` (SMTOps.cpp): the value an APInt of the width MLIR's parser reads it
 /// in (four bits a decimal digit), unsigned (`3973 : ui12`), written signed
-#[mlir::op("smt.int.constant", asm_names = names, custom, results(result), types("result" = Tp::Dialect("smt.int")))]
+#[mlir::op(
+    "smt.int.constant",
+    asm_names = names,
+    custom,
+    results(result),
+    types("result" = Tp::Dialect("smt.int"))
+)]
 pub struct IntConstantOp<'a> {
     pub value: Attribute<'a>,
     #[dtype(is = "!smt.int")]

@@ -13,7 +13,20 @@ use crate::{AsmNamed, Operation};
 /// ```mlir
 /// %x = shape.const_size 10
 /// ```
-#[mlir::op("shape.const_size", asm_names = names, format = "$value attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike), effects(), ods("value" = C::Index), types("result" = Tp::Dialect("shape.size")))]
+#[mlir::op(
+    "shape.const_size",
+    asm_names = names,
+    format = "$value attr-dict",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        ConstantLike
+    ),
+    effects(),
+    ods("value" = C::Index),
+    types("result" = Tp::Dialect("shape.size"))
+)]
 pub struct ConstSizeOp<'a> {
     #[attr(int = "index")]
     pub value: Attribute<'a>,

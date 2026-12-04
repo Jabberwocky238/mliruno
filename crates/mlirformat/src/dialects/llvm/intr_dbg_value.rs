@@ -2,7 +2,10 @@
 use super::*;
 
 /// `llvm.intr.dbg.value`: Describes how the value relates to a source language variable.
-#[mlir::op("llvm.intr.dbg.value", format = "qualified($varInfo) (qualified($locationExpr)^)? `=` $value `:` qualified(type($value)) attr-dict")]
+#[mlir::op(
+    "llvm.intr.dbg.value",
+    format = "qualified($varInfo) (qualified($locationExpr)^)? `=` $value `:` qualified(type($value)) attr-dict"
+)]
 pub struct DbgValueOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,

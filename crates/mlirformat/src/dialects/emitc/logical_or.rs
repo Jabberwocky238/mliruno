@@ -15,7 +15,12 @@ use super::*;
 /// // Code emitted for the operation above.
 /// bool v3 = v1 || v2;
 /// ```
-#[mlir::op("emitc.logical_or", format = "$lhs `,` $rhs attr-dict `:` qualified(type($lhs)) `,` qualified(type($rhs))", results(result), kinds(results = [K::Integer]))]
+#[mlir::op(
+    "emitc.logical_or",
+    format = "$lhs `,` $rhs attr-dict `:` qualified(type($lhs)) `,` qualified(type($rhs))",
+    results(result),
+    kinds(results = [K::Integer])
+)]
 pub struct LogicalOrOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,

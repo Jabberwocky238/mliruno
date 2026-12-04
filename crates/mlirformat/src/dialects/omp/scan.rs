@@ -25,7 +25,16 @@ use super::*;
 ///
 /// The `exclusive_vars` is a variadic list of operands that specifies the
 /// scan-reduction accumulator symbols.
-#[mlir::op("omp.scan", format = "oilist( `inclusive` `(` $inclusive_vars `:` type($inclusive_vars) `)` | `exclusive` `(` $exclusive_vars `:` type($exclusive_vars) `)` ) attr-dict", traits(AttrSizedOperandSegments), effects(write(op)), types("inclusive_vars" = Tp::Not(&Tp::Token), "exclusive_vars" = Tp::Not(&Tp::Token)))]
+#[mlir::op(
+    "omp.scan",
+    format = "oilist(`inclusive` `(` $inclusive_vars `:` type($inclusive_vars) `)` | `exclusive` `(` $exclusive_vars `:` type($exclusive_vars) `)`) attr-dict",
+    traits(AttrSizedOperandSegments),
+    effects(write(op)),
+    types(
+        "inclusive_vars" = Tp::Not(&Tp::Token),
+        "exclusive_vars" = Tp::Not(&Tp::Token)
+    )
+)]
 pub struct ScanOp<'a> {
     #[slot(inclusive_vars_ty)]
     pub inclusive_vars: Vec<ValueId>,

@@ -14,7 +14,10 @@ use super::*;
 /// %0 = transform.structured.match ops{["affine.for"]} in %arg1 : (!transform.any_op) -> !transform.any_op
 /// transform.affine.super_vectorize %0 [8, 16] fastest_varying_pattern=[1,0] vectorize_reductions=true : !transform.any_op
 /// ```
-#[mlir::op("transform.affine.super_vectorize", format = "$target $vector_sizes (`fastest_varying_pattern` `=` $fastest_varying_pattern^)? (`vectorize_reductions` `=` $vectorize_reductions^)? attr-dict `:` type($target)")]
+#[mlir::op(
+    "transform.affine.super_vectorize",
+    format = "$target $vector_sizes (`fastest_varying_pattern` `=` $fastest_varying_pattern^)? (`vectorize_reductions` `=` $vectorize_reductions^)? attr-dict `:` type($target)"
+)]
 pub struct SuperVectorizeOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

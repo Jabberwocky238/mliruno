@@ -14,7 +14,22 @@ use alloc::vec;
 /// function.
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("shape.func", default_dialect = "shape", custom, traits(AffineScope, AutomaticAllocationScope, IsIsolatedFromAbove), ods("sym_name" = C::Str, "function_type" = C::Type(Some(TypeOf::Function)), "sym_visibility" = C::Str), types("function_type" = Tp::Function))]
+#[mlir::op(
+    "shape.func",
+    default_dialect = "shape",
+    custom,
+    traits(
+        AffineScope,
+        AutomaticAllocationScope,
+        IsIsolatedFromAbove
+    ),
+    ods(
+        "sym_name" = C::Str,
+        "function_type" = C::Type(Some(TypeOf::Function)),
+        "sym_visibility" = C::Str
+    ),
+    types("function_type" = Tp::Function)
+)]
 pub struct FuncOp<'a> {
     pub sym_name: String,
     #[attr]

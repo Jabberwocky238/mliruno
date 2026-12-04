@@ -36,7 +36,11 @@ use super::*;
 /// The returned handle points to the same LaunchOp operand, consuming it and
 /// producing a new SSA value to satisfy chaining and linearity of the IR
 /// properties.
-#[mlir::op("transform.gpu.map_forall_to_blocks", format = "$target (`generate_gpu_launch` $generate_gpu_launch^)? (`grid_dims` `=` $grid_dims^)? attr-dict `:` functional-type($target, $result)", results(result))]
+#[mlir::op(
+    "transform.gpu.map_forall_to_blocks",
+    format = "$target (`generate_gpu_launch` $generate_gpu_launch^)? (`grid_dims` `=` $grid_dims^)? attr-dict `:` functional-type($target, $result)",
+    results(result)
+)]
 pub struct MapForallToBlocks<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

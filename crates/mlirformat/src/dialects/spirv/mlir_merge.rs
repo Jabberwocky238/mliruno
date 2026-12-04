@@ -11,7 +11,22 @@ use super::*;
 ///
 /// The instruction is also used to yield values from inside the selection/loop region
 /// to the outside, as values that were sunk into the region cannot otherwise escape it.
-#[mlir::op("spirv.mlir.merge", format = "attr-dict ($operands^ `:` type($operands))?", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasParent = [crate::dialects::spirv::SelectionOp, crate::dialects::spirv::LoopOp], IsTerminator, ReturnLike), effects(), types("operands" = Tp::Not(&Tp::Token)))]
+#[mlir::op(
+    "spirv.mlir.merge",
+    format = "attr-dict ($operands^ `:` type($operands))?",
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        HasParent = [
+            crate::dialects::spirv::SelectionOp,
+            crate::dialects::spirv::LoopOp
+        ],
+        IsTerminator,
+        ReturnLike
+    ),
+    effects(),
+    types("operands" = Tp::Not(&Tp::Token))
+)]
 pub struct MergeOp<'a> {
     #[slot(operands_ty)]
     pub operands: Vec<ValueId>,

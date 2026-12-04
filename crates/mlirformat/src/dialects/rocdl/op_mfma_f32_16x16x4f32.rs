@@ -10,7 +10,54 @@ use super::*;
 /// ```mlir
 /// %r0 = mfma.f32.16x16x4f32 %a0, %b0, %c0, 0, 0, none : (f32, f32, vector<4xf32>) -> vector<4xf32>
 /// ```
-#[mlir::op("rocdl.mfma.f32.16x16x4f32", format = "$a `,` $b `,` $c `,` $cbsz `,` $abid `,` $blgp attr-dict `:` functional-type($a $b $c, $res)", results(res), ods("cbsz" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "abid" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "blgp" = C::Dialect("rocdl.mfma_perm_b")), kinds(operands = [K::Any, K::Any, K::Vector], results = [K::Vector]), types("a" = Tp::Float(FloatKind::F32), "b" = Tp::Float(FloatKind::F32), "c" = Tp::And(&[Tp::FixedVector, Tp::Elem(&Tp::Float(FloatKind::F32)), Tp::NumElements(Cmp::Eq, 4)]), "res" = Tp::And(&[Tp::FixedVector, Tp::Elem(&Tp::Float(FloatKind::F32)), Tp::NumElements(Cmp::Eq, 4)])))]
+#[mlir::op(
+    "rocdl.mfma.f32.16x16x4f32",
+    format = "$a `,` $b `,` $c `,` $cbsz `,` $abid `,` $blgp attr-dict `:` functional-type($a $b $c, $res)",
+    results(res),
+    ods(
+        "cbsz" = C::Int {
+            width: 32,
+            sign: Sign::Signless,
+            min: None,
+            cases: None
+        },
+        "abid" = C::Int {
+            width: 32,
+            sign: Sign::Signless,
+            min: None,
+            cases: None
+        },
+        "blgp" = C::Dialect("rocdl.mfma_perm_b")
+    ),
+    kinds(
+        operands = [
+            K::Any,
+            K::Any,
+            K::Vector
+        ],
+        results = [K::Vector]
+    ),
+    types(
+        "a" = Tp::Float(FloatKind::F32),
+        "b" = Tp::Float(FloatKind::F32),
+        "c" = Tp::And(&[
+            Tp::FixedVector,
+            Tp::Elem(&Tp::Float(FloatKind::F32)),
+            Tp::NumElements(
+                Cmp::Eq,
+                4
+            )
+        ]),
+        "res" = Tp::And(&[
+            Tp::FixedVector,
+            Tp::Elem(&Tp::Float(FloatKind::F32)),
+            Tp::NumElements(
+                Cmp::Eq,
+                4
+            )
+        ])
+    )
+)]
 pub struct mfma_f32_16x16x4f32<'a> {
     #[slot(a_ty)]
     pub a: ValueId,

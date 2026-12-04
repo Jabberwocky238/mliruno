@@ -21,7 +21,28 @@ use super::*;
 /// // %2 = %s2
 ///
 /// ```
-#[mlir::op("sparse_tensor.slice.stride", format = "$slice `at` $dim attr-dict `:` type($slice)", results(stride), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("dim" = C::Index), kinds(operands = [K::Tensor], results = [K::Index]), types("slice" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))]), "stride" = Tp::Index))]
+#[mlir::op(
+    "sparse_tensor.slice.stride",
+    format = "$slice `at` $dim attr-dict `:` type($slice)",
+    results(stride),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    ods("dim" = C::Index),
+    kinds(
+        operands = [K::Tensor],
+        results = [K::Index]
+    ),
+    types(
+        "slice" = Tp::And(&[
+            Tp::RankedTensor,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "stride" = Tp::Index
+    )
+)]
 pub struct ToSliceStrideOp<'a> {
     #[slot(slice_ty)]
     pub slice: ValueId,

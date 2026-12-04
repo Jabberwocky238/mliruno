@@ -1,7 +1,51 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
 
-#[mlir::op("rocdl.swmmac.f32.16x16x32.bf8.fp8", format = "$a `,` $b `,` $c `,` $index attr-dict `:` functional-type($a $b $c $index, $res)", results(res), kinds(operands = [K::Any, K::Any, K::Any, K::Integer]), types("a" = Tp::Or(&[Tp::Int(None, None), Tp::Elem(&Tp::Int(None, None))]), "b" = Tp::Or(&[Tp::Int(None, None), Tp::Elem(&Tp::Int(None, None))]), "c" = Tp::Or(&[Tp::Float(FloatKind::F32), Tp::Elem(&Tp::Float(FloatKind::F32))]), "index" = Tp::Int(Some(32), Some(Sign::Signless)), "res" = Tp::Or(&[Tp::Float(FloatKind::F32), Tp::Elem(&Tp::Float(FloatKind::F32))])))]
+#[mlir::op(
+    "rocdl.swmmac.f32.16x16x32.bf8.fp8",
+    format = "$a `,` $b `,` $c `,` $index attr-dict `:` functional-type($a $b $c $index, $res)",
+    results(res),
+    kinds(operands = [
+        K::Any,
+        K::Any,
+        K::Any,
+        K::Integer
+    ]),
+    types(
+        "a" = Tp::Or(&[
+            Tp::Int(
+                None,
+                None
+            ),
+            Tp::Elem(&Tp::Int(
+                None,
+                None
+            ))
+        ]),
+        "b" = Tp::Or(&[
+            Tp::Int(
+                None,
+                None
+            ),
+            Tp::Elem(&Tp::Int(
+                None,
+                None
+            ))
+        ]),
+        "c" = Tp::Or(&[
+            Tp::Float(FloatKind::F32),
+            Tp::Elem(&Tp::Float(FloatKind::F32))
+        ]),
+        "index" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        ),
+        "res" = Tp::Or(&[
+            Tp::Float(FloatKind::F32),
+            Tp::Elem(&Tp::Float(FloatKind::F32))
+        ])
+    )
+)]
 pub struct swmmac_f32_16x16x32_bf8_fp8<'a> {
     #[slot(a_ty)]
     pub a: ValueId,

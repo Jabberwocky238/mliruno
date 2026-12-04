@@ -70,7 +70,18 @@ use super::*;
 /// ```
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("spirv.SpecConstantOperation", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SingleBlock, SingleBlockImplicitTerminator = YieldOp), effects(), types("result" = Tp::Not(&Tp::Token)))]
+#[mlir::op(
+    "spirv.SpecConstantOperation",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        SingleBlock,
+        SingleBlockImplicitTerminator = YieldOp
+    ),
+    effects(),
+    types("result" = Tp::Not(&Tp::Token))
+)]
 pub struct SpecConstantOperationOp<'a> {
     pub body: RegionId,
     pub result: Type<'a>,

@@ -4,7 +4,25 @@ use super::*;
 /// `tosa.mul_shape`: Elementwise multiplication of shapes.
 ///
 /// Elementwise multiplication of input1 and input2.
-#[mlir::op("tosa.mul_shape", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands, TosaShapeOperator, TosaShapeOperatorWithSameRanks), effects(), types("input1" = Tp::Dialect("tosa.shape"), "input2" = Tp::Dialect("tosa.shape"), "output" = Tp::Dialect("tosa.shape")))]
+#[mlir::op(
+    "tosa.mul_shape",
+    format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)",
+    results(output),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        TosaOp,
+        TosaResolvableShapeOperands,
+        TosaShapeOperator,
+        TosaShapeOperatorWithSameRanks
+    ),
+    effects(),
+    types(
+        "input1" = Tp::Dialect("tosa.shape"),
+        "input2" = Tp::Dialect("tosa.shape"),
+        "output" = Tp::Dialect("tosa.shape")
+    )
+)]
 pub struct MulShapeOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,

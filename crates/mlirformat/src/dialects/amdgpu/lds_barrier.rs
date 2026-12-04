@@ -28,7 +28,10 @@ use super::*;
 /// (those which will implement this barrier by emitting inline assembly),
 /// use of this operation will impede the usabiliity of memory watches (including
 /// breakpoints set on variables) when debugging.
-#[mlir::op("amdgpu.lds_barrier", format = "attr-dict")]
+#[mlir::op(
+    "amdgpu.lds_barrier",
+    format = "attr-dict"
+)]
 pub struct LDSBarrierOp<'a> {
 }
 

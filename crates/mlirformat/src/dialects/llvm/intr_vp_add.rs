@@ -3,7 +3,39 @@ use super::*;
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vp.add", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector, K::Vector, K::Vector, K::Integer]), types("lhs" = Tp::Elem(&Tp::Int(None, Some(Sign::Signless))), "rhs" = Tp::Elem(&Tp::Int(None, Some(Sign::Signless))), "mask" = Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless))), "evl" = Tp::Int(Some(32), Some(Sign::Signless))))]
+#[mlir::op(
+    "llvm.intr.vp.add",
+    results(res),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    kinds(operands = [
+        K::Vector,
+        K::Vector,
+        K::Vector,
+        K::Integer
+    ]),
+    types(
+        "lhs" = Tp::Elem(&Tp::Int(
+            None,
+            Some(Sign::Signless)
+        )),
+        "rhs" = Tp::Elem(&Tp::Int(
+            None,
+            Some(Sign::Signless)
+        )),
+        "mask" = Tp::Elem(&Tp::Int(
+            Some(1),
+            Some(Sign::Signless)
+        )),
+        "evl" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        )
+    )
+)]
 pub struct VPAddOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,

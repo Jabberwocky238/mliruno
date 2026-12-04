@@ -17,7 +17,10 @@ use super::*;
 /// %0 = arith.addi %arg1, %c1 overflow<nsw> : index
 /// %1 = memref.load %arg0[%0] : memref<?xf32>
 /// ```
-#[mlir::op("transform.apply_patterns.vector.sink_mem_ops", format = "attr-dict")]
+#[mlir::op(
+    "transform.apply_patterns.vector.sink_mem_ops",
+    format = "attr-dict"
+)]
 pub struct ApplySinkVectorMemPatternsOp<'a> {
 }
 

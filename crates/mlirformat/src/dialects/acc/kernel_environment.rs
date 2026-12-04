@@ -13,7 +13,54 @@ use super::*;
 /// This allows kernel execution parallelism and privatization to be
 /// handled separately, facilitating eventual lowering to GPU dialect where
 /// kernel launching and compute offloading are handled separately.
-#[mlir::op("acc.kernel_environment", format = "oilist( `dataOperands` `(` $dataClauseOperands `:` type($dataClauseOperands) `)` | `async` `` custom<OperandWithKeywordOnly>($asyncOperand, type($asyncOperand), $asyncOnly) | `wait_devnum` `(` $waitDevnum `:` type($waitDevnum) `)` | `wait` `` custom<OperandsWithKeywordOnly>($waitOperands, type($waitOperands), $waitOnly) ) $region attr-dict", traits(AttrSizedOperandSegments, HasRecursiveMemoryEffects, NoTerminator, SingleBlock), effects(write(op, resource = "ConstructResource"), read(op, resource = "CurrentDeviceIdResource")), ods("asyncOnly" = C::Unit, "waitOnly" = C::Unit), types("dataClauseOperands" = Tp::Not(&Tp::Token), "asyncOperand" = Tp::Or(&[Tp::Int(None, None), Tp::Index]), "waitDevnum" = Tp::Or(&[Tp::Int(None, None), Tp::Index]), "waitOperands" = Tp::Or(&[Tp::Int(None, None), Tp::Index])))]
+#[mlir::op(
+    "acc.kernel_environment",
+    format = "oilist(`dataOperands` `(` $dataClauseOperands `:` type($dataClauseOperands) `)` | `async` `` custom<OperandWithKeywordOnly>($asyncOperand, type($asyncOperand), $asyncOnly) | `wait_devnum` `(` $waitDevnum `:` type($waitDevnum) `)` | `wait` `` custom<OperandsWithKeywordOnly>($waitOperands, type($waitOperands), $waitOnly)) $region attr-dict",
+    traits(
+        AttrSizedOperandSegments,
+        HasRecursiveMemoryEffects,
+        NoTerminator,
+        SingleBlock
+    ),
+    effects(
+        write(
+            op,
+            resource = "ConstructResource"
+        ),
+        read(
+            op,
+            resource = "CurrentDeviceIdResource"
+        )
+    ),
+    ods(
+        "asyncOnly" = C::Unit,
+        "waitOnly" = C::Unit
+    ),
+    types(
+        "dataClauseOperands" = Tp::Not(&Tp::Token),
+        "asyncOperand" = Tp::Or(&[
+            Tp::Int(
+                None,
+                None
+            ),
+            Tp::Index
+        ]),
+        "waitDevnum" = Tp::Or(&[
+            Tp::Int(
+                None,
+                None
+            ),
+            Tp::Index
+        ]),
+        "waitOperands" = Tp::Or(&[
+            Tp::Int(
+                None,
+                None
+            ),
+            Tp::Index
+        ])
+    )
+)]
 pub struct KernelEnvironmentOp<'a> {
     #[slot(data_clause_operands_ty, name = "dataClauseOperands")]
     pub data_clause_operands: Vec<ValueId>,

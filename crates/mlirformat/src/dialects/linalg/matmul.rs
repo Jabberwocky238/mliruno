@@ -4,7 +4,38 @@ use crate::Registry;
 use mlircontext::OperationState;
 
 #[doc = "`linalg.matmul`。"]
-#[mlir::op("linalg.matmul", custom, results(result_tensors), traits(AttrSizedOperandSegments, ConditionallySpeculatable, HasRecursiveMemoryEffects, LinalgOp, SingleBlock, SingleBlockImplicitTerminator = Yield), effects(custom), ods("cast" = C::DialectCases("linalg.type_fn", Pick::OneOf(&["cast_signed", "cast_unsigned"]))), types("inputs" = Tp::Not(&Tp::Token), "outputs" = Tp::And(&[Tp::Shaped, Tp::Elem(&Tp::Not(&Tp::Token))]), "result_tensors" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))])))]
+#[mlir::op(
+    "linalg.matmul",
+    custom,
+    results(result_tensors),
+    traits(
+        AttrSizedOperandSegments,
+        ConditionallySpeculatable,
+        HasRecursiveMemoryEffects,
+        LinalgOp,
+        SingleBlock,
+        SingleBlockImplicitTerminator = Yield
+    ),
+    effects(custom),
+    ods("cast" = C::DialectCases(
+        "linalg.type_fn",
+        Pick::OneOf(&[
+            "cast_signed",
+            "cast_unsigned"
+        ])
+    )),
+    types(
+        "inputs" = Tp::Not(&Tp::Token),
+        "outputs" = Tp::And(&[
+            Tp::Shaped,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "result_tensors" = Tp::And(&[
+            Tp::RankedTensor,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ])
+    )
+)]
 pub struct Matmul<'a> {
     #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,

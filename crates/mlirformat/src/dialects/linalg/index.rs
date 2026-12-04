@@ -36,7 +36,18 @@ use super::*;
 ///   }
 /// }
 /// ```
-#[mlir::op("linalg.index", format = "$dim attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(results = [K::Index]), types("result" = Tp::Index))]
+#[mlir::op(
+    "linalg.index",
+    format = "$dim attr-dict `:` type($result)",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    kinds(results = [K::Index]),
+    types("result" = Tp::Index)
+)]
 pub struct IndexOp<'a> {
     #[attr(int = "i64")]
     pub dim: Attribute<'a>,

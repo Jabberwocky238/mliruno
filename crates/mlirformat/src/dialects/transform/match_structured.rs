@@ -36,7 +36,15 @@ use super::*;
 /// in "suppress" mode as long as the operand handle is associated with exactly
 /// one payload operation. It produces a definite failure when the handle is
 /// not associated with exactly one payload operation.
-#[mlir::op("transform.match.structured", format = "(`failures` `(` $failure_propagation_mode^ `)`)?$current `:` custom<SemiFunctionType>(type($current), type($outputs))attr-dict-with-keyword $body_region", results(outputs), traits(SingleBlock, SingleBlockImplicitTerminator = MatchStructuredYieldOp))]
+#[mlir::op(
+    "transform.match.structured",
+    format = "(`failures` `(` $failure_propagation_mode^ `)`)?$current `:` custom<SemiFunctionType>(type($current), type($outputs))attr-dict-with-keyword $body_region",
+    results(outputs),
+    traits(
+        SingleBlock,
+        SingleBlockImplicitTerminator = MatchStructuredYieldOp
+    )
+)]
 pub struct MatchStructuredOp<'a> {
     #[slot(current_ty)]
     pub current: ValueId,

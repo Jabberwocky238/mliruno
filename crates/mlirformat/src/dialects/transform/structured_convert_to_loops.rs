@@ -6,7 +6,11 @@ use super::*;
 /// the `generateScalarImplementation` method, lowers the operation to
 /// loops. The return handle points to all generated loops.
 /// Fails if the payload ops cannot be lowered to loops.
-#[mlir::op("transform.structured.convert_to_loops", format = "$target attr-dict `:` functional-type($target, $result)", results(result))]
+#[mlir::op(
+    "transform.structured.convert_to_loops",
+    format = "$target attr-dict `:` functional-type($target, $result)",
+    results(result)
+)]
 pub struct ConvertToLoopsOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

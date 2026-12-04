@@ -24,7 +24,38 @@ use super::*;
 /// ```mlir
 /// %1 = spirv.GL.UnpackHalf2x16 %0 : i32 -> vector<2xf32>
 /// ```
-#[mlir::op("spirv.GL.UnpackHalf2x16", format = "attr-dict $operand `:` type($operand) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Integer], results = [K::Vector]), types("operand" = Tp::Int(Some(32), Some(Sign::Signless)), "result" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Float(FloatKind::F32)), Tp::NumElements(Cmp::Eq, 2)])))]
+#[mlir::op(
+    "spirv.GL.UnpackHalf2x16",
+    format = "attr-dict $operand `:` type($operand) `->` type($result)",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    kinds(
+        operands = [K::Integer],
+        results = [K::Vector]
+    ),
+    types(
+        "operand" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        ),
+        "result" = Tp::And(&[
+            Tp::Vector,
+            Tp::Rank(
+                Cmp::Ge,
+                1
+            ),
+            Tp::Elem(&Tp::Float(FloatKind::F32)),
+            Tp::NumElements(
+                Cmp::Eq,
+                2
+            )
+        ])
+    )
+)]
 pub struct GLUnpackHalf2x16Op<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,

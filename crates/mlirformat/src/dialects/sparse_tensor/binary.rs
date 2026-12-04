@@ -105,7 +105,25 @@ use super::*;
 ///     linalg.yield %result : f64
 /// } -> tensor<?x?xf64, #CSR>
 /// ```
-#[mlir::op("sparse_tensor.binary", format = "$x `,` $y `:` attr-dict type($x) `,` type($y) `to` type($output) `\\n` `overlap` `=` $overlapRegion `\\n` `left` `=` (`identity` $left_identity^):($leftRegion)? `\\n` `right` `=` (`identity` $right_identity^):($rightRegion)?", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("left_identity" = C::Unit, "right_identity" = C::Unit), types("x" = Tp::Not(&Tp::Token), "y" = Tp::Not(&Tp::Token), "output" = Tp::Not(&Tp::Token)))]
+#[mlir::op(
+    "sparse_tensor.binary",
+    format = "$x `,` $y `:` attr-dict type($x) `,` type($y) `to` type($output) `\\n` `overlap` `=` $overlapRegion `\\n` `left` `=` (`identity` $left_identity^):($leftRegion)? `\\n` `right` `=` (`identity` $right_identity^):($rightRegion)?",
+    results(output),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    ods(
+        "left_identity" = C::Unit,
+        "right_identity" = C::Unit
+    ),
+    types(
+        "x" = Tp::Not(&Tp::Token),
+        "y" = Tp::Not(&Tp::Token),
+        "output" = Tp::Not(&Tp::Token)
+    )
+)]
 pub struct BinaryOp<'a> {
     #[slot(x_ty)]
     pub x: ValueId,

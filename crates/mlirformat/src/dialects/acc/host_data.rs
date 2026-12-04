@@ -13,7 +13,26 @@ use super::*;
 ///
 /// }
 /// ```
-#[mlir::op("acc.host_data", format = "oilist( `if` `(` $ifCond `)` | `dataOperands` `(` $dataClauseOperands `:` type($dataClauseOperands) `)` ) $region attr-dict-with-keyword", traits(AttrSizedOperandSegments), effects(write(op, resource = "ConstructResource"), read(op, resource = "CurrentDeviceIdResource")), ods("ifPresent" = C::Unit), types("ifCond" = Tp::Int(Some(1), Some(Sign::Signless))))]
+#[mlir::op(
+    "acc.host_data",
+    format = "oilist(`if` `(` $ifCond `)` | `dataOperands` `(` $dataClauseOperands `:` type($dataClauseOperands) `)`) $region attr-dict-with-keyword",
+    traits(AttrSizedOperandSegments),
+    effects(
+        write(
+            op,
+            resource = "ConstructResource"
+        ),
+        read(
+            op,
+            resource = "CurrentDeviceIdResource"
+        )
+    ),
+    ods("ifPresent" = C::Unit),
+    types("ifCond" = Tp::Int(
+        Some(1),
+        Some(Sign::Signless)
+    ))
+)]
 pub struct HostDataOp<'a> {
     #[slot(if_cond_ty, name = "ifCond")]
     pub if_cond: Vec<ValueId>,

@@ -68,7 +68,7 @@ pub use wait::*;
         ReduceScatterBlockOp<'a>,
         RetvalCheckOp<'a>,
         SendOp<'a>,
-        Wait<'a>,
+        Wait<'a>
     ]
 )]
 pub enum MpiDialect<'a> {}

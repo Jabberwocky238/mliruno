@@ -21,7 +21,58 @@ use super::*;
 /// `async` and `wait` operands are supported with `device_type` information.
 /// They should only be accessed by the extra provided getters. If modified,
 /// the corresponding `device_type` attributes must be modified as well.
-#[mlir::op("acc.data", format = "oilist( `if` `(` $ifCond `)` | `async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly) | `dataOperands` `(` $dataClauseOperands `:` type($dataClauseOperands) `)` | `wait` `` custom<WaitClause>($waitOperands, type($waitOperands), $waitOperandsDeviceType, $waitOperandsSegments, $hasWaitDevnum, $waitOnly) ) $region attr-dict-with-keyword", traits(AttrSizedOperandSegments, HasRecursiveMemoryEffects), effects(write(op, resource = "ConstructResource"), read(op, resource = "CurrentDeviceIdResource")), ods("waitOperandsSegments" = C::DenseArray { elem: Elem::Int(32), order: None, min: None }, "defaultAttr" = C::DialectCases("acc.defaultvalue", Pick::OneOf(&["present", "none"]))), types("ifCond" = Tp::Int(Some(1), Some(Sign::Signless)), "asyncOperands" = Tp::Or(&[Tp::Int(None, None), Tp::Index]), "waitOperands" = Tp::Or(&[Tp::Int(None, None), Tp::Index])))]
+#[mlir::op(
+    "acc.data",
+    format = "oilist(`if` `(` $ifCond `)` | `async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly) | `dataOperands` `(` $dataClauseOperands `:` type($dataClauseOperands) `)` | `wait` `` custom<WaitClause>($waitOperands, type($waitOperands), $waitOperandsDeviceType, $waitOperandsSegments, $hasWaitDevnum, $waitOnly)) $region attr-dict-with-keyword",
+    traits(
+        AttrSizedOperandSegments,
+        HasRecursiveMemoryEffects
+    ),
+    effects(
+        write(
+            op,
+            resource = "ConstructResource"
+        ),
+        read(
+            op,
+            resource = "CurrentDeviceIdResource"
+        )
+    ),
+    ods(
+        "waitOperandsSegments" = C::DenseArray {
+            elem: Elem::Int(32),
+            order: None,
+            min: None
+        },
+        "defaultAttr" = C::DialectCases(
+            "acc.defaultvalue",
+            Pick::OneOf(&[
+                "present",
+                "none"
+            ])
+        )
+    ),
+    types(
+        "ifCond" = Tp::Int(
+            Some(1),
+            Some(Sign::Signless)
+        ),
+        "asyncOperands" = Tp::Or(&[
+            Tp::Int(
+                None,
+                None
+            ),
+            Tp::Index
+        ]),
+        "waitOperands" = Tp::Or(&[
+            Tp::Int(
+                None,
+                None
+            ),
+            Tp::Index
+        ])
+    )
+)]
 pub struct DataOp<'a> {
     #[slot(if_cond_ty, name = "ifCond")]
     pub if_cond: Vec<ValueId>,

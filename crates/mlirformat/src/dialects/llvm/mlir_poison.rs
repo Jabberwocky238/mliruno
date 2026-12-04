@@ -15,7 +15,17 @@ use super::*;
 /// // by a float.
 /// %0 = llvm.mlir.poison : !llvm.struct<(i32, f32)>
 /// ```
-#[mlir::op("llvm.mlir.poison", format = "attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike), effects())]
+#[mlir::op(
+    "llvm.mlir.poison",
+    format = "attr-dict `:` type($res)",
+    results(res),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        ConstantLike
+    ),
+    effects()
+)]
 pub struct PoisonOp<'a> {
     pub res: Type<'a>,
 }

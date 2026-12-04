@@ -19,7 +19,21 @@ use super::*;
 /// instruction cache.
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("affine.prefetch", traits(MemRefsNormalizable), ods("isWrite" = C::Bool, "isDataCache" = C::Bool), types("memref" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), "indices" = Tp::Index))]
+#[mlir::op(
+    "affine.prefetch",
+    traits(MemRefsNormalizable),
+    ods(
+        "isWrite" = C::Bool,
+        "isDataCache" = C::Bool
+    ),
+    types(
+        "memref" = Tp::And(&[
+            Tp::MemRef,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "indices" = Tp::Index
+    )
+)]
 pub struct AffinePrefetchOp<'a> {
     #[slot(memref_ty)]
     pub memref: ValueId,

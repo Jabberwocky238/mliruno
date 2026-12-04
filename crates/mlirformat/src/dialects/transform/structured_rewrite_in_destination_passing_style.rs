@@ -22,7 +22,11 @@ use super::*;
 ///   - `tensor.generate` case, the returned handle points to the linalg.generic.
 ///   - `tensor.from_elements` case, the returned handle points to the last
 ///     `tensor.insert`.
-#[mlir::op("transform.structured.rewrite_in_destination_passing_style", format = "$target attr-dict `:` functional-type($target, $transformed)", results(transformed))]
+#[mlir::op(
+    "transform.structured.rewrite_in_destination_passing_style",
+    format = "$target attr-dict `:` functional-type($target, $transformed)",
+    results(transformed)
+)]
 pub struct RewriteInDestinationPassingStyleOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

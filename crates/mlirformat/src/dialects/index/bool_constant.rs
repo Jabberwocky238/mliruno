@@ -3,7 +3,24 @@ use alloc::string::String;
 use alloc::vec;
 use crate::{AsmNamed, Operation};
 
-#[mlir::op("index.bool.constant", asm_names = names, format = "attr-dict $value", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike), effects(), ods("value" = C::Bool), kinds(results = [K::Integer]), types("result" = Tp::Int(Some(1), Some(Sign::Signless))))]
+#[mlir::op(
+    "index.bool.constant",
+    asm_names = names,
+    format = "attr-dict $value",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        ConstantLike
+    ),
+    effects(),
+    ods("value" = C::Bool),
+    kinds(results = [K::Integer]),
+    types("result" = Tp::Int(
+        Some(1),
+        Some(Sign::Signless)
+    ))
+)]
 pub struct BoolConstantOp<'a> {
     pub value: Attribute<'a>,
     #[dtype(is = i1)]

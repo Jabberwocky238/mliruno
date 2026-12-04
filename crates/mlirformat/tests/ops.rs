@@ -26,7 +26,11 @@ fn upstream_ops_match_mlir_opt() {
     assert!(hits.len() > 20);
 }
 
-#[mlir::op("arith.maxsi", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result))]
+#[mlir::op(
+    "arith.maxsi",
+    format = "$lhs `,` $rhs attr-dict `:` type($result)",
+    results(result)
+)]
 pub struct ArithMax<'a> {
     #[slot(result)]
     pub lhs: ValueId,
@@ -52,7 +56,11 @@ fn user_op_converts_both_ways() {
     assert_eq!(opt.print(&m, None, &[], &moremath::ThreadSingle).unwrap(), "%0 = \"arith.maxsi\"(%a, %b) : (i32, i32) -> i32\n");
 }
 
-#[mlir::op("test.compact", format = "$input (`,` $mask^)? attr-dict `:` type($input) (`,` type($mask)^)? `->` type($result)", results(result))]
+#[mlir::op(
+    "test.compact",
+    format = "$input (`,` $mask^)? attr-dict `:` type($input) (`,` type($mask)^)? `->` type($result)",
+    results(result)
+)]
 pub struct Compact<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -109,7 +117,10 @@ fn ops_round_trip_through_serde() {
     }
 }
 
-#[mlir::op("test.scale", format = "attr-dict")]
+#[mlir::op(
+    "test.scale",
+    format = "attr-dict"
+)]
 pub struct Scale {
     pub by: Option<f64>,
     pub low: Option<f32>,

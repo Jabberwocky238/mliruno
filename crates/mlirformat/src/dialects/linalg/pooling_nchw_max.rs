@@ -4,7 +4,32 @@ use crate::Registry;
 use mlircontext::OperationState;
 
 #[doc = "`linalg.pooling_nchw_max`（OpDSL）。"]
-#[mlir::op("linalg.pooling_nchw_max", custom, results(result_tensors), ods("strides" = C::Elements { elem: Elem::Int(64), shape: Some(&[2]) }, "dilations" = C::Elements { elem: Elem::Int(64), shape: Some(&[2]) }), types("inputs" = Tp::Not(&Tp::Token), "outputs" = Tp::And(&[Tp::Shaped, Tp::Elem(&Tp::Not(&Tp::Token))]), "result_tensors" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))])))]
+#[mlir::op(
+    "linalg.pooling_nchw_max",
+    custom,
+    results(result_tensors),
+    ods(
+        "strides" = C::Elements {
+            elem: Elem::Int(64),
+            shape: Some(&[2])
+        },
+        "dilations" = C::Elements {
+            elem: Elem::Int(64),
+            shape: Some(&[2])
+        }
+    ),
+    types(
+        "inputs" = Tp::Not(&Tp::Token),
+        "outputs" = Tp::And(&[
+            Tp::Shaped,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "result_tensors" = Tp::And(&[
+            Tp::RankedTensor,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ])
+    )
+)]
 pub struct PoolingNchwMax<'a> {
     #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,

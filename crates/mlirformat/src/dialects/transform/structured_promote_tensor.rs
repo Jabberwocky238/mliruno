@@ -27,7 +27,11 @@ use super::*;
 ///   tensor-typed values.
 /// - Succeeds otherwise and returns a handle to the promoted value(s), i.e.,
 ///   the result of materialization if present and the allocation otherwise.
-#[mlir::op("transform.structured.promote_tensor", format = "(`to` $memory_space^)? $tensor attr-dict `:` type($tensor)", results(promoted))]
+#[mlir::op(
+    "transform.structured.promote_tensor",
+    format = "(`to` $memory_space^)? $tensor attr-dict `:` type($tensor)",
+    results(promoted)
+)]
 pub struct PromoteTensorOp<'a> {
     #[slot(promoted)]
     pub tensor: ValueId,

@@ -31,7 +31,19 @@ use super::*;
 ///     acc.terminator
 ///   }
 /// ```
-#[mlir::op("acc.atomic.capture", format = "oilist( `if` `(` $ifCond `)` ) $region attr-dict", traits(HasRecursiveMemoryEffects, SingleBlock, SingleBlockImplicitTerminator = TerminatorOp), types("ifCond" = Tp::Int(Some(1), Some(Sign::Signless))))]
+#[mlir::op(
+    "acc.atomic.capture",
+    format = "oilist(`if` `(` $ifCond `)`) $region attr-dict",
+    traits(
+        HasRecursiveMemoryEffects,
+        SingleBlock,
+        SingleBlockImplicitTerminator = TerminatorOp
+    ),
+    types("ifCond" = Tp::Int(
+        Some(1),
+        Some(Sign::Signless)
+    ))
+)]
 pub struct AtomicCaptureOp<'a> {
     #[slot(if_cond_ty, name = "ifCond")]
     pub if_cond: Vec<ValueId>,

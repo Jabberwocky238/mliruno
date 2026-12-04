@@ -15,7 +15,31 @@ use super::*;
 /// %A  = memref.alloc() : memref<5x4x3xf32>
 /// %VA = vector.type_cast %A : memref<5x4x3xf32> to memref<vector<5x4x3xf32>>
 /// ```
-#[mlir::op("vector.type_cast", format = "$memref attr-dict `:` type($memref) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::MemRef], results = [K::MemRef]), types("memref" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token)), Tp::StaticShape]), "result" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))])))]
+#[mlir::op(
+    "vector.type_cast",
+    format = "$memref attr-dict `:` type($memref) `to` type($result)",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    kinds(
+        operands = [K::MemRef],
+        results = [K::MemRef]
+    ),
+    types(
+        "memref" = Tp::And(&[
+            Tp::MemRef,
+            Tp::Elem(&Tp::Not(&Tp::Token)),
+            Tp::StaticShape
+        ]),
+        "result" = Tp::And(&[
+            Tp::MemRef,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ])
+    )
+)]
 pub struct TypeCastOp<'a> {
     #[slot(memref_ty)]
     pub memref: ValueId,

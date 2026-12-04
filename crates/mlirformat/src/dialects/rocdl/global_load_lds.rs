@@ -1,7 +1,48 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
 
-#[mlir::op("rocdl.global.load.lds", format = "$globalPtr `,` $ldsPtr `,` $size `,` $offset `,` custom<CachePolicy>($aux) attr-dict", effects(read(operand = 0), write(operand = 1)), ods("size" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "offset" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "aux" = C::AnyOf(&[C::Dialect("rocdl.pre_gfx12_cache_policy"), C::Dialect("rocdl.gfx942_cache_policy"), C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }])), types("globalPtr" = Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(1)]), "ldsPtr" = Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(3)])))]
+#[mlir::op(
+    "rocdl.global.load.lds",
+    format = "$globalPtr `,` $ldsPtr `,` $size `,` $offset `,` custom<CachePolicy>($aux) attr-dict",
+    effects(
+        read(operand = 0),
+        write(operand = 1)
+    ),
+    ods(
+        "size" = C::Int {
+            width: 32,
+            sign: Sign::Signless,
+            min: None,
+            cases: None
+        },
+        "offset" = C::Int {
+            width: 32,
+            sign: Sign::Signless,
+            min: None,
+            cases: None
+        },
+        "aux" = C::AnyOf(&[
+            C::Dialect("rocdl.pre_gfx12_cache_policy"),
+            C::Dialect("rocdl.gfx942_cache_policy"),
+            C::Int {
+                width: 32,
+                sign: Sign::Signless,
+                min: None,
+                cases: None
+            }
+        ])
+    ),
+    types(
+        "globalPtr" = Tp::And(&[
+            Tp::Dialect("llvm.ptr"),
+            Tp::AddressSpace(1)
+        ]),
+        "ldsPtr" = Tp::And(&[
+            Tp::Dialect("llvm.ptr"),
+            Tp::AddressSpace(3)
+        ])
+    )
+)]
 pub struct GlobalLoadLDSOp<'a> {
     #[slot(global_ptr_ty, name = "globalPtr")]
     pub global_ptr: ValueId,

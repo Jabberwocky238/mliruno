@@ -48,7 +48,64 @@ use super::*;
 ///                           device
 ///                           (1, 1)
 /// ```
-#[mlir::op("shard.scatter", asm_name = "scatter", format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? `scatter_dim` `=` $scatter_dim `root` `=` custom<DynamicIndexList>($root_dynamic, $root) attr-dict `:` functional-type($input $root_dynamic, $result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("grid" = C::FlatSymbolRef, "grid_axes" = C::DenseArray { elem: Elem::Int(16), order: None, min: None }, "scatter_dim" = C::Index, "root" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }), kinds(results = [K::Tensor]), types("input" = Tp::And(&[Tp::Tensor, Tp::HasRank, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Not(&Tp::Token))]), "root_dynamic" = Tp::Index, "result" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))])), matches("all of {input, result} have same rank" = Same(What::Rank, &["input", "result"]), "all of {input, result} have same element type" = Same(What::Elem, &["input", "result"])))]
+#[mlir::op(
+    "shard.scatter",
+    asm_name = "scatter",
+    format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? `scatter_dim` `=` $scatter_dim `root` `=` custom<DynamicIndexList>($root_dynamic, $root) attr-dict `:` functional-type($input $root_dynamic, $result)",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    ods(
+        "grid" = C::FlatSymbolRef,
+        "grid_axes" = C::DenseArray {
+            elem: Elem::Int(16),
+            order: None,
+            min: None
+        },
+        "scatter_dim" = C::Index,
+        "root" = C::DenseArray {
+            elem: Elem::Int(64),
+            order: None,
+            min: None
+        }
+    ),
+    kinds(results = [K::Tensor]),
+    types(
+        "input" = Tp::And(&[
+            Tp::Tensor,
+            Tp::HasRank,
+            Tp::Rank(
+                Cmp::Ge,
+                1
+            ),
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "root_dynamic" = Tp::Index,
+        "result" = Tp::And(&[
+            Tp::RankedTensor,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ])
+    ),
+    matches(
+        "all of {input, result} have same rank" = Same(
+            What::Rank,
+            &[
+                "input",
+                "result"
+            ]
+        ),
+        "all of {input, result} have same element type" = Same(
+            What::Elem,
+            &[
+                "input",
+                "result"
+            ]
+        )
+    )
+)]
 pub struct ScatterOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

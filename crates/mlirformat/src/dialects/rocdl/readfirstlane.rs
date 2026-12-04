@@ -13,7 +13,18 @@ use super::*;
 /// // Vector readfirstlane.
 /// %1 = rocdl.readfirstlane %src1 : vector<2xf32>
 /// ```
-#[mlir::op("rocdl.readfirstlane", format = "$src attr-dict `:` type($res)", results(res), matches("all of {res, src} have same type" = Same(What::Type, &["res", "src"])))]
+#[mlir::op(
+    "rocdl.readfirstlane",
+    format = "$src attr-dict `:` type($res)",
+    results(res),
+    matches("all of {res, src} have same type" = Same(
+        What::Type,
+        &[
+            "res",
+            "src"
+        ]
+    ))
+)]
 pub struct ReadfirstlaneOp<'a> {
     #[slot(res)]
     pub src: ValueId,

@@ -25,7 +25,12 @@ use super::*;
 ///
 /// The operation will expect an arbitrary attribute "attr1" and an
 /// attribute "attr2" with value `i64`.
-#[mlir::op("irdl.attributes", format = "custom<AttributesOp>($attributeValues, $attributeValueNames) attr-dict", traits(HasParent = [OperationOp]), types("attributeValues" = Tp::Dialect("irdl.attribute")))]
+#[mlir::op(
+    "irdl.attributes",
+    format = "custom<AttributesOp>($attributeValues, $attributeValueNames) attr-dict",
+    traits(HasParent = [OperationOp]),
+    types("attributeValues" = Tp::Dialect("irdl.attribute"))
+)]
 pub struct AttributesOp<'a> {
     #[slot(attribute_values_ty, name = "attributeValues")]
     pub attribute_values: Vec<ValueId>,

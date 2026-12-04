@@ -3,7 +3,19 @@ use super::*;
 use crate::Registry;
 use mlircontext::OperationState;
 
-#[mlir::op("scf.while", custom, results(results), traits(HasRecursiveMemoryEffects, SingleBlock), types("inits" = Tp::Not(&Tp::Token), "results" = Tp::Not(&Tp::Token)))]
+#[mlir::op(
+    "scf.while",
+    custom,
+    results(results),
+    traits(
+        HasRecursiveMemoryEffects,
+        SingleBlock
+    ),
+    types(
+        "inits" = Tp::Not(&Tp::Token),
+        "results" = Tp::Not(&Tp::Token)
+    )
+)]
 pub struct While<'a> {
     #[slot(inits_ty)]
     pub inits: Vec<ValueId>,

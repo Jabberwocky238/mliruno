@@ -1,7 +1,28 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
 
-#[mlir::op("llvm.intr.coro.promise", format = "$handle `,` $align `,` $from attr-dict `:` functional-type($handle $align $from, $res)", results(res), kinds(operands = [K::Any, K::Integer, K::Integer]), types("handle" = Tp::Dialect("llvm.ptr"), "align" = Tp::Int(Some(32), Some(Sign::Signless)), "from" = Tp::Int(Some(1), Some(Sign::Signless)), "res" = Tp::Dialect("llvm.ptr")))]
+#[mlir::op(
+    "llvm.intr.coro.promise",
+    format = "$handle `,` $align `,` $from attr-dict `:` functional-type($handle $align $from, $res)",
+    results(res),
+    kinds(operands = [
+        K::Any,
+        K::Integer,
+        K::Integer
+    ]),
+    types(
+        "handle" = Tp::Dialect("llvm.ptr"),
+        "align" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        ),
+        "from" = Tp::Int(
+            Some(1),
+            Some(Sign::Signless)
+        ),
+        "res" = Tp::Dialect("llvm.ptr")
+    )
+)]
 pub struct CoroPromiseOp<'a> {
     #[slot(handle_ty)]
     pub handle: ValueId,

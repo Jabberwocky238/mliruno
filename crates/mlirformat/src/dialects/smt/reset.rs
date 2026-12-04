@@ -2,7 +2,10 @@
 use super::*;
 
 /// `smt.reset`: reset the solver
-#[mlir::op("smt.reset", format = "attr-dict")]
+#[mlir::op(
+    "smt.reset",
+    format = "attr-dict"
+)]
 pub struct ResetOp<'a> {
 }
 

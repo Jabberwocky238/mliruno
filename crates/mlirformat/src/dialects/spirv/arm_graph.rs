@@ -33,7 +33,17 @@ use super::*;
 /// ```
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("spirv.ARM.Graph", traits(AutomaticAllocationScope, IsIsolatedFromAbove), ods("entry_point" = C::Bool, "sym_name" = C::Str))]
+#[mlir::op(
+    "spirv.ARM.Graph",
+    traits(
+        AutomaticAllocationScope,
+        IsIsolatedFromAbove
+    ),
+    ods(
+        "entry_point" = C::Bool,
+        "sym_name" = C::Str
+    )
+)]
 pub struct GraphARMOp<'a> {
     pub function_type: Attribute<'a>,
     pub arg_attrs: Option<Attribute<'a>>,

@@ -234,7 +234,7 @@ pub use r#yield::*;
         ThreadIdOp<'a>,
         WaitOp<'a>,
         crate::dialects::gpu::WarpExecuteOnLane0Op<'a>,
-        YieldOp<'a>,
+        YieldOp<'a>
     ]
 )]
 pub enum GpuDialect<'a> {}

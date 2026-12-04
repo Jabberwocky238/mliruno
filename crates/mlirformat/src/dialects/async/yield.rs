@@ -5,7 +5,19 @@ use super::*;
 ///
 /// The `async.yield` is a special terminator operation for the block inside
 /// `async.execute` operation.
-#[mlir::op("async.yield", format = "($operands^ `:` type($operands))? attr-dict", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasParent = [crate::dialects::r#async::ExecuteOp], IsTerminator, ReturnLike), effects(), types("operands" = Tp::Not(&Tp::Token)))]
+#[mlir::op(
+    "async.yield",
+    format = "($operands^ `:` type($operands))? attr-dict",
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        HasParent = [crate::dialects::r#async::ExecuteOp],
+        IsTerminator,
+        ReturnLike
+    ),
+    effects(),
+    types("operands" = Tp::Not(&Tp::Token))
+)]
 pub struct YieldOp<'a> {
     #[slot(operands_ty)]
     pub operands: Vec<ValueId>,

@@ -18,7 +18,21 @@ use super::*;
 /// ```mlir
 /// sparse_tensor.out %t, %dest : tensor<1024x1024xf64, #CSR>, !Dest
 /// ```
-#[mlir::op("sparse_tensor.out", format = "$tensor `,` $dest attr-dict `:` type($tensor) `,` type($dest)", kinds(operands = [K::Tensor, K::Any]), types("tensor" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))]), "dest" = Tp::Not(&Tp::Token)))]
+#[mlir::op(
+    "sparse_tensor.out",
+    format = "$tensor `,` $dest attr-dict `:` type($tensor) `,` type($dest)",
+    kinds(operands = [
+        K::Tensor,
+        K::Any
+    ]),
+    types(
+        "tensor" = Tp::And(&[
+            Tp::RankedTensor,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "dest" = Tp::Not(&Tp::Token)
+    )
+)]
 pub struct OutOp<'a> {
     #[slot(tensor_ty)]
     pub tensor: ValueId,

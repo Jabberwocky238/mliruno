@@ -4,7 +4,20 @@ use crate::Registry;
 use mlircontext::OperationState;
 
 /// `ptr.from_ptr %p [metadata %m] : t -> u` (PtrOps.td): the metadata `!ptr.ptr_metadata<u>`
-#[mlir::op("ptr.from_ptr", custom, results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("ptr" = Tp::Dialect("ptr.ptr"), "metadata" = Tp::Dialect("ptr.ptr_metadata")))]
+#[mlir::op(
+    "ptr.from_ptr",
+    custom,
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    types(
+        "ptr" = Tp::Dialect("ptr.ptr"),
+        "metadata" = Tp::Dialect("ptr.ptr_metadata")
+    )
+)]
 pub struct FromPtrOp<'a> {
     #[slot(ptr_ty)]
     pub ptr: ValueId,

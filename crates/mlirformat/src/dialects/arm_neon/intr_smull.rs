@@ -10,7 +10,137 @@ use super::*;
 ///
 /// Source:
 /// https://developer.arm.com/architectures/instruction-sets/simd-isas/neon/intrinsics
-#[mlir::op("arm_neon.intr.smull", format = "$a `,` $b attr-dict `:` type($a) `to` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector, K::Vector], results = [K::Vector]), types("a" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Or(&[Tp::Int(Some(8), Some(Sign::Signless)), Tp::Int(Some(16), Some(Sign::Signless)), Tp::Int(Some(32), Some(Sign::Signless))])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 2)])]), "b" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Or(&[Tp::Int(Some(8), Some(Sign::Signless)), Tp::Int(Some(16), Some(Sign::Signless)), Tp::Int(Some(32), Some(Sign::Signless))])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 2)])]), "res" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Or(&[Tp::Int(Some(16), Some(Sign::Signless)), Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 2)])])), matches("all of {a, b} have same type" = Same(What::Type, &["a", "b"])))]
+#[mlir::op(
+    "arm_neon.intr.smull",
+    format = "$a `,` $b attr-dict `:` type($a) `to` type($res)",
+    results(res),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    kinds(
+        operands = [
+            K::Vector,
+            K::Vector
+        ],
+        results = [K::Vector]
+    ),
+    types(
+        "a" = Tp::And(&[
+            Tp::Vector,
+            Tp::Rank(
+                Cmp::Ge,
+                1
+            ),
+            Tp::Elem(&Tp::Or(&[
+                Tp::Int(
+                    Some(8),
+                    Some(Sign::Signless)
+                ),
+                Tp::Int(
+                    Some(16),
+                    Some(Sign::Signless)
+                ),
+                Tp::Int(
+                    Some(32),
+                    Some(Sign::Signless)
+                )
+            ])),
+            Tp::Or(&[
+                Tp::NumElements(
+                    Cmp::Eq,
+                    8
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    4
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    2
+                )
+            ])
+        ]),
+        "b" = Tp::And(&[
+            Tp::Vector,
+            Tp::Rank(
+                Cmp::Ge,
+                1
+            ),
+            Tp::Elem(&Tp::Or(&[
+                Tp::Int(
+                    Some(8),
+                    Some(Sign::Signless)
+                ),
+                Tp::Int(
+                    Some(16),
+                    Some(Sign::Signless)
+                ),
+                Tp::Int(
+                    Some(32),
+                    Some(Sign::Signless)
+                )
+            ])),
+            Tp::Or(&[
+                Tp::NumElements(
+                    Cmp::Eq,
+                    8
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    4
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    2
+                )
+            ])
+        ]),
+        "res" = Tp::And(&[
+            Tp::Vector,
+            Tp::Rank(
+                Cmp::Ge,
+                1
+            ),
+            Tp::Elem(&Tp::Or(&[
+                Tp::Int(
+                    Some(16),
+                    Some(Sign::Signless)
+                ),
+                Tp::Int(
+                    Some(32),
+                    Some(Sign::Signless)
+                ),
+                Tp::Int(
+                    Some(64),
+                    Some(Sign::Signless)
+                )
+            ])),
+            Tp::Or(&[
+                Tp::NumElements(
+                    Cmp::Eq,
+                    8
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    4
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    2
+                )
+            ])
+        ])
+    ),
+    matches("all of {a, b} have same type" = Same(
+        What::Type,
+        &[
+            "a",
+            "b"
+        ]
+    ))
+)]
 pub struct SMullOp<'a> {
     #[slot(a_ty)]
     pub a: ValueId,

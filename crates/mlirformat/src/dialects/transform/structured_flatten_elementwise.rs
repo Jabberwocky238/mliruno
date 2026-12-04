@@ -12,7 +12,11 @@ use super::*;
 ///
 /// Returns a definite failure if target is not isolated from above.
 /// Returns a silenceable failure if the pattern application failed.
-#[mlir::op("transform.structured.flatten_elementwise", format = "$target attr-dict `:` functional-type($target, $transformed)", results(transformed))]
+#[mlir::op(
+    "transform.structured.flatten_elementwise",
+    format = "$target attr-dict `:` functional-type($target, $transformed)",
+    results(transformed)
+)]
 pub struct FlattenElementwiseLinalgOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

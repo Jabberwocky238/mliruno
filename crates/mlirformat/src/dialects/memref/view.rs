@@ -37,7 +37,34 @@ use super::*;
 /// %2 = memref.view %0[%offset_1024][%size0, %size1] :
 ///   memref<2048xi8> to memref<?x4x?xf32>
 /// ```
-#[mlir::op("memref.view", asm_name = "view", format = "$source `[` $byte_shift `]` `` `[` $sizes `]` attr-dict `:` type($source) `to` qualified(type($result))", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(results = [K::MemRef]), types("source" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Int(Some(8), Some(Sign::Signless))), Tp::HasRank, Tp::Rank(Cmp::Eq, 1)]), "byte_shift" = Tp::Index, "sizes" = Tp::Index))]
+#[mlir::op(
+    "memref.view",
+    asm_name = "view",
+    format = "$source `[` $byte_shift `]` `` `[` $sizes `]` attr-dict `:` type($source) `to` qualified(type($result))",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    kinds(results = [K::MemRef]),
+    types(
+        "source" = Tp::And(&[
+            Tp::MemRef,
+            Tp::Elem(&Tp::Int(
+                Some(8),
+                Some(Sign::Signless)
+            )),
+            Tp::HasRank,
+            Tp::Rank(
+                Cmp::Eq,
+                1
+            )
+        ]),
+        "byte_shift" = Tp::Index,
+        "sizes" = Tp::Index
+    )
+)]
 pub struct ViewOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

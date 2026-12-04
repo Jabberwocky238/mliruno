@@ -26,7 +26,105 @@ use super::*;
 /// %0 = spirv.GroupNonUniformAllEqual <Subgroup> %scalar_value : f32, i1
 /// %1 = spirv.GroupNonUniformAllEqual <Subgroup> %vector_value : vector<4xf32>, i1
 /// ```
-#[mlir::op("spirv.GroupNonUniformAllEqual", format = "$execution_scope $value attr-dict `:` type($value) `,` type($result)", results(result), ods("execution_scope" = C::DialectCases("spirv.scope", Pick::OneOf(&["Subgroup"]))), kinds(results = [K::Bool]), types("value" = Tp::Or(&[Tp::Int(Some(8), None), Tp::Int(Some(16), None), Tp::Int(Some(32), None), Tp::Int(Some(64), None), Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64), Tp::Int(Some(1), Some(Sign::Signless)), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Or(&[Tp::Int(Some(1), Some(Sign::Signless)), Tp::Int(Some(8), None), Tp::Int(Some(16), None), Tp::Int(Some(32), None), Tp::Int(Some(64), None), Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])])]), "result" = Tp::Int(Some(1), Some(Sign::Signless))))]
+#[mlir::op(
+    "spirv.GroupNonUniformAllEqual",
+    format = "$execution_scope $value attr-dict `:` type($value) `,` type($result)",
+    results(result),
+    ods("execution_scope" = C::DialectCases(
+        "spirv.scope",
+        Pick::OneOf(&["Subgroup"])
+    )),
+    kinds(results = [K::Bool]),
+    types(
+        "value" = Tp::Or(&[
+            Tp::Int(
+                Some(8),
+                None
+            ),
+            Tp::Int(
+                Some(16),
+                None
+            ),
+            Tp::Int(
+                Some(32),
+                None
+            ),
+            Tp::Int(
+                Some(64),
+                None
+            ),
+            Tp::Float(FloatKind::F16),
+            Tp::Float(FloatKind::F32),
+            Tp::Float(FloatKind::F64),
+            Tp::Int(
+                Some(1),
+                Some(Sign::Signless)
+            ),
+            Tp::And(&[
+                Tp::Vector,
+                Tp::Rank(
+                    Cmp::Ge,
+                    1
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    1
+                ),
+                Tp::Elem(&Tp::Or(&[
+                    Tp::Int(
+                        Some(1),
+                        Some(Sign::Signless)
+                    ),
+                    Tp::Int(
+                        Some(8),
+                        None
+                    ),
+                    Tp::Int(
+                        Some(16),
+                        None
+                    ),
+                    Tp::Int(
+                        Some(32),
+                        None
+                    ),
+                    Tp::Int(
+                        Some(64),
+                        None
+                    ),
+                    Tp::Float(FloatKind::F16),
+                    Tp::Float(FloatKind::F32),
+                    Tp::Float(FloatKind::F64)
+                ])),
+                Tp::Or(&[
+                    Tp::NumElements(
+                        Cmp::Eq,
+                        2
+                    ),
+                    Tp::NumElements(
+                        Cmp::Eq,
+                        3
+                    ),
+                    Tp::NumElements(
+                        Cmp::Eq,
+                        4
+                    ),
+                    Tp::NumElements(
+                        Cmp::Eq,
+                        8
+                    ),
+                    Tp::NumElements(
+                        Cmp::Eq,
+                        16
+                    )
+                ])
+            ])
+        ]),
+        "result" = Tp::Int(
+            Some(1),
+            Some(Sign::Signless)
+        )
+    )
+)]
 pub struct GroupNonUniformAllEqualOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,

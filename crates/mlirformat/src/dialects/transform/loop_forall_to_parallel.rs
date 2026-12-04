@@ -17,7 +17,11 @@ use super::*;
 /// Returns a handle to the new `scf.parallel` operation.
 /// Produces a silenceable failure if another number of resulting handles is
 /// requested.
-#[mlir::op("transform.loop.forall_to_parallel", format = "$target attr-dict `:` functional-type($target, $transformed)", results(transformed))]
+#[mlir::op(
+    "transform.loop.forall_to_parallel",
+    format = "$target attr-dict `:` functional-type($target, $transformed)",
+    results(transformed)
+)]
 pub struct ForallToParallelOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

@@ -28,7 +28,47 @@ use super::*;
 /// The matrix arguments can also be associated with one of the following
 /// operators: NON_TRANSPOSE, TRANSPOSE, CONJUGATE_TRANSPOSE. The default value
 /// is NON_TRANSPOSE.
-#[mlir::op("gpu.spgemm_work_estimation_or_compute", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) `{` $kind `}` $spmatA (`{` $modeA^ `}`)? `,` $spmatB (`{` $modeB^ `}`)? `,` $spmatC `,` $desc `,` $bufferSz `,` $buffer attr-dict `:` $computeType `into` type($buffer)", results(buffer_sz_new, async_token), ods("modeA" = C::DialectCases("gpu.mat_transpose_mode", Pick::OneOf(&["NON_TRANSPOSE", "TRANSPOSE", "CONJUGATE_TRANSPOSE"])), "modeB" = C::DialectCases("gpu.mat_transpose_mode", Pick::OneOf(&["NON_TRANSPOSE", "TRANSPOSE", "CONJUGATE_TRANSPOSE"])), "computeType" = C::Type(None), "kind" = C::DialectCases("gpu.spgemm_work_estimation_or_compute_kind", Pick::OneOf(&["WORK_ESTIMATION", "COMPUTE"]))), types("bufferSz" = Tp::Index, "buffer" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))])))]
+#[mlir::op(
+    "gpu.spgemm_work_estimation_or_compute",
+    format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) `{` $kind `}` $spmatA (`{` $modeA^ `}`)? `,` $spmatB (`{` $modeB^ `}`)? `,` $spmatC `,` $desc `,` $bufferSz `,` $buffer attr-dict `:` $computeType `into` type($buffer)",
+    results(
+        buffer_sz_new,
+        async_token
+    ),
+    ods(
+        "modeA" = C::DialectCases(
+            "gpu.mat_transpose_mode",
+            Pick::OneOf(&[
+                "NON_TRANSPOSE",
+                "TRANSPOSE",
+                "CONJUGATE_TRANSPOSE"
+            ])
+        ),
+        "modeB" = C::DialectCases(
+            "gpu.mat_transpose_mode",
+            Pick::OneOf(&[
+                "NON_TRANSPOSE",
+                "TRANSPOSE",
+                "CONJUGATE_TRANSPOSE"
+            ])
+        ),
+        "computeType" = C::Type(None),
+        "kind" = C::DialectCases(
+            "gpu.spgemm_work_estimation_or_compute_kind",
+            Pick::OneOf(&[
+                "WORK_ESTIMATION",
+                "COMPUTE"
+            ])
+        )
+    ),
+    types(
+        "bufferSz" = Tp::Index,
+        "buffer" = Tp::And(&[
+            Tp::MemRef,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ])
+    )
+)]
 pub struct SpGEMMWorkEstimationOrComputeOp<'a> {
     #[slot(async_dependencies_ty, name = "asyncDependencies")]
     pub async_dependencies: Vec<ValueId>,

@@ -15,7 +15,17 @@ use super::*;
 /// %ptr0 = ptr.to_ptr %my_ptr : !my.ptr<f32, #ptr.generic_space> -> !ptr.ptr<#ptr.generic_space>
 /// %ptr1 = ptr.to_ptr %memref : memref<f32, #ptr.generic_space> -> !ptr.ptr<#ptr.generic_space>
 /// ```
-#[mlir::op("ptr.to_ptr", format = "$ptr attr-dict `:` type($ptr) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("result" = Tp::Dialect("ptr.ptr")))]
+#[mlir::op(
+    "ptr.to_ptr",
+    format = "$ptr attr-dict `:` type($ptr) `->` type($result)",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    types("result" = Tp::Dialect("ptr.ptr"))
+)]
 pub struct ToPtrOp<'a> {
     #[slot(ptr_ty)]
     pub ptr: ValueId,

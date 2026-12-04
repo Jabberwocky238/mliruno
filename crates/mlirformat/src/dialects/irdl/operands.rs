@@ -37,7 +37,12 @@ use super::*;
 /// When more than one operand is marked as optional or variadic, the operation
 /// will expect a 'operandSegmentSizes' attribute that defines the number of
 /// operands in each segment.
-#[mlir::op("irdl.operands", format = "`` custom<NamedValueListWithVariadicity>($args, $names, $variadicity) attr-dict", traits(HasParent = [OperationOp]), types("args" = Tp::Dialect("irdl.attribute")))]
+#[mlir::op(
+    "irdl.operands",
+    format = "`` custom<NamedValueListWithVariadicity>($args, $names, $variadicity) attr-dict",
+    traits(HasParent = [OperationOp]),
+    types("args" = Tp::Dialect("irdl.attribute"))
+)]
 pub struct OperandsOp<'a> {
     #[slot(args_ty)]
     pub args: Vec<ValueId>,

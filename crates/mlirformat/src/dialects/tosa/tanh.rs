@@ -9,7 +9,49 @@ use super::*;
 /// Each implementation may choose an appropriate TABLE given the scale and zero
 /// point of the input data. Eight or sixteen bit precision tables may be used
 /// based on the input tensor to the tanh function.
-#[mlir::op("tosa.tanh", format = "$input attr-dict `:` functional-type($input, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ResultsBroadcastableShape, SameOperandsAndResultElementType, SameOperandsAndResultRank, SameOperandsAndResultShape, TosaElementwiseOperator, TosaOp, TosaResolvableShapeOperands), effects(), kinds(operands = [K::Tensor], results = [K::Tensor]), types("input" = Tp::And(&[Tp::Tensor, Tp::Or(&[Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero]), Tp::UnrankedTensor])]), "output" = Tp::And(&[Tp::Tensor, Tp::Or(&[Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero]), Tp::UnrankedTensor])])))]
+#[mlir::op(
+    "tosa.tanh",
+    format = "$input attr-dict `:` functional-type($input, $output)",
+    results(output),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        ResultsBroadcastableShape,
+        SameOperandsAndResultElementType,
+        SameOperandsAndResultRank,
+        SameOperandsAndResultShape,
+        TosaElementwiseOperator,
+        TosaOp,
+        TosaResolvableShapeOperands
+    ),
+    effects(),
+    kinds(
+        operands = [K::Tensor],
+        results = [K::Tensor]
+    ),
+    types(
+        "input" = Tp::And(&[
+            Tp::Tensor,
+            Tp::Or(&[
+                Tp::And(&[
+                    Tp::RankedTensor,
+                    Tp::DimsNonZero
+                ]),
+                Tp::UnrankedTensor
+            ])
+        ]),
+        "output" = Tp::And(&[
+            Tp::Tensor,
+            Tp::Or(&[
+                Tp::And(&[
+                    Tp::RankedTensor,
+                    Tp::DimsNonZero
+                ]),
+                Tp::UnrankedTensor
+            ])
+        ])
+    )
+)]
 pub struct TanhOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

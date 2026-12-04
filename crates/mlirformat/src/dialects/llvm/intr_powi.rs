@@ -1,7 +1,25 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
 
-#[mlir::op("llvm.intr.powi", format = "`(` $val `,` $power `)` attr-dict `:` functional-type($val $power, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("fastmathFlags" = C::Dialect("llvm.fastmath")), kinds(operands = [K::Any, K::Integer]), types("power" = Tp::Int(None, Some(Sign::Signless))))]
+#[mlir::op(
+    "llvm.intr.powi",
+    format = "`(` $val `,` $power `)` attr-dict `:` functional-type($val $power, $res)",
+    results(res),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    ods("fastmathFlags" = C::Dialect("llvm.fastmath")),
+    kinds(operands = [
+        K::Any,
+        K::Integer
+    ]),
+    types("power" = Tp::Int(
+        None,
+        Some(Sign::Signless)
+    ))
+)]
 pub struct PowIOp<'a> {
     #[slot(val_ty)]
     pub val: ValueId,

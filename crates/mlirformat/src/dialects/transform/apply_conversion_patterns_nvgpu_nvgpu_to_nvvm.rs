@@ -4,7 +4,10 @@ use super::*;
 ///
 /// Collects patterns that convert NVGPU dialect ops to NVVM dialect ops. These
 /// patterns require an "LLVMTypeConverter".
-#[mlir::op("transform.apply_conversion_patterns.nvgpu.nvgpu_to_nvvm", format = "attr-dict")]
+#[mlir::op(
+    "transform.apply_conversion_patterns.nvgpu.nvgpu_to_nvvm",
+    format = "attr-dict"
+)]
 pub struct ApplyNVGPUToNVVMConversionPatternsOp<'a> {
 }
 

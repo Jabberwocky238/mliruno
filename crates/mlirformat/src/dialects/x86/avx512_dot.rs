@@ -17,7 +17,131 @@ use super::*;
 /// ```mlir
 /// %dst = x86.avx512.dot %src, %a, %b : vector<32xbf16> -> vector<16xf32>
 /// ```
-#[mlir::op("x86.avx512.dot", format = "$src `,` $a `,` $b attr-dict `:` type($a) `->` type($src)", results(dst), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, X86IntrinsicOp), effects(), kinds(operands = [K::Vector, K::Vector, K::Vector], results = [K::Vector]), types("src" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Float(FloatKind::F32)), Tp::Or(&[Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])]), "a" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Float(FloatKind::BF16)), Tp::Or(&[Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16), Tp::NumElements(Cmp::Eq, 32)])]), "b" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Float(FloatKind::BF16)), Tp::Or(&[Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16), Tp::NumElements(Cmp::Eq, 32)])]), "dst" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Float(FloatKind::F32)), Tp::Or(&[Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])])), matches("all of {a, b} have same type" = Same(What::Type, &["a", "b"]), "all of {src, dst} have same type" = Same(What::Type, &["src", "dst"])))]
+#[mlir::op(
+    "x86.avx512.dot",
+    format = "$src `,` $a `,` $b attr-dict `:` type($a) `->` type($src)",
+    results(dst),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        X86IntrinsicOp
+    ),
+    effects(),
+    kinds(
+        operands = [
+            K::Vector,
+            K::Vector,
+            K::Vector
+        ],
+        results = [K::Vector]
+    ),
+    types(
+        "src" = Tp::And(&[
+            Tp::Vector,
+            Tp::Rank(
+                Cmp::Ge,
+                1
+            ),
+            Tp::Elem(&Tp::Float(FloatKind::F32)),
+            Tp::Or(&[
+                Tp::NumElements(
+                    Cmp::Eq,
+                    4
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    8
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    16
+                )
+            ])
+        ]),
+        "a" = Tp::And(&[
+            Tp::Vector,
+            Tp::Rank(
+                Cmp::Ge,
+                1
+            ),
+            Tp::Elem(&Tp::Float(FloatKind::BF16)),
+            Tp::Or(&[
+                Tp::NumElements(
+                    Cmp::Eq,
+                    8
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    16
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    32
+                )
+            ])
+        ]),
+        "b" = Tp::And(&[
+            Tp::Vector,
+            Tp::Rank(
+                Cmp::Ge,
+                1
+            ),
+            Tp::Elem(&Tp::Float(FloatKind::BF16)),
+            Tp::Or(&[
+                Tp::NumElements(
+                    Cmp::Eq,
+                    8
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    16
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    32
+                )
+            ])
+        ]),
+        "dst" = Tp::And(&[
+            Tp::Vector,
+            Tp::Rank(
+                Cmp::Ge,
+                1
+            ),
+            Tp::Elem(&Tp::Float(FloatKind::F32)),
+            Tp::Or(&[
+                Tp::NumElements(
+                    Cmp::Eq,
+                    4
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    8
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    16
+                )
+            ])
+        ])
+    ),
+    matches(
+        "all of {a, b} have same type" = Same(
+            What::Type,
+            &[
+                "a",
+                "b"
+            ]
+        ),
+        "all of {src, dst} have same type" = Same(
+            What::Type,
+            &[
+                "src",
+                "dst"
+            ]
+        )
+    )
+)]
 pub struct DotBF16Op<'a> {
     #[slot(dst)]
     pub src: ValueId,

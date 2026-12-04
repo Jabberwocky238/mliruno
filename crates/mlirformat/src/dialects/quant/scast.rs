@@ -44,7 +44,16 @@ use super::*;
 /// // per-channel quantization
 /// %result = quant.scast %input : tensor<*xi8> to tensor<*x!quant.uniform<i8:f32:1, {2.0, 3.0}>>
 /// ```
-#[mlir::op("quant.scast", format = "$input attr-dict `:` type($input) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op(
+    "quant.scast",
+    format = "$input attr-dict `:` type($input) `to` type($result)",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects()
+)]
 pub struct StorageCastOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

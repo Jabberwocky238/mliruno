@@ -19,7 +19,28 @@ use super::*;
 /// ```mlir
 /// %1, %2 = memref.distinct_objects %a, %b : memref<?xf32>, memref<?xf32>
 /// ```
-#[mlir::op("memref.distinct_objects", format = "$operands attr-dict `:` type($operands)", results(results), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, DistinctObjectsTrait), effects(), types("operands" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), "results" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))])), verifier)]
+#[mlir::op(
+    "memref.distinct_objects",
+    format = "$operands attr-dict `:` type($operands)",
+    results(results),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        DistinctObjectsTrait
+    ),
+    effects(),
+    types(
+        "operands" = Tp::And(&[
+            Tp::MemRef,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "results" = Tp::And(&[
+            Tp::MemRef,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ])
+    ),
+    verifier
+)]
 pub struct DistinctObjectsOp<'a> {
     #[slot(operands_ty)]
     pub operands: Vec<ValueId>,

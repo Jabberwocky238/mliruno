@@ -1,6 +1,36 @@
 use super::*;
 
-#[mlir::op("arith.minimumf", format = "$lhs `,` $rhs (`fastmath` `` $fastmath^)? attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, IsCommutative, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects(), ods("fastmath" = C::Dialect("arith.fastmath")), types("lhs" = Tp::Or(&[Tp::AnyFloat, Tp::Elem(&Tp::AnyFloat)]), "rhs" = Tp::Or(&[Tp::AnyFloat, Tp::Elem(&Tp::AnyFloat)]), "result" = Tp::Or(&[Tp::AnyFloat, Tp::Elem(&Tp::AnyFloat)])))]
+#[mlir::op(
+    "arith.minimumf",
+    format = "$lhs `,` $rhs (`fastmath` `` $fastmath^)? attr-dict `:` type($result)",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        Elementwise,
+        IsCommutative,
+        SameOperandsAndResultType,
+        Scalarizable,
+        Tensorizable,
+        Vectorizable
+    ),
+    effects(),
+    ods("fastmath" = C::Dialect("arith.fastmath")),
+    types(
+        "lhs" = Tp::Or(&[
+            Tp::AnyFloat,
+            Tp::Elem(&Tp::AnyFloat)
+        ]),
+        "rhs" = Tp::Or(&[
+            Tp::AnyFloat,
+            Tp::Elem(&Tp::AnyFloat)
+        ]),
+        "result" = Tp::Or(&[
+            Tp::AnyFloat,
+            Tp::Elem(&Tp::AnyFloat)
+        ])
+    )
+)]
 pub struct MinimumF<'a> {
     #[slot(result)]
     pub lhs: ValueId,

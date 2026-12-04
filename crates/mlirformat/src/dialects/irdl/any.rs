@@ -18,7 +18,17 @@ use super::*;
 ///
 /// The above program defines a type `complex_flexible` inside the dialect
 /// `cmath` that has a single parameter that can be any attribute.
-#[mlir::op("irdl.any", format = "attr-dict", results(output), traits(HasParent = [TypeOp, AttributeOp, OperationOp]), types("output" = Tp::Dialect("irdl.attribute")))]
+#[mlir::op(
+    "irdl.any",
+    format = "attr-dict",
+    results(output),
+    traits(HasParent = [
+        TypeOp,
+        AttributeOp,
+        OperationOp
+    ]),
+    types("output" = Tp::Dialect("irdl.attribute"))
+)]
 pub struct AnyOp<'a> {
     #[dtype(is = "!irdl.attribute")]
     pub output: Type<'a>,

@@ -3,7 +3,16 @@ use super::*;
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.smul.with.overflow", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsElementType), effects())]
+#[mlir::op(
+    "llvm.intr.smul.with.overflow",
+    results(res),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        SameOperandsElementType
+    ),
+    effects()
+)]
 pub struct SMulWithOverflowOp<'a> {
     #[slot(operand0_ty)]
     pub operand0: ValueId,

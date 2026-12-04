@@ -3,7 +3,11 @@ use super::*;
 
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("llvm.landingpad", results(res), ods("cleanup" = C::Unit))]
+#[mlir::op(
+    "llvm.landingpad",
+    results(res),
+    ods("cleanup" = C::Unit)
+)]
 pub struct LandingpadOp<'a> {
     #[slot(operand_ty)]
     pub operand: Vec<ValueId>,

@@ -14,7 +14,64 @@ use super::*;
 /// ```mlir
 /// %result = spirv.All %vector : vector<4xi1>
 /// ```
-#[mlir::op("spirv.All", format = "$vector attr-dict `:` type($vector)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector], results = [K::Bool]), types("vector" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1), Tp::FixedVector, Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless))), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])]), "result" = Tp::Int(Some(1), Some(Sign::Signless))))]
+#[mlir::op(
+    "spirv.All",
+    format = "$vector attr-dict `:` type($vector)",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    kinds(
+        operands = [K::Vector],
+        results = [K::Bool]
+    ),
+    types(
+        "vector" = Tp::And(&[
+            Tp::Vector,
+            Tp::Rank(
+                Cmp::Ge,
+                1
+            ),
+            Tp::Rank(
+                Cmp::Eq,
+                1
+            ),
+            Tp::FixedVector,
+            Tp::Elem(&Tp::Int(
+                Some(1),
+                Some(Sign::Signless)
+            )),
+            Tp::Or(&[
+                Tp::NumElements(
+                    Cmp::Eq,
+                    2
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    3
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    4
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    8
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    16
+                )
+            ])
+        ]),
+        "result" = Tp::Int(
+            Some(1),
+            Some(Sign::Signless)
+        )
+    )
+)]
 pub struct AllOp<'a> {
     #[slot(vector_ty)]
     pub vector: ValueId,

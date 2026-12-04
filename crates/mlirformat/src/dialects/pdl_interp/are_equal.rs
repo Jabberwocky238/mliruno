@@ -12,7 +12,17 @@ use super::*;
 /// ```mlir
 /// pdl_interp.are_equal %result1, %result2 : !pdl.value -> ^matchDest, ^failureDest
 /// ```
-#[mlir::op("pdl_interp.are_equal", format = "$lhs `,` $rhs `:` type($lhs) attr-dict `->` $trueDest `,` $falseDest", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator, SameTypeOperands), effects())]
+#[mlir::op(
+    "pdl_interp.are_equal",
+    format = "$lhs `,` $rhs `:` type($lhs) attr-dict `->` $trueDest `,` $falseDest",
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        IsTerminator,
+        SameTypeOperands
+    ),
+    effects()
+)]
 pub struct AreEqualOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,

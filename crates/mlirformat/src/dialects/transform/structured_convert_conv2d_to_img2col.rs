@@ -46,7 +46,14 @@ use super::*;
 ///
 /// Returns a definite failure if target is not isolated from above.
 /// Returns a silenceable failure if the pattern application failed.
-#[mlir::op("transform.structured.convert_conv2d_to_img2col", format = "$target attr-dict `:` functional-type($target, $img2col_tensor $transformed)", results(img2col_tensor, transformed))]
+#[mlir::op(
+    "transform.structured.convert_conv2d_to_img2col",
+    format = "$target attr-dict `:` functional-type($target, $img2col_tensor $transformed)",
+    results(
+        img2col_tensor,
+        transformed
+    )
+)]
 pub struct ConvertConv2DToImg2ColOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

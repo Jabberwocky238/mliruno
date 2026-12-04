@@ -43,7 +43,14 @@ use super::*;
 /// These are only used to hint alignment or equality between the pack/unpack
 /// operations inner tile sizes, and the loop tile sizes. No other operation
 /// needs them.
-#[mlir::op("transform.structured.tile_using_for", format = "$target `tile_sizes` custom<DynamicIndexList>( $dynamic_sizes, $static_sizes, $scalable_sizes) (`interchange` `=` $interchange^)? (`inner_tile_alignments` `=` custom<InnerTileAlignmentArray>($inner_tile_alignments)^)? attr-dict `:` functional-type($target $dynamic_sizes, $tiled_linalg_op $loops)", results(tiled_linalg_op, loops))]
+#[mlir::op(
+    "transform.structured.tile_using_for",
+    format = "$target `tile_sizes` custom<DynamicIndexList>($dynamic_sizes, $static_sizes, $scalable_sizes) (`interchange` `=` $interchange^)? (`inner_tile_alignments` `=` custom<InnerTileAlignmentArray>($inner_tile_alignments)^)? attr-dict `:` functional-type($target $dynamic_sizes, $tiled_linalg_op $loops)",
+    results(
+        tiled_linalg_op,
+        loops
+    )
+)]
 pub struct TileUsingForOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

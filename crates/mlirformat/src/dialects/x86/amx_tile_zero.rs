@@ -17,7 +17,31 @@ use super::*;
 /// ```mlir
 ///   %0 = x86.amx.tile_zero : !x86.amx.tile<16x16xbf16>
 /// ```
-#[mlir::op("x86.amx.tile_zero", format = "attr-dict `:` qualified(type($res))", results(res), traits(X86IntrinsicOp), effects(write(op)), types("res" = Tp::And(&[Tp::Dialect("x86.amx.tile"), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F16), Tp::Float(FloatKind::BF16), Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(8), Some(Sign::Signless)), Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F8E5M2)]))])))]
+#[mlir::op(
+    "x86.amx.tile_zero",
+    format = "attr-dict `:` qualified(type($res))",
+    results(res),
+    traits(X86IntrinsicOp),
+    effects(write(op)),
+    types("res" = Tp::And(&[
+        Tp::Dialect("x86.amx.tile"),
+        Tp::Elem(&Tp::Or(&[
+            Tp::Float(FloatKind::F32),
+            Tp::Float(FloatKind::F16),
+            Tp::Float(FloatKind::BF16),
+            Tp::Int(
+                Some(32),
+                Some(Sign::Signless)
+            ),
+            Tp::Int(
+                Some(8),
+                Some(Sign::Signless)
+            ),
+            Tp::Float(FloatKind::F8E4M3FN),
+            Tp::Float(FloatKind::F8E5M2)
+        ]))
+    ]))
+)]
 pub struct TileZeroOp<'a> {
     #[dtype(strip = "x86.amx.tile")]
     pub res: Type<'a>,

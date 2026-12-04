@@ -5,7 +5,10 @@ use super::*;
 /// Collects patterns that convert GPU dialect ops related to wmma ops
 /// to NVVM dialect ops.
 /// These patterns require an "LLVMTypeConverter".
-#[mlir::op("transform.apply_conversion_patterns.gpu.gpu_wmma_to_nvvm", format = "attr-dict")]
+#[mlir::op(
+    "transform.apply_conversion_patterns.gpu.gpu_wmma_to_nvvm",
+    format = "attr-dict"
+)]
 pub struct ApplyGPUWwmaToNVVMConversionPatternsOp<'a> {
 }
 

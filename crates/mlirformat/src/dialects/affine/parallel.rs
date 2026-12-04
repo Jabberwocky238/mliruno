@@ -4,7 +4,35 @@ use crate::Registry;
 use mlircontext::OperationState;
 use super::_verify::Affine as Rules;
 
-#[mlir::op("affine.parallel", custom, results(results), traits(AutomaticAllocationScope, ConditionallySpeculatable, HasRecursiveMemoryEffects, MemRefsNormalizable, RecursivelySpeculatableImplTrait, SingleBlock, SingleBlockImplicitTerminator = crate::dialects::affine::AffineYieldOp), ods("lowerBoundsGroups" = C::Elements { elem: Elem::Int(32), shape: None }, "upperBoundsGroups" = C::Elements { elem: Elem::Int(32), shape: None }), types("mapOperands" = Tp::Index, "results" = Tp::Not(&Tp::Token)), verifier)]
+#[mlir::op(
+    "affine.parallel",
+    custom,
+    results(results),
+    traits(
+        AutomaticAllocationScope,
+        ConditionallySpeculatable,
+        HasRecursiveMemoryEffects,
+        MemRefsNormalizable,
+        RecursivelySpeculatableImplTrait,
+        SingleBlock,
+        SingleBlockImplicitTerminator = crate::dialects::affine::AffineYieldOp
+    ),
+    ods(
+        "lowerBoundsGroups" = C::Elements {
+            elem: Elem::Int(32),
+            shape: None
+        },
+        "upperBoundsGroups" = C::Elements {
+            elem: Elem::Int(32),
+            shape: None
+        }
+    ),
+    types(
+        "mapOperands" = Tp::Index,
+        "results" = Tp::Not(&Tp::Token)
+    ),
+    verifier
+)]
 pub struct Parallel<'a> {
     #[slot(map_operands_ty, name = "mapOperands")]
     pub map_operands: Vec<ValueId>,

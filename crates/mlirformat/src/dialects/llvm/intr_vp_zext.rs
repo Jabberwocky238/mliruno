@@ -3,7 +3,34 @@ use super::*;
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vp.zext", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector, K::Vector, K::Integer]), types("src" = Tp::Elem(&Tp::Int(None, Some(Sign::Signless))), "mask" = Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless))), "evl" = Tp::Int(Some(32), Some(Sign::Signless))))]
+#[mlir::op(
+    "llvm.intr.vp.zext",
+    results(res),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    kinds(operands = [
+        K::Vector,
+        K::Vector,
+        K::Integer
+    ]),
+    types(
+        "src" = Tp::Elem(&Tp::Int(
+            None,
+            Some(Sign::Signless)
+        )),
+        "mask" = Tp::Elem(&Tp::Int(
+            Some(1),
+            Some(Sign::Signless)
+        )),
+        "evl" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        )
+    )
+)]
 pub struct VPZExtOp<'a> {
     #[slot(src_ty)]
     pub src: ValueId,

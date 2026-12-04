@@ -68,7 +68,7 @@ pub use r#type::*;
         RegionOp<'a>,
         RegionsOp<'a>,
         ResultsOp<'a>,
-        TypeOp<'a>,
+        TypeOp<'a>
     ]
 )]
 pub enum IrdlDialect<'a> {}

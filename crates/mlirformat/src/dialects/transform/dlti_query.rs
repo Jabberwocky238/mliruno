@@ -32,7 +32,11 @@ use super::*;
 ///
 /// If the lookup fails - as no DLTI attributes/interfaces are found or entries
 /// with the right names are missing - a silenceable failure is returned.
-#[mlir::op("transform.dlti.query", format = "$keys `at` $target attr-dict `:` functional-type($target, $associated_attr)", results(associated_attr))]
+#[mlir::op(
+    "transform.dlti.query",
+    format = "$keys `at` $target attr-dict `:` functional-type($target, $associated_attr)",
+    results(associated_attr)
+)]
 pub struct QueryOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

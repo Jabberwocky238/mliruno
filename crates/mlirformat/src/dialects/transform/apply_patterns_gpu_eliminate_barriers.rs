@@ -25,7 +25,10 @@ use super::*;
 /// ```
 ///
 /// the second barrier can be removed.
-#[mlir::op("transform.apply_patterns.gpu.eliminate_barriers", format = "attr-dict")]
+#[mlir::op(
+    "transform.apply_patterns.gpu.eliminate_barriers",
+    format = "attr-dict"
+)]
 pub struct EliminateBarriersOp<'a> {
 }
 

@@ -48,7 +48,11 @@ use super::*;
 /// Succeeds if the specified dimensions satisfy the specified criteria,
 /// produces a silenceable failure otherwise. Produces a definite failure if
 /// the operand is not associated with a single payload op.
-#[mlir::op("transform.match.structured.dim", format = "$operand_handle `[`custom<TransformMatchDims>($raw_dim_list, $is_inverted, $is_all)`]` attr-dict `:` custom<SemiFunctionType>(type($operand_handle), type($result))", results(result))]
+#[mlir::op(
+    "transform.match.structured.dim",
+    format = "$operand_handle `[`custom<TransformMatchDims>($raw_dim_list, $is_inverted, $is_all)`]` attr-dict `:` custom<SemiFunctionType>(type($operand_handle), type($result))",
+    results(result)
+)]
 pub struct MatchStructuredDimOp<'a> {
     #[slot(operand_handle_ty)]
     pub operand_handle: ValueId,

@@ -24,7 +24,78 @@ use alloc::format;
 /// %padding = tosa.const_shape {values = dense<[-1, 2, 3, 4]> : tensor<4xindex>} : () -> !tosa.shape<4>
 /// tosa.pad %arg0, %padding, %pad_const : (tensor<1x2xf32>, !tosa.shape<4>, tensor<1xf32>)  -> (tensor<?x9xf32>)
 /// ```
-#[mlir::op("tosa.pad", format = "$input1 `,` $padding `,` $pad_const attr-dict `:` functional-type($input1 $padding $pad_const, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands), effects(), kinds(operands = [K::Tensor, K::Any, K::Any], results = [K::Tensor]), types("input1" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::Rank(Cmp::Ge, 1)])]), "padding" = Tp::Dialect("tosa.shape"), "pad_const" = Tp::Or(&[Tp::And(&[Tp::UnrankedTensor, Tp::Elem(&Tp::Or(&[Tp::Int(None, Some(Sign::Unsigned)), Tp::Int(None, Some(Sign::Signless)), Tp::AnyFloat]))]), Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::DimsOne])]), "output" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::Rank(Cmp::Ge, 1)])])), verifier)]
+#[mlir::op(
+    "tosa.pad",
+    format = "$input1 `,` $padding `,` $pad_const attr-dict `:` functional-type($input1 $padding $pad_const, $output)",
+    results(output),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        TosaOp,
+        TosaResolvableShapeOperands
+    ),
+    effects(),
+    kinds(
+        operands = [
+            K::Tensor,
+            K::Any,
+            K::Any
+        ],
+        results = [K::Tensor]
+    ),
+    types(
+        "input1" = Tp::Or(&[
+            Tp::UnrankedTensor,
+            Tp::And(&[
+                Tp::RankedTensor,
+                Tp::DimsNonZero,
+                Tp::Rank(
+                    Cmp::Ge,
+                    1
+                )
+            ])
+        ]),
+        "padding" = Tp::Dialect("tosa.shape"),
+        "pad_const" = Tp::Or(&[
+            Tp::And(&[
+                Tp::UnrankedTensor,
+                Tp::Elem(&Tp::Or(&[
+                    Tp::Int(
+                        None,
+                        Some(Sign::Unsigned)
+                    ),
+                    Tp::Int(
+                        None,
+                        Some(Sign::Signless)
+                    ),
+                    Tp::AnyFloat
+                ]))
+            ]),
+            Tp::And(&[
+                Tp::RankedTensor,
+                Tp::DimsNonZero,
+                Tp::HasRank,
+                Tp::Rank(
+                    Cmp::Eq,
+                    1
+                ),
+                Tp::DimsOne
+            ])
+        ]),
+        "output" = Tp::Or(&[
+            Tp::UnrankedTensor,
+            Tp::And(&[
+                Tp::RankedTensor,
+                Tp::DimsNonZero,
+                Tp::Rank(
+                    Cmp::Ge,
+                    1
+                )
+            ])
+        ])
+    ),
+    verifier
+)]
 pub struct PadOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,

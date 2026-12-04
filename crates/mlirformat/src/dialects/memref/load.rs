@@ -40,7 +40,30 @@ use super::*;
 /// ```mlir
 /// %0 = memref.load %A[%a, %b] : memref<8x?xi32, #layout, memspace0>
 /// ```
-#[mlir::op("memref.load", format = "$memref `[` $indices `]` attr-dict `:` type($memref)", results(result), traits(MemRefsNormalizable), effects(read(operand = 0)), ods("nontemporal" = C::Bool, "invariant" = C::Bool), types("memref" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), "indices" = Tp::Index, "result" = Tp::Not(&Tp::Token)), matches("result type matches element type of 'memref'" = With("memref", "result", Xf::Elem)))]
+#[mlir::op(
+    "memref.load",
+    format = "$memref `[` $indices `]` attr-dict `:` type($memref)",
+    results(result),
+    traits(MemRefsNormalizable),
+    effects(read(operand = 0)),
+    ods(
+        "nontemporal" = C::Bool,
+        "invariant" = C::Bool
+    ),
+    types(
+        "memref" = Tp::And(&[
+            Tp::MemRef,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "indices" = Tp::Index,
+        "result" = Tp::Not(&Tp::Token)
+    ),
+    matches("result type matches element type of 'memref'" = With(
+        "memref",
+        "result",
+        Xf::Elem
+    ))
+)]
 pub struct LoadOp<'a> {
     #[slot(memref_ty)]
     pub memref: ValueId,

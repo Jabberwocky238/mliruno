@@ -21,7 +21,19 @@ use crate::{AsmNamed, Operation};
 /// ```mlir
 /// %0 = spirv.mlir.addressof @global_var : !spirv.ptr<f32, Input>
 /// ```
-#[mlir::op("spirv.mlir.addressof", asm_names = names, format = "$variable attr-dict `:` type($pointer)", results(pointer), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("variable" = C::FlatSymbolRef), types("pointer" = Tp::Dialect("spirv.ptr")))]
+#[mlir::op(
+    "spirv.mlir.addressof",
+    asm_names = names,
+    format = "$variable attr-dict `:` type($pointer)",
+    results(pointer),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    ods("variable" = C::FlatSymbolRef),
+    types("pointer" = Tp::Dialect("spirv.ptr"))
+)]
 pub struct AddressOfOp<'a> {
     pub variable: Attribute<'a>,
     pub pointer: Type<'a>,

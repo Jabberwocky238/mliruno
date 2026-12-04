@@ -16,7 +16,17 @@ use super::*;
 /// // Code emitted for the operation above.
 /// float v2 = v1 + M_PI;
 /// ```
-#[mlir::op("emitc.literal", format = "$value attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("value" = C::Str))]
+#[mlir::op(
+    "emitc.literal",
+    format = "$value attr-dict `:` type($result)",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    ods("value" = C::Str)
+)]
 pub struct LiteralOp<'a> {
     pub value: Attribute<'a>,
     pub result: Type<'a>,

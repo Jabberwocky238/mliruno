@@ -5,7 +5,65 @@ use super::*;
 ///
 /// The `xevm.extf` operation extends a floating point value from
 /// f8/bf8/f4 format to f16/bf16 format. It is the inverse of `xevm.truncf`.
-#[mlir::op("xevm.extf", format = "$src ` ` `{` $src_etype `,` $dst_etype `}` attr-dict `:` functional-type($src, $dst)", results(dst), types("src" = Tp::Or(&[Tp::And(&[Tp::FixedVector, Tp::Elem(&Tp::Or(&[Tp::Int(Some(8), Some(Sign::Signless)), Tp::Int(Some(4), Some(Sign::Signless))])), Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1)]), Tp::Int(Some(8), Some(Sign::Signless)), Tp::Int(Some(4), Some(Sign::Signless))]), "dst" = Tp::Or(&[Tp::And(&[Tp::FixedVector, Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::BF16)])), Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1)]), Tp::Float(FloatKind::F16), Tp::Float(FloatKind::BF16)])))]
+#[mlir::op(
+    "xevm.extf",
+    format = "$src ` ` `{` $src_etype `,` $dst_etype `}` attr-dict `:` functional-type($src, $dst)",
+    results(dst),
+    types(
+        "src" = Tp::Or(&[
+            Tp::And(&[
+                Tp::FixedVector,
+                Tp::Elem(&Tp::Or(&[
+                    Tp::Int(
+                        Some(8),
+                        Some(Sign::Signless)
+                    ),
+                    Tp::Int(
+                        Some(4),
+                        Some(Sign::Signless)
+                    )
+                ])),
+                Tp::Vector,
+                Tp::Rank(
+                    Cmp::Ge,
+                    1
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    1
+                )
+            ]),
+            Tp::Int(
+                Some(8),
+                Some(Sign::Signless)
+            ),
+            Tp::Int(
+                Some(4),
+                Some(Sign::Signless)
+            )
+        ]),
+        "dst" = Tp::Or(&[
+            Tp::And(&[
+                Tp::FixedVector,
+                Tp::Elem(&Tp::Or(&[
+                    Tp::Float(FloatKind::F16),
+                    Tp::Float(FloatKind::BF16)
+                ])),
+                Tp::Vector,
+                Tp::Rank(
+                    Cmp::Ge,
+                    1
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    1
+                )
+            ]),
+            Tp::Float(FloatKind::F16),
+            Tp::Float(FloatKind::BF16)
+        ])
+    )
+)]
 pub struct ExtfOp<'a> {
     #[slot(src_ty)]
     pub src: ValueId,

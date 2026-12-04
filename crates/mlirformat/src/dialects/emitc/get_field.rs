@@ -11,7 +11,18 @@ use super::*;
 /// ```mlir
 /// %0 = get_field @fieldName0 : !emitc.array<1xf32>
 /// ```
-#[mlir::op("emitc.get_field", format = "$field_name `:` type($result) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasAncestor = ClassOp), effects(), ods("field_name" = C::FlatSymbolRef))]
+#[mlir::op(
+    "emitc.get_field",
+    format = "$field_name `:` type($result) attr-dict",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        HasAncestor = ClassOp
+    ),
+    effects(),
+    ods("field_name" = C::FlatSymbolRef)
+)]
 pub struct GetFieldOp<'a> {
     pub field_name: Attribute<'a>,
     pub result: Type<'a>,

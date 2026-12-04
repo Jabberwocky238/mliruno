@@ -8,7 +8,21 @@ use super::*;
 /// and the shape dialect.
 ///
 /// The behavior is undefined for negative indices.
-#[mlir::op("shape.index_to_size", format = "$arg attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Index]), types("arg" = Tp::Index, "result" = Tp::Dialect("shape.size")))]
+#[mlir::op(
+    "shape.index_to_size",
+    format = "$arg attr-dict",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    kinds(operands = [K::Index]),
+    types(
+        "arg" = Tp::Index,
+        "result" = Tp::Dialect("shape.size")
+    )
+)]
 pub struct IndexToSizeOp<'a> {
     #[slot(arg_ty)]
     pub arg: ValueId,

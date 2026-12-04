@@ -5,7 +5,13 @@ use super::*;
 ///
 /// The `async.runtime.num_worker_threads` operation gets the number of threads
 /// in the threadpool from the runtime.
-#[mlir::op("async.runtime.num_worker_threads", format = "attr-dict `:` type($result)", results(result), kinds(results = [K::Index]), types("result" = Tp::Index))]
+#[mlir::op(
+    "async.runtime.num_worker_threads",
+    format = "attr-dict `:` type($result)",
+    results(result),
+    kinds(results = [K::Index]),
+    types("result" = Tp::Index)
+)]
 pub struct RuntimeNumWorkerThreadsOp<'a> {
     #[dtype(is = index)]
     pub result: Type<'a>,

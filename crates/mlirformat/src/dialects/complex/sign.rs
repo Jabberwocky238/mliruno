@@ -1,6 +1,22 @@
 use super::*;
 
-#[mlir::op("complex.sign", format = "$complex (`fastmath` `` $fastmath^)? attr-dict `:` type($complex)", results(ty), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType), effects(), ods("fastmath" = C::Dialect("arith.fastmath")), types("complex" = Tp::Complex, "result" = Tp::Complex))]
+#[mlir::op(
+    "complex.sign",
+    format = "$complex (`fastmath` `` $fastmath^)? attr-dict `:` type($complex)",
+    results(ty),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        Elementwise,
+        SameOperandsAndResultType
+    ),
+    effects(),
+    ods("fastmath" = C::Dialect("arith.fastmath")),
+    types(
+        "complex" = Tp::Complex,
+        "result" = Tp::Complex
+    )
+)]
 pub struct SignOp<'a> {
     #[slot(ty)]
     pub complex: ValueId,

@@ -32,7 +32,17 @@ use super::*;
 /// // Constant global variable with internal linkage
 /// emitc.global static const @x : i32 = 0
 /// ```
-#[mlir::op("emitc.global", format = "(`extern` $extern_specifier^)? (`static` $static_specifier^)? (`const` $const_specifier^)? $sym_name `:` custom<EmitCGlobalOpTypeAndInitialValue>($type, $initial_value) attr-dict", ods("sym_name" = C::Str, "type" = C::Type(None), "extern_specifier" = C::Unit, "static_specifier" = C::Unit, "const_specifier" = C::Unit))]
+#[mlir::op(
+    "emitc.global",
+    format = "(`extern` $extern_specifier^)? (`static` $static_specifier^)? (`const` $const_specifier^)? $sym_name `:` custom<EmitCGlobalOpTypeAndInitialValue>($type, $initial_value) attr-dict",
+    ods(
+        "sym_name" = C::Str,
+        "type" = C::Type(None),
+        "extern_specifier" = C::Unit,
+        "static_specifier" = C::Unit,
+        "const_specifier" = C::Unit
+    )
+)]
 pub struct GlobalOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,

@@ -7,7 +7,14 @@ use super::*;
 /// storage location for information between multiple transform invocations.
 ///
 /// The operations contained in this payload must satisfy the normal forms specified by the `normal_forms` attribute.
-#[mlir::op("transform.payload", format = "attr-dict-with-keyword $body", traits(NoRegionArguments, NoTerminator))]
+#[mlir::op(
+    "transform.payload",
+    format = "attr-dict-with-keyword $body",
+    traits(
+        NoRegionArguments,
+        NoTerminator
+    )
+)]
 pub struct PayloadOp<'a> {
     pub normal_forms: Attribute<'a>,
     pub body: RegionId,

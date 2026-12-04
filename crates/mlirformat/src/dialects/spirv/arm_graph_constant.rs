@@ -19,7 +19,23 @@ use super::*;
 /// That Vulkan structure provides a list of VkDataGraphPipelineConstantARM
 /// which contains the bindings from id to data. (For more details see
 /// https://registry.khronos.org/vulkan/specs/latest/html/vkspec.html#graphs)
-#[mlir::op("spirv.ARM.GraphConstant", format = "attr-dict `:` type($output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("graph_constant_id" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }), types("output" = Tp::Dialect("spirv.arm.tensor")))]
+#[mlir::op(
+    "spirv.ARM.GraphConstant",
+    format = "attr-dict `:` type($output)",
+    results(output),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    ods("graph_constant_id" = C::Int {
+        width: 32,
+        sign: Sign::Signless,
+        min: None,
+        cases: None
+    }),
+    types("output" = Tp::Dialect("spirv.arm.tensor"))
+)]
 pub struct GraphConstantARMOp<'a> {
     #[attr(int = "i32")]
     pub graph_constant_id: Attribute<'a>,

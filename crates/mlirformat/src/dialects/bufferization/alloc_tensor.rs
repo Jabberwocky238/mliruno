@@ -55,7 +55,25 @@ use super::*;
 ///
 /// Note: An `alloc_tensor` with a `copy` should also be expressed as an
 /// `alloc_tensor` without `copy`, followed by a `copy_tensor`.
-#[mlir::op("bufferization.alloc_tensor", format = "`(` $dynamic_sizes `)` (`copy` `(` $copy^ `)`)? (`size_hint` `` `=` `` $size_hint^)? attr-dict `:` type($result)", results(result), traits(AttrSizedOperandSegments), kinds(results = [K::Tensor]), types("dynamic_sizes" = Tp::Index, "copy" = Tp::And(&[Tp::Tensor, Tp::Elem(&Tp::Not(&Tp::Token))]), "size_hint" = Tp::Index, "result" = Tp::And(&[Tp::Tensor, Tp::Elem(&Tp::Not(&Tp::Token))])))]
+#[mlir::op(
+    "bufferization.alloc_tensor",
+    format = "`(` $dynamic_sizes `)` (`copy` `(` $copy^ `)`)? (`size_hint` `` `=` `` $size_hint^)? attr-dict `:` type($result)",
+    results(result),
+    traits(AttrSizedOperandSegments),
+    kinds(results = [K::Tensor]),
+    types(
+        "dynamic_sizes" = Tp::Index,
+        "copy" = Tp::And(&[
+            Tp::Tensor,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "size_hint" = Tp::Index,
+        "result" = Tp::And(&[
+            Tp::Tensor,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ])
+    )
+)]
 pub struct AllocTensorOp<'a> {
     #[slot(dynamic_sizes_ty)]
     pub dynamic_sizes: Vec<ValueId>,

@@ -7,7 +7,15 @@ use super::*;
 /// The semantics are equivalent to the `abs` operator as described in the
 /// [SMT Ints theory](https://smtlib.cs.uiowa.edu/Theories/Ints.smt2) of the
 /// SMT-LIB 2.7 standard.
-#[mlir::op("smt.int.abs", format = "$input attr-dict", results(result), types("input" = Tp::Dialect("smt.int"), "result" = Tp::Dialect("smt.int")))]
+#[mlir::op(
+    "smt.int.abs",
+    format = "$input attr-dict",
+    results(result),
+    types(
+        "input" = Tp::Dialect("smt.int"),
+        "result" = Tp::Dialect("smt.int")
+    )
+)]
 pub struct IntAbsOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

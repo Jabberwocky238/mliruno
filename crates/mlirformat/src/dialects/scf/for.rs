@@ -3,7 +3,52 @@ use super::*;
 use crate::Registry;
 use mlircontext::OperationState;
 
-#[mlir::op("scf.for", custom, results(results), traits(AutomaticAllocationScope, ConditionallySpeculatable, HasRecursiveMemoryEffects, SingleBlock, SingleBlockImplicitTerminator = crate::dialects::scf::YieldOp), ods("unsignedCmp" = C::Unit), types("lowerBound" = Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::Index]), "upperBound" = Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::Index]), "step" = Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::Index]), "initArgs" = Tp::Not(&Tp::Token), "results" = Tp::Not(&Tp::Token)), matches("all of {lowerBound, upperBound, step} have same type" = Same(What::Type, &["lowerBound", "upperBound", "step"])))]
+#[mlir::op(
+    "scf.for",
+    custom,
+    results(results),
+    traits(
+        AutomaticAllocationScope,
+        ConditionallySpeculatable,
+        HasRecursiveMemoryEffects,
+        SingleBlock,
+        SingleBlockImplicitTerminator = crate::dialects::scf::YieldOp
+    ),
+    ods("unsignedCmp" = C::Unit),
+    types(
+        "lowerBound" = Tp::Or(&[
+            Tp::Int(
+                None,
+                Some(Sign::Signless)
+            ),
+            Tp::Index
+        ]),
+        "upperBound" = Tp::Or(&[
+            Tp::Int(
+                None,
+                Some(Sign::Signless)
+            ),
+            Tp::Index
+        ]),
+        "step" = Tp::Or(&[
+            Tp::Int(
+                None,
+                Some(Sign::Signless)
+            ),
+            Tp::Index
+        ]),
+        "initArgs" = Tp::Not(&Tp::Token),
+        "results" = Tp::Not(&Tp::Token)
+    ),
+    matches("all of {lowerBound, upperBound, step} have same type" = Same(
+        What::Type,
+        &[
+            "lowerBound",
+            "upperBound",
+            "step"
+        ]
+    ))
+)]
 pub struct For<'a> {
     #[slot(lower_bound_ty, name = "lowerBound")]
     pub lower_bound: ValueId,

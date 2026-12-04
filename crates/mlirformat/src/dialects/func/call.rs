@@ -3,7 +3,18 @@ use super::_verify::Func as Rules;
 use crate::Attribute;
 use alloc::format;
 
-#[mlir::op("func.call", format = "$callee `(` $operands `)` attr-dict `:` functional-type($operands, $results)", results(results), traits(MemRefsNormalizable), ods("callee" = C::FlatSymbolRef, "no_inline" = C::Unit), types("operands" = Tp::Not(&Tp::Token)), verifier)]
+#[mlir::op(
+    "func.call",
+    format = "$callee `(` $operands `)` attr-dict `:` functional-type($operands, $results)",
+    results(results),
+    traits(MemRefsNormalizable),
+    ods(
+        "callee" = C::FlatSymbolRef,
+        "no_inline" = C::Unit
+    ),
+    types("operands" = Tp::Not(&Tp::Token)),
+    verifier
+)]
 pub struct Call<'a> {
     pub callee: Attribute<'a>,
     #[slot(arg_types)]

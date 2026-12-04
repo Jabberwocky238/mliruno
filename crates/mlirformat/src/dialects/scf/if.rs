@@ -3,7 +3,27 @@ use super::*;
 use crate::Registry;
 use mlircontext::OperationState;
 
-#[mlir::op("scf.if", custom, results(results), traits(ConditionallySpeculatable, HasRecursiveMemoryEffects, NoRegionArguments, RecursivelySpeculatableImplTrait, SingleBlock, SingleBlockImplicitTerminator = crate::dialects::scf::YieldOp), kinds(operands = [K::Integer]), types("condition" = Tp::Int(Some(1), Some(Sign::Signless)), "results" = Tp::Not(&Tp::Token)))]
+#[mlir::op(
+    "scf.if",
+    custom,
+    results(results),
+    traits(
+        ConditionallySpeculatable,
+        HasRecursiveMemoryEffects,
+        NoRegionArguments,
+        RecursivelySpeculatableImplTrait,
+        SingleBlock,
+        SingleBlockImplicitTerminator = crate::dialects::scf::YieldOp
+    ),
+    kinds(operands = [K::Integer]),
+    types(
+        "condition" = Tp::Int(
+            Some(1),
+            Some(Sign::Signless)
+        ),
+        "results" = Tp::Not(&Tp::Token)
+    )
+)]
 pub struct If<'a> {
     #[slot(condition_ty)]
     pub condition: ValueId,

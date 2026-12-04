@@ -13,7 +13,38 @@ use super::*;
 /// alignment assumption holds true. It is intended for optimization purposes,
 /// allowing the compiler to generate more efficient code based on the
 /// alignment assumption. The optimization is best-effort.
-#[mlir::op("memref.assume_alignment", asm_name = "assume_align", format = "$memref `,` $alignment attr-dict `:` type($memref)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects(), ods("alignment" = C::Int { width: 32, sign: Sign::Signless, min: Some(1), cases: None }), kinds(operands = [K::MemRef], results = [K::MemRef]), types("memref" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), "result" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))])))]
+#[mlir::op(
+    "memref.assume_alignment",
+    asm_name = "assume_align",
+    format = "$memref `,` $alignment attr-dict `:` type($memref)",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        SameOperandsAndResultType
+    ),
+    effects(),
+    ods("alignment" = C::Int {
+        width: 32,
+        sign: Sign::Signless,
+        min: Some(1),
+        cases: None
+    }),
+    kinds(
+        operands = [K::MemRef],
+        results = [K::MemRef]
+    ),
+    types(
+        "memref" = Tp::And(&[
+            Tp::MemRef,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "result" = Tp::And(&[
+            Tp::MemRef,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ])
+    )
+)]
 pub struct AssumeAlignmentOp<'a> {
     #[slot(result)]
     pub memref: ValueId,

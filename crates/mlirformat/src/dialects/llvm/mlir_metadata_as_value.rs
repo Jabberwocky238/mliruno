@@ -32,7 +32,17 @@ use super::*;
 /// %nr = llvm.mlir.metadata_as_value #llvm.md_node<#llvm.md_string<"sp">>
 ///     : !llvm.metadata
 /// ```
-#[mlir::op("llvm.mlir.metadata_as_value", format = "$metadata attr-dict", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike), effects())]
+#[mlir::op(
+    "llvm.mlir.metadata_as_value",
+    format = "$metadata attr-dict",
+    results(res),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        ConstantLike
+    ),
+    effects()
+)]
 pub struct MetadataAsValueOp<'a> {
     pub metadata: Attribute<'a>,
     #[dtype(is = "!llvm.metadata")]

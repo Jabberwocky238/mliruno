@@ -11,7 +11,17 @@ use super::*;
 /// ```mlir
 /// %attr = pdl_interp.create_attribute 10 : i64
 /// ```
-#[mlir::op("pdl_interp.create_attribute", format = "$value attr-dict-with-keyword", results(attribute), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("attribute" = Tp::Dialect("pdl.attribute")))]
+#[mlir::op(
+    "pdl_interp.create_attribute",
+    format = "$value attr-dict-with-keyword",
+    results(attribute),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    types("attribute" = Tp::Dialect("pdl.attribute"))
+)]
 pub struct CreateAttributeOp<'a> {
     pub value: Attribute<'a>,
     #[dtype(is = "!pdl.attribute")]

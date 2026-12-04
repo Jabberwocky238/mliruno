@@ -7,7 +7,10 @@ use super::*;
 ///
 /// This is usually a late step that is run after bufferization as part of the
 /// process of lowering to e.g. LLVM or NVVM.
-#[mlir::op("transform.apply_patterns.vector.transfer_to_scf", format = "oilist ( `max_transfer_rank` `=` $max_transfer_rank | `full_unroll` `=` $full_unroll ) attr-dict")]
+#[mlir::op(
+    "transform.apply_patterns.vector.transfer_to_scf",
+    format = "oilist (`max_transfer_rank` `=` $max_transfer_rank | `full_unroll` `=` $full_unroll) attr-dict"
+)]
 pub struct ApplyTransferToScfPatternsOp<'a> {
     #[attr(int = "i64", default = "1")]
     pub max_transfer_rank: Option<Attribute<'a>>,

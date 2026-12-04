@@ -10,7 +10,10 @@ use super::*;
 /// is provided, the `xegpu.layout` attribute is wrapped in an
 /// `xegpu.slice<..., dims=slice_dims>` attribute. Emits a silenceable failure
 /// if the target op does not support anchor layouts.
-#[mlir::op("transform.xegpu.set_anchor_layout", format = "$target (`index` `=` $index^)? `sg_layout` `=` custom<DynamicIndexList>($sg_layout, $static_sg_layout) `sg_data` `=` custom<DynamicIndexList>($sg_data, $static_sg_data) (`inst_data` `=` custom<DynamicIndexList>($inst_data, $static_inst_data)^)? (`order` `=` $order^)? (`slice_dims` `=` $slice_dims^)? attr-dict `:` qualified(type($target, $sg_layout, $sg_data, $inst_data))")]
+#[mlir::op(
+    "transform.xegpu.set_anchor_layout",
+    format = "$target (`index` `=` $index^)? `sg_layout` `=` custom<DynamicIndexList>($sg_layout, $static_sg_layout) `sg_data` `=` custom<DynamicIndexList>($sg_data, $static_sg_data) (`inst_data` `=` custom<DynamicIndexList>($inst_data, $static_inst_data)^)? (`order` `=` $order^)? (`slice_dims` `=` $slice_dims^)? attr-dict `:` qualified(type($target, $sg_layout, $sg_data, $inst_data))"
+)]
 pub struct SetAnchorLayoutOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

@@ -19,7 +19,83 @@ use crate::Type;
 /// ```mlir
 /// %0 = spirv.VectorTimesScalar %vector, %scalar : vector<4xf32>
 /// ```
-#[mlir::op("spirv.VectorTimesScalar", format = "$vector `,` $scalar attr-dict `:` `(` qualified(type($vector)) `,` qualified(type($scalar)) `)` `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector, K::Any], results = [K::Vector]), types("vector" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4)])]), "scalar" = Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)]), "result" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4)])])), verifier)]
+#[mlir::op(
+    "spirv.VectorTimesScalar",
+    format = "$vector `,` $scalar attr-dict `:` `(` qualified(type($vector)) `,` qualified(type($scalar)) `)` `->` type($result)",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    kinds(
+        operands = [
+            K::Vector,
+            K::Any
+        ],
+        results = [K::Vector]
+    ),
+    types(
+        "vector" = Tp::And(&[
+            Tp::Vector,
+            Tp::Rank(
+                Cmp::Ge,
+                1
+            ),
+            Tp::Elem(&Tp::Or(&[
+                Tp::Float(FloatKind::F16),
+                Tp::Float(FloatKind::F32),
+                Tp::Float(FloatKind::F64)
+            ])),
+            Tp::Or(&[
+                Tp::NumElements(
+                    Cmp::Eq,
+                    2
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    3
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    4
+                )
+            ])
+        ]),
+        "scalar" = Tp::Or(&[
+            Tp::Float(FloatKind::F16),
+            Tp::Float(FloatKind::F32),
+            Tp::Float(FloatKind::F64)
+        ]),
+        "result" = Tp::And(&[
+            Tp::Vector,
+            Tp::Rank(
+                Cmp::Ge,
+                1
+            ),
+            Tp::Elem(&Tp::Or(&[
+                Tp::Float(FloatKind::F16),
+                Tp::Float(FloatKind::F32),
+                Tp::Float(FloatKind::F64)
+            ])),
+            Tp::Or(&[
+                Tp::NumElements(
+                    Cmp::Eq,
+                    2
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    3
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    4
+                )
+            ])
+        ])
+    ),
+    verifier
+)]
 pub struct VectorTimesScalarOp<'a> {
     #[slot(vector_ty)]
     pub vector: ValueId,

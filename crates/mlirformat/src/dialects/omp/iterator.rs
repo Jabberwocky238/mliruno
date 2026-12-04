@@ -14,7 +14,48 @@ use super::*;
 ///     %addr = ...
 ///     omp.yield(%addr)
 ///   } -> !omp.iterated<ptr>
-#[mlir::op("omp.iterator", format = "`(` custom<IteratorHeader>($region, $loop_lower_bounds, $loop_upper_bounds, $loop_steps, type($loop_lower_bounds), type($loop_upper_bounds), type($loop_steps)) `->` qualified(type($iterated)) attr-dict", results(iterated), traits(AttrSizedOperandSegments, SingleBlock), ods("loop_inclusive" = C::Unit), types("loop_lower_bounds" = Tp::Or(&[Tp::Int(None, None), Tp::Index]), "loop_upper_bounds" = Tp::Or(&[Tp::Int(None, None), Tp::Index]), "loop_steps" = Tp::Or(&[Tp::Int(None, None), Tp::Index]), "iterated" = Tp::Dialect("omp.iterated")), matches("all of {loop_lower_bounds, loop_upper_bounds, loop_steps} have same type" = Same(What::Type, &["loop_lower_bounds", "loop_upper_bounds", "loop_steps"])))]
+#[mlir::op(
+    "omp.iterator",
+    format = "`(` custom<IteratorHeader>($region, $loop_lower_bounds, $loop_upper_bounds, $loop_steps, type($loop_lower_bounds), type($loop_upper_bounds), type($loop_steps)) `->` qualified(type($iterated)) attr-dict",
+    results(iterated),
+    traits(
+        AttrSizedOperandSegments,
+        SingleBlock
+    ),
+    ods("loop_inclusive" = C::Unit),
+    types(
+        "loop_lower_bounds" = Tp::Or(&[
+            Tp::Int(
+                None,
+                None
+            ),
+            Tp::Index
+        ]),
+        "loop_upper_bounds" = Tp::Or(&[
+            Tp::Int(
+                None,
+                None
+            ),
+            Tp::Index
+        ]),
+        "loop_steps" = Tp::Or(&[
+            Tp::Int(
+                None,
+                None
+            ),
+            Tp::Index
+        ]),
+        "iterated" = Tp::Dialect("omp.iterated")
+    ),
+    matches("all of {loop_lower_bounds, loop_upper_bounds, loop_steps} have same type" = Same(
+        What::Type,
+        &[
+            "loop_lower_bounds",
+            "loop_upper_bounds",
+            "loop_steps"
+        ]
+    ))
+)]
 pub struct IteratorOp<'a> {
     #[slot(loop_lower_bounds_ty)]
     pub loop_lower_bounds: Vec<ValueId>,

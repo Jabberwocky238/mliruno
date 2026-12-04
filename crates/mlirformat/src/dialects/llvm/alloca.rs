@@ -3,7 +3,29 @@ use super::*;
 
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("llvm.alloca", results(res), effects(alloc(result = 0, resource = "AutomaticAllocationScopeResource")), ods("alignment" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }, "elem_type" = C::Type(None), "inalloca" = C::Unit), kinds(operands = [K::Integer]), types("arraySize" = Tp::Int(None, Some(Sign::Signless))))]
+#[mlir::op(
+    "llvm.alloca",
+    results(res),
+    effects(alloc(
+        result = 0,
+        resource = "AutomaticAllocationScopeResource"
+    )),
+    ods(
+        "alignment" = C::Int {
+            width: 64,
+            sign: Sign::Signless,
+            min: None,
+            cases: None
+        },
+        "elem_type" = C::Type(None),
+        "inalloca" = C::Unit
+    ),
+    kinds(operands = [K::Integer]),
+    types("arraySize" = Tp::Int(
+        None,
+        Some(Sign::Signless)
+    ))
+)]
 pub struct AllocaOp<'a> {
     #[slot(array_size_ty, name = "arraySize")]
     pub array_size: ValueId,

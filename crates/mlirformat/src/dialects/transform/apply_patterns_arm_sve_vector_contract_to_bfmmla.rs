@@ -4,7 +4,10 @@ use super::*;
 ///
 /// Indicates that vector contract operations should be lowered to
 /// ArmSVE dialect operations mapping to instructions from FEAT_BF16.
-#[mlir::op("transform.apply_patterns.arm_sve.vector_contract_to_bfmmla", format = "attr-dict")]
+#[mlir::op(
+    "transform.apply_patterns.arm_sve.vector_contract_to_bfmmla",
+    format = "attr-dict"
+)]
 pub struct ApplyArmSVELowerContractionToBFMMLAPatternsOp<'a> {
 }
 

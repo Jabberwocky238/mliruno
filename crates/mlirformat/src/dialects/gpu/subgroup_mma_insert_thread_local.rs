@@ -28,7 +28,26 @@ use super::*;
 /// %s0 = gpu.subgroup_mma_insert_thread_local %val, %m[%c0] : f16, !gpu.mma_matrix<16x16xf16, "COp">
 ///         -> !gpu.mma_matrix<16x16xf16, "COp">
 /// ```
-#[mlir::op("gpu.subgroup_mma_insert_thread_local", format = "$value`,` $matrix`[`$indices`]` attr-dict `:` type($value)`,` type($matrix) `->` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("value" = Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::AnyFloat]), "indices" = Tp::Index))]
+#[mlir::op(
+    "gpu.subgroup_mma_insert_thread_local",
+    format = "$value`,` $matrix`[`$indices`]` attr-dict `:` type($value)`,` type($matrix) `->` type($res)",
+    results(res),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    types(
+        "value" = Tp::Or(&[
+            Tp::Int(
+                None,
+                Some(Sign::Signless)
+            ),
+            Tp::AnyFloat
+        ]),
+        "indices" = Tp::Index
+    )
+)]
 pub struct SubgroupMmaInsertThreadLocalOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,

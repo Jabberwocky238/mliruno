@@ -7,7 +7,20 @@ use super::*;
 /// the 'not' operator in the
 /// [Core theory](https://smtlib.cs.uiowa.edu/Theories/Core.smt2) of the SMT-LIB
 /// Standard 2.7.
-#[mlir::op("smt.not", format = "$input attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("input" = Tp::Dialect("smt.bool"), "result" = Tp::Dialect("smt.bool")))]
+#[mlir::op(
+    "smt.not",
+    format = "$input attr-dict",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    types(
+        "input" = Tp::Dialect("smt.bool"),
+        "result" = Tp::Dialect("smt.bool")
+    )
+)]
 pub struct NotOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

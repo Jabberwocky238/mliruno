@@ -71,7 +71,7 @@ pub(crate) use _verify::X86 as Rules;
         TileMulIOp<'a>,
         TileStoreOp<'a>,
         TileZeroOp<'a>,
-        Vp2IntersectOp<'a>,
+        Vp2IntersectOp<'a>
     ]
 )]
 pub enum X86Dialect<'a> {}

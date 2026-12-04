@@ -134,7 +134,16 @@ use super::*;
 ///
 ///  return %4 : tensor<16x32xf32>
 /// ```
-#[mlir::op("transform.structured.split_reduction", format = "$target attr-dict `:`functional-type($target, $init_or_alloc_op $fill_op $split_linalg_op $combining_linalg_op)", results(init_or_alloc_op, fill_op, split_linalg_op, combining_linalg_op))]
+#[mlir::op(
+    "transform.structured.split_reduction",
+    format = "$target attr-dict `:`functional-type($target, $init_or_alloc_op $fill_op $split_linalg_op $combining_linalg_op)",
+    results(
+        init_or_alloc_op,
+        fill_op,
+        split_linalg_op,
+        combining_linalg_op
+    )
+)]
 pub struct SplitReductionOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

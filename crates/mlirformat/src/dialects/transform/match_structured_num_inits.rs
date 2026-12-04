@@ -17,7 +17,11 @@ use super::*;
 ///
 /// Succeeds if the operand is associated with exactly one structured payload
 /// operation. Produces a silenceable failure otherwise.
-#[mlir::op("transform.match.structured.num_inits", format = "$operand_handle attr-dict `:` functional-type($operand_handle, $result)", results(result))]
+#[mlir::op(
+    "transform.match.structured.num_inits",
+    format = "$operand_handle attr-dict `:` functional-type($operand_handle, $result)",
+    results(result)
+)]
 pub struct MatchStructuredNumInitsOp<'a> {
     #[slot(operand_handle_ty)]
     pub operand_handle: ValueId,

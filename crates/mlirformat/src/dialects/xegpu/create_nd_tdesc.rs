@@ -49,7 +49,135 @@ use super::*;
 /// %c1 = arith.constant 1 : index
 /// %1 = xegpu.create_nd_tdesc %0, shape:[%h, %w], strides:[%w, %c1]: ui64 -> TensorDesc<8x16xf32>
 /// ```
-#[mlir::op("xegpu.create_nd_tdesc", format = "$source `` (`,` `shape` `:` custom<DynamicIndexList>($shape, $const_shape)^ `,` `strides``:` custom<DynamicIndexList>($strides, $const_strides))? attr-dict `:` type($source) `->` qualified(type($TensorDesc))", results(tensor_desc), traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable), effects(), ods("const_shape" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }, "const_strides" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }), types("source" = Tp::Or(&[Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Or(&[Tp::Int(Some(1), Some(Sign::Signless)), Tp::Int(Some(4), Some(Sign::Signless)), Tp::Int(Some(8), Some(Sign::Signless)), Tp::Int(Some(16), Some(Sign::Signless)), Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless)), Tp::Int(Some(1), Some(Sign::Signed)), Tp::Int(Some(8), Some(Sign::Signed)), Tp::Int(Some(16), Some(Sign::Signed)), Tp::Int(Some(32), Some(Sign::Signed)), Tp::Int(Some(64), Some(Sign::Signed)), Tp::Int(Some(1), Some(Sign::Unsigned)), Tp::Int(Some(8), Some(Sign::Unsigned)), Tp::Int(Some(16), Some(Sign::Unsigned)), Tp::Int(Some(32), Some(Sign::Unsigned)), Tp::Int(Some(64), Some(Sign::Unsigned)), Tp::Float(FloatKind::F4E2M1FN), Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F8E5M2), Tp::Float(FloatKind::F8E8M0FNU), Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64), Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::TF32)])), Tp::HasRank, Tp::Rank(Cmp::Ge, 1)]), Tp::Int(Some(64), Some(Sign::Unsigned)), Tp::Int(Some(32), Some(Sign::Unsigned)), Tp::Int(Some(64), Some(Sign::Signless)), Tp::Int(Some(32), Some(Sign::Signless))]), "shape" = Tp::Index, "strides" = Tp::Index, "TensorDesc" = Tp::Dialect("xegpu.tensor_desc")))]
+#[mlir::op(
+    "xegpu.create_nd_tdesc",
+    format = "$source `` (`,` `shape` `:` custom<DynamicIndexList>($shape, $const_shape)^ `,` `strides``:` custom<DynamicIndexList>($strides, $const_strides))? attr-dict `:` type($source) `->` qualified(type($TensorDesc))",
+    results(tensor_desc),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        AttrSizedOperandSegments,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    ods(
+        "const_shape" = C::DenseArray {
+            elem: Elem::Int(64),
+            order: None,
+            min: None
+        },
+        "const_strides" = C::DenseArray {
+            elem: Elem::Int(64),
+            order: None,
+            min: None
+        }
+    ),
+    types(
+        "source" = Tp::Or(&[
+            Tp::And(&[
+                Tp::MemRef,
+                Tp::Elem(&Tp::Or(&[
+                    Tp::Int(
+                        Some(1),
+                        Some(Sign::Signless)
+                    ),
+                    Tp::Int(
+                        Some(4),
+                        Some(Sign::Signless)
+                    ),
+                    Tp::Int(
+                        Some(8),
+                        Some(Sign::Signless)
+                    ),
+                    Tp::Int(
+                        Some(16),
+                        Some(Sign::Signless)
+                    ),
+                    Tp::Int(
+                        Some(32),
+                        Some(Sign::Signless)
+                    ),
+                    Tp::Int(
+                        Some(64),
+                        Some(Sign::Signless)
+                    ),
+                    Tp::Int(
+                        Some(1),
+                        Some(Sign::Signed)
+                    ),
+                    Tp::Int(
+                        Some(8),
+                        Some(Sign::Signed)
+                    ),
+                    Tp::Int(
+                        Some(16),
+                        Some(Sign::Signed)
+                    ),
+                    Tp::Int(
+                        Some(32),
+                        Some(Sign::Signed)
+                    ),
+                    Tp::Int(
+                        Some(64),
+                        Some(Sign::Signed)
+                    ),
+                    Tp::Int(
+                        Some(1),
+                        Some(Sign::Unsigned)
+                    ),
+                    Tp::Int(
+                        Some(8),
+                        Some(Sign::Unsigned)
+                    ),
+                    Tp::Int(
+                        Some(16),
+                        Some(Sign::Unsigned)
+                    ),
+                    Tp::Int(
+                        Some(32),
+                        Some(Sign::Unsigned)
+                    ),
+                    Tp::Int(
+                        Some(64),
+                        Some(Sign::Unsigned)
+                    ),
+                    Tp::Float(FloatKind::F4E2M1FN),
+                    Tp::Float(FloatKind::F8E4M3FN),
+                    Tp::Float(FloatKind::F8E5M2),
+                    Tp::Float(FloatKind::F8E8M0FNU),
+                    Tp::Float(FloatKind::F16),
+                    Tp::Float(FloatKind::F32),
+                    Tp::Float(FloatKind::F64),
+                    Tp::Float(FloatKind::BF16),
+                    Tp::Float(FloatKind::TF32)
+                ])),
+                Tp::HasRank,
+                Tp::Rank(
+                    Cmp::Ge,
+                    1
+                )
+            ]),
+            Tp::Int(
+                Some(64),
+                Some(Sign::Unsigned)
+            ),
+            Tp::Int(
+                Some(32),
+                Some(Sign::Unsigned)
+            ),
+            Tp::Int(
+                Some(64),
+                Some(Sign::Signless)
+            ),
+            Tp::Int(
+                Some(32),
+                Some(Sign::Signless)
+            )
+        ]),
+        "shape" = Tp::Index,
+        "strides" = Tp::Index,
+        "TensorDesc" = Tp::Dialect("xegpu.tensor_desc")
+    )
+)]
 pub struct CreateNdDescOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

@@ -4,7 +4,32 @@ use crate::Registry;
 use mlircontext::OperationState;
 
 #[doc = "`linalg.conv_3d_ncdhw_fcdhw`（OpDSL）。"]
-#[mlir::op("linalg.conv_3d_ncdhw_fcdhw", custom, results(result_tensors), ods("strides" = C::Elements { elem: Elem::Int(64), shape: Some(&[3]) }, "dilations" = C::Elements { elem: Elem::Int(64), shape: Some(&[3]) }), types("inputs" = Tp::Not(&Tp::Token), "outputs" = Tp::And(&[Tp::Shaped, Tp::Elem(&Tp::Not(&Tp::Token))]), "result_tensors" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))])))]
+#[mlir::op(
+    "linalg.conv_3d_ncdhw_fcdhw",
+    custom,
+    results(result_tensors),
+    ods(
+        "strides" = C::Elements {
+            elem: Elem::Int(64),
+            shape: Some(&[3])
+        },
+        "dilations" = C::Elements {
+            elem: Elem::Int(64),
+            shape: Some(&[3])
+        }
+    ),
+    types(
+        "inputs" = Tp::Not(&Tp::Token),
+        "outputs" = Tp::And(&[
+            Tp::Shaped,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "result_tensors" = Tp::And(&[
+            Tp::RankedTensor,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ])
+    )
+)]
 pub struct Conv3dNcdhwFcdhw<'a> {
     #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,

@@ -6,7 +6,11 @@ use super::*;
 /// The `async.coro.end` marks the point where a coroutine needs to return
 /// control back to the caller if it is not an initial invocation of the
 /// coroutine. In the start part of the coroutine it is no-op.
-#[mlir::op("async.coro.end", format = "$handle attr-dict", types("handle" = Tp::Dialect("async.coro.handle")))]
+#[mlir::op(
+    "async.coro.end",
+    format = "$handle attr-dict",
+    types("handle" = Tp::Dialect("async.coro.handle"))
+)]
 pub struct CoroEndOp<'a> {
     #[slot(handle_ty)]
     pub handle: ValueId,

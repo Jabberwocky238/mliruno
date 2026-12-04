@@ -25,7 +25,18 @@ use super::*;
 /// The above program defines an `enum_attr` attribute inside the `testd`
 /// dialect. The attribute has one `StringAttr` parameter that should be
 /// either a `"foo"` or a `"bar"`.
-#[mlir::op("irdl.attribute", format = "$sym_name attr-dict-with-keyword custom<SingleBlockRegion>($body)", traits(AtMostOneChildOf = [ParametersOp], HasParent = [DialectOp], IsIsolatedFromAbove, NoRegionArguments, NoTerminator), ods("sym_name" = C::Str))]
+#[mlir::op(
+    "irdl.attribute",
+    format = "$sym_name attr-dict-with-keyword custom<SingleBlockRegion>($body)",
+    traits(
+        AtMostOneChildOf = [ParametersOp],
+        HasParent = [DialectOp],
+        IsIsolatedFromAbove,
+        NoRegionArguments,
+        NoTerminator
+    ),
+    ods("sym_name" = C::Str)
+)]
 pub struct AttributeOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,

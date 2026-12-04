@@ -20,7 +20,11 @@ use super::*;
 /// This operation produces a silenceable failure if `target` is unsupported.
 /// Otherwise, the operation succeeds and returns a handle of the sequence that
 /// replaces the original convolution.
-#[mlir::op("transform.structured.winograd_conv2d", format = "$target attr-dict `:` functional-type($target, $transformed)", results(transformed))]
+#[mlir::op(
+    "transform.structured.winograd_conv2d",
+    format = "$target attr-dict `:` functional-type($target, $transformed)",
+    results(transformed)
+)]
 pub struct WinogradConv2DOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

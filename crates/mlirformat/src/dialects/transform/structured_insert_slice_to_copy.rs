@@ -13,7 +13,11 @@ use super::*;
 ///
 /// The operation always succeeds and returns a handle to the relevant
 /// linalg.copy op.
-#[mlir::op("transform.structured.insert_slice_to_copy", format = "$target attr-dict `:` functional-type($target, $transformed)", results(transformed))]
+#[mlir::op(
+    "transform.structured.insert_slice_to_copy",
+    format = "$target attr-dict `:` functional-type($target, $transformed)",
+    results(transformed)
+)]
 pub struct InsertSliceToCopyOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

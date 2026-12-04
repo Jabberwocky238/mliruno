@@ -33,7 +33,32 @@ use super::*;
 ///   }
 /// }
 /// ```
-#[mlir::op("llvm.ptrtoaddr", format = "$arg attr-dict `:` type($arg) `to` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("arg" = Tp::Or(&[Tp::Dialect("llvm.ptr"), Tp::Elem(&Tp::Dialect("llvm.ptr"))]), "res" = Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::Elem(&Tp::Int(None, Some(Sign::Signless)))])))]
+#[mlir::op(
+    "llvm.ptrtoaddr",
+    format = "$arg attr-dict `:` type($arg) `to` type($res)",
+    results(res),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    types(
+        "arg" = Tp::Or(&[
+            Tp::Dialect("llvm.ptr"),
+            Tp::Elem(&Tp::Dialect("llvm.ptr"))
+        ]),
+        "res" = Tp::Or(&[
+            Tp::Int(
+                None,
+                Some(Sign::Signless)
+            ),
+            Tp::Elem(&Tp::Int(
+                None,
+                Some(Sign::Signless)
+            ))
+        ])
+    )
+)]
 pub struct PtrToAddrOp<'a> {
     #[slot(arg_ty)]
     pub arg: ValueId,

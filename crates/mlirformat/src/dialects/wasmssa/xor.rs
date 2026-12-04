@@ -8,7 +8,57 @@ use super::*;
 /// ```mlir
 /// %a = wasmssa.xor %b %c : i32
 /// ```
-#[mlir::op("wasmssa.xor", format = "$lhs $rhs `:` type($lhs) attr-dict", results(result), types("lhs" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless)), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)]), "rhs" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless)), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)]), "result" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless)), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), matches("all of {lhs, rhs, result} have same type" = Same(What::Type, &["lhs", "rhs", "result"])))]
+#[mlir::op(
+    "wasmssa.xor",
+    format = "$lhs $rhs `:` type($lhs) attr-dict",
+    results(result),
+    types(
+        "lhs" = Tp::Or(&[
+            Tp::Int(
+                Some(32),
+                Some(Sign::Signless)
+            ),
+            Tp::Int(
+                Some(64),
+                Some(Sign::Signless)
+            ),
+            Tp::Float(FloatKind::F32),
+            Tp::Float(FloatKind::F64)
+        ]),
+        "rhs" = Tp::Or(&[
+            Tp::Int(
+                Some(32),
+                Some(Sign::Signless)
+            ),
+            Tp::Int(
+                Some(64),
+                Some(Sign::Signless)
+            ),
+            Tp::Float(FloatKind::F32),
+            Tp::Float(FloatKind::F64)
+        ]),
+        "result" = Tp::Or(&[
+            Tp::Int(
+                Some(32),
+                Some(Sign::Signless)
+            ),
+            Tp::Int(
+                Some(64),
+                Some(Sign::Signless)
+            ),
+            Tp::Float(FloatKind::F32),
+            Tp::Float(FloatKind::F64)
+        ])
+    ),
+    matches("all of {lhs, rhs, result} have same type" = Same(
+        What::Type,
+        &[
+            "lhs",
+            "rhs",
+            "result"
+        ]
+    ))
+)]
 pub struct XOrOp<'a> {
     #[slot(result)]
     pub lhs: ValueId,

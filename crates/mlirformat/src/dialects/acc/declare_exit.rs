@@ -14,7 +14,22 @@ use super::*;
 /// acc.declare_exit dataOperands(%0 : !llvm.ptr)
 /// acc.delete accPtr(%0 : !llvm.ptr) {dataClause = #acc<data_clause declare_device_resident>}
 /// ```
-#[mlir::op("acc.declare_exit", format = "oilist( `token` `(` $token `)` | `dataOperands` `(` $dataClauseOperands `:` type($dataClauseOperands) `)` ) attr-dict-with-keyword", traits(AttrSizedOperandSegments), effects(write(op, resource = "ConstructResource"), read(op, resource = "CurrentDeviceIdResource")), types("token" = Tp::Dialect("acc.declare_token")))]
+#[mlir::op(
+    "acc.declare_exit",
+    format = "oilist(`token` `(` $token `)` | `dataOperands` `(` $dataClauseOperands `:` type($dataClauseOperands) `)`) attr-dict-with-keyword",
+    traits(AttrSizedOperandSegments),
+    effects(
+        write(
+            op,
+            resource = "ConstructResource"
+        ),
+        read(
+            op,
+            resource = "CurrentDeviceIdResource"
+        )
+    ),
+    types("token" = Tp::Dialect("acc.declare_token"))
+)]
 pub struct DeclareExitOp<'a> {
     #[slot(token_ty)]
     pub token: Vec<ValueId>,

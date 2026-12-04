@@ -15,7 +15,96 @@ use alloc::format;
 ///
 /// This operation is not pure. Undefined behaviour may occur if the specified
 /// indices are out of range.
-#[mlir::op("tosa.row_gather", format = "$values `,` $indices `,` $row_count attr-dict `:` functional-type($values $indices $row_count, $output)", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects(), kinds(operands = [K::Tensor, K::Any, K::Any], results = [K::Tensor]), types("values" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 3)])]), "indices" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 2), Tp::Elem(&Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))]))])]), "row_count" = Tp::Or(&[Tp::And(&[Tp::UnrankedTensor, Tp::Elem(&Tp::Int(Some(32), Some(Sign::Signless)))]), Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::DimsOne, Tp::Elem(&Tp::Int(Some(32), Some(Sign::Signless)))])]), "output" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 3)])])), verifier)]
+#[mlir::op(
+    "tosa.row_gather",
+    format = "$values `,` $indices `,` $row_count attr-dict `:` functional-type($values $indices $row_count, $output)",
+    results(output),
+    traits(
+        TosaOp,
+        TosaResolvableShapeOperands
+    ),
+    effects(),
+    kinds(
+        operands = [
+            K::Tensor,
+            K::Any,
+            K::Any
+        ],
+        results = [K::Tensor]
+    ),
+    types(
+        "values" = Tp::Or(&[
+            Tp::UnrankedTensor,
+            Tp::And(&[
+                Tp::RankedTensor,
+                Tp::DimsNonZero,
+                Tp::HasRank,
+                Tp::Rank(
+                    Cmp::Eq,
+                    3
+                )
+            ])
+        ]),
+        "indices" = Tp::Or(&[
+            Tp::UnrankedTensor,
+            Tp::And(&[
+                Tp::RankedTensor,
+                Tp::DimsNonZero,
+                Tp::HasRank,
+                Tp::Rank(
+                    Cmp::Eq,
+                    2
+                ),
+                Tp::Elem(&Tp::Or(&[
+                    Tp::Int(
+                        Some(32),
+                        Some(Sign::Signless)
+                    ),
+                    Tp::Int(
+                        Some(64),
+                        Some(Sign::Signless)
+                    )
+                ]))
+            ])
+        ]),
+        "row_count" = Tp::Or(&[
+            Tp::And(&[
+                Tp::UnrankedTensor,
+                Tp::Elem(&Tp::Int(
+                    Some(32),
+                    Some(Sign::Signless)
+                ))
+            ]),
+            Tp::And(&[
+                Tp::RankedTensor,
+                Tp::DimsNonZero,
+                Tp::HasRank,
+                Tp::Rank(
+                    Cmp::Eq,
+                    1
+                ),
+                Tp::DimsOne,
+                Tp::Elem(&Tp::Int(
+                    Some(32),
+                    Some(Sign::Signless)
+                ))
+            ])
+        ]),
+        "output" = Tp::Or(&[
+            Tp::UnrankedTensor,
+            Tp::And(&[
+                Tp::RankedTensor,
+                Tp::DimsNonZero,
+                Tp::HasRank,
+                Tp::Rank(
+                    Cmp::Eq,
+                    3
+                )
+            ])
+        ])
+    ),
+    verifier
+)]
 pub struct RowGatherOp<'a> {
     #[slot(values_ty)]
     pub values: ValueId,

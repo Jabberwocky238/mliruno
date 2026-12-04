@@ -11,7 +11,16 @@ use super::*;
 /// ```mlir
 /// %0 = rocdl.tanh %a f32 -> f32
 /// ```
-#[mlir::op("rocdl.tanh", format = "$arg qualified(type($arg)) attr-dict `->` qualified(type($res))", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op(
+    "rocdl.tanh",
+    format = "$arg qualified(type($arg)) attr-dict `->` qualified(type($res))",
+    results(res),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects()
+)]
 pub struct ROCDLTanh<'a> {
     #[slot(arg_ty)]
     pub arg: ValueId,

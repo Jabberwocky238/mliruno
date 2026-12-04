@@ -7,7 +7,20 @@ use super::*;
 /// the MLIR function type of this op to determine which intrinsic to call.
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("llvm.call_intrinsic", results(results), traits(AttrSizedOperandSegments), ods("intrin" = C::Str, "fastmathFlags" = C::Dialect("llvm.fastmath"), "op_bundle_sizes" = C::DenseArray { elem: Elem::Int(32), order: None, min: None }))]
+#[mlir::op(
+    "llvm.call_intrinsic",
+    results(results),
+    traits(AttrSizedOperandSegments),
+    ods(
+        "intrin" = C::Str,
+        "fastmathFlags" = C::Dialect("llvm.fastmath"),
+        "op_bundle_sizes" = C::DenseArray {
+            elem: Elem::Int(32),
+            order: None,
+            min: None
+        }
+    )
+)]
 pub struct CallIntrinsicOp<'a> {
     #[slot(args_ty)]
     pub args: Vec<ValueId>,

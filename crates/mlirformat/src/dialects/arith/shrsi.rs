@@ -1,6 +1,101 @@
 use super::*;
 
-#[mlir::op("arith.shrsi", format = "$lhs `,` $rhs (`exact` $isExact^)? attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects(), ods("isExact" = C::Unit), types("lhs" = Tp::Or(&[Tp::And(&[Tp::Int(None, Some(Sign::Signless)), Tp::Not(&Tp::Int(Some(0), None))]), Tp::Index, Tp::Elem(&Tp::Or(&[Tp::And(&[Tp::Int(None, Some(Sign::Signless)), Tp::Not(&Tp::Int(Some(0), None))]), Tp::Index]))]), "rhs" = Tp::Or(&[Tp::And(&[Tp::Int(None, Some(Sign::Signless)), Tp::Not(&Tp::Int(Some(0), None))]), Tp::Index, Tp::Elem(&Tp::Or(&[Tp::And(&[Tp::Int(None, Some(Sign::Signless)), Tp::Not(&Tp::Int(Some(0), None))]), Tp::Index]))]), "result" = Tp::Or(&[Tp::And(&[Tp::Int(None, Some(Sign::Signless)), Tp::Not(&Tp::Int(Some(0), None))]), Tp::Index, Tp::Elem(&Tp::Or(&[Tp::And(&[Tp::Int(None, Some(Sign::Signless)), Tp::Not(&Tp::Int(Some(0), None))]), Tp::Index]))])))]
+#[mlir::op(
+    "arith.shrsi",
+    format = "$lhs `,` $rhs (`exact` $isExact^)? attr-dict `:` type($result)",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        Elementwise,
+        SameOperandsAndResultType,
+        Scalarizable,
+        Tensorizable,
+        Vectorizable
+    ),
+    effects(),
+    ods("isExact" = C::Unit),
+    types(
+        "lhs" = Tp::Or(&[
+            Tp::And(&[
+                Tp::Int(
+                    None,
+                    Some(Sign::Signless)
+                ),
+                Tp::Not(&Tp::Int(
+                    Some(0),
+                    None
+                ))
+            ]),
+            Tp::Index,
+            Tp::Elem(&Tp::Or(&[
+                Tp::And(&[
+                    Tp::Int(
+                        None,
+                        Some(Sign::Signless)
+                    ),
+                    Tp::Not(&Tp::Int(
+                        Some(0),
+                        None
+                    ))
+                ]),
+                Tp::Index
+            ]))
+        ]),
+        "rhs" = Tp::Or(&[
+            Tp::And(&[
+                Tp::Int(
+                    None,
+                    Some(Sign::Signless)
+                ),
+                Tp::Not(&Tp::Int(
+                    Some(0),
+                    None
+                ))
+            ]),
+            Tp::Index,
+            Tp::Elem(&Tp::Or(&[
+                Tp::And(&[
+                    Tp::Int(
+                        None,
+                        Some(Sign::Signless)
+                    ),
+                    Tp::Not(&Tp::Int(
+                        Some(0),
+                        None
+                    ))
+                ]),
+                Tp::Index
+            ]))
+        ]),
+        "result" = Tp::Or(&[
+            Tp::And(&[
+                Tp::Int(
+                    None,
+                    Some(Sign::Signless)
+                ),
+                Tp::Not(&Tp::Int(
+                    Some(0),
+                    None
+                ))
+            ]),
+            Tp::Index,
+            Tp::Elem(&Tp::Or(&[
+                Tp::And(&[
+                    Tp::Int(
+                        None,
+                        Some(Sign::Signless)
+                    ),
+                    Tp::Not(&Tp::Int(
+                        Some(0),
+                        None
+                    ))
+                ]),
+                Tp::Index
+            ]))
+        ])
+    )
+)]
 pub struct ShRSI<'a> {
     #[slot(result)]
     pub lhs: ValueId,

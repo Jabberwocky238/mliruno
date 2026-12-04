@@ -5,7 +5,27 @@ use mlircontext::OperationState;
 
 /// `gpu.warp_execute_on_lane_0(%id)[32] args(%a : t) -> (types) { ^bb0(..): .. } {attrs}`: the
 /// terminator left out where nothing is yielded
-#[mlir::op("gpu.warp_execute_on_lane_0", custom, results(results), traits(HasRecursiveMemoryEffects, SingleBlock, SingleBlockImplicitTerminator = crate::dialects::gpu::YieldOp), ods("warp_size" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }), types("laneid" = Tp::Index, "args" = Tp::Not(&Tp::Token), "results" = Tp::Not(&Tp::Token)))]
+#[mlir::op(
+    "gpu.warp_execute_on_lane_0",
+    custom,
+    results(results),
+    traits(
+        HasRecursiveMemoryEffects,
+        SingleBlock,
+        SingleBlockImplicitTerminator = crate::dialects::gpu::YieldOp
+    ),
+    ods("warp_size" = C::Int {
+        width: 64,
+        sign: Sign::Signless,
+        min: None,
+        cases: None
+    }),
+    types(
+        "laneid" = Tp::Index,
+        "args" = Tp::Not(&Tp::Token),
+        "results" = Tp::Not(&Tp::Token)
+    )
+)]
 pub struct WarpExecuteOnLane0Op<'a> {
     #[slot(laneid_ty)]
     pub laneid: ValueId,

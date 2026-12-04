@@ -11,7 +11,16 @@ use super::*;
 /// // Import the memory `mem` from `my_module` as @mem_0
 /// wasmssa.import_mem "mem" from "my_module" as @mem_0 {limits = !wasmssa<limit[2:]>}
 /// ```
-#[mlir::op("wasmssa.import_mem", format = "$importName `from` $moduleName `as` $sym_name attr-dict", ods("sym_name" = C::Str, "moduleName" = C::Str, "importName" = C::Str), types("limits" = Tp::Dialect("wasmssa.limit")))]
+#[mlir::op(
+    "wasmssa.import_mem",
+    format = "$importName `from` $moduleName `as` $sym_name attr-dict",
+    ods(
+        "sym_name" = C::Str,
+        "moduleName" = C::Str,
+        "importName" = C::Str
+    ),
+    types("limits" = Tp::Dialect("wasmssa.limit"))
+)]
 pub struct MemImportOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,

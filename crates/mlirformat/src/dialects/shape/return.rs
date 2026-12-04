@@ -6,7 +6,19 @@ use super::*;
 /// The `shape.return` operation represents a return operation within a
 /// function.  The operation takes variable number of operands and produces no
 /// results.
-#[mlir::op("shape.return", format = "attr-dict ($operands^ `:` type($operands))?", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasParent = [FuncOp], IsTerminator, ReturnLike), effects(), types("operands" = Tp::Not(&Tp::Token)))]
+#[mlir::op(
+    "shape.return",
+    format = "attr-dict ($operands^ `:` type($operands))?",
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        HasParent = [FuncOp],
+        IsTerminator,
+        ReturnLike
+    ),
+    effects(),
+    types("operands" = Tp::Not(&Tp::Token))
+)]
 pub struct ReturnOp<'a> {
     #[slot(operands_ty)]
     pub operands: Vec<ValueId>,

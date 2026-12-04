@@ -95,7 +95,7 @@ pub use warpgroup_mma_store::*;
         WarpgroupGenerateDescriptorOp<'a>,
         WarpgroupMmaInitAccumulatorOp<'a>,
         WarpgroupMmaOp<'a>,
-        WarpgroupMmaStoreOp<'a>,
+        WarpgroupMmaStoreOp<'a>
     ]
 )]
 pub enum NvgpuDialect<'a> {}

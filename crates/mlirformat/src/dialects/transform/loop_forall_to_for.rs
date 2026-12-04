@@ -19,7 +19,11 @@ use super::*;
 /// that are associated with the generated `scf.for` loops.
 /// Produces a silenceable failure if another number of resulting handles is
 /// requested.
-#[mlir::op("transform.loop.forall_to_for", format = "$target attr-dict `:` functional-type($target, $transformed)", results(transformed))]
+#[mlir::op(
+    "transform.loop.forall_to_for",
+    format = "$target attr-dict `:` functional-type($target, $transformed)",
+    results(transformed)
+)]
 pub struct ForallToForOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

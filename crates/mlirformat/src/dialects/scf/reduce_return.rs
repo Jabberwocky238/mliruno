@@ -12,7 +12,18 @@ use super::*;
 /// ```mlir
 /// scf.reduce.return %res : f32
 /// ```
-#[mlir::op("scf.reduce.return", format = "$result attr-dict `:` type($result)", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasParent = [ReduceOp], IsTerminator), effects(), types("result" = Tp::Not(&Tp::Token)))]
+#[mlir::op(
+    "scf.reduce.return",
+    format = "$result attr-dict `:` type($result)",
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        HasParent = [ReduceOp],
+        IsTerminator
+    ),
+    effects(),
+    types("result" = Tp::Not(&Tp::Token))
+)]
 pub struct ReduceReturnOp<'a> {
     #[slot(result_ty)]
     pub result: ValueId,

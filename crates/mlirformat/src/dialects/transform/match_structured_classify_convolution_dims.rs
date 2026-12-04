@@ -33,7 +33,20 @@ use super::*;
 ///
 /// Succeeds if the operation has the convolution-like dimensions, produces a
 /// silenceable failure otherwise.
-#[mlir::op("transform.match.structured.classify_convolution_dims", format = "$operand_handle attr-dict `:` functional-type($operand_handle, $batch $output_image $output_channel $filter_loop $input_channel $depth $strides $dilations)", results(batch, output_image, output_channel, filter_loop, input_channel, depth, strides, dilations))]
+#[mlir::op(
+    "transform.match.structured.classify_convolution_dims",
+    format = "$operand_handle attr-dict `:` functional-type($operand_handle, $batch $output_image $output_channel $filter_loop $input_channel $depth $strides $dilations)",
+    results(
+        batch,
+        output_image,
+        output_channel,
+        filter_loop,
+        input_channel,
+        depth,
+        strides,
+        dilations
+    )
+)]
 pub struct MatchStructuredClassifyConvolutionDimsOp<'a> {
     #[slot(operand_handle_ty)]
     pub operand_handle: ValueId,

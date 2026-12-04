@@ -141,7 +141,7 @@ pub use zip_x4::*;
         ZipX2IntrOp<'a>,
         ZipX2Op<'a>,
         ZipX4IntrOp<'a>,
-        ZipX4Op<'a>,
+        ZipX4Op<'a>
     ]
 )]
 pub enum ArmSveDialect<'a> {}

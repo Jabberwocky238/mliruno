@@ -5,7 +5,14 @@ use super::*;
 ///
 /// The `async.runtime.set_error` operation switches async token or value
 /// state to error.
-#[mlir::op("async.runtime.set_error", format = "$operand attr-dict `:` type($operand)", types("operand" = Tp::Or(&[Tp::Dialect("async.value"), Tp::Dialect("async.token")])))]
+#[mlir::op(
+    "async.runtime.set_error",
+    format = "$operand attr-dict `:` type($operand)",
+    types("operand" = Tp::Or(&[
+        Tp::Dialect("async.value"),
+        Tp::Dialect("async.token")
+    ]))
+)]
 pub struct RuntimeSetErrorOp<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,

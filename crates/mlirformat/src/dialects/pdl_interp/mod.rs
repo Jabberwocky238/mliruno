@@ -132,7 +132,7 @@ pub use switch_types::*;
         SwitchOperationNameOp<'a>,
         SwitchResultCountOp<'a>,
         SwitchTypeOp<'a>,
-        SwitchTypesOp<'a>,
+        SwitchTypesOp<'a>
     ]
 )]
 pub enum PdlInterpDialect<'a> {}

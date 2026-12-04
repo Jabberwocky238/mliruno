@@ -19,7 +19,15 @@ use super::*;
 ///  // Define the `mem_1` exported  memory with minimal size of 512
 ///  wasmssa.memory exported @mem_1 !wasmssa<limit[512:]>
 /// ```
-#[mlir::op("wasmssa.memory", format = "(`exported` $exported^)? $sym_name $limits attr-dict", ods("sym_name" = C::Str, "exported" = C::Unit), types("limits" = Tp::Dialect("wasmssa.limit")))]
+#[mlir::op(
+    "wasmssa.memory",
+    format = "(`exported` $exported^)? $sym_name $limits attr-dict",
+    ods(
+        "sym_name" = C::Str,
+        "exported" = C::Unit
+    ),
+    types("limits" = Tp::Dialect("wasmssa.limit"))
+)]
 pub struct MemOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,

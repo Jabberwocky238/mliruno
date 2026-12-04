@@ -15,7 +15,26 @@ use super::*;
 /// // Get the types of a value range.
 /// %type = pdl_interp.get_value_type of %values : !pdl.range<type>
 /// ```
-#[mlir::op("pdl_interp.get_value_type", format = "`of` $value `:` type($result) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("value" = Tp::Or(&[Tp::Dialect("pdl.value"), Tp::Dialect("pdl.range")]), "result" = Tp::Or(&[Tp::Dialect("pdl.type"), Tp::Dialect("pdl.range")])))]
+#[mlir::op(
+    "pdl_interp.get_value_type",
+    format = "`of` $value `:` type($result) attr-dict",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    types(
+        "value" = Tp::Or(&[
+            Tp::Dialect("pdl.value"),
+            Tp::Dialect("pdl.range")
+        ]),
+        "result" = Tp::Or(&[
+            Tp::Dialect("pdl.type"),
+            Tp::Dialect("pdl.range")
+        ])
+    )
+)]
 pub struct GetValueTypeOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,

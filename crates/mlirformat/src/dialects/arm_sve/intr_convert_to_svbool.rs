@@ -3,7 +3,44 @@ use super::*;
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("arm_sve.intr.convert.to.svbool", results(res), kinds(operands = [K::Vector]), types("mask" = Tp::And(&[Tp::ScalableVector, Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless))), Tp::Or(&[Tp::NumElements(Cmp::Eq, 16), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 1)])])))]
+#[mlir::op(
+    "arm_sve.intr.convert.to.svbool",
+    results(res),
+    kinds(operands = [K::Vector]),
+    types("mask" = Tp::And(&[
+        Tp::ScalableVector,
+        Tp::Rank(
+            Cmp::Eq,
+            1
+        ),
+        Tp::Elem(&Tp::Int(
+            Some(1),
+            Some(Sign::Signless)
+        )),
+        Tp::Or(&[
+            Tp::NumElements(
+                Cmp::Eq,
+                16
+            ),
+            Tp::NumElements(
+                Cmp::Eq,
+                8
+            ),
+            Tp::NumElements(
+                Cmp::Eq,
+                4
+            ),
+            Tp::NumElements(
+                Cmp::Eq,
+                2
+            ),
+            Tp::NumElements(
+                Cmp::Eq,
+                1
+            )
+        ])
+    ]))
+)]
 pub struct ConvertToSvboolIntrOp<'a> {
     #[slot(mask_ty)]
     pub mask: ValueId,

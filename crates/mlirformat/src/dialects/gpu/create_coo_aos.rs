@@ -21,7 +21,27 @@ use super::*;
 /// %spmat, %token = gpu.create_coo_aos async [%dep] %rows, %cols, %nnz, %idxs,
 ///     %values : memref<?xindex>, memref<?xf64>
 /// ```
-#[mlir::op("gpu.create_coo_aos", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $rows `,` $cols `,` $nnz `,` $idxs `,` $values attr-dict `:` type($idxs) `,` type($values)", results(spmat, async_token), types("rows" = Tp::Index, "cols" = Tp::Index, "nnz" = Tp::Index, "idxs" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), "values" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))])))]
+#[mlir::op(
+    "gpu.create_coo_aos",
+    format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $rows `,` $cols `,` $nnz `,` $idxs `,` $values attr-dict `:` type($idxs) `,` type($values)",
+    results(
+        spmat,
+        async_token
+    ),
+    types(
+        "rows" = Tp::Index,
+        "cols" = Tp::Index,
+        "nnz" = Tp::Index,
+        "idxs" = Tp::And(&[
+            Tp::MemRef,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "values" = Tp::And(&[
+            Tp::MemRef,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ])
+    )
+)]
 pub struct CreateCooAoSOp<'a> {
     #[slot(async_dependencies_ty, name = "asyncDependencies")]
     pub async_dependencies: Vec<ValueId>,

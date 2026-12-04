@@ -6,7 +6,17 @@ use super::*;
 /// A terminator operation for regions that appear in the body of `gpu.launch`
 /// operation.  These regions are not expected to return any value so the
 /// terminator takes no operands.
-#[mlir::op("gpu.terminator", format = "attr-dict", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasParent = [crate::dialects::gpu::LaunchOp], IsTerminator), effects())]
+#[mlir::op(
+    "gpu.terminator",
+    format = "attr-dict",
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        HasParent = [crate::dialects::gpu::LaunchOp],
+        IsTerminator
+    ),
+    effects()
+)]
 pub struct TerminatorOp<'a> {
 }
 

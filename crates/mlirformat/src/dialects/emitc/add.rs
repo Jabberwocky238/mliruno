@@ -18,7 +18,11 @@ use super::*;
 /// int32_t v5 = v1 + v2;
 /// float* v6 = v3 + v4;
 /// ```
-#[mlir::op("emitc.add", format = "$lhs `,` $rhs attr-dict `:` functional-type($lhs $rhs, $result)", results(result))]
+#[mlir::op(
+    "emitc.add",
+    format = "$lhs `,` $rhs attr-dict `:` functional-type($lhs $rhs, $result)",
+    results(result)
+)]
 pub struct AddOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,

@@ -4,7 +4,27 @@ use crate::Registry;
 use mlircontext::OperationState;
 use super::_verify::Affine as Rules;
 
-#[mlir::op("affine.for", custom, results(results), traits(AttrSizedOperandSegments, AutomaticAllocationScope, ConditionallySpeculatable, HasRecursiveMemoryEffects, SingleBlock, SingleBlockImplicitTerminator = crate::dialects::affine::AffineYieldOp), ods("step" = C::Index), types("lowerBoundOperands" = Tp::Index, "upperBoundOperands" = Tp::Index, "inits" = Tp::Not(&Tp::Token), "results" = Tp::Not(&Tp::Token)), verifier)]
+#[mlir::op(
+    "affine.for",
+    custom,
+    results(results),
+    traits(
+        AttrSizedOperandSegments,
+        AutomaticAllocationScope,
+        ConditionallySpeculatable,
+        HasRecursiveMemoryEffects,
+        SingleBlock,
+        SingleBlockImplicitTerminator = crate::dialects::affine::AffineYieldOp
+    ),
+    ods("step" = C::Index),
+    types(
+        "lowerBoundOperands" = Tp::Index,
+        "upperBoundOperands" = Tp::Index,
+        "inits" = Tp::Not(&Tp::Token),
+        "results" = Tp::Not(&Tp::Token)
+    ),
+    verifier
+)]
 pub struct For<'a> {
     #[slot(lower_bound_operands_ty, name = "lowerBoundOperands")]
     pub lower_bound_operands: Vec<ValueId>,

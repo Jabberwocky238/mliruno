@@ -1,7 +1,31 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
 
-#[mlir::op("llvm.intr.masked.store", format = "$value `,` $data `,` $mask attr-dict `:` type($value) `,` type($mask) `into` qualified(type($data))", ods("alignment" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "nontemporal" = C::Unit), kinds(operands = [K::Vector, K::Any, K::Vector]), types("data" = Tp::Dialect("llvm.ptr"), "mask" = Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless)))))]
+#[mlir::op(
+    "llvm.intr.masked.store",
+    format = "$value `,` $data `,` $mask attr-dict `:` type($value) `,` type($mask) `into` qualified(type($data))",
+    ods(
+        "alignment" = C::Int {
+            width: 32,
+            sign: Sign::Signless,
+            min: None,
+            cases: None
+        },
+        "nontemporal" = C::Unit
+    ),
+    kinds(operands = [
+        K::Vector,
+        K::Any,
+        K::Vector
+    ]),
+    types(
+        "data" = Tp::Dialect("llvm.ptr"),
+        "mask" = Tp::Elem(&Tp::Int(
+            Some(1),
+            Some(Sign::Signless)
+        ))
+    )
+)]
 pub struct MaskedStoreOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,

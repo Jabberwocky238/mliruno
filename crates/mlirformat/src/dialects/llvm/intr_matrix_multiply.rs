@@ -1,7 +1,38 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
 
-#[mlir::op("llvm.intr.matrix.multiply", format = "$lhs `,` $rhs attr-dict `:` `(` type($lhs) `,` type($rhs) `)` `->` type($res)", results(res), ods("lhs_rows" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "lhs_columns" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "rhs_columns" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Vector, K::Vector], results = [K::Vector]))]
+#[mlir::op(
+    "llvm.intr.matrix.multiply",
+    format = "$lhs `,` $rhs attr-dict `:` `(` type($lhs) `,` type($rhs) `)` `->` type($res)",
+    results(res),
+    ods(
+        "lhs_rows" = C::Int {
+            width: 32,
+            sign: Sign::Signless,
+            min: None,
+            cases: None
+        },
+        "lhs_columns" = C::Int {
+            width: 32,
+            sign: Sign::Signless,
+            min: None,
+            cases: None
+        },
+        "rhs_columns" = C::Int {
+            width: 32,
+            sign: Sign::Signless,
+            min: None,
+            cases: None
+        }
+    ),
+    kinds(
+        operands = [
+            K::Vector,
+            K::Vector
+        ],
+        results = [K::Vector]
+    )
+)]
 pub struct MatrixMultiplyOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,

@@ -2,7 +2,29 @@
 use super::*;
 
 /// `llvm.extractelement`: Extract an element from an LLVM vector.
-#[mlir::op("llvm.extractelement", format = "$vector `[` $position `:` type($position) `]` attr-dict `:` type($vector)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector, K::Integer]), types("position" = Tp::Int(None, Some(Sign::Signless))), matches("result type matches vector element type" = With("vector", "res", Xf::Elem)))]
+#[mlir::op(
+    "llvm.extractelement",
+    format = "$vector `[` $position `:` type($position) `]` attr-dict `:` type($vector)",
+    results(res),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    kinds(operands = [
+        K::Vector,
+        K::Integer
+    ]),
+    types("position" = Tp::Int(
+        None,
+        Some(Sign::Signless)
+    )),
+    matches("result type matches vector element type" = With(
+        "vector",
+        "res",
+        Xf::Elem
+    ))
+)]
 pub struct ExtractElementOp<'a> {
     #[slot(vector_ty)]
     pub vector: ValueId,

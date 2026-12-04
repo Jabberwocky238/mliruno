@@ -70,7 +70,20 @@ use crate::{AsmNamed, Operation};
 /// the resulting handle is associated with an empty payload. The operation
 /// produces a definite failure if any of the applied matchers or actions
 /// produced a definite failure.
-#[mlir::op("transform.foreach_match", asm_names = names, format = "oilist( `restrict_root` $restrict_root | `flatten_results` $flatten_results ) `in` $root (`,` $forwarded_inputs^)? custom<ForeachMatchSymbols>($matchers, $actions) attr-dict `:` functional-type($root $forwarded_inputs, $updated $forwarded_outputs)", results(updated, forwarded_outputs), effects(custom), ods("restrict_root" = C::Unit, "flatten_results" = C::Unit))]
+#[mlir::op(
+    "transform.foreach_match",
+    asm_names = names,
+    format = "oilist(`restrict_root` $restrict_root | `flatten_results` $flatten_results) `in` $root (`,` $forwarded_inputs^)? custom<ForeachMatchSymbols>($matchers, $actions) attr-dict `:` functional-type($root $forwarded_inputs, $updated $forwarded_outputs)",
+    results(
+        updated,
+        forwarded_outputs
+    ),
+    effects(custom),
+    ods(
+        "restrict_root" = C::Unit,
+        "flatten_results" = C::Unit
+    )
+)]
 pub struct ForeachMatchOp<'a> {
     #[slot(root_ty)]
     pub root: ValueId,

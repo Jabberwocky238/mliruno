@@ -20,7 +20,11 @@ use super::*;
 ///
 /// In case the `options` attribute is an `ArrayAttr`, the verifier
 /// checks that the provided `selected` attribute occurs in `options`.
-#[mlir::op("transform.tune.knob", format = "`<` $name `>` (`=` $selected^ `from`)? `options` `=` $options attr-dict `->` qualified(type($result))", results(result))]
+#[mlir::op(
+    "transform.tune.knob",
+    format = "`<` $name `>` (`=` $selected^ `from`)? `options` `=` $options attr-dict `->` qualified(type($result))",
+    results(result)
+)]
 pub struct KnobOp<'a> {
     pub name: Attribute<'a>,
     pub options: Attribute<'a>,

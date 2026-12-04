@@ -18,7 +18,31 @@ use super::*;
 /// %b = tensor.collapse_shape %a [[0, 1], [2]]
 ///     : tensor<?x?x?xf32> into tensor<?x?xf32>
 /// ```
-#[mlir::op("tensor.collapse_shape", asm_name = "collapsed", format = "$src $reassociation attr-dict `:` type($src) `into` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Tensor], results = [K::Tensor]), types("src" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))]), "result" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))])))]
+#[mlir::op(
+    "tensor.collapse_shape",
+    asm_name = "collapsed",
+    format = "$src $reassociation attr-dict `:` type($src) `into` type($result)",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    kinds(
+        operands = [K::Tensor],
+        results = [K::Tensor]
+    ),
+    types(
+        "src" = Tp::And(&[
+            Tp::RankedTensor,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "result" = Tp::And(&[
+            Tp::RankedTensor,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ])
+    )
+)]
 pub struct CollapseShapeOp<'a> {
     #[slot(src_ty)]
     pub src: ValueId,

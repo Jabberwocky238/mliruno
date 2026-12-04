@@ -1,7 +1,11 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
 
-#[mlir::op("llvm.intr.coro.resume", format = "$handle attr-dict `:` qualified(type($handle))", types("handle" = Tp::Dialect("llvm.ptr")))]
+#[mlir::op(
+    "llvm.intr.coro.resume",
+    format = "$handle attr-dict `:` qualified(type($handle))",
+    types("handle" = Tp::Dialect("llvm.ptr"))
+)]
 pub struct CoroResumeOp<'a> {
     #[slot(handle_ty)]
     pub handle: ValueId,

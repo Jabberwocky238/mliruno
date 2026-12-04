@@ -31,7 +31,11 @@ use super::*;
 ///
 /// Succeeds if the position is in bounds and if the user operation could be
 /// found when requested. Produces a silenceable failure otherwise.
-#[mlir::op("transform.match.structured.result", format = "$operand_handle `[` $position `]` (`any` $any^)? (`single` $single^)?attr-dict `:` functional-type($operand_handle, $result)", results(result))]
+#[mlir::op(
+    "transform.match.structured.result",
+    format = "$operand_handle `[` $position `]` (`any` $any^)? (`single` $single^)?attr-dict `:` functional-type($operand_handle, $result)",
+    results(result)
+)]
 pub struct MatchStructuredResultOp<'a> {
     #[slot(operand_handle_ty)]
     pub operand_handle: ValueId,

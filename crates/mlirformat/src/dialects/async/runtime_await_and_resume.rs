@@ -6,7 +6,18 @@ use super::*;
 /// The `async.runtime.await_and_resume` operation awaits for the operand to
 /// become available or error and resumes the coroutine on a thread managed by
 /// the runtime.
-#[mlir::op("async.runtime.await_and_resume", format = "$operand `,` $handle attr-dict `:` type($operand)", types("operand" = Tp::Or(&[Tp::Dialect("async.value"), Tp::Dialect("async.token"), Tp::Dialect("async.group")]), "handle" = Tp::Dialect("async.coro.handle")))]
+#[mlir::op(
+    "async.runtime.await_and_resume",
+    format = "$operand `,` $handle attr-dict `:` type($operand)",
+    types(
+        "operand" = Tp::Or(&[
+            Tp::Dialect("async.value"),
+            Tp::Dialect("async.token"),
+            Tp::Dialect("async.group")
+        ]),
+        "handle" = Tp::Dialect("async.coro.handle")
+    )
+)]
 pub struct RuntimeAwaitAndResumeOp<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,

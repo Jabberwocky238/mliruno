@@ -2,7 +2,82 @@
 use super::*;
 
 /// `nvvm.wmma.load`: Warp synchronous matrix load
-#[mlir::op("nvvm.wmma.load", format = "$ptr `,` $stride attr-dict `:` functional-type($ptr, $res)", results(res), ods("m" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "n" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "k" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "layout" = C::DialectCases("nvvm.mma_layout", Pick::OneOf(&["row", "col"])), "eltype" = C::DialectCases("nvvm.mma_type", Pick::OneOf(&["f16", "f32", "tf32", "bf16", "s8", "u8", "s32", "s4", "u4", "b1", "f64", "e4m3", "e5m2", "e3m2", "e2m3", "e2m1"])), "frag" = C::DialectCases("nvvm.mma_frag", Pick::OneOf(&["a", "b", "c"]))), kinds(operands = [K::Any, K::Integer]), types("ptr" = Tp::Dialect("llvm.ptr"), "stride" = Tp::Int(Some(32), Some(Sign::Signless)), "res" = Tp::Or(&[Tp::Dialect("llvm.struct"), Tp::Float(FloatKind::F64)])))]
+#[mlir::op(
+    "nvvm.wmma.load",
+    format = "$ptr `,` $stride attr-dict `:` functional-type($ptr, $res)",
+    results(res),
+    ods(
+        "m" = C::Int {
+            width: 32,
+            sign: Sign::Signless,
+            min: None,
+            cases: None
+        },
+        "n" = C::Int {
+            width: 32,
+            sign: Sign::Signless,
+            min: None,
+            cases: None
+        },
+        "k" = C::Int {
+            width: 32,
+            sign: Sign::Signless,
+            min: None,
+            cases: None
+        },
+        "layout" = C::DialectCases(
+            "nvvm.mma_layout",
+            Pick::OneOf(&[
+                "row",
+                "col"
+            ])
+        ),
+        "eltype" = C::DialectCases(
+            "nvvm.mma_type",
+            Pick::OneOf(&[
+                "f16",
+                "f32",
+                "tf32",
+                "bf16",
+                "s8",
+                "u8",
+                "s32",
+                "s4",
+                "u4",
+                "b1",
+                "f64",
+                "e4m3",
+                "e5m2",
+                "e3m2",
+                "e2m3",
+                "e2m1"
+            ])
+        ),
+        "frag" = C::DialectCases(
+            "nvvm.mma_frag",
+            Pick::OneOf(&[
+                "a",
+                "b",
+                "c"
+            ])
+        )
+    ),
+    kinds(operands = [
+        K::Any,
+        K::Integer
+    ]),
+    types(
+        "ptr" = Tp::Dialect("llvm.ptr"),
+        "stride" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        ),
+        "res" = Tp::Or(&[
+            Tp::Dialect("llvm.struct"),
+            Tp::Float(FloatKind::F64)
+        ])
+    )
+)]
 pub struct WMMALoadOp<'a> {
     #[slot(ptr_ty)]
     pub ptr: ValueId,

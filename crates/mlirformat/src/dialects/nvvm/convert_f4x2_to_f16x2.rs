@@ -11,7 +11,35 @@ use super::*;
 /// the cvt instruction.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#data-movement-and-conversion-instructions-cvt)
-#[mlir::op("nvvm.convert.f4x2.to.f16x2", format = "$src attr-dict `:` type($src) `(` $srcType `)` `->` type($dst)", results(dst), ods("relu" = C::Bool), kinds(operands = [K::Integer], results = [K::Vector]), types("src" = Tp::Int(Some(8), Some(Sign::Signless)), "srcType" = Tp::Float(FloatKind::F4E2M1FN), "dst" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Float(FloatKind::F16)), Tp::NumElements(Cmp::Eq, 2)])))]
+#[mlir::op(
+    "nvvm.convert.f4x2.to.f16x2",
+    format = "$src attr-dict `:` type($src) `(` $srcType `)` `->` type($dst)",
+    results(dst),
+    ods("relu" = C::Bool),
+    kinds(
+        operands = [K::Integer],
+        results = [K::Vector]
+    ),
+    types(
+        "src" = Tp::Int(
+            Some(8),
+            Some(Sign::Signless)
+        ),
+        "srcType" = Tp::Float(FloatKind::F4E2M1FN),
+        "dst" = Tp::And(&[
+            Tp::Vector,
+            Tp::Rank(
+                Cmp::Ge,
+                1
+            ),
+            Tp::Elem(&Tp::Float(FloatKind::F16)),
+            Tp::NumElements(
+                Cmp::Eq,
+                2
+            )
+        ])
+    )
+)]
 pub struct ConvertF4x2ToF16x2Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,

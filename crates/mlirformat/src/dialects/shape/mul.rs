@@ -9,7 +9,31 @@ use super::*;
 /// `size`, the result must be of type `size`. If error propagation is not
 /// possible because both operands are of type `index` then the result may be
 /// of type `size` or `index`.
-#[mlir::op("shape.mul", format = "$lhs `,` $rhs attr-dict `:` type($lhs) `,` type($rhs) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative), effects(), types("lhs" = Tp::Or(&[Tp::Dialect("shape.size"), Tp::Index]), "rhs" = Tp::Or(&[Tp::Dialect("shape.size"), Tp::Index]), "result" = Tp::Or(&[Tp::Dialect("shape.size"), Tp::Index])))]
+#[mlir::op(
+    "shape.mul",
+    format = "$lhs `,` $rhs attr-dict `:` type($lhs) `,` type($rhs) `->` type($result)",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        IsCommutative
+    ),
+    effects(),
+    types(
+        "lhs" = Tp::Or(&[
+            Tp::Dialect("shape.size"),
+            Tp::Index
+        ]),
+        "rhs" = Tp::Or(&[
+            Tp::Dialect("shape.size"),
+            Tp::Index
+        ]),
+        "result" = Tp::Or(&[
+            Tp::Dialect("shape.size"),
+            Tp::Index
+        ])
+    )
+)]
 pub struct MulOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,

@@ -12,7 +12,14 @@ use super::*;
 /// The result payload ops are in the same relative order as the targeted ops.
 /// This transform op reads the `target` handle and produces the `result`
 /// handle. It reads the payload, but does not modify it.
-#[mlir::op("transform.select", format = "$op_name `in` $target attr-dict `:` functional-type($target, $result)", results(result), traits(NavigationTransformOpTrait), effects(custom), ods("op_name" = C::Str))]
+#[mlir::op(
+    "transform.select",
+    format = "$op_name `in` $target attr-dict `:` functional-type($target, $result)",
+    results(result),
+    traits(NavigationTransformOpTrait),
+    effects(custom),
+    ods("op_name" = C::Str)
+)]
 pub struct SelectOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

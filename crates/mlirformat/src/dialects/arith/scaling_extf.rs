@@ -4,7 +4,20 @@ use super::*;
     "arith.scaling_extf",
     format = "$in `,` $scale (`fastmath` `` $fastmath^)? attr-dict `:` type($in) `,` type($scale) `to` type($out)",
     results(out),
-    types("in" = Tp::Or(&[Tp::AnyFloat, Tp::Elem(&Tp::AnyFloat)]), "scale" = Tp::Or(&[Tp::AnyFloat, Tp::Elem(&Tp::AnyFloat)]), "out" = Tp::Or(&[Tp::AnyFloat, Tp::Elem(&Tp::AnyFloat)]))
+    types(
+        "in" = Tp::Or(&[
+            Tp::AnyFloat,
+            Tp::Elem(&Tp::AnyFloat)
+        ]),
+        "scale" = Tp::Or(&[
+            Tp::AnyFloat,
+            Tp::Elem(&Tp::AnyFloat)
+        ]),
+        "out" = Tp::Or(&[
+            Tp::AnyFloat,
+            Tp::Elem(&Tp::AnyFloat)
+        ])
+    )
 )]
 pub struct ScalingExtF<'a> {
     #[slot(in_ty, name = "in")]

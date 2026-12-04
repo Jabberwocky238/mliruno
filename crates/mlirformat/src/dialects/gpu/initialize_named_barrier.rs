@@ -10,7 +10,17 @@ use super::*;
 /// ```mlir
 /// %nb = gpu.initialize_named_barrier %num_members : i32 -> !gpu.named_barrier
 /// ```
-#[mlir::op("gpu.initialize_named_barrier", format = "$member_count attr-dict `:` type($member_count) `->` type($result)", results(result), effects(alloc(op)), kinds(operands = [K::Integer]), types("member_count" = Tp::Int(Some(32), Some(Sign::Signless))))]
+#[mlir::op(
+    "gpu.initialize_named_barrier",
+    format = "$member_count attr-dict `:` type($member_count) `->` type($result)",
+    results(result),
+    effects(alloc(op)),
+    kinds(operands = [K::Integer]),
+    types("member_count" = Tp::Int(
+        Some(32),
+        Some(Sign::Signless)
+    ))
+)]
 pub struct InitializeNamedBarrierOp<'a> {
     #[slot(member_count_ty)]
     pub member_count: ValueId,

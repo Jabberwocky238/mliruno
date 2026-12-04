@@ -6,7 +6,11 @@ use super::*;
 /// Traces the producers of the given value until an `xegpu.load_nd` or
 /// `xegpu.load` op is found. Returns a handle to it. Currently traces
 /// producers by following only the first operand of producer ops.
-#[mlir::op("transform.xegpu.get_load_op", format = "$target attr-dict `:` functional-type($target, $loadNdHandle)", results(load_nd_handle))]
+#[mlir::op(
+    "transform.xegpu.get_load_op",
+    format = "$target attr-dict `:` functional-type($target, $loadNdHandle)",
+    results(load_nd_handle)
+)]
 pub struct GetLoadOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

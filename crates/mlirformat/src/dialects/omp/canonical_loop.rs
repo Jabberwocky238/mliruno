@@ -6,7 +6,20 @@ use mlircontext::OperationState;
 
 /// `omp.canonical_loop(%cli) %iv : i32 in range(%n) { .. }` (OpenMPDialect.cpp): the induction
 /// variable the entry block's argument, the terminators written
-#[mlir::op("omp.canonical_loop", custom, types("tripCount" = Tp::Or(&[Tp::Int(None, None), Tp::Index]), "cli" = Tp::Dialect("omp.cli")))]
+#[mlir::op(
+    "omp.canonical_loop",
+    custom,
+    types(
+        "tripCount" = Tp::Or(&[
+            Tp::Int(
+                None,
+                None
+            ),
+            Tp::Index
+        ]),
+        "cli" = Tp::Dialect("omp.cli")
+    )
+)]
 pub struct CanonicalLoopOp<'a> {
     #[slot(trip_count_ty, name = "tripCount")]
     pub trip_count: ValueId,

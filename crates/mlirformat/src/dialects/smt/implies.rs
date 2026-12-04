@@ -7,7 +7,21 @@ use super::*;
 /// to the '=>' operator in the
 /// [Core theory](https://smtlib.cs.uiowa.edu/Theories/Core.smt2) of the SMT-LIB
 /// Standard 2.7.
-#[mlir::op("smt.implies", format = "$lhs `,` $rhs attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("lhs" = Tp::Dialect("smt.bool"), "rhs" = Tp::Dialect("smt.bool"), "result" = Tp::Dialect("smt.bool")))]
+#[mlir::op(
+    "smt.implies",
+    format = "$lhs `,` $rhs attr-dict",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    types(
+        "lhs" = Tp::Dialect("smt.bool"),
+        "rhs" = Tp::Dialect("smt.bool"),
+        "result" = Tp::Dialect("smt.bool")
+    )
+)]
 pub struct ImpliesOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,

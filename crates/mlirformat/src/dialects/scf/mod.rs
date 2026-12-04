@@ -67,7 +67,7 @@ pub use r#yield::*;
         ReduceOp<'a>,
         ReduceReturnOp<'a>,
         crate::dialects::scf::While<'a>,
-        YieldOp<'a>,
+        YieldOp<'a>
     ]
 )]
 pub enum ScfDialect<'a> {}

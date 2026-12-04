@@ -4,7 +4,16 @@ use crate::Registry;
 use mlircontext::OperationState;
 
 /// `smt.bv.concat %a, %b : !smt.bv<m>, !smt.bv<n>` (SMTOps.cpp): the result `!smt.bv<m + n>`
-#[mlir::op("smt.bv.concat", custom, results(result), types("lhs" = Tp::Dialect("smt.bv"), "rhs" = Tp::Dialect("smt.bv"), "result" = Tp::Dialect("smt.bv")))]
+#[mlir::op(
+    "smt.bv.concat",
+    custom,
+    results(result),
+    types(
+        "lhs" = Tp::Dialect("smt.bv"),
+        "rhs" = Tp::Dialect("smt.bv"),
+        "result" = Tp::Dialect("smt.bv")
+    )
+)]
 pub struct ConcatOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,

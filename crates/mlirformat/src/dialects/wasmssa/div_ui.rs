@@ -8,7 +8,51 @@ use super::*;
 /// ```mlir
 /// %a = wasmssa.div_ui %b %c : i32
 /// ```
-#[mlir::op("wasmssa.div_ui", format = "$lhs $rhs `:` type($lhs) attr-dict", results(result), types("lhs" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))]), "rhs" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))]), "result" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))])), matches("all of {lhs, rhs, result} have same type" = Same(What::Type, &["lhs", "rhs", "result"])))]
+#[mlir::op(
+    "wasmssa.div_ui",
+    format = "$lhs $rhs `:` type($lhs) attr-dict",
+    results(result),
+    types(
+        "lhs" = Tp::Or(&[
+            Tp::Int(
+                Some(32),
+                Some(Sign::Signless)
+            ),
+            Tp::Int(
+                Some(64),
+                Some(Sign::Signless)
+            )
+        ]),
+        "rhs" = Tp::Or(&[
+            Tp::Int(
+                Some(32),
+                Some(Sign::Signless)
+            ),
+            Tp::Int(
+                Some(64),
+                Some(Sign::Signless)
+            )
+        ]),
+        "result" = Tp::Or(&[
+            Tp::Int(
+                Some(32),
+                Some(Sign::Signless)
+            ),
+            Tp::Int(
+                Some(64),
+                Some(Sign::Signless)
+            )
+        ])
+    ),
+    matches("all of {lhs, rhs, result} have same type" = Same(
+        What::Type,
+        &[
+            "lhs",
+            "rhs",
+            "result"
+        ]
+    ))
+)]
 pub struct DivUIOp<'a> {
     #[slot(result)]
     pub lhs: ValueId,

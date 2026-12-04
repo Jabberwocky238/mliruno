@@ -11,7 +11,16 @@ use super::*;
 ///
 /// The destVar operand is the original/shared reduction variable.
 /// The srcVar operand is typically the result of acc.reduction_init.
-#[mlir::op("acc.reduction_combine_region", format = "$srcVar `into` $destVar `:` type($srcVar) $region attr-dict", traits(HasRecursiveMemoryEffects, SameTypeOperands, SingleBlock, SingleBlockImplicitTerminator = YieldOp))]
+#[mlir::op(
+    "acc.reduction_combine_region",
+    format = "$srcVar `into` $destVar `:` type($srcVar) $region attr-dict",
+    traits(
+        HasRecursiveMemoryEffects,
+        SameTypeOperands,
+        SingleBlock,
+        SingleBlockImplicitTerminator = YieldOp
+    )
+)]
 pub struct ReductionCombineRegionOp<'a> {
     #[slot(dest_var_ty, name = "destVar")]
     pub dest_var: ValueId,

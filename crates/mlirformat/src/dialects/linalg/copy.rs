@@ -4,7 +4,29 @@ use crate::Registry;
 use mlircontext::OperationState;
 
 #[doc = "`linalg.copy`（OpDSL）。"]
-#[mlir::op("linalg.copy", custom, results(result_tensors), ods("cast" = C::DialectCases("linalg.type_fn", Pick::OneOf(&["cast_signed", "cast_unsigned"]))), types("inputs" = Tp::Not(&Tp::Token), "outputs" = Tp::And(&[Tp::Shaped, Tp::Elem(&Tp::Not(&Tp::Token))]), "result_tensors" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))])))]
+#[mlir::op(
+    "linalg.copy",
+    custom,
+    results(result_tensors),
+    ods("cast" = C::DialectCases(
+        "linalg.type_fn",
+        Pick::OneOf(&[
+            "cast_signed",
+            "cast_unsigned"
+        ])
+    )),
+    types(
+        "inputs" = Tp::Not(&Tp::Token),
+        "outputs" = Tp::And(&[
+            Tp::Shaped,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "result_tensors" = Tp::And(&[
+            Tp::RankedTensor,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ])
+    )
+)]
 pub struct Copy<'a> {
     #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,

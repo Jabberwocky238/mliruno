@@ -13,7 +13,27 @@ use super::*;
 /// ```mlir
 /// %noe = sparse_tensor.number_of_entries %tensor : tensor<64x64xf64, #CSR>
 /// ```
-#[mlir::op("sparse_tensor.number_of_entries", format = "$tensor attr-dict `:` type($tensor)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Tensor], results = [K::Index]), types("tensor" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))]), "result" = Tp::Index))]
+#[mlir::op(
+    "sparse_tensor.number_of_entries",
+    format = "$tensor attr-dict `:` type($tensor)",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    kinds(
+        operands = [K::Tensor],
+        results = [K::Index]
+    ),
+    types(
+        "tensor" = Tp::And(&[
+            Tp::RankedTensor,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "result" = Tp::Index
+    )
+)]
 pub struct NumberOfEntriesOp<'a> {
     #[slot(tensor_ty)]
     pub tensor: ValueId,

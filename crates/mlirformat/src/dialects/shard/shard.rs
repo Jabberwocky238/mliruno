@@ -97,7 +97,43 @@ use super::*;
 ///     ...
 ///   }
 /// ```
-#[mlir::op("shard.shard", asm_name = "sharding_annotated", format = "$src `to` $sharding (`annotate_for_users` $annotate_for_users^)? attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("annotate_for_users" = C::Unit), kinds(operands = [K::Tensor, K::Any], results = [K::Tensor]), types("src" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))]), "sharding" = Tp::Dialect("shard.sharding"), "result" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))])), matches("all of {result, src} have same type" = Same(What::Type, &["result", "src"])))]
+#[mlir::op(
+    "shard.shard",
+    asm_name = "sharding_annotated",
+    format = "$src `to` $sharding (`annotate_for_users` $annotate_for_users^)? attr-dict `:` type($result)",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    ods("annotate_for_users" = C::Unit),
+    kinds(
+        operands = [
+            K::Tensor,
+            K::Any
+        ],
+        results = [K::Tensor]
+    ),
+    types(
+        "src" = Tp::And(&[
+            Tp::RankedTensor,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "sharding" = Tp::Dialect("shard.sharding"),
+        "result" = Tp::And(&[
+            Tp::RankedTensor,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ])
+    ),
+    matches("all of {result, src} have same type" = Same(
+        What::Type,
+        &[
+            "result",
+            "src"
+        ]
+    ))
+)]
 pub struct ShardOp<'a> {
     #[slot(result)]
     pub src: ValueId,

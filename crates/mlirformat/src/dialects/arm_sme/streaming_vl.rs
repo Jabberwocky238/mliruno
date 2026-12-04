@@ -19,7 +19,26 @@ use super::*;
 /// // - double words (64-bit, SVL.D)
 /// %svl_d = arm_sme.streaming_vl <double>
 /// ```
-#[mlir::op("arm_sme.streaming_vl", format = "$type_size attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("type_size" = C::DialectCases("arm_sme.type_size", Pick::OneOf(&["byte", "half", "word", "double"]))), kinds(results = [K::Index]))]
+#[mlir::op(
+    "arm_sme.streaming_vl",
+    format = "$type_size attr-dict",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    ods("type_size" = C::DialectCases(
+        "arm_sme.type_size",
+        Pick::OneOf(&[
+            "byte",
+            "half",
+            "word",
+            "double"
+        ])
+    )),
+    kinds(results = [K::Index])
+)]
 pub struct StreamingVLOp<'a> {
     #[attr(dialect = "arm_sme.type_size")]
     pub type_size: Attribute<'a>,

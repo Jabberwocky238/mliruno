@@ -72,7 +72,12 @@ use alloc::string::ToString;
 /// before any thread executes any other instance of it. That is, you cannot, for
 /// example, have the two subgroups of a workgroup arrive at `gpu.barrier` ops in
 /// different branches of an if statement and have this work.
-#[mlir::op("gpu.barrier", format = "oilist( `named` `(` $named_barrier `:` type($named_barrier) `)` | `memfence` $address_spaces | `scope` $scope ) attr-dict", ods("scope" = C::Dialect("gpu.barrier_scope")), verifier)]
+#[mlir::op(
+    "gpu.barrier",
+    format = "oilist(`named` `(` $named_barrier `:` type($named_barrier) `)` | `memfence` $address_spaces | `scope` $scope) attr-dict",
+    ods("scope" = C::Dialect("gpu.barrier_scope")),
+    verifier
+)]
 pub struct BarrierOp<'a> {
     #[slot(named_barrier_ty)]
     pub named_barrier: Vec<ValueId>,

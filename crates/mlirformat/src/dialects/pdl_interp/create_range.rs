@@ -20,7 +20,17 @@ use super::*;
 /// // Construct an empty range of types.
 /// %valueRange = pdl_interp.create_range : !pdl.range<type>
 /// ```
-#[mlir::op("pdl_interp.create_range", format = "($arguments^ `:` type($arguments))? custom<RangeType>(ref(type($arguments)), type($result)) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("result" = Tp::Dialect("pdl.range")))]
+#[mlir::op(
+    "pdl_interp.create_range",
+    format = "($arguments^ `:` type($arguments))? custom<RangeType>(ref(type($arguments)), type($result)) attr-dict",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    types("result" = Tp::Dialect("pdl.range"))
+)]
 pub struct CreateRangeOp<'a> {
     #[slot(arguments_ty)]
     pub arguments: Vec<ValueId>,

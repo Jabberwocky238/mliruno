@@ -16,7 +16,55 @@ use super::*;
 /// ```mlir
 /// %3 = vector.fma %0, %1, %2: vector<8x16xf32>
 /// ```
-#[mlir::op("vector.fma", format = "$lhs `,` $rhs `,` $acc attr-dict `:` type($lhs)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, Scalarizable, Tensorizable, Vectorizable), effects(), kinds(operands = [K::Vector, K::Vector, K::Vector], results = [K::Vector]), types("lhs" = Tp::And(&[Tp::Vector, Tp::Elem(&Tp::AnyFloat)]), "rhs" = Tp::And(&[Tp::Vector, Tp::Elem(&Tp::AnyFloat)]), "acc" = Tp::And(&[Tp::Vector, Tp::Elem(&Tp::AnyFloat)]), "result" = Tp::And(&[Tp::Vector, Tp::Elem(&Tp::AnyFloat)])), matches("all of {lhs, rhs, acc, result} have same type" = Same(What::Type, &["lhs", "rhs", "acc", "result"])))]
+#[mlir::op(
+    "vector.fma",
+    format = "$lhs `,` $rhs `,` $acc attr-dict `:` type($lhs)",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        Elementwise,
+        Scalarizable,
+        Tensorizable,
+        Vectorizable
+    ),
+    effects(),
+    kinds(
+        operands = [
+            K::Vector,
+            K::Vector,
+            K::Vector
+        ],
+        results = [K::Vector]
+    ),
+    types(
+        "lhs" = Tp::And(&[
+            Tp::Vector,
+            Tp::Elem(&Tp::AnyFloat)
+        ]),
+        "rhs" = Tp::And(&[
+            Tp::Vector,
+            Tp::Elem(&Tp::AnyFloat)
+        ]),
+        "acc" = Tp::And(&[
+            Tp::Vector,
+            Tp::Elem(&Tp::AnyFloat)
+        ]),
+        "result" = Tp::And(&[
+            Tp::Vector,
+            Tp::Elem(&Tp::AnyFloat)
+        ])
+    ),
+    matches("all of {lhs, rhs, acc, result} have same type" = Same(
+        What::Type,
+        &[
+            "lhs",
+            "rhs",
+            "acc",
+            "result"
+        ]
+    ))
+)]
 pub struct FMAOp<'a> {
     #[slot(result)]
     pub lhs: ValueId,

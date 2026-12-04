@@ -59,7 +59,11 @@ use super::*;
 /// reason.
 ///
 /// The returned handle point to the packed LinalgOp.
-#[mlir::op("transform.structured.pack", format = "$target `packed_sizes` `=` custom<DynamicIndexList>($packed_sizes, $static_packed_sizes) attr-dict `:` functional-type($target $packed_sizes, $packed_op)", results(packed_op))]
+#[mlir::op(
+    "transform.structured.pack",
+    format = "$target `packed_sizes` `=` custom<DynamicIndexList>($packed_sizes, $static_packed_sizes) attr-dict `:` functional-type($target $packed_sizes, $packed_op)",
+    results(packed_op)
+)]
 pub struct PackOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

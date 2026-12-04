@@ -125,7 +125,7 @@ pub use view::*;
         StoreOp<'a>,
         crate::dialects::memref::TransposeOp<'a>,
         ViewOp<'a>,
-        SubViewOp<'a>,
+        SubViewOp<'a>
     ]
 )]
 pub enum MemrefDialect<'a> {}

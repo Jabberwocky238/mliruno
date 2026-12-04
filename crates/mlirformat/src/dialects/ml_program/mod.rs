@@ -50,7 +50,7 @@ pub(crate) use _verify::MlProgram as Rules;
         OutputOp<'a>,
         ReturnOp<'a>,
         SubgraphOp<'a>,
-        TokenOp<'a>,
+        TokenOp<'a>
     ]
 )]
 pub enum MlProgramDialect<'a> {}

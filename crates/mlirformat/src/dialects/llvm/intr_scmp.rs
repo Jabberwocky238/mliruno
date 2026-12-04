@@ -1,7 +1,49 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
 
-#[mlir::op("llvm.intr.scmp", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameTypeOperands), effects(), types("a" = Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::Elem(&Tp::Int(None, Some(Sign::Signless)))]), "b" = Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::Elem(&Tp::Int(None, Some(Sign::Signless)))]), "res" = Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::Elem(&Tp::Int(None, Some(Sign::Signless)))])))]
+#[mlir::op(
+    "llvm.intr.scmp",
+    format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)",
+    results(res),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        SameTypeOperands
+    ),
+    effects(),
+    types(
+        "a" = Tp::Or(&[
+            Tp::Int(
+                None,
+                Some(Sign::Signless)
+            ),
+            Tp::Elem(&Tp::Int(
+                None,
+                Some(Sign::Signless)
+            ))
+        ]),
+        "b" = Tp::Or(&[
+            Tp::Int(
+                None,
+                Some(Sign::Signless)
+            ),
+            Tp::Elem(&Tp::Int(
+                None,
+                Some(Sign::Signless)
+            ))
+        ]),
+        "res" = Tp::Or(&[
+            Tp::Int(
+                None,
+                Some(Sign::Signless)
+            ),
+            Tp::Elem(&Tp::Int(
+                None,
+                Some(Sign::Signless)
+            ))
+        ])
+    )
+)]
 pub struct SCmpOp<'a> {
     #[slot(a_ty)]
     pub a: ValueId,

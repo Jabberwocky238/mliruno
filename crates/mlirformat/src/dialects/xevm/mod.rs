@@ -93,7 +93,7 @@ pub use truncf::*;
         WorkgroupIdZOp<'a>,
         WorkitemIdXOp<'a>,
         WorkitemIdYOp<'a>,
-        WorkitemIdZOp<'a>,
+        WorkitemIdZOp<'a>
     ]
 )]
 pub enum XevmDialect<'a> {}

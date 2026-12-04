@@ -31,7 +31,36 @@ use super::*;
 /// thread or simd lane defined by the operation's region into the final value,
 /// which is available in the accumulator after they all complete.
 ///
-#[mlir::op("omp.scope", traits(AttrSizedOperandSegments), ods("nowait" = C::Unit, "private_needs_barrier" = C::Unit, "reduction_mod" = C::DialectCases("omp.reduction_modifier", Pick::OneOf(&["defaultmod", "inscan", "task"])), "reduction_byref" = C::DenseArray { elem: Elem::Int(1), order: None, min: None }), types("allocate_vars" = Tp::Not(&Tp::Token), "allocator_vars" = Tp::Not(&Tp::Token), "private_vars" = Tp::Not(&Tp::Token), "reduction_vars" = Tp::Or(&[Tp::MemRef, Tp::Dialect("llvm.ptr")])))]
+#[mlir::op(
+    "omp.scope",
+    traits(AttrSizedOperandSegments),
+    ods(
+        "nowait" = C::Unit,
+        "private_needs_barrier" = C::Unit,
+        "reduction_mod" = C::DialectCases(
+            "omp.reduction_modifier",
+            Pick::OneOf(&[
+                "defaultmod",
+                "inscan",
+                "task"
+            ])
+        ),
+        "reduction_byref" = C::DenseArray {
+            elem: Elem::Int(1),
+            order: None,
+            min: None
+        }
+    ),
+    types(
+        "allocate_vars" = Tp::Not(&Tp::Token),
+        "allocator_vars" = Tp::Not(&Tp::Token),
+        "private_vars" = Tp::Not(&Tp::Token),
+        "reduction_vars" = Tp::Or(&[
+            Tp::MemRef,
+            Tp::Dialect("llvm.ptr")
+        ])
+    )
+)]
 pub struct ScopeOp<'a> {
     #[slot(allocate_vars_ty)]
     pub allocate_vars: Vec<ValueId>,

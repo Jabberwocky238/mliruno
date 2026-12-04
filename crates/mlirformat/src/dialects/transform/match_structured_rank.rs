@@ -17,7 +17,11 @@ use super::*;
 ///
 /// Succeeds if the operand is associated with exactly one structured payload
 /// operation. Produces a silenceable failure otherwise.
-#[mlir::op("transform.match.structured.rank", format = "$operand_handle attr-dict `:` custom<SemiFunctionType>(type($operand_handle), type($rank), \"false\")", results(rank))]
+#[mlir::op(
+    "transform.match.structured.rank",
+    format = "$operand_handle attr-dict `:` custom<SemiFunctionType>(type($operand_handle), type($rank), \"false\")",
+    results(rank)
+)]
 pub struct MatchStructuredRankOp<'a> {
     #[slot(operand_handle_ty)]
     pub operand_handle: ValueId,

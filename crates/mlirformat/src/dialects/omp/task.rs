@@ -64,7 +64,55 @@ use super::*;
 /// associated task region. The original event-handle is updated to represent that allow-completion
 /// event before the task data environment is created.
 ///
-#[mlir::op("omp.task", traits(AttrSizedOperandSegments, AutomaticAllocationScope), ods("in_reduction_byref" = C::DenseArray { elem: Elem::Int(1), order: None, min: None }, "mergeable" = C::Unit, "private_needs_barrier" = C::Unit, "untied" = C::Unit), types("iterated" = Tp::Dialect("omp.iterated"), "affinity_vars" = Tp::Dialect("omp.affinity_entry_ty"), "allocate_vars" = Tp::Not(&Tp::Token), "allocator_vars" = Tp::Not(&Tp::Token), "depend_vars" = Tp::Or(&[Tp::MemRef, Tp::Dialect("llvm.ptr")]), "depend_iterated" = Tp::Dialect("omp.iterated"), "final" = Tp::Int(Some(1), Some(Sign::Signless)), "if_expr" = Tp::Int(Some(1), Some(Sign::Signless)), "in_reduction_vars" = Tp::Or(&[Tp::MemRef, Tp::Dialect("llvm.ptr")]), "priority" = Tp::Int(None, None), "private_vars" = Tp::Not(&Tp::Token), "event_handle" = Tp::Or(&[Tp::MemRef, Tp::Dialect("llvm.ptr")])))]
+#[mlir::op(
+    "omp.task",
+    traits(
+        AttrSizedOperandSegments,
+        AutomaticAllocationScope
+    ),
+    ods(
+        "in_reduction_byref" = C::DenseArray {
+            elem: Elem::Int(1),
+            order: None,
+            min: None
+        },
+        "mergeable" = C::Unit,
+        "private_needs_barrier" = C::Unit,
+        "untied" = C::Unit
+    ),
+    types(
+        "iterated" = Tp::Dialect("omp.iterated"),
+        "affinity_vars" = Tp::Dialect("omp.affinity_entry_ty"),
+        "allocate_vars" = Tp::Not(&Tp::Token),
+        "allocator_vars" = Tp::Not(&Tp::Token),
+        "depend_vars" = Tp::Or(&[
+            Tp::MemRef,
+            Tp::Dialect("llvm.ptr")
+        ]),
+        "depend_iterated" = Tp::Dialect("omp.iterated"),
+        "final" = Tp::Int(
+            Some(1),
+            Some(Sign::Signless)
+        ),
+        "if_expr" = Tp::Int(
+            Some(1),
+            Some(Sign::Signless)
+        ),
+        "in_reduction_vars" = Tp::Or(&[
+            Tp::MemRef,
+            Tp::Dialect("llvm.ptr")
+        ]),
+        "priority" = Tp::Int(
+            None,
+            None
+        ),
+        "private_vars" = Tp::Not(&Tp::Token),
+        "event_handle" = Tp::Or(&[
+            Tp::MemRef,
+            Tp::Dialect("llvm.ptr")
+        ])
+    )
+)]
 pub struct TaskOp<'a> {
     #[slot(iterated_ty)]
     pub iterated: Vec<ValueId>,

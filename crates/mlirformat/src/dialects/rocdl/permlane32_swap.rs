@@ -10,7 +10,40 @@ use super::*;
 /// // Swap lanes between groups of 32 threads.
 /// %res = rocdl.permlane32.swap %src, %src, 0, -1 : (i32, i32) -> !llvm.struct<(i32, i32)>
 /// ```
-#[mlir::op("rocdl.permlane32.swap", format = "attr-dict $old `,` $src `,` $fi `,` $boundControl `:` `(` type($old) `,` type($src) `)` `->` type($res)", results(res), ods("fi" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }, "boundControl" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Integer, K::Integer]), types("old" = Tp::Int(Some(32), Some(Sign::Signless)), "src" = Tp::Int(Some(32), Some(Sign::Signless)), "res" = Tp::Dialect("llvm.struct")))]
+#[mlir::op(
+    "rocdl.permlane32.swap",
+    format = "attr-dict $old `,` $src `,` $fi `,` $boundControl `:` `(` type($old) `,` type($src) `)` `->` type($res)",
+    results(res),
+    ods(
+        "fi" = C::Int {
+            width: 1,
+            sign: Sign::Signless,
+            min: None,
+            cases: None
+        },
+        "boundControl" = C::Int {
+            width: 1,
+            sign: Sign::Signless,
+            min: None,
+            cases: None
+        }
+    ),
+    kinds(operands = [
+        K::Integer,
+        K::Integer
+    ]),
+    types(
+        "old" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        ),
+        "src" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        ),
+        "res" = Tp::Dialect("llvm.struct")
+    )
+)]
 pub struct Permlane32SwapOp<'a> {
     #[slot(old_ty)]
     pub old: ValueId,

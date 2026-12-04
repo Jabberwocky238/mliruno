@@ -1,6 +1,23 @@
 use super::*;
 
-#[mlir::op("builtin.module", default_dialect = "builtin", custom, traits(AffineScope, HasOnlyGraphRegion, IsIsolatedFromAbove, NoRegionArguments, NoTerminator, SingleBlock, SymbolTable), ods("sym_name" = C::Str, "sym_visibility" = C::Str))]
+#[mlir::op(
+    "builtin.module",
+    default_dialect = "builtin",
+    custom,
+    traits(
+        AffineScope,
+        HasOnlyGraphRegion,
+        IsIsolatedFromAbove,
+        NoRegionArguments,
+        NoTerminator,
+        SingleBlock,
+        SymbolTable
+    ),
+    ods(
+        "sym_name" = C::Str,
+        "sym_visibility" = C::Str
+    )
+)]
 pub struct ModuleOp<'a> {
     pub sym_name: Option<String>,
     pub sym_visibility: Option<String>,

@@ -4,7 +4,22 @@ use crate::Registry;
 use mlircontext::OperationState;
 
 #[doc = "`linalg.tanh`（OpDSL）。"]
-#[mlir::op("linalg.tanh", custom, results(result_tensors), types("inputs" = Tp::Not(&Tp::Token), "outputs" = Tp::And(&[Tp::Shaped, Tp::Elem(&Tp::Not(&Tp::Token))]), "result_tensors" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))])))]
+#[mlir::op(
+    "linalg.tanh",
+    custom,
+    results(result_tensors),
+    types(
+        "inputs" = Tp::Not(&Tp::Token),
+        "outputs" = Tp::And(&[
+            Tp::Shaped,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "result_tensors" = Tp::And(&[
+            Tp::RankedTensor,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ])
+    )
+)]
 pub struct Tanh<'a> {
     #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,

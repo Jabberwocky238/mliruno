@@ -23,7 +23,29 @@ use super::*;
 /// exceeds `upper_bound` cause undefined behavior.
 ///
 /// There is an implicit upper bound of `kMaxDim` (currently uint32_t::max).
-#[mlir::op("gpu.block_dim", asm_names = index_names, format = "$dimension (`upper_bound` $upper_bound^)? attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("dimension" = C::DialectCases("gpu.dim", Pick::OneOf(&["x", "y", "z"])), "upper_bound" = C::Index), kinds(results = [K::Index]))]
+#[mlir::op(
+    "gpu.block_dim",
+    asm_names = index_names,
+    format = "$dimension (`upper_bound` $upper_bound^)? attr-dict",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    ods(
+        "dimension" = C::DialectCases(
+            "gpu.dim",
+            Pick::OneOf(&[
+                "x",
+                "y",
+                "z"
+            ])
+        ),
+        "upper_bound" = C::Index
+    ),
+    kinds(results = [K::Index])
+)]
 pub struct BlockDimOp<'a> {
     #[attr(dialect = "gpu<dim")]
     pub dimension: Attribute<'a>,

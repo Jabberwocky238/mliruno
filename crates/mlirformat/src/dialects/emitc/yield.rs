@@ -11,7 +11,23 @@ use super::*;
 /// may be left out in the custom syntax and the builders will insert one
 /// implicitly. Otherwise, it has to be present in the syntax to indicate which
 /// value is yielded.
-#[mlir::op("emitc.yield", format = "attr-dict ($result^ `:` type($result))?", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasParent = [DoOp, crate::dialects::emitc::ExpressionOp, crate::dialects::emitc::ForOp, crate::dialects::emitc::IfOp, SwitchOp], IsTerminator), effects())]
+#[mlir::op(
+    "emitc.yield",
+    format = "attr-dict ($result^ `:` type($result))?",
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        HasParent = [
+            DoOp,
+            crate::dialects::emitc::ExpressionOp,
+            crate::dialects::emitc::ForOp,
+            crate::dialects::emitc::IfOp,
+            SwitchOp
+        ],
+        IsTerminator
+    ),
+    effects()
+)]
 pub struct YieldOp<'a> {
     #[slot(result_ty)]
     pub result: Vec<ValueId>,

@@ -21,7 +21,23 @@ use crate::NamedAttr;
 /// ```
 ///
 /// `shape.function_library @name [attributes {..}] { .. } mapping {..}` (`FunctionLibraryOp::print`)
-#[mlir::op("shape.function_library", default_dialect = "shape", custom, traits(AffineScope, IsIsolatedFromAbove, NoRegionArguments, NoTerminator, SingleBlock, SymbolTable), ods("sym_name" = C::Str, "sym_visibility" = C::Str))]
+#[mlir::op(
+    "shape.function_library",
+    default_dialect = "shape",
+    custom,
+    traits(
+        AffineScope,
+        IsIsolatedFromAbove,
+        NoRegionArguments,
+        NoTerminator,
+        SingleBlock,
+        SymbolTable
+    ),
+    ods(
+        "sym_name" = C::Str,
+        "sym_visibility" = C::Str
+    )
+)]
 pub struct FunctionLibraryOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,

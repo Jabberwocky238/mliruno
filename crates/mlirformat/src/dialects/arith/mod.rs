@@ -182,7 +182,7 @@ pub use xori::*;
         FlushDenormals<'a>,
         ConvertF<'a>,
         ScalingExtF<'a>,
-        ScalingTruncF<'a>,
+        ScalingTruncF<'a>
     ]
 )]
 pub enum ArithDialect<'a> {}

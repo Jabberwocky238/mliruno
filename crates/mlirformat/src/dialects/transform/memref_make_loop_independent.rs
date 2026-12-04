@@ -23,7 +23,11 @@ use super::*;
 /// - memref.alloca: The returned handle points to the memref.subview op.
 ///
 /// This transform op consumes the target handle and produces a result handle.
-#[mlir::op("transform.memref.make_loop_independent", format = "$target attr-dict `:` functional-type($target, $transformed)", results(transformed))]
+#[mlir::op(
+    "transform.memref.make_loop_independent",
+    format = "$target attr-dict `:` functional-type($target, $transformed)",
+    results(transformed)
+)]
 pub struct MemRefMakeLoopIndependentOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

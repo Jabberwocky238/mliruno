@@ -86,7 +86,20 @@ use super::*;
 ///     linalg.yield %result : i64
 /// } -> tensor<?xi64, #SparseVector>
 /// ```
-#[mlir::op("sparse_tensor.unary", format = "$x attr-dict `:` type($x) `to` type($output) `\\n` `present` `=` $presentRegion `\\n` `absent` `=` $absentRegion", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("x" = Tp::Not(&Tp::Token), "output" = Tp::Not(&Tp::Token)))]
+#[mlir::op(
+    "sparse_tensor.unary",
+    format = "$x attr-dict `:` type($x) `to` type($output) `\\n` `present` `=` $presentRegion `\\n` `absent` `=` $absentRegion",
+    results(output),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    types(
+        "x" = Tp::Not(&Tp::Token),
+        "output" = Tp::Not(&Tp::Token)
+    )
+)]
 pub struct UnaryOp<'a> {
     #[slot(x_ty)]
     pub x: ValueId,

@@ -5,7 +5,10 @@ use super::*;
 ///
 /// Breakpoint suspends execution of the program for debugging.
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#miscellaneous-instructions-brkpt)
-#[mlir::op("nvvm.breakpoint", format = "attr-dict")]
+#[mlir::op(
+    "nvvm.breakpoint",
+    format = "attr-dict"
+)]
 pub struct Breakpoint<'a> {
 }
 

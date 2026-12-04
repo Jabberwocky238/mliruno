@@ -1,6 +1,27 @@
 use super::*;
 
-#[mlir::op("index.sub", format = "$lhs `,` $rhs attr-dict", results(ty), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Index, K::Index], results = [K::Index]), types("lhs" = Tp::Index, "rhs" = Tp::Index, "result" = Tp::Index))]
+#[mlir::op(
+    "index.sub",
+    format = "$lhs `,` $rhs attr-dict",
+    results(ty),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    kinds(
+        operands = [
+            K::Index,
+            K::Index
+        ],
+        results = [K::Index]
+    ),
+    types(
+        "lhs" = Tp::Index,
+        "rhs" = Tp::Index,
+        "result" = Tp::Index
+    )
+)]
 pub struct SubOp<'a> {
     #[slot(ty)]
     pub lhs: ValueId,

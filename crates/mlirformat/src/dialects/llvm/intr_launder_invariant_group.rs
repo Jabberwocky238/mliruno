@@ -1,7 +1,16 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
 
-#[mlir::op("llvm.intr.launder.invariant.group", format = "$ptr attr-dict `:` qualified(type($ptr))", results(res), traits(SameOperandsAndResultType), types("ptr" = Tp::Dialect("llvm.ptr"), "res" = Tp::Dialect("llvm.ptr")))]
+#[mlir::op(
+    "llvm.intr.launder.invariant.group",
+    format = "$ptr attr-dict `:` qualified(type($ptr))",
+    results(res),
+    traits(SameOperandsAndResultType),
+    types(
+        "ptr" = Tp::Dialect("llvm.ptr"),
+        "res" = Tp::Dialect("llvm.ptr")
+    )
+)]
 pub struct LaunderInvariantGroupOp<'a> {
     #[slot(res)]
     pub ptr: ValueId,

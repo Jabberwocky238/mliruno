@@ -34,7 +34,58 @@ use super::*;
 /// device (1, 0) -> |  1  2 |  3  4 | <- device (1, 1)
 ///                  +-------+-------+
 /// ```
-#[mlir::op("shard.broadcast", asm_name = "broadcast", format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? `root` `=` custom<DynamicIndexList>($root_dynamic, $root) attr-dict `:` functional-type($input $root_dynamic, $result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("grid" = C::FlatSymbolRef, "grid_axes" = C::DenseArray { elem: Elem::Int(16), order: None, min: None }, "root" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }), kinds(results = [K::Tensor]), types("input" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))]), "root_dynamic" = Tp::Index, "result" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))])), matches("all of {input, result} have same shape" = Same(What::Shape, &["input", "result"]), "all of {input, result} have same element type" = Same(What::Elem, &["input", "result"])))]
+#[mlir::op(
+    "shard.broadcast",
+    asm_name = "broadcast",
+    format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? `root` `=` custom<DynamicIndexList>($root_dynamic, $root) attr-dict `:` functional-type($input $root_dynamic, $result)",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    ods(
+        "grid" = C::FlatSymbolRef,
+        "grid_axes" = C::DenseArray {
+            elem: Elem::Int(16),
+            order: None,
+            min: None
+        },
+        "root" = C::DenseArray {
+            elem: Elem::Int(64),
+            order: None,
+            min: None
+        }
+    ),
+    kinds(results = [K::Tensor]),
+    types(
+        "input" = Tp::And(&[
+            Tp::RankedTensor,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "root_dynamic" = Tp::Index,
+        "result" = Tp::And(&[
+            Tp::RankedTensor,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ])
+    ),
+    matches(
+        "all of {input, result} have same shape" = Same(
+            What::Shape,
+            &[
+                "input",
+                "result"
+            ]
+        ),
+        "all of {input, result} have same element type" = Same(
+            What::Elem,
+            &[
+                "input",
+                "result"
+            ]
+        )
+    )
+)]
 pub struct BroadcastOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

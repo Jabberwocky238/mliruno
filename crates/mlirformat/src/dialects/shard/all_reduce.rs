@@ -19,7 +19,62 @@ use super::*;
 /// %1 = shard.all_reduce %0 on @grid0 grid_axes = [1, 0] reduction = <max>
 ///   : tensor<3x4xf32> -> tensor<3x4xf64>
 /// ```
-#[mlir::op("shard.all_reduce", asm_name = "all_reduce", format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? (`reduction` `=` $reduction^)? attr-dict `:` type($input) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultShape), effects(), ods("grid" = C::FlatSymbolRef, "grid_axes" = C::DenseArray { elem: Elem::Int(16), order: None, min: None }, "reduction" = C::DialectCases("shard.partial", Pick::OneOf(&["sum", "max", "min", "product", "average", "bitwise_and", "bitwise_or", "bitwise_xor", "generic"]))), types("input" = Tp::Or(&[Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))])]), "result" = Tp::Or(&[Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))])])))]
+#[mlir::op(
+    "shard.all_reduce",
+    asm_name = "all_reduce",
+    format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? (`reduction` `=` $reduction^)? attr-dict `:` type($input) `->` type($result)",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        SameOperandsAndResultShape
+    ),
+    effects(),
+    ods(
+        "grid" = C::FlatSymbolRef,
+        "grid_axes" = C::DenseArray {
+            elem: Elem::Int(16),
+            order: None,
+            min: None
+        },
+        "reduction" = C::DialectCases(
+            "shard.partial",
+            Pick::OneOf(&[
+                "sum",
+                "max",
+                "min",
+                "product",
+                "average",
+                "bitwise_and",
+                "bitwise_or",
+                "bitwise_xor",
+                "generic"
+            ])
+        )
+    ),
+    types(
+        "input" = Tp::Or(&[
+            Tp::And(&[
+                Tp::MemRef,
+                Tp::Elem(&Tp::Not(&Tp::Token))
+            ]),
+            Tp::And(&[
+                Tp::RankedTensor,
+                Tp::Elem(&Tp::Not(&Tp::Token))
+            ])
+        ]),
+        "result" = Tp::Or(&[
+            Tp::And(&[
+                Tp::MemRef,
+                Tp::Elem(&Tp::Not(&Tp::Token))
+            ]),
+            Tp::And(&[
+                Tp::RankedTensor,
+                Tp::Elem(&Tp::Not(&Tp::Token))
+            ])
+        ])
+    )
+)]
 pub struct AllReduceOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

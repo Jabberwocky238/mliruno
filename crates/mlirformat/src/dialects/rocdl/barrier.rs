@@ -12,7 +12,10 @@ use super::*;
 /// // Workgroup barrier with acquire/release fences.
 /// rocdl.barrier
 /// ```
-#[mlir::op("rocdl.barrier", format = "attr-dict")]
+#[mlir::op(
+    "rocdl.barrier",
+    format = "attr-dict"
+)]
 pub struct BarrierOp<'a> {
 }
 

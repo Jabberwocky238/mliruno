@@ -14,7 +14,15 @@ use super::*;
 ///   // implicit region
 /// }
 /// ```
-#[mlir::op("acc.declare", format = "`dataOperands` `(` $dataClauseOperands `:` type($dataClauseOperands) `)` $region attr-dict-with-keyword", traits(HasRecursiveMemoryEffects), effects(write(op, resource = "ConstructResource")))]
+#[mlir::op(
+    "acc.declare",
+    format = "`dataOperands` `(` $dataClauseOperands `:` type($dataClauseOperands) `)` $region attr-dict-with-keyword",
+    traits(HasRecursiveMemoryEffects),
+    effects(write(
+        op,
+        resource = "ConstructResource"
+    ))
+)]
 pub struct DeclareOp<'a> {
     #[slot(data_clause_operands_ty, name = "dataClauseOperands")]
     pub data_clause_operands: Vec<ValueId>,

@@ -7,7 +7,39 @@ use super::*;
 /// * `ptr` - LLVM pointer with address space. Address space must be 1 (global)
 ///   or 4 (generic)
 /// * `cache_control` - specify caching options
-#[mlir::op("xevm.prefetch", format = "$ptr prop-dict attr-dict `:` `(` qualified(type($ptr)) `)`", ods("cache_control" = C::DialectCases("xevm.load_cache_control", Pick::OneOf(&["Use_Default", "L1uc_L2uc_L3uc", "L1uc_L2uc_L3c", "L1uc_L2c_L3uc", "L1uc_L2c_L3c", "L1c_L2uc_L3uc", "L1c_L2uc_L3c", "L1c_L2c_L3uc", "L1c_L2c_L3c", "L1s_L2uc_L3uc", "L1s_L2uc_L3c", "L1s_L2c_L3uc", "L1s_L2c_L3c", "ir"]))), types("ptr" = Tp::Or(&[Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(1)]), Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(4)])])))]
+#[mlir::op(
+    "xevm.prefetch",
+    format = "$ptr prop-dict attr-dict `:` `(` qualified(type($ptr)) `)`",
+    ods("cache_control" = C::DialectCases(
+        "xevm.load_cache_control",
+        Pick::OneOf(&[
+            "Use_Default",
+            "L1uc_L2uc_L3uc",
+            "L1uc_L2uc_L3c",
+            "L1uc_L2c_L3uc",
+            "L1uc_L2c_L3c",
+            "L1c_L2uc_L3uc",
+            "L1c_L2uc_L3c",
+            "L1c_L2c_L3uc",
+            "L1c_L2c_L3c",
+            "L1s_L2uc_L3uc",
+            "L1s_L2uc_L3c",
+            "L1s_L2c_L3uc",
+            "L1s_L2c_L3c",
+            "ir"
+        ])
+    )),
+    types("ptr" = Tp::Or(&[
+        Tp::And(&[
+            Tp::Dialect("llvm.ptr"),
+            Tp::AddressSpace(1)
+        ]),
+        Tp::And(&[
+            Tp::Dialect("llvm.ptr"),
+            Tp::AddressSpace(4)
+        ])
+    ]))
+)]
 pub struct PrefetchOp<'a> {
     #[slot(ptr_ty)]
     pub ptr: ValueId,

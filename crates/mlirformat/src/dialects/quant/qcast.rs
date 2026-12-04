@@ -59,7 +59,23 @@ use super::*;
 /// // Quantize an unranked tensor using per-axis quantization information
 /// %result = quant.qcast %input : tensor<*xf32> to tensor<*x!quant.uniform<i8:f32:1, {2.0, 3.0}>>
 /// ```
-#[mlir::op("quant.qcast", format = "$input attr-dict `:` type($input) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("input" = Tp::Or(&[Tp::AnyFloat, Tp::And(&[Tp::Tensor, Tp::Elem(&Tp::AnyFloat)])])))]
+#[mlir::op(
+    "quant.qcast",
+    format = "$input attr-dict `:` type($input) `to` type($result)",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    types("input" = Tp::Or(&[
+        Tp::AnyFloat,
+        Tp::And(&[
+            Tp::Tensor,
+            Tp::Elem(&Tp::AnyFloat)
+        ])
+    ]))
+)]
 pub struct QuantizeCastOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

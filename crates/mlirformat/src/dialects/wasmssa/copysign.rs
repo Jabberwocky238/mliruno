@@ -8,7 +8,33 @@ use super::*;
 /// ```mlir
 /// %a = wasmssa.copysign %b %c : f32
 /// ```
-#[mlir::op("wasmssa.copysign", format = "$lhs $rhs `:` type($lhs) attr-dict", results(result), types("lhs" = Tp::Or(&[Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)]), "rhs" = Tp::Or(&[Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)]), "result" = Tp::Or(&[Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), matches("all of {lhs, rhs, result} have same type" = Same(What::Type, &["lhs", "rhs", "result"])))]
+#[mlir::op(
+    "wasmssa.copysign",
+    format = "$lhs $rhs `:` type($lhs) attr-dict",
+    results(result),
+    types(
+        "lhs" = Tp::Or(&[
+            Tp::Float(FloatKind::F32),
+            Tp::Float(FloatKind::F64)
+        ]),
+        "rhs" = Tp::Or(&[
+            Tp::Float(FloatKind::F32),
+            Tp::Float(FloatKind::F64)
+        ]),
+        "result" = Tp::Or(&[
+            Tp::Float(FloatKind::F32),
+            Tp::Float(FloatKind::F64)
+        ])
+    ),
+    matches("all of {lhs, rhs, result} have same type" = Same(
+        What::Type,
+        &[
+            "lhs",
+            "rhs",
+            "result"
+        ]
+    ))
+)]
 pub struct CopySignOp<'a> {
     #[slot(result)]
     pub lhs: ValueId,

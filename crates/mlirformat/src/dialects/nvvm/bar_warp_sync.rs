@@ -26,7 +26,15 @@ use super::*;
 /// in the warp.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#parallel-synchronization-and-communication-instructions-bar-warp-sync)
-#[mlir::op("nvvm.bar.warp.sync", format = "$mask attr-dict `:` type($mask)", kinds(operands = [K::Integer]), types("mask" = Tp::Int(Some(32), Some(Sign::Signless))))]
+#[mlir::op(
+    "nvvm.bar.warp.sync",
+    format = "$mask attr-dict `:` type($mask)",
+    kinds(operands = [K::Integer]),
+    types("mask" = Tp::Int(
+        Some(32),
+        Some(Sign::Signless)
+    ))
+)]
 pub struct SyncWarpOp<'a> {
     #[slot(mask_ty)]
     pub mask: ValueId,

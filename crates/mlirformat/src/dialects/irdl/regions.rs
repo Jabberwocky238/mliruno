@@ -23,7 +23,12 @@ use super::*;
 /// In the snippet above the operation is constrained to have two regions.
 /// The first region (`foo`) should contain three blocks.
 /// The second region (`bar`) should have one region with one argument.
-#[mlir::op("irdl.regions", format = "`` custom<NamedValueList>($args, $names) attr-dict", traits(HasParent = [OperationOp]), types("args" = Tp::Dialect("irdl.region")))]
+#[mlir::op(
+    "irdl.regions",
+    format = "`` custom<NamedValueList>($args, $names) attr-dict",
+    traits(HasParent = [OperationOp]),
+    types("args" = Tp::Dialect("irdl.region"))
+)]
 pub struct RegionsOp<'a> {
     #[slot(args_ty)]
     pub args: Vec<ValueId>,

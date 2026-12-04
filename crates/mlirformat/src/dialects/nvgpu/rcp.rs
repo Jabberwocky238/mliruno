@@ -8,7 +8,55 @@ use super::*;
 /// Currently, only the `approx` rounding mode and `ftz` are supported, and only for the `f32` type.
 ///
 /// The input and output must be of the same vector type and shape.
-#[mlir::op("nvgpu.rcp", format = "$in attr-dict `:` type($out)", results(out), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects(), ods("rounding" = C::DialectCases("nvvm.fp_rnd_mode", Pick::OneOf(&["none", "rn", "rm", "rp", "rz", "rna", "rs"])), "approx" = C::Bool, "ftz" = C::Bool), kinds(operands = [K::Vector], results = [K::Vector]), types("in" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Float(FloatKind::F32))]), "out" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Float(FloatKind::F32))])))]
+#[mlir::op(
+    "nvgpu.rcp",
+    format = "$in attr-dict `:` type($out)",
+    results(out),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        SameOperandsAndResultType
+    ),
+    effects(),
+    ods(
+        "rounding" = C::DialectCases(
+            "nvvm.fp_rnd_mode",
+            Pick::OneOf(&[
+                "none",
+                "rn",
+                "rm",
+                "rp",
+                "rz",
+                "rna",
+                "rs"
+            ])
+        ),
+        "approx" = C::Bool,
+        "ftz" = C::Bool
+    ),
+    kinds(
+        operands = [K::Vector],
+        results = [K::Vector]
+    ),
+    types(
+        "in" = Tp::And(&[
+            Tp::Vector,
+            Tp::Rank(
+                Cmp::Ge,
+                1
+            ),
+            Tp::Elem(&Tp::Float(FloatKind::F32))
+        ]),
+        "out" = Tp::And(&[
+            Tp::Vector,
+            Tp::Rank(
+                Cmp::Ge,
+                1
+            ),
+            Tp::Elem(&Tp::Float(FloatKind::F32))
+        ])
+    )
+)]
 pub struct RcpOp<'a> {
     #[slot(out, name = "in")]
     pub in_: ValueId,

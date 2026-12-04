@@ -60,7 +60,18 @@ use super::*;
 ///   transform.yield %arg0 : !transform.any_op
 /// }
 /// ```
-#[mlir::op("transform.alternatives", format = "($scope^ `:` type($scope))? (`->` type($results)^)? attr-dict-with-keyword $alternatives", results(results), traits(IsIsolatedFromAbove, PossibleTopLevelTransformOpTrait, SingleBlock, SingleBlockImplicitTerminator = YieldOp), effects(custom))]
+#[mlir::op(
+    "transform.alternatives",
+    format = "($scope^ `:` type($scope))? (`->` type($results)^)? attr-dict-with-keyword $alternatives",
+    results(results),
+    traits(
+        IsIsolatedFromAbove,
+        PossibleTopLevelTransformOpTrait,
+        SingleBlock,
+        SingleBlockImplicitTerminator = YieldOp
+    ),
+    effects(custom)
+)]
 pub struct AlternativesOp<'a> {
     #[slot(scope_ty)]
     pub scope: Vec<ValueId>,

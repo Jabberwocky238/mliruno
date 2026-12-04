@@ -13,7 +13,134 @@ use super::*;
 ///
 /// Source:
 /// https://developer.arm.com/documentation/100987/0000
-#[mlir::op("arm_sve.udot", format = "$acc `,` $src1 `,` $src2 attr-dict `:` type($src1) `to` type($dst)", results(dst), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector, K::Vector, K::Vector], results = [K::Vector]), types("acc" = Tp::And(&[Tp::ScalableVector, Tp::Elem(&Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 2)])]), "src1" = Tp::And(&[Tp::ScalableVector, Tp::Elem(&Tp::Or(&[Tp::Int(Some(8), Some(Sign::Signless)), Tp::Int(Some(16), Some(Sign::Signless))])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 16), Tp::NumElements(Cmp::Eq, 8)])]), "src2" = Tp::And(&[Tp::ScalableVector, Tp::Elem(&Tp::Or(&[Tp::Int(Some(8), Some(Sign::Signless)), Tp::Int(Some(16), Some(Sign::Signless))])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 16), Tp::NumElements(Cmp::Eq, 8)])]), "dst" = Tp::And(&[Tp::ScalableVector, Tp::Elem(&Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 2)])])), matches("all of {src1, src2} have same type" = Same(What::Type, &["src1", "src2"]), "all of {acc, dst} have same type" = Same(What::Type, &["acc", "dst"])))]
+#[mlir::op(
+    "arm_sve.udot",
+    format = "$acc `,` $src1 `,` $src2 attr-dict `:` type($src1) `to` type($dst)",
+    results(dst),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    kinds(
+        operands = [
+            K::Vector,
+            K::Vector,
+            K::Vector
+        ],
+        results = [K::Vector]
+    ),
+    types(
+        "acc" = Tp::And(&[
+            Tp::ScalableVector,
+            Tp::Elem(&Tp::Or(&[
+                Tp::Int(
+                    Some(32),
+                    Some(Sign::Signless)
+                ),
+                Tp::Int(
+                    Some(64),
+                    Some(Sign::Signless)
+                )
+            ])),
+            Tp::Or(&[
+                Tp::NumElements(
+                    Cmp::Eq,
+                    4
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    2
+                )
+            ])
+        ]),
+        "src1" = Tp::And(&[
+            Tp::ScalableVector,
+            Tp::Elem(&Tp::Or(&[
+                Tp::Int(
+                    Some(8),
+                    Some(Sign::Signless)
+                ),
+                Tp::Int(
+                    Some(16),
+                    Some(Sign::Signless)
+                )
+            ])),
+            Tp::Or(&[
+                Tp::NumElements(
+                    Cmp::Eq,
+                    16
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    8
+                )
+            ])
+        ]),
+        "src2" = Tp::And(&[
+            Tp::ScalableVector,
+            Tp::Elem(&Tp::Or(&[
+                Tp::Int(
+                    Some(8),
+                    Some(Sign::Signless)
+                ),
+                Tp::Int(
+                    Some(16),
+                    Some(Sign::Signless)
+                )
+            ])),
+            Tp::Or(&[
+                Tp::NumElements(
+                    Cmp::Eq,
+                    16
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    8
+                )
+            ])
+        ]),
+        "dst" = Tp::And(&[
+            Tp::ScalableVector,
+            Tp::Elem(&Tp::Or(&[
+                Tp::Int(
+                    Some(32),
+                    Some(Sign::Signless)
+                ),
+                Tp::Int(
+                    Some(64),
+                    Some(Sign::Signless)
+                )
+            ])),
+            Tp::Or(&[
+                Tp::NumElements(
+                    Cmp::Eq,
+                    4
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    2
+                )
+            ])
+        ])
+    ),
+    matches(
+        "all of {src1, src2} have same type" = Same(
+            What::Type,
+            &[
+                "src1",
+                "src2"
+            ]
+        ),
+        "all of {acc, dst} have same type" = Same(
+            What::Type,
+            &[
+                "acc",
+                "dst"
+            ]
+        )
+    )
+)]
 pub struct UdotOp<'a> {
     #[slot(dst)]
     pub acc: ValueId,

@@ -5,7 +5,37 @@ use super::*;
 ///
 /// The operation takes a value or a shaped operand as an argument and it
 /// returns a shape or extent tensor.
-#[mlir::op("shape.shape_of", format = "$arg attr-dict `:` type($arg) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("arg" = Tp::Or(&[Tp::And(&[Tp::Shaped, Tp::Elem(&Tp::Not(&Tp::Token))]), Tp::Dialect("shape.value_shape")]), "result" = Tp::Or(&[Tp::Dialect("shape.shape"), Tp::And(&[Tp::RankedTensor, Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Index)])])))]
+#[mlir::op(
+    "shape.shape_of",
+    format = "$arg attr-dict `:` type($arg) `->` type($result)",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    types(
+        "arg" = Tp::Or(&[
+            Tp::And(&[
+                Tp::Shaped,
+                Tp::Elem(&Tp::Not(&Tp::Token))
+            ]),
+            Tp::Dialect("shape.value_shape")
+        ]),
+        "result" = Tp::Or(&[
+            Tp::Dialect("shape.shape"),
+            Tp::And(&[
+                Tp::RankedTensor,
+                Tp::HasRank,
+                Tp::Rank(
+                    Cmp::Eq,
+                    1
+                ),
+                Tp::Elem(&Tp::Index)
+            ])
+        ])
+    )
+)]
 pub struct ShapeOfOp<'a> {
     #[slot(arg_ty)]
     pub arg: ValueId,

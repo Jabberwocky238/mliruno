@@ -3,7 +3,51 @@ use super::*;
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.annotation", results(res), kinds(operands = [K::Integer, K::Any, K::Any, K::Integer], results = [K::Integer]), types("integer" = Tp::Int(None, Some(Sign::Signless)), "annotation" = Tp::Dialect("llvm.ptr"), "fileName" = Tp::Dialect("llvm.ptr"), "line" = Tp::Int(Some(32), Some(Sign::Signless)), "res" = Tp::Int(None, Some(Sign::Signless))), matches("all of {res, integer} have same type" = Same(What::Type, &["res", "integer"]), "all of {annotation, fileName} have same type" = Same(What::Type, &["annotation", "fileName"])))]
+#[mlir::op(
+    "llvm.intr.annotation",
+    results(res),
+    kinds(
+        operands = [
+            K::Integer,
+            K::Any,
+            K::Any,
+            K::Integer
+        ],
+        results = [K::Integer]
+    ),
+    types(
+        "integer" = Tp::Int(
+            None,
+            Some(Sign::Signless)
+        ),
+        "annotation" = Tp::Dialect("llvm.ptr"),
+        "fileName" = Tp::Dialect("llvm.ptr"),
+        "line" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        ),
+        "res" = Tp::Int(
+            None,
+            Some(Sign::Signless)
+        )
+    ),
+    matches(
+        "all of {res, integer} have same type" = Same(
+            What::Type,
+            &[
+                "res",
+                "integer"
+            ]
+        ),
+        "all of {annotation, fileName} have same type" = Same(
+            What::Type,
+            &[
+                "annotation",
+                "fileName"
+            ]
+        )
+    )
+)]
 pub struct Annotation<'a> {
     #[slot(res)]
     pub integer: ValueId,

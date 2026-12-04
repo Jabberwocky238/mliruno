@@ -24,7 +24,14 @@ use super::*;
 ///
 /// Specifying the output type as !transform.param<i64> will cause `tile_sizes`
 /// and `chunk_sizes` to be computed statically and not dynamically.
-#[mlir::op("transform.structured.continuous_tile_sizes", format = "$target attr-dict `:` custom<ContinuousTileSizeTypes>(type($target), type($tile_sizes), type($chunk_sizes))", results(tile_sizes, chunk_sizes))]
+#[mlir::op(
+    "transform.structured.continuous_tile_sizes",
+    format = "$target attr-dict `:` custom<ContinuousTileSizeTypes>(type($target), type($tile_sizes), type($chunk_sizes))",
+    results(
+        tile_sizes,
+        chunk_sizes
+    )
+)]
 pub struct ContinuousTileSizesOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

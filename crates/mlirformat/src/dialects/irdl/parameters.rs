@@ -21,7 +21,15 @@ use super::*;
 ///
 /// The above program defines a type `complex` inside the dialect `cmath`. The
 /// type has a single parameter `elem` that should be either `i32` or `i64`.
-#[mlir::op("irdl.parameters", format = "`` custom<NamedValueList>($args, $names) attr-dict", traits(HasParent = [AttributeOp, TypeOp]), types("args" = Tp::Dialect("irdl.attribute")))]
+#[mlir::op(
+    "irdl.parameters",
+    format = "`` custom<NamedValueList>($args, $names) attr-dict",
+    traits(HasParent = [
+        AttributeOp,
+        TypeOp
+    ]),
+    types("args" = Tp::Dialect("irdl.attribute"))
+)]
 pub struct ParametersOp<'a> {
     #[slot(args_ty)]
     pub args: Vec<ValueId>,

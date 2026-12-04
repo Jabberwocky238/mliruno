@@ -13,7 +13,16 @@ use super::*;
 /// // Wait for export counter to drain.
 /// rocdl.s.wait.expcnt 0
 /// ```
-#[mlir::op("rocdl.s.wait.expcnt", format = "$count attr-dict", ods("count" = C::Int { width: 16, sign: Sign::Signless, min: None, cases: None }))]
+#[mlir::op(
+    "rocdl.s.wait.expcnt",
+    format = "$count attr-dict",
+    ods("count" = C::Int {
+        width: 16,
+        sign: Sign::Signless,
+        min: None,
+        cases: None
+    })
+)]
 pub struct WaitExpcntOp<'a> {
     #[attr(int = "i16")]
     pub count: Attribute<'a>,

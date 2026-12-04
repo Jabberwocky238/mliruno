@@ -5,7 +5,20 @@ use super::*;
 ///
 /// The `async.runtime.add_to_group` adds an async token or value to the async
 /// group. Returns the rank of the added element in the group.
-#[mlir::op("async.runtime.add_to_group", format = "$operand `,` $group attr-dict `:` type($operand)", results(rank), kinds(results = [K::Index]), types("operand" = Tp::Or(&[Tp::Dialect("async.value"), Tp::Dialect("async.token")]), "group" = Tp::Dialect("async.group"), "rank" = Tp::Index))]
+#[mlir::op(
+    "async.runtime.add_to_group",
+    format = "$operand `,` $group attr-dict `:` type($operand)",
+    results(rank),
+    kinds(results = [K::Index]),
+    types(
+        "operand" = Tp::Or(&[
+            Tp::Dialect("async.value"),
+            Tp::Dialect("async.token")
+        ]),
+        "group" = Tp::Dialect("async.group"),
+        "rank" = Tp::Index
+    )
+)]
 pub struct RuntimeAddToGroupOp<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,

@@ -29,7 +29,11 @@ use alloc::format;
 ///
 /// TODO: Support affine.apply targets.
 /// TODO: Allow mixed PDL_Operation/int64_t for lower_bounds and upper_bounds.
-#[mlir::op("transform.affine.simplify_bounded_affine_ops", format = "$target `with` `[` ($bounded_values^ `:` type($bounded_values))? `]` `within` $lower_bounds `and` $upper_bounds attr-dict `:` type($target)", verifier)]
+#[mlir::op(
+    "transform.affine.simplify_bounded_affine_ops",
+    format = "$target `with` `[` ($bounded_values^ `:` type($bounded_values))? `]` `within` $lower_bounds `and` $upper_bounds attr-dict `:` type($target)",
+    verifier
+)]
 pub struct SimplifyBoundedAffineOpsOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

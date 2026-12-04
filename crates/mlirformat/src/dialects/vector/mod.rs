@@ -149,7 +149,7 @@ pub use r#yield::*;
         TransferWriteOp<'a>,
         TransposeOp<'a>,
         TypeCastOp<'a>,
-        YieldOp<'a>,
+        YieldOp<'a>
     ]
 )]
 pub enum VectorDialect<'a> {}

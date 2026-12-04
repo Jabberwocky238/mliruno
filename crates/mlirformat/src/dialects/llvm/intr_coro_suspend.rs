@@ -1,7 +1,22 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
 
-#[mlir::op("llvm.intr.coro.suspend", format = "$save `,` $final attr-dict `:` type($res)", results(res), kinds(operands = [K::Any, K::Integer]), types("save" = Tp::Token, "final" = Tp::Int(Some(1), Some(Sign::Signless))))]
+#[mlir::op(
+    "llvm.intr.coro.suspend",
+    format = "$save `,` $final attr-dict `:` type($res)",
+    results(res),
+    kinds(operands = [
+        K::Any,
+        K::Integer
+    ]),
+    types(
+        "save" = Tp::Token,
+        "final" = Tp::Int(
+            Some(1),
+            Some(Sign::Signless)
+        )
+    )
+)]
 pub struct CoroSuspendOp<'a> {
     #[slot(save_ty)]
     pub save: ValueId,

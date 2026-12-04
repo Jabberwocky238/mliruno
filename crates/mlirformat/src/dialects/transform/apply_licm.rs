@@ -11,7 +11,15 @@ use super::*;
 /// to each loop of the loop nest, starting with the inner-most loop.
 ///
 /// This transform reads the target handle and modifies the payload.
-#[mlir::op("transform.apply_licm", format = "`to` $target attr-dict `:` type($target)", traits(ReportTrackingListenerFailuresOpTrait, TransformEachOpTrait), effects(custom))]
+#[mlir::op(
+    "transform.apply_licm",
+    format = "`to` $target attr-dict `:` type($target)",
+    traits(
+        ReportTrackingListenerFailuresOpTrait,
+        TransformEachOpTrait
+    ),
+    effects(custom)
+)]
 pub struct ApplyLoopInvariantCodeMotionOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

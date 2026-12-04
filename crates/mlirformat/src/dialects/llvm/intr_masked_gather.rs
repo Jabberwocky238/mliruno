@@ -1,7 +1,25 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
 
-#[mlir::op("llvm.intr.masked.gather", format = "$ptrs `,` $mask (`,` $pass_thru^)? attr-dict `:` functional-type($ptrs $mask $pass_thru, $res)", results(res), ods("alignment" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }), kinds(results = [K::Vector]), types("ptrs" = Tp::Elem(&Tp::Dialect("llvm.ptr")), "mask" = Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless)))))]
+#[mlir::op(
+    "llvm.intr.masked.gather",
+    format = "$ptrs `,` $mask (`,` $pass_thru^)? attr-dict `:` functional-type($ptrs $mask $pass_thru, $res)",
+    results(res),
+    ods("alignment" = C::Int {
+        width: 32,
+        sign: Sign::Signless,
+        min: None,
+        cases: None
+    }),
+    kinds(results = [K::Vector]),
+    types(
+        "ptrs" = Tp::Elem(&Tp::Dialect("llvm.ptr")),
+        "mask" = Tp::Elem(&Tp::Int(
+            Some(1),
+            Some(Sign::Signless)
+        ))
+    )
+)]
 pub struct masked_gather<'a> {
     #[slot(ptrs_ty)]
     pub ptrs: ValueId,

@@ -4,7 +4,24 @@ use super::*;
 /// `tosa.log2_ceil_shape`: Elementwise ceil base-2 logarithm of shapes.
 ///
 /// Computation of the base two logarithm of each element in input. Result is rounded up.
-#[mlir::op("tosa.log2_ceil_shape", format = "$input attr-dict `:` functional-type($input, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands, TosaShapeOperator, TosaShapeOperatorWithSameRanks), effects(), types("input" = Tp::Dialect("tosa.shape"), "output" = Tp::Dialect("tosa.shape")))]
+#[mlir::op(
+    "tosa.log2_ceil_shape",
+    format = "$input attr-dict `:` functional-type($input, $output)",
+    results(output),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        TosaOp,
+        TosaResolvableShapeOperands,
+        TosaShapeOperator,
+        TosaShapeOperatorWithSameRanks
+    ),
+    effects(),
+    types(
+        "input" = Tp::Dialect("tosa.shape"),
+        "output" = Tp::Dialect("tosa.shape")
+    )
+)]
 pub struct Log2CeilShapeOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

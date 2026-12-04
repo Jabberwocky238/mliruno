@@ -1,6 +1,106 @@
 use super::*;
 
-#[mlir::op("arith.index_cast", format = "$in attr-dict `:` type($in) `to` type($out)", results(out), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultShape, Scalarizable, Tensorizable, Vectorizable), effects(), types("in" = Tp::Or(&[Tp::And(&[Tp::Int(None, Some(Sign::Signless)), Tp::Not(&Tp::Int(Some(0), None))]), Tp::Index, Tp::Elem(&Tp::Or(&[Tp::And(&[Tp::Int(None, Some(Sign::Signless)), Tp::Not(&Tp::Int(Some(0), None))]), Tp::Index])), Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Or(&[Tp::And(&[Tp::Int(None, Some(Sign::Signless)), Tp::Not(&Tp::Int(Some(0), None))]), Tp::Index]))])]), "out" = Tp::Or(&[Tp::And(&[Tp::Int(None, Some(Sign::Signless)), Tp::Not(&Tp::Int(Some(0), None))]), Tp::Index, Tp::Elem(&Tp::Or(&[Tp::And(&[Tp::Int(None, Some(Sign::Signless)), Tp::Not(&Tp::Int(Some(0), None))]), Tp::Index])), Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Or(&[Tp::And(&[Tp::Int(None, Some(Sign::Signless)), Tp::Not(&Tp::Int(Some(0), None))]), Tp::Index]))])])))]
+#[mlir::op(
+    "arith.index_cast",
+    format = "$in attr-dict `:` type($in) `to` type($out)",
+    results(out),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        Elementwise,
+        SameOperandsAndResultShape,
+        Scalarizable,
+        Tensorizable,
+        Vectorizable
+    ),
+    effects(),
+    types(
+        "in" = Tp::Or(&[
+            Tp::And(&[
+                Tp::Int(
+                    None,
+                    Some(Sign::Signless)
+                ),
+                Tp::Not(&Tp::Int(
+                    Some(0),
+                    None
+                ))
+            ]),
+            Tp::Index,
+            Tp::Elem(&Tp::Or(&[
+                Tp::And(&[
+                    Tp::Int(
+                        None,
+                        Some(Sign::Signless)
+                    ),
+                    Tp::Not(&Tp::Int(
+                        Some(0),
+                        None
+                    ))
+                ]),
+                Tp::Index
+            ])),
+            Tp::And(&[
+                Tp::MemRef,
+                Tp::Elem(&Tp::Or(&[
+                    Tp::And(&[
+                        Tp::Int(
+                            None,
+                            Some(Sign::Signless)
+                        ),
+                        Tp::Not(&Tp::Int(
+                            Some(0),
+                            None
+                        ))
+                    ]),
+                    Tp::Index
+                ]))
+            ])
+        ]),
+        "out" = Tp::Or(&[
+            Tp::And(&[
+                Tp::Int(
+                    None,
+                    Some(Sign::Signless)
+                ),
+                Tp::Not(&Tp::Int(
+                    Some(0),
+                    None
+                ))
+            ]),
+            Tp::Index,
+            Tp::Elem(&Tp::Or(&[
+                Tp::And(&[
+                    Tp::Int(
+                        None,
+                        Some(Sign::Signless)
+                    ),
+                    Tp::Not(&Tp::Int(
+                        Some(0),
+                        None
+                    ))
+                ]),
+                Tp::Index
+            ])),
+            Tp::And(&[
+                Tp::MemRef,
+                Tp::Elem(&Tp::Or(&[
+                    Tp::And(&[
+                        Tp::Int(
+                            None,
+                            Some(Sign::Signless)
+                        ),
+                        Tp::Not(&Tp::Int(
+                            Some(0),
+                            None
+                        ))
+                    ]),
+                    Tp::Index
+                ]))
+            ])
+        ])
+    )
+)]
 pub struct IndexCast<'a> {
     #[slot(in_ty, name = "in")]
     pub input: ValueId,

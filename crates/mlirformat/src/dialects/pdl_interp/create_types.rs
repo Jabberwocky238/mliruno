@@ -11,7 +11,18 @@ use super::*;
 /// ```mlir
 /// pdl_interp.create_types [i64, i64]
 /// ```
-#[mlir::op("pdl_interp.create_types", format = "$value attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("value" = C::TypeArray), types("result" = Tp::Dialect("pdl.range")))]
+#[mlir::op(
+    "pdl_interp.create_types",
+    format = "$value attr-dict",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    ods("value" = C::TypeArray),
+    types("result" = Tp::Dialect("pdl.range"))
+)]
 pub struct CreateTypesOp<'a> {
     pub value: Attribute<'a>,
     #[dtype(is = "!pdl.range<type>", strip = "pdl.range")]

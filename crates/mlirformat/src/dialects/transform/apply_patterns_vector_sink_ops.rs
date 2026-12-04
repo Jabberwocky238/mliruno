@@ -18,7 +18,10 @@ use super::*;
 /// ```
 /// At the moment, these patterns are limited to vector.broadcast,
 /// vector.transpose and vector.extract.
-#[mlir::op("transform.apply_patterns.vector.sink_ops", format = "attr-dict")]
+#[mlir::op(
+    "transform.apply_patterns.vector.sink_ops",
+    format = "attr-dict"
+)]
 pub struct ApplySinkVectorPatternsOp<'a> {
 }
 

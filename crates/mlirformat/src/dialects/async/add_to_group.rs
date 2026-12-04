@@ -19,7 +19,20 @@ use super::*;
 /// %1 = ... : !async.token
 /// %2 = async.add_to_group %1, %0 : !async.token
 /// ```
-#[mlir::op("async.add_to_group", format = "$operand `,` $group `:` type($operand) attr-dict", results(rank), kinds(results = [K::Index]), types("operand" = Tp::Or(&[Tp::Dialect("async.value"), Tp::Dialect("async.token")]), "group" = Tp::Dialect("async.group"), "rank" = Tp::Index))]
+#[mlir::op(
+    "async.add_to_group",
+    format = "$operand `,` $group `:` type($operand) attr-dict",
+    results(rank),
+    kinds(results = [K::Index]),
+    types(
+        "operand" = Tp::Or(&[
+            Tp::Dialect("async.value"),
+            Tp::Dialect("async.token")
+        ]),
+        "group" = Tp::Dialect("async.group"),
+        "rank" = Tp::Index
+    )
+)]
 pub struct AddToGroupOp<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,

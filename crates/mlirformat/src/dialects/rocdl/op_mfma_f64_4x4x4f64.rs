@@ -9,7 +9,32 @@ use super::*;
 /// ```mlir
 /// %r0 = mfma.f64.4x4x4f64 %a0, %b0, %c0, 0, 0, neg_a|neg_b : (f64, f64, f64) -> f64
 /// ```
-#[mlir::op("rocdl.mfma.f64.4x4x4f64", format = "$a `,` $b `,` $c `,` $cbsz `,` $abid `,` $blgp attr-dict `:` functional-type($a $b $c, $res)", results(res), ods("cbsz" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "abid" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "blgp" = C::Dialect("rocdl.mfma_neg_modifier")), types("a" = Tp::Float(FloatKind::F64), "b" = Tp::Float(FloatKind::F64), "c" = Tp::Float(FloatKind::F64), "res" = Tp::Float(FloatKind::F64)))]
+#[mlir::op(
+    "rocdl.mfma.f64.4x4x4f64",
+    format = "$a `,` $b `,` $c `,` $cbsz `,` $abid `,` $blgp attr-dict `:` functional-type($a $b $c, $res)",
+    results(res),
+    ods(
+        "cbsz" = C::Int {
+            width: 32,
+            sign: Sign::Signless,
+            min: None,
+            cases: None
+        },
+        "abid" = C::Int {
+            width: 32,
+            sign: Sign::Signless,
+            min: None,
+            cases: None
+        },
+        "blgp" = C::Dialect("rocdl.mfma_neg_modifier")
+    ),
+    types(
+        "a" = Tp::Float(FloatKind::F64),
+        "b" = Tp::Float(FloatKind::F64),
+        "c" = Tp::Float(FloatKind::F64),
+        "res" = Tp::Float(FloatKind::F64)
+    )
+)]
 pub struct mfma_f64_4x4x4f64<'a> {
     #[slot(a_ty)]
     pub a: ValueId,

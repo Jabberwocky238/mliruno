@@ -17,7 +17,19 @@ use super::*;
 /// The `read_only` attribute can optionally be set, indicating to the
 /// bufferization that the buffer returned by this op (or an alias created from
 /// the returned buffer) will not be written to.
-#[mlir::op("bufferization.to_buffer", format = "$tensor (`read_only` $read_only^)? attr-dict `:` type($tensor) `to` type($buffer)", results(buffer), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultElementType, SameOperandsAndResultShape), effects(), ods("read_only" = C::Unit))]
+#[mlir::op(
+    "bufferization.to_buffer",
+    format = "$tensor (`read_only` $read_only^)? attr-dict `:` type($tensor) `to` type($buffer)",
+    results(buffer),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        SameOperandsAndResultElementType,
+        SameOperandsAndResultShape
+    ),
+    effects(),
+    ods("read_only" = C::Unit)
+)]
 pub struct ToBufferOp<'a> {
     #[slot(tensor_ty)]
     pub tensor: ValueId,

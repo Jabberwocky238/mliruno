@@ -20,7 +20,10 @@ use super::*;
 /// llvm.mlir.global_dtors dtors = [@dtor], priorities = [0],
 ///                                data = [#llvm.zero]
 /// ```
-#[mlir::op("llvm.mlir.global_dtors", format = "`dtors` `=` $dtors `,` `priorities` `=` $priorities `,` `data` `=` $data attr-dict")]
+#[mlir::op(
+    "llvm.mlir.global_dtors",
+    format = "`dtors` `=` $dtors `,` `priorities` `=` $priorities `,` `data` `=` $data attr-dict"
+)]
 pub struct GlobalDtorsOp<'a> {
     pub dtors: Attribute<'a>,
     pub priorities: Attribute<'a>,

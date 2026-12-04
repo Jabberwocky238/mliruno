@@ -2,7 +2,29 @@
 use super::*;
 
 /// `wasmssa.return`: Return from the current function frame
-#[mlir::op("wasmssa.return", format = "attr-dict ($operands^ `:` type($operands))?", traits(IsTerminator), types("operands" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless)), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64), Tp::Int(Some(128), Some(Sign::Signless)), Tp::Dialect("wasmssa.funcref"), Tp::Dialect("wasmssa.externref")])))]
+#[mlir::op(
+    "wasmssa.return",
+    format = "attr-dict ($operands^ `:` type($operands))?",
+    traits(IsTerminator),
+    types("operands" = Tp::Or(&[
+        Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        ),
+        Tp::Int(
+            Some(64),
+            Some(Sign::Signless)
+        ),
+        Tp::Float(FloatKind::F32),
+        Tp::Float(FloatKind::F64),
+        Tp::Int(
+            Some(128),
+            Some(Sign::Signless)
+        ),
+        Tp::Dialect("wasmssa.funcref"),
+        Tp::Dialect("wasmssa.externref")
+    ]))
+)]
 pub struct ReturnOp<'a> {
     #[slot(operands_ty)]
     pub operands: Vec<ValueId>,

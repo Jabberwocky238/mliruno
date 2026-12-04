@@ -3,7 +3,29 @@ use super::*;
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("arm_sve.intr.whilelt", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Integer, K::Integer]), types("base" = Tp::Int(Some(64), Some(Sign::Signless)), "n" = Tp::Int(Some(64), Some(Sign::Signless))))]
+#[mlir::op(
+    "arm_sve.intr.whilelt",
+    results(res),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    kinds(operands = [
+        K::Integer,
+        K::Integer
+    ]),
+    types(
+        "base" = Tp::Int(
+            Some(64),
+            Some(Sign::Signless)
+        ),
+        "n" = Tp::Int(
+            Some(64),
+            Some(Sign::Signless)
+        )
+    )
+)]
 pub struct WhileLTIntrOp<'a> {
     #[slot(base_ty)]
     pub base: ValueId,

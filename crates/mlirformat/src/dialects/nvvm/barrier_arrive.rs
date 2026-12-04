@@ -13,7 +13,21 @@ use super::*;
 /// instruction). When set to `false`, the unaligned form is generated.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#parallel-synchronization-and-communication-instructions-bar)
-#[mlir::op("nvvm.barrier.arrive", format = "(`id` `=` $barrierId^)? `number_of_threads` `=` $numberOfThreads attr-dict", ods("aligned" = C::Bool), types("barrierId" = Tp::Int(Some(32), Some(Sign::Signless)), "numberOfThreads" = Tp::Int(Some(32), Some(Sign::Signless))))]
+#[mlir::op(
+    "nvvm.barrier.arrive",
+    format = "(`id` `=` $barrierId^)? `number_of_threads` `=` $numberOfThreads attr-dict",
+    ods("aligned" = C::Bool),
+    types(
+        "barrierId" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        ),
+        "numberOfThreads" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        )
+    )
+)]
 pub struct BarrierArriveOp<'a> {
     #[slot(barrier_id_ty, name = "barrierId")]
     pub barrier_id: Vec<ValueId>,

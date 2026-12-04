@@ -2,7 +2,14 @@
 use super::*;
 
 /// `llvm.intr.vacopy`: Copies the current argument position from `src_list` to `dest_list`.
-#[mlir::op("llvm.intr.vacopy", format = "$src_list `to` $dest_list attr-dict `:` qualified(type($dest_list)) `,` qualified(type($src_list))", types("dest_list" = Tp::Dialect("llvm.ptr"), "src_list" = Tp::Dialect("llvm.ptr")))]
+#[mlir::op(
+    "llvm.intr.vacopy",
+    format = "$src_list `to` $dest_list attr-dict `:` qualified(type($dest_list)) `,` qualified(type($src_list))",
+    types(
+        "dest_list" = Tp::Dialect("llvm.ptr"),
+        "src_list" = Tp::Dialect("llvm.ptr")
+    )
+)]
 pub struct VaCopyOp<'a> {
     #[slot(dest_list_ty)]
     pub dest_list: ValueId,

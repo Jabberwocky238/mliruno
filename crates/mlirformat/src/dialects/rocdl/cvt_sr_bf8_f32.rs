@@ -11,7 +11,38 @@ use super::*;
 /// // Stochastic rounding convert f32 to bf8 in byte 2 of old.
 /// %0 = rocdl.cvt.sr.bf8.f32 %val, %stoch -> %old[2] : i32
 /// ```
-#[mlir::op("rocdl.cvt.sr.bf8.f32", format = "attr-dict $srcA `,` $srcB `->` $old `[` $byteSel `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("byteSel" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Float, K::Integer, K::Integer]), types("srcA" = Tp::Float(FloatKind::F32), "srcB" = Tp::Int(Some(32), Some(Sign::Signless)), "old" = Tp::Int(Some(32), Some(Sign::Signless))))]
+#[mlir::op(
+    "rocdl.cvt.sr.bf8.f32",
+    format = "attr-dict $srcA `,` $srcB `->` $old `[` $byteSel `]` `:` type($res)",
+    results(res),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    ods("byteSel" = C::Int {
+        width: 32,
+        sign: Sign::Signless,
+        min: None,
+        cases: None
+    }),
+    kinds(operands = [
+        K::Float,
+        K::Integer,
+        K::Integer
+    ]),
+    types(
+        "srcA" = Tp::Float(FloatKind::F32),
+        "srcB" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        ),
+        "old" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        )
+    )
+)]
 pub struct CvtSrBf8F32Op<'a> {
     #[slot(src_a_ty, name = "srcA")]
     pub src_a: ValueId,

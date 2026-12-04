@@ -6,7 +6,28 @@ use crate::Type;
 /// `tosa.variable_read`: read_buffer operator
 ///
 /// Reads the value from a pseudo-buffer resource holding a persistent mutable tensor.
-#[mlir::op("tosa.variable_read", format = "$name attr-dict `:` type($output1)", results(output1), traits(TosaOp, TosaResolvableShapeOperands), ods("name" = C::Str), kinds(results = [K::Tensor]), types("output1" = Tp::And(&[Tp::Tensor, Tp::Or(&[Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero]), Tp::UnrankedTensor])])), verifier)]
+#[mlir::op(
+    "tosa.variable_read",
+    format = "$name attr-dict `:` type($output1)",
+    results(output1),
+    traits(
+        TosaOp,
+        TosaResolvableShapeOperands
+    ),
+    ods("name" = C::Str),
+    kinds(results = [K::Tensor]),
+    types("output1" = Tp::And(&[
+        Tp::Tensor,
+        Tp::Or(&[
+            Tp::And(&[
+                Tp::RankedTensor,
+                Tp::DimsNonZero
+            ]),
+            Tp::UnrankedTensor
+        ])
+    ])),
+    verifier
+)]
 pub struct VariableReadOp<'a> {
     #[attr(symbol)]
     pub name: Attribute<'a>,

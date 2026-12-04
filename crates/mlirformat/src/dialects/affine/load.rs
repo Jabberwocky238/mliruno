@@ -4,7 +4,21 @@ use crate::Registry;
 use mlircontext::OperationState;
 
 #[doc = "`affine.load %A[%i + 1]`: the map's results against the operands."]
-#[mlir::op("affine.load", custom, results(result), traits(MemRefsNormalizable), effects(read(operand = 0)), types("memref" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), "indices" = Tp::Index, "result" = Tp::Not(&Tp::Token)))]
+#[mlir::op(
+    "affine.load",
+    custom,
+    results(result),
+    traits(MemRefsNormalizable),
+    effects(read(operand = 0)),
+    types(
+        "memref" = Tp::And(&[
+            Tp::MemRef,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "indices" = Tp::Index,
+        "result" = Tp::Not(&Tp::Token)
+    )
+)]
 pub struct Load<'a> {
     #[slot(memref_ty)]
     pub memref: ValueId,

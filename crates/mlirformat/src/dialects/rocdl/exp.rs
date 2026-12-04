@@ -11,7 +11,16 @@ use super::*;
 /// ```mlir
 /// %0 = rocdl.exp %a f32 -> f32
 /// ```
-#[mlir::op("rocdl.exp", format = "$arg qualified(type($arg)) attr-dict `->` qualified(type($res))", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op(
+    "rocdl.exp",
+    format = "$arg qualified(type($arg)) attr-dict `->` qualified(type($res))",
+    results(res),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects()
+)]
 pub struct ROCDLExp<'a> {
     #[slot(arg_ty)]
     pub arg: ValueId,

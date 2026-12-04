@@ -10,7 +10,11 @@ use super::*;
 /// #### Return modes
 ///
 /// The return handle points to the coalesced loop.
-#[mlir::op("transform.loop.coalesce_nested", format = "$target attr-dict `:` functional-type($target, $transformed)", results(transformed))]
+#[mlir::op(
+    "transform.loop.coalesce_nested",
+    format = "$target attr-dict `:` functional-type($target, $transformed)",
+    results(transformed)
+)]
 pub struct LoopCoalesceNestedOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

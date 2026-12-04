@@ -226,7 +226,7 @@ pub use r#yield::*;
         UpdateOp<'a>,
         UseDeviceOp<'a>,
         WaitOp<'a>,
-        YieldOp<'a>,
+        YieldOp<'a>
     ],
     verifier
 )]

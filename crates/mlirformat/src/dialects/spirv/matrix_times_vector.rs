@@ -15,7 +15,120 @@ use super::*;
 /// %0 = spirv.MatrixTimesVector %matrix, %vector :
 ///     !spirv.matrix<3 x vector<2xf32>>, vector<3xf32> -> vector<2xf32>
 /// ```
-#[mlir::op("spirv.MatrixTimesVector", format = "$matrix `,` $vector attr-dict `:` type($matrix) `,` type($vector) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Any, K::Vector], results = [K::Vector]), types("matrix" = Tp::Dialect("spirv.matrix"), "vector" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1), Tp::FixedVector, Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])]), "result" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1), Tp::FixedVector, Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])])), matches("all of {matrix, result} have same element type" = Same(What::Elem, &["matrix", "result"]), "all of {vector, result} have same element type" = Same(What::Elem, &["vector", "result"])))]
+#[mlir::op(
+    "spirv.MatrixTimesVector",
+    format = "$matrix `,` $vector attr-dict `:` type($matrix) `,` type($vector) `->` type($result)",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    kinds(
+        operands = [
+            K::Any,
+            K::Vector
+        ],
+        results = [K::Vector]
+    ),
+    types(
+        "matrix" = Tp::Dialect("spirv.matrix"),
+        "vector" = Tp::And(&[
+            Tp::Vector,
+            Tp::Rank(
+                Cmp::Ge,
+                1
+            ),
+            Tp::Rank(
+                Cmp::Eq,
+                1
+            ),
+            Tp::FixedVector,
+            Tp::Elem(&Tp::Or(&[
+                Tp::Float(FloatKind::F16),
+                Tp::Float(FloatKind::F32),
+                Tp::Float(FloatKind::F64)
+            ])),
+            Tp::Or(&[
+                Tp::NumElements(
+                    Cmp::Eq,
+                    2
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    3
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    4
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    8
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    16
+                )
+            ])
+        ]),
+        "result" = Tp::And(&[
+            Tp::Vector,
+            Tp::Rank(
+                Cmp::Ge,
+                1
+            ),
+            Tp::Rank(
+                Cmp::Eq,
+                1
+            ),
+            Tp::FixedVector,
+            Tp::Elem(&Tp::Or(&[
+                Tp::Float(FloatKind::F16),
+                Tp::Float(FloatKind::F32),
+                Tp::Float(FloatKind::F64)
+            ])),
+            Tp::Or(&[
+                Tp::NumElements(
+                    Cmp::Eq,
+                    2
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    3
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    4
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    8
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    16
+                )
+            ])
+        ])
+    ),
+    matches(
+        "all of {matrix, result} have same element type" = Same(
+            What::Elem,
+            &[
+                "matrix",
+                "result"
+            ]
+        ),
+        "all of {vector, result} have same element type" = Same(
+            What::Elem,
+            &[
+                "vector",
+                "result"
+            ]
+        )
+    )
+)]
 pub struct MatrixTimesVectorOp<'a> {
     #[slot(matrix_ty)]
     pub matrix: ValueId,

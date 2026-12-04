@@ -3,7 +3,32 @@ use super::*;
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.memset", effects(write(operand = 0)), ods("isVolatile" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Any, K::Integer, K::Integer]), types("dst" = Tp::Dialect("llvm.ptr"), "val" = Tp::Int(Some(8), Some(Sign::Signless)), "len" = Tp::Int(None, Some(Sign::Signless))))]
+#[mlir::op(
+    "llvm.intr.memset",
+    effects(write(operand = 0)),
+    ods("isVolatile" = C::Int {
+        width: 1,
+        sign: Sign::Signless,
+        min: None,
+        cases: None
+    }),
+    kinds(operands = [
+        K::Any,
+        K::Integer,
+        K::Integer
+    ]),
+    types(
+        "dst" = Tp::Dialect("llvm.ptr"),
+        "val" = Tp::Int(
+            Some(8),
+            Some(Sign::Signless)
+        ),
+        "len" = Tp::Int(
+            None,
+            Some(Sign::Signless)
+        )
+    )
+)]
 pub struct MemsetOp<'a> {
     #[slot(dst_ty)]
     pub dst: ValueId,

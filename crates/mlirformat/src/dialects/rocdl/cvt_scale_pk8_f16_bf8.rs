@@ -4,7 +4,54 @@ use super::*;
 /// `rocdl.cvt.scale.pk8.f16.bf8`: Scales 8 bf8 and converts them to 8 f16.
 ///
 /// Available on gfx1250+.
-#[mlir::op("rocdl.cvt.scale.pk8.f16.bf8", format = "attr-dict $src `,` $scale `[` $scaleSel `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("scaleSel" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Vector, K::Integer], results = [K::Vector]), types("src" = Tp::And(&[Tp::FixedVector, Tp::Elem(&Tp::Int(Some(32), Some(Sign::Signless))), Tp::NumElements(Cmp::Eq, 2)]), "scale" = Tp::Int(Some(32), Some(Sign::Signless)), "res" = Tp::And(&[Tp::FixedVector, Tp::Elem(&Tp::Float(FloatKind::F16)), Tp::NumElements(Cmp::Eq, 8)])))]
+#[mlir::op(
+    "rocdl.cvt.scale.pk8.f16.bf8",
+    format = "attr-dict $src `,` $scale `[` $scaleSel `]` `:` type($res)",
+    results(res),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    ods("scaleSel" = C::Int {
+        width: 32,
+        sign: Sign::Signless,
+        min: None,
+        cases: None
+    }),
+    kinds(
+        operands = [
+            K::Vector,
+            K::Integer
+        ],
+        results = [K::Vector]
+    ),
+    types(
+        "src" = Tp::And(&[
+            Tp::FixedVector,
+            Tp::Elem(&Tp::Int(
+                Some(32),
+                Some(Sign::Signless)
+            )),
+            Tp::NumElements(
+                Cmp::Eq,
+                2
+            )
+        ]),
+        "scale" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        ),
+        "res" = Tp::And(&[
+            Tp::FixedVector,
+            Tp::Elem(&Tp::Float(FloatKind::F16)),
+            Tp::NumElements(
+                Cmp::Eq,
+                8
+            )
+        ])
+    )
+)]
 pub struct CvtPkScalePk8F16Bf8Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,

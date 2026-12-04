@@ -33,7 +33,10 @@ use super::*;
 /// Succeeds if the operation body satisfies the specified criteria, produces a
 /// silenceable failure otherwise. Produces a definite failure if the operand is
 /// not associated with a single payload op.
-#[mlir::op("transform.match.structured.body", format = "$operand_handle attr-dict `:` type($operand_handle)")]
+#[mlir::op(
+    "transform.match.structured.body",
+    format = "$operand_handle attr-dict `:` type($operand_handle)"
+)]
 pub struct MatchStructuredBodyOp<'a> {
     #[slot(operand_handle_ty)]
     pub operand_handle: ValueId,

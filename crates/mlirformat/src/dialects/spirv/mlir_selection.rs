@@ -4,7 +4,13 @@ use crate::Registry;
 use mlircontext::OperationState;
 
 /// `spirv.mlir.selection control(Flatten) -> i32 { .. }`
-#[mlir::op("spirv.mlir.selection", custom, results(results), ods("selection_control" = C::Dialect("spirv.selection_control")), types("results" = Tp::Not(&Tp::Token)))]
+#[mlir::op(
+    "spirv.mlir.selection",
+    custom,
+    results(results),
+    ods("selection_control" = C::Dialect("spirv.selection_control")),
+    types("results" = Tp::Not(&Tp::Token))
+)]
 pub struct SelectionOp<'a> {
     #[attr(dialect = "spirv.selection_control")]
     pub selection_control: Attribute<'a>,

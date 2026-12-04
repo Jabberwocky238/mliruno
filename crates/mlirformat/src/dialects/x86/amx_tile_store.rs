@@ -34,7 +34,41 @@ use super::*;
 ///   // Tile store to a 1-D memref with explicit stride.
 ///   x86.amx.tile_store %arg1[%c0], %0, %stride : memref<?xi8>, !x86.amx.tile<16x64xi8>
 /// ```
-#[mlir::op("x86.amx.tile_store", format = "$base `[` $indices `]` `,` $val (`,` $stride^)?attr-dict `:` type($base) `,` qualified(type($val))", traits(AttrSizedOperandSegments, X86IntrinsicOp), effects(write(operand = 0)), types("base" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), "indices" = Tp::Index, "val" = Tp::And(&[Tp::Dialect("x86.amx.tile"), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F16), Tp::Float(FloatKind::BF16), Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(8), Some(Sign::Signless)), Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F8E5M2)]))]), "stride" = Tp::Index))]
+#[mlir::op(
+    "x86.amx.tile_store",
+    format = "$base `[` $indices `]` `,` $val (`,` $stride^)?attr-dict `:` type($base) `,` qualified(type($val))",
+    traits(
+        AttrSizedOperandSegments,
+        X86IntrinsicOp
+    ),
+    effects(write(operand = 0)),
+    types(
+        "base" = Tp::And(&[
+            Tp::MemRef,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "indices" = Tp::Index,
+        "val" = Tp::And(&[
+            Tp::Dialect("x86.amx.tile"),
+            Tp::Elem(&Tp::Or(&[
+                Tp::Float(FloatKind::F32),
+                Tp::Float(FloatKind::F16),
+                Tp::Float(FloatKind::BF16),
+                Tp::Int(
+                    Some(32),
+                    Some(Sign::Signless)
+                ),
+                Tp::Int(
+                    Some(8),
+                    Some(Sign::Signless)
+                ),
+                Tp::Float(FloatKind::F8E4M3FN),
+                Tp::Float(FloatKind::F8E5M2)
+            ]))
+        ]),
+        "stride" = Tp::Index
+    )
+)]
 pub struct TileStoreOp<'a> {
     #[slot(base_ty)]
     pub base: ValueId,

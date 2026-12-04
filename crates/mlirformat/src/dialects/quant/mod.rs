@@ -24,7 +24,7 @@ pub use scast::*;
     ops = [
         DequantizeCastOp<'a>,
         QuantizeCastOp<'a>,
-        StorageCastOp<'a>,
+        StorageCastOp<'a>
     ],
     verifier
 )]

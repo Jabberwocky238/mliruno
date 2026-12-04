@@ -6,7 +6,55 @@ use super::*;
 /// Returns a tensor with the same type/values as the input, with the data
 /// reversed along the given axis. No data conversion happens during a reverse
 /// operation.
-#[mlir::op("tosa.reverse", format = "$input1 attr-dict `:` functional-type($input1, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultElementType, SameOperandsAndResultRank, SameOperandsAndResultShape, TosaOp, TosaResolvableShapeOperands), effects(), ods("axis" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Tensor], results = [K::Tensor]), types("input1" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::Rank(Cmp::Ge, 1)])]), "output" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::Rank(Cmp::Ge, 1)])])))]
+#[mlir::op(
+    "tosa.reverse",
+    format = "$input1 attr-dict `:` functional-type($input1, $output)",
+    results(output),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        SameOperandsAndResultElementType,
+        SameOperandsAndResultRank,
+        SameOperandsAndResultShape,
+        TosaOp,
+        TosaResolvableShapeOperands
+    ),
+    effects(),
+    ods("axis" = C::Int {
+        width: 32,
+        sign: Sign::Signless,
+        min: None,
+        cases: None
+    }),
+    kinds(
+        operands = [K::Tensor],
+        results = [K::Tensor]
+    ),
+    types(
+        "input1" = Tp::Or(&[
+            Tp::UnrankedTensor,
+            Tp::And(&[
+                Tp::RankedTensor,
+                Tp::DimsNonZero,
+                Tp::Rank(
+                    Cmp::Ge,
+                    1
+                )
+            ])
+        ]),
+        "output" = Tp::Or(&[
+            Tp::UnrankedTensor,
+            Tp::And(&[
+                Tp::RankedTensor,
+                Tp::DimsNonZero,
+                Tp::Rank(
+                    Cmp::Ge,
+                    1
+                )
+            ])
+        ])
+    )
+)]
 pub struct ReverseOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,

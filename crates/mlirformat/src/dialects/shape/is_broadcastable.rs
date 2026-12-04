@@ -17,7 +17,31 @@ use super::*;
 /// %true = shape.is_broadcastable [2,2], [3,1,2]
 /// %false = shape.is_broadcastable [2,2], [3,2]
 /// ```
-#[mlir::op("shape.is_broadcastable", format = "$shapes attr-dict `:` type($shapes)", results(result), traits(IsCommutative), kinds(results = [K::Integer]), types("shapes" = Tp::Or(&[Tp::Dialect("shape.shape"), Tp::And(&[Tp::RankedTensor, Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Index)])]), "result" = Tp::Int(Some(1), Some(Sign::Signless))))]
+#[mlir::op(
+    "shape.is_broadcastable",
+    format = "$shapes attr-dict `:` type($shapes)",
+    results(result),
+    traits(IsCommutative),
+    kinds(results = [K::Integer]),
+    types(
+        "shapes" = Tp::Or(&[
+            Tp::Dialect("shape.shape"),
+            Tp::And(&[
+                Tp::RankedTensor,
+                Tp::HasRank,
+                Tp::Rank(
+                    Cmp::Eq,
+                    1
+                ),
+                Tp::Elem(&Tp::Index)
+            ])
+        ]),
+        "result" = Tp::Int(
+            Some(1),
+            Some(Sign::Signless)
+        )
+    )
+)]
 pub struct IsBroadcastableOp<'a> {
     #[slot(shapes_ty)]
     pub shapes: Vec<ValueId>,

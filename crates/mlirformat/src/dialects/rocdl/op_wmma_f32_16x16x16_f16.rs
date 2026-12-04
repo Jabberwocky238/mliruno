@@ -10,7 +10,29 @@ use super::*;
 /// %r = rocdl.wmma.f32.16x16x16.f16 %a, %b, %c :
 ///   (vector<16xf16>, vector<16xf16>, vector<8xf32>) -> vector<8xf32>
 /// ```
-#[mlir::op("rocdl.wmma.f32.16x16x16.f16", format = "$a `,` $b `,` $c attr-dict `:` functional-type($a $b $c, $res)", results(res), types("a" = Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Elem(&Tp::Float(FloatKind::F16))]), "b" = Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Elem(&Tp::Float(FloatKind::F16))]), "c" = Tp::Or(&[Tp::Float(FloatKind::F32), Tp::Elem(&Tp::Float(FloatKind::F32))]), "res" = Tp::Or(&[Tp::Float(FloatKind::F32), Tp::Elem(&Tp::Float(FloatKind::F32))])))]
+#[mlir::op(
+    "rocdl.wmma.f32.16x16x16.f16",
+    format = "$a `,` $b `,` $c attr-dict `:` functional-type($a $b $c, $res)",
+    results(res),
+    types(
+        "a" = Tp::Or(&[
+            Tp::Float(FloatKind::F16),
+            Tp::Elem(&Tp::Float(FloatKind::F16))
+        ]),
+        "b" = Tp::Or(&[
+            Tp::Float(FloatKind::F16),
+            Tp::Elem(&Tp::Float(FloatKind::F16))
+        ]),
+        "c" = Tp::Or(&[
+            Tp::Float(FloatKind::F32),
+            Tp::Elem(&Tp::Float(FloatKind::F32))
+        ]),
+        "res" = Tp::Or(&[
+            Tp::Float(FloatKind::F32),
+            Tp::Elem(&Tp::Float(FloatKind::F32))
+        ])
+    )
+)]
 pub struct wmma_f32_16x16x16_f16<'a> {
     #[slot(a_ty)]
     pub a: ValueId,

@@ -15,7 +15,58 @@ use super::*;
 /// // Bitcast from unsigned to signed or signless integer.
 /// %2 = tensor.bitcast %1 : tensor<4xui32> to tensor<4xi32>
 /// ```
-#[mlir::op("tensor.bitcast", format = "$source attr-dict `:` type($source) `to` type($dest)", results(dest), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Tensor], results = [K::Tensor]), types("source" = Tp::And(&[Tp::Tensor, Tp::Elem(&Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::Int(None, Some(Sign::Unsigned)), Tp::Int(None, Some(Sign::Signed)), Tp::AnyFloat]))]), "dest" = Tp::And(&[Tp::Tensor, Tp::Elem(&Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::Int(None, Some(Sign::Unsigned)), Tp::Int(None, Some(Sign::Signed)), Tp::AnyFloat]))])))]
+#[mlir::op(
+    "tensor.bitcast",
+    format = "$source attr-dict `:` type($source) `to` type($dest)",
+    results(dest),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    kinds(
+        operands = [K::Tensor],
+        results = [K::Tensor]
+    ),
+    types(
+        "source" = Tp::And(&[
+            Tp::Tensor,
+            Tp::Elem(&Tp::Or(&[
+                Tp::Int(
+                    None,
+                    Some(Sign::Signless)
+                ),
+                Tp::Int(
+                    None,
+                    Some(Sign::Unsigned)
+                ),
+                Tp::Int(
+                    None,
+                    Some(Sign::Signed)
+                ),
+                Tp::AnyFloat
+            ]))
+        ]),
+        "dest" = Tp::And(&[
+            Tp::Tensor,
+            Tp::Elem(&Tp::Or(&[
+                Tp::Int(
+                    None,
+                    Some(Sign::Signless)
+                ),
+                Tp::Int(
+                    None,
+                    Some(Sign::Unsigned)
+                ),
+                Tp::Int(
+                    None,
+                    Some(Sign::Signed)
+                ),
+                Tp::AnyFloat
+            ]))
+        ])
+    )
+)]
 pub struct BitcastOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

@@ -18,7 +18,11 @@ use super::*;
 /// int32_t v5 = v1 / v2;
 /// float v6 = v3 / v4;
 /// ```
-#[mlir::op("emitc.div", format = "$operand0 `,` $operand1 attr-dict `:` functional-type($operand0 $operand1, $result)", results(result))]
+#[mlir::op(
+    "emitc.div",
+    format = "$operand0 `,` $operand1 attr-dict `:` functional-type($operand0 $operand1, $result)",
+    results(result)
+)]
 pub struct DivOp<'a> {
     #[slot(operand0_ty)]
     pub operand0: ValueId,

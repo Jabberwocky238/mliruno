@@ -1,7 +1,26 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
 
-#[mlir::op("llvm.fptoui", format = "$arg attr-dict `:` type($arg) `to` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("res" = Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::Elem(&Tp::Int(None, Some(Sign::Signless)))])))]
+#[mlir::op(
+    "llvm.fptoui",
+    format = "$arg attr-dict `:` type($arg) `to` type($res)",
+    results(res),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    types("res" = Tp::Or(&[
+        Tp::Int(
+            None,
+            Some(Sign::Signless)
+        ),
+        Tp::Elem(&Tp::Int(
+            None,
+            Some(Sign::Signless)
+        ))
+    ]))
+)]
 pub struct FPToUIOp<'a> {
     #[slot(arg_ty)]
     pub arg: ValueId,

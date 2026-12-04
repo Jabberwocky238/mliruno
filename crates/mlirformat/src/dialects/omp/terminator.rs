@@ -7,7 +7,16 @@ use super::*;
 /// operation.  These regions are not expected to return any value so the
 /// terminator takes no operands. The terminator op returns control to the
 /// enclosing op.
-#[mlir::op("omp.terminator", format = "attr-dict", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator), effects())]
+#[mlir::op(
+    "omp.terminator",
+    format = "attr-dict",
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        IsTerminator
+    ),
+    effects()
+)]
 pub struct TerminatorOp<'a> {
 }
 

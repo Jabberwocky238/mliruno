@@ -1279,7 +1279,7 @@ pub use vector_times_scalar::*;
         VectorShuffleOp<'a>,
         VectorTimesMatrixOp<'a>,
         VectorTimesScalarOp<'a>,
-        YieldOp<'a>,
+        YieldOp<'a>
     ],
     verifier
 )]

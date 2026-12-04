@@ -46,7 +46,59 @@ use super::*;
 /// vector.scatter %base[%i, %j][%v], %mask, %value
 ///     : memref<16x16xf32>, vector<16xi32>, vector<16xi1>, vector<16xf32>
 /// ```
-#[mlir::op("vector.scatter", format = "$base `[` $offsets `]` `[` $indices `]` `,` $mask `,` $valueToStore attr-dict `:` type($base) `,` type($indices) `,` type($mask) `,` type($valueToStore) (`->` type($result)^)?", results(result), effects(write(operand = 0)), types("base" = Tp::And(&[Tp::Or(&[Tp::Tensor, Tp::MemRef]), Tp::Elem(&Tp::Not(&Tp::Token))]), "offsets" = Tp::Index, "indices" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Or(&[Tp::Int(None, None), Tp::Index]))]), "mask" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless)))]), "valueToStore" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Not(&Tp::Token))]), "result" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))])))]
+#[mlir::op(
+    "vector.scatter",
+    format = "$base `[` $offsets `]` `[` $indices `]` `,` $mask `,` $valueToStore attr-dict `:` type($base) `,` type($indices) `,` type($mask) `,` type($valueToStore) (`->` type($result)^)?",
+    results(result),
+    effects(write(operand = 0)),
+    types(
+        "base" = Tp::And(&[
+            Tp::Or(&[
+                Tp::Tensor,
+                Tp::MemRef
+            ]),
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "offsets" = Tp::Index,
+        "indices" = Tp::And(&[
+            Tp::Vector,
+            Tp::Rank(
+                Cmp::Ge,
+                1
+            ),
+            Tp::Elem(&Tp::Or(&[
+                Tp::Int(
+                    None,
+                    None
+                ),
+                Tp::Index
+            ]))
+        ]),
+        "mask" = Tp::And(&[
+            Tp::Vector,
+            Tp::Rank(
+                Cmp::Ge,
+                1
+            ),
+            Tp::Elem(&Tp::Int(
+                Some(1),
+                Some(Sign::Signless)
+            ))
+        ]),
+        "valueToStore" = Tp::And(&[
+            Tp::Vector,
+            Tp::Rank(
+                Cmp::Ge,
+                1
+            ),
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "result" = Tp::And(&[
+            Tp::RankedTensor,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ])
+    )
+)]
 pub struct ScatterOp<'a> {
     #[slot(base_ty)]
     pub base: ValueId,

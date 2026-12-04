@@ -11,7 +11,17 @@ use super::*;
 /// // Imports foo(i32) -> () from the module my_module
 /// wasmssa.import_func "foo" from "my_module" as @func_0 {sym_visibility = "nested", type = (i32) -> ()}
 /// ```
-#[mlir::op("wasmssa.import_func", format = "$importName `from` $moduleName `as` $sym_name attr-dict", ods("sym_name" = C::Str, "moduleName" = C::Str, "importName" = C::Str, "type" = C::Type(Some(TypeOf::Function))), types("type" = Tp::Function))]
+#[mlir::op(
+    "wasmssa.import_func",
+    format = "$importName `from` $moduleName `as` $sym_name attr-dict",
+    ods(
+        "sym_name" = C::Str,
+        "moduleName" = C::Str,
+        "importName" = C::Str,
+        "type" = C::Type(Some(TypeOf::Function))
+    ),
+    types("type" = Tp::Function)
+)]
 pub struct FuncImportOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,

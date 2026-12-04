@@ -34,7 +34,24 @@ use super::*;
 ///   : tensor<4x8xf32, #COO>, !sparse_tensor.iterator<#COO, lvls = 0>
 ///  ->!sparse_tensor.iter_space<#COO, lvls = 1>
 /// ```
-#[mlir::op("sparse_tensor.extract_iteration_space", format = "$tensor (`at` $parentIter^)? `lvls` `=` custom<LevelRange>($loLvl, $hiLvl) attr-dict `:` type($tensor) (`,` type($parentIter)^)? `->` qualified(type($extractedSpace))", results(extracted_space), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("tensor" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))]), "parentIter" = Tp::Dialect("sparse_tensor.iterator"), "extractedSpace" = Tp::Dialect("sparse_tensor.iter_space")))]
+#[mlir::op(
+    "sparse_tensor.extract_iteration_space",
+    format = "$tensor (`at` $parentIter^)? `lvls` `=` custom<LevelRange>($loLvl, $hiLvl) attr-dict `:` type($tensor) (`,` type($parentIter)^)? `->` qualified(type($extractedSpace))",
+    results(extracted_space),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    types(
+        "tensor" = Tp::And(&[
+            Tp::RankedTensor,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "parentIter" = Tp::Dialect("sparse_tensor.iterator"),
+        "extractedSpace" = Tp::Dialect("sparse_tensor.iter_space")
+    )
+)]
 pub struct ExtractIterSpaceOp<'a> {
     #[slot(tensor_ty)]
     pub tensor: ValueId,

@@ -12,7 +12,11 @@ use super::*;
 /// This operation fails if `target` is unsupported, i.e., not a
 /// `linalg.matmul` or `linalg.batch_matmul`. Otherwise, the operation succeeds
 /// and returns a handle to the transposed matmul op.
-#[mlir::op("transform.structured.transpose_matmul", format = "$target (`<` $inputToTranspose^ `>`)? attr-dict `:` functional-type($target, $transformed)", results(transformed))]
+#[mlir::op(
+    "transform.structured.transpose_matmul",
+    format = "$target (`<` $inputToTranspose^ `>`)? attr-dict `:` functional-type($target, $transformed)",
+    results(transformed)
+)]
 pub struct TransposeMatmulOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

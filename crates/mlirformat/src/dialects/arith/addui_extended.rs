@@ -1,6 +1,121 @@
 use super::*;
 
-#[mlir::op("arith.addui_extended", format = "$lhs `,` $rhs attr-dict `:` type($sum) `,` type($overflow)", results(sum, overflow), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, IsCommutative, Scalarizable, Tensorizable, Vectorizable), effects(), types("lhs" = Tp::Or(&[Tp::And(&[Tp::Int(None, Some(Sign::Signless)), Tp::Not(&Tp::Int(Some(0), None))]), Tp::Index, Tp::Elem(&Tp::Or(&[Tp::And(&[Tp::Int(None, Some(Sign::Signless)), Tp::Not(&Tp::Int(Some(0), None))]), Tp::Index]))]), "rhs" = Tp::Or(&[Tp::And(&[Tp::Int(None, Some(Sign::Signless)), Tp::Not(&Tp::Int(Some(0), None))]), Tp::Index, Tp::Elem(&Tp::Or(&[Tp::And(&[Tp::Int(None, Some(Sign::Signless)), Tp::Not(&Tp::Int(Some(0), None))]), Tp::Index]))]), "sum" = Tp::Or(&[Tp::And(&[Tp::Int(None, Some(Sign::Signless)), Tp::Not(&Tp::Int(Some(0), None))]), Tp::Index, Tp::Elem(&Tp::Or(&[Tp::And(&[Tp::Int(None, Some(Sign::Signless)), Tp::Not(&Tp::Int(Some(0), None))]), Tp::Index]))]), "overflow" = Tp::Or(&[Tp::Int(Some(1), Some(Sign::Signless)), Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless)))])), matches("all of {lhs, rhs, sum} have same type" = Same(What::Type, &["lhs", "rhs", "sum"])))]
+#[mlir::op(
+    "arith.addui_extended",
+    format = "$lhs `,` $rhs attr-dict `:` type($sum) `,` type($overflow)",
+    results(
+        sum,
+        overflow
+    ),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        Elementwise,
+        IsCommutative,
+        Scalarizable,
+        Tensorizable,
+        Vectorizable
+    ),
+    effects(),
+    types(
+        "lhs" = Tp::Or(&[
+            Tp::And(&[
+                Tp::Int(
+                    None,
+                    Some(Sign::Signless)
+                ),
+                Tp::Not(&Tp::Int(
+                    Some(0),
+                    None
+                ))
+            ]),
+            Tp::Index,
+            Tp::Elem(&Tp::Or(&[
+                Tp::And(&[
+                    Tp::Int(
+                        None,
+                        Some(Sign::Signless)
+                    ),
+                    Tp::Not(&Tp::Int(
+                        Some(0),
+                        None
+                    ))
+                ]),
+                Tp::Index
+            ]))
+        ]),
+        "rhs" = Tp::Or(&[
+            Tp::And(&[
+                Tp::Int(
+                    None,
+                    Some(Sign::Signless)
+                ),
+                Tp::Not(&Tp::Int(
+                    Some(0),
+                    None
+                ))
+            ]),
+            Tp::Index,
+            Tp::Elem(&Tp::Or(&[
+                Tp::And(&[
+                    Tp::Int(
+                        None,
+                        Some(Sign::Signless)
+                    ),
+                    Tp::Not(&Tp::Int(
+                        Some(0),
+                        None
+                    ))
+                ]),
+                Tp::Index
+            ]))
+        ]),
+        "sum" = Tp::Or(&[
+            Tp::And(&[
+                Tp::Int(
+                    None,
+                    Some(Sign::Signless)
+                ),
+                Tp::Not(&Tp::Int(
+                    Some(0),
+                    None
+                ))
+            ]),
+            Tp::Index,
+            Tp::Elem(&Tp::Or(&[
+                Tp::And(&[
+                    Tp::Int(
+                        None,
+                        Some(Sign::Signless)
+                    ),
+                    Tp::Not(&Tp::Int(
+                        Some(0),
+                        None
+                    ))
+                ]),
+                Tp::Index
+            ]))
+        ]),
+        "overflow" = Tp::Or(&[
+            Tp::Int(
+                Some(1),
+                Some(Sign::Signless)
+            ),
+            Tp::Elem(&Tp::Int(
+                Some(1),
+                Some(Sign::Signless)
+            ))
+        ])
+    ),
+    matches("all of {lhs, rhs, sum} have same type" = Same(
+        What::Type,
+        &[
+            "lhs",
+            "rhs",
+            "sum"
+        ]
+    ))
+)]
 pub struct AddUIExtended<'a> {
     #[slot(sum)]
     pub lhs: ValueId,

@@ -6,7 +6,27 @@ use crate::Type;
 /// `tosa.variable_write`: write_buffer operator
 ///
 /// Assigns a value to the pseudo-buffer resource holding a persistent mutable tensor.
-#[mlir::op("tosa.variable_write", format = "$name attr-dict `,` $input1 `:` type($input1)", traits(TosaOp, TosaResolvableShapeOperands), ods("name" = C::Str), kinds(operands = [K::Tensor]), types("input1" = Tp::And(&[Tp::Tensor, Tp::Or(&[Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero]), Tp::UnrankedTensor])])), verifier)]
+#[mlir::op(
+    "tosa.variable_write",
+    format = "$name attr-dict `,` $input1 `:` type($input1)",
+    traits(
+        TosaOp,
+        TosaResolvableShapeOperands
+    ),
+    ods("name" = C::Str),
+    kinds(operands = [K::Tensor]),
+    types("input1" = Tp::And(&[
+        Tp::Tensor,
+        Tp::Or(&[
+            Tp::And(&[
+                Tp::RankedTensor,
+                Tp::DimsNonZero
+            ]),
+            Tp::UnrankedTensor
+        ])
+    ])),
+    verifier
+)]
 pub struct VariableWriteOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,

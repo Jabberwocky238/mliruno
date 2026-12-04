@@ -24,7 +24,78 @@ use super::*;
 /// %r3 = rocdl.smfmac.f32.16x16x64.fp8.fp8 %a2, %b2, %c0, %idx, 0, 0 :
 ///   (vector<2xi32>, vector<4xi32>, vector<4xf32>, i32) -> vector<4xf32>
 /// ```
-#[mlir::op("rocdl.smfmac.f32.32x32x16.bf16", format = "$a `,` $b `,` $c `,` $index `,` $cbsz `,` $abid attr-dict `:` functional-type($a $b $c $index, $res)", results(res), ods("cbsz" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "abid" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Vector, K::Vector, K::Vector, K::Integer], results = [K::Vector]), types("a" = Tp::And(&[Tp::FixedVector, Tp::Elem(&Tp::Int(Some(16), Some(Sign::Signless))), Tp::NumElements(Cmp::Eq, 4)]), "b" = Tp::And(&[Tp::FixedVector, Tp::Elem(&Tp::Int(Some(16), Some(Sign::Signless))), Tp::NumElements(Cmp::Eq, 8)]), "c" = Tp::And(&[Tp::FixedVector, Tp::Elem(&Tp::Float(FloatKind::F32)), Tp::NumElements(Cmp::Eq, 16)]), "index" = Tp::Int(Some(32), Some(Sign::Signless)), "res" = Tp::And(&[Tp::FixedVector, Tp::Elem(&Tp::Float(FloatKind::F32)), Tp::NumElements(Cmp::Eq, 16)])))]
+#[mlir::op(
+    "rocdl.smfmac.f32.32x32x16.bf16",
+    format = "$a `,` $b `,` $c `,` $index `,` $cbsz `,` $abid attr-dict `:` functional-type($a $b $c $index, $res)",
+    results(res),
+    ods(
+        "cbsz" = C::Int {
+            width: 32,
+            sign: Sign::Signless,
+            min: None,
+            cases: None
+        },
+        "abid" = C::Int {
+            width: 32,
+            sign: Sign::Signless,
+            min: None,
+            cases: None
+        }
+    ),
+    kinds(
+        operands = [
+            K::Vector,
+            K::Vector,
+            K::Vector,
+            K::Integer
+        ],
+        results = [K::Vector]
+    ),
+    types(
+        "a" = Tp::And(&[
+            Tp::FixedVector,
+            Tp::Elem(&Tp::Int(
+                Some(16),
+                Some(Sign::Signless)
+            )),
+            Tp::NumElements(
+                Cmp::Eq,
+                4
+            )
+        ]),
+        "b" = Tp::And(&[
+            Tp::FixedVector,
+            Tp::Elem(&Tp::Int(
+                Some(16),
+                Some(Sign::Signless)
+            )),
+            Tp::NumElements(
+                Cmp::Eq,
+                8
+            )
+        ]),
+        "c" = Tp::And(&[
+            Tp::FixedVector,
+            Tp::Elem(&Tp::Float(FloatKind::F32)),
+            Tp::NumElements(
+                Cmp::Eq,
+                16
+            )
+        ]),
+        "index" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        ),
+        "res" = Tp::And(&[
+            Tp::FixedVector,
+            Tp::Elem(&Tp::Float(FloatKind::F32)),
+            Tp::NumElements(
+                Cmp::Eq,
+                16
+            )
+        ])
+    )
+)]
 pub struct smfmac_f32_32x32x16_bf16<'a> {
     #[slot(a_ty)]
     pub a: ValueId,

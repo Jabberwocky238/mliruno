@@ -24,7 +24,15 @@ use super::*;
 /// // Define an attribute with a constant value:
 /// %attr = pdl.attribute = "hello"
 /// ```
-#[mlir::op("pdl.attribute", format = "(`:` $valueType^)? (`=` $value^)? attr-dict-with-keyword", results(attr), types("valueType" = Tp::Dialect("pdl.type"), "attr" = Tp::Dialect("pdl.attribute")))]
+#[mlir::op(
+    "pdl.attribute",
+    format = "(`:` $valueType^)? (`=` $value^)? attr-dict-with-keyword",
+    results(attr),
+    types(
+        "valueType" = Tp::Dialect("pdl.type"),
+        "attr" = Tp::Dialect("pdl.attribute")
+    )
+)]
 pub struct AttributeOp<'a> {
     #[slot(value_type_ty, name = "valueType")]
     pub value_type: Vec<ValueId>,

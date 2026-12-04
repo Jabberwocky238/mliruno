@@ -4,7 +4,10 @@ use super::*;
 ///
 /// Collects patterns that are tryin to promote `gpu.shuffle`s to specialized
 /// AMDGPU intrinsics.
-#[mlir::op("transform.apply_patterns.gpu.gpu_shuffle_to_amdgpu", format = "(`chipset` `=` $chipset^)? attr-dict")]
+#[mlir::op(
+    "transform.apply_patterns.gpu.gpu_shuffle_to_amdgpu",
+    format = "(`chipset` `=` $chipset^)? attr-dict"
+)]
 pub struct ApplyGPUPromoteShuffleToAMDGPUPatternsOp<'a> {
     pub chipset: Option<Attribute<'a>>,
 }

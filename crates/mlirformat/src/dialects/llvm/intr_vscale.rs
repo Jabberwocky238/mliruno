@@ -3,7 +3,10 @@ use super::*;
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vscale", results(res))]
+#[mlir::op(
+    "llvm.intr.vscale",
+    results(res)
+)]
 pub struct vscale<'a> {
     pub res: Type<'a>,
 }

@@ -8,7 +8,34 @@ use super::*;
 /// type `size` and potential errors will be propagated. Otherwise, if the
 /// argument is and extent tensor `tensor<?xindex>` then the result will be of
 /// type `index`.
-#[mlir::op("shape.num_elements", format = "$shape attr-dict `:` type($shape) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("shape" = Tp::Or(&[Tp::Dialect("shape.shape"), Tp::And(&[Tp::RankedTensor, Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Index)])]), "result" = Tp::Or(&[Tp::Dialect("shape.size"), Tp::Index])))]
+#[mlir::op(
+    "shape.num_elements",
+    format = "$shape attr-dict `:` type($shape) `->` type($result)",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    types(
+        "shape" = Tp::Or(&[
+            Tp::Dialect("shape.shape"),
+            Tp::And(&[
+                Tp::RankedTensor,
+                Tp::HasRank,
+                Tp::Rank(
+                    Cmp::Eq,
+                    1
+                ),
+                Tp::Elem(&Tp::Index)
+            ])
+        ]),
+        "result" = Tp::Or(&[
+            Tp::Dialect("shape.size"),
+            Tp::Index
+        ])
+    )
+)]
 pub struct NumElementsOp<'a> {
     #[slot(shape_ty)]
     pub shape: ValueId,

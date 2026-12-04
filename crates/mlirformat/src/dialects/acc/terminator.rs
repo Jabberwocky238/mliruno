@@ -7,7 +7,16 @@ use super::*;
 /// operation. Generic OpenACC construct regions are not expected to return any
 /// value so the terminator takes no operands. The terminator op returns control
 /// to the enclosing op.
-#[mlir::op("acc.terminator", format = "attr-dict", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator), effects())]
+#[mlir::op(
+    "acc.terminator",
+    format = "attr-dict",
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        IsTerminator
+    ),
+    effects()
+)]
 pub struct TerminatorOp<'a> {
 }
 

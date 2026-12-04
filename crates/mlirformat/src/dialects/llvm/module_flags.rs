@@ -16,7 +16,10 @@ use super::*;
 ///   #llvm.mlir.module_flag<max, "PIC Level", 2>
 /// ]
 /// ```
-#[mlir::op("llvm.module_flags", format = "$flags attr-dict")]
+#[mlir::op(
+    "llvm.module_flags",
+    format = "$flags attr-dict"
+)]
 pub struct ModuleFlagsOp<'a> {
     pub flags: Attribute<'a>,
 }

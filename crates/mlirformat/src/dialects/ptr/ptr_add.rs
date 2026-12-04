@@ -30,7 +30,49 @@ use super::*;
 /// // Both base and offset are shaped
 /// %ptrs_offs = ptr.ptr_add %ptrs, %offs : vector<4x!ptr.ptr<#ptr.generic_space>>, vector<4xi32>
 /// ```
-#[mlir::op("ptr.ptr_add", format = "($flags^)? $base `,` $offset attr-dict `:` type($base) `,` type($offset)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("base" = Tp::Or(&[Tp::And(&[Tp::HasRank, Tp::Elem(&Tp::Dialect("ptr.ptr"))]), Tp::Dialect("ptr.ptr")]), "offset" = Tp::Or(&[Tp::And(&[Tp::HasRank, Tp::Elem(&Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::Index]))]), Tp::Int(None, Some(Sign::Signless)), Tp::Index]), "result" = Tp::Or(&[Tp::And(&[Tp::HasRank, Tp::Elem(&Tp::Dialect("ptr.ptr"))]), Tp::Dialect("ptr.ptr")])))]
+#[mlir::op(
+    "ptr.ptr_add",
+    format = "($flags^)? $base `,` $offset attr-dict `:` type($base) `,` type($offset)",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    types(
+        "base" = Tp::Or(&[
+            Tp::And(&[
+                Tp::HasRank,
+                Tp::Elem(&Tp::Dialect("ptr.ptr"))
+            ]),
+            Tp::Dialect("ptr.ptr")
+        ]),
+        "offset" = Tp::Or(&[
+            Tp::And(&[
+                Tp::HasRank,
+                Tp::Elem(&Tp::Or(&[
+                    Tp::Int(
+                        None,
+                        Some(Sign::Signless)
+                    ),
+                    Tp::Index
+                ]))
+            ]),
+            Tp::Int(
+                None,
+                Some(Sign::Signless)
+            ),
+            Tp::Index
+        ]),
+        "result" = Tp::Or(&[
+            Tp::And(&[
+                Tp::HasRank,
+                Tp::Elem(&Tp::Dialect("ptr.ptr"))
+            ]),
+            Tp::Dialect("ptr.ptr")
+        ])
+    )
+)]
 pub struct PtrAddOp<'a> {
     #[slot(base_ty)]
     pub base: ValueId,

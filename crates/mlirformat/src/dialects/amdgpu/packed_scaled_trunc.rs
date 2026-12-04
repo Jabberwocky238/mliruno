@@ -11,7 +11,83 @@ use super::*;
 /// The reason for this odd signature is that AMD GPUs cannot easily work with
 /// sub-registers, and so the conversion intrinsics take 32-bit wide
 /// packed vectors of float values.
-#[mlir::op("amdgpu.packed_scaled_trunc", format = "attr-dict $source `into` ($existing^):(`undef`)? `[` $index `]` `,` $scale `:` type($source) `to` type($res) (`into` type($existing)^)?", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("source" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F16), Tp::Float(FloatKind::BF16)])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 1), Tp::NumElements(Cmp::Eq, 2)])]), "scale" = Tp::Float(FloatKind::F32), "existing" = Tp::Or(&[Tp::And(&[Tp::FixedVector, Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F8E5M2), Tp::Float(FloatKind::F8E4M3FN)])), Tp::NumElements(Cmp::Eq, 4)]), Tp::And(&[Tp::FixedVector, Tp::Elem(&Tp::Float(FloatKind::F4E2M1FN)), Tp::NumElements(Cmp::Eq, 8)])]), "res" = Tp::Or(&[Tp::And(&[Tp::FixedVector, Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F8E5M2), Tp::Float(FloatKind::F8E4M3FN)])), Tp::NumElements(Cmp::Eq, 4)]), Tp::And(&[Tp::FixedVector, Tp::Elem(&Tp::Float(FloatKind::F4E2M1FN)), Tp::NumElements(Cmp::Eq, 8)])])))]
+#[mlir::op(
+    "amdgpu.packed_scaled_trunc",
+    format = "attr-dict $source `into` ($existing^):(`undef`)? `[` $index `]` `,` $scale `:` type($source) `to` type($res) (`into` type($existing)^)?",
+    results(res),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    types(
+        "source" = Tp::And(&[
+            Tp::Vector,
+            Tp::Rank(
+                Cmp::Ge,
+                1
+            ),
+            Tp::Elem(&Tp::Or(&[
+                Tp::Float(FloatKind::F32),
+                Tp::Float(FloatKind::F16),
+                Tp::Float(FloatKind::BF16)
+            ])),
+            Tp::Or(&[
+                Tp::NumElements(
+                    Cmp::Eq,
+                    1
+                ),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    2
+                )
+            ])
+        ]),
+        "scale" = Tp::Float(FloatKind::F32),
+        "existing" = Tp::Or(&[
+            Tp::And(&[
+                Tp::FixedVector,
+                Tp::Elem(&Tp::Or(&[
+                    Tp::Float(FloatKind::F8E5M2),
+                    Tp::Float(FloatKind::F8E4M3FN)
+                ])),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    4
+                )
+            ]),
+            Tp::And(&[
+                Tp::FixedVector,
+                Tp::Elem(&Tp::Float(FloatKind::F4E2M1FN)),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    8
+                )
+            ])
+        ]),
+        "res" = Tp::Or(&[
+            Tp::And(&[
+                Tp::FixedVector,
+                Tp::Elem(&Tp::Or(&[
+                    Tp::Float(FloatKind::F8E5M2),
+                    Tp::Float(FloatKind::F8E4M3FN)
+                ])),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    4
+                )
+            ]),
+            Tp::And(&[
+                Tp::FixedVector,
+                Tp::Elem(&Tp::Float(FloatKind::F4E2M1FN)),
+                Tp::NumElements(
+                    Cmp::Eq,
+                    8
+                )
+            ])
+        ])
+    )
+)]
 pub struct PackedScaledTruncOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

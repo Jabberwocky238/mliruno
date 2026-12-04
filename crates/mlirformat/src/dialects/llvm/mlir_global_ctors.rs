@@ -21,7 +21,10 @@ use super::*;
 /// llvm.mlir.global_ctors ctors = [@ctor], priorities = [0],
 ///                                data = [#llvm.zero]
 /// ```
-#[mlir::op("llvm.mlir.global_ctors", format = "`ctors` `=` $ctors `,` `priorities` `=` $priorities `,` `data` `=` $data attr-dict")]
+#[mlir::op(
+    "llvm.mlir.global_ctors",
+    format = "`ctors` `=` $ctors `,` `priorities` `=` $priorities `,` `data` `=` $data attr-dict"
+)]
 pub struct GlobalCtorsOp<'a> {
     pub ctors: Attribute<'a>,
     pub priorities: Attribute<'a>,

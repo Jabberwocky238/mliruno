@@ -12,7 +12,31 @@ use super::*;
 /// // Gets the value of `@global_0` and stores its value in %a
 /// %a = wasmssa.global_get @global_0 : i32
 /// ```
-#[mlir::op("wasmssa.global_get", format = "$global attr-dict `:` type($global_val)", results(global_val), traits(ConstantExprOpTrait), ods("global" = C::FlatSymbolRef), types("global_val" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless)), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64), Tp::Int(Some(128), Some(Sign::Signless)), Tp::Dialect("wasmssa.funcref"), Tp::Dialect("wasmssa.externref")])))]
+#[mlir::op(
+    "wasmssa.global_get",
+    format = "$global attr-dict `:` type($global_val)",
+    results(global_val),
+    traits(ConstantExprOpTrait),
+    ods("global" = C::FlatSymbolRef),
+    types("global_val" = Tp::Or(&[
+        Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        ),
+        Tp::Int(
+            Some(64),
+            Some(Sign::Signless)
+        ),
+        Tp::Float(FloatKind::F32),
+        Tp::Float(FloatKind::F64),
+        Tp::Int(
+            Some(128),
+            Some(Sign::Signless)
+        ),
+        Tp::Dialect("wasmssa.funcref"),
+        Tp::Dialect("wasmssa.externref")
+    ]))
+)]
 pub struct GlobalGetOp<'a> {
     pub global: Attribute<'a>,
     pub global_val: Type<'a>,

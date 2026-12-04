@@ -42,7 +42,11 @@ use super::*;
 /// ```
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("affine.dma_start", traits(MemRefsNormalizable), effects(custom))]
+#[mlir::op(
+    "affine.dma_start",
+    traits(MemRefsNormalizable),
+    effects(custom)
+)]
 pub struct AffineDmaStartOp<'a> {
     #[slot(operand_ty)]
     pub operand: Vec<ValueId>,

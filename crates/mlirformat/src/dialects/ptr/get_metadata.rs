@@ -6,7 +6,17 @@ use mlircontext::OperationState;
 // ---- from ptr_ops.rs ----
 
 /// `ptr.get_metadata %p : t` (PtrOps.td): the result `!ptr.ptr_metadata<t>`
-#[mlir::op("ptr.get_metadata", custom, results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("result" = Tp::Dialect("ptr.ptr_metadata")))]
+#[mlir::op(
+    "ptr.get_metadata",
+    custom,
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    types("result" = Tp::Dialect("ptr.ptr_metadata"))
+)]
 pub struct GetMetadataOp<'a> {
     #[slot(ptr_ty)]
     pub ptr: ValueId,

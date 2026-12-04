@@ -27,7 +27,41 @@ use super::*;
 /// priority when `cacheLevel` is L2.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#data-movement-and-conversion-instructions-prefetch-prefetchu)
-#[mlir::op("nvvm.prefetch", format = "(`level` `=` $cacheLevel^ (`uniform` $uniform^)? `,`)? (`tensormap` $tensormap^ (`in_param_space` $in_param_space^)? `,`)? (`evict_priority` `=` $evictPriority^ `,`)? $addr (`,` `predicate` `=` $predicate^)? attr-dict `:` type($addr, $predicate)", ods("cacheLevel" = C::Dialect("nvvm.prefetch_cache_level"), "evictPriority" = C::Dialect("nvvm.cache_eviction_priority"), "tensormap" = C::Unit, "uniform" = C::Unit, "in_param_space" = C::Unit), types("addr" = Tp::Or(&[Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(1)]), Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(5)]), Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(0)]), Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(4)])]), "predicate" = Tp::Int(Some(1), Some(Sign::Signless))))]
+#[mlir::op(
+    "nvvm.prefetch",
+    format = "(`level` `=` $cacheLevel^ (`uniform` $uniform^)? `,`)? (`tensormap` $tensormap^ (`in_param_space` $in_param_space^)? `,`)? (`evict_priority` `=` $evictPriority^ `,`)? $addr (`,` `predicate` `=` $predicate^)? attr-dict `:` type($addr, $predicate)",
+    ods(
+        "cacheLevel" = C::Dialect("nvvm.prefetch_cache_level"),
+        "evictPriority" = C::Dialect("nvvm.cache_eviction_priority"),
+        "tensormap" = C::Unit,
+        "uniform" = C::Unit,
+        "in_param_space" = C::Unit
+    ),
+    types(
+        "addr" = Tp::Or(&[
+            Tp::And(&[
+                Tp::Dialect("llvm.ptr"),
+                Tp::AddressSpace(1)
+            ]),
+            Tp::And(&[
+                Tp::Dialect("llvm.ptr"),
+                Tp::AddressSpace(5)
+            ]),
+            Tp::And(&[
+                Tp::Dialect("llvm.ptr"),
+                Tp::AddressSpace(0)
+            ]),
+            Tp::And(&[
+                Tp::Dialect("llvm.ptr"),
+                Tp::AddressSpace(4)
+            ])
+        ]),
+        "predicate" = Tp::Int(
+            Some(1),
+            Some(Sign::Signless)
+        )
+    )
+)]
 pub struct PrefetchOp<'a> {
     #[slot(addr_ty)]
     pub addr: ValueId,

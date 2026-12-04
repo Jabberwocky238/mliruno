@@ -13,7 +13,16 @@ use super::*;
 /// // Read with a known range constraint.
 /// %1 = rocdl.workitem.id.x range <i32, 0, 64> : i32
 /// ```
-#[mlir::op("rocdl.wave.id", format = "(`range` $range^)? attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op(
+    "rocdl.wave.id",
+    format = "(`range` $range^)? attr-dict `:` type($res)",
+    results(res),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects()
+)]
 pub struct WaveId<'a> {
     #[attr(dialect = "llvm.constant_range")]
     pub range: Option<Attribute<'a>>,

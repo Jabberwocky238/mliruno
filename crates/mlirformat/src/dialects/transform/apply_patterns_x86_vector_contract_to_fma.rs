@@ -3,7 +3,10 @@ use super::*;
 
 ///
 /// Collect patterns to lower a F32 type vector.contract operation to a FMA.
-#[mlir::op("transform.apply_patterns.x86.vector_contract_to_fma", format = "attr-dict")]
+#[mlir::op(
+    "transform.apply_patterns.x86.vector_contract_to_fma",
+    format = "attr-dict"
+)]
 pub struct ApplyVectorContractToFMAPatternsOp<'a> {
 }
 

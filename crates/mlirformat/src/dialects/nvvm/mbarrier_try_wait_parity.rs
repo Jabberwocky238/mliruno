@@ -51,7 +51,35 @@ use super::*;
 /// the specified phase is reached.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#parallel-synchronization-and-communication-instructions-mbarrier-test-wait-try-wait)
-#[mlir::op("nvvm.mbarrier.try_wait.parity", format = "$addr `,` $phase `,` $ticks attr-dict `:` qualified(type($addr)) `,` qualified(type($phase)) `,` qualified(type($ticks))", kinds(operands = [K::Any, K::Integer, K::Integer]), types("addr" = Tp::Or(&[Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(0)]), Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(3)])]), "phase" = Tp::Int(Some(32), Some(Sign::Signless)), "ticks" = Tp::Int(Some(32), Some(Sign::Signless))))]
+#[mlir::op(
+    "nvvm.mbarrier.try_wait.parity",
+    format = "$addr `,` $phase `,` $ticks attr-dict `:` qualified(type($addr)) `,` qualified(type($phase)) `,` qualified(type($ticks))",
+    kinds(operands = [
+        K::Any,
+        K::Integer,
+        K::Integer
+    ]),
+    types(
+        "addr" = Tp::Or(&[
+            Tp::And(&[
+                Tp::Dialect("llvm.ptr"),
+                Tp::AddressSpace(0)
+            ]),
+            Tp::And(&[
+                Tp::Dialect("llvm.ptr"),
+                Tp::AddressSpace(3)
+            ])
+        ]),
+        "phase" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        ),
+        "ticks" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        )
+    )
+)]
 pub struct MBarrierTryWaitParityOp<'a> {
     #[slot(addr_ty)]
     pub addr: ValueId,

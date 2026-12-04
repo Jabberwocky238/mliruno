@@ -67,7 +67,42 @@ use super::*;
 /// %sharding4 = shard.sharding @grid1d_4 split_axes = [[], [0]] sharded_dims_offsets = [0, 2, 5, 9, 14]
 /// %sharded2 = shard.shard %arg0 to %sharding4 : tensor<4x14xf32>
 /// ```
-#[mlir::op("shard.sharding", asm_name = "sharding", format = "$grid `split_axes` `=` $split_axes (`halo_sizes` `=` custom<DynamicIndexList>($dynamic_halo_sizes, $static_halo_sizes)^)? (`sharded_dims_offsets` `=` custom<DynamicIndexList>($dynamic_sharded_dims_offsets, $static_sharded_dims_offsets)^)? attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable), effects(), ods("grid" = C::FlatSymbolRef, "static_sharded_dims_offsets" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }, "static_halo_sizes" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }), types("dynamic_sharded_dims_offsets" = Tp::Int(Some(64), Some(Sign::Signless)), "dynamic_halo_sizes" = Tp::Int(Some(64), Some(Sign::Signless)), "result" = Tp::Dialect("shard.sharding")))]
+#[mlir::op(
+    "shard.sharding",
+    asm_name = "sharding",
+    format = "$grid `split_axes` `=` $split_axes (`halo_sizes` `=` custom<DynamicIndexList>($dynamic_halo_sizes, $static_halo_sizes)^)? (`sharded_dims_offsets` `=` custom<DynamicIndexList>($dynamic_sharded_dims_offsets, $static_sharded_dims_offsets)^)? attr-dict `:` type($result)",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        AttrSizedOperandSegments,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    ods(
+        "grid" = C::FlatSymbolRef,
+        "static_sharded_dims_offsets" = C::DenseArray {
+            elem: Elem::Int(64),
+            order: None,
+            min: None
+        },
+        "static_halo_sizes" = C::DenseArray {
+            elem: Elem::Int(64),
+            order: None,
+            min: None
+        }
+    ),
+    types(
+        "dynamic_sharded_dims_offsets" = Tp::Int(
+            Some(64),
+            Some(Sign::Signless)
+        ),
+        "dynamic_halo_sizes" = Tp::Int(
+            Some(64),
+            Some(Sign::Signless)
+        ),
+        "result" = Tp::Dialect("shard.sharding")
+    )
+)]
 pub struct ShardingOp<'a> {
     #[slot(dynamic_sharded_dims_offsets_ty)]
     pub dynamic_sharded_dims_offsets: Vec<ValueId>,

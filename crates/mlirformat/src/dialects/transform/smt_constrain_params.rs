@@ -27,7 +27,16 @@ use super::_verify::Transform as Rules;
 /// to always fail. The intention is build out support for hooking in your own
 /// operational semantics so you can invoke your favourite solver to determine
 /// satisfiability of the corresponding constraint problem.
-#[mlir::op("transform.smt.constrain_params", format = "`(` $params `)` attr-dict `:` functional-type($params, $results) $body", results(results), traits(SingleBlock, SingleBlockImplicitTerminator = crate::dialects::smt::YieldOp), verifier)]
+#[mlir::op(
+    "transform.smt.constrain_params",
+    format = "`(` $params `)` attr-dict `:` functional-type($params, $results) $body",
+    results(results),
+    traits(
+        SingleBlock,
+        SingleBlockImplicitTerminator = crate::dialects::smt::YieldOp
+    ),
+    verifier
+)]
 pub struct ConstrainParamsOp<'a> {
     #[slot(params_ty)]
     pub params: Vec<ValueId>,

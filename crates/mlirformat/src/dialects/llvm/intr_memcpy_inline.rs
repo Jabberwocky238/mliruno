@@ -3,7 +3,23 @@ use super::*;
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.memcpy.inline", effects(write(operand = 0), read(operand = 1)), ods("isVolatile" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }), types("dst" = Tp::Dialect("llvm.ptr"), "src" = Tp::Dialect("llvm.ptr")))]
+#[mlir::op(
+    "llvm.intr.memcpy.inline",
+    effects(
+        write(operand = 0),
+        read(operand = 1)
+    ),
+    ods("isVolatile" = C::Int {
+        width: 1,
+        sign: Sign::Signless,
+        min: None,
+        cases: None
+    }),
+    types(
+        "dst" = Tp::Dialect("llvm.ptr"),
+        "src" = Tp::Dialect("llvm.ptr")
+    )
+)]
 pub struct MemcpyInlineOp<'a> {
     #[slot(dst_ty)]
     pub dst: ValueId,

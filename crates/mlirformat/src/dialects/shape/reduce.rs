@@ -6,7 +6,32 @@ use alloc::format;
 
 /// `shape.reduce(%shape, %a, %b) : t -> (u, v) { ^bb0(..): .. } {attrs}` (Shape.cpp): the init
 /// values the result types, `, ` after the shape even with none
-#[mlir::op("shape.reduce", custom, results(result), traits(SingleBlock, SingleBlockImplicitTerminator = crate::dialects::shape::YieldOp), types("shape" = Tp::Or(&[Tp::Dialect("shape.shape"), Tp::And(&[Tp::RankedTensor, Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Index)])]), "initVals" = Tp::Not(&Tp::Token), "result" = Tp::Not(&Tp::Token)), verifier)]
+#[mlir::op(
+    "shape.reduce",
+    custom,
+    results(result),
+    traits(
+        SingleBlock,
+        SingleBlockImplicitTerminator = crate::dialects::shape::YieldOp
+    ),
+    types(
+        "shape" = Tp::Or(&[
+            Tp::Dialect("shape.shape"),
+            Tp::And(&[
+                Tp::RankedTensor,
+                Tp::HasRank,
+                Tp::Rank(
+                    Cmp::Eq,
+                    1
+                ),
+                Tp::Elem(&Tp::Index)
+            ])
+        ]),
+        "initVals" = Tp::Not(&Tp::Token),
+        "result" = Tp::Not(&Tp::Token)
+    ),
+    verifier
+)]
 pub struct ReduceOp<'a> {
     #[slot(shape_ty)]
     pub shape: ValueId,

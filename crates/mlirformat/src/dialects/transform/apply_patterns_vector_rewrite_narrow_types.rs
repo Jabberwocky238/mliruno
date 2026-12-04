@@ -8,7 +8,10 @@ use super::*;
 /// process of lowering to e.g. LLVM or NVVM.
 ///
 /// Warning: these patterns currently only work for little endian targets.
-#[mlir::op("transform.apply_patterns.vector.rewrite_narrow_types", format = "attr-dict")]
+#[mlir::op(
+    "transform.apply_patterns.vector.rewrite_narrow_types",
+    format = "attr-dict"
+)]
 pub struct ApplyRewriteNarrowTypePatternsOp<'a> {
 }
 

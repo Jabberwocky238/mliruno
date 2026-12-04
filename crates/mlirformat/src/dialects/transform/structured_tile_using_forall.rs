@@ -61,7 +61,14 @@ use super::*;
 /// %3:2 = transform.structured.tile_using_forall %0 tile_sizes [0, %sz, 20]
 ///    : (!transform.any_op, !transform.any_op) -> (!transform.any_op, !transform.any_op)
 /// ```
-#[mlir::op("transform.structured.tile_using_forall", format = "$target oilist( `num_threads` custom<PackedOrDynamicIndexList>($packed_num_threads, $num_threads, $static_num_threads) | `tile_sizes` custom<PackedOrDynamicIndexList>($packed_tile_sizes, $tile_sizes, $static_tile_sizes)) (`(` `mapping` `=` $mapping^ `)`)? attr-dict `:` functional-type($target $num_threads $tile_sizes $packed_num_threads $packed_tile_sizes, $tiled_op $forall_op)", results(tiled_op, forall_op))]
+#[mlir::op(
+    "transform.structured.tile_using_forall",
+    format = "$target oilist(`num_threads` custom<PackedOrDynamicIndexList>($packed_num_threads, $num_threads, $static_num_threads) | `tile_sizes` custom<PackedOrDynamicIndexList>($packed_tile_sizes, $tile_sizes, $static_tile_sizes)) (`(` `mapping` `=` $mapping^ `)`)? attr-dict `:` functional-type($target $num_threads $tile_sizes $packed_num_threads $packed_tile_sizes, $tiled_op $forall_op)",
+    results(
+        tiled_op,
+        forall_op
+    )
+)]
 pub struct TileUsingForallOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

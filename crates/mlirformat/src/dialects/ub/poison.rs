@@ -1,6 +1,17 @@
 use super::*;
 
-#[mlir::op("ub.poison", format = "attr-dict (`<` $value^ `>`)? `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike), effects(), types("result" = Tp::Not(&Tp::Token)))]
+#[mlir::op(
+    "ub.poison",
+    format = "attr-dict (`<` $value^ `>`)? `:` type($result)",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        ConstantLike
+    ),
+    effects(),
+    types("result" = Tp::Not(&Tp::Token))
+)]
 pub struct PoisonOp<'a> {
     #[attr(dialect = "ub.poison", default = "")]
     pub value: Option<Attribute<'a>>,

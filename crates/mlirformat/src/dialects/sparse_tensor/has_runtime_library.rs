@@ -16,7 +16,16 @@ use super::*;
 ///   ...
 /// }
 /// ```
-#[mlir::op("sparse_tensor.has_runtime_library", format = "attr-dict", results(result), kinds(results = [K::Integer]), types("result" = Tp::Int(Some(1), Some(Sign::Signless))))]
+#[mlir::op(
+    "sparse_tensor.has_runtime_library",
+    format = "attr-dict",
+    results(result),
+    kinds(results = [K::Integer]),
+    types("result" = Tp::Int(
+        Some(1),
+        Some(Sign::Signless)
+    ))
+)]
 pub struct HasRuntimeLibraryOp<'a> {
     #[dtype(is = i1)]
     pub result: Type<'a>,

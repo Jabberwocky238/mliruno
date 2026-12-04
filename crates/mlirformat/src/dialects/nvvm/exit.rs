@@ -5,7 +5,10 @@ use super::*;
 ///
 /// Ends execution of a thread.
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#control-flow-instructions-exit)
-#[mlir::op("nvvm.exit", format = "attr-dict")]
+#[mlir::op(
+    "nvvm.exit",
+    format = "attr-dict"
+)]
 pub struct Exit<'a> {
 }
 

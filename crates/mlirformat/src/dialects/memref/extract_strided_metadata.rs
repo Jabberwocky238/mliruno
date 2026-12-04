@@ -48,7 +48,41 @@ use crate::{AsmNamed, Operation};
 ///       strides: [%strides#0, %strides#1]
 ///     : memref<f32> to memref<?x?xf32, strided<[?, ?], offset:?>>
 /// ```
-#[mlir::op("memref.extract_strided_metadata", asm_names = names, format = "$source `:` type($source) `->` type($base_buffer, $offset, $sizes, $strides) attr-dict", results(base_buffer, offset, sizes, strides), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::MemRef]), types("source" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), "base_buffer" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token)), Tp::HasRank, Tp::Rank(Cmp::Eq, 0)]), "offset" = Tp::Index, "sizes" = Tp::Index, "strides" = Tp::Index))]
+#[mlir::op(
+    "memref.extract_strided_metadata",
+    asm_names = names,
+    format = "$source `:` type($source) `->` type($base_buffer, $offset, $sizes, $strides) attr-dict",
+    results(
+        base_buffer,
+        offset,
+        sizes,
+        strides
+    ),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    kinds(operands = [K::MemRef]),
+    types(
+        "source" = Tp::And(&[
+            Tp::MemRef,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "base_buffer" = Tp::And(&[
+            Tp::MemRef,
+            Tp::Elem(&Tp::Not(&Tp::Token)),
+            Tp::HasRank,
+            Tp::Rank(
+                Cmp::Eq,
+                0
+            )
+        ]),
+        "offset" = Tp::Index,
+        "sizes" = Tp::Index,
+        "strides" = Tp::Index
+    )
+)]
 pub struct ExtractStridedMetadataOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

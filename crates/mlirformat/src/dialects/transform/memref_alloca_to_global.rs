@@ -47,7 +47,15 @@ use super::*;
 ///
 /// Succeeds always. The returned handles refer to the `memref.get_global` and
 /// `memref.global` ops that were inserted by the transformation.
-#[mlir::op("transform.memref.alloca_to_global", format = "$alloca attr-dict `:` functional-type($alloca, $getGlobal $global)", results(get_global, global), types("alloca" = Tp::Dialect("transform.op")))]
+#[mlir::op(
+    "transform.memref.alloca_to_global",
+    format = "$alloca attr-dict `:` functional-type($alloca, $getGlobal $global)",
+    results(
+        get_global,
+        global
+    ),
+    types("alloca" = Tp::Dialect("transform.op"))
+)]
 pub struct MemRefAllocaToGlobalOp<'a> {
     #[slot(alloca_ty)]
     pub alloca: ValueId,

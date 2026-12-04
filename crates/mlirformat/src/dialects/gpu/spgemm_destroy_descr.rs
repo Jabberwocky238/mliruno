@@ -14,7 +14,11 @@ use super::*;
 /// ```mlir
 /// %token = gpu.spgemm_destroy_descr async [%dep] %desc
 /// ```
-#[mlir::op("gpu.spgemm_destroy_descr", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $desc attr-dict", results(async_token))]
+#[mlir::op(
+    "gpu.spgemm_destroy_descr",
+    format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $desc attr-dict",
+    results(async_token)
+)]
 pub struct SpGEMMDestroyDescrOp<'a> {
     #[slot(async_dependencies_ty, name = "asyncDependencies")]
     pub async_dependencies: Vec<ValueId>,

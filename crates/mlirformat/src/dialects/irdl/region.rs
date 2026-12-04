@@ -43,7 +43,25 @@ use super::*;
 /// * Region `bar` should have an empty set of arguments.
 /// * Region `baz` should have two arguments of types `i32` and `i64`.
 /// * Region `qux` should contain exactly three blocks.
-#[mlir::op("irdl.region", format = "``(`(` $entryBlockArgs $constrainedArguments^ `)`)? ``(` ` `with` `size` $numberOfBlocks^)? attr-dict", results(output), traits(HasParent = [OperationOp]), ods("numberOfBlocks" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "constrainedArguments" = C::Unit), types("entryBlockArgs" = Tp::Dialect("irdl.attribute"), "output" = Tp::Dialect("irdl.region")))]
+#[mlir::op(
+    "irdl.region",
+    format = "``(`(` $entryBlockArgs $constrainedArguments^ `)`)? ``(` ` `with` `size` $numberOfBlocks^)? attr-dict",
+    results(output),
+    traits(HasParent = [OperationOp]),
+    ods(
+        "numberOfBlocks" = C::Int {
+            width: 32,
+            sign: Sign::Signless,
+            min: None,
+            cases: None
+        },
+        "constrainedArguments" = C::Unit
+    ),
+    types(
+        "entryBlockArgs" = Tp::Dialect("irdl.attribute"),
+        "output" = Tp::Dialect("irdl.region")
+    )
+)]
 pub struct RegionOp<'a> {
     #[slot(entry_block_args_ty, name = "entryBlockArgs")]
     pub entry_block_args: Vec<ValueId>,

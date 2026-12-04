@@ -20,7 +20,28 @@ use super::*;
 /// // %1 = %v1
 /// // %2 = %v2
 /// ```
-#[mlir::op("sparse_tensor.slice.offset", format = "$slice `at` $dim attr-dict `:` type($slice)", results(offset), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("dim" = C::Index), kinds(operands = [K::Tensor], results = [K::Index]), types("slice" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))]), "offset" = Tp::Index))]
+#[mlir::op(
+    "sparse_tensor.slice.offset",
+    format = "$slice `at` $dim attr-dict `:` type($slice)",
+    results(offset),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    ods("dim" = C::Index),
+    kinds(
+        operands = [K::Tensor],
+        results = [K::Index]
+    ),
+    types(
+        "slice" = Tp::And(&[
+            Tp::RankedTensor,
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "offset" = Tp::Index
+    )
+)]
 pub struct ToSliceOffsetOp<'a> {
     #[slot(slice_ty)]
     pub slice: ValueId,

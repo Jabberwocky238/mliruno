@@ -21,7 +21,18 @@ use super::*;
 ///   llvm.return
 /// }
 /// ```
-#[mlir::op("llvm.blockaddress", format = "$block_addr attr-dict `:` qualified(type($res))", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike), effects(), types("res" = Tp::Dialect("llvm.ptr")))]
+#[mlir::op(
+    "llvm.blockaddress",
+    format = "$block_addr attr-dict `:` qualified(type($res))",
+    results(res),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        ConstantLike
+    ),
+    effects(),
+    types("res" = Tp::Dialect("llvm.ptr"))
+)]
 pub struct BlockAddressOp<'a> {
     #[attr(dialect = "llvm.blockaddress")]
     pub block_addr: Attribute<'a>,

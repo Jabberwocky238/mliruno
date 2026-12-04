@@ -37,9 +37,7 @@ fn op_files() -> Vec<PathBuf> {
 
 /// The op name of `#[mlir::op("name", ..)]` in `src`
 fn op_name(src: &str) -> Option<&str> {
-    let at = src.find("#[mlir::op(\"")? + "#[mlir::op(\"".len();
-    src[at..].split('"').next()
-}
+    let at = src.find("#[mlir::op(\"")? + "#[mlir::op(\"".len(); src[at..].split('"').next()}
 
 /// The inputs of the cases of `kind` (`accept`, `reject_verify`) in `src`
 fn inputs(src: &str, kind: &str) -> Vec<(String, String)> {

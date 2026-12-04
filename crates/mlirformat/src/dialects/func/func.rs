@@ -5,7 +5,24 @@ use super::_verify::Func as Rules;
 use crate::Attribute;
 use alloc::format;
 
-#[mlir::op("func.func", default_dialect = "func", custom, traits(AffineScope, AutomaticAllocationScope, IsIsolatedFromAbove), ods("sym_name" = C::Str, "function_type" = C::Type(Some(TypeOf::Function)), "sym_visibility" = C::Str, "no_inline" = C::Unit), types("function_type" = Tp::Function), verifier)]
+#[mlir::op(
+    "func.func",
+    default_dialect = "func",
+    custom,
+    traits(
+        AffineScope,
+        AutomaticAllocationScope,
+        IsIsolatedFromAbove
+    ),
+    ods(
+        "sym_name" = C::Str,
+        "function_type" = C::Type(Some(TypeOf::Function)),
+        "sym_visibility" = C::Str,
+        "no_inline" = C::Unit
+    ),
+    types("function_type" = Tp::Function),
+    verifier
+)]
 pub struct FuncOp<'a> {
     pub sym_name: String,
     #[attr]

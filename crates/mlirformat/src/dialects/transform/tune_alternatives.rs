@@ -16,7 +16,12 @@ use super::_verify::YIELD_COUNT;
 /// The `selected_region` argument is either an `IntegerAttr` or a param holding
 /// an `IntegerAttr`, which should provide a valid zero-based index with respect
 /// to the number of alternatives, i.e. regions.
-#[mlir::op("transform.tune.alternatives", format = "`<` $name `>` (`selected_region` `=` custom<AlternativesOpSelectedRegion>( $selected_region_attr, $selected_region_param)^)? attr-dict-with-keyword (`:` type($selected_region_param)^)? (`->` type($results)^)? $alternatives", results(results), verifier)]
+#[mlir::op(
+    "transform.tune.alternatives",
+    format = "`<` $name `>` (`selected_region` `=` custom<AlternativesOpSelectedRegion>($selected_region_attr, $selected_region_param)^)? attr-dict-with-keyword (`:` type($selected_region_param)^)? (`->` type($results)^)? $alternatives",
+    results(results),
+    verifier
+)]
 pub struct TuneAlternativesOp<'a> {
     #[slot(selected_region_param_ty)]
     pub selected_region_param: Vec<ValueId>,

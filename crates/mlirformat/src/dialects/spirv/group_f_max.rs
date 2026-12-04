@@ -22,7 +22,134 @@ use super::*;
 /// ```mlir
 /// %0 = spirv.GroupFMax <Workgroup> <Reduce> %value : f32
 /// ```
-#[mlir::op("spirv.GroupFMax", format = "$execution_scope $group_operation $x attr-dict `:` type($x)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("execution_scope" = C::DialectCases("spirv.scope", Pick::OneOf(&["Workgroup", "Subgroup"])), "group_operation" = C::DialectCases("spirv.group_operation", Pick::OneOf(&["Reduce", "InclusiveScan", "ExclusiveScan", "ClusteredReduce", "PartitionedReduceNV", "PartitionedInclusiveScanNV", "PartitionedExclusiveScanNV"]))), types("x" = Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1), Tp::FixedVector, Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])])]), "result" = Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1), Tp::FixedVector, Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])])])), matches("all of {x, result} have same type" = Same(What::Type, &["x", "result"])))]
+#[mlir::op(
+    "spirv.GroupFMax",
+    format = "$execution_scope $group_operation $x attr-dict `:` type($x)",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    ods(
+        "execution_scope" = C::DialectCases(
+            "spirv.scope",
+            Pick::OneOf(&[
+                "Workgroup",
+                "Subgroup"
+            ])
+        ),
+        "group_operation" = C::DialectCases(
+            "spirv.group_operation",
+            Pick::OneOf(&[
+                "Reduce",
+                "InclusiveScan",
+                "ExclusiveScan",
+                "ClusteredReduce",
+                "PartitionedReduceNV",
+                "PartitionedInclusiveScanNV",
+                "PartitionedExclusiveScanNV"
+            ])
+        )
+    ),
+    types(
+        "x" = Tp::Or(&[
+            Tp::Float(FloatKind::F16),
+            Tp::Float(FloatKind::F32),
+            Tp::Float(FloatKind::F64),
+            Tp::And(&[
+                Tp::Vector,
+                Tp::Rank(
+                    Cmp::Ge,
+                    1
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    1
+                ),
+                Tp::FixedVector,
+                Tp::Elem(&Tp::Or(&[
+                    Tp::Float(FloatKind::F16),
+                    Tp::Float(FloatKind::F32),
+                    Tp::Float(FloatKind::F64)
+                ])),
+                Tp::Or(&[
+                    Tp::NumElements(
+                        Cmp::Eq,
+                        2
+                    ),
+                    Tp::NumElements(
+                        Cmp::Eq,
+                        3
+                    ),
+                    Tp::NumElements(
+                        Cmp::Eq,
+                        4
+                    ),
+                    Tp::NumElements(
+                        Cmp::Eq,
+                        8
+                    ),
+                    Tp::NumElements(
+                        Cmp::Eq,
+                        16
+                    )
+                ])
+            ])
+        ]),
+        "result" = Tp::Or(&[
+            Tp::Float(FloatKind::F16),
+            Tp::Float(FloatKind::F32),
+            Tp::Float(FloatKind::F64),
+            Tp::And(&[
+                Tp::Vector,
+                Tp::Rank(
+                    Cmp::Ge,
+                    1
+                ),
+                Tp::Rank(
+                    Cmp::Eq,
+                    1
+                ),
+                Tp::FixedVector,
+                Tp::Elem(&Tp::Or(&[
+                    Tp::Float(FloatKind::F16),
+                    Tp::Float(FloatKind::F32),
+                    Tp::Float(FloatKind::F64)
+                ])),
+                Tp::Or(&[
+                    Tp::NumElements(
+                        Cmp::Eq,
+                        2
+                    ),
+                    Tp::NumElements(
+                        Cmp::Eq,
+                        3
+                    ),
+                    Tp::NumElements(
+                        Cmp::Eq,
+                        4
+                    ),
+                    Tp::NumElements(
+                        Cmp::Eq,
+                        8
+                    ),
+                    Tp::NumElements(
+                        Cmp::Eq,
+                        16
+                    )
+                ])
+            ])
+        ])
+    ),
+    matches("all of {x, result} have same type" = Same(
+        What::Type,
+        &[
+            "x",
+            "result"
+        ]
+    ))
+)]
 pub struct GroupFMaxOp<'a> {
     #[slot(result)]
     pub x: ValueId,

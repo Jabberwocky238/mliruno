@@ -12,7 +12,10 @@ use super::*;
 /// // Synchronize threads within a workgroup.
 /// rocdl.s.barrier
 /// ```
-#[mlir::op("rocdl.s.barrier", format = "attr-dict")]
+#[mlir::op(
+    "rocdl.s.barrier",
+    format = "attr-dict"
+)]
 pub struct SBarrierOp<'a> {
 }
 

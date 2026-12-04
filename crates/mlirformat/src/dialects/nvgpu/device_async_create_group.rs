@@ -19,7 +19,15 @@ use super::*;
 /// ```mlir
 ///   %0 = nvgpu.device_async_create_group
 /// ```
-#[mlir::op("nvgpu.device_async_create_group", format = "$inputTokens attr-dict", results(async_token), types("inputTokens" = Tp::Dialect("nvgpu.device.async.token"), "asyncToken" = Tp::Dialect("nvgpu.device.async.token")))]
+#[mlir::op(
+    "nvgpu.device_async_create_group",
+    format = "$inputTokens attr-dict",
+    results(async_token),
+    types(
+        "inputTokens" = Tp::Dialect("nvgpu.device.async.token"),
+        "asyncToken" = Tp::Dialect("nvgpu.device.async.token")
+    )
+)]
 pub struct DeviceAsyncCreateGroupOp<'a> {
     #[slot(input_tokens_ty, name = "inputTokens")]
     pub input_tokens: Vec<ValueId>,

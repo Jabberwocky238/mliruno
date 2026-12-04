@@ -22,7 +22,43 @@ use super::*;
 /// acc.reduction_combine %private into %shared <add> : memref<i32>
 ///     {acc.par_dims = #acc<par_dims[thread_x]>}
 /// ```
-#[mlir::op("acc.reduction_accumulate", format = "$value `to` $memref $reductionOperator `:` type($value) `->` type($memref) attr-dict", effects(read(operand = 1), write(operand = 1)), ods("reductionOperator" = C::DialectCases("acc.reduction_operator", Pick::OneOf(&["none", "add", "mul", "max", "min", "iand", "ior", "xor", "eqv", "neqv", "land", "lor", "maximumf", "minimumf", "maxnumf", "minnumf"]))), types("value" = Tp::Or(&[Tp::Int(None, None), Tp::AnyFloat, Tp::Complex])))]
+#[mlir::op(
+    "acc.reduction_accumulate",
+    format = "$value `to` $memref $reductionOperator `:` type($value) `->` type($memref) attr-dict",
+    effects(
+        read(operand = 1),
+        write(operand = 1)
+    ),
+    ods("reductionOperator" = C::DialectCases(
+        "acc.reduction_operator",
+        Pick::OneOf(&[
+            "none",
+            "add",
+            "mul",
+            "max",
+            "min",
+            "iand",
+            "ior",
+            "xor",
+            "eqv",
+            "neqv",
+            "land",
+            "lor",
+            "maximumf",
+            "minimumf",
+            "maxnumf",
+            "minnumf"
+        ])
+    )),
+    types("value" = Tp::Or(&[
+        Tp::Int(
+            None,
+            None
+        ),
+        Tp::AnyFloat,
+        Tp::Complex
+    ]))
+)]
 pub struct ReductionAccumulateOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,

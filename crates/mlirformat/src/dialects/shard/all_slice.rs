@@ -41,7 +41,52 @@ use super::*;
 ///                  | 11 12 | 15 16 |
 ///                  +-------+-------+
 /// ```
-#[mlir::op("shard.all_slice", asm_name = "all_slice", format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? `slice_axis` `=` $slice_axis attr-dict `:` type($input) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultElementType, SameOperandsAndResultRank), effects(), ods("grid" = C::FlatSymbolRef, "grid_axes" = C::DenseArray { elem: Elem::Int(16), order: None, min: None }, "slice_axis" = C::Index), kinds(operands = [K::Tensor], results = [K::Tensor]), types("input" = Tp::And(&[Tp::Tensor, Tp::HasRank, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Not(&Tp::Token))]), "result" = Tp::And(&[Tp::Tensor, Tp::HasRank, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Not(&Tp::Token))])))]
+#[mlir::op(
+    "shard.all_slice",
+    asm_name = "all_slice",
+    format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? `slice_axis` `=` $slice_axis attr-dict `:` type($input) `->` type($result)",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable,
+        SameOperandsAndResultElementType,
+        SameOperandsAndResultRank
+    ),
+    effects(),
+    ods(
+        "grid" = C::FlatSymbolRef,
+        "grid_axes" = C::DenseArray {
+            elem: Elem::Int(16),
+            order: None,
+            min: None
+        },
+        "slice_axis" = C::Index
+    ),
+    kinds(
+        operands = [K::Tensor],
+        results = [K::Tensor]
+    ),
+    types(
+        "input" = Tp::And(&[
+            Tp::Tensor,
+            Tp::HasRank,
+            Tp::Rank(
+                Cmp::Ge,
+                1
+            ),
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ]),
+        "result" = Tp::And(&[
+            Tp::Tensor,
+            Tp::HasRank,
+            Tp::Rank(
+                Cmp::Ge,
+                1
+            ),
+            Tp::Elem(&Tp::Not(&Tp::Token))
+        ])
+    )
+)]
 pub struct AllSliceOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

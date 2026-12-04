@@ -7,7 +7,11 @@ use super::*;
 /// The load op must reside within the `scf.for` loop. Number of prefetch steps
 /// is set by the `nb_prefetch` argument (default value is 1). Returns a handle
 /// to the created `xegpu.create_nd_desc` op.
-#[mlir::op("transform.xegpu.insert_prefetch", format = "$target `nb_prefetch` `=` ($dynamic_nb_prefetch^):($static_nb_prefetch)? attr-dict `:` functional-type($target $dynamic_nb_prefetch, $desc_op)", results(desc_op))]
+#[mlir::op(
+    "transform.xegpu.insert_prefetch",
+    format = "$target `nb_prefetch` `=` ($dynamic_nb_prefetch^):($static_nb_prefetch)? attr-dict `:` functional-type($target $dynamic_nb_prefetch, $desc_op)",
+    results(desc_op)
+)]
 pub struct InsertPrefetchOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

@@ -23,7 +23,94 @@ use alloc::format;
 /// indices are out of range.
 ///
 /// Generic form only (directive `operands`).
-#[mlir::op("tosa.row_gather_block_scaled", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects(), ods("block_size" = C::DialectCases("tosa.block_size", Pick::OneOf(&["BLOCK_SIZE_1", "BLOCK_SIZE_32"]))), types("values" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 3)])]), "indices" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 2), Tp::Elem(&Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))]))])]), "row_count" = Tp::Or(&[Tp::And(&[Tp::UnrankedTensor, Tp::Elem(&Tp::Int(Some(32), Some(Sign::Signless)))]), Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::DimsOne, Tp::Elem(&Tp::Int(Some(32), Some(Sign::Signless)))])]), "output" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 3)])])), verifier)]
+#[mlir::op(
+    "tosa.row_gather_block_scaled",
+    results(output),
+    traits(
+        TosaOp,
+        TosaResolvableShapeOperands
+    ),
+    effects(),
+    ods("block_size" = C::DialectCases(
+        "tosa.block_size",
+        Pick::OneOf(&[
+            "BLOCK_SIZE_1",
+            "BLOCK_SIZE_32"
+        ])
+    )),
+    types(
+        "values" = Tp::Or(&[
+            Tp::UnrankedTensor,
+            Tp::And(&[
+                Tp::RankedTensor,
+                Tp::DimsNonZero,
+                Tp::HasRank,
+                Tp::Rank(
+                    Cmp::Eq,
+                    3
+                )
+            ])
+        ]),
+        "indices" = Tp::Or(&[
+            Tp::UnrankedTensor,
+            Tp::And(&[
+                Tp::RankedTensor,
+                Tp::DimsNonZero,
+                Tp::HasRank,
+                Tp::Rank(
+                    Cmp::Eq,
+                    2
+                ),
+                Tp::Elem(&Tp::Or(&[
+                    Tp::Int(
+                        Some(32),
+                        Some(Sign::Signless)
+                    ),
+                    Tp::Int(
+                        Some(64),
+                        Some(Sign::Signless)
+                    )
+                ]))
+            ])
+        ]),
+        "row_count" = Tp::Or(&[
+            Tp::And(&[
+                Tp::UnrankedTensor,
+                Tp::Elem(&Tp::Int(
+                    Some(32),
+                    Some(Sign::Signless)
+                ))
+            ]),
+            Tp::And(&[
+                Tp::RankedTensor,
+                Tp::DimsNonZero,
+                Tp::HasRank,
+                Tp::Rank(
+                    Cmp::Eq,
+                    1
+                ),
+                Tp::DimsOne,
+                Tp::Elem(&Tp::Int(
+                    Some(32),
+                    Some(Sign::Signless)
+                ))
+            ])
+        ]),
+        "output" = Tp::Or(&[
+            Tp::UnrankedTensor,
+            Tp::And(&[
+                Tp::RankedTensor,
+                Tp::DimsNonZero,
+                Tp::HasRank,
+                Tp::Rank(
+                    Cmp::Eq,
+                    3
+                )
+            ])
+        ])
+    ),
+    verifier
+)]
 pub struct RowGatherBlockScaledOp<'a> {
     #[slot(values_ty)]
     pub values: Vec<ValueId>,

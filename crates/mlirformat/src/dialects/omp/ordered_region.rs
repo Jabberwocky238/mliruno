@@ -10,7 +10,11 @@ use super::*;
 /// The `par_level_simd` attribute corresponds to the simd clause specified. If
 /// it is not present, it behaves as if the threads clause is specified or no
 /// clause is specified.
-#[mlir::op("omp.ordered.region", format = "oilist( `par_level_simd` $par_level_simd ) $region attr-dict", ods("par_level_simd" = C::Unit))]
+#[mlir::op(
+    "omp.ordered.region",
+    format = "oilist(`par_level_simd` $par_level_simd) $region attr-dict",
+    ods("par_level_simd" = C::Unit)
+)]
 pub struct OrderedRegionOp<'a> {
     pub par_level_simd: bool,
     pub region: RegionId,

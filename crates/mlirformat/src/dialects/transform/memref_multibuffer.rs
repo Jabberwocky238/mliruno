@@ -16,7 +16,12 @@ use super::*;
 ///
 /// This operation returns the new allocation if multi-buffering
 /// succeeds, and failure otherwise.
-#[mlir::op("transform.memref.multibuffer", format = "$target attr-dict `:` functional-type($target, $transformed)", results(transformed), types("target" = Tp::Dialect("transform.op")))]
+#[mlir::op(
+    "transform.memref.multibuffer",
+    format = "$target attr-dict `:` functional-type($target, $transformed)",
+    results(transformed),
+    types("target" = Tp::Dialect("transform.op"))
+)]
 pub struct MemRefMultiBufferOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

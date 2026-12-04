@@ -19,7 +19,11 @@ use super::*;
 /// associated with the generated `scf.for` loops.
 /// Produces a silenceable failure if another number of resulting handles is
 /// requested.
-#[mlir::op("transform.loop.parallel_for_to_nested_fors", format = "$target attr-dict `:` functional-type($target, $transformed)", results(transformed))]
+#[mlir::op(
+    "transform.loop.parallel_for_to_nested_fors",
+    format = "$target attr-dict `:` functional-type($target, $transformed)",
+    results(transformed)
+)]
 pub struct ParallelForToNestedForOps<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

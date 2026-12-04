@@ -53,7 +53,18 @@ use super::*;
 /// acc.parallel private(@privatization_memref -> %a : memref<10x20xf32>) {
 /// }
 /// ```
-#[mlir::op("acc.private.recipe", format = "$sym_name `:` $type attr-dict-with-keyword `init` $initRegion (`destroy` $destroyRegion^)?", traits(AutomaticAllocationScope, IsIsolatedFromAbove), ods("sym_name" = C::Str, "type" = C::Type(None)))]
+#[mlir::op(
+    "acc.private.recipe",
+    format = "$sym_name `:` $type attr-dict-with-keyword `init` $initRegion (`destroy` $destroyRegion^)?",
+    traits(
+        AutomaticAllocationScope,
+        IsIsolatedFromAbove
+    ),
+    ods(
+        "sym_name" = C::Str,
+        "type" = C::Type(None)
+    )
+)]
 pub struct PrivateRecipeOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,

@@ -21,7 +21,11 @@ use super::*;
 /// float* v8 = v3 - v4;
 /// ptrdiff_t v9 = v5 - v6;
 /// ```
-#[mlir::op("emitc.sub", format = "$lhs `,` $rhs attr-dict `:` functional-type($lhs $rhs, $result)", results(result))]
+#[mlir::op(
+    "emitc.sub",
+    format = "$lhs `,` $rhs attr-dict `:` functional-type($lhs $rhs, $result)",
+    results(result)
+)]
 pub struct SubOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,

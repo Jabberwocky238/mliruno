@@ -19,7 +19,10 @@ use super::*;
 ///   pointers to the MemRef element types.
 /// - `data-layout`: String description (LLVM format) of the data layout that is
 ///   expected on the produced module.
-#[mlir::op("transform.apply_conversion_patterns.memref.memref_to_llvm_type_converter", format = "attr-dict")]
+#[mlir::op(
+    "transform.apply_conversion_patterns.memref.memref_to_llvm_type_converter",
+    format = "attr-dict"
+)]
 pub struct MemrefToLLVMTypeConverterOp<'a> {
     #[attr(default = "false", optional)]
     pub use_aligned_alloc: Option<Attribute<'a>>,

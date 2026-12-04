@@ -13,7 +13,11 @@ use super::*;
 /// completed.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#parallel-synchronization-and-communication-instructions-griddepcontrol)
-#[mlir::op("nvvm.griddepcontrol", format = "$kind attr-dict", ods("kind" = C::Dialect("nvvm.grid_dep_action")))]
+#[mlir::op(
+    "nvvm.griddepcontrol",
+    format = "$kind attr-dict",
+    ods("kind" = C::Dialect("nvvm.grid_dep_action"))
+)]
 pub struct GriddepcontrolOp<'a> {
     #[attr(dialect = "nvvm<grid_dep_action")]
     pub kind: Attribute<'a>,

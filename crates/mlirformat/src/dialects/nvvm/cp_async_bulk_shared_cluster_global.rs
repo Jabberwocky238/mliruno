@@ -17,7 +17,43 @@ use super::*;
 /// eviction policy that may be used during the memory access.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#data-movement-and-conversion-instructions-cp-async-bulk)
-#[mlir::op("nvvm.cp.async.bulk.shared.cluster.global", format = "$dstMem `,` $srcMem `,` $mbar `,` $size (`multicast_mask` `=` $multicastMask^)? (`l2_cache_hint` `=` $l2CacheHint^)? attr-dict `:` type($dstMem) `,` type($srcMem)", traits(AttrSizedOperandSegments), types("dstMem" = Tp::Or(&[Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(3)]), Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(7)])]), "srcMem" = Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(1)]), "mbar" = Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(3)]), "size" = Tp::Int(Some(32), Some(Sign::Signless)), "multicastMask" = Tp::Int(Some(16), Some(Sign::Signless)), "l2CacheHint" = Tp::Int(Some(64), Some(Sign::Signless))))]
+#[mlir::op(
+    "nvvm.cp.async.bulk.shared.cluster.global",
+    format = "$dstMem `,` $srcMem `,` $mbar `,` $size (`multicast_mask` `=` $multicastMask^)? (`l2_cache_hint` `=` $l2CacheHint^)? attr-dict `:` type($dstMem) `,` type($srcMem)",
+    traits(AttrSizedOperandSegments),
+    types(
+        "dstMem" = Tp::Or(&[
+            Tp::And(&[
+                Tp::Dialect("llvm.ptr"),
+                Tp::AddressSpace(3)
+            ]),
+            Tp::And(&[
+                Tp::Dialect("llvm.ptr"),
+                Tp::AddressSpace(7)
+            ])
+        ]),
+        "srcMem" = Tp::And(&[
+            Tp::Dialect("llvm.ptr"),
+            Tp::AddressSpace(1)
+        ]),
+        "mbar" = Tp::And(&[
+            Tp::Dialect("llvm.ptr"),
+            Tp::AddressSpace(3)
+        ]),
+        "size" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        ),
+        "multicastMask" = Tp::Int(
+            Some(16),
+            Some(Sign::Signless)
+        ),
+        "l2CacheHint" = Tp::Int(
+            Some(64),
+            Some(Sign::Signless)
+        )
+    )
+)]
 pub struct CpAsyncBulkGlobalToSharedClusterOp<'a> {
     #[slot(dst_mem_ty, name = "dstMem")]
     pub dst_mem: ValueId,

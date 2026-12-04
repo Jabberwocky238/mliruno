@@ -11,7 +11,20 @@ use super::*;
 /// ```mlir
 /// %type = pdl_interp.get_attribute_type of %attr
 /// ```
-#[mlir::op("pdl_interp.get_attribute_type", format = "`of` $value attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("value" = Tp::Dialect("pdl.attribute"), "result" = Tp::Dialect("pdl.type")))]
+#[mlir::op(
+    "pdl_interp.get_attribute_type",
+    format = "`of` $value attr-dict",
+    results(result),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    types(
+        "value" = Tp::Dialect("pdl.attribute"),
+        "result" = Tp::Dialect("pdl.type")
+    )
+)]
 pub struct GetAttributeTypeOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,

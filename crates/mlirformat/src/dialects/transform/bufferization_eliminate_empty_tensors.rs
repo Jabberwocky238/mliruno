@@ -43,7 +43,10 @@ use super::*;
 ///
 /// This transform reads the target handle and modifies the payload. It does
 /// not produce any handle.
-#[mlir::op("transform.bufferization.eliminate_empty_tensors", format = "$target attr-dict `:` type($target)")]
+#[mlir::op(
+    "transform.bufferization.eliminate_empty_tensors",
+    format = "$target attr-dict `:` type($target)"
+)]
 pub struct EliminateEmptyTensorsOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

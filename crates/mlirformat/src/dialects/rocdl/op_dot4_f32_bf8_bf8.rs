@@ -12,7 +12,28 @@ use super::*;
 /// ```mlir
 /// %r = rocdl.dot4.f32.bf8.bf8 %a, %b, %c : (i32, i32, f32) -> f32
 /// ```
-#[mlir::op("rocdl.dot4.f32.bf8.bf8", format = "$a `,` $b `,` $c attr-dict `:` functional-type($a $b $c, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("a" = Tp::Int(Some(32), Some(Sign::Signless)), "b" = Tp::Int(Some(32), Some(Sign::Signless)), "c" = Tp::Float(FloatKind::F32), "res" = Tp::Float(FloatKind::F32)))]
+#[mlir::op(
+    "rocdl.dot4.f32.bf8.bf8",
+    format = "$a `,` $b `,` $c attr-dict `:` functional-type($a $b $c, $res)",
+    results(res),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    types(
+        "a" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        ),
+        "b" = Tp::Int(
+            Some(32),
+            Some(Sign::Signless)
+        ),
+        "c" = Tp::Float(FloatKind::F32),
+        "res" = Tp::Float(FloatKind::F32)
+    )
+)]
 pub struct dot4_f32_bf8_bf8<'a> {
     #[slot(a_ty)]
     pub a: ValueId,

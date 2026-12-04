@@ -11,7 +11,12 @@ use super::*;
 /// In switched-resume lowering coroutine can be already in resumed state when
 /// suspend operation is called, in this case control will be transferred to the
 /// `resume` successor skipping the `suspend` successor.
-#[mlir::op("async.coro.suspend", format = "$state `,` $suspendDest `,` $resumeDest `,` $cleanupDest attr-dict", traits(IsTerminator), types("state" = Tp::Dialect("async.coro.state")))]
+#[mlir::op(
+    "async.coro.suspend",
+    format = "$state `,` $suspendDest `,` $resumeDest `,` $cleanupDest attr-dict",
+    traits(IsTerminator),
+    types("state" = Tp::Dialect("async.coro.state"))
+)]
 pub struct CoroSuspendOp<'a> {
     #[slot(state_ty)]
     pub state: ValueId,

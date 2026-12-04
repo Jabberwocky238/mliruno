@@ -19,7 +19,12 @@ use super::*;
 ///
 /// In SMT-LIB, this is frequently written as
 /// `((as const (Array Int Bool)) value)`.
-#[mlir::op("smt.array.broadcast", format = "$value attr-dict `:` qualified(type($result))", results(result), types("result" = Tp::Dialect("smt.array")))]
+#[mlir::op(
+    "smt.array.broadcast",
+    format = "$value attr-dict `:` qualified(type($result))",
+    results(result),
+    types("result" = Tp::Dialect("smt.array"))
+)]
 pub struct ArrayBroadcastOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,

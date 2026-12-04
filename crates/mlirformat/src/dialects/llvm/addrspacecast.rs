@@ -1,7 +1,26 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
 
-#[mlir::op("llvm.addrspacecast", format = "$arg attr-dict `:` type($arg) `to` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("arg" = Tp::Or(&[Tp::Dialect("llvm.ptr"), Tp::Elem(&Tp::Dialect("llvm.ptr"))]), "res" = Tp::Or(&[Tp::Dialect("llvm.ptr"), Tp::Elem(&Tp::Dialect("llvm.ptr"))])))]
+#[mlir::op(
+    "llvm.addrspacecast",
+    format = "$arg attr-dict `:` type($arg) `to` type($res)",
+    results(res),
+    traits(
+        AlwaysSpeculatableImplTrait,
+        ConditionallySpeculatable
+    ),
+    effects(),
+    types(
+        "arg" = Tp::Or(&[
+            Tp::Dialect("llvm.ptr"),
+            Tp::Elem(&Tp::Dialect("llvm.ptr"))
+        ]),
+        "res" = Tp::Or(&[
+            Tp::Dialect("llvm.ptr"),
+            Tp::Elem(&Tp::Dialect("llvm.ptr"))
+        ])
+    )
+)]
 pub struct AddrSpaceCastOp<'a> {
     #[slot(arg_ty)]
     pub arg: ValueId,
