@@ -26,7 +26,7 @@ use super::*;
 /// ```
 ///
 /// This operation is only available on gfx1250+.
-#[mlir::op("amdgpu.ds_barrier_init", format = "$base `[` $indices `]` `,` $participants attr-dict `:` type($base) `,` type($participants)", effects(read(operand = 0), write(operand = 0)))]
+#[mlir::op("amdgpu.ds_barrier_init", format = "$base `[` $indices `]` `,` $participants attr-dict `:` type($base) `,` type($participants)", effects(read(operand = 0), write(operand = 0)), types("indices" = Tp::Index, "participants" = Tp::Int(Some(32), Some(Sign::Signless))))]
 pub struct DsBarrierInitOp<'a> {
     #[slot(base_ty)]
     pub base: ValueId,

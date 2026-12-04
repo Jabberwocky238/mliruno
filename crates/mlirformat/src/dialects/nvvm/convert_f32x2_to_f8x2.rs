@@ -16,7 +16,7 @@ use super::*;
 /// the cvt instruction.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#data-movement-and-conversion-instructions-cvt)
-#[mlir::op("nvvm.convert.f32x2.to.f8x2", format = "$a `,` $b attr-dict `:` type($dst) `(` $dstTy `)`", results(dst), ods("rnd" = C::DialectCases("nvvm.fp_rnd_mode", Pick::OneOf(&["none", "rn", "rm", "rp", "rz", "rna", "rs"])), "sat" = C::DialectCases("nvvm.sat_mode", Pick::OneOf(&["none", "satfinite", "sat"])), "relu" = C::Bool, "dstTy" = C::Type(None)), kinds(operands = [K::Float, K::Float]))]
+#[mlir::op("nvvm.convert.f32x2.to.f8x2", format = "$a `,` $b attr-dict `:` type($dst) `(` $dstTy `)`", results(dst), ods("rnd" = C::DialectCases("nvvm.fp_rnd_mode", Pick::OneOf(&["none", "rn", "rm", "rp", "rz", "rna", "rs"])), "sat" = C::DialectCases("nvvm.sat_mode", Pick::OneOf(&["none", "satfinite", "sat"])), "relu" = C::Bool, "dstTy" = C::Type(None)), kinds(operands = [K::Float, K::Float]), types("a" = Tp::Float(FloatKind::F32), "b" = Tp::Float(FloatKind::F32), "dst" = Tp::Or(&[Tp::Int(Some(16), Some(Sign::Signless)), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Int(Some(8), Some(Sign::Signless))), Tp::NumElements(Cmp::Eq, 2)])])))]
 pub struct ConvertF32x2ToF8x2Op<'a> {
     #[slot(a_ty)]
     pub a: ValueId,

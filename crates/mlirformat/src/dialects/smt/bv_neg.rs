@@ -9,7 +9,7 @@ use super::*;
 /// and the [QF_BV logic](https://smtlib.cs.uiowa.edu/Logics/QF_BV.smt2)
 /// describing closed quantifier-free formulas over the theory of fixed-size
 /// bit-vectors.
-#[mlir::op("smt.bv.neg", format = "$input attr-dict `:` qualified(type($result))", results(result))]
+#[mlir::op("smt.bv.neg", format = "$input attr-dict `:` qualified(type($result))", results(result), types("input" = Tp::Dialect("smt.bv"), "result" = Tp::Dialect("smt.bv")))]
 pub struct BVNegOp<'a> {
     #[slot(result)]
     pub input: ValueId,

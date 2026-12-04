@@ -11,7 +11,7 @@ use super::*;
 /// // Sets `%b`, to the value of `%c` and returns it in %a
 ///  %a = wasmssa.local_tee %b :  ref to i32 to %c : i32
 /// ```
-#[mlir::op("wasmssa.local_tee", format = "$localVar `:` type($localVar) `to` $value `:` type($value) attr-dict", results(result))]
+#[mlir::op("wasmssa.local_tee", format = "$localVar `:` type($localVar) `to` $value `:` type($value) attr-dict", results(result), types("localVar" = Tp::Dialect("wasmssa.local"), "value" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless)), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64), Tp::Int(Some(128), Some(Sign::Signless)), Tp::Dialect("wasmssa.funcref"), Tp::Dialect("wasmssa.externref")]), "result" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless)), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64), Tp::Int(Some(128), Some(Sign::Signless)), Tp::Dialect("wasmssa.funcref"), Tp::Dialect("wasmssa.externref")])))]
 pub struct LocalTeeOp<'a> {
     #[slot(local_var_ty, name = "localVar")]
     pub local_var: ValueId,

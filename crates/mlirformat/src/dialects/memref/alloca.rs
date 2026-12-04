@@ -36,7 +36,7 @@ use super::*;
 /// specified, guarantees alignment at least to that boundary. If not specified,
 /// an alignment on any convenient boundary compatible with the type will be
 /// chosen.
-#[mlir::op("memref.alloca", asm_name = "alloca", format = "`(`$dynamicSizes`)` (`` `[` $symbolOperands^ `]`)? attr-dict `:` type($memref)", results(memref), traits(AttrSizedOperandSegments), effects(alloc(result = 0, resource = "AutomaticAllocationScopeResource")))]
+#[mlir::op("memref.alloca", asm_name = "alloca", format = "`(`$dynamicSizes`)` (`` `[` $symbolOperands^ `]`)? attr-dict `:` type($memref)", results(memref), traits(AttrSizedOperandSegments), effects(alloc(result = 0, resource = "AutomaticAllocationScopeResource")), types("dynamicSizes" = Tp::Index, "symbolOperands" = Tp::Index))]
 pub struct AllocaOp<'a> {
     #[slot(dynamic_sizes_ty, name = "dynamicSizes")]
     pub dynamic_sizes: Vec<ValueId>,

@@ -17,7 +17,7 @@ use super::*;
 ///
 /// `split_axes` specifies for each tensor axis along which grid axes its halo
 /// data is updated.
-#[mlir::op("shard.update_halo", format = "$destination `on` $grid `split_axes` `=` $split_axes (`halo_sizes` `=` custom<DynamicIndexList>($halo_sizes, $static_halo_sizes)^)? attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("grid" = C::FlatSymbolRef, "static_halo_sizes" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }))]
+#[mlir::op("shard.update_halo", format = "$destination `on` $grid `split_axes` `=` $split_axes (`halo_sizes` `=` custom<DynamicIndexList>($halo_sizes, $static_halo_sizes)^)? attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("grid" = C::FlatSymbolRef, "static_halo_sizes" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }), types("destination" = Tp::Or(&[Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token)), Tp::HasRank, Tp::Rank(Cmp::Ge, 1)]), Tp::And(&[Tp::Tensor, Tp::HasRank, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Not(&Tp::Token))])]), "halo_sizes" = Tp::Int(Some(64), Some(Sign::Signless)), "result" = Tp::Or(&[Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token)), Tp::HasRank, Tp::Rank(Cmp::Ge, 1)]), Tp::And(&[Tp::Tensor, Tp::HasRank, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Not(&Tp::Token))])])))]
 pub struct UpdateHaloOp<'a> {
     #[slot(result)]
     pub destination: ValueId,

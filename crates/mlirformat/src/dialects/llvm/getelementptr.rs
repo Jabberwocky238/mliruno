@@ -31,7 +31,7 @@ use super::*;
 /// ```
 ///
 /// Generic form only (directive `custom<GEPIndices>`).
-#[mlir::op("llvm.getelementptr", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("rawConstantIndices" = C::DenseArray { elem: Elem::Int(32), order: None, min: None }, "elem_type" = C::Type(None)))]
+#[mlir::op("llvm.getelementptr", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("rawConstantIndices" = C::DenseArray { elem: Elem::Int(32), order: None, min: None }, "elem_type" = C::Type(None)), types("base" = Tp::Or(&[Tp::Dialect("llvm.ptr"), Tp::Elem(&Tp::Dialect("llvm.ptr"))]), "dynamicIndices" = Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::Elem(&Tp::Int(None, Some(Sign::Signless)))]), "res" = Tp::Or(&[Tp::Dialect("llvm.ptr"), Tp::Elem(&Tp::Dialect("llvm.ptr"))])))]
 pub struct GEPOp<'a> {
     #[slot(base_ty)]
     pub base: ValueId,

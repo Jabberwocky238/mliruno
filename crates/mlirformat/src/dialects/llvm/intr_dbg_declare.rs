@@ -2,7 +2,7 @@
 use super::*;
 
 /// `llvm.intr.dbg.declare`: Describes how the address relates to a source language variable.
-#[mlir::op("llvm.intr.dbg.declare", format = "qualified($varInfo) (qualified($locationExpr)^)? `=` $addr `:` qualified(type($addr)) attr-dict")]
+#[mlir::op("llvm.intr.dbg.declare", format = "qualified($varInfo) (qualified($locationExpr)^)? `=` $addr `:` qualified(type($addr)) attr-dict", types("addr" = Tp::Dialect("llvm.ptr")))]
 pub struct DbgDeclareOp<'a> {
     #[slot(addr_ty)]
     pub addr: ValueId,

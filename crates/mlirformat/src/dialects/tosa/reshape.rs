@@ -6,7 +6,7 @@ use super::*;
 /// Returns a tensor with the same type/values as the input, with a new shape
 /// specified by the shape argument. Reshape may operate on tensors of any rank.
 /// No data conversion happens during a reshape operation.
-#[mlir::op("tosa.reshape", format = "$input1 `,` $shape attr-dict `:` functional-type($input1 $shape, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands), effects(), kinds(operands = [K::Tensor, K::Any], results = [K::Tensor]))]
+#[mlir::op("tosa.reshape", format = "$input1 `,` $shape attr-dict `:` functional-type($input1 $shape, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands), effects(), kinds(operands = [K::Tensor, K::Any], results = [K::Tensor]), types("input1" = Tp::And(&[Tp::Tensor, Tp::Or(&[Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero]), Tp::UnrankedTensor])]), "shape" = Tp::Dialect("tosa.shape"), "output" = Tp::And(&[Tp::Tensor, Tp::Or(&[Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero]), Tp::UnrankedTensor])])))]
 pub struct ReshapeOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,

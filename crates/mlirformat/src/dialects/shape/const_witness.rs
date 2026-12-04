@@ -14,7 +14,7 @@ use super::*;
 /// %w1 = shape.const_witness true
 /// %w2 = shape.assuming_all(%w0, %w2) // Can be folded to "const_witness true"
 /// ```
-#[mlir::op("shape.const_witness", format = "$passing attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike), effects(), ods("passing" = C::Bool))]
+#[mlir::op("shape.const_witness", format = "$passing attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike), effects(), ods("passing" = C::Bool), types("result" = Tp::Dialect("shape.witness")))]
 pub struct ConstWitnessOp<'a> {
     pub passing: Attribute<'a>,
     #[dtype(is = "!shape.witness")]

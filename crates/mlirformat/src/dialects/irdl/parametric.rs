@@ -26,7 +26,7 @@ use super::*;
 ///
 /// The above program defines an operation `norm` inside the dialect `cmath` that
 /// for any `T` takes a `cmath.complex` with parameter `T` and returns a `T`.
-#[mlir::op("irdl.parametric", format = "$base_type `<` $args `>` ` ` attr-dict", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasParent = [TypeOp, AttributeOp, OperationOp]), effects(), ods("base_type" = C::SymbolRef))]
+#[mlir::op("irdl.parametric", format = "$base_type `<` $args `>` ` ` attr-dict", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasParent = [TypeOp, AttributeOp, OperationOp]), effects(), ods("base_type" = C::SymbolRef), types("args" = Tp::Dialect("irdl.attribute"), "output" = Tp::Dialect("irdl.attribute")))]
 pub struct ParametricOp<'a> {
     #[slot(args_ty)]
     pub args: Vec<ValueId>,

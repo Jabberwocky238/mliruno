@@ -40,7 +40,7 @@ use super::*;
 ///
 /// The `shape` holds runtime shape operands for dynamic arrays. Each operand is
 /// an integer value representing the extent of a specific dimension.
-#[mlir::op("omp.target_allocmem", format = "$device `:` type($device) `,` custom<HeapAllocClause>($in_type, $typeparams, type($typeparams), $shape, type($shape)) attr-dict", results(result), traits(AttrSizedOperandSegments), effects(alloc(op)), ods("in_type" = C::Type(None), "uniq_name" = C::Str, "bindc_name" = C::Str), kinds(results = [K::Integer]))]
+#[mlir::op("omp.target_allocmem", format = "$device `:` type($device) `,` custom<HeapAllocClause>($in_type, $typeparams, type($typeparams), $shape, type($shape)) attr-dict", results(result), traits(AttrSizedOperandSegments), effects(alloc(op)), ods("in_type" = C::Type(None), "uniq_name" = C::Str, "bindc_name" = C::Str), kinds(results = [K::Integer]), types("typeparams" = Tp::Or(&[Tp::Int(None, None), Tp::Index]), "shape" = Tp::Or(&[Tp::Int(None, None), Tp::Index])))]
 pub struct TargetAllocMemOp<'a> {
     #[slot(device_ty)]
     pub device: ValueId,

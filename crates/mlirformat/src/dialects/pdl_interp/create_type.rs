@@ -11,7 +11,7 @@ use super::*;
 /// ```mlir
 /// pdl_interp.create_type i64
 /// ```
-#[mlir::op("pdl_interp.create_type", format = "$value attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("value" = C::Type(None)))]
+#[mlir::op("pdl_interp.create_type", format = "$value attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("value" = C::Type(None)), types("result" = Tp::Dialect("pdl.type")))]
 pub struct CreateTypeOp<'a> {
     pub value: Attribute<'a>,
     #[dtype(is = "!pdl.type")]

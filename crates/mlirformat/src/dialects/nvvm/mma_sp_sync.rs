@@ -44,7 +44,7 @@ use super::*;
 /// ```
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("nvvm.mma.sp.sync", results(res), traits(AttrSizedOperandSegments), ods("intOverflowBehavior" = C::DialectCases("nvvm.mma_int_overflow", Pick::OneOf(&["satfinite", "wrapped"])), "multiplicandAPtxType" = C::DialectCases("nvvm.mma_type", Pick::OneOf(&["f16", "f32", "tf32", "bf16", "s8", "u8", "s32", "s4", "u4", "b1", "f64", "e4m3", "e5m2", "e3m2", "e2m3", "e2m1"])), "multiplicandBPtxType" = C::DialectCases("nvvm.mma_type", Pick::OneOf(&["f16", "f32", "tf32", "bf16", "s8", "u8", "s32", "s4", "u4", "b1", "f64", "e4m3", "e5m2", "e3m2", "e2m3", "e2m1"])), "orderedMetadata" = C::Unit, "kind" = C::DialectCases("nvvm.mma_kind", Pick::OneOf(&["f8f6f4"]))))]
+#[mlir::op("nvvm.mma.sp.sync", results(res), traits(AttrSizedOperandSegments), ods("intOverflowBehavior" = C::DialectCases("nvvm.mma_int_overflow", Pick::OneOf(&["satfinite", "wrapped"])), "multiplicandAPtxType" = C::DialectCases("nvvm.mma_type", Pick::OneOf(&["f16", "f32", "tf32", "bf16", "s8", "u8", "s32", "s4", "u4", "b1", "f64", "e4m3", "e5m2", "e3m2", "e2m3", "e2m1"])), "multiplicandBPtxType" = C::DialectCases("nvvm.mma_type", Pick::OneOf(&["f16", "f32", "tf32", "bf16", "s8", "u8", "s32", "s4", "u4", "b1", "f64", "e4m3", "e5m2", "e3m2", "e2m3", "e2m1"])), "orderedMetadata" = C::Unit, "kind" = C::DialectCases("nvvm.mma_kind", Pick::OneOf(&["f8f6f4"]))), types("sparseMetadata" = Tp::Int(Some(32), Some(Sign::Signless)), "sparsitySelector" = Tp::Int(Some(32), Some(Sign::Signless)), "res" = Tp::Dialect("llvm.struct")))]
 pub struct MmaSpOp<'a> {
     #[slot(operand_a_ty, name = "operandA")]
     pub operand_a: Vec<ValueId>,

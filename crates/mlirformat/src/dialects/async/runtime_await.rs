@@ -5,7 +5,7 @@ use super::*;
 ///
 /// The `async.runtime.await` operation blocks the caller thread until the
 /// operand becomes available or error.
-#[mlir::op("async.runtime.await", format = "$operand attr-dict `:` type($operand)")]
+#[mlir::op("async.runtime.await", format = "$operand attr-dict `:` type($operand)", types("operand" = Tp::Or(&[Tp::Dialect("async.value"), Tp::Dialect("async.token"), Tp::Dialect("async.group")])))]
 pub struct RuntimeAwaitOp<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,

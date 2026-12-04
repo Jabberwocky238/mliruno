@@ -20,7 +20,7 @@ use super::*;
 /// %type = pdl.type : i32
 /// %operand = pdl.operand : %type
 /// ```
-#[mlir::op("pdl.operand", format = "(`:` $valueType^)? attr-dict", results(value), traits(HasParent = [PatternOp]))]
+#[mlir::op("pdl.operand", format = "(`:` $valueType^)? attr-dict", results(value), traits(HasParent = [PatternOp]), types("valueType" = Tp::Dialect("pdl.type"), "value" = Tp::Dialect("pdl.value")))]
 pub struct OperandOp<'a> {
     #[slot(value_type_ty, name = "valueType")]
     pub value_type: Vec<ValueId>,

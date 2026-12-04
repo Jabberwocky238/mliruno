@@ -22,7 +22,7 @@ use super::*;
 ///   %descriptor = amdgpu.make_gather_dma_descriptor %base[%indices] globalSize [2, 2] globalStride [2, 1] sharedSize [2, 2] : !amdgpu.tdm_gather_base<i32, i16>, i16 -> !amdgpu.tdm_descriptor
 ///   amdgpu.tensor_load_to_lds %descriptor : !amdgpu.tdm_descriptor
 /// ```
-#[mlir::op("amdgpu.make_gather_dma_base", format = "$global `[` $global_indices `]` `,` $lds `[` $lds_indices `]` attr-dict `:` type($global) `,` type($lds) `->` qualified(type($base))", results(base), traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable), effects())]
+#[mlir::op("amdgpu.make_gather_dma_base", format = "$global `[` $global_indices `]` `,` $lds `[` $lds_indices `]` attr-dict `:` type($global) `,` type($lds) `->` qualified(type($base))", results(base), traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable), effects(), types("global_indices" = Tp::Index, "lds_indices" = Tp::Index, "base" = Tp::Dialect("amdgpu.tdm_gather_base")))]
 pub struct MakeGatherDmaBaseOp<'a> {
     #[slot(global_ty)]
     pub global: ValueId,

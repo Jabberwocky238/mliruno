@@ -11,7 +11,7 @@ use crate::{AsmNamed, Operation};
 /// Produces the constant expressions 'true' and 'false' as described in the
 /// [Core theory](https://smtlib.cs.uiowa.edu/Theories/Core.smt2) of the SMT-LIB
 /// Standard 2.7.
-#[mlir::op("smt.constant", asm_names = names, format = "$value attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike), effects(), ods("value" = C::Bool))]
+#[mlir::op("smt.constant", asm_names = names, format = "$value attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike), effects(), ods("value" = C::Bool), types("result" = Tp::Dialect("smt.bool")))]
 pub struct BoolConstantOp<'a> {
     pub value: Attribute<'a>,
     #[dtype(is = "!smt.bool")]

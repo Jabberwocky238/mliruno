@@ -4,7 +4,7 @@ use alloc::string::String;
 use alloc::vec;
 use crate::{AsmNamed, Operation, asm_int, prop};
 
-#[mlir::op("arith.constant", asm_names = names, format = "attr-dict $value", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike), effects())]
+#[mlir::op("arith.constant", asm_names = names, format = "attr-dict $value", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike), effects(), types("result" = Tp::Not(&Tp::Token)))]
 pub struct Constant<'a> {
     pub value: Attribute<'a>,
     #[dtype(of = value)]

@@ -19,7 +19,7 @@ use super::*;
 /// %0, %cstr = ml_program.global_load_graph @foobar
 ///   ordering (%token -> !ml_program.token) : tensor<?xi32>
 /// ```
-#[mlir::op("ml_program.global_load_graph", format = "$global `` custom<TokenOrdering>($consumeTokens, type($produceToken)) `:` type($result) attr-dict", results(result, produce_token), effects(read(operand = 0)), ods("global" = C::SymbolRef))]
+#[mlir::op("ml_program.global_load_graph", format = "$global `` custom<TokenOrdering>($consumeTokens, type($produceToken)) `:` type($result) attr-dict", results(result, produce_token), effects(read(operand = 0)), ods("global" = C::SymbolRef), types("consumeTokens" = Tp::Dialect("ml_program.token"), "result" = Tp::Not(&Tp::Token), "produceToken" = Tp::Dialect("ml_program.token")))]
 pub struct GlobalLoadGraphOp<'a> {
     #[slot(consume_tokens_ty, name = "consumeTokens")]
     pub consume_tokens: Vec<ValueId>,

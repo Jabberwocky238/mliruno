@@ -2,7 +2,7 @@
 use super::*;
 
 /// `omp.unroll_heuristic(%cli)` (OpenMPDialect.cpp): `-> ()` after it read and left out
-#[mlir::op("omp.unroll_heuristic", custom)]
+#[mlir::op("omp.unroll_heuristic", custom, types("applyee" = Tp::Dialect("omp.cli")))]
 pub struct UnrollHeuristicOp<'a> {
     #[slot(applyee_ty)]
     pub applyee: ValueId,

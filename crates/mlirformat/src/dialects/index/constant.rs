@@ -3,7 +3,7 @@ use alloc::format;
 use alloc::vec;
 use crate::{AsmNamed, Operation};
 
-#[mlir::op("index.constant", asm_names = names, format = "attr-dict $value", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike), effects(), ods("value" = C::Index), kinds(results = [K::Index]))]
+#[mlir::op("index.constant", asm_names = names, format = "attr-dict $value", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike), effects(), ods("value" = C::Index), kinds(results = [K::Index]), types("result" = Tp::Index))]
 pub struct ConstantOp<'a> {
     #[attr(int = "index")]
     pub value: i64,

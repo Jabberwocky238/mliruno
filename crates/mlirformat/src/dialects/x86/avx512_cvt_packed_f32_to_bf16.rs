@@ -16,7 +16,7 @@ use super::*;
 /// ```mlir
 /// %dst = x86.avx512.cvt.packed.f32_to_bf16 %a : vector<8xf32> -> vector<8xbf16>
 /// ```
-#[mlir::op("x86.avx512.cvt.packed.f32_to_bf16", format = "$a attr-dict `:` type($a) `->` type($dst)", results(dst), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, X86IntrinsicOp), effects(), kinds(operands = [K::Vector], results = [K::Vector]))]
+#[mlir::op("x86.avx512.cvt.packed.f32_to_bf16", format = "$a attr-dict `:` type($a) `->` type($dst)", results(dst), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, X86IntrinsicOp), effects(), kinds(operands = [K::Vector], results = [K::Vector]), types("a" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Float(FloatKind::F32)), Tp::Or(&[Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])]), "dst" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Float(FloatKind::BF16)), Tp::Or(&[Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])])))]
 pub struct CvtPackedF32ToBF16Op<'a> {
     #[slot(a_ty)]
     pub a: ValueId,

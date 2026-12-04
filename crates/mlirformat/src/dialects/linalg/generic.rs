@@ -8,7 +8,7 @@ use crate::{AsmNamed, Operation};
 
 // ---- from linalg_ops.rs ----
 
-#[mlir::op("linalg.generic", asm_arg_names = arg_names, custom, results(result_tensors), traits(AttrSizedOperandSegments, ConditionallySpeculatable, HasRecursiveMemoryEffects, LinalgOp, SingleBlock, SingleBlockImplicitTerminator = Yield), effects(custom), ods("doc" = C::Str, "library_call" = C::Str))]
+#[mlir::op("linalg.generic", asm_arg_names = arg_names, custom, results(result_tensors), traits(AttrSizedOperandSegments, ConditionallySpeculatable, HasRecursiveMemoryEffects, LinalgOp, SingleBlock, SingleBlockImplicitTerminator = Yield), effects(custom), ods("doc" = C::Str, "library_call" = C::Str), types("inputs" = Tp::Not(&Tp::Token), "outputs" = Tp::And(&[Tp::Shaped, Tp::Elem(&Tp::Not(&Tp::Token))]), "result_tensors" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))])))]
 pub struct Generic<'a> {
     #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,

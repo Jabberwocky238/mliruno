@@ -5,7 +5,7 @@ use super::*;
 ///
 /// The Op brings the cache line containing the given `$tmaDescriptor` for
 /// subsequent use by the `tma.async.load` instruction.
-#[mlir::op("nvgpu.tma.prefetch.descriptor", format = "$tensorMapDescriptor (`,` `predicate` `=` $predicate^)? attr-dict `:` type($tensorMapDescriptor)")]
+#[mlir::op("nvgpu.tma.prefetch.descriptor", format = "$tensorMapDescriptor (`,` `predicate` `=` $predicate^)? attr-dict `:` type($tensorMapDescriptor)", types("tensorMapDescriptor" = Tp::Dialect("nvgpu.tensormap.descriptor"), "predicate" = Tp::Int(Some(1), Some(Sign::Signless))))]
 pub struct TmaPrefetchOp<'a> {
     #[slot(tensor_map_descriptor_ty, name = "tensorMapDescriptor")]
     pub tensor_map_descriptor: ValueId,

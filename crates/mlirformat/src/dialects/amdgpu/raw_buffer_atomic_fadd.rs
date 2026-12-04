@@ -19,7 +19,7 @@ use super::*;
 ///
 /// See `amdgpu.raw_buffer_load` for a description of how the underlying
 /// instruction is constructed.
-#[mlir::op("amdgpu.raw_buffer_atomic_fadd", format = "attr-dict $value `->` $memref `[` $indices `]` (`sgprOffset` $sgprOffset^)? `:` type($value) `->` type($memref) `,` type($indices)", results(old_value), traits(AttrSizedOperandSegments), effects(read(operand = 1), write(operand = 1)), ods("boundsCheck" = C::Bool, "indexOffset" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }))]
+#[mlir::op("amdgpu.raw_buffer_atomic_fadd", format = "attr-dict $value `->` $memref `[` $indices `]` (`sgprOffset` $sgprOffset^)? `:` type($value) `->` type($memref) `,` type($indices)", results(old_value), traits(AttrSizedOperandSegments), effects(read(operand = 1), write(operand = 1)), ods("boundsCheck" = C::Bool, "indexOffset" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }), types("value" = Tp::Or(&[Tp::Float(FloatKind::F32), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::BF16)])), Tp::NumElements(Cmp::Eq, 2)])]), "indices" = Tp::Int(Some(32), Some(Sign::Signless)), "sgprOffset" = Tp::Int(Some(32), Some(Sign::Signless)), "oldValue" = Tp::Or(&[Tp::Float(FloatKind::F32), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::BF16)])), Tp::NumElements(Cmp::Eq, 2)])])))]
 pub struct RawBufferAtomicFaddOp<'a> {
     #[slot(old_value)]
     pub value: ValueId,

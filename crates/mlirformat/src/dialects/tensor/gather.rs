@@ -96,7 +96,7 @@ use super::*;
 ///     %out = memref.gather %source[%indices] gather_dims([1]) :
 ///       (memref<4x4xf32>, memref<?x 1xindex>) -> memref<? x memref<4x1xf32>>
 /// ```
-#[mlir::op("tensor.gather", asm_name = "gather", format = "$source `[` $indices `]` `gather_dims` `(` $gather_dims `)` (`unique` $unique^)? attr-dict `:` functional-type($source $indices, $result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("gather_dims" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }, "unique" = C::Unit), kinds(operands = [K::Tensor, K::Tensor], results = [K::Tensor]))]
+#[mlir::op("tensor.gather", asm_name = "gather", format = "$source `[` $indices `]` `gather_dims` `(` $gather_dims `)` (`unique` $unique^)? attr-dict `:` functional-type($source $indices, $result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("gather_dims" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }, "unique" = C::Unit), kinds(operands = [K::Tensor, K::Tensor], results = [K::Tensor]), types("source" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))]), "indices" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::Index]))]), "result" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))])))]
 pub struct GatherOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

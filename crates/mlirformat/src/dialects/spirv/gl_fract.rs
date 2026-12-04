@@ -21,7 +21,7 @@ use super::*;
 /// %result = spirv.GL.Sqrt %x : f32
 /// %result = spirv.GL.Sqrt %x : vector<3xf16>
 /// ```
-#[mlir::op("spirv.GL.Fract", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
+#[mlir::op("spirv.GL.Fract", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects(), types("operand" = Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1), Tp::FixedVector, Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])])]), "result" = Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1), Tp::FixedVector, Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])])])))]
 pub struct GLFractOp<'a> {
     #[slot(result)]
     pub operand: ValueId,

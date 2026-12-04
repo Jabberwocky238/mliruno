@@ -12,7 +12,7 @@ use super::*;
 /// reason. If all the operations referred to by the `target` are rewritten,
 /// the transform succeeds. Return handles to the newly produced empty,
 /// transpose, collapse_shape, extract_slice and copy ops.
-#[mlir::op("transform.structured.lower_unpack", format = "$target attr-dict `:` functional-type($target, $empty_op $transpose_op $collapse_shape_op $extract_slice_op $copy_op)", results(empty_op, transpose_op, collapse_shape_op, extract_slice_op, copy_op))]
+#[mlir::op("transform.structured.lower_unpack", format = "$target attr-dict `:` functional-type($target, $empty_op $transpose_op $collapse_shape_op $extract_slice_op $copy_op)", results(empty_op, transpose_op, collapse_shape_op, extract_slice_op, copy_op), types("target" = Tp::Dialect("transform.op"), "empty_op" = Tp::Dialect("transform.op"), "transpose_op" = Tp::Dialect("transform.op"), "collapse_shape_op" = Tp::Dialect("transform.op"), "extract_slice_op" = Tp::Dialect("transform.op"), "copy_op" = Tp::Dialect("transform.op")))]
 pub struct LowerUnPackOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

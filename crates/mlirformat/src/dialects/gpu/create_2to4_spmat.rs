@@ -18,7 +18,7 @@ use super::*;
 /// ```mlir
 /// %spmat, %token = gpu.create_2to4_spmat async [%dep] {PRUNE_AND_CHECK} %rows, %cols, %mem: memref<?xf64>
 /// ```
-#[mlir::op("gpu.create_2to4_spmat", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) `{` $pruneFlag `}` $rows `,` $cols `,` $memref attr-dict `:` type($memref)", results(sp_mat, async_token), ods("pruneFlag" = C::DialectCases("gpu.prune_2to4_spmat_flag", Pick::OneOf(&["NONE", "PRUNE_ONLY", "PRUNE_AND_CHECK"]))))]
+#[mlir::op("gpu.create_2to4_spmat", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) `{` $pruneFlag `}` $rows `,` $cols `,` $memref attr-dict `:` type($memref)", results(sp_mat, async_token), ods("pruneFlag" = C::DialectCases("gpu.prune_2to4_spmat_flag", Pick::OneOf(&["NONE", "PRUNE_ONLY", "PRUNE_AND_CHECK"]))), types("rows" = Tp::Index, "cols" = Tp::Index, "memref" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))])))]
 pub struct Create2To4SpMatOp<'a> {
     #[slot(async_dependencies_ty, name = "asyncDependencies")]
     pub async_dependencies: Vec<ValueId>,

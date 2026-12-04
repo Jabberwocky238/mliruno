@@ -7,7 +7,7 @@ use super::*;
 /// that the current thread has produced its data for the consumer threads. When
 /// the hardware signalled by `participant_thread_num` threads for the named barrier,
 /// it will notify the threads waiting for the named barrier to continue their work.
-#[mlir::op("xegpu.nbarrier_arrive", format = "$nbarrier attr-dict `:` qualified(type($nbarrier))")]
+#[mlir::op("xegpu.nbarrier_arrive", format = "$nbarrier attr-dict `:` qualified(type($nbarrier))", types("nbarrier" = Tp::Dialect("xegpu.nbarrier")))]
 pub struct NbarrierArriveOp<'a> {
     #[slot(nbarrier_ty)]
     pub nbarrier: ValueId,

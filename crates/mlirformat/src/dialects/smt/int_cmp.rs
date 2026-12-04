@@ -9,7 +9,7 @@ use super::*;
 /// described in the
 /// [SMT Ints theory](https://smtlib.cs.uiowa.edu/Theories/Ints.smt2) of the
 /// SMT-LIB 2.7 standard.
-#[mlir::op("smt.int.cmp", format = "$pred $lhs `,` $rhs attr-dict", results(result))]
+#[mlir::op("smt.int.cmp", format = "$pred $lhs `,` $rhs attr-dict", results(result), types("lhs" = Tp::Dialect("smt.int"), "rhs" = Tp::Dialect("smt.int"), "result" = Tp::Dialect("smt.bool")))]
 pub struct IntCmpOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,

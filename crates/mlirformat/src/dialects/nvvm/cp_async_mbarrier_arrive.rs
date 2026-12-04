@@ -12,7 +12,7 @@ use super::*;
 /// how the mbarrier's state is updated.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#parallel-synchronization-and-communication-instructions-cp-async-mbarrier-arrive)
-#[mlir::op("nvvm.cp.async.mbarrier.arrive", format = "$addr attr-dict `:` qualified(type($addr))", ods("noinc" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }))]
+#[mlir::op("nvvm.cp.async.mbarrier.arrive", format = "$addr attr-dict `:` qualified(type($addr))", ods("noinc" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }), types("addr" = Tp::Or(&[Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(0)]), Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(3)])])))]
 pub struct CpAsyncMBarrierArriveOp<'a> {
     #[slot(addr_ty)]
     pub addr: ValueId,

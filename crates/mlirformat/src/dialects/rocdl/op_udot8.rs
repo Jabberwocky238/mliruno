@@ -11,7 +11,7 @@ use super::*;
 /// %r = rocdl.udot8 %a, %b, %c {clamp = true} :
 ///      (i32, i32, i32) -> i32
 /// ```
-#[mlir::op("rocdl.udot8", format = "$a `,` $b `,` $c attr-dict `:` functional-type($a $b $c, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("clamp" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }))]
+#[mlir::op("rocdl.udot8", format = "$a `,` $b `,` $c attr-dict `:` functional-type($a $b $c, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("clamp" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }), types("a" = Tp::Int(Some(32), Some(Sign::Signless)), "b" = Tp::Int(Some(32), Some(Sign::Signless)), "c" = Tp::Int(Some(32), Some(Sign::Signless)), "res" = Tp::Int(Some(32), Some(Sign::Signless))))]
 pub struct udot8<'a> {
     #[slot(a_ty)]
     pub a: ValueId,

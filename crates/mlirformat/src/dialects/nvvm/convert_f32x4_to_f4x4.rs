@@ -11,7 +11,7 @@ use super::*;
 /// Note: These operations always use RS rounding mode and SATFINITE saturation mode.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#data-movement-and-conversion-instructions-cvt)
-#[mlir::op("nvvm.convert.f32x4.to.f4x4", format = "$src `,` $rbits attr-dict `:` type($src) `->` type($dst) `(` $dstTy `)`", results(dst), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NVVMRequiresSM = [1003, 1033]), effects(), ods("relu" = C::Bool, "dstTy" = C::Type(None)), kinds(operands = [K::Vector, K::Integer], results = [K::Integer]))]
+#[mlir::op("nvvm.convert.f32x4.to.f4x4", format = "$src `,` $rbits attr-dict `:` type($src) `->` type($dst) `(` $dstTy `)`", results(dst), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NVVMRequiresSM = [1003, 1033]), effects(), ods("relu" = C::Bool, "dstTy" = C::Type(None)), kinds(operands = [K::Vector, K::Integer], results = [K::Integer]), types("src" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Float(FloatKind::F32)), Tp::NumElements(Cmp::Eq, 4)]), "rbits" = Tp::Int(Some(32), Some(Sign::Signless)), "dst" = Tp::Int(Some(16), Some(Sign::Signless))))]
 pub struct ConvertF32x4ToF4x4Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,

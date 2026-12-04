@@ -19,7 +19,7 @@ use super::*;
 /// in the requesting cluster.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#parallel-synchronization-and-communication-instructions-clusterlaunchcontrol-try-cancel)
-#[mlir::op("nvvm.clusterlaunchcontrol.try.cancel", format = "(`multicast` $multicast^ `,`)? $smemAddress `,` $mbarrier attr-dict", traits(NVVMRequiresSM = [1000]), ods("multicast" = C::Unit))]
+#[mlir::op("nvvm.clusterlaunchcontrol.try.cancel", format = "(`multicast` $multicast^ `,`)? $smemAddress `,` $mbarrier attr-dict", traits(NVVMRequiresSM = [1000]), ods("multicast" = C::Unit), types("smemAddress" = Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(3)]), "mbarrier" = Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(3)])))]
 pub struct ClusterLaunchControlTryCancelOp<'a> {
     #[slot(smem_address_ty, name = "smemAddress")]
     pub smem_address: ValueId,

@@ -32,7 +32,7 @@ use super::*;
 /// #### Return Modes
 ///
 /// Produces a definite failure if peeling fails.
-#[mlir::op("transform.loop.peel", format = "$target attr-dict `:` functional-type($target, $peeled_loop $remainder_loop)", results(peeled_loop, remainder_loop))]
+#[mlir::op("transform.loop.peel", format = "$target attr-dict `:` functional-type($target, $peeled_loop $remainder_loop)", results(peeled_loop, remainder_loop), types("target" = Tp::Dialect("transform.op")))]
 pub struct LoopPeelOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

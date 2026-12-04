@@ -21,7 +21,7 @@ use super::*;
 ///     {offsets = [0, 0, 2], strides = [1, 1]}:
 ///   vector<2x4xf32> into vector<16x4x8xf32>
 /// ```
-#[mlir::op("vector.insert_strided_slice", format = "$valueToStore `,` $dest attr-dict `:` type($valueToStore) `into` type($dest)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector, K::Vector], results = [K::Vector]))]
+#[mlir::op("vector.insert_strided_slice", format = "$valueToStore `,` $dest attr-dict `:` type($valueToStore) `into` type($dest)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector, K::Vector], results = [K::Vector]), types("valueToStore" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Not(&Tp::Token))]), "dest" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Not(&Tp::Token))]), "result" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Not(&Tp::Token))])))]
 pub struct InsertStridedSliceOp<'a> {
     #[slot(value_to_store_ty, name = "valueToStore")]
     pub value_to_store: ValueId,

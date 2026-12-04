@@ -78,7 +78,7 @@ use super::*;
 ///
 /// [For more information, see PTX ISA]
 /// (https://docs.nvidia.com/cuda/parallel-thread-execution/#data-movement-and-conversion-instructions-prmt)
-#[mlir::op("nvvm.prmt", format = "$mode $selector `,` $lo (`,` $hi^)? attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("mode" = C::DialectCases("nvvm.permute_mode", Pick::OneOf(&["default", "f4e", "b4e", "rc8", "ecl", "ecr", "rc16"]))), kinds(results = [K::Integer]))]
+#[mlir::op("nvvm.prmt", format = "$mode $selector `,` $lo (`,` $hi^)? attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("mode" = C::DialectCases("nvvm.permute_mode", Pick::OneOf(&["default", "f4e", "b4e", "rc8", "ecl", "ecr", "rc16"]))), kinds(results = [K::Integer]), types("lo" = Tp::Int(Some(32), Some(Sign::Signless)), "hi" = Tp::Int(Some(32), Some(Sign::Signless)), "selector" = Tp::Int(Some(32), Some(Sign::Signless)), "res" = Tp::Int(Some(32), Some(Sign::Signless))))]
 pub struct PermuteOp<'a> {
     #[slot(lo_ty)]
     pub lo: ValueId,

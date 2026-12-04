@@ -20,7 +20,7 @@ use super::*;
 /// ```mlir
 /// %0 = spirv.SampledImage %image, %sampler : !spirv.image<f32, Dim2D, NoDepth, NonArrayed, SingleSampled, NeedSampler, Unknown>, !spirv.sampler -> !spirv.sampled_image<!spirv.image<f32, Dim2D, NoDepth, NonArrayed, SingleSampled, NeedSampler, Unknown>>
 /// ```
-#[mlir::op("spirv.SampledImage", format = "$image `,` $sampler attr-dict `:` type($image) `,` type($sampler) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("spirv.SampledImage", format = "$image `,` $sampler attr-dict `:` type($image) `,` type($sampler) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("image" = Tp::Dialect("spirv.image"), "sampler" = Tp::Dialect("spirv.sampler"), "result" = Tp::Dialect("spirv.sampled_image")))]
 pub struct SampledImageOp<'a> {
     #[slot(image_ty)]
     pub image: ValueId,

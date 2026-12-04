@@ -32,7 +32,7 @@ use super::*;
 /// ```
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#data-movement-and-conversion-instructions-cp-async-bulk)
-#[mlir::op("nvvm.cp.async.bulk.global.shared.cta", format = "$dstMem `,` $srcMem `,` $size (`l2_cache_hint` `=` $l2CacheHint^)? (`byte_mask` `=` $byteMask^)? attr-dict `:` type($dstMem) `,` type($srcMem)", traits(AttrSizedOperandSegments))]
+#[mlir::op("nvvm.cp.async.bulk.global.shared.cta", format = "$dstMem `,` $srcMem `,` $size (`l2_cache_hint` `=` $l2CacheHint^)? (`byte_mask` `=` $byteMask^)? attr-dict `:` type($dstMem) `,` type($srcMem)", traits(AttrSizedOperandSegments), types("dstMem" = Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(1)]), "srcMem" = Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(3)]), "size" = Tp::Int(Some(32), Some(Sign::Signless)), "l2CacheHint" = Tp::Int(Some(64), Some(Sign::Signless)), "byteMask" = Tp::Int(Some(16), Some(Sign::Signless))))]
 pub struct CpAsyncBulkSharedCTAToGlobalOp<'a> {
     #[slot(dst_mem_ty, name = "dstMem")]
     pub dst_mem: ValueId,

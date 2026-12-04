@@ -4,7 +4,7 @@ use super::*;
 /// `tosa.min_shape`: Elementwise minimum of shapes.
 ///
 /// Elementwise minimum of input1 and input2.
-#[mlir::op("tosa.min_shape", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands, TosaShapeOperator, TosaShapeOperatorWithSameRanks), effects())]
+#[mlir::op("tosa.min_shape", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands, TosaShapeOperator, TosaShapeOperatorWithSameRanks), effects(), types("input1" = Tp::Dialect("tosa.shape"), "input2" = Tp::Dialect("tosa.shape"), "output" = Tp::Dialect("tosa.shape")))]
 pub struct MinShapeOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,

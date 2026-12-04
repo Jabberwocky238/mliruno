@@ -10,7 +10,7 @@ use super::*;
 /// concat([2,3], [4,5]) -> [2,3,4,5]
 /// concat([], []) -> []
 /// concat([], [4,5,6]) -> [4,5,6]
-#[mlir::op("shape.concat", format = "$lhs `,` $rhs attr-dict `:` type($lhs) `,` type($rhs) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("shape.concat", format = "$lhs `,` $rhs attr-dict `:` type($lhs) `,` type($rhs) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("lhs" = Tp::Or(&[Tp::Dialect("shape.shape"), Tp::And(&[Tp::RankedTensor, Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Index)])]), "rhs" = Tp::Or(&[Tp::Dialect("shape.shape"), Tp::And(&[Tp::RankedTensor, Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Index)])]), "result" = Tp::Or(&[Tp::Dialect("shape.shape"), Tp::And(&[Tp::RankedTensor, Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Index)])])))]
 pub struct ConcatOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,

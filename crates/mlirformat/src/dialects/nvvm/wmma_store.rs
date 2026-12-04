@@ -2,7 +2,7 @@
 use super::*;
 
 /// `nvvm.wmma.store`: Warp synchronous matrix store
-#[mlir::op("nvvm.wmma.store", format = "$ptr `,` $stride `,` $args attr-dict `:` qualified(type($ptr)) `,` type($args)", ods("m" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "n" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "k" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "layout" = C::DialectCases("nvvm.mma_layout", Pick::OneOf(&["row", "col"])), "eltype" = C::DialectCases("nvvm.mma_type", Pick::OneOf(&["f16", "f32", "tf32", "bf16", "s8", "u8", "s32", "s4", "u4", "b1", "f64", "e4m3", "e5m2", "e3m2", "e2m3", "e2m1"]))))]
+#[mlir::op("nvvm.wmma.store", format = "$ptr `,` $stride `,` $args attr-dict `:` qualified(type($ptr)) `,` type($args)", ods("m" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "n" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "k" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "layout" = C::DialectCases("nvvm.mma_layout", Pick::OneOf(&["row", "col"])), "eltype" = C::DialectCases("nvvm.mma_type", Pick::OneOf(&["f16", "f32", "tf32", "bf16", "s8", "u8", "s32", "s4", "u4", "b1", "f64", "e4m3", "e5m2", "e3m2", "e2m3", "e2m1"]))), types("ptr" = Tp::Dialect("llvm.ptr"), "stride" = Tp::Int(Some(32), Some(Sign::Signless))))]
 pub struct WMMAStoreOp<'a> {
     #[slot(ptr_ty)]
     pub ptr: ValueId,

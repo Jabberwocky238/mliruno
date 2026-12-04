@@ -10,7 +10,7 @@ use super::*;
 /// %r = rocdl.wmma.f32.16x16x16.f16 %a, %b, %c :
 ///   (vector<16xf16>, vector<16xf16>, vector<8xf32>) -> vector<8xf32>
 /// ```
-#[mlir::op("rocdl.wmma.f32.16x16x16.bf8_bf8", format = "$a `,` $b `,` $c attr-dict `:` functional-type($a $b $c, $res)", results(res))]
+#[mlir::op("rocdl.wmma.f32.16x16x16.bf8_bf8", format = "$a `,` $b `,` $c attr-dict `:` functional-type($a $b $c, $res)", results(res), types("a" = Tp::Or(&[Tp::Int(None, None), Tp::Elem(&Tp::Int(None, None))]), "b" = Tp::Or(&[Tp::Int(None, None), Tp::Elem(&Tp::Int(None, None))]), "c" = Tp::Or(&[Tp::Float(FloatKind::F32), Tp::Elem(&Tp::Float(FloatKind::F32))]), "res" = Tp::Or(&[Tp::Float(FloatKind::F32), Tp::Elem(&Tp::Float(FloatKind::F32))])))]
 pub struct wmma_f32_16x16x16_bf8_bf8<'a> {
     #[slot(a_ty)]
     pub a: ValueId,

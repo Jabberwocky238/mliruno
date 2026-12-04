@@ -7,7 +7,7 @@ use super::*;
 /// The semantics are equivalent to the corresponding operator described in
 /// the [SMT Ints theory](https://smtlib.cs.uiowa.edu/Theories/Ints.smt2) of the
 /// SMT-LIB 2.7 standard.
-#[mlir::op("smt.int.mod", format = "$lhs `,` $rhs attr-dict", results(result))]
+#[mlir::op("smt.int.mod", format = "$lhs `,` $rhs attr-dict", results(result), types("lhs" = Tp::Dialect("smt.int"), "rhs" = Tp::Dialect("smt.int"), "result" = Tp::Dialect("smt.int")))]
 pub struct IntModOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,

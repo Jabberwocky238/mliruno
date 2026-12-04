@@ -14,7 +14,7 @@ use super::*;
 /// eviction policy that may be used during the memory access.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#data-movement-and-conversion-instructions-cp-reduce-async-bulk-tensor)
-#[mlir::op("nvvm.cp.async.bulk.tensor.reduce", format = "$tmaDescriptor `,` $srcMem `,` `box` `[`$coordinates `]` (`l2_cache_hint` `=` $l2CacheHint^)? attr-dict `:` type($tmaDescriptor) `,` type($srcMem)", traits(AttrSizedOperandSegments), ods("redKind" = C::DialectCases("nvvm.tma_redux_kind", Pick::OneOf(&["add", "max", "min", "inc", "dec", "and", "or", "xor"])), "mode" = C::DialectCases("nvvm.tma_store_mode", Pick::OneOf(&["tile", "im2col", "tile_scatter4"]))))]
+#[mlir::op("nvvm.cp.async.bulk.tensor.reduce", format = "$tmaDescriptor `,` $srcMem `,` `box` `[`$coordinates `]` (`l2_cache_hint` `=` $l2CacheHint^)? attr-dict `:` type($tmaDescriptor) `,` type($srcMem)", traits(AttrSizedOperandSegments), ods("redKind" = C::DialectCases("nvvm.tma_redux_kind", Pick::OneOf(&["add", "max", "min", "inc", "dec", "and", "or", "xor"])), "mode" = C::DialectCases("nvvm.tma_store_mode", Pick::OneOf(&["tile", "im2col", "tile_scatter4"]))), types("tmaDescriptor" = Tp::Dialect("llvm.ptr"), "srcMem" = Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(3)]), "coordinates" = Tp::Int(Some(32), Some(Sign::Signless)), "l2CacheHint" = Tp::Int(Some(64), Some(Sign::Signless))))]
 pub struct CpAsyncBulkTensorReduceOp<'a> {
     #[slot(tma_descriptor_ty, name = "tmaDescriptor")]
     pub tma_descriptor: ValueId,

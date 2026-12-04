@@ -8,7 +8,7 @@ use super::*;
 ///
 /// `allocator` specifies the memory allocator to be used for allocations
 /// associated with the construct on which the clause appears.
-#[mlir::op("omp.allocate_free", format = "`(` $varList `:` type($varList) `)` oilist( `allocator` `(` $allocator `:` type($allocator) `)` ) attr-dict", traits(AttrSizedOperandSegments))]
+#[mlir::op("omp.allocate_free", format = "`(` $varList `:` type($varList) `)` oilist( `allocator` `(` $allocator `:` type($allocator) `)` ) attr-dict", traits(AttrSizedOperandSegments), types("varList" = Tp::Not(&Tp::Token), "allocator" = Tp::Int(None, None)))]
 pub struct AllocateFreeOp<'a> {
     #[slot(var_list_ty, name = "varList")]
     pub var_list: Vec<ValueId>,

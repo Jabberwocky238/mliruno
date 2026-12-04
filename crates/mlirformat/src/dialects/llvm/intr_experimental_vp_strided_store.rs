@@ -3,7 +3,7 @@ use super::*;
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.experimental.vp.strided.store", kinds(operands = [K::Vector, K::Any, K::Integer, K::Vector, K::Integer]))]
+#[mlir::op("llvm.intr.experimental.vp.strided.store", kinds(operands = [K::Vector, K::Any, K::Integer, K::Vector, K::Integer]), types("ptr" = Tp::Dialect("llvm.ptr"), "stride" = Tp::Int(None, Some(Sign::Signless)), "mask" = Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless))), "evl" = Tp::Int(Some(32), Some(Sign::Signless))))]
 pub struct VPStridedStoreOp<'a> {
     #[slot(val_ty)]
     pub val: ValueId,

@@ -16,7 +16,7 @@ use super::*;
 /// ```mlir
 ///   nvgpu.mbarrier.arrive.expect_tx %barrier, %ic0 : !nvgpu.mbarrier.barrier<memorySpace = #gpu.address_space<workgroup>>
 /// ```
-#[mlir::op("nvgpu.mbarrier.arrive.expect_tx", format = "$barriers `[` $mbarId `]` `,` $txcount (`,` `predicate` `=` $predicate^)? attr-dict `:` type($barriers)")]
+#[mlir::op("nvgpu.mbarrier.arrive.expect_tx", format = "$barriers `[` $mbarId `]` `,` $txcount (`,` `predicate` `=` $predicate^)? attr-dict `:` type($barriers)", types("barriers" = Tp::Dialect("nvgpu.mbarrier.group"), "txcount" = Tp::Index, "mbarId" = Tp::Index, "predicate" = Tp::Int(Some(1), Some(Sign::Signless))))]
 pub struct MBarrierArriveExpectTxOp<'a> {
     #[slot(barriers_ty)]
     pub barriers: ValueId,

@@ -1,7 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
 
-#[mlir::op("scf.while", custom, results(results), traits(HasRecursiveMemoryEffects, SingleBlock))]
+#[mlir::op("scf.while", custom, results(results), traits(HasRecursiveMemoryEffects, SingleBlock), types("inits" = Tp::Not(&Tp::Token), "results" = Tp::Not(&Tp::Token)))]
 pub struct While<'a> {
     #[slot(inits_ty)]
     pub inits: Vec<ValueId>,

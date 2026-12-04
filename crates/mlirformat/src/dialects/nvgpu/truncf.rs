@@ -25,7 +25,7 @@ use super::*;
 /// %r = nvgpu.truncf %in : f32 to f16
 /// %r = nvgpu.truncf %in : vector<2x4xf16> to vector<2x4xf8E5M2>
 /// ```
-#[mlir::op("nvgpu.truncf", format = "$in (`,` $random_bits^)? attr-dict `:` type($in) `to` type($out)", results(out), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("rnd" = C::DialectCases("nvvm.fp_rnd_mode", Pick::OneOf(&["none", "rn", "rm", "rp", "rz", "rna", "rs"])), "sat" = C::DialectCases("nvvm.sat_mode", Pick::OneOf(&["none", "satfinite"])), "relu" = C::Bool))]
+#[mlir::op("nvgpu.truncf", format = "$in (`,` $random_bits^)? attr-dict `:` type($in) `to` type($out)", results(out), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("rnd" = C::DialectCases("nvvm.fp_rnd_mode", Pick::OneOf(&["none", "rn", "rm", "rp", "rz", "rna", "rs"])), "sat" = C::DialectCases("nvvm.sat_mode", Pick::OneOf(&["none", "satfinite"])), "relu" = C::Bool), types("in" = Tp::Or(&[Tp::AnyFloat, Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::AnyFloat)])]), "random_bits" = Tp::Int(Some(32), Some(Sign::Signless)), "out" = Tp::Or(&[Tp::AnyFloat, Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::AnyFloat)])])))]
 pub struct TruncfOp<'a> {
     #[slot(in_ty, name = "in")]
     pub in_: ValueId,

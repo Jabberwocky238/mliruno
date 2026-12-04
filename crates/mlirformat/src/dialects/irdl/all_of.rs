@@ -30,7 +30,7 @@ use super::*;
 /// The above program defines a type `complex` inside the dialect `cmath` that
 /// has one parameter that must be 32-bit long and a float (in other
 /// words, that must be `f32`).
-#[mlir::op("irdl.all_of", format = "`(` $args `)` ` ` attr-dict", results(output), traits(HasParent = [TypeOp, AttributeOp, OperationOp], SameOperandsAndResultType))]
+#[mlir::op("irdl.all_of", format = "`(` $args `)` ` ` attr-dict", results(output), traits(HasParent = [TypeOp, AttributeOp, OperationOp], SameOperandsAndResultType), types("args" = Tp::Dialect("irdl.attribute"), "output" = Tp::Dialect("irdl.attribute")))]
 pub struct AllOfOp<'a> {
     #[slot(output)]
     pub args: Vec<ValueId>,

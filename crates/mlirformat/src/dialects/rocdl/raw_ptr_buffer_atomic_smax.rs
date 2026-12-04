@@ -1,7 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
 
-#[mlir::op("rocdl.raw.ptr.buffer.atomic.smax", format = "$vdata `,` $rsrc `,` $offset `,` $soffset `,` custom<CachePolicy>($aux) attr-dict `:` type($vdata)", results(res), effects(read(operand = 1), write(operand = 1)), ods("aux" = C::AnyOf(&[C::Dialect("rocdl.pre_gfx12_cache_policy"), C::Dialect("rocdl.gfx942_cache_policy"), C::Dialect("rocdl.gfx12_atomic_cache_policy"), C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }])), kinds(operands = [K::Any, K::Any, K::Integer, K::Integer]))]
+#[mlir::op("rocdl.raw.ptr.buffer.atomic.smax", format = "$vdata `,` $rsrc `,` $offset `,` $soffset `,` custom<CachePolicy>($aux) attr-dict `:` type($vdata)", results(res), effects(read(operand = 1), write(operand = 1)), ods("aux" = C::AnyOf(&[C::Dialect("rocdl.pre_gfx12_cache_policy"), C::Dialect("rocdl.gfx942_cache_policy"), C::Dialect("rocdl.gfx12_atomic_cache_policy"), C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }])), kinds(operands = [K::Any, K::Any, K::Integer, K::Integer]), types("offset" = Tp::Int(Some(32), Some(Sign::Signless)), "soffset" = Tp::Int(Some(32), Some(Sign::Signless))))]
 pub struct RawPtrBufferAtomicSmaxOp<'a> {
     #[slot(res)]
     pub vdata: ValueId,

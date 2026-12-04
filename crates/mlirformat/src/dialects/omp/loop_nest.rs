@@ -40,7 +40,7 @@ use super::*;
 /// non-perfectly nested loops.
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("omp.loop_nest", segments = "none", traits(HasRecursiveMemoryEffects), ods("loop_inclusive" = C::Unit, "tile_sizes" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }))]
+#[mlir::op("omp.loop_nest", segments = "none", traits(HasRecursiveMemoryEffects), ods("loop_inclusive" = C::Unit, "tile_sizes" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }), types("loop_lower_bounds" = Tp::Or(&[Tp::Int(None, None), Tp::Index]), "loop_upper_bounds" = Tp::Or(&[Tp::Int(None, None), Tp::Index]), "loop_steps" = Tp::Or(&[Tp::Int(None, None), Tp::Index])))]
 pub struct LoopNestOp<'a> {
     #[slot(loop_lower_bounds_ty)]
     pub loop_lower_bounds: Vec<ValueId>,

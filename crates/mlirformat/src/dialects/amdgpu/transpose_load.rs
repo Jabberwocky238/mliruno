@@ -30,7 +30,7 @@ use super::*;
 ///
 /// Note: Lowering is only supported on gfx950 and gfx1250, with different
 /// permitted load types.
-#[mlir::op("amdgpu.transpose_load", format = "$src `[` $srcIndices `]` attr-dict `:` type($src) `->` type($result)", results(result), effects(read(operand = 0)))]
+#[mlir::op("amdgpu.transpose_load", format = "$src `[` $srcIndices `]` attr-dict `:` type($src) `->` type($result)", results(result), effects(read(operand = 0)), types("srcIndices" = Tp::Index, "result" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Not(&Tp::Token))])))]
 pub struct TransposeLoadOp<'a> {
     #[slot(src_ty)]
     pub src: ValueId,

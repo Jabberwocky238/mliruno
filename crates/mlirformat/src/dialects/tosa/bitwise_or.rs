@@ -5,7 +5,7 @@ use super::*;
 ///
 /// Elementwise bitwise OR of input1 and input2. Axis of size 1 will be
 /// broadcast as necessary. Rank of input tensors must match.
-#[mlir::op("tosa.bitwise_or", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative, ResultsBroadcastableShape, SameOperandsAndResultElementType, SameOperandsAndResultRank, TosaElementwiseOperator, TosaOp, TosaResolvableShapeOperands), effects(), kinds(operands = [K::Tensor, K::Tensor], results = [K::Tensor]))]
+#[mlir::op("tosa.bitwise_or", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative, ResultsBroadcastableShape, SameOperandsAndResultElementType, SameOperandsAndResultRank, TosaElementwiseOperator, TosaOp, TosaResolvableShapeOperands), effects(), kinds(operands = [K::Tensor, K::Tensor], results = [K::Tensor]), types("input1" = Tp::And(&[Tp::Tensor, Tp::Or(&[Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero]), Tp::UnrankedTensor])]), "input2" = Tp::And(&[Tp::Tensor, Tp::Or(&[Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero]), Tp::UnrankedTensor])]), "output" = Tp::And(&[Tp::Tensor, Tp::Or(&[Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero]), Tp::UnrankedTensor])])))]
 pub struct BitwiseOrOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,

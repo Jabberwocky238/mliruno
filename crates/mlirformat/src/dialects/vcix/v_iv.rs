@@ -13,7 +13,7 @@ use super::*;
 /// |sf.vc.v.iv|0010--|0|vs2|simm|011|vd|vector vd| simm[4:0]  vector vs2|
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("vcix.v.iv", results(res), ods("opcode" = C::AnyOf(&[C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }]), "imm" = C::AnyOf(&[C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }])), kinds(results = [K::Vector]))]
+#[mlir::op("vcix.v.iv", results(res), ods("opcode" = C::AnyOf(&[C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }]), "imm" = C::AnyOf(&[C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }])), kinds(results = [K::Vector]), types("vl" = Tp::Or(&[Tp::Int(Some(64), Some(Sign::Signless)), Tp::Int(Some(32), Some(Sign::Signless))])))]
 pub struct BinaryImmOp<'a> {
     #[slot(vs2_ty)]
     pub vs2: ValueId,

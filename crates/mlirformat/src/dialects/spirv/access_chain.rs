@@ -41,7 +41,7 @@ use super::*;
 /// %2 = spirv.AccessChain %1[%0] : !spirv.ptr<!spirv.struct<f32, !spirv.array<4xf32>>, Function> -> !spirv.ptr<!spirv.array<4xf32>, Function>
 /// %3 = spirv.Load "Function" %2 ["Volatile"] : !spirv.array<4xf32>
 /// ```
-#[mlir::op("spirv.AccessChain", format = "$base_ptr `[` $indices `]` attr-dict `:` type($base_ptr) `,` type($indices) `->` qualified(type($component_ptr))", results(component_ptr), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("spirv.AccessChain", format = "$base_ptr `[` $indices `]` attr-dict `:` type($base_ptr) `,` type($indices) `->` qualified(type($component_ptr))", results(component_ptr), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("base_ptr" = Tp::Dialect("spirv.ptr"), "indices" = Tp::Or(&[Tp::Int(Some(8), None), Tp::Int(Some(16), None), Tp::Int(Some(32), None), Tp::Int(Some(64), None)]), "component_ptr" = Tp::Dialect("spirv.ptr")))]
 pub struct AccessChainOp<'a> {
     #[slot(base_ptr_ty)]
     pub base_ptr: ValueId,

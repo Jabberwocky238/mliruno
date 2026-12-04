@@ -5,7 +5,7 @@ use super::*;
 ///
 /// The `xevm.truncf` operation truncates a floating point value from
 /// f16/bf16 to f8/bf8/f4 format.
-#[mlir::op("xevm.truncf", format = "$src ` ` `{` $src_etype `,` $dst_etype `}` attr-dict `:` functional-type($src, $dst)", results(dst))]
+#[mlir::op("xevm.truncf", format = "$src ` ` `{` $src_etype `,` $dst_etype `}` attr-dict `:` functional-type($src, $dst)", results(dst), types("src" = Tp::Or(&[Tp::And(&[Tp::FixedVector, Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::BF16)])), Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1)]), Tp::Float(FloatKind::F16), Tp::Float(FloatKind::BF16)]), "dst" = Tp::Or(&[Tp::And(&[Tp::FixedVector, Tp::Elem(&Tp::Or(&[Tp::Int(Some(8), Some(Sign::Signless)), Tp::Int(Some(4), Some(Sign::Signless))])), Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1)]), Tp::Int(Some(8), Some(Sign::Signless)), Tp::Int(Some(4), Some(Sign::Signless))])))]
 pub struct TruncfOp<'a> {
     #[slot(src_ty)]
     pub src: ValueId,

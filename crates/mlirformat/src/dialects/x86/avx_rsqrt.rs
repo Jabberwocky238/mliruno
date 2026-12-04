@@ -2,7 +2,7 @@
 use super::*;
 
 /// `x86.avx.rsqrt`: Rsqrt
-#[mlir::op("x86.avx.rsqrt", format = "$a attr-dict `:` type($a)", results(b), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType, X86IntrinsicOp), effects(), kinds(operands = [K::Vector], results = [K::Vector]))]
+#[mlir::op("x86.avx.rsqrt", format = "$a attr-dict `:` type($a)", results(b), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType, X86IntrinsicOp), effects(), kinds(operands = [K::Vector], results = [K::Vector]), types("a" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Float(FloatKind::F32)), Tp::NumElements(Cmp::Eq, 8)]), "b" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Float(FloatKind::F32)), Tp::NumElements(Cmp::Eq, 8)])))]
 pub struct RsqrtOp<'a> {
     #[slot(b)]
     pub a: ValueId,

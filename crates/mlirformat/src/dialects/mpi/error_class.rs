@@ -5,7 +5,7 @@ use super::*;
 ///
 /// `MPI_Error_class` maps return values from MPI calls to a set of well-known
 /// MPI error classes.
-#[mlir::op("mpi.error_class", format = "$val attr-dict `:` type($val)", results(errclass), effects())]
+#[mlir::op("mpi.error_class", format = "$val attr-dict `:` type($val)", results(errclass), effects(), types("val" = Tp::Dialect("mpi.retval"), "errclass" = Tp::Dialect("mpi.retval")))]
 pub struct ErrorClassOp<'a> {
     #[slot(val_ty)]
     pub val: ValueId,

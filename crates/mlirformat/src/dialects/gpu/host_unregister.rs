@@ -7,7 +7,7 @@ use super::*;
 ///
 /// This operation may not be supported in every environment, there is not yet a
 ///     way to check at runtime whether this feature is supported.
-#[mlir::op("gpu.host_unregister", format = "$value attr-dict `:` type($value)")]
+#[mlir::op("gpu.host_unregister", format = "$value attr-dict `:` type($value)", types("value" = Tp::And(&[Tp::UnrankedMemRef, Tp::Elem(&Tp::Not(&Tp::Token))])))]
 pub struct HostUnregisterOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,

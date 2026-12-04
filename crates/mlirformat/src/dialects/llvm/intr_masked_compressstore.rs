@@ -3,7 +3,7 @@ use super::*;
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.masked.compressstore", kinds(operands = [K::Vector, K::Any, K::Vector]))]
+#[mlir::op("llvm.intr.masked.compressstore", kinds(operands = [K::Vector, K::Any, K::Vector]), types("ptr" = Tp::Dialect("llvm.ptr"), "mask" = Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless)))))]
 pub struct masked_compressstore<'a> {
     #[slot(value_ty)]
     pub value: ValueId,

@@ -24,7 +24,7 @@ use super::*;
 /// value. If the result type is an extent tensor (and can therefore not hold
 /// the error value) the behavior may be undefined. The optional string
 /// attribute can be used to describe the error case.
-#[mlir::op("shape.broadcast", format = "$shapes attr-dict `:` type($shapes) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative), effects(), ods("error" = C::Str))]
+#[mlir::op("shape.broadcast", format = "$shapes attr-dict `:` type($shapes) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative), effects(), ods("error" = C::Str), types("shapes" = Tp::Or(&[Tp::Dialect("shape.shape"), Tp::And(&[Tp::RankedTensor, Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Index)])]), "result" = Tp::Or(&[Tp::Dialect("shape.shape"), Tp::And(&[Tp::RankedTensor, Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Index)])])))]
 pub struct BroadcastOp<'a> {
     #[slot(shapes_ty)]
     pub shapes: Vec<ValueId>,

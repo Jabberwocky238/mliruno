@@ -22,7 +22,7 @@ use crate::{AsmNamed, Operation};
 ///
 /// A negative value is returned if there is no neighbor in the respective
 /// direction along the given `split_axes`.
-#[mlir::op("shard.neighbors_linear_indices", asm_names = names, format = "`on` $grid `[` $device `]` `split_axes` `=` $split_axes attr-dict `:` qualified(type($neighbor_down)) `,` qualified(type($neighbor_up))", results(neighbor_down, neighbor_up), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("grid" = C::FlatSymbolRef, "split_axes" = C::DenseArray { elem: Elem::Int(16), order: None, min: None }), kinds(results = [K::Index, K::Index]))]
+#[mlir::op("shard.neighbors_linear_indices", asm_names = names, format = "`on` $grid `[` $device `]` `split_axes` `=` $split_axes attr-dict `:` qualified(type($neighbor_down)) `,` qualified(type($neighbor_up))", results(neighbor_down, neighbor_up), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("grid" = C::FlatSymbolRef, "split_axes" = C::DenseArray { elem: Elem::Int(16), order: None, min: None }), kinds(results = [K::Index, K::Index]), types("device" = Tp::Index, "neighbor_down" = Tp::Index, "neighbor_up" = Tp::Index))]
 pub struct NeighborsLinearIndicesOp<'a> {
     #[slot(device_ty)]
     pub device: Vec<ValueId>,

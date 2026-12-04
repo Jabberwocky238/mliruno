@@ -18,7 +18,7 @@ use super::*;
 /// computed source lane index is valid.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#data-movement-and-conversion-instructions-shfl-sync)
-#[mlir::op("nvvm.shfl.sync", format = "$kind $thread_mask `,` $val `,` $offset `,` $mask_and_clamp attr-dict `:` type($val) `->` type($res)", results(res), traits(NVVMRequiresSM = [300]), ods("kind" = C::DialectCases("nvvm.shfl_kind", Pick::OneOf(&["bfly", "up", "down", "idx"])), "return_value_and_is_valid" = C::Unit), kinds(operands = [K::Integer, K::Any, K::Integer, K::Integer]))]
+#[mlir::op("nvvm.shfl.sync", format = "$kind $thread_mask `,` $val `,` $offset `,` $mask_and_clamp attr-dict `:` type($val) `->` type($res)", results(res), traits(NVVMRequiresSM = [300]), ods("kind" = C::DialectCases("nvvm.shfl_kind", Pick::OneOf(&["bfly", "up", "down", "idx"])), "return_value_and_is_valid" = C::Unit), kinds(operands = [K::Integer, K::Any, K::Integer, K::Integer]), types("thread_mask" = Tp::Int(Some(32), Some(Sign::Signless)), "val" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Float(FloatKind::F32)]), "offset" = Tp::Int(Some(32), Some(Sign::Signless)), "mask_and_clamp" = Tp::Int(Some(32), Some(Sign::Signless)), "res" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Float(FloatKind::F32), Tp::Dialect("llvm.struct")])))]
 pub struct ShflOp<'a> {
     #[slot(thread_mask_ty)]
     pub thread_mask: ValueId,

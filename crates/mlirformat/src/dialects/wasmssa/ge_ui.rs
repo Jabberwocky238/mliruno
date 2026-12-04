@@ -8,7 +8,7 @@ use super::*;
 /// ```mlir
 /// %a = wasmssa.ge_ui %b %c : i32
 /// ```
-#[mlir::op("wasmssa.ge_ui", format = "$lhs $rhs `:` type($lhs) `->` type($result) attr-dict", results(result), kinds(results = [K::Integer]))]
+#[mlir::op("wasmssa.ge_ui", format = "$lhs $rhs `:` type($lhs) `->` type($result) attr-dict", results(result), kinds(results = [K::Integer]), types("lhs" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))]), "rhs" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))]), "result" = Tp::Int(Some(32), Some(Sign::Signless))))]
 pub struct GeUIOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,

@@ -15,7 +15,7 @@ use super::*;
 /// %dst = x86.avx.bcst_to_f32.packed %a : memref<1xbf16> -> vector<8xf32>
 /// %dst = x86.avx.bcst_to_f32.packed %a : memref<1xf16> -> vector<8xf32>
 /// ```
-#[mlir::op("x86.avx.bcst_to_f32.packed", format = "$a attr-dict`:` type($a)`->` type($dst)", results(dst), traits(X86IntrinsicOp), effects(read(op)), kinds(operands = [K::MemRef], results = [K::Vector]))]
+#[mlir::op("x86.avx.bcst_to_f32.packed", format = "$a attr-dict`:` type($a)`->` type($dst)", results(dst), traits(X86IntrinsicOp), effects(read(op)), kinds(operands = [K::MemRef], results = [K::Vector]), types("a" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F16)]))]), "dst" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Float(FloatKind::F32)), Tp::Or(&[Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8)])])))]
 pub struct BcstToPackedF32Op<'a> {
     #[slot(a_ty)]
     pub a: ValueId,

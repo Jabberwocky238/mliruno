@@ -20,7 +20,7 @@ use super::*;
 /// %result = ptr.masked_load %ptr, %mask, %passthrough :
 ///   !ptr.ptr<#ptr.generic_space> -> tensor<4xf32>
 /// ```
-#[mlir::op("ptr.masked_load", format = "$ptr `,` $mask `,` $passthrough (`alignment` `=` $alignment^)? attr-dict `:` qualified(type($ptr)) `->` type($result)", results(result), effects(custom))]
+#[mlir::op("ptr.masked_load", format = "$ptr `,` $mask `,` $passthrough (`alignment` `=` $alignment^)? attr-dict `:` qualified(type($ptr)) `->` type($result)", results(result), effects(custom), types("ptr" = Tp::Dialect("ptr.ptr"), "mask" = Tp::And(&[Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless)))]), "passthrough" = Tp::And(&[Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Not(&Tp::Token))]), "result" = Tp::And(&[Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Not(&Tp::Token))])))]
 pub struct MaskedLoadOp<'a> {
     #[slot(ptr_ty)]
     pub ptr: ValueId,

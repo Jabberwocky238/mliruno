@@ -19,7 +19,7 @@ use super::*;
 /// of the transformation calling the tiling to ensure that the provided
 /// sizes for each dimension make sense with respect to the semantic of
 /// softmax.
-#[mlir::op("linalg.softmax", format = "attr-dict `dimension` `(` $dimension `)` `ins` `(` $input `:` type($input) `)` `outs` `(` $output `:` type($output) `)` (`->` type($result)^)?", results(result), effects(custom), ods("dimension" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }))]
+#[mlir::op("linalg.softmax", format = "attr-dict `dimension` `(` $dimension `)` `ins` `(` $input `:` type($input) `)` `outs` `(` $output `:` type($output) `)` (`->` type($result)^)?", results(result), effects(custom), ods("dimension" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }), types("input" = Tp::And(&[Tp::Shaped, Tp::Elem(&Tp::Not(&Tp::Token))]), "output" = Tp::And(&[Tp::Shaped, Tp::Elem(&Tp::Not(&Tp::Token))]), "result" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))])))]
 pub struct SoftmaxOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

@@ -12,7 +12,7 @@ use super::*;
 /// ```mlir
 /// %attr = pdl_interp.get_attribute "attr" of %op
 /// ```
-#[mlir::op("pdl_interp.get_attribute", format = "$name `of` $inputOp attr-dict", results(attribute), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("name" = C::Str))]
+#[mlir::op("pdl_interp.get_attribute", format = "$name `of` $inputOp attr-dict", results(attribute), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("name" = C::Str), types("inputOp" = Tp::Dialect("pdl.operation"), "attribute" = Tp::Dialect("pdl.attribute")))]
 pub struct GetAttributeOp<'a> {
     #[slot(input_op_ty, name = "inputOp")]
     pub input_op: ValueId,

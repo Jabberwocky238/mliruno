@@ -8,7 +8,7 @@ use super::*;
 /// ```mlir
 /// %a = wasmssa.max %b %c : f32
 /// ```
-#[mlir::op("wasmssa.max", format = "$lhs $rhs `:` type($lhs) attr-dict", results(result))]
+#[mlir::op("wasmssa.max", format = "$lhs $rhs `:` type($lhs) attr-dict", results(result), types("lhs" = Tp::Or(&[Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)]), "rhs" = Tp::Or(&[Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)]), "result" = Tp::Or(&[Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])))]
 pub struct MaxOp<'a> {
     #[slot(result)]
     pub lhs: ValueId,

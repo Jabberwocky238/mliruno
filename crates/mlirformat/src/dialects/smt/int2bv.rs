@@ -9,7 +9,7 @@ use super::*;
 /// The resulting bit-vector has n bits, where the i'th bit (counting from 0
 /// to n-1) is 1 if (t1 div 2^i) mod 2 is 1.
 /// The node t1 must have integer sort.
-#[mlir::op("smt.int2bv", format = "$input attr-dict `:` qualified(type($result))", results(result))]
+#[mlir::op("smt.int2bv", format = "$input attr-dict `:` qualified(type($result))", results(result), types("input" = Tp::Dialect("smt.int"), "result" = Tp::Dialect("smt.bv")))]
 pub struct Int2BVOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

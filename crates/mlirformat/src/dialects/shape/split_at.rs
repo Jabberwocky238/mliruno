@@ -25,7 +25,7 @@ use super::*;
 /// - `index` is in the range [-rank(operand),rank(operand)]
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("shape.split_at", results(head, tail), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("shape.split_at", results(head, tail), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("operand" = Tp::Or(&[Tp::Dialect("shape.shape"), Tp::And(&[Tp::RankedTensor, Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Index)])]), "index" = Tp::Or(&[Tp::Dialect("shape.size"), Tp::Index]), "head" = Tp::Or(&[Tp::Dialect("shape.shape"), Tp::And(&[Tp::RankedTensor, Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Index)])]), "tail" = Tp::Or(&[Tp::Dialect("shape.shape"), Tp::And(&[Tp::RankedTensor, Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Index)])])))]
 pub struct SplitAtOp<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,

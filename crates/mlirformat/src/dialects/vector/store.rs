@@ -67,7 +67,7 @@ use super::*;
 /// store operation. It must be a positive power of 2. The operation must access
 /// memory at an address aligned to this boundary. Violating this requirement
 /// triggers immediate undefined behavior.
-#[mlir::op("vector.store", format = "$valueToStore `,` $base `[` $indices `]` attr-dict `:` type($base) `,` type($valueToStore)", effects(write(operand = 1)), ods("nontemporal" = C::Bool))]
+#[mlir::op("vector.store", format = "$valueToStore `,` $base `[` $indices `]` attr-dict `:` type($base) `,` type($valueToStore)", effects(write(operand = 1)), ods("nontemporal" = C::Bool), types("valueToStore" = Tp::And(&[Tp::Vector, Tp::Elem(&Tp::Not(&Tp::Token))]), "indices" = Tp::Index))]
 pub struct StoreOp<'a> {
     #[slot(value_to_store_ty, name = "valueToStore")]
     pub value_to_store: ValueId,

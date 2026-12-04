@@ -1,6 +1,6 @@
 use super::*;
 
-#[mlir::op("complex.angle", format = "$complex (`fastmath` `` $fastmath^)? attr-dict `:` type($complex)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise), effects(), ods("fastmath" = C::Dialect("arith.fastmath")), kinds(results = [K::Float]))]
+#[mlir::op("complex.angle", format = "$complex (`fastmath` `` $fastmath^)? attr-dict `:` type($complex)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise), effects(), ods("fastmath" = C::Dialect("arith.fastmath")), kinds(results = [K::Float]), types("complex" = Tp::Complex, "result" = Tp::AnyFloat))]
 pub struct AngleOp<'a> {
     #[slot(ty)]
     pub complex: ValueId,

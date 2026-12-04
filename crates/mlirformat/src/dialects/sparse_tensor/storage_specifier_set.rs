@@ -11,7 +11,7 @@ use super::*;
 /// %0 = sparse_tensor.storage_specifier.set %arg0 crd_mem_sz at 0 with %new_sz
 ///    : !sparse_tensor.storage_specifier<#COO>
 /// ```
-#[mlir::op("sparse_tensor.storage_specifier.set", format = "$specifier $specifierKind (`at` $level^)? `with` $value attr-dict `:` qualified(type($result))", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("specifierKind" = C::DialectCases("sparse_tensor.kind", Pick::OneOf(&["lvl_sz", "pos_mem_sz", "crd_mem_sz", "val_mem_sz", "dim_offset", "dim_stride"]))), kinds(operands = [K::Any, K::Index]))]
+#[mlir::op("sparse_tensor.storage_specifier.set", format = "$specifier $specifierKind (`at` $level^)? `with` $value attr-dict `:` qualified(type($result))", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("specifierKind" = C::DialectCases("sparse_tensor.kind", Pick::OneOf(&["lvl_sz", "pos_mem_sz", "crd_mem_sz", "val_mem_sz", "dim_offset", "dim_stride"]))), kinds(operands = [K::Any, K::Index]), types("specifier" = Tp::Dialect("sparse_tensor.storage_specifier"), "value" = Tp::Index, "result" = Tp::Dialect("sparse_tensor.storage_specifier")))]
 pub struct SetStorageSpecifierOp<'a> {
     #[slot(result)]
     pub specifier: ValueId,

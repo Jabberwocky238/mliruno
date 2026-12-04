@@ -4,7 +4,7 @@ use super::*;
 /// `tosa.cast`: Cast operation.
 ///
 /// Casts a tensor from one data type to another.
-#[mlir::op("tosa.cast", format = "$input attr-dict `:` functional-type($input, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultShape, TosaOp, TosaResolvableShapeOperands), effects(), kinds(operands = [K::Tensor], results = [K::Tensor]))]
+#[mlir::op("tosa.cast", format = "$input attr-dict `:` functional-type($input, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultShape, TosaOp, TosaResolvableShapeOperands), effects(), kinds(operands = [K::Tensor], results = [K::Tensor]), types("input" = Tp::And(&[Tp::Tensor, Tp::Or(&[Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero]), Tp::UnrankedTensor])]), "output" = Tp::And(&[Tp::Tensor, Tp::Or(&[Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero]), Tp::UnrankedTensor])])))]
 pub struct CastOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

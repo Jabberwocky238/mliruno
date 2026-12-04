@@ -17,7 +17,7 @@ use super::*;
 /// ```mlir
 /// %1 = spirv.ConvertPtrToU %0 : !spirv.ptr<i32, Generic> to i32
 /// ```
-#[mlir::op("spirv.ConvertPtrToU", format = "$pointer attr-dict `:` type($pointer) `to` type($result)", results(result), kinds(results = [K::Integer]))]
+#[mlir::op("spirv.ConvertPtrToU", format = "$pointer attr-dict `:` type($pointer) `to` type($result)", results(result), kinds(results = [K::Integer]), types("pointer" = Tp::Dialect("spirv.ptr"), "result" = Tp::Or(&[Tp::Int(Some(8), None), Tp::Int(Some(16), None), Tp::Int(Some(32), None), Tp::Int(Some(64), None)])))]
 pub struct ConvertPtrToUOp<'a> {
     #[slot(pointer_ty)]
     pub pointer: ValueId,

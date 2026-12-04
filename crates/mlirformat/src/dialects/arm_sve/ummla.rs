@@ -16,7 +16,7 @@ use super::*;
 ///
 /// Source:
 /// https://developer.arm.com/documentation/100987/0000
-#[mlir::op("arm_sve.ummla", format = "$acc `,` $src1 `,` $src2 attr-dict `:` type($src1) `to` type($dst)", results(dst), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector, K::Vector, K::Vector], results = [K::Vector]))]
+#[mlir::op("arm_sve.ummla", format = "$acc `,` $src1 `,` $src2 attr-dict `:` type($src1) `to` type($dst)", results(dst), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector, K::Vector, K::Vector], results = [K::Vector]), types("acc" = Tp::And(&[Tp::ScalableVector, Tp::Elem(&Tp::Int(Some(32), Some(Sign::Signless))), Tp::NumElements(Cmp::Eq, 4)]), "src1" = Tp::And(&[Tp::ScalableVector, Tp::Elem(&Tp::Int(Some(8), Some(Sign::Signless))), Tp::NumElements(Cmp::Eq, 16)]), "src2" = Tp::And(&[Tp::ScalableVector, Tp::Elem(&Tp::Int(Some(8), Some(Sign::Signless))), Tp::NumElements(Cmp::Eq, 16)]), "dst" = Tp::And(&[Tp::ScalableVector, Tp::Elem(&Tp::Int(Some(32), Some(Sign::Signless))), Tp::NumElements(Cmp::Eq, 4)])))]
 pub struct UmmlaOp<'a> {
     #[slot(dst)]
     pub acc: ValueId,

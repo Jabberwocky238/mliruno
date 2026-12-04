@@ -5,7 +5,7 @@ use super::*;
 
 /// `smt.eq %a, %b : t` (SMTOps.cpp `parseSameOperandTypeVariadicToBoolOp`): the operands' one
 /// type once
-#[mlir::op("smt.eq", custom, results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameTypeOperands), effects())]
+#[mlir::op("smt.eq", custom, results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameTypeOperands), effects(), types("result" = Tp::Dialect("smt.bool")))]
 pub struct EqOp<'a> {
     #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,

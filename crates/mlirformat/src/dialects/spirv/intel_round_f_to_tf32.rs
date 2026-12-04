@@ -20,7 +20,7 @@ use super::*;
 /// %1 = spirv.RoundFToTF32 %0 : f32 to f32
 /// %3 = spirv.RoundFToTF32 %2 : vector<3xf32> to vector<3xf32>
 /// ```
-#[mlir::op("spirv.INTEL.RoundFToTF32", format = "$operand attr-dict `:` type($operand) `to` type($result)", results(result), traits(SameOperandsAndResultShape))]
+#[mlir::op("spirv.INTEL.RoundFToTF32", format = "$operand attr-dict `:` type($operand) `to` type($result)", results(result), traits(SameOperandsAndResultShape), types("operand" = Tp::Or(&[Tp::Float(FloatKind::F32), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1), Tp::FixedVector, Tp::Elem(&Tp::Float(FloatKind::F32)), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])])]), "result" = Tp::Or(&[Tp::Float(FloatKind::F32), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1), Tp::FixedVector, Tp::Elem(&Tp::Float(FloatKind::F32)), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])])])))]
 pub struct INTELRoundFToTF32Op<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,

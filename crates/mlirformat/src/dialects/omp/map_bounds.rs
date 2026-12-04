@@ -71,7 +71,7 @@ use super::*;
 /// This operation must have an `upper_bound` or `extent` (or both are allowed -
 /// but not checked for consistency). When the source language's arrays are
 /// not zero-based, the `start_idx` must specify the zero-position index.
-#[mlir::op("omp.map.bounds", format = "oilist( `lower_bound` `(` $lower_bound `:` type($lower_bound) `)` | `upper_bound` `(` $upper_bound `:` type($upper_bound) `)` | `extent` `(` $extent `:` type($extent) `)` | `stride` `(` $stride `:` type($stride) `)` | `start_idx` `(` $start_idx `:` type($start_idx) `)` ) attr-dict", results(result), traits(AttrSizedOperandSegments), effects(), ods("stride_in_bytes" = C::Bool))]
+#[mlir::op("omp.map.bounds", format = "oilist( `lower_bound` `(` $lower_bound `:` type($lower_bound) `)` | `upper_bound` `(` $upper_bound `:` type($upper_bound) `)` | `extent` `(` $extent `:` type($extent) `)` | `stride` `(` $stride `:` type($stride) `)` | `start_idx` `(` $start_idx `:` type($start_idx) `)` ) attr-dict", results(result), traits(AttrSizedOperandSegments), effects(), ods("stride_in_bytes" = C::Bool), types("lower_bound" = Tp::Or(&[Tp::Int(None, None), Tp::Index]), "upper_bound" = Tp::Or(&[Tp::Int(None, None), Tp::Index]), "extent" = Tp::Or(&[Tp::Int(None, None), Tp::Index]), "stride" = Tp::Or(&[Tp::Int(None, None), Tp::Index]), "start_idx" = Tp::Or(&[Tp::Int(None, None), Tp::Index]), "result" = Tp::Dialect("omp.map_bounds_ty")))]
 pub struct MapBoundsOp<'a> {
     #[slot(lower_bound_ty)]
     pub lower_bound: Vec<ValueId>,

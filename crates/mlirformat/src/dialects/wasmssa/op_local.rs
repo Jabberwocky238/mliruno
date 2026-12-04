@@ -2,7 +2,7 @@
 use super::*;
 
 /// `wasmssa.local of type i32` (WasmSSAOps.td): the result `!wasmssa<local ref to i32>`
-#[mlir::op("wasmssa.local", custom, results(result))]
+#[mlir::op("wasmssa.local", custom, results(result), types("result" = Tp::Dialect("wasmssa.local")))]
 pub struct LocalOp<'a> {
     #[attr(name = "type")]
     pub type_: Attribute<'a>,

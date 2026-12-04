@@ -12,7 +12,7 @@ use super::*;
 ///   {signA = false, signB = false, clamp = false} :
 ///   (vector<4xi32>, vector<4xi32>, vector<8xi32>) -> vector<8xi32>
 /// ```
-#[mlir::op("rocdl.wmma.i32.16x16x16.iu4", format = "$a `,` $b `,` $c attr-dict `:` functional-type($a $b $c, $res)", results(res), ods("signA" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }, "signB" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }, "clamp" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }))]
+#[mlir::op("rocdl.wmma.i32.16x16x16.iu4", format = "$a `,` $b `,` $c attr-dict `:` functional-type($a $b $c, $res)", results(res), ods("signA" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }, "signB" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }, "clamp" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }), types("a" = Tp::Or(&[Tp::Int(None, None), Tp::Elem(&Tp::Int(None, None))]), "b" = Tp::Or(&[Tp::Int(None, None), Tp::Elem(&Tp::Int(None, None))]), "c" = Tp::Or(&[Tp::Int(None, None), Tp::Elem(&Tp::Int(None, None))]), "res" = Tp::Or(&[Tp::Int(None, None), Tp::Elem(&Tp::Int(None, None))])))]
 pub struct wmma_i32_16x16x16_iu4<'a> {
     #[slot(a_ty)]
     pub a: ValueId,

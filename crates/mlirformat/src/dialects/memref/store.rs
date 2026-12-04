@@ -31,7 +31,7 @@ use super::*;
 /// ```mlir
 /// memref.store %val, %A[%a, %b] : memref<8x?xi32, #layout, memspace0>
 /// ```
-#[mlir::op("memref.store", format = "$value `,` $memref `[` $indices `]` attr-dict `:` type($memref)", traits(MemRefsNormalizable), effects(write(operand = 1)), ods("nontemporal" = C::Bool))]
+#[mlir::op("memref.store", format = "$value `,` $memref `[` $indices `]` attr-dict `:` type($memref)", traits(MemRefsNormalizable), effects(write(operand = 1)), ods("nontemporal" = C::Bool), types("value" = Tp::Not(&Tp::Token), "indices" = Tp::Index))]
 pub struct StoreOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,

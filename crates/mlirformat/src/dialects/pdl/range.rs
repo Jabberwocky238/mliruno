@@ -26,7 +26,7 @@ use super::*;
 /// determine how to extract the underlying elements. If we can't, e.g. if
 /// there are multiple sub ranges used for construction, we won't be able
 /// to determine their sizes during constraint time.
-#[mlir::op("pdl.range", format = "($arguments^ `:` type($arguments))? custom<RangeType>(ref(type($arguments)), type($result)) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasParent = [RewriteOp]), effects())]
+#[mlir::op("pdl.range", format = "($arguments^ `:` type($arguments))? custom<RangeType>(ref(type($arguments)), type($result)) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasParent = [RewriteOp]), effects(), types("result" = Tp::Dialect("pdl.range")))]
 pub struct RangeOp<'a> {
     #[slot(arguments_ty)]
     pub arguments: Vec<ValueId>,

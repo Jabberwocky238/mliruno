@@ -5,7 +5,7 @@ use super::*;
 ///
 /// This operation can optionally return an `!mpi.retval` value that can be used
 /// to check for errors.
-#[mlir::op("mpi.comm_size", format = "`(` $comm `)` attr-dict `:` type($retval, $size)", results(retval, size), effects())]
+#[mlir::op("mpi.comm_size", format = "`(` $comm `)` attr-dict `:` type($retval, $size)", results(retval, size), effects(), types("comm" = Tp::Dialect("mpi.comm"), "retval" = Tp::Dialect("mpi.retval"), "size" = Tp::Int(Some(32), Some(Sign::Signless))))]
 pub struct CommSizeOp<'a> {
     #[slot(comm_ty)]
     pub comm: ValueId,

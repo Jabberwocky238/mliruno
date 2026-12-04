@@ -5,7 +5,7 @@ use super::*;
 ///
 /// Convert 8 packed f32 values to packed fp4, multiplying by the exponent part of `scale`
 /// before doing so and apply stochastic rounding. This op is for gfx1250+ arch.
-#[mlir::op("rocdl.cvt.scalef32.sr.pk8.fp4.f32", format = "attr-dict $src `,` $seed `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector, K::Integer, K::Float], results = [K::Integer]))]
+#[mlir::op("rocdl.cvt.scalef32.sr.pk8.fp4.f32", format = "attr-dict $src `,` $seed `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector, K::Integer, K::Float], results = [K::Integer]), types("src" = Tp::And(&[Tp::FixedVector, Tp::Elem(&Tp::Float(FloatKind::F32)), Tp::NumElements(Cmp::Eq, 8)]), "seed" = Tp::Int(Some(32), Some(Sign::Signless)), "scale" = Tp::Float(FloatKind::F32), "res" = Tp::Int(Some(32), Some(Sign::Signless))))]
 pub struct CvtScaleF32SrPk8Fp4F32Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,

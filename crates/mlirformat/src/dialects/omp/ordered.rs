@@ -17,7 +17,7 @@ use super::*;
 /// clause or the index of the element of "vec" for the DEPEND(SINK: vec)
 /// clause. It contains the operands in multiple "vec" when multiple
 /// DEPEND(SINK: vec) clauses exist in one ORDERED directive.
-#[mlir::op("omp.ordered", format = "( `depend_type` `` $doacross_depend_type^)? ( `depend_vec` `(` $doacross_depend_vars^ `:` type($doacross_depend_vars) `)` )? attr-dict", ods("doacross_depend_type" = C::DialectCases("omp.clause_depend", Pick::OneOf(&["dependsource", "dependsink"]))))]
+#[mlir::op("omp.ordered", format = "( `depend_type` `` $doacross_depend_type^)? ( `depend_vec` `(` $doacross_depend_vars^ `:` type($doacross_depend_vars) `)` )? attr-dict", ods("doacross_depend_type" = C::DialectCases("omp.clause_depend", Pick::OneOf(&["dependsource", "dependsink"]))), types("doacross_depend_vars" = Tp::Not(&Tp::Token)))]
 pub struct OrderedOp<'a> {
     #[slot(doacross_depend_vars_ty)]
     pub doacross_depend_vars: Vec<ValueId>,

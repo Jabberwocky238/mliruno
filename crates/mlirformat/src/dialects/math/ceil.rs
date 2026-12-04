@@ -1,6 +1,6 @@
 use super::*;
 
-#[mlir::op("math.ceil", format = "$operand (`fastmath` `` $fastmath^)? attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects(), ods("fastmath" = C::Dialect("arith.fastmath")))]
+#[mlir::op("math.ceil", format = "$operand (`fastmath` `` $fastmath^)? attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects(), ods("fastmath" = C::Dialect("arith.fastmath")), types("operand" = Tp::Or(&[Tp::AnyFloat, Tp::Elem(&Tp::AnyFloat)]), "result" = Tp::Or(&[Tp::AnyFloat, Tp::Elem(&Tp::AnyFloat)])))]
 pub struct CeilOp<'a> {
     #[slot(result)]
     pub operand: ValueId,

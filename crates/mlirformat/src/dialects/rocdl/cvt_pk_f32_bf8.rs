@@ -10,7 +10,7 @@ use super::*;
 /// // Unpack bf8 word to packed f32.
 /// %0 = rocdl.cvt.pk.f32.bf8 %src[false] : vector<2xf32>
 /// ```
-#[mlir::op("rocdl.cvt.pk.f32.bf8", format = "attr-dict $src `[` $wordSel `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("wordSel" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Integer]))]
+#[mlir::op("rocdl.cvt.pk.f32.bf8", format = "attr-dict $src `[` $wordSel `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("wordSel" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Integer]), types("src" = Tp::Int(Some(32), Some(Sign::Signless))))]
 pub struct CvtPkF32Bf8Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,

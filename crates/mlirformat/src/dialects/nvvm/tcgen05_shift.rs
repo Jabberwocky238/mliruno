@@ -9,7 +9,7 @@ use super::*;
 /// address of the matrix in Tensor Memory whose rows must be down shifted.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#tcgen05-instructions-tcgen05-shift)
-#[mlir::op("nvvm.tcgen05.shift", format = "$taddr attr-dict `:` qualified(type($taddr))", traits(NVVMRequiresSM = [1003, 1013, 1033, 1103]), ods("group" = C::DialectCases("nvvm.cta_group", Pick::OneOf(&["cta_1", "cta_2"]))))]
+#[mlir::op("nvvm.tcgen05.shift", format = "$taddr attr-dict `:` qualified(type($taddr))", traits(NVVMRequiresSM = [1003, 1013, 1033, 1103]), ods("group" = C::DialectCases("nvvm.cta_group", Pick::OneOf(&["cta_1", "cta_2"]))), types("taddr" = Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(6)])))]
 pub struct Tcgen05ShiftOp<'a> {
     #[slot(taddr_ty)]
     pub taddr: ValueId,

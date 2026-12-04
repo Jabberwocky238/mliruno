@@ -10,7 +10,7 @@ use super::*;
 /// parent operation's results.
 /// If the parent operation defines no value the vector.yield may be omitted
 /// when printing the region.
-#[mlir::op("vector.yield", format = "attr-dict ($operands^ `:` type($operands))?", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator, ReturnLike), effects())]
+#[mlir::op("vector.yield", format = "attr-dict ($operands^ `:` type($operands))?", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator, ReturnLike), effects(), types("operands" = Tp::Not(&Tp::Token)))]
 pub struct YieldOp<'a> {
     #[slot(operands_ty)]
     pub operands: Vec<ValueId>,

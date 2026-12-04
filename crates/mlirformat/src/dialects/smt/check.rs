@@ -22,7 +22,7 @@ use super::*;
 ///   smt.yield %c-1_i32 : i32
 /// } -> i32
 /// ```
-#[mlir::op("smt.check", format = "attr-dict `sat` $satRegion `unknown` $unknownRegion `unsat` $unsatRegion (`->` qualified(type($results))^)?", results(results), traits(NoRegionArguments, SingleBlock, SingleBlockImplicitTerminator = YieldOp))]
+#[mlir::op("smt.check", format = "attr-dict `sat` $satRegion `unknown` $unknownRegion `unsat` $unsatRegion (`->` qualified(type($results))^)?", results(results), traits(NoRegionArguments, SingleBlock, SingleBlockImplicitTerminator = YieldOp), types("results" = Tp::Not(&Tp::Token)))]
 pub struct CheckOp<'a> {
     #[region(name = "satRegion")]
     pub sat_region: RegionId,

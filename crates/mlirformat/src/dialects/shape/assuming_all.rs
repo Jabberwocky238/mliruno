@@ -19,7 +19,7 @@ use super::*;
 /// %wf = shape.assuming_all %w0, %w1 // Failure
 /// %wt = shape.assuming_all %w0, %w2 // Passing
 /// ```
-#[mlir::op("shape.assuming_all", format = "$inputs attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative), effects())]
+#[mlir::op("shape.assuming_all", format = "$inputs attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative), effects(), types("inputs" = Tp::Dialect("shape.witness"), "result" = Tp::Dialect("shape.witness")))]
 pub struct AssumingAllOp<'a> {
     #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,

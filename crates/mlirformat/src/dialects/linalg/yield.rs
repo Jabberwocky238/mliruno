@@ -1,7 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
 
-#[mlir::op("linalg.yield", custom, traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator, ReturnLike), effects())]
+#[mlir::op("linalg.yield", custom, traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator, ReturnLike), effects(), types("values" = Tp::Not(&Tp::Token)))]
 pub struct Yield<'a> {
     #[slot(values_ty)]
     pub values: Vec<ValueId>,

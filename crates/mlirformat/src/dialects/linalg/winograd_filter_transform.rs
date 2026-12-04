@@ -18,7 +18,7 @@ use super::*;
 ///
 /// This operator is defined to represent the high level concept of filter
 /// transformation (G x g x G^T) in the Winograd Conv2D algorithm.
-#[mlir::op("linalg.winograd_filter_transform", format = "attr-dict `fmr` `(` $fmr `)` `ins` `(` $filter `:` type($filter) `)` `outs` `(` $output `:` type($output) `)` `->` type($result)", results(result), ods("fmr" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: Some(&[0, 1, 2]) }), kinds(operands = [K::Tensor, K::Tensor], results = [K::Tensor]))]
+#[mlir::op("linalg.winograd_filter_transform", format = "attr-dict `fmr` `(` $fmr `)` `ins` `(` $filter `:` type($filter) `)` `outs` `(` $output `:` type($output) `)` `->` type($result)", results(result), ods("fmr" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: Some(&[0, 1, 2]) }), kinds(operands = [K::Tensor, K::Tensor], results = [K::Tensor]), types("filter" = Tp::And(&[Tp::RankedTensor, Tp::HasRank, Tp::Rank(Cmp::Eq, 4), Tp::Elem(&Tp::Not(&Tp::Token))]), "output" = Tp::And(&[Tp::RankedTensor, Tp::HasRank, Tp::Rank(Cmp::Eq, 4), Tp::Elem(&Tp::Not(&Tp::Token))]), "result" = Tp::And(&[Tp::RankedTensor, Tp::HasRank, Tp::Rank(Cmp::Eq, 4), Tp::Elem(&Tp::Not(&Tp::Token))])))]
 pub struct WinogradFilterTransformOp<'a> {
     #[slot(filter_ty)]
     pub filter: ValueId,

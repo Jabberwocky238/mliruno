@@ -13,7 +13,7 @@ use super::*;
 /// ```mlir
 /// %0 = spirv.Tosa.LogicalNot %input1 : !spirv.arm.tensor<54x26x10xi1> -> !spirv.arm.tensor<54x26x10xi1>
 /// ```
-#[mlir::op("spirv.Tosa.LogicalNot", format = "$input1 attr-dict `:` qualified(type($input1)) `->` qualified(type($output))", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("spirv.Tosa.LogicalNot", format = "$input1 attr-dict `:` qualified(type($input1)) `->` qualified(type($output))", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("input1" = Tp::And(&[Tp::Dialect("spirv.arm.tensor"), Tp::HasRank, Tp::Or(&[Tp::Rank(Cmp::Eq, 1), Tp::Rank(Cmp::Eq, 2), Tp::Rank(Cmp::Eq, 3), Tp::Rank(Cmp::Eq, 4), Tp::Rank(Cmp::Eq, 5), Tp::Rank(Cmp::Eq, 6)]), Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless)))]), "output" = Tp::And(&[Tp::Dialect("spirv.arm.tensor"), Tp::HasRank, Tp::Or(&[Tp::Rank(Cmp::Eq, 1), Tp::Rank(Cmp::Eq, 2), Tp::Rank(Cmp::Eq, 3), Tp::Rank(Cmp::Eq, 4), Tp::Rank(Cmp::Eq, 5), Tp::Rank(Cmp::Eq, 6)]), Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless)))])))]
 pub struct TosaLogicalNotOp<'a> {
     #[slot(output)]
     pub input1: ValueId,

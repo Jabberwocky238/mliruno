@@ -1,7 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
 
-#[mlir::op("llvm.uitofp", format = "(`nneg` $nonNeg^)? $arg attr-dict `:` type($arg) `to` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("nonNeg" = C::Unit))]
+#[mlir::op("llvm.uitofp", format = "(`nneg` $nonNeg^)? $arg attr-dict `:` type($arg) `to` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("nonNeg" = C::Unit), types("arg" = Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::Elem(&Tp::Int(None, Some(Sign::Signless)))])))]
 pub struct UIToFPOp<'a> {
     #[slot(arg_ty)]
     pub arg: ValueId,

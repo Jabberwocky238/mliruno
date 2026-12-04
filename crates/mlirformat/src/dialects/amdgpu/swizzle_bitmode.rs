@@ -8,7 +8,7 @@ use super::*;
 ///
 /// Supports arbitrary int/float/vector types, which will be repacked to i32 and
 /// one or more `rocdl.ds_swizzle` ops during lowering.
-#[mlir::op("amdgpu.swizzle_bitmode", format = "$src $and_mask $or_mask $xor_mask attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("and_mask" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "or_mask" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "xor_mask" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }))]
+#[mlir::op("amdgpu.swizzle_bitmode", format = "$src $and_mask $or_mask $xor_mask attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("and_mask" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "or_mask" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "xor_mask" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }), types("src" = Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::AnyFloat, Tp::And(&[Tp::FixedVector, Tp::Elem(&Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::AnyFloat])), Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1)])]), "result" = Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::AnyFloat, Tp::And(&[Tp::FixedVector, Tp::Elem(&Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::AnyFloat])), Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1)])])))]
 pub struct SwizzleBitModeOp<'a> {
     #[slot(result)]
     pub src: ValueId,

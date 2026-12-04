@@ -27,7 +27,7 @@ use super::*;
 ///
 /// %1 = sparse_tensor.load %0 hasInserts : tensor<16x32xf32, #CSR>
 /// ```
-#[mlir::op("sparse_tensor.load", format = "$tensor (`hasInserts` $hasInserts^)? attr-dict `:` type($tensor)", results(result), traits(SameOperandsAndResultType), ods("hasInserts" = C::Unit), kinds(operands = [K::Tensor], results = [K::Tensor]))]
+#[mlir::op("sparse_tensor.load", format = "$tensor (`hasInserts` $hasInserts^)? attr-dict `:` type($tensor)", results(result), traits(SameOperandsAndResultType), ods("hasInserts" = C::Unit), kinds(operands = [K::Tensor], results = [K::Tensor]), types("tensor" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))]), "result" = Tp::And(&[Tp::Tensor, Tp::Elem(&Tp::Not(&Tp::Token))])))]
 pub struct LoadOp<'a> {
     #[slot(result)]
     pub tensor: ValueId,

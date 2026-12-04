@@ -2,7 +2,7 @@
 use super::*;
 
 /// `shape.yield`: Returns the value to parent op
-#[mlir::op("shape.yield", format = "attr-dict ($operands^ `:` type($operands))?", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasParent = [crate::dialects::shape::ReduceOp, FunctionLibraryOp], IsTerminator, ReturnLike), effects())]
+#[mlir::op("shape.yield", format = "attr-dict ($operands^ `:` type($operands))?", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasParent = [crate::dialects::shape::ReduceOp, FunctionLibraryOp], IsTerminator, ReturnLike), effects(), types("operands" = Tp::Not(&Tp::Token)))]
 pub struct YieldOp<'a> {
     #[slot(operands_ty)]
     pub operands: Vec<ValueId>,

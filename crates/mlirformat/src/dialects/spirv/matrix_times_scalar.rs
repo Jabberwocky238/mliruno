@@ -17,7 +17,7 @@ use super::*;
 /// !spirv.matrix<3 x vector<3xf32>>, f32 -> !spirv.matrix<3 x vector<3xf32>>
 ///
 /// ```
-#[mlir::op("spirv.MatrixTimesScalar", format = "$matrix `,` $scalar attr-dict `:` type($matrix) `,` type($scalar)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("spirv.MatrixTimesScalar", format = "$matrix `,` $scalar attr-dict `:` type($matrix) `,` type($scalar)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("matrix" = Tp::Or(&[Tp::Dialect("spirv.matrix"), Tp::Dialect("spirv.coopmatrix")]), "scalar" = Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)]), "result" = Tp::Or(&[Tp::Dialect("spirv.matrix"), Tp::Dialect("spirv.coopmatrix")])))]
 pub struct MatrixTimesScalarOp<'a> {
     #[slot(result)]
     pub matrix: ValueId,

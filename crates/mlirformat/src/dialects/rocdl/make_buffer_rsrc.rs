@@ -1,7 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
 
-#[mlir::op("rocdl.make.buffer.rsrc", format = "$base `,` $stride `,` $numRecords `,` $flags attr-dict `:` type($base) `to` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Any, K::Integer, K::Integer, K::Integer]))]
+#[mlir::op("rocdl.make.buffer.rsrc", format = "$base `,` $stride `,` $numRecords `,` $flags attr-dict `:` type($base) `to` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Any, K::Integer, K::Integer, K::Integer]), types("base" = Tp::Dialect("llvm.ptr"), "stride" = Tp::Int(Some(16), Some(Sign::Signless)), "numRecords" = Tp::Int(Some(64), Some(Sign::Signless)), "flags" = Tp::Int(Some(32), Some(Sign::Signless)), "res" = Tp::Dialect("llvm.ptr")))]
 pub struct MakeBufferRsrcOp<'a> {
     #[slot(base_ty)]
     pub base: ValueId,

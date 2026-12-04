@@ -2,7 +2,7 @@
 use super::*;
 
 #[doc = "`linalg.broadcast`。"]
-#[mlir::op("linalg.broadcast", asm_name = "broadcasted", custom, results(result), traits(ConditionallySpeculatable, HasRecursiveMemoryEffects, LinalgOp, SingleBlock, SingleBlockImplicitTerminator = Yield), effects(custom), ods("dimensions" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }))]
+#[mlir::op("linalg.broadcast", asm_name = "broadcasted", custom, results(result), traits(ConditionallySpeculatable, HasRecursiveMemoryEffects, LinalgOp, SingleBlock, SingleBlockImplicitTerminator = Yield), effects(custom), ods("dimensions" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }), types("input" = Tp::Or(&[Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))])]), "init" = Tp::Or(&[Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))])]), "result" = Tp::And(&[Tp::Tensor, Tp::Elem(&Tp::Not(&Tp::Token))])))]
 pub struct Broadcast<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

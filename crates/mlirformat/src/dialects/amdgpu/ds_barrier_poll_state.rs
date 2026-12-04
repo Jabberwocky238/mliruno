@@ -16,7 +16,7 @@ use super::*;
 /// ```
 ///
 /// This operation is only available on gfx1250+.
-#[mlir::op("amdgpu.ds_barrier_poll_state", format = "$base `[` $indices `]` attr-dict `:` type($base) `->` type($out)", results(out), effects(read(operand = 0), write(operand = 0)))]
+#[mlir::op("amdgpu.ds_barrier_poll_state", format = "$base `[` $indices `]` attr-dict `:` type($base) `->` type($out)", results(out), effects(read(operand = 0), write(operand = 0)), types("indices" = Tp::Index, "out" = Tp::Dialect("amdgpu.ds_barrier_state")))]
 pub struct DsBarrierPollStateOp<'a> {
     #[slot(base_ty)]
     pub base: ValueId,

@@ -2,7 +2,7 @@
 use super::*;
 
 #[doc = "`affine.max #map(%i)[%n]`: the greatest of the map's results."]
-#[mlir::op("affine.max", custom, results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(results = [K::Index]))]
+#[mlir::op("affine.max", custom, results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(results = [K::Index]), types("operands" = Tp::Index))]
 pub struct Max<'a> {
     #[slot(operands_ty, name = "mapOperands")]
     pub map_operands: Vec<ValueId>,

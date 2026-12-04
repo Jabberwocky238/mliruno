@@ -2,7 +2,7 @@
 use super::*;
 
 #[doc = "`linalg.exp`（OpDSL）。"]
-#[mlir::op("linalg.exp", custom, results(result_tensors))]
+#[mlir::op("linalg.exp", custom, results(result_tensors), types("inputs" = Tp::Not(&Tp::Token), "outputs" = Tp::And(&[Tp::Shaped, Tp::Elem(&Tp::Not(&Tp::Token))]), "result_tensors" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))])))]
 pub struct Exp<'a> {
     #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,

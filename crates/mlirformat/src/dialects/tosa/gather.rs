@@ -10,7 +10,7 @@ use super::*;
 ///
 /// This operation is not pure. Undefined behaviour may occur if the specified
 /// indices are out of range.
-#[mlir::op("tosa.gather", format = "$values `,` $indices attr-dict `:` functional-type($values $indices, $output)", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects(), kinds(operands = [K::Tensor, K::Any], results = [K::Tensor]))]
+#[mlir::op("tosa.gather", format = "$values `,` $indices attr-dict `:` functional-type($values $indices, $output)", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects(), kinds(operands = [K::Tensor, K::Any], results = [K::Tensor]), types("values" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 3)])]), "indices" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 2), Tp::Elem(&Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))]))])]), "output" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 3)])])))]
 pub struct GatherOp<'a> {
     #[slot(values_ty)]
     pub values: ValueId,

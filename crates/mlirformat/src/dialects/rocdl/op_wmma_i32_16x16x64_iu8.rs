@@ -12,7 +12,7 @@ use super::*;
 ///   {signA = false, signB = false, reuseA = false, reuseB = false, clamp = false} :
 ///   (vector<8xi32>, vector<8xi32>, vector<8xi32>) -> vector<8xi32>
 /// ```
-#[mlir::op("rocdl.wmma.i32.16x16x64.iu8", format = "$a `,` $b `,` $c attr-dict `:` functional-type($a $b $c, $res)", results(res), ods("signA" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }, "signB" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }, "reuseA" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }, "reuseB" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }, "clamp" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }))]
+#[mlir::op("rocdl.wmma.i32.16x16x64.iu8", format = "$a `,` $b `,` $c attr-dict `:` functional-type($a $b $c, $res)", results(res), ods("signA" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }, "signB" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }, "reuseA" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }, "reuseB" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }, "clamp" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }), types("a" = Tp::Or(&[Tp::Int(None, None), Tp::Elem(&Tp::Int(None, None))]), "b" = Tp::Or(&[Tp::Int(None, None), Tp::Elem(&Tp::Int(None, None))]), "c" = Tp::Or(&[Tp::Int(None, None), Tp::Elem(&Tp::Int(None, None))]), "res" = Tp::Or(&[Tp::Int(None, None), Tp::Elem(&Tp::Int(None, None))])))]
 pub struct wmma_i32_16x16x64_iu8<'a> {
     #[slot(a_ty)]
     pub a: ValueId,

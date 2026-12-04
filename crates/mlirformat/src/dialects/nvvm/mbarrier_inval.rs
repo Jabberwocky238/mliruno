@@ -17,7 +17,7 @@ use super::*;
 ///   the behavior is undefined.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#parallel-synchronization-and-communication-instructions-mbarrier-inval)
-#[mlir::op("nvvm.mbarrier.inval", format = "$addr attr-dict `:` qualified(type($addr))")]
+#[mlir::op("nvvm.mbarrier.inval", format = "$addr attr-dict `:` qualified(type($addr))", types("addr" = Tp::Or(&[Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(0)]), Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(3)])])))]
 pub struct MBarrierInvalOp<'a> {
     #[slot(addr_ty)]
     pub addr: ValueId,

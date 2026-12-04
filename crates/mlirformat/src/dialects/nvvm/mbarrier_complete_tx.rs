@@ -11,7 +11,7 @@ use super::*;
 /// operation. `CTA` and `CLUSTER` are the only allowed values for `scope`.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#parallel-synchronization-and-communication-instructions-mbarrier-complete-tx)
-#[mlir::op("nvvm.mbarrier.complete_tx", format = "$addr `,` $txcount attr-dict `:` qualified(type($addr)) `,` qualified(type($txcount))", ods("scope" = C::DialectCases("nvvm.mem_scope", Pick::OneOf(&["cta", "cluster", "gpu", "sys"]))), kinds(operands = [K::Any, K::Integer]))]
+#[mlir::op("nvvm.mbarrier.complete_tx", format = "$addr `,` $txcount attr-dict `:` qualified(type($addr)) `,` qualified(type($txcount))", ods("scope" = C::DialectCases("nvvm.mem_scope", Pick::OneOf(&["cta", "cluster", "gpu", "sys"]))), kinds(operands = [K::Any, K::Integer]), types("addr" = Tp::Or(&[Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(3)]), Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(7)])]), "txcount" = Tp::Int(Some(32), Some(Sign::Signless))))]
 pub struct MBarrierCompleteTxOp<'a> {
     #[slot(addr_ty)]
     pub addr: ValueId,

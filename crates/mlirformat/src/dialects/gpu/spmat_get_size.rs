@@ -15,7 +15,7 @@ use super::*;
 /// ```mlir
 /// %rows, %cols, %nnz, %token = gpu.spmat_get_size async [%dep] %spmatC
 /// ```
-#[mlir::op("gpu.spmat_get_size", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $spmat attr-dict", results(rows, cols, nnz, async_token))]
+#[mlir::op("gpu.spmat_get_size", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $spmat attr-dict", results(rows, cols, nnz, async_token), types("rows" = Tp::Index, "cols" = Tp::Index, "nnz" = Tp::Index))]
 pub struct SpMatGetSizeOp<'a> {
     #[slot(async_dependencies_ty, name = "asyncDependencies")]
     pub async_dependencies: Vec<ValueId>,

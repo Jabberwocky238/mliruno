@@ -9,7 +9,7 @@ use super::*;
 /// written w.r.t. multiple threads. The evaluation of `expr` need not be
 /// atomic w.r.t. the write to address. In general, the type(x) must
 /// dereference to type(expr).
-#[mlir::op("acc.atomic.write", format = "oilist( `if` `(` $ifCond `)` ) $x `=` $expr `:` type($x) `,` type($expr) attr-dict")]
+#[mlir::op("acc.atomic.write", format = "oilist( `if` `(` $ifCond `)` ) $x `=` $expr `:` type($x) `,` type($expr) attr-dict", types("expr" = Tp::Not(&Tp::Token), "ifCond" = Tp::Int(Some(1), Some(Sign::Signless))))]
 pub struct AtomicWriteOp<'a> {
     #[slot(x_ty)]
     pub x: ValueId,

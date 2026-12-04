@@ -14,7 +14,7 @@ use super::*;
 /// %w0 = shape.cstr_broadcastable [2,2], [3,1,2] // Passing
 /// %w1 = shape.cstr_broadcastable [2,2], [3,2] // Failure
 /// ```
-#[mlir::op("shape.cstr_broadcastable", format = "$shapes attr-dict `:` type($shapes)", results(result), traits(IsCommutative))]
+#[mlir::op("shape.cstr_broadcastable", format = "$shapes attr-dict `:` type($shapes)", results(result), traits(IsCommutative), types("shapes" = Tp::Or(&[Tp::Dialect("shape.shape"), Tp::And(&[Tp::RankedTensor, Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Index)])]), "result" = Tp::Dialect("shape.witness")))]
 pub struct CstrBroadcastableOp<'a> {
     #[slot(shapes_ty)]
     pub shapes: Vec<ValueId>,

@@ -1,6 +1,6 @@
 use super::*;
 
-#[mlir::op("math.isnormal", format = "$operand (`fastmath` `` $fastmath^)? attr-dict `:` type($operand)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, Scalarizable, Tensorizable, Vectorizable), effects(), ods("fastmath" = C::Dialect("arith.fastmath")))]
+#[mlir::op("math.isnormal", format = "$operand (`fastmath` `` $fastmath^)? attr-dict `:` type($operand)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, Scalarizable, Tensorizable, Vectorizable), effects(), ods("fastmath" = C::Dialect("arith.fastmath")), types("operand" = Tp::Or(&[Tp::AnyFloat, Tp::Elem(&Tp::AnyFloat)]), "result" = Tp::Or(&[Tp::Int(Some(1), Some(Sign::Signless)), Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless)))])))]
 pub struct IsNormalOp<'a> {
     #[slot(ty)]
     pub operand: ValueId,

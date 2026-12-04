@@ -9,7 +9,7 @@ use super::*;
 /// and the [QF_BV logic](https://smtlib.cs.uiowa.edu/Logics/QF_BV.smt2)
 /// describing closed quantifier-free formulas over the theory of fixed-size
 /// bit-vectors.
-#[mlir::op("smt.bv.lshr", format = "$lhs `,` $rhs attr-dict `:` qualified(type($result))", results(result))]
+#[mlir::op("smt.bv.lshr", format = "$lhs `,` $rhs attr-dict `:` qualified(type($result))", results(result), types("lhs" = Tp::Dialect("smt.bv"), "rhs" = Tp::Dialect("smt.bv"), "result" = Tp::Dialect("smt.bv")))]
 pub struct BVLShrOp<'a> {
     #[slot(result)]
     pub lhs: ValueId,

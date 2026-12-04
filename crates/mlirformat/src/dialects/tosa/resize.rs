@@ -29,7 +29,7 @@ use super::*;
 /// larger than MAX_SCALE.
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("tosa.resize", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands), effects(), ods("mode" = C::DialectCases("tosa.resize_mode", Pick::OneOf(&["NEAREST_NEIGHBOR", "BILINEAR"]))), kinds(operands = [K::Tensor, K::Any, K::Any, K::Any], results = [K::Tensor]))]
+#[mlir::op("tosa.resize", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands), effects(), ods("mode" = C::DialectCases("tosa.resize_mode", Pick::OneOf(&["NEAREST_NEIGHBOR", "BILINEAR"]))), kinds(operands = [K::Tensor, K::Any, K::Any, K::Any], results = [K::Tensor]), types("input" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 4)])]), "output" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 4)])])))]
 pub struct ResizeOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

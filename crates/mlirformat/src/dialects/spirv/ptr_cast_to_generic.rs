@@ -18,7 +18,7 @@ use super::*;
 /// %1 = spirv.PtrCastToGeneric %0 : !spirv.ptr<f32, CrossWorkgroup> to
 ///      !spirv.ptr<f32, Generic>
 /// ```
-#[mlir::op("spirv.PtrCastToGeneric", format = "$pointer attr-dict `:` type($pointer) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("spirv.PtrCastToGeneric", format = "$pointer attr-dict `:` type($pointer) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("pointer" = Tp::Dialect("spirv.ptr"), "result" = Tp::Dialect("spirv.ptr")))]
 pub struct PtrCastToGenericOp<'a> {
     #[slot(pointer_ty)]
     pub pointer: ValueId,

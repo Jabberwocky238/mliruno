@@ -24,7 +24,7 @@ use super::*;
 /// // Replace root with another operation:
 /// pdl.replace %root with %otherOp
 /// ```
-#[mlir::op("pdl.replace", format = "$opValue `with` (`(` $replValues^ `:` type($replValues) `)`)? ($replOperation^)? attr-dict", traits(AttrSizedOperandSegments, HasParent = [RewriteOp]))]
+#[mlir::op("pdl.replace", format = "$opValue `with` (`(` $replValues^ `:` type($replValues) `)`)? ($replOperation^)? attr-dict", traits(AttrSizedOperandSegments, HasParent = [RewriteOp]), types("opValue" = Tp::Dialect("pdl.operation"), "replOperation" = Tp::Dialect("pdl.operation"), "replValues" = Tp::Or(&[Tp::Dialect("pdl.value"), Tp::Dialect("pdl.range")])))]
 pub struct ReplaceOp<'a> {
     #[slot(op_value_ty, name = "opValue")]
     pub op_value: ValueId,

@@ -21,7 +21,7 @@ use super::*;
 /// // If the example pattern snippet above were matching against `foo.op` in
 /// // the IR snippet, `%pdl_result` would correspond to `%result_1`.
 /// ```
-#[mlir::op("pdl.result", format = "$index `of` $parent attr-dict", results(val), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("index" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }))]
+#[mlir::op("pdl.result", format = "$index `of` $parent attr-dict", results(val), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("index" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }), types("parent" = Tp::Dialect("pdl.operation"), "val" = Tp::Dialect("pdl.value")))]
 pub struct ResultOp<'a> {
     #[slot(parent_ty)]
     pub parent: ValueId,

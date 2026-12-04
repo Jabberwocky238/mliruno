@@ -16,7 +16,7 @@ use super::*;
 /// ...
 /// async.await_all %group
 /// ```
-#[mlir::op("async.create_group", format = "$size `:` type($result) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Index]))]
+#[mlir::op("async.create_group", format = "$size `:` type($result) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Index]), types("size" = Tp::Index, "result" = Tp::Dialect("async.group")))]
 pub struct CreateGroupOp<'a> {
     #[slot(size_ty)]
     pub size: ValueId,

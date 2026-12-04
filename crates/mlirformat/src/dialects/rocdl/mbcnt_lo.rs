@@ -25,7 +25,7 @@ use super::*;
 /// // Add the count from the high 32 lanes to get the full lane index.
 /// %hi = rocdl.mbcnt.hi %all_ones, %lo : (i32, i32) -> i32
 /// ```
-#[mlir::op("rocdl.mbcnt.lo", format = "$in0 `,` $in1 attr-dict `:` `(` type($in0) `,` type($in1) `)` `->` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Integer, K::Integer], results = [K::Integer]))]
+#[mlir::op("rocdl.mbcnt.lo", format = "$in0 `,` $in1 attr-dict `:` `(` type($in0) `,` type($in1) `)` `->` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Integer, K::Integer], results = [K::Integer]), types("in0" = Tp::Int(Some(32), Some(Sign::Signless)), "in1" = Tp::Int(Some(32), Some(Sign::Signless)), "res" = Tp::Int(Some(32), Some(Sign::Signless))))]
 pub struct MbcntLoOp<'a> {
     #[slot(in0_ty)]
     pub in0: ValueId,

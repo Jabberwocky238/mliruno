@@ -4,7 +4,7 @@ use super::*;
 /// `tosa.div_ceil_shape`: Elementwise ceiling divide of shapes.
 ///
 /// Elementwise divide of input1 by input2. The result of the divide is rounded up.
-#[mlir::op("tosa.div_ceil_shape", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands, TosaShapeOperator, TosaShapeOperatorWithSameRanks), effects())]
+#[mlir::op("tosa.div_ceil_shape", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands, TosaShapeOperator, TosaShapeOperatorWithSameRanks), effects(), types("input1" = Tp::Dialect("tosa.shape"), "input2" = Tp::Dialect("tosa.shape"), "output" = Tp::Dialect("tosa.shape")))]
 pub struct DivCeilShapeOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,

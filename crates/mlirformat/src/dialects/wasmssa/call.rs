@@ -10,7 +10,7 @@ use super::*;
 /// ```mlir
 /// %a = wasmssa.call @func_0 : () -> i32
 /// ```
-#[mlir::op("wasmssa.call", format = "$callee (`(`$operands^`)`)? attr-dict `:` functional-type($operands, $results)", results(results), ods("callee" = C::FlatSymbolRef))]
+#[mlir::op("wasmssa.call", format = "$callee (`(`$operands^`)`)? attr-dict `:` functional-type($operands, $results)", results(results), ods("callee" = C::FlatSymbolRef), types("operands" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless)), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64), Tp::Int(Some(128), Some(Sign::Signless)), Tp::Dialect("wasmssa.funcref"), Tp::Dialect("wasmssa.externref")]), "results" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless)), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64), Tp::Int(Some(128), Some(Sign::Signless)), Tp::Dialect("wasmssa.funcref"), Tp::Dialect("wasmssa.externref")])))]
 pub struct FuncCallOp<'a> {
     #[slot(operands_ty)]
     pub operands: Vec<ValueId>,

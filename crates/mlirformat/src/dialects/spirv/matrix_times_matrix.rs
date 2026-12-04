@@ -21,7 +21,7 @@ use super::*;
 ///     !spirv.matrix<4 x vector<3xf32>>, !spirv.matrix<3 x vector<4xf32>> ->
 ///     !spirv.matrix<4 x vector<4xf32>>
 /// ```
-#[mlir::op("spirv.MatrixTimesMatrix", format = "$leftmatrix `,` $rightmatrix attr-dict `:` type($leftmatrix) `,` type($rightmatrix) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("spirv.MatrixTimesMatrix", format = "$leftmatrix `,` $rightmatrix attr-dict `:` type($leftmatrix) `,` type($rightmatrix) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("leftmatrix" = Tp::Dialect("spirv.matrix"), "rightmatrix" = Tp::Dialect("spirv.matrix"), "result" = Tp::Dialect("spirv.matrix")))]
 pub struct MatrixTimesMatrixOp<'a> {
     #[slot(leftmatrix_ty)]
     pub leftmatrix: ValueId,

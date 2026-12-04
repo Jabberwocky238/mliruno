@@ -8,7 +8,7 @@ use super::*;
 /// ```mlir
 /// %a = wasmssa.clz %b : i32
 /// ```
-#[mlir::op("wasmssa.clz", format = "$src`:` type($src) attr-dict", results(result))]
+#[mlir::op("wasmssa.clz", format = "$src`:` type($src) attr-dict", results(result), types("src" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))]), "result" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))])))]
 pub struct ClzOp<'a> {
     #[slot(result)]
     pub src: ValueId,

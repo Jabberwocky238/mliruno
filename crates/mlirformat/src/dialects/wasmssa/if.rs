@@ -18,7 +18,7 @@ use super::*;
 ///  }
 /// ```
 ///
-#[mlir::op("wasmssa.if", format = "$condition (`(`$inputs^`)` `:` type($inputs))? attr-dict  `:` $if custom<ElseRegion>($else) `>` $target", traits(IsTerminator))]
+#[mlir::op("wasmssa.if", format = "$condition (`(`$inputs^`)` `:` type($inputs))? attr-dict  `:` $if custom<ElseRegion>($else) `>` $target", traits(IsTerminator), types("condition" = Tp::Int(Some(32), Some(Sign::Signless)), "inputs" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless)), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64), Tp::Int(Some(128), Some(Sign::Signless)), Tp::Dialect("wasmssa.funcref"), Tp::Dialect("wasmssa.externref")])))]
 pub struct IfOp<'a> {
     #[slot(condition_ty)]
     pub condition: ValueId,

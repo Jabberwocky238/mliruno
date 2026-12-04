@@ -24,7 +24,7 @@ use super::*;
 /// ```
 ///
 /// Note: Lowering is only supported on GFX12+.
-#[mlir::op("amdgpu.permlane_var", format = "$src `,` $selector attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("cross" = C::Bool, "fetch_inactive" = C::Bool, "bound_ctrl" = C::Bool), kinds(operands = [K::Any, K::Integer]))]
+#[mlir::op("amdgpu.permlane_var", format = "$src `,` $selector attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("cross" = C::Bool, "fetch_inactive" = C::Bool, "bound_ctrl" = C::Bool), kinds(operands = [K::Any, K::Integer]), types("src" = Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::AnyFloat, Tp::And(&[Tp::FixedVector, Tp::Elem(&Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::AnyFloat])), Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1)])]), "selector" = Tp::Int(Some(32), Some(Sign::Signless)), "result" = Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::AnyFloat, Tp::And(&[Tp::FixedVector, Tp::Elem(&Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::AnyFloat])), Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1)])])))]
 pub struct PermlaneVarOp<'a> {
     #[slot(result)]
     pub src: ValueId,

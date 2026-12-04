@@ -14,7 +14,7 @@ use super::*;
 /// // Swizzle data within a wavefront.
 /// %0 = rocdl.ds_swizzle %src, %offset : (i32, i32) -> i32
 /// ```
-#[mlir::op("rocdl.ds_swizzle", format = "$src `,` $offset attr-dict `:` `(` type($src) `,` type($offset) `)` `->` type($res)", results(res), kinds(operands = [K::Integer, K::Integer], results = [K::Integer]))]
+#[mlir::op("rocdl.ds_swizzle", format = "$src `,` $offset attr-dict `:` `(` type($src) `,` type($offset) `)` `->` type($res)", results(res), kinds(operands = [K::Integer, K::Integer], results = [K::Integer]), types("src" = Tp::Int(Some(32), Some(Sign::Signless)), "offset" = Tp::Int(Some(32), Some(Sign::Signless)), "res" = Tp::Int(Some(32), Some(Sign::Signless))))]
 pub struct DsSwizzleOp<'a> {
     #[slot(src_ty)]
     pub src: ValueId,

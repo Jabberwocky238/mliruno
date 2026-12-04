@@ -17,7 +17,7 @@ use super::*;
 /// ```mlir
 /// %0 = spirv.Tosa.Pow %input1, %input2 : !spirv.arm.tensor<1x52x53xf16>, !spirv.arm.tensor<44x52x53xf16> -> !spirv.arm.tensor<44x52x53xf16>
 /// ```
-#[mlir::op("spirv.Tosa.Pow", format = "$input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output), effects())]
+#[mlir::op("spirv.Tosa.Pow", format = "$input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output), effects(), types("input1" = Tp::And(&[Tp::Dialect("spirv.arm.tensor"), Tp::HasRank, Tp::Or(&[Tp::Rank(Cmp::Eq, 1), Tp::Rank(Cmp::Eq, 2), Tp::Rank(Cmp::Eq, 3), Tp::Rank(Cmp::Eq, 4), Tp::Rank(Cmp::Eq, 5), Tp::Rank(Cmp::Eq, 6)]), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::BF16)]))]), "input2" = Tp::And(&[Tp::Dialect("spirv.arm.tensor"), Tp::HasRank, Tp::Or(&[Tp::Rank(Cmp::Eq, 1), Tp::Rank(Cmp::Eq, 2), Tp::Rank(Cmp::Eq, 3), Tp::Rank(Cmp::Eq, 4), Tp::Rank(Cmp::Eq, 5), Tp::Rank(Cmp::Eq, 6)]), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::BF16)]))]), "output" = Tp::And(&[Tp::Dialect("spirv.arm.tensor"), Tp::HasRank, Tp::Or(&[Tp::Rank(Cmp::Eq, 1), Tp::Rank(Cmp::Eq, 2), Tp::Rank(Cmp::Eq, 3), Tp::Rank(Cmp::Eq, 4), Tp::Rank(Cmp::Eq, 5), Tp::Rank(Cmp::Eq, 6)]), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::BF16)]))])))]
 pub struct TosaPowOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,

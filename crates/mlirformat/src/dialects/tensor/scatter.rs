@@ -99,7 +99,7 @@ use super::*;
 ///       memref<? x memref<4xf32>>
 ///     some_side_effecting_op_writing_into %v, ...: memref<? x memref<4xf32>>
 /// ```
-#[mlir::op("tensor.scatter", asm_name = "scatter", format = "$source `into` $dest `[` $indices `]` `scatter_dims` `(` $scatter_dims `)` (`unique` $unique^)? attr-dict `:` functional-type($source $dest $indices, $result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("scatter_dims" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }, "unique" = C::Unit), kinds(operands = [K::Tensor, K::Tensor, K::Tensor], results = [K::Tensor]))]
+#[mlir::op("tensor.scatter", asm_name = "scatter", format = "$source `into` $dest `[` $indices `]` `scatter_dims` `(` $scatter_dims `)` (`unique` $unique^)? attr-dict `:` functional-type($source $dest $indices, $result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("scatter_dims" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }, "unique" = C::Unit), kinds(operands = [K::Tensor, K::Tensor, K::Tensor], results = [K::Tensor]), types("source" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))]), "dest" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))]), "indices" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::Index]))]), "result" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))])))]
 pub struct ScatterOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

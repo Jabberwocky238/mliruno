@@ -34,7 +34,7 @@ use super::*;
 /// adding custom attributes to provide solvers with additional metadata, e.g.,
 /// hints such as above mentioned attributes. They are not part of the standard
 /// themselves, but supported by common SMT solvers (e.g., Z3).
-#[mlir::op("smt.exists", format = "($boundVarNames^)? (`no_pattern` $noPattern^)? (`weight` $weight^)? attr-dict-with-keyword $body (`patterns` $patterns^)?", results(result), traits(ConditionallySpeculatable, HasRecursiveMemoryEffects, RecursivelySpeculatableImplTrait, SingleBlock, SingleBlockImplicitTerminator = YieldOp), ods("weight" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "noPattern" = C::Unit))]
+#[mlir::op("smt.exists", format = "($boundVarNames^)? (`no_pattern` $noPattern^)? (`weight` $weight^)? attr-dict-with-keyword $body (`patterns` $patterns^)?", results(result), traits(ConditionallySpeculatable, HasRecursiveMemoryEffects, RecursivelySpeculatableImplTrait, SingleBlock, SingleBlockImplicitTerminator = YieldOp), ods("weight" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "noPattern" = C::Unit), types("result" = Tp::Dialect("smt.bool")))]
 pub struct ExistsOp<'a> {
     #[attr(int = "i32", default = "0")]
     pub weight: Option<Attribute<'a>>,

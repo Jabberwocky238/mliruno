@@ -13,7 +13,7 @@ use super::*;
 /// ```mlir
 /// %parity = amdgpu.ds_barrier_state_phase_parity %state : !amdgpu.ds_barrier_state -> i1
 /// ```
-#[mlir::op("amdgpu.ds_barrier_state_phase_parity", format = "$state attr-dict `:` type($state) `->` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(results = [K::Integer]))]
+#[mlir::op("amdgpu.ds_barrier_state_phase_parity", format = "$state attr-dict `:` type($state) `->` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(results = [K::Integer]), types("state" = Tp::Dialect("amdgpu.ds_barrier_state"), "res" = Tp::Int(Some(1), Some(Sign::Signless))))]
 pub struct DsBarrierStatePhaseParity<'a> {
     #[slot(state_ty)]
     pub state: ValueId,

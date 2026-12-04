@@ -21,7 +21,7 @@ use super::*;
 /// barrier at the end of the construct, so the parent operation can make
 /// progress even if the child operation has not completed yet.
 ///
-#[mlir::op("omp.single", traits(AttrSizedOperandSegments), ods("nowait" = C::Unit, "private_needs_barrier" = C::Unit))]
+#[mlir::op("omp.single", traits(AttrSizedOperandSegments), ods("nowait" = C::Unit, "private_needs_barrier" = C::Unit), types("allocate_vars" = Tp::Not(&Tp::Token), "allocator_vars" = Tp::Not(&Tp::Token), "private_vars" = Tp::Not(&Tp::Token)))]
 pub struct SingleOp<'a> {
     #[slot(allocate_vars_ty)]
     pub allocate_vars: Vec<ValueId>,

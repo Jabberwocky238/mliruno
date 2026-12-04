@@ -16,7 +16,7 @@ use super::*;
 /// // Get all the users of the first value in a range.
 /// %ops = pdl_interp.get_users of %values : !pdl.range<value>
 /// ```
-#[mlir::op("pdl_interp.get_users", format = "`of` $value `:` type($value) attr-dict", results(operations), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("pdl_interp.get_users", format = "`of` $value `:` type($value) attr-dict", results(operations), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("value" = Tp::Or(&[Tp::Dialect("pdl.value"), Tp::Dialect("pdl.range")]), "operations" = Tp::Dialect("pdl.range")))]
 pub struct GetUsersOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,

@@ -34,7 +34,7 @@ use super::*;
 /// the result may be less specified than `operand`'s shape as `shape` is
 /// merely used to construct the new ValueShape. If join behavior is desired
 /// then a join op should be used.
-#[mlir::op("shape.with_shape", format = "$operand `,` $shape attr-dict `:` type($operand) `,` type($shape)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("shape.with_shape", format = "$operand `,` $shape attr-dict `:` type($operand) `,` type($shape)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("operand" = Tp::Or(&[Tp::And(&[Tp::Shaped, Tp::Elem(&Tp::Not(&Tp::Token))]), Tp::Dialect("shape.value_shape")]), "shape" = Tp::Or(&[Tp::Dialect("shape.shape"), Tp::And(&[Tp::RankedTensor, Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Index)])]), "result" = Tp::Dialect("shape.value_shape")))]
 pub struct WithOp<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,

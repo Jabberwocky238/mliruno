@@ -41,7 +41,7 @@ use super::*;
 /// store operation. It must be a positive power of 2. The operation must access
 /// memory at an address aligned to this boundary. Violating this requirement
 /// triggers immediate undefined behavior.
-#[mlir::op("vector.maskedstore", format = "$base `[` $indices `]` `,` $mask `,` $valueToStore attr-dict `:` type($base) `,` type($mask) `,` type($valueToStore)", effects(write(operand = 0)))]
+#[mlir::op("vector.maskedstore", format = "$base `[` $indices `]` `,` $mask `,` $valueToStore attr-dict `:` type($base) `,` type($mask) `,` type($valueToStore)", effects(write(operand = 0)), types("indices" = Tp::Index, "mask" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless)))]), "valueToStore" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Not(&Tp::Token))])))]
 pub struct MaskedStoreOp<'a> {
     #[slot(base_ty)]
     pub base: ValueId,

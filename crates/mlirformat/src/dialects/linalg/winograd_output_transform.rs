@@ -18,7 +18,7 @@ use super::*;
 ///
 /// This operator is defined to represent the high level concept of output
 /// transformation (A^T x y x A) in the Winograd Conv2D algorithm.
-#[mlir::op("linalg.winograd_output_transform", format = "attr-dict `fmr` `(` $fmr `)` `ins` `(` $value `:` type($value) `)` `outs` `(` $output `:` type($output) `)` `->` type($result)", results(result), ods("fmr" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: Some(&[0, 1, 2]) }), kinds(operands = [K::Tensor, K::Tensor], results = [K::Tensor]))]
+#[mlir::op("linalg.winograd_output_transform", format = "attr-dict `fmr` `(` $fmr `)` `ins` `(` $value `:` type($value) `)` `outs` `(` $output `:` type($output) `)` `->` type($result)", results(result), ods("fmr" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: Some(&[0, 1, 2]) }), kinds(operands = [K::Tensor, K::Tensor], results = [K::Tensor]), types("value" = Tp::And(&[Tp::RankedTensor, Tp::HasRank, Tp::Rank(Cmp::Eq, 6), Tp::Elem(&Tp::Not(&Tp::Token))]), "output" = Tp::And(&[Tp::RankedTensor, Tp::HasRank, Tp::Rank(Cmp::Eq, 4), Tp::Elem(&Tp::Not(&Tp::Token))]), "result" = Tp::And(&[Tp::RankedTensor, Tp::HasRank, Tp::Rank(Cmp::Eq, 4), Tp::Elem(&Tp::Not(&Tp::Token))])))]
 pub struct WinogradOutputTransformOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,

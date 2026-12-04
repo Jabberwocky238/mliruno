@@ -1,6 +1,6 @@
 use super::*;
 
-#[mlir::op("arith.ori", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, IsCommutative, IsIdempotent, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects())]
+#[mlir::op("arith.ori", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, IsCommutative, IsIdempotent, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects(), types("lhs" = Tp::Or(&[Tp::And(&[Tp::Int(None, Some(Sign::Signless)), Tp::Not(&Tp::Int(Some(0), None))]), Tp::Index, Tp::Elem(&Tp::Or(&[Tp::And(&[Tp::Int(None, Some(Sign::Signless)), Tp::Not(&Tp::Int(Some(0), None))]), Tp::Index]))]), "rhs" = Tp::Or(&[Tp::And(&[Tp::Int(None, Some(Sign::Signless)), Tp::Not(&Tp::Int(Some(0), None))]), Tp::Index, Tp::Elem(&Tp::Or(&[Tp::And(&[Tp::Int(None, Some(Sign::Signless)), Tp::Not(&Tp::Int(Some(0), None))]), Tp::Index]))]), "result" = Tp::Or(&[Tp::And(&[Tp::Int(None, Some(Sign::Signless)), Tp::Not(&Tp::Int(Some(0), None))]), Tp::Index, Tp::Elem(&Tp::Or(&[Tp::And(&[Tp::Int(None, Some(Sign::Signless)), Tp::Not(&Tp::Int(Some(0), None))]), Tp::Index]))])))]
 pub struct OrI<'a> {
     #[slot(result)]
     pub lhs: ValueId,

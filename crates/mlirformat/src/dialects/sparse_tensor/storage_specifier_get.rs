@@ -10,7 +10,7 @@ use super::*;
 /// %0 = sparse_tensor.storage_specifier.get %arg0 crd_mem_sz at 0
 ///      : !sparse_tensor.storage_specifier<#COO>
 /// ```
-#[mlir::op("sparse_tensor.storage_specifier.get", format = "$specifier $specifierKind (`at` $level^)? attr-dict`:` qualified(type($specifier))", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("specifierKind" = C::DialectCases("sparse_tensor.kind", Pick::OneOf(&["lvl_sz", "pos_mem_sz", "crd_mem_sz", "val_mem_sz", "dim_offset", "dim_stride"]))), kinds(results = [K::Index]))]
+#[mlir::op("sparse_tensor.storage_specifier.get", format = "$specifier $specifierKind (`at` $level^)? attr-dict`:` qualified(type($specifier))", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("specifierKind" = C::DialectCases("sparse_tensor.kind", Pick::OneOf(&["lvl_sz", "pos_mem_sz", "crd_mem_sz", "val_mem_sz", "dim_offset", "dim_stride"]))), kinds(results = [K::Index]), types("specifier" = Tp::Dialect("sparse_tensor.storage_specifier"), "result" = Tp::Index))]
 pub struct GetStorageSpecifierOp<'a> {
     #[slot(specifier_ty)]
     pub specifier: ValueId,

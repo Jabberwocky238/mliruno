@@ -56,7 +56,7 @@ use super::*;
 /// ```
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("vector.mask", results(results), traits(HasRecursiveMemoryEffects, NoRegionArguments, SingleBlock, SingleBlockImplicitTerminator = YieldOp))]
+#[mlir::op("vector.mask", results(results), traits(HasRecursiveMemoryEffects, NoRegionArguments, SingleBlock, SingleBlockImplicitTerminator = YieldOp), types("mask" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless)))]), "passthru" = Tp::Not(&Tp::Token), "results" = Tp::Not(&Tp::Token)))]
 pub struct MaskOp<'a> {
     #[slot(mask_ty)]
     pub mask: ValueId,

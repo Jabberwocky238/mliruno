@@ -1,6 +1,6 @@
 use super::*;
 
-#[mlir::op("index.mul", format = "$lhs `,` $rhs attr-dict", results(ty), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative), effects(), kinds(operands = [K::Index, K::Index], results = [K::Index]))]
+#[mlir::op("index.mul", format = "$lhs `,` $rhs attr-dict", results(ty), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative), effects(), kinds(operands = [K::Index, K::Index], results = [K::Index]), types("lhs" = Tp::Index, "rhs" = Tp::Index, "result" = Tp::Index))]
 pub struct MulOp<'a> {
     #[slot(ty)]
     pub lhs: ValueId,

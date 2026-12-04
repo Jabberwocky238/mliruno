@@ -43,7 +43,7 @@ use super::*;
 /// value for all concurrent invocations of the function in the execution of
 /// a single SIMD loop.
 ///
-#[mlir::op("omp.declare_simd", format = "oilist( `aligned` `(` custom<AlignedClause>($aligned_vars, type($aligned_vars), $alignments) `)` | `inbranch` $inbranch | `linear` `(` custom<LinearClause>($linear_vars, type($linear_vars), $linear_step_vars, type($linear_step_vars), $linear_modifiers) `)` | `notinbranch` $notinbranch | `simdlen` `(` $simdlen `)` | `uniform` `(` custom<UniformClause>($uniform_vars, type($uniform_vars)) `)` ) attr-dict", traits(AttrSizedOperandSegments), ods("inbranch" = C::Unit, "notinbranch" = C::Unit, "simdlen" = C::Int { width: 64, sign: Sign::Signless, min: Some(1), cases: None }))]
+#[mlir::op("omp.declare_simd", format = "oilist( `aligned` `(` custom<AlignedClause>($aligned_vars, type($aligned_vars), $alignments) `)` | `inbranch` $inbranch | `linear` `(` custom<LinearClause>($linear_vars, type($linear_vars), $linear_step_vars, type($linear_step_vars), $linear_modifiers) `)` | `notinbranch` $notinbranch | `simdlen` `(` $simdlen `)` | `uniform` `(` custom<UniformClause>($uniform_vars, type($uniform_vars)) `)` ) attr-dict", traits(AttrSizedOperandSegments), ods("inbranch" = C::Unit, "notinbranch" = C::Unit, "simdlen" = C::Int { width: 64, sign: Sign::Signless, min: Some(1), cases: None }), types("linear_vars" = Tp::Not(&Tp::Token), "linear_step_vars" = Tp::Int(None, None)))]
 pub struct DeclareSimdOp<'a> {
     #[slot(aligned_vars_ty)]
     pub aligned_vars: Vec<ValueId>,

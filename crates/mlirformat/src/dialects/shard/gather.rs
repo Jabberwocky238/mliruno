@@ -40,7 +40,7 @@ use super::*;
 /// +-------------+
 /// ```
 /// Devices `(0, 0)` and `(1, 0)` have undefined result.
-#[mlir::op("shard.gather", asm_name = "gather", format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? `gather_axis` `=` $gather_axis `root` `=` custom<DynamicIndexList>($root_dynamic, $root) attr-dict `:` functional-type($input $root_dynamic, $result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("grid" = C::FlatSymbolRef, "grid_axes" = C::DenseArray { elem: Elem::Int(16), order: None, min: None }, "gather_axis" = C::Index, "root" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }), kinds(results = [K::Tensor]))]
+#[mlir::op("shard.gather", asm_name = "gather", format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? `gather_axis` `=` $gather_axis `root` `=` custom<DynamicIndexList>($root_dynamic, $root) attr-dict `:` functional-type($input $root_dynamic, $result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("grid" = C::FlatSymbolRef, "grid_axes" = C::DenseArray { elem: Elem::Int(16), order: None, min: None }, "gather_axis" = C::Index, "root" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }), kinds(results = [K::Tensor]), types("input" = Tp::And(&[Tp::Tensor, Tp::HasRank, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Not(&Tp::Token))]), "root_dynamic" = Tp::Index, "result" = Tp::And(&[Tp::Tensor, Tp::HasRank, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Not(&Tp::Token))])))]
 pub struct GatherOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

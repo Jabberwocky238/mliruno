@@ -7,7 +7,7 @@ use super::*;
 /// present, the bit-vector is treated as two's complement signed.  Otherwise,
 /// it is treated as an unsigned integer in the range [0..2^N-1], where N is
 /// the number of bits in `input`.
-#[mlir::op("smt.bv2int", format = "$input (`signed` $is_signed^)? attr-dict `:` qualified(type($input))", results(result))]
+#[mlir::op("smt.bv2int", format = "$input (`signed` $is_signed^)? attr-dict `:` qualified(type($input))", results(result), types("input" = Tp::Dialect("smt.bv"), "result" = Tp::Dialect("smt.int")))]
 pub struct BV2IntOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

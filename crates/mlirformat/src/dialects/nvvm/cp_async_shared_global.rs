@@ -1,7 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
 
-#[mlir::op("nvvm.cp.async.shared.global", format = "$dst `,` $src `,` $size `,` `cache` `=` $modifier (`,` $cpSize^)? attr-dict `:` type($dst, $src, $cpSize)", ods("size" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "modifier" = C::DialectCases("nvvm.load_cache_modifier", Pick::OneOf(&["ca", "cg", "cs", "lu", "cv"]))))]
+#[mlir::op("nvvm.cp.async.shared.global", format = "$dst `,` $src `,` $size `,` `cache` `=` $modifier (`,` $cpSize^)? attr-dict `:` type($dst, $src, $cpSize)", ods("size" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "modifier" = C::DialectCases("nvvm.load_cache_modifier", Pick::OneOf(&["ca", "cg", "cs", "lu", "cv"]))), types("dst" = Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(3)]), "src" = Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(1)]), "cpSize" = Tp::Int(Some(32), Some(Sign::Signless))))]
 pub struct CpAsyncOp<'a> {
     #[slot(dst_ty)]
     pub dst: ValueId,

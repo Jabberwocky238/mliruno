@@ -48,7 +48,7 @@ use super::*;
 ///   xegpu.prefetch_nd %tdesc[0, 0, 0] <{l1_hint = #xegpu.cache_hint<cached>}>
 ///     : !xegpu.tensor_desc<4x8x16xf16>
 /// ```
-#[mlir::op("xegpu.prefetch_nd", format = "$TensorDesc `` custom<DynamicIndexList>($offsets, $const_offsets) prop-dict attr-dict `:` qualified(type($TensorDesc))", ods("const_offsets" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }, "l1_hint" = C::DialectCases("xegpu.cache_hint", Pick::OneOf(&["cached", "uncached", "streaming", "read_invalidate", "write_back", "write_through"])), "l2_hint" = C::DialectCases("xegpu.cache_hint", Pick::OneOf(&["cached", "uncached", "streaming", "read_invalidate", "write_back", "write_through"])), "l3_hint" = C::DialectCases("xegpu.cache_hint", Pick::OneOf(&["cached", "uncached", "streaming", "read_invalidate", "write_back", "write_through"]))))]
+#[mlir::op("xegpu.prefetch_nd", format = "$TensorDesc `` custom<DynamicIndexList>($offsets, $const_offsets) prop-dict attr-dict `:` qualified(type($TensorDesc))", ods("const_offsets" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }, "l1_hint" = C::DialectCases("xegpu.cache_hint", Pick::OneOf(&["cached", "uncached", "streaming", "read_invalidate", "write_back", "write_through"])), "l2_hint" = C::DialectCases("xegpu.cache_hint", Pick::OneOf(&["cached", "uncached", "streaming", "read_invalidate", "write_back", "write_through"])), "l3_hint" = C::DialectCases("xegpu.cache_hint", Pick::OneOf(&["cached", "uncached", "streaming", "read_invalidate", "write_back", "write_through"]))), types("TensorDesc" = Tp::Dialect("xegpu.tensor_desc"), "offsets" = Tp::Index))]
 pub struct PrefetchNdOp<'a> {
     #[slot(tensor_desc_ty, name = "TensorDesc")]
     pub tensor_desc: ValueId,

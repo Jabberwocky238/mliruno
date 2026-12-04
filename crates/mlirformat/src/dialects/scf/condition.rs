@@ -9,7 +9,7 @@ use super::*;
 /// of the `scf.while` construct. If its first argument is true, the "after"
 /// region of `scf.while` is executed, with the remaining arguments forwarded
 /// to the entry block of the region. Otherwise, the loop terminates.
-#[mlir::op("scf.condition", format = "`(` $condition `)` attr-dict ($args^ `:` type($args))?", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasParent = [crate::dialects::scf::While], IsTerminator), effects())]
+#[mlir::op("scf.condition", format = "`(` $condition `)` attr-dict ($args^ `:` type($args))?", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasParent = [crate::dialects::scf::While], IsTerminator), effects(), types("condition" = Tp::Int(Some(1), Some(Sign::Signless)), "args" = Tp::Not(&Tp::Token)))]
 pub struct ConditionOp<'a> {
     #[slot(condition_ty)]
     pub condition: ValueId,

@@ -33,7 +33,7 @@ use super::*;
 ///     scf.reduce.return %res : f32
 /// }
 /// ```
-#[mlir::op("scf.reduce", format = "(`(` $operands^ `:` type($operands) `)`)? $reductions attr-dict", traits(HasParent = [ParallelOp], HasRecursiveMemoryEffects, IsTerminator))]
+#[mlir::op("scf.reduce", format = "(`(` $operands^ `:` type($operands) `)`)? $reductions attr-dict", traits(HasParent = [ParallelOp], HasRecursiveMemoryEffects, IsTerminator), types("operands" = Tp::Not(&Tp::Token)))]
 pub struct ReduceOp<'a> {
     #[slot(operands_ty)]
     pub operands: Vec<ValueId>,

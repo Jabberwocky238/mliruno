@@ -5,7 +5,7 @@ use super::*;
 ///
 /// The `async.coro.begin` allocates a coroutine frame and returns a handle to
 /// the coroutine.
-#[mlir::op("async.coro.begin", format = "$id attr-dict", results(handle))]
+#[mlir::op("async.coro.begin", format = "$id attr-dict", results(handle), types("id" = Tp::Dialect("async.coro.id"), "handle" = Tp::Dialect("async.coro.handle")))]
 pub struct CoroBeginOp<'a> {
     #[slot(id_ty)]
     pub id: ValueId,

@@ -13,7 +13,7 @@ use super::*;
 ///
 /// The optional `acc.par_dims` attribute records which GPU parallel dimensions
 /// participate in the privatization.
-#[mlir::op("acc.privatize", format = "(`(` $dynamicSizes^ `)`)? (`[` qualified($par_dims)^ `]`)? attr-dict `:` functional-type($dynamicSizes, $result)", results(result))]
+#[mlir::op("acc.privatize", format = "(`(` $dynamicSizes^ `)`)? (`[` qualified($par_dims)^ `]`)? attr-dict `:` functional-type($dynamicSizes, $result)", results(result), types("dynamicSizes" = Tp::Index, "result" = Tp::Dialect("acc.private_type")))]
 pub struct PrivatizeOp<'a> {
     #[slot(dynamic_sizes_ty, name = "dynamicSizes")]
     pub dynamic_sizes: Vec<ValueId>,

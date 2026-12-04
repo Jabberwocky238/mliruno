@@ -14,7 +14,7 @@ use super::*;
 /// // Replace root node with 2 values:
 /// pdl_interp.replace %root with (%val0, %val1 : !pdl.type, !pdl.type)
 /// ```
-#[mlir::op("pdl_interp.replace", format = "$inputOp `with` ` ` `(` ($replValues^ `:` type($replValues))? `)` attr-dict")]
+#[mlir::op("pdl_interp.replace", format = "$inputOp `with` ` ` `(` ($replValues^ `:` type($replValues))? `)` attr-dict", types("inputOp" = Tp::Dialect("pdl.operation"), "replValues" = Tp::Or(&[Tp::Dialect("pdl.value"), Tp::Dialect("pdl.range")])))]
 pub struct ReplaceOp<'a> {
     #[slot(input_op_ty, name = "inputOp")]
     pub input_op: ValueId,

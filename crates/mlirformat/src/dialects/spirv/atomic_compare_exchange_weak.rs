@@ -16,7 +16,7 @@ use super::*;
 ///                                    %pointer, %value, %comparator
 ///                                    : !spirv.ptr<i32, WorkGroup>
 /// ```
-#[mlir::op("spirv.AtomicCompareExchangeWeak", format = "$memory_scope $equal_semantics $unequal_semantics $pointer `,` $value `,` $comparator attr-dict `:` type($pointer)", results(result), ods("memory_scope" = C::DialectCases("spirv.scope", Pick::OneOf(&["CrossDevice", "Device", "Workgroup", "Subgroup", "Invocation", "QueueFamily", "ShaderCallKHR"])), "equal_semantics" = C::Dialect("spirv.memory_semantics"), "unequal_semantics" = C::Dialect("spirv.memory_semantics")), kinds(operands = [K::Any, K::Integer, K::Integer], results = [K::Integer]))]
+#[mlir::op("spirv.AtomicCompareExchangeWeak", format = "$memory_scope $equal_semantics $unequal_semantics $pointer `,` $value `,` $comparator attr-dict `:` type($pointer)", results(result), ods("memory_scope" = C::DialectCases("spirv.scope", Pick::OneOf(&["CrossDevice", "Device", "Workgroup", "Subgroup", "Invocation", "QueueFamily", "ShaderCallKHR"])), "equal_semantics" = C::Dialect("spirv.memory_semantics"), "unequal_semantics" = C::Dialect("spirv.memory_semantics")), kinds(operands = [K::Any, K::Integer, K::Integer], results = [K::Integer]), types("pointer" = Tp::Dialect("spirv.ptr"), "value" = Tp::Or(&[Tp::Int(Some(8), None), Tp::Int(Some(16), None), Tp::Int(Some(32), None), Tp::Int(Some(64), None)]), "comparator" = Tp::Or(&[Tp::Int(Some(8), None), Tp::Int(Some(16), None), Tp::Int(Some(32), None), Tp::Int(Some(64), None)]), "result" = Tp::Or(&[Tp::Int(Some(8), None), Tp::Int(Some(16), None), Tp::Int(Some(32), None), Tp::Int(Some(64), None)])))]
 pub struct AtomicCompareExchangeWeakOp<'a> {
     #[slot(pointer_ty)]
     pub pointer: ValueId,

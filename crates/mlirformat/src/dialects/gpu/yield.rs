@@ -11,7 +11,7 @@ use super::*;
 /// ```mlir
 /// gpu.yield %f0, %f1 : f32, f32
 /// ```
-#[mlir::op("gpu.yield", format = "attr-dict ($values^ `:` type($values))?", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator, ReturnLike), effects())]
+#[mlir::op("gpu.yield", format = "attr-dict ($values^ `:` type($values))?", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator, ReturnLike), effects(), types("values" = Tp::Not(&Tp::Token)))]
 pub struct YieldOp<'a> {
     #[slot(values_ty)]
     pub values: Vec<ValueId>,

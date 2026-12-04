@@ -10,7 +10,7 @@ use super::*;
 /// the return value.
 ///
 /// The bytes are stored as an `i32` and not a `<4 x i8>`.
-#[mlir::op("rocdl.cvt.scalef32.f16.bf8", format = "attr-dict $src `[` $srcSelIndex `]` `,` $scale `->` $oldVdst `[` $dstLoHiSel `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("srcSelIndex" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "dstLoHiSel" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Vector, K::Integer, K::Float], results = [K::Vector]))]
+#[mlir::op("rocdl.cvt.scalef32.f16.bf8", format = "attr-dict $src `[` $srcSelIndex `]` `,` $scale `->` $oldVdst `[` $dstLoHiSel `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("srcSelIndex" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "dstLoHiSel" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Vector, K::Integer, K::Float], results = [K::Vector]), types("oldVdst" = Tp::And(&[Tp::FixedVector, Tp::Elem(&Tp::Float(FloatKind::F16)), Tp::NumElements(Cmp::Eq, 2)]), "src" = Tp::Int(Some(32), Some(Sign::Signless)), "scale" = Tp::Float(FloatKind::F32), "res" = Tp::And(&[Tp::FixedVector, Tp::Elem(&Tp::Float(FloatKind::F16)), Tp::NumElements(Cmp::Eq, 2)])))]
 pub struct CvtScaleF32F16Bf8Op<'a> {
     #[slot(old_vdst_ty, name = "oldVdst")]
     pub old_vdst: ValueId,

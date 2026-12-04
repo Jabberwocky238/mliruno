@@ -34,7 +34,7 @@ use super::*;
 ///
 /// Note: 8-bit and 16-bit element lowering requires gfx1200+.
 ///       4-bit and 6-bit element lowering requires gfx1250+.
-#[mlir::op("amdgpu.global_transpose_load", format = "$src `[` $srcIndices `]` attr-dict `:` type($src) `->` type($result)", results(result), effects(read(operand = 0)))]
+#[mlir::op("amdgpu.global_transpose_load", format = "$src `[` $srcIndices `]` attr-dict `:` type($src) `->` type($result)", results(result), effects(read(operand = 0)), types("srcIndices" = Tp::Index, "result" = Tp::Or(&[Tp::And(&[Tp::FixedVector, Tp::Elem(&Tp::Or(&[Tp::Int(Some(8), Some(Sign::Signless)), Tp::Float(FloatKind::F8E5M2FNUZ), Tp::Float(FloatKind::F8E4M3FNUZ), Tp::Float(FloatKind::F8E5M2), Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F16), Tp::Float(FloatKind::BF16), Tp::Int(Some(16), Some(Sign::Signless))])), Tp::NumElements(Cmp::Eq, 8)]), Tp::And(&[Tp::FixedVector, Tp::Elem(&Tp::Or(&[Tp::Int(Some(4), Some(Sign::Signless)), Tp::Float(FloatKind::F4E2M1FN), Tp::Int(Some(6), Some(Sign::Signless)), Tp::Float(FloatKind::F6E2M3FN), Tp::Float(FloatKind::F6E3M2FN)])), Tp::NumElements(Cmp::Eq, 16)])])))]
 pub struct GlobalTransposeLoadOp<'a> {
     #[slot(src_ty)]
     pub src: ValueId,

@@ -18,7 +18,7 @@ use super::*;
 /// ```mlir
 /// %1 = spirv.ConvertUToPtr %0 :  i32 to !spirv.ptr<i32, Generic>
 /// ```
-#[mlir::op("spirv.ConvertUToPtr", format = "$operand attr-dict `:` type($operand) `to` type($result)", results(result), traits(UnsignedOp), kinds(operands = [K::Integer]))]
+#[mlir::op("spirv.ConvertUToPtr", format = "$operand attr-dict `:` type($operand) `to` type($result)", results(result), traits(UnsignedOp), kinds(operands = [K::Integer]), types("operand" = Tp::Or(&[Tp::Int(Some(8), None), Tp::Int(Some(16), None), Tp::Int(Some(32), None), Tp::Int(Some(64), None)]), "result" = Tp::Dialect("spirv.ptr")))]
 pub struct ConvertUToPtrOp<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,

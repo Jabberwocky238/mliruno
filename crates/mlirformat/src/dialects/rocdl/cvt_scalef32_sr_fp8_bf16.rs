@@ -7,7 +7,7 @@ use super::*;
 /// for stochiastic rounding. Place the resulting byte in the
 /// `dstSelIndex`th bit of `oldVdst` and return the entire packed vector,
 /// which is stored as an `i32`.
-#[mlir::op("rocdl.cvt.scalef32.sr.fp8.bf16", format = "attr-dict $src0 `,` $seed `,` $scale `->` $oldVdst `[` $dstSelIndex `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("dstSelIndex" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Integer, K::Any, K::Integer, K::Float], results = [K::Integer]))]
+#[mlir::op("rocdl.cvt.scalef32.sr.fp8.bf16", format = "attr-dict $src0 `,` $seed `,` $scale `->` $oldVdst `[` $dstSelIndex `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("dstSelIndex" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Integer, K::Any, K::Integer, K::Float], results = [K::Integer]), types("oldVdst" = Tp::Int(Some(32), Some(Sign::Signless)), "src0" = Tp::Float(FloatKind::BF16), "seed" = Tp::Int(Some(32), Some(Sign::Signless)), "scale" = Tp::Float(FloatKind::F32), "res" = Tp::Int(Some(32), Some(Sign::Signless))))]
 pub struct CvtScaleF32SrFp8BF16Op<'a> {
     #[slot(old_vdst_ty, name = "oldVdst")]
     pub old_vdst: ValueId,

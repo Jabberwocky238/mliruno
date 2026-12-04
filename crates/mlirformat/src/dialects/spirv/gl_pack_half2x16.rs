@@ -20,7 +20,7 @@ use super::*;
 /// ```mlir
 /// %1 = spirv.GL.PackHalf2x16 %0 : vector<2xf32> -> i32
 /// ```
-#[mlir::op("spirv.GL.PackHalf2x16", format = "attr-dict $operand `:` type($operand) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector], results = [K::Integer]))]
+#[mlir::op("spirv.GL.PackHalf2x16", format = "attr-dict $operand `:` type($operand) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector], results = [K::Integer]), types("operand" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Float(FloatKind::F32)), Tp::NumElements(Cmp::Eq, 2)]), "result" = Tp::Int(Some(32), Some(Sign::Signless))))]
 pub struct GLPackHalf2x16Op<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,

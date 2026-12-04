@@ -19,7 +19,7 @@ use super::*;
 ///
 /// See `amdgpu.raw_buffer_load` for a description of how the underlying
 /// instruction is constructed.
-#[mlir::op("amdgpu.raw_buffer_atomic_fmax", format = "attr-dict $value `->` $memref `[` $indices `]` (`sgprOffset` $sgprOffset^)? `:` type($value) `->` type($memref) `,` type($indices)", results(old_value), traits(AttrSizedOperandSegments), effects(read(operand = 1), write(operand = 1)), ods("boundsCheck" = C::Bool, "indexOffset" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }))]
+#[mlir::op("amdgpu.raw_buffer_atomic_fmax", format = "attr-dict $value `->` $memref `[` $indices `]` (`sgprOffset` $sgprOffset^)? `:` type($value) `->` type($memref) `,` type($indices)", results(old_value), traits(AttrSizedOperandSegments), effects(read(operand = 1), write(operand = 1)), ods("boundsCheck" = C::Bool, "indexOffset" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }), types("value" = Tp::Or(&[Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)]), "indices" = Tp::Int(Some(32), Some(Sign::Signless)), "sgprOffset" = Tp::Int(Some(32), Some(Sign::Signless)), "oldValue" = Tp::Or(&[Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])))]
 pub struct RawBufferAtomicFmaxOp<'a> {
     #[slot(old_value)]
     pub value: ValueId,

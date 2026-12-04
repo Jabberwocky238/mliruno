@@ -11,7 +11,7 @@ use super::*;
 /// Writes from the host are guaranteed to be visible to device kernels that are
 /// launched afterwards. Writes from the device are guaranteed to be visible on
 /// the host after synchronizing with the device kernel completion.
-#[mlir::op("gpu.host_register", format = "$value attr-dict `:` type($value)")]
+#[mlir::op("gpu.host_register", format = "$value attr-dict `:` type($value)", types("value" = Tp::And(&[Tp::UnrankedMemRef, Tp::Elem(&Tp::Not(&Tp::Token))])))]
 pub struct HostRegisterOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,

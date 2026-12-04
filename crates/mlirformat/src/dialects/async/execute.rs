@@ -3,7 +3,7 @@ use super::*;
 
 // ---- from async_ops.rs ----
 
-#[mlir::op("async.execute", custom, results(token, body_results), traits(AttrSizedOperandSegments, AutomaticAllocationScope, HasRecursiveMemoryEffects, SingleBlock, SingleBlockImplicitTerminator = crate::dialects::r#async::YieldOp))]
+#[mlir::op("async.execute", custom, results(token, body_results), traits(AttrSizedOperandSegments, AutomaticAllocationScope, HasRecursiveMemoryEffects, SingleBlock, SingleBlockImplicitTerminator = crate::dialects::r#async::YieldOp), types("dependencies" = Tp::Dialect("async.token"), "bodyOperands" = Tp::Or(&[Tp::Dialect("async.value"), Tp::Dialect("async.token")]), "token" = Tp::Dialect("async.token"), "bodyResults" = Tp::Dialect("async.value")))]
 pub struct ExecuteOp<'a> {
     #[slot(dependencies_ty)]
     pub dependencies: Vec<ValueId>,

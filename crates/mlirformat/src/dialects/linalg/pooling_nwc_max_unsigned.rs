@@ -2,7 +2,7 @@
 use super::*;
 
 #[doc = "`linalg.pooling_nwc_max_unsigned`（OpDSL）。"]
-#[mlir::op("linalg.pooling_nwc_max_unsigned", custom, results(result_tensors), ods("strides" = C::Elements { elem: Elem::Int(64), shape: Some(&[1]) }, "dilations" = C::Elements { elem: Elem::Int(64), shape: Some(&[1]) }))]
+#[mlir::op("linalg.pooling_nwc_max_unsigned", custom, results(result_tensors), ods("strides" = C::Elements { elem: Elem::Int(64), shape: Some(&[1]) }, "dilations" = C::Elements { elem: Elem::Int(64), shape: Some(&[1]) }), types("inputs" = Tp::Not(&Tp::Token), "outputs" = Tp::And(&[Tp::Shaped, Tp::Elem(&Tp::Not(&Tp::Token))]), "result_tensors" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))])))]
 pub struct PoolingNwcMaxUnsigned<'a> {
     #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,

@@ -64,7 +64,7 @@ use super::*;
 ///
 /// This operation consumes the `target` handle and produces the
 /// `allocated_buffer` and `new_ops` handles. It always succeeds.
-#[mlir::op("transform.structured.bufferize_to_allocation", format = "$target attr-dict `:` type($target)", results(allocated_buffer, new_ops))]
+#[mlir::op("transform.structured.bufferize_to_allocation", format = "$target attr-dict `:` type($target)", results(allocated_buffer, new_ops), types("allocated_buffer" = Tp::Dialect("transform.any_value"), "new_ops" = Tp::Dialect("transform.any_op")))]
 pub struct BufferizeToAllocationOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

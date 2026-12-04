@@ -23,7 +23,7 @@ use super::*;
 /// // Example casting of 0-D vectors.
 /// %7 = vector.bitcast %6 : vector<f32> to vector<i32>
 /// ```
-#[mlir::op("vector.bitcast", format = "$source attr-dict `:` type($source) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector], results = [K::Vector]))]
+#[mlir::op("vector.bitcast", format = "$source attr-dict `:` type($source) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector], results = [K::Vector]), types("source" = Tp::And(&[Tp::Vector, Tp::Elem(&Tp::Not(&Tp::Int(Some(0), None)))]), "result" = Tp::And(&[Tp::Vector, Tp::Elem(&Tp::Not(&Tp::Int(Some(0), None)))])))]
 pub struct BitCastOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

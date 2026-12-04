@@ -48,7 +48,7 @@ use super::*;
 /// which is available in the accumulator after they all complete.
 ///
 /// Generic form only (directive `custom<OrderClause>`).
-#[mlir::op("omp.loop", traits(AttrSizedOperandSegments, NoTerminator, SingleBlock), ods("bind_kind" = C::DialectCases("omp.bindkind", Pick::OneOf(&["parallel", "teams", "thread"])), "private_needs_barrier" = C::Unit, "order" = C::DialectCases("omp.orderkind", Pick::OneOf(&["concurrent"])), "order_mod" = C::DialectCases("omp.order_mod", Pick::OneOf(&["reproducible", "unconstrained"])), "reduction_mod" = C::DialectCases("omp.reduction_modifier", Pick::OneOf(&["defaultmod", "inscan", "task"])), "reduction_byref" = C::DenseArray { elem: Elem::Int(1), order: None, min: None }))]
+#[mlir::op("omp.loop", traits(AttrSizedOperandSegments, NoTerminator, SingleBlock), ods("bind_kind" = C::DialectCases("omp.bindkind", Pick::OneOf(&["parallel", "teams", "thread"])), "private_needs_barrier" = C::Unit, "order" = C::DialectCases("omp.orderkind", Pick::OneOf(&["concurrent"])), "order_mod" = C::DialectCases("omp.order_mod", Pick::OneOf(&["reproducible", "unconstrained"])), "reduction_mod" = C::DialectCases("omp.reduction_modifier", Pick::OneOf(&["defaultmod", "inscan", "task"])), "reduction_byref" = C::DenseArray { elem: Elem::Int(1), order: None, min: None }), types("private_vars" = Tp::Not(&Tp::Token)))]
 pub struct LoopOp<'a> {
     #[slot(private_vars_ty)]
     pub private_vars: Vec<ValueId>,

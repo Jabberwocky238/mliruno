@@ -26,7 +26,7 @@ use super::*;
 ///    [d, e, f] ]  ->    [b, e],
 ///                       [c, f] ]
 /// ```
-#[mlir::op("vector.transpose", format = "$vector `,` $permutation attr-dict `:` type($vector) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("permutation" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }), kinds(operands = [K::Vector], results = [K::Vector]))]
+#[mlir::op("vector.transpose", format = "$vector `,` $permutation attr-dict `:` type($vector) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("permutation" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }), kinds(operands = [K::Vector], results = [K::Vector]), types("vector" = Tp::And(&[Tp::Vector, Tp::Elem(&Tp::Not(&Tp::Token))]), "result" = Tp::And(&[Tp::Vector, Tp::Elem(&Tp::Not(&Tp::Token))])))]
 pub struct TransposeOp<'a> {
     #[slot(vector_ty)]
     pub vector: ValueId,

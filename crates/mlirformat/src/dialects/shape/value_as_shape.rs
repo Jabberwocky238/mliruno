@@ -17,7 +17,7 @@ use super::*;
 /// ```
 ///
 /// This operation is the complement of `shape_of` wrt ValueShape values.
-#[mlir::op("shape.value_as_shape", format = "$arg attr-dict `:` type($arg) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("shape.value_as_shape", format = "$arg attr-dict `:` type($arg) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("arg" = Tp::Or(&[Tp::And(&[Tp::RankedTensor, Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Or(&[Tp::Int(None, None), Tp::Index]))]), Tp::Dialect("shape.value_shape")]), "result" = Tp::Or(&[Tp::Dialect("shape.shape"), Tp::And(&[Tp::RankedTensor, Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Index)])])))]
 pub struct ValueAsShapeOp<'a> {
     #[slot(arg_ty)]
     pub arg: ValueId,

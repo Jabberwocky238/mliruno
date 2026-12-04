@@ -1,6 +1,6 @@
 use super::*;
 
-#[mlir::op("arith.mului_extended", format = "$lhs `,` $rhs attr-dict `:` type($lhs)", results(low, high), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, IsCommutative, Scalarizable, Tensorizable, Vectorizable), effects())]
+#[mlir::op("arith.mului_extended", format = "$lhs `,` $rhs attr-dict `:` type($lhs)", results(low, high), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, IsCommutative, Scalarizable, Tensorizable, Vectorizable), effects(), types("lhs" = Tp::Or(&[Tp::And(&[Tp::Int(None, Some(Sign::Signless)), Tp::Not(&Tp::Int(Some(0), None))]), Tp::Index, Tp::Elem(&Tp::Or(&[Tp::And(&[Tp::Int(None, Some(Sign::Signless)), Tp::Not(&Tp::Int(Some(0), None))]), Tp::Index]))]), "rhs" = Tp::Or(&[Tp::And(&[Tp::Int(None, Some(Sign::Signless)), Tp::Not(&Tp::Int(Some(0), None))]), Tp::Index, Tp::Elem(&Tp::Or(&[Tp::And(&[Tp::Int(None, Some(Sign::Signless)), Tp::Not(&Tp::Int(Some(0), None))]), Tp::Index]))]), "low" = Tp::Or(&[Tp::And(&[Tp::Int(None, Some(Sign::Signless)), Tp::Not(&Tp::Int(Some(0), None))]), Tp::Index, Tp::Elem(&Tp::Or(&[Tp::And(&[Tp::Int(None, Some(Sign::Signless)), Tp::Not(&Tp::Int(Some(0), None))]), Tp::Index]))]), "high" = Tp::Or(&[Tp::And(&[Tp::Int(None, Some(Sign::Signless)), Tp::Not(&Tp::Int(Some(0), None))]), Tp::Index, Tp::Elem(&Tp::Or(&[Tp::And(&[Tp::Int(None, Some(Sign::Signless)), Tp::Not(&Tp::Int(Some(0), None))]), Tp::Index]))])))]
 pub struct MulUIExtended<'a> {
     #[slot(low)]
     pub lhs: ValueId,

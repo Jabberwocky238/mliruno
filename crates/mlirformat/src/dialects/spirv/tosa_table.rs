@@ -32,7 +32,7 @@ use super::*;
 ///
 /// In the example, `%table` is the 256-entry lookup table, such as a
 /// precomputed quantized activation curve.
-#[mlir::op("spirv.Tosa.Table", format = "$input1 `,` $table attr-dict `:` qualified(type($input1)) `,` qualified(type($table)) `->` qualified(type($output))", results(output), effects())]
+#[mlir::op("spirv.Tosa.Table", format = "$input1 `,` $table attr-dict `:` qualified(type($input1)) `,` qualified(type($table)) `->` qualified(type($output))", results(output), effects(), types("input1" = Tp::And(&[Tp::Dialect("spirv.arm.tensor"), Tp::HasRank, Tp::Or(&[Tp::Rank(Cmp::Eq, 1), Tp::Rank(Cmp::Eq, 2), Tp::Rank(Cmp::Eq, 3), Tp::Rank(Cmp::Eq, 4), Tp::Rank(Cmp::Eq, 5), Tp::Rank(Cmp::Eq, 6)]), Tp::Elem(&Tp::Or(&[Tp::Int(Some(8), None), Tp::Int(Some(16), None)]))]), "table" = Tp::And(&[Tp::Dialect("spirv.arm.tensor"), Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Or(&[Tp::Int(Some(8), None), Tp::Int(Some(16), None)]))]), "output" = Tp::And(&[Tp::Dialect("spirv.arm.tensor"), Tp::HasRank, Tp::Or(&[Tp::Rank(Cmp::Eq, 1), Tp::Rank(Cmp::Eq, 2), Tp::Rank(Cmp::Eq, 3), Tp::Rank(Cmp::Eq, 4), Tp::Rank(Cmp::Eq, 5), Tp::Rank(Cmp::Eq, 6)]), Tp::Elem(&Tp::Or(&[Tp::Int(Some(8), Some(Sign::Signless)), Tp::Int(Some(32), Some(Sign::Signless))]))])))]
 pub struct TosaTableOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,

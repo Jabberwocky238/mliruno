@@ -3,7 +3,7 @@ use super::*;
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vp.fmuladd", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector, K::Vector, K::Vector, K::Vector, K::Integer]))]
+#[mlir::op("llvm.intr.vp.fmuladd", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector, K::Vector, K::Vector, K::Vector, K::Integer]), types("op1" = Tp::Elem(&Tp::AnyFloat), "op2" = Tp::Elem(&Tp::AnyFloat), "op3" = Tp::Elem(&Tp::AnyFloat), "mask" = Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless))), "evl" = Tp::Int(Some(32), Some(Sign::Signless))))]
 pub struct VPFMulAddOp<'a> {
     #[slot(op1_ty)]
     pub op1: ValueId,

@@ -7,7 +7,7 @@ use super::*;
 ///
 /// This operation is not pure. Undefined behaviour may occur if the accumulated
 /// result overflows.
-#[mlir::op("tosa.reduce_product", format = "$input attr-dict `:` functional-type($input, $output)", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects(), ods("axis" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Tensor], results = [K::Tensor]))]
+#[mlir::op("tosa.reduce_product", format = "$input attr-dict `:` functional-type($input, $output)", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects(), ods("axis" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Tensor], results = [K::Tensor]), types("input" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::Rank(Cmp::Ge, 1)])]), "output" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::Rank(Cmp::Ge, 1)])])))]
 pub struct ReduceProductOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

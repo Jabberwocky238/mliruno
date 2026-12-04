@@ -4,7 +4,7 @@ use super::*;
 /// `tosa.logical_not`: Returns the truth value of NOT input1 element-wise.
 ///
 /// Elementwise logical NOT of input.
-#[mlir::op("tosa.logical_not", format = "$input1 attr-dict `:` functional-type($input1, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ResultsBroadcastableShape, SameOperandsAndResultElementType, SameOperandsAndResultRank, SameOperandsAndResultShape, TosaElementwiseOperator, TosaOp, TosaResolvableShapeOperands), effects(), kinds(operands = [K::Tensor], results = [K::Tensor]))]
+#[mlir::op("tosa.logical_not", format = "$input1 attr-dict `:` functional-type($input1, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ResultsBroadcastableShape, SameOperandsAndResultElementType, SameOperandsAndResultRank, SameOperandsAndResultShape, TosaElementwiseOperator, TosaOp, TosaResolvableShapeOperands), effects(), kinds(operands = [K::Tensor], results = [K::Tensor]), types("input1" = Tp::And(&[Tp::Tensor, Tp::Or(&[Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero]), Tp::UnrankedTensor]), Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless)))]), "output" = Tp::And(&[Tp::Tensor, Tp::Or(&[Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero]), Tp::UnrankedTensor]), Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless)))])))]
 pub struct LogicalNotOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,

@@ -1,6 +1,6 @@
 use super::*;
 
-#[mlir::op("arith.uitofp", format = "$in (`nneg` $nonNeg^)? attr-dict `:` type($in) `to` type($out)", results(out), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultShape, Scalarizable, Tensorizable, Vectorizable), effects(), ods("nonNeg" = C::Unit))]
+#[mlir::op("arith.uitofp", format = "$in (`nneg` $nonNeg^)? attr-dict `:` type($in) `to` type($out)", results(out), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultShape, Scalarizable, Tensorizable, Vectorizable), effects(), ods("nonNeg" = C::Unit), types("in" = Tp::Or(&[Tp::And(&[Tp::Int(None, Some(Sign::Signless)), Tp::Not(&Tp::Int(Some(0), None))]), Tp::And(&[Tp::Vector, Tp::Elem(&Tp::And(&[Tp::Int(None, Some(Sign::Signless)), Tp::Not(&Tp::Int(Some(0), None))]))]), Tp::And(&[Tp::Tensor, Tp::Elem(&Tp::And(&[Tp::Int(None, Some(Sign::Signless)), Tp::Not(&Tp::Int(Some(0), None))]))])]), "out" = Tp::Or(&[Tp::AnyFloat, Tp::Elem(&Tp::AnyFloat)])))]
 pub struct UIToFP<'a> {
     #[slot(in_ty, name = "in")]
     pub input: ValueId,

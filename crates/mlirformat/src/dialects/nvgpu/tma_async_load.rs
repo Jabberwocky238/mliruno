@@ -10,7 +10,7 @@ use super::*;
 /// tile shape. The descriptor is created by `nvgpu.tma.create.descriptor`
 ///
 /// The Op uses `$barrier` mbarrier based completion mechanism.
-#[mlir::op("nvgpu.tma.async.load", format = "$tensorMapDescriptor `[` $coordinates `]` `,` $barriers `[` $mbarId `]` `to` $dst (`multicast_mask` `=` $multicastMask^)? (`,` `predicate` `=` $predicate^)? attr-dict `:` type($tensorMapDescriptor) `,` type($barriers) `->` type($dst)", traits(AttrSizedOperandSegments), effects(write(operand = 0)))]
+#[mlir::op("nvgpu.tma.async.load", format = "$tensorMapDescriptor `[` $coordinates `]` `,` $barriers `[` $mbarId `]` `to` $dst (`multicast_mask` `=` $multicastMask^)? (`,` `predicate` `=` $predicate^)? attr-dict `:` type($tensorMapDescriptor) `,` type($barriers) `->` type($dst)", traits(AttrSizedOperandSegments), effects(write(operand = 0)), types("barriers" = Tp::Dialect("nvgpu.mbarrier.group"), "tensorMapDescriptor" = Tp::Dialect("nvgpu.tensormap.descriptor"), "coordinates" = Tp::Index, "mbarId" = Tp::Index, "multicastMask" = Tp::Int(Some(16), Some(Sign::Signless)), "predicate" = Tp::Int(Some(1), Some(Sign::Signless))))]
 pub struct TmaAsyncLoadOp<'a> {
     #[slot(dst_ty)]
     pub dst: ValueId,

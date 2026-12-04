@@ -16,7 +16,7 @@ use super::*;
 /// equivalent to `((_ extract 17 2) bv)`, i.e., the SMT-LIB operator takes the
 /// low and high indices where both are inclusive. The following equivalence
 /// holds: `(= ((_ extract 3 0) #x0f) #xf)`
-#[mlir::op("smt.bv.extract", format = "$input `from` $lowBit attr-dict `:` functional-type($input, $result)", results(result))]
+#[mlir::op("smt.bv.extract", format = "$input `from` $lowBit attr-dict `:` functional-type($input, $result)", results(result), types("input" = Tp::Dialect("smt.bv"), "result" = Tp::Dialect("smt.bv")))]
 pub struct ExtractOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

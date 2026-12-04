@@ -10,7 +10,7 @@ use super::*;
 /// the leader thread, and `False` for all other threads.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#parallel-synchronization-and-communication-instructions-elect-sync)
-#[mlir::op("nvvm.elect.sync", format = "($membermask^)? attr-dict `->` qualified(type($pred))", results(pred), kinds(results = [K::Integer]))]
+#[mlir::op("nvvm.elect.sync", format = "($membermask^)? attr-dict `->` qualified(type($pred))", results(pred), kinds(results = [K::Integer]), types("membermask" = Tp::Int(Some(32), Some(Sign::Signless)), "pred" = Tp::Int(Some(1), Some(Sign::Signless))))]
 pub struct ElectSyncOp<'a> {
     #[slot(membermask_ty)]
     pub membermask: Vec<ValueId>,

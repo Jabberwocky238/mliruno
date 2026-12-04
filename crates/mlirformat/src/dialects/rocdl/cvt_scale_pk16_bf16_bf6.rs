@@ -4,7 +4,7 @@ use super::*;
 /// `rocdl.cvt.scale.pk16.bf16.bf6`: Scales 16 bf6 and converts them to 16 bf16.
 ///
 /// Available on gfx1250+.
-#[mlir::op("rocdl.cvt.scale.pk16.bf16.bf6", format = "attr-dict $src `,` $scale `[` $scaleSel `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("scaleSel" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Vector, K::Integer], results = [K::Vector]))]
+#[mlir::op("rocdl.cvt.scale.pk16.bf16.bf6", format = "attr-dict $src `,` $scale `[` $scaleSel `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("scaleSel" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Vector, K::Integer], results = [K::Vector]), types("src" = Tp::And(&[Tp::FixedVector, Tp::Elem(&Tp::Int(Some(32), Some(Sign::Signless))), Tp::NumElements(Cmp::Eq, 3)]), "scale" = Tp::Int(Some(32), Some(Sign::Signless)), "res" = Tp::And(&[Tp::FixedVector, Tp::Elem(&Tp::Float(FloatKind::BF16)), Tp::NumElements(Cmp::Eq, 16)])))]
 pub struct CvtPkScalePk16Bf16Bf6Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,

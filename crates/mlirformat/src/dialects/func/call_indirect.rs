@@ -1,6 +1,6 @@
 use super::*;
 
-#[mlir::op("func.call_indirect", custom, results(results))]
+#[mlir::op("func.call_indirect", custom, results(results), types("callee" = Tp::Function, "callee_operands" = Tp::Not(&Tp::Token), "results" = Tp::Not(&Tp::Token)))]
 pub struct CallIndirect<'a> {
     #[slot(callee_ty)]
     pub callee: ValueId,

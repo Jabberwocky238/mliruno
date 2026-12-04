@@ -45,7 +45,7 @@ use super::*;
 /// vector.compressstore %base[%i, %j], %mask, %value
 ///   : memref<?x?xf32>, vector<16xi1>, vector<16xf32>
 /// ```
-#[mlir::op("vector.compressstore", format = "$base `[` $indices `]` `,` $mask `,` $valueToStore attr-dict `:` type($base) `,` type($mask) `,` type($valueToStore)", effects(write(operand = 0)))]
+#[mlir::op("vector.compressstore", format = "$base `[` $indices `]` `,` $mask `,` $valueToStore attr-dict `:` type($base) `,` type($mask) `,` type($valueToStore)", effects(write(operand = 0)), types("indices" = Tp::Index, "mask" = Tp::And(&[Tp::FixedVector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless)))]), "valueToStore" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Not(&Tp::Token))])))]
 pub struct CompressStoreOp<'a> {
     #[slot(base_ty)]
     pub base: ValueId,

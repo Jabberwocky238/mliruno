@@ -4,7 +4,7 @@ use super::*;
 /// `mpi.comm_world`: Get the World communicator, equivalent to `MPI_COMM_WORLD`
 ///
 /// This operation returns the predefined MPI_COMM_WORLD communicator.
-#[mlir::op("mpi.comm_world", format = "attr-dict `:` qualified(type($comm))", results(comm), effects())]
+#[mlir::op("mpi.comm_world", format = "attr-dict `:` qualified(type($comm))", results(comm), effects(), types("comm" = Tp::Dialect("mpi.comm")))]
 pub struct CommWorldOp<'a> {
     #[dtype(is = "!mpi.comm")]
     pub comm: Type<'a>,

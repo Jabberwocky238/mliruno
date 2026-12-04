@@ -19,7 +19,7 @@ use super::*;
 ///
 /// The above program defines a `complex_i32` type inside the dialect `cmath`
 /// that can only have a `i32` as its parameter.
-#[mlir::op("irdl.is", format = "$expected ` ` attr-dict", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasParent = [TypeOp, AttributeOp, OperationOp]), effects())]
+#[mlir::op("irdl.is", format = "$expected ` ` attr-dict", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasParent = [TypeOp, AttributeOp, OperationOp]), effects(), types("output" = Tp::Dialect("irdl.attribute")))]
 pub struct IsOp<'a> {
     pub expected: Attribute<'a>,
     #[dtype(is = "!irdl.attribute")]

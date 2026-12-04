@@ -14,7 +14,7 @@ use super::*;
 /// ```mlir
 /// %a = wasmssa.abs %b : f32
 /// ```
-#[mlir::op("wasmssa.abs", format = "$src`:` type($src) attr-dict", results(result))]
+#[mlir::op("wasmssa.abs", format = "$src`:` type($src) attr-dict", results(result), types("src" = Tp::Or(&[Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)]), "result" = Tp::Or(&[Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])))]
 pub struct AbsOp<'a> {
     #[slot(result)]
     pub src: ValueId,

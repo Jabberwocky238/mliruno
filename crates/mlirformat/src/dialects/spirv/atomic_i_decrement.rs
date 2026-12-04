@@ -25,7 +25,7 @@ use super::*;
 /// %0 = spirv.AtomicIDecrement <Device> <None> %pointer :
 ///                           !spirv.ptr<i32, StorageBuffer>
 /// ```
-#[mlir::op("spirv.AtomicIDecrement", format = "$memory_scope $semantics $pointer attr-dict `:` type($pointer)", results(result), ods("memory_scope" = C::DialectCases("spirv.scope", Pick::OneOf(&["CrossDevice", "Device", "Workgroup", "Subgroup", "Invocation", "QueueFamily", "ShaderCallKHR"])), "semantics" = C::Dialect("spirv.memory_semantics")), kinds(results = [K::Integer]))]
+#[mlir::op("spirv.AtomicIDecrement", format = "$memory_scope $semantics $pointer attr-dict `:` type($pointer)", results(result), ods("memory_scope" = C::DialectCases("spirv.scope", Pick::OneOf(&["CrossDevice", "Device", "Workgroup", "Subgroup", "Invocation", "QueueFamily", "ShaderCallKHR"])), "semantics" = C::Dialect("spirv.memory_semantics")), kinds(results = [K::Integer]), types("pointer" = Tp::Dialect("spirv.ptr"), "result" = Tp::Or(&[Tp::Int(Some(8), None), Tp::Int(Some(16), None), Tp::Int(Some(32), None), Tp::Int(Some(64), None)])))]
 pub struct AtomicIDecrementOp<'a> {
     #[slot(pointer_ty)]
     pub pointer: ValueId,

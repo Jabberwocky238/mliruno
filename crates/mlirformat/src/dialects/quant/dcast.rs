@@ -59,7 +59,7 @@ use super::*;
 /// // Dequantize an unranked tensor using per-axis quantization information
 /// %result = quant.dcast %input : tensor<*x!quant.uniform<i8:f32:1, {2.0, 3.0}>> to tensor<*xf32>
 /// ```
-#[mlir::op("quant.dcast", format = "$input attr-dict `:` type($input) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("quant.dcast", format = "$input attr-dict `:` type($input) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("result" = Tp::Or(&[Tp::AnyFloat, Tp::And(&[Tp::Tensor, Tp::Elem(&Tp::AnyFloat)])])))]
 pub struct DequantizeCastOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

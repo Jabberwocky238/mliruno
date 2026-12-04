@@ -18,7 +18,7 @@ use super::*;
 ///
 /// See `amdgpu.raw_buffer_load` for a description of how the underlying
 /// instruction is constructed.
-#[mlir::op("amdgpu.raw_buffer_atomic_cmpswap", format = "attr-dict $src `,` $cmp `->` $memref `[` $indices `]` (`sgprOffset` $sgprOffset^)? `:` type($value) `->` type($memref) `,` type($indices)", results(value), traits(AttrSizedOperandSegments), effects(read(operand = 2), write(operand = 2)), ods("boundsCheck" = C::Bool, "indexOffset" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }))]
+#[mlir::op("amdgpu.raw_buffer_atomic_cmpswap", format = "attr-dict $src `,` $cmp `->` $memref `[` $indices `]` (`sgprOffset` $sgprOffset^)? `:` type($value) `->` type($memref) `,` type($indices)", results(value), traits(AttrSizedOperandSegments), effects(read(operand = 2), write(operand = 2)), ods("boundsCheck" = C::Bool, "indexOffset" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }), types("src" = Tp::Not(&Tp::Token), "cmp" = Tp::Not(&Tp::Token), "indices" = Tp::Int(Some(32), Some(Sign::Signless)), "sgprOffset" = Tp::Int(Some(32), Some(Sign::Signless)), "value" = Tp::Not(&Tp::Token)))]
 pub struct RawBufferAtomicCmpswapOp<'a> {
     #[slot(value)]
     pub src: ValueId,

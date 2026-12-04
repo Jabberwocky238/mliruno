@@ -5,7 +5,7 @@ use super::*;
 ///
 /// The `async.runtime.load` operation loads the value from the runtime
 /// async.value storage.
-#[mlir::op("async.runtime.load", format = "$storage attr-dict `:` type($storage)", results(result))]
+#[mlir::op("async.runtime.load", format = "$storage attr-dict `:` type($storage)", results(result), types("storage" = Tp::Dialect("async.value"), "result" = Tp::Not(&Tp::Token)))]
 pub struct RuntimeLoadOp<'a> {
     #[slot(storage_ty)]
     pub storage: ValueId,

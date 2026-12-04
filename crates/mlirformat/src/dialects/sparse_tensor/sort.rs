@@ -22,7 +22,7 @@ use super::*;
 /// sparse_tensor.sort insertion_sort_stable %n, %x { perm_map = affine_map<(i,j) -> (j,i)> }
 ///   : memref<?xindex>
 /// ```
-#[mlir::op("sparse_tensor.sort", format = "$algorithm $n`,`$xy (`jointly` $ys^)? attr-dict`:` type($xy) (`jointly` type($ys)^)?", ods("ny" = C::Index, "algorithm" = C::DialectCases("sparse_tensor.SparseTensorSortAlgorithm", Pick::OneOf(&["hybrid_quick_sort", "insertion_sort_stable", "quick_sort", "heap_sort"]))))]
+#[mlir::op("sparse_tensor.sort", format = "$algorithm $n`,`$xy (`jointly` $ys^)? attr-dict`:` type($xy) (`jointly` type($ys)^)?", ods("ny" = C::Index, "algorithm" = C::DialectCases("sparse_tensor.SparseTensorSortAlgorithm", Pick::OneOf(&["hybrid_quick_sort", "insertion_sort_stable", "quick_sort", "heap_sort"]))), types("n" = Tp::Index, "xy" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Or(&[Tp::Int(None, None), Tp::Index]))]), "ys" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))])))]
 pub struct SortOp<'a> {
     #[slot(n_ty)]
     pub n: ValueId,

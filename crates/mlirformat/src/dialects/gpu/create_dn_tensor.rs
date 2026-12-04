@@ -17,7 +17,7 @@ use super::*;
 /// ```mlir
 /// %dmat, %token = gpu.create_dn_tensor async [%dep] %mem, %dims : index, index into memref<?xf64>
 /// ```
-#[mlir::op("gpu.create_dn_tensor", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $memref `,` $dims attr-dict `:` type($dims) `into` type($memref)", results(dn_tensor, async_token), traits(AttrSizedOperandSegments))]
+#[mlir::op("gpu.create_dn_tensor", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $memref `,` $dims attr-dict `:` type($dims) `into` type($memref)", results(dn_tensor, async_token), traits(AttrSizedOperandSegments), types("memref" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), "dims" = Tp::Index))]
 pub struct CreateDnTensorOp<'a> {
     #[slot(async_dependencies_ty, name = "asyncDependencies")]
     pub async_dependencies: Vec<ValueId>,

@@ -15,7 +15,7 @@ use super::*;
 ///
 /// Source:
 /// https://developer.arm.com/architectures/instruction-sets/intrinsics/#f:@navigationhierarchiessimdisa=[Neon]&q=ummla
-#[mlir::op("arm_neon.intr.ummla", format = "$acc `,` $src1 `,` $src2 attr-dict `:` type($src1) `to` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector, K::Vector, K::Vector], results = [K::Vector]))]
+#[mlir::op("arm_neon.intr.ummla", format = "$acc `,` $src1 `,` $src2 attr-dict `:` type($src1) `to` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector, K::Vector, K::Vector], results = [K::Vector]), types("acc" = Tp::And(&[Tp::Shape(&[4]), Tp::FixedVector, Tp::Elem(&Tp::Int(Some(32), Some(Sign::Signless)))]), "src1" = Tp::And(&[Tp::Shape(&[16]), Tp::FixedVector, Tp::Elem(&Tp::Int(Some(8), Some(Sign::Signless)))]), "src2" = Tp::And(&[Tp::Shape(&[16]), Tp::FixedVector, Tp::Elem(&Tp::Int(Some(8), Some(Sign::Signless)))]), "res" = Tp::And(&[Tp::Shape(&[4]), Tp::FixedVector, Tp::Elem(&Tp::Int(Some(32), Some(Sign::Signless)))])))]
 pub struct UmmlaOp<'a> {
     #[slot(res)]
     pub acc: ValueId,

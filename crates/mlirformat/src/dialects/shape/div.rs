@@ -18,7 +18,7 @@ use super::*;
 ///
 /// always holds. If any of the values is of type `size`, the behavior for
 /// negative value is undefined.
-#[mlir::op("shape.div", format = "$lhs `,` $rhs attr-dict `:` type($lhs) `,` type($rhs) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("shape.div", format = "$lhs `,` $rhs attr-dict `:` type($lhs) `,` type($rhs) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("lhs" = Tp::Or(&[Tp::Dialect("shape.size"), Tp::Index]), "rhs" = Tp::Or(&[Tp::Dialect("shape.size"), Tp::Index]), "result" = Tp::Or(&[Tp::Dialect("shape.size"), Tp::Index])))]
 pub struct DivOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,

@@ -25,7 +25,7 @@ use super::*;
 ///    %brows, %bcols, %bnnz, %rBlockSize, %cBlockSize,
 ///    %bRowPos, %bColIdxs, %values : memref<?xindex>, memref<?xindex>, memref<?xf64>
 /// ```
-#[mlir::op("gpu.create_bsr", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $brows `,` $bcols `,` $bnnz `,` $rBlockSize `,` $cBlockSize `,` $bRowPos `,` $bColIdxs `,` $values attr-dict `:` type($bRowPos) `,` type($bColIdxs) `,` type($values)", results(spmat, async_token))]
+#[mlir::op("gpu.create_bsr", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $brows `,` $bcols `,` $bnnz `,` $rBlockSize `,` $cBlockSize `,` $bRowPos `,` $bColIdxs `,` $values attr-dict `:` type($bRowPos) `,` type($bColIdxs) `,` type($values)", results(spmat, async_token), types("brows" = Tp::Index, "bcols" = Tp::Index, "bnnz" = Tp::Index, "rBlockSize" = Tp::Index, "cBlockSize" = Tp::Index, "bRowPos" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), "bColIdxs" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), "values" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))])))]
 pub struct CreateBsrOp<'a> {
     #[slot(async_dependencies_ty, name = "asyncDependencies")]
     pub async_dependencies: Vec<ValueId>,

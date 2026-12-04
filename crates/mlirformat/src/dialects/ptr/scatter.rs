@@ -20,7 +20,7 @@ use super::*;
 /// ptr.scatter %value, %ptrs, %mask alignment = 8 :
 ///   vector<4xf32>, vector<4x!ptr.ptr<#ptr.generic_space>>
 /// ```
-#[mlir::op("ptr.scatter", format = "$value `,` $ptrs `,` $mask (`alignment` `=` $alignment^)? attr-dict `:` type($value) `,` type($ptrs)", effects(custom))]
+#[mlir::op("ptr.scatter", format = "$value `,` $ptrs `,` $mask (`alignment` `=` $alignment^)? attr-dict `:` type($value) `,` type($ptrs)", effects(custom), types("value" = Tp::And(&[Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Not(&Tp::Token))]), "ptrs" = Tp::And(&[Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Dialect("ptr.ptr"))]), "mask" = Tp::And(&[Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless)))])))]
 pub struct ScatterOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,

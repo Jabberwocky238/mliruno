@@ -5,7 +5,7 @@ use super::*;
 ///
 /// The `async.coro.free` deallocates the coroutine frame created by the
 /// async.coro.begin operation.
-#[mlir::op("async.coro.free", format = "$id `,` $handle attr-dict")]
+#[mlir::op("async.coro.free", format = "$id `,` $handle attr-dict", types("id" = Tp::Dialect("async.coro.id"), "handle" = Tp::Dialect("async.coro.handle")))]
 pub struct CoroFreeOp<'a> {
     #[slot(id_ty)]
     pub id: ValueId,

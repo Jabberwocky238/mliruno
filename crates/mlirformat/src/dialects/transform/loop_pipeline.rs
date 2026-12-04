@@ -22,7 +22,7 @@ use super::*;
 /// properly, the transform succeeds. Otherwise the transform produces a
 /// silenceable failure.  The return handle points to only the subset of
 /// successfully produced pipelined loops, which can be empty.
-#[mlir::op("transform.loop.pipeline", format = "$target attr-dict `:` functional-type($target, $transformed)", results(transformed))]
+#[mlir::op("transform.loop.pipeline", format = "$target attr-dict `:` functional-type($target, $transformed)", results(transformed), types("target" = Tp::Dialect("transform.op")))]
 pub struct LoopPipelineOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

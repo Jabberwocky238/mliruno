@@ -8,7 +8,7 @@ use super::*;
 /// ```mlir
 /// %a = wasmssa.trunc_ui %b : f32 to i32
 /// ```
-#[mlir::op("wasmssa.trunc_ui", format = "$input `:` type($input) `to` type($result) attr-dict", results(result))]
+#[mlir::op("wasmssa.trunc_ui", format = "$input `:` type($input) `to` type($result) attr-dict", results(result), types("input" = Tp::Or(&[Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)]), "result" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))])))]
 pub struct TruncUIOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

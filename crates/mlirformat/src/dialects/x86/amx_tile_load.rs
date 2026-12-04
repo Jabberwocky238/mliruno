@@ -37,7 +37,7 @@ use super::*;
 ///   // Tile load from a 1-D memref with explicit stride.
 ///   %0 = x86.amx.tile_load %arg0[%c0], %stride : memref<?xi8> into !x86.amx.tile<16x64xi8>
 /// ```
-#[mlir::op("x86.amx.tile_load", format = "$base `[` $indices `]` (`,` $stride^)? attr-dict`:` type($base) `into` qualified(type($res))", results(res), traits(AttrSizedOperandSegments, X86IntrinsicOp), effects(write(op), read(operand = 0)))]
+#[mlir::op("x86.amx.tile_load", format = "$base `[` $indices `]` (`,` $stride^)? attr-dict`:` type($base) `into` qualified(type($res))", results(res), traits(AttrSizedOperandSegments, X86IntrinsicOp), effects(write(op), read(operand = 0)), types("indices" = Tp::Index, "stride" = Tp::Index, "res" = Tp::And(&[Tp::Dialect("x86.amx.tile"), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F16), Tp::Float(FloatKind::BF16), Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(8), Some(Sign::Signless)), Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F8E5M2)]))])))]
 pub struct TileLoadOp<'a> {
     #[slot(base_ty)]
     pub base: ValueId,

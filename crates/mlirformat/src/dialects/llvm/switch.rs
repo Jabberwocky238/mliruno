@@ -1,7 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
 
-#[mlir::op("llvm.switch", format = "$value `:` type($value) `,` $defaultDestination (`(` $defaultOperands^ `:` type($defaultOperands) `)`)? custom<SwitchOpCases>(ref(type($value)), $case_values, $caseDestinations, $caseOperands, type($caseOperands)) attr-dict", traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable, IsTerminator), effects(), ods("case_operand_segments" = C::DenseArray { elem: Elem::Int(32), order: None, min: None }, "branch_weights" = C::DenseArray { elem: Elem::Int(32), order: None, min: None }))]
+#[mlir::op("llvm.switch", format = "$value `:` type($value) `,` $defaultDestination (`(` $defaultOperands^ `:` type($defaultOperands) `)`)? custom<SwitchOpCases>(ref(type($value)), $case_values, $caseDestinations, $caseOperands, type($caseOperands)) attr-dict", traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable, IsTerminator), effects(), ods("case_operand_segments" = C::DenseArray { elem: Elem::Int(32), order: None, min: None }, "branch_weights" = C::DenseArray { elem: Elem::Int(32), order: None, min: None }), types("value" = Tp::Int(None, Some(Sign::Signless)), "defaultOperands" = Tp::Not(&Tp::Token), "caseOperands" = Tp::Not(&Tp::Token)))]
 pub struct SwitchOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,

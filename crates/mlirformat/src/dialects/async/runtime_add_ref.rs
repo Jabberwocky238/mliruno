@@ -5,7 +5,7 @@ use super::*;
 ///
 /// The `async.runtime.add_ref` operation adds a reference(s) to async value
 /// (token, value or group).
-#[mlir::op("async.runtime.add_ref", format = "$operand attr-dict `:` type($operand)", ods("count" = C::Int { width: 64, sign: Sign::Signless, min: Some(1), cases: None }))]
+#[mlir::op("async.runtime.add_ref", format = "$operand attr-dict `:` type($operand)", ods("count" = C::Int { width: 64, sign: Sign::Signless, min: Some(1), cases: None }), types("operand" = Tp::Or(&[Tp::Dialect("async.value"), Tp::Dialect("async.token"), Tp::Dialect("async.group")])))]
 pub struct RuntimeAddRefOp<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,

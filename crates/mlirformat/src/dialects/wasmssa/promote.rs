@@ -8,7 +8,7 @@ use super::*;
 /// ```mlir
 /// %a = wasmssa.promote %b : f32 to f64
 /// ```
-#[mlir::op("wasmssa.promote", format = "$input `:` type($input) `to` type($result) attr-dict", results(result))]
+#[mlir::op("wasmssa.promote", format = "$input `:` type($input) `to` type($result) attr-dict", results(result), types("input" = Tp::Float(FloatKind::F32), "result" = Tp::Float(FloatKind::F64)))]
 pub struct PromoteOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

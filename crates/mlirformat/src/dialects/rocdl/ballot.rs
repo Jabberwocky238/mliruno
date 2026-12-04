@@ -11,7 +11,7 @@ use super::*;
 /// // Ballot across thread group.
 /// %0 = rocdl.ballot %pred : i64
 /// ```
-#[mlir::op("rocdl.ballot", format = "$pred attr-dict `:` type($res)", results(res), kinds(operands = [K::Integer]))]
+#[mlir::op("rocdl.ballot", format = "$pred attr-dict `:` type($res)", results(res), kinds(operands = [K::Integer]), types("pred" = Tp::Int(Some(1), Some(Sign::Signless))))]
 pub struct BallotOp<'a> {
     #[slot(pred_ty)]
     pub pred: ValueId,

@@ -15,7 +15,7 @@ use super::*;
 /// %0 = gpu.ballot %pred : i32
 /// %1 = gpu.ballot %pred : i64
 /// ```
-#[mlir::op("gpu.ballot", format = "$predicate attr-dict `:` type($result)", results(result), effects(), kinds(operands = [K::Integer], results = [K::Integer]))]
+#[mlir::op("gpu.ballot", format = "$predicate attr-dict `:` type($result)", results(result), effects(), kinds(operands = [K::Integer], results = [K::Integer]), types("predicate" = Tp::Int(Some(1), Some(Sign::Signless)), "result" = Tp::Int(None, Some(Sign::Signless))))]
 pub struct BallotOp<'a> {
     #[slot(predicate_ty)]
     pub predicate: ValueId,

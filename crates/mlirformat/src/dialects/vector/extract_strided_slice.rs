@@ -26,7 +26,7 @@ use super::*;
 /// ```
 ///
 /// TODO: Implement support for poison indices.
-#[mlir::op("vector.extract_strided_slice", format = "$source attr-dict `:` type($source) `to` qualified(type($result))", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector], results = [K::Vector]))]
+#[mlir::op("vector.extract_strided_slice", format = "$source attr-dict `:` type($source) `to` qualified(type($result))", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector], results = [K::Vector]), types("source" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Not(&Tp::Token))])))]
 pub struct ExtractStridedSliceOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

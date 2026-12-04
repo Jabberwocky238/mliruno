@@ -37,7 +37,7 @@ use super::*;
 /// |  7 |  8 |  5 |  6 |
 /// +----+----+----+----+
 /// ```
-#[mlir::op("shard.shift", asm_name = "shift", format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? `shift_axis` `=` $shift_axis `offset` `=` $offset (`rotate` $rotate^)? attr-dict `:` type($input) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultElementType, SameOperandsAndResultShape), effects(), ods("grid" = C::FlatSymbolRef, "grid_axes" = C::DenseArray { elem: Elem::Int(16), order: None, min: None }, "shift_axis" = C::Index, "offset" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }, "rotate" = C::Unit), kinds(operands = [K::Tensor], results = [K::Tensor]))]
+#[mlir::op("shard.shift", asm_name = "shift", format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? `shift_axis` `=` $shift_axis `offset` `=` $offset (`rotate` $rotate^)? attr-dict `:` type($input) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultElementType, SameOperandsAndResultShape), effects(), ods("grid" = C::FlatSymbolRef, "grid_axes" = C::DenseArray { elem: Elem::Int(16), order: None, min: None }, "shift_axis" = C::Index, "offset" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }, "rotate" = C::Unit), kinds(operands = [K::Tensor], results = [K::Tensor]), types("input" = Tp::And(&[Tp::Tensor, Tp::HasRank, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Not(&Tp::Token))]), "result" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))])))]
 pub struct ShiftOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

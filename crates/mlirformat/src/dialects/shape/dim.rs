@@ -9,7 +9,7 @@ use super::*;
 ///
 /// This is a convenience op that performs the equivalent of getting the extent
 /// of a shape (e.g., `dim(x, i) == get_extent(shape_of(x), i)`).
-#[mlir::op("shape.dim", format = "$value `,` $index attr-dict `:` type($value) `,`type($index) `->` type($extent)", results(extent), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("shape.dim", format = "$value `,` $index attr-dict `:` type($value) `,`type($index) `->` type($extent)", results(extent), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("value" = Tp::And(&[Tp::Shaped, Tp::Elem(&Tp::Not(&Tp::Token))]), "index" = Tp::Or(&[Tp::Dialect("shape.size"), Tp::Index]), "extent" = Tp::Or(&[Tp::Dialect("shape.size"), Tp::Index])))]
 pub struct DimOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,

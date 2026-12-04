@@ -7,7 +7,7 @@ use super::*;
 /// makes a thread's temporary view of memory consistent with memory and
 /// enforces an order on the memory operations of the variables explicitly
 /// specified or implied.
-#[mlir::op("omp.flush", format = "( `(` $varList^ `:` type($varList) `)` )? attr-dict")]
+#[mlir::op("omp.flush", format = "( `(` $varList^ `:` type($varList) `)` )? attr-dict", types("varList" = Tp::Not(&Tp::Token)))]
 pub struct FlushOp<'a> {
     #[slot(var_list_ty, name = "varList")]
     pub var_list: Vec<ValueId>,

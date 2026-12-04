@@ -42,7 +42,7 @@ use super::*;
 /// (see [vector.transfer_write](../Vector/#vectortransfer_write-mlirvectortransferwriteop)).
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("affine.vector_store", traits(MemRefsNormalizable), effects(write(operand = 1)))]
+#[mlir::op("affine.vector_store", traits(MemRefsNormalizable), effects(write(operand = 1)), types("value" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Not(&Tp::Token))]), "indices" = Tp::Index))]
 pub struct AffineVectorStoreOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,

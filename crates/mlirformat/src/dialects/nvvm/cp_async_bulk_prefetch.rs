@@ -18,7 +18,7 @@ use super::*;
 /// ```
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#data-movement-and-conversion-instructions-cp-async-bulk-prefetch)
-#[mlir::op("nvvm.cp.async.bulk.prefetch", format = "$srcMem `,` $size (`l2_cache_hint` `=` $l2CacheHint^)? attr-dict `:` type($srcMem)")]
+#[mlir::op("nvvm.cp.async.bulk.prefetch", format = "$srcMem `,` $size (`l2_cache_hint` `=` $l2CacheHint^)? attr-dict `:` type($srcMem)", types("srcMem" = Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(1)]), "size" = Tp::Int(Some(32), Some(Sign::Signless)), "l2CacheHint" = Tp::Int(Some(64), Some(Sign::Signless))))]
 pub struct CpAsyncBulkPrefetchOp<'a> {
     #[slot(src_mem_ty, name = "srcMem")]
     pub src_mem: ValueId,

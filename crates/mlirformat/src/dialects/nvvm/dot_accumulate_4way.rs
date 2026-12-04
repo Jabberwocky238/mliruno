@@ -19,7 +19,7 @@ use super::*;
 /// treated as holding a signed integer if any of `a_type` or `b_type` is `s8`.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#integer-arithmetic-instructions-dp4a)
-#[mlir::op("nvvm.dot.accumulate.4way", format = "$a $a_type `,` $b $b_type `,` $c attr-dict `:` type($a) `,` type($b)", results(res), ods("a_type" = C::DialectCases("nvvm.dot_accumulate_type", Pick::OneOf(&["signed", "unsigned"])), "b_type" = C::DialectCases("nvvm.dot_accumulate_type", Pick::OneOf(&["signed", "unsigned"]))), kinds(operands = [K::Vector, K::Vector, K::Integer], results = [K::Integer]))]
+#[mlir::op("nvvm.dot.accumulate.4way", format = "$a $a_type `,` $b $b_type `,` $c attr-dict `:` type($a) `,` type($b)", results(res), ods("a_type" = C::DialectCases("nvvm.dot_accumulate_type", Pick::OneOf(&["signed", "unsigned"])), "b_type" = C::DialectCases("nvvm.dot_accumulate_type", Pick::OneOf(&["signed", "unsigned"]))), kinds(operands = [K::Vector, K::Vector, K::Integer], results = [K::Integer]), types("a" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Int(Some(8), Some(Sign::Signless))), Tp::NumElements(Cmp::Eq, 4)]), "b" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Int(Some(8), Some(Sign::Signless))), Tp::NumElements(Cmp::Eq, 4)]), "c" = Tp::Int(Some(32), Some(Sign::Signless)), "res" = Tp::Int(Some(32), Some(Sign::Signless))))]
 pub struct DotAccumulate4WayOp<'a> {
     #[slot(a_ty)]
     pub a: ValueId,

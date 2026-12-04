@@ -8,7 +8,7 @@ use super::*;
 /// before doing so.
 ///
 /// The byte to convert is chosen by `srcSelIndex`.
-#[mlir::op("rocdl.cvt.scalef32.pk.f16.fp4", format = "attr-dict $src `[` $srcSelIndex `]` `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("srcSelIndex" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Integer, K::Float], results = [K::Vector]))]
+#[mlir::op("rocdl.cvt.scalef32.pk.f16.fp4", format = "attr-dict $src `[` $srcSelIndex `]` `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("srcSelIndex" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Integer, K::Float], results = [K::Vector]), types("src" = Tp::Int(Some(32), Some(Sign::Signless)), "scale" = Tp::Float(FloatKind::F32), "res" = Tp::And(&[Tp::FixedVector, Tp::Elem(&Tp::Float(FloatKind::F16)), Tp::NumElements(Cmp::Eq, 2)])))]
 pub struct CvtScaleF32PkF16Fp4Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,

@@ -56,7 +56,7 @@ use super::*;
 /// ```
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("scf.parallel", results(results), traits(AttrSizedOperandSegments, AutomaticAllocationScope, HasParallelRegion, HasRecursiveMemoryEffects, SingleBlock, SingleBlockImplicitTerminator = ReduceOp))]
+#[mlir::op("scf.parallel", results(results), traits(AttrSizedOperandSegments, AutomaticAllocationScope, HasParallelRegion, HasRecursiveMemoryEffects, SingleBlock, SingleBlockImplicitTerminator = ReduceOp), types("lowerBound" = Tp::Index, "upperBound" = Tp::Index, "step" = Tp::Index, "initVals" = Tp::Not(&Tp::Token), "results" = Tp::Not(&Tp::Token)))]
 pub struct ParallelOp<'a> {
     #[slot(lower_bound_ty, name = "lowerBound")]
     pub lower_bound: Vec<ValueId>,

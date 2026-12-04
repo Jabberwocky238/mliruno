@@ -31,7 +31,7 @@ use super::*;
 /// `element_stride` fields.
 ///
 /// [For more information, see PTX ISA.](https://docs.nvidia.com/cuda/parallel-thread-execution/#data-movement-and-conversion-instructions-tensormap-replace)
-#[mlir::op("nvvm.tensormap.replace", format = "`field` `=` $field (`[` $ord^ `]`)? `,` `new_value` `=` ($new_value_attr^):($new_value)? `in` $addr attr-dict `:` type($addr, $new_value)", traits(NVVMRequiresSM = [903, 1033, 1002, 1012, 1102, 1202]), ods("field" = C::Dialect("nvvm.tensormap_field"), "new_value_attr" = C::AnyOf(&[C::Dialect("nvvm.tensormap_elemtype"), C::Dialect("nvvm.tensormap_interleave_layout"), C::Dialect("nvvm.tensormap_swizzle_mode"), C::Dialect("nvvm.tensormap_swizzle_atomicity"), C::Dialect("nvvm.tensormap_fill_mode")])))]
+#[mlir::op("nvvm.tensormap.replace", format = "`field` `=` $field (`[` $ord^ `]`)? `,` `new_value` `=` ($new_value_attr^):($new_value)? `in` $addr attr-dict `:` type($addr, $new_value)", traits(NVVMRequiresSM = [903, 1033, 1002, 1012, 1102, 1202]), ods("field" = C::Dialect("nvvm.tensormap_field"), "new_value_attr" = C::AnyOf(&[C::Dialect("nvvm.tensormap_elemtype"), C::Dialect("nvvm.tensormap_interleave_layout"), C::Dialect("nvvm.tensormap_swizzle_mode"), C::Dialect("nvvm.tensormap_swizzle_atomicity"), C::Dialect("nvvm.tensormap_fill_mode")])), types("addr" = Tp::Or(&[Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(1)]), Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(3)])]), "new_value" = Tp::Or(&[Tp::Int(Some(64), Some(Sign::Signless)), Tp::Int(Some(32), Some(Sign::Signless))])))]
 pub struct TensormapReplaceOp<'a> {
     #[slot(addr_ty)]
     pub addr: ValueId,

@@ -8,7 +8,7 @@ use super::*;
 /// ```mlir
 /// %a = wasmssa.convert_u %b : i32 to f64
 /// ```
-#[mlir::op("wasmssa.convert_u", format = "$input `:` type($input) `to` type($result) attr-dict", results(result))]
+#[mlir::op("wasmssa.convert_u", format = "$input `:` type($input) `to` type($result) attr-dict", results(result), types("input" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))]), "result" = Tp::Or(&[Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])))]
 pub struct ConvertUOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

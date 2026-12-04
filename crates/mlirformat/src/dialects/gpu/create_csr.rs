@@ -22,7 +22,7 @@ use super::*;
 /// %spmat, %token = gpu.create_csr async [%dep] %rows, %cols, %nnz, %rowPos,
 ///     %colIdx, %values : memref<?xindex>, memref<?xindex>, memref<?xf64>
 /// ```
-#[mlir::op("gpu.create_csr", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $rows `,` $cols `,` $nnz `,` $rowPos `,` $colIdxs `,` $values attr-dict `:` type($rowPos) `,` type($colIdxs) `,` type($values)", results(spmat, async_token))]
+#[mlir::op("gpu.create_csr", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $rows `,` $cols `,` $nnz `,` $rowPos `,` $colIdxs `,` $values attr-dict `:` type($rowPos) `,` type($colIdxs) `,` type($values)", results(spmat, async_token), types("rows" = Tp::Index, "cols" = Tp::Index, "nnz" = Tp::Index, "rowPos" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), "colIdxs" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), "values" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))])))]
 pub struct CreateCsrOp<'a> {
     #[slot(async_dependencies_ty, name = "asyncDependencies")]
     pub async_dependencies: Vec<ValueId>,

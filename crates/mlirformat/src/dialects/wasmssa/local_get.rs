@@ -11,7 +11,7 @@ use super::*;
 /// // Retrieves a reference to `%a`, a float32 local
 /// %b = wasmssa.local_get %a : ref to f32
 /// ```
-#[mlir::op("wasmssa.local_get", format = "$localVar `:` type($localVar) attr-dict", results(result))]
+#[mlir::op("wasmssa.local_get", format = "$localVar `:` type($localVar) attr-dict", results(result), types("localVar" = Tp::Dialect("wasmssa.local"), "result" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless)), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64), Tp::Int(Some(128), Some(Sign::Signless)), Tp::Dialect("wasmssa.funcref"), Tp::Dialect("wasmssa.externref")])))]
 pub struct LocalGetOp<'a> {
     #[slot(local_var_ty, name = "localVar")]
     pub local_var: ValueId,

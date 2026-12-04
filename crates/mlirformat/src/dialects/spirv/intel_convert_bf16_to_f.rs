@@ -18,7 +18,7 @@ use super::*;
 /// %1 = spirv.ConvertBF16ToF %0 : i16 to f32
 /// %3 = spirv.ConvertBF16ToF %2 : vector<3xi16> to vector<3xf32>
 /// ```
-#[mlir::op("spirv.INTEL.ConvertBF16ToF", format = "$operand attr-dict `:` type($operand) `to` type($result)", results(result), traits(SameOperandsAndResultShape))]
+#[mlir::op("spirv.INTEL.ConvertBF16ToF", format = "$operand attr-dict `:` type($operand) `to` type($result)", results(result), traits(SameOperandsAndResultShape), types("operand" = Tp::Or(&[Tp::Int(Some(16), Some(Sign::Signless)), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1), Tp::FixedVector, Tp::Elem(&Tp::Int(Some(16), Some(Sign::Signless))), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])])]), "result" = Tp::Or(&[Tp::Float(FloatKind::F32), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1), Tp::FixedVector, Tp::Elem(&Tp::Float(FloatKind::F32)), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])])])))]
 pub struct INTELConvertBF16ToFOp<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,

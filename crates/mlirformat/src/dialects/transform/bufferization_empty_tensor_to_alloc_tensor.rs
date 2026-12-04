@@ -9,7 +9,7 @@ use super::*;
 /// This operation consumes the `target` handle and produces the `transformed`
 /// handle. `target` is expected to be a `tensor.empty` operation. The transform
 /// always succeeds.
-#[mlir::op("transform.bufferization.empty_tensor_to_alloc_tensor", format = "$target attr-dict `:` functional-type($target, $transformed)", results(transformed))]
+#[mlir::op("transform.bufferization.empty_tensor_to_alloc_tensor", format = "$target attr-dict `:` functional-type($target, $transformed)", results(transformed), types("target" = Tp::Dialect("transform.op"), "transformed" = Tp::Dialect("transform.op")))]
 pub struct EmptyTensorToAllocTensorOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

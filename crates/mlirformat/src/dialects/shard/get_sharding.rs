@@ -4,7 +4,7 @@ use super::*;
 /// `shard.get_sharding`: Get the sharding of the given tensor.
 ///
 /// This operation returns the sharding of the given tensor as a Sharding.
-#[mlir::op("shard.get_sharding", format = "$source attr-dict `:` type($source) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Tensor]))]
+#[mlir::op("shard.get_sharding", format = "$source attr-dict `:` type($source) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Tensor]), types("source" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))]), "result" = Tp::Dialect("shard.sharding")))]
 pub struct GetShardingOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

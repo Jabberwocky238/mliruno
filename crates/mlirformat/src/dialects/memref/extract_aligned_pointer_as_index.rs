@@ -21,7 +21,7 @@ use super::*;
 ///   %2 = llvm.inttoptr %1 : i64 to !llvm.ptr
 ///   call @foo(%2) : (!llvm.ptr) ->()
 /// ```
-#[mlir::op("memref.extract_aligned_pointer_as_index", asm_name = "intptr", format = "$source `:` type($source) `->` qualified(type($aligned_pointer)) attr-dict", results(aligned_pointer), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::MemRef], results = [K::Index]))]
+#[mlir::op("memref.extract_aligned_pointer_as_index", asm_name = "intptr", format = "$source `:` type($source) `->` qualified(type($aligned_pointer)) attr-dict", results(aligned_pointer), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::MemRef], results = [K::Index]), types("source" = Tp::And(&[Tp::BaseMemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), "aligned_pointer" = Tp::Index))]
 pub struct ExtractAlignedPointerAsIndexOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

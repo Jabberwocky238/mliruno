@@ -41,7 +41,7 @@ use super::*;
 ///   "@$2 mbarrier.init.b64 [$0], $1;", "l,r,b" %arg0, %arg2, %arg3
 ///   : (!llvm.ptr, i32, i1) -> ()
 /// ```
-#[mlir::op("nvvm.inline_ptx", format = "$ptxCode ( `ro` `(` $readOnlyArgs^ `:` type($readOnlyArgs) `)` )? ( `rw` `(` $readWriteArgs^ `:` type($readWriteArgs) `)` )? (`,` `predicate` `=` $predicate^)? attr-dict ( `->` type($writeOnlyArgs)^)?", results(write_only_args), traits(AttrSizedOperandSegments), ods("ptxCode" = C::Str))]
+#[mlir::op("nvvm.inline_ptx", format = "$ptxCode ( `ro` `(` $readOnlyArgs^ `:` type($readOnlyArgs) `)` )? ( `rw` `(` $readWriteArgs^ `:` type($readWriteArgs) `)` )? (`,` `predicate` `=` $predicate^)? attr-dict ( `->` type($writeOnlyArgs)^)?", results(write_only_args), traits(AttrSizedOperandSegments), ods("ptxCode" = C::Str), types("readOnlyArgs" = Tp::Not(&Tp::Token), "readWriteArgs" = Tp::Not(&Tp::Token), "predicate" = Tp::Int(Some(1), Some(Sign::Signless)), "writeOnlyArgs" = Tp::Not(&Tp::Token)))]
 pub struct InlinePtxOp<'a> {
     #[slot(read_only_args_ty, name = "readOnlyArgs")]
     pub read_only_args: Vec<ValueId>,

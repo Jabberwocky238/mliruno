@@ -13,7 +13,7 @@ use super::*;
 /// ```mlir
 /// pdl_interp.switch_result_count of %op to [0, 2](^0Dest, ^2Dest) -> ^defaultDest
 /// ```
-#[mlir::op("pdl_interp.switch_result_count", format = "`of` $inputOp `to` $caseValues `(` $cases `)` attr-dict `->` $defaultDest", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator), effects(), ods("caseValues" = C::Elements { elem: Elem::Int(32), shape: None }))]
+#[mlir::op("pdl_interp.switch_result_count", format = "`of` $inputOp `to` $caseValues `(` $cases `)` attr-dict `->` $defaultDest", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator), effects(), ods("caseValues" = C::Elements { elem: Elem::Int(32), shape: None }), types("inputOp" = Tp::Dialect("pdl.operation")))]
 pub struct SwitchResultCountOp<'a> {
     #[slot(input_op_ty, name = "inputOp")]
     pub input_op: ValueId,

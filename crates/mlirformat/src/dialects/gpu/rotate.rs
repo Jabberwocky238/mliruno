@@ -29,7 +29,7 @@ use super::*;
 /// ```
 ///
 /// For lane `k`, returns the value from lane `(k + cst1) % width`.
-#[mlir::op("gpu.rotate", format = "$value `,` $offset `,` $width attr-dict `:` type($value)", results(rotate_result, valid), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(results = [K::Any, K::Integer]))]
+#[mlir::op("gpu.rotate", format = "$value `,` $offset `,` $width attr-dict `:` type($value)", results(rotate_result, valid), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(results = [K::Any, K::Integer]), types("value" = Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::AnyFloat, Tp::And(&[Tp::FixedVector, Tp::Elem(&Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::AnyFloat])), Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1)])]), "rotateResult" = Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::AnyFloat, Tp::And(&[Tp::FixedVector, Tp::Elem(&Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::AnyFloat])), Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1)])]), "valid" = Tp::Int(Some(1), Some(Sign::Signless))))]
 pub struct RotateOp<'a> {
     #[slot(rotate_result)]
     pub value: ValueId,

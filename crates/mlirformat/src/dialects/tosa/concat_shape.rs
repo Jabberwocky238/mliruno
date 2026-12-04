@@ -5,7 +5,7 @@ use super::*;
 ///
 /// Concatenates a list of shapes into a new shape with length equal to the sum
 /// of the lengths of the inputs.
-#[mlir::op("tosa.concat_shape", format = "$input attr-dict `:` functional-type($input, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands, TosaShapeOperator), effects())]
+#[mlir::op("tosa.concat_shape", format = "$input attr-dict `:` functional-type($input, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands, TosaShapeOperator), effects(), types("input" = Tp::Dialect("tosa.shape"), "output" = Tp::Dialect("tosa.shape")))]
 pub struct ConcatShapeOp<'a> {
     #[slot(input_ty)]
     pub input: Vec<ValueId>,

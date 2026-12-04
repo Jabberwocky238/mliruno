@@ -22,7 +22,7 @@ use super::*;
 /// - `predicate`: Optional predicate for conditional execution.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#parallel-synchronization-and-communication-instructions-mbarrier-init)
-#[mlir::op("nvvm.mbarrier.init", format = "$addr `,` $count (`,` `predicate` `=` $predicate^)? attr-dict `:` type($addr, $count, $predicate)")]
+#[mlir::op("nvvm.mbarrier.init", format = "$addr `,` $count (`,` `predicate` `=` $predicate^)? attr-dict `:` type($addr, $count, $predicate)", types("addr" = Tp::Or(&[Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(0)]), Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(3)])]), "count" = Tp::Int(Some(32), Some(Sign::Signless)), "predicate" = Tp::Int(Some(1), Some(Sign::Signless))))]
 pub struct MBarrierInitOp<'a> {
     #[slot(addr_ty)]
     pub addr: ValueId,

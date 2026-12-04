@@ -10,7 +10,7 @@ use super::*;
 /// The two scaled values are packed  into a byte.
 /// That byte is used to update the `dstSelIndex`th
 /// byte of `oldVdst`, which is returned in its entirity.
-#[mlir::op("rocdl.cvt.scalef32.pk.fp4.f16", format = "attr-dict $src `,` $scale `->` $oldVdst `[` $dstSelIndex `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("dstSelIndex" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Integer, K::Vector, K::Float], results = [K::Integer]))]
+#[mlir::op("rocdl.cvt.scalef32.pk.fp4.f16", format = "attr-dict $src `,` $scale `->` $oldVdst `[` $dstSelIndex `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("dstSelIndex" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Integer, K::Vector, K::Float], results = [K::Integer]), types("oldVdst" = Tp::Int(Some(32), Some(Sign::Signless)), "src" = Tp::And(&[Tp::FixedVector, Tp::Elem(&Tp::Float(FloatKind::F16)), Tp::NumElements(Cmp::Eq, 2)]), "scale" = Tp::Float(FloatKind::F32), "res" = Tp::Int(Some(32), Some(Sign::Signless))))]
 pub struct CvtScaleF32PkFp4F16Op<'a> {
     #[slot(old_vdst_ty, name = "oldVdst")]
     pub old_vdst: ValueId,

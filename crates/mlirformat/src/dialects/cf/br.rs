@@ -1,6 +1,6 @@
 use super::*;
 
-#[mlir::op("cf.br", format = "$dest (`(` $destOperands^ `:` type($destOperands) `)`)? attr-dict", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator), effects())]
+#[mlir::op("cf.br", format = "$dest (`(` $destOperands^ `:` type($destOperands) `)`)? attr-dict", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator), effects(), types("destOperands" = Tp::Not(&Tp::Token)))]
 pub struct Br<'a> {
     #[successor]
     pub dest: BlockId,

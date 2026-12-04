@@ -24,7 +24,7 @@ use super::*;
 /// The above program defines a type `complex` inside the dialect `cmath` that
 /// has a single type parameter that can be either `i32`, `i64`, `f32` or
 /// `f64`.
-#[mlir::op("irdl.any_of", format = "`(` $args `)` ` ` attr-dict", results(output), traits(HasParent = [TypeOp, AttributeOp, OperationOp], SameOperandsAndResultType))]
+#[mlir::op("irdl.any_of", format = "`(` $args `)` ` ` attr-dict", results(output), traits(HasParent = [TypeOp, AttributeOp, OperationOp], SameOperandsAndResultType), types("args" = Tp::Dialect("irdl.attribute"), "output" = Tp::Dialect("irdl.attribute")))]
 pub struct AnyOfOp<'a> {
     #[slot(output)]
     pub args: Vec<ValueId>,

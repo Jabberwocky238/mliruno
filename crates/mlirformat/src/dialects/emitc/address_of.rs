@@ -2,7 +2,7 @@
 use super::*;
 
 /// `emitc.address_of %v : !emitc.lvalue<t>` (EmitC.td): the result `!emitc.ptr<t>`
-#[mlir::op("emitc.address_of", custom, results(result))]
+#[mlir::op("emitc.address_of", custom, results(result), types("reference" = Tp::Dialect("emitc.lvalue"), "result" = Tp::Dialect("emitc.ptr")))]
 pub struct AddressOfOp<'a> {
     #[slot(reference_ty)]
     pub reference: crate::ValueId,

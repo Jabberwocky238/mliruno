@@ -10,7 +10,7 @@ use super::*;
 /// ```mlir
 /// %r0 = mfma.f32.32x32x8bf16.1k %a0, %b0, %c0, 0, 0, none : (vector<4xi16>, vector<4xi16>, vector<16xf32>) -> vector<16xf32>
 /// ```
-#[mlir::op("rocdl.mfma.f32.32x32x8bf16.1k", format = "$a `,` $b `,` $c `,` $cbsz `,` $abid `,` $blgp attr-dict `:` functional-type($a $b $c, $res)", results(res), ods("cbsz" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "abid" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "blgp" = C::Dialect("rocdl.mfma_perm_b")), kinds(operands = [K::Vector, K::Vector, K::Vector], results = [K::Vector]))]
+#[mlir::op("rocdl.mfma.f32.32x32x8bf16.1k", format = "$a `,` $b `,` $c `,` $cbsz `,` $abid `,` $blgp attr-dict `:` functional-type($a $b $c, $res)", results(res), ods("cbsz" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "abid" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "blgp" = C::Dialect("rocdl.mfma_perm_b")), kinds(operands = [K::Vector, K::Vector, K::Vector], results = [K::Vector]), types("a" = Tp::And(&[Tp::FixedVector, Tp::Elem(&Tp::Int(Some(16), Some(Sign::Signless))), Tp::NumElements(Cmp::Eq, 4)]), "b" = Tp::And(&[Tp::FixedVector, Tp::Elem(&Tp::Int(Some(16), Some(Sign::Signless))), Tp::NumElements(Cmp::Eq, 4)]), "c" = Tp::And(&[Tp::FixedVector, Tp::Elem(&Tp::Float(FloatKind::F32)), Tp::NumElements(Cmp::Eq, 16)]), "res" = Tp::And(&[Tp::FixedVector, Tp::Elem(&Tp::Float(FloatKind::F32)), Tp::NumElements(Cmp::Eq, 16)])))]
 pub struct mfma_f32_32x32x8bf16_1k<'a> {
     #[slot(a_ty)]
     pub a: ValueId,

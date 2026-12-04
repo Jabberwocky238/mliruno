@@ -1,7 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
 
-#[mlir::op("scf.index_switch", custom, results(results), traits(HasRecursiveMemoryEffects, SingleBlock, SingleBlockImplicitTerminator = crate::dialects::scf::YieldOp), ods("cases" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }), kinds(operands = [K::Index]))]
+#[mlir::op("scf.index_switch", custom, results(results), traits(HasRecursiveMemoryEffects, SingleBlock, SingleBlockImplicitTerminator = crate::dialects::scf::YieldOp), ods("cases" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }), kinds(operands = [K::Index]), types("arg" = Tp::Index, "results" = Tp::Not(&Tp::Token)))]
 pub struct IndexSwitch<'a> {
     #[slot(arg_ty)]
     pub arg: ValueId,

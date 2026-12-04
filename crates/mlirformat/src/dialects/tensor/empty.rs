@@ -15,7 +15,7 @@ use super::*;
 ///
 /// Note: This op can be lowered to a `bufferization.alloc_tensor`, at which
 /// point it turns into an explicit buffer allocation.
-#[mlir::op("tensor.empty", format = "`(`$dynamicSizes`)` attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(results = [K::Tensor]))]
+#[mlir::op("tensor.empty", format = "`(`$dynamicSizes`)` attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(results = [K::Tensor]), types("dynamicSizes" = Tp::Index, "result" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))])))]
 pub struct EmptyOp<'a> {
     #[slot(dynamic_sizes_ty, name = "dynamicSizes")]
     pub dynamic_sizes: Vec<ValueId>,

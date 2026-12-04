@@ -17,7 +17,7 @@ use super::*;
 ///                                                    tensor<?x?xf64 : #Ordered_COO>
 ///
 /// ```
-#[mlir::op("sparse_tensor.reorder_coo", format = "$algorithm $input_coo attr-dict`:` type($input_coo) `to` type($result_coo)", results(result_coo), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("algorithm" = C::DialectCases("sparse_tensor.SparseTensorSortAlgorithm", Pick::OneOf(&["hybrid_quick_sort", "insertion_sort_stable", "quick_sort", "heap_sort"]))), kinds(operands = [K::Tensor], results = [K::Tensor]))]
+#[mlir::op("sparse_tensor.reorder_coo", format = "$algorithm $input_coo attr-dict`:` type($input_coo) `to` type($result_coo)", results(result_coo), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("algorithm" = C::DialectCases("sparse_tensor.SparseTensorSortAlgorithm", Pick::OneOf(&["hybrid_quick_sort", "insertion_sort_stable", "quick_sort", "heap_sort"]))), kinds(operands = [K::Tensor], results = [K::Tensor]), types("input_coo" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))]), "result_coo" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))])))]
 pub struct ReorderCOOOp<'a> {
     #[slot(input_coo_ty)]
     pub input_coo: ValueId,

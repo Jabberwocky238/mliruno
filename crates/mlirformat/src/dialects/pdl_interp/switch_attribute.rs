@@ -13,7 +13,7 @@ use super::*;
 /// ```mlir
 /// pdl_interp.switch_attribute %attr to [10, true](^10Dest, ^trueDest) -> ^defaultDest
 /// ```
-#[mlir::op("pdl_interp.switch_attribute", format = "$attribute `to` $caseValues `(` $cases `)` attr-dict `->` $defaultDest", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator), effects())]
+#[mlir::op("pdl_interp.switch_attribute", format = "$attribute `to` $caseValues `(` $cases `)` attr-dict `->` $defaultDest", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator), effects(), types("attribute" = Tp::Dialect("pdl.attribute")))]
 pub struct SwitchAttributeOp<'a> {
     #[slot(attribute_ty)]
     pub attribute: ValueId,

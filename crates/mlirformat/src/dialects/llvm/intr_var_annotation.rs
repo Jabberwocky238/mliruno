@@ -3,7 +3,7 @@ use super::*;
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.var.annotation", kinds(operands = [K::Any, K::Any, K::Any, K::Integer, K::Any]))]
+#[mlir::op("llvm.intr.var.annotation", kinds(operands = [K::Any, K::Any, K::Any, K::Integer, K::Any]), types("val" = Tp::Dialect("llvm.ptr"), "annotation" = Tp::Dialect("llvm.ptr"), "fileName" = Tp::Dialect("llvm.ptr"), "line" = Tp::Int(Some(32), Some(Sign::Signless)), "attr" = Tp::Dialect("llvm.ptr")))]
 pub struct VarAnnotation<'a> {
     #[slot(val_ty)]
     pub val: ValueId,

@@ -20,7 +20,7 @@ use super::*;
 /// ```
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("pdl_interp.foreach", traits(IsTerminator))]
+#[mlir::op("pdl_interp.foreach", traits(IsTerminator), types("values" = Tp::Dialect("pdl.range")))]
 pub struct ForEachOp<'a> {
     #[slot(values_ty)]
     pub values: ValueId,

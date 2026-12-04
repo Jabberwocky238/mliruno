@@ -20,7 +20,7 @@ use super::*;
 /// ptr.masked_store %value, %ptr, %mask alignment = 8 :
 ///   vector<4xf32>, !ptr.ptr<#ptr.generic_space>
 /// ```
-#[mlir::op("ptr.masked_store", format = "$value `,` $ptr `,` $mask (`alignment` `=` $alignment^)? attr-dict `:` type($value) `,` qualified(type($ptr))", effects(custom))]
+#[mlir::op("ptr.masked_store", format = "$value `,` $ptr `,` $mask (`alignment` `=` $alignment^)? attr-dict `:` type($value) `,` qualified(type($ptr))", effects(custom), types("value" = Tp::And(&[Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Not(&Tp::Token))]), "ptr" = Tp::Dialect("ptr.ptr"), "mask" = Tp::And(&[Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless)))])))]
 pub struct MaskedStoreOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,

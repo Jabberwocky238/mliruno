@@ -39,7 +39,7 @@ use super::*;
 /// spirv.EmitMeshTasksEXT %x, %y, %z : i32, i32, i32
 /// spirv.EmitMeshTasksEXT %x, %x, %z, %payload : i32, i32, i32, !spirv.ptr<i32, TaskPayloadWorkgroupEXT>
 /// ```
-#[mlir::op("spirv.EXT.EmitMeshTasks", format = "$group_count_x `,` $group_count_y `,` $group_count_z (`,` $payload^)? attr-dict `:` type($group_count_x, $group_count_y, $group_count_z, $payload)", traits(IsTerminator))]
+#[mlir::op("spirv.EXT.EmitMeshTasks", format = "$group_count_x `,` $group_count_y `,` $group_count_z (`,` $payload^)? attr-dict `:` type($group_count_x, $group_count_y, $group_count_z, $payload)", traits(IsTerminator), types("group_count_x" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(32), Some(Sign::Unsigned))]), "group_count_y" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(32), Some(Sign::Unsigned))]), "group_count_z" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(32), Some(Sign::Unsigned))]), "payload" = Tp::Dialect("spirv.ptr")))]
 pub struct EXTEmitMeshTasksOp<'a> {
     #[slot(group_count_x_ty)]
     pub group_count_x: ValueId,

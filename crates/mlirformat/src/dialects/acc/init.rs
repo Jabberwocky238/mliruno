@@ -12,7 +12,7 @@ use super::*;
 /// acc.init
 /// acc.init device_num(%dev1 : i32)
 /// ```
-#[mlir::op("acc.init", format = "oilist(`device_num` `(` $deviceNum `:` type($deviceNum) `)` | `if` `(` $ifCond `)` ) attr-dict-with-keyword", traits(AttrSizedOperandSegments))]
+#[mlir::op("acc.init", format = "oilist(`device_num` `(` $deviceNum `:` type($deviceNum) `)` | `if` `(` $ifCond `)` ) attr-dict-with-keyword", traits(AttrSizedOperandSegments), types("deviceNum" = Tp::Or(&[Tp::Int(None, None), Tp::Index]), "ifCond" = Tp::Int(Some(1), Some(Sign::Signless))))]
 pub struct InitOp<'a> {
     #[slot(device_num_ty, name = "deviceNum")]
     pub device_num: Vec<ValueId>,

@@ -2,7 +2,7 @@
 use super::*;
 
 /// `smt.distinct %a, %b : t`, as `smt.eq`
-#[mlir::op("smt.distinct", custom, results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameTypeOperands), effects())]
+#[mlir::op("smt.distinct", custom, results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameTypeOperands), effects(), types("result" = Tp::Dialect("smt.bool")))]
 pub struct DistinctOp<'a> {
     #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,

@@ -13,7 +13,7 @@ use super::*;
 /// sub-registers, and so the conversion intrinsics (which are currently the
 /// only way to work with 8-bit float types) take packed vectors of 4 8-bit
 /// values.
-#[mlir::op("amdgpu.packed_stoch_round_fp8", format = "attr-dict $source `+` $stochiasticParam `into` ($existing^):(`undef`)? `[` $storeIndex `]` `:` type($source) `to` type($res) (`into` type($existing)^)?", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(results = [K::Vector]))]
+#[mlir::op("amdgpu.packed_stoch_round_fp8", format = "attr-dict $source `+` $stochiasticParam `into` ($existing^):(`undef`)? `[` $storeIndex `]` `:` type($source) `to` type($res) (`into` type($existing)^)?", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(results = [K::Vector]), types("source" = Tp::Float(FloatKind::F32), "stochiasticParam" = Tp::Int(Some(32), Some(Sign::Signless)), "existing" = Tp::And(&[Tp::FixedVector, Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F8E4M3FNUZ), Tp::Float(FloatKind::F8E5M2FNUZ), Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F8E5M2)])), Tp::NumElements(Cmp::Eq, 4)]), "res" = Tp::And(&[Tp::FixedVector, Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F8E4M3FNUZ), Tp::Float(FloatKind::F8E5M2FNUZ), Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F8E5M2)])), Tp::NumElements(Cmp::Eq, 4)])))]
 pub struct PackedStochRoundFp8Op<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

@@ -19,7 +19,7 @@ use super::*;
 ///   }
 /// ```
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#tensorcore-5th-generation-instructions-tcgen05-cp)
-#[mlir::op("nvvm.tcgen05.cp", format = "$taddr`,` $smem_desc attr-dict", traits(NVVMRequiresSM = [1002, 1012, 1102]), ods("shape" = C::DialectCases("nvvm.tcgen05_cp_shape", Pick::OneOf(&["shape_128x256b", "shape_4x256b", "shape_128x128b", "shape_64x128b", "shape_32x128b"])), "group" = C::DialectCases("nvvm.cta_group", Pick::OneOf(&["cta_1", "cta_2"])), "multicast" = C::DialectCases("nvvm.tcgen05_cp_multicast", Pick::OneOf(&["none", "warpx2_02_13", "warpx2_01_23", "warpx4"])), "srcFormat" = C::DialectCases("nvvm.tcgen05_cp_src_fmt", Pick::OneOf(&["b6x16_p32", "b4x16_p64"]))), kinds(operands = [K::Any, K::Integer]))]
+#[mlir::op("nvvm.tcgen05.cp", format = "$taddr`,` $smem_desc attr-dict", traits(NVVMRequiresSM = [1002, 1012, 1102]), ods("shape" = C::DialectCases("nvvm.tcgen05_cp_shape", Pick::OneOf(&["shape_128x256b", "shape_4x256b", "shape_128x128b", "shape_64x128b", "shape_32x128b"])), "group" = C::DialectCases("nvvm.cta_group", Pick::OneOf(&["cta_1", "cta_2"])), "multicast" = C::DialectCases("nvvm.tcgen05_cp_multicast", Pick::OneOf(&["none", "warpx2_02_13", "warpx2_01_23", "warpx4"])), "srcFormat" = C::DialectCases("nvvm.tcgen05_cp_src_fmt", Pick::OneOf(&["b6x16_p32", "b4x16_p64"]))), kinds(operands = [K::Any, K::Integer]), types("taddr" = Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(6)]), "smem_desc" = Tp::Int(Some(64), Some(Sign::Signless))))]
 pub struct Tcgen05CpOp<'a> {
     #[slot(taddr_ty)]
     pub taddr: ValueId,

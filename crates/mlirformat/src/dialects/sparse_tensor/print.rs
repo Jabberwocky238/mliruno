@@ -13,7 +13,7 @@ use super::*;
 /// ```mlir
 /// sparse_tensor.print %tensor : tensor<1024x1024xf64, #CSR>
 /// ```
-#[mlir::op("sparse_tensor.print", format = "$tensor attr-dict `:` type($tensor)", kinds(operands = [K::Tensor]))]
+#[mlir::op("sparse_tensor.print", format = "$tensor attr-dict `:` type($tensor)", kinds(operands = [K::Tensor]), types("tensor" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))])))]
 pub struct PrintOp<'a> {
     #[slot(tensor_ty)]
     pub tensor: ValueId,

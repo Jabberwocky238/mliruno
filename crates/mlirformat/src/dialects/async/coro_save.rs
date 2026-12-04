@@ -4,7 +4,7 @@ use super::*;
 /// `async.coro.save`: saves the coroutine state
 ///
 /// The `async.coro.saves` saves the coroutine state.
-#[mlir::op("async.coro.save", format = "$handle attr-dict", results(state))]
+#[mlir::op("async.coro.save", format = "$handle attr-dict", results(state), types("handle" = Tp::Dialect("async.coro.handle"), "state" = Tp::Dialect("async.coro.state")))]
 pub struct CoroSaveOp<'a> {
     #[slot(handle_ty)]
     pub handle: ValueId,

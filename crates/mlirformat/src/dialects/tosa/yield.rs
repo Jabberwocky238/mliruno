@@ -6,7 +6,7 @@ use super::*;
 /// return operation within the conditional and body of
 /// structured control flow. Operation takes variadic operands
 /// but produces no results of its own.
-#[mlir::op("tosa.yield", format = "$inputs attr-dict `:` type($inputs)", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator, TosaOp, TosaResolvableShapeOperands), effects())]
+#[mlir::op("tosa.yield", format = "$inputs attr-dict `:` type($inputs)", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator, TosaOp, TosaResolvableShapeOperands), effects(), types("inputs" = Tp::And(&[Tp::Tensor, Tp::Or(&[Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero]), Tp::UnrankedTensor])])))]
 pub struct YieldOp<'a> {
     #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,

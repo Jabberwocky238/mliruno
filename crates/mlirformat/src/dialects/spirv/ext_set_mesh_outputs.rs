@@ -23,7 +23,7 @@ use super::*;
 /// ```mlir
 /// spirv.SetMeshOutputsEXT %vcount, %pcount : i32, i32
 /// ```
-#[mlir::op("spirv.EXT.SetMeshOutputs", format = "$vertex_count `,` $primitive_count attr-dict `:` qualified(type($vertex_count)) `,` qualified(type($primitive_count))")]
+#[mlir::op("spirv.EXT.SetMeshOutputs", format = "$vertex_count `,` $primitive_count attr-dict `:` qualified(type($vertex_count)) `,` qualified(type($primitive_count))", types("vertex_count" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(32), Some(Sign::Unsigned))]), "primitive_count" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(32), Some(Sign::Unsigned))])))]
 pub struct EXTSetMeshOutputsOp<'a> {
     #[slot(vertex_count_ty)]
     pub vertex_count: ValueId,

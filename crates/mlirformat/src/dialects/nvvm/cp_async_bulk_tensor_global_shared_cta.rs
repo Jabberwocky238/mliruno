@@ -10,7 +10,7 @@ use super::*;
 /// eviction policy that may be used during the memory access.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#data-movement-and-conversion-instructions-cp-async-bulk-tensor)
-#[mlir::op("nvvm.cp.async.bulk.tensor.global.shared.cta", format = "$tmaDescriptor `,` $srcMem `,` `box` `[`$coordinates `]` (`l2_cache_hint` `=` $l2CacheHint^)? (`,` `predicate` `=` $predicate^)? attr-dict `:` type($tmaDescriptor) `,` type($srcMem)", traits(AttrSizedOperandSegments), ods("mode" = C::DialectCases("nvvm.tma_store_mode", Pick::OneOf(&["tile", "im2col", "tile_scatter4"]))))]
+#[mlir::op("nvvm.cp.async.bulk.tensor.global.shared.cta", format = "$tmaDescriptor `,` $srcMem `,` `box` `[`$coordinates `]` (`l2_cache_hint` `=` $l2CacheHint^)? (`,` `predicate` `=` $predicate^)? attr-dict `:` type($tmaDescriptor) `,` type($srcMem)", traits(AttrSizedOperandSegments), ods("mode" = C::DialectCases("nvvm.tma_store_mode", Pick::OneOf(&["tile", "im2col", "tile_scatter4"]))), types("tmaDescriptor" = Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(0)]), "srcMem" = Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(3)]), "coordinates" = Tp::Int(Some(32), Some(Sign::Signless)), "l2CacheHint" = Tp::Int(Some(64), Some(Sign::Signless)), "predicate" = Tp::Int(Some(1), Some(Sign::Signless))))]
 pub struct CpAsyncBulkTensorSharedCTAToGlobalOp<'a> {
     #[slot(tma_descriptor_ty, name = "tmaDescriptor")]
     pub tma_descriptor: ValueId,

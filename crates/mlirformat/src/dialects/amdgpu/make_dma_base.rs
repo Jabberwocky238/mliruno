@@ -41,7 +41,7 @@ use super::*;
 /// ```
 ///
 /// These tensor DMA operations were introduced in gfx1250.
-#[mlir::op("amdgpu.make_dma_base", format = "$global `[` $global_indices `]` `,` $lds `[` $lds_indices `]` attr-dict `:` type($global) `,` type($lds) `->` qualified(type($base))", results(base), traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable), effects())]
+#[mlir::op("amdgpu.make_dma_base", format = "$global `[` $global_indices `]` `,` $lds `[` $lds_indices `]` attr-dict `:` type($global) `,` type($lds) `->` qualified(type($base))", results(base), traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable), effects(), types("global_indices" = Tp::Index, "lds_indices" = Tp::Index, "base" = Tp::Dialect("amdgpu.tdm_base")))]
 pub struct MakeDmaBaseOp<'a> {
     #[slot(global_ty)]
     pub global: ValueId,

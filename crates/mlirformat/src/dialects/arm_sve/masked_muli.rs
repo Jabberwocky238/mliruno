@@ -6,7 +6,7 @@ use super::*;
 /// The `arm_sve.masked.muli` operation takes one scalable vector mask
 /// and two scalable vector operands, and perform integer multiplication on active lanes. Inactive lanes will keep the value of
 /// the first operand.
-#[mlir::op("arm_sve.masked.muli", format = "$mask `,` $src1 `,` $src2 attr-dict `:` type($mask) `,` type($res)", results(res), traits(IsCommutative), kinds(operands = [K::Vector, K::Vector, K::Vector], results = [K::Vector]))]
+#[mlir::op("arm_sve.masked.muli", format = "$mask `,` $src1 `,` $src2 attr-dict `:` type($mask) `,` type($res)", results(res), traits(IsCommutative), kinds(operands = [K::Vector, K::Vector, K::Vector], results = [K::Vector]), types("mask" = Tp::And(&[Tp::ScalableVector, Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless)))]), "src1" = Tp::And(&[Tp::ScalableVector, Tp::Elem(&Tp::Or(&[Tp::Int(Some(8), Some(Sign::Signless)), Tp::Int(Some(16), Some(Sign::Signless)), Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))]))]), "src2" = Tp::And(&[Tp::ScalableVector, Tp::Elem(&Tp::Or(&[Tp::Int(Some(8), Some(Sign::Signless)), Tp::Int(Some(16), Some(Sign::Signless)), Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))]))]), "res" = Tp::And(&[Tp::ScalableVector, Tp::Elem(&Tp::Or(&[Tp::Int(Some(8), Some(Sign::Signless)), Tp::Int(Some(16), Some(Sign::Signless)), Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))]))])))]
 pub struct ScalableMaskedMulIOp<'a> {
     #[slot(mask_ty)]
     pub mask: ValueId,

@@ -23,7 +23,7 @@ use super::*;
 /// participating in the barrier.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#parallel-synchronization-and-communication-instructions-bar)
-#[mlir::op("nvvm.barrier.reduction", format = "qualified($reductionOp) $reductionPredicate (`id` `=` $barrierId^)? `->` type($res) attr-dict", results(res), ods("reductionOp" = C::DialectCases("nvvm.reduction", Pick::OneOf(&["popc", "and", "or"])), "aligned" = C::Bool), kinds(results = [K::Integer]))]
+#[mlir::op("nvvm.barrier.reduction", format = "qualified($reductionOp) $reductionPredicate (`id` `=` $barrierId^)? `->` type($res) attr-dict", results(res), ods("reductionOp" = C::DialectCases("nvvm.reduction", Pick::OneOf(&["popc", "and", "or"])), "aligned" = C::Bool), kinds(results = [K::Integer]), types("barrierId" = Tp::Int(Some(32), Some(Sign::Signless)), "reductionPredicate" = Tp::Int(Some(32), Some(Sign::Signless)), "res" = Tp::Int(Some(32), Some(Sign::Signless))))]
 pub struct BarrierReductionOp<'a> {
     #[slot(barrier_id_ty, name = "barrierId")]
     pub barrier_id: Vec<ValueId>,

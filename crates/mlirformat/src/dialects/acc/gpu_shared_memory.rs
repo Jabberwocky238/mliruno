@@ -61,7 +61,7 @@ use super::*;
 ///      dynamic_shared_memory_fixed_bytes = 24 : i64}
 ///     : (index) -> memref<?xf32, #gpu.address_space<workgroup>>
 /// ```
-#[mlir::op("acc.gpu_shared_memory", format = "(`(` $dynamic_sizes^ `)`)? attr-dict `:` functional-type($dynamic_sizes, $result)", results(result), effects(alloc(result = 0)), ods("num_copies" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }, "static_upper_bound_bytes" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }, "dynamic_shared_memory_scaling_bytes" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }, "dynamic_shared_memory_fixed_bytes" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }))]
+#[mlir::op("acc.gpu_shared_memory", format = "(`(` $dynamic_sizes^ `)`)? attr-dict `:` functional-type($dynamic_sizes, $result)", results(result), effects(alloc(result = 0)), ods("num_copies" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }, "static_upper_bound_bytes" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }, "dynamic_shared_memory_scaling_bytes" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }, "dynamic_shared_memory_fixed_bytes" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }), types("dynamic_sizes" = Tp::Index))]
 pub struct GPUSharedMemoryOp<'a> {
     #[slot(dynamic_sizes_ty)]
     pub dynamic_sizes: Vec<ValueId>,

@@ -12,7 +12,7 @@ use super::*;
 /// // Extract the value at index 1 from a range of values.
 /// %ops = pdl_interp.extract 1 of %values : !pdl.value
 /// ```
-#[mlir::op("pdl_interp.extract", format = "$index `of` $range `:` type($result) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("index" = C::Int { width: 32, sign: Sign::Signless, min: Some(0), cases: None }))]
+#[mlir::op("pdl_interp.extract", format = "$index `of` $range `:` type($result) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("index" = C::Int { width: 32, sign: Sign::Signless, min: Some(0), cases: None }), types("range" = Tp::Dialect("pdl.range")))]
 pub struct ExtractOp<'a> {
     #[slot(range_ty)]
     pub range: ValueId,

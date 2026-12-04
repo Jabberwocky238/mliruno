@@ -14,7 +14,7 @@ use super::*;
 /// If the passed-in vector has fewer than four elements, or the input is scalar,
 /// the remaining values in the <4 x i8> will be filled with
 /// undefined values as needed.
-#[mlir::op("amdgpu.ext_packed_fp8", format = "attr-dict $source `[` $index `]` `:` type($source) `to` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("amdgpu.ext_packed_fp8", format = "attr-dict $source `[` $index `]` `:` type($source) `to` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("source" = Tp::Or(&[Tp::Float(FloatKind::F8E5M2FNUZ), Tp::Float(FloatKind::F8E4M3FNUZ), Tp::Float(FloatKind::F8E5M2), Tp::Float(FloatKind::F8E4M3FN), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F8E5M2FNUZ), Tp::Float(FloatKind::F8E4M3FNUZ), Tp::Float(FloatKind::F8E5M2), Tp::Float(FloatKind::F8E4M3FN)])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 1), Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4)])])]), "res" = Tp::Or(&[Tp::Float(FloatKind::F32), Tp::And(&[Tp::FixedVector, Tp::Elem(&Tp::Float(FloatKind::F32)), Tp::NumElements(Cmp::Eq, 2)])])))]
 pub struct ExtPackedFp8Op<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

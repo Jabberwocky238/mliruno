@@ -1,6 +1,6 @@
 use super::*;
 
-#[mlir::op("arith.select", custom, results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, Scalarizable, Tensorizable, Vectorizable), effects())]
+#[mlir::op("arith.select", custom, results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, Scalarizable, Tensorizable, Vectorizable), effects(), types("condition" = Tp::Or(&[Tp::Int(Some(1), Some(Sign::Signless)), Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless)))]), "true_value" = Tp::Not(&Tp::Token), "false_value" = Tp::Not(&Tp::Token), "result" = Tp::Not(&Tp::Token)))]
 pub struct Select<'a> {
     #[slot(condition_ty)]
     pub condition: ValueId,

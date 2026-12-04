@@ -12,7 +12,7 @@ use super::*;
 /// %val = sparse_tensor.extract_value %sp at %it
 ///      : tensor<?x?xf32, #CSR>, !sparse_tensor.iterator<#CSR, lvl = 1>
 /// ```
-#[mlir::op("sparse_tensor.extract_value", format = "$tensor `at` $iterator attr-dict `:` type($tensor)`,` qualified(type($iterator))", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Tensor, K::Any]))]
+#[mlir::op("sparse_tensor.extract_value", format = "$tensor `at` $iterator attr-dict `:` type($tensor)`,` qualified(type($iterator))", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Tensor, K::Any]), types("tensor" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))]), "iterator" = Tp::Dialect("sparse_tensor.iterator"), "result" = Tp::Not(&Tp::Token)))]
 pub struct ExtractValOp<'a> {
     #[slot(tensor_ty)]
     pub tensor: ValueId,

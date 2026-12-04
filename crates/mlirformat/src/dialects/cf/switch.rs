@@ -1,6 +1,6 @@
 use super::*;
 
-#[mlir::op("cf.switch", custom, traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable, IsTerminator), effects(), ods("case_operand_segments" = C::DenseArray { elem: Elem::Int(32), order: None, min: None }))]
+#[mlir::op("cf.switch", custom, traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable, IsTerminator), effects(), ods("case_operand_segments" = C::DenseArray { elem: Elem::Int(32), order: None, min: None }), types("flag" = Tp::Int(None, None), "defaultOperands" = Tp::Not(&Tp::Token), "caseOperands" = Tp::Not(&Tp::Token)))]
 pub struct Switch<'a> {
     #[slot(flag_ty)]
     pub flag: ValueId,

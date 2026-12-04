@@ -2,7 +2,7 @@
 use super::*;
 
 /// `shard.grid_shape`: Get the shape of the grid.
-#[mlir::op("shard.grid_shape", asm_name = "grid_shape", format = "$grid (`axes` `=` $axes^)? attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("grid" = C::FlatSymbolRef, "axes" = C::DenseArray { elem: Elem::Int(16), order: None, min: None }))]
+#[mlir::op("shard.grid_shape", asm_name = "grid_shape", format = "$grid (`axes` `=` $axes^)? attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("grid" = C::FlatSymbolRef, "axes" = C::DenseArray { elem: Elem::Int(16), order: None, min: None }), types("result" = Tp::Index))]
 pub struct GridShapeOp<'a> {
     pub grid: Attribute<'a>,
     #[attr(dense = "i16", default = "{}")]

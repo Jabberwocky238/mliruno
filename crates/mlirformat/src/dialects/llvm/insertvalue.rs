@@ -2,7 +2,7 @@
 use super::*;
 
 /// `llvm.insertvalue`: Insert a value into an LLVM struct.
-#[mlir::op("llvm.insertvalue", format = "$value `,` $container `` $position attr-dict `:` type($container) custom<InsertExtractValueElementType>(type($value), ref(type($container)), ref($position))", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("position" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }))]
+#[mlir::op("llvm.insertvalue", format = "$value `,` $container `` $position attr-dict `:` type($container) custom<InsertExtractValueElementType>(type($value), ref(type($container)), ref($position))", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("position" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }), types("container" = Tp::Or(&[Tp::Dialect("llvm.struct"), Tp::Dialect("llvm.array")]), "res" = Tp::Or(&[Tp::Dialect("llvm.struct"), Tp::Dialect("llvm.array")])))]
 pub struct InsertValueOp<'a> {
     #[slot(res)]
     pub container: ValueId,

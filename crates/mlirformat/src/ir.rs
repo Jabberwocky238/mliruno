@@ -2114,6 +2114,24 @@ impl<'x> Verify<'x> for Operation<'x> {
                 return Err(Invalid::TypeKind { op: self.name.to_string(), what, index, ty: t.to_string() });
             }
         }
+        // each operand and result group against its ODS type constraint
+        if let Some(spec) = spec.filter(|s| !s.types.is_empty())
+            && let Some(schema) = v.opt.template(&self.name).map(|t| (t.schema)())
+            && let Ok(view) = self.view(&schema)
+        {
+            for (name, c) in spec.types {
+                let Some(f) = schema.field(name) else { continue };
+                let (what, tys) = match f.role {
+                    crate::op::Role::Operand { ty, .. } => ("operand", schema.field(ty).and_then(|var| view.types(var).ok())),
+                    crate::op::Role::Type { result: Some(_), .. } => ("result", view.types(f).ok()),
+                    _ => continue,
+                };
+                let index = schema.fields.iter().filter(|g| core::mem::discriminant(&g.role) == core::mem::discriminant(&f.role)).position(|g| g.name == f.name).unwrap_or(0);
+                if let Some(t) = tys.unwrap_or_default().iter().find(|t| c.admits(t) == Some(false)) {
+                    return Err(Invalid::TypeKind { op: self.name.to_string(), what, index, ty: t.to_string() });
+                }
+            }
+        }
         self.properties.verify(v)?;
         self.attributes.verify(v)?;
         self.ty.verify(v)?;

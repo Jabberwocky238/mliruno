@@ -1,6 +1,6 @@
 use super::*;
 
-#[mlir::op("math.ctlz", format = "$operand attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects())]
+#[mlir::op("math.ctlz", format = "$operand attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects(), types("operand" = Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::Index, Tp::Elem(&Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::Index]))]), "result" = Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::Index, Tp::Elem(&Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::Index]))])))]
 pub struct CountLeadingZerosOp<'a> {
     #[slot(result)]
     pub operand: ValueId,

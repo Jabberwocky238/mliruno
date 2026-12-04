@@ -24,7 +24,7 @@ use crate::{AsmNamed, Operation};
 /// ```mlir
 /// %0 = ml_program.global_load @foobar : tensor<?xi32>
 /// ```
-#[mlir::op("ml_program.global_load", asm_names = names, format = "$global `:` type($result) attr-dict", results(result), effects(read(operand = 0)), ods("global" = C::SymbolRef))]
+#[mlir::op("ml_program.global_load", asm_names = names, format = "$global `:` type($result) attr-dict", results(result), effects(read(operand = 0)), ods("global" = C::SymbolRef), types("result" = Tp::Not(&Tp::Token)))]
 pub struct GlobalLoadOp<'a> {
     pub global: Attribute<'a>,
     pub result: Type<'a>,

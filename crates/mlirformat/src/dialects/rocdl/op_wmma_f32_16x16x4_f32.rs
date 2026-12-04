@@ -10,7 +10,7 @@ use super::*;
 /// %r = rocdl.wmma.f32.16x16x64.fp8_fp8 %a, %b, %c, modC = none :
 ///   (vector<16xi32>, vector<16xi32>, vector<8xf32>) -> vector<8xf32>
 /// ```
-#[mlir::op("rocdl.wmma.f32.16x16x4.f32", format = "$a `,` $b `,` $c `,` `modC` `=` $modC attr-dict `:` functional-type($a $b $c, $res)", results(res), ods("modC" = C::Dialect("rocdl.wmma_c_modifier"), "reuseA" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }, "reuseB" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }))]
+#[mlir::op("rocdl.wmma.f32.16x16x4.f32", format = "$a `,` $b `,` $c `,` `modC` `=` $modC attr-dict `:` functional-type($a $b $c, $res)", results(res), ods("modC" = C::Dialect("rocdl.wmma_c_modifier"), "reuseA" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }, "reuseB" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }), types("a" = Tp::Or(&[Tp::Float(FloatKind::F32), Tp::Elem(&Tp::Float(FloatKind::F32))]), "b" = Tp::Or(&[Tp::Float(FloatKind::F32), Tp::Elem(&Tp::Float(FloatKind::F32))]), "c" = Tp::Or(&[Tp::Float(FloatKind::F32), Tp::Elem(&Tp::Float(FloatKind::F32))]), "res" = Tp::Or(&[Tp::Float(FloatKind::F32), Tp::Elem(&Tp::Float(FloatKind::F32))])))]
 pub struct wmma_f32_16x16x4_f32<'a> {
     #[slot(a_ty)]
     pub a: ValueId,

@@ -1,7 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
 
-#[mlir::op("xevm.group_count.x", format = "(`range` $range^)? attr-dict `:` type($res)", results(res))]
+#[mlir::op("xevm.group_count.x", format = "(`range` $range^)? attr-dict `:` type($res)", results(res), types("res" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))])))]
 pub struct GridDimXOp<'a> {
     #[attr(dialect = "llvm.constant_range")]
     pub range: Option<Attribute<'a>>,

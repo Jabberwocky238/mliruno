@@ -6,7 +6,7 @@ use super::*;
 /// Operation that sets the current default GPU, using a zero-based index
 /// into the set of GPUs on the system. The default GPU setting may be
 /// thread-local.
-#[mlir::op("gpu.set_default_device", format = "attr-dict $devIndex", effects(write(op)), kinds(operands = [K::Integer]))]
+#[mlir::op("gpu.set_default_device", format = "attr-dict $devIndex", effects(write(op)), kinds(operands = [K::Integer]), types("devIndex" = Tp::Int(Some(32), Some(Sign::Signless))))]
 pub struct SetDefaultDeviceOp<'a> {
     #[slot(dev_index_ty, name = "devIndex")]
     pub dev_index: ValueId,

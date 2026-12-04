@@ -25,7 +25,7 @@ use super::*;
 /// spirv.MemoryNamedBarrier %nb, <Workgroup>, <AcquireRelease|WorkgroupMemory>
 ///     : !spirv.named_barrier
 /// ```
-#[mlir::op("spirv.MemoryNamedBarrier", format = "$named_barrier `,` $memory_scope `,` $memory_semantics attr-dict `:` type($named_barrier)", ods("memory_scope" = C::DialectCases("spirv.scope", Pick::OneOf(&["CrossDevice", "Device", "Workgroup", "Subgroup", "Invocation", "QueueFamily", "ShaderCallKHR"])), "memory_semantics" = C::Dialect("spirv.memory_semantics")))]
+#[mlir::op("spirv.MemoryNamedBarrier", format = "$named_barrier `,` $memory_scope `,` $memory_semantics attr-dict `:` type($named_barrier)", ods("memory_scope" = C::DialectCases("spirv.scope", Pick::OneOf(&["CrossDevice", "Device", "Workgroup", "Subgroup", "Invocation", "QueueFamily", "ShaderCallKHR"])), "memory_semantics" = C::Dialect("spirv.memory_semantics")), types("named_barrier" = Tp::Dialect("spirv.named_barrier")))]
 pub struct MemoryNamedBarrierOp<'a> {
     #[slot(named_barrier_ty)]
     pub named_barrier: ValueId,

@@ -8,7 +8,7 @@ use super::*;
 /// ```mlir
 /// %a = wasmssa.ge %b %c : i32
 /// ```
-#[mlir::op("wasmssa.ge", format = "$lhs $rhs `:` type($lhs) `->` type($result) attr-dict", results(result), kinds(results = [K::Integer]))]
+#[mlir::op("wasmssa.ge", format = "$lhs $rhs `:` type($lhs) `->` type($result) attr-dict", results(result), kinds(results = [K::Integer]), types("lhs" = Tp::Or(&[Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)]), "rhs" = Tp::Or(&[Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)]), "result" = Tp::Int(Some(32), Some(Sign::Signless))))]
 pub struct GeOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,

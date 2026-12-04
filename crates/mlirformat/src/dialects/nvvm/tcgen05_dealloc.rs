@@ -8,7 +8,7 @@ use super::*;
 /// memory allocation. The `nCols` operand specifies the number
 /// of columns to be de-allocated, and it must be a power-of-two.
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#tcgen05-memory-alloc-manage-instructions)
-#[mlir::op("nvvm.tcgen05.dealloc", format = "$taddr `,` $nCols attr-dict `:` qualified(type($taddr)) `,` qualified(type($nCols))", traits(NVVMRequiresSM = [1002, 1012, 1102]), ods("group" = C::DialectCases("nvvm.cta_group", Pick::OneOf(&["cta_1", "cta_2"]))), kinds(operands = [K::Any, K::Integer]))]
+#[mlir::op("nvvm.tcgen05.dealloc", format = "$taddr `,` $nCols attr-dict `:` qualified(type($taddr)) `,` qualified(type($nCols))", traits(NVVMRequiresSM = [1002, 1012, 1102]), ods("group" = C::DialectCases("nvvm.cta_group", Pick::OneOf(&["cta_1", "cta_2"]))), kinds(operands = [K::Any, K::Integer]), types("taddr" = Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(6)]), "nCols" = Tp::Int(Some(32), Some(Sign::Signless))))]
 pub struct Tcgen05DeallocOp<'a> {
     #[slot(taddr_ty)]
     pub taddr: ValueId,

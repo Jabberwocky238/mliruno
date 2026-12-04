@@ -2,7 +2,7 @@
 use super::*;
 
 #[doc = "`linalg.abs`（OpDSL）。"]
-#[mlir::op("linalg.abs", custom, results(result_tensors))]
+#[mlir::op("linalg.abs", custom, results(result_tensors), types("inputs" = Tp::Not(&Tp::Token), "outputs" = Tp::And(&[Tp::Shaped, Tp::Elem(&Tp::Not(&Tp::Token))]), "result_tensors" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))])))]
 pub struct Abs<'a> {
     #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,

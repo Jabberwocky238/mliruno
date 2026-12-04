@@ -2,7 +2,7 @@
 use super::*;
 
 /// `emitc.dereference %p : !emitc.ptr<t>` (EmitC.td): the result `!emitc.lvalue<t>`
-#[mlir::op("emitc.dereference", custom, results(result))]
+#[mlir::op("emitc.dereference", custom, results(result), types("pointer" = Tp::Dialect("emitc.ptr"), "result" = Tp::Dialect("emitc.lvalue")))]
 pub struct DereferenceOp<'a> {
     #[slot(pointer_ty)]
     pub pointer: crate::ValueId,

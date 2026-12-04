@@ -72,7 +72,7 @@ use super::*;
 /// }
 ///
 /// ```
-#[mlir::op("sparse_tensor.foreach", format = "`in` $tensor (`init``(`$initArgs^`)`)? attr-dict `:` type($tensor) (`,` type($initArgs)^)? (`->` type($results)^)? `do` $region", results(results), traits(SingleBlock, SingleBlockImplicitTerminator = YieldOp))]
+#[mlir::op("sparse_tensor.foreach", format = "`in` $tensor (`init``(`$initArgs^`)`)? attr-dict `:` type($tensor) (`,` type($initArgs)^)? (`->` type($results)^)? `do` $region", results(results), traits(SingleBlock, SingleBlockImplicitTerminator = YieldOp), types("tensor" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))]), "initArgs" = Tp::Not(&Tp::Token), "results" = Tp::Not(&Tp::Token)))]
 pub struct ForeachOp<'a> {
     #[slot(tensor_ty)]
     pub tensor: ValueId,

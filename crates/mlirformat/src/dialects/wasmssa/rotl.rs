@@ -8,7 +8,7 @@ use super::*;
 /// ```mlir
 /// %a = wasmssa.rotl %b by %c bits : i64
 /// ```
-#[mlir::op("wasmssa.rotl", format = "$val `by` $bits `bits` `:` type($val) attr-dict", results(result))]
+#[mlir::op("wasmssa.rotl", format = "$val `by` $bits `bits` `:` type($val) attr-dict", results(result), types("val" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))]), "bits" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))]), "result" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))])))]
 pub struct RotlOp<'a> {
     #[slot(result)]
     pub val: ValueId,

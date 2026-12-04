@@ -24,7 +24,7 @@ use super::*;
 /// %1 = sparse_tensor.coordinates_buffer %0
 ///    : tensor<64x64xf64, #COO> to memref<?xindex>
 /// ```
-#[mlir::op("sparse_tensor.coordinates_buffer", format = "$tensor attr-dict `:` type($tensor) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Tensor], results = [K::MemRef]))]
+#[mlir::op("sparse_tensor.coordinates_buffer", format = "$tensor attr-dict `:` type($tensor) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Tensor], results = [K::MemRef]), types("tensor" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))]), "result" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))])))]
 pub struct ToCoordinatesBufferOp<'a> {
     #[slot(tensor_ty)]
     pub tensor: ValueId,

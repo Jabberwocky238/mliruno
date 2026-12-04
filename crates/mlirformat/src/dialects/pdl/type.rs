@@ -17,7 +17,7 @@ use super::*;
 /// // Define a type with a constant value:
 /// %type = pdl.type : i32
 /// ```
-#[mlir::op("pdl.type", format = "attr-dict (`:` $constantType^)?", results(result), ods("constantType" = C::Type(None)))]
+#[mlir::op("pdl.type", format = "attr-dict (`:` $constantType^)?", results(result), ods("constantType" = C::Type(None)), types("result" = Tp::Dialect("pdl.type")))]
 pub struct TypeOp<'a> {
     #[attr(name = "constantType")]
     pub constant_type: Option<Attribute<'a>>,

@@ -8,7 +8,7 @@ use super::*;
 /// address to the `addr` argument. The `nCols` operand specifies the
 /// number of columns to be allocated and it must be a power-of-two.
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#tcgen05-memory-alloc-manage-instructions)
-#[mlir::op("nvvm.tcgen05.alloc", format = "$addr `,` $nCols attr-dict `:` qualified(type($addr)) `,` qualified(type($nCols))", traits(NVVMRequiresSM = [1002, 1012, 1102]), ods("group" = C::DialectCases("nvvm.cta_group", Pick::OneOf(&["cta_1", "cta_2"]))), kinds(operands = [K::Any, K::Integer]))]
+#[mlir::op("nvvm.tcgen05.alloc", format = "$addr `,` $nCols attr-dict `:` qualified(type($addr)) `,` qualified(type($nCols))", traits(NVVMRequiresSM = [1002, 1012, 1102]), ods("group" = C::DialectCases("nvvm.cta_group", Pick::OneOf(&["cta_1", "cta_2"]))), kinds(operands = [K::Any, K::Integer]), types("addr" = Tp::Or(&[Tp::Dialect("llvm.ptr"), Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(3)])]), "nCols" = Tp::Int(Some(32), Some(Sign::Signless))))]
 pub struct Tcgen05AllocOp<'a> {
     #[slot(addr_ty)]
     pub addr: ValueId,

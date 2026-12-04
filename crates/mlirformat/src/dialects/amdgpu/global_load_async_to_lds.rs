@@ -36,7 +36,7 @@ use super::*;
 ///     : i8, memref<512xi8, #gpu.address_space<global>>,
 ///       memref<256xi8, #gpu.address_space<workgroup>>
 /// ```
-#[mlir::op("amdgpu.global_load_async_to_lds", format = "$src `[` $srcIndices `]` `,` $dst `[` $dstIndices `]` (`,` $mask^)? attr-dict `:` $transferType `,` type($src) `,` type($dst)", traits(AttrSizedOperandSegments), effects(read(operand = 0), write(operand = 2)), ods("transferType" = C::Type(None)))]
+#[mlir::op("amdgpu.global_load_async_to_lds", format = "$src `[` $srcIndices `]` `,` $dst `[` $dstIndices `]` (`,` $mask^)? attr-dict `:` $transferType `,` type($src) `,` type($dst)", traits(AttrSizedOperandSegments), effects(read(operand = 0), write(operand = 2)), ods("transferType" = C::Type(None)), types("srcIndices" = Tp::Index, "dstIndices" = Tp::Index, "mask" = Tp::Int(Some(1), Some(Sign::Signless))))]
 pub struct GlobalLoadAsyncToLDSOp<'a> {
     #[slot(src_ty)]
     pub src: ValueId,

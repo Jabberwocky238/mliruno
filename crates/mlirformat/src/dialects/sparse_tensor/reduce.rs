@@ -41,7 +41,7 @@ use super::*;
 ///     linalg.yield %result : f64
 /// } -> tensor<?xf64, #SparseVector>
 /// ```
-#[mlir::op("sparse_tensor.reduce", format = "$x `,` $y `,` $identity attr-dict `:` type($output) $region", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
+#[mlir::op("sparse_tensor.reduce", format = "$x `,` $y `,` $identity attr-dict `:` type($output) $region", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects(), types("x" = Tp::Not(&Tp::Token), "y" = Tp::Not(&Tp::Token), "identity" = Tp::Not(&Tp::Token), "output" = Tp::Not(&Tp::Token)))]
 pub struct ReduceOp<'a> {
     #[slot(output)]
     pub x: ValueId,

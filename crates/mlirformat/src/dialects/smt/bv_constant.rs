@@ -19,7 +19,7 @@ use crate::{AsmNamed, Operation};
 /// %c92_bv8 = smt.bv.constant #smt.bv<92> : !smt.bv<8>
 /// %c5_bv4 = smt.bv.constant #smt.bv<5> : !smt.bv<4>
 /// ```
-#[mlir::op("smt.bv.constant", asm_names = names, format = "qualified($value) attr-dict", results(result))]
+#[mlir::op("smt.bv.constant", asm_names = names, format = "qualified($value) attr-dict", results(result), types("result" = Tp::Dialect("smt.bv")))]
 pub struct BVConstantOp<'a> {
     #[attr(dialect = "smt.bv")]
     pub value: Attribute<'a>,

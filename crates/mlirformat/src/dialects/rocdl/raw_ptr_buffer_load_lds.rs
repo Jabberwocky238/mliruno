@@ -1,7 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
 
-#[mlir::op("rocdl.raw.ptr.buffer.load.lds", format = "$rsrc `,` $ldsPtr `,` $size `,` $voffset `,` $soffset `,` $offset `,` custom<CachePolicy>($aux) attr-dict", effects(read(operand = 0), write(operand = 1)), ods("aux" = C::AnyOf(&[C::Dialect("rocdl.pre_gfx12_cache_policy"), C::Dialect("rocdl.gfx942_cache_policy"), C::Dialect("rocdl.gfx12_cache_policy"), C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }])), kinds(operands = [K::Any, K::Any, K::Integer, K::Integer, K::Integer, K::Integer]))]
+#[mlir::op("rocdl.raw.ptr.buffer.load.lds", format = "$rsrc `,` $ldsPtr `,` $size `,` $voffset `,` $soffset `,` $offset `,` custom<CachePolicy>($aux) attr-dict", effects(read(operand = 0), write(operand = 1)), ods("aux" = C::AnyOf(&[C::Dialect("rocdl.pre_gfx12_cache_policy"), C::Dialect("rocdl.gfx942_cache_policy"), C::Dialect("rocdl.gfx12_cache_policy"), C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }])), kinds(operands = [K::Any, K::Any, K::Integer, K::Integer, K::Integer, K::Integer]), types("size" = Tp::Int(Some(32), Some(Sign::Signless)), "voffset" = Tp::Int(Some(32), Some(Sign::Signless)), "soffset" = Tp::Int(Some(32), Some(Sign::Signless)), "offset" = Tp::Int(Some(32), Some(Sign::Signless))))]
 pub struct RawPtrBufferLoadLdsOp<'a> {
     #[slot(rsrc_ty)]
     pub rsrc: ValueId,

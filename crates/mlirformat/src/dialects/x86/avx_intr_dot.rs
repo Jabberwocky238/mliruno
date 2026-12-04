@@ -17,7 +17,7 @@ use super::*;
 /// %2 = vector.extract %0[%i4] : f32 from vector<8xf32>
 /// %d = arith.addf %1, %2 : f32
 /// ```
-#[mlir::op("x86.avx.intr.dot", format = "$a `,` $b attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType, X86IntrinsicOp), effects(), kinds(operands = [K::Vector, K::Vector], results = [K::Vector]))]
+#[mlir::op("x86.avx.intr.dot", format = "$a `,` $b attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType, X86IntrinsicOp), effects(), kinds(operands = [K::Vector, K::Vector], results = [K::Vector]), types("a" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Float(FloatKind::F32)), Tp::NumElements(Cmp::Eq, 8)]), "b" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Float(FloatKind::F32)), Tp::NumElements(Cmp::Eq, 8)]), "res" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Float(FloatKind::F32)), Tp::NumElements(Cmp::Eq, 8)])))]
 pub struct DotOp<'a> {
     #[slot(res)]
     pub a: ValueId,

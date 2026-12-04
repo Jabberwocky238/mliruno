@@ -4,7 +4,7 @@ use super::*;
 // ---- from shape_ops.rs ----
 
 /// `shape.assuming %w -> (types) { .. } {attrs}`: the terminator left out where nothing is yielded
-#[mlir::op("shape.assuming", custom, results(results), traits(HasRecursiveMemoryEffects, SingleBlock, SingleBlockImplicitTerminator = crate::dialects::shape::AssumingYieldOp))]
+#[mlir::op("shape.assuming", custom, results(results), traits(HasRecursiveMemoryEffects, SingleBlock, SingleBlockImplicitTerminator = crate::dialects::shape::AssumingYieldOp), types("witness" = Tp::Dialect("shape.witness"), "results" = Tp::Not(&Tp::Token)))]
 pub struct AssumingOp<'a> {
     #[slot(witness_ty)]
     pub witness: ValueId,

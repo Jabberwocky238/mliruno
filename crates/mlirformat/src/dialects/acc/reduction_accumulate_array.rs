@@ -5,7 +5,7 @@ use super::*;
 ///
 /// Accumulates elements of an array across the specified parallel dimension
 /// given an acc.bounds op.
-#[mlir::op("acc.reduction_accumulate_array", format = "$memref `bounds` `(` $bounds `)` $reductionOperator `:` type($memref) attr-dict", effects(read(operand = 0), write(operand = 0)), ods("reductionOperator" = C::DialectCases("acc.reduction_operator", Pick::OneOf(&["none", "add", "mul", "max", "min", "iand", "ior", "xor", "eqv", "neqv", "land", "lor", "maximumf", "minimumf", "maxnumf", "minnumf"]))))]
+#[mlir::op("acc.reduction_accumulate_array", format = "$memref `bounds` `(` $bounds `)` $reductionOperator `:` type($memref) attr-dict", effects(read(operand = 0), write(operand = 0)), ods("reductionOperator" = C::DialectCases("acc.reduction_operator", Pick::OneOf(&["none", "add", "mul", "max", "min", "iand", "ior", "xor", "eqv", "neqv", "land", "lor", "maximumf", "minimumf", "maxnumf", "minnumf"]))), types("bounds" = Tp::Dialect("acc.data_bounds_ty")))]
 pub struct ReductionAccumulateArrayOp<'a> {
     #[slot(memref_ty)]
     pub memref: ValueId,

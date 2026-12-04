@@ -8,7 +8,7 @@ use super::*;
 ///
 /// This operation can optionally return an `!mpi.retval` value that can be used
 /// to check for errors.
-#[mlir::op("mpi.barrier", format = "`(` $comm `)` attr-dict (`->` type($retval)^)?", results(retval), effects(read(op), write(op)))]
+#[mlir::op("mpi.barrier", format = "`(` $comm `)` attr-dict (`->` type($retval)^)?", results(retval), effects(read(op), write(op)), types("comm" = Tp::Dialect("mpi.comm"), "retval" = Tp::Dialect("mpi.retval")))]
 pub struct Barrier<'a> {
     #[slot(comm_ty)]
     pub comm: ValueId,

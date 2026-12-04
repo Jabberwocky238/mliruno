@@ -11,7 +11,7 @@ use super::*;
 /// The two scaled values are packed (little-endian)
 /// into a byte. That byte is used to update the `dstSelIndex`th
 /// byte of `oldVdst`, which is returned in its entirity.
-#[mlir::op("rocdl.cvt.scalef32.sr.pk.fp4.f32", format = "attr-dict $src `,` $seed `,` $scale `->` $oldVdst `[` $dstSelIndex `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("dstSelIndex" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Integer, K::Vector, K::Integer, K::Float], results = [K::Integer]))]
+#[mlir::op("rocdl.cvt.scalef32.sr.pk.fp4.f32", format = "attr-dict $src `,` $seed `,` $scale `->` $oldVdst `[` $dstSelIndex `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("dstSelIndex" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Integer, K::Vector, K::Integer, K::Float], results = [K::Integer]), types("oldVdst" = Tp::Int(Some(32), Some(Sign::Signless)), "src" = Tp::And(&[Tp::FixedVector, Tp::Elem(&Tp::Float(FloatKind::F32)), Tp::NumElements(Cmp::Eq, 2)]), "seed" = Tp::Int(Some(32), Some(Sign::Signless)), "scale" = Tp::Float(FloatKind::F32), "res" = Tp::Int(Some(32), Some(Sign::Signless))))]
 pub struct CvtScaleF32SrPkFp4F32Op<'a> {
     #[slot(old_vdst_ty, name = "oldVdst")]
     pub old_vdst: ValueId,

@@ -1,6 +1,6 @@
 use super::*;
 
-#[mlir::op("index.castu", format = "$input attr-dict `:` type($input) `to` type($output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("index.castu", format = "$input attr-dict `:` type($input) `to` type($output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("input" = Tp::Or(&[Tp::Int(None, None), Tp::Index]), "output" = Tp::Or(&[Tp::Int(None, None), Tp::Index])))]
 pub struct CastUOp<'a> {
     #[slot(in_ty)]
     pub input: ValueId,

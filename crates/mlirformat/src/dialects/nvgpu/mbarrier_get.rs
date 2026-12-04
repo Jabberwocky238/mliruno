@@ -11,7 +11,7 @@ use super::*;
 ///   %mbars = nvgpu.mbarrier.create -> !nvgpu.mbarrier.group<memorySpace = #gpu.address_space<workgroup>, num_barriers = 10>
 ///   %mbar_pointer = nvgpu.mbarrier.get %mbars[%c2] : !nvgpu.mbarrier.group<memorySpace = #gpu.address_space<workgroup>>
 /// ```
-#[mlir::op("nvgpu.mbarrier.get", format = "$barriers `[` $mbarId `]` attr-dict `:` type($barriers) `->` type($mbarrierPointer)", results(mbarrier_pointer), kinds(operands = [K::Any, K::Index]))]
+#[mlir::op("nvgpu.mbarrier.get", format = "$barriers `[` $mbarId `]` attr-dict `:` type($barriers) `->` type($mbarrierPointer)", results(mbarrier_pointer), kinds(operands = [K::Any, K::Index]), types("barriers" = Tp::Dialect("nvgpu.mbarrier.group"), "mbarId" = Tp::Index, "mbarrierPointer" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))])))]
 pub struct MBarrierGetOp<'a> {
     #[slot(barriers_ty)]
     pub barriers: ValueId,

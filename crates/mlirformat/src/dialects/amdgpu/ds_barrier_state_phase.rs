@@ -9,7 +9,7 @@ use super::*;
 /// ```mlir
 /// %phase = amdgpu.ds_barrier_state_phase %state : !amdgpu.ds_barrier_state -> i32
 /// ```
-#[mlir::op("amdgpu.ds_barrier_state_phase", format = "$state attr-dict `:` type($state) `->` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(results = [K::Integer]))]
+#[mlir::op("amdgpu.ds_barrier_state_phase", format = "$state attr-dict `:` type($state) `->` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(results = [K::Integer]), types("state" = Tp::Dialect("amdgpu.ds_barrier_state"), "res" = Tp::Int(Some(32), Some(Sign::Signless))))]
 pub struct DsBarrierStatePhaseOp<'a> {
     #[slot(state_ty)]
     pub state: ValueId,

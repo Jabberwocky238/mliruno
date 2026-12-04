@@ -6,7 +6,7 @@ use super::*;
 /// The operation takes !shape.value_shape, a.k.a. (value, shape) tuple as an
 /// argument, and returns its value. The behavior is undefined for unknown and
 /// invalid arguments.
-#[mlir::op("shape.value_of", format = "$arg attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("shape.value_of", format = "$arg attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("arg" = Tp::Dialect("shape.value_shape"), "result" = Tp::And(&[Tp::Shaped, Tp::Elem(&Tp::Not(&Tp::Token))])))]
 pub struct ValueOfOp<'a> {
     #[slot(arg_ty)]
     pub arg: ValueId,

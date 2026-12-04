@@ -5,7 +5,7 @@ use super::*;
 ///
 /// The cancel construct activates cancellation of the innermost enclosing
 /// region of the type specified.
-#[mlir::op("omp.cancel", format = "`cancellation_construct_type` `(` custom<ClauseAttr>($cancel_directive) `)` oilist( `if` `(` $if_expr `)` ) attr-dict", ods("cancel_directive" = C::DialectCases("omp.cancellationconstructtype", Pick::OneOf(&["parallel", "loop", "sections", "taskgroup"]))))]
+#[mlir::op("omp.cancel", format = "`cancellation_construct_type` `(` custom<ClauseAttr>($cancel_directive) `)` oilist( `if` `(` $if_expr `)` ) attr-dict", ods("cancel_directive" = C::DialectCases("omp.cancellationconstructtype", Pick::OneOf(&["parallel", "loop", "sections", "taskgroup"]))), types("if_expr" = Tp::Int(Some(1), Some(Sign::Signless))))]
 pub struct CancelOp<'a> {
     #[slot(if_expr_ty)]
     pub if_expr: Vec<ValueId>,

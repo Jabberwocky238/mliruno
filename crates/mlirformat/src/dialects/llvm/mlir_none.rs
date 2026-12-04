@@ -12,7 +12,7 @@ use super::*;
 /// ```mlir
 /// %0 = llvm.mlir.none : !token
 /// ```
-#[mlir::op("llvm.mlir.none", format = "attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("llvm.mlir.none", format = "attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("res" = Tp::Token))]
 pub struct NoneTokenOp<'a> {
     #[dtype(is = token)]
     pub res: Type<'a>,

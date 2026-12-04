@@ -13,7 +13,7 @@ use super::*;
 /// %x = emitc.get_global @foo : !emitc.array<2xf32>
 /// %y = emitc.get_global @bar : !emitc.lvalue<i32>
 /// ```
-#[mlir::op("emitc.get_global", format = "$name `:` type($result) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("name" = C::FlatSymbolRef))]
+#[mlir::op("emitc.get_global", format = "$name `:` type($result) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("name" = C::FlatSymbolRef), types("result" = Tp::Or(&[Tp::Dialect("emitc.array"), Tp::Dialect("emitc.lvalue")])))]
 pub struct GetGlobalOp<'a> {
     pub name: Attribute<'a>,
     pub result: Type<'a>,

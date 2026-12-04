@@ -17,7 +17,7 @@ use super::*;
 /// // Define a range of types with a range of constant values:
 /// %types = pdl.types : [i32, i64, i32]
 /// ```
-#[mlir::op("pdl.types", format = "attr-dict (`:` $constantTypes^)?", results(result), ods("constantTypes" = C::TypeArray))]
+#[mlir::op("pdl.types", format = "attr-dict (`:` $constantTypes^)?", results(result), ods("constantTypes" = C::TypeArray), types("result" = Tp::Dialect("pdl.range")))]
 pub struct TypesOp<'a> {
     #[attr(name = "constantTypes")]
     pub constant_types: Option<Attribute<'a>>,

@@ -3,7 +3,7 @@ use super::*;
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.threadlocal.address", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("llvm.intr.threadlocal.address", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("global" = Tp::Dialect("llvm.ptr")))]
 pub struct ThreadlocalAddressOp<'a> {
     #[slot(global_ty)]
     pub global: ValueId,

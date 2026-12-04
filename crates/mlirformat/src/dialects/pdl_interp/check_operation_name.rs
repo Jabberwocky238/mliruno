@@ -12,7 +12,7 @@ use super::*;
 /// ```mlir
 /// pdl_interp.check_operation_name of %op is "foo.op" -> ^matchDest, ^failureDest
 /// ```
-#[mlir::op("pdl_interp.check_operation_name", format = "`of` $inputOp `is` $name attr-dict `->` $trueDest `,` $falseDest", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator), effects(), ods("name" = C::Str))]
+#[mlir::op("pdl_interp.check_operation_name", format = "`of` $inputOp `is` $name attr-dict `->` $trueDest `,` $falseDest", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator), effects(), ods("name" = C::Str), types("inputOp" = Tp::Dialect("pdl.operation")))]
 pub struct CheckOperationNameOp<'a> {
     #[slot(input_op_ty, name = "inputOp")]
     pub input_op: ValueId,

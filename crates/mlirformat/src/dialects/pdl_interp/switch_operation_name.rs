@@ -13,7 +13,7 @@ use super::*;
 /// ```mlir
 /// pdl_interp.switch_operation_name of %op to ["foo.op", "bar.op"](^fooDest, ^barDest) -> ^defaultDest
 /// ```
-#[mlir::op("pdl_interp.switch_operation_name", format = "`of` $inputOp `to` $caseValues `(` $cases `)` attr-dict `->` $defaultDest", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator), effects())]
+#[mlir::op("pdl_interp.switch_operation_name", format = "`of` $inputOp `to` $caseValues `(` $cases `)` attr-dict `->` $defaultDest", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator), effects(), types("inputOp" = Tp::Dialect("pdl.operation")))]
 pub struct SwitchOperationNameOp<'a> {
     #[slot(input_op_ty, name = "inputOp")]
     pub input_op: ValueId,

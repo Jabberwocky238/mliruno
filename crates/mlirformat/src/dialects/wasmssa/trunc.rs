@@ -8,7 +8,7 @@ use super::*;
 /// ```mlir
 /// %a = wasmssa.trunc %b : f32
 /// ```
-#[mlir::op("wasmssa.trunc", format = "$src`:` type($src) attr-dict", results(result))]
+#[mlir::op("wasmssa.trunc", format = "$src`:` type($src) attr-dict", results(result), types("src" = Tp::Or(&[Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)]), "result" = Tp::Or(&[Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])))]
 pub struct TruncOp<'a> {
     #[slot(result)]
     pub src: ValueId,

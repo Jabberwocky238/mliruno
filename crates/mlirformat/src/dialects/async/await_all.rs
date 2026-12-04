@@ -19,7 +19,7 @@ use super::*;
 ///
 /// async.await_all %0
 /// ```
-#[mlir::op("async.await_all", format = "$operand attr-dict")]
+#[mlir::op("async.await_all", format = "$operand attr-dict", types("operand" = Tp::Dialect("async.group")))]
 pub struct AwaitAllOp<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,

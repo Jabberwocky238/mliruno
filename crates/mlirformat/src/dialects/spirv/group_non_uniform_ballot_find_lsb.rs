@@ -25,7 +25,7 @@ use super::*;
 /// %vector = ... : vector<4xi32>
 /// %0 = spirv.GroupNonUniformBallotFindLSB <Subgroup> %vector : vector<4xi32>, i32
 /// ```
-#[mlir::op("spirv.GroupNonUniformBallotFindLSB", format = "$execution_scope $value attr-dict `:` type($value) `,` type($result)", results(result), ods("execution_scope" = C::DialectCases("spirv.scope", Pick::OneOf(&["Workgroup", "Subgroup"]))), kinds(operands = [K::Vector]))]
+#[mlir::op("spirv.GroupNonUniformBallotFindLSB", format = "$execution_scope $value attr-dict `:` type($value) `,` type($result)", results(result), ods("execution_scope" = C::DialectCases("spirv.scope", Pick::OneOf(&["Workgroup", "Subgroup"]))), kinds(operands = [K::Vector]), types("value" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Or(&[Tp::Int(Some(8), Some(Sign::Signless)), Tp::Int(Some(8), Some(Sign::Unsigned)), Tp::Int(Some(16), Some(Sign::Signless)), Tp::Int(Some(16), Some(Sign::Unsigned)), Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(32), Some(Sign::Unsigned)), Tp::Int(Some(64), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Unsigned))])), Tp::NumElements(Cmp::Eq, 4)]), "result" = Tp::Or(&[Tp::Int(Some(8), Some(Sign::Signless)), Tp::Int(Some(8), Some(Sign::Unsigned)), Tp::Int(Some(16), Some(Sign::Signless)), Tp::Int(Some(16), Some(Sign::Unsigned)), Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(32), Some(Sign::Unsigned)), Tp::Int(Some(64), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Unsigned))])))]
 pub struct GroupNonUniformBallotFindLSBOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,

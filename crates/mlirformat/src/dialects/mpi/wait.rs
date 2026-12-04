@@ -10,7 +10,7 @@ use super::*;
 ///
 /// This operation can optionally return an `!mpi.retval` value that can be used
 /// to check for errors.
-#[mlir::op("mpi.wait", format = "`(` $req `)` attr-dict `:` type($req) (`->` type($retval)^)?", results(retval), effects())]
+#[mlir::op("mpi.wait", format = "`(` $req `)` attr-dict `:` type($req) (`->` type($retval)^)?", results(retval), effects(), types("req" = Tp::Dialect("mpi.request"), "retval" = Tp::Dialect("mpi.retval")))]
 pub struct Wait<'a> {
     #[slot(req_ty)]
     pub req: ValueId,

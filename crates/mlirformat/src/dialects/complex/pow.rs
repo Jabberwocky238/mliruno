@@ -1,6 +1,6 @@
 use super::*;
 
-#[mlir::op("complex.pow", format = "$lhs `,` $rhs (`fastmath` `` $fastmath^)? attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType), effects(), ods("fastmath" = C::Dialect("arith.fastmath")))]
+#[mlir::op("complex.pow", format = "$lhs `,` $rhs (`fastmath` `` $fastmath^)? attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType), effects(), ods("fastmath" = C::Dialect("arith.fastmath")), types("lhs" = Tp::Complex, "rhs" = Tp::Complex, "result" = Tp::Complex))]
 pub struct PowOp<'a> {
     #[slot(result)]
     pub lhs: ValueId,

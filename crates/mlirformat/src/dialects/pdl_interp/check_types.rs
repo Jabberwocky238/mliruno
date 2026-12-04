@@ -12,7 +12,7 @@ use super::*;
 /// ```mlir
 /// pdl_interp.check_types %type are [i32, i64] -> ^matchDest, ^failureDest
 /// ```
-#[mlir::op("pdl_interp.check_types", format = "$value `are` $types attr-dict `->` $trueDest `,` $falseDest", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator), effects(), ods("types" = C::TypeArray))]
+#[mlir::op("pdl_interp.check_types", format = "$value `are` $types attr-dict `->` $trueDest `,` $falseDest", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator), effects(), ods("types" = C::TypeArray), types("value" = Tp::Dialect("pdl.range")))]
 pub struct CheckTypesOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,

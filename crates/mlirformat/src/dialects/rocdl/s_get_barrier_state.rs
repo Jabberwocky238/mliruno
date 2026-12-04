@@ -9,7 +9,7 @@ use super::*;
 /// // Query barrier state by id.
 /// %0 = rocdl.s.get.barrier.state id = 1 -> i32
 /// ```
-#[mlir::op("rocdl.s.get.barrier.state", format = "`id` `=` $id attr-dict `->` type($res)", results(res), ods("id" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }), kinds(results = [K::Integer]))]
+#[mlir::op("rocdl.s.get.barrier.state", format = "`id` `=` $id attr-dict `->` type($res)", results(res), ods("id" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }), kinds(results = [K::Integer]), types("res" = Tp::Int(Some(32), Some(Sign::Signless))))]
 pub struct GetBarrierStateOp<'a> {
     #[attr(int = "i32")]
     pub id: Attribute<'a>,

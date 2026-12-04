@@ -1,7 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
 
-#[mlir::op("llvm.sdiv", format = "(`exact` $isExact^)? $lhs `,` $rhs attr-dict `:` type($res)", results(res), traits(ConditionallySpeculatable, SameOperandsAndResultType), effects(), ods("isExact" = C::Unit))]
+#[mlir::op("llvm.sdiv", format = "(`exact` $isExact^)? $lhs `,` $rhs attr-dict `:` type($res)", results(res), traits(ConditionallySpeculatable, SameOperandsAndResultType), effects(), ods("isExact" = C::Unit), types("lhs" = Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::Elem(&Tp::Int(None, Some(Sign::Signless)))]), "rhs" = Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::Elem(&Tp::Int(None, Some(Sign::Signless)))]), "res" = Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::Elem(&Tp::Int(None, Some(Sign::Signless)))])))]
 pub struct SDivOp<'a> {
     #[slot(res)]
     pub lhs: ValueId,

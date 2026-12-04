@@ -2,7 +2,7 @@
 use super::*;
 
 #[doc = "`linalg.pooling_ndhwc_min`（OpDSL）。"]
-#[mlir::op("linalg.pooling_ndhwc_min", custom, results(result_tensors), ods("strides" = C::Elements { elem: Elem::Int(64), shape: Some(&[3]) }, "dilations" = C::Elements { elem: Elem::Int(64), shape: Some(&[3]) }))]
+#[mlir::op("linalg.pooling_ndhwc_min", custom, results(result_tensors), ods("strides" = C::Elements { elem: Elem::Int(64), shape: Some(&[3]) }, "dilations" = C::Elements { elem: Elem::Int(64), shape: Some(&[3]) }), types("inputs" = Tp::Not(&Tp::Token), "outputs" = Tp::And(&[Tp::Shaped, Tp::Elem(&Tp::Not(&Tp::Token))]), "result_tensors" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))])))]
 pub struct PoolingNdhwcMin<'a> {
     #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,

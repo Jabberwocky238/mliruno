@@ -22,7 +22,7 @@ use super::*;
 /// %predicate = ... : i1
 /// %0 = spirv.GroupNonUniformAll <Subgroup> %predicate : i1
 /// ```
-#[mlir::op("spirv.GroupNonUniformAll", format = "$execution_scope $predicate attr-dict `:` type($result)", results(result), ods("execution_scope" = C::DialectCases("spirv.scope", Pick::OneOf(&["Subgroup"]))), kinds(operands = [K::Bool], results = [K::Bool]))]
+#[mlir::op("spirv.GroupNonUniformAll", format = "$execution_scope $predicate attr-dict `:` type($result)", results(result), ods("execution_scope" = C::DialectCases("spirv.scope", Pick::OneOf(&["Subgroup"]))), kinds(operands = [K::Bool], results = [K::Bool]), types("predicate" = Tp::Int(Some(1), Some(Sign::Signless)), "result" = Tp::Int(Some(1), Some(Sign::Signless))))]
 pub struct GroupNonUniformAllOp<'a> {
     #[slot(predicate_ty)]
     pub predicate: ValueId,

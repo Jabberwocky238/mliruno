@@ -14,7 +14,7 @@ use super::*;
 /// %4 = tensor.extract %t[%1, %2] : tensor<4x4xi32>
 /// %5 = tensor.extract %rt[%1, %2] : tensor<?x?xi32>
 /// ```
-#[mlir::op("tensor.extract", asm_name = "extracted", format = "$tensor `[` $indices `]` attr-dict `:` type($tensor)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("tensor.extract", asm_name = "extracted", format = "$tensor `[` $indices `]` attr-dict `:` type($tensor)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("tensor" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))]), "indices" = Tp::Index, "result" = Tp::Not(&Tp::Token)))]
 pub struct ExtractOp<'a> {
     #[slot(tensor_ty)]
     pub tensor: ValueId,

@@ -14,7 +14,7 @@ use super::*;
 /// ```mlir
 /// pdl_interp.record_match @rewriters::myRewriter(%root : !pdl.operation) : benefit(1), loc([%root, %op1]), root("foo.op") -> ^nextDest
 /// ```
-#[mlir::op("pdl_interp.record_match", format = "$rewriter (`(` $inputs^ `:` type($inputs) `)`)? `:` `benefit` `(` $benefit `)` `,` (`generatedOps` `(` $generatedOps^ `)` `,`)? `loc` `(` `[` $matchedOps `]` `)` (`,` `root` `(` $rootKind^ `)`)? attr-dict `->` $dest", traits(AttrSizedOperandSegments, IsTerminator), ods("rewriter" = C::SymbolRef, "rootKind" = C::Str, "benefit" = C::Int { width: 16, sign: Sign::Signless, min: Some(0), cases: None }))]
+#[mlir::op("pdl_interp.record_match", format = "$rewriter (`(` $inputs^ `:` type($inputs) `)`)? `:` `benefit` `(` $benefit `)` `,` (`generatedOps` `(` $generatedOps^ `)` `,`)? `loc` `(` `[` $matchedOps `]` `)` (`,` `root` `(` $rootKind^ `)`)? attr-dict `->` $dest", traits(AttrSizedOperandSegments, IsTerminator), ods("rewriter" = C::SymbolRef, "rootKind" = C::Str, "benefit" = C::Int { width: 16, sign: Sign::Signless, min: Some(0), cases: None }), types("matchedOps" = Tp::Dialect("pdl.operation")))]
 pub struct RecordMatchOp<'a> {
     #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,

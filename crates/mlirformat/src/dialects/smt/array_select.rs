@@ -7,7 +7,7 @@ use super::*;
 /// index. The semantics are equivalent to the `select` operator defined in the
 /// [SMT ArrayEx theory](https://smtlib.cs.uiowa.edu/Theories/ArraysEx.smt2) of
 /// the SMT-LIB standard 2.7.
-#[mlir::op("smt.array.select", format = "$array `[` $index `]` attr-dict `:` qualified(type($array))", results(result))]
+#[mlir::op("smt.array.select", format = "$array `[` $index `]` attr-dict `:` qualified(type($array))", results(result), types("array" = Tp::Dialect("smt.array")))]
 pub struct ArraySelectOp<'a> {
     #[slot(array_ty)]
     pub array: ValueId,

@@ -30,7 +30,7 @@ use super::*;
 /// name of an `IntegerType` type.
 /// It also defines a `cmath.complex_wrapper` type that expects a single
 /// parameter, which is a type of base type `cmath.complex`.
-#[mlir::op("irdl.base", format = "($base_ref^)? ($base_name^)? ` ` attr-dict", results(output), traits(HasParent = [TypeOp, AttributeOp, OperationOp]), ods("base_ref" = C::SymbolRef, "base_name" = C::Str))]
+#[mlir::op("irdl.base", format = "($base_ref^)? ($base_name^)? ` ` attr-dict", results(output), traits(HasParent = [TypeOp, AttributeOp, OperationOp]), ods("base_ref" = C::SymbolRef, "base_name" = C::Str), types("output" = Tp::Dialect("irdl.attribute")))]
 pub struct BaseOp<'a> {
     pub base_ref: Option<Attribute<'a>>,
     pub base_name: Option<Attribute<'a>>,

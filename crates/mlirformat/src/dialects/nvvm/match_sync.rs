@@ -16,7 +16,7 @@ use super::*;
 /// `thread_mask`. Otherwise, the predicate is set to false and the mask is 0.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#parallel-synchronization-and-communication-instructions-match-sync)
-#[mlir::op("nvvm.match.sync", format = "$kind $thread_mask `,` $val attr-dict `:` type($val) `->` type($res)", results(res), ods("kind" = C::DialectCases("nvvm.match_sync_kind", Pick::OneOf(&["any", "all"]))), kinds(operands = [K::Integer, K::Any]))]
+#[mlir::op("nvvm.match.sync", format = "$kind $thread_mask `,` $val attr-dict `:` type($val) `->` type($res)", results(res), ods("kind" = C::DialectCases("nvvm.match_sync_kind", Pick::OneOf(&["any", "all"]))), kinds(operands = [K::Integer, K::Any]), types("thread_mask" = Tp::Int(Some(32), Some(Sign::Signless)), "val" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))]), "res" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Dialect("llvm.struct")])))]
 pub struct MatchSyncOp<'a> {
     #[slot(thread_mask_ty)]
     pub thread_mask: ValueId,

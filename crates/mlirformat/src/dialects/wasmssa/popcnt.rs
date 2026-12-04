@@ -8,7 +8,7 @@ use super::*;
 /// ```mlir
 /// %a = wasmssa.popcnt %b : i32
 /// ```
-#[mlir::op("wasmssa.popcnt", format = "$src`:` type($src) attr-dict", results(result))]
+#[mlir::op("wasmssa.popcnt", format = "$src`:` type($src) attr-dict", results(result), types("src" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))]), "result" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))])))]
 pub struct PopCntOp<'a> {
     #[slot(result)]
     pub src: ValueId,

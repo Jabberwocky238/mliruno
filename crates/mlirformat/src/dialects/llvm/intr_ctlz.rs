@@ -3,7 +3,7 @@ use super::*;
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.ctlz", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects(), ods("is_zero_poison" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }))]
+#[mlir::op("llvm.intr.ctlz", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects(), ods("is_zero_poison" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }), types("in" = Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::Elem(&Tp::Int(None, Some(Sign::Signless)))])))]
 pub struct CountLeadingZerosOp<'a> {
     #[slot(res, name = "in")]
     pub in_: ValueId,

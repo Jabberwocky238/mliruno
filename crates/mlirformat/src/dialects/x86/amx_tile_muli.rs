@@ -19,7 +19,7 @@ use super::*;
 ///   %0 = x86.amx.tile_muli %a zext, %b zext, %c
 ///     : !x86.amx.tile<16x64xi8>, !x86.amx.tile<16x64xi8>, !x86.amx.tile<16x16xi32>
 /// ```
-#[mlir::op("x86.amx.tile_muli", format = "$lhs (`zext` $isZextLhs^)? `,` $rhs (`zext` $isZextRhs^)? `,` $acc attr-dict `:` qualified(type($lhs)) `,` qualified(type($rhs)) `,` qualified(type($acc))", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, X86IntrinsicOp), effects(), ods("isZextLhs" = C::Unit, "isZextRhs" = C::Unit))]
+#[mlir::op("x86.amx.tile_muli", format = "$lhs (`zext` $isZextLhs^)? `,` $rhs (`zext` $isZextRhs^)? `,` $acc attr-dict `:` qualified(type($lhs)) `,` qualified(type($rhs)) `,` qualified(type($acc))", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, X86IntrinsicOp), effects(), ods("isZextLhs" = C::Unit, "isZextRhs" = C::Unit), types("lhs" = Tp::And(&[Tp::Dialect("x86.amx.tile"), Tp::Elem(&Tp::Int(Some(8), Some(Sign::Signless)))]), "rhs" = Tp::And(&[Tp::Dialect("x86.amx.tile"), Tp::Elem(&Tp::Int(Some(8), Some(Sign::Signless)))]), "acc" = Tp::And(&[Tp::Dialect("x86.amx.tile"), Tp::Elem(&Tp::Int(Some(32), Some(Sign::Signless)))]), "res" = Tp::And(&[Tp::Dialect("x86.amx.tile"), Tp::Elem(&Tp::Int(Some(32), Some(Sign::Signless)))])))]
 pub struct TileMulIOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,

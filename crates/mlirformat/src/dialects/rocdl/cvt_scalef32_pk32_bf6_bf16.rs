@@ -5,7 +5,7 @@ use super::*;
 ///
 /// Convert 32 packed bf16 values to packed bf6, dividing by the exponent part of `scale`
 /// before doing so.
-#[mlir::op("rocdl.cvt.scalef32.pk32.bf6.bf16", format = "attr-dict $src `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector, K::Float], results = [K::Vector]))]
+#[mlir::op("rocdl.cvt.scalef32.pk32.bf6.bf16", format = "attr-dict $src `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector, K::Float], results = [K::Vector]), types("src" = Tp::And(&[Tp::FixedVector, Tp::Elem(&Tp::Float(FloatKind::BF16)), Tp::NumElements(Cmp::Eq, 32)]), "scale" = Tp::Float(FloatKind::F32), "res" = Tp::And(&[Tp::FixedVector, Tp::Elem(&Tp::Int(Some(32), Some(Sign::Signless))), Tp::NumElements(Cmp::Eq, 6)])))]
 pub struct CvtScaleF32Pk32Bf6Bf16Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,

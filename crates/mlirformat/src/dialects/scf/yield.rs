@@ -12,7 +12,7 @@ use super::*;
 /// left out in the custom syntax and the builders will insert one implicitly.
 /// Otherwise, it has to be present in the syntax to indicate which values are
 /// yielded.
-#[mlir::op("scf.yield", format = "attr-dict ($results^ `:` type($results))?", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasParent = [crate::dialects::scf::ExecuteRegion, crate::dialects::scf::For, crate::dialects::scf::If, crate::dialects::scf::IndexSwitch, crate::dialects::scf::While], IsTerminator, ReturnLike), effects())]
+#[mlir::op("scf.yield", format = "attr-dict ($results^ `:` type($results))?", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasParent = [crate::dialects::scf::ExecuteRegion, crate::dialects::scf::For, crate::dialects::scf::If, crate::dialects::scf::IndexSwitch, crate::dialects::scf::While], IsTerminator, ReturnLike), effects(), types("results" = Tp::Not(&Tp::Token)))]
 pub struct YieldOp<'a> {
     #[slot(results_ty)]
     pub results: Vec<ValueId>,

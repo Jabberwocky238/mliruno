@@ -4,7 +4,7 @@ use super::*;
 /// `shape.rank`: Gets the rank of a shape
 ///
 /// Returns the rank of the shape or extent tensor, i.e. the number of extents.
-#[mlir::op("shape.rank", format = "$shape attr-dict `:` type($shape) `->` type($rank)", results(rank), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("shape.rank", format = "$shape attr-dict `:` type($shape) `->` type($rank)", results(rank), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("shape" = Tp::Or(&[Tp::Dialect("shape.shape"), Tp::And(&[Tp::RankedTensor, Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Index)])]), "rank" = Tp::Or(&[Tp::Dialect("shape.size"), Tp::Index])))]
 pub struct RankOp<'a> {
     #[slot(shape_ty)]
     pub shape: ValueId,

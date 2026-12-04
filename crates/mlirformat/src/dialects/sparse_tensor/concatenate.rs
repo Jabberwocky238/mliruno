@@ -18,7 +18,7 @@ use super::*;
 /// %0 = sparse_tensor.concatenate %1, %2 { dimension = 0 : index }
 ///   : tensor<64x64xf64, #CSR>, tensor<64x64xf64, #CSR> to tensor<128x64xf64, #CSR>
 /// ```
-#[mlir::op("sparse_tensor.concatenate", format = "$inputs attr-dict `:` type($inputs) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, StageWithSortSparseOp), effects(), kinds(results = [K::Tensor]))]
+#[mlir::op("sparse_tensor.concatenate", format = "$inputs attr-dict `:` type($inputs) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, StageWithSortSparseOp), effects(), kinds(results = [K::Tensor]), types("inputs" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))]), "result" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))])))]
 pub struct ConcatenateOp<'a> {
     #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,

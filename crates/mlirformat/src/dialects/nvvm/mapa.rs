@@ -1,7 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
 
-#[mlir::op("nvvm.mapa", format = "$a`,` $b attr-dict `:` type($a) `->` type($res)", results(res), traits(NVVMRequiresSM = [900]), kinds(operands = [K::Any, K::Integer]))]
+#[mlir::op("nvvm.mapa", format = "$a`,` $b attr-dict `:` type($a) `->` type($res)", results(res), traits(NVVMRequiresSM = [900]), kinds(operands = [K::Any, K::Integer]), types("a" = Tp::Or(&[Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(0)]), Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(3)])]), "b" = Tp::Int(Some(32), Some(Sign::Signless)), "res" = Tp::Or(&[Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(0)]), Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(7)])])))]
 pub struct MapaOp<'a> {
     #[slot(a_ty)]
     pub a: ValueId,

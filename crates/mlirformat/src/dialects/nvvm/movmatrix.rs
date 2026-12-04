@@ -18,7 +18,7 @@ use super::*;
 /// %dst = nvvm.movmatrix %src {shape = #nvvm.ld_st_matrix_shape<m = 8, n = 8>,
 ///                             eltType = #nvvm.ld_st_matrix_elt_type<b16>} : i32
 /// ```
-#[mlir::op("nvvm.movmatrix", format = "$src attr-dict `:` type($src)", results(dst), traits(NVVMRequiresSM = [750]), ods("layout" = C::DialectCases("nvvm.mma_layout", Pick::OneOf(&["row", "col"])), "eltType" = C::DialectCases("nvvm.ld_st_matrix_elt_type", Pick::OneOf(&["b16", "b8", "b8x16.b6x16_p32", "b8x16.b4x16_p64"]))), kinds(operands = [K::Integer], results = [K::Integer]))]
+#[mlir::op("nvvm.movmatrix", format = "$src attr-dict `:` type($src)", results(dst), traits(NVVMRequiresSM = [750]), ods("layout" = C::DialectCases("nvvm.mma_layout", Pick::OneOf(&["row", "col"])), "eltType" = C::DialectCases("nvvm.ld_st_matrix_elt_type", Pick::OneOf(&["b16", "b8", "b8x16.b6x16_p32", "b8x16.b4x16_p64"]))), kinds(operands = [K::Integer], results = [K::Integer]), types("src" = Tp::Int(Some(32), Some(Sign::Signless)), "dst" = Tp::Int(Some(32), Some(Sign::Signless))))]
 pub struct MovMatrixOp<'a> {
     #[slot(src_ty)]
     pub src: ValueId,

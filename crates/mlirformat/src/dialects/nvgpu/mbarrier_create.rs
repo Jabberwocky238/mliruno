@@ -13,7 +13,7 @@ use super::*;
 /// ```mlir
 ///   %barrier = nvgpu.mbarrier.create -> !nvgpu.mbarrier.barrier<memorySpace = #gpu.address_space<workgroup>>
 /// ```
-#[mlir::op("nvgpu.mbarrier.create", format = "attr-dict `->` type($barriers)", results(barriers))]
+#[mlir::op("nvgpu.mbarrier.create", format = "attr-dict `->` type($barriers)", results(barriers), types("barriers" = Tp::Dialect("nvgpu.mbarrier.group")))]
 pub struct MBarrierCreateOp<'a> {
     #[dtype(strip = "nvgpu.mbarrier.group")]
     pub barriers: Type<'a>,

@@ -8,7 +8,7 @@ use super::*;
 /// The semantics are equivalent to the 'store' operator described in the
 /// [SMT ArrayEx theory](https://smtlib.cs.uiowa.edu/Theories/ArraysEx.smt2) of
 /// the SMT-LIB standard 2.7.
-#[mlir::op("smt.array.store", format = "$array `[` $index `]` `,` $value attr-dict `:` qualified(type($array))", results(result))]
+#[mlir::op("smt.array.store", format = "$array `[` $index `]` `,` $value attr-dict `:` qualified(type($array))", results(result), types("array" = Tp::Dialect("smt.array"), "result" = Tp::Dialect("smt.array")))]
 pub struct ArrayStoreOp<'a> {
     #[slot(result)]
     pub array: ValueId,

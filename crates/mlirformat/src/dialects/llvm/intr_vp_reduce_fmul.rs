@@ -3,7 +3,7 @@ use super::*;
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vp.reduce.fmul", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Float, K::Vector, K::Vector, K::Integer]))]
+#[mlir::op("llvm.intr.vp.reduce.fmul", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Float, K::Vector, K::Vector, K::Integer]), types("satrt_value" = Tp::AnyFloat, "val" = Tp::Elem(&Tp::AnyFloat), "mask" = Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless))), "evl" = Tp::Int(Some(32), Some(Sign::Signless))))]
 pub struct VPReduceFMulOp<'a> {
     #[slot(satrt_value_ty)]
     pub satrt_value: ValueId,

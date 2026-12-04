@@ -9,7 +9,7 @@ use super::*;
 ///
 /// For more information, see PTX ISA:
 /// [sin](https://docs.nvidia.com/cuda/parallel-thread-execution/#floating-point-instructions-sin)
-#[mlir::op("nvvm.sin", format = "$src attr-dict `:` type($src)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects(), ods("ftz" = C::Bool), kinds(operands = [K::Float], results = [K::Float]))]
+#[mlir::op("nvvm.sin", format = "$src attr-dict `:` type($src)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects(), ods("ftz" = C::Bool), kinds(operands = [K::Float], results = [K::Float]), types("src" = Tp::Float(FloatKind::F32), "res" = Tp::Float(FloatKind::F32)))]
 pub struct SinOp<'a> {
     #[slot(res)]
     pub src: ValueId,

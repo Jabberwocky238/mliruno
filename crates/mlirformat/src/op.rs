@@ -171,6 +171,9 @@ pub struct OpSpec {
     /// `None`: not checked
     pub operand_kinds: Option<&'static [crate::OdsKind]>,
     pub result_kinds: Option<&'static [crate::OdsKind]>,
+    /// The ODS type constraint of each operand and result group, by its name
+    /// (`#[mlir::op(.., types(..))]`)
+    pub types: &'static [(&'static str, crate::OdsType<'static>)],
     /// The names the custom form gives the op's values (`#[mlir::op(.., asm_name = "..")]`)
     pub asm: AsmNames,
 }
@@ -1404,6 +1407,174 @@ impl K {
             (K::BoolLike, _) => *t == Type::I1,
             _ => false,
         }
+    }
+}
+
+/// A comparison of an ODS type predicate (`getRank() >= 1`)
+#[derive(Debug, Clone, Copy)]
+pub enum Cmp {
+    Eq,
+    Ge,
+    Le,
+}
+
+impl Cmp {
+    #[inline]
+    fn holds(self, a: i64, b: i64) -> bool {
+        match self {
+            Cmp::Eq => a == b,
+            Cmp::Ge => a >= b,
+            Cmp::Le => a <= b,
+        }
+    }
+}
+
+/// An ODS type constraint: the predicate of its td (`CPred`s combined), read by
+/// `scripts/restructure/op_types.py`. A predicate this crate does not model is unknown, and a type
+/// the constraint does not decide passes (three-valued: `false` and unknown is `false`)
+#[derive(Debug, Clone, Copy)]
+pub enum Tp<'s> {
+    And(&'s [Tp<'s>]),
+    Or(&'s [Tp<'s>]),
+    Not(&'s Tp<'s>),
+    /// Of a shaped type's element type (`ShapedType::getElementType`)
+    Elem(&'s Tp<'s>),
+    Unknown,
+    /// An integer of the width (any where `None`) and signedness (any where `None`)
+    Int(Option<u32>, Option<Sign>),
+    Index,
+    NoneType,
+    Token,
+    AnyFloat,
+    Float(FloatKind),
+    Complex,
+    Function,
+    Vector,
+    FixedVector,
+    ScalableVector,
+    AllScalable,
+    Tensor,
+    RankedTensor,
+    UnrankedTensor,
+    MemRef,
+    UnrankedMemRef,
+    BaseMemRef,
+    Shaped,
+    HasRank,
+    StaticShape,
+    Rank(Cmp, i64),
+    NumElements(Cmp, i64),
+    Shape(&'s [i64]),
+    /// Every dimension other than 0 (`v != 0`) or 1 (`v == 1`)
+    DimsNonZero,
+    DimsOne,
+    /// A dialect type of the name (`!spirv.ptr` is `spirv.ptr`)
+    Dialect(&'s str),
+    /// `!llvm.ptr<n>`
+    AddressSpace(u32),
+}
+
+impl Tp<'_> {
+    /// Whether `t` meets the constraint: `Some(false)` only where it surely does not
+    pub fn admits(&self, t: &Type<'_>) -> Option<bool> {
+        let shaped = match t {
+            Type::Shaped(s) => Some(&**s),
+            _ => None,
+        };
+        let is = |k: crate::ShapedKind| shaped.is_some_and(|s| s.kind == k);
+        let dims = shaped.and_then(|s| s.shape.as_deref());
+        // a dialect type may be shaped (`!spirv.arm.tensor` is a ShapedType): its shape unknown here
+        let dialect = matches!(t, Type::Extended(_));
+        if dialect && matches!(self, Tp::Shaped | Tp::HasRank | Tp::StaticShape | Tp::Rank(..) | Tp::NumElements(..) | Tp::Shape(_) | Tp::DimsNonZero | Tp::DimsOne) {
+            return None;
+        }
+        let static_dims = || dims.and_then(|d| d.iter().map(|x| if let crate::Dim::Static(n) | crate::Dim::Scalable(n) = x { Some(*n) } else { None }).collect::<Option<alloc::vec::Vec<i64>>>());
+        Some(match self {
+            Tp::And(xs) => {
+                let mut out = Some(true);
+                for x in *xs {
+                    match x.admits(t) {
+                        Some(false) => return Some(false),
+                        None => out = None,
+                        Some(true) => {}
+                    }
+                }
+                return out;
+            }
+            Tp::Or(xs) => {
+                let mut out = Some(false);
+                for x in *xs {
+                    match x.admits(t) {
+                        Some(true) => return Some(true),
+                        None => out = None,
+                        Some(false) => {}
+                    }
+                }
+                return out;
+            }
+            Tp::Not(x) => return x.admits(t).map(|b| !b),
+            Tp::Elem(x) => match shaped {
+                Some(s) => return x.admits(&s.elem),
+                None => return None,
+            },
+            Tp::Unknown => return None,
+            Tp::Int(w, s) => matches!(t, Type::Integer { width, signedness } if w.is_none_or(|w| w == *width) && s.is_none_or(|s| s.admits(*signedness))),
+            Tp::Index => *t == Type::Index,
+            Tp::NoneType => *t == Type::NoneType,
+            Tp::Token => *t == Type::Token,
+            Tp::AnyFloat => matches!(t, Type::Float(_)),
+            Tp::Float(k) => *t == Type::Float(*k),
+            Tp::Complex => matches!(t, Type::Complex(_)),
+            Tp::Function => matches!(t, Type::Function(_)),
+            Tp::Vector => is(crate::ShapedKind::Vector),
+            Tp::FixedVector => is(crate::ShapedKind::Vector) && dims.is_some_and(|d| !d.iter().any(|x| matches!(x, crate::Dim::Scalable(_)))),
+            Tp::ScalableVector => is(crate::ShapedKind::Vector) && dims.is_some_and(|d| d.iter().any(|x| matches!(x, crate::Dim::Scalable(_)))),
+            Tp::AllScalable => is(crate::ShapedKind::Vector) && dims.is_some_and(|d| d.iter().all(|x| matches!(x, crate::Dim::Scalable(_)))),
+            Tp::Tensor => is(crate::ShapedKind::Tensor),
+            Tp::RankedTensor => is(crate::ShapedKind::Tensor) && dims.is_some(),
+            Tp::UnrankedTensor => is(crate::ShapedKind::Tensor) && dims.is_none(),
+            Tp::MemRef => is(crate::ShapedKind::MemRef) && dims.is_some(),
+            Tp::UnrankedMemRef => is(crate::ShapedKind::MemRef) && dims.is_none(),
+            Tp::BaseMemRef => is(crate::ShapedKind::MemRef),
+            Tp::Shaped => shaped.is_some(),
+            Tp::HasRank => dims.is_some(),
+            Tp::StaticShape => static_dims().is_some(),
+            Tp::Rank(c, n) => match dims {
+                Some(d) => c.holds(d.len() as i64, *n),
+                None => return None,
+            },
+            Tp::NumElements(c, n) => match static_dims() {
+                Some(d) => c.holds(d.iter().product(), *n),
+                None => return None,
+            },
+            Tp::Shape(want) => match static_dims() {
+                Some(d) => d == *want,
+                None => return None,
+            },
+            Tp::DimsNonZero => match dims {
+                Some(d) => !d.iter().any(|x| matches!(x, crate::Dim::Static(0))),
+                None => return None,
+            },
+            Tp::DimsOne => match static_dims() {
+                Some(d) => d.iter().all(|x| *x == 1),
+                None => return None,
+            },
+            // `!ns.mnemonic<..>`, or `!ns<mnemonic ..>` where it is not printed in its pretty form
+            Tp::Dialect(name) => match t {
+                Type::Extended(e) if e.name == *name => true,
+                Type::Extended(e) => name.split_once('.').is_some_and(|(ns, mnemonic)| {
+                    e.name == ns && e.body.as_deref().and_then(|b| b.trim_start().strip_prefix('<')?.trim_start().strip_prefix(mnemonic)).is_some_and(|rest| rest.starts_with([' ', '<', '>']))
+                }),
+                _ => false,
+            },
+            Tp::AddressSpace(n) => match t {
+                Type::Extended(e) if e.name == "llvm.ptr" => {
+                    let space = e.body.as_deref().and_then(|b| b.trim().strip_prefix('<')?.strip_suffix('>')?.trim().parse::<u32>().ok()).unwrap_or(0);
+                    space == *n
+                }
+                _ => false,
+            },
+        })
     }
 }
 

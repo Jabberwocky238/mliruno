@@ -24,7 +24,7 @@ use super::*;
 /// `volatile_`, `nontemporal`, `invariant`, `invariant_group`, `ordering`,
 /// and `syncscope`:
 /// https://llvm.org/docs/LangRef.html#load-instruction
-#[mlir::op("ptr.load", format = "(`volatile` $volatile_^)? $ptr (`atomic` (`syncscope` `(` $syncscope^ `)`)? $ordering^)? oilist( `nontemporal` $nontemporal | `invariant` $invariant | `invariant_group` $invariantGroup | `alignment` `=` $alignment ) attr-dict `:` qualified(type($ptr)) `->` type($value)", results(value), effects(custom), ods("volatile_" = C::Unit, "nontemporal" = C::Unit, "invariant" = C::Unit, "invariantGroup" = C::Unit, "syncscope" = C::Str))]
+#[mlir::op("ptr.load", format = "(`volatile` $volatile_^)? $ptr (`atomic` (`syncscope` `(` $syncscope^ `)`)? $ordering^)? oilist( `nontemporal` $nontemporal | `invariant` $invariant | `invariant_group` $invariantGroup | `alignment` `=` $alignment ) attr-dict `:` qualified(type($ptr)) `->` type($value)", results(value), effects(custom), ods("volatile_" = C::Unit, "nontemporal" = C::Unit, "invariant" = C::Unit, "invariantGroup" = C::Unit, "syncscope" = C::Str), types("ptr" = Tp::Dialect("ptr.ptr"), "value" = Tp::Not(&Tp::Token)))]
 pub struct LoadOp<'a> {
     #[slot(ptr_ty)]
     pub ptr: ValueId,

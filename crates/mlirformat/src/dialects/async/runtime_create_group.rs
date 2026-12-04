@@ -5,7 +5,7 @@ use super::*;
 ///
 /// The `async.runtime.create_group` operation creates an async dialect group
 /// of the given size. Group created in the empty state.
-#[mlir::op("async.runtime.create_group", format = "$size `:` type($result) attr-dict", results(result), kinds(operands = [K::Index]))]
+#[mlir::op("async.runtime.create_group", format = "$size `:` type($result) attr-dict", results(result), kinds(operands = [K::Index]), types("size" = Tp::Index, "result" = Tp::Dialect("async.group")))]
 pub struct RuntimeCreateGroupOp<'a> {
     #[slot(size_ty)]
     pub size: ValueId,

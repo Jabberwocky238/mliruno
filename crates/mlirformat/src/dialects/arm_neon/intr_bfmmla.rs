@@ -14,7 +14,7 @@ use super::*;
 ///
 /// Source:
 /// https://developer.arm.com/architectures/instruction-sets/intrinsics/vbfmmlaq_f32
-#[mlir::op("arm_neon.intr.bfmmla", format = "$acc `,` $src1 `,` $src2 attr-dict `:` type($src1) `to` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector, K::Vector, K::Vector], results = [K::Vector]))]
+#[mlir::op("arm_neon.intr.bfmmla", format = "$acc `,` $src1 `,` $src2 attr-dict `:` type($src1) `to` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector, K::Vector, K::Vector], results = [K::Vector]), types("acc" = Tp::And(&[Tp::Shape(&[4]), Tp::FixedVector, Tp::Elem(&Tp::Float(FloatKind::F32))]), "src1" = Tp::And(&[Tp::Shape(&[8]), Tp::FixedVector, Tp::Elem(&Tp::Float(FloatKind::BF16))]), "src2" = Tp::And(&[Tp::Shape(&[8]), Tp::FixedVector, Tp::Elem(&Tp::Float(FloatKind::BF16))]), "res" = Tp::And(&[Tp::Shape(&[4]), Tp::FixedVector, Tp::Elem(&Tp::Float(FloatKind::F32))])))]
 pub struct BfmmlaOp<'a> {
     #[slot(res)]
     pub acc: ValueId,

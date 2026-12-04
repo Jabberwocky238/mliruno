@@ -20,7 +20,7 @@ use super::*;
 /// ```mlir
 /// %0 = spirv.GroupNonUniformBallot <Subgroup> %predicate : vector<4xi32>
 /// ```
-#[mlir::op("spirv.GroupNonUniformBallot", format = "$execution_scope $predicate attr-dict `:` type($result)", results(result), ods("execution_scope" = C::DialectCases("spirv.scope", Pick::OneOf(&["Workgroup", "Subgroup"]))), kinds(operands = [K::Bool], results = [K::Vector]))]
+#[mlir::op("spirv.GroupNonUniformBallot", format = "$execution_scope $predicate attr-dict `:` type($result)", results(result), ods("execution_scope" = C::DialectCases("spirv.scope", Pick::OneOf(&["Workgroup", "Subgroup"]))), kinds(operands = [K::Bool], results = [K::Vector]), types("predicate" = Tp::Int(Some(1), Some(Sign::Signless)), "result" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Or(&[Tp::Int(Some(8), Some(Sign::Signless)), Tp::Int(Some(8), Some(Sign::Unsigned)), Tp::Int(Some(16), Some(Sign::Signless)), Tp::Int(Some(16), Some(Sign::Unsigned)), Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(32), Some(Sign::Unsigned)), Tp::Int(Some(64), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Unsigned))])), Tp::NumElements(Cmp::Eq, 4)])))]
 pub struct GroupNonUniformBallotOp<'a> {
     #[slot(predicate_ty)]
     pub predicate: ValueId,

@@ -13,7 +13,7 @@ use super::*;
 /// still aliases the same underlying storage as `T`; in that case passes that
 /// consume this operation must treat the handle type and the result type as
 /// describing the same storage layout.
-#[mlir::op("acc.private_local", format = "$privatized attr-dict `:` functional-type($privatized, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("acc.private_local", format = "$privatized attr-dict `:` functional-type($privatized, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("privatized" = Tp::Dialect("acc.private_type"), "output" = Tp::Not(&Tp::Token)))]
 pub struct PrivateLocalOp<'a> {
     #[slot(privatized_ty)]
     pub privatized: ValueId,

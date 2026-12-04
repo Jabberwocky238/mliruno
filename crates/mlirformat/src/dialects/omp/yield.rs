@@ -6,7 +6,7 @@ use super::*;
 /// "omp.yield" yields SSA values from the OpenMP dialect op region and
 /// terminates the region. The semantics of how the values are yielded is
 /// defined by the parent operation.
-#[mlir::op("omp.yield", format = "( `(` $results^ `:` type($results) `)` )? attr-dict", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasParent = [AtomicUpdateOp, AtomicCompareOp, DeclareReductionOp, LoopNestOp, PrivateClauseOp, IteratorOp], IsTerminator, ReturnLike), effects())]
+#[mlir::op("omp.yield", format = "( `(` $results^ `:` type($results) `)` )? attr-dict", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasParent = [AtomicUpdateOp, AtomicCompareOp, DeclareReductionOp, LoopNestOp, PrivateClauseOp, IteratorOp], IsTerminator, ReturnLike), effects(), types("results" = Tp::Not(&Tp::Token)))]
 pub struct YieldOp<'a> {
     #[slot(results_ty)]
     pub results: Vec<ValueId>,

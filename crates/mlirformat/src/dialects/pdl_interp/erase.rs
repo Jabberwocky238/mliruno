@@ -12,7 +12,7 @@ use super::*;
 /// ```mlir
 /// pdl_interp.erase %root
 /// ```
-#[mlir::op("pdl_interp.erase", format = "$inputOp attr-dict")]
+#[mlir::op("pdl_interp.erase", format = "$inputOp attr-dict", types("inputOp" = Tp::Dialect("pdl.operation")))]
 pub struct EraseOp<'a> {
     #[slot(input_op_ty, name = "inputOp")]
     pub input_op: ValueId,

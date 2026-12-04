@@ -15,7 +15,7 @@ use super::*;
 /// %1 = ... : !async.value<f32>
 /// %2 = async.await %1 : !async.value<f32>
 /// ```
-#[mlir::op("async.await", format = "$operand `:` custom<AwaitResultType>( type($operand), type($result) ) attr-dict", results(result))]
+#[mlir::op("async.await", format = "$operand `:` custom<AwaitResultType>( type($operand), type($result) ) attr-dict", results(result), types("operand" = Tp::Or(&[Tp::Dialect("async.value"), Tp::Dialect("async.token")]), "result" = Tp::Not(&Tp::Token)))]
 pub struct AwaitOp<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,

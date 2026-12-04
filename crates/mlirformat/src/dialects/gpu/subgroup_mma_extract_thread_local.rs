@@ -26,7 +26,7 @@ use super::*;
 /// %c0 = arith.constant 0 : index
 /// %val = gpu.subgroup_mma_extract_thread_local %m[%c0] : !gpu.mma_matrix<16x16xf32, "AOp"> -> f32
 /// ```
-#[mlir::op("gpu.subgroup_mma_extract_thread_local", format = "$matrix`[`$indices`]` attr-dict `:` type($matrix) `->` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("gpu.subgroup_mma_extract_thread_local", format = "$matrix`[`$indices`]` attr-dict `:` type($matrix) `->` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("indices" = Tp::Index, "res" = Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::AnyFloat])))]
 pub struct SubgroupMmaExtractThreadLocalOp<'a> {
     #[slot(matrix_ty)]
     pub matrix: ValueId,

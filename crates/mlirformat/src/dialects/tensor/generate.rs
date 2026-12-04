@@ -21,7 +21,7 @@ use super::*;
 ///     yield %elem : f32
 ///   } : tensor<?x3x?f32>
 /// ```
-#[mlir::op("tensor.generate", asm_name = "generated", format = "$dynamicExtents $body attr-dict `:` type($result)", results(result), traits(HasRecursiveMemoryEffects, SingleBlock, SingleBlockImplicitTerminator = YieldOp), kinds(results = [K::Tensor]))]
+#[mlir::op("tensor.generate", asm_name = "generated", format = "$dynamicExtents $body attr-dict `:` type($result)", results(result), traits(HasRecursiveMemoryEffects, SingleBlock, SingleBlockImplicitTerminator = YieldOp), kinds(results = [K::Tensor]), types("dynamicExtents" = Tp::Index, "result" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))])))]
 pub struct GenerateOp<'a> {
     #[slot(dynamic_extents_ty, name = "dynamicExtents")]
     pub dynamic_extents: Vec<ValueId>,

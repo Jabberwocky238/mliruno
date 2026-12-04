@@ -13,7 +13,7 @@ use super::*;
 /// %0 = acc.create varPtr(%a : !llvm.ptr) -> !llvm.ptr
 /// acc.declare_enter dataOperands(%0 : !llvm.ptr)
 /// ```
-#[mlir::op("acc.declare_enter", format = "oilist( `dataOperands` `(` $dataClauseOperands `:` type($dataClauseOperands) `)` ) attr-dict-with-keyword", results(token), effects(write(op, resource = "ConstructResource"), read(op, resource = "CurrentDeviceIdResource")))]
+#[mlir::op("acc.declare_enter", format = "oilist( `dataOperands` `(` $dataClauseOperands `:` type($dataClauseOperands) `)` ) attr-dict-with-keyword", results(token), effects(write(op, resource = "ConstructResource"), read(op, resource = "CurrentDeviceIdResource")), types("token" = Tp::Dialect("acc.declare_token")))]
 pub struct DeclareEnterOp<'a> {
     #[slot(data_clause_operands_ty, name = "dataClauseOperands")]
     pub data_clause_operands: Vec<ValueId>,

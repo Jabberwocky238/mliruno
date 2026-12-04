@@ -17,7 +17,7 @@ use super::*;
 /// so it affects all the resources. This is conservatively
 /// correct. More precise modelling of the memory effects
 /// seems to be impossible without the whole program analysis.
-#[mlir::op("acc.wait", format = "( `(` $waitOperands^ `:` type($waitOperands) `)` )? oilist( `async` `` custom<OperandWithKeywordOnly>($asyncOperand, type($asyncOperand), $async) | `wait_devnum` `(` $waitDevnum `:` type($waitDevnum) `)` | `if` `(` $ifCond `)` ) attr-dict-with-keyword", traits(AttrSizedOperandSegments), ods("async" = C::Unit))]
+#[mlir::op("acc.wait", format = "( `(` $waitOperands^ `:` type($waitOperands) `)` )? oilist( `async` `` custom<OperandWithKeywordOnly>($asyncOperand, type($asyncOperand), $async) | `wait_devnum` `(` $waitDevnum `:` type($waitDevnum) `)` | `if` `(` $ifCond `)` ) attr-dict-with-keyword", traits(AttrSizedOperandSegments), ods("async" = C::Unit), types("waitOperands" = Tp::Or(&[Tp::Int(None, None), Tp::Index]), "asyncOperand" = Tp::Or(&[Tp::Int(None, None), Tp::Index]), "waitDevnum" = Tp::Or(&[Tp::Int(None, None), Tp::Index]), "ifCond" = Tp::Int(Some(1), Some(Sign::Signless))))]
 pub struct WaitOp<'a> {
     #[slot(wait_operands_ty, name = "waitOperands")]
     pub wait_operands: Vec<ValueId>,

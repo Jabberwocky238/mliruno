@@ -19,7 +19,7 @@ use super::*;
 ///   corresponds to the thread's lane id.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#parallel-synchronization-and-communication-instructions-vote-sync)
-#[mlir::op("nvvm.vote.sync", format = "$kind $mask `,` $pred attr-dict `->` type($res)", results(res), ods("kind" = C::DialectCases("nvvm.vote_sync_kind", Pick::OneOf(&["any", "all", "ballot", "uni"]))), kinds(operands = [K::Integer, K::Integer]))]
+#[mlir::op("nvvm.vote.sync", format = "$kind $mask `,` $pred attr-dict `->` type($res)", results(res), ods("kind" = C::DialectCases("nvvm.vote_sync_kind", Pick::OneOf(&["any", "all", "ballot", "uni"]))), kinds(operands = [K::Integer, K::Integer]), types("mask" = Tp::Int(Some(32), Some(Sign::Signless)), "pred" = Tp::Int(Some(1), Some(Sign::Signless)), "res" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(1), Some(Sign::Signless))])))]
 pub struct VoteSyncOp<'a> {
     #[slot(mask_ty)]
     pub mask: ValueId,
