@@ -15,7 +15,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use super::super::fold;
-use super::{Act, Combiner};
+use super::{int_of, Act, Combiner};
 use crate::codegen::{Layout, Shape};
 use crate::ir::{
     BinOp, CastOp, ConstExpr, ConstKind, Constant, Flags, GepFlags, Inst, InstId, Module, Op, Type,
@@ -428,6 +428,51 @@ impl Combiner<'_> {
             };
             self.changed = true;
         }
+        // an exact division or shift as the index: the element's size folded into it, an i8
+        // step (gep T* X, V / sizeof(T) -> gep i8* X, V)
+        if idx.len() == 1
+            && self.f.value_type(&idx[0]) == ity
+            && let Ok(size) = self.layout.size(&elem)
+            && size > 1
+            && let Some((op, fl, d)) = self.bin_of(&idx[0])
+            && fl.int.exact
+            && let Some((_, c)) = int_of(&self.arg(d, 1))
+        {
+            let v = self.arg(d, 0);
+            let tz = u128::from(size.trailing_zeros());
+            let pow2 = size.is_power_of_two();
+            let size = u128::from(size);
+            let whole = match op {
+                BinOp::LShr | BinOp::AShr => pow2 && c == tz,
+                BinOp::UDiv | BinOp::SDiv => c == size,
+                _ => false,
+            };
+            let step = |a: Value| {
+                Act::New(Box::new(Inst { op: Op::Gep { elem: Type::Int(8), flags }, ty: ty.clone(), args: vec![ptr.clone(), a], name: None }))
+            };
+            if whole {
+                return step(v);
+            }
+            let new_c = match op {
+                BinOp::LShr | BinOp::AShr if pow2 && c >= tz => Some(c - tz),
+                BinOp::UDiv if c % size == 0 => Some(c / size),
+                BinOp::SDiv => {
+                    let sc = crate::ir::sign_extend(c, w);
+                    let q = sc / size as i128;
+                    (sc % size as i128 == 0 && q != -1).then_some(q as u128)
+                }
+                _ => None,
+            };
+            if let Some(nc) = new_c
+                && self.users[d.0 as usize].len() == 1
+            {
+                let mut ef = Flags::default();
+                ef.int.exact = true;
+                self.at = i;
+                let n = self.build(Op::Bin(op, ef), ity.clone(), vec![v, Value::Const(Constant::int(w, nc))], "");
+                return step(n);
+            }
+        }
         // nusw and non-negative indices: nuw
         if nusw(flags) && !flags.nuw && idx.iter().all(|a| self.known(a).sign_bit_zero()) {
             self.f.inst_mut(i).op = Op::Gep {
@@ -481,5 +526,15 @@ impl Combiner<'_> {
             }
         }
         Act::Nothing
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::check;
+
+    #[test]
+    fn exact_index_and_negated_power_of_two_mul() {
+        check("instcombine", include_str!("../../../tests/opt/instcombine/gepindex.ll"), include_str!("../../../tests/opt/instcombine/gepindex.expected.ll"));
     }
 }

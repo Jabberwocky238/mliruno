@@ -1086,6 +1086,21 @@ impl<'f> Combiner<'f> {
                 if let Some(a) = self.add_of_exts(i, w) {
                     return a;
                 }
+                // (A * -2^C) + B -> B - (A << C)
+                for (m, b) in [(&x, &y), (&y, &x)] {
+                    if let Some((BinOp::Mul, _, d)) = self.bin_of(m)
+                        && self.users[d.0 as usize].len() == 1
+                        && let Some((_, c)) = int_of(&self.arg(d, 1))
+                        && let n = c.wrapping_neg() & ones(w)
+                        && n.is_power_of_two()
+                    {
+                        self.at = i;
+                        let a = self.arg(d, 0);
+                        let k = konst(u128::from(n.trailing_zeros()));
+                        let shl = self.build(Op::Bin(BinOp::Shl, Flags::default()), Type::Int(w), vec![a, k], "");
+                        return new(BinOp::Sub, Flags::default(), b.clone(), shl);
+                    }
+                }
                 let (l, r) = (self.known(&x), self.known(&y));
                 // A + B -> A | B when they have no bit set in common
                 if (l.zero | r.zero) == ones(w) {
