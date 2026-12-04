@@ -40,8 +40,8 @@ pub struct AddressOfOp<'a> {
 }
 
 /// MLIR's `spirv::AddressOfOp::getAsmResultNames`: `%<variable>_addr`
-fn names(op: &Operation<'_>) -> AsmNamed {
-    vec![Some(format!("{}_addr", crate::prop(op, "variable").and_then(crate::asm_leaf).unwrap_or_default()))]
+fn names<'a, O: crate::Registry<'a>>(op: &AddressOfOp<'a>, ssa: &mlircontext::SSA<'a, O>, id: mlircontext::OpId) -> AsmNamed {
+    vec![Some(format!("{}_addr", crate::Op::prop(op, "variable").as_ref().and_then(crate::asm_leaf).unwrap_or_default()))]
 }
 
 #[cfg(test)]

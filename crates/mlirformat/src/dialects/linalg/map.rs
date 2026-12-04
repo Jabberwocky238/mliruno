@@ -101,8 +101,8 @@ impl<'a> Parse<'a> for Map<'a> {
 }
 
 /// MLIR's `MapOp::getAsmBlockArgumentNames`: `%in` for the inputs' arguments, `%init` for the init's
-fn arg_names(op: &Operation<'_>, _region: usize, args: usize) -> AsmNamed {
-    let ins = op.operands.len().saturating_sub(1);
+fn arg_names<'a, O: crate::Registry<'a>>(op: &Map<'a>, ssa: &mlircontext::SSA<'a, O>, id: mlircontext::OpId, region: usize, args: usize) -> AsmNamed {
+    let ins = Map::inputs(ssa, id).len();
     (0..args).map(|i| Some(String::from(if i < ins { "in" } else { "init" }))).collect()
 }
 

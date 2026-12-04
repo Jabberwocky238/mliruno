@@ -159,8 +159,8 @@ impl<'a> Parse<'a> for Generic<'a> {
 
 /// MLIR's `GenericOp::getAsmBlockArgumentNames`: `%in` for the arguments of the inputs, `%out` for
 /// those of the outputs
-fn arg_names(op: &Operation<'_>, _region: usize, args: usize) -> AsmNamed {
-    let ins = crate::operand_segments(op).and_then(|s| s.first().copied()).unwrap_or(0);
+fn arg_names<'a, O: crate::Registry<'a>>(op: &Generic<'a>, ssa: &mlircontext::SSA<'a, O>, id: mlircontext::OpId, region: usize, args: usize) -> AsmNamed {
+    let ins = Generic::inputs(ssa, id).len();
     (0..args).map(|i| Some(String::from(if i < ins { "in" } else { "out" }))).collect()
 }
 

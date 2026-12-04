@@ -10,8 +10,9 @@ pub(super) const HEAD: [&str; 2] = ["sym_name", "gpu.kernel"];
 
 /// MLIR's `GPU_IndexOp::getAsmResultNames`: the op's name without `gpu.`, `_`, its dimension
 /// (`%thread_id_x`)
-pub(super) fn index_names(op: &Operation<'_>) -> AsmNamed {
-    let dim = crate::prop(op, "dimension").map(|a| format!("{a}")).unwrap_or_default();
+/// `%block_dim_x` and the like: the op's name without `gpu.`, and its dimension
+pub(super) fn index_names(name: &str, dimension: Option<&Attribute<'_>>) -> AsmNamed {
+    let dim = dimension.map(|a| format!("{a}")).unwrap_or_default();
     let dim = dim.trim_end_matches('>').rsplit([' ', '<']).next().unwrap_or("");
-    vec![Some(format!("{}_{dim}", op.name.strip_prefix("gpu.").unwrap_or(&op.name)))]
+    vec![Some(format!("{}_{dim}", name.strip_prefix("gpu.").unwrap_or(name)))]
 }

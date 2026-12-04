@@ -26,8 +26,8 @@ pub struct ConstantOp<'a> {
 }
 
 /// MLIR's `index::ConstantOp::getAsmResultNames`: `%idx<value>`
-fn names(op: &Operation<'_>) -> AsmNamed {
-    vec![Some(format!("idx{}", crate::prop(op, "value").and_then(|v| crate::asm_int(v, 64)).unwrap_or_default()))]
+fn names<'a, O: crate::Registry<'a>>(op: &ConstantOp<'a>, ssa: &mlircontext::SSA<'a, O>, id: mlircontext::OpId) -> AsmNamed {
+    vec![Some(format!("idx{}", crate::Op::prop(op, "value").as_ref().and_then(|v| crate::asm_int(v, 64)).unwrap_or_default()))]
 }
 
 #[cfg(test)]

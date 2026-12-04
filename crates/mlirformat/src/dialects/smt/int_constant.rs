@@ -76,8 +76,8 @@ impl<'a> Parse<'a> for IntConstantOp<'a> {
 }
 
 /// MLIR's `smt::IntConstantOp::getAsmResultNames`: `%c<value>`, the value signed as it prints
-fn names(op: &Operation<'_>) -> AsmNamed {
-    let v = match crate::prop(op, "value") {
+fn names<'a, O: crate::Registry<'a>>(op: &IntConstantOp<'a>, ssa: &mlircontext::SSA<'a, O>, id: mlircontext::OpId) -> AsmNamed {
+    let v = match crate::Op::prop(op, "value").as_ref() {
         Some(Attribute::Int { lit, ty: Some(Type::Integer { width, .. }) }) if *width > 0 && !lit.starts_with('-') => match text_limbs(lit.trim(), *width) {
             Some(mut limbs) if top_bit(&limbs, *width) => {
                 negate(&mut limbs, *width);

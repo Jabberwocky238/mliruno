@@ -100,8 +100,8 @@ pub struct ForeachMatchOp<'a> {
 }
 
 /// MLIR's `ForeachMatchOp::getAsmResultNames`: `%updated_root`, then each forwarded output `%yielded`
-fn names(op: &Operation<'_>) -> AsmNamed {
-    (0..op.results.len()).map(|k| Some(String::from(if k == 0 { "updated_root" } else { "yielded" }))).collect()
+fn names<'a, O: crate::Registry<'a>>(op: &ForeachMatchOp<'a>, ssa: &mlircontext::SSA<'a, O>, id: mlircontext::OpId) -> AsmNamed {
+    (0..ssa.results(id).len()).map(|k| Some(String::from(if k == 0 { "updated_root" } else { "yielded" }))).collect()
 }
 
 #[cfg(test)]

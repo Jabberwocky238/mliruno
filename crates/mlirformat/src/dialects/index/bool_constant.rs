@@ -28,8 +28,8 @@ pub struct BoolConstantOp<'a> {
 }
 
 /// MLIR's `index::BoolConstantOp::getAsmResultNames`: `%true` / `%false`
-fn names(op: &Operation<'_>) -> AsmNamed {
-    vec![Some(String::from(if matches!(crate::prop(op, "value"), Some(Attribute::Bool(true))) { "true" } else { "false" }))]
+fn names<'a, O: crate::Registry<'a>>(op: &BoolConstantOp<'a>, ssa: &mlircontext::SSA<'a, O>, id: mlircontext::OpId) -> AsmNamed {
+    vec![Some(String::from(if matches!(crate::Op::prop(op, "value").as_ref(), Some(Attribute::Bool(true))) { "true" } else { "false" }))]
 }
 
 #[cfg(test)]

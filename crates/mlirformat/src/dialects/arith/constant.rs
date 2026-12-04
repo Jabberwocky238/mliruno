@@ -32,9 +32,9 @@ pub struct Constant<'a> {
 
 /// MLIR's `arith::ConstantOp::getAsmResultNames`: `%true` / `%false` for an `i1`, `%c<value>` for
 /// another integer (`_<type>` after it for an integer type, none for `index`), `%cst` for the rest
-fn names(op: &Operation<'_>) -> AsmNamed {
-    let ty = op.ty.results.first();
-    let name = match (prop(op, "value"), ty) {
+fn names<'a, O: crate::Registry<'a>>(op: &Constant<'a>, ssa: &mlircontext::SSA<'a, O>, id: mlircontext::OpId) -> AsmNamed {
+    let ty = ssa.results(id).first().map(|v| ssa.value_type(*v));
+    let name = match (crate::Op::prop(op, "value").as_ref(), ty) {
         (Some(Attribute::Bool(b)), _) => String::from(if *b { "true" } else { "false" }),
         (Some(a @ Attribute::Int { .. }), Some(Type::Integer { width: 1, .. })) => String::from(if asm_int(a, 1).is_some_and(|v| v != "0") { "true" } else { "false" }),
         (Some(a @ Attribute::Int { .. }), Some(t @ Type::Integer { width, .. })) => format!("c{}_{t}", asm_int(a, *width).unwrap_or_default()),

@@ -244,10 +244,10 @@ impl<'a> Parse<'a> for ConstantOp<'a> {
 
 /// MLIR's `spirv::ConstantOp::getAsmResultNames`: `%true` / `%false` for an i1, else `%cst`, an
 /// integer's value, `_<type>` for an integer or a float, `_vec_<n>x<element>` for a vector
-fn names(op: &Operation<'_>) -> AsmNamed {
-    let ty = op.ty.results.first();
+fn names<'a, O: crate::Registry<'a>>(op: &ConstantOp<'a>, ssa: &mlircontext::SSA<'a, O>, id: mlircontext::OpId) -> AsmNamed {
+    let ty = ssa.results(id).first().map(|v| ssa.value_type(*v));
     let mut name = String::from("cst");
-    if let (Some(a @ (crate::Attribute::Int { .. } | crate::Attribute::Bool(_))), Some(crate::Type::Integer { signedness, width })) = (prop(op, "value"), ty) {
+    if let (Some(a @ (crate::Attribute::Int { .. } | crate::Attribute::Bool(_))), Some(crate::Type::Integer { signedness, width })) = (crate::Op::prop(op, "value").as_ref(), ty) {
         let v = match a {
             crate::Attribute::Bool(b) => i128::from(*b),
             _ => asm_int(a, *width).and_then(|s| s.parse::<i128>().ok()).unwrap_or_default(),

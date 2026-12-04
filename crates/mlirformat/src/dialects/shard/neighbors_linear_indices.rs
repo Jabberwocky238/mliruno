@@ -68,7 +68,7 @@ pub struct NeighborsLinearIndicesOp<'a> {
 }
 
 /// MLIR's `NeighborsLinearIndicesOp::getAsmResultNames`
-fn names(_: &Operation<'_>) -> AsmNamed {
+fn names<'a, O: crate::Registry<'a>>(op: &NeighborsLinearIndicesOp<'a>, ssa: &mlircontext::SSA<'a, O>, id: mlircontext::OpId) -> AsmNamed {
     vec![Some(String::from("down_linear_idx")), Some(String::from("up_linear_idx"))]
 }
 

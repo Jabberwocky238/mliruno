@@ -98,9 +98,9 @@ pub struct ExtractStridedMetadataOp<'a> {
 
 /// MLIR's `ExtractStridedMetadataOp::getAsmResultNames`: `%base_buffer`, `%offset`, then the sizes
 /// and the strides as two packs (`%sizes:2`, `%strides:2`)
-fn names(op: &Operation<'_>) -> AsmNamed {
-    let rank = op.results.len().saturating_sub(2) / 2;
-    let mut out: AsmNamed = vec![None; op.results.len()];
+fn names<'a, O: crate::Registry<'a>>(op: &ExtractStridedMetadataOp<'a>, ssa: &mlircontext::SSA<'a, O>, id: mlircontext::OpId) -> AsmNamed {
+    let rank = ssa.results(id).len().saturating_sub(2) / 2;
+    let mut out: AsmNamed = vec![None; ssa.results(id).len()];
     let mut set = |k: usize, n: &str| {
         if let Some(slot) = out.get_mut(k) {
             *slot = Some(String::from(n));

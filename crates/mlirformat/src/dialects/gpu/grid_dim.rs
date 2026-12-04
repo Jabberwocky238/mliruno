@@ -26,7 +26,7 @@ use super::*;
 /// There is an implicit upper bound of `kMaxDim` (currently uint32_t::max).
 #[mlir::op(
     "gpu.grid_dim",
-    asm_names = index_names,
+    asm_names = names,
     format = "$dimension (`upper_bound` $upper_bound^)? attr-dict",
     results(result),
     traits(
@@ -54,6 +54,10 @@ pub struct GridDimOp<'a> {
     pub upper_bound: Option<Attribute<'a>>,
     #[dtype(is = index)]
     pub result: Type<'a>,
+}
+
+fn names<'a, O: crate::Registry<'a>>(op: &GridDimOp<'a>, ssa: &mlircontext::SSA<'a, O>, id: mlircontext::OpId) -> AsmNamed {
+    index_names(ssa.name(id), crate::Op::prop(op, "dimension").as_ref())
 }
 
 #[cfg(test)]

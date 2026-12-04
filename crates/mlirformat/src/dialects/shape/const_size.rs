@@ -35,8 +35,8 @@ pub struct ConstSizeOp<'a> {
 }
 
 /// MLIR's `shape::ConstSizeOp::getAsmResultNames`: `%c<value>`
-fn names(op: &Operation<'_>) -> AsmNamed {
-    vec![Some(format!("c{}", crate::prop(op, "value").and_then(|v| crate::asm_int(v, 64)).unwrap_or_default()))]
+fn names<'a, O: crate::Registry<'a>>(op: &ConstSizeOp<'a>, ssa: &mlircontext::SSA<'a, O>, id: mlircontext::OpId) -> AsmNamed {
+    vec![Some(format!("c{}", crate::Op::prop(op, "value").as_ref().and_then(|v| crate::asm_int(v, 64)).unwrap_or_default()))]
 }
 
 #[cfg(test)]

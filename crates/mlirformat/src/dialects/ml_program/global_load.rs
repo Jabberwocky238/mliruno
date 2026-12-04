@@ -39,8 +39,8 @@ pub struct GlobalLoadOp<'a> {
 }
 
 /// MLIR's `getAsmResultNames` of the global loads: the leaf of the global's name
-fn names(op: &Operation<'_>) -> AsmNamed {
-    vec![Some(crate::prop(op, "global").and_then(crate::asm_leaf).unwrap_or_default())]
+fn names<'a, O: crate::Registry<'a>>(op: &GlobalLoadOp<'a>, ssa: &mlircontext::SSA<'a, O>, id: mlircontext::OpId) -> AsmNamed {
+    vec![Some(crate::Op::prop(op, "global").as_ref().and_then(crate::asm_leaf).unwrap_or_default())]
 }
 
 #[cfg(test)]

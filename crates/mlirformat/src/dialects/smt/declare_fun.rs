@@ -54,8 +54,8 @@ pub struct DeclareFunOp<'a> {
 }
 
 /// MLIR's `smt::DeclareFunOp::getAsmResultNames`: its name prefix, a number without one
-fn names(op: &Operation<'_>) -> AsmNamed {
-    let prefix = match crate::prop(op, "namePrefix") {
+fn names<'a, O: crate::Registry<'a>>(op: &DeclareFunOp<'a>, ssa: &mlircontext::SSA<'a, O>, id: mlircontext::OpId) -> AsmNamed {
+    let prefix = match crate::Op::prop(op, "namePrefix").as_ref() {
         Some(Attribute::Str { lit, .. }) => String::from(&**lit),
         _ => String::new(),
     };

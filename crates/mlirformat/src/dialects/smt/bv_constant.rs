@@ -35,9 +35,9 @@ pub struct BVConstantOp<'a> {
 
 /// MLIR's `smt::BVConstantOp::getAsmResultNames`: `%c<value>_bv<width>` (the value as an `APInt`
 /// prints, signed)
-fn names(op: &Operation<'_>) -> AsmNamed {
+fn names<'a, O: crate::Registry<'a>>(op: &BVConstantOp<'a>, ssa: &mlircontext::SSA<'a, O>, id: mlircontext::OpId) -> AsmNamed {
     // `#smt.bv<5> : !smt.bv<32>`
-    let text = crate::prop(op, "value").map(|a| format!("{a}")).unwrap_or_default();
+    let text = crate::Op::prop(op, "value").as_ref().map(|a| format!("{a}")).unwrap_or_default();
     let value = text.split_once("bv<").and_then(|(_, r)| r.split_once('>')).map(|(v, _)| v.trim());
     let width = text.rsplit_once("bv<").and_then(|(_, r)| r.split_once('>')).and_then(|(w, _)| w.trim().parse::<u32>().ok());
     let name = match (value, width) {
