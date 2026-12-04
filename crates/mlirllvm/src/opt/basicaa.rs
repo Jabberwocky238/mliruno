@@ -190,6 +190,23 @@ fn linear(f: &Function, val: Casted, depth: u32) -> Linear {
     }
 }
 
+/// LLVM's `isIntrinsicReturningPointerAliasingArgumentWithoutCapturing`, the generic
+/// intrinsics of it: an `llvm.threadlocal.address` but in a coroutine to split, the invariant
+/// group's.
+fn returns_argument(f: &Function, inst: &crate::ir::Inst) -> bool {
+    let Some(Value::Const(crate::ir::Constant {
+        kind: ConstKind::Global(n),
+        ..
+    })) = inst.args.first()
+    else {
+        return false;
+    };
+    if n.starts_with("llvm.threadlocal.address.") {
+        return !f.suffix.iter().any(|a| a == "presplitcoroutine");
+    }
+    n.starts_with("llvm.launder.invariant.group.") || n.starts_with("llvm.strip.invariant.group.")
+}
+
 fn decompose(f: &Function, layout: &Layout, p: &Value) -> Decomposed {
     let mut d = Decomposed {
         base: p.clone(),
@@ -202,6 +219,8 @@ fn decompose(f: &Function, layout: &Layout, p: &Value) -> Decomposed {
         match &inst.op {
             Op::Cast(CastOp::BitCast, _) => d.base = inst.args[0].clone(),
             Op::Phi { .. } if inst.args.len() == 1 => d.base = inst.args[0].clone(),
+            // an intrinsic returning its argument (`getArgumentAliasingToReturnedPointer`)
+            Op::Call(_) if returns_argument(f, inst) => d.base = inst.args[1].clone(),
             Op::Gep { elem, flags } => {
                 if !gep(
                     f,

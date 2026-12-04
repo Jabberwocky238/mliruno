@@ -10,8 +10,11 @@
 //!
 //! Not (yet): PRE (scalar or of loads: a partially available value stays), branches on a
 //! constant (their dead blocks), loads of another type than what was stored (coercion), calls
-//! (each its own value; any call but a pure intrinsic may write), `llvm.assume`, MemorySSA,
+//! (each its own value; any call but a pure intrinsic may write, but an `alloca` it cannot see:
+//! [`capture`]), `llvm.assume`, MemorySSA,
 //! translating an address through phis.
+
+mod capture;
 
 use alloc::collections::BTreeMap;
 use alloc::vec;
@@ -26,7 +29,7 @@ use super::simplifycfg::{Preds, merge_into_predecessor, phis};
 use super::uses::Uses;
 use super::{Context, FunctionPass};
 use crate::codegen::Layout;
-use crate::ir::{BinOp, BlockId, CastOp, ConstKind, Constant, FastMath, Function, IPred, InstId, Op, Ordering, Type, Value};
+use crate::ir::{BinOp, BlockId, CastOp, ConstKind, Constant, FastMath, Function, IPred, InstId, Module, Op, Ordering, Type, Value};
 
 pub struct Gvn;
 
@@ -36,7 +39,7 @@ impl FunctionPass for Gvn {
     }
 
     fn run(&self, f: &mut Function, cx: &Context<'_>) -> bool {
-        run(f, &cx.layout)
+        run(f, cx.module, &cx.layout)
     }
 }
 
@@ -45,7 +48,7 @@ const SCAN_LIMIT: usize = 100;
 /// How many blocks a load may depend on (GVN's `MaxNumDeps`).
 const MAX_DEPS: usize = 100;
 
-pub fn run(f: &mut Function, layout: &Layout) -> bool {
+fn run(f: &mut Function, module: &Module, layout: &Layout) -> bool {
     let mut changed = false;
     // LLVM's `MergeBlockIntoPredecessor` of each block, in order
     let mut preds = Preds::default();
@@ -60,17 +63,17 @@ pub fn run(f: &mut Function, layout: &Layout) -> bool {
             changed = true;
         }
     }
-    while iterate(f, layout) {
+    while iterate(f, module, layout) {
         changed = true;
     }
     changed
 }
 
 /// One walk over the function (LLVM's `iterateOnFunction`): whether it changed anything.
-fn iterate(f: &mut Function, layout: &Layout) -> bool {
+fn iterate(f: &mut Function, module: &Module, layout: &Layout) -> bool {
     let Some(entry) = f.entry() else { return false };
     let dt = DomTree::of(f);
-    let mut g = State { layout, dt: &dt, entry, uses: Uses::of(f), vn: Numbers { next: 1, values: BTreeMap::new(), exprs: BTreeMap::new(), list: Vec::new() }, leaders: BTreeMap::new() };
+    let mut g = State { layout, captures: capture::Captures { module, dt: &dt }, dt: &dt, entry, uses: Uses::of(f), vn: Numbers { next: 1, values: BTreeMap::new(), exprs: BTreeMap::new(), list: Vec::new() }, leaders: BTreeMap::new() };
     let mut changed = false;
     for &b in dt.rpo() {
         changed |= g.block(f, b);
@@ -133,6 +136,7 @@ impl Numbers {
 
 struct State<'a> {
     layout: &'a Layout,
+    captures: capture::Captures<'a>,
     dt: &'a DomTree,
     entry: BlockId,
     uses: Uses,
@@ -488,6 +492,8 @@ impl State<'_> {
                 Op::Fence(a) if a.ordering == Ordering::Release => {}
                 // touches no memory
                 Op::Call(_) if pure_call(inst) => {}
+                // cannot write the alloca read
+                Op::Call(_) if matches!(self.object(f, ptr), Value::Inst(o) if matches!(f.inst(o).op, Op::Alloca { .. }) && !self.captures.may_write(f, &self.uses, j, o)) => {}
                 Op::Call(_) | Op::Invoke { .. } | Op::AtomicRmw { .. } | Op::CmpXchg { .. } | Op::Fence(_) | Op::VaArg => return Dep::Clobber,
                 _ => {}
             }
@@ -773,6 +779,11 @@ mod tests {
     #[test]
     fn loads() {
         check("gvn", include_str!("../../tests/opt/gvn/loads.ll"), include_str!("../../tests/opt/gvn/loads.expected.ll"));
+    }
+
+    #[test]
+    fn captures() {
+        check("gvn", include_str!("../../tests/opt/gvn/capture.ll"), include_str!("../../tests/opt/gvn/capture.expected.ll"));
     }
 
     #[test]
