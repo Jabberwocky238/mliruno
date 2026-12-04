@@ -4,7 +4,7 @@ vanilla mlir-opt / mlir-translate 23.1.5.
 
 For every chunk (`// -----`) of every test file that serializes (`--serialize-spirv` or
 `--test-spirv-roundtrip` on a RUN line) it writes, under the workspace's tests/corpus/spirv/
-(read by mlirpass's, mlirbytecode's and mlirtarget's tests):
+(read by mlirpass's and mlirtarget's tests):
 
     Target__SPIRV__<name>.<k>.in.mlir   the chunk as mlir-opt reads it: parsed and printed generic
 

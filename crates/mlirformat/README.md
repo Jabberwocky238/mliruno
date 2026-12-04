@@ -261,7 +261,7 @@ let text   = opt.print(&module, Some(&module.ir), &[], &exec)?;
   declares (its fields, inherent attributes, traits, effects and ODS constraints).
 - `verify(&module)`: whether an IR is valid (ODS constraints, traits, the dialects' rules).
 - `plugin(&dyn Plugin)`: a `Plugin` from an outside crate adds its dialects. Each higher crate's
-  registry (mlirbytecode → mlirpass → mlirllvm → mlirtarget) holds this one.
+  registry (mlirpass, mlirtarget) holds this one.
 
 ## Dialects
 

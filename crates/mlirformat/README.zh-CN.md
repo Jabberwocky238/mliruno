@@ -243,8 +243,8 @@ let text   = opt.print(&module, Some(&module.ir), &[], &exec)?;
 - `spec(name)` / `traits(name)` / `knows_dialect(ns)`：某个名字注册的 op 结构体所声明的内容（字段、
   固有属性、trait、effect、ODS 约束）。
 - `verify(&module)`：一段 IR 是否合法（ODS 约束、trait、各方言的规则）。
-- `plugin(&dyn Plugin)`：外部 crate 通过 `Plugin` 加入自己的方言。每个上层 crate（mlirbytecode →
-  mlirpass → mlirllvm → mlirtarget）的注册表都持有这一层的注册表。
+- `plugin(&dyn Plugin)`：外部 crate 通过 `Plugin` 加入自己的方言。每个上层 crate（mlirpass、
+  mlirtarget）的注册表都持有这一层的注册表。
 
 ## 方言
 

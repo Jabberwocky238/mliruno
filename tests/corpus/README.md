@@ -8,7 +8,7 @@ from here by name.
 |---|---|---|---|
 | `upstream/<name>.mlir` | the test file as llvm-project has it, for every file a vanilla `mlir-opt` reads whole | `crates/mlirformat/scripts/fixtures.py` | mlirformat (`tests/fixtures.rs`: chunks rejected or not) |
 | `generic/<name>.mlir` | `mlir-opt --allow-unregistered-dialect --split-input-file --mlir-print-op-generic` of it, no pass run (chunks mlir-opt does not read back left out) | `crates/mlirformat/scripts/fixtures.py` | mlirformat (round trips, coverage); mlirpass and mlirtarget (a run's input where it is these bytes: `Fixtures::input`) |
-| `spirv/Target__SPIRV__<name>.<k>.in.mlir` | each chunk of a `Target/SPIRV` test that serializes, printed generic | `crates/mlirpass/scripts/spirv_fixtures.py` | mlirpass (`spirv_types`), mlirbytecode (`spirv`: written as `.spv`), mlirtarget (`spirv_glsl`, `spirv_binary`) |
+| `spirv/Target__SPIRV__<name>.<k>.in.mlir` | each chunk of a `Target/SPIRV` test that serializes, printed generic | `crates/mlirpass/scripts/spirv_fixtures.py` | mlirpass (`spirv_types`), mlirtarget (`spirv_serialize`: written as `.spv`; `spirv_binary`), the root (`spirv_glsl`) |
 
 `<name>` is the path below `mlir/test` with `/` turned into `__` and a leading `Dialect/` dropped
 (`Dialect/Affine/ops.mlir` ⇒ `Affine__ops.mlir`). mlirpass names its runs by the whole path

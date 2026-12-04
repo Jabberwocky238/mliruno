@@ -12,10 +12,9 @@ which owns the syntax, the dialects and MLIR bytecode (MLIR text ⇄ IR ⇄ type
 > `Conversion/*ToSPIRV`, `*ToEmitC`, with SPIR-V's target env and type converter). The rest of this
 > workspace: `crates/mlirllvm` (the LLVM type converter, every `*-to-llvm` / nvvm / rocdl / xevm
 > lowering, and from the llvm dialect CPU machine code, `src/codegen`: LLVM's `CodeGen` and
-> `Target/*`), `crates/mlirbytecode` (formats read and written both ways: MLIR bytecode, SPIR-V
-> binaries, GLSL source) and `crates/mlirtarget` (what is emitted one way at the end: GLSL from
-> SPIR-V, GPU machine code and images; the `mlirpass` command line). `mlirtarget::passes()` is every
-> pass. The sections below on targets describe those crates.
+> `Target/*`) and `crates/mlirtarget` (what is exported one way at the end: LLVM IR text, SPIR-V
+> binaries, GLSL from SPIR-V, GPU machine code and images). The command line is the root
+> package's (`mliruno opt` / `mliruno translate`). The sections below on targets describe those crates.
 
 Six targets: the four of upstream MLIR's `mlir/lib/Target` — `llvm`, `emitc`, `spirv` (SPIR-V binaries
 written and read as `mlir-translate` does) — and CPU machine

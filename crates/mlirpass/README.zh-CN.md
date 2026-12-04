@@ -10,9 +10,8 @@
 > 方言转换、pass 管理器、各方言的折叠与规范化、方言到方言的 pass，以及到 spirv 和 emitc 的转换（`src/convert`：
 > 上游的 `Conversion/*ToSPIRV`、`*ToEmitC`，连同 SPIR-V 的 target env 和类型转换器）。工作区其余部分：
 > `crates/mlirllvm`（LLVM 类型转换器、所有 `*-to-llvm` / nvvm / rocdl / xevm 下降，以及从 llvm 方言到 CPU 机器码的
-> `src/codegen`，对应 LLVM 的 `CodeGen` 和 `Target/*`）、`crates/mlirbytecode`（双向读写的格式：MLIR bytecode、
-> SPIR-V 二进制、GLSL 源码）、`crates/mlirtarget`（最后单向产出的东西：从 SPIR-V 写出的 GLSL、GPU 机器码和镜像；
-> `mlirpass` 命令行）。`mlirtarget::passes()` 是全部的 pass。下文关于 target 的部分描述的是那些 crate。
+> `src/codegen`，对应 LLVM 的 `CodeGen` 和 `Target/*`）、`crates/mlirtarget`（最后单向导出的东西：
+> LLVM IR 文本、SPIR-V 二进制、从 SPIR-V 写出的 GLSL、GPU 机器码和镜像）。命令行程序在根包（`mliruno opt` / `mliruno translate`）。下文关于 target 的部分描述的是那些 crate。
 
 六个 target：上游 MLIR `mlir/lib/Target` 的四个，加上从 llvm 方言出 CPU 机器码的两个（见下文「CPU 机器码」）。
 - `llvm`

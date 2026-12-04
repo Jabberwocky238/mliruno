@@ -18,7 +18,7 @@ DIALECTS = (
     "index irdl linalg llvm math memref ml_program mpi nvgpu nvvm omp pdl pdl_interp ptr quant rocdl scf shape "
     "shard smt sparse_tensor spirv tensor tosa transform ub vcix vector wasmssa x86 xegpu xevm"
 ).split()
-DOWNSTREAM = ["mlirbytecode", "mlirpass", "mlirllvm", "mlirtarget"]
+DOWNSTREAM = ["mlirpass", "mlirllvm", "mlirtarget"]
 
 fails: list[str] = []
 
