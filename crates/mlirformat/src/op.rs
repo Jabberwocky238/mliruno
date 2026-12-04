@@ -1158,7 +1158,7 @@ pub enum Effects {
 macro_rules! trait_set {
     ($($(#[$m:meta])* $field:ident),* $(,)?) => {
         /// The traits of an op that take no parameter (ODS `NativeOpTrait`s and the structural
-        /// ones), one flag each, as `#[mlir::op(.., traits(..))]` declares them
+        /// ones), one flag each, as the `traits(..)` of an op attribute declares them
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
         pub struct TraitSet {
             $($(#[$m])* pub $field: bool,)*
