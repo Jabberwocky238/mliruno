@@ -340,6 +340,8 @@ mod by_hand {
         p.expect(":")?;
         let mask_ty = p.ty()?;
         let results = if p.eat("->") { hand::result_types(p)? } else { Vec::new() };
+        // `{ }`: one block, its terminator implicit
+        p.ensure_block(region, "bb0");
         {
             let (ir, seg) = p.ir_mut();
             if let Some(&b) = ir.blocks(region).first() {
