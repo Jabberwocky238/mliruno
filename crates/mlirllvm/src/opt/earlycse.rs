@@ -5,8 +5,11 @@
 //! address, or one a later store overwrites with no read between, removed; a branch's condition
 //! known in the blocks only it leads to.
 //!
-//! Not (yet): calls that only read or do not touch memory (a call is taken to read and write),
-//! `llvm.assume` / `invariant.start` / guards, target memory intrinsics.
+//! A call is what its attributes say: one that touches no memory a value; one that only reads
+//! (or only writes) replaced by an equal one of the same generation; unused, of no side
+//! effect, removed.
+//!
+//! Not (yet): `llvm.assume` / `invariant.start` / guards, target memory intrinsics.
 
 use alloc::collections::BTreeMap;
 use alloc::vec;
@@ -14,6 +17,7 @@ use alloc::vec::Vec;
 use core::hash::{Hash, Hasher};
 
 use super::dom::DomTree;
+use super::effects::{call_is, call_memory};
 use super::poison::Facts;
 use super::simplify::{Query, pure_call, removable, simplify};
 use super::uses::Uses;
@@ -148,6 +152,8 @@ struct Cse<'a> {
     loads: Vec<(Value, LoadValue)>,
     /// LLVM's `AvailableGEPs`: a `getelementptr`, its constant offset, and the value it is.
     geps: Vec<(InstId, Option<i64>, Value)>,
+    /// LLVM's `AvailableCalls`: a call that only reads or only writes, and its generation.
+    calls: Vec<(InstId, u32)>,
     generation: u32,
     changed: bool,
 }
@@ -161,18 +167,18 @@ pub fn run(f: &mut Function, module: &Module, layout: &Layout) -> bool {
             children[d.0 as usize].push(b);
         }
     }
-    let mut cse = Cse { dt: &dt, module, layout, uses: Uses::of(f), values: Vec::new(), buckets: BTreeMap::new(), keys: Vec::new(), loads: Vec::new(), geps: Vec::new(), generation: 0, changed: false };
+    let mut cse = Cse { dt: &dt, module, layout, uses: Uses::of(f), values: Vec::new(), buckets: BTreeMap::new(), keys: Vec::new(), loads: Vec::new(), geps: Vec::new(), calls: Vec::new(), generation: 0, changed: false };
     // a node, the scopes' sizes to go back to, the generation its children start at, the
     // children left
     struct Node {
-        scopes: (usize, usize, usize),
+        scopes: (usize, usize, usize, usize),
         child_generation: u32,
         next: usize,
         block: BlockId,
     }
     let mut stack: Vec<Node> = Vec::new();
     let enter = |cse: &mut Cse<'_>, f: &mut Function, b: BlockId, generation: u32| -> Node {
-        let scopes = (cse.values.len(), cse.loads.len(), cse.geps.len());
+        let scopes = (cse.values.len(), cse.loads.len(), cse.geps.len(), cse.calls.len());
         cse.generation = generation;
         cse.node(f, b);
         Node { scopes, child_generation: cse.generation, next: 0, block: b }
@@ -187,10 +193,11 @@ pub fn run(f: &mut Function, module: &Module, layout: &Layout) -> bool {
             let node = enter(&mut cse, f, c, g);
             stack.push(node);
         } else {
-            let (v, l, g) = top.scopes;
+            let (v, l, g, c) = top.scopes;
             cse.pop_values(v);
             cse.loads.truncate(l);
             cse.geps.truncate(g);
+            cse.calls.truncate(c);
             stack.pop();
         }
     }
@@ -198,6 +205,49 @@ pub fn run(f: &mut Function, module: &Module, layout: &Layout) -> bool {
 }
 
 impl Cse<'_> {
+    /// LLVM's `mayReadFromMemory`, of a call by its attributes.
+    fn may_read(&self, f: &Function, i: InstId) -> bool {
+        call_memory(self.module, f, i).map_or_else(|| may_read(f.inst(i)), |m| m.1)
+    }
+
+    /// LLVM's `mayWriteToMemory`, of a call by its attributes.
+    fn may_write(&self, f: &Function, i: InstId) -> bool {
+        call_memory(self.module, f, i).map_or_else(|| may_write(f.inst(i)), |m| m.0)
+    }
+
+    /// LLVM's `mayThrow`: a call or invoke not `nounwind`, `resume`.
+    fn may_throw(&self, f: &Function, i: InstId) -> bool {
+        match f.inst(i).op {
+            Op::Call(_) | Op::Invoke { .. } => !call_is(self.module, f, i, "nounwind"),
+            Op::Resume => true,
+            _ => false,
+        }
+    }
+
+    /// LLVM's `wouldInstructionBeTriviallyDead`: of a call that returns, it neither writes nor
+    /// throws, or is a libm call sure not to fail.
+    fn removable(&self, f: &Function, i: InstId) -> bool {
+        match f.inst(i).op {
+            Op::Call(_) => removable(f.inst(i)) || (call_is(self.module, f, i, "willreturn") && ((!self.may_write(f, i) && !self.may_throw(f, i)) || math_noop(f.inst(i)))),
+            _ => removable(f.inst(i)),
+        }
+    }
+
+    /// LLVM's `SimpleValue::canHandle`: also a call of a value that touches no memory.
+    fn simple(&self, f: &Function, i: InstId) -> bool {
+        let inst = f.inst(i);
+        simple(inst) || (matches!(inst.op, Op::Call(_)) && inst.ty != Type::Void && call_memory(self.module, f, i) == Some((false, false)) && !call_is(self.module, f, i, "convergent"))
+    }
+
+    /// LLVM's `CallValue` equality (`isIdenticalToWhenDefined`): the same callee, arguments,
+    /// type, calling convention and tail marker.
+    fn same_call(f: &Function, a: InstId, b: InstId) -> bool {
+        let (x, y) = (f.inst(a), f.inst(b));
+        let (Op::Call(c), Op::Call(d)) = (&x.op, &y.op) else { return false };
+        let tail = |c: &crate::ir::Call| matches!(c.tail, crate::ir::Tail::Tail | crate::ir::Tail::MustTail);
+        x.args == y.args && x.ty == y.ty && c.fty == d.fty && c.cc == d.cc && tail(c) == tail(d)
+    }
+
     fn def<'f>(&self, f: &'f Function, v: &Value) -> Option<&'f Inst> {
         v.as_inst().map(|i| f.inst(i))
     }
@@ -468,7 +518,7 @@ impl Cse<'_> {
             if self.uses.is_dead(i) {
                 continue;
             }
-            if self.uses.unused(i) && removable(f.inst(i)) {
+            if self.uses.unused(i) && self.removable(f, i) {
                 self.uses.erase(f, i);
                 self.changed = true;
                 continue;
@@ -487,17 +537,17 @@ impl Cse<'_> {
                     self.uses.replace(f, i, &v);
                     self.changed = true;
                 }
-                if removable(f.inst(i)) {
+                if self.removable(f, i) {
                     self.uses.erase(f, i);
                     self.changed = true;
                     continue;
                 }
             }
-            let inst = f.inst(i);
-            if may_throw(inst) {
+            if self.may_throw(f, i) {
                 last_store = None;
             }
-            if simple(inst) {
+            let inst = f.inst(i);
+            if self.simple(f, i) {
                 if let Some(v) = self.lookup_value(f, i) {
                     self.replace(f, i, &v, true);
                     continue;
@@ -551,9 +601,33 @@ impl Cse<'_> {
                 Op::Fence(a) if a.ordering == crate::ir::Ordering::Release => continue,
                 _ => {}
             }
-            if may_read(inst) {
+            if self.may_read(f, i) {
                 last_store = None;
             }
+            // a call that only reads or only writes (not a memset: DSE does better)
+            if let Some((writes, reads)) = call_memory(self.module, f, i)
+                && matches!(inst.op, Op::Call(_))
+                && (!writes || !reads)
+                && !matches!(inst.args.first(), Some(Value::Const(Constant { kind: ConstKind::Global(n), .. })) if n.starts_with("llvm.memset."))
+            {
+                if let Some(&(earlier, g)) = self.calls.iter().rev().find(|&&(c, _)| Self::same_call(f, c, i))
+                    && g == self.generation
+                    && self.may_read(f, earlier) == reads
+                {
+                    if !self.uses.unused(i) {
+                        self.uses.replace(f, i, &Value::Inst(earlier));
+                    }
+                    self.uses.erase(f, i);
+                    self.changed = true;
+                    continue;
+                }
+                if writes {
+                    self.generation += 1;
+                }
+                self.calls.push((i, self.generation));
+                continue;
+            }
+            let inst = f.inst(i);
             if let Op::Store { volatile, atomic, .. } = &inst.op {
                 let unordered = !volatile && atomic.as_ref().is_none_or(|a| a.ordering == crate::ir::Ordering::Unordered);
                 let ptr = inst.args[1].clone();
@@ -569,7 +643,7 @@ impl Cse<'_> {
                 }
             }
             let inst = f.inst(i);
-            if may_write(inst) {
+            if self.may_write(f, i) {
                 self.generation += 1;
                 if let Op::Store { volatile, atomic, .. } = &inst.op {
                     let unordered = unordered_access(*volatile, atomic);
@@ -603,13 +677,18 @@ fn is_true_mask(v: &Value) -> bool {
     v.as_const().and_then(super::fold::int).is_some_and(|(w, x)| x == crate::ir::truncate(u128::MAX, w))
 }
 
-/// Whether an instruction may unwind (a call or invoke; `resume`).
-fn may_throw(inst: &Inst) -> bool {
-    !pure_call(inst) && matches!(inst.op, Op::Call(_) | Op::Invoke { .. } | Op::Resume)
-}
-
 fn unordered_access(volatile: bool, atomic: &Option<crate::ir::Atomic>) -> bool {
     !volatile && atomic.as_ref().is_none_or(|a| a.ordering == crate::ir::Ordering::Unordered)
+}
+
+/// LLVM's `isMathLibCallNoop`: a libm call (not `nobuiltin` nor `strictfp`) sure not to fail.
+pub(super) fn math_noop(inst: &Inst) -> bool {
+    let Op::Call(c) = &inst.op else { return false };
+    if c.attrs.func.iter().any(|w| w == "nobuiltin" || w == "strictfp") {
+        return false;
+    }
+    let Some(Value::Const(Constant { kind: ConstKind::Global(name), .. })) = inst.args.first() else { return false };
+    super::fold::lib_call_noop(name, &c.fty, &inst.args[1..])
 }
 
 /// LLVM's `mayReadFromMemory`.
@@ -711,6 +790,11 @@ mod tests {
     #[test]
     fn conditions() {
         check("early-cse", include_str!("../../tests/opt/early-cse/branch.ll"), include_str!("../../tests/opt/early-cse/branch.expected.ll"));
+    }
+
+    #[test]
+    fn calls() {
+        check("early-cse", include_str!("../../tests/opt/early-cse/calls.ll"), include_str!("../../tests/opt/early-cse/calls.expected.ll"));
     }
 
     #[test]

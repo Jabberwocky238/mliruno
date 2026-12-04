@@ -8,7 +8,7 @@ use alloc::vec::Vec;
 
 use crate::codegen::{Layout, constant_bytes};
 use crate::ir::{
-    BinOp, CastOp, ConstExpr, ConstKind, Constant, FPred, FloatKind, Global, IPred, Module, Type,
+    BinOp, CastOp, ConstExpr, ConstKind, Constant, FPred, FloatKind, Global, IPred, Module, Type, Value,
     sign_extend, truncate,
 };
 
@@ -602,6 +602,115 @@ fn libm_call(base: &str, args: &[Constant], ty: &Type) -> Option<Constant> {
         _ => return None,
     };
     make_float(ty, r)
+}
+
+/// The libm functions folded, of one argument and of two (LLVM's `ConstantFoldLibCall1` /
+/// `ConstantFoldLibCall2`): of `double`s, and of `float`s by their names with `f`.
+const LIBM_1: &[&str] = &[
+    "acos", "asin", "atan", "ceil", "cos", "cosh", "exp", "exp2", "fabs", "floor", "log", "log2", "log10", "nearbyint", "rint", "roundeven", "round", "sin",
+    "sinh", "sqrt", "tan", "tanh", "trunc",
+];
+const LIBM_2: &[&str] = &["pow", "fmod", "atan2"];
+
+/// The libm function `name` of type `fty` names (LLVM's `getLibFunc` with
+/// `isValidProtoForLibFunc`): its name of `double`s, and its arity.
+fn libm_function<'n>(name: &'n str, fty: &Type) -> Option<(&'n str, usize)> {
+    let Type::Function(ft) = fty else { return None };
+    let (base, kind) = if LIBM_1.contains(&name) || LIBM_2.contains(&name) {
+        (name, FloatKind::Double)
+    } else {
+        let b = name.strip_suffix('f')?;
+        (b, FloatKind::Float)
+    };
+    let arity = if LIBM_1.contains(&base) {
+        1
+    } else if LIBM_2.contains(&base) {
+        2
+    } else {
+        return None;
+    };
+    let t = Type::Float(kind);
+    (ft.ret == t && !ft.vararg && ft.params.len() == arity && ft.params.iter().all(|p| *p == t)).then_some((base, arity))
+}
+
+/// A call of the libm function `name` of type `fty` on constants (LLVM's `ConstantFoldCall`
+/// of a library function): with `std`, by the host's libm in double precision, not when it
+/// would raise an exception other than inexact.
+#[cfg(feature = "std")]
+pub(super) fn lib_call(name: &str, fty: &Type, args: &[Constant]) -> Option<Constant> {
+    let (base, _) = libm_function(name, fty)?;
+    let ty = &args.first()?.ty;
+    let x: Vec<f64> = args.iter().map(float).collect::<Option<_>>()?;
+    // of finite arguments only
+    if x.iter().any(|v| !v.is_finite()) {
+        return None;
+    }
+    let r = match (base, x.as_slice()) {
+        ("acos", &[a]) => libm(a.acos(), &x)?,
+        ("asin", &[a]) => libm(a.asin(), &x)?,
+        ("atan", &[a]) if a == 0.0 => a,
+        ("atan", &[a]) => libm(a.atan(), &x)?,
+        ("ceil", &[a]) => a.ceil(),
+        ("cos", &[a]) => libm(a.cos(), &x)?,
+        ("cosh", &[a]) => libm(a.cosh(), &x)?,
+        ("exp", &[a]) => libm(a.exp(), &x)?,
+        ("exp2", &[a]) => libm(2f64.powf(a), &x)?,
+        ("fabs", &[a]) => a.abs(),
+        ("floor", &[a]) => a.floor(),
+        ("log" | "log2" | "log10", &[a]) if a <= 0.0 => return None,
+        ("log", &[a]) => libm(a.ln(), &x)?,
+        ("log2", &[a]) => libm(a.log2(), &x)?,
+        ("log10", &[a]) => libm(a.log10(), &x)?,
+        ("nearbyint" | "rint" | "roundeven", &[a]) => a.round_ties_even(),
+        ("round", &[a]) => a.round(),
+        ("sin", &[a]) => libm(a.sin(), &x)?,
+        ("sinh", &[a]) => libm(a.sinh(), &x)?,
+        ("sqrt", &[a]) if a.is_sign_negative() => return None,
+        ("sqrt", &[a]) => libm(a.sqrt(), &x)?,
+        ("tan", &[a]) => libm(a.tan(), &x)?,
+        ("tanh", &[a]) => libm(a.tanh(), &x)?,
+        ("trunc", &[a]) => a.trunc(),
+        ("pow", &[a, b]) => libm(a.powf(b), &x)?,
+        // `APFloat::mod`: exact, of a nonzero divisor
+        ("fmod", &[a, b]) if b != 0.0 => a % b,
+        ("atan2", &[a, b]) if a == 0.0 && b == 0.0 => return None,
+        ("atan2", &[a, b]) => libm(a.atan2(b), &x)?,
+        _ => return None,
+    };
+    make_float(ty, r)
+}
+
+#[cfg(not(feature = "std"))]
+pub(super) fn lib_call(_: &str, _: &Type, _: &[Constant]) -> Option<Constant> {
+    None
+}
+
+/// Whether a call of the libm function `name` of type `fty` on `args` is sure not to fail
+/// (set `errno`), so it may go when unused (LLVM's `isMathLibCallNoop`).
+pub(super) fn lib_call_noop(name: &str, fty: &Type, args: &[Value]) -> bool {
+    let Some((base, _)) = libm_function(name, fty) else { return false };
+    let x: Option<Vec<(f64, bool)>> = args.iter().map(|a| a.as_const().and_then(|c| Some((float(c)?, c.ty == Type::Float(FloatKind::Double))))).collect();
+    let Some(x) = x else { return false };
+    let double = x.first().is_some_and(|v| v.1);
+    let range = |a: f64, d: (f64, f64), f: (f64, f64)| {
+        let (lo, hi) = if double { d } else { f };
+        !(a < lo || a > hi)
+    };
+    match (base, x.as_slice()) {
+        ("log" | "log2" | "log10", &[(a, _)]) => a.is_nan() || (a != 0.0 && !a.is_sign_negative()),
+        ("exp", &[(a, _)]) => range(a, (-745.0, 709.0), (-103.0, 88.0)),
+        ("exp2", &[(a, _)]) => range(a, (-1074.0, 1023.0), (-149.0, 127.0)),
+        ("sin" | "cos", &[(a, _)]) => !a.is_infinite(),
+        ("tan", &[_]) => lib_call(name, fty, &args.iter().filter_map(|a| a.as_const().cloned()).collect::<Vec<_>>()).is_some(),
+        ("atan", &[_]) => true,
+        ("asin" | "acos", &[(a, _)]) => !(a < -1.0 || a > 1.0),
+        ("sinh" | "cosh", &[(a, _)]) => range(a, (-710.0, 710.0), (-89.0, 89.0)),
+        ("sqrt", &[(a, _)]) => a.is_nan() || a == 0.0 || !a.is_sign_negative(),
+        ("pow", &[_, _]) => lib_call(name, fty, &args.iter().filter_map(|a| a.as_const().cloned()).collect::<Vec<_>>()).is_some(),
+        ("fmod", &[(a, _), (b, _)]) => a.is_nan() || b.is_nan() || (!a.is_infinite() && b != 0.0),
+        ("atan2", &[(a, _), (b, _)]) => a != 0.0 || b != 0.0,
+        _ => false,
+    }
 }
 
 /// The default quiet NaN of `ty` (LLVM's `ConstantFP::getNaN`).

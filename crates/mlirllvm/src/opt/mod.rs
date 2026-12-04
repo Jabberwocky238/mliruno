@@ -13,6 +13,7 @@
 mod basicaa;
 mod dom;
 mod earlycse;
+mod effects;
 mod fold;
 mod gvn;
 mod instcombine;

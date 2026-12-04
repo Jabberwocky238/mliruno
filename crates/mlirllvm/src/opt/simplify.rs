@@ -59,6 +59,9 @@ pub fn simplify(q: &Query<'_>, i: InstId) -> Option<Value> {
         Op::Call(c) if !c.attrs.func.iter().any(|w| w == "nobuiltin" || w == "strictfp") => {
             let Value::Const(Constant { kind: ConstKind::Global(name), .. }) = &a[0] else { return None };
             let args: Vec<Constant> = a[1..].iter().map(|v| v.as_const().cloned()).collect::<Option<_>>()?;
+            if !name.starts_with("llvm.") {
+                return fold::lib_call(name, &c.fty, &args).map(Value::Const);
+            }
             fold::call(name, &args, &inst.ty).map(Value::Const)
         }
         _ => None,
