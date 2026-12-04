@@ -2641,7 +2641,60 @@ fn canonical_hex_params(text: &str) -> String {
 /// A fast-math flag set (`#arith.fastmath<..>`, `#llvm.fastmath<..>`, or the custom form
 /// `fastmath<..>`) as MLIR prints the bit enum: its flags in their order, `none` for none of them
 /// and `fast` for all, joined by `, ` in llvm's and `,` in arith's
+/// A bit enum MLIR prints with its groups first (`printBitEnumPrimaryGroups`): where it is
+/// written, its separator, its cases (name, bits) with the groups in their print order (the
+/// reverse of their declaration's), then the single bits in declared order
+struct BitEnum {
+    open: &'static str,
+    sep: &'static str,
+    none: &'static str,
+    groups: &'static [(&'static str, u32)],
+    bits: &'static [(&'static str, u32)],
+}
+
+const BIT_ENUMS: [BitEnum; 1] = [BitEnum {
+    open: "#acc<data_clause_modifier ",
+    sep: ",",
+    none: "none",
+    groups: &[("always", 12)],
+    bits: &[("zero", 1), ("readonly", 2), ("alwaysin", 4), ("alwaysout", 8), ("capture", 16)],
+}];
+
+/// The bit enums of [`BIT_ENUMS`] as MLIR's generated `stringify` writes them
+fn canonical_bit_enums(text: &str) -> String {
+    let mut text = String::from(text);
+    for e in &BIT_ENUMS {
+        let mut at = 0;
+        while let Some(k) = text[at..].find(e.open) {
+            let body = at + k + e.open.len();
+            at = body;
+            let Some(len) = text[body..].find('>') else { break };
+            let mut val = 0u32;
+            let known = text[body..body + len].split(e.sep).map(str::trim).all(|w| {
+                let m = if w == e.none { Some(0) } else { e.groups.iter().chain(e.bits).find(|(n, _)| *n == w).map(|(_, m)| *m) };
+                m.map(|m| val |= m).is_some()
+            });
+            if !known {
+                continue;
+            }
+            let mut names = Vec::new();
+            for (n, m) in e.groups {
+                if val & m == *m {
+                    names.push(*n);
+                    val &= !m;
+                }
+            }
+            names.extend(e.bits.iter().filter(|(_, m)| val & m == *m).map(|(n, _)| *n));
+            let new = if names.is_empty() { String::from(e.none) } else { names.join(e.sep) };
+            text.replace_range(body..body + len, &new);
+            at = body + new.len();
+        }
+    }
+    text
+}
+
 fn canonical_fastmath(text: &str) -> String {
+    let text = &canonical_bit_enums(text);
     const FLAGS: [&str; 7] = ["reassoc", "nnan", "ninf", "nsz", "arcp", "contract", "afn"];
     const OPEN: &str = "fastmath<";
     let mut out = String::new();
