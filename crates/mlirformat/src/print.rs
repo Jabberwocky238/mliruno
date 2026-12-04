@@ -3211,7 +3211,8 @@ fn llvm_compatible(text: &str, foreign: &[&str]) -> bool {
             i = end;
             continue;
         }
-        if bytes[i] == b'!' && !text[i..].starts_with("!llvm.") {
+        // a `!ptr.ptr` in an LLVM address space is one LLVM has (`LLVM::isCompatibleType`)
+        if bytes[i] == b'!' && !text[i..].starts_with("!llvm.") && !text[i..].starts_with("!ptr.ptr<#llvm.address_space<") {
             return false;
         }
         i += 1;
@@ -3234,7 +3235,12 @@ fn llvm_body(text: &str, foreign: &[&str]) -> String {
             i = end;
             continue;
         }
-        let after_word = !fresh && i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || b"_$.".contains(&bytes[i - 1]));
+        // `2 x!llvm.array<..>`: the `x` of an array's size its own word, a space after it
+        let after_x = text[..i].ends_with(" x") && text[i..].starts_with('!');
+        if after_x {
+            out.push(' ');
+        }
+        let after_word = !fresh && !after_x && i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || b"_$.".contains(&bytes[i - 1]));
         fresh = false;
         // `ppc_fp128` keeps its prefix (as mlir-opt 23.1.5 prints it), and so does a type that holds
         // one LLVM has not (`struct<(index)>`: MLIR's `isCompatibleType`)
