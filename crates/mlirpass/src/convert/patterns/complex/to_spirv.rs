@@ -30,13 +30,13 @@ impl ComplexToSpirv {
         let Some(ty) = Self::result_ty(cr, op) else { return false };
         let p = Self::parts(cr, &ops);
         let ft = cr.ty(p[0]);
-        let cmp = |cr: &mut Cr<'_, 'a, '_>, a: ValueId, b: ValueId| if eq { cr.emit(spirv::FOrdEqualOp::new(a, b, ft.clone(), Type::I1)) } else { cr.emit(spirv::FUnordNotEqualOp::new(a, b, ft.clone(), Type::I1)) };
+        let cmp = |cr: &mut Cr<'_, 'a, '_>, a: ValueId, b: ValueId| if eq { cr.emit(spirv::FOrdEqualOp { operand1: a, operand2: b, operand1_ty: ft.clone(), result: Type::I1, ..Default::default() }) } else { cr.emit(spirv::FUnordNotEqualOp { operand1: a, operand2: b, operand1_ty: ft.clone(), result: Type::I1, ..Default::default() }) };
         let re = cmp(cr, p[0], p[2]);
         let im = cmp(cr, p[1], p[3]);
         if eq {
-            cr.replace_by(op, spirv::LogicalAndOp::new(re, im, Type::I1, ty));
+            cr.replace_by(op, spirv::LogicalAndOp { operand1: re, operand2: im, operand1_ty: Type::I1, result: ty, ..Default::default() });
         } else {
-            cr.replace_by(op, spirv::LogicalOrOp::new(re, im, Type::I1, ty));
+            cr.replace_by(op, spirv::LogicalOrOp { operand1: re, operand2: im, operand1_ty: Type::I1, result: ty, ..Default::default() });
         }
         true
     }
@@ -47,8 +47,8 @@ impl ComplexToSpirv {
         let Some(ty) = Self::result_ty(cr, op) else { return false };
         let p = Self::parts(cr, &ops);
         let et = cr.rw.body[p[0]].ty.clone();
-        let re = if both { cr.emit(spirv::FNegateOp::new(p[0], et.clone())) } else { p[0] };
-        let im = cr.emit(spirv::FNegateOp::new(p[1], et));
+        let re = if both { cr.emit(spirv::FNegateOp { operand: p[0], result: et.clone(), ..Default::default() }) } else { p[0] };
+        let im = cr.emit(spirv::FNegateOp { operand: p[1], result: et, ..Default::default() });
         Self::construct(cr, op, ty, re, im)
     }
 
@@ -68,11 +68,11 @@ impl ComplexToSpirv {
 
     fn bin<'a>(cr: &mut Cr<'_, 'a, '_>, add: bool, a: ValueId, b: ValueId) -> ValueId {
         let ty = cr.rw.body[a].ty.clone();
-        if add { cr.emit(spirv::FAddOp::new(a, b, ty)) } else { cr.emit(spirv::FSubOp::new(a, b, ty)) }
+        if add { cr.emit(spirv::FAddOp { operand1: a, operand2: b, result: ty, ..Default::default() }) } else { cr.emit(spirv::FSubOp { operand1: a, operand2: b, result: ty, ..Default::default() }) }
     }
 
     fn construct<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, ty: Type<'a>, re: ValueId, im: ValueId) -> bool {
-        cr.replace_by(op, spirv::CompositeConstructOp::new(alloc::vec![re, im], alloc::vec![cr.ty(re), cr.ty(im)], ty));
+        cr.replace_by(op, spirv::CompositeConstructOp { constituents: alloc::vec![re, im], constituents_ty: alloc::vec![cr.ty(re), cr.ty(im)], result: ty, ..Default::default() });
         true
     }
 
@@ -80,13 +80,13 @@ impl ComplexToSpirv {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let Some(ty) = Self::result_ty(cr, op) else { return false };
         let p = Self::parts(cr, &ops);
-        let rr = cr.emit(spirv::FMulOp::new(p[0], p[0], cr.ty(p[0])));
-        let ii = cr.emit(spirv::FMulOp::new(p[1], p[1], cr.ty(p[1])));
-        let sum = cr.emit(spirv::FAddOp::new(rr, ii, cr.ty(rr)));
+        let rr = cr.emit(spirv::FMulOp { operand1: p[0], operand2: p[0], result: cr.ty(p[0]), ..Default::default() });
+        let ii = cr.emit(spirv::FMulOp { operand1: p[1], operand2: p[1], result: cr.ty(p[1]), ..Default::default() });
+        let sum = cr.emit(spirv::FAddOp { operand1: rr, operand2: ii, result: cr.ty(rr), ..Default::default() });
         if gl {
-            cr.replace_by(op, spirv::GLSqrtOp::new(sum, ty));
+            cr.replace_by(op, spirv::GLSqrtOp { operand: sum, result: ty, ..Default::default() });
         } else {
-            cr.replace_by(op, spirv::CLSqrtOp::new(sum, ty));
+            cr.replace_by(op, spirv::CLSqrtOp { operand: sum, result: ty, ..Default::default() });
         }
         true
     }
@@ -118,7 +118,7 @@ impl ComplexToSpirv {
     fn create<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: complex::CreateOp<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let Some(ty) = Self::result_ty(cr, op) else { return false };
-        { let o_: &[ValueId] = &ops; cr.replace_by(op, spirv::CompositeConstructOp::new(o_[0..].to_vec(), cr.rw.body.types(&o_[0..]), ty)) };
+        { let o_: &[ValueId] = &ops; cr.replace_by(op, spirv::CompositeConstructOp { constituents: o_[0..].to_vec(), constituents_ty: cr.rw.body.types(&o_[0..]), result: ty, ..Default::default() }) };
         true
     }
 
@@ -168,12 +168,12 @@ impl ComplexToSpirv {
         let Some(ty) = Self::result_ty(cr, op) else { return false };
         let p = Self::parts(cr, &ops);
         let (a, b, c, d) = (p[0], p[1], p[2], p[3]);
-        let ac = cr.emit(spirv::FMulOp::new(a, c, cr.ty(a)));
-        let bd = cr.emit(spirv::FMulOp::new(b, d, cr.ty(b)));
-        let ad = cr.emit(spirv::FMulOp::new(a, d, cr.ty(a)));
-        let bc = cr.emit(spirv::FMulOp::new(b, c, cr.ty(b)));
-        let re = cr.emit(spirv::FSubOp::new(ac, bd, cr.ty(ac)));
-        let im = cr.emit(spirv::FAddOp::new(ad, bc, cr.ty(ad)));
+        let ac = cr.emit(spirv::FMulOp { operand1: a, operand2: c, result: cr.ty(a), ..Default::default() });
+        let bd = cr.emit(spirv::FMulOp { operand1: b, operand2: d, result: cr.ty(b), ..Default::default() });
+        let ad = cr.emit(spirv::FMulOp { operand1: a, operand2: d, result: cr.ty(a), ..Default::default() });
+        let bc = cr.emit(spirv::FMulOp { operand1: b, operand2: c, result: cr.ty(b), ..Default::default() });
+        let re = cr.emit(spirv::FSubOp { operand1: ac, operand2: bd, result: cr.ty(ac), ..Default::default() });
+        let im = cr.emit(spirv::FAddOp { operand1: ad, operand2: bc, result: cr.ty(ad), ..Default::default() });
         Self::construct(cr, op, ty, re, im)
     }
 
@@ -183,17 +183,17 @@ impl ComplexToSpirv {
         let Some(ty) = Self::result_ty(cr, op) else { return false };
         let p = Self::parts(cr, &ops);
         let (a, b, c, d) = (p[0], p[1], p[2], p[3]);
-        let ac = cr.emit(spirv::FMulOp::new(a, c, cr.ty(a)));
-        let bd = cr.emit(spirv::FMulOp::new(b, d, cr.ty(b)));
-        let bc = cr.emit(spirv::FMulOp::new(b, c, cr.ty(b)));
-        let ad = cr.emit(spirv::FMulOp::new(a, d, cr.ty(a)));
-        let cc = cr.emit(spirv::FMulOp::new(c, c, cr.ty(c)));
-        let dd = cr.emit(spirv::FMulOp::new(d, d, cr.ty(d)));
-        let denom = cr.emit(spirv::FAddOp::new(cc, dd, cr.ty(cc)));
-        let num_re = cr.emit(spirv::FAddOp::new(ac, bd, cr.ty(ac)));
-        let num_im = cr.emit(spirv::FSubOp::new(bc, ad, cr.ty(bc)));
-        let re = cr.emit(spirv::FDivOp::new(num_re, denom, cr.ty(num_re)));
-        let im = cr.emit(spirv::FDivOp::new(num_im, denom, cr.ty(num_im)));
+        let ac = cr.emit(spirv::FMulOp { operand1: a, operand2: c, result: cr.ty(a), ..Default::default() });
+        let bd = cr.emit(spirv::FMulOp { operand1: b, operand2: d, result: cr.ty(b), ..Default::default() });
+        let bc = cr.emit(spirv::FMulOp { operand1: b, operand2: c, result: cr.ty(b), ..Default::default() });
+        let ad = cr.emit(spirv::FMulOp { operand1: a, operand2: d, result: cr.ty(a), ..Default::default() });
+        let cc = cr.emit(spirv::FMulOp { operand1: c, operand2: c, result: cr.ty(c), ..Default::default() });
+        let dd = cr.emit(spirv::FMulOp { operand1: d, operand2: d, result: cr.ty(d), ..Default::default() });
+        let denom = cr.emit(spirv::FAddOp { operand1: cc, operand2: dd, result: cr.ty(cc), ..Default::default() });
+        let num_re = cr.emit(spirv::FAddOp { operand1: ac, operand2: bd, result: cr.ty(ac), ..Default::default() });
+        let num_im = cr.emit(spirv::FSubOp { operand1: bc, operand2: ad, result: cr.ty(bc), ..Default::default() });
+        let re = cr.emit(spirv::FDivOp { operand1: num_re, operand2: denom, result: cr.ty(num_re), ..Default::default() });
+        let im = cr.emit(spirv::FDivOp { operand1: num_im, operand2: denom, result: cr.ty(num_im), ..Default::default() });
         Self::construct(cr, op, ty, re, im)
     }
 

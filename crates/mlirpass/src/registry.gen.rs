@@ -79,18 +79,32 @@ impl crate::Passes {
         p.register::<crate::ConvertUbToSpirv>(); // convert-ub-to-spirv
         #[cfg(all(all(feature = "dialect.vector", feature = "target.spirv"), feature = "target.spirv"))]
         p.register::<crate::ConvertVectorToSpirv>(); // convert-vector-to-spirv
+        #[cfg(all(feature = "dialect.func", feature = "dialect.arith", feature = "dialect.math", feature = "dialect.memref"))]
+        p.register::<crate::RaiseWasmMlir>(); // raise-wasm-mlir
         #[cfg(feature = "dialect.affine")]
         p.register::<crate::ConvertAffineForToGpu>(); // convert-affine-for-to-gpu
         #[cfg(feature = "dialect.affine")]
         p.register::<crate::LowerAffine>(); // lower-affine
-        #[cfg(all(all(feature = "dialect.arith", feature = "dialect.amdgpu", feature = "dialect.vector"), all(feature = "dialect.amdgpu", feature = "dialect.vector")))]
+        #[cfg(all(feature = "dialect.arith", all(feature = "dialect.amdgpu", feature = "dialect.vector")))]
         p.register::<crate::ConvertArithToAmdgpu>(); // convert-arith-to-amdgpu
+        #[cfg(feature = "dialect.arith")]
+        p.register::<crate::IntRangeOptimizations>(); // int-range-optimizations
+        #[cfg(all(feature = "dialect.cf", feature = "dialect.scf", feature = "dialect.func", feature = "dialect.arith"))]
+        p.register::<crate::AsyncToAsyncRuntime>(); // async-to-async-runtime
+        #[cfg(feature = "dialect.bufferization")]
+        p.register::<crate::BufferHoisting>(); // buffer-hoisting
+        #[cfg(feature = "dialect.bufferization")]
+        p.register::<crate::BufferLoopHoisting>(); // buffer-loop-hoisting
         #[cfg(feature = "dialect.bufferization")]
         p.register::<crate::BufferResultsToOutParams>(); // buffer-results-to-out-params
         #[cfg(feature = "dialect.bufferization")]
         p.register::<crate::ConvertBufferizationToMemref>(); // convert-bufferization-to-memref
         #[cfg(feature = "dialect.bufferization")]
         p.register::<crate::DropEquivalentBufferResults>(); // drop-equivalent-buffer-results
+        #[cfg(feature = "dialect.bufferization")]
+        p.register::<crate::EliminateEmptyTensors>(); // eliminate-empty-tensors
+        #[cfg(feature = "dialect.bufferization")]
+        p.register::<crate::EmptyTensorToAllocTensor>(); // empty-tensor-to-alloc-tensor
         #[cfg(feature = "dialect.bufferization")]
         p.register::<crate::OneShotBufferize>(); // one-shot-bufferize
         #[cfg(feature = "dialect.bufferization")]
@@ -103,10 +117,16 @@ impl crate::Passes {
         p.register::<crate::ConvertComplexToRocdlLibraryCalls>(); // convert-complex-to-rocdl-library-calls
         #[cfg(feature = "dialect.complex")]
         p.register::<crate::ConvertComplexToStandard>(); // convert-complex-to-standard
+        #[cfg(all(feature = "dialect.gpu", all(feature = "dialect.memref", feature = "dialect.affine")))]
+        p.register::<crate::GpuDecomposeMemrefsPass>(); // gpu-decompose-memrefs
+        #[cfg(feature = "dialect.gpu")]
+        p.register::<crate::GpuEliminateBarriers>(); // gpu-eliminate-barriers
         #[cfg(feature = "dialect.gpu")]
         p.register::<crate::GpuKernelOutlining>(); // gpu-kernel-outlining
         #[cfg(feature = "dialect.gpu")]
         p.register::<crate::GpuLaunchSinkIndexComputations>(); // gpu-launch-sink-index-computations
+        #[cfg(feature = "dialect.gpu")]
+        p.register::<crate::NvvmAttachTarget>(); // nvvm-attach-target
         #[cfg(feature = "dialect.gpu")]
         p.register::<crate::XevmAttachTarget>(); // xevm-attach-target
         #[cfg(feature = "dialect.linalg")]
@@ -123,6 +143,10 @@ impl crate::Passes {
         p.register::<crate::ConvertMathToFuncs>(); // convert-math-to-funcs
         #[cfg(feature = "dialect.math")]
         p.register::<crate::ConvertMathToLibm>(); // convert-math-to-libm
+        #[cfg(all(feature = "dialect.math", all(feature = "dialect.arith", feature = "dialect.func", feature = "dialect.vector")))]
+        p.register::<crate::ConvertArithToApFloat>(); // convert-arith-to-apfloat
+        #[cfg(all(feature = "dialect.math", all(feature = "dialect.arith", feature = "dialect.func", feature = "dialect.vector")))]
+        p.register::<crate::ConvertMathToApFloat>(); // convert-math-to-apfloat
         #[cfg(feature = "dialect.memref")]
         p.register::<crate::ExpandStridedMetadata>(); // expand-strided-metadata
         #[cfg(feature = "dialect.memref")]
@@ -131,12 +155,17 @@ impl crate::Passes {
         p.register::<crate::ResolveRankedShapedTypeResultDims>(); // resolve-ranked-shaped-type-result-dims
         #[cfg(feature = "dialect.memref")]
         p.register::<crate::ResolveShapedTypeResultDims>(); // resolve-shaped-type-result-dims
+        p.register::<crate::ConvertPdlToPdlInterp>(); // convert-pdl-to-pdl-interp
         #[cfg(all(feature = "dialect.scf", all(feature = "dialect.gpu", feature = "dialect.affine")))]
         p.register::<crate::ConvertParallelLoopsToGpu>(); // convert-parallel-loops-to-gpu
         #[cfg(feature = "dialect.scf")]
         p.register::<crate::ConvertScfToCf>(); // convert-scf-to-cf
         #[cfg(all(feature = "dialect.scf", all(feature = "dialect.gpu", feature = "dialect.affine")))]
         p.register::<crate::GpuMapParallelLoops>(); // gpu-map-parallel-loops
+        #[cfg(all(feature = "dialect.scf", feature = "dialect.affine"))]
+        p.register::<crate::TestScfParallelLoopCollapsing>(); // test-scf-parallel-loop-collapsing
+        #[cfg(all(feature = "dialect.shape", feature = "dialect.cf"))]
+        p.register::<crate::ConvertShapeConstraints>(); // convert-shape-constraints
         #[cfg(feature = "dialect.shape")]
         p.register::<crate::ConvertShapeToStd>(); // convert-shape-to-std
         #[cfg(all(all(feature = "dialect.tensor", feature = "dialect.linalg"), feature = "dialect.linalg"))]
@@ -147,11 +176,19 @@ impl crate::Passes {
         p.register::<crate::TosaToLinalgPass>(); // tosa-to-linalg
         #[cfg(feature = "dialect.tosa")]
         p.register::<crate::TosaToLinalgNamedPass>(); // tosa-to-linalg-named
+        #[cfg(all(feature = "dialect.tosa", feature = "dialect.ml_program"))]
+        p.register::<crate::TosaToMlProgramPass>(); // tosa-to-mlprogram
         #[cfg(feature = "dialect.tosa")]
         p.register::<crate::TosaToScfPass>(); // tosa-to-scf
+        #[cfg(all(feature = "dialect.tosa", all(feature = "dialect.func", feature = "target.spirv")))]
+        p.register::<crate::TosaToSpirvTosaPass>(); // tosa-to-spirv-tosa
+        #[cfg(all(feature = "dialect.tosa", all(feature = "dialect.func", feature = "target.spirv")))]
+        p.register::<crate::TosaToSpirvTosaMarkGraphConstantsPass>(); // tosa-to-spirv-tosa-mark-graph-constants
         #[cfg(feature = "dialect.tosa")]
         p.register::<crate::TosaToTensorPass>(); // tosa-to-tensor
+        p.register::<crate::BubbleDownMemorySpaceCasts>(); // bubble-down-memory-space-casts
         p.register::<crate::Canonicalize>(); // canonicalize
+        p.register::<crate::ControlFlowSink>(); // control-flow-sink
         p.register::<crate::Cse>(); // cse
         p.register::<crate::Inline>(); // inline
         p.register::<crate::LoopInvariantCodeMotion>(); // loop-invariant-code-motion
@@ -164,6 +201,10 @@ impl crate::Passes {
         p.register::<crate::StripDebugInfo>(); // strip-debuginfo
         p.register::<crate::SymbolDce>(); // symbol-dce
         p.register::<crate::SymbolPrivatize>(); // symbol-privatize
+        p.register::<crate::TransformInterpreter>(); // transform-interpreter
+        p.register::<crate::TrivialDce>(); // trivial-dce
+        #[cfg(all(feature = "dialect.vector", all(feature = "dialect.gpu", feature = "dialect.nvgpu")))]
+        p.register::<crate::ConvertVectorToGpu>(); // convert-vector-to-gpu
         #[cfg(feature = "dialect.vector")]
         p.register::<crate::ConvertVectorToScf>(); // convert-vector-to-scf
         #[cfg(all(feature = "dialect.vector", feature = "dialect.xegpu"))]

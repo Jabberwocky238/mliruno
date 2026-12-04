@@ -33,7 +33,7 @@ impl Run for ConvertComplexToStandard {
         let mut patterns = ConversionPatterns::default();
         ComplexToStd::populate(&mut patterns, self.range == ComplexRange::Improved);
         let mut target = ConversionTarget::default();
-        target.legal_dialect("arith").legal_dialect("math").legal_op("complex.create").legal_op("complex.im").legal_op("complex.re");
+        target.legal_dialect("arith").legal_dialect("math").legal_op(crate::op_key!(mlirformat::complex::CreateOp)).legal_op(crate::op_key!(mlirformat::complex::ImOp)).legal_op(crate::op_key!(mlirformat::complex::ReOp));
         Converter::new(&target, &patterns, ConversionConfig::default()).apply(body, &[op], Mode::Partial)
     }
 }

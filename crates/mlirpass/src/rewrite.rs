@@ -1,12 +1,13 @@
 use alloc::vec;
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
+use core::any::TypeId;
 use alloc::string::String;
 use alloc::vec::Vec;
 use mlirformat::{Type, Attribute};
 use mlirformat::Op;
 
-use crate::{Mapping, Body, BlockId, OpData, OpId, RegionId, ValueId, Fold, Folded};
+use crate::{Mapping, Body, BlockId, OpId, RegionId, ValueId, Fold, Folded};
 use mlirformat::Trait;
 use mlirformat::{scf, scf_hand};
 
@@ -86,35 +87,34 @@ impl<'r, 'a, L: Listener<'a> + ?Sized> Rewriter<'r, 'a, L> {
         let mut args = vec![lt.clone()];
         args.extend(types.clone());
         let region = self.new_region();
-        let op = scf_hand::For::new(lb, ub, step, inits.to_vec(), false, region, lt, types);
+        let op = scf_hand::For { lower_bound: lb, upper_bound: ub, step, init_args: inits.to_vec(), region, lower_bound_ty: lt, results: types, ..Default::default() };
         self.with_body(alloc::boxed::Box::new(op), &[args], &mut |rw, _, a| {
             let y = body(rw, a[0], &a[1..]);
             let t = rw.body.types(&y);
-            rw.emit(scf::YieldOp::new(y, t));
+            rw.emit(scf::YieldOp { results: y, results_ty: t, ..Default::default() });
         })
     }
 
     pub fn build_if_then(&mut self, cond: ValueId, then: &mut dyn FnMut(&mut Self)) -> OpId {
         let ty = self.body[cond].ty.clone();
         let (then_region, else_region) = (self.new_region(), self.new_region());
-        let op = scf_hand::If::new(cond, then_region, else_region, ty, alloc::vec![]);
-        self.with_body(alloc::boxed::Box::new(op), &[Vec::new(), Vec::new()], &mut |rw, k, _| {
-            if k == 0 {
-                then(rw);
-            }
-            rw.emit(scf::YieldOp::new(alloc::vec![], alloc::vec![]));
+        // the else region left empty, as `scf.if` without `withElseRegion` is built upstream
+        let op = scf_hand::If { condition: cond, then_region, else_region, condition_ty: ty, ..Default::default() };
+        self.with_body(alloc::boxed::Box::new(op), &[Vec::new()], &mut |rw, _, _| {
+            then(rw);
+            rw.emit(scf::YieldOp { ..Default::default() });
         })
     }
 
     pub fn build_if(&mut self, cond: ValueId, types: &[Type<'a>], then: &mut dyn FnMut(&mut Self) -> Option<ValueId>, other: &mut dyn FnMut(&mut Self) -> Option<ValueId>) -> OpId {
         let ty = self.body[cond].ty.clone();
         let (then_region, else_region) = (self.new_region(), self.new_region());
-        let op = scf_hand::If::new(cond, then_region, else_region, ty, types.to_vec());
+        let op = scf_hand::If { condition: cond, then_region, else_region, condition_ty: ty, results: types.to_vec(), ..Default::default() };
         self.with_body(alloc::boxed::Box::new(op), &[Vec::new(), Vec::new()], &mut |rw, k, _| {
             let v = if k == 0 { then(rw) } else { other(rw) };
             let v: Vec<ValueId> = v.into_iter().collect();
             let t = rw.body.types(&v);
-            rw.emit(scf::YieldOp::new(v, t));
+            rw.emit(scf::YieldOp { results: v, results_ty: t, ..Default::default() });
         })
     }
 
@@ -145,18 +145,6 @@ impl<'r, 'a, L: Listener<'a> + ?Sized> Rewriter<'r, 'a, L> {
         }
         self.listener.inserted(self.body, op);
         op
-    }
-
-    pub fn create(&mut self, data: OpData<'a>, types: &[Type<'a>]) -> OpId {
-        let op = self.create_here(data, types);
-        self.insert(op)
-    }
-
-    fn create_here(&mut self, data: OpData<'a>, types: &[Type<'a>]) -> OpId {
-        match self.ip {
-            Some(ip) => self.body.create_for(ip.block, data, types),
-            None => self.body.create(data, types),
-        }
     }
 
     /// Puts the op struct `op` at the insertion point
@@ -195,11 +183,6 @@ impl<'r, 'a, L: Listener<'a> + ?Sized> Rewriter<'r, 'a, L> {
     }
 
 
-    pub fn create_or_fold(&mut self, data: OpData<'a>, types: &[Type<'a>]) -> Vec<ValueId> {
-        let op = self.create_here(data, types);
-        self.fold_in(op)
-    }
-
     fn fold_in(&mut self, op: OpId) -> Vec<ValueId> {
         let ip = self.ip.expect("no insertion point");
         self.stamp(op);
@@ -209,7 +192,6 @@ impl<'r, 'a, L: Listener<'a> + ?Sized> Rewriter<'r, 'a, L> {
         }
         let constant = self.body.has(op, mlirformat::Trait::ConstantLike);
         if !constant && let crate::Fold::Results(folded) = self.body.fold(op) {
-            let name = alloc::string::String::from(&*self.body[op].name());
             let mut out = Vec::new();
             let mut constants = Vec::new();
             let mut ok = true;
@@ -218,7 +200,7 @@ impl<'r, 'a, L: Listener<'a> + ?Sized> Rewriter<'r, 'a, L> {
                     crate::Folded::Value(v) => out.push(v),
                     crate::Folded::Attr(a) => {
                         let ty = self.body[r].ty.clone();
-                        match self.body.materialize(&name, &a, &ty) {
+                        match self.body.materialize(op, &a, &ty) {
                             Some(d) => {
                                 let loc = self.body[op].loc();
                                 let c = self.body.create_op(d);
@@ -252,7 +234,7 @@ impl<'r, 'a, L: Listener<'a> + ?Sized> Rewriter<'r, 'a, L> {
         self.body.walk(op, &mut |o| bare.push(o));
         for o in bare {
             if self.body[o].loc().is_none() {
-                self.body[o].loc().clone_from(&self.loc);
+                self.body[o].set_loc(self.loc.clone());
             }
         }
     }
@@ -263,15 +245,6 @@ impl<'r, 'a, L: Listener<'a> + ?Sized> Rewriter<'r, 'a, L> {
             Some(ip) => self.body.new_region_for(ip.block),
             None => self.body.new_region(),
         }
-    }
-
-    /// The op struct `op` put at the insertion point, `regions` giving it its regions first
-    /// Puts the op `data` describes, with the regions `regions` adds, at the insertion point. Only mlirllvm still
-    /// builds ops this way; it goes with [`OpData`]
-    pub fn create_with(&mut self, data: OpData<'a>, types: &[Type<'a>], regions: impl FnOnce(&mut Body<'a>, OpId)) -> OpId {
-        let op = self.create_here(data, types);
-        regions(self.body, op);
-        self.insert(op)
     }
 
     pub fn emit_with(&mut self, op: alloc::boxed::Box<dyn Op<'a> + 'a>, regions: impl FnOnce(&mut Body<'a>, OpId)) -> OpId {
@@ -324,14 +297,6 @@ impl<'r, 'a, L: Listener<'a> + ?Sized> Rewriter<'r, 'a, L> {
         }
         self.replace_op_uses(op, with);
         self.erase_op(op);
-    }
-
-    pub fn replace_with(&mut self, op: OpId, data: OpData<'a>, types: &[Type<'a>]) -> OpId {
-        self.set_before(op);
-        let new = self.create(data, types);
-        let results = self.body[new].results.clone();
-        self.replace_op(op, &results);
-        new
     }
 
     /// Replaces `op` with the op struct `with`
@@ -464,7 +429,13 @@ impl<'r, 'a, L: Listener<'a> + ?Sized> Rewriter<'r, 'a, L> {
 pub trait Pattern: Send + Sync {
     fn name(&self) -> &str;
 
-    fn root(&self) -> Option<&str>;
+    /// The op struct the pattern matches (its `Op::static_key`), `None` for any op
+    fn root(&self) -> Option<TypeId>;
+
+    /// The name of the op [`root`](Self::root) is, `None` for any op
+    fn root_name(&self) -> Option<&str> {
+        None
+    }
 
     fn benefit(&self) -> u16 {
         1
@@ -477,7 +448,7 @@ type Place = ((core::cmp::Reverse<u16>, bool), u32);
 
 #[derive(Default)]
 pub struct PatternSet {
-    by_root: BTreeMap<String, Vec<(Place, Box<dyn Pattern>)>>,
+    by_root: BTreeMap<TypeId, Vec<(Place, Box<dyn Pattern>)>>,
     any: Vec<(Place, Box<dyn Pattern>)>,
     added: u32,
 }
@@ -491,12 +462,21 @@ impl PatternSet {
         let place = ((core::cmp::Reverse(p.benefit()), p.root().is_none()), self.added);
         self.added += 1;
         let list = match p.root() {
-            Some(r) => self.by_root.entry(String::from(r)).or_default(),
+            Some(r) => self.by_root.entry(r).or_default(),
             None => &mut self.any,
         };
         let at = list.partition_point(|q| q.0 <= place);
         list.insert(at, (place, p));
         self
+    }
+
+    /// Adds the patterns of `other`, in the order `other` tries them
+    pub fn extend_from(&mut self, other: PatternSet) {
+        let mut all: Vec<(Place, Box<dyn Pattern>)> = other.by_root.into_values().flatten().chain(other.any).collect();
+        all.sort_by_key(|p| p.0 .1);
+        for (_, p) in all {
+            self.add_boxed(p);
+        }
     }
 
     pub fn retain(&mut self, keep: impl Fn(&dyn Pattern) -> bool) {
@@ -507,8 +487,9 @@ impl PatternSet {
         });
     }
 
-    pub fn for_op<'s>(&'s self, name: &str) -> impl Iterator<Item = &'s dyn Pattern> {
-        let (mut own, mut any) = (self.by_root.get(name).map_or(&[][..], |l| &l[..]), &self.any[..]);
+    /// The patterns for an op of struct `key`, by benefit
+    pub fn for_op<'s>(&'s self, key: TypeId) -> impl Iterator<Item = &'s dyn Pattern> {
+        let (mut own, mut any) = (self.by_root.get(&key).map_or(&[][..], |l| &l[..]), &self.any[..]);
         core::iter::from_fn(move || {
             let take_own = match (own.first(), any.first()) {
                 (Some(a), Some(b)) => a.0 < b.0,
@@ -572,15 +553,9 @@ impl Body<'_> {
 
 pub trait Build<'a>: Sized {
     fn body(&self) -> &Body<'a>;
-    fn make(&mut self, data: OpData<'a>, types: &[Type<'a>]) -> OpId;
     fn replace(&mut self, op: OpId, values: &[ValueId]);
     fn remove(&mut self, op: OpId);
     fn before(&mut self, op: OpId);
-
-    fn make1(&mut self, data: OpData<'a>, ty: Type<'a>) -> ValueId {
-        let o = self.make(data, &[ty]);
-        self.body()[o].results[0]
-    }
 
     /// Puts the op struct `op` at the insertion point
     fn make_op(&mut self, op: Box<dyn Op<'a> + 'a>) -> OpId;
@@ -602,9 +577,6 @@ impl<'a> Build<'a> for Rewriter<'_, 'a> {
     fn body_mut(&mut self) -> &mut Body<'a> {
         self.body
     }
-    fn make(&mut self, data: OpData<'a>, types: &[Type<'a>]) -> OpId {
-        self.create(data, types)
-    }
     fn make_op(&mut self, op: Box<dyn Op<'a> + 'a>) -> OpId {
         self.emit_box(op)
     }
@@ -625,9 +597,6 @@ impl<'a> Build<'a> for crate::ConversionRewriter<'_, 'a, '_> {
     }
     fn body_mut(&mut self) -> &mut Body<'a> {
         self.rw.body
-    }
-    fn make(&mut self, data: OpData<'a>, types: &[Type<'a>]) -> OpId {
-        self.rw.create(data, types)
     }
     fn make_op(&mut self, op: Box<dyn Op<'a> + 'a>) -> OpId {
         self.rw.emit_box(op)
@@ -670,11 +639,13 @@ pub struct GreedyConfig {
     pub max_rewrites: Option<u64>,
     pub fold: bool,
     pub cse_constants: bool,
+    /// CSE on the region after each iteration, iterating again if it changed it
+    pub cse_between_iterations: bool,
 }
 
 impl Default for GreedyConfig {
     fn default() -> Self {
-        Self { top_down: false, region_simplify: RegionSimplify::Aggressive, max_iterations: Some(10), max_rewrites: None, fold: true, cse_constants: true }
+        Self { top_down: false, region_simplify: RegionSimplify::Aggressive, max_iterations: Some(10), max_rewrites: None, fold: true, cse_constants: true, cse_between_iterations: false }
     }
 }
 
@@ -786,6 +757,9 @@ impl Tracker {
     fn add_operands(&mut self, body: &Body<'_>, op: OpId) {
         for v in &body[op].operands() {
             let Some(def) = body.def_op(*v) else { continue };
+            if !body[*v].uses.iter().any(|u| u.op == op) {
+                continue;
+            }
             let mut other = None;
             let mut many = false;
             for u in body[*v].uses.iter().rev() {
@@ -878,7 +852,7 @@ impl<'a> Body<'a> {
         loop {
             let region = self[block].parent.expect("block not in a region");
             let parent = self[region].parent;
-            if self.might_have(parent, Trait::IsIsolatedFromAbove) || self[parent].parent.is_none() || self[parent].name() == "test.one_region_op" {
+            if self.might_have(parent, Trait::IsIsolatedFromAbove) || self[parent].parent.is_none() {
                 return region;
             }
             block = self[parent].parent.expect("placed");
@@ -913,11 +887,11 @@ impl<'a> Body<'a> {
             if self[o].parent.is_none() {
                 continue;
             }
-            let name = alloc::string::String::from(self[o].name());
+            let key = self[o].op.type_key();
             let loc = self[o].loc();
             let mut rw = Rewriter::new(self, &mut quiet);
             rw.loc = loc;
-            for p in patterns.for_op(&name) {
+            for p in patterns.for_op(key) {
                 if p.rewrite(&mut rw, o) {
                     matched = true;
                     break;
@@ -945,6 +919,9 @@ impl<'a> Body<'a> {
             again |= self.process(&mut tracker, patterns, config);
             if config.region_simplify != RegionSimplify::Disabled {
                 again |= self.simplify_regions(&[region], config.region_simplify == RegionSimplify::Aggressive);
+            }
+            if config.cse_between_iterations {
+                again |= self.cse_region(region);
             }
             if !again {
                 return true;
@@ -1007,11 +984,11 @@ impl<'a> Body<'a> {
                     }
                 }
             }
-            let name = alloc::string::String::from(self[op].name());
+            let key = self[op].op.type_key();
             let loc = self[op].loc();
             let mut rw = Rewriter::new(self, tracker);
             rw.loc = loc;
-            for p in patterns.for_op(&name) {
+            for p in patterns.for_op(key) {
                 if p.rewrite(&mut rw, op) {
                     changed = true;
                     rewrites += 1;
@@ -1023,7 +1000,6 @@ impl<'a> Body<'a> {
     }
 
     fn replace_folded(&mut self, op: OpId, results: Vec<Folded<'a>>, tracker: &mut Tracker) -> bool {
-        let name = alloc::string::String::from(self[op].name());
         let types = self.types(&self[op].results.clone());
         let loc = self[op].loc();
         let mut rw = Rewriter::new(self, tracker);
@@ -1033,7 +1009,7 @@ impl<'a> Body<'a> {
         for (r, ty) in results.into_iter().zip(&types) {
             match r {
                 Folded::Value(v) => values.push(v),
-                Folded::Attr(a) => match rw.body.materialize(&name, &a, ty) {
+                Folded::Attr(a) => match rw.body.materialize(op, &a, ty) {
                     Some(data) => {
                         let c = rw.emit_box(data);
                         rw.body[c].set_loc(loc.clone());
@@ -1089,12 +1065,20 @@ impl<'r, 'a, L: crate::Listener<'a> + ?Sized> crate::Rewriter<'r, 'a, L> {
     }
 
     pub fn with_extra_results(&mut self, op: OpId, extra: &[Type<'a>]) -> OpId {
+        self.with_extra(op, &[], extra)
+    }
+
+    /// `op` made again with the operands `operands` and results of the types `extra` added at
+    /// the end, both at once (`scf.for`'s inits and results go in pairs); the old results are
+    /// replaced by the first ones of the new op
+    pub fn with_extra(&mut self, op: OpId, operands: &[ValueId], extra: &[Type<'a>]) -> OpId {
         let d = &self.body[op];
         let types: Vec<_> = d.results.iter().map(|r| self.body[*r].ty.clone()).chain(extra.iter().cloned()).collect();
+        let all: Vec<ValueId> = d.operands().iter().copied().chain(operands.iter().copied()).collect();
         let old_regions = d.regions();
         let ip = self.ip;
         self.set_before(op);
-        let made = self.body.remade(op, types);
+        let made = self.body.remade_with(op, &all, types, None);
         let new = self.emit_box(made);
         self.body[new].given = old_regions.len() as u32;
         self.ip = ip;
@@ -1109,11 +1093,19 @@ impl<'r, 'a, L: crate::Listener<'a> + ?Sized> crate::Rewriter<'r, 'a, L> {
     }
 
     pub fn erase_op_results(&mut self, op: OpId, erase: &[usize]) -> OpId {
+        let operands = self.body[op].operands();
+        self.remake_op(op, &operands, erase)
+    }
+
+    /// `op` made again with `operands` and without the results `erase` (whose uses must be
+    /// gone), its regions moved in: both at once, for ops whose operands and results go in
+    /// pairs (`scf.for`'s inits and results)
+    pub fn remake_op(&mut self, op: OpId, operands: &[ValueId], erase: &[usize]) -> OpId {
         let d = &self.body[op];
         let types: Vec<_> = d.results.iter().enumerate().filter(|(i, _)| !erase.contains(i)).map(|(_, r)| self.body[*r].ty.clone()).collect();
         let old_regions = d.regions();
         self.set_before(op);
-        let made = self.body.remade(op, types);
+        let made = self.body.remade_with(op, operands, types, None);
         let new = self.emit_box(made);
         self.body[new].given = old_regions.len() as u32;
         for (i, r) in old_regions.into_iter().enumerate() {
@@ -1122,6 +1114,11 @@ impl<'r, 'a, L: crate::Listener<'a> + ?Sized> crate::Rewriter<'r, 'a, L> {
         }
         let mut next = self.body[new].results.clone().into_iter();
         let replacements: Vec<ValueId> = (0..self.body[op].results.len()).map(|i| if erase.contains(&i) { self.body[op].results[i] } else { next.next().expect("result") }).collect();
+        // The operands left out go first, as upstream erases them in place before remaking the
+        // op: their producers are not handed to the worklist when `op` goes
+        let mut kept = operands.iter().peekable();
+        let dropped: Vec<usize> = self.body[op].operands().iter().enumerate().filter(|(_, v)| kept.next_if(|k| *k == *v).is_none()).map(|(i, _)| i).collect();
+        self.body.unlink_operands(op, &dropped);
         self.replace_op(op, &replacements);
         new
     }

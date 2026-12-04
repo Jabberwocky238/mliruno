@@ -34,7 +34,7 @@ struct Metadata {
 }
 
 impl<'a> Rewriter<'_, 'a> {
-    fn apply_expr(&mut self, e: AffineExpr, operands: &[Ofr]) -> Ofr {
+    pub(crate) fn apply_expr(&mut self, e: AffineExpr, operands: &[Ofr]) -> Ofr {
         self.composed_folded_apply(infer_map(e), operands)
     }
 
@@ -45,11 +45,11 @@ impl<'a> Rewriter<'_, 'a> {
         let base = Type::Shaped(alloc::boxed::Box::new(Shaped { kind: ShapedKind::MemRef, shape: Some(Vec::new()), elem: s.elem.clone(), extras: space }));
         let mut types = vec![base, Type::Index];
         types.extend(vec![Type::Index; 2 * rank]);
-        self.emit(memref::ExtractStridedMetadataOp::new(src, self.body[src].ty.clone(), types[0].clone(), types[1].clone(), types[2..2 + (types.len() - 2) / 2].to_vec(), types[2 + (types.len() - 2) / 2..].to_vec()))
+        self.emit(memref::ExtractStridedMetadataOp { source: src, source_ty: self.body[src].ty.clone(), base_buffer: types[0].clone(), offset: types[1].clone(), sizes: types[2..2 + (types.len() - 2) / 2].to_vec(), strides: types[2 + (types.len() - 2) / 2..].to_vec(), ..Default::default() })
     }
 
     /// `src` reinterpreted with `offset`, `sizes` and `strides` as a `ty`
-    fn reinterpret_cast(&self, src: ValueId, offset: Ofr, sizes: &[Ofr], strides: &[Ofr], ty: Type<'a>) -> memref::ReinterpretCastOp<'a> {
+    pub(crate) fn reinterpret_cast(&self, src: ValueId, offset: Ofr, sizes: &[Ofr], strides: &[Ofr], ty: Type<'a>) -> memref::ReinterpretCastOp<'a> {
         let split = |group: &[Ofr]| {
             let mut st = Vec::new();
             let mut dynamic = Vec::new();
@@ -66,7 +66,7 @@ impl<'a> Rewriter<'_, 'a> {
         };
         let ((o, so), (s, ss), (t, st)) = (split(&[offset]), split(sizes), split(strides));
         let src_ty = self.body[src].ty.clone();
-        memref::ReinterpretCastOp::new(src, o, s, t, so, ss, st, src_ty, Type::Index, Type::Index, Type::Index, ty)
+        memref::ReinterpretCastOp { source: src, offsets: o, sizes: s, strides: t, static_offsets: so, static_sizes: ss, static_strides: st, source_ty: src_ty, offsets_ty: Type::Index, sizes_ty: Type::Index, strides_ty: Type::Index, result: ty, ..Default::default() }
     }
 
     fn subview_metadata(&mut self, sv: OpId) -> Option<Metadata> {
@@ -81,10 +81,10 @@ impl<'a> Rewriter<'_, 'a> {
         let er = self.body[ex].results.clone();
         let mut strides = Vec::new();
         let mut values = vec![Ofr::C(0); 2 * rank + 1];
-        values[0] = if src_offset == Dim::DYNAMIC { self.ofr_of(er[1]) } else { Ofr::C(src_offset) };
+        values[0] = if src_offset == Dim::DYNAMIC { self.constant_ofr(er[1]) } else { Ofr::C(src_offset) };
         let mut expr = AffineExpr::Sym(0);
         for i in 0..rank {
-            let orig = if src_strides[i] == Dim::DYNAMIC { self.ofr_of(er[2 + rank + i]) } else { Ofr::C(src_strides[i]) };
+            let orig = if src_strides[i] == Dim::DYNAMIC { self.constant_ofr(er[2 + rank + i]) } else { Ofr::C(src_strides[i]) };
             strides.push(self.apply_expr(AffineExpr::Sym(0).mul(AffineExpr::Sym(1)), &[sub_strides[i], orig]));
             let (o, s) = (1 + 2 * i, 2 + 2 * i);
             expr = expr.add(AffineExpr::Sym(o as u32).mul(AffineExpr::Sym(s as u32)));
@@ -103,7 +103,7 @@ impl<'a> Rewriter<'_, 'a> {
         Some(Metadata { base: er[0], offset, sizes, strides: fs })
     }
 
-    fn ofr_of(&self, v: ValueId) -> Ofr {
+    pub(crate) fn constant_ofr(&self, v: ValueId) -> Ofr {
         let b = &*self.body;
         match b.def_op(v) {
             Some(d) if b.has(d, mlirformat::Trait::ConstantLike) => b.ofr_int(Ofr::V(v)).map_or(Ofr::V(v), Ofr::C),
@@ -123,12 +123,12 @@ impl<'a> Rewriter<'_, 'a> {
         let groups = reassociation(b, r);
         let ex = self.extract_metadata(src);
         let er = self.body[ex].results.clone();
-        let off = if offset == Dim::DYNAMIC { self.ofr_of(er[1]) } else { Ofr::C(offset) };
+        let off = if offset == Dim::DYNAMIC { self.constant_ofr(er[1]) } else { Ofr::C(offset) };
         if src_rank == 0 {
             return Some(Metadata { base: er[0], offset: off, sizes: vec![Ofr::C(1); res_rank], strides: vec![Ofr::C(1); res_rank] });
         }
-        let orig_sizes: Vec<Ofr> = (0..src_rank).map(|i| self.ofr_of(er[2 + i])).collect();
-        let orig_strides: Vec<Ofr> = (0..src_rank).map(|i| self.ofr_of(er[2 + src_rank + i])).collect();
+        let orig_sizes: Vec<Ofr> = (0..src_rank).map(|i| self.constant_ofr(er[2 + i])).collect();
+        let orig_strides: Vec<Ofr> = (0..src_rank).map(|i| self.constant_ofr(er[2 + src_rank + i])).collect();
         let src_dims = self.body.dims_of(src)?;
         let res_dims = self.body.dims_of(self.body[r].results[0])?;
         let (mut fs, mut fst) = (Vec::new(), Vec::new());
@@ -207,9 +207,11 @@ fn reassociation(b: &Body<'_>, op: OpId) -> Vec<Vec<usize>> {
     }
 }
 
-fn alloc_folder(rw: &mut Rewriter<'_, '_>, op: OpId, alloc: &str) -> bool {
+/// Folds the metadata of a `memref.alloca` (`stack`) or `memref.alloc`
+fn alloc_folder(rw: &mut Rewriter<'_, '_>, op: OpId, stack: bool) -> bool {
     let b = &*rw.body;
-    let Some(a) = b.def_named(b[op].operands()[0], alloc) else { return false };
+    let src = b[op].operands()[0];
+    let Some(a) = (if stack { b.def_of::<memref::AllocaOp>(src) } else { b.def_of::<memref::AllocOp>(src) }) else { return false };
     let av = b[a].results[0];
     let Some(mt) = memref(&b[av].ty) else { return false };
     if mt.extras.iter().any(|x| x.is_layout()) {
@@ -311,10 +313,10 @@ impl Rules {
     }
 
     #[rewrite(memref::ExtractStridedMetadataOp)]
-    fn extract_strided_metadata_op_alloc_folder<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: memref::ExtractStridedMetadataOp<'a>) -> bool { alloc_folder(rw, op, "memref.alloc") }
+    fn extract_strided_metadata_op_alloc_folder<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: memref::ExtractStridedMetadataOp<'a>) -> bool { alloc_folder(rw, op, false) }
 
     #[rewrite(memref::ExtractStridedMetadataOp)]
-    fn extract_strided_metadata_op_alloca_folder<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: memref::ExtractStridedMetadataOp<'a>) -> bool { alloc_folder(rw, op, "memref.alloca") }
+    fn extract_strided_metadata_op_alloca_folder<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: memref::ExtractStridedMetadataOp<'a>) -> bool { alloc_folder(rw, op, true) }
 
     #[rewrite(memref::ExtractStridedMetadataOp)]
     fn extract_strided_metadata_op_collapse_shape_folder<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: memref::ExtractStridedMetadataOp<'a>) -> bool {
@@ -361,7 +363,7 @@ impl Rules {
         };
         let mut results = vec![base];
         for v in core::iter::once(0).chain(dims).chain(strides) {
-            let k = rw.emit(arith::Constant::new(Attribute::index(v), Type::Index));
+            let k = rw.emit(arith::Constant { value: Attribute::index(v), result: Type::Index, ..Default::default() });
             results.push(rw.body[k].results[0]);
         }
         rw.replace_op(op, &results);
@@ -374,7 +376,7 @@ impl Rules {
         let Some(a) = b.def_of::<memref::AssumeAlignmentOp>(b[op].operands()[0]) else { return false };
         let src = b[a].operands()[0];
         let types = b.types(&b[op].results.clone());
-        rw.replace_by(op, memref::ExtractStridedMetadataOp::new(src, rw.body[src].ty.clone(), types[0].clone(), types[1].clone(), types[2..2 + (types.len() - 2) / 2].to_vec(), types[2 + (types.len() - 2) / 2..].to_vec()));
+        rw.replace_by(op, memref::ExtractStridedMetadataOp { source: src, source_ty: rw.body[src].ty.clone(), base_buffer: types[0].clone(), offset: types[1].clone(), sizes: types[2..2 + (types.len() - 2) / 2].to_vec(), strides: types[2 + (types.len() - 2) / 2..].to_vec(), ..Default::default() });
         true
     }
 
@@ -435,7 +437,7 @@ impl Rules {
             let Type::Shaped(bt) = rw.body[results[0]].ty.clone() else { return false };
             let space: Vec<Attribute> = memref(&cast_ty).map_or(Vec::new(), |s| s.extras.iter().filter(|a| !a.is_layout()).cloned().collect());
             let nt = Type::Shaped(alloc::boxed::Box::new(Shaped { extras: space, ..*bt }));
-            let o = rw.emit(memref::MemorySpaceCastOp::new(results[0], rw.body[results[0]].ty.clone(), nt));
+            let o = rw.emit(memref::MemorySpaceCastOp { source: results[0], source_ty: rw.body[results[0]].ty.clone(), dest: nt, ..Default::default() });
             results[0] = rw.body[o].results[0];
         } else {
             results[0] = rw.body[op].results[0];

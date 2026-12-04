@@ -12,11 +12,7 @@ pub fn spirv_lower_abi_attrs<'a>(body: &mut Body<'a>, module: OpId) -> Result<()
     let ops = body.block_ops(body.top_block(module));
     let funcs: Vec<OpId> = ops.iter().copied().filter(|o| body[*o].is::<spirv::FuncOp>() && body[*o].get("spirv.entry_point_abi").is_some()).collect();
     for o in ops {
-        match &*body[o].name() {
-            "spirv.func" if funcs.contains(&o) => Abi::interface_vars(body, o)?,
-            "spirv.ARM.Graph" => Abi::graph_vars(body, o)?,
-            _ => {}
-        }
+        if body[o].is::<spirv::FuncOp>() && funcs.contains(&o) { Abi::interface_vars(body, o)? } else if body[o].is::<spirv::GraphARMOp>() { Abi::graph_vars(body, o)? } else {}
     }
     for f in funcs {
         Abi::entry_point(body, module, f, &env)?;

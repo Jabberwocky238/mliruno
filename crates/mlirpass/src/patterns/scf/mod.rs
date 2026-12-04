@@ -1,4 +1,4 @@
-mod canonicalize;
+pub(crate) mod canonicalize;
 mod forall;
 mod structural;
 mod to_cf;

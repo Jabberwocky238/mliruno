@@ -28,18 +28,7 @@ enum Role {
 
 impl Role {
     fn of(b: &Body<'_>, op: OpId) -> Option<Self> {
-        Some(match &*b[op].name() {
-            "llvm.alloca" => Self::Alloca,
-            "llvm.load" => Self::Load,
-            "llvm.store" => Self::Store,
-            "llvm.intr.memset" | "llvm.intr.memset.inline" => Self::Memset,
-            "llvm.intr.memcpy" | "llvm.intr.memcpy.inline" | "llvm.intr.memmove" => Self::Memcpy,
-            "llvm.bitcast" | "llvm.addrspacecast" | "llvm.intr.launder.invariant.group" | "llvm.intr.strip.invariant.group" => Self::Forward,
-            "llvm.getelementptr" if b.dense_i64(op, "rawConstantIndices").iter().all(|i| *i == 0) => Self::Forward,
-            "llvm.intr.lifetime.start" | "llvm.intr.lifetime.end" | "llvm.intr.invariant.start" | "llvm.intr.invariant.end" | "llvm.intr.dbg.declare" => Self::Drop,
-            "llvm.intr.dbg.value" => Self::DbgValue,
-            _ => return None,
-        })
+        Some(if b[op].is::<llvm::AllocaOp>() { Self::Alloca } else if b[op].is::<llvm::LoadOp>() { Self::Load } else if b[op].is::<llvm::StoreOp>() { Self::Store } else if b[op].is::<llvm::MemsetOp>() || b[op].is::<llvm::MemsetInlineOp>() { Self::Memset } else if b[op].is::<llvm::MemcpyOp>() || b[op].is::<llvm::MemcpyInlineOp>() || b[op].is::<llvm::MemmoveOp>() { Self::Memcpy } else if b[op].is::<llvm::BitcastOp>() || b[op].is::<llvm::AddrSpaceCastOp>() || b[op].is::<llvm::LaunderInvariantGroupOp>() || b[op].is::<llvm::StripInvariantGroupOp>() { Self::Forward } else if b[op].is::<llvm::GEPOp>() && b.dense_i64(op, "rawConstantIndices").iter().all(|i| *i == 0) { Self::Forward } else if b[op].is::<llvm::LifetimeStartOp>() || b[op].is::<llvm::LifetimeEndOp>() || b[op].is::<llvm::InvariantStartOp>() || b[op].is::<llvm::InvariantEndOp>() || b[op].is::<llvm::DbgDeclareOp>() { Self::Drop } else if b[op].is::<llvm::DbgValueOp>() { Self::DbgValue } else { return None })
     }
 
     fn mem(self) -> bool {
@@ -114,7 +103,7 @@ impl<'a> Rewriter<'_, 'a> {
             return v;
         }
         let int = Ty::int(dl.size_in_bits(&t));
-        if Ty::is_ptr(&t) { self.slot_fold(llvm::PtrToIntOp::new(v.into(), t, int)) } else { self.slot_fold(llvm::BitcastOp::new(v.into(), t, int)) }
+        if Ty::is_ptr(&t) { self.slot_fold(llvm::PtrToIntOp { arg: v.into(), arg_ty: t, res: int, ..Default::default() }) } else { self.slot_fold(llvm::BitcastOp { arg: v.into(), arg_ty: t, res: int, ..Default::default() }) }
     }
 
     fn int_to(&mut self, v: ValueId, target: &Type<'a>) -> ValueId {
@@ -122,7 +111,7 @@ impl<'a> Rewriter<'_, 'a> {
         if &t == target {
             return v;
         }
-        if Ty::is_ptr(target) { self.slot_fold(llvm::IntToPtrOp::new(v.into(), None, t, target.clone())) } else { self.slot_fold(llvm::BitcastOp::new(v.into(), t, target.clone())) }
+        if Ty::is_ptr(target) { self.slot_fold(llvm::IntToPtrOp { arg: v.into(), arg_ty: t, res: target.clone(), ..Default::default() }) } else { self.slot_fold(llvm::BitcastOp { arg: v.into(), arg_ty: t, res: target.clone(), ..Default::default() }) }
     }
 
     fn same_sized(&mut self, dl: &DataLayout, v: ValueId, target: &Type<'a>) -> ValueId {
@@ -131,7 +120,7 @@ impl<'a> Rewriter<'_, 'a> {
             return v;
         }
         if Ty::is_ptr(&t) && Ty::is_ptr(target) {
-            return self.slot_fold(llvm::AddrSpaceCastOp::new(v.into(), t, target.clone()));
+            return self.slot_fold(llvm::AddrSpaceCastOp { arg: v.into(), arg_ty: t, res: target.clone(), ..Default::default() });
         }
         let int = self.to_same_sized_int(dl, v);
         self.int_to(int, target)
@@ -145,11 +134,11 @@ impl<'a> Rewriter<'_, 'a> {
         }
         let mut int = self.to_same_sized_int(dl, v);
         if dl.big_endian() {
-            let by = self.slot_emit(llvm::ConstantOp::new(Ty::int_attr(u128::from(src - dst), &vt), vt.clone()));
-            int = self.slot_fold(llvm::LShrOp::new(v.into(), by.into(), false, vt));
+            let by = self.slot_emit(llvm::ConstantOp { value: Ty::int_attr(u128::from(src - dst), &vt), res: vt.clone(), ..Default::default() });
+            int = self.slot_fold(llvm::LShrOp { lhs: v.into(), rhs: by.into(), res: vt, ..Default::default() });
         }
         let it = self.ty(int);
-        let trunc = self.slot_emit(llvm::TruncOp::new(int.into(), None, it, Ty::int(dst)));
+        let trunc = self.slot_emit(llvm::TruncOp { arg: int.into(), arg_ty: it, res: Ty::int(dst), ..Default::default() });
         self.int_to(trunc, target)
     }
 
@@ -162,18 +151,18 @@ impl<'a> Rewriter<'_, 'a> {
         let def = self.to_same_sized_int(dl, reaching);
         let value = self.to_same_sized_int(dl, v);
         let (dt, vt) = (self.ty(def), self.ty(value));
-        let mut value = self.slot_fold(llvm::ZExtOp::new(value.into(), false, vt, dt.clone()));
+        let mut value = self.slot_fold(llvm::ZExtOp { arg: value.into(), arg_ty: vt, res: dt.clone(), ..Default::default() });
         let diff = slot_bits - value_bits;
         let mask = if dl.big_endian() {
-            let by = self.slot_emit(llvm::ConstantOp::new(Ty::int_attr(u128::from(diff), &dt), dt.clone()));
-            value = self.slot_fold(llvm::ShlOp::new(value.into(), by.into(), None, dt.clone()));
+            let by = self.slot_emit(llvm::ConstantOp { value: Ty::int_attr(u128::from(diff), &dt), res: dt.clone(), ..Default::default() });
+            value = self.slot_fold(llvm::ShlOp { lhs: value.into(), rhs: by.into(), res: dt.clone(), ..Default::default() });
             (1u128 << diff) - 1
         } else {
             !((1u128 << value_bits) - 1)
         };
-        let mask = self.slot_emit(llvm::ConstantOp::new(Ty::int_attr(mask, &dt), dt.clone()));
-        let masked = self.slot_fold(llvm::AndOp::new(def.into(), mask.into(), dt.clone()));
-        let combined = self.slot_fold(llvm::OrOp::new(masked.into(), value.into(), false, dt));
+        let mask = self.slot_emit(llvm::ConstantOp { value: Ty::int_attr(mask, &dt), res: dt.clone(), ..Default::default() });
+        let masked = self.slot_fold(llvm::AndOp { lhs: def.into(), rhs: mask.into(), res: dt.clone(), ..Default::default() });
+        let combined = self.slot_fold(llvm::OrOp { lhs: masked.into(), rhs: value.into(), res: dt, ..Default::default() });
         self.int_to(combined, &rt)
     }
 
@@ -181,7 +170,7 @@ impl<'a> Rewriter<'_, 'a> {
         let var = self.body[declare].get("varInfo").expect("a declared variable");
         let expr = self.body[declare].get("locationExpr");
         let t = self.ty(v);
-        self.emit(llvm::DbgValueOp::new(v.into(), var, expr, t));
+        self.emit(llvm::DbgValueOp { value: v.into(), var_info: var, location_expr: expr, value_ty: t, ..Default::default() });
     }
 
     fn memset_value(&mut self, op: OpId, slot: &MemorySlot<'a>) -> ValueId {
@@ -191,21 +180,21 @@ impl<'a> Rewriter<'_, 'a> {
         let v = if let Some(byte) = self.body.const_index(val) {
             let byte = (byte as u128) & 0xff;
             let pattern = (0..width / 8).fold(0u128, |acc, k| acc | (byte << (8 * k)));
-            self.slot_emit(llvm::ConstantOp::new(Ty::int_attr(pattern, &int), int.clone()))
+            self.slot_emit(llvm::ConstantOp { value: Ty::int_attr(pattern, &int), res: int.clone(), ..Default::default() })
         } else if width == 8 {
             val
         } else {
-            let mut cur = self.slot_emit(llvm::ZExtOp::new(val.into(), false, Type::int(8), int.clone()));
+            let mut cur = self.slot_emit(llvm::ZExtOp { arg: val.into(), arg_ty: Type::int(8), res: int.clone(), ..Default::default() });
             let mut covered = 8;
             while covered < width {
-                let by = self.slot_emit(llvm::ConstantOp::new(Ty::int_attr(u128::from(covered), &int), int.clone()));
-                let shifted = self.slot_emit(llvm::ShlOp::new(cur.into(), by.into(), None, int.clone()));
-                cur = self.slot_emit(llvm::OrOp::new(cur.into(), shifted.into(), false, int.clone()));
+                let by = self.slot_emit(llvm::ConstantOp { value: Ty::int_attr(u128::from(covered), &int), res: int.clone(), ..Default::default() });
+                let shifted = self.slot_emit(llvm::ShlOp { lhs: cur.into(), rhs: by.into(), res: int.clone(), ..Default::default() });
+                cur = self.slot_emit(llvm::OrOp { lhs: cur.into(), rhs: shifted.into(), res: int.clone(), ..Default::default() });
                 covered *= 2;
             }
             cur
         };
-        if matches!(slot.elem, Type::Float(_)) { self.slot_emit(llvm::BitcastOp::new(v.into(), int, slot.elem.clone())) } else { v }
+        if matches!(slot.elem, Type::Float(_)) { self.slot_emit(llvm::BitcastOp { arg: v.into(), arg_ty: int, res: slot.elem.clone(), ..Default::default() }) } else { v }
     }
 }
 
@@ -233,7 +222,7 @@ impl Promotable for LlvmSlots {
     }
 
     fn default_value<'a>(&self, rw: &mut Rewriter<'_, 'a>, _alloc: OpId, slot: &MemorySlot<'a>) -> ValueId {
-        rw.slot_emit(llvm::UndefOp::new(slot.elem.clone()))
+        rw.slot_emit(llvm::UndefOp { res: slot.elem.clone(), ..Default::default() })
     }
 
     fn handle_block_argument<'a>(&self, rw: &mut Rewriter<'_, 'a>, alloc: OpId, _slot: &MemorySlot<'a>, arg: ValueId) {
@@ -286,7 +275,7 @@ impl Promotable for LlvmSlots {
             Some(Role::Memcpy) => {
                 let src = rw.body[op].operands()[1];
                 let st = rw.ty(src);
-                rw.slot_emit(llvm::LoadOp::new(src.into(), None, false, false, false, false, None, None, None, None, None, None, None, st, slot.elem.clone()))
+                rw.slot_emit(llvm::LoadOp { addr: src.into(), addr_ty: st, res: slot.elem.clone(), ..Default::default() })
             }
             _ => unreachable!("not a storing op"),
         }
@@ -332,7 +321,7 @@ impl Promotable for LlvmSlots {
                 if self.loads_from(rw.body, op, slot) {
                     let (def, dst) = (reaching.expect("a reaching definition"), rw.body[op].operands()[0]);
                     let (vt, dt) = (rw.ty(def), rw.ty(dst));
-                    rw.emit(llvm::StoreOp::new(def.into(), dst.into(), None, false, false, false, None, None, None, None, None, None, vt, dt));
+                    rw.emit(llvm::StoreOp { value: def.into(), addr: dst.into(), value_ty: vt, addr_ty: dt, ..Default::default() });
                 }
                 Deletion::Delete
             }
@@ -340,7 +329,7 @@ impl Promotable for LlvmSlots {
                 let v = rw.body[op].operands()[0];
                 rw.set_before(op);
                 let t = rw.ty(v);
-                let undef = rw.slot_emit(llvm::UndefOp::new(t));
+                let undef = rw.slot_emit(llvm::UndefOp { res: t, ..Default::default() });
                 rw.body.set_operand(op, 0, undef);
                 Deletion::Keep
             }
@@ -381,18 +370,7 @@ enum Access {
 
 impl Access {
     fn of(b: &Body<'_>, op: OpId) -> Option<Self> {
-        Some(match &*b[op].name() {
-            "llvm.alloca" => Self::Alloca,
-            "llvm.load" => Self::Load,
-            "llvm.store" => Self::Store,
-            "llvm.getelementptr" => Self::Gep,
-            "llvm.intr.memset" => Self::Memset,
-            "llvm.intr.memset.inline" => Self::MemsetInline,
-            "llvm.intr.memcpy" => Self::Memcpy,
-            "llvm.intr.memcpy.inline" => Self::MemcpyInline,
-            "llvm.intr.memmove" => Self::Memmove,
-            _ => return None,
-        })
+        Some(if b[op].is::<llvm::AllocaOp>() { Self::Alloca } else if b[op].is::<llvm::LoadOp>() { Self::Load } else if b[op].is::<llvm::StoreOp>() { Self::Store } else if b[op].is::<llvm::GEPOp>() { Self::Gep } else if b[op].is::<llvm::MemsetOp>() { Self::Memset } else if b[op].is::<llvm::MemsetInlineOp>() { Self::MemsetInline } else if b[op].is::<llvm::MemcpyOp>() { Self::Memcpy } else if b[op].is::<llvm::MemcpyInlineOp>() { Self::MemcpyInline } else if b[op].is::<llvm::MemmoveOp>() { Self::Memmove } else { return None })
     }
 
     fn memset(self) -> bool {

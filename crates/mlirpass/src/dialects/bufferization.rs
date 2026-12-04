@@ -22,6 +22,8 @@ impl Dialect for BufferizationDialect {
 
     fn implement(&self, i: &mut Implementations) {
         mlirformat::implement!(i, BodyCx, MaterializeInDestination: MemoryEffectOpInterface, DestinationStyleOpInterface);
+        #[cfg(feature = "dialect.bufferization")]
+        crate::subsets::implement_materialize_subsets(i);
     }
 
     #[cfg(feature = "dialect.bufferization")]
@@ -87,7 +89,7 @@ mod bufferizable {
 
         pub(crate) fn mem_cpy(&mut self, from: ValueId, to: ValueId) {
             let (ft, tt) = (self.body[from].ty.clone(), self.body[to].ty.clone());
-            self.emit(memref::CopyOp::new(from, to, ft, tt));
+            self.emit(memref::CopyOp { source: from, target: to, source_ty: ft, target_ty: tt, ..Default::default() });
         }
     }
 
@@ -228,7 +230,7 @@ mod bufferizable {
         fn bufferize(&self, rw: &mut Rewriter<'_, '_>, o: &BufferizationOptions, op: OpId) -> Result<(), Error> {
             let t = rw.body[op].operands()[0];
             let buffer = buffer_of(rw, o, t)?;
-            rw.emit(memref::DeallocOp::new(buffer, rw.body[buffer].ty.clone()));
+            rw.emit(memref::DeallocOp { memref: buffer, memref_ty: rw.body[buffer].ty.clone(), ..Default::default() });
             rw.erase_op(op);
             Ok(())
         }

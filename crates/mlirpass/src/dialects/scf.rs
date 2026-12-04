@@ -3,13 +3,13 @@ use alloc::vec::Vec;
 
 use mlirformat::interfaces::control_flow_interfaces::{RegionBranchOpInterface, RegionBranchTerminatorOpInterface};
 use mlirformat::interfaces::side_effect_interfaces::ConditionallySpeculatable;
-use mlirformat::interfaces::types::{Ofr, Operand, Point, Speculatability, Succ};
+use mlirformat::interfaces::types::{InvocationBounds, Ofr, Operand, Point, Speculatability, Succ};
 use mlirformat::interfaces::Implementations;
 use mlirformat::scf::{ConditionOp, YieldOp};
 use mlirformat::scf_hand::{ExecuteRegion, For, If, IndexSwitch, While};
 use mlirformat::Attribute;
 
-use crate::control_flow::{forward_all_terminator, region_branch_defaults};
+use crate::{forward_all_terminator, region_branch_defaults};
 use crate::{Body, BodyCx, Dialect, DialectInliner, OpId, ValueId};
 use mlirformat::arith;
 
@@ -109,7 +109,19 @@ impl<'a> RegionBranchOpInterface<'a, BodyCx> for If<'a> {
         }
     }
 
-    region_branch_defaults!(but_entry);
+    /// `IfOp::getRegionInvocationBounds`: of a constant condition the region it picks runs once
+    /// and the other never, else each at most once
+    fn get_region_invocation_bounds(&self, _: &Body<'a>, _: OpId, operands: &[Option<Attribute<'a>>]) -> Vec<InvocationBounds> {
+        match &operands[0] {
+            Some(Attribute::Bool(c)) => {
+                let (t, e) = if *c { (1, 0) } else { (0, 1) };
+                vec![InvocationBounds { lower: 0, upper: Some(t) }, InvocationBounds { lower: 0, upper: Some(e) }]
+            }
+            _ => vec![InvocationBounds { lower: 0, upper: Some(1) }; 2],
+        }
+    }
+
+    region_branch_defaults!(but_entry_bounds);
 }
 
 impl<'a> RegionBranchOpInterface<'a, BodyCx> for While<'a> {
@@ -158,7 +170,11 @@ macro_rules! run_once {
                 }
             }
 
-            region_branch_defaults!(but_entry);
+            fn get_region_invocation_bounds(&self, b: &Body<'a>, op: OpId, operands: &[Option<Attribute<'a>>]) -> Vec<InvocationBounds> {
+                self.bounds_for(b, op, operands)
+            }
+
+            region_branch_defaults!(but_entry_bounds);
         }
     )+};
 }
@@ -168,6 +184,11 @@ run_once!(ExecuteRegion, IndexSwitch);
 /// The regions a `run_once!` op enters, given its operands' constant values
 trait EntryFor<'a> {
     fn entry_for(&self, b: &Body<'a>, op: OpId, operands: &[Option<Attribute<'a>>]) -> Vec<Succ>;
+
+    /// How often each region runs: unknown unless the op says
+    fn bounds_for(&self, b: &Body<'a>, op: OpId, _: &[Option<Attribute<'a>>]) -> Vec<InvocationBounds> {
+        vec![InvocationBounds { lower: 0, upper: None }; b[op].regions().len()]
+    }
 }
 
 impl<'a> EntryFor<'a> for ExecuteRegion<'a> {
@@ -184,6 +205,20 @@ impl<'a> EntryFor<'a> for IndexSwitch<'a> {
         let Some(v) = Body::selector_of(&operands[0]) else { return self.get_successor_regions(b, op, Point::Parent) };
         let cases: Vec<i64> = self.cases.dense_values().unwrap_or_default();
         vec![Succ::Region(cases.iter().position(|x| i128::from(*x) == v).map_or(0, |i| i + 1))]
+    }
+
+    /// `IndexSwitchOp::getRegionInvocationBounds`: of a constant selector the region it picks runs
+    /// once and the others never, else each at most once
+    fn bounds_for(&self, b: &Body<'a>, op: OpId, operands: &[Option<Attribute<'a>>]) -> Vec<InvocationBounds> {
+        let n = b[op].regions().len();
+        match Body::selector_of(&operands[0]) {
+            Some(v) => {
+                let cases: Vec<i64> = self.cases.dense_values().unwrap_or_default();
+                let live = cases.iter().position(|x| i128::from(*x) == v).unwrap_or(n - 1);
+                (0..n).map(|i| InvocationBounds { lower: 0, upper: Some(u32::from(i == live)) }).collect()
+            }
+            None => vec![InvocationBounds { lower: 0, upper: Some(1) }; n],
+        }
     }
 }
 
@@ -288,8 +323,9 @@ impl DialectInliner for ScfDialect {
 
 #[cfg(feature = "dialect.bufferization")]
 mod bufferizable {
+    use mlirformat::scf_hand;
     use mlirformat::scf;
-    use mlirformat::{bufferization, memref};
+    use mlirformat::bufferization;
     use alloc::format;
     use alloc::vec;
     use alloc::vec::Vec;
@@ -338,12 +374,11 @@ mod bufferizable {
         b.last_op(body_of(b, op, r)).expect("a terminator")
     }
 
-    fn cast_buffer<'a>(rw: &mut Rewriter<'_, 'a>, buffer: ValueId, ty: &Type<'a>) -> ValueId {
+    fn cast_buffer<'a>(rw: &mut Rewriter<'_, 'a>, o: &BufferizationOptions, buffer: ValueId, ty: &Type<'a>) -> ValueId {
         if rw.body[buffer].ty == *ty {
             return buffer;
         }
-        let bt = rw.body[buffer].ty.clone();
-        rw.put(memref::CastOp::new(buffer, bt, ty.clone()))
+        o.cast(rw, ty.clone(), buffer)
     }
 
     fn region_contains(b: &Body<'_>, r: RegionId, mut of: Option<RegionId>) -> bool {
@@ -400,7 +435,7 @@ mod bufferizable {
                     return *n;
                 }
                 let ty = rw.body[*o].ty.clone();
-                let t = rw.emit(bufferization::ToTensorOp::new(*n, false, false, rw.body[*n].ty.clone(), ty));
+                let t = rw.emit(bufferization::ToTensorOp { buffer: *n, buffer_ty: rw.body[*n].ty.clone(), result: ty, ..Default::default() });
                 rw.body[t].results[0]
             })
             .collect()
@@ -491,7 +526,7 @@ mod bufferizable {
                 }
                 let b = buffer_of(rw, o, *v)?;
                 let ty = buffer_type(o, rw.body, results[k])?;
-                inits.push(cast_buffer(rw, b, &ty));
+                inits.push(cast_buffer(rw, o, b, &ty));
             }
             let tensors: Vec<bool> = operands[3..].iter().map(|v| is_tensor(&rw.body[*v].ty)).collect();
             let types: Vec<Type<'_>> = inits.iter().map(|v| rw.body[*v].ty.clone()).collect();
@@ -510,7 +545,7 @@ mod bufferizable {
             for (k, a) in new_args[1..].iter().enumerate() {
                 if tensors[k] {
                     let ty = rw.body[old_args[k + 1]].ty.clone();
-                    let t = rw.emit(bufferization::ToTensorOp::new(*a, false, false, rw.body[*a].ty.clone(), ty));
+                    let t = rw.emit(bufferization::ToTensorOp { buffer: *a, buffer_ty: rw.body[*a].ty.clone(), result: ty, ..Default::default() });
                     repl.push(rw.body[t].results[0]);
                 } else {
                     repl.push(*a);
@@ -715,7 +750,7 @@ mod bufferizable {
                     continue;
                 }
                 let ty = buffer_type(o, rw.body, old_before[k])?;
-                inits.push(cast_buffer(rw, init, &ty));
+                inits.push(cast_buffer(rw, o, init, &ty));
             }
             let mut after_types = Vec::new();
             for a in &old_after {
@@ -777,7 +812,7 @@ mod bufferizable {
                 let buffer = buffer_of(rw, o, *v)?;
                 let arg = rw.body[body_of(rw.body, w, 1)].args[k];
                 let ty = buffer_type(o, rw.body, arg)?;
-                new.push(cast_buffer(rw, buffer, &ty));
+                new.push(cast_buffer(rw, o, buffer, &ty));
             }
             rw.modify(op, |b| b.set_operands(op, new));
             Ok(())
@@ -858,7 +893,7 @@ mod bufferizable {
             rw.set_start(old_body);
             for (a, buf) in old_args[rank..].iter().zip(&buffers) {
                 let ty = rw.body[*a].ty.clone();
-                let t = rw.emit(bufferization::ToTensorOp::new(*buf, false, false, rw.body[*buf].ty.clone(), ty));
+                let t = rw.emit(bufferization::ToTensorOp { buffer: *buf, buffer_ty: rw.body[*buf].ty.clone(), result: ty, ..Default::default() });
                 let tv = rw.body[t].results[0];
                 for (user, k) in rw.body.uses_of(*a) {
                     if user != rw.body.owner_of(tv) {
@@ -937,11 +972,7 @@ mod bufferizable {
 
         fn aliasing_values(&self, _: &AnalysisState<'_>, b: &Body<'_>, (op, i): Operand) -> Vec<AliasingValue> {
             let Some(p) = b.parent_op(op) else { return Vec::new() };
-            match &*b[p].name() {
-                "scf.if" => vec![AliasingValue { value: b[p].results[i], relation: BufferRelation::Equivalent, definite: false }],
-                "scf.execute_region" => vec![AliasingValue::equivalent(b[p].results[i])],
-                _ => Vec::new(),
-            }
+            if b[p].is::<scf_hand::If>() { vec![AliasingValue { value: b[p].results[i], relation: BufferRelation::Equivalent, definite: false }] } else if b[p].is::<scf_hand::ExecuteRegion>() { vec![AliasingValue::equivalent(b[p].results[i])] } else { Vec::new() }
         }
 
         fn must_in_place(&self, _: &AnalysisState<'_>, _: &Body<'_>, _: Operand) -> bool {
@@ -950,8 +981,8 @@ mod bufferizable {
 
         fn bufferize(&self, rw: &mut Rewriter<'_, '_>, o: &BufferizationOptions, op: OpId) -> Result<(), Error> {
             let Some(p) = rw.body.parent_op(op) else { return Err(Error("unsupported scf::YieldOp parent".into())) };
-            let parent = alloc::string::String::from(rw.body[p].name());
-            if !matches!(&*parent, "scf.execute_region" | "scf.if" | "scf.index_switch" | "scf.for" | "scf.while") {
+            let d = &rw.body[p];
+            if !(d.is::<scf_hand::ExecuteRegion>() || d.is::<scf_hand::If>() || d.is::<scf_hand::IndexSwitch>() || d.is::<scf_hand::For>() || d.is::<scf_hand::While>()) {
                 return Err(Error("unsupported scf::YieldOp parent".into()));
             }
             let operands = rw.body[op].operands().to_vec();
@@ -962,14 +993,15 @@ mod bufferizable {
                     continue;
                 }
                 let mut buffer = buffer_of(rw, o, *v)?;
-                if matches!(&*parent, "scf.for" | "scf.if" | "scf.index_switch") {
+                let d = &rw.body[p];
+                if d.is::<scf_hand::For>() || d.is::<scf_hand::If>() || d.is::<scf_hand::IndexSwitch>() {
                     let r = rw.body[p].results[k];
                     let ty = buffer_type(o, rw.body, r)?;
-                    buffer = cast_buffer(rw, buffer, &ty);
-                } else if &*parent == "scf.while" {
+                    buffer = cast_buffer(rw, o, buffer, &ty);
+                } else if rw.body[p].is::<scf_hand::While>() {
                     let arg = rw.body[body_of(rw.body, p, 0)].args[k];
                     let ty = buffer_type(o, rw.body, arg)?;
-                    buffer = cast_buffer(rw, buffer, &ty);
+                    buffer = cast_buffer(rw, o, buffer, &ty);
                 }
                 new.push(buffer);
             }

@@ -9,6 +9,6 @@ pub fn convert_math_to_spirv<'a>(body: &mut crate::Body<'a>, op: crate::OpId) ->
     let i = patterns.converter(&tc);
     MathToSpirv::populate(&mut patterns, i, MathSpirvOptions { shader: env.allows_cap("Shader") });
     let mut target = env.conversion_target();
-    target.legal_op("builtin.unrealized_conversion_cast");
+    target.legal_op(crate::op_key!(mlirformat::builtin::UnrealizedConversionCast));
     crate::Converter::new(&target, &patterns, crate::ConversionConfig::default()).apply(body, &[op], crate::Mode::Partial)
 }

@@ -1,5 +1,6 @@
 use alloc::vec;
 use alloc::vec::Vec;
+use mlirformat::tosa;
 
 use mlirformat::interfaces::infer_type_op_interface::ReifyRankedShapedTypeOpInterface;
 use mlirformat::interfaces::types::Ofr;
@@ -16,16 +17,17 @@ impl Dialect for TosaDialect {
         "tosa"
     }
 
+    fn materialize<'a>(&self, value: &mlirformat::Attribute<'a>, ty: &mlirformat::Type<'a>) -> Option<alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>> {
+        crate::TosaCanon::materialize(value, ty)
+    }
+
     fn implement(&self, i: &mut Implementations) {
         mlirformat::implement!(i, BodyCx, TransposeOp: ReifyRankedShapedTypeOpInterface);
     }
 
     fn constant_value<'a>(&self, b: &Body<'a>, op: OpId) -> Option<Attribute<'a>> {
         let d = &b[op];
-        match &*d.name() {
-            "tosa.const" | "tosa.const_shape" => d.get("values"),
-            _ => d.get("value"),
-        }
+        if d.is::<tosa::ConstOp>() || d.is::<tosa::ConstShapeOp>() { d.get("values") } else { d.get("value") }
     }
 }
 
@@ -40,7 +42,7 @@ impl<'a> ReifyRankedShapedTypeOpInterface<'a, BodyCx> for TransposeOp<'a> {
             let from = perms.get(at).and_then(|p| usize::try_from(*p).ok()).ok_or_else(unknown)?;
             out[at] = if dims[from] == Dim::DYNAMIC {
                 let k = rw.value_of(Ofr::C(from as i64));
-                let d = rw.emit(tensor::DimOp::new(self.input1, k, self.input1_ty.clone(), Type::Index, Type::Index));
+                let d = rw.emit(tensor::DimOp { source: self.input1, index: k, source_ty: self.input1_ty.clone(), index_ty: Type::Index, result: Type::Index, ..Default::default() });
                 Ofr::V(rw.body[d].results[0])
             } else {
                 Ofr::C(dims[from])

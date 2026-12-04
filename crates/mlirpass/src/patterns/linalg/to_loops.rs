@@ -21,7 +21,8 @@ pub enum LinalgLoops {
 impl LinalgLoops {
     pub(crate) fn lower(self, body: &mut Body<'_>, op: OpId) {
         let mut set = crate::canonicalization_patterns();
-        set.retain(|p| matches!(p.root(), Some("memref.dim" | "tensor.dim" | "affine.apply")));
+        let keep = [crate::op_key!(mlirformat::memref::DimOp), crate::op_key!(mlirformat::tensor::DimOp), crate::op_key!(mlirformat::affine_ops::Apply)];
+        set.retain(|p| p.root().is_some_and(|r| keep.contains(&r)));
         set.add(LinalgRewrite(self));
         set.add(FoldAffineOp);
         for r in body[op].regions() {
@@ -37,12 +38,12 @@ impl Pattern for LinalgRewrite {
         "LinalgRewritePattern"
     }
 
-    fn root(&self) -> Option<&str> {
+    fn root(&self) -> Option<core::any::TypeId> {
         None
     }
 
     fn rewrite(&self, rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
-        if !rw.body[op].name().starts_with("linalg.") || !rw.body.pure_buffer(op) {
+        if !rw.body.implements::<dyn mlirformat::interfaces::destination_style_op_interface::DestinationStyleOpInterface<'static, crate::BodyCx>>(op) || !rw.body.pure_buffer(op) {
             return false;
         }
         let Some(maps) = rw.body.indexing_maps(op) else { return false };
@@ -73,8 +74,8 @@ impl Pattern for FoldAffineOp {
         "FoldAffineOp"
     }
 
-    fn root(&self) -> Option<&str> {
-        Some("affine.apply")
+    fn root(&self) -> Option<core::any::TypeId> {
+        Some(crate::op_key!(mlirformat::affine_ops::Apply))
     }
 
     fn benefit(&self) -> u16 {
@@ -86,7 +87,7 @@ impl Pattern for FoldAffineOp {
         let ([e], inputs) = (&map.results[..], map.dims + map.syms) else { return false };
         match (e, inputs) {
             (&AffineExpr::Const(c), 0) => {
-                rw.replace_by(op, arith::Constant::new(Attribute::index(c), Type::Index));
+                rw.replace_by(op, arith::Constant { value: Attribute::index(c), result: Type::Index, ..Default::default() });
                 true
             }
             (AffineExpr::Dim(_) | AffineExpr::Sym(_), 1) => {
@@ -100,12 +101,12 @@ impl Pattern for FoldAffineOp {
 }
 
 impl Body<'_> {
-    fn iterator_reductions(&self, op: OpId, maps: &[AffineMap]) -> Vec<bool> {
+    pub(crate) fn iterator_reductions(&self, op: OpId, maps: &[AffineMap]) -> Vec<bool> {
         let n = maps.first().map_or(0, |m| m.dims);
         if let Some(Attribute::Array(its)) = self[op].get("iterator_types") {
             return its.iter().map(|a| alloc::format!("{a}").contains("reduction")).collect();
         }
-        if let Some(dsl) = crate::OpDsl::of(&self[op].name()).filter(|d| !d.rank_polymorphic()) {
+        if let Some(dsl) = self.op_dsl(op).filter(|d| !d.rank_polymorphic()) {
             return dsl.reductions.to_vec();
         }
         let inits = self.dps_inits(op).unwrap_or(0..0);
@@ -141,11 +142,11 @@ impl<'a> Rewriter<'_, 'a> {
 
     fn dim(&mut self, v: ValueId, i: usize) -> ValueId {
         let c = self.index(i64::try_from(i).unwrap_or_default());
-        self.emit_or_fold(memref::DimOp::new(v, c, self.body[v].ty.clone(), Type::Index, Type::Index))[0]
+        self.emit_or_fold(memref::DimOp { source: v, index: c, source_ty: self.body[v].ty.clone(), index_ty: Type::Index, result: Type::Index, ..Default::default() })[0]
     }
 
     fn index(&mut self, v: i64) -> ValueId {
-        let c = self.emit(arith::Constant::new(Attribute::index(v), Type::Index));
+        let c = self.emit(arith::Constant { value: Attribute::index(v), result: Type::Index, ..Default::default() });
         self.body[c].results[0]
     }
 
@@ -161,9 +162,9 @@ impl<'a> Rewriter<'_, 'a> {
         for &[lb, ub, step] in bounds {
             let region = self.new_region();
             let lt = self.body[lb].ty.clone();
-            let op = scf_hand::For::new(lb, ub, step, alloc::vec![], false, region, lt.clone(), alloc::vec![]);
+            let op = scf_hand::For { lower_bound: lb, upper_bound: ub, step, region, lower_bound_ty: lt.clone(), ..Default::default() };
             let f = self.with_body(alloc::boxed::Box::new(op), &[vec![lt]], &mut |rw, _, a| {
-                rw.emit(scf::YieldOp::new(alloc::vec![], alloc::vec![]));
+                rw.emit(scf::YieldOp { ..Default::default() });
                 ivs.push(a[0]);
             });
             let blk = self.body.top_block(f);
@@ -182,9 +183,9 @@ impl<'a> Rewriter<'_, 'a> {
                 _ => ((alloc::vec![lb], AffineMap::identity(1)), (alloc::vec![ub], AffineMap::identity(1))),
             };
             let region = self.new_region();
-            let op = affine_ops::For::new(lbs, ubs, alloc::vec![], Attribute::from(&lmap), Attribute::from(&umap), Attribute::index(step), region, Type::Index, Type::Index, alloc::vec![]);
+            let op = affine_ops::For { lower_bound_operands: lbs, upper_bound_operands: ubs, lower_bound_map: Attribute::from(&lmap), upper_bound_map: Attribute::from(&umap), step: Attribute::index(step), region, lower_bound_operands_ty: Type::Index, upper_bound_operands_ty: Type::Index, ..Default::default() };
             let f = self.with_body(alloc::boxed::Box::new(op), &[vec![Type::Index]], &mut |rw, _, a| {
-                rw.emit(affine::AffineYieldOp::new(alloc::vec![], alloc::vec![]));
+                rw.emit(affine::AffineYieldOp { ..Default::default() });
                 ivs.push(a[0]);
             });
             let blk = self.body.top_block(f);
@@ -204,9 +205,9 @@ impl<'a> Rewriter<'_, 'a> {
         }
         let [lbs, ubs, steps] = [0, 1, 2].map(|k| bounds[..n].iter().map(|b| b[k]).collect::<Vec<_>>());
         let region = self.new_region();
-        let op = scf::ParallelOp::new(lbs, ubs, steps, alloc::vec![], region, Type::Index, Type::Index, Type::Index, alloc::vec![], alloc::vec![]);
+        let op = scf::ParallelOp { lower_bound: lbs, upper_bound: ubs, step: steps, region, lower_bound_ty: Type::Index, upper_bound_ty: Type::Index, step_ty: Type::Index, ..Default::default() };
         let p = self.with_body(alloc::boxed::Box::new(op), &[vec![Type::Index; n]], &mut |rw, _, a| {
-            rw.emit(scf::ReduceOp::new(alloc::vec![], alloc::vec::Vec::new(), alloc::vec![]));
+            rw.emit(scf::ReduceOp { ..Default::default() });
             ivs.extend_from_slice(a);
         });
         let blk = self.body.top_block(p);
@@ -221,7 +222,7 @@ impl<'a> Rewriter<'_, 'a> {
                 let mut m = AffineMap { dims: map.dims, syms: map.syms, results: vec![e.clone()] };
                 let mut ops: crate::Ids<ValueId> = vals.into();
                 self.body.canonicalize_map_or_set(&mut m, &mut ops);
-                let a = { let o_: &[ValueId] = &ops; self.emit(affine_ops::Apply::new(o_[0..].to_vec(), Attribute::from(&m), Type::Index, Type::Index)) };
+                let a = { let o_: &[ValueId] = &ops; self.emit(affine_ops::Apply { map_operands: o_[0..].to_vec(), map: Attribute::from(&m), operands_ty: Type::Index, result: Type::Index, ..Default::default() }) };
                 self.body[a].results[0]
             })
             .collect()
@@ -255,9 +256,9 @@ impl<'a> Rewriter<'_, 'a> {
             let (vt, bt) = (self.body[value].ty.clone(), self.body[buffer].ty.clone());
             if affine {
                 let m = self.access_map(buffer);
-                self.emit(affine_ops::Store::new(value, buffer, at.to_vec(), m, bt, Type::Index, vt));
+                self.emit(affine_ops::Store { value, memref: buffer, indices: at.to_vec(), map: m, memref_ty: bt, indices_ty: Type::Index, result: vt, ..Default::default() });
             } else {
-                self.emit(memref::StoreOp::new(value, buffer, at.to_vec(), None, None, vt, bt, Type::Index));
+                self.emit(memref::StoreOp { value, memref: buffer, indices: at.to_vec(), value_ty: vt, memref_ty: bt, indices_ty: Type::Index, ..Default::default() });
             }
         }
     }
@@ -267,9 +268,9 @@ impl<'a> Rewriter<'_, 'a> {
         let vt = self.body[v].ty.clone();
         if affine {
             let m = self.access_map(v);
-            self.put(affine_ops::Load::new(v, at.to_vec(), m, vt, Type::Index, ty))
+            self.put(affine_ops::Load { memref: v, indices: at.to_vec(), map: m, memref_ty: vt, indices_ty: Type::Index, result: ty, ..Default::default() })
         } else {
-            self.put(memref::LoadOp::new(v, at.to_vec(), None, None, None, vt, Type::Index, ty))
+            self.put(memref::LoadOp { memref: v, indices: at.to_vec(), memref_ty: vt, indices_ty: Type::Index, result: ty, ..Default::default() })
         }
     }
 

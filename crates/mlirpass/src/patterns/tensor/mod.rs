@@ -1,4 +1,4 @@
-mod canonicalize;
+pub(crate) mod canonicalize;
 #[cfg(feature = "dialect.linalg")]
 mod to_linalg;
 

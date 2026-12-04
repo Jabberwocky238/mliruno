@@ -1,4 +1,4 @@
-use mlirformat::{FloatKind, Type};
+use mlirformat::{math, FloatKind, Type};
 
 use crate::ArithFolder as Folder;
 use crate::{Fold, Folded};
@@ -19,29 +19,38 @@ macro_rules! cmath {
             }
         }
 
-        fn cmath(op: &str) -> Option<(fn(f64) -> f64, fn(f32) -> f32, bool)> {
-            match op {
-                $(stringify!($e) => Some((libm::$e, libm::$ef, true)),)*
-                $(stringify!($p) => Some((libm::$p, libm::$pf, false)),)*
+        /// The unary math ops folded through a C math function of their name
+        #[allow(non_camel_case_types)]
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum Libm {
+            $($e,)*
+            $($p,)*
+            cbrt,
+            $($f,)*
+        }
+
+        /// `f`'s functions (f64, f32) and whether they are exact
+        fn cmath(f: Libm) -> Option<(fn(f64) -> f64, fn(f32) -> f32, bool)> {
+            match f {
+                $(Libm::$e => Some((libm::$e, libm::$ef, true)),)*
+                $(Libm::$p => Some((libm::$p, libm::$pf, false)),)*
                 #[cfg(feature = "std")]
-                "cbrt" => Some((|x| c::cbrt(x), |x| c::cbrtf(x), false)),
+                Libm::cbrt => Some((|x| c::cbrt(x), |x| c::cbrtf(x), false)),
                 $(#[cfg(feature = "std")]
-                stringify!($f) => Some((|x| c::$f(x), |x| c::$ff(x), false)),)*
+                Libm::$f => Some((|x| c::$f(x), |x| c::$ff(x), false)),)*
+                #[allow(unreachable_patterns)]
                 _ => None,
             }
         }
 
+        /// atan2's functions (`atan2`) or pow's
         #[cfg(feature = "std")]
-        fn cmath2(op: &str) -> Option<(fn(f64, f64) -> f64, fn(f32, f32) -> f32)> {
-            match op {
-                "atan2" => Some((|y, x| c::atan2(y, x), |y, x| c::atan2f(y, x))),
-                "powf" => Some((|x, y| c::pow(x, y), |x, y| c::powf(x, y))),
-                _ => None,
-            }
+        fn cmath2(atan2: bool) -> Option<(fn(f64, f64) -> f64, fn(f32, f32) -> f32)> {
+            if atan2 { Some((|y, x| c::atan2(y, x), |y, x| c::atan2f(y, x))) } else { Some((|x, y| c::pow(x, y), |x, y| c::powf(x, y))) }
         }
 
         #[cfg(not(feature = "std"))]
-        fn cmath2(_: &str) -> Option<(fn(f64, f64) -> f64, fn(f32, f32) -> f32)> {
+        fn cmath2(_: bool) -> Option<(fn(f64, f64) -> f64, fn(f32, f32) -> f32)> {
             None
         }
     };
@@ -56,6 +65,78 @@ cmath! {
         sin sinf, sinh sinhf, erf erff, erfc erfcf, log logf, log2 log2f, log10 log10f, log1p log1pf, exp expf,
         exp2 exp2f, tan tanf, tanh tanhf;
 }
+
+/// The math ops with a folder
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MathFold {
+    Absf,
+    Ceil,
+    Floor,
+    Roundeven,
+    Copysign,
+    Absi,
+    Ctlz,
+    Cttz,
+    Ctpop,
+    Ipowi,
+    Rsqrt,
+    Fpowi,
+    Sincos,
+    Isfinite,
+    Isinf,
+    Isnan,
+    Isnormal,
+    Atan2,
+    Powf,
+    Libm(Libm),
+}
+
+crate::patterns::canonicalize::op_folds!(implement_folds, Folder::fold_math;
+    math::AbsF => MathFold::Absf,
+    math::CeilOp => MathFold::Ceil,
+    math::FloorOp => MathFold::Floor,
+    math::RoundEvenOp => MathFold::Roundeven,
+    math::CopySignOp => MathFold::Copysign,
+    math::AbsIOp => MathFold::Absi,
+    math::CountLeadingZerosOp => MathFold::Ctlz,
+    math::CountTrailingZerosOp => MathFold::Cttz,
+    math::CtPopOp => MathFold::Ctpop,
+    math::IPowIOp => MathFold::Ipowi,
+    math::RsqrtOp => MathFold::Rsqrt,
+    math::FPowIOp => MathFold::Fpowi,
+    math::SincosOp => MathFold::Sincos,
+    math::IsFiniteOp => MathFold::Isfinite,
+    math::IsInfOp => MathFold::Isinf,
+    math::IsNaNOp => MathFold::Isnan,
+    math::IsNormalOp => MathFold::Isnormal,
+    math::Atan2Op => MathFold::Atan2,
+    math::PowFOp => MathFold::Powf,
+    math::SqrtOp => MathFold::Libm(Libm::sqrt),
+    math::RoundOp => MathFold::Libm(Libm::round),
+    math::TruncOp => MathFold::Libm(Libm::trunc),
+    math::ExpM1Op => MathFold::Libm(Libm::expm1),
+    math::AcosOp => MathFold::Libm(Libm::acos),
+    math::AcoshOp => MathFold::Libm(Libm::acosh),
+    math::AsinOp => MathFold::Libm(Libm::asin),
+    math::AsinhOp => MathFold::Libm(Libm::asinh),
+    math::AtanOp => MathFold::Libm(Libm::atan),
+    math::AtanhOp => MathFold::Libm(Libm::atanh),
+    math::CosOp => MathFold::Libm(Libm::cos),
+    math::CoshOp => MathFold::Libm(Libm::cosh),
+    math::SinOp => MathFold::Libm(Libm::sin),
+    math::SinhOp => MathFold::Libm(Libm::sinh),
+    math::ErfOp => MathFold::Libm(Libm::erf),
+    math::ErfcOp => MathFold::Libm(Libm::erfc),
+    math::LogOp => MathFold::Libm(Libm::log),
+    math::Log2Op => MathFold::Libm(Libm::log2),
+    math::Log10Op => MathFold::Libm(Libm::log10),
+    math::Log1pOp => MathFold::Libm(Libm::log1p),
+    math::ExpOp => MathFold::Libm(Libm::exp),
+    math::Exp2Op => MathFold::Libm(Libm::exp2),
+    math::TanOp => MathFold::Libm(Libm::tan),
+    math::TanhOp => MathFold::Libm(Libm::tanh),
+    math::CbrtOp => MathFold::Libm(Libm::cbrt),
+);
 
 trait FloatFolds: Sized {
     fn through(self, f: fn(f64) -> f64, ff: fn(f32) -> f32) -> Option<Self>;
@@ -147,31 +228,33 @@ impl<'x, 'a> Folder<'x, 'a> {
         Fold::from(Folded::Attr(if c.elements { Const::splat(bit, ty).into() } else { Const::scalar(bit, ty).into() }))
     }
 
-    pub fn math(&mut self) -> Fold<'a> {
-        let name = alloc::string::String::from(self.b[self.op].name());
-        let Some(op) = name.strip_prefix("math.") else { return Fold::Failed };
-        match op {
-            "absf" => self.float_unary(|a| Some(if a.is_negative() { a.neg() } else { a })),
-            "ceil" => self.float_unary(|a| a.integral(libm::ceil)),
-            "floor" => self.float_unary(|a| a.integral(libm::floor)),
-            "roundeven" => self.float_unary(|a| a.integral(libm::rint)),
-            "copysign" => self.binary(None, |a, b| {
+    fn fold_math(b: &mut crate::Body<'a>, op: crate::OpId, c: &[Option<mlirformat::Attribute<'a>>], kind: MathFold) -> Fold<'a> {
+        Folder { b, op, c }.math(kind)
+    }
+
+    fn math(&mut self, kind: MathFold) -> Fold<'a> {
+        match kind {
+            MathFold::Absf => self.float_unary(|a| Some(if a.is_negative() { a.neg() } else { a })),
+            MathFold::Ceil => self.float_unary(|a| a.integral(libm::ceil)),
+            MathFold::Floor => self.float_unary(|a| a.integral(libm::floor)),
+            MathFold::Roundeven => self.float_unary(|a| a.integral(libm::rint)),
+            MathFold::Copysign => self.binary(None, |a, b| {
                 let (a, b) = (a.float()?, b.float()?);
                 Some(Scalar::Float(if a.is_negative() != b.is_negative() { a.neg() } else { a }))
             }).map(Folded::Attr).into(),
-            "absi" => self.int_unary(|a| if a.is_negative() { a.neg() } else { a }),
-            "ctlz" => self.int_unary(|a| ApInt::new(a.width, a.count_leading_zeros().into())),
-            "cttz" => self.int_unary(|a| ApInt::new(a.width, a.count_trailing_zeros().into())),
-            "ctpop" => self.int_unary(|a| ApInt::new(a.width, a.popcount().into())),
-            "ipowi" => self.binary(None, |a, b| Some(Scalar::Int(a.int().filter(|a| a.width != 1)?.ipowi(b.int()?)?))).map(Folded::Attr).into(),
-            "rsqrt" => self.float_unary(|a| match a.kind {
+            MathFold::Absi => self.int_unary(|a| if a.is_negative() { a.neg() } else { a }),
+            MathFold::Ctlz => self.int_unary(|a| ApInt::new(a.width, a.count_leading_zeros().into())),
+            MathFold::Cttz => self.int_unary(|a| ApInt::new(a.width, a.count_trailing_zeros().into())),
+            MathFold::Ctpop => self.int_unary(|a| ApInt::new(a.width, a.popcount().into())),
+            MathFold::Ipowi => self.binary(None, |a, b| Some(Scalar::Int(a.int().filter(|a| a.width != 1)?.ipowi(b.int()?)?))).map(Folded::Attr).into(),
+            MathFold::Rsqrt => self.float_unary(|a| match a.kind {
                 _ if a.is_negative() => None,
                 FloatKind::F64 => ApFloat::from_bits(FloatKind::F64, (1.0 / libm::sqrt(f64::from_bits(a.bits))).to_bits()),
                 FloatKind::F32 => ApFloat::from_bits(FloatKind::F32, (1.0 / libm::sqrtf(f32::from_bits(a.bits as u32))).to_bits().into()),
                 _ => None,
             }),
-            "fpowi" => {
-                let Some((f, ff)) = cmath2("powf") else { return Fold::Failed };
+            MathFold::Fpowi => {
+                let Some((f, ff)) = cmath2(false) else { return Fold::Failed };
                 let (Some(l), Some(r)) = (self.cst(0), self.cst(1)) else { return Fold::Failed };
                 if l.elements != r.elements || l.ty.shape() != r.ty.shape() {
                     return Fold::Failed;
@@ -189,8 +272,8 @@ impl<'x, 'a> Folder<'x, 'a> {
                 let Some(values) = (0..n).map(|i| pow(l.at(i), r.at(i))).collect::<Option<alloc::vec::Vec<_>>>() else { return Fold::Failed };
                 Folded::Attr(Const { ty: l.ty.clone(), values, elements: l.elements }.into()).into()
             }
-            "sincos" => {
-                let (Some((sin, sinf, _)), Some((cos, cosf, _))) = (cmath("sin"), cmath("cos")) else { return Fold::Failed };
+            MathFold::Sincos => {
+                let (Some((sin, sinf, _)), Some((cos, cosf, _))) = (cmath(Libm::sin), cmath(Libm::cos)) else { return Fold::Failed };
                 let ty = self.ty();
                 let folded = |f: fn(f64) -> f64, ff: fn(f32) -> f32| match self.unary(ty.clone(), |x| Some(Scalar::Float(x.float()?.through(f, ff)?))) {
                     Fold::Results(r) => r.into_iter().next(),
@@ -201,13 +284,13 @@ impl<'x, 'a> Folder<'x, 'a> {
                     _ => Fold::Failed,
                 }
             }
-            "isfinite" => self.classify(|a| Some(!a.is_nan() && !a.is_inf())),
-            "isinf" => self.classify(|a| Some(a.is_inf())),
-            "isnan" => self.classify(|a| Some(a.is_nan())),
-            "isnormal" => self.classify(ApFloat::is_normal),
-            "atan2" | "powf" => {
-                let Some((f, ff)) = cmath2(op) else { return Fold::Failed };
-                let atan2 = op == "atan2";
+            MathFold::Isfinite => self.classify(|a| Some(!a.is_nan() && !a.is_inf())),
+            MathFold::Isinf => self.classify(|a| Some(a.is_inf())),
+            MathFold::Isnan => self.classify(|a| Some(a.is_nan())),
+            MathFold::Isnormal => self.classify(ApFloat::is_normal),
+            MathFold::Atan2 | MathFold::Powf => {
+                let atan2 = kind == MathFold::Atan2;
+                let Some((f, ff)) = cmath2(atan2) else { return Fold::Failed };
                 self.binary(None, |a, b| {
                     let (a, b) = (a.float()?, b.float()?);
                     if atan2 && a.is_zero() && b.is_zero() {
@@ -218,11 +301,11 @@ impl<'x, 'a> Folder<'x, 'a> {
                 .map(Folded::Attr)
                 .into()
             }
-            _ => {
+            MathFold::Libm(op) => {
                 let Some((f, ff, exact)) = cmath(op) else { return Fold::Failed };
                 let refuses = |a: ApFloat| match op {
-                    "log" | "log2" | "log10" | "sqrt" => a.is_negative(),
-                    "log1p" => match a.kind {
+                    Libm::log | Libm::log2 | Libm::log10 | Libm::sqrt => a.is_negative(),
+                    Libm::log1p => match a.kind {
                         FloatKind::F64 => (f64::from_bits(a.bits) + 1.0).is_sign_negative(),
                         _ => (f32::from_bits(a.bits as u32) + 1.0).is_sign_negative(),
                     },

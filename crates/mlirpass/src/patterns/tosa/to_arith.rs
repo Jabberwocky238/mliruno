@@ -33,33 +33,33 @@ impl<'a> Sc<'_, '_, 'a, '_> {
             }
             _ => Attribute::Int { lit: mlirformat::Str::Owned(format!("{v}")), ty: Some(ty.clone()) },
         };
-        self.cr.emit(arith::Constant::new(attr, ty.clone()))
+        self.cr.emit(arith::Constant { value: attr, result: ty.clone(), ..Default::default() })
     }
 
     fn extui(&mut self, v: ValueId, ty: &Type<'a>) -> ValueId {
         let vt = self.cr.ty(v);
-        self.cr.emit(arith::ExtUI::new(v, false, vt, ty.clone()))
+        self.cr.emit(arith::ExtUI { input: v, in_ty: vt, out: ty.clone(), ..Default::default() })
     }
 
     fn extsi(&mut self, v: ValueId, ty: &Type<'a>) -> ValueId {
         let vt = self.cr.ty(v);
-        self.cr.emit(arith::ExtSI::new(v, vt, ty.clone()))
+        self.cr.emit(arith::ExtSI { input: v, in_ty: vt, out: ty.clone(), ..Default::default() })
     }
 
     fn trunci(&mut self, v: ValueId, ty: &Type<'a>) -> ValueId {
         let vt = self.cr.ty(v);
-        self.cr.emit(arith::TruncI::new(v, None, vt, ty.clone()))
+        self.cr.emit(arith::TruncI { input: v, in_ty: vt, out: ty.clone(), ..Default::default() })
     }
 
     fn cmp(&mut self, pred: i64, a: ValueId, b: ValueId) -> ValueId {
         let ty = Self::container(Type::int(1), &self.cr.rw.body[a].ty.clone());
-        self.cr.emit(arith::CmpI::new(arith::CmpIPredicate::try_from((pred) as i64).expect("case"), a, b, self.cr.ty(a), ty))
+        self.cr.emit(arith::CmpI { predicate: arith::CmpIPredicate::try_from((pred) as i64).expect("case"), lhs: a, rhs: b, ty: self.cr.ty(a), result: ty, ..Default::default() })
     }
 
     fn select(&mut self, c: ValueId, a: ValueId, b: ValueId) -> ValueId {
         let ty = self.cr.rw.body[a].ty.clone();
         let ct = self.cr.ty(c);
-        self.cr.emit(arith::Select::new(c, a, b, ct, ty))
+        self.cr.emit(arith::Select { condition: c, true_value: a, false_value: b, condition_ty: ct, result: ty, ..Default::default() })
     }
 
     fn ty(&self, v: ValueId) -> Type<'a> {
@@ -67,27 +67,27 @@ impl<'a> Sc<'_, '_, 'a, '_> {
     }
 
     fn add(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        self.cr.emit(arith::AddI::new(a, b, None, self.cr.ty(a)))
+        self.cr.emit(arith::AddI { lhs: a, rhs: b, result: self.cr.ty(a), ..Default::default() })
     }
 
     fn sub(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        self.cr.emit(arith::SubI::new(a, b, None, self.cr.ty(a)))
+        self.cr.emit(arith::SubI { lhs: a, rhs: b, result: self.cr.ty(a), ..Default::default() })
     }
 
     fn mul(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        self.cr.emit(arith::MulI::new(a, b, None, self.cr.ty(a)))
+        self.cr.emit(arith::MulI { lhs: a, rhs: b, result: self.cr.ty(a), ..Default::default() })
     }
 
     fn shl(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        self.cr.emit(arith::ShLI::new(a, b, None, self.cr.ty(a)))
+        self.cr.emit(arith::ShLI { lhs: a, rhs: b, result: self.cr.ty(a), ..Default::default() })
     }
 
     fn shr(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        self.cr.emit(arith::ShRSI::new(a, b, false, self.cr.ty(a)))
+        self.cr.emit(arith::ShRSI { lhs: a, rhs: b, result: self.cr.ty(a), ..Default::default() })
     }
 
     fn shrui(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        self.cr.emit(arith::ShRUI::new(a, b, false, self.cr.ty(a)))
+        self.cr.emit(arith::ShRUI { lhs: a, rhs: b, result: self.cr.ty(a), ..Default::default() })
     }
 }
 
@@ -115,7 +115,7 @@ impl TosaToArith {
     fn constant<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: tosa::ConstOp<'a>) -> bool {
         let Some(v) = cr.rw.body[op].get("values") else { return false };
         let ty = cr.rw.body[cr.rw.body[op].results[0]].ty.clone();
-        cr.replace_by(op, arith::Constant::new(v, ty));
+        cr.replace_by(op, arith::Constant { value: v, result: ty, ..Default::default() });
         true
     }
 
@@ -166,7 +166,7 @@ impl TosaToArith {
         let thirty = s.cst(&i32t, 30);
         let thirty_two = s.cst(&i32t, 32);
         let vt = s.ty(value);
-        let ext = s.cr.rw.emit(arith::MulSIExtended::new(value, mult, vt.clone(), vt));
+        let ext = s.cr.rw.emit(arith::MulSIExtended { lhs: value, rhs: mult, low: vt.clone(), high: vt, ..Default::default() });
         let (mut low, mut high) = (s.cr.rw.body[ext].results[0], s.cr.rw.body[ext].results[1]);
         let over = s.cmp(CmpIPredicate::sge as i64, shift32, thirty_two);
         let round_high = s.cmp(CmpIPredicate::sgt as i64, shift32, thirty_two);

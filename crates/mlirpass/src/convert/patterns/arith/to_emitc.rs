@@ -52,8 +52,8 @@ impl ArithToEmitc {
     }
 
     /// `T` of `operands` and result type `ty`, replacing `op`
-    fn replace<'a, T: crate::convert::from_operands::FromOperands<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[ValueId], ty: Type<'a>) {
-        let v = cr.emitc::<T>(operands, ty);
+    fn replace<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[ValueId], ty: Type<'a>, to: crate::convert::from_operands::MapTarget<'a>) {
+        let v = cr.emitc(operands, ty, to);
         cr.replace_values(op, &[v]);
     }
 
@@ -63,23 +63,23 @@ impl ArithToEmitc {
         if matches!(c.result, Type::Shaped(ref s) if s.kind == ShapedKind::MemRef) {
             return false;
         }
-        cr.replace_by(op, emitc::ConstantOp::new(c.value, ty));
+        cr.replace_by(op, emitc::ConstantOp { value: c.value, result: ty, ..Default::default() });
         true
     }
 
-    fn plain<'a, T: crate::convert::from_operands::FromOperands<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
+    fn plain<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], to: crate::convert::from_operands::MapTarget<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let Some(ty) = cr.converted_result(op) else { return false };
-        Self::replace::<T>(cr, op, &ops, ty);
+        Self::replace(cr, op, &ops, ty, to);
         true
     }
 
-    fn unsigned_binary<'a, T: crate::convert::from_operands::FromOperands<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
+    fn unsigned_binary<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], to: crate::convert::from_operands::MapTarget<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let Some(ty) = cr.converted_result(op).filter(|t| matches!(t, Type::Integer { .. })) else { return false };
         let u = Emitc::signedness(&ty, true);
         let (l, r) = (cr.emitc_cast(ops[0], u.clone()), cr.emitc_cast(ops[1], u.clone()));
-        let v = cr.emitc::<T>(&[l, r], u);
+        let v = cr.emitc(&[l, r], u, to);
         let res = cr.emitc_cast(v, ty);
         cr.replace_values(op, &[res]);
         true
@@ -91,7 +91,7 @@ impl ArithToEmitc {
         o.typed::<arith::AddI>().map(|x| x.overflow_flags.clone()).or_else(|| o.typed::<arith::SubI>().map(|x| x.overflow_flags.clone())).or_else(|| o.typed::<arith::MulI>().map(|x| x.overflow_flags.clone())).flatten()
     }
 
-    fn integer<'a, T: crate::convert::from_operands::FromOperands<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
+    fn integer<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], to: crate::convert::from_operands::MapTarget<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let Some(ty) = cr.converted_result(op).filter(EmitcType::integral) else { return false };
         if Emitc::i1(&ty) {
@@ -100,19 +100,19 @@ impl ArithToEmitc {
         let nsw = matches!(Self::overflow(cr.rw.body, op), Some(Attribute::Extended { ext, .. }) if ext.body.as_deref().is_some_and(|b| b.contains("nsw")));
         let wraps = matches!(&ty, Type::Integer { signedness, .. } if *signedness != mlirformat::Signedness::Unsigned) && !nsw;
         let arith = if wraps { Emitc::unsigned(Emitc::width(&ty)) } else { ty.clone() };
-        Self::through::<T>(cr, op, &ops, arith, ty);
+        Self::through(cr, op, &ops, arith, ty, to);
         true
     }
 
-    fn bitwise<'a, T: crate::convert::from_operands::FromOperands<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
+    fn bitwise<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], to: crate::convert::from_operands::MapTarget<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let Some(ty) = cr.converted_result(op).filter(|t| matches!(t, Type::Integer { .. })) else { return false };
         if Emitc::i1(&ty) {
-            Self::replace::<T>(cr, op, &ops, ty);
+            Self::replace(cr, op, &ops, ty, to);
             return true;
         }
         let arith = Emitc::signedness(&ty, true);
-        Self::through::<T>(cr, op, &ops, arith, ty);
+        Self::through(cr, op, &ops, arith, ty, to);
         true
     }
 
@@ -132,27 +132,27 @@ impl ArithToEmitc {
         true
     }
 
-    fn negf<'a, T: crate::convert::from_operands::FromOperands<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
+    fn negf<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], to: crate::convert::from_operands::MapTarget<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let ty = cr.ty(ops[0]);
         if matches!(&ty, Type::Shaped(s) if s.kind != ShapedKind::MemRef) || !EmitcType::supported_float(&ty) {
             return false;
         }
-        Self::replace::<T>(cr, op, &ops, ty);
+        Self::replace(cr, op, &ops, ty, to);
         true
     }
 
-    fn select<'a, T: crate::convert::from_operands::FromOperands<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
+    fn select<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], to: crate::convert::from_operands::MapTarget<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let Some(ty) = cr.converted_result(op) else { return false };
         if cr.ty(ops[0]) != Type::int(1) {
             return false;
         }
-        Self::replace::<T>(cr, op, &ops, ty);
+        Self::replace(cr, op, &ops, ty, to);
         true
     }
 
-    fn itof<'a, T: crate::convert::from_operands::FromOperands<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
+    fn itof<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], to: crate::convert::from_operands::MapTarget<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let ot = cr.ty(ops[0]);
         let Some(dst) = cr.converted_result(op).filter(|t| EmitcType::supported_int(&ot) && EmitcType::supported_float(t)) else { return false };
@@ -160,14 +160,14 @@ impl ArithToEmitc {
         if cr.rw.body[op].typed::<arith::UIToFP>().is_some() {
             let u = Emitc::unsigned(Emitc::width(&ot));
             if u != ot {
-                v = cr.emitc::<T>(&[v], u);
+                v = cr.emitc(&[v], u, to);
             }
         }
-        Self::replace::<T>(cr, op, &[v], dst);
+        Self::replace(cr, op, &[v], dst, to);
         true
     }
 
-    fn ftoi<'a, T: crate::convert::from_operands::FromOperands<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
+    fn ftoi<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], to: crate::convert::from_operands::MapTarget<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         if !EmitcType::supported_float(&cr.ty(ops[0])) {
             return false;
@@ -175,33 +175,33 @@ impl ArithToEmitc {
         let Some(dst) = cr.converted_result(op).filter(|t| EmitcType::supported_int(t) && !Emitc::i1(t)) else { return false };
         let unsigned = cr.rw.body[op].typed::<arith::FPToUI>().is_some();
         let actual = if unsigned { Emitc::unsigned(Emitc::width(&dst)) } else { dst.clone() };
-        let mut v = cr.emitc::<T>(&ops, actual);
+        let mut v = cr.emitc(&ops, actual, to);
         if unsigned {
-            v = cr.emitc::<T>(&[v], dst);
+            v = cr.emitc(&[v], dst, to);
         }
         cr.replace_values(op, &[v]);
         true
     }
 
-    fn fp_cast<'a, T: crate::convert::from_operands::FromOperands<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
+    fn fp_cast<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], to: crate::convert::from_operands::MapTarget<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let rounded = cr.rw.body[op].typed::<arith::TruncF>().is_some_and(|t| t.roundingmode.is_some());
         if !EmitcType::supported_float(&cr.ty(ops[0])) || rounded {
             return false;
         }
         let Some(dst) = cr.converted_result(op).filter(EmitcType::supported_float) else { return false };
-        Self::replace::<T>(cr, op, &ops, dst);
+        Self::replace(cr, op, &ops, dst, to);
         true
     }
 
-    fn through<'a, T: crate::convert::from_operands::FromOperands<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, ops: &[ValueId], arith: Type<'a>, ty: Type<'a>) {
+    fn through<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, ops: &[ValueId], arith: Type<'a>, ty: Type<'a>, to: crate::convert::from_operands::MapTarget<'a>) {
         let (l, r) = (cr.emitc_cast(ops[0], arith.clone()), cr.emitc_cast(ops[1], arith.clone()));
-        let v = cr.emitc::<T>(&[l, r], arith);
+        let v = cr.emitc(&[l, r], arith, to);
         let res = cr.emitc_cast(v, ty);
         cr.replace_values(op, &[res]);
     }
 
-    fn shift<'a, T: crate::convert::from_operands::FromOperands<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], unsigned: bool) -> bool {
+    fn shift<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], to: crate::convert::from_operands::MapTarget<'a>, unsigned: bool) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let Some(ty) = cr.converted_result(op).filter(EmitcType::integral) else { return false };
         if Emitc::i1(&ty) {
@@ -213,8 +213,8 @@ impl ArithToEmitc {
         let rhs = cr.emitc_cast(ops[1], rt.clone());
         let width = if EmitcType::pointer_wide(&ty) {
             let eight = cr.emitc_constant(Emitc::int(8, Type::Index), rt.clone());
-            let size = cr.emit(emitc::CallOpaqueOp::new(vec![eight], Attribute::str("sizeof"), None, None, vec![rt.clone()], vec![rt.clone()]));
-            cr.emitc::<emitc::MulOp>(&[eight, size], rt)
+            let size = cr.emit(emitc::CallOpaqueOp { arg_operands: vec![eight], callee: Attribute::str("sizeof"), arg_operands_ty: vec![rt.clone()], result: vec![rt.clone()], ..Default::default() });
+            cr.emitc(&[eight, size], rt, crate::map_target!(emitc::MulOp))
         } else {
             cr.emitc_constant(Emitc::int(i64::from(Emitc::width(&ty)), rt.clone()), rt)
         };
@@ -226,13 +226,13 @@ impl ArithToEmitc {
         let args: Vec<_> = types.iter().map(|t| (t.clone(), None)).collect();
         let region = cr.rw.body.new_region();
         let block = cr.rw.body.add_block(region, &args);
-        let expr = cr.rw.emit(emitc::ExpressionOp::new(inputs, false, region, types, arith.clone()));
+        let expr = cr.rw.emit(emitc::ExpressionOp { defs: inputs, region, defs_ty: types, result: arith.clone(), ..Default::default() });
         let a = cr.rw.body[block].args.clone();
         let saved = cr.rw.ip;
         cr.rw.set_end(block);
-        let shifted = cr.emitc::<T>(&a[..2], arith.clone());
-        let chosen = cr.emitc::<emitc::ConditionalOp>(&[a[2], shifted, a[3]], arith.clone());
-        cr.rw.emit(emitc::YieldOp::new(vec![chosen], vec![arith]));
+        let shifted = cr.emitc(&a[..2], arith.clone(), to);
+        let chosen = cr.emitc(&[a[2], shifted, a[3]], arith.clone(), crate::map_target!(emitc::ConditionalOp));
+        cr.rw.emit(emitc::YieldOp { result: vec![chosen], result_ty: vec![arith], ..Default::default() });
         cr.rw.ip = saved;
         let v = cr.rw.body[expr].results[0];
         let res = cr.emitc_cast(v, ty);
@@ -267,7 +267,7 @@ impl ArithToEmitc {
         let cmp = cr.emitc_cmp(Self::pred(p), l, r);
         let check = Self::nan_check(cr, l, r, unordered);
         let i1 = Type::int(1);
-        let v = if unordered { cr.emitc::<emitc::LogicalOrOp>(&[check, cmp], i1) } else { cr.emitc::<emitc::LogicalAndOp>(&[check, cmp], i1) };
+        let v = if unordered { cr.emitc(&[check, cmp], i1, crate::map_target!(emitc::LogicalOrOp)) } else { cr.emitc(&[check, cmp], i1, crate::map_target!(emitc::LogicalAndOp)) };
         cr.replace_values(op, &[v]);
         true
     }
@@ -275,10 +275,10 @@ impl ArithToEmitc {
     fn nan_check<'a>(cr: &mut Cr<'_, 'a, '_>, l: ValueId, r: ValueId, unordered: bool) -> ValueId {
         let pred = if unordered { CmpPredicate::Ne } else { CmpPredicate::Eq };
         let (a, b) = (cr.emitc_cmp(pred, l, l), cr.emitc_cmp(pred, r, r));
-        if unordered { cr.emitc::<emitc::LogicalOrOp>(&[a, b], Type::int(1)) } else { cr.emitc::<emitc::LogicalAndOp>(&[a, b], Type::int(1)) }
+        if unordered { cr.emitc(&[a, b], Type::int(1), crate::map_target!(emitc::LogicalOrOp)) } else { cr.emitc(&[a, b], Type::int(1), crate::map_target!(emitc::LogicalAndOp)) }
     }
 
-    fn cast<'a, T: crate::convert::from_operands::FromOperands<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], unsigned: bool) -> bool {
+    fn cast<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], to: crate::convert::from_operands::MapTarget<'a>, unsigned: bool) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let Some(ret) = cr.converted_result(op).filter(EmitcType::integral) else { return false };
         let [input] = ops[..] else { return false };
@@ -289,15 +289,15 @@ impl ArithToEmitc {
         if Emitc::i1(&ret) {
             let attr_ty = if EmitcType::pointer_wide(&ot) { Type::Index } else { ot.clone() };
             let one = cr.emitc_constant(Emitc::int(1, attr_ty), ot.clone());
-            let and = cr.emitc::<emitc::BitwiseAndOp>(&[input, one], ot);
-            Self::replace::<T>(cr, op, &[and], ret);
+            let and = cr.emitc(&[input, one], ot, crate::map_target!(emitc::BitwiseAndOp));
+            Self::replace(cr, op, &[and], ret, to);
             return true;
         }
         let truncation = matches!((&ot, &ret), (Type::Integer { width: a, .. }, Type::Integer { width: b, .. }) if a > b);
         let u = unsigned || truncation;
         let (dst, src) = (Emitc::signedness(&ret, u), Emitc::signedness(&ot, u));
         let v = cr.emitc_cast(input, src);
-        let c = cr.emitc::<T>(&[v], dst);
+        let c = cr.emitc(&[v], dst, to);
         let res = cr.emitc_cast(c, ret);
         cr.replace_values(op, &[res]);
         true

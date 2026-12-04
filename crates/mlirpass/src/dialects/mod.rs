@@ -32,8 +32,6 @@ mod shape;
 mod spirv;
 #[cfg(feature = "dialect.tensor")]
 mod tensor;
-#[cfg(feature = "dialect.test")]
-mod test;
 #[cfg(feature = "dialect.tosa")]
 mod tosa;
 #[cfg(feature = "dialect.acc")]
@@ -62,7 +60,7 @@ pub use gpu::GpuDialect;
 #[cfg(feature = "dialect.index")]
 pub use index::IndexDialect;
 #[cfg(feature = "dialect.linalg")]
-pub use linalg::{IndexAttr, LinalgDialect, OpDsl, OPDSL};
+pub use linalg::{IndexAttr, LinalgDialect, NamedStructured, OpDsl, OPDSL};
 #[cfg(feature = "dialect.llvm")]
 pub use llvm::LlvmDialect;
 #[cfg(feature = "dialect.math")]
@@ -79,8 +77,6 @@ pub use shape::ShapeDialect;
 pub use spirv::SpirvDialect;
 #[cfg(feature = "dialect.tensor")]
 pub use tensor::TensorDialect;
-#[cfg(feature = "dialect.test")]
-pub use test::TestDialect;
 #[cfg(feature = "dialect.tosa")]
 pub use tosa::TosaDialect;
 #[cfg(feature = "dialect.ub")]

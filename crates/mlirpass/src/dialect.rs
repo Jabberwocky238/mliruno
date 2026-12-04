@@ -18,6 +18,10 @@ impl Context for BodyCx {
     type Ir<'a> = Body<'a>;
     type Builder<'r, 'a: 'r> = Rewriter<'r, 'a>;
     type DataLayout = crate::DataLayout;
+    type Patterns = crate::PatternSet;
+    type ConversionPatterns<'a> = crate::ConversionPatterns<'a>;
+    type TypeConverter<'a> = crate::TypeConverter<'a>;
+    type ConversionTarget<'a> = crate::ConversionTarget<'a>;
 }
 
 /// The dialects, the interfaces each op struct implements, and the registries crates above
@@ -82,6 +86,11 @@ impl<'a> Body<'a> {
         self.ctx.interfaces.implementations.cast::<I>(&*self[op].op)
     }
 
+    /// Whether `a` and `b` are ops of the same struct
+    pub fn same_kind(&self, a: OpId, b: OpId) -> bool {
+        self[a].op.type_key() == self[b].op.type_key()
+    }
+
     /// Whether `op`'s struct implements the interface `I`
     pub fn implements<I: Interface + ?Sized>(&self, op: OpId) -> bool {
         self.ctx.interfaces.implementations.implements::<I>(self[op].op.type_key())
@@ -109,16 +118,18 @@ pub trait Dialect: Sync {
         b[op].get("value")
     }
 
-    fn fold<'a>(&self, _: &mut Body<'a>, _: OpId, _: &[Option<Attribute<'a>>]) -> crate::Fold<'a> {
-        crate::Fold::Failed
-    }
-
     /// The constant op of `value` and type `ty` this dialect makes
     fn materialize<'a>(&self, _: &Attribute<'a>, _: &Type<'a>) -> Option<alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>> {
         None
     }
 
     fn canonicalization_patterns(&self, _: &mut crate::PatternSet) {}
+
+    /// Whether the type `t` of this dialect may be a memref's element (its type implements
+    /// `MemRefElementTypeInterface`)
+    fn memref_element(&self, _: &mlirformat::Extended<'_>) -> bool {
+        false
+    }
 
     #[cfg(feature = "dialect.bufferization")]
     fn bufferizable(&self, _name: &str) -> Option<&dyn crate::Bufferizable> {
@@ -128,6 +139,11 @@ pub trait Dialect: Sync {
     fn inliner(&self) -> Option<&dyn DialectInliner> {
         None
     }
+
+    /// What inferring the integer ranges of op `op` of this dialect, its operands' ranges being
+    /// `args`, does to the op itself: an `inferResultRanges` that changes its op
+    /// (`TestReflectBoundsOp`'s records the ranges as its attributes)
+    fn int_ranges_inferred<'a>(&self, _: &mut Body<'a>, _op: OpId, _args: &[mlirformat::interfaces::types::IntegerValueRange]) {}
 }
 
 pub trait DialectInliner: Sync {

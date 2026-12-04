@@ -17,7 +17,7 @@ impl crate::Run for ConvertMemrefToSpirv {
         let i = patterns.converter(&tc);
         MemrefToSpirv::populate(&mut patterns, i, MemrefSpirvOptions { index64: self.index64, kernel: env.allows_cap("Kernel"), bool_bits: self.bool_bits });
         let mut target = env.conversion_target();
-        target.legal_op("builtin.unrealized_conversion_cast");
+        target.legal_op(crate::op_key!(mlirformat::builtin::UnrealizedConversionCast));
         crate::Converter::new(&target, &patterns, crate::ConversionConfig::default()).apply(body, &[op], crate::Mode::Partial)
     }
 }

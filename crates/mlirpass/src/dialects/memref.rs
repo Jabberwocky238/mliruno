@@ -1,17 +1,18 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
+use mlirformat::interfaces::allocation_op_interface::AllocationOpInterface;
 use mlirformat::interfaces::control_flow_interfaces::{RegionBranchOpInterface, RegionBranchTerminatorOpInterface};
 use mlirformat::interfaces::infer_type_op_interface::ReifyRankedShapedTypeOpInterface;
 use mlirformat::interfaces::op_asm_interface::OpAsmOpInterface;
 use mlirformat::interfaces::side_effect_interfaces::ConditionallySpeculatable;
-use mlirformat::interfaces::types::{Point, Speculatability, Succ};
+use mlirformat::interfaces::types::{HoistingKind, Point, Speculatability, Succ};
 use mlirformat::interfaces::Implementations;
-use mlirformat::memref::{AllocOp, AllocaOp, AllocaScopeOp, AllocaScopeReturnOp, AssumeAlignmentOp, CastOp, CollapseShapeOp, DimOp, ExpandShapeOp, ExtractAlignedPointerAsIndexOp, ExtractStridedMetadataOp, MemorySpaceCastOp, ReinterpretCastOp, ReshapeOp, SubViewOp, TransposeOp, ViewOp};
+use mlirformat::memref::{AllocOp, AllocaOp, DeallocOp, ReallocOp, AllocaScopeOp, AllocaScopeReturnOp, AssumeAlignmentOp, CastOp, CollapseShapeOp, DimOp, ExpandShapeOp, ExtractAlignedPointerAsIndexOp, ExtractStridedMetadataOp, MemorySpaceCastOp, ReinterpretCastOp, ReshapeOp, SubViewOp, TransposeOp, ViewOp};
 
 use super::{dim_speculatability, reify_one};
 use crate::asm_names::fixed_result_name;
-use crate::control_flow::{forward_all_terminator, region_branch_defaults};
+use crate::{forward_all_terminator, region_branch_defaults};
 use crate::patterns::slice::ofr_mixed;
 use crate::{asm_result_names_only, Body, BodyCx, Dialect, DialectInliner, InlineAll, OpId, ValueId};
 
@@ -22,10 +23,17 @@ impl Dialect for MemrefDialect {
         "memref"
     }
 
+    fn materialize<'a>(&self, value: &mlirformat::Attribute<'a>, ty: &mlirformat::Type<'a>) -> Option<alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>> {
+        crate::MemrefCanon::materialize(value, ty)
+    }
+
     fn implement(&self, i: &mut Implementations) {
+        crate::casts::implement_memref(i);
         crate::view_like::implement_memref(i);
-        mlirformat::implement!(i, BodyCx, AllocOp: OpAsmOpInterface);
-        mlirformat::implement!(i, BodyCx, AllocaOp: OpAsmOpInterface);
+        crate::memory_space_casts::implement_memref(i);
+        mlirformat::implement!(i, BodyCx, AllocOp: OpAsmOpInterface, AllocationOpInterface);
+        mlirformat::implement!(i, BodyCx, AllocaOp: OpAsmOpInterface, AllocationOpInterface);
+        mlirformat::implement!(i, BodyCx, ReallocOp: AllocationOpInterface);
         mlirformat::implement!(i, BodyCx, AssumeAlignmentOp: OpAsmOpInterface, ReifyRankedShapedTypeOpInterface);
         mlirformat::implement!(i, BodyCx, CastOp: OpAsmOpInterface);
         mlirformat::implement!(i, BodyCx, DimOp: OpAsmOpInterface, ConditionallySpeculatable);
@@ -104,3 +112,75 @@ impl<'a> RegionBranchOpInterface<'a, BodyCx> for AllocaScopeOp<'a> {
 }
 
 forward_all_terminator!(AllocaScopeReturnOp);
+
+/// AllocationOpInterfaceImpl.cpp's `DefaultAllocationInterface`: freed by `memref.dealloc`, cloned
+/// by `bufferization.clone`, moved out of loops and up to dominators, put on the stack as
+/// `memref.alloca`
+impl<'a> AllocationOpInterface<'a, BodyCx> for AllocOp<'a> {
+    fn build_dealloc(&self, rw: &mut crate::Rewriter<'_, 'a>, _: OpId, alloc: ValueId) -> Option<OpId> {
+        let memref_ty = rw.body[alloc].ty.clone();
+        Some(rw.emit(DeallocOp { memref: alloc, memref_ty, ..Default::default() }))
+    }
+
+    fn build_clone(&self, rw: &mut crate::Rewriter<'_, 'a>, _: OpId, alloc: ValueId) -> Option<ValueId> {
+        #[cfg(feature = "dialect.bufferization")]
+        {
+            let ty = rw.body[alloc].ty.clone();
+            let c = rw.emit(mlirformat::bufferization::CloneOp { input: alloc, input_ty: ty.clone(), output: ty, ..Default::default() });
+            Some(rw.body[c].results[0])
+        }
+        #[cfg(not(feature = "dialect.bufferization"))]
+        {
+            let _ = (rw, alloc);
+            None
+        }
+    }
+
+    fn get_hoisting_kind(&self, _: &Body<'a>, _: OpId) -> HoistingKind {
+        HoistingKind::LOOP | HoistingKind::BLOCK
+    }
+
+    fn build_promoted_alloc(&self, rw: &mut crate::Rewriter<'_, 'a>, op: OpId, _: ValueId) -> Option<OpId> {
+        let a = AllocaOp { dynamic_sizes: self.dynamic_sizes.clone(), symbol_operands: self.symbol_operands.clone(), alignment: self.alignment.clone(), memref: rw.body[rw.body[op].results[0]].ty.clone(), ..Default::default() };
+        Some(rw.emit(a))
+    }
+}
+
+/// `DefaultAutomaticAllocationHoistingInterface`: moved out of loops alone
+impl<'a> AllocationOpInterface<'a, BodyCx> for AllocaOp<'a> {
+    fn build_dealloc(&self, _: &mut crate::Rewriter<'_, 'a>, _: OpId, _: ValueId) -> Option<OpId> {
+        None
+    }
+
+    fn build_clone(&self, _: &mut crate::Rewriter<'_, 'a>, _: OpId, _: ValueId) -> Option<ValueId> {
+        None
+    }
+
+    fn get_hoisting_kind(&self, _: &Body<'a>, _: OpId) -> HoistingKind {
+        HoistingKind::LOOP
+    }
+
+    fn build_promoted_alloc(&self, _: &mut crate::Rewriter<'_, 'a>, _: OpId, _: ValueId) -> Option<OpId> {
+        None
+    }
+}
+
+/// `DefaultReallocationInterface`: freed by `memref.dealloc`, never moved
+impl<'a> AllocationOpInterface<'a, BodyCx> for ReallocOp<'a> {
+    fn build_dealloc(&self, rw: &mut crate::Rewriter<'_, 'a>, _: OpId, alloc: ValueId) -> Option<OpId> {
+        let memref_ty = rw.body[alloc].ty.clone();
+        Some(rw.emit(DeallocOp { memref: alloc, memref_ty, ..Default::default() }))
+    }
+
+    fn build_clone(&self, _: &mut crate::Rewriter<'_, 'a>, _: OpId, _: ValueId) -> Option<ValueId> {
+        None
+    }
+
+    fn get_hoisting_kind(&self, _: &Body<'a>, _: OpId) -> HoistingKind {
+        HoistingKind::NONE
+    }
+
+    fn build_promoted_alloc(&self, _: &mut crate::Rewriter<'_, 'a>, _: OpId, _: ValueId) -> Option<OpId> {
+        None
+    }
+}

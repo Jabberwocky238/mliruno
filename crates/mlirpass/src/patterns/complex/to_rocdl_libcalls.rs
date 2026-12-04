@@ -69,9 +69,9 @@ impl ComplexToRocdlLibCalls {
         let ty = b[b[op].results[0]].ty.clone();
         let fm = p.fastmath;
         cr.rw.set_before(op);
-        let log = cr.emit(complex::LogOp::new(lhs, fm.clone(), ty.clone()));
-        let mul = cr.emit(complex::MulOp::new(rhs, log, fm.clone(), ty.clone()));
-        let exp = cr.emit(complex::ExpOp::new(mul, fm, ty));
+        let log = cr.emit(complex::LogOp { complex: lhs, fastmath: fm.clone(), ty: ty.clone(), ..Default::default() });
+        let mul = cr.emit(complex::MulOp { lhs: rhs, rhs: log, fastmath: fm.clone(), result: ty.clone(), ..Default::default() });
+        let exp = cr.emit(complex::ExpOp { complex: mul, fastmath: fm, ty, ..Default::default() });
         cr.replace(op, alloc::vec![alloc::vec![exp]]);
         true
     }
@@ -91,13 +91,13 @@ impl ComplexToRocdlLibCalls {
         };
         let fm = p.fastmath;
         cr.rw.set_before(op);
-        let real = cr.emit(arith::SIToFP::new(rhs, cr.ty(rhs), exp_ty.clone()));
+        let real = cr.emit(arith::SIToFP { input: rhs, in_ty: cr.ty(rhs), out: exp_ty.clone(), ..Default::default() });
         let zero = Scalar::Float(ApFloat::from_f64(k, 0.0).unwrap_or_else(|| ApFloat::from_f64(FloatKind::F32, 0.0).expect("f32")));
         let value: Attribute<'_> = if matches!(exp_ty, Type::Shaped(_)) { Const::splat(zero, exp_ty.clone()).into() } else { Const::scalar(zero, exp_ty.clone()).into() };
-        let imag = cr.emit(arith::Constant::new(value, exp_ty));
+        let imag = cr.emit(arith::Constant { value, result: exp_ty, ..Default::default() });
         let lhs_ty = cr.rw.body[lhs].ty.clone();
-        let exponent = cr.emit(complex::CreateOp::new(real, imag, cr.ty(real), lhs_ty));
-        cr.replace_by(op, complex::PowOp::new(lhs, exponent, fm, ty));
+        let exponent = cr.emit(complex::CreateOp { real, imaginary: imag, elem: cr.ty(real), complex: lhs_ty, ..Default::default() });
+        cr.replace_by(op, complex::PowOp { lhs, rhs: exponent, fastmath: fm, result: ty, ..Default::default() });
         true
     }
 }

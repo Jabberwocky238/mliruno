@@ -12,7 +12,7 @@ impl FuncCanon {
         let Some(callee @ Attribute::SymbolRef(_)) = b.constant_of(b[op].operands()[0]) else { return false };
         let args = b[op].operands()[1..].to_vec();
         let types = b.types(&b[op].results);
-        { let o_: &[mlirformat::ValueId] = &args; rw.replace_by(op, func::Call::new(callee, o_[0..].to_vec(), None, None, false, rw.body.types(&o_[0..]), (types).to_vec())) };
+        { let o_: &[mlirformat::ValueId] = &args; rw.replace_by(op, func::Call { callee, operands: o_[0..].to_vec(), arg_types: rw.body.types(&o_[0..]), results: (types).to_vec(), ..Default::default() }) };
         true
     }
 }

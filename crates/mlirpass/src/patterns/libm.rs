@@ -29,7 +29,7 @@ impl Libm {
             let ty = FunctionType { inputs: b.types(&operands), results: results.clone() };
             let top = b[b[table].regions()[0]].blocks[0];
             let region = cr.rw.body.new_region_for(top);
-            let func = func::FuncOp::new(alloc::string::String::from(name), Type::Function(alloc::boxed::Box::new(ty)), Some(alloc::string::String::from("private")), None, None, false, region);
+            let func = func::FuncOp { sym_name: alloc::string::String::from(name), function_type: Type::Function(alloc::boxed::Box::new(ty)), sym_visibility: Some(alloc::string::String::from("private")), body: region, ..Default::default() };
             let f = cr.rw.body.create_op_for(top, alloc::boxed::Box::new(func));
             if readnone {
                 cr.rw.body[f].set("llvm.readnone", Attribute::Unit);
@@ -37,7 +37,7 @@ impl Libm {
             let first = cr.rw.body.first_op(top);
             cr.rw.move_before(f, top, first);
         }
-        { let o_: &[mlirformat::ValueId] = &operands; cr.replace_by(op, func::Call::new(Attribute::SymbolRef(alloc::vec![alloc::string::String::from(name).into()]), o_[0..].to_vec(), None, None, false, cr.rw.body.types(&o_[0..]), (results).to_vec())) };
+        { let o_: &[mlirformat::ValueId] = &operands; cr.replace_by(op, func::Call { callee: Attribute::SymbolRef(alloc::vec![alloc::string::String::from(name).into()]), operands: o_[0..].to_vec(), arg_types: cr.rw.body.types(&o_[0..]), results: (results).to_vec(), ..Default::default() }) };
         true
     }
 }

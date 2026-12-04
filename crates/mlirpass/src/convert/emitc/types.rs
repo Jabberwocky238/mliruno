@@ -70,7 +70,7 @@ impl Emitc {
 
     fn cast<'a>(rw: &mut Rewriter<'_, 'a>, ty: &Type<'a>, inputs: &[ValueId]) -> Option<ValueId> {
         let [_] = inputs else { return None };
-        let c = { let o_: &[ValueId] = inputs; rw.emit(builtin::UnrealizedConversionCast::new(o_[0..].to_vec(), rw.body.types(&o_[0..]), (core::slice::from_ref(ty)).to_vec())) };
+        let c = { let o_: &[ValueId] = inputs; rw.emit(builtin::UnrealizedConversionCast { inputs: o_[0..].to_vec(), input_types: rw.body.types(&o_[0..]), outputs: (core::slice::from_ref(ty)).to_vec(), ..Default::default() }) };
         Some(rw.body[c].results[0])
     }
 
@@ -90,13 +90,6 @@ impl Emitc {
         tc
     }
 
-    pub fn test_conversions(tc: &mut TypeConverter<'_>) {
-        tc.conversion(|t| match t {
-            Type::Extended(e) if e.name == "test.memref_element" => Some(Some(vec![Type::Extended(alloc::boxed::Box::new(mlirformat::Extended { name: mlirformat::Str::Borrowed("emitc.opaque"), body: Some(mlirformat::Str::Borrowed("<\"TestElementT\">")), params: alloc::vec::Vec::new() }))])),
-            _ => None,
-        });
-    }
-
     pub fn size_t_conversions(tc: &mut TypeConverter<'_>) {
         tc.conversion(|t| matches!(t, Type::Index).then(|| Some(vec![EmitcType::size_t()])));
         tc.source(|rw, ty, inputs| Self::cast(rw, ty, inputs));
@@ -110,29 +103,29 @@ impl Emitc {
 /// emitc ops built with a conversion rewriter.
 pub trait EmitcBuild<'a> {
     /// The result of a `T` of `operands` and result type `ty`
-    fn emitc<T: crate::convert::from_operands::FromOperands<'a>>(&mut self, operands: &[ValueId], ty: Type<'a>) -> ValueId;
+    fn emitc(&mut self, operands: &[ValueId], ty: Type<'a>, to: crate::convert::from_operands::MapTarget<'a>) -> ValueId;
     fn emitc_constant(&mut self, value: Attribute<'a>, ty: Type<'a>) -> ValueId;
     fn emitc_cmp(&mut self, pred: CmpPredicate, l: ValueId, r: ValueId) -> ValueId;
     fn emitc_cast(&mut self, v: ValueId, ty: Type<'a>) -> ValueId;
 }
 
 impl<'a> EmitcBuild<'a> for ConversionRewriter<'_, 'a, '_> {
-    fn emitc<T: crate::convert::from_operands::FromOperands<'a>>(&mut self, operands: &[ValueId], ty: Type<'a>) -> ValueId {
-        let op = T::from_operands(&self.rw.body, operands, ty);
-        self.emit(op)
+    fn emitc(&mut self, operands: &[ValueId], ty: Type<'a>, to: crate::convert::from_operands::MapTarget<'a>) -> ValueId {
+        let op = to.make(&self.rw.body, operands, ty);
+        self.emit_box(op)
     }
 
     fn emitc_constant(&mut self, value: Attribute<'a>, ty: Type<'a>) -> ValueId {
-        self.emit(emitc::ConstantOp::new(value, ty))
+        self.emit(emitc::ConstantOp { value, result: ty, ..Default::default() })
     }
 
     fn emitc_cmp(&mut self, pred: CmpPredicate, l: ValueId, r: ValueId) -> ValueId {
         let (lt, rt) = (self.ty(l), self.ty(r));
-        self.emit(emitc::CmpOp::new(l, r, pred, lt, rt, Type::int(1)))
+        self.emit(emitc::CmpOp { lhs: l, rhs: r, predicate: pred, lhs_ty: lt, rhs_ty: rt, result: Type::int(1), ..Default::default() })
     }
 
     fn emitc_cast(&mut self, v: ValueId, ty: Type<'a>) -> ValueId {
         let from = self.ty(v);
-        self.rw.emit_or_fold(emitc::CastOp::new(v, false, from, ty))[0]
+        self.rw.emit_or_fold(emitc::CastOp { source: v, source_ty: from, dest: ty, ..Default::default() })[0]
     }
 }

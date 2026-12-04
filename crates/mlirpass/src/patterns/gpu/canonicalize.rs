@@ -29,7 +29,7 @@ impl GpuCanon {
             }
             let z = *zero.get_or_insert_with(|| {
                 rw.set_start(entry);
-                let c = rw.emit(arith::Constant::new(Attribute::index(0), Type::Index));
+                let c = rw.emit(arith::Constant { value: Attribute::index(0), result: Type::Index, ..Default::default() });
                 rw.body[c].results[0]
             });
             rw.replace_all_uses(id, z);
@@ -127,7 +127,7 @@ impl GpuCanon {
 }
 
 impl GpuCanon {
-    pub fn fold<'a>(b: &mut Body<'a>, op: OpId) -> Fold<'a> {
+    fn fold<'a>(b: &mut Body<'a>, op: OpId, _: &[Option<Attribute<'a>>], _: ()) -> Fold<'a> {
         let in_entry = b.in_launch_entry(op);
         if let Some(r) = b[op].typed_mut::<gpu::AllReduceOp>() {
             return mark_uniform(in_entry, &mut r.uniform);
@@ -160,6 +160,14 @@ impl GpuCanon {
         set.add(SimplifyDimOfAllocOp);
     }
 }
+
+crate::patterns::canonicalize::op_folds!(implement_folds, GpuCanon::fold;
+    gpu::AllReduceOp => (),
+    gpu::SubgroupReduceOp => (),
+    gpu::SubgroupBroadcastOp => (),
+    gpu::MemcpyOp => (),
+    gpu::MemsetOp => (),
+);
 
 /// Marks a reduction in a launch's entry block uniform, once
 fn mark_uniform<'a>(in_entry: bool, uniform: &mut bool) -> Fold<'a> {

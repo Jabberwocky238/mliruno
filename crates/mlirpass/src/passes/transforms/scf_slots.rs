@@ -1,5 +1,6 @@
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
+use mlirformat::scf_hand;
 
 use super::memslot::{Promotable};
 use mlirformat::interfaces::types::{MemorySlot};
@@ -21,19 +22,27 @@ enum RegionOp {
 }
 
 impl RegionOp {
-    const TABLE: &[(&str, RegionOp)] = &[
-        ("scf.execute_region", RegionOp::ExecuteRegion),
-        ("scf.for", RegionOp::For),
-        ("scf.forall", RegionOp::Forall),
-        ("scf.if", RegionOp::If),
-        ("scf.index_switch", RegionOp::IndexSwitch),
-        ("scf.parallel", RegionOp::Parallel),
-        ("scf.reduce", RegionOp::Reduce),
-        ("scf.while", RegionOp::While),
-    ];
-
     fn of(b: &Body<'_>, op: OpId) -> Option<Self> {
-        Self::TABLE.iter().find(|(n, _)| *n == b[op].name()).map(|(_, k)| *k)
+        let d = &b[op];
+        if d.is::<scf_hand::ExecuteRegion>() {
+            Some(RegionOp::ExecuteRegion)
+        } else if d.is::<scf_hand::For>() {
+            Some(RegionOp::For)
+        } else if d.is::<scf::ForallOp>() {
+            Some(RegionOp::Forall)
+        } else if d.is::<scf_hand::If>() {
+            Some(RegionOp::If)
+        } else if d.is::<scf_hand::IndexSwitch>() {
+            Some(RegionOp::IndexSwitch)
+        } else if d.is::<scf::ParallelOp>() {
+            Some(RegionOp::Parallel)
+        } else if d.is::<scf::ReduceOp>() {
+            Some(RegionOp::Reduce)
+        } else if d.is::<scf_hand::While>() {
+            Some(RegionOp::While)
+        } else {
+            None
+        }
     }
 
     fn parallel(self) -> bool {
@@ -48,11 +57,6 @@ impl ScfSlots {
         let mut ops = b[t].operands().to_vec();
         ops.push(v);
         b.set_operands(t, ops);
-    }
-
-    fn add_result<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, slot: &MemorySlot<'a>) -> ValueId {
-        let new = rw.with_extra_results(op, core::slice::from_ref(&slot.elem));
-        *rw.body[new].results.last().expect("the added result")
     }
 
     fn add_arg<'a>(b: &mut Body<'a>, region: RegionId, slot: &MemorySlot<'a>) -> ValueId {
@@ -81,10 +85,8 @@ impl Promotable for ScfSlots {
         let Some(k) = RegionOp::of(rw.body, op) else { return Vec::new() };
         let regions = rw.body[op].regions().to_vec();
         match k {
+            // The init operand goes in with its result, in `finalize_promotion`
             RegionOp::For | RegionOp::While if stores => {
-                let mut ops = rw.body[op].operands().to_vec();
-                ops.push(reaching);
-                rw.body.set_operands(op, ops);
                 regions.iter().map(|r| (*r, Self::add_arg(rw.body, *r, slot))).collect()
             }
             _ => regions.iter().map(|r| (*r, reaching)).collect(),
@@ -123,7 +125,7 @@ impl Promotable for ScfSlots {
                     rw.set_start(block);
                     let loc = rw.body[op].loc();
                     let rt = rw.body[reaching].ty.clone();
-                    let y = rw.emit(mlirformat::scf::YieldOp::new(alloc::vec![reaching], alloc::vec![rt]));
+                    let y = rw.emit(mlirformat::scf::YieldOp { results: alloc::vec![reaching], results_ty: alloc::vec![rt], ..Default::default() });
                     rw.body[y].set_loc(loc);
                     rw.ip = ip;
                 }
@@ -138,6 +140,8 @@ impl Promotable for ScfSlots {
             }
             RegionOp::Forall | RegionOp::Parallel | RegionOp::Reduce => return reaching,
         }
-        Self::add_result(rw, op, slot)
+        let init: &[ValueId] = if matches!(k, RegionOp::For | RegionOp::While) { core::slice::from_ref(&reaching) } else { &[] };
+        let new = rw.with_extra(op, init, core::slice::from_ref(&slot.elem));
+        *rw.body[new].results.last().expect("the added result")
     }
 }

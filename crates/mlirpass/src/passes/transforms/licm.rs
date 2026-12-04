@@ -1,5 +1,6 @@
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
+use mlirformat::scf_hand;
 
 use crate::pass;
 use mlirformat::Error;
@@ -39,10 +40,7 @@ impl<'a> Body<'a> {
             return None;
         }
         let r = &self[op].regions();
-        Some(match &*self[op].name() {
-            "scf.while" => r.clone().to_vec(),
-            _ => r.first().map(|x| alloc::vec![*x]).unwrap_or_default(),
-        })
+        Some(if self[op].is::<scf_hand::While>() { r.clone().to_vec() } else { r.first().map(|x| alloc::vec![*x]).unwrap_or_default() })
     }
 
     fn defined_outside(&self, l: OpId, v: ValueId) -> bool {

@@ -82,7 +82,7 @@ impl crate::Run for GpuKernelOutlining {
                 let kmod = existing.unwrap_or_else(|| {
                     let loc = body[func].loc();
                     let r = body.new_region();
-                    let m = body.emit(gpu::GPUModuleOp::new(Attribute::str(wanted.as_deref().unwrap_or(&name)), None, None, r));
+                    let m = body.emit(gpu::GPUModuleOp { sym_name: Attribute::str(wanted.as_deref().unwrap_or(&name)), body_region: r, ..Default::default() });
                     body[m].set_loc(loc);
                     body.add_block(r, &[]);
                     m
@@ -125,8 +125,11 @@ impl crate::Run for GpuKernelOutlining {
             }
         }
         if modified {
-            body[module].attributes().retain(|a| a.name != "gpu.container_module");
-            body[module].attributes().push(mlirformat::NamedAttr { name: "gpu.container_module".into(), value: None });
+            let mut attrs = body[module].attributes();
+            attrs.retain(|a| a.name != "gpu.container_module");
+            let at = attrs.iter().position(|a| &*a.name > "gpu.container_module").unwrap_or(attrs.len());
+            attrs.insert(at, mlirformat::NamedAttr { name: "gpu.container_module".into(), value: None });
+            body[module].set_attributes(attrs);
         }
         Ok(())
     }

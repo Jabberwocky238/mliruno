@@ -31,7 +31,7 @@ impl Run for ConvertMathToEmitc {
         let mut patterns = ConversionPatterns::default();
         MathToEmitc::populate(&mut patterns, self.target == LanguageTarget::Cpp11);
         let mut target = ConversionTarget::default();
-        target.legal_op("emitc.call_opaque");
+        target.legal_op(crate::op_key!(mlirformat::emitc::CallOpaqueOp));
         for r in MathToEmitc::roots() {
             target.illegal_op(r);
         }

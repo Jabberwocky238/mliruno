@@ -38,7 +38,7 @@ impl MathToEmitc {
         let ops = b[op].operands();
         let types = b.types(&b[op].results.clone());
         let arg_tys = b.types(&ops);
-        cr.replace_by(op, emitc::CallOpaqueOp::new(ops.to_vec(), Attribute::str(&callee), None, None, arg_tys, types));
+        cr.replace_by(op, emitc::CallOpaqueOp { arg_operands: ops.to_vec(), callee: Attribute::str(&callee), arg_operands_ty: arg_tys, result: types, ..Default::default() });
         true
     }
 }

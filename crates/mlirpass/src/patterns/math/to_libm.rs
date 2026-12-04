@@ -50,8 +50,8 @@ impl MathToLibm {
 
     fn reshape(p: &mut ConversionPatterns<'_>) {
         for root in Self::roots() {
-            p.add(Lowering { root, benefit: 1, f: Self::unroll });
-            p.add(Lowering { root, benefit: 1, f: Self::promote });
+            p.add(Lowering { name: "unroll", root: Some(root), benefit: 1, f: Self::unroll });
+            p.add(Lowering { name: "promote", root: Some(root), benefit: 1, f: Self::promote });
         }
     }
 
@@ -87,10 +87,10 @@ impl MathToLibm {
         let f32 = Type::Float(FloatKind::F32);
         let operands = cr.rw.body[op].operands();
         cr.rw.set_before(op);
-        let ext: Vec<ValueId> = operands.iter().map(|v| cr.emit(arith::ExtF::new(*v, None, ty.clone(), f32.clone()))).collect();
+        let ext: Vec<ValueId> = operands.iter().map(|v| cr.emit(arith::ExtF { input: *v, in_ty: ty.clone(), out: f32.clone(), ..Default::default() })).collect();
         let r = cr.rw.remake(op, &ext, core::slice::from_ref(&f32));
         let r = cr.rw.body[r].results[0];
-        cr.replace_by(op, arith::TruncF::new(r, None, None, f32, ty));
+        cr.replace_by(op, arith::TruncF { input: r, in_ty: f32, out: ty, ..Default::default() });
         true
     }
 }

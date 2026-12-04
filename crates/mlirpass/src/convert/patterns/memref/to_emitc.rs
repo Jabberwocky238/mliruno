@@ -61,9 +61,9 @@ impl MemrefToEmitc {
     }
 
     fn total_size<'a>(cr: &mut Cr<'_, 'a, '_>, elem: &Type<'a>, count: i64) -> ValueId {
-        let size = cr.emit(emitc::CallOpaqueOp::new(Vec::new(), Attribute::str("sizeof"), Some(Attribute::Array(vec![Attribute::Type(elem.clone())])), None, Vec::new(), vec![EmitcType::size_t()]));
+        let size = cr.emit(emitc::CallOpaqueOp { callee: Attribute::str("sizeof"), args: Some(Attribute::Array(vec![Attribute::Type(elem.clone())])), result: vec![EmitcType::size_t()], ..Default::default() });
         let n = cr.emitc_constant(Emitc::int(count, Type::Index), Type::Index);
-        cr.emitc::<emitc::MulOp>(&[size, n], EmitcType::size_t())
+        cr.emitc(&[size, n], EmitcType::size_t(), crate::map_target!(emitc::MulOp))
     }
 
     fn first_element(cr: &mut Cr<'_, '_, '_>, array: ValueId) -> Option<ValueId> {
@@ -72,8 +72,8 @@ impl MemrefToEmitc {
         let zero = cr.emitc_constant(Emitc::int(0, Type::Index), Type::Index);
         let mut ops = vec![array];
         ops.extend(core::iter::repeat_n(zero, rank));
-        let sub = cr.emitc::<emitc::SubscriptOp>(&ops, EmitcType::lvalue(elem));
-        Some(cr.emitc::<emitc::AddressOfOp>(&[sub], EmitcType::ptr(elem)))
+        let sub = cr.emitc(&ops, EmitcType::lvalue(elem), crate::map_target!(emitc::SubscriptOp));
+        Some(cr.emitc(&[sub], EmitcType::ptr(elem), crate::map_target!(emitc::AddressOfOp)))
     }
 
     fn linear_index(cr: &mut Cr<'_, '_, '_>, dims: &[i64], indices: &[ValueId]) -> ValueId {
@@ -82,8 +82,8 @@ impl MemrefToEmitc {
         let mut linear = first;
         for (d, i) in dims.iter().skip(1).zip(rest) {
             let size = cr.emitc_constant(Emitc::int(*d, Type::Index), ty.clone());
-            linear = cr.emitc::<emitc::MulOp>(&[linear, size], ty.clone());
-            linear = cr.emitc::<emitc::AddOp>(&[linear, *i], ty.clone());
+            linear = cr.emitc(&[linear, size], ty.clone(), crate::map_target!(emitc::MulOp));
+            linear = cr.emitc(&[linear, *i], ty.clone(), crate::map_target!(emitc::AddOp));
         }
         linear
     }
@@ -94,13 +94,13 @@ impl MemrefToEmitc {
             let lv = EmitcType::lvalue(elem);
             let mut ops = vec![converted];
             ops.extend(indices);
-            return Some(cr.emitc::<emitc::SubscriptOp>(&ops, lv));
+            return Some(cr.emitc(&ops, lv, crate::map_target!(emitc::SubscriptOp)));
         }
         let ptr = ptr?;
         let elem = Self::pointee(&cr.ty(ptr))?;
         let dims = cr.ty(memref).dims().unwrap_or_default();
         let linear = Self::linear_index(cr, &dims, indices);
-        Some(cr.emitc::<emitc::SubscriptOp>(&[ptr, linear], EmitcType::lvalue(&elem)))
+        Some(cr.emitc(&[ptr, linear], EmitcType::lvalue(&elem), crate::map_target!(emitc::SubscriptOp)))
     }
 
     #[convert(memref::AllocaOp)]
@@ -113,11 +113,11 @@ impl MemrefToEmitc {
         let init = Attribute::dialect("emitc.opaque", "<\"\">");
         if cr.ty(r).dims().is_some_and(|d| d.is_empty()) {
             let Some(elem) = Self::pointee(&ty) else { return false };
-            let var = cr.emit(emitc::VariableOp::new(init, EmitcType::lvalue(&elem)));
-            cr.replace_by(op, emitc::AddressOfOp::new(var, cr.ty(var), ty));
+            let var = cr.emit(emitc::VariableOp { value: init, result: EmitcType::lvalue(&elem), ..Default::default() });
+            cr.replace_by(op, emitc::AddressOfOp { reference: var, reference_ty: cr.ty(var), result: ty, ..Default::default() });
             return true;
         }
-        cr.replace_by(op, emitc::VariableOp::new(init, ty));
+        cr.replace_by(op, emitc::VariableOp { value: init, result: ty, ..Default::default() });
         true
     }
 
@@ -133,8 +133,8 @@ impl MemrefToEmitc {
             }
             None => ("malloc", vec![total]),
         };
-        let call = { let o_: &[ValueId] = &args; cr.emit(emitc::CallOpaqueOp::new(o_[0..].to_vec(), Attribute::str(callee), None, None, cr.rw.body.types(&o_[0..]), alloc::vec![EmitcType::void_ptr()])) };
-        let cast = cr.emitc::<emitc::CastOp>(&[call], EmitcType::ptr(&elem));
+        let call = { let o_: &[ValueId] = &args; cr.emit(emitc::CallOpaqueOp { arg_operands: o_[0..].to_vec(), callee: Attribute::str(callee), arg_operands_ty: cr.rw.body.types(&o_[0..]), result: alloc::vec![EmitcType::void_ptr()], ..Default::default() }) };
+        let cast = cr.emitc(&[call], EmitcType::ptr(&elem), crate::map_target!(emitc::CastOp));
         cr.replace_values(op, &[cast]);
         true
     }
@@ -143,8 +143,8 @@ impl MemrefToEmitc {
     fn dealloc<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: memref::DeallocOp<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let Some(ptr) = Self::pointer(cr, ops[0]) else { return false };
-        let arg = cr.emitc::<emitc::CastOp>(&[ptr], EmitcType::void_ptr());
-        cr.replace_by(op, emitc::CallOpaqueOp::new(alloc::vec![arg], Attribute::str("free"), None, None, alloc::vec![cr.ty(arg)], alloc::vec![]));
+        let arg = cr.emitc(&[ptr], EmitcType::void_ptr(), crate::map_target!(emitc::CastOp));
+        cr.replace_by(op, emitc::CallOpaqueOp { arg_operands: alloc::vec![arg], callee: Attribute::str("free"), arg_operands_ty: alloc::vec![cr.ty(arg)], ..Default::default() });
         true
     }
 
@@ -157,16 +157,16 @@ impl MemrefToEmitc {
         if s.dims().is_some_and(|d| d.is_empty()) {
             let (Some(sp), Some(dp)) = (Self::pointer(cr, ops[0]), Self::pointer(cr, ops[1])) else { return false };
             let zero = cr.emitc_constant(Emitc::int(0, Type::Index), Type::Index);
-            let from = cr.emitc::<emitc::SubscriptOp>(&[sp, zero], EmitcType::lvalue(&elem));
-            let value = cr.emitc::<emitc::LoadOp>(&[from], elem.clone());
-            let to = cr.emitc::<emitc::SubscriptOp>(&[dp, zero], EmitcType::lvalue(&elem));
-            cr.replace_by(op, emitc::AssignOp::new(to, value, cr.ty(to), cr.ty(value)));
+            let from = cr.emitc(&[sp, zero], EmitcType::lvalue(&elem), crate::map_target!(emitc::SubscriptOp));
+            let value = cr.emitc(&[from], elem.clone(), crate::map_target!(emitc::LoadOp));
+            let to = cr.emitc(&[dp, zero], EmitcType::lvalue(&elem), crate::map_target!(emitc::SubscriptOp));
+            cr.replace_by(op, emitc::AssignOp { var: to, value, var_ty: cr.ty(to), value_ty: cr.ty(value), ..Default::default() });
             return true;
         }
         let Some(src_ptr) = Self::first_element(cr, ops[0]) else { return false };
         let Some(dst_ptr) = Self::first_element(cr, ops[1]) else { return false };
         let size = Self::total_size(cr, &elem, s.dims().unwrap_or_default().iter().product());
-        cr.rw.emit_or_fold(emitc::CallOpaqueOp::new(alloc::vec![dst_ptr, src_ptr, size], Attribute::str("memcpy"), None, None, alloc::vec![cr.rw.body[dst_ptr].ty.clone(), cr.rw.body[src_ptr].ty.clone(), cr.rw.body[size].ty.clone()], alloc::vec![]));
+        cr.rw.emit_or_fold(emitc::CallOpaqueOp { arg_operands: alloc::vec![dst_ptr, src_ptr, size], callee: Attribute::str("memcpy"), arg_operands_ty: alloc::vec![cr.rw.body[dst_ptr].ty.clone(), cr.rw.body[src_ptr].ty.clone(), cr.rw.body[size].ty.clone()], ..Default::default() });
         cr.erase(op);
         true
     }
@@ -192,7 +192,7 @@ impl MemrefToEmitc {
             }
         }
         let init = init.filter(|a| *a != Attribute::Unit);
-        cr.replace_by(op, emitc::GlobalOp::new(g.sym_name, Attribute::Type(res), init, !private, private, g.constant));
+        cr.replace_by(op, emitc::GlobalOp { sym_name: g.sym_name, type_: Attribute::Type(res), initial_value: init, extern_specifier: !private, static_specifier: private, const_specifier: g.constant, ..Default::default() });
         true
     }
 
@@ -202,10 +202,10 @@ impl MemrefToEmitc {
         let Some(res) = cr.type_converter().and_then(|tc| tc.convert(&ty)) else { return false };
         if matches!(&ty, Type::Shaped(s) if s.kind == ShapedKind::MemRef && s.shape.as_ref().is_some_and(Vec::is_empty)) {
             let Some(elem) = Self::pointee(&res) else { return false };
-            let lv = cr.emit(emitc::GetGlobalOp::new(g.name, EmitcType::lvalue(&elem)));
-            cr.replace_by(op, emitc::AddressOfOp::new(lv, cr.ty(lv), res));
+            let lv = cr.emit(emitc::GetGlobalOp { name: g.name, result: EmitcType::lvalue(&elem), ..Default::default() });
+            cr.replace_by(op, emitc::AddressOfOp { reference: lv, reference_ty: cr.ty(lv), result: res, ..Default::default() });
         } else {
-            cr.replace_by(op, emitc::GetGlobalOp::new(g.name, res));
+            cr.replace_by(op, emitc::GetGlobalOp { name: g.name, result: res, ..Default::default() });
         }
         true
     }
@@ -216,7 +216,7 @@ impl MemrefToEmitc {
         let Some(ty) = cr.converted_result(op) else { return false };
         let memref = cr.rw.body[op].operands()[0];
         let Some(sub) = Self::element(cr, memref, ops[0], &ops[1..]) else { return false };
-        cr.replace_by(op, emitc::LoadOp::new(sub, cr.ty(sub), ty));
+        cr.replace_by(op, emitc::LoadOp { operand: sub, operand_ty: cr.ty(sub), result: ty, ..Default::default() });
         true
     }
 
@@ -225,7 +225,7 @@ impl MemrefToEmitc {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let memref = cr.rw.body[op].operands()[1];
         let Some(sub) = Self::element(cr, memref, ops[1], &ops[2..]) else { return false };
-        cr.replace_by(op, emitc::AssignOp::new(sub, ops[0], cr.ty(sub), cr.ty(ops[0])));
+        cr.replace_by(op, emitc::AssignOp { var: sub, value: ops[0], var_ty: cr.ty(sub), value_ty: cr.ty(ops[0]), ..Default::default() });
         true
     }
 
@@ -251,7 +251,7 @@ impl MemrefToEmitc {
                 continue;
             }
             let loc = body[module].loc();
-            let inc = body.emit(emitc::IncludeOp::new(Attribute::str(header), true));
+            let inc = body.emit(emitc::IncludeOp { include: Attribute::str(header), is_standard_include: true, ..Default::default() });
             body[inc].set_loc(loc);
             match first {
                 Some(f) => body.insert_before(inc, f),

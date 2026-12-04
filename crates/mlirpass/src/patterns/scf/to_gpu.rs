@@ -45,7 +45,7 @@ impl DimMapping {
 
 impl Body<'_> {
     pub(crate) fn map_parallel(&mut self, op: OpId, level: usize, innermost: bool) {
-        if self[op].get("mapping").is_some() || (level == 0 && self.parent_of_named(op, "scf.parallel")) {
+        if self[op].get("mapping").is_some() || (level == 0 && self.in_parallel(op)) {
             return;
         }
         let n = self[op].typed::<mlirformat::scf::ParallelOp>().map_or(0, |p| p.lower_bound.len());
@@ -65,10 +65,11 @@ impl Body<'_> {
         }
     }
 
-    fn parent_of_named(&self, op: OpId, name: &str) -> bool {
+    /// Whether `op` is nested in an `scf.parallel`
+    fn in_parallel(&self, op: OpId) -> bool {
         let mut p = self.parent_op(op);
         while let Some(o) = p {
-            if self[o].name() == name {
+            if self[o].is::<scf::ParallelOp>() {
                 return true;
             }
             p = self.parent_op(o);
@@ -140,18 +141,14 @@ impl ParallelToLaunch {
     fn static_upper_bound(cr: &mut Cr<'_, '_, '_>, ub: ValueId) -> Option<ValueId> {
         let b = &cr.rw.body;
         let def = b.def_op(ub)?;
-        match &*b[def].name() {
-            "arith.constant" if b[ub].ty == Type::Index => Some(ub),
-            "affine.min" => {
+        if b[def].is::<arith::Constant>() && b[ub].ty == Type::Index { Some(ub) } else if b[def].is::<affine_ops::Min>() {
                 let map = b.affine_map(def, "map")?;
                 let c = map.results.iter().find_map(AffineExpr::as_const)?;
                 Some(Self::index(cr, c))
-            }
-            "arith.minsi" => {
+            } else if b[def].is::<arith::MinSI>() {
                 let ops = b[def].operands();
                 ops.into_iter().find_map(|o| Self::static_upper_bound(cr, o))
-            }
-            "arith.muli" => {
+            } else if b[def].is::<arith::MulI>() {
                 let ops = b[def].operands();
                 let l = Self::static_upper_bound(cr, ops[0]).and_then(|v| cr.rw.body.int_value(v))?;
                 let r = Self::static_upper_bound(cr, ops[1]).and_then(|v| cr.rw.body.int_value(v))?;
@@ -159,9 +156,7 @@ impl ParallelToLaunch {
                     return None;
                 }
                 Some(Self::index(cr, l * r))
-            }
-            _ => None,
-        }
+            } else { None }
     }
 
     fn process(cr: &mut Cr<'_, '_, '_>, par: OpId, launch: OpId, map: &mut Mapping, work: &mut Vec<Work>, bounds: &mut Vec<(usize, ValueId)>) -> bool {
@@ -185,7 +180,7 @@ impl ParallelToLaunch {
                 let lower_and_step = AffineMap { dims: 1, syms: 2, results: vec![AffineExpr::Dim(0).mul(AffineExpr::Sym(0)).add(AffineExpr::Sym(1))] };
                 let (Some(st), Some(lo)) = (Self::independent(cr, launch, map.get(step)), Self::independent(cr, launch, map.get(lb))) else { return false };
                 let m = dm.map.compose(&lower_and_step);
-                new_index = cr.emit(affine_ops::Apply::new(alloc::vec![operand, st, lo], Attribute::from(&m), cr.ty(operand), Type::Index));
+                new_index = cr.emit(affine_ops::Apply { map_operands: alloc::vec![operand, st, lo], map: Attribute::from(&m), operands_ty: cr.ty(operand), result: Type::Index, ..Default::default() });
                 let b = &cr.rw.body;
                 if !Self::launch_independent(b, launch, lb) && b.int_value(lb).is_none() {
                     return false;
@@ -213,7 +208,7 @@ impl ParallelToLaunch {
                     cr.rw.ip = saved;
                     return false;
                 };
-                let bound = cr.emit(affine_ops::Apply::new(alloc::vec![u, l, s], Attribute::from(&bm), cr.ty(u), Type::Index));
+                let bound = cr.emit(affine_ops::Apply { map_operands: alloc::vec![u, l, s], map: Attribute::from(&bm), operands_ty: cr.ty(u), result: Type::Index, ..Default::default() });
                 if bounds.iter().any(|(p, _)| *p == dm.processor) {
                     cr.rw.ip = saved;
                     return false;
@@ -221,14 +216,14 @@ impl ParallelToLaunch {
                 bounds.push((dm.processor, bound));
                 cr.rw.ip = saved;
                 if !precise {
-                    let cmp = { let v1 = map.get(ub); cr.emit(arith::CmpI::new(arith::CmpIPredicate::try_from((2) as i64).expect("case"), new_index, v1, cr.ty(new_index), Type::I1)) };
+                    let cmp = { let v1 = map.get(ub); cr.emit(arith::CmpI { predicate: arith::CmpIPredicate::try_from((2) as i64).expect("case"), lhs: new_index, rhs: v1, ty: cr.ty(new_index), result: Type::I1, ..Default::default() }) };
                     let (then_region, else_region) = (cr.rw.new_region(), cr.rw.new_region());
-                    let if_op = cr.rw.emit_with(alloc::boxed::Box::new(scf_hand::If::new(cmp, then_region, else_region, Type::I1, alloc::vec![])), |b, o| {
+                    let if_op = cr.rw.emit_with(alloc::boxed::Box::new(scf_hand::If { condition: cmp, then_region, else_region, condition_ty: Type::I1, ..Default::default() }), |b, o| {
                         b[o].set_loc(loc.clone());
                         let then = b.add_region(o);
                         b.add_region(o);
                         let blk = b.add_block(then, &[]);
-                        let y = b.emit(scf::YieldOp::new(alloc::vec![], alloc::vec![]));
+                        let y = b.emit(scf::YieldOp { ..Default::default() });
                         b.insert(y, blk, None);
                     });
                     let then = cr.rw.body[cr.rw.body[if_op].regions()[0]].blocks[0];
@@ -238,11 +233,11 @@ impl ParallelToLaunch {
             } else {
                 let region = cr.rw.new_region();
                 let lbt = cr.ty(map.get(lb));
-                let for_op = cr.rw.emit_with(alloc::boxed::Box::new(scf_hand::For::new(map.get(lb), map.get(ub), map.get(step), alloc::vec![], false, region, lbt, alloc::vec![])), |b, o| {
+                let for_op = cr.rw.emit_with(alloc::boxed::Box::new(scf_hand::For { lower_bound: map.get(lb), upper_bound: map.get(ub), step: map.get(step), region, lower_bound_ty: lbt, ..Default::default() }), |b, o| {
                     b[o].set_loc(loc.clone());
                     let r = b.add_region(o);
                     let blk = b.add_block(r, &[(Type::Index, loc.clone())]);
-                    let y = b.emit(scf::YieldOp::new(alloc::vec![], alloc::vec![]));
+                    let y = b.emit(scf::YieldOp { ..Default::default() });
                     b.insert(y, blk, None);
                 });
                 let blk = cr.rw.body[cr.rw.body[for_op].regions()[0]].blocks[0];
@@ -279,19 +274,19 @@ impl ParallelToLaunch {
 
     fn lower(cr: &mut Cr<'_, '_, '_>, par: OpId) -> bool {
         cr.rw.body[par].set("SCFToGPU_visited", Attribute::Unit);
-        if cr.rw.body.parent_of_named(par, "scf.parallel") {
+        if cr.rw.body.in_parallel(par) {
             return false;
         }
         let loc = cr.rw.body[par].loc();
         cr.rw.set_before(par);
         let one = Self::index(cr, 1);
         let region = cr.rw.new_region();
-        let launch = gpu_hand::LaunchOp::new(alloc::vec![], one, one, one, one, one, one, alloc::vec![], alloc::vec![], alloc::vec![], alloc::vec![], false, None, None, None, region, alloc::vec![], Type::Index, Type::int(32), alloc::vec![]);
+        let launch = gpu_hand::LaunchOp { grid_size_x: one, grid_size_y: one, grid_size_z: one, block_size_x: one, block_size_y: one, block_size_z: one, body: region, index_ty: Type::Index, i32_ty: Type::int(32), ..Default::default() };
         let launch = cr.rw.emit_with(alloc::boxed::Box::new(launch), |b, o| {
             b[o].set_loc(loc.clone());
             let r = b.add_region(o);
             let blk = b.add_block(r, &vec![(Type::Index, loc.clone()); 12]);
-            let t = b.emit(gpu::TerminatorOp::new());
+            let t = b.emit(gpu::TerminatorOp { ..Default::default() });
             b[t].set_loc(loc.clone());
             b.insert(t, blk, None);
         });
@@ -336,7 +331,7 @@ impl ParallelToLaunch {
                     }
                     let ty = cr.rw.body[value].ty.clone();
                     let body_region = cr.rw.new_region();
-                    let red = cr.rw.emit_with(alloc::boxed::Box::new(gpu::AllReduceOp::new(value, None, false, body_region, ty)), |b, o| {
+                    let red = cr.rw.emit_with(alloc::boxed::Box::new(gpu::AllReduceOp { value, body: body_region, result: ty, ..Default::default() }), |b, o| {
                         b[o].set_loc(loc.clone());
                         b.add_region(o);
                     });
@@ -350,7 +345,7 @@ impl ParallelToLaunch {
                     let v = cr.rw.body[ret].operands()[0];
                     let saved = cr.rw.ip;
                     cr.rw.set_end(first);
-                    let y = cr.rw.emit(gpu::YieldOp::new(alloc::vec![v], alloc::vec![cr.rw.body[v].ty.clone()]));
+                    let y = cr.rw.emit(gpu::YieldOp { values: alloc::vec![v], values_ty: alloc::vec![cr.rw.body[v].ty.clone()], ..Default::default() });
                     let l = cr.rw.body[ret].loc();
                     cr.rw.body[y].set_loc(l);
                     cr.rw.erase_op(ret);
@@ -386,8 +381,8 @@ impl ConversionPattern for ParallelToLaunch {
         "ParallelToGpuLaunchLowering"
     }
 
-    fn root(&self) -> Option<&str> {
-        Some("scf.parallel")
+    fn root(&self) -> Option<core::any::TypeId> {
+        Some(crate::op_key!(mlirformat::scf::ParallelOp))
     }
 
     fn rewrite(&self, cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {

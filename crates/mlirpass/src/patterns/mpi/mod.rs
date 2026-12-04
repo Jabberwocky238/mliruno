@@ -40,7 +40,7 @@ impl MpiCanon {
         let Some(v) = Self::dlti(b, op, key) else { return false };
         let i32 = Type::int(32);
         rw.set_before(op);
-        let c = rw.emit(arith::Constant::new(Attribute::of_int(v.into(), i32.clone()), i32));
+        let c = rw.emit(arith::Constant { value: Attribute::of_int(v.into(), i32.clone()), result: i32, ..Default::default() });
         let r = rw.body[c].results[0];
         rw.replace_op(op, &[r]);
         true

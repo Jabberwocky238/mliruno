@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 use mlirformat::arith::Constant;
 use mlirformat::{Attribute, Error, NamedAttr, Op, Type};
 
-use crate::{Body, OpData, OpId, Quiet, Rewriter};
+use crate::{Body, OpId, Quiet, Rewriter};
 
 
 #[derive(Clone, Copy, Debug)]
@@ -16,21 +16,6 @@ pub struct RegSlots<'s>(pub &'s [&'s str]);
 impl<'a> From<RegSlots<'_>> for Attribute<'a> {
     fn from(s: RegSlots<'_>) -> Self {
         Attribute::Array(s.0.iter().map(|x| Attribute::Str { lit: String::from(*x).into(), ty: None }).collect())
-    }
-}
-
-impl RegSlots<'_> {
-    pub fn of(op: &OpData<'_>) -> Result<Vec<String>, Error> {
-        match op.get("slots") {
-            Some(Attribute::Array(s)) => s
-                .iter()
-                .map(|x| match x {
-                    Attribute::Str { lit, .. } => Ok(lit.to_string()),
-                    _ => Err(Error(format!("slot {x}"))),
-                })
-                .collect(),
-            _ => Ok(Vec::new()),
-        }
     }
 }
 
@@ -106,19 +91,6 @@ impl<'a> From<A> for Attribute<'a> {
 impl A {
     pub fn dict<'a>(entries: Vec<(&str, A)>) -> Attribute<'a> {
         Attribute::Dict(entries.into_iter().map(|(n, v)| NamedAttr { name: String::from(n).into(), value: Some(v.into()) }).collect())
-    }
-}
-
-pub trait WithAttrs {
-    fn with_attrs(self, attrs: Vec<(&str, A)>) -> Self;
-}
-
-impl WithAttrs for OpData<'_> {
-    fn with_attrs(mut self, attrs: Vec<(&str, A)>) -> Self {
-        for (n, v) in attrs {
-            self.set(n, v.into());
-        }
-        self
     }
 }
 
@@ -217,33 +189,6 @@ impl<'a> Heads<'a> for Body<'a> {
     fn head<O: Op<'a> + Clone>(&self, op: OpId) -> Result<O, Error> {
         self[op].typed::<O>().cloned().ok_or_else(|| Error(format!("`{}` is not the op asked for", self[op].name())))
     }
-}
-
-#[macro_export]
-macro_rules! rewrites {
-    (@root _) => { None };
-    (@root $root:tt) => { Some($root) };
-    ($($(#[$m:meta])* $name:ident($root:tt, $benefit:literal) |$rw:ident, $op:ident| $body:block)*) => {$(
-        $(#[$m])*
-        pub struct $name;
-
-        impl $crate::Pattern for $name {
-            fn name(&self) -> &str {
-                stringify!($name)
-            }
-
-            fn root(&self) -> Option<&str> {
-                $crate::rewrites!(@root $root)
-            }
-
-            fn benefit(&self) -> u16 {
-                $benefit
-            }
-
-            #[allow(unused_variables)]
-            fn rewrite(&self, $rw: &mut $crate::Rewriter<'_, '_>, $op: $crate::OpId) -> bool $body
-        }
-    )*};
 }
 
 pub struct Rewrites;

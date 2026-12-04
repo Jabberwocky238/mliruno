@@ -1,4 +1,5 @@
 use mlirformat::Attribute;
+use mlirformat::shape;
 
 use alloc::format;
 
@@ -16,7 +17,12 @@ impl Dialect for ShapeDialect {
         "shape"
     }
 
+    fn materialize<'a>(&self, value: &mlirformat::Attribute<'a>, ty: &mlirformat::Type<'a>) -> Option<alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>> {
+        crate::ShapeCanon::materialize(value, ty)
+    }
+
     fn implement(&self, i: &mut Implementations) {
+        crate::casts::implement_shape(i);
         mlirformat::implement!(i, BodyCx, ConstSizeOp: OpAsmOpInterface);
     }
 
@@ -31,11 +37,7 @@ impl Dialect for ShapeDialect {
 
     fn constant_value<'a>(&self, b: &Body<'a>, op: OpId) -> Option<Attribute<'a>> {
         let d = &b[op];
-        match &*d.name() {
-            "shape.const_shape" => d.get("shape"),
-            "shape.const_witness" => d.get("passing"),
-            _ => d.get("value"),
-        }
+        if d.is::<shape::ConstShapeOp>() { d.get("shape") } else if d.is::<shape::ConstWitnessOp>() { d.get("passing") } else { d.get("value") }
     }
 }
 
@@ -86,7 +88,7 @@ use mlirformat::interfaces::types::{Operand};
                 let nr = rw.body[n].results[k];
                 if is_tensor(&rw.body[*r].ty) {
                     let ty = rw.body[*r].ty.clone();
-                    let t = rw.emit(bufferization::ToTensorOp::new(nr, false, false, rw.body[nr].ty.clone(), ty));
+                    let t = rw.emit(bufferization::ToTensorOp { buffer: nr, buffer_ty: rw.body[nr].ty.clone(), result: ty, ..Default::default() });
                     results.push(rw.body[t].results[0]);
                 } else {
                     results.push(nr);

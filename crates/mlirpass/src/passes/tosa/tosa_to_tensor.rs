@@ -10,6 +10,6 @@ pub fn tosa_to_tensor<'a>(body: &mut Body<'a>, op: OpId) -> Result<(), Error> {
     let i = patterns.converter(&tc);
     TosaToTensor::populate(&mut patterns, i);
     let mut target = ConversionTarget::default();
-    target.illegal_op("tosa.concat").illegal_op("tosa.reshape").illegal_op("tosa.slice").illegal_op("tosa.pad").legal_dialect("arith").legal_dialect("tensor");
+    target.illegal_op(crate::op_key!(mlirformat::tosa::ConcatOp)).illegal_op(crate::op_key!(mlirformat::tosa::ReshapeOp)).illegal_op(crate::op_key!(mlirformat::tosa::SliceOp)).illegal_op(crate::op_key!(mlirformat::tosa::PadOp)).legal_dialect("arith").legal_dialect("tensor");
     Converter::new(&target, &patterns, ConversionConfig::default()).apply(body, &[op], Mode::Partial)
 }

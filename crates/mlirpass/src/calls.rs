@@ -14,11 +14,11 @@ use crate::{Body, BodyCx, OpId, RegionId, ValueId};
 macro_rules! arg_and_result_attrs {
     ($($op:ident),+ $(,)?) => {$(
         impl<'a> mlirformat::interfaces::call_interfaces::ArgAndResultAttrsOpInterface<'a, $crate::BodyCx> for $op<'a> {
-            fn get_arg_attrs_attr(&self, _: &$crate::Body<'a>, _: $crate::OpId) -> mlirformat::Attribute<'a> {
+            fn get_arg_attrs_attr(&self, _: &$crate::Body<'a>, _: mlirformat::OpId) -> mlirformat::Attribute<'a> {
                 self.arg_attrs.clone().unwrap_or_else(|| mlirformat::Attribute::Array(alloc::vec::Vec::new()))
             }
 
-            fn get_res_attrs_attr(&self, _: &$crate::Body<'a>, _: $crate::OpId) -> mlirformat::Attribute<'a> {
+            fn get_res_attrs_attr(&self, _: &$crate::Body<'a>, _: mlirformat::OpId) -> mlirformat::Attribute<'a> {
                 self.res_attrs.clone().unwrap_or_else(|| mlirformat::Attribute::Array(alloc::vec::Vec::new()))
             }
 
@@ -30,11 +30,11 @@ macro_rules! arg_and_result_attrs {
                 self.res_attrs = Some(attrs);
             }
 
-            fn remove_arg_attrs_attr(&self, b: &$crate::Body<'a>, op: $crate::OpId) -> mlirformat::Attribute<'a> {
+            fn remove_arg_attrs_attr(&self, b: &$crate::Body<'a>, op: mlirformat::OpId) -> mlirformat::Attribute<'a> {
                 self.get_arg_attrs_attr(b, op)
             }
 
-            fn remove_res_attrs_attr(&self, b: &$crate::Body<'a>, op: $crate::OpId) -> mlirformat::Attribute<'a> {
+            fn remove_res_attrs_attr(&self, b: &$crate::Body<'a>, op: mlirformat::OpId) -> mlirformat::Attribute<'a> {
                 self.get_res_attrs_attr(b, op)
             }
         }

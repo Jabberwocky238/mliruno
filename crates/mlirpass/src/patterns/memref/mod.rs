@@ -1,4 +1,4 @@
-mod canonicalize;
+pub(crate) mod canonicalize;
 mod expand_strided_metadata;
 mod fold_alias;
 mod resolve_dims;

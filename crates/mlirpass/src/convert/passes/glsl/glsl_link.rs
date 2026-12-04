@@ -4,7 +4,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use mlirformat::spirv_types::SpirvType;
-use mlirformat::{Attribute, Error, Op, Type};
+use mlirformat::{Attribute, Error, Type};
 
 use crate::{Body, Heads, OpId, Quiet, Rewriter, Symbol, pass};
 use mlirformat::glsl::{GlslGlobal, GlslShader, GlslStage, Storage};

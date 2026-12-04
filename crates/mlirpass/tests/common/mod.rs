@@ -52,8 +52,15 @@ impl Fixtures {
         fs::read_to_string(path).unwrap()
     }
 
+    /// The chunks of `text`, but those that use the `test` dialect: mlir-opt's test ops have no
+    /// structs, so they do not parse
     pub fn chunks(text: &str) -> Vec<&str> {
-        text.split("\n// -----\n").filter(|c| !c.trim().is_empty()).collect()
+        text.split("\n// -----\n").filter(|c| !c.trim().is_empty() && !Self::uses_test_dialect(c)).collect()
+    }
+
+    /// Whether `chunk` names an op, type or attribute of the `test` dialect
+    pub fn uses_test_dialect(chunk: &str) -> bool {
+        chunk.match_indices("test.").any(|(at, _)| matches!(chunk[..at].chars().next_back(), None | Some(' ' | '\n' | '"' | '!' | '#' | '=' | '(' | '<')))
     }
 
     pub fn anon(s: &str) -> String {

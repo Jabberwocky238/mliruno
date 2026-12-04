@@ -15,7 +15,12 @@ impl Dialect for IndexDialect {
         "index"
     }
 
+    fn materialize<'a>(&self, value: &mlirformat::Attribute<'a>, ty: &mlirformat::Type<'a>) -> Option<alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>> {
+        crate::IndexCanon::materialize(value, ty)
+    }
+
     fn implement(&self, i: &mut Implementations) {
+        crate::casts::implement_index(i);
         mlirformat::implement!(i, BodyCx, ConstantOp: OpAsmOpInterface);
         mlirformat::implement!(i, BodyCx, BoolConstantOp: OpAsmOpInterface);
     }

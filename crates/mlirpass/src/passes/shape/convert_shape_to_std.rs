@@ -8,6 +8,6 @@ pub fn convert_shape_to_std<'a>(body: &mut Body<'a>, op: OpId) -> Result<(), Err
     let mut patterns = ConversionPatterns::default();
     ShapeToStd::populate(&mut patterns);
     let mut target = ConversionTarget::default();
-    target.legal_dialect("arith").legal_dialect("scf").legal_dialect("tensor").legal_op("shape.cstr_require").legal_op("func.func").legal_op("builtin.module");
+    target.legal_dialect("arith").legal_dialect("scf").legal_dialect("tensor").legal_op(crate::op_key!(mlirformat::shape::CstrRequireOp)).legal_op(crate::op_key!(mlirformat::func::FuncOp)).legal_op(crate::op_key!(mlirformat::builtin::ModuleOp));
     Converter::new(&target, &patterns, ConversionConfig::default()).apply(body, &[op], Mode::Partial)
 }

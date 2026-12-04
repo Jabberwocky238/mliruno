@@ -39,7 +39,7 @@ impl<'a> Body<'a> {
 impl<'a> Rewriter<'_, 'a> {
     fn yield_at_end(&mut self, block: BlockId, values: &[ValueId]) -> OpId {
         self.set_end(block);
-        { let o_: &[ValueId] = values; self.emit(scf::YieldOp::new(o_[0..].to_vec(), self.body.types(&o_[0..]))) }
+        { let o_: &[ValueId] = values; self.emit(scf::YieldOp { results: o_[0..].to_vec(), results_ty: self.body.types(&o_[0..]), ..Default::default() }) }
     }
 
     fn take_body(&mut self, into: RegionId, from: RegionId) {
@@ -66,14 +66,14 @@ impl ScfCanon {
         let entry = b[region].blocks[0];
         let post = rw.split_block(prev, op);
         rw.set_end(prev);
-        rw.emit(cf::Br::new(entry, Vec::new(), Vec::new()));
+        rw.emit(cf::Br { dest: entry, ..Default::default() });
         for blk in rw.body[region].blocks.clone() {
             let Some(t) = rw.body.last_op(blk) else { continue };
             if rw.body[t].is::<scf::YieldOp>() {
                 rw.set_before(t);
                 let vals = rw.body[t].operands();
                 let tys = rw.body.types(&vals);
-                rw.emit(cf::Br::new(post, vals.to_vec(), tys));
+                rw.emit(cf::Br { dest: post, dest_operands: vals.to_vec(), dest_types: tys, ..Default::default() });
                 rw.erase_op(t);
             }
         }
@@ -104,7 +104,7 @@ impl ScfCanon {
         let block = b.entry(op, 0).expect("a body");
         let cast = |rw: &mut Rewriter<'_, 'a>, v: ValueId, ty: Type<'a>| {
             let vt = rw.body[v].ty.clone();
-            let c = rw.emit(tensor::CastOp::new(v, vt, ty));
+            let c = rw.emit(tensor::CastOp { source: v, source_ty: vt, dest: ty, ..Default::default() });
             rw.body[c].set_loc(loc.clone());
             c
         };
@@ -149,7 +149,7 @@ impl ScfCanon {
             return false;
         }
         rw.set_before(op);
-        let new = { let __region_then_region = rw.new_region(); let __region_else_region = rw.new_region(); rw.emit_with(alloc::boxed::Box::new(scf_hand::If::new(cond, __region_then_region, __region_else_region, Type::I1, (non_hoistable).to_vec())), |body, n| {
+        let new = { let __region_then_region = rw.new_region(); let __region_else_region = rw.new_region(); rw.emit_with(alloc::boxed::Box::new(scf_hand::If { condition: cond, then_region: __region_then_region, else_region: __region_else_region, condition_ty: Type::I1, results: (non_hoistable).to_vec(), ..Default::default() }), |body, n| {
             body.add_region(n);
             body.add_region(n);
         }) };
@@ -170,16 +170,16 @@ impl ScfCanon {
                 results.push(t);
             } else {
                 let tyv = rw.body[t].ty.clone();
-                let s = rw.emit(arith::Select::new(cond, t, e, rw.body[cond].ty.clone(), tyv));
+                let s = rw.emit(arith::Select { condition: cond, true_value: t, false_value: e, condition_ty: rw.body[cond].ty.clone(), result: tyv, ..Default::default() });
                 results.push(rw.body[s].results[0]);
             }
         }
         let (tblk, eblk) = (rw.body.entry(new, 0).expect("then"), rw.body.entry(new, 1).expect("else"));
         let (old_ty, old_ey) = (rw.body.last_op(tblk).expect("yield"), rw.body.last_op(eblk).expect("yield"));
         rw.set_end(tblk);
-        { let o_: &[ValueId] = &ty_vals; rw.replace_by(old_ty, scf::YieldOp::new(o_[0..].to_vec(), rw.body.types(&o_[0..]))) };
+        { let o_: &[ValueId] = &ty_vals; rw.replace_by(old_ty, scf::YieldOp { results: o_[0..].to_vec(), results_ty: rw.body.types(&o_[0..]), ..Default::default() }) };
         rw.set_end(eblk);
-        { let o_: &[ValueId] = &fy_vals; rw.replace_by(old_ey, scf::YieldOp::new(o_[0..].to_vec(), rw.body.types(&o_[0..]))) };
+        { let o_: &[ValueId] = &fy_vals; rw.replace_by(old_ey, scf::YieldOp { results: o_[0..].to_vec(), results_ty: rw.body.types(&o_[0..]), ..Default::default() }) };
         rw.replace_op(op, &results);
         true
     }
@@ -210,7 +210,7 @@ impl ScfCanon {
                 Some(c) => c,
                 None => {
                     rw.set_before(op);
-                    let c = rw.emit(arith::Constant::new(Attribute::Bool(v), Type::I1));
+                    let c = rw.emit(arith::Constant { value: Attribute::Bool(v), result: Type::I1, ..Default::default() });
                     let c = rw.body[c].results[0];
                     *slot = Some(c);
                     c
@@ -242,11 +242,10 @@ impl ScfCanon {
             }
             let (Some(Attribute::Bool(tv)), Some(Attribute::Bool(fv))) = (rw.body.constant_of(t), rw.body.constant_of(e)) else { continue };
             if !tv && fv && !rw.body[r].uses.is_empty() {
-                let ns = alloc::string::String::from(rw.body[rw.body.def_op(t).expect("constant")].name());
-                let Some(one) = rw.body.materialize(&ns, &Attribute::Bool(true), &Type::I1) else { continue };
+                let Some(one) = rw.body.materialize(rw.body.def_op(t).expect("constant"), &Attribute::Bool(true), &Type::I1) else { continue };
                 let c = rw.emit_box(one);
                 let c = rw.body[c].results[0];
-                let x = rw.emit(arith::XOrI::new(cond, c, Type::I1));
+                let x = rw.emit(arith::XOrI { lhs: cond, rhs: c, result: Type::I1, ..Default::default() });
                 let x = rw.body[x].results[0];
                 rw.body.replace_all_uses(r, x);
                 changed = true;
@@ -305,7 +304,7 @@ impl ScfCanon {
                     None => {
                         rw.set_before(op);
                         let ty = rw.body[cond].ty.clone();
-                        let c = rw.emit(arith::Constant::new(Attribute::Bool(true), ty));
+                        let c = rw.emit(arith::Constant { value: Attribute::Bool(true), result: ty, ..Default::default() });
                         let c = rw.body[c].results[0];
                         constant = Some(c);
                         c
@@ -348,7 +347,7 @@ impl ScfCanon {
                     } else {
                         continue;
                     };
-                    rw.replace_by(cmp2, arith::Constant::new(Attribute::Bool(same), Type::I1));
+                    rw.replace_by(cmp2, arith::Constant { value: Attribute::Bool(same), result: Type::I1, ..Default::default() });
                     changed = true;
                 }
             }
@@ -446,7 +445,7 @@ fn combine_ifs(rw: &mut Rewriter<'_, '_>, next: OpId) -> bool {
     let loc = b[next].loc();
     rw.set_before(next);
     let (then_region, else_region) = (rw.new_region(), rw.new_region());
-    let combined = rw.emit_with(alloc::boxed::Box::new(scf_hand::If::new(pc, then_region, else_region, Type::I1, types.clone())), |body, n| {
+    let combined = rw.emit_with(alloc::boxed::Box::new(scf_hand::If { condition: pc, then_region, else_region, condition_ty: Type::I1, results: types.clone(), ..Default::default() }), |body, n| {
         body[n].set_loc(loc);
         body.add_region(n);
         body.add_region(n);
@@ -535,11 +534,11 @@ fn combine_nested_ifs(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
     let loc = b[op].loc();
     let nested_then = b.entry(nested, 0).expect("then");
     rw.set_before(op);
-    let and = rw.emit(arith::AndI::new(c1, c2, Type::I1));
+    let and = rw.emit(arith::AndI { lhs: c1, rhs: c2, result: Type::I1, ..Default::default() });
     rw.body[and].set_loc(loc.clone());
     let cond = rw.body[and].results[0];
     let (then_region, else_region) = (rw.new_region(), rw.new_region());
-    let new = rw.emit_with(alloc::boxed::Box::new(scf_hand::If::new(cond, then_region, else_region, Type::I1, types.clone())), |body, n| {
+    let new = rw.emit_with(alloc::boxed::Box::new(scf_hand::If { condition: cond, then_region, else_region, condition_ty: Type::I1, results: types.clone(), ..Default::default() }), |body, n| {
         body[n].set_loc(loc);
         body.add_region(n);
         body.add_region(n);
@@ -550,13 +549,13 @@ fn combine_nested_ifs(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
     rw.set_before(new);
     for i in upgrade {
         let ty = rw.body[then_yield[i]].ty.clone();
-        let s = rw.emit(arith::Select::new(c1, then_yield[i], else_yield[i], rw.body[c1].ty.clone(), ty));
+        let s = rw.emit(arith::Select { condition: c1, true_value: then_yield[i], false_value: else_yield[i], condition_ty: rw.body[c1].ty.clone(), result: ty, ..Default::default() });
         results[i] = rw.body[s].results[0];
     }
     rw.merge_blocks(nested_then, new_then, &[]);
     let old_yield = rw.body.last_op(new_then).expect("yield");
     rw.set_end(new_then);
-    { let o_: &[ValueId] = &then_yield; rw.replace_by(old_yield, scf::YieldOp::new(o_[0..].to_vec(), rw.body.types(&o_[0..]))) };
+    { let o_: &[ValueId] = &then_yield; rw.replace_by(old_yield, scf::YieldOp { results: o_[0..].to_vec(), results_ty: rw.body.types(&o_[0..]), ..Default::default() }) };
     if !else_yield.is_empty() {
         let ne = rw.body[new].regions()[1];
         let blk = rw.create_block(ne, &[]);
@@ -588,7 +587,7 @@ fn align_before_args(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
     rw.set_before(term);
     let mut ops = vec![cond];
     ops.extend(&before_args);
-    { let o_: &[ValueId] = &ops; rw.replace_by(term, scf::ConditionOp::new(o_[0], o_[1..].to_vec(), Type::I1, rw.body.types(&o_[1..]))) };
+    { let o_: &[ValueId] = &ops; rw.replace_by(term, scf::ConditionOp { condition: o_[0], args: o_[1..].to_vec(), condition_ty: Type::I1, args_ty: rw.body.types(&o_[1..]), ..Default::default() }) };
     let b = &*rw.body;
     let after = b.entry(op, 1).expect("after");
     let mut types = vec![Type::Index; before_args.len()];
@@ -600,7 +599,7 @@ fn align_before_args(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
     let after_types = types.clone();
     rw.set_before(op);
     let (before_region, after_region) = (rw.new_region(), rw.new_region());
-    let new = rw.emit_with(alloc::boxed::Box::new(scf_hand::While::new(inits.to_vec(), before_region, after_region, init_types.clone(), types.clone())), |body, n| {
+    let new = rw.emit_with(alloc::boxed::Box::new(scf_hand::While { inits: inits.to_vec(), before: before_region, after: after_region, inits_ty: init_types.clone(), results: types.clone(), ..Default::default() }), |body, n| {
         let r0 = body.add_region(n);
         let args: Vec<_> = init_types.iter().map(|t| (t.clone(), None)).collect();
         body.add_block(r0, &args);
@@ -667,7 +666,7 @@ fn while_move_if_down(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
     let init_types = b.types(&inits);
     rw.set_before(op);
     let (before_region, after_region) = (rw.new_region(), rw.new_region());
-    let new = rw.emit_with(alloc::boxed::Box::new(scf_hand::While::new(inits.to_vec(), before_region, after_region, init_types, types.clone())), |body, n| {
+    let new = rw.emit_with(alloc::boxed::Box::new(scf_hand::While { inits: inits.to_vec(), before: before_region, after: after_region, inits_ty: init_types, results: types.clone(), ..Default::default() }), |body, n| {
         body.add_region(n);
         body.add_region(n);
     });
@@ -756,7 +755,7 @@ fn parallel_single_or_zero(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
     let types = rw.body.types(&rw.body[op].results.clone());
     let region = rw.new_region();
     let init_types = rw.body.types(&inits);
-    let new = rw.emit_with(alloc::boxed::Box::new(scf::ParallelOp::new(nl.clone(), nu.clone(), ns.clone(), inits.to_vec(), region, Type::Index, Type::Index, Type::Index, init_types, types.clone())), |body, n| {
+    let new = rw.emit_with(alloc::boxed::Box::new(scf::ParallelOp { lower_bound: nl.clone(), upper_bound: nu.clone(), step: ns.clone(), init_vals: inits.to_vec(), region, lower_bound_ty: Type::Index, upper_bound_ty: Type::Index, step_ty: Type::Index, init_vals_ty: init_types, results: types.clone(), ..Default::default() }), |body, n| {
         body.add_region(n);
     });
     let (from, into) = (rw.body[op].regions()[0], rw.body[new].regions()[0]);
@@ -801,7 +800,7 @@ fn merge_nested_parallel(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
     let region = rw.new_region();
     let lists: [Vec<ValueId>; 3] = core::array::from_fn(|g| all[g * k..(g + 1) * k].to_vec());
     let [lbs, ubs, steps] = lists;
-    let new = rw.emit_with(alloc::boxed::Box::new(scf::ParallelOp::new(lbs, ubs, steps, alloc::vec![], region, Type::Index, Type::Index, Type::Index, alloc::vec![], alloc::vec![])), |body, n| {
+    let new = rw.emit_with(alloc::boxed::Box::new(scf::ParallelOp { lower_bound: lbs, upper_bound: ubs, step: steps, region, lower_bound_ty: Type::Index, upper_bound_ty: Type::Index, step_ty: Type::Index, ..Default::default() }), |body, n| {
         let r = body.add_region(n);
         let args: Vec<_> = (0..k).map(|_| (Type::Index, None)).collect();
         body.add_block(r, &args);
@@ -816,12 +815,13 @@ fn merge_nested_parallel(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
     for o in inner_ops {
         rw.clone(o, &mut map);
     }
-    rw.emit(scf::ReduceOp::new(alloc::vec![], alloc::vec::Vec::new(), alloc::vec![]));
+    rw.emit(scf::ReduceOp { ..Default::default() });
     rw.replace_op(op, &[]);
     true
 }
 
-pub struct RegionBranchPatterns(pub &'static str);
+/// The region branch patterns on the ops of a struct (its key)
+pub struct RegionBranchPatterns(pub core::any::TypeId);
 
 impl RegionBranchPatterns {
     fn defined_before(b: &Body<'_>, op: OpId, a: ValueId, input: ValueId) -> bool {
@@ -941,8 +941,14 @@ impl RegionBranchPatterns {
                 }
             }
         }
+        // The op's own operands go when it is made again, with its results
+        let mut own: Vec<usize> = Vec::new();
         for (owner, idxs) in operands {
-            rw.modify(owner, |body| body.erase_operands(owner, &idxs));
+            if owner == op {
+                own = idxs;
+            } else {
+                rw.modify(owner, |body| body.erase_operands(owner, &idxs));
+            }
         }
         let mut args: Vec<(BlockId, Vec<usize>)> = Vec::new();
         let mut results = Vec::new();
@@ -960,8 +966,9 @@ impl RegionBranchPatterns {
             let owner = rw.body.block_owner(blk).expect("in op");
             rw.modify(owner, |body| idxs.iter().rev().for_each(|i| body.erase_arg(blk, *i)));
         }
-        if !results.is_empty() {
-            rw.erase_op_results(op, &results);
+        if !results.is_empty() || !own.is_empty() {
+            let kept: Vec<ValueId> = rw.body[op].operands().iter().enumerate().filter(|(i, _)| !own.contains(i)).map(|(_, v)| *v).collect();
+            rw.remake_op(op, &kept, &results);
         }
         true
     }
@@ -972,7 +979,7 @@ impl crate::Pattern for RegionBranchPatterns {
         "RegionBranchOpInterfacePatterns"
     }
 
-    fn root(&self) -> Option<&str> {
+    fn root(&self) -> Option<core::any::TypeId> {
         Some(self.0)
     }
 
@@ -981,7 +988,8 @@ impl crate::Pattern for RegionBranchPatterns {
     }
 }
 
-pub struct InlineRegionBranch(pub &'static str);
+/// Inlining the regions of the ops of a struct (its key)
+pub struct InlineRegionBranch(pub core::any::TypeId);
 
 impl InlineRegionBranch {
     fn constants<'a>(b: &Body<'a>, op: OpId) -> Vec<Option<Attribute<'a>>> {
@@ -1022,7 +1030,7 @@ impl crate::Pattern for InlineRegionBranch {
         "InlineRegionBranchOp"
     }
 
-    fn root(&self) -> Option<&str> {
+    fn root(&self) -> Option<core::any::TypeId> {
         Some(self.0)
     }
 
@@ -1071,11 +1079,11 @@ impl crate::Pattern for InlineRegionBranch {
     }
 }
 
+crate::patterns::canonicalize::op_folds!(implement_folds, ScfCanon::fold; scf_hand::If => ());
+
 impl ScfCanon {
-    pub fn fold<'a>(b: &mut Body<'a>, op: OpId) -> Fold<'a> {
-        if !b[op].is::<scf_hand::If>() {
-            return Fold::Failed;
-        }
+    /// Folds an `scf.if` on the negation of a condition into one on the condition, its regions swapped
+    fn fold<'a>(b: &mut Body<'a>, op: OpId, _: &[Option<mlirformat::Attribute<'a>>], _: ()) -> Fold<'a> {
         let (then_r, else_r) = (b[op].regions()[0], b[op].regions()[1]);
         if b[else_r].blocks.is_empty() {
             return Fold::Failed;
@@ -1099,12 +1107,12 @@ impl ScfCanon {
     }
 
     pub fn canonicalization(set: &mut crate::PatternSet) {
-        set.add(MultiBlockExecuteInliner).add(RegionBranchPatterns("scf.execute_region")).add(InlineRegionBranch("scf.execute_region"));
-        set.add(ForOpTensorCastFolder).add(RegionBranchPatterns("scf.for")).add(InlineRegionBranch("scf.for"));
-        set.add(CombineIfs).add(CombineNestedIfs).add(ConditionPropagation).add(ConvertTrivialIfToSelect).add(RemoveEmptyElseBranch).add(ReplaceIfYieldWithConditionOrValue).add(RegionBranchPatterns("scf.if")).add(InlineRegionBranch("scf.if"));
+        set.add(MultiBlockExecuteInliner).add(RegionBranchPatterns(crate::op_key!(scf_hand::ExecuteRegion))).add(InlineRegionBranch(crate::op_key!(scf_hand::ExecuteRegion)));
+        set.add(ForOpTensorCastFolder).add(RegionBranchPatterns(crate::op_key!(scf_hand::For))).add(InlineRegionBranch(crate::op_key!(scf_hand::For)));
+        set.add(CombineIfs).add(CombineNestedIfs).add(ConditionPropagation).add(ConvertTrivialIfToSelect).add(RemoveEmptyElseBranch).add(ReplaceIfYieldWithConditionOrValue).add(RegionBranchPatterns(crate::op_key!(scf_hand::If))).add(InlineRegionBranch(crate::op_key!(scf_hand::If)));
         set.add(ParallelOpSingleOrZeroIterationDimsFolder).add(MergeNestedParallelLoops);
-        set.add(WhileConditionTruth).add(WhileCmpCond).add(WhileOpAlignBeforeArgs).add(WhileMoveIfDown).add(RegionBranchPatterns("scf.while")).add(InlineRegionBranch("scf.while"));
-        set.add(RegionBranchPatterns("scf.index_switch")).add(InlineRegionBranch("scf.index_switch"));
+        set.add(WhileConditionTruth).add(WhileCmpCond).add(WhileOpAlignBeforeArgs).add(WhileMoveIfDown).add(RegionBranchPatterns(crate::op_key!(scf_hand::While))).add(InlineRegionBranch(crate::op_key!(scf_hand::While)));
+        set.add(RegionBranchPatterns(crate::op_key!(scf_hand::IndexSwitch))).add(InlineRegionBranch(crate::op_key!(scf_hand::IndexSwitch)));
         super::forall::ForallCanon::canonicalization(set);
     }
 }

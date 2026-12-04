@@ -16,7 +16,7 @@ impl Run for ConvertFuncToEmitc {
         let i = patterns.converter(&tc);
         FuncToEmitc::populate(&mut patterns, i, self.lower_to_cpp);
         let mut target = ConversionTarget::default();
-        target.legal_dialect("emitc").illegal_op("func.call").illegal_op("func.func").illegal_op("func.return");
+        target.legal_dialect("emitc").illegal_op(crate::op_key!(mlirformat::func::Call)).illegal_op(crate::op_key!(mlirformat::func::FuncOp)).illegal_op(crate::op_key!(mlirformat::func::Return));
         Converter::new(&target, &patterns, ConversionConfig::default()).apply(body, &[op], Mode::Partial)
     }
 }

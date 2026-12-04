@@ -19,7 +19,7 @@ pub fn spirv_rewrite_inserts<'a>(body: &mut Body<'a>, module: OpId) -> Result<()
         let parts: Vec<ValueId> = chain.iter().map(|o| body[*o].operands()[0]).collect();
         let ty = body[body[last].results[0]].ty.clone();
         let types = body.types(&parts);
-        let c = body.emit(mlirformat::spirv::CompositeConstructOp::new(parts, types, ty));
+        let c = body.emit(mlirformat::spirv::CompositeConstructOp { constituents: parts, constituents_ty: types, result: ty, ..Default::default() });
         let loc = body[last].loc();
         body[c].set_loc(loc);
         body.insert_before(c, last);

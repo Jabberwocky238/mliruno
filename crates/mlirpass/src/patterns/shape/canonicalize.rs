@@ -49,10 +49,7 @@ impl<'a> Body<'a> {
 
     fn shape_const_index(&self, v: ValueId) -> Option<i64> {
         let d = self.def_op(v)?;
-        match &*self[d].name() {
-            "shape.const_size" | "arith.constant" => Shp::int(&self[d].get("value")?),
-            _ => None,
-        }
+        if self[d].is::<shape::ConstSizeOp>() || self[d].is::<arith::Constant>() { Shp::int(&self[d].get("value")?) } else { None }
     }
 
 }
@@ -86,7 +83,7 @@ impl<'a> Rewriter<'_, 'a> {
         let kept: Vec<ValueId> = b[op].operands().iter().copied().filter(|v| !empty(v)).collect();
         let types = b.types(&b[op].results);
         if kept.is_empty() {
-            self.replace_by(op, shape::ConstShapeOp::new(Shp::index_tensor(&[]), types[0].clone()));
+            self.replace_by(op, shape::ConstShapeOp { shape: Shp::index_tensor(&[]), result: types[0].clone(), ..Default::default() });
             return true;
         }
         if kept.len() == b[op].operands().len() {
@@ -136,6 +133,66 @@ impl<'a> Rewriter<'_, 'a> {
     }
 }
 
+/// The shape ops with a folder
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ShapeFold {
+    Any,
+    Add,
+    Mul,
+    Div,
+    AssumingAll,
+    Broadcast,
+    Concat,
+    ConstShape,
+    ConstSize,
+    ConstWitness,
+    CstrBroadcastable,
+    CstrEq,
+    CstrRequire,
+    IndexToSize,
+    SizeToIndex,
+    Dim,
+    ShapeEq,
+    FromExtents,
+    GetExtent,
+    IsBroadcastable,
+    Rank,
+    NumElements,
+    Max,
+    Min,
+    SplitAt,
+    ToExtentTensor,
+}
+
+crate::patterns::canonicalize::op_folds!(implement_folds, ShapeCanon::fold;
+    shape::AnyOp => ShapeFold::Any,
+    shape::AddOp => ShapeFold::Add,
+    shape::MulOp => ShapeFold::Mul,
+    shape::DivOp => ShapeFold::Div,
+    shape::AssumingAllOp => ShapeFold::AssumingAll,
+    shape::BroadcastOp => ShapeFold::Broadcast,
+    shape::ConcatOp => ShapeFold::Concat,
+    shape::ConstShapeOp => ShapeFold::ConstShape,
+    shape::ConstSizeOp => ShapeFold::ConstSize,
+    shape::ConstWitnessOp => ShapeFold::ConstWitness,
+    shape::CstrBroadcastableOp => ShapeFold::CstrBroadcastable,
+    shape::CstrEqOp => ShapeFold::CstrEq,
+    shape::CstrRequireOp => ShapeFold::CstrRequire,
+    shape::IndexToSizeOp => ShapeFold::IndexToSize,
+    shape::SizeToIndexOp => ShapeFold::SizeToIndex,
+    shape::DimOp => ShapeFold::Dim,
+    shape::ShapeEqOp => ShapeFold::ShapeEq,
+    shape::FromExtentsOp => ShapeFold::FromExtents,
+    shape::GetExtentOp => ShapeFold::GetExtent,
+    shape::IsBroadcastableOp => ShapeFold::IsBroadcastable,
+    shape::RankOp => ShapeFold::Rank,
+    shape::NumElementsOp => ShapeFold::NumElements,
+    shape::MaxOp => ShapeFold::Max,
+    shape::MinOp => ShapeFold::Min,
+    shape::SplitAtOp => ShapeFold::SplitAt,
+    shape::ToExtentTensorOp => ShapeFold::ToExtentTensor,
+);
+
 pub struct ShapeCanon;
 
 #[crate::patterns]
@@ -153,7 +210,7 @@ impl ShapeCanon {
         }
         let witness = b[op].operands()[0];
         rw.set_end(body);
-        { let o_: &[ValueId] = &kept; rw.replace_by(yield_op, shape::AssumingYieldOp::new(o_[0..].to_vec(), rw.body.types(&o_[0..]))) };
+        { let o_: &[ValueId] = &kept; rw.replace_by(yield_op, shape::AssumingYieldOp { operands: o_[0..].to_vec(), operands_ty: rw.body.types(&o_[0..]), ..Default::default() }) };
         rw.set_before(op);
         let types = rw.body.types(&kept);
         let new = { let __region_do_region = rw.new_region(); rw.emit_with(alloc::boxed::Box::new(shape::AssumingOp::new(witness, __region_do_region, rw.body[witness].ty.clone(), (types).to_vec())), |b, o| {
@@ -196,7 +253,7 @@ impl ShapeCanon {
             return false;
         }
         let ty = b[b[op].results[0]].ty.clone();
-        { let o_: &[ValueId] = &ops; rw.replace_by(op, shape::AssumingAllOp::new(o_[0..].to_vec(), ty.clone(), ty)) };
+        { let o_: &[ValueId] = &ops; rw.replace_by(op, shape::AssumingAllOp { inputs: o_[0..].to_vec(), inputs_ty: ty.clone(), result: ty, ..Default::default() }) };
         true
     }
 
@@ -237,7 +294,7 @@ impl ShapeCanon {
         }
         let unique: Vec<ValueId> = shapes.iter().map(|(c, _)| b[*c].results[0]).collect();
         let ty = b[b[op].results[0]].ty.clone();
-        { let o_: &[ValueId] = &unique; rw.replace_by(op, shape::AssumingAllOp::new(o_[0..].to_vec(), ty.clone(), ty)) };
+        { let o_: &[ValueId] = &unique; rw.replace_by(op, shape::AssumingAllOp { inputs: o_[0..].to_vec(), inputs_ty: ty.clone(), result: ty, ..Default::default() }) };
         for c in erased {
             if rw.body[rw.body[c].results[0]].uses.is_empty() {
                 rw.erase_op(c);
@@ -260,7 +317,7 @@ impl ShapeCanon {
             shapes.extend(these.iter().copied());
         }
         let ty = b[b[op].results[0]].ty.clone();
-        { let o_: &[ValueId] = &shapes; rw.replace_by(op, shape::CstrEqOp::new(o_[0..].to_vec(), rw.body.types(&o_[0..]), ty)) };
+        { let o_: &[ValueId] = &shapes; rw.replace_by(op, shape::CstrEqOp { shapes: o_[0..].to_vec(), shapes_ty: rw.body.types(&o_[0..]), result: ty, ..Default::default() }) };
         true
     }
 
@@ -288,8 +345,8 @@ impl ShapeCanon {
         let ops = b[op].operands();
         rw.set_before(op);
         let ot = rw.body.types(&ops);
-        let n = rw.put(shape::BroadcastOp::new(ops.to_vec(), None, ot, Type::tensor(&[max], Type::Index)));
-        rw.replace_by(op, tensor::CastOp::new(n, rw.body[n].ty.clone(), rt));
+        let n = rw.put(shape::BroadcastOp { shapes: ops.to_vec(), shapes_ty: ot, result: Type::tensor(&[max], Type::Index), ..Default::default() });
+        rw.replace_by(op, tensor::CastOp { source: n, source_ty: rw.body[n].ty.clone(), dest: rt, ..Default::default() });
         true
     }
 
@@ -312,9 +369,9 @@ impl ShapeCanon {
         }
         let rt = b[b[op].results[0]].ty.clone();
         rw.set_before(op);
-        let c = rw.put(shape::ConstShapeOp::new(Shp::index_tensor(&folded), Type::tensor(&[folded.len() as i64], Type::Index)));
+        let c = rw.put(shape::ConstShapeOp { shape: Shp::index_tensor(&folded), result: Type::tensor(&[folded.len() as i64], Type::Index), ..Default::default() });
         kept.push(c);
-        { let o_: &[ValueId] = &kept; rw.replace_by(op, shape::BroadcastOp::new(o_[0..].to_vec(), None, rw.body.types(&o_[0..]), rt)) };
+        { let o_: &[ValueId] = &kept; rw.replace_by(op, shape::BroadcastOp { shapes: o_[0..].to_vec(), shapes_ty: rw.body.types(&o_[0..]), result: rt, ..Default::default() }) };
         true
     }
 
@@ -326,7 +383,7 @@ impl ShapeCanon {
         if b[v].ty != rt {
             rw.set_before(op);
             let vt = rw.body[v].ty.clone();
-            v = if Shp::is(&rt, "shape") { rw.put(shape::FromExtentTensorOp::new(v, vt, rt)) } else { rw.put(tensor::CastOp::new(v, vt, rt)) };
+            v = if Shp::is(&rt, "shape") { rw.put(shape::FromExtentTensorOp { input: v, input_ty: vt, result: rt, ..Default::default() }) } else { rw.put(tensor::CastOp { source: v, source_ty: vt, dest: rt, ..Default::default() }) };
         }
         rw.replace_op(op, &[v]);
         true
@@ -357,7 +414,7 @@ impl ShapeCanon {
         }
         let Some(shape) = b[c].get("shape") else { return false };
         let n = Shp::ints(&shape).map_or(0, |v| v.len() as i64);
-        rw.replace_by(op, shape::ConstShapeOp::new(shape, Type::tensor(&[n], Type::Index)));
+        rw.replace_by(op, shape::ConstShapeOp { shape, result: Type::tensor(&[n], Type::Index), ..Default::default() });
         true
     }
 
@@ -373,7 +430,7 @@ impl ShapeCanon {
             return false;
         }
         let ty = b[b[op].results[0]].ty.clone();
-        rw.replace_by(op, shape::ConstWitnessOp::new(Attribute::Bool(true), ty));
+        rw.replace_by(op, shape::ConstWitnessOp { passing: Attribute::Bool(true), result: ty, ..Default::default() });
         true
     }
 
@@ -394,7 +451,7 @@ impl ShapeCanon {
             return false;
         }
         let ty = b[b[op].results[0]].ty.clone();
-        rw.replace_by(op, shape::ConstWitnessOp::new(Attribute::Bool(true), ty));
+        rw.replace_by(op, shape::ConstWitnessOp { passing: Attribute::Bool(true), result: ty, ..Default::default() });
         true
     }
 
@@ -424,8 +481,8 @@ impl ShapeCanon {
         let rank = Shp::index(d.len() as i64);
         let rt = b[b[op].results[0]].ty.clone();
         match &rt {
-            Type::Index => rw.replace_by(op, arith::Constant::new(rank, rt)),
-            t if Shp::is(t, "size") => rw.replace_by(op, shape::ConstSizeOp::new(rank, rt)),
+            Type::Index => rw.replace_by(op, arith::Constant { value: rank, result: rt, ..Default::default() }),
+            t if Shp::is(t, "size") => rw.replace_by(op, shape::ConstSizeOp { value: rank, result: rt, ..Default::default() }),
             _ => return false,
         };
         true
@@ -442,7 +499,7 @@ impl ShapeCanon {
         if at.kind != ShapedKind::Tensor || (d[0] != Dim::DYNAMIC && d[0] != ad.len() as i64) {
             return false;
         }
-        rw.replace_by(op, shape::ShapeOfOp::new(arg, rw.body[arg].ty.clone(), ty));
+        rw.replace_by(op, shape::ShapeOfOp { arg, arg_ty: rw.body[arg].ty.clone(), result: ty, ..Default::default() });
         true
     }
 
@@ -459,9 +516,9 @@ impl ShapeCanon {
         if st != ty {
             rw.set_before(op);
             if st.element_type() == ty.element_type() {
-                shape = rw.put(tensor::CastOp::new(shape, st, ty));
+                shape = rw.put(tensor::CastOp { source: shape, source_ty: st, dest: ty, ..Default::default() });
             } else if !Shp::extent_tensor(&st) {
-                shape = rw.put(arith::IndexCast::new(shape, st, ty));
+                shape = rw.put(arith::IndexCast { input: shape, in_ty: st, out: ty, ..Default::default() });
             }
         }
         rw.replace_op(op, &[shape]);
@@ -477,7 +534,7 @@ impl ShapeCanon {
         if !matches!(&b[arg].ty, Type::Shaped(sh) if sh.kind == mlirformat::ShapedKind::Tensor) {
             return false;
         }
-        rw.replace_by(op, tensor::DimOp::new(arg, i, rw.body[arg].ty.clone(), Type::Index, Type::Index));
+        rw.replace_by(op, tensor::DimOp { source: arg, index: i, source_ty: rw.body[arg].ty.clone(), index_ty: Type::Index, result: Type::Index, ..Default::default() });
         true
     }
 
@@ -489,9 +546,9 @@ impl ShapeCanon {
         let ty = b[b[op].results[0]].ty.clone();
         rw.set_before(op);
         let ct = if Shp::is(&ty, "shape") { ty.clone() } else { Type::tensor(&[d.len() as i64], Type::Index) };
-        let mut c = rw.put(shape::ConstShapeOp::new(Shp::index_tensor(&d), ct.clone()));
+        let mut c = rw.put(shape::ConstShapeOp { shape: Shp::index_tensor(&d), result: ct.clone(), ..Default::default() });
         if ct != ty {
-            c = rw.put(tensor::CastOp::new(c, ct, ty));
+            c = rw.put(tensor::CastOp { source: c, source_ty: ct, dest: ty, ..Default::default() });
         }
         rw.replace_op(op, &[c]);
         true
@@ -510,29 +567,29 @@ impl ShapeCanon {
 impl ShapeCanon {
     pub fn materialize<'a>(value: &Attribute<'a>, ty: &Type<'a>) -> Option<alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>> {
         if value.is_poison() {
-            return Some(alloc::boxed::Box::new(mlirformat::ub::PoisonOp::new(Some(value.clone()), ty.clone())));
+            return Some(alloc::boxed::Box::new(mlirformat::ub::PoisonOp { value: Some(value.clone()), result: ty.clone(), ..Default::default() }));
         }
         if Shp::is(ty, "shape") || Shp::extent_tensor(ty) {
-            return Some(alloc::boxed::Box::new(mlirformat::shape::ConstShapeOp::new(value.clone(), ty.clone())));
+            return Some(alloc::boxed::Box::new(mlirformat::shape::ConstShapeOp { shape: value.clone(), result: ty.clone(), ..Default::default() }));
         }
         if Shp::is(ty, "size") {
-            return Some(alloc::boxed::Box::new(mlirformat::shape::ConstSizeOp::new(value.clone(), ty.clone())));
+            return Some(alloc::boxed::Box::new(mlirformat::shape::ConstSizeOp { value: value.clone(), result: ty.clone(), ..Default::default() }));
         }
         if Shp::is(ty, "witness") {
-            return Some(alloc::boxed::Box::new(mlirformat::shape::ConstWitnessOp::new(value.clone(), ty.clone())));
+            return Some(alloc::boxed::Box::new(mlirformat::shape::ConstWitnessOp { passing: value.clone(), result: ty.clone(), ..Default::default() }));
         }
         crate::ArithCanon::materialize(value, ty)
     }
 
-    pub fn fold<'a>(b: &mut Body<'a>, op: OpId, c: &[Option<Attribute<'a>>]) -> Fold<'a> {
+    fn fold<'a>(b: &mut Body<'a>, op: OpId, c: &[Option<Attribute<'a>>], kind: ShapeFold) -> Fold<'a> {
         let attr = |a: Attribute<'a>| Folded::Attr(a).into();
         let ints = |k: usize| c.get(k).cloned().flatten().and_then(|a| Shp::ints(&a));
         let int = |k: usize| c.get(k).cloned().flatten().and_then(|a| Shp::int(&a));
         let ops = b[op].operands();
         let Some(rt) = b[op].results.first().map(|r| b[*r].ty.clone()) else { return Fold::Failed };
-        match &*b[op].name() {
-            "shape.any" => c.last().cloned().flatten().map_or(Fold::Failed, attr),
-            "shape.add" | "shape.mul" | "shape.div" => {
+        match kind {
+            ShapeFold::Any => c.last().cloned().flatten().map_or(Fold::Failed, attr),
+            ShapeFold::Add | ShapeFold::Mul | ShapeFold::Div => {
                 if b[op].is::<shape::AddOp>() && b.constant_of(ops[1]).and_then(|a| Shp::int(&a)) == Some(0) {
                     return Folded::Value(ops[0]).into();
                 }
@@ -542,9 +599,9 @@ impl ShapeCanon {
                     return attr(p.clone());
                 }
                 let (Some(l), Some(r)) = (int(0), int(1)) else { return Fold::Failed };
-                match &*b[op].name() {
-                    "shape.add" => attr(Shp::index(l.wrapping_add(r))),
-                    "shape.mul" => attr(Shp::index(l.wrapping_mul(r))),
+                match kind {
+                    ShapeFold::Add => attr(Shp::index(l.wrapping_add(r))),
+                    ShapeFold::Mul => attr(Shp::index(l.wrapping_mul(r))),
                     _ if r == 0 => Fold::Failed,
                     _ => {
                         let (q, rem) = (l.wrapping_div(r), l.wrapping_rem(r));
@@ -552,7 +609,7 @@ impl ShapeCanon {
                     }
                 }
             }
-            "shape.assuming_all" => {
+            ShapeFold::AssumingAll => {
                 for idx in (0..ops.len()).rev() {
                     let Some(a) = c[idx].clone() else { return Fold::Failed };
                     let mut rest = b[op].operands();
@@ -564,7 +621,7 @@ impl ShapeCanon {
                 }
                 attr(Attribute::Bool(true))
             }
-            "shape.broadcast" => {
+            ShapeFold::Broadcast => {
                 if ops.len() == 1 {
                     return if b[ops[0]].ty == rt { Folded::Value(ops[0]).into() } else { Fold::Failed };
                 }
@@ -576,15 +633,15 @@ impl ShapeCanon {
                 }
                 attr(Shp::index_tensor(&res))
             }
-            "shape.concat" => {
+            ShapeFold::Concat => {
                 let (Some(mut l), Some(r)) = (ints(0), ints(1)) else { return Fold::Failed };
                 l.extend(r);
                 attr(Shp::index_tensor(&l))
             }
-            "shape.const_shape" => b[op].get("shape").map_or(Fold::Failed, attr),
-            "shape.const_size" => b[op].get("value").map_or(Fold::Failed, attr),
-            "shape.const_witness" => b[op].get("passing").map_or(Fold::Failed, attr),
-            "shape.cstr_broadcastable" => {
+            ShapeFold::ConstShape => b[op].get("shape").map_or(Fold::Failed, attr),
+            ShapeFold::ConstSize => b[op].get("value").map_or(Fold::Failed, attr),
+            ShapeFold::ConstWitness => b[op].get("passing").map_or(Fold::Failed, attr),
+            ShapeFold::CstrBroadcastable => {
                 let non_scalars = c.iter().filter(|a| a.as_ref().is_none_or(|a| Shp::ints(a).is_none_or(|v| !v.is_empty()))).count();
                 if non_scalars <= 1 {
                     return attr(Attribute::Bool(true));
@@ -599,15 +656,15 @@ impl ShapeCanon {
                 }
                 Fold::Failed
             }
-            "shape.cstr_eq" => {
+            ShapeFold::CstrEq => {
                 let all: Option<Vec<Vec<i64>>> = (0..ops.len()).map(ints).collect();
                 match all {
                     Some(v) if v.windows(2).all(|w| w[0] == w[1]) => attr(Attribute::Bool(true)),
                     _ => Fold::Failed,
                 }
             }
-            "shape.cstr_require" | "shape.index_to_size" | "shape.size_to_index" => c[0].clone().map_or(Fold::Failed, attr),
-            "shape.dim" => {
+            ShapeFold::CstrRequire | ShapeFold::IndexToSize | ShapeFold::SizeToIndex => c[0].clone().map_or(Fold::Failed, attr),
+            ShapeFold::Dim => {
                 let Some(dims) = (b[ops[0]].ty).dims() else { return Fold::Failed };
                 let Some(i) = b.shape_const_index(ops[1]) else { return Fold::Failed };
                 match usize::try_from(i).ok().and_then(|i| dims.get(i)) {
@@ -615,18 +672,18 @@ impl ShapeCanon {
                     _ => Fold::Failed,
                 }
             }
-            "shape.shape_eq" => {
+            ShapeFold::ShapeEq => {
                 if !ops.is_empty() && c[0].is_none() {
                     return Fold::Failed;
                 }
                 let Some(all) = (0..ops.len()).map(ints).collect::<Option<Vec<_>>>() else { return Fold::Failed };
                 attr(Attribute::Bool(all.windows(2).all(|w| w[0] == w[1])))
             }
-            "shape.from_extents" => match (0..ops.len()).map(int).collect::<Option<Vec<_>>>() {
+            ShapeFold::FromExtents => match (0..ops.len()).map(int).collect::<Option<Vec<_>>>() {
                 Some(v) => attr(Shp::index_tensor(&v)),
                 None => Fold::Failed,
             },
-            "shape.get_extent" => {
+            ShapeFold::GetExtent => {
                 let Some(v) = ints(0) else { return Fold::Failed };
                 let Some(d) = b.shape_const_index(ops[1]) else { return Fold::Failed };
                 match usize::try_from(d).ok().and_then(|d| v.get(d)) {
@@ -634,11 +691,11 @@ impl ShapeCanon {
                     None => Fold::Failed,
                 }
             }
-            "shape.is_broadcastable" if ops.len() < 2 => attr(Attribute::Bool(true)),
-            "shape.rank" => ints(0).map_or(Fold::Failed, |v| attr(Shp::index(v.len() as i64))),
-            "shape.num_elements" => ints(0).map_or(Fold::Failed, |v| attr(Shp::index(v.iter().fold(1i64, |p, x| p.wrapping_mul(*x))))),
-            "shape.max" | "shape.min" if ops[0] == ops[1] => Folded::Value(ops[0]).into(),
-            "shape.split_at" => {
+            ShapeFold::IsBroadcastable if ops.len() < 2 => attr(Attribute::Bool(true)),
+            ShapeFold::Rank => ints(0).map_or(Fold::Failed, |v| attr(Shp::index(v.len() as i64))),
+            ShapeFold::NumElements => ints(0).map_or(Fold::Failed, |v| attr(Shp::index(v.iter().fold(1i64, |p, x| p.wrapping_mul(*x))))),
+            ShapeFold::Max | ShapeFold::Min if ops[0] == ops[1] => Folded::Value(ops[0]).into(),
+            ShapeFold::SplitAt => {
                 let (Some(v), Some(mut at)) = (ints(0), int(1)) else { return Fold::Failed };
                 let rank = v.len() as i64;
                 if -rank > at || at > rank {
@@ -650,7 +707,7 @@ impl ShapeCanon {
                 let (l, r) = v.split_at(at as usize);
                 Fold::Results(vec![Folded::Attr(Shp::index_tensor(l)), Folded::Attr(Shp::index_tensor(r))])
             }
-            "shape.to_extent_tensor" => ints(0).map_or(Fold::Failed, |v| attr(Shp::index_tensor(&v))),
+            ShapeFold::ToExtentTensor => ints(0).map_or(Fold::Failed, |v| attr(Shp::index_tensor(&v))),
             _ => Fold::Failed,
         }
     }

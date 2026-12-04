@@ -9,7 +9,7 @@ use mlirformat::interfaces::types::Ofr;
 use mlirformat::linalg::{PackOp, UnPackOp};
 use crate::patterns::slice::ofr_mixed;
 use crate::patterns::RegionLocs;
-use crate::{Body, OpDsl, Def, Fold, Folded, Mapping, OpId, Rewriter, ValueId};
+use crate::{Body, Def, Fold, Folded, Mapping, OpId, Rewriter, ValueId};
 use mlirformat::{AffineExpr, AffineMap, Const, Trait};
 use mlirformat::{sparse_tensor, tensor};
 
@@ -129,13 +129,7 @@ impl Lg {
         matches!(t, Type::Shaped(s) if s.extras.iter().any(|e| format!("{e}").starts_with("#sparse_tensor.encoding")))
     }
 
-    fn rank_polymorphic(name: &str) -> bool {
-        OpDsl::of(name).is_some_and(OpDsl::rank_polymorphic)
-    }
 
-    fn folds_memref_cast(name: &str) -> bool {
-        !matches!(name, "linalg.transpose" | "linalg.broadcast" | "linalg.map" | "linalg.reduce")
-    }
 }
 
 impl<'a> Body<'a> {
@@ -157,19 +151,19 @@ impl<'a> Body<'a> {
         let rank = Lg::dims(&self[*self[op].operands().get(inits.start)?].ty)?.len() as u32;
         let id = AffineMap::identity(rank);
         let map = |results: Vec<AffineExpr>| AffineMap { dims: rank, syms: 0, results };
-        match &*self[op].name() {
-            "linalg.transpose" => {
-                let inv = Lg::invert(&self.dense_i64(op, "permutation"));
-                Some(vec![map(inv.iter().map(|i| AffineExpr::Dim(*i as u32)).collect()), id])
-            }
-            "linalg.broadcast" => {
-                let drop = self.dense_i64(op, "dimensions");
-                Some(vec![map((0..rank).filter(|d| !drop.contains(&i64::from(*d))).map(AffineExpr::Dim).collect()), id])
-            }
-            n if let Some(dsl) = OpDsl::of(n).filter(|d| !d.rank_polymorphic()) => dsl.indexing_maps(|a| Some(self.dense_i64(op, a)).filter(|v| !v.is_empty())),
-            n if Lg::rank_polymorphic(n) => Some(self[op].operands().iter().map(|v| if Lg::dims(&self[*v].ty).is_none_or(|d| d.is_empty()) { map(Vec::new()) } else { id.clone() }).collect()),
-            _ => None,
+        if self[op].is::<linalg_hand::Transpose>() {
+            let inv = Lg::invert(&self.dense_i64(op, "permutation"));
+            return Some(vec![map(inv.iter().map(|i| AffineExpr::Dim(*i as u32)).collect()), id]);
         }
+        if self[op].is::<linalg_hand::Broadcast>() {
+            let drop = self.dense_i64(op, "dimensions");
+            return Some(vec![map((0..rank).filter(|d| !drop.contains(&i64::from(*d))).map(AffineExpr::Dim).collect()), id]);
+        }
+        let dsl = self.op_dsl(op)?;
+        if dsl.rank_polymorphic() {
+            return Some(self[op].operands().iter().map(|v| if Lg::dims(&self[*v].ty).is_none_or(|d| d.is_empty()) { map(Vec::new()) } else { id.clone() }).collect());
+        }
+        dsl.indexing_maps(|a| Some(self.dense_i64(op, a)).filter(|v| !v.is_empty()))
     }
 
     fn static_loop_ranges(&self, op: OpId) -> Option<Vec<i64>> {
@@ -246,11 +240,11 @@ impl<'a> Relayout<'a> {
         let op = if self.pack {
             let pad: Vec<ValueId> = self.padding.into_iter().collect();
             let pad_ty = self.padding.iter().map(|v| b[*v].ty.clone()).collect();
-            let mut p = linalg::PackOp::new(self.source, self.dest, pad, dy, outer, Attribute::dense_i64(&self.inner), Attribute::dense_i64(&st), src_ty, pad_ty, Type::Index, vec![ty]);
+            let mut p = linalg::PackOp { source: self.source, dest: self.dest, padding_value: pad, inner_tiles: dy, outer_dims_perm: outer, inner_dims_pos: Attribute::dense_i64(&self.inner), static_inner_tiles: Attribute::dense_i64(&st), source_ty: src_ty, padding_value_ty: pad_ty, inner_tiles_ty: Type::Index, result: vec![ty], ..Default::default() };
             p.attrs = self.attrs.clone();
             rw.emit(p)
         } else {
-            let mut u = linalg::UnPackOp::new(self.source, self.dest, dy, outer, Attribute::dense_i64(&self.inner), Attribute::dense_i64(&st), src_ty, Type::Index, vec![ty]);
+            let mut u = linalg::UnPackOp { source: self.source, dest: self.dest, inner_tiles: dy, outer_dims_perm: outer, inner_dims_pos: Attribute::dense_i64(&self.inner), static_inner_tiles: Attribute::dense_i64(&st), source_ty: src_ty, inner_tiles_ty: Type::Index, result: vec![ty], ..Default::default() };
             u.attrs = self.attrs.clone();
             rw.emit(u)
         };
@@ -371,7 +365,7 @@ impl<'a> Rewriter<'_, 'a> {
         let r = self.body[op].regions()[0];
         let blk = self.body.add_block(r, &args);
         let a = self.body[blk].args[0];
-        let y = self.body.emit(linalg_hand::Yield::new(alloc::vec![a], alloc::vec![self.body[a].ty.clone()]));
+        let y = self.body.emit(linalg_hand::Yield { values: alloc::vec![a], values_ty: alloc::vec![self.body[a].ty.clone()], ..Default::default() });
         self.body[y].set_loc(yield_loc);
         self.body.insert(y, blk, None);
         self.body[op].results.clone().to_vec()
@@ -394,28 +388,28 @@ impl<'a> Rewriter<'_, 'a> {
     fn transpose(&mut self, input: ValueId, init: ValueId, perm: &[i64]) -> Vec<ValueId> {
         let region = self.new_region();
         let (vt, it) = (self.body[input].ty.clone(), self.body[init].ty.clone());
-        let op = linalg_hand::Transpose::new(input, init, Attribute::dense_i64(perm), region, vt, it.clone(), Lg::results_for(&it));
+        let op = linalg_hand::Transpose { input, init, permutation: Attribute::dense_i64(perm), region, input_ty: vt, init_ty: it.clone(), result: Lg::results_for(&it), ..Default::default() };
         self.structured(alloc::boxed::Box::new(op), RegionLocs::Operands)
     }
 
     fn broadcast(&mut self, input: ValueId, init: ValueId, dims: &[i64]) -> Vec<ValueId> {
         let region = self.new_region();
         let (vt, it) = (self.body[input].ty.clone(), self.body[init].ty.clone());
-        let op = linalg_hand::Broadcast::new(input, init, Attribute::dense_i64(dims), region, vt, it.clone(), Lg::results_for(&it));
+        let op = linalg_hand::Broadcast { input, init, dimensions: Attribute::dense_i64(dims), region, input_ty: vt, init_ty: it.clone(), result: Lg::results_for(&it), ..Default::default() };
         self.structured(alloc::boxed::Box::new(op), RegionLocs::Operands)
     }
 
     fn tensor_dim(&mut self, v: ValueId, i: usize) -> ValueId {
-        let k = self.emit(arith::Constant::new(Attribute::index(i as i64), Type::Index));
+        let k = self.emit(arith::Constant { value: Attribute::index(i as i64), result: Type::Index, ..Default::default() });
         let k = self.body[k].results[0];
-        let d = self.emit(tensor::DimOp::new(v, k, self.body[v].ty.clone(), Type::Index, Type::Index));
+        let d = self.emit(tensor::DimOp { source: v, index: k, source_ty: self.body[v].ty.clone(), index_ty: Type::Index, result: Type::Index, ..Default::default() });
         self.body[d].results[0]
     }
 
     fn empty(&mut self, sizes: &[Ofr], elem: Type<'a>) -> ValueId {
         let dims: Vec<i64> = sizes.iter().map(|s| if let Ofr::C(c) = s { *c } else { Dim::DYNAMIC }).collect();
         let dynamic: Vec<ValueId> = sizes.iter().filter_map(|s| if let Ofr::V(v) = s { Some(*v) } else { None }).collect();
-        let e = { let o_: &[ValueId] = &dynamic; self.emit(tensor::EmptyOp::new(o_[0..].to_vec(), Type::Index, Lg::tensor(&dims, elem))) };
+        let e = { let o_: &[ValueId] = &dynamic; self.emit(tensor::EmptyOp { dynamic_sizes: o_[0..].to_vec(), dynamic_sizes_ty: Type::Index, result: Lg::tensor(&dims, elem), ..Default::default() }) };
         self.body[e].results[0]
     }
 
@@ -456,7 +450,7 @@ impl<'a> Rewriter<'_, 'a> {
             out.push(if at == rt {
                 arg
             } else if Lg::sparse(&at) || Lg::sparse(&rt) {
-                let c = self.emit(sparse_tensor::ConvertOp::new(arg, self.body[arg].ty.clone(), rt));
+                let c = self.emit(sparse_tensor::ConvertOp { source: arg, source_ty: self.body[arg].ty.clone(), dest: rt, ..Default::default() });
                 self.body[c].results[0]
             } else if Lg::cast_compatible(&at, &rt) {
                 self.tensor_cast(arg, rt)
@@ -497,7 +491,7 @@ impl<'a> Rewriter<'_, 'a> {
             return false;
         }
         let value: Attribute<'a> = Const::splat(k.values[0], ty.clone()).into();
-        self.replace_by(op, arith::Constant::new(value, ty));
+        self.replace_by(op, arith::Constant { value, result: ty, ..Default::default() });
         true
     }
 
@@ -541,7 +535,10 @@ impl<'a> Rewriter<'_, 'a> {
             }
         }
         if p.padding.is_some() && p.padding_not_needed(b) {
-            return self.update::<PackOp>(op, |p| p.padding_value.clear());
+            return self.update::<PackOp>(op, |p| {
+                p.padding_value.clear();
+                p.padding_value_ty.clear();
+            });
         }
         let Some((src, dst)) = p.infer_static(b) else { return false };
         let src_ty = b[p.source].ty.clone();
@@ -607,10 +604,117 @@ impl<'a> Rewriter<'_, 'a> {
         let source = if Lg::dims(&src_ty).as_ref() != Some(&src) { self.tensor_cast(u.source, Lg::with_dims(&src_ty, &src)) } else { u.source };
         let dest = if Lg::dims(&dest_ty).as_ref() != Some(&dst) { self.tensor_cast(u.dest, Lg::with_dims(&dest_ty, &dst)) } else { u.dest };
         let new = Relayout { source, dest, attrs: Vec::new(), ..u }.create(self);
-        self.replace_by(op, tensor::CastOp::new(new, self.body[new].ty.clone(), old));
+        self.replace_by(op, tensor::CastOp { source: new, source_ty: self.body[new].ty.clone(), dest: old, ..Default::default() });
         true
     }
 }
+
+/// The linalg ops with a folder
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LinalgFold {
+    Transpose,
+    Index,
+    Pack,
+    Unpack,
+    Softmax,
+    /// A structured op (but a transpose, broadcast, map or reduce): its memref casts folded
+    Structured,
+}
+
+crate::patterns::canonicalize::op_folds!(implement_folds, LinalgCanon::fold;
+    linalg_hand::Transpose => LinalgFold::Transpose,
+    linalg::IndexOp => LinalgFold::Index,
+    linalg::PackOp => LinalgFold::Pack,
+    linalg::UnPackOp => LinalgFold::Unpack,
+    linalg::SoftmaxOp => LinalgFold::Softmax,
+    linalg_hand::Abs => LinalgFold::Structured,
+    linalg_hand::Add => LinalgFold::Structured,
+    linalg_hand::BatchMatmul => LinalgFold::Structured,
+    linalg_hand::BatchMatvec => LinalgFold::Structured,
+    linalg_hand::BatchMmt4d => LinalgFold::Structured,
+    linalg_hand::BatchReduceMatmul => LinalgFold::Structured,
+    linalg_hand::BatchVecmat => LinalgFold::Structured,
+    linalg_hand::Ceil => LinalgFold::Structured,
+    linalg_hand::Contract => LinalgFold::Structured,
+    linalg_hand::Conv1dNcwFcw => LinalgFold::Structured,
+    linalg_hand::Conv1dNwcWcf => LinalgFold::Structured,
+    linalg_hand::Conv1d => LinalgFold::Structured,
+    linalg_hand::Conv2dNchwFchw => LinalgFold::Structured,
+    linalg_hand::Conv2dNchwFchwQ => LinalgFold::Structured,
+    linalg_hand::Conv2dNgchwFgchw => LinalgFold::Structured,
+    linalg_hand::Conv2dNgchwGfchw => LinalgFold::Structured,
+    linalg_hand::Conv2dNgchwGfchwQ => LinalgFold::Structured,
+    linalg_hand::Conv2dNhwcFhwc => LinalgFold::Structured,
+    linalg_hand::Conv2dNhwcFhwcQ => LinalgFold::Structured,
+    linalg_hand::Conv2dNhwcHwcf => LinalgFold::Structured,
+    linalg_hand::Conv2dNhwcHwcfQ => LinalgFold::Structured,
+    linalg_hand::Conv2dNhwgcGfhwc => LinalgFold::Structured,
+    linalg_hand::Conv2dNhwgcGfhwcQ => LinalgFold::Structured,
+    linalg_hand::Conv2d => LinalgFold::Structured,
+    linalg_hand::Conv3dNcdhwFcdhw => LinalgFold::Structured,
+    linalg_hand::Conv3dNdhwcDhwcf => LinalgFold::Structured,
+    linalg_hand::Conv3dNdhwcDhwcfQ => LinalgFold::Structured,
+    linalg_hand::Conv3d => LinalgFold::Structured,
+    linalg_hand::Copy => LinalgFold::Structured,
+    linalg_hand::DepthwiseConv1dNcwCw => LinalgFold::Structured,
+    linalg_hand::DepthwiseConv1dNwcWc => LinalgFold::Structured,
+    linalg_hand::DepthwiseConv1dNwcWcm => LinalgFold::Structured,
+    linalg_hand::DepthwiseConv2dNchwChw => LinalgFold::Structured,
+    linalg_hand::DepthwiseConv2dNhwcHwc => LinalgFold::Structured,
+    linalg_hand::DepthwiseConv2dNhwcHwcQ => LinalgFold::Structured,
+    linalg_hand::DepthwiseConv2dNhwcHwcm => LinalgFold::Structured,
+    linalg_hand::DepthwiseConv2dNhwcHwcmQ => LinalgFold::Structured,
+    linalg_hand::DepthwiseConv3dNcdhwCdhw => LinalgFold::Structured,
+    linalg_hand::DepthwiseConv3dNdhwcDhwc => LinalgFold::Structured,
+    linalg_hand::DepthwiseConv3dNdhwcDhwcm => LinalgFold::Structured,
+    linalg_hand::Div => LinalgFold::Structured,
+    linalg_hand::DivUnsigned => LinalgFold::Structured,
+    linalg_hand::Dot => LinalgFold::Structured,
+    linalg_hand::Elementwise => LinalgFold::Structured,
+    linalg_hand::Erf => LinalgFold::Structured,
+    linalg_hand::Exp => LinalgFold::Structured,
+    linalg_hand::Fill => LinalgFold::Structured,
+    linalg_hand::FillRng2d => LinalgFold::Structured,
+    linalg_hand::Floor => LinalgFold::Structured,
+    linalg_hand::Generic => LinalgFold::Structured,
+    linalg_hand::Log => LinalgFold::Structured,
+    linalg_hand::Matmul => LinalgFold::Structured,
+    linalg_hand::Matvec => LinalgFold::Structured,
+    linalg_hand::Max => LinalgFold::Structured,
+    linalg_hand::Min => LinalgFold::Structured,
+    linalg_hand::Mmt4d => LinalgFold::Structured,
+    linalg_hand::Mul => LinalgFold::Structured,
+    linalg_hand::Negf => LinalgFold::Structured,
+    linalg_hand::PoolingNchwMax => LinalgFold::Structured,
+    linalg_hand::PoolingNchwSum => LinalgFold::Structured,
+    linalg_hand::PoolingNcwMax => LinalgFold::Structured,
+    linalg_hand::PoolingNcwSum => LinalgFold::Structured,
+    linalg_hand::PoolingNdhwcMax => LinalgFold::Structured,
+    linalg_hand::PoolingNdhwcMin => LinalgFold::Structured,
+    linalg_hand::PoolingNdhwcSum => LinalgFold::Structured,
+    linalg_hand::PoolingNhwcMax => LinalgFold::Structured,
+    linalg_hand::PoolingNhwcMaxUnsigned => LinalgFold::Structured,
+    linalg_hand::PoolingNhwcMin => LinalgFold::Structured,
+    linalg_hand::PoolingNhwcMinUnsigned => LinalgFold::Structured,
+    linalg_hand::PoolingNhwcSum => LinalgFold::Structured,
+    linalg_hand::PoolingNwcMax => LinalgFold::Structured,
+    linalg_hand::PoolingNwcMaxUnsigned => LinalgFold::Structured,
+    linalg_hand::PoolingNwcMin => LinalgFold::Structured,
+    linalg_hand::PoolingNwcMinUnsigned => LinalgFold::Structured,
+    linalg_hand::PoolingNwcSum => LinalgFold::Structured,
+    linalg_hand::Powf => LinalgFold::Structured,
+    linalg_hand::QuantizedBatchMatmul => LinalgFold::Structured,
+    linalg_hand::QuantizedMatmul => LinalgFold::Structured,
+    linalg_hand::Reciprocal => LinalgFold::Structured,
+    linalg_hand::Round => LinalgFold::Structured,
+    linalg_hand::Rsqrt => LinalgFold::Structured,
+    linalg_hand::Select => LinalgFold::Structured,
+    linalg_hand::Sqrt => LinalgFold::Structured,
+    linalg_hand::Square => LinalgFold::Structured,
+    linalg_hand::Sub => LinalgFold::Structured,
+    linalg_hand::Tanh => LinalgFold::Structured,
+    linalg_hand::Vecmat => LinalgFold::Structured,
+);
 
 pub struct LinalgCanon;
 
@@ -794,17 +898,17 @@ impl LinalgCanon {
     fn fold_concats_of_fill<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::ConcatOp<'a>) -> bool {
         let b = &*rw.body;
         let ins = &b[op].operands();
-        let Some(first) = ins.first().and_then(|v| b.def_named(*v, "linalg.fill")) else { return false };
+        let Some(first) = ins.first().and_then(|v| b.def_of::<linalg_hand::Fill>(*v)) else { return false };
         let value = b[first].operands()[0];
         let mut outs = vec![b[first].operands()[1]];
         for v in &ins[1..] {
-            let Some(f) = b.def_named(*v, "linalg.fill").filter(|f| b.same_fold_result(b[*f].operands()[0], value)) else { return false };
+            let Some(f) = b.def_of::<linalg_hand::Fill>(*v).filter(|f| b.same_fold_result(b[*f].operands()[0], value)) else { return false };
             outs.push(b[f].operands()[1]);
         }
         let Some(dim) = b[op].get("dim") else { return false };
         let Some(ty) = Lg::int(Some(&dim)).and_then(|d| b.concat_type(&outs, d as usize)) else { return false };
         rw.set_before(op);
-        let c = { let o_: &[ValueId] = &outs; rw.emit(tensor::ConcatOp::new(o_[0..].to_vec(), dim, rw.body.types(&o_[0..]), ty)) };
+        let c = { let o_: &[ValueId] = &outs; rw.emit(tensor::ConcatOp { inputs: o_[0..].to_vec(), dim, inputs_ty: rw.body.types(&o_[0..]), result: ty, ..Default::default() }) };
         let c = rw.body[c].results[0];
         let f = rw.fill(value, c);
         rw.replace_op(op, &f);
@@ -829,7 +933,7 @@ impl LinalgCanon {
     #[rewrite(tensor::ExtractOp)]
     fn fold_fill_with_tensor_extract<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::ExtractOp<'a>) -> bool {
         let b = &*rw.body;
-        let Some(f) = b.def_named(b[op].operands()[0], "linalg.fill") else { return false };
+        let Some(f) = b.def_of::<linalg_hand::Fill>(b[op].operands()[0]) else { return false };
         let v = b[f].operands()[0];
         rw.replace_op(op, &[v]);
         true
@@ -839,7 +943,7 @@ impl LinalgCanon {
     fn fold_fill_with_pack<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: linalg::PackOp<'a>) -> bool {
         let b = &*rw.body;
         let p = Relayout::of(b, op);
-        let Some(f) = b.def_named(p.source, "linalg.fill") else { return false };
+        let Some(f) = b.def_of::<linalg_hand::Fill>(p.source) else { return false };
         let value = b[f].operands()[0];
         if p.padding.is_some_and(|pad| !b.same_int_or_value(Ofr::V(pad), Ofr::V(value))) || b.uses_len(p.dest) != 1 {
             return false;
@@ -854,7 +958,7 @@ impl LinalgCanon {
     fn fold_fill_with_pad<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::PadOp<'a>) -> bool {
         let b = &*rw.body;
         let src = b[op].operands()[0];
-        let Some(f) = b.def_named(src, "linalg.fill") else { return false };
+        let Some(f) = b.def_of::<linalg_hand::Fill>(src) else { return false };
         let Some(value) = b.constant_padding(op).filter(|v| *v == b[f].operands()[0]) else { return false };
         let rt = b[b[op].results[0]].ty.clone();
         let Some(dims) = Lg::dims(&rt) else { return false };
@@ -867,9 +971,9 @@ impl LinalgCanon {
                 sizes.push(Ofr::C(*d));
                 continue;
             }
-            let k = rw.emit(arith::Constant::new(Attribute::index(i as i64), Type::Index));
+            let k = rw.emit(arith::Constant { value: Attribute::index(i as i64), result: Type::Index, ..Default::default() });
             let k = rw.body[k].results[0];
-            let dim = rw.emit_or_fold(tensor::DimOp::new(src, k, rw.body[src].ty.clone(), Type::Index, Type::Index))[0];
+            let dim = rw.emit_or_fold(tensor::DimOp { source: src, index: k, source_ty: rw.body[src].ty.clone(), index_ty: Type::Index, result: Type::Index, ..Default::default() })[0];
             sizes.push(rw.composed_folded_apply(sum.clone(), &[Ofr::V(dim), low[i], high[i]]));
         }
         let empty = rw.empty(&sizes, rt.element_type().clone());
@@ -919,7 +1023,7 @@ impl LinalgCanon {
             }
             first = b[prev].operands()[1];
         }
-        let Some(fill) = b.def_named(first, "linalg.fill") else { return false };
+        let Some(fill) = b.def_of::<linalg_hand::Fill>(first) else { return false };
         if b.constant_padding(pad) != Some(b[fill].operands()[0]) {
             return false;
         }
@@ -944,7 +1048,7 @@ impl LinalgCanon {
     #[rewrite(linalg_hand::Transpose)]
     fn fold_fill_with_transpose<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: linalg_hand::Transpose<'a>) -> bool {
         let b = &*rw.body;
-        let Some(f) = b.def_named(b[op].operands()[0], "linalg.fill") else { return false };
+        let Some(f) = b.def_of::<linalg_hand::Fill>(b[op].operands()[0]) else { return false };
         let (value, init) = (b[f].operands()[0], b[op].operands()[1]);
         rw.set_before(op);
         let r = rw.fill(value, init);
@@ -1004,22 +1108,21 @@ impl LinalgCanon {
 }
 
 impl LinalgCanon {
-    pub fn fold<'a>(b: &mut Body<'a>, op: OpId, c: &[Option<Attribute<'a>>]) -> Fold<'a> {
-        let name = alloc::string::String::from(b[op].name());
-        match &*name {
-            "linalg.transpose" => {
+    fn fold<'a>(b: &mut Body<'a>, op: OpId, c: &[Option<Attribute<'a>>], kind: LinalgFold) -> Fold<'a> {
+        match kind {
+            LinalgFold::Transpose => {
                 let input = b[op].operands()[0];
                 let p = b.dense_i64(op, "permutation");
                 if Lg::is_tensor(&b[input].ty) && Lg::is_identity(&p) { Folded::Value(input).into() } else { Fold::Failed }
             }
-            "linalg.index" => {
+            LinalgFold::Index => {
                 let ranges = b.parent_op(op).filter(|p| b.has(*p, Trait::LinalgOp)).and_then(|p| b.static_loop_ranges(p));
                 match (ranges, Lg::int(b[op].get("dim").as_ref())) {
                     (Some(r), Some(d)) if r.get(d as usize) == Some(&1) => Folded::Attr(Attribute::index(0)).into(),
                     _ => Fold::Failed,
                 }
             }
-            "linalg.pack" | "linalg.unpack" if !b[op].results.is_empty() => {
+            LinalgFold::Pack | LinalgFold::Unpack if !b[op].results.is_empty() => {
                 let rt = b[b[op].results[0]].ty.clone();
                 let Some(k) = c[0].as_ref().and_then(|a| Const::try_from(a).ok()).filter(|k| k.elements && k.is_splat()) else { return Fold::Failed };
                 let pad = Relayout::of(b, op).padding.and_then(|_| c[2].as_ref());
@@ -1028,7 +1131,7 @@ impl LinalgCanon {
                 }
                 Folded::Attr(Const { ty: rt, ..k }.into()).into()
             }
-            n if (b.has(op, Trait::LinalgOp) && Lg::folds_memref_cast(n)) || n == "linalg.softmax" => {
+            LinalgFold::Structured | LinalgFold::Softmax => {
                 if b.fold_memref_cast(op, None) { Fold::InPlace } else { Fold::Failed }
             }
             _ => Fold::Failed,

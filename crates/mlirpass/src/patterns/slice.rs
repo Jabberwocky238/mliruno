@@ -70,31 +70,31 @@ pub fn ofr_parts<'a>(list: &[Ofr]) -> (Vec<ValueId>, Attribute<'a>) {
 /// `tensor.extract_slice` of `src` at `l` (offsets, sizes, strides), of type `ty`
 pub fn extract_slice<'a>(b: &Body<'a>, src: ValueId, l: &[Vec<Ofr>; 3], ty: Type<'a>) -> mlirformat::tensor::ExtractSliceOp<'a> {
     let [(o, so), (z, sz), (t, st)] = l.clone().map(|x| ofr_parts(&x));
-    mlirformat::tensor::ExtractSliceOp::new(src, o, z, t, so, sz, st, b[src].ty.clone(), Type::Index, Type::Index, Type::Index, ty)
+    mlirformat::tensor::ExtractSliceOp { source: src, offsets: o, sizes: z, strides: t, static_offsets: so, static_sizes: sz, static_strides: st, source_ty: b[src].ty.clone(), offsets_ty: Type::Index, sizes_ty: Type::Index, strides_ty: Type::Index, result: ty, ..Default::default() }
 }
 
 /// `tensor.insert_slice` of `src` into `dst` at `l`
 pub fn insert_slice<'a>(b: &Body<'a>, src: ValueId, dst: ValueId, l: &[Vec<Ofr>; 3]) -> mlirformat::tensor::InsertSliceOp<'a> {
     let [(o, so), (z, sz), (t, st)] = l.clone().map(|x| ofr_parts(&x));
-    mlirformat::tensor::InsertSliceOp::new(src, dst, o, z, t, so, sz, st, b[src].ty.clone(), Type::Index, Type::Index, Type::Index, b[dst].ty.clone())
+    mlirformat::tensor::InsertSliceOp { source: src, dest: dst, offsets: o, sizes: z, strides: t, static_offsets: so, static_sizes: sz, static_strides: st, source_ty: b[src].ty.clone(), offsets_ty: Type::Index, sizes_ty: Type::Index, strides_ty: Type::Index, result: b[dst].ty.clone(), ..Default::default() }
 }
 
 /// `tensor.parallel_insert_slice` of `src` into `dst` at `l`
 pub fn parallel_insert_slice<'a>(b: &Body<'a>, src: ValueId, dst: ValueId, l: &[Vec<Ofr>; 3]) -> mlirformat::tensor::ParallelInsertSliceOp<'a> {
     let [(o, so), (z, sz), (t, st)] = l.clone().map(|x| ofr_parts(&x));
-    mlirformat::tensor::ParallelInsertSliceOp::new(src, dst, o, z, t, so, sz, st, b[src].ty.clone(), b[dst].ty.clone(), Type::Index, Type::Index, Type::Index)
+    mlirformat::tensor::ParallelInsertSliceOp { source: src, dest: dst, offsets: o, sizes: z, strides: t, static_offsets: so, static_sizes: sz, static_strides: st, source_ty: b[src].ty.clone(), dest_ty: b[dst].ty.clone(), offsets_ty: Type::Index, sizes_ty: Type::Index, strides_ty: Type::Index, ..Default::default() }
 }
 
 /// `memref.subview` of `src` at `l`, of type `ty`
 pub fn subview<'a>(b: &Body<'a>, src: ValueId, l: &[Vec<Ofr>; 3], ty: Type<'a>) -> mlirformat::memref::SubViewOp<'a> {
     let [(o, so), (z, sz), (t, st)] = l.clone().map(|x| ofr_parts(&x));
-    mlirformat::memref::SubViewOp::new(src, o, z, t, so, sz, st, b[src].ty.clone(), Type::Index, Type::Index, Type::Index, ty)
+    mlirformat::memref::SubViewOp { source: src, offsets: o, sizes: z, strides: t, static_offsets: so, static_sizes: sz, static_strides: st, source_ty: b[src].ty.clone(), offsets_ty: Type::Index, sizes_ty: Type::Index, strides_ty: Type::Index, result: ty, ..Default::default() }
 }
 
 /// `memref.reinterpret_cast` of `src` to offset, sizes and strides `l`, of type `ty`
 pub fn reinterpret_cast<'a>(b: &Body<'a>, src: ValueId, l: &[Vec<Ofr>; 3], ty: Type<'a>) -> mlirformat::memref::ReinterpretCastOp<'a> {
     let [(o, so), (z, sz), (t, st)] = l.clone().map(|x| ofr_parts(&x));
-    mlirformat::memref::ReinterpretCastOp::new(src, o, z, t, so, sz, st, b[src].ty.clone(), Type::Index, Type::Index, Type::Index, ty)
+    mlirformat::memref::ReinterpretCastOp { source: src, offsets: o, sizes: z, strides: t, static_offsets: so, static_sizes: sz, static_strides: st, source_ty: b[src].ty.clone(), offsets_ty: Type::Index, sizes_ty: Type::Index, strides_ty: Type::Index, result: ty, ..Default::default() }
 }
 
 /// The extract op `op` is (`tensor.extract_slice` or `memref.subview`), of `src` at `l` and of
@@ -126,7 +126,7 @@ impl<'a> crate::Rewriter<'_, 'a> {
         match o {
             Ofr::V(v) => v,
             Ofr::C(c) => {
-                let k = self.emit(arith::Constant::new(Attribute::index(c), Type::Index));
+                let k = self.emit(arith::Constant { value: Attribute::index(c), result: Type::Index, ..Default::default() });
                 self.body[k].results[0]
             }
         }
@@ -136,8 +136,8 @@ impl<'a> crate::Rewriter<'_, 'a> {
     fn dim_op(&self, v: ValueId, k: ValueId) -> alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a> {
         let ty = self.body[v].ty.clone();
         match &ty {
-            Type::Shaped(s) if s.kind == ShapedKind::MemRef => alloc::boxed::Box::new(mlirformat::memref::DimOp::new(v, k, ty, Type::Index, Type::Index)),
-            _ => alloc::boxed::Box::new(mlirformat::tensor::DimOp::new(v, k, ty, Type::Index, Type::Index)),
+            Type::Shaped(s) if s.kind == ShapedKind::MemRef => alloc::boxed::Box::new(mlirformat::memref::DimOp { source: v, index: k, source_ty: ty, index_ty: Type::Index, result: Type::Index, ..Default::default() }),
+            _ => alloc::boxed::Box::new(mlirformat::tensor::DimOp { source: v, index: k, source_ty: ty, index_ty: Type::Index, result: Type::Index, ..Default::default() }),
         }
     }
 

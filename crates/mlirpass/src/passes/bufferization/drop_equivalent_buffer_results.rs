@@ -99,7 +99,7 @@ impl Run for DropEquivalentBufferResults {
                     let mut v = body[call].operands()[*a];
                     let want = body[results[*i]].ty.clone();
                     if body[v].ty != want {
-                        let c = body.emit(memref::CastOp::new(v, body[v].ty.clone(), want));
+                        let c = body.emit(memref::CastOp { source: v, source_ty: body[v].ty.clone(), dest: want, ..Default::default() });
                         body.insert_before(c, call);
                         v = body[c].results[0];
                     }

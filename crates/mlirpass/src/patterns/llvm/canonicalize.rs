@@ -97,14 +97,15 @@ fn icmp<'a>(b: &mut Body<'a>, op: OpId) -> Fold<'a> {
     Fold::Failed
 }
 
-fn chainable_cast<'a>(b: &mut Body<'a>, op: OpId) -> Fold<'a> {
+/// Folds a cast (`llvm.bitcast`, `addrspace`: `llvm.addrspacecast`) of nothing or of a cast of its kind
+fn chainable_cast<'a>(b: &mut Body<'a>, op: OpId, addrspace: bool) -> Fold<'a> {
     let arg = b[op].operands()[0];
     let rt = b[b[op].results[0]].ty.clone();
     if b[arg].ty == rt {
         return Folded::Value(arg).into();
     }
-    let name = alloc::string::String::from(b[op].name());
-    if let Some(prev) = b.def_named(arg, &name) {
+    let prev = if addrspace { b.def_of::<llvm::AddrSpaceCastOp>(arg) } else { b.def_of::<llvm::BitcastOp>(arg) };
+    if let Some(prev) = prev {
         let inner = b[prev].operands()[0];
         if b[inner].ty == rt {
             return Folded::Value(inner).into();
@@ -159,6 +160,44 @@ fn gep<'a>(b: &mut Body<'a>, op: OpId, consts: &[Option<Attribute<'a>>]) -> Fold
     Fold::InPlace
 }
 
+/// The llvm ops with a folder
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LlvmFold {
+    Extractvalue,
+    Icmp,
+    MlirAddressof,
+    MlirUndef,
+    MlirPoison,
+    MlirZero,
+    MlirMetadataAsValue,
+    MlirConstant,
+    Bitcast,
+    Addrspacecast,
+    Zext,
+    Shl,
+    Or,
+    Getelementptr,
+    Shufflevector,
+}
+
+crate::patterns::canonicalize::op_folds!(implement_folds, LlvmCanon::fold;
+    llvm::ExtractValueOp => LlvmFold::Extractvalue,
+    llvm::ICmpOp => LlvmFold::Icmp,
+    llvm::AddressOfOp => LlvmFold::MlirAddressof,
+    llvm::UndefOp => LlvmFold::MlirUndef,
+    llvm::PoisonOp => LlvmFold::MlirPoison,
+    llvm::ZeroOp => LlvmFold::MlirZero,
+    llvm::MetadataAsValueOp => LlvmFold::MlirMetadataAsValue,
+    llvm::ConstantOp => LlvmFold::MlirConstant,
+    llvm::BitcastOp => LlvmFold::Bitcast,
+    llvm::AddrSpaceCastOp => LlvmFold::Addrspacecast,
+    llvm::ZExtOp => LlvmFold::Zext,
+    llvm::ShlOp => LlvmFold::Shl,
+    llvm::OrOp => LlvmFold::Or,
+    llvm::GEPOp => LlvmFold::Getelementptr,
+    llvm::ShuffleVectorOp => LlvmFold::Shufflevector,
+);
+
 pub struct LlvmCanon;
 
 const METADATA_ATTRS: [&str; 4] = ["llvm.md_string", "llvm.md_constant", "llvm.md_func", "llvm.md_node"];
@@ -166,30 +205,29 @@ const METADATA_ATTRS: [&str; 4] = ["llvm.md_string", "llvm.md_constant", "llvm.m
 impl LlvmCanon {
     pub fn materialize<'a>(value: &Attribute<'a>, ty: &Type<'a>) -> Option<alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>> {
         match value {
-            Attribute::SymbolRef(_) if matches!(LlvmType::try_from(ty), Ok(LlvmType::Ptr(_))) => Some(alloc::boxed::Box::new(llvm::AddressOfOp::new(value.clone(), ty.clone()))),
-            Attribute::Extended { ext, .. } if ext.name == "llvm.undef" => Some(alloc::boxed::Box::new(llvm::UndefOp::new(ty.clone()))),
-            Attribute::Extended { ext, .. } if ext.name == "llvm.poison" => Some(alloc::boxed::Box::new(llvm::PoisonOp::new(ty.clone()))),
-            Attribute::Extended { ext, .. } if ext.name == "llvm.zero" => Some(alloc::boxed::Box::new(llvm::ZeroOp::new(ty.clone()))),
+            Attribute::SymbolRef(_) if matches!(LlvmType::try_from(ty), Ok(LlvmType::Ptr(_))) => Some(alloc::boxed::Box::new(llvm::AddressOfOp { global_name: value.clone(), res: ty.clone(), ..Default::default() })),
+            Attribute::Extended { ext, .. } if ext.name == "llvm.undef" => Some(alloc::boxed::Box::new(llvm::UndefOp { res: ty.clone(), ..Default::default() })),
+            Attribute::Extended { ext, .. } if ext.name == "llvm.poison" => Some(alloc::boxed::Box::new(llvm::PoisonOp { res: ty.clone(), ..Default::default() })),
+            Attribute::Extended { ext, .. } if ext.name == "llvm.zero" => Some(alloc::boxed::Box::new(llvm::ZeroOp { res: ty.clone(), ..Default::default() })),
             Attribute::Extended { ext, .. } if METADATA_ATTRS.contains(&&*ext.name) && matches!(LlvmType::try_from(ty), Ok(LlvmType::Metadata)) => {
-                Some(alloc::boxed::Box::new(llvm::MetadataAsValueOp::new(value.clone(), ty.clone())))
+                Some(alloc::boxed::Box::new(llvm::MetadataAsValueOp { metadata: value.clone(), res: ty.clone(), ..Default::default() }))
             }
-            Attribute::Int { .. } | Attribute::Float { .. } | Attribute::Bool(_) | Attribute::Builtin { .. } => Some(alloc::boxed::Box::new(llvm::ConstantOp::new(value.clone(), ty.clone()))),
+            Attribute::Int { .. } | Attribute::Float { .. } | Attribute::Bool(_) | Attribute::Builtin { .. } => Some(alloc::boxed::Box::new(llvm::ConstantOp { value: value.clone(), res: ty.clone(), ..Default::default() })),
             _ => None,
         }
     }
 
-    pub fn fold<'a>(b: &mut Body<'a>, op: OpId, consts: &[Option<Attribute<'a>>]) -> Fold<'a> {
-        let name = alloc::string::String::from(b[op].name());
-        match &*name {
-            "llvm.extractvalue" => extract_value(b, op),
-            "llvm.icmp" => icmp(b, op),
-            "llvm.mlir.addressof" => match b[op].get("global_name") {
+    fn fold<'a>(b: &mut Body<'a>, op: OpId, consts: &[Option<Attribute<'a>>], kind: LlvmFold) -> Fold<'a> {
+        match kind {
+            LlvmFold::Extractvalue => extract_value(b, op),
+            LlvmFold::Icmp => icmp(b, op),
+            LlvmFold::MlirAddressof => match b[op].get("global_name") {
                 Some(a) => Folded::Attr(a.clone()).into(),
                 None => Fold::Failed,
             },
-            "llvm.mlir.undef" => Folded::Attr(Attribute::dialect("llvm.undef", "")).into(),
-            "llvm.mlir.poison" => Folded::Attr(Attribute::dialect("llvm.poison", "")).into(),
-            "llvm.mlir.zero" => {
+            LlvmFold::MlirUndef => Folded::Attr(Attribute::dialect("llvm.undef", "")).into(),
+            LlvmFold::MlirPoison => Folded::Attr(Attribute::dialect("llvm.poison", "")).into(),
+            LlvmFold::MlirZero => {
                 let ty = b[b[op].results[0]].ty.clone();
                 let zero = match &ty {
                     Type::Integer { .. } | Type::Index => Some(Attribute::Int { lit: "0".into(), ty: Some(ty.clone()) }),
@@ -198,38 +236,39 @@ impl LlvmCanon {
                 };
                 Folded::Attr(zero.unwrap_or_else(|| Attribute::dialect("llvm.zero", ""))).into()
             }
-            "llvm.mlir.metadata_as_value" => match b[op].get("metadata") {
+            LlvmFold::MlirMetadataAsValue => match b[op].get("metadata") {
                 Some(a) => Folded::Attr(a.clone()).into(),
                 None => Fold::Failed,
             },
-            "llvm.mlir.constant" => match b[op].get("value") {
+            LlvmFold::MlirConstant => match b[op].get("value") {
                 Some(a) => Folded::Attr(a.clone()).into(),
                 None => Fold::Failed,
             },
-            "llvm.bitcast" | "llvm.addrspacecast" => chainable_cast(b, op),
-            "llvm.zext" => {
+            LlvmFold::Bitcast => chainable_cast(b, op, false),
+            LlvmFold::Addrspacecast => chainable_cast(b, op, true),
+            LlvmFold::Zext => {
                 let ty = b[b[op].results[0]].ty.clone();
                 let Some(c) = consts.first().cloned().flatten().and_then(|a| Const::try_from(&a).ok()).filter(|c| !c.elements) else { return Fold::Failed };
                 let Some(Scalar::Int(i)) = c.values.first().copied() else { return Fold::Failed };
                 let w = ty.int_width().map_or(64, |w| w.0);
                 Folded::Attr(Const::int(i.zext(w), ty).into()).into()
             }
-            "llvm.shl" | "llvm.or" => {
+            LlvmFold::Shl | LlvmFold::Or => {
                 let ty = b[b[op].results[0]].ty.clone();
                 let int = |k: usize| consts.get(k).cloned().flatten().and_then(|a| Const::try_from(&a).ok()).filter(|c| !c.elements).and_then(|c| c.as_int());
                 let Some(r) = int(1) else { return Fold::Failed };
-                if name == "llvm.shl" {
+                if kind == LlvmFold::Shl {
                     let w = ty.int_width().map_or(64, |w| w.0);
                     if r.unsigned() >= u128::from(w) {
                         return Fold::Failed;
                     }
                 }
                 let Some(l) = int(0) else { return Fold::Failed };
-                let v = if name == "llvm.shl" { l.shl(r.unsigned() as u32) } else { l.or(r) };
+                let v = if kind == LlvmFold::Shl { l.shl(r.unsigned() as u32) } else { l.or(r) };
                 Folded::Attr(Const::int(v, ty).into()).into()
             }
-            "llvm.getelementptr" => gep(b, op, consts),
-            "llvm.shufflevector" => {
+            LlvmFold::Getelementptr => gep(b, op, consts),
+            LlvmFold::Shufflevector => {
                 let v1 = b[op].operands()[0];
                 let single = matches!(&b[v1].ty, Type::Shaped(s) if s.shape.as_deref() == Some(&[mlirformat::Dim::Static(1)][..]));
                 if single && b.dense_i64(op, "mask") == [0] {
@@ -238,7 +277,6 @@ impl LlvmCanon {
                     Fold::Failed
                 }
             }
-            _ => Fold::Failed,
         }
     }
 }

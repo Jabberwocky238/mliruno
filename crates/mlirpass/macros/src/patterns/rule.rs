@@ -21,7 +21,11 @@ impl Parse for RuleArgs {
         let mut args = RuleArgs { roots: Vec::new(), benefit: None, when: None, untyped: false, plain: false, name: None, convert: false };
         while !input.is_empty() {
             if input.peek(LitStr) {
-                args.roots.push(Root::Name(input.parse()?));
+                let n: LitStr = input.parse()?;
+                if n.value() != "_" {
+                    return Err(syn::Error::new_spanned(&n, "a rule matches an op struct (`arith::AddI`), an interface (`dyn BranchOpInterface`) or any op (`_`), not an op name"));
+                }
+                args.roots.push(Root::Any);
             } else if input.peek(Token![_]) {
                 input.parse::<Token![_]>()?;
                 args.roots.push(Root::Any);
@@ -83,25 +87,33 @@ impl RuleArgs {
             Some(n) => quote!(Some(#n)),
             None => quote!(None),
         };
+        let root_name = match root.op_name() {
+            Some(n) => quote!(Some(#n)),
+            None => quote!(None),
+        };
         let benefit = self.benefit.as_ref().map_or_else(|| quote!(1), |b| quote!(#b));
         out.beside.push(quote! {
             #(#docs)*
             pub struct #s;
 
-            impl crate::Pattern for #s {
+            impl ::mlirpass::Pattern for #s {
                 fn name(&self) -> &str {
                     #name
                 }
 
-                fn root(&self) -> Option<&str> {
+                fn root(&self) -> Option<core::any::TypeId> {
                     #root_v
+                }
+
+                fn root_name(&self) -> Option<&str> {
+                    #root_name
                 }
 
                 fn benefit(&self) -> u16 {
                     #benefit
                 }
 
-                fn rewrite(&self, rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+                fn rewrite(&self, rw: &mut ::mlirpass::Rewriter<'_, '_>, op: ::mlirformat::OpId) -> bool {
                     #guard
                     #call
                 }
@@ -132,7 +144,7 @@ impl RuleArgs {
             let name = &m.sig.ident;
             let w = format_ident!("__typed_{}", name);
             let ops_src = if args.converter && !self.untyped {
-                quote!(crate::ConversionRewriter::one_to_one(operands)?)
+                quote!(::mlirpass::ConversionRewriter::one_to_one(operands)?)
             } else {
                 quote!({ let _ = operands; cr.rw.body[op].operands() })
             };
@@ -147,29 +159,26 @@ impl RuleArgs {
                     n += 1;
                 } else {
                     let ty = &t.ty;
-                    fetch.push(quote!(let #v = <#ty as crate::FromOp>::from_op(cr, op);));
+                    fetch.push(quote!(let #v = <#ty as ::mlirpass::FromOp>::from_op(cr, op);));
                 }
                 args_v.push(v);
             }
             out.items.push(syn::parse_quote! {
-                fn #w(cr: &mut crate::ConversionRewriter<'_, '_, '_>, op: crate::OpId, operands: &[alloc::vec::Vec<crate::ValueId>]) -> bool {
-                    let run = |cr: &mut crate::ConversionRewriter<'_, '_, '_>| -> Option<bool> {
+                fn #w(cr: &mut ::mlirpass::ConversionRewriter<'_, '_, '_>, op: ::mlirformat::OpId, operands: &[alloc::vec::Vec<::mlirformat::ValueId>]) -> bool {
+                    let run = |cr: &mut ::mlirpass::ConversionRewriter<'_, '_, '_>| -> Option<bool> {
                         let __ops = #ops_src;
                         #(#fetch)*
                         let __r = {
                             let mut __b = #builder(cr, op);
                             Self::#name(&mut __b, #(#args_v),*)
                         };
-                        Some(crate::Replacement::replace(__r, cr, op))
+                        Some(::mlirpass::Replacement::replace(__r, cr, op))
                     };
                     run(cr).unwrap_or(false)
                 }
             });
             w
-        } else if self.roots.iter().any(|r| matches!(r, Root::Op(_) | Root::Iface(_))) {
-            let [root] = self.roots.as_slice() else {
-                return Err(syn::Error::new_spanned(&m.sig, "a #[convert] on an op struct or interface has one root"));
-            };
+        } else if let [root @ (Root::Op(_) | Root::Iface(_))] = self.roots.as_slice() {
             let name = &m.sig.ident;
             let w = format_ident!("__root_{}", name);
             let body = quote!(cr.rw.body);
@@ -183,14 +192,19 @@ impl RuleArgs {
                 _ => quote!(Self::#name(cr, op, operands, #optv)),
             };
             let opt_ty = args.options.as_ref().filter(|_| !self.plain).map(|t| quote!(opts: #t,));
+            let lifetimes = args.options.as_ref().filter(|_| !self.plain).map(lifetimes_of).unwrap_or_default();
             out.items.push(syn::parse_quote! {
-                fn #w(cr: &mut crate::ConversionRewriter<'_, '_, '_>, op: crate::OpId, operands: &[alloc::vec::Vec<crate::ValueId>], #opt_ty) -> bool {
+                fn #w<#(#lifetimes),*>(cr: &mut ::mlirpass::ConversionRewriter<'_, '_, '_>, op: ::mlirformat::OpId, operands: &[alloc::vec::Vec<::mlirformat::ValueId>], #opt_ty) -> bool {
                     #guard
                     #call
                 }
             });
             w
         } else {
+            // Several op structs: the function as it is, under each root (it takes no typed op)
+            if self.roots.iter().any(|r| matches!(r, Root::Iface(_))) {
+                return Err(syn::Error::new_spanned(&m.sig, "a #[convert] on an interface has one root"));
+            }
             m.sig.ident.clone()
         };
         let benefit = self.benefit.as_ref().map_or_else(|| quote!(1), |b| quote!(#b));
@@ -200,4 +214,28 @@ impl RuleArgs {
         }
         Ok(())
     }
+}
+
+/// The named lifetimes `ty` mentions (`'p` of `VectorOptions<'p>`), each once
+fn lifetimes_of(ty: &Type) -> Vec<syn::Lifetime> {
+    fn walk(ts: proc_macro2::TokenStream, out: &mut Vec<syn::Lifetime>) {
+        let mut it = ts.into_iter().peekable();
+        while let Some(t) = it.next() {
+            match t {
+                proc_macro2::TokenTree::Punct(p) if p.as_char() == '\'' => {
+                    if let Some(proc_macro2::TokenTree::Ident(i)) = it.next() {
+                        let l = syn::Lifetime::new(&format!("'{i}"), i.span());
+                        if i != "_" && i != "static" && !out.contains(&l) {
+                            out.push(l);
+                        }
+                    }
+                }
+                proc_macro2::TokenTree::Group(g) => walk(g.stream(), out),
+                _ => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(quote!(#ty), &mut out);
+    out
 }

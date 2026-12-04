@@ -70,48 +70,48 @@ fn arith_float<'a>(k: FloatOp, a: &[ValueId], fmf: Fmf, ty: Type<'a>) -> BoxedOp
     use mlirformat::math;
     let f = Some(fmf.attr());
     match k {
-        FloatOp::Add => Box::new(arith::AddF::new(a[0], a[1], f, None, ty)),
-        FloatOp::Sub => Box::new(arith::SubF::new(a[0], a[1], f, None, ty)),
-        FloatOp::Mul => Box::new(arith::MulF::new(a[0], a[1], f, None, ty)),
-        FloatOp::Div => Box::new(arith::DivF::new(a[0], a[1], f, None, ty)),
-        FloatOp::Neg => Box::new(arith::NegF::new(a[0], f, ty)),
-        FloatOp::Maximum => Box::new(arith::MaximumF::new(a[0], a[1], f, ty)),
-        FloatOp::Minimum => Box::new(arith::MinimumF::new(a[0], a[1], f, ty)),
-        FloatOp::Pow => Box::new(math::PowFOp::new(a[0], a[1], f, ty)),
-        FloatOp::Fma => Box::new(math::FmaOp::new(a[0], a[1], a[2], f, None, ty)),
-        FloatOp::CopySign => Box::new(math::CopySignOp::new(a[0], a[1], f, ty)),
-        FloatOp::Atan2 => Box::new(math::Atan2Op::new(a[0], a[1], f, ty)),
-        FloatOp::Abs => Box::new(math::AbsF::new(a[0], f, ty)),
-        FloatOp::Cos => Box::new(math::CosOp::new(a[0], f, ty)),
-        FloatOp::Sin => Box::new(math::SinOp::new(a[0], f, ty)),
-        FloatOp::Exp => Box::new(math::ExpOp::new(a[0], f, ty)),
-        FloatOp::Expm1 => Box::new(math::ExpM1Op::new(a[0], f, ty)),
-        FloatOp::Log => Box::new(math::LogOp::new(a[0], f, ty)),
-        FloatOp::Log1p => Box::new(math::Log1pOp::new(a[0], f, ty)),
-        FloatOp::Sqrt => Box::new(math::SqrtOp::new(a[0], f, ty)),
-        FloatOp::Rsqrt => Box::new(math::RsqrtOp::new(a[0], f, ty)),
+        FloatOp::Add => Box::new(arith::AddF { lhs: a[0], rhs: a[1], fastmath: f, result: ty, ..Default::default() }),
+        FloatOp::Sub => Box::new(arith::SubF { lhs: a[0], rhs: a[1], fastmath: f, result: ty, ..Default::default() }),
+        FloatOp::Mul => Box::new(arith::MulF { lhs: a[0], rhs: a[1], fastmath: f, result: ty, ..Default::default() }),
+        FloatOp::Div => Box::new(arith::DivF { lhs: a[0], rhs: a[1], fastmath: f, result: ty, ..Default::default() }),
+        FloatOp::Neg => Box::new(arith::NegF { operand: a[0], fastmath: f, result: ty, ..Default::default() }),
+        FloatOp::Maximum => Box::new(arith::MaximumF { lhs: a[0], rhs: a[1], fastmath: f, result: ty, ..Default::default() }),
+        FloatOp::Minimum => Box::new(arith::MinimumF { lhs: a[0], rhs: a[1], fastmath: f, result: ty, ..Default::default() }),
+        FloatOp::Pow => Box::new(math::PowFOp { lhs: a[0], rhs: a[1], fastmath: f, result: ty, ..Default::default() }),
+        FloatOp::Fma => Box::new(math::FmaOp { a: a[0], b: a[1], c: a[2], fastmath: f, result: ty, ..Default::default() }),
+        FloatOp::CopySign => Box::new(math::CopySignOp { lhs: a[0], rhs: a[1], fastmath: f, result: ty, ..Default::default() }),
+        FloatOp::Atan2 => Box::new(math::Atan2Op { lhs: a[0], rhs: a[1], fastmath: f, result: ty, ..Default::default() }),
+        FloatOp::Abs => Box::new(math::AbsF { operand: a[0], fastmath: f, result: ty, ..Default::default() }),
+        FloatOp::Cos => Box::new(math::CosOp { operand: a[0], fastmath: f, result: ty, ..Default::default() }),
+        FloatOp::Sin => Box::new(math::SinOp { operand: a[0], fastmath: f, result: ty, ..Default::default() }),
+        FloatOp::Exp => Box::new(math::ExpOp { operand: a[0], fastmath: f, result: ty, ..Default::default() }),
+        FloatOp::Expm1 => Box::new(math::ExpM1Op { operand: a[0], fastmath: f, result: ty, ..Default::default() }),
+        FloatOp::Log => Box::new(math::LogOp { operand: a[0], fastmath: f, result: ty, ..Default::default() }),
+        FloatOp::Log1p => Box::new(math::Log1pOp { operand: a[0], fastmath: f, result: ty, ..Default::default() }),
+        FloatOp::Sqrt => Box::new(math::SqrtOp { operand: a[0], fastmath: f, result: ty, ..Default::default() }),
+        FloatOp::Rsqrt => Box::new(math::RsqrtOp { operand: a[0], fastmath: f, result: ty, ..Default::default() }),
     }
 }
 
 fn arith_constant<'a>(value: Attribute<'a>, ty: Type<'a>) -> BoxedOp<'a> {
-    alloc::boxed::Box::new(arith::Constant::new(value, ty))
+    alloc::boxed::Box::new(arith::Constant { value, result: ty, ..Default::default() })
 }
 
 fn arith_cmp<'a>(p: P, a: ValueId, b: ValueId, fmf: Fmf, ty: Type<'a>) -> BoxedOp<'a> {
-    alloc::boxed::Box::new(arith::CmpF::new(p, a, b, Some(fmf.attr()), ty, Type::I1))
+    alloc::boxed::Box::new(arith::CmpF { predicate: p, lhs: a, rhs: b, fastmath: Some(fmf.attr()), ty, result: Type::I1, ..Default::default() })
 }
 
 fn arith_bit<'a>(k: BitOp, a: ValueId, b: ValueId, ty: Type<'a>) -> BoxedOp<'a> {
     use alloc::boxed::Box;
     match k {
-        BitOp::And => Box::new(arith::AndI::new(a, b, ty)),
-        BitOp::Or => Box::new(arith::OrI::new(a, b, ty)),
-        BitOp::Xor => Box::new(arith::XOrI::new(a, b, ty)),
+        BitOp::And => Box::new(arith::AndI { lhs: a, rhs: b, result: ty, ..Default::default() }),
+        BitOp::Or => Box::new(arith::OrI { lhs: a, rhs: b, result: ty, ..Default::default() }),
+        BitOp::Xor => Box::new(arith::XOrI { lhs: a, rhs: b, result: ty, ..Default::default() }),
     }
 }
 
 fn arith_select<'a>(c: ValueId, a: ValueId, b: ValueId, ty: Type<'a>) -> BoxedOp<'a> {
-    alloc::boxed::Box::new(arith::Select::new(c, a, b, Type::I1, ty))
+    alloc::boxed::Box::new(arith::Select { condition: c, true_value: a, false_value: b, condition_ty: Type::I1, result: ty, ..Default::default() })
 }
 
 pub struct Cx<'c, 'r, 'a, 'p> {
@@ -172,47 +172,47 @@ impl<'a> Cx<'_, '_, 'a, '_> {
 
     fn re(&mut self, c: ValueId) -> ValueId {
         let ty = self.et.clone();
-        self.cr.emit(complex::ReOp::new(c, None, self.cr.ty(c), ty))
+        self.cr.emit(complex::ReOp { complex: c, ty: self.cr.ty(c), result: ty, ..Default::default() })
     }
 
     fn im(&mut self, c: ValueId) -> ValueId {
         let ty = self.et.clone();
-        self.cr.emit(complex::ImOp::new(c, None, self.cr.ty(c), ty))
+        self.cr.emit(complex::ImOp { complex: c, ty: self.cr.ty(c), result: ty, ..Default::default() })
     }
 
     fn create(&mut self, re: ValueId, im: ValueId) -> ValueId {
         let ty = self.ct.clone();
-        self.cr.emit(complex::CreateOp::new(re, im, self.cr.ty(re), ty))
+        self.cr.emit(complex::CreateOp { real: re, imaginary: im, elem: self.cr.ty(re), complex: ty, ..Default::default() })
     }
 
     fn complex_mul(&mut self, a: ValueId, b: ValueId, fmf: Fmf) -> ValueId {
         let ty = self.ct.clone();
-        self.cr.emit(complex::MulOp::new(a, b, Some(fmf.attr()), ty))
+        self.cr.emit(complex::MulOp { lhs: a, rhs: b, fastmath: Some(fmf.attr()), result: ty, ..Default::default() })
     }
 
     fn complex_add(&mut self, a: ValueId, b: ValueId, fmf: Fmf) -> ValueId {
         let ty = self.ct.clone();
-        self.cr.emit(complex::AddOp::new(a, b, Some(fmf.attr()), ty))
+        self.cr.emit(complex::AddOp { lhs: a, rhs: b, fastmath: Some(fmf.attr()), result: ty, ..Default::default() })
     }
 
     fn complex_div(&mut self, a: ValueId, b: ValueId, fmf: Fmf) -> ValueId {
         let ty = self.ct.clone();
-        self.cr.emit(complex::DivOp::new(a, b, Some(fmf.attr()), ty))
+        self.cr.emit(complex::DivOp { lhs: a, rhs: b, fastmath: Some(fmf.attr()), result: ty, ..Default::default() })
     }
 
     fn complex_pow(&mut self, a: ValueId, b: ValueId, fmf: Fmf) -> ValueId {
         let ty = self.ct.clone();
-        self.cr.emit(complex::PowOp::new(a, b, Some(fmf.attr()), ty))
+        self.cr.emit(complex::PowOp { lhs: a, rhs: b, fastmath: Some(fmf.attr()), result: ty, ..Default::default() })
     }
 
     fn complex_sqrt(&mut self, a: ValueId, fmf: Fmf) -> ValueId {
         let ty = self.ct.clone();
-        self.cr.emit(complex::SqrtOp::new(a, Some(fmf.attr()), ty))
+        self.cr.emit(complex::SqrtOp { complex: a, fastmath: Some(fmf.attr()), ty, ..Default::default() })
     }
 
     fn complex_log(&mut self, a: ValueId, fmf: Fmf) -> ValueId {
         let ty = self.ct.clone();
-        self.cr.emit(complex::LogOp::new(a, Some(fmf.attr()), ty))
+        self.cr.emit(complex::LogOp { complex: a, fastmath: Some(fmf.attr()), ty, ..Default::default() })
     }
 
     fn cmp(&mut self, p: P, a: ValueId, b: ValueId, fmf: Fmf) -> ValueId {
@@ -241,11 +241,11 @@ impl<'a> Cx<'_, '_, 'a, '_> {
 
     pub fn field(&mut self, v: ValueId, i: i64) -> ValueId {
         let ty = self.et.clone();
-        self.cr.emit(llvm::ExtractValueOp::new(v, Attribute::DenseArray { ty: Type::int(64), values: alloc::vec![alloc::format!("{i}").into()].into() }, self.cr.ty(v), ty))
+        self.cr.emit(llvm::ExtractValueOp { container: v, position: Attribute::DenseArray { ty: Type::int(64), values: alloc::vec![alloc::format!("{i}").into()].into() }, container_ty: self.cr.ty(v), res: ty, ..Default::default() })
     }
 
     pub fn pack(&mut self, st: Type<'a>, re: ValueId, im: ValueId) -> ValueId {
-        let v = self.cr.emit(llvm::PoisonOp::new(st));
+        let v = self.cr.emit(llvm::PoisonOp { res: st, ..Default::default() });
         self.insert(v, re, im)
     }
 
@@ -253,7 +253,7 @@ impl<'a> Cx<'_, '_, 'a, '_> {
         let st = self.cr.rw.body[v].ty.clone();
         for (i, x) in [re, im].into_iter().enumerate() {
             let p = Attribute::DenseArray { ty: Type::int(64), values: alloc::vec![alloc::format!("{i}").into()].into() };
-            v = self.cr.emit(llvm::InsertValueOp::new(v, x, p, self.cr.ty(x), st.clone()));
+            v = self.cr.emit(llvm::InsertValueOp { container: v, value: x, position: p, value_ty: self.cr.ty(x), res: st.clone(), ..Default::default() });
         }
         v
     }
@@ -456,7 +456,7 @@ impl<'a> Cx<'_, '_, 'a, '_> {
             let nan = self.nan();
             let ari = self.cmp(P::oeq, ar, inf, fmf);
             let iz = self.cmp(P::oeq, im, zero, fmf);
-            let t = self.cr.emit(arith::Constant::new(Attribute::Bool(true), Type::int(1)));
+            let t = self.cr.emit(arith::Constant { value: Attribute::Bool(true), result: Type::int(1), ..Default::default() });
             let arni = ari ^ t;
             let inn = self.cmp(P::uno, inum, inum, fmf);
             let rnan = inn & arni;
@@ -475,7 +475,7 @@ impl<'a> Cx<'_, '_, 'a, '_> {
         let a = self.re(lhs);
         let b = self.im(lhs);
         let et = self.et.clone();
-        let abs = self.cr.emit(complex::AbsOp::new(lhs, Some(fmf.attr()), self.cr.ty(lhs), et));
+        let abs = self.cr.emit(complex::AbsOp { complex: lhs, fastmath: Some(fmf.attr()), ty: self.cr.ty(lhs), result: et, ..Default::default() });
         let abs_c = self.f(FloatOp::Pow, &[abs, c], fmf);
         let neg_d = self.f(FloatOp::Neg, &[d], fmf);
         let arg = self.f(FloatOp::Atan2, &[b, a], fmf);
@@ -677,7 +677,7 @@ impl ComplexToStd {
     #[convert(complex::LogOp)]
     fn log(b: &mut Cx<'_, '_, '_, '_>, x: ValueId, fmf: Fmf) -> ValueId {
         let et = b.et.clone();
-        let abs = b.cr.emit(complex::AbsOp::new(x, Some(fmf.attr()), b.cr.ty(x), et));
+        let abs = b.cr.emit(complex::AbsOp { complex: x, fastmath: Some(fmf.attr()), ty: b.cr.ty(x), result: et, ..Default::default() });
         let r = b.m(FloatOp::Log, abs, fmf);
         let (re, im) = (b.re(x), b.im(x));
         let i = b.f(FloatOp::Atan2, &[im, re], fmf);
@@ -743,7 +743,7 @@ impl ComplexToStd {
         let zero = 0.0;
         let z = b.cmp(P::oeq, re, zero, Fmf::NONE) & b.cmp(P::oeq, im, zero, Fmf::NONE);
         let et = b.et.clone();
-        let abs = b.cr.emit(complex::AbsOp::new(x, Some(fmf.attr()), b.cr.ty(x), et));
+        let abs = b.cr.emit(complex::AbsOp { complex: x, fastmath: Some(fmf.attr()), ty: b.cr.ty(x), result: et, ..Default::default() });
         let (rs, is) = (re / abs, im / abs);
         let s = b.create(rs, is);
         b.select(z, x, s)
@@ -799,7 +799,7 @@ impl ComplexToStd {
     #[convert(complex::PowiOp)]
     fn powi(b: &mut Cx<'_, '_, '_, '_>, x: ValueId, e: ValueId, fmf: Fmf) -> ValueId {
         let et = b.et.clone();
-        let fe = b.cr.emit(arith::SIToFP::new(e, b.cr.ty(e), et));
+        let fe = b.cr.emit(arith::SIToFP { input: e, in_ty: b.cr.ty(e), out: et, ..Default::default() });
         let zero = b.cst(0.0);
         let ce = b.create(fe, zero);
         b.complex_pow(x, ce, fmf)

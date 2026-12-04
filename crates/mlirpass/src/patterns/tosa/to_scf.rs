@@ -19,7 +19,7 @@ impl TosaToScf {
         let types = cr.rw.body.types(&cr.rw.body[op].results.clone());
         let (then_region, else_region) = (cr.rw.body.new_region(), cr.rw.body.new_region());
         let cty = cr.rw.body[c].ty.clone();
-        let new = cr.rw.body.emit(scf_hand::If::new(c, then_region, else_region, cty, types));
+        let new = cr.rw.body.emit(scf_hand::If { condition: c, then_region, else_region, condition_ty: cty, results: types, ..Default::default() });
         let regions = cr.rw.body[op].regions();
         for src in regions {
             let dst = cr.rw.body.add_region(new);
@@ -43,7 +43,7 @@ impl TosaToScf {
         let types = cr.rw.body.types(&cr.rw.body[op].results.clone());
         let (before, after) = (cr.rw.body.new_region(), cr.rw.body.new_region());
         let ity = cr.rw.body.types(&inits);
-        let new = cr.rw.body.emit(scf_hand::While::new(inits.to_vec(), before, after, ity, types));
+        let new = cr.rw.body.emit(scf_hand::While { inits: inits.to_vec(), before, after, inits_ty: ity, results: types, ..Default::default() });
         let regions = cr.rw.body[op].regions();
         for (k, src) in regions.into_iter().enumerate() {
             let dst = cr.rw.body.add_region(new);
@@ -70,13 +70,13 @@ impl TosaToScf {
         let lp = rw.build_for(zero, n, one, &[values_in], &mut |rw, i, acc| {
             let inner = rw.build_for(zero, w, one, acc, &mut |rw, j, acc| {
                 let index = Self::extract(rw, indices, &[i, j]);
-                let cast = Self::result(rw, arith::IndexCast::new(index.into(), Type::int(32), Type::Index));
+                let cast = Self::result(rw, arith::IndexCast { input: index.into(), in_ty: Type::int(32), out: Type::Index, ..Default::default() });
                 let (sizes, strides) = (Self::values(&[one, one, c]), Self::values(&[one, one, one]));
                 let Type::Shaped(s) = &in_ty else { unreachable!("tosa.scatter takes tensors") };
                 let slice_ty = Type::Shaped(alloc::boxed::Box::new(Shaped { shape: Some(vec![Dim::Dynamic; 3]), ..*s.clone() }));
-                let slice = Self::result(rw, tensor::ExtractSliceOp::new(input.into(), Self::values(&[i, j, zero]), sizes.clone(), strides.clone(), dyn3.clone(), dyn3.clone(), dyn3.clone(), in_ty.clone(), Type::Index, Type::Index, Type::Index, slice_ty.clone()));
+                let slice = Self::result(rw, tensor::ExtractSliceOp { source: input.into(), offsets: Self::values(&[i, j, zero]), sizes: sizes.clone(), strides: strides.clone(), static_offsets: dyn3.clone(), static_sizes: dyn3.clone(), static_strides: dyn3.clone(), source_ty: in_ty.clone(), offsets_ty: Type::Index, sizes_ty: Type::Index, strides_ty: Type::Index, result: slice_ty.clone(), ..Default::default() });
                 let acc_ty = rw.body[acc[0]].ty.clone();
-                vec![Self::result(rw, tensor::InsertSliceOp::new(slice.into(), acc[0].into(), Self::values(&[i, cast, zero]), sizes, strides, dyn3.clone(), dyn3.clone(), dyn3.clone(), slice_ty, Type::Index, Type::Index, Type::Index, acc_ty))]
+                vec![Self::result(rw, tensor::InsertSliceOp { source: slice.into(), dest: acc[0].into(), offsets: Self::values(&[i, cast, zero]), sizes, strides, static_offsets: dyn3.clone(), static_sizes: dyn3.clone(), static_strides: dyn3.clone(), source_ty: slice_ty, offsets_ty: Type::Index, sizes_ty: Type::Index, strides_ty: Type::Index, result: acc_ty, ..Default::default() })]
             });
             rw.body[inner].results.clone().to_vec()
         });
@@ -97,19 +97,19 @@ impl TosaToScf {
     }
 
     fn cidx<'a, L: Listener<'a> + ?Sized>(rw: &mut Rewriter<'_, 'a, L>, v: i64) -> ValueId {
-        Self::result(rw, arith::Constant::new(Attribute::index(v), Type::Index))
+        Self::result(rw, arith::Constant { value: Attribute::index(v), result: Type::Index, ..Default::default() })
     }
 
     fn tensor_dim<'a, L: Listener<'a> + ?Sized>(rw: &mut Rewriter<'_, 'a, L>, t: ValueId, d: i64) -> ValueId {
         let k = Self::cidx(rw, d);
-        rw.emit_or_fold(tensor::DimOp::new(t, k, rw.body[t].ty.clone(), Type::Index, Type::Index))[0]
+        rw.emit_or_fold(tensor::DimOp { source: t, index: k, source_ty: rw.body[t].ty.clone(), index_ty: Type::Index, result: Type::Index, ..Default::default() })[0]
     }
 
     fn extract<'a, L: Listener<'a> + ?Sized>(rw: &mut Rewriter<'_, 'a, L>, t: ValueId, indices: &[ValueId]) -> ValueId {
         let ty = rw.body[t].ty.clone();
         let Type::Shaped(s) = &ty else { unreachable!("tensor.extract of a tensor") };
         let elem = (*s.elem).clone();
-        Self::result(rw, tensor::ExtractOp::new(t.into(), Self::values(indices), ty, Type::Index, elem))
+        Self::result(rw, tensor::ExtractOp { tensor: t.into(), indices: Self::values(indices), tensor_ty: ty, indices_ty: Type::Index, result: elem, ..Default::default() })
     }
 
     fn retire_yield(cr: &mut Cr<'_, '_, '_>, region: RegionId, cond: Option<()>) {
@@ -124,10 +124,10 @@ impl TosaToScf {
                 let c = Self::extract(&mut cr.rw, operands[0], &[]);
                 let args = cr.rw.body[head].args.clone();
                 let arg_tys = cr.rw.body.types(&args);
-                cr.rw.emit(scf::ConditionOp::new(c.into(), Self::values(&args), Type::I1, arg_tys));
+                cr.rw.emit(scf::ConditionOp { condition: c.into(), args: Self::values(&args), condition_ty: Type::I1, args_ty: arg_tys, ..Default::default() });
             }
             None => {
-                cr.rw.emit(scf::YieldOp::new(Self::values(&operands), tys));
+                cr.rw.emit(scf::YieldOp { results: Self::values(&operands), results_ty: tys, ..Default::default() });
             }
         }
         cr.erase(y);

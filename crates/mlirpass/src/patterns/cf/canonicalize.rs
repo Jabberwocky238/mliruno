@@ -73,7 +73,7 @@ impl<'a> Body<'a> {
 impl<'a> Rewriter<'_, 'a> {
     fn br(&mut self, op: OpId, dest: BlockId, operands: &[ValueId]) -> bool {
         let t = self.body.types(operands);
-        self.replace_by(op, cf::Br::new(dest, operands.to_vec(), t));
+        self.replace_by(op, cf::Br { dest, dest_operands: operands.to_vec(), dest_types: t, ..Default::default() });
         true
     }
 
@@ -92,7 +92,7 @@ impl<'a> Rewriter<'_, 'a> {
         });
         let (dt, ct) = (self.body.types(&default.1), self.body.types(&case_operands));
         let dests = cases.iter().map(|c| c.1).collect();
-        self.replace_by(op, cf::Switch::new(flag, default.1, case_operands, default.0, dests, case_values, Attribute::dense_i32(&segs), flag_ty, dt, ct));
+        self.replace_by(op, cf::Switch { flag, default_operands: default.1, case_operands, default_destination: default.0, case_destinations: dests, case_values, case_operand_segments: Attribute::dense_i32(&segs), flag_ty, default_types: dt, case_types: ct, ..Default::default() });
         true
     }
 }
@@ -133,11 +133,8 @@ impl CfCanon {
         CfCanon::uniform_block_args(rw, succ)
     }
 
-    #[rewrite("_")]
+    #[rewrite(dyn mlirformat::interfaces::control_flow_interfaces::BranchOpInterface)]
     fn simplify_uniform_block_arguments(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
-        if !rw.body.has(op, mlirformat::Trait::BranchOpInterface) {
-            return false;
-        }
         let succs = rw.body[op].successors().to_vec();
         succs.into_iter().fold(false, |changed, s| CfCanon::uniform_block_args(rw, s) | changed)
     }
@@ -192,7 +189,7 @@ impl CfCanon {
                 continue;
             }
             let ty = rw.body[x].ty.clone();
-            let s = rw.emit(arith::Select::new(cond, x, y, rw.body[cond].ty.clone(), ty));
+            let s = rw.emit(arith::Select { condition: cond, true_value: x, false_value: y, condition_ty: rw.body[cond].ty.clone(), result: ty, ..Default::default() });
             merged.push(rw.body[s].results[0]);
         }
         rw.br(op, dest, &merged)
@@ -231,7 +228,7 @@ impl CfCanon {
                     Some(c) => c,
                     None => {
                         rw.set_before(op);
-                        let c = rw.emit(arith::Constant::new(Attribute::Bool(value), Type::I1));
+                        let c = rw.emit(arith::Constant { value: Attribute::Bool(value), result: Type::I1, ..Default::default() });
                         let v = rw.body[c].results[0];
                         constant = Some(v);
                         v

@@ -39,14 +39,14 @@ impl Atomic {
     fn op<'a>(self, ptr: ValueId, v: ValueId, scope: Attribute<'a>, semantics: Attribute<'a>, pt: Type<'a>, vt: Type<'a>, ty: Type<'a>) -> alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a> {
         use alloc::boxed::Box;
         match self {
-            Self::FAdd => Box::new(spirv::EXTAtomicFAddOp::new(ptr, v, scope, semantics, pt, vt, ty)),
-            Self::IAdd => Box::new(spirv::AtomicIAddOp::new(ptr, v, scope, semantics, pt, vt, ty)),
-            Self::SMax => Box::new(spirv::AtomicSMaxOp::new(ptr, v, scope, semantics, pt, vt, ty)),
-            Self::UMax => Box::new(spirv::AtomicUMaxOp::new(ptr, v, scope, semantics, pt, vt, ty)),
-            Self::SMin => Box::new(spirv::AtomicSMinOp::new(ptr, v, scope, semantics, pt, vt, ty)),
-            Self::UMin => Box::new(spirv::AtomicUMinOp::new(ptr, v, scope, semantics, pt, vt, ty)),
-            Self::Or => Box::new(spirv::AtomicOrOp::new(ptr, v, scope, semantics, pt, vt, ty)),
-            Self::And => Box::new(spirv::AtomicAndOp::new(ptr, v, scope, semantics, pt, vt, ty)),
+            Self::FAdd => Box::new(spirv::EXTAtomicFAddOp { pointer: ptr, value: v, memory_scope: scope, semantics, pointer_ty: pt, value_ty: vt, result: ty, ..Default::default() }),
+            Self::IAdd => Box::new(spirv::AtomicIAddOp { pointer: ptr, value: v, memory_scope: scope, semantics, pointer_ty: pt, value_ty: vt, result: ty, ..Default::default() }),
+            Self::SMax => Box::new(spirv::AtomicSMaxOp { pointer: ptr, value: v, memory_scope: scope, semantics, pointer_ty: pt, value_ty: vt, result: ty, ..Default::default() }),
+            Self::UMax => Box::new(spirv::AtomicUMaxOp { pointer: ptr, value: v, memory_scope: scope, semantics, pointer_ty: pt, value_ty: vt, result: ty, ..Default::default() }),
+            Self::SMin => Box::new(spirv::AtomicSMinOp { pointer: ptr, value: v, memory_scope: scope, semantics, pointer_ty: pt, value_ty: vt, result: ty, ..Default::default() }),
+            Self::UMin => Box::new(spirv::AtomicUMinOp { pointer: ptr, value: v, memory_scope: scope, semantics, pointer_ty: pt, value_ty: vt, result: ty, ..Default::default() }),
+            Self::Or => Box::new(spirv::AtomicOrOp { pointer: ptr, value: v, memory_scope: scope, semantics, pointer_ty: pt, value_ty: vt, result: ty, ..Default::default() }),
+            Self::And => Box::new(spirv::AtomicAndOp { pointer: ptr, value: v, memory_scope: scope, semantics, pointer_ty: pt, value_ty: vt, result: ty, ..Default::default() }),
         }
     }
 }
@@ -69,20 +69,20 @@ pub struct MemrefToSpirv;
 /// Folding the integer arithmetic of memref-to-spirv's address computations.
 pub trait MemrefSpirvBuild<'a> {
     /// The integer op `T` of `lhs` and `rhs`, or what it folds to
-    fn spirv_fold_int<T: crate::convert::from_operands::FromOperands<'a>>(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId;
+    fn spirv_fold_int(&mut self, lhs: ValueId, rhs: ValueId, to: crate::convert::from_operands::MapTarget<'a>) -> ValueId;
     /// The op struct `T` of `operands` and result type `ty`, or what it folds to
-    fn fold1<T: crate::convert::from_operands::FromOperands<'a>>(&mut self, operands: &[ValueId], ty: Type<'a>) -> ValueId;
+    fn fold1(&mut self, operands: &[ValueId], ty: Type<'a>, to: crate::convert::from_operands::MapTarget<'a>) -> ValueId;
 }
 
 impl<'a> MemrefSpirvBuild<'a> for ConversionRewriter<'_, 'a, '_> {
-    fn spirv_fold_int<T: crate::convert::from_operands::FromOperands<'a>>(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
+    fn spirv_fold_int(&mut self, lhs: ValueId, rhs: ValueId, to: crate::convert::from_operands::MapTarget<'a>) -> ValueId {
         let ty = self.rw.body[lhs].ty.clone();
-        self.fold1::<T>(&[lhs, rhs], ty)
+        self.fold1(&[lhs, rhs], ty, to)
     }
 
-    fn fold1<T: crate::convert::from_operands::FromOperands<'a>>(&mut self, operands: &[ValueId], ty: Type<'a>) -> ValueId {
-        let op = T::from_operands(&self.rw.body, operands, ty);
-        self.rw.emit_or_fold(op)[0]
+    fn fold1(&mut self, operands: &[ValueId], ty: Type<'a>, to: crate::convert::from_operands::MapTarget<'a>) -> ValueId {
+        let op = to.make(&self.rw.body, operands, ty);
+        self.rw.emit_boxed_or_fold(op)[0]
     }
 }
 
@@ -98,8 +98,8 @@ impl MemrefToSpirv {
         let mut lin = cr.spirv_const(ty.clone(), Attribute::integer(i128::from(offset), ty.clone()));
         for (i, s) in indices.iter().zip(strides) {
             let stride = cr.spirv_const(ty.clone(), Attribute::integer(i128::from(*s), ty.clone()));
-            let update = cr.spirv_fold_int::<spirv::IMulOp>(*i, stride);
-            lin = cr.spirv_fold_int::<spirv::IAddOp>(update, lin);
+            let update = cr.spirv_fold_int(*i, stride, crate::map_target!(spirv::IMulOp));
+            lin = cr.spirv_fold_int(update, lin, crate::map_target!(spirv::IAddOp));
         }
         lin
     }
@@ -115,8 +115,8 @@ impl MemrefToSpirv {
         if o.kernel {
             let lin = if rank == 0 { cr.spirv_const(ity.clone(), Attribute::integer(0, ity.clone())) } else { Self::linearize(cr, indices, &strides, offset, &ity) };
             return match SpirvType::try_from(&*pointee) {
-                Ok(SpirvType::Array { elem, .. }) => Some(cr.emit(spirv::AccessChainOp::new(base, alloc::vec![lin], cr.ty(base), alloc::vec![cr.ty(lin)], SpirvType::ptr((*elem).clone(), &storage)))),
-                _ => Some(cr.emit(spirv::PtrAccessChainOp::new(base, lin, alloc::vec![], cr.ty(base), cr.ty(lin), alloc::vec![], cr.rw.body[base].ty.clone()))),
+                Ok(SpirvType::Array { elem, .. }) => Some(cr.emit(spirv::AccessChainOp { base_ptr: base, indices: alloc::vec![lin], base_ptr_ty: cr.ty(base), indices_ty: alloc::vec![cr.ty(lin)], component_ptr: SpirvType::ptr((*elem).clone(), &storage), ..Default::default() })),
+                _ => Some(cr.emit(spirv::PtrAccessChainOp { base_ptr: base, element: lin, base_ptr_ty: cr.ty(base), element_ty: cr.ty(lin), result: cr.rw.body[base].ty.clone(), ..Default::default() })),
             };
         }
         let zero = cr.spirv_const(ity.clone(), Attribute::integer(0, ity.clone()));
@@ -126,7 +126,7 @@ impl MemrefToSpirv {
             Ok(SpirvType::Array { elem, .. } | SpirvType::RuntimeArray { elem, .. }) => (*elem).clone(),
             _ => return None,
         };
-        Some(cr.emit(spirv::AccessChainOp::new(base, alloc::vec![zero, lin], cr.ty(base), alloc::vec![cr.ty(zero), cr.ty(lin)], SpirvType::ptr(elem, &storage))))
+        Some(cr.emit(spirv::AccessChainOp { base_ptr: base, indices: alloc::vec![zero, lin], base_ptr_ty: cr.ty(base), indices_ty: alloc::vec![cr.ty(zero), cr.ty(lin)], component_ptr: SpirvType::ptr(elem, &storage), ..Default::default() }))
     }
 
     /// The memory access and alignment a load or store through `ptr` for `op` needs
@@ -170,7 +170,7 @@ impl MemrefToSpirv {
             return v;
         }
         let zero = cr.spirv_const(ty.clone(), Attribute::integer(0, ty));
-        cr.fold1::<spirv::INotEqualOp>(&[v, zero], Type::I1)
+        cr.fold1(&[v, zero], Type::I1, crate::map_target!(spirv::INotEqualOp))
     }
 
     fn bool_to_int<'a>(cr: &mut Cr<'_, 'a, '_>, v: ValueId, ty: Type<'a>) -> ValueId {
@@ -179,7 +179,7 @@ impl MemrefToSpirv {
         }
         let zero = cr.spirv_const(ty.clone(), Attribute::integer(0, ty.clone()));
         let one = cr.spirv_const(ty.clone(), Attribute::integer(1, ty.clone()));
-        cr.fold1::<spirv::SelectOp>(&[v, one, zero], ty)
+        cr.fold1(&[v, one, zero], ty, crate::map_target!(spirv::SelectOp))
     }
 
     fn pointee_elem<'a>(ptr: &Type<'a>, kernel: bool) -> Option<Type<'a>> {
@@ -234,13 +234,14 @@ impl MemrefToSpirv {
         cr.rw.set_start(block);
         cr.rw.emit_or_fold(spirv::GlobalVariableOp::new(Attribute::Type(ptr.clone()), Attribute::str(&name), None, None, None, None, None, None));
         cr.rw.ip = saved;
-        let v = cr.emit(spirv::AddressOfOp::new(Attribute::SymbolRef(vec![name.into()]), ptr));
+        let v = cr.emit(spirv::AddressOfOp { variable: Attribute::SymbolRef(vec![name.into()]), pointer: ptr, ..Default::default() });
         cr.replace_values(op, &[v]);
         true
     }
 
     #[convert(memref::AtomicRMWOp)]
-    fn atomic_rmw<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: MemrefSpirvOptions, _: memref::AtomicRMWOp<'a>) -> bool {
+    fn atomic_rmw<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: MemrefSpirvOptions, rmw: memref::AtomicRMWOp<'a>) -> bool {
+        use memref::AtomicRMWKind as K;
         let r = cr.rw.body[op].results[0];
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let m = cr.rw.body[op].operands()[1];
@@ -249,7 +250,7 @@ impl MemrefToSpirv {
         let Some(scope) = Self::atomic_scope(&s) else { return false };
         let Some(ty) = cr.converted(&cr.rw.body[r].ty.clone()) else { return false };
         let Some(ptr) = Self::element_ptr(cr, &s, ops[1], &ops[2..], o) else { return false };
-        let kind = cr.rw.body[op].get("kind").and_then(|a| mlirformat::Const::try_from(&a).ok()).and_then(|c| c.as_int()).map(|i| i.signed());
+        let kind = rmw.kind;
         let src_bits = s.elem.bit_width().unwrap_or(32);
         let Some(dst) = cr.converted(&mt).and_then(|t| Self::pointee_elem(&t, o.kernel)) else { return false };
         let dst_bits = dst.bit_width().unwrap_or(32);
@@ -260,21 +261,21 @@ impl MemrefToSpirv {
         };
         if src_bits == dst_bits {
             let a = match kind {
-                Some(0) => Atomic::FAdd,
-                Some(1) => Atomic::IAdd,
-                Some(6) => Atomic::SMax,
-                Some(7) => Atomic::UMax,
-                Some(10) => Atomic::SMin,
-                Some(11) => Atomic::UMin,
-                Some(14) => Atomic::Or,
-                Some(2) => Atomic::And,
+                K::Addf => Atomic::FAdd,
+                K::Addi => Atomic::IAdd,
+                K::Maxs => Atomic::SMax,
+                K::Maxu => Atomic::UMax,
+                K::Mins => Atomic::SMin,
+                K::Minu => Atomic::UMin,
+                K::Ori => Atomic::Or,
+                K::Andi => Atomic::And,
                 _ => return false,
             };
             let new = atomic(cr, a, ptr, ops[0], ty);
-            cr.rw.replace_box(op, new);
+            cr.replace_box(op, new);
             return true;
         }
-        let (ori, andi) = (kind == Some(14), kind == Some(2));
+        let (ori, andi) = (kind == K::Ori, kind == K::Andi);
         if !(ori || andi) || o.kernel {
             return false;
         }
@@ -289,16 +290,16 @@ impl MemrefToSpirv {
             let new = cr.rw.emit_box(new);
             cr.rw.body[new].results[0]
         } else {
-            let shifted = cr.fold1::<spirv::ShiftLeftLogicalOp>(&[elem_mask, offset], dst.clone());
-            let inverted = cr.fold1::<spirv::NotOp>(&[shifted], dst.clone());
-            let mask = cr.fold1::<spirv::BitwiseOrOp>(&[value, inverted], dst.clone());
+            let shifted = cr.fold1(&[elem_mask, offset], dst.clone(), crate::map_target!(spirv::ShiftLeftLogicalOp));
+            let inverted = cr.fold1(&[shifted], dst.clone(), crate::map_target!(spirv::NotOp));
+            let mask = cr.fold1(&[value, inverted], dst.clone(), crate::map_target!(spirv::BitwiseOrOp));
             let new = atomic(cr, Atomic::And, adjusted, mask, dst.clone());
             let new = cr.rw.emit_box(new);
             cr.rw.body[new].results[0]
         };
-        let result = cr.fold1::<spirv::ShiftRightLogicalOp>(&[result, offset], dst.clone());
+        let result = cr.fold1(&[result, offset], dst.clone(), crate::map_target!(spirv::ShiftRightLogicalOp));
         let mask = Self::int_const(cr, &dst, (1i128 << src_bits) - 1);
-        let result = cr.fold1::<spirv::BitwiseAndOp>(&[result, mask], dst);
+        let result = cr.fold1(&[result, mask], dst, crate::map_target!(spirv::BitwiseAndOp));
         cr.replace_values(op, &[result]);
         true
     }
@@ -354,12 +355,12 @@ impl MemrefToSpirv {
         let Some(req) = Self::requirements(cr, op, adjusted) else { return false };
         let word = Self::load_ptr(cr, adjusted, req, dst.clone());
         let offset = Self::bit_offset(cr, last, src_bits, dst_bits);
-        let mut r = cr.fold1::<spirv::ShiftRightArithmeticOp>(&[word, offset], dst.clone());
+        let mut r = cr.fold1(&[word, offset], dst.clone(), crate::map_target!(spirv::ShiftRightArithmeticOp));
         let mask = Self::int_const(cr, &dst, (1i128 << src_bits) - 1);
-        r = cr.fold1::<spirv::BitwiseAndOp>(&[r, mask], dst.clone());
+        r = cr.fold1(&[r, mask], dst.clone(), crate::map_target!(spirv::BitwiseAndOp));
         let shift = Self::int_const(cr, &dst, i128::from(dst_bits - src_bits));
-        r = cr.fold1::<spirv::ShiftLeftLogicalOp>(&[r, shift], dst.clone());
-        r = cr.fold1::<spirv::ShiftRightArithmeticOp>(&[r, shift], dst);
+        r = cr.fold1(&[r, shift], dst.clone(), crate::map_target!(spirv::ShiftLeftLogicalOp));
+        r = cr.fold1(&[r, shift], dst, crate::map_target!(spirv::ShiftRightArithmeticOp));
         cr.replace_values(op, &[r]);
         cr.erase(chain);
         true
@@ -382,7 +383,7 @@ impl MemrefToSpirv {
         let Some(SpirvType::Ptr { pointee, .. }) = cr.converted(&mt).and_then(|t| SpirvType::try_from(&t).ok()) else { return false };
         let Ok(SpirvType::SampledImage(image)) = SpirvType::try_from(&*pointee) else { return false };
         let sampled = Self::load_ptr(cr, ops[0], req, (*pointee).owned());
-        let img = cr.emit(spirv::ImageOp::new(sampled, cr.ty(sampled), (*image).owned()));
+        let img = cr.emit(spirv::ImageOp { sampled_image: sampled, sampled_image_ty: cr.ty(sampled), result: (*image).owned(), ..Default::default() });
         let coords = match rank {
             1 => ops[1],
             _ => {
@@ -404,11 +405,11 @@ impl MemrefToSpirv {
                 }
                 coords.reverse();
                 let ity = cr.rw.body[ops[1]].ty.clone();
-                { let o_: &[ValueId] = &coords; cr.emit(spirv::CompositeConstructOp::new(o_[0..].to_vec(), cr.rw.body.types(&o_[0..]), Type::vector(&[rank as i64], &[], ity))) }
+                { let o_: &[ValueId] = &coords; cr.emit(spirv::CompositeConstructOp { constituents: o_[0..].to_vec(), constituents_ty: cr.rw.body.types(&o_[0..]), result: Type::vector(&[rank as i64], &[], ity), ..Default::default() }) }
             }
         };
         let elem = (*s.elem).clone();
-        let texel = cr.emit(spirv::ImageFetchOp::new(img, coords, alloc::vec![], None, cr.ty(img), cr.ty(coords), alloc::vec![], Type::vector(&[4], &[], elem.clone())));
+        let texel = cr.emit(spirv::ImageFetchOp { image: img, coordinate: coords, image_ty: cr.ty(img), coordinate_ty: cr.ty(coords), result: Type::vector(&[4], &[], elem.clone()), ..Default::default() });
         let v = cr.emit(spirv::CompositeExtractOp::new(texel, Attribute::int_array_of(32, &[0]), cr.ty(texel), elem));
         cr.replace_values(op, &[v]);
         true
@@ -444,8 +445,8 @@ impl MemrefToSpirv {
         let last = *cr.rw.body[chain].operands().last().expect("indices");
         let offset = Self::bit_offset(cr, last, src_bits, dst_bits);
         let mask = Self::int_const(cr, &dst, (1i128 << src_bits) - 1);
-        let clear = cr.fold1::<spirv::ShiftLeftLogicalOp>(&[mask, offset], dst.clone());
-        let clear = cr.fold1::<spirv::NotOp>(&[clear], dst.clone());
+        let clear = cr.fold1(&[mask, offset], dst.clone(), crate::map_target!(spirv::ShiftLeftLogicalOp));
+        let clear = cr.fold1(&[clear], dst.clone(), crate::map_target!(spirv::NotOp));
         let v = Self::shift_value(cr, ops[0], offset, mask, &dst);
         let adjusted = Self::adjust_chain(cr, chain, src_bits, dst_bits);
         let Some(scope) = Self::atomic_scope(&s) else { return false };
@@ -479,10 +480,10 @@ impl MemrefToSpirv {
         }
         let mut v = ops[0];
         if ssc != "Generic" {
-            v = cr.emit(spirv::PtrCastToGenericOp::new(v, cr.ty(v), generic));
+            v = cr.emit(spirv::PtrCastToGenericOp { pointer: v, pointer_ty: cr.ty(v), result: generic, ..Default::default() });
         }
         if rsc != "Generic" {
-            v = cr.emit(spirv::GenericCastToPtrOp::new(v, cr.ty(v), result_ptr));
+            v = cr.emit(spirv::GenericCastToPtrOp { pointer: v, pointer_ty: cr.ty(v), result: result_ptr, ..Default::default() });
         }
         cr.replace_values(op, &[v]);
         true
@@ -515,7 +516,7 @@ impl MemrefToSpirv {
         match offset {
             None => cr.replace_values(op, &[src]),
             Some(off) => {
-                cr.replace_by(op, spirv::InBoundsPtrAccessChainOp::new(src, off, alloc::vec![], cr.ty(src), cr.ty(off), alloc::vec![], st));
+                cr.replace_by(op, spirv::InBoundsPtrAccessChainOp { base_ptr: src, element: off, base_ptr_ty: cr.ty(src), element_ty: cr.ty(off), result: st, ..Default::default() });
             }
         }
         true
@@ -536,7 +537,7 @@ impl MemrefToSpirv {
     fn extract_aligned_pointer<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: MemrefSpirvOptions, _: memref::ExtractAlignedPointerAsIndexOp<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let Some(ity) = cr.converted(&Type::Index) else { return false };
-        cr.replace_by(op, spirv::ConvertPtrToUOp::new(ops[0], cr.ty(ops[0]), ity));
+        cr.replace_by(op, spirv::ConvertPtrToUOp { pointer: ops[0], pointer_ty: cr.ty(ops[0]), result: ity, ..Default::default() });
         true
     }
 }
@@ -568,11 +569,11 @@ impl MemrefToSpirv {
             v = Self::bool_to_int(cr, v, dst.clone());
         } else {
             if vbits < dst_bits {
-                v = cr.emit(spirv::UConvertOp::new(v, cr.ty(v), Type::int(dst_bits)));
+                v = cr.emit(spirv::UConvertOp { operand: v, operand_ty: cr.ty(v), result: Type::int(dst_bits), ..Default::default() });
             }
-            v = cr.fold1::<spirv::BitwiseAndOp>(&[v, mask], dst.clone());
+            v = cr.fold1(&[v, mask], dst.clone(), crate::map_target!(spirv::BitwiseAndOp));
         }
-        cr.fold1::<spirv::ShiftLeftLogicalOp>(&[v, offset], dst.clone())
+        cr.fold1(&[v, offset], dst.clone(), crate::map_target!(spirv::ShiftLeftLogicalOp))
     }
 
     /// A `spirv.Load` through `ptr` of a `ty`, as `req` asks
@@ -595,8 +596,8 @@ impl MemrefToSpirv {
         let ty = cr.rw.body[index].ty.clone();
         let per = Self::int_const(cr, &ty, i128::from(dst / src));
         let bits = Self::int_const(cr, &ty, i128::from(src));
-        let m = cr.fold1::<spirv::UModOp>(&[index, per], ty.clone());
-        cr.fold1::<spirv::IMulOp>(&[m, bits], ty)
+        let m = cr.fold1(&[index, per], ty.clone(), crate::map_target!(spirv::UModOp));
+        cr.fold1(&[m, bits], ty, crate::map_target!(spirv::IMulOp))
     }
 
     fn adjust_chain<'a>(cr: &mut Cr<'_, 'a, '_>, chain: OpId, src: u32, dst: u32) -> ValueId {
@@ -605,10 +606,10 @@ impl MemrefToSpirv {
         let last = *indices.last().expect("indices");
         let ty = cr.rw.body[last].ty.clone();
         let per = Self::int_const(cr, &ty, i128::from(dst / src));
-        *indices.last_mut().expect("indices") = cr.fold1::<spirv::SDivOp>(&[last, per], ty);
+        *indices.last_mut().expect("indices") = cr.fold1(&[last, per], ty, crate::map_target!(spirv::SDivOp));
         let t = cr.rw.body[cr.rw.body[chain].results[0]].ty.clone();
         let mut all = vec![base];
         all.extend(indices);
-        { let o_: &[ValueId] = &all; cr.emit(spirv::AccessChainOp::new(o_[0], o_[1..].to_vec(), cr.ty(o_[0]), cr.rw.body.types(&o_[1..]), t)) }
+        { let o_: &[ValueId] = &all; cr.emit(spirv::AccessChainOp { base_ptr: o_[0], indices: o_[1..].to_vec(), base_ptr_ty: cr.ty(o_[0]), indices_ty: cr.rw.body.types(&o_[1..]), component_ptr: t, ..Default::default() }) }
     }
 }

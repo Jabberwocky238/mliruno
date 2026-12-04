@@ -1,6 +1,8 @@
 #[cfg(feature = "dialect.affine")]
 mod affine;
-#[cfg(all(feature = "dialect.arith", feature = "dialect.amdgpu", feature = "dialect.vector"))]
+#[cfg(all(feature = "dialect.cf", feature = "dialect.scf", feature = "dialect.func", feature = "dialect.arith"))]
+mod async_runtime;
+#[cfg(feature = "dialect.arith")]
 mod arith;
 #[cfg(feature = "dialect.bufferization")]
 mod bufferization;
@@ -24,13 +26,16 @@ mod shape;
 mod tensor;
 #[cfg(feature = "dialect.tosa")]
 mod tosa;
+mod pdl;
 mod transforms;
 #[cfg(feature = "dialect.vector")]
 mod vector;
 
 #[cfg(feature = "dialect.affine")]
 pub use affine::*;
-#[cfg(all(feature = "dialect.arith", feature = "dialect.amdgpu", feature = "dialect.vector"))]
+#[cfg(all(feature = "dialect.cf", feature = "dialect.scf", feature = "dialect.func", feature = "dialect.arith"))]
+pub use async_runtime::*;
+#[cfg(feature = "dialect.arith")]
 pub use arith::*;
 #[cfg(feature = "dialect.bufferization")]
 pub use bufferization::*;
@@ -54,6 +59,7 @@ pub use shape::*;
 pub use tensor::*;
 #[cfg(feature = "dialect.tosa")]
 pub use tosa::*;
+pub use pdl::*;
 pub use transforms::*;
 #[cfg(feature = "dialect.vector")]
 pub use vector::*;

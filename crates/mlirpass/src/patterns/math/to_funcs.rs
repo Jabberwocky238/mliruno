@@ -45,50 +45,50 @@ impl<'a> Fb<'_, 'a> {
 
     fn sub(&mut self, a: ValueId, b: ValueId) -> ValueId {
         let t = self.b[a].ty.clone();
-        if self.float(a) { self.put(arith::SubF::new(a, b, None, None, t)) } else { self.put(arith::SubI::new(a, b, None, t)) }
+        if self.float(a) { self.put(arith::SubF { lhs: a, rhs: b, result: t, ..Default::default() }) } else { self.put(arith::SubI { lhs: a, rhs: b, result: t, ..Default::default() }) }
     }
 
     fn mul(&mut self, a: ValueId, b: ValueId) -> ValueId {
         let t = self.b[a].ty.clone();
-        if self.float(a) { self.put(arith::MulF::new(a, b, None, None, t)) } else { self.put(arith::MulI::new(a, b, None, t)) }
+        if self.float(a) { self.put(arith::MulF { lhs: a, rhs: b, result: t, ..Default::default() }) } else { self.put(arith::MulI { lhs: a, rhs: b, result: t, ..Default::default() }) }
     }
 
     fn div(&mut self, a: ValueId, b: ValueId) -> ValueId {
         let t = self.b[a].ty.clone();
-        if self.float(a) { self.put(arith::DivF::new(a, b, None, None, t)) } else { self.put(arith::DivSI::new(a, b, false, t)) }
+        if self.float(a) { self.put(arith::DivF { lhs: a, rhs: b, result: t, ..Default::default() }) } else { self.put(arith::DivSI { lhs: a, rhs: b, result: t, ..Default::default() }) }
     }
 
     fn and(&mut self, a: ValueId, b: ValueId) -> ValueId {
         let t = self.b[a].ty.clone();
-        self.put(arith::AndI::new(a, b, t))
+        self.put(arith::AndI { lhs: a, rhs: b, result: t, ..Default::default() })
     }
 
     fn shr(&mut self, a: ValueId, b: ValueId) -> ValueId {
         let t = self.b[a].ty.clone();
-        self.put(arith::ShRUI::new(a, b, false, t))
+        self.put(arith::ShRUI { lhs: a, rhs: b, result: t, ..Default::default() })
     }
 
     fn select(&mut self, c: ValueId, a: ValueId, b: ValueId) -> ValueId {
         let (ct, ty) = (self.b[c].ty.clone(), self.b[a].ty.clone());
-        self.put(arith::Select::new(c, a, b, ct, ty))
+        self.put(arith::Select { condition: c, true_value: a, false_value: b, condition_ty: ct, result: ty, ..Default::default() })
     }
 
     fn constant(&mut self, value: Attribute<'a>, ty: &Type<'a>) -> ValueId {
-        self.put(arith::Constant::new(value, ty.clone()))
+        self.put(arith::Constant { value, result: ty.clone(), ..Default::default() })
     }
 
     fn int(&mut self, v: i128, ty: &Type<'a>) -> ValueId {
-        self.put(arith::Constant::new(Attribute::integer(v, ty.clone()), ty.clone()))
+        self.put(arith::Constant { value: Attribute::integer(v, ty.clone()), result: ty.clone(), ..Default::default() })
     }
 
     fn cmpi(&mut self, pred: i64, a: ValueId, b: ValueId) -> ValueId {
         let t = self.b[a].ty.clone();
-        self.put(arith::CmpI::new(arith::CmpIPredicate::try_from(pred).expect("a cmpi predicate"), a, b, t, Type::int(1)))
+        self.put(arith::CmpI { predicate: arith::CmpIPredicate::try_from(pred).expect("a cmpi predicate"), lhs: a, rhs: b, ty: t, result: Type::int(1), ..Default::default() })
     }
 
     fn yields(&mut self, vals: &[ValueId]) {
         let t = self.b.types(vals);
-        self.place(scf::YieldOp::new(vals.to_vec(), t));
+        self.place(scf::YieldOp { results: vals.to_vec(), results_ty: t, ..Default::default() });
     }
 
     fn block(&mut self, types: &[Type<'a>]) -> BlockId {
@@ -103,17 +103,17 @@ impl<'a> Fb<'_, 'a> {
 
     fn ret(&mut self, vals: &[ValueId]) {
         let t = self.b.types(vals);
-        self.place(func::Return::new(vals.to_vec(), t));
+        self.place(func::Return { operands: vals.to_vec(), types: t, ..Default::default() });
     }
 
     fn br(&mut self, dest: BlockId, args: &[ValueId]) {
         let t = self.b.types(args);
-        self.place(cf::Br::new(dest, args.to_vec(), t));
+        self.place(cf::Br { dest, dest_operands: args.to_vec(), dest_types: t, ..Default::default() });
     }
 
     fn cond_br(&mut self, c: ValueId, t: BlockId, ta: &[ValueId], f: BlockId, fa: &[ValueId]) {
         let (ct, tt, ft) = (self.b[c].ty.clone(), self.b.types(ta), self.b.types(fa));
-        self.place(cf::CondBr::new(c, None, t, ta.to_vec(), f, fa.to_vec(), ct, tt, ft));
+        self.place(cf::CondBr { condition: c, true_dest: t, true_dest_operands: ta.to_vec(), false_dest: f, false_dest_operands: fa.to_vec(), condition_ty: ct, true_types: tt, false_types: ft, ..Default::default() });
     }
 
     fn at_end(&mut self, block: BlockId, f: impl FnOnce(&mut Self)) {
@@ -138,7 +138,7 @@ impl MathToFuncs {
     fn function<'b, 'a>(b: &'b mut Body<'a>, module: OpId, name: &str, ty: FunctionType<'a>) -> Fb<'b, 'a> {
         let inputs = ty.inputs.clone();
         let body = b.new_region();
-        let f = b.emit(func::FuncOp::new(String::from(name), Type::Function(alloc::boxed::Box::new(ty)), Some(String::from("private")), None, None, false, body));
+        let f = b.emit(func::FuncOp { sym_name: String::from(name), function_type: Type::Function(alloc::boxed::Box::new(ty)), sym_visibility: Some(String::from("private")), body, ..Default::default() });
         b[f].set("llvm.linkage", Attribute::dialect("llvm.linkage", "<linkonce_odr>"));
         let top = b[b[module].regions()[0]].blocks[0];
         b.insert(f, top, None);
@@ -287,7 +287,7 @@ impl MathToFuncs {
         let zero = f.int(0, &t);
         let eq = f.cmpi(0, arg, zero);
         let [tr, er] = [0, 1].map(|_| f.b.new_region());
-        let i = f.place(scf_hand::If::new(eq, tr, er, Type::int(1), vec![t.clone()]));
+        let i = f.place(scf_hand::If { condition: eq, then_region: tr, else_region: er, condition_ty: Type::int(1), results: vec![t.clone()], ..Default::default() });
         let [tr, er] = [0, 1].map(|_| f.b.add_region(i));
         let tb = f.b.add_block(tr, &[]);
         let eb = f.b.add_block(er, &[]);
@@ -298,21 +298,21 @@ impl MathToFuncs {
         let bw_i = f.int(i128::from(w), &Type::Index);
         let n = f.int(0, &t);
         let lr = f.b.new_region();
-        let lp = f.place(scf_hand::For::new(one_i, bw_i, one_i, vec![arg, n], false, lr, Type::Index, vec![t.clone(), t.clone()]));
+        let lp = f.place(scf_hand::For { lower_bound: one_i, upper_bound: bw_i, step: one_i, init_args: vec![arg, n], region: lr, lower_bound_ty: Type::Index, results: vec![t.clone(), t.clone()], ..Default::default() });
         let lr = f.b.add_region(lp);
         let lb = f.b.add_block(lr, &[(Type::Index, None), (t.clone(), None), (t.clone(), None)]);
         f.at_end(lb, |f| {
             let (ai, ni) = (f.arg(lb, 1), f.arg(lb, 2));
             let neg = f.cmpi(2, ai, zero);
             let [tr, er] = [0, 1].map(|_| f.b.new_region());
-            let inner = f.place(scf_hand::If::new(neg, tr, er, Type::int(1), vec![t.clone(), t.clone()]));
+            let inner = f.place(scf_hand::If { condition: neg, then_region: tr, else_region: er, condition_ty: Type::int(1), results: vec![t.clone(), t.clone()], ..Default::default() });
             let [tr, er] = [0, 1].map(|_| f.b.add_region(inner));
             let tb = f.b.add_block(tr, &[]);
             let eb = f.b.add_block(er, &[]);
             f.at_end(tb, |f| f.yields(&[ai, ni]));
             f.at_end(eb, |f| {
-                let nn = f.put(arith::AddI::new(ni, one, None, t.clone()));
-                let an = f.put(arith::ShLI::new(ai, one, None, t.clone()));
+                let nn = f.put(arith::AddI { lhs: ni, rhs: one, result: t.clone(), ..Default::default() });
+                let an = f.put(arith::ShLI { lhs: ai, rhs: one, result: t.clone(), ..Default::default() });
                 f.yields(&[an, nn]);
             });
             let rs = f.b[inner].results.clone();
@@ -342,7 +342,7 @@ impl MathToFuncs {
     fn call(cr: &mut Cr<'_, '_, '_>, op: OpId, name: &str) -> bool {
         let Some((_, results)) = Self::callee(cr, op, name) else { return false };
         let ops = cr.rw.body[op].operands();
-        { let o_: &[ValueId] = &ops; cr.replace_by(op, func::Call::new(Attribute::SymbolRef(vec![String::from(name).into()]), o_[0..].to_vec(), None, None, false, cr.rw.body.types(&o_[0..]), (results).to_vec())) };
+        { let o_: &[ValueId] = &ops; cr.replace_by(op, func::Call { callee: Attribute::SymbolRef(vec![String::from(name).into()]), operands: o_[0..].to_vec(), arg_types: cr.rw.body.types(&o_[0..]), results: (results).to_vec(), ..Default::default() }) };
         true
     }
 
@@ -356,17 +356,17 @@ impl MathToFuncs {
 impl MathToFuncs {
     #[convert(math::IPowIOp)]
     fn scalarize_ipowi<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: math::IPowIOp<'a>) -> bool {
-        Self::scalarize(cr, op, &|_, o, et| Box::new(math::IPowIOp::new(o[0], o[1], et)))
+        Self::scalarize(cr, op, &|_, o, et| Box::new(math::IPowIOp { lhs: o[0], rhs: o[1], result: et, ..Default::default() }))
     }
 
     #[convert(math::FPowIOp)]
     fn scalarize_fpowi<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], p: math::FPowIOp<'a>) -> bool {
-        Self::scalarize(cr, op, &|b, o, et| Box::new(math::FPowIOp::new(o[0], o[1], p.fastmath.clone(), et, b[o[1]].ty.clone())))
+        Self::scalarize(cr, op, &|b, o, et| Box::new(math::FPowIOp { lhs: o[0], rhs: o[1], fastmath: p.fastmath.clone(), result: et, rhs_ty: b[o[1]].ty.clone(), ..Default::default() }))
     }
 
     #[convert(math::CountLeadingZerosOp)]
     fn scalarize_ctlz<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: math::CountLeadingZerosOp<'a>) -> bool {
-        Self::scalarize(cr, op, &|_, o, et| Box::new(math::CountLeadingZerosOp::new(o[0], et)))
+        Self::scalarize(cr, op, &|_, o, et| Box::new(math::CountLeadingZerosOp { operand: o[0], result: et, ..Default::default() }))
     }
 
     /// The vector op `op` made one element at a time by the scalar op `make` gives
@@ -382,7 +382,7 @@ impl MathToFuncs {
             Type::Float(k) => Const::splat(Scalar::Float(ApFloat::from_f64(*k, 0.0).expect("a float")), vt.clone()).into(),
             _ => Const::splat(Scalar::Int(mlirformat::ApInt::new(Self::width(&et), 0)), vt.clone()).into(),
         };
-        let mut result = cr.emit(arith::Constant::new(zero, vt.clone()));
+        let mut result = cr.emit(arith::Constant { value: zero, result: vt.clone(), ..Default::default() });
         let n: i64 = shape.iter().product();
         let inputs = cr.rw.body[op].operands();
         for lin in 0..n {
@@ -396,13 +396,13 @@ impl MathToFuncs {
                 .iter()
                 .map(|v| {
                     let ty = Self::elem(&cr.rw.body[*v].ty);
-                    cr.emit(vector::ExtractOp::new(*v, alloc::vec![], Attribute::dense_i64(&pos), cr.ty(*v), Type::Index, ty))
+                    cr.emit(vector::ExtractOp { source: *v, static_position: Attribute::dense_i64(&pos), source_ty: cr.ty(*v), dynamic_position_ty: Type::Index, result: ty, ..Default::default() })
                 })
                 .collect();
             let scalar = make(cr.rw.body, &ops, et.clone());
             let s = cr.rw.emit_box(scalar);
             let s = cr.rw.body[s].results[0];
-            result = cr.emit(vector::InsertOp::new(s, result, alloc::vec![], Attribute::dense_i64(&pos), cr.ty(s), Type::Index, vt.clone()));
+            result = cr.emit(vector::InsertOp { value_to_store: s, dest: result, static_position: Attribute::dense_i64(&pos), value_to_store_ty: cr.ty(s), dynamic_position_ty: Type::Index, result: vt.clone(), ..Default::default() });
         }
         cr.replace_values(op, &[result]);
         true

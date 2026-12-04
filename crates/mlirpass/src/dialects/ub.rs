@@ -12,6 +12,10 @@ impl Dialect for UbDialect {
         "ub"
     }
 
+    fn materialize<'a>(&self, value: &mlirformat::Attribute<'a>, ty: &mlirformat::Type<'a>) -> Option<alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>> {
+        value.is_poison().then(|| alloc::boxed::Box::new(mlirformat::ub::PoisonOp { value: Some(value.clone()), result: ty.clone(), ..Default::default() }) as alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>)
+    }
+
     fn inliner(&self) -> Option<&dyn DialectInliner> {
         Some(&InlineAll { calls: false, regions: false })
     }

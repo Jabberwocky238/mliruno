@@ -207,7 +207,8 @@ impl<'a> Body<'a> {
         self.dense_i64(op, "static_output_shape").into_iter().map(|s| if s == Dim::DYNAMIC { Ofr::V(*dynamic.next().expect("dynamic")) } else { Ofr::C(s) }).collect()
     }
 
-    pub fn fold_reshape(&mut self, op: OpId, inverse: &str, src_const: Option<&Attribute<'a>>) -> Fold<'a> {
+    /// Folds the `dialect` reshape `op` (an expand, `expand`, or a collapse) of a constant or of its inverse
+    pub fn fold_reshape(&mut self, op: OpId, dialect: Shapes, expand: bool, src_const: Option<&Attribute<'a>>) -> Fold<'a> {
         let (src, res) = (self[op].operands()[0], self[op].results[0]);
         if self[src].ty == self[res].ty {
             return Folded::Value(src).into();
@@ -216,7 +217,8 @@ impl<'a> Body<'a> {
         if let Some(c) = src_const.and_then(|a| Const::try_from(a).ok()).filter(|c| c.elements && static_res) {
             return Folded::Attr(Const { ty: self[res].ty.clone(), ..c }.into()).into();
         }
-        let Some(p) = self.def_named(src, inverse) else { return Fold::Failed };
+        let inverse = if expand { dialect.collapse_of(self, src) } else { dialect.expand_of(self, src) };
+        let Some(p) = inverse else { return Fold::Failed };
         let psrc = self[p].operands()[0];
         if self[psrc].ty != self[res].ty {
             return Fold::Failed;
@@ -242,7 +244,7 @@ impl<'a> Body<'a> {
 
 impl<'a> Rewriter<'_, 'a> {
     fn index_mul(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        self.put(arith::MulI::new(a, b, Some(Attribute::dialect("arith.overflow", "<nsw>")), Type::Index))
+        self.put(arith::MulI { lhs: a, rhs: b, overflow_flags: Some(Attribute::dialect("arith.overflow", "<nsw>")), result: Type::Index, ..Default::default() })
     }
 }
 
@@ -256,19 +258,19 @@ pub enum Shapes {
 type BoxedOp<'a> = alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>;
 
 impl Shapes {
-    fn collapse_name(self) -> &'static str {
-        use mlirformat::{memref, tensor, Op};
+    /// The key of the dialect's collapse_shape struct
+    fn collapse_key(self) -> core::any::TypeId {
         match self {
-            Shapes::Tensor => <tensor::CollapseShapeOp<'static> as Op<'static>>::spec().name,
-            Shapes::Memref => <memref::CollapseShapeOp<'static> as Op<'static>>::spec().name,
+            Shapes::Tensor => crate::op_key!(mlirformat::tensor::CollapseShapeOp),
+            Shapes::Memref => crate::op_key!(mlirformat::memref::CollapseShapeOp),
         }
     }
 
-    fn expand_name(self) -> &'static str {
-        use mlirformat::{memref, tensor, Op};
+    /// The key of the dialect's expand_shape struct
+    fn expand_key(self) -> core::any::TypeId {
         match self {
-            Shapes::Tensor => <tensor::ExpandShapeOp<'static> as Op<'static>>::spec().name,
-            Shapes::Memref => <memref::ExpandShapeOp<'static> as Op<'static>>::spec().name,
+            Shapes::Tensor => crate::op_key!(mlirformat::tensor::ExpandShapeOp),
+            Shapes::Memref => crate::op_key!(mlirformat::memref::ExpandShapeOp),
         }
     }
 
@@ -295,8 +297,8 @@ impl Shapes {
         use mlirformat::{memref, tensor};
         let st = b[src].ty.clone();
         match self {
-            Shapes::Tensor => Box::new(tensor::CollapseShapeOp::new(src, Reshape::attr(r), st, ty)),
-            Shapes::Memref => Box::new(memref::CollapseShapeOp::new(src, Reshape::attr(r), st, ty)),
+            Shapes::Tensor => Box::new(tensor::CollapseShapeOp { src, reassociation: Reshape::attr(r), src_ty: st, result: ty, ..Default::default() }),
+            Shapes::Memref => Box::new(memref::CollapseShapeOp { src, reassociation: Reshape::attr(r), src_ty: st, result: ty, ..Default::default() }),
         }
     }
 
@@ -318,8 +320,8 @@ impl Shapes {
         let st = b[src].ty.clone();
         let (r, statics) = (Reshape::attr(r), Attribute::dense_i64(&statics));
         match self {
-            Shapes::Tensor => Box::new(tensor::ExpandShapeOp::new(src, dynamic, r, statics, st, Type::Index, ty)),
-            Shapes::Memref => Box::new(memref::ExpandShapeOp::new(src, dynamic, r, statics, st, Type::Index, ty)),
+            Shapes::Tensor => Box::new(tensor::ExpandShapeOp { src, output_shape: dynamic, reassociation: r, static_output_shape: statics, src_ty: st, output_shape_ty: Type::Index, result: ty, ..Default::default() }),
+            Shapes::Memref => Box::new(memref::ExpandShapeOp { src, output_shape: dynamic, reassociation: r, static_output_shape: statics, src_ty: st, output_shape_ty: Type::Index, result: ty, ..Default::default() }),
         }
     }
 
@@ -328,8 +330,8 @@ impl Shapes {
         use mlirformat::{memref, tensor};
         let st = b[src].ty.clone();
         match self {
-            Shapes::Tensor => Box::new(tensor::CastOp::new(src, st, ty)),
-            Shapes::Memref => Box::new(memref::CastOp::new(src, st, ty)),
+            Shapes::Tensor => Box::new(tensor::CastOp { source: src, source_ty: st, dest: ty, ..Default::default() }),
+            Shapes::Memref => Box::new(memref::CastOp { source: src, source_ty: st, dest: ty, ..Default::default() }),
         }
     }
 }
@@ -345,8 +347,8 @@ impl Pattern for ComposeReassociative {
         self.name
     }
 
-    fn root(&self) -> Option<&str> {
-        Some(if self.expand { self.dialect.expand_name() } else { self.dialect.collapse_name() })
+    fn root(&self) -> Option<core::any::TypeId> {
+        Some(if self.expand { self.dialect.expand_key() } else { self.dialect.collapse_key() })
     }
 
     fn rewrite(&self, rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
@@ -376,8 +378,8 @@ impl Pattern for ComposeCollapseOfExpand {
         self.name
     }
 
-    fn root(&self) -> Option<&str> {
-        Some(self.dialect.collapse_name())
+    fn root(&self) -> Option<core::any::TypeId> {
+        Some(self.dialect.collapse_key())
     }
 
     fn rewrite(&self, rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
@@ -438,7 +440,7 @@ impl Pattern for ComposeCollapseOfExpand {
                     acc = rw.index_mul(acc, val(v));
                 }
                 if statics != 1 {
-                    let k = rw.emit(arith::Constant::new(Attribute::index(statics), Type::Index));
+                    let k = rw.emit(arith::Constant { value: Attribute::index(statics), result: Type::Index, ..Default::default() });
                     let k = rw.body[k].results[0];
                     acc = rw.index_mul(acc, k);
                 }
@@ -492,8 +494,8 @@ impl Pattern for ComposeExpandOfCollapse {
         self.name
     }
 
-    fn root(&self) -> Option<&str> {
-        Some(self.dialect.expand_name())
+    fn root(&self) -> Option<core::any::TypeId> {
+        Some(self.dialect.expand_key())
     }
 
     fn rewrite(&self, rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {

@@ -16,12 +16,12 @@ pub struct ShapeToStd;
 impl ShapeToStd {
     fn scf_yield(cr: &mut Cr<'_, '_, '_>, v: &[ValueId]) {
         let t = cr.rw.body.types(v);
-        cr.rw.emit(scf::YieldOp::new(v.to_vec(), t));
+        cr.rw.emit(scf::YieldOp { results: v.to_vec(), results_ty: t, ..Default::default() });
     }
 
     fn tensor_yield(cr: &mut Cr<'_, '_, '_>, v: ValueId) {
         let t = cr.ty(v);
-        cr.rw.emit(tensor::YieldOp::new(v, t));
+        cr.rw.emit(tensor::YieldOp { value: v, value_ty: t, ..Default::default() });
     }
 
     /// `op` (its regions new and empty) put at the insertion point, each region given a block of
@@ -49,7 +49,7 @@ impl ShapeToStd {
         let mut args = vec![Type::Index];
         args.extend(types.clone());
         let region = cr.rw.new_region();
-        let op = scf_hand::For::new(lb, ub, step, inits.to_vec(), false, region, Type::Index, types);
+        let op = scf_hand::For { lower_bound: lb, upper_bound: ub, step, init_args: inits.to_vec(), region, lower_bound_ty: Type::Index, results: types, ..Default::default() };
         Self::with_body(cr, alloc::boxed::Box::new(op), &[args], &mut |cr, _, a| {
             let y = body(cr, a[0], &a[1..]);
             Self::scf_yield(cr, &y);
@@ -58,7 +58,7 @@ impl ShapeToStd {
 
     fn scf_if<'a>(cr: &mut Cr<'_, 'a, '_>, cond: ValueId, types: &[Type<'a>], then: &mut dyn FnMut(&mut Cr<'_, 'a, '_>) -> Option<ValueId>, other: &mut dyn FnMut(&mut Cr<'_, 'a, '_>) -> Option<ValueId>) -> OpId {
         let (then_region, else_region) = (cr.rw.new_region(), cr.rw.new_region());
-        let op = scf_hand::If::new(cond, then_region, else_region, Type::I1, types.to_vec());
+        let op = scf_hand::If { condition: cond, then_region, else_region, condition_ty: Type::I1, results: types.to_vec(), ..Default::default() };
         Self::with_body(cr, alloc::boxed::Box::new(op), &[Vec::new(), Vec::new()], &mut |cr, k, _| {
             let v = if k == 0 { then(cr) } else { other(cr) };
             Self::scf_yield(cr, &v.into_iter().collect::<Vec<_>>());
@@ -78,24 +78,24 @@ impl ShapeToStd {
     }
 
     fn cidx(cr: &mut Cr<'_, '_, '_>, v: i64) -> ValueId {
-        cr.emit(arith::Constant::new(Attribute::index(v), Type::Index))
+        cr.emit(arith::Constant { value: Attribute::index(v), result: Type::Index, ..Default::default() })
     }
 
     fn cmpi(cr: &mut Cr<'_, '_, '_>, pred: i64, a: ValueId, b: ValueId) -> ValueId {
         let ty = cr.ty(a);
-        cr.emit(arith::CmpI::new(arith::CmpIPredicate::try_from(pred).expect("case"), a, b, ty, Type::int(1)))
+        cr.emit(arith::CmpI { predicate: arith::CmpIPredicate::try_from(pred).expect("case"), lhs: a, rhs: b, ty, result: Type::int(1), ..Default::default() })
     }
 
     fn boolean(cr: &mut Cr<'_, '_, '_>, v: bool) -> ValueId {
-        cr.emit(arith::Constant::new(Attribute::Bool(v), Type::int(1)))
+        cr.emit(arith::Constant { value: Attribute::Bool(v), result: Type::int(1), ..Default::default() })
     }
 
     fn extract(cr: &mut Cr<'_, '_, '_>, t: ValueId, i: ValueId) -> ValueId {
-        cr.emit(tensor::ExtractOp::new(t, alloc::vec![i], cr.ty(t), Type::Index, Type::Index))
+        cr.emit(tensor::ExtractOp { tensor: t, indices: alloc::vec![i], tensor_ty: cr.ty(t), indices_ty: Type::Index, result: Type::Index, ..Default::default() })
     }
 
     fn dim(cr: &mut Cr<'_, '_, '_>, t: ValueId, i: ValueId) -> ValueId {
-        cr.emit(tensor::DimOp::new(t, i, cr.ty(t), Type::Index, Type::Index))
+        cr.emit(tensor::DimOp { source: t, index: i, source_ty: cr.ty(t), index_ty: Type::Index, result: Type::Index, ..Default::default() })
     }
 
     fn extent_tensor<'a>() -> Type<'a> {
@@ -106,9 +106,9 @@ impl ShapeToStd {
         let ranks: Vec<ValueId> = shapes.iter().map(|s| Self::dim(cr, *s, zero)).collect();
         let mut max = ranks[0];
         for r in &ranks[1..] {
-            max = cr.emit(arith::MaxUI::new(*r, max, cr.ty(*r)));
+            max = cr.emit(arith::MaxUI { lhs: *r, rhs: max, result: cr.ty(*r), ..Default::default() });
         }
-        let diffs = ranks.iter().map(|r| cr.emit(arith::SubI::new(max, *r, None, cr.ty(max)))).collect();
+        let diffs = ranks.iter().map(|r| cr.emit(arith::SubI { lhs: max, rhs: *r, result: cr.ty(max), ..Default::default() })).collect();
         (max, diffs)
     }
 
@@ -119,10 +119,10 @@ impl ShapeToStd {
             let oob = Self::cmpi(cr, 6, d, *diff);
             let prev = dim;
             let op = Self::scf_if(cr, oob, &[Type::Index], &mut |_| Some(prev), &mut |cr| {
-                let ld = cr.emit(arith::SubI::new(d, *diff, None, cr.ty(d)));
+                let ld = cr.emit(arith::SubI { lhs: d, rhs: *diff, result: cr.ty(d), ..Default::default() });
                 let e = Self::extract(cr, *s, ld);
                 let is_one = Self::cmpi(cr, 0, e, one);
-                Some(cr.emit(arith::Select::new(is_one, prev, e, cr.ty(is_one), Type::Index)))
+                Some(cr.emit(arith::Select { condition: is_one, true_value: prev, false_value: e, condition_ty: cr.ty(is_one), result: Type::Index, ..Default::default() }))
             });
             dim = cr.rw.body[op].results[0];
         }
@@ -141,7 +141,7 @@ impl ShapeToStd {
         if Self::is(&rt, "shape.size") {
             return false;
         }
-        cr.replace_by(op, arith::AddI::new(o[0][0], o[1][0], None, rt));
+        cr.replace_by(op, arith::AddI { lhs: o[0][0], rhs: o[1][0], result: rt, ..Default::default() });
         true
     }
 
@@ -151,7 +151,7 @@ impl ShapeToStd {
         if Self::is(&rt, "shape.size") {
             return false;
         }
-        cr.replace_by(op, arith::MulI::new(o[0][0], o[1][0], None, rt));
+        cr.replace_by(op, arith::MulI { lhs: o[0][0], rhs: o[1][0], result: rt, ..Default::default() });
         true
     }
 
@@ -165,14 +165,14 @@ impl ShapeToStd {
         let zero = Self::cidx(cr, 0);
         let (max, diffs) = Self::ranks(cr, &shapes, zero);
         let region = cr.rw.new_region();
-        let generate = tensor::GenerateOp::new(alloc::vec![max], region, Type::Index, Self::extent_tensor());
+        let generate = tensor::GenerateOp { dynamic_extents: alloc::vec![max], body: region, dynamic_extents_ty: Type::Index, result: Self::extent_tensor(), ..Default::default() };
         let g = Self::with_body(cr, alloc::boxed::Box::new(generate), &[vec![Type::Index]], &mut |cr, _, a| {
             let d = Self::broadcasted_dim(cr, &shapes, &diffs, a[0]);
             Self::tensor_yield(cr, d);
         });
         let mut r = cr.rw.body[g].results[0];
         if rt != Self::extent_tensor() {
-            r = cr.emit(tensor::CastOp::new(r, cr.ty(r), rt));
+            r = cr.emit(tensor::CastOp { source: r, source_ty: cr.ty(r), dest: rt, ..Default::default() });
         }
         cr.replace_values(op, &[r]);
         true
@@ -188,15 +188,15 @@ impl ShapeToStd {
         let n = c.ty.element_count().unwrap_or(0);
         let ext: Vec<ValueId> = (0..n).map(|i| Self::cidx(cr, c.at(i).int().map_or(0, |x| x.unsigned() as i64))).collect();
         let t = Type::tensor(&[n as i64], Type::Index);
-        let fe = { let o_: &[ValueId] = &ext; cr.emit(tensor::FromElementsOp::new(o_[0..].to_vec(), cr.rw.body.types(&o_[0..]), t.clone())) };
-        cr.replace_by(op, tensor::CastOp::new(fe, cr.ty(fe), t));
+        let fe = { let o_: &[ValueId] = &ext; cr.emit(tensor::FromElementsOp { elements: o_[0..].to_vec(), elements_ty: cr.rw.body.types(&o_[0..]), result: t.clone(), ..Default::default() }) };
+        cr.replace_by(op, tensor::CastOp { source: fe, source_ty: cr.ty(fe), dest: t, ..Default::default() });
         true
     }
 
     #[convert(shape::ConstSizeOp)]
     fn const_size<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: shape::ConstSizeOp<'a>) -> bool {
         let Some(v) = cr.rw.body[op].get("value").and_then(|a| mlirformat::Const::try_from(&a).ok()).and_then(|c| c.at(0).int()) else { return false };
-        cr.replace_by(op, arith::Constant::new(Attribute::index(v.signed() as i64), Type::Index));
+        cr.replace_by(op, arith::Constant { value: Attribute::index(v.signed() as i64), result: Type::Index, ..Default::default() });
         true
     }
 
@@ -217,12 +217,12 @@ impl ShapeToStd {
                 let oob = Self::cmpi(cr, 6, iv, *diff);
                 let prev = ok;
                 let i = Self::scf_if(cr, oob, &[Type::int(1)], &mut |_| Some(prev), &mut |cr| {
-                    let od = cr.emit(arith::SubI::new(iv, *diff, None, cr.ty(iv)));
+                    let od = cr.emit(arith::SubI { lhs: iv, rhs: *diff, result: cr.ty(iv), ..Default::default() });
                     let e = Self::extract(cr, *s, od);
                     let eq1 = Self::cmpi(cr, 0, e, one);
                     let eqb = Self::cmpi(cr, 0, e, bd);
-                    let or = cr.emit(arith::OrI::new(eq1, eqb, cr.ty(eq1)));
-                    Some(cr.emit(arith::AndI::new(prev, or, cr.ty(prev))))
+                    let or = cr.emit(arith::OrI { lhs: eq1, rhs: eqb, result: cr.ty(eq1), ..Default::default() });
+                    Some(cr.emit(arith::AndI { lhs: prev, rhs: or, result: cr.ty(prev), ..Default::default() }))
                 });
                 ok = cr.rw.body[i].results[0];
             }
@@ -242,8 +242,8 @@ impl ShapeToStd {
             Type::Shaped(_) => Self::extent_tensor(),
             _ => Type::Extended(alloc::boxed::Box::new(mlirformat::Extended { name: "shape.shape".into(), body: None, params: Vec::new() })),
         };
-        let s = cr.emit(shape::ShapeOfOp::new(v, cr.ty(v), st));
-        cr.replace_by(op, shape::GetExtentOp::new(s, i, cr.ty(s), cr.ty(i), rt));
+        let s = cr.emit(shape::ShapeOfOp { arg: v, arg_ty: cr.ty(v), result: st, ..Default::default() });
+        cr.replace_by(op, shape::GetExtentOp { shape: s, dim: i, shape_ty: cr.ty(s), dim_ty: cr.ty(i), extent: rt, ..Default::default() });
         true
     }
 
@@ -256,11 +256,11 @@ impl ShapeToStd {
         if let Some(s) = b.def_of::<shape::ShapeOfOp>(b[op].operands()[0]) {
             let arg = b[s].operands()[0];
             if matches!(b[arg].ty, Type::Shaped(_)) {
-                cr.replace_by(op, tensor::DimOp::new(arg, o[1][0], cr.ty(arg), Type::Index, Type::Index));
+                cr.replace_by(op, tensor::DimOp { source: arg, index: o[1][0], source_ty: cr.ty(arg), index_ty: Type::Index, result: Type::Index, ..Default::default() });
                 return true;
             }
         }
-        cr.replace_by(op, tensor::ExtractOp::new(o[0][0], alloc::vec![o[1][0]], cr.ty(o[0][0]), Type::Index, Type::Index));
+        cr.replace_by(op, tensor::ExtractOp { tensor: o[0][0], indices: alloc::vec![o[1][0]], tensor_ty: cr.ty(o[0][0]), indices_ty: Type::Index, result: Type::Index, ..Default::default() });
         true
     }
 
@@ -270,7 +270,7 @@ impl ShapeToStd {
             return false;
         }
         let z = Self::cidx(cr, 0);
-        cr.replace_by(op, tensor::DimOp::new(o[0][0], z, cr.ty(o[0][0]), Type::Index, Type::Index));
+        cr.replace_by(op, tensor::DimOp { source: o[0][0], index: z, source_ty: cr.ty(o[0][0]), index_ty: Type::Index, result: Type::Index, ..Default::default() });
         true
     }
 
@@ -312,7 +312,7 @@ impl ShapeToStd {
             return false;
         }
         if o.len() <= 1 {
-            cr.replace_by(op, arith::Constant::new(Attribute::Bool(true), Type::int(1)));
+            cr.replace_by(op, arith::Constant { value: Attribute::Bool(true), result: Type::int(1), ..Default::default() });
             return true;
         }
         let zero = Self::cidx(cr, 0);
@@ -333,7 +333,7 @@ impl ShapeToStd {
                         let le = Self::extract(cr, first, iv);
                         let re = Self::extract(cr, shape, iv);
                         let e = Self::cmpi(cr, 0, le, re);
-                        vec![cr.emit(arith::AndI::new(a[0], e, cr.ty(a[0])))]
+                        vec![cr.emit(arith::AndI { lhs: a[0], rhs: e, result: cr.ty(a[0]), ..Default::default() })]
                     });
                     Some(cr.rw.body[l].results[0])
                 },
@@ -342,7 +342,7 @@ impl ShapeToStd {
             let sv = cr.rw.body[same].results[0];
             result = Some(match result {
                 None => sv,
-                Some(r) => cr.emit(arith::AndI::new(r, sv, cr.ty(r))),
+                Some(r) => cr.emit(arith::AndI { lhs: r, rhs: sv, result: cr.ty(r), ..Default::default() }),
             });
         }
         cr.replace_values(op, &[result.expect("two shapes")]);
@@ -370,13 +370,13 @@ impl ShapeToStd {
                     }
                 })
                 .collect();
-            let fe = { let o_: &[ValueId] = &ext; cr.emit(tensor::FromElementsOp::new(o_[0..].to_vec(), cr.rw.body.types(&o_[0..]), Type::tensor(&[dims.len() as i64], Type::Index))) };
-            cr.replace_by(op, tensor::CastOp::new(fe, cr.ty(fe), rt));
+            let fe = { let o_: &[ValueId] = &ext; cr.emit(tensor::FromElementsOp { elements: o_[0..].to_vec(), elements_ty: cr.rw.body.types(&o_[0..]), result: Type::tensor(&[dims.len() as i64], Type::Index), ..Default::default() }) };
+            cr.replace_by(op, tensor::CastOp { source: fe, source_ty: cr.ty(fe), dest: rt, ..Default::default() });
             return true;
         }
-        let rank = cr.emit(tensor::RankOp::new(t, cr.ty(t), Type::Index));
+        let rank = cr.emit(tensor::RankOp { tensor: t, tensor_ty: cr.ty(t), result: Type::Index, ..Default::default() });
         let region = cr.rw.new_region();
-        let generate = tensor::GenerateOp::new(alloc::vec![rank], region, Type::Index, Self::extent_tensor());
+        let generate = tensor::GenerateOp { dynamic_extents: alloc::vec![rank], body: region, dynamic_extents_ty: Type::Index, result: Self::extent_tensor(), ..Default::default() };
         let g = Self::with_body(cr, alloc::boxed::Box::new(generate), &[vec![Type::Index]], &mut |cr, _, a| {
             let d = Self::dim(cr, t, a[0]);
             Self::tensor_yield(cr, d);
@@ -396,17 +396,17 @@ impl ShapeToStd {
         let (operand, index) = (o[0][0], o[1][0]);
         let zero = Self::cidx(cr, 0);
         let rank = Self::dim(cr, operand, zero);
-        let add = cr.emit(arith::AddI::new(index, rank, None, cr.ty(index)));
+        let add = cr.emit(arith::AddI { lhs: index, rhs: rank, result: cr.ty(index), ..Default::default() });
         let neg = Self::cmpi(cr, 2, index, zero);
-        let idx = cr.emit(arith::Select::new(neg, add, index, cr.ty(neg), Type::Index));
+        let idx = cr.emit(arith::Select { condition: neg, true_value: add, false_value: index, condition_ty: cr.ty(neg), result: Type::Index, ..Default::default() });
         let one = Self::cidx(cr, 1);
         let slice = |cr: &mut Cr<'_, '_, '_>, off: ValueId, size: ValueId| {
             let dynamic = || Attribute::dense_i64(&[Dim::DYNAMIC]);
             let ot = cr.ty(operand);
-            cr.emit(tensor::ExtractSliceOp::new(operand, alloc::vec![off], alloc::vec![size], alloc::vec![one], dynamic(), dynamic(), dynamic(), ot, Type::Index, Type::Index, Type::Index, Self::extent_tensor()))
+            cr.emit(tensor::ExtractSliceOp { source: operand, offsets: alloc::vec![off], sizes: alloc::vec![size], strides: alloc::vec![one], static_offsets: dynamic(), static_sizes: dynamic(), static_strides: dynamic(), source_ty: ot, offsets_ty: Type::Index, sizes_ty: Type::Index, strides_ty: Type::Index, result: Self::extent_tensor(), ..Default::default() })
         };
         let head = slice(cr, zero, idx);
-        let ts = cr.emit(arith::SubI::new(rank, idx, None, cr.ty(rank)));
+        let ts = cr.emit(arith::SubI { lhs: rank, rhs: idx, result: cr.ty(rank), ..Default::default() });
         let tail = slice(cr, idx, ts);
         cr.replace_values(op, &[head, tail]);
         true
@@ -419,28 +419,28 @@ impl ShapeToStd {
             return false;
         }
         let rt = Self::result_ty(cr, op);
-        cr.replace_by(op, tensor::CastOp::new(o[0][0], cr.ty(o[0][0]), rt));
+        cr.replace_by(op, tensor::CastOp { source: o[0][0], source_ty: cr.ty(o[0][0]), dest: rt, ..Default::default() });
         true
     }
 
     #[convert(shape::CstrBroadcastableOp)]
     fn cstr_broadcastable<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], c: shape::CstrBroadcastableOp<'a>) -> bool {
         let t = cr.rw.body.types(&c.shapes);
-        let check = cr.emit(shape::IsBroadcastableOp::new(c.shapes, t, Type::int(1)));
+        let check = cr.emit(shape::IsBroadcastableOp { shapes: c.shapes, shapes_ty: t, result: Type::int(1), ..Default::default() });
         Self::require(cr, op, check, "required broadcastable shapes")
     }
 
     #[convert(shape::CstrEqOp)]
     fn cstr_eq<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], c: shape::CstrEqOp<'a>) -> bool {
         let t = cr.rw.body.types(&c.shapes);
-        let check = cr.emit(shape::ShapeEqOp::new(c.shapes, t, Type::int(1)));
+        let check = cr.emit(shape::ShapeEqOp { shapes: c.shapes, shapes_ty: t, result: Type::int(1), ..Default::default() });
         Self::require(cr, op, check, "required equal shapes")
     }
 
     /// The constraint `op` replaced by a `shape.cstr_require` of `check`
     fn require<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, check: ValueId, msg: &'a str) -> bool {
         let wt = Self::result_ty(cr, op);
-        cr.replace_by(op, shape::CstrRequireOp::new(check, Attribute::Str { lit: msg.into(), ty: None }, Type::I1, wt));
+        cr.replace_by(op, shape::CstrRequireOp { pred: check, msg: Attribute::Str { lit: msg.into(), ty: None }, pred_ty: Type::I1, result: wt, ..Default::default() });
         true
     }
 }

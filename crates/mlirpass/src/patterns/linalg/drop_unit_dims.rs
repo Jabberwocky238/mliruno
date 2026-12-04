@@ -79,11 +79,11 @@ struct Ix<'w, 'r, 'a> {
 
 impl Ix<'_, '_, '_> {
     fn cst(&mut self, v: i64) -> ValueId {
-        self.rw.emit_or_fold(arith::Constant::new(Attribute::index(v), Type::Index))[0]
+        self.rw.emit_or_fold(arith::Constant { value: Attribute::index(v), result: Type::Index, ..Default::default() })[0]
     }
 
     fn div(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        self.rw.emit_or_fold(arith::DivSI::new(a, b, false, Type::Index))[0]
+        self.rw.emit_or_fold(arith::DivSI { lhs: a, rhs: b, result: Type::Index, ..Default::default() })[0]
     }
 }
 
@@ -206,16 +206,16 @@ impl Unit {
             let k = Ix { rw }.cst(i as i64);
             let source_ty = rw.body[v].ty.clone();
             let r = if is_memref {
-                rw.emit_or_fold(memref::DimOp::new(v, k, source_ty, Type::Index, Type::Index))[0]
+                rw.emit_or_fold(memref::DimOp { source: v, index: k, source_ty, index_ty: Type::Index, result: Type::Index, ..Default::default() })[0]
             } else {
-                rw.emit_or_fold(tensor::DimOp::new(v, k, source_ty, Type::Index, Type::Index))[0]
+                rw.emit_or_fold(tensor::DimOp { source: v, index: k, source_ty, index_ty: Type::Index, result: Type::Index, ..Default::default() })[0]
             };
             rw.body.ofr_int(Ofr::V(r)).map_or(Ofr::V(r), Ofr::C)
         }).collect()
     }
 
     fn empty<'a>(rw: &mut Rewriter<'_, 'a>, dynamic: &[ValueId], ty: Type<'a>) -> ValueId {
-        let o = rw.emit(tensor::EmptyOp::new(dynamic.iter().map(|v| (*v).into()).collect(), Type::Index, ty));
+        let o = rw.emit(tensor::EmptyOp { dynamic_sizes: dynamic.iter().map(|v| (*v).into()).collect(), dynamic_sizes_ty: Type::Index, result: ty, ..Default::default() });
         rw.body[o].results[0]
     }
 
@@ -228,11 +228,11 @@ impl Unit {
             (ShapedKind::MemRef, Strategy::ExtractInsertSlice) => return Some(Self::rank_reduce(rw, v, target)),
             (ShapedKind::MemRef, Strategy::ReassociativeReshape) => {
                 let result = Type::Shaped(alloc::boxed::Box::new(Shaped { kind: ShapedKind::MemRef, shape: Some(target.iter().map(|d| Dim::from(*d)).collect()), elem: sh.elem.clone(), extras: sh.extras.iter().filter(|a| !a.is_layout()).cloned().collect() }));
-                rw.emit(memref::CollapseShapeOp::new(v.into(), reassociation, src_ty, result))
+                rw.emit(memref::CollapseShapeOp { src: v.into(), reassociation, src_ty, result, ..Default::default() })
             }
             (ShapedKind::Tensor, _) if sh.extras.iter().any(|a| !a.is_layout()) => return None,
             (ShapedKind::Tensor, Strategy::ExtractInsertSlice) => return Some(Self::rank_reduce(rw, v, target)),
-            (ShapedKind::Tensor, Strategy::ReassociativeReshape) => rw.emit(tensor::CollapseShapeOp::new(v.into(), reassociation, src_ty, Type::tensor(target, (*sh.elem).clone()))),
+            (ShapedKind::Tensor, Strategy::ReassociativeReshape) => rw.emit(tensor::CollapseShapeOp { src: v.into(), reassociation, src_ty, result: Type::tensor(target, (*sh.elem).clone()), ..Default::default() }),
             _ => return None,
         };
         Some(rw.body[o].results[0])
@@ -350,7 +350,7 @@ impl Unit {
         let region = rw.new_region();
         let (ins, outs) = news.split_at(ninputs);
         let (it, ot) = (rw.body.types(ins), rw.body.types(outs));
-        let d = linalg_hand::Generic::new(ins.to_vec(), outs.to_vec(), Attribute::Array(new_maps.iter().map(Attribute::from).collect()), Attribute::Array(iters), None, None, region, it, ot, rts);
+        let d = linalg_hand::Generic { inputs: ins.to_vec(), outputs: outs.to_vec(), indexing_maps: Attribute::Array(new_maps.iter().map(Attribute::from).collect()), iterator_types: Attribute::Array(iters), region, inputs_ty: it, outputs_ty: ot, result_tensors: rts, ..Default::default() };
         let old_region = rw.body[op].regions()[0];
         let g = rw.emit_with(alloc::boxed::Box::new(d), |b, o| {
             let r = b.add_region(o);
@@ -384,13 +384,13 @@ impl Unit {
             rw.set_before(o);
             rw.loc = rw.body[o].loc();
             let n = if unit.contains(&dim) {
-                rw.emit(arith::Constant::new(Attribute::index(0), Type::Index))
+                rw.emit(arith::Constant { value: Attribute::index(0), result: Type::Index, ..Default::default() })
             } else {
                 let dropped = unit.iter().filter(|u| **u < dim).count();
                 if dropped == 0 {
                     continue;
                 }
-                rw.emit(linalg::IndexOp::new(Attribute::i64((dim - dropped) as i64), Type::Index))
+                rw.emit(linalg::IndexOp { dim: Attribute::i64((dim - dropped) as i64), result: Type::Index, ..Default::default() })
             };
             let v = rw.body[n].results[0];
             rw.replace_op(o, &[v]);
@@ -457,12 +457,12 @@ impl Unit {
         let (dl, dh): (Vec<ValueId>, Vec<ValueId>) = (nl.iter().filter_map(Self::value).collect(), nh.iter().filter_map(Self::value).collect());
         let region = rw.new_region();
         let ct = rw.body[c].ty.clone();
-        let d = tensor::PadOp::new(c, dl, dh, Attribute::dense_i64(&Self::statics(&nl)), Attribute::dense_i64(&Self::statics(&nh)), nofold, region, ct, Type::Index, Type::Index, Type::tensor(&nr, elem.clone()));
+        let d = tensor::PadOp { source: c, low: dl, high: dh, static_low: Attribute::dense_i64(&Self::statics(&nl)), static_high: Attribute::dense_i64(&Self::statics(&nh)), nofold, region, source_ty: ct, low_ty: Type::Index, high_ty: Type::Index, result: Type::tensor(&nr, elem.clone()), ..Default::default() };
         let rank = ns.len();
         let np = rw.emit_with(alloc::boxed::Box::new(d), |b, o| {
             let r = b.add_region(o);
             let blk = b.add_block(r, &vec![(Type::Index, None); rank]);
-            let y = b.emit(tensor::YieldOp::new(value, b[value].ty.clone()));
+            let y = b.emit(tensor::YieldOp { value, value_ty: b[value].ty.clone(), ..Default::default() });
             b.insert(y, blk, None);
         });
         let npv = rw.body[np].results[0];
@@ -528,7 +528,7 @@ impl Unit {
         let kept: Vec<_> = rw.body[op].attributes().into_iter().filter(|a| !matches!(&*a.name, "indexing_maps" | "iterator_types" | "operandSegmentSizes")).collect();
         let region = rw.new_region();
         let (it, ot) = (rw.body.types(&ins), rw.body.types(&outs));
-        let d = linalg_hand::Generic::new(ins.clone(), outs.clone(), Attribute::Array(new_maps.iter().map(Attribute::from).collect()), Attribute::Array(iters), None, None, region, it, ot, rts);
+        let d = linalg_hand::Generic { inputs: ins.clone(), outputs: outs.clone(), indexing_maps: Attribute::Array(new_maps.iter().map(Attribute::from).collect()), iterator_types: Attribute::Array(iters), region, inputs_ty: it, outputs_ty: ot, result_tensors: rts, ..Default::default() };
         let body_ops = rw.body.block_ops(blk);
         let loc = rw.body[op].loc();
         let g = rw.emit_with(alloc::boxed::Box::new(d), |b, o| {
@@ -612,7 +612,7 @@ impl Unit {
             _ => rw.set_before(op),
         }
         let collapsed: Vec<i64> = re.iter().map(|g| g.iter().map(|d| shape[*d as usize]).try_fold(1i64, |p, d| (d != Dim::DYNAMIC).then_some(p * d)).unwrap_or(Dim::DYNAMIC)).collect();
-        let c = rw.emit(tensor::CollapseShapeOp::new(src.into(), Reshape::attr(&re), st.clone(), Type::tensor(&collapsed, st.element_type().clone())));
+        let c = rw.emit(tensor::CollapseShapeOp { src: src.into(), reassociation: Reshape::attr(&re), src_ty: st.clone(), result: Type::tensor(&collapsed, st.element_type().clone()), ..Default::default() });
         let cv = rw.body[c].results[0];
         let lists = rw.body.slice_lists(op);
         rw.set_before(op);
@@ -634,7 +634,7 @@ impl Unit {
         let dynamic: Vec<ValueId> = sizes.iter().filter_map(Self::value).collect();
         let ty = Type::tensor(&Self::statics(sizes), rt.element_type().clone());
         let e = Self::empty(rw, &dynamic, ty.clone());
-        let r = if ty == rt { e } else { let c = rw.emit(tensor::CastOp::new(e, rw.body[e].ty.clone(), rt)); rw.body[c].results[0] };
+        let r = if ty == rt { e } else { let c = rw.emit(tensor::CastOp { source: e, source_ty: rw.body[e].ty.clone(), dest: rt, ..Default::default() }); rw.body[c].results[0] };
         rw.replace_op(op, &[r]);
         true
     }

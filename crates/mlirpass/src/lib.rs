@@ -32,9 +32,14 @@ mod passes;
 mod patterns;
 mod region;
 mod rewrite;
+mod subsets;
 mod symbols;
+mod transform;
 mod typed;
 mod view_like;
+mod memory_space_casts;
+mod casts;
+mod int_range;
 
 #[cfg(feature = "dialect.bufferization")]
 pub use bufferize::*;
@@ -52,7 +57,12 @@ pub use ir::*;
 pub use layout::*;
 pub use pass::*;
 pub use plugin::{Plugin, Registry};
+// what a plugin's dialect builds its call and branch interfaces with
+pub use calls::symbol_callee;
+pub use int_range::{IntRanges, Ranges};
+pub use control_flow::{case_successor, group_successor, predecessors_of, region_terminators, successor_block_argument};
 pub use passes::*;
+pub use transform::{BuildFn, PopulateFn, TransformDialect, TransformLowerings};
 pub use patterns::*;
 pub use region::*;
 pub use rewrite::*;

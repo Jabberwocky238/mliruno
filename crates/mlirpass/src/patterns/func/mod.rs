@@ -1,4 +1,4 @@
-mod canonicalize;
+pub(crate) mod canonicalize;
 
 pub use canonicalize::FuncCanon;
 

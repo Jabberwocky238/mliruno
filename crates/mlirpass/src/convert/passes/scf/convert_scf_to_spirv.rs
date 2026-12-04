@@ -13,6 +13,6 @@ pub fn convert_scf_to_spirv<'a>(body: &mut crate::Body<'a>, op: crate::OpId) -> 
     MemrefToSpirv::populate(&mut patterns, i, MemrefSpirvOptions { index64: false, kernel: env.allows_cap("Kernel"), bool_bits: 8 });
     IndexToSpirv::populate(&mut patterns, i);
     let mut target = env.conversion_target();
-    target.legal_op("builtin.unrealized_conversion_cast");
+    target.legal_op(crate::op_key!(mlirformat::builtin::UnrealizedConversionCast));
     crate::Converter::new(&target, &patterns, crate::ConversionConfig::default()).apply(body, &[op], crate::Mode::Partial)
 }

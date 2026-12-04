@@ -105,7 +105,7 @@ impl GpuToSpirv {
         let Some(vector) = cr.builtin_value(op, builtin, ty.clone()) else { return false };
         let mut v = cr.emit(spirv::CompositeExtractOp::new(vector, Attribute::int_array_of(32, &[d]), cr.ty(vector), ty.clone()));
         if o.shader && ty != o.index() {
-            v = cr.emit(spirv::UConvertOp::new(v, cr.ty(v), o.index()));
+            v = cr.emit(spirv::UConvertOp { operand: v, operand_ty: cr.ty(v), result: o.index(), ..Default::default() });
         }
         cr.replace_values(op, &[v]);
         true
@@ -130,7 +130,7 @@ impl GpuToSpirv {
     fn single_dim<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, o: GpuSpirvOptions, builtin: &str) -> bool {
         let Some(mut v) = cr.builtin_value(op, builtin, Type::int(32)) else { return false };
         if o.index() != Type::int(32) {
-            v = cr.emit(spirv::UConvertOp::new(v, cr.ty(v), o.index()));
+            v = cr.emit(spirv::UConvertOp { operand: v, operand_ty: cr.ty(v), result: o.index(), ..Default::default() });
         }
         cr.replace_values(op, &[v]);
         true
@@ -143,11 +143,11 @@ impl GpuToSpirv {
     }
 
     fn cmpi<'a>(cr: &mut Cr<'_, 'a, '_>, p: i128, l: ValueId, r: ValueId) -> ValueId {
-        cr.emit(arith::CmpI::new(arith::CmpIPredicate::try_from((p) as i64).expect("case"), l, r, cr.ty(l), Type::I1))
+        cr.emit(arith::CmpI { predicate: arith::CmpIPredicate::try_from((p) as i64).expect("case"), lhs: l, rhs: r, ty: cr.ty(l), result: Type::I1, ..Default::default() })
     }
 
     fn lane_id<'a>(cr: &mut Cr<'_, 'a, '_>, width: i128) -> ValueId {
-        cr.emit(gpu::LaneIdOp::new(Some(Attribute::integer(width, Type::Index)), Type::Index))
+        cr.emit(gpu::LaneIdOp { upper_bound: Some(Attribute::integer(width, Type::Index)), result: Type::Index, ..Default::default() })
     }
 
     #[convert(gpu::ShuffleOp)]
@@ -160,22 +160,22 @@ impl GpuToSpirv {
         let ty = cr.rw.body[value].ty.clone();
         let (scope, ot) = (Cr::spirv_enum("scope", "Subgroup"), cr.ty(offset));
         let r = match &*mode {
-            "xor" => cr.emit(spirv::GroupNonUniformShuffleXorOp::new(value, offset, scope, ot, ty)),
-            "idx" => cr.emit(spirv::GroupNonUniformShuffleOp::new(value, offset, scope, ot, ty)),
-            "down" => cr.emit(spirv::GroupNonUniformShuffleDownOp::new(value, offset, scope, ot, ty)),
-            "up" => cr.emit(spirv::GroupNonUniformShuffleUpOp::new(value, offset, scope, ot, ty)),
+            "xor" => cr.emit(spirv::GroupNonUniformShuffleXorOp { value, mask: offset, execution_scope: scope, mask_ty: ot, result: ty, ..Default::default() }),
+            "idx" => cr.emit(spirv::GroupNonUniformShuffleOp { value, id: offset, execution_scope: scope, id_ty: ot, result: ty, ..Default::default() }),
+            "down" => cr.emit(spirv::GroupNonUniformShuffleDownOp { value, delta: offset, execution_scope: scope, delta_ty: ot, result: ty, ..Default::default() }),
+            "up" => cr.emit(spirv::GroupNonUniformShuffleUpOp { value, delta: offset, execution_scope: scope, delta_ty: ot, result: ty, ..Default::default() }),
             _ => return false,
         };
         let valid = match &*mode {
             "down" => {
                 let lane = Self::lane_id(cr, width);
-                let sum = cr.emit(arith::AddI::new(lane, offset, None, Type::Index));
+                let sum = cr.emit(arith::AddI { lhs: lane, rhs: offset, result: Type::Index, ..Default::default() });
                 Self::cmpi(cr, 6, sum, ops[2])
             }
             "up" => {
                 let lane = Self::lane_id(cr, width);
-                let diff = cr.emit(arith::SubI::new(lane, offset, None, Type::Index));
-                let zero = cr.emit(arith::Constant::new(Attribute::i32(0), Type::int(32)));
+                let diff = cr.emit(arith::SubI { lhs: lane, rhs: offset, result: Type::Index, ..Default::default() });
+                let zero = cr.emit(arith::Constant { value: Attribute::i32(0), result: Type::int(32), ..Default::default() });
                 Self::cmpi(cr, 5, diff, zero)
             }
             _ => cr.spirv_int_like(&Type::I1, 1),
@@ -194,10 +194,10 @@ impl GpuToSpirv {
             return false;
         }
         let i32t = Type::int(32);
-        let off = cr.emit(arith::Constant::new(offset, i32t.clone()));
-        let wv = cr.emit(arith::Constant::new(width_a, i32t));
+        let off = cr.emit(arith::Constant { value: offset, result: i32t.clone(), ..Default::default() });
+        let wv = cr.emit(arith::Constant { value: width_a, result: i32t, ..Default::default() });
         let ty = cr.rw.body[ops[0]].ty.clone();
-        let r = cr.emit(spirv::GroupNonUniformRotateKHROp::new(ops[0], off, alloc::vec![wv], Cr::spirv_enum("scope", "Subgroup"), cr.ty(off), alloc::vec![cr.ty(wv)], ty));
+        let r = cr.emit(spirv::GroupNonUniformRotateKHROp { value: ops[0], delta: off, cluster_size: alloc::vec![wv], execution_scope: Cr::spirv_enum("scope", "Subgroup"), delta_ty: cr.ty(off), cluster_size_ty: alloc::vec![cr.ty(wv)], result: ty, ..Default::default() });
         let valid = if width == i128::from(o.subgroup_size) {
             cr.spirv_int_like(&Type::I1, 1)
         } else {
@@ -309,11 +309,11 @@ impl GpuToSpirv {
         let g = cr.rw.emit(spirv::GlobalVariableOp::new(Attribute::Type(ptr.clone()), Attribute::str(&var), Some(Attribute::SymbolRef(vec![scc.into()])), None, None, None, None, None));
         cr.rw.body[g].set("Constant", Attribute::Unit);
         cr.rw.ip = saved;
-        let addr = cr.emit(spirv::AddressOfOp::new(Attribute::SymbolRef(vec![var.into()]), ptr));
-        let fmt = cr.emit(spirv::BitcastOp::new(addr, cr.ty(addr), mlirformat::spirv_types::SpirvType::ptr(i8t, "UniformConstant")));
+        let addr = cr.emit(spirv::AddressOfOp { variable: Attribute::SymbolRef(vec![var.into()]), pointer: ptr, ..Default::default() });
+        let fmt = cr.emit(spirv::BitcastOp { operand: addr, operand_ty: cr.ty(addr), result: mlirformat::spirv_types::SpirvType::ptr(i8t, "UniformConstant"), ..Default::default() });
         let mut ops = vec![fmt];
         ops.extend(args);
-        { let o_: &[ValueId] = &ops; cr.emit(spirv::CLPrintfOp::new(o_[0], o_[1..].to_vec(), cr.ty(o_[0]), cr.rw.body.types(&o_[1..]), Type::int(32))) };
+        { let o_: &[ValueId] = &ops; cr.emit(spirv::CLPrintfOp { format: o_[0], arguments: o_[1..].to_vec(), format_ty: cr.ty(o_[0]), arguments_ty: cr.rw.body.types(&o_[1..]), result: Type::int(32), ..Default::default() }) };
         cr.erase(op);
         true
     }
@@ -329,10 +329,10 @@ impl GpuToSpirv {
         let semantics = Cr::spirv_enum("memory_semantics", "AcquireRelease|WorkgroupMemory");
         match operands.first().and_then(|g| g.first()) {
             Some(named) => {
-                cr.replace_by(op, spirv::MemoryNamedBarrierOp::new(*named, memory, semantics, cr.ty(*named)));
+                cr.replace_by(op, spirv::MemoryNamedBarrierOp { named_barrier: *named, memory_scope: memory, memory_semantics: semantics, named_barrier_ty: cr.ty(*named), ..Default::default() });
             }
             None => {
-                cr.replace_by(op, spirv::ControlBarrierOp::new(Cr::spirv_enum("scope", scope), memory, semantics));
+                cr.replace_by(op, spirv::ControlBarrierOp { execution_scope: Cr::spirv_enum("scope", scope), memory_scope: memory, memory_semantics: semantics, ..Default::default() });
             }
         }
         true
@@ -341,7 +341,7 @@ impl GpuToSpirv {
     #[convert(gpu::InitializeNamedBarrierOp)]
     fn initialize_named_barrier<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: GpuSpirvOptions, _: gpu::InitializeNamedBarrierOp<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
-        cr.replace_by(op, spirv::NamedBarrierInitializeOp::new(ops[0], Type::int(32), mlirformat::spirv_types::SpirvType::NamedBarrier.into()));
+        cr.replace_by(op, spirv::NamedBarrierInitializeOp { subgroup_count: ops[0], subgroup_count_ty: Type::int(32), result: mlirformat::spirv_types::SpirvType::NamedBarrier.into(), ..Default::default() });
         true
     }
 
@@ -354,9 +354,9 @@ impl GpuToSpirv {
         match &*kind {
             "specific_lane" => {
                 let it = cr.ty(ops[1]);
-                cr.replace_by(op, spirv::GroupNonUniformBroadcastOp::new(ops[0], ops[1], scope, it, ty))
+                cr.replace_by(op, spirv::GroupNonUniformBroadcastOp { value: ops[0], id: ops[1], execution_scope: scope, id_ty: it, result: ty, ..Default::default() })
             }
-            "first_active_lane" => cr.replace_by(op, spirv::GroupNonUniformBroadcastFirstOp::new(ops[0], scope, ty)),
+            "first_active_lane" => cr.replace_by(op, spirv::GroupNonUniformBroadcastFirstOp { value: ops[0], execution_scope: scope, result: ty, ..Default::default() }),
             _ => return false,
         };
         true
@@ -370,7 +370,7 @@ impl GpuToSpirv {
             _ => return false,
         };
         let words = Type::vector(&[4], &[false], Type::int(32));
-        let ballot = cr.emit(spirv::GroupNonUniformBallotOp::new(ops[0], Cr::spirv_enum("scope", "Subgroup"), Type::I1, words));
+        let ballot = cr.emit(spirv::GroupNonUniformBallotOp { predicate: ops[0], execution_scope: Cr::spirv_enum("scope", "Subgroup"), predicate_ty: Type::I1, result: words, ..Default::default() });
         let word = |cr: &mut Cr<'_, 'a, '_>, i: i128| cr.emit(spirv::CompositeExtractOp::new(ballot, Attribute::Array(vec![Attribute::integer(i, Type::int(32))]), cr.ty(ballot), Type::int(32)));
         let low = word(cr, 0);
         if width == 32 {
@@ -379,11 +379,11 @@ impl GpuToSpirv {
         }
         let high = word(cr, 1);
         let i64t = Type::int(64);
-        let low = cr.emit(spirv::UConvertOp::new(low, cr.ty(low), i64t.clone()));
-        let high = cr.emit(spirv::UConvertOp::new(high, cr.ty(high), i64t.clone()));
+        let low = cr.emit(spirv::UConvertOp { operand: low, operand_ty: cr.ty(low), result: i64t.clone(), ..Default::default() });
+        let high = cr.emit(spirv::UConvertOp { operand: high, operand_ty: cr.ty(high), result: i64t.clone(), ..Default::default() });
         let shift = cr.emit(spirv::ConstantOp::new(Attribute::integer(32, i64t.clone()), i64t.clone()));
-        let high = cr.emit(spirv::ShiftLeftLogicalOp::new(high, shift, cr.ty(shift), i64t.clone()));
-        let r = cr.emit(spirv::BitwiseOrOp::new(low, high, i64t));
+        let high = cr.emit(spirv::ShiftLeftLogicalOp { operand1: high, operand2: shift, operand2_ty: cr.ty(shift), result: i64t.clone(), ..Default::default() });
+        let r = cr.emit(spirv::BitwiseOrOp { operand1: low, operand2: high, result: i64t, ..Default::default() });
         cr.replace_values(op, &[r]);
         true
     }
@@ -393,7 +393,7 @@ impl GpuToSpirv {
         if !operands.is_empty() {
             return false;
         }
-        cr.replace_by(op, spirv::ReturnOp::new());
+        cr.replace_by(op, spirv::ReturnOp { ..Default::default() });
         true
     }
 
@@ -415,7 +415,7 @@ impl GpuToSpirv {
         let region = cr.rw.body[op].regions()[0];
         cr.rw.set_before(op);
         let body = cr.rw.new_region();
-        let module = spirv::ModuleOp::new(Cr::spirv_enum("addressing_model", addressing), Cr::spirv_enum("memory_model", memory), None, Some(Attribute::str(&format!("__spv__{name}"))), body);
+        let module = spirv::ModuleOp { addressing_model: Cr::spirv_enum("addressing_model", addressing), memory_model: Cr::spirv_enum("memory_model", memory), sym_name: Some(Attribute::str(&format!("__spv__{name}"))), region: body, ..Default::default() };
         let new = cr.rw.emit_with(alloc::boxed::Box::new(module), |b, m| {
             if let Some(env) = env {
                 b[m].set("spirv.target_env", env);
@@ -492,7 +492,7 @@ impl GpuToSpirv {
         let region = cr.rw.body[op].regions()[0];
         cr.rw.set_before(op);
         let body = cr.rw.new_region();
-        let func = spirv::FuncOp::new(Attribute::Type(new_ty), arg_attrs, None, name, Cr::spirv_enum("function_control", "None"), None, body);
+        let func = spirv::FuncOp { function_type: Attribute::Type(new_ty), arg_attrs, sym_name: name, function_control: Cr::spirv_enum("function_control", "None"), body, ..Default::default() };
         let new = cr.rw.emit_with(alloc::boxed::Box::new(func), |b, f| {
             for a in attrs {
                 b[f].set(&a.name, a.value.unwrap_or(Attribute::Unit));

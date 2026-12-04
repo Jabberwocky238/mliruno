@@ -1,4 +1,6 @@
+mod bubble_down_memory_space_casts;
 mod canonicalize;
+mod control_flow_sink;
 mod cse;
 mod dataflow;
 mod inline;
@@ -21,18 +23,21 @@ mod sroa;
 mod strip_debuginfo;
 mod symbol_dce;
 mod symbol_privatize;
+mod transform_interpreter;
+mod trivial_dce;
 
+pub use bubble_down_memory_space_casts::BubbleDownMemorySpaceCasts;
 pub use canonicalize::Canonicalize;
+pub use control_flow_sink::ControlFlowSink;
 pub use cse::Cse;
 pub use inline::Inline;
 pub use reconcile_unrealized_casts::ReconcileUnrealizedCasts;
+pub use trivial_dce::TrivialDce;
 pub use licm::LoopInvariantCodeMotion;
 pub use mem2reg::Mem2Reg;
 pub use optimize::{OptLevel, Optimize};
 #[cfg(feature = "dialect.llvm")]
 pub use llvm_slots::LlvmSlots;
-#[cfg(all(feature = "dialect.memref", feature = "dialect.test"))]
-pub use memref_slots::TestSlots;
 #[cfg(feature = "dialect.memref")]
 pub use memslot::MemrefSlots;
 pub use memslot::{Destructurable, Promotable, Slots};
@@ -46,3 +51,4 @@ pub use sroa::Sroa;
 pub use strip_debuginfo::StripDebugInfo;
 pub use symbol_dce::SymbolDce;
 pub use symbol_privatize::SymbolPrivatize;
+pub use transform_interpreter::TransformInterpreter;

@@ -11,6 +11,6 @@ pub fn convert_scf_to_emitc<'a>(body: &mut Body<'a>, op: OpId) -> Result<(), Err
     let i = patterns.converter(&tc);
     ScfToEmitc::populate(&mut patterns, i);
     let mut target = ConversionTarget::default();
-    target.illegal_op("scf.for").illegal_op("scf.if").illegal_op("scf.index_switch").illegal_op("scf.while").unknown(Action::Legal);
+    target.illegal_op(crate::op_key!(mlirformat::scf_hand::For)).illegal_op(crate::op_key!(mlirformat::scf_hand::If)).illegal_op(crate::op_key!(mlirformat::scf_hand::IndexSwitch)).illegal_op(crate::op_key!(mlirformat::scf_hand::While)).unknown(Action::Legal);
     Converter::new(&target, &patterns, ConversionConfig::default()).apply(body, &[op], Mode::Partial)
 }

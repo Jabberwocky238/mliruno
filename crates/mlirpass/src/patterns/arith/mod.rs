@@ -1,4 +1,4 @@
-mod canonicalize;
+pub(crate) mod canonicalize;
 
 pub use canonicalize::ArithCanon;
 pub(crate) use canonicalize::Folder as ArithFolder;

@@ -1,5 +1,4 @@
-mod canonicalize;
+pub(crate) mod canonicalize;
 
 pub use canonicalize::SpirvCanon;
-pub(crate) use canonicalize::Folder as SpirvFolder;
 

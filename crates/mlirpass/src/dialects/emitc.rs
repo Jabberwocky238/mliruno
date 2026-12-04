@@ -16,7 +16,12 @@ impl Dialect for EmitcDialect {
         "emitc"
     }
 
+    fn materialize<'a>(&self, value: &mlirformat::Attribute<'a>, ty: &mlirformat::Type<'a>) -> Option<alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>> {
+        Some(alloc::boxed::Box::new(mlirformat::emitc::ConstantOp { value: value.clone(), result: ty.clone(), ..Default::default() }))
+    }
+
     fn implement(&self, i: &mut Implementations) {
+        crate::casts::implement_emitc(i);
         mlirformat::implement!(i, BodyCx, CastOp: MemoryEffectOpInterface, ConditionallySpeculatable);
     }
 }

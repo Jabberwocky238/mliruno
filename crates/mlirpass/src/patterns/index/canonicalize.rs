@@ -29,30 +29,6 @@ enum Binary {
 }
 
 impl Binary {
-    const TABLE: [(&str, Binary); 17] = [
-        ("index.add", Binary::Add),
-        ("index.sub", Binary::Sub),
-        ("index.mul", Binary::Mul),
-        ("index.divs", Binary::DivS),
-        ("index.divu", Binary::DivU),
-        ("index.rems", Binary::RemS),
-        ("index.remu", Binary::RemU),
-        ("index.maxs", Binary::MaxS),
-        ("index.maxu", Binary::MaxU),
-        ("index.mins", Binary::MinS),
-        ("index.minu", Binary::MinU),
-        ("index.shl", Binary::Shl),
-        ("index.shrs", Binary::ShrS),
-        ("index.shru", Binary::ShrU),
-        ("index.and", Binary::And),
-        ("index.or", Binary::Or),
-        ("index.xor", Binary::Xor),
-    ];
-
-    fn of(name: &str) -> Option<Self> {
-        Self::TABLE.iter().find(|(n, _)| *n == name).map(|(_, k)| *k)
-    }
-
     fn unchecked(self) -> bool {
         matches!(self, Binary::Add | Binary::Sub | Binary::Mul)
     }
@@ -82,6 +58,27 @@ impl Binary {
     }
 }
 
+crate::patterns::canonicalize::op_folds!(implement_folds, IndexCanon::fold;
+    index::ConstantOp => None,
+    index::AddOp => Some(Binary::Add),
+    index::SubOp => Some(Binary::Sub),
+    index::MulOp => Some(Binary::Mul),
+    index::DivSOp => Some(Binary::DivS),
+    index::DivUOp => Some(Binary::DivU),
+    index::RemSOp => Some(Binary::RemS),
+    index::RemUOp => Some(Binary::RemU),
+    index::MaxSOp => Some(Binary::MaxS),
+    index::MaxUOp => Some(Binary::MaxU),
+    index::MinSOp => Some(Binary::MinS),
+    index::MinUOp => Some(Binary::MinU),
+    index::ShlOp => Some(Binary::Shl),
+    index::ShrSOp => Some(Binary::ShrS),
+    index::ShrUOp => Some(Binary::ShrU),
+    index::AndOp => Some(Binary::And),
+    index::OrOp => Some(Binary::Or),
+    index::XOrOp => Some(Binary::Xor),
+);
+
 pub struct IndexCanon;
 
 impl IndexCanon {
@@ -89,11 +86,11 @@ impl IndexCanon {
         Const::try_from(a?).ok().filter(|k| !k.elements)?.as_int()
     }
 
-    pub fn fold<'a>(b: &mut Body<'a>, op: OpId, c: &[Option<Attribute<'a>>]) -> Fold<'a> {
-        if b[op].is::<index::ConstantOp>() {
-            return b[op].get("value").map_or(Fold::Failed, |v| Folded::Attr(v).into());
-        }
-        let Some(k) = Binary::of(&b[op].name()) else { return Fold::Failed };
+    /// Folds an index op: a binary one of `k`, the constant when `None`
+    fn fold<'a>(b: &mut Body<'a>, op: OpId, c: &[Option<Attribute<'a>>], k: Option<Binary>) -> Fold<'a> {
+        let Some(k) = k else {
+            return b[op].typed::<index::ConstantOp>().map_or(Fold::Failed, |k| Folded::Attr(Attribute::index(k.value)).into());
+        };
         let (l, r) = (Self::int(c.first().and_then(Option::as_ref)), Self::int(c.get(1).and_then(Option::as_ref)));
         if let (Some(l), Some(r)) = (l, r) {
             let (l, r) = (l.sext(INDEX_BITS), r.sext(INDEX_BITS));
@@ -117,6 +114,6 @@ impl IndexCanon {
     pub fn materialize<'a>(value: &Attribute<'a>, ty: &Type<'a>) -> Option<alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>> {
         let k = Const::try_from(value).ok().filter(|k| !k.elements && k.ty == Type::Index)?;
         let v = i64::try_from(k.as_int()?.signed()).ok()?;
-        (*ty == Type::Index).then(|| alloc::boxed::Box::new(mlirformat::index::ConstantOp::new(v, Type::Index)) as alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>)
+        (*ty == Type::Index).then(|| alloc::boxed::Box::new(mlirformat::index::ConstantOp { value: v, result: Type::Index, ..Default::default() }) as alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>)
     }
 }

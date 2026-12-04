@@ -1,4 +1,4 @@
-mod canonicalize;
+pub(crate) mod canonicalize;
 mod to_libm;
 mod to_std;
 

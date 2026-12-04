@@ -33,7 +33,7 @@ impl Forall {
     fn op<'a>(b: &Body<'a>, bounds: &[Vec<Ofr>; 3], outputs: &[ValueId], mapping: Option<Attribute<'a>>, region: crate::RegionId) -> scf::ForallOp<'a> {
         let [(lb, slb), (ub, sub), (st, sst)] = bounds.clone().map(|x| crate::patterns::slice::ofr_parts(&x));
         let types = b.types(outputs);
-        scf::ForallOp::new(lb, ub, st, outputs.to_vec(), slb, sub, sst, mapping, region, Type::Index, Type::Index, Type::Index, types.clone(), types)
+        scf::ForallOp { dynamic_lower_bound: lb, dynamic_upper_bound: ub, dynamic_step: st, outputs: outputs.to_vec(), static_lower_bound: slb, static_upper_bound: sub, static_step: sst, mapping, region, dynamic_lower_bound_ty: Type::Index, dynamic_upper_bound_ty: Type::Index, dynamic_step_ty: Type::Index, outputs_ty: types.clone(), results: types, ..Default::default() }
     }
 }
 
@@ -110,7 +110,7 @@ impl ForallCanon {
         rw.set_start(nf.block);
         for (i, ty) in &casts {
             let from = new_args[rank + i];
-            let c = rw.emit(tensor::CastOp::new(from, rw.body[from].ty.clone(), ty.clone()));
+            let c = rw.emit(tensor::CastOp { source: from, source_ty: rw.body[from].ty.clone(), dest: ty.clone(), ..Default::default() });
             rw.body[c].set_loc(loc.clone());
             repl[rank + i] = rw.body[c].results[0];
         }
@@ -134,7 +134,7 @@ impl ForallCanon {
         let mut results = rw.body[new].results.to_vec();
         for (i, ty) in &casts {
             let from = results[*i];
-            let c = rw.emit(tensor::CastOp::new(from, rw.body[from].ty.clone(), ty.clone()));
+            let c = rw.emit(tensor::CastOp { source: from, source_ty: rw.body[from].ty.clone(), dest: ty.clone(), ..Default::default() });
             rw.body[c].set_loc(loc.clone());
             results[*i] = rw.body[c].results[0];
         }
@@ -301,7 +301,7 @@ impl ForallCanon {
                 continue;
             }
             let p = rw.body[y].typed::<tensor::ParallelInsertSliceOp>().expect("a parallel_insert_slice").clone();
-            let s = rw.emit(tensor::InsertSliceOp::new(p.source, p.dest, p.offsets, p.sizes, p.strides, p.static_offsets, p.static_sizes, p.static_strides, p.source_ty, Type::Index, Type::Index, Type::Index, p.dest_ty));
+            let s = rw.emit(tensor::InsertSliceOp { source: p.source, dest: p.dest, offsets: p.offsets, sizes: p.sizes, strides: p.strides, static_offsets: p.static_offsets, static_sizes: p.static_sizes, static_strides: p.static_strides, source_ty: p.source_ty, offsets_ty: Type::Index, sizes_ty: Type::Index, strides_ty: Type::Index, result: p.dest_ty, ..Default::default() });
             rw.body[s].set_loc(loc.clone());
             results.push(rw.body[s].results[0]);
         }

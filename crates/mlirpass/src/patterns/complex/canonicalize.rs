@@ -23,27 +23,21 @@ enum Op {
     Div,
 }
 
-impl Op {
-    const TABLE: [(&str, Op); 13] = [
-        ("complex.constant", Op::Constant),
-        ("complex.bitcast", Op::Bitcast),
-        ("complex.create", Op::Create),
-        ("complex.re", Op::Re),
-        ("complex.im", Op::Im),
-        ("complex.add", Op::Add),
-        ("complex.sub", Op::Sub),
-        ("complex.neg", Op::Neg),
-        ("complex.log", Op::Log),
-        ("complex.exp", Op::Exp),
-        ("complex.conj", Op::Conj),
-        ("complex.mul", Op::Mul),
-        ("complex.div", Op::Div),
-    ];
-
-    fn of(name: &str) -> Option<Self> {
-        Self::TABLE.iter().find(|(n, _)| *n == name).map(|(_, k)| *k)
-    }
-}
+crate::patterns::canonicalize::op_folds!(implement_folds, ComplexCanon::fold;
+    complex::ConstantOp => Op::Constant,
+    complex::BitcastOp => Op::Bitcast,
+    complex::CreateOp => Op::Create,
+    complex::ReOp => Op::Re,
+    complex::ImOp => Op::Im,
+    complex::AddOp => Op::Add,
+    complex::SubOp => Op::Sub,
+    complex::NegOp => Op::Neg,
+    complex::LogOp => Op::Log,
+    complex::ExpOp => Op::Exp,
+    complex::ConjOp => Op::Conj,
+    complex::MulOp => Op::Mul,
+    complex::DivOp => Op::Div,
+);
 
 pub struct ComplexCanon;
 
@@ -117,15 +111,13 @@ impl ComplexCanon {
         b.def_of::<complex::ConstantOp>(v).and_then(|c| b[c].get("value"))
     }
 
-    pub fn fold<'a>(b: &mut Body<'a>, op: OpId, c: &[Option<Attribute<'a>>]) -> Fold<'a> {
-        let Some(k) = Op::of(&b[op].name()) else { return Fold::Failed };
+    fn fold<'a>(b: &mut Body<'a>, op: OpId, c: &[Option<Attribute<'a>>], k: Op) -> Fold<'a> {
         let d = &b[op];
         let value = |v: ValueId| Folded::Value(v).into();
-        let def = |i: usize, name: &str| b.def_named(d.operands()[i], name);
         match k {
             Op::Constant => d.get("value").map_or(Fold::Failed, |a| Folded::Attr(a).into()),
             Op::Bitcast if b[d.operands()[0]].ty == b[d.results[0]].ty => value(d.operands()[0]),
-            Op::Create => match (def(0, "complex.re"), def(1, "complex.im")) {
+            Op::Create => match (b.def_of::<complex::ReOp>(d.operands()[0]), b.def_of::<complex::ImOp>(d.operands()[1])) {
                 (Some(re), Some(im)) if b[re].operands()[0] == b[im].operands()[0] => value(b[re].operands()[0]),
                 _ => Fold::Failed,
             },
@@ -136,7 +128,7 @@ impl ComplexCanon {
                 {
                     return Folded::Attr(xs[i].clone()).into();
                 }
-                def(0, "complex.create").map_or(Fold::Failed, |cr| value(b[cr].operands()[i]))
+                b.def_of::<complex::CreateOp>(d.operands()[0]).map_or(Fold::Failed, |cr| value(b[cr].operands()[i]))
             }
             Op::Add => {
                 let (l, r) = (d.operands()[0], d.operands()[1]);
@@ -168,12 +160,14 @@ impl ComplexCanon {
                 Fold::Failed
             }
             Op::Neg | Op::Log | Op::Exp | Op::Conj => {
+                let x = d.operands()[0];
                 let undoes = match k {
-                    Op::Log => "complex.exp",
-                    Op::Exp => "complex.log",
-                    _ => &d.name(),
+                    Op::Log => b.def_of::<complex::ExpOp>(x),
+                    Op::Exp => b.def_of::<complex::LogOp>(x),
+                    Op::Neg => b.def_of::<complex::NegOp>(x),
+                    _ => b.def_of::<complex::ConjOp>(x),
                 };
-                def(0, undoes).map_or(Fold::Failed, |p| value(b[p].operands()[0]))
+                undoes.map_or(Fold::Failed, |p| value(b[p].operands()[0]))
             }
             Op::Mul => match Self::parts(Self::constant_value(b, d.operands()[1]).as_ref()) {
                 Some([re, im]) if im.is_zero() && re.is_one() => value(d.operands()[0]),
@@ -222,9 +216,9 @@ impl ComplexCanon {
         };
         let ft = b[from].ty.clone();
         if complex {
-            rw.replace_by(op, complex::BitcastOp::new(from, ft, ty));
+            rw.replace_by(op, complex::BitcastOp { operand: from, in_ty: ft, result: ty, ..Default::default() });
         } else {
-            rw.replace_by(op, arith::Bitcast::new(from, ft, ty));
+            rw.replace_by(op, arith::Bitcast { input: from, in_ty: ft, out: ty, ..Default::default() });
         }
         true
     }
@@ -234,7 +228,7 @@ impl ComplexCanon {
         let b = &*rw.body;
         let Some(d) = b.def_of::<complex::BitcastOp>(b[op].operands()[0]) else { return false };
         let (from, ty) = (b[d].operands()[0], b[b[op].results[0]].ty.clone());
-        rw.replace_by(op, complex::BitcastOp::new(from, rw.body[from].ty.clone(), ty));
+        rw.replace_by(op, complex::BitcastOp { operand: from, in_ty: rw.body[from].ty.clone(), result: ty, ..Default::default() });
         true
     }
 
@@ -255,7 +249,7 @@ impl ComplexCanon {
         let Some(neg) = b.def_of::<complex::NegOp>(b[op].operands()[0]) else { return false };
         let Some(create) = b.def_of::<complex::CreateOp>(b[neg].operands()[0]) else { return false };
         let (v, ty) = (b[create].operands()[part], b[b[op].results[0]].ty.clone());
-        rw.replace_by(op, arith::NegF::new(v, Some(Fmf::NONE.attr()), ty));
+        rw.replace_by(op, arith::NegF { operand: v, fastmath: Some(Fmf::NONE.attr()), result: ty, ..Default::default() });
         true
     }
 

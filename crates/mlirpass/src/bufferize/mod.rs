@@ -17,7 +17,6 @@ use mlirformat::{Attribute, Error, Shaped, ShapedKind, StridedLayout, Type};
 
 use crate::{Body, Def, OpId, Rewriter, ValueId};
 use mlirformat::interfaces::types::{Operand};
-use mlirformat::Trait;
 
 pub(crate) use driver::{buffer_type_in, fold_to_buffer_to_tensor};
 pub use driver::{bufferize_block_signature, buffer_of, buffer_type, cast_or_realloc, one_shot_bufferize, one_shot_module_bufferize, replace_with_buffers};
@@ -95,6 +94,10 @@ pub enum MemorySpaceOption {
     Encoding,
 }
 
+/// `BufferizationOptions::CastFn`: the cast of buffer `value` to the buffer type `dest`, made at
+/// the rewriter's insertion point
+pub type CastFn = for<'r, 'a> fn(&mut Rewriter<'r, 'a>, Type<'a>, ValueId) -> ValueId;
+
 #[derive(Debug, Clone)]
 pub struct BufferizationOptions {
     pub allow_return_allocs_from_loops: bool,
@@ -113,6 +116,8 @@ pub struct BufferizationOptions {
     pub no_analysis_func_filter: Vec<String>,
     pub dialect_filter: Vec<String>,
     pub(crate) deny_funcs: Vec<String>,
+    /// `castFn`: how buffers are cast, `memref.cast` (`defaultCreateCast`) when `None`
+    pub cast: Option<CastFn>,
 }
 
 impl Default for BufferizationOptions {
@@ -134,11 +139,23 @@ impl Default for BufferizationOptions {
             no_analysis_func_filter: Vec::new(),
             dialect_filter: Vec::new(),
             deny_funcs: Vec::new(),
+            cast: None,
         }
     }
 }
 
 impl BufferizationOptions {
+    /// `castFn` of `value` to `dest`
+    pub fn cast<'a>(&self, rw: &mut Rewriter<'_, 'a>, dest: Type<'a>, value: ValueId) -> ValueId {
+        match self.cast {
+            Some(f) => f(rw, dest, value),
+            None => {
+                let source_ty = rw.body[value].ty.clone();
+                rw.put(mlirformat::memref::CastOp { source: value, source_ty, dest, ..Default::default() })
+            }
+        }
+    }
+
     pub fn allowed(&self, b: &Body<'_>, op: OpId) -> bool {
         let ns = b[op].name().split_once('.').map_or(&*b[op].name(), |(ns, _)| ns);
         if !self.function_boundaries && ns == "func" {
@@ -191,19 +208,14 @@ impl BufferizationOptions {
         Type::Shaped(alloc::boxed::Box::new(Shaped { kind: ShapedKind::MemRef, shape: tensor.shape.clone(), elem: tensor.elem.clone(), extras }))
     }
 
-    pub fn tensor_like<'a>(t: &Type<'a>) -> Option<Type<'a>> {
-        const TENSOR_LIKE: &[(&str, &str)] = &[("test.test_tensor", "test.test_memref")];
-        let Type::Extended(e) = t else { return None };
-        let (_, memref) = TENSOR_LIKE.iter().find(|(tensor, _)| *tensor == &*e.name)?;
-        Some(Type::Extended(alloc::boxed::Box::new(mlirformat::Extended { name: (*memref).into(), body: e.body.clone(), params: e.params.clone() })))
-    }
-
-    pub fn valid_element(t: &Type<'_>) -> bool {
-        const ELEMENT_TYPES: &[&str] = &["ptr.ptr", "test.memref_element"];
+    /// `MemRefType::isValidElementType`: a builtin scalar, a memref or vector, or a type of a
+    /// dialect saying it may be ([`Dialect::memref_element`](crate::Dialect::memref_element))
+    pub fn valid_element(b: &Body<'_>, t: &Type<'_>) -> bool {
+        const ELEMENT_TYPES: &[&str] = &["ptr.ptr"];
         match t {
             Type::Integer { .. } | Type::Index | Type::Float(_) | Type::Complex(_) => true,
             Type::Shaped(s) => s.kind != ShapedKind::Tensor,
-            Type::Extended(e) => ELEMENT_TYPES.contains(&&*e.name),
+            Type::Extended(e) => ELEMENT_TYPES.contains(&&*e.name) || b.ctx.interfaces.of(&e.name).is_some_and(|d| d.memref_element(e)),
             _ => false,
         }
     }
@@ -300,7 +312,6 @@ pub fn is_tensor_type(t: &Type<'_>) -> bool {
 pub fn is_tensor(t: &Type<'_>) -> bool {
     match t {
         Type::Shaped(s) => s.kind == ShapedKind::Tensor,
-        Type::Extended(_) => BufferizationOptions::tensor_like(t).is_some(),
         _ => false,
     }
 }
@@ -519,7 +530,7 @@ impl<'o> AnalysisState<'o> {
             }
             for a in aliases {
                 let src = b[a.operand.0].operands()[a.operand.1];
-                let cast = matches!(b[v].def, Def::Result(d, _) if b.has(d, Trait::CastOpInterface));
+                let cast = matches!(b[v].def, Def::Result(d, _) if b.implements::<dyn mlirformat::interfaces::cast_interfaces::CastOpInterface<'static, crate::BodyCx>>(d));
                 if (config.follow_equivalent_only && a.relation != BufferRelation::Equivalent)
                     || (config.follow_in_place_only && !self.in_place(b, a.operand))
                     || (config.follow_same_type_or_casts_only && b[src].ty != b[v].ty && !cast)
@@ -634,11 +645,8 @@ impl<'o> AnalysisState<'o> {
     }
 
     pub fn default_buffer_type<'a>(o: &BufferizationOptions, b: &Body<'a>, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'a>, Error> {
-        if let Some(m) = BufferizationOptions::tensor_like(&b[v].ty) {
-            return Ok(m);
-        }
         let Type::Shaped(t) = &b[v].ty else { return Err(Error("expected a tensor".into())) };
-        if !BufferizationOptions::valid_element(&t.elem) {
+        if !BufferizationOptions::valid_element(b, &t.elem) {
             return Err(Error(alloc::format!("'{}' op cannot bufferize value of type '{}': element type '{}' is not a valid memref element type", b[b.owner_of(v)].name(), b[v].ty, t.elem)));
         }
         if let Def::Arg(..) = b[v].def {
@@ -754,7 +762,7 @@ impl<'o> AnalysisState<'o> {
                 for (d, s) in shape.iter().enumerate() {
                     if *s == mlirformat::Dim::DYNAMIC {
                         let k = rw.value_of(Ofr::C(d as i64));
-                        let dim = rw.emit(tensor::DimOp::new(v, k, rw.body[v].ty.clone(), Type::Index, Type::Index));
+                        let dim = rw.emit(tensor::DimOp { source: v, index: k, source_ty: rw.body[v].ty.clone(), index_ty: Type::Index, result: Type::Index, ..Default::default() });
                         dynamic.push(rw.body[dim].results[0]);
                     }
                 }
@@ -774,7 +782,7 @@ impl<'o> AnalysisState<'o> {
             };
             memory_space = space;
         }
-        let (copy, copy_ty) = if copy { (alloc::vec![v], alloc::vec![rw.body[v].ty.clone()]) } else { (Vec::new(), Vec::new()) };
-        Ok(rw.put(bufferization::AllocTensorOp::new(dynamic, copy, Vec::new(), memory_space, Type::Index, copy_ty, Type::Index, ty)))
+        let copy = if copy { alloc::vec![v] } else { Vec::new() };
+        Ok(rw.put(bufferization::AllocTensorOp { dynamic_sizes: dynamic, copy, memory_space, dynamic_sizes_ty: Type::Index, size_hint_ty: Type::Index, result: ty, ..Default::default() }))
     }
 }

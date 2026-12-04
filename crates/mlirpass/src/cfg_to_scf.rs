@@ -204,14 +204,14 @@ impl<'i, 'a> Lift<'i, 'a> {
         if let Some(l) = self.preds.get_mut(&old) {
             l.retain(|x| *x != e);
         }
-        body[e.term].successors()[e.index] = to;
+        body.set_successor(e.term, e.index, to);
         self.preds.entry(to).or_default().insert(0, e);
     }
 
     fn replace_block_uses(&mut self, body: &mut Body<'_>, from: BlockId, to: BlockId) {
         let moved = self.preds.remove(&from).unwrap_or_default();
         for e in &moved {
-            body[e.term].successors()[e.index] = to;
+            body.set_successor(e.term, e.index, to);
             self.preds.entry(to).or_default().insert(0, *e);
         }
     }
@@ -418,7 +418,7 @@ impl<'i, 'a> Lift<'i, 'a> {
     }
 
     fn equivalent(body: &Body<'_>, a: OpId, b: OpId) -> bool {
-        body[a].name() == body[b].name() && body[a].all_attrs() == body[b].all_attrs() && body.types(&body[a].operands()) == body.types(&body[b].operands())
+        body.same_kind(a, b) && body[a].all_attrs() == body[b].all_attrs() && body.types(&body[a].operands()) == body.types(&body[b].operands())
     }
 
     fn combine_exit(&mut self, body: &mut Body<'a>, ret: OpId) {

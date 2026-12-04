@@ -16,9 +16,9 @@ impl Run for TosaToArithPass {
         let mut patterns = ConversionPatterns::default();
         TosaToArith::populate(&mut patterns, self.rescale, self.use_32);
         let mut target = ConversionTarget::default();
-        target.illegal_op("tosa.const").legal_dialect("arith");
+        target.illegal_op(crate::op_key!(mlirformat::tosa::ConstOp)).legal_dialect("arith");
         if self.rescale {
-            target.illegal_op("tosa.apply_scale");
+            target.illegal_op(crate::op_key!(mlirformat::tosa::ApplyScaleOp));
         }
         Converter::new(&target, &patterns, ConversionConfig::default()).apply(body, &[op], Mode::Partial)
     }

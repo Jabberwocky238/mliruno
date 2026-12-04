@@ -52,21 +52,21 @@ pub fn i64_elements<'a>(v: &[i64], vector: bool) -> Attribute<'a> {
 
 impl<'a> Cr<'_, 'a, '_> {
     pub fn cidx(&mut self, v: i64) -> ValueId {
-        self.emit(arith::Constant::new(Attribute::index(v), Type::Index))
+        self.emit(arith::Constant { value: Attribute::index(v), result: Type::Index, ..Default::default() })
     }
 
     pub fn constant(&mut self, value: Attribute<'a>, ty: Type<'a>) -> ValueId {
-        self.emit(arith::Constant::new(value, ty))
+        self.emit(arith::Constant { value, result: ty, ..Default::default() })
     }
 
     pub fn tdim(&mut self, v: ValueId, i: i64) -> ValueId {
         let k = self.cidx(i);
         let vt = self.ty(v);
-        self.emit(tensor::DimOp::new(v, k, vt, Type::Index, Type::Index))
+        self.emit(tensor::DimOp { source: v, index: k, source_ty: vt, index_ty: Type::Index, result: Type::Index, ..Default::default() })
     }
 
     pub fn empty(&mut self, dims: &[i64], elem: Type<'a>, dynamic: &[ValueId]) -> ValueId {
-        self.emit(tensor::EmptyOp::new(dynamic.to_vec(), Type::Index, Type::tensor(dims, elem)))
+        self.emit(tensor::EmptyOp { dynamic_sizes: dynamic.to_vec(), dynamic_sizes_ty: Type::Index, result: Type::tensor(dims, elem), ..Default::default() })
     }
 
     pub fn empty_mixed(&mut self, sizes: &[Ofr], elem: Type<'a>) -> ValueId {
@@ -85,7 +85,7 @@ impl<'a> Cr<'_, 'a, '_> {
             return Ofr::C(d);
         }
         let k = self.cidx(i as i64);
-        let r = self.rw.emit_or_fold(tensor::DimOp::new(v, k, self.rw.body[v].ty.clone(), Type::Index, Type::Index))[0];
+        let r = self.rw.emit_or_fold(tensor::DimOp { source: v, index: k, source_ty: self.rw.body[v].ty.clone(), index_ty: Type::Index, result: Type::Index, ..Default::default() })[0];
         self.rw.body.ofr_int(Ofr::V(r)).map_or(Ofr::V(r), Ofr::C)
     }
 
@@ -117,7 +117,7 @@ impl<'a> Cr<'_, 'a, '_> {
         let a = self.rw.body[block].args.clone();
         let y = body(self, &a);
         let yt = self.rw.body.types(&y);
-        self.rw.emit(linalg_hand::Yield::new(y, yt));
+        self.rw.emit(linalg_hand::Yield { values: y, values_ty: yt, ..Default::default() });
         self.rw.ip = saved;
         self.rw.loc = saved_loc;
         op
@@ -127,7 +127,7 @@ impl<'a> Cr<'_, 'a, '_> {
         let region = self.rw.new_region();
         let (it, ot) = (self.rw.body.types(inputs), self.rw.body.types(outputs));
         let maps = Attribute::Array(maps.iter().map(Attribute::from).collect());
-        let op = linalg_hand::Generic::new(inputs.to_vec(), outputs.to_vec(), maps, iterators(iters), None, None, region, it, ot, results.to_vec());
+        let op = linalg_hand::Generic { inputs: inputs.to_vec(), outputs: outputs.to_vec(), indexing_maps: maps, iterator_types: iterators(iters), region, inputs_ty: it, outputs_ty: ot, result_tensors: results.to_vec(), ..Default::default() };
         self.structured(alloc::boxed::Box::new(op), RegionLocs::Operands, body)
     }
 
@@ -186,17 +186,17 @@ impl<'a> Cr<'_, 'a, '_> {
         let float = matches!(ty, Type::Float(_));
         let boolean = matches!(ty, Type::Integer { width: 1, .. });
         match (f, float, boolean) {
-            (Bin::Add, true, _) => self.emit(arith::AddF::new(a, b, None, None, ty)),
-            (Bin::Add, _, true) => self.emit(arith::OrI::new(a, b, ty)),
-            (Bin::Add, ..) => self.emit(arith::AddI::new(a, b, None, ty)),
-            (Bin::Sub, true, _) => self.emit(arith::SubF::new(a, b, None, None, ty)),
-            (Bin::Sub, ..) => self.emit(arith::SubI::new(a, b, None, ty)),
-            (Bin::Mul, true, _) => self.emit(arith::MulF::new(a, b, None, None, ty)),
-            (Bin::Mul, _, true) => self.emit(arith::AndI::new(a, b, ty)),
-            (Bin::Mul, ..) => self.emit(arith::MulI::new(a, b, None, ty)),
-            (Bin::MaxS, true, _) => self.emit(arith::MaximumF::new(a, b, None, ty)),
-            (Bin::MaxS, ..) => self.emit(arith::MaxSI::new(a, b, ty)),
-            (Bin::MaxU, ..) => self.emit(arith::MaxUI::new(a, b, ty)),
+            (Bin::Add, true, _) => self.emit(arith::AddF { lhs: a, rhs: b, result: ty, ..Default::default() }),
+            (Bin::Add, _, true) => self.emit(arith::OrI { lhs: a, rhs: b, result: ty, ..Default::default() }),
+            (Bin::Add, ..) => self.emit(arith::AddI { lhs: a, rhs: b, result: ty, ..Default::default() }),
+            (Bin::Sub, true, _) => self.emit(arith::SubF { lhs: a, rhs: b, result: ty, ..Default::default() }),
+            (Bin::Sub, ..) => self.emit(arith::SubI { lhs: a, rhs: b, result: ty, ..Default::default() }),
+            (Bin::Mul, true, _) => self.emit(arith::MulF { lhs: a, rhs: b, result: ty, ..Default::default() }),
+            (Bin::Mul, _, true) => self.emit(arith::AndI { lhs: a, rhs: b, result: ty, ..Default::default() }),
+            (Bin::Mul, ..) => self.emit(arith::MulI { lhs: a, rhs: b, result: ty, ..Default::default() }),
+            (Bin::MaxS, true, _) => self.emit(arith::MaximumF { lhs: a, rhs: b, result: ty, ..Default::default() }),
+            (Bin::MaxS, ..) => self.emit(arith::MaxSI { lhs: a, rhs: b, result: ty, ..Default::default() }),
+            (Bin::MaxU, ..) => self.emit(arith::MaxUI { lhs: a, rhs: b, result: ty, ..Default::default() }),
         }
     }
 
@@ -208,16 +208,16 @@ impl<'a> Cr<'_, 'a, '_> {
         let width = |t: &Type<'_>| t.bit_width().unwrap_or(0);
         let to = to.clone();
         match (&from, &to) {
-            (Type::Float(_), Type::Integer { .. }) if unsigned => self.emit(arith::FPToUI::new(v, from, to)),
-            (Type::Float(_), Type::Integer { .. }) => self.emit(arith::FPToSI::new(v, from, to)),
-            (Type::Index, Type::Integer { .. }) | (Type::Integer { .. }, Type::Index) => self.emit(arith::IndexCast::new(v, from, to)),
-            (Type::Integer { .. }, Type::Integer { .. }) if width(&to) > width(&from) && unsigned => self.emit(arith::ExtUI::new(v, false, from, to)),
-            (Type::Integer { .. }, Type::Integer { .. }) if width(&to) > width(&from) => self.emit(arith::ExtSI::new(v, from, to)),
-            (Type::Integer { .. }, Type::Integer { .. }) if width(&to) < width(&from) => self.emit(arith::TruncI::new(v, None, from, to)),
-            (Type::Integer { .. }, Type::Float(_)) if unsigned => self.emit(arith::UIToFP::new(v, false, from, to)),
-            (Type::Integer { .. }, Type::Float(_)) => self.emit(arith::SIToFP::new(v, from, to)),
-            (Type::Float(_), Type::Float(_)) if width(&to) > width(&from) => self.emit(arith::ExtF::new(v, None, from, to)),
-            (Type::Float(_), Type::Float(_)) if width(&to) < width(&from) => self.emit(arith::TruncF::new(v, None, None, from, to)),
+            (Type::Float(_), Type::Integer { .. }) if unsigned => self.emit(arith::FPToUI { input: v, in_ty: from, out: to, ..Default::default() }),
+            (Type::Float(_), Type::Integer { .. }) => self.emit(arith::FPToSI { input: v, in_ty: from, out: to, ..Default::default() }),
+            (Type::Index, Type::Integer { .. }) | (Type::Integer { .. }, Type::Index) => self.emit(arith::IndexCast { input: v, in_ty: from, out: to, ..Default::default() }),
+            (Type::Integer { .. }, Type::Integer { .. }) if width(&to) > width(&from) && unsigned => self.emit(arith::ExtUI { input: v, in_ty: from, out: to, ..Default::default() }),
+            (Type::Integer { .. }, Type::Integer { .. }) if width(&to) > width(&from) => self.emit(arith::ExtSI { input: v, in_ty: from, out: to, ..Default::default() }),
+            (Type::Integer { .. }, Type::Integer { .. }) if width(&to) < width(&from) => self.emit(arith::TruncI { input: v, in_ty: from, out: to, ..Default::default() }),
+            (Type::Integer { .. }, Type::Float(_)) if unsigned => self.emit(arith::UIToFP { input: v, in_ty: from, out: to, ..Default::default() }),
+            (Type::Integer { .. }, Type::Float(_)) => self.emit(arith::SIToFP { input: v, in_ty: from, out: to, ..Default::default() }),
+            (Type::Float(_), Type::Float(_)) if width(&to) > width(&from) => self.emit(arith::ExtF { input: v, in_ty: from, out: to, ..Default::default() }),
+            (Type::Float(_), Type::Float(_)) if width(&to) < width(&from) => self.emit(arith::TruncF { input: v, in_ty: from, out: to, ..Default::default() }),
             _ => v,
         }
     }
@@ -226,12 +226,12 @@ impl<'a> Cr<'_, 'a, '_> {
         let rank = low.len();
         let region = self.rw.new_region();
         let it = self.ty(input);
-        let pad = tensor::PadOp::new(input, vec![], vec![], Attribute::dense_i64(low), Attribute::dense_i64(high), false, region, it, Type::Index, Type::Index, ty);
+        let pad = tensor::PadOp { source: input, static_low: Attribute::dense_i64(low), static_high: Attribute::dense_i64(high), region, source_ty: it, low_ty: Type::Index, high_ty: Type::Index, result: ty, ..Default::default() };
         let op = self.rw.emit_with(alloc::boxed::Box::new(pad), |b, p| {
             let r = b.add_region(p);
             let args: Vec<_> = (0..rank).map(|_| (Type::Index, None)).collect();
             let blk = b.add_block(r, &args);
-            let y = b.emit(tensor::YieldOp::new(value, b[value].ty.clone()));
+            let y = b.emit(tensor::YieldOp { value, value_ty: b[value].ty.clone(), ..Default::default() });
             b.insert(y, blk, None);
         });
         self.rw.body[op].results[0]
@@ -239,10 +239,10 @@ impl<'a> Cr<'_, 'a, '_> {
 
     pub fn collapse(&mut self, v: ValueId, r: &[Vec<i64>], ty: Type<'a>) -> ValueId {
         let vt = self.ty(v);
-        self.emit(tensor::CollapseShapeOp::new(v, crate::Reshape::attr(&r.to_vec()), vt, ty))
+        self.emit(tensor::CollapseShapeOp { src: v, reassociation: crate::Reshape::attr(&r.to_vec()), src_ty: vt, result: ty, ..Default::default() })
     }
 
     pub fn index(&mut self, d: i64) -> ValueId {
-        self.emit(linalg::IndexOp::new(Attribute::i64(d), Type::Index))
+        self.emit(linalg::IndexOp { dim: Attribute::i64(d), result: Type::Index, ..Default::default() })
     }
 }

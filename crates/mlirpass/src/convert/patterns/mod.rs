@@ -46,6 +46,14 @@ pub use spirv::*;
 mod tensor;
 #[cfg(all(feature = "dialect.tensor", feature = "target.spirv", feature = "dialect.memref", feature = "dialect.func"))]
 pub use tensor::*;
+#[cfg(all(feature = "dialect.tosa", feature = "dialect.func", feature = "target.spirv"))]
+mod tosa;
+#[cfg(all(feature = "dialect.tosa", feature = "dialect.func", feature = "target.spirv"))]
+pub use tosa::*;
+#[cfg(all(feature = "dialect.func", feature = "dialect.arith", feature = "dialect.math", feature = "dialect.memref"))]
+mod wasmssa;
+#[cfg(all(feature = "dialect.func", feature = "dialect.arith", feature = "dialect.math", feature = "dialect.memref"))]
+pub use wasmssa::*;
 #[cfg(all(feature = "dialect.ub", feature = "target.spirv"))]
 mod ub;
 #[cfg(all(feature = "dialect.ub", feature = "target.spirv"))]

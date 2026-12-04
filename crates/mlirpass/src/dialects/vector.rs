@@ -18,8 +18,14 @@ impl Dialect for VectorDialect {
         "vector"
     }
 
+    fn materialize<'a>(&self, value: &mlirformat::Attribute<'a>, ty: &mlirformat::Type<'a>) -> Option<alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>> {
+        crate::VectorCanon::materialize(value, ty)
+    }
+
     fn implement(&self, i: &mut Implementations) {
         mlirformat::implement!(i, BodyCx, VectorScaleOp: OpAsmOpInterface);
+        crate::subsets::implement_vector_subsets(i);
+        crate::memory_space_casts::implement_vector(i);
         mlirformat::implement!(i, BodyCx, TransferReadOp: MemoryEffectOpInterface, ConditionallySpeculatable);
         mlirformat::implement!(i, BodyCx, TransferWriteOp: MemoryEffectOpInterface, ConditionallySpeculatable);
     }

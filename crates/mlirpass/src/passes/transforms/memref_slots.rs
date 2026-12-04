@@ -5,7 +5,7 @@ use mlirformat::{Attribute, Shaped, ShapedKind, Type};
 use crate::MemrefSlots;
 use super::memslot::{Destructurable, Promotable, Slots};
 use mlirformat::interfaces::types::{Deletion, DestructurableMemorySlot, MemorySlot};
-use crate::{Body, OpData, OpId, Rewriter, Use, ValueId};
+use crate::{Body, OpId, Rewriter, Use, ValueId};
 use mlirformat::Const;
 use mlirformat::memref;
 
@@ -85,7 +85,7 @@ impl Promotable for MemrefSlots {
     }
 
     fn default_value<'a>(&self, rw: &mut Rewriter<'_, 'a>, alloc: OpId, slot: &MemorySlot<'a>) -> ValueId {
-        let p = rw.emit(mlirformat::ub::PoisonOp::new(Some(Attribute::dialect("ub.poison", "")), slot.elem.clone()));
+        let p = rw.emit(mlirformat::ub::PoisonOp { value: Some(Attribute::dialect("ub.poison", "")), result: slot.elem.clone(), ..Default::default() });
         let loc = rw.body[alloc].loc();
         rw.body[p].set_loc(loc);
         rw.body[p].results[0]
@@ -164,7 +164,7 @@ impl Destructurable for MemrefSlots {
     }
 
     fn destructure<'a>(&self, _: Slots<'_>, rw: &mut Rewriter<'_, 'a>, alloc: OpId, slot: &DestructurableMemorySlot<'a>, used: &[Attribute<'a>], allocators: &mut Vec<OpId>) -> Vec<(Attribute<'a>, MemorySlot<'a>)> {
-        Self::sub_allocators(rw, &|rw, ty| rw.emit(memref::AllocaOp::new(Vec::new(), Vec::new(), None, Type::Index, Type::Index, ty)), alloc, slot, used, allocators)
+        Self::sub_allocators(rw, &|rw, ty| rw.emit(memref::AllocaOp { dynamic_sizes_ty: Type::Index, symbol_operands_ty: Type::Index, memref: ty, ..Default::default() }), alloc, slot, used, allocators)
     }
 
     fn handle_destructuring_complete<'a>(&self, rw: &mut Rewriter<'_, 'a>, alloc: OpId, _: &DestructurableMemorySlot<'a>) -> Option<OpId> {
@@ -192,163 +192,5 @@ impl Destructurable for MemrefSlots {
         let operands: crate::Ids<_> = rw.body[op].operands()[..keep].iter().copied().chain([ptr]).collect();
         rw.modify(op, |b| b.set_operands(op, operands));
         Deletion::Keep
-    }
-}
-
-#[cfg(feature = "dialect.test")]
-pub struct TestSlots;
-
-#[cfg(feature = "dialect.test")]
-impl TestSlots {
-    const ALLOCA: &str = "test.multi_slot_alloca";
-
-    fn without<'a>(rw: &mut Rewriter<'_, 'a>, alloc: OpId, ptr: ValueId) -> Option<OpId> {
-        let rest: Vec<ValueId> = rw.body[alloc].results.iter().copied().filter(|r| *r != ptr).collect();
-        let (ip, loc, types) = (rw.ip, rw.body[alloc].loc(), rw.body.types(&rest));
-        let new = (!rest.is_empty()).then(|| {
-            rw.set_before(alloc);
-            let new = rw.create(OpData { loc, ..OpData::build(Self::ALLOCA) }, &types);
-            for (old, new) in rest.iter().zip(rw.body[new].results.clone()) {
-                rw.replace_all_uses(*old, new);
-            }
-            new
-        });
-        rw.ip = ip;
-        rw.erase_op(alloc);
-        new
-    }
-}
-
-#[cfg(feature = "dialect.test")]
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum TestUser {
-    Alias,
-    CastAlias,
-    DualAlias,
-    PartialAlias,
-    Tracker,
-}
-
-#[cfg(feature = "dialect.test")]
-impl TestUser {
-    const TABLE: &[(&str, TestUser)] = &[
-        ("test.transparent_alias", TestUser::Alias),
-        ("test.transparent_cast_alias", TestUser::CastAlias),
-        ("test.transparent_dual_alias", TestUser::DualAlias),
-        ("test.partial_alias", TestUser::PartialAlias),
-        ("test.slot_tracker", TestUser::Tracker),
-    ];
-
-    fn of(b: &Body<'_>, op: OpId) -> Option<Self> {
-        Self::TABLE.iter().find(|(n, _)| *n == b[op].name()).map(|(_, k)| *k)
-    }
-
-    fn cast<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, inputs: &[ValueId], ty: &Type<'a>) -> ValueId {
-        let loc = rw.body[op].loc();
-        let types = rw.body.types(inputs);
-        let c = rw.emit(mlirformat::builtin::UnrealizedConversionCast::new(inputs.to_vec(), types, alloc::vec![ty.clone()]));
-        rw.body[c].set_loc(loc);
-        rw.body[c].results[0]
-    }
-
-    fn cast_if_needed<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, value: ValueId, ty: &Type<'a>) -> ValueId {
-        if rw.body[value].ty == *ty { value } else { Self::cast(rw, op, &[value], ty) }
-    }
-}
-
-#[cfg(feature = "dialect.test")]
-impl Promotable for TestSlots {
-    fn dialect(&self) -> &str {
-        "test"
-    }
-
-    fn can_uses_be_removed<'a>(&self, b: &Body<'a>, op: OpId, slot: Option<&MemorySlot<'a>>, blocking: &[Use], new_blocking: &mut Vec<Use>) -> Option<bool> {
-        let k = TestUser::of(b, op).filter(|_| slot.is_none())?;
-        if k == TestUser::Tracker {
-            let [u] = blocking else { return Some(false) };
-            return Some(u.index == 0);
-        }
-        for r in &b[op].results {
-            new_blocking.extend(b.use_list(*r));
-        }
-        Some(true)
-    }
-
-    fn remove_blocking_uses<'a>(&self, rw: &mut Rewriter<'_, 'a>, op: OpId, _: Option<&MemorySlot<'a>>, _: &[Use], _: Option<ValueId>) -> Deletion {
-        if TestUser::of(rw.body, op).is_some() { Deletion::Delete } else { Deletion::Keep }
-    }
-
-    fn requires_replaced_values(&self, b: &Body<'_>, op: OpId) -> bool {
-        TestUser::of(b, op) == Some(TestUser::Tracker)
-    }
-
-    fn visit_replaced_values<'a>(&self, rw: &mut Rewriter<'_, 'a>, op: OpId, replaced: &[(OpId, ValueId)]) {
-        let (loc, name) = (rw.body[op].loc(), rw.body[op].get("name").unwrap_or(Attribute::Unit));
-        for (at, v) in replaced {
-            rw.set_after(*at);
-            rw.create(OpData { loc: loc.clone(), ..OpData::build("test.tracked_value").operands(&[*v]).with("name", name.clone()) }, &[]);
-        }
-    }
-
-    fn slot_aliases<'a>(&self, b: &Body<'a>, op: OpId, operand: usize, _: &MemorySlot<'a>) -> Option<Vec<MemorySlot<'a>>> {
-        let k = TestUser::of(b, op).filter(|k| *k != TestUser::Tracker)?;
-        if operand != 0 {
-            return Some(Vec::new());
-        }
-        let n = if k == TestUser::DualAlias { 2 } else { 1 };
-        Some(b[op].results.iter().take(n).map(|r| MemorySlot { ptr: *r, elem: b[*r].ty.element_type().clone() }).collect())
-    }
-
-    fn project_to_alias<'a>(&self, rw: &mut Rewriter<'_, 'a>, op: OpId, _: &MemorySlot<'a>, alias: &MemorySlot<'a>, value: ValueId) -> ValueId {
-        match TestUser::of(rw.body, op) {
-            Some(TestUser::CastAlias | TestUser::DualAlias) => TestUser::cast_if_needed(rw, op, value, &alias.elem),
-            Some(TestUser::PartialAlias) => TestUser::cast(rw, op, &[value], &alias.elem),
-            _ => value,
-        }
-    }
-
-    fn project_to_slot<'a>(&self, rw: &mut Rewriter<'_, 'a>, op: OpId, parent: &MemorySlot<'a>, _: &MemorySlot<'a>, value: ValueId, reaching: ValueId) -> ValueId {
-        match TestUser::of(rw.body, op) {
-            Some(TestUser::CastAlias | TestUser::DualAlias) => TestUser::cast_if_needed(rw, op, value, &parent.elem),
-            Some(TestUser::PartialAlias) => TestUser::cast(rw, op, &[value, reaching], &parent.elem),
-            _ => value,
-        }
-    }
-
-    fn promotable_slots<'a>(&self, b: &Body<'a>, op: OpId) -> Option<Vec<MemorySlot<'a>>> {
-        (b[op].name() == Self::ALLOCA).then_some(())?;
-        Some(b[op].results.iter().map(|r| MemorySlot { ptr: *r, elem: b[*r].ty.element_type().clone() }).collect())
-    }
-
-    fn default_value<'a>(&self, rw: &mut Rewriter<'_, 'a>, alloc: OpId, slot: &MemorySlot<'a>) -> ValueId {
-        let data = OpData { loc: rw.body[alloc].loc(), ..OpData::build("test.constant").with("value", Attribute::i32(42)) };
-        let c = rw.create(data, core::slice::from_ref(&slot.elem));
-        rw.body[c].results[0]
-    }
-
-    fn handle_promotion_complete<'a>(&self, rw: &mut Rewriter<'_, 'a>, alloc: OpId, slot: &MemorySlot<'a>, default: Option<ValueId>) -> Option<OpId> {
-        MemrefSlots::drop_default(rw, default);
-        Self::without(rw, alloc, slot.ptr)
-    }
-}
-
-#[cfg(feature = "dialect.test")]
-impl Destructurable for TestSlots {
-    fn dialect(&self) -> &str {
-        "test"
-    }
-
-    fn destructurable_slots<'a>(&self, cx: Slots<'_>, b: &Body<'a>, op: OpId) -> Option<Vec<DestructurableMemorySlot<'a>>> {
-        (b[op].name() == Self::ALLOCA).then_some(())?;
-        let slot = |r: &ValueId| cx.subelements(&b[*r].ty).map(|subelements| DestructurableMemorySlot { slot: MemorySlot { ptr: *r, elem: b[*r].ty.clone() }, subelements });
-        Some(b[op].results.iter().filter_map(slot).collect())
-    }
-
-    fn destructure<'a>(&self, _: Slots<'_>, rw: &mut Rewriter<'_, 'a>, alloc: OpId, slot: &DestructurableMemorySlot<'a>, used: &[Attribute<'a>], allocators: &mut Vec<OpId>) -> Vec<(Attribute<'a>, MemorySlot<'a>)> {
-        MemrefSlots::sub_allocators(rw, &|rw, ty| rw.create(OpData::build(Self::ALLOCA), &[ty]), alloc, slot, used, allocators)
-    }
-
-    fn handle_destructuring_complete<'a>(&self, rw: &mut Rewriter<'_, 'a>, alloc: OpId, slot: &DestructurableMemorySlot<'a>) -> Option<OpId> {
-        Self::without(rw, alloc, slot.slot.ptr)
     }
 }

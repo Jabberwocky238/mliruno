@@ -281,7 +281,7 @@ impl Body<'_> {
 
     fn alike(&self, l: OpId, r: OpId) -> bool {
         let (a, b) = (&self[l], &self[r]);
-        a.name() == b.name() && a.all_attrs() == b.all_attrs() && a.regions().len() == b.regions().len() && a.successors().len() == b.successors().len() && a.operands().len() == b.operands().len() && self.types(&a.results) == self.types(&b.results) && a.operands().iter().zip(&b.operands()).all(|(x, y)| x == y || self[*x].ty == self[*y].ty)
+        self.same_kind(l, r) && a.all_attrs() == b.all_attrs() && a.regions().len() == b.regions().len() && a.successors().len() == b.successors().len() && a.operands().len() == b.operands().len() && self.types(&a.results) == self.types(&b.results) && a.operands().iter().zip(&b.operands()).all(|(x, y)| x == y || self[*x].ty == self[*y].ty)
     }
 
     fn order_in_block(&self, v: ValueId) -> usize {
@@ -367,7 +367,7 @@ impl Body<'_> {
         }
         for b in blocks {
             for (t, s) in self.predecessors(*b) {
-                self[t].successors()[s] = leader;
+                self.set_successor(t, s, leader);
             }
             for o in self.block_ops(*b).into_iter().rev() {
                 self.drop_result_uses(o);
@@ -536,7 +536,7 @@ impl Body<'_> {
 
     pub fn has_ssa_dominance(&self, region: RegionId) -> bool {
         let op = self[region].parent;
-        !self.has(op, Trait::HasOnlyGraphRegion) && !matches!(&*self[op].name(), "test.graph_region" | "test.isolated_graph_region")
+        !self.has(op, Trait::HasOnlyGraphRegion)
     }
 
     pub fn dom_tree(&self, region: RegionId) -> DomTree {

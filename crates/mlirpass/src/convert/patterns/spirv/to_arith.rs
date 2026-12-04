@@ -65,20 +65,20 @@ pub struct SpirvToArith;
 #[map(spirv::UGreaterThanOp => arith::CmpI, via = Self::cmp(CmpIPredicate::ugt as i64))]
 impl SpirvToArith {
     /// `op` as a `T` of the same operands and result type
-    fn plain<'a, T: crate::convert::from_operands::FromOperands<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
+    fn plain<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], to: crate::convert::from_operands::MapTarget<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let ty = cr.rw.body.result_ty(op);
-        let new = T::from_operands(&cr.rw.body, &ops, ty);
-        cr.replace_by(op, new);
+        let new = to.make(&cr.rw.body, &ops, ty);
+        cr.replace_box(op, new);
         true
     }
 
     /// `op` as a comparison `T` of predicate `pred`
-    fn cmp<'a, T: crate::convert::from_operands::FromCompare<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], pred: i64) -> bool {
+    fn cmp<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], to: crate::convert::from_operands::MapTarget<'a>, pred: i64) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let ty = cr.rw.body.result_ty(op);
-        let new = T::from_compare(&cr.rw.body, pred, ops[0], ops[1], ty);
-        cr.replace_by(op, new);
+        let new = to.compare(&cr.rw.body, pred, ops[0], ops[1], ty);
+        cr.replace_box(op, new);
         true
     }
 
@@ -91,7 +91,7 @@ impl SpirvToArith {
 
     #[convert(spirv::ConstantOp)]
     fn constant<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], c: spirv::ConstantOp<'a>) -> bool {
-        cr.replace_by(op, arith::Constant::new(c.value, c.constant));
+        cr.replace_by(op, arith::Constant { value: c.value, result: c.constant, ..Default::default() });
         true
     }
 
@@ -99,7 +99,7 @@ impl SpirvToArith {
     fn extract<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], e: spirv::CompositeExtractOp<'a>) -> bool {
         let (Some(ops), Some(at)) = (Cr::one_to_one(operands), Self::indices(&e.indices)) else { return false };
         let src_ty = cr.ty(ops[0]);
-        cr.replace_by(op, vector::ExtractOp::new(ops[0], Vec::new(), at, src_ty, Type::Index, e.component));
+        cr.replace_by(op, vector::ExtractOp { source: ops[0], static_position: at, source_ty: src_ty, dynamic_position_ty: Type::Index, result: e.component, ..Default::default() });
         true
     }
 
@@ -108,12 +108,12 @@ impl SpirvToArith {
     fn not<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], n: spirv::LogicalNotOp<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let ty = n.result;
-        let mut no = cr.emit(arith::Constant::new(Attribute::Bool(false), Type::I1));
+        let mut no = cr.emit(arith::Constant { value: Attribute::Bool(false), result: Type::I1, ..Default::default() });
         if ty != Type::I1 {
-            no = cr.emit(vector::BroadcastOp::new(no, Type::I1, ty.clone()));
+            no = cr.emit(vector::BroadcastOp { source: no, source_ty: Type::I1, vector: ty.clone(), ..Default::default() });
         }
         let operand_ty = cr.ty(ops[0]);
-        cr.replace_by(op, arith::CmpI::new(CmpIPredicate::eq, ops[0], no, operand_ty, ty));
+        cr.replace_by(op, arith::CmpI { predicate: CmpIPredicate::eq, lhs: ops[0], rhs: no, ty: operand_ty, result: ty, ..Default::default() });
         true
     }
 
@@ -121,7 +121,7 @@ impl SpirvToArith {
     fn insert<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], ins: spirv::CompositeInsertOp<'a>) -> bool {
         let (Some(ops), Some(at)) = (Cr::one_to_one(operands), Self::indices(&ins.indices)) else { return false };
         let value_ty = cr.ty(ops[0]);
-        cr.replace_by(op, vector::InsertOp::new(ops[0], ops[1], Vec::new(), at, value_ty, Type::Index, ins.result));
+        cr.replace_by(op, vector::InsertOp { value_to_store: ops[0], dest: ops[1], static_position: at, value_to_store_ty: value_ty, dynamic_position_ty: Type::Index, result: ins.result, ..Default::default() });
         true
     }
 
@@ -129,7 +129,7 @@ impl SpirvToArith {
     fn shuffle<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], sh: spirv::VectorShuffleOp<'a>) -> bool {
         let (Some(ops), Some(mask)) = (Cr::one_to_one(operands), Self::indices(&sh.components)) else { return false };
         let (t1, t2) = (cr.ty(ops[0]), cr.ty(ops[1]));
-        cr.replace_by(op, vector_hand::Shuffle::new(ops[0], ops[1], mask, t1, t2, sh.result));
+        cr.replace_by(op, vector_hand::Shuffle { v1: ops[0], v2: ops[1], mask, v1_ty: t1, v2_ty: t2, vector: sh.result, ..Default::default() });
         true
     }
 }

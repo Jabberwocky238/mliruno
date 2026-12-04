@@ -80,11 +80,11 @@ impl ConvertAffineForToGpu {
             let (lbm, ubm) = (AffineMap::try_from(&lf.lower_bound_map).ok()?, AffineMap::try_from(&lf.upper_bound_map).ok()?);
             let lb = rw.min_max(&lbm, lbo, true)?;
             let ub = rw.min_max(&ubm, ubo, false)?;
-            let mut range = rw.put(arith::SubI::new(ub, lb, None, rw.body[ub].ty.clone()));
+            let mut range = rw.put(arith::SubI { lhs: ub, rhs: lb, result: rw.body[ub].ty.clone(), ..Default::default() });
             let step_v = rw.body.for_step(cur);
             let step = rw.index_constant(step_v);
             if step_v != 1 {
-                range = rw.put(arith::CeilDivSI::new(range, step, rw.body[range].ty.clone()));
+                range = rw.put(arith::CeilDivSI { lhs: range, rhs: step, result: rw.body[range].ty.clone(), ..Default::default() });
             }
             dims.push(range);
             lbs.push(lb);
@@ -100,7 +100,7 @@ impl ConvertAffineForToGpu {
         let size = |k: usize, have: usize, off: usize| if k < have { Some(dims[off + k]) } else { one };
         let sizes: Vec<ValueId> = (0..3).map(|k| size(k, blocks, 0)).chain((0..3).map(|k| size(k, threads, blocks))).collect::<Option<_>>()?;
         let region = rw.new_region();
-        let launch = gpu_hand::LaunchOp::new(alloc::vec![], sizes[0], sizes[1], sizes[2], sizes[3], sizes[4], sizes[5], alloc::vec![], alloc::vec![], alloc::vec![], alloc::vec![], false, None, None, None, region, alloc::vec![], Type::Index, Type::int(32), alloc::vec![]);
+        let launch = gpu_hand::LaunchOp { grid_size_x: sizes[0], grid_size_y: sizes[1], grid_size_z: sizes[2], block_size_x: sizes[3], block_size_y: sizes[4], block_size_z: sizes[5], body: region, index_ty: Type::Index, i32_ty: Type::int(32), ..Default::default() };
         let launch = rw.emit_with(alloc::boxed::Box::new(launch), |b, o| {
             b[o].set_loc(loc.clone());
             let r = b.add_region(o);
@@ -110,7 +110,7 @@ impl ConvertAffineForToGpu {
         let term = rw.body.last_op(inner)?;
         let tloc = rw.body[term].loc();
         rw.body.erase(term);
-        let t = rw.body.emit(gpu::TerminatorOp::new());
+        let t = rw.body.emit(gpu::TerminatorOp { ..Default::default() });
         rw.body[t].set_loc(tloc);
         rw.body.insert(t, inner, None);
         let lblock: BlockId = rw.body[rw.body[launch].regions()[0]].blocks[0];
@@ -122,9 +122,9 @@ impl ConvertAffineForToGpu {
             let mut id = if i < blocks { args[i] } else { args[3 + i - blocks] };
             let (step, sv) = steps[i];
             if sv != 1 {
-                id = rw.put(arith::MulI::new(step, id, None, rw.body[step].ty.clone()));
+                id = rw.put(arith::MulI { lhs: step, rhs: id, result: rw.body[step].ty.clone(), ..Default::default() });
             }
-            let repl = rw.put(arith::AddI::new(lbs[i], id, None, rw.body[lbs[i]].ty.clone()));
+            let repl = rw.put(arith::AddI { lhs: lbs[i], rhs: id, result: rw.body[lbs[i]].ty.clone(), ..Default::default() });
             rw.body.replace_all_uses(*iv, repl);
         }
         rw.body.erase(root);

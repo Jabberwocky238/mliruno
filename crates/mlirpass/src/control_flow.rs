@@ -115,7 +115,7 @@ impl<'a> Body<'a> {
         let mut sizes: Vec<usize> = self[op].op.parts().operands.iter().map(|g| g.len()).collect();
         sizes[s.group] = sizes[s.group].saturating_add_signed(by);
         let new = self.regrouped(op, &operands, Some(&sizes)).unwrap_or_else(|g| panic!("`{}`: successor operands not resized", g.name));
-        self[op].op = new;
+        self.reset_op(op, new);
     }
 }
 
@@ -135,20 +135,36 @@ pub fn predecessors_of<'a, T: RegionBranchOpInterface<'a, BodyCx> + ?Sized>(t: &
 
 /// The ODS default bodies of `RegionBranchOpInterface`'s methods besides
 /// `get_entry_successor_operands`, `get_successor_regions` and `get_successor_inputs`
-/// (`but_entry`: and besides `get_entry_successor_regions`)
+/// (`but_entry`: and besides `get_entry_successor_regions`; `but_bounds`: besides
+/// `get_region_invocation_bounds`; `but_entry_bounds`: besides both)
+#[macro_export]
 macro_rules! region_branch_defaults {
     () => {
-        fn get_entry_successor_regions(&self, b: &$crate::Body<'a>, op: $crate::OpId, _: &[Option<mlirformat::Attribute<'a>>]) -> alloc::vec::Vec<mlirformat::interfaces::types::Succ> {
+        fn get_entry_successor_regions(&self, b: &$crate::Body<'a>, op: mlirformat::OpId, _: &[Option<mlirformat::Attribute<'a>>]) -> Vec<mlirformat::interfaces::types::Succ> {
             self.get_successor_regions(b, op, mlirformat::interfaces::types::Point::Parent)
         }
 
-        $crate::control_flow::region_branch_defaults!(but_entry);
+        $crate::region_branch_defaults!(but_entry);
+    };
+    (but_bounds) => {
+        fn get_entry_successor_regions(&self, b: &$crate::Body<'a>, op: mlirformat::OpId, _: &[Option<mlirformat::Attribute<'a>>]) -> Vec<mlirformat::interfaces::types::Succ> {
+            self.get_successor_regions(b, op, mlirformat::interfaces::types::Point::Parent)
+        }
+
+        $crate::region_branch_defaults!(but_entry_bounds);
     };
     (but_entry) => {
+        fn get_region_invocation_bounds(&self, b: &$crate::Body<'a>, op: mlirformat::OpId, _: &[Option<mlirformat::Attribute<'a>>]) -> Vec<mlirformat::interfaces::types::InvocationBounds> {
+            b[op].regions().iter().map(|_| mlirformat::interfaces::types::InvocationBounds { lower: 0, upper: None }).collect()
+        }
 
-        fn get_successor_regions_with_region(&self, b: &$crate::Body<'a>, op: $crate::OpId, region: mlirformat::RegionId) -> alloc::vec::Vec<mlirformat::interfaces::types::Succ> {
-            let mut out = alloc::vec::Vec::new();
-            for t in $crate::control_flow::region_terminators(b, region) {
+        $crate::region_branch_defaults!(but_entry_bounds);
+    };
+    (but_entry_bounds) => {
+
+        fn get_successor_regions_with_region(&self, b: &$crate::Body<'a>, op: mlirformat::OpId, region: mlirformat::RegionId) -> Vec<mlirformat::interfaces::types::Succ> {
+            let mut out = Vec::new();
+            for t in $crate::region_terminators(b, region) {
                 for s in self.get_successor_regions(b, op, mlirformat::interfaces::types::Point::Terminator(t)) {
                     if !out.contains(&s) {
                         out.push(s);
@@ -158,13 +174,13 @@ macro_rules! region_branch_defaults {
             out
         }
 
-        fn get_predecessors(&self, b: &$crate::Body<'a>, op: $crate::OpId, successor: mlirformat::interfaces::types::Succ) -> alloc::vec::Vec<mlirformat::interfaces::types::Point> {
-            $crate::control_flow::predecessors_of(self, b, op, successor)
+        fn get_predecessors(&self, b: &$crate::Body<'a>, op: mlirformat::OpId, successor: mlirformat::interfaces::types::Succ) -> Vec<mlirformat::interfaces::types::Point> {
+            $crate::predecessors_of(self, b, op, successor)
         }
 
-        fn get_predecessor_values(&self, b: &$crate::Body<'a>, op: $crate::OpId, successor: mlirformat::interfaces::types::Succ, index: i32) -> alloc::vec::Vec<$crate::ValueId> {
+        fn get_predecessor_values(&self, b: &$crate::Body<'a>, op: mlirformat::OpId, successor: mlirformat::interfaces::types::Succ, index: i32) -> Vec<mlirformat::ValueId> {
             let index = index as usize;
-            let mut out = alloc::vec::Vec::new();
+            let mut out = Vec::new();
             for p in self.get_predecessors(b, op, successor) {
                 let values = match p {
                     mlirformat::interfaces::types::Point::Parent => self.get_entry_successor_operands(b, op, successor),
@@ -175,43 +191,40 @@ macro_rules! region_branch_defaults {
             out
         }
 
-        fn get_region_invocation_bounds(&self, b: &$crate::Body<'a>, op: $crate::OpId, _: &[Option<mlirformat::Attribute<'a>>]) -> alloc::vec::Vec<mlirformat::interfaces::types::InvocationBounds> {
-            b[op].regions().iter().map(|_| mlirformat::interfaces::types::InvocationBounds { lower: 0, upper: None }).collect()
-        }
-
-        fn are_types_compatible(&self, _: &$crate::Body<'a>, _: $crate::OpId, lhs: mlirformat::Type<'a>, rhs: mlirformat::Type<'a>) -> bool {
+        fn are_types_compatible(&self, _: &$crate::Body<'a>, _: mlirformat::OpId, lhs: mlirformat::Type<'a>, rhs: mlirformat::Type<'a>) -> bool {
             lhs == rhs
         }
     };
 }
-pub(crate) use region_branch_defaults;
+
 
 /// The ODS default body of `RegionBranchTerminatorOpInterface::get_successor_regions`: what the
 /// parent region branch op says of this terminator
+#[macro_export]
 macro_rules! region_terminator_defaults {
     () => {
-        fn get_successor_regions(&self, b: &$crate::Body<'a>, op: $crate::OpId, _: &[Option<mlirformat::Attribute<'a>>]) -> alloc::vec::Vec<mlirformat::interfaces::types::Succ> {
-            let Some(parent) = b.parent_op(op) else { return alloc::vec::Vec::new() };
+        fn get_successor_regions(&self, b: &$crate::Body<'a>, op: mlirformat::OpId, _: &[Option<mlirformat::Attribute<'a>>]) -> Vec<mlirformat::interfaces::types::Succ> {
+            let Some(parent) = b.parent_op(op) else { return Vec::new() };
             b.region_successors(parent, mlirformat::interfaces::types::Point::Terminator(op)).into_iter().map(|(s, _)| s).collect()
         }
     };
 }
-pub(crate) use region_terminator_defaults;
+
 
 /// Implements `RegionBranchTerminatorOpInterface` for terminators that forward all their
 /// operands to whichever successor
+#[macro_export]
 macro_rules! forward_all_terminator {
     ($($op:ident),+ $(,)?) => {$(
         impl<'a> mlirformat::interfaces::control_flow_interfaces::RegionBranchTerminatorOpInterface<'a, $crate::BodyCx> for $op<'a> {
-            fn get_mutable_successor_operands(&self, b: &$crate::Body<'a>, op: $crate::OpId, _: mlirformat::interfaces::types::Succ) -> alloc::vec::Vec<mlirformat::interfaces::types::Operand> {
+            fn get_mutable_successor_operands(&self, b: &$crate::Body<'a>, op: mlirformat::OpId, _: mlirformat::interfaces::types::Succ) -> Vec<mlirformat::interfaces::types::Operand> {
                 (0..b[op].operands().len()).map(|i| (op, i)).collect()
             }
 
-            $crate::control_flow::region_terminator_defaults!();
+            $crate::region_terminator_defaults!();
         }
     )+};
 }
-pub(crate) use forward_all_terminator;
 
 impl<'a> Body<'a> {
     /// Whether `op` is a region branch op: its struct implements `RegionBranchOpInterface`

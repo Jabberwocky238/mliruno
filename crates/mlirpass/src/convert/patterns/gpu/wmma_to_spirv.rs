@@ -85,7 +85,7 @@ impl WmmaToSpirv {
         let Some(ptr) = Self::ptr(cr, op, &ops, 0, o) else { return false };
         let Some(ty) = Self::result_ty(cr, op) else { return false };
         let Some((stride, layout)) = Self::stride_layout(cr, op) else { return false };
-        cr.replace_by(op, spirv::KHRCooperativeMatrixLoadOp::new(ptr, stride, layout, None, None, cr.ty(ptr), cr.ty(stride), ty));
+        cr.replace_by(op, spirv::KHRCooperativeMatrixLoadOp { pointer: ptr, stride, matrix_layout: layout, pointer_ty: cr.ty(ptr), stride_ty: cr.ty(stride), result: ty, ..Default::default() });
         true
     }
 
@@ -99,7 +99,7 @@ impl WmmaToSpirv {
         let names: Vec<&str> = ["ASigned", "BSigned", "CSigned", "ResultSigned"].into_iter().zip(&types).filter(|(_, t)| signed(t)).map(|(n, _)| n).collect();
         let operands = (!names.is_empty()).then(|| Attribute::dialect_with("spirv.cooperative_matrix_operands_khr", names.join("|")));
         let [at, bt, ..] = types;
-        cr.replace_by(op, spirv::KHRCooperativeMatrixMulAddOp::new(ops[0], ops[1], ops[2], operands, at, bt, ty));
+        cr.replace_by(op, spirv::KHRCooperativeMatrixMulAddOp { a: ops[0], b: ops[1], c: ops[2], matrix_operands: operands, a_ty: at, b_ty: bt, result: ty, ..Default::default() });
         true
     }
 
@@ -108,7 +108,7 @@ impl WmmaToSpirv {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let Some(ptr) = Self::ptr(cr, op, &ops, 1, o) else { return false };
         let Some((stride, layout)) = Self::stride_layout(cr, op) else { return false };
-        cr.replace_by(op, spirv::KHRCooperativeMatrixStoreOp::new(ptr, ops[0], stride, layout, None, None, cr.ty(ptr), cr.ty(ops[0]), cr.ty(stride)));
+        cr.replace_by(op, spirv::KHRCooperativeMatrixStoreOp { pointer: ptr, object: ops[0], stride, matrix_layout: layout, pointer_ty: cr.ty(ptr), object_ty: cr.ty(ops[0]), stride_ty: cr.ty(stride), ..Default::default() });
         true
     }
 
@@ -116,7 +116,7 @@ impl WmmaToSpirv {
     fn constant<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: MemrefSpirvOptions, _: gpu::SubgroupMmaConstantMatrixOp<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let Some(ty) = Self::result_ty(cr, op) else { return false };
-        { let o_: &[ValueId] = &ops; cr.replace_by(op, spirv::CompositeConstructOp::new(o_[0..].to_vec(), cr.rw.body.types(&o_[0..]), ty)) };
+        { let o_: &[ValueId] = &ops; cr.replace_by(op, spirv::CompositeConstructOp { constituents: o_[0..].to_vec(), constituents_ty: cr.rw.body.types(&o_[0..]), result: ty, ..Default::default() }) };
         true
     }
 
@@ -157,24 +157,24 @@ impl WmmaToSpirv {
             "addf" | "addi" | "subf" | "subi" | "mulf" | "divf" | "divs" | "divu" => {
                 let Some([l, r]) = binary(&ops) else { return false };
                 match kind {
-                    "addf" => cr.replace_by(op, spirv::FAddOp::new(l, r, ty)),
-                    "addi" => cr.replace_by(op, spirv::IAddOp::new(l, r, ty)),
-                    "subf" => cr.replace_by(op, spirv::FSubOp::new(l, r, ty)),
-                    "subi" => cr.replace_by(op, spirv::ISubOp::new(l, r, ty)),
-                    "mulf" => cr.replace_by(op, spirv::FMulOp::new(l, r, ty)),
-                    "divf" => cr.replace_by(op, spirv::FDivOp::new(l, r, ty)),
-                    "divs" => cr.replace_by(op, spirv::SDivOp::new(l, r, ty)),
-                    _ => cr.replace_by(op, spirv::UDivOp::new(l, r, ty)),
+                    "addf" => cr.replace_by(op, spirv::FAddOp { operand1: l, operand2: r, result: ty, ..Default::default() }),
+                    "addi" => cr.replace_by(op, spirv::IAddOp { operand1: l, operand2: r, result: ty, ..Default::default() }),
+                    "subf" => cr.replace_by(op, spirv::FSubOp { operand1: l, operand2: r, result: ty, ..Default::default() }),
+                    "subi" => cr.replace_by(op, spirv::ISubOp { operand1: l, operand2: r, result: ty, ..Default::default() }),
+                    "mulf" => cr.replace_by(op, spirv::FMulOp { operand1: l, operand2: r, result: ty, ..Default::default() }),
+                    "divf" => cr.replace_by(op, spirv::FDivOp { operand1: l, operand2: r, result: ty, ..Default::default() }),
+                    "divs" => cr.replace_by(op, spirv::SDivOp { operand1: l, operand2: r, result: ty, ..Default::default() }),
+                    _ => cr.replace_by(op, spirv::UDivOp { operand1: l, operand2: r, result: ty, ..Default::default() }),
                 };
             }
             "negatef" | "negates" | "extf" | "truncf" => {
                 let Some([x]) = unary(&ops) else { return false };
                 match kind {
-                    "negatef" => cr.replace_by(op, spirv::FNegateOp::new(x, ty)),
-                    "negates" => cr.replace_by(op, spirv::SNegateOp::new(x, ty)),
+                    "negatef" => cr.replace_by(op, spirv::FNegateOp { operand: x, result: ty, ..Default::default() }),
+                    "negates" => cr.replace_by(op, spirv::SNegateOp { operand: x, result: ty, ..Default::default() }),
                     _ => {
                         let xt = cr.ty(x);
-                        cr.replace_by(op, spirv::FConvertOp::new(x, xt, ty))
+                        cr.replace_by(op, spirv::FConvertOp { operand: x, operand_ty: xt, result: ty, ..Default::default() })
                     }
                 };
             }
@@ -204,7 +204,7 @@ impl WmmaToSpirv {
         let Some(cc) = b.def_op(splat).filter(|d| b[*d].is::<spirv::CompositeConstructOp>()) else { return false };
         let [scalar] = b[cc].operands()[..] else { return false };
         let Some(ty) = Self::result_ty(cr, op) else { return false };
-        cr.replace_by(op, spirv::MatrixTimesScalarOp::new(matrix, scalar, cr.ty(scalar), ty));
+        cr.replace_by(op, spirv::MatrixTimesScalarOp { matrix, scalar, scalar_ty: cr.ty(scalar), result: ty, ..Default::default() });
         true
     }
 }

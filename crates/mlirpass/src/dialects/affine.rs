@@ -9,7 +9,7 @@ use mlirformat::interfaces::types::{Point, Speculatability, Succ};
 use mlirformat::interfaces::Implementations;
 use mlirformat::Attribute;
 
-use crate::control_flow::{forward_all_terminator, region_branch_defaults};
+use crate::{forward_all_terminator, region_branch_defaults};
 use crate::{Body, BodyCx, Dialect, OpId, ValueId};
 
 pub struct AffineDialect;
@@ -17,6 +17,10 @@ pub struct AffineDialect;
 impl Dialect for AffineDialect {
     fn namespace(&self) -> &str {
         "affine"
+    }
+
+    fn materialize<'a>(&self, value: &mlirformat::Attribute<'a>, ty: &mlirformat::Type<'a>) -> Option<alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>> {
+        crate::AffineCanon::materialize(value, ty)
     }
 
     fn implement(&self, i: &mut Implementations) {

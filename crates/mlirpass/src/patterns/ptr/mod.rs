@@ -11,13 +11,12 @@ enum Op {
     PtrAdd,
 }
 
-impl Op {
-    const TABLE: [(&str, Op); 4] = [("ptr.constant", Op::Constant), ("ptr.from_ptr", Op::FromPtr), ("ptr.to_ptr", Op::ToPtr), ("ptr.ptr_add", Op::PtrAdd)];
-
-    fn of(name: &str) -> Option<Self> {
-        Self::TABLE.iter().find(|(n, _)| *n == name).map(|(_, k)| *k)
-    }
-}
+crate::patterns::canonicalize::op_folds!(implement_folds, PtrCanon::fold;
+    ptr::ConstantOp => Op::Constant,
+    ptr::FromPtrOp => Op::FromPtr,
+    ptr::ToPtrOp => Op::ToPtr,
+    ptr::PtrAddOp => Op::PtrAdd,
+);
 
 pub struct PtrCanon;
 
@@ -60,8 +59,7 @@ impl PtrCanon {
         ptr
     }
 
-    pub fn fold<'a>(b: &mut Body<'a>, op: OpId, c: &[Option<Attribute<'a>>]) -> Fold<'a> {
-        let Some(k) = Op::of(&b[op].name()) else { return Fold::Failed };
+    fn fold<'a>(b: &mut Body<'a>, op: OpId, c: &[Option<Attribute<'a>>], k: Op) -> Fold<'a> {
         let found = match k {
             Op::Constant => return b[op].get("value").map_or(Fold::Failed, |a| Folded::Attr(a).into()),
             Op::FromPtr => Self::from_ptr(b, op),

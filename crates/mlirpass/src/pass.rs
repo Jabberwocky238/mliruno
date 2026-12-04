@@ -813,6 +813,7 @@ impl crate::Interfaces<'_> {
     pub fn upstream() -> Self {
         use crate::*;
         let mut i = Self::new();
+        implement_folds(&mut i.implementations);
         #[cfg(feature = "dialect.affine")]
         i.register(&AffineDialect);
         #[cfg(feature = "dialect.arith")]
@@ -851,14 +852,13 @@ impl crate::Interfaces<'_> {
         i.register(&SpirvDialect);
         #[cfg(feature = "dialect.tensor")]
         i.register(&TensorDialect);
-        #[cfg(feature = "dialect.test")]
-        i.register(&TestDialect);
         #[cfg(feature = "dialect.tosa")]
         i.register(&TosaDialect);
         #[cfg(feature = "dialect.ub")]
         i.register(&UbDialect);
         #[cfg(feature = "dialect.vector")]
         i.register(&VectorDialect);
+        i.register(&crate::TransformDialect);
         i
     }
 }

@@ -16,12 +16,12 @@ pub struct PromoteBuffersToStack {
     max_rank: usize,
 }
 
-struct ViewFlow {
+pub(crate) struct ViewFlow {
     deps: BTreeMap<ValueId, BTreeSet<ValueId>>,
 }
 
 impl ViewFlow {
-    fn new(b: &Body<'_>, root: OpId) -> Self {
+    pub(crate) fn new(b: &Body<'_>, root: OpId) -> Self {
         let mut f = Self { deps: BTreeMap::new() };
         for op in b.ops_in(root) {
             let d = &b[op];
@@ -61,7 +61,7 @@ impl ViewFlow {
         self.deps.entry(from).or_default().insert(to);
     }
 
-    fn resolve(&self, v: ValueId) -> BTreeSet<ValueId> {
+    pub(crate) fn resolve(&self, v: ValueId) -> BTreeSet<ValueId> {
         let mut out = BTreeSet::new();
         let mut queue = alloc::vec![v];
         while let Some(x) = queue.pop() {
@@ -76,7 +76,7 @@ impl ViewFlow {
 }
 
 impl Body<'_> {
-    fn is_loop(&self, op: OpId) -> bool {
+    pub(crate) fn is_loop(&self, op: OpId) -> bool {
         self.has(op, Trait::LoopLikeOpInterface) || self[op].is::<scf_hand::While>()
     }
 

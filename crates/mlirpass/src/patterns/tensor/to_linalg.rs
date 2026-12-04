@@ -25,8 +25,8 @@ impl TensorToLinalg {
             let size = cr.mixed_size(src, d);
             let size = Self::idx(cr, size);
             let (l, h) = (Self::idx(cr, low[d]), Self::idx(cr, high[d]));
-            let plus_low = cr.rw.emit_or_fold(arith::AddI::new(size, l, None, Type::Index))[0];
-            dynamic.push(cr.rw.emit_or_fold(arith::AddI::new(plus_low, h, None, Type::Index))[0]);
+            let plus_low = cr.rw.emit_or_fold(arith::AddI { lhs: size, rhs: l, result: Type::Index, ..Default::default() })[0];
+            dynamic.push(cr.rw.emit_or_fold(arith::AddI { lhs: plus_low, rhs: h, result: Type::Index, ..Default::default() })[0]);
         }
         let Type::Shaped(s) = &rt else { return false };
         let empty = cr.empty(&dims, (*s.elem).clone(), &dynamic);

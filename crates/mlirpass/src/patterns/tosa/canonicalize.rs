@@ -188,48 +188,46 @@ impl<'a> Tf<'_, '_, 'a> {
         Some(Scalar::Int(ApInt::new(1, i128::from(b))))
     }
 
-    fn fold(self) -> Fold<'a> {
-        let name = alloc::string::String::from(self.b[self.op].name().strip_prefix("tosa.").unwrap_or(""));
-        match name.as_str() {
-            "const" | "const_shape" => self.b[self.op].get("values").map_or(Fold::Failed, |a| Folded::Attr(a).into()),
-            "add" | "sub" => self.add_sub(name == "add"),
-            "mul" => self.mul(),
-            "intdiv" => self.int_div(),
-            "greater" => self.binary(self.result_ty(), |a, b, u| Self::bool(if u { a.ucmp(b) } else { a.scmp(b) }.is_gt()), |a, b| Self::bool(a.compare(b) == Some(core::cmp::Ordering::Greater))),
-            "greater_equal" => self.binary(self.result_ty(), |a, b, u| Self::bool(if u { a.ucmp(b) } else { a.scmp(b) }.is_ge()), |a, b| Self::bool(matches!(a.compare(b), Some(core::cmp::Ordering::Greater | core::cmp::Ordering::Equal)))),
-            "equal" => self.equal(),
-            "cast" => self.cast(),
-            "reduce_all" | "reduce_any" | "reduce_max" | "reduce_min" | "reduce_product" | "reduce_sum" => self.reduce(),
-            "reshape" => self.reshape(),
-            "pad" => self.pad(),
-            "resize" => self.resize(),
-            "reverse" => self.reverse(),
-            "slice" => self.slice(),
-            "select" => self.select(),
-            "tile" => self.tile(),
-            "transpose" => self.transpose(),
-            "negate" => self.negate(),
-            "abs" => {
+    fn fold(self, kind: TosaFold) -> Fold<'a> {
+        match kind {
+            TosaFold::Const | TosaFold::ConstShape => self.b[self.op].get("values").map_or(Fold::Failed, |a| Folded::Attr(a).into()),
+            TosaFold::Add | TosaFold::Sub => self.add_sub(kind == TosaFold::Add),
+            TosaFold::Mul => self.mul(),
+            TosaFold::Intdiv => self.int_div(),
+            TosaFold::Greater => self.binary(self.result_ty(), |a, b, u| Self::bool(if u { a.ucmp(b) } else { a.scmp(b) }.is_gt()), |a, b| Self::bool(a.compare(b) == Some(core::cmp::Ordering::Greater))),
+            TosaFold::GreaterEqual => self.binary(self.result_ty(), |a, b, u| Self::bool(if u { a.ucmp(b) } else { a.scmp(b) }.is_ge()), |a, b| Self::bool(matches!(a.compare(b), Some(core::cmp::Ordering::Greater | core::cmp::Ordering::Equal)))),
+            TosaFold::Equal => self.equal(),
+            TosaFold::Cast => self.cast(),
+            TosaFold::ReduceAll | TosaFold::ReduceAny | TosaFold::ReduceMax | TosaFold::ReduceMin | TosaFold::ReduceProduct | TosaFold::ReduceSum => self.reduce(),
+            TosaFold::Reshape => self.reshape(),
+            TosaFold::Pad => self.pad(),
+            TosaFold::Resize => self.resize(),
+            TosaFold::Reverse => self.reverse(),
+            TosaFold::Slice => self.slice(),
+            TosaFold::Select => self.select(),
+            TosaFold::Tile => self.tile(),
+            TosaFold::Transpose => self.transpose(),
+            TosaFold::Negate => self.negate(),
+            TosaFold::Abs => {
                 let input = self.operand(0);
                 if self.b.def_of::<tosa::AbsOp>(input).is_some() { self.input_if_same(input) } else { Fold::Failed }
             }
-            "reciprocal" => self.reciprocal(),
-            "argmax" => self.argmax(),
-            "dim" => self.dim(),
-            "add_shape" => self.shape_binary(ShapeFold::Add),
-            "sub_shape" => self.shape_binary(ShapeFold::Sub),
-            "mul_shape" => self.shape_binary(ShapeFold::Mul),
-            "div_ceil_shape" => self.shape_binary(ShapeFold::DivCeil),
-            "div_floor_shape" => self.shape_binary(ShapeFold::DivFloor),
-            "mod_shape" => self.shape_binary(ShapeFold::Mod),
-            "max_shape" => self.shape_binary(ShapeFold::Max),
-            "min_shape" => self.shape_binary(ShapeFold::Min),
-            "exp2_shape" => self.shape_unary(ShapeFold::Exp2),
-            "log2_ceil_shape" => self.shape_unary(ShapeFold::Log2Ceil),
-            "log2_floor_shape" => self.shape_unary(ShapeFold::Log2Floor),
-            "concat_shape" => self.concat_shape(),
-            "slice_shape" => self.slice_shape(),
-            _ => Fold::Failed,
+            TosaFold::Reciprocal => self.reciprocal(),
+            TosaFold::Argmax => self.argmax(),
+            TosaFold::Dim => self.dim(),
+            TosaFold::AddShape => self.shape_binary(ShapeFold::Add),
+            TosaFold::SubShape => self.shape_binary(ShapeFold::Sub),
+            TosaFold::MulShape => self.shape_binary(ShapeFold::Mul),
+            TosaFold::DivCeilShape => self.shape_binary(ShapeFold::DivCeil),
+            TosaFold::DivFloorShape => self.shape_binary(ShapeFold::DivFloor),
+            TosaFold::ModShape => self.shape_binary(ShapeFold::Mod),
+            TosaFold::MaxShape => self.shape_binary(ShapeFold::Max),
+            TosaFold::MinShape => self.shape_binary(ShapeFold::Min),
+            TosaFold::Exp2Shape => self.shape_unary(ShapeFold::Exp2),
+            TosaFold::Log2CeilShape => self.shape_unary(ShapeFold::Log2Ceil),
+            TosaFold::Log2FloorShape => self.shape_unary(ShapeFold::Log2Floor),
+            TosaFold::ConcatShape => self.concat_shape(),
+            TosaFold::SliceShape => self.slice_shape(),
         }
     }
 
@@ -678,6 +676,98 @@ fn perms(b: &Body<'_>, op: OpId) -> Vec<i64> {
 
 pub struct TosaCanon;
 
+/// The tosa ops with a folder
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TosaFold {
+    Const,
+    ConstShape,
+    Add,
+    Sub,
+    Mul,
+    Intdiv,
+    Greater,
+    GreaterEqual,
+    Equal,
+    Cast,
+    ReduceAll,
+    ReduceAny,
+    ReduceMax,
+    ReduceMin,
+    ReduceProduct,
+    ReduceSum,
+    Reshape,
+    Pad,
+    Resize,
+    Reverse,
+    Slice,
+    Select,
+    Tile,
+    Transpose,
+    Negate,
+    Abs,
+    Reciprocal,
+    Argmax,
+    Dim,
+    AddShape,
+    SubShape,
+    MulShape,
+    DivCeilShape,
+    DivFloorShape,
+    ModShape,
+    MaxShape,
+    MinShape,
+    Exp2Shape,
+    Log2CeilShape,
+    Log2FloorShape,
+    ConcatShape,
+    SliceShape,
+}
+
+crate::patterns::canonicalize::op_folds!(implement_folds, TosaCanon::fold;
+    tosa::ConstOp => TosaFold::Const,
+    tosa::ConstShapeOp => TosaFold::ConstShape,
+    tosa::AddOp => TosaFold::Add,
+    tosa::SubOp => TosaFold::Sub,
+    tosa::MulOp => TosaFold::Mul,
+    tosa::IntDivOp => TosaFold::Intdiv,
+    tosa::GreaterOp => TosaFold::Greater,
+    tosa::GreaterEqualOp => TosaFold::GreaterEqual,
+    tosa::EqualOp => TosaFold::Equal,
+    tosa::CastOp => TosaFold::Cast,
+    tosa::ReduceAllOp => TosaFold::ReduceAll,
+    tosa::ReduceAnyOp => TosaFold::ReduceAny,
+    tosa::ReduceMaxOp => TosaFold::ReduceMax,
+    tosa::ReduceMinOp => TosaFold::ReduceMin,
+    tosa::ReduceProductOp => TosaFold::ReduceProduct,
+    tosa::ReduceSumOp => TosaFold::ReduceSum,
+    tosa::ReshapeOp => TosaFold::Reshape,
+    tosa::PadOp => TosaFold::Pad,
+    tosa::ResizeOp => TosaFold::Resize,
+    tosa::ReverseOp => TosaFold::Reverse,
+    tosa::SliceOp => TosaFold::Slice,
+    tosa::SelectOp => TosaFold::Select,
+    tosa::TileOp => TosaFold::Tile,
+    tosa::TransposeOp => TosaFold::Transpose,
+    tosa::NegateOp => TosaFold::Negate,
+    tosa::AbsOp => TosaFold::Abs,
+    tosa::ReciprocalOp => TosaFold::Reciprocal,
+    tosa::ArgMaxOp => TosaFold::Argmax,
+    tosa::DimOp => TosaFold::Dim,
+    tosa::AddShapeOp => TosaFold::AddShape,
+    tosa::SubShapeOp => TosaFold::SubShape,
+    tosa::MulShapeOp => TosaFold::MulShape,
+    tosa::DivCeilShapeOp => TosaFold::DivCeilShape,
+    tosa::DivFloorShapeOp => TosaFold::DivFloorShape,
+    tosa::ModShapeOp => TosaFold::ModShape,
+    tosa::MaxShapeOp => TosaFold::MaxShape,
+    tosa::MinShapeOp => TosaFold::MinShape,
+    tosa::Exp2ShapeOp => TosaFold::Exp2Shape,
+    tosa::Log2CeilShapeOp => TosaFold::Log2CeilShape,
+    tosa::Log2FloorShapeOp => TosaFold::Log2FloorShape,
+    tosa::ConcatShapeOp => TosaFold::ConcatShape,
+    tosa::SliceShapeOp => TosaFold::SliceShape,
+);
+
 #[crate::patterns]
 impl TosaCanon {
     #[rewrite(tosa::ClampOp)]
@@ -759,14 +849,14 @@ impl TosaCanon {
     #[rewrite(tosa::AvgPool2dAdaptiveOp)]
     fn avg_pool2d_adaptive_to_avg_pool2d<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, a: tosa::AvgPool2dAdaptiveOp<'a>) -> bool {
         let Some([kernel, stride, pad]) = Pool::from_adaptive(rw.body, [a.kernel, a.stride, a.pad]) else { return false };
-        rw.replace_by(op, tosa::AvgPool2dOp::new(a.input, a.input_zp, a.output_zp, kernel, stride, pad, a.acc_type, a.input_ty, a.input_zp_ty, a.output_zp_ty, a.output));
+        rw.replace_by(op, tosa::AvgPool2dOp { input: a.input, input_zp: a.input_zp, output_zp: a.output_zp, kernel, stride, pad, acc_type: a.acc_type, input_ty: a.input_ty, input_zp_ty: a.input_zp_ty, output_zp_ty: a.output_zp_ty, output: a.output, ..Default::default() });
         true
     }
 
     #[rewrite(tosa::MaxPool2dAdaptiveOp)]
     fn max_pool2d_adaptive_to_max_pool2d<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, m: tosa::MaxPool2dAdaptiveOp<'a>) -> bool {
         let Some([kernel, stride, pad]) = Pool::from_adaptive(rw.body, [m.kernel, m.stride, m.pad]) else { return false };
-        rw.replace_by(op, tosa::MaxPool2dOp::new(m.input, kernel, stride, pad, m.nan_mode, m.input_ty, m.output));
+        rw.replace_by(op, tosa::MaxPool2dOp { input: m.input, kernel, stride, pad, nan_mode: m.nan_mode, input_ty: m.input_ty, output: m.output, ..Default::default() });
         true
     }
 
@@ -834,7 +924,7 @@ impl TosaCanon {
         rw.set_before(op);
         let start = const_shape(rw, &starts);
         let size = const_shape(rw, &sizes);
-        rw.replace_by(op, tosa::SliceOp::new(input, start, size, rw.body[input].ty.clone(), rw.body[start].ty.clone(), rw.body[size].ty.clone(), ty));
+        rw.replace_by(op, tosa::SliceOp { input1: input, start, size, input1_ty: rw.body[input].ty.clone(), start_ty: rw.body[start].ty.clone(), size_ty: rw.body[size].ty.clone(), output: ty, ..Default::default() });
         true
     }
 
@@ -879,10 +969,10 @@ impl TosaCanon {
         let (pad_const, size, ty) = (b[pad].operands()[2], b[op].operands()[2], b[b[op].results[0]].ty.clone());
         rw.set_before(op);
         let paddings = const_shape(rw, &new_paddings);
-        let new_pad = rw.emit(tosa::PadOp::new(input, paddings, pad_const, rw.body[input].ty.clone(), rw.body[paddings].ty.clone(), rw.body[pad_const].ty.clone(), pad_ty));
+        let new_pad = rw.emit(tosa::PadOp { input1: input, padding: paddings, pad_const, input1_ty: rw.body[input].ty.clone(), padding_ty: rw.body[paddings].ty.clone(), pad_const_ty: rw.body[pad_const].ty.clone(), output: pad_ty, ..Default::default() });
         let new_pad = rw.body[new_pad].results[0];
         let start = const_shape(rw, &new_starts);
-        rw.replace_by(op, tosa::SliceOp::new(new_pad, start, size, rw.body[new_pad].ty.clone(), rw.body[start].ty.clone(), rw.body[size].ty.clone(), ty));
+        rw.replace_by(op, tosa::SliceOp { input1: new_pad, start, size, input1_ty: rw.body[new_pad].ty.clone(), start_ty: rw.body[start].ty.clone(), size_ty: rw.body[size].ty.clone(), output: ty, ..Default::default() });
         true
     }
 
@@ -902,7 +992,7 @@ impl TosaCanon {
         let (input, start, ty) = (b[op].operands()[0], b[op].operands()[1], b[b[op].results[0]].ty.clone());
         rw.set_before(op);
         let size = const_shape(rw, &sizes);
-        rw.replace_by(op, tosa::SliceOp::new(input, start, size, rw.body[input].ty.clone(), rw.body[start].ty.clone(), rw.body[size].ty.clone(), ty));
+        rw.replace_by(op, tosa::SliceOp { input1: input, start, size, input1_ty: rw.body[input].ty.clone(), start_ty: rw.body[start].ty.clone(), size_ty: rw.body[size].ty.clone(), output: ty, ..Default::default() });
         true
     }
 
@@ -939,7 +1029,7 @@ impl TosaCanon {
             return false;
         }
         let ty = b[b[op].results[0]].ty.clone();
-        rw.replace_by(op, tosa::CastOp::new(src, rw.body[src].ty.clone(), ty));
+        rw.replace_by(op, tosa::CastOp { input: src, input_ty: rw.body[src].ty.clone(), output: ty, ..Default::default() });
         true
     }
 
@@ -977,7 +1067,7 @@ impl TosaCanon {
             return false;
         }
         let (values, indices, ty) = (b[op].operands()[0], b[op].operands()[1], b[b[op].results[0]].ty.clone());
-        rw.replace_by(op, tosa::GatherOp::new(values, indices, rw.body[values].ty.clone(), rw.body[indices].ty.clone(), ty));
+        rw.replace_by(op, tosa::GatherOp { values, indices, values_ty: rw.body[values].ty.clone(), indices_ty: rw.body[indices].ty.clone(), output: ty, ..Default::default() });
         true
     }
 
@@ -1021,7 +1111,7 @@ impl TosaCanon {
         let &[input] = &b[op].operands()[..] else { return false };
         let ty = b[b[op].results[0]].ty.clone();
         if b[input].ty != ty {
-            rw.replace_by(op, tensor::CastOp::new(input, rw.body[input].ty.clone(), ty));
+            rw.replace_by(op, tensor::CastOp { source: input, source_ty: rw.body[input].ty.clone(), dest: ty, ..Default::default() });
         } else {
             rw.replace_op(op, &[input]);
         }
@@ -1049,7 +1139,7 @@ impl TosaCanon {
         let ty = b[b[op].results[0]].ty.clone();
         let src = b[inner].operands()[0];
         let values = composed.iter().map(|p| alloc::format!("{p}").into()).collect();
-        rw.replace_by(op, tosa::TransposeOp::new(src, Attribute::DenseArray { ty: Type::int(32), values }, rw.body[src].ty.clone(), ty));
+        rw.replace_by(op, tosa::TransposeOp { input1: src, perms: Attribute::DenseArray { ty: Type::int(32), values }, input1_ty: rw.body[src].ty.clone(), output: ty, ..Default::default() });
         true
     }
 
@@ -1073,7 +1163,7 @@ impl TosaCanon {
         let ty = b[b[op].results[0]].ty.clone();
         rw.set_before(op);
         let s = const_shape(rw, &shape);
-        rw.replace_by(op, tosa::ReshapeOp::new(input, s, rw.body[input].ty.clone(), rw.body[s].ty.clone(), ty));
+        rw.replace_by(op, tosa::ReshapeOp { input1: input, shape: s, input1_ty: rw.body[input].ty.clone(), shape_ty: rw.body[s].ty.clone(), output: ty, ..Default::default() });
         true
     }
 }
@@ -1214,21 +1304,21 @@ fn const_shape<'a>(rw: &mut crate::Rewriter<'_, 'a>, shape: &[i64]) -> ValueId {
     let n = shape.len() as i64;
     let tensor = Type::Shaped(alloc::boxed::Box::new(mlirformat::Shaped { kind: mlirformat::ShapedKind::Tensor, shape: Some(alloc::vec![Dim::Static(n)]), elem: Type::Index.into(), extras: Vec::new() }));
     let ty = Type::Extended(alloc::boxed::Box::new(mlirformat::Extended { name: "tosa.shape".into(), body: Some(alloc::format!("<{n}>").into()), params: Vec::new() }));
-    let o = rw.emit(tosa::ConstShapeOp::new(Const { ty: tensor, values, elements: true }.into(), ty));
+    let o = rw.emit(tosa::ConstShapeOp { values: Const { ty: tensor, values, elements: true }.into(), output: ty, ..Default::default() });
     rw.body[o].results[0]
 }
 
 impl TosaCanon {
-    pub fn fold<'a>(b: &mut Body<'a>, op: OpId, c: &[Option<Attribute<'a>>]) -> Fold<'a> {
-        Tf { b, op, c }.fold()
+    fn fold<'a>(b: &mut Body<'a>, op: OpId, c: &[Option<Attribute<'a>>], kind: TosaFold) -> Fold<'a> {
+        Tf { b, op, c }.fold(kind)
     }
 
     pub fn materialize<'a>(value: &Attribute<'a>, ty: &Type<'a>) -> Option<alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>> {
         let k = Const::try_from(value).ok().filter(|k| k.elements)?;
         if matches!(ty, Type::Extended(e) if e.name == "tosa.shape") {
-            return Some(alloc::boxed::Box::new(mlirformat::tosa::ConstShapeOp::new(k.into(), ty.clone())));
+            return Some(alloc::boxed::Box::new(mlirformat::tosa::ConstShapeOp { values: k.into(), output: ty.clone(), ..Default::default() }));
         }
-        Some(alloc::boxed::Box::new(mlirformat::tosa::ConstOp::new(k.into(), ty.clone())))
+        Some(alloc::boxed::Box::new(mlirformat::tosa::ConstOp { values: k.into(), output: ty.clone(), ..Default::default() }))
     }
 
     pub fn canonicalization(set: &mut crate::PatternSet) {

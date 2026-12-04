@@ -11,8 +11,8 @@ enum Target {
     Name(LitStr),
 }
 
-/// `#[map(From => To, via = f)]`: the ops of struct `From` lowered by `f::<To>(cr, op, operands,
-/// ..)`, or `f(cr, op, operands, "name", ..)` for a name
+/// `#[map(From => To, via = f)]`: the ops of struct `From` lowered by `f(cr, op, operands,
+/// map_target!(To), ..)`, or `f(cr, op, operands, "name", ..)` for a name
 pub struct MapArgs {
     from: Path,
     to: Target,
@@ -60,7 +60,7 @@ impl MapArgs {
             e => (quote!(#e), Vec::new()),
         };
         match &self.to {
-            Target::Op(to) => quote!(#f::<#to<'_>>(cr, op, operands, #o #(#extra),*)),
+            Target::Op(to) => quote!(#f(cr, op, operands, crate::map_target!(#to), #o #(#extra),*)),
             Target::Name(to) => quote!(#f(cr, op, operands, #to, #o #(#extra),*)),
         }
     }
@@ -78,7 +78,7 @@ impl MapArgs {
         let doc = format!("`{}` ⇒ `{}`.", quote!(#from).to_string().replace(' ', ""), to);
         out.items.push(syn::parse_quote! {
             #[doc = #doc]
-            fn #f(cr: &mut crate::ConversionRewriter<'_, '_, '_>, op: crate::OpId, operands: &[alloc::vec::Vec<crate::ValueId>], #opt_param) -> bool {
+            fn #f(cr: &mut ::mlirpass::ConversionRewriter<'_, '_, '_>, op: ::mlirformat::OpId, operands: &[alloc::vec::Vec<::mlirformat::ValueId>], #opt_param) -> bool {
                 if cr.rw.body[op].typed::<#from>().is_none() {
                     return false;
                 }

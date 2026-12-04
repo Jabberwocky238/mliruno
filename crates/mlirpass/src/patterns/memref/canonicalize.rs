@@ -68,10 +68,7 @@ fn fold_dim<'a>(b: &mut Body<'a>, op: OpId) -> Fold<'a> {
     }
     let dyn_index = dims[..i].iter().filter(|d| **d == Dim::DYNAMIC).count();
     if let Def::Result(d, _) = b[src].def {
-        match &*b[d].name() {
-            "memref.alloc" | "memref.alloca" => return Folded::Value(b[d].operands()[dyn_index]).into(),
-            "memref.view" => return Folded::Value(b[d].operands()[2 + dyn_index]).into(),
-            "memref.subview" => {
+        if b[d].is::<memref::AllocOp>() || b[d].is::<memref::AllocaOp>() { return Folded::Value(b[d].operands()[dyn_index]).into() } else if b[d].is::<memref::ViewOp>() { return Folded::Value(b[d].operands()[2 + dyn_index]).into() } else if b[d].is::<memref::SubViewOp>() {
                 let dropped = b.subview_dropped_dims(d);
                 let mut ri = 0;
                 let mut si = 0;
@@ -89,9 +86,7 @@ fn fold_dim<'a>(b: &mut Body<'a>, op: OpId) -> Fold<'a> {
                     return Folded::Value(v).into();
                 }
                 return Fold::Failed;
-            }
-            _ => {}
-        }
+            } else {}
     }
     in_place(b.fold_memref_cast(op, None))
 }
@@ -168,7 +163,7 @@ fn fold_extract_strided_metadata<'a>(b: &mut Body<'a>, op: OpId) -> Fold<'a> {
         if b[v].uses.is_empty() {
             continue;
         }
-        let k = b.emit(arith::Constant::new(Attribute::index(c), Type::Index));
+        let k = b.emit(arith::Constant { value: Attribute::index(c), result: Type::Index, ..Default::default() });
         b.insert_before(k, op);
         let kv = b[k].results[0];
         for u in b[v].uses.clone().into_iter().rev() {
@@ -309,9 +304,9 @@ impl MemrefCanon {
         let mut ops = b[op].operands()[..2].to_vec();
         ops.extend(dynamic);
         rw.set_before(op);
-        let new = { let o_: &[ValueId] = &ops; rw.emit(memref::ViewOp::new(o_[0], o_[1], o_[2..].to_vec(), rw.body[o_[0]].ty.clone(), Type::Index, Type::Index, ty)) };
+        let new = { let o_: &[ValueId] = &ops; rw.emit(memref::ViewOp { source: o_[0], byte_shift: o_[1], sizes: o_[2..].to_vec(), source_ty: rw.body[o_[0]].ty.clone(), byte_shift_ty: Type::Index, sizes_ty: Type::Index, result: ty, ..Default::default() }) };
         let new = rw.body[new].results[0];
-        rw.replace_by(op, memref::CastOp::new(new, rw.body[new].ty.clone(), rt));
+        rw.replace_by(op, memref::CastOp { source: new, source_ty: rw.body[new].ty.clone(), dest: rt, ..Default::default() });
         true
     }
 
@@ -322,7 +317,7 @@ impl MemrefCanon {
         let mut ops = b[op].operands();
         ops[0] = b[c].operands()[0];
         let rt = b[b[op].results[0]].ty.clone();
-        { let o_: &[ValueId] = &ops; rw.replace_by(op, memref::ViewOp::new(o_[0], o_[1], o_[2..].to_vec(), rw.body[o_[0]].ty.clone(), Type::Index, Type::Index, rt)) };
+        { let o_: &[ValueId] = &ops; rw.replace_by(op, memref::ViewOp { source: o_[0], byte_shift: o_[1], sizes: o_[2..].to_vec(), source_ty: rw.body[o_[0]].ty.clone(), byte_shift_ty: Type::Index, sizes_ty: Type::Index, result: rt, ..Default::default() }) };
         true
     }
 
@@ -346,7 +341,7 @@ impl MemrefCanon {
         rw.set_before(op);
         let new = rw.emit(crate::patterns::slice::subview(&rw.body, src, &lists, ty));
         let new = rw.body[new].results[0];
-        rw.replace_by(op, memref::CastOp::new(new, rw.body[new].ty.clone(), rt));
+        rw.replace_by(op, memref::CastOp { source: new, source_ty: rw.body[new].ty.clone(), dest: rt, ..Default::default() });
         true
     }
 
@@ -367,7 +362,7 @@ impl MemrefCanon {
         if st == rt {
             rw.replace_op(op, &[src]);
         } else {
-            rw.replace_by(op, memref::CastOp::new(src, rw.body[src].ty.clone(), rt));
+            rw.replace_by(op, memref::CastOp { source: src, source_ty: rw.body[src].ty.clone(), dest: rt, ..Default::default() });
         }
         true
     }
@@ -391,7 +386,7 @@ impl MemrefCanon {
         let source_ty = b[from].ty.clone();
         rw.set_before(op);
         let new = rw.put(memref::SubViewOp { source: from, source_ty, result: ty, ..sv });
-        rw.replace_by(op, memref::CastOp::new(new, rw.body[new].ty.clone(), rt));
+        rw.replace_by(op, memref::CastOp { source: new, source_ty: rw.body[new].ty.clone(), dest: rt, ..Default::default() });
         true
     }
 
@@ -463,10 +458,10 @@ impl MemrefCanon {
         let elem = b[shape].ty.element_type().clone();
         let ty = b[b[op].results[0]].ty.clone();
         rw.set_after(reshape);
-        let load = rw.emit(memref::LoadOp::new(shape, alloc::vec![idx], None, None, None, rw.body[shape].ty.clone(), Type::Index, elem.clone()));
+        let load = rw.emit(memref::LoadOp { memref: shape, indices: alloc::vec![idx], memref_ty: rw.body[shape].ty.clone(), indices_ty: Type::Index, result: elem.clone(), ..Default::default() });
         let mut v = rw.body[load].results[0];
         if elem != ty {
-            let c = rw.emit(arith::IndexCast::new(v, rw.body[v].ty.clone(), ty));
+            let c = rw.emit(arith::IndexCast { input: v, in_ty: rw.body[v].ty.clone(), out: ty, ..Default::default() });
             v = rw.body[c].results[0];
         }
         rw.replace_op(op, &[v]);
@@ -502,7 +497,7 @@ impl MemrefCanon {
             let src_ty = b[from].ty.clone();
             rw.set_before(op);
             let new = rw.put(memref::CollapseShapeOp { src: from, src_ty, result: ty, ..c });
-            rw.replace_by(op, memref::CastOp::new(new, rw.body[new].ty.clone(), rt));
+            rw.replace_by(op, memref::CastOp { source: new, source_ty: rw.body[new].ty.clone(), dest: rt, ..Default::default() });
         }
         true
     }
@@ -545,7 +540,7 @@ impl MemrefCanon {
             rw.set_before(op);
             let new = rw.emit_box(new);
             let new = rw.body[new].results[0];
-            rw.replace_by(op, memref::CastOp::new(new, rw.body[new].ty.clone(), rt));
+            rw.replace_by(op, memref::CastOp { source: new, source_ty: rw.body[new].ty.clone(), dest: rt, ..Default::default() });
         }
         true
     }
@@ -573,7 +568,7 @@ impl MemrefCanon {
         if b[src].ty == rt {
             rw.replace_op(op, &[src]);
         } else {
-            rw.replace_by(op, memref::CastOp::new(src, rw.body[src].ty.clone(), rt));
+            rw.replace_by(op, memref::CastOp { source: src, source_ty: rw.body[src].ty.clone(), dest: rt, ..Default::default() });
         }
         true
     }
@@ -598,7 +593,7 @@ impl MemrefCanon {
         rw.set_before(op);
         let new = rw.emit(crate::patterns::slice::reinterpret_cast(&rw.body, src, &lists, ty));
         let new = rw.body[new].results[0];
-        rw.replace_by(op, memref::CastOp::new(new, rw.body[new].ty.clone(), rt));
+        rw.replace_by(op, memref::CastOp { source: new, source_ty: rw.body[new].ty.clone(), dest: rt, ..Default::default() });
         true
     }
 }
@@ -656,7 +651,7 @@ fn simplify_alloc_const<'a, A: Alloc<'a>>(rw: &mut crate::Rewriter<'_, 'a>, op: 
     rw.set_before(op);
     let new = rw.emit(a);
     let new = rw.body[new].results[0];
-    let c = rw.emit(memref::CastOp::new(new, ty, rt));
+    let c = rw.emit(memref::CastOp { source: new, source_ty: ty, dest: rt, ..Default::default() });
     let c = rw.body[c].results[0];
     rw.replace_op(op, &[c]);
     true
@@ -666,11 +661,7 @@ fn simplify_dead_alloc(rw: &mut crate::Rewriter<'_, '_>, op: OpId) -> bool {
     let b = &*rw.body;
     let v = b[op].results[0];
     let users: Vec<OpId> = b[v].uses.iter().map(|u| u.op).collect();
-    let dead = users.iter().zip(&b[v].uses).all(|(u, use_)| match &*b[*u].name() {
-        "memref.store" => use_.index != 0,
-        "memref.dealloc" => true,
-        _ => false,
-    });
+    let dead = users.iter().zip(&b[v].uses).all(|(u, use_)| if b[*u].is::<memref::StoreOp>() { use_.index != 0 } else if b[*u].is::<memref::DeallocOp>() { true } else { false });
     if !dead {
         return false;
     }
@@ -732,35 +723,78 @@ fn reinterpret_lists(b: &Body<'_>, op: OpId) -> Option<[Vec<Ofr>; 3]> {
 
 
 
+/// The memref ops with a folder
+#[derive(Clone, Copy)]
+enum MemrefFold {
+    AssumeAlignment,
+    Load,
+    Cast,
+    Dealloc,
+    Prefetch,
+    Store,
+    AtomicRmw,
+    Copy,
+    Dim,
+    Rank,
+    MemorySpaceCast,
+    ReinterpretCast,
+    ExpandShape,
+    CollapseShape,
+    Subview,
+    View,
+    ExtractStridedMetadata,
+    Transpose,
+}
+
+crate::patterns::canonicalize::op_folds!(implement_folds, MemrefCanon::fold;
+    memref::AssumeAlignmentOp => MemrefFold::AssumeAlignment,
+    memref::LoadOp => MemrefFold::Load,
+    memref::CastOp => MemrefFold::Cast,
+    memref::DeallocOp => MemrefFold::Dealloc,
+    memref::PrefetchOp => MemrefFold::Prefetch,
+    memref::StoreOp => MemrefFold::Store,
+    memref::AtomicRMWOp => MemrefFold::AtomicRmw,
+    memref::CopyOp => MemrefFold::Copy,
+    memref::DimOp => MemrefFold::Dim,
+    memref::RankOp => MemrefFold::Rank,
+    memref::MemorySpaceCastOp => MemrefFold::MemorySpaceCast,
+    memref::ReinterpretCastOp => MemrefFold::ReinterpretCast,
+    memref::ExpandShapeOp => MemrefFold::ExpandShape,
+    memref::CollapseShapeOp => MemrefFold::CollapseShape,
+    memref::SubViewOp => MemrefFold::Subview,
+    memref::ViewOp => MemrefFold::View,
+    memref::ExtractStridedMetadataOp => MemrefFold::ExtractStridedMetadata,
+    memref::TransposeOp => MemrefFold::Transpose,
+);
+
 impl MemrefCanon {
     pub fn materialize<'a>(value: &Attribute<'a>, ty: &Type<'a>) -> Option<alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>> {
         crate::ArithCanon::materialize(value, ty)
     }
 
-    pub fn fold<'a>(b: &mut Body<'a>, op: OpId) -> Fold<'a> {
-        let name = alloc::string::String::from(b[op].name());
-        match &*name {
-            "memref.assume_alignment" => {
+    fn fold<'a>(b: &mut Body<'a>, op: OpId, _: &[Option<Attribute<'a>>], kind: MemrefFold) -> Fold<'a> {
+        match kind {
+            MemrefFold::AssumeAlignment => {
                 let src = b[op].operands()[0];
                 match b.def_of::<memref::AssumeAlignmentOp>(src) {
                     Some(p) if b[p].get("alignment") == b[op].get("alignment") => Folded::Value(src).into(),
                     _ => Fold::Failed,
                 }
             }
-            "memref.load" => match b.fold_memref_cast(op, None) {
+            MemrefFold::Load => match b.fold_memref_cast(op, None) {
                 true => Fold::InPlace,
                 false => fold_load_of_global(b, op),
             },
-            "memref.cast" | "memref.dealloc" | "memref.prefetch" => in_place(b.fold_memref_cast(op, None)),
-            "memref.store" => {
+            MemrefFold::Cast | MemrefFold::Dealloc | MemrefFold::Prefetch => in_place(b.fold_memref_cast(op, None)),
+            MemrefFold::Store => {
                 let v = b[op].operands()[0];
                 in_place(b.fold_memref_cast(op, Some(v)))
             }
-            "memref.atomic_rmw" => {
+            MemrefFold::AtomicRmw => {
                 let v = b[op].operands()[0];
                 in_place(b.fold_memref_cast(op, Some(v)))
             }
-            "memref.copy" => {
+            MemrefFold::Copy => {
                 for i in 0..b[op].operands().len() {
                     let v = b[op].operands()[i];
                     if let Some(c) = b.def_of::<memref::CastOp>(v) {
@@ -773,12 +807,12 @@ impl MemrefCanon {
                 }
                 Fold::Failed
             }
-            "memref.dim" => fold_dim(b, op),
-            "memref.rank" => match b[b[op].operands()[0]].ty.shape() {
+            MemrefFold::Dim => fold_dim(b, op),
+            MemrefFold::Rank => match b[b[op].operands()[0]].ty.shape() {
                 Some(s) => Folded::Attr(Attribute::index(s.len() as i64)).into(),
                 None => Fold::Failed,
             },
-            "memref.memory_space_cast" => match b.def_of::<memref::MemorySpaceCastOp>(b[op].operands()[0]) {
+            MemrefFold::MemorySpaceCast => match b.def_of::<memref::MemorySpaceCastOp>(b[op].operands()[0]) {
                 Some(p) => {
                     let s = b[p].operands()[0];
                     b.set_operand(op, 0, s);
@@ -786,11 +820,11 @@ impl MemrefCanon {
                 }
                 None => Fold::Failed,
             },
-            "memref.reinterpret_cast" => fold_reinterpret_cast(b, op),
-            "memref.expand_shape" => b.fold_reshape(op, "memref.collapse_shape", None),
-            "memref.collapse_shape" => b.fold_reshape(op, "memref.expand_shape", None),
-            "memref.subview" => fold_subview(b, op),
-            "memref.view" => {
+            MemrefFold::ReinterpretCast => fold_reinterpret_cast(b, op),
+            MemrefFold::ExpandShape => b.fold_reshape(op, crate::Shapes::Memref, true, None),
+            MemrefFold::CollapseShape => b.fold_reshape(op, crate::Shapes::Memref, false, None),
+            MemrefFold::Subview => fold_subview(b, op),
+            MemrefFold::View => {
                 let (src, res) = (b[op].operands()[0], b[op].results[0]);
                 let static_shape = b.dims_of(res).is_some_and(|d| !d.contains(&Dim::DYNAMIC));
                 if b[src].ty == b[res].ty && static_shape && b.ofr_int(Ofr::V(b[op].operands()[1])) == Some(0) {
@@ -798,9 +832,8 @@ impl MemrefCanon {
                 }
                 Fold::Failed
             }
-            "memref.extract_strided_metadata" => fold_extract_strided_metadata(b, op),
-            "memref.transpose" => fold_transpose(b, op),
-            _ => Fold::Failed,
+            MemrefFold::ExtractStridedMetadata => fold_extract_strided_metadata(b, op),
+            MemrefFold::Transpose => fold_transpose(b, op),
         }
     }
 

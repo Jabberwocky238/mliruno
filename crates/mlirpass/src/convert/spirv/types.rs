@@ -301,12 +301,12 @@ impl<'t> SpirvTypes<'t> {
         tc.conversion(move |t| Some(self.convert(t).map(|t| vec![t])));
         tc.source(move |rw, ty, inputs| {
             self.cast_to_source(rw, ty, inputs).or_else(|| {
-                let o = { let o_: &[ValueId] = inputs; rw.emit(builtin::UnrealizedConversionCast::new(o_[0..].to_vec(), rw.body.types(&o_[0..]), (core::slice::from_ref(ty)).to_vec())) };
+                let o = { let o_: &[ValueId] = inputs; rw.emit(builtin::UnrealizedConversionCast { inputs: o_[0..].to_vec(), input_types: rw.body.types(&o_[0..]), outputs: (core::slice::from_ref(ty)).to_vec(), ..Default::default() }) };
                 Some(rw.body[o].results[0])
             })
         });
         tc.target(|rw, types, inputs, _| {
-            let o = { let o_: &[ValueId] = inputs; rw.emit(builtin::UnrealizedConversionCast::new(o_[0..].to_vec(), rw.body.types(&o_[0..]), (types).to_vec())) };
+            let o = { let o_: &[ValueId] = inputs; rw.emit(builtin::UnrealizedConversionCast { inputs: o_[0..].to_vec(), input_types: rw.body.types(&o_[0..]), outputs: (types).to_vec(), ..Default::default() }) };
             Some(rw.body[o].results.clone().to_vec())
         });
         tc
@@ -321,11 +321,11 @@ impl<'t> SpirvTypes<'t> {
         }
         if *w == 1 {
             let one = rw.put(spirv::ConstantOp::new(Attribute::integer(1, in_t.clone()), in_t.clone()));
-            return Some(rw.put(spirv::IEqualOp::new(*input, one, in_t, Type::I1)));
+            return Some(rw.put(spirv::IEqualOp { operand1: *input, operand2: one, operand1_ty: in_t, result: Type::I1, ..Default::default() }));
         }
         if !self.env.allows_type(ty, None) {
             return None;
         }
-        Some(if *signedness == Signedness::Signed { rw.put(spirv::SConvertOp::new(*input, in_t, ty.clone())) } else { rw.put(spirv::UConvertOp::new(*input, in_t, ty.clone())) })
+        Some(if *signedness == Signedness::Signed { rw.put(spirv::SConvertOp { operand: *input, operand_ty: in_t, result: ty.clone(), ..Default::default() }) } else { rw.put(spirv::UConvertOp { operand: *input, operand_ty: in_t, result: ty.clone(), ..Default::default() }) })
     }
 }

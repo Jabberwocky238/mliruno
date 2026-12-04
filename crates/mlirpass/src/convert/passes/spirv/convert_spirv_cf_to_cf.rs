@@ -59,22 +59,22 @@ impl ConvertSpirvCfToCf {
         for b in &blocks {
             if let Some(t) = rw.body.last_op(*b).filter(|t| Spirv::of(rw.body, *t) == Some(Spirv::Merge)) {
                 rw.set_before(t);
-                rw.emit(cf::Br::new(rest, Vec::new(), Vec::new()));
+                rw.emit(cf::Br { dest: rest, ..Default::default() });
                 rw.erase_op(t);
             }
         }
         rw.inline_region_before(region, parent, Some(rest));
         rw.set_end(block);
-        rw.emit(cf::Br::new(entry, Vec::new(), Vec::new()));
+        rw.emit(cf::Br { dest: entry, ..Default::default() });
         rw.erase_op(op);
         Ok(())
     }
 
     fn branch(rw: &mut Rewriter<'_, '_>, op: OpId) {
         let new: alloc::boxed::Box<dyn mlirformat::Op<'_> + '_> = if let Some(b) = rw.body[op].typed::<spirv::BranchOp>() {
-            alloc::boxed::Box::new(cf::Br::new(b.target, b.target_operands.clone(), b.target_operands_ty.clone()))
+            alloc::boxed::Box::new(cf::Br { dest: b.target, dest_operands: b.target_operands.clone(), dest_types: b.target_operands_ty.clone(), ..Default::default() })
         } else if let Some(b) = rw.body[op].typed::<spirv::BranchConditionalOp>() {
-            alloc::boxed::Box::new(cf::CondBr::new(b.condition, None, b.true_target, b.true_target_operands.clone(), b.false_target, b.false_target_operands.clone(), b.condition_ty.clone(), b.true_target_operands_ty.clone(), b.false_target_operands_ty.clone()))
+            alloc::boxed::Box::new(cf::CondBr { condition: b.condition, true_dest: b.true_target, true_dest_operands: b.true_target_operands.clone(), false_dest: b.false_target, false_dest_operands: b.false_target_operands.clone(), condition_ty: b.condition_ty.clone(), true_types: b.true_target_operands_ty.clone(), false_types: b.false_target_operands_ty.clone(), ..Default::default() })
         } else {
             return;
         };

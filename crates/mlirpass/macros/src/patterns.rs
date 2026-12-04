@@ -1,7 +1,7 @@
 use proc_macro2::TokenStream as Tokens;
 use quote::{format_ident, quote};
 use syn::parse::{Parse, ParseStream};
-use syn::{Expr, Ident, ImplItem, ItemImpl, LitStr, Token, Type};
+use syn::{Expr, Ident, ImplItem, ItemImpl, Token, Type};
 
 mod map;
 mod rule;
@@ -44,22 +44,27 @@ impl Parse for PatternsArgs {
     }
 }
 
-/// What a rule matches: an op by name (`"arith.addi"`), an op struct (`arith::AddI`), the op
+/// What a rule matches: an op struct (`arith::AddI`), the op
 /// structs implementing an interface (`dyn BranchOpInterface`), or any op (`_`)
 #[derive(Clone)]
 pub enum Root {
-    Name(LitStr),
     Op(syn::Path),
     Iface(syn::Path),
     Any,
 }
 
 impl Root {
-    /// The op name to index the rule by, `None` for any op
+    /// The key of the op struct to index the rule by (`Op::static_key`), `None` for any op
     pub fn name(&self) -> Option<Tokens> {
         match self {
-            Root::Name(n) if n.value() == "_" => None,
-            Root::Name(n) => Some(quote!(#n)),
+            Root::Op(p) => Some(quote!(<#p<'static> as ::mlirformat::Op<'static>>::static_key())),
+            Root::Iface(_) | Root::Any => None,
+        }
+    }
+
+    /// The op name of the op struct (`Op::spec().name`), `None` for any op
+    pub fn op_name(&self) -> Option<Tokens> {
+        match self {
             Root::Op(p) => Some(quote!(<#p<'static> as ::mlirformat::Op<'static>>::spec().name)),
             Root::Iface(_) | Root::Any => None,
         }
@@ -68,14 +73,13 @@ impl Root {
     /// The test, on `body` and `op`, a matched op passes beyond its name
     pub fn guard(&self, body: &Tokens) -> Option<Tokens> {
         match self {
-            Root::Iface(p) => Some(quote!(#body.implements::<dyn #p<'static, crate::BodyCx>>(op))),
+            Root::Iface(p) => Some(quote!(#body.implements::<dyn #p<'static, ::mlirpass::BodyCx>>(op))),
             _ => None,
         }
     }
 
     fn key(&self) -> String {
         match self {
-            Root::Name(n) => n.value(),
             Root::Op(p) | Root::Iface(p) => quote!(#p).to_string(),
             Root::Any => String::from("_"),
         }
@@ -93,11 +97,15 @@ pub struct Populate {
 impl Populate {
     fn add(&mut self, root: &Root, benefit: Tokens, when: Tokens, f: &Ident, opts: bool, typed: bool) {
         self.root(root);
-        let root = root.name().unwrap_or_else(|| quote!(::mlirpass::Lowering::ANY));
+        let root = match root.name() {
+            Some(k) => quote!(Some(#k)),
+            None => quote!(None),
+        };
+        let name = f.to_string();
         let make = if opts {
-            quote!(::mlirpass::OptLowering { root: #root, benefit: #benefit, opts, f: Self::#f })
+            quote!(::mlirpass::OptLowering { name: #name, root: #root, benefit: #benefit, opts, f: Self::#f })
         } else {
-            quote!(::mlirpass::Lowering { root: #root, benefit: #benefit, f: Self::#f })
+            quote!(::mlirpass::Lowering { name: #name, root: #root, benefit: #benefit, f: Self::#f })
         };
         let add = if typed { quote!(patterns.add_with(tc, l)) } else { quote!(patterns.add(l)) };
         self.adds.push(quote! {
@@ -152,8 +160,8 @@ impl PatternsArgs {
         imp.items.extend(items);
         let roots: Vec<Tokens> = roots.iter().filter_map(Root::name).collect();
         imp.items.push(syn::parse_quote! {
-            /// The names of the ops the rules match
-            pub fn roots() -> alloc::vec::Vec<&'static str> {
+            /// The keys of the op structs the rules match (`Op::static_key`)
+            pub fn roots() -> alloc::vec::Vec<core::any::TypeId> {
                 alloc::vec![#(#roots),*]
             }
         });

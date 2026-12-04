@@ -72,11 +72,11 @@ impl crate::Run for ConvertGpuToSpirv {
                 let Type::Function(fty) = &g.function_type else { continue };
                 let name = body.sym_name(f).unwrap_or_default();
                 let r = body.new_region();
-                let new = body.emit(func::FuncOp::new(name, g.function_type.clone(), None, None, None, false, r));
+                let new = body.emit(func::FuncOp { sym_name: name, function_type: g.function_type.clone(), body: r, ..Default::default() });
                 body[new].set("gpu.kernel", Attribute::Unit);
                 let args: Vec<_> = fty.inputs.iter().map(|t| (t.clone(), body[f].loc())).collect();
                 let blk = body.add_block(r, &args);
-                let ret = body.emit(func::Return::new(alloc::vec![], alloc::vec![]));
+                let ret = body.emit(func::Return { ..Default::default() });
                 body.insert(ret, blk, None);
                 body.insert_before(new, f);
                 body.erase(f);

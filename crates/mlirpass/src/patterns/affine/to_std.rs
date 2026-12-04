@@ -12,27 +12,27 @@ use mlirformat::{memref, scf};
 
 pub trait AffineExpand<'a>: Build<'a> {
     fn index_constant(&mut self, v: i64) -> ValueId {
-        let o = self.make_op(alloc::boxed::Box::new(arith::Constant::new(Attribute::index(v), Type::Index)));
+        let o = self.make_op(alloc::boxed::Box::new(arith::Constant { value: Attribute::index(v), result: Type::Index, ..Default::default() }));
         self.body()[o].results[0]
     }
 
     fn muli(&mut self, a: ValueId, b: ValueId, flags: &str) -> ValueId {
         let ty = self.body()[a].ty.clone();
-        self.put(arith::MulI::new(a, b, Some(Attribute::dialect("arith.overflow", flags)), ty))
+        self.put(arith::MulI { lhs: a, rhs: b, overflow_flags: Some(Attribute::dialect("arith.overflow", flags)), result: ty, ..Default::default() })
     }
 
     fn addi(&mut self, a: ValueId, b: ValueId, flags: &str) -> ValueId {
         let ty = self.body()[a].ty.clone();
-        self.put(arith::AddI::new(a, b, Some(Attribute::dialect("arith.overflow", flags)), ty))
+        self.put(arith::AddI { lhs: a, rhs: b, overflow_flags: Some(Attribute::dialect("arith.overflow", flags)), result: ty, ..Default::default() })
     }
 
     fn cmpi(&mut self, pred: i64, a: ValueId, b: ValueId) -> ValueId {
-        self.put(arith::CmpI::new(arith::CmpIPredicate::try_from((pred) as i64).expect("case"), a, b, self.body()[a].ty.clone(), Type::int(1)))
+        self.put(arith::CmpI { predicate: arith::CmpIPredicate::try_from((pred) as i64).expect("case"), lhs: a, rhs: b, ty: self.body()[a].ty.clone(), result: Type::int(1), ..Default::default() })
     }
 
     fn select(&mut self, c: ValueId, t: ValueId, f: ValueId) -> ValueId {
         let ty = self.body()[t].ty.clone();
-        self.put(arith::Select::new(c, t, f, self.body()[c].ty.clone(), ty))
+        self.put(arith::Select { condition: c, true_value: t, false_value: f, condition_ty: self.body()[c].ty.clone(), result: ty, ..Default::default() })
     }
 
     fn expand(&mut self, e: &AffineExpr, dims: &[ValueId], syms: &[ValueId]) -> Option<ValueId> {
@@ -47,35 +47,35 @@ pub trait AffineExpand<'a>: Build<'a> {
                 let lhs = self.expand(l, dims, syms)?;
                 let rhs = self.expand(r, dims, syms)?;
                 match k {
-                    AffineBin::Add => self.put(arith::AddI::new(lhs, rhs, None, self.body()[lhs].ty.clone())),
+                    AffineBin::Add => self.put(arith::AddI { lhs, rhs, result: self.body()[lhs].ty.clone(), ..Default::default() }),
                     AffineBin::Mul => self.muli(lhs, rhs, NSW),
                     AffineBin::Mod => {
-                        let rem = self.put(arith::RemSI::new(lhs, rhs, self.body()[lhs].ty.clone()));
+                        let rem = self.put(arith::RemSI { lhs, rhs, result: self.body()[lhs].ty.clone(), ..Default::default() });
                         let zero = self.index_constant(0);
                         let neg = self.cmpi(2, rem, zero);
-                        let corrected = self.put(arith::AddI::new(rem, rhs, None, self.body()[rem].ty.clone()));
+                        let corrected = self.put(arith::AddI { lhs: rem, rhs, result: self.body()[rem].ty.clone(), ..Default::default() });
                         self.select(neg, corrected, rem)
                     }
                     AffineBin::FloorDiv => {
                         let zero = self.index_constant(0);
                         let none = self.index_constant(-1);
                         let neg = self.cmpi(2, lhs, zero);
-                        let nd = self.put(arith::SubI::new(none, lhs, None, self.body()[none].ty.clone()));
+                        let nd = self.put(arith::SubI { lhs: none, rhs: lhs, result: self.body()[none].ty.clone(), ..Default::default() });
                         let dividend = self.select(neg, nd, lhs);
-                        let q = self.put(arith::DivSI::new(dividend, rhs, false, self.body()[dividend].ty.clone()));
-                        let cq = self.put(arith::SubI::new(none, q, None, self.body()[none].ty.clone()));
+                        let q = self.put(arith::DivSI { lhs: dividend, rhs, result: self.body()[dividend].ty.clone(), ..Default::default() });
+                        let cq = self.put(arith::SubI { lhs: none, rhs: q, result: self.body()[none].ty.clone(), ..Default::default() });
                         self.select(neg, cq, q)
                     }
                     AffineBin::CeilDiv => {
                         let zero = self.index_constant(0);
                         let one = self.index_constant(1);
                         let np = self.cmpi(3, lhs, zero);
-                        let negated = self.put(arith::SubI::new(zero, lhs, None, self.body()[zero].ty.clone()));
-                        let dec = self.put(arith::SubI::new(lhs, one, None, self.body()[lhs].ty.clone()));
+                        let negated = self.put(arith::SubI { lhs: zero, rhs: lhs, result: self.body()[zero].ty.clone(), ..Default::default() });
+                        let dec = self.put(arith::SubI { lhs, rhs: one, result: self.body()[lhs].ty.clone(), ..Default::default() });
                         let dividend = self.select(np, negated, dec);
-                        let q = self.put(arith::DivSI::new(dividend, rhs, false, self.body()[dividend].ty.clone()));
-                        let nq = self.put(arith::SubI::new(zero, q, None, self.body()[zero].ty.clone()));
-                        let iq = self.put(arith::AddI::new(q, one, None, self.body()[q].ty.clone()));
+                        let q = self.put(arith::DivSI { lhs: dividend, rhs, result: self.body()[dividend].ty.clone(), ..Default::default() });
+                        let nq = self.put(arith::SubI { lhs: zero, rhs: q, result: self.body()[zero].ty.clone(), ..Default::default() });
+                        let iq = self.put(arith::AddI { lhs: q, rhs: one, result: self.body()[q].ty.clone(), ..Default::default() });
                         self.select(np, nq, iq)
                     }
                 }
@@ -93,7 +93,7 @@ pub trait AffineExpand<'a>: Build<'a> {
         let mut v = values[0];
         for x in &values[1..] {
             let ty = self.body()[v].ty.clone();
-            v = if max { self.put(arith::MaxSI::new(v, *x, ty)) } else { self.put(arith::MinSI::new(v, *x, ty)) };
+            v = if max { self.put(arith::MaxSI { lhs: v, rhs: *x, result: ty, ..Default::default() }) } else { self.put(arith::MinSI { lhs: v, rhs: *x, result: ty, ..Default::default() }) };
         }
         Some(v)
     }
@@ -150,7 +150,7 @@ impl AffineToStd {
     #[convert(affine_ops::Load)]
     fn load<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], l: affine_ops::Load<'a>) -> bool {
         let Some(idx) = Self::indices(cr, &l.map, &l.indices) else { return false };
-        cr.replace_by(op, memref::LoadOp::new(l.memref, idx, None, None, None, l.memref_ty, Type::Index, l.result));
+        cr.replace_by(op, memref::LoadOp { memref: l.memref, indices: idx, memref_ty: l.memref_ty, indices_ty: Type::Index, result: l.result, ..Default::default() });
         true
     }
 
@@ -158,28 +158,28 @@ impl AffineToStd {
     fn store<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], s: affine_ops::Store<'a>) -> bool {
         let Some(idx) = Self::indices(cr, &s.map, &s.indices) else { return false };
         let vt = cr.ty(s.value);
-        cr.replace_by(op, memref::StoreOp::new(s.value, s.memref, idx, None, None, vt, s.memref_ty, Type::Index));
+        cr.replace_by(op, memref::StoreOp { value: s.value, memref: s.memref, indices: idx, value_ty: vt, memref_ty: s.memref_ty, indices_ty: Type::Index, ..Default::default() });
         true
     }
 
     #[convert(affine::AffineVectorLoadOp)]
     fn vector_load<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], l: affine::AffineVectorLoadOp<'a>) -> bool {
         let Some(idx) = Self::indices(cr, &l.map, &l.indices) else { return false };
-        cr.replace_by(op, vector::LoadOp::new(l.memref, idx, None, None, l.memref_ty, Type::Index, l.result));
+        cr.replace_by(op, vector::LoadOp { base: l.memref, indices: idx, base_ty: l.memref_ty, indices_ty: Type::Index, result: l.result, ..Default::default() });
         true
     }
 
     #[convert(affine::AffineVectorStoreOp)]
     fn vector_store<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], s: affine::AffineVectorStoreOp<'a>) -> bool {
         let Some(idx) = Self::indices(cr, &s.map, &s.indices) else { return false };
-        cr.replace_by(op, vector::StoreOp::new(s.value, s.memref, idx, None, None, s.value_ty, s.memref_ty, Type::Index));
+        cr.replace_by(op, vector::StoreOp { value_to_store: s.value, base: s.memref, indices: idx, value_to_store_ty: s.value_ty, base_ty: s.memref_ty, indices_ty: Type::Index, ..Default::default() });
         true
     }
 
     #[convert(affine::AffinePrefetchOp)]
     fn prefetch<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], p: affine::AffinePrefetchOp<'a>) -> bool {
         let Some(idx) = Self::indices(cr, &p.map, &p.indices) else { return false };
-        cr.replace_by(op, memref::PrefetchOp::new(p.memref, idx, p.is_write, p.locality_hint, p.is_data_cache, p.memref_ty, Type::Index));
+        cr.replace_by(op, memref::PrefetchOp { memref: p.memref, indices: idx, is_write: p.is_write, locality_hint: p.locality_hint, is_data_cache: p.is_data_cache, memref_ty: p.memref_ty, indices_ty: Type::Index, ..Default::default() });
         true
     }
 
@@ -189,7 +189,7 @@ impl AffineToStd {
             return false;
         }
         let ops = cr.rw.body[op].operands();
-        { let o_: &[ValueId] = &ops; cr.replace_by(op, scf::YieldOp::new(o_[0..].to_vec(), cr.rw.body.types(&o_[0..]))) };
+        { let o_: &[ValueId] = &ops; cr.replace_by(op, scf::YieldOp { results: o_[0..].to_vec(), results_ty: cr.rw.body.types(&o_[0..]), ..Default::default() }) };
         true
     }
 
@@ -203,7 +203,7 @@ impl AffineToStd {
         let st = cr.index_constant(step);
         let types = cr.rw.body.types(&cr.rw.body[op].results.clone());
         let region = cr.rw.new_region();
-        let new = cr.rw.emit_with(alloc::boxed::Box::new(scf_hand::For::new(lb, ub, st, inits.to_vec(), false, region, Type::Index, types)), |b, f| {
+        let new = cr.rw.emit_with(alloc::boxed::Box::new(scf_hand::For { lower_bound: lb, upper_bound: ub, step: st, init_args: inits.to_vec(), region, lower_bound_ty: Type::Index, results: types, ..Default::default() }), |b, f| {
             b.add_region(f);
         });
         let (from, into) = (cr.rw.body[op].regions()[0], cr.rw.body[new].regions()[0]);
@@ -224,16 +224,16 @@ impl AffineToStd {
             let Some(v) = cr.expand(e, dims, syms) else { return false };
             let c = cr.cmpi(if *eq { 0 } else { 5 }, v, zero);
             cond = Some(match cond {
-                Some(p) => cr.emit(arith::AndI::new(p, c, cr.ty(p))),
+                Some(p) => cr.emit(arith::AndI { lhs: p, rhs: c, result: cr.ty(p), ..Default::default() }),
                 None => c,
             });
         }
         let cond = match cond {
             Some(c) => c,
-            None => cr.emit(arith::Constant::new(Attribute::Bool(true), Type::int(1))),
+            None => cr.emit(arith::Constant { value: Attribute::Bool(true), result: Type::int(1), ..Default::default() }),
         };
         let types = cr.rw.body.types(&cr.rw.body[op].results.clone());
-        let new = { let __region_then_region = cr.rw.new_region(); let __region_else_region = cr.rw.new_region(); cr.rw.emit_with(alloc::boxed::Box::new(scf_hand::If::new(cond, __region_then_region, __region_else_region, Type::I1, (types).to_vec())), |b, f| {
+        let new = { let __region_then_region = cr.rw.new_region(); let __region_else_region = cr.rw.new_region(); cr.rw.emit_with(alloc::boxed::Box::new(scf_hand::If { condition: cond, then_region: __region_then_region, else_region: __region_else_region, condition_ty: Type::I1, results: (types).to_vec(), ..Default::default() }), |b, f| {
             b.add_region(f);
             b.add_region(f);
         }) };
@@ -267,7 +267,7 @@ impl AffineToStd {
         operands.push(ops[tag_at]);
         operands.extend(ti);
         operands.extend_from_slice(&ops[num_at + 1..]);
-        { let o_: &[ValueId] = &operands; cr.replace_by(op, memref::DmaStartOp::new(o_[0..].to_vec(), cr.rw.body.types(&o_[0..]))) };
+        { let o_: &[ValueId] = &operands; cr.replace_by(op, memref::DmaStartOp { operands: o_[0..].to_vec(), operands_ty: cr.rw.body.types(&o_[0..]), ..Default::default() }) };
         true
     }
 
@@ -280,7 +280,7 @@ impl AffineToStd {
         let mut operands = vec![ops[0]];
         operands.extend(ti);
         operands.extend_from_slice(&ops[1 + n..]);
-        { let o_: &[ValueId] = &operands; cr.replace_by(op, memref::DmaWaitOp::new(o_[0], o_[1..o_.len() - 1].to_vec(), o_[o_.len() - 1], cr.ty(o_[0]), Type::Index, Type::Index)) };
+        { let o_: &[ValueId] = &operands; cr.replace_by(op, memref::DmaWaitOp { tag_mem_ref: o_[0], tag_indices: o_[1..o_.len() - 1].to_vec(), num_elements: o_[o_.len() - 1], tag_mem_ref_ty: cr.ty(o_[0]), tag_indices_ty: Type::Index, num_elements_ty: Type::Index, ..Default::default() }) };
         true
     }
 
@@ -310,11 +310,11 @@ impl AffineToStd {
         let mut inits = Vec::new();
         for (k, ty) in kinds.iter().zip(&types) {
             let Some(v) = k.identity(ty) else { return false };
-            inits.push(cr.emit(arith::Constant::new(v, ty.clone())));
+            inits.push(cr.emit(arith::Constant { value: v, result: ty.clone(), ..Default::default() }));
         }
         let region = cr.rw.new_region();
         let init_types = cr.rw.body.types(&inits);
-        let new = cr.rw.emit_with(alloc::boxed::Box::new(scf::ParallelOp::new(lbs, ubs, steps, inits.to_vec(), region, Type::Index, Type::Index, Type::Index, init_types, types.clone())), |b, f| {
+        let new = cr.rw.emit_with(alloc::boxed::Box::new(scf::ParallelOp { lower_bound: lbs, upper_bound: ubs, step: steps, init_vals: inits.to_vec(), region, lower_bound_ty: Type::Index, upper_bound_ty: Type::Index, step_ty: Type::Index, init_vals_ty: init_types, results: types.clone(), ..Default::default() }), |b, f| {
             b.add_region(f);
         });
         let (from, into) = (cr.rw.body[op].regions()[0], cr.rw.body[new].regions()[0]);
@@ -324,7 +324,7 @@ impl AffineToStd {
         let yielded = cr.rw.body[term].operands();
         cr.rw.set_before(term);
         let yielded_types = cr.rw.body.types(&yielded);
-        let reduce = cr.rw.emit_with(alloc::boxed::Box::new(scf::ReduceOp::new(yielded.to_vec(), alloc::vec![], yielded_types)), |b, r| {
+        let reduce = cr.rw.emit_with(alloc::boxed::Box::new(scf::ReduceOp { operands: yielded.to_vec(), operands_ty: yielded_types, ..Default::default() }), |b, r| {
             for v in &yielded {
                 let region = b.add_region(r);
                 let ty = b[*v].ty.clone();
@@ -338,7 +338,7 @@ impl AffineToStd {
             cr.rw.set_end(blk);
             let v = cr.rw.emit_box(k.op(l, r, cr.rw.body[l].ty.clone()));
             let v = cr.rw.body[v].results[0];
-            cr.rw.emit(scf::ReduceReturnOp::new(v, cr.rw.body[v].ty.clone()));
+            cr.rw.emit(scf::ReduceReturnOp { result: v, result_ty: cr.rw.body[v].ty.clone(), ..Default::default() });
         }
         cr.erase(term);
         let r = cr.rw.body[new].results.clone();
@@ -396,16 +396,16 @@ impl AffineToStd {
         let dynamic = b[op].operands()[1..].to_vec();
         let strides = Self::strides(cr, &dynamic, &basis, true);
         let zero = cr.index_constant(0);
-        let mut results = vec![cr.emit(arith::FloorDivSI::new(idx, strides[0], cr.ty(idx)))];
+        let mut results = vec![cr.emit(arith::FloorDivSI { lhs: idx, rhs: strides[0], result: cr.ty(idx), ..Default::default() })];
         let modterm = |cr: &mut Cr<'_, '_, '_>, s: ValueId| {
-            let rem = cr.emit(arith::RemSI::new(idx, s, cr.ty(idx)));
+            let rem = cr.emit(arith::RemSI { lhs: idx, rhs: s, result: cr.ty(idx), ..Default::default() });
             let neg = cr.cmpi(2, rem, zero);
             let corrected = cr.addi(rem, s, NSW);
             cr.select(neg, corrected, rem)
         };
         for i in 0..strides.len() - 1 {
             let m = modterm(cr, strides[i]);
-            results.push(cr.emit(arith::DivSI::new(m, strides[i + 1], false, cr.ty(m))));
+            results.push(cr.emit(arith::DivSI { lhs: m, rhs: strides[i + 1], result: cr.ty(m), ..Default::default() }));
         }
         let last = *strides.last().expect("strides");
         results.push(modterm(cr, last));
@@ -440,7 +440,7 @@ impl AffineToStd {
     fn linearize<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], l: affine::AffineLinearizeIndexOp<'a>) -> bool {
         let multi = l.multi_index.clone();
         if multi.is_empty() {
-            cr.replace_by(op, arith::Constant::new(Attribute::index(0), Type::Index));
+            cr.replace_by(op, arith::Constant { value: Attribute::index(0), result: Type::Index, ..Default::default() });
             return true;
         }
         let dynamic = l.dynamic_basis.clone();
@@ -513,21 +513,21 @@ impl Reduction {
     fn op<'a>(self, l: ValueId, r: ValueId, ty: Type<'a>) -> alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a> {
         use alloc::boxed::Box;
         match self {
-            Reduction::AddF => Box::new(arith::AddF::new(l, r, None, None, ty)),
-            Reduction::AddI => Box::new(arith::AddI::new(l, r, None, ty)),
-            Reduction::AndI => Box::new(arith::AndI::new(l, r, ty)),
-            Reduction::MaximumF => Box::new(arith::MaximumF::new(l, r, None, ty)),
-            Reduction::MaxNumF => Box::new(arith::MaxNumF::new(l, r, None, ty)),
-            Reduction::MaxS => Box::new(arith::MaxSI::new(l, r, ty)),
-            Reduction::MaxU => Box::new(arith::MaxUI::new(l, r, ty)),
-            Reduction::MinimumF => Box::new(arith::MinimumF::new(l, r, None, ty)),
-            Reduction::MinNumF => Box::new(arith::MinNumF::new(l, r, None, ty)),
-            Reduction::MinS => Box::new(arith::MinSI::new(l, r, ty)),
-            Reduction::MinU => Box::new(arith::MinUI::new(l, r, ty)),
-            Reduction::MulF => Box::new(arith::MulF::new(l, r, None, None, ty)),
-            Reduction::MulI => Box::new(arith::MulI::new(l, r, None, ty)),
-            Reduction::OrI => Box::new(arith::OrI::new(l, r, ty)),
-            Reduction::XorI => Box::new(arith::XOrI::new(l, r, ty)),
+            Reduction::AddF => Box::new(arith::AddF { lhs: l, rhs: r, result: ty, ..Default::default() }),
+            Reduction::AddI => Box::new(arith::AddI { lhs: l, rhs: r, result: ty, ..Default::default() }),
+            Reduction::AndI => Box::new(arith::AndI { lhs: l, rhs: r, result: ty, ..Default::default() }),
+            Reduction::MaximumF => Box::new(arith::MaximumF { lhs: l, rhs: r, result: ty, ..Default::default() }),
+            Reduction::MaxNumF => Box::new(arith::MaxNumF { lhs: l, rhs: r, result: ty, ..Default::default() }),
+            Reduction::MaxS => Box::new(arith::MaxSI { lhs: l, rhs: r, result: ty, ..Default::default() }),
+            Reduction::MaxU => Box::new(arith::MaxUI { lhs: l, rhs: r, result: ty, ..Default::default() }),
+            Reduction::MinimumF => Box::new(arith::MinimumF { lhs: l, rhs: r, result: ty, ..Default::default() }),
+            Reduction::MinNumF => Box::new(arith::MinNumF { lhs: l, rhs: r, result: ty, ..Default::default() }),
+            Reduction::MinS => Box::new(arith::MinSI { lhs: l, rhs: r, result: ty, ..Default::default() }),
+            Reduction::MinU => Box::new(arith::MinUI { lhs: l, rhs: r, result: ty, ..Default::default() }),
+            Reduction::MulF => Box::new(arith::MulF { lhs: l, rhs: r, result: ty, ..Default::default() }),
+            Reduction::MulI => Box::new(arith::MulI { lhs: l, rhs: r, result: ty, ..Default::default() }),
+            Reduction::OrI => Box::new(arith::OrI { lhs: l, rhs: r, result: ty, ..Default::default() }),
+            Reduction::XorI => Box::new(arith::XOrI { lhs: l, rhs: r, result: ty, ..Default::default() }),
         }
     }
 

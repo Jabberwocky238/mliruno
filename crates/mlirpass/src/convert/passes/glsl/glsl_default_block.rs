@@ -5,7 +5,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use mlirformat::spirv_types::{SpirvDecoration, SpirvMember, SpirvType};
-use mlirformat::{Attribute, Dim, Error, Op, Type};
+use mlirformat::{Attribute, Dim, Error, Type};
 
 use crate::{Body, Heads, OpId, Quiet, Rewriter, Run, Symbol, pass};
 use mlirformat::glsl::{GlslGlobal, GlslLoad, GlslShader, Storage};
@@ -220,7 +220,7 @@ impl GlslDefaultBlock {
             }
             let Some(k) = all.iter().position(|f| f.1 == var) else { continue };
             rw.set_before(load);
-            let at = rw.put(arith::Constant::new(word(u32::try_from(k).unwrap_or(u32::MAX)), Type::int(32)));
+            let at = rw.put(arith::Constant { value: word(u32::try_from(k).unwrap_or(u32::MAX)), result: Type::int(32), ..Default::default() });
             let mut indices = vec![at];
             indices.extend(old.indices.iter().copied());
             let mut index_types = vec![Type::int(32)];

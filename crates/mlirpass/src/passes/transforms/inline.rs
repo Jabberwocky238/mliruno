@@ -360,7 +360,7 @@ impl Inliner {
         }
         let callee = body[region].parent;
         let caller = body.parent_op(c.call).expect("a placed call");
-        if body[region].blocks.len() > 1 && body[callee].name() != body[caller].name() && body.might_have(caller, Trait::SingleBlock) {
+        if body[region].blocks.len() > 1 && !body.same_kind(callee, caller) && body.might_have(caller, Trait::SingleBlock) {
             return false;
         }
         self.profitable(body, cg, c)

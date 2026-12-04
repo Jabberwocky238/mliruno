@@ -33,11 +33,23 @@ pub struct IndexAttr<'s> {
     pub defaults: &'s [i64],
 }
 
-impl OpDsl<'_> {
-    pub fn of(name: &str) -> Option<&OpDsl<'_>> {
-        OPDSL.iter().find(|o| o.name == name)
-    }
+/// A structured op of linalg's OpDSL: its description, if it has one
+pub trait NamedStructured<'a, C: mlirformat::interfaces::Context>: mlirformat::interfaces::OpInterface<'a> {
+    fn op_dsl(&self) -> Option<&OpDsl<'_>>;
+}
 
+impl<C: mlirformat::interfaces::Context> mlirformat::interfaces::Interface for dyn NamedStructured<'static, C> {
+    type Dyn<'a> = dyn NamedStructured<'a, C> + 'a;
+}
+
+impl<'a> Body<'a> {
+    /// The OpDSL description of the structured op `op`
+    pub fn op_dsl(&self, op: OpId) -> Option<&OpDsl<'_>> {
+        self.iface::<dyn NamedStructured<'static, BodyCx>>(op)?.op_dsl()
+    }
+}
+
+impl OpDsl<'_> {
     pub fn rank_polymorphic(&self) -> bool {
         self.reductions.is_empty()
     }
@@ -70,11 +82,21 @@ trait Inits {
 macro_rules! structured {
     (@register $i:ident: STRUCTURED) => {
         structured!(@register $i: Abs, Add, BatchMatmul, BatchMatvec, BatchMmt4d, BatchReduceMatmul, BatchVecmat, Ceil, Contract, Conv1dNcwFcw, Conv1dNwcWcf, Conv1d, Conv2dNchwFchw, Conv2dNchwFchwQ, Conv2dNgchwFgchw, Conv2dNgchwGfchw, Conv2dNgchwGfchwQ, Conv2dNhwcFhwc, Conv2dNhwcFhwcQ, Conv2dNhwcHwcf, Conv2dNhwcHwcfQ, Conv2dNhwgcGfhwc, Conv2dNhwgcGfhwcQ, Conv2d, Conv3dNcdhwFcdhw, Conv3dNdhwcDhwcf, Conv3dNdhwcDhwcfQ, Conv3d, Copy, DepthwiseConv1dNcwCw, DepthwiseConv1dNwcWc, DepthwiseConv1dNwcWcm, DepthwiseConv2dNchwChw, DepthwiseConv2dNhwcHwc, DepthwiseConv2dNhwcHwcQ, DepthwiseConv2dNhwcHwcm, DepthwiseConv2dNhwcHwcmQ, DepthwiseConv3dNcdhwCdhw, DepthwiseConv3dNdhwcDhwc, DepthwiseConv3dNdhwcDhwcm, Div, DivUnsigned, Dot, Elementwise, Erf, Exp, Fill, FillRng2d, Floor, Generic, Log, Matmul, Matvec, Max, Min, Mmt4d, Mul, Negf, PoolingNchwMax, PoolingNchwSum, PoolingNcwMax, PoolingNcwSum, PoolingNdhwcMax, PoolingNdhwcMin, PoolingNdhwcSum, PoolingNhwcMax, PoolingNhwcMaxUnsigned, PoolingNhwcMin, PoolingNhwcMinUnsigned, PoolingNhwcSum, PoolingNwcMax, PoolingNwcMaxUnsigned, PoolingNwcMin, PoolingNwcMinUnsigned, PoolingNwcSum, Powf, QuantizedBatchMatmul, QuantizedMatmul, Reciprocal, Round, Rsqrt, Select, Sqrt, Square, Sub, Tanh, Vecmat);
+        structured!(@named $i: Abs, Add, BatchMatmul, BatchMatvec, BatchMmt4d, BatchReduceMatmul, BatchVecmat, Ceil, Contract, Conv1dNcwFcw, Conv1dNwcWcf, Conv1d, Conv2dNchwFchw, Conv2dNchwFchwQ, Conv2dNgchwFgchw, Conv2dNgchwGfchw, Conv2dNgchwGfchwQ, Conv2dNhwcFhwc, Conv2dNhwcFhwcQ, Conv2dNhwcHwcf, Conv2dNhwcHwcfQ, Conv2dNhwgcGfhwc, Conv2dNhwgcGfhwcQ, Conv2d, Conv3dNcdhwFcdhw, Conv3dNdhwcDhwcf, Conv3dNdhwcDhwcfQ, Conv3d, Copy, DepthwiseConv1dNcwCw, DepthwiseConv1dNwcWc, DepthwiseConv1dNwcWcm, DepthwiseConv2dNchwChw, DepthwiseConv2dNhwcHwc, DepthwiseConv2dNhwcHwcQ, DepthwiseConv2dNhwcHwcm, DepthwiseConv2dNhwcHwcmQ, DepthwiseConv3dNcdhwCdhw, DepthwiseConv3dNdhwcDhwc, DepthwiseConv3dNdhwcDhwcm, Div, DivUnsigned, Dot, Elementwise, Erf, Exp, Fill, FillRng2d, Floor, Generic, Log, Matmul, Matvec, Max, Min, Mmt4d, Mul, Negf, PoolingNchwMax, PoolingNchwSum, PoolingNcwMax, PoolingNcwSum, PoolingNdhwcMax, PoolingNdhwcMin, PoolingNdhwcSum, PoolingNhwcMax, PoolingNhwcMaxUnsigned, PoolingNhwcMin, PoolingNhwcMinUnsigned, PoolingNhwcSum, PoolingNwcMax, PoolingNwcMaxUnsigned, PoolingNwcMin, PoolingNwcMinUnsigned, PoolingNwcSum, Powf, QuantizedBatchMatmul, QuantizedMatmul, Reciprocal, Round, Rsqrt, Select, Sqrt, Square, Sub, Tanh, Vecmat);
     };
+    (@named $i:ident: $($op:ident),+ $(,)?) => {$(
+        mlirformat::implement!($i, BodyCx, $op: NamedStructured);
+    )+};
     (@register $i:ident: $($op:ident),+ $(,)?) => {$(
         mlirformat::implement!($i, BodyCx, $op: DestinationStyleOpInterface, MemoryEffectOpInterface, ConditionallySpeculatable, ReifyRankedShapedTypeOpInterface);
     )+};
     (@inputs_outputs $($op:ident),+ $(,)?) => {$(
+        impl<'a> NamedStructured<'a, BodyCx> for $op<'a> {
+            fn op_dsl(&self) -> Option<&OpDsl<'_>> {
+                OPDSL.iter().find(|o| o.name == <$op<'a> as mlirformat::Op<'a>>::spec().name)
+            }
+        }
+
         impl Inits for $op<'_> {
             fn inits(&self) -> Range<usize> {
                 self.inputs.len()..self.inputs.len() + self.outputs.len()
@@ -146,8 +168,13 @@ impl Dialect for LinalgDialect {
         "linalg"
     }
 
+    fn materialize<'a>(&self, value: &mlirformat::Attribute<'a>, ty: &mlirformat::Type<'a>) -> Option<alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>> {
+        crate::ArithCanon::materialize(value, ty).or_else(|| Body::complex_constant(value, ty))
+    }
+
     fn implement(&self, i: &mut Implementations) {
         structured!(@register i: STRUCTURED);
+        crate::subsets::implement_linalg_subsets(i);
         structured!(@register i: Map, Reduce, Broadcast, Transpose, WinogradFilterTransformOp, WinogradInputTransformOp, WinogradOutputTransformOp);
         mlirformat::implement!(i, BodyCx, SoftmaxOp: DestinationStyleOpInterface, MemoryEffectOpInterface, ConditionallySpeculatable, ReifyRankedShapedTypeOpInterface);
         mlirformat::implement!(i, BodyCx, PackOp: OpAsmOpInterface, DestinationStyleOpInterface, MemoryEffectOpInterface, ConditionallySpeculatable);
@@ -421,7 +448,7 @@ use mlirformat::interfaces::types::{Operand};
             let Some(&(op, _)) = operands.first() else { return false };
             let parallel = match b[op].get("iterator_types") {
                 Some(Attribute::Array(xs)) => xs.iter().all(|a| *a == Attribute::dialect("linalg.iterator_type", "<parallel>")),
-                _ => matches!(&*b[op].name(), "linalg.fill" | "linalg.copy" | "linalg.map" | "linalg.elementwise" | "linalg.add" | "linalg.sub" | "linalg.mul" | "linalg.div" | "linalg.div_unsigned" | "linalg.max" | "linalg.min" | "linalg.powf" | "linalg.exp" | "linalg.log" | "linalg.abs" | "linalg.ceil" | "linalg.floor" | "linalg.negf" | "linalg.reciprocal" | "linalg.round" | "linalg.sqrt" | "linalg.rsqrt" | "linalg.square" | "linalg.tanh" | "linalg.erf" | "linalg.select"),
+                _ => b[op].is::<mlirformat::linalg_hand::Fill>() || b[op].is::<mlirformat::linalg_hand::Copy>() || b[op].is::<mlirformat::linalg_hand::Map>() || b[op].is::<mlirformat::linalg_hand::Elementwise>() || b[op].is::<mlirformat::linalg_hand::Add>() || b[op].is::<mlirformat::linalg_hand::Sub>() || b[op].is::<mlirformat::linalg_hand::Mul>() || b[op].is::<mlirformat::linalg_hand::Div>() || b[op].is::<mlirformat::linalg_hand::DivUnsigned>() || b[op].is::<mlirformat::linalg_hand::Max>() || b[op].is::<mlirformat::linalg_hand::Min>() || b[op].is::<mlirformat::linalg_hand::Powf>() || b[op].is::<mlirformat::linalg_hand::Exp>() || b[op].is::<mlirformat::linalg_hand::Log>() || b[op].is::<mlirformat::linalg_hand::Abs>() || b[op].is::<mlirformat::linalg_hand::Ceil>() || b[op].is::<mlirformat::linalg_hand::Floor>() || b[op].is::<mlirformat::linalg_hand::Negf>() || b[op].is::<mlirformat::linalg_hand::Reciprocal>() || b[op].is::<mlirformat::linalg_hand::Round>() || b[op].is::<mlirformat::linalg_hand::Sqrt>() || b[op].is::<mlirformat::linalg_hand::Rsqrt>() || b[op].is::<mlirformat::linalg_hand::Square>() || b[op].is::<mlirformat::linalg_hand::Tanh>() || b[op].is::<mlirformat::linalg_hand::Erf>() || b[op].is::<mlirformat::linalg_hand::Select>(),
             };
             if !parallel {
                 return false;

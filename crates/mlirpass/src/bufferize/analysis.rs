@@ -65,7 +65,7 @@ impl Body<'_> {
         a != x && self.is_ancestor(a, x)
     }
 
-    fn ancestor_in_block(&self, block: crate::BlockId, mut x: OpId) -> Option<OpId> {
+    pub(crate) fn ancestor_in_block(&self, block: crate::BlockId, mut x: OpId) -> Option<OpId> {
         loop {
             if self[x].parent == Some(block) {
                 return Some(x);
@@ -74,7 +74,7 @@ impl Body<'_> {
         }
     }
 
-    fn properly_dominates(&self, a: OpId, x: OpId) -> bool {
+    pub(crate) fn properly_dominates(&self, a: OpId, x: OpId) -> bool {
         let Some(blk) = self[a].parent else { return false };
         let Some(region) = self[blk].parent else { return false };
         if a == x {

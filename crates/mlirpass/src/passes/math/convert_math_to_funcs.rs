@@ -6,6 +6,7 @@ use alloc::vec::Vec;
 use mlirformat::{Error, FunctionType, Type};
 use crate::pass;
 use crate::{Body, ConversionConfig, ConversionPatterns, ConversionTarget, Converter, Mode, OpId, Run};
+use mlirformat::math;
 
 #[pass("convert-math-to-funcs", on = "builtin.module")]
 pub struct ConvertMathToFuncs {
@@ -30,24 +31,15 @@ impl ConvertMathToFuncs {
         b.walk_post(module, &mut |o| ops.push(o));
         let mut made: Vec<String> = Vec::new();
         for o in ops {
-            let key = match &*b[o].name() {
-                "math.ctlz" if self.convert_ctlz && Self::int_result(b, o) => format!("ctlz {}", MathToFuncs::elem(&b[b[o].results[0]].ty)),
-                "math.ipowi" if Self::int_result(b, o) => format!("ipowi {}", MathToFuncs::elem(&b[b[o].results[0]].ty)),
-                "math.fpowi" if self.fpowi_ok(b, o) => format!("fpowi {} {}", MathToFuncs::elem(&b[b[o].operands()[0]].ty), MathToFuncs::elem(&b[b[o].operands()[1]].ty)),
-                _ => continue,
-            };
+            let key = if b[o].is::<math::CountLeadingZerosOp>() && self.convert_ctlz && Self::int_result(b, o) { format!("ctlz {}", MathToFuncs::elem(&b[b[o].results[0]].ty)) } else if b[o].is::<math::IPowIOp>() && Self::int_result(b, o) { format!("ipowi {}", MathToFuncs::elem(&b[b[o].results[0]].ty)) } else if b[o].is::<math::FPowIOp>() && self.fpowi_ok(b, o) { format!("fpowi {} {}", MathToFuncs::elem(&b[b[o].operands()[0]].ty), MathToFuncs::elem(&b[b[o].operands()[1]].ty)) } else { continue };
             if made.contains(&key) {
                 continue;
             }
             made.push(key);
-            match &*b[o].name() {
-                "math.ctlz" => MathToFuncs::ctlz(b, module, MathToFuncs::elem(&b[b[o].results[0]].ty)),
-                "math.ipowi" => MathToFuncs::ipowi(b, module, MathToFuncs::elem(&b[b[o].results[0]].ty)),
-                _ => {
+            if b[o].is::<math::CountLeadingZerosOp>() { MathToFuncs::ctlz(b, module, MathToFuncs::elem(&b[b[o].results[0]].ty)) } else if b[o].is::<math::IPowIOp>() { MathToFuncs::ipowi(b, module, MathToFuncs::elem(&b[b[o].results[0]].ty)) } else {
                     let ft = FunctionType { inputs: b[o].operands().iter().map(|v| MathToFuncs::elem(&b[*v].ty)).collect(), results: vec![MathToFuncs::elem(&b[b[o].results[0]].ty)] };
                     MathToFuncs::fpowi(b, module, ft)
                 }
-            }
         }
     }
 }
@@ -61,12 +53,12 @@ impl Run for ConvertMathToFuncs {
         for d in ["arith", "cf", "func", "scf", "vector"] {
             target.legal_dialect(d);
         }
-        target.dynamic_op("math.ipowi", |b, o| Some(!ConvertMathToFuncs::int_result(b, o)));
+        target.dynamic_op(crate::op_key!(mlirformat::math::IPowIOp), |b, o| Some(!ConvertMathToFuncs::int_result(b, o)));
         if self.convert_ctlz {
-            target.dynamic_op("math.ctlz", |b, o| Some(!ConvertMathToFuncs::int_result(b, o)));
+            target.dynamic_op(crate::op_key!(mlirformat::math::CountLeadingZerosOp), |b, o| Some(!ConvertMathToFuncs::int_result(b, o)));
         }
         let min = self.min_width;
-        target.dynamic_op("math.fpowi", move |b, o| {
+        target.dynamic_op(crate::op_key!(mlirformat::math::FPowIOp), move |b, o| {
             let e = b[b[o].operands()[1]].ty.element_type();
             Some(!(matches!(e, Type::Integer { .. }) && MathToFuncs::width(e) >= min))
         });

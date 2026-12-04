@@ -17,7 +17,7 @@ impl Run for TosaToLinalgNamedPass {
         TosaToLinalgNamed::populate(&mut patterns, i, self.hwcf);
         let mut target = ConversionTarget::default();
         target.legal_dialect("linalg").legal_dialect("tosa").legal_dialect("tensor").legal_dialect("scf");
-        for o in ["tosa.conv2d", "tosa.conv3d", "tosa.depthwise_conv2d", "tosa.max_pool2d", "tosa.avg_pool2d", "tosa.matmul", "tosa.transpose"] {
+        for o in [crate::op_key!(mlirformat::tosa::Conv2DOp), crate::op_key!(mlirformat::tosa::Conv3DOp), crate::op_key!(mlirformat::tosa::DepthwiseConv2DOp), crate::op_key!(mlirformat::tosa::MaxPool2dOp), crate::op_key!(mlirformat::tosa::AvgPool2dOp), crate::op_key!(mlirformat::tosa::MatMulOp), crate::op_key!(mlirformat::tosa::TransposeOp)] {
             target.illegal_op(o);
         }
         target.unknown(Action::Legal);

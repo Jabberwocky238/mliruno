@@ -20,7 +20,12 @@ impl Dialect for ArithDialect {
         "arith"
     }
 
+    fn materialize<'a>(&self, value: &mlirformat::Attribute<'a>, ty: &mlirformat::Type<'a>) -> Option<alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>> {
+        crate::ArithCanon::materialize(value, ty)
+    }
+
     fn implement(&self, i: &mut Implementations) {
+        crate::casts::implement_arith(i);
         mlirformat::implement!(i, BodyCx, Constant: OpAsmOpInterface);
         mlirformat::implement!(i, BodyCx, MulI: OpAsmOpInterface);
         mlirformat::implement!(i, BodyCx, DivUI: ConditionallySpeculatable);
@@ -215,7 +220,7 @@ use mlirformat::interfaces::types::{Operand};
                     }
                     let ty = BufferizationOptions::identity(&Shaped { kind: ShapedKind::Tensor, ..*t.clone() }, space);
                     let align = (alignment > 0).then(|| Attribute::i64(alignment as i64));
-                    let global = memref::GlobalOp::new(Attribute::str(&name), Some(Attribute::str(&String::from("private"))), Attribute::Type(ty.clone()), Some(value), true, align);
+                    let global = memref::GlobalOp { sym_name: Attribute::str(&name), sym_visibility: Some(Attribute::str(&String::from("private"))), type_: Attribute::Type(ty.clone()), initial_value: Some(value), constant: true, alignment: align, ..Default::default() };
                     let loc = rw.body[op].loc();
                     let saved = rw.ip;
                     rw.set_start(block);
@@ -225,7 +230,7 @@ use mlirformat::interfaces::types::{Operand};
                     (name, ty)
                 }
             };
-            let g = rw.emit(memref::GetGlobalOp::new(Attribute::SymbolRef(vec![name.into()]), ty));
+            let g = rw.emit(memref::GetGlobalOp { name: Attribute::SymbolRef(vec![name.into()]), result: ty, ..Default::default() });
             let v = rw.body[g].results[0];
             replace_with_buffers(rw, op, &[v]);
             Ok(())
@@ -251,7 +256,7 @@ use mlirformat::interfaces::types::{Operand};
             let elem = rw.body[rw.body[op].results[0]].ty.element_type().clone();
             let Type::Shaped(m) = rw.body[source].ty.clone() else { return Err(Error("expected a memref".into())) };
             let ty = Type::Shaped(alloc::boxed::Box::new(Shaped { elem: elem.into(), ..*m }));
-            let c = rw.emit(arith::IndexCast::new(source, rw.body[source].ty.clone(), ty));
+            let c = rw.emit(arith::IndexCast { input: source, in_ty: rw.body[source].ty.clone(), out: ty, ..Default::default() });
             let v = rw.body[c].results[0];
             replace_with_buffers(rw, op, &[v]);
             Ok(())
@@ -298,13 +303,12 @@ use mlirformat::interfaces::types::{Operand};
                 let target = buffer_type(o, rw.body, rw.body[op].results[0])?;
                 for x in [&mut t, &mut f] {
                     if rw.body[*x].ty != target {
-                        let c = rw.emit(memref::CastOp::new(*x, rw.body[*x].ty.clone(), target.clone()));
-                        *x = rw.body[c].results[0];
+                        *x = o.cast(rw, target.clone(), *x);
                     }
                 }
             }
             let ty = rw.body[t].ty.clone();
-            let s = rw.emit(arith::Select::new(cond, t, f, rw.body[cond].ty.clone(), ty));
+            let s = rw.emit(arith::Select { condition: cond, true_value: t, false_value: f, condition_ty: rw.body[cond].ty.clone(), result: ty, ..Default::default() });
             let v = rw.body[s].results[0];
             replace_with_buffers(rw, op, &[v]);
             Ok(())

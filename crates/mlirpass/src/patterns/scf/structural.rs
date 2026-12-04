@@ -81,7 +81,7 @@ impl ScfStructural {
     }
 
     pub fn target<'c>(target: &mut ConversionTarget<'c>, tc: &'c TypeConverter<'c>) {
-        for name in ["scf.for", "scf.if", "scf.index_switch", "scf.yield", "scf.while", "scf.condition"] {
+        for name in [crate::op_key!(mlirformat::scf_hand::For), crate::op_key!(mlirformat::scf_hand::If), crate::op_key!(mlirformat::scf_hand::IndexSwitch), crate::op_key!(mlirformat::scf::YieldOp), crate::op_key!(mlirformat::scf_hand::While), crate::op_key!(mlirformat::scf::ConditionOp)] {
             target.dynamic_op(name, move |b, o| Some(tc.scf_structural_legal(b, o)));
         }
     }

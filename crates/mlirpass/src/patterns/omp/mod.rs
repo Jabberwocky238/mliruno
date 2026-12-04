@@ -19,7 +19,7 @@ impl OmpCanon {
             return true;
         }
         let yt = b[yielded].ty.clone();
-        rw.replace_by(op, omp::AtomicWriteOp::new(u.x, yielded, u.hint, u.memory_order, u.x_ty, yt));
+        rw.replace_by(op, omp::AtomicWriteOp { x: u.x, expr: yielded, hint: u.hint, memory_order: u.memory_order, x_ty: u.x_ty, expr_ty: yt, ..Default::default() });
         true
     }
 }

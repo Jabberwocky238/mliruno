@@ -105,7 +105,7 @@ impl<'a> Entry<'_, '_, 'a> {
         });
         self.rw.set_before(before);
         let body = self.rw.new_region();
-        let func = func::FuncOp::new(String::from(&*name), Type::Function(Box::new(fty)), None, arg_attrs, None, false, body);
+        let func = func::FuncOp { sym_name: String::from(&*name), function_type: Type::Function(Box::new(fty)), arg_attrs, body, ..Default::default() };
         let new = self.rw.emit_with(Box::new(func), |b, new| {
             b[new].set("spirv.execution_model", model);
             let region = b.add_region(new);
@@ -131,8 +131,7 @@ impl<'a> Entry<'_, '_, 'a> {
         let mut ptrs: BTreeMap<ValueId, String> = BTreeMap::new();
         let mut stored: BTreeMap<String, ValueId> = BTreeMap::new();
         for op in all {
-            match &*self.rw.body[op].name() {
-                "spirv.mlir.addressof" => {
+            if self.rw.body[op].is::<spirv::AddressOfOp>() {
                     let a = self.rw.body[op].all_attrs();
                     let v = Attrs(&a).symbol("variable")?.to_owned();
                     let r = self.rw.body[op].results[0];
@@ -145,20 +144,17 @@ impl<'a> Entry<'_, '_, 'a> {
                         ptrs.insert(r, v);
                     }
                     self.rw.erase_op(op);
-                }
-                "spirv.Load" => {
+                } else if self.rw.body[op].is::<spirv::LoadOp>() {
                     let Some(v) = ptrs.get(&self.rw.body[op].operands()[0]) else { continue };
                     let i = inputs.iter().position(|(n, _)| n == v).ok_or_else(|| Error(format!("spirv.Load of @{v}: not an input")))?;
                     let (arg, r) = (self.rw.body[block].args[i], self.rw.body[op].results[0]);
                     self.rw.replace_all_uses(r, arg);
                     self.rw.erase_op(op);
-                }
-                "spirv.Store" => {
+                } else if self.rw.body[op].is::<spirv::StoreOp>() {
                     let Some(v) = ptrs.get(&self.rw.body[op].operands()[0]) else { continue };
                     stored.insert(v.clone(), self.rw.body[op].operands()[1]);
                     self.rw.erase_op(op);
-                }
-                "spirv.Return" => {
+                } else if self.rw.body[op].is::<spirv::ReturnOp>() {
                     self.rw.set_before(op);
                     let mut values = Vec::new();
                     for (n, v) in &outputs {
@@ -171,11 +167,9 @@ impl<'a> Entry<'_, '_, 'a> {
                             (None, None) => return Err(Error(format!("output @{n} never stored"))),
                         });
                     }
-                    { let o_: &[ValueId] = &values; self.rw.emit(func::Return::new(o_[0..].to_vec(), self.rw.body.types(&o_[0..]))) };
+                    { let o_: &[ValueId] = &values; self.rw.emit(func::Return { operands: o_[0..].to_vec(), types: self.rw.body.types(&o_[0..]), ..Default::default() }) };
                     self.rw.erase_op(op);
-                }
-                _ => {}
-            }
+                } else {}
         }
         Ok(new)
     }
@@ -242,11 +236,11 @@ impl Calls {
             };
             rw.set_before(t);
             let tys = rw.body.types(&back);
-            rw.emit(cf::Br::new(rest, back, tys));
+            rw.emit(cf::Br { dest: rest, dest_operands: back, dest_types: tys, ..Default::default() });
             rw.erase_op(t);
         }
         rw.set_end(block);
-        rw.emit(cf::Br::new(made[0], Vec::new(), Vec::new()));
+        rw.emit(cf::Br { dest: made[0], ..Default::default() });
         rw.erase_op(call);
         Ok(())
     }

@@ -140,14 +140,14 @@ impl Abi {
         for (i, (t, abi)) in fty.inputs.iter().zip(abis).enumerate() {
             let g = Self::global(body, f, i, t, &abi.expect("checked")).ok_or_else(|| Error(String::from("failed to legalize operation 'spirv.func'")))?;
             let (Some(Attribute::Type(gt)), Some(name)) = (body[g].get("type"), body[g].get("sym_name").as_ref().and_then(super::lower::symbol_text)) else { unreachable!() };
-            let addr = body.emit(spirv::AddressOfOp::new(Attribute::SymbolRef(vec![name.into()]), gt.clone()));
+            let addr = body.emit(spirv::AddressOfOp { variable: Attribute::SymbolRef(vec![name.into()]), pointer: gt.clone(), ..Default::default() });
             place(body, addr, at);
             let mut repl = body[addr].results[0];
             if Self::scalar_or_vector(t) {
                 let zero = body.emit(spirv::ConstantOp::new(Attribute::i32(0), Type::int(32)));
                 place(body, zero, at);
                 let Ok(SpirvType::Ptr { storage, .. }) = SpirvType::try_from(&gt) else { unreachable!() };
-                let ac = { let v1 = body[zero].results[0]; body.emit(spirv::AccessChainOp::new(repl, alloc::vec![v1], body[repl].ty.clone(), alloc::vec![body[v1].ty.clone()], SpirvType::ptr(t.clone(), &storage))) };
+                let ac = { let v1 = body[zero].results[0]; body.emit(spirv::AccessChainOp { base_ptr: repl, indices: alloc::vec![v1], base_ptr_ty: body[repl].ty.clone(), indices_ty: alloc::vec![body[v1].ty.clone()], component_ptr: SpirvType::ptr(t.clone(), &storage), ..Default::default() }) };
                 place(body, ac, at);
                 let p = body[ac].results[0];
                 let pt = body[p].ty.clone();
@@ -157,7 +157,7 @@ impl Abi {
             }
             if body[repl].ty != *t && !body[args[i]].uses.is_empty() {
                 let rt = body[repl].ty.clone();
-                let bc = body.emit(spirv::BitcastOp::new(repl, rt, t.clone()));
+                let bc = body.emit(spirv::BitcastOp { operand: repl, operand_ty: rt, result: t.clone(), ..Default::default() });
                 let def = body.def_op(repl).expect("defined");
                 let next = body.next_op(def);
                 place(body, bc, next);
@@ -209,7 +209,7 @@ impl Abi {
         }
         body[g].remove("arg_attrs");
         body[g].remove("res_attrs");
-        let ep = body.emit(spirv::GraphEntryPointARMOp::new(Attribute::SymbolRef(vec![name.into()]), Attribute::Array(vars)));
+        let ep = body.emit(spirv::GraphEntryPointARMOp { fn_: Attribute::SymbolRef(vec![name.into()]), interface: Attribute::Array(vars), ..Default::default() });
         body.insert_before(ep, g);
         Ok(())
     }

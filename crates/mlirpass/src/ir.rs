@@ -439,19 +439,6 @@ impl core::fmt::Debug for OpNode<'_> {
     }
 }
 
-/// An op to build, by name (being replaced by the op structs: `emit`)
-#[derive(Debug, Clone, PartialEq)]
-pub struct OpData<'a> {
-    pub name: Str<'a>,
-    pub operands: Ids<ValueId>,
-    pub successors: Ids<BlockId>,
-    pub properties: Vec<NamedAttr<'a>>,
-    pub regions: Ids<RegionId>,
-    pub attributes: Vec<NamedAttr<'a>>,
-    pub loc: Option<Str<'a>>,
-    pub defaults: bool,
-}
-
 #[derive(Debug, Default)]
 pub(crate) struct Order(core::sync::atomic::AtomicU32);
 
@@ -1131,23 +1118,6 @@ impl<'a> Body<'a> {
     }
 }
 
-impl<'a> OpData<'a> {
-    /// The op at `loc` (the location of the op it replaces, say).
-    pub fn located(mut self, loc: Option<Str<'a>>) -> Self {
-        self.loc = loc;
-        self
-    }
-
-    pub fn successors(mut self, s: &[BlockId]) -> Self {
-        self.successors = s.to_vec().into();
-        self
-    }
-
-    pub fn segments(self, sizes: &[usize]) -> Self {
-        self.with("operandSegmentSizes", Attribute::dense_i32(sizes))
-    }
-}
-
 impl Body<'_> {
     pub fn is_ranked_memref(&self, v: ValueId) -> bool {
         matches!(&self[v].ty, Type::Shaped(s) if s.kind == mlirformat::ShapedKind::MemRef && s.shape.is_some())
@@ -1177,84 +1147,6 @@ impl Body<'_> {
 
     pub fn const_index(&self, v: ValueId) -> Option<i64> {
         Some(self.const_int(v)?.signed() as i64)
-    }
-}
-
-impl<'a> OpData<'a> {
-    /// The op `name` as `mlir-opt`'s builders make it, filled in below (being migrated to the
-    /// op structs: `emit`)
-    pub fn build(name: &str) -> Self {
-        let mut d = OpData::named(alloc::string::String::from(name));
-        for (k, v) in builder_sets(name) {
-            d.set(k, v);
-        }
-        d.defaults = true;
-        d
-    }
-
-    pub fn named(name: impl Into<Str<'a>>) -> Self {
-        Self { name: name.into(), operands: crate::Ids::new(), successors: crate::Ids::new(), properties: Vec::new(), regions: crate::Ids::new(), attributes: Vec::new(), loc: None, defaults: false }
-    }
-
-    /// The regions the op holds, made with [`Body::new_region`]
-    pub fn regions(mut self, r: &[RegionId]) -> Self {
-        self.regions = r.to_vec().into();
-        self
-    }
-
-    fn dict(&self, inherent: bool) -> &[NamedAttr<'a>] {
-        if inherent { &self.properties } else { &self.attributes }
-    }
-
-    fn dict_mut(&mut self, inherent: bool) -> &mut Vec<NamedAttr<'a>> {
-        if inherent { &mut self.properties } else { &mut self.attributes }
-    }
-
-    pub fn all_attrs(&self) -> Vec<NamedAttr<'a>> {
-        let mut out = self.properties.clone();
-        out.extend(self.attributes.iter().cloned());
-        out.sort_by(|a, b| a.name.cmp(&b.name));
-        out
-    }
-
-    #[inline]
-    pub fn has_flag(&self, name: &str) -> bool {
-        matches!(self.get(name), Some(Attribute::Bool(true) | Attribute::Unit))
-    }
-
-    pub fn get<'s>(&'s self, name: &str) -> Option<&'s Attribute<'a>> {
-        let find = |d: &'s [NamedAttr<'a>]| d.iter().find(|a| a.name == name);
-        let a = find(self.dict(true)).or_else(|| find(self.dict(false)))?;
-        Some(a.value.as_ref().unwrap_or(&Attribute::Unit))
-    }
-
-    pub fn set(&mut self, name: &str, value: Attribute<'a>) {
-        let inherent = self.dict(true).iter().any(|a| a.name == name);
-        let d = self.dict_mut(inherent);
-        let value = (value != Attribute::Unit).then_some(value);
-        let named = NamedAttr { name: alloc::string::String::from(name).into(), value };
-        match d.binary_search_by(|a| (*a.name).cmp(name)) {
-            Ok(i) => d[i] = named,
-            Err(i) => d.insert(i, named),
-        }
-    }
-
-    pub fn remove(&mut self, name: &str) -> bool {
-        let mut gone = false;
-        for inherent in [true, false] {
-            let d = self.dict_mut(inherent);
-            let before = d.len();
-            d.retain(|a| a.name != name);
-            gone |= d.len() != before;
-        }
-        gone
-    }
-
-    pub fn get_str(&self, name: &str) -> Option<&str> {
-        match self.get(name)? {
-            Attribute::Str { lit, .. } => Some(lit),
-            _ => None,
-        }
     }
 }
 
@@ -1394,10 +1286,6 @@ impl<'a> Body<'a> {
         body
     }
 
-    pub fn create(&mut self, data: OpData<'a>, types: &[Type<'a>]) -> OpId {
-        self.adopt(data, types.iter().cloned())
-    }
-
     /// `op` put in the body as [`create_op`](Self::create_op), kept with the function `block` is in
     pub fn create_op_for(&mut self, block: BlockId, op: alloc::boxed::Box<dyn Op<'a> + 'a>) -> OpId {
         if self[block].parent.is_some_and(|r| self[r].parent == self.root) {
@@ -1418,67 +1306,6 @@ impl<'a> Body<'a> {
         let id = self.new_region();
         self.home = home;
         id
-    }
-
-    pub fn create_for(&mut self, block: BlockId, data: OpData<'a>, types: &[Type<'a>]) -> OpId {
-        if self[block].parent.is_some_and(|r| self[r].parent == self.root) {
-            return self.create(data, types);
-        }
-        let home = core::mem::replace(&mut self.home, block.seg());
-        let op = self.create(data, types);
-        self.home = home;
-        op
-    }
-
-    pub fn adopt(&mut self, data: OpData<'a>, types: impl IntoIterator<Item = Type<'a>>) -> OpId {
-        let given = data.regions.len() as u32;
-        let op = self.build_op(data, types.into_iter().collect());
-        let id = self.create_op(op);
-        self[id].given = self[id].given.max(given);
-        id
-    }
-
-    pub fn push_op(&mut self, data: OpData<'a>, types: &[Type<'a>]) -> OpId {
-        self.adopt(data, types.iter().cloned())
-    }
-
-    /// The op struct `data` names, with as many regions as the struct has (new, empty ones)
-    /// when `data` gives none
-    fn build_op(&mut self, mut data: OpData<'a>, results: Vec<Type<'a>>) -> alloc::boxed::Box<dyn Op<'a> + 'a> {
-        if data.defaults {
-            for a in self.ctx.opt.defaults(&data.name) {
-                if data.get(&a.name).is_none() {
-                    data.set(&a.name, a.value.unwrap_or(Attribute::Unit));
-                }
-            }
-        }
-        let inputs = self.types(&data.operands);
-        let fresh = data.regions.is_empty();
-        let mut want = data.regions.to_vec();
-        loop {
-            let g = Operation {
-                results: Vec::new(),
-                name: data.name.clone(),
-                operands: data.operands.to_vec(),
-                successors: data.successors.to_vec(),
-                properties: (!data.properties.is_empty()).then(|| Attribute::Dict(data.properties.clone())),
-                regions: want.clone(),
-                attributes: data.attributes.clone(),
-                ty: FunctionType { inputs: inputs.clone(), results: results.clone() },
-                loc: data.loc.clone(),
-            };
-            match self.ctx.opt.build(g) {
-                Ok(mut op) => {
-                    if fresh && !want.is_empty() {
-                        let made: Vec<RegionId> = want.iter().map(|_| self.new_region()).collect();
-                        op.parts_mut().regions().zip(made).for_each(|(r, m)| *r = m);
-                    }
-                    return op;
-                }
-                Err(_) if fresh && want.len() < 4 => want.push(RegionId::at(u32::MAX - 1, want.len() as u32)),
-                Err(g) => panic!("`{}`: no op struct takes it ({} operands, {} results, {} regions)", g.name, g.operands.len(), g.ty.results.len(), g.regions.len()),
-            }
-        }
     }
 
     /// Puts `op` in the body (in no block yet): its results made, its operands used, its
@@ -1562,26 +1389,6 @@ impl<'a> Body<'a> {
         Some(info.inherent.contains(&name) || Self::segment_sizes(info, name))
     }
 
-    pub fn place(&self, data: &mut OpData<'a>) {
-        let Some(info) = self.ctx.opt.op_info(&data.name) else { return };
-        let inherent = |a: &NamedAttr<'_>| info.inherent.contains(&&*a.name) || Self::segment_sizes(info, &a.name);
-        if data.properties.iter().all(inherent) && !data.attributes.iter().any(inherent) {
-            data.properties.sort_by(|a, b| a.name.cmp(&b.name));
-            data.attributes.sort_by(|a, b| a.name.cmp(&b.name));
-            return;
-        }
-        let mut all = core::mem::take(&mut data.properties);
-        all.append(&mut data.attributes);
-        all.sort_by(|a, b| a.name.cmp(&b.name));
-        let n = all.iter().filter(|a| inherent(a)).count();
-        let (mut props, mut attrs) = (Vec::with_capacity(n), Vec::with_capacity(all.len() - n));
-        for a in all {
-            if inherent(&a) { props.push(a) } else { attrs.push(a) }
-        }
-        data.properties = props;
-        data.attributes = attrs;
-    }
-
     pub fn discardable(&self, op: OpId) -> Vec<NamedAttr<'a>> {
         self[op].attributes()
     }
@@ -1616,7 +1423,7 @@ impl<'a> Body<'a> {
     /// A new `builtin.module` (in no block) and the block of its region
     pub fn module_op(&mut self) -> (OpId, BlockId) {
         let r = self.new_region();
-        let id = self.emit(mlirformat::builtin::ModuleOp::new(None, None, r));
+        let id = self.emit(mlirformat::builtin::ModuleOp { body: r, ..Default::default() });
         self[id].given = 1;
         (id, self.add_block(r, &[]))
     }
@@ -1925,6 +1732,18 @@ impl<'a> Body<'a> {
         }
     }
 
+    /// Gives `op` the op struct `new` in place of its own, its uses following `new`'s operands
+    pub(crate) fn reset_op(&mut self, op: OpId, new: alloc::boxed::Box<dyn Op<'a> + 'a>) {
+        self.drop_uses(op);
+        self[op].slots.0.clear();
+        self[op].op = new;
+        let operands = self[op].operands();
+        for (index, v) in operands.iter().enumerate() {
+            self.link(op.seg(), v.seg());
+            self.add_use(*v, Use { op, index: index as u32 });
+        }
+    }
+
     /// Sets every operand of `op`; of another count or other types, the op struct is made again
     /// with them
     pub fn set_operands(&mut self, op: OpId, operands: impl Into<Ids<ValueId>>) {
@@ -1932,11 +1751,16 @@ impl<'a> Body<'a> {
         self.drop_uses(op);
         self[op].slots.0.clear();
         let old = self[op].operands();
-        if operands.len() == old.len() && old.iter().zip(operands.iter()).all(|(a, b)| self[*a].ty == self[*b].ty) {
-            self[op].op.parts_mut().operands().zip(&operands).for_each(|(o, v)| *o = *v);
-        } else {
-            let new = self.regrouped(op, &operands, None).unwrap_or_else(|g| panic!("`{}`: not of {} operands", g.name, operands.len()));
-            self[op].op = new;
+        let same_types = operands.len() == old.len() && old.iter().zip(operands.iter()).all(|(a, b)| self[*a].ty == self[*b].ty);
+        // Other types: the op struct is made again so its type fields follow; where it cannot be
+        // yet (the results still to change, as bufferization does), the operands go in place
+        match (same_types, operands.len() == old.len()) {
+            (true, _) => self[op].op.parts_mut().operands().zip(&operands).for_each(|(o, v)| *o = *v),
+            (false, same_count) => match self.regrouped(op, &operands, None) {
+                Ok(new) => self[op].op = new,
+                Err(_) if same_count => self[op].op.parts_mut().operands().zip(&operands).for_each(|(o, v)| *o = *v),
+                Err(g) => panic!("`{}`: not of {} operands", g.name, operands.len()),
+            },
         }
         for (index, v) in operands.iter().enumerate() {
             self.link(op.seg(), v.seg());
@@ -1969,7 +1793,17 @@ impl<'a> Body<'a> {
             }
             self.ctx.opt.build(g)
         };
+        // One group needs no segment sizes, and an op of one group takes none
         if let Some(sizes) = sizes {
+            if sizes.len() < 2 {
+                return self.ctx.opt.build(base);
+            }
+            // an op without segment sizes (one variadic group) cuts its operands itself
+            if let Ok(o) = self.ctx.opt.build(base.clone())
+                && o.parts().operands.iter().map(|g| g.len()).eq(sizes.iter().copied())
+            {
+                return Ok(o);
+            }
             return with(sizes);
         }
         let have: Vec<usize> = self[op].op.parts().operands.iter().map(|g| g.len()).collect();
@@ -2021,6 +1855,15 @@ impl<'a> Body<'a> {
             slots.resize(i + 1, HOLE);
         }
         slots[i] = slot;
+    }
+
+    /// The uses of `op`'s operands at `indices` dropped while its op struct still names them:
+    /// an op about to be replaced that lost those operands first (`remake_op`)
+    pub(crate) fn unlink_operands(&mut self, op: OpId, indices: &[usize]) {
+        let operands = self[op].operands();
+        for &i in indices {
+            self.drop_use(operands[i], Use { op, index: i as u32 });
+        }
     }
 
     fn drop_use(&mut self, v: ValueId, u: Use) {
@@ -2453,7 +2296,10 @@ impl<'i, 'a, X: moremath::Executor + Sync> Import<'i, 'a, X> {
             ty: FunctionType { inputs, results: types },
             loc: a.loc(loc),
         };
-        let op = self.body.ctx.opt.build(g).map_err(|g| Error::from(format!("`{}`: not an op this build knows (no op struct of the name takes it)", g.name)))?;
+        let op = match self.body.ctx.opt.template(&g.name) {
+            Some(t) => (t.build)(g).map_err(|(e, g)| Error::from(format!("`{}`: {}", g.name, e.0)))?,
+            None => return Err(format!("`{}`: not an op this build knows (no op struct of the name takes it)", g.name).into()),
+        };
         let id = self.body.push_node(op, false);
         self.body[id].given = made.len() as u32;
         for (from, to) in results.into_iter().zip(self.body[id].results.iter()) {
@@ -2996,6 +2842,10 @@ impl<'n, 'a> Export<'n, 'a> {
         let d = &self.body[op];
         let mut g = d.op.to_operation().unwrap_or_else(|e| panic!("`{}`: {e}", d.name()));
         g.results = d.results.to_vec();
+        // the values' types, not the op's own copies of them: a use replaced by a value of
+        // another type leaves those behind
+        g.ty.inputs = g.operands.iter().map(|v| self.body[*v].ty.clone()).collect();
+        g.ty.results = g.results.iter().map(|v| self.body[*v].ty.clone()).collect();
         g
     }
 
@@ -3257,15 +3107,5 @@ impl Regex<'_> {
             Some(b'?') => (one(s.first()) && Regex(&p[2..]).here(&s[1..])) || Regex(&p[2..]).here(s),
             _ => one(s.first()) && Regex(&p[1..]).here(&s[1..]),
         }
-    }
-}
-
-/// What `mlir-opt`'s builders set that the op's defaults do not
-fn builder_sets<'a>(name: &str) -> Vec<(&'static str, Attribute<'a>)> {
-    match name {
-        "memref.load" => alloc::vec![("nontemporal", Attribute::Bool(false)), ("invariant", Attribute::Bool(false))],
-        "vector.load" | "vector.store" | "memref.store" => alloc::vec![("nontemporal", Attribute::Bool(false))],
-        "llvm.call" | "llvm.call_intrinsic" => alloc::vec![("op_bundle_sizes", Attribute::DenseArray { ty: Type::int(32), values: Vec::new().into() })],
-        _ => Vec::new(),
     }
 }

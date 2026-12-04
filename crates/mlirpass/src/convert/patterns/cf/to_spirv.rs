@@ -40,7 +40,7 @@ impl CfToSpirv {
             return false;
         }
         let t = cr.rw.body.types(&args);
-        cr.replace_by(op, spirv::BranchOp::new(args, dest, t));
+        cr.replace_by(op, spirv::BranchOp { target_operands: args, target: dest, target_operands_ty: t, ..Default::default() });
         true
     }
 

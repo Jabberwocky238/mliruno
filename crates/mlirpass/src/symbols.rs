@@ -99,6 +99,51 @@ impl<'a> Body<'a> {
         }
     }
 
+    /// `a` with each symbol reference rooted at `old` rooted at `new`, `None` where it has none
+    fn renamed_refs(a: &Attribute<'a>, old: &str, new: &str) -> Option<Attribute<'a>> {
+        match a {
+            Attribute::SymbolRef(path) if path.first().is_some_and(|p| p == old) => {
+                let mut path = path.clone();
+                path[0] = Str::Owned(new.into());
+                Some(Attribute::SymbolRef(path))
+            }
+            Attribute::Array(xs) => {
+                let renamed: Vec<_> = xs.iter().map(|x| Self::renamed_refs(x, old, new)).collect();
+                renamed.iter().any(Option::is_some).then(|| Attribute::Array(xs.iter().zip(renamed).map(|(x, r)| r.unwrap_or_else(|| x.clone())).collect()))
+            }
+            Attribute::Dict(d) => {
+                let renamed: Vec<_> = d.iter().map(|n| n.value.as_ref().and_then(|x| Self::renamed_refs(x, old, new))).collect();
+                renamed.iter().any(Option::is_some).then(|| Attribute::Dict(d.iter().zip(renamed).map(|(n, r)| mlirformat::NamedAttr { name: n.name.clone(), value: r.or_else(|| n.value.clone()) }).collect()))
+            }
+            _ => None,
+        }
+    }
+
+    /// `name` as a symbol reference spells it: bare where it is an identifier, else quoted
+    pub fn symbol_token(name: &str) -> alloc::string::String {
+        let mut cs = name.chars();
+        let bare = cs.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') && cs.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '$' | '.'));
+        if bare { name.into() } else { alloc::format!("{}", Attribute::str(name)) }
+    }
+
+    /// Renames the symbol `old` of the symbol table `table` to `new`, and every use of it
+    /// under `table` (`SymbolTable::rename`); false where `table` has no `old`
+    pub fn rename_symbol(&mut self, table: OpId, old: &str, new: &str) -> bool {
+        let Some(def) = self.lookup(table, old) else { return false };
+        let (old_ref, new_ref) = (Self::symbol_token(old), Self::symbol_token(new));
+        let mut users = Vec::new();
+        self.walk(table, &mut |o| users.push(o));
+        for o in users {
+            for n in self[o].all_attrs() {
+                if let Some(r) = n.value.as_ref().and_then(|x| Self::renamed_refs(x, &old_ref, &new_ref)) {
+                    self[o].set(&n.name, r);
+                }
+            }
+        }
+        self[def].set("sym_name", Attribute::str(new));
+        true
+    }
+
     fn own_refs(&self, op: OpId, out: &mut Vec<SymbolUse<'a>>) {
         let d = &self[op];
         d.all_attrs().iter().filter_map(|n| n.value.as_ref()).for_each(|x| Self::refs_in(x, op, out));

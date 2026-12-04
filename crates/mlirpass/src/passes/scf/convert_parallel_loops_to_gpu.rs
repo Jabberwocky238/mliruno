@@ -9,7 +9,7 @@ pub fn convert_parallel_loops_to_gpu<'a>(body: &mut Body<'a>, op: OpId) -> Resul
     ScfToGpu::populate(&mut patterns);
     let mut target = ConversionTarget::default();
     target.unknown(Action::Legal).legal_dialect("memref");
-    target.op("scf.parallel", Action::Dynamic(alloc::boxed::Box::new(|b: &Body<'_>, o| (b[o].get("mapping").is_none() || b[o].get("SCFToGPU_visited").is_some()).then_some(true))));
+    target.op(crate::op_key!(mlirformat::scf::ParallelOp), Action::Dynamic(alloc::boxed::Box::new(|b: &Body<'_>, o| (b[o].get("mapping").is_none() || b[o].get("SCFToGPU_visited").is_some()).then_some(true))));
     Converter::new(&target, &patterns, ConversionConfig::default()).apply(body, &[op], Mode::Partial)?;
     let mut loops = Vec::new();
     body.walk(op, &mut |o| {

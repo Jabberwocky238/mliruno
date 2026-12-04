@@ -123,11 +123,7 @@ impl<'a> Body<'a> {
             return true;
         }
         let Def::Result(op, _) = self[v].def else { return self.affine_iv_owner(v).is_some() };
-        match &*self[op].name() {
-            "affine.apply" | "affine.delinearize_index" | "affine.linearize_index" => self[op].operands().iter().all(|o| self.is_valid_dim_in(*o, region)),
-            "memref.dim" | "tensor.dim" => self.is_top_level_value(self[op].operands()[0]),
-            _ => false,
-        }
+        if self[op].is::<affine_ops::Apply>() || self[op].is::<affine::AffineDelinearizeIndexOp>() || self[op].is::<affine::AffineLinearizeIndexOp>() { self[op].operands().iter().all(|o| self.is_valid_dim_in(*o, region)) } else if self[op].is::<memref::DimOp>() || self[op].is::<tensor::DimOp>() { self.is_top_level_value(self[op].operands()[0]) } else { false }
     }
 
     pub fn is_valid_symbol(&self, v: ValueId) -> bool {
@@ -971,8 +967,8 @@ impl MinMax {
 fn replace_min_max(rw: &mut crate::Rewriter<'_, '_>, op: OpId, kind: MinMax, map: &AffineMap, operands: &[ValueId]) -> bool {
     let (ops, map) = (operands.to_vec(), Attribute::from(map));
     match kind {
-        MinMax::Min => rw.replace_by(op, affine_ops::Min::new(ops, map, Type::Index, Type::Index)),
-        MinMax::Max => rw.replace_by(op, affine_ops::Max::new(ops, map, Type::Index, Type::Index)),
+        MinMax::Min => rw.replace_by(op, affine_ops::Min { map_operands: ops, map, operands_ty: Type::Index, result: Type::Index, ..Default::default() }),
+        MinMax::Max => rw.replace_by(op, affine_ops::Max { map_operands: ops, map, operands_ty: Type::Index, result: Type::Index, ..Default::default() }),
     };
     true
 }
@@ -1159,7 +1155,7 @@ impl<'a> crate::Rewriter<'_, 'a> {
             .collect();
         let n = if outer { statics.len() } else { statics.len() + 1 };
         let ty = self.body[index].ty.clone();
-        let o = self.emit(affine::AffineDelinearizeIndexOp::new(index, dynamic, Attribute::dense_i64(&statics), ty.clone(), Type::Index, vec![ty; n]));
+        let o = self.emit(affine::AffineDelinearizeIndexOp { linear_index: index, dynamic_basis: dynamic, static_basis: Attribute::dense_i64(&statics), linear_index_ty: ty.clone(), dynamic_basis_ty: Type::Index, multi_index: vec![ty; n], ..Default::default() });
         self.body[o].results.clone().to_vec()
     }
 
@@ -1177,7 +1173,7 @@ impl<'a> crate::Rewriter<'_, 'a> {
                 Ofr::None => i64::MIN,
             })
             .collect();
-        affine::AffineLinearizeIndexOp::new(multi.to_vec(), dynamic, Attribute::dense_i64(&statics), disjoint, Type::Index, ty)
+        affine::AffineLinearizeIndexOp { multi_index: multi.to_vec(), dynamic_basis: dynamic, static_basis: Attribute::dense_i64(&statics), disjoint, dynamic_basis_ty: Type::Index, linear_index: ty, ..Default::default() }
     }
 
     fn linearize(&mut self, multi: &[ValueId], basis: &[Ofr], disjoint: bool) -> ValueId {
@@ -1191,7 +1187,7 @@ impl<'a> crate::Rewriter<'_, 'a> {
             Type::Index => Attribute::index(0),
             t => mlirformat::Const::splat(mlirformat::Scalar::Int(mlirformat::ApInt::zero(64)), t.clone()).into(),
         };
-        let o = self.emit(arith::Constant::new(value, ty.clone()));
+        let o = self.emit(arith::Constant { value, result: ty.clone(), ..Default::default() });
         self.body[o].results[0]
     }
 
@@ -1219,7 +1215,7 @@ impl<'a> crate::Rewriter<'_, 'a> {
             }
         });
         let map = AffineMap { dims: 0, syms, results: vec![e] };
-        Ofr::V(self.put(affine_ops::Apply::new(dynamic, Attribute::from(&map), Type::Index, Type::Index)))
+        Ofr::V(self.put(affine_ops::Apply { map_operands: dynamic, map: Attribute::from(&map), operands_ty: Type::Index, result: Type::Index, ..Default::default() }))
     }
 }
 
@@ -1622,7 +1618,7 @@ fn single_result_min_max(rw: &mut crate::Rewriter<'_, '_>, op: OpId) -> bool {
     let b = &*rw.body;
     let Some(map) = b.affine_map(op, "map").filter(|m| m.results.len() == 1) else { return false };
     let ops = b[op].operands();
-    rw.replace_by(op, affine_ops::Apply::new(ops.to_vec(), Attribute::from(&map), Type::Index, Type::Index));
+    rw.replace_by(op, affine_ops::Apply { map_operands: ops.to_vec(), map: Attribute::from(&map), operands_ty: Type::Index, result: Type::Index, ..Default::default() });
     true
 }
 
@@ -1649,23 +1645,21 @@ fn order_min_max(rw: &mut crate::Rewriter<'_, '_>, op: OpId, kind: MinMax) -> bo
     replace_min_max(rw, op, kind, &map, &ops)
 }
 
+crate::patterns::canonicalize::op_folds!(implement_folds, crate::patterns::canonicalize::by_op;
+    affine_ops::Apply => fold_apply,
+    mlirformat::affine::AffineDelinearizeIndexOp => fold_delinearize,
+    affine_ops::Min => fold_min_max,
+    affine_ops::Max => fold_min_max,
+    affine_ops::For => fold_for,
+    affine_ops::If => fold_if,
+    mlirformat::affine::AffineLinearizeIndexOp => fold_linearize,
+    affine_ops::Load => fold_load,
+    affine_ops::Parallel => fold_parallel,
+);
+
 impl AffineCanon {
     pub fn materialize<'a>(value: &Attribute<'a>, ty: &Type<'a>) -> Option<alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>> {
         crate::ArithCanon::materialize(value, ty)
-    }
-
-    pub fn fold<'a>(b: &mut Body<'a>, op: OpId) -> Fold<'a> {
-        match &*b[op].name() {
-            "affine.apply" => fold_apply(b, op),
-            "affine.delinearize_index" => fold_delinearize(b, op),
-            "affine.min" | "affine.max" => fold_min_max(b, op),
-            "affine.for" => fold_for(b, op),
-            "affine.if" => fold_if(b, op),
-            "affine.linearize_index" => fold_linearize(b, op),
-            "affine.load" => fold_load(b, op),
-            "affine.parallel" => fold_parallel(b, op),
-            _ => Fold::Failed,
-        }
     }
 
     pub fn canonicalization(set: &mut crate::PatternSet) {
@@ -1724,7 +1718,7 @@ impl crate::Rewriter<'_, '_> {
             .collect();
         let mut map = map.replace(&dims, &syms, nd, ns);
         self.body.compose_map(&mut map, &mut values);
-        let op = self.body.emit(affine_ops::Apply::new(values.to_vec(), Attribute::from(&map), Type::Index, Type::Index));
+        let op = self.body.emit(affine_ops::Apply { map_operands: values.to_vec(), map: Attribute::from(&map), operands_ty: Type::Index, result: Type::Index, ..Default::default() });
         let ip = self.ip.expect("insertion point");
         match ip.before {
             Some(b) => self.body.insert_before(op, b),
@@ -1766,6 +1760,6 @@ impl crate::Rewriter<'_, '_> {
         let syms: Vec<AffineExpr> = operands[map.dims as usize..].iter().map(|o| fold(o, true)).collect();
         let mut map = map.replace(&dims, &syms, nd, ns);
         self.body.compose_map(&mut map, &mut values);
-        self.put(affine_ops::Apply::new(values.to_vec(), Attribute::from(&map), Type::Index, Type::Index))
+        self.put(affine_ops::Apply { map_operands: values.to_vec(), map: Attribute::from(&map), operands_ty: Type::Index, result: Type::Index, ..Default::default() })
     }
 }

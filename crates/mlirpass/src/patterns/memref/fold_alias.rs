@@ -282,7 +282,7 @@ impl FoldAlias {
                 continue;
             }
             let Some(t) = lower(&rw.body[v].ty, vs, n) else { continue };
-            let c = rw.put(vector::ShapeCastOp::new(v, rw.body[v].ty.clone(), t));
+            let c = rw.put(vector::ShapeCastOp { source: v, source_ty: rw.body[v].ty.clone(), result: t, ..Default::default() });
             cast.push((v, c));
             operands[i] = c;
         }
@@ -291,7 +291,7 @@ impl FoldAlias {
                 let Some(low) = lower(&rw.body[r].ty, vs, n) else { return };
                 let new = rw.remake(op, &operands, &[low]);
                 let nr = rw.body[new].results[0];
-                let back = rw.put(vector::ShapeCastOp::new(nr, rw.body[nr].ty.clone(), vt.clone()));
+                let back = rw.put(vector::ShapeCastOp { source: nr, source_ty: rw.body[nr].ty.clone(), result: vt.clone(), ..Default::default() });
                 rw.replace_op(op, &[back]);
             }
             None => rw.modify(op, |b| b.set_operands(op, operands)),
@@ -484,7 +484,7 @@ impl FoldAlias {
             let multi: Vec<ValueId> = g.iter().map(|d| indices[*d as usize]).collect();
             let dynamic: Vec<ValueId> = basis.iter().filter_map(|o| if let Ofr::V(v) = o { Some(*v) } else { None }).collect();
             let statics: Vec<i64> = basis.iter().map(|o| if let Ofr::C(c) = o { *c } else { Dim::DYNAMIC }).collect();
-            sources.push(rw.put(mlirformat::affine::AffineLinearizeIndexOp::new(multi, dynamic, Attribute::dense_i64(&statics), inbounds, Type::Index, Type::Index)));
+            sources.push(rw.put(mlirformat::affine::AffineLinearizeIndexOp { multi_index: multi, dynamic_basis: dynamic, static_basis: Attribute::dense_i64(&statics), disjoint: inbounds, dynamic_basis_ty: Type::Index, linear_index: Type::Index, ..Default::default() }));
         }
         sources
     }
@@ -506,7 +506,7 @@ impl FoldAlias {
             let mut operands = vec![*index];
             operands.extend(basis.iter().filter_map(|o| if let Ofr::V(v) = o { Some(*v) } else { None }));
             let statics: Vec<i64> = basis.iter().map(|o| if let Ofr::C(c) = o { *c } else { Dim::DYNAMIC }).collect();
-            let d = { let o_: &[ValueId] = &operands; rw.emit(affine::AffineDelinearizeIndexOp::new(o_[0], o_[1..].to_vec(), Attribute::dense_i64(&statics), rw.body[o_[0]].ty.clone(), Type::Index, (vec![Type::Index; g.len()]).to_vec())) };
+            let d = { let o_: &[ValueId] = &operands; rw.emit(affine::AffineDelinearizeIndexOp { linear_index: o_[0], dynamic_basis: o_[1..].to_vec(), static_basis: Attribute::dense_i64(&statics), linear_index_ty: rw.body[o_[0]].ty.clone(), dynamic_basis_ty: Type::Index, multi_index: (vec![Type::Index; g.len()]).to_vec(), ..Default::default() }) };
             sources.extend(rw.body[d].results.iter().copied());
         }
         if groups.is_empty() {

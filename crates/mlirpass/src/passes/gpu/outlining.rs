@@ -118,14 +118,14 @@ impl<'a> Body<'a> {
     fn index_ops(&mut self, block: crate::BlockId, cluster: bool) -> Vec<ValueId> {
         type Make<'a> = fn(Attribute<'a>) -> alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>;
         let mut kinds: Vec<Make<'a>> = vec![
-            |d| alloc::boxed::Box::new(gpu::BlockIdOp::new(d, None, Type::Index)),
-            |d| alloc::boxed::Box::new(gpu::ThreadIdOp::new(d, None, Type::Index)),
-            |d| alloc::boxed::Box::new(gpu::GridDimOp::new(d, None, Type::Index)),
-            |d| alloc::boxed::Box::new(gpu::BlockDimOp::new(d, None, Type::Index)),
+            |d| alloc::boxed::Box::new(gpu::BlockIdOp { dimension: d, result: Type::Index, ..Default::default() }),
+            |d| alloc::boxed::Box::new(gpu::ThreadIdOp { dimension: d, result: Type::Index, ..Default::default() }),
+            |d| alloc::boxed::Box::new(gpu::GridDimOp { dimension: d, result: Type::Index, ..Default::default() }),
+            |d| alloc::boxed::Box::new(gpu::BlockDimOp { dimension: d, result: Type::Index, ..Default::default() }),
         ];
         if cluster {
-            kinds.push(|d| alloc::boxed::Box::new(gpu::ClusterIdOp::new(d, None, Type::Index)));
-            kinds.push(|d| alloc::boxed::Box::new(gpu::ClusterDimOp::new(d, None, Type::Index)));
+            kinds.push(|d| alloc::boxed::Box::new(gpu::ClusterIdOp { dimension: d, result: Type::Index, ..Default::default() }));
+            kinds.push(|d| alloc::boxed::Box::new(gpu::ClusterDimOp { dimension: d, result: Type::Index, ..Default::default() }));
         }
         let mut out = Vec::new();
         for (i, (make, d)) in kinds.iter().flat_map(|k| ["x", "y", "z"].map(|d| (*k, d))).enumerate() {
@@ -151,7 +151,7 @@ impl<'a> Body<'a> {
         let known_grid = self.constant_dims(&self.launch_group(launch, Sizes::Grid));
         let known_cluster = if cluster { self.constant_dims(&self.launch_group(launch, Sizes::Cluster)) } else { None };
         let body = self.new_region();
-        let func = self.emit(gpu_hand::Func::new(function_type, None, None, None, None, known_block, known_grid, known_cluster, Some(Attribute::i64(workgroup as i64)), true, body));
+        let func = self.emit(gpu_hand::Func { function_type, known_block_size: known_block, known_grid_size: known_grid, known_cluster_size: known_cluster, workgroup_attributions: Some(Attribute::i64(workgroup as i64)), kernel: true, body, ..Default::default() });
         self[func].set("sym_name", Attribute::str(name));
         let loc = self[launch].loc();
         self[func].set_loc(loc);
@@ -173,7 +173,7 @@ impl<'a> Body<'a> {
             let Some(t) = self.last_op(*b) else { continue };
             if self[t].is::<gpu::TerminatorOp>() {
                 let loc = self[t].loc();
-                let r = self.emit(gpu::ReturnOp::new(Vec::new(), Vec::new()));
+                let r = self.emit(gpu::ReturnOp { ..Default::default() });
                 self[r].set_loc(loc);
                 self.insert_before(r, t);
                 self.erase(t);
@@ -198,32 +198,7 @@ impl<'a> Body<'a> {
         let tys = |v: &[ValueId]| alloc::vec![l.index_ty.clone(); v.len()];
         let (cx, cy, cz) = (tys(&l.cluster_size_x), tys(&l.cluster_size_y), tys(&l.cluster_size_z));
         let ot = self.types(operands);
-        let launch_func = gpu_hand::LaunchFunc::new(
-            l.async_dependencies.clone(),
-            l.grid_size_x,
-            l.grid_size_y,
-            l.grid_size_z,
-            l.block_size_x,
-            l.block_size_y,
-            l.block_size_z,
-            l.cluster_size_x.clone(),
-            l.cluster_size_y.clone(),
-            l.cluster_size_z.clone(),
-            l.dynamic_shared_memory_size.clone(),
-            operands.to_vec(),
-            Vec::new(),
-            kernel,
-            l.cooperative,
-            l.async_dependencies_ty.clone(),
-            l.index_ty.clone(),
-            cx,
-            cy,
-            cz,
-            l.i32_ty.clone(),
-            ot,
-            Vec::new(),
-            l.async_token.clone(),
-        );
+        let launch_func = gpu_hand::LaunchFunc { async_dependencies: l.async_dependencies.clone(), grid_size_x: l.grid_size_x, grid_size_y: l.grid_size_y, grid_size_z: l.grid_size_z, block_size_x: l.block_size_x, block_size_y: l.block_size_y, block_size_z: l.block_size_z, cluster_size_x: l.cluster_size_x.clone(), cluster_size_y: l.cluster_size_y.clone(), cluster_size_z: l.cluster_size_z.clone(), dynamic_shared_memory_size: l.dynamic_shared_memory_size.clone(), kernel_operands: operands.to_vec(), kernel, cooperative: l.cooperative, async_dependencies_ty: l.async_dependencies_ty.clone(), grid_size_x_ty: l.index_ty.clone(), cluster_size_x_ty: cx, cluster_size_y_ty: cy, cluster_size_z_ty: cz, dynamic_shared_memory_size_ty: l.i32_ty.clone(), kernel_operands_ty: ot, async_token: l.async_token.clone(), ..Default::default() };
         let loc = self[launch].loc();
         let lf = self.emit(launch_func);
         self[lf].set_loc(loc);

@@ -117,15 +117,10 @@ impl AliasAnalysis {
 
     fn should_unify(&self, body: &Body<'_>, op: Option<OpId>) -> bool {
         let Some(op) = op else { return false };
-        match &*body[op].name() {
-            "spirv.GlobalVariable" => {
+        if body[op].is::<spirv::GlobalVariableOp>() {
                 let name = body[op].get("sym_name").as_ref().and_then(symbol_text).unwrap_or_default();
                 self.canonical_of(&name).is_some_and(|c| c != name)
-            }
-            "spirv.mlir.addressof" => Self::var_of(body, op).is_some_and(|v| self.canonical_of(&v).is_some_and(|c| c != v)),
-            "spirv.AccessChain" | "spirv.Load" | "spirv.Store" => self.should_unify(body, body.def_op(body[op].operands()[0])),
-            _ => false,
-        }
+            } else if body[op].is::<spirv::AddressOfOp>() { Self::var_of(body, op).is_some_and(|v| self.canonical_of(&v).is_some_and(|c| c != v)) } else if body[op].is::<spirv::AccessChainOp>() || body[op].is::<spirv::LoadOp>() || body[op].is::<spirv::StoreOp>() { self.should_unify(body, body.def_op(body[op].operands()[0])) } else { false }
     }
 }
 
@@ -146,8 +141,42 @@ fn chain_type<'a>(body: &Body<'a>, base: &Type<'a>, indices: &[ValueId]) -> Opti
     Some(SpirvType::ptr(t, &storage))
 }
 
+/// The ops unifying rewrites
+#[derive(Clone, Copy)]
+enum Root {
+    GlobalVariable,
+    AddressOf,
+    AccessChain,
+    Load,
+    Store,
+}
+
+impl Root {
+    const ALL: [Root; 5] = [Root::GlobalVariable, Root::AddressOf, Root::AccessChain, Root::Load, Root::Store];
+
+    fn key(self) -> core::any::TypeId {
+        match self {
+            Root::GlobalVariable => crate::op_key!(mlirformat::spirv::GlobalVariableOp),
+            Root::AddressOf => crate::op_key!(mlirformat::spirv::AddressOfOp),
+            Root::AccessChain => crate::op_key!(mlirformat::spirv::AccessChainOp),
+            Root::Load => crate::op_key!(mlirformat::spirv::LoadOp),
+            Root::Store => crate::op_key!(mlirformat::spirv::StoreOp),
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Root::GlobalVariable => "UnifyGlobalVariable",
+            Root::AddressOf => "UnifyAddressOf",
+            Root::AccessChain => "UnifyAccessChain",
+            Root::Load => "UnifyLoad",
+            Root::Store => "UnifyStore",
+        }
+    }
+}
+
 struct Unify<'x> {
-    root: &'static str,
+    root: Root,
     an: &'x AliasAnalysis,
 }
 
@@ -163,7 +192,7 @@ impl Unify<'_> {
         let Some(m) = module else { return false };
         let global = b.ops(b.top_block(m)).find(|g| b[*g].get("sym_name").as_ref().and_then(symbol_text).as_deref() == Some(dst));
         let Some(Attribute::Type(ty)) = global.and_then(|g| b[g].get("type")) else { return false };
-        cr.replace_by(op, spirv::AddressOfOp::new(Attribute::SymbolRef(alloc::vec![String::from(dst).into()]), ty));
+        cr.replace_by(op, spirv::AddressOfOp { variable: Attribute::SymbolRef(alloc::vec![String::from(dst).into()]), pointer: ty, ..Default::default() });
         true
     }
 
@@ -183,13 +212,13 @@ impl Unify<'_> {
             let ity = cr.rw.body[old].ty.clone();
             if AliasAnalysis::is_scalar(&st) && AliasAnalysis::is_vector(&dt) {
                 let ratio = cr.spirv_const(ity.clone(), Attribute::integer(i128::from(db / sb), ity.clone()));
-                let div = cr.emit(spirv::SDivOp::new(old, ratio, ity.clone()));
-                let rem = cr.emit(spirv::SModOp::new(old, ratio, ity));
+                let div = cr.emit(spirv::SDivOp { operand1: old, operand2: ratio, result: ity.clone(), ..Default::default() });
+                let rem = cr.emit(spirv::SModOp { operand1: old, operand2: ratio, result: ity, ..Default::default() });
                 *indices.last_mut().expect("an index") = div;
                 indices.push(rem);
             } else if AliasAnalysis::is_vector(&st) == AliasAnalysis::is_vector(&dt) {
                 let ratio = cr.spirv_const(ity.clone(), Attribute::integer(i128::from(sb / db), ity.clone()));
-                let mul = cr.emit(spirv::IMulOp::new(old, ratio, ity));
+                let mul = cr.emit(spirv::IMulOp { operand1: old, operand2: ratio, result: ity, ..Default::default() });
                 *indices.last_mut().expect("an index") = mul;
             } else {
                 return false;
@@ -199,7 +228,7 @@ impl Unify<'_> {
         let Some(ty) = chain_type(&cr.rw.body, &base_ty, &indices) else { return false };
         let mut all = alloc::vec![base];
         all.extend(indices);
-        { let o_: &[ValueId] = &all; cr.replace_by(op, spirv::AccessChainOp::new(o_[0], o_[1..].to_vec(), cr.ty(o_[0]), cr.rw.body.types(&o_[1..]), ty)) };
+        { let o_: &[ValueId] = &all; cr.replace_by(op, spirv::AccessChainOp { base_ptr: o_[0], indices: o_[1..].to_vec(), base_ptr_ty: cr.ty(o_[0]), indices_ty: cr.rw.body.types(&o_[1..]), component_ptr: ty, ..Default::default() }) };
         true
     }
 
@@ -217,7 +246,7 @@ impl Unify<'_> {
         }
         let (ss, ds) = (AliasAnalysis::is_scalar(&st), AliasAnalysis::is_scalar(&dt));
         if ss && ds && st.bit_width() == dt.bit_width() {
-            let v = cr.emit(spirv::BitcastOp::new(first, cr.ty(first), st));
+            let v = cr.emit(spirv::BitcastOp { operand: first, operand_ty: cr.ty(first), result: st, ..Default::default() });
             cr.replace_values(op, &[v]);
             return true;
         }
@@ -237,12 +266,12 @@ impl Unify<'_> {
         let mut parts = alloc::vec![first];
         for _ in 1..ratio {
             let last = *indices.last().expect("an index");
-            *indices.last_mut().expect("an index") = cr.emit(spirv::IAddOp::new(last, one, Type::int(32)));
+            *indices.last_mut().expect("an index") = cr.emit(spirv::IAddOp { operand1: last, operand2: one, result: Type::int(32), ..Default::default() });
             let base_ty = cr.rw.body[base].ty.clone();
             let Some(pt) = chain_type(&cr.rw.body, &base_ty, &indices) else { return false };
             let mut all = alloc::vec![base];
             all.extend(indices.iter().copied());
-            let chain = { let o_: &[ValueId] = &all; cr.emit(spirv::AccessChainOp::new(o_[0], o_[1..].to_vec(), cr.ty(o_[0]), cr.rw.body.types(&o_[1..]), pt)) };
+            let chain = { let o_: &[ValueId] = &all; cr.emit(spirv::AccessChainOp { base_ptr: o_[0], indices: o_[1..].to_vec(), base_ptr_ty: cr.ty(o_[0]), indices_ty: cr.rw.body.types(&o_[1..]), component_ptr: pt, ..Default::default() }) };
             parts.push(cr.emit(spirv::LoadOp::new(chain, None, None, cr.ty(chain), dt.clone())));
         }
         let vector_ty = if sv { st.clone() } else { Type::vector(&[ratio], &[], dt.clone()) };
@@ -251,12 +280,12 @@ impl Unify<'_> {
             let count = db / i64::from(se.bit_width().unwrap_or(8) / 8);
             let cast = if count > 1 { Type::vector(&[count], &[], se) } else { se };
             for p in &mut parts {
-                *p = cr.emit(spirv::BitcastOp::new(*p, cr.ty(*p), cast.clone()));
+                *p = cr.emit(spirv::BitcastOp { operand: *p, operand_ty: cr.ty(*p), result: cast.clone(), ..Default::default() });
             }
         }
-        let mut v = { let o_: &[ValueId] = &parts; cr.emit(spirv::CompositeConstructOp::new(o_[0..].to_vec(), cr.rw.body.types(&o_[0..]), vector_ty)) };
+        let mut v = { let o_: &[ValueId] = &parts; cr.emit(spirv::CompositeConstructOp { constituents: o_[0..].to_vec(), constituents_ty: cr.rw.body.types(&o_[0..]), result: vector_ty, ..Default::default() }) };
         if !sv {
-            v = cr.emit(spirv::BitcastOp::new(v, cr.ty(v), st));
+            v = cr.emit(spirv::BitcastOp { operand: v, operand_ty: cr.ty(v), result: st, ..Default::default() });
         }
         cr.replace_values(op, &[v]);
         true
@@ -274,7 +303,7 @@ impl Unify<'_> {
         }
         let mut value = ops[1];
         if st != dt {
-            value = cr.emit(spirv::BitcastOp::new(value, cr.ty(value), dt));
+            value = cr.emit(spirv::BitcastOp { operand: value, operand_ty: cr.ty(value), result: dt, ..Default::default() });
         }
         let Some(old) = cr.rw.body[op].typed::<spirv::StoreOp>().cloned() else { return false };
         let (pt, vt) = (cr.ty(ops[0]), cr.ty(value));
@@ -285,38 +314,37 @@ impl Unify<'_> {
 
 impl ConversionPattern for Unify<'_> {
     fn name(&self) -> &str {
-        self.root
+        self.root.name()
     }
 
-    fn root(&self) -> Option<&str> {
-        Some(self.root)
+    fn root(&self) -> Option<core::any::TypeId> {
+        Some(self.root.key())
     }
 
     fn rewrite(&self, cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
         match self.root {
-            "spirv.GlobalVariable" => {
+            Root::GlobalVariable => {
                 cr.erase(op);
                 true
             }
-            "spirv.mlir.addressof" => self.addressof(cr, op),
-            "spirv.AccessChain" => self.access_chain(cr, op, operands),
-            "spirv.Load" => self.load(cr, op, operands),
-            _ => self.store(cr, op, operands),
+            Root::AddressOf => self.addressof(cr, op),
+            Root::AccessChain => self.access_chain(cr, op, operands),
+            Root::Load => self.load(cr, op, operands),
+            Root::Store => self.store(cr, op, operands),
         }
     }
 }
 
 #[crate::pass("spirv-unify-aliased-resource", on = "spirv.module")]
 pub fn spirv_unify_aliased_resource<'a>(body: &mut Body<'a>, module: OpId) -> Result<(), Error> {
-    const ROOTS: [&str; 5] = ["spirv.GlobalVariable", "spirv.mlir.addressof", "spirv.AccessChain", "spirv.Load", "spirv.Store"];
     let an = AliasAnalysis::new(body, module);
     let mut target = ConversionTarget::default();
     target.legal_dialect("spirv");
-    for r in ROOTS {
-        target.dynamic_op(r, |b: &Body<'_>, o| Some(!an.should_unify(b, Some(o))));
+    for r in Root::ALL {
+        target.dynamic_op(r.key(), |b: &Body<'_>, o| Some(!an.should_unify(b, Some(o))));
     }
     let mut patterns = crate::ConversionPatterns::default();
-    for root in ROOTS {
+    for root in Root::ALL {
         patterns.add(Unify { root, an: &an });
     }
     Converter::new(&target, &patterns, ConversionConfig::default()).apply(body, &[module], Mode::Partial)?;

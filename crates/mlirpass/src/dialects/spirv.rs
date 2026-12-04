@@ -7,11 +7,13 @@ use mlirformat::interfaces::control_flow_interfaces::BranchOpInterface;
 use mlirformat::interfaces::op_asm_interface::OpAsmOpInterface;
 use mlirformat::interfaces::types::SuccessorOperands;
 use mlirformat::interfaces::Implementations;
-use mlirformat::spirv::{AddressOfOp, BranchConditionalOp, BranchOp, ConstantOp, FuncOp, KillOp, LoopOp, ReturnOp, ReturnValueOp, SelectionOp, SwitchOp};
+use mlirformat::interfaces::call_interfaces::{ArgAndResultAttrsOpInterface, CallOpInterface, CallableOpInterface};
+use mlirformat::interfaces::types::{Callable, Operand};
+use mlirformat::spirv::{AddressOfOp, BranchConditionalOp, BranchOp, ConstantOp, FuncOp, FunctionCallOp, KillOp, LoopOp, ReturnOp, ReturnValueOp, SelectionOp, SwitchOp};
 use mlirformat::{Attribute, Const, ShapedKind, Signedness, Type};
 
 use crate::control_flow::{case_successor, group_successor, successor_block_argument};
-use crate::{asm_result_names_only, BlockId, Body, BodyCx, Dialect, DialectInliner, OpId, RegionId, ValueId};
+use crate::{arg_and_result_attrs, asm_result_names_only, BlockId, Body, BodyCx, Dialect, DialectInliner, OpId, RegionId, ValueId};
 
 pub struct SpirvDialect;
 
@@ -20,12 +22,18 @@ impl Dialect for SpirvDialect {
         "spirv"
     }
 
+    fn materialize<'a>(&self, value: &mlirformat::Attribute<'a>, ty: &mlirformat::Type<'a>) -> Option<alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>> {
+        crate::SpirvCanon::materialize(value, ty)
+    }
+
     fn implement(&self, i: &mut Implementations) {
         mlirformat::implement!(i, BodyCx, ConstantOp: OpAsmOpInterface);
         mlirformat::implement!(i, BodyCx, AddressOfOp: OpAsmOpInterface);
         mlirformat::implement!(i, BodyCx, BranchOp: BranchOpInterface);
         mlirformat::implement!(i, BodyCx, BranchConditionalOp: BranchOpInterface);
         mlirformat::implement!(i, BodyCx, SwitchOp: BranchOpInterface);
+        mlirformat::implement!(i, BodyCx, FunctionCallOp: ArgAndResultAttrsOpInterface, CallOpInterface);
+        mlirformat::implement!(i, BodyCx, FuncOp: ArgAndResultAttrsOpInterface, CallableOpInterface);
     }
 
     fn inliner(&self) -> Option<&dyn DialectInliner> {
@@ -110,6 +118,57 @@ impl<'a> BranchOpInterface<'a, BodyCx> for SwitchOp<'a> {
 
     fn are_types_compatible(&self, _: &Body<'a>, _: OpId, lhs: Type<'a>, rhs: Type<'a>) -> bool {
         lhs == rhs
+    }
+}
+
+arg_and_result_attrs!(FunctionCallOp, FuncOp);
+
+impl<'a> CallOpInterface<'a, BodyCx> for FunctionCallOp<'a> {
+    fn get_callable_for_callee(&self, _: &Body<'a>, _: OpId) -> Callable<'a> {
+        crate::calls::symbol_callee(&self.callee).unwrap_or(Callable::Symbol(Vec::new()))
+    }
+
+    fn set_callee_from_callable(&mut self, callee: Callable<'a>) {
+        if let Callable::Symbol(path) = callee {
+            self.callee = Attribute::SymbolRef(path.into());
+        }
+    }
+
+    fn get_arg_operands(&self, _: &Body<'a>, _: OpId) -> Vec<ValueId> {
+        self.arguments.clone()
+    }
+
+    fn get_arg_operands_mutable(&self, _: &Body<'a>, op: OpId) -> Vec<Operand> {
+        (0..self.arguments.len()).map(|i| (op, i)).collect()
+    }
+
+    fn resolve_callable_in_table(&self, b: &Body<'a>, op: OpId) -> Option<OpId> {
+        self.resolve_callable(b, op)
+    }
+
+    fn resolve_callable(&self, b: &Body<'a>, op: OpId) -> Option<OpId> {
+        let Attribute::SymbolRef(path) = &self.callee else { return None };
+        b.lookup_nearest(op, path)
+    }
+}
+
+impl<'a> CallableOpInterface<'a, BodyCx> for FuncOp<'a> {
+    fn get_callable_region(&self, _: &Body<'a>, _: OpId) -> Option<RegionId> {
+        Some(self.body)
+    }
+
+    fn get_argument_types(&self, _: &Body<'a>, _: OpId) -> Vec<Type<'a>> {
+        match &self.function_type {
+            Attribute::Type(Type::Function(f)) => f.inputs.to_vec(),
+            _ => Vec::new(),
+        }
+    }
+
+    fn get_result_types(&self, _: &Body<'a>, _: OpId) -> Vec<Type<'a>> {
+        match &self.function_type {
+            Attribute::Type(Type::Function(f)) => f.results.to_vec(),
+            _ => Vec::new(),
+        }
     }
 }
 

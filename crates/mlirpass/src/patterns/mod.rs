@@ -55,17 +55,21 @@ mod shape;
 mod spirv;
 #[cfg(feature = "dialect.tensor")]
 mod tensor;
-#[cfg(feature = "dialect.test")]
-mod test;
 #[cfg(feature = "dialect.tosa")]
 mod tosa;
 #[cfg(feature = "dialect.vector")]
 mod vector;
 #[cfg(feature = "dialect.xegpu")]
 mod xegpu;
+#[cfg(all(feature = "dialect.arith", feature = "dialect.math", feature = "dialect.func", feature = "dialect.vector"))]
+mod apfloat;
+#[cfg(all(feature = "dialect.arith", feature = "dialect.math", feature = "dialect.func", feature = "dialect.vector"))]
+pub use apfloat::{ApFloatKind, ApFloatLowering};
+#[cfg(all(feature = "dialect.x86", feature = "dialect.vector", feature = "dialect.scf", feature = "dialect.arith", feature = "dialect.ub"))]
+mod x86;
 
 pub use broadcast::Broadcast;
-pub use canonicalize::{fold, materialize, memref_cast_compatible, memref_cast_foldable, patterns as canonicalization_patterns, Fold, Folded, IntRange};
+pub use canonicalize::{fold, implement_folds, FoldFn, OpFold, memref_cast_compatible, memref_cast_foldable, patterns as canonicalization_patterns, Fold, Folded, IntRange};
 #[cfg(any(all(feature = "dialect.tensor", feature = "dialect.linalg"), feature = "dialect.tosa"))]
 pub(crate) use build::{Named, RegionLocs};
 #[cfg(feature = "dialect.tosa")]
@@ -123,11 +127,11 @@ pub use shape::*;
 pub use spirv::*;
 #[cfg(feature = "dialect.tensor")]
 pub use tensor::*;
-#[cfg(feature = "dialect.test")]
-pub use test::*;
 #[cfg(feature = "dialect.tosa")]
 pub use tosa::*;
 #[cfg(feature = "dialect.vector")]
 pub use vector::*;
+#[cfg(all(feature = "dialect.x86", feature = "dialect.vector", feature = "dialect.scf", feature = "dialect.arith", feature = "dialect.ub"))]
+pub use x86::{ShuffleVectorFmaOps, SinkVectorProducerOps, VectorContractBf16ToFma, VectorContractToAmxDotProduct, VectorContractToFma, VectorContractToPackedTypeDotProduct};
 #[cfg(feature = "dialect.xegpu")]
 pub use xegpu::*;

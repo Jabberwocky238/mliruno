@@ -21,6 +21,10 @@ impl Dialect for LlvmDialect {
         "llvm"
     }
 
+    fn materialize<'a>(&self, value: &mlirformat::Attribute<'a>, ty: &mlirformat::Type<'a>) -> Option<alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>> {
+        crate::LlvmCanon::materialize(value, ty)
+    }
+
     fn implement(&self, i: &mut Implementations) {
         mlirformat::implement!(i, BodyCx, LoadOp: MemoryEffectOpInterface);
         mlirformat::implement!(i, BodyCx, StoreOp: MemoryEffectOpInterface);

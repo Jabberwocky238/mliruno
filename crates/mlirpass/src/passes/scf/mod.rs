@@ -10,3 +10,7 @@ pub use convert_parallel_loops_to_gpu::{ConvertParallelLoopsToGpu};
 pub use gpu_map_parallel_loops::{GpuMapParallelLoops};
 pub use convert_scf_to_cf::ConvertScfToCf;
 
+#[cfg(feature = "dialect.affine")]
+mod parallel_loop_collapsing;
+#[cfg(feature = "dialect.affine")]
+pub use parallel_loop_collapsing::TestScfParallelLoopCollapsing;

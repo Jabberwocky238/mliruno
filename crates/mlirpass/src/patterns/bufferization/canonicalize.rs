@@ -60,7 +60,7 @@ impl BufferizationCanon {
         let new = bufferization::AllocTensorOp { dynamic_sizes: dynamic, size_hint: a.size_hint.clone(), result: new_ty.clone(), ..a };
         let n = rw.emit(new);
         let nv = rw.body[n].results[0];
-        let c = rw.emit(tensor::CastOp::new(nv, new_ty, ty));
+        let c = rw.emit(tensor::CastOp { source: nv, source_ty: new_ty, dest: ty, ..Default::default() });
         let cv = rw.body[c].results[0];
         rw.replace_op(op, &[cv]);
         true
@@ -71,7 +71,7 @@ impl BufferizationCanon {
         let Some((_, t)) = rw.body.def_as::<bufferization::ToTensorOp>(dim.source) else { return false };
         let (buffer, buffer_ty) = (t.buffer, t.buffer_ty.clone());
         rw.set_before(op);
-        let d = rw.emit(memref::DimOp::new(buffer, dim.index, buffer_ty, Type::Index, Type::Index));
+        let d = rw.emit(memref::DimOp { source: buffer, index: dim.index, source_ty: buffer_ty, index_ty: Type::Index, result: Type::Index, ..Default::default() });
         let v = rw.body[d].results[0];
         rw.replace_op(op, &[v]);
         true
@@ -82,7 +82,7 @@ impl BufferizationCanon {
         let Some((_, t)) = rw.body.def_as::<bufferization::ToBufferOp>(dim.source) else { return false };
         let (tensor_v, tensor_ty) = (t.tensor, t.tensor_ty.clone());
         rw.set_before(op);
-        let d = rw.emit(tensor::DimOp::new(tensor_v, dim.index, tensor_ty, Type::Index, Type::Index));
+        let d = rw.emit(tensor::DimOp { source: tensor_v, index: dim.index, source_ty: tensor_ty, index_ty: Type::Index, result: Type::Index, ..Default::default() });
         let v = rw.body[d].results[0];
         rw.replace_op(op, &[v]);
         true
@@ -96,7 +96,7 @@ impl BufferizationCanon {
         }
         let (tensor_v, tensor_ty) = (t.tensor, t.tensor_ty.clone());
         rw.set_before(op);
-        let e = rw.emit(tensor::ExtractOp::new(tensor_v, load.indices, tensor_ty, Type::Index, load.result));
+        let e = rw.emit(tensor::ExtractOp { tensor: tensor_v, indices: load.indices, tensor_ty, indices_ty: Type::Index, result: load.result, ..Default::default() });
         let v = rw.body[e].results[0];
         rw.replace_op(op, &[v]);
         true
@@ -115,9 +115,9 @@ impl BufferizationCanon {
         let Type::Shaped(m) = &out else { return false };
         let ty = Type::Shaped(alloc::boxed::Box::new(Shaped { shape: st.shape.clone(), elem: st.elem.clone(), ..*m.clone() }));
         rw.set_before(op);
-        let n = rw.emit(bufferization::ToBufferOp::new(src, to.read_only, src_ty.clone(), ty.clone()));
+        let n = rw.emit(bufferization::ToBufferOp { tensor: src, read_only: to.read_only, tensor_ty: src_ty.clone(), buffer: ty.clone(), ..Default::default() });
         let nv = rw.body[n].results[0];
-        let c = rw.emit(memref::CastOp::new(nv, ty, out));
+        let c = rw.emit(memref::CastOp { source: nv, source_ty: ty, dest: out, ..Default::default() });
         let cv = rw.body[c].results[0];
         rw.replace_op(op, &[cv]);
         true
@@ -170,7 +170,7 @@ impl BufferizationCanon {
         let v = if sty == cty {
             source
         } else {
-            let c = rw.emit(memref::CastOp::new(source, sty, cty));
+            let c = rw.emit(memref::CastOp { source, source_ty: sty, dest: cty, ..Default::default() });
             rw.body[c].results[0]
         };
         rw.replace_op(op, &[v]);
@@ -186,7 +186,7 @@ impl BufferizationCanon {
             match memrefs.iter().position(|x| x == m) {
                 Some(k) if conditions[k] != *c => {
                     let ty = rw.body[*c].ty.clone();
-                    let o = rw.emit(arith::OrI::new(conditions[k], *c, ty));
+                    let o = rw.emit(arith::OrI { lhs: conditions[k], rhs: *c, result: ty, ..Default::default() });
                     conditions[k] = rw.body[o].results[0];
                 }
                 Some(_) => {}
@@ -216,7 +216,8 @@ impl BufferizationCanon {
             return false;
         }
         let retained_ty = retained.iter().map(|v| rw.body[*v].ty.clone()).collect();
-        let new = bufferization::DeallocOp { retained, retained_ty, ..d };
+        let updated_conditions = alloc::vec![Type::int(1); retained.len()];
+        let new = bufferization::DeallocOp { retained, retained_ty, updated_conditions, ..d };
         rw.set_before(op);
         let n = rw.emit(new);
         let results: Vec<ValueId> = index.iter().map(|k| rw.body[n].results[*k]).collect();
@@ -231,7 +232,7 @@ impl BufferizationCanon {
         }
         let n = rw.body[op].results.len();
         rw.set_before(op);
-        let f = rw.emit(arith::Constant::new(mlirformat::Attribute::Bool(false), Type::int(1)));
+        let f = rw.emit(arith::Constant { value: mlirformat::Attribute::Bool(false), result: Type::int(1), ..Default::default() });
         let v = rw.body[f].results[0];
         rw.replace_op(op, &alloc::vec![v; n]);
         true
@@ -340,20 +341,33 @@ impl BufferizationCanon {
         set.add(EraseAlwaysFalseDealloc).add(SkipExtractMetadataOfAlloc).add(RemoveAllocDeallocPairWhenNoOtherUsers);
     }
 
-    pub fn fold<'a>(b: &mut Body<'a>, op: OpId) -> Fold<'a> {
-        if b[op].is::<bufferization::CloneOp>() {
-            return if b.fold_memref_cast(op, None) { Fold::InPlace } else { Fold::Failed };
-        }
-        match &*b[op].name() {
-            "bufferization.to_tensor" => match b[b[op].operands()[0]].def {
+    fn fold<'a>(b: &mut Body<'a>, op: OpId, _: &[Option<mlirformat::Attribute<'a>>], kind: BufferizationFold) -> Fold<'a> {
+        match kind {
+            BufferizationFold::Clone => {
+                if b.fold_memref_cast(op, None) { Fold::InPlace } else { Fold::Failed }
+            }
+            BufferizationFold::ToTensor => match b[b[op].operands()[0]].def {
                 Def::Result(m, _) if b[m].is::<bufferization::ToBufferOp>() && b[m].parent.is_some() && b[m].parent == b[op].parent && { let ops = &b.block_ops(b[m].parent.expect("placed")); ops.iter().position(|o| *o == m).map(|i| i + 1) == ops.iter().position(|o| *o == op) } => Folded::Value(b[m].operands()[0]).into(),
                 _ => Fold::Failed,
             },
-            "bufferization.to_buffer" => match b.def_of::<bufferization::ToTensorOp>(b[op].operands()[0]) {
+            BufferizationFold::ToBuffer => match b.def_of::<bufferization::ToTensorOp>(b[op].operands()[0]) {
                 Some(t) if b[b[t].operands()[0]].ty == b[b[op].results[0]].ty => Folded::Value(b[t].operands()[0]).into(),
                 _ => Fold::Failed,
             },
-            _ => Fold::Failed,
         }
     }
 }
+
+/// The bufferization ops with a folder
+#[derive(Clone, Copy)]
+enum BufferizationFold {
+    Clone,
+    ToTensor,
+    ToBuffer,
+}
+
+crate::patterns::canonicalize::op_folds!(implement_folds, BufferizationCanon::fold;
+    bufferization::CloneOp => BufferizationFold::Clone,
+    bufferization::ToTensorOp => BufferizationFold::ToTensor,
+    bufferization::ToBufferOp => BufferizationFold::ToBuffer,
+);

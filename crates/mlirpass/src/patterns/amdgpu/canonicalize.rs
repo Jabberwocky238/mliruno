@@ -87,7 +87,7 @@ impl AmdgpuCanon {
                 let ty = b[*r].ty.clone();
                 let Some(zero) = Self::zero(&ty) else { return false };
                 rw.set_before(op);
-                let c = rw.emit(arith::Constant::new(zero, ty));
+                let c = rw.emit(arith::Constant { value: zero, result: ty, ..Default::default() });
                 let v = rw.body[c].results[0];
                 rw.replace_op(op, &[v]);
             }
@@ -198,17 +198,10 @@ impl AmdgpuCanon {
         for (a, src, elem, n, offset, opsel) in picks {
             let flat = Type::vector(&[n], &[false], elem.clone());
             let src_ty = rw.body[src].ty.clone();
-            let cast = rw.emit(vector::ShapeCastOp::new(src, src_ty, flat.clone()));
+            let cast = rw.emit(vector::ShapeCastOp { source: src, source_ty: src_ty, result: flat.clone(), ..Default::default() });
             let flat_v = rw.body[cast].results[0];
             let slice_ty = Type::vector(&[PACKED_SCALES], &[false], elem);
-            let slice = rw.emit(vector::ExtractStridedSliceOp::new(
-                flat_v,
-                Attribute::int_array(&[offset]),
-                Attribute::int_array(&[PACKED_SCALES]),
-                Attribute::int_array(&[1]),
-                flat,
-                slice_ty.clone(),
-            ));
+            let slice = rw.emit(vector::ExtractStridedSliceOp { source: flat_v, offsets: Attribute::int_array(&[offset]), sizes: Attribute::int_array(&[PACKED_SCALES]), strides: Attribute::int_array(&[1]), source_ty: flat, result: slice_ty.clone(), ..Default::default() });
             news.push((a, rw.body[slice].results[0], slice_ty, opsel));
         }
         rw.update::<amdgpu::ScaledMFMAOp>(op, |m| {

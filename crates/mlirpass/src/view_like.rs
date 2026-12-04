@@ -3,7 +3,7 @@
 use alloc::vec::Vec;
 
 use mlirformat::interfaces::types::Ofr;
-use mlirformat::interfaces::view_like_interface::OffsetSizeAndStrideOpInterface;
+use mlirformat::interfaces::view_like_interface::{OffsetSizeAndStrideOpInterface, ViewLikeOpInterface};
 use mlirformat::{Attribute, Dim};
 
 use crate::patterns::slice::ofr_mixed;
@@ -159,7 +159,7 @@ mod tensor {
 
 #[cfg(feature = "dialect.memref")]
 mod memref {
-    use mlirformat::memref::{ReinterpretCastOp, SubViewOp};
+    use mlirformat::memref::{AssumeAlignmentOp, CastOp, CollapseShapeOp, ExpandShapeOp, MemorySpaceCastOp, ReinterpretCastOp, ReshapeOp, SubViewOp, ViewOp};
 
     use super::*;
 
@@ -168,10 +168,44 @@ mod memref {
         ReinterpretCastOp<'a> => lead 1, rank result;
     }
 
-    /// Registers the memref slices
+    /// Implements `ViewLikeOpInterface` for op structs viewing their operand `source`, their
+    /// first result the view
+    macro_rules! view_like {
+        ($($op:ident . $source:ident),+ $(,)?) => {
+            $(impl<'a> ViewLikeOpInterface<'a, BodyCx> for $op<'a> {
+                fn get_view_source(&self, _: &Body<'a>, _: OpId) -> crate::ValueId {
+                    self.$source
+                }
+
+                fn get_view_dest(&self, cx: &Body<'a>, op: OpId) -> crate::ValueId {
+                    cx[op].results[0]
+                }
+            })+
+
+            /// Registers the memref views
+            fn implement_views(i: &mut mlirformat::interfaces::Implementations) {
+                $(mlirformat::implement!(i, BodyCx, $op: ViewLikeOpInterface);)+
+            }
+        };
+    }
+
+    view_like! {
+        AssumeAlignmentOp.memref,
+        CastOp.source,
+        CollapseShapeOp.src,
+        ExpandShapeOp.src,
+        MemorySpaceCastOp.source,
+        ReinterpretCastOp.source,
+        ReshapeOp.source,
+        SubViewOp.source,
+        ViewOp.source,
+    }
+
+    /// Registers the memref slices and views
     pub fn implement(i: &mut mlirformat::interfaces::Implementations) {
         mlirformat::implement!(i, BodyCx, SubViewOp: OffsetSizeAndStrideOpInterface);
         mlirformat::implement!(i, BodyCx, ReinterpretCastOp: OffsetSizeAndStrideOpInterface);
+        implement_views(i);
     }
 }
 

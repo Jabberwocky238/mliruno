@@ -42,7 +42,7 @@ impl TensorToSpirv {
         cr.rw.emit(spirv::StoreOp::new(var, tensor, None, None, cr.rw.body[var].ty.clone(), cr.rw.body[tensor].ty.clone()));
         let Some(ity) = cr.converted(&Type::Index) else { return false };
         let index = MemrefToSpirv::linearize(cr, &ops[1..], &strides, 0, &ity);
-        let ac = cr.emit(spirv::AccessChainOp::new(var, alloc::vec![index], cr.ty(var), alloc::vec![cr.ty(index)], SpirvType::ptr((*elem).clone(), "Function")));
+        let ac = cr.emit(spirv::AccessChainOp { base_ptr: var, indices: alloc::vec![index], base_ptr_ty: cr.ty(var), indices_ty: alloc::vec![cr.ty(index)], component_ptr: SpirvType::ptr((*elem).clone(), "Function"), ..Default::default() });
         cr.replace_by(op, spirv::LoadOp::new(ac, None, None, cr.ty(ac), (*elem).clone()));
         true
     }

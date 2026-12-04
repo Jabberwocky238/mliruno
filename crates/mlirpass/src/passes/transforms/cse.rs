@@ -216,10 +216,19 @@ impl Driver {
 
 impl Body<'_> {
     pub fn cse(&mut self, op: OpId) -> bool {
+        self.cse_regions(&self[op].regions())
+    }
+
+    /// [`cse`](Self::cse) on `region` alone
+    pub fn cse_region(&mut self, region: crate::RegionId) -> bool {
+        self.cse_regions(&[region])
+    }
+
+    fn cse_regions(&mut self, regions: &[crate::RegionId]) -> bool {
         let mut d = Driver::default();
         let mut known = Known::default();
-        for r in self[op].regions() {
-            d.region(self, &mut known, r);
+        for r in regions {
+            d.region(self, &mut known, *r);
         }
         let changed = !d.erase.is_empty();
         d.erase.into_iter().for_each(|o| self.erase(o));
@@ -261,7 +270,7 @@ impl Body<'_> {
             return true;
         }
         let (a, b) = (&self[l], &self[r]);
-        if a.attributes() != b.attributes() || a.name() != b.name() || a.regions().len() != b.regions().len() || a.successors().len() != b.successors().len() || a.operands().len() != b.operands().len() || a.results.len() != b.results.len() || a.properties() != b.properties() {
+        if a.attributes() != b.attributes() || !self.same_kind(l, r) || a.regions().len() != b.regions().len() || a.successors().len() != b.successors().len() || a.operands().len() != b.operands().len() || a.results.len() != b.results.len() || a.properties() != b.properties() {
             return false;
         }
         if self.has(l, Trait::IsCommutative) {

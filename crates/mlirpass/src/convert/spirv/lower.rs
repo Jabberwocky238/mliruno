@@ -146,7 +146,7 @@ impl<'a> SpirvBuild<'a> for ConversionRewriter<'_, 'a, '_> {
         };
         let Some(Attribute::Type(ptr)) = self.rw.body[var].get("type") else { return None };
         let Some(Attribute::Str { lit, .. }) = self.rw.body[var].get("sym_name") else { return None };
-        let addr = self.emit(spirv::AddressOfOp::new(Attribute::SymbolRef(alloc::vec![lit]), ptr.clone()));
+        let addr = self.emit(spirv::AddressOfOp { variable: Attribute::SymbolRef(alloc::vec![lit]), pointer: ptr.clone(), ..Default::default() });
         let loaded = match SpirvType::try_from(&ptr) {
             Ok(SpirvType::Ptr { pointee, .. }) => (*pointee).clone(),
             _ => return None,

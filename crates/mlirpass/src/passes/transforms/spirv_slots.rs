@@ -21,10 +21,15 @@ enum Access {
 }
 
 impl Access {
-    const TABLE: &[(&str, Access)] = &[("spirv.Load", Access::Load), ("spirv.Store", Access::Store)];
-
     fn of(b: &Body<'_>, op: OpId) -> Option<Self> {
-        Self::TABLE.iter().find(|(n, _)| *n == b[op].name()).map(|(_, k)| *k)
+        let d = &b[op];
+        if d.is::<spirv::LoadOp>() {
+            Some(Access::Load)
+        } else if d.is::<spirv::StoreOp>() {
+            Some(Access::Store)
+        } else {
+            None
+        }
     }
 }
 
@@ -86,7 +91,7 @@ impl Promotable for SpirvSlots {
         if let Some(init) = rw.body[alloc].operands().first().copied() {
             return init;
         }
-        let u = rw.emit(spirv::UndefOp::new(slot.elem.clone()));
+        let u = rw.emit(spirv::UndefOp { result: slot.elem.clone(), ..Default::default() });
         let loc = rw.body[alloc].loc();
         rw.body[u].set_loc(loc);
         rw.body[u].results[0]
@@ -198,7 +203,7 @@ impl Destructurable for SpirvSlots {
             let ty = rw.body[result].ty.clone();
             rw.set_before(op);
             let (pt, it) = (rw.body[ptr].ty.clone(), rw.body.types(&rest));
-            let c = rw.emit(spirv::AccessChainOp::new(ptr, rest, pt, it, ty));
+            let c = rw.emit(spirv::AccessChainOp { base_ptr: ptr, indices: rest, base_ptr_ty: pt, indices_ty: it, component_ptr: ty, ..Default::default() });
             let loc = rw.body[op].loc();
             rw.body[c].set_loc(loc);
             rw.body[c].results[0]

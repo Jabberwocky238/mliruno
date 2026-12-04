@@ -1,34 +1,10 @@
 use alloc::vec::Vec;
 
-use mlirformat::{Attribute, NamedAttr, Type};
+use mlirformat::{Attribute, Type};
 
-use crate::{Body, MemrefLayout, OpData, OpId, PatternSet, ValueId};
+use crate::{Body, MemrefLayout, OpId, PatternSet, ValueId};
 use mlirformat::Trait;
 use mlirformat::builtin;
-
-impl<'a> OpData<'a> {
-    pub fn operands(mut self, v: &[ValueId]) -> Self {
-        self.operands = v.to_vec().into();
-        self
-    }
-
-    pub fn with(mut self, name: &str, value: Attribute<'a>) -> Self {
-        self.set(name, value);
-        self
-    }
-
-    pub fn flag(mut self, name: &str) -> Self {
-        self.set(name, Attribute::Unit);
-        self
-    }
-
-    pub fn attrs(mut self, a: Vec<NamedAttr<'a>>) -> Self {
-        for n in a {
-            self.set(&n.name, n.value.unwrap_or(Attribute::Unit));
-        }
-        self
-    }
-}
 
 
 pub fn memref_cast_foldable(src: &Type<'_>, dst: &Type<'_>) -> bool {
@@ -75,62 +51,109 @@ impl<'a> Body<'a> {
         self.def_op(v).filter(|o| self[*o].is::<T>())
     }
 
-    pub fn def_named(&self, v: ValueId, name: &str) -> Option<OpId> {
-        self.def_op(v).filter(|o| self[*o].name() == name)
-    }
+}
+
+
+/// How an op is folded: MLIR's per-op `fold`, given the op and its operands' constants
+pub type FoldFn = for<'a> fn(&mut Body<'a>, OpId, &[Option<Attribute<'a>>]) -> Fold<'a>;
+
+/// An op struct with a folder (MLIR's `hasFolder`): the folder is handed out as a function, so
+/// the fold may change the body the op struct is borrowed from
+pub trait OpFold<'a, C: mlirformat::interfaces::Context>: mlirformat::interfaces::OpInterface<'a> {
+    fn folder(&self) -> FoldFn;
+}
+
+impl<C: mlirformat::interfaces::Context> mlirformat::interfaces::Interface for dyn OpFold<'static, C> {
+    type Dyn<'a> = dyn OpFold<'a, C> + 'a;
+}
+
+/// Implements [`OpFold`] for op structs, each folding with `folder(b, op, consts, kind)`, and
+/// writes `register`, which records the implementations
+macro_rules! op_folds {
+    ($register:ident, $folder:path; $($($seg:ident)::+ => $kind:expr),* $(,)?) => {
+        $(
+            impl<'a> $crate::OpFold<'a, $crate::BodyCx> for $($seg)::+<'a> {
+                fn folder(&self) -> $crate::FoldFn {
+                    fn fold<'a>(b: &mut $crate::Body<'a>, op: $crate::OpId, c: &[Option<mlirformat::Attribute<'a>>]) -> $crate::Fold<'a> {
+                        $folder(b, op, c, $kind)
+                    }
+                    fold
+                }
+            }
+        )*
+
+        pub(crate) fn $register(i: &mut mlirformat::interfaces::Implementations) {
+            $(
+                i.implement::<dyn $crate::OpFold<'static, $crate::BodyCx>>(<$($seg)::+<'static> as mlirformat::Op<'static>>::static_key(), |op| {
+                    mlirformat::downcast_ref::<$($seg)::+<'_>>(op).map(|o| o as &dyn $crate::OpFold<'_, $crate::BodyCx>)
+                });
+            )*
+        }
+    };
+}
+pub(crate) use op_folds;
+
+/// A folder of `op` alone, as [`op_folds!`] calls it: `f`, the op's own fold
+pub(crate) fn by_op<'a>(b: &mut Body<'a>, op: OpId, _: &[Option<Attribute<'a>>], f: fn(&mut Body<'a>, OpId) -> Fold<'a>) -> Fold<'a> {
+    f(b, op)
+}
+
+/// Records every op struct's [`OpFold`]
+#[allow(unused_variables)]
+pub fn implement_folds(i: &mut mlirformat::interfaces::Implementations) {
+    implement_builtin_folds(i);
+    #[cfg(feature = "dialect.quant")]
+    crate::patterns::quant::implement_folds(i);
+    #[cfg(feature = "dialect.ptr")]
+    crate::patterns::ptr::implement_folds(i);
+    #[cfg(feature = "dialect.bufferization")]
+    crate::patterns::bufferization::canonicalize::implement_folds(i);
+    #[cfg(feature = "dialect.gpu")]
+    crate::patterns::gpu::canonicalize::implement_folds(i);
+    #[cfg(feature = "dialect.scf")]
+    crate::patterns::scf::canonicalize::implement_folds(i);
+    #[cfg(feature = "dialect.memref")]
+    crate::patterns::memref::canonicalize::implement_folds(i);
+    #[cfg(feature = "dialect.affine")]
+    crate::patterns::affine::canonicalize::implement_folds(i);
+    #[cfg(feature = "dialect.complex")]
+    crate::patterns::complex::canonicalize::implement_folds(i);
+    #[cfg(feature = "dialect.index")]
+    crate::patterns::index::canonicalize::implement_folds(i);
+    #[cfg(feature = "dialect.llvm")]
+    crate::patterns::llvm::canonicalize::implement_folds(i);
+    #[cfg(feature = "dialect.shape")]
+    crate::patterns::shape::canonicalize::implement_folds(i);
+    #[cfg(feature = "dialect.linalg")]
+    crate::patterns::linalg::canonicalize::implement_folds(i);
+    #[cfg(feature = "dialect.tensor")]
+    crate::patterns::tensor::canonicalize::implement_folds(i);
+    #[cfg(feature = "dialect.tosa")]
+    crate::patterns::tosa::canonicalize::implement_folds(i);
+    #[cfg(feature = "dialect.arith")]
+    crate::patterns::arith::canonicalize::implement_folds(i);
+    #[cfg(feature = "dialect.math")]
+    crate::patterns::math::canonicalize::implement_folds(i);
+    #[cfg(feature = "dialect.vector")]
+    crate::patterns::vector::canonicalize::implement_folds(i);
+    #[cfg(feature = "dialect.spirv")]
+    crate::patterns::spirv::canonicalize::implement_folds(i);
 }
 
 pub fn fold<'a>(body: &mut Body<'a>, op: OpId, consts: &[Option<Attribute<'a>>]) -> Fold<'a> {
-    match body[op].name().split_once('.').map(|(ns, _)| ns) {
-        #[cfg(feature = "dialect.arith")]
-        Some("arith") => crate::ArithFolder { b: body, op, c: consts }.fold(),
-        #[cfg(feature = "dialect.math")]
-        Some("math") => crate::ArithFolder { b: body, op, c: consts }.math(),
-        #[cfg(feature = "dialect.scf")]
-        Some("scf") => crate::ScfCanon::fold(body, op),
-        #[cfg(feature = "dialect.bufferization")]
-        Some("bufferization") => crate::BufferizationCanon::fold(body, op),
-        #[cfg(feature = "dialect.gpu")]
-        Some("gpu") => crate::GpuCanon::fold(body, op),
-        Some("builtin") => body.fold_unrealized_cast(op),
-        #[cfg(feature = "dialect.affine")]
-        Some("affine") => crate::AffineCanon::fold(body, op),
-        #[cfg(feature = "dialect.memref")]
-        Some("memref") => crate::MemrefCanon::fold(body, op),
-        #[cfg(feature = "dialect.llvm")]
-        Some("llvm") => crate::LlvmCanon::fold(body, op, consts),
-        #[cfg(feature = "dialect.vector")]
-        Some("vector") => crate::VectorFolder { b: body, op, c: consts }.fold(),
-        #[cfg(feature = "dialect.index")]
-        Some("index") => crate::IndexCanon::fold(body, op, consts),
-        #[cfg(feature = "dialect.ptr")]
-        Some("ptr") => crate::PtrCanon::fold(body, op, consts),
-        #[cfg(feature = "dialect.quant")]
-        Some("quant") => crate::QuantCanon::fold(body, op),
-        #[cfg(feature = "dialect.complex")]
-        Some("complex") => crate::ComplexCanon::fold(body, op, consts),
-        #[cfg(feature = "dialect.shape")]
-        Some("shape") => crate::ShapeCanon::fold(body, op, consts),
-        #[cfg(feature = "dialect.tensor")]
-        Some("tensor") => crate::TensorCanon::fold(body, op, consts),
-        #[cfg(feature = "dialect.tosa")]
-        Some("tosa") => crate::TosaCanon::fold(body, op, consts),
-        #[cfg(feature = "dialect.linalg")]
-        Some("linalg") => crate::LinalgCanon::fold(body, op, consts),
-        #[cfg(feature = "dialect.spirv")]
-        Some("spirv") => crate::SpirvFolder { b: body, op, c: consts }.fold(),
-        _ => match body.ctx.interfaces.of(&body[op].name()) {
-            Some(i) => i.fold(body, op, consts),
-            None => Fold::Failed,
-        },
+    let ctx = body.ctx;
+    match ctx.interfaces.implementations.cast::<dyn OpFold<'static, crate::BodyCx>>(&*body[op].op).map(|f| f.folder()) {
+        Some(f) => f(body, op, consts),
+        None => Fold::Failed,
     }
 }
 
+op_folds!(implement_builtin_folds, by_op;
+    builtin::UnrealizedConversionCast => Body::fold_unrealized_cast,
+);
+
 impl<'a> Body<'a> {
-    fn fold_unrealized_cast(&self, op: OpId) -> Fold<'a> {
-        if !self[op].is::<builtin::UnrealizedConversionCast>() {
-            return Fold::Failed;
-        }
+    fn fold_unrealized_cast(&mut self, op: OpId) -> Fold<'a> {
         let (ins, outs) = (&self[op].operands(), &self[op].results);
         let values = |vs: &[ValueId]| Fold::Results(vs.iter().map(|v| Folded::Value(*v)).collect());
         if self.types(ins) == self.types(outs) {
@@ -145,42 +168,6 @@ impl<'a> Body<'a> {
 }
 
 #[allow(unused_variables)]
-pub fn materialize<'a>(ns: &str, value: &Attribute<'a>, ty: &Type<'a>) -> Option<alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>> {
-    match ns {
-        #[cfg(feature = "dialect.arith")]
-        "arith" => crate::ArithCanon::materialize(value, ty),
-        #[cfg(feature = "dialect.math")]
-        "math" if value.is_poison() => Some(alloc::boxed::Box::new(mlirformat::ub::PoisonOp::new(Some(value.clone()), ty.clone()))),
-        #[cfg(feature = "dialect.math")]
-        "math" => crate::ArithCanon::materialize(value, ty),
-        #[cfg(feature = "dialect.affine")]
-        "affine" => crate::AffineCanon::materialize(value, ty),
-        #[cfg(feature = "dialect.memref")]
-        "memref" => crate::MemrefCanon::materialize(value, ty),
-        #[cfg(feature = "dialect.llvm")]
-        "llvm" => crate::LlvmCanon::materialize(value, ty),
-        #[cfg(feature = "dialect.vector")]
-        "vector" => crate::VectorCanon::materialize(value, ty),
-        #[cfg(feature = "dialect.shape")]
-        "shape" => crate::ShapeCanon::materialize(value, ty),
-        #[cfg(any(feature = "dialect.tensor", feature = "dialect.linalg"))]
-        "tensor" | "linalg" => crate::ArithCanon::materialize(value, ty).or_else(|| Body::complex_constant(value, ty)),
-        #[cfg(feature = "dialect.tosa")]
-        "tosa" => crate::TosaCanon::materialize(value, ty),
-        #[cfg(feature = "dialect.spirv")]
-        "spirv" => crate::SpirvCanon::materialize(value, ty),
-        #[cfg(feature = "dialect.index")]
-        "index" => crate::IndexCanon::materialize(value, ty),
-        #[cfg(feature = "dialect.complex")]
-        "complex" => crate::ComplexCanon::materialize(value, ty),
-        #[cfg(feature = "dialect.emitc")]
-        "emitc" => Some(alloc::boxed::Box::new(mlirformat::emitc::ConstantOp::new(value.clone(), ty.clone()))),
-        #[cfg(feature = "dialect.ub")]
-        "ub" => value.is_poison().then(|| alloc::boxed::Box::new(mlirformat::ub::PoisonOp::new(Some(value.clone()), ty.clone())) as alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>),
-        _ => None,
-    }
-}
-
 #[allow(unused_mut)]
 pub fn patterns() -> PatternSet {
     let mut set = PatternSet::default();
@@ -220,8 +207,6 @@ pub fn patterns() -> PatternSet {
     crate::SpirvCanon::canonicalization(&mut set);
     #[cfg(feature = "dialect.tensor")]
     crate::TensorCanon::canonicalization(&mut set);
-    #[cfg(feature = "dialect.test")]
-    crate::TestCanon::canonicalization(&mut set);
     #[cfg(feature = "dialect.tosa")]
     crate::TosaCanon::canonicalization(&mut set);
     #[cfg(feature = "dialect.vector")]
@@ -287,7 +272,7 @@ impl<'a> Body<'a> {
     pub fn complex_constant(value: &Attribute<'a>, ty: &Type<'a>) -> Option<alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>> {
         let (Attribute::Array(parts), Type::Complex(part)) = (value, ty) else { return None };
         let typed = |a: &Attribute<'a>| matches!(a, Attribute::Int { ty: Some(t), .. } | Attribute::Float { ty: Some(t), .. } if t == &**part);
-        (parts.len() == 2 && parts.iter().all(typed)).then(|| alloc::boxed::Box::new(mlirformat::complex::ConstantOp::new(value.clone(), ty.clone())) as alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>)
+        (parts.len() == 2 && parts.iter().all(typed)).then(|| alloc::boxed::Box::new(mlirformat::complex::ConstantOp { value: value.clone(), complex: ty.clone(), ..Default::default() }) as alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>)
     }
 
     pub fn constant_of(&self, v: ValueId) -> Option<Attribute<'a>> {
@@ -303,9 +288,29 @@ impl<'a> Body<'a> {
         if let Some(c) = self.constant_of(v).as_ref().and_then(int) {
             return Some(IntRange { umin: c.unsigned(), umax: c.unsigned(), smin: c.signed(), smax: c.signed() });
         }
-        let op = self.def_named(v, "test.with_bounds")?;
-        let bound = |n: &str| self[op].get(n).as_ref().and_then(int);
-        Some(IntRange { umin: bound("umin")?.unsigned(), umax: bound("umax")?.unsigned(), smin: bound("smin")?.signed(), smax: bound("smax")?.signed() })
+        self.inferred_range(v)
+    }
+
+    /// The range `InferIntRangeInterface` gives `v` from the op defining it, its operands of any
+    /// value (`m_IntRangeWithoutZeroU` and kin)
+    fn inferred_range(&self, v: ValueId) -> Option<IntRange> {
+        use mlirformat::interfaces::infer_int_range_interface::InferIntRangeInterface;
+        use mlirformat::interfaces::types::{ConstantIntRanges, IntegerValueRange};
+        let crate::Def::Result(d, _) = self[v].def else { return None };
+        let infer = self.iface::<dyn InferIntRangeInterface<'static, crate::BodyCx>>(d)?;
+        let max = |w: u32| ConstantIntRanges { umin: mlirformat::ApInt::zero(w), umax: mlirformat::ApInt::all_ones(w), smin: mlirformat::ApInt::signed_min(w), smax: mlirformat::ApInt::signed_max(w) };
+        let args: Vec<IntegerValueRange> = self[d].operands().iter().map(|o| match &self[*o].ty {
+            Type::Integer { width, .. } => IntegerValueRange(Some(max(*width))),
+            Type::Index => IntegerValueRange(Some(max(64))),
+            _ => IntegerValueRange(None),
+        }).collect();
+        let mut found = None;
+        infer.infer_result_ranges_from_optional(self, d, &args, &mut |r, range| {
+            if r == v {
+                found = range.0;
+            }
+        });
+        found.map(|r| IntRange { umin: r.umin.unsigned(), umax: r.umax.unsigned(), smin: r.smin.signed(), smax: r.smax.signed() })
     }
 
     pub fn operand_constants(&self, op: OpId) -> Vec<Option<Attribute<'a>>> {
@@ -344,14 +349,13 @@ impl<'a> Body<'a> {
                 Trait::IsCommutative => self.fold_commutative(op, consts),
                 Trait::IsInvolution => self.fold_involution(op),
                 Trait::IsIdempotent => self.fold_idempotent(op),
-                Trait::CastOpInterface => self.fold_cast(op),
                 _ => Fold::Failed,
             };
             if f != Fold::Failed {
                 return f;
             }
         }
-        Fold::Failed
+        self.fold_cast(op)
     }
 
     fn fold_commutative(&mut self, op: OpId, consts: &[Option<Attribute<'a>>]) -> Fold<'a> {
@@ -372,7 +376,11 @@ impl<'a> Body<'a> {
         Fold::InPlace
     }
 
+    /// Folds a cast (a `CastOpInterface`) of nothing: the operands of the results' types
     fn fold_cast(&self, op: OpId) -> Fold<'a> {
+        if !self.implements::<dyn mlirformat::interfaces::cast_interfaces::CastOpInterface<'static, crate::BodyCx>>(op) {
+            return Fold::Failed;
+        }
         let d = &self[op];
         if d.operands().is_empty() || self.types(&d.operands()) != self.types(&d.results) {
             return Fold::Failed;
@@ -383,7 +391,7 @@ impl<'a> Body<'a> {
     fn fold_involution(&self, op: OpId) -> Fold<'a> {
         let [x] = self[op].operands()[..] else { return Fold::Failed };
         match self.def_op(x) {
-            Some(inner) if self[inner].name() == self[op].name() => Folded::Value(self[inner].operands()[0]).into(),
+            Some(inner) if self.same_kind(inner, op) => Folded::Value(self[inner].operands()[0]).into(),
             _ => Fold::Failed,
         }
     }
@@ -391,7 +399,7 @@ impl<'a> Body<'a> {
     fn fold_idempotent(&self, op: OpId) -> Fold<'a> {
         match self[op].operands()[..] {
             [x] => match self.def_op(x) {
-                Some(inner) if self[inner].name() == self[op].name() => Folded::Value(x).into(),
+                Some(inner) if self.same_kind(inner, op) => Folded::Value(x).into(),
                 _ => Fold::Failed,
             },
             [x, y] if x == y => Folded::Value(x).into(),
@@ -399,8 +407,9 @@ impl<'a> Body<'a> {
         }
     }
 
-    pub fn materialize(&self, of: &str, value: &Attribute<'a>, ty: &Type<'a>) -> Option<alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>> {
-        materialize(of.split_once('.').map_or(of, |(ns, _)| ns), value, ty).or_else(|| self.ctx.interfaces.of(of).and_then(|i| i.materialize(value, ty)))
+    /// The constant op of `value` and type `ty` the dialect of `op` makes
+    pub fn materialize(&self, op: OpId, value: &Attribute<'a>, ty: &Type<'a>) -> Option<alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>> {
+        self.dialect(op)?.materialize(value, ty)
     }
 }
 

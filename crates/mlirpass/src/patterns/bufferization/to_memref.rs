@@ -25,14 +25,14 @@ impl BufferizationToMemref {
                 let mut sizes = Vec::new();
                 for (i, _) in shape.iter().enumerate().filter(|(_, d)| matches!(d, Dim::Dynamic)) {
                     let k = Self::cidx(&mut cr.rw, i as i64);
-                    sizes.extend(cr.rw.emit_or_fold(memref::DimOp::new(input, k, cr.rw.body[input].ty.clone(), Type::Index, Type::Index)));
+                    sizes.extend(cr.rw.emit_or_fold(memref::DimOp { source: input, index: k, source_ty: cr.rw.body[input].ty.clone(), index_ty: Type::Index, result: Type::Index, ..Default::default() }));
                 }
-                let alloc = Self::result(&mut cr.rw, memref::AllocOp::new(Self::values(&sizes), Vec::new(), None, Type::Index, Type::Index, alloc_ty.clone()));
-                if alloc_ty == ty { alloc } else { Self::result(&mut cr.rw, memref::CastOp::new(alloc.into(), alloc_ty, ty.clone())) }
+                let alloc = Self::result(&mut cr.rw, memref::AllocOp { dynamic_sizes: Self::values(&sizes), dynamic_sizes_ty: Type::Index, symbol_operands_ty: Type::Index, memref: alloc_ty.clone(), ..Default::default() });
+                if alloc_ty == ty { alloc } else { Self::result(&mut cr.rw, memref::CastOp { source: alloc.into(), source_ty: alloc_ty, dest: ty.clone(), ..Default::default() }) }
             }
         };
         let in_ty = cr.rw.body[input].ty.clone();
-        cr.rw.emit(memref::CopyOp::new(input.into(), alloc.into(), in_ty, ty));
+        cr.rw.emit(memref::CopyOp { source: input.into(), target: alloc.into(), source_ty: in_ty, target_ty: ty, ..Default::default() });
         cr.replace_values(op, &[alloc]);
         true
     }
@@ -42,7 +42,7 @@ impl BufferizationToMemref {
         let (&[m], &[cond], true) = (&d.memrefs[..], &d.conditions[..], d.retained.is_empty()) else { return false };
         let ty = cr.rw.body[m].ty.clone();
         cr.rw.build_if_then(cond, &mut |rw| {
-            rw.emit(memref::DeallocOp::new(m.into(), ty.clone()));
+            rw.emit(memref::DeallocOp { memref: m.into(), memref_ty: ty.clone(), ..Default::default() });
         });
         cr.erase(op);
         true
@@ -60,23 +60,23 @@ impl BufferizationToMemref {
     }
 
     fn cidx<'a, L: Listener<'a> + ?Sized>(rw: &mut Rewriter<'_, 'a, L>, v: i64) -> ValueId {
-        Self::result(rw, arith::Constant::new(Attribute::index(v), Type::Index))
+        Self::result(rw, arith::Constant { value: Attribute::index(v), result: Type::Index, ..Default::default() })
     }
 
     fn unranked<'a, L: Listener<'a> + ?Sized>(rw: &mut Rewriter<'_, 'a, L>, input: ValueId, s: &Shaped<'a>) -> ValueId {
         let in_ty = rw.body[input].ty.clone();
         let (zero, one) = (Self::cidx(rw, 0), Self::cidx(rw, 1));
-        let rank = Self::result(rw, memref::RankOp::new(input.into(), in_ty.clone(), Type::Index));
+        let rank = Self::result(rw, memref::RankOp { memref: input.into(), memref_ty: in_ty.clone(), result: Type::Index, ..Default::default() });
         let shape_ty = Type::Shaped(alloc::boxed::Box::new(Shaped { kind: ShapedKind::MemRef, shape: Some(vec![Dim::Dynamic]), elem: Type::Index.into(), extras: Vec::new() }));
-        let shape = Self::result(rw, memref::AllocaOp::new(vec![rank.into()], Vec::new(), None, Type::Index, Type::Index, shape_ty.clone()));
+        let shape = Self::result(rw, memref::AllocaOp { dynamic_sizes: vec![rank.into()], dynamic_sizes_ty: Type::Index, symbol_operands_ty: Type::Index, memref: shape_ty.clone(), ..Default::default() });
         let lp = rw.build_for(zero, rank, one, &[one], &mut |rw, i, acc| {
-            let dim = Self::result(rw, memref::DimOp::new(input.into(), i.into(), in_ty.clone(), Type::Index, Type::Index));
-            rw.emit(memref::StoreOp::new(dim.into(), shape.into(), vec![i.into()], None, None, Type::Index, shape_ty.clone(), Type::Index));
-            vec![Self::result(rw, arith::MulI::new(acc[0].into(), dim.into(), None, Type::Index))]
+            let dim = Self::result(rw, memref::DimOp { source: input.into(), index: i.into(), source_ty: in_ty.clone(), index_ty: Type::Index, result: Type::Index, ..Default::default() });
+            rw.emit(memref::StoreOp { value: dim.into(), memref: shape.into(), indices: vec![i.into()], value_ty: Type::Index, memref_ty: shape_ty.clone(), indices_ty: Type::Index, ..Default::default() });
+            vec![Self::result(rw, arith::MulI { lhs: acc[0].into(), rhs: dim.into(), result: Type::Index, ..Default::default() })]
         });
         let size = rw.body[lp].results[0];
         let flat = Type::Shaped(alloc::boxed::Box::new(Shaped { kind: ShapedKind::MemRef, shape: Some(vec![Dim::Dynamic]), elem: s.elem.clone(), extras: Vec::new() }));
-        let alloc = Self::result(rw, memref::AllocOp::new(vec![size.into()], Vec::new(), None, Type::Index, Type::Index, flat.clone()));
-        Self::result(rw, memref::ReshapeOp::new(alloc.into(), shape.into(), flat, shape_ty, Type::Shaped(alloc::boxed::Box::new(s.clone()))))
+        let alloc = Self::result(rw, memref::AllocOp { dynamic_sizes: vec![size.into()], dynamic_sizes_ty: Type::Index, symbol_operands_ty: Type::Index, memref: flat.clone(), ..Default::default() });
+        Self::result(rw, memref::ReshapeOp { source: alloc.into(), shape: shape.into(), source_ty: flat, shape_ty, result: Type::Shaped(alloc::boxed::Box::new(s.clone())), ..Default::default() })
     }
 }

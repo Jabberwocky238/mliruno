@@ -1,0 +1,19 @@
+# What MLIR's `test` dialect brings to mlirpass (mlir/test/lib): its ops' interfaces and its
+# ConvertToEmitC types, handed over as an `mlirpass::Plugin` on top of mliruno-test-dialect's
+# `mlirformat::Plugin`. A test of mliruno, never published: it uses mlirpass's public interface
+# alone, so what it cannot do with it, a plugin cannot.
+[package]
+name = "mliruno-test-passes"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+autotests = false
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+mlirformat = { workspace = true, features = ["std"] }
+mlirpass = { workspace = true, features = ["std", "target.emitc", "dialect.emitc", "dialect.memref", "dialect.vector"] }
+mliruno-test-dialect = { path = "../test_dialect", features = ["passes"] }

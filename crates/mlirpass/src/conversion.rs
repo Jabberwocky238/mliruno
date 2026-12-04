@@ -1,15 +1,17 @@
 use alloc::borrow::Cow;
 use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, BTreeSet};
+use core::any::TypeId;
 use alloc::string::String;
 use alloc::vec::Vec;
 use alloc::{format, vec};
+use mlirformat::scf;
 
 use mlirformat::{Error, NamedAttr, Str, Type};
 
 use mlirformat::Op;
 
-use crate::{BlockId, Body, InsertPoint, Listener, OpData, OpId, RegionId, Rewriter, ValueId};
+use crate::{BlockId, Body, InsertPoint, Listener, OpId, RegionId, Rewriter, ValueId};
 use mlirformat::{builtin, scf_hand};
 
 const PURE: &str = "__pure_type_conversion__";
@@ -24,31 +26,36 @@ pub enum Action<'c> {
 
 #[derive(Default)]
 pub struct ConversionTarget<'c> {
-    ops: BTreeMap<String, (Action<'c>, bool)>,
+    /// By op struct (`Op::static_key`)
+    ops: BTreeMap<TypeId, (Action<'c>, bool)>,
     dialects: BTreeMap<String, Action<'c>>,
+    /// By op name: what `transform.apply_conversion_patterns` names in `legal_ops` and
+    /// `illegal_ops`
+    named: BTreeMap<String, Action<'c>>,
     unknown: Option<Action<'c>>,
 }
 
 impl<'c> ConversionTarget<'c> {
-    pub fn op(&mut self, name: &str, action: Action<'c>) -> &mut Self {
-        self.ops.insert(name.into(), (action, false));
+    /// The action for the ops of struct `key` ([`op_key!`](crate::op_key))
+    pub fn op(&mut self, key: TypeId, action: Action<'c>) -> &mut Self {
+        self.ops.insert(key, (action, false));
         self
     }
 
-    pub fn legal_op(&mut self, name: &str) -> &mut Self {
-        self.op(name, Action::Legal)
+    pub fn legal_op(&mut self, key: TypeId) -> &mut Self {
+        self.op(key, Action::Legal)
     }
 
-    pub fn illegal_op(&mut self, name: &str) -> &mut Self {
-        self.op(name, Action::Illegal)
+    pub fn illegal_op(&mut self, key: TypeId) -> &mut Self {
+        self.op(key, Action::Illegal)
     }
 
-    pub fn dynamic_op(&mut self, name: &str, f: impl Fn(&Body<'_>, OpId) -> Option<bool> + 'c) -> &mut Self {
-        self.op(name, Action::Dynamic(Box::new(f)))
+    pub fn dynamic_op(&mut self, key: TypeId, f: impl Fn(&Body<'_>, OpId) -> Option<bool> + 'c) -> &mut Self {
+        self.op(key, Action::Dynamic(Box::new(f)))
     }
 
-    pub fn recursively_legal(&mut self, name: &str) -> &mut Self {
-        if let Some(e) = self.ops.get_mut(name) {
+    pub fn recursively_legal(&mut self, key: TypeId) -> &mut Self {
+        if let Some(e) = self.ops.get_mut(&key) {
             e.1 = true;
         }
         self
@@ -67,25 +74,38 @@ impl<'c> ConversionTarget<'c> {
         self.dialect(ns, Action::Illegal)
     }
 
+    /// The action for the ops named `name` (`addLegalOp(OperationName)`), after those set by struct
+    pub fn named_op(&mut self, name: &str, action: Action<'c>) -> &mut Self {
+        self.named.insert(name.into(), action);
+        self
+    }
+
     pub fn unknown(&mut self, action: Action<'c>) -> &mut Self {
         self.unknown = Some(action);
         self
     }
 
-    fn info(&self, name: &str) -> Option<(&Action<'c>, bool)> {
-        if let Some((a, r)) = self.ops.get(name) {
+    /// The action for `op`: its struct's, else its dialect's, else the one for unknown ops
+    fn info(&self, b: &Body<'_>, op: OpId) -> Option<(&Action<'c>, bool)> {
+        if let Some((a, r)) = self.ops.get(&b[op].op.type_key()) {
             return Some((a, *r));
         }
+        if let Some(a) = self.named.get(&*b[op].name()) {
+            return Some((a, false));
+        }
+        // the dialect the op's struct is registered with: every dialect read, not only those with interfaces
+        let name = b[op].name();
         let ns = name.split_once('.').map_or(name, |(ns, _)| ns);
-        self.dialects.get(ns).or(self.unknown.as_ref()).map(|a| (a, false))
+        b.ctx.opt.dialect(ns).and_then(|d| self.dialects.get(d.namespace())).or(self.unknown.as_ref()).map(|a| (a, false))
     }
 
-    pub fn action(&self, name: &str) -> Option<&Action<'c>> {
-        self.info(name).map(|i| i.0)
+    /// The action for the ops of struct `key` set by [`op`](Self::op)
+    pub fn action(&self, key: TypeId) -> Option<&Action<'c>> {
+        self.ops.get(&key).map(|i| &i.0)
     }
 
     pub fn is_legal(&self, b: &Body<'_>, op: OpId) -> Option<bool> {
-        let (action, recursive) = self.info(&b[op].name())?;
+        let (action, recursive) = self.info(b, op)?;
         let legal = match action {
             Action::Dynamic(f) => f(b, op).unwrap_or(false),
             Action::Legal => true,
@@ -95,7 +115,7 @@ impl<'c> ConversionTarget<'c> {
     }
 
     pub fn is_illegal(&self, b: &Body<'_>, op: OpId) -> bool {
-        match self.info(&b[op].name()) {
+        match self.info(b, op) {
             None => false,
             Some((Action::Dynamic(f), _)) => f(b, op).is_some_and(|l| !l),
             Some((a, _)) => matches!(a, Action::Illegal),
@@ -121,9 +141,38 @@ pub struct TypeConverter<'c> {
     conversions: Vec<Conversion<'c>>,
     sources: Vec<SourceMatFn<'c>>,
     targets: Vec<TargetMatFn<'c>>,
+    /// What the crate that built the converter keeps with it, one value by type: the options of
+    /// an `LLVMTypeConverter`, which the patterns using it read
+    extensions: Vec<Box<dyn core::any::Any>>,
 }
 
 impl<'c> TypeConverter<'c> {
+    /// Keeps `v` with the converter, in place of a value of its type kept before
+    pub fn set_extension<T: core::any::Any>(&mut self, v: T) -> &mut Self {
+        self.extensions.retain(|e| !e.is::<T>());
+        self.extensions.push(Box::new(v));
+        self
+    }
+
+    /// Adds the conversions and materializations of `other` after this converter's own (so they
+    /// are tried first), and the values it keeps
+    pub fn absorb(&mut self, other: TypeConverter<'c>) -> &mut Self {
+        self.conversions.extend(other.conversions);
+        self.sources.extend(other.sources);
+        self.targets.extend(other.targets);
+        for e in other.extensions {
+            let id = (*e).type_id();
+            self.extensions.retain(|x| (**x).type_id() != id);
+            self.extensions.push(e);
+        }
+        self
+    }
+
+    /// The value of type `T` kept with the converter
+    pub fn extension<T: core::any::Any>(&self) -> Option<&T> {
+        self.extensions.iter().find_map(|e| e.downcast_ref::<T>())
+    }
+
     pub fn conversion(&mut self, f: impl for<'a> Fn(&Type<'a>) -> Option<Option<Vec<Type<'a>>>> + 'c) -> &mut Self {
         self.conversions.push(Conversion::Plain(Box::new(f)));
         self
@@ -179,12 +228,7 @@ impl<'c> TypeConverter<'c> {
 
     pub fn scf_structural_legal(&self, b: &Body<'_>, op: OpId) -> bool {
         let all = |vs: &[ValueId]| vs.iter().all(|v| self.is_legal(&b[*v].ty));
-        match &*b[op].name() {
-            "scf.for" | "scf.if" | "scf.index_switch" => all(&b[op].results),
-            "scf.yield" => !b.parent_op(op).is_some_and(|p| b[p].is::<scf_hand::For>() || b[p].is::<scf_hand::If>() || b[p].is::<scf_hand::While>() || b[p].is::<scf_hand::IndexSwitch>()) || all(&b[op].operands()),
-            "scf.while" | "scf.condition" => self.is_legal_op(b, op),
-            _ => true,
-        }
+        if b[op].is::<scf_hand::For>() || b[op].is::<scf_hand::If>() || b[op].is::<scf_hand::IndexSwitch>() { all(&b[op].results) } else if b[op].is::<scf::YieldOp>() { !b.parent_op(op).is_some_and(|p| b[p].is::<scf_hand::For>() || b[p].is::<scf_hand::If>() || b[p].is::<scf_hand::While>() || b[p].is::<scf_hand::IndexSwitch>()) || all(&b[op].operands()) } else if b[op].is::<scf_hand::While>() || b[op].is::<scf::ConditionOp>() { self.is_legal_op(b, op) } else { true }
     }
 
     pub fn is_signature_legal(&self, inputs: &[Type<'_>], results: &[Type<'_>]) -> bool {
@@ -342,7 +386,7 @@ impl<P: crate::Pattern> ConversionPattern for Plain<P> {
         self.0.name()
     }
 
-    fn root(&self) -> Option<&str> {
+    fn root(&self) -> Option<TypeId> {
         self.0.root()
     }
 
@@ -621,14 +665,11 @@ impl<'a> Body<'a> {
 pub trait ConversionPattern {
     fn name(&self) -> &str;
 
-    fn root(&self) -> Option<&str>;
+    /// The op struct the pattern matches (its `Op::static_key`), `None` for any op
+    fn root(&self) -> Option<TypeId>;
 
     fn benefit(&self) -> u16 {
         1
-    }
-
-    fn generated(&self) -> &[&str] {
-        &[]
     }
 
     fn rewrite(&self, rw: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool;
@@ -658,6 +699,18 @@ impl<'p> ConversionPatterns<'p> {
 
     pub fn is_empty(&self) -> bool {
         self.patterns.is_empty()
+    }
+
+    /// Adds the patterns of `other`, which has no converters of its own: the converters its
+    /// patterns name by index are this set's (those of a `transform.apply_conversion_patterns`,
+    /// its default converter first)
+    pub fn append<'o: 'p>(&mut self, other: ConversionPatterns<'o>) -> &mut Self {
+        debug_assert!(other.converters.is_empty(), "patterns appended with converters of their own");
+        for (p, tc) in other.patterns {
+            let p: Box<dyn ConversionPattern + 'p> = p;
+            self.patterns.push((p, tc));
+        }
+        self
     }
 }
 
@@ -695,7 +748,7 @@ impl<'r, 'a, 'p> ConversionRewriter<'r, 'a, 'p> {
 
     fn materialization(&mut self, kind: MatKind, ip: InsertPoint, loc: Option<Str<'a>>, to_map: Vec<ValueId>, inputs: &[ValueId], types: &[Type<'a>], original: Option<Type<'a>>, converter: Option<usize>, pure: bool) -> Vec<ValueId> {
         let input_types = self.rw.body.types(inputs);
-        let op = self.rw.body.emit(mlirformat::builtin::UnrealizedConversionCast::new(inputs.to_vec(), input_types, types.to_vec()));
+        let op = self.rw.body.emit(mlirformat::builtin::UnrealizedConversionCast { inputs: inputs.to_vec(), input_types, outputs: types.to_vec(), ..Default::default() });
         self.rw.body[op].set_loc(loc);
         if pure {
             self.rw.body[op].set(PURE, mlirformat::Attribute::Unit);
@@ -765,16 +818,13 @@ impl<'r, 'a, 'p> ConversionRewriter<'r, 'a, 'p> {
 
     /// Replaces `op` with the op struct `with`
     pub fn replace_by<O: Op<'a>>(&mut self, op: OpId, with: O) -> OpId {
-        self.rw.set_before(op);
-        let n = self.rw.emit(with);
-        let results = self.rw.body[n].results.clone();
-        self.replace_values(op, &results);
-        n
+        self.replace_box(op, Box::new(with))
     }
 
-    pub fn replace_new(&mut self, op: OpId, data: OpData<'a>, types: &[Type<'a>]) -> OpId {
+    /// `op` replaced by `with`, put before it
+    pub fn replace_box(&mut self, op: OpId, with: Box<dyn Op<'a> + 'a>) -> OpId {
         self.rw.set_before(op);
-        let n = self.rw.create(data, types);
+        let n = self.rw.emit_box(with);
         let results = self.rw.body[n].results.clone();
         self.replace_values(op, &results);
         n
@@ -833,7 +883,7 @@ impl<'r, 'a, 'p> ConversionRewriter<'r, 'a, 'p> {
         blocks.insert(pos + 1, new);
         self.rw.body.splice(block, None, new, None);
         for (t, s) in self.rw.body.predecessors(block) {
-            self.rw.body[t].successors()[s] = new;
+            self.rw.body.set_successor(t, s, new);
         }
         for (i, arg) in self.rw.body[block].args.clone().into_iter().enumerate() {
             match sig.remapped[i].clone() {
@@ -920,7 +970,7 @@ pub struct Converter<'x, 'c, 'p> {
     target: &'x ConversionTarget<'c>,
     patterns: &'x ConversionPatterns<'p>,
     config: ConversionConfig,
-    order: BTreeMap<&'x str, Vec<usize>>,
+    order: BTreeMap<Option<TypeId>, Vec<usize>>,
     applied: BTreeSet<usize>,
 }
 
@@ -931,56 +981,27 @@ impl<'x, 'c, 'p> Converter<'x, 'c, 'p> {
         c
     }
 
+    /// Orders each root's patterns by benefit, leaving out those rooted at ops the target makes
+    /// legal
     fn cost_model(&mut self) {
         let pats = &self.patterns.patterns;
-        let any_op = pats.iter().any(|(p, _)| p.root().is_none());
-        let mut by_root: BTreeMap<&'x str, Vec<usize>> = BTreeMap::new();
+        let mut by_root: BTreeMap<Option<TypeId>, Vec<usize>> = BTreeMap::new();
         for (i, (p, _)) in pats.iter().enumerate() {
-            let root = p.root().unwrap_or("");
-            if !root.is_empty() && matches!(self.target.action(root), Some(Action::Legal)) {
+            let root = p.root();
+            if root.is_some_and(|r| matches!(self.target.action(r), Some(Action::Legal))) {
                 continue;
             }
             by_root.entry(root).or_default().push(i);
         }
-        let mut depth: BTreeMap<&'x str, usize> = BTreeMap::new();
-        for r in by_root.keys() {
-            self.op_depth(r, &by_root, &mut depth, any_op);
-        }
         for (root, mut idx) in by_root {
-            let d = |i: usize| pats[i].0.generated().iter().map(|g| depth.get(*g).copied().unwrap_or(0) + 1).max().unwrap_or(1).max(1);
-            if idx.len() > 1 && !any_op {
-                idx.sort_by(|a, b| d(*a).cmp(&d(*b)).then(pats[*b].0.benefit().cmp(&pats[*a].0.benefit())));
-            } else {
-                idx.sort_by(|a, b| pats[*b].0.benefit().cmp(&pats[*a].0.benefit()));
-            }
+            idx.sort_by(|a, b| pats[*b].0.benefit().cmp(&pats[*a].0.benefit()));
             self.order.insert(root, idx);
         }
     }
 
-    fn op_depth(&self, op: &'x str, by_root: &BTreeMap<&'x str, Vec<usize>>, depth: &mut BTreeMap<&'x str, usize>, any_op: bool) -> usize {
-        if any_op {
-            return 0;
-        }
-        if let Some(d) = depth.get(op) {
-            return *d;
-        }
-        let Some(pats) = by_root.get(op).filter(|p| !p.is_empty()) else { return 0 };
-        depth.insert(op, usize::MAX - 1);
-        let mut min = usize::MAX;
-        for i in pats {
-            let mut d = 1;
-            for g in self.patterns.patterns[*i].0.generated() {
-                d = d.max(self.op_depth(g, by_root, depth, any_op).saturating_add(1));
-            }
-            min = min.min(d);
-        }
-        depth.insert(op, min);
-        min
-    }
-
-    fn patterns_for(&self, name: &str) -> Vec<usize> {
-        let mut out: Vec<usize> = self.order.get(name).cloned().unwrap_or_default();
-        if let Some(any) = self.order.get("") {
+    fn patterns_for(&self, key: TypeId) -> Vec<usize> {
+        let mut out: Vec<usize> = self.order.get(&Some(key)).cloned().unwrap_or_default();
+        if let Some(any) = self.order.get(&None) {
             out.extend(any);
             let pats = &self.patterns.patterns;
             out.sort_by(|a, b| pats[*b].0.benefit().cmp(&pats[*a].0.benefit()));
@@ -1030,7 +1051,6 @@ impl<'x, 'c, 'p> Converter<'x, 'c, 'p> {
                 ok
             }
             crate::Fold::Results(results) => {
-                let name = alloc::string::String::from(body[op].name());
                 let types = body.types(&body[op].results.clone());
                 let loc = body[op].loc();
                 let mut values = Vec::new();
@@ -1039,7 +1059,7 @@ impl<'x, 'c, 'p> Converter<'x, 'c, 'p> {
                     match r {
                         crate::Folded::Value(v) => values.push(v),
                         crate::Folded::Attr(a) => {
-                            let Some(data) = body.materialize(&name, &a, ty) else {
+                            let Some(data) = body.materialize(op, &a, ty) else {
                                 body.rollback(cp);
                                 state.rollback(mark);
                                 return false;
@@ -1073,8 +1093,8 @@ impl<'x, 'c, 'p> Converter<'x, 'c, 'p> {
     }
 
     fn legalize_with_pattern<'a>(&mut self, body: &mut Body<'a>, state: &mut ConvState<'a>, op: OpId) -> bool {
-        let name = alloc::string::String::from(body[op].name());
-        for i in self.patterns_for(&name) {
+        let key = body[op].op.type_key();
+        for i in self.patterns_for(key) {
             if !self.applied.insert(i) {
                 continue;
             }
@@ -1379,7 +1399,8 @@ impl Replacement for Vec<ValueId> {
 }
 
 pub struct OptLowering<O> {
-    pub root: &'static str,
+    pub name: &'static str,
+    pub root: Option<TypeId>,
     pub benefit: u16,
     pub opts: O,
     pub f: for<'r, 'a, 'p> fn(&mut ConversionRewriter<'r, 'a, 'p>, OpId, &[Vec<ValueId>], O) -> bool,
@@ -1387,11 +1408,11 @@ pub struct OptLowering<O> {
 
 impl<O: Copy> ConversionPattern for OptLowering<O> {
     fn name(&self) -> &str {
-        self.root
+        self.name
     }
 
-    fn root(&self) -> Option<&str> {
-        (self.root != Lowering::ANY).then_some(self.root)
+    fn root(&self) -> Option<TypeId> {
+        self.root
     }
 
     fn benefit(&self) -> u16 {
@@ -1417,13 +1438,14 @@ impl<'a> ConversionRewriter<'_, 'a, '_> {
         self.type_converter()?.convert(t)
     }
 
-    pub fn build(&mut self, data: OpData<'a>, ty: Type<'a>) -> ValueId {
-        let o = self.rw.create(data, &[ty]);
+    pub fn emit<O: Op<'a>>(&mut self, op: O) -> ValueId {
+        let o = self.rw.emit(op);
         self.rw.body[o].results[0]
     }
 
-    pub fn emit<O: Op<'a>>(&mut self, op: O) -> ValueId {
-        let o = self.rw.emit(op);
+    /// Puts `op` at the insertion point: its first result
+    pub fn emit_box(&mut self, op: Box<dyn Op<'a> + 'a>) -> ValueId {
+        let o = self.rw.emit_box(op);
         self.rw.body[o].results[0]
     }
 
@@ -1437,24 +1459,22 @@ impl<'a> ConversionRewriter<'_, 'a, '_> {
 }
 
 pub struct Lowering {
-    pub root: &'static str,
+    pub name: &'static str,
+    /// The op struct it lowers (`op_key!`), `None` for any op
+    pub root: Option<TypeId>,
     pub benefit: u16,
     pub f: LowerFn,
 }
 
 pub type LowerFn = for<'r, 'a, 'p> fn(&mut ConversionRewriter<'r, 'a, 'p>, OpId, &[Vec<ValueId>]) -> bool;
 
-impl Lowering {
-    pub const ANY: &'static str = "_";
-}
-
 impl ConversionPattern for Lowering {
     fn name(&self) -> &str {
-        self.root
+        self.name
     }
 
-    fn root(&self) -> Option<&str> {
-        (self.root != Self::ANY).then_some(self.root)
+    fn root(&self) -> Option<TypeId> {
+        self.root
     }
 
     fn benefit(&self) -> u16 {
@@ -1464,4 +1484,13 @@ impl ConversionPattern for Lowering {
     fn rewrite(&self, cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
         (self.f)(cr, op, operands)
     }
+}
+
+/// The key of the op struct `$op` (`arith::AddI`): its `Op::static_key`, what patterns and
+/// conversion targets name an op by
+#[macro_export]
+macro_rules! op_key {
+    ($($op:ident)::+) => {
+        <$($op)::+<'static> as ::mlirformat::Op<'static>>::static_key()
+    };
 }

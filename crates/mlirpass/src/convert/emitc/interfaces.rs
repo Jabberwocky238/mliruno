@@ -33,6 +33,12 @@ impl ToEmitcInterfaces {
         self
     }
 
+    /// The interfaces a pass uses: those its body's context carries (`Interfaces`' extension,
+    /// what plugins added to), else the pass's own `fallback`.
+    pub fn of<'s>(ctx: crate::Ctx<'s>, fallback: &'s Self) -> &'s Self {
+        ctx.interfaces.extension::<Self>().unwrap_or(fallback)
+    }
+
     pub fn uses_size_t(&self, ns: &str) -> bool {
         self.by_dialect.iter().any(|d| d.ns == ns && d.size_t)
     }
@@ -56,7 +62,6 @@ impl Default for ToEmitcInterfaces {
         s.register("memref", false, None, |p, i, _| MemrefToEmitc::populate(p, i));
         #[cfg(feature = "dialect.scf")]
         s.register("scf", true, Some(|tc, _| Emitc::size_t_conversions(tc)), |p, i, _| ScfToEmitc::populate(p, i));
-        s.register("test", false, Some(|tc, _| Emitc::test_conversions(tc)), |_, _, _| {});
         s
     }
 }

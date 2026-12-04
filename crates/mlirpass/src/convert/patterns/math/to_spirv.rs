@@ -36,8 +36,8 @@ impl MathToSpirv {
         cr.converted(&cr.rw.body[r].ty.clone())
     }
 
-    fn op<'a, T: crate::convert::from_operands::FromOperands<'a>>(cr: &mut Cr<'_, 'a, '_>, ops: &[ValueId], ty: &Type<'a>) -> ValueId {
-        cr.emit(T::from_operands(&cr.rw.body, &ops, ty.clone()))
+    fn op<'a>(cr: &mut Cr<'_, 'a, '_>, ops: &[ValueId], ty: &Type<'a>, to: crate::convert::from_operands::MapTarget<'a>) -> ValueId {
+        cr.emit_box(to.make(&cr.rw.body, &ops, ty.clone()))
     }
 
     fn float<'a>(cr: &mut Cr<'_, 'a, '_>, ty: &Type<'a>, f: impl Fn(mlirformat::FloatKind) -> ApFloat) -> ValueId {
@@ -48,43 +48,43 @@ impl MathToSpirv {
         cr.spirv_const(ty.clone(), attr)
     }
 
-    fn elementwise<'a, T: crate::convert::from_operands::FromOperands<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: MathSpirvOptions) -> bool {
-        Self::checked(cr, op) && ArithToSpirv::elementwise::<T>(cr, op, operands, ArithSpirvOptions { no_wrap: false, emulate_floats: true })
+    fn elementwise<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], to: crate::convert::from_operands::MapTarget<'a>, _: MathSpirvOptions) -> bool {
+        Self::checked(cr, op) && ArithToSpirv::elementwise(cr, op, operands, to, ArithSpirvOptions { no_wrap: false, emulate_floats: true })
     }
 
-    fn expm1<'a, E: crate::convert::from_operands::FromOperands<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
+    fn expm1<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], exp: crate::convert::from_operands::MapTarget<'a>) -> bool {
         let Some([x]) = Cr::one_to_one(operands).map(|o| <[ValueId; 1]>::try_from(o).ok()).flatten() else { return false };
         if !Self::checked(cr, op) {
             return false;
         }
         let Some(ty) = Self::result_ty(cr, op) else { return false };
-        let e = Self::op::<E>(cr, &[x], &ty);
+        let e = Self::op(cr, &[x], &ty, exp);
         let one = cr.spirv_int_like(&ty, 1);
-        cr.replace_by(op, spirv::FSubOp::new(e, one, ty));
+        cr.replace_by(op, spirv::FSubOp { operand1: e, operand2: one, result: ty, ..Default::default() });
         true
     }
 
-    fn log1p<'a, L: crate::convert::from_operands::FromOperands<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
+    fn log1p<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], log: crate::convert::from_operands::MapTarget<'a>) -> bool {
         let Some([x]) = Cr::one_to_one(operands).map(|o| <[ValueId; 1]>::try_from(o).ok()).flatten() else { return false };
         if !Self::checked(cr, op) {
             return false;
         }
         let Some(ty) = Self::result_ty(cr, op) else { return false };
         let one = cr.spirv_int_like(&ty, 1);
-        let sum = Self::op::<spirv::FAddOp>(cr, &[one, x], &ty);
-        let new = L::from_operands(&cr.rw.body, &[sum], ty);
-        cr.replace_by(op, new);
+        let sum = Self::op(cr, &[one, x], &ty, crate::map_target!(spirv::FAddOp));
+        let new = log.make(&cr.rw.body, &[sum], ty);
+        cr.replace_box(op, new);
         true
     }
 
-    fn sincos<'a, S: crate::convert::from_operands::FromOperands<'a>, C: crate::convert::from_operands::FromOperands<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
+    fn sincos<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], sin: crate::convert::from_operands::MapTarget<'a>, cos: crate::convert::from_operands::MapTarget<'a>) -> bool {
         let Some([x]) = Cr::one_to_one(operands).map(|o| <[ValueId; 1]>::try_from(o).ok()).flatten() else { return false };
         if !Self::checked(cr, op) {
             return false;
         }
         let Some(ty) = cr.converted(&cr.rw.body[cr.rw.body[op].operands()[0]].ty.clone()) else { return false };
-        let s = Self::op::<S>(cr, &[x], &ty);
-        let c = Self::op::<C>(cr, &[x], &ty);
+        let s = Self::op(cr, &[x], &ty, sin);
+        let c = Self::op(cr, &[x], &ty, cos);
         cr.replace_values(op, &[s, c]);
         true
     }
@@ -103,7 +103,7 @@ impl MathToSpirv {
         }).collect()
     }
 
-    fn log10<'a, L: crate::convert::from_operands::FromOperands<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
+    fn log10<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], log: crate::convert::from_operands::MapTarget<'a>) -> bool {
         const LOG10_RECIPROCAL: f64 = 0.4342944819032518276511289189166050822943970058036665661144537832;
         let Some([x]) = Cr::one_to_one(operands).map(|o| <[ValueId; 1]>::try_from(o).ok()).flatten() else { return false };
         if !Self::checked(cr, op) {
@@ -111,8 +111,8 @@ impl MathToSpirv {
         }
         let Some(ty) = Self::result_ty(cr, op) else { return false };
         let c = Self::float(cr, &ty, |k| ApFloat::from_f64(k, LOG10_RECIPROCAL).expect("a float"));
-        let l = Self::op::<L>(cr, &[x], &ty);
-        cr.replace_by(op, spirv::FMulOp::new(l, c, ty));
+        let l = Self::op(cr, &[x], &ty, log);
+        cr.replace_by(op, spirv::FMulOp { operand1: l, operand2: c, result: ty, ..Default::default() });
         true
     }
 }
@@ -201,15 +201,15 @@ impl MathToSpirv {
         if let Type::Shaped(s) = &ty {
             let n = ty.element_count().unwrap_or(1);
             int = Type::Shaped(alloc::boxed::Box::new(mlirformat::Shaped { elem: int.into(), ..*s.clone() }));
-            sign = Self::op::<spirv::CompositeConstructOp>(cr, &alloc::vec![sign; n], &int);
-            value = Self::op::<spirv::CompositeConstructOp>(cr, &alloc::vec![value; n], &int);
+            sign = Self::op(cr, &alloc::vec![sign; n], &int, crate::map_target!(spirv::CompositeConstructOp));
+            value = Self::op(cr, &alloc::vec![value; n], &int, crate::map_target!(spirv::CompositeConstructOp));
         }
-        let lhs = Self::op::<spirv::BitcastOp>(cr, &[ops[0]], &int);
-        let rhs = Self::op::<spirv::BitcastOp>(cr, &[ops[1]], &int);
-        let v = Self::op::<spirv::BitwiseAndOp>(cr, &[lhs, value], &int);
-        let s = Self::op::<spirv::BitwiseAndOp>(cr, &[rhs, sign], &int);
-        let res = Self::op::<spirv::BitwiseOrOp>(cr, &[v, s], &int);
-        cr.replace_by(op, spirv::BitcastOp::new(res, cr.ty(res), ty));
+        let lhs = Self::op(cr, &[ops[0]], &int, crate::map_target!(spirv::BitcastOp));
+        let rhs = Self::op(cr, &[ops[1]], &int, crate::map_target!(spirv::BitcastOp));
+        let v = Self::op(cr, &[lhs, value], &int, crate::map_target!(spirv::BitwiseAndOp));
+        let s = Self::op(cr, &[rhs, sign], &int, crate::map_target!(spirv::BitwiseAndOp));
+        let res = Self::op(cr, &[v, s], &int, crate::map_target!(spirv::BitwiseOrOp));
+        cr.replace_by(op, spirv::BitcastOp { operand: res, operand_ty: cr.ty(res), result: ty, ..Default::default() });
         true
     }
 
@@ -227,22 +227,22 @@ impl MathToSpirv {
             return false;
         }
         let (v1, v31, v32) = (cr.spirv_int_like(&ty, 1), cr.spirv_int_like(&ty, 31), cr.spirv_int_like(&ty, 32));
-        let msb = Self::op::<spirv::GLFindUMsbOp>(cr, &[x], &ty);
-        let sub_msb = Self::op::<spirv::ISubOp>(cr, &[v31, msb], &ty);
-        let sub_input = Self::op::<spirv::ISubOp>(cr, &[v32, x], &ty);
-        let cmp = Self::op::<spirv::ULessThanEqualOp>(cr, &[x, v1], &ty.with_element(Type::I1));
-        cr.replace_by(op, spirv::SelectOp::new(cmp, sub_input, sub_msb, cr.ty(cmp), ty));
+        let msb = Self::op(cr, &[x], &ty, crate::map_target!(spirv::GLFindUMsbOp));
+        let sub_msb = Self::op(cr, &[v31, msb], &ty, crate::map_target!(spirv::ISubOp));
+        let sub_input = Self::op(cr, &[v32, x], &ty, crate::map_target!(spirv::ISubOp));
+        let cmp = Self::op(cr, &[x, v1], &ty.with_element(Type::I1), crate::map_target!(spirv::ULessThanEqualOp));
+        cr.replace_by(op, spirv::SelectOp { condition: cmp, true_value: sub_input, false_value: sub_msb, condition_ty: cr.ty(cmp), result: ty, ..Default::default() });
         true
     }
 
     #[convert(math::Log1pOp)]
     fn log1p_gl<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: MathSpirvOptions, _: math::Log1pOp<'a>) -> bool {
-        Self::log1p::<spirv::GLLogOp>(cr, op, operands)
+        Self::log1p(cr, op, operands, crate::map_target!(spirv::GLLogOp))
     }
 
     #[convert(math::Log10Op)]
     fn log10_gl<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: MathSpirvOptions, _: math::Log10Op<'a>) -> bool {
-        Self::log10::<spirv::GLLogOp>(cr, op, operands)
+        Self::log10(cr, op, operands, crate::map_target!(spirv::GLLogOp))
     }
 
     #[convert(math::CountTrailingZerosOp)]
@@ -256,9 +256,9 @@ impl MathToSpirv {
             return false;
         }
         let (v0, v32) = (cr.spirv_int_like(&ty, 0), cr.spirv_int_like(&ty, 32));
-        let lsb = Self::op::<spirv::GLFindILsbOp>(cr, &[x], &ty);
-        let zero = Self::op::<spirv::IEqualOp>(cr, &[x, v0], &ty.with_element(Type::I1));
-        cr.replace_by(op, spirv::SelectOp::new(zero, v32, lsb, cr.ty(zero), ty));
+        let lsb = Self::op(cr, &[x], &ty, crate::map_target!(spirv::GLFindILsbOp));
+        let zero = Self::op(cr, &[x, v0], &ty.with_element(Type::I1), crate::map_target!(spirv::IEqualOp));
+        cr.replace_by(op, spirv::SelectOp { condition: zero, true_value: v32, false_value: lsb, condition_ty: cr.ty(zero), result: ty, ..Default::default() });
         true
     }
 
@@ -271,29 +271,29 @@ impl MathToSpirv {
         let Some(ty) = Self::result_ty(cr, op) else { return false };
         let (base, power) = (ops[0], ops[1]);
         let bools = ty.with_element(Type::I1);
-        let exp = Self::op::<spirv::ConvertSToFOp>(cr, &[power], &ty);
-        let abs = Self::op::<spirv::GLFAbsOp>(cr, &[base], &ty);
-        let pow = Self::op::<spirv::GLPowOp>(cr, &[abs, exp], &ty);
+        let exp = Self::op(cr, &[power], &ty, crate::map_target!(spirv::ConvertSToFOp));
+        let abs = Self::op(cr, &[base], &ty, crate::map_target!(spirv::GLFAbsOp));
+        let pow = Self::op(cr, &[abs, exp], &ty, crate::map_target!(spirv::GLPowOp));
         let zero = cr.spirv_int_like(&ty, 0);
-        let less = Self::op::<spirv::FOrdLessThanOp>(cr, &[base, zero], &bools);
+        let less = Self::op(cr, &[base, zero], &bools, crate::map_target!(spirv::FOrdLessThanOp));
         let pt = cr.rw.body[power].ty.clone();
         let one = cr.spirv_int_like(&pt, 1);
-        let low = Self::op::<spirv::BitwiseAndOp>(cr, &[power, one], &pt);
-        let odd = Self::op::<spirv::IEqualOp>(cr, &[low, one], &bools);
-        let negate = Self::op::<spirv::LogicalAndOp>(cr, &[less, odd], &bools);
-        let neg = Self::op::<spirv::FNegateOp>(cr, &[pow], &ty);
-        cr.replace_by(op, spirv::SelectOp::new(negate, neg, pow, cr.ty(negate), ty));
+        let low = Self::op(cr, &[power, one], &pt, crate::map_target!(spirv::BitwiseAndOp));
+        let odd = Self::op(cr, &[low, one], &bools, crate::map_target!(spirv::IEqualOp));
+        let negate = Self::op(cr, &[less, odd], &bools, crate::map_target!(spirv::LogicalAndOp));
+        let neg = Self::op(cr, &[pow], &ty, crate::map_target!(spirv::FNegateOp));
+        cr.replace_by(op, spirv::SelectOp { condition: negate, true_value: neg, false_value: pow, condition_ty: cr.ty(negate), result: ty, ..Default::default() });
         true
     }
 
     #[convert(math::SincosOp)]
     fn sincos_gl<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: MathSpirvOptions, _: math::SincosOp<'a>) -> bool {
-        Self::sincos::<spirv::GLSinOp, spirv::GLCosOp>(cr, op, operands)
+        Self::sincos(cr, op, operands, crate::map_target!(spirv::GLSinOp), crate::map_target!(spirv::GLCosOp))
     }
 
     #[convert(math::ExpM1Op)]
     fn expm1_gl<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: MathSpirvOptions, _: math::ExpM1Op<'a>) -> bool {
-        Self::expm1::<spirv::GLExpOp>(cr, op, operands)
+        Self::expm1(cr, op, operands, crate::map_target!(spirv::GLExpOp))
     }
 
     #[convert(math::PowFOp)]
@@ -306,29 +306,29 @@ impl MathToSpirv {
         let (lhs, rhs) = (ops[0], ops[1]);
         let ty = cr.rw.body[rhs].ty.clone();
         let Some(odd) = Self::odd_mask(cr, rhs) else {
-            let log = Self::op::<spirv::GLLogOp>(cr, &[lhs], &ty);
-            let mul = Self::op::<spirv::FMulOp>(cr, &[rhs, log], &ty);
-            cr.replace_by(op, spirv::GLExpOp::new(mul, ty));
+            let log = Self::op(cr, &[lhs], &ty, crate::map_target!(spirv::GLLogOp));
+            let mul = Self::op(cr, &[rhs, log], &ty, crate::map_target!(spirv::FMulOp));
+            cr.replace_by(op, spirv::GLExpOp { operand: mul, result: ty, ..Default::default() });
             return true;
         };
-        let abs = Self::op::<spirv::GLFAbsOp>(cr, &[lhs], &ty);
-        let pow = Self::op::<spirv::GLPowOp>(cr, &[abs, rhs], &ty);
+        let abs = Self::op(cr, &[lhs], &ty, crate::map_target!(spirv::GLFAbsOp));
+        let pow = Self::op(cr, &[abs, rhs], &ty, crate::map_target!(spirv::GLPowOp));
         if !odd.contains(&true) {
             cr.replace_values(op, &[pow]);
             return true;
         }
         let bools = ty.with_element(Type::I1);
         let zero = cr.spirv_int_like(&ty, 0);
-        let less = Self::op::<spirv::FOrdLessThanOp>(cr, &[lhs, zero], &bools);
-        let neg = Self::op::<spirv::FNegateOp>(cr, &[pow], &ty);
+        let less = Self::op(cr, &[lhs, zero], &bools, crate::map_target!(spirv::FOrdLessThanOp));
+        let neg = Self::op(cr, &[pow], &ty, crate::map_target!(spirv::FNegateOp));
         let negate = if odd.iter().all(|o| *o == odd[0]) {
             less
         } else {
             let mask: mlirformat::Attribute<'_> = mlirformat::Const { ty: bools.clone(), values: odd.iter().map(|o| Scalar::Int(ApInt::new(1, i128::from(*o)))).collect(), elements: true }.into();
             let mask = cr.spirv_const(bools.clone(), mask);
-            Self::op::<spirv::LogicalAndOp>(cr, &[less, mask], &bools)
+            Self::op(cr, &[less, mask], &bools, crate::map_target!(spirv::LogicalAndOp))
         };
-        cr.replace_by(op, spirv::SelectOp::new(negate, neg, pow, cr.ty(negate), ty));
+        cr.replace_by(op, spirv::SelectOp { condition: negate, true_value: neg, false_value: pow, condition_ty: cr.ty(negate), result: ty, ..Default::default() });
         true
     }
 
@@ -342,29 +342,29 @@ impl MathToSpirv {
         let zero = cr.spirv_int_like(&ty, 0);
         let one = cr.spirv_int_like(&ty, 1);
         let half = Self::float(cr, &ty, |k| ApFloat::from_f64(k, 0.5).expect("a float"));
-        let abs = Self::op::<spirv::GLFAbsOp>(cr, &[x], &ty);
-        let floor = Self::op::<spirv::GLFloorOp>(cr, &[abs], &ty);
-        let sub = Self::op::<spirv::FSubOp>(cr, &[abs, floor], &ty);
-        let ge = Self::op::<spirv::FOrdGreaterThanEqualOp>(cr, &[sub, half], &ty.with_element(Type::I1));
-        let sel = Self::op::<spirv::SelectOp>(cr, &[ge, one, zero], &ty);
-        let add = Self::op::<spirv::FAddOp>(cr, &[floor, sel], &ty);
-        cr.replace_by(op, math::CopySignOp::new(add, x, None, ty));
+        let abs = Self::op(cr, &[x], &ty, crate::map_target!(spirv::GLFAbsOp));
+        let floor = Self::op(cr, &[abs], &ty, crate::map_target!(spirv::GLFloorOp));
+        let sub = Self::op(cr, &[abs, floor], &ty, crate::map_target!(spirv::FSubOp));
+        let ge = Self::op(cr, &[sub, half], &ty.with_element(Type::I1), crate::map_target!(spirv::FOrdGreaterThanEqualOp));
+        let sel = Self::op(cr, &[ge, one, zero], &ty, crate::map_target!(spirv::SelectOp));
+        let add = Self::op(cr, &[floor, sel], &ty, crate::map_target!(spirv::FAddOp));
+        cr.replace_by(op, math::CopySignOp { lhs: add, rhs: x, result: ty, ..Default::default() });
         true
     }
 
     #[convert(math::Log1pOp)]
     fn log1p_cl<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: MathSpirvOptions, _: math::Log1pOp<'a>) -> bool {
-        Self::log1p::<spirv::CLLogOp>(cr, op, operands)
+        Self::log1p(cr, op, operands, crate::map_target!(spirv::CLLogOp))
     }
 
     #[convert(math::ExpM1Op)]
     fn expm1_cl<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: MathSpirvOptions, _: math::ExpM1Op<'a>) -> bool {
-        Self::expm1::<spirv::CLExpOp>(cr, op, operands)
+        Self::expm1(cr, op, operands, crate::map_target!(spirv::CLExpOp))
     }
 
     #[convert(math::SincosOp)]
     fn sincos_cl<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: MathSpirvOptions, _: math::SincosOp<'a>) -> bool {
-        Self::sincos::<spirv::CLSinOp, spirv::CLCosOp>(cr, op, operands)
+        Self::sincos(cr, op, operands, crate::map_target!(spirv::CLSinOp), crate::map_target!(spirv::CLCosOp))
     }
 
     #[convert(math::FPowIOp)]
@@ -374,7 +374,7 @@ impl MathToSpirv {
             return false;
         }
         let Some(ty) = Self::result_ty(cr, op) else { return false };
-        cr.replace_by(op, spirv::CLPownOp::new(ops[0], ops[1], cr.ty(ops[1]), ty));
+        cr.replace_by(op, spirv::CLPownOp { x: ops[0], y: ops[1], y_ty: cr.ty(ops[1]), result: ty, ..Default::default() });
         true
     }
 

@@ -88,7 +88,7 @@ use mlirformat::interfaces::types::{Operand};
             Some(Attribute::SymbolRef(path)) => path.last().cloned().unwrap_or_default(),
             _ => Default::default(),
         };
-        let g = rw.emit(memref::GetGlobalOp::new(Attribute::SymbolRef(alloc::vec![leaf]), ty));
+        let g = rw.emit(memref::GetGlobalOp { name: Attribute::SymbolRef(alloc::vec![leaf]), result: ty, ..Default::default() });
         rw.body[g].results[0]
     }
 
@@ -110,7 +110,7 @@ use mlirformat::interfaces::types::{Operand};
             let Some(value) = g.value else { return Err(Error("'ml_program.global' op global op must have a value".into())) };
             let Attribute::Type(t) = &g.type_ else { return Err(Error("a global without a type".into())) };
             let ty = identity(t)?;
-            rw.replace_by(op, memref::GlobalOp::new(g.sym_name, g.sym_visibility, Attribute::Type(ty), Some(value), !g.is_mutable, None));
+            rw.replace_by(op, memref::GlobalOp { sym_name: g.sym_name, sym_visibility: g.sym_visibility, type_: Attribute::Type(ty), initial_value: Some(value), constant: !g.is_mutable, ..Default::default() });
             Ok(())
         }
     }

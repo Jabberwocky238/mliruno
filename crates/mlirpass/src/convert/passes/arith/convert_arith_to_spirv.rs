@@ -17,7 +17,7 @@ impl crate::Run for ConvertArithToSpirv {
         let i = patterns.converter(&tc);
         ArithToSpirv::populate(&mut patterns, i, ArithSpirvOptions { no_wrap: env.allows_ext("SPV_KHR_no_integer_wrap_decoration"), emulate_floats: self.emulate_floats });
         let mut target = env.conversion_target();
-        target.legal_op("builtin.unrealized_conversion_cast").illegal_dialect("arith");
+        target.legal_op(crate::op_key!(mlirformat::builtin::UnrealizedConversionCast)).illegal_dialect("arith");
         crate::Converter::new(&target, &patterns, crate::ConversionConfig::default()).apply(body, &[op], crate::Mode::Partial)
     }
 }

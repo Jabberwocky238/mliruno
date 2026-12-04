@@ -148,12 +148,12 @@ impl BufferResultsToOutParams {
                         b.erase(d);
                     }
                     _ => {
-                        let c = b.emit(memref::CopyOp::new(*orig, *arg, b[*orig].ty.clone(), b[*arg].ty.clone()));
+                        let c = b.emit(memref::CopyOp { source: *orig, target: *arg, source_ty: b[*orig].ty.clone(), target_ty: b[*arg].ty.clone(), ..Default::default() });
                         b.insert_before(c, r);
                     }
                 }
             }
-            let n = { let o_: &[ValueId] = &keep; b.emit(func::Return::new(o_[0..].to_vec(), b.types(&o_[0..]))) };
+            let n = { let o_: &[ValueId] = &keep; b.emit(func::Return { operands: o_[0..].to_vec(), types: b.types(&o_[0..]), ..Default::default() }) };
             b.insert_before(n, r);
             b.erase(r);
             first.get_or_insert(sizes);
@@ -200,11 +200,11 @@ impl BufferResultsToOutParams {
                     d = d.iter().flat_map(|v| b[call].operands().iter().zip(&cargs).filter(|(_, a)| *a == v).map(|(o, _)| *o).collect::<Vec<_>>()).collect();
                 }
                 let at = Memref::without_layout(&s);
-                let a = b.emit(memref::AllocOp::new(d, Vec::new(), None, Type::Index, Type::Index, at));
+                let a = b.emit(memref::AllocOp { dynamic_sizes: d, dynamic_sizes_ty: Type::Index, symbol_operands_ty: Type::Index, memref: at, ..Default::default() });
                 b.insert_before(a, call);
                 let mut p = b[a].results[0];
                 if !s.identity_layout() {
-                    let c = b.emit(memref::CastOp::new(p, b[p].ty.clone(), b[m].ty.clone()));
+                    let c = b.emit(memref::CastOp { source: p, source_ty: b[p].ty.clone(), dest: b[m].ty.clone(), ..Default::default() });
                     b.insert_before(c, call);
                     p = b[c].results[0];
                 }
@@ -215,7 +215,7 @@ impl BufferResultsToOutParams {
             ops.extend(params);
             let callee_attr = b[call].get("callee").expect("callee");
             let types: Vec<Type> = keep.iter().map(|v| b[*v].ty.clone()).collect();
-            let n = { let arg_types = b.types(&ops); b.emit(func::Call::new(callee_attr, ops.to_vec(), None, None, false, arg_types, types)) };
+            let n = { let arg_types = b.types(&ops); b.emit(func::Call { callee: callee_attr, operands: ops.to_vec(), arg_types, results: types, ..Default::default() }) };
             b.insert_before(n, call);
             for (o, r) in keep.iter().zip(b[n].results.clone()) {
                 b.replace_all_uses(*o, r);

@@ -24,7 +24,7 @@ impl Rewrite<'_, '_, '_> {
         let c = match table.iter().find(|k| k.0 == dialect && k.1 == attr && k.2 == ty) {
             Some(k) => k.3,
             None => {
-                let Some(data) = body.materialize(&dialect, &attr, &ty) else { return false };
+                let Some(data) = body.ctx.interfaces.of(&dialect).and_then(|d| d.materialize(&attr, &ty)) else { return false };
                 let made = Cv::dialect(&mlirformat::Str::from(alloc::string::String::from(data.name())));
                 let existing = (made != dialect).then(|| table.iter().find(|k| k.0 == made && k.1 == attr && k.2 == ty).map(|k| k.3)).flatten();
                 let r = match existing {

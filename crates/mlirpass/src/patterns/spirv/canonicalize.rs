@@ -6,6 +6,84 @@ use mlirformat::{ApInt, Attribute, Const, Scalar, Type};
 use crate::{Body, Fold, Folded, OpId, Rewriter, ValueId};
 use mlirformat::spirv;
 
+/// The spirv ops with a folder
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SpirvFold {
+    Constant,
+    IAdd,
+    IMul,
+    ISub,
+    SDiv,
+    UDiv,
+    SMod,
+    SRem,
+    UMod,
+    SNegate,
+    Not,
+    LogicalNot,
+    LogicalAnd,
+    LogicalOr,
+    LogicalNotEqual,
+    INotEqual,
+    LogicalEqual,
+    IEqual,
+    SGreaterThan,
+    SGreaterThanEqual,
+    SLessThan,
+    SLessThanEqual,
+    UGreaterThan,
+    UGreaterThanEqual,
+    ULessThan,
+    ULessThanEqual,
+    Select,
+    ShiftLeftLogical,
+    ShiftRightArithmetic,
+    ShiftRightLogical,
+    BitwiseAnd,
+    BitwiseOr,
+    BitwiseXor,
+    Bitcast,
+    CompositeExtract,
+}
+
+crate::patterns::canonicalize::op_folds!(implement_folds, Folder::fold_op;
+    spirv::ConstantOp => SpirvFold::Constant,
+    spirv::IAddOp => SpirvFold::IAdd,
+    spirv::IMulOp => SpirvFold::IMul,
+    spirv::ISubOp => SpirvFold::ISub,
+    spirv::SDivOp => SpirvFold::SDiv,
+    spirv::UDivOp => SpirvFold::UDiv,
+    spirv::SModOp => SpirvFold::SMod,
+    spirv::SRemOp => SpirvFold::SRem,
+    spirv::UModOp => SpirvFold::UMod,
+    spirv::SNegateOp => SpirvFold::SNegate,
+    spirv::NotOp => SpirvFold::Not,
+    spirv::LogicalNotOp => SpirvFold::LogicalNot,
+    spirv::LogicalAndOp => SpirvFold::LogicalAnd,
+    spirv::LogicalOrOp => SpirvFold::LogicalOr,
+    spirv::LogicalNotEqualOp => SpirvFold::LogicalNotEqual,
+    spirv::INotEqualOp => SpirvFold::INotEqual,
+    spirv::LogicalEqualOp => SpirvFold::LogicalEqual,
+    spirv::IEqualOp => SpirvFold::IEqual,
+    spirv::SGreaterThanOp => SpirvFold::SGreaterThan,
+    spirv::SGreaterThanEqualOp => SpirvFold::SGreaterThanEqual,
+    spirv::SLessThanOp => SpirvFold::SLessThan,
+    spirv::SLessThanEqualOp => SpirvFold::SLessThanEqual,
+    spirv::UGreaterThanOp => SpirvFold::UGreaterThan,
+    spirv::UGreaterThanEqualOp => SpirvFold::UGreaterThanEqual,
+    spirv::ULessThanOp => SpirvFold::ULessThan,
+    spirv::ULessThanEqualOp => SpirvFold::ULessThanEqual,
+    spirv::SelectOp => SpirvFold::Select,
+    spirv::ShiftLeftLogicalOp => SpirvFold::ShiftLeftLogical,
+    spirv::ShiftRightArithmeticOp => SpirvFold::ShiftRightArithmetic,
+    spirv::ShiftRightLogicalOp => SpirvFold::ShiftRightLogical,
+    spirv::BitwiseAndOp => SpirvFold::BitwiseAnd,
+    spirv::BitwiseOrOp => SpirvFold::BitwiseOr,
+    spirv::BitwiseXorOp => SpirvFold::BitwiseXor,
+    spirv::BitcastOp => SpirvFold::Bitcast,
+    spirv::CompositeExtractOp => SpirvFold::CompositeExtract,
+);
+
 pub struct Folder<'x, 'a> {
     pub b: &'x mut Body<'a>,
     pub op: OpId,
@@ -117,25 +195,29 @@ impl<'x, 'a> Folder<'x, 'a> {
         self.binary(false, |a, b| (b.bits() < u128::from(a.width)).then(|| f(a, b.bits() as u32)))
     }
 
-    pub fn fold(&mut self) -> Fold<'a> {
+    fn fold_op(b: &mut Body<'a>, op: OpId, c: &[Option<Attribute<'a>>], kind: SpirvFold) -> Fold<'a> {
+        Folder { b, op, c }.fold(kind)
+    }
+
+    fn fold(&mut self, kind: SpirvFold) -> Fold<'a> {
         let one = |i: Option<ApInt>| i.is_some_and(|x| x.bits() == 1 || (x.width == 1 && x.bits() == 1));
         let zero = |i: Option<ApInt>| i.is_some_and(ApInt::is_zero);
         let w = |a: &ApInt| a.width;
-        match self.b[self.op].name().strip_prefix("spirv.").unwrap_or("") {
-            "Constant" => self.b[self.op].get("value").map_or(Fold::Failed, Self::attr),
-            "IAdd" if zero(self.int(1)) => self.value(0),
-            "IAdd" => self.binary(false, |a, b| Some(ApInt::new(w(&a), a.signed().wrapping_add(b.signed())))),
-            "IMul" if zero(self.int(1)) => self.value(1),
-            "IMul" if one(self.int(1)) => self.value(0),
-            "IMul" => self.binary(false, |a, b| Some(ApInt::from_bits(w(&a), a.bits().wrapping_mul(b.bits())))),
-            "ISub" if self.v(0) == self.v(1) => self.zero(),
-            "ISub" => self.binary(false, |a, b| Some(ApInt::new(w(&a), a.signed().wrapping_sub(b.signed())))),
-            "SDiv" | "UDiv" if one(self.int(1)) => self.value(0),
-            "SDiv" => self.binary(false, |a, b| (!b.is_zero() && !(a == ApInt::signed_min(w(&a)) && b.signed() == -1)).then(|| ApInt::new(w(&a), a.signed() / b.signed()))),
-            "UDiv" => self.binary(false, |a, b| (!b.is_zero()).then(|| ApInt::from_bits(w(&a), a.bits() / b.bits()))),
-            "SMod" | "SRem" | "UMod" if one(self.int(1)) => self.zero(),
-            "SRem" => self.binary(false, |a, b| (!b.is_zero() && !(a == ApInt::signed_min(w(&a)) && b.signed() == -1)).then(|| ApInt::new(w(&a), a.signed() % b.signed()))),
-            "SMod" => self.binary(false, |a, b| {
+        match kind {
+            SpirvFold::Constant => self.b[self.op].get("value").map_or(Fold::Failed, Self::attr),
+            SpirvFold::IAdd if zero(self.int(1)) => self.value(0),
+            SpirvFold::IAdd => self.binary(false, |a, b| Some(ApInt::new(w(&a), a.signed().wrapping_add(b.signed())))),
+            SpirvFold::IMul if zero(self.int(1)) => self.value(1),
+            SpirvFold::IMul if one(self.int(1)) => self.value(0),
+            SpirvFold::IMul => self.binary(false, |a, b| Some(ApInt::from_bits(w(&a), a.bits().wrapping_mul(b.bits())))),
+            SpirvFold::ISub if self.v(0) == self.v(1) => self.zero(),
+            SpirvFold::ISub => self.binary(false, |a, b| Some(ApInt::new(w(&a), a.signed().wrapping_sub(b.signed())))),
+            SpirvFold::SDiv | SpirvFold::UDiv if one(self.int(1)) => self.value(0),
+            SpirvFold::SDiv => self.binary(false, |a, b| (!b.is_zero() && !(a == ApInt::signed_min(w(&a)) && b.signed() == -1)).then(|| ApInt::new(w(&a), a.signed() / b.signed()))),
+            SpirvFold::UDiv => self.binary(false, |a, b| (!b.is_zero()).then(|| ApInt::from_bits(w(&a), a.bits() / b.bits()))),
+            SpirvFold::SMod | SpirvFold::SRem | SpirvFold::UMod if one(self.int(1)) => self.zero(),
+            SpirvFold::SRem => self.binary(false, |a, b| (!b.is_zero() && !(a == ApInt::signed_min(w(&a)) && b.signed() == -1)).then(|| ApInt::new(w(&a), a.signed() % b.signed()))),
+            SpirvFold::SMod => self.binary(false, |a, b| {
                 if b.is_zero() || (a == ApInt::signed_min(w(&a)) && b.signed() == -1) {
                     return None;
                 }
@@ -152,45 +234,45 @@ impl<'x, 'a> Folder<'x, 'a> {
                 };
                 Some(ApInt::new(w(&a), r))
             }),
-            "UMod" => self.binary(false, |a, b| (!b.is_zero()).then(|| ApInt::from_bits(w(&a), a.bits() % b.bits()))),
-            "SNegate" | "Not" | "LogicalNot" if self.b.def_op(self.v(0)).is_some_and(|d| self.b[d].name() == self.b[self.op].name()) => {
+            SpirvFold::UMod => self.binary(false, |a, b| (!b.is_zero()).then(|| ApInt::from_bits(w(&a), a.bits() % b.bits()))),
+            SpirvFold::SNegate | SpirvFold::Not | SpirvFold::LogicalNot if self.involution_of(kind) => {
                 let d = self.b.def_op(self.v(0)).expect("defined");
                 Fold::Results(alloc::vec![Folded::Value(self.b[d].operands()[0])])
             }
-            "SNegate" => self.unary(|a| ApInt::new(a.width, a.signed().wrapping_neg())),
-            "Not" => self.unary(|a| ApInt::from_bits(a.width, !a.bits())),
-            "LogicalNot" => self.unary(|a| ApInt::new(1, i128::from(a.is_zero()))),
-            "LogicalAnd" => match self.int(1) {
+            SpirvFold::SNegate => self.unary(|a| ApInt::new(a.width, a.signed().wrapping_neg())),
+            SpirvFold::Not => self.unary(|a| ApInt::from_bits(a.width, !a.bits())),
+            SpirvFold::LogicalNot => self.unary(|a| ApInt::new(1, i128::from(a.is_zero()))),
+            SpirvFold::LogicalAnd => match self.int(1) {
                 Some(b) if !b.is_zero() => self.value(0),
                 Some(_) => self.c[1].clone().map_or(Fold::Failed, Self::attr),
                 None => Fold::Failed,
             },
-            "LogicalOr" => match self.int(1) {
+            SpirvFold::LogicalOr => match self.int(1) {
                 Some(b) if !b.is_zero() => self.c[1].clone().map_or(Fold::Failed, Self::attr),
                 Some(_) => self.value(0),
                 None => Fold::Failed,
             },
-            "LogicalNotEqual" if self.int(1).is_some_and(ApInt::is_zero) => self.value(0),
-            "LogicalNotEqual" | "INotEqual" => self.cmp(false, |a, b| a != b),
-            "LogicalEqual" | "IEqual" => self.cmp(true, |a, b| a == b),
-            "SGreaterThan" => self.cmp(false, |a, b| a.signed() > b.signed()),
-            "SGreaterThanEqual" => self.cmp(true, |a, b| a.signed() >= b.signed()),
-            "SLessThan" => self.cmp(false, |a, b| a.signed() < b.signed()),
-            "SLessThanEqual" => self.cmp(true, |a, b| a.signed() <= b.signed()),
-            "UGreaterThan" => self.cmp(false, |a, b| a.bits() > b.bits()),
-            "UGreaterThanEqual" => self.cmp(true, |a, b| a.bits() >= b.bits()),
-            "ULessThan" => self.cmp(false, |a, b| a.bits() < b.bits()),
-            "ULessThanEqual" => self.cmp(true, |a, b| a.bits() <= b.bits()),
-            "Select" if self.v(1) == self.v(2) => self.value(1),
-            "Select" => match self.int(0) {
+            SpirvFold::LogicalNotEqual if self.int(1).is_some_and(ApInt::is_zero) => self.value(0),
+            SpirvFold::LogicalNotEqual | SpirvFold::INotEqual => self.cmp(false, |a, b| a != b),
+            SpirvFold::LogicalEqual | SpirvFold::IEqual => self.cmp(true, |a, b| a == b),
+            SpirvFold::SGreaterThan => self.cmp(false, |a, b| a.signed() > b.signed()),
+            SpirvFold::SGreaterThanEqual => self.cmp(true, |a, b| a.signed() >= b.signed()),
+            SpirvFold::SLessThan => self.cmp(false, |a, b| a.signed() < b.signed()),
+            SpirvFold::SLessThanEqual => self.cmp(true, |a, b| a.signed() <= b.signed()),
+            SpirvFold::UGreaterThan => self.cmp(false, |a, b| a.bits() > b.bits()),
+            SpirvFold::UGreaterThanEqual => self.cmp(true, |a, b| a.bits() >= b.bits()),
+            SpirvFold::ULessThan => self.cmp(false, |a, b| a.bits() < b.bits()),
+            SpirvFold::ULessThanEqual => self.cmp(true, |a, b| a.bits() <= b.bits()),
+            SpirvFold::Select if self.v(1) == self.v(2) => self.value(1),
+            SpirvFold::Select => match self.int(0) {
                 Some(c) => self.value(if c.is_zero() { 2 } else { 1 }),
                 None => self.select_elements(),
             },
-            "ShiftLeftLogical" => self.shift(|a, s| ApInt::from_bits(a.width, a.bits() << s)),
-            "ShiftRightArithmetic" => self.shift(|a, s| ApInt::new(a.width, a.signed() >> s)),
-            "ShiftRightLogical" => self.shift(|a, s| ApInt::from_bits(a.width, a.bits() >> s)),
-            "BitwiseAnd" | "BitwiseOr" if self.v(0) == self.v(1) => self.value(0),
-            "BitwiseAnd" => match self.int(1) {
+            SpirvFold::ShiftLeftLogical => self.shift(|a, s| ApInt::from_bits(a.width, a.bits() << s)),
+            SpirvFold::ShiftRightArithmetic => self.shift(|a, s| ApInt::new(a.width, a.signed() >> s)),
+            SpirvFold::ShiftRightLogical => self.shift(|a, s| ApInt::from_bits(a.width, a.bits() >> s)),
+            SpirvFold::BitwiseAnd | SpirvFold::BitwiseOr if self.v(0) == self.v(1) => self.value(0),
+            SpirvFold::BitwiseAnd => match self.int(1) {
                 Some(m) if m.is_zero() => self.value(1),
                 Some(m) if m.bits() == ApInt::all_ones(m.width).bits() => self.value(0),
                 Some(m) if self.b.def_op(self.v(0)).is_some_and(|d| self.b[d].is::<spirv::UConvertOp>() && {
@@ -199,23 +281,33 @@ impl<'x, 'a> Folder<'x, 'a> {
                 }) => self.value(0),
                 _ => self.binary(false, |a, b| Some(ApInt::from_bits(a.width, a.bits() & b.bits()))),
             },
-            "BitwiseOr" => match self.int(1) {
+            SpirvFold::BitwiseOr => match self.int(1) {
                 Some(m) if m.is_zero() => self.value(0),
                 Some(m) if m.bits() == ApInt::all_ones(m.width).bits() => self.value(1),
                 _ => self.binary(false, |a, b| Some(ApInt::from_bits(a.width, a.bits() | b.bits()))),
             },
-            "BitwiseXor" if zero(self.int(1)) => self.value(0),
-            "BitwiseXor" if self.v(0) == self.v(1) => self.zero(),
-            "BitwiseXor" => self.binary(false, |a, b| Some(ApInt::from_bits(a.width, a.bits() ^ b.bits()))),
-            "Bitcast" if self.b[self.v(0)].ty == self.ty() => self.value(0),
-            "Bitcast" => self.bitcast_chain(),
-            "CompositeExtract" => self.composite_extract(),
-            _ => Fold::Failed,
+            SpirvFold::BitwiseXor if zero(self.int(1)) => self.value(0),
+            SpirvFold::BitwiseXor if self.v(0) == self.v(1) => self.zero(),
+            SpirvFold::BitwiseXor => self.binary(false, |a, b| Some(ApInt::from_bits(a.width, a.bits() ^ b.bits()))),
+            SpirvFold::Bitcast if self.b[self.v(0)].ty == self.ty() => self.value(0),
+            SpirvFold::Bitcast => self.bitcast_chain(),
+            SpirvFold::CompositeExtract => self.composite_extract(),
         }
     }
 }
 
 impl<'a> Folder<'_, 'a> {
+    /// Whether operand 0 is defined by an op of `kind` (an involution: negate or not)
+    fn involution_of(&self, kind: SpirvFold) -> bool {
+        let v = self.v(0);
+        match kind {
+            SpirvFold::SNegate => self.b.def_of::<spirv::SNegateOp>(v).is_some(),
+            SpirvFold::Not => self.b.def_of::<spirv::NotOp>(v).is_some(),
+            SpirvFold::LogicalNot => self.b.def_of::<spirv::LogicalNotOp>(v).is_some(),
+            _ => false,
+        }
+    }
+
     fn select_elements(&self) -> Fold<'a> {
         let (Some(c), Some(t), Some(f)) = (self.cst(0), self.cst(1), self.cst(2)) else { return Fold::Failed };
         if !(c.elements && t.elements && f.elements) {
@@ -312,7 +404,7 @@ fn fold_binary<'a>(a: &Const<'a>, b: &Const<'a>, ty: &Type<'a>, f: impl Fn(ApInt
 
 fn construct<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, parts: &[ValueId]) {
     let ty = rw.body[rw.body[op].results[0]].ty.clone();
-    { let o_: &[ValueId] = parts; rw.replace_by(op, spirv::CompositeConstructOp::new(o_[0..].to_vec(), rw.body.types(&o_[0..]), ty)) };
+    { let o_: &[ValueId] = parts; rw.replace_by(op, spirv::CompositeConstructOp { constituents: o_[0..].to_vec(), constituents_ty: rw.body.types(&o_[0..]), result: ty, ..Default::default() }) };
 }
 
 fn constant_pair<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, first: Attribute<'a>, second: Attribute<'a>) {
@@ -385,10 +477,10 @@ impl Eq {
     fn op<'a>(self, l: ValueId, r: ValueId, lt: Type<'a>, ty: Type<'a>) -> alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a> {
         use alloc::boxed::Box;
         match self {
-            Eq::IEqual => Box::new(spirv::IEqualOp::new(l, r, lt, ty)),
-            Eq::INotEqual => Box::new(spirv::INotEqualOp::new(l, r, lt, ty)),
-            Eq::LogicalEqual => Box::new(spirv::LogicalEqualOp::new(l, r, lt, ty)),
-            Eq::LogicalNotEqual => Box::new(spirv::LogicalNotEqualOp::new(l, r, lt, ty)),
+            Eq::IEqual => Box::new(spirv::IEqualOp { operand1: l, operand2: r, operand1_ty: lt, result: ty, ..Default::default() }),
+            Eq::INotEqual => Box::new(spirv::INotEqualOp { operand1: l, operand2: r, operand1_ty: lt, result: ty, ..Default::default() }),
+            Eq::LogicalEqual => Box::new(spirv::LogicalEqualOp { operand1: l, operand2: r, operand1_ty: lt, result: ty, ..Default::default() }),
+            Eq::LogicalNotEqual => Box::new(spirv::LogicalNotEqualOp { operand1: l, operand2: r, operand1_ty: lt, result: ty, ..Default::default() }),
         }
     }
 }
@@ -442,11 +534,10 @@ fn clamp(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
     });
     let Some((clamp, [x, y, z])) = found else { return false };
     let ty = rw.body[rw.body[op].results[0]].ty.clone();
-    let (xt, yt, zt) = (rw.body[x].ty.clone(), rw.body[y].ty.clone(), rw.body[z].ty.clone());
     match clamp {
-        Clamp::F => rw.replace_by(op, spirv::GLFClampOp::new(x, y, z, xt, yt, zt, ty)),
-        Clamp::S => rw.replace_by(op, spirv::GLSClampOp::new(x, y, z, xt, yt, zt, ty)),
-        Clamp::U => rw.replace_by(op, spirv::GLUClampOp::new(x, y, z, xt, yt, zt, ty)),
+        Clamp::F => rw.replace_by(op, spirv::GLFClampOp { x, y, z, result: ty, ..Default::default() }),
+        Clamp::S => rw.replace_by(op, spirv::GLSClampOp { x, y, z, result: ty, ..Default::default() }),
+        Clamp::U => rw.replace_by(op, spirv::GLUClampOp { x, y, z, result: ty, ..Default::default() }),
     };
     true
 }
@@ -461,7 +552,7 @@ impl SpirvCanon {
         let mut ops = rw.body[parent].operands();
         ops.extend_from_slice(&rw.body[op].operands()[1..]);
         let ty = rw.body[rw.body[op].results[0]].ty.clone();
-        { let o_: &[ValueId] = &ops; rw.replace_by(op, spirv::AccessChainOp::new(o_[0], o_[1..].to_vec(), rw.body[o_[0]].ty.clone(), rw.body.types(&o_[1..]), ty)) };
+        { let o_: &[ValueId] = &ops; rw.replace_by(op, spirv::AccessChainOp { base_ptr: o_[0], indices: o_[1..].to_vec(), base_ptr_ty: rw.body[o_[0]].ty.clone(), indices_ty: rw.body.types(&o_[1..]), component_ptr: ty, ..Default::default() }) };
         true
     }
 
@@ -514,7 +605,7 @@ impl SpirvCanon {
         }
         let ops = [b[prev].operands()[0], b[op].operands()[1]];
         let ty = b[b[op].results[0]].ty.clone();
-        rw.replace_by(op, spirv::UModOp::new(ops[0], ops[1], ty));
+        rw.replace_by(op, spirv::UModOp { operand1: ops[0], operand2: ops[1], result: ty, ..Default::default() });
         true
     }
 
@@ -571,7 +662,7 @@ impl SpirvCanon {
         let Some(store) = b[ts].typed::<spirv::StoreOp>().cloned() else { return false };
         let cond = b[br].operands()[0];
         rw.set_before(op);
-        let sel = rw.emit(spirv::SelectOp::new(cond, tv, fv, rw.body[cond].ty.clone(), ty.clone()));
+        let sel = rw.emit(spirv::SelectOp { condition: cond, true_value: tv, false_value: fv, condition_ty: rw.body[cond].ty.clone(), result: ty.clone(), ..Default::default() });
         let sel = rw.body[sel].results[0];
         rw.emit(spirv::StoreOp { value: sel, value_ty: ty, ..store });
         rw.erase_op(op);
@@ -600,7 +691,7 @@ impl SpirvCanon {
 
     pub fn materialize<'a>(value: &Attribute<'a>, ty: &Type<'a>) -> Option<alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>> {
         if value.is_poison() {
-            return Some(alloc::boxed::Box::new(mlirformat::ub::PoisonOp::new(Some(value.clone()), ty.clone())));
+            return Some(alloc::boxed::Box::new(mlirformat::ub::PoisonOp { value: Some(value.clone()), result: ty.clone(), ..Default::default() }));
         }
         Some(alloc::boxed::Box::new(spirv::ConstantOp::new(value.clone(), ty.clone())))
     }

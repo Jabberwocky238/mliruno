@@ -306,7 +306,7 @@ impl<'a> Body<'a> {
             return;
         }
         let ty = self[v].ty.clone();
-        let p = self.emit(mlirformat::ub::PoisonOp::new(None, ty));
+        let p = self.emit(mlirformat::ub::PoisonOp { result: ty, ..Default::default() });
         let r = self[p].results[0];
         self.replace_all_uses(v, r);
     }
@@ -512,7 +512,7 @@ impl Cleanup {
         let loc = body.value_loc(v);
         let poison = Attribute::Extended { ext: alloc::boxed::Box::new(mlirformat::Extended { name: "ub.poison".into(), body: None, params: Vec::new() }), ty: None };
         let block = body[at].parent.expect("placed");
-        let p = body.create_op_for(block, alloc::boxed::Box::new(mlirformat::ub::PoisonOp::new(Some(poison), ty)));
+        let p = body.create_op_for(block, alloc::boxed::Box::new(mlirformat::ub::PoisonOp { value: Some(poison), result: ty, ..Default::default() }));
         body[p].set_loc(loc);
         body.insert_before(p, at);
         made.push(p);
@@ -532,14 +532,14 @@ impl Run for RemoveDeadValues {
         let cl = Rdv::cleanup_in(body, op, &alive, exec);
         cl.apply_in(body, op, exec);
         if self.canonicalize {
-            let mut names = alloc::collections::BTreeSet::new();
+            let mut keys = alloc::collections::BTreeSet::new();
             body.walk_post(op, &mut |o| {
                 if body.is_region_branch(o) {
-                    names.insert(alloc::string::String::from(body[o].name()));
+                    keys.insert(body[o].op.type_key());
                 }
             });
             let mut patterns = crate::canonicalization_patterns();
-            patterns.retain(|p| p.root().is_some_and(|r| names.contains(r)));
+            patterns.retain(|p| p.root().is_some_and(|r| keys.contains(&r)));
             let branches = |b: &Body<'a>, top: OpId, ops: &mut Vec<OpId>| {
                 b.walk_post(top, &mut |o| {
                     if b.is_region_branch(o) {

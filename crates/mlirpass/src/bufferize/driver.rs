@@ -14,7 +14,6 @@ pub(crate) fn buffer_type_in<'a>(o: &BufferizationOptions, b: &Body<'a>, v: Valu
     let r = match o.bufferizable(b, owner) {
         Some(i) => i.buffer_type(o, b, v, stack),
         None => match &b[v].ty {
-            t if BufferizationOptions::tensor_like(t).is_some() => Ok(BufferizationOptions::tensor_like(t).expect("tensor-like")),
             Type::Shaped(t) => match o.default_memory_space(t) {
                 Some(space) => Ok(o.memref_type(t, None, space)),
                 None => Err(Error(format!("'{}' op could not infer memory space", b[owner].name()))),
@@ -42,7 +41,7 @@ pub fn buffer_of(rw: &mut Rewriter<'_, '_>, o: &BufferizationOptions, v: ValueId
         Def::Result(d, _) => rw.set_after(d),
     }
     let ty = buffer_type(o, rw.body, v)?;
-    let t = rw.emit(bufferization::ToBufferOp::new(v, false, rw.body[v].ty.clone(), ty));
+    let t = rw.emit(bufferization::ToBufferOp { tensor: v, tensor_ty: rw.body[v].ty.clone(), buffer: ty, ..Default::default() });
     rw.ip = saved;
     Ok(rw.body[t].results[0])
 }
@@ -55,7 +54,7 @@ pub fn replace_with_buffers(rw: &mut Rewriter<'_, '_>, op: OpId, values: &[Value
         if is_tensor(&rw.body[*r].ty) {
             rw.set_after(op);
             let ty = rw.body[*r].ty.clone();
-            let t = rw.emit(bufferization::ToTensorOp::new(*v, false, false, rw.body[*v].ty.clone(), ty));
+            let t = rw.emit(bufferization::ToTensorOp { buffer: *v, buffer_ty: rw.body[*v].ty.clone(), result: ty, ..Default::default() });
             with.push(rw.body[t].results[0]);
         } else {
             with.push(*v);
@@ -80,7 +79,7 @@ pub fn bufferize_block_signature(rw: &mut Rewriter<'_, '_>, o: &BufferizationOpt
         let tensor = core::mem::replace(&mut rw.body[*a].ty, ty.clone());
         rw.set_start(block);
         if !uses.is_empty() {
-            let t = rw.emit(bufferization::ToTensorOp::new(*a, false, false, rw.body[*a].ty.clone(), tensor));
+            let t = rw.emit(bufferization::ToTensorOp { buffer: *a, buffer_ty: rw.body[*a].ty.clone(), result: tensor, ..Default::default() });
             let tv = rw.body[t].results[0];
             for (user, k) in uses {
                 rw.body.set_operand(user, k, tv);
@@ -100,10 +99,11 @@ pub fn bufferize_block_signature(rw: &mut Rewriter<'_, '_>, o: &BufferizationOpt
                 Def::Arg(blk, _) => rw.set_start(blk),
                 Def::Result(d, _) => rw.set_after(d),
             }
-            let mut m = rw.emit(bufferization::ToBufferOp::new(v, false, rw.body[v].ty.clone(), bty.clone()));
+            let mut m = rw.emit(bufferization::ToBufferOp { tensor: v, tensor_ty: rw.body[v].ty.clone(), buffer: bty.clone(), ..Default::default() });
             if bty != *ty {
                 let mv = rw.body[m].results[0];
-                m = rw.emit(memref::CastOp::new(mv, rw.body[mv].ty.clone(), ty.clone()));
+                let c = o.cast(rw, ty.clone(), mv);
+                m = rw.body.def_op(c).expect("a cast op");
             }
             let nv = rw.body[m].results[0];
             rw.body.set_operand(br, k, nv);
@@ -130,27 +130,26 @@ pub fn cast_or_realloc<'a>(rw: &mut Rewriter<'_, 'a>, o: &BufferizationOptions, 
         }
     };
     if crate::memref_cast_compatible(&rw.body[value].ty, &dest) && guaranteed {
-        let c = rw.emit(memref::CastOp::new(value, rw.body[value].ty.clone(), dest));
-        return Some(rw.body[c].results[0]);
+        return Some(o.cast(rw, dest, value));
     }
     let shape = dest.dims().unwrap_or_default();
     let mut dynamic = Vec::new();
     for (i, s) in shape.iter().enumerate() {
         if *s == mlirformat::Dim::DYNAMIC {
             let k = rw.value_of(mlirformat::interfaces::types::Ofr::C(i as i64));
-            let dim = rw.emit(memref::DimOp::new(value, k, rw.body[value].ty.clone(), Type::Index, Type::Index));
+            let dim = rw.emit(memref::DimOp { source: value, index: k, source_ty: rw.body[value].ty.clone(), index_ty: Type::Index, result: Type::Index, ..Default::default() });
             dynamic.push(rw.body[dim].results[0]);
         }
     }
     let copy = o.create_alloc(rw, &dest, &dynamic);
-    rw.emit(memref::CopyOp::new(value, copy, rw.body[value].ty.clone(), rw.body[copy].ty.clone()));
+    rw.emit(memref::CopyOp { source: value, target: copy, source_ty: rw.body[value].ty.clone(), target_ty: rw.body[copy].ty.clone(), ..Default::default() });
     Some(copy)
 }
 
 impl BufferizationOptions {
     pub fn create_alloc<'a>(&self, rw: &mut Rewriter<'_, 'a>, ty: &Type<'a>, dynamic: &[ValueId]) -> ValueId {
         let alignment = (self.buffer_alignment != 0).then(|| mlirformat::Attribute::i64(self.buffer_alignment as i64));
-        rw.put(memref::AllocOp::new(dynamic.to_vec(), Vec::new(), alignment, Type::Index, Type::Index, ty.clone()))
+        rw.put(memref::AllocOp { dynamic_sizes: dynamic.to_vec(), alignment, dynamic_sizes_ty: Type::Index, symbol_operands_ty: Type::Index, memref: ty.clone(), ..Default::default() })
     }
 }
 
@@ -175,7 +174,8 @@ pub(crate) fn fold_to_buffer_to_tensor(rw: &mut Rewriter<'_, '_>, o: &Bufferizat
         return false;
     }
     rw.set_before(op);
-    rw.replace_by(op, memref::CastOp::new(src, rw.body[src].ty.clone(), dest));
+    let c = o.cast(rw, dest, src);
+    rw.replace_op(op, &[c]);
     true
 }
 
@@ -194,15 +194,11 @@ impl<'a> Listener<'a> for Tracker<'_> {
 
     fn inserted(&mut self, b: &Body<'a>, op: OpId) {
         self.erased.retain(|o| *o != op);
-        match &*b[op].name() {
-            "bufferization.to_buffer" => self.to_buffers.push(op),
-            "bufferization.to_tensor" => {}
-            _ => {
+        if b[op].is::<bufferization::ToBufferOp>() { self.to_buffers.push(op) } else if b[op].is::<bufferization::ToTensorOp>() {} else {
                 if b.default_tensor_semantics(op) && self.options.allowed(b, op) {
                     self.worklist.push(op);
                 }
             }
-        }
     }
 
     fn moved(&mut self, _: &Body<'a>, _: OpId) {}
