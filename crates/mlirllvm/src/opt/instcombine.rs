@@ -1097,7 +1097,7 @@ impl<'f> Combiner<'f> {
                 {
                     return self.replace(i, x);
                 }
-                Act::Nothing
+                self.and_bool(i).unwrap_or(Act::Nothing)
             }
             BinOp::Or => {
                 if !flags.int.disjoint {
@@ -1843,6 +1843,15 @@ mod tests {
             "instcombine",
             include_str!("../../tests/opt/instcombine/libcall.ll"),
             include_str!("../../tests/opt/instcombine/libcall.expected.ll"),
+        );
+    }
+
+    #[test]
+    fn bool_masks() {
+        check(
+            "instcombine",
+            include_str!("../../tests/opt/instcombine/boolmask.ll"),
+            include_str!("../../tests/opt/instcombine/boolmask.expected.ll"),
         );
     }
 

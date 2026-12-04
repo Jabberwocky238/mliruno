@@ -1,6 +1,7 @@
 //! `select` in `instcombine` (LLVM's `visitSelectInst`), the part of it there is: a `select` of
 //! an integer compare's operands made a min / max intrinsic (`canonicalizeSPF` with
-//! `matchSelectPattern`'s plain flavors).
+//! `matchSelectPattern`'s plain flavors). Also the `and` of a bool extended made a `select`
+//! (`visitAnd`).
 //!
 //! Not (yet): clamps, min / max of `not`s or of signed compares against constants, `abs`,
 //! floating-point min / max, and the other `select` folds.
@@ -11,8 +12,11 @@ use alloc::string::String;
 use alloc::vec;
 
 use super::super::fold;
-use super::{Act, Combiner};
-use crate::ir::{Call, ConstKind, Constant, FunctionType, IPred, Inst, InstId, Op, Type, Value};
+use super::{Act, Combiner, int_of, ones};
+use crate::ir::{
+    BinOp, Call, CastOp, ConstKind, Constant, Flags, FunctionType, IPred, Inst, InstId, Op, Type,
+    Value,
+};
 
 /// A min / max flavor (LLVM's `SelectPatternFlavor`), as its intrinsic's name.
 fn flavor(pred: IPred) -> Option<&'static str> {
@@ -39,6 +43,63 @@ fn suffix(t: &Type) -> Option<String> {
 }
 
 impl Combiner<'_> {
+    /// `visitAnd`'s `and` of a bool extended, either way round: `sext(A) & B` is
+    /// `A ? B : 0`, `~sext(A) & B` is `A ? 0 : B`, `zext(A) & B` (the `zext` of one use)
+    /// `A ? (B & 1) : 0`.
+    pub(super) fn and_bool(&mut self, i: InstId) -> Option<Act> {
+        let ty = self.f.inst(i).ty.clone();
+        let Type::Int(w) = ty else {
+            return None;
+        };
+        let zero = Value::Const(Constant::int(w, 0));
+        let ext = |s: &Self, v: &Value, op: CastOp| {
+            let d = v.as_inst()?;
+            match s.f.inst(d).op {
+                Op::Cast(o, _) if o == op && s.f.value_type(&s.arg(d, 0)) == Type::I1 => {
+                    Some((d, s.arg(d, 0)))
+                }
+                _ => None,
+            }
+        };
+        let select = |a: Value, t: Value, e: Value| {
+            Act::New(Box::new(Inst {
+                op: Op::Select(Default::default()),
+                ty: ty.clone(),
+                args: vec![a, t, e],
+                name: None,
+            }))
+        };
+        let (x, y) = (self.arg(i, 0), self.arg(i, 1));
+        for (v, b) in [(&x, &y), (&y, &x)] {
+            if let Some((_, a)) = ext(self, v, CastOp::SExt) {
+                return Some(select(a, b.clone(), zero));
+            }
+        }
+        for (v, b) in [(&x, &y), (&y, &x)] {
+            if let Some(n) = v.as_inst()
+                && let Op::Bin(BinOp::Xor, _) = self.f.inst(n).op
+                && int_of(&self.arg(n, 1)).is_some_and(|(nw, c)| c == ones(nw))
+                && let Some((_, a)) = ext(self, &self.arg(n, 0), CastOp::SExt)
+            {
+                return Some(select(a, zero, b.clone()));
+            }
+        }
+        for (v, b) in [(&x, &y), (&y, &x)] {
+            if let Some((d, a)) = ext(self, v, CastOp::ZExt)
+                && self.users[d.0 as usize].len() == 1
+            {
+                let masked = self.build(
+                    Op::Bin(BinOp::And, Flags::default()),
+                    Type::Int(w),
+                    vec![b.clone(), Value::Const(Constant::int(w, 1))],
+                    "",
+                );
+                return Some(select(a, masked, zero));
+            }
+        }
+        None
+    }
+
     /// LLVM's `visitSelectInst`.
     pub(super) fn select(&mut self, i: InstId) -> Act {
         if let Some(v) = super::simplify(&self.query(i), i) {
