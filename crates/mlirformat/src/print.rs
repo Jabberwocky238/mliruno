@@ -1089,7 +1089,7 @@ const ALIASED: &[(&str, &str, bool)] = &[("affine_map<", "map", false), ("affine
 /// written by it, the definitions first (by depth, types first, then by name, then as first met;
 /// the second `map` is `map1`)
 fn realias(text: &str, read: &[(String, String)], visits: Option<&str>) -> String {
-    let body = canonical_quant(&canonical_llvm(&canonical_affine(&expand(text, read, 0))));
+    let body = canonical_quant(&canonical_llvm(&canonical_affine(&one_line(&expand(text, read, 0)))));
     // where they are first met: in the order MLIR's alias walk visits them (the generic form), else
     // as written
     let scan = match visits {
@@ -1417,6 +1417,61 @@ fn expand(text: &str, read: &[(String, String)], level: usize) -> String {
 }
 
 /// `i` at a `"`: the index after the string
+/// `text` with each dialect attribute and type (`#d.x<..>`, `!d.x<..>`) written on one line, as
+/// MLIR prints it: a line break and its indent gone after an opening bracket or before a closing
+/// one, one space elsewhere
+fn one_line(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::new();
+    let (mut i, mut from) = (0, 0);
+    while i < bytes.len() {
+        if bytes[i] == b'"' {
+            i = string_end(bytes, i);
+            continue;
+        }
+        if matches!(bytes[i], b'#' | b'!')
+            && bytes.get(i + 1).is_some_and(u8::is_ascii_alphabetic)
+            && let Some(open) = text[i..].find(|c: char| !(c.is_ascii_alphanumeric() || "#!._$".contains(c))).map(|k| i + k)
+            && bytes[open] == b'<'
+            && let Some(end) = angle_end(bytes, open)
+        {
+            if !text[open..end].contains('\n') {
+                i = end;
+                continue;
+            }
+            out.push_str(&text[from..open]);
+            let b = &bytes[open..end];
+            let mut k = 0;
+            while k < b.len() {
+                if b[k] == b'"' {
+                    let e = string_end(b, k).min(b.len());
+                    out.push_str(&text[open + k..open + e]);
+                    k = e;
+                    continue;
+                }
+                if b[k].is_ascii_whitespace() {
+                    let e = k + b[k..].iter().take_while(|c| c.is_ascii_whitespace()).count();
+                    let after_open = out.ends_with(['<', '(', '[', '{']);
+                    let before_close = b.get(e).is_some_and(|c| b">)]},".contains(c));
+                    if !(after_open || before_close) {
+                        out.push(' ');
+                    }
+                    k = e;
+                    continue;
+                }
+                let n = text[open + k..].chars().next().map_or(1, char::len_utf8);
+                out.push_str(&text[open + k..open + k + n]);
+                k += n;
+            }
+            (i, from) = (end, end);
+            continue;
+        }
+        i += 1;
+    }
+    out.push_str(&text[from.min(text.len())..]);
+    out
+}
+
 /// `text` with the real numbers of its quant types (scales, calibrated bounds: doubles) as MLIR
 /// prints a double (`printFloatValue`: `2.0` → `2.000000e+00`, `0.998` kept where that does not read
 /// back the same), its per-axis lists without spaces (a sub-channel type's with)
