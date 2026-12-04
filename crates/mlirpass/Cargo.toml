@@ -10,27 +10,19 @@ keywords = ["mlir", "compiler", "ir", "pass", "lowering"]
 categories = ["compilers", "no-std"]
 # The mlir-opt fixtures stay in the repository.
 exclude = ["tests", "fuzz"]
+# The old tests are written for Body and wait under tests/ to be ported; only the ported ones build.
+autotests = false
 
 [dependencies]
-mlirpass-macros.workspace = true
-mlirformat = { version = "=0.13.0", default-features = false }
-# SPIR-V's op and enum tables (`EnumSpec`, `OpSpec`) and its binary writer, for the lowerings into spirv.
-mlirbytecode = { workspace = true, optional = true }
-serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
+# The IR (SSA<O>) and the op sets passes are generic over.
+mlircontext = { version = "=0.1.6", default-features = false }
 thiserror = { version = "2", default-features = false }
-# f64 trunc / ldexp / rint without std (all exact).
-libm = "0.2"
-# An op's operands, results, successors and regions, a block's arguments, a value's uses: a few
-# inline, no allocation each (`ir::Ids`).
-smallvec = { version = "1.15", default-features = false, features = ["union", "const_generics"] }
-# What runs tasks: a pipeline runs on any `moremath::Executor` (`ThreadMulti` by default), the kind
-# mlirformat's `parse_in` / `print_in` take too.
+# What runs tasks: a pipeline runs on any `moremath::Executor`.
 moremath = { version = "=0.2.3", default-features = false, features = ["alloc"] }
-
 
 [features]
 default = ["std", "all-dialects"]
-std = ["mlirbytecode?/std", "mlirformat/std", "moremath/std", "serde/std", "thiserror/std"]
+std = ["mlircontext/std", "moremath/std", "thiserror/std"]
 # One feature per dialect: its op interfaces, folds, canonicalization patterns, its own
 # transforms and its lowerings to other dialects (`dialect.scf`). A lowering into a backend
 # lives in mlirllvm / mlirtarget.
@@ -68,17 +60,14 @@ all-dialects = ["dialect.acc", "dialect.affine", "dialect.amdgpu", "dialect.arit
 "dialect.x86" = ["dialect.memref"]
 "dialect.xegpu" = ["dialect.xevm", "dialect.vector", "dialect.memref", "dialect.arith", "dialect.index", "dialect.scf", "dialect.gpu"]
 "dialect.xevm" = []
-# The conversions into a dialect outside MLIR's core (upstream `Conversion/*ToSPIRV`, `*ToEmitC`),
-# with what they share: SPIR-V's target environment and type converter, EmitC's type converter.
+# Kept, empty, only so the crates still on the old mlirpass (tests/test_passes, mlirtarget) resolve;
+# SPEC phase 2 drops them once those move off it.
 all-targets = ["target.emitc", "target.spirv"]
 "target.emitc" = ["dialect.emitc"]
-"target.spirv" = ["dialect.spirv", "dep:mlirbytecode"]
+"target.spirv" = ["dialect.spirv"]
 
 [dev-dependencies]
-# Executable memory for the machine code tests.
-libc = "0.2"
+moremath = { version = "=0.2.3", default-features = false, features = ["std"] }
 
 [[test]]
-name = "asm_names"
-required-features = ["all-dialects"]
-
+name = "core"

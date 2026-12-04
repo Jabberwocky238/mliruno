@@ -70,4 +70,3 @@ license = "MIT"
 # Numbers beyond the standard library and the executors the IR's passes run on.
 mlirbytecode = { path = "crates/mlirbytecode", version = "0.1.0" }
 mlirpass = { path = "crates/mlirpass", version = "0.16.0", default-features = false }
-mlirpass-macros = { path = "crates/mlirpass/macros", version = "0.6.0" }

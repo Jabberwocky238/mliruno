@@ -1,0 +1,25 @@
+//! mlirpass: changing the IR. Pass management, pattern rewriting, analyses, and upstream MLIR's
+//! transforms and lowerings that do not touch LLVM (SPEC phase 2), on mlircontext's `SSA<O>`
+//! (SPEC phase 4).
+//!
+//! Everything here is generic over the op set `O`: what a pass needs of the ops it says in its
+//! bounds (`O: Contains<T>`, an interface of mlirpass), so a pass that uses an op the set lacks
+//! does not compile. No dynamic dispatch, no reflection: the one choice made by name at run time
+//! is the pipeline (`--pass-pipeline`), a table of function pointers.
+//!
+//! The port is under way: the old sources wait in `src/legacy/` (not built) and leave it as they
+//! are ported.
+
+#![no_std]
+
+extern crate alloc;
+#[cfg(feature = "std")]
+extern crate std;
+
+mod analysis;
+mod pass;
+mod rewrite;
+
+pub use analysis::{is_trivially_dead, Dominance};
+pub use pass::{Options, PassInfo, PassManager, Passes, Verify};
+pub use rewrite::{apply_greedily, walk_and_apply, Change, GreedyConfig, Pattern, PatternSet, Rewriter};
