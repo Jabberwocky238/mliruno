@@ -5,7 +5,7 @@
 // each test file uses a part of it
 #![allow(dead_code)]
 
-use mlircontext::{dialect, DialectSet, Group, Op, OpSpec, Str, Traits, TraitSet};
+use mlircontext::{Contains, Group, Registry, Op, OpSpec, Str, Traits, TraitSet};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Const {
@@ -70,9 +70,6 @@ impl Op for Ret {
     const SPEC: &'static OpSpec = &OpSpec { operands: &[Group::variadic("values")], ..OpSpec::new("toy.ret") };
 }
 
-#[dialect("toy", ops = [Const, Add, Call<'a>, Func<'a>, Br, CondBr, Ret])]
-pub enum ToyDialect<'a> {}
-
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Noop;
 
@@ -87,9 +84,6 @@ impl Op for Maybe {
     const SPEC: &'static OpSpec = &OpSpec { operands: &[Group::optional("x")], ..OpSpec::new("other.maybe") };
 }
 
-#[dialect("other", ops = [Noop, Maybe])]
-pub enum OtherDialect {}
-
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Mark {
     pub tag: u32,
@@ -99,20 +93,48 @@ impl Op for Mark {
     const SPEC: &'static OpSpec = &OpSpec { operands: &[Group::variadic("values")], ..OpSpec::new("mine.mark") };
 }
 
-#[dialect("mine", ops = [Mark])]
-pub enum MineDialect {}
+/// A registry by hand (mlirformat's `#[mlir::dialect]` / `#[mlir::registry]` write them): the enum,
+/// `Registry`, and `Contains` for each op. `registry!` writes plain impls (no proc macro in it).
+macro_rules! registry {
+    ($(#[$m:meta])* $name:ident<$lt:lifetime> { $($v:ident($t:ty)),* $(,)? }) => {
+        $(#[$m])*
+        #[derive(Debug, Clone, PartialEq)]
+        pub enum $name<$lt> { $($v(Box<$t>),)* }
 
-/// A user's set: two upstream dialects (a convenience macro writes these variants), and a
-/// dialect of its own
-#[derive(Debug, Clone, PartialEq, DialectSet)]
-pub enum Mine<'a> {
-    Toy(ToyDialect<'a>),
-    Other(OtherDialect),
-    Own(MineDialect),
+        impl<$lt> Registry for $name<$lt> {
+            fn spec(&self) -> &'static OpSpec {
+                match self { $(Self::$v(_) => <$t as Op>::SPEC,)* }
+            }
+
+            fn specs() -> Vec<&'static OpSpec> {
+                vec![$(<$t as Op>::SPEC),*]
+            }
+        }
+
+        $(
+            #[allow(unreachable_patterns)]
+            impl<$lt> Contains<$t> for $name<$lt> {
+                fn from_op(op: $t) -> Self { Self::$v(Box::new(op)) }
+                fn as_op(&self) -> Option<&$t> { match self { Self::$v(x) => Some(x), _ => None } }
+                fn as_op_mut(&mut self) -> Option<&mut $t> { match self { Self::$v(x) => Some(x), _ => None } }
+                fn into_op(self) -> Result<$t, Self> { match self { Self::$v(x) => Ok(*x), other => Err(other) } }
+            }
+        )*
+    };
 }
 
-/// Another set, of fewer dialects
-#[derive(Debug, Clone, PartialEq, DialectSet)]
-pub enum Small<'a> {
-    Toy(ToyDialect<'a>),
+registry! {
+    /// A user's registry: dialects `toy`, `other` and one of its own (`mine`)
+    Mine<'a> {
+        Const(Const), Add(Add), Call(Call<'a>), Func(Func<'a>), Br(Br), CondBr(CondBr), Ret(Ret),
+        Noop(Noop), Maybe(Maybe),
+        Mark(Mark),
+    }
+}
+
+registry! {
+    /// Another registry, of fewer ops (`toy` alone)
+    Small<'a> {
+        Const(Const), Add(Add), Call(Call<'a>), Func(Func<'a>), Br(Br), CondBr(CondBr), Ret(Ret),
+    }
 }

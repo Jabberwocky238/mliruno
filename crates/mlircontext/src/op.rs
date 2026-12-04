@@ -1,10 +1,10 @@
-//! An op, and the op sets that hold them
+//! An op, and the registries that hold them
 //!
 //! An op is a struct of its attributes and properties ([`Op`]); its operands, results, successors
 //! and regions are in the [`SSA`](crate::SSA) that holds it, as the groups its [`OpSpec`]
-//! declares. An op set is an enum of every op a program knows ([`DialectSet`]): a dialect's op enum
-//! (`#[dialect(..)]`), or a set of dialects (`#[derive(DialectSet)]`). It is the registry: which dialects
-//! there are and what each op can do is the set's type, fixed when the program compiles.
+//! declares. A registry is an enum of every op a program knows ([`Registry`]): which dialects there
+//! are and what each op can do is its type, fixed when the program compiles. mlirformat's
+//! `#[mlir::dialect]` and `#[mlir::registry]` write them.
 
 use alloc::vec::Vec;
 use core::fmt;
@@ -87,9 +87,9 @@ pub trait Op: Clone + PartialEq + fmt::Debug + Send + Sync + Sized {
     const SPEC: &'static OpSpec;
 }
 
-/// An enum of ops, the ops a program knows. Each leaf variant is boxed, so the set is two
-/// machine words at most however large its ops are.
-pub trait DialectSet: Clone + PartialEq + fmt::Debug + Send + Sync + Sized {
+/// A registry: an enum of the ops a program knows (a dialect's, or several dialects'), each leaf
+/// boxed, so it stays a few machine words however large its ops are. The `O` of `SSA<'a, O>`.
+pub trait Registry: Clone + PartialEq + fmt::Debug + Send + Sync + Sized {
     /// The spec of the op it holds
     fn spec(&self) -> &'static OpSpec;
 
@@ -109,49 +109,11 @@ pub trait DialectSet: Clone + PartialEq + fmt::Debug + Send + Sync + Sized {
     }
 }
 
-/// The set has op `T`. Code that uses `T` asks for it (`O: Contains<T>`): an op set without `T`
-/// does not compile with it.
-pub trait Contains<T>: DialectSet {
+/// The registry has op `T`. Code that uses `T` asks for it (`O: Contains<T>`): a registry without
+/// `T` does not compile with it.
+pub trait Contains<T>: Registry {
     fn from_op(op: T) -> Self;
     fn as_op(&self) -> Option<&T>;
     fn as_op_mut(&mut self) -> Option<&mut T>;
     fn into_op(self) -> Result<T, Self>;
-}
-
-/// A dialect: its op enum, and its namespace (`#[dialect(..)]` writes it, the one place a
-/// dialect is declared)
-pub trait Dialect: DialectSet {
-    const NAMESPACE: &'static str;
-}
-
-/// An op of a dialect: the dialect's op enum holds it (`#[dialect(..)]` writes it)
-pub trait Leaf<'a>: Op {
-    type Dialect: Dialect + Contains<Self>;
-}
-
-/// Whether op name `name` is in dialect `namespace` (`namespace.<..>`): `#[dialect(..)]` checks
-/// each of its ops with it when the program compiles
-#[doc(hidden)]
-pub const fn __in_dialect(name: &str, namespace: &str) -> bool {
-    let (n, d) = (name.as_bytes(), namespace.as_bytes());
-    if n.len() <= d.len() || n[d.len()] != b'.' {
-        return false;
-    }
-    let mut i = 0;
-    while i < d.len() {
-        if n[i] != d[i] {
-            return false;
-        }
-        i += 1;
-    }
-    true
-}
-
-/// The set has the op set `D` (a dialect's op enum) as one of its parts (`#[derive(DialectSet)]`
-/// writes it)
-pub trait Embed<D>: DialectSet {
-    fn from_set(set: D) -> Self;
-    fn as_set(&self) -> Option<&D>;
-    fn as_set_mut(&mut self) -> Option<&mut D>;
-    fn into_set(self) -> Result<D, Self>;
 }

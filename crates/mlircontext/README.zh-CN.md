@@ -15,42 +15,18 @@ cargo add mlircontext
 **op 集合**决定：一个列出全部 op 的 enum。有哪些方言、每个 op 能做什么，都在编译期由这个类型确定。
 不在集合里的 op，程序既读不进、也建不出、也匹配不到：用到它的代码编译不过。
 
-## op 与 op 集合
+## op 与注册表
 
-op 是一个只含属性和 property 的结构体，加上一个 `OpSpec`：名字，操作数、结果、后继、region 的
-分组（`Group::one`、`optional`、`variadic`），trait 和 memory effect。结构体里没有操作数、结果、后继、
-region，它们都在 `SSA` 里。
+op 是一个只含属性和 property 的结构体，加上一个 `OpSpec`：名字，操作数、结果、后继、region 的分组
+（`Group::one`、`optional`、`variadic`），trait 和 memory effect。结构体里没有操作数、结果、后继、region，
+它们都在 `SSA` 里。
 
-```rust
-use mlircontext::{dialect, DialectSet, Group, Op, OpSpec};
+注册表（`Registry`）是列出程序认识的全部 op 的 enum，每个 op 装在 `Box` 里，就是 `SSA<'a, O>` 的 `O`。
+`Contains<T>`：注册表里有 op `T`；用到 `T` 的 pass 在约束里写出来（`O: Registry + Contains<T>`），注册表里没有
+`T` 时编译不过。
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct Const { pub value: i64 }
-
-impl Op for Const {
-    const SPEC: &'static OpSpec = &OpSpec { results: &[Group::one("result")], ..OpSpec::new("toy.const") };
-}
-
-/// 一个方言，只在这里声明一次：它的 op enum，每个 op 一个 Box 变体
-#[dialect("toy", ops = [Const])]
-pub enum ToyDialect {}
-
-/// op 集合：由各方言 op enum 组成的 enum，只有一层
-#[derive(Debug, Clone, PartialEq, DialectSet)]
-pub enum MyOps {
-    Toy(ToyDialect),
-}
-```
-
-| 项 | 作用 |
-| --- | --- |
-| `#[dialect("ns", ops = [A, B<'a>, ..])]` | 写在空 enum 上，是声明方言的唯一地方：生成方言的 op enum `A(Box<A>)`……，以及 `Dialect`（命名空间）、`DialectSet`、每个 op 的 `Contains<A>`、把该 enum 记为 op 所属方言的 `Leaf`；op 名字不是 `ns.<..>` 时编译不过 |
-| `#[derive(DialectSet)]` | 写在由方言 op enum 组成的 enum 上：生成 `DialectSet`、每个方言的 `Embed<D>`、其中每个 op 的 `Contains<T>` |
-| `DialectSet` | 所装 op 的 spec，集合中每个 op 的 spec |
-| `Contains<T>` | 集合里有 op `T`：用到 `T` 的 pass 在约束里写出来（`O: DialectSet + Contains<T>`） |
-
-集合里只放方言，不放另一个集合：上游的方言以各自的变体进入使用方的集合（由定义它们的 crate 提供的
-便利宏写出），而不是作为“上游集合”整体嵌进去。
+mlircontext 只有这些 trait。由 mlirformat 的宏写出它们：`#[mlir::op]` 写 op，`#[mlir::dialect("ns", ops = [..])]`
+写方言，`#[mlir::registry]` 写由方言组成的注册表。
 
 ## `SSA<'a, O>`
 
