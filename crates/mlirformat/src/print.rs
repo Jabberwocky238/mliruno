@@ -2313,6 +2313,27 @@ fn canonical_dialect_types(text: &str) -> String {
                 text.replace_range(i..end, &new);
             }
         }
+        // a bit enum's cases `<A|B>` (as `#spirv.<mnemonic><..>` or in an op's custom form)
+        let mut at = text.len();
+        while let Some(bar) = text[..at].rfind('|') {
+            let b = text.as_bytes();
+            let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_' || c == b'|' || c == b' ';
+            let mut s = bar;
+            while s > 0 && word(b[s - 1]) {
+                s -= 1;
+            }
+            let mut e = bar;
+            while e < b.len() && word(b[e]) {
+                e += 1;
+            }
+            at = s;
+            if s == 0 || b[s - 1] != b'<' || b.get(e) != Some(&b'>') {
+                continue;
+            }
+            if let Some(new) = crate::dialects::spirv::reprint_bits(&text[s..e]) {
+                text.replace_range(s..e, &new);
+            }
+        }
         text
     }
     #[cfg(not(feature = "dialect.spirv"))]

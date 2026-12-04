@@ -51,6 +51,15 @@ impl SpirvEnum {
     }
 }
 
+/// `A|B|..`, the cases of one bit enum, in the order MLIR prints them (the enum's), `None` where
+/// they are not the cases of one
+pub(crate) fn reprint_bits(body: &str) -> Option<String> {
+    let words: Vec<&str> = body.split('|').map(str::trim).collect();
+    let e = enums::ENUMS.iter().find(|e| e.bits && words.iter().all(|w| e.cases.iter().any(|(c, _)| c == w)))?;
+    let names: Vec<&str> = e.cases.iter().map(|(c, _)| *c).filter(|c| words.contains(c)).collect();
+    Some(names.join("|"))
+}
+
 struct SpirvText<'a, 'd, 'e> {
     p: Parser<'a, 'd>,
     enclosing: &'e mut Vec<String>,

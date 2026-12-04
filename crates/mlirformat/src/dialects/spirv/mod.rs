@@ -876,6 +876,7 @@ pub struct SpirvDialect;
 mod _enums;
 mod _verify;
 pub(crate) use _verify::Spirv as Rules;
+pub(crate) use _verify::reprint_bits;
 
 #[cfg(test)]
 mod tests {
