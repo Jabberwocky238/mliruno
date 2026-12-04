@@ -4,7 +4,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
-use crate::{AsmNamed, Operation};
+use crate::{AsmNamed};
 
 pub(super) const HEAD: [&str; 2] = ["sym_name", "gpu.kernel"];
 

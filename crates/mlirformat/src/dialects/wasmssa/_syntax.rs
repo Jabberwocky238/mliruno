@@ -3,6 +3,7 @@ use super::*;
 
 // ---- from wasmssa_ops.rs ----
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 pub fn templates() -> Vec<Template> {
     alloc::vec![by_hand(wasmssa::FuncOp::template(), parse_func, print_func)]
 }
@@ -20,6 +21,7 @@ pub(super) fn local<'a>(t: &Type<'a>) -> Type<'a> {
     Type::Extended(Box::new(Extended { name: Str::Borrowed("wasmssa"), body: Some(Str::Owned(format!("{LOCAL}{t}>"))), params: Vec::new() }))
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 /// The function type of `op`, `functionType`, as `function_type` with the arguments' types
 pub(super) fn rename<'a>(op: &mut Operation<'a>, from: &str, to: &'static str) {
     if let Some(Attribute::Dict(d)) = &mut op.properties {
@@ -30,6 +32,7 @@ pub(super) fn rename<'a>(op: &mut Operation<'a>, from: &str, to: &'static str) {
     }
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 pub(super) fn parse_func<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
     let mut op = hand::parse_func(p, "wasmssa.func", None, &["exported"], &mut |_| Ok(Vec::new()))?;
     rename(&mut op, "function_type", "functionType");
@@ -45,6 +48,7 @@ pub(super) fn parse_func<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
     Ok(op)
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 pub(super) fn print_func(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
     let Attribute::Type(Type::Function(ty)) = prop(op, "functionType")? else { return None };
     let mut shown = op.clone();

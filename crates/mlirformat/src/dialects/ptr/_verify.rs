@@ -1,7 +1,7 @@
 use alloc::string::ToString;
 use alloc::vec::Vec;
 
-use crate::{DialectRules, Invalid, VerifyCx};
+use crate::{Invalid, VerifyCx};
 use crate::Attribute;
 
 pub(crate) struct Ptr;
@@ -24,8 +24,8 @@ impl Ptr {
 }
 
 
-impl crate::VerifyDialect for super::PtrDialect {
-    fn verify_attr(&self, _v: &VerifyCx<'_, '_>, a: &Attribute<'_>) -> Result<(), Invalid> {
+impl crate::VerifyDialect for super::PtrDialect<'_> {
+    fn verify_attr<'a, O: crate::Registry<'a>>(_v: &crate::VerifyCx<'_, 'a, O>, a: &Attribute<'_>) -> Result<(), Invalid> {
         match a {
             Attribute::Extended { ext, .. } if ext.mnemonic() == "spec" => Ptr::spec(ext.body.as_deref().unwrap_or("")).map_err(|why| Invalid::DialectAttr { attr: a.to_string(), why: why.into() }),
             _ => Ok(()),

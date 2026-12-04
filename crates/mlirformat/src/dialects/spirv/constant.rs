@@ -3,7 +3,7 @@ use super::*;
 use crate::Registry;
 use mlircontext::OperationState;
 use alloc::{format, string::String, vec};
-use crate::{AsmNamed, Operation, asm_int, prop};
+use crate::{AsmNamed, asm_int, prop};
 use crate::Attribute;
 use alloc::string::ToString;
 

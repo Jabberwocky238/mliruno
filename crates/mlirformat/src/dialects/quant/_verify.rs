@@ -1,8 +1,8 @@
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use crate::{DialectRules, Invalid, VerifyCx};
-use crate::{FloatKind, MlirOpt, Parser, R, Signedness, Type};
+use crate::{Invalid, VerifyCx};
+use crate::{FloatKind, Parser, R, Signedness, Type};
 
 keywords! {
     enum Kind {
@@ -358,6 +358,7 @@ impl Quant {
         out
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     fn why(opt: &MlirOpt, mnemonic: &str, body: Option<&str>) -> Result<(), String> {
         let kind = Kind::try_from(mnemonic).map_err(|()| alloc::format!("unknown quantized type {mnemonic}"))?;
         let body = body.ok_or_else(|| alloc::format!("`quant.{mnemonic}` needs `<...>`"))?;
@@ -377,8 +378,8 @@ impl Quant {
 }
 
 
-impl crate::VerifyDialect for super::QuantDialect {
-    fn verify_type(&self, v: &VerifyCx<'_, '_>, t: &Type<'_>) -> Result<(), Invalid> {
+impl crate::VerifyDialect for super::QuantDialect<'_> {
+    fn verify_type<'a, O: crate::Registry<'a>>(v: &crate::VerifyCx<'_, 'a, O>, t: &Type<'_>) -> Result<(), Invalid> {
         let Type::Extended(e) = t else { return Ok(()) };
         Quant::why(v.opt(), e.mnemonic(), e.body.as_deref()).map_err(|why| Invalid::DialectType { ty: t.to_string(), why })
     }

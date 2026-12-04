@@ -1,8 +1,8 @@
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use crate::{DialectRules, Invalid, Operation, VerifyCx};
-use crate::{Attribute, FloatKind, MlirOpt, Parser, R, ShapedKind, Type};
+use crate::{Invalid, VerifyCx};
+use crate::{Attribute, FloatKind, Parser, R, ShapedKind, Type};
 
 keywords! {
     enum Kind {
@@ -350,6 +350,7 @@ impl<'a, 'd> SpirvText<'a, 'd, '_> {
 pub(crate) struct Spirv;
 
 impl Spirv {
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub(super) fn why(opt: &MlirOpt, mnemonic: &str, body: Option<&str>, enclosing: &mut Vec<String>) -> Result<(), String> {
         let kind = Kind::try_from(mnemonic).map_err(|()| alloc::format!("unknown SPIR-V type: {mnemonic}"))?;
         if matches!(kind, Kind::Sampler | Kind::NamedBarrier) {
@@ -506,6 +507,7 @@ impl Spirv {
         (out.len() == 7).then_some(out)
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub(super) fn image_ops(op: &Operation<'_>) -> Result<(), String> {
         let Some((_, sampled, rules)) = IMAGE.iter().find(|(n, ..)| *n == &*op.name) else { return Ok(()) };
         if op.ty.inputs.len() != op.operands.len() || op.ty.results.len() != op.results.len() {
@@ -556,6 +558,7 @@ impl Spirv {
         Ok(())
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     /// `verifyImageOperands`: the image operands' arguments, after the op's fixed operands
     pub(super) fn image_operands(op: &Operation<'_>) -> Result<(), String> {
         // the fixed operands, and whether the op is sampling / implicit-lod / explicit-lod / fetch
@@ -727,6 +730,7 @@ impl Spirv {
         if elems.len() == 1 { elems.first() } else { elems.get(i) }
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     /// `getElementType` of `CompositeExtract` / `CompositeInsert`
     pub(super) fn extracted(op: &Operation<'_>, composite: &Type<'_>) -> Result<Option<String>, String> {
         let Some(Attribute::Array(is)) = crate::op::prop(op, "indices") else { return Ok(None) };
@@ -751,6 +755,7 @@ impl Spirv {
         Ok(Some(t))
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub(super) fn composites(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         if op.ty.inputs.len() != op.operands.len() || op.ty.results.len() != op.results.len() {
             return Ok(());
@@ -767,12 +772,14 @@ impl Spirv {
         Some((String::from(p.trim()), String::from(sc.trim())))
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     /// Whether an op's memory-access attribute `name` has the bit `bit`
     pub(super) fn has_bit(op: &Operation<'_>, name: &str, bit: &str) -> Option<bool> {
         let text = crate::op::prop(op, name)?.to_string();
         Some(text.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| w == bit))
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     /// `verifyMemoryAccessAttribute` of an op's memory-access attribute and its alignment
     pub(super) fn memory_access(op: &Operation<'_>, access: &str, alignment: &str) -> Result<(), String> {
         let aligned = crate::op::prop(op, alignment).is_some();
@@ -784,6 +791,7 @@ impl Spirv {
         }
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     /// Checks of single ops' verifiers on pointers, dot products, cooperative matrices and branches
     pub(super) fn more(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         let typed = op.ty.inputs.len() == op.operands.len() && op.ty.results.len() == op.results.len();
@@ -862,6 +870,7 @@ impl Spirv {
         }
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub(super) fn matrix_ops(op: &Operation<'_>) -> Result<(), String> {
         let Some((_, rules)) = MATRIX.iter().find(|(n, _)| *n == &*op.name) else { return Ok(()) };
         if op.ty.inputs.len() != op.operands.len() || op.ty.results.len() != 1 {
@@ -953,6 +962,7 @@ impl Spirv {
         }
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub(super) fn op_why(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         let name = &*op.name;
         if GROUP_ARITH.contains(&name) {
@@ -1031,6 +1041,7 @@ impl Spirv {
         Some(body.trim().strip_suffix('>')?.rsplit(',').next()?.trim())
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     /// Checks of single ops' verifiers on their values' types and attributes
     pub(super) fn values(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         let typed = op.ty.inputs.len() == op.operands.len() && op.ty.results.len() == op.results.len();
@@ -1053,6 +1064,7 @@ impl Spirv {
         a == b || bare(a) == bare(b)
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     /// The function type of a `spirv.func`
     pub(super) fn function_type<'t>(f: &'t Operation<'_>) -> Option<&'t crate::FunctionType<'t>> {
         match crate::op::prop(f, "function_type")? {
@@ -1064,6 +1076,7 @@ impl Spirv {
 
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl DialectRules for Spirv {
     fn op(&self, v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), Invalid> {
         Self::op_why(v, op).map_err(|why| Invalid::DialectOp { op: op.name.to_string(), why })
@@ -1075,13 +1088,13 @@ impl DialectRules for Spirv {
     }
 }
 
-impl crate::VerifyDialect for super::SpirvDialect {
-    fn verify_type(&self, v: &VerifyCx<'_, '_>, t: &Type<'_>) -> Result<(), Invalid> {
+impl crate::VerifyDialect for super::SpirvDialect<'_> {
+    fn verify_type<'a, O: crate::Registry<'a>>(v: &crate::VerifyCx<'_, 'a, O>, t: &Type<'_>) -> Result<(), Invalid> {
         let Type::Extended(e) = t else { return Ok(()) };
         Spirv::why(v.opt(), e.mnemonic(), e.body.as_deref(), &mut Vec::new()).map_err(|why| Invalid::DialectType { ty: t.to_string(), why })
     }
 
-    fn verify_attr(&self, _v: &VerifyCx<'_, '_>, a: &Attribute<'_>) -> Result<(), Invalid> {
+    fn verify_attr<'a, O: crate::Registry<'a>>(_v: &crate::VerifyCx<'_, 'a, O>, a: &Attribute<'_>) -> Result<(), Invalid> {
         let Attribute::Extended { ext, .. } = a else { return Ok(()) };
         let Some(e) = SpirvEnum::named(ext.mnemonic()) else { return Ok(()) };
         let body = ext.body.as_deref().unwrap_or("");

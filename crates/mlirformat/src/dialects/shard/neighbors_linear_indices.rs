@@ -4,7 +4,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
-use crate::{AsmNamed, Operation};
+use crate::{AsmNamed};
 
 /// `shard.neighbors_linear_indices`: For given grid index get the linear indices of the direct neighbor processes along the given split.
 ///

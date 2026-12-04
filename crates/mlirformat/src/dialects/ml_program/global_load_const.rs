@@ -4,7 +4,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
-use crate::{AsmNamed, Operation};
+use crate::{AsmNamed};
 
 /// `ml_program.global_load_const`: Direct load a constant value from a global
 ///

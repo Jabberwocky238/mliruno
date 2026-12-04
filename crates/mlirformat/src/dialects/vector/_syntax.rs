@@ -1,6 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 /// The vector ops of a custom form of MLIR's C++ over their generated structs: transfers,
 /// contraction, outer product and mask
 mod by_hand {
@@ -416,6 +417,7 @@ mod by_hand {
     }
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 /// The ops of the dialect read and written by hand
 pub(crate) fn hand_templates() -> alloc::vec::Vec<crate::Template> {
     by_hand::templates()

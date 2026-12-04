@@ -68,6 +68,7 @@ pub struct AllocaOp<'a> {
 }
 
 impl<'a> crate::VerifyOp<'a> for AllocaOp<'a> {
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
             let __outputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().results(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();

@@ -1,6 +1,6 @@
 use alloc::string::{String, ToString};
 
-use crate::{DialectRules, Invalid, Operation, VerifyCx};
+use crate::{Invalid, VerifyCx};
 use crate::Attribute;
 
 keywords! {
@@ -18,6 +18,7 @@ keywords! {
 pub(crate) struct Acc;
 
 impl Acc {
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     /// `checkRecipe` of `acc.private` / `acc.firstprivate` / `acc.reduction` (no type upstream
     /// is a `MappableType`, which would need none)
     pub(super) fn recipe(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
@@ -32,6 +33,7 @@ impl Acc {
         Ok(())
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub(super) fn why(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         Self::recipe(v, op)?;
         
@@ -51,6 +53,7 @@ impl Acc {
     }
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl DialectRules for Acc {
     #[inline]
     fn namespace(&self) -> &str {
@@ -62,8 +65,8 @@ impl DialectRules for Acc {
     }
 }
 
-impl crate::VerifyDialect for super::AccDialect {
-    fn verify_attr(&self, _v: &VerifyCx<'_, '_>, a: &Attribute<'_>) -> Result<(), Invalid> {
+impl crate::VerifyDialect for super::AccDialect<'_> {
+    fn verify_attr<'a, O: crate::Registry<'a>>(_v: &crate::VerifyCx<'_, 'a, O>, a: &Attribute<'_>) -> Result<(), Invalid> {
         let Attribute::Extended { ext, .. } = a else { return Ok(()) };
         let Some(dims) = ext.body.as_deref().and_then(|b| b.trim().strip_prefix('<')?.trim_start().strip_prefix("par_dims")?.trim().strip_prefix('[')?.strip_suffix(">")?.trim_end().strip_suffix(']')) else {
             return Ok(());

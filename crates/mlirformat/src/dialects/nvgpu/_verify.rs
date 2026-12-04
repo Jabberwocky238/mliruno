@@ -1,12 +1,13 @@
 use alloc::format;
 use alloc::string::{String, ToString};
 
-use crate::{DialectRules, Invalid, Operation, VerifyCx};
+use crate::{Invalid, VerifyCx};
 
 /// The checks of MLIR's nvgpu op verifiers that read operand counts
 pub(crate) struct Nvgpu;
 
 impl Nvgpu {
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub(super) fn why(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         if matches!(&*op.name, "nvgpu.tma.async.load" | "nvgpu.tma.async.store")
             && let Some(n) = crate::op::operand_group(v, op, "coordinates")
@@ -44,6 +45,7 @@ impl Nvgpu {
     }
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl DialectRules for Nvgpu {
     #[inline]
     fn namespace(&self) -> &str {

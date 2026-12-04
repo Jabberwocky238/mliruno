@@ -1,6 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 #[inline]
 pub fn named_templates() -> Vec<crate::Template> {
     alloc::vec![Copy::template(), Exp::template(), Log::template(),
@@ -43,6 +44,7 @@ pub fn named_templates() -> Vec<crate::Template> {
         Fill::template(), FillRng2d::template()]
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 #[inline]
 pub fn contraction_templates() -> Vec<crate::Template> {
     alloc::vec![Matmul::template(), BatchMatmul::template(),
@@ -56,6 +58,7 @@ pub(super) fn operands(p: &mut Printer<'_, '_>, kw: &str, vs: &[ValueId], tys: &
     write!(p, " : {})", Sep(tys, ", "))
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 #[inline]
 pub fn dst_templates() -> Vec<crate::Template> {
     alloc::vec![Transpose::template(), Broadcast::template(), Map::template(), Reduce::template(), Elementwise::template()]

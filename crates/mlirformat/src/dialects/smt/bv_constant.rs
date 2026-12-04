@@ -4,7 +4,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
-use crate::{AsmNamed, Operation};
+use crate::{AsmNamed};
 
 /// `smt.bv.constant`: produce a constant bit-vector
 ///

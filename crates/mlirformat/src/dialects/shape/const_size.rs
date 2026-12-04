@@ -4,7 +4,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
-use crate::{AsmNamed, Operation};
+use crate::{AsmNamed};
 
 /// `shape.const_size`: Creates a constant of type `shape.size`
 ///

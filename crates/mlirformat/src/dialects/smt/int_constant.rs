@@ -7,7 +7,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
-use crate::{AsmNamed, Operation};
+use crate::{AsmNamed};
 
 /// `smt.int.constant -123` (SMTOps.cpp): the value an APInt of the width MLIR's parser reads it
 /// in (four bits a decimal digit), unsigned (`3973 : ui12`), written signed

@@ -2,7 +2,7 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use crate::{Attribute, DialectRules, Invalid, Operation, ShapedKind, Type, VerifyCx};
+use crate::{Attribute, Invalid, ShapedKind, Type, VerifyCx};
 
 /// The checks of MLIR's affine op verifiers that read affine maps' sizes, element types and
 /// operand counts
@@ -56,6 +56,7 @@ impl Affine {
         None
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub(super) fn map(v: &VerifyCx<'_, '_>, op: &Operation<'_>, name: &str) -> Option<Map> {
         let a = crate::op::prop(op, name)?;
         let Attribute::Builtin { name: kind, body, .. } = v.unalias(a) else { return None };
@@ -72,6 +73,7 @@ impl Affine {
         Some(Map { dims: Self::items(dims), syms, results: Self::items(results) })
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub(super) fn ints(op: &Operation<'_>, name: &str) -> Option<Vec<i64>> {
         match crate::op::prop(op, name)? {
             Attribute::DenseArray { values, .. } => values.iter().map(|v| v.trim().parse().ok()).collect(),
@@ -86,6 +88,7 @@ impl Affine {
         }
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub(super) fn why(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         let typed = op.ty.inputs.len() == op.operands.len();
         
@@ -93,6 +96,7 @@ impl Affine {
     }
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl DialectRules for Affine {
     #[inline]
     fn namespace(&self) -> &str {

@@ -1,8 +1,8 @@
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use crate::{DialectRules, Invalid, Operation, ShapedKind, VerifyCx};
-use crate::{Attribute, MlirOpt, Parser, Type};
+use crate::{Invalid, ShapedKind, VerifyCx};
+use crate::{Attribute, Parser, Type};
 
 keywords! {
     enum LayoutKey {
@@ -33,6 +33,7 @@ struct Layout {
 }
 
 impl Layout {
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     fn read(opt: &MlirOpt, body: &str) -> Result<Self, String> {
         let mut p = Parser::new(body, opt);
         let mut l = Layout::default();
@@ -145,6 +146,7 @@ fn params(body: &str) -> Vec<(&str, &str)> {
 pub(crate) struct XeGpu;
 
 impl XeGpu {
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub(super) fn tensor_desc(opt: &MlirOpt, body: &str) -> Result<(), String> {
         let mut p = Parser::new(body, opt);
         let mut shape = Vec::new();
@@ -212,6 +214,7 @@ impl XeGpu {
 }
 
 impl XeGpu {
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     /// The case of a `#xegpu.cache_hint<..>` property (`None`: unset)
     pub(super) fn hint(op: &Operation<'_>, name: &str) -> Option<String> {
         let text = crate::op::prop(op, name)?.to_string();
@@ -226,6 +229,7 @@ impl XeGpu {
         Some(shape.split('x').count() - 1)
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub(super) fn ints(op: &Operation<'_>, name: &str) -> Option<Vec<i64>> {
         match crate::op::prop(op, name)? {
             Attribute::DenseArray { values, .. } => values.iter().map(|v| v.trim().parse().ok()).collect(),
@@ -285,6 +289,7 @@ impl XeGpu {
         Ok(())
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     /// `StoreNdOp::verify`: the value's shape against the tensor descriptor's
     pub(super) fn store_nd(op: &Operation<'_>) -> Result<(), String> {
         let (Some(val), Some(desc)) = (op.ty.inputs.first(), op.ty.inputs.get(1)) else { return Ok(()) };
@@ -311,6 +316,7 @@ impl XeGpu {
         Ok(())
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub(super) fn op_why(op: &Operation<'_>) -> Result<(), String> {
         let typed = op.ty.inputs.len() == op.operands.len();
         let name = op.name.strip_prefix("xegpu.").unwrap_or("");
@@ -439,6 +445,7 @@ impl XeGpu {
     }
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl DialectRules for XeGpu {
     fn op(&self, _v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), Invalid> {
         Self::op_why(op).map_err(|why| Invalid::DialectOp { op: op.name.to_string(), why })
@@ -450,15 +457,15 @@ impl DialectRules for XeGpu {
     }
 }
 
-impl crate::VerifyDialect for super::XegpuDialect {
-    fn verify_type(&self, v: &VerifyCx<'_, '_>, t: &Type<'_>) -> Result<(), Invalid> {
+impl crate::VerifyDialect for super::XegpuDialect<'_> {
+    fn verify_type<'a, O: crate::Registry<'a>>(v: &crate::VerifyCx<'_, 'a, O>, t: &Type<'_>) -> Result<(), Invalid> {
         match t {
             Type::Extended(e) if e.mnemonic() == "tensor_desc" => XeGpu::tensor_desc(v.opt(), e.body.as_deref().unwrap_or("")).map_err(|why| Invalid::DialectType { ty: t.to_string(), why }),
             _ => Ok(()),
         }
     }
 
-    fn verify_attr(&self, v: &VerifyCx<'_, '_>, a: &Attribute<'_>) -> Result<(), Invalid> {
+    fn verify_attr<'a, O: crate::Registry<'a>>(v: &crate::VerifyCx<'_, 'a, O>, a: &Attribute<'_>) -> Result<(), Invalid> {
         let Attribute::Extended { ext, .. } = a else { return Ok(()) };
         let body = ext.body.as_deref().unwrap_or("");
         let r = match AttrKind::try_from(ext.mnemonic()) {

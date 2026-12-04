@@ -789,6 +789,7 @@ impl Rg {
     }
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 /// An op split into the operands of its segments
 pub(super) struct View<'o, 'a> {
     pub(super) op: &'o Operation<'a>,
@@ -796,6 +797,7 @@ pub(super) struct View<'o, 'a> {
 }
 
 impl<'o, 'a> View<'o, 'a> {
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub(super) fn of<O: Op<'static>>(op: &'o Operation<'a>) -> Option<Self> {
         let names: Vec<&'static str> = O::spec().fields.iter().filter(|f| matches!(f.role, Role::Operand { .. })).map(|f| f.name).collect();
         let sizes = match hand::sizes(op) {

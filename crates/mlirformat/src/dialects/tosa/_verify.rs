@@ -2,7 +2,7 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use crate::{DialectRules, Invalid, Operation, VerifyCx};
+use crate::{Invalid, VerifyCx};
 use crate::{Attribute, Extended, Parser, R, Signedness, Type};
 
 pub(crate) struct Tosa;
@@ -18,6 +18,7 @@ impl Tosa {
         body.as_deref()?.trim().strip_prefix('<')?.strip_suffix('>')?.trim().parse().ok()
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     /// `verifyTosaShapeOperatorWithSameRanks`
     pub(super) fn same_ranks(op: &Operation<'_>) -> Result<(), String> {
         let ranks = |tys: &[Type<'_>]| tys.iter().map(Self::shape_rank).collect::<Option<Vec<u64>>>();
@@ -49,6 +50,7 @@ impl Tosa {
         Ok(())
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     /// The `tosa.cond_if` and `tosa.while_loop` verifiers' checks of their values and graphs
     pub(super) fn control(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         let (names, skip): (&[&str], usize) = match &*op.name {
@@ -83,6 +85,7 @@ impl Tosa {
         Ok(())
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     /// The values of a `array<i64: ..>` property (`None`: not one)
     pub(super) fn ints(op: &Operation<'_>, name: &str) -> Option<Vec<i64>> {
         match crate::op::prop(op, name)? {
@@ -98,6 +101,7 @@ impl Tosa {
         }
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     /// `verifyConvOpErrorIf` and `verifyPoolingOpImpl`'s checks of the attributes
     pub(super) fn windows(op: &Operation<'_>) -> Result<(), String> {
         let checks: &[(&str, i64)] = match &*op.name {
@@ -118,6 +122,7 @@ impl Tosa {
         Ok(())
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     /// Checks of ops' verifiers that read one attribute against a rank
     pub(super) fn ranks(op: &Operation<'_>) -> Result<(), String> {
         let input = op.ty.inputs.first().filter(|_| op.ty.inputs.len() == op.operands.len());
@@ -148,6 +153,7 @@ impl Tosa {
         }
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     /// `tosa.gather` and `tosa.scatter`'s checks of their dimensions
     pub(super) fn gather_scatter(op: &Operation<'_>) -> Result<(), String> {
         let ins = &op.ty.inputs;
@@ -207,6 +213,7 @@ impl Tosa {
         Ok(())
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     /// `verifyVariableOpErrorIf`: the `tosa.variable` of the name, in the nearest symbol table,
     /// and its element type
     pub(super) fn variable(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
@@ -233,6 +240,7 @@ impl Tosa {
         Ok(())
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub(super) fn more(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         let typed = op.ty.inputs.len() == op.operands.len() && op.ty.results.len() == op.results.len();
         if !typed {
@@ -301,6 +309,7 @@ impl Tosa {
             .collect()
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     /// Shape checks of `tosa.matmul`, `tosa.matmul_t`, `tosa.mul`, `tosa.rescale`, `tosa.slice`,
     /// `tosa.slice_shape` and `tosa.pad`
     pub(super) fn shapes(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
@@ -313,6 +322,7 @@ impl Tosa {
         Ok(())
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub(super) fn op_why(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         if SAME_RANKS.contains(&&*op.name) {
             Self::same_ranks(op)?;
@@ -378,6 +388,7 @@ impl Tosa {
     }
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl DialectRules for Tosa {
     #[inline]
     fn namespace(&self) -> &str {
@@ -391,13 +402,13 @@ impl DialectRules for Tosa {
     }
 }
 
-impl crate::VerifyDialect for super::TosaDialect {
+impl crate::VerifyDialect for super::TosaDialect<'_> {
     #[inline]
-    fn dense_element(&self, elem: &Type<'_>, a: &Attribute<'_>) -> Option<bool> {
+    fn dense_element(elem: &Type<'_>, a: &Attribute<'_>) -> Option<bool> {
         Tosa::dense_element(elem, a)
     }
 
-    fn verify_type(&self, _v: &VerifyCx<'_, '_>, t: &Type<'_>) -> Result<(), Invalid> {
+    fn verify_type<'a, O: crate::Registry<'a>>(_v: &crate::VerifyCx<'_, 'a, O>, t: &Type<'_>) -> Result<(), Invalid> {
         match t {
             Type::Extended(e) if let Extended { name, body: Some(body), .. } = &**e && name == "tosa.block_scaled" => {
                 Parser::read(body, Tosa::block_scaled).map(drop).map_err(|e| Invalid::DialectType { ty: t.to_string(), why: e.to_string() })

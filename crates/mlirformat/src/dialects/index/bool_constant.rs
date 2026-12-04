@@ -1,7 +1,7 @@
 use super::*;
 use alloc::string::String;
 use alloc::vec;
-use crate::{AsmNamed, Operation};
+use crate::{AsmNamed};
 
 #[mlir::op(
     "index.bool.constant",

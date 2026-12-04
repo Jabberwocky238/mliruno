@@ -1,11 +1,12 @@
 use alloc::string::{String, ToString};
 
-use crate::{DialectRules, Invalid, Operation, VerifyCx};
+use crate::{Invalid, VerifyCx};
 
 /// The checks of arm_sme's `PredOpTrait`s that read optional operands and element widths
 pub(crate) struct ArmSme;
 
 impl ArmSme {
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub(super) fn why(op: &Operation<'_>) -> Result<(), String> {
         let name = op.name.strip_prefix("arm_sme.").unwrap_or("");
         // `outerproduct`, `*_2way`, `*_4way`: lhs, rhs, lhsMask, rhsMask, acc
@@ -32,6 +33,7 @@ impl ArmSme {
     }
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl DialectRules for ArmSme {
     #[inline]
     fn namespace(&self) -> &str {

@@ -227,6 +227,7 @@ pub enum Visibility {
 pub struct LlvmHand;
 
 impl LlvmHand {
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub fn templates() -> [Template; 9] {
         let hand = |generated: Template, parse: for<'a> fn(&mut Parser<'a, '_>) -> R<Operation<'a>>, print: fn(&Operation<'_>, &mut Printer<'_, '_>) -> Option<fmt::Result>| Template { custom: true, parse, print, format: || None, ..generated };
         [
@@ -242,6 +243,7 @@ impl LlvmHand {
         ]
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub(super) fn prop<'o, 'a>(op: &'o Operation<'a>, name: &str) -> Option<&'o Attribute<'a>> {
         match &op.properties {
             Some(Attribute::Dict(d)) => d.iter().find(|a| a.name == name).and_then(|a| a.value.as_ref()),
@@ -249,6 +251,7 @@ impl LlvmHand {
         }
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub(super) fn prop_present(op: &Operation<'_>, name: &str) -> bool {
         matches!(&op.properties, Some(Attribute::Dict(d)) if d.iter().any(|a| a.name == name))
     }
@@ -257,6 +260,7 @@ impl LlvmHand {
         a?.int().ok()?.try_into().ok()
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub(super) fn visible<'a>(op: &Operation<'a>, elide: &[&str]) -> Vec<NamedAttr<'a>> {
         let props = match &op.properties {
             Some(Attribute::Dict(d)) => d.as_slice(),
@@ -267,6 +271,7 @@ impl LlvmHand {
         all
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub(super) fn fastmath_elided(op: &Operation<'_>) -> bool {
         Self::prop(op, "fastmathFlags").and_then(|a| a.case_of("llvm.fastmath")) == Some("none")
     }
@@ -307,14 +312,17 @@ impl LlvmHand {
         Ok(items.into_iter().unzip())
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub(super) fn print_icmp(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
         Self::print_cmp(op, p, &ICMP)
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub(super) fn print_fcmp(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
         Self::print_cmp(op, p, &FCMP)
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub(super) fn print_cmp(op: &Operation<'_>, p: &mut Printer<'_, '_>, names: &[&str]) -> Option<fmt::Result> {
         let pred = names.get(usize::try_from(Self::int(Self::prop(op, "predicate"))?).ok()?)?;
         let ([a, b], [t, _]) = (op.operands.as_slice(), op.ty.inputs.as_slice()) else { return None };
@@ -333,14 +341,17 @@ impl LlvmHand {
         })())
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub(super) fn parse_icmp<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
         Self::parse_cmp(p, "llvm.icmp", &ICMP)
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub(super) fn parse_fcmp<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
         Self::parse_cmp(p, "llvm.fcmp", &FCMP)
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub(super) fn parse_cmp<'a>(p: &mut Parser<'a, '_>, name: &'static str, names: &[&str]) -> R<Operation<'a>> {
         let pred = p.string()?;
         let Some(index) = names.iter().position(|n| *n == pred) else { return p.err(format!("'{pred}' is an incorrect value of the 'predicate' attribute")) };
@@ -377,6 +388,7 @@ impl LlvmHand {
         parts.join("|")
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub(super) fn print_gep(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
         let raw = Self::prop(op, "rawConstantIndices")?.dense_values()?;
         let Some(Attribute::Type(elem)) = Self::prop(op, "elem_type") else { return None };
@@ -416,6 +428,7 @@ impl LlvmHand {
         })())
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub(super) fn parse_gep<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
         let mut flags = 0i64;
         while p.peek_ws() != Some(b'%') {
@@ -462,6 +475,7 @@ impl LlvmHand {
         Ok(Operation { name: "llvm.getelementptr".into(), operands, properties, attributes, ty, loc, ..Operation::default() })
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub(super) fn print_alloca(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
         let Some(Attribute::Type(elem)) = Self::prop(op, "elem_type") else { return None };
         let ([n], [t], [r]) = (op.operands.as_slice(), op.ty.inputs.as_slice(), op.ty.results.as_slice()) else { return None };
@@ -484,6 +498,7 @@ impl LlvmHand {
         })())
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub(super) fn parse_alloca<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
         let inalloca = p.eat_kw("inalloca");
         let n = p.value()?;
@@ -510,6 +525,7 @@ impl LlvmHand {
         Ok(Operation { name: "llvm.alloca".into(), operands: vec![n], properties, attributes, ty, loc, ..Operation::default() })
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub(super) fn print_call(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
         let (callee_n, bundle_sizes, tags) = Self::bundles(op)?;
         let callee_operands = op.operands.get(..callee_n)?;
@@ -563,6 +579,7 @@ impl LlvmHand {
         })())
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub(super) fn parse_call<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
         let (mut cconv, mut tail) = (None, None);
         while p.peek_ws().is_some_and(|c| c.is_ascii_alphabetic() || c == b'_') {
@@ -627,6 +644,7 @@ impl LlvmHand {
         Ok(Operation { name: "llvm.call".into(), operands, properties, attributes, ty: FunctionType { inputs, results }, loc, ..Operation::default() })
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     /// The operands an `llvm.call`-like op calls with (before its bundles), the operands of each
     /// bundle and the bundles' tags, where those agree
     pub(super) fn bundles<'o>(op: &'o Operation<'_>) -> Option<(usize, Vec<i64>, Vec<&'o str>)> {
@@ -709,6 +727,7 @@ impl LlvmHand {
         Ok((bundle_values, bundle_types, bundle_sizes, tags))
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     /// ` -> t`, ` -> (t {attrs})`, ` -> ()` (`printFunctionSignature`): an op's results
     pub(super) fn print_results(p: &mut Printer<'_, '_>, op: &Operation<'_>) -> fmt::Result {
         p.write_str(" -> ")?;
@@ -725,6 +744,7 @@ impl LlvmHand {
         if p.peek_ws() == Some(b'(') { Self::parse_types_with_attrs(p) } else { Ok((vec![p.ty()?], vec![Vec::new()])) }
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     /// `llvm.call_intrinsic "llvm.round"(%x) [bundles] {attrs} : (f32) -> f32` (LLVMDialect.cpp)
     pub(super) fn print_call_intrinsic(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
         let (n, bundle_sizes, tags) = Self::bundles(op)?;
@@ -747,6 +767,7 @@ impl LlvmHand {
         })())
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub(super) fn parse_call_intrinsic<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
         let intrin = p.string()?;
         p.expect("(")?;
@@ -812,6 +833,7 @@ impl LlvmHand {
         Ok((b, vs, ts))
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     /// `llvm.invoke cc @f(%a) to ^ok(..) unwind ^err(..) vararg(t) [bundles] {attrs} : (ta) -> r`
     /// (LLVMDialect.cpp), `%fp, (ta) -> r` after `:` for an indirect one
     pub(super) fn print_invoke(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
@@ -868,6 +890,7 @@ impl LlvmHand {
         })())
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub(super) fn parse_invoke<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
         let mut cconv = None;
         if p.peek_ws().is_some_and(|c| c.is_ascii_alphabetic() || c == b'_') {
@@ -938,6 +961,7 @@ impl LlvmHand {
         Ok(Operation { name: "llvm.invoke".into(), operands, successors: vec![normal, unwind], properties, attributes, ty: FunctionType { inputs, results }, loc, ..Operation::default() })
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     /// `llvm.landingpad cleanup (catch %a : t) (filter %b : !llvm.array<..>) : r` (LLVMDialect.cpp):
     /// a clause of an array a filter, else a catch
     pub(super) fn print_landingpad(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
@@ -961,6 +985,7 @@ impl LlvmHand {
         })())
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub(super) fn parse_landingpad<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
         let cleanup = p.eat_kw("cleanup");
         let (mut operands, mut inputs) = (Vec::new(), Vec::new());
@@ -990,6 +1015,7 @@ impl LlvmHand {
         }
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub(super) fn print_func(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
         let Some(Attribute::Str { lit: name, .. }) = Self::prop(op, "sym_name") else { return None };
         let Some(Attribute::Type(fty)) = Self::prop(op, "function_type") else { return None };
@@ -1072,6 +1098,7 @@ impl LlvmHand {
         })())
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub(super) fn parse_func<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
         let (mut linkage, mut visibility, mut unnamed, mut cconv) = (None, 0i64, 0i64, None);
         while p.peek_ws().is_some_and(|c| c.is_ascii_alphabetic() || c == b'_') {

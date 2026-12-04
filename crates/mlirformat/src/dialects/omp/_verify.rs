@@ -2,7 +2,7 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use crate::{DialectRules, Invalid, Operation, VerifyCx};
+use crate::{Invalid, VerifyCx};
 
 /// The checks of MLIR's OpenMP op verifiers that read only operand counts and entry blocks
 pub(crate) struct Omp;
@@ -31,6 +31,7 @@ const BLOCK_ARGS: &[(&str, &[&str])] = &[
 ];
 
 impl Omp {
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     /// Each operand group's size by its name, as `operandSegmentSizes` gives them
     pub(super) fn sizes(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Option<Vec<(&'static str, usize)>> {
         let sizes = crate::op::operand_segments(op)?;
@@ -39,6 +40,7 @@ impl Omp {
         (names.len() == sizes.len()).then(|| names.into_iter().zip(sizes).collect())
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub(super) fn why(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         let Some(sizes) = Self::sizes(v, op) else { return Ok(()) };
         let size = |name: &str| sizes.iter().find(|(n, _)| *n == name).map_or(0, |(_, k)| *k);
@@ -71,6 +73,7 @@ impl Omp {
     }
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl DialectRules for Omp {
     #[inline]
     fn namespace(&self) -> &str {

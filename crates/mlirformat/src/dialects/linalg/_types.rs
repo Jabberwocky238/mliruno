@@ -39,6 +39,7 @@ pub enum Ty<'s> {
 
 pub(super) type Typed<'a> = (ValueId, Type<'a>);
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 pub(super) struct RegionBuilder<'o, 'a> {
     pub(super) opt: &'o crate::MlirOpt,
     pub(super) ir: &'o mut crate::Ir<'a>,
@@ -61,6 +62,7 @@ impl<'o, 'a> RegionBuilder<'o, 'a> {
         RegionBuilder { opt, ir, seg, attrs, fns, args, ops: Vec::new() }
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     /// A new value named `name`
     pub(super) fn named(ir: &mut crate::Ir<'a>, seg: u32, name: String) -> ValueId {
         let v = ir.value(seg);
@@ -69,6 +71,7 @@ impl<'o, 'a> RegionBuilder<'o, 'a> {
         v
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub(super) fn emit(&mut self, name: &str, operands: &[&Typed<'a>], result: Option<Type<'a>>, given: Vec<NamedAttr<'a>>) -> Typed<'a> {
         let spec = self.opt.spec(name);
         let (props, mut attributes): (Vec<_>, Vec<_>) = given.into_iter().partition(|a| spec.is_some_and(|s| s.is_inherent(&a.name)));
@@ -429,6 +432,7 @@ impl<'o, 'a> RegionBuilder<'o, 'a> {
         self.finish()
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     #[inline]
     pub(super) fn finish(self) -> RegionId {
         let args = self.args.into_iter().map(|(value, ty)| crate::ir::BlockArg { value, ty, loc: None }).collect();
@@ -469,6 +473,7 @@ impl Dst {
         outs.iter().filter(|t| matches!(t, Type::Shaped(s) if s.kind == crate::ShapedKind::Tensor)).cloned().collect()
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub(super) fn short<'d>(p: &Printer<'_, 'd>, r: RegionId, init_first: bool, map_init: bool) -> Option<Operation<'d>> {
         if init_first && !map_init {
             return None;
@@ -489,6 +494,7 @@ impl Dst {
         (fits && yields).then_some(payload)
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub(super) fn print_short(p: &mut Printer<'_, '_>, payload: &Operation<'_>) -> fmt::Result {
         let mut all: Vec<NamedAttr<'_>> = match &payload.properties {
             Some(Attribute::Dict(xs)) => xs.clone(),

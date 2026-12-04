@@ -48,6 +48,7 @@ pub struct DmaWaitOp<'a> {
 }
 
 impl<'a> crate::VerifyOp<'a> for DmaWaitOp<'a> {
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
             if let Some((rank, n)) = crate::op::index_count_mismatch(v, op, 0, 1) {

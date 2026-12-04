@@ -1,12 +1,13 @@
 use alloc::format;
 use alloc::string::{String, ToString};
 
-use crate::{DialectRules, Invalid, Operation, VerifyCx};
+use crate::{Invalid, VerifyCx};
 
 /// The checks of MLIR's emitc op verifiers on their operands' types
 pub(crate) struct Emitc;
 
 impl Emitc {
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub(super) fn why(_v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         if op.name == "emitc.subscript"
             && op.ty.inputs.len() == op.operands.len()
@@ -26,6 +27,7 @@ impl Emitc {
     }
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl DialectRules for Emitc {
     #[inline]
     fn namespace(&self) -> &str {

@@ -3,6 +3,7 @@ use super::*;
 
 // ---- from nvvm_ops.rs ----
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 pub fn templates() -> Vec<Template> {
     vec![
         by_hand(nvvm::MmaOp::template(), parse_mma, print_mma),
@@ -54,6 +55,7 @@ pub(super) fn mma_type(case: &str) -> Attribute<'static> {
     Attribute::dialect_with("nvvm.mma_type", case)
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 /// The operands of each fragment, by the op's segment sizes
 pub(super) fn fragments<'o>(op: &'o Operation<'_>, n: usize) -> Option<Vec<&'o [ValueId]>> {
     let sizes = prop(op, "operandSegmentSizes")?.dense_values()?;
@@ -70,6 +72,7 @@ pub(super) fn fragments<'o>(op: &'o Operation<'_>, n: usize) -> Option<Vec<&'o [
     (at == op.operands.len()).then_some(out)
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 /// The type of each fragment's first operand: none for a fragment of none
 pub(super) fn first_types<'o, 'a>(op: &'o Operation<'a>, frags: &[&[ValueId]]) -> Option<Vec<&'o Type<'a>>> {
     let mut at = 0;
@@ -84,6 +87,7 @@ pub(super) fn first_types<'o, 'a>(op: &'o Operation<'a>, frags: &[&[ValueId]]) -
     Some(out)
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 /// `nvvm.mma.sync A[%a0, %a1]  B[%b0]  C[%c0]  {attrs} : (ta, tb, tc) -> r`: the PTX types of
 /// the multiplicands left out where the type of `A`'s first operand tells them (as MLIR's printer
 /// infers both from it)
@@ -110,6 +114,7 @@ pub(super) fn print_mma(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<f
     })())
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 /// `nvvm.mma.sp.sync A[..] B[..] C[..] sparseMetadata[%m] selector[%s] {attrs} : (ta, tb, tc) -> r`
 pub(super) fn print_mma_sp(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
     let frags = fragments(op, 5)?;
@@ -155,6 +160,7 @@ pub(super) fn tail<'a>(p: &mut Parser<'a, '_>) -> R<(Vec<NamedAttr<'a>>, Vec<Typ
     Ok((dict, types, result))
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 pub(super) fn finish<'a>(p: &mut Parser<'a, '_>, name: &'static str, frags: Vec<Vec<ValueId>>, types: Vec<Type<'a>>, result: Type<'a>, dict: Vec<NamedAttr<'a>>, inferred: [Option<&str>; 2]) -> R<Operation<'a>> {
     let mut props = Vec::new();
     for (name, ty) in PTX_TYPES.iter().zip(inferred) {
@@ -180,6 +186,7 @@ pub(super) fn finish<'a>(p: &mut Parser<'a, '_>, name: &'static str, frags: Vec<
     Ok(Operation { name: name.into(), operands, properties, attributes, ty: FunctionType { inputs, results: vec![result] }, loc, ..Operation::default() })
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 pub(super) fn parse_mma<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
     let frags = vec![fragment(p, "A")?, fragment(p, "B")?, fragment(p, "C")?];
     let (dict, types, result) = tail(p)?;
@@ -188,6 +195,7 @@ pub(super) fn parse_mma<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
     finish(p, "nvvm.mma.sync", frags, types, result, dict, inferred)
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 pub(super) fn parse_mma_sp<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
     let mut frags = vec![fragment(p, "A")?, fragment(p, "B")?, fragment(p, "C")?];
     frags.push(fragment(p, "sparseMetadata")?);
@@ -197,6 +205,7 @@ pub(super) fn parse_mma_sp<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
     finish(p, "nvvm.mma.sp.sync", frags, types, result, dict, inferred)
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 /// `nvvm.mma.block_scale A[..] B[..] C[..] scaleA[%d, %b, %t] scaleB[..] {attrs} : (ta, tb, tc) ->
 /// r`, `sparseMetadata[%m] selector[%s]` before the scales of `nvvm.mma.sp.block_scale`: the
 /// multiplicands' PTX types left out where their operand types tell them
@@ -229,14 +238,17 @@ pub(super) fn print_scaled(op: &Operation<'_>, p: &mut Printer<'_, '_>, sparse: 
     })())
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 pub(super) fn print_block_scale(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
     print_scaled(op, p, false)
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 pub(super) fn print_sp_block_scale(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
     print_scaled(op, p, true)
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 pub(super) fn parse_scaled<'a>(p: &mut Parser<'a, '_>, name: &'static str, sparse: bool) -> R<Operation<'a>> {
     let mut frags = vec![fragment(p, "A")?, fragment(p, "B")?, fragment(p, "C")?];
     let i32_ty = Type::int(32);
@@ -284,10 +296,12 @@ pub(super) fn parse_scaled<'a>(p: &mut Parser<'a, '_>, name: &'static str, spars
     Ok(Operation { name: name.into(), operands, properties, attributes, ty: FunctionType { inputs, results: vec![result] }, loc, ..Operation::default() })
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 pub(super) fn parse_block_scale<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
     parse_scaled(p, "nvvm.mma.block_scale", false)
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 pub(super) fn parse_sp_block_scale<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
     parse_scaled(p, "nvvm.mma.sp.block_scale", true)
 }

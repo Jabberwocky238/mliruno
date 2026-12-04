@@ -1,7 +1,7 @@
 use alloc::string::ToString;
 
-use crate::{DialectRules, Invalid, VerifyCx};
-use crate::{Dim, Operation, ShapedKind, Signedness, Type};
+use crate::{Invalid, VerifyCx};
+use crate::{Dim, ShapedKind, Signedness, Type};
 
 pub(crate) struct ArmSve;
 
@@ -16,6 +16,7 @@ impl ArmSve {
     }
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl DialectRules for ArmSve {
     #[inline]
     fn namespace(&self) -> &str {

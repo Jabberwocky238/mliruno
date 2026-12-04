@@ -9,6 +9,7 @@ pub(super) const ENUMS: [(&str, &str); 4] = [("nan_mode", "tosa.nan_mode"), ("bl
 /// Words that begin an attribute, not the case of an enum
 pub(super) const ATTR_WORDS: [&str; 8] = ["true", "false", "unit", "dense", "array", "affine_map", "sparse", "dense_resource"];
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 /// The templates of the tosa ops this reads and prints
 pub fn templates() -> Vec<Template> {
     macro_rules! plain {
@@ -78,6 +79,7 @@ pub(super) fn write_dict(p: &mut Printer<'_, '_>, op: &str, attrs: &[NamedAttr<'
     p.write_char('}')
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 pub(super) fn parse<'a, O: Op<'static>>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
     let name = O::spec().name;
     let operands = hand::values(p)?;
@@ -92,6 +94,7 @@ pub(super) fn parse<'a, O: Op<'static>>(p: &mut Parser<'a, '_>) -> R<Operation<'
     Ok(Operation { name: name.into(), operands, properties, attributes, ty, loc, ..Operation::default() })
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 pub(super) fn print(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
     if !op.regions.is_empty() || !op.successors.is_empty() || op.ty.inputs.len() != op.operands.len() {
         return None;
@@ -108,6 +111,7 @@ pub(super) fn print(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::
     })())
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 /// `tosa.cond_if %c (%x = %v) : tensor<i1> (ins) -> outs { then } else { else }`
 pub(super) fn parse_if<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
     let cond = p.value()?;
@@ -141,6 +145,7 @@ pub(super) fn parse_if<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
     Ok(Operation { name: "tosa.cond_if".into(), operands, properties, attributes, regions: alloc::vec![then, other], ty: FunctionType { inputs: ins, results }, loc, ..Operation::default() })
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 pub(super) fn print_if(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
     let ([cond, inputs @ ..], [cond_ty, input_tys @ ..], [then, other]) = (op.operands.as_slice(), op.ty.inputs.as_slice(), op.regions.as_slice()) else { return None };
     let attrs = visible(op, &[]);
@@ -168,6 +173,7 @@ pub(super) fn print_if(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fm
     })())
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 /// `tosa.while_loop (%x = %v) : (ins) -> outs { cond } do { body }`
 pub(super) fn parse_while<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
     let (names, inputs) = if p.at(b'(') { hand::bindings(p)? } else { Default::default() };
@@ -186,6 +192,7 @@ pub(super) fn parse_while<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
     Ok(Operation { name: "tosa.while_loop".into(), operands: inputs, properties, attributes, regions: alloc::vec![cond, body], ty: FunctionType { inputs: tys, results }, loc, ..Operation::default() })
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 pub(super) fn print_while(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
     let [cond, body] = op.regions.as_slice() else { return None };
     let attrs = visible(op, &[]);

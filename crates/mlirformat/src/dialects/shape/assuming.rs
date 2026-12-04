@@ -3,7 +3,7 @@ use crate::Read;
 use super::*;
 use crate::Registry;
 use mlircontext::OperationState;
-use crate::Operation;
+
 use alloc::format;
 
 // ---- from shape_ops.rs ----

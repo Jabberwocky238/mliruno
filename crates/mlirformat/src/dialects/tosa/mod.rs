@@ -3,7 +3,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 
 use crate::op as hand;
-use crate::op::by_hand;
+
 use crate::op::split;
 use crate::op::visible;
 use crate::Attribute;

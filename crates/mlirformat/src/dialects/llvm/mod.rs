@@ -2,7 +2,7 @@
 
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 
-use crate::op::by_hand;
+
 use crate::op::has_prop;
 use crate::op::named;
 use crate::op::prop;

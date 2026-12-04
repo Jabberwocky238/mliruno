@@ -3,6 +3,7 @@ use super::*;
 
 // ---- from spirv_ops.rs ----
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 pub fn templates() -> Vec<Template> {
     alloc::vec![
         by_hand(spirv::ModuleOp::template(), parse_module, print_module),
@@ -16,6 +17,7 @@ pub fn templates() -> Vec<Template> {
     ]
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 /// `wraps "spirv.IAdd"(%a, %b) : (i32, i32) -> i32`: the op of the region, which yields its result
 pub(super) fn parse_spec_operation<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
     p.expect_lit("wraps")?;
@@ -33,6 +35,7 @@ pub(super) fn parse_spec_operation<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a
     Ok(Operation { name: Str::Borrowed("spirv.SpecConstantOperation"), regions: alloc::vec![region], ty, ..Operation::default() })
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 pub(super) fn print_spec_operation(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
     let &[r] = &op.regions[..] else { return None };
     let &[b] = &p.blocks_of(r)[..] else { return None };
@@ -49,6 +52,7 @@ pub(super) fn print_spec_operation(op: &Operation<'_>, p: &mut Printer<'_, '_>) 
     })())
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 /// `spirv.module [@name] Logical GLSL450 [requires #spirv.vce<..>] [attributes {..}] { .. }`
 pub(super) fn parse_module<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
     let mut props = Vec::new();
@@ -72,6 +76,7 @@ pub(super) fn parse_module<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
     Ok(Operation { name: Str::Borrowed("spirv.module"), properties, attributes, regions: alloc::vec![body], loc, ..Operation::default() })
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 pub(super) fn print_module(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
     let [body] = op.regions.as_slice() else { return None };
     let addressing = prop(op, "addressing_model")?.case_of("spirv.addressing_model")?;
@@ -99,6 +104,7 @@ pub(super) fn print_module(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Optio
     })())
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 /// `spirv.func @f(%a: t) -> t "None" [attributes {..}] { .. }`
 pub(super) fn parse_func<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
     let mut control = |p: &mut Parser<'a, '_>| {
@@ -108,17 +114,20 @@ pub(super) fn parse_func<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
     hand::parse_func_as(p, "spirv.func", None, &[], &mut control, false)
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 pub(super) fn print_func(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
     let control = prop(op, "function_control")?.case_of("spirv.function_control")?;
     hand::print_func_as(op, p, None, &[], &["function_control"], &|p| write!(p, " \"{control}\""), false)
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 /// `spirv.ARM.Graph @g(%a: t) -> t [attributes {..}] { .. }`: a function's syntax, its type a
 /// graph type (MLIR's `GraphARMOp::parse` / `print`)
 pub(super) fn parse_graph<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
     hand::parse_func_as(p, "spirv.ARM.Graph", None, &[], &mut |_| Ok(alloc::vec::Vec::new()), false)
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 pub(super) fn print_graph(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
     hand::print_func_as(op, p, None, &[], &[], &|_| Ok(()), false)
 }
@@ -352,6 +361,7 @@ pub(super) fn first_member(t: &crate::Type<'_>) -> Option<alloc::string::String>
     (members == 2).then(|| inner[..first].trim().into())
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 /// `spirv.IAddCarry {attrs} %a, %b : !spirv.struct<(t, t)>`: both operands the first member's type
 pub(super) fn parse_extended<'a, const K: usize>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
     let name = EXTENDED[K];
@@ -370,6 +380,7 @@ pub(super) fn parse_extended<'a, const K: usize>(p: &mut Parser<'a, '_>) -> R<Op
     Ok(Operation { name: Str::Borrowed(name), operands, properties, attributes, ty: crate::FunctionType { inputs, results: alloc::vec![result] }, loc, ..Operation::default() })
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 pub(super) fn print_extended(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
     let [result] = op.ty.results.as_slice() else { return None };
     let member = first_member(result)?;

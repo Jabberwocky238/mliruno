@@ -2,7 +2,7 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use crate::{Invalid, Operation, VerifyCx};
+use crate::{Invalid, VerifyCx};
 use crate::Attribute;
 
 const CCONVS: &[&str] = &[
@@ -23,6 +23,7 @@ const LINKAGES: &[&str] = &[
 pub(crate) struct Llvm;
 
 impl Llvm {
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     /// The word of a `#llvm.linkage<..>` property (`None`: none)
     pub(super) fn linkage(op: &Operation<'_>) -> Option<String> {
         let text = crate::op::prop(op, "linkage")?.to_string();
@@ -30,6 +31,7 @@ impl Llvm {
         Some(String::from(inner.trim_end_matches('>').trim()))
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     /// Whether an op's region 0 has no block (`None`: not known)
     pub(super) fn empty_body(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Option<bool> {
         match op.regions.first() {
@@ -77,8 +79,8 @@ impl Llvm {
 }
 
 
-impl crate::VerifyDialect for super::LlvmDialect {
-    fn verify_attr(&self, _v: &VerifyCx<'_, '_>, a: &Attribute<'_>) -> Result<(), Invalid> {
+impl crate::VerifyDialect for super::LlvmDialect<'_> {
+    fn verify_attr<'a, O: crate::Registry<'a>>(_v: &crate::VerifyCx<'_, 'a, O>, a: &Attribute<'_>) -> Result<(), Invalid> {
         let Attribute::Extended { ext, .. } = a else { return Ok(()) };
         let cases = match ext.mnemonic() {
             "cconv" => CCONVS,

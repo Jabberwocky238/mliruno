@@ -111,6 +111,7 @@ pub struct AffineLinearizeIndexOp<'a> {
 }
 
 impl<'a> crate::VerifyOp<'a> for AffineLinearizeIndexOp<'a> {
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
             let (Some(basis), Some(sizes)) = (Rules::ints(op, "static_basis"), crate::op::operand_segments(op)) else { return Ok(()) };

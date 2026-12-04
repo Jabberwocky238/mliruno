@@ -4,6 +4,7 @@ use super::*;
 
 // ---- from transform_ops.rs ----
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 pub fn templates() -> Vec<Template> {
     alloc::vec![
         hand::func::<transform::NamedSequenceOp<'static>>(transform::NamedSequenceOp::template()),
@@ -16,6 +17,7 @@ pub fn templates() -> Vec<Template> {
     ]
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 /// `pdl_interp.foreach %x : T in %range { .. } {attrs} -> ^next`: the loop variable the entry
 /// block's argument, the range `!pdl.range<T>`
 pub(super) fn parse_foreach<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
@@ -46,6 +48,7 @@ pub(super) fn parse_foreach<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
     })
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 pub(super) fn print_foreach(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
     let ([range], [body], [next]) = (op.operands.as_slice(), op.regions.as_slice(), op.successors.as_slice()) else { return None };
     let [arg] = p.entry_args(*body)?.try_into().ok()?;

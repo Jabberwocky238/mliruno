@@ -1,12 +1,13 @@
 use alloc::format;
 use alloc::string::{String, ToString};
 
-use crate::{DialectRules, Invalid, Operation, VerifyCx};
+use crate::{Invalid, VerifyCx};
 
 /// The checks of `ml_program.output` / `ml_program.return` against their function
 pub(crate) struct MlProgram;
 
 impl MlProgram {
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub(super) fn why(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         if !matches!(&*op.name, "ml_program.output" | "ml_program.return") {
             return Ok(());
@@ -24,6 +25,7 @@ impl MlProgram {
     }
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl DialectRules for MlProgram {
     #[inline]
     fn namespace(&self) -> &str {

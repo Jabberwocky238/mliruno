@@ -2,7 +2,7 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use crate::{DialectRules, Invalid, Operation, Type, VerifyCx};
+use crate::{Invalid, Type, VerifyCx};
 use crate::ShapedKind;
 
 /// The checks of MLIR's `verifyStructuredOpInterface` and `linalg.yield`'s verifier that need no
@@ -22,6 +22,7 @@ impl Linalg {
         }
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub(super) fn structured(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         let Some([ins, outs]) = crate::op::operand_segments(op).as_deref().map(|s| <[usize; 2]>::try_from(s).ok()).flatten() else { return Ok(()) };
         let tys = &op.ty.inputs;
@@ -62,6 +63,7 @@ impl Linalg {
         Self::yields(v, op, &tys[ins..])
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     /// `linalg.yield`'s verifier, on the yield ending `op`'s body: one value of each of `inits`'
     /// elements
     pub(super) fn yields(v: &VerifyCx<'_, '_>, op: &Operation<'_>, inits: &[Type<'_>]) -> Result<(), String> {
@@ -80,6 +82,7 @@ impl Linalg {
         Ok(())
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     /// `linalg.map`: its last operand its init
     pub(super) fn map(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         match op.ty.inputs.split_last() {
@@ -88,6 +91,7 @@ impl Linalg {
         }
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     /// `linalg.reduce` (`SameVariadicOperandSize`): its inputs, then as many inits
     pub(super) fn reduce(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         let tys = &op.ty.inputs;
@@ -104,6 +108,7 @@ impl Linalg {
     }
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl DialectRules for Linalg {
     #[inline]
     fn namespace(&self) -> &str {

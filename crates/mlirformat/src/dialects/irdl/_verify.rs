@@ -1,7 +1,7 @@
 use alloc::format;
 use alloc::string::{String, ToString};
 
-use crate::{Attribute, DialectRules, Invalid, Operation, VerifyCx};
+use crate::{Attribute, Invalid, VerifyCx};
 
 /// The checks of MLIR's irdl op verifiers that compare their operands with their names
 pub(crate) struct Irdl;
@@ -20,6 +20,7 @@ impl Irdl {
         }
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub(super) fn why(_v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         let n = op.operands.len();
         let names = || Self::count(crate::op::prop(op, "names"));
@@ -51,6 +52,7 @@ impl Irdl {
     }
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl DialectRules for Irdl {
     #[inline]
     fn namespace(&self) -> &str {

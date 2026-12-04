@@ -1,12 +1,13 @@
 use alloc::format;
 use alloc::string::{String, ToString};
 
-use crate::{DialectRules, Invalid, Operation, VerifyCx};
+use crate::{Invalid, VerifyCx};
 
 /// The checks of MLIR's x86 op verifiers that count indices
 pub(crate) struct X86;
 
 impl X86 {
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub(super) fn why(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         if matches!(&*op.name, "x86.amx.tile_load" | "x86.amx.tile_store")
             && let Some((rank, _)) = crate::op::index_count_mismatch(v, op, 0, 1)
@@ -17,6 +18,7 @@ impl X86 {
     }
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl DialectRules for X86 {
     #[inline]
     fn namespace(&self) -> &str {

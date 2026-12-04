@@ -1,7 +1,7 @@
 use alloc::format;
 use alloc::string::{String, ToString};
 
-use crate::{DialectRules, Invalid, Operation, Type, VerifyCx};
+use crate::{Invalid, Type, VerifyCx};
 use crate::Attribute;
 
 /// The checks of MLIR's `async.func` verifier (`FuncOp::verify`, `ReturnOp::verify`)
@@ -18,6 +18,7 @@ impl Async {
         matches!(t, Type::Extended(e) if e.name == "async.token")
     }
 
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub(super) fn func(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         let Some(Attribute::Type(Type::Function(f))) = crate::op::prop(op, "function_type") else { return Ok(()) };
         if f.results.is_empty() {
@@ -44,6 +45,7 @@ impl Async {
     }
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl DialectRules for Async {
     #[inline]
     fn namespace(&self) -> &str {

@@ -9,6 +9,7 @@ pub(super) const VISIBILITIES: [&str; 3] = ["", "hidden", "protected"];
 
 pub(super) const UNNAMED_ADDRS: [&str; 3] = ["", "local_unnamed_addr", "unnamed_addr"];
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 pub fn templates() -> Vec<Template> {
     vec![
         by_hand(llvm::GlobalOp::template(), parse_global, print_global),
@@ -34,6 +35,7 @@ pub(super) fn str_len(lit: &str) -> u64 {
     n
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 /// Whether the unit property `name` is set (not left out, not `false`)
 pub(super) fn unit(op: &Operation<'_>, name: &str) -> bool {
     has_prop(op, name) && !matches!(prop(op, name), Some(Attribute::Bool(false)))
@@ -81,6 +83,7 @@ pub(super) fn parse_common<'a>(p: &mut Parser<'a, '_>, props: &mut Vec<crate::Na
     Ok(())
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 /// What [`parse_common`] reads, `None` where the op's properties are not of it
 pub(super) fn print_common(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
     let linkage = prop(op, "linkage")?.case_of("llvm.linkage")?;
@@ -102,6 +105,7 @@ pub(super) fn print_common(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Optio
     })())
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 /// `llvm.mlir.alias linkage? visibility? thread_local? unnamed_addr? @x attr-dict : type region`
 pub(super) fn parse_alias<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
     let mut props = Vec::new();
@@ -118,6 +122,7 @@ pub(super) fn parse_alias<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
     Ok(Operation { name: "llvm.mlir.alias".into(), properties, attributes, regions: vec![region], loc, ..Operation::default() })
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 pub(super) fn print_alias(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
     let sym = str_of(prop(op, "sym_name")?)?;
     let Attribute::Type(ty) = prop(op, "alias_type")? else { return None };
@@ -138,6 +143,7 @@ pub(super) fn print_alias(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option
     })())
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 pub(super) fn parse_global<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
     let mut props = Vec::new();
     parse_common(p, &mut props, true)?;
@@ -184,6 +190,7 @@ pub(super) fn parse_global<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
     Ok(Operation { name: "llvm.mlir.global".into(), properties, attributes, regions: vec![region], loc, ..Operation::default() })
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 pub(super) fn print_global(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
     let sym = str_of(prop(op, "sym_name")?)?;
     let Attribute::Type(ty) = prop(op, "global_type")? else { return None };
@@ -225,6 +232,7 @@ pub(super) fn print_global(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Optio
     })())
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 /// `%r = llvm.shufflevector %a, %b [0, 1] attr-dict : vector<4xf32>`
 pub(super) fn parse_shuffle<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
     let a = p.value()?;
@@ -264,6 +272,7 @@ pub(super) fn llvm_vec_of(body: &str, n: i64) -> Option<Type<'static>> {
     Parser::read(&text, |q| q.ty()).ok().map(|t| t.owned())
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 pub(super) fn print_shuffle(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
     let ([a, b], [ta, tb], [_]) = (op.operands.as_slice(), op.ty.inputs.as_slice(), op.ty.results.as_slice()) else { return None };
     if ta != tb {
@@ -292,6 +301,7 @@ pub(super) fn print_shuffle(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Opti
 /// The name of a debug intrinsic and of its value
 pub(super) const DBG: [(&str, &str); 2] = [("llvm.intr.dbg.value", "value"), ("llvm.intr.dbg.declare", "addr")];
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 /// `llvm.intr.dbg.value #var #expr? = %v : t attr-dict`
 pub(super) fn parse_dbg<'a, const K: usize>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
     let name = DBG[K].0;
@@ -311,6 +321,7 @@ pub(super) fn parse_dbg<'a, const K: usize>(p: &mut Parser<'a, '_>) -> R<Operati
     Ok(Operation { name: name.into(), operands: vec![v], properties, attributes, ty: FunctionType { inputs: vec![t], results: Vec::new() }, loc, ..Operation::default() })
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 pub(super) fn print_dbg<const K: usize>(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
     let ([v], [t]) = (op.operands.as_slice(), op.ty.inputs.as_slice()) else { return None };
     let var = prop(op, "varInfo")?;
