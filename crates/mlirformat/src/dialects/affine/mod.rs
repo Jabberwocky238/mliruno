@@ -31,6 +31,8 @@ use core::fmt::Write;
 use mlirformat::BlockId;
 
 mod _syntax;
+mod _verify;
+pub(crate) use _verify::Affine as Rules;
 pub use _syntax::*;
 mod apply;
 pub use apply::*;

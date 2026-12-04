@@ -1844,6 +1844,14 @@ impl<'x> Verifier<'x> {
     }
 
     /// The ops whose regions hold the op verified, the innermost last
+    /// An attribute with its alias (`#map`) written out
+    pub(crate) fn unalias<'a>(&'a self, a: &'a Attribute<'a>) -> &'a Attribute<'a> {
+        match a {
+            Attribute::Extended { ext, .. } if ext.body.is_none() && ext.params.is_empty() => self.attr_aliases.iter().find(|(n, _)| *n == &*ext.name).map_or(a, |(_, v)| *v),
+            a => a,
+        }
+    }
+
     #[inline]
     pub(crate) fn parents(&self) -> &[&'x Operation<'x>] {
         &self.parents

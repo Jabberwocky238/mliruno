@@ -1882,6 +1882,8 @@ impl MlirOpt {
         opt.load(complex::ComplexDialect);
         #[cfg(feature = "dialect.affine")]
         opt.load(affine::AffineDialect);
+        #[cfg(feature = "dialect.affine")]
+        opt.rules(crate::dialects::affine::Rules);
         #[cfg(feature = "dialect.async")]
         opt.load(r#async::AsyncDialect);
         #[cfg(feature = "dialect.bufferization")]
