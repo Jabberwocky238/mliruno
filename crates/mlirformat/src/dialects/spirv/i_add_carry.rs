@@ -32,6 +32,7 @@ use super::*;
 /// Generic form only (custom C++ syntax).
 #[mlir::op(
     "spirv.IAddCarry",
+    custom,
     results(result),
     traits(
         AlwaysSpeculatableImplTrait,
@@ -191,6 +192,45 @@ pub struct IAddCarryOp<'a> {
     pub operand1_ty: Type<'a>,
     pub operand2_ty: Type<'a>,
     pub result: Type<'a>,
+}
+
+/// `{..} %a, %b : !spirv.struct<(t, t)>`: the operands of the type of the struct's first member
+impl<'a> crate::Parse<'a> for IAddCarryOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        let dict = p.opt_dict()?;
+        let operands = crate::op::values(p)?;
+        let [operand1, operand2] = operands[..] else { return p.err("expected two operands") };
+        p.expect(":")?;
+        let result = p.ty()?;
+        let Some(member) = first_member(&result) else { return p.err("expected spirv.struct type with two members") };
+        let member = match crate::parse::Parser::<'_, '_, crate::parse::NoOps>::read(&member, |q| q.ty()) {
+            Ok(t) => t.owned(),
+            Err(e) => return p.err(alloc::format!("{e:?}")),
+        };
+        let mut op = IAddCarryOp::default();
+        let attrs = op.take_inherent(dict);
+        let loc = p.opt_loc()?;
+        let parts = IAddCarryOpParts { operand1, operand2, operand1_ty: member.clone(), operand2_ty: member, result };
+        Ok((op, IAddCarryOp::state(parts.typed(p), attrs, loc)))
+    }
+}
+
+impl<'a> crate::Print<'a> for IAddCarryOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = IAddCarryOp::parts(p.ssa(), op);
+        let Some(member) = first_member(&parts.result) else { return p.generic(op) };
+        if [&parts.operand1_ty, &parts.operand2_ty].iter().any(|t| alloc::format!("{t}") != member) {
+            return p.generic(op);
+        }
+        let attrs = crate::op::visible(p, op, &[]);
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
+        p.write_char(' ')?;
+        if !attrs.is_empty() {
+            p.attr_dict("", &attrs, &[])?;
+        }
+        p.values(&[parts.operand1, parts.operand2], ", ")?;
+        write!(p, " : {}", parts.result)
+    }
 }
 
 #[cfg(test)]
