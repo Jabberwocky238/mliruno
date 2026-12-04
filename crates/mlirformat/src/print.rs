@@ -1243,7 +1243,7 @@ const ALIASED: &[(&str, &str, bool)] = &[
 /// written by it, the definitions first (by depth, types first, then by name, then as first met;
 /// the second `map` is `map1`)
 fn realias(text: &str, read: &[(String, String)], visits: Option<&str>) -> String {
-    let canonical = |t: &str| canonical_di(&llvm_params(&canonical_dlti(&canonical_quant(&canonical_llvm(&canonical_block_scaled(&canonical_dialect_types(&canonical_dims(&canonical_affine(&canonical_locs(&one_line(&expand(t, read, 0))))))))))));
+    let canonical = |t: &str| canonical_di(&llvm_params(&canonical_dlti(&canonical_quant(&canonical_llvm(&canonical_block_scaled(&canonical_dialect_types(&canonical_dims(&canonical_affine(&canonical_struct_params(&canonical_locs(&one_line(&expand(t, read, 0)))))))))))));
     let body = canonical(text);
     // where they are first met: in the order MLIR's alias walk visits them (the generic form), else
     // as written
@@ -2301,6 +2301,49 @@ fn canonical_di(text: &str) -> String {
             out.push('>');
             (i, from) = (end, end);
             continue;
+        }
+        i += 1;
+    }
+    out.push_str(&text[from..]);
+    out
+}
+
+/// The `<k=v, ..>` of a dialect attribute (`#ns.name<..>`, or one written without its name after
+/// `= `) whose every entry is `key = value`: written with ` = `, as `struct(params)` prints them
+fn canonical_struct_params(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::new();
+    let (mut i, mut from) = (0, 0);
+    while i < bytes.len() {
+        if bytes[i] == b'"' {
+            i = string_end(bytes, i);
+            continue;
+        }
+        if bytes[i] == b'<' {
+            let head = &text[..i];
+            let word_start = head.rfind(|c: char| !(c.is_ascii_alphanumeric() || "._$".contains(c))).map_or(0, |k| k + 1);
+            let named = head[..word_start].ends_with('#') && head[word_start..].contains('.');
+            let bare = head.ends_with("= ") || head.ends_with('=');
+            if (named || bare) && let Some(end) = angle_end(bytes, i) {
+                let inner = &text[i + 1..end - 1];
+                let entries = top_level_split(inner);
+                let pairs: Option<Vec<(&str, &str)>> = entries
+                    .iter()
+                    .map(|e| {
+                        let at = top_level_eq(e)?;
+                        let (k, v) = (e[..at].trim(), e[at + 1..].trim());
+                        (!k.is_empty() && !v.is_empty() && k.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')).then_some((k, v))
+                    })
+                    .collect();
+                if let Some(pairs) = pairs.filter(|ps| !ps.is_empty()) {
+                    out.push_str(&text[from..=i]);
+                    let parts: Vec<String> = pairs.iter().map(|(k, v)| format!("{k} = {}", canonical_struct_params(v))).collect();
+                    out.push_str(&parts.join(", "));
+                    out.push('>');
+                    (i, from) = (end, end);
+                    continue;
+                }
+            }
         }
         i += 1;
     }
