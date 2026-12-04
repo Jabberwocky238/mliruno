@@ -562,7 +562,8 @@ impl Cl {
                 if lo.is_empty() && up.is_empty() {
                     return None;
                 }
-                let lower = lo.first().map_or(String::new(), |l| format!("{} : {} ", t(*l), lts[0]));
+                // `( to ..` without a lower bound: MLIR's printer spaces `to` after its optional group
+                let lower = lo.first().map_or(String::from(" "), |l| format!("{} : {} ", t(*l), lts[0]));
                 format!("{lower}to {}", pairs(up, uts))
             }
             Cl::Order => {
