@@ -665,6 +665,7 @@ impl<'f> Combiner<'f> {
                     self.mem_transfer(i, &n)
                 }
                 Value::Const(Constant { kind: ConstKind::Global(n), .. }) if n.starts_with("llvm.stackrestore.") => self.stack_restore(i),
+                Value::Const(Constant { kind: ConstKind::Global(n), .. }) if n.starts_with("llvm.va_end.") => self.va_end(i),
                 _ => match simplify(&self.query(i), i) {
                     Some(v) => self.replace(i, v),
                     None if self.constant_to_rhs(i) => Act::Same,
@@ -987,6 +988,12 @@ impl<'f> Combiner<'f> {
             }
             BinOp::SDiv => {
                 let Some(c) = c else {
+                    // both non-negative: udiv
+                    if self.known(&x).sign_bit_zero() && self.known(&y).sign_bit_zero() {
+                        let mut nf = Flags::default();
+                        nf.int.exact = flags.int.exact;
+                        return new(BinOp::UDiv, nf, x, y);
+                    }
                     return Act::Nothing;
                 };
                 let nsw = Flags {
@@ -1076,6 +1083,21 @@ impl<'f> Combiner<'f> {
                     &name,
                 );
                 self.replace(i, v)
+            }
+            BinOp::SRem => {
+                // X % -C -> X % C
+                if let Some(c) = c
+                    && c & min_signed != 0
+                    && c != min_signed
+                {
+                    self.replace_operand(i, 1, konst(truncate(c.wrapping_neg(), w)));
+                    return Act::Same;
+                }
+                // both non-negative: urem
+                if self.known(&y).sign_bit_zero() && self.known(&x).sign_bit_zero() {
+                    return new(BinOp::URem, Flags::default(), x, y);
+                }
+                Act::Nothing
             }
             BinOp::URem => {
                 let Some(c) = c.filter(|c| c.is_power_of_two()) else {
@@ -1852,6 +1874,15 @@ mod tests {
             "instcombine",
             include_str!("../../tests/opt/instcombine/boolmask.ll"),
             include_str!("../../tests/opt/instcombine/boolmask.expected.ll"),
+        );
+    }
+
+    #[test]
+    fn remainders() {
+        check(
+            "instcombine",
+            include_str!("../../tests/opt/instcombine/rem.ll"),
+            include_str!("../../tests/opt/instcombine/rem.expected.ll"),
         );
     }
 

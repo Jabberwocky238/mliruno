@@ -137,6 +137,36 @@ impl Combiner<'_> {
         Act::Nothing
     }
 
+    /// LLVM's `visitVAEndInst` (not `visitCallBase`): with a `va_start` of the list just
+    /// above (or a `va_copy` into it, not from it), but other `va_end`s, both go
+    /// (`removeTriviallyEmptyRange`).
+    pub(super) fn va_end(&mut self, i: InstId) -> Act {
+        let Some(b) = self.block[i.0 as usize] else { return Act::Nothing };
+        let insts = self.f.block(b).insts.clone();
+        let at = insts.iter().position(|&x| x == i).unwrap_or(0);
+        let list = self.arg(i, 1);
+        let intrinsic = |f: &Function, x: InstId| match (&f.inst(x).op, f.inst(x).args.first()) {
+            (Op::Call(_), Some(Value::Const(Constant { kind: ConstKind::Global(n), .. }))) if n.starts_with("llvm.") => Some(n.clone()),
+            _ => None,
+        };
+        for &x in insts[..at].iter().rev() {
+            let Some(n) = intrinsic(self.f, x) else { break };
+            if n.starts_with("llvm.va_end.") || n.starts_with("llvm.dbg.") || n.starts_with("llvm.pseudoprobe") {
+                continue;
+            }
+            let start = n.starts_with("llvm.va_start.") || (n.starts_with("llvm.va_copy.") && self.f.inst(x).args.get(2) != Some(&list));
+            if !start {
+                break;
+            }
+            if self.f.inst(x).args.get(1) == Some(&list) {
+                self.erase(x);
+                self.erase(i);
+                return Act::Nothing;
+            }
+        }
+        Act::Nothing
+    }
+
     /// LLVM's `canonicalizeConstantArg0ToArg1` for a commutative intrinsic: a constant first
     /// argument (and its attributes) swapped with the second.
     pub(super) fn constant_to_rhs(&mut self, i: InstId) -> bool {

@@ -395,17 +395,36 @@ fn compute(f: &Function, v: &Value, depth: u32, cx: Option<&Cx<'_>>) -> Known {
         }
         Op::Bin(BinOp::Add, _) => Known::add_sub(true, &a(0), &a(1)),
         Op::Bin(BinOp::Sub, _) => Known::add_sub(false, &a(0), &a(1)),
-        Op::Bin(BinOp::Mul, _) => {
+        Op::Bin(BinOp::Mul, fl) => {
             let (x, y) = (a(0), a(1));
             if x.is_constant() && y.is_constant() {
                 return Known::constant(w, x.one.wrapping_mul(y.one));
             }
             let tz = (x.trailing_zeros() + y.trailing_zeros()).min(w);
-            Known {
+            // the product's bound: leading zeros (`KnownBits::mul`)
+            let lz = (x.leading_zeros() + y.leading_zeros()).saturating_sub(w);
+            let mut k = Known {
                 w,
-                zero: mask(tz),
+                zero: mask(tz) | high(w, lz),
                 one: 0,
+            };
+            // computeKnownBitsMul's signs of an `nsw` product
+            if fl.int.nsw {
+                let non_negative = inst.args[0] == inst.args[1]
+                    || (x.sign_bit_zero() && y.sign_bit_zero())
+                    || (x.sign_bit_one() && y.sign_bit_one());
+                let nonzero = |k: &Known| k.one != 0;
+                let negative = !non_negative
+                    && ((x.sign_bit_one() && y.sign_bit_zero() && nonzero(&y))
+                        || (y.sign_bit_one() && x.sign_bit_zero() && nonzero(&x)));
+                let sign = 1u128 << (w - 1);
+                if non_negative && !k.sign_bit_one() {
+                    k.zero |= sign;
+                } else if negative && !k.sign_bit_zero() {
+                    k.one |= sign;
+                }
             }
+            k
         }
         Op::Bin(op @ (BinOp::Shl | BinOp::LShr | BinOp::AShr), _) => {
             let x = a(0);
@@ -460,10 +479,93 @@ fn compute(f: &Function, v: &Value, depth: u32, cx: Option<&Cx<'_>>) -> Known {
                 one: x.one | if x.sign_bit_one() { high } else { 0 },
             }
         }
+        Op::Bin(BinOp::URem, _) => urem(&a(0), &a(1)),
+        Op::Bin(BinOp::SRem, _) => srem(&a(0), &a(1)),
+        Op::Bin(BinOp::UDiv, fl) => udiv(&a(0), &a(1), fl.int.exact),
         Op::Select(_) => a(1).meet(&a(2)),
         Op::Phi { .. } => phi(f, *i, w, depth, cx),
         _ => Known::unknown(w),
     }
+}
+
+/// LLVM's `KnownBits::remGetLowBits`: the low bits a divisor's known trailing zeros keep.
+fn rem_low(l: &Known, r: &Known) -> Known {
+    let zero = r.is_constant() && r.one == 0;
+    if !zero && r.zero & 1 == 1 {
+        let m = mask(r.trailing_zeros());
+        return Known { w: l.w, zero: l.zero & m, one: l.one & m };
+    }
+    Known::unknown(l.w)
+}
+
+/// LLVM's `KnownBits::urem`.
+fn urem(l: &Known, r: &Known) -> Known {
+    let w = l.w;
+    let mut k = rem_low(l, r);
+    if r.is_constant() && r.one.is_power_of_two() {
+        k.zero |= !(r.one - 1) & mask(w);
+        return k;
+    }
+    k.zero |= high(w, l.leading_zeros().max(r.leading_zeros()));
+    k
+}
+
+/// LLVM's `KnownBits::srem`.
+fn srem(l: &Known, r: &Known) -> Known {
+    let w = l.w;
+    let m = mask(w);
+    let mut k = rem_low(l, r);
+    if r.is_constant() && r.one.is_power_of_two() {
+        let low = r.one - 1;
+        if l.sign_bit_zero() || low & !l.zero == 0 {
+            k.zero |= !low & m;
+        }
+        if l.sign_bit_one() && low & l.one != 0 {
+            k.one |= !low & m;
+        }
+        return k;
+    }
+    let lead_ones = (l.one << (128 - w)).leading_ones().min(w);
+    if l.sign_bit_one() && k.one != 0 {
+        k.one |= high(w, lead_ones.max(r.sign_bits()));
+    } else if l.sign_bit_zero() {
+        k.zero |= high(w, l.leading_zeros().max(r.sign_bits()));
+    }
+    k
+}
+
+/// LLVM's `KnownBits::udiv` (with `divComputeLowBit`).
+fn udiv(l: &Known, r: &Known, exact: bool) -> Known {
+    let w = l.w;
+    let is_zero = |k: &Known| k.is_constant() && k.one == 0;
+    if is_zero(l) || is_zero(r) {
+        return Known::constant(w, 0);
+    }
+    let (min_denom, max_num) = (r.min(), l.max());
+    let max_res = max_num.checked_div(min_denom).unwrap_or(max_num);
+    let lz = (max_res << (128 - w)).leading_zeros().min(w);
+    let mut k = Known { w, zero: high(w, lz), one: 0 };
+    if !exact {
+        return k;
+    }
+    if l.one & 1 == 1 {
+        k.one |= 1;
+    }
+    let max_tz = |x: &Known| (x.one | !mask(w)).trailing_zeros().min(w) as i64;
+    let min_tz = l.trailing_zeros() as i64 - max_tz(r);
+    let most_tz = max_tz(l) - r.trailing_zeros() as i64;
+    if min_tz >= 0 {
+        k.zero |= mask(min_tz as u32);
+        if min_tz == most_tz {
+            k.one |= 1 << min_tz;
+        }
+    } else if most_tz < 0 {
+        return Known::constant(w, 0);
+    }
+    if k.zero & k.one != 0 {
+        return Known::constant(w, 0);
+    }
+    k
 }
 
 /// `phi [start, op(phi, step)]` (LLVM's `matchSimpleRecurrence`): the operation, the step's
