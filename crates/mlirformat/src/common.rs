@@ -124,6 +124,22 @@ ast! {
     }
 }
 
+/// `none`: what an op struct built with `Default` holds until its types are set
+impl Default for Type<'_> {
+    #[inline]
+    fn default() -> Self {
+        Type::NoneType
+    }
+}
+
+/// The unit attribute
+impl Default for Attribute<'_> {
+    #[inline]
+    fn default() -> Self {
+        Attribute::Unit
+    }
+}
+
 impl Extended<'_> {
     #[inline]
     pub fn inner(&self) -> Option<&str> {
@@ -528,7 +544,11 @@ pub fn __set_in<'a>(attrs: &mut Vec<NamedAttr<'a>>, name: &str, a: Option<Attrib
             attrs.remove(i);
         }
         (Some(i), Some(a)) => attrs[i].value = (a != Attribute::Unit).then_some(a),
-        (None, Some(a)) => attrs.push(NamedAttr { name: Str::Owned(name.into()), value: (a != Attribute::Unit).then_some(a) }),
+        // an attribute dictionary is sorted by name (`NamedAttrList` inserts in order)
+        (None, Some(a)) => {
+            let i = attrs.iter().position(|p| &*p.name > name).unwrap_or(attrs.len());
+            attrs.insert(i, NamedAttr { name: Str::Owned(name.into()), value: (a != Attribute::Unit).then_some(a) });
+        }
         (None, None) => {}
     }
 }

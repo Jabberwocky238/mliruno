@@ -12,6 +12,9 @@ pub mod test;
 pub mod test_ops;
 #[path = "rules.rs"]
 pub mod rules;
+#[cfg(feature = "passes")]
+#[path = "passes.rs"]
+pub mod passes;
 
 /// The `test` dialect for an [`MlirOpt`]
 pub struct TestPlugin;

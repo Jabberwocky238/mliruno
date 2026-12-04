@@ -474,7 +474,7 @@ impl OpArgs {
             #dual
         };
         Ok(quote! {
-            #[derive(::core::fmt::Debug, ::core::clone::Clone, ::core::cmp::PartialEq)]
+            #[derive(::core::fmt::Debug, ::core::clone::Clone, ::core::cmp::PartialEq, ::core::default::Default)]
             #item
 
             #op_impl

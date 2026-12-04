@@ -17,6 +17,8 @@ pub mod types;
 
 #[path = "alignment_attr_interface.gen.rs"]
 pub mod alignment_attr_interface;
+#[path = "allocation_op_interface.gen.rs"]
+pub mod allocation_op_interface;
 #[path = "call_interfaces.gen.rs"]
 pub mod call_interfaces;
 #[path = "cast_interfaces.gen.rs"]
@@ -61,6 +63,8 @@ pub mod subset_op_interface;
 pub mod symbol_interfaces;
 #[path = "tiling_interface.gen.rs"]
 pub mod tiling_interface;
+#[path = "transform_interfaces.gen.rs"]
+pub mod transform_interfaces;
 #[path = "vector_interfaces.gen.rs"]
 pub mod vector_interfaces;
 #[path = "view_like_interface.gen.rs"]
@@ -85,6 +89,12 @@ pub trait Context: 'static {
     type Ir<'a>: ?Sized;
     type Builder<'r, 'a: 'r>: ?Sized;
     type DataLayout: ?Sized;
+    /// RewritePatternSet: the rewrite patterns a pattern descriptor adds to
+    type Patterns: ?Sized;
+    /// The conversion patterns a conversion pattern descriptor adds to
+    type ConversionPatterns<'a>: ?Sized;
+    type TypeConverter<'a>: ?Sized;
+    type ConversionTarget<'a>: ?Sized;
 }
 
 /// An interface trait, as a key of [`Implementations`]: implemented for `dyn I<'static, C>`, with

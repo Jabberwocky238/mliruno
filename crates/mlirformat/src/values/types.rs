@@ -77,7 +77,7 @@ impl<'a> Type<'a> {
     pub fn element_count(&self) -> Option<usize> {
         let Type::Shaped(s) = self else { return Some(1) };
         s.shape.as_ref()?.iter().try_fold(1usize, |n, d| match d {
-            Dim::Static(k) | Dim::Scalable(k) => Some(n * *k as usize),
+            Dim::Static(k) | Dim::Scalable(k) => n.checked_mul(usize::try_from(*k).ok()?),
             Dim::Dynamic => None,
         })
     }

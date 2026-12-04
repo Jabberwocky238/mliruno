@@ -36,6 +36,14 @@ macro_rules! ids {
             }
         }
 
+        /// No id yet: what an op struct built with `Default` holds until the field is set
+        impl Default for $id {
+            #[inline]
+            fn default() -> Self {
+                Self(core::num::NonZeroU64::MAX)
+            }
+        }
+
         impl Id for $id {
             #[inline]
             fn seg(self) -> u32 {

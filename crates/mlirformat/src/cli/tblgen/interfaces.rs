@@ -81,6 +81,7 @@ const VALUES: &[(&str, &str)] = &[
     ("CallInterfaceCallable", "Callable<'a>"),
     ("APInt", "ApInt"),
     ("Speculation::Speculatability", "Speculatability"),
+    ("HoistingKind", "HoistingKind"),
     ("SideEffects::EffectInstance<MemoryEffects::Effect>", "EffectInstance"),
     // an op that implements the interface the type names
     ("SubsetOpInterface", "OpId"),
@@ -89,7 +90,24 @@ const VALUES: &[(&str, &str)] = &[
     ("OffsetSizeAndStrideOpInterface", "OpId"),
     ("DestructurableAllocationOpInterface", "OpId"),
     ("PromotableAllocationOpInterface", "OpId"),
+    ("TypeConverterBuilderOpInterface", "OpId"),
+    ("transform::TypeConverterBuilderOpInterface", "OpId"),
+    ("transform::NormalFormAttrInterface", "Attribute<'a>"),
+    ("DiagnosedSilenceableFailure", "Diagnosed"),
+    ("transform::TransformResults", "TransformResults<'a>"),
+    ("transform::TransformState", "TransformState<'a>"),
+    ("RewritePatternSet", "C::Patterns"),
+    ("TypeConverter", "C::TypeConverter<'a>"),
+    ("ConversionTarget", "C::ConversionTarget<'a>"),
 ];
+
+/// The types a method takes by non-`const` reference to fill or change: taken `&mut`
+const MUTABLE: &[&str] = &["TransformResults<'a>", "TransformState<'a>", "C::Patterns", "C::TypeConverter<'a>", "C::ConversionTarget<'a>", "C::ConversionPatterns<'a>"];
+
+/// Where one interface's C++ type means another Rust type than elsewhere: (interface, C++
+/// type, Rust type). A conversion pattern descriptor's `RewritePatternSet` holds conversion
+/// patterns.
+const OVERRIDES: &[(&str, &str, &str)] = &[("ConversionPatternDescriptorOpInterface", "RewritePatternSet", "C::ConversionPatterns<'a>")];
 
 /// A C++ range a method reads, to the Rust type of an element
 const RANGES: &[(&str, &str)] = &[
@@ -123,7 +141,7 @@ const CALLBACKS: &[(&str, &str)] = &[
 ];
 
 /// A parameter of these types is the builder the method makes IR with
-const BUILDERS: &[&str] = &["OpBuilder", "RewriterBase"];
+const BUILDERS: &[&str] = &["OpBuilder", "RewriterBase", "transform::TransformRewriter"];
 /// A parameter of these types has no Rust counterpart: it is left out
 const DROPPED: &[&str] = &["MLIRContext", "SymbolTableCollection"];
 
@@ -131,14 +149,14 @@ const DROPPED: &[&str] = &["MLIRContext", "SymbolTableCollection"];
 const CRATE_NAMES: &[&str] = &["AffineMap", "ApInt", "Attribute", "BlockId", "Error", "OpId", "RegionId", "Str", "Type", "ValueId"];
 /// The names a generated file may use, from `super::types`
 const TYPE_NAMES: &[&str] = &[
-    "Callable", "ConstantIntRanges", "Deletion", "DestructurableMemorySlot", "EffectInstance", "HyperrectangularSlice", "InnerTileAlignment", "IntegerDivisibility", "IntegerValueRange",
+    "Callable", "ConstantIntRanges", "Deletion", "Diagnosed", "TransformResults", "TransformState", "HoistingKind", "DestructurableMemorySlot", "EffectInstance", "HyperrectangularSlice", "InnerTileAlignment", "IntegerDivisibility", "IntegerValueRange",
     "InvocationBounds", "IteratorType", "MemorySlot", "MergeResult", "Ofr", "Operand", "Point", "Range", "ReductionTilingStrategy", "RegionKind", "ShapedTypeComponents", "Speculatability",
     "StridedMetadataRange", "Succ", "SuccessorOperands", "SymbolUse", "TilingResult", "TypeSize", "Visibility",
 ];
 
 /// Methods returning a `Value` that is null where the op has none (their docs say so, or the
-/// operand or result behind it is optional)
-const NULLABLE: [&str; 5] = ["getMask", "getWriteOpVal", "getAsyncToken", "getMaskingOp", "getRoundingModeAttr"];
+/// operand or result behind it is optional, or what it builds cannot be)
+const NULLABLE: [&str; 6] = ["getMask", "getWriteOpVal", "getAsyncToken", "getMaskingOp", "getRoundingModeAttr", "buildSubsetExtraction"];
 
 fn find<'t>(table: &'t [(&str, &str)], key: &str) -> Option<&'t str> {
     table.iter().find(|(k, _)| *k == key).map(|(_, v)| *v)
@@ -207,6 +225,8 @@ fn owned(t: &str) -> Result<String, String> {
     let Some((name, args)) = template(&t) else { return Err(t) };
     Ok(match name {
         "optional" => format!("Option<{}>", owned(&args[0])?),
+        // an object made, or none
+        "unique_ptr" => format!("Option<Box<{}>>", owned(&args[0])?),
         "FailureOr" => format!("Result<{}, Error>", owned(&args[0])?),
         "SmallVector" | "SmallVectorImpl" | "ArrayRef" | "MutableArrayRef" | "SetVector" | "SmallPtrSetImpl" => format!("Vec<{}>", owned(&args[0])?),
         "array" => format!("[{}; {}]", owned(&args[0])?, args[1]),
@@ -243,7 +263,13 @@ fn taken(t: &str) -> Result<String, String> {
     }
     let o = owned(&n)?;
     let big = ["MemorySlot", "DestructurableMemorySlot", "C::DataLayout", "TilingResult", "ShapedTypeComponents"].iter().any(|b| o.starts_with(b));
-    Ok(if (konst && by_ref && !o.starts_with("Vec<")) || big { format!("&{o}") } else { o })
+    Ok(if by_ref && !konst && MUTABLE.contains(&o.as_str()) {
+        format!("&mut {o}")
+    } else if (konst && by_ref && !o.starts_with("Vec<")) || big || MUTABLE.contains(&o.as_str()) {
+        format!("&{o}")
+    } else {
+        o
+    })
 }
 
 /// A non-const reference to a container: a C++ out-parameter, which the Rust method returns
@@ -342,7 +368,7 @@ fn text<'r>(rec: &'r Map<String, Json>, key: &str) -> &'r str {
 }
 
 /// The Rust signature of the interface method `rec`, named `name`
-fn method(rec: &Map<String, Json>, name: &str) -> Result<String, String> {
+fn method(rec: &Map<String, Json>, name: &str, iface: &str) -> Result<String, String> {
     let args = args(rec);
     let builder = args.iter().any(|(t, _)| BUILDERS.contains(&strip(t).0.as_str()));
     let ret_cpp = norm(text(rec, "returnType"));
@@ -361,7 +387,10 @@ fn method(rec: &Map<String, Json>, name: &str) -> Result<String, String> {
         if BUILDERS.contains(&s.as_str()) || DROPPED.contains(&s.as_str()) {
             continue;
         }
-        if is_out(t) {
+        if let Some((_, _, rust)) = OVERRIDES.iter().find(|(i, c, _)| *i == iface && *c == s) {
+            let (_, konst, _) = strip(t);
+            params.push(format!("{}: &{}{rust}", ident(n), if konst { "" } else { "mut " }));
+        } else if is_out(t) {
             outs.push(owned(t)?);
         } else {
             params.push(format!("{}: {}", ident(n), taken(t)?));
@@ -470,7 +499,7 @@ fn generate(td: &Path, includes: &[PathBuf], names_of: &mut BTreeMap<String, Str
                 name = format!("{name}_with_{}", extra.iter().map(|n| snake(n)).collect::<Vec<_>>().join("_"));
             }
             seen.entry(name.clone()).or_insert(taken_names);
-            body += &method(rec, &name).map_err(|t| format!("{k}.{name}: unmapped C++ type `{t}`"))?;
+            body += &method(rec, &name, &rust).map_err(|t| format!("{k}.{name}: unmapped C++ type `{t}`"))?;
         }
         body += "}\n";
         let _ = write!(body, "\nimpl<C: Context> Interface for dyn {rust}<'static, C> {{\n    type Dyn<'a> = dyn {rust}<'a, C> + 'a;\n}}\n");
@@ -515,6 +544,9 @@ pub fn run(tds: &[PathBuf], includes: &[PathBuf], out: &Path) -> Result<Vec<Stri
         }
         if writes(&body, "Vec") {
             uses += "use alloc::vec::Vec;\n";
+        }
+        if writes(&body, "Box") {
+            uses += "use alloc::boxed::Box;\n";
         }
         if !uses.is_empty() {
             uses.push('\n');

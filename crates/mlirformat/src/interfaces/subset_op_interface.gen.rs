@@ -160,7 +160,7 @@ pub trait SubsetInsertionOpInterface<'a, C: Context>: OpInterface<'a> + SubsetOp
     /// Note: Implementations do not necessarily have to build new IR. They
     /// may return existing SSA values.
     ///
-    fn build_subset_extraction(&self, rw: &mut C::Builder<'_, 'a>, op: OpId, loc: Option<Str<'a>>) -> ValueId;
+    fn build_subset_extraction(&self, rw: &mut C::Builder<'_, 'a>, op: OpId, loc: Option<Str<'a>>) -> Option<ValueId>;
 
     /// Return all SSA values that are needed (i.e., must be in scope) at the
     /// insertion of the builder when calling `buildSubsetExtraction`. Users

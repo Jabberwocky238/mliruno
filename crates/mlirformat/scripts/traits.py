@@ -304,6 +304,102 @@ class Records:
                 out.append(self.KINDS.get(rec.get("cppType"), "K::Any"))
         return out if any(k != "K::Any" for k in out) else None
 
+    # ---- `Operator::populateTypeInferenceInfo`: ODS gives an op `InferTypeOpInterface` itself
+    # when its result types follow from its operands, attributes and buildable result types.
+
+    def flat_traits(self, refs, out):
+        for ref in refs:
+            rec = self.d[ref["def"]]
+            if "TraitList" in rec["!superclasses"]:
+                self.flat_traits(rec["traits"], out)
+            else:
+                out.append(rec)
+        return out
+
+    def unwrap(self, arg):
+        """The constraint of an argument or result, through `Arg<..>`/`Res<..>`."""
+        rec = self.d.get(arg["def"]) if isinstance(arg, dict) else None
+        sup = (rec or {}).get("!superclasses", [])
+        if ("Arg" in sup or "Res" in sup) and isinstance(rec.get("constraint"), dict):
+            rec = self.d.get(rec["constraint"]["def"])
+        return rec
+
+    @staticmethod
+    def variable(rec):
+        sup = rec["!superclasses"]
+        return "Variadic" in sup or "Optional" in sup
+
+    def infers_types(self, rec, traits: set) -> bool:
+        if "InferTypeOpInterface" not in self.d or "InferTypeOpInterface" in traits:
+            return False
+        results = (rec.get("results") or {}).get("args", []) or []
+        if not results:
+            return False
+        rrecs = [self.unwrap(a) for a, _ in results]
+        if any(r is None or self.variable(r) for r in rrecs):
+            return False
+        args = (rec.get("arguments") or {}).get("args", []) or []
+        if "SameOperandsAndResultType" in traits:
+            for a, _ in args:
+                r = self.unwrap(a)
+                if r and "TypeConstraint" in r["!superclasses"] and not self.variable(r):
+                    return True
+            return False
+        index = {}
+        for i, (_, n) in enumerate(args):
+            if n:
+                index[n] = i
+        for i, (_, n) in enumerate(results):
+            if n:
+                index[n] = -1 - i
+        inferred = [bool(r.get("builderCall")) for r in rrecs]
+        sources = [[] for _ in rrecs]
+        for t in self.flat_traits(rec["traits"], []):
+            sup = t["!superclasses"]
+            if "InferTypeOpInterface::Trait" in sup or t.get("cppInterfaceName") == "InferTypeOpInterface":
+                return False
+            if "TypesMatchWith" in sup:
+                target = index.get(t["rhs"], 0)
+                if target >= 0:
+                    continue
+                ri = -1 - target
+                if inferred[ri]:
+                    continue
+                src = index.get(t["lhs"], 0)
+                sources[ri].append(src)
+                inferred[ri] = src >= 0 or inferred[-1 - src]
+                continue
+            if "ShapedTypeMatchesElementCountAndTypes" in sup:
+                shaped, elements = index.get(t["shaped"], 0), index.get(t["elements"], 0)
+                if elements < 0 and shaped >= 0 and not inferred[-1 - elements]:
+                    sources[-1 - elements].append(shaped)
+                    inferred[-1 - elements] = True
+                continue
+            if "AllTypesMatch" not in sup:
+                continue
+            fully, rids = None, []
+            for name in t["values"]:
+                idx = index.get(name, 0)
+                if idx < 0:
+                    rids.append(-1 - idx)
+                if idx >= 0 or inferred[-1 - idx]:
+                    fully = idx
+            if fully is not None:
+                for ri in rids:
+                    if not inferred[ri]:
+                        sources[ri] = [fully]
+                        inferred[ri] = True
+            else:
+                for ri in rids:
+                    sources[ri].extend(-1 - oi for oi in rids if oi != ri)
+        changed = True
+        while changed:
+            changed = False
+            for ri, done in enumerate(inferred):
+                if not done and any(s < 0 and inferred[-1 - s] for s in sources[ri]):
+                    inferred[ri] = changed = True
+        return all(inferred)
+
     def ops(self):
         for name in self.d["!instanceof"].get("Op", []):
             rec = self.d[name]
@@ -320,6 +416,8 @@ class Records:
                 eff = "custom"
             else:
                 eff = None
+            if self.infers_types(rec, traits):
+                traits.add("InferTypeOpInterface")
             kinds = (self.kinds(rec.get("arguments")), self.kinds(rec.get("results")))
             yield f"{dialect}.{rec['opName']}", traits, eff, self.inherent(rec.get("arguments")), self.constraints(rec.get("arguments")), kinds
 

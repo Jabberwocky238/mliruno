@@ -1,6 +1,8 @@
 //! The values the op interface traits ([`crate::interfaces`]) take and give: what MLIR's C++
 //! interfaces pass as `OpFoldResult`, `RegionSuccessor`, `MemorySlot`, `TilingResult` and the like.
 
+use alloc::collections::BTreeMap;
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::{ApInt, Attribute, EffectKind, Str, Type};
@@ -66,6 +68,29 @@ pub enum Speculatability {
     NotSpeculatable,
     Speculatable,
     RecursivelySpeculatable,
+}
+
+/// Where a buffer's allocation may move (`HoistingKind`, a bit mask): out of loops
+/// ([`LOOP`](Self::LOOP)), up to a dominating block ([`BLOCK`](Self::BLOCK))
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct HoistingKind(pub u8);
+
+impl HoistingKind {
+    pub const NONE: Self = Self(0);
+    pub const LOOP: Self = Self(1);
+    pub const BLOCK: Self = Self(2);
+
+    pub fn contains(self, k: Self) -> bool {
+        self.0 & k.0 != 0
+    }
+}
+
+impl core::ops::BitOr for HoistingKind {
+    type Output = Self;
+
+    fn bitor(self, o: Self) -> Self {
+        Self(self.0 | o.0)
+    }
 }
 
 /// A symbol's visibility (`SymbolTable::Visibility`)
@@ -292,4 +317,123 @@ pub struct ShapedTypeComponents<'a> {
     pub dims: Option<Vec<Option<i64>>>,
     pub element: Option<Type<'a>>,
     pub attr: Option<Attribute<'a>>,
+}
+
+/// What a transform IR value is associated with: payload ops for an op handle, payload values
+/// for a value handle, attributes for a parameter
+#[derive(Clone, Debug, PartialEq)]
+pub enum Payload<'a> {
+    Ops(Vec<OpId>),
+    Values(Vec<ValueId>),
+    Params(Vec<Attribute<'a>>),
+}
+
+impl<'a> Payload<'a> {
+    pub fn ops(&self) -> &[OpId] {
+        match self {
+            Payload::Ops(o) => o,
+            _ => &[],
+        }
+    }
+
+    pub fn values(&self) -> &[ValueId] {
+        match self {
+            Payload::Values(v) => v,
+            _ => &[],
+        }
+    }
+
+    pub fn params(&self) -> &[Attribute<'a>] {
+        match self {
+            Payload::Params(p) => p,
+            _ => &[],
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        match self {
+            Payload::Ops(o) => o.len(),
+            Payload::Values(v) => v.len(),
+            Payload::Params(p) => p.len(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+/// DiagnosedSilenceableFailure: success, a failure the enclosing transform may recover from, or
+/// one it may not, with the op the message is about
+#[derive(Clone, Debug, PartialEq)]
+pub enum Diagnosed {
+    Success,
+    Silenceable(Option<OpId>, String),
+    Definite(Option<OpId>, String),
+}
+
+impl Diagnosed {
+    pub fn succeeded(&self) -> bool {
+        matches!(self, Diagnosed::Success)
+    }
+}
+
+/// TransformState: the payload each transform IR value in scope is associated with
+#[derive(Clone, Debug, Default)]
+pub struct TransformState<'a> {
+    pub mapping: BTreeMap<ValueId, Payload<'a>>,
+}
+
+impl<'a> TransformState<'a> {
+    pub fn payload(&self, v: ValueId) -> Option<&Payload<'a>> {
+        self.mapping.get(&v)
+    }
+
+    pub fn payload_ops(&self, v: ValueId) -> &[OpId] {
+        self.mapping.get(&v).map_or(&[], Payload::ops)
+    }
+
+    pub fn payload_values(&self, v: ValueId) -> &[ValueId] {
+        self.mapping.get(&v).map_or(&[], Payload::values)
+    }
+
+    pub fn params(&self, v: ValueId) -> &[Attribute<'a>] {
+        self.mapping.get(&v).map_or(&[], Payload::params)
+    }
+
+    pub fn set(&mut self, v: ValueId, p: Payload<'a>) {
+        self.mapping.insert(v, p);
+    }
+
+    /// Drops the erased payload op `op` from every handle
+    pub fn forget(&mut self, op: OpId) {
+        for p in self.mapping.values_mut() {
+            if let Payload::Ops(o) = p {
+                o.retain(|x| *x != op);
+            }
+        }
+    }
+
+    /// Points every handle to `old` at `new` instead
+    pub fn replace(&mut self, old: OpId, new: OpId) {
+        for p in self.mapping.values_mut() {
+            if let Payload::Ops(o) = p {
+                for x in o.iter_mut().filter(|x| **x == old) {
+                    *x = new;
+                }
+            }
+        }
+    }
+}
+
+/// TransformResults: the payload of each result of the transform op applied, by result
+#[derive(Clone, Debug, Default)]
+pub struct TransformResults<'a> {
+    pub results: BTreeMap<ValueId, Payload<'a>>,
+}
+
+impl<'a> TransformResults<'a> {
+    pub fn set(&mut self, result: ValueId, p: Payload<'a>) {
+        self.results.insert(result, p);
+    }
 }
