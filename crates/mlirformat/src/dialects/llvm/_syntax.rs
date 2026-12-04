@@ -146,7 +146,12 @@ pub(super) fn parse_global<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
     let value = if p.eat(")") {
         None
     } else {
-        let v = p.attr()?;
+        // a number without a type: MLIR's parseAttribute gives it its default (f64, i64)
+        let v = match p.attr()? {
+            Attribute::Float { lit, ty: None } => Attribute::Float { lit, ty: Some(Type::Float(crate::ir::FloatKind::F64)) },
+            Attribute::Int { lit, ty: None } => Attribute::Int { lit, ty: Some(Type::int(64)) },
+            v => v,
+        };
         p.expect(")")?;
         Some(v)
     };

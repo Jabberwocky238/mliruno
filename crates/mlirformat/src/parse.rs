@@ -2923,6 +2923,15 @@ impl Format<'_> {
 
     fn complete<'a>(&self, r: &mut Slots<'a>, results: usize) -> Result<Vec<(&'static str, Vec<Type<'a>>)>, Error> {
         let mut types = Vec::new();
+        // a number written without a type where any attribute goes: MLIR's parseAttribute gives it
+        // its default (`42.0` an f64, `42` an i64)
+        for f in self.schema.of_role(|x| matches!(x, Role::Prop { int: None, dialect: None, .. })) {
+            match r.get_mut(f) {
+                Some(Got::Attr(Attribute::Float { ty: t @ None, .. })) => *t = Some(Type::Float(FloatKind::F64)),
+                Some(Got::Attr(Attribute::Int { ty: t @ None, .. })) => *t = Some(Type::Integer { signedness: Signedness::Signless, width: 64 }),
+                _ => {}
+            }
+        }
         for f in self.schema.of_role(|r| matches!(r, Role::Prop { optional: false, .. })) {
             if r.get(f).is_none()
                 && let Some(d) = f.default_attr()
