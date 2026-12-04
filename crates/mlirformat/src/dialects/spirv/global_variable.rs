@@ -106,7 +106,6 @@ impl<'a> crate::Print<'a> for GlobalVariableOp<'a> {
     }
 }
 
-#[cfg(any())] // phase 4 2c: gated
 impl<'a> Parse<'a> for GlobalVariableOp<'a> {
     fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let sym_name = Attribute::str(&p.sym_name()?);
@@ -154,7 +153,6 @@ impl<'a> Parse<'a> for GlobalVariableOp<'a> {
     }
 }
 
-#[cfg(any())] // phase 4 2c: gated
 impl<'a> crate::VerifyOp<'a> for GlobalVariableOp<'a> {
     fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
@@ -328,12 +326,3 @@ spirv.GlobalVariable @var initializer(@sc) : !spirv.ptr<f32, Private>
     }
 }
 
-// phase 4 2c: gated placeholder
-impl<'a> crate::Parse<'a> for GlobalVariableOp<'a> {
-    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
-        p.err("`GlobalVariableOp`: its custom form is not read yet (phase 4 2c)")
-    }
-}
-
-// phase 4 2c: gated placeholder
-impl<'a> crate::VerifyOp<'a> for GlobalVariableOp<'a> {}
