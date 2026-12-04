@@ -1,8 +1,8 @@
 use crate::common::{Op, Parse, Print, Type};
 use crate::{ValueId};
-use crate::printer::{Printer, Sep};
+use crate::print::{Printer, Sep};
 use crate::mlir;
-use crate::parser::{Parser, R};
+use crate::parse::{Parser, R};
 use alloc::vec::Vec;
 use core::fmt::{self, Write};
 

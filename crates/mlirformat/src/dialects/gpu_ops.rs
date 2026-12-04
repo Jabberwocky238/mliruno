@@ -1,8 +1,8 @@
 use crate::common::{Attribute, BlockArg, FunctionType, NamedAttr, Op, Parse, Print, Str, Type};
 use crate::{RegionId, ValueId};
-use crate::printer::Printer;
+use crate::print::Printer;
 use crate::mlir;
-use crate::parser::{Parser, R};
+use crate::parse::{Parser, R};
 use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt::{self, Write};
@@ -606,10 +606,10 @@ impl Print for WarpExecuteOnLane0Op<'_> {
         if !self.args.is_empty() {
             p.write_str(" args(")?;
             p.values(&self.args, ", ")?;
-            write!(p, " : {})", crate::printer::Sep(&self.args_ty, ", "))?;
+            write!(p, " : {})", crate::print::Sep(&self.args_ty, ", "))?;
         }
         if !self.results.is_empty() {
-            write!(p, " -> ({})", crate::printer::Sep(&self.results, ", "))?;
+            write!(p, " -> ({})", crate::print::Sep(&self.results, ", "))?;
         }
         p.write_char(' ')?;
         if self.results.is_empty() {

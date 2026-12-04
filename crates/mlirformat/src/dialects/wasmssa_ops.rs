@@ -3,8 +3,8 @@
 
 use super::hand::{self, by_hand, prop};
 use crate::common::{Attribute, Extended, FunctionType, NamedAttr, Operation, Str, Template, Type};
-use crate::parser::{Parser, R};
-use crate::printer::Printer;
+use crate::parse::{Parser, R};
+use crate::print::Printer;
 use crate::{mlir, wasmssa};
 use alloc::boxed::Box;
 use alloc::format;

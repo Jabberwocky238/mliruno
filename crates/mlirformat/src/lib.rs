@@ -43,14 +43,11 @@ pub mod interfaces;
 mod common;
 mod dialects;
 mod directives;
-mod printer;
 mod ids;
 pub mod numbering;
 mod ir;
 mod mliropt;
 mod names;
-mod parser;
-mod props;
 mod plugin;
 mod text;
 
@@ -61,6 +58,8 @@ mod traits;
 mod values;
 
 mod verifier;
+mod print;
+mod parse;
 
 pub use mlirformat_macros as mlir;
 pub use ids::{BlockId, OpId, RegionId, ValueId};
@@ -70,7 +69,7 @@ pub use mliropt::*;
 pub use names::{Head, Id, IdVec, Name, NameTable, StrAt};
 pub use plugin::Plugin;
 pub use directives::{never_ahead, Directive};
-pub use parser::{Slots, View};
+pub use parse::{Slots, View};
 
 pub use traits::{Effect, EffectKind, EffectOn, Effects, OpInfo, OpInfos, OpRef, OpTraits, Trait, TraitSet, Traits};
 pub use values::*;

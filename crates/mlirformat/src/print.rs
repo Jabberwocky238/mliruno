@@ -1,18 +1,38 @@
-use crate::{BlockId, RegionId, Source, Str, ValueId};
+//! Writing MLIR text: the [`Printer`], the generic and custom forms of ops, attributes and types, and
+//! the properties of ODS in an op's custom form (`print_prop`, the `printer` of each kind; the specs
+//! are in [`crate::parse`]).
+
 use alloc::borrow::Cow;
 use alloc::boxed::Box;
 use alloc::format;
-use alloc::string::{String, ToString};
-use alloc::vec;
+use alloc::string::String;
+use alloc::string::ToString;
 use alloc::vec::Vec;
-use core::fmt::{self, Display, Formatter, Write};
-
+use alloc::vec;
+use core::fmt::Display;
+use core::fmt::Formatter;
+use core::fmt::Write;
+use core::fmt;
+use crate::BlockId;
+use crate::RegionId;
+use crate::Source;
+use crate::Str;
+use crate::ValueId;
+use crate::common::*;
+use crate::common::Attribute;
+use crate::common::Error;
+use crate::common::Type;
+use crate::mliropt::MlirOpt;
+use crate::parse::Bound;
+use crate::parse::RESULT_SEGMENTS;
+use crate::parse::SEGMENTS;
+use crate::parse::Shape;
+use crate::parse::View;
+use crate::parse::{prop_dense, prop_elems, prop_int};
 use serde::Serialize;
 use serde::ser;
 
-use crate::common::*;
-use crate::mliropt::MlirOpt;
-use crate::parser::{Bound, RESULT_SEGMENTS, SEGMENTS, Shape, View};
+// ---- from printer ----
 
 pub struct Sep<'x, T>(pub &'x [T], pub &'x str);
 
@@ -1747,7 +1767,7 @@ impl Format<'_> {
                         },
                         Role::Prop { prop: Some(spec), .. } => {
                             if let Some(a) = v.prop(f)? {
-                                crate::props::print(spec, &a, p)?;
+                                crate::print::print_prop(spec, &a, p)?;
                             }
                         }
                         Role::Prop { dialect, int, .. } => {
@@ -1836,7 +1856,7 @@ impl Format<'_> {
                         if k > 0 {
                             p.write_str(", ").map_err(io)?;
                         }
-                        match (&**item == crate::parser::SENTINEL, ops.next()) {
+                        match (&**item == crate::parse::SENTINEL, ops.next()) {
                             (true, Some(d)) => p.value(*d).map_err(io)?,
                             (true, None) => return Err(format!("`{values}`: too few values for `{integers}`").into()),
                             (false, _) => p.write_str(item).map_err(io)?,
@@ -1930,5 +1950,61 @@ impl Format<'_> {
             }
         }
         Ok(())
+    }
+}
+
+// ---- from props ----
+
+/// Prints property `a` of `spec`
+pub(crate) fn print_prop(spec: &str, a: &Attribute<'_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let io = |_| Error("write failed".into());
+    let bad = || Error(format!("`{a}` is no property `{spec}`"));
+    if let Some(inner) = spec.strip_prefix("?!") {
+        return match a {
+            Attribute::Array(xs) if xs.is_empty() => p.write_str("none").map_err(io),
+            Attribute::Array(xs) if xs.len() == 1 => {
+                p.write_str("some<").map_err(io)?;
+                print_prop(inner, &xs[0], p)?;
+                p.write_char('>').map_err(io)
+            }
+            _ => Err(bad()),
+        };
+    }
+    if let Some(inner) = spec.strip_prefix('?') {
+        return match a {
+            Attribute::Array(xs) if xs.is_empty() => p.write_str("none").map_err(io),
+            Attribute::Array(xs) if xs.len() == 1 => print_prop(inner, &xs[0], p),
+            _ => Err(bad()),
+        };
+    }
+    if let Some(inner) = prop_elems(spec) {
+        let Attribute::Array(xs) = a else { return Err(bad()) };
+        p.write_char('[').map_err(io)?;
+        for (i, x) in xs.iter().enumerate() {
+            if i > 0 {
+                p.write_str(", ").map_err(io)?;
+            }
+            print_prop(inner, x, p)?;
+        }
+        return p.write_char(']').map_err(io);
+    }
+    if prop_dense(spec).is_some() {
+        return match a {
+            Attribute::DenseArray { values, .. } => write!(p, "[{}]", crate::print::Sep(values, ", ")).map_err(io),
+            Attribute::Array(xs) if xs.is_empty() => p.write_str("[]").map_err(io),
+            _ => Err(bad()),
+        };
+    }
+    match (spec, a) {
+        ("str", Attribute::Str { lit, .. }) => write!(p, "\"{lit}\"").map_err(io),
+        ("bool", Attribute::Bool(b)) => write!(p, "{b}").map_err(io),
+        ("unit", Attribute::Unit) => p.write_str("unit").map_err(io),
+        ("unit", Attribute::Bool(false)) => p.write_str("unit_absent").map_err(io),
+        (_, Attribute::Int { .. }) if let Some((width, unsigned)) = prop_int(spec) => {
+            let v = a.int()?;
+            let v = if unsigned && v < 0 && width < 128 { v + (1i128 << width) } else { v };
+            write!(p, "{v}").map_err(io)
+        }
+        _ => Err(bad()),
     }
 }

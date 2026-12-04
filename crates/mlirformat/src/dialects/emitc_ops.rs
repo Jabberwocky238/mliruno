@@ -2,8 +2,8 @@
 
 use crate::common::{Attribute, Op, Parse, Print};
 use crate::mlir;
-use crate::parser::{Parser, R};
-use crate::printer::Printer;
+use crate::parse::{Parser, R};
+use crate::print::Printer;
 use core::fmt::{self, Write};
 
 /// `emitc.include <"header.h">` (standard) or `emitc.include "header.h"`

@@ -4,8 +4,8 @@
 
 use crate::common::{Attribute, Dim, Elem, Error, Extended, Field, Format, NamedAttr, Role, Str, Type};
 use crate::ValueId;
-use crate::parser::{Parser, Slots, View, R};
-use crate::printer::{Printer, Sep};
+use crate::parse::{Parser, Slots, View, R};
+use crate::print::{Printer, Sep};
 use alloc::format;
 use alloc::string::ToString;
 use alloc::vec::Vec;
@@ -358,7 +358,7 @@ fn keyword_only_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &m
     let ts = v.types(tys)?;
     let array = |a: Option<alloc::borrow::Cow<'_, crate::common::Attribute<'_>>>| -> Vec<crate::common::Attribute<'static>> {
         match a.as_deref() {
-            Some(Attribute::Array(xs)) => xs.iter().map(|x| crate::printer::IntoStatic::into_static(x.clone())).collect(),
+            Some(Attribute::Array(xs)) => xs.iter().map(|x| crate::print::IntoStatic::into_static(x.clone())).collect(),
             _ => Vec::new(),
         }
     };
@@ -368,7 +368,7 @@ fn keyword_only_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &m
     }
     p.write_char('(').map_err(io)?;
     if !kw.is_empty() {
-        write!(p, "[{}]", crate::printer::Sep(&kw, ", ")).map_err(io)?;
+        write!(p, "[{}]", crate::print::Sep(&kw, ", ")).map_err(io)?;
         if !ds.is_empty() {
             p.write_str(", ").map_err(io)?;
         }
@@ -575,7 +575,7 @@ fn wait_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Print
     }
     p.write_char('(').map_err(io)?;
     if !kw.is_empty() {
-        write!(p, "[{}]", crate::printer::Sep(&kw, ", ")).map_err(io)?;
+        write!(p, "[{}]", crate::print::Sep(&kw, ", ")).map_err(io)?;
         if !ds.is_empty() {
             p.write_str(", ").map_err(io)?;
         }
@@ -648,7 +648,7 @@ fn operands_keyword_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p
     }
     p.write_char('(').map_err(io)?;
     p.values(v.values(ops)?, ", ").map_err(io)?;
-    write!(p, " : {})", crate::printer::Sep(v.types(tys)?, ", ")).map_err(io)
+    write!(p, " : {})", crate::print::Sep(v.types(tys)?, ", ")).map_err(io)
 }
 
 /// `kernels`, `parallel` or `serial`: the combined construct
@@ -727,7 +727,7 @@ fn gang_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Print
     }
     p.write_char('(').map_err(io)?;
     if !kw.is_empty() {
-        write!(p, "[{}]", crate::printer::Sep(&kw, ", ")).map_err(io)?;
+        write!(p, "[{}]", crate::print::Sep(&kw, ", ")).map_err(io)?;
         if !ds.is_empty() {
             p.write_str(", ").map_err(io)?;
         }
@@ -829,7 +829,7 @@ fn loop_control_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &m
             p.write_str(["", " to ", "  step "][k]).map_err(io)?;
             p.write_char('(').map_err(io)?;
             p.values(v.values(ops)?, ", ").map_err(io)?;
-            write!(p, " : {})", crate::printer::Sep(v.types(tys)?, ", ")).map_err(io)?;
+            write!(p, " : {})", crate::print::Sep(v.types(tys)?, ", ")).map_err(io)?;
         }
         p.write_char(' ').map_err(io)?;
     }
@@ -888,7 +888,7 @@ fn index_list_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p:
             let s = p.eat("[");
             if p.at(b'%') {
                 vs.push(p.value()?);
-                ints.push(crate::Str::Borrowed(crate::parser::SENTINEL));
+                ints.push(crate::Str::Borrowed(crate::parse::SENTINEL));
                 ts.push(if p.eat(":") { p.ty()? } else { Type::Index });
             } else {
                 let lit = p.nonempty("a list item", |c| c.is_ascii_digit() || c == b'-')?;
@@ -925,7 +925,7 @@ fn index_list_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut
     let l = IndexList::of(f, args)?;
     let ints: Vec<alloc::string::String> = match v.prop(l.integers)?.as_deref() {
         Some(Attribute::DenseArray { values, .. }) => values.iter().map(|x| x.to_string()).collect(),
-        Some(Attribute::Array(a)) => a.iter().map(|x| crate::printer::Untyped(x).to_string()).collect(),
+        Some(Attribute::Array(a)) => a.iter().map(|x| crate::print::Untyped(x).to_string()).collect(),
         None => Vec::new(),
         _ => return Err(Error(format!("`{}`: an integer array", l.integers.name))),
     };
@@ -947,7 +947,7 @@ fn index_list_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut
         if s {
             p.write_char('[').map_err(io)?;
         }
-        if item == crate::parser::SENTINEL {
+        if item == crate::parse::SENTINEL {
             let (i, d) = ops.next().ok_or_else(|| Error(format!("`{}`: too few values for `{}`", l.values.name, l.integers.name)))?;
             p.value(*d).map_err(io)?;
             if let Some(t) = ts.get(i).or(ts.first()) {
@@ -986,7 +986,7 @@ fn packed_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Pri
         p.value(x).map_err(io)?;
         return p.write_char(')').map_err(io);
     }
-    let mut s = crate::printer::Spacer { space: false, punct: true };
+    let mut s = crate::print::Spacer { space: false, punct: true };
     f.write(&index_list(values.name, integers.name), v, &mut s, p)
 }
 
@@ -1077,7 +1077,7 @@ fn global_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Pri
     match v.prop(initial)?.as_deref() {
         None => Ok(()),
         Some(Attribute::Unit) => p.write_str(" = uninitialized").map_err(io),
-        Some(a) => write!(p, " = {}", crate::printer::Untyped(a)).map_err(io),
+        Some(a) => write!(p, " = {}", crate::print::Untyped(a)).map_err(io),
     }
 }
 
@@ -1105,7 +1105,7 @@ fn semi_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Print
     match v.types(res)? {
         [] => write!(p, "{a}"),
         [r] => write!(p, "({a}) -> {r}"),
-        rs => write!(p, "({a}) -> ({})", crate::printer::Sep(rs, ", ")),
+        rs => write!(p, "({a}) -> ({})", crate::print::Sep(rs, ", ")),
     }
     .map_err(io)
 }
@@ -1152,7 +1152,7 @@ fn cache_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Prin
 /// `[#dt, ..]`, nothing for no device types
 fn write_device_types(p: &mut Printer<'_, '_>, dts: &[Attribute<'_>]) -> Result<(), Error> {
     if !dts.is_empty() {
-        write!(p, "[{}]", crate::printer::Sep(dts, ", ")).map_err(io)?;
+        write!(p, "[{}]", crate::print::Sep(dts, ", ")).map_err(io)?;
     }
     Ok(())
 }
@@ -1292,7 +1292,7 @@ fn optional_case_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>,
 fn optional_case_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
     let [arg] = args else { return Err(Error("this directive takes 1 argument".into())) };
     if v.prop(f.field(named(arg)?)?)?.is_some() {
-        let mut s = crate::printer::Spacer { space: false, punct: true };
+        let mut s = crate::print::Spacer { space: false, punct: true };
         f.write(core::slice::from_ref(arg), v, &mut s, p)?;
     }
     Ok(())
@@ -1306,7 +1306,7 @@ fn case_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut 
 
 fn case_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
     let [arg] = args else { return Err(Error("this directive takes 1 argument".into())) };
-    let mut s = crate::printer::Spacer { space: false, punct: true };
+    let mut s = crate::print::Spacer { space: false, punct: true };
     f.write(core::slice::from_ref(arg), v, &mut s, p)
 }
 
@@ -1464,7 +1464,7 @@ fn create_results_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: 
     }
     p.write_str(" -> (").map_err(io)?;
     p.values(vs, ", ").map_err(io)?;
-    write!(p, " : {})", crate::printer::Sep(ts, ", ")).map_err(io)
+    write!(p, " : {})", crate::print::Sep(ts, ", ")).map_err(io)
 }
 
 /// `!pdl.range<T>` of the arguments' (their element type), else `: type` where there are none
@@ -1699,7 +1699,7 @@ fn indirect_br_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mu
             let (group, types) = (vs.get(at..at + n).unwrap_or_default(), ts.get(at..at + n).unwrap_or_default());
             p.write_char('(').map_err(io)?;
             p.values(group, ", ").map_err(io)?;
-            write!(p, " : {})", crate::printer::Sep(types, ", ")).map_err(io)?;
+            write!(p, " : {})", crate::print::Sep(types, ", ")).map_err(io)?;
         }
         at += n;
     }
@@ -1877,7 +1877,7 @@ fn sequence_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut P
     if more.is_empty() {
         write!(p, " : {t}").map_err(io)
     } else {
-        write!(p, " : ({t}, {})", crate::printer::Sep(v.types(extras_ty)?, ", ")).map_err(io)
+        write!(p, " : ({t}, {})", crate::print::Sep(v.types(extras_ty)?, ", ")).map_err(io)
     }
 }
 
@@ -2362,7 +2362,7 @@ fn emitc_global_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &m
     }
     match v.prop(initial)?.as_deref() {
         None => Ok(()),
-        Some(a) => write!(p, " = {}", crate::printer::Untyped(a)).map_err(io),
+        Some(a) => write!(p, " = {}", crate::print::Untyped(a)).map_err(io),
     }
 }
 

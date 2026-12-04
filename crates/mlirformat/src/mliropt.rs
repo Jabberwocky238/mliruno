@@ -7,9 +7,9 @@ use core::fmt;
 
 pub use crate::common::*;
 pub use crate::dialects::{affine, affine_ops, arith, bufferization, bufferization_ops as bufferization_hand, tosa_ops as tosa_hand, transform_ops as transform_hand, spirv_ops as spirv_hand, wasmssa_ops as wasmssa_hand, omp_ops as omp_hand, scf_ops as scf_hand, vector_ops as vector_hand, gpu_ops as gpu_hand, llvm_ops as llvm_hand, linalg_ops as linalg_hand, builtin, cf, complex, emitc, emitc_types, func, gpu, index, linalg, llvm, llvm_types, math, memref, pdl, r#async, scf, shape, spirv, spirv_types, tensor, tosa, ub, vector, x86, amdgpu, arm_neon, arm_sme, arm_sve, nvgpu, nvvm, rocdl, xegpu, xevm, acc, irdl, ml_program, mpi, omp, pdl_interp, ptr, quant, shard, smt, sparse_tensor, transform, vcix, wasmssa};
-pub use crate::printer::{Emit, IdText, Ids, IntoStatic, Printer, Reborrow, Sep, Shown, ShownFrom, ShownIn, Signature, Spacer, Untyped};
+pub use crate::print::{Emit, IdText, Ids, IntoStatic, Printer, Reborrow, Sep, Shown, ShownFrom, ShownIn, Signature, Spacer, Untyped};
 use crate::Source;
-pub use crate::parser::{Fields, Parser, R, Read};
+pub use crate::parse::{Fields, Parser, R, Read};
 
 #[derive(Clone)]
 struct Loaded {

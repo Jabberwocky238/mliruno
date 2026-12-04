@@ -4,8 +4,8 @@
 
 use super::hand::{self, by_hand, split, visible};
 use crate::common::{Attribute, FunctionType, NamedAttr, Op, Operation, Template};
-use crate::parser::{Parser, R};
-use crate::printer::{Printer, Signature};
+use crate::parse::{Parser, R};
+use crate::print::{Printer, Signature};
 use crate::tosa;
 use alloc::vec::Vec;
 use core::fmt::{self, Write};
@@ -162,7 +162,7 @@ fn print_if(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> 
         }
         write!(p, " : {cond_ty}")?;
         if !input_tys.is_empty() {
-            write!(p, " ({})", crate::printer::Sep(input_tys, ", "))?;
+            write!(p, " ({})", crate::print::Sep(input_tys, ", "))?;
         }
         p.write_str(" -> ")?;
         hand::write_results(p, &op.ty.results)?;

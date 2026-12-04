@@ -2,8 +2,8 @@
 //! generated struct of an op with its parse and print by hand, and the pieces they are made of
 
 use crate::common::{Attribute, NamedAttr, Operation, Str, Template, Type};
-use crate::parser::{Parser, R};
-use crate::printer::Printer;
+use crate::parse::{Parser, R};
+use crate::print::Printer;
 use crate::ValueId;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -308,7 +308,7 @@ pub fn mixed<'a>(p: &mut Parser<'a, '_>, open: &str, close: &str) -> R<(Attribut
     while !p.eat(close) {
         if p.at(b'%') {
             dynamic.push(p.value()?);
-            statics.push(Str::Borrowed(crate::parser::SENTINEL));
+            statics.push(Str::Borrowed(crate::parse::SENTINEL));
         } else {
             let neg = p.eat("-");
             let n: i64 = p.number()?;

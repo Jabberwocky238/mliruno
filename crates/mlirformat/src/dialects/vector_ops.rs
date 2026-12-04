@@ -1,8 +1,8 @@
 use crate::common::{Attribute, Dim, Op, Parse, Print, ShapedKind, Str, Type};
 use crate::{ValueId};
-use crate::printer::{Printer, Sep};
+use crate::print::{Printer, Sep};
 use crate::mlir;
-use crate::parser::{Parser, R};
+use crate::parse::{Parser, R};
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::vec::Vec;
@@ -79,8 +79,8 @@ pub mod by_hand {
     use crate::affine_expr::{Expr, Map};
     use crate::common::{Attribute, Dim, FunctionType, NamedAttr, Operation, Shaped, ShapedKind, Str, Template, Type};
     use crate::dialects::hand::{self, by_hand, map_attr, map_shown, map_text, minor_identity, named, prop, segments, split, visible};
-    use crate::parser::{Parser, R};
-    use crate::printer::Printer;
+    use crate::parse::{Parser, R};
+    use crate::print::Printer;
     use crate::vector;
     use alloc::boxed::Box;
     use alloc::string::String;

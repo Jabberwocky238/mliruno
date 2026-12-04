@@ -2,8 +2,8 @@
 
 use crate::common::{Extended, Op, Parse, Print, Type};
 use crate::mlir;
-use crate::parser::{Parser, R};
-use crate::printer::{Printer, Sep};
+use crate::parse::{Parser, R};
+use crate::print::{Printer, Sep};
 use crate::{RegionId, ValueId};
 use alloc::boxed::Box;
 use alloc::vec::Vec;

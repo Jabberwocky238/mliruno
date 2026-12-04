@@ -1,8 +1,8 @@
 use crate::common::{Attribute, FunctionType, NamedAttr, Operation, ShapedKind, Str, Template, Type};
-use crate::printer::Printer;
+use crate::print::Printer;
 use crate::llvm::{AllocaOp, CallIntrinsicOp, CallOp, FCmpOp, GEPOp, ICmpOp, InvokeOp, LLVMFuncOp, LandingpadOp};
 use crate::llvm_types::LlvmType;
-use crate::parser::{Parser, R};
+use crate::parse::{Parser, R};
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
@@ -591,7 +591,7 @@ impl LlvmHand {
             return Ok(());
         }
         let ids = p.ids();
-        write!(p, "({} : {})", ids.vs(vs, ", "), crate::printer::Sep(ts, ", "))
+        write!(p, "({} : {})", ids.vs(vs, ", "), crate::print::Sep(ts, ", "))
     }
 
     /// What [`Self::print_dest`] writes

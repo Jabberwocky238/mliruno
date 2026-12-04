@@ -2,8 +2,8 @@
 
 use crate::common::{Attribute, Op, Parse, Print, Str, Type};
 use crate::mlir;
-use crate::parser::{Parser, R};
-use crate::printer::Printer;
+use crate::parse::{Parser, R};
+use crate::print::Printer;
 use crate::ValueId;
 use alloc::string::String;
 use alloc::vec::Vec;

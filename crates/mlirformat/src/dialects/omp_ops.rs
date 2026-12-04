@@ -4,8 +4,8 @@
 
 use super::hand::{self, by_hand, named, prop, split, str_of, visible};
 use crate::common::{Attribute, FunctionType, NamedAttr, Op, Operation, Role, Str, Template, Type};
-use crate::parser::{Parser, R};
-use crate::printer::{Printer, Sep};
+use crate::parse::{Parser, R};
+use crate::print::{Printer, Sep};
 use crate::{mlir, omp, BlockArg, RegionId, ValueId};
 use alloc::format;
 use alloc::string::{String, ToString};

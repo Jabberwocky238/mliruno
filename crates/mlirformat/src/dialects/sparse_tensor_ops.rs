@@ -2,8 +2,8 @@
 
 use crate::common::{Attribute, Op, Parse, Print, Str, Type};
 use crate::mlir;
-use crate::parser::{Parser, R};
-use crate::printer::{Printer, Sep};
+use crate::parse::{Parser, R};
+use crate::print::{Printer, Sep};
 use crate::{RegionId, ValueId};
 use alloc::format;
 use alloc::string::{String, ToString};

@@ -3,8 +3,8 @@
 use super::hand::{self, by_hand, named, prop, split, str_of, visible};
 use crate::common::{Attribute, Op, Operation, Str, Template};
 use crate::mlir;
-use crate::parser::{Parser, R};
-use crate::printer::Printer;
+use crate::parse::{Parser, R};
+use crate::print::Printer;
 use crate::spirv;
 use alloc::vec::Vec;
 use core::fmt::{self, Write};
@@ -705,7 +705,7 @@ impl crate::common::Print for SpecConstantCompositeOp<'_> {
         p.op_name(Self::spec().name)?;
         p.write_char(' ')?;
         p.sym_name(&name)?;
-        write!(p, " ({}) : {ty}", crate::printer::Sep(parts, ", "))?;
+        write!(p, " ({}) : {ty}", crate::print::Sep(parts, ", "))?;
         p.loc(&self.loc)
     }
 }
@@ -773,7 +773,7 @@ impl crate::common::Print for GraphEntryPointARMOp<'_> {
         p.op_name(Self::spec().name)?;
         write!(p, " {}", self.fn_)?;
         if !vars.is_empty() {
-            write!(p, ", {}", crate::printer::Sep(vars, ", "))?;
+            write!(p, ", {}", crate::print::Sep(vars, ", "))?;
         }
         p.loc(&self.loc)
     }
@@ -818,7 +818,7 @@ impl crate::common::Print for EntryPointOp<'_> {
         p.op_name(Self::spec().name)?;
         write!(p, " {} {}", Attribute::str(model), self.fn_)?;
         if !vars.is_empty() {
-            write!(p, ", {}", crate::printer::Sep(vars, ", "))?;
+            write!(p, ", {}", crate::print::Sep(vars, ", "))?;
         }
         p.loc(&self.loc)
     }
@@ -882,7 +882,7 @@ fn write_structured(p: &mut Printer<'_, '_>, control: Option<&str>, results: &[c
         write!(p, " control({c})")?;
     }
     if !results.is_empty() {
-        write!(p, " -> {}", crate::printer::Sep(results, ", "))?;
+        write!(p, " -> {}", crate::print::Sep(results, ", "))?;
     }
     p.write_char(' ')?;
     p.region(body, false)
@@ -967,7 +967,7 @@ fn write_successor(p: &mut Printer<'_, '_>, b: crate::BlockId, operands: &[crate
     if !operands.is_empty() {
         p.write_char('(')?;
         p.values(operands, ", ")?;
-        write!(p, " : {})", crate::printer::Sep(types, ", "))?;
+        write!(p, " : {})", crate::print::Sep(types, ", "))?;
     }
     Ok(())
 }

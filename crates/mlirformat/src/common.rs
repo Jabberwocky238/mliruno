@@ -10,9 +10,9 @@ use smallvec::SmallVec;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use crate::printer::Printer;
+use crate::print::Printer;
 use crate::{BlockId, RegionId, ValueId};
-use crate::parser::{Fields, Parser, R};
+use crate::parse::{Fields, Parser, R};
 
 pub use crate::text::Str;
 
@@ -737,7 +737,7 @@ pub enum Role {
     /// groups' sizes (`(%a), (%b, %c)`)
     Operand { ty: &'static str, groups: Option<&'static str> },
     Type { result: Option<usize>, infer: Option<Infer>, strip: Option<&'static str> },
-    /// `prop`: an ODS property of the kind of a spec (`crate::props`)
+    /// `prop`: an ODS property of the kind of a spec (`crate::print`)
     Prop { unit: bool, int: Option<&'static str>, dialect: Option<&'static str>, default: Option<&'static str>, dense: Option<&'static str>, symbol: bool, bits: Option<&'static str>, optional: bool, prop: Option<&'static str> },
     Region,
     Successor,
@@ -835,7 +835,7 @@ impl Field {
 
     pub fn default_attr(&self) -> Option<Attribute<'static>> {
         match self.role {
-            Role::Prop { prop: Some(spec), default: Some(v), .. } => return crate::props::default(spec, v),
+            Role::Prop { prop: Some(spec), default: Some(v), .. } => return crate::parse::prop_default(spec, v),
             Role::Prop { int: Some("i1"), default: Some(v), dialect: None, .. } => return Some(Attribute::Bool(!matches!(v, "0" | "false"))),
             Role::Prop { int: Some(t), default: Some(v), dialect: None, .. } => return Some(Attribute::Int { lit: Str::Borrowed(v), ty: Type::try_from(t).ok() }),
             Role::Prop { int: None, default: Some(v @ ("true" | "false")), dialect: None, .. } => return Some(Attribute::Bool(v == "true")),

@@ -5,8 +5,8 @@
 use super::hand::{by_hand, named, prop, split, visible};
 use crate::common::{Attribute, FunctionType, NamedAttr, Operation, Template, Type};
 use crate::nvvm;
-use crate::parser::{Parser, R};
-use crate::printer::Printer;
+use crate::parse::{Parser, R};
+use crate::print::Printer;
 use crate::ValueId;
 use alloc::format;
 use alloc::string::ToString;

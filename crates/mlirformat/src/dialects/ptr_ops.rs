@@ -2,8 +2,8 @@
 
 use crate::common::{Op, Parse, Print, Type};
 use crate::mlir;
-use crate::parser::{Parser, R};
-use crate::printer::Printer;
+use crate::parse::{Parser, R};
+use crate::print::Printer;
 use crate::ValueId;
 use core::fmt::{self, Write};
 

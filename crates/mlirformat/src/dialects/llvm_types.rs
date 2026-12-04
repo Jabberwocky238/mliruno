@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 
 use crate::common::{Content, Extended, FloatKind, ShapedKind, Signedness, Type};
 use crate::mliropt::MlirOpt;
-use crate::parser::Parser;
+use crate::parse::Parser;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum LlvmType<'a> {

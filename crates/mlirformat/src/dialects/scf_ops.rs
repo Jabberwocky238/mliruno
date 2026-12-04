@@ -1,8 +1,8 @@
 use crate::common::{FunctionType, Op, Parse, Print, Type};
 use crate::{RegionId, ValueId};
-use crate::printer::{Printer, Sep, Signature};
+use crate::print::{Printer, Sep, Signature};
 use crate::mlir;
-use crate::parser::{Parser, R};
+use crate::parse::{Parser, R};
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::{self, Write};
@@ -350,8 +350,8 @@ impl Parse for ExecuteRegion<'_> {
 pub mod by_hand {
     use crate::common::{Attribute, FunctionType, Operation, Str, Template, Type};
     use crate::dialects::hand::{self, by_hand, prop, segments, split, visible};
-    use crate::parser::{Parser, R};
-    use crate::printer::{Printer, Sep};
+    use crate::parse::{Parser, R};
+    use crate::print::{Printer, Sep};
     use crate::scf;
     use crate::{RegionId, ValueId};
     use alloc::string::String;
