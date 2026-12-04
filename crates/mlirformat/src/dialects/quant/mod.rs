@@ -24,3 +24,7 @@ pub use scast::*;
     ops = [DequantizeCastOp, QuantizeCastOp, StorageCastOp]
 )]
 pub struct QuantDialect;
+
+// the dialect's verification rules (registered with the dialect by MlirOpt::upstream)
+mod _verify;
+pub(crate) use _verify::Quant as Rules;

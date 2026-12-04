@@ -258,7 +258,7 @@ impl Builtin {
         };
         let text = text.chars().filter(|c| !c.is_whitespace()).collect::<String>().replace(",offset:0>", ">");
         #[cfg(feature = "dialect.quant")]
-        return super::quant::Quant::canonical(&text);
+        return crate::dialects::quant::Rules::canonical(&text);
         #[cfg(not(feature = "dialect.quant"))]
         text
     }

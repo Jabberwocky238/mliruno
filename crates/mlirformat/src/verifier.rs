@@ -1,29 +1,11 @@
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-mod acc;
-
-mod arm_sve;
-
 mod builtin;
-
-mod llvm;
 
 mod ods;
 pub use ods::{Elem as OdsElem, Order as OdsOrder, Pick as OdsPick, Sign as OdsSign, TypeOf as OdsTypeOf, C as OdsAttr, K as OdsKind};
 
-mod ptr;
-
-mod quant;
-
-mod rocdl;
-
-mod spirv;
-
-
-mod tosa;
-
-mod xegpu;
 
 use alloc::borrow::Cow;
 
@@ -536,11 +518,9 @@ pub trait DialectRules: Send + Sync {
     }
 }
 
-const DIALECTS: &[&dyn DialectRules] = &[&acc::Acc, &arm_sve::ArmSve, &builtin::Builtin, &llvm::Llvm, &ptr::Ptr, &quant::Quant, &rocdl::Rocdl, &spirv::Spirv, &tosa::Tosa, &xegpu::XeGpu];
-
 /// The rules of dialect `ns`: MLIR's own, or a plugin's
 fn of_dialect<'o>(opt: &'o MlirOpt, ns: &str) -> Option<&'o dyn DialectRules> {
-    DIALECTS.iter().copied().find(|d| d.namespace() == ns).or_else(|| opt.dialect_rules(ns))
+    if ns == "builtin" { Some(&builtin::Builtin) } else { opt.dialect_rules(ns) }
 }
 
 #[inline]

@@ -1,9 +1,9 @@
 use alloc::string::ToString;
 
-use super::{DialectRules, Invalid, Verifier};
+use crate::{DialectRules, Invalid, Verifier};
 use crate::{Dim, Operation, ShapedKind, Signedness, Type};
 
-pub(super) struct ArmSve;
+pub(crate) struct ArmSve;
 
 impl ArmSve {
     fn mask(t: &Type<'_>, sizes: &[i64]) -> bool {

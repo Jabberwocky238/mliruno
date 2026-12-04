@@ -1,6 +1,6 @@
 use alloc::string::ToString;
 
-use super::{DialectRules, Invalid, Verifier};
+use crate::{DialectRules, Invalid, Verifier};
 use crate::Attribute;
 
 keywords! {
@@ -19,7 +19,7 @@ keywords! {
     }
 }
 
-pub(super) struct Rocdl;
+pub(crate) struct Rocdl;
 
 impl DialectRules for Rocdl {
     #[inline]

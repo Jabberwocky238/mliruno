@@ -189,6 +189,8 @@ impl MlirOpt {
         opt.load(linalg::LinalgDialect);
         #[cfg(feature = "dialect.llvm")]
         opt.load(llvm::LlvmDialect);
+        #[cfg(feature = "dialect.llvm")]
+        opt.rules(crate::dialects::llvm::Rules);
         #[cfg(feature = "dialect.memref")]
         opt.load(memref::MemrefDialect);
         #[cfg(feature = "dialect.pdl")]
@@ -201,8 +203,12 @@ impl MlirOpt {
         opt.load(tensor::TensorDialect);
         #[cfg(feature = "dialect.spirv")]
         opt.load(spirv::SpirvDialect);
+        #[cfg(feature = "dialect.spirv")]
+        opt.rules(crate::dialects::spirv::Rules);
         #[cfg(feature = "dialect.tosa")]
         opt.load(tosa::TosaDialect);
+        #[cfg(feature = "dialect.tosa")]
+        opt.rules(crate::dialects::tosa::Rules);
         #[cfg(feature = "dialect.vector")]
         opt.load(vector::VectorDialect);
         #[cfg(feature = "dialect.x86")]
@@ -211,6 +217,8 @@ impl MlirOpt {
         opt.load(arm_neon::ArmNeonDialect);
         #[cfg(feature = "dialect.arm_sve")]
         opt.load(arm_sve::ArmSveDialect);
+        #[cfg(feature = "dialect.arm_sve")]
+        opt.rules(crate::dialects::arm_sve::Rules);
         #[cfg(feature = "dialect.arm_sme")]
         opt.load(arm_sme::ArmSmeDialect);
         #[cfg(feature = "dialect.nvgpu")]
@@ -221,12 +229,18 @@ impl MlirOpt {
         opt.load(amdgpu::AmdgpuDialect);
         #[cfg(feature = "dialect.rocdl")]
         opt.load(rocdl::RocdlDialect);
+        #[cfg(feature = "dialect.rocdl")]
+        opt.rules(crate::dialects::rocdl::Rules);
         #[cfg(feature = "dialect.xegpu")]
         opt.load(xegpu::XegpuDialect);
+        #[cfg(feature = "dialect.xegpu")]
+        opt.rules(crate::dialects::xegpu::Rules);
         #[cfg(feature = "dialect.xevm")]
         opt.load(xevm::XevmDialect);
         #[cfg(feature = "dialect.acc")]
         opt.load(acc::AccDialect);
+        #[cfg(feature = "dialect.acc")]
+        opt.rules(crate::dialects::acc::Rules);
         #[cfg(feature = "dialect.irdl")]
         opt.load(irdl::IrdlDialect);
         #[cfg(feature = "dialect.ml_program")]
@@ -239,8 +253,12 @@ impl MlirOpt {
         opt.load(pdl_interp::PdlInterpDialect);
         #[cfg(feature = "dialect.ptr")]
         opt.load(ptr::PtrDialect);
+        #[cfg(feature = "dialect.ptr")]
+        opt.rules(crate::dialects::ptr::Rules);
         #[cfg(feature = "dialect.quant")]
         opt.load(quant::QuantDialect);
+        #[cfg(feature = "dialect.quant")]
+        opt.rules(crate::dialects::quant::Rules);
         #[cfg(feature = "dialect.shard")]
         opt.load(shard::ShardDialect);
         #[cfg(feature = "dialect.smt")]

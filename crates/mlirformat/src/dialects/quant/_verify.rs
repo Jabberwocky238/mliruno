@@ -1,7 +1,7 @@
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use super::{DialectRules, Invalid, Verifier};
+use crate::{DialectRules, Invalid, Verifier};
 use crate::{FloatKind, MlirOpt, Parser, R, Signedness, Type};
 
 keywords! {
@@ -323,11 +323,11 @@ impl<'a, 'd> QuantText<'a, 'd> {
     }
 }
 
-pub(super) struct Quant;
+pub(crate) struct Quant;
 
 impl Quant {
     #[cfg(feature = "dialect.quant")]
-    pub(super) fn canonical(text: &str) -> String {
+    pub(crate) fn canonical(text: &str) -> String {
         let Some(at) = text.find("!quant.uniform<") else { return text.into() };
         let mut out = String::from(&text[..at]);
         let mut rest = &text[at..];

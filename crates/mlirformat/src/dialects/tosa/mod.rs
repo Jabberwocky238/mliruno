@@ -242,3 +242,7 @@ pub use r#yield::*;
     materializer
 )]
 pub struct TosaDialect;
+
+// the dialect's verification rules (registered with the dialect by MlirOpt::upstream)
+mod _verify;
+pub(crate) use _verify::Tosa as Rules;

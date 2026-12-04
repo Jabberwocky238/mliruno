@@ -871,3 +871,8 @@ pub use vector_times_scalar::*;
     materializer
 )]
 pub struct SpirvDialect;
+
+// the dialect's verification rules (registered with the dialect by MlirOpt::upstream)
+mod _enums;
+mod _verify;
+pub(crate) use _verify::Spirv as Rules;

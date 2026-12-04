@@ -56,3 +56,7 @@ pub use type_offset::*;
     ops = [ConstantOp, crate::dialects::ptr::FromPtrOp, GatherOp, crate::dialects::ptr::GetMetadataOp, LoadOp, MaskedLoadOp, MaskedStoreOp, PtrAddOp, PtrDiffOp, ScatterOp, StoreOp, ToPtrOp, TypeOffsetOp]
 )]
 pub struct PtrDialect;
+
+// the dialect's verification rules (registered with the dialect by MlirOpt::upstream)
+mod _verify;
+pub(crate) use _verify::Ptr as Rules;

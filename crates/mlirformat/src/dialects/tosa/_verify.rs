@@ -1,9 +1,9 @@
 use alloc::string::ToString;
 
-use super::{DialectRules, Invalid, Verifier};
+use crate::{DialectRules, Invalid, Verifier};
 use crate::{Attribute, Extended, Parser, R, Signedness, Type};
 
-pub(super) struct Tosa;
+pub(crate) struct Tosa;
 
 impl Tosa {
 }
@@ -45,7 +45,7 @@ impl Tosa {
         Ok((scale, value, scales))
     }
 
-    pub(super) fn dense_element(elem: &Type<'_>, a: &Attribute<'_>) -> Option<bool> {
+    pub(crate) fn dense_element(elem: &Type<'_>, a: &Attribute<'_>) -> Option<bool> {
         let Some(Extended { name, body, .. }) = elem.extended() else { return None };
         match &**name {
             "tosa.mxint8" => Some(matches!(a, Attribute::Int { ty: Some(Type::Integer { signedness: Signedness::Signless, width: 8 }), .. })),

@@ -1,7 +1,7 @@
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use super::{DialectRules, Invalid, Verifier};
+use crate::{DialectRules, Invalid, Verifier};
 use crate::{Attribute, FloatKind, MlirOpt, Parser, R, ShapedKind, Type};
 
 keywords! {
@@ -20,13 +20,13 @@ keywords! {
     }
 }
 
-mod enums;
+use super::_enums as enums;
 
-pub(super) struct SpirvEnum {
-    mnemonic: &'static str,
-    name: &'static str,
-    bits: bool,
-    cases: &'static [(&'static str, u32)],
+pub(crate) struct SpirvEnum {
+    pub(crate) mnemonic: &'static str,
+    pub(crate) name: &'static str,
+    pub(crate) bits: bool,
+    pub(crate) cases: &'static [(&'static str, u32)],
 }
 
 impl SpirvEnum {
@@ -338,7 +338,7 @@ impl<'a, 'd> SpirvText<'a, 'd, '_> {
     }
 }
 
-pub(super) struct Spirv;
+pub(crate) struct Spirv;
 
 impl Spirv {
     fn why(opt: &MlirOpt, mnemonic: &str, body: Option<&str>, enclosing: &mut Vec<String>) -> Result<(), String> {

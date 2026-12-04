@@ -61,3 +61,7 @@ pub use truncf::*;
     dependents = ["arith"]
 )]
 pub struct XegpuDialect;
+
+// the dialect's verification rules (registered with the dialect by MlirOpt::upstream)
+mod _verify;
+pub(crate) use _verify::XeGpu as Rules;

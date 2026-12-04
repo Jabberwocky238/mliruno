@@ -765,3 +765,7 @@ pub use workitem_id_z::*;
     dependents = ["llvm"]
 )]
 pub struct RocdlDialect;
+
+// the dialect's verification rules (registered with the dialect by MlirOpt::upstream)
+mod _verify;
+pub(crate) use _verify::Rocdl as Rules;

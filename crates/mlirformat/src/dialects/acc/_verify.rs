@@ -1,6 +1,6 @@
 use alloc::string::ToString;
 
-use super::{DialectRules, Invalid, Verifier};
+use crate::{DialectRules, Invalid, Verifier};
 use crate::Attribute;
 
 keywords! {
@@ -15,7 +15,7 @@ keywords! {
     }
 }
 
-pub(super) struct Acc;
+pub(crate) struct Acc;
 
 impl DialectRules for Acc {
     #[inline]

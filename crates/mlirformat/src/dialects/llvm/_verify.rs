@@ -1,6 +1,6 @@
 use alloc::string::ToString;
 
-use super::{DialectRules, Invalid, Verifier};
+use crate::{DialectRules, Invalid, Verifier};
 use crate::Attribute;
 
 const CCONVS: &[&str] = &[
@@ -18,7 +18,7 @@ const LINKAGES: &[&str] = &[
     "private", "extern_weak", "common",
 ];
 
-pub(super) struct Llvm;
+pub(crate) struct Llvm;
 
 impl DialectRules for Llvm {
     #[inline]

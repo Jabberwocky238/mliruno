@@ -1,7 +1,7 @@
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use super::{DialectRules, Invalid, Verifier};
+use crate::{DialectRules, Invalid, Verifier};
 use crate::{Attribute, MlirOpt, Parser, Type};
 
 keywords! {
@@ -142,7 +142,7 @@ fn params(body: &str) -> Vec<(&str, &str)> {
     inner.split(',').filter_map(|kv| kv.split_once('=')).map(|(k, v)| (k.trim(), v.trim())).collect()
 }
 
-pub(super) struct XeGpu;
+pub(crate) struct XeGpu;
 
 impl XeGpu {
     fn tensor_desc(opt: &MlirOpt, body: &str) -> Result<(), String> {

@@ -462,6 +462,7 @@ impl<'a, 'd> Parser<'a, 'd> {
     }
 
     #[inline]
+    #[cfg(feature = "dialect.quant")]
     pub(crate) fn skip(&mut self, n: usize) {
         self.pos = (self.pos + n).min(self.src.len());
     }

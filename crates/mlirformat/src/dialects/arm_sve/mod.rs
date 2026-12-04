@@ -103,3 +103,7 @@ pub use zip_x4::*;
     dependents = ["vector"]
 )]
 pub struct ArmSveDialect;
+
+// the dialect's verification rules (registered with the dialect by MlirOpt::upstream)
+mod _verify;
+pub(crate) use _verify::ArmSve as Rules;

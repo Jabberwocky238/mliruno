@@ -1,4 +1,4 @@
-use super::SpirvEnum;
+use super::_verify::SpirvEnum;
 
 pub(super) const ENUMS: &[SpirvEnum] = &[
     SpirvEnum { mnemonic: "addressing_model", name: "AddressingModel", bits: false, cases: &[("Logical", 0x0), ("Physical32", 0x1), ("Physical64", 0x2), ("PhysicalStorageBuffer64", 0x14e4)] },

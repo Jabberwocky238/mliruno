@@ -1,10 +1,10 @@
 use alloc::string::ToString;
 use alloc::vec::Vec;
 
-use super::{DialectRules, Invalid, Verifier};
+use crate::{DialectRules, Invalid, Verifier};
 use crate::Attribute;
 
-pub(super) struct Ptr;
+pub(crate) struct Ptr;
 
 impl Ptr {
     fn spec(body: &str) -> Result<(), &'static str> {
