@@ -117,6 +117,7 @@ use super::*;
 /// Generic form only (custom C++ syntax).
 #[mlir::op(
     "vector.contract",
+    custom,
     results(result),
     traits(
         AlwaysSpeculatableImplTrait,
@@ -192,6 +193,91 @@ pub struct ContractionOp<'a> {
     pub rhs_ty: Type<'a>,
     pub acc_ty: Type<'a>,
     pub result: Type<'a>,
+}
+
+const TRAIT: [&str; 4] = ["fastmath", "indexing_maps", "iterator_types", "kind"];
+
+/// `vector.contract {indexing_maps = [..], iterator_types = ["parallel"], kind = ..} %a, %b, %c
+/// {..} : ta, tb into tc`
+impl<'a> crate::Parse<'a> for ContractionOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        let mut dict = match p.at(b'{') {
+            true => p.dict()?,
+            // the dictionary by its alias
+            false => {
+                let at = p.attr()?;
+                let text = match &at {
+                    Attribute::Extended { ext, .. } if ext.body.is_none() => p.alias(&ext.name).map(alloc::string::String::from),
+                    _ => None,
+                };
+                match text.and_then(|t| crate::parse::Parser::<'_, '_, crate::parse::NoOps>::read(&t, |q| q.attr()).ok().map(|a| a.owned())) {
+                    Some(Attribute::Dict(d)) => d,
+                    _ => return p.err("expected an attribute dictionary"),
+                }
+            }
+        };
+        for a in &mut dict {
+            // one written as an alias (`iterator_types = #iterator_types1`): the array it names
+            if a.name == "iterator_types"
+                && let Some(Attribute::Extended { ext, .. }) = &a.value
+                && ext.body.is_none()
+                && let Some(Attribute::Array(xs)) = p.alias(&ext.name).and_then(|t| crate::parse::Parser::<'_, '_, crate::parse::NoOps>::read(t, |q| q.attr()).ok().map(|a| a.owned()))
+            {
+                a.value = Some(Attribute::Array(xs));
+            }
+            if a.name == "iterator_types"
+                && let Some(Attribute::Array(xs)) = &mut a.value
+            {
+                for x in xs.iter_mut() {
+                    if let Some(s) = crate::op::str_of(x) {
+                        *x = Attribute::dialect_with("vector.iterator_type", s);
+                    }
+                }
+            }
+        }
+        let operands = crate::op::values(p)?;
+        let [lhs, rhs, acc] = operands[..] else { return p.err("expected three operands") };
+        dict.extend(p.opt_dict()?);
+        p.expect(":")?;
+        // (MLIR reads a list of types and takes the first two)
+        let mut types = p.types()?.into_iter();
+        let (Some(lhs_ty), Some(rhs_ty)) = (types.next(), types.next()) else { return p.err("expected `,`") };
+        p.expect_lit("into")?;
+        let result = p.ty()?;
+        let mut op = ContractionOp::default();
+        let attrs = op.take_inherent(dict);
+        let loc = p.opt_loc()?;
+        let parts = ContractionOpParts { lhs, rhs, acc, lhs_ty, rhs_ty, acc_ty: result.clone(), result };
+        Ok((op, ContractionOp::state(parts.typed(p), attrs, loc)))
+    }
+}
+
+impl<'a> crate::Print<'a> for ContractionOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = ContractionOp::parts(p.ssa(), op);
+        let mut traits: alloc::vec::Vec<crate::NamedAttr<'_>> = crate::op::visible(p, op, &[]).into_iter().filter(|a| TRAIT.contains(&&*a.name)).collect();
+        traits.retain(|a| !(a.name == "fastmath" && a.value.as_ref().and_then(|v| v.case_of("arith.fastmath")) == Some("none")));
+        for t in &mut traits {
+            if t.name == "iterator_types"
+                && let Some(Attribute::Array(xs)) = &mut t.value
+            {
+                for x in xs.iter_mut() {
+                    let Some(case) = x.case_of("vector.iterator_type") else { return p.generic(op) };
+                    *x = Attribute::str(case);
+                }
+            }
+        }
+        let rest = crate::op::visible(p, op, &TRAIT);
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
+        p.write_str(" {")?;
+        for (i, t) in traits.iter().enumerate() {
+            write!(p, "{}{t}", if i > 0 { ", " } else { "" })?;
+        }
+        p.write_str("} ")?;
+        p.values(&[parts.lhs, parts.rhs, parts.acc], ", ")?;
+        p.attr_dict("", &rest, &[])?;
+        write!(p, " : {}, {} into {}", parts.lhs_ty, parts.rhs_ty, parts.result)
+    }
 }
 
 #[cfg(test)]

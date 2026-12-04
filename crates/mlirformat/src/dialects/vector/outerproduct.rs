@@ -52,6 +52,7 @@ use super::*;
 /// Generic form only (custom C++ syntax).
 #[mlir::op(
     "vector.outerproduct",
+    custom,
     results(result),
     traits(
         AlwaysSpeculatableImplTrait,
@@ -116,6 +117,49 @@ pub struct OuterProductOp<'a> {
     pub rhs_ty: Type<'a>,
     pub acc_ty: Vec<Type<'a>>,
     pub result: Type<'a>,
+}
+
+/// `vector.outerproduct %a, %b[, %acc {..}] : ta, tb`
+impl<'a> crate::Parse<'a> for OuterProductOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        let operands = crate::op::values(p)?;
+        let (lhs, rhs, acc) = match operands[..] {
+            [a, b] => (a, b, alloc::vec::Vec::new()),
+            [a, b, c] => (a, b, alloc::vec![c]),
+            _ => return p.err("expected two or three operands"),
+        };
+        let dict = p.opt_dict()?;
+        p.expect(":")?;
+        let lhs_ty = p.ty()?;
+        p.expect(",")?;
+        let rhs_ty = p.ty()?;
+        let Some(l) = lhs_ty.shaped().filter(|s| s.kind == crate::ShapedKind::Vector) else { return p.err("expected vector type for operand #1") };
+        let result = match rhs_ty.shaped().and_then(|s| s.shape.as_ref()) {
+            Some(r) => crate::Type::Shaped(alloc::boxed::Box::new(crate::Shaped { kind: crate::ShapedKind::Vector, shape: Some(l.shape.clone().unwrap_or_default().into_iter().chain(r.iter().cloned()).collect()), elem: l.elem.clone(), extras: alloc::vec::Vec::new() })),
+            None => lhs_ty.clone(),
+        };
+        let acc_ty = acc.iter().map(|_| result.clone()).collect();
+        let mut op = OuterProductOp::default();
+        let attrs = op.take_inherent(dict);
+        let loc = p.opt_loc()?;
+        let parts = OuterProductOpParts { lhs, rhs, acc, lhs_ty, rhs_ty, acc_ty, result };
+        Ok((op, OuterProductOp::state(parts.typed(p), attrs, loc)))
+    }
+}
+
+impl<'a> crate::Print<'a> for OuterProductOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = OuterProductOp::parts(p.ssa(), op);
+        let attrs = crate::op::visible(p, op, &[]);
+        let operands = p.ssa().operands(op).to_vec();
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
+        p.write_char(' ')?;
+        p.values(&operands, ", ")?;
+        if operands.len() == 3 {
+            p.attr_dict("", &attrs, &[])?;
+        }
+        write!(p, " : {}, {}", parts.lhs_ty, parts.rhs_ty)
+    }
 }
 
 #[cfg(test)]
