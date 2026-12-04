@@ -1,13 +1,27 @@
-//! mlirpass's side of MLIR 23.1.5's `gpu` dialect: which of its ops fold, the canonicalization
-//! patterns of its ops, how it makes constants. None is ported yet (the old code waits in
-//! `src/legacy/`).
+//! mlirpass's side of MLIR 23.1.5's `gpu` dialect: the folds of its ops and its canonicalization
+//! patterns (one file per op, sharing `_canonicalize.rs`); its folds make no constants
 
-use mlircontext::Registry;
+use mlirformat::gpu::{AllReduceOp, BarrierOp, LaunchOp, MemcpyOp, MemsetOp, SubgroupBroadcastOp, SubgroupReduceOp, WaitOp};
 
-use crate::rewrite::{DialectRewrites, NoConstants};
+use crate::rewrite::{BothPatterns, Canonicalize, DialectRewrites, NoConstants};
 
-impl<'a, O: Registry> DialectRewrites<'a, O> for mlirformat::gpu::GpuDialect<'a> {
-    type Folds = ();
-    type Canonicalizations = ();
+mod _canonicalize;
+mod all_reduce;
+mod barrier;
+mod launch;
+mod memcpy;
+mod memset;
+mod subgroup_broadcast;
+mod subgroup_reduce;
+mod wait;
+
+use _canonicalize::{GpuRegistry, SimplifyDimOfAllocOp};
+
+impl<'a, O: GpuRegistry<'a>> DialectRewrites<'a, O> for mlirformat::gpu::GpuDialect<'a> {
+    type Folds = (AllReduceOp<'a>, (SubgroupReduceOp<'a>, (SubgroupBroadcastOp<'a>, (MemcpyOp<'a>, (MemsetOp<'a>, ())))));
+    type Canonicalizations = BothPatterns<
+        <LaunchOp<'a> as Canonicalize<'a, O>>::Patterns,
+        BothPatterns<<BarrierOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<MemcpyOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<WaitOp<'a> as Canonicalize<'a, O>>::Patterns, (SimplifyDimOfAllocOp, ())>>>,
+    >;
     type Constants = NoConstants;
 }

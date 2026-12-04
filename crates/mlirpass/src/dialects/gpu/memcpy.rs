@@ -1,19 +1,44 @@
+//! `gpu.memcpy`: its fold (memref casts of its operands) and its canonicalization pattern
+//! (upstream `EraseTrivialCopyOp`): a copy into a buffer that is only allocated and freed goes
 
-// ---- canonicalization patterns: legacy code moved here as it was, to port onto SSA<O> ----
+use mlircontext::{Contains, EffectKind, OpId, SSA};
+use mlirformat::gpu::MemcpyOp;
 
-    #[rewrite(gpu::MemcpyOp)]
-    fn erase_trivial_copy_op<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, m: gpu::MemcpyOp<'a>) -> bool {
-        let b = &*rw.body;
-        let (deps, dst) = (m.async_dependencies, m.dst);
-        let Some(def) = b.def_op(dst) else { return false };
-        let single = |o: OpId, kind: EffectKind| b.effects_of(o).is_some_and(|es| !es.is_empty() && es.iter().all(|e| e.kind == kind && e.value.is_none_or(|v| v == dst)));
-        if !single(def, EffectKind::Allocate) || b[dst].uses.iter().any(|u| u.op != op && !single(u.op, EffectKind::Free)) {
+use super::_canonicalize::{fold_memref_cast, single, GpuRegistry};
+use crate::rewrite::{Canonicalize, Fold, FoldResult, Operands, Pattern, Rewriter};
+
+impl<'a, O: GpuRegistry<'a>> Fold<'a, O> for MemcpyOp<'a> {
+    fn fold(ssa: &mut SSA<'a, O>, op: OpId, _: Operands<'_, 'a>) -> FoldResult<'a> {
+        fold_memref_cast(ssa, op)
+    }
+}
+
+/// `EraseTrivialCopyOp`
+pub struct EraseTrivialCopyOp;
+
+impl<'a, O: GpuRegistry<'a>> Pattern<'a, O> for EraseTrivialCopyOp {
+    const NAME: &'static str = "EraseTrivialCopyOp";
+
+    fn matches(op: &O) -> bool {
+        Contains::<MemcpyOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        let (deps, dst) = (MemcpyOp::async_dependencies(b, op).to_vec(), MemcpyOp::dst(b, op));
+        let Some(def) = b.defining_op(dst) else { return false };
+        if !single(b, def, EffectKind::Allocate, dst) || b.uses(dst).iter().any(|u| u.op != op && !single(b, u.op, EffectKind::Free, dst)) {
             return false;
         }
-        let token = !b[op].results.is_empty();
+        let token = !b.results(op).is_empty();
         if deps.len() > 1 || deps.is_empty() == token {
             return false;
         }
         rw.replace_op(op, &deps);
         true
     }
+}
+
+impl<'a, O: GpuRegistry<'a>> Canonicalize<'a, O> for MemcpyOp<'a> {
+    type Patterns = (EraseTrivialCopyOp, ());
+}
