@@ -2029,6 +2029,147 @@ verify_each! {
     alloc::boxed::Box<T> => |x| core::iter::once(&**x);
 }
 
+/// A type's shape as MLIR's shape checks see it: `None` of a scalar
+#[derive(PartialEq)]
+enum Shape {
+    Scalar,
+    Unranked,
+    /// Each dim, `None` dynamic; whether a dim is scalable
+    Ranked(Vec<Option<i64>>, bool),
+}
+
+impl Shape {
+    /// `None`: a dialect's type, which may be shaped
+    fn of(t: &Type<'_>) -> Option<Self> {
+        match t {
+            Type::Extended(_) => None,
+            Type::Shaped(s) => Some(match &s.shape {
+                None => Shape::Unranked,
+                Some(ds) => Shape::Ranked(
+                    ds.iter().map(|d| match d {
+                        Dim::Static(k) | Dim::Scalable(k) => Some(*k),
+                        Dim::Dynamic => None,
+                    }).collect(),
+                    ds.iter().any(|d| matches!(d, Dim::Scalable(_))),
+                ),
+            }),
+            _ => Some(Shape::Scalar),
+        }
+    }
+
+    /// MLIR's `verifyCompatibleShapes` of a list (`None`: not known)
+    fn compatible(tys: &[&Type<'_>]) -> Option<bool> {
+        let shapes: Vec<Shape> = tys.iter().map(|t| Shape::of(t)).collect::<Option<_>>()?;
+        let scalars = shapes.iter().filter(|s| **s == Shape::Scalar).count();
+        if scalars == shapes.len() {
+            return Some(true);
+        }
+        if scalars > 0 {
+            return Some(false);
+        }
+        // scalable vectors with others
+        let scalable = tys.iter().filter(|t| matches!(Shape::of(t), Some(Shape::Ranked(_, true)))).count();
+        if scalable > 0 && scalable < tys.len() {
+            return Some(false);
+        }
+        let ranked: Vec<&Vec<Option<i64>>> = shapes.iter().filter_map(|s| if let Shape::Ranked(d, _) = s { Some(d) } else { None }).collect();
+        let Some(first) = ranked.first() else { return Some(true) };
+        if ranked.iter().any(|d| d.len() != first.len()) {
+            return Some(false);
+        }
+        Some((0..first.len()).all(|i| {
+            let mut fixed = ranked.iter().filter_map(|d| d[i]);
+            let one = fixed.next();
+            fixed.all(|k| Some(k) == one)
+        }))
+    }
+
+    /// MLIR's `verifyCompatibleShape` of two
+    fn compatible_pair(a: &Type<'_>, b: &Type<'_>) -> Option<bool> {
+        Some(match (Shape::of(a)?, Shape::of(b)?) {
+            (Shape::Scalar, Shape::Scalar) => true,
+            (Shape::Scalar, _) | (_, Shape::Scalar) => false,
+            (Shape::Unranked, _) | (_, Shape::Unranked) => true,
+            (Shape::Ranked(x, _), Shape::Ranked(y, _)) => x.len() == y.len() && x.iter().zip(&y).all(|(p, q)| p.is_none() || q.is_none() || p == q),
+        })
+    }
+}
+
+/// `getElementTypeOrSelf`, as text (`None`: a dialect's type, which may be shaped)
+fn element_of(t: &Type<'_>) -> Option<String> {
+    match t {
+        Type::Extended(_) => None,
+        t => Some(t.element_type().to_string()),
+    }
+}
+
+/// The checks of MLIR's structural op traits (`OpTrait::impl::verifySame..`) on an op's operand
+/// and result types
+fn trait_rules(t: &crate::TraitSet, ins: &[Type<'_>], outs: &[Type<'_>]) -> Result<(), &'static str> {
+    let all: Vec<&Type<'_>> = ins.iter().chain(outs).collect();
+    let fail = |c: Option<bool>| c == Some(false);
+    if t.same_type_operands && ins.windows(2).any(|w| w[0] != w[1]) {
+        return Err("requires all operands to have the same type");
+    }
+    if t.same_operands_shape && !ins.is_empty() && fail(Shape::compatible(&ins.iter().collect::<Vec<_>>())) {
+        return Err("requires the same shape for all operands");
+    }
+    if t.same_operands_and_result_shape && !ins.is_empty() && !outs.is_empty() && fail(Shape::compatible(&all)) {
+        return Err("requires the same shape for all operands and results");
+    }
+    // the element types, where each is known
+    let elems = |tys: &[&Type<'_>]| -> Option<Vec<String>> { tys.iter().map(|t| element_of(t)).collect() };
+    if t.same_operands_element_type && !ins.is_empty()
+        && let Some(es) = elems(&ins.iter().collect::<Vec<_>>())
+        && es.windows(2).any(|w| w[0] != w[1])
+    {
+        return Err("requires the same element type for all operands");
+    }
+    if t.same_operands_and_result_element_type && !ins.is_empty() && !outs.is_empty()
+        && let Some(es) = elems(&all)
+        && es.windows(2).any(|w| w[0] != w[1])
+    {
+        return Err("requires the same element type for all operands and results");
+    }
+    if t.same_operands_and_result_type && !ins.is_empty() && !outs.is_empty() {
+        let first = &outs[0];
+        for other in outs[1..].iter().chain(ins) {
+            let same_elem = match (element_of(first), element_of(other)) {
+                (Some(a), Some(b)) => a == b,
+                _ => true,
+            };
+            if !same_elem || fail(Shape::compatible_pair(other, first)) {
+                return Err("requires the same type for all operands and results");
+            }
+        }
+    }
+    if t.same_operands_and_result_rank {
+        let rank = |ty: &Type<'_>| match Shape::of(ty) {
+            Some(Shape::Ranked(d, _)) => Some(d.len()),
+            _ => None,
+        };
+        let (ri, ro): (Vec<usize>, Vec<usize>) = (ins.iter().filter_map(rank).collect(), outs.iter().filter_map(rank).collect());
+        if let Some(r) = ri.first().or(ro.first()) {
+            if ri.iter().any(|x| x != r) {
+                return Err("operands don't have matching ranks");
+            }
+            if ro.iter().any(|x| x != r) {
+                return Err("result type has different rank than operands");
+            }
+        }
+    }
+    if t.results_are_float_like && outs.iter().any(|o| {
+        let e = match o {
+            Type::Shaped(s) if s.kind != ShapedKind::MemRef => &*s.elem,
+            o => o,
+        };
+        !matches!(e, Type::Float(_) | Type::Extended(_))
+    }) {
+        return Err("requires a floating point type");
+    }
+    Ok(())
+}
+
 /// `HasParent`: `child` in an op named `parent` where its traits ask for one of some ops
 fn check_parent(opt: &MlirOpt, child: &Operation<'_>, parent: &str) -> Result<(), Invalid> {
     let Some(t) = opt.traits(&child.name) else { return Ok(()) };
@@ -2204,10 +2345,22 @@ impl<'x> Verify<'x> for Operation<'x> {
         self.attributes.verify(v)?;
         self.ty.verify(v)?;
         let isolated = v.opt.traits(&self.name).is_some_and(|t| t.set.is_isolated_from_above);
+        // MLIR's structural traits on its types
+        if let Some(t) = v.opt.traits(&self.name)
+            && self.ty.inputs.len() == self.operands.len()
+            && self.ty.results.len() == self.results.len()
+        {
+            trait_rules(&t.set, &self.ty.inputs, &self.ty.results).map_err(|why| Invalid::DialectOp { op: self.name.to_string(), why: why.into() })?;
+        }
         // the ops in its regions that ask for a parent of some ops
         if let Some(ir) = v.ir {
             for b in self.regions.iter().flat_map(|r| ir.blocks(*r)) {
-                ir.node(*b).ops.iter().try_for_each(|child| check_parent(v.opt, child, &self.name))?;
+                let ops = &ir.node(*b).ops;
+                ops.iter().try_for_each(|child| check_parent(v.opt, child, &self.name))?;
+                // a terminator ends its block
+                if let Some(t) = ops.iter().rev().skip(1).find(|o| v.opt.traits(&o.name).is_some_and(|t| t.set.is_terminator)) {
+                    return Err(Invalid::DialectOp { op: t.name.to_string(), why: "must be the last operation in the parent block".into() });
+                }
             }
         }
         // MLIR's `verifyBlock`: unless the op is `NoTerminator`, each block of its regions ends
