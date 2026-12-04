@@ -38,6 +38,7 @@ use super::_verify::Llvm as Rules;
 /// Generic form only (custom C++ syntax).
 #[mlir::op(
     "llvm.func",
+    custom,
     traits(
         AffineScope,
         AutomaticAllocationScope,
@@ -239,6 +240,202 @@ impl<'a> crate::VerifyOp<'a> for LLVMFuncOp<'a> {
             }
             Ok(())
         })
+    }
+}
+
+/// `llvm.func linkage? visibility? unnamed_addr? cconv? @f(%a: t {..}, ...) -> r vscale_range(..)?
+/// comdat(..)? attributes {..} { body }?`
+impl<'a> crate::Parse<'a> for LLVMFuncOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        let (mut linkage, mut visibility, mut unnamed, mut cconv) = (None, 0i64, 0i64, None);
+        while { p.ws(); p.peek() }.is_some_and(|c| c.is_ascii_alphabetic() || c == b'_') {
+            let kw = p.ident()?;
+            if let Some(i) = VISIBILITIES.iter().position(|v| *v == kw).filter(|&i| i > 0) {
+                visibility = i64::try_from(i).unwrap_or(0);
+            } else if let Some(i) = UNNAMED_ADDRS.iter().position(|v| *v == kw).filter(|&i| i > 0) {
+                unnamed = i64::try_from(i).unwrap_or(0);
+            } else if LINKAGES.contains(&kw) {
+                linkage = Some(kw);
+            } else {
+                cconv = Some(kw);
+            }
+        }
+        let sym_name = p.sym_name()?;
+        p.expect("(")?;
+        let mut vararg = false;
+        let entries = p.list(")", |p| {
+            if p.eat("...") {
+                vararg = true;
+                return Ok(None);
+            }
+            let start = p.here();
+            let named = { p.ws(); p.peek() } == Some(b'%');
+            let name = if named {
+                let n = p.sigil('%')?;
+                p.expect(":")?;
+                Some(n)
+            } else {
+                None
+            };
+            let ty = p.ty()?;
+            let dict = p.opt_dict()?;
+            let loc = if named { p.opt_loc()? } else { None };
+            let loc = if named { p.loc_or_file(loc, start) } else { None };
+            Ok(Some((name.map(|n| (n, loc)), ty, dict)))
+        })?;
+        let (results, res_dicts) = if !p.eat("->") {
+            (alloc::vec::Vec::new(), alloc::vec::Vec::new())
+        } else if { p.ws(); p.peek() } == Some(b'(') {
+            LlvmHand::parse_types_with_attrs(p)?
+        } else {
+            (alloc::vec![p.ty()?], alloc::vec![alloc::vec::Vec::new()])
+        };
+        let vscale = if p.eat_kw("vscale_range") {
+            p.expect("(")?;
+            let min: i64 = p.number()?;
+            p.expect(",")?;
+            let max: i64 = p.number()?;
+            p.expect(")")?;
+            Some(Attribute::dialect_with("llvm.vscale_range", alloc::format!("minRange = {min} : i32, maxRange = {max} : i32")))
+        } else {
+            None
+        };
+        let comdat = if p.eat_kw("comdat") {
+            p.expect("(")?;
+            let c = p.attr()?;
+            p.expect(")")?;
+            Some(c)
+        } else {
+            None
+        };
+        let mut dict = if p.eat_kw("attributes") { p.dict()? } else { alloc::vec::Vec::new() };
+        if entries.iter().rev().skip(1).any(Option::is_none) {
+            return p.err("variadic arguments must be in the end of the argument list");
+        }
+        if !entries.iter().flatten().all(|(_, t, _)| LlvmHand::compatible(t)) || !results.iter().all(LlvmHand::compatible) {
+            return p.err("failed to construct function type: expected LLVM types");
+        }
+        let (mut args, mut params, mut arg_dicts) = (alloc::vec::Vec::new(), alloc::vec::Vec::new(), alloc::vec::Vec::new());
+        for (arg, ty, d) in entries.into_iter().flatten() {
+            if let Some((name, loc)) = arg {
+                args.push((crate::Str::from(name), ty.clone(), loc));
+            }
+            params.push(ty);
+            arg_dicts.push(d);
+        }
+        // the body, its entry block's arguments the signature's
+        let body = if { p.ws(); p.peek() } == Some(b'{') { p.region_with_entry(args)? } else { p.empty_region() };
+        let ret = match results.as_slice() {
+            [] => LlvmType::Void.into(),
+            [t] => t.clone(),
+            _ => return p.err("llvm.func returns at most one value"),
+        };
+        let function_type: Type<'a> = LlvmType::Func { ret: alloc::boxed::Box::new(ret), params, vararg }.into();
+        dict.push(crate::op::named("sym_name", Attribute::Str { lit: crate::Str::Owned(sym_name), ty: None }));
+        dict.push(crate::op::named("function_type", Attribute::Type(function_type)));
+        dict.push(crate::op::named("unnamed_addr", Attribute::i64(unnamed)));
+        dict.push(crate::op::named("linkage", Attribute::dialect_with("llvm.linkage", linkage.unwrap_or("external"))));
+        dict.push(crate::op::named("visibility_", Attribute::i64(visibility)));
+        dict.push(crate::op::named("CConv", Attribute::dialect_with("llvm.cconv", cconv.unwrap_or("ccc"))));
+        if let Some(c) = comdat {
+            dict.push(crate::op::named("comdat", c));
+        }
+        if let Some(v) = vscale {
+            dict.push(crate::op::named("vscale_range", v));
+        }
+        if let Some(a) = Attribute::dicts(arg_dicts) {
+            dict.push(crate::op::named("arg_attrs", a));
+        }
+        if let Some(a) = Attribute::dicts(res_dicts) {
+            dict.push(crate::op::named("res_attrs", a));
+        }
+        let mut op = LLVMFuncOp::default();
+        let attrs = op.take_inherent(dict);
+        let loc = p.opt_loc()?;
+        Ok((op, LLVMFuncOp::state(LLVMFuncOpParts { body, __lifetime: core::marker::PhantomData }.typed(p), attrs, loc)))
+    }
+}
+
+impl<'a> crate::Print<'a> for LLVMFuncOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = LLVMFuncOp::parts(p.ssa(), op);
+        let (Attribute::Str { lit: name, .. }, Attribute::Type(fty)) = (&self.sym_name, &self.function_type) else { return p.generic(op) };
+        let Ok(LlvmType::Func { ret, params, vararg }) = LlvmType::try_from(fty) else { return p.generic(op) };
+        let rebuilt: Type<'_> = LlvmType::Func { ret: ret.clone(), params: params.clone(), vararg }.into();
+        if rebuilt != *fty {
+            return p.generic(op);
+        }
+        let prop = |n: &str| crate::Op::prop(self, n);
+        // `#llvm.vscale_range<minRange = 1 : i32, maxRange = 2 : i32>` as `vscale_range(1, 2)`
+        let vscale = match prop("vscale_range") {
+            None => None,
+            Some(Attribute::Extended { ext, .. }) => {
+                let ints: alloc::vec::Vec<i64> = ext.inner().unwrap_or("").split(',').filter_map(|e| e.split('=').nth(1)?.split(':').next()?.trim().parse().ok()).collect();
+                let [min, max] = ints[..] else { return p.generic(op) };
+                Some((min, max))
+            }
+            Some(_) => return p.generic(op),
+        };
+        let int = |n: &str| match prop(n) {
+            Some(Attribute::Int { lit, .. }) => lit.trim().parse::<usize>().unwrap_or(0),
+            _ => 0,
+        };
+        let linkage = prop("linkage").and_then(|a| a.case_of("llvm.linkage").map(alloc::string::String::from)).filter(|l| l != "external");
+        let cconv = prop("CConv").and_then(|a| a.case_of("llvm.cconv").map(alloc::string::String::from)).filter(|c| c != "ccc");
+        let (Some(visibility), Some(unnamed)) = (VISIBILITIES.get(int("visibility_")), UNNAMED_ADDRS.get(int("unnamed_addr"))) else { return p.generic(op) };
+        let body = Some(parts.body).filter(|r| !p.region_empty(*r));
+        let args: alloc::vec::Vec<ValueId> = body.and_then(|r| p.entry_args(r)).map(<[ValueId]>::to_vec).unwrap_or_default();
+        if body.is_some() && args.len() != params.len() {
+            return p.generic(op);
+        }
+        let void = matches!(LlvmType::try_from(&*ret), Ok(LlvmType::Void));
+        let (arg_attrs, res_attrs) = (prop("arg_attrs"), prop("res_attrs"));
+        let attrs = crate::op::visible(p, op, &["sym_name", "function_type", "arg_attrs", "res_attrs", "linkage", "CConv", "visibility_", "comdat", "unnamed_addr", "vscale_range"]);
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
+        p.write_char(' ')?;
+        for kw in [linkage.as_deref(), Some(*visibility).filter(|v| !v.is_empty()), Some(*unnamed).filter(|u| !u.is_empty()), cconv.as_deref()].into_iter().flatten() {
+            write!(p, "{kw} ")?;
+        }
+        p.sym_name(name)?;
+        p.write_char('(')?;
+        for (i, t) in params.iter().enumerate() {
+            p.write_str(if i > 0 { ", " } else { "" })?;
+            match args.get(i) {
+                Some(a) => {
+                    p.value(*a)?;
+                    write!(p, ": {t}")?
+                }
+                None => write!(p, "{t}")?,
+            }
+            if let Some(d) = arg_attrs.as_ref().and_then(|a| a.dict_at(i)) {
+                write!(p, " {d}")?;
+            }
+        }
+        if vararg {
+            p.write_str(if params.is_empty() { "..." } else { ", ..." })?;
+        }
+        p.write_char(')')?;
+        if !void {
+            match res_attrs.as_ref().and_then(|a| a.dict_at(0)) {
+                None if !matches!(&*ret, Type::Function(_)) => write!(p, " -> {ret}")?,
+                _ => {
+                    p.write_str(" -> ")?;
+                    LlvmHand::types_with_attrs(p, core::slice::from_ref(&*ret), res_attrs.as_ref())?;
+                }
+            }
+        }
+        if let Some((min, max)) = vscale {
+            write!(p, " vscale_range({min}, {max})")?;
+        }
+        if let Some(c) = prop("comdat") {
+            write!(p, " comdat({c})")?;
+        }
+        p.attr_dict("attributes ", &attrs, &[])?;
+        if let Some(r) = body {
+            p.write_char(' ')?;
+            p.region(r, false)?;
+        }
+        Ok(())
     }
 }
 
