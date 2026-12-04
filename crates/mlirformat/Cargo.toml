@@ -1,6 +1,6 @@
 [package]
 name = "mlirformat"
-version = "0.13.0"
+version = "0.13.1"
 edition = "2024"
 description = "MLIR text <-> IR <-> typed Rust ops: parser, printer, serde-based #[mlir::op] and dialect plugins"
 license = "MIT"
@@ -13,13 +13,13 @@ exclude = ["tests"]
 
 [dependencies]
 # mlirformat has its own version, not the workspace's: the macros it pairs with are pinned to it.
-mlirformat-macros = { path = "macros", version = "=0.13.0" }
+mlirformat-macros = { path = "macros", version = "=0.13.1" }
 serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
 thiserror = { version = "2", default-features = false }
 # A list being read: a few inline, then one allocation of the exact length (`Parser::list`).
 smallvec = { version = "1.15", default-features = false, features = ["union", "const_generics"] }
 # `Executor`: `MlirOpt::parse_in` reads a big module's ops on it (`ThreadMulti` with `std`).
-moremath = { workspace = true, features = ["alloc"] }
+moremath = { version = "=0.2.3", default-features = false, features = ["alloc"] }
 
 [features]
 default = ["std", "all-dialects"]

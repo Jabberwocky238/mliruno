@@ -7,7 +7,7 @@ repository = "https://github.com/Jabberwocky238/mliruno"
 description = "What mlirpass compiles to: EmitC, SPIR-V binaries, GLSL source and CPU machine code, and the lowerings into them"
 
 [dependencies]
-mlirformat.workspace = true
+mlirformat = { version = "=0.13.0", default-features = false }
 mlirpass.workspace = true
 mlirllvm = { version = "=0.1.0", default-features = false }
 mlirbytecode.workspace = true
@@ -15,7 +15,7 @@ serde = { version = "1", default-features = false, features = ["derive", "alloc"
 thiserror = { version = "2", default-features = false }
 libm = "0.2"
 smallvec = { version = "1.15", default-features = false, features = ["union", "const_generics"] }
-moremath = { workspace = true, features = ["alloc"] }
+moremath = { version = "=0.2.3", default-features = false, features = ["alloc"] }
 
 # MLIR's `test` dialect, which the fixtures' `test.*` ops are read with: a plugin, never in src.
 [dev-dependencies]

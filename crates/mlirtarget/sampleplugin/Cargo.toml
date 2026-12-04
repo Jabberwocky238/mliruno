@@ -16,7 +16,7 @@ crate-type = ["cdylib"]
 # The features the command line is built with, less `cli` (its allocator): the plugin's ABI string
 # must equal the host's (mlirtarget::plugin::PLUGIN_ABI).
 mlirtarget = { path = "..", default-features = false, features = ["std", "all-dialects", "all-targets"] }
-mlirformat = { path = "../../mlirformat" }
+mlirformat = { version = "=0.13.0" }
 mlirpass = { path = "../../mlirpass" }
 mlirllvm = { path = "../../mlirllvm" }
 mlirbytecode = { path = "../../mlirbytecode" }

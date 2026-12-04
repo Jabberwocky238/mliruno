@@ -9,7 +9,7 @@ categories = ["mathematics", "no-std"]
 keywords = ["bf16", "f16", "tf32", "float", "bitfield"]
 
 [dependencies]
-moremath-macros.workspace = true
+moremath-macros = { path = "macros", version = "=0.2.3" }
 
 [features]
 # `Execute` / `Executor` (`parallel.rs`): a batch of tasks in, their outputs in a `Vec`;
