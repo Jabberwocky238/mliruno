@@ -71,26 +71,18 @@ impl Shuffle<'_> {
     }
 }
 
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-impl Print for Shuffle<'_> {
-    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
-        let Attribute::DenseArray { values, .. } = &self.mask else { return self.print_generic(p) };
-        if Self::inferred(&self.v1_ty, values.len()).as_ref() != Some(&self.vector) {
-            return self.print_generic(p);
-        }
-        p.op_name(Self::spec().name)?;
-        let ids = p.ids();
-        write!(p, " {}, {} [{}]", ids.v(self.v1), ids.v(self.v2), Sep(values, ", "))?;
-        p.attr_dict("", &self.attrs, &[])?;
-        write!(p, " : {}, {}", self.v1_ty, self.v2_ty)?;
-        p.loc(&self.loc)
-    }
-}
-
-// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
 impl<'a> crate::Print<'a> for Shuffle<'a> {
     fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
-        p.generic(op)
+        let parts = Shuffle::parts(p.ssa(), op);
+        let Attribute::DenseArray { values, .. } = &self.mask else { return p.generic(op) };
+        if Self::inferred(&parts.v1_ty, values.len()).as_ref() != Some(&parts.vector) {
+            return p.generic(op);
+        }
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
+        write!(p, " {}, {} [{}]", p.value_text(parts.v1), p.value_text(parts.v2), Sep(values, ", "))?;
+        p.attr_dict("", &p.attributes(op), &[])?;
+        write!(p, " : {}, {}", parts.v1_ty, parts.v2_ty)?;
+        p.loc(&None)
     }
 }
 

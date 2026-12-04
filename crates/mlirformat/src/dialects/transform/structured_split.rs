@@ -26,15 +26,15 @@ pub struct SplitOp<'a> {
     pub split_list: Type<'a>,
 }
 
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-impl Print for SplitOp<'_> {
-    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
-        p.op_name(Self::spec().name)?;
+impl<'a> crate::Print<'a> for SplitOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = SplitOp::parts(p.ssa(), op);
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
         p.write_char(' ')?;
-        p.value(self.target)?;
+        p.value(parts.target)?;
         p.write_str(" after ")?;
         let dynamic = self.static_chunk_sizes.int().map_err(|_| fmt::Error)? == i64::MIN as i128;
-        match self.dynamic_chunk_sizes.first() {
+        match parts.dynamic_chunk_sizes.first() {
             Some(v) if dynamic => p.value(*v)?,
             _ => write!(p, "{}", self.static_chunk_sizes.int().map_err(|_| fmt::Error)?)?,
         }
@@ -43,21 +43,14 @@ impl Print for SplitOp<'_> {
         if self.multiway {
             all.push(NamedAttr { name: Str::Borrowed("multiway"), value: None });
         }
-        all.extend(self.attrs.iter().cloned());
+        all.extend(p.attributes(op).iter().cloned());
         all.sort_by(|a, b| a.name.cmp(&b.name));
         p.attr_dict("", &all, &[])?;
-        write!(p, " : {}", self.target_ty)?;
-        if let (true, Some(t)) = (dynamic, self.dynamic_chunk_sizes_ty.first()) {
+        write!(p, " : {}", parts.target_ty)?;
+        if let (true, Some(t)) = (dynamic, parts.dynamic_chunk_sizes_ty.first()) {
             write!(p, ", {t}")?;
         }
-        p.loc(&self.loc)
-    }
-}
-
-// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
-impl<'a> crate::Print<'a> for SplitOp<'a> {
-    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
-        p.generic(op)
+        p.loc(&None)
     }
 }
 

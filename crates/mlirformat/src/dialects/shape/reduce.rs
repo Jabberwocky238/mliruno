@@ -43,30 +43,23 @@ pub struct ReduceOp<'a> {
     pub result: Vec<Type<'a>>,
 }
 
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-impl Print for ReduceOp<'_> {
-    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
-        p.op_name(Self::spec().name)?;
-        p.write_char('(')?;
-        p.value(self.shape)?;
-        p.write_str(", ")?;
-        p.values(&self.init_vals, ", ")?;
-        write!(p, ") : {}", self.shape_ty)?;
-        if !self.result.is_empty() {
-            p.write_str(" -> ")?;
-            p.arrow_types(&self.result)?;
-        }
-        p.write_char(' ')?;
-        p.region(self.region, true)?;
-        p.attr_dict("", &self.attrs, &[])?;
-        p.loc(&self.loc)
-    }
-}
-
-// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
 impl<'a> crate::Print<'a> for ReduceOp<'a> {
     fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
-        p.generic(op)
+        let parts = ReduceOp::parts(p.ssa(), op);
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
+        p.write_char('(')?;
+        p.value(parts.shape)?;
+        p.write_str(", ")?;
+        p.values(&parts.init_vals, ", ")?;
+        write!(p, ") : {}", parts.shape_ty)?;
+        if !parts.result.is_empty() {
+            p.write_str(" -> ")?;
+            p.arrow_types(&parts.result)?;
+        }
+        p.write_char(' ')?;
+        p.region(parts.region, true)?;
+        p.attr_dict("", &p.attributes(op), &[])?;
+        p.loc(&None)
     }
 }
 

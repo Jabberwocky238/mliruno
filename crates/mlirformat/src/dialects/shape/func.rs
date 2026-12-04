@@ -41,31 +41,24 @@ pub struct FuncOp<'a> {
 }
 
 /// As `func.func` (`function_interface_impl::printFunctionOp`)
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-impl Print for FuncOp<'_> {
-    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
+impl<'a> crate::Print<'a> for FuncOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = FuncOp::parts(p.ssa(), op);
         let Type::Function(ty) = &self.function_type else { return Err(fmt::Error) };
-        p.op_name(Self::spec().name)?;
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
         if let Some(v) = &self.sym_visibility {
             write!(p, " {v}")?;
         }
         p.write_char(' ')?;
         p.sym_name(&self.sym_name)?;
-        let args = p.entry_args(self.body).unwrap_or_default();
+        let args = p.entry_args(parts.body).unwrap_or_default();
         p.func_signature(ty, &args, self.arg_attrs.as_ref(), self.res_attrs.as_ref())?;
-        p.attr_dict("attributes ", &self.attrs, &[])?;
-        if !p.region_empty(self.body) {
+        p.attr_dict("attributes ", &p.attributes(op), &[])?;
+        if !p.region_empty(parts.body) {
             p.write_char(' ')?;
-            p.region_in(Some("shape"), self.body, false)?;
+            p.region_in(Some("shape"), parts.body, false)?;
         }
-        p.loc(&self.loc)
-    }
-}
-
-// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
-impl<'a> crate::Print<'a> for FuncOp<'a> {
-    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
-        p.generic(op)
+        p.loc(&None)
     }
 }
 

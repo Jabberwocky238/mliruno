@@ -16,11 +16,11 @@ pub struct ExecuteRegion<'a> {
     pub result: Vec<Type<'a>>,
 }
 
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-impl Print for ExecuteRegion<'_> {
-    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
-        p.op_name(Self::spec().name)?;
-        match self.result.as_slice() {
+impl<'a> crate::Print<'a> for ExecuteRegion<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = ExecuteRegion::parts(p.ssa(), op);
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
+        match parts.result.as_slice() {
             [] => {}
             [one] if !matches!(one, Type::Function(_)) => write!(p, " -> {one}")?,
             many => write!(p, " -> ({})", Sep(many, ", "))?,
@@ -29,16 +29,9 @@ impl Print for ExecuteRegion<'_> {
         if self.no_inline {
             p.write_str("no_inline ")?;
         }
-        p.region(self.region, false)?;
-        p.attr_dict("", &self.attrs, &[])?;
-        p.loc(&self.loc)
-    }
-}
-
-// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
-impl<'a> crate::Print<'a> for ExecuteRegion<'a> {
-    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
-        p.generic(op)
+        p.region(parts.region, false)?;
+        p.attr_dict("", &p.attributes(op), &[])?;
+        p.loc(&None)
     }
 }
 

@@ -53,14 +53,14 @@ pub struct GlobalVariableOp<'a> {
     pub linkage_attributes: Option<Attribute<'a>>,
 }
 
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-impl crate::op::Print for GlobalVariableOp<'_> {
-    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
-        let (Some(name), Attribute::Type(ty)) = (symbol_text(&self.sym_name), &self.type_) else { return self.print_generic(p) };
+impl<'a> crate::Print<'a> for GlobalVariableOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = GlobalVariableOp::parts(p.ssa(), op);
+        let (Some(name), Attribute::Type(ty)) = (symbol_text(&self.sym_name), &self.type_) else { return p.generic(op) };
         let initializer = match &self.initializer {
             None => None,
             Some(Attribute::SymbolRef(path)) if path.len() == 1 => Some(&*path[0]),
-            Some(_) => return self.print_generic(p),
+            Some(_) => return p.generic(op),
         };
         let bind = match (&self.descriptor_set, &self.binding) {
             (Some(Attribute::Int { lit: set, .. }), Some(Attribute::Int { lit: b, .. })) => Some((set, b)),
@@ -71,7 +71,7 @@ impl crate::op::Print for GlobalVariableOp<'_> {
             _ => None,
         };
         // the rest in the attribute dictionary, by name
-        let mut rest: Vec<crate::NamedAttr<'_>> = self.attrs.iter().filter(|a| a.name != "storage_class").cloned().collect();
+        let mut rest: Vec<crate::NamedAttr<'_>> = p.attributes(op).iter().filter(|a| a.name != "storage_class").cloned().collect();
         let none = None;
         let kept = [
             ("location", &self.location),
@@ -86,7 +86,7 @@ impl crate::op::Print for GlobalVariableOp<'_> {
             }
         }
         rest.sort_by(|a, b| a.name.cmp(&b.name));
-        p.op_name(Self::spec().name)?;
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
         p.write_char(' ')?;
         p.sym_name(&name)?;
         if let Some(init) = initializer {
@@ -102,14 +102,7 @@ impl crate::op::Print for GlobalVariableOp<'_> {
         }
         p.attr_dict("", &rest, &[])?;
         write!(p, " : {ty}")?;
-        p.loc(&self.loc)
-    }
-}
-
-// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
-impl<'a> crate::Print<'a> for GlobalVariableOp<'a> {
-    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
-        p.generic(op)
+        p.loc(&None)
     }
 }
 

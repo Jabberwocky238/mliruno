@@ -207,28 +207,21 @@ impl ConstantOp<'_> {
     }
 }
 
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-impl crate::op::Print for ConstantOp<'_> {
-    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
+impl<'a> crate::Print<'a> for ConstantOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = ConstantOp::parts(p.ssa(), op);
         // the custom form has no attributes; nor a type the value does not tell, but where the
         // type is an array or a struct
         let shown = attr_type(&self.value);
-        if !self.attrs.is_empty() || (!Self::aggregate(&self.constant) && shown.as_ref() != Some(&self.constant)) {
-            return self.print_generic(p);
+        if !p.attributes(op).is_empty() || (!Self::aggregate(&parts.constant) && shown.as_ref() != Some(&parts.constant)) {
+            return p.generic(op);
         }
-        p.op_name(Self::spec().name)?;
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
         write!(p, " {}", self.value)?;
-        if Self::aggregate(&self.constant) {
-            write!(p, " : {}", self.constant)?;
+        if Self::aggregate(&parts.constant) {
+            write!(p, " : {}", parts.constant)?;
         }
-        p.loc(&self.loc)
-    }
-}
-
-// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
-impl<'a> crate::Print<'a> for ConstantOp<'a> {
-    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
-        p.generic(op)
+        p.loc(&None)
     }
 }
 

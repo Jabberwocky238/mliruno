@@ -52,33 +52,25 @@ pub struct MaterializeInDestination<'a> {
     pub result: Vec<Type<'a>>,
 }
 
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-impl Print for MaterializeInDestination<'_> {
-    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
-        p.op_name(Self::spec().name)?;
-        let ids = p.ids();
-        write!(p, " {} in", ids.v(self.source))?;
+impl<'a> crate::Print<'a> for MaterializeInDestination<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = MaterializeInDestination::parts(p.ssa(), op);
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
+        write!(p, " {} in", p.value_text(parts.source))?;
         if self.restrict {
             p.write_str(" restrict")?;
         }
         if self.writable {
             p.write_str(" writable")?;
         }
-        write!(p, " {}", ids.v(self.dest))?;
-        p.attr_dict("", &self.attrs, &[])?;
-        write!(p, " : ({}, {}) -> ", self.source_ty, self.dest_ty)?;
-        match self.result.as_slice() {
+        write!(p, " {}", p.value_text(parts.dest))?;
+        p.attr_dict("", &p.attributes(op), &[])?;
+        write!(p, " : ({}, {}) -> ", parts.source_ty, parts.dest_ty)?;
+        match parts.result.as_slice() {
             [one] if !matches!(one, Type::Function(_)) => write!(p, "{one}")?,
             many => write!(p, "({})", Sep(many, ", "))?,
         }
-        p.loc(&self.loc)
-    }
-}
-
-// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
-impl<'a> crate::Print<'a> for MaterializeInDestination<'a> {
-    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
-        p.generic(op)
+        p.loc(&None)
     }
 }
 

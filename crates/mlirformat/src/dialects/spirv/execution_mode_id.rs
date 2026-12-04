@@ -101,26 +101,19 @@ pub struct ExecutionModeIdOp<'a> {
     pub values: Attribute<'a>,
 }
 
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-impl crate::op::Print for ExecutionModeIdOp<'_> {
-    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
-        let (Some(mode), Attribute::Array(values)) = (case_in(&self.execution_mode, "spirv.execution_mode"), &self.values) else { return self.print_generic(p) };
-        if !self.attrs.is_empty() || !values.iter().all(|v| matches!(v, Attribute::SymbolRef(s) if s.len() == 1)) {
-            return self.print_generic(p);
+impl<'a> crate::Print<'a> for ExecutionModeIdOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = ExecutionModeIdOp::parts(p.ssa(), op);
+        let (Some(mode), Attribute::Array(values)) = (case_in(&self.execution_mode, "spirv.execution_mode"), &self.values) else { return p.generic(op) };
+        if !p.attributes(op).is_empty() || !values.iter().all(|v| matches!(v, Attribute::SymbolRef(s) if s.len() == 1)) {
+            return p.generic(op);
         }
-        p.op_name(Self::spec().name)?;
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
         write!(p, " {} {} ", self.fn_, Attribute::str(mode))?;
         for (i, v) in values.iter().enumerate() {
             write!(p, "{}{v}", if i > 0 { ", " } else { "" })?;
         }
-        p.loc(&self.loc)
-    }
-}
-
-// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
-impl<'a> crate::Print<'a> for ExecutionModeIdOp<'a> {
-    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
-        p.generic(op)
+        p.loc(&None)
     }
 }
 

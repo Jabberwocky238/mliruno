@@ -37,9 +37,9 @@ pub struct Store<'a> {
     pub result: Type<'a>,
 }
 
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-impl Print for Store<'_> {
-    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
+impl<'a> crate::Print<'a> for Store<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = Store::parts(p.ssa(), op);
         let body =
             {
                 let alias = |n: &str| p.alias(n).map(String::from);
@@ -49,29 +49,22 @@ impl Print for Store<'_> {
             body.as_deref().and_then(|b|
                         AffineMap::parse(b)).filter(|m|
                     (m.dims as usize) + (m.syms as usize) ==
-                        self.indices.len());
-        let Some(map) = shown else { return self.print_generic(p); };
-        let texts = indices_texts(p, &self.indices);
+                        parts.indices.len());
+        let Some(map) = shown else { return p.generic(op); };
+        let texts = indices_texts(p, &parts.indices);
         let list = indices_write(&map, &texts);
         if indices_read(&list) !=
                 Some((body.clone().unwrap_or_default(), texts)) {
-            return self.print_generic(p);
+            return p.generic(op);
         }
-        p.op_name(Self::spec().name)?;
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
         p.write_char(' ')?;
-        p.value(self.value)?;
+        p.value(parts.value)?;
         p.write_str(", ")?;
-        p.value(self.memref)?;
+        p.value(parts.memref)?;
         write!(p, "[{list}]")?;
-        p.attr_dict("", &self.attrs, &[])?;
-        write!(p, " : {}", self.memref_ty)
-    }
-}
-
-// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
-impl<'a> crate::Print<'a> for Store<'a> {
-    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
-        p.generic(op)
+        p.attr_dict("", &p.attributes(op), &[])?;
+        write!(p, " : {}", parts.memref_ty)
     }
 }
 

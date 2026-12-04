@@ -34,30 +34,23 @@ pub struct AssumingOp<'a> {
     pub results: Vec<Type<'a>>,
 }
 
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-impl Print for AssumingOp<'_> {
-    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
-        p.op_name(Self::spec().name)?;
-        p.write_char(' ')?;
-        p.value(self.witness)?;
-        if !self.results.is_empty() {
-            write!(p, " -> ({})", Sep(&self.results, ", "))?;
-        }
-        p.write_char(' ')?;
-        if self.results.is_empty() {
-            p.region_body(self.do_region, "shape.assuming_yield")?;
-        } else {
-            p.region(self.do_region, false)?;
-        }
-        p.attr_dict("", &self.attrs, &[])?;
-        p.loc(&self.loc)
-    }
-}
-
-// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
 impl<'a> crate::Print<'a> for AssumingOp<'a> {
     fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
-        p.generic(op)
+        let parts = AssumingOp::parts(p.ssa(), op);
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
+        p.write_char(' ')?;
+        p.value(parts.witness)?;
+        if !parts.results.is_empty() {
+            write!(p, " -> ({})", Sep(&parts.results, ", "))?;
+        }
+        p.write_char(' ')?;
+        if parts.results.is_empty() {
+            p.region_body(parts.do_region, "shape.assuming_yield")?;
+        } else {
+            p.region(parts.do_region, false)?;
+        }
+        p.attr_dict("", &p.attributes(op), &[])?;
+        p.loc(&None)
     }
 }
 

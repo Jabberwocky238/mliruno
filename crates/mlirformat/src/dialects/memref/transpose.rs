@@ -32,24 +32,17 @@ pub struct TransposeOp<'a> {
     pub result: Type<'a>,
 }
 
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-impl Print for TransposeOp<'_> {
-    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
-        p.op_name(Self::spec().name)?;
-        p.write_char(' ')?;
-        p.value(self.in_)?;
-        let map = crate::op::map_shown(p, &self.permutation).ok_or(fmt::Error)?;
-        write!(p, " {map}")?;
-        p.attr_dict("", &self.attrs, &["permutation"])?;
-        write!(p, " : {} to {}", self.in_ty, self.result)?;
-        p.loc(&self.loc)
-    }
-}
-
-// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
 impl<'a> crate::Print<'a> for TransposeOp<'a> {
     fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
-        p.generic(op)
+        let parts = TransposeOp::parts(p.ssa(), op);
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
+        p.write_char(' ')?;
+        p.value(parts.in_)?;
+        let map = crate::op::map_shown(p, &self.permutation).ok_or(fmt::Error)?;
+        write!(p, " {map}")?;
+        p.attr_dict("", &p.attributes(op), &["permutation"])?;
+        write!(p, " : {} to {}", parts.in_ty, parts.result)?;
+        p.loc(&None)
     }
 }
 

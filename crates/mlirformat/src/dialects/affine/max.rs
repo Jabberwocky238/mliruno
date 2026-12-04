@@ -28,25 +28,18 @@ pub struct Max<'a> {
     pub result: Type<'a>,
 }
 
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-impl Print for Max<'_> {
-    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
-        let alias = |n: &str| p.alias(n).map(String::from);
-        match dims_of(&self.map, &alias, self.map_operands.len()) {
-            Some(dims) => {
-                p.op_name(Self::spec().name)?;
-                write_call(p, &self.map, &self.map_operands, dims)?;
-                p.attr_dict("", &self.attrs, &[])
-            }
-            None => self.print_generic(p),
-        }
-    }
-}
-
-// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
 impl<'a> crate::Print<'a> for Max<'a> {
     fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
-        p.generic(op)
+        let parts = Max::parts(p.ssa(), op);
+        let alias = |n: &str| p.alias(n).map(String::from);
+        match dims_of(&self.map, &alias, parts.map_operands.len()) {
+            Some(dims) => {
+                p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
+                write_call(p, &self.map, &parts.map_operands, dims)?;
+                p.attr_dict("", &p.attributes(op), &[])
+            }
+            None => p.generic(op),
+        }
     }
 }
 

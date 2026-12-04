@@ -41,37 +41,30 @@ pub struct WarpExecuteOnLane0Op<'a> {
     pub results: Vec<Type<'a>>,
 }
 
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-impl Print for WarpExecuteOnLane0Op<'_> {
-    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
-        let Attribute::Int { lit, .. } = &self.warp_size else { return self.print_generic(p) };
-        p.op_name(Self::spec().name)?;
-        p.write_char('(')?;
-        p.value(self.laneid)?;
-        write!(p, ")[{lit}]")?;
-        if !self.args.is_empty() {
-            p.write_str(" args(")?;
-            p.values(&self.args, ", ")?;
-            write!(p, " : {})", crate::Sep(&self.args_ty, ", "))?;
-        }
-        if !self.results.is_empty() {
-            write!(p, " -> ({})", crate::Sep(&self.results, ", "))?;
-        }
-        p.write_char(' ')?;
-        if self.results.is_empty() {
-            p.region_body_with_args(self.warp_region, "gpu.yield")?;
-        } else {
-            p.region(self.warp_region, true)?;
-        }
-        p.attr_dict("", &self.attrs, &["warp_size"])?;
-        p.loc(&self.loc)
-    }
-}
-
-// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
 impl<'a> crate::Print<'a> for WarpExecuteOnLane0Op<'a> {
     fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
-        p.generic(op)
+        let parts = WarpExecuteOnLane0Op::parts(p.ssa(), op);
+        let Attribute::Int { lit, .. } = &self.warp_size else { return p.generic(op) };
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
+        p.write_char('(')?;
+        p.value(parts.laneid)?;
+        write!(p, ")[{lit}]")?;
+        if !parts.args.is_empty() {
+            p.write_str(" args(")?;
+            p.values(&parts.args, ", ")?;
+            write!(p, " : {})", crate::Sep(&parts.args_ty, ", "))?;
+        }
+        if !parts.results.is_empty() {
+            write!(p, " -> ({})", crate::Sep(&parts.results, ", "))?;
+        }
+        p.write_char(' ')?;
+        if parts.results.is_empty() {
+            p.region_body_with_args(parts.warp_region, "gpu.yield")?;
+        } else {
+            p.region(parts.warp_region, true)?;
+        }
+        p.attr_dict("", &p.attributes(op), &["warp_size"])?;
+        p.loc(&None)
     }
 }
 

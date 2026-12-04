@@ -46,31 +46,24 @@ pub struct FunctionLibraryOp<'a> {
     pub body: RegionId,
 }
 
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-impl Print for FunctionLibraryOp<'_> {
-    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
-        let Attribute::Str { lit: name, .. } = &self.sym_name else { return self.print_generic(p) };
-        p.op_name(Self::spec().name)?;
+impl<'a> crate::Print<'a> for FunctionLibraryOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = FunctionLibraryOp::parts(p.ssa(), op);
+        let Attribute::Str { lit: name, .. } = &self.sym_name else { return p.generic(op) };
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
         p.write_char(' ')?;
         p.sym_name(name)?;
         // its attributes, `sym_visibility` with them (`getAttrs`)
-        let mut attrs = self.attrs.clone();
+        let mut attrs = p.attributes(op).clone();
         if let Some(v) = &self.sym_visibility {
             let at = attrs.partition_point(|a| *a.name < *"sym_visibility");
             attrs.insert(at, NamedAttr { name: "sym_visibility".into(), value: Some(v.clone()) });
         }
         p.attr_dict("attributes ", &attrs, &[])?;
         p.write_char(' ')?;
-        p.region(self.body, false)?;
+        p.region(parts.body, false)?;
         write!(p, " mapping {}", self.mapping)?;
-        p.loc(&self.loc)
-    }
-}
-
-// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
-impl<'a> crate::Print<'a> for FunctionLibraryOp<'a> {
-    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
-        p.generic(op)
+        p.loc(&None)
     }
 }
 

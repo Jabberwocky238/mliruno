@@ -24,24 +24,17 @@ pub struct ConcatOp<'a> {
     pub result: Type<'a>,
 }
 
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-impl Print for ConcatOp<'_> {
-    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
-        p.op_name(Self::spec().name)?;
-        p.write_char(' ')?;
-        p.value(self.lhs)?;
-        p.write_str(", ")?;
-        p.value(self.rhs)?;
-        p.attr_dict("", &self.attrs, &[])?;
-        write!(p, " : {}, {}", self.lhs_ty, self.rhs_ty)?;
-        p.loc(&self.loc)
-    }
-}
-
-// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
 impl<'a> crate::Print<'a> for ConcatOp<'a> {
     fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
-        p.generic(op)
+        let parts = ConcatOp::parts(p.ssa(), op);
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
+        p.write_char(' ')?;
+        p.value(parts.lhs)?;
+        p.write_str(", ")?;
+        p.value(parts.rhs)?;
+        p.attr_dict("", &p.attributes(op), &[])?;
+        write!(p, " : {}, {}", parts.lhs_ty, parts.rhs_ty)?;
+        p.loc(&None)
     }
 }
 
