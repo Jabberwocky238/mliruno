@@ -44,6 +44,7 @@ use super::*;
 /// Generic form only (custom C++ syntax).
 #[mlir::op(
     "affine.dma_start",
+    custom,
     traits(MemRefsNormalizable),
     effects(custom)
 )]
@@ -54,6 +55,70 @@ pub struct AffineDmaStartOp<'a> {
     pub dst_map: Attribute<'a>,
     pub tag_map: Attribute<'a>,
     pub operand_ty: Vec<Type<'a>>,
+}
+
+/// `affine.dma_start %src[..], %dst[..], %tag[..], %n[, %stride, %per] : src, dst, tag`
+impl<'a> crate::Parse<'a> for AffineDmaStartOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        let mut subs = alloc::vec::Vec::new();
+        for _ in 0..3 {
+            subs.push(read_sub(p)?);
+            p.expect(",")?;
+        }
+        let rest = crate::op::values(p)?;
+        if rest.len() != 1 && rest.len() != 3 {
+            return p.err("expected the number of elements, and a stride and the elements per stride or neither");
+        }
+        let mut dict = p.opt_dict()?;
+        p.expect(":")?;
+        let tys = crate::op::types(p)?;
+        if tys.len() != 3 {
+            return p.err("expected three types");
+        }
+        let (mut operand, mut operand_ty) = (alloc::vec::Vec::new(), alloc::vec::Vec::new());
+        for ((memref, map, idx), (t, key)) in subs.into_iter().zip(tys.into_iter().zip(["src_map", "dst_map", "tag_map"])) {
+            operand.push(memref);
+            operand_ty.push(t);
+            operand_ty.extend(idx.iter().map(|_| crate::Type::Index));
+            operand.extend(idx);
+            dict.push(crate::op::named(key, map));
+        }
+        operand_ty.extend(rest.iter().map(|_| crate::Type::Index));
+        operand.extend(rest);
+        let mut op = AffineDmaStartOp::default();
+        let attrs = op.take_inherent(dict);
+        let loc = p.opt_loc()?;
+        Ok((op, AffineDmaStartOp::state(AffineDmaStartOpParts { operand, operand_ty }.typed(p), attrs, loc)))
+    }
+}
+
+impl<'a> crate::Print<'a> for AffineDmaStartOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = AffineDmaStartOp::parts(p.ssa(), op);
+        let (mut at, mut subs, mut tys) = (0, alloc::vec::Vec::new(), alloc::vec::Vec::new());
+        for m in [&self.src_map, &self.dst_map, &self.tag_map] {
+            let Some(n) = arity(p, m) else { return p.generic(op) };
+            let (Some(&memref), Some(t), Some(idx)) = (parts.operand.get(at), parts.operand_ty.get(at), parts.operand.get(at + 1..at + 1 + n)) else { return p.generic(op) };
+            let Some(sub) = write_sub(p, m, idx) else { return p.generic(op) };
+            tys.push(t.clone());
+            subs.push((memref, sub));
+            at += 1 + n;
+        }
+        let rest = &parts.operand[at.min(parts.operand.len())..];
+        if rest.len() != 1 && rest.len() != 3 {
+            return p.generic(op);
+        }
+        let attrs = crate::op::visible(p, op, &["src_map", "dst_map", "tag_map"]);
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
+        p.write_char(' ')?;
+        for (memref, sub) in &subs {
+            p.value(*memref)?;
+            write!(p, "{sub}, ")?;
+        }
+        p.values(rest, ", ")?;
+        p.attr_dict("", &attrs, &[])?;
+        write!(p, " : {}", crate::Sep(&tys, ", "))
+    }
 }
 
 #[cfg(test)]

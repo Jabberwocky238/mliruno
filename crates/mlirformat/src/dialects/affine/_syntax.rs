@@ -329,6 +329,14 @@ pub(super) fn read_sub<'a, O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_,
     Ok((memref, map, operands))
 }
 
+/// The number of operands of `map`
+pub(super) fn arity<'a, O: crate::Registry<'a>>(p: &crate::Printer<'_, '_, 'a, O>, map: &crate::Attribute<'_>) -> Option<usize> {
+    let alias = |n: &str| p.alias(n).map(alloc::string::String::from);
+    let body = map_body(map, &alias)?;
+    let m = AffineMap::parse(&body)?;
+    Some((m.dims as usize) + (m.syms as usize))
+}
+
 /// `[%i + 1, %j]` of `map` over `operands`, where it reads back the same
 pub(super) fn write_sub<'a, O: crate::Registry<'a>>(p: &crate::Printer<'_, '_, 'a, O>, map: &crate::Attribute<'_>, operands: &[crate::ValueId]) -> Option<alloc::string::String> {
     let body = {

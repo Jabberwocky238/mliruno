@@ -22,6 +22,7 @@ use super::*;
 /// Generic form only (custom C++ syntax).
 #[mlir::op(
     "affine.dma_wait",
+    custom,
     traits(MemRefsNormalizable),
     effects(custom)
 )]
@@ -30,6 +31,47 @@ pub struct AffineDmaWaitOp<'a> {
     pub operand: Vec<ValueId>,
     pub tag_map: Attribute<'a>,
     pub operand_ty: Vec<Type<'a>>,
+}
+
+/// `affine.dma_wait %tag[%i], %n : memref<..>`
+impl<'a> crate::Parse<'a> for AffineDmaWaitOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        let (tag, map, idx) = read_sub(p)?;
+        p.expect(",")?;
+        let n = p.value()?;
+        let mut dict = p.opt_dict()?;
+        p.expect(":")?;
+        let tag_ty = p.ty()?;
+        let mut operand_ty = alloc::vec![tag_ty];
+        operand_ty.extend(idx.iter().map(|_| crate::Type::Index));
+        operand_ty.push(crate::Type::Index);
+        let mut operand = alloc::vec![tag];
+        operand.extend(idx);
+        operand.push(n);
+        dict.push(crate::op::named("tag_map", map));
+        let mut op = AffineDmaWaitOp::default();
+        let attrs = op.take_inherent(dict);
+        let loc = p.opt_loc()?;
+        Ok((op, AffineDmaWaitOp::state(AffineDmaWaitOpParts { operand, operand_ty }.typed(p), attrs, loc)))
+    }
+}
+
+impl<'a> crate::Print<'a> for AffineDmaWaitOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = AffineDmaWaitOp::parts(p.ssa(), op);
+        let Some(n) = arity(p, &self.tag_map) else { return p.generic(op) };
+        let ([tag, rest @ ..], [tag_ty, ..]) = (parts.operand.as_slice(), parts.operand_ty.as_slice()) else { return p.generic(op) };
+        let ([idx @ .., count], true) = (rest, rest.len() == n + 1) else { return p.generic(op) };
+        let Some(sub) = write_sub(p, &self.tag_map, idx) else { return p.generic(op) };
+        let attrs = crate::op::visible(p, op, &["tag_map"]);
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
+        p.write_char(' ')?;
+        p.value(*tag)?;
+        write!(p, "{sub}, ")?;
+        p.value(*count)?;
+        p.attr_dict("", &attrs, &[])?;
+        write!(p, " : {tag_ty}")
+    }
 }
 
 #[cfg(test)]
