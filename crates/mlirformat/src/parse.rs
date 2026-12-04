@@ -1225,6 +1225,16 @@ impl<'a, 'd> Parser<'a, 'd> {
                 props.sort_by(|a, b| a.name.cmp(&b.name));
                 properties = Some(Attribute::Dict(props));
             }
+        } else if let Some(Attribute::Dict(props)) = &mut properties
+            && let Some(spec) = self.opt.spec(&name)
+            && attributes.iter().any(|a| spec.is_inherent(&a.name))
+        {
+            // with them too: MLIR sets each inherent one of the dictionary over the properties
+            let (moved, rest): (Vec<NamedAttr<'a>>, Vec<NamedAttr<'a>>) = attributes.into_iter().partition(|a| spec.is_inherent(&a.name));
+            attributes = rest;
+            props.retain(|p| !moved.iter().any(|m| m.name == p.name));
+            props.extend(moved);
+            props.sort_by(|a, b| a.name.cmp(&b.name));
         }
         // a segment sizes property of an op without such segments: not one MLIR keeps (its
         // setPropertiesFromAttr reads only the op's own)
