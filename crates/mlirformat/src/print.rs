@@ -1243,7 +1243,7 @@ const ALIASED: &[(&str, &str, bool)] = &[
 /// written by it, the definitions first (by depth, types first, then by name, then as first met;
 /// the second `map` is `map1`)
 fn realias(text: &str, read: &[(String, String)], visits: Option<&str>) -> String {
-    let canonical = |t: &str| llvm_params(&canonical_dlti(&canonical_quant(&canonical_llvm(&canonical_block_scaled(&canonical_dialect_types(&canonical_dims(&canonical_affine(&canonical_di(&canonical_locs(&one_line(&expand(t, read, 0))))))))))));
+    let canonical = |t: &str| canonical_di(&llvm_params(&canonical_dlti(&canonical_quant(&canonical_llvm(&canonical_block_scaled(&canonical_dialect_types(&canonical_dims(&canonical_affine(&canonical_locs(&one_line(&expand(t, read, 0))))))))))));
     let body = canonical(text);
     // where they are first met: in the order MLIR's alias walk visits them (the generic form), else
     // as written
@@ -2226,6 +2226,31 @@ const DI_OPTIONAL: [&str; 17] = [
     "nameTableKind", "offsetInBits", "scopeLine", "sizeInBits", "subprogramFlags",
 ];
 
+/// The parameters of each LLVM debug-info attribute written `struct(params)`, in the order its
+/// definition (LLVMAttrDefs.td) declares and MLIR prints them
+const DI_ORDER: &[(&str, &[&str])] = &[
+    ("di_basic_type", &["tag", "name", "sizeInBits", "encoding"]),
+    ("di_compile_unit", &["recId", "isRecSelf", "id", "sourceLanguage", "file", "producer", "isOptimized", "emissionKind", "isDebugInfoForProfiling", "nameTableKind", "splitDebugFilename", "importedEntities"]),
+    ("di_composite_type", &["recId", "isRecSelf", "tag", "name", "file", "line", "scope", "baseType", "flags", "sizeInBits", "alignInBits", "dataLocation", "rank", "allocated", "associated", "identifier", "discriminator", "elements"]),
+    ("di_derived_type", &["tag", "name", "file", "line", "scope", "baseType", "sizeInBits", "alignInBits", "offsetInBits", "dwarfAddressSpace", "flags", "extraData"]),
+    ("di_global_variable_expression", &["var", "expr"]),
+    ("di_global_variable", &["scope", "name", "linkageName", "file", "line", "type", "isLocalToUnit", "isDefined", "alignInBits"]),
+    ("di_lexical_block", &["scope", "file", "line", "column"]),
+    ("di_lexical_block_file", &["scope", "file", "discriminator"]),
+    ("di_local_variable", &["scope", "name", "file", "line", "arg", "alignInBits", "type", "flags"]),
+    ("di_subprogram", &["recId", "isRecSelf", "id", "compileUnit", "scope", "name", "linkageName", "file", "line", "scopeLine", "subprogramFlags", "type", "retainedNodes", "annotations"]),
+    ("di_module", &["file", "scope", "name", "configMacros", "includePath", "apinotes", "line", "isDecl"]),
+    ("di_namespace", &["name", "scope", "exportSymbols"]),
+    ("di_imported_entity", &["tag", "scope", "entity", "file", "line", "name", "elements"]),
+    ("di_annotation", &["name", "value"]),
+    ("di_subrange", &["count", "lowerBound", "upperBound", "stride"]),
+    ("di_common_block", &["scope", "decl", "name", "file", "line"]),
+    ("di_generic_subrange", &["count", "lowerBound", "upperBound", "stride"]),
+    ("di_subroutine_type", &["callingConvention", "types"]),
+    ("di_label", &["scope", "name", "file", "line"]),
+    ("di_string_type", &["tag", "name", "sizeInBits", "alignInBits", "stringLength", "stringLengthExp", "stringLocationExp", "encoding"]),
+];
+
 /// `text` with each `#llvm.di_*<..>` written without the optional parameters at their zero value
 /// (`isOptimized = false`, `emissionKind = None`, `line = 0`)
 fn canonical_di(text: &str) -> String {
@@ -2245,11 +2270,32 @@ fn canonical_di(text: &str) -> String {
         {
             let inner = canonical_di(&text[open + 1..end - 1]);
             let zero = |k: &str, v: &str| DI_OPTIONAL.contains(&k) && matches!((k, v), (_, "false" | "0") | ("emissionKind", "None") | ("nameTableKind", "Default") | ("flags", "Zero" | "\"Zero\""));
-            let kept: Vec<&str> = top_level_split(&inner)
+            let mnemonic = &text[i + "#llvm.".len()..open];
+            let mut kept: Vec<String> = top_level_split(&inner)
                 .into_iter()
                 .map(str::trim)
                 .filter(|e| !e.split_once('=').is_some_and(|(k, v)| zero(k.trim(), v.trim())))
+                .map(|e| match top_level_eq(e).map(|at| (e[..at].trim(), e[at + 1..].trim())) {
+                    // a flag enum of one flag: bare (`"Definition"` as `Definition`); of several, a string
+                    Some((k, v)) if matches!(k, "flags" | "subprogramFlags") && v.len() > 2 && v.starts_with('"') && v.ends_with('"') && v[1..v.len() - 1].bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') => {
+                        format!("{k} = {}", &v[1..v.len() - 1])
+                    }
+                    Some((k, v)) => format!("{k} = {v}"),
+                    None => String::from(e),
+                })
+                .map(|e| match e.split_once('=') {
+                    // a subrange's bounds: integer attributes, their type written
+                    Some((k, v)) if matches!(mnemonic, "di_subrange" | "di_generic_subrange") && v.trim().trim_start_matches('-').bytes().all(|c| c.is_ascii_digit()) && !v.trim().is_empty() => {
+                        format!("{} = {} : i64", k.trim(), v.trim())
+                    }
+                    _ => String::from(e),
+                })
                 .collect();
+            // the parameters in the order their definition declares them
+            if let Some((_, order)) = DI_ORDER.iter().find(|(m, _)| *m == mnemonic) {
+                let at = |e: &String| e.split_once('=').and_then(|(k, _)| order.iter().position(|n| *n == k.trim())).unwrap_or(order.len());
+                kept.sort_by_key(at);
+            }
             out.push_str(&text[from..=open]);
             out.push_str(&kept.join(", "));
             out.push('>');
