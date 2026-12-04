@@ -34,6 +34,7 @@ use crate::ir::{
 
 mod alloca;
 mod call;
+mod float;
 mod gep;
 mod memcpy;
 mod select;
@@ -625,6 +626,10 @@ impl<'f> Combiner<'f> {
             Op::ICmp(..) => self.icmp(i),
             Op::CondBr(..) => self.cond_br(i),
             Op::Cast(op @ (CastOp::ZExt | CastOp::SExt), flags) => self.ext(i, op, flags),
+            Op::Cast(CastOp::SIToFP, _) => match simplify(&self.query(i), i) {
+                Some(v) => self.replace(i, v),
+                None => self.sitofp(i),
+            },
             Op::Gep { .. } => self.gep(i),
             Op::Alloca { .. } => self.alloca(i),
             Op::Select(_) => self.select(i),
@@ -648,6 +653,7 @@ impl<'f> Combiner<'f> {
                     let n = n.clone();
                     self.mem_transfer(i, &n)
                 }
+                Value::Const(Constant { kind: ConstKind::Global(n), .. }) if n.starts_with("llvm.stackrestore.") => self.stack_restore(i),
                 _ => match simplify(&self.query(i), i) {
                     Some(v) => self.replace(i, v),
                     None => self.call_args(i),
@@ -846,7 +852,7 @@ impl<'f> Combiner<'f> {
         }
         let ty = self.f.inst(i).ty.clone();
         let Type::Int(w) = ty else {
-            return Act::Nothing;
+            return self.float_binary(i, op, flags);
         };
         // SimplifyDemandedInstructionBits: a fully known result is a constant
         if matches!(
@@ -924,11 +930,20 @@ impl<'f> Combiner<'f> {
                     nf.int.nsw = flags.int.nsw && c != min_signed;
                     return new(BinOp::Add, nf, x, konst(c.wrapping_neg()));
                 }
+                // (X + -1) - Y -> ~Y + X
+                if let Some((BinOp::Add, _, d)) = self.bin_of(&x)
+                    && self.users[d.0 as usize].len() == 1
+                    && int_of(&self.arg(d, 1)).is_some_and(|(_, m)| m == ones(w))
+                {
+                    let not = self.build(Op::Bin(BinOp::Xor, Flags::default()), Type::Int(w), vec![y, konst(ones(w))], "");
+                    let a = self.arg(d, 0);
+                    return new(BinOp::Add, Flags::default(), not, a);
+                }
                 let (l, r) = (self.known(&x), self.known(&y));
                 self.no_wrap(i, false, flags, &l, &r)
             }
             BinOp::Mul => {
-                let Some(c) = c else { return Act::Nothing };
+                let Some(c) = c else { return self.mul_no_wrap(i, flags) };
                 if c == ones(w) {
                     let mut nf = Flags::default();
                     nf.int.nsw = flags.int.nsw;
@@ -953,7 +968,7 @@ impl<'f> Combiner<'f> {
                     nf.int.nsw = flags.int.nsw && k != w - 1;
                     return new(BinOp::Shl, nf, x, konst(u128::from(k)));
                 }
-                Act::Nothing
+                self.mul_no_wrap(i, flags)
             }
             BinOp::SDiv => {
                 let Some(c) = c else {
@@ -1254,6 +1269,26 @@ impl<'f> Combiner<'f> {
     }
 
     /// The end of `visitAdd` and `visitSub`: `nsw` and `nuw` where it cannot wrap.
+    /// `nsw` / `nuw` a multiplication is known not to need (LLVM's `willNotOverflowSignedMul`
+    /// and `computeOverflowForUnsignedMul`, ranges from known bits).
+    fn mul_no_wrap(&mut self, i: InstId, flags: Flags) -> Act {
+        let (x, y) = (self.arg(i, 0), self.arg(i, 1));
+        let (l, r) = (self.known(&x), self.known(&y));
+        let w = l.w;
+        let mut nf = flags;
+        if !nf.int.nsw {
+            nf.int.nsw = sign_bits(self.f, &x, 0) + sign_bits(self.f, &y, 0) > w + 1;
+        }
+        if !nf.int.nuw {
+            nf.int.nuw = (nf.int.nsw && l.sign_bit_zero() && r.sign_bit_zero()) || l.max().checked_mul(r.max()).is_some_and(|p| p <= ones(w));
+        }
+        if nf == flags {
+            return Act::Nothing;
+        }
+        self.set_flags(i, nf);
+        Act::Same
+    }
+
     fn no_wrap(&mut self, i: InstId, add: bool, flags: Flags, l: &Known, r: &Known) -> Act {
         let w = l.w;
         let mut nf = flags;
@@ -1788,6 +1823,24 @@ mod tests {
             "instcombine",
             include_str!("../../tests/opt/instcombine/alloca.ll"),
             include_str!("../../tests/opt/instcombine/alloca.expected.ll"),
+        );
+    }
+
+    #[test]
+    fn folds() {
+        check(
+            "instcombine",
+            include_str!("../../tests/opt/instcombine/folds.ll"),
+            include_str!("../../tests/opt/instcombine/folds.expected.ll"),
+        );
+    }
+
+    #[test]
+    fn stack() {
+        check(
+            "instcombine",
+            include_str!("../../tests/opt/instcombine/stack.ll"),
+            include_str!("../../tests/opt/instcombine/stack.expected.ll"),
         );
     }
 

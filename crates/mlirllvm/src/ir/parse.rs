@@ -1208,7 +1208,11 @@ impl Parser {
                     } else if matches!(self.peek(), Tok::Meta(_)) {
                         self.metadata_value();
                     } else {
-                        args.push(self.typed_operand()?.1);
+                        let n = self.typed_operand()?.1;
+                        // `i32 1` is no count at all: LLVM writes none
+                        if !matches!(&n, Arg::V(v @ Value::Const(c)) if c.ty == Type::Int(32) && v.as_int() == Some(1)) {
+                            args.push(n);
+                        }
                     }
                 }
                 ty = Type::Ptr(addrspace);

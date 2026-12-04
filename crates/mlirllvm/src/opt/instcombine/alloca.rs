@@ -1,21 +1,41 @@
 //! `alloca` in `instcombine` (LLVM's `visitAllocaInst`), the part of it there is: an `alloca`
 //! written only by one `memcpy` / `memmove` from a constant global, and otherwise only read,
-//! is that global (`isOnlyCopiedFromConstantMemory`).
+//! is that global (`isOnlyCopiedFromConstantMemory`); one of a constant count is one of an
+//! array (`simplifyAllocaArraySize`).
 //!
 //! Not (yet): zero-sized `alloca`s, a source global whose alignment would have to be raised,
 //! calls that only read the `alloca` (they are taken to write it), `addrspace` casts.
 
+use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
 
 use super::{Act, Combiner};
-use crate::ir::{CastOp, ConstKind, Constant, InstId, Op, Value};
+use crate::ir::{CastOp, ConstKind, Constant, Inst, InstId, Op, Type, Value};
 
 /// LLVM's `MaxCopiedFromConstantUsers`.
 const MAX_USERS: usize = 300;
 
 impl Combiner<'_> {
     pub(super) fn alloca(&mut self, a: InstId) -> Act {
+        // simplifyAllocaArraySize: a count of 1 is none; a constant one is an array, the new
+        // alloca named while the old one still has its name
+        if let Some(n) = self.f.inst(a).args.first().and_then(Value::as_int) {
+            if n == 1 {
+                self.f.inst_mut(a).args.clear();
+                return Act::Same;
+            }
+            if n <= u128::from(u64::MAX)
+                && let Op::Alloca { elem, align, addrspace } = &self.f.inst(a).op
+            {
+                let op = Op::Alloca { elem: Type::Array(n as u64, Box::new(elem.clone())), align: *align, addrspace: *addrspace };
+                let name = self.f.inst(a).name.clone().map(|n| self.f.unique_name(&n, &mut self.f.names()));
+                let new = Inst { op, ty: self.f.inst(a).ty.clone(), args: Vec::new(), name };
+                let n = self.insert(new, a);
+                self.f.inst_mut(a).name = None;
+                return self.replace(a, Value::Inst(n));
+            }
+        }
         let Some((copy, lifetimes)) = self.only_copied(a) else {
             return Act::Nothing;
         };

@@ -977,9 +977,16 @@ pub(super) fn pure_call(inst: &Inst) -> bool {
 }
 
 /// Whether an instruction could go were it unused (LLVM's `wouldInstructionBeTriviallyDead`):
-/// no side effect (a call is taken to have one unless of a pure intrinsic), not a terminator.
+/// no side effect (a call is taken to have one unless of a pure intrinsic or
+/// `llvm.stacksave`), not a terminator.
 pub fn removable(inst: &Inst) -> bool {
     if pure_call(inst) {
+        return true;
+    }
+    // `llvm.stacksave`: a side effect only to keep it in place
+    if let (Op::Call(_), Some(Value::Const(Constant { kind: ConstKind::Global(n), .. }))) = (&inst.op, inst.args.first())
+        && n.starts_with("llvm.stacksave.")
+    {
         return true;
     }
     match &inst.op {

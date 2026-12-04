@@ -1,5 +1,5 @@
 //! Calls in `instcombine` (LLVM's `visitCallBase`), the part of it there is: a pointer argument
-//! known not to be null gets `nonnull`.
+//! known not to be null gets `nonnull`; an `llvm.stackrestore` with nothing to undo goes.
 //!
 //! Not (yet): `isKnownNonZero` from dominating conditions, `!nonnull` loads, offsets that
 //! cannot wrap to null, the rest of `visitCallBase`.
@@ -8,7 +8,8 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::{Act, Combiner};
-use crate::ir::{Attr, CastOp, ConstKind, Constant, InstId, Op, Type, Value};
+use super::super::simplify::pure_call;
+use crate::ir::{Attr, CastOp, ConstKind, Constant, Function, InstId, Op, Type, Value};
 
 /// LLVM's `MaxAnalysisRecursionDepth`.
 const MAX_DEPTH: u32 = 6;
@@ -40,6 +41,71 @@ impl Combiner<'_> {
             c.attrs.args[k].add(Attr::Other(String::from("nonnull")));
         }
         Act::Same
+    }
+
+    /// LLVM's `llvm.stackrestore` in `visitCallInst`: gone when its `stacksave` is just above
+    /// (no `alloca`, call or other restore between), when another restore follows with none of
+    /// them between, or when only a return does.
+    pub(super) fn stack_restore(&mut self, i: InstId) -> Act {
+        #[derive(PartialEq)]
+        enum Class {
+            None,
+            Restore,
+            Effects,
+        }
+        let classify = |f: &Function, x: InstId| {
+            let inst = f.inst(x);
+            match &inst.op {
+                Op::Alloca { .. } => Class::Effects,
+                Op::Call(_) => match &inst.args[0] {
+                    Value::Const(Constant { kind: ConstKind::Global(n), .. }) if n.starts_with("llvm.") => {
+                        if n.starts_with("llvm.stackrestore.") {
+                            Class::Restore
+                        } else if pure_call(inst) {
+                            Class::None
+                        } else {
+                            Class::Effects
+                        }
+                    }
+                    _ => Class::Effects,
+                },
+                _ => Class::None,
+            }
+        };
+        let Some(b) = self.block[i.0 as usize] else { return Act::Nothing };
+        let insts = self.f.block(b).insts.clone();
+        let at = insts.iter().position(|&x| x == i).unwrap_or(0);
+        if let Value::Inst(ss) = self.arg(i, 1)
+            && self.block[ss.0 as usize] == Some(b)
+            && matches!(&self.f.inst(ss).args.first(), Some(Value::Const(Constant { kind: ConstKind::Global(n), .. })) if n.starts_with("llvm.stacksave."))
+            && let Some(from) = insts.iter().position(|&x| x == ss)
+            && from < at
+            && insts[from + 1..at].iter().all(|&x| match classify(self.f, x) {
+                Class::None => true,
+                Class::Restore => self.f.inst(x).args.get(1) == Some(&Value::Inst(ss)),
+                Class::Effects => false,
+            })
+        {
+            self.erase(i);
+            return Act::Nothing;
+        }
+        for &x in &insts[at + 1..] {
+            if self.f.inst(x).op.is_terminator() {
+                if matches!(self.f.inst(x).op, Op::Ret | Op::Resume) {
+                    self.erase(i);
+                }
+                return Act::Nothing;
+            }
+            match classify(self.f, x) {
+                Class::None => {}
+                Class::Restore => {
+                    self.erase(i);
+                    return Act::Nothing;
+                }
+                Class::Effects => return Act::Nothing,
+            }
+        }
+        Act::Nothing
     }
 
     fn param_has(&self, i: InstId, k: usize, keyword: &str) -> bool {

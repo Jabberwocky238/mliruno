@@ -460,3 +460,27 @@ pub(super) fn parse(k: FloatKind, s: &str) -> Option<u128> {
     let (_, exp, frac) = parts(k, b);
     (exp != top && (exp != 0 || frac != 0)).then_some(b)
 }
+
+/// `1 / x` when it is exact and normal, `x` a power of two (LLVM's `getExactInverse` as
+/// `foldFDivConstantDivisor` needs it).
+pub(crate) fn exact_inverse(k: FloatKind, bits: u128) -> Option<u128> {
+    let (sign, exp, frac) = parts(k, bits);
+    let max = mask(layout(k).0);
+    if frac != 0 || exp == 0 || exp == max {
+        return None;
+    }
+    let inv = 2 * i128::from(bias(k)) - exp as i128;
+    (1..max as i128).contains(&inv).then(|| assemble(k, sign, inv as u128, 0))
+}
+
+/// Whether `bits` is a NaN, an infinity, a zero.
+pub(crate) fn classify(k: FloatKind, bits: u128) -> (bool, bool, bool) {
+    let (_, exp, frac) = parts(k, bits);
+    let max = mask(layout(k).0);
+    (exp == max && frac != 0, exp == max && frac == 0, exp == 0 && frac == 0)
+}
+
+/// The largest power of two below the infinities of `k`, as an exponent.
+pub(crate) fn max_exponent(k: FloatKind) -> i64 {
+    bias(k)
+}
