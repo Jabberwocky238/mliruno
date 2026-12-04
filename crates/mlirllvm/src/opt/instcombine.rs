@@ -35,6 +35,7 @@ use crate::ir::{
 mod alloca;
 mod call;
 mod compare;
+mod libcall;
 mod float;
 mod gep;
 mod memcpy;
@@ -667,7 +668,7 @@ impl<'f> Combiner<'f> {
                 _ => match simplify(&self.query(i), i) {
                     Some(v) => self.replace(i, v),
                     None if self.constant_to_rhs(i) => Act::Same,
-                    None => self.call_args(i),
+                    None => self.call_base(i),
                 },
             },
             _ => match simplify(&self.query(i), i) {
@@ -1833,6 +1834,15 @@ mod tests {
             "instcombine",
             include_str!("../../tests/opt/instcombine/trunc.ll"),
             include_str!("../../tests/opt/instcombine/trunc.expected.ll"),
+        );
+    }
+
+    #[test]
+    fn libcalls() {
+        check(
+            "instcombine",
+            include_str!("../../tests/opt/instcombine/libcall.ll"),
+            include_str!("../../tests/opt/instcombine/libcall.expected.ll"),
         );
     }
 

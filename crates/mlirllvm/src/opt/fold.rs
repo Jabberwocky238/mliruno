@@ -8,7 +8,7 @@ use alloc::vec::Vec;
 
 use crate::codegen::{Layout, constant_bytes};
 use crate::ir::{
-    BinOp, CastOp, ConstExpr, ConstKind, Constant, FPred, FloatKind, IPred, Module, Type,
+    BinOp, CastOp, ConstExpr, ConstKind, Constant, FPred, FloatKind, Global, IPred, Module, Type,
     sign_extend, truncate,
 };
 
@@ -631,6 +631,30 @@ fn libm_call(_: &str, _: &[Constant], _: &Type) -> Option<Constant> {
 /// What a load of a `ty` from `p` reads, `p` a constant global (at a constant offset) that is
 /// definitive (LLVM's `ConstantFoldLoadFromConstPtr`).
 pub(super) fn load(module: &Module, layout: &Layout, p: &Constant, ty: &Type) -> Option<Constant> {
+    let (g, off) = constant_global(module, layout, p)?;
+    let init = g.init.as_ref()?;
+    let ty = ty.clone();
+    let n = layout.store_size(&ty).ok()?;
+    let bytes = constant_bytes(init, layout, off, n)?;
+    let mut v = 0u128;
+    for (k, b) in bytes.iter().enumerate().take(16) {
+        v |= u128::from(*b) << (8 * k);
+    }
+    match ty {
+        Type::Int(w) if w <= 128 => Some(Constant::int(w, truncate(v, w))),
+        Type::Float(k @ (FloatKind::Float | FloatKind::Double)) => Some(Constant::float(k, v)),
+        Type::Ptr(a) if v == 0 => Some(Constant::null(a)),
+        _ => None,
+    }
+}
+
+/// The constant global `p` points into, its initializer the one at run time, and the offset
+/// (LLVM's `isConstant` and `hasDefinitiveInitializer`, through constant `getelementptr`s).
+fn constant_global<'m>(
+    module: &'m Module,
+    layout: &Layout,
+    p: &Constant,
+) -> Option<(&'m Global, u64)> {
     let mut c = p.clone();
     let mut off: i64 = 0;
     let name = loop {
@@ -663,20 +687,23 @@ pub(super) fn load(module: &Module, layout: &Layout, p: &Constant, ty: &Type) ->
     if !g.constant || !definitive {
         return None;
     }
-    let init = g.init.as_ref()?;
-    let ty = ty.clone();
-    let n = layout.store_size(&ty).ok()?;
-    let bytes = constant_bytes(init, layout, u64::try_from(off).ok()?, n)?;
-    let mut v = 0u128;
-    for (k, b) in bytes.iter().enumerate().take(16) {
-        v |= u128::from(*b) << (8 * k);
+    g.init.as_ref()?;
+    Some((g, u64::try_from(off).ok()?))
+}
+
+/// The string `p` points at, up to its NUL (LLVM's `getConstantStringInfo` of a NUL-terminated
+/// one: in an `[n x i8]` constant).
+pub(super) fn string(module: &Module, layout: &Layout, p: &Constant) -> Option<Vec<u8>> {
+    let (g, off) = constant_global(module, layout, p)?;
+    let Type::Array(n, e) = &g.ty else {
+        return None;
+    };
+    if **e != Type::Int(8) || off >= *n {
+        return None;
     }
-    match ty {
-        Type::Int(w) if w <= 128 => Some(Constant::int(w, truncate(v, w))),
-        Type::Float(k @ (FloatKind::Float | FloatKind::Double)) => Some(Constant::float(k, v)),
-        Type::Ptr(a) if v == 0 => Some(Constant::null(a)),
-        _ => None,
-    }
+    let bytes = constant_bytes(g.init.as_ref()?, layout, off, n - off)?;
+    let end = bytes.iter().position(|&b| b == 0)?;
+    Some(bytes[..end].to_vec())
 }
 
 /// A fixed vector's length and element type.

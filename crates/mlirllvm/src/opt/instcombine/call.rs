@@ -1,5 +1,5 @@
 //! Calls in `instcombine` (LLVM's `visitCallBase`), the part of it there is: a pointer argument
-//! known not to be null gets `nonnull`; an `llvm.stackrestore` with nothing to undo goes.
+//! known not to be null gets `nonnull`, a library function's call what `libcall` makes of it; an `llvm.stackrestore` with nothing to undo goes.
 //!
 //! Not (yet): `isKnownNonZero` from dominating conditions, `!nonnull` loads, offsets that
 //! cannot wrap to null, the rest of `visitCallBase`.
@@ -22,8 +22,30 @@ const COMMUTATIVE: &[&str] = &[
 const MAX_DEPTH: u32 = 6;
 
 impl Combiner<'_> {
+    /// LLVM's `visitCallBase`, the part of it there is: the allocation's size and the arguments
+    /// not null marked, then a library function's call simplified.
+    pub(super) fn call_base(&mut self, i: InstId) -> Act {
+        let mut changed = self.alloc_site(i);
+        changed |= self.call_args(i);
+        let before = self.f.inst(i).op.clone();
+        if let Some(v) = self.libcall(i) {
+            // the call's uses replaced, the call erased
+            self.replace(i, v);
+            self.erase(i);
+            return Act::Nothing;
+        }
+        if changed {
+            return Act::Same;
+        }
+        // the arguments marked: no more
+        if self.f.inst(i).op != before {
+            self.changed = true;
+        }
+        Act::Nothing
+    }
+
     /// Marks the call's pointer arguments known not to be null `nonnull`.
-    pub(super) fn call_args(&mut self, i: InstId) -> Act {
+    fn call_args(&mut self, i: InstId) -> bool {
         let n = self.f.inst(i).args.len();
         let mut marks = Vec::new();
         for k in 0..n - 1 {
@@ -36,10 +58,10 @@ impl Combiner<'_> {
             }
         }
         if marks.is_empty() {
-            return Act::Nothing;
+            return false;
         }
         let Op::Call(c) = &mut self.f.inst_mut(i).op else {
-            return Act::Nothing;
+            return false;
         };
         for k in marks {
             while c.attrs.args.len() <= k {
@@ -47,7 +69,7 @@ impl Combiner<'_> {
             }
             c.attrs.args[k].add(Attr::Other(String::from("nonnull")));
         }
-        Act::Same
+        true
     }
 
     /// LLVM's `llvm.stackrestore` in `visitCallInst`: gone when its `stacksave` is just above
