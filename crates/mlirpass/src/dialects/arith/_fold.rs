@@ -2,7 +2,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 
-use mlircontext::{ApFloat, ApInt, Attribute, Const, Contains, FloatKind, OpId, Scalar, Type, ValueId, SSA};
+use mlircontext::{ApFloat, ApInt, Attribute, Const, Contains, FloatKind, OpId, Registry, Scalar, Type, ValueId, SSA};
 use mlirformat::arith;
 
 use crate::rewrite::{FoldResult, Folded, Operands};
@@ -24,7 +24,7 @@ pub(super) fn overflow(a: Option<&Attribute<'_>>) -> u8 {
     u8::from(body.contains("nsw")) | (u8::from(body.contains("nuw")) << 1)
 }
 
-pub(super) fn float_layout(kind: FloatKind) -> Option<(u32, u32)> {
+pub(crate) fn float_layout(kind: FloatKind) -> Option<(u32, u32)> {
     Some(match kind {
         FloatKind::F64 => (11, 52),
         FloatKind::F32 => (8, 23),
@@ -200,7 +200,7 @@ pub(super) enum ArithFold {
 
 /// What arith's folds need of a registry: reading and setting properties by name (mlirformat's
 /// `Registry`), and the arith ops they look for among the definitions of their operands
-pub(super) trait ArithRegistry<'a>:
+pub(crate) trait ArithRegistry<'a>:
     mlirformat::Registry<'a>
     + Contains<arith::AndI<'a>>
     + Contains<arith::OrI<'a>>
@@ -315,10 +315,96 @@ impl<'a, O> ArithRegistry<'a> for O where
 }
 
 /// The fold of one arith op: the IR, the op, the constant values of its operands
-pub(super) struct Folder<'x, 'a, O> {
-    pub ssa: &'x mut SSA<'a, O>,
-    pub op: OpId,
-    pub c: Operands<'x, 'a>,
+pub(crate) struct Folder<'x, 'a, O> {
+    pub(crate) ssa: &'x mut SSA<'a, O>,
+    pub(crate) op: OpId,
+    pub(crate) c: Operands<'x, 'a>,
+}
+
+/// What any fold of constants shares (math's folds use it too): the operands, the result type,
+/// elementwise folds of constant operands
+impl<'x, 'a, O: Registry> Folder<'x, 'a, O> {
+    pub(crate) fn v(&self, i: usize) -> ValueId {
+        self.ssa.operand(self.op, i)
+    }
+
+    pub(crate) fn res(&self) -> ValueId {
+        self.ssa.result(self.op, 0)
+    }
+
+    pub(crate) fn ty(&self) -> Type<'a> {
+        self.ssa.value_type(self.res()).clone()
+    }
+
+    pub(crate) fn cst(&self, i: usize) -> Option<Const<'a>> {
+        self.c.get(i)?.as_ref().and_then(|a| Const::try_from(a).ok())
+    }
+
+    pub(crate) fn int(&self, i: usize) -> Option<ApInt> {
+        self.cst(i)?.as_int()
+    }
+
+    pub(crate) fn zero(&self, i: usize) -> bool {
+        self.int(i).is_some_and(ApInt::is_zero)
+    }
+
+    pub(crate) fn one(&self, i: usize) -> bool {
+        self.int(i).is_some_and(ApInt::is_one)
+    }
+
+    pub(crate) fn float(&self, i: usize) -> Option<ApFloat> {
+        self.cst(i)?.as_float()
+    }
+
+    pub(crate) fn poison(&self, i: usize) -> bool {
+        self.c.get(i).and_then(Option::as_ref).is_some_and(Attribute::is_poison)
+    }
+
+    pub(crate) fn binary(&self, ty: Option<Type<'a>>, f: impl Fn(Scalar, Scalar) -> Option<Scalar>) -> Option<Attribute<'a>> {
+        for i in 0..2 {
+            if self.poison(i) {
+                return self.c[i].clone();
+            }
+        }
+        let (l, r) = (self.cst(0)?, self.cst(1)?);
+        if l.ty != r.ty || l.elements != r.elements {
+            return None;
+        }
+        let ty = ty.unwrap_or_else(|| l.ty.clone());
+        let n = if l.is_splat() && r.is_splat() { 1 } else { l.values.len().max(r.values.len()) };
+        let values = (0..n).map(|i| f(l.at(i), r.at(i))).collect::<Option<Vec<_>>>()?;
+        Some(Const { ty, values, elements: l.elements }.into())
+    }
+
+    pub(crate) fn int_binary(&self, f: impl Fn(ApInt, ApInt) -> Option<ApInt>) -> FoldResult<'a> {
+        self.binary(None, |a, b| Some(Scalar::Int(f(a.int()?, b.int()?)?))).map(Folded::Attr).into()
+    }
+
+    pub(crate) fn float_binary(&self, f: impl Fn(ApFloat, ApFloat) -> ApFloat) -> FoldResult<'a> {
+        self.binary(None, |a, b| Some(Scalar::Float(f(a.float()?, b.float()?)))).map(Folded::Attr).into()
+    }
+
+    pub(crate) fn unary(&self, ty: Type<'a>, f: impl Fn(Scalar) -> Option<Scalar>) -> FoldResult<'a> {
+        if self.poison(0) {
+            return self.c[0].clone().map(Folded::Attr).into();
+        }
+        let Some(c) = self.cst(0) else { return FoldResult::Failed };
+        let elem = ty.element_type().clone();
+        let ty = if c.elements { ty } else { elem };
+        c.map(ty, f).map(|c| Folded::Attr(c.into())).into()
+    }
+
+    pub(crate) fn value(v: ValueId) -> FoldResult<'a> {
+        Folded::Value(v).into()
+    }
+
+    pub(crate) fn attr(a: Option<Attribute<'a>>) -> FoldResult<'a> {
+        a.map(Folded::Attr).into()
+    }
+
+    pub(crate) fn zero_attr(ty: &Type<'a>) -> Option<Attribute<'a>> {
+        zero_of(ty)
+    }
 }
 
 impl<'x, 'a, O: ArithRegistry<'a>> Folder<'x, 'a, O> {
@@ -340,42 +426,6 @@ impl<'x, 'a, O: ArithRegistry<'a>> Folder<'x, 'a, O> {
         self.def_of::<arith::Constant<'a>>(v).and_then(|d| self.ssa.get::<arith::Constant<'a>>(d)).map(|c| c.value.clone())
     }
 
-    fn v(&self, i: usize) -> ValueId {
-        self.ssa.operand(self.op, i)
-    }
-
-    fn res(&self) -> ValueId {
-        self.ssa.result(self.op, 0)
-    }
-
-    pub(super) fn ty(&self) -> Type<'a> {
-        self.ssa.value_type(self.res()).clone()
-    }
-
-    pub(super) fn cst(&self, i: usize) -> Option<Const<'a>> {
-        self.c.get(i)?.as_ref().and_then(|a| Const::try_from(a).ok())
-    }
-
-    fn int(&self, i: usize) -> Option<ApInt> {
-        self.cst(i)?.as_int()
-    }
-
-    fn zero(&self, i: usize) -> bool {
-        self.int(i).is_some_and(ApInt::is_zero)
-    }
-
-    fn one(&self, i: usize) -> bool {
-        self.int(i).is_some_and(ApInt::is_one)
-    }
-
-    fn float(&self, i: usize) -> Option<ApFloat> {
-        self.cst(i)?.as_float()
-    }
-
-    fn poison(&self, i: usize) -> bool {
-        self.c.get(i).and_then(Option::as_ref).is_some_and(Attribute::is_poison)
-    }
-
     fn prop(&self, name: &str) -> Option<Attribute<'a>> {
         self.prop_of(self.op, name)
     }
@@ -385,51 +435,6 @@ impl<'x, 'a, O: ArithRegistry<'a>> Folder<'x, 'a, O> {
         if signed { self.def_of::<arith::ExtSI<'a>>(self.v(i)) } else { self.def_of::<arith::ExtUI<'a>>(self.v(i)) }
     }
 
-    pub(super) fn binary(&self, ty: Option<Type<'a>>, f: impl Fn(Scalar, Scalar) -> Option<Scalar>) -> Option<Attribute<'a>> {
-        for i in 0..2 {
-            if self.poison(i) {
-                return self.c[i].clone();
-            }
-        }
-        let (l, r) = (self.cst(0)?, self.cst(1)?);
-        if l.ty != r.ty || l.elements != r.elements {
-            return None;
-        }
-        let ty = ty.unwrap_or_else(|| l.ty.clone());
-        let n = if l.is_splat() && r.is_splat() { 1 } else { l.values.len().max(r.values.len()) };
-        let values = (0..n).map(|i| f(l.at(i), r.at(i))).collect::<Option<Vec<_>>>()?;
-        Some(Const { ty, values, elements: l.elements }.into())
-    }
-
-    fn int_binary(&self, f: impl Fn(ApInt, ApInt) -> Option<ApInt>) -> FoldResult<'a> {
-        self.binary(None, |a, b| Some(Scalar::Int(f(a.int()?, b.int()?)?))).map(Folded::Attr).into()
-    }
-
-    fn float_binary(&self, f: impl Fn(ApFloat, ApFloat) -> ApFloat) -> FoldResult<'a> {
-        self.binary(None, |a, b| Some(Scalar::Float(f(a.float()?, b.float()?)))).map(Folded::Attr).into()
-    }
-
-    pub(super) fn unary(&self, ty: Type<'a>, f: impl Fn(Scalar) -> Option<Scalar>) -> FoldResult<'a> {
-        if self.poison(0) {
-            return self.c[0].clone().map(Folded::Attr).into();
-        }
-        let Some(c) = self.cst(0) else { return FoldResult::Failed };
-        let elem = ty.element_type().clone();
-        let ty = if c.elements { ty } else { elem };
-        c.map(ty, f).map(|c| Folded::Attr(c.into())).into()
-    }
-
-    fn value(v: ValueId) -> FoldResult<'a> {
-        Folded::Value(v).into()
-    }
-
-    fn attr(a: Option<Attribute<'a>>) -> FoldResult<'a> {
-        a.map(Folded::Attr).into()
-    }
-
-    pub(super) fn zero_attr(ty: &Type<'a>) -> Option<Attribute<'a>> {
-        zero_of(ty)
-    }
 
     fn bool_attr(ty: &Type<'a>, v: bool) -> Option<Attribute<'a>> {
         match ty {
