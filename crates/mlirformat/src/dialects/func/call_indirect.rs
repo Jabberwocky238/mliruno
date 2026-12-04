@@ -22,25 +22,18 @@ pub struct CallIndirect<'a> {
     pub results: Vec<Type<'a>>,
 }
 
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-impl Print for CallIndirect<'_> {
-    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
-        p.op_name(Self::spec().name)?;
-        p.write_char(' ')?;
-        p.value(self.callee)?;
-        p.write_char('(')?;
-        p.values(&self.callee_operands, ", ")?;
-        p.write_char(')')?;
-        p.attr_dict("", &self.attrs, &[])?;
-        write!(p, " : {}", self.callee_ty)?;
-        p.loc(&self.loc)
-    }
-}
-
-// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
 impl<'a> crate::Print<'a> for CallIndirect<'a> {
     fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
-        p.generic(op)
+        let parts = CallIndirect::parts(p.ssa(), op);
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
+        p.write_char(' ')?;
+        p.value(parts.callee)?;
+        p.write_char('(')?;
+        p.values(&parts.callee_operands, ", ")?;
+        p.write_char(')')?;
+        p.attr_dict("", &p.attributes(op), &[])?;
+        write!(p, " : {}", parts.callee_ty)?;
+        p.loc(&None)
     }
 }
 

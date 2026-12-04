@@ -44,10 +44,10 @@ pub struct Switch<'a> {
     pub case_types: Vec<Type<'a>>,
 }
 
-#[cfg(any())] // phase 4 2c: gated
 impl<'a> Switch<'a> {
-    pub(super) fn width(&self) -> u32 {
-        match self.flag_ty {
+    /// The width of the flag's integer type (64 for `index`)
+    pub(super) fn width(flag_ty: &Type<'_>) -> u32 {
+        match *flag_ty {
             Type::Integer { width, .. } => width,
             _ => 64,
         }
@@ -109,26 +109,26 @@ impl<'a> Switch<'a> {
     }
 }
 
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-impl Print for Switch<'_> {
-    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
+impl<'a> crate::Print<'a> for Switch<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = Switch::parts(p.ssa(), op);
         let (values, segments) = (self.values().ok_or(fmt::Error)?, self.segments().ok_or(fmt::Error)?);
-        if values.len() != segments.len() || values.len() != self.case_destinations.len() {
+        if values.len() != segments.len() || values.len() != parts.case_destinations.len() {
             return Err(fmt::Error);
         }
-        let modulus = 1i128 << self.width();
-        p.op_name(Self::spec().name)?;
+        let modulus = 1i128 << Switch::width(&parts.flag_ty);
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
         p.write_char(' ')?;
-        p.value(self.flag)?;
-        write!(p, " : {}, [", self.flag_ty)?;
+        p.value(parts.flag)?;
+        write!(p, " : {}, [", parts.flag_ty)?;
         p.nested(|p| {
             p.nl()?;
             p.write_str("default: ")?;
-            dest(p, self.default_destination, &self.default_operands, &self.default_types)?;
+            dest(p, parts.default_destination, &parts.default_operands, &parts.default_types)?;
             let mut at = 0;
-            for ((value, n), to) in values.iter().zip(&segments).zip(&self.case_destinations) {
-                let ops = self.case_operands.get(at..at + n).ok_or(fmt::Error)?;
-                let tys = self.case_types.get(at..at + n).ok_or(fmt::Error)?;
+            for ((value, n), to) in values.iter().zip(&segments).zip(&parts.case_destinations) {
+                let ops = parts.case_operands.get(at..at + n).ok_or(fmt::Error)?;
+                let tys = parts.case_types.get(at..at + n).ok_or(fmt::Error)?;
                 at += n;
                 p.write_char(',')?;
                 p.nl()?;
@@ -141,19 +141,11 @@ impl Print for Switch<'_> {
             p.nl()?;
         }
         p.write_char(']')?;
-        p.attr_dict("", &self.attrs, &[])?;
-        p.loc(&self.loc)
+        p.attr_dict("", &p.attributes(op), &[])?;
+        p.loc(&None)
     }
 }
 
-// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
-impl<'a> crate::Print<'a> for Switch<'a> {
-    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
-        p.generic(op)
-    }
-}
-
-#[cfg(any())] // phase 4 2c: gated
 impl<'a> Parse<'a> for Switch<'a> {
     fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let flag = p.value()?;
@@ -363,9 +355,3 @@ mod tests {
     }
 }
 
-// phase 4 2c: gated placeholder
-impl<'a> crate::Parse<'a> for Switch<'a> {
-    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
-        p.err("`Switch`: its custom form is not read yet (phase 4 2c)")
-    }
-}

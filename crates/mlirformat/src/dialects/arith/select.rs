@@ -50,25 +50,18 @@ pub struct Select<'a> {
     pub result: Type<'a>,
 }
 
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-impl Print for Select<'_> {
-    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
-        p.op_name(Self::spec().name)?;
-        let ids = p.ids();
-        write!(p, " {}, {}, {}", ids.v(self.condition), ids.v(self.true_value), ids.v(self.false_value))?;
-        p.attr_dict("", &self.attrs, &[])?;
-        match self.condition_ty {
-            Type::I1 => write!(p, " : {}", self.result)?,
-            ref c => write!(p, " : {c}, {}", self.result)?,
-        }
-        p.loc(&self.loc)
-    }
-}
-
-// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
 impl<'a> crate::Print<'a> for Select<'a> {
     fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
-        p.generic(op)
+        let parts = Select::parts(p.ssa(), op);
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
+        let (c, t, f) = (p.value_text(parts.condition), p.value_text(parts.true_value), p.value_text(parts.false_value));
+        write!(p, " {c}, {t}, {f}")?;
+        p.attr_dict("", &p.attributes(op), &[])?;
+        match parts.condition_ty {
+            Type::I1 => write!(p, " : {}", parts.result)?,
+            ref c => write!(p, " : {c}, {}", parts.result)?,
+        }
+        p.loc(&None)
     }
 }
 

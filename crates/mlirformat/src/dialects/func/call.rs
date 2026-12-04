@@ -25,13 +25,13 @@ pub struct Call<'a> {
     pub results: Vec<Type<'a>>,
 }
 
-#[cfg(any())] // phase 4 2c: gated
 impl<'a> crate::VerifyOp<'a> for Call<'a> {
     fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
             let __inputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().operands(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
             let __outputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().results(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
-            let Some(Attribute::SymbolRef(callee)) = crate::Op::prop(self, "callee").as_ref() else { return Ok(()) };
+            let callee = crate::Op::prop(self, "callee");
+            let Some(Attribute::SymbolRef(callee)) = &callee else { return Ok(()) };
             if callee.len() != 1 || Some(v.ssa()).is_none() || __inputs.len() != v.ssa().operands(op).len() {
                 return Ok(());
             }
@@ -39,7 +39,8 @@ impl<'a> crate::VerifyOp<'a> for Call<'a> {
             let Some(f) = v.nearest_symbol(name).filter(|f| v.ssa().name(*f) == "func.func") else {
                 return Err(format!("'{name}' does not reference a valid function"));
             };
-            let Some(Attribute::Type(crate::Type::Function(ft))) = v.ssa().op(f).prop("function_type") else { return Ok(()) };
+            let function_type = v.ssa().op(f).prop("function_type");
+            let Some(Attribute::Type(crate::Type::Function(ft))) = &function_type else { return Ok(()) };
             if ft.inputs.len() != v.ssa().operands(op).len() {
                 return Err("incorrect number of operands for callee".into());
             }
@@ -368,5 +369,3 @@ func.func @split_handle() {
     }
 }
 
-// phase 4 2c: gated placeholder
-impl<'a> crate::VerifyOp<'a> for Call<'a> {}

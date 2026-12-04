@@ -677,7 +677,7 @@ impl OpArgs {
             for (k, m, t) in part.iter() {
                 let id = &m.ident;
                 // a name the macro's own functions take (`X::state`, `X::take_inherent`): no accessor
-                if id == "state" || id == "take_inherent" {
+                if id == "state" || id == "take_inherent" || id == "parts" {
                     continue;
                 }
                 let doc = format!("`{}` of the op (its group {k})", m.name);
@@ -752,6 +752,54 @@ impl OpArgs {
                 quote!(.region())
             });
         }
+        // `Op::parts`: the parts back from the SSA (what `Op::state` made them into), for a hand-written
+        // `Print` or check; a type variable is the type of the first operand of its `#[slot(T)]`
+        let none_ty = quote!(::mlircontext::Type::NoneType);
+        let types_of = |values: Ts, t: &Type| -> Ts {
+            if is_vec(t) {
+                quote!(#values.iter().map(|v| ssa.value_type(*v).clone()).collect())
+            } else if option_of(t).is_some() {
+                quote!(#values.first().map(|v| ssa.value_type(*v).clone()))
+            } else {
+                quote!(#values.first().map(|v| ssa.value_type(*v).clone()).unwrap_or(#none_ty))
+            }
+        };
+        let ids_of = |values: Ts, t: &Type| -> Ts {
+            if is_vec(t) {
+                quote!(#values.to_vec())
+            } else if option_of(t).is_some() {
+                quote!(#values.first().copied())
+            } else {
+                quote!(#values[0])
+            }
+        };
+        let mut back = Vec::new();
+        for (m, t) in marked.iter().zip(&tys) {
+            if matches!(m.kind, Kind::Prop { .. }) {
+                continue;
+            }
+            let id = &m.ident;
+            let at = |part: &[(usize, &Marked, &Type)]| part.iter().find(|(_, x, _)| x.ident == *id).map(|(k, ..)| *k);
+            let value = if let Some(k) = at(&operands) {
+                ids_of(quote!(ssa.operand_group(op, #k)), t)
+            } else if let Some(k) = at(&successors) {
+                ids_of(quote!(ssa.successor_group(op, #k)), t)
+            } else if let Some(k) = at(&regions) {
+                ids_of(quote!(ssa.region_group(op, #k)), t)
+            } else if let Some(k) = at(&results) {
+                types_of(quote!(ssa.result_group(op, #k)), t)
+            } else if let Some((k, ..)) = operands.iter().find(|(_, x, _)| matches!(&x.kind, Kind::Slot(var, _) if var == id)) {
+                types_of(quote!(ssa.operand_group(op, #k)), t)
+            } else if is_vec(t) {
+                quote!(::mlirformat::__Vec::new())
+            } else if option_of(t).is_some() {
+                quote!(::core::option::Option::None)
+            } else {
+                none_ty.clone()
+            };
+            back.push(quote!(#id: #value));
+        }
+        let back_phantom = if parts_use_lt { quote!() } else { quote!(__lifetime: ::core::marker::PhantomData,) };
         let parts_doc = format!("The operands, result types, successors, regions and type variables of `{}` (its properties are the op's own fields): what [`{ty}::state`] makes its groups of", self.name.value());
         let parts_struct = quote! {
             #[doc = #parts_doc]
@@ -772,6 +820,14 @@ impl OpArgs {
                     state.attrs = attrs;
                     state.loc = loc;
                     state
+                }
+
+                /// The parts of the op `op` back from the SSA: its operands, successors and regions by
+                /// group, its results' types, and each type variable as the type of the first operand
+                /// of its `#[slot(T)]`
+                #[allow(unused_variables)]
+                pub fn parts<__O: ::mlircontext::Registry>(ssa: &::mlircontext::SSA<#lt, __O>, op: ::mlircontext::OpId) -> #parts_ty<#lt> {
+                    #parts_ty { #(#back,)* #back_phantom }
                 }
 
                 /// The attributes of `dict` that are this op's properties (a custom form's attribute
