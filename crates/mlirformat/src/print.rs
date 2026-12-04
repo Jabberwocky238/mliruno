@@ -341,7 +341,6 @@ impl<'p, 'd> Printer<'p, 'd> {
         let mut q = Printer { out: Sink::Text(&mut body), indent: 0, opt, default_ns: Some("builtin"), aliases: m.aliases(), source: Some(src), par: None, shadow: Vec::new(), generic, canon: Some(&canon) };
         if implicit {
             q.write_str(if generic { "\"builtin.module\"() ({" } else { "module {" })?;
-            q.default_ns = None;
             q.indent += 2;
             for op in &ops {
                 q.nl()?;
@@ -407,6 +406,19 @@ impl<'p, 'd> Printer<'p, 'd> {
 
     /// `op` without its results, as an op holding it prints it (`vector.mask %m { op }`)
     pub fn op_body(&mut self, op: &Operation<'_>) -> fmt::Result {
+        if self.canon.is_some() {
+            // mlir-opt writes a number as its value prints, not as it was read (`1.0` → `1.000000e+00`)
+            let mut own = op.clone();
+            own.properties = own.properties.as_ref().map(canonical_attr);
+            for a in &mut own.attributes {
+                a.value = a.value.as_ref().map(canonical_attr);
+            }
+            return self.op_body_as_read(&own);
+        }
+        self.op_body_as_read(op)
+    }
+
+    fn op_body_as_read(&mut self, op: &Operation<'_>) -> fmt::Result {
         match self.opt.template(&op.name).filter(|_| !self.generic).and_then(|t| (t.print)(op, self)) {
             Some(r) => r,
             None => self.generic(op),
@@ -933,6 +945,19 @@ impl Canon {
 
     fn preds(&self, b: BlockId) -> &str {
         self.preds.get(&b).map_or("", |s| s)
+    }
+}
+
+/// `a` with its numbers as MLIR prints their values: scalars, dense elements, inside arrays and
+/// dictionaries
+fn canonical_attr<'a>(a: &Attribute<'a>) -> Attribute<'a> {
+    match a {
+        Attribute::Array(xs) => Attribute::Array(xs.iter().map(canonical_attr).collect()),
+        Attribute::Dict(xs) => Attribute::Dict(xs.iter().map(|n| NamedAttr { name: n.name.clone(), value: n.value.as_ref().map(canonical_attr) }).collect()),
+        Attribute::Int { ty: Some(_), .. } | Attribute::Float { ty: Some(_), .. } | Attribute::Builtin { ty: Some(_), .. } => {
+            crate::Const::try_from(a).map_or_else(|()| a.clone(), Attribute::from)
+        }
+        _ => a.clone(),
     }
 }
 
