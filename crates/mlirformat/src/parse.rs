@@ -1219,11 +1219,14 @@ impl<'a, 'd> Parser<'a, 'd> {
         let regions = self.opt_list("(", ")", Self::region)?;
         let mut attributes = self.opt_dict()?;
         let mut properties = properties;
+        // an op's segment sizes are inherent too where it has such segments
+        let segments = self.opt.template(&name).map(|t| (t.schema)().segments);
+        let sized = |n: &str| segments.as_ref().is_some_and(|s| (n == "operandSegmentSizes" && s.operands) || (n == "resultSegmentSizes" && s.results));
         if properties.is_none() {
             // without `<{...}>`, the op's inherent attributes in the dictionary are its properties,
             // as MLIR reads them
             let spec = self.opt.spec(&name);
-            let (mut props, rest): (Vec<NamedAttr<'a>>, Vec<NamedAttr<'a>>) = attributes.into_iter().partition(|a| spec.is_some_and(|s| s.is_inherent(&a.name)));
+            let (mut props, rest): (Vec<NamedAttr<'a>>, Vec<NamedAttr<'a>>) = attributes.into_iter().partition(|a| spec.is_some_and(|s| s.is_inherent(&a.name)) || sized(&a.name));
             attributes = rest;
             if !props.is_empty() {
                 props.sort_by(|a, b| a.name.cmp(&b.name));
@@ -1231,10 +1234,10 @@ impl<'a, 'd> Parser<'a, 'd> {
             }
         } else if let Some(Attribute::Dict(props)) = &mut properties
             && let Some(spec) = self.opt.spec(&name)
-            && attributes.iter().any(|a| spec.is_inherent(&a.name))
+            && attributes.iter().any(|a| spec.is_inherent(&a.name) || sized(&a.name))
         {
             // with them too: MLIR sets each inherent one of the dictionary over the properties
-            let (moved, rest): (Vec<NamedAttr<'a>>, Vec<NamedAttr<'a>>) = attributes.into_iter().partition(|a| spec.is_inherent(&a.name));
+            let (moved, rest): (Vec<NamedAttr<'a>>, Vec<NamedAttr<'a>>) = attributes.into_iter().partition(|a| spec.is_inherent(&a.name) || sized(&a.name));
             attributes = rest;
             props.retain(|p| !moved.iter().any(|m| m.name == p.name));
             props.extend(moved);

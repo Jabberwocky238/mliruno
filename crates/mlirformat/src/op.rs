@@ -4815,6 +4815,9 @@ fn switch_cases_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &m
     };
     let vals = switch_values(v.prop(values)?.as_deref())?;
     let (blocks, vs, ts) = (v.successors(dests)?, v.values(ops)?, v.types(tys)?);
+    // SPIR-V without `literals`: its default alone, whatever targets it has
+    let bare = spirv && v.prop(values)?.is_none();
+    let (blocks, sizes) = if bare { (&blocks[..0], Vec::new()) } else { (blocks, sizes) };
     if vals.len() != blocks.len() || sizes.len() != blocks.len() {
         return Err(Error("custom<SwitchOpCases>: as many values as destinations".into()));
     }
