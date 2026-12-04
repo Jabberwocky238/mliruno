@@ -843,6 +843,168 @@ impl Spirv {
         Ok(())
     }
 
+    /// A `!spirv.ptr<T, SC>`'s pointee and storage class, as text
+    fn ptr_parts(t: &Type<'_>) -> Option<(String, String)> {
+        let text = t.to_string();
+        let (p, sc) = text.trim().strip_prefix("!spirv.ptr<")?.strip_suffix('>')?.rsplit_once(',')?;
+        Some((String::from(p.trim()), String::from(sc.trim())))
+    }
+
+    /// Whether an op's memory-access attribute `name` has the bit `bit`
+    fn has_bit(op: &Operation<'_>, name: &str, bit: &str) -> Option<bool> {
+        let text = crate::op::prop(op, name)?.to_string();
+        Some(text.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| w == bit))
+    }
+
+    /// `verifyMemoryAccessAttribute` of an op's memory-access attribute and its alignment
+    fn memory_access(op: &Operation<'_>, access: &str, alignment: &str) -> Result<(), String> {
+        let aligned = crate::op::prop(op, alignment).is_some();
+        match Self::has_bit(op, access, "Aligned") {
+            None if aligned => Err("invalid alignment specification without aligned memory access specification".into()),
+            Some(true) if !aligned => Err("missing alignment value".into()),
+            Some(false) if aligned => Err("invalid alignment specification with non-aligned memory access specification".into()),
+            _ => Ok(()),
+        }
+    }
+
+    /// Checks of single ops' verifiers on pointers, dot products, cooperative matrices and branches
+    fn more(v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), String> {
+        let typed = op.ty.inputs.len() == op.operands.len() && op.ty.results.len() == op.results.len();
+        let (ins, outs) = (&op.ty.inputs, &op.ty.results);
+        const PRIVATE: &[&str] = &["Workgroup", "CrossWorkgroup", "Function"];
+        match &*op.name {
+            name @ ("spirv.PtrCastToGeneric" | "spirv.GenericCastToPtr" | "spirv.GenericCastToPtrExplicit") if typed => {
+                let (Some((pa, sa)), Some((pb, sb))) = (ins.first().and_then(Self::ptr_parts), outs.first().and_then(Self::ptr_parts)) else { return Ok(()) };
+                if name == "spirv.PtrCastToGeneric" {
+                    if !PRIVATE.contains(&&*sa) {
+                        return Err("pointer must point to the Workgroup, CrossWorkgroup, or Function Storage Class".into());
+                    }
+                    if sb != "Generic" {
+                        return Err("result type must be of storage class Generic".into());
+                    }
+                } else {
+                    if sa != "Generic" {
+                        return Err("pointer type must be of storage class Generic".into());
+                    }
+                    if !PRIVATE.contains(&&*sb) {
+                        return Err("result must point to the Workgroup, CrossWorkgroup, or Function Storage Class".into());
+                    }
+                }
+                if bare(&pa) != bare(&pb) {
+                    return Err(alloc::format!("pointer operand's pointee type must have the same as the op result type, but found '{pa}' vs '{pb}'"));
+                }
+            }
+            "spirv.SDot" | "spirv.SUDot" | "spirv.UDot" | "spirv.SDotAccSat" | "spirv.SUDotAccSat" | "spirv.UDotAccSat" if typed => {
+                let (Some(f), Some(r)) = (ins.first(), outs.first()) else { return Ok(()) };
+                let format = crate::op::prop(op, "format");
+                if let Type::Integer { width, .. } = f {
+                    let Some(fmt) = format else { return Err("requires Packed Vector Format attribute for integer vector operands".into()) };
+                    if *width != 32 {
+                        let text = fmt.to_string();
+                        let name = text.rsplit(['<', ' ']).next().unwrap_or("").trim_end_matches('>');
+                        return Err(alloc::format!("with specified Packed Vector Format ({name}) requires integer vector operands to be 32-bits wide"));
+                    }
+                } else if format.is_some() {
+                    return Err(alloc::format!("with invalid format attribute for vector operands of type '{f}'"));
+                }
+                if let (Some(x), Some(y)) = (Self::bits(f), Self::bits(r))
+                    && x > y
+                {
+                    return Err(alloc::format!("result type has insufficient bit-width ({y} bits) for the specified vector operand type ({x} bits)"));
+                }
+            }
+            "spirv.BranchConditional" => {
+                if let Some(Attribute::Array(ws)) = crate::op::prop(op, "branch_weights") {
+                    if ws.len() != 2 {
+                        return Err("must have exactly two branch weights".into());
+                    }
+                    if ws.iter().all(|w| matches!(w, Attribute::Int { lit, .. } if lit.trim().parse::<i128>().is_ok_and(|x| x == 0))) {
+                        return Err("branch weights cannot both be zero".into());
+                    }
+                }
+            }
+            "spirv.GroupNonUniformBroadcast" => {
+                // before SPIR-V 1.5 (the default target), a constant id
+                let newer = v.parents().iter().any(|p| p.attributes.iter().any(|a| a.name == "spirv.target_env" && a.value.as_ref().is_some_and(|val| ["v1.5", "v1.6"].iter().any(|x| val.to_string().contains(x)))));
+                if !newer
+                    && let Some(id) = op.operands.get(1)
+                    && matches!(v.producer(*id), Some(p) if !p.is_some_and(|p| matches!(&*p.name, "spirv.Constant" | "spirv.mlir.referenceof")))
+                {
+                    return Err("id must be the result of a constant op".into());
+                }
+            }
+            "spirv.CopyMemory" if typed => {
+                if let [a, b] = ins.as_slice()
+                    && let (Some((pa, _)), Some((pb, _))) = (Self::ptr_parts(a), Self::ptr_parts(b))
+                    && bare(&pa) != bare(&pb)
+                {
+                    return Err("both operands must be pointers to the same type".into());
+                }
+                Self::memory_access(op, "memory_access", "alignment")?;
+                Self::memory_access(op, "source_memory_access", "source_alignment")?;
+            }
+            name @ ("spirv.KHR.CooperativeMatrixLoad" | "spirv.KHR.CooperativeMatrixStore") if typed => {
+                if let Some((p, _)) = ins.first().and_then(Self::ptr_parts)
+                    && Self::composite(&p).is_some()
+                    && !p.trim_start().starts_with("vector<")
+                {
+                    return Err(alloc::format!("Pointer must point to a scalar or vector type but provided '{p}'"));
+                }
+                if crate::op::prop(op, "memory_operand").is_some() {
+                    let has = |b: &str| Self::has_bit(op, "memory_operand", b).unwrap_or(false);
+                    if name.ends_with("Load") && has("MakePointerAvailable") {
+                        return Err("not compatible with memory operand 'MakePointerAvailable'".into());
+                    }
+                    if name.ends_with("Store") && has("MakePointerVisible") {
+                        return Err("not compatible with memory operand 'MakePointerVisible'".into());
+                    }
+                    let aligned = crate::op::prop(op, "alignment").is_some();
+                    if has("Aligned") && !aligned {
+                        return Err("missing value for the 'Aligned' memory operand".into());
+                    }
+                    if !has("Aligned") && aligned {
+                        return Err("found alignment attribute for non-'Aligned' memory operand".into());
+                    }
+                }
+            }
+            "spirv.KHR.CooperativeMatrixMulAdd" if typed => {
+                // `!spirv.coopmatrix<RxCxT, scope, use>`: rows, columns, element, scope, use
+                let coop = |t: &Type<'_>| -> Option<(String, String, String, String, String)> {
+                    let text = t.to_string();
+                    let b = text.trim().strip_prefix("!spirv.coopmatrix<")?.strip_suffix('>')?;
+                    let mut ps = b.split(',').map(str::trim);
+                    let (shape, scope, usage) = (ps.next()?, ps.next()?, ps.next()?);
+                    let mut d = shape.splitn(3, 'x');
+                    Some((String::from(d.next()?), String::from(d.next()?), String::from(d.next()?), String::from(scope), String::from(usage)))
+                };
+                let [a, b, c] = ins.as_slice() else { return Ok(()) };
+                let (Some(a), Some(b), Some(c)) = (coop(a), coop(b), coop(c)) else { return Ok(()) };
+                for (i, (m, want)) in [(&a, "MatrixA"), (&b, "MatrixB"), (&c, "MatrixAcc")].into_iter().enumerate() {
+                    if m.4 != want {
+                        return Err(alloc::format!("operand #{i} must be of use '{want}'"));
+                    }
+                }
+                if a.3 != b.3 || a.3 != c.3 {
+                    return Err("matrix scope mismatch".into());
+                }
+                if a.0 != c.0 {
+                    return Err("matrix size mismatch on dimension 'M'".into());
+                }
+                if b.1 != c.1 {
+                    return Err("matrix size mismatch on dimension 'N'".into());
+                }
+                if a.1 != b.0 {
+                    return Err("matrix size mismatch on dimension 'K'".into());
+                }
+                if crate::op::prop(op, "matrix_operands").is_some() && [&a.2, &b.2, &c.2].iter().any(|e| !e.starts_with('i') && !e.starts_with("si") && !e.starts_with("ui")) {
+                    return Err("Matrix Operands require all matrix element types to be Integer Types".into());
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
     /// A `!spirv.matrix<C x vector<RxT>>`: its columns, rows and element type (as text)
     fn matrix(t: &Type<'_>) -> Option<(usize, usize, String)> {
         let crate::Extended { name, body: Some(body), .. } = t.extended()? else { return None };
@@ -1007,6 +1169,7 @@ impl Spirv {
         Self::image_ops(op)?;
         Self::image_operands(op)?;
         Self::composites(v, op)?;
+        Self::more(v, op)?;
         Self::values(v, op)
     }
 
