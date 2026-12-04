@@ -12,7 +12,7 @@ mlirformat.workspace = true
 mlirpass = { workspace = true, features = ["dialect.llvm"] }
 libm = "0.2"
 smallvec = { version = "1.15", default-features = false, features = ["union", "const_generics"] }
-moremath = { workspace = true, features = ["alloc"] }
+moremath = { version = "=0.2.3", default-features = false, features = ["alloc"] }
 # SPIR-V's enum values, for the lowering of spirv into llvm.
 mlirbytecode = { workspace = true, optional = true }
 

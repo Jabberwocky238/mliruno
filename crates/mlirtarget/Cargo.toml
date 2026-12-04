@@ -9,7 +9,7 @@ description = "What mlirpass compiles to: EmitC, SPIR-V binaries, GLSL source an
 [dependencies]
 mlirformat.workspace = true
 mlirpass.workspace = true
-mlirllvm.workspace = true
+mlirllvm = { version = "=0.1.0", default-features = false }
 mlirbytecode.workspace = true
 serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
 thiserror = { version = "2", default-features = false }

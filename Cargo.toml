@@ -14,7 +14,7 @@ autotests = false
 [dependencies]
 mlirformat = { path = "crates/mlirformat", version = "0.13.0", default-features = false }
 mlirpass = { path = "crates/mlirpass", version = "0.16.0", default-features = false }
-mlirllvm = { path = "crates/mlirllvm", version = "0.1.0", default-features = false }
+mlirllvm = { version = "=0.1.0", default-features = false }
 
 [features]
 default = ["std"]
@@ -74,4 +74,3 @@ mlirformat = { path = "crates/mlirformat", version = "0.13.0", default-features 
 mlirbytecode = { path = "crates/mlirbytecode", version = "0.1.0" }
 mlirpass = { path = "crates/mlirpass", version = "0.16.0", default-features = false }
 mlirpass-macros = { path = "crates/mlirpass/macros", version = "0.6.0" }
-mlirllvm = { path = "crates/mlirllvm", version = "0.1.0", default-features = false }
