@@ -3733,5 +3733,275 @@ func.func @entry() {
 
 "#,
         }
+        accept arith_dialect_cover_9 {
+            input: r#"func.func @vec_bin(%arg0: vector<2x2x2xf32>) -> vector<2x2x2xf32> {
+
+  // This block appears 2x2 times
+
+  // We check the proper indexing of extract/insert in the remaining 3 positions.
+  %0 = arith.addf %arg0, %arg0 : vector<2x2x2xf32>
+  return %0 : vector<2x2x2xf32>
+}
+
+func.func @sexti_vector(%arg0 : vector<1x2x3xi32>, %arg1 : vector<1x2x3xi64>) {
+  %0 = arith.extsi %arg0: vector<1x2x3xi32> to vector<1x2x3xi64>
+  return
+}
+
+func.func @zexti_vector(%arg0 : vector<1x2x3xi32>, %arg1 : vector<1x2x3xi64>) {
+  %0 = arith.extui %arg0: vector<1x2x3xi32> to vector<1x2x3xi64>
+  return
+}
+
+func.func @sitofp_vector(%arg0 : vector<1x2x3xi32>) -> vector<1x2x3xf32> {
+  %0 = arith.sitofp %arg0: vector<1x2x3xi32> to vector<1x2x3xf32>
+  return %0 : vector<1x2x3xf32>
+}
+
+func.func @uitofp_vector(%arg0 : vector<1x2x3xi32>) -> vector<1x2x3xf32> {
+  %0 = arith.uitofp %arg0: vector<1x2x3xi32> to vector<1x2x3xf32>
+  return %0 : vector<1x2x3xf32>
+}
+
+func.func @fptosi_vector(%arg0 : vector<1x2x3xf32>) -> vector<1x2x3xi32> {
+  %0 = arith.fptosi %arg0: vector<1x2x3xf32> to vector<1x2x3xi32>
+  return %0 : vector<1x2x3xi32>
+}
+
+func.func @fptoui_vector(%arg0 : vector<1x2x3xf32>) -> vector<1x2x3xi32> {
+  %0 = arith.fptoui %arg0: vector<1x2x3xf32> to vector<1x2x3xi32>
+  return %0 : vector<1x2x3xi32>
+}
+
+func.func @fpext_vector(%arg0 : vector<1x2x3xf16>) -> vector<1x2x3xf64> {
+  %0 = arith.extf %arg0: vector<1x2x3xf16> to vector<1x2x3xf64>
+  return %0 : vector<1x2x3xf64>
+}
+
+func.func @fptrunc_vector(%arg0 : vector<1x2x3xf64>) -> vector<1x2x3xf16> {
+  %0 = arith.truncf %arg0: vector<1x2x3xf64> to vector<1x2x3xf16>
+  return %0 : vector<1x2x3xf16>
+}
+
+func.func @convertf_vector(%arg0 : vector<1x2x3xf16>) -> vector<1x2x3xbf16> {
+  %0 = arith.convertf %arg0: vector<1x2x3xf16> to vector<1x2x3xbf16>
+  return %0 : vector<1x2x3xbf16>
+}
+
+func.func @trunci_vector(%arg0 : vector<1x2x3xi64>) -> vector<1x2x3xi16> {
+  %0 = arith.trunci %arg0: vector<1x2x3xi64> to vector<1x2x3xi16>
+  return %0 : vector<1x2x3xi16>
+}
+
+func.func @shl_vector(%arg0 : vector<1x2x3xi64>) -> vector<1x2x3xi64> {
+  %c1 = arith.constant dense<1> : vector<1x2x3xi64>
+  %0 = arith.shli %arg0, %c1 : vector<1x2x3xi64>
+  return %0 : vector<1x2x3xi64>
+}
+
+func.func @shrs_vector(%arg0 : vector<1x2x3xi64>) -> vector<1x2x3xi64> {
+  %c1 = arith.constant dense<1> : vector<1x2x3xi64>
+  %0 = arith.shrsi %arg0, %c1 : vector<1x2x3xi64>
+  return %0 : vector<1x2x3xi64>
+}
+
+func.func @shru_vector(%arg0 : vector<1x2x3xi64>) -> vector<1x2x3xi64> {
+  %c1 = arith.constant dense<1> : vector<1x2x3xi64>
+  %0 = arith.shrui %arg0, %c1 : vector<1x2x3xi64>
+  return %0 : vector<1x2x3xi64>
+}
+"#,
+            custom: r#"module {
+  func.func @vec_bin(%arg0: vector<2x2x2xf32>) -> vector<2x2x2xf32> {
+    %0 = arith.addf %arg0, %arg0 : vector<2x2x2xf32>
+    return %0 : vector<2x2x2xf32>
+  }
+  func.func @sexti_vector(%arg0: vector<1x2x3xi32>, %arg1: vector<1x2x3xi64>) {
+    %0 = arith.extsi %arg0 : vector<1x2x3xi32> to vector<1x2x3xi64>
+    return
+  }
+  func.func @zexti_vector(%arg0: vector<1x2x3xi32>, %arg1: vector<1x2x3xi64>) {
+    %0 = arith.extui %arg0 : vector<1x2x3xi32> to vector<1x2x3xi64>
+    return
+  }
+  func.func @sitofp_vector(%arg0: vector<1x2x3xi32>) -> vector<1x2x3xf32> {
+    %0 = arith.sitofp %arg0 : vector<1x2x3xi32> to vector<1x2x3xf32>
+    return %0 : vector<1x2x3xf32>
+  }
+  func.func @uitofp_vector(%arg0: vector<1x2x3xi32>) -> vector<1x2x3xf32> {
+    %0 = arith.uitofp %arg0 : vector<1x2x3xi32> to vector<1x2x3xf32>
+    return %0 : vector<1x2x3xf32>
+  }
+  func.func @fptosi_vector(%arg0: vector<1x2x3xf32>) -> vector<1x2x3xi32> {
+    %0 = arith.fptosi %arg0 : vector<1x2x3xf32> to vector<1x2x3xi32>
+    return %0 : vector<1x2x3xi32>
+  }
+  func.func @fptoui_vector(%arg0: vector<1x2x3xf32>) -> vector<1x2x3xi32> {
+    %0 = arith.fptoui %arg0 : vector<1x2x3xf32> to vector<1x2x3xi32>
+    return %0 : vector<1x2x3xi32>
+  }
+  func.func @fpext_vector(%arg0: vector<1x2x3xf16>) -> vector<1x2x3xf64> {
+    %0 = arith.extf %arg0 : vector<1x2x3xf16> to vector<1x2x3xf64>
+    return %0 : vector<1x2x3xf64>
+  }
+  func.func @fptrunc_vector(%arg0: vector<1x2x3xf64>) -> vector<1x2x3xf16> {
+    %0 = arith.truncf %arg0 : vector<1x2x3xf64> to vector<1x2x3xf16>
+    return %0 : vector<1x2x3xf16>
+  }
+  func.func @convertf_vector(%arg0: vector<1x2x3xf16>) -> vector<1x2x3xbf16> {
+    %0 = arith.convertf %arg0 : vector<1x2x3xf16> to vector<1x2x3xbf16>
+    return %0 : vector<1x2x3xbf16>
+  }
+  func.func @trunci_vector(%arg0: vector<1x2x3xi64>) -> vector<1x2x3xi16> {
+    %0 = arith.trunci %arg0 : vector<1x2x3xi64> to vector<1x2x3xi16>
+    return %0 : vector<1x2x3xi16>
+  }
+  func.func @shl_vector(%arg0: vector<1x2x3xi64>) -> vector<1x2x3xi64> {
+    %cst = arith.constant dense<1> : vector<1x2x3xi64>
+    %0 = arith.shli %arg0, %cst : vector<1x2x3xi64>
+    return %0 : vector<1x2x3xi64>
+  }
+  func.func @shrs_vector(%arg0: vector<1x2x3xi64>) -> vector<1x2x3xi64> {
+    %cst = arith.constant dense<1> : vector<1x2x3xi64>
+    %0 = arith.shrsi %arg0, %cst : vector<1x2x3xi64>
+    return %0 : vector<1x2x3xi64>
+  }
+  func.func @shru_vector(%arg0: vector<1x2x3xi64>) -> vector<1x2x3xi64> {
+    %cst = arith.constant dense<1> : vector<1x2x3xi64>
+    %0 = arith.shrui %arg0, %cst : vector<1x2x3xi64>
+    return %0 : vector<1x2x3xi64>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<2x2x2xf32>) -> vector<2x2x2xf32>, sym_name = "vec_bin"}> ({
+  ^bb0(%arg15: vector<2x2x2xf32>):
+    %16 = "arith.addf"(%arg15, %arg15) <{fastmath = #arith.fastmath<none>}> : (vector<2x2x2xf32>, vector<2x2x2xf32>) -> vector<2x2x2xf32>
+    "func.return"(%16) : (vector<2x2x2xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<1x2x3xi32>, vector<1x2x3xi64>) -> (), sym_name = "sexti_vector"}> ({
+  ^bb0(%arg13: vector<1x2x3xi32>, %arg14: vector<1x2x3xi64>):
+    %15 = "arith.extsi"(%arg13) : (vector<1x2x3xi32>) -> vector<1x2x3xi64>
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<1x2x3xi32>, vector<1x2x3xi64>) -> (), sym_name = "zexti_vector"}> ({
+  ^bb0(%arg11: vector<1x2x3xi32>, %arg12: vector<1x2x3xi64>):
+    %14 = "arith.extui"(%arg11) : (vector<1x2x3xi32>) -> vector<1x2x3xi64>
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<1x2x3xi32>) -> vector<1x2x3xf32>, sym_name = "sitofp_vector"}> ({
+  ^bb0(%arg10: vector<1x2x3xi32>):
+    %13 = "arith.sitofp"(%arg10) : (vector<1x2x3xi32>) -> vector<1x2x3xf32>
+    "func.return"(%13) : (vector<1x2x3xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<1x2x3xi32>) -> vector<1x2x3xf32>, sym_name = "uitofp_vector"}> ({
+  ^bb0(%arg9: vector<1x2x3xi32>):
+    %12 = "arith.uitofp"(%arg9) : (vector<1x2x3xi32>) -> vector<1x2x3xf32>
+    "func.return"(%12) : (vector<1x2x3xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<1x2x3xf32>) -> vector<1x2x3xi32>, sym_name = "fptosi_vector"}> ({
+  ^bb0(%arg8: vector<1x2x3xf32>):
+    %11 = "arith.fptosi"(%arg8) : (vector<1x2x3xf32>) -> vector<1x2x3xi32>
+    "func.return"(%11) : (vector<1x2x3xi32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<1x2x3xf32>) -> vector<1x2x3xi32>, sym_name = "fptoui_vector"}> ({
+  ^bb0(%arg7: vector<1x2x3xf32>):
+    %10 = "arith.fptoui"(%arg7) : (vector<1x2x3xf32>) -> vector<1x2x3xi32>
+    "func.return"(%10) : (vector<1x2x3xi32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<1x2x3xf16>) -> vector<1x2x3xf64>, sym_name = "fpext_vector"}> ({
+  ^bb0(%arg6: vector<1x2x3xf16>):
+    %9 = "arith.extf"(%arg6) : (vector<1x2x3xf16>) -> vector<1x2x3xf64>
+    "func.return"(%9) : (vector<1x2x3xf64>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<1x2x3xf64>) -> vector<1x2x3xf16>, sym_name = "fptrunc_vector"}> ({
+  ^bb0(%arg5: vector<1x2x3xf64>):
+    %8 = "arith.truncf"(%arg5) : (vector<1x2x3xf64>) -> vector<1x2x3xf16>
+    "func.return"(%8) : (vector<1x2x3xf16>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<1x2x3xf16>) -> vector<1x2x3xbf16>, sym_name = "convertf_vector"}> ({
+  ^bb0(%arg4: vector<1x2x3xf16>):
+    %7 = "arith.convertf"(%arg4) : (vector<1x2x3xf16>) -> vector<1x2x3xbf16>
+    "func.return"(%7) : (vector<1x2x3xbf16>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<1x2x3xi64>) -> vector<1x2x3xi16>, sym_name = "trunci_vector"}> ({
+  ^bb0(%arg3: vector<1x2x3xi64>):
+    %6 = "arith.trunci"(%arg3) <{overflowFlags = #arith.overflow<none>}> : (vector<1x2x3xi64>) -> vector<1x2x3xi16>
+    "func.return"(%6) : (vector<1x2x3xi16>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<1x2x3xi64>) -> vector<1x2x3xi64>, sym_name = "shl_vector"}> ({
+  ^bb0(%arg2: vector<1x2x3xi64>):
+    %4 = "arith.constant"() <{value = dense<1> : vector<1x2x3xi64>}> : () -> vector<1x2x3xi64>
+    %5 = "arith.shli"(%arg2, %4) <{overflowFlags = #arith.overflow<none>}> : (vector<1x2x3xi64>, vector<1x2x3xi64>) -> vector<1x2x3xi64>
+    "func.return"(%5) : (vector<1x2x3xi64>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<1x2x3xi64>) -> vector<1x2x3xi64>, sym_name = "shrs_vector"}> ({
+  ^bb0(%arg1: vector<1x2x3xi64>):
+    %2 = "arith.constant"() <{value = dense<1> : vector<1x2x3xi64>}> : () -> vector<1x2x3xi64>
+    %3 = "arith.shrsi"(%arg1, %2) : (vector<1x2x3xi64>, vector<1x2x3xi64>) -> vector<1x2x3xi64>
+    "func.return"(%3) : (vector<1x2x3xi64>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<1x2x3xi64>) -> vector<1x2x3xi64>, sym_name = "shru_vector"}> ({
+  ^bb0(%arg0: vector<1x2x3xi64>):
+    %0 = "arith.constant"() <{value = dense<1> : vector<1x2x3xi64>}> : () -> vector<1x2x3xi64>
+    %1 = "arith.shrui"(%arg0, %0) : (vector<1x2x3xi64>, vector<1x2x3xi64>) -> vector<1x2x3xi64>
+    "func.return"(%1) : (vector<1x2x3xi64>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept arith_dialect_cover_10 {
+            input: r#"func.func @scaling_truncf_f32_to_f4E2M1FN(%arg0 : f32, %arg1: f8E8M0FNU) -> f4E2M1FN {
+    %0 = arith.scaling_truncf %arg0, %arg1 : f32, f8E8M0FNU to f4E2M1FN
+    return %0 : f4E2M1FN
+}
+
+// SCHECK-LABEL: @scaling_truncf_f32_to_f4E2M1FN
+// SCHECK: %[[SCALEF32:.+]] = arith.extf %arg1 : f8E8M0FNU to f32
+// SCHECK: %[[DIVF:.+]] = arith.divf %arg0, %[[SCALEF32]] : f32
+// SCHECK: %[[RESULT:.+]] = arith.truncf %[[DIVF]] : f32 to f4E2M1FN
+// SCHECK: return %[[RESULT]]
+
+func.func @scaling_extf_to_f32_using_f16_scales(%arg0: f4E2M1FN, %arg1 : f16) -> f32 {
+    %0 = arith.scaling_extf %arg0, %arg1 : f4E2M1FN, f16 to f32
+    return %0 : f32 
+}
+
+// SCHECK-LABEL: @scaling_extf_to_f32_using_f16_scales
+// SCHECK: %[[TRUNCF_SCALE:.+]] = arith.truncf %arg1 : f16 to f8E8M0FNU
+// SCHECK: %[[EXT_SCALE:.+]] = arith.extf %[[TRUNCF_SCALE]] : f8E8M0FNU to f32
+// SCHECK: %[[EXT_INPUT:.+]] = arith.extf %arg0 : f4E2M1FN to f32
+// SCHECK: %[[RESULT:.+]] = arith.mulf %[[EXT_INPUT]], %[[EXT_SCALE]] : f32
+// SCHECK: return %[[RESULT]]
+"#,
+            custom: r#"module {
+  func.func @scaling_truncf_f32_to_f4E2M1FN(%arg0: f32, %arg1: f8E8M0FNU) -> f4E2M1FN {
+    %0 = arith.scaling_truncf %arg0, %arg1 : f32, f8E8M0FNU to f4E2M1FN
+    return %0 : f4E2M1FN
+  }
+  func.func @scaling_extf_to_f32_using_f16_scales(%arg0: f4E2M1FN, %arg1: f16) -> f32 {
+    %0 = arith.scaling_extf %arg0, %arg1 : f4E2M1FN, f16 to f32
+    return %0 : f32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32, f8E8M0FNU) -> f4E2M1FN, sym_name = "scaling_truncf_f32_to_f4E2M1FN"}> ({
+  ^bb0(%arg2: f32, %arg3: f8E8M0FNU):
+    %1 = "arith.scaling_truncf"(%arg2, %arg3) : (f32, f8E8M0FNU) -> f4E2M1FN
+    "func.return"(%1) : (f4E2M1FN) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (f4E2M1FN, f16) -> f32, sym_name = "scaling_extf_to_f32_using_f16_scales"}> ({
+  ^bb0(%arg0: f4E2M1FN, %arg1: f16):
+    %0 = "arith.scaling_extf"(%arg0, %arg1) : (f4E2M1FN, f16) -> f32
+    "func.return"(%0) : (f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

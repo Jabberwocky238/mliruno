@@ -167,32 +167,5 @@ mod cases {
 
 "#,
         }
-        accept apply_constraint_variant7_hand_cover_0 {
-            input: r#"pdl_interp.func @matcher(%root: !pdl.operation) {
-  "pdl_interp.apply_constraint"() [^bb1, ^bb1] <{name = "C"}> : () -> ()
-^bb1:
-  pdl_interp.finalize
-}
-"#,
-            custom: r#"module {
-  pdl_interp.func @matcher(%arg0: !pdl.operation) {
-    pdl_interp.apply_constraint "C"( : ) -> ^bb1, ^bb1
-  ^bb1:  // 2 preds: ^bb0, ^bb0
-    pdl_interp.finalize
-  }
-}
-
-"#,
-            generic: r#""builtin.module"() ({
-  "pdl_interp.func"() <{function_type = (!pdl.operation) -> (), sym_name = "matcher"}> ({
-  ^bb0(%arg0: !pdl.operation):
-    "pdl_interp.apply_constraint"()[^bb1, ^bb1] <{isNegated = false, name = "C"}> : () -> ()
-  ^bb1:  // 2 preds: ^bb0, ^bb0
-    "pdl_interp.finalize"() : () -> ()
-  }) : () -> ()
-}) : () -> ()
-
-"#,
-        }
     }
 }

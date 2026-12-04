@@ -20,6 +20,8 @@ import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from excluded import UNDEFINED_OPS
+
 ROOT = Path(__file__).resolve().parents[2]
 FMT = ROOT / "crates/mlirformat"
 CORPUS = ROOT / "tests/corpus/upstream"
@@ -32,6 +34,21 @@ def run(args, text):
     p = subprocess.run([MLIR_OPT, *args, "-"], input=text, capture_output=True, text=True, timeout=60)
     first = re.search(r"error: (.*)", p.stderr)
     return p.returncode, p.stdout, first[1] if first else p.stderr.strip()
+
+
+UNDEFINED = re.compile(r"(?<![\w.])(?:" + "|".join(map(re.escape, sorted(UNDEFINED_OPS))) + r")(?![\w.])")
+
+
+def sound(text, custom=None):
+    """`text` can be a generated case: it holds no op the upstream dialects do not define (mliruno
+    never reads one), and mlir-opt reads `custom`, its default form of `text`, back to itself (a
+    form it does not is garbage or undefined behaviour, as `at(%a, _, _, ..)` read past a segment)"""
+    if UNDEFINED.search(text):
+        return False
+    if custom is None:
+        return True
+    rc, again, _ = run([], custom)
+    return rc == 0 and again == custom
 
 
 def lit(s):

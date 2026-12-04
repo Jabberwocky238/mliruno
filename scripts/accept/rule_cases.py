@@ -18,7 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from op_cases import FMT, run  # noqa: E402
+from op_cases import FMT, run, sound  # noqa: E402
 import variant_cases as vc  # noqa: E402
 
 BUSY = set(subprocess.run(["git", "diff", "--name-only"], capture_output=True, text=True, cwd=Path(__file__).parents[2]).stdout.split())
@@ -87,6 +87,8 @@ def isolated_broken(lines, i):
 
 
 def rejected(text):
+    if not sound(text):
+        return None
     rc, _, error = run([], text)
     if rc == 0:
         return None
@@ -177,7 +179,7 @@ def implicit_cases(d):
                         q = "\n".join(lines[:i] + lines[i + 1:])
                         rc, custom, _ = run([], q)
                         rc2, generic, _ = run(["--mlir-print-op-generic"], q) if rc == 0 else (1, "", "")
-                        if rc == 0 and rc2 == 0 and f'"{t}"' in generic:
+                        if rc == 0 and rc2 == 0 and f'"{t}"' in generic and sound(q, custom):
                             out.append((q, custom, generic))
                             done = True
                         break

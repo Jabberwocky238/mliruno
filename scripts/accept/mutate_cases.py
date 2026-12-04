@@ -20,7 +20,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from op_cases import FMT, run  # noqa: E402
+from op_cases import FMT, run, sound  # noqa: E402
 import upstream_cases as up  # noqa: E402
 import variant_cases as vc  # noqa: E402
 from synth_cases import value_of  # noqa: E402
@@ -299,7 +299,7 @@ def work(item):
             continue
         rc, _, error = run([], text2)
         rc2, g, _ = run([vc.UNCHECKED, "--mlir-print-op-generic"], text2)
-        if rc and rc2 == 0 and want in vc.ticks(g, name, d):
+        if rc and rc2 == 0 and sound(text2) and want in vc.ticks(g, name, d):
             added.append(("reject_verify", text2, error))
             missing -= vc.ticks(g, name, d) & missing
         if not missing:

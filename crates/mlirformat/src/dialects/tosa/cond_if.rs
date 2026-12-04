@@ -222,41 +222,5 @@ mod tests {
 
 "#,
         }
-        accept cond_if_variant3_hand_cover_0 {
-            input: r#"func.func @f(%c: tensor<i1>) {
-  "tosa.cond_if"(%c) ({
-    "tosa.yield"() : () -> ()
-  }, {
-    "tosa.yield"() : () -> ()
-  }) : (tensor<i1>) -> ()
-  return
-}
-"#,
-            custom: r#"module {
-  func.func @f(%arg0: tensor<i1>) {
-    tosa.cond_if %arg0 : tensor<i1> -> () {
-      tosa.yield  : 
-    } else {
-      tosa.yield  : 
-    }
-    return
-  }
-}
-
-"#,
-            generic: r#""builtin.module"() ({
-  "func.func"() <{function_type = (tensor<i1>) -> (), sym_name = "f"}> ({
-  ^bb0(%arg0: tensor<i1>):
-    "tosa.cond_if"(%arg0) ({
-      "tosa.yield"() : () -> ()
-    }, {
-      "tosa.yield"() : () -> ()
-    }) : (tensor<i1>) -> ()
-    "func.return"() : () -> ()
-  }) : () -> ()
-}) : () -> ()
-
-"#,
-        }
     }
 }

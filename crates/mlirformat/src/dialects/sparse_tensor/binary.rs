@@ -238,56 +238,5 @@ func.func @sparse_binary(%arg0: f64, %arg1: i64) -> f64 {
 
 "#,
         }
-        accept binary_cover_1 {
-            input: r#""builtin.module"() ({
-  "func.func"() <{function_type = (f64, i64) -> f64, sym_name = "sparse_binary"}> ({
-  ^bb0(%arg0: f64, %arg1: i64):
-    %0 = "arith.constant"() <{value = 0.000000e+00 : f64}> : () -> f64
-    %1 = "sparse_tensor.binary"(%arg0, %arg1) <{left_identity, right_identity = unit}> ({
-    ^bb0(%arg3: f64, %arg4: i64):
-      "sparse_tensor.yield"(%arg3) : (f64) -> ()
-    }, {
-    }, {
-    ^bb0(%arg2: i64):
-      "sparse_tensor.yield"(%0) : (f64) -> ()
-    }) : (f64, i64) -> f64
-    "func.return"(%1) : (f64) -> ()
-  }) : () -> ()
-}) : () -> ()
-
-"#,
-            custom: r#"module {
-  func.func @sparse_binary(%arg0: f64, %arg1: i64) -> f64 {
-    %cst = arith.constant 0.000000e+00 : f64
-    %0 = sparse_tensor.binary %arg0, %arg1 : f64, i64 to f64
-     overlap = {
-    ^bb0(%arg2: f64, %arg3: i64):
-      sparse_tensor.yield %arg2 : f64
-    }
-     left = identity
-     right = identity
-    return %0 : f64
-  }
-}
-
-"#,
-            generic: r#""builtin.module"() ({
-  "func.func"() <{function_type = (f64, i64) -> f64, sym_name = "sparse_binary"}> ({
-  ^bb0(%arg0: f64, %arg1: i64):
-    %0 = "arith.constant"() <{value = 0.000000e+00 : f64}> : () -> f64
-    %1 = "sparse_tensor.binary"(%arg0, %arg1) <{left_identity, right_identity}> ({
-    ^bb0(%arg3: f64, %arg4: i64):
-      "sparse_tensor.yield"(%arg3) : (f64) -> ()
-    }, {
-    }, {
-    ^bb0(%arg2: i64):
-      "sparse_tensor.yield"(%0) : (f64) -> ()
-    }) : (f64, i64) -> f64
-    "func.return"(%1) : (f64) -> ()
-  }) : () -> ()
-}) : () -> ()
-
-"#,
-        }
     }
 }

@@ -338,61 +338,6 @@ module {
 
 "#,
         }
-        accept affine_dialect_cover_1 {
-            input: r#"// Test dimension constraints for linearize_index and delinearize_index
-
-func.func @valid_dim_linearize_delinearize(%m : index, %n : index, %A : memref<?xf32>, %B: memref<?x32x?xf32>) {
-    affine.for %0 = 0 to %m {
-      affine.for %1 = 0 to %n {
-        %load_idx = affine.linearize_index disjoint [%0, %1] by (%m, %n) : index
-        %store_idx0, %store_idx1 = affine.delinearize_index %n into (32) : index, index
-        %v = affine.load %A[%load_idx] : memref<?xf32>
-        affine.store %v, %B[%0, %store_idx1, %store_idx0] : memref<?x32x?xf32>
-      }
-    }
-  return
-}
-"#,
-            custom: r#"module {
-  func.func @valid_dim_linearize_delinearize(%arg0: index, %arg1: index, %arg2: memref<?xf32>, %arg3: memref<?x32x?xf32>) {
-    affine.for %arg4 = 0 to %arg0 {
-      affine.for %arg5 = 0 to %arg1 {
-        %0 = affine.linearize_index disjoint [%arg4, %arg5] by (%arg0, %arg1) : index
-        %1:2 = affine.delinearize_index %arg1 into (32) : index, index
-        %2 = affine.load %arg2[%0] : memref<?xf32>
-        affine.store %2, %arg3[%arg4, %1#1, %1#0] : memref<?x32x?xf32>
-      }
-    }
-    return
-  }
-}
-
-"#,
-            generic: r#"#map = affine_map<(d0) -> (d0)>
-#map1 = affine_map<(d0, d1, d2) -> (d0, d1, d2)>
-#map2 = affine_map<() -> (0)>
-#map3 = affine_map<()[s0] -> (s0)>
-"builtin.module"() ({
-  "func.func"() <{function_type = (index, index, memref<?xf32>, memref<?x32x?xf32>) -> (), sym_name = "valid_dim_linearize_delinearize"}> ({
-  ^bb0(%arg0: index, %arg1: index, %arg2: memref<?xf32>, %arg3: memref<?x32x?xf32>):
-    "affine.for"(%arg0) <{lowerBoundMap = #map2, operandSegmentSizes = array<i32: 0, 1, 0>, step = 1 : index, upperBoundMap = #map3}> ({
-    ^bb0(%arg4: index):
-      "affine.for"(%arg1) <{lowerBoundMap = #map2, operandSegmentSizes = array<i32: 0, 1, 0>, step = 1 : index, upperBoundMap = #map3}> ({
-      ^bb0(%arg5: index):
-        %0 = "affine.linearize_index"(%arg4, %arg5, %arg0, %arg1) <{disjoint, operandSegmentSizes = array<i32: 2, 2>, static_basis = array<i64: -9223372036854775808, -9223372036854775808>}> : (index, index, index, index) -> index
-        %1:2 = "affine.delinearize_index"(%arg1) <{static_basis = array<i64: 32>}> : (index) -> (index, index)
-        %2 = "affine.load"(%arg2, %0) <{map = #map}> : (memref<?xf32>, index) -> f32
-        "affine.store"(%2, %arg3, %arg4, %1#1, %1#0) <{map = #map1}> : (f32, memref<?x32x?xf32>, index, index, index) -> ()
-        "affine.yield"() : () -> ()
-      }) : (index) -> ()
-      "affine.yield"() : () -> ()
-    }) : (index) -> ()
-    "func.return"() : () -> ()
-  }) : () -> ()
-}) : () -> ()
-
-"#,
-        }
         accept affine_dialect_cover_2 {
             input: r#"func.func @affine_prefetch_invariant() {
   %0 = memref.alloc() : memref<10x10xf32>

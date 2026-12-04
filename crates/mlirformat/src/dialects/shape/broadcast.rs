@@ -139,33 +139,5 @@ mod tests {
 
 "#,
         }
-        accept broadcast_cover_1 {
-            input: r#""builtin.module"() ({
-  "func.func"() <{function_type = (!shape.shape, !shape.shape) -> (), sym_name = "broadcast"}> ({
-  ^bb0(%arg0: !shape.shape, %arg1: !shape.shape):
-    %0 = "shape.broadcast"() : () -> !shape.shape
-    "func.return"() : () -> ()
-  }) : () -> ()
-}) : () -> ()
-
-"#,
-            custom: r#"module {
-  func.func @broadcast(%arg0: !shape.shape, %arg1: !shape.shape) {
-    %0 = shape.broadcast  :  -> !shape.shape
-    return
-  }
-}
-
-"#,
-            generic: r#""builtin.module"() ({
-  "func.func"() <{function_type = (!shape.shape, !shape.shape) -> (), sym_name = "broadcast"}> ({
-  ^bb0(%arg0: !shape.shape, %arg1: !shape.shape):
-    %0 = "shape.broadcast"() : () -> !shape.shape
-    "func.return"() : () -> ()
-  }) : () -> ()
-}) : () -> ()
-
-"#,
-        }
     }
 }

@@ -16,7 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from op_cases import FMT, run, tests_block  # noqa: E402
+from op_cases import FMT, run, sound, tests_block  # noqa: E402
 
 UPSTREAM = Path(os.environ.get("MLIR_TEST", str(Path.home() / "llvm-project/mlir/test")))
 # files someone has changed and not committed: not written into
@@ -98,7 +98,7 @@ def takes(text, name):
     if rc:
         return None
     rc, generic, _ = run(["--mlir-print-op-generic"], text)
-    return (custom, generic) if rc == 0 and f'"{name}"' in generic else None
+    return (custom, generic) if rc == 0 and f'"{name}"' in generic and sound(text, custom) else None
 
 
 def shrink(text, name):

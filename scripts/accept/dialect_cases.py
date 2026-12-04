@@ -23,7 +23,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from op_cases import FMT, run, tests_block  # noqa: E402
+from op_cases import FMT, run, sound, tests_block  # noqa: E402
 import upstream_cases as up  # noqa: E402
 import variant_cases as vc  # noqa: E402
 
@@ -108,7 +108,7 @@ def work(item):
             continue
         tried += 1
         rc, custom, _ = run([], c)
-        if rc:
+        if rc or not sound(c, custom):
             continue
         rc, generic, _ = run(["--mlir-print-op-generic"], c)
         if rc:
@@ -130,7 +130,7 @@ def work(item):
         c = m[2]
         rc, custom, _ = run([], c)
         rc2, generic, _ = run(["--mlir-print-op-generic"], c) if rc == 0 else (1, "", "")
-        if rc == 0 and rc2 == 0 and f'"{o}"' in generic:
+        if rc == 0 and rc2 == 0 and f'"{o}"' in generic and sound(c, custom):
             added.append((c, custom, generic))
             missing = missing - shown(generic, missing)
     out = merged(added, limit)
@@ -175,7 +175,7 @@ def rich_case(d):
                 continue
             rc, custom, _ = run([], c)
             rc2, generic, _ = run(["--mlir-print-op-generic"], c) if rc == 0 else (1, "", "")
-            if rc == 0 and rc2 == 0 and rich(generic):
+            if rc == 0 and rc2 == 0 and rich(generic) and sound(c, custom):
                 return c, custom, generic
     return None
 
@@ -196,7 +196,7 @@ def hand_rich(d):
         return None
     rc, custom, _ = run([], c)
     rc2, generic, _ = run(["--mlir-print-op-generic"], c) if rc == 0 else (1, "", "")
-    return (c, custom, generic) if rc == 0 and rc2 == 0 and rich(generic) else None
+    return (c, custom, generic) if rc == 0 and rc2 == 0 and rich(generic) and sound(c, custom) else None
 
 
 def op_file(d, o):

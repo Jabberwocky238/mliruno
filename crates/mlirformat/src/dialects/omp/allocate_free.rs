@@ -107,36 +107,5 @@ mod tests {
 
 "#,
         }
-        accept allocate_free_cover_0 {
-            input: r#""builtin.module"() ({
-  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr)>, linkage = #llvm.linkage<external>, sym_name = "test_allocate_default", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
-  ^bb0(%arg0: !llvm.ptr):
-    "omp.allocate_dir"(%arg0) <{operandSegmentSizes = array<i32: 1, 0>}> : (!llvm.ptr) -> ()
-    "omp.allocate_free"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> ()
-    "llvm.return"() : () -> ()
-  }) : () -> ()
-}) : () -> ()
-
-"#,
-            custom: r#"module {
-  llvm.func @test_allocate_default(%arg0: !llvm.ptr) {
-    omp.allocate_dir(%arg0 : !llvm.ptr)
-    omp.allocate_free( : )
-    llvm.return
-  }
-}
-
-"#,
-            generic: r#""builtin.module"() ({
-  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr)>, linkage = #llvm.linkage<external>, sym_name = "test_allocate_default", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
-  ^bb0(%arg0: !llvm.ptr):
-    "omp.allocate_dir"(%arg0) <{operandSegmentSizes = array<i32: 1, 0>}> : (!llvm.ptr) -> ()
-    "omp.allocate_free"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> ()
-    "llvm.return"() : () -> ()
-  }) : () -> ()
-}) : () -> ()
-
-"#,
-        }
     }
 }

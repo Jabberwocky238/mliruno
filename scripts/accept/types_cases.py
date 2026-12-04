@@ -17,7 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from op_cases import FMT, run, tests_block  # noqa: E402
+from op_cases import FMT, run, sound, tests_block  # noqa: E402
 import upstream_cases as up  # noqa: E402
 import variant_cases as vc  # noqa: E402
 
@@ -107,7 +107,7 @@ def work(item):
             continue
         tried += 1
         rc, custom, _ = run([], q)
-        if rc:
+        if rc or not sound(q, custom):
             continue
         rc, generic, _ = run(["--mlir-print-op-generic"], q)
         if rc:
@@ -127,7 +127,7 @@ def work(item):
                     q = re.sub(r"(?<![\w.%@^])" + re.escape(sib) + r"(?![\w.])", w, hit, count=1)
                     rc, custom, _ = run([], q)
                     rc2, generic, _ = run(["--mlir-print-op-generic"], q) if rc == 0 else (1, "", "")
-                    if rc == 0 and rc2 == 0:
+                    if rc == 0 and rc2 == 0 and sound(q, custom):
                         added.append((q, custom, generic))
                         missing = missing - words_of(q)
                         break
@@ -137,10 +137,10 @@ def work(item):
         rc, custom, error = run([], q)
         if rc == 0:
             rc2, generic, _ = run(["--mlir-print-op-generic"], q)
-            if rc2 == 0:
+            if rc2 == 0 and sound(q, custom):
                 added.append((q, custom, generic))
                 missing = missing - words_of(q)
-        elif run([vc.UNCHECKED], q)[0] == 0:
+        elif sound(q) and run([vc.UNCHECKED], q)[0] == 0:
             added.append(("reject_verify", q, error))
             missing = missing - words_of(q)
     return d, added, missing

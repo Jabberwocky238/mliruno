@@ -97,33 +97,5 @@ mod tests {
 
 "#,
         }
-        accept shape_eq_cover_0 {
-            input: r#""builtin.module"() ({
-  "func.func"() <{function_type = (tensor<?xindex>, tensor<?xindex>) -> i1, sym_name = "shape_eq"}> ({
-  ^bb0(%arg0: tensor<?xindex>, %arg1: tensor<?xindex>):
-    %0 = "shape.shape_eq"() : () -> i1
-    "func.return"(%0) : (i1) -> ()
-  }) : () -> ()
-}) : () -> ()
-
-"#,
-            custom: r#"module {
-  func.func @shape_eq(%arg0: tensor<?xindex>, %arg1: tensor<?xindex>) -> i1 {
-    %0 = shape.shape_eq  : 
-    return %0 : i1
-  }
-}
-
-"#,
-            generic: r#""builtin.module"() ({
-  "func.func"() <{function_type = (tensor<?xindex>, tensor<?xindex>) -> i1, sym_name = "shape_eq"}> ({
-  ^bb0(%arg0: tensor<?xindex>, %arg1: tensor<?xindex>):
-    %0 = "shape.shape_eq"() : () -> i1
-    "func.return"(%0) : (i1) -> ()
-  }) : () -> ()
-}) : () -> ()
-
-"#,
-        }
     }
 }

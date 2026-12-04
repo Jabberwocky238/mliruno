@@ -597,40 +597,6 @@ llvm.func @_QPomp_task_priority() {
 
 "#,
         }
-        accept task_cover_9 {
-            input: r#""builtin.module"() ({
-  "func.func"() <{function_type = (!llvm.ptr) -> (), sym_name = "task_depend"}> ({
-  ^bb0(%arg0: !llvm.ptr):
-    "omp.task"(%arg0, %arg0) <{depend_iterated_kinds = [], depend_kinds = [#omp<clause_task_depend(taskdependin)>], operandSegmentSizes = array<i32: 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0>}> ({
-      "omp.terminator"() : () -> ()
-    }) : (!llvm.ptr, !llvm.ptr) -> ()
-    "func.return"() : () -> ()
-  }) : () -> ()
-}) : () -> ()
-
-"#,
-            custom: r#"module {
-  func.func @task_depend(%arg0: !llvm.ptr) {
-    omp.task allocate() depend(taskdependin -> %arg0 : !llvm.ptr) {
-      omp.terminator
-    }
-    return
-  }
-}
-
-"#,
-            generic: r#""builtin.module"() ({
-  "func.func"() <{function_type = (!llvm.ptr) -> (), sym_name = "task_depend"}> ({
-  ^bb0(%arg0: !llvm.ptr):
-    "omp.task"(%arg0, %arg0) <{depend_iterated_kinds = [], depend_kinds = [#omp<clause_task_depend(taskdependin)>], operandSegmentSizes = array<i32: 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0>}> ({
-      "omp.terminator"() : () -> ()
-    }) : (!llvm.ptr, !llvm.ptr) -> ()
-    "func.return"() : () -> ()
-  }) : () -> ()
-}) : () -> ()
-
-"#,
-        }
         accept task_cover_10 {
             input: r#""builtin.module"() ({
   "func.func"() <{function_type = (!llvm.ptr) -> (), sym_name = "task_depend"}> ({
