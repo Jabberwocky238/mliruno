@@ -41,7 +41,7 @@ impl<'a> Parse<'a> for AddressOfOp<'a> {
         let attrs = p.opt_dict()?;
         let crate::Type::Extended(e) = &reference_ty else { return p.err("expected an `!emitc.lvalue`") };
         let (true, Some(inner)) = (e.name == "emitc.lvalue", e.inner()) else { return p.err("expected an `!emitc.lvalue`") };
-        let result = match Parser::read(&alloc::format!("!emitc.ptr<{inner}>"), |q| q.ty()) {
+        let result = match crate::parse::Parser::<'_, '_, crate::parse::NoOps>::read(&alloc::format!("!emitc.ptr<{inner}>"), |q| q.ty()) {
             Ok(t) => t.owned(),
             Err(e) => return p.err(alloc::format!("{e:?}")),
         };

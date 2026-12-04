@@ -270,7 +270,7 @@ pub(super) fn llvm_vec_of(body: &str, n: i64) -> Option<Type<'static>> {
     };
     let (_, elem) = rest.split_once('x')?;
     let text = alloc::format!("!llvm.vec<{}{n} x {}>", if scalable { "? x " } else { "" }, elem.trim());
-    Parser::read(&text, |q| q.ty()).ok().map(|t| t.owned())
+    crate::parse::Parser::<'_, '_, crate::parse::NoOps>::read(&text, |q| q.ty()).ok().map(|t| t.owned())
 }
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
@@ -309,7 +309,7 @@ pub(super) fn parse_dbg<'a, const K: usize, O: crate::Registry<'a>>(p: &mut Pars
     let var = p.attr()?;
     let expr = if p.at(b'=') { Attribute::dialect_with("llvm.di_expression", "") } else { p.attr()? };
     let expr = match expr {
-        Attribute::Extended { ext, .. } if ext.name == "llvm.di_expression" && ext.body.as_deref().is_none_or(str::is_empty) => Parser::read("#llvm.di_expression<>", |q| q.attr()).map(|a| a.owned())?,
+        Attribute::Extended { ext, .. } if ext.name == "llvm.di_expression" && ext.body.as_deref().is_none_or(str::is_empty) => crate::parse::Parser::<'_, '_, crate::parse::NoOps>::read("#llvm.di_expression<>", |q| q.attr()).map(|a| a.owned())?,
         e => e,
     };
     p.expect("=")?;

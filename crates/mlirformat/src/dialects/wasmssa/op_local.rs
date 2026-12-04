@@ -57,7 +57,7 @@ impl<'a> Parse<'a> for LocalOp<'a> {
         p.expect_lit("type")?;
         let t = p.ty()?;
         let attrs = p.opt_dict()?;
-        let result = match Parser::read(&format!("!wasmssa<local ref to {t}>"), |q| q.ty()) {
+        let result = match crate::parse::Parser::<'_, '_, crate::parse::NoOps>::read(&format!("!wasmssa<local ref to {t}>"), |q| q.ty()) {
             Ok(r) => r.owned(),
             Err(e) => return p.err(format!("{e:?}")),
         };

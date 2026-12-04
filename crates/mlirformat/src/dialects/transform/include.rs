@@ -64,7 +64,7 @@ impl<'a> crate::VerifyOp<'a> for IncludeOp<'a> {
             let Some(seq) = v.nearest_symbol(t[0].trim_matches('"')).filter(|s| v.ssa().name(*s) == "transform.named_sequence") else {
                 return Err("does not reference a named transform sequence".into());
             };
-            if let Some(Attribute::Type(crate::Type::Function(ft))) = crate::op::prop(seq, "function_type")
+            if let Some(Attribute::Type(crate::Type::Function(ft))) = v.ssa().op(seq).prop("function_type")
                 && ft.inputs.len() != v.ssa().operands(op).len()
             {
                 return Err("incorrect number of operands for callee".into());

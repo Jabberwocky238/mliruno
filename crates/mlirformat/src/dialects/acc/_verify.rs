@@ -42,11 +42,11 @@ impl Acc {
             "acc.enter_data" => "at least one operand must be present in dataOperands on the enter data operation",
             "acc.exit_data" => "at least one operand must be present in dataOperands on the exit data operation",
             "acc.declare" | "acc.declare_enter" => "at least one operand must appear on the declare operation",
-            "acc.declare_exit" if crate::op::operand_group(v, op, "token") == Some(0) => "at least one operand must appear on the declare operation",
+            "acc.declare_exit" if v.ssa().spec(op).operands.iter().position(|g| g.name == "token").map(|k| v.ssa().operand_group(op, k).len()) == Some(0) => "at least one operand must appear on the declare operation",
             "acc.update" => "at least one value must be present in dataOperands",
             _ => return Ok(()),
         };
-        match crate::op::operand_group(v, op, "data_clause_operands") {
+        match v.ssa().spec(op).operands.iter().position(|g| g.name == "data_clause_operands").map(|k| v.ssa().operand_group(op, k).len()) {
             Some(0) => Err(why.into()),
             _ => Ok(()),
         }

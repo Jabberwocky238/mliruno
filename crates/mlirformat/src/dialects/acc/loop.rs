@@ -222,9 +222,9 @@ impl<'a> crate::VerifyOp<'a> for LoopOp<'a> {
         cx.check(|v, op| {
             if let (Some(ir), Some(r)) = (Some(v.ssa()), v.ssa().regions(op).first())
                 && let Some(b) = ir.blocks(*r).first()
-                && let Some(y) = ir.node(*b).ops.last()
-                && y.name == "acc.yield"
-                && y.operands.len() != v.ssa().results(op).len()
+                && let Some(y) = ir.last_op(*b)
+                && ir.name(y) == "acc.yield"
+                && ir.operands(y).len() != v.ssa().results(op).len()
             {
                 return Err(alloc::format!(
                     "along control flow edge from Operation acc.yield to Operation acc.loop: region branch point has {} operands, but region successor needs {} inputs",

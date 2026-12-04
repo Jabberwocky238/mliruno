@@ -70,7 +70,7 @@ pub(super) fn desc(name: &str) -> Option<Desc> {
 #[cfg(any())] // phase 4 2c: gated
 /// An attribute as MLIR's text has it
 pub(super) fn attr_of<'a>(text: &str) -> Attribute<'a> {
-    Parser::read(text, |q| q.attr()).map(|a| a.owned()).unwrap_or(Attribute::Unit)
+    crate::parse::Parser::<'_, '_, crate::parse::NoOps>::read(text, |q| q.attr()).map(|a| a.owned()).unwrap_or(Attribute::Unit)
 }
 
 #[cfg(any())] // phase 4 2c: gated
@@ -576,7 +576,7 @@ pub(super) fn parse_map_info<'a, O: Op<'static>>(p: &mut Parser<'a, '_, O>) -> R
             p.expect("(")?;
             let vs = hand::values(p)?;
             p.expect(")")?;
-            let bt = Parser::read("!omp.map_bounds_ty", |q| q.ty()).map(|t| t.owned())?;
+            let bt = crate::parse::Parser::<'_, '_, crate::parse::NoOps>::read("!omp.map_bounds_ty", |q| q.ty()).map(|t| t.owned())?;
             for v in vs {
                 r.push("bounds", v, bt.clone());
             }

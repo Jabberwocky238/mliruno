@@ -71,7 +71,7 @@ pub struct CastAndCallOp<'a> {
 impl<'a> crate::VerifyOp<'a> for CastAndCallOp<'a> {
     fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
-            let handle = crate::op::operand_group(v, op, "function").unwrap_or(0) > 0;
+            let handle = v.ssa().spec(op).operands.iter().position(|g| g.name == "function").map(|k| v.ssa().operand_group(op, k).len()).unwrap_or(0) > 0;
             let name = crate::Op::prop(self, "function_name").as_ref().is_some();
             if !handle && !name {
                 return Err("expected a function handle or name to call".into());

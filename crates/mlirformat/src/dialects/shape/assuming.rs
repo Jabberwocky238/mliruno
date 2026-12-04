@@ -75,9 +75,9 @@ impl<'a> crate::VerifyOp<'a> for AssumingOp<'a> {
             // the region's `shape.assuming_yield` gives the op's results
             let (Some(ir), Some(r)) = (Some(v.ssa()), v.ssa().regions(op).first()) else { return Ok(()) };
             if let Some(b) = ir.blocks(*r).first()
-                && let Some(y) = ir.node(*b).ops.last()
-                && y.name == "shape.assuming_yield"
-                && y.operands.len() != v.ssa().results(op).len()
+                && let Some(y) = ir.last_op(*b)
+                && ir.name(y) == "shape.assuming_yield"
+                && ir.operands(y).len() != v.ssa().results(op).len()
             {
                 return Err(format!(
                     "along control flow edge from Operation shape.assuming_yield to Operation shape.assuming: region branch point has {} operands, but region successor needs {} inputs",

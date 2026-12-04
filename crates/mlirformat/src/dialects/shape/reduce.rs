@@ -97,7 +97,7 @@ impl<'a> crate::VerifyOp<'a> for ReduceOp<'a> {
             let (Some(ir), Some(r)) = (Some(v.ssa()), v.ssa().regions(op).first()) else { return Ok(()) };
             let n = v.ssa().operands(op).len() + 1;
             if let Some(b) = ir.blocks(*r).first()
-                && ir.node(*b).args.len() != n
+                && ir.args(*b).len() != n
             {
                 return Err(format!("ReduceOp body is expected to have {n} arguments"));
             }

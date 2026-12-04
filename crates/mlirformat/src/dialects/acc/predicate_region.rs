@@ -64,11 +64,11 @@ impl<'a> crate::VerifyOp<'a> for PredicateRegionOp<'a> {
             if let (Some(ir), Some(r)) = (Some(v.ssa()), v.ssa().regions(op).first()) {
                 match ir.blocks(*r).first() {
                     None => return Err("region needs to have at least one block".into()),
-                    Some(b) if !ir.node(*b).args.is_empty() => return Err("region cannot have any arguments".into()),
+                    Some(b) if !ir.args(*b).is_empty() => return Err("region cannot have any arguments".into()),
                     _ => {}
                 }
             }
-            if !v.parents().iter().any(|p| p.name == "acc.compute_region") {
+            if !v.parents().iter().any(|p| v.ssa().name(*p) == "acc.compute_region") {
                 return Err("must be nested within an acc.compute_region operation".into());
             }
             Ok(())

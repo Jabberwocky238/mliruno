@@ -30,11 +30,12 @@ impl<'a> crate::VerifyOp<'a> for YieldOp<'a> {
     fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
             let __inputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().operands(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
-            let Some(parent) = v.parents().last() else { return Ok(()) };
-            if parent.results.len() != v.ssa().operands(op).len() {
+            let Some(parent) = v.parents().first().copied() else { return Ok(()) };
+            let ssa = v.ssa();
+            if ssa.results(parent).len() != ssa.operands(op).len() {
                 return Err("number of operands does not match number of results of its parent".into());
             }
-            if parent.ty.results.len() == __inputs.len() && parent.ty.results.iter().zip(&__inputs).any(|(a, b)| a != b) {
+            if ssa.results(parent).len() == __inputs.len() && ssa.results(parent).iter().map(|r| ssa.value_type(*r)).zip(&__inputs).any(|(a, b)| a != b) {
                 return Err("types mismatch between yield op and its parent".into());
             }
             Ok(())

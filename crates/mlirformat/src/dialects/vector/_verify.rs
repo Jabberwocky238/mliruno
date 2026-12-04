@@ -13,9 +13,9 @@ impl Vector {
         if op.name == "vector.mask"
             && let (Some(ir), Some(r)) = (v.ir(), op.regions.first())
             && let Some(b) = ir.blocks(*r).first()
-            && let Some(y) = ir.node(*b).ops.last()
-            && y.name == "vector.yield"
-            && y.operands.len() != op.results.len()
+            && let Some(y) = ir.last_op(*b)
+            && ir.name(y) == "vector.yield"
+            && ir.operands(y).len() != op.results.len()
         {
             return Err("expects number of results to match mask region yielded values".into());
         }

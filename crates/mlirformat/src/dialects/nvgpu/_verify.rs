@@ -10,7 +10,7 @@ impl Nvgpu {
     #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub(super) fn why(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         if matches!(&*op.name, "nvgpu.tma.async.load" | "nvgpu.tma.async.store")
-            && let Some(n) = crate::op::operand_group(v, op, "coordinates")
+            && let Some(n) = v.ssa().spec(op).operands.iter().position(|g| g.name == "coordinates").map(|k| v.ssa().operand_group(op, k).len())
         {
             // the rank of the descriptor's `tensor = memref<..>`
             let rank = op.ty.inputs.iter().find_map(|t| {

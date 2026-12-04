@@ -155,7 +155,7 @@ impl<'a> Parse<'a> for IterateOp<'a> {
 impl<'a> crate::VerifyOp<'a> for IterateOp<'a> {
     fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
-            if crate::op::operand_group(v, op, "init_args").is_some_and(|n| n != v.ssa().results(op).len()) {
+            if v.ssa().spec(op).operands.iter().position(|g| g.name == "init_args").map(|k| v.ssa().operand_group(op, k).len()).is_some_and(|n| n != v.ssa().results(op).len()) {
                 return {
                     Err("mismatch in number of loop-carried values and defined values".into())
                 };

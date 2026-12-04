@@ -64,7 +64,7 @@ impl Omp {
             && let Some(r) = op.regions.first()
         {
             let want: usize = clauses.iter().map(|c| size(c)).sum();
-            let have = ir.blocks(*r).first().map_or(0, |b| ir.node(*b).args.len());
+            let have = ir.blocks(*r).first().map_or(0, |b| ir.args(*b).len());
             if have < want {
                 return Err(format!("expected at least {want} entry block argument(s)"));
             }

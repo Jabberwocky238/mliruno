@@ -15,7 +15,7 @@ pub(super) const LOCAL: &str = "<local ref to ";
 pub(super) fn local_of<'a>(t: &Type<'a>) -> Option<Type<'a>> {
     let Type::Extended(e) = t else { return None };
     let inner = e.body.as_deref()?.strip_prefix(LOCAL)?.strip_suffix('>')?;
-    (e.name == "wasmssa").then(|| Parser::read(inner, |p| p.ty()).ok().map(|t| t.owned())).flatten()
+    (e.name == "wasmssa").then(|| crate::parse::Parser::<'_, '_, crate::parse::NoOps>::read(inner, |p| p.ty()).ok().map(|t| t.owned())).flatten()
 }
 
 pub(super) fn local<'a>(t: &Type<'a>) -> Type<'a> {

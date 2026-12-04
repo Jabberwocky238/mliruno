@@ -227,7 +227,7 @@ mod by_hand {
                     Attribute::Extended { ext, .. } if ext.body.is_none() => p.alias(&ext.name).map(String::from),
                     _ => None,
                 };
-                match text.and_then(|t| Parser::read(&t, |q| q.attr()).ok().map(|a| a.owned())) {
+                match text.and_then(|t| crate::parse::Parser::<'_, '_, crate::parse::NoOps>::read(&t, |q| q.attr()).ok().map(|a| a.owned())) {
                     Some(Attribute::Dict(d)) => d,
                     _ => return p.err("expected an attribute dictionary"),
                 }
@@ -238,7 +238,7 @@ mod by_hand {
             if a.name == "iterator_types"
                 && let Some(Attribute::Extended { ext, .. }) = &a.value
                 && ext.body.is_none()
-                && let Some(Attribute::Array(xs)) = p.alias(&ext.name).and_then(|t| Parser::read(t, |q| q.attr()).ok().map(|a| a.owned()))
+                && let Some(Attribute::Array(xs)) = p.alias(&ext.name).and_then(|t| crate::parse::Parser::<'_, '_, crate::parse::NoOps>::read(t, |q| q.attr()).ok().map(|a| a.owned()))
             {
                 a.value = Some(Attribute::Array(xs));
             }

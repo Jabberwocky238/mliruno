@@ -50,7 +50,7 @@ impl<'a> Parse<'a> for ConcatOp<'a> {
         p.expect(",")?;
         let rhs_ty = p.ty()?;
         let (Some(m), Some(n)) = (bv_width(&lhs_ty), bv_width(&rhs_ty)) else { return p.err("expected two `!smt.bv` types") };
-        let result = match Parser::read(&alloc::format!("!smt.bv<{}>", m + n), |q| q.ty()) {
+        let result = match crate::parse::Parser::<'_, '_, crate::parse::NoOps>::read(&alloc::format!("!smt.bv<{}>", m + n), |q| q.ty()) {
             Ok(t) => t.owned(),
             Err(e) => return p.err(alloc::format!("{e:?}")),
         };

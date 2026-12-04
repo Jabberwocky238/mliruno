@@ -370,7 +370,7 @@ pub(super) fn parse_extended<'a, const K: usize, O: crate::Registry<'a>>(p: &mut
     p.expect(":")?;
     let result = p.ty()?;
     let Some(member) = first_member(&result) else { return p.err("expected spirv.struct type with two members") };
-    let member = match Parser::read(&member, |q| q.ty()) {
+    let member = match crate::parse::Parser::<'_, '_, crate::parse::NoOps>::read(&member, |q| q.ty()) {
         Ok(t) => t.owned(),
         Err(e) => return p.err(alloc::format!("{e:?}")),
     };
