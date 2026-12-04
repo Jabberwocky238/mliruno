@@ -35,7 +35,7 @@ pub struct QuantizedBatchMatmul<'a> {
 impl Print for QuantizedBatchMatmul<'_> {
     #[inline]
     fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
-        p.op_name(Self::spec().name)?;
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
         Named::print(p, &[], &self.attrs, (&self.inputs, &self.inputs_ty),
                 (&self.outputs, &self.outputs_ty), &self.result_tensors,
                 &[])?;
@@ -50,12 +50,11 @@ impl<'a> crate::Print<'a> for QuantizedBatchMatmul<'a> {
     }
 }
 
-#[cfg(any())] // phase 4 2c: gated
 impl<'a> Parse<'a> for QuantizedBatchMatmul<'a> {
     fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
         let mut n = Named::parse(p)?;
-        n.memoize(Self::spec().name);
+        n.memoize(<Self as mlircontext::Op>::SPEC.name);
         let all = n.attrs.clone();
         let Some(region) =
             n.region(p, &all, &[],
@@ -209,9 +208,3 @@ mod cases {
     }
 }
 
-// phase 4 2c: gated placeholder
-impl<'a> crate::Parse<'a> for QuantizedBatchMatmul<'a> {
-    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
-        p.err("`QuantizedBatchMatmul`: its custom form is not read yet (phase 4 2c)")
-    }
-}
