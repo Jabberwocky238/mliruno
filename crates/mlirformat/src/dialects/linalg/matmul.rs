@@ -18,15 +18,12 @@ pub struct Matmul<'a> {
 
 impl Print for Matmul<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
-        let Some(maps) =
-            &self.indexing_maps else { return self.print_generic(p) };
-        let shown =
-            Maps::Keyword == Maps::Always ||
-                !Contraction::is_default(p, maps,
+        // no `indexing_maps`: the defaults, as MLIR's `getDefaultIndexingMaps` gives them
+        let shown = self.indexing_maps.as_ref().filter(|maps| !Contraction::is_default(p, maps,
                         &["(d0, d1, d2) -> (d0, d2)", "(d0, d1, d2) -> (d2, d1)",
-                                    "(d0, d1, d2) -> (d0, d1)"]);
+                                    "(d0, d1, d2) -> (d0, d1)"]));
         p.op_name(Self::spec().name)?;
-        if shown { write!(p, " indexing_maps = {maps}")?; }
+        if let Some(maps) = shown { write!(p, " indexing_maps = {maps}")?; }
         Named::print(p, &[("cast", self.cast.as_ref())], &self.attrs,
                 (&self.inputs, &self.inputs_ty),
                 (&self.outputs, &self.outputs_ty), &self.result_tensors,

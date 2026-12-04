@@ -11,7 +11,7 @@ use super::*;
 /// #### Return modes
 ///
 /// This operation consumes the `target` handle.
-#[mlir::op("transform.structured.replace", format = "$target attr-dict-with-keyword $bodyRegion `:` custom<SemiFunctionType>(type($target), type($replacement), \"false\")", results(replacement))]
+#[mlir::op("transform.structured.replace", format = "$target attr-dict-with-keyword $bodyRegion `:` custom<SemiFunctionType>(type($target), type($replacement), \"false\")", results(replacement), traits(NoTerminator))]
 pub struct ReplaceOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

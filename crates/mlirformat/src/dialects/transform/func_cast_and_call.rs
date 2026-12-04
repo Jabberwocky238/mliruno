@@ -41,7 +41,7 @@ use super::*;
 /// target function, or if it fails to materialize the conversion casts of
 /// either the inputs to the function argument types, or the call results to
 /// the output types.
-#[mlir::op("transform.func.cast_and_call", format = "($function_name^)? ($function^)? ( `(` $inputs^ `)` )? ( `->` $outputs^)? (`after` $insert_after^):(`before`)? $insertion_point ($conversions^)? attr-dict `:` functional-type($insertion_point $inputs $outputs $function, $result)", results(result))]
+#[mlir::op("transform.func.cast_and_call", format = "($function_name^)? ($function^)? ( `(` $inputs^ `)` )? ( `->` $outputs^)? (`after` $insert_after^):(`before`)? $insertion_point ($conversions^)? attr-dict `:` functional-type($insertion_point $inputs $outputs $function, $result)", results(result), traits(NoTerminator))]
 pub struct CastAndCallOp<'a> {
     #[slot(insertion_point_ty)]
     pub insertion_point: ValueId,

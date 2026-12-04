@@ -35,7 +35,7 @@ use super::*;
 /// available. This op is a possible top-level Transform IR op, the argument of
 /// its entry block corresponds to either the root op of the payload IR or the
 /// ops associated with its operand when provided.
-#[mlir::op("transform.with_pdl_patterns", default_dialect = "transform", format = "($root^ `:` type($root))? attr-dict-with-keyword $body")]
+#[mlir::op("transform.with_pdl_patterns", default_dialect = "transform", format = "($root^ `:` type($root))? attr-dict-with-keyword $body", traits(NoTerminator))]
 pub struct WithPDLPatternsOp<'a> {
     #[slot(root_ty)]
     pub root: Vec<ValueId>,

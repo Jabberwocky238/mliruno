@@ -1804,6 +1804,8 @@ impl MlirOpt {
         opt.load(gpu::GpuDialect);
         #[cfg(feature = "dialect.linalg")]
         opt.load(linalg::LinalgDialect);
+        #[cfg(feature = "dialect.linalg")]
+        opt.rules(crate::dialects::linalg::Rules);
         #[cfg(feature = "dialect.llvm")]
         opt.load(llvm::LlvmDialect);
         #[cfg(feature = "dialect.llvm")]

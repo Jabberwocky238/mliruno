@@ -28,6 +28,8 @@ mod _syntax;
 pub use _syntax::*;
 mod _types;
 mod _maps;
+mod _verify;
+pub(crate) use _verify::Linalg as Rules;
 pub use _types::*;
 mod abs;
 pub use abs::*;

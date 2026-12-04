@@ -2,7 +2,7 @@
 use super::*;
 
 /// `transform.irdl.collect_matching`: Finds ops that match the IRDL definition without registering them.
-#[mlir::op("transform.irdl.collect_matching", format = "`in` $root `:` functional-type($root, $matched) attr-dict-with-keyword $body", results(matched))]
+#[mlir::op("transform.irdl.collect_matching", format = "`in` $root `:` functional-type($root, $matched) attr-dict-with-keyword $body", results(matched), traits(NoTerminator))]
 pub struct IRDLCollectMatchingOp<'a> {
     #[slot(root_ty)]
     pub root: ValueId,

@@ -5,7 +5,7 @@ use super::*;
 ///
 /// Forwards the payload association from the operands to the results of the
 /// parent op. Always succeeds.
-#[mlir::op("transform.match.structured.yield", format = "$handles attr-dict (`:` type($handles)^)?")]
+#[mlir::op("transform.match.structured.yield", format = "$handles attr-dict (`:` type($handles)^)?", traits(IsTerminator))]
 pub struct MatchStructuredYieldOp<'a> {
     #[slot(handles_ty)]
     pub handles: Vec<ValueId>,

@@ -2136,6 +2136,20 @@ impl<'x> Verify<'x> for Operation<'x> {
         self.attributes.verify(v)?;
         self.ty.verify(v)?;
         let isolated = v.opt.traits(&self.name).is_some_and(|t| t.set.is_isolated_from_above);
+        // MLIR's `verifyBlock`: unless the op is `NoTerminator`, each block of its regions ends
+        // with an op that may be a terminator (one not known here may)
+        if let (Some(ir), Some(t)) = (v.ir, v.opt.traits(&self.name))
+            && !t.set.no_terminator
+        {
+            for b in self.regions.iter().flat_map(|r| ir.blocks(*r)) {
+                let why = match ir.node(*b).ops.last() {
+                    None => "empty block: expect at least a terminator".to_string(),
+                    Some(last) if v.opt.traits(&last.name).is_some_and(|t| !t.set.is_terminator) => format!("block with no terminator, has `{}`", last.name),
+                    Some(_) => continue,
+                };
+                return Err(Invalid::DialectOp { op: self.name.to_string(), why });
+            }
+        }
         v.regions(self.regions.iter().copied(), isolated, false)?;
         let counts = self.results.len();
         let given: Vec<Cow<'x, Type<'x>>> = self.ty.results.iter().map(Cow::Borrowed).collect();

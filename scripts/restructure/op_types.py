@@ -289,13 +289,17 @@ def top_args(text: str) -> list[tuple[int, int]]:
 
 
 def rewrite(src: str, op: str, groups: list[tuple[str, str]]) -> str:
-    at = src.index(f'#[mlir::op("{op}"')
+    at = re.search(rf'#\[mlir::op\(\s*"{re.escape(op)}"', src).start()
     a, b = attr_span(src, at)
     body = src[a:b]
     kept = [body[s:e] for s, e in top_args(body) if not body[s:e].strip().startswith("types(")]
+    # an attribute written one argument a line keeps that
+    tail = "\n" if body.endswith("\n") else ""
+    if tail:
+        kept = [k.rstrip("\n") for k in kept]
     if groups:
-        kept.append(" types(" + ", ".join(f'"{n}" = {x}' for n, x in groups) + ")")
-    return src[:a] + ",".join(kept) + src[b:]
+        kept.append(("\n    " if tail else " ") + "types(" + ", ".join(f'"{n}" = {x}' for n, x in groups) + ")")
+    return src[:a] + ",".join(kept) + tail + src[b:]
 
 
 def main():
@@ -306,7 +310,7 @@ def main():
     for f in sorted(DIALECTS.glob("*/*.rs")):
         src = f.read_text()
         new = src
-        for op in re.findall(r'#\[mlir::op\("([\w.]+)"', src):
+        for op in re.findall(r'#\[mlir::op\(\s*"([\w.]+)"', src):
             if op not in ops:
                 missing += 1
                 continue
