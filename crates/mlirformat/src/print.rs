@@ -3608,6 +3608,10 @@ fn llvm_body(text: &str, foreign: &[&str]) -> String {
                 i = end;
                 continue;
             }
+            // `ppc_fp128` a FloatType MLIR prints with its prefix inside an LLVM type
+            if &text[i..open] == "ppc_fp128" && !out.ends_with("!llvm.") {
+                out.push_str("!llvm.");
+            }
             out.push_str(&text[i..open]);
             i = open;
             continue;
