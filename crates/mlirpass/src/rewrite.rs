@@ -651,10 +651,19 @@ impl<'a, O: Registry, D: DialectRewrites<'a, O>, Rest: DialectList<'a, O>> Diale
     }
 }
 
-/// What the rewriting passes need of a registry: its dialects (mlirformat's `Registry::Dialects`
-/// once mlirpass is on the mlirformat that has it)
+/// What the rewriting passes need of a registry: its dialects, a type list each of whose
+/// dialects has its [`DialectRewrites`]. A registry of mlirformat (`#[mlir::registry]`,
+/// `#[mlir::dialect]`) has it from its `Registry::Dialects`.
 pub trait Rewrites<'a>: Registry {
     type Dialects: DialectList<'a, Self>;
+}
+
+impl<'a, O> Rewrites<'a> for O
+where
+    O: mlirformat::Registry<'a>,
+    <O as mlirformat::Registry<'a>>::Dialects: DialectList<'a, O>,
+{
+    type Dialects = <O as mlirformat::Registry<'a>>::Dialects;
 }
 
 /// The value of a constant-like op (what it folds to), if it is one (upstream `m_Constant`)

@@ -17,6 +17,7 @@ extern crate alloc;
 extern crate std;
 
 mod analysis;
+mod dialects;
 mod pass;
 mod rewrite;
 mod transforms;

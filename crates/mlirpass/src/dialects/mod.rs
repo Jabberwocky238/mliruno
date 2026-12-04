@@ -1,0 +1,96 @@
+//! mlirpass's side of each dialect of mlirformat, one directory each, under its feature
+//! (`builtin` always: every module's root)
+
+#[cfg(feature = "dialect.acc")]
+mod acc;
+#[cfg(feature = "dialect.affine")]
+mod affine;
+#[cfg(feature = "dialect.amdgpu")]
+mod amdgpu;
+#[cfg(feature = "dialect.arith")]
+mod arith;
+#[cfg(feature = "dialect.arm_neon")]
+mod arm_neon;
+#[cfg(feature = "dialect.arm_sme")]
+mod arm_sme;
+#[cfg(feature = "dialect.arm_sve")]
+mod arm_sve;
+#[cfg(feature = "dialect.async")]
+mod r#async;
+#[cfg(feature = "dialect.bufferization")]
+mod bufferization;
+mod builtin;
+#[cfg(feature = "dialect.cf")]
+mod cf;
+#[cfg(feature = "dialect.complex")]
+mod complex;
+#[cfg(feature = "dialect.emitc")]
+mod emitc;
+#[cfg(feature = "dialect.func")]
+mod func;
+#[cfg(feature = "dialect.gpu")]
+mod gpu;
+#[cfg(feature = "dialect.index")]
+mod index;
+#[cfg(feature = "dialect.irdl")]
+mod irdl;
+#[cfg(feature = "dialect.linalg")]
+mod linalg;
+#[cfg(feature = "dialect.llvm")]
+mod llvm;
+#[cfg(feature = "dialect.math")]
+mod math;
+#[cfg(feature = "dialect.memref")]
+mod memref;
+#[cfg(feature = "dialect.ml_program")]
+mod ml_program;
+#[cfg(feature = "dialect.mpi")]
+mod mpi;
+#[cfg(feature = "dialect.nvgpu")]
+mod nvgpu;
+#[cfg(feature = "dialect.nvvm")]
+mod nvvm;
+#[cfg(feature = "dialect.omp")]
+mod omp;
+#[cfg(feature = "dialect.pdl")]
+mod pdl;
+#[cfg(feature = "dialect.pdl_interp")]
+mod pdl_interp;
+#[cfg(feature = "dialect.ptr")]
+mod ptr;
+#[cfg(feature = "dialect.quant")]
+mod quant;
+#[cfg(feature = "dialect.rocdl")]
+mod rocdl;
+#[cfg(feature = "dialect.scf")]
+mod scf;
+#[cfg(feature = "dialect.shape")]
+mod shape;
+#[cfg(feature = "dialect.shard")]
+mod shard;
+#[cfg(feature = "dialect.smt")]
+mod smt;
+#[cfg(feature = "dialect.sparse_tensor")]
+mod sparse_tensor;
+#[cfg(feature = "dialect.spirv")]
+mod spirv;
+#[cfg(feature = "dialect.tensor")]
+mod tensor;
+#[cfg(feature = "dialect.tosa")]
+mod tosa;
+#[cfg(feature = "dialect.transform")]
+mod transform;
+#[cfg(feature = "dialect.ub")]
+mod ub;
+#[cfg(feature = "dialect.vcix")]
+mod vcix;
+#[cfg(feature = "dialect.vector")]
+mod vector;
+#[cfg(feature = "dialect.wasmssa")]
+mod wasmssa;
+#[cfg(feature = "dialect.x86")]
+mod x86;
+#[cfg(feature = "dialect.xegpu")]
+mod xegpu;
+#[cfg(feature = "dialect.xevm")]
+mod xevm;
