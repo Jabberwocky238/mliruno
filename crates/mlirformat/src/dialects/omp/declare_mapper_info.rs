@@ -259,5 +259,92 @@ func.func @omp_dist_schedule(%arg0: i32) {
 
 "#,
         }
+        accept declare_mapper_info_cover_0 {
+            input: r#""builtin.module"() ({
+  "omp.declare_mapper"() <{sym_name = "my_mapper", type = !llvm.struct<"_QFdeclare_mapperTmy_type", (i32)>}> ({
+  ^bb0(%arg2: !llvm.ptr):
+    %4 = "llvm.mlir.constant"() <{value = 0 : i32}> : () -> i32
+    %5 = "llvm.getelementptr"(%arg2) <{elem_type = !llvm.struct<"_QFdeclare_mapperTmy_type", (i32)>, noWrapFlags = 0 : i32, rawConstantIndices = array<i32: 0, 0>}> : (!llvm.ptr) -> !llvm.ptr
+    %6 = "omp.map.info"(%5) <{map_capture_type = #omp<variable_capture_kind(ByRef)>, map_type = #omp<clause_map_flags to|from>, name = "var%data", operandSegmentSizes = array<i32: 1, 0, 0, 0>, partial_map = false, var_ptr_type = i32}> : (!llvm.ptr) -> !llvm.ptr
+    %7 = "omp.map.info"(%arg2, %6) <{map_capture_type = #omp<variable_capture_kind(ByRef)>, map_type = #omp<clause_map_flags to|from>, members_index = [[0]], name = "var", operandSegmentSizes = array<i32: 1, 0, 1, 0>, partial_map = true, var_ptr_type = !llvm.struct<"_QFdeclare_mapperTmy_type", (i32)>}> : (!llvm.ptr, !llvm.ptr) -> !llvm.ptr
+    "omp.declare_mapper.info"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (i32) -> (), sym_name = "omp_dist_schedule"}> ({
+  ^bb0(%arg0: i32):
+    %0 = "arith.constant"() <{value = 1 : i32}> : () -> i32
+    %1 = "arith.constant"() <{value = 1024 : i32}> : () -> i32
+    %2 = "arith.constant"() <{value = 16 : i32}> : () -> i32
+    %3 = "arith.constant"() <{value = 8 : i32}> : () -> i32
+    "omp.teams"(%3, %2) <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 1, 0, 0, 1>}> ({
+      "omp.distribute"(%1) <{dist_schedule_static, operandSegmentSizes = array<i32: 0, 0, 1, 0>}> ({
+        "omp.loop_nest"(%0, %arg0, %0) <{loop_inclusive}> ({
+        ^bb0(%arg1: i32):
+          "omp.terminator"() : () -> ()
+        }) : (i32, i32, i32) -> ()
+      }) : (i32) -> ()
+      "omp.terminator"() : () -> ()
+    }) : (i32, i32) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  omp.declare_mapper @my_mapper : !llvm.struct<"_QFdeclare_mapperTmy_type", (i32)> {
+  ^bb0(%arg0: !llvm.ptr):
+    %0 = llvm.mlir.constant(0 : i32) : i32
+    %1 = llvm.getelementptr %arg0[0, 0] : (!llvm.ptr) -> !llvm.ptr, !llvm.struct<"_QFdeclare_mapperTmy_type", (i32)>
+    %2 = omp.map.info var_ptr(%1 : !llvm.ptr, i32) map_clauses(tofrom) capture(ByRef) -> !llvm.ptr {name = "var%data"}
+    %3 = omp.map.info var_ptr(%arg0 : !llvm.ptr, !llvm.struct<"_QFdeclare_mapperTmy_type", (i32)>) map_clauses(tofrom) capture(ByRef) members(%2 : [0] : !llvm.ptr) -> !llvm.ptr {name = "var", partial_map = true}
+    omp.declare_mapper.info
+  }
+  func.func @omp_dist_schedule(%arg0: i32) {
+    %c1_i32 = arith.constant 1 : i32
+    %c1024_i32 = arith.constant 1024 : i32
+    %c16_i32 = arith.constant 16 : i32
+    %c8_i32 = arith.constant 8 : i32
+    omp.teams num_teams( to %c8_i32 : i32) thread_limit(%c16_i32 : i32) {
+      omp.distribute dist_schedule_static dist_schedule_chunk_size(%c1024_i32 : i32) {
+        omp.loop_nest (%arg1) : i32 = (%c1_i32) to (%arg0) inclusive step (%c1_i32) {
+          omp.terminator
+        }
+      }
+      omp.terminator
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "omp.declare_mapper"() <{sym_name = "my_mapper", type = !llvm.struct<"_QFdeclare_mapperTmy_type", (i32)>}> ({
+  ^bb0(%arg2: !llvm.ptr):
+    %4 = "llvm.mlir.constant"() <{value = 0 : i32}> : () -> i32
+    %5 = "llvm.getelementptr"(%arg2) <{elem_type = !llvm.struct<"_QFdeclare_mapperTmy_type", (i32)>, noWrapFlags = 0 : i32, rawConstantIndices = array<i32: 0, 0>}> : (!llvm.ptr) -> !llvm.ptr
+    %6 = "omp.map.info"(%5) <{map_capture_type = #omp<variable_capture_kind(ByRef)>, map_type = #omp<clause_map_flags to|from>, name = "var%data", operandSegmentSizes = array<i32: 1, 0, 0, 0>, partial_map = false, var_ptr_type = i32}> : (!llvm.ptr) -> !llvm.ptr
+    %7 = "omp.map.info"(%arg2, %6) <{map_capture_type = #omp<variable_capture_kind(ByRef)>, map_type = #omp<clause_map_flags to|from>, members_index = [[0]], name = "var", operandSegmentSizes = array<i32: 1, 0, 1, 0>, partial_map = true, var_ptr_type = !llvm.struct<"_QFdeclare_mapperTmy_type", (i32)>}> : (!llvm.ptr, !llvm.ptr) -> !llvm.ptr
+    "omp.declare_mapper.info"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (i32) -> (), sym_name = "omp_dist_schedule"}> ({
+  ^bb0(%arg0: i32):
+    %0 = "arith.constant"() <{value = 1 : i32}> : () -> i32
+    %1 = "arith.constant"() <{value = 1024 : i32}> : () -> i32
+    %2 = "arith.constant"() <{value = 16 : i32}> : () -> i32
+    %3 = "arith.constant"() <{value = 8 : i32}> : () -> i32
+    "omp.teams"(%3, %2) <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 1, 0, 0, 1>}> ({
+      "omp.distribute"(%1) <{dist_schedule_static, operandSegmentSizes = array<i32: 0, 0, 1, 0>}> ({
+        "omp.loop_nest"(%0, %arg0, %0) <{loop_inclusive}> ({
+        ^bb0(%arg1: i32):
+          "omp.terminator"() : () -> ()
+        }) : (i32, i32, i32) -> ()
+      }) : (i32) -> ()
+      "omp.terminator"() : () -> ()
+    }) : (i32, i32) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

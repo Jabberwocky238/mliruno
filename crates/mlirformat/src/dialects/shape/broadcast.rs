@@ -111,5 +111,61 @@ mod tests {
 
 "#,
         }
+        accept broadcast_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!shape.shape, !shape.shape) -> (), sym_name = "broadcast"}> ({
+  ^bb0(%arg0: !shape.shape, %arg1: !shape.shape):
+    %0 = "shape.broadcast"(%arg0, %arg1) <{error = "x"}> : (!shape.shape, !shape.shape) -> !shape.shape
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @broadcast(%arg0: !shape.shape, %arg1: !shape.shape) {
+    %0 = shape.broadcast %arg0, %arg1 {error = "x"} : !shape.shape, !shape.shape -> !shape.shape
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!shape.shape, !shape.shape) -> (), sym_name = "broadcast"}> ({
+  ^bb0(%arg0: !shape.shape, %arg1: !shape.shape):
+    %0 = "shape.broadcast"(%arg0, %arg1) <{error = "x"}> : (!shape.shape, !shape.shape) -> !shape.shape
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept broadcast_cover_1 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!shape.shape, !shape.shape) -> (), sym_name = "broadcast"}> ({
+  ^bb0(%arg0: !shape.shape, %arg1: !shape.shape):
+    %0 = "shape.broadcast"() : () -> !shape.shape
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @broadcast(%arg0: !shape.shape, %arg1: !shape.shape) {
+    %0 = shape.broadcast  :  -> !shape.shape
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!shape.shape, !shape.shape) -> (), sym_name = "broadcast"}> ({
+  ^bb0(%arg0: !shape.shape, %arg1: !shape.shape):
+    %0 = "shape.broadcast"() : () -> !shape.shape
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

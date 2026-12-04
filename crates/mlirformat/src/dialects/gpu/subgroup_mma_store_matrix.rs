@@ -142,5 +142,48 @@ mod tests {
 
 "#,
         }
+        accept subgroup_mma_store_matrix_cover_0 {
+            input: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "test_module"}> ({
+    "func.func"() <{function_type = (!gpu.mma_matrix<16x16xf16, "COp">) -> (), sym_name = "gpu_wmma_store_op"}> ({
+    ^bb0(%arg0: !gpu.mma_matrix<16x16xf16, "COp">):
+      %0 = "memref.alloca"() <{alignment = 32 : i64, operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<32x32xf16, 3>
+      %1 = "arith.constant"() <{value = 16 : index}> : () -> index
+      %2 = "arith.constant"() <{value = 16 : index}> : () -> index
+      "gpu.subgroup_mma_store_matrix"(%arg0, %0) <{leadDimension = 32 : index, transpose}> : (!gpu.mma_matrix<16x16xf16, "COp">, memref<32x32xf16, 3>) -> ()
+      "func.return"() : () -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  gpu.module @test_module {
+    func.func @gpu_wmma_store_op(%arg0: !gpu.mma_matrix<16x16xf16, "COp">) {
+      %alloca = memref.alloca() {alignment = 32 : i64} : memref<32x32xf16, 3>
+      %c16 = arith.constant 16 : index
+      %c16_0 = arith.constant 16 : index
+      gpu.subgroup_mma_store_matrix %arg0, %alloca[] {leadDimension = 32 : index, transpose} : !gpu.mma_matrix<16x16xf16, "COp">, memref<32x32xf16, 3>
+      return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "test_module"}> ({
+    "func.func"() <{function_type = (!gpu.mma_matrix<16x16xf16, "COp">) -> (), sym_name = "gpu_wmma_store_op"}> ({
+    ^bb0(%arg0: !gpu.mma_matrix<16x16xf16, "COp">):
+      %0 = "memref.alloca"() <{alignment = 32 : i64, operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<32x32xf16, 3>
+      %1 = "arith.constant"() <{value = 16 : index}> : () -> index
+      %2 = "arith.constant"() <{value = 16 : index}> : () -> index
+      "gpu.subgroup_mma_store_matrix"(%arg0, %0) <{leadDimension = 32 : index, transpose}> : (!gpu.mma_matrix<16x16xf16, "COp">, memref<32x32xf16, 3>) -> ()
+      "func.return"() : () -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

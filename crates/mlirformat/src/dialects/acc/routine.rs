@@ -197,5 +197,31 @@ acc.routine @routine_gang_dim2 func(@device_func_gang_dim2) gang(dim: 2 : i64)
 
 "#,
         }
+        accept routine_cover_3 {
+            input: r#""builtin.module"() ({
+  "acc.routine"() <{func_name = @host_gang, gang = [#acc.device_type<none>], sym_name = "routine_gang", implicit = unit}> : () -> ()
+  "func.func"() <{function_type = () -> (), sym_name = "host_gang"}> ({
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  acc.routine @routine_gang func(@host_gang) gang implicit
+  func.func @host_gang() {
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "acc.routine"() <{func_name = @host_gang, gang = [#acc.device_type<none>], implicit, sym_name = "routine_gang"}> : () -> ()
+  "func.func"() <{function_type = () -> (), sym_name = "host_gang"}> ({
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

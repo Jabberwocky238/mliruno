@@ -230,5 +230,73 @@ func.func @prefetch_1d(%arg0: memref<256xf16>){
 
 "#,
         }
+        accept prefetch_cover_1 {
+            input: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "test"}> ({
+    "gpu.func"() <{function_type = (i64, vector<1xindex>) -> ()}> ({
+    ^bb0(%arg0: i64, %arg1: vector<1xindex>):
+      "xegpu.prefetch"(%arg0, %arg1) <{l2_hint = #xegpu.cache_hint<uncached>, offset_align_byte = 4 : i64}> : (i64, vector<1xindex>) -> ()
+      "gpu.return"() : () -> ()
+    }) {sym_name = "prefetch_i64_src_value_offset"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  gpu.module @test {
+    gpu.func @prefetch_i64_src_value_offset(%arg0: i64, %arg1: vector<1xindex>) {
+      xegpu.prefetch %arg0[%arg1] <{l2_hint = #xegpu.cache_hint<uncached>, offset_align_byte = 4 : i64}> : i64, vector<1xindex>
+      gpu.return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "test"}> ({
+    "gpu.func"() <{function_type = (i64, vector<1xindex>) -> ()}> ({
+    ^bb0(%arg0: i64, %arg1: vector<1xindex>):
+      "xegpu.prefetch"(%arg0, %arg1) <{l2_hint = #xegpu.cache_hint<uncached>, offset_align_byte = 4 : i64}> : (i64, vector<1xindex>) -> ()
+      "gpu.return"() : () -> ()
+    }) {sym_name = "prefetch_i64_src_value_offset"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept prefetch_cover_2 {
+            input: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "test"}> ({
+    "gpu.func"() <{function_type = (i64, vector<1xindex>) -> ()}> ({
+    ^bb0(%arg0: i64, %arg1: vector<1xindex>):
+      "xegpu.prefetch"(%arg0, %arg1) <{l1_hint = #xegpu.cache_hint<cached>, offset_align_byte = 4 : i64}> : (i64, vector<1xindex>) -> ()
+      "gpu.return"() : () -> ()
+    }) {sym_name = "prefetch_i64_src_value_offset"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  gpu.module @test {
+    gpu.func @prefetch_i64_src_value_offset(%arg0: i64, %arg1: vector<1xindex>) {
+      xegpu.prefetch %arg0[%arg1] <{l1_hint = #xegpu.cache_hint<cached>, offset_align_byte = 4 : i64}> : i64, vector<1xindex>
+      gpu.return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "test"}> ({
+    "gpu.func"() <{function_type = (i64, vector<1xindex>) -> ()}> ({
+    ^bb0(%arg0: i64, %arg1: vector<1xindex>):
+      "xegpu.prefetch"(%arg0, %arg1) <{l1_hint = #xegpu.cache_hint<cached>, offset_align_byte = 4 : i64}> : (i64, vector<1xindex>) -> ()
+      "gpu.return"() : () -> ()
+    }) {sym_name = "prefetch_i64_src_value_offset"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

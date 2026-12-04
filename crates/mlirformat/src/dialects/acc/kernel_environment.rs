@@ -310,5 +310,45 @@ mod tests {
 
 "#,
         }
+        accept kernel_environment_cover_2 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<8xi32>) -> (), sym_name = "no_crash_acc_kernel_environment"}> ({
+  ^bb0(%arg0: memref<8xi32>):
+    "acc.kernel_environment"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0>, asyncOnly = unit}> ({
+      "acc.compute_region"() <{operandSegmentSizes = array<i32: 0, 0, 0>, origin = "acc.parallel"}> ({
+        "acc.yield"() : () -> ()
+      }) : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @no_crash_acc_kernel_environment(%arg0: memref<8xi32>) {
+    acc.kernel_environment async {
+      acc.compute_region {
+        acc.yield
+      } {origin = "acc.parallel"}
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<8xi32>) -> (), sym_name = "no_crash_acc_kernel_environment"}> ({
+  ^bb0(%arg0: memref<8xi32>):
+    "acc.kernel_environment"() <{asyncOnly, operandSegmentSizes = array<i32: 0, 0, 0, 0>}> ({
+      "acc.compute_region"() <{operandSegmentSizes = array<i32: 0, 0, 0>, origin = "acc.parallel"}> ({
+        "acc.yield"() : () -> ()
+      }) : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

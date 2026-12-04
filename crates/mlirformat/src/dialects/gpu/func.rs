@@ -278,5 +278,34 @@ mod tests {
 
 "#,
         }
+        accept func_cover_1 {
+            input: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "kernels"}> ({
+    "gpu.func"() <{function_type = () -> (), kernel, workgroup_attributions = 0 : i64}> ({
+      "gpu.return"() : () -> ()
+    }) {sym_name = "foo"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  gpu.module @kernels {
+    gpu.func @foo() kernel {
+      gpu.return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "kernels"}> ({
+    "gpu.func"() <{function_type = () -> (), kernel, workgroup_attributions = 0 : i64}> ({
+      "gpu.return"() : () -> ()
+    }) {sym_name = "foo"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

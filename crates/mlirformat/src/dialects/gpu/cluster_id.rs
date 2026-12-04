@@ -45,5 +45,22 @@ mod cases {
 
 "#,
         }
+        accept cluster_id_cover_0 {
+            input: r#""builtin.module"() ({
+  %0 = "gpu.cluster_id"() <{dimension = #gpu<dim y>, upper_bound = 0 : index}> : () -> index
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  %cluster_id_y = gpu.cluster_id y upper_bound 0
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  %0 = "gpu.cluster_id"() <{dimension = #gpu<dim y>, upper_bound = 0 : index}> : () -> index
+}) : () -> ()
+
+"#,
+        }
     }
 }

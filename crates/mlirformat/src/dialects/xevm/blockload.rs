@@ -113,5 +113,33 @@ mod tests {
 
 "#,
         }
+        accept blockload_cover_0 {
+            input: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<i8 (ptr<3>)>, linkage = #llvm.linkage<external>, sym_name = "blockload_scalar", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr<3>):
+    %0 = "xevm.blockload"(%arg0) : (!llvm.ptr<3>) -> i8
+    "llvm.return"(%0) : (i8) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  llvm.func @blockload_scalar(%arg0: !llvm.ptr<3>) -> i8 {
+    %0 = xevm.blockload %arg0  : (!llvm.ptr<3>) -> i8
+    llvm.return %0 : i8
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<i8 (ptr<3>)>, linkage = #llvm.linkage<external>, sym_name = "blockload_scalar", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr<3>):
+    %0 = "xevm.blockload"(%arg0) : (!llvm.ptr<3>) -> i8
+    "llvm.return"(%0) : (i8) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

@@ -166,5 +166,98 @@ mod cases {
 
 "#,
         }
+        accept loop_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index, index, index) -> (), sym_name = "omp_loop"}> ({
+  ^bb0(%arg0: index, %arg1: index, %arg2: index):
+    "omp.loop"() <{operandSegmentSizes = array<i32: 0, 0>, private_needs_barrier = unit}> ({
+      "omp.loop_nest"(%arg0, %arg1, %arg2) ({
+      ^bb0(%arg6: index):
+        "omp.yield"() : () -> ()
+      }) : (index, index, index) -> ()
+    }) : () -> ()
+    "omp.loop"() <{bind_kind = #omp<bindkind teams>, operandSegmentSizes = array<i32: 0, 0>}> ({
+      "omp.loop_nest"(%arg0, %arg1, %arg2) ({
+      ^bb0(%arg5: index):
+        "omp.yield"() : () -> ()
+      }) : (index, index, index) -> ()
+    }) : () -> ()
+    "omp.loop"() <{bind_kind = #omp<bindkind parallel>, operandSegmentSizes = array<i32: 0, 0>}> ({
+      "omp.loop_nest"(%arg0, %arg1, %arg2) ({
+      ^bb0(%arg4: index):
+        "omp.yield"() : () -> ()
+      }) : (index, index, index) -> ()
+    }) : () -> ()
+    "omp.loop"() <{bind_kind = #omp<bindkind thread>, operandSegmentSizes = array<i32: 0, 0>}> ({
+      "omp.loop_nest"(%arg0, %arg1, %arg2) ({
+      ^bb0(%arg3: index):
+        "omp.yield"() : () -> ()
+      }) : (index, index, index) -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @omp_loop(%arg0: index, %arg1: index, %arg2: index) {
+    omp.loop {
+      omp.loop_nest (%arg3) : index = (%arg0) to (%arg1) step (%arg2) {
+        omp.yield
+      }
+    }
+    omp.loop bind(teams) {
+      omp.loop_nest (%arg3) : index = (%arg0) to (%arg1) step (%arg2) {
+        omp.yield
+      }
+    }
+    omp.loop bind(parallel) {
+      omp.loop_nest (%arg3) : index = (%arg0) to (%arg1) step (%arg2) {
+        omp.yield
+      }
+    }
+    omp.loop bind(thread) {
+      omp.loop_nest (%arg3) : index = (%arg0) to (%arg1) step (%arg2) {
+        omp.yield
+      }
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index, index, index) -> (), sym_name = "omp_loop"}> ({
+  ^bb0(%arg0: index, %arg1: index, %arg2: index):
+    "omp.loop"() <{operandSegmentSizes = array<i32: 0, 0>, private_needs_barrier}> ({
+      "omp.loop_nest"(%arg0, %arg1, %arg2) ({
+      ^bb0(%arg6: index):
+        "omp.yield"() : () -> ()
+      }) : (index, index, index) -> ()
+    }) : () -> ()
+    "omp.loop"() <{bind_kind = #omp<bindkind teams>, operandSegmentSizes = array<i32: 0, 0>}> ({
+      "omp.loop_nest"(%arg0, %arg1, %arg2) ({
+      ^bb0(%arg5: index):
+        "omp.yield"() : () -> ()
+      }) : (index, index, index) -> ()
+    }) : () -> ()
+    "omp.loop"() <{bind_kind = #omp<bindkind parallel>, operandSegmentSizes = array<i32: 0, 0>}> ({
+      "omp.loop_nest"(%arg0, %arg1, %arg2) ({
+      ^bb0(%arg4: index):
+        "omp.yield"() : () -> ()
+      }) : (index, index, index) -> ()
+    }) : () -> ()
+    "omp.loop"() <{bind_kind = #omp<bindkind thread>, operandSegmentSizes = array<i32: 0, 0>}> ({
+      "omp.loop_nest"(%arg0, %arg1, %arg2) ({
+      ^bb0(%arg3: index):
+        "omp.yield"() : () -> ()
+      }) : (index, index, index) -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

@@ -171,5 +171,67 @@ mod tests {
 
 "#,
         }
+        accept getdeviceptr_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr) -> (), sym_name = "test_getdeviceptr_opaque_ptr"}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    %0 = "acc.getdeviceptr"(%arg0) <{dataClause = #acc<data_clause acc_getdeviceptr>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = !llvm.ptr, name = "x"}> : (!llvm.ptr) -> !llvm.ptr
+    %1 = "acc.declare_enter"(%0) : (!llvm.ptr) -> !acc.declare_token
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @test_getdeviceptr_opaque_ptr(%arg0: !llvm.ptr) {
+    %0 = acc.getdeviceptr varPtr(%arg0 : !llvm.ptr) -> !llvm.ptr {name = "x"}
+    %1 = acc.declare_enter dataOperands(%0 : !llvm.ptr)
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr) -> (), sym_name = "test_getdeviceptr_opaque_ptr"}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    %0 = "acc.getdeviceptr"(%arg0) <{dataClause = #acc<data_clause acc_getdeviceptr>, implicit = false, modifiers = #acc<data_clause_modifier none>, name = "x", operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = !llvm.ptr}> : (!llvm.ptr) -> !llvm.ptr
+    %1 = "acc.declare_enter"(%0) : (!llvm.ptr) -> !acc.declare_token
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept getdeviceptr_cover_1 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr) -> (), sym_name = "test_getdeviceptr_opaque_ptr"}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    %0 = "acc.getdeviceptr"(%arg0) <{dataClause = #acc<data_clause acc_getdeviceptr>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = !llvm.ptr, recipe = @f}> : (!llvm.ptr) -> !llvm.ptr
+    %1 = "acc.declare_enter"(%0) : (!llvm.ptr) -> !acc.declare_token
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @test_getdeviceptr_opaque_ptr(%arg0: !llvm.ptr) {
+    %0 = acc.getdeviceptr varPtr(%arg0 : !llvm.ptr) recipe(@f) -> !llvm.ptr
+    %1 = acc.declare_enter dataOperands(%0 : !llvm.ptr)
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr) -> (), sym_name = "test_getdeviceptr_opaque_ptr"}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    %0 = "acc.getdeviceptr"(%arg0) <{dataClause = #acc<data_clause acc_getdeviceptr>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, recipe = @f, structured = true, varType = !llvm.ptr}> : (!llvm.ptr) -> !llvm.ptr
+    %1 = "acc.declare_enter"(%0) : (!llvm.ptr) -> !acc.declare_token
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

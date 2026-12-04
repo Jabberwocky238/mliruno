@@ -732,5 +732,47 @@ llvm.func @_QPsimd_reduction(%arg0: !llvm.ptr {fir.bindc_name = "a", llvm.nocapt
 
 "#,
         }
+        accept simd_cover_9 {
+            input: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (i32, i32, i32, ptr)>, linkage = #llvm.linkage<external>, sym_name = "simd_linear", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: i32, %arg1: i32, %arg2: i32, %arg3: !llvm.ptr):
+    "omp.simd"(%arg3, %arg2) <{linear_modifiers = [unit], linear_var_types = [i32], operandSegmentSizes = array<i32: 0, 0, 1, 1, 0, 0, 0>, private_needs_barrier = unit}> ({
+      "omp.loop_nest"(%arg0, %arg1, %arg2) ({
+      ^bb0(%arg4: i32):
+        "omp.yield"() : () -> ()
+      }) : (i32, i32, i32) -> ()
+    }) : (!llvm.ptr, i32) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  llvm.func @simd_linear(%arg0: i32, %arg1: i32, %arg2: i32, %arg3: !llvm.ptr) {
+    omp.simd linear(%arg3 : !llvm.ptr = %arg2 : i32) {
+      omp.loop_nest (%arg4) : i32 = (%arg0) to (%arg1) step (%arg2) {
+        omp.yield
+      }
+    } {linear_var_types = [i32]}
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (i32, i32, i32, ptr)>, linkage = #llvm.linkage<external>, sym_name = "simd_linear", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: i32, %arg1: i32, %arg2: i32, %arg3: !llvm.ptr):
+    "omp.simd"(%arg3, %arg2) <{linear_modifiers = [unit], linear_var_types = [i32], operandSegmentSizes = array<i32: 0, 0, 1, 1, 0, 0, 0>, private_needs_barrier}> ({
+      "omp.loop_nest"(%arg0, %arg1, %arg2) ({
+      ^bb0(%arg4: i32):
+        "omp.yield"() : () -> ()
+      }) : (i32, i32, i32) -> ()
+    }) : (!llvm.ptr, i32) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

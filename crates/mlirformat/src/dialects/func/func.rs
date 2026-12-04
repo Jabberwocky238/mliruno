@@ -172,5 +172,24 @@ mod tests {
 "#,
             error: r#"'func.func' op expects argument attribute array to have the same number of elements as the number of function arguments, got 1, but expected 0"#,
         }
+        accept func_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "foo", sym_visibility = "private", no_inline = unit}> ({
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func private @foo() attributes {no_inline}
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), no_inline, sym_name = "foo", sym_visibility = "private"}> ({
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

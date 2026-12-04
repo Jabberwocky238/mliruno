@@ -176,5 +176,33 @@ mod tests {
 
 "#,
         }
+        accept linearize_index_cover_1 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index) -> index, sym_name = "linearize_fold_empty_basis"}> ({
+  ^bb0(%arg0: index):
+    %0 = "affine.linearize_index"() <{disjoint = false, operandSegmentSizes = array<i32: 0, 0>, static_basis = array<i64>}> : () -> index
+    "func.return"(%0) : (index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @linearize_fold_empty_basis(%arg0: index) -> index {
+    %0 = affine.linearize_index [] by () : index
+    return %0 : index
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index) -> index, sym_name = "linearize_fold_empty_basis"}> ({
+  ^bb0(%arg0: index):
+    %0 = "affine.linearize_index"() <{disjoint = false, operandSegmentSizes = array<i32: 0, 0>, static_basis = array<i64>}> : () -> index
+    "func.return"(%0) : (index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

@@ -303,5 +303,39 @@ func.func @scatter_ops_coalesce_chunksize(%src: memref<512xf32>) {
 
 "#,
         }
+        accept store_cover_2 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i64, vector<32xf32>) -> (), sym_name = "store_step_offsets"}> ({
+  ^bb0(%arg0: i64, %arg1: vector<32xf32>):
+    %0 = "vector.step"() : () -> vector<32xindex>
+    %1 = "arith.constant"() <{value = dense<true> : vector<32xi1>}> : () -> vector<32xi1>
+    "xegpu.store"(%arg1, %arg0, %0, %1) <{l3_hint = #xegpu.cache_hint<cached>}> : (vector<32xf32>, i64, vector<32xindex>, vector<32xi1>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @store_step_offsets(%arg0: i64, %arg1: vector<32xf32>) {
+    %0 = vector.step : vector<32xindex>
+    %cst = arith.constant dense<true> : vector<32xi1>
+    xegpu.store %arg1, %arg0[%0], %cst <{l3_hint = #xegpu.cache_hint<cached>}> : vector<32xf32>, i64, vector<32xindex>, vector<32xi1>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i64, vector<32xf32>) -> (), sym_name = "store_step_offsets"}> ({
+  ^bb0(%arg0: i64, %arg1: vector<32xf32>):
+    %0 = "vector.step"() : () -> vector<32xindex>
+    %1 = "arith.constant"() <{value = dense<true> : vector<32xi1>}> : () -> vector<32xi1>
+    "xegpu.store"(%arg1, %arg0, %0, %1) <{l3_hint = #xegpu.cache_hint<cached>}> : (vector<32xf32>, i64, vector<32xindex>, vector<32xi1>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

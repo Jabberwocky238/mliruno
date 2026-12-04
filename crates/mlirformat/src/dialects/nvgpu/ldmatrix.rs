@@ -157,5 +157,36 @@ module {
 
 "#,
         }
+        accept ldmatrix_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<4096xf16, 3>, index, index, index) -> vector<4x2xf16>, sym_name = "ldmatrix_expand"}> ({
+  ^bb0(%arg0: memref<4096xf16, 3>, %arg1: index, %arg2: index, %arg3: index):
+    %0 = "memref.expand_shape"(%arg0) <{reassociation = [[0, 1, 2]], static_output_shape = array<i64: 4, 32, 32>}> : (memref<4096xf16, 3>) -> memref<4x32x32xf16, 3>
+    %1 = "nvgpu.ldmatrix"(%0) <{numTiles = 4 : i32, transpose = false}> : (memref<4x32x32xf16, 3>) -> vector<4x2xf16>
+    "func.return"(%1) : (vector<4x2xf16>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @ldmatrix_expand(%arg0: memref<4096xf16, 3>, %arg1: index, %arg2: index, %arg3: index) -> vector<4x2xf16> {
+    %expand_shape = memref.expand_shape %arg0 [[0, 1, 2]] output_shape [4, 32, 32] : memref<4096xf16, 3> into memref<4x32x32xf16, 3>
+    %0 = nvgpu.ldmatrix %expand_shape[] {numTiles = 4 : i32, transpose = false} : memref<4x32x32xf16, 3> -> vector<4x2xf16>
+    return %0 : vector<4x2xf16>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<4096xf16, 3>, index, index, index) -> vector<4x2xf16>, sym_name = "ldmatrix_expand"}> ({
+  ^bb0(%arg0: memref<4096xf16, 3>, %arg1: index, %arg2: index, %arg3: index):
+    %0 = "memref.expand_shape"(%arg0) <{reassociation = [[0, 1, 2]], static_output_shape = array<i64: 4, 32, 32>}> : (memref<4096xf16, 3>) -> memref<4x32x32xf16, 3>
+    %1 = "nvgpu.ldmatrix"(%0) <{numTiles = 4 : i32, transpose = false}> : (memref<4x32x32xf16, 3>) -> vector<4x2xf16>
+    "func.return"(%1) : (vector<4x2xf16>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

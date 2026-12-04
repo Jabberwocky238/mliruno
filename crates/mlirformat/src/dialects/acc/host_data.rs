@@ -147,5 +147,42 @@ func.func private @foo(memref<10xf32>)
 
 "#,
         }
+        accept host_data_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<f32>, i1) -> (), sym_name = "testhostdataop"}> ({
+  ^bb0(%arg0: memref<f32>, %arg1: i1):
+    %0 = "acc.use_device"(%arg0) <{dataClause = #acc<data_clause acc_use_device>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = f32}> : (memref<f32>) -> memref<f32>
+    %1 = "arith.constant"() <{value = true}> : () -> i1
+    "acc.host_data"(%1, %0) <{operandSegmentSizes = array<i32: 1, 1>, ifPresent = unit}> ({
+    }) : (i1, memref<f32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @testhostdataop(%arg0: memref<f32>, %arg1: i1) {
+    %0 = acc.use_device varPtr(%arg0 : memref<f32>) -> memref<f32>
+    %true = arith.constant true
+    acc.host_data if(%true) dataOperands(%0 : memref<f32>) {
+    } attributes {ifPresent}
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<f32>, i1) -> (), sym_name = "testhostdataop"}> ({
+  ^bb0(%arg0: memref<f32>, %arg1: i1):
+    %0 = "acc.use_device"(%arg0) <{dataClause = #acc<data_clause acc_use_device>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = f32}> : (memref<f32>) -> memref<f32>
+    %1 = "arith.constant"() <{value = true}> : () -> i1
+    "acc.host_data"(%1, %0) <{ifPresent, operandSegmentSizes = array<i32: 1, 1>}> ({
+    }) : (i1, memref<f32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

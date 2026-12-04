@@ -71,5 +71,36 @@ mod cases {
 
 "#,
         }
+        accept subgroup_mma_extract_thread_local_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!gpu.mma_matrix<16x16xf32, "AOp">) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !gpu.mma_matrix<16x16xf32, "AOp">):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "gpu.subgroup_mma_extract_thread_local"(%arg0) : (!gpu.mma_matrix<16x16xf32, "AOp">) -> f32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !gpu.mma_matrix<16x16xf32, "AOp">) {
+    %c0 = arith.constant 0 : index
+    %0 = gpu.subgroup_mma_extract_thread_local %arg0[] : !gpu.mma_matrix<16x16xf32, "AOp"> -> f32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!gpu.mma_matrix<16x16xf32, "AOp">) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !gpu.mma_matrix<16x16xf32, "AOp">):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "gpu.subgroup_mma_extract_thread_local"(%arg0) : (!gpu.mma_matrix<16x16xf32, "AOp">) -> f32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

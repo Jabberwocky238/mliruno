@@ -165,5 +165,89 @@ mod tests {
 
 "#,
         }
+        accept pooling_nwc_min_cover_0 {
+            input: r#"#map = affine_map<(d0, d1, d2, d3) -> (d0, d1 + d3, d2)>
+#map1 = affine_map<(d0, d1, d2, d3) -> (d3)>
+#map2 = affine_map<(d0, d1, d2, d3) -> (d0, d1, d2)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (memref<1x4x1xf32>, memref<3xf32>, memref<1x2x1xf32>) -> (), sym_name = "pooling_nwc_min"}> ({
+  ^bb0(%arg0: memref<1x4x1xf32>, %arg1: memref<3xf32>, %arg2: memref<1x2x1xf32>):
+    "linalg.pooling_nwc_min"(%arg0, %arg1, %arg2) <{operandSegmentSizes = array<i32: 2, 1>, strides = dense<1> : tensor<1xi64>}> ({
+    ^bb0(%arg3: f32, %arg4: f32, %arg5: f32):
+      %0 = "arith.minimumf"(%arg5, %arg3) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%0) : (f32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2]} : (memref<1x4x1xf32>, memref<3xf32>, memref<1x2x1xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @pooling_nwc_min(%arg0: memref<1x4x1xf32>, %arg1: memref<3xf32>, %arg2: memref<1x2x1xf32>) {
+    linalg.pooling_nwc_min {strides = dense<1> : tensor<1xi64>} ins(%arg0, %arg1 : memref<1x4x1xf32>, memref<3xf32>) outs(%arg2 : memref<1x2x1xf32>)
+    return
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2, d3) -> (d0, d1 + d3, d2)>
+#map1 = affine_map<(d0, d1, d2, d3) -> (d3)>
+#map2 = affine_map<(d0, d1, d2, d3) -> (d0, d1, d2)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (memref<1x4x1xf32>, memref<3xf32>, memref<1x2x1xf32>) -> (), sym_name = "pooling_nwc_min"}> ({
+  ^bb0(%arg0: memref<1x4x1xf32>, %arg1: memref<3xf32>, %arg2: memref<1x2x1xf32>):
+    "linalg.pooling_nwc_min"(%arg0, %arg1, %arg2) <{operandSegmentSizes = array<i32: 2, 1>, strides = dense<1> : tensor<1xi64>}> ({
+    ^bb0(%arg3: f32, %arg4: f32, %arg5: f32):
+      %0 = "arith.minimumf"(%arg5, %arg3) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%0) : (f32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2]} : (memref<1x4x1xf32>, memref<3xf32>, memref<1x2x1xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept pooling_nwc_min_cover_1 {
+            input: r#"#map = affine_map<(d0, d1, d2, d3) -> (d0, d1 + d3, d2)>
+#map1 = affine_map<(d0, d1, d2, d3) -> (d3)>
+#map2 = affine_map<(d0, d1, d2, d3) -> (d0, d1, d2)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (memref<1x4x1xf32>, memref<3xf32>, memref<1x2x1xf32>) -> (), sym_name = "pooling_nwc_min"}> ({
+  ^bb0(%arg0: memref<1x4x1xf32>, %arg1: memref<3xf32>, %arg2: memref<1x2x1xf32>):
+    "linalg.pooling_nwc_min"(%arg0, %arg1, %arg2) <{dilations = dense<1> : tensor<1xi64>, operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg3: f32, %arg4: f32, %arg5: f32):
+      %0 = "arith.minimumf"(%arg5, %arg3) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%0) : (f32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2]} : (memref<1x4x1xf32>, memref<3xf32>, memref<1x2x1xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @pooling_nwc_min(%arg0: memref<1x4x1xf32>, %arg1: memref<3xf32>, %arg2: memref<1x2x1xf32>) {
+    linalg.pooling_nwc_min {dilations = dense<1> : tensor<1xi64>} ins(%arg0, %arg1 : memref<1x4x1xf32>, memref<3xf32>) outs(%arg2 : memref<1x2x1xf32>)
+    return
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2, d3) -> (d0, d1 + d3, d2)>
+#map1 = affine_map<(d0, d1, d2, d3) -> (d3)>
+#map2 = affine_map<(d0, d1, d2, d3) -> (d0, d1, d2)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (memref<1x4x1xf32>, memref<3xf32>, memref<1x2x1xf32>) -> (), sym_name = "pooling_nwc_min"}> ({
+  ^bb0(%arg0: memref<1x4x1xf32>, %arg1: memref<3xf32>, %arg2: memref<1x2x1xf32>):
+    "linalg.pooling_nwc_min"(%arg0, %arg1, %arg2) <{dilations = dense<1> : tensor<1xi64>, operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg3: f32, %arg4: f32, %arg5: f32):
+      %0 = "arith.minimumf"(%arg5, %arg3) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%0) : (f32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2]} : (memref<1x4x1xf32>, memref<3xf32>, memref<1x2x1xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

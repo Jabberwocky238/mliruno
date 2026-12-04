@@ -58,5 +58,33 @@ mod cases {
 
 "#,
         }
+        accept spgemm_create_descr_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!gpu.async.token) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !gpu.async.token):
+    %0:2 = "gpu.spgemm_create_descr"() : () -> (!gpu.sparse.spgemmop_handle, !gpu.async.token)
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !gpu.async.token) {
+    %desc, %asyncToken = gpu.spgemm_create_descr async
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!gpu.async.token) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !gpu.async.token):
+    %0:2 = "gpu.spgemm_create_descr"() : () -> (!gpu.sparse.spgemmop_handle, !gpu.async.token)
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

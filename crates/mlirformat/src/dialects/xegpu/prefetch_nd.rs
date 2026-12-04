@@ -200,5 +200,45 @@ func.func @prefetch_2d(%arg0: memref<256x256xf16>){
 "#,
             error: r#"'xegpu.prefetch_nd' op invalid l1_hint: #xegpu.cache_hint<write_back>"#,
         }
+        accept prefetch_nd_cover_0 {
+            input: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "test"}> ({
+    "func.func"() <{function_type = (memref<4096x4096xf16>) -> (), sym_name = "test_prefetch_nd_32x32"}> ({
+    ^bb0(%arg0: memref<4096x4096xf16>):
+      %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+      %1 = "xegpu.create_nd_tdesc"(%arg0) <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (memref<4096x4096xf16>) -> !xegpu.tensor_desc<32x32xf16>
+      "xegpu.prefetch_nd"(%1, %0, %0) <{const_offsets = array<i64: -9223372036854775808, -9223372036854775808>, l3_hint = #xegpu.cache_hint<cached>}> : (!xegpu.tensor_desc<32x32xf16>, index, index) -> ()
+      "func.return"() : () -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  gpu.module @test {
+    func.func @test_prefetch_nd_32x32(%arg0: memref<4096x4096xf16>) {
+      %c0 = arith.constant 0 : index
+      %0 = xegpu.create_nd_tdesc %arg0 : memref<4096x4096xf16> -> !xegpu.tensor_desc<32x32xf16>
+      xegpu.prefetch_nd %0[%c0, %c0] <{l3_hint = #xegpu.cache_hint<cached>}> : !xegpu.tensor_desc<32x32xf16>
+      return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "test"}> ({
+    "func.func"() <{function_type = (memref<4096x4096xf16>) -> (), sym_name = "test_prefetch_nd_32x32"}> ({
+    ^bb0(%arg0: memref<4096x4096xf16>):
+      %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+      %1 = "xegpu.create_nd_tdesc"(%arg0) <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (memref<4096x4096xf16>) -> !xegpu.tensor_desc<32x32xf16>
+      "xegpu.prefetch_nd"(%1, %0, %0) <{const_offsets = array<i64: -9223372036854775808, -9223372036854775808>, l3_hint = #xegpu.cache_hint<cached>}> : (!xegpu.tensor_desc<32x32xf16>, index, index) -> ()
+      "func.return"() : () -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

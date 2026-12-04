@@ -254,5 +254,85 @@ module {
 
 "#,
         }
+        accept generic_cover_0 {
+            input: r#"#map = affine_map<(d0) -> (d0)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<8xi32>) -> tensor<8xi32>, sym_name = "neither_permutation_nor_broadcast"}> ({
+  ^bb0(%arg0: tensor<8xi32>):
+    %0 = "linalg.generic"(%arg0) <{indexing_maps = [#map], iterator_types = [#linalg.iterator_type<parallel>], operandSegmentSizes = array<i32: 0, 1>, doc = "x"}> ({
+    ^bb0(%arg1: i32):
+      "linalg.yield"(%arg1) : (i32) -> ()
+    }) : (tensor<8xi32>) -> tensor<8xi32>
+    "func.return"(%0) : (tensor<8xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"#map = affine_map<(d0) -> (d0)>
+module {
+  func.func @neither_permutation_nor_broadcast(%arg0: tensor<8xi32>) -> tensor<8xi32> {
+    %0 = linalg.generic {doc = "x", indexing_maps = [#map], iterator_types = ["parallel"]} outs(%arg0 : tensor<8xi32>) {
+    ^bb0(%out: i32):
+      linalg.yield %out : i32
+    } -> tensor<8xi32>
+    return %0 : tensor<8xi32>
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0) -> (d0)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<8xi32>) -> tensor<8xi32>, sym_name = "neither_permutation_nor_broadcast"}> ({
+  ^bb0(%arg0: tensor<8xi32>):
+    %0 = "linalg.generic"(%arg0) <{doc = "x", indexing_maps = [#map], iterator_types = [#linalg.iterator_type<parallel>], operandSegmentSizes = array<i32: 0, 1>}> ({
+    ^bb0(%arg1: i32):
+      "linalg.yield"(%arg1) : (i32) -> ()
+    }) : (tensor<8xi32>) -> tensor<8xi32>
+    "func.return"(%0) : (tensor<8xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept generic_cover_1 {
+            input: r#"#map = affine_map<(d0) -> (d0)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<8xi32>) -> tensor<8xi32>, sym_name = "neither_permutation_nor_broadcast"}> ({
+  ^bb0(%arg0: tensor<8xi32>):
+    %0 = "linalg.generic"(%arg0) <{indexing_maps = [#map], iterator_types = [#linalg.iterator_type<parallel>], operandSegmentSizes = array<i32: 0, 1>, library_call = "x"}> ({
+    ^bb0(%arg1: i32):
+      "linalg.yield"(%arg1) : (i32) -> ()
+    }) : (tensor<8xi32>) -> tensor<8xi32>
+    "func.return"(%0) : (tensor<8xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"#map = affine_map<(d0) -> (d0)>
+module {
+  func.func @neither_permutation_nor_broadcast(%arg0: tensor<8xi32>) -> tensor<8xi32> {
+    %0 = linalg.generic {indexing_maps = [#map], iterator_types = ["parallel"], library_call = "x"} outs(%arg0 : tensor<8xi32>) {
+    ^bb0(%out: i32):
+      linalg.yield %out : i32
+    } -> tensor<8xi32>
+    return %0 : tensor<8xi32>
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0) -> (d0)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<8xi32>) -> tensor<8xi32>, sym_name = "neither_permutation_nor_broadcast"}> ({
+  ^bb0(%arg0: tensor<8xi32>):
+    %0 = "linalg.generic"(%arg0) <{indexing_maps = [#map], iterator_types = [#linalg.iterator_type<parallel>], library_call = "x", operandSegmentSizes = array<i32: 0, 1>}> ({
+    ^bb0(%arg1: i32):
+      "linalg.yield"(%arg1) : (i32) -> ()
+    }) : (tensor<8xi32>) -> tensor<8xi32>
+    "func.return"(%0) : (tensor<8xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

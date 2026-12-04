@@ -677,5 +677,37 @@ func.func @device_routine_vector_with_loop(%buf: memref<8xi32>) attributes {acc.
 
 "#,
         }
+        accept loop_cover_7 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "acc_unstructured_loop"}> ({
+    "acc.loop"() <{independent = [#acc.device_type<none>], operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>, unstructured, gangOperandsSegments = array<i32: 0>}> ({
+      "acc.yield"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @acc_unstructured_loop() {
+    acc.loop gang() {
+      acc.yield
+    } attributes {independent = [#acc.device_type<none>], unstructured}
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "acc_unstructured_loop"}> ({
+    "acc.loop"() <{gangOperandsSegments = array<i32: 0>, independent = [#acc.device_type<none>], operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>, unstructured}> ({
+      "acc.yield"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

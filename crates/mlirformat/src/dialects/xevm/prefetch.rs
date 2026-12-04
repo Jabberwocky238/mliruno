@@ -69,5 +69,33 @@ mod tests {
 
 "#,
         }
+        accept prefetch_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr<1>) -> (), sym_name = "prefetch"}> ({
+  ^bb0(%arg0: !llvm.ptr<1>):
+    "xevm.prefetch"(%arg0) : (!llvm.ptr<1>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @prefetch(%arg0: !llvm.ptr<1>) {
+    xevm.prefetch %arg0  : (!llvm.ptr<1>)
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr<1>) -> (), sym_name = "prefetch"}> ({
+  ^bb0(%arg0: !llvm.ptr<1>):
+    "xevm.prefetch"(%arg0) : (!llvm.ptr<1>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

@@ -140,5 +140,39 @@ func.func @cstr_require(%arg0: i1) -> !shape.witness {
 
 "#,
         }
+        accept cstr_eq_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!shape.shape, tensor<?xindex>, tensor<3xindex>) -> !shape.witness, sym_name = "assuming_all_to_cstr_eq"}> ({
+  ^bb0(%arg0: !shape.shape, %arg1: tensor<?xindex>, %arg2: tensor<3xindex>):
+    %0 = "shape.cstr_eq"() : () -> !shape.witness
+    %1 = "shape.cstr_eq"(%arg1, %arg2) : (tensor<?xindex>, tensor<3xindex>) -> !shape.witness
+    %2 = "shape.assuming_all"(%0, %1) : (!shape.witness, !shape.witness) -> !shape.witness
+    "func.return"(%2) : (!shape.witness) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @assuming_all_to_cstr_eq(%arg0: !shape.shape, %arg1: tensor<?xindex>, %arg2: tensor<3xindex>) -> !shape.witness {
+    %0 = shape.cstr_eq  : 
+    %1 = shape.cstr_eq %arg1, %arg2 : tensor<?xindex>, tensor<3xindex>
+    %2 = shape.assuming_all %0, %1
+    return %2 : !shape.witness
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!shape.shape, tensor<?xindex>, tensor<3xindex>) -> !shape.witness, sym_name = "assuming_all_to_cstr_eq"}> ({
+  ^bb0(%arg0: !shape.shape, %arg1: tensor<?xindex>, %arg2: tensor<3xindex>):
+    %0 = "shape.cstr_eq"() : () -> !shape.witness
+    %1 = "shape.cstr_eq"(%arg1, %arg2) : (tensor<?xindex>, tensor<3xindex>) -> !shape.witness
+    %2 = "shape.assuming_all"(%0, %1) : (!shape.witness, !shape.witness) -> !shape.witness
+    "func.return"(%2) : (!shape.witness) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

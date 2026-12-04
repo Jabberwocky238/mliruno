@@ -78,7 +78,7 @@ def balanced(s, at):
             q = not q
         elif not q and c in pairs:
             depth += 1
-        elif not q and c in pairs.values():
+        elif not q and c in pairs.values() and not (c == ">" and s[i - 1] == "-"):
             depth -= 1
             if depth == 0:
                 return s[at + 1:i]
@@ -93,7 +93,7 @@ def top_split(s):
             q = not q
         if not q and c in "([{<":
             depth += 1
-        elif not q and c in ")]}>":
+        elif not q and c in ")]}>" and not (c == ">" and i > 0 and s[i - 1] == "-"):
             depth -= 1
         if c == "," and depth == 0 and not q:
             out.append(cur.strip())

@@ -117,5 +117,33 @@ mod tests {
 
 "#,
         }
+        accept custom_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<1x16xf32>) -> (), sym_name = "zero_results"}> ({
+  ^bb0(%arg0: tensor<1x16xf32>):
+    "tosa.custom"() <{domain_name = "test", implementation_attrs = "{}", operator_name = "NoResult"}> : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @zero_results(%arg0: tensor<1x16xf32>) {
+    tosa.custom  {domain_name = "test", implementation_attrs = "{}", operator_name = "NoResult"} : () -> ()
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<1x16xf32>) -> (), sym_name = "zero_results"}> ({
+  ^bb0(%arg0: tensor<1x16xf32>):
+    "tosa.custom"() <{domain_name = "test", implementation_attrs = "{}", operator_name = "NoResult"}> : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

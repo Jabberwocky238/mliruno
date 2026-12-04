@@ -201,5 +201,89 @@ mod tests {
 
 "#,
         }
+        accept print_cover_1 {
+            input: r#""builtin.module"() ({
+  "transform.named_sequence"() <{function_type = (!transform.any_op) -> (), sym_name = "__transform_main", sym_visibility = "private"}> ({
+  ^bb0(%arg0: !transform.any_op):
+    "transform.print"(%arg0) <{name = "in self-contained", assume_verified = unit}> : (!transform.any_op) -> ()
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+}) {transform.with_named_sequence} : () -> ()
+
+"#,
+            custom: r#"module attributes {transform.with_named_sequence} {
+  transform.named_sequence private @__transform_main(%arg0: !transform.any_op) {
+    transform.print %arg0 {assume_verified, name = "in self-contained"} : !transform.any_op
+    transform.yield 
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "transform.named_sequence"() <{function_type = (!transform.any_op) -> (), sym_name = "__transform_main", sym_visibility = "private"}> ({
+  ^bb0(%arg0: !transform.any_op):
+    "transform.print"(%arg0) <{assume_verified, name = "in self-contained"}> : (!transform.any_op) -> ()
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+}) {transform.with_named_sequence} : () -> ()
+
+"#,
+        }
+        accept print_cover_2 {
+            input: r#""builtin.module"() ({
+  "transform.named_sequence"() <{function_type = (!transform.any_op) -> (), sym_name = "__transform_main", sym_visibility = "private"}> ({
+  ^bb0(%arg0: !transform.any_op):
+    "transform.print"(%arg0) <{name = "in self-contained", skip_regions = unit}> : (!transform.any_op) -> ()
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+}) {transform.with_named_sequence} : () -> ()
+
+"#,
+            custom: r#"module attributes {transform.with_named_sequence} {
+  transform.named_sequence private @__transform_main(%arg0: !transform.any_op) {
+    transform.print %arg0 {name = "in self-contained", skip_regions} : !transform.any_op
+    transform.yield 
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "transform.named_sequence"() <{function_type = (!transform.any_op) -> (), sym_name = "__transform_main", sym_visibility = "private"}> ({
+  ^bb0(%arg0: !transform.any_op):
+    "transform.print"(%arg0) <{name = "in self-contained", skip_regions}> : (!transform.any_op) -> ()
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+}) {transform.with_named_sequence} : () -> ()
+
+"#,
+        }
+        accept print_cover_3 {
+            input: r#""builtin.module"() ({
+  "transform.named_sequence"() <{function_type = (!transform.any_op) -> (), sym_name = "__transform_main", sym_visibility = "private"}> ({
+  ^bb0(%arg0: !transform.any_op):
+    "transform.print"(%arg0) <{name = "in self-contained", use_local_scope = unit}> : (!transform.any_op) -> ()
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+}) {transform.with_named_sequence} : () -> ()
+
+"#,
+            custom: r#"module attributes {transform.with_named_sequence} {
+  transform.named_sequence private @__transform_main(%arg0: !transform.any_op) {
+    transform.print %arg0 {name = "in self-contained", use_local_scope} : !transform.any_op
+    transform.yield 
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "transform.named_sequence"() <{function_type = (!transform.any_op) -> (), sym_name = "__transform_main", sym_visibility = "private"}> ({
+  ^bb0(%arg0: !transform.any_op):
+    "transform.print"(%arg0) <{name = "in self-contained", use_local_scope}> : (!transform.any_op) -> ()
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+}) {transform.with_named_sequence} : () -> ()
+
+"#,
+        }
     }
 }

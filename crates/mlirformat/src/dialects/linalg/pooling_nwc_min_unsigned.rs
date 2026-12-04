@@ -148,5 +148,89 @@ mod tests {
 
 "#,
         }
+        accept pooling_nwc_min_unsigned_cover_0 {
+            input: r#"#map = affine_map<(d0, d1, d2, d3) -> (d0, d1 * 4 + d3 * 2, d2)>
+#map1 = affine_map<(d0, d1, d2, d3) -> (d3)>
+#map2 = affine_map<(d0, d1, d2, d3) -> (d0, d1, d2)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<1x16x1xi32>, tensor<2xi32>, tensor<1x4x1xi32>) -> tensor<1x4x1xi32>, sym_name = "generalize_pooling_nwc_min_unsigned_i32"}> ({
+  ^bb0(%arg0: tensor<1x16x1xi32>, %arg1: tensor<2xi32>, %arg2: tensor<1x4x1xi32>):
+    %0 = "linalg.pooling_nwc_min_unsigned"(%arg0, %arg1, %arg2) <{operandSegmentSizes = array<i32: 2, 1>, strides = dense<4> : tensor<1xi64>}> ({
+    ^bb0(%arg3: i32, %arg4: i32, %arg5: i32):
+      %1 = "arith.minui"(%arg5, %arg3) : (i32, i32) -> i32
+      "linalg.yield"(%1) : (i32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2]} : (tensor<1x16x1xi32>, tensor<2xi32>, tensor<1x4x1xi32>) -> tensor<1x4x1xi32>
+    "func.return"(%0) : (tensor<1x4x1xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @generalize_pooling_nwc_min_unsigned_i32(%arg0: tensor<1x16x1xi32>, %arg1: tensor<2xi32>, %arg2: tensor<1x4x1xi32>) -> tensor<1x4x1xi32> {
+    %0 = linalg.pooling_nwc_min_unsigned {strides = dense<4> : tensor<1xi64>} ins(%arg0, %arg1 : tensor<1x16x1xi32>, tensor<2xi32>) outs(%arg2 : tensor<1x4x1xi32>) -> tensor<1x4x1xi32>
+    return %0 : tensor<1x4x1xi32>
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2, d3) -> (d0, d1 * 4 + d3 * 2, d2)>
+#map1 = affine_map<(d0, d1, d2, d3) -> (d3)>
+#map2 = affine_map<(d0, d1, d2, d3) -> (d0, d1, d2)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<1x16x1xi32>, tensor<2xi32>, tensor<1x4x1xi32>) -> tensor<1x4x1xi32>, sym_name = "generalize_pooling_nwc_min_unsigned_i32"}> ({
+  ^bb0(%arg0: tensor<1x16x1xi32>, %arg1: tensor<2xi32>, %arg2: tensor<1x4x1xi32>):
+    %0 = "linalg.pooling_nwc_min_unsigned"(%arg0, %arg1, %arg2) <{operandSegmentSizes = array<i32: 2, 1>, strides = dense<4> : tensor<1xi64>}> ({
+    ^bb0(%arg3: i32, %arg4: i32, %arg5: i32):
+      %1 = "arith.minui"(%arg5, %arg3) : (i32, i32) -> i32
+      "linalg.yield"(%1) : (i32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2]} : (tensor<1x16x1xi32>, tensor<2xi32>, tensor<1x4x1xi32>) -> tensor<1x4x1xi32>
+    "func.return"(%0) : (tensor<1x4x1xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept pooling_nwc_min_unsigned_cover_1 {
+            input: r#"#map = affine_map<(d0, d1, d2, d3) -> (d0, d1 * 4 + d3 * 2, d2)>
+#map1 = affine_map<(d0, d1, d2, d3) -> (d3)>
+#map2 = affine_map<(d0, d1, d2, d3) -> (d0, d1, d2)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<1x16x1xi32>, tensor<2xi32>, tensor<1x4x1xi32>) -> tensor<1x4x1xi32>, sym_name = "generalize_pooling_nwc_min_unsigned_i32"}> ({
+  ^bb0(%arg0: tensor<1x16x1xi32>, %arg1: tensor<2xi32>, %arg2: tensor<1x4x1xi32>):
+    %0 = "linalg.pooling_nwc_min_unsigned"(%arg0, %arg1, %arg2) <{dilations = dense<2> : tensor<1xi64>, operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg3: i32, %arg4: i32, %arg5: i32):
+      %1 = "arith.minui"(%arg5, %arg3) : (i32, i32) -> i32
+      "linalg.yield"(%1) : (i32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2]} : (tensor<1x16x1xi32>, tensor<2xi32>, tensor<1x4x1xi32>) -> tensor<1x4x1xi32>
+    "func.return"(%0) : (tensor<1x4x1xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @generalize_pooling_nwc_min_unsigned_i32(%arg0: tensor<1x16x1xi32>, %arg1: tensor<2xi32>, %arg2: tensor<1x4x1xi32>) -> tensor<1x4x1xi32> {
+    %0 = linalg.pooling_nwc_min_unsigned {dilations = dense<2> : tensor<1xi64>} ins(%arg0, %arg1 : tensor<1x16x1xi32>, tensor<2xi32>) outs(%arg2 : tensor<1x4x1xi32>) -> tensor<1x4x1xi32>
+    return %0 : tensor<1x4x1xi32>
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2, d3) -> (d0, d1 * 4 + d3 * 2, d2)>
+#map1 = affine_map<(d0, d1, d2, d3) -> (d3)>
+#map2 = affine_map<(d0, d1, d2, d3) -> (d0, d1, d2)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<1x16x1xi32>, tensor<2xi32>, tensor<1x4x1xi32>) -> tensor<1x4x1xi32>, sym_name = "generalize_pooling_nwc_min_unsigned_i32"}> ({
+  ^bb0(%arg0: tensor<1x16x1xi32>, %arg1: tensor<2xi32>, %arg2: tensor<1x4x1xi32>):
+    %0 = "linalg.pooling_nwc_min_unsigned"(%arg0, %arg1, %arg2) <{dilations = dense<2> : tensor<1xi64>, operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg3: i32, %arg4: i32, %arg5: i32):
+      %1 = "arith.minui"(%arg5, %arg3) : (i32, i32) -> i32
+      "linalg.yield"(%1) : (i32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2]} : (tensor<1x16x1xi32>, tensor<2xi32>, tensor<1x4x1xi32>) -> tensor<1x4x1xi32>
+    "func.return"(%0) : (tensor<1x4x1xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

@@ -61,5 +61,43 @@ mod cases {
 
 "#,
         }
+        accept workshare_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "omp_workshare_multiple_blocks"}> ({
+    "omp.workshare"() <{nowait = unit}> ({
+      "cf.br"()[^bb1] : () -> ()
+    ^bb1:  // pred: ^bb0
+      "omp.terminator"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @omp_workshare_multiple_blocks() {
+    omp.workshare nowait {
+      cf.br ^bb1
+    ^bb1:  // pred: ^bb0
+      omp.terminator
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "omp_workshare_multiple_blocks"}> ({
+    "omp.workshare"() <{nowait}> ({
+      "cf.br"()[^bb1] : () -> ()
+    ^bb1:  // pred: ^bb0
+      "omp.terminator"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

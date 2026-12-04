@@ -189,5 +189,39 @@ mod tests {
 
 "#,
         }
+        accept subgroup_mma_compute_cover_0 {
+            input: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "test_module"}> ({
+    "func.func"() <{function_type = (!gpu.mma_matrix<32x16xsi8, "AOp">, !gpu.mma_matrix<16x8xsi8, "BOp">, !gpu.mma_matrix<32x8xi32, "COp">) -> !gpu.mma_matrix<32x8xi32, "COp">, sym_name = "gpu_wmma_mma_int8_op"}> ({
+    ^bb0(%arg0: !gpu.mma_matrix<32x16xsi8, "AOp">, %arg1: !gpu.mma_matrix<16x8xsi8, "BOp">, %arg2: !gpu.mma_matrix<32x8xi32, "COp">):
+      %0 = "gpu.subgroup_mma_compute"(%arg0, %arg1, %arg2) <{a_transpose, b_transpose = unit}> : (!gpu.mma_matrix<32x16xsi8, "AOp">, !gpu.mma_matrix<16x8xsi8, "BOp">, !gpu.mma_matrix<32x8xi32, "COp">) -> !gpu.mma_matrix<32x8xi32, "COp">
+      "func.return"(%0) : (!gpu.mma_matrix<32x8xi32, "COp">) -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  gpu.module @test_module {
+    func.func @gpu_wmma_mma_int8_op(%arg0: !gpu.mma_matrix<32x16xsi8, "AOp">, %arg1: !gpu.mma_matrix<16x8xsi8, "BOp">, %arg2: !gpu.mma_matrix<32x8xi32, "COp">) -> !gpu.mma_matrix<32x8xi32, "COp"> {
+      %0 = gpu.subgroup_mma_compute %arg0, %arg1, %arg2 {a_transpose, b_transpose} : !gpu.mma_matrix<32x16xsi8, "AOp">, !gpu.mma_matrix<16x8xsi8, "BOp"> -> !gpu.mma_matrix<32x8xi32, "COp">
+      return %0 : !gpu.mma_matrix<32x8xi32, "COp">
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "test_module"}> ({
+    "func.func"() <{function_type = (!gpu.mma_matrix<32x16xsi8, "AOp">, !gpu.mma_matrix<16x8xsi8, "BOp">, !gpu.mma_matrix<32x8xi32, "COp">) -> !gpu.mma_matrix<32x8xi32, "COp">, sym_name = "gpu_wmma_mma_int8_op"}> ({
+    ^bb0(%arg0: !gpu.mma_matrix<32x16xsi8, "AOp">, %arg1: !gpu.mma_matrix<16x8xsi8, "BOp">, %arg2: !gpu.mma_matrix<32x8xi32, "COp">):
+      %0 = "gpu.subgroup_mma_compute"(%arg0, %arg1, %arg2) <{a_transpose, b_transpose}> : (!gpu.mma_matrix<32x16xsi8, "AOp">, !gpu.mma_matrix<16x8xsi8, "BOp">, !gpu.mma_matrix<32x8xi32, "COp">) -> !gpu.mma_matrix<32x8xi32, "COp">
+      "func.return"(%0) : (!gpu.mma_matrix<32x8xi32, "COp">) -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

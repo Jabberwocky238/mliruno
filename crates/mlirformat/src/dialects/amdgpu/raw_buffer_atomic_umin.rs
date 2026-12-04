@@ -74,5 +74,33 @@ mod cases {
 
 "#,
         }
+        accept raw_buffer_atomic_umin_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32, memref<64xi32>, i32) -> i32, sym_name = "gpu_gcn_raw_buffer_atomic_umin_i32"}> ({
+  ^bb0(%arg0: i32, %arg1: memref<64xi32>, %arg2: i32):
+    %0 = "amdgpu.raw_buffer_atomic_umin"(%arg0, %arg1, %arg2) <{boundsCheck = true, operandSegmentSizes = array<i32: 1, 1, 1, 0>, indexOffset = 0 : i32}> : (i32, memref<64xi32>, i32) -> i32
+    "func.return"(%0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @gpu_gcn_raw_buffer_atomic_umin_i32(%arg0: i32, %arg1: memref<64xi32>, %arg2: i32) -> i32 {
+    %0 = amdgpu.raw_buffer_atomic_umin {indexOffset = 0 : i32} %arg0 -> %arg1[%arg2] : i32 -> memref<64xi32>, i32
+    return %0 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32, memref<64xi32>, i32) -> i32, sym_name = "gpu_gcn_raw_buffer_atomic_umin_i32"}> ({
+  ^bb0(%arg0: i32, %arg1: memref<64xi32>, %arg2: i32):
+    %0 = "amdgpu.raw_buffer_atomic_umin"(%arg0, %arg1, %arg2) <{boundsCheck = true, indexOffset = 0 : i32, operandSegmentSizes = array<i32: 1, 1, 1, 0>}> : (i32, memref<64xi32>, i32) -> i32
+    "func.return"(%0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

@@ -1249,5 +1249,83 @@ llvm.func @_QPtest() {
 
 "#,
         }
+        accept taskloop_context_cover_7 {
+            input: r#""builtin.module"() ({
+  "omp.private"() <{data_sharing_type = #omp<data_sharing_type{type = private}>, sym_name = "_QPtest_taskloop_boundsEi_private_i32", type = i32}> ({
+  }, {
+  }, {
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "_QPtest_taskloop_bounds", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    %0 = "llvm.mlir.constant"() <{value = 1 : i64}> : () -> i64
+    %1 = "llvm.alloca"(%0) <{elem_type = i32}> {bindc_name = "i"} : (i64) -> !llvm.ptr
+    %2 = "llvm.mlir.constant"() <{value = 1 : i32}> : () -> i32
+    %3 = "llvm.mlir.constant"() <{value = 10 : i32}> : () -> i32
+    %4 = "llvm.mlir.constant"() <{value = 1 : i32}> : () -> i32
+    "omp.taskloop.context"(%1) <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 1, 0>, private_syms = [@_QPtest_taskloop_boundsEi_private_i32], private_needs_barrier = unit}> ({
+    ^bb0(%arg0: !llvm.ptr):
+      "omp.taskloop.wrapper"() ({
+        "omp.loop_nest"(%2, %3, %4) <{loop_inclusive}> ({
+        ^bb0(%arg1: i32):
+          "llvm.store"(%arg1, %arg0) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+          "omp.yield"() : () -> ()
+        }) : (i32, i32, i32) -> ()
+      }) : () -> ()
+      "omp.terminator"() : () -> ()
+    }) {omp.combined} : (!llvm.ptr) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  omp.private {type = private} @_QPtest_taskloop_boundsEi_private_i32 : i32
+  llvm.func @_QPtest_taskloop_bounds() {
+    %0 = llvm.mlir.constant(1 : i64) : i64
+    %1 = llvm.alloca %0 x i32 {bindc_name = "i"} : (i64) -> !llvm.ptr
+    %2 = llvm.mlir.constant(1 : i32) : i32
+    %3 = llvm.mlir.constant(10 : i32) : i32
+    %4 = llvm.mlir.constant(1 : i32) : i32
+    omp.taskloop.context private(@_QPtest_taskloop_boundsEi_private_i32 %1 -> %arg0 : !llvm.ptr) private_barrier {
+      omp.taskloop.wrapper {
+        omp.loop_nest (%arg1) : i32 = (%2) to (%3) inclusive step (%4) {
+          llvm.store %arg1, %arg0 : i32, !llvm.ptr
+          omp.yield
+        }
+      }
+      omp.terminator
+    } {omp.combined}
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "omp.private"() <{data_sharing_type = #omp<data_sharing_type{type = private}>, sym_name = "_QPtest_taskloop_boundsEi_private_i32", type = i32}> ({
+  }, {
+  }, {
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "_QPtest_taskloop_bounds", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    %0 = "llvm.mlir.constant"() <{value = 1 : i64}> : () -> i64
+    %1 = "llvm.alloca"(%0) <{elem_type = i32}> {bindc_name = "i"} : (i64) -> !llvm.ptr
+    %2 = "llvm.mlir.constant"() <{value = 1 : i32}> : () -> i32
+    %3 = "llvm.mlir.constant"() <{value = 10 : i32}> : () -> i32
+    %4 = "llvm.mlir.constant"() <{value = 1 : i32}> : () -> i32
+    "omp.taskloop.context"(%1) <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 1, 0>, private_needs_barrier, private_syms = [@_QPtest_taskloop_boundsEi_private_i32]}> ({
+    ^bb0(%arg0: !llvm.ptr):
+      "omp.taskloop.wrapper"() ({
+        "omp.loop_nest"(%2, %3, %4) <{loop_inclusive}> ({
+        ^bb0(%arg1: i32):
+          "llvm.store"(%arg1, %arg0) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+          "omp.yield"() : () -> ()
+        }) : (i32, i32, i32) -> ()
+      }) : () -> ()
+      "omp.terminator"() : () -> ()
+    }) {omp.combined} : (!llvm.ptr) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

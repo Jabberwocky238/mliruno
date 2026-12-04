@@ -166,5 +166,37 @@ mod tests {
 
 "#,
         }
+        accept global_id_cover_0 {
+            input: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "kernel"}> ({
+    "gpu.func"() <{function_type = () -> index}> ({
+      %0 = "gpu.global_id"() <{dimension = #gpu<dim x>, upper_bound = 0 : index}> : () -> index
+      "gpu.return"(%0) : (index) -> ()
+    }) {sym_name = "gpu_global_id"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  gpu.module @kernel {
+    gpu.func @gpu_global_id() -> index {
+      %global_id_x = gpu.global_id x upper_bound 0
+      gpu.return %global_id_x : index
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "kernel"}> ({
+    "gpu.func"() <{function_type = () -> index}> ({
+      %0 = "gpu.global_id"() <{dimension = #gpu<dim x>, upper_bound = 0 : index}> : () -> index
+      "gpu.return"(%0) : (index) -> ()
+    }) {sym_name = "gpu_global_id"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

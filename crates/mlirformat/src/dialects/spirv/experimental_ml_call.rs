@@ -45,5 +45,33 @@ mod cases {
 
 "#,
         }
+        accept experimentalml_call_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: i32):
+    %0 = "spirv.ExperimentalML.Call"() <{opcode = 0 : i32}> : () -> i32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: i32) {
+    %0 = spirv.ExperimentalML.Call opcode = 0,  : () -> i32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: i32):
+    %0 = "spirv.ExperimentalML.Call"() <{opcode = 0 : i32}> : () -> i32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

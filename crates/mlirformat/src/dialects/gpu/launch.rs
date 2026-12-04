@@ -421,5 +421,149 @@ func.func @test_gpu_launch_region() {
 
 "#,
         }
+        accept launch_cover_2 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32) -> (), sym_name = "test_math"}> ({
+  ^bb0(%arg0: f32):
+    %0 = "arith.constant"() <{value = 2 : index}> : () -> index
+    %1 = "arith.constant"() <{value = 1 : index}> : () -> index
+    "gpu.launch"(%1, %1, %1, %0, %1, %1) <{operandSegmentSizes = array<i32: 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0>, function = @f}> ({
+    ^bb0(%arg1: index, %arg2: index, %arg3: index, %arg4: index, %arg5: index, %arg6: index, %arg7: index, %arg8: index, %arg9: index, %arg10: index, %arg11: index, %arg12: index):
+      %2 = "math.exp"(%arg0) <{fastmath = #arith.fastmath<none>}> : (f32) -> f32
+      "gpu.printf"(%2) <{format = "%f"}> : (f32) -> ()
+      "gpu.terminator"() : () -> ()
+    }) : (index, index, index, index, index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @test_math(%arg0: f32) {
+    %c2 = arith.constant 2 : index
+    %c1 = arith.constant 1 : index
+    gpu.launch blocks(%arg1, %arg2, %arg3) in (%arg7 = %c1, %arg8 = %c1, %arg9 = %c1) threads(%arg4, %arg5, %arg6) in (%arg10 = %c2, %arg11 = %c1, %arg12 = %c1) function(@f) {
+      %0 = math.exp %arg0 : f32
+      gpu.printf "%f", %0 : f32
+      gpu.terminator
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32) -> (), sym_name = "test_math"}> ({
+  ^bb0(%arg0: f32):
+    %0 = "arith.constant"() <{value = 2 : index}> : () -> index
+    %1 = "arith.constant"() <{value = 1 : index}> : () -> index
+    "gpu.launch"(%1, %1, %1, %0, %1, %1) <{function = @f, operandSegmentSizes = array<i32: 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0>}> ({
+    ^bb0(%arg1: index, %arg2: index, %arg3: index, %arg4: index, %arg5: index, %arg6: index, %arg7: index, %arg8: index, %arg9: index, %arg10: index, %arg11: index, %arg12: index):
+      %2 = "math.exp"(%arg0) <{fastmath = #arith.fastmath<none>}> : (f32) -> f32
+      "gpu.printf"(%2) <{format = "%f"}> : (f32) -> ()
+      "gpu.terminator"() : () -> ()
+    }) : (index, index, index, index, index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept launch_cover_3 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32) -> (), sym_name = "test_math"}> ({
+  ^bb0(%arg0: f32):
+    %0 = "arith.constant"() <{value = 2 : index}> : () -> index
+    %1 = "arith.constant"() <{value = 1 : index}> : () -> index
+    "gpu.launch"(%1, %1, %1, %0, %1, %1) <{operandSegmentSizes = array<i32: 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0>, module = @f}> ({
+    ^bb0(%arg1: index, %arg2: index, %arg3: index, %arg4: index, %arg5: index, %arg6: index, %arg7: index, %arg8: index, %arg9: index, %arg10: index, %arg11: index, %arg12: index):
+      %2 = "math.exp"(%arg0) <{fastmath = #arith.fastmath<none>}> : (f32) -> f32
+      "gpu.printf"(%2) <{format = "%f"}> : (f32) -> ()
+      "gpu.terminator"() : () -> ()
+    }) : (index, index, index, index, index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @test_math(%arg0: f32) {
+    %c2 = arith.constant 2 : index
+    %c1 = arith.constant 1 : index
+    gpu.launch blocks(%arg1, %arg2, %arg3) in (%arg7 = %c1, %arg8 = %c1, %arg9 = %c1) threads(%arg4, %arg5, %arg6) in (%arg10 = %c2, %arg11 = %c1, %arg12 = %c1) module(@f) {
+      %0 = math.exp %arg0 : f32
+      gpu.printf "%f", %0 : f32
+      gpu.terminator
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32) -> (), sym_name = "test_math"}> ({
+  ^bb0(%arg0: f32):
+    %0 = "arith.constant"() <{value = 2 : index}> : () -> index
+    %1 = "arith.constant"() <{value = 1 : index}> : () -> index
+    "gpu.launch"(%1, %1, %1, %0, %1, %1) <{module = @f, operandSegmentSizes = array<i32: 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0>}> ({
+    ^bb0(%arg1: index, %arg2: index, %arg3: index, %arg4: index, %arg5: index, %arg6: index, %arg7: index, %arg8: index, %arg9: index, %arg10: index, %arg11: index, %arg12: index):
+      %2 = "math.exp"(%arg0) <{fastmath = #arith.fastmath<none>}> : (f32) -> f32
+      "gpu.printf"(%2) <{format = "%f"}> : (f32) -> ()
+      "gpu.terminator"() : () -> ()
+    }) : (index, index, index, index, index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept launch_cover_4 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32) -> (), sym_name = "test_math"}> ({
+  ^bb0(%arg0: f32):
+    %0 = "arith.constant"() <{value = 2 : index}> : () -> index
+    %1 = "arith.constant"() <{value = 1 : index}> : () -> index
+    "gpu.launch"(%1, %1, %1, %0, %1, %1) <{operandSegmentSizes = array<i32: 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0>, workgroup_attributions = 0 : i64}> ({
+    ^bb0(%arg1: index, %arg2: index, %arg3: index, %arg4: index, %arg5: index, %arg6: index, %arg7: index, %arg8: index, %arg9: index, %arg10: index, %arg11: index, %arg12: index):
+      %2 = "math.exp"(%arg0) <{fastmath = #arith.fastmath<none>}> : (f32) -> f32
+      "gpu.printf"(%2) <{format = "%f"}> : (f32) -> ()
+      "gpu.terminator"() : () -> ()
+    }) : (index, index, index, index, index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @test_math(%arg0: f32) {
+    %c2 = arith.constant 2 : index
+    %c1 = arith.constant 1 : index
+    gpu.launch blocks(%arg1, %arg2, %arg3) in (%arg7 = %c1, %arg8 = %c1, %arg9 = %c1) threads(%arg4, %arg5, %arg6) in (%arg10 = %c2, %arg11 = %c1, %arg12 = %c1) {
+      %0 = math.exp %arg0 : f32
+      gpu.printf "%f", %0 : f32
+      gpu.terminator
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32) -> (), sym_name = "test_math"}> ({
+  ^bb0(%arg0: f32):
+    %0 = "arith.constant"() <{value = 2 : index}> : () -> index
+    %1 = "arith.constant"() <{value = 1 : index}> : () -> index
+    "gpu.launch"(%1, %1, %1, %0, %1, %1) <{operandSegmentSizes = array<i32: 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0>, workgroup_attributions = 0 : i64}> ({
+    ^bb0(%arg1: index, %arg2: index, %arg3: index, %arg4: index, %arg5: index, %arg6: index, %arg7: index, %arg8: index, %arg9: index, %arg10: index, %arg11: index, %arg12: index):
+      %2 = "math.exp"(%arg0) <{fastmath = #arith.fastmath<none>}> : (f32) -> f32
+      "gpu.printf"(%2) <{format = "%f"}> : (f32) -> ()
+      "gpu.terminator"() : () -> ()
+    }) : (index, index, index, index, index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

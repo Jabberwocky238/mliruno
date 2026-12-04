@@ -59,5 +59,33 @@ mod cases {
 
 "#,
         }
+        accept create_range_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!pdl.value, !pdl.range<value>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !pdl.value, %arg1: !pdl.range<value>):
+    %0 = "pdl_interp.create_range"() : () -> !pdl.range<value>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !pdl.value, %arg1: !pdl.range<value>) {
+    %0 = pdl_interp.create_range : !pdl.range<value>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!pdl.value, !pdl.range<value>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !pdl.value, %arg1: !pdl.range<value>):
+    %0 = "pdl_interp.create_range"() : () -> !pdl.range<value>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

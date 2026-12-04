@@ -116,5 +116,123 @@ mod tests {
 
 "#,
         }
+        accept depthwise_conv_3d_ndhwc_dhwcm_cover_0 {
+            input: r#"#map = affine_map<(d0, d1, d2, d3, d4, d5, d6, d7, d8) -> (d0, d1 * 2 + d5, d2 + d6, d3 * 3 + d7, d8)>
+#map1 = affine_map<(d0, d1, d2, d3, d4, d5, d6, d7, d8) -> (d5, d6, d7, d8, d4)>
+#map2 = affine_map<(d0, d1, d2, d3, d4, d5, d6, d7, d8) -> (d0, d1, d2, d3, d8, d4)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<2x6x13x12x6xf32>, tensor<2x1x3x6x6xf32>) -> tensor<2x3x13x4x6x6xf32>, sym_name = "depthwise_conv_3d_ndhwc_dhwcm"}> ({
+  ^bb0(%arg0: tensor<2x6x13x12x6xf32>, %arg1: tensor<2x1x3x6x6xf32>):
+    %0 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+    %1 = "tensor.empty"() : () -> tensor<2x3x13x4x6x6xf32>
+    %2 = "linalg.fill"(%0, %1) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg5: f32, %arg6: f32):
+      "linalg.yield"(%arg5) : (f32) -> ()
+    }) : (f32, tensor<2x3x13x4x6x6xf32>) -> tensor<2x3x13x4x6x6xf32>
+    %3 = "linalg.depthwise_conv_3d_ndhwc_dhwcm"(%arg0, %arg1, %2) <{operandSegmentSizes = array<i32: 2, 1>, strides = dense<[2, 1, 3]> : tensor<3xi64>}> ({
+    ^bb0(%arg2: f32, %arg3: f32, %arg4: f32):
+      %4 = "arith.mulf"(%arg2, %arg3) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %5 = "arith.addf"(%arg4, %4) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%5) : (f32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2]} : (tensor<2x6x13x12x6xf32>, tensor<2x1x3x6x6xf32>, tensor<2x3x13x4x6x6xf32>) -> tensor<2x3x13x4x6x6xf32>
+    "func.return"(%3) : (tensor<2x3x13x4x6x6xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @depthwise_conv_3d_ndhwc_dhwcm(%arg0: tensor<2x6x13x12x6xf32>, %arg1: tensor<2x1x3x6x6xf32>) -> tensor<2x3x13x4x6x6xf32> {
+    %cst = arith.constant 0.000000e+00 : f32
+    %0 = tensor.empty() : tensor<2x3x13x4x6x6xf32>
+    %1 = linalg.fill ins(%cst : f32) outs(%0 : tensor<2x3x13x4x6x6xf32>) -> tensor<2x3x13x4x6x6xf32>
+    %2 = linalg.depthwise_conv_3d_ndhwc_dhwcm {strides = dense<[2, 1, 3]> : tensor<3xi64>} ins(%arg0, %arg1 : tensor<2x6x13x12x6xf32>, tensor<2x1x3x6x6xf32>) outs(%1 : tensor<2x3x13x4x6x6xf32>) -> tensor<2x3x13x4x6x6xf32>
+    return %2 : tensor<2x3x13x4x6x6xf32>
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2, d3, d4, d5, d6, d7, d8) -> (d0, d1 * 2 + d5, d2 + d6, d3 * 3 + d7, d8)>
+#map1 = affine_map<(d0, d1, d2, d3, d4, d5, d6, d7, d8) -> (d5, d6, d7, d8, d4)>
+#map2 = affine_map<(d0, d1, d2, d3, d4, d5, d6, d7, d8) -> (d0, d1, d2, d3, d8, d4)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<2x6x13x12x6xf32>, tensor<2x1x3x6x6xf32>) -> tensor<2x3x13x4x6x6xf32>, sym_name = "depthwise_conv_3d_ndhwc_dhwcm"}> ({
+  ^bb0(%arg0: tensor<2x6x13x12x6xf32>, %arg1: tensor<2x1x3x6x6xf32>):
+    %0 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+    %1 = "tensor.empty"() : () -> tensor<2x3x13x4x6x6xf32>
+    %2 = "linalg.fill"(%0, %1) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg5: f32, %arg6: f32):
+      "linalg.yield"(%arg5) : (f32) -> ()
+    }) : (f32, tensor<2x3x13x4x6x6xf32>) -> tensor<2x3x13x4x6x6xf32>
+    %3 = "linalg.depthwise_conv_3d_ndhwc_dhwcm"(%arg0, %arg1, %2) <{operandSegmentSizes = array<i32: 2, 1>, strides = dense<[2, 1, 3]> : tensor<3xi64>}> ({
+    ^bb0(%arg2: f32, %arg3: f32, %arg4: f32):
+      %4 = "arith.mulf"(%arg2, %arg3) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %5 = "arith.addf"(%arg4, %4) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%5) : (f32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2]} : (tensor<2x6x13x12x6xf32>, tensor<2x1x3x6x6xf32>, tensor<2x3x13x4x6x6xf32>) -> tensor<2x3x13x4x6x6xf32>
+    "func.return"(%3) : (tensor<2x3x13x4x6x6xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept depthwise_conv_3d_ndhwc_dhwcm_cover_1 {
+            input: r#"#map = affine_map<(d0, d1, d2, d3, d4, d5, d6, d7, d8) -> (d0, d1 * 2 + d5, d2 + d6, d3 * 3 + d7, d8)>
+#map1 = affine_map<(d0, d1, d2, d3, d4, d5, d6, d7, d8) -> (d5, d6, d7, d8, d4)>
+#map2 = affine_map<(d0, d1, d2, d3, d4, d5, d6, d7, d8) -> (d0, d1, d2, d3, d8, d4)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<2x6x13x12x6xf32>, tensor<2x1x3x6x6xf32>) -> tensor<2x3x13x4x6x6xf32>, sym_name = "depthwise_conv_3d_ndhwc_dhwcm"}> ({
+  ^bb0(%arg0: tensor<2x6x13x12x6xf32>, %arg1: tensor<2x1x3x6x6xf32>):
+    %0 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+    %1 = "tensor.empty"() : () -> tensor<2x3x13x4x6x6xf32>
+    %2 = "linalg.fill"(%0, %1) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg5: f32, %arg6: f32):
+      "linalg.yield"(%arg5) : (f32) -> ()
+    }) : (f32, tensor<2x3x13x4x6x6xf32>) -> tensor<2x3x13x4x6x6xf32>
+    %3 = "linalg.depthwise_conv_3d_ndhwc_dhwcm"(%arg0, %arg1, %2) <{dilations = dense<1> : tensor<3xi64>, operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg2: f32, %arg3: f32, %arg4: f32):
+      %4 = "arith.mulf"(%arg2, %arg3) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %5 = "arith.addf"(%arg4, %4) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%5) : (f32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2]} : (tensor<2x6x13x12x6xf32>, tensor<2x1x3x6x6xf32>, tensor<2x3x13x4x6x6xf32>) -> tensor<2x3x13x4x6x6xf32>
+    "func.return"(%3) : (tensor<2x3x13x4x6x6xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @depthwise_conv_3d_ndhwc_dhwcm(%arg0: tensor<2x6x13x12x6xf32>, %arg1: tensor<2x1x3x6x6xf32>) -> tensor<2x3x13x4x6x6xf32> {
+    %cst = arith.constant 0.000000e+00 : f32
+    %0 = tensor.empty() : tensor<2x3x13x4x6x6xf32>
+    %1 = linalg.fill ins(%cst : f32) outs(%0 : tensor<2x3x13x4x6x6xf32>) -> tensor<2x3x13x4x6x6xf32>
+    %2 = linalg.depthwise_conv_3d_ndhwc_dhwcm {dilations = dense<1> : tensor<3xi64>} ins(%arg0, %arg1 : tensor<2x6x13x12x6xf32>, tensor<2x1x3x6x6xf32>) outs(%1 : tensor<2x3x13x4x6x6xf32>) -> tensor<2x3x13x4x6x6xf32>
+    return %2 : tensor<2x3x13x4x6x6xf32>
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2, d3, d4, d5, d6, d7, d8) -> (d0, d1 * 2 + d5, d2 + d6, d3 * 3 + d7, d8)>
+#map1 = affine_map<(d0, d1, d2, d3, d4, d5, d6, d7, d8) -> (d5, d6, d7, d8, d4)>
+#map2 = affine_map<(d0, d1, d2, d3, d4, d5, d6, d7, d8) -> (d0, d1, d2, d3, d8, d4)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<2x6x13x12x6xf32>, tensor<2x1x3x6x6xf32>) -> tensor<2x3x13x4x6x6xf32>, sym_name = "depthwise_conv_3d_ndhwc_dhwcm"}> ({
+  ^bb0(%arg0: tensor<2x6x13x12x6xf32>, %arg1: tensor<2x1x3x6x6xf32>):
+    %0 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+    %1 = "tensor.empty"() : () -> tensor<2x3x13x4x6x6xf32>
+    %2 = "linalg.fill"(%0, %1) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg5: f32, %arg6: f32):
+      "linalg.yield"(%arg5) : (f32) -> ()
+    }) : (f32, tensor<2x3x13x4x6x6xf32>) -> tensor<2x3x13x4x6x6xf32>
+    %3 = "linalg.depthwise_conv_3d_ndhwc_dhwcm"(%arg0, %arg1, %2) <{dilations = dense<1> : tensor<3xi64>, operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg2: f32, %arg3: f32, %arg4: f32):
+      %4 = "arith.mulf"(%arg2, %arg3) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %5 = "arith.addf"(%arg4, %4) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%5) : (f32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2]} : (tensor<2x6x13x12x6xf32>, tensor<2x1x3x6x6xf32>, tensor<2x3x13x4x6x6xf32>) -> tensor<2x3x13x4x6x6xf32>
+    "func.return"(%3) : (tensor<2x3x13x4x6x6xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

@@ -144,5 +144,39 @@ mod tests {
 
 "#,
         }
+        accept copy_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<?xf32>) -> (), sym_name = "dce_self_linalg_copy"}> ({
+  ^bb0(%arg0: memref<?xf32>):
+    "linalg.copy"(%arg0, %arg0) <{operandSegmentSizes = array<i32: 1, 1>, cast = #linalg.type_fn<cast_signed>}> ({
+    ^bb0(%arg1: f32, %arg2: f32):
+      "linalg.yield"(%arg1) : (f32) -> ()
+    }) : (memref<?xf32>, memref<?xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @dce_self_linalg_copy(%arg0: memref<?xf32>) {
+    linalg.copy {cast = #linalg.type_fn<cast_signed>} ins(%arg0 : memref<?xf32>) outs(%arg0 : memref<?xf32>)
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<?xf32>) -> (), sym_name = "dce_self_linalg_copy"}> ({
+  ^bb0(%arg0: memref<?xf32>):
+    "linalg.copy"(%arg0, %arg0) <{cast = #linalg.type_fn<cast_signed>, operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg1: f32, %arg2: f32):
+      "linalg.yield"(%arg1) : (f32) -> ()
+    }) : (memref<?xf32>, memref<?xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

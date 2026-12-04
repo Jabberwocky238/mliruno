@@ -182,5 +182,50 @@ mod tests {
 
 "#,
         }
+        accept ordered_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index) -> (), sym_name = "omp_ordered"}> ({
+  ^bb0(%arg0: index):
+    "omp.wsloop"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0>, ordered = 1 : i64}> ({
+      "omp.loop_nest"(%arg0, %arg0, %arg0) ({
+      ^bb0(%arg1: index):
+        "omp.ordered"() <{doacross_num_loops = 1 : i64}> : () -> ()
+        "omp.yield"() : () -> ()
+      }) : (index, index, index) -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @omp_ordered(%arg0: index) {
+    omp.wsloop ordered(1) {
+      omp.loop_nest (%arg1) : index = (%arg0) to (%arg0) step (%arg0) {
+        omp.ordered {doacross_num_loops = 1 : i64}
+        omp.yield
+      }
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index) -> (), sym_name = "omp_ordered"}> ({
+  ^bb0(%arg0: index):
+    "omp.wsloop"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0>, ordered = 1 : i64}> ({
+      "omp.loop_nest"(%arg0, %arg0, %arg0) ({
+      ^bb0(%arg1: index):
+        "omp.ordered"() <{doacross_num_loops = 1 : i64}> : () -> ()
+        "omp.yield"() : () -> ()
+      }) : (index, index, index) -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

@@ -171,5 +171,54 @@ func.func @split_handle() {
 
 "#,
         }
+        accept call_cover_1 {
+            input: r#"#map = affine_map<() -> (1)>
+#map1 = affine_map<() -> (10)>
+"builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "func_noop"}> ({
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = () -> (), sym_name = "inline_into_affine_ops"}> ({
+    "affine.for"() <{lowerBoundMap = #map, operandSegmentSizes = array<i32: 0, 0, 0>, step = 1 : index, upperBoundMap = #map1}> ({
+    ^bb0(%arg0: index):
+      "func.call"() <{callee = @func_noop, no_inline = unit}> : () -> ()
+      "affine.yield"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @func_noop() {
+    return
+  }
+  func.func @inline_into_affine_ops() {
+    affine.for %arg0 = 1 to 10 {
+      func.call @func_noop() {no_inline} : () -> ()
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<() -> (1)>
+#map1 = affine_map<() -> (10)>
+"builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "func_noop"}> ({
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = () -> (), sym_name = "inline_into_affine_ops"}> ({
+    "affine.for"() <{lowerBoundMap = #map, operandSegmentSizes = array<i32: 0, 0, 0>, step = 1 : index, upperBoundMap = #map1}> ({
+    ^bb0(%arg0: index):
+      "func.call"() <{callee = @func_noop, no_inline}> : () -> ()
+      "affine.yield"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

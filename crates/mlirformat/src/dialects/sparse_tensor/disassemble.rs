@@ -146,5 +146,36 @@ module {
 
 "#,
         }
+        accept disassemble_cover_0 {
+            input: r#"#sparse = #sparse_tensor.encoding<{ map = (d0) -> (d0 : compressed), crdWidth = 32 }>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<100xf64, #sparse>, tensor<2xindex>, tensor<6x1xi32>, tensor<6xf64>) -> (tensor<2xindex>, tensor<6x1xi32>, tensor<6xf64>), sym_name = "sparse_unpack"}> ({
+  ^bb0(%arg0: tensor<100xf64, #sparse>, %arg1: tensor<2xindex>, %arg2: tensor<6x1xi32>, %arg3: tensor<6xf64>):
+    %0:6 = "sparse_tensor.disassemble"(%arg0, %arg3) : (tensor<100xf64, #sparse>, tensor<6xf64>) -> (tensor<2xindex>, tensor<6x1xi32>, tensor<6xf64>, index, index, index)
+    "func.return"(%0#0, %0#1, %0#2) : (tensor<2xindex>, tensor<6x1xi32>, tensor<6xf64>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"#sparse = #sparse_tensor.encoding<{ map = (d0) -> (d0 : compressed), crdWidth = 32 }>
+module {
+  func.func @sparse_unpack(%arg0: tensor<100xf64, #sparse>, %arg1: tensor<2xindex>, %arg2: tensor<6x1xi32>, %arg3: tensor<6xf64>) -> (tensor<2xindex>, tensor<6x1xi32>, tensor<6xf64>) {
+    %ret_levels:2, %ret_values, %lvl_lens:2, %val_len = sparse_tensor.disassemble %arg0 : tensor<100xf64, #sparse> out_lvls( : ) out_vals(%arg3 : tensor<6xf64>) -> (tensor<2xindex>, tensor<6x1xi32>), tensor<6xf64>, (index, index), index
+    return %ret_levels#0, %ret_levels#1, %ret_values : tensor<2xindex>, tensor<6x1xi32>, tensor<6xf64>
+  }
+}
+
+"#,
+            generic: r#"#sparse = #sparse_tensor.encoding<{ map = (d0) -> (d0 : compressed), crdWidth = 32 }>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<100xf64, #sparse>, tensor<2xindex>, tensor<6x1xi32>, tensor<6xf64>) -> (tensor<2xindex>, tensor<6x1xi32>, tensor<6xf64>), sym_name = "sparse_unpack"}> ({
+  ^bb0(%arg0: tensor<100xf64, #sparse>, %arg1: tensor<2xindex>, %arg2: tensor<6x1xi32>, %arg3: tensor<6xf64>):
+    %0:6 = "sparse_tensor.disassemble"(%arg0, %arg3) : (tensor<100xf64, #sparse>, tensor<6xf64>) -> (tensor<2xindex>, tensor<6x1xi32>, tensor<6xf64>, index, index, index)
+    "func.return"(%0#0, %0#1, %0#2) : (tensor<2xindex>, tensor<6x1xi32>, tensor<6xf64>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

@@ -155,5 +155,47 @@ mod tests {
 
 "#,
         }
+        accept iterator_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index, index, index, !llvm.ptr) -> (), sym_name = "omp_target_exit_data_map_iterated"}> ({
+  ^bb0(%arg0: index, %arg1: index, %arg2: index, %arg3: !llvm.ptr):
+    %0 = "omp.iterator"(%arg0, %arg1, %arg2) <{operandSegmentSizes = array<i32: 1, 1, 1>, loop_inclusive = unit}> ({
+    ^bb0(%arg4: index):
+      %1 = "omp.map.info"(%arg3) <{map_capture_type = #omp<variable_capture_kind(ByRef)>, map_type = #omp<clause_map_flags from>, name = "", operandSegmentSizes = array<i32: 1, 0, 0, 0>, partial_map = false, var_ptr_type = i32}> : (!llvm.ptr) -> !llvm.ptr
+      "omp.yield"(%1) : (!llvm.ptr) -> ()
+    }) : (index, index, index) -> !omp.iterated<!llvm.ptr>
+    "omp.target_exit_data"(%0) <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 1>}> : (!omp.iterated<!llvm.ptr>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @omp_target_exit_data_map_iterated(%arg0: index, %arg1: index, %arg2: index, %arg3: !llvm.ptr) {
+    %0 = omp.iterator(%arg4: index) = (%arg0 to %arg1 step %arg2) {
+      %1 = omp.map.info var_ptr(%arg3 : !llvm.ptr, i32) map_clauses(from) capture(ByRef) -> !llvm.ptr {name = ""}
+      omp.yield(%1 : !llvm.ptr)
+    } -> !omp.iterated<!llvm.ptr> {loop_inclusive}
+    omp.target_exit_data map_iterated(%0 : !omp.iterated<!llvm.ptr>)
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index, index, index, !llvm.ptr) -> (), sym_name = "omp_target_exit_data_map_iterated"}> ({
+  ^bb0(%arg0: index, %arg1: index, %arg2: index, %arg3: !llvm.ptr):
+    %0 = "omp.iterator"(%arg0, %arg1, %arg2) <{loop_inclusive, operandSegmentSizes = array<i32: 1, 1, 1>}> ({
+    ^bb0(%arg4: index):
+      %1 = "omp.map.info"(%arg3) <{map_capture_type = #omp<variable_capture_kind(ByRef)>, map_type = #omp<clause_map_flags from>, name = "", operandSegmentSizes = array<i32: 1, 0, 0, 0>, partial_map = false, var_ptr_type = i32}> : (!llvm.ptr) -> !llvm.ptr
+      "omp.yield"(%1) : (!llvm.ptr) -> ()
+    }) : (index, index, index) -> !omp.iterated<!llvm.ptr>
+    "omp.target_exit_data"(%0) <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 1>}> : (!omp.iterated<!llvm.ptr>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

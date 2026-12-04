@@ -77,5 +77,36 @@ mod cases {
 
 "#,
         }
+        accept subgroup_mma_insert_thread_local_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f16, !gpu.mma_matrix<16x16xf16, "COp">) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: f16, %arg1: !gpu.mma_matrix<16x16xf16, "COp">):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "gpu.subgroup_mma_insert_thread_local"(%arg0, %arg1) : (f16, !gpu.mma_matrix<16x16xf16, "COp">) -> !gpu.mma_matrix<16x16xf16, "COp">
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: f16, %arg1: !gpu.mma_matrix<16x16xf16, "COp">) {
+    %c0 = arith.constant 0 : index
+    %0 = gpu.subgroup_mma_insert_thread_local %arg0, %arg1[] : f16, !gpu.mma_matrix<16x16xf16, "COp"> -> !gpu.mma_matrix<16x16xf16, "COp">
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f16, !gpu.mma_matrix<16x16xf16, "COp">) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: f16, %arg1: !gpu.mma_matrix<16x16xf16, "COp">):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "gpu.subgroup_mma_insert_thread_local"(%arg0, %arg1) : (f16, !gpu.mma_matrix<16x16xf16, "COp">) -> !gpu.mma_matrix<16x16xf16, "COp">
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

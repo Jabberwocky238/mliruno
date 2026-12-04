@@ -169,5 +169,46 @@ mod tests {
 
 "#,
         }
+        accept subgroup_mma_load_matrix_cover_0 {
+            input: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "test_module"}> ({
+    "func.func"() <{function_type = () -> !gpu.mma_matrix<8x4xf64, "AOp">, sym_name = "gpu_wmma_f64_load_op"}> ({
+      %0 = "memref.alloca"() <{alignment = 32 : i64, operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<32x32xf64, 3>
+      %1 = "arith.constant"() <{value = 16 : index}> : () -> index
+      %2 = "arith.constant"() <{value = 16 : index}> : () -> index
+      %3 = "gpu.subgroup_mma_load_matrix"(%0) <{leadDimension = 32 : index}> : (memref<32x32xf64, 3>) -> !gpu.mma_matrix<8x4xf64, "AOp">
+      "func.return"(%3) : (!gpu.mma_matrix<8x4xf64, "AOp">) -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  gpu.module @test_module {
+    func.func @gpu_wmma_f64_load_op() -> !gpu.mma_matrix<8x4xf64, "AOp"> {
+      %alloca = memref.alloca() {alignment = 32 : i64} : memref<32x32xf64, 3>
+      %c16 = arith.constant 16 : index
+      %c16_0 = arith.constant 16 : index
+      %0 = gpu.subgroup_mma_load_matrix %alloca[] {leadDimension = 32 : index} : memref<32x32xf64, 3> -> !gpu.mma_matrix<8x4xf64, "AOp">
+      return %0 : !gpu.mma_matrix<8x4xf64, "AOp">
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "test_module"}> ({
+    "func.func"() <{function_type = () -> !gpu.mma_matrix<8x4xf64, "AOp">, sym_name = "gpu_wmma_f64_load_op"}> ({
+      %0 = "memref.alloca"() <{alignment = 32 : i64, operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<32x32xf64, 3>
+      %1 = "arith.constant"() <{value = 16 : index}> : () -> index
+      %2 = "arith.constant"() <{value = 16 : index}> : () -> index
+      %3 = "gpu.subgroup_mma_load_matrix"(%0) <{leadDimension = 32 : index}> : (memref<32x32xf64, 3>) -> !gpu.mma_matrix<8x4xf64, "AOp">
+      "func.return"(%3) : (!gpu.mma_matrix<8x4xf64, "AOp">) -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

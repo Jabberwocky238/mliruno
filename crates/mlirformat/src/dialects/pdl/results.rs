@@ -70,5 +70,33 @@ mod cases {
 
 "#,
         }
+        accept results_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!pdl.operation) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !pdl.operation):
+    %0 = "pdl.results"(%arg0) <{index = 0 : i32}> : (!pdl.operation) -> !pdl.range<value>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !pdl.operation) {
+    %0 = pdl.results 0 of %arg0  -> !pdl.range<value>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!pdl.operation) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !pdl.operation):
+    %0 = "pdl.results"(%arg0) <{index = 0 : i32}> : (!pdl.operation) -> !pdl.range<value>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

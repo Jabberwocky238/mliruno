@@ -184,5 +184,36 @@ mod tests {
 
 "#,
         }
+        accept tile_store_cover_1 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<[16]x[16]xi8>, memref<?x?xi8>) -> (), sym_name = "arm_sme_tile_store_hor_i8"}> ({
+  ^bb0(%arg0: vector<[16]x[16]xi8>, %arg1: memref<?x?xi8>):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    "arm_sme.tile_store"(%arg0, %arg1) <{layout = #arm_sme.layout<horizontal>, operandSegmentSizes = array<i32: 1, 1, 0, 0>}> : (vector<[16]x[16]xi8>, memref<?x?xi8>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @arm_sme_tile_store_hor_i8(%arg0: vector<[16]x[16]xi8>, %arg1: memref<?x?xi8>) {
+    %c0 = arith.constant 0 : index
+    arm_sme.tile_store %arg0, %arg1[] : memref<?x?xi8>, vector<[16]x[16]xi8>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<[16]x[16]xi8>, memref<?x?xi8>) -> (), sym_name = "arm_sme_tile_store_hor_i8"}> ({
+  ^bb0(%arg0: vector<[16]x[16]xi8>, %arg1: memref<?x?xi8>):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    "arm_sme.tile_store"(%arg0, %arg1) <{layout = #arm_sme.layout<horizontal>, operandSegmentSizes = array<i32: 1, 1, 0, 0>}> : (vector<[16]x[16]xi8>, memref<?x?xi8>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

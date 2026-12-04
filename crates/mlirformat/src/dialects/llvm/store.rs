@@ -142,5 +142,117 @@ mod tests {
 
 "#,
         }
+        accept store_cover_0 {
+            input: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr<1>, i32)>, linkage = #llvm.linkage<external>, sym_name = "llvm.store", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr<1>, %arg1: i32):
+    "llvm.store"(%arg1, %arg0) <{ordering = 0 : i64, alignment = 0 : i64}> {cache_control = #xevm.store_cache_control<L1wt_L2uc_L3wb>} : (i32, !llvm.ptr<1>) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  llvm.func @llvm.store(%arg0: !llvm.ptr<1>, %arg1: i32) {
+    llvm.store %arg1, %arg0 {alignment = 0 : i64, cache_control = #xevm.store_cache_control<L1wt_L2uc_L3wb>} : i32, !llvm.ptr<1>
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr<1>, i32)>, linkage = #llvm.linkage<external>, sym_name = "llvm.store", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr<1>, %arg1: i32):
+    "llvm.store"(%arg1, %arg0) <{alignment = 0 : i64, ordering = 0 : i64}> {cache_control = #xevm.store_cache_control<L1wt_L2uc_L3wb>} : (i32, !llvm.ptr<1>) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept store_cover_1 {
+            input: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr<1>, i32)>, linkage = #llvm.linkage<external>, sym_name = "llvm.store", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr<1>, %arg1: i32):
+    "llvm.store"(%arg1, %arg0) <{ordering = 0 : i64, invariantGroup = unit}> {cache_control = #xevm.store_cache_control<L1wt_L2uc_L3wb>} : (i32, !llvm.ptr<1>) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  llvm.func @llvm.store(%arg0: !llvm.ptr<1>, %arg1: i32) {
+    llvm.store %arg1, %arg0 invariant_group {cache_control = #xevm.store_cache_control<L1wt_L2uc_L3wb>} : i32, !llvm.ptr<1>
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr<1>, i32)>, linkage = #llvm.linkage<external>, sym_name = "llvm.store", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr<1>, %arg1: i32):
+    "llvm.store"(%arg1, %arg0) <{invariantGroup, ordering = 0 : i64}> {cache_control = #xevm.store_cache_control<L1wt_L2uc_L3wb>} : (i32, !llvm.ptr<1>) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept store_cover_2 {
+            input: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr<1>, i32)>, linkage = #llvm.linkage<external>, sym_name = "llvm.store", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr<1>, %arg1: i32):
+    "llvm.store"(%arg1, %arg0) <{ordering = 0 : i64, nontemporal = unit}> {cache_control = #xevm.store_cache_control<L1wt_L2uc_L3wb>} : (i32, !llvm.ptr<1>) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  llvm.func @llvm.store(%arg0: !llvm.ptr<1>, %arg1: i32) {
+    llvm.store %arg1, %arg0 {cache_control = #xevm.store_cache_control<L1wt_L2uc_L3wb>, nontemporal} : i32, !llvm.ptr<1>
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr<1>, i32)>, linkage = #llvm.linkage<external>, sym_name = "llvm.store", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr<1>, %arg1: i32):
+    "llvm.store"(%arg1, %arg0) <{nontemporal, ordering = 0 : i64}> {cache_control = #xevm.store_cache_control<L1wt_L2uc_L3wb>} : (i32, !llvm.ptr<1>) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept store_cover_3 {
+            input: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr<1>, i32)>, linkage = #llvm.linkage<external>, sym_name = "llvm.store", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr<1>, %arg1: i32):
+    "llvm.store"(%arg1, %arg0) <{ordering = 0 : i64, volatile_ = unit}> {cache_control = #xevm.store_cache_control<L1wt_L2uc_L3wb>} : (i32, !llvm.ptr<1>) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  llvm.func @llvm.store(%arg0: !llvm.ptr<1>, %arg1: i32) {
+    llvm.store volatile %arg1, %arg0 {cache_control = #xevm.store_cache_control<L1wt_L2uc_L3wb>} : i32, !llvm.ptr<1>
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr<1>, i32)>, linkage = #llvm.linkage<external>, sym_name = "llvm.store", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr<1>, %arg1: i32):
+    "llvm.store"(%arg1, %arg0) <{ordering = 0 : i64, volatile_}> {cache_control = #xevm.store_cache_control<L1wt_L2uc_L3wb>} : (i32, !llvm.ptr<1>) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

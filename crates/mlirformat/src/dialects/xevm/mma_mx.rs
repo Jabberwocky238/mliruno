@@ -103,5 +103,33 @@ mod tests {
 
 "#,
         }
+        accept mma_mx_cover_0 {
+            input: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<vector<8xf32> (vector<8xi16>, vector<8xi32>, i8, i8, vector<8xf32>)>, linkage = #llvm.linkage<external>, sym_name = "mma_mx_bf8_bf8_k32_f32", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: vector<8xi16>, %arg1: vector<8xi32>, %arg2: i8, %arg3: i8, %arg4: vector<8xf32>):
+    %0 = "xevm.mma_mx"(%arg0, %arg1, %arg2, %arg3) <{shape = #xevm.mma_shape<m = 8, n = 16, k = 32>, types = #xevm.mma_types<d = f32, a = bf8, b = bf8, c = f32>}> : (vector<8xi16>, vector<8xi32>, i8, i8) -> vector<8xf32>
+    "llvm.return"(%0) : (vector<8xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  llvm.func @mma_mx_bf8_bf8_k32_f32(%arg0: vector<8xi16>, %arg1: vector<8xi32>, %arg2: i8, %arg3: i8, %arg4: vector<8xf32>) -> vector<8xf32> {
+    %0 = xevm.mma_mx %arg0, %arg1, %arg2, %arg3 {shape = <m = 8, n = 16, k = 32>, types = <d = f32, a = bf8, b = bf8, c = f32>} : (vector<8xi16>, vector<8xi32>, i8, i8) -> vector<8xf32>
+    llvm.return %0 : vector<8xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<vector<8xf32> (vector<8xi16>, vector<8xi32>, i8, i8, vector<8xf32>)>, linkage = #llvm.linkage<external>, sym_name = "mma_mx_bf8_bf8_k32_f32", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: vector<8xi16>, %arg1: vector<8xi32>, %arg2: i8, %arg3: i8, %arg4: vector<8xf32>):
+    %0 = "xevm.mma_mx"(%arg0, %arg1, %arg2, %arg3) <{shape = #xevm.mma_shape<m = 8, n = 16, k = 32>, types = #xevm.mma_types<d = f32, a = bf8, b = bf8, c = f32>}> : (vector<8xi16>, vector<8xi32>, i8, i8) -> vector<8xf32>
+    "llvm.return"(%0) : (vector<8xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

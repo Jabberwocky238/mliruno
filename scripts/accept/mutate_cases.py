@@ -1,0 +1,202 @@
+#!/usr/bin/env python3
+"""SPEC phase 1, P1-10 (declaration coverage): the items `variant_cases.py` found no upstream piece
+for, made by changing a case the op has, in mlir-opt's generic form of it: a variadic operand
+group "empty" (its operands, their types and its segment size taken out), a property "unset" (its
+key taken out) or "set" (a value its `ods(..)` constraint admits, or the unit form). Each change
+is kept only if mlir-opt 23.1.5 reads and verifies it; its expectations are mlir-opt's.
+
+    python3 scripts/accept/mutate_cases.py [--dialect NS ..] [--jobs N]
+"""
+import argparse
+import os
+import re
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+from op_cases import FMT  # noqa: E402
+import upstream_cases as up  # noqa: E402
+import variant_cases as vc  # noqa: E402
+from synth_cases import value_of  # noqa: E402
+sys.path.insert(0, str(Path(__file__).parents[1] / "restructure"))
+from annotate_ods import top  # noqa: E402
+
+BUSY = set(subprocess.run(["git", "diff", "--name-only"], capture_output=True, text=True, cwd=Path(__file__).parents[2]).stdout.split())
+
+
+def ods_of(text, name):
+    head = re.search(r'#\[mlir::op\("' + re.escape(name) + r'"([^\n]*)\)\]', text)
+    out = {}
+    if not head:
+        return out
+    head = head[1]
+    om = re.search(r"\bods\(", head)
+    if om:
+        body = vc.balanced(head, om.end() - 1)
+        for part in top(body):
+            k, _, v = part.partition(" = ")
+            out[k.strip().strip('"')] = v
+    return out
+
+
+class Site:
+    """The first op `name` of a generic text: where its operands, properties and type are"""
+
+    def __init__(self, g, name):
+        m = re.search(r'"' + re.escape(name) + r'"\(', g)
+        if not m:
+            raise ValueError
+        self.g = g
+        self.ops = (m.end(), m.end() + len(vc.balanced(g, m.end() - 1)))
+        i = self.ops[1] + 1
+        self.props = None
+        if g.startswith(" <{", i):
+            inner = vc.balanced(g, i + 2)
+            self.props = (i + 3, i + 3 + len(inner))
+            i = self.props[1] + 2
+        if g.startswith(" (", i):  # regions
+            i = i + 2 + len(vc.balanced(g, i + 1)) + 1
+        if g.startswith(" {", i):  # discardable attributes
+            i = i + 2 + len(vc.balanced(g, i + 1)) + 1
+        if not g.startswith(" : (", i):
+            raise ValueError
+        self.ins = (i + 4, i + 4 + len(vc.balanced(g, i + 3)))
+
+    def with_(self, operands=None, props=None, ins=None):
+        g, parts = self.g, []
+        spans = [(self.ops, operands), (self.props, props), (self.ins, ins)]
+        out, at = "", 0
+        for span, new in sorted([s for s in spans if s[0]], key=lambda s: s[0][0]):
+            out += g[at:span[0]] + (g[span[0]:span[1]] if new is None else new)
+            at = span[1]
+        return out + g[at:]
+
+
+def props_of(site):
+    if not site.props:
+        return {}
+    out = {}
+    for part in vc.top_split(site.g[site.props[0]:site.props[1]]):
+        k, eq, v = part.partition(" = ")
+        out[k.strip()] = v.strip() if eq else None
+    return out
+
+
+def show_props(p):
+    return ", ".join(k if v is None else f"{k} = {v}" for k, v in p.items())
+
+
+def mutations(g, name, d, missing, ods):
+    operands, _, props = d
+    try:
+        site = Site(g, name)
+    except ValueError:
+        return
+    vals = vc.top_split(g[site.ops[0]:site.ops[1]])
+    tys = vc.top_split(g[site.ins[0]:site.ins[1]])
+    p = props_of(site)
+    if len(vals) != len(tys):
+        return
+    # the operand groups' sizes
+    if "operandSegmentSizes" in p:
+        sizes = [int(x) for x in re.findall(r"-?\d+", p["operandSegmentSizes"].split(":", 1)[1])]
+    else:
+        var = [k for k, v in operands if v]
+        if len(var) != 1:
+            sizes = None
+        else:
+            sizes = [len(vals) - (len(operands) - 1) if v else 1 for _, v in operands]
+    for k, item in sorted(missing):
+        if item == "empty" and sizes and len(sizes) == len(operands):
+            gi = [i for i, (n, _) in enumerate(operands) if n == k]
+            if not gi or sizes[gi[0]] == 0:
+                continue
+            i = gi[0]
+            lo = sum(sizes[:i])
+            hi = lo + sizes[i]
+            nv, nt = vals[:lo] + vals[hi:], tys[:lo] + tys[hi:]
+            np = dict(p)
+            if "operandSegmentSizes" in np:
+                ns = sizes[:i] + [0] + sizes[i + 1:]
+                np["operandSegmentSizes"] = "array<i32: " + ", ".join(map(str, ns)) + ">"
+            yield (k, item), site.with_(", ".join(nv), show_props(np) if site.props else None, ", ".join(nt))
+        elif item == "unset" and k in p and site.props:
+            np = {a: b for a, b in p.items() if a != k}
+            if np:
+                yield (k, item), site.with_(props=show_props(np))
+            else:
+                g2 = site.g[:site.props[0] - 3] + site.g[site.props[1] + 2:]
+                yield (k, item), g2
+        elif item == "set" and k not in p:
+            v = value_of(ods.get(k, "")) if k in ods else None
+            np = dict(p)
+            np[k] = v  # None: a unit
+            if site.props:
+                yield (k, item), site.with_(props=show_props(np))
+            else:
+                at = site.ops[1] + 1
+                yield (k, item), site.g[:at] + " <{" + show_props(np) + "}>" + site.g[at:]
+
+
+def work(item):
+    path, name, d = item
+    text = path.read_text()
+    have, gens = set(), vc.existing_generics(text)
+    for g in gens:
+        have |= vc.ticks(g, name, d)
+    missing = vc.checklist(d) - have
+    missing = {m for m in missing if m[1] in ("empty", "unset", "set")}
+    if not missing:
+        return path, name, []
+    ods = ods_of(text, name)
+    added = []
+    for g in gens:
+        for want, text2 in mutations(g, name, d, missing, ods):
+            if want not in missing:
+                continue
+            got = up.takes(text2, name)
+            if not got:
+                continue
+            t = vc.ticks(got[1], name, d) & missing
+            if want in t:
+                added.append((text2, got[0], got[1]))
+                missing -= t
+        if not missing:
+            break
+    return path, name, added
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--dialect", action="append")
+    ap.add_argument("--jobs", type=int, default=os.cpu_count())
+    opts = ap.parse_args()
+    todo = []
+    for f in sorted((FMT / "src/dialects").rglob("*.rs")):
+        if f.name.startswith("_") or f.name == "mod.rs":
+            continue
+        t = f.read_text()
+        if "mlir_cases!" not in t or str(f.relative_to(Path(__file__).parents[2])) in BUSY:
+            continue
+        for m in re.finditer(r'#\[mlir::op\("([^"]+)"', t):
+            if opts.dialect and m[1].split(".")[0] not in opts.dialect:
+                continue
+            d = vc.decl(t, m[1])
+            if d and vc.checklist(d):
+                todo.append((f, m[1], d))
+    with ThreadPoolExecutor(opts.jobs) as pool:
+        results = list(pool.map(work, todo))
+    added = 0
+    for path, name, cases in results:
+        if cases:
+            base = re.sub(r"\W", "_", name.split(".", 1)[1]).lower()
+            base = "op_" + base if base[0].isdigit() else base
+            path.write_text(vc.insert(path.read_text(), cases, base))
+            added += len(cases)
+    print(f"{added} cases added")
+
+
+if __name__ == "__main__":
+    main()

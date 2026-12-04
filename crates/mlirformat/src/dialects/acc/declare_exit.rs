@@ -193,5 +193,57 @@ acc.global_dtor @acc_destructor {
 
 "#,
         }
+        accept declare_exit_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<10xf32>) -> (), sym_name = "test"}> ({
+  ^bb0(%arg0: memref<10xf32>):
+    %0 = "acc.create"(%arg0) <{dataClause = #acc<data_clause acc_create>, implicit = false, modifiers = #acc<data_clause_modifier none>, name = "arr", operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = tensor<10xf32>}> : (memref<10xf32>) -> memref<10xf32>
+    %1 = "acc.declare_enter"(%0) : (memref<10xf32>) -> !acc.declare_token
+    "acc.kernels"(%0) <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1>}> ({
+      %2 = "arith.constant"() <{value = 0 : index}> : () -> index
+      %3 = "arith.constant"() <{value = 1.000000e+00 : f32}> : () -> f32
+      "memref.store"(%3, %arg0, %2) : (f32, memref<10xf32>, index) -> ()
+      "acc.terminator"() : () -> ()
+    }) : (memref<10xf32>) -> ()
+    "acc.declare_exit"(%1) <{operandSegmentSizes = array<i32: 1, 0>}> : (!acc.declare_token) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @test(%arg0: memref<10xf32>) {
+    %0 = acc.create varPtr(%arg0 : memref<10xf32>) varType(tensor<10xf32>) -> memref<10xf32> {name = "arr"}
+    %1 = acc.declare_enter dataOperands(%0 : memref<10xf32>)
+    acc.kernels dataOperands(%0 : memref<10xf32>) {
+      %c0 = arith.constant 0 : index
+      %cst = arith.constant 1.000000e+00 : f32
+      memref.store %cst, %arg0[%c0] : memref<10xf32>
+      acc.terminator
+    }
+    acc.declare_exit token(%1)
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<10xf32>) -> (), sym_name = "test"}> ({
+  ^bb0(%arg0: memref<10xf32>):
+    %0 = "acc.create"(%arg0) <{dataClause = #acc<data_clause acc_create>, implicit = false, modifiers = #acc<data_clause_modifier none>, name = "arr", operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = tensor<10xf32>}> : (memref<10xf32>) -> memref<10xf32>
+    %1 = "acc.declare_enter"(%0) : (memref<10xf32>) -> !acc.declare_token
+    "acc.kernels"(%0) <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1>}> ({
+      %2 = "arith.constant"() <{value = 0 : index}> : () -> index
+      %3 = "arith.constant"() <{value = 1.000000e+00 : f32}> : () -> f32
+      "memref.store"(%3, %arg0, %2) : (f32, memref<10xf32>, index) -> ()
+      "acc.terminator"() : () -> ()
+    }) : (memref<10xf32>) -> ()
+    "acc.declare_exit"(%1) <{operandSegmentSizes = array<i32: 1, 0>}> : (!acc.declare_token) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

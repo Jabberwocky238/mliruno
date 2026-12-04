@@ -279,5 +279,76 @@ gpu.func @load_gather_i64_src_value_offset(%src: i64, %offset: vector<1xindex>, 
 
 "#,
         }
+        accept load_cover_2 {
+            input: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "materializecast"}> ({
+    "gpu.func"() <{function_type = (ui64) -> (), kernel}> ({
+    ^bb0(%arg0: ui64):
+      %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+      %1 = "arith.constant"() <{value = true}> : () -> i1
+      %2 = "xegpu.load"(%arg0, %0, %1) <{l3_hint = #xegpu.cache_hint<cached>}> : (ui64, index, i1) -> vector<1xf32>
+      "gpu.return"() : () -> ()
+    }) {sym_name = "materialize_ui64"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  gpu.module @materializecast {
+    gpu.func @materialize_ui64(%arg0: ui64) kernel {
+      %c0 = arith.constant 0 : index
+      %true = arith.constant true
+      %0 = xegpu.load %arg0[%c0], %true <{l3_hint = #xegpu.cache_hint<cached>}> : ui64, index, i1 -> vector<1xf32>
+      gpu.return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "materializecast"}> ({
+    "gpu.func"() <{function_type = (ui64) -> (), kernel}> ({
+    ^bb0(%arg0: ui64):
+      %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+      %1 = "arith.constant"() <{value = true}> : () -> i1
+      %2 = "xegpu.load"(%arg0, %0, %1) <{l3_hint = #xegpu.cache_hint<cached>}> : (ui64, index, i1) -> vector<1xf32>
+      "gpu.return"() : () -> ()
+    }) {sym_name = "materialize_ui64"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept load_cover_3 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i64, vector<32xi1>) -> vector<32xf32>, sym_name = "load_partial_mask"}> ({
+  ^bb0(%arg0: i64, %arg1: vector<32xi1>):
+    %0 = "vector.step"() : () -> vector<32xindex>
+    %1 = "xegpu.load"(%arg0, %0, %arg1) <{chunk_size = 0 : i64}> : (i64, vector<32xindex>, vector<32xi1>) -> vector<32xf32>
+    "func.return"(%1) : (vector<32xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @load_partial_mask(%arg0: i64, %arg1: vector<32xi1>) -> vector<32xf32> {
+    %0 = vector.step : vector<32xindex>
+    %1 = xegpu.load %arg0[%0], %arg1 <{chunk_size = 0 : i64}> : i64, vector<32xindex>, vector<32xi1> -> vector<32xf32>
+    return %1 : vector<32xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i64, vector<32xi1>) -> vector<32xf32>, sym_name = "load_partial_mask"}> ({
+  ^bb0(%arg0: i64, %arg1: vector<32xi1>):
+    %0 = "vector.step"() : () -> vector<32xindex>
+    %1 = "xegpu.load"(%arg0, %0, %arg1) <{chunk_size = 0 : i64}> : (i64, vector<32xindex>, vector<32xi1>) -> vector<32xf32>
+    "func.return"(%1) : (vector<32xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

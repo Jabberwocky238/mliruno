@@ -235,5 +235,73 @@ func.func @complete_dpas_mx_inst_data(%arg0: vector<16x1024xf8E5M2>, %arg1: vect
 
 "#,
         }
+        accept dpas_mx_cover_1 {
+            input: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "dpas_mx_no_acc", targets = [#xevm.target<chip = "cri">]}> ({
+    "gpu.func"() <{function_type = (vector<32xf4E2M1FN>, vector<64xf4E2M1FN>, vector<2xf8E8M0FNU>, vector<2xf8E8M0FNU>) -> (), kernel}> ({
+    ^bb0(%arg0: vector<32xf4E2M1FN>, %arg1: vector<64xf4E2M1FN>, %arg2: vector<2xf8E8M0FNU>, %arg3: vector<2xf8E8M0FNU>):
+      %0 = "xegpu.dpas_mx"(%arg0, %arg1, %arg3) <{operandSegmentSizes = array<i32: 1, 1, 0, 0, 1>}> : (vector<32xf4E2M1FN>, vector<64xf4E2M1FN>, vector<2xf8E8M0FNU>) -> vector<8xf32>
+      "gpu.return"() : () -> ()
+    }) {sym_name = "dpas_mx_no_acc"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  gpu.module @dpas_mx_no_acc [#xevm.target<chip = "cri">] {
+    gpu.func @dpas_mx_no_acc(%arg0: vector<32xf4E2M1FN>, %arg1: vector<64xf4E2M1FN>, %arg2: vector<2xf8E8M0FNU>, %arg3: vector<2xf8E8M0FNU>) kernel {
+      %0 = xegpu.dpas_mx %arg0, %arg1 scale_b = %arg3 : (vector<32xf4E2M1FN>, vector<64xf4E2M1FN>, vector<2xf8E8M0FNU>) -> vector<8xf32>
+      gpu.return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "dpas_mx_no_acc", targets = [#xevm.target<chip = "cri">]}> ({
+    "gpu.func"() <{function_type = (vector<32xf4E2M1FN>, vector<64xf4E2M1FN>, vector<2xf8E8M0FNU>, vector<2xf8E8M0FNU>) -> (), kernel}> ({
+    ^bb0(%arg0: vector<32xf4E2M1FN>, %arg1: vector<64xf4E2M1FN>, %arg2: vector<2xf8E8M0FNU>, %arg3: vector<2xf8E8M0FNU>):
+      %0 = "xegpu.dpas_mx"(%arg0, %arg1, %arg3) <{operandSegmentSizes = array<i32: 1, 1, 0, 0, 1>}> : (vector<32xf4E2M1FN>, vector<64xf4E2M1FN>, vector<2xf8E8M0FNU>) -> vector<8xf32>
+      "gpu.return"() : () -> ()
+    }) {sym_name = "dpas_mx_no_acc"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept dpas_mx_cover_2 {
+            input: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "dpas_mx_no_acc", targets = [#xevm.target<chip = "cri">]}> ({
+    "gpu.func"() <{function_type = (vector<32xf4E2M1FN>, vector<64xf4E2M1FN>, vector<2xf8E8M0FNU>, vector<2xf8E8M0FNU>) -> (), kernel}> ({
+    ^bb0(%arg0: vector<32xf4E2M1FN>, %arg1: vector<64xf4E2M1FN>, %arg2: vector<2xf8E8M0FNU>, %arg3: vector<2xf8E8M0FNU>):
+      %0 = "xegpu.dpas_mx"(%arg0, %arg1, %arg2) <{operandSegmentSizes = array<i32: 1, 1, 0, 1, 0>}> : (vector<32xf4E2M1FN>, vector<64xf4E2M1FN>, vector<2xf8E8M0FNU>) -> vector<8xf32>
+      "gpu.return"() : () -> ()
+    }) {sym_name = "dpas_mx_no_acc"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  gpu.module @dpas_mx_no_acc [#xevm.target<chip = "cri">] {
+    gpu.func @dpas_mx_no_acc(%arg0: vector<32xf4E2M1FN>, %arg1: vector<64xf4E2M1FN>, %arg2: vector<2xf8E8M0FNU>, %arg3: vector<2xf8E8M0FNU>) kernel {
+      %0 = xegpu.dpas_mx %arg0, %arg1 scale_a = %arg2 : (vector<32xf4E2M1FN>, vector<64xf4E2M1FN>, vector<2xf8E8M0FNU>) -> vector<8xf32>
+      gpu.return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "dpas_mx_no_acc", targets = [#xevm.target<chip = "cri">]}> ({
+    "gpu.func"() <{function_type = (vector<32xf4E2M1FN>, vector<64xf4E2M1FN>, vector<2xf8E8M0FNU>, vector<2xf8E8M0FNU>) -> (), kernel}> ({
+    ^bb0(%arg0: vector<32xf4E2M1FN>, %arg1: vector<64xf4E2M1FN>, %arg2: vector<2xf8E8M0FNU>, %arg3: vector<2xf8E8M0FNU>):
+      %0 = "xegpu.dpas_mx"(%arg0, %arg1, %arg2) <{operandSegmentSizes = array<i32: 1, 1, 0, 1, 0>}> : (vector<32xf4E2M1FN>, vector<64xf4E2M1FN>, vector<2xf8E8M0FNU>) -> vector<8xf32>
+      "gpu.return"() : () -> ()
+    }) {sym_name = "dpas_mx_no_acc"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

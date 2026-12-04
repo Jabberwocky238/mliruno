@@ -220,5 +220,39 @@ module attributes {transform.with_named_sequence} {
 
 "#,
         }
+        accept get_result_cover_1 {
+            input: r#""builtin.module"() ({
+  "transform.named_sequence"() <{function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+  ^bb0(%arg0: !transform.any_op):
+    %0 = "transform.structured.match"(%arg0) <{ops = ["arith.addi"]}> : (!transform.any_op) -> !transform.any_op
+    %1 = "transform.get_result"(%0) <{raw_position_list = array<i64: 0>, is_inverted = unit}> : (!transform.any_op) -> !transform.any_value
+    "transform.debug.emit_remark_at"(%1) <{message = "addi result"}> : (!transform.any_value) -> ()
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+}) {transform.with_named_sequence} : () -> ()
+
+"#,
+            custom: r#"module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg0: !transform.any_op) {
+    %0 = transform.structured.match ops{["arith.addi"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+    %1 = transform.get_result %0[except(0)] : (!transform.any_op) -> !transform.any_value
+    transform.debug.emit_remark_at %1, "addi result" : !transform.any_value
+    transform.yield 
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "transform.named_sequence"() <{function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+  ^bb0(%arg0: !transform.any_op):
+    %0 = "transform.structured.match"(%arg0) <{ops = ["arith.addi"]}> : (!transform.any_op) -> !transform.any_op
+    %1 = "transform.get_result"(%0) <{is_inverted, raw_position_list = array<i64: 0>}> : (!transform.any_op) -> !transform.any_value
+    "transform.debug.emit_remark_at"(%1) <{message = "addi result"}> : (!transform.any_value) -> ()
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+}) {transform.with_named_sequence} : () -> ()
+
+"#,
+        }
     }
 }

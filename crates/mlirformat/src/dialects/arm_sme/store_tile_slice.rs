@@ -159,5 +159,36 @@ mod tests {
 "#,
             error: r#"'arm_sme.store_tile_slice' op failed to verify that all of {tile, base} have same element type"#,
         }
+        accept store_tile_slice_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<[8]x[8]xi16>, index, vector<[8]xi1>, memref<?x?xi16>) -> (), sym_name = "arm_sme_store_tile_slice_hor_i16"}> ({
+  ^bb0(%arg0: vector<[8]x[8]xi16>, %arg1: index, %arg2: vector<[8]xi1>, %arg3: memref<?x?xi16>):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    "arm_sme.store_tile_slice"(%arg0, %arg1, %arg2, %arg3) <{layout = #arm_sme.layout<horizontal>}> : (vector<[8]x[8]xi16>, index, vector<[8]xi1>, memref<?x?xi16>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @arm_sme_store_tile_slice_hor_i16(%arg0: vector<[8]x[8]xi16>, %arg1: index, %arg2: vector<[8]xi1>, %arg3: memref<?x?xi16>) {
+    %c0 = arith.constant 0 : index
+    arm_sme.store_tile_slice %arg0, %arg1, %arg2, %arg3[] : memref<?x?xi16>, vector<[8]xi1>, vector<[8]x[8]xi16>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<[8]x[8]xi16>, index, vector<[8]xi1>, memref<?x?xi16>) -> (), sym_name = "arm_sme_store_tile_slice_hor_i16"}> ({
+  ^bb0(%arg0: vector<[8]x[8]xi16>, %arg1: index, %arg2: vector<[8]xi1>, %arg3: memref<?x?xi16>):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    "arm_sme.store_tile_slice"(%arg0, %arg1, %arg2, %arg3) <{layout = #arm_sme.layout<horizontal>}> : (vector<[8]x[8]xi16>, index, vector<[8]xi1>, memref<?x?xi16>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

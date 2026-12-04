@@ -88,5 +88,36 @@ func.func @shift(
 
 "#,
         }
+        accept shift_cover_0 {
+            input: r#""builtin.module"() ({
+  "shard.grid"() <{shape = array<i64: 2, 2, 4>, sym_name = "grid0"}> : () -> ()
+  "func.func"() <{function_type = (tensor<2xi8>) -> tensor<2xi8>, sym_name = "shift"}> ({
+  ^bb0(%arg0: tensor<2xi8>):
+    %0 = "shard.shift"(%arg0) <{grid = @grid0, grid_axes = array<i16: 0, 2>, offset = -2 : i64, shift_axis = 2 : index}> : (tensor<2xi8>) -> tensor<2xi8>
+    "func.return"(%0) : (tensor<2xi8>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  shard.grid @grid0(shape = 2x2x4)
+  func.func @shift(%arg0: tensor<2xi8>) -> tensor<2xi8> {
+    %shift = shard.shift %arg0 on @grid0 grid_axes = [0, 2] shift_axis = 2 offset = -2 : tensor<2xi8> -> tensor<2xi8>
+    return %shift : tensor<2xi8>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "shard.grid"() <{shape = array<i64: 2, 2, 4>, sym_name = "grid0"}> : () -> ()
+  "func.func"() <{function_type = (tensor<2xi8>) -> tensor<2xi8>, sym_name = "shift"}> ({
+  ^bb0(%arg0: tensor<2xi8>):
+    %0 = "shard.shift"(%arg0) <{grid = @grid0, grid_axes = array<i16: 0, 2>, offset = -2 : i64, shift_axis = 2 : index}> : (tensor<2xi8>) -> tensor<2xi8>
+    "func.return"(%0) : (tensor<2xi8>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

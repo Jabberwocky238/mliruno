@@ -199,5 +199,89 @@ mod tests {
 
 "#,
         }
+        accept pooling_nwc_max_cover_1 {
+            input: r#"#map = affine_map<(d0, d1, d2, d3) -> (d0, d1 + d3, d2)>
+#map1 = affine_map<(d0, d1, d2, d3) -> (d3)>
+#map2 = affine_map<(d0, d1, d2, d3) -> (d0, d1, d2)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (memref<1x4x1xi8>, memref<3xi8>, memref<1x2x1xi8>) -> (), sym_name = "pooling_nwc_i8_max"}> ({
+  ^bb0(%arg0: memref<1x4x1xi8>, %arg1: memref<3xi8>, %arg2: memref<1x2x1xi8>):
+    "linalg.pooling_nwc_max"(%arg0, %arg1, %arg2) <{operandSegmentSizes = array<i32: 2, 1>, strides = dense<1> : tensor<1xi64>}> ({
+    ^bb0(%arg3: i8, %arg4: i8, %arg5: i8):
+      %0 = "arith.maxsi"(%arg5, %arg3) : (i8, i8) -> i8
+      "linalg.yield"(%0) : (i8) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2]} : (memref<1x4x1xi8>, memref<3xi8>, memref<1x2x1xi8>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @pooling_nwc_i8_max(%arg0: memref<1x4x1xi8>, %arg1: memref<3xi8>, %arg2: memref<1x2x1xi8>) {
+    linalg.pooling_nwc_max {strides = dense<1> : tensor<1xi64>} ins(%arg0, %arg1 : memref<1x4x1xi8>, memref<3xi8>) outs(%arg2 : memref<1x2x1xi8>)
+    return
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2, d3) -> (d0, d1 + d3, d2)>
+#map1 = affine_map<(d0, d1, d2, d3) -> (d3)>
+#map2 = affine_map<(d0, d1, d2, d3) -> (d0, d1, d2)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (memref<1x4x1xi8>, memref<3xi8>, memref<1x2x1xi8>) -> (), sym_name = "pooling_nwc_i8_max"}> ({
+  ^bb0(%arg0: memref<1x4x1xi8>, %arg1: memref<3xi8>, %arg2: memref<1x2x1xi8>):
+    "linalg.pooling_nwc_max"(%arg0, %arg1, %arg2) <{operandSegmentSizes = array<i32: 2, 1>, strides = dense<1> : tensor<1xi64>}> ({
+    ^bb0(%arg3: i8, %arg4: i8, %arg5: i8):
+      %0 = "arith.maxsi"(%arg5, %arg3) : (i8, i8) -> i8
+      "linalg.yield"(%0) : (i8) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2]} : (memref<1x4x1xi8>, memref<3xi8>, memref<1x2x1xi8>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept pooling_nwc_max_cover_2 {
+            input: r#"#map = affine_map<(d0, d1, d2, d3) -> (d0, d1 + d3, d2)>
+#map1 = affine_map<(d0, d1, d2, d3) -> (d3)>
+#map2 = affine_map<(d0, d1, d2, d3) -> (d0, d1, d2)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (memref<1x4x1xi8>, memref<3xi8>, memref<1x2x1xi8>) -> (), sym_name = "pooling_nwc_i8_max"}> ({
+  ^bb0(%arg0: memref<1x4x1xi8>, %arg1: memref<3xi8>, %arg2: memref<1x2x1xi8>):
+    "linalg.pooling_nwc_max"(%arg0, %arg1, %arg2) <{dilations = dense<1> : tensor<1xi64>, operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg3: i8, %arg4: i8, %arg5: i8):
+      %0 = "arith.maxsi"(%arg5, %arg3) : (i8, i8) -> i8
+      "linalg.yield"(%0) : (i8) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2]} : (memref<1x4x1xi8>, memref<3xi8>, memref<1x2x1xi8>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @pooling_nwc_i8_max(%arg0: memref<1x4x1xi8>, %arg1: memref<3xi8>, %arg2: memref<1x2x1xi8>) {
+    linalg.pooling_nwc_max {dilations = dense<1> : tensor<1xi64>} ins(%arg0, %arg1 : memref<1x4x1xi8>, memref<3xi8>) outs(%arg2 : memref<1x2x1xi8>)
+    return
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2, d3) -> (d0, d1 + d3, d2)>
+#map1 = affine_map<(d0, d1, d2, d3) -> (d3)>
+#map2 = affine_map<(d0, d1, d2, d3) -> (d0, d1, d2)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (memref<1x4x1xi8>, memref<3xi8>, memref<1x2x1xi8>) -> (), sym_name = "pooling_nwc_i8_max"}> ({
+  ^bb0(%arg0: memref<1x4x1xi8>, %arg1: memref<3xi8>, %arg2: memref<1x2x1xi8>):
+    "linalg.pooling_nwc_max"(%arg0, %arg1, %arg2) <{dilations = dense<1> : tensor<1xi64>, operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg3: i8, %arg4: i8, %arg5: i8):
+      %0 = "arith.maxsi"(%arg5, %arg3) : (i8, i8) -> i8
+      "linalg.yield"(%0) : (i8) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2]} : (memref<1x4x1xi8>, memref<3xi8>, memref<1x2x1xi8>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

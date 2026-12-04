@@ -150,5 +150,73 @@ mod tests {
 
 "#,
         }
+        accept to_tensor_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<?xf32>) -> index, sym_name = "dim_of_tensor_load"}> ({
+  ^bb0(%arg0: memref<?xf32>):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "bufferization.to_tensor"(%arg0) <{restrict = unit}> : (memref<?xf32>) -> tensor<?xf32>
+    %2 = "tensor.dim"(%1, %0) : (tensor<?xf32>, index) -> index
+    "func.return"(%2) : (index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @dim_of_tensor_load(%arg0: memref<?xf32>) -> index {
+    %c0 = arith.constant 0 : index
+    %0 = bufferization.to_tensor %arg0 restrict : memref<?xf32> to tensor<?xf32>
+    %dim = tensor.dim %0, %c0 : tensor<?xf32>
+    return %dim : index
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<?xf32>) -> index, sym_name = "dim_of_tensor_load"}> ({
+  ^bb0(%arg0: memref<?xf32>):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "bufferization.to_tensor"(%arg0) <{restrict}> : (memref<?xf32>) -> tensor<?xf32>
+    %2 = "tensor.dim"(%1, %0) : (tensor<?xf32>, index) -> index
+    "func.return"(%2) : (index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept to_tensor_cover_1 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<?xf32>) -> index, sym_name = "dim_of_tensor_load"}> ({
+  ^bb0(%arg0: memref<?xf32>):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "bufferization.to_tensor"(%arg0) <{writable = unit}> : (memref<?xf32>) -> tensor<?xf32>
+    %2 = "tensor.dim"(%1, %0) : (tensor<?xf32>, index) -> index
+    "func.return"(%2) : (index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @dim_of_tensor_load(%arg0: memref<?xf32>) -> index {
+    %c0 = arith.constant 0 : index
+    %0 = bufferization.to_tensor %arg0 writable : memref<?xf32> to tensor<?xf32>
+    %dim = tensor.dim %0, %c0 : tensor<?xf32>
+    return %dim : index
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<?xf32>) -> index, sym_name = "dim_of_tensor_load"}> ({
+  ^bb0(%arg0: memref<?xf32>):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "bufferization.to_tensor"(%arg0) <{writable}> : (memref<?xf32>) -> tensor<?xf32>
+    %2 = "tensor.dim"(%1, %0) : (tensor<?xf32>, index) -> index
+    "func.return"(%2) : (index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

@@ -193,5 +193,36 @@ mod tests {
 
 "#,
         }
+        accept tile_load_cover_1 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<?x?xi8>) -> (), sym_name = "arm_sme_tile_load_hor_i8"}> ({
+  ^bb0(%arg0: memref<?x?xi8>):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "arm_sme.tile_load"(%arg0) <{layout = #arm_sme.layout<horizontal>, operandSegmentSizes = array<i32: 1, 0, 0, 0>}> : (memref<?x?xi8>) -> vector<[16]x[16]xi8>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @arm_sme_tile_load_hor_i8(%arg0: memref<?x?xi8>) {
+    %c0 = arith.constant 0 : index
+    %0 = arm_sme.tile_load %arg0[] : memref<?x?xi8>, vector<[16]x[16]xi8>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<?x?xi8>) -> (), sym_name = "arm_sme_tile_load_hor_i8"}> ({
+  ^bb0(%arg0: memref<?x?xi8>):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "arm_sme.tile_load"(%arg0) <{layout = #arm_sme.layout<horizontal>, operandSegmentSizes = array<i32: 1, 0, 0, 0>}> : (memref<?x?xi8>) -> vector<[16]x[16]xi8>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

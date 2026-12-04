@@ -136,5 +136,34 @@ mod tests {
 
 "#,
         }
+        accept alloca_cover_1 {
+            input: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "alloca_dce", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    %0 = "arith.constant"() <{value = 1 : i64}> : () -> i64
+    %1 = "llvm.alloca"(%0) <{elem_type = i32, inalloca = unit}> : (i64) -> !llvm.ptr
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  llvm.func @alloca_dce() {
+    %c1_i64 = arith.constant 1 : i64
+    %0 = llvm.alloca inalloca %c1_i64 x i32 : (i64) -> !llvm.ptr
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "alloca_dce", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    %0 = "arith.constant"() <{value = 1 : i64}> : () -> i64
+    %1 = "llvm.alloca"(%0) <{elem_type = i32, inalloca}> : (i64) -> !llvm.ptr
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

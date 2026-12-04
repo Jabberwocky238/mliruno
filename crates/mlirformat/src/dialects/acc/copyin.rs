@@ -180,5 +180,37 @@ mod tests {
 
 "#,
         }
+        accept copyin_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "test_copyin_name"}> ({
+    %0 = "memref.alloca"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<10xf32>
+    %1 = "acc.copyin"(%0) <{dataClause = #acc<data_clause acc_copyin>, implicit = false, modifiers = #acc<data_clause_modifier none>, name = "input_data", operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = f32, recipe = @f}> : (memref<10xf32>) -> memref<10xf32>
+    %2 = "memref.cast"(%1) {test.var_name} : (memref<10xf32>) -> memref<?xf32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @test_copyin_name() {
+    %alloca = memref.alloca() : memref<10xf32>
+    %0 = acc.copyin varPtr(%alloca : memref<10xf32>) recipe(@f) -> memref<10xf32> {name = "input_data"}
+    %cast = memref.cast %0 {test.var_name} : memref<10xf32> to memref<?xf32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "test_copyin_name"}> ({
+    %0 = "memref.alloca"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<10xf32>
+    %1 = "acc.copyin"(%0) <{dataClause = #acc<data_clause acc_copyin>, implicit = false, modifiers = #acc<data_clause_modifier none>, name = "input_data", operandSegmentSizes = array<i32: 1, 0, 0, 0>, recipe = @f, structured = true, varType = f32}> : (memref<10xf32>) -> memref<10xf32>
+    %2 = "memref.cast"(%1) {test.var_name} : (memref<10xf32>) -> memref<?xf32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

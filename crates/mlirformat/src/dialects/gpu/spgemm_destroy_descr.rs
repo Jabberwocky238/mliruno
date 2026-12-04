@@ -57,5 +57,33 @@ mod cases {
 
 "#,
         }
+        accept spgemm_destroy_descr_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!gpu.async.token, !gpu.sparse.spgemmop_handle) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !gpu.async.token, %arg1: !gpu.sparse.spgemmop_handle):
+    %0 = "gpu.spgemm_destroy_descr"(%arg1) : (!gpu.sparse.spgemmop_handle) -> !gpu.async.token
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !gpu.async.token, %arg1: !gpu.sparse.spgemmop_handle) {
+    %0 = gpu.spgemm_destroy_descr async %arg1
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!gpu.async.token, !gpu.sparse.spgemmop_handle) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !gpu.async.token, %arg1: !gpu.sparse.spgemmop_handle):
+    %0 = "gpu.spgemm_destroy_descr"(%arg1) : (!gpu.sparse.spgemmop_handle) -> !gpu.async.token
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

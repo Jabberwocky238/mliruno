@@ -160,5 +160,111 @@ mod tests {
 
 "#,
         }
+        accept conv_2d_nchw_fchw_q_cover_0 {
+            input: r#"#map = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> (d0, d4, d2 + d5, d3 + d6)>
+#map1 = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> (d1, d4, d5, d6)>
+#map2 = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> ()>
+#map3 = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> (d0, d1, d2, d3)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<100x3x224x224xi32>, tensor<64x3x5x5xi32>, i32, i32) -> tensor<100x64x220x220xi32>, sym_name = "conv2d_channel_first_q"}> ({
+  ^bb0(%arg0: tensor<100x3x224x224xi32>, %arg1: tensor<64x3x5x5xi32>, %arg2: i32, %arg3: i32):
+    %0 = "arith.constant"() <{value = dense<0> : tensor<100x64x220x220xi32>}> : () -> tensor<100x64x220x220xi32>
+    %1 = "linalg.conv_2d_nchw_fchw_q"(%arg0, %arg1, %arg2, %arg3, %0) <{operandSegmentSizes = array<i32: 4, 1>, strides = dense<1> : tensor<2xi64>}> ({
+    ^bb0(%arg4: i32, %arg5: i32, %arg6: i32, %arg7: i32, %arg8: i32):
+      %2 = "arith.subi"(%arg4, %arg6) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      %3 = "arith.subi"(%arg5, %arg7) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      %4 = "arith.muli"(%2, %3) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      %5 = "arith.addi"(%arg8, %4) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      "linalg.yield"(%5) : (i32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2, #map2, #map3]} : (tensor<100x3x224x224xi32>, tensor<64x3x5x5xi32>, i32, i32, tensor<100x64x220x220xi32>) -> tensor<100x64x220x220xi32>
+    "func.return"(%1) : (tensor<100x64x220x220xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @conv2d_channel_first_q(%arg0: tensor<100x3x224x224xi32>, %arg1: tensor<64x3x5x5xi32>, %arg2: i32, %arg3: i32) -> tensor<100x64x220x220xi32> {
+    %cst = arith.constant dense<0> : tensor<100x64x220x220xi32>
+    %0 = linalg.conv_2d_nchw_fchw_q {strides = dense<1> : tensor<2xi64>} ins(%arg0, %arg1, %arg2, %arg3 : tensor<100x3x224x224xi32>, tensor<64x3x5x5xi32>, i32, i32) outs(%cst : tensor<100x64x220x220xi32>) -> tensor<100x64x220x220xi32>
+    return %0 : tensor<100x64x220x220xi32>
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> (d0, d4, d2 + d5, d3 + d6)>
+#map1 = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> (d1, d4, d5, d6)>
+#map2 = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> ()>
+#map3 = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> (d0, d1, d2, d3)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<100x3x224x224xi32>, tensor<64x3x5x5xi32>, i32, i32) -> tensor<100x64x220x220xi32>, sym_name = "conv2d_channel_first_q"}> ({
+  ^bb0(%arg0: tensor<100x3x224x224xi32>, %arg1: tensor<64x3x5x5xi32>, %arg2: i32, %arg3: i32):
+    %0 = "arith.constant"() <{value = dense<0> : tensor<100x64x220x220xi32>}> : () -> tensor<100x64x220x220xi32>
+    %1 = "linalg.conv_2d_nchw_fchw_q"(%arg0, %arg1, %arg2, %arg3, %0) <{operandSegmentSizes = array<i32: 4, 1>, strides = dense<1> : tensor<2xi64>}> ({
+    ^bb0(%arg4: i32, %arg5: i32, %arg6: i32, %arg7: i32, %arg8: i32):
+      %2 = "arith.subi"(%arg4, %arg6) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      %3 = "arith.subi"(%arg5, %arg7) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      %4 = "arith.muli"(%2, %3) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      %5 = "arith.addi"(%arg8, %4) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      "linalg.yield"(%5) : (i32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2, #map2, #map3]} : (tensor<100x3x224x224xi32>, tensor<64x3x5x5xi32>, i32, i32, tensor<100x64x220x220xi32>) -> tensor<100x64x220x220xi32>
+    "func.return"(%1) : (tensor<100x64x220x220xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept conv_2d_nchw_fchw_q_cover_1 {
+            input: r#"#map = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> (d0, d4, d2 + d5, d3 + d6)>
+#map1 = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> (d1, d4, d5, d6)>
+#map2 = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> ()>
+#map3 = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> (d0, d1, d2, d3)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<100x3x224x224xi32>, tensor<64x3x5x5xi32>, i32, i32) -> tensor<100x64x220x220xi32>, sym_name = "conv2d_channel_first_q"}> ({
+  ^bb0(%arg0: tensor<100x3x224x224xi32>, %arg1: tensor<64x3x5x5xi32>, %arg2: i32, %arg3: i32):
+    %0 = "arith.constant"() <{value = dense<0> : tensor<100x64x220x220xi32>}> : () -> tensor<100x64x220x220xi32>
+    %1 = "linalg.conv_2d_nchw_fchw_q"(%arg0, %arg1, %arg2, %arg3, %0) <{dilations = dense<1> : tensor<2xi64>, operandSegmentSizes = array<i32: 4, 1>}> ({
+    ^bb0(%arg4: i32, %arg5: i32, %arg6: i32, %arg7: i32, %arg8: i32):
+      %2 = "arith.subi"(%arg4, %arg6) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      %3 = "arith.subi"(%arg5, %arg7) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      %4 = "arith.muli"(%2, %3) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      %5 = "arith.addi"(%arg8, %4) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      "linalg.yield"(%5) : (i32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2, #map2, #map3]} : (tensor<100x3x224x224xi32>, tensor<64x3x5x5xi32>, i32, i32, tensor<100x64x220x220xi32>) -> tensor<100x64x220x220xi32>
+    "func.return"(%1) : (tensor<100x64x220x220xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @conv2d_channel_first_q(%arg0: tensor<100x3x224x224xi32>, %arg1: tensor<64x3x5x5xi32>, %arg2: i32, %arg3: i32) -> tensor<100x64x220x220xi32> {
+    %cst = arith.constant dense<0> : tensor<100x64x220x220xi32>
+    %0 = linalg.conv_2d_nchw_fchw_q {dilations = dense<1> : tensor<2xi64>} ins(%arg0, %arg1, %arg2, %arg3 : tensor<100x3x224x224xi32>, tensor<64x3x5x5xi32>, i32, i32) outs(%cst : tensor<100x64x220x220xi32>) -> tensor<100x64x220x220xi32>
+    return %0 : tensor<100x64x220x220xi32>
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> (d0, d4, d2 + d5, d3 + d6)>
+#map1 = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> (d1, d4, d5, d6)>
+#map2 = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> ()>
+#map3 = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> (d0, d1, d2, d3)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<100x3x224x224xi32>, tensor<64x3x5x5xi32>, i32, i32) -> tensor<100x64x220x220xi32>, sym_name = "conv2d_channel_first_q"}> ({
+  ^bb0(%arg0: tensor<100x3x224x224xi32>, %arg1: tensor<64x3x5x5xi32>, %arg2: i32, %arg3: i32):
+    %0 = "arith.constant"() <{value = dense<0> : tensor<100x64x220x220xi32>}> : () -> tensor<100x64x220x220xi32>
+    %1 = "linalg.conv_2d_nchw_fchw_q"(%arg0, %arg1, %arg2, %arg3, %0) <{dilations = dense<1> : tensor<2xi64>, operandSegmentSizes = array<i32: 4, 1>}> ({
+    ^bb0(%arg4: i32, %arg5: i32, %arg6: i32, %arg7: i32, %arg8: i32):
+      %2 = "arith.subi"(%arg4, %arg6) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      %3 = "arith.subi"(%arg5, %arg7) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      %4 = "arith.muli"(%2, %3) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      %5 = "arith.addi"(%arg8, %4) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      "linalg.yield"(%5) : (i32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2, #map2, #map3]} : (tensor<100x3x224x224xi32>, tensor<64x3x5x5xi32>, i32, i32, tensor<100x64x220x220xi32>) -> tensor<100x64x220x220xi32>
+    "func.return"(%1) : (tensor<100x64x220x220xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

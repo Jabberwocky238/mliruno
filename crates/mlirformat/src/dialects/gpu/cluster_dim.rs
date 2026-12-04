@@ -45,5 +45,22 @@ mod cases {
 
 "#,
         }
+        accept cluster_dim_cover_0 {
+            input: r#""builtin.module"() ({
+  %0 = "gpu.cluster_dim"() <{dimension = #gpu<dim x>, upper_bound = 0 : index}> : () -> index
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  %cluster_dim_x = gpu.cluster_dim x upper_bound 0
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  %0 = "gpu.cluster_dim"() <{dimension = #gpu<dim x>, upper_bound = 0 : index}> : () -> index
+}) : () -> ()
+
+"#,
+        }
     }
 }

@@ -130,5 +130,36 @@ module {
 
 "#,
         }
+        accept sort_cover_0 {
+            input: r#"#map = affine_map<(d0, d1) -> (d0, d1)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (index, memref<?xindex>) -> memref<?xindex>, sym_name = "sparse_sort_coo"}> ({
+  ^bb0(%arg0: index, %arg1: memref<?xindex>):
+    "sparse_tensor.sort"(%arg0, %arg1) <{algorithm = #sparse_tensor<SparseTensorSortAlgorithm hybrid_quick_sort>, perm_map = #map}> : (index, memref<?xindex>) -> ()
+    "func.return"(%arg1) : (memref<?xindex>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"#map = affine_map<(d0, d1) -> (d0, d1)>
+module {
+  func.func @sparse_sort_coo(%arg0: index, %arg1: memref<?xindex>) -> memref<?xindex> {
+    sparse_tensor.sort hybrid_quick_sort %arg0, %arg1 {perm_map = #map} : memref<?xindex>
+    return %arg1 : memref<?xindex>
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1) -> (d0, d1)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (index, memref<?xindex>) -> memref<?xindex>, sym_name = "sparse_sort_coo"}> ({
+  ^bb0(%arg0: index, %arg1: memref<?xindex>):
+    "sparse_tensor.sort"(%arg0, %arg1) <{algorithm = #sparse_tensor<SparseTensorSortAlgorithm hybrid_quick_sort>, perm_map = #map}> : (index, memref<?xindex>) -> ()
+    "func.return"(%arg1) : (memref<?xindex>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }
