@@ -23,6 +23,9 @@ mod diag;
 mod op;
 mod ssa;
 mod traits;
+// moved from mlirformat as they are: their own arithmetic by name (`AffineExpr::add`), as mlirformat's
+// callers write it
+#[allow(clippy::should_implement_trait, clippy::needless_range_loop, clippy::result_unit_err, clippy::manual_div_ceil)]
 mod values;
 
 pub use data::{Attribute, BlockId, Dim, Extended, FloatKind, FunctionType, Id, NamedAttr, OpId, RegionId, Shaped, ShapedKind, Signedness, Str, Type, ValueId};

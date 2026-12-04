@@ -151,6 +151,9 @@ struct OpNode<'a, O> {
 pub enum Def {
     Result(OpId, u32),
     Arg(BlockId, u32),
+    /// Used before it is defined (a reader meeting `%x` before the op that makes it): a
+    /// placeholder until [`SSA::define`] puts the real value in its place
+    Forward,
 }
 
 /// A use of a value (operand `index` of `op`), or of a block (successor `index` of `op`)
@@ -909,8 +912,30 @@ impl<'a, O: DialectSet> SSA<'a, O> {
     pub fn defining_op(&self, v: ValueId) -> Option<OpId> {
         match self.def(v) {
             Def::Result(o, _) => Some(o),
-            Def::Arg(..) => None,
+            Def::Arg(..) | Def::Forward => None,
         }
+    }
+
+    /// A placeholder value of type `ty`, to use before its definition is read
+    pub fn forward(&mut self, ty: Type<'a>) -> ValueId {
+        self.new_value(ty, Def::Forward, None)
+    }
+
+    /// Puts `value` in the place of placeholder `forward` ([`forward`](Self::forward)): each of its
+    /// uses becomes a use of `value`, and the placeholder goes
+    ///
+    /// # Panics
+    ///
+    /// If `forward` is not a placeholder
+    pub fn define(&mut self, forward: ValueId, value: ValueId) {
+        assert_eq!(self.def(forward), Def::Forward, "defining a value that is not a placeholder");
+        self.replace_all_uses(forward, value);
+        self.values.take(forward);
+    }
+
+    /// The placeholders not yet defined
+    pub fn undefined(&self) -> impl Iterator<Item = ValueId> + '_ {
+        self.values.entries().filter(|(_, d)| d.def == Def::Forward).map(|((s, i), _)| ValueId::at(s, i))
     }
 
     /// The uses of `v`, in the order they were made
@@ -1086,6 +1111,12 @@ impl<'a, O: DialectSet> SSA<'a, O> {
     /// The ops of `b`, in order
     pub fn block_ops(&self, b: BlockId) -> BlockOps<'_, 'a, O> {
         BlockOps { ssa: self, at: self.block(b).first }
+    }
+
+    /// A new block in no region: a successor met before its block is read; it goes into a region
+    /// by [`move_block`](Self::move_block)
+    pub fn create_block(&mut self) -> BlockId {
+        self.new_block(None)
     }
 
     /// A new block at the end of `r`
@@ -1348,6 +1379,7 @@ impl<'a, O: DialectSet> SSA<'a, O> {
                 let owner = match self.def(v) {
                     Def::Result(d, _) => Some(d),
                     Def::Arg(b, _) => self.block_parent_op(b),
+                    Def::Forward => None,
                 };
                 if !owner.is_some_and(|d| inside.contains(&d)) {
                     return not("an op inside uses a value from outside");

@@ -38,6 +38,7 @@ fn check(ssa: &Ir<'_>) {
         match ssa.def(v) {
             Def::Result(o, i) => assert_eq!(ssa.results(o)[i as usize], v),
             Def::Arg(b, i) => assert_eq!(ssa.args(b)[i as usize], v),
+            Def::Forward => {}
         }
     }
     for o in ssa.all_ops() {
@@ -349,4 +350,31 @@ fn clone_maps_what_it_makes() {
     let sk = ssa.sketch();
     let (one, two) = sk.split_at(sk.len() / 2);
     assert_eq!(one.lines().count(), two.lines().count());
+}
+
+/// A reader meets uses before definitions: placeholders, then the real values in their place
+#[test]
+fn forward_uses_are_defined_later() {
+    let mut ssa: Ir<'_> = SSA::new();
+    let top = ssa.top();
+    let f = ssa.create(Func { name: Str::from("f") }, New::default().region());
+    ssa.insert(f, At::End(top));
+    let r = ssa.region(f, 0);
+    let entry = ssa.add_block(r);
+    // `cf.br ^later(%x)` before `^later` and `%x` are read
+    let later = ssa.create_block();
+    let x = ssa.forward(i32());
+    let br = ssa.create(Br, New::default().operands([x]).successor(later));
+    ssa.insert(br, At::End(entry));
+    assert_eq!(ssa.undefined().collect::<Vec<_>>(), [x]);
+    ssa.move_block(later, r, 1);
+    let k = ssa.create(Const { value: 4 }, New::default().result(i32()));
+    ssa.insert(k, At::End(later));
+    let v = ssa.result(k, 0);
+    ssa.define(x, v);
+    assert_eq!(ssa.operand(br, 0), v);
+    assert!(!ssa.has_value(x));
+    assert_eq!(ssa.undefined().count(), 0);
+    assert_eq!(ssa.blocks(r), &[entry, later]);
+    check(&ssa);
 }
