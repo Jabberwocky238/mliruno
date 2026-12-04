@@ -2,9 +2,9 @@
 //! truncates computed in the narrower type, when every value of it can be
 //! (`canEvaluateTruncated`, `EvaluateInDifferentType`), or, failing that, in twice that width.
 //!
-//! Then LLVM's `narrowBinOp`.
+//! Then `SimplifyDemandedInstructionBits`, LLVM's `narrowBinOp`.
 //!
-//! Not (yet): `SimplifyDemandedInstructionBits`, the folds of `trunc` to `i1`, of shifts, of
+//! Not (yet): the folds of `trunc` to `i1`, of shifts, of
 //! `abs` and the min / max intrinsics, the cast-of-cast and select / phi folds of
 //! `commonCastTransforms`.
 
@@ -69,6 +69,9 @@ impl Combiner<'_> {
                 args: alloc::vec![v],
                 name: None,
             }));
+        }
+        if let Some(a) = self.demanded_inst(i) {
+            return a;
         }
         if let Some(a) = self.narrow_bin_op(i, &src, sw, dw) {
             return a;

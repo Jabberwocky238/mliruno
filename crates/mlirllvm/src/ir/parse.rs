@@ -459,7 +459,14 @@ impl Parser {
                     };
                     a.0.push(x);
                 }
-                _ => return Ok(a),
+                _ => {
+                    // `nocapture` read as `captures(none)` (LLParser), where LLVM writes that
+                    if let Some(k) = a.0.iter().position(|x| matches!(x, Attr::Other(o) if o == "nocapture")) {
+                        a.0.remove(k);
+                        a.add(Attr::Other(String::from("captures(none)")));
+                    }
+                    return Ok(a);
+                }
             }
         }
     }

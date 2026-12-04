@@ -35,6 +35,7 @@ use crate::ir::{
 mod alloca;
 mod call;
 mod compare;
+mod demanded;
 mod libcall;
 mod float;
 mod gep;
@@ -96,6 +97,8 @@ struct Combiner<'f> {
     dead_edges: BTreeSet<(BlockId, BlockId)>,
     /// The instruction visited: new ones go before it.
     at: InstId,
+    /// The instruction whose demanded bits are looked at: the context of what is known.
+    root: InstId,
     changed: bool,
     /// The function's names, once a new one is made (LLVM's symbol table).
     names: Option<BTreeSet<String>>,
@@ -153,6 +156,7 @@ impl<'f> Combiner<'f> {
             deferred: Vec::new(),
             dead_edges: BTreeSet::new(),
             at: InstId(0),
+            root: InstId(0),
             changed: false,
             names: None,
             branches: Branches::default(),
@@ -986,15 +990,13 @@ impl<'f> Combiner<'f> {
         let Type::Int(w) = ty else {
             return self.float_binary(i, op, flags);
         };
-        // SimplifyDemandedInstructionBits: a fully known result is a constant
+        // SimplifyDemandedInstructionBits
         if matches!(
             op,
             BinOp::And | BinOp::Or | BinOp::Xor | BinOp::Shl | BinOp::LShr | BinOp::AShr
-        ) {
-            let k = self.known(&Value::Inst(i));
-            if k.is_constant() {
-                return self.replace(i, Value::Const(Constant::int(w, k.one)));
-            }
+        ) && let Some(a) = self.demanded_inst(i)
+        {
+            return a;
         }
         let (x, y) = (self.arg(i, 0), self.arg(i, 1));
         let c = int_of(&y).map(|(_, v)| v);
@@ -1546,18 +1548,19 @@ impl<'f> Combiner<'f> {
             nf.int.nsw = (sign_bits(self.f, &x, 0) > 1 && sign_bits(self.f, &y, 0) > 1) || {
                 let (lmin, lmax) = (sign_extend(l.smin(), w), sign_extend(l.smax(), w));
                 let (rmin, rmax) = (sign_extend(r.smin(), w), sign_extend(r.smax(), w));
+                // of 128 bits, what does not fit is what overflows
                 let (lo, hi) = if add {
-                    (lmin + rmin, lmax + rmax)
+                    (lmin.checked_add(rmin), lmax.checked_add(rmax))
                 } else {
-                    (lmin - rmax, lmax - rmin)
+                    (lmin.checked_sub(rmax), lmax.checked_sub(rmin))
                 };
-                let (smin, smax) = (-(1i128 << (w - 1)), (1i128 << (w - 1)) - 1);
-                w < 127 && lo >= smin && hi <= smax
+                let (smin, smax) = (i128::MIN >> (128 - w), i128::MAX >> (128 - w));
+                matches!((lo, hi), (Some(lo), Some(hi)) if lo >= smin && hi <= smax)
             };
         }
         if !flags.int.nuw {
             nf.int.nuw = if add {
-                w < 128 && l.max() + r.max() <= ones(w)
+                l.max().checked_add(r.max()).is_some_and(|m| m <= ones(w))
             } else {
                 // computeOverflowForUnsignedSub: a dominating condition, then the ranges
                 let (x, y) = (self.arg(i, 0), self.arg(i, 1));

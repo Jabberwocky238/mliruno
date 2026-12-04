@@ -41,6 +41,16 @@ fn named_types_as_used() {
 }
 
 #[test]
+fn nocapture_read_as_captures_none() {
+    // LLParser's upgrade, the attribute where LLVM writes it (`opt -S`)
+    let src = "declare i32 @fputs(ptr nocapture noundef readonly, ptr nocapture noundef)\n\ndefine void @f(ptr nocapture %p) {\n  call void @g(ptr nocapture align 8 %p)\n  ret void\n}\n\ndeclare void @g(ptr)\n";
+    let out = roundtrip(src);
+    assert!(out.contains("declare i32 @fputs(ptr noundef readonly captures(none), ptr noundef captures(none))"), "{out}");
+    assert!(out.contains("define void @f(ptr captures(none) %p)"), "{out}");
+    assert!(out.contains("call void @g(ptr align 8 captures(none) %p)"), "{out}");
+}
+
+#[test]
 fn floats_as_llvm_writes_them() {
     let src = "define double @h(float %x) {\n  %1 = fpext float %x to double\n  %2 = fadd fast double %1, 1.000000e-01\n  %3 = fmul nnan nsz double %2, f0x3FD3333340000000\n  %4 = fsub double %3, -0.000000e+00\n  ret double %4\n}\n";
     assert_eq!(roundtrip(src), src);
