@@ -2710,6 +2710,27 @@ fn canonical_nested_builtin(text: &str) -> String {
             i = end;
             continue;
         }
+        // `!ns.name<i32,i16>`: parameters that are all types, separated by `, ` (an assembly
+        // format's `,` literal)
+        if b[i] == b'!' && fresh {
+            let name = i + 1 + b[i + 1..].iter().take_while(|c| c.is_ascii_alphanumeric() || b"_.".contains(c)).count();
+            if text[i + 1..name].contains('.')
+                && b.get(name) == Some(&b'<')
+                && let Some(end) = angle_end(b, name)
+            {
+                let body = &text[name + 1..end - 1];
+                let parts = top_level_split(body);
+                let loose = body.as_bytes().windows(2).any(|w| w[0] == b',' && w[1] != b' ');
+                if loose && parts.len() > 1 && parts.iter().all(|x| !x.trim().starts_with('!') && Type::try_from(x.trim()).is_ok()) {
+                    out.push_str(&text[from..name + 1]);
+                    out.push_str(&parts.iter().map(|x| x.trim()).collect::<Vec<_>>().join(", "));
+                    out.push('>');
+                    from = end;
+                    i = end;
+                    continue;
+                }
+            }
+        }
         i += 1;
     }
     out.push_str(&text[from..]);
