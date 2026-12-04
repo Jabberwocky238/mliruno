@@ -2378,8 +2378,9 @@ fn canonical_struct_params(text: &str) -> String {
         if bytes[i] == b'<' {
             let head = &text[..i];
             let word_start = head.rfind(|c: char| !(c.is_ascii_alphanumeric() || "._$".contains(c))).map_or(0, |k| k + 1);
-            let named = head[..word_start].ends_with('#') && head[word_start..].contains('.');
-            let bare = head.ends_with("= ") || head.ends_with('=');
+            let named = head[..word_start].ends_with(['#', '!']) && head[word_start..].contains('.');
+            // one written without its name: after `= ` (an attribute) or `-> ` / `: ` (a dialect type)
+            let bare = head.ends_with("= ") || head.ends_with('=') || head.ends_with("-> ") || head.ends_with(": ");
             if (named || bare) && let Some(end) = angle_end(bytes, i) {
                 let inner = &text[i + 1..end - 1];
                 let entries = top_level_split(inner);
