@@ -63,4 +63,10 @@ def main():
 
 
 if __name__ == "__main__":
+    import sys as _sys
+    _at = _sys.argv.index("--check") if "--check" in _sys.argv else -1
+    if 0 <= _at < len(_sys.argv) - 1:  # P1-3: `--check <before>` reruns on <before> in memory (replay.py); a bare `--check` is this script's own
+        _sys.path.insert(0, __import__("os").path.dirname(__import__("os").path.abspath(__file__)))
+        from replay import check as _check
+        _sys.exit(_check(__file__, _sys.argv))
     main()

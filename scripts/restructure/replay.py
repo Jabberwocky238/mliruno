@@ -305,6 +305,9 @@ def check(script, argv):
             continue
         got = subprocess.run(["git", "cat-file", "blob", f"{after}:{rel}"], cwd=ROOT, capture_output=True).stdout
         if got != data:
+            if rel in KNOWN.get((script.name, after[:8]), ()):
+                print(f"replay: differs from {after[:8]} (known: the commit holds more than the move): {rel}")
+                continue
             bad.append(f"differs from {after[:8]}: {rel}")
     changed = len([1 for d in tree.written.values()])
     for b in bad[:40]:
@@ -330,7 +333,14 @@ MOVES = [
     ("spirv_scopes.py", "e382aff5"),
     ("spirv_tosa_formats.py", "ec5a624b"),
     ("llvm_lowerings_to_mlirpass.py", "8f07fe47"),
+    ("default_dialects.py", "253b31e7"),
 ]
+
+# the files a move commit changed beyond its script: (script, move) -> paths. 253b31e7 also holds
+# test cases another session appended to these op files
+KNOWN = {
+    ("default_dialects.py", "253b31e7"): ("crates/mlirformat/src/dialects/pdl/rewrite.rs", "crates/mlirformat/src/dialects/transform/foreach.rs"),
+}
 
 
 def check_all():
