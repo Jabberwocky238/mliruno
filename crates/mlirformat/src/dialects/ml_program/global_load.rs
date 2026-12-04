@@ -1,5 +1,10 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use alloc::format;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+use crate::{AsmNamed, Operation};
 
 /// `ml_program.global_load`: Direct load of a mutable value from a global
 ///
@@ -19,10 +24,15 @@ use super::*;
 /// ```mlir
 /// %0 = ml_program.global_load @foobar : tensor<?xi32>
 /// ```
-#[mlir::op("ml_program.global_load", format = "$global `:` type($result) attr-dict", results(result), effects(read(operand = 0)), ods("global" = C::SymbolRef))]
+#[mlir::op("ml_program.global_load", asm_names = names, format = "$global `:` type($result) attr-dict", results(result), effects(read(operand = 0)), ods("global" = C::SymbolRef))]
 pub struct GlobalLoadOp<'a> {
     pub global: Attribute<'a>,
     pub result: Type<'a>,
+}
+
+/// MLIR's `getAsmResultNames` of the global loads: the leaf of the global's name
+fn names(op: &Operation<'_>) -> AsmNamed {
+    vec![Some(crate::prop(op, "global").and_then(crate::asm_leaf).unwrap_or_default())]
 }
 
 #[cfg(test)]

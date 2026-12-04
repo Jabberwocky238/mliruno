@@ -1,5 +1,10 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use alloc::format;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+use crate::{AsmNamed, Operation};
 
 /// `shard.neighbors_linear_indices`: For given grid index get the linear indices of the direct neighbor processes along the given split.
 ///
@@ -17,7 +22,7 @@ use super::*;
 ///
 /// A negative value is returned if there is no neighbor in the respective
 /// direction along the given `split_axes`.
-#[mlir::op("shard.neighbors_linear_indices", format = "`on` $grid `[` $device `]` `split_axes` `=` $split_axes attr-dict `:` qualified(type($neighbor_down)) `,` qualified(type($neighbor_up))", results(neighbor_down, neighbor_up), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("grid" = C::FlatSymbolRef, "split_axes" = C::DenseArray { elem: Elem::Int(16), order: None, min: None }), kinds(results = [K::Index, K::Index]))]
+#[mlir::op("shard.neighbors_linear_indices", asm_names = names, format = "`on` $grid `[` $device `]` `split_axes` `=` $split_axes attr-dict `:` qualified(type($neighbor_down)) `,` qualified(type($neighbor_up))", results(neighbor_down, neighbor_up), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("grid" = C::FlatSymbolRef, "split_axes" = C::DenseArray { elem: Elem::Int(16), order: None, min: None }), kinds(results = [K::Index, K::Index]))]
 pub struct NeighborsLinearIndicesOp<'a> {
     #[slot(device_ty)]
     pub device: Vec<ValueId>,
@@ -30,6 +35,11 @@ pub struct NeighborsLinearIndicesOp<'a> {
     pub neighbor_down: Type<'a>,
     #[dtype(is = index)]
     pub neighbor_up: Type<'a>,
+}
+
+/// MLIR's `NeighborsLinearIndicesOp::getAsmResultNames`
+fn names(_: &Operation<'_>) -> AsmNamed {
+    vec![Some(String::from("down_linear_idx")), Some(String::from("up_linear_idx"))]
 }
 
 #[cfg(test)]

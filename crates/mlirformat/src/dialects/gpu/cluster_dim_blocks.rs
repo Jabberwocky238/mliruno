@@ -16,7 +16,7 @@ use super::*;
 /// causes undefined behavior.
 ///
 /// There is an implicit upper bound of `kMaxClusterDim` (currently 8).
-#[mlir::op("gpu.cluster_dim_blocks", format = "$dimension (`upper_bound` $upper_bound^)? attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("dimension" = C::DialectCases("gpu.dim", Pick::OneOf(&["x", "y", "z"])), "upper_bound" = C::Index), kinds(results = [K::Index]))]
+#[mlir::op("gpu.cluster_dim_blocks", asm_names = index_names, format = "$dimension (`upper_bound` $upper_bound^)? attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("dimension" = C::DialectCases("gpu.dim", Pick::OneOf(&["x", "y", "z"])), "upper_bound" = C::Index), kinds(results = [K::Index]))]
 pub struct ClusterDimBlocksOp<'a> {
     #[attr(dialect = "gpu<dim")]
     pub dimension: Attribute<'a>,

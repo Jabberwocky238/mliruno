@@ -1,7 +1,12 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use alloc::format;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+use crate::{AsmNamed, Operation};
 
-#[mlir::op("linalg.reduce", asm_name = "reduced", custom, results(result), traits(ConditionallySpeculatable, HasRecursiveMemoryEffects, LinalgOp, SingleBlock, SingleBlockImplicitTerminator = Yield), effects(custom), ods("dimensions" = C::DenseArray { elem: Elem::Int(64), order: Some(Order::Increasing), min: None }))]
+#[mlir::op("linalg.reduce", asm_arg_names = arg_names, asm_name = "reduced", custom, results(result), traits(ConditionallySpeculatable, HasRecursiveMemoryEffects, LinalgOp, SingleBlock, SingleBlockImplicitTerminator = Yield), effects(custom), ods("dimensions" = C::DenseArray { elem: Elem::Int(64), order: Some(Order::Increasing), min: None }))]
 pub struct Reduce<'a> {
     #[slot(operands_ty)]
     pub operands: Vec<ValueId>,
@@ -50,6 +55,13 @@ impl Parse for Reduce<'_> {
         let op = Reduce { operands, dimensions, combiner, operands_ty, result, attrs, loc: p.opt_loc()? };
         Self::owned(op, p)
     }
+}
+
+/// MLIR's `ReduceOp::getAsmBlockArgumentNames`: `%in` for the inputs' arguments, `%init` for the
+/// inits' (as many of each)
+fn arg_names(op: &Operation<'_>, _region: usize, args: usize) -> AsmNamed {
+    let ins = op.operands.len() / 2;
+    (0..args).map(|i| Some(String::from(if i < ins { "in" } else { "init" }))).collect()
 }
 
 #[cfg(test)]

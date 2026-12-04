@@ -1,9 +1,14 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use alloc::format;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+use crate::{AsmNamed, Operation};
 
 /// `smt.int.constant -123` (SMTOps.cpp): the value an APInt of the width MLIR's parser reads it
 /// in (four bits a decimal digit), unsigned (`3973 : ui12`), written signed
-#[mlir::op("smt.int.constant", custom, results(result))]
+#[mlir::op("smt.int.constant", asm_names = names, custom, results(result))]
 pub struct IntConstantOp<'a> {
     pub value: Attribute<'a>,
     #[dtype(is = "!smt.int")]
@@ -57,6 +62,15 @@ impl Parse for IntConstantOp<'_> {
         let op = IntConstantOp { value, result, attrs, loc: p.opt_loc()? };
         Self::owned(op, p)
     }
+}
+
+/// MLIR's `smt::IntConstantOp::getAsmResultNames`: `%c<value>`
+fn names(op: &Operation<'_>) -> AsmNamed {
+    let v = match crate::prop(op, "value") {
+        Some(Attribute::Int { lit, .. }) => String::from(lit.trim()),
+        _ => String::new(),
+    };
+    vec![Some(format!("c{v}"))]
 }
 
 #[cfg(test)]

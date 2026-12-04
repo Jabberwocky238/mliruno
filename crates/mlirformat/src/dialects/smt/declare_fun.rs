@@ -1,5 +1,10 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use alloc::format;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+use crate::{AsmNamed, Operation};
 
 /// `smt.declare_fun`: declare a symbolic value of a given sort
 ///
@@ -34,11 +39,20 @@ use super::*;
 /// Note that this operation cannot be marked as Pure since two operations (even
 /// with the same identifier string) could then be CSEd, leading to incorrect
 /// behavior.
-#[mlir::op("smt.declare_fun", format = "($namePrefix^)? attr-dict `:` qualified(type($result))", results(result), effects(alloc(result = 0)), ods("namePrefix" = C::Str))]
+#[mlir::op("smt.declare_fun", asm_names = names, format = "($namePrefix^)? attr-dict `:` qualified(type($result))", results(result), effects(alloc(result = 0)), ods("namePrefix" = C::Str))]
 pub struct DeclareFunOp<'a> {
     #[attr(name = "namePrefix")]
     pub name_prefix: Option<Attribute<'a>>,
     pub result: Type<'a>,
+}
+
+/// MLIR's `smt::DeclareFunOp::getAsmResultNames`: its name prefix, a number without one
+fn names(op: &Operation<'_>) -> AsmNamed {
+    let prefix = match crate::prop(op, "namePrefix") {
+        Some(Attribute::Str { lit, .. }) => String::from(&**lit),
+        _ => String::new(),
+    };
+    vec![Some(prefix)]
 }
 
 #[cfg(test)]

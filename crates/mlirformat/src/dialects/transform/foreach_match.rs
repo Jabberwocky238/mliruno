@@ -1,5 +1,10 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use alloc::format;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+use crate::{AsmNamed, Operation};
 
 /// `transform.foreach_match`: Applies named sequences when a named matcher succeeds
 ///
@@ -65,7 +70,7 @@ use super::*;
 /// the resulting handle is associated with an empty payload. The operation
 /// produces a definite failure if any of the applied matchers or actions
 /// produced a definite failure.
-#[mlir::op("transform.foreach_match", format = "oilist( `restrict_root` $restrict_root | `flatten_results` $flatten_results ) `in` $root (`,` $forwarded_inputs^)? custom<ForeachMatchSymbols>($matchers, $actions) attr-dict `:` functional-type($root $forwarded_inputs, $updated $forwarded_outputs)", results(updated, forwarded_outputs), effects(custom), ods("restrict_root" = C::Unit, "flatten_results" = C::Unit))]
+#[mlir::op("transform.foreach_match", asm_names = names, format = "oilist( `restrict_root` $restrict_root | `flatten_results` $flatten_results ) `in` $root (`,` $forwarded_inputs^)? custom<ForeachMatchSymbols>($matchers, $actions) attr-dict `:` functional-type($root $forwarded_inputs, $updated $forwarded_outputs)", results(updated, forwarded_outputs), effects(custom), ods("restrict_root" = C::Unit, "flatten_results" = C::Unit))]
 pub struct ForeachMatchOp<'a> {
     #[slot(root_ty)]
     pub root: ValueId,
@@ -80,3 +85,9 @@ pub struct ForeachMatchOp<'a> {
     pub updated: Type<'a>,
     pub forwarded_outputs: Vec<Type<'a>>,
 }
+
+/// MLIR's `ForeachMatchOp::getAsmResultNames`: `%updated_root`, then each forwarded output `%yielded`
+fn names(op: &Operation<'_>) -> AsmNamed {
+    (0..op.results.len()).map(|k| Some(String::from(if k == 0 { "updated_root" } else { "yielded" }))).collect()
+}
+

@@ -1,7 +1,12 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use alloc::format;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+use crate::{AsmNamed, Operation};
 
-#[mlir::op("linalg.map", asm_name = "mapped", custom, results(result), traits(ConditionallySpeculatable, HasRecursiveMemoryEffects, LinalgOp, SingleBlock, SingleBlockImplicitTerminator = Yield), effects(custom))]
+#[mlir::op("linalg.map", asm_arg_names = arg_names, asm_name = "mapped", custom, results(result), traits(ConditionallySpeculatable, HasRecursiveMemoryEffects, LinalgOp, SingleBlock, SingleBlockImplicitTerminator = Yield), effects(custom))]
 pub struct Map<'a> {
     #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,
@@ -49,6 +54,12 @@ impl Parse for Map<'_> {
         let op = Map { inputs, init: init.clone(), mapper, inputs_ty, init_ty: init_ty.clone(), result: Dst::results(&outs_ty), attrs, loc: p.opt_loc()? };
         Self::owned(op, p)
     }
+}
+
+/// MLIR's `MapOp::getAsmBlockArgumentNames`: `%in` for the inputs' arguments, `%init` for the init's
+fn arg_names(op: &Operation<'_>, _region: usize, args: usize) -> AsmNamed {
+    let ins = op.operands.len().saturating_sub(1);
+    (0..args).map(|i| Some(String::from(if i < ins { "in" } else { "init" }))).collect()
 }
 
 #[cfg(test)]

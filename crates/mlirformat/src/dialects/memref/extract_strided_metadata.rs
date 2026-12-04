@@ -1,5 +1,10 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use alloc::format;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+use crate::{AsmNamed, Operation};
 
 /// `memref.extract_strided_metadata`: Extracts a buffer base with offset and strides
 ///
@@ -43,7 +48,7 @@ use super::*;
 ///       strides: [%strides#0, %strides#1]
 ///     : memref<f32> to memref<?x?xf32, strided<[?, ?], offset:?>>
 /// ```
-#[mlir::op("memref.extract_strided_metadata", format = "$source `:` type($source) `->` type($base_buffer, $offset, $sizes, $strides) attr-dict", results(base_buffer, offset, sizes, strides), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::MemRef]))]
+#[mlir::op("memref.extract_strided_metadata", asm_names = names, format = "$source `:` type($source) `->` type($base_buffer, $offset, $sizes, $strides) attr-dict", results(base_buffer, offset, sizes, strides), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::MemRef]))]
 pub struct ExtractStridedMetadataOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -55,6 +60,25 @@ pub struct ExtractStridedMetadataOp<'a> {
     pub sizes: Vec<Type<'a>>,
     #[dtype(is = index)]
     pub strides: Vec<Type<'a>>,
+}
+
+/// MLIR's `ExtractStridedMetadataOp::getAsmResultNames`: `%base_buffer`, `%offset`, then the sizes
+/// and the strides as two packs (`%sizes:2`, `%strides:2`)
+fn names(op: &Operation<'_>) -> AsmNamed {
+    let rank = op.results.len().saturating_sub(2) / 2;
+    let mut out: AsmNamed = vec![None; op.results.len()];
+    let mut set = |k: usize, n: &str| {
+        if let Some(slot) = out.get_mut(k) {
+            *slot = Some(String::from(n));
+        }
+    };
+    set(0, "base_buffer");
+    set(1, "offset");
+    if rank > 0 {
+        set(2, "sizes");
+        set(2 + rank, "strides");
+    }
+    out
 }
 
 #[cfg(test)]

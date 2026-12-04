@@ -1,9 +1,14 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use alloc::format;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+use crate::{AsmNamed, Operation};
 
 // ---- from linalg_ops.rs ----
 
-#[mlir::op("linalg.generic", custom, results(result_tensors), traits(AttrSizedOperandSegments, ConditionallySpeculatable, HasRecursiveMemoryEffects, LinalgOp, SingleBlock, SingleBlockImplicitTerminator = Yield), effects(custom), ods("doc" = C::Str, "library_call" = C::Str))]
+#[mlir::op("linalg.generic", asm_arg_names = arg_names, custom, results(result_tensors), traits(AttrSizedOperandSegments, ConditionallySpeculatable, HasRecursiveMemoryEffects, LinalgOp, SingleBlock, SingleBlockImplicitTerminator = Yield), effects(custom), ods("doc" = C::Str, "library_call" = C::Str))]
 pub struct Generic<'a> {
     #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,
@@ -117,6 +122,13 @@ impl Parse for Generic<'_> {
         let op = Generic { inputs, outputs, indexing_maps, iterator_types, doc, library_call, region, inputs_ty, outputs_ty, result_tensors, attrs, loc: p.opt_loc()? };
         Self::owned(op, p)
     }
+}
+
+/// MLIR's `GenericOp::getAsmBlockArgumentNames`: `%in` for the arguments of the inputs, `%out` for
+/// those of the outputs
+fn arg_names(op: &Operation<'_>, _region: usize, args: usize) -> AsmNamed {
+    let ins = crate::operand_segments(op).and_then(|s| s.first().copied()).unwrap_or(0);
+    (0..args).map(|i| Some(String::from(if i < ins { "in" } else { "out" }))).collect()
 }
 
 #[cfg(test)]

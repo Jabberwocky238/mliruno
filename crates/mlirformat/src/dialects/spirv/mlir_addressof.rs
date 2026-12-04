@@ -1,5 +1,10 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use alloc::format;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+use crate::{AsmNamed, Operation};
 
 /// `spirv.mlir.addressof`: Get the address of a global variable.
 ///
@@ -16,10 +21,15 @@ use super::*;
 /// ```mlir
 /// %0 = spirv.mlir.addressof @global_var : !spirv.ptr<f32, Input>
 /// ```
-#[mlir::op("spirv.mlir.addressof", format = "$variable attr-dict `:` type($pointer)", results(pointer), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("variable" = C::FlatSymbolRef))]
+#[mlir::op("spirv.mlir.addressof", asm_names = names, format = "$variable attr-dict `:` type($pointer)", results(pointer), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("variable" = C::FlatSymbolRef))]
 pub struct AddressOfOp<'a> {
     pub variable: Attribute<'a>,
     pub pointer: Type<'a>,
+}
+
+/// MLIR's `spirv::AddressOfOp::getAsmResultNames`: `%<variable>_addr`
+fn names(op: &Operation<'_>) -> AsmNamed {
+    vec![Some(format!("{}_addr", crate::prop(op, "variable").and_then(crate::asm_leaf).unwrap_or_default()))]
 }
 
 #[cfg(test)]

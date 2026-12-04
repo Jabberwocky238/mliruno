@@ -1,5 +1,10 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use alloc::format;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+use crate::{AsmNamed, Operation};
 
 /// `shape.const_size`: Creates a constant of type `shape.size`
 ///
@@ -8,12 +13,17 @@ use super::*;
 /// ```mlir
 /// %x = shape.const_size 10
 /// ```
-#[mlir::op("shape.const_size", format = "$value attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike), effects(), ods("value" = C::Index))]
+#[mlir::op("shape.const_size", asm_names = names, format = "$value attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike), effects(), ods("value" = C::Index))]
 pub struct ConstSizeOp<'a> {
     #[attr(int = "index")]
     pub value: Attribute<'a>,
     #[dtype(is = "!shape.size")]
     pub result: Type<'a>,
+}
+
+/// MLIR's `shape::ConstSizeOp::getAsmResultNames`: `%c<value>`
+fn names(op: &Operation<'_>) -> AsmNamed {
+    vec![Some(format!("c{}", crate::prop(op, "value").and_then(|v| crate::asm_int(v, 64)).unwrap_or_default()))]
 }
 
 #[cfg(test)]

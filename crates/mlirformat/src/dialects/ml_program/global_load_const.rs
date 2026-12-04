@@ -1,5 +1,10 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use alloc::format;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+use crate::{AsmNamed, Operation};
 
 /// `ml_program.global_load_const`: Direct load a constant value from a global
 ///
@@ -13,10 +18,15 @@ use super::*;
 /// ```mlir
 /// %0 = ml_program.global_load_const @foobar : tensor<?xi32>
 /// ```
-#[mlir::op("ml_program.global_load_const", format = "$global `:` type($result) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("global" = C::SymbolRef))]
+#[mlir::op("ml_program.global_load_const", asm_names = names, format = "$global `:` type($result) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("global" = C::SymbolRef))]
 pub struct GlobalLoadConstOp<'a> {
     pub global: Attribute<'a>,
     pub result: Type<'a>,
+}
+
+/// MLIR's `getAsmResultNames` of the global loads: the leaf of the global's name
+fn names(op: &Operation<'_>) -> AsmNamed {
+    vec![Some(crate::prop(op, "global").and_then(crate::asm_leaf).unwrap_or_default())]
 }
 
 #[cfg(test)]

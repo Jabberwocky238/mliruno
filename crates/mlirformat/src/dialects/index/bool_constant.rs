@@ -1,10 +1,18 @@
 use super::*;
+use alloc::string::String;
+use alloc::vec;
+use crate::{AsmNamed, Operation};
 
-#[mlir::op("index.bool.constant", format = "attr-dict $value", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike), effects(), ods("value" = C::Bool), kinds(results = [K::Integer]))]
+#[mlir::op("index.bool.constant", asm_names = names, format = "attr-dict $value", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike), effects(), ods("value" = C::Bool), kinds(results = [K::Integer]))]
 pub struct BoolConstantOp<'a> {
     pub value: Attribute<'a>,
     #[dtype(is = i1)]
     pub result: Type<'a>,
+}
+
+/// MLIR's `index::BoolConstantOp::getAsmResultNames`: `%true` / `%false`
+fn names(op: &Operation<'_>) -> AsmNamed {
+    vec![Some(String::from(if matches!(crate::prop(op, "value"), Some(Attribute::Bool(true))) { "true" } else { "false" }))]
 }
 
 #[cfg(test)]

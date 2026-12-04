@@ -16,7 +16,7 @@ use super::*;
 /// The `upper_bound` attribute defines an upper bound analogously to the ones on
 /// `thread_id` and `block_id`. If one is not set, the bound may be inferred from
 /// a combination of `known_block_size` and `known_grid_size`-type annotations.
-#[mlir::op("gpu.global_id", format = "$dimension (`upper_bound` $upper_bound^)? attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("dimension" = C::DialectCases("gpu.dim", Pick::OneOf(&["x", "y", "z"])), "upper_bound" = C::Index), kinds(results = [K::Index]))]
+#[mlir::op("gpu.global_id", asm_names = index_names, format = "$dimension (`upper_bound` $upper_bound^)? attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("dimension" = C::DialectCases("gpu.dim", Pick::OneOf(&["x", "y", "z"])), "upper_bound" = C::Index), kinds(results = [K::Index]))]
 pub struct GlobalIdOp<'a> {
     #[attr(dialect = "gpu<dim")]
     pub dimension: Attribute<'a>,
