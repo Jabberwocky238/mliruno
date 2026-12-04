@@ -26,6 +26,6 @@ pub use analysis::{effects, has_no_effect, has_only_effect, has_ssa_dominance, i
 pub use pass::{check_unique, parse, BothPasses, Decl, NoVerify, Options, Pass, PassManager, PassSet, Verify};
 pub use transforms::{cse, equivalent, Canonicalizer, Cse, StripDebugInfo, Transforms, TrivialDce};
 pub use rewrite::{
-    apply_greedily, constant_value, operand_constants, try_fold, walk_and_apply, BothPatterns, Canonicalize, Change, DialectList, DialectRewrites, Fold, FoldList, Folded, Folder, Folding, Folds, GreedyConfig, Materialize, NoConstants, NoFolding,
+    apply_greedily, constant_value, operand_constants, try_fold, walk_and_apply, BothPatterns, Canonicalize, Change, DialectList, DialectRewrites, Fold, FoldList, FoldResult, Folded, Folder, Folding, Folds, GreedyConfig, Materialize, NoConstants, NoFolding,
     NotConverged, Operands, Pattern, Patterns, Rewriter, Rewrites, Selection,
 };

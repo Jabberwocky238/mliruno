@@ -539,13 +539,48 @@ pub type Folds<'a> = Vec<Folded<'a>>;
 /// The constant value of each operand of an op, where it has one (upstream's fold adaptor)
 pub type Operands<'o, 'a> = &'o [Option<Attribute<'a>>];
 
+/// What a fold did (upstream `OpFoldResult` / `LogicalResult` of `fold`)
+#[derive(Debug, Clone, PartialEq)]
+pub enum FoldResult<'a> {
+    /// It does not fold
+    Failed,
+    /// It changed the op in place (its operands, its properties): the op stays
+    InPlace,
+    /// The op's results, one per result: the op goes
+    Results(Folds<'a>),
+}
+
+impl<'a> From<Folded<'a>> for FoldResult<'a> {
+    fn from(f: Folded<'a>) -> Self {
+        FoldResult::Results(alloc::vec![f])
+    }
+}
+
+impl<'a> From<Option<Folded<'a>>> for FoldResult<'a> {
+    fn from(f: Option<Folded<'a>>) -> Self {
+        f.map_or(FoldResult::Failed, FoldResult::from)
+    }
+}
+
+impl From<ValueId> for Folded<'_> {
+    fn from(v: ValueId) -> Self {
+        Folded::Value(v)
+    }
+}
+
+impl<'a> From<Attribute<'a>> for Folded<'a> {
+    fn from(a: Attribute<'a>) -> Self {
+        Folded::Attr(a)
+    }
+}
+
 /// An op that folds (upstream `hasFolder`), in registry `O` (a fold that looks at the ops
-/// defining its operands asks `O` for them: `O: Contains<NegF>`): from the op and the constant
-/// values of its operands, its results without the op (`None`: it does not fold). A
+/// defining its operands asks `O` for them: `O: Contains<NegF>`): from op `op` (a `Self`) and the
+/// constant values of its operands, its results without it, or the op changed in place. A
 /// constant-like op folds to its value: that is how the values of the operands of others are
 /// known.
 pub trait Fold<'a, O> {
-    fn fold(&self, ssa: &SSA<'a, O>, op: OpId, operands: Operands<'_, 'a>) -> Option<Folds<'a>>;
+    fn fold(ssa: &mut SSA<'a, O>, op: OpId, operands: Operands<'_, 'a>) -> FoldResult<'a>;
 }
 
 /// An op with canonicalization patterns (upstream `hasCanonicalizer`), for registry `O`
@@ -572,25 +607,21 @@ impl<'a, O> Materialize<'a, O> for NoConstants {
 
 /// A type list of ops that fold: `()`, `(T, Rest)`
 pub trait FoldList<'a, O> {
-    /// The fold of `op` if it is one of the list (`None`: it is not; `Some(None)`: it is and
-    /// does not fold)
-    fn fold(ssa: &SSA<'a, O>, op: OpId, operands: Operands<'_, 'a>) -> Option<Option<Folds<'a>>>;
+    /// The fold of `op` if it is one of the list (`None`: it is not)
+    fn fold(ssa: &mut SSA<'a, O>, op: OpId, operands: Operands<'_, 'a>) -> Option<FoldResult<'a>>;
 }
 
 impl<'a, O> FoldList<'a, O> for () {
     #[inline]
-    fn fold(_: &SSA<'a, O>, _: OpId, _: Operands<'_, 'a>) -> Option<Option<Folds<'a>>> {
+    fn fold(_: &mut SSA<'a, O>, _: OpId, _: Operands<'_, 'a>) -> Option<FoldResult<'a>> {
         None
     }
 }
 
 impl<'a, O: Registry + Contains<T>, T: Fold<'a, O>, Rest: FoldList<'a, O>> FoldList<'a, O> for (T, Rest) {
     #[inline]
-    fn fold(ssa: &SSA<'a, O>, op: OpId, operands: Operands<'_, 'a>) -> Option<Option<Folds<'a>>> {
-        match ssa.get::<T>(op) {
-            Some(x) => Some(x.fold(ssa, op, operands)),
-            None => Rest::fold(ssa, op, operands),
-        }
+    fn fold(ssa: &mut SSA<'a, O>, op: OpId, operands: Operands<'_, 'a>) -> Option<FoldResult<'a>> {
+        if ssa.is::<T>(op) { Some(T::fold(ssa, op, operands)) } else { Rest::fold(ssa, op, operands) }
     }
 }
 
@@ -612,8 +643,9 @@ pub trait DialectList<'a, O> {
     /// whether it folded
     fn try_fold(r: &mut Rewriter<'_, 'a, O>, op: OpId, operands: Operands<'_, 'a>) -> bool;
 
-    /// The value of constant-like `op`, by the dialect that has it
-    fn constant(ssa: &SSA<'a, O>, op: OpId) -> Option<Attribute<'a>>;
+    /// The value of constant-like `op`, by the dialect that has it (a constant folds to its value
+    /// and changes nothing)
+    fn constant(ssa: &mut SSA<'a, O>, op: OpId) -> Option<Attribute<'a>>;
 }
 
 impl<'a, O> DialectList<'a, O> for () {
@@ -625,7 +657,7 @@ impl<'a, O> DialectList<'a, O> for () {
     }
 
     #[inline]
-    fn constant(_: &SSA<'a, O>, _: OpId) -> Option<Attribute<'a>> {
+    fn constant(_: &mut SSA<'a, O>, _: OpId) -> Option<Attribute<'a>> {
         None
     }
 }
@@ -635,19 +667,23 @@ impl<'a, O: Registry, D: DialectRewrites<'a, O>, Rest: DialectList<'a, O>> Diale
 
     fn try_fold(r: &mut Rewriter<'_, 'a, O>, op: OpId, operands: Operands<'_, 'a>) -> bool {
         match D::Folds::fold(r.ssa, op, operands) {
-            Some(Some(folds)) => apply_fold::<O, D::Constants>(r, op, folds),
-            Some(None) => false,
+            Some(FoldResult::Results(folds)) => apply_fold::<O, D::Constants>(r, op, folds),
+            Some(FoldResult::InPlace) => {
+                r.changes.push(Change::Modified(op));
+                true
+            }
+            Some(FoldResult::Failed) => false,
             None => Rest::try_fold(r, op, operands),
         }
     }
 
-    fn constant(ssa: &SSA<'a, O>, op: OpId) -> Option<Attribute<'a>> {
+    fn constant(ssa: &mut SSA<'a, O>, op: OpId) -> Option<Attribute<'a>> {
         match D::Folds::fold(ssa, op, &[]) {
-            Some(Some(folds)) => match folds.as_slice() {
+            Some(FoldResult::Results(folds)) => match folds.as_slice() {
                 [Folded::Attr(a)] => Some(a.clone()),
                 _ => None,
             },
-            Some(None) => None,
+            Some(_) => None,
             None => Rest::constant(ssa, op),
         }
     }
@@ -669,7 +705,7 @@ where
 }
 
 /// The value of a constant-like op (what it folds to), if it is one (upstream `m_Constant`)
-pub fn constant_value<'a, O: Rewrites<'a>>(ssa: &SSA<'a, O>, op: OpId) -> Option<Attribute<'a>> {
+pub fn constant_value<'a, O: Rewrites<'a>>(ssa: &mut SSA<'a, O>, op: OpId) -> Option<Attribute<'a>> {
     if !ssa.spec(op).traits.set.constant_like {
         return None;
     }
@@ -677,8 +713,9 @@ pub fn constant_value<'a, O: Rewrites<'a>>(ssa: &SSA<'a, O>, op: OpId) -> Option
 }
 
 /// The constant value of each operand of `op`, where its definition is constant-like
-pub fn operand_constants<'a, O: Rewrites<'a>>(ssa: &SSA<'a, O>, op: OpId) -> Vec<Option<Attribute<'a>>> {
-    ssa.operands(op).iter().map(|v| ssa.defining_op(*v).and_then(|d| constant_value(ssa, d))).collect()
+pub fn operand_constants<'a, O: Rewrites<'a>>(ssa: &mut SSA<'a, O>, op: OpId) -> Vec<Option<Attribute<'a>>> {
+    let defs: Vec<Option<OpId>> = ssa.operands(op).iter().map(|v| ssa.defining_op(*v)).collect();
+    defs.into_iter().map(|d| d.and_then(|d| constant_value(ssa, d))).collect()
 }
 
 /// Folds `op`: its results replaced by the values of its fold, constants made before it by its

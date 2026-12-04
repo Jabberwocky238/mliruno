@@ -199,20 +199,20 @@ pub fn int<'a>(v: i64) -> Attribute<'a> {
 }
 
 /// `toy.const` folds to its value (it is constant-like)
-impl<'a, O: Registry> mlirpass::Fold<'a, O> for Const {
-    fn fold(&self, _: &SSA<'a, O>, _: OpId, _: mlirpass::Operands<'_, 'a>) -> Option<mlirpass::Folds<'a>> {
-        Some(vec![mlirpass::Folded::Attr(int(self.value))])
+impl<'a, O: Registry + Contains<Const>> mlirpass::Fold<'a, O> for Const {
+    fn fold(ssa: &mut SSA<'a, O>, op: OpId, _: mlirpass::Operands<'_, 'a>) -> mlirpass::FoldResult<'a> {
+        ssa.get::<Const>(op).map(|c| mlirpass::Folded::Attr(int(c.value))).into()
     }
 }
 
 /// `toy.add` of two constants folds to their sum; `x + 0` to `x`
 impl<'a, O: Registry> mlirpass::Fold<'a, O> for Add {
-    fn fold(&self, ssa: &SSA<'a, O>, op: OpId, operands: mlirpass::Operands<'_, 'a>) -> Option<mlirpass::Folds<'a>> {
+    fn fold(ssa: &mut SSA<'a, O>, op: OpId, operands: mlirpass::Operands<'_, 'a>) -> mlirpass::FoldResult<'a> {
         let value = |a: &Option<Attribute<'a>>| a.as_ref().and_then(|a| a.int().ok());
         match (value(&operands[0]), value(&operands[1])) {
-            (Some(a), Some(b)) => Some(vec![mlirpass::Folded::Attr(int((a + b) as i64))]),
-            (_, Some(0)) => Some(vec![mlirpass::Folded::Value(ssa.operand(op, 0))]),
-            _ => None,
+            (Some(a), Some(b)) => mlirpass::Folded::Attr(int((a + b) as i64)).into(),
+            (_, Some(0)) => mlirpass::Folded::Value(ssa.operand(op, 0)).into(),
+            _ => mlirpass::FoldResult::Failed,
         }
     }
 }
