@@ -90,7 +90,7 @@ impl X86ToLlvm {
 
     fn transfer(cr: &mut Cr<'_, '_, '_>, op: OpId, ops: &[ValueId], opts: LlvmOptions, store: bool) -> Option<Vec<ValueId>> {
         let b = &cr.rw.body;
-        let segs = crate::targets::operand_segments(b, op)?;
+        let segs = crate::llvm::targets::operand_segments(b, op)?;
         let mem = b[b[op].operands()[0]].ty.clone();
         let tile = if store { b[b[op].operands()[1 + segs[1]]].ty.clone() } else { b[b[op].results[0]].ty.clone() };
         let Type::Shaped(s) = mem else { return None };

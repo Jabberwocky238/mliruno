@@ -53,10 +53,3 @@ pub fn add_passes(p: &mut crate::Passes) {
     #[cfg(feature = "dialect.xevm")]
     p.register::<crate::ConvertXevmToLlvm>(); // convert-xevm-to-llvm
 }
-
-/// The passes of the crates below this one and this crate's own.
-pub fn passes() -> crate::Passes {
-    let mut p = crate::Passes::upstream();
-    add_passes(&mut p);
-    p
-}

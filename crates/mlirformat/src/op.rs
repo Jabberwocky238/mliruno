@@ -5588,6 +5588,23 @@ pub(crate) fn operand_groups(v: &crate::Verifier<'_>, op: &Operation<'_>) -> Opt
     }
 }
 
+/// The size of the operand group `name` (`dataClauseOperands` or `data_clause_operands`): by
+/// `operandSegmentSizes`, or the op's one variadic group
+pub(crate) fn operand_group(v: &crate::Verifier<'_>, op: &Operation<'_>, name: &str) -> Option<usize> {
+    let schema = (v.opt.template(&op.name)?.schema)();
+    let fields: Vec<&Field> = schema.fields.iter().filter(|f| matches!(f.role, Role::Operand { .. })).collect();
+    let bare = |n: &str| n.chars().filter(|c| *c != '_').flat_map(char::to_lowercase).collect::<String>();
+    let at = fields.iter().position(|f| bare(f.name) == bare(name))?;
+    if let Some(sizes) = operand_segments(op) {
+        return sizes.get(at).copied();
+    }
+    let fixed = fields.iter().filter(|f| !f.variadic).count();
+    match fields.iter().filter(|f| f.variadic).count() {
+        1 if fields[at].variadic => op.operands.len().checked_sub(fixed),
+        _ => None,
+    }
+}
+
 /// Where operand group `memref` (of one value) is a ranked memref and group `indices` does not
 /// have as many values as its rank: the rank and the count
 pub(crate) fn index_count_mismatch(v: &crate::Verifier<'_>, op: &Operation<'_>, memref: usize, indices: usize) -> Option<(usize, usize)> {

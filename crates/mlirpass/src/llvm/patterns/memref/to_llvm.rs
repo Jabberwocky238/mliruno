@@ -942,7 +942,7 @@ impl MemrefToLlvm {
         let opts = o.llvm;
         let (Some(src), Some(dst)) = (Self::operand_memref(cr, op, 0), Self::result_memref(cr, op)) else { return false };
         let Some(ty) = LlvmConverter::convert_memref(opts, &dst) else { return false };
-        let segs = crate::targets::operand_segments(cr.rw.body, op).unwrap_or_default();
+        let segs = crate::llvm::targets::operand_segments(cr.rw.body, op).unwrap_or_default();
         let group = |k: usize| -> Vec<ValueId> {
             let start: usize = segs[..k].iter().sum();
             operands[start..start + segs[k]].iter().flatten().copied().collect()

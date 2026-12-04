@@ -605,7 +605,12 @@ fn predicate_info(f: &mut Function, dt: &DomTree, names: &mut BTreeSet<String>) 
                             (tp.from, tp.to) == (vp.from, vp.to)
                         },
                         Some((u, n)) => match &f.inst(u).op {
-                            Op::Phi { blocks, .. } => blocks[n] == tp.from && edge_dominates(dt, tp.from, tp.to, blocks[n]),
+                            // a `phi` at the edge's end, of it, the edge dominates (LLVM's
+                            // `DominatorTree::dominates(BasicBlockEdge, Use)`)
+                            Op::Phi { blocks, .. } => {
+                                blocks[n] == tp.from
+                                    && (block_of[u.0 as usize] == Some(tp.to) || edge_dominates(dt, tp.from, tp.to, blocks[n]))
+                            }
                             _ => false,
                         },
                     }

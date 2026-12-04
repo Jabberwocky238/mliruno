@@ -122,7 +122,7 @@ impl GpuToLlvm {
         cr.rw.set_before(op);
         let ptr: Type<'_> = LlvmType::Ptr(space).into();
         let base = cr.emit(llvm::AddressOfOp { global_name: Attribute::SymbolRef(vec![name.into()]), res: ptr.clone(), ..Default::default() });
-        let shmem = MemrefToLlvm::gep(cr, ptr, elem, base, &[crate::patterns::LlvmGep::C(0)], 0);
+        let shmem = MemrefToLlvm::gep(cr, ptr, elem, base, &[crate::LlvmGep::C(0)], 0);
         let Some((sizes, strides, _)) = MemrefToLlvm::desc_sizes(cr, o.llvm, &zero, &[], true) else { return false };
         let Some(d) = MemrefToLlvm::create_desc(cr, o.llvm, &zero, shmem, shmem, &sizes, &strides) else { return false };
         cr.replace(op, vec![vec![d]]);

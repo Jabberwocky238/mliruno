@@ -341,7 +341,7 @@ impl XegpuToXevm {
     fn create_nd_tdesc<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], desc: xegpu::CreateNdDescOp<'a>) -> bool {
         let b = &*cr.rw.body;
         let ops = b[op].operands().clone();
-        let seg: Vec<i64> = crate::targets::operand_segments(b, op).unwrap_or_default().iter().map(|&n| n as i64).collect();
+        let seg: Vec<i64> = crate::llvm::targets::operand_segments(b, op).unwrap_or_default().iter().map(|&n| n as i64).collect();
         let seg: Vec<usize> = if seg.len() == 3 { seg.iter().map(|&n| n as usize).collect() } else { vec![1, 0, 0] };
         let shape_ops = &ops[1..1 + seg[1]];
         let stride_ops = &ops[1 + seg[1]..];
@@ -962,7 +962,7 @@ impl XegpuToXevm {
             return false;
         }
         let b = &*cr.rw.body;
-        let has_acc = crate::targets::operand_segments(b, op).is_some_and(|s| s.get(DPAS_MX_ACC) == Some(&1));
+        let has_acc = crate::llvm::targets::operand_segments(b, op).is_some_and(|s| s.get(DPAS_MX_ACC) == Some(&1));
         let ops = b[op].operands().clone();
         let (Some((_, ae)), Some((_, be))) = (vector_of(&b[ops[0]].ty), vector_of(&b[ops[1]].ty)) else { return false };
         let (Some(pa), Some(pb)) = (Self::precision(ae), Self::precision(be)) else { return false };

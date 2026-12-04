@@ -112,10 +112,3 @@ fn nvgpu_to_nvvm<'a>(_: &(dyn Op<'a> + 'a), b: &Body<'a>, tc: &mut TypeConverter
     crate::NvgpuType::convert(tc, llvm, b.ctx.opt);
     crate::NvgpuToNvvm::populate(p, 0, llvm);
 }
-
-/// The interfaces of the crates below this one and what this crate adds to them
-pub fn interfaces<'i>() -> crate::Interfaces<'i> {
-    let mut i = crate::Interfaces::upstream();
-    implement(&mut i);
-    i
-}

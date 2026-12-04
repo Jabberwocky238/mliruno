@@ -186,7 +186,7 @@ impl NvgpuToNvvm {
     }
 
     fn groups<'v>(cr: &Cr<'_, '_, '_>, op: OpId, operands: &'v [Vec<ValueId>]) -> Vec<&'v [Vec<ValueId>]> {
-        let sizes = crate::targets::operand_segments(cr.rw.body, op).unwrap_or_else(|| vec![1; operands.len()]);
+        let sizes = crate::llvm::targets::operand_segments(cr.rw.body, op).unwrap_or_else(|| vec![1; operands.len()]);
         let mut rest = operands;
         sizes.into_iter().map(|n| {
             let (g, r) = rest.split_at(n.min(rest.len()));

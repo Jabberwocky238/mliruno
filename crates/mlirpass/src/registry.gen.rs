@@ -5,6 +5,8 @@ impl crate::Passes {
     pub fn upstream() -> Self {
         let mut p = Self::new();
         p.with(Self::add_upstream);
+        #[cfg(feature = "dialect.llvm")]
+        crate::llvm::add_passes(&mut p);
         p
     }
 

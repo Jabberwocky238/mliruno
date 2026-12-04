@@ -29,6 +29,18 @@ impl Nvvm {
         op.ty.results.first().map(Type::element_type)
     }
 
+    /// The TMA ops' `cpAsyncBulkTensorCommonVerifier` / `verifyTMALoadParams`: their coordinates
+    fn tma(v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), String> {
+        const TMA: &[&str] = &["nvvm.cp.async.bulk.tensor.shared.cluster.global", "nvvm.cp.async.bulk.tensor.prefetch", "nvvm.cp.async.bulk.tensor.global.shared.cta", "nvvm.cp.async.bulk.tensor.reduce"];
+        if TMA.contains(&&*op.name)
+            && let Some(n) = crate::op::operand_group(v, op, "coordinates")
+            && !(1..=5).contains(&n)
+        {
+            return Err("expects coordinates between 1 to 5 dimension".into());
+        }
+        Ok(())
+    }
+
     fn why(op: &Operation<'_>) -> Result<(), String> {
         let is = |k: FloatKind| matches!(Self::base(op), Some(Type::Float(f)) if *f == k);
         match &*op.name {
@@ -144,7 +156,7 @@ impl DialectRules for Nvvm {
         "nvvm"
     }
 
-    fn op(&self, _v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), Invalid> {
-        Self::why(op).map_err(|why| Invalid::DialectOp { op: op.name.to_string(), why })
+    fn op(&self, v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), Invalid> {
+        Self::tma(v, op).and_then(|()| Self::why(op)).map_err(|why| Invalid::DialectOp { op: op.name.to_string(), why })
     }
 }

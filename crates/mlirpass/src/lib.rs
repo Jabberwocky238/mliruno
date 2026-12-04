@@ -24,6 +24,8 @@ mod emit;
 mod dialects;
 mod ir;
 mod layout;
+#[cfg(feature = "dialect.llvm")]
+mod llvm;
 mod pass;
 mod plugin;
 #[path = "registry.gen.rs"]
@@ -55,6 +57,8 @@ pub use dialects::*;
 pub use dialect::{BodyCx, Dialect, DialectInliner, InlineAll, Interfaces};
 pub use ir::*;
 pub use layout::*;
+#[cfg(feature = "dialect.llvm")]
+pub use llvm::*;
 pub use pass::*;
 pub use plugin::{Plugin, Registry};
 // what a plugin's dialect builds its call and branch interfaces with
@@ -80,4 +84,9 @@ pub mod prelude {
     pub use crate::EmitcBuild;
     #[cfg(feature = "target.spirv")]
     pub use crate::SpirvBuild;
+    // the lowerings into llvm
+    #[cfg(all(feature = "dialect.llvm", feature = "dialect.gpu"))]
+    pub use crate::GpuIndexBuild;
+    #[cfg(feature = "dialect.llvm")]
+    pub use crate::{LlvmLibcalls, LlvmPatterns, LlvmSignatures, LlvmTypes, LlvmValues, MemrefDescAccess, MemrefDescBuild};
 }

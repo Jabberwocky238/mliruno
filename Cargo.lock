@@ -142,7 +142,6 @@ name = "mlirllvm"
 version = "0.1.0"
 dependencies = [
  "libc",
- "libm",
  "moremath 0.2.3 (registry+https://github.com/rust-lang/crates.io-index)",
  "smallvec",
 ]

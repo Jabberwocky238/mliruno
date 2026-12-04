@@ -18,7 +18,7 @@ struct AmdgpuOperands<'o> {
 
 impl<'o> AmdgpuOperands<'o> {
     fn new(cr: &crate::ConversionRewriter<'_, '_, '_>, op: crate::OpId, operands: &'o [alloc::vec::Vec<crate::ValueId>]) -> Self {
-        let Some(sizes) = crate::targets::operand_segments(cr.rw.body, op) else { return Self { groups: alloc::vec![&operands[..1.min(operands.len())], &operands[1.min(operands.len())..]] } };
+        let Some(sizes) = crate::llvm::targets::operand_segments(cr.rw.body, op) else { return Self { groups: alloc::vec![&operands[..1.min(operands.len())], &operands[1.min(operands.len())..]] } };
         let mut rest = operands;
         let groups = sizes.into_iter().map(|n| {
             let (g, r) = rest.split_at(n.min(rest.len()));

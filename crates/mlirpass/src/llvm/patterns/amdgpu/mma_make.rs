@@ -34,7 +34,7 @@ pub(super) trait RocdlMma {
 /// The [`MakeMma`] of the rocdl struct `$op` (`mfma_f32_32x32x1f32`)
 macro_rules! mma {
     ($op:ident) => {
-        <mlirformat::rocdl::$op<'_> as $crate::patterns::amdgpu::mma_make::RocdlMma>::make as $crate::patterns::amdgpu::mma_make::MakeMma
+        <mlirformat::rocdl::$op<'_> as $crate::llvm::patterns::amdgpu::mma_make::RocdlMma>::make as $crate::llvm::patterns::amdgpu::mma_make::MakeMma
     };
 }
 pub(super) use mma;

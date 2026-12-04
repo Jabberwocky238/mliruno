@@ -1,5 +1,4 @@
 use alloc::string::{String, ToString};
-use alloc::vec::Vec;
 
 use crate::{DialectRules, Invalid, Operation, Verifier};
 use crate::Attribute;
@@ -19,34 +18,32 @@ keywords! {
 pub(crate) struct Acc;
 
 impl Acc {
-    /// The size of operand group `name` (`dataClauseOperands` or `data_clause_operands`): by
-    /// `operandSegmentSizes`, or the op's one variadic group
-    fn group(v: &Verifier<'_>, op: &Operation<'_>, name: &str) -> Option<usize> {
-        let schema = (v.opt.template(&op.name)?.schema)();
-        let fields: Vec<&crate::op::Field> = schema.fields.iter().filter(|f| matches!(f.role, crate::op::Role::Operand { .. })).collect();
-        let bare = |n: &str| n.chars().filter(|c| *c != '_').flat_map(char::to_lowercase).collect::<String>();
-        let at = fields.iter().position(|f| bare(f.name) == bare(name))?;
-        if let Some(sizes) = crate::op::operand_segments(op) {
-            return sizes.get(at).copied();
+    /// `checkRecipe` of `acc.private` / `acc.firstprivate` / `acc.reduction` (no type upstream
+    /// is a `MappableType`, which would need none)
+    fn recipe(v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), String> {
+        let Some(what) = op.name.strip_prefix("acc.").filter(|n| matches!(*n, "private" | "firstprivate" | "reduction")) else { return Ok(()) };
+        let Some(r) = crate::op::prop(op, "recipe") else { return Err(alloc::format!("recipe expected for {what}")) };
+        let Attribute::SymbolRef(names) = r else { return Ok(()) };
+        let name = names.last().map_or("", |n| n.trim_matches('"'));
+        let want = alloc::format!("acc.{what}.recipe");
+        if v.ir().is_some() && !v.nearest_symbol(name).is_some_and(|d| *d.name == *want) {
+            return Err(alloc::format!("expected symbol reference {r} to point to a {what} declaration"));
         }
-        let fixed = fields.iter().filter(|f| !f.variadic).count();
-        match fields.iter().filter(|f| f.variadic).count() {
-            1 if fields[at].variadic => op.operands.len().checked_sub(fixed),
-            _ => None,
-        }
+        Ok(())
     }
 
     fn why(v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), String> {
+        Self::recipe(v, op)?;
         let why = match &*op.name {
             "acc.host_data" => "at least one operand must appear on the host_data operation",
             "acc.enter_data" => "at least one operand must be present in dataOperands on the enter data operation",
             "acc.exit_data" => "at least one operand must be present in dataOperands on the exit data operation",
             "acc.declare" | "acc.declare_enter" => "at least one operand must appear on the declare operation",
-            "acc.declare_exit" if Self::group(v, op, "token") == Some(0) => "at least one operand must appear on the declare operation",
+            "acc.declare_exit" if crate::op::operand_group(v, op, "token") == Some(0) => "at least one operand must appear on the declare operation",
             "acc.update" => "at least one value must be present in dataOperands",
             _ => return Ok(()),
         };
-        match Self::group(v, op, "data_clause_operands") {
+        match crate::op::operand_group(v, op, "data_clause_operands") {
             Some(0) => Err(why.into()),
             _ => Ok(()),
         }

@@ -197,8 +197,29 @@ interface 自带的校验（④，规则来自各 op 自己的实现）→ op �
 
 **④ interface 与 memory effect**
 
-- interface 的声明（Rust trait）留在 mlirformat；mlirpass 继续使用它们，并实现 pass 需要的方法。
-  原来由 tblgen 生成的 `src/interfaces/*.gen.rs` 改为手工维护的普通源码。
+- **目录**：`src/interfaces/`，原来由 tblgen 生成的 `*.gen.rs` 改为手工维护的普通源码。
+  - `mod.rs`：基类 trait `OpInterface` 与它的核心方法 `as_interface`，以及各 interface 共用的东西（interface 的类型键、
+    按类型取 interface 的泛型包装）。不放任何具体的 interface。
+  - 其余每个文件恰好一个 interface：trait 声明、默认方法、它自带的校验（td 中的 `let verify`）。文件名是 interface 名的
+    蛇形（`BranchOpInterface` → `branch_op_interface.rs`）。
+- **`OpInterface` 是基类 trait**：每个 interface 都以它为超 trait（`trait BranchOpInterface<'a>: OpInterface<'a>`）。
+  - 核心方法 `as_interface`：把一个 op 看成某个 interface，返回 `Option<&dyn 该 interface>`。它可以在 `&dyn Op` 上动态分派，
+    按 interface 的类型选择，不按名字字符串，不经过全局表，也不经过按 `(op, interface)` 查的注册表。签名由实现决定，
+    对外再提供 `cast::<dyn BranchOpInterface>(op)` 一类的泛型包装。
+  - **默认返回 `None`**：每个 op 都实现 `OpInterface`（过程宏自动生成；手写的 op 也可以手写），不覆盖 `as_interface` 时
+    对任何 interface 都是 `None`。新增一个 interface（包括下游 crate、插件以 `OpInterface` 为超 trait 定义的）时，
+    没有实现它的 op 自动得到 `None`，不需要逐个 op 修改。因此不能再有 `impl<T: Op> OpInterface for T` 这样的
+    blanket impl（它让 op 无法覆盖 `as_interface`）。
+  - **op 实现 interface 有两种方式，等价，任选**：在 `#[mlir::op(..., interfaces(BranchOpInterface, ...))]` 中声明，
+    由过程宏生成 `as_interface` 的对应分支（方法本身仍手写在 op 文件里，声明了却没写 `impl` 就编译报错）；或者在 op
+    文件里手写 `OpInterface` 的 `impl`，自己覆盖 `as_interface`。
+- **实现放在哪里：op“是什么”在 mlirformat，对 op“做什么”在 mlirpass**
+  - 描述这个 op 自身的方法——只读 op 自己的数据、回答一个事实，例如 `getSuccessorOperands`、`getSuccessorRegions`、
+    `inferReturnTypes`、`getLoopRegions`、`getCallableForCallee`、符号名与可见性、memory effect——全部在 mlirformat
+    实现，写在该 op 的文件里。mlirformat 自己的 verify 很可能就要用到它们：interface 自带的校验调用的正是这些方法。
+  - 一旦涉及 pass 过程——改写 IR、需要 builder / rewriter、fold、canonicalization、bufferize、inline 的改写、
+    tiling、降级——尽可能不在 mlirformat 实现，放在 mlirpass。只有跨 crate 做不到时才放进 mlirformat，并在该方法上
+    注释说明是哪一个跨 crate 的问题。
 - memory effect 在 td 里是声明式的（操作数上的 `MemRead` / `MemWrite`，结果上的 `MemAlloc`），所以也由过程宏声明：
   `#[mlir::op(..., effects(...))]`。由脚本从 `traits.gen.rs` 的 `effects` 迁过来，不再有按 op 名字查的 effect 表。
 
@@ -256,7 +277,8 @@ crates/mlirformat/
   src/
     lib.rs            # 只有 crate 属性、mod 声明、pub use 列表
     ir.rs             # IR 的数据，以及整个 IR 的校验
-    op.rs             # op 的声明：Op、OpTraits、interface、effect，以及它们的校验规则；上下文
+    op.rs             # op 的声明：Op、OpTraits、effect，以及它们的校验规则；上下文
+    interfaces/       # mod.rs：基类 OpInterface 与 as_interface；其余一个文件一个 interface（声明 + 自带的校验）
     parse.rs          # 读：Parser
     print.rs          # 写：Printer
     values/           # 类型、属性、affine、位置、数值
@@ -284,9 +306,12 @@ crates/mlirformat/
 | 文件 | 内容 | 来自 |
 |---|---|---|
 | `ir.rs` | id、`Str`、名字表、`Ir`、`Module` / `Operation` / `Item` 等数据结构，供按位置编码的 writer 使用的稠密编号；遍历整个 IR 的校验（SSA 定义和使用、作用域、region 与 block 结构）与 `Invalid` | `ids.rs`、`text.rs`、`names.rs`、`ir.rs`、`numbering.rs`、`common.rs` 的数据部分、`verifier.rs`、`verifier/builtin.rs` |
-| `op.rs` | `Print` / `Parse` / `Op` / `OpSpec` / `OpTraits`，每种 trait 的校验规则，interface 的声明与它自带的校验，effect，`MlirOpt`、`Plugin`，手写语法共用的工具函数，多个方言共用的 `custom<X>` 指令 | `common.rs` 的 trait 部分、`traits.rs`、`interfaces/`、`mliropt.rs`、`plugin.rs`、`hand.rs`、`directives.rs` 中共用的部分 |
+| `op.rs` | `Print` / `Parse` / `Op` / `OpSpec` / `OpTraits`，每种 trait 的校验规则，effect，`MlirOpt`、`Plugin`，手写语法共用的工具函数，多个方言共用的 `custom<X>` 指令 | `common.rs` 的 trait 部分、`traits.rs`、`mliropt.rs`、`plugin.rs`、`hand.rs`、`directives.rs` 中共用的部分 |
 | `parse.rs` | `Parser`，以及 property 的读取 | `parser.rs`、`props.rs` 的读一半 |
 | `print.rs` | `Printer`，以及 property 的打印 | `printer.rs`、`props.rs` 的写一半 |
+
+除直属文件外，`src/` 下有三个目录：`values/`、`dialects/`，以及 `interfaces/`（见“④ interface 与 memory effect”；来自现在的
+`src/interfaces/`，一个文件一个 interface）。
 
 另外：
 
@@ -428,7 +453,7 @@ src/dialects/
 
 **P1-1 结构**（文件系统检查）
 
-- `crates/mlirformat/` 下不存在 `td/`、`tblgen/`、`src/cli/`、`src/interfaces/`、`src/verifier/`、
+- `crates/mlirformat/` 下不存在 `td/`、`tblgen/`、`src/cli/`、`src/verifier/`、
   `tests/generated/`、`examples/`、`sampleplugin/`、`BENCHMARK.md`；仓库中不再有指向它们的引用。
 - `crates/mlirformat/` 下没有任何 `*.gen.rs`；`src/dialects/` 下没有 `<方言>_ops.rs`、`<方言>_types.rs` 这类旧文件
   （方言目录内以 `_` 开头的 `_types.rs` 不算）。
@@ -438,7 +463,9 @@ src/dialects/
 - 方言的 `mod.rs` 中，`#[cfg(test)] mod tests` 之外只有 `mod`、`pub use` 和 `#[mlir::dialect]` 的声明，没有 `fn`、`impl`、`#[mlir::op]`；
   `src/` 中没有任何 `macro_rules!` 的宏体里出现 `#[mlir::op]`，`_` 开头的文件中不出现 `#[mlir::op]`。
 - `src/` 下的直属 `.rs` 文件恰好是 `lib.rs`、`ir.rs`、`op.rs`、`parse.rs`、`print.rs`；直属目录恰好是
-  `values/`、`dialects/`。
+  `values/`、`dialects/`、`interfaces/`。
+- `src/interfaces/mod.rs` 定义 `OpInterface`（含 `as_interface`），不定义具体的 interface；其余每个文件恰好定义一个以
+  `OpInterface` 为超 trait 的 interface，文件名符合命名规则。
 - `lib.rs` 中没有 `pub mod`，也没有 `macro_rules!`；下游 crate 和测试中不出现 `mlirformat::<模块名>::` 形式的路径。
 - crate 的公开类型中没有重名（例如不能同时有 `ids` 的 `OpId` 和 `numbering` 的 `OpId`）；affine 只有一套类型。
 - 整个 crate 的源码和脚本里不出现 `tblgen`、`dump-json`、`#[path =`。
@@ -455,7 +482,11 @@ src/dialects/
   从 `#[attr]` 字段生成。
 - 迁移前后逐项对照：迁移前 `traits.gen.rs` 中每个 op 的 ①② 项与 effect、`ods.gen.rs` 中每个 op 的约束，与迁移后
   该 op 生成的结果逐项相同。由迁移脚本一次性比对，结果写进"第一阶段记录"。
-- 过程宏的一致性检查有对应的编译失败测试（例如声明了 `SameOperandsAndResultType` 但字段没有共用类型变量）。
+- 过程宏的一致性检查有对应的编译失败测试（例如声明了 `SameOperandsAndResultType` 但字段没有共用类型变量；声明了
+  `interfaces(X)` 却没有 `impl X`）。
+- mlirformat 中没有按 `(op, interface)` 查的注册表（现在的 `Implementations`、`implement!`）；取 interface 只经过
+  `as_interface`，没有实现的 op 返回 `None`（测试覆盖：一个没有实现某 interface 的 op，以及测试中新定义的一个 interface）。
+- interface 自带的校验用到的方法，凡是上游 op 声明了该 interface 的，都在 mlirformat 有实现（对照 P2-2 的参照清单）。
 
 **P1-3 搬代码可复现**
 
@@ -577,7 +608,8 @@ src/dialects/
 `crates/mlirpass` 负责**在 IR 上做变换**：可修改的 IR、pass 管理、模式改写、方言转换、分析，以及上游 MLIR 中
 不涉及 LLVM 的那部分变换和降级。它建立在 mlirformat 之上（读、写、校验都用 mlirformat 的），自己不读写文本格式。
 
-interface 的**声明**在 mlirformat（第一阶段），interface 的**实现**在 mlirpass。
+interface 的**声明**，以及描述 op“是什么”的实现，在 mlirformat（第一阶段“④ interface 与 memory effect”）；涉及 pass
+过程的实现（对 op“做什么”）在 mlirpass。
 
 ### mlirpass 需要的功能
 
@@ -590,7 +622,7 @@ interface 的**声明**在 mlirformat（第一阶段），interface 的**实现*
 | 模式改写：pattern、rewriter、greedy / walk 驱动 | `PatternMatch`、`GreedyPatternRewriteDriver` | |
 | 方言转换：conversion target、type converter、dialect conversion | `DialectConversion` | |
 | 分析：支配树、整数范围、memory effect 查询、符号表、数据布局 | `mlir/Analysis`、`DataLayoutInterfaces` | |
-| interface 的实现：每个上游 op 声明了的 interface | `Dialect/*/IR/*.cpp` 中的 interface 方法 | interface 的声明（mlirformat） |
+| interface 中涉及 pass 过程的实现（改写、fold、bufferize、inline 的改写等） | `Dialect/*/IR/*.cpp`、`Dialect/*/Transforms` 中的 interface 方法与 external model | interface 的声明、描述 op“是什么”的实现（mlirformat） |
 | 每个 op 的 fold、canonicalization pattern、常量物化 | `Dialect/*/IR/*.cpp` | |
 | 方言自己的 pass | `Dialect/*/Transforms` | |
 | 与方言无关的 pass：canonicalize、cse、inline、sccp、licm、mem2reg、sroa、symbol-dce、remove-dead-values 等 | `mlir/Transforms` | |
@@ -649,7 +681,7 @@ crates/mlirpass/
       mod.rs               # 按 feature 聚合
       <方言>/
         mod.rs             # 方言的 Dialect（inliner、常量物化、注册它的 op 的 interface 和它的 pass）、方言级单元测试
-        <op>.rs            # 这个 op 的 interface 实现、fold、canonicalization pattern，以及单元测试
+        <op>.rs            # 这个 op 涉及 pass 过程的 interface 实现、fold、canonicalization pattern，以及单元测试
         transforms/<pass>.rs   # 这个方言自己的 pass 和它用的 pattern
         _<名字>.rs         # 方言内多个 op 共用的东西（可选）
     conversion/
@@ -664,7 +696,8 @@ crates/mlirpass/
 规则：
 
 1. **op 文件与 mlirformat 一一对应**：mlirformat 有 `dialects/<方言>/<op>.rs`，mlirpass 就在同名路径放这个 op 在变换方面的
-   全部内容（interface 实现、fold、canonicalization pattern）。没有这些内容的 op 不建文件。
+   全部内容（涉及 pass 过程的 interface 实现、fold、canonicalization pattern）。没有这些内容的 op 不建文件。描述 op“是什么”的
+   interface 实现不在这里，在 mlirformat 的同名文件。
 2. **一个 interface 实现只出现在它的 op 文件里**。`casts.rs`、`subsets.rs`、`view_like.rs`、`memory_space_casts.rs`、`calls.rs`、
    `control_flow.rs` 中按主题写的实现拆到各 op 文件；这些文件里与具体 op 无关的算法（如 `areCastCompatible`、区域后继的计算）
    进 `analysis.rs`。
@@ -725,8 +758,10 @@ crates/mlirpass/
 
 - 参照清单：用 `llvm-tblgen --dump-json` 从 llvm-project 23.1.5 的原始 td 导出“每个 op 声明了哪些 interface”，存为参照文件
   （与语料一样，只能用工具重新生成，不能手改）。
-- 清单中的每一对（op，interface）在 mlirpass 中都有实现，或者列在排除清单里（附原因）；排除清单条数写进验收报告。
-- 每个 interface 实现都在它的 op 文件里（`impl X for Y` 的 `Y` 是该文件定义 transform 内容的那个 op）。
+- 清单中的每一对（op，interface）都有实现（“是什么”的方法在 mlirformat，涉及 pass 过程的方法在 mlirpass），或者列在排除清单里
+  （附原因）；排除清单条数写进验收报告。
+- 每个 interface 实现都在它的 op 文件里（`impl X for Y` 的 `Y` 是该文件定义的那个 op，mlirformat 与 mlirpass 各自如此）。
+- mlirformat 中涉及 pass 过程的 interface 实现，每一处都注释了它是因为哪一个跨 crate 的问题放在 mlirformat。
 
 **P2-3 不按名字分派**
 
@@ -774,9 +809,9 @@ crates/mlirpass/
 
 ### 待确认
 
-1. **interface 里校验用的方法放在哪**：第一阶段规定 interface 自带的校验在 mlirformat 运行，但实现放在 mlirpass，那么只用
-   mlirformat 时这部分校验跑不到。建议：interface 中校验要用的方法（如 `SymbolOpInterface` 的校验、`InferTypeOpInterface`
-   推导类型）随 op 声明由过程宏在 mlirformat 实现；变换要用的方法在 mlirpass 实现。
+1. ~~interface 里校验用的方法放在哪~~：已定，见第一阶段“④ interface 与 memory effect”——op“是什么”的实现在 mlirformat，
+   涉及 pass 过程的在 mlirpass。mlirpass 为 mlirformat 的 op 实现的 interface 如何分派
+   （`as_interface` 在 mlirformat 一侧看不到它们），第二阶段遇到时再定，现在不管。
 2. `scripts/bench/` 目前由另一个会话负责（整体 bench），并入 `benches/` 时需要与它协调。
 3. **test 方言的 mlirformat 一侧有两份**：`crates/mlirformat/tests/test_dialect/` 对着本地 mlirformat，`crates/mlirpass/tests/test_dialect/`
    对着 mlirpass 依赖的发布版。两份如何保持一致（例如由脚本从前者同步、`--check` 比对），待定。

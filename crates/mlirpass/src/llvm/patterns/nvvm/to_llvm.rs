@@ -315,7 +315,7 @@ pub struct NvvmToLlvm;
 #[patterns]
 impl NvvmToLlvm {
     fn segments(cr: &Cr<'_, '_, '_>, op: OpId) -> Vec<usize> {
-        crate::targets::operand_segments(cr.rw.body, op).unwrap_or_default()
+        crate::llvm::targets::operand_segments(cr.rw.body, op).unwrap_or_default()
     }
 
     fn predicate(cr: &Cr<'_, '_, '_>, op: OpId, kind: PtxOp<'_, '_>) -> Option<ValueId> {
