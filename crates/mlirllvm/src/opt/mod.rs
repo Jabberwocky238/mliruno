@@ -1,0 +1,175 @@
+//! `-O0` .. `-O3` on LLVM IR (LLVM's `opt` and `PassBuilder`): passes over a function or the
+//! whole module, a [`Passes`] registry of them by name (as `-passes=` names them), and the
+//! pipeline of each [`OptLevel`].
+//!
+//! A pipeline runs its passes in order; consecutive function passes run as a group on each
+//! function (LLVM's function pass manager under the module one), the functions spread over an
+//! executor: a pass sees one function and the rest of the module, so the result is the same on
+//! one thread or many.
+//!
+//! Each pass is one file, its tests the output of LLVM 23.1.5's `opt -passes=<pass>` on the
+//! inputs under `tests/opt/<pass>/` (`scripts/opt/expect.sh` writes the expected files).
+
+mod dom;
+mod mem2reg;
+mod poison;
+
+use alloc::boxed::Box;
+use alloc::format;
+use alloc::vec::Vec;
+
+use crate::codegen::OptLevel;
+use crate::ir::{Error, Function, Module};
+
+pub use mem2reg::Mem2Reg;
+
+/// What a function pass sees of the module besides its function: everything but the
+/// functions' bodies (the functions are being worked on, each by its own pass run).
+pub struct Context<'m> {
+    pub module: &'m Module,
+}
+
+/// A pass over one function at a time.
+pub trait FunctionPass: Sync {
+    /// Its name in `-passes=`.
+    fn name(&self) -> &str;
+
+    /// Runs on `f`: whether it changed it.
+    fn run(&self, f: &mut Function, cx: &Context<'_>) -> bool;
+}
+
+/// A pass over the whole module (one that looks across functions: inlining, dead functions).
+pub trait ModulePass: Sync {
+    fn name(&self) -> &str;
+
+    fn run(&self, m: &mut Module) -> bool;
+}
+
+/// A pass of either kind.
+pub enum Pass<'p> {
+    Function(Box<dyn FunctionPass + 'p>),
+    Module(Box<dyn ModulePass + 'p>),
+}
+
+impl Pass<'_> {
+    pub fn name(&self) -> &str {
+        match self {
+            Pass::Function(p) => p.name(),
+            Pass::Module(p) => p.name(),
+        }
+    }
+}
+
+/// The passes known by name.
+pub struct Passes<'p> {
+    passes: Vec<Pass<'p>>,
+}
+
+impl<'p> Passes<'p> {
+    /// mlirllvm's own.
+    pub fn builtin() -> Self {
+        let mut p = Passes { passes: Vec::new() };
+        p.register(Pass::Function(Box::new(Mem2Reg)));
+        p
+    }
+
+    /// Adds a pass (replacing one of its name).
+    pub fn register(&mut self, p: Pass<'p>) -> &mut Self {
+        self.passes.retain(|q| q.name() != p.name());
+        self.passes.push(p);
+        self
+    }
+
+    pub fn get(&self, name: &str) -> Option<&Pass<'p>> {
+        self.passes.iter().find(|p| p.name() == name)
+    }
+
+    /// The pipeline `-passes=a,b,c` names.
+    pub fn parse(&self, text: &str) -> Result<Pipeline<'_, 'p>, Error> {
+        let steps = text.split(',').map(str::trim).filter(|s| !s.is_empty()).map(|n| self.get(n).ok_or_else(|| Error(format!("no pass {n:?}")))).collect::<Result<Vec<_>, _>>()?;
+        Ok(Pipeline { steps })
+    }
+
+    /// The pipeline of a level (LLVM's `buildPerModuleDefaultPipeline`, with the passes there
+    /// are).
+    pub fn level(&self, level: OptLevel) -> Pipeline<'_, 'p> {
+        let names: &[&str] = match level {
+            OptLevel::O0 => &[],
+            OptLevel::O1 | OptLevel::O2 | OptLevel::O3 => &["mem2reg"],
+        };
+        Pipeline { steps: names.iter().filter_map(|n| self.get(n)).collect() }
+    }
+}
+
+/// Passes in order.
+pub struct Pipeline<'r, 'p> {
+    steps: Vec<&'r Pass<'p>>,
+}
+
+impl Pipeline<'_, '_> {
+    /// Runs on `m`, a group of function passes on each function as a task of `x`.
+    pub fn run<X: moremath::Executor + Sync>(&self, m: &mut Module, x: &X) {
+        let mut k = 0;
+        while k < self.steps.len() {
+            if let Pass::Module(p) = self.steps[k] {
+                p.run(m);
+                k += 1;
+                continue;
+            }
+            let start = k;
+            while k < self.steps.len() && matches!(self.steps[k], Pass::Function(_)) {
+                k += 1;
+            }
+            let group: Vec<&dyn FunctionPass> = self.steps[start..k]
+                .iter()
+                .filter_map(|p| match p {
+                    Pass::Function(f) => Some(&**f),
+                    Pass::Module(_) => None,
+                })
+                .collect();
+            let mut fs = core::mem::take(&mut m.functions);
+            {
+                let cx = Context { module: m };
+                let (cx, group) = (&cx, &group);
+                let tasks: Vec<_> = fs
+                    .iter_mut()
+                    .filter(|f| !f.is_declaration())
+                    .map(|f| {
+                        move || {
+                            for p in group {
+                                p.run(f, cx);
+                            }
+                        }
+                    })
+                    .collect();
+                moremath::Executor::execute(x, tasks);
+            }
+            m.functions = fs;
+        }
+    }
+}
+
+/// `opt`'s output for a test: `input` through `pipeline` on one thread and on many (the same,
+/// or it panics), printed as `expected` is once read back; `expected` is `opt`'s (the source
+/// file's name dropped from both).
+#[cfg(test)]
+fn check(pipeline: &str, input: &str, expected: &str) {
+    use alloc::string::ToString;
+    let passes = Passes::builtin();
+    let pipe = passes.parse(pipeline).unwrap();
+    let read = |s: &str| {
+        let mut m = crate::ir::parse(s).unwrap_or_else(|e| panic!("{}", e.0));
+        m.source_filename = None;
+        m
+    };
+    let mut one = read(input);
+    pipe.run(&mut one, &moremath::ThreadSingle);
+    let mut many = read(input);
+    pipe.run(&mut many, &moremath::ThreadMulti::default());
+    let (one, many) = (one.to_string(), many.to_string());
+    assert_eq!(one, many, "{pipeline}: one thread and many differ");
+    let want = read(expected).to_string();
+    if one != want {
+        panic!("{pipeline}: not opt's\n--- got\n{one}\n--- opt\n{want}");
+    }
+}

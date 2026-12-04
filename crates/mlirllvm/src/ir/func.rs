@@ -1,6 +1,7 @@
 //! Functions (LLVM's `Function` and `BasicBlock`): parameters, and blocks of instructions kept in
 //! two arenas, the blocks' order apart.
 
+use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -113,6 +114,9 @@ pub struct Function {
     pub layout: Vec<BlockId>,
     /// Every instruction made, in no order: a block's `insts` is its order.
     pub insts: Vec<Inst>,
+    /// The last number a name was made unique with (LLVM's `ValueSymbolTable::LastUnique`): it
+    /// only grows, as the function lives ([`Function::unique_name`]).
+    pub last_unique: u32,
 }
 
 impl Function {
@@ -229,6 +233,27 @@ impl Function {
     /// Removes `i` from `b` (it stays in the arena, unreachable).
     pub fn remove(&mut self, b: BlockId, i: InstId) {
         self.block_mut(b).insts.retain(|&x| x != i);
+    }
+
+    /// The names of the function's parameters, blocks and instructions, as its symbol table has
+    /// them (what is in no block is gone).
+    pub fn names(&self) -> BTreeSet<String> {
+        let params = self.params.iter().filter_map(|p| p.name.clone());
+        let blocks = self.layout.iter().filter_map(|&b| self.block(b).name.clone());
+        let insts = self.walk().filter_map(|(_, i)| self.inst(i).name.clone());
+        params.chain(blocks).chain(insts).collect()
+    }
+
+    /// `base`, or (taken in `names`) `base` and the next number not taken, as LLVM's
+    /// `ValueSymbolTable::makeUniqueName` makes a local value's name; added to `names`.
+    pub fn unique_name(&mut self, base: &str, names: &mut BTreeSet<String>) -> String {
+        let mut name = String::from(base);
+        while names.contains(&name) {
+            self.last_unique += 1;
+            name = alloc::format!("{base}{}", self.last_unique);
+        }
+        names.insert(name.clone());
+        name
     }
 
     /// Whether `i` is a `phi`.

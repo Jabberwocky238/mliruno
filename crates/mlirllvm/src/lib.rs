@@ -17,6 +17,7 @@ mod codegen;
 mod intrinsics;
 mod ir;
 mod object;
+mod opt;
 mod plugin;
 
 #[cfg(feature = "target.aarch64")]
@@ -43,4 +44,5 @@ pub use ir::{
     Global, IPred, InlineAsm, Inst, InstId, IntFlags, Module, Op, Ordering, Param, ParamAttrs, RmwOp, Tail, Type, Value, parse,
 };
 pub use object::{Arch, Compiled, Format, Target, compile, write};
+pub use opt::{Context, FunctionPass, Mem2Reg, ModulePass, Pass, Passes, Pipeline};
 pub use plugin::{Plugin, Registry};
