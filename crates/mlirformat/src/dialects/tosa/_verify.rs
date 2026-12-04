@@ -445,6 +445,66 @@ impl Tosa {
                     Self::out_compatible(out, &w)?;
                 }
             }
+            "tosa.conv2d_block_scaled" => {
+                // `verifySameElementTypes` of the pairs: input_data 0, input_scale 1, weight_data 2,
+                // weight_scale 3, bias 4; output the result
+                // the element of a tensor of integers, indices or floats, as text
+                fn elem(t: Option<&Type<'_>>) -> Option<String> {
+                    match t {
+                        Some(Type::Shaped(s)) if matches!(*s.elem, Type::Integer { .. } | Type::Float(_) | Type::Index) => Some(s.elem.to_string()),
+                        _ => None,
+                    }
+                }
+                for (a, an, b, bn) in [(ins.first(), "input_data", ins.get(2), "weight_data"), (ins.get(1), "input_scale", ins.get(3), "weight_scale"), (ins.get(4), "bias", out, "output")] {
+                    if let (Some(x), Some(y)) = (elem(a), elem(b))
+                        && x != y
+                    {
+                        return Err(format!("expect {an} and {bn} to have same element type, got '{x}' and '{y}'"));
+                    }
+                }
+            }
+            "tosa.row_gather" | "tosa.row_gather_block_scaled" => {
+                // values (one or two for the block-scaled), indices, row_count
+                let k = if op.name == "tosa.row_gather" { 1 } else { crate::op::operand_group(v, op, "values").unwrap_or(1) };
+                let bs = crate::op::prop(op, "block_size").map(|a| a.to_string()).and_then(|t| t.rsplit("BLOCK_SIZE_").next().and_then(|n| n.trim_end_matches('>').trim().parse::<i64>().ok())).unwrap_or(1);
+                if op.name == "tosa.row_gather_block_scaled" {
+                    if k == 1 && bs != 1 {
+                        return Err("requires block_size to be BLOCK_SIZE_1 when values tensor list length is 1".into());
+                    }
+                    if k == 2 && bs == 1 {
+                        return Err("requires block_size to not be BLOCK_SIZE_1 when values tensor list length is 2".into());
+                    }
+                }
+                let rows = op.operands.get(k + 1).and_then(|x| Self::const_ints(v, *x)).and_then(|x| x.first().copied());
+                if let Some(r) = rows
+                    && r <= 0
+                {
+                    return Err(format!("requires row_count to be > 0, got {r}"));
+                }
+                let (mut n, mut c, mut w) = (None, None, None);
+                if let Some(d) = dims(0).filter(|d| d.len() == 3) {
+                    (n, c) = (d[0], d[2]);
+                }
+                let out = if op.name == "tosa.row_gather" { "output" } else { "output[0]" };
+                if let Some(d) = dims(k).filter(|d| d.len() >= 2) {
+                    Self::unify(&mut n, d[0]).map_err(|got| format!("expected batch of indices to match size {}, got {got}", n.unwrap_or(0)))?;
+                    w = d[1];
+                }
+                if let Some(o) = op.ty.results.first().and_then(Self::dims).filter(|d| d.len() == 3) {
+                    Self::unify(&mut n, o[0]).map_err(|got| format!("expected batch of {out} to match size {}, got {got}", n.unwrap_or(0)))?;
+                    Self::unify(&mut c, o[2]).map_err(|got| format!("expected channels of {out} to match size {}, got {got}", c.unwrap_or(0)))?;
+                    if let (Some(r), Some(w), Some(got)) = (rows, w, o[1])
+                        && r > 0
+                        && got != w * r
+                    {
+                        return Err(if op.name == "tosa.row_gather" {
+                            format!("requires output dimension to be equal to indices[1]*row_count ({}), got {got}", w * r)
+                        } else {
+                            format!("requires output[0] dimension 1 to have size {}, got {got}", w * r)
+                        });
+                    }
+                }
+            }
             "tosa.rescale" => {
                 if let Some(i) = dims(0) {
                     Self::out_compatible(out, &i)?;
