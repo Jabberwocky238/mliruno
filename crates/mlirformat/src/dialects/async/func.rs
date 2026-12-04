@@ -170,5 +170,28 @@ mod tests {
 
 "#,
         }
+        accept func_cover_1 {
+            input: r#""builtin.module"() ({
+  "async.func"() <{function_type = () -> !async.token, sym_name = "async_func_empty", sym_visibility = "private"}> ({
+    "async.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  async.func private @async_func_empty() -> !async.token {
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "async.func"() <{function_type = () -> !async.token, sym_name = "async_func_empty", sym_visibility = "private"}> ({
+    "async.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

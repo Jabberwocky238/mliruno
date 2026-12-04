@@ -81,6 +81,32 @@ class Site:
 GUESSES = ["0 : i64", "0 : i32", "1 : i64", "0 : index", "true", '"x"', "@f", "[]", "array<i64>", "array<i32>", "array<i64: 0>", "{}", "i32", "f32", "0.0 : f32", "dense<0> : tensor<1xi32>"]
 
 
+UPSTREAM_TEXT = []
+
+
+def upstream_values(key):
+    """The values upstream's tests give a property or attribute `key` (`key = value`), the most
+    used first, at most 8"""
+    if not UPSTREAM_TEXT:
+        for f in sorted(up.UPSTREAM.rglob("*.mlir")):
+            try:
+                UPSTREAM_TEXT.append(f.read_text())
+            except (UnicodeDecodeError, OSError):
+                pass
+    seen = {}
+    pat = re.compile(r"(?<![\w.$-])" + re.escape(key) + r" = ")
+    for t in UPSTREAM_TEXT:
+        if key not in t:
+            continue
+        for m in pat.finditer(t):
+            rest = t[m.end():m.end() + 400].split("\n", 1)[0]
+            v = vc.top_split(rest.replace("}>", ",").replace("}", ","))[0] if rest else ""
+            v = v.strip()
+            if v and "%" not in v and "[[" not in v and "{{" not in v:
+                seen[v] = seen.get(v, 0) + 1
+    return [v for v, _ in sorted(seen.items(), key=lambda kv: -kv[1])][:8]
+
+
 def entry_args(g, site):
     """(value, type) of the entry block of the region that holds the op, one of each type, the
     nearest block first"""
@@ -165,7 +191,7 @@ def mutations(g, name, d, missing, ods):
                 yield (k, item), g2
         elif item == "set" and k not in p:
             first = value_of(ods.get(k, "")) if k in ods else None
-            for v in ([first] if first else []) + [None] + GUESSES:
+            for v in ([first] if first else []) + upstream_values(k) + [None] + GUESSES:
                 np = dict(p)
                 np[k] = v  # None: a unit
                 if site.props:
@@ -189,7 +215,7 @@ def work(item):
     added, tries, rejected = [], {}, {}
     for g in gens:
         for want, text2 in mutations(g, name, d, missing, ods):
-            if want not in missing or tries.get(want, 0) >= 24:
+            if want not in missing or tries.get(want, 0) >= 32:
                 continue
             tries[want] = tries.get(want, 0) + 1
             got = up.takes(text2, name)

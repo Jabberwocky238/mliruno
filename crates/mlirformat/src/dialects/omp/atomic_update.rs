@@ -159,5 +159,45 @@ mod tests {
 
 "#,
         }
+        accept atomic_update_cover_0 {
+            input: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr, i32)>, linkage = #llvm.linkage<external>, sym_name = "omp_atomic_update_ordering", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr, %arg1: i32):
+    "omp.atomic.update"(%arg0) <{atomic_control = #omp.atomic_control<ignore_denormal_mode = true, fine_grained_memory = true, remote_memory = true>}> ({
+    ^bb0(%arg2: i32):
+      %0 = "llvm.shl"(%arg1, %arg2) <{overflowFlags = 0 : i32}> : (i32, i32) -> i32
+      "omp.yield"(%0) : (i32) -> ()
+    }) : (!llvm.ptr) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  llvm.func @omp_atomic_update_ordering(%arg0: !llvm.ptr, %arg1: i32) {
+    omp.atomic.update %arg0 : !llvm.ptr {
+    ^bb0(%arg2: i32):
+      %0 = llvm.shl %arg1, %arg2 : i32
+      omp.yield(%0 : i32)
+    } {atomic_control = #omp.atomic_control<ignore_denormal_mode = true, fine_grained_memory = true, remote_memory = true>}
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr, i32)>, linkage = #llvm.linkage<external>, sym_name = "omp_atomic_update_ordering", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr, %arg1: i32):
+    "omp.atomic.update"(%arg0) <{atomic_control = #omp.atomic_control<ignore_denormal_mode = true, fine_grained_memory = true, remote_memory = true>}> ({
+    ^bb0(%arg2: i32):
+      %0 = "llvm.shl"(%arg1, %arg2) <{overflowFlags = 0 : i32}> : (i32, i32) -> i32
+      "omp.yield"(%0) : (i32) -> ()
+    }) : (!llvm.ptr) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

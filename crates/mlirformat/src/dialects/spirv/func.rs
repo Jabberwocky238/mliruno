@@ -184,5 +184,33 @@ mod tests {
 
 "#,
         }
+        accept func_cover_1 {
+            input: r#""builtin.module"() ({
+  "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (f32) -> (), sym_name = "f32_to_tf32", linkage_attributes = #spirv.linkage_attributes<linkage_name = "outside.func", linkage_type = <Import>>}> ({
+  ^bb0(%arg0: f32):
+    %0 = "spirv.INTEL.RoundFToTF32"(%arg0) : (f32) -> f32
+    "spirv.Return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  spirv.func @f32_to_tf32(%arg0: f32) "None" attributes {linkage_attributes = #spirv.linkage_attributes<linkage_name = "outside.func", linkage_type = <Import>>} {
+    %0 = spirv.INTEL.RoundFToTF32 %arg0 : f32 to f32
+    spirv.Return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (f32) -> (), linkage_attributes = #spirv.linkage_attributes<linkage_name = "outside.func", linkage_type = <Import>>, sym_name = "f32_to_tf32"}> ({
+  ^bb0(%arg0: f32):
+    %0 = "spirv.INTEL.RoundFToTF32"(%arg0) : (f32) -> f32
+    "spirv.Return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

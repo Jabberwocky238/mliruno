@@ -350,5 +350,45 @@ gpu.func @load_gather_i64_src_value_offset(%src: i64, %offset: vector<1xindex>, 
 
 "#,
         }
+        accept load_cover_4 {
+            input: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "materializecast"}> ({
+    "gpu.func"() <{function_type = (ui64) -> (), kernel}> ({
+    ^bb0(%arg0: ui64):
+      %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+      %1 = "arith.constant"() <{value = true}> : () -> i1
+      %2 = "xegpu.load"(%arg0, %0, %1) <{layout = #xegpu.layout<lane_layout = [1, 16], lane_data = [1, 1]>}> : (ui64, index, i1) -> vector<1xf32>
+      "gpu.return"() : () -> ()
+    }) {sym_name = "materialize_ui64"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  gpu.module @materializecast {
+    gpu.func @materialize_ui64(%arg0: ui64) kernel {
+      %c0 = arith.constant 0 : index
+      %true = arith.constant true
+      %0 = xegpu.load %arg0[%c0], %true <{layout = #xegpu.layout<lane_layout = [1, 16], lane_data = [1, 1]>}> : ui64, index, i1 -> vector<1xf32>
+      gpu.return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "materializecast"}> ({
+    "gpu.func"() <{function_type = (ui64) -> (), kernel}> ({
+    ^bb0(%arg0: ui64):
+      %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+      %1 = "arith.constant"() <{value = true}> : () -> i1
+      %2 = "xegpu.load"(%arg0, %0, %1) <{layout = #xegpu.layout<lane_layout = [1, 16], lane_data = [1, 1]>}> : (ui64, index, i1) -> vector<1xf32>
+      "gpu.return"() : () -> ()
+    }) {sym_name = "materialize_ui64"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

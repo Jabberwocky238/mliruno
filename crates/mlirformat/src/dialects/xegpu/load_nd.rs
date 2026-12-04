@@ -258,5 +258,36 @@ func.func @test_no_optimization_with_transpose(%arg0: memref<4096x4096xf32>) -> 
 
 "#,
         }
+        accept load_nd_cover_1 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<8x16xf16>) -> (), sym_name = "load_nd_vc_3"}> ({
+  ^bb0(%arg0: memref<8x16xf16>):
+    %0 = "xegpu.create_nd_tdesc"(%arg0) <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (memref<8x16xf16>) -> !xegpu.tensor_desc<16xf16>
+    %1 = "xegpu.load_nd"(%0) <{const_offsets = array<i64: 0>, l1_hint = #xegpu.cache_hint<cached>, l2_hint = #xegpu.cache_hint<uncached>, packed, layout = #xegpu.layout<lane_layout = [1, 16], lane_data = [1, 1]>}> : (!xegpu.tensor_desc<16xf16>) -> vector<16xf16>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @load_nd_vc_3(%arg0: memref<8x16xf16>) {
+    %0 = xegpu.create_nd_tdesc %arg0 : memref<8x16xf16> -> !xegpu.tensor_desc<16xf16>
+    %1 = xegpu.load_nd %0[0] <{l1_hint = #xegpu.cache_hint<cached>, l2_hint = #xegpu.cache_hint<uncached>, layout = #xegpu.layout<lane_layout = [1, 16], lane_data = [1, 1]>, packed}> : !xegpu.tensor_desc<16xf16> -> vector<16xf16>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<8x16xf16>) -> (), sym_name = "load_nd_vc_3"}> ({
+  ^bb0(%arg0: memref<8x16xf16>):
+    %0 = "xegpu.create_nd_tdesc"(%arg0) <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (memref<8x16xf16>) -> !xegpu.tensor_desc<16xf16>
+    %1 = "xegpu.load_nd"(%0) <{const_offsets = array<i64: 0>, l1_hint = #xegpu.cache_hint<cached>, l2_hint = #xegpu.cache_hint<uncached>, layout = #xegpu.layout<lane_layout = [1, 16], lane_data = [1, 1]>, packed}> : (!xegpu.tensor_desc<16xf16>) -> vector<16xf16>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

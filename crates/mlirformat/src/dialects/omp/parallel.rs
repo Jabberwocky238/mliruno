@@ -494,5 +494,43 @@ llvm.func @nested_task_with_deps() {
 "#,
             error: r#"'omp.parallel' op operand #1 must be variadic of OpenMP-compatible variable type, but got 'i32'"#,
         }
+        accept parallel_cover_9 {
+            input: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "parallel_infinite_loop", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    "omp.parallel"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0>, reduction_byref = array<i1: false>}> ({
+      "llvm.br"()[^bb1] : () -> ()
+    ^bb1:  // 2 preds: ^bb0, ^bb1
+      "llvm.br"()[^bb1] : () -> ()
+    }) : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  llvm.func @parallel_infinite_loop() {
+    omp.parallel {
+      llvm.br ^bb1
+    ^bb1:  // 2 preds: ^bb0, ^bb1
+      llvm.br ^bb1
+    }
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "parallel_infinite_loop", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    "omp.parallel"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0>, reduction_byref = array<i1: false>}> ({
+      "llvm.br"()[^bb1] : () -> ()
+    ^bb1:  // 2 preds: ^bb0, ^bb1
+      "llvm.br"()[^bb1] : () -> ()
+    }) : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

@@ -420,5 +420,63 @@ mod tests {
 
 "#,
         }
+        accept func_cover_6 {
+            input: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "kernels"}> ({
+    "gpu.func"() <{function_type = () -> (), kernel, known_block_size = array<i32: 1, 32, 16>}> ({
+      "gpu.return"() : () -> ()
+    }) {sym_name = "foo"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  gpu.module @kernels {
+    gpu.func @foo() kernel attributes {known_block_size = array<i32: 1, 32, 16>} {
+      gpu.return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "kernels"}> ({
+    "gpu.func"() <{function_type = () -> (), kernel, known_block_size = array<i32: 1, 32, 16>}> ({
+      "gpu.return"() : () -> ()
+    }) {sym_name = "foo"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept func_cover_7 {
+            input: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "kernels"}> ({
+    "gpu.func"() <{function_type = () -> (), kernel, known_grid_size = array<i32: 20, 24, 28>}> ({
+      "gpu.return"() : () -> ()
+    }) {sym_name = "foo"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  gpu.module @kernels {
+    gpu.func @foo() kernel attributes {known_grid_size = array<i32: 20, 24, 28>} {
+      gpu.return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "kernels"}> ({
+    "gpu.func"() <{function_type = () -> (), kernel, known_grid_size = array<i32: 20, 24, 28>}> ({
+      "gpu.return"() : () -> ()
+    }) {sym_name = "foo"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }
