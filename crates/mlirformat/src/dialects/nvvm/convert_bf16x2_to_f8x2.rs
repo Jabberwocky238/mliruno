@@ -106,16 +106,15 @@ pub struct ConvertBF16x2ToF8x2Op<'a> {
     pub dst: Type<'a>,
 }
 
-#[cfg(any())] // phase 4 2c: gated
 impl<'a> crate::VerifyOp<'a> for ConvertBF16x2ToF8x2Op<'a> {
     fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
-            let is = |k: FloatKind| matches!(Rules::base(op), Some(Type::Float(f)) if *f == k);
+            let is = |k: FloatKind| matches!(Rules::base(v.ssa(), op), Some(Type::Float(f)) if *f == k);
             let dst = match crate::Op::prop(self, "dstTy").as_ref() {
                 Some(Attribute::Type(t)) => t.to_string(),
                 _ => return Ok(()),
             };
-            let (rnd, sat) = (Rules::case(op, "rnd", "none"), Rules::case(op, "sat", "none"));
+            let (rnd, sat) = (Rules::case(v.ssa(), op, "rnd", "none"), Rules::case(v.ssa(), op, "sat", "none"));
             if matches!(&*dst, "f8E4M3FN" | "f8E5M2") {
                 if rnd != "rn" {
                     return Err("Only RN rounding mode is supported for conversions from bf16x2 to 'f8E4M3FN' and 'f8E5M2' types".into());
@@ -127,7 +126,7 @@ impl<'a> crate::VerifyOp<'a> for ConvertBF16x2ToF8x2Op<'a> {
                 if !matches!(&*rnd, "rz" | "rp") {
                     return Err("Only RZ and RP rounding modes are supported for conversions from bf16x2 to 'f8E8M0FNU' type".into());
                 }
-                if Rules::flag(op, "relu") {
+                if Rules::flag(v.ssa(), op, "relu") {
                     return Err("relu not supported for conversions to 'f8E8M0FNU' type".into());
                 }
             }
@@ -160,5 +159,3 @@ mod tests {
     }
 }
 
-// phase 4 2c: gated placeholder
-impl<'a> crate::VerifyOp<'a> for ConvertBF16x2ToF8x2Op<'a> {}

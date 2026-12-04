@@ -44,6 +44,7 @@ use super::*;
 /// Generic form only (custom C++ syntax).
 #[mlir::op(
     "nvvm.mma.sp.block_scale",
+    verifier,
     results(res),
     traits(AttrSizedOperandSegments),
     ods(
@@ -207,6 +208,18 @@ pub struct MmaSpBlockScaleOp<'a> {
     #[dtype(is = i16)]
     pub thread_id_b_ty: Type<'a>,
     pub res: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for MmaSpBlockScaleOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            if crate::Op::prop(self, "orderedMetadata").is_none() {
+                return Err("'orderedMetadata' attribute is mandatory".into());
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

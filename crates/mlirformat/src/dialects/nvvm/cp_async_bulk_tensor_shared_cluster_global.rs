@@ -22,6 +22,7 @@ use super::*;
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#data-movement-and-conversion-instructions-cp-async-bulk-tensor)
 #[mlir::op(
     "nvvm.cp.async.bulk.tensor.shared.cluster.global",
+    verifier,
     format = "$dstMem `,` $tmaDescriptor `,` $mbar `,` `box` `[`$coordinates `]` (`im2col` `[` $im2colOffsets^ `]`)? (`multicast_mask` `=` $multicastMask^)? (`l2_cache_hint` `=` $l2CacheHint^)? (`predicate` `=` $predicate^)? attr-dict `:` type($dstMem) `,` type($tmaDescriptor)",
     traits(
         AttrSizedOperandSegments,
@@ -126,6 +127,20 @@ pub struct CpAsyncBulkTensorGlobalToSharedClusterOp<'a> {
     pub l2_cache_hint_ty: Type<'a>,
     #[dtype(is = i1)]
     pub predicate_ty: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for CpAsyncBulkTensorGlobalToSharedClusterOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            if let Some(n) = super::Rules::group_len(ssa, op, "coordinates")
+                && !(1..=5).contains(&n)
+            {
+                return Err("expects coordinates between 1 to 5 dimension".into());
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

@@ -12,6 +12,7 @@ use super::*;
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#data-movement-and-conversion-instructions-cp-async-bulk-prefetch-tensor)
 #[mlir::op(
     "nvvm.cp.async.bulk.tensor.prefetch",
+    verifier,
     format = "$tmaDescriptor `,` `box` `[`$coordinates `]` (`im2col` `[` $im2colOffsets^ `]`)? (`l2_cache_hint` `=` $l2CacheHint^)? attr-dict `:` type($tmaDescriptor)",
     traits(AttrSizedOperandSegments),
     ods("mode" = C::DialectCases(
@@ -62,6 +63,20 @@ pub struct CpAsyncBulkTensorPrefetchOp<'a> {
     pub im2col_offsets_ty: Type<'a>,
     #[dtype(is = i64)]
     pub l2_cache_hint_ty: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for CpAsyncBulkTensorPrefetchOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            if let Some(n) = super::Rules::group_len(ssa, op, "coordinates")
+                && !(1..=5).contains(&n)
+            {
+                return Err("expects coordinates between 1 to 5 dimension".into());
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

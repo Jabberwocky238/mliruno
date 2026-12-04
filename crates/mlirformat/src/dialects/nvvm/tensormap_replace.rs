@@ -33,6 +33,7 @@ use super::*;
 /// [For more information, see PTX ISA.](https://docs.nvidia.com/cuda/parallel-thread-execution/#data-movement-and-conversion-instructions-tensormap-replace)
 #[mlir::op(
     "nvvm.tensormap.replace",
+    verifier,
     format = "`field` `=` $field (`[` $ord^ `]`)? `,` `new_value` `=` ($new_value_attr^):($new_value)? `in` $addr attr-dict `:` type($addr, $new_value)",
     traits(NVVMRequiresSM = [
         903,
@@ -87,6 +88,41 @@ pub struct TensormapReplaceOp<'a> {
     pub new_value_attr: Option<Attribute<'a>>,
     pub addr_ty: Type<'a>,
     pub new_value_ty: Vec<Type<'a>>,
+}
+
+impl<'a> crate::VerifyOp<'a> for TensormapReplaceOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            let field = crate::Op::prop(self, "field").map(|a| a.to_string()).unwrap_or_default();
+            let field = field.rsplit(['<', ' ']).next().unwrap_or("").trim_end_matches('>').trim().to_string();
+            let ord = crate::Op::prop(self, "ord").is_some();
+            let value = (super::Rules::group_len(ssa, op, "new_value").unwrap_or(0) > 0).then(|| ssa.operands(op).get(1).map(|v| ssa.value_type(*v))).flatten();
+            let int = |w: u32| matches!(value, Some(Type::Integer { width, .. }) if *width == w);
+            let bad_value = |t: &str| Err(alloc::format!("new_value must be specified and must be an {t} for {field} field"));
+            let ordinal = matches!(&*field, "box_dim" | "global_dim" | "global_stride" | "element_stride");
+            if ord && !ordinal {
+                return Err(alloc::format!("ordinal is not supported for {field} field"));
+            }
+            match &*field {
+                "global_address" if !int(64) => return bad_value("i64"),
+                "rank" if !int(32) => return bad_value("i32"),
+                "global_stride" if !ord => return Err("ordinal is required for global_stride field".into()),
+                "global_stride" if !int(64) => return bad_value("i64"),
+                "box_dim" | "global_dim" | "element_stride" if !ord => return Err(alloc::format!("ordinal is required for {field} field")),
+                "box_dim" | "global_dim" | "element_stride" if !int(32) => return bad_value("i32"),
+                "elemtype" | "interleave_layout" | "swizzle_mode" | "swizzle_atomicity" | "fill_mode" => {
+                    let want = alloc::format!("tensormap_{field}");
+                    let ok = crate::Op::prop(self, "new_value_attr").is_some_and(|a| a.to_string().contains(&*want));
+                    if !ok {
+                        return Err(alloc::format!("new_value_attr must be specified and must be a valid {field} attribute for {field} field"));
+                    }
+                }
+                _ => {}
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

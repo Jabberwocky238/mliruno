@@ -55,15 +55,14 @@ pub struct SqrtOp<'a> {
     pub res: Type<'a>,
 }
 
-#[cfg(any())] // phase 4 2c: gated
 impl<'a> crate::VerifyOp<'a> for SqrtOp<'a> {
     fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
-            let is = |k: FloatKind| matches!(Rules::base(op), Some(Type::Float(f)) if *f == k);
-            if Rules::case(op, "rnd", "none") == "none" {
+            let is = |k: FloatKind| matches!(Rules::base(v.ssa(), op), Some(Type::Float(f)) if *f == k);
+            if Rules::case(v.ssa(), op, "rnd", "none") == "none" {
                 return Err("rounding mode cannot be None".into());
             }
-            if is(FloatKind::F64) && Rules::flag(op, "ftz") {
+            if is(FloatKind::F64) && Rules::flag(v.ssa(), op, "ftz") {
                 return Err("FTZ is not supported for f64".into());
             }
             Ok(())
@@ -180,5 +179,3 @@ llvm.func @sqrt_approx(%a : f32) -> f32 {
     }
 }
 
-// phase 4 2c: gated placeholder
-impl<'a> crate::VerifyOp<'a> for SqrtOp<'a> {}

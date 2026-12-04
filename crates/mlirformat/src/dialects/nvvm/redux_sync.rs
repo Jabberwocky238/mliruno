@@ -89,17 +89,16 @@ pub struct ReduxOp<'a> {
     pub res: Type<'a>,
 }
 
-#[cfg(any())] // phase 4 2c: gated
 impl<'a> crate::VerifyOp<'a> for ReduxOp<'a> {
     fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
             let __outputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().results(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
-            let is = |k: FloatKind| matches!(Rules::base(op), Some(Type::Float(f)) if *f == k);
+            let is = |k: FloatKind| matches!(Rules::base(v.ssa(), op), Some(Type::Float(f)) if *f == k);
             if !is(FloatKind::F32) && __outputs.len() == 1 {
-                if Rules::flag(op, "abs") {
+                if Rules::flag(v.ssa(), op, "abs") {
                     return Err("abs attribute is supported only for f32 type".into());
                 }
-                if Rules::flag(op, "nan") {
+                if Rules::flag(v.ssa(), op, "nan") {
                     return Err("nan attribute is supported only for f32 type".into());
                 }
             }
@@ -212,5 +211,3 @@ llvm.func @nvvm_redux_sync_f32(%value: f32, %offset: i32) {
     }
 }
 
-// phase 4 2c: gated placeholder
-impl<'a> crate::VerifyOp<'a> for ReduxOp<'a> {}

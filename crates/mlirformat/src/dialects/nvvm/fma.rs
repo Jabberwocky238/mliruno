@@ -168,13 +168,12 @@ pub struct FmaOp<'a> {
     pub res: Type<'a>,
 }
 
-#[cfg(any())] // phase 4 2c: gated
 impl<'a> crate::VerifyOp<'a> for FmaOp<'a> {
     fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
-            let is = |k: FloatKind| matches!(Rules::base(op), Some(Type::Float(f)) if *f == k);
-            let (rnd, sat, ftz) = (Rules::case(op, "rnd", "none"), Rules::case(op, "sat", "none"), Rules::flag(op, "ftz"));
-            let (relu, oob) = (Rules::flag(op, "relu"), Rules::flag(op, "oob"));
+            let is = |k: FloatKind| matches!(Rules::base(v.ssa(), op), Some(Type::Float(f)) if *f == k);
+            let (rnd, sat, ftz) = (Rules::case(v.ssa(), op, "rnd", "none"), Rules::case(v.ssa(), op, "sat", "none"), Rules::flag(v.ssa(), op, "ftz"));
+            let (relu, oob) = (Rules::flag(v.ssa(), op, "relu"), Rules::flag(v.ssa(), op, "oob"));
             if rnd == "none" {
                 return Err("rounding mode must be specified".into());
             }
@@ -226,5 +225,3 @@ mod tests {
     }
 }
 
-// phase 4 2c: gated placeholder
-impl<'a> crate::VerifyOp<'a> for FmaOp<'a> {}

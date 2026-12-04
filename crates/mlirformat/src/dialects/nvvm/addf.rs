@@ -140,12 +140,11 @@ pub struct AddFOp<'a> {
     pub res: Type<'a>,
 }
 
-#[cfg(any())] // phase 4 2c: gated
 impl<'a> crate::VerifyOp<'a> for AddFOp<'a> {
     fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
-            let is = |k: FloatKind| matches!(Rules::base(op), Some(Type::Float(f)) if *f == k);
-            let (rnd, sat, ftz) = (Rules::case(op, "rnd", "none"), Rules::case(op, "sat", "none"), Rules::flag(op, "ftz"));
+            let is = |k: FloatKind| matches!(Rules::base(v.ssa(), op), Some(Type::Float(f)) if *f == k);
+            let (rnd, sat, ftz) = (Rules::case(v.ssa(), op, "rnd", "none"), Rules::case(v.ssa(), op, "sat", "none"), Rules::flag(v.ssa(), op, "ftz"));
             if is(FloatKind::F64) && (sat != "none" || ftz) {
                 return Err("FTZ and saturation are not supported for additions/subtractions involving f64 type".into());
             }
@@ -192,5 +191,3 @@ mod tests {
     }
 }
 
-// phase 4 2c: gated placeholder
-impl<'a> crate::VerifyOp<'a> for AddFOp<'a> {}

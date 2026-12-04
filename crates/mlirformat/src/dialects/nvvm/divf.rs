@@ -66,12 +66,11 @@ pub struct DivFOp<'a> {
     pub res: Type<'a>,
 }
 
-#[cfg(any())] // phase 4 2c: gated
 impl<'a> crate::VerifyOp<'a> for DivFOp<'a> {
     fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
-            let is = |k: FloatKind| matches!(Rules::base(op), Some(Type::Float(f)) if *f == k);
-            let (approx, full, rnd) = (Rules::flag(op, "approx"), Rules::flag(op, "full"), Rules::case(op, "rnd", "none"));
+            let is = |k: FloatKind| matches!(Rules::base(v.ssa(), op), Some(Type::Float(f)) if *f == k);
+            let (approx, full, rnd) = (Rules::flag(v.ssa(), op, "approx"), Rules::flag(v.ssa(), op, "full"), Rules::case(v.ssa(), op, "rnd", "none"));
             if approx && full {
                 return Err("'approx' and 'full' are mutually exclusive".into());
             }
@@ -84,7 +83,7 @@ impl<'a> crate::VerifyOp<'a> for DivFOp<'a> {
                 }
             } else if rnd == "none" {
                 return Err("rounding mode cannot be None for the rounded divide".into());
-            } else if is(FloatKind::F64) && Rules::flag(op, "ftz") {
+            } else if is(FloatKind::F64) && Rules::flag(v.ssa(), op, "ftz") {
                 return Err("FTZ is not supported for f64".into());
             }
             Ok(())
@@ -218,5 +217,3 @@ llvm.func @divf_full(%a : f32, %b : f32) -> f32 {
     }
 }
 
-// phase 4 2c: gated placeholder
-impl<'a> crate::VerifyOp<'a> for DivFOp<'a> {}

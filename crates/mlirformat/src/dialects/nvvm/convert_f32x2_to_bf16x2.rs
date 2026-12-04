@@ -96,13 +96,12 @@ pub struct ConvertF32x2ToBF16x2Op<'a> {
     pub dst: Type<'a>,
 }
 
-#[cfg(any())] // phase 4 2c: gated
 impl<'a> crate::VerifyOp<'a> for ConvertF32x2ToBF16x2Op<'a> {
     fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
-            let is = |k: FloatKind| matches!(Rules::base(op), Some(Type::Float(f)) if *f == k);
+            let is = |k: FloatKind| matches!(Rules::base(v.ssa(), op), Some(Type::Float(f)) if *f == k);
             let dst = if v.ssa().name(op).ends_with("to.f16x2") { "f16x2" } else { "bf16x2" };
-            let rnd = Rules::case(op, "rnd", "none");
+            let rnd = Rules::case(v.ssa(), op, "rnd", "none");
             if !matches!(&*rnd, "rn" | "rz" | "rs") {
                 return Err(format!("Only RN, RZ, and RS rounding modes are supported for conversions from f32x2 to {dst}."));
             }
@@ -247,5 +246,3 @@ llvm.func @nvvm_cvt_f32x2_to_bf16x2_invalid_rbits_2(%a : f32, %b : f32, %rbits :
     }
 }
 
-// phase 4 2c: gated placeholder
-impl<'a> crate::VerifyOp<'a> for ConvertF32x2ToBF16x2Op<'a> {}

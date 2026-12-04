@@ -16,6 +16,7 @@ use super::*;
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#data-movement-and-conversion-instructions-cp-reduce-async-bulk-tensor)
 #[mlir::op(
     "nvvm.cp.async.bulk.tensor.reduce",
+    verifier,
     format = "$tmaDescriptor `,` $srcMem `,` `box` `[`$coordinates `]` (`l2_cache_hint` `=` $l2CacheHint^)? attr-dict `:` type($tmaDescriptor) `,` type($srcMem)",
     traits(AttrSizedOperandSegments),
     ods(
@@ -78,6 +79,20 @@ pub struct CpAsyncBulkTensorReduceOp<'a> {
     pub coordinates_ty: Type<'a>,
     #[dtype(is = i64)]
     pub l2_cache_hint_ty: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for CpAsyncBulkTensorReduceOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            if let Some(n) = super::Rules::group_len(ssa, op, "coordinates")
+                && !(1..=5).contains(&n)
+            {
+                return Err("expects coordinates between 1 to 5 dimension".into());
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]
