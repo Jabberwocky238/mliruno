@@ -209,7 +209,8 @@ impl Combiner<'_> {
 
     /// LLVM's `foldICmpBinOpWithConstant`, the part of it there is: `icmp (udiv X, C2), C` a
     /// range check of `X` (`foldICmpDivConstant`, unsigned), `icmp (add nuw|nsw X, C2), C`
-    /// with `C - C2` (`foldICmpAddConstant`).
+    /// with `C - C2` (`foldICmpAddConstant`, and `foldICmpBinOpEqualityWithConstant` of an
+    /// equality).
     pub(super) fn icmp_binop_const(&mut self, i: InstId, pred: IPred, samesign: bool) -> Option<Act> {
         let (w, c) = int_of(&self.arg(i, 1))?;
         let d = self.arg(i, 0).as_inst()?;
@@ -265,8 +266,13 @@ impl Combiner<'_> {
                 })
             }
             BinOp::Add => {
+                // foldICmpBinOpEqualityWithConstant: (X + C2) == C --> X == C - C2, the add of
+                // one use
                 if matches!(pred, IPred::Eq | IPred::Ne) {
-                    return None;
+                    if self.users[d.0 as usize].len() != 1 {
+                        return None;
+                    }
+                    return Some(icmp(pred, x, konst(c.wrapping_sub(k))));
                 }
                 if flags.int.nuw && matches!(pred, IPred::Ugt | IPred::Ult) && c >= k {
                     return Some(icmp(pred, x, konst(c - k)));

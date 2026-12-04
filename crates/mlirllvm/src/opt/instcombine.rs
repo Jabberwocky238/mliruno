@@ -1276,7 +1276,7 @@ impl<'f> Combiner<'f> {
                         return Act::Same;
                     }
                 }
-                Act::Nothing
+                self.signum(i, w).unwrap_or(Act::Nothing)
             }
             BinOp::Xor => {
                 // foldNot: not (cmp) -> the inverse cmp, if it has no other use
@@ -1292,6 +1292,45 @@ impl<'f> Combiner<'f> {
             }
             _ => Act::Nothing,
         }
+    }
+
+    /// `visitOr`'s signum: `or (ashr X, w-1), zext (icmp ne|sgt X, 0)` (either way round, one
+    /// of them of one use) is `llvm.scmp(X, 0)`.
+    fn signum(&mut self, i: InstId, w: u32) -> Option<Act> {
+        let ty = self.f.inst(i).ty.clone();
+        if ty != Type::Int(w) {
+            return None;
+        }
+        let (a, b) = (self.arg(i, 0), self.arg(i, 1));
+        for (sh, ext) in [(&a, &b), (&b, &a)] {
+            let (Some(s), Some(e)) = (sh.as_inst(), ext.as_inst()) else { continue };
+            if !matches!(self.f.inst(s).op, Op::Bin(BinOp::AShr, _))
+                || int_of(&self.arg(s, 1)).is_none_or(|(_, k)| k != u128::from(w - 1))
+                || !matches!(self.f.inst(e).op, Op::Cast(CastOp::ZExt, _))
+            {
+                continue;
+            }
+            let x = self.arg(s, 0);
+            let Some(c) = self.arg(e, 0).as_inst() else { continue };
+            if !matches!(self.f.inst(c).op, Op::ICmp(IPred::Ne | IPred::Sgt, _))
+                || self.arg(c, 0) != x
+                || int_of(&self.arg(c, 1)).is_none_or(|(_, k)| k != 0)
+                || (self.users[s.0 as usize].len() != 1 && self.users[e.0 as usize].len() != 1)
+            {
+                continue;
+            }
+            let name = alloc::format!("llvm.scmp.i{w}.i{w}");
+            let fty = Type::Function(Box::new(crate::ir::FunctionType { ret: ty.clone(), params: vec![ty.clone(), ty.clone()], vararg: false }));
+            self.declare(&name, &fty);
+            self.at = i;
+            let callee = Value::Const(Constant::global(name));
+            let zero = Value::Const(Constant::int(w, 0));
+            let mut call = crate::ir::Call { fty, ..crate::ir::Call::default() };
+            call.attrs.args = vec![Default::default(); 2];
+            let v = self.build(Op::Call(call), ty, vec![callee, x, zero], "");
+            return Some(self.replace(i, v));
+        }
+        None
     }
 
     fn icmp(&mut self, i: InstId) -> Act {
@@ -2053,6 +2092,24 @@ mod tests {
             "instcombine",
             include_str!("../../tests/opt/instcombine/fpminmax.ll"),
             include_str!("../../tests/opt/instcombine/fpminmax.expected.ll"),
+        );
+    }
+
+    #[test]
+    fn add_equality() {
+        check(
+            "instcombine",
+            include_str!("../../tests/opt/instcombine/addeq.ll"),
+            include_str!("../../tests/opt/instcombine/addeq.expected.ll"),
+        );
+    }
+
+    #[test]
+    fn signum() {
+        check(
+            "instcombine",
+            include_str!("../../tests/opt/instcombine/signum.ll"),
+            include_str!("../../tests/opt/instcombine/signum.expected.ll"),
         );
     }
 

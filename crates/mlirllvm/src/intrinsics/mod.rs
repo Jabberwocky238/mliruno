@@ -99,6 +99,7 @@ mod sadd_with_overflow;
 mod sideeffect;
 mod sin;
 mod sinh;
+mod scmp;
 mod smax;
 mod smin;
 mod smul_with_overflow;
@@ -115,6 +116,7 @@ mod trunc;
 mod uadd_sat;
 mod uadd_with_overflow;
 mod ubsantrap;
+mod ucmp;
 mod umax;
 mod umin;
 mod umul_with_overflow;
@@ -725,6 +727,7 @@ fn builtin<'i>() -> Vec<Box<dyn Intrinsic + 'i>> {
         Box::new(sideeffect::Sideeffect),
         Box::new(sin::Sin),
         Box::new(sinh::Sinh),
+        Box::new(scmp::Scmp),
         Box::new(smax::Smax),
         Box::new(smin::Smin),
         Box::new(smul_with_overflow::SmulWithOverflow),
@@ -741,6 +744,7 @@ fn builtin<'i>() -> Vec<Box<dyn Intrinsic + 'i>> {
         Box::new(uadd_sat::UaddSat),
         Box::new(uadd_with_overflow::UaddWithOverflow),
         Box::new(ubsantrap::Ubsantrap),
+        Box::new(ucmp::Ucmp),
         Box::new(umax::Umax),
         Box::new(umin::Umin),
         Box::new(umul_with_overflow::UmulWithOverflow),

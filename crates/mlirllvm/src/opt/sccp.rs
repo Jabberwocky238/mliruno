@@ -1477,8 +1477,11 @@ pub fn run(f: &mut Function, m: &Module) -> bool {
             s.mark_block(e);
         }
         for (k, p) in f.params.iter().enumerate() {
+            // getArgAttributeVL: what the parameter's attributes say
             let v = if is_struct(&p.ty) {
                 Lattice::Over
+            } else if let Some(r) = p.ty.int_bits().and_then(|w| attr_range(&p.attrs, w)) {
+                Lattice::range(r, false)
             } else if p.ty.is_ptr() && p.attrs.0.iter().any(|a| matches!(a, Attr::Other(x) if x == "nonnull")) {
                 let mut n = Lattice::Unknown;
                 n.mark_not_constant(&Constant::null(address_space(&p.ty)));
@@ -1572,6 +1575,17 @@ pub fn run(f: &mut Function, m: &Module) -> bool {
         f.ret_attrs.0.push(Attr::Other(String::from("nonnull")));
     }
     changed
+}
+
+/// The range of a `range(iW lo, hi)` attribute of `attrs`, of `w` bits.
+fn attr_range(attrs: &crate::ir::ParamAttrs, w: u32) -> Option<Range> {
+    let Some(Attr::Other(s)) = attrs.get("range") else {
+        return None;
+    };
+    let (lo, hi) = s.strip_prefix("range(")?.strip_suffix(')')?.split_once(' ')?.1.split_once(',')?;
+    let (lo, hi): (i128, i128) = (lo.trim().parse().ok()?, hi.trim().parse().ok()?);
+    let t = |v: i128| crate::ir::truncate(v as u128, w);
+    Some(Range::new(w, t(lo), t(hi)))
 }
 
 /// What the solver found of an operand (LLVM's `getRange` in SCCP).
@@ -1889,6 +1903,11 @@ mod tests {
     #[test]
     fn ranges() {
         check("sccp", include_str!("../../tests/opt/sccp/ranges.ll"), include_str!("../../tests/opt/sccp/ranges.expected.ll"));
+    }
+
+    #[test]
+    fn parameter_ranges() {
+        check("sccp", include_str!("../../tests/opt/sccp/params.ll"), include_str!("../../tests/opt/sccp/params.expected.ll"));
     }
 
     #[test]

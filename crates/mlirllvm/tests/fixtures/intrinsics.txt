@@ -399,6 +399,11 @@ llvm.sadd.with.overflow
   params: LLVMMatchType<OverloadIndex=0> LLVMMatchType<OverloadIndex=0>
   props: IntrNoMem IntrSpeculatable IntrNoCreateUndefOrPoison DefaultAttrs
   target: 
+llvm.scmp
+  ret: llvm_anyint_ty
+  params: llvm_anyint_ty LLVMMatchType<OverloadIndex=1>
+  props: IntrNoMem IntrSpeculatable IntrNoCreateUndefOrPoison Range<ArgNo=0,Lower=-1,Upper=2> DefaultAttrs
+  target: 
 llvm.sideeffect
   ret: 
   params: 
@@ -493,6 +498,11 @@ llvm.ubsantrap
   ret: 
   params: llvm_i8_ty
   props: IntrNoReturn IntrCold ImmArg<ArgNo=1,Default=NoDefault> IntrInaccessibleMemOnly IntrWriteMem
+  target: 
+llvm.ucmp
+  ret: llvm_anyint_ty
+  params: llvm_anyint_ty LLVMMatchType<OverloadIndex=1>
+  props: IntrNoMem IntrSpeculatable IntrNoCreateUndefOrPoison Range<ArgNo=0,Lower=-1,Upper=2> DefaultAttrs
   target: 
 llvm.umax
   ret: llvm_anyint_ty

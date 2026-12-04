@@ -21,6 +21,8 @@ const INTRINSICS: &[(&str, &[&str], &str)] = &[
     ("llvm.memmove.", &["writeonly captures(none)", "readonly captures(none)", "", "immarg"], ARGMEM),
     ("llvm.lifetime.start.", &["captures(none)"], ARGMEM),
     ("llvm.lifetime.end.", &["captures(none)"], ARGMEM),
+    ("llvm.scmp.", &[], PURE),
+    ("llvm.ucmp.", &[], PURE),
     ("llvm.smax.", &[], PURE),
     ("llvm.smin.", &[], PURE),
     ("llvm.umax.", &[], PURE),
@@ -55,6 +57,12 @@ pub(crate) fn declaration(name: &str, ty: &FunctionType) -> Function {
     } else {
         ("", &[][..], "")
     };
+    // a three-way compare is -1, 0 or 1
+    let three_way = (name.starts_with("llvm.scmp.") || name.starts_with("llvm.ucmp."))
+        .then(|| ty.ret.int_bits())
+        .flatten()
+        .map(|w| alloc::format!("range(i{w} -1, 2)"));
+    let ret = three_way.as_deref().unwrap_or(ret);
     Function {
         name: name.to_string(),
         ret: ty.ret.clone(),
