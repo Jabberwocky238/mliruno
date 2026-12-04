@@ -1748,6 +1748,26 @@ fn llvm_held(attr: &str, body: &str) -> String {
 /// `text` with the entries of each `#dlti.dl_spec` as MLIR prints them (`key = value`, a bare
 /// integer `: i64`; `#dlti.dl_entry<key, value>` only on its own), and each `dense<[..]>` of one
 /// value written as its splat (`dense<64>`)
+/// The index of `text`'s first `=` outside strings and brackets
+fn top_level_eq(text: &str) -> Option<usize> {
+    let b = text.as_bytes();
+    let (mut depth, mut i) = (0usize, 0);
+    while i < b.len() {
+        match b[i] {
+            b'"' => {
+                i = string_end(b, i);
+                continue;
+            }
+            b'<' | b'(' | b'[' | b'{' => depth += 1,
+            b'>' | b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+            b'=' if depth == 0 => return Some(i),
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
 fn canonical_dlti(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = String::new();
@@ -1768,30 +1788,38 @@ fn canonical_dlti(text: &str) -> String {
                 continue;
             }
         }
-        let spec = ["#dlti.dl_spec", "#dlti.target_device_spec"].into_iter().find(|s| text[i..].starts_with(s) && bytes.get(i + s.len()) == Some(&b'<'));
+        let spec = ["#dlti.dl_spec", "#dlti.target_device_spec", "#dlti.target_system_spec", "#dlti.map"].into_iter().find(|s| text[i..].starts_with(s) && bytes.get(i + s.len()) == Some(&b'<'));
         if let Some(spec) = spec && let Some(end) = angle_end(bytes, i + spec.len()) {
             let inner = &text[i + spec.len() + 1..end - 1];
             let entries = top_level_split(inner);
             let mut rewritten = Vec::new();
             for e in &entries {
                 let e = e.trim();
-                let Some(body) = e.strip_prefix("#dlti.dl_entry<").and_then(|b| b.strip_suffix('>')) else {
-                    rewritten.push(e.to_string());
-                    continue;
+                // `#dlti.dl_entry<key, value>` or `key = value`
+                let (key, value) = match e.strip_prefix("#dlti.dl_entry<").and_then(|b| b.strip_suffix('>')) {
+                    Some(body) => match top_level_split(body).as_slice() {
+                        [key, value] => (key.trim().to_string(), value.trim().to_string()),
+                        _ => {
+                            rewritten.push(e.to_string());
+                            continue;
+                        }
+                    },
+                    None => match top_level_eq(e) {
+                        Some(at) => (e[..at].trim().to_string(), e[at + 1..].trim().to_string()),
+                        None => {
+                            rewritten.push(e.to_string());
+                            continue;
+                        }
+                    },
                 };
-                let parts = top_level_split(body);
-                let [key, value] = parts.as_slice() else {
-                    rewritten.push(e.to_string());
-                    continue;
-                };
-                let value = value.trim();
+                let value = value.as_str();
                 let value = if value.trim_start_matches('-').bytes().all(|c| c.is_ascii_digit()) && !value.is_empty() {
                     format!("{value} : i64")
                 } else {
                     // a typed number as MLIR prints it (`4096.0 : f32` → `4.096000e+03 : f32`)
-                    crate::Attribute::try_from(value).ok().map(|a| canonical_attr(&a).to_string()).unwrap_or_else(|| value.to_string())
+                    Some(value).filter(|v| v.starts_with(|c: char| c.is_ascii_digit() || c == '-')).and_then(|v| crate::Attribute::try_from(v).ok()).map_or_else(|| value.to_string(), |a| canonical_attr(&a).to_string())
                 };
-                rewritten.push(format!("{} = {value}", key.trim()));
+                rewritten.push(format!("{key} = {value}"));
             }
             out.push_str(&text[from..i]);
             out.push_str(spec);
