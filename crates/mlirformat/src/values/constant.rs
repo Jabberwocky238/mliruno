@@ -113,7 +113,8 @@ impl Scalar {
                     _ => match lit.strip_prefix("0x") {
                         Some(h) => u128::from_str_radix(h, 16).ok()? as i128,
                         None if sign == Signedness::Unsigned => lit.parse::<u128>().ok()? as i128,
-                        None => lit.parse::<i128>().ok()?,
+                        // (an i128 written unsigned, as its bits: `2^128 - 1` is `-1`)
+                        None => lit.parse::<i128>().ok().or_else(|| lit.parse::<u128>().ok().map(|v| v as i128))?,
                     },
                 };
                 Some(Scalar::Int(ApInt::new(w, v)))
