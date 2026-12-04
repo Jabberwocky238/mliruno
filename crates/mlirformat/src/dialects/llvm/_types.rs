@@ -275,7 +275,12 @@ impl LlvmHand {
         let spec = p.opt().spec(name);
         let mut attrs = Vec::new();
         for a in dict {
-            if spec.is_some_and(|s| s.is_inherent(&a.name)) { props.push(a) } else { attrs.push(a) }
+            match spec.is_some_and(|s| s.is_inherent(&a.name)) {
+                // one not of its property's kind: MLIR leaves the property unset
+                true if a.value.as_ref().is_some_and(|v| !crate::op::inherent_admits(p.opt(), name, &a.name, v)) => {}
+                true => props.push(a),
+                false => attrs.push(a),
+            }
         }
         props.sort_by(|a, b| a.name.cmp(&b.name));
         ((!props.is_empty()).then_some(Attribute::Dict(props)), attrs)

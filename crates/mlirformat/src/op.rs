@@ -5280,7 +5280,12 @@ pub fn split<'a>(p: &Parser<'a, '_>, name: &str, mut props: Vec<NamedAttr<'a>>, 
     let inherent = |n: &str| spec.is_some_and(|s| s.is_inherent(n));
     let mut attrs = Vec::new();
     for a in dict {
-        if inherent(&a.name) { props.push(a) } else { attrs.push(a) }
+        match inherent(&a.name) {
+            // one not of its property's kind: MLIR's setInherentAttr leaves the property unset
+            true if a.value.as_ref().is_some_and(|v| !inherent_admits(p.opt(), name, &a.name, v)) => {}
+            true => props.push(a),
+            false => attrs.push(a),
+        }
     }
     // the properties of a default the text leaves out, as MLIR's parser sets them
     if let Some(t) = p.opt().template(name) {
@@ -5292,6 +5297,14 @@ pub fn split<'a>(p: &Parser<'a, '_>, name: &str, mut props: Vec<NamedAttr<'a>>, 
     }
     props.sort_by(|a, b| a.name.cmp(&b.name));
     ((!props.is_empty()).then_some(Attribute::Dict(props)), attrs)
+}
+
+/// Whether the inherent attribute `attr` of `op` can hold `v`: its ODS constraint's, and a
+/// number or string is not a dialect attribute's (`function_entry_count = 42 : i64` where an
+/// `#llvm.function_entry_count` goes: MLIR's setInherentAttr leaves the property unset)
+pub(crate) fn inherent_admits(opt: &MlirOpt, op: &str, attr: &str, v: &Attribute<'_>) -> bool {
+    let dialect = opt.spec(op).and_then(|s| s.fields.iter().find(|f| f.name == attr)).is_some_and(|f| matches!(f.role, Role::Prop { dialect: Some(_), .. }));
+    crate::ir::admits_attr(opt, op, attr, v) && !(dialect && matches!(v, Attribute::Int { .. } | Attribute::Float { .. } | Attribute::Str { .. }))
 }
 
 #[inline]
