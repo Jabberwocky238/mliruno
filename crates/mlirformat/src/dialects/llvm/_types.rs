@@ -1234,7 +1234,6 @@ pub enum LlvmType<'a> {
     Target { name: String, types: Vec<Type<'a>>, ints: Vec<u32> },
 }
 
-#[cfg(any())] // phase 4 2c: gated
 impl<'a> LlvmType<'a> {
     #[inline]
     pub fn ptr() -> Type<'a> {
@@ -1345,8 +1344,8 @@ impl<'a> LlvmType<'a> {
             let ty = LlvmType::from_parts(word, (body_len > 0).then(|| &rest[..body_len]))?;
             return Some((ty.into(), &rest[body_len..]));
         }
-        let opt = MlirOpt::new();
-        let mut p = Parser::new(s, &opt);
+        // a type alone: a parser of no op
+        let mut p = crate::parse::Parser::<'_, '_, crate::parse::NoOps>::new(s);
         let ty = p.ty().ok().and_then(|t| Content::convert(&t).ok())?;
         let used = p.pos();
         Some((ty, &s[used..]))
@@ -1481,7 +1480,6 @@ impl<'a> LlvmType<'a> {
     }
 }
 
-#[cfg(any())] // phase 4 2c: gated
 impl TryFrom<&Type<'_>> for LlvmType<'static> {
     type Error = ();
 

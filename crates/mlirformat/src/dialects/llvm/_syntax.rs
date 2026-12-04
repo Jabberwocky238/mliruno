@@ -364,7 +364,6 @@ impl PeekWs for Parser<'_, '_, O> {
     }
 }
 
-#[cfg(any())] // phase 4 2c: gated
 impl<'a> From<LlvmType<'a>> for Type<'a> {
     #[inline]
     fn from(l: LlvmType<'a>) -> Self {
