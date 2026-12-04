@@ -1435,6 +1435,14 @@ pub enum Xf {
     I1Shape,
     /// The pointee of a `!spirv.ptr<T, class>`
     SpirvPointee,
+    /// A vector less its first dimension (`VectorType::Builder(..).dropDim(0)`)
+    DropFront,
+    /// That, of `i1`
+    DropFrontI1,
+    /// A vector less its first dimension, the first left made scalable (`scalableDims = {true}`)
+    SliceScalable,
+    /// The scalable square of a vector's first dimension, `vector<[n]x[n]xT>`
+    Square,
 }
 
 /// An ODS trait relating the types of an op's values, each named by its ODS name
@@ -1490,6 +1498,29 @@ impl Xf {
                     }
                 }
                 Some(String::from(body[..cut?].trim()))
+            }
+            (Xf::DropFront | Xf::DropFrontI1 | Xf::SliceScalable | Xf::Square, Type::Shaped(s)) if s.kind == ShapedKind::Vector => {
+                let dims = s.shape.as_ref()?;
+                let mut s = s.clone();
+                let mut rest: Vec<Dim> = dims.get(1..)?.to_vec();
+                match self {
+                    Xf::DropFrontI1 => s.elem = alloc::boxed::Box::new(Type::I1),
+                    Xf::SliceScalable => {
+                        if let Some(&(Dim::Static(n) | Dim::Scalable(n))) = rest.first() {
+                            rest[0] = Dim::Scalable(n);
+                        }
+                    }
+                    Xf::Square => {
+                        let n = match dims.first()? {
+                            Dim::Static(n) | Dim::Scalable(n) => *n,
+                            Dim::Dynamic => return None,
+                        };
+                        rest = alloc::vec![Dim::Scalable(n), Dim::Scalable(n)];
+                    }
+                    _ => {}
+                }
+                s.shape = Some(rest);
+                Some(Type::Shaped(s).to_string())
             }
             _ => None,
         }
@@ -1936,6 +1967,8 @@ impl MlirOpt {
         opt.rules(crate::dialects::arm_sve::Rules);
         #[cfg(feature = "dialect.arm_sme")]
         opt.load(arm_sme::ArmSmeDialect);
+        #[cfg(feature = "dialect.arm_sme")]
+        opt.rules(crate::dialects::arm_sme::Rules);
         #[cfg(feature = "dialect.nvgpu")]
         opt.load(nvgpu::NvgpuDialect);
         #[cfg(feature = "dialect.nvgpu")]

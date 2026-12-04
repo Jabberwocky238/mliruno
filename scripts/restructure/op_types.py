@@ -294,6 +294,11 @@ XFORMS = {
     "getMatchingBoolType($_self)": "Xf::I1Shape", "getI1SameShape($_self)": "Xf::I1Shape", "::getI1SameShape($_self)": "Xf::I1Shape",
     "::llvm::cast<ShapedType>($_self).clone(IntegerType::get($_self.getContext(),1))": "Xf::I1Shape",
     "::llvm::cast<mlir::VectorType>($_self).cloneWith({},IntegerType::get($_ctxt,1))": "Xf::I1Shape",
+    # (arm_sme's tile slices and outer-product tiles)
+    "VectorType(VectorType::Builder(::llvm::cast<mlir::VectorType>($_self)).dropDim(0))": "Xf::DropFront",
+    "VectorType(VectorType::Builder(::llvm::cast<mlir::VectorType>($_self)).dropDim(0).setElementType(IntegerType::get($_self.getContext(),1)))": "Xf::DropFrontI1",
+    "VectorType::get(::llvm::cast<mlir::VectorType>($_self).getShape().drop_front(),::llvm::cast<mlir::VectorType>($_self).getElementType(),/*scalableDims=*/{true})": "Xf::SliceScalable",
+    "[&]{autovectorType=::llvm::cast<mlir::VectorType>($_self);int64_tsize=vectorType.getDimSize(0);returnVectorType::get({size,size},vectorType.getElementType(),{true,true});}()": "Xf::Square",
 }
 ELEM_OF = re.compile(r"(?:::)?(?:llvm::)?cast<(?:::)?(?:mlir::)?(MemRefType|TensorType|ShapedType|VectorType|ComplexType)>\(\$_self\)\.getElementType\(\)")
 

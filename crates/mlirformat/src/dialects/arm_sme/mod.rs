@@ -147,6 +147,8 @@ mod usmops_4way;
 pub use usmops_4way::*;
 mod zero;
 pub use zero::*;
+mod _verify;
+pub(crate) use _verify::ArmSme as Rules;
 
 /// The `arm_sme` dialect.
 #[mlir::dialect(
