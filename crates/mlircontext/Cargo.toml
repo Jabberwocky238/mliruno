@@ -10,12 +10,13 @@ categories = ["compilers", "no-std"]
 readme = "README.md"
 
 [dependencies]
-mlircontext-macros = { path = "macros", version = "=0.1.0" }
 serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
 # An op's operands, results, successors and regions, a block's arguments, a value's uses: a few inline.
 smallvec = { version = "1.15", default-features = false, features = ["union", "const_generics"] }
 
 [dev-dependencies]
+# The macros that declare a dialect and a set of dialects, for the tests' op sets.
+mliruno-macros = "=0.1.0"
 # The invariant test runs its SSAs on both executors.
 moremath = { version = "=0.2.3", default-features = false, features = ["std"] }
 

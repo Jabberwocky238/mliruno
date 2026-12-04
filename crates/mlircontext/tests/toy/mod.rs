@@ -5,7 +5,8 @@
 // each test file uses a part of it
 #![allow(dead_code)]
 
-use mlircontext::{dialect, Group, Op, DialectSet, OpSpec, Str, Traits, TraitSet};
+use mliruno_macros::{dialect, DialectSet};
+use mlircontext::{Group, Op, OpSpec, Str, Traits, TraitSet};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Const {

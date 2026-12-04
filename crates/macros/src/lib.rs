@@ -1,4 +1,7 @@
-//! Proc macros for mlircontext.
+//! The proc macros of mliruno, all in one crate (user 2026-12-04); each macro in a file of its own,
+//! this file only their entries. The code they write names the crate it is for (`::mlircontext`).
+//!
+//! mlircontext's:
 //!
 //! * `#[dialect("ns", ops = [A, B<'a>, ..])]` on an empty enum: a dialect, the one place it is
 //!   declared; its op enum, one boxed variant per op, with `Dialect`, `DialectSet`, `Contains<T>` for

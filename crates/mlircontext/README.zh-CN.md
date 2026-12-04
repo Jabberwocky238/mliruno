@@ -6,7 +6,7 @@ MLIR 在 Rust 中的核心，对应上游的 `mlir/IR`（MLIR **23.1.5**）：�
 op 集合。`no_std` + `alloc`。
 
 ```sh
-cargo add mlircontext
+cargo add mlircontext mliruno-macros   # 宏：mliruno 全部的宏在这一个 crate 里
 ```
 
 ## 不用动态派发，不用反射
@@ -22,7 +22,8 @@ op 是一个只含属性和 property 的结构体，加上一个 `OpSpec`：名�
 region，它们都在 `SSA` 里。
 
 ```rust
-use mlircontext::{dialect, Group, Op, DialectSet, OpSpec};
+use mlircontext::{Group, Op, OpSpec};
+use mliruno_macros::{dialect, DialectSet};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Const { pub value: i64 }

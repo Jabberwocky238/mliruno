@@ -1,8 +1,8 @@
 [package]
-name = "mlircontext-macros"
+name = "mliruno-macros"
 version = "0.1.0"
 edition = "2024"
-description = "Proc macros for mlircontext: a dialect (#[dialect]) and an op set of dialects (#[derive(OpSet)])"
+description = "The proc macros of mliruno, one crate for all: mlircontext's #[dialect] and #[derive(DialectSet)]"
 license = "MIT"
 repository = "https://github.com/Jabberwocky238/mliruno"
 
