@@ -1589,9 +1589,9 @@ impl BranchOps for CfDialect { fn successor_operands<O: Registry>(&self, ssa: &S
 - 2d：删掉 `MlirOpt`、`Template`、`dyn Op`、`as_interface` 等。
 - **`#[mlir::op]` 是核心，手写代码不绕开它**（用户 2026-12-04）：op 的分组顺序、类型变量、property 只由宏掌握。
   - 宏为每个 op 写出 `<Op>Parts<'a>`（结构体不再持有的 operand / 结果类型 / successor / region / 类型变量字段）和
-    `Op::state(p, parts, attrs, loc) -> OperationState`（按声明顺序排好分组，按 `#[slot(T)]` 给前向引用的操作数补类型），
+    `Op::state(parts, attrs, loc) -> OperationState`（按声明顺序排好分组；建 op 不要 Parser，pass 里同样用它，用户 2026-12-04）、`<Op>Parts::typed(self, p)`（读的一侧：按 `#[slot(T)]` 给前向引用的操作数补类型），
     以及 `Op::take_inherent(&mut self, dict)`（字典里属于本 op property 的经宏生成的 `set_prop` 设上，其余为可丢弃属性）。
-  - 手写的 `Parse` 只写字段名：`let state = For::state(p, ForParts { lower_bound, .. }, attrs, loc);`，不手写
+  - 手写的 `Parse` 只写字段名：`let state = For::state(ForParts { lower_bound, .. }.typed(p), attrs, loc);`，不手写
     `.operand(..).operands(..)` 的顺序，也不走“拼出通用形式零件、再按名字建 op”的旁路。
   - 原来挂在 `Template` 上的手写语法（`by_hand(X::template(), parse_x, print_x)`）改为在 op 的声明里写 `custom`、在 op 文件里
     `impl Parse`（只被一个 op 用的语法放进该 op 文件）。
