@@ -74,8 +74,8 @@ impl<'a> Parse<'a> for ForOp<'a> {
         p.close_region(region, "emitc.yield")?;
         let attrs = p.opt_dict()?;
         let (__lower_bound, __upper_bound, __step, __region, __lower_bound_ty, __attrs, __loc,) = (lower_bound, upper_bound, step, region, ty, attrs, p.opt_loc()?,);
-        let op = ForOp { lower_bound_ty: __lower_bound_ty, ..Default::default() };
-        let state = ForOp::state(ForOpParts { lower_bound: __lower_bound, upper_bound: __upper_bound, step: __step, region: __region, __lifetime: core::marker::PhantomData }.typed(p), __attrs, __loc);
+        let op = ForOp { ..Default::default() };
+        let state = ForOp::state(ForOpParts { lower_bound: __lower_bound, upper_bound: __upper_bound, step: __step, region: __region, lower_bound_ty: __lower_bound_ty }.typed(p), __attrs, __loc);
         Ok((op, state))
     }
 }

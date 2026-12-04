@@ -46,8 +46,8 @@ impl<'a> Parse<'a> for AddressOfOp<'a> {
             Err(e) => return p.err(alloc::format!("{e:?}")),
         };
         let (__reference, __reference_ty, __result, __attrs, __loc,) = (reference, reference_ty, result, attrs, p.opt_loc()?,);
-        let op = AddressOfOp { reference_ty: __reference_ty, ..Default::default() };
-        let state = AddressOfOp::state(AddressOfOpParts { reference: __reference, result: __result }.typed(p), __attrs, __loc);
+        let op = AddressOfOp { ..Default::default() };
+        let state = AddressOfOp::state(AddressOfOpParts { reference: __reference, result: __result, reference_ty: __reference_ty }.typed(p), __attrs, __loc);
         Ok((op, state))
     }
 }

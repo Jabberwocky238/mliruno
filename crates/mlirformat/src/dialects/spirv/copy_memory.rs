@@ -77,8 +77,8 @@ impl<'a> Parse<'a> for CopyMemoryOp<'a> {
         attrs.extend(p.opt_dict()?);
         let (Some(target_ty), Some(source_ty)) = (pointer_to(&pointee, &target_class), pointer_to(&pointee, &source_class)) else { return p.err("no pointer of the storage class") };
         let (__target, __source, __memory_access, __alignment, __source_memory_access, __source_alignment, __target_ty, __source_ty, __attrs, __loc,) = (target, source, memory_access, alignment, source_memory_access, source_alignment, target_ty, source_ty, attrs, p.opt_loc()?,);
-        let op = CopyMemoryOp { memory_access: __memory_access, alignment: __alignment, source_memory_access: __source_memory_access, source_alignment: __source_alignment, target_ty: __target_ty, source_ty: __source_ty, ..Default::default() };
-        let state = CopyMemoryOp::state(CopyMemoryOpParts { target: __target, source: __source, __lifetime: core::marker::PhantomData }.typed(p), __attrs, __loc);
+        let op = CopyMemoryOp { memory_access: __memory_access, alignment: __alignment, source_memory_access: __source_memory_access, source_alignment: __source_alignment, ..Default::default() };
+        let state = CopyMemoryOp::state(CopyMemoryOpParts { target: __target, source: __source, target_ty: __target_ty, source_ty: __source_ty }.typed(p), __attrs, __loc);
         Ok((op, state))
     }
 }

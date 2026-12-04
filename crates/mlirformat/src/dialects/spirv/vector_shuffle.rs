@@ -268,7 +268,9 @@ impl<'a> crate::VerifyOp<'a> for VectorShuffleOp<'a> {
             let typed = __inputs.len() == v.ssa().operands(op).len() && __outputs.len() == v.ssa().results(op).len();
             let (ins, outs) = (&__inputs, &__outputs);
             if typed {
-                let Some(Attribute::Array(cs)) = crate::Op::prop(self, "components").as_ref() else { return Ok(()) };
+                let __components = crate::Op::prop(self, "components");
+
+                let Some(Attribute::Array(cs)) = __components.as_ref() else { return Ok(()) };
                 if let Some(k) = outs.first().and_then(Rules::lanes)
                     && k != cs.len()
                 {

@@ -330,8 +330,8 @@ impl<'a> Parse<'a> for CompositeExtractOp<'a> {
         let composite_ty = p.ty()?;
         let Some(component) = element_at(&composite_ty, &indices) else { return p.err("indices pick no element of the composite type") };
         let (__composite, __indices, __composite_ty, __component, __attrs, __loc,) = (composite, indices, composite_ty, component, Vec::new(), p.opt_loc()?,);
-        let op = CompositeExtractOp { indices: __indices, composite_ty: __composite_ty, ..Default::default() };
-        let state = CompositeExtractOp::state(CompositeExtractOpParts { composite: __composite, component: __component }.typed(p), __attrs, __loc);
+        let op = CompositeExtractOp { indices: __indices, ..Default::default() };
+        let state = CompositeExtractOp::state(CompositeExtractOpParts { composite: __composite, component: __component, composite_ty: __composite_ty }.typed(p), __attrs, __loc);
         Ok((op, state))
     }
 }

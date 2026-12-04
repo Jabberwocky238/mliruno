@@ -151,7 +151,9 @@ impl<'a> crate::VerifyOp<'a> for CallOp<'a> {
     fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
             let __inputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().operands(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
-            let Some(Attribute::SymbolRef(callee)) = crate::Op::prop(self, "callee").as_ref() else {
+            let __callee = crate::Op::prop(self, "callee");
+
+            let Some(Attribute::SymbolRef(callee)) = __callee.as_ref() else {
                 if v.ssa().operands(op).is_empty() {
                     return Err("must have either a `callee` attribute or at least an operand".into());
                 }

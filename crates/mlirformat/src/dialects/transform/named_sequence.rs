@@ -53,7 +53,9 @@ pub struct NamedSequenceOp<'a> {
 impl<'a> crate::VerifyOp<'a> for NamedSequenceOp<'a> {
     fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
-            let Some(Attribute::Type(crate::Type::Function(ft))) = crate::Op::prop(self, "function_type").as_ref() else { return Ok(()) };
+            let __function_type = crate::Op::prop(self, "function_type");
+
+            let Some(Attribute::Type(crate::Type::Function(ft))) = __function_type.as_ref() else { return Ok(()) };
             if let Some((Some(t), _)) = body(v.ssa(), op, 0)
                 && v.ssa().name(t) == "transform.yield"
                 && v.ssa().operands(t).len() != ft.results.len()

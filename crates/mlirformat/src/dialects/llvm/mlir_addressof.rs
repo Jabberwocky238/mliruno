@@ -63,7 +63,9 @@ impl<'a> crate::VerifyOp<'a> for AddressOfOp<'a> {
     fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
             let __outputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().results(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
-            let Some(Attribute::SymbolRef(r)) = crate::Op::prop(self, "global_name").as_ref() else { return Ok(()) };
+            let __global_name = crate::Op::prop(self, "global_name");
+
+            let Some(Attribute::SymbolRef(r)) = __global_name.as_ref() else { return Ok(()) };
             if r.len() != 1 || Some(v.ssa()).is_none() {
                 return Ok(());
             }

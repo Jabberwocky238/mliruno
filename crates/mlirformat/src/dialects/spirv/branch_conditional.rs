@@ -428,8 +428,8 @@ impl<'a> Parse<'a> for BranchConditionalOp<'a> {
         p.expect(",")?;
         let (false_target, false_target_operands, false_target_operands_ty) = successor(p)?;
         let (__condition, __true_target_operands, __false_target_operands, __branch_weights, __true_target, __false_target, __condition_ty, __true_target_operands_ty, __false_target_operands_ty, __attrs, __loc,) = (condition, true_target_operands, false_target_operands, branch_weights, true_target, false_target, crate::Type::I1, true_target_operands_ty, false_target_operands_ty, Vec::new(), p.opt_loc()?,);
-        let op = BranchConditionalOp { branch_weights: __branch_weights, true_target_operands_ty: __true_target_operands_ty, false_target_operands_ty: __false_target_operands_ty, ..Default::default() };
-        let state = BranchConditionalOp::state(BranchConditionalOpParts { condition: __condition, true_target_operands: __true_target_operands, false_target_operands: __false_target_operands, true_target: __true_target, false_target: __false_target, condition_ty: __condition_ty }.typed(p), __attrs, __loc);
+        let op = BranchConditionalOp { branch_weights: __branch_weights, ..Default::default() };
+        let state = BranchConditionalOp::state(BranchConditionalOpParts { condition: __condition, true_target_operands: __true_target_operands, false_target_operands: __false_target_operands, true_target: __true_target, false_target: __false_target, condition_ty: __condition_ty, true_target_operands_ty: __true_target_operands_ty, false_target_operands_ty: __false_target_operands_ty }.typed(p), __attrs, __loc);
         Ok((op, state))
     }
 }

@@ -398,7 +398,9 @@ impl<'a> crate::VerifyOp<'a> for FunctionCallOp<'a> {
             let typed = __inputs.len() == v.ssa().operands(op).len() && __outputs.len() == v.ssa().results(op).len();
             let (ins, outs) = (&__inputs, &__outputs);
             if typed {
-                let Some(Attribute::SymbolRef(callee)) = crate::Op::prop(self, "callee").as_ref() else { return Ok(()) };
+                let __callee = crate::Op::prop(self, "callee");
+
+                let Some(Attribute::SymbolRef(callee)) = __callee.as_ref() else { return Ok(()) };
                 let name = callee.last().map_or("", |n| n.trim_matches('"'));
                 let Some(f) = v.nearest_symbol(name).filter(|f| v.ssa().name(*f) == "spirv.func") else {
                     return Err(alloc::format!("callee function '{name}' not found in nearest symbol table"));

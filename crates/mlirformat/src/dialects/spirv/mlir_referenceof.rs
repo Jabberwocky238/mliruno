@@ -221,7 +221,9 @@ impl<'a> crate::VerifyOp<'a> for ReferenceOfOp<'a> {
             let typed = __inputs.len() == v.ssa().operands(op).len() && __outputs.len() == v.ssa().results(op).len();
             let (ins, outs) = (&__inputs, &__outputs);
             if typed {
-                let Some(Attribute::SymbolRef(r)) = crate::Op::prop(self, "spec_const").as_ref() else { return Ok(()) };
+                let __spec_const = crate::Op::prop(self, "spec_const");
+
+                let Some(Attribute::SymbolRef(r)) = __spec_const.as_ref() else { return Ok(()) };
                 let name = r.last().map_or("", |n| n.trim_matches('"'));
                 let found = v.nearest_symbol(name);
                 let ty = match found {

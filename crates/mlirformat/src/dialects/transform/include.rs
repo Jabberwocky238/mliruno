@@ -55,7 +55,9 @@ pub struct IncludeOp<'a> {
 impl<'a> crate::VerifyOp<'a> for IncludeOp<'a> {
     fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
-            let Some(Attribute::SymbolRef(t)) = crate::Op::prop(self, "target").as_ref() else { return Ok(()) };
+            let __target = crate::Op::prop(self, "target");
+
+            let Some(Attribute::SymbolRef(t)) = __target.as_ref() else { return Ok(()) };
             if t.len() != 1 || Some(v.ssa()).is_none() {
                 return Ok(());
             }

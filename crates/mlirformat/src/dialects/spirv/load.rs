@@ -227,8 +227,8 @@ impl<'a> Parse<'a> for LoadOp<'a> {
         let value = p.ty()?;
         let ptr_ty = crate::dialects::spirv::SpirvType::ptr(value.clone(), &class);
         let (__ptr, __memory_access, __alignment, __ptr_ty, __value, __attrs, __loc,) = (ptr, memory_access, alignment, ptr_ty, value, attrs, p.opt_loc()?,);
-        let op = LoadOp { memory_access: __memory_access, alignment: __alignment, ptr_ty: __ptr_ty, ..Default::default() };
-        let state = LoadOp::state(LoadOpParts { ptr: __ptr, value: __value }.typed(p), __attrs, __loc);
+        let op = LoadOp { memory_access: __memory_access, alignment: __alignment, ..Default::default() };
+        let state = LoadOp::state(LoadOpParts { ptr: __ptr, value: __value, ptr_ty: __ptr_ty }.typed(p), __attrs, __loc);
         Ok((op, state))
     }
 }
