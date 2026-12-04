@@ -1252,6 +1252,30 @@ GLSL 输出改为 `src/targets/glsl/`：spirv 方言 → GLSL 源码。
 
 （迁移的 intrinsic 清单、删除的功能、基线数字、排除清单条数、验收结果，在本阶段过程中填写。）
 
+**合并删除（jw238-47，2026-12-04）**
+
+- 搬代码（脚本，`--check <提交>` 逐字节核对）：
+  - `scripts/restructure/p3_merge_bytecode.py`（`603cd4b3`）：mlirbytecode 的 llvm 方言 → `.ll`（`llvmir/export.rs`）进
+    mlirtarget 的 `src/targets/llvmir/`；SPIR-V 写出（`spirv/{mod,write,tables.gen}.rs`）进 `src/targets/spirv/`；`Pool` / `Write`
+    进 `src/format.rs`；`spirv_tables.py` 进 `crates/mlirtarget/scripts/`；SPIR-V 写出测试与 250 个 `mlir-translate --serialize-spirv`
+    参照 `.spv` 进 `tests/spirv_serialize/`。其余整个删除。
+  - `scripts/restructure/p3_mlirtarget_split.py`（`ebd95188`）：命令行 `src/main.rs` 进根包；要跑 pass 的测试（`passes.rs`、
+    `vulkan.rs`、`spirv_glsl.rs`、`common/`、`support/`）进根 `tests/`；删 `build.rs`（`PLUGIN_ABI`）、`sampleplugin/`、
+    `tests/plugin.rs`、`scripts/plugin.sh`、`src/object/`（与 mlirllvm 的 `src/object/` 重复）、`src/registry.gen.rs`。
+- 手工修改（`923fae72`）：mlirtarget 只依赖 mlirformat、moremath 和基础库；`Binaries` 改为只写的 `Writers`（`builtin()`：
+  `llvm-ir`、`spirv`、`glsl`、三个 GPU 的写出）；`SpirvGlsl` 从 mlirpass 的 `Emit` 改为 `Write`；`Plugin` / `Registry` 只加写出格式，
+  静态组合；没有 `Host`、`Backend` / `Backends`。根包 `src/main.rs`：`mliruno opt`（mlir-opt）与 `mliruno translate`
+  （`--mlir-to-llvmir`、`--serialize-spirv`，另加 `--spirv-to-glsl`），在 `cli` feature 后面。
+- **删除的功能**（以后需要时另行加入）：MLIR bytecode（`.mlirbc`）读和写；LLVM bitcode（`.bc`）读和写；`.ll` → llvm 方言
+  （`import.rs`、`to_mlir`，mlirllvm 自己读 `.ll`）；读 SPIR-V 二进制（`SpirvReader`）及读回比较的测试（`*.rt.spv`、`*.read.mlir`、
+  `fixtures/unstructured`）；`Binaries` 的读取一侧；根 `tests/bytecode/` 与 `scripts/mlirbc_fixtures.py`；`examples/ll2mlir.rs`；
+  命令行的 `.ll` / `.bc` / `.mlirbc` 输入、`--emit=obj|llvm|bc|mlirbc`、`--target`、`-O0..-O3`、`--load-plugin` /
+  `--load-pass-plugin` / `--load-dialect-plugin`；运行时加载插件（`plugin::load`、`plugin!`、`HostAlloc`、`PLUGIN_ABI`）。
+- 未完成（不在本次范围）：mlirtarget 的 `src/dialects/`（agx、apple9、rdna2、image、isa 仍是 `#[mlir::op]` 方言）改为 target；
+  导出入口改为读 `SSA`（mlirtarget 仍写在 mlirformat 0.13.1 的 `Ir` / `Operation` 上）；根 `opt` 等 mlirpass 的 pass 运行入口
+  （`Invocation`）移植好后才能构建；`scripts/accept/m2.sh` 的 `.ll` 路径改用 mlirllvm 的二进制（3A）；mlirpass `legacy/` 中
+  SPIR-V pass 用到的 `EnumSpec` / `OpSpec` 与 `SpirvBinary`（第二、四阶段移植时处理）。
+
 ---
 
 ## 第四阶段：mlircontext 是 IR 核心（`SSA` 与 op 集合）
