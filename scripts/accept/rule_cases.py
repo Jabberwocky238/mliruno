@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """SPEC phase 1, P1-11: a dialect's own cases break its trait rules too (as `reject_verify` cases
 of its `mod.rs`): a block whose terminator (an `IsTerminator` op of the dialect) is taken out,
-and an op of `HasParent` moved out of its parent (to just before it). Each is a change of the
+an op of `HasParent` moved out of its parent (to just before it), and an op of
+`IsIsolatedFromAbove` whose region uses a value defined just before it. Each is a change of the
 generic form of a case the dialect has (its `mod.rs`'s or an op file's), kept only if mlir-opt
 23.1.5 reads it and does not verify it; the error is mlir-opt's.
 
@@ -35,6 +36,8 @@ def rules(d):
             tr = tm[1] if tm else ""
             if re.search(r"\bIsTerminator\b", tr):
                 terms.add(m[1])
+            if re.search(r"\bIsIsolatedFromAbove\b", tr):
+                parents.setdefault("", []).append(m[1])
             hp = re.search(r"\bHasParent = (\[[^\]]*\]|[\w:]+)", tr)
             if hp:
                 parents[m[1]] = [p.strip() for p in hp[1].strip("[]").split(",") if p.strip()]
@@ -65,6 +68,23 @@ def single_line(line, name):
     return f'"{name}"(' in line and "({" not in line and re.search(r"\) : \(.*\) -> ", line) is not None
 
 
+OUTER = '%outer_v = "arith.constant"() <{value = 0 : i32}> : () -> i32'
+USE = '%outer_u = "arith.addi"(%outer_v, %outer_v) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32'
+
+
+def isolated_broken(lines, i):
+    """The op opening a region at `lines[i]` (isolated from above) given a use, first in its
+    region, of a value defined just before it"""
+    ind = lines[i][:len(lines[i]) - len(lines[i].lstrip())]
+    at = i + 1
+    if at < len(lines) and lines[at].lstrip().startswith("^bb"):
+        at += 1
+    if at >= len(lines):
+        return None
+    inner = lines[at][:len(lines[at]) - len(lines[at].lstrip())] or ind + "  "
+    return "\n".join(lines[:i] + [ind + OUTER, lines[i]] + lines[i + 1:at] + [inner + USE] + lines[at:])
+
+
 def rejected(text):
     rc, _, error = run([], text)
     if rc == 0:
@@ -74,10 +94,12 @@ def rejected(text):
 
 
 def work(item):
-    d, per = item
+    d, per, kinds = item
     terms, parents = rules(d)
     names = struct_names(d)
-    out, done = [], set()
+    out = []
+    # the kinds not asked for count as done
+    done = {(k, f"-{n}") for k in ("term", "parent", "isolated") if k not in kinds for n in range(per)}
     for g in sources(d):
         lines = g.split("\n")
         for i, line in enumerate(lines):
@@ -90,7 +112,19 @@ def work(item):
                 if err:
                     out.append(("reject_verify", text, err))
                     done.add(key)
+            for o in parents.get("", []):
+                key = ("isolated", o)
+                if key in done or f'"{o}"(' not in line or not line.rstrip().endswith("({") or sum(k[0] == "isolated" for k in done) >= per:
+                    continue
+                text = isolated_broken(lines, i)
+                if text:
+                    err = rejected(text)
+                    if err and "outside" in err:
+                        out.append(("reject_verify", text, err))
+                        done.add(key)
             for o, ps in parents.items():
+                if not o:
+                    continue
                 key = ("parent", o)
                 if key in done or not single_line(line, o) or sum(k[0] == "parent" for k in done) >= per:
                     continue
@@ -106,7 +140,7 @@ def work(item):
                             out.append(("reject_verify", "\n".join(moved), err))
                             done.add(key)
                         break
-            if len([k for k in done if k[0] == "term"]) >= per and len([k for k in done if k[0] == "parent"]) >= per:
+            if all(sum(k[0] == r for k in done) >= per for r in ("term", "parent", "isolated")):
                 return d, out
     return d, out
 
@@ -116,11 +150,12 @@ def main():
     ap.add_argument("--dialect", action="append")
     ap.add_argument("--jobs", type=int, default=os.cpu_count())
     ap.add_argument("--per", type=int, default=4, help="cases of each rule a dialect gets at most")
+    ap.add_argument("--rules", default="term,parent,isolated", help="which rules: term, parent, isolated")
     opts = ap.parse_args()
     ds = sorted(p.name for p in DIALECTS.iterdir() if (p / "mod.rs").is_file())
     ds = [d for d in ds if (not opts.dialect or d in opts.dialect) and str((DIALECTS / d / "mod.rs").relative_to(Path(__file__).parents[2])) not in BUSY]
     with ThreadPoolExecutor(opts.jobs) as pool:
-        results = list(pool.map(work, [(d, opts.per) for d in ds]))
+        results = list(pool.map(work, [(d, opts.per, set(opts.rules.split(","))) for d in ds]))
     total = 0
     for d, cases in results:
         if cases:

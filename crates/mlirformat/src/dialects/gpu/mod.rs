@@ -3415,5 +3415,77 @@ func.func @f(%dep: !gpu.async.token, %rows: index, %cols: index, %nnz: index, %i
 "#,
             error: r#"block with no terminator, has %1 = "arith.xori"(%arg0, %arg1) : (i32, i32) -> i32"#,
         }
+        reject_verify gpu_rule_cover_5 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "main"}> ({
+    %3 = "arith.constant"() <{value = 1 : index}> : () -> index
+    %4 = "arith.constant"() <{value = 100 : i32}> : () -> i32
+    %5 = "arith.constant"() <{value = 3.144000e+02 : f32}> : () -> f32
+    "gpu.launch_func"(%3, %3, %3, %3, %3, %3, %4, %5) <{kernel = @kernels1::@printf_args, operandSegmentSizes = array<i32: 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 2, 0>}> : (index, index, index, index, index, index, i32, f32) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  %outer_v = "arith.constant"() <{value = 0 : i32}> : () -> i32
+  "gpu.module"() <{sym_name = "kernels1"}> ({
+    %outer_u = "arith.addi"(%outer_v, %outer_v) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+    "gpu.func"() <{function_type = (i32, f32) -> (), kernel}> ({
+    ^bb0(%arg0: i32, %arg1: f32):
+      %0 = "gpu.block_id"() <{dimension = #gpu<dim x>}> : () -> index
+      %1 = "gpu.block_id"() <{dimension = #gpu<dim y>}> : () -> index
+      %2 = "gpu.thread_id"() <{dimension = #gpu<dim x>}> : () -> index
+      "gpu.printf"(%arg0, %arg1, %2) <{format = "\0AHello, world : %d %f \0A Thread id: %d\0A"}> : (i32, f32, index) -> ()
+      "gpu.return"() : () -> ()
+    }) {spirv.entry_point_abi = #spirv.entry_point_abi<>, sym_name = "printf_args"} : () -> ()
+  }) : () -> ()
+}) {gpu.container_module, spirv.target_env = #spirv.target_env<#spirv.vce<v1.0, [Addresses, Int8, Kernel], []>, #spirv.resource_limits<>>} : () -> ()
+
+"#,
+            error: r#"'arith.addi' op using value defined outside the region"#,
+        }
+        reject_verify gpu_rule_cover_6 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "main"}> ({
+    %3 = "arith.constant"() <{value = 1 : index}> : () -> index
+    %4 = "arith.constant"() <{value = 100 : i32}> : () -> i32
+    %5 = "arith.constant"() <{value = 3.144000e+02 : f32}> : () -> f32
+    "gpu.launch_func"(%3, %3, %3, %3, %3, %3, %4, %5) <{kernel = @kernels1::@printf_args, operandSegmentSizes = array<i32: 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 2, 0>}> : (index, index, index, index, index, index, i32, f32) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "gpu.module"() <{sym_name = "kernels1"}> ({
+    %outer_v = "arith.constant"() <{value = 0 : i32}> : () -> i32
+    "gpu.func"() <{function_type = (i32, f32) -> (), kernel}> ({
+    ^bb0(%arg0: i32, %arg1: f32):
+      %outer_u = "arith.addi"(%outer_v, %outer_v) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      %0 = "gpu.block_id"() <{dimension = #gpu<dim x>}> : () -> index
+      %1 = "gpu.block_id"() <{dimension = #gpu<dim y>}> : () -> index
+      %2 = "gpu.thread_id"() <{dimension = #gpu<dim x>}> : () -> index
+      "gpu.printf"(%arg0, %arg1, %2) <{format = "\0AHello, world : %d %f \0A Thread id: %d\0A"}> : (i32, f32, index) -> ()
+      "gpu.return"() : () -> ()
+    }) {spirv.entry_point_abi = #spirv.entry_point_abi<>, sym_name = "printf_args"} : () -> ()
+  }) : () -> ()
+}) {gpu.container_module, spirv.target_env = #spirv.target_env<#spirv.vce<v1.0, [Addresses, Int8, Kernel], []>, #spirv.resource_limits<>>} : () -> ()
+
+"#,
+            error: r#"'arith.addi' op using value defined outside the region"#,
+        }
+        reject_verify gpu_rule_cover_7 {
+            input: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "test_module"}> ({
+    "gpu.func"() <{function_type = () -> ()}> ({
+      %0 = "arith.constant"() <{value = 1 : i32}> : () -> i32
+      %outer_v = "arith.constant"() <{value = 0 : i32}> : () -> i32
+      %1 = "gpu.all_reduce"(%0) <{uniform}> ({
+      ^bb0(%arg0: i32, %arg1: i32):
+        %outer_u = "arith.addi"(%outer_v, %outer_v) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+        %2 = "arith.xori"(%arg0, %arg1) : (i32, i32) -> i32
+        "gpu.yield"(%2) : (i32) -> ()
+      }) : (i32) -> i32
+      "gpu.return"() : () -> ()
+    }) {sym_name = "gpu_all_reduce_region"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'arith.addi' op using value defined outside the region"#,
+        }
     }
 }

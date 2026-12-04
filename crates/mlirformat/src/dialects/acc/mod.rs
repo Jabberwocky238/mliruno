@@ -3703,5 +3703,129 @@ acc.set default_async(%i32Value : i32)
 "#,
             error: r#"'acc.yield' op expects parent op to be one of 'acc.firstprivate.recipe, acc.loop, acc.parallel, acc.private.recipe, acc.reduction.recipe, acc.reduction_init, acc.reduction_combine_region, acc.serial, acc.atomic.update, acc.compute_region'"#,
         }
+        reject_verify acc_rule_cover_3 {
+            input: r#""builtin.module"() ({
+  "llvm.mlir.global"() <{addr_space = 0 : i32, global_type = i32, linkage = #llvm.linkage<external>, sym_name = "globalvar", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    %5 = "llvm.mlir.constant"() <{value = 0 : i32}> : () -> i32
+    "llvm.return"(%5) : (i32) -> ()
+  }) {acc.declare = #acc.declare<dataClause = acc_create>} : () -> ()
+  %outer_v = "arith.constant"() <{value = 0 : i32}> : () -> i32
+  "acc.global_ctor"() <{sym_name = "acc_constructor"}> ({
+    %outer_u = "arith.addi"(%outer_v, %outer_v) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+    %2 = "llvm.mlir.addressof"() <{global_name = @globalvar}> {acc.declare = #acc.declare<dataClause = acc_create>} : () -> !llvm.ptr
+    %3 = "acc.create"(%2) <{dataClause = #acc<data_clause acc_create>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = i32}> : (!llvm.ptr) -> !llvm.ptr
+    %4 = "acc.declare_enter"(%3) : (!llvm.ptr) -> !acc.declare_token
+    "acc.terminator"() : () -> ()
+  }) : () -> ()
+  "acc.global_dtor"() <{sym_name = "acc_destructor"}> ({
+    %0 = "llvm.mlir.addressof"() <{global_name = @globalvar}> {acc.declare = #acc.declare<dataClause = acc_create>} : () -> !llvm.ptr
+    %1 = "acc.getdeviceptr"(%0) <{dataClause = #acc<data_clause acc_create>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = i32}> : (!llvm.ptr) -> !llvm.ptr
+    "acc.declare_exit"(%1) <{operandSegmentSizes = array<i32: 0, 1>}> : (!llvm.ptr) -> ()
+    "acc.delete"(%1) <{dataClause = #acc<data_clause acc_delete>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0>, structured = true}> : (!llvm.ptr) -> ()
+    "acc.terminator"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'arith.addi' op using value defined outside the region"#,
+        }
+        reject_verify acc_rule_cover_4 {
+            input: r#""builtin.module"() ({
+  "llvm.mlir.global"() <{addr_space = 0 : i32, global_type = i32, linkage = #llvm.linkage<external>, sym_name = "globalvar", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    %5 = "llvm.mlir.constant"() <{value = 0 : i32}> : () -> i32
+    "llvm.return"(%5) : (i32) -> ()
+  }) {acc.declare = #acc.declare<dataClause = acc_create>} : () -> ()
+  "acc.global_ctor"() <{sym_name = "acc_constructor"}> ({
+    %2 = "llvm.mlir.addressof"() <{global_name = @globalvar}> {acc.declare = #acc.declare<dataClause = acc_create>} : () -> !llvm.ptr
+    %3 = "acc.create"(%2) <{dataClause = #acc<data_clause acc_create>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = i32}> : (!llvm.ptr) -> !llvm.ptr
+    %4 = "acc.declare_enter"(%3) : (!llvm.ptr) -> !acc.declare_token
+    "acc.terminator"() : () -> ()
+  }) : () -> ()
+  %outer_v = "arith.constant"() <{value = 0 : i32}> : () -> i32
+  "acc.global_dtor"() <{sym_name = "acc_destructor"}> ({
+    %outer_u = "arith.addi"(%outer_v, %outer_v) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+    %0 = "llvm.mlir.addressof"() <{global_name = @globalvar}> {acc.declare = #acc.declare<dataClause = acc_create>} : () -> !llvm.ptr
+    %1 = "acc.getdeviceptr"(%0) <{dataClause = #acc<data_clause acc_create>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = i32}> : (!llvm.ptr) -> !llvm.ptr
+    "acc.declare_exit"(%1) <{operandSegmentSizes = array<i32: 0, 1>}> : (!llvm.ptr) -> ()
+    "acc.delete"(%1) <{dataClause = #acc<data_clause acc_delete>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0>, structured = true}> : (!llvm.ptr) -> ()
+    "acc.terminator"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'arith.addi' op using value defined outside the region"#,
+        }
+        reject_verify acc_rule_cover_5 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<64xf32>) -> (), sym_name = "privatize_inside_compute_region"}> ({
+  ^bb0(%arg0: memref<64xf32>):
+    %0 = "acc.copyin"(%arg0) <{dataClause = #acc<data_clause acc_copyin>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = f32}> : (memref<64xf32>) -> memref<64xf32>
+    "acc.kernel_environment"(%0) <{operandSegmentSizes = array<i32: 1, 0, 0, 0>}> ({
+      %1 = "arith.constant"() <{value = 64 : index}> : () -> index
+      %2 = "acc.par_width"(%1) <{par_dim = #acc.par_dim<thread_x>}> : (index) -> index
+      %outer_v = "arith.constant"() <{value = 0 : i32}> : () -> i32
+      "acc.compute_region"(%2, %0) <{operandSegmentSizes = array<i32: 1, 1, 0>, origin = "acc.parallel"}> ({
+      ^bb0(%arg1: index, %arg2: memref<64xf32>):
+        %outer_u = "arith.addi"(%outer_v, %outer_v) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+        %3 = "acc.privatize"() <{par_dims = #acc<par_dims[thread_x]>}> : () -> !acc.private_type<memref<f32>>
+        %4 = "arith.constant"() <{value = 0 : index}> : () -> index
+        %5 = "arith.constant"() <{value = 1 : index}> : () -> index
+        %6 = "arith.constant"() <{value = 64 : index}> : () -> index
+        "scf.parallel"(%4, %6, %5) <{operandSegmentSizes = array<i32: 1, 1, 1, 0>}> ({
+        ^bb0(%arg3: index):
+          %7 = "acc.private_local"(%3) : (!acc.private_type<memref<f32>>) -> memref<f32>
+          %8 = "memref.load"(%arg2, %arg3) : (memref<64xf32>, index) -> f32
+          "memref.store"(%8, %7) : (f32, memref<f32>) -> ()
+          "scf.reduce"() : () -> ()
+        }) {acc.par_dims = #acc<par_dims[thread_x]>} : (index, index, index) -> ()
+        "acc.yield"() : () -> ()
+      }) : (index, memref<64xf32>) -> ()
+    }) : (memref<64xf32>) -> ()
+    "acc.delete"(%0) <{dataClause = #acc<data_clause acc_delete>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0>, structured = true}> : (memref<64xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'arith.addi' op using value defined outside the region"#,
+        }
+        reject_verify acc_rule_cover_6 {
+            input: r#""builtin.module"() ({
+  %outer_v = "arith.constant"() <{value = 0 : i32}> : () -> i32
+  "acc.private.recipe"() <{sym_name = "privatization_memref_i32", type = memref<i32>}> ({
+  ^bb0(%arg3: memref<i32>):
+    %outer_u = "arith.addi"(%outer_v, %outer_v) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+    %8 = "memref.alloca"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<i32>
+    "acc.yield"(%8) : (memref<i32>) -> ()
+  }, {
+  }) : () -> ()
+  "func.func"() <{function_type = (memref<i32>, memref<32xi32>) -> (), sym_name = "kpriv_"}> ({
+  ^bb0(%arg0: memref<i32>, %arg1: memref<32xi32>):
+    %0 = "arith.constant"() <{value = 1 : index}> : () -> index
+    %1 = "arith.constant"() <{value = 32 : index}> : () -> index
+    %2 = "memref.alloca"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<i32>
+    %3 = "memref.load"(%arg0) : (memref<i32>) -> i32
+    "memref.store"(%3, %2) : (i32, memref<i32>) -> ()
+    %4 = "acc.copyin"(%arg1) <{dataClause = #acc<data_clause acc_copy>, implicit = true, modifiers = #acc<data_clause_modifier none>, name = "a", operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = i32}> : (memref<32xi32>) -> memref<32xi32>
+    %5 = "acc.private"(%2) <{dataClause = #acc<data_clause acc_private>, implicit = true, modifiers = #acc<data_clause_modifier none>, name = "s", operandSegmentSizes = array<i32: 1, 0, 0, 0>, recipe = @privatization_memref_i32, structured = true, varType = i32}> : (memref<i32>) -> memref<i32>
+    "acc.kernels"(%5, %4) <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1>}> ({
+      "acc.loop"(%0, %1, %0) <{inclusiveUpperbound = array<i1: true>, independent = [#acc.device_type<none>], operandSegmentSizes = array<i32: 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+      ^bb0(%arg2: index):
+        %6 = "arith.index_cast"(%arg2) : (index) -> i32
+        "memref.store"(%6, %2) : (i32, memref<i32>) -> ()
+        %7 = "memref.load"(%5) : (memref<i32>) -> i32
+        "memref.store"(%7, %4, %arg2) : (i32, memref<32xi32>, index) -> ()
+        "acc.yield"() : () -> ()
+      }) : (index, index, index) -> ()
+      "acc.terminator"() : () -> ()
+    }) : (memref<i32>, memref<32xi32>) -> ()
+    "acc.copyout"(%4, %arg1) <{dataClause = #acc<data_clause acc_copy>, implicit = true, modifiers = #acc<data_clause_modifier none>, name = "a", operandSegmentSizes = array<i32: 1, 1, 0, 0>, structured = true, varType = i32}> : (memref<32xi32>, memref<32xi32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'arith.addi' op using value defined outside the region"#,
+        }
     }
 }

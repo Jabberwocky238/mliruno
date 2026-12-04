@@ -12870,5 +12870,81 @@ func.func @inbounds_ptr_access_chain1(%arg0: !spirv.ptr<f32, CrossWorkgroup>, %a
 "#,
             error: r#"'spirv.mlir.yield' op expects parent op 'spirv.SpecConstantOperation'"#,
         }
+        reject_verify spirv_rule_cover_6 {
+            input: r#""builtin.module"() ({
+  %outer_v = "arith.constant"() <{value = 0 : i32}> : () -> i32
+  "spirv.module"() <{addressing_model = #spirv.addressing_model<Logical>, memory_model = #spirv.memory_model<GLSL450>}> ({
+    %outer_u = "arith.addi"(%outer_v, %outer_v) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+    "spirv.GlobalVariable"() <{binding = 0 : i32, descriptor_set = 0 : i32, sym_name = "arg_0", type = !spirv.ptr<!spirv.struct<(i32 [0])>, StorageBuffer>}> : () -> ()
+    "spirv.GlobalVariable"() <{binding = 1 : i32, descriptor_set = 0 : i32, sym_name = "arg_1", type = !spirv.ptr<!spirv.struct<(i32 [0])>, StorageBuffer>}> : () -> ()
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = () -> (), sym_name = "inline_into_selection_region"}> ({
+      %1 = "spirv.Constant"() <{value = 0 : i32}> : () -> i32
+      %2 = "spirv.mlir.addressof"() <{variable = @arg_0}> : () -> !spirv.ptr<!spirv.struct<(i32 [0])>, StorageBuffer>
+      %3 = "spirv.mlir.addressof"() <{variable = @arg_1}> : () -> !spirv.ptr<!spirv.struct<(i32 [0])>, StorageBuffer>
+      %4 = "spirv.AccessChain"(%2, %1) : (!spirv.ptr<!spirv.struct<(i32 [0])>, StorageBuffer>, i32) -> !spirv.ptr<i32, StorageBuffer>
+      %5 = "spirv.Load"(%4) : (!spirv.ptr<i32, StorageBuffer>) -> i32
+      %6 = "spirv.SGreaterThan"(%5, %1) : (i32, i32) -> i1
+      "spirv.mlir.selection"() <{selection_control = #spirv.selection_control<None>}> ({
+        "spirv.BranchConditional"(%6)[^bb1, ^bb2] <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (i1) -> ()
+      ^bb1:  // pred: ^bb0
+        %7 = "spirv.AccessChain"(%3, %1) : (!spirv.ptr<!spirv.struct<(i32 [0])>, StorageBuffer>, i32) -> !spirv.ptr<i32, StorageBuffer>
+        "spirv.FunctionCall"(%5, %7) <{callee = @atomic_add}> : (i32, !spirv.ptr<i32, StorageBuffer>) -> ()
+        "spirv.Branch"()[^bb2] : () -> ()
+      ^bb2:  // 2 preds: ^bb0, ^bb1
+        "spirv.mlir.merge"() : () -> ()
+      }) : () -> ()
+      "spirv.Return"() : () -> ()
+    }) : () -> ()
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (i32, !spirv.ptr<i32, StorageBuffer>) -> (), sym_name = "atomic_add"}> ({
+    ^bb0(%arg0: i32, %arg1: !spirv.ptr<i32, StorageBuffer>):
+      %0 = "spirv.AtomicIAdd"(%arg1, %arg0) <{memory_scope = #spirv.scope<Device>, semantics = #spirv.memory_semantics<AcquireRelease>}> : (!spirv.ptr<i32, StorageBuffer>, i32) -> i32
+      "spirv.Return"() : () -> ()
+    }) : () -> ()
+    "spirv.EntryPoint"() <{execution_model = #spirv.execution_model<GLCompute>, fn = @inline_into_selection_region, interface = []}> : () -> ()
+    "spirv.ExecutionMode"() <{execution_mode = #spirv.execution_mode<LocalSize>, fn = @inline_into_selection_region, values = [32 : i32, 1 : i32, 1 : i32]}> : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'arith.addi' op using value defined outside the region"#,
+        }
+        reject_verify spirv_rule_cover_7 {
+            input: r#""builtin.module"() ({
+  "spirv.module"() <{addressing_model = #spirv.addressing_model<Logical>, memory_model = #spirv.memory_model<GLSL450>}> ({
+    "spirv.GlobalVariable"() <{binding = 0 : i32, descriptor_set = 0 : i32, sym_name = "arg_0", type = !spirv.ptr<!spirv.struct<(i32 [0])>, StorageBuffer>}> : () -> ()
+    "spirv.GlobalVariable"() <{binding = 1 : i32, descriptor_set = 0 : i32, sym_name = "arg_1", type = !spirv.ptr<!spirv.struct<(i32 [0])>, StorageBuffer>}> : () -> ()
+    %outer_v = "arith.constant"() <{value = 0 : i32}> : () -> i32
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = () -> (), sym_name = "inline_into_selection_region"}> ({
+      %outer_u = "arith.addi"(%outer_v, %outer_v) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      %1 = "spirv.Constant"() <{value = 0 : i32}> : () -> i32
+      %2 = "spirv.mlir.addressof"() <{variable = @arg_0}> : () -> !spirv.ptr<!spirv.struct<(i32 [0])>, StorageBuffer>
+      %3 = "spirv.mlir.addressof"() <{variable = @arg_1}> : () -> !spirv.ptr<!spirv.struct<(i32 [0])>, StorageBuffer>
+      %4 = "spirv.AccessChain"(%2, %1) : (!spirv.ptr<!spirv.struct<(i32 [0])>, StorageBuffer>, i32) -> !spirv.ptr<i32, StorageBuffer>
+      %5 = "spirv.Load"(%4) : (!spirv.ptr<i32, StorageBuffer>) -> i32
+      %6 = "spirv.SGreaterThan"(%5, %1) : (i32, i32) -> i1
+      "spirv.mlir.selection"() <{selection_control = #spirv.selection_control<None>}> ({
+        "spirv.BranchConditional"(%6)[^bb1, ^bb2] <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (i1) -> ()
+      ^bb1:  // pred: ^bb0
+        %7 = "spirv.AccessChain"(%3, %1) : (!spirv.ptr<!spirv.struct<(i32 [0])>, StorageBuffer>, i32) -> !spirv.ptr<i32, StorageBuffer>
+        "spirv.FunctionCall"(%5, %7) <{callee = @atomic_add}> : (i32, !spirv.ptr<i32, StorageBuffer>) -> ()
+        "spirv.Branch"()[^bb2] : () -> ()
+      ^bb2:  // 2 preds: ^bb0, ^bb1
+        "spirv.mlir.merge"() : () -> ()
+      }) : () -> ()
+      "spirv.Return"() : () -> ()
+    }) : () -> ()
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (i32, !spirv.ptr<i32, StorageBuffer>) -> (), sym_name = "atomic_add"}> ({
+    ^bb0(%arg0: i32, %arg1: !spirv.ptr<i32, StorageBuffer>):
+      %0 = "spirv.AtomicIAdd"(%arg1, %arg0) <{memory_scope = #spirv.scope<Device>, semantics = #spirv.memory_semantics<AcquireRelease>}> : (!spirv.ptr<i32, StorageBuffer>, i32) -> i32
+      "spirv.Return"() : () -> ()
+    }) : () -> ()
+    "spirv.EntryPoint"() <{execution_model = #spirv.execution_model<GLCompute>, fn = @inline_into_selection_region, interface = []}> : () -> ()
+    "spirv.ExecutionMode"() <{execution_mode = #spirv.execution_mode<LocalSize>, fn = @inline_into_selection_region, values = [32 : i32, 1 : i32, 1 : i32]}> : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'arith.addi' op using value defined outside the region"#,
+        }
     }
 }

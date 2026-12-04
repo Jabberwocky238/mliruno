@@ -254,5 +254,24 @@ module {
 "#,
             error: r#"empty block: expect at least a terminator"#,
         }
+        reject_verify func_rule_cover_1 {
+            input: r#""builtin.module"() <{sym_name = "func_with_non_call_users"}> ({
+  %outer_v = "arith.constant"() <{value = 0 : i32}> : () -> i32
+  "func.func"() <{function_type = (i32, i32) -> (), sym_name = "callee", sym_visibility = "private"}> ({
+  ^bb0(%arg0: i32, %arg1: i32):
+    %outer_u = "arith.addi"(%outer_v, %outer_v) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = () -> (), sym_name = "main_func"}> ({
+    %0 = "llvm.mlir.constant"() <{value = 1 : i32}> : () -> i32
+    "func.call"(%0, %0) <{callee = @callee}> : (i32, i32) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "spirv.EntryPoint"() <{execution_model = #spirv.execution_model<GLCompute>, fn = @callee, interface = []}> : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'arith.addi' op using value defined outside the region"#,
+        }
     }
 }

@@ -48,5 +48,16 @@ func.func private @foo()
 
 "#,
         }
+        reject_verify builtin_rule_cover_0 {
+            input: r#"%outer_v = "arith.constant"() <{value = 0 : i32}> : () -> i32
+"builtin.module"() ({
+  %outer_u = "arith.addi"(%outer_v, %outer_v) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+  "func.func"() <{function_type = () -> (), sym_name = "foo", sym_visibility = "private"}> ({
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'arith.addi' op using value defined outside the region"#,
+        }
     }
 }

@@ -1785,5 +1785,38 @@ func.func @operations(%attribute: !pdl.attribute,
 "#,
             error: r#"empty block: expect at least a terminator"#,
         }
+        reject_verify pdl_interp_rule_cover_3 {
+            input: r#""builtin.module"() <{sym_name = "patterns"}> ({
+  %outer_v = "arith.constant"() <{value = 0 : i32}> : () -> i32
+  "pdl_interp.func"() <{function_type = (!pdl.operation) -> (), sym_name = "matcher"}> ({
+  ^bb0(%arg1: !pdl.operation):
+    %outer_u = "arith.addi"(%outer_v, %outer_v) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+    "pdl_interp.check_result_count"(%arg1)[^bb1, ^bb2] <{compareAtLeast, count = 2 : i32}> : (!pdl.operation) -> ()
+  ^bb1:  // pred: ^bb0
+    %1 = "pdl_interp.get_results"(%arg1) : (!pdl.operation) -> !pdl.range<value>
+    %2 = "pdl_interp.extract"(%1) <{index = 0 : i32}> : (!pdl.range<value>) -> !pdl.value
+    %3 = "pdl_interp.get_users"(%2) : (!pdl.value) -> !pdl.range<operation>
+    "pdl_interp.foreach"(%3)[^bb2] ({
+    ^bb0(%arg2: !pdl.operation):
+      "pdl_interp.record_match"(%arg2, %arg1)[^bb1] <{benefit = 1 : i16, operandSegmentSizes = array<i32: 1, 1>, rewriter = @rewriters::@success}> : (!pdl.operation, !pdl.operation) -> ()
+    ^bb1:  // pred: ^bb0
+      "pdl_interp.continue"() : () -> ()
+    }) : (!pdl.range<operation>) -> ()
+  ^bb2:  // 2 preds: ^bb0, ^bb1
+    "pdl_interp.finalize"() : () -> ()
+  }) : () -> ()
+  "builtin.module"() <{sym_name = "rewriters"}> ({
+    "pdl_interp.func"() <{function_type = (!pdl.operation) -> (), sym_name = "success"}> ({
+    ^bb0(%arg0: !pdl.operation):
+      %0 = "pdl_interp.create_operation"() <{inputAttributeNames = [], name = "test.success", operandSegmentSizes = array<i32: 0, 0, 0>}> : () -> !pdl.operation
+      "pdl_interp.erase"(%arg0) : (!pdl.operation) -> ()
+      "pdl_interp.finalize"() : () -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'arith.addi' op using value defined outside the region"#,
+        }
     }
 }

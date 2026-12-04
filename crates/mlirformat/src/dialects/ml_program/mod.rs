@@ -331,5 +331,49 @@ ml_program.func @global_load_const() -> tensor<4xi32> {
 "#,
             error: r#"block with no terminator, has %0 = "ml_program.global_load_const"() <{global = @global_same_type}> : () -> tensor<4xi32>"#,
         }
+        reject_verify ml_program_rule_cover_3 {
+            input: r#""builtin.module"() ({
+  "ml_program.global"() <{is_mutable, sym_name = "global_mutable_undef", sym_visibility = "private", type = tensor<?xi32>}> : () -> ()
+  %outer_v = "arith.constant"() <{value = 0 : i32}> : () -> i32
+  "ml_program.subgraph"() <{function_type = () -> (tensor<?xi32>, !ml_program.token), sym_name = "global_load_store_tokens"}> ({
+    %outer_u = "arith.addi"(%outer_v, %outer_v) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+    %1 = "ml_program.token"() : () -> !ml_program.token
+    %2:2 = "ml_program.global_load_graph"() <{global = @global_mutable_undef}> : () -> (tensor<?xi32>, !ml_program.token)
+    %3 = "ml_program.global_store_graph"(%2#0, %1, %2#1) <{global = @global_mutable_undef}> : (tensor<?xi32>, !ml_program.token, !ml_program.token) -> !ml_program.token
+    %4 = "ml_program.global_store_graph"(%2#0, %3) <{global = @global_mutable_undef}> : (tensor<?xi32>, !ml_program.token) -> !ml_program.token
+    "ml_program.output"(%2#0, %3) : (tensor<?xi32>, !ml_program.token) -> ()
+  }) : () -> ()
+  "ml_program.global"() <{sym_name = "global_same_type", sym_visibility = "private", type = tensor<4xi32>, value = dense<4> : tensor<4xi32>}> : () -> ()
+  "ml_program.func"() <{function_type = () -> tensor<4xi32>, sym_name = "global_load_const"}> ({
+    %0 = "ml_program.global_load_const"() <{global = @global_same_type}> : () -> tensor<4xi32>
+    "ml_program.return"(%0) : (tensor<4xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'arith.addi' op using value defined outside the region"#,
+        }
+        reject_verify ml_program_rule_cover_4 {
+            input: r#""builtin.module"() ({
+  "ml_program.global"() <{is_mutable, sym_name = "global_mutable_undef", sym_visibility = "private", type = tensor<?xi32>}> : () -> ()
+  "ml_program.subgraph"() <{function_type = () -> (tensor<?xi32>, !ml_program.token), sym_name = "global_load_store_tokens"}> ({
+    %1 = "ml_program.token"() : () -> !ml_program.token
+    %2:2 = "ml_program.global_load_graph"() <{global = @global_mutable_undef}> : () -> (tensor<?xi32>, !ml_program.token)
+    %3 = "ml_program.global_store_graph"(%2#0, %1, %2#1) <{global = @global_mutable_undef}> : (tensor<?xi32>, !ml_program.token, !ml_program.token) -> !ml_program.token
+    %4 = "ml_program.global_store_graph"(%2#0, %3) <{global = @global_mutable_undef}> : (tensor<?xi32>, !ml_program.token) -> !ml_program.token
+    "ml_program.output"(%2#0, %3) : (tensor<?xi32>, !ml_program.token) -> ()
+  }) : () -> ()
+  "ml_program.global"() <{sym_name = "global_same_type", sym_visibility = "private", type = tensor<4xi32>, value = dense<4> : tensor<4xi32>}> : () -> ()
+  %outer_v = "arith.constant"() <{value = 0 : i32}> : () -> i32
+  "ml_program.func"() <{function_type = () -> tensor<4xi32>, sym_name = "global_load_const"}> ({
+    %outer_u = "arith.addi"(%outer_v, %outer_v) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+    %0 = "ml_program.global_load_const"() <{global = @global_same_type}> : () -> tensor<4xi32>
+    "ml_program.return"(%0) : (tensor<4xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'arith.addi' op using value defined outside the region"#,
+        }
     }
 }

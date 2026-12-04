@@ -845,5 +845,21 @@ pdl.pattern @infer_type_from_operation_replace : benefit(1) {
 "#,
             error: r#"'pdl.erase' op expects parent op 'pdl.rewrite'"#,
         }
+        reject_verify pdl_rule_cover_4 {
+            input: r#""builtin.module"() ({
+  %outer_v = "arith.constant"() <{value = 0 : i32}> : () -> i32
+  "pdl.pattern"() <{benefit = 1 : i16}> ({
+    %outer_u = "arith.addi"(%outer_v, %outer_v) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+    %0 = "pdl.attribute"() <{value = 10 : i64}> : () -> !pdl.attribute
+    %1 = "pdl.apply_native_constraint"(%0) <{isNegated = false, name = "return_type_constr"}> : (!pdl.attribute) -> !pdl.type
+    %2 = "pdl.operation"(%1) <{attributeValueNames = [], operandSegmentSizes = array<i32: 0, 0, 1>}> : (!pdl.type) -> !pdl.operation
+    "pdl.rewrite"(%2) <{name = "rewriter", operandSegmentSizes = array<i32: 1, 0>}> ({
+    }) : (!pdl.operation) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'arith.addi' op using value defined outside the region"#,
+        }
     }
 }
