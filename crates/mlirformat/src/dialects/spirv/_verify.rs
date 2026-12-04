@@ -380,7 +380,120 @@ const EXTENDED_BINARY: &[&str] = &["spirv.IAddCarry", "spirv.ISubBorrow", "spirv
 /// The ops whose verifier is `verifyFloatIntegerBuiltin` (of operands 0 and 1)
 const FLOAT_INT: &[&str] = &["spirv.CL.ldexp", "spirv.CL.pown", "spirv.CL.rootn", "spirv.GL.Ldexp"];
 
+/// A dimension a matrix op's `PredOpTrait` compares
+#[derive(Clone, Copy)]
+enum MatDim {
+    Rows,
+    Columns,
+    /// A vector's element count
+    Elements,
+}
+
+/// A trait of a matrix op, its values named by their place: operands, then the result
+#[derive(Clone, Copy)]
+enum MatRule {
+    /// `AllElementTypesMatch`
+    Elem(&'static [(&'static str, usize)]),
+    /// `SPIRV_MatrixDimMatch` / `SPIRV_MatrixVectorDimMatch`
+    Dim((&'static str, usize), MatDim, (&'static str, usize), MatDim),
+}
+
+const RES: usize = usize::MAX;
+
+/// The spirv matrix ops' traits, in their order in SPIRVMatrixOps.td
+const MATRIX: &[(&str, &[MatRule])] = {
+    use MatDim::*;
+    use MatRule::*;
+    &[
+        (
+            "spirv.MatrixTimesMatrix",
+            &[
+                Elem(&[("leftmatrix", 0), ("rightmatrix", 1), ("result", RES)]),
+                Dim(("leftmatrix", 0), Columns, ("rightmatrix", 1), Rows),
+                Dim(("rightmatrix", 1), Columns, ("result", RES), Columns),
+                Dim(("leftmatrix", 0), Rows, ("result", RES), Rows),
+            ],
+        ),
+        (
+            "spirv.OuterProduct",
+            &[Elem(&[("vector1", 0), ("vector2", 1), ("result", RES)]), Dim(("result", RES), Rows, ("vector1", 0), Elements), Dim(("result", RES), Columns, ("vector2", 1), Elements)],
+        ),
+        ("spirv.MatrixTimesScalar", &[Elem(&[("matrix", 0), ("scalar", 1)])]),
+        (
+            "spirv.MatrixTimesVector",
+            &[Elem(&[("matrix", 0), ("result", RES)]), Elem(&[("vector", 1), ("result", RES)]), Dim(("matrix", 0), Columns, ("vector", 1), Elements), Dim(("matrix", 0), Rows, ("result", RES), Elements)],
+        ),
+        ("spirv.Transpose", &[Elem(&[("matrix", 0), ("result", RES)]), Dim(("matrix", 0), Rows, ("result", RES), Columns), Dim(("matrix", 0), Columns, ("result", RES), Rows)]),
+        (
+            "spirv.VectorTimesMatrix",
+            &[Elem(&[("vector", 0), ("result", RES)]), Elem(&[("matrix", 1), ("result", RES)]), Dim(("matrix", 1), Rows, ("vector", 0), Elements), Dim(("matrix", 1), Columns, ("result", RES), Elements)],
+        ),
+    ]
+};
+
 impl Spirv {
+    /// A `!spirv.matrix<C x vector<RxT>>`: its columns, rows and element type (as text)
+    fn matrix(t: &Type<'_>) -> Option<(usize, usize, String)> {
+        let crate::Extended { name, body: Some(body), .. } = t.extended()? else { return None };
+        (name == "spirv.matrix").then_some(())?;
+        let body = body.trim().strip_prefix('<')?.strip_suffix('>')?;
+        let (c, col) = body.split_once('x')?;
+        let col = col.trim().strip_prefix("vector<")?.strip_suffix('>')?;
+        let (r, elem) = col.split_once('x')?;
+        Some((c.trim().parse().ok()?, r.trim().parse().ok()?, elem.chars().filter(|c| !c.is_whitespace()).collect()))
+    }
+
+    /// The element type of a matrix, a vector or a scalar, as text
+    fn elem_text(t: &Type<'_>) -> Option<String> {
+        if let Some((_, _, e)) = Self::matrix(t) {
+            return Some(e);
+        }
+        match t {
+            Type::Extended(_) => None,
+            t => Some(t.element_type().to_string().chars().filter(|c| !c.is_whitespace()).collect()),
+        }
+    }
+
+    fn matrix_ops(op: &Operation<'_>) -> Result<(), String> {
+        let Some((_, rules)) = MATRIX.iter().find(|(n, _)| *n == &*op.name) else { return Ok(()) };
+        if op.ty.inputs.len() != op.operands.len() || op.ty.results.len() != 1 {
+            return Ok(());
+        }
+        let at = |i: usize| if i == RES { op.ty.results.first() } else { op.ty.inputs.get(i) };
+        let dim = |i: usize, d: MatDim| -> Option<usize> {
+            let t = at(i)?;
+            match d {
+                MatDim::Rows => Self::matrix(t).map(|m| m.1),
+                MatDim::Columns => Self::matrix(t).map(|m| m.0),
+                MatDim::Elements => Self::lanes(t),
+            }
+        };
+        let word = |d: MatDim| match d {
+            MatDim::Rows => "rows",
+            MatDim::Columns => "columns",
+            MatDim::Elements => "elements",
+        };
+        for r in *rules {
+            match *r {
+                MatRule::Elem(vs) => {
+                    let es: Vec<Option<String>> = vs.iter().map(|(_, i)| at(*i).and_then(Self::elem_text)).collect();
+                    if es.iter().all(Option::is_some) && es.windows(2).any(|w| w[0] != w[1]) {
+                        let names: Vec<&str> = vs.iter().map(|(n, _)| *n).collect();
+                        return Err(alloc::format!("failed to verify that all of {{{}}} have same element type", names.join(", ")));
+                    }
+                }
+                MatRule::Dim((a, i), da, (b, j), db) => {
+                    if let (Some(x), Some(y)) = (dim(i, da), dim(j, db))
+                        && x != y
+                    {
+                        return Err(alloc::format!("failed to verify that {a} {} count matches {b} {} count", word(da), word(db)));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// The member types of a `!spirv.struct<(..)>` (`None`: not one, or a named one)
     fn struct_members<'t>(t: &'t Type<'_>) -> Option<Vec<Type<'t>>> {
         let crate::Extended { name, body: Some(body), .. } = t.extended()? else { return None };
@@ -479,6 +592,7 @@ impl Spirv {
             }
         }
         Self::functions(v, op)?;
+        Self::matrix_ops(op)?;
         Self::values(v, op)
     }
 
@@ -556,6 +670,16 @@ impl Spirv {
                         {
                             return Err(alloc::format!("component selector {i} out of range: expected to be in [0, {}) or 0xffffffff", x + y));
                         }
+                    }
+                }
+            }
+            "spirv.VectorTimesScalar" if typed => {
+                if let ([vec, scalar], [r]) = (ins.as_slice(), outs.as_slice()) {
+                    if !Self::same(vec, r) {
+                        return Err("vector operand and result type mismatch".into());
+                    }
+                    if matches!(r, Type::Shaped(_)) && !Self::same(scalar, r.element_type()) {
+                        return Err("scalar operand and result element type match".into());
                     }
                 }
             }
