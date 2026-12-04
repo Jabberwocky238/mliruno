@@ -44,5 +44,5 @@ pub use ir::{
     Global, IPred, InlineAsm, Inst, InstId, IntFlags, Module, Op, Ordering, Param, ParamAttrs, RmwOp, Tail, Type, Value, parse,
 };
 pub use object::{Arch, Compiled, Format, Target, compile, write};
-pub use opt::{Context, EarlyCse, FunctionPass, Gvn, InstSimplify, Licm, Mem2Reg, ModulePass, Pass, Passes, Pipeline, Sccp, SimplifyCfg, Sroa, TailCallElim};
+pub use opt::{Context, EarlyCse, FunctionPass, Gvn, InstCombine, InstSimplify, Licm, Mem2Reg, ModulePass, Pass, Passes, Pipeline, Sccp, SimplifyCfg, Sroa, TailCallElim};
 pub use plugin::{Plugin, Registry};

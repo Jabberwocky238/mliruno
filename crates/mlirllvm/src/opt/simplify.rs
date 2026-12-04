@@ -682,6 +682,37 @@ impl Query<'_> {
                 return Some(v);
             }
         }
+        // zext x, a constant: compare x and the constant truncated, if it is one of x's
+        if let Some(dl) = self.def(&l)
+            && matches!(dl.op, Op::Cast(CastOp::ZExt, _))
+            && let Some((w, c)) = konst(&r).and_then(fold::int)
+            && let Some(sw) = self.f.value_type(&dl.args[0]).int_bits()
+        {
+            let t = crate::ir::truncate(c, sw);
+            if t == c {
+                if depth > 0 {
+                    let unsigned = match pred {
+                        IPred::Sgt => IPred::Ugt,
+                        IPred::Sge => IPred::Uge,
+                        IPred::Slt => IPred::Ult,
+                        IPred::Sle => IPred::Ule,
+                        p => p,
+                    };
+                    let tc = Value::Const(Constant::int(sw, t));
+                    if let Some(v) = self.icmp(unsigned, dl.args[0].clone(), tc, depth - 1) {
+                        return Some(v);
+                    }
+                }
+            } else {
+                let negative = (c >> (w - 1)) & 1 == 1;
+                return truth(match pred {
+                    IPred::Eq | IPred::Ugt | IPred::Uge => false,
+                    IPred::Ne | IPred::Ult | IPred::Ule => true,
+                    IPred::Sgt | IPred::Sge => negative,
+                    IPred::Slt | IPred::Sle => !negative,
+                });
+            }
+        }
         None
     }
 

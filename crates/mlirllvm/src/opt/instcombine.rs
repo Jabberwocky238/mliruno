@@ -1,0 +1,1168 @@
+//! `instcombine` (LLVM's `InstCombinePass`): each instruction is simplified
+//! ([`super::simplify`]) or rewritten to a simpler or more canonical form, from a worklist, as
+//! LLVM's `InstCombinerImpl::run` does; one iteration, as LLVM's pipelines run it.
+//!
+//! The driver is LLVM's: the worklist (its `push` that keeps an instruction where it is, its
+//! deferred instructions), `prepareWorklist` (constants folded, dead blocks emptied), sinking an
+//! instruction to the block of its users, a new instruction in the place and with the name of
+//! the one it replaces.
+//!
+//! The folds done (of LLVM's many): operands ordered by complexity; reassociation of constants
+//! (`SimplifyAssociativeOrCommutative`); `sub x, c` to `add x, -c`; `mul` by `-1` or a power of
+//! two; `udiv` and `urem` by a power of two; `not` of a compare; a compare's constant made
+//! strict, its predicate made canonical when its users take the inverse freely; `icmp eq/ne` of a
+//! `zext` of an `i1` and `0`; a branch on a `not`, a branch's condition known on its edges.
+
+use alloc::boxed::Box;
+use alloc::collections::BTreeSet;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+
+use super::dom::DomTree;
+use super::fold;
+use super::simplify::{Query, RECURSION, removable, simplify};
+use super::{Context, FunctionPass};
+use crate::ir::{
+    BinOp, BlockId, CastOp, Constant, Flags, Function, IPred, Inst, InstId, Op, Type, Value,
+    sign_extend, truncate,
+};
+
+pub struct InstCombine;
+
+impl FunctionPass for InstCombine {
+    fn name(&self) -> &str {
+        "instcombine"
+    }
+
+    fn run(&self, f: &mut Function, _: &Context<'_>) -> bool {
+        run(f)
+    }
+}
+
+/// LLVM's `MaxSinkNumUsers`.
+const MAX_SINK_USERS: usize = 32;
+
+pub fn run(f: &mut Function) -> bool {
+    if f.is_declaration() {
+        return false;
+    }
+    let mut c = Combiner::new(f);
+    let prepared = c.prepare();
+    let ran = c.run();
+    prepared | ran
+}
+
+/// What visiting an instruction did.
+enum Act {
+    Nothing,
+    /// It changed (or its uses went to another value).
+    Same,
+    /// It is to be replaced by this new instruction.
+    New(Box<Inst>),
+}
+
+struct Combiner<'f> {
+    f: &'f mut Function,
+    dt: DomTree,
+    /// Each instruction's users, once per use, the newest last.
+    users: Vec<Vec<InstId>>,
+    block: Vec<Option<BlockId>>,
+    dead: Vec<bool>,
+    list: Vec<Option<InstId>>,
+    place: Vec<Option<usize>>,
+    deferred: Vec<InstId>,
+    dead_edges: BTreeSet<(BlockId, BlockId)>,
+    /// The instruction visited: new ones go before it.
+    at: InstId,
+    changed: bool,
+    /// The function's names, once a new one is made (LLVM's symbol table).
+    names: Option<BTreeSet<String>>,
+}
+
+fn int_of(v: &Value) -> Option<(u32, u128)> {
+    v.as_const().and_then(fold::int)
+}
+
+fn is_undef(v: &Value) -> bool {
+    v.as_const()
+        .is_some_and(|c| fold::is_undef(c) || fold::is_poison(c))
+}
+
+fn ones(w: u32) -> u128 {
+    truncate(u128::MAX, w)
+}
+
+impl<'f> Combiner<'f> {
+    fn new(f: &'f mut Function) -> Combiner<'f> {
+        let dt = DomTree::of(f);
+        let n = f.insts.len();
+        let mut users = vec![Vec::new(); n];
+        let mut block = vec![None; n];
+        for (b, i) in f.walk() {
+            block[i.0 as usize] = Some(b);
+            for a in &f.inst(i).args {
+                if let Value::Inst(d) = a {
+                    users[d.0 as usize].push(i);
+                }
+            }
+        }
+        Combiner {
+            f,
+            dt,
+            users,
+            block,
+            dead: vec![false; n],
+            list: Vec::new(),
+            place: vec![None; n],
+            deferred: Vec::new(),
+            dead_edges: BTreeSet::new(),
+            at: InstId(0),
+            changed: false,
+            names: None,
+        }
+    }
+
+    fn grow(&mut self) {
+        let n = self.f.insts.len();
+        self.users.resize(n, Vec::new());
+        self.block.resize(n, None);
+        self.dead.resize(n, false);
+        self.place.resize(n, None);
+    }
+
+    // ---- the worklist (LLVM's `InstructionWorklist`) ----
+
+    fn push(&mut self, i: InstId) {
+        if self.dead[i.0 as usize] || self.place[i.0 as usize].is_some() {
+            return;
+        }
+        self.place[i.0 as usize] = Some(self.list.len());
+        self.list.push(Some(i));
+    }
+
+    fn add(&mut self, i: InstId) {
+        if !self.deferred.contains(&i) {
+            self.deferred.push(i);
+        }
+    }
+
+    fn unlist(&mut self, i: InstId) {
+        if let Some(p) = self.place[i.0 as usize].take() {
+            self.list[p] = None;
+        }
+        self.deferred.retain(|&d| d != i);
+    }
+
+    fn remove_one(&mut self) -> Option<Option<InstId>> {
+        let i = self.list.pop()?;
+        if let Some(i) = i {
+            self.place[i.0 as usize] = None;
+        }
+        Some(i)
+    }
+
+    /// The users of `i`, newest first (LLVM's use list), once per use.
+    fn users_of(&self, i: InstId) -> Vec<InstId> {
+        self.users[i.0 as usize].iter().rev().copied().collect()
+    }
+
+    fn push_users(&mut self, i: InstId) {
+        for u in self.users_of(i) {
+            self.push(u);
+        }
+    }
+
+    fn use_decrement(&mut self, v: &Value) {
+        if let Value::Inst(d) = v
+            && !self.dead[d.0 as usize]
+        {
+            self.add(*d);
+            if self.users[d.0 as usize].len() == 1 {
+                let u = self.users[d.0 as usize][0];
+                self.add(u);
+            }
+        }
+    }
+
+    // ---- the IR, its uses kept ----
+
+    fn unuse(&mut self, v: &Value, user: InstId) {
+        if let Value::Inst(d) = v {
+            let us = &mut self.users[d.0 as usize];
+            if let Some(p) = us.iter().rposition(|&u| u == user) {
+                us.remove(p);
+            }
+        }
+    }
+
+    fn set_arg(&mut self, u: InstId, k: usize, v: Value) {
+        let old = core::mem::replace(&mut self.f.inst_mut(u).args[k], v.clone());
+        self.unuse(&old, u);
+        if let Value::Inst(n) = v {
+            self.users[n.0 as usize].push(u);
+        }
+    }
+
+    /// LLVM's `replaceOperand`.
+    fn replace_operand(&mut self, u: InstId, k: usize, v: Value) {
+        let old = self.f.inst(u).args[k].clone();
+        self.set_arg(u, k, v);
+        self.use_decrement(&old);
+    }
+
+    /// LLVM's `replaceAllUsesWith`.
+    fn rauw(&mut self, i: InstId, v: &Value) {
+        for u in self.users_of(i) {
+            for k in 0..self.f.inst(u).args.len() {
+                if self.f.inst(u).args[k] == Value::Inst(i) {
+                    self.set_arg(u, k, v.clone());
+                }
+            }
+        }
+    }
+
+    /// LLVM's `replaceInstUsesWith`.
+    fn replace(&mut self, i: InstId, v: Value) -> Act {
+        if self.users[i.0 as usize].is_empty() {
+            return Act::Nothing;
+        }
+        self.push_users(i);
+        let v = if v == Value::Inst(i) {
+            Value::Const(Constant::poison(self.f.inst(i).ty.clone()))
+        } else {
+            v
+        };
+        if let Value::Inst(n) = v
+            && self.users[n.0 as usize].is_empty()
+            && self.f.inst(n).name.is_none()
+        {
+            self.f.inst_mut(n).name = self.f.inst_mut(i).name.take();
+        }
+        self.rauw(i, &v);
+        Act::Same
+    }
+
+    fn trivially_dead(&self, i: InstId) -> bool {
+        self.users[i.0 as usize].is_empty() && removable(self.f.inst(i))
+    }
+
+    /// LLVM's `eraseInstFromFunction`.
+    fn erase(&mut self, i: InstId) {
+        if let (Some(names), Some(n)) = (&mut self.names, &self.f.inst(i).name) {
+            names.remove(n);
+        }
+        let args = self.f.inst(i).args.clone();
+        self.unlist(i);
+        if let Some(b) = self.block[i.0 as usize] {
+            self.f.remove(b, i);
+        }
+        self.dead[i.0 as usize] = true;
+        for a in &args {
+            self.unuse(a, i);
+        }
+        for a in &args {
+            self.use_decrement(a);
+        }
+        self.changed = true;
+    }
+
+    /// `inst` put before `before` (its uses counted): not on the worklist.
+    fn insert(&mut self, inst: Inst, before: InstId) -> InstId {
+        let b = self.block[before.0 as usize].unwrap();
+        let n = self.f.new_inst(inst);
+        self.grow();
+        let pos = self
+            .f
+            .block(b)
+            .insts
+            .iter()
+            .position(|&x| x == before)
+            .unwrap();
+        self.f.block_mut(b).insts.insert(pos, n);
+        self.block[n.0 as usize] = Some(b);
+        for a in self.f.inst(n).args.clone() {
+            if let Value::Inst(d) = a {
+                self.users[d.0 as usize].push(n);
+            }
+        }
+        n
+    }
+
+    fn unique(&mut self, base: &str) -> String {
+        let mut names = self.names.take().unwrap_or_else(|| self.f.names());
+        let n = self.f.unique_name(base, &mut names);
+        self.names = Some(names);
+        n
+    }
+
+    /// A new instruction before the one visited (LLVM's `Builder`), named `name` if not empty;
+    /// one of constants is folded instead.
+    fn build(&mut self, op: Op, ty: Type, args: Vec<Value>, name: &str) -> Value {
+        if let Op::Bin(bop, _) = op
+            && let (Some(x), Some(y)) = (args[0].as_const(), args[1].as_const())
+            && let Some(c) = fold::bin(bop, x, y)
+        {
+            return Value::Const(c);
+        }
+        let name = if name.is_empty() {
+            None
+        } else {
+            Some(self.unique(name))
+        };
+        let n = self.insert(Inst { op, ty, args, name }, self.at);
+        self.add(n);
+        Value::Inst(n)
+    }
+
+    // ---- the driver ----
+
+    /// LLVM's `prepareWorklist`.
+    fn prepare(&mut self) -> bool {
+        let mut changed = false;
+        let entry = self.f.entry().unwrap();
+        let mut live = vec![false; self.f.blocks.len()];
+        let mut order = Vec::new();
+        let rpo = self.dt.rpo().to_vec();
+        for b in rpo {
+            if b != entry
+                && self
+                    .dt
+                    .preds(b)
+                    .iter()
+                    .all(|&p| self.dead_edges.contains(&(p, b)) || self.dt.dominates(b, p))
+            {
+                changed |= self.only_live_successor(b, None);
+                continue;
+            }
+            live[b.0 as usize] = true;
+            for i in self.f.block(b).insts.clone() {
+                let inst = self.f.inst(i);
+                if !self.users[i.0 as usize].is_empty()
+                    && !matches!(inst.op, Op::Phi { .. })
+                    && !inst.args.is_empty()
+                    && inst.args.iter().all(|a| a.as_const().is_some())
+                    && let Some(v @ Value::Const(_)) = simplify(
+                        &Query {
+                            f: self.f,
+                            dt: &self.dt,
+                            at: i,
+                        },
+                        i,
+                    )
+                {
+                    self.rauw(i, &v);
+                    if self.trivially_dead(i) {
+                        self.erase(i);
+                    }
+                    changed = true;
+                    continue;
+                }
+                order.push(i);
+            }
+            let t = self.f.terminator(b).unwrap();
+            let term = self.f.inst(t);
+            match &term.op {
+                Op::CondBr(x, y) => {
+                    if is_undef(&term.args[0]) {
+                        changed |= self.only_live_successor(b, None);
+                    } else if let Some((_, c)) = int_of(&term.args[0]) {
+                        let s = if c != 0 { *x } else { *y };
+                        changed |= self.only_live_successor(b, Some(s));
+                    }
+                }
+                Op::Switch { default, cases } => {
+                    if is_undef(&term.args[0]) {
+                        changed |= self.only_live_successor(b, None);
+                    } else if let Some((_, c)) = int_of(&term.args[0]) {
+                        let s = cases
+                            .iter()
+                            .find(|(k, _)| fold::int(k).is_some_and(|(_, v)| v == c))
+                            .map_or(*default, |k| k.1);
+                        changed |= self.only_live_successor(b, Some(s));
+                    }
+                }
+                _ => {}
+            }
+        }
+        for b in self.f.layout.clone() {
+            if live[b.0 as usize] {
+                continue;
+            }
+            // removeAllNonTerminatorAndEHPadInstructions
+            let insts = self.f.block(b).insts.clone();
+            for &i in insts.iter().rev() {
+                let inst = self.f.inst(i);
+                if inst.op.is_terminator() || matches!(inst.op, Op::LandingPad { .. }) {
+                    continue;
+                }
+                if !self.users[i.0 as usize].is_empty() {
+                    let p = Value::Const(Constant::poison(inst.ty.clone()));
+                    self.rauw(i, &p);
+                }
+                self.erase(i);
+                changed = true;
+            }
+        }
+        for &i in order.iter().rev() {
+            if self.dead[i.0 as usize] {
+                continue;
+            }
+            if self.trivially_dead(i) {
+                self.erase(i);
+                changed = true;
+                continue;
+            }
+            self.push(i);
+        }
+        self.deferred.clear();
+        changed
+    }
+
+    /// The edges from `b` but to `live` are dead: what the `phi`s take on them is `poison`.
+    fn only_live_successor(&mut self, b: BlockId, live: Option<BlockId>) -> bool {
+        let mut changed = false;
+        for s in self.f.successors(b) {
+            if Some(s) == live || !self.dead_edges.insert((b, s)) {
+                continue;
+            }
+            for i in self.f.block(s).insts.clone() {
+                let Op::Phi { blocks, .. } = &self.f.inst(i).op else {
+                    break;
+                };
+                let blocks = blocks.clone();
+                for (k, p) in blocks.iter().enumerate() {
+                    let a = &self.f.inst(i).args[k];
+                    if *p == b && !a.as_const().is_some_and(fold::is_poison) {
+                        let poison = Value::Const(Constant::poison(self.f.inst(i).ty.clone()));
+                        self.set_arg(i, k, poison);
+                        changed = true;
+                    }
+                }
+            }
+        }
+        changed
+    }
+
+    /// LLVM's `InstCombinerImpl::run`.
+    fn run(&mut self) -> bool {
+        loop {
+            while let Some(i) = self.deferred.pop() {
+                if self.dead[i.0 as usize] {
+                    continue;
+                }
+                if self.trivially_dead(i) {
+                    self.erase(i);
+                    continue;
+                }
+                self.push(i);
+            }
+            let Some(i) = self.remove_one() else { break };
+            let Some(i) = i else { continue };
+            if self.dead[i.0 as usize] {
+                continue;
+            }
+            if self.trivially_dead(i) {
+                self.erase(i);
+                continue;
+            }
+            if let Some(dest) = self.sink_block(i)
+                && self.sink(i, dest)
+            {
+                self.changed = true;
+                for a in self.f.inst(i).args.clone() {
+                    if let Value::Inst(d) = a {
+                        self.push(d);
+                    }
+                }
+            }
+            self.at = i;
+            match self.visit(i) {
+                Act::Nothing => {}
+                Act::New(inst) => {
+                    let n = self.insert(*inst, i);
+                    self.rauw(i, &Value::Inst(n));
+                    self.f.inst_mut(n).name = self.f.inst_mut(i).name.take();
+                    self.push_users(n);
+                    self.push(n);
+                    self.erase(i);
+                    self.changed = true;
+                }
+                Act::Same => {
+                    if self.trivially_dead(i) {
+                        self.erase(i);
+                    } else {
+                        self.push_users(i);
+                        self.push(i);
+                    }
+                    self.changed = true;
+                }
+            }
+        }
+        self.changed
+    }
+
+    /// The block `i` could sink to: the one block of its users, which only `i`'s block leads
+    /// to (LLVM's `getOptionalSinkBlockForInst`).
+    fn sink_block(&self, i: InstId) -> Option<BlockId> {
+        let bb = self.block[i.0 as usize]?;
+        let mut user_block: Option<BlockId> = None;
+        let mut n = 0;
+        let mut seen: Vec<InstId> = Vec::new();
+        for u in self.users_of(i) {
+            // a user that uses `i` twice counts twice, its phi blocks each
+            let inst = self.f.inst(u);
+            let blocks: Vec<BlockId> = match &inst.op {
+                Op::Phi { blocks, .. } => {
+                    if seen.contains(&u) {
+                        continue;
+                    }
+                    seen.push(u);
+                    inst.args
+                        .iter()
+                        .zip(blocks)
+                        .filter(|(a, _)| **a == Value::Inst(i))
+                        .map(|(_, b)| *b)
+                        .collect()
+                }
+                _ => vec![self.block[u.0 as usize]?],
+            };
+            for ub in blocks {
+                if n > MAX_SINK_USERS {
+                    return None;
+                }
+                if user_block.is_some_and(|p| p != ub) {
+                    return None;
+                }
+                user_block = Some(ub);
+                if n == 0 {
+                    if ub == bb || !self.dt.is_reachable(ub) {
+                        return None;
+                    }
+                    let preds = self.dt.preds(ub);
+                    let unique = !preds.is_empty() && preds.iter().all(|&p| p == preds[0]);
+                    if !(unique && preds[0] == bb) && !self.f.successors(ub).is_empty() {
+                        return None;
+                    }
+                }
+                n += 1;
+            }
+        }
+        user_block
+    }
+
+    /// LLVM's `tryToSinkInstruction`, for what neither writes nor may not return.
+    fn sink(&mut self, i: InstId, dest: BlockId) -> bool {
+        let inst = self.f.inst(i);
+        match &inst.op {
+            Op::Phi { .. } | Op::Alloca { .. } | Op::LandingPad { .. } => return false,
+            Op::Load {
+                volatile, atomic, ..
+            } => {
+                if *volatile || atomic.is_some() {
+                    return false;
+                }
+                let src = self.block[i.0 as usize].unwrap();
+                let preds = self.dt.preds(dest);
+                if preds.is_empty() || preds.iter().any(|&p| p != src) {
+                    return false;
+                }
+                let insts = &self.f.block(src).insts;
+                let at = insts.iter().position(|&x| x == i).unwrap();
+                if insts[at + 1..].iter().any(|&s| writes(self.f.inst(s))) {
+                    return false;
+                }
+            }
+            _ => {
+                if !removable(inst) {
+                    return false;
+                }
+            }
+        }
+        let src = self.block[i.0 as usize].unwrap();
+        self.f.remove(src, i);
+        let insts = &self.f.block(dest).insts;
+        let pos = insts
+            .iter()
+            .position(|&x| !matches!(self.f.inst(x).op, Op::Phi { .. } | Op::LandingPad { .. }))
+            .unwrap_or(insts.len());
+        self.f.block_mut(dest).insts.insert(pos, i);
+        self.block[i.0 as usize] = Some(dest);
+        true
+    }
+
+    // ---- the visits ----
+
+    fn visit(&mut self, i: InstId) -> Act {
+        match self.f.inst(i).op.clone() {
+            Op::Bin(op, flags) => self.binary(i, op, flags),
+            Op::ICmp(..) => self.icmp(i),
+            Op::CondBr(..) => self.cond_br(i),
+            Op::Store { .. }
+            | Op::Ret
+            | Op::Br(_)
+            | Op::Switch { .. }
+            | Op::Unreachable
+            | Op::Call(_) => Act::Nothing,
+            _ => match simplify(&self.query(i), i) {
+                Some(v) => self.replace(i, v),
+                None => Act::Nothing,
+            },
+        }
+    }
+
+    fn query(&self, i: InstId) -> Query<'_> {
+        Query {
+            f: self.f,
+            dt: &self.dt,
+            at: i,
+        }
+    }
+
+    fn arg(&self, i: InstId, k: usize) -> Value {
+        self.f.inst(i).args[k].clone()
+    }
+
+    fn bin_of(&self, v: &Value) -> Option<(BinOp, Flags, InstId)> {
+        let d = v.as_inst()?;
+        match self.f.inst(d).op {
+            Op::Bin(op, flags) => Some((op, flags, d)),
+            _ => None,
+        }
+    }
+
+    /// LLVM's `getComplexity`.
+    fn complexity(&self, v: &Value) -> u32 {
+        match v {
+            Value::Const(_) => u32::from(!is_undef(v)),
+            Value::Arg(_) => 3,
+            Value::Inst(d) => {
+                let inst = self.f.inst(*d);
+                match &inst.op {
+                    Op::Cast(..) | Op::FNeg(_) => 2,
+                    Op::Bin(BinOp::Sub, _)
+                        if int_of(&inst.args[0]).is_some_and(|(_, x)| x == 0) =>
+                    {
+                        2
+                    }
+                    Op::Bin(BinOp::Xor, _)
+                        if int_of(&inst.args[1]).is_some_and(|(w, x)| x == ones(w)) =>
+                    {
+                        2
+                    }
+                    _ => 3,
+                }
+            }
+        }
+    }
+
+    fn set_flags(&mut self, i: InstId, flags: Flags) {
+        if let Op::Bin(_, f) = &mut self.f.inst_mut(i).op {
+            *f = flags;
+        }
+    }
+
+    fn simplify_bin(&self, i: InstId, op: BinOp, a: Value, b: Value) -> Option<Value> {
+        self.query(i).bin(op, a, b, Flags::default(), RECURSION)
+    }
+
+    /// LLVM's `SimplifyAssociativeOrCommutative` (without `simplifyAssocCastAssoc`).
+    fn associative(&mut self, i: InstId, op: BinOp) -> bool {
+        let mut changed = false;
+        let assoc = matches!(
+            op,
+            BinOp::Add | BinOp::Mul | BinOp::And | BinOp::Or | BinOp::Xor
+        );
+        let comm = op.is_commutative();
+        loop {
+            if comm && self.complexity(&self.arg(i, 0)) < self.complexity(&self.arg(i, 1)) {
+                self.f.inst_mut(i).args.swap(0, 1);
+                changed = true;
+            }
+            if !assoc || op.is_float() {
+                return changed;
+            }
+            let Op::Bin(_, flags) = self.f.inst(i).op else {
+                return changed;
+            };
+            let op0 = self.bin_of(&self.arg(i, 0)).filter(|b| b.0 == op);
+            let op1 = self.bin_of(&self.arg(i, 1)).filter(|b| b.0 == op);
+            // (A op B) op C -> A op (B op C) if B op C simplifies
+            if let Some((_, f0, d)) = op0 {
+                let (a, b, c) = (self.arg(d, 0), self.arg(d, 1), self.arg(i, 1));
+                if let Some(v) = self.simplify_bin(i, op, b.clone(), c.clone()) {
+                    self.replace_operand(i, 0, a);
+                    self.replace_operand(i, 1, v);
+                    let nuw = flags.int.nuw && f0.int.nuw;
+                    let nsw = keeps_nsw(op, flags, &b, &c) && f0.int.nsw;
+                    let mut nf = flags;
+                    nf.int.disjoint = false;
+                    nf.int.nuw = nuw;
+                    nf.int.nsw = nsw;
+                    self.set_flags(i, nf);
+                    changed = true;
+                    continue;
+                }
+            }
+            // A op (B op C) -> (A op B) op C if A op B simplifies
+            if let Some((_, _, d)) = op1 {
+                let (a, b, c) = (self.arg(i, 0), self.arg(d, 0), self.arg(d, 1));
+                if let Some(v) = self.simplify_bin(i, op, a, b) {
+                    self.replace_operand(i, 0, v);
+                    self.replace_operand(i, 1, c);
+                    self.set_flags(i, drop_poison_flags(flags));
+                    changed = true;
+                    continue;
+                }
+            }
+            if !comm {
+                return changed;
+            }
+            // (A op B) op C -> (C op A) op B if C op A simplifies
+            if let Some((_, _, d)) = op0 {
+                let (a, b, c) = (self.arg(d, 0), self.arg(d, 1), self.arg(i, 1));
+                if let Some(v) = self.simplify_bin(i, op, c, a) {
+                    self.replace_operand(i, 0, v);
+                    self.replace_operand(i, 1, b);
+                    self.set_flags(i, drop_poison_flags(flags));
+                    changed = true;
+                    continue;
+                }
+            }
+            // A op (B op C) -> B op (C op A) if C op A simplifies
+            if let Some((_, _, d)) = op1 {
+                let (a, b, c) = (self.arg(i, 0), self.arg(d, 0), self.arg(d, 1));
+                if let Some(v) = self.simplify_bin(i, op, c, a) {
+                    self.replace_operand(i, 0, b);
+                    self.replace_operand(i, 1, v);
+                    self.set_flags(i, drop_poison_flags(flags));
+                    changed = true;
+                    continue;
+                }
+            }
+            // (A op C1) op (B op C2) -> (A op B) op (C1 op C2)
+            if let (Some((_, f0, d0)), Some((_, f1, d1))) = (op0, op1)
+                && self.users[d0.0 as usize].len() == 1
+                && self.users[d1.0 as usize].len() == 1
+                && let (Some(c1), Some(c2)) = (
+                    self.arg(d0, 1).as_const().cloned(),
+                    self.arg(d1, 1).as_const().cloned(),
+                )
+                && let Some(cres) = fold::bin(op, &c1, &c2)
+            {
+                let nuw = flags.int.nuw && f0.int.nuw && f1.int.nuw;
+                let mut nflags = Flags::default();
+                nflags.int.nuw = nuw && op == BinOp::Add;
+                let ty = self.f.inst(i).ty.clone();
+                let (a, b) = (self.arg(d0, 0), self.arg(d1, 0));
+                let n = self.insert(
+                    Inst {
+                        op: Op::Bin(op, nflags),
+                        ty,
+                        args: vec![a, b],
+                        name: None,
+                    },
+                    i,
+                );
+                self.add(n);
+                self.f.inst_mut(n).name = self.f.inst_mut(d1).name.take();
+                self.replace_operand(i, 0, Value::Inst(n));
+                self.replace_operand(i, 1, Value::Const(cres));
+                let mut nf = drop_poison_flags(flags);
+                nf.int.nuw = nuw;
+                self.set_flags(i, nf);
+                changed = true;
+                continue;
+            }
+            return changed;
+        }
+    }
+
+    fn binary(&mut self, i: InstId, op: BinOp, flags: Flags) -> Act {
+        if let Some(v) = simplify(&self.query(i), i) {
+            return self.replace(i, v);
+        }
+        if matches!(
+            op,
+            BinOp::Add
+                | BinOp::Mul
+                | BinOp::And
+                | BinOp::Or
+                | BinOp::Xor
+                | BinOp::FAdd
+                | BinOp::FMul
+        ) && self.associative(i, op)
+        {
+            return Act::Same;
+        }
+        let ty = self.f.inst(i).ty.clone();
+        let Type::Int(w) = ty else {
+            return Act::Nothing;
+        };
+        let (x, y) = (self.arg(i, 0), self.arg(i, 1));
+        let c = int_of(&y).map(|(_, v)| v);
+        let new = |op: BinOp, flags: Flags, a: Value, b: Value| {
+            Act::New(Box::new(Inst {
+                op: Op::Bin(op, flags),
+                ty: Type::Int(w),
+                args: vec![a, b],
+                name: None,
+            }))
+        };
+        let konst = |v: u128| Value::Const(Constant::int(w, truncate(v, w)));
+        let min_signed = 1u128 << (w - 1);
+        match op {
+            BinOp::Add => {
+                // foldAddWithConstant: X + signmask -> X ^ signmask
+                if c == Some(min_signed) {
+                    return new(BinOp::Xor, Flags::default(), x, konst(min_signed));
+                }
+                Act::Nothing
+            }
+            BinOp::Sub => {
+                // X - (0 - Y) -> X + Y; X - C -> X + -C
+                if let Some((BinOp::Sub, f1, d)) = self.bin_of(&y)
+                    && int_of(&self.arg(d, 0)).is_some_and(|(_, z)| z == 0)
+                {
+                    let mut nf = Flags::default();
+                    nf.int.nsw = f1.int.nsw && flags.int.nsw;
+                    let v = self.arg(d, 1);
+                    return new(BinOp::Add, nf, x, v);
+                }
+                if let Some(c) = c {
+                    let mut nf = Flags::default();
+                    nf.int.nsw = flags.int.nsw && c != min_signed;
+                    return new(BinOp::Add, nf, x, konst(c.wrapping_neg()));
+                }
+                Act::Nothing
+            }
+            BinOp::Mul => {
+                let Some(c) = c else { return Act::Nothing };
+                if c == ones(w) {
+                    let mut nf = Flags::default();
+                    nf.int.nsw = flags.int.nsw;
+                    return new(BinOp::Sub, nf, konst(0), x);
+                }
+                // (X << C2) * C1 -> X * (C1 << C2)
+                if let Some((BinOp::Shl, f0, d)) = self.bin_of(&x)
+                    && let Some((_, c2)) = int_of(&self.arg(d, 1))
+                    && c2 < u128::from(w)
+                {
+                    let shl = truncate(c << c2, w);
+                    let mut nf = Flags::default();
+                    nf.int.nuw = flags.int.nuw && f0.int.nuw;
+                    nf.int.nsw = flags.int.nsw && f0.int.nsw && shl != min_signed;
+                    let v = self.arg(d, 0);
+                    return new(BinOp::Mul, nf, v, konst(shl));
+                }
+                if c.is_power_of_two() {
+                    let k = c.trailing_zeros();
+                    let mut nf = Flags::default();
+                    nf.int.nuw = flags.int.nuw;
+                    nf.int.nsw = flags.int.nsw && k != w - 1;
+                    return new(BinOp::Shl, nf, x, konst(u128::from(k)));
+                }
+                Act::Nothing
+            }
+            BinOp::UDiv => {
+                let Some(c) = c.filter(|c| c.is_power_of_two()) else {
+                    return Act::Nothing;
+                };
+                let mut nf = Flags::default();
+                nf.int.exact = flags.int.exact;
+                let name = self.f.inst(i).name.clone().unwrap_or_default();
+                let v = self.build(
+                    Op::Bin(BinOp::LShr, nf),
+                    ty,
+                    vec![x, konst(u128::from(c.trailing_zeros()))],
+                    &name,
+                );
+                self.replace(i, v)
+            }
+            BinOp::URem => {
+                let Some(c) = c.filter(|c| c.is_power_of_two()) else {
+                    return Act::Nothing;
+                };
+                new(BinOp::And, Flags::default(), x, konst(c - 1))
+            }
+            BinOp::Xor => {
+                // foldNot: not (cmp) -> the inverse cmp, if it has no other use
+                if c == Some(ones(w))
+                    && let Some(d) = x.as_inst()
+                    && self.users[d.0 as usize].len() == 1
+                    && let Op::ICmp(pred, _) = self.f.inst(d).op
+                {
+                    self.f.inst_mut(d).op = Op::ICmp(pred.inverse(), false);
+                    return self.replace(i, x);
+                }
+                Act::Nothing
+            }
+            _ => Act::Nothing,
+        }
+    }
+
+    fn icmp(&mut self, i: InstId) -> Act {
+        let mut changed = false;
+        if self.complexity(&self.arg(i, 0)) < self.complexity(&self.arg(i, 1)) {
+            self.f.inst_mut(i).args.swap(0, 1);
+            if let Op::ICmp(p, s) = self.f.inst(i).op {
+                self.f.inst_mut(i).op = Op::ICmp(p.swapped(), s);
+            }
+            changed = true;
+        }
+        if let Some(v) = simplify(&self.query(i), i) {
+            return self.replace(i, v);
+        }
+        let Op::ICmp(pred, _) = self.f.inst(i).op else {
+            return Act::Nothing;
+        };
+        let (x, y) = (self.arg(i, 0), self.arg(i, 1));
+        let new = |p: IPred, a: Value, b: Value| {
+            Act::New(Box::new(Inst {
+                op: Op::ICmp(p, false),
+                ty: Type::I1,
+                args: vec![a, b],
+                name: None,
+            }))
+        };
+        // canonicalizeCmpWithConstant: x <= C -> x < C+1, x >= C -> x > C-1
+        if let Some((w, c)) = int_of(&y)
+            && matches!(pred, IPred::Sle | IPred::Sge | IPred::Ule | IPred::Uge)
+        {
+            let extreme = match pred {
+                IPred::Sle => c == ones(w) >> 1,
+                IPred::Sge => c == 1u128 << (w - 1),
+                IPred::Ule => c == ones(w),
+                _ => c == 0,
+            };
+            if !extreme {
+                let (p, k) = match pred {
+                    IPred::Sle => (IPred::Slt, c.wrapping_add(1)),
+                    IPred::Ule => (IPred::Ult, c.wrapping_add(1)),
+                    IPred::Sge => (IPred::Sgt, c.wrapping_sub(1)),
+                    _ => (IPred::Ugt, c.wrapping_sub(1)),
+                };
+                return new(p, x, Value::Const(Constant::int(w, truncate(k, w))));
+            }
+        }
+        // canonicalizeICmpPredicate: the inverse predicate, its users swapped
+        if matches!(
+            pred,
+            IPred::Ne | IPred::Sle | IPred::Sge | IPred::Ule | IPred::Uge
+        ) && self.freely_invertible(i)
+        {
+            self.f.inst_mut(i).op = Op::ICmp(pred.inverse(), false);
+            let name = self.f.inst(i).name.clone();
+            self.f.inst_mut(i).name = None;
+            if let Some(n) = name {
+                if let Some(names) = &mut self.names {
+                    names.remove(&n);
+                }
+                let n = self.unique(&alloc::format!("{n}.not"));
+                self.f.inst_mut(i).name = Some(n);
+            }
+            self.invert_users(i);
+            return Act::Same;
+        }
+        // icmp eq/ne (zext i1 b), 0 -> icmp eq/ne b, false
+        if matches!(pred, IPred::Eq | IPred::Ne)
+            && int_of(&y).is_some_and(|(_, c)| c == 0)
+            && let Some(d) = x.as_inst()
+            && let Op::Cast(CastOp::ZExt, _) = self.f.inst(d).op
+            && self.f.value_type(&self.arg(d, 0)) == Type::I1
+        {
+            let b = self.arg(d, 0);
+            return new(pred, b, Value::Const(Constant::bool(false)));
+        }
+        if changed { Act::Same } else { Act::Nothing }
+    }
+
+    /// LLVM's `canFreelyInvertAllUsersOf`.
+    fn freely_invertible(&self, i: InstId) -> bool {
+        let me = Value::Inst(i);
+        self.users_of(i).iter().all(|&u| {
+            let inst = self.f.inst(u);
+            match &inst.op {
+                Op::Select(_) => {
+                    inst.args[0] == me
+                        && inst.args[1] != me
+                        && inst.args[2] != me
+                        && !self.logical(u)
+                }
+                Op::CondBr(..) => true,
+                Op::Bin(BinOp::Xor, _) => int_of(&inst.args[1]).is_some_and(|(w, c)| c == ones(w)),
+                _ => false,
+            }
+        })
+    }
+
+    /// `select a, b, false` or `select a, true, b` (an `i1` one).
+    fn logical(&self, s: InstId) -> bool {
+        let inst = self.f.inst(s);
+        inst.ty == Type::I1
+            && (int_of(&inst.args[2]).is_some_and(|(_, c)| c == 0)
+                || int_of(&inst.args[1]).is_some_and(|(_, c)| c == 1))
+    }
+
+    /// LLVM's `freelyInvertAllUsersOf`.
+    fn invert_users(&mut self, i: InstId) {
+        let mut seen = Vec::new();
+        for u in self.users_of(i) {
+            if seen.contains(&u) {
+                continue;
+            }
+            seen.push(u);
+            match self.f.inst(u).op.clone() {
+                Op::Select(_) => self.f.inst_mut(u).args.swap(1, 2),
+                Op::CondBr(t, e) => self.f.inst_mut(u).op = Op::CondBr(e, t),
+                _ => {
+                    self.replace(u, Value::Inst(i));
+                    self.add(u);
+                }
+            }
+        }
+    }
+
+    fn cond_br(&mut self, i: InstId) -> Act {
+        let Op::CondBr(t, e) = self.f.inst(i).op else {
+            return Act::Nothing;
+        };
+        let cond = self.arg(i, 0);
+        // br (not X), T, F -> br X, F, T
+        if let Some((BinOp::Xor, _, d)) = self.bin_of(&cond)
+            && int_of(&self.arg(d, 1)).is_some_and(|(w, c)| c == ones(w))
+            && self.arg(d, 0).as_const().is_none()
+        {
+            self.f.inst_mut(i).op = Op::CondBr(e, t);
+            let x = self.arg(d, 0);
+            self.replace_operand(i, 0, x);
+            return Act::Same;
+        }
+        if cond.as_const().is_none() && t == e {
+            self.replace_operand(i, 0, Value::Const(Constant::bool(false)));
+            return Act::Same;
+        }
+        // the condition's uses the edges dominate are known
+        if let Some(c) = cond.as_inst()
+            && t != e
+        {
+            let b = self.block[i.0 as usize].unwrap();
+            for u in self.users_of(c) {
+                if u == i || self.dead[u.0 as usize] || matches!(self.f.inst(u).op, Op::Phi { .. })
+                {
+                    continue;
+                }
+                let Some(ub) = self.block[u.0 as usize] else {
+                    continue;
+                };
+                let known = if self.edge_dominates(b, t, ub) {
+                    true
+                } else if self.edge_dominates(b, e, ub) {
+                    false
+                } else {
+                    continue;
+                };
+                if let Some(k) = self.f.inst(u).args.iter().position(|a| *a == cond) {
+                    self.replace_operand(u, k, Value::Const(Constant::bool(known)));
+                    self.add(u);
+                }
+            }
+        }
+        Act::Nothing
+    }
+
+    /// Whether the edge `src` to `dst` dominates `ub`.
+    fn edge_dominates(&self, src: BlockId, dst: BlockId, ub: BlockId) -> bool {
+        if !self.dt.dominates(dst, ub) {
+            return false;
+        }
+        let preds = self.dt.preds(dst);
+        let mut seen = false;
+        for &p in preds {
+            if p == src {
+                if seen {
+                    return false;
+                }
+                seen = true;
+            } else if !self.dt.dominates(dst, p) {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+/// Whether a store, call or the like.
+fn writes(inst: &Inst) -> bool {
+    match &inst.op {
+        Op::Load {
+            volatile, atomic, ..
+        } => *volatile || atomic.is_some(),
+        Op::Store { .. }
+        | Op::Call(_)
+        | Op::Invoke { .. }
+        | Op::AtomicRmw { .. }
+        | Op::CmpXchg { .. }
+        | Op::Fence(_)
+        | Op::VaArg => true,
+        _ => false,
+    }
+}
+
+fn drop_poison_flags(mut f: Flags) -> Flags {
+    f.int.nuw = false;
+    f.int.nsw = false;
+    f.int.exact = false;
+    f.int.disjoint = false;
+    f
+}
+
+/// LLVM's `maintainNoSignedWrap`: `B op C` of constants does not overflow, signed.
+fn keeps_nsw(op: BinOp, flags: Flags, b: &Value, c: &Value) -> bool {
+    if !flags.int.nsw {
+        return false;
+    }
+    let (Some((w, x)), Some((_, y))) = (int_of(b), int_of(c)) else {
+        return false;
+    };
+    let (x, y) = (sign_extend(x, w), sign_extend(y, w));
+    let r = match op {
+        BinOp::Add => x.checked_add(y),
+        BinOp::Sub => x.checked_sub(y),
+        BinOp::Mul => x.checked_mul(y),
+        _ => None,
+    };
+    r.is_some_and(|r| sign_extend(truncate(r as u128, w), w) == r)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::check;
+
+    #[test]
+    fn arithmetic() {
+        check(
+            "instcombine",
+            include_str!("../../tests/opt/instcombine/arith.ll"),
+            include_str!("../../tests/opt/instcombine/arith.expected.ll"),
+        );
+    }
+
+    #[test]
+    fn compares() {
+        check(
+            "instcombine",
+            include_str!("../../tests/opt/instcombine/cmp.ll"),
+            include_str!("../../tests/opt/instcombine/cmp.expected.ll"),
+        );
+    }
+
+    #[test]
+    fn sinking_and_branches() {
+        check(
+            "instcombine",
+            include_str!("../../tests/opt/instcombine/sink.ll"),
+            include_str!("../../tests/opt/instcombine/sink.expected.ll"),
+        );
+    }
+}
