@@ -250,5 +250,432 @@ mod tests {
 
 "#,
         }
+        accept loop_cover_0 {
+            input: r#"func.func @acc_loop_container() {
+  %c0 = arith.constant 0 : index
+  %c10 = arith.constant 10 : index
+  %c1 = arith.constant 1 : index
+  acc.loop {
+    scf.for %arg4 = %c0 to %c10 step %c1 {
+      scf.for %arg5 = %c0 to %c10 step %c1 {
+        scf.yield
+      }
+      scf.yield
+    }
+    acc.yield
+  } attributes { collapse = [2], collapseDeviceType = [#acc.device_type<none>], independent = [#acc.device_type<none>]}
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @acc_loop_container() {
+    %c0 = arith.constant 0 : index
+    %c10 = arith.constant 10 : index
+    %c1 = arith.constant 1 : index
+    acc.loop {
+      scf.for %arg0 = %c0 to %c10 step %c1 {
+        scf.for %arg1 = %c0 to %c10 step %c1 {
+        }
+      }
+      acc.yield
+    } attributes {collapse = [2], collapseDeviceType = [#acc.device_type<none>], independent = [#acc.device_type<none>]}
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "acc_loop_container"}> ({
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "arith.constant"() <{value = 10 : index}> : () -> index
+    %2 = "arith.constant"() <{value = 1 : index}> : () -> index
+    "acc.loop"() <{collapse = [2], collapseDeviceType = [#acc.device_type<none>], independent = [#acc.device_type<none>], operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+      "scf.for"(%0, %1, %2) ({
+      ^bb0(%arg0: index):
+        "scf.for"(%0, %1, %2) ({
+        ^bb0(%arg1: index):
+          "scf.yield"() : () -> ()
+        }) : (index, index, index) -> ()
+        "scf.yield"() : () -> ()
+      }) : (index, index, index) -> ()
+      "acc.yield"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept loop_cover_1 {
+            input: r#"func.func @single_loop_remark(%arg0: memref<100xf32>) {
+  %c0 = arith.constant 0 : index
+  %c100 = arith.constant 100 : index
+  %c1 = arith.constant 1 : index
+  %c4 = arith.constant 4 : index
+  acc.loop tile({%c4 : index}) control(%i : index) = (%c0 : index) to (%c100 : index) step (%c1 : index) {
+    %val = arith.index_castui %i : index to i32
+    %fval = arith.sitofp %val : i32 to f32
+    memref.store %fval, %arg0[%i] : memref<100xf32>
+    acc.yield
+  } attributes {independent = [#acc.device_type<none>]}
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @single_loop_remark(%arg0: memref<100xf32>) {
+    %c0 = arith.constant 0 : index
+    %c100 = arith.constant 100 : index
+    %c1 = arith.constant 1 : index
+    %c4 = arith.constant 4 : index
+    acc.loop tile({%c4 : index}) control(%arg1 : index) = (%c0 : index) to (%c100 : index)  step (%c1 : index) {
+      %0 = arith.index_castui %arg1 : index to i32
+      %1 = arith.sitofp %0 : i32 to f32
+      memref.store %1, %arg0[%arg1] : memref<100xf32>
+      acc.yield
+    } attributes {independent = [#acc.device_type<none>]}
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<100xf32>) -> (), sym_name = "single_loop_remark"}> ({
+  ^bb0(%arg0: memref<100xf32>):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "arith.constant"() <{value = 100 : index}> : () -> index
+    %2 = "arith.constant"() <{value = 1 : index}> : () -> index
+    %3 = "arith.constant"() <{value = 4 : index}> : () -> index
+    "acc.loop"(%0, %1, %2, %3) <{independent = [#acc.device_type<none>], operandSegmentSizes = array<i32: 1, 1, 1, 0, 0, 0, 1, 0, 0, 0, 0>, tileOperandsDeviceType = [#acc.device_type<none>], tileOperandsSegments = array<i32: 1>}> ({
+    ^bb0(%arg1: index):
+      %4 = "arith.index_castui"(%arg1) : (index) -> i32
+      %5 = "arith.sitofp"(%4) : (i32) -> f32
+      "memref.store"(%5, %arg0, %arg1) : (f32, memref<100xf32>, index) -> ()
+      "acc.yield"() : () -> ()
+    }) : (index, index, index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept loop_cover_2 {
+            input: r#"acc.routine @acc_routine_loop func(@orphan_loop) seq
+func.func @orphan_loop(%arg0 : memref<i32>) attributes {acc.routine_info = #acc.routine_info<[@acc_routine_loop]>} {
+  %c0 = arith.constant 0 : i32
+  %c10 = arith.constant 10 : i32
+  %c1 = arith.constant 1 : i32
+  acc.loop control(%iv : i32) = (%c0 : i32) to (%c10 : i32) step (%c1 : i32) {
+    memref.store %iv, %arg0[] : memref<i32>
+    acc.yield
+  } attributes {inclusiveUpperbound = array<i1: true>, seq = [#acc.device_type<none>]}
+  return
+}
+
+// Nested orphan acc.loop should be converted to nested scf.for
+"#,
+            custom: r#"module {
+  acc.routine @acc_routine_loop func(@orphan_loop) seq 
+  func.func @orphan_loop(%arg0: memref<i32>) attributes {acc.routine_info = #acc.routine_info<[@acc_routine_loop]>} {
+    %c0_i32 = arith.constant 0 : i32
+    %c10_i32 = arith.constant 10 : i32
+    %c1_i32 = arith.constant 1 : i32
+    acc.loop control(%arg1 : i32) = (%c0_i32 : i32) to (%c10_i32 : i32)  step (%c1_i32 : i32) {
+      memref.store %arg1, %arg0[] : memref<i32>
+      acc.yield
+    } attributes {inclusiveUpperbound = array<i1: true>, seq = [#acc.device_type<none>]}
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "acc.routine"() <{func_name = @orphan_loop, seq = [#acc.device_type<none>], sym_name = "acc_routine_loop"}> : () -> ()
+  "func.func"() <{function_type = (memref<i32>) -> (), sym_name = "orphan_loop"}> ({
+  ^bb0(%arg0: memref<i32>):
+    %0 = "arith.constant"() <{value = 0 : i32}> : () -> i32
+    %1 = "arith.constant"() <{value = 10 : i32}> : () -> i32
+    %2 = "arith.constant"() <{value = 1 : i32}> : () -> i32
+    "acc.loop"(%0, %1, %2) <{inclusiveUpperbound = array<i1: true>, operandSegmentSizes = array<i32: 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0>, seq = [#acc.device_type<none>]}> ({
+    ^bb0(%arg1: i32):
+      "memref.store"(%arg1, %arg0) : (i32, memref<i32>) -> ()
+      "acc.yield"() : () -> ()
+    }) : (i32, i32, i32) -> ()
+    "func.return"() : () -> ()
+  }) {acc.routine_info = #acc.routine_info<[@acc_routine_loop]>} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept loop_cover_3 {
+            input: r#"acc.routine @routine_vector_with_loop func(@device_routine_vector_with_loop) vector
+func.func @device_routine_vector_with_loop(%buf: memref<8xi32>) attributes {acc.specialized_routine = #acc.specialized_routine<@routine_vector_with_loop, <vector>, "host_routine_vector_with_loop">} {
+  %c0 = arith.constant 0 : index
+  %c1 = arith.constant 1 : index
+  %c8 = arith.constant 8 : index
+  %c0_i32 = arith.constant 0 : i32
+
+  acc.loop control(%i : index) = (%c0 : index) to (%c8 : index) step (%c1 : index) {
+    memref.store %c0_i32, %buf[%i] : memref<8xi32>
+    acc.yield
+  } attributes {independent = [#acc.device_type<none>], vector = [#acc.device_type<none>]}
+  return
+}
+"#,
+            custom: r#"module {
+  acc.routine @routine_vector_with_loop func(@device_routine_vector_with_loop) vector 
+  func.func @device_routine_vector_with_loop(%arg0: memref<8xi32>) attributes {acc.specialized_routine = #acc.specialized_routine<@routine_vector_with_loop, <vector>, "host_routine_vector_with_loop">} {
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c8 = arith.constant 8 : index
+    %c0_i32 = arith.constant 0 : i32
+    acc.loop vector control(%arg1 : index) = (%c0 : index) to (%c8 : index)  step (%c1 : index) {
+      memref.store %c0_i32, %arg0[%arg1] : memref<8xi32>
+      acc.yield
+    } attributes {independent = [#acc.device_type<none>]}
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "acc.routine"() <{func_name = @device_routine_vector_with_loop, sym_name = "routine_vector_with_loop", vector = [#acc.device_type<none>]}> : () -> ()
+  "func.func"() <{function_type = (memref<8xi32>) -> (), sym_name = "device_routine_vector_with_loop"}> ({
+  ^bb0(%arg0: memref<8xi32>):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "arith.constant"() <{value = 1 : index}> : () -> index
+    %2 = "arith.constant"() <{value = 8 : index}> : () -> index
+    %3 = "arith.constant"() <{value = 0 : i32}> : () -> i32
+    "acc.loop"(%0, %2, %1) <{independent = [#acc.device_type<none>], operandSegmentSizes = array<i32: 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0>, vector = [#acc.device_type<none>]}> ({
+    ^bb0(%arg1: index):
+      "memref.store"(%3, %arg0, %arg1) : (i32, memref<8xi32>, index) -> ()
+      "acc.yield"() : () -> ()
+    }) : (index, index, index) -> ()
+    "func.return"() : () -> ()
+  }) {acc.specialized_routine = #acc.specialized_routine<@routine_vector_with_loop, <vector>, "host_routine_vector_with_loop">} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept loop_cover_4 {
+            input: r#"func.func @parallel_loop_auto_gang(%buf: memref<1xi32>) {
+  %c0 = arith.constant 0 : index
+  %c1_i32 = arith.constant 1 : i32
+  %c10_i32 = arith.constant 10 : i32
+  %c100_i32 = arith.constant 100 : i32
+
+  %dev = acc.copyin varPtr(%buf : memref<1xi32>) -> memref<1xi32>
+  acc.parallel num_gangs({%c10_i32 : i32}) dataOperands(%dev : memref<1xi32>) {
+    acc.loop gang control(%arg0 : i32) = (%c1_i32 : i32) to (%c100_i32 : i32) step (%c1_i32 : i32) {
+      memref.store %arg0, %dev[%c0] : memref<1xi32>
+      acc.yield
+    } attributes {auto_ = [#acc.device_type<none>]}
+    acc.yield
+  }
+  acc.copyout accPtr(%dev : memref<1xi32>) to varPtr(%buf : memref<1xi32>)
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @parallel_loop_auto_gang(%arg0: memref<1xi32>) {
+    %c0 = arith.constant 0 : index
+    %c1_i32 = arith.constant 1 : i32
+    %c10_i32 = arith.constant 10 : i32
+    %c100_i32 = arith.constant 100 : i32
+    %0 = acc.copyin varPtr(%arg0 : memref<1xi32>) -> memref<1xi32>
+    acc.parallel dataOperands(%0 : memref<1xi32>) num_gangs({%c10_i32 : i32}) {
+      acc.loop gang control(%arg1 : i32) = (%c1_i32 : i32) to (%c100_i32 : i32)  step (%c1_i32 : i32) {
+        memref.store %arg1, %0[%c0] : memref<1xi32>
+        acc.yield
+      } attributes {auto_ = [#acc.device_type<none>]}
+      acc.yield
+    }
+    acc.copyout accPtr(%0 : memref<1xi32>) to varPtr(%arg0 : memref<1xi32>)
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<1xi32>) -> (), sym_name = "parallel_loop_auto_gang"}> ({
+  ^bb0(%arg0: memref<1xi32>):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "arith.constant"() <{value = 1 : i32}> : () -> i32
+    %2 = "arith.constant"() <{value = 10 : i32}> : () -> i32
+    %3 = "arith.constant"() <{value = 100 : i32}> : () -> i32
+    %4 = "acc.copyin"(%arg0) <{dataClause = #acc<data_clause acc_copyin>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = i32}> : (memref<1xi32>) -> memref<1xi32>
+    "acc.parallel"(%2, %4) <{numGangsDeviceType = [#acc.device_type<none>], numGangsSegments = array<i32: 1>, operandSegmentSizes = array<i32: 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1>}> ({
+      "acc.loop"(%1, %3, %1) <{auto_ = [#acc.device_type<none>], gang = [#acc.device_type<none>], operandSegmentSizes = array<i32: 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+      ^bb0(%arg1: i32):
+        "memref.store"(%arg1, %4, %0) : (i32, memref<1xi32>, index) -> ()
+        "acc.yield"() : () -> ()
+      }) : (i32, i32, i32) -> ()
+      "acc.yield"() : () -> ()
+    }) : (i32, memref<1xi32>) -> ()
+    "acc.copyout"(%4, %arg0) <{dataClause = #acc<data_clause acc_copyout>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 1, 0, 0>, structured = true, varType = i32}> : (memref<1xi32>, memref<1xi32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept loop_cover_5 {
+            input: r#"func.func @acc_combined() {
+  %c0 = arith.constant 0 : index
+  %c10 = arith.constant 10 : index
+  %c1 = arith.constant 1 : index
+
+  acc.parallel combined(loop) {
+    acc.loop combined(parallel) control(%arg3 : index) = (%c0 : index) to (%c10 : index) step (%c1 : index) {
+      acc.yield
+    } attributes {independent = [#acc.device_type<none>]}
+    acc.terminator
+  }
+
+  acc.kernels combined(loop) {
+    acc.loop combined(kernels) control(%arg3 : index) = (%c0 : index) to (%c10 : index) step (%c1 : index) {
+      acc.yield
+    } attributes {auto_ = [#acc.device_type<none>]}
+    acc.terminator
+  }
+
+  acc.serial combined(loop) {
+    acc.loop combined(serial) control(%arg3 : index) = (%c0 : index) to (%c10 : index) step (%c1 : index) {
+      acc.yield
+    } attributes {seq = [#acc.device_type<none>]}
+    acc.terminator
+  }
+
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @acc_combined() {
+    %c0 = arith.constant 0 : index
+    %c10 = arith.constant 10 : index
+    %c1 = arith.constant 1 : index
+    acc.parallel combined(loop) {
+      acc.loop combined(parallel) control(%arg0 : index) = (%c0 : index) to (%c10 : index)  step (%c1 : index) {
+        acc.yield
+      } attributes {independent = [#acc.device_type<none>]}
+      acc.terminator
+    }
+    acc.kernels combined(loop) {
+      acc.loop combined(kernels) control(%arg0 : index) = (%c0 : index) to (%c10 : index)  step (%c1 : index) {
+        acc.yield
+      } attributes {auto_ = [#acc.device_type<none>]}
+      acc.terminator
+    }
+    acc.serial combined(loop) {
+      acc.loop combined(serial) control(%arg0 : index) = (%c0 : index) to (%c10 : index)  step (%c1 : index) {
+        acc.yield
+      } attributes {seq = [#acc.device_type<none>]}
+      acc.terminator
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "acc_combined"}> ({
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "arith.constant"() <{value = 10 : index}> : () -> index
+    %2 = "arith.constant"() <{value = 1 : index}> : () -> index
+    "acc.parallel"() <{combined, operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+      "acc.loop"(%0, %1, %2) <{combined = #acc.combined_constructs<parallel_loop>, independent = [#acc.device_type<none>], operandSegmentSizes = array<i32: 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+      ^bb0(%arg2: index):
+        "acc.yield"() : () -> ()
+      }) : (index, index, index) -> ()
+      "acc.terminator"() : () -> ()
+    }) : () -> ()
+    "acc.kernels"() <{combined, operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+      "acc.loop"(%0, %1, %2) <{auto_ = [#acc.device_type<none>], combined = #acc.combined_constructs<kernels_loop>, operandSegmentSizes = array<i32: 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+      ^bb0(%arg1: index):
+        "acc.yield"() : () -> ()
+      }) : (index, index, index) -> ()
+      "acc.terminator"() : () -> ()
+    }) : () -> ()
+    "acc.serial"() <{combined, operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+      "acc.loop"(%0, %1, %2) <{combined = #acc.combined_constructs<serial_loop>, operandSegmentSizes = array<i32: 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0>, seq = [#acc.device_type<none>]}> ({
+      ^bb0(%arg0: index):
+        "acc.yield"() : () -> ()
+      }) : (index, index, index) -> ()
+      "acc.terminator"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept loop_cover_6 {
+            input: r#"func.func @worker_num_with_multi_dim_tile(%arg0: memref<100x50xf32>) {
+  %c0 = arith.constant 0 : index
+  %c100 = arith.constant 100 : index
+  %c50 = arith.constant 50 : index
+  %c1 = arith.constant 1 : index
+  %c4 = arith.constant 4 : index
+  %c8 = arith.constant 8 : index
+  %cw = arith.constant 4 : i32
+  acc.loop worker(%cw : i32) vector tile({%c4 : index, %c8 : index}) control(%i : index, %j : index) = (%c0, %c0 : index, index) to (%c100, %c50 : index, index) step (%c1, %c1 : index, index) {
+    %sum = arith.addi %i, %j : index
+    %val = arith.index_castui %sum : index to i32
+    %fval = arith.sitofp %val : i32 to f32
+    memref.store %fval, %arg0[%i, %j] : memref<100x50xf32>
+    acc.yield
+  } attributes {independent = [#acc.device_type<none>]}
+  return
+}
+
+// Test unknown tile size (*) represented as -1
+// Should use default tile size (32)
+
+// Tile loop with default tile size
+"#,
+            custom: r#"module {
+  func.func @worker_num_with_multi_dim_tile(%arg0: memref<100x50xf32>) {
+    %c0 = arith.constant 0 : index
+    %c100 = arith.constant 100 : index
+    %c50 = arith.constant 50 : index
+    %c1 = arith.constant 1 : index
+    %c4 = arith.constant 4 : index
+    %c8 = arith.constant 8 : index
+    %c4_i32 = arith.constant 4 : i32
+    acc.loop worker(%c4_i32 : i32) vector tile({%c4 : index, %c8 : index}) control(%arg1 : index, %arg2 : index) = (%c0, %c0 : index, index) to (%c100, %c50 : index, index)  step (%c1, %c1 : index, index) {
+      %0 = arith.addi %arg1, %arg2 : index
+      %1 = arith.index_castui %0 : index to i32
+      %2 = arith.sitofp %1 : i32 to f32
+      memref.store %2, %arg0[%arg1, %arg2] : memref<100x50xf32>
+      acc.yield
+    } attributes {independent = [#acc.device_type<none>]}
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<100x50xf32>) -> (), sym_name = "worker_num_with_multi_dim_tile"}> ({
+  ^bb0(%arg0: memref<100x50xf32>):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "arith.constant"() <{value = 100 : index}> : () -> index
+    %2 = "arith.constant"() <{value = 50 : index}> : () -> index
+    %3 = "arith.constant"() <{value = 1 : index}> : () -> index
+    %4 = "arith.constant"() <{value = 4 : index}> : () -> index
+    %5 = "arith.constant"() <{value = 8 : index}> : () -> index
+    %6 = "arith.constant"() <{value = 4 : i32}> : () -> i32
+    "acc.loop"(%0, %0, %1, %2, %3, %3, %6, %4, %5) <{independent = [#acc.device_type<none>], operandSegmentSizes = array<i32: 2, 2, 2, 0, 1, 0, 2, 0, 0, 0, 0>, tileOperandsDeviceType = [#acc.device_type<none>], tileOperandsSegments = array<i32: 2>, vector = [#acc.device_type<none>], workerNumOperandsDeviceType = [#acc.device_type<none>]}> ({
+    ^bb0(%arg1: index, %arg2: index):
+      %7 = "arith.addi"(%arg1, %arg2) <{overflowFlags = #arith.overflow<none>}> : (index, index) -> index
+      %8 = "arith.index_castui"(%7) : (index) -> i32
+      %9 = "arith.sitofp"(%8) : (i32) -> f32
+      "memref.store"(%9, %arg0, %arg1, %arg2) : (f32, memref<100x50xf32>, index, index) -> ()
+      "acc.yield"() : () -> ()
+    }) : (index, index, index, index, index, index, i32, index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

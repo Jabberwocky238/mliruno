@@ -243,5 +243,63 @@ func.func @return_sharding_offs(%arg0: tensor<?x?xf32>) -> (tensor<?x?xf32>, !sh
 
 "#,
         }
+        accept sharding_cover_0 {
+            input: r#"shard.grid @grid4x4(shape = 4x4)
+func.func @test_halo_sizes() -> !shard.sharding {
+  %c2_i64 = arith.constant 2 : i64
+  %sharding = shard.sharding @grid4x4 split_axes = [[0], [1]] halo_sizes = [1, %c2_i64, %c2_i64, 22] : !shard.sharding
+  return %sharding : !shard.sharding
+}
+"#,
+            custom: r#"module {
+  shard.grid @grid4x4(shape = 4x4)
+  func.func @test_halo_sizes() -> !shard.sharding {
+    %c2_i64 = arith.constant 2 : i64
+    %sharding = shard.sharding @grid4x4 split_axes = [[0], [1]] halo_sizes = [1, %c2_i64, %c2_i64, 22] : !shard.sharding
+    return %sharding : !shard.sharding
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "shard.grid"() <{shape = array<i64: 4, 4>, sym_name = "grid4x4"}> : () -> ()
+  "func.func"() <{function_type = () -> !shard.sharding, sym_name = "test_halo_sizes"}> ({
+    %0 = "arith.constant"() <{value = 2 : i64}> : () -> i64
+    %1 = "shard.sharding"(%0, %0) <{grid = @grid4x4, operandSegmentSizes = array<i32: 0, 2>, split_axes = #shard<axisarray[[0], [1]]>, static_halo_sizes = array<i64: 1, -9223372036854775808, -9223372036854775808, 22>, static_sharded_dims_offsets = array<i64>}> : (i64, i64) -> !shard.sharding
+    "func.return"(%1) : (!shard.sharding) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept sharding_cover_1 {
+            input: r#"shard.grid @grid4x4(shape = 4x4)
+func.func @test_shard_offs() -> !shard.sharding {
+  %c2_i64 = arith.constant 2 : i64
+  %sharding = shard.sharding @grid4x4 split_axes = [[0], [1]] sharded_dims_offsets = [0, 1, %c2_i64, 3, 4, 0, %c2_i64, 3, 4, 22] : !shard.sharding
+  return %sharding : !shard.sharding
+}
+"#,
+            custom: r#"module {
+  shard.grid @grid4x4(shape = 4x4)
+  func.func @test_shard_offs() -> !shard.sharding {
+    %c2_i64 = arith.constant 2 : i64
+    %sharding = shard.sharding @grid4x4 split_axes = [[0], [1]] sharded_dims_offsets = [0, 1, %c2_i64, 3, 4, 0, %c2_i64, 3, 4, 22] : !shard.sharding
+    return %sharding : !shard.sharding
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "shard.grid"() <{shape = array<i64: 4, 4>, sym_name = "grid4x4"}> : () -> ()
+  "func.func"() <{function_type = () -> !shard.sharding, sym_name = "test_shard_offs"}> ({
+    %0 = "arith.constant"() <{value = 2 : i64}> : () -> i64
+    %1 = "shard.sharding"(%0, %0) <{grid = @grid4x4, operandSegmentSizes = array<i32: 2, 0>, split_axes = #shard<axisarray[[0], [1]]>, static_halo_sizes = array<i64>, static_sharded_dims_offsets = array<i64: 0, 1, -9223372036854775808, 3, 4, 0, -9223372036854775808, 3, 4, 22>}> : (i64, i64) -> !shard.sharding
+    "func.return"(%1) : (!shard.sharding) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

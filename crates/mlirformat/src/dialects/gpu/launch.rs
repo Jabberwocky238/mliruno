@@ -352,5 +352,74 @@ func.func @test_gpu_launch_region() {
 
 "#,
         }
+        accept launch_cover_0 {
+            input: r#"func.func @launch_cooperative() {
+  %cst = arith.constant 8 : index
+  gpu.launch blocks(%bx, %by, %bz) in (%gx = %cst, %gy = %cst, %gz = %cst)
+             threads(%tx, %ty, %tz) in (%bxs = %cst, %bys = %cst, %bzs = %cst)
+             cooperative {
+    gpu.terminator
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @launch_cooperative() {
+    %c8 = arith.constant 8 : index
+    gpu.launch blocks(%arg0, %arg1, %arg2) in (%arg6 = %c8, %arg7 = %c8, %arg8 = %c8) threads(%arg3, %arg4, %arg5) in (%arg9 = %c8, %arg10 = %c8, %arg11 = %c8) cooperative {
+      gpu.terminator
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "launch_cooperative"}> ({
+    %0 = "arith.constant"() <{value = 8 : index}> : () -> index
+    "gpu.launch"(%0, %0, %0, %0, %0, %0) <{cooperative, operandSegmentSizes = array<i32: 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0>}> ({
+    ^bb0(%arg0: index, %arg1: index, %arg2: index, %arg3: index, %arg4: index, %arg5: index, %arg6: index, %arg7: index, %arg8: index, %arg9: index, %arg10: index, %arg11: index):
+      "gpu.terminator"() : () -> ()
+    }) : (index, index, index, index, index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept launch_cover_1 {
+            input: r#"func.func @gpu_func(%arg0: memref<2x32xf32>, %arg1: memref<2x32xf32>, %arg2: memref<32xf32>, %arg3: f32, %arg4: !gpu.async.token, %arg5: index, %arg6: index) -> memref<2x32xf32> {
+  %c1 = arith.constant 1 : index  
+  %2 = gpu.launch async [%arg4] blocks(%arg7, %arg8, %arg9) in (%arg13 = %c1, %arg14 = %c1, %arg15 = %c1) threads(%arg10, %arg11, %arg12) in (%arg16 = %c1, %arg17 = %c1, %arg18 = %c1) {
+    gpu.terminator
+  } 
+  return %arg1 : memref<2x32xf32> 
+}
+"#,
+            custom: r#"module {
+  func.func @gpu_func(%arg0: memref<2x32xf32>, %arg1: memref<2x32xf32>, %arg2: memref<32xf32>, %arg3: f32, %arg4: !gpu.async.token, %arg5: index, %arg6: index) -> memref<2x32xf32> {
+    %c1 = arith.constant 1 : index
+    %0 = gpu.launch async [%arg4] blocks(%arg7, %arg8, %arg9) in (%arg13 = %c1, %arg14 = %c1, %arg15 = %c1) threads(%arg10, %arg11, %arg12) in (%arg16 = %c1, %arg17 = %c1, %arg18 = %c1) {
+      gpu.terminator
+    }
+    return %arg1 : memref<2x32xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<2x32xf32>, memref<2x32xf32>, memref<32xf32>, f32, !gpu.async.token, index, index) -> memref<2x32xf32>, sym_name = "gpu_func"}> ({
+  ^bb0(%arg0: memref<2x32xf32>, %arg1: memref<2x32xf32>, %arg2: memref<32xf32>, %arg3: f32, %arg4: !gpu.async.token, %arg5: index, %arg6: index):
+    %0 = "arith.constant"() <{value = 1 : index}> : () -> index
+    %1 = "gpu.launch"(%arg4, %0, %0, %0, %0, %0, %0) <{operandSegmentSizes = array<i32: 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0>}> ({
+    ^bb0(%arg7: index, %arg8: index, %arg9: index, %arg10: index, %arg11: index, %arg12: index, %arg13: index, %arg14: index, %arg15: index, %arg16: index, %arg17: index, %arg18: index):
+      "gpu.terminator"() : () -> ()
+    }) : (!gpu.async.token, index, index, index, index, index, index) -> !gpu.async.token
+    "func.return"(%arg1) : (memref<2x32xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

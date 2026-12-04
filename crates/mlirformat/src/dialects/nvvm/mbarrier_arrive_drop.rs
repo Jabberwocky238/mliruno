@@ -79,5 +79,51 @@ mod cases {
 
 "#,
         }
+        accept mbarrier_arrive_drop_cover_0 {
+            input: r#"llvm.func @mbarrier_arrive_drop_generic(%barrier: !llvm.ptr, %count : i32) {
+  %0 = nvvm.mbarrier.arrive_drop %barrier : !llvm.ptr  -> i64
+  %1 = nvvm.mbarrier.arrive_drop %barrier, %count : !llvm.ptr  -> i64
+  %2 = nvvm.mbarrier.arrive_drop %barrier, %count {scope = #nvvm.mem_scope<cta>} : !llvm.ptr  -> i64
+  %3 = nvvm.mbarrier.arrive_drop %barrier, %count {scope = #nvvm.mem_scope<cluster>} : !llvm.ptr  -> i64
+
+  %4 = nvvm.mbarrier.arrive_drop %barrier {relaxed = true} : !llvm.ptr  -> i64
+  %5 = nvvm.mbarrier.arrive_drop %barrier, %count {relaxed = true} : !llvm.ptr  -> i64
+  %6 = nvvm.mbarrier.arrive_drop %barrier, %count {scope = #nvvm.mem_scope<cta>, relaxed = true} : !llvm.ptr  -> i64
+  %7 = nvvm.mbarrier.arrive_drop %barrier, %count {scope = #nvvm.mem_scope<cluster>, relaxed = true} : !llvm.ptr  -> i64
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @mbarrier_arrive_drop_generic(%arg0: !llvm.ptr, %arg1: i32) {
+    %0 = nvvm.mbarrier.arrive_drop %arg0 : !llvm.ptr -> i64
+    %1 = nvvm.mbarrier.arrive_drop %arg0, %arg1 : !llvm.ptr -> i64
+    %2 = nvvm.mbarrier.arrive_drop %arg0, %arg1 : !llvm.ptr -> i64
+    %3 = nvvm.mbarrier.arrive_drop %arg0, %arg1 {scope = #nvvm.mem_scope<cluster>} : !llvm.ptr -> i64
+    %4 = nvvm.mbarrier.arrive_drop %arg0 {relaxed = true} : !llvm.ptr -> i64
+    %5 = nvvm.mbarrier.arrive_drop %arg0, %arg1 {relaxed = true} : !llvm.ptr -> i64
+    %6 = nvvm.mbarrier.arrive_drop %arg0, %arg1 {relaxed = true} : !llvm.ptr -> i64
+    %7 = nvvm.mbarrier.arrive_drop %arg0, %arg1 {relaxed = true, scope = #nvvm.mem_scope<cluster>} : !llvm.ptr -> i64
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr, i32)>, linkage = #llvm.linkage<external>, sym_name = "mbarrier_arrive_drop_generic", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr, %arg1: i32):
+    %0 = "nvvm.mbarrier.arrive_drop"(%arg0) <{relaxed = false, scope = #nvvm.mem_scope<cta>}> : (!llvm.ptr) -> i64
+    %1 = "nvvm.mbarrier.arrive_drop"(%arg0, %arg1) <{relaxed = false, scope = #nvvm.mem_scope<cta>}> : (!llvm.ptr, i32) -> i64
+    %2 = "nvvm.mbarrier.arrive_drop"(%arg0, %arg1) <{relaxed = false, scope = #nvvm.mem_scope<cta>}> : (!llvm.ptr, i32) -> i64
+    %3 = "nvvm.mbarrier.arrive_drop"(%arg0, %arg1) <{relaxed = false, scope = #nvvm.mem_scope<cluster>}> : (!llvm.ptr, i32) -> i64
+    %4 = "nvvm.mbarrier.arrive_drop"(%arg0) <{relaxed = true, scope = #nvvm.mem_scope<cta>}> : (!llvm.ptr) -> i64
+    %5 = "nvvm.mbarrier.arrive_drop"(%arg0, %arg1) <{relaxed = true, scope = #nvvm.mem_scope<cta>}> : (!llvm.ptr, i32) -> i64
+    %6 = "nvvm.mbarrier.arrive_drop"(%arg0, %arg1) <{relaxed = true, scope = #nvvm.mem_scope<cta>}> : (!llvm.ptr, i32) -> i64
+    %7 = "nvvm.mbarrier.arrive_drop"(%arg0, %arg1) <{relaxed = true, scope = #nvvm.mem_scope<cluster>}> : (!llvm.ptr, i32) -> i64
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

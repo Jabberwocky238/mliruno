@@ -63,5 +63,45 @@ mod tests {
 
 "#,
         }
+        accept masked_cover_0 {
+            input: r#"func.func @omp_masked(%filtered_thread_id : i32) -> () {
+  "omp.masked" (%filtered_thread_id) ({
+    omp.terminator
+  }) : (i32) -> ()
+
+  "omp.masked" () ({
+    omp.terminator
+  }) : () -> ()
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @omp_masked(%arg0: i32) {
+    omp.masked filter(%arg0 : i32) {
+      omp.terminator
+    }
+    omp.masked {
+      omp.terminator
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32) -> (), sym_name = "omp_masked"}> ({
+  ^bb0(%arg0: i32):
+    "omp.masked"(%arg0) ({
+      "omp.terminator"() : () -> ()
+    }) : (i32) -> ()
+    "omp.masked"() ({
+      "omp.terminator"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

@@ -66,5 +66,29 @@ mod cases {
 
 "#,
         }
+        accept convert_f32x2_to_s2f6x2_cover_0 {
+            input: r#"llvm.func @convert_f32x2_to_s2f6x2_vector_scale(%srcA : f32, %srcB : f32, %scale : i16) -> vector<2xi8> {
+  %res1 = nvvm.convert.f32x2.to.s2f6x2 %srcA, %srcB, %scale : vector<2xi8>
+  llvm.return %res1 : vector<2xi8>
+}
+"#,
+            custom: r#"module {
+  llvm.func @convert_f32x2_to_s2f6x2_vector_scale(%arg0: f32, %arg1: f32, %arg2: i16) -> vector<2xi8> {
+    %0 = nvvm.convert.f32x2.to.s2f6x2 %arg0, %arg1, %arg2 : vector<2xi8>
+    llvm.return %0 : vector<2xi8>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<vector<2xi8> (f32, f32, i16)>, linkage = #llvm.linkage<external>, sym_name = "convert_f32x2_to_s2f6x2_vector_scale", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: f32, %arg1: f32, %arg2: i16):
+    %0 = "nvvm.convert.f32x2.to.s2f6x2"(%arg0, %arg1, %arg2) <{relu = false}> : (f32, f32, i16) -> vector<2xi8>
+    "llvm.return"(%0) : (vector<2xi8>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

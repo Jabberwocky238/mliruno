@@ -60,5 +60,72 @@ mod tests {
 "#,
             error: r#"'nvvm.shfl.sync' op "return_value_and_is_valid" attribute must be specified when the return type is a struct type"#,
         }
+        accept shfl_sync_cover_0 {
+            input: r#"func.func @nvvm_shfl_pred(
+    %arg0 : i32, %arg1 : i32, %arg2 : i32,
+    %arg3 : i32, %arg4 : f32) -> !llvm.struct<(i32, i1)> {
+  %0 = nvvm.shfl.sync bfly %arg0, %arg3, %arg1, %arg2 {return_value_and_is_valid} : i32 -> !llvm.struct<(i32, i1)>
+  %1 = nvvm.shfl.sync bfly %arg0, %arg4, %arg1, %arg2 {return_value_and_is_valid} : f32 -> !llvm.struct<(f32, i1)>
+  llvm.return %0 : !llvm.struct<(i32, i1)>
+}
+"#,
+            custom: r#"module {
+  func.func @nvvm_shfl_pred(%arg0: i32, %arg1: i32, %arg2: i32, %arg3: i32, %arg4: f32) -> !llvm.struct<(i32, i1)> {
+    %0 = nvvm.shfl.sync bfly %arg0, %arg3, %arg1, %arg2 {return_value_and_is_valid} : i32 -> !llvm.struct<(i32, i1)>
+    %1 = nvvm.shfl.sync bfly %arg0, %arg4, %arg1, %arg2 {return_value_and_is_valid} : f32 -> !llvm.struct<(f32, i1)>
+    llvm.return %0 : !llvm.struct<(i32, i1)>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32, i32, i32, i32, f32) -> !llvm.struct<(i32, i1)>, sym_name = "nvvm_shfl_pred"}> ({
+  ^bb0(%arg0: i32, %arg1: i32, %arg2: i32, %arg3: i32, %arg4: f32):
+    %0 = "nvvm.shfl.sync"(%arg0, %arg3, %arg1, %arg2) <{kind = #nvvm<shfl_kind bfly>, return_value_and_is_valid}> : (i32, i32, i32, i32) -> !llvm.struct<(i32, i1)>
+    %1 = "nvvm.shfl.sync"(%arg0, %arg4, %arg1, %arg2) <{kind = #nvvm<shfl_kind bfly>, return_value_and_is_valid}> : (i32, f32, i32, i32) -> !llvm.struct<(f32, i1)>
+    "llvm.return"(%0) : (!llvm.struct<(i32, i1)>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept shfl_sync_cover_1 {
+            input: r#"func.func @nvvm_shfl(
+    %arg0 : i32, %arg1 : i32, %arg2 : i32,
+    %arg3 : i32, %arg4 : f32) -> i32 {
+  %0 = nvvm.shfl.sync bfly %arg0, %arg3, %arg1, %arg2 : i32 -> i32
+  %1 = nvvm.shfl.sync bfly %arg0, %arg4, %arg1, %arg2 : f32 -> f32
+  %2 = nvvm.shfl.sync up %arg0, %arg4, %arg1, %arg2 : f32 -> f32
+  %3 = nvvm.shfl.sync down %arg0, %arg4, %arg1, %arg2 : f32 -> f32
+  %4 = nvvm.shfl.sync idx %arg0, %arg4, %arg1, %arg2 : f32 -> f32
+  llvm.return %0 : i32
+}
+"#,
+            custom: r#"module {
+  func.func @nvvm_shfl(%arg0: i32, %arg1: i32, %arg2: i32, %arg3: i32, %arg4: f32) -> i32 {
+    %0 = nvvm.shfl.sync bfly %arg0, %arg3, %arg1, %arg2 : i32 -> i32
+    %1 = nvvm.shfl.sync bfly %arg0, %arg4, %arg1, %arg2 : f32 -> f32
+    %2 = nvvm.shfl.sync up %arg0, %arg4, %arg1, %arg2 : f32 -> f32
+    %3 = nvvm.shfl.sync down %arg0, %arg4, %arg1, %arg2 : f32 -> f32
+    %4 = nvvm.shfl.sync idx %arg0, %arg4, %arg1, %arg2 : f32 -> f32
+    llvm.return %0 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32, i32, i32, i32, f32) -> i32, sym_name = "nvvm_shfl"}> ({
+  ^bb0(%arg0: i32, %arg1: i32, %arg2: i32, %arg3: i32, %arg4: f32):
+    %0 = "nvvm.shfl.sync"(%arg0, %arg3, %arg1, %arg2) <{kind = #nvvm<shfl_kind bfly>}> : (i32, i32, i32, i32) -> i32
+    %1 = "nvvm.shfl.sync"(%arg0, %arg4, %arg1, %arg2) <{kind = #nvvm<shfl_kind bfly>}> : (i32, f32, i32, i32) -> f32
+    %2 = "nvvm.shfl.sync"(%arg0, %arg4, %arg1, %arg2) <{kind = #nvvm<shfl_kind up>}> : (i32, f32, i32, i32) -> f32
+    %3 = "nvvm.shfl.sync"(%arg0, %arg4, %arg1, %arg2) <{kind = #nvvm<shfl_kind down>}> : (i32, f32, i32, i32) -> f32
+    %4 = "nvvm.shfl.sync"(%arg0, %arg4, %arg1, %arg2) <{kind = #nvvm<shfl_kind idx>}> : (i32, f32, i32, i32) -> f32
+    "llvm.return"(%0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

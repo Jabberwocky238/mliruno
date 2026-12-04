@@ -152,5 +152,59 @@ mod tests {
 
 "#,
         }
+        accept store_cover_0 {
+            input: r#"func.func @volatile_store(%arg0 : f32) -> () {
+  %0 = spirv.Variable : !spirv.ptr<f32, Function>
+  spirv.Store  "Function" %0, %arg0 ["Volatile"] : f32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @volatile_store(%arg0: f32) {
+    %0 = spirv.Variable : !spirv.ptr<f32, Function>
+    spirv.Store "Function" %0, %arg0 ["Volatile"] : f32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32) -> (), sym_name = "volatile_store"}> ({
+  ^bb0(%arg0: f32):
+    %0 = "spirv.Variable"() <{storage_class = #spirv.storage_class<Function>}> : () -> !spirv.ptr<f32, Function>
+    "spirv.Store"(%0, %arg0) <{memory_access = #spirv.memory_access<Volatile>}> : (!spirv.ptr<f32, Function>, f32) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept store_cover_1 {
+            input: r#"func.func @aligned_store(%arg0 : f32) -> () {
+  %0 = spirv.Variable : !spirv.ptr<f32, Function>
+  spirv.Store  "Function" %0, %arg0 ["Aligned", 4] : f32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @aligned_store(%arg0: f32) {
+    %0 = spirv.Variable : !spirv.ptr<f32, Function>
+    spirv.Store "Function" %0, %arg0 ["Aligned", 4] : f32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32) -> (), sym_name = "aligned_store"}> ({
+  ^bb0(%arg0: f32):
+    %0 = "spirv.Variable"() <{storage_class = #spirv.storage_class<Function>}> : () -> !spirv.ptr<f32, Function>
+    "spirv.Store"(%0, %arg0) <{alignment = 4 : i32, memory_access = #spirv.memory_access<Aligned>}> : (!spirv.ptr<f32, Function>, f32) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

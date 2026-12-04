@@ -61,5 +61,25 @@ llvm.func @caller() -> i32 {
 
 "#,
         }
+        accept workitem_id_x_cover_0 {
+            input: r#"// Read the workitem id in the x dimension.
+%0 = rocdl.workitem.id.x : i32
+
+// Read with a known range constraint.
+%1 = rocdl.workitem.id.x range <i32, 0, 64> : i32
+"#,
+            custom: r#"module {
+  %0 = rocdl.workitem.id.x : i32
+  %1 = rocdl.workitem.id.x range <i32, 0, 64> : i32
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  %0 = "rocdl.workitem.id.x"() : () -> i32
+  %1 = "rocdl.workitem.id.x"() <{range = #llvm.constant_range<i32, 0, 64>}> : () -> i32
+}) : () -> ()
+
+"#,
+        }
     }
 }

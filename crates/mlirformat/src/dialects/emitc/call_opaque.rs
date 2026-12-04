@@ -109,5 +109,60 @@ mod tests {
 
 "#,
         }
+        accept call_opaque_cover_0 {
+            input: r#"func.func @call_opaque_with_template_arg() {
+  emitc.call_opaque "init_tile"() {template_args = [512 : index]} : () -> ()
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @call_opaque_with_template_arg() {
+    emitc.call_opaque "init_tile"() <{template_args = [512 : index]}> : () -> ()
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "call_opaque_with_template_arg"}> ({
+    "emitc.call_opaque"() <{callee = "init_tile", template_args = [512 : index]}> : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept call_opaque_cover_1 {
+            input: r#"func.func @test_if(%arg0: i1, %arg1: f32) {
+  scf.if %arg0 {
+     %0 = emitc.call_opaque "func_const"(%arg1) : (f32) -> i32
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @test_if(%arg0: i1, %arg1: f32) {
+    scf.if %arg0 {
+      %0 = emitc.call_opaque "func_const"(%arg1)  : (f32) -> i32
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i1, f32) -> (), sym_name = "test_if"}> ({
+  ^bb0(%arg0: i1, %arg1: f32):
+    "scf.if"(%arg0) ({
+      %0 = "emitc.call_opaque"(%arg1) <{callee = "func_const"}> : (f32) -> i32
+      "scf.yield"() : () -> ()
+    }, {
+    }) : (i1) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

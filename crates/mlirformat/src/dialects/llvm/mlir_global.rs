@@ -228,5 +228,52 @@ llvm.func @addr_dce(%x : !llvm.ptr) {
 "#,
             error: r#"'llvm.mlir.global' op symbol's parent must have the SymbolTable trait"#,
         }
+        accept mlir_global_cover_0 {
+            input: r#"// Alignment is optional
+llvm.mlir.global private constant @y(dense<1.0> : tensor<8xf32>) { alignment = 32 : i64 } : !llvm.array<8 x f32>
+"#,
+            custom: r#"module {
+  llvm.mlir.global private constant @y(dense<1.000000e+00> : tensor<8xf32>) {addr_space = 0 : i32, alignment = 32 : i64} : !llvm.array<8 x f32>
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.mlir.global"() <{addr_space = 0 : i32, alignment = 32 : i64, constant, global_type = !llvm.array<8 x f32>, linkage = #llvm.linkage<private>, sym_name = "y", unnamed_addr = 0 : i64, value = dense<1.000000e+00> : tensor<8xf32>, visibility_ = 0 : i64}> ({
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept mlir_global_cover_1 {
+            input: r#"llvm.mlir.global external @example() {
+  target_specific_attrs = ["value-less-attr", ["int-attr", "4"], ["string-attr", "string"]]} : f64
+"#,
+            custom: r#"module {
+  llvm.mlir.global external @example() {addr_space = 0 : i32, target_specific_attrs = ["value-less-attr", ["int-attr", "4"], ["string-attr", "string"]]} : f64
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.mlir.global"() <{addr_space = 0 : i32, global_type = f64, linkage = #llvm.linkage<external>, sym_name = "example", target_specific_attrs = ["value-less-attr", ["int-attr", "4"], ["string-attr", "string"]], unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept mlir_global_cover_2 {
+            input: r#"llvm.mlir.global private @g1(0 : i32) {dso_local} : i32
+"#,
+            custom: r#"module {
+  llvm.mlir.global private @g1(0 : i32) {addr_space = 0 : i32, dso_local} : i32
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.mlir.global"() <{addr_space = 0 : i32, dso_local, global_type = i32, linkage = #llvm.linkage<private>, sym_name = "g1", unnamed_addr = 0 : i64, value = 0 : i32, visibility_ = 0 : i64}> ({
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

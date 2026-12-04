@@ -151,5 +151,41 @@ mod tests {
 
 "#,
         }
+        accept lane_id_cover_0 {
+            input: r#"gpu.module @test_module_49 {
+  func.func @explicit_id_bounds() -> (index, index, index) {
+    %0 = gpu.thread_id x upper_bound 32
+    %1 = gpu.block_dim x upper_bound 32
+    %2 = gpu.lane_id upper_bound 16
+
+    return %0, %1, %2 : index, index, index
+  }
+}
+"#,
+            custom: r#"module {
+  gpu.module @test_module_49 {
+    func.func @explicit_id_bounds() -> (index, index, index) {
+      %thread_id_x = gpu.thread_id x upper_bound 32
+      %block_dim_x = gpu.block_dim x upper_bound 32
+      %0 = gpu.lane_id upper_bound 16
+      return %thread_id_x, %block_dim_x, %0 : index, index, index
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "test_module_49"}> ({
+    "func.func"() <{function_type = () -> (index, index, index), sym_name = "explicit_id_bounds"}> ({
+      %0 = "gpu.thread_id"() <{dimension = #gpu<dim x>, upper_bound = 32 : index}> : () -> index
+      %1 = "gpu.block_dim"() <{dimension = #gpu<dim x>, upper_bound = 32 : index}> : () -> index
+      %2 = "gpu.lane_id"() <{upper_bound = 16 : index}> : () -> index
+      "func.return"(%0, %1, %2) : (index, index, index) -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

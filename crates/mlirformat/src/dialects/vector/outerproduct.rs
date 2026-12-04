@@ -143,5 +143,29 @@ mod tests {
 
 "#,
         }
+        accept outerproduct_cover_0 {
+            input: r#"func.func @axpy_fp_add(%arg0: vector<16xf32>, %arg1: f32, %arg2 : vector<16xf32>) -> vector<16xf32> {
+  %0 = vector.outerproduct %arg0, %arg1, %arg2: vector<16xf32>, f32
+  return %0: vector<16xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @axpy_fp_add(%arg0: vector<16xf32>, %arg1: f32, %arg2: vector<16xf32>) -> vector<16xf32> {
+    %0 = vector.outerproduct %arg0, %arg1, %arg2 {kind = #vector.kind<add>} : vector<16xf32>, f32
+    return %0 : vector<16xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<16xf32>, f32, vector<16xf32>) -> vector<16xf32>, sym_name = "axpy_fp_add"}> ({
+  ^bb0(%arg0: vector<16xf32>, %arg1: f32, %arg2: vector<16xf32>):
+    %0 = "vector.outerproduct"(%arg0, %arg1, %arg2) <{kind = #vector.kind<add>}> : (vector<16xf32>, f32, vector<16xf32>) -> vector<16xf32>
+    "func.return"(%0) : (vector<16xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

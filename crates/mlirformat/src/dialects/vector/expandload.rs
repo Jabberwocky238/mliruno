@@ -148,5 +148,29 @@ mod tests {
 
 "#,
         }
+        accept expandload_cover_0 {
+            input: r#"func.func @expand_load_op_with_alignment(%arg0: memref<?xindex>, %arg1: vector<11xi1>, %arg2: vector<11xindex>, %c0: index) -> vector<11xindex> {
+  %0 = vector.expandload %arg0[%c0], %arg1, %arg2 { alignment = 8 } : memref<?xindex>, vector<11xi1>, vector<11xindex> into vector<11xindex>
+  return %0 : vector<11xindex>
+}
+"#,
+            custom: r#"module {
+  func.func @expand_load_op_with_alignment(%arg0: memref<?xindex>, %arg1: vector<11xi1>, %arg2: vector<11xindex>, %arg3: index) -> vector<11xindex> {
+    %0 = vector.expandload %arg0[%arg3], %arg1, %arg2 {alignment = 8 : i64} : memref<?xindex>, vector<11xi1>, vector<11xindex> into vector<11xindex>
+    return %0 : vector<11xindex>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<?xindex>, vector<11xi1>, vector<11xindex>, index) -> vector<11xindex>, sym_name = "expand_load_op_with_alignment"}> ({
+  ^bb0(%arg0: memref<?xindex>, %arg1: vector<11xi1>, %arg2: vector<11xindex>, %arg3: index):
+    %0 = "vector.expandload"(%arg0, %arg3, %arg1, %arg2) <{alignment = 8 : i64}> : (memref<?xindex>, index, vector<11xi1>, vector<11xindex>) -> vector<11xindex>
+    "func.return"(%0) : (vector<11xindex>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

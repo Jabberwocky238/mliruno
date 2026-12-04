@@ -214,5 +214,104 @@ module attributes {transform.with_named_sequence} {
 
 "#,
         }
+        accept func_cast_and_call_cover_0 {
+            input: r#"module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg0: !transform.any_op) {
+    %funcs = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+    %f:2 = transform.split_handle %funcs : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+    %arg = transform.structured.match ops{["test.arg"]} in %f#0 : (!transform.any_op) -> !transform.any_op
+    %bar = transform.structured.match ops{["test.bar"]} in %f#0 : (!transform.any_op) -> !transform.any_op
+    %in = transform.get_result %arg[0] : (!transform.any_op) -> !transform.any_value
+
+    transform.func.cast_and_call %f#1(%in) before %bar
+        : (!transform.any_op, !transform.any_value, !transform.any_op) -> !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg0: !transform.any_op) {
+    %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+    %1:2 = transform.split_handle %0 : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+    %2 = transform.structured.match ops{["test.arg"]} in %1#0 : (!transform.any_op) -> !transform.any_op
+    %3 = transform.structured.match ops{["test.bar"]} in %1#0 : (!transform.any_op) -> !transform.any_op
+    %4 = transform.get_result %2[0] : (!transform.any_op) -> !transform.any_value
+    %5 = transform.func.cast_and_call %1#1(%4) before %3 : (!transform.any_op, !transform.any_value, !transform.any_op) -> !transform.any_op
+    transform.yield 
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "transform.named_sequence"() <{function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+  ^bb0(%arg0: !transform.any_op):
+    %0 = "transform.structured.match"(%arg0) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.any_op
+    %1:2 = "transform.split_handle"(%0) <{fail_on_payload_too_small = true, pass_through_empty_handle = true}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+    %2 = "transform.structured.match"(%1#0) <{ops = ["test.arg"]}> : (!transform.any_op) -> !transform.any_op
+    %3 = "transform.structured.match"(%1#0) <{ops = ["test.bar"]}> : (!transform.any_op) -> !transform.any_op
+    %4 = "transform.get_result"(%2) <{raw_position_list = array<i64: 0>}> : (!transform.any_op) -> !transform.any_value
+    %5 = "transform.func.cast_and_call"(%3, %4, %1#1) <{operandSegmentSizes = array<i32: 1, 1, 0, 1>}> ({
+    }) : (!transform.any_op, !transform.any_value, !transform.any_op) -> !transform.any_op
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+}) {transform.with_named_sequence} : () -> ()
+
+"#,
+        }
+        accept func_cast_and_call_cover_1 {
+            input: r#"module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg0: !transform.any_op) {
+    %funcs = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+    %f:2 = transform.split_handle %funcs : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+    %foo = transform.structured.match ops{["test.foo"]} in %f#0 : (!transform.any_op) -> !transform.any_op
+    %bars = transform.structured.match ops{["test.bar"]} in %f#0 : (!transform.any_op) -> !transform.any_op
+    %in0 = transform.get_result %foo[0] : (!transform.any_op) -> !transform.any_value
+    %in1 = transform.get_result %foo[0] : (!transform.any_op) -> !transform.any_value
+    %ins = transform.merge_handles %in0, %in1 : !transform.any_value
+
+    %outs = transform.get_result %bars[0] : (!transform.any_op) -> !transform.any_value
+
+    transform.func.cast_and_call %f#1(%ins) -> %outs after %foo
+        : (!transform.any_op, !transform.any_value,
+           !transform.any_value, !transform.any_op) -> !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg0: !transform.any_op) {
+    %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+    %1:2 = transform.split_handle %0 : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+    %2 = transform.structured.match ops{["test.foo"]} in %1#0 : (!transform.any_op) -> !transform.any_op
+    %3 = transform.structured.match ops{["test.bar"]} in %1#0 : (!transform.any_op) -> !transform.any_op
+    %4 = transform.get_result %2[0] : (!transform.any_op) -> !transform.any_value
+    %5 = transform.get_result %2[0] : (!transform.any_op) -> !transform.any_value
+    %6 = transform.merge_handles %4, %5 : !transform.any_value
+    %7 = transform.get_result %3[0] : (!transform.any_op) -> !transform.any_value
+    %8 = transform.func.cast_and_call %1#1(%6) -> %7 after %2 : (!transform.any_op, !transform.any_value, !transform.any_value, !transform.any_op) -> !transform.any_op
+    transform.yield 
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "transform.named_sequence"() <{function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+  ^bb0(%arg0: !transform.any_op):
+    %0 = "transform.structured.match"(%arg0) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.any_op
+    %1:2 = "transform.split_handle"(%0) <{fail_on_payload_too_small = true, pass_through_empty_handle = true}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+    %2 = "transform.structured.match"(%1#0) <{ops = ["test.foo"]}> : (!transform.any_op) -> !transform.any_op
+    %3 = "transform.structured.match"(%1#0) <{ops = ["test.bar"]}> : (!transform.any_op) -> !transform.any_op
+    %4 = "transform.get_result"(%2) <{raw_position_list = array<i64: 0>}> : (!transform.any_op) -> !transform.any_value
+    %5 = "transform.get_result"(%2) <{raw_position_list = array<i64: 0>}> : (!transform.any_op) -> !transform.any_value
+    %6 = "transform.merge_handles"(%4, %5) : (!transform.any_value, !transform.any_value) -> !transform.any_value
+    %7 = "transform.get_result"(%3) <{raw_position_list = array<i64: 0>}> : (!transform.any_op) -> !transform.any_value
+    %8 = "transform.func.cast_and_call"(%2, %6, %7, %1#1) <{insert_after, operandSegmentSizes = array<i32: 1, 1, 1, 1>}> ({
+    }) : (!transform.any_op, !transform.any_value, !transform.any_value, !transform.any_op) -> !transform.any_op
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+}) {transform.with_named_sequence} : () -> ()
+
+"#,
+        }
     }
 }

@@ -195,5 +195,261 @@ mod tests {
 
 "#,
         }
+        accept distribute_cover_0 {
+            input: r#"omp.private {type = private} @_QFEi_private_i32 : i32
+omp.private {type = private} @_QFEpriv_val_dist_private_f32 : f32
+llvm.func @_QQmain() {
+  %0 = llvm.mlir.constant(1 : i64) : i64
+  %1 = llvm.alloca %0 x f32 {bindc_name = "priv_val_dist"} : (i64) -> !llvm.ptr
+  %3 = llvm.alloca %0 x i32 {bindc_name = "i"} : (i64) -> !llvm.ptr
+  %4 = llvm.mlir.constant(3.140000e+00 : f32) : f32
+  %5 = llvm.mlir.constant(1000 : i32) : i32
+  %6 = llvm.mlir.constant(1 : i32) : i32
+
+  omp.teams {
+    omp.distribute private(@_QFEpriv_val_dist_private_f32 %1 -> %arg0, @_QFEi_private_i32 %3 -> %arg1 : !llvm.ptr, !llvm.ptr) {
+      omp.loop_nest (%arg2) : i32 = (%6) to (%5) inclusive step (%6) {
+        llvm.store %arg2, %arg1 : i32, !llvm.ptr
+        llvm.store %4, %arg0 : f32, !llvm.ptr
+        omp.yield
+      }
+    }
+    omp.terminator
+  }
+
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  omp.private {type = private} @_QFEi_private_i32 : i32
+  omp.private {type = private} @_QFEpriv_val_dist_private_f32 : f32
+  llvm.func @_QQmain() {
+    %0 = llvm.mlir.constant(1 : i64) : i64
+    %1 = llvm.alloca %0 x f32 {bindc_name = "priv_val_dist"} : (i64) -> !llvm.ptr
+    %2 = llvm.alloca %0 x i32 {bindc_name = "i"} : (i64) -> !llvm.ptr
+    %3 = llvm.mlir.constant(3.140000e+00 : f32) : f32
+    %4 = llvm.mlir.constant(1000 : i32) : i32
+    %5 = llvm.mlir.constant(1 : i32) : i32
+    omp.teams {
+      omp.distribute private(@_QFEpriv_val_dist_private_f32 %1 -> %arg0, @_QFEi_private_i32 %2 -> %arg1 : !llvm.ptr, !llvm.ptr) {
+        omp.loop_nest (%arg2) : i32 = (%5) to (%4) inclusive step (%5) {
+          llvm.store %arg2, %arg1 : i32, !llvm.ptr
+          llvm.store %3, %arg0 : f32, !llvm.ptr
+          omp.yield
+        }
+      }
+      omp.terminator
+    }
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "omp.private"() <{data_sharing_type = #omp<data_sharing_type{type = private}>, sym_name = "_QFEi_private_i32", type = i32}> ({
+  }, {
+  }, {
+  }) : () -> ()
+  "omp.private"() <{data_sharing_type = #omp<data_sharing_type{type = private}>, sym_name = "_QFEpriv_val_dist_private_f32", type = f32}> ({
+  }, {
+  }, {
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "_QQmain", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    %0 = "llvm.mlir.constant"() <{value = 1 : i64}> : () -> i64
+    %1 = "llvm.alloca"(%0) <{elem_type = f32}> {bindc_name = "priv_val_dist"} : (i64) -> !llvm.ptr
+    %2 = "llvm.alloca"(%0) <{elem_type = i32}> {bindc_name = "i"} : (i64) -> !llvm.ptr
+    %3 = "llvm.mlir.constant"() <{value = 3.140000e+00 : f32}> : () -> f32
+    %4 = "llvm.mlir.constant"() <{value = 1000 : i32}> : () -> i32
+    %5 = "llvm.mlir.constant"() <{value = 1 : i32}> : () -> i32
+    "omp.teams"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+      "omp.distribute"(%1, %2) <{operandSegmentSizes = array<i32: 0, 0, 0, 2>, private_syms = [@_QFEpriv_val_dist_private_f32, @_QFEi_private_i32]}> ({
+      ^bb0(%arg0: !llvm.ptr, %arg1: !llvm.ptr):
+        "omp.loop_nest"(%5, %4, %5) <{loop_inclusive}> ({
+        ^bb0(%arg2: i32):
+          "llvm.store"(%arg2, %arg1) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+          "llvm.store"(%3, %arg0) <{ordering = 0 : i64}> : (f32, !llvm.ptr) -> ()
+          "omp.yield"() : () -> ()
+        }) : (i32, i32, i32) -> ()
+      }) : (!llvm.ptr, !llvm.ptr) -> ()
+      "omp.terminator"() : () -> ()
+    }) : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept distribute_cover_1 {
+            input: r#"func.func @omp_distribute(%chunk_size : i32, %data_var : memref<i32>, %arg0 : i32) -> () {
+  "omp.distribute" () ({
+    "omp.loop_nest" (%arg0, %arg0, %arg0) ({
+    ^bb0(%iv: i32):
+      "omp.yield"() : () -> ()
+    }) : (i32, i32, i32) -> ()
+  }) {} : () -> ()
+  omp.distribute {
+    omp.loop_nest (%iv) : i32 = (%arg0) to (%arg0) step (%arg0) {
+      omp.yield
+    }
+  }
+  omp.distribute dist_schedule_static {
+    omp.loop_nest (%iv) : i32 = (%arg0) to (%arg0) step (%arg0) {
+      omp.yield
+    }
+  }
+  omp.distribute dist_schedule_static dist_schedule_chunk_size(%chunk_size : i32) {
+    omp.loop_nest (%iv) : i32 = (%arg0) to (%arg0) step (%arg0) {
+      omp.yield
+    }
+  }
+  omp.distribute order(concurrent) {
+    omp.loop_nest (%iv) : i32 = (%arg0) to (%arg0) step (%arg0) {
+      omp.yield
+    }
+  }
+  omp.distribute order(reproducible:concurrent) {
+    omp.loop_nest (%iv) : i32 = (%arg0) to (%arg0) step (%arg0) {
+      omp.yield
+    }
+  }
+  omp.distribute order(unconstrained:concurrent) {
+    omp.loop_nest (%iv) : i32 = (%arg0) to (%arg0) step (%arg0) {
+      omp.yield
+    }
+  }
+  omp.distribute allocate(%data_var : memref<i32> -> %data_var : memref<i32>) {
+    omp.loop_nest (%iv) : i32 = (%arg0) to (%arg0) step (%arg0) {
+      omp.yield
+    }
+  }
+  omp.distribute {
+    omp.simd {
+      omp.loop_nest (%iv) : i32 = (%arg0) to (%arg0) step (%arg0) {
+        omp.yield
+      }
+    } {omp.composite}
+  } {omp.composite}
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @omp_distribute(%arg0: i32, %arg1: memref<i32>, %arg2: i32) {
+    omp.distribute {
+      omp.loop_nest (%arg3) : i32 = (%arg2) to (%arg2) step (%arg2) {
+        omp.yield
+      }
+    }
+    omp.distribute {
+      omp.loop_nest (%arg3) : i32 = (%arg2) to (%arg2) step (%arg2) {
+        omp.yield
+      }
+    }
+    omp.distribute dist_schedule_static {
+      omp.loop_nest (%arg3) : i32 = (%arg2) to (%arg2) step (%arg2) {
+        omp.yield
+      }
+    }
+    omp.distribute dist_schedule_static dist_schedule_chunk_size(%arg0 : i32) {
+      omp.loop_nest (%arg3) : i32 = (%arg2) to (%arg2) step (%arg2) {
+        omp.yield
+      }
+    }
+    omp.distribute order(concurrent) {
+      omp.loop_nest (%arg3) : i32 = (%arg2) to (%arg2) step (%arg2) {
+        omp.yield
+      }
+    }
+    omp.distribute order(reproducible:concurrent) {
+      omp.loop_nest (%arg3) : i32 = (%arg2) to (%arg2) step (%arg2) {
+        omp.yield
+      }
+    }
+    omp.distribute order(unconstrained:concurrent) {
+      omp.loop_nest (%arg3) : i32 = (%arg2) to (%arg2) step (%arg2) {
+        omp.yield
+      }
+    }
+    omp.distribute allocate(%arg1 : memref<i32> -> %arg1 : memref<i32>) {
+      omp.loop_nest (%arg3) : i32 = (%arg2) to (%arg2) step (%arg2) {
+        omp.yield
+      }
+    }
+    omp.distribute {
+      omp.simd {
+        omp.loop_nest (%arg3) : i32 = (%arg2) to (%arg2) step (%arg2) {
+          omp.yield
+        }
+      } {omp.composite}
+    } {omp.composite}
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32, memref<i32>, i32) -> (), sym_name = "omp_distribute"}> ({
+  ^bb0(%arg0: i32, %arg1: memref<i32>, %arg2: i32):
+    "omp.distribute"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0>}> ({
+      "omp.loop_nest"(%arg2, %arg2, %arg2) ({
+      ^bb0(%arg11: i32):
+        "omp.yield"() : () -> ()
+      }) : (i32, i32, i32) -> ()
+    }) : () -> ()
+    "omp.distribute"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0>}> ({
+      "omp.loop_nest"(%arg2, %arg2, %arg2) ({
+      ^bb0(%arg10: i32):
+        "omp.yield"() : () -> ()
+      }) : (i32, i32, i32) -> ()
+    }) : () -> ()
+    "omp.distribute"() <{dist_schedule_static, operandSegmentSizes = array<i32: 0, 0, 0, 0>}> ({
+      "omp.loop_nest"(%arg2, %arg2, %arg2) ({
+      ^bb0(%arg9: i32):
+        "omp.yield"() : () -> ()
+      }) : (i32, i32, i32) -> ()
+    }) : () -> ()
+    "omp.distribute"(%arg0) <{dist_schedule_static, operandSegmentSizes = array<i32: 0, 0, 1, 0>}> ({
+      "omp.loop_nest"(%arg2, %arg2, %arg2) ({
+      ^bb0(%arg8: i32):
+        "omp.yield"() : () -> ()
+      }) : (i32, i32, i32) -> ()
+    }) : (i32) -> ()
+    "omp.distribute"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0>, order = #omp<orderkind concurrent>}> ({
+      "omp.loop_nest"(%arg2, %arg2, %arg2) ({
+      ^bb0(%arg7: i32):
+        "omp.yield"() : () -> ()
+      }) : (i32, i32, i32) -> ()
+    }) : () -> ()
+    "omp.distribute"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0>, order = #omp<orderkind concurrent>, order_mod = #omp<order_mod reproducible>}> ({
+      "omp.loop_nest"(%arg2, %arg2, %arg2) ({
+      ^bb0(%arg6: i32):
+        "omp.yield"() : () -> ()
+      }) : (i32, i32, i32) -> ()
+    }) : () -> ()
+    "omp.distribute"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0>, order = #omp<orderkind concurrent>, order_mod = #omp<order_mod unconstrained>}> ({
+      "omp.loop_nest"(%arg2, %arg2, %arg2) ({
+      ^bb0(%arg5: i32):
+        "omp.yield"() : () -> ()
+      }) : (i32, i32, i32) -> ()
+    }) : () -> ()
+    "omp.distribute"(%arg1, %arg1) <{operandSegmentSizes = array<i32: 1, 1, 0, 0>}> ({
+      "omp.loop_nest"(%arg2, %arg2, %arg2) ({
+      ^bb0(%arg4: i32):
+        "omp.yield"() : () -> ()
+      }) : (i32, i32, i32) -> ()
+    }) : (memref<i32>, memref<i32>) -> ()
+    "omp.distribute"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0>}> ({
+      "omp.simd"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0>}> ({
+        "omp.loop_nest"(%arg2, %arg2, %arg2) ({
+        ^bb0(%arg3: i32):
+          "omp.yield"() : () -> ()
+        }) : (i32, i32, i32) -> ()
+      }) {omp.composite} : () -> ()
+    }) {omp.composite} : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

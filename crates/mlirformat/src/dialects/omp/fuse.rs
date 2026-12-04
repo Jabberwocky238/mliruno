@@ -201,5 +201,60 @@ mod tests {
 
 "#,
         }
+        accept fuse_cover_0 {
+            input: r#"func.func @omp_fuse_pretty(%tc1 : i32, %tc2 : i32) -> () {
+  %canonloop_s0 = omp.new_cli
+  %canonloop_s1 = omp.new_cli
+  %fused = omp.new_cli
+  omp.canonical_loop (%canonloop_s0) %iv_s0 : i32 in range(%tc1) {
+      omp.terminator
+  }
+  omp.canonical_loop (%canonloop_s1) %iv_s1 : i32 in range(%tc2) {
+      omp.terminator
+  }
+  omp.fuse(%fused) <- (%canonloop_s0, %canonloop_s1) 
+  return
+}
+
+// Specifying the generatees for omp.fuse is optional
+"#,
+            custom: r#"module {
+  func.func @omp_fuse_pretty(%arg0: i32, %arg1: i32) {
+    %canonloop_s0 = omp.new_cli
+    %canonloop_s1 = omp.new_cli
+    %fused = omp.new_cli
+    omp.canonical_loop(%canonloop_s0) %iv_s0 : i32 in range(%arg0) {
+      omp.terminator
+    }
+    omp.canonical_loop(%canonloop_s1) %iv_s1 : i32 in range(%arg1) {
+      omp.terminator
+    }
+    omp.fuse (%fused) <- (%canonloop_s0, %canonloop_s1)
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32, i32) -> (), sym_name = "omp_fuse_pretty"}> ({
+  ^bb0(%arg0: i32, %arg1: i32):
+    %0 = "omp.new_cli"() : () -> !omp.cli
+    %1 = "omp.new_cli"() : () -> !omp.cli
+    %2 = "omp.new_cli"() : () -> !omp.cli
+    "omp.canonical_loop"(%arg0, %0) ({
+    ^bb0(%arg3: i32):
+      "omp.terminator"() : () -> ()
+    }) : (i32, !omp.cli) -> ()
+    "omp.canonical_loop"(%arg1, %1) ({
+    ^bb0(%arg2: i32):
+      "omp.terminator"() : () -> ()
+    }) : (i32, !omp.cli) -> ()
+    "omp.fuse"(%2, %0, %1) <{operandSegmentSizes = array<i32: 1, 2>}> : (!omp.cli, !omp.cli, !omp.cli) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

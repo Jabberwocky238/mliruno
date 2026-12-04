@@ -141,5 +141,41 @@ func.func @update_halo_1d_first(
 
 "#,
         }
+        accept update_halo_cover_0 {
+            input: r#"shard.grid @grid0(shape = 2x2x4)
+func.func @update_halo(
+    %arg0 : memref<12x12xi8>) {
+  %c2 = arith.constant 2 : i64
+  %uh1 = shard.update_halo %arg0 on @grid0 split_axes = [[0]]
+    halo_sizes = [2, %c2] : memref<12x12xi8>
+  %uh2 = shard.update_halo %uh1 on @grid0 split_axes = [[0], [1]]
+    halo_sizes = [2, 2, %c2, 2] : memref<12x12xi8>
+  return
+}
+"#,
+            custom: r#"module {
+  shard.grid @grid0(shape = 2x2x4)
+  func.func @update_halo(%arg0: memref<12x12xi8>) {
+    %c2_i64 = arith.constant 2 : i64
+    %0 = shard.update_halo %arg0 on @grid0 split_axes = [[0]] halo_sizes = [2, %c2_i64] : memref<12x12xi8>
+    %1 = shard.update_halo %0 on @grid0 split_axes = [[0], [1]] halo_sizes = [2, 2, %c2_i64, 2] : memref<12x12xi8>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "shard.grid"() <{shape = array<i64: 2, 2, 4>, sym_name = "grid0"}> : () -> ()
+  "func.func"() <{function_type = (memref<12x12xi8>) -> (), sym_name = "update_halo"}> ({
+  ^bb0(%arg0: memref<12x12xi8>):
+    %0 = "arith.constant"() <{value = 2 : i64}> : () -> i64
+    %1 = "shard.update_halo"(%arg0, %0) <{grid = @grid0, split_axes = #shard<axisarray[[0]]>, static_halo_sizes = array<i64: 2, -9223372036854775808>}> : (memref<12x12xi8>, i64) -> memref<12x12xi8>
+    %2 = "shard.update_halo"(%1, %0) <{grid = @grid0, split_axes = #shard<axisarray[[0], [1]]>, static_halo_sizes = array<i64: 2, 2, -9223372036854775808, 2>}> : (memref<12x12xi8>, i64) -> memref<12x12xi8>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

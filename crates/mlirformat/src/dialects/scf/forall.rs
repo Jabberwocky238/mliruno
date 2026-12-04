@@ -313,5 +313,98 @@ func.func @two_iters(%ub1: index, %ub2: index) {
 
 "#,
         }
+        accept forall_cover_0 {
+            input: r#"func.func @mapping_attr() -> () {
+
+  %num_threads = arith.constant 100 : index
+
+  scf.forall (%thread_idx) in (%num_threads) {
+    scf.forall.in_parallel {
+    }
+  } {mapping = [#gpu.thread<x>]}
+  return
+
+}
+"#,
+            custom: r#"module {
+  func.func @mapping_attr() {
+    %c100 = arith.constant 100 : index
+    scf.forall (%arg0) in (%c100) {
+    } {mapping = [#gpu.thread<x>]}
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "mapping_attr"}> ({
+    %0 = "arith.constant"() <{value = 100 : index}> : () -> index
+    "scf.forall"(%0) <{mapping = [#gpu.thread<x>], operandSegmentSizes = array<i32: 0, 1, 0, 0>, staticLowerBound = array<i64: 0>, staticStep = array<i64: 1>, staticUpperBound = array<i64: -9223372036854775808>}> ({
+    ^bb0(%arg0: index):
+      "scf.forall.in_parallel"() ({
+      ^bb0:
+      }) : () -> ()
+    }) : (index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept forall_cover_1 {
+            input: r#"func.func private @callee(%i: index)
+func.func @shared_outs(%arg0: tensor<1xf32>, %ub: index) -> tensor<1xf32> {
+  %0 = scf.forall (%i) in (1) shared_outs(%out = %arg0) -> (tensor<1xf32>) {
+    scf.forall.in_parallel {
+      tensor.parallel_insert_slice %out into %out[%i] [1] [1] : tensor<1xf32> into tensor<1xf32>
+    }
+  }
+
+  scf.forall (%i) in (%ub) {
+    func.call @callee(%i) : (index) -> ()
+  }
+  return %0 : tensor<1xf32>
+}
+"#,
+            custom: r#"module {
+  func.func private @callee(index)
+  func.func @shared_outs(%arg0: tensor<1xf32>, %arg1: index) -> tensor<1xf32> {
+    %0 = scf.forall (%arg2) in (1) shared_outs(%arg3 = %arg0) -> (tensor<1xf32>) {
+      scf.forall.in_parallel {
+        tensor.parallel_insert_slice %arg3 into %arg3[%arg2] [1] [1] : tensor<1xf32> into tensor<1xf32>
+      }
+    }
+    scf.forall (%arg2) in (%arg1) {
+      func.call @callee(%arg2) : (index) -> ()
+    }
+    return %0 : tensor<1xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index) -> (), sym_name = "callee", sym_visibility = "private"}> ({
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<1xf32>, index) -> tensor<1xf32>, sym_name = "shared_outs"}> ({
+  ^bb0(%arg0: tensor<1xf32>, %arg1: index):
+    %0 = "scf.forall"(%arg0) <{operandSegmentSizes = array<i32: 0, 0, 0, 1>, staticLowerBound = array<i64: 0>, staticStep = array<i64: 1>, staticUpperBound = array<i64: 1>}> ({
+    ^bb0(%arg3: index, %arg4: tensor<1xf32>):
+      "scf.forall.in_parallel"() ({
+        "tensor.parallel_insert_slice"(%arg4, %arg4, %arg3) <{operandSegmentSizes = array<i32: 1, 1, 1, 0, 0>, static_offsets = array<i64: -9223372036854775808>, static_sizes = array<i64: 1>, static_strides = array<i64: 1>}> : (tensor<1xf32>, tensor<1xf32>, index) -> ()
+      }) : () -> ()
+    }) : (tensor<1xf32>) -> tensor<1xf32>
+    "scf.forall"(%arg1) <{operandSegmentSizes = array<i32: 0, 1, 0, 0>, staticLowerBound = array<i64: 0>, staticStep = array<i64: 1>, staticUpperBound = array<i64: -9223372036854775808>}> ({
+    ^bb0(%arg2: index):
+      "func.call"(%arg2) <{callee = @callee}> : (index) -> ()
+      "scf.forall.in_parallel"() ({
+      ^bb0:
+      }) : () -> ()
+    }) : (index) -> ()
+    "func.return"(%0) : (tensor<1xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

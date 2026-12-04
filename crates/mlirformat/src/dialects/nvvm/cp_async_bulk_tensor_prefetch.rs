@@ -64,5 +64,53 @@ mod cases {
 
 "#,
         }
+        accept cp_async_bulk_tensor_prefetch_cover_0 {
+            input: r#"llvm.func @tma_prefetch_3d(%tma_desc : !llvm.ptr, %d0 : i32, %d1 : i32, %d2 : i32, %off0 : i16, %off1 : i16, %ch : i64) {
+  nvvm.cp.async.bulk.tensor.prefetch %tma_desc, box[%d0, %d1, %d2] : !llvm.ptr
+  nvvm.cp.async.bulk.tensor.prefetch %tma_desc, box[%d0, %d1, %d2] l2_cache_hint = %ch : !llvm.ptr
+
+  nvvm.cp.async.bulk.tensor.prefetch %tma_desc, box[%d0, %d1, %d2] im2col[%off0] {mode = #nvvm.tma_load_mode<im2col>} : !llvm.ptr
+  nvvm.cp.async.bulk.tensor.prefetch %tma_desc, box[%d0, %d1, %d2] im2col[%off0] l2_cache_hint = %ch {mode = #nvvm.tma_load_mode<im2col>} : !llvm.ptr
+
+  nvvm.cp.async.bulk.tensor.prefetch %tma_desc, box[%d0, %d1, %d2] im2col[%off0, %off1] {mode = #nvvm.tma_load_mode<im2col_w>} : !llvm.ptr
+  nvvm.cp.async.bulk.tensor.prefetch %tma_desc, box[%d0, %d1, %d2] im2col[%off0, %off1] l2_cache_hint = %ch {mode = #nvvm.tma_load_mode<im2col_w>} : !llvm.ptr
+
+  nvvm.cp.async.bulk.tensor.prefetch %tma_desc, box[%d0, %d1, %d2] im2col[%off0, %off1] {mode = #nvvm.tma_load_mode<im2col_w_128>} : !llvm.ptr
+  nvvm.cp.async.bulk.tensor.prefetch %tma_desc, box[%d0, %d1, %d2] im2col[%off0, %off1] l2_cache_hint = %ch {mode = #nvvm.tma_load_mode<im2col_w_128>} : !llvm.ptr
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @tma_prefetch_3d(%arg0: !llvm.ptr, %arg1: i32, %arg2: i32, %arg3: i32, %arg4: i16, %arg5: i16, %arg6: i64) {
+    nvvm.cp.async.bulk.tensor.prefetch %arg0, box[%arg1, %arg2, %arg3] : !llvm.ptr
+    nvvm.cp.async.bulk.tensor.prefetch %arg0, box[%arg1, %arg2, %arg3] l2_cache_hint = %arg6 : !llvm.ptr
+    nvvm.cp.async.bulk.tensor.prefetch %arg0, box[%arg1, %arg2, %arg3] im2col[%arg4] {mode = #nvvm.tma_load_mode<im2col>} : !llvm.ptr
+    nvvm.cp.async.bulk.tensor.prefetch %arg0, box[%arg1, %arg2, %arg3] im2col[%arg4] l2_cache_hint = %arg6 {mode = #nvvm.tma_load_mode<im2col>} : !llvm.ptr
+    nvvm.cp.async.bulk.tensor.prefetch %arg0, box[%arg1, %arg2, %arg3] im2col[%arg4, %arg5] {mode = #nvvm.tma_load_mode<im2col_w>} : !llvm.ptr
+    nvvm.cp.async.bulk.tensor.prefetch %arg0, box[%arg1, %arg2, %arg3] im2col[%arg4, %arg5] l2_cache_hint = %arg6 {mode = #nvvm.tma_load_mode<im2col_w>} : !llvm.ptr
+    nvvm.cp.async.bulk.tensor.prefetch %arg0, box[%arg1, %arg2, %arg3] im2col[%arg4, %arg5] {mode = #nvvm.tma_load_mode<im2col_w_128>} : !llvm.ptr
+    nvvm.cp.async.bulk.tensor.prefetch %arg0, box[%arg1, %arg2, %arg3] im2col[%arg4, %arg5] l2_cache_hint = %arg6 {mode = #nvvm.tma_load_mode<im2col_w_128>} : !llvm.ptr
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr, i32, i32, i32, i16, i16, i64)>, linkage = #llvm.linkage<external>, sym_name = "tma_prefetch_3d", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr, %arg1: i32, %arg2: i32, %arg3: i32, %arg4: i16, %arg5: i16, %arg6: i64):
+    "nvvm.cp.async.bulk.tensor.prefetch"(%arg0, %arg1, %arg2, %arg3) <{mode = #nvvm.tma_load_mode<tile>, operandSegmentSizes = array<i32: 1, 3, 0, 0>}> : (!llvm.ptr, i32, i32, i32) -> ()
+    "nvvm.cp.async.bulk.tensor.prefetch"(%arg0, %arg1, %arg2, %arg3, %arg6) <{mode = #nvvm.tma_load_mode<tile>, operandSegmentSizes = array<i32: 1, 3, 0, 1>}> : (!llvm.ptr, i32, i32, i32, i64) -> ()
+    "nvvm.cp.async.bulk.tensor.prefetch"(%arg0, %arg1, %arg2, %arg3, %arg4) <{mode = #nvvm.tma_load_mode<im2col>, operandSegmentSizes = array<i32: 1, 3, 1, 0>}> : (!llvm.ptr, i32, i32, i32, i16) -> ()
+    "nvvm.cp.async.bulk.tensor.prefetch"(%arg0, %arg1, %arg2, %arg3, %arg4, %arg6) <{mode = #nvvm.tma_load_mode<im2col>, operandSegmentSizes = array<i32: 1, 3, 1, 1>}> : (!llvm.ptr, i32, i32, i32, i16, i64) -> ()
+    "nvvm.cp.async.bulk.tensor.prefetch"(%arg0, %arg1, %arg2, %arg3, %arg4, %arg5) <{mode = #nvvm.tma_load_mode<im2col_w>, operandSegmentSizes = array<i32: 1, 3, 2, 0>}> : (!llvm.ptr, i32, i32, i32, i16, i16) -> ()
+    "nvvm.cp.async.bulk.tensor.prefetch"(%arg0, %arg1, %arg2, %arg3, %arg4, %arg5, %arg6) <{mode = #nvvm.tma_load_mode<im2col_w>, operandSegmentSizes = array<i32: 1, 3, 2, 1>}> : (!llvm.ptr, i32, i32, i32, i16, i16, i64) -> ()
+    "nvvm.cp.async.bulk.tensor.prefetch"(%arg0, %arg1, %arg2, %arg3, %arg4, %arg5) <{mode = #nvvm.tma_load_mode<im2col_w_128>, operandSegmentSizes = array<i32: 1, 3, 2, 0>}> : (!llvm.ptr, i32, i32, i32, i16, i16) -> ()
+    "nvvm.cp.async.bulk.tensor.prefetch"(%arg0, %arg1, %arg2, %arg3, %arg4, %arg5, %arg6) <{mode = #nvvm.tma_load_mode<im2col_w_128>, operandSegmentSizes = array<i32: 1, 3, 2, 1>}> : (!llvm.ptr, i32, i32, i32, i16, i16, i64) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

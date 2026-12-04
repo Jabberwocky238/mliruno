@@ -114,5 +114,26 @@ mod tests {
 "#,
             error: r#"'func.return' op expects parent op 'func.func'"#,
         }
+        accept return_cover_0 {
+            input: r#"func.func @return_op(%a : i32) -> i32 {
+  "func.return" (%a) : (i32)->()
+}
+"#,
+            custom: r#"module {
+  func.func @return_op(%arg0: i32) -> i32 {
+    return %arg0 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32) -> i32, sym_name = "return_op"}> ({
+  ^bb0(%arg0: i32):
+    "func.return"(%arg0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

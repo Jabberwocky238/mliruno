@@ -96,5 +96,38 @@ func.func @gather_empty_grid_axes(
 
 "#,
         }
+        accept gather_cover_0 {
+            input: r#"shard.grid @grid0(shape = 2x2x4)
+func.func @gather_dynamic_root(
+    %arg0 : tensor<3x6xi8>,
+    %arg1 : index
+    ) -> tensor<24x6xi8> {
+  %0 = shard.gather %arg0 on @grid0 grid_axes = [0, 2]
+    gather_axis = 0
+    root = [1, %arg1]
+    : (tensor<3x6xi8>, index) -> tensor<24x6xi8>
+  return %0 : tensor<24x6xi8>
+}
+"#,
+            custom: r#"module {
+  shard.grid @grid0(shape = 2x2x4)
+  func.func @gather_dynamic_root(%arg0: tensor<3x6xi8>, %arg1: index) -> tensor<24x6xi8> {
+    %gather = shard.gather %arg0 on @grid0 grid_axes = [0, 2] gather_axis = 0 root = [1, %arg1] : (tensor<3x6xi8>, index) -> tensor<24x6xi8>
+    return %gather : tensor<24x6xi8>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "shard.grid"() <{shape = array<i64: 2, 2, 4>, sym_name = "grid0"}> : () -> ()
+  "func.func"() <{function_type = (tensor<3x6xi8>, index) -> tensor<24x6xi8>, sym_name = "gather_dynamic_root"}> ({
+  ^bb0(%arg0: tensor<3x6xi8>, %arg1: index):
+    %0 = "shard.gather"(%arg0, %arg1) <{gather_axis = 0 : index, grid = @grid0, grid_axes = array<i16: 0, 2>, root = array<i64: 1, -9223372036854775808>}> : (tensor<3x6xi8>, index) -> tensor<24x6xi8>
+    "func.return"(%0) : (tensor<24x6xi8>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

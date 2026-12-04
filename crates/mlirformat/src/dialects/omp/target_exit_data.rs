@@ -186,5 +186,93 @@ mod tests {
 
 "#,
         }
+        accept target_exit_data_cover_0 {
+            input: r#"func.func @omp_target_data (%if_cond : i1, %device : si32, %device_ptr: memref<i32>, %device_addr: memref<?xi32>, %map1: memref<?xi32>, %map2: memref<?xi32>) -> () {
+    %mapv1 = omp.map.info var_ptr(%map1 : memref<?xi32>, tensor<?xi32>)   map_clauses(always, from) capture(ByRef) -> memref<?xi32> {name = ""}
+    omp.target_data if(%if_cond) device(%device : si32) map_entries(%mapv1 : memref<?xi32>){}
+
+    %mapv2 = omp.map.info var_ptr(%map1 : memref<?xi32>, tensor<?xi32>)   map_clauses(close, present, to) capture(ByRef) -> memref<?xi32> {name = ""}
+    %device_addrv1 = omp.map.info var_ptr(%device_addr : memref<?xi32>, tensor<?xi32>) map_clauses(return_param) capture(ByRef) -> memref<?xi32> {name = ""}
+    %device_ptrv1 = omp.map.info var_ptr(%device_ptr : memref<i32>, tensor<i32>) map_clauses(return_param) capture(ByRef) -> memref<i32> {name = ""}
+    omp.target_data map_entries(%mapv2 : memref<?xi32>) use_device_addr(%device_addrv1 -> %arg0 : memref<?xi32>) use_device_ptr(%device_ptrv1 -> %arg1 : memref<i32>) {
+      omp.terminator
+    }
+
+    %mapv3 = omp.map.info var_ptr(%map1 : memref<?xi32>, tensor<?xi32>)   map_clauses(tofrom) capture(ByRef) -> memref<?xi32> {name = ""}
+    %mapv4 = omp.map.info var_ptr(%map2 : memref<?xi32>, tensor<?xi32>)   map_clauses(storage) capture(ByRef) -> memref<?xi32> {name = ""}
+    omp.target_data map_entries(%mapv3, %mapv4 : memref<?xi32>, memref<?xi32>) {}
+
+    %mapv5 = omp.map.info var_ptr(%map1 : memref<?xi32>, tensor<?xi32>)   map_clauses(storage) capture(ByRef) -> memref<?xi32> {name = ""}
+    omp.target_enter_data if(%if_cond) device(%device : si32) nowait map_entries(%mapv5 : memref<?xi32>)
+
+    %mapv6 = omp.map.info var_ptr(%map2 : memref<?xi32>, tensor<?xi32>)   map_clauses(storage) capture(ByRef) -> memref<?xi32> {name = ""}
+    omp.target_exit_data if(%if_cond) device(%device : si32) nowait map_entries(%mapv6 : memref<?xi32>)
+
+    %mapv7 = omp.map.info var_ptr(%map1 : memref<?xi32>, tensor<?xi32>)   map_clauses(ompx_hold, to) capture(ByRef) -> memref<?xi32> {name = ""}
+    omp.target_data map_entries(%mapv7 : memref<?xi32>) {
+      omp.terminator
+    }
+    return
+}
+"#,
+            custom: r#"module {
+  func.func @omp_target_data(%arg0: i1, %arg1: si32, %arg2: memref<i32>, %arg3: memref<?xi32>, %arg4: memref<?xi32>, %arg5: memref<?xi32>) {
+    %0 = omp.map.info var_ptr(%arg4 : memref<?xi32>, tensor<?xi32>) map_clauses(always, from) capture(ByRef) -> memref<?xi32> {name = ""}
+    omp.target_data device(%arg1 : si32) if(%arg0) map_entries(%0 : memref<?xi32>) {
+    }
+    %1 = omp.map.info var_ptr(%arg4 : memref<?xi32>, tensor<?xi32>) map_clauses(close, present, to) capture(ByRef) -> memref<?xi32> {name = ""}
+    %2 = omp.map.info var_ptr(%arg3 : memref<?xi32>, tensor<?xi32>) map_clauses(return_param) capture(ByRef) -> memref<?xi32> {name = ""}
+    %3 = omp.map.info var_ptr(%arg2 : memref<i32>, tensor<i32>) map_clauses(return_param) capture(ByRef) -> memref<i32> {name = ""}
+    omp.target_data map_entries(%1 : memref<?xi32>) use_device_addr(%2 -> %arg6 : memref<?xi32>) use_device_ptr(%3 -> %arg7 : memref<i32>) {
+      omp.terminator
+    }
+    %4 = omp.map.info var_ptr(%arg4 : memref<?xi32>, tensor<?xi32>) map_clauses(tofrom) capture(ByRef) -> memref<?xi32> {name = ""}
+    %5 = omp.map.info var_ptr(%arg5 : memref<?xi32>, tensor<?xi32>) map_clauses(storage) capture(ByRef) -> memref<?xi32> {name = ""}
+    omp.target_data map_entries(%4, %5 : memref<?xi32>, memref<?xi32>) {
+    }
+    %6 = omp.map.info var_ptr(%arg4 : memref<?xi32>, tensor<?xi32>) map_clauses(storage) capture(ByRef) -> memref<?xi32> {name = ""}
+    omp.target_enter_data device(%arg1 : si32) if(%arg0) map_entries(%6 : memref<?xi32>) nowait
+    %7 = omp.map.info var_ptr(%arg5 : memref<?xi32>, tensor<?xi32>) map_clauses(storage) capture(ByRef) -> memref<?xi32> {name = ""}
+    omp.target_exit_data device(%arg1 : si32) if(%arg0) map_entries(%7 : memref<?xi32>) nowait
+    %8 = omp.map.info var_ptr(%arg4 : memref<?xi32>, tensor<?xi32>) map_clauses(ompx_hold, to) capture(ByRef) -> memref<?xi32> {name = ""}
+    omp.target_data map_entries(%8 : memref<?xi32>) {
+      omp.terminator
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i1, si32, memref<i32>, memref<?xi32>, memref<?xi32>, memref<?xi32>) -> (), sym_name = "omp_target_data"}> ({
+  ^bb0(%arg0: i1, %arg1: si32, %arg2: memref<i32>, %arg3: memref<?xi32>, %arg4: memref<?xi32>, %arg5: memref<?xi32>):
+    %0 = "omp.map.info"(%arg4) <{map_capture_type = #omp<variable_capture_kind(ByRef)>, map_type = #omp<clause_map_flags from|always>, name = "", operandSegmentSizes = array<i32: 1, 0, 0, 0>, partial_map = false, var_ptr_type = tensor<?xi32>}> : (memref<?xi32>) -> memref<?xi32>
+    "omp.target_data"(%arg1, %arg0, %0) <{operandSegmentSizes = array<i32: 1, 1, 1, 0, 0, 0>}> ({
+    }) : (si32, i1, memref<?xi32>) -> ()
+    %1 = "omp.map.info"(%arg4) <{map_capture_type = #omp<variable_capture_kind(ByRef)>, map_type = #omp<clause_map_flags to|close|present>, name = "", operandSegmentSizes = array<i32: 1, 0, 0, 0>, partial_map = false, var_ptr_type = tensor<?xi32>}> : (memref<?xi32>) -> memref<?xi32>
+    %2 = "omp.map.info"(%arg3) <{map_capture_type = #omp<variable_capture_kind(ByRef)>, map_type = #omp<clause_map_flags return_param>, name = "", operandSegmentSizes = array<i32: 1, 0, 0, 0>, partial_map = false, var_ptr_type = tensor<?xi32>}> : (memref<?xi32>) -> memref<?xi32>
+    %3 = "omp.map.info"(%arg2) <{map_capture_type = #omp<variable_capture_kind(ByRef)>, map_type = #omp<clause_map_flags return_param>, name = "", operandSegmentSizes = array<i32: 1, 0, 0, 0>, partial_map = false, var_ptr_type = tensor<i32>}> : (memref<i32>) -> memref<i32>
+    "omp.target_data"(%1, %2, %3) <{operandSegmentSizes = array<i32: 0, 0, 1, 0, 1, 1>}> ({
+    ^bb0(%arg6: memref<?xi32>, %arg7: memref<i32>):
+      "omp.terminator"() : () -> ()
+    }) : (memref<?xi32>, memref<?xi32>, memref<i32>) -> ()
+    %4 = "omp.map.info"(%arg4) <{map_capture_type = #omp<variable_capture_kind(ByRef)>, map_type = #omp<clause_map_flags to|from>, name = "", operandSegmentSizes = array<i32: 1, 0, 0, 0>, partial_map = false, var_ptr_type = tensor<?xi32>}> : (memref<?xi32>) -> memref<?xi32>
+    %5 = "omp.map.info"(%arg5) <{map_capture_type = #omp<variable_capture_kind(ByRef)>, map_type = #omp<clause_map_flags storage>, name = "", operandSegmentSizes = array<i32: 1, 0, 0, 0>, partial_map = false, var_ptr_type = tensor<?xi32>}> : (memref<?xi32>) -> memref<?xi32>
+    "omp.target_data"(%4, %5) <{operandSegmentSizes = array<i32: 0, 0, 2, 0, 0, 0>}> ({
+    }) : (memref<?xi32>, memref<?xi32>) -> ()
+    %6 = "omp.map.info"(%arg4) <{map_capture_type = #omp<variable_capture_kind(ByRef)>, map_type = #omp<clause_map_flags storage>, name = "", operandSegmentSizes = array<i32: 1, 0, 0, 0>, partial_map = false, var_ptr_type = tensor<?xi32>}> : (memref<?xi32>) -> memref<?xi32>
+    "omp.target_enter_data"(%arg1, %arg0, %6) <{nowait, operandSegmentSizes = array<i32: 0, 0, 1, 1, 1, 0>}> : (si32, i1, memref<?xi32>) -> ()
+    %7 = "omp.map.info"(%arg5) <{map_capture_type = #omp<variable_capture_kind(ByRef)>, map_type = #omp<clause_map_flags storage>, name = "", operandSegmentSizes = array<i32: 1, 0, 0, 0>, partial_map = false, var_ptr_type = tensor<?xi32>}> : (memref<?xi32>) -> memref<?xi32>
+    "omp.target_exit_data"(%arg1, %arg0, %7) <{nowait, operandSegmentSizes = array<i32: 0, 0, 1, 1, 1, 0>}> : (si32, i1, memref<?xi32>) -> ()
+    %8 = "omp.map.info"(%arg4) <{map_capture_type = #omp<variable_capture_kind(ByRef)>, map_type = #omp<clause_map_flags to|ompx_hold>, name = "", operandSegmentSizes = array<i32: 1, 0, 0, 0>, partial_map = false, var_ptr_type = tensor<?xi32>}> : (memref<?xi32>) -> memref<?xi32>
+    "omp.target_data"(%8) <{operandSegmentSizes = array<i32: 0, 0, 1, 0, 0, 0>}> ({
+      "omp.terminator"() : () -> ()
+    }) : (memref<?xi32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

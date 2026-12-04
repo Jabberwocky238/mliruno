@@ -132,5 +132,32 @@ mod tests {
 
 "#,
         }
+        accept func_cover_0 {
+            input: r#"wasmssa.func exported @clz_i32(%arg0: !wasmssa<local ref to i32>) -> i32 {
+    %v0 = wasmssa.local_get %arg0 : ref to i32
+    %op = wasmssa.clz %v0 : i32
+    wasmssa.return %op : i32
+}
+"#,
+            custom: r#"module {
+  wasmssa.func exported @clz_i32(%arg0: !wasmssa<local ref to i32>) -> i32 {
+    %0 = wasmssa.local_get %arg0 : ref to i32
+    %1 = wasmssa.clz %0 : i32
+    wasmssa.return %1 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "wasmssa.func"() <{exported, functionType = (i32) -> i32, sym_name = "clz_i32"}> ({
+  ^bb0(%arg0: !wasmssa<local ref to i32>):
+    %0 = "wasmssa.local_get"(%arg0) : (!wasmssa<local ref to i32>) -> i32
+    %1 = "wasmssa.clz"(%0) : (i32) -> i32
+    "wasmssa.return"(%1) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

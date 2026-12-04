@@ -64,5 +64,39 @@ mod tests {
 
 "#,
         }
+        accept yield_cover_0 {
+            input: r#"func.func @no_nested_expression(%arg0: i32, %arg1: i32) -> i1 {
+  %a = emitc.expression %arg0, %arg1 :(i32, i32) -> i1 {
+    %b = emitc.cmp lt, %arg0, %arg1 :(i32, i32) -> i1
+    emitc.yield %b : i1
+  }
+  return %a : i1
+}
+"#,
+            custom: r#"module {
+  func.func @no_nested_expression(%arg0: i32, %arg1: i32) -> i1 {
+    %0 = emitc.expression %arg0, %arg1 : (i32, i32) -> i1 {
+      %1 = cmp lt, %arg0, %arg1 : (i32, i32) -> i1
+      yield %1 : i1
+    }
+    return %0 : i1
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32, i32) -> i1, sym_name = "no_nested_expression"}> ({
+  ^bb0(%arg0: i32, %arg1: i32):
+    %0 = "emitc.expression"(%arg0, %arg1) ({
+    ^bb0(%arg2: i32, %arg3: i32):
+      %1 = "emitc.cmp"(%arg2, %arg3) <{predicate = 2 : i64}> : (i32, i32) -> i1
+      "emitc.yield"(%1) : (i1) -> ()
+    }) : (i32, i32) -> i1
+    "func.return"(%0) : (i1) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

@@ -73,5 +73,53 @@ mod tests {
 
 "#,
         }
+        accept raw_buffer_store_cover_0 {
+            input: r#"func.func @raw_buffer_store_scalar(%value : f32, %dst : memref<f32>) {
+  amdgpu.raw_buffer_store {indexOffset = 1 : i32} %value -> %dst[] : f32 -> memref<f32>
+  func.return
+}
+"#,
+            custom: r#"module {
+  func.func @raw_buffer_store_scalar(%arg0: f32, %arg1: memref<f32>) {
+    amdgpu.raw_buffer_store {indexOffset = 1 : i32} %arg0 -> %arg1[] : f32 -> memref<f32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32, memref<f32>) -> (), sym_name = "raw_buffer_store_scalar"}> ({
+  ^bb0(%arg0: f32, %arg1: memref<f32>):
+    "amdgpu.raw_buffer_store"(%arg0, %arg1) <{boundsCheck = true, indexOffset = 1 : i32, operandSegmentSizes = array<i32: 1, 1, 0, 0>}> : (f32, memref<f32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept raw_buffer_store_cover_1 {
+            input: r#"func.func @raw_buffer_store_f32_to_rank_1(%value : f32, %dst : memref<128xf32>, %offset : i32, %idx0 : i32) {
+  amdgpu.raw_buffer_store {boundsCheck = true, indexOffset = 1 : i32} %value -> %dst[%idx0] sgprOffset %offset : f32 -> memref<128xf32>, i32
+  func.return
+}
+"#,
+            custom: r#"module {
+  func.func @raw_buffer_store_f32_to_rank_1(%arg0: f32, %arg1: memref<128xf32>, %arg2: i32, %arg3: i32) {
+    amdgpu.raw_buffer_store {indexOffset = 1 : i32} %arg0 -> %arg1[%arg3] sgprOffset %arg2 : f32 -> memref<128xf32>, i32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32, memref<128xf32>, i32, i32) -> (), sym_name = "raw_buffer_store_f32_to_rank_1"}> ({
+  ^bb0(%arg0: f32, %arg1: memref<128xf32>, %arg2: i32, %arg3: i32):
+    "amdgpu.raw_buffer_store"(%arg0, %arg1, %arg3, %arg2) <{boundsCheck = true, indexOffset = 1 : i32, operandSegmentSizes = array<i32: 1, 1, 1, 1>}> : (f32, memref<128xf32>, i32, i32) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

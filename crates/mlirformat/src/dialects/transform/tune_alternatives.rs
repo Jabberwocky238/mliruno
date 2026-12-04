@@ -97,5 +97,82 @@ mod cases {
 
 "#,
         }
+        accept tune_alternatives_cover_0 {
+            input: r#"module attributes {transform.with_named_sequence} {
+  transform.named_sequence @subschedule_with_embedded_choice(%matmul: !transform.any_op {transform.readonly},
+                                                             %par_or_seq: !transform.param<i64> {transform.readonly},
+                                                             %tile_size: !transform.param<i64> {transform.readonly}) -> !transform.any_op {
+    %tiled_matmul = transform.tune.alternatives<"par_or_seq_tiling"> selected_region = %par_or_seq : !transform.param<i64> -> !transform.any_op {
+      %contained_matmul, %loop = transform.structured.tile_using_for %matmul tile_sizes [%tile_size] : (!transform.any_op, !transform.param<i64>) -> (!transform.any_op, !transform.any_op)
+      transform.yield %contained_matmul : !transform.any_op
+    }, {
+      %contained_matmul, %loop = transform.structured.tile_using_forall %matmul tile_sizes [%tile_size] : (!transform.any_op, !transform.param<i64>) -> (!transform.any_op, !transform.any_op)
+      transform.yield %contained_matmul : !transform.any_op
+    }
+    transform.yield %tiled_matmul : !transform.any_op
+  }
+  transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+    %matmul = transform.structured.match ops{["linalg.matmul"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+    %outer_par = transform.param.constant 1 -> !transform.param<i64>
+    %outer_tile_size = transform.param.constant 32 -> !transform.param<i64>
+    %inner_seq = transform.tune.knob<"inner_par_or_seq"> = 0 from options = [0, 1] -> !transform.param<i64>
+    %inner_tile_size = transform.param.constant 8 -> !transform.param<i64>
+    %tiled_matmul = transform.include @subschedule_with_embedded_choice failures(propagate) (%matmul, %outer_par, %outer_tile_size) : (!transform.any_op, !transform.param<i64>, !transform.param<i64>) -> !transform.any_op
+    %tiled_tiled_matmul = transform.include @subschedule_with_embedded_choice failures(propagate) (%tiled_matmul, %inner_seq, %inner_tile_size) : (!transform.any_op, !transform.param<i64>, !transform.param<i64>) -> !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module attributes {transform.with_named_sequence} {
+  transform.named_sequence @subschedule_with_embedded_choice(%arg0: !transform.any_op {transform.readonly}, %arg1: !transform.param<i64> {transform.readonly}, %arg2: !transform.param<i64> {transform.readonly}) -> !transform.any_op {
+    %0 = transform.tune.alternatives<"par_or_seq_tiling"> selected_region = %arg1 : !transform.param<i64> -> !transform.any_op {
+      %tiled_linalg_op, %loops = transform.structured.tile_using_for %arg0 tile_sizes [%arg2] : (!transform.any_op, !transform.param<i64>) -> (!transform.any_op, !transform.any_op)
+      transform.yield %tiled_linalg_op : !transform.any_op
+    }, {
+      %tiled_op, %forall_op = transform.structured.tile_using_forall %arg0 tile_sizes [%arg2] : (!transform.any_op, !transform.param<i64>) -> (!transform.any_op, !transform.any_op)
+      transform.yield %tiled_op : !transform.any_op
+    }
+    transform.yield %0 : !transform.any_op
+  }
+  transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+    %0 = transform.structured.match ops{["linalg.matmul"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+    %1 = transform.param.constant 1 : i64 -> !transform.param<i64>
+    %2 = transform.param.constant 32 : i64 -> !transform.param<i64>
+    %3 = transform.tune.knob<"inner_par_or_seq"> = 0 : i64 from options = [0, 1] -> !transform.param<i64>
+    %4 = transform.param.constant 8 : i64 -> !transform.param<i64>
+    %5 = transform.include @subschedule_with_embedded_choice failures(propagate) (%0, %1, %2) : (!transform.any_op, !transform.param<i64>, !transform.param<i64>) -> !transform.any_op
+    %6 = transform.include @subschedule_with_embedded_choice failures(propagate) (%5, %3, %4) : (!transform.any_op, !transform.param<i64>, !transform.param<i64>) -> !transform.any_op
+    transform.yield 
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "transform.named_sequence"() <{arg_attrs = [{transform.readonly}, {transform.readonly}, {transform.readonly}], function_type = (!transform.any_op, !transform.param<i64>, !transform.param<i64>) -> !transform.any_op, sym_name = "subschedule_with_embedded_choice"}> ({
+  ^bb0(%arg1: !transform.any_op, %arg2: !transform.param<i64>, %arg3: !transform.param<i64>):
+    %7 = "transform.tune.alternatives"(%arg2) <{name = "par_or_seq_tiling"}> ({
+      %9:2 = "transform.structured.tile_using_for"(%arg1, %arg3) <{scalable_sizes = array<i1: false>, static_sizes = array<i64: -9223372036854775808>}> : (!transform.any_op, !transform.param<i64>) -> (!transform.any_op, !transform.any_op)
+      "transform.yield"(%9#0) : (!transform.any_op) -> ()
+    }, {
+      %8:2 = "transform.structured.tile_using_forall"(%arg1, %arg3) <{operandSegmentSizes = array<i32: 1, 0, 1, 0, 0>, static_tile_sizes = array<i64: -9223372036854775808>}> : (!transform.any_op, !transform.param<i64>) -> (!transform.any_op, !transform.any_op)
+      "transform.yield"(%8#0) : (!transform.any_op) -> ()
+    }) : (!transform.param<i64>) -> !transform.any_op
+    "transform.yield"(%7) : (!transform.any_op) -> ()
+  }) : () -> ()
+  "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+  ^bb0(%arg0: !transform.any_op):
+    %0 = "transform.structured.match"(%arg0) <{ops = ["linalg.matmul"]}> : (!transform.any_op) -> !transform.any_op
+    %1 = "transform.param.constant"() <{value = 1 : i64}> : () -> !transform.param<i64>
+    %2 = "transform.param.constant"() <{value = 32 : i64}> : () -> !transform.param<i64>
+    %3 = "transform.tune.knob"() <{name = "inner_par_or_seq", options = [0, 1], selected = 0 : i64}> : () -> !transform.param<i64>
+    %4 = "transform.param.constant"() <{value = 8 : i64}> : () -> !transform.param<i64>
+    %5 = "transform.include"(%0, %1, %2) <{failure_propagation_mode = 1 : i32, target = @subschedule_with_embedded_choice}> : (!transform.any_op, !transform.param<i64>, !transform.param<i64>) -> !transform.any_op
+    %6 = "transform.include"(%5, %3, %4) <{failure_propagation_mode = 1 : i32, target = @subschedule_with_embedded_choice}> : (!transform.any_op, !transform.param<i64>, !transform.param<i64>) -> !transform.any_op
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+}) {transform.with_named_sequence} : () -> ()
+
+"#,
+        }
     }
 }

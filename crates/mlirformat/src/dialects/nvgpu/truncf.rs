@@ -172,5 +172,30 @@ func.func @cvt_large_bf16_to_f6(%in : vector<400xbf16>) -> vector<400xf6E3M2FN> 
 "#,
             error: r#"'nvgpu.truncf' op operand #0 must be floating-point or vector of floating-point values, but got 'vector<f32>'"#,
         }
+        accept truncf_cover_0 {
+            input: r#"func.func @fptrunc_f32_to_f16_rs(%in : vector<4xf32>, %rbits : i32) {
+  %out = nvgpu.truncf %in, %rbits {rnd = #nvvm.fp_rnd_mode<rs>}
+      : vector<4xf32> to vector<4xf16>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @fptrunc_f32_to_f16_rs(%arg0: vector<4xf32>, %arg1: i32) {
+    %0 = nvgpu.truncf %arg0, %arg1 {rnd = #nvvm.fp_rnd_mode<rs>} : vector<4xf32> to vector<4xf16>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<4xf32>, i32) -> (), sym_name = "fptrunc_f32_to_f16_rs"}> ({
+  ^bb0(%arg0: vector<4xf32>, %arg1: i32):
+    %0 = "nvgpu.truncf"(%arg0, %arg1) <{relu = false, rnd = #nvvm.fp_rnd_mode<rs>, sat = #nvvm.sat_mode<satfinite>}> : (vector<4xf32>, i32) -> vector<4xf16>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

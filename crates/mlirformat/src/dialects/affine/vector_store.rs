@@ -223,5 +223,56 @@ mod tests {
 "#,
             error: r#"'affine.vector_store' op requires memref and vector types of the same elemental type"#,
         }
+        accept vector_store_cover_0 {
+            input: r#"func.func @vector_loop_all_invariant() {
+  %m1 = memref.alloc() : memref<4xf32>
+  %m2 = memref.alloc() : memref<4xf32>
+  %m3 = memref.alloc() : memref<4xf32>
+  affine.for %arg0 = 0 to 10 {
+    %v0 = affine.vector_load %m1[0] : memref<4xf32>, vector<4xf32>
+    %v1 = affine.vector_load %m2[0] : memref<4xf32>, vector<4xf32>
+    %v2 = arith.addf %v0, %v1 : vector<4xf32>
+    affine.vector_store %v2, %m3[0] : memref<4xf32>, vector<4xf32>
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @vector_loop_all_invariant() {
+    %alloc = memref.alloc() : memref<4xf32>
+    %alloc_0 = memref.alloc() : memref<4xf32>
+    %alloc_1 = memref.alloc() : memref<4xf32>
+    affine.for %arg0 = 0 to 10 {
+      %0 = affine.vector_load %alloc[0] : memref<4xf32>, vector<4xf32>
+      %1 = affine.vector_load %alloc_0[0] : memref<4xf32>, vector<4xf32>
+      %2 = arith.addf %0, %1 : vector<4xf32>
+      affine.vector_store %2, %alloc_1[0] : memref<4xf32>, vector<4xf32>
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<() -> (0)>
+#map1 = affine_map<() -> (10)>
+"builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "vector_loop_all_invariant"}> ({
+    %0 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<4xf32>
+    %1 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<4xf32>
+    %2 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<4xf32>
+    "affine.for"() <{lowerBoundMap = #map, operandSegmentSizes = array<i32: 0, 0, 0>, step = 1 : index, upperBoundMap = #map1}> ({
+    ^bb0(%arg0: index):
+      %3 = "affine.vector_load"(%0) <{map = #map}> : (memref<4xf32>) -> vector<4xf32>
+      %4 = "affine.vector_load"(%1) <{map = #map}> : (memref<4xf32>) -> vector<4xf32>
+      %5 = "arith.addf"(%3, %4) <{fastmath = #arith.fastmath<none>}> : (vector<4xf32>, vector<4xf32>) -> vector<4xf32>
+      "affine.vector_store"(%5, %2) <{map = #map}> : (vector<4xf32>, memref<4xf32>) -> ()
+      "affine.yield"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

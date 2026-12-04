@@ -166,5 +166,45 @@ mod tests {
 
 "#,
         }
+        accept serial_cover_0 {
+            input: r#"func.func @serial_fallback_none_wait(%buf: memref<1xi32>) {
+  %wait_none = arith.constant 7 : i32
+  %dev = acc.copyin varPtr(%buf : memref<1xi32>) -> memref<1xi32>
+  acc.serial wait({%wait_none : i32} [#acc.device_type<none>])
+      dataOperands(%dev : memref<1xi32>) {
+    acc.yield
+  }
+  acc.copyout accPtr(%dev : memref<1xi32>) to varPtr(%buf : memref<1xi32>)
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @serial_fallback_none_wait(%arg0: memref<1xi32>) {
+    %c7_i32 = arith.constant 7 : i32
+    %0 = acc.copyin varPtr(%arg0 : memref<1xi32>) -> memref<1xi32>
+    acc.serial dataOperands(%0 : memref<1xi32>) wait({%c7_i32 : i32}) {
+      acc.yield
+    }
+    acc.copyout accPtr(%0 : memref<1xi32>) to varPtr(%arg0 : memref<1xi32>)
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<1xi32>) -> (), sym_name = "serial_fallback_none_wait"}> ({
+  ^bb0(%arg0: memref<1xi32>):
+    %0 = "arith.constant"() <{value = 7 : i32}> : () -> i32
+    %1 = "acc.copyin"(%arg0) <{dataClause = #acc<data_clause acc_copyin>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = i32}> : (memref<1xi32>) -> memref<1xi32>
+    "acc.serial"(%0, %1) <{hasWaitDevnum = [false], operandSegmentSizes = array<i32: 0, 1, 0, 0, 0, 0, 0, 1>, waitOnly = [], waitOperandsDeviceType = [#acc.device_type<none>], waitOperandsSegments = array<i32: 1>}> ({
+      "acc.yield"() : () -> ()
+    }) : (i32, memref<1xi32>) -> ()
+    "acc.copyout"(%1, %arg0) <{dataClause = #acc<data_clause acc_copyout>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 1, 0, 0>, structured = true, varType = i32}> : (memref<1xi32>, memref<1xi32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

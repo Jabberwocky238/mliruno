@@ -139,5 +139,33 @@ mod tests {
 
 "#,
         }
+        accept global_cover_0 {
+            input: r#"emitc.global @uninit : i32
+"#,
+            custom: r#"module {
+  emitc.global @uninit : i32
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "emitc.global"() <{sym_name = "uninit", type = i32}> : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept global_cover_1 {
+            input: r#"emitc.global extern @external_linkage : i32
+"#,
+            custom: r#"module {
+  emitc.global extern @external_linkage : i32
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "emitc.global"() <{extern_specifier, sym_name = "external_linkage", type = i32}> : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

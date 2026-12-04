@@ -134,5 +134,42 @@ mod tests {
 
 "#,
         }
+        accept type_cover_0 {
+            input: r#"module @replace_with_op {
+  pdl.pattern : benefit(1) {
+    %type = type : i32
+    %root = operation "foo.op" -> (%type : !pdl.type)
+    rewrite %root {
+      %newOp = operation "foo.op" -> (%type : !pdl.type)
+      replace %root with %newOp
+    }
+  }
+}
+"#,
+            custom: r#"module @replace_with_op {
+  pdl.pattern : benefit(1) {
+    %0 = type : i32
+    %1 = operation "foo.op"  -> (%0 : !pdl.type)
+    rewrite %1 {
+      %2 = operation "foo.op"  -> (%0 : !pdl.type)
+      replace %1 with %2
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() <{sym_name = "replace_with_op"}> ({
+  "pdl.pattern"() <{benefit = 1 : i16}> ({
+    %0 = "pdl.type"() <{constantType = i32}> : () -> !pdl.type
+    %1 = "pdl.operation"(%0) <{attributeValueNames = [], opName = "foo.op", operandSegmentSizes = array<i32: 0, 0, 1>}> : (!pdl.type) -> !pdl.operation
+    "pdl.rewrite"(%1) <{operandSegmentSizes = array<i32: 1, 0>}> ({
+      %2 = "pdl.operation"(%0) <{attributeValueNames = [], opName = "foo.op", operandSegmentSizes = array<i32: 0, 0, 1>}> : (!pdl.type) -> !pdl.operation
+      "pdl.replace"(%1, %2) <{operandSegmentSizes = array<i32: 1, 1, 0>}> : (!pdl.operation, !pdl.operation) -> ()
+    }) : (!pdl.operation) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

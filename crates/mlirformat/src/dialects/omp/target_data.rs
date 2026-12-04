@@ -191,5 +191,315 @@ mod tests {
 
 "#,
         }
+        accept target_data_cover_0 {
+            input: r#"module attributes {omp.target_triples = ["amdgcn-amd-amdhsa"]} {
+  llvm.func @_QPopenmp_target_use_dev_addr_no_ptr() {
+    %0 = llvm.mlir.constant(1 : i64) : i64
+    %a = llvm.alloca %0 x i32 : (i64) -> !llvm.ptr
+    %map = omp.map.info var_ptr(%a : !llvm.ptr, i32)   map_clauses(tofrom) capture(ByRef) -> !llvm.ptr {name = ""}
+    %map2 = omp.map.info var_ptr(%a : !llvm.ptr, i32)   map_clauses(tofrom) capture(ByRef) -> !llvm.ptr {name = ""}
+    omp.target_data  map_entries(%map : !llvm.ptr) use_device_addr(%map2 -> %arg0 : !llvm.ptr)  {
+      %1 = llvm.mlir.constant(10 : i32) : i32
+      llvm.store %1, %arg0 : i32, !llvm.ptr
+      omp.terminator
+    }
+    llvm.return
+  }
+}
+"#,
+            custom: r#"module attributes {omp.target_triples = ["amdgcn-amd-amdhsa"]} {
+  llvm.func @_QPopenmp_target_use_dev_addr_no_ptr() {
+    %0 = llvm.mlir.constant(1 : i64) : i64
+    %1 = llvm.alloca %0 x i32 : (i64) -> !llvm.ptr
+    %2 = omp.map.info var_ptr(%1 : !llvm.ptr, i32) map_clauses(tofrom) capture(ByRef) -> !llvm.ptr {name = ""}
+    %3 = omp.map.info var_ptr(%1 : !llvm.ptr, i32) map_clauses(tofrom) capture(ByRef) -> !llvm.ptr {name = ""}
+    omp.target_data map_entries(%2 : !llvm.ptr) use_device_addr(%3 -> %arg0 : !llvm.ptr) {
+      %4 = llvm.mlir.constant(10 : i32) : i32
+      llvm.store %4, %arg0 : i32, !llvm.ptr
+      omp.terminator
+    }
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "_QPopenmp_target_use_dev_addr_no_ptr", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    %0 = "llvm.mlir.constant"() <{value = 1 : i64}> : () -> i64
+    %1 = "llvm.alloca"(%0) <{elem_type = i32}> : (i64) -> !llvm.ptr
+    %2 = "omp.map.info"(%1) <{map_capture_type = #omp<variable_capture_kind(ByRef)>, map_type = #omp<clause_map_flags to|from>, name = "", operandSegmentSizes = array<i32: 1, 0, 0, 0>, partial_map = false, var_ptr_type = i32}> : (!llvm.ptr) -> !llvm.ptr
+    %3 = "omp.map.info"(%1) <{map_capture_type = #omp<variable_capture_kind(ByRef)>, map_type = #omp<clause_map_flags to|from>, name = "", operandSegmentSizes = array<i32: 1, 0, 0, 0>, partial_map = false, var_ptr_type = i32}> : (!llvm.ptr) -> !llvm.ptr
+    "omp.target_data"(%2, %3) <{operandSegmentSizes = array<i32: 0, 0, 1, 0, 1, 0>}> ({
+    ^bb0(%arg0: !llvm.ptr):
+      %4 = "llvm.mlir.constant"() <{value = 10 : i32}> : () -> i32
+      "llvm.store"(%4, %arg0) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+      "omp.terminator"() : () -> ()
+    }) : (!llvm.ptr, !llvm.ptr) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) {omp.target_triples = ["amdgcn-amd-amdhsa"]} : () -> ()
+
+"#,
+        }
+        accept target_data_cover_1 {
+            input: r#"module attributes {omp.target_triples = ["amdgcn-amd-amdhsa"]} {
+  llvm.func @_QPopenmp_target_use_dev_ptr() {
+    %0 = llvm.mlir.constant(1 : i64) : i64
+    %a = llvm.alloca %0 x !llvm.ptr : (i64) -> !llvm.ptr
+    %map1 = omp.map.info var_ptr(%a : !llvm.ptr, !llvm.ptr)   map_clauses(from) capture(ByRef) -> !llvm.ptr {name = ""}
+    %map2 = omp.map.info var_ptr(%a : !llvm.ptr, !llvm.ptr)   map_clauses(from) capture(ByRef) -> !llvm.ptr {name = ""}
+    omp.target_data  map_entries(%map1 : !llvm.ptr) use_device_ptr(%map2 -> %arg0 : !llvm.ptr)  {
+      %1 = llvm.mlir.constant(10 : i32) : i32
+      %2 = llvm.load %arg0 : !llvm.ptr -> !llvm.ptr
+      llvm.store %1, %2 : i32, !llvm.ptr
+      omp.terminator
+    }
+    llvm.return
+  }
+}
+"#,
+            custom: r#"module attributes {omp.target_triples = ["amdgcn-amd-amdhsa"]} {
+  llvm.func @_QPopenmp_target_use_dev_ptr() {
+    %0 = llvm.mlir.constant(1 : i64) : i64
+    %1 = llvm.alloca %0 x !llvm.ptr : (i64) -> !llvm.ptr
+    %2 = omp.map.info var_ptr(%1 : !llvm.ptr, !llvm.ptr) map_clauses(from) capture(ByRef) -> !llvm.ptr {name = ""}
+    %3 = omp.map.info var_ptr(%1 : !llvm.ptr, !llvm.ptr) map_clauses(from) capture(ByRef) -> !llvm.ptr {name = ""}
+    omp.target_data map_entries(%2 : !llvm.ptr) use_device_ptr(%3 -> %arg0 : !llvm.ptr) {
+      %4 = llvm.mlir.constant(10 : i32) : i32
+      %5 = llvm.load %arg0 : !llvm.ptr -> !llvm.ptr
+      llvm.store %4, %5 : i32, !llvm.ptr
+      omp.terminator
+    }
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "_QPopenmp_target_use_dev_ptr", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    %0 = "llvm.mlir.constant"() <{value = 1 : i64}> : () -> i64
+    %1 = "llvm.alloca"(%0) <{elem_type = !llvm.ptr}> : (i64) -> !llvm.ptr
+    %2 = "omp.map.info"(%1) <{map_capture_type = #omp<variable_capture_kind(ByRef)>, map_type = #omp<clause_map_flags from>, name = "", operandSegmentSizes = array<i32: 1, 0, 0, 0>, partial_map = false, var_ptr_type = !llvm.ptr}> : (!llvm.ptr) -> !llvm.ptr
+    %3 = "omp.map.info"(%1) <{map_capture_type = #omp<variable_capture_kind(ByRef)>, map_type = #omp<clause_map_flags from>, name = "", operandSegmentSizes = array<i32: 1, 0, 0, 0>, partial_map = false, var_ptr_type = !llvm.ptr}> : (!llvm.ptr) -> !llvm.ptr
+    "omp.target_data"(%2, %3) <{operandSegmentSizes = array<i32: 0, 0, 1, 0, 0, 1>}> ({
+    ^bb0(%arg0: !llvm.ptr):
+      %4 = "llvm.mlir.constant"() <{value = 10 : i32}> : () -> i32
+      %5 = "llvm.load"(%arg0) <{ordering = 0 : i64}> : (!llvm.ptr) -> !llvm.ptr
+      "llvm.store"(%4, %5) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+      "omp.terminator"() : () -> ()
+    }) : (!llvm.ptr, !llvm.ptr) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) {omp.target_triples = ["amdgcn-amd-amdhsa"]} : () -> ()
+
+"#,
+        }
+        accept target_data_cover_2 {
+            input: r#"module attributes {omp.is_target_device = false, omp.target_triples = ["nvptx64-nvidia-cuda"]} {
+  llvm.func @_QPopenmp_target_data(%d16 : i16, %d32 : i32, %d64 : i64) {
+    %one = llvm.mlir.constant(1 : i64) : i64
+    %buf = llvm.alloca %one x i32 : (i64) -> !llvm.ptr
+    %map = omp.map.info var_ptr(%buf : !llvm.ptr, i32) map_clauses(tofrom) capture(ByRef) -> !llvm.ptr {name = ""}
+
+    // Constant i16 -> i64 in the runtime call.
+    %c1_i16 = llvm.mlir.constant(1 : i16) : i16
+    omp.target_data device(%c1_i16 : i16) map_entries(%map : !llvm.ptr) {
+      omp.terminator
+    }
+
+    // Constant i32 -> i64 in the runtime call.
+    %c2_i32 = llvm.mlir.constant(2 : i32) : i32
+    omp.target_data device(%c2_i32 : i32) map_entries(%map : !llvm.ptr) {
+      omp.terminator
+    }
+
+    // Constant i64 stays i64 in the runtime call.
+    %c3_i64 = llvm.mlir.constant(3 : i64) : i64
+    omp.target_data device(%c3_i64 : i64) map_entries(%map : !llvm.ptr) {
+      omp.terminator
+    }
+
+    // Variable i16 -> cast to i64.
+    omp.target_data device(%d16 : i16) map_entries(%map : !llvm.ptr) {
+      omp.terminator
+    }
+
+    // Variable i32 -> cast to i64.
+    omp.target_data device(%d32 : i32) map_entries(%map : !llvm.ptr) {
+      omp.terminator
+    }
+
+    // Variable i64 stays i64.
+    omp.target_data device(%d64 : i64) map_entries(%map : !llvm.ptr) {
+      omp.terminator
+    }
+
+    llvm.return
+  }
+}
+
+
+// ---- Constant cases (device id is 2nd argument) ----
+
+
+
+// Variable i16 -> i64
+
+// Variable i32 -> i64
+
+// Variable i64
+"#,
+            custom: r#"module attributes {omp.is_target_device = false, omp.target_triples = ["nvptx64-nvidia-cuda"]} {
+  llvm.func @_QPopenmp_target_data(%arg0: i16, %arg1: i32, %arg2: i64) {
+    %0 = llvm.mlir.constant(1 : i64) : i64
+    %1 = llvm.alloca %0 x i32 : (i64) -> !llvm.ptr
+    %2 = omp.map.info var_ptr(%1 : !llvm.ptr, i32) map_clauses(tofrom) capture(ByRef) -> !llvm.ptr {name = ""}
+    %3 = llvm.mlir.constant(1 : i16) : i16
+    omp.target_data device(%3 : i16) map_entries(%2 : !llvm.ptr) {
+      omp.terminator
+    }
+    %4 = llvm.mlir.constant(2 : i32) : i32
+    omp.target_data device(%4 : i32) map_entries(%2 : !llvm.ptr) {
+      omp.terminator
+    }
+    %5 = llvm.mlir.constant(3 : i64) : i64
+    omp.target_data device(%5 : i64) map_entries(%2 : !llvm.ptr) {
+      omp.terminator
+    }
+    omp.target_data device(%arg0 : i16) map_entries(%2 : !llvm.ptr) {
+      omp.terminator
+    }
+    omp.target_data device(%arg1 : i32) map_entries(%2 : !llvm.ptr) {
+      omp.terminator
+    }
+    omp.target_data device(%arg2 : i64) map_entries(%2 : !llvm.ptr) {
+      omp.terminator
+    }
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (i16, i32, i64)>, linkage = #llvm.linkage<external>, sym_name = "_QPopenmp_target_data", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: i16, %arg1: i32, %arg2: i64):
+    %0 = "llvm.mlir.constant"() <{value = 1 : i64}> : () -> i64
+    %1 = "llvm.alloca"(%0) <{elem_type = i32}> : (i64) -> !llvm.ptr
+    %2 = "omp.map.info"(%1) <{map_capture_type = #omp<variable_capture_kind(ByRef)>, map_type = #omp<clause_map_flags to|from>, name = "", operandSegmentSizes = array<i32: 1, 0, 0, 0>, partial_map = false, var_ptr_type = i32}> : (!llvm.ptr) -> !llvm.ptr
+    %3 = "llvm.mlir.constant"() <{value = 1 : i16}> : () -> i16
+    "omp.target_data"(%3, %2) <{operandSegmentSizes = array<i32: 1, 0, 1, 0, 0, 0>}> ({
+      "omp.terminator"() : () -> ()
+    }) : (i16, !llvm.ptr) -> ()
+    %4 = "llvm.mlir.constant"() <{value = 2 : i32}> : () -> i32
+    "omp.target_data"(%4, %2) <{operandSegmentSizes = array<i32: 1, 0, 1, 0, 0, 0>}> ({
+      "omp.terminator"() : () -> ()
+    }) : (i32, !llvm.ptr) -> ()
+    %5 = "llvm.mlir.constant"() <{value = 3 : i64}> : () -> i64
+    "omp.target_data"(%5, %2) <{operandSegmentSizes = array<i32: 1, 0, 1, 0, 0, 0>}> ({
+      "omp.terminator"() : () -> ()
+    }) : (i64, !llvm.ptr) -> ()
+    "omp.target_data"(%arg0, %2) <{operandSegmentSizes = array<i32: 1, 0, 1, 0, 0, 0>}> ({
+      "omp.terminator"() : () -> ()
+    }) : (i16, !llvm.ptr) -> ()
+    "omp.target_data"(%arg1, %2) <{operandSegmentSizes = array<i32: 1, 0, 1, 0, 0, 0>}> ({
+      "omp.terminator"() : () -> ()
+    }) : (i32, !llvm.ptr) -> ()
+    "omp.target_data"(%arg2, %2) <{operandSegmentSizes = array<i32: 1, 0, 1, 0, 0, 0>}> ({
+      "omp.terminator"() : () -> ()
+    }) : (i64, !llvm.ptr) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) {omp.is_target_device = false, omp.target_triples = ["nvptx64-nvidia-cuda"]} : () -> ()
+
+"#,
+        }
+        accept target_data_cover_3 {
+            input: r#"func.func @omp_target_data (%if_cond : i1, %device : si32, %device_ptr: memref<i32>, %device_addr: memref<?xi32>, %map1: memref<?xi32>, %map2: memref<?xi32>) -> () {
+    %mapv1 = omp.map.info var_ptr(%map1 : memref<?xi32>, tensor<?xi32>)   map_clauses(always, from) capture(ByRef) -> memref<?xi32> {name = ""}
+    omp.target_data if(%if_cond) device(%device : si32) map_entries(%mapv1 : memref<?xi32>){}
+
+    %mapv2 = omp.map.info var_ptr(%map1 : memref<?xi32>, tensor<?xi32>)   map_clauses(close, present, to) capture(ByRef) -> memref<?xi32> {name = ""}
+    %device_addrv1 = omp.map.info var_ptr(%device_addr : memref<?xi32>, tensor<?xi32>) map_clauses(return_param) capture(ByRef) -> memref<?xi32> {name = ""}
+    %device_ptrv1 = omp.map.info var_ptr(%device_ptr : memref<i32>, tensor<i32>) map_clauses(return_param) capture(ByRef) -> memref<i32> {name = ""}
+    omp.target_data map_entries(%mapv2 : memref<?xi32>) use_device_addr(%device_addrv1 -> %arg0 : memref<?xi32>) use_device_ptr(%device_ptrv1 -> %arg1 : memref<i32>) {
+      omp.terminator
+    }
+
+    %mapv3 = omp.map.info var_ptr(%map1 : memref<?xi32>, tensor<?xi32>)   map_clauses(tofrom) capture(ByRef) -> memref<?xi32> {name = ""}
+    %mapv4 = omp.map.info var_ptr(%map2 : memref<?xi32>, tensor<?xi32>)   map_clauses(storage) capture(ByRef) -> memref<?xi32> {name = ""}
+    omp.target_data map_entries(%mapv3, %mapv4 : memref<?xi32>, memref<?xi32>) {}
+
+    %mapv5 = omp.map.info var_ptr(%map1 : memref<?xi32>, tensor<?xi32>)   map_clauses(storage) capture(ByRef) -> memref<?xi32> {name = ""}
+    omp.target_enter_data if(%if_cond) device(%device : si32) nowait map_entries(%mapv5 : memref<?xi32>)
+
+    %mapv6 = omp.map.info var_ptr(%map2 : memref<?xi32>, tensor<?xi32>)   map_clauses(storage) capture(ByRef) -> memref<?xi32> {name = ""}
+    omp.target_exit_data if(%if_cond) device(%device : si32) nowait map_entries(%mapv6 : memref<?xi32>)
+
+    %mapv7 = omp.map.info var_ptr(%map1 : memref<?xi32>, tensor<?xi32>)   map_clauses(ompx_hold, to) capture(ByRef) -> memref<?xi32> {name = ""}
+    omp.target_data map_entries(%mapv7 : memref<?xi32>) {
+      omp.terminator
+    }
+    return
+}
+"#,
+            custom: r#"module {
+  func.func @omp_target_data(%arg0: i1, %arg1: si32, %arg2: memref<i32>, %arg3: memref<?xi32>, %arg4: memref<?xi32>, %arg5: memref<?xi32>) {
+    %0 = omp.map.info var_ptr(%arg4 : memref<?xi32>, tensor<?xi32>) map_clauses(always, from) capture(ByRef) -> memref<?xi32> {name = ""}
+    omp.target_data device(%arg1 : si32) if(%arg0) map_entries(%0 : memref<?xi32>) {
+    }
+    %1 = omp.map.info var_ptr(%arg4 : memref<?xi32>, tensor<?xi32>) map_clauses(close, present, to) capture(ByRef) -> memref<?xi32> {name = ""}
+    %2 = omp.map.info var_ptr(%arg3 : memref<?xi32>, tensor<?xi32>) map_clauses(return_param) capture(ByRef) -> memref<?xi32> {name = ""}
+    %3 = omp.map.info var_ptr(%arg2 : memref<i32>, tensor<i32>) map_clauses(return_param) capture(ByRef) -> memref<i32> {name = ""}
+    omp.target_data map_entries(%1 : memref<?xi32>) use_device_addr(%2 -> %arg6 : memref<?xi32>) use_device_ptr(%3 -> %arg7 : memref<i32>) {
+      omp.terminator
+    }
+    %4 = omp.map.info var_ptr(%arg4 : memref<?xi32>, tensor<?xi32>) map_clauses(tofrom) capture(ByRef) -> memref<?xi32> {name = ""}
+    %5 = omp.map.info var_ptr(%arg5 : memref<?xi32>, tensor<?xi32>) map_clauses(storage) capture(ByRef) -> memref<?xi32> {name = ""}
+    omp.target_data map_entries(%4, %5 : memref<?xi32>, memref<?xi32>) {
+    }
+    %6 = omp.map.info var_ptr(%arg4 : memref<?xi32>, tensor<?xi32>) map_clauses(storage) capture(ByRef) -> memref<?xi32> {name = ""}
+    omp.target_enter_data device(%arg1 : si32) if(%arg0) map_entries(%6 : memref<?xi32>) nowait
+    %7 = omp.map.info var_ptr(%arg5 : memref<?xi32>, tensor<?xi32>) map_clauses(storage) capture(ByRef) -> memref<?xi32> {name = ""}
+    omp.target_exit_data device(%arg1 : si32) if(%arg0) map_entries(%7 : memref<?xi32>) nowait
+    %8 = omp.map.info var_ptr(%arg4 : memref<?xi32>, tensor<?xi32>) map_clauses(ompx_hold, to) capture(ByRef) -> memref<?xi32> {name = ""}
+    omp.target_data map_entries(%8 : memref<?xi32>) {
+      omp.terminator
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i1, si32, memref<i32>, memref<?xi32>, memref<?xi32>, memref<?xi32>) -> (), sym_name = "omp_target_data"}> ({
+  ^bb0(%arg0: i1, %arg1: si32, %arg2: memref<i32>, %arg3: memref<?xi32>, %arg4: memref<?xi32>, %arg5: memref<?xi32>):
+    %0 = "omp.map.info"(%arg4) <{map_capture_type = #omp<variable_capture_kind(ByRef)>, map_type = #omp<clause_map_flags from|always>, name = "", operandSegmentSizes = array<i32: 1, 0, 0, 0>, partial_map = false, var_ptr_type = tensor<?xi32>}> : (memref<?xi32>) -> memref<?xi32>
+    "omp.target_data"(%arg1, %arg0, %0) <{operandSegmentSizes = array<i32: 1, 1, 1, 0, 0, 0>}> ({
+    }) : (si32, i1, memref<?xi32>) -> ()
+    %1 = "omp.map.info"(%arg4) <{map_capture_type = #omp<variable_capture_kind(ByRef)>, map_type = #omp<clause_map_flags to|close|present>, name = "", operandSegmentSizes = array<i32: 1, 0, 0, 0>, partial_map = false, var_ptr_type = tensor<?xi32>}> : (memref<?xi32>) -> memref<?xi32>
+    %2 = "omp.map.info"(%arg3) <{map_capture_type = #omp<variable_capture_kind(ByRef)>, map_type = #omp<clause_map_flags return_param>, name = "", operandSegmentSizes = array<i32: 1, 0, 0, 0>, partial_map = false, var_ptr_type = tensor<?xi32>}> : (memref<?xi32>) -> memref<?xi32>
+    %3 = "omp.map.info"(%arg2) <{map_capture_type = #omp<variable_capture_kind(ByRef)>, map_type = #omp<clause_map_flags return_param>, name = "", operandSegmentSizes = array<i32: 1, 0, 0, 0>, partial_map = false, var_ptr_type = tensor<i32>}> : (memref<i32>) -> memref<i32>
+    "omp.target_data"(%1, %2, %3) <{operandSegmentSizes = array<i32: 0, 0, 1, 0, 1, 1>}> ({
+    ^bb0(%arg6: memref<?xi32>, %arg7: memref<i32>):
+      "omp.terminator"() : () -> ()
+    }) : (memref<?xi32>, memref<?xi32>, memref<i32>) -> ()
+    %4 = "omp.map.info"(%arg4) <{map_capture_type = #omp<variable_capture_kind(ByRef)>, map_type = #omp<clause_map_flags to|from>, name = "", operandSegmentSizes = array<i32: 1, 0, 0, 0>, partial_map = false, var_ptr_type = tensor<?xi32>}> : (memref<?xi32>) -> memref<?xi32>
+    %5 = "omp.map.info"(%arg5) <{map_capture_type = #omp<variable_capture_kind(ByRef)>, map_type = #omp<clause_map_flags storage>, name = "", operandSegmentSizes = array<i32: 1, 0, 0, 0>, partial_map = false, var_ptr_type = tensor<?xi32>}> : (memref<?xi32>) -> memref<?xi32>
+    "omp.target_data"(%4, %5) <{operandSegmentSizes = array<i32: 0, 0, 2, 0, 0, 0>}> ({
+    }) : (memref<?xi32>, memref<?xi32>) -> ()
+    %6 = "omp.map.info"(%arg4) <{map_capture_type = #omp<variable_capture_kind(ByRef)>, map_type = #omp<clause_map_flags storage>, name = "", operandSegmentSizes = array<i32: 1, 0, 0, 0>, partial_map = false, var_ptr_type = tensor<?xi32>}> : (memref<?xi32>) -> memref<?xi32>
+    "omp.target_enter_data"(%arg1, %arg0, %6) <{nowait, operandSegmentSizes = array<i32: 0, 0, 1, 1, 1, 0>}> : (si32, i1, memref<?xi32>) -> ()
+    %7 = "omp.map.info"(%arg5) <{map_capture_type = #omp<variable_capture_kind(ByRef)>, map_type = #omp<clause_map_flags storage>, name = "", operandSegmentSizes = array<i32: 1, 0, 0, 0>, partial_map = false, var_ptr_type = tensor<?xi32>}> : (memref<?xi32>) -> memref<?xi32>
+    "omp.target_exit_data"(%arg1, %arg0, %7) <{nowait, operandSegmentSizes = array<i32: 0, 0, 1, 1, 1, 0>}> : (si32, i1, memref<?xi32>) -> ()
+    %8 = "omp.map.info"(%arg4) <{map_capture_type = #omp<variable_capture_kind(ByRef)>, map_type = #omp<clause_map_flags to|ompx_hold>, name = "", operandSegmentSizes = array<i32: 1, 0, 0, 0>, partial_map = false, var_ptr_type = tensor<?xi32>}> : (memref<?xi32>) -> memref<?xi32>
+    "omp.target_data"(%8) <{operandSegmentSizes = array<i32: 0, 0, 1, 0, 0, 0>}> ({
+      "omp.terminator"() : () -> ()
+    }) : (memref<?xi32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

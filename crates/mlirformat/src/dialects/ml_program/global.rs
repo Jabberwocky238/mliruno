@@ -169,5 +169,19 @@ func.func @raw_hazard() -> i64 {
 
 "#,
         }
+        accept global_cover_0 {
+            input: r#"ml_program.global private mutable @global_mutable_undef : tensor<?xi32>
+"#,
+            custom: r#"module {
+  ml_program.global private mutable @global_mutable_undef : tensor<?xi32>
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "ml_program.global"() <{is_mutable, sym_name = "global_mutable_undef", sym_visibility = "private", type = tensor<?xi32>}> : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

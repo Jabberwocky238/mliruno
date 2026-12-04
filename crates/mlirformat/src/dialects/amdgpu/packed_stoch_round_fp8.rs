@@ -60,5 +60,29 @@ mod cases {
 
 "#,
         }
+        accept packed_stoch_round_fp8_cover_0 {
+            input: r#"func.func @packed_stoch_round_into(%v: f32, %s: i32, %existing: vector<4xf8E5M2>) -> vector<4xf8E5M2> {
+  %ret = amdgpu.packed_stoch_round_fp8 %v + %s into %existing[1] : f32 to vector<4xf8E5M2> into vector<4xf8E5M2>
+  func.return %ret : vector<4xf8E5M2>
+}
+"#,
+            custom: r#"module {
+  func.func @packed_stoch_round_into(%arg0: f32, %arg1: i32, %arg2: vector<4xf8E5M2>) -> vector<4xf8E5M2> {
+    %0 = amdgpu.packed_stoch_round_fp8 %arg0 + %arg1 into %arg2[1] : f32 to vector<4xf8E5M2> into vector<4xf8E5M2>
+    return %0 : vector<4xf8E5M2>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32, i32, vector<4xf8E5M2>) -> vector<4xf8E5M2>, sym_name = "packed_stoch_round_into"}> ({
+  ^bb0(%arg0: f32, %arg1: i32, %arg2: vector<4xf8E5M2>):
+    %0 = "amdgpu.packed_stoch_round_fp8"(%arg0, %arg1, %arg2) <{storeIndex = 1 : i32}> : (f32, i32, vector<4xf8E5M2>) -> vector<4xf8E5M2>
+    "func.return"(%0) : (vector<4xf8E5M2>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

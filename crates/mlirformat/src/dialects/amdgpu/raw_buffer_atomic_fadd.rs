@@ -125,5 +125,29 @@ func.func @atomic_fadd_v2bf16(%val: vector<2xbf16>, %buffer: memref<?xbf16>, %id
 
 "#,
         }
+        accept raw_buffer_atomic_fadd_cover_0 {
+            input: r#"func.func @raw_buffer_atomic_fadd_f32_to_rank_1(%value : f32, %dst : memref<128xf32>, %offset : i32, %idx0 : i32) {
+  %old = amdgpu.raw_buffer_atomic_fadd {boundsCheck = true, indexOffset = 1 : i32} %value -> %dst[%idx0] sgprOffset %offset : f32 -> memref<128xf32>, i32
+  func.return
+}
+"#,
+            custom: r#"module {
+  func.func @raw_buffer_atomic_fadd_f32_to_rank_1(%arg0: f32, %arg1: memref<128xf32>, %arg2: i32, %arg3: i32) {
+    %0 = amdgpu.raw_buffer_atomic_fadd {indexOffset = 1 : i32} %arg0 -> %arg1[%arg3] sgprOffset %arg2 : f32 -> memref<128xf32>, i32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32, memref<128xf32>, i32, i32) -> (), sym_name = "raw_buffer_atomic_fadd_f32_to_rank_1"}> ({
+  ^bb0(%arg0: f32, %arg1: memref<128xf32>, %arg2: i32, %arg3: i32):
+    %0 = "amdgpu.raw_buffer_atomic_fadd"(%arg0, %arg1, %arg3, %arg2) <{boundsCheck = true, indexOffset = 1 : i32, operandSegmentSizes = array<i32: 1, 1, 1, 1>}> : (f32, memref<128xf32>, i32, i32) -> f32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

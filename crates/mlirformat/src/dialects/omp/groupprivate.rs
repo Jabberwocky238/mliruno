@@ -221,5 +221,70 @@ llvm.func @omp_groupprivate_device() attributes {
 
 "#,
         }
+        accept groupprivate_cover_0 {
+            input: r#"llvm.mlir.global internal @gp() : i32
+llvm.mlir.global internal @any() : i32
+llvm.mlir.global internal @host() : i32
+llvm.mlir.global internal @nohost() : i32
+func.func @omp_groupprivate_device_type() {
+  %1 = arith.constant 2 : i32
+
+  %group_private_addr = omp.groupprivate @gp : !llvm.ptr
+
+  %group_private_any = omp.groupprivate @any device_type(any) : !llvm.ptr
+  llvm.store %1, %group_private_any : i32, !llvm.ptr
+
+  %group_private_host = omp.groupprivate @host device_type(host) : !llvm.ptr
+  llvm.store %1, %group_private_host : i32, !llvm.ptr
+
+  %group_private_nohost = omp.groupprivate @nohost device_type(nohost) : !llvm.ptr
+  llvm.store %1, %group_private_nohost : i32, !llvm.ptr
+
+  return
+}
+"#,
+            custom: r#"module {
+  llvm.mlir.global internal @gp() {addr_space = 0 : i32} : i32
+  llvm.mlir.global internal @any() {addr_space = 0 : i32} : i32
+  llvm.mlir.global internal @host() {addr_space = 0 : i32} : i32
+  llvm.mlir.global internal @nohost() {addr_space = 0 : i32} : i32
+  func.func @omp_groupprivate_device_type() {
+    %c2_i32 = arith.constant 2 : i32
+    %0 = omp.groupprivate @gp : !llvm.ptr
+    %1 = omp.groupprivate @any device_type (any) : !llvm.ptr
+    llvm.store %c2_i32, %1 : i32, !llvm.ptr
+    %2 = omp.groupprivate @host device_type (host) : !llvm.ptr
+    llvm.store %c2_i32, %2 : i32, !llvm.ptr
+    %3 = omp.groupprivate @nohost device_type (nohost) : !llvm.ptr
+    llvm.store %c2_i32, %3 : i32, !llvm.ptr
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.mlir.global"() <{addr_space = 0 : i32, global_type = i32, linkage = #llvm.linkage<internal>, sym_name = "gp", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  }) : () -> ()
+  "llvm.mlir.global"() <{addr_space = 0 : i32, global_type = i32, linkage = #llvm.linkage<internal>, sym_name = "any", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  }) : () -> ()
+  "llvm.mlir.global"() <{addr_space = 0 : i32, global_type = i32, linkage = #llvm.linkage<internal>, sym_name = "host", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  }) : () -> ()
+  "llvm.mlir.global"() <{addr_space = 0 : i32, global_type = i32, linkage = #llvm.linkage<internal>, sym_name = "nohost", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  }) : () -> ()
+  "func.func"() <{function_type = () -> (), sym_name = "omp_groupprivate_device_type"}> ({
+    %0 = "arith.constant"() <{value = 2 : i32}> : () -> i32
+    %1 = "omp.groupprivate"() <{sym_name = @gp}> : () -> !llvm.ptr
+    %2 = "omp.groupprivate"() <{device_type = #omp<device_type(any)>, sym_name = @any}> : () -> !llvm.ptr
+    "llvm.store"(%0, %2) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+    %3 = "omp.groupprivate"() <{device_type = #omp<device_type(host)>, sym_name = @host}> : () -> !llvm.ptr
+    "llvm.store"(%0, %3) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+    %4 = "omp.groupprivate"() <{device_type = #omp<device_type(nohost)>, sym_name = @nohost}> : () -> !llvm.ptr
+    "llvm.store"(%0, %4) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

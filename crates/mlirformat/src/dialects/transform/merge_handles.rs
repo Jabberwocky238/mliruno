@@ -242,5 +242,77 @@ module attributes {transform.with_named_sequence} {
 
 "#,
         }
+        accept merge_handles_cover_0 {
+            input: r#"module attributes {transform.with_named_sequence} {
+
+  transform.named_sequence @__transform_main(%arg0: !transform.any_op) {
+    %1 = transform.param.constant 1 -> !transform.param<i64>
+    %2 = transform.param.constant 1 -> !transform.param<i64>
+    %3 = transform.param.constant 2 -> !transform.param<i64>
+    %4 = transform.merge_handles %1, %2 { deduplicate } : !transform.param<i64>
+    %p = transform.num_associations %4 : (!transform.param<i64>) -> !transform.param<i64>
+    transform.debug.emit_param_as_remark %p : !transform.param<i64>
+
+    %5 = transform.merge_handles %1, %1 { deduplicate } : !transform.param<i64>
+    %p2 = transform.num_associations %5 : (!transform.param<i64>) -> !transform.param<i64>
+    transform.debug.emit_param_as_remark %p2 : !transform.param<i64>
+
+    %6 = transform.merge_handles %1, %3 { deduplicate } : !transform.param<i64>
+    %p3 = transform.num_associations %6 : (!transform.param<i64>) -> !transform.param<i64>
+    transform.debug.emit_param_as_remark %p3 : !transform.param<i64>
+
+    %7 = transform.merge_handles %1, %1, %2, %3 : !transform.param<i64>
+    %p4 = transform.num_associations %7 : (!transform.param<i64>) -> !transform.param<i64>
+    transform.debug.emit_param_as_remark %p4 : !transform.param<i64>
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg0: !transform.any_op) {
+    %0 = transform.param.constant 1 : i64 -> !transform.param<i64>
+    %1 = transform.param.constant 1 : i64 -> !transform.param<i64>
+    %2 = transform.param.constant 2 : i64 -> !transform.param<i64>
+    %3 = transform.merge_handles deduplicate %0, %1 : !transform.param<i64>
+    %4 = transform.num_associations %3 : (!transform.param<i64>) -> !transform.param<i64>
+    transform.debug.emit_param_as_remark %4 : !transform.param<i64>
+    %5 = transform.merge_handles deduplicate %0, %0 : !transform.param<i64>
+    %6 = transform.num_associations %5 : (!transform.param<i64>) -> !transform.param<i64>
+    transform.debug.emit_param_as_remark %6 : !transform.param<i64>
+    %7 = transform.merge_handles deduplicate %0, %2 : !transform.param<i64>
+    %8 = transform.num_associations %7 : (!transform.param<i64>) -> !transform.param<i64>
+    transform.debug.emit_param_as_remark %8 : !transform.param<i64>
+    %9 = transform.merge_handles %0, %0, %1, %2 : !transform.param<i64>
+    %10 = transform.num_associations %9 : (!transform.param<i64>) -> !transform.param<i64>
+    transform.debug.emit_param_as_remark %10 : !transform.param<i64>
+    transform.yield 
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "transform.named_sequence"() <{function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+  ^bb0(%arg0: !transform.any_op):
+    %0 = "transform.param.constant"() <{value = 1 : i64}> : () -> !transform.param<i64>
+    %1 = "transform.param.constant"() <{value = 1 : i64}> : () -> !transform.param<i64>
+    %2 = "transform.param.constant"() <{value = 2 : i64}> : () -> !transform.param<i64>
+    %3 = "transform.merge_handles"(%0, %1) <{deduplicate}> : (!transform.param<i64>, !transform.param<i64>) -> !transform.param<i64>
+    %4 = "transform.num_associations"(%3) : (!transform.param<i64>) -> !transform.param<i64>
+    "transform.debug.emit_param_as_remark"(%4) : (!transform.param<i64>) -> ()
+    %5 = "transform.merge_handles"(%0, %0) <{deduplicate}> : (!transform.param<i64>, !transform.param<i64>) -> !transform.param<i64>
+    %6 = "transform.num_associations"(%5) : (!transform.param<i64>) -> !transform.param<i64>
+    "transform.debug.emit_param_as_remark"(%6) : (!transform.param<i64>) -> ()
+    %7 = "transform.merge_handles"(%0, %2) <{deduplicate}> : (!transform.param<i64>, !transform.param<i64>) -> !transform.param<i64>
+    %8 = "transform.num_associations"(%7) : (!transform.param<i64>) -> !transform.param<i64>
+    "transform.debug.emit_param_as_remark"(%8) : (!transform.param<i64>) -> ()
+    %9 = "transform.merge_handles"(%0, %0, %1, %2) : (!transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>) -> !transform.param<i64>
+    %10 = "transform.num_associations"(%9) : (!transform.param<i64>) -> !transform.param<i64>
+    "transform.debug.emit_param_as_remark"(%10) : (!transform.param<i64>) -> ()
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+}) {transform.with_named_sequence} : () -> ()
+
+"#,
+        }
     }
 }

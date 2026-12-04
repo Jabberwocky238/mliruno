@@ -257,5 +257,386 @@ mod tests {
 
 "#,
         }
+        accept target_cover_0 {
+            input: r#"func.func @omp_target_depend(%arg0: memref<i32>, %arg1: memref<i32>) {
+  omp.target kernel_type(generic) depend(taskdependin -> %arg0 : memref<i32>, taskdependin -> %arg1 : memref<i32>, taskdependinout -> %arg0 : memref<i32>) {
+    omp.terminator
+  } {operandSegmentSizes = array<i32: 0,0,3,0,0,0,0,0,0,0,0,0,0,0>}
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @omp_target_depend(%arg0: memref<i32>, %arg1: memref<i32>) {
+    omp.target kernel_type(generic) depend(taskdependin -> %arg0 : memref<i32>, taskdependin -> %arg1 : memref<i32>, taskdependinout -> %arg0 : memref<i32>) {
+      omp.terminator
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<i32>, memref<i32>) -> (), sym_name = "omp_target_depend"}> ({
+  ^bb0(%arg0: memref<i32>, %arg1: memref<i32>):
+    "omp.target"(%arg0, %arg1, %arg0) <{depend_iterated_kinds = [], depend_kinds = [#omp<clause_task_depend(taskdependin)>, #omp<clause_task_depend(taskdependin)>, #omp<clause_task_depend(taskdependinout)>], kernel_type = #omp<kernel_type(generic)>, operandSegmentSizes = array<i32: 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+      "omp.terminator"() : () -> ()
+    }) : (memref<i32>, memref<i32>, memref<i32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept target_cover_1 {
+            input: r#"func.func @omp_target_pretty(%if_cond : i1, %device : si32,  %num_threads : i32) -> () {
+    omp.target kernel_type(generic) if(%if_cond) device(%device : si32) {
+      omp.terminator
+    }
+
+    omp.target kernel_type(generic) if(%if_cond) device(%device : si32) thread_limit(%num_threads : i32) nowait {
+      omp.terminator
+    }
+
+    return
+}
+"#,
+            custom: r#"module {
+  func.func @omp_target_pretty(%arg0: i1, %arg1: si32, %arg2: i32) {
+    omp.target kernel_type(generic) device(%arg1 : si32) if(%arg0) {
+      omp.terminator
+    }
+    omp.target kernel_type(generic) device(%arg1 : si32) if(%arg0) nowait thread_limit(%arg2 : i32) {
+      omp.terminator
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i1, si32, i32) -> (), sym_name = "omp_target_pretty"}> ({
+  ^bb0(%arg0: i1, %arg1: si32, %arg2: i32):
+    "omp.target"(%arg1, %arg0) <{kernel_type = #omp<kernel_type(generic)>, operandSegmentSizes = array<i32: 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0>}> ({
+      "omp.terminator"() : () -> ()
+    }) : (si32, i1) -> ()
+    "omp.target"(%arg1, %arg0, %arg2) <{kernel_type = #omp<kernel_type(generic)>, nowait, operandSegmentSizes = array<i32: 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1>}> ({
+      "omp.terminator"() : () -> ()
+    }) : (si32, i1, i32) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept target_cover_2 {
+            input: r#"module attributes {omp.target_triples = ["amdgcn-amd-amdhsa"]} {
+  llvm.func @_QPomp_target_is_device_ptr(%arg0 : !llvm.ptr) {
+    %map = omp.map.info var_ptr(%arg0 : !llvm.ptr, !llvm.ptr)
+        map_clauses(is_device_ptr) capture(ByRef) -> !llvm.ptr {name = ""}
+    omp.target kernel_type(generic) map_entries(%map -> %ptr_arg : !llvm.ptr) {
+      omp.terminator
+    }
+    llvm.return
+  }
+}
+"#,
+            custom: r#"module attributes {omp.target_triples = ["amdgcn-amd-amdhsa"]} {
+  llvm.func @_QPomp_target_is_device_ptr(%arg0: !llvm.ptr) {
+    %0 = omp.map.info var_ptr(%arg0 : !llvm.ptr, !llvm.ptr) map_clauses(is_device_ptr) capture(ByRef) -> !llvm.ptr {name = ""}
+    omp.target kernel_type(generic) map_entries(%0 -> %arg1 : !llvm.ptr) {
+      omp.terminator
+    }
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr)>, linkage = #llvm.linkage<external>, sym_name = "_QPomp_target_is_device_ptr", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    %0 = "omp.map.info"(%arg0) <{map_capture_type = #omp<variable_capture_kind(ByRef)>, map_type = #omp<clause_map_flags is_device_ptr>, name = "", operandSegmentSizes = array<i32: 1, 0, 0, 0>, partial_map = false, var_ptr_type = !llvm.ptr}> : (!llvm.ptr) -> !llvm.ptr
+    "omp.target"(%0) <{kernel_type = #omp<kernel_type(generic)>, operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0>}> ({
+    ^bb0(%arg1: !llvm.ptr):
+      "omp.terminator"() : () -> ()
+    }) : (!llvm.ptr) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) {omp.target_triples = ["amdgcn-amd-amdhsa"]} : () -> ()
+
+"#,
+        }
+        accept target_cover_3 {
+            input: r#"module attributes {omp.is_target_device = false, omp.target_triples = ["amdgcn-amd-amdhsa"]} {
+  llvm.func @main(%num_teams : i32) {
+    %target_threads = llvm.mlir.constant(20) : i32
+    %teams_threads = llvm.mlir.constant(10) : i32
+    omp.target kernel_type(generic) thread_limit(%target_threads : i32)
+               host_eval(%num_teams -> %arg_teams, %teams_threads -> %arg_teams_threads : i32, i32) {
+      omp.teams num_teams(to %arg_teams : i32) thread_limit(%arg_teams_threads : i32) {
+        omp.terminator
+      }
+      omp.terminator
+    }
+    llvm.return
+  }
+}
+"#,
+            custom: r#"module attributes {omp.is_target_device = false, omp.target_triples = ["amdgcn-amd-amdhsa"]} {
+  llvm.func @main(%arg0: i32) {
+    %0 = llvm.mlir.constant(20 : i64) : i32
+    %1 = llvm.mlir.constant(10 : i64) : i32
+    omp.target kernel_type(generic) thread_limit(%0 : i32) host_eval(%arg0 -> %arg1, %1 -> %arg2 : i32, i32) {
+      omp.teams num_teams( to %arg1 : i32) thread_limit(%arg2 : i32) {
+        omp.terminator
+      }
+      omp.terminator
+    }
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (i32)>, linkage = #llvm.linkage<external>, sym_name = "main", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: i32):
+    %0 = "llvm.mlir.constant"() <{value = 20 : i64}> : () -> i32
+    %1 = "llvm.mlir.constant"() <{value = 10 : i64}> : () -> i32
+    "omp.target"(%arg0, %1, %0) <{kernel_type = #omp<kernel_type(generic)>, operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 1>}> ({
+    ^bb0(%arg1: i32, %arg2: i32):
+      "omp.teams"(%arg1, %arg2) <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 1, 0, 0, 1>}> ({
+        "omp.terminator"() : () -> ()
+      }) : (i32, i32) -> ()
+      "omp.terminator"() : () -> ()
+    }) : (i32, i32, i32) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) {omp.is_target_device = false, omp.target_triples = ["amdgcn-amd-amdhsa"]} : () -> ()
+
+"#,
+        }
+        accept target_cover_4 {
+            input: r#"func.func @omp_target_dyn_groupprivate(%dyn_size: i32, %large_size: i64) {
+  omp.target kernel_type(generic) dyn_groupprivate(%dyn_size : i32) {
+    omp.terminator
+  }
+  omp.target kernel_type(generic) dyn_groupprivate(cgroup, %large_size : i64) {
+    omp.terminator
+  }
+  omp.target kernel_type(generic) dyn_groupprivate(cgroup, fallback(abort), %dyn_size : i32) {
+    omp.terminator
+  }
+  omp.target kernel_type(generic) dyn_groupprivate(fallback(null), cgroup, %dyn_size : i32) {
+    omp.terminator
+  }
+  omp.target kernel_type(generic) dyn_groupprivate(%large_size : i64) {
+    omp.terminator
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @omp_target_dyn_groupprivate(%arg0: i32, %arg1: i64) {
+    omp.target kernel_type(generic) dyn_groupprivate(%arg0 : i32) {
+      omp.terminator
+    }
+    omp.target kernel_type(generic) dyn_groupprivate(cgroup, %arg1 : i64) {
+      omp.terminator
+    }
+    omp.target kernel_type(generic) dyn_groupprivate(cgroup, fallback(abort), %arg0 : i32) {
+      omp.terminator
+    }
+    omp.target kernel_type(generic) dyn_groupprivate(cgroup, fallback(null), %arg0 : i32) {
+      omp.terminator
+    }
+    omp.target kernel_type(generic) dyn_groupprivate(%arg1 : i64) {
+      omp.terminator
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32, i64) -> (), sym_name = "omp_target_dyn_groupprivate"}> ({
+  ^bb0(%arg0: i32, %arg1: i64):
+    "omp.target"(%arg0) <{kernel_type = #omp<kernel_type(generic)>, operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+      "omp.terminator"() : () -> ()
+    }) : (i32) -> ()
+    "omp.target"(%arg1) <{dyn_groupprivate_access_group = #omp<access_group_modifier(cgroup)>, kernel_type = #omp<kernel_type(generic)>, operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+      "omp.terminator"() : () -> ()
+    }) : (i64) -> ()
+    "omp.target"(%arg0) <{dyn_groupprivate_access_group = #omp<access_group_modifier(cgroup)>, dyn_groupprivate_fallback = #omp<fallback_modifier(abort)>, kernel_type = #omp<kernel_type(generic)>, operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+      "omp.terminator"() : () -> ()
+    }) : (i32) -> ()
+    "omp.target"(%arg0) <{dyn_groupprivate_access_group = #omp<access_group_modifier(cgroup)>, dyn_groupprivate_fallback = #omp<fallback_modifier(null)>, kernel_type = #omp<kernel_type(generic)>, operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+      "omp.terminator"() : () -> ()
+    }) : (i32) -> ()
+    "omp.target"(%arg1) <{kernel_type = #omp<kernel_type(generic)>, operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+      "omp.terminator"() : () -> ()
+    }) : (i64) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept target_cover_5 {
+            input: r#"func.func @omp_target_map_iterated(%lb : index, %ub : index, %step : index,
+                                   %addr : !llvm.ptr) -> () {
+  %map = omp.map.info var_ptr(%addr : !llvm.ptr, i32) map_clauses(tofrom) capture(ByRef) -> !llvm.ptr {name = ""}
+
+  %it = omp.iterator(%iv: index) = (%lb to %ub step %step) {
+    %m = omp.map.info var_ptr(%addr : !llvm.ptr, i32) map_clauses(tofrom) capture(ByRef) -> !llvm.ptr {name = ""}
+    omp.yield(%m : !llvm.ptr)
+  } -> !omp.iterated<!llvm.ptr>
+
+  omp.target kernel_type(generic) map_iterated(%it : !omp.iterated<!llvm.ptr>) map_entries(%map -> %arg0 : !llvm.ptr) {
+    omp.terminator
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @omp_target_map_iterated(%arg0: index, %arg1: index, %arg2: index, %arg3: !llvm.ptr) {
+    %0 = omp.map.info var_ptr(%arg3 : !llvm.ptr, i32) map_clauses(tofrom) capture(ByRef) -> !llvm.ptr {name = ""}
+    %1 = omp.iterator(%arg4: index) = (%arg0 to %arg1 step %arg2) {
+      %2 = omp.map.info var_ptr(%arg3 : !llvm.ptr, i32) map_clauses(tofrom) capture(ByRef) -> !llvm.ptr {name = ""}
+      omp.yield(%2 : !llvm.ptr)
+    } -> !omp.iterated<!llvm.ptr>
+    omp.target kernel_type(generic) map_iterated(%1 : !omp.iterated<!llvm.ptr>) map_entries(%0 -> %arg4 : !llvm.ptr) {
+      omp.terminator
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index, index, index, !llvm.ptr) -> (), sym_name = "omp_target_map_iterated"}> ({
+  ^bb0(%arg0: index, %arg1: index, %arg2: index, %arg3: !llvm.ptr):
+    %0 = "omp.map.info"(%arg3) <{map_capture_type = #omp<variable_capture_kind(ByRef)>, map_type = #omp<clause_map_flags to|from>, name = "", operandSegmentSizes = array<i32: 1, 0, 0, 0>, partial_map = false, var_ptr_type = i32}> : (!llvm.ptr) -> !llvm.ptr
+    %1 = "omp.iterator"(%arg0, %arg1, %arg2) <{operandSegmentSizes = array<i32: 1, 1, 1>}> ({
+    ^bb0(%arg5: index):
+      %2 = "omp.map.info"(%arg3) <{map_capture_type = #omp<variable_capture_kind(ByRef)>, map_type = #omp<clause_map_flags to|from>, name = "", operandSegmentSizes = array<i32: 1, 0, 0, 0>, partial_map = false, var_ptr_type = i32}> : (!llvm.ptr) -> !llvm.ptr
+      "omp.yield"(%2) : (!llvm.ptr) -> ()
+    }) : (index, index, index) -> !omp.iterated<!llvm.ptr>
+    "omp.target"(%0, %1) <{kernel_type = #omp<kernel_type(generic)>, operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0>}> ({
+    ^bb0(%arg4: !llvm.ptr):
+      "omp.terminator"() : () -> ()
+    }) : (!llvm.ptr, !omp.iterated<!llvm.ptr>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept target_cover_6 {
+            input: r#"module attributes { llvm.target_triple = "x86_64-unknown-linux-gnu", omp.target_triples = ["amdgcn-amd-amdhsa"], omp.version = #omp.version<version = 52>} {
+  llvm.func @has_device_addr(%arg0: !llvm.ptr) attributes {target_cpu = "x86-64"} {
+    %0 = llvm.mlir.constant(1 : i32) : i32
+    %1 = llvm.alloca %0 x !llvm.struct<(ptr, i64, i32, i8, i8, i8, i8, array<1 x array<3 x i64>>)> {alignment = 8 : i64} : (i32) -> !llvm.ptr
+    %41 = omp.map.info var_ptr(%1 : !llvm.ptr, !llvm.struct<(ptr, i64, i32, i8, i8, i8, i8, array<1 x array<3 x i64>>)>) map_clauses(always, implicit, to) capture(ByRef) -> !llvm.ptr {name = "x"}
+    omp.target kernel_type(generic) has_device_addr(%41 -> %arg1 : !llvm.ptr) {
+      omp.terminator
+    }
+    llvm.return
+  }
+}
+"#,
+            custom: r#"module attributes {llvm.target_triple = "x86_64-unknown-linux-gnu", omp.target_triples = ["amdgcn-amd-amdhsa"], omp.version = #omp.version<version = 52>} {
+  llvm.func @has_device_addr(%arg0: !llvm.ptr) attributes {target_cpu = "x86-64"} {
+    %0 = llvm.mlir.constant(1 : i32) : i32
+    %1 = llvm.alloca %0 x !llvm.struct<(ptr, i64, i32, i8, i8, i8, i8, array<1 x array<3 x i64>>)> {alignment = 8 : i64} : (i32) -> !llvm.ptr
+    %2 = omp.map.info var_ptr(%1 : !llvm.ptr, !llvm.struct<(ptr, i64, i32, i8, i8, i8, i8, array<1 x array<3 x i64>>)>) map_clauses(always, implicit, to) capture(ByRef) -> !llvm.ptr {name = "x"}
+    omp.target kernel_type(generic) has_device_addr(%2 -> %arg1 : !llvm.ptr) {
+      omp.terminator
+    }
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr)>, linkage = #llvm.linkage<external>, sym_name = "has_device_addr", target_cpu = "x86-64", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    %0 = "llvm.mlir.constant"() <{value = 1 : i32}> : () -> i32
+    %1 = "llvm.alloca"(%0) <{alignment = 8 : i64, elem_type = !llvm.struct<(ptr, i64, i32, i8, i8, i8, i8, array<1 x array<3 x i64>>)>}> : (i32) -> !llvm.ptr
+    %2 = "omp.map.info"(%1) <{map_capture_type = #omp<variable_capture_kind(ByRef)>, map_type = #omp<clause_map_flags to|always|implicit>, name = "x", operandSegmentSizes = array<i32: 1, 0, 0, 0>, partial_map = false, var_ptr_type = !llvm.struct<(ptr, i64, i32, i8, i8, i8, i8, array<1 x array<3 x i64>>)>}> : (!llvm.ptr) -> !llvm.ptr
+    "omp.target"(%2) <{kernel_type = #omp<kernel_type(generic)>, operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+    ^bb0(%arg1: !llvm.ptr):
+      "omp.terminator"() : () -> ()
+    }) : (!llvm.ptr) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) {llvm.target_triple = "x86_64-unknown-linux-gnu", omp.target_triples = ["amdgcn-amd-amdhsa"], omp.version = #omp.version<version = 52>} : () -> ()
+
+"#,
+        }
+        accept target_cover_7 {
+            input: r#"omp.private {type = private} @simple_var.privatizer : i32
+llvm.func @target_map_single_private() attributes {fir.internal_name = "_QPtarget_map_single_private"} {
+  %0 = llvm.mlir.constant(1 : i64) : i64
+  %1 = llvm.alloca %0 x i32 {bindc_name = "simple_var"} : (i64) -> !llvm.ptr
+  %3 = llvm.alloca %0 x i32 {bindc_name = "a"} : (i64) -> !llvm.ptr
+  %4 = llvm.mlir.constant(2 : i32) : i32
+  llvm.store %4, %3 : i32, !llvm.ptr
+  %5 = omp.map.info var_ptr(%3 : !llvm.ptr, i32) map_clauses(to) capture(ByRef) -> !llvm.ptr {name = "a"}
+  omp.target kernel_type(generic) map_entries(%5 -> %arg0 : !llvm.ptr) private(@simple_var.privatizer %1 -> %arg1 : !llvm.ptr) {
+    %6 = llvm.mlir.constant(10 : i32) : i32
+    %7 = llvm.load %arg0 : !llvm.ptr -> i32
+    %8 = llvm.add %7, %6 : i32
+    llvm.store %8, %arg1 : i32, !llvm.ptr
+    omp.terminator
+  }
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  omp.private {type = private} @simple_var.privatizer : i32
+  llvm.func @target_map_single_private() attributes {fir.internal_name = "_QPtarget_map_single_private"} {
+    %0 = llvm.mlir.constant(1 : i64) : i64
+    %1 = llvm.alloca %0 x i32 {bindc_name = "simple_var"} : (i64) -> !llvm.ptr
+    %2 = llvm.alloca %0 x i32 {bindc_name = "a"} : (i64) -> !llvm.ptr
+    %3 = llvm.mlir.constant(2 : i32) : i32
+    llvm.store %3, %2 : i32, !llvm.ptr
+    %4 = omp.map.info var_ptr(%2 : !llvm.ptr, i32) map_clauses(to) capture(ByRef) -> !llvm.ptr {name = "a"}
+    omp.target kernel_type(generic) map_entries(%4 -> %arg0 : !llvm.ptr) private(@simple_var.privatizer %1 -> %arg1 : !llvm.ptr) {
+      %5 = llvm.mlir.constant(10 : i32) : i32
+      %6 = llvm.load %arg0 : !llvm.ptr -> i32
+      %7 = llvm.add %6, %5 : i32
+      llvm.store %7, %arg1 : i32, !llvm.ptr
+      omp.terminator
+    }
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "omp.private"() <{data_sharing_type = #omp<data_sharing_type{type = private}>, sym_name = "simple_var.privatizer", type = i32}> ({
+  }, {
+  }, {
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "target_map_single_private", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    %0 = "llvm.mlir.constant"() <{value = 1 : i64}> : () -> i64
+    %1 = "llvm.alloca"(%0) <{elem_type = i32}> {bindc_name = "simple_var"} : (i64) -> !llvm.ptr
+    %2 = "llvm.alloca"(%0) <{elem_type = i32}> {bindc_name = "a"} : (i64) -> !llvm.ptr
+    %3 = "llvm.mlir.constant"() <{value = 2 : i32}> : () -> i32
+    "llvm.store"(%3, %2) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+    %4 = "omp.map.info"(%2) <{map_capture_type = #omp<variable_capture_kind(ByRef)>, map_type = #omp<clause_map_flags to>, name = "a", operandSegmentSizes = array<i32: 1, 0, 0, 0>, partial_map = false, var_ptr_type = i32}> : (!llvm.ptr) -> !llvm.ptr
+    "omp.target"(%4, %1) <{kernel_type = #omp<kernel_type(generic)>, operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0>, private_maps = array<i64: -1>, private_syms = [@simple_var.privatizer]}> ({
+    ^bb0(%arg0: !llvm.ptr, %arg1: !llvm.ptr):
+      %5 = "llvm.mlir.constant"() <{value = 10 : i32}> : () -> i32
+      %6 = "llvm.load"(%arg0) <{ordering = 0 : i64}> : (!llvm.ptr) -> i32
+      %7 = "llvm.add"(%6, %5) <{overflowFlags = 0 : i32}> : (i32, i32) -> i32
+      "llvm.store"(%7, %arg1) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+      "omp.terminator"() : () -> ()
+    }) : (!llvm.ptr, !llvm.ptr) -> ()
+    "llvm.return"() : () -> ()
+  }) {fir.internal_name = "_QPtarget_map_single_private"} : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

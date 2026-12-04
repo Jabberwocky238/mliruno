@@ -165,5 +165,57 @@ func.func @resolve_metadata_no_base_ptr(%arg0: !tSrc) -> (!tDst, index, index, i
 
 "#,
         }
+        accept fat_raw_buffer_cast_cover_0 {
+            input: r#"func.func @fat_raw_buffer_cast_valid_bytes(%buf: memref<8xi32, #gpu.address_space<global>>) -> memref<8xi32, #amdgpu.address_space<fat_raw_buffer>> {
+  %cu64_max = arith.constant -1 : i64
+  %ret = amdgpu.fat_raw_buffer_cast %buf validBytes(%cu64_max) : memref<8xi32, #gpu.address_space<global>> to memref<8xi32, #amdgpu.address_space<fat_raw_buffer>>
+  return %ret : memref<8xi32, #amdgpu.address_space<fat_raw_buffer>>
+}
+"#,
+            custom: r#"module {
+  func.func @fat_raw_buffer_cast_valid_bytes(%arg0: memref<8xi32, #gpu.address_space<global>>) -> memref<8xi32, #amdgpu.address_space<fat_raw_buffer>> {
+    %c-1_i64 = arith.constant -1 : i64
+    %0 = amdgpu.fat_raw_buffer_cast %arg0 validBytes(%c-1_i64) : memref<8xi32, #gpu.address_space<global>> to memref<8xi32, #amdgpu.address_space<fat_raw_buffer>>
+    return %0 : memref<8xi32, #amdgpu.address_space<fat_raw_buffer>>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<8xi32, #gpu.address_space<global>>) -> memref<8xi32, #amdgpu.address_space<fat_raw_buffer>>, sym_name = "fat_raw_buffer_cast_valid_bytes"}> ({
+  ^bb0(%arg0: memref<8xi32, #gpu.address_space<global>>):
+    %0 = "arith.constant"() <{value = -1 : i64}> : () -> i64
+    %1 = "amdgpu.fat_raw_buffer_cast"(%arg0, %0) <{boundsCheck = true, operandSegmentSizes = array<i32: 1, 1, 0>}> : (memref<8xi32, #gpu.address_space<global>>, i64) -> memref<8xi32, #amdgpu.address_space<fat_raw_buffer>>
+    "func.return"(%1) : (memref<8xi32, #amdgpu.address_space<fat_raw_buffer>>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept fat_raw_buffer_cast_cover_1 {
+            input: r#"func.func @fat_raw_buffer_cast(%m: memref<8xi32, strided<[1], offset: ?>>, %validBytes: i64, %cacheSwizzle: i14) -> memref<8xi32, #amdgpu.address_space<fat_raw_buffer>> {
+  %ret = amdgpu.fat_raw_buffer_cast %m validBytes(%validBytes) cacheSwizzleStride(%cacheSwizzle) boundsCheck(false) resetOffset
+    : memref<8xi32, strided<[1], offset: ?>> to memref<8xi32, #amdgpu.address_space<fat_raw_buffer>>
+  func.return %ret : memref<8xi32, #amdgpu.address_space<fat_raw_buffer>>
+}
+"#,
+            custom: r#"module {
+  func.func @fat_raw_buffer_cast(%arg0: memref<8xi32, strided<[1], offset: ?>>, %arg1: i64, %arg2: i14) -> memref<8xi32, #amdgpu.address_space<fat_raw_buffer>> {
+    %0 = amdgpu.fat_raw_buffer_cast %arg0 validBytes(%arg1) cacheSwizzleStride(%arg2) boundsCheck(false) resetOffset : memref<8xi32, strided<[1], offset: ?>> to memref<8xi32, #amdgpu.address_space<fat_raw_buffer>>
+    return %0 : memref<8xi32, #amdgpu.address_space<fat_raw_buffer>>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<8xi32, strided<[1], offset: ?>>, i64, i14) -> memref<8xi32, #amdgpu.address_space<fat_raw_buffer>>, sym_name = "fat_raw_buffer_cast"}> ({
+  ^bb0(%arg0: memref<8xi32, strided<[1], offset: ?>>, %arg1: i64, %arg2: i14):
+    %0 = "amdgpu.fat_raw_buffer_cast"(%arg0, %arg1, %arg2) <{boundsCheck = false, operandSegmentSizes = array<i32: 1, 1, 1>, resetOffset}> : (memref<8xi32, strided<[1], offset: ?>>, i64, i14) -> memref<8xi32, #amdgpu.address_space<fat_raw_buffer>>
+    "func.return"(%0) : (memref<8xi32, #amdgpu.address_space<fat_raw_buffer>>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

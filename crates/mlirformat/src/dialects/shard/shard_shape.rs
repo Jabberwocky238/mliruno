@@ -174,5 +174,40 @@ mod cases {
 
 "#,
         }
+        accept shard_shape_cover_0 {
+            input: r#"shard.grid @grid0(shape = 2x2x4)
+func.func @grid_shard_shape() {
+  %c3 = arith.constant 3 : index
+  %s = shard.sharding @grid0 split_axes = [[]] : !shard.sharding
+  %shp:2 = shard.shard_shape dims = [8, %c3] sharding = %s device = [%c3] : index, index
+  %shp1:2 = shard.shard_shape dims = [8, 4] sharding = %s device = [3] : index, index
+  return
+}
+"#,
+            custom: r#"module {
+  shard.grid @grid0(shape = 2x2x4)
+  func.func @grid_shard_shape() {
+    %c3 = arith.constant 3 : index
+    %sharding = shard.sharding @grid0 split_axes = [[]] : !shard.sharding
+    %shard_shape:2 = shard.shard_shape dims = [8, %c3] sharding = %sharding device = [%c3] : index, index
+    %shard_shape_0:2 = shard.shard_shape dims = [8, 4] sharding = %sharding device = [3] : index, index
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "shard.grid"() <{shape = array<i64: 2, 2, 4>, sym_name = "grid0"}> : () -> ()
+  "func.func"() <{function_type = () -> (), sym_name = "grid_shard_shape"}> ({
+    %0 = "arith.constant"() <{value = 3 : index}> : () -> index
+    %1 = "shard.sharding"() <{grid = @grid0, operandSegmentSizes = array<i32: 0, 0>, split_axes = #shard<axisarray[[]]>, static_halo_sizes = array<i64>, static_sharded_dims_offsets = array<i64>}> : () -> !shard.sharding
+    %2:2 = "shard.shard_shape"(%0, %1, %0) <{device = array<i64: -9223372036854775808>, dims = array<i64: 8, -9223372036854775808>, operandSegmentSizes = array<i32: 1, 1, 1>}> : (index, !shard.sharding, index) -> (index, index)
+    %3:2 = "shard.shard_shape"(%1) <{device = array<i64: 3>, dims = array<i64: 8, 4>, operandSegmentSizes = array<i32: 0, 1, 0>}> : (!shard.sharding) -> (index, index)
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

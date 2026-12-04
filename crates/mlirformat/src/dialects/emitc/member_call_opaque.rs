@@ -116,5 +116,35 @@ func.func @member_call_lvalue_arg(%arg0 : !emitc.opaque<"MyClass">, %arg1 : !emi
 
 "#,
         }
+        accept member_call_opaque_cover_0 {
+            input: r#"func.func @emitc_member_call_lvalue_arg(%arg0 : !emitc.opaque<"MyClass">) {
+  %0 = "emitc.variable"() <{value = #emitc.opaque<"">}> : () -> !emitc.lvalue<i32>
+  emitc.member_call_opaque %arg0 "method" (%0) : !emitc.opaque<"MyClass">, (!emitc.lvalue<i32>) -> ()
+  return
+}
+// CPP-DEFAULT: void emitc_member_call_lvalue_arg(MyClass [[V0:[^ ]*]]) {
+// CPP-DEFAULT-NEXT: int32_t [[V1:[^ ]*]];
+// CPP-DEFAULT-NEXT: [[V0]].method([[V1]]);
+"#,
+            custom: r#"module {
+  func.func @emitc_member_call_lvalue_arg(%arg0: !emitc.opaque<"MyClass">) {
+    %0 = "emitc.variable"() <{value = #emitc.opaque<"">}> : () -> !emitc.lvalue<i32>
+    emitc.member_call_opaque %arg0 "method"(%0)  : !emitc.opaque<"MyClass">, (!emitc.lvalue<i32>) -> ()
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!emitc.opaque<"MyClass">) -> (), sym_name = "emitc_member_call_lvalue_arg"}> ({
+  ^bb0(%arg0: !emitc.opaque<"MyClass">):
+    %0 = "emitc.variable"() <{value = #emitc.opaque<"">}> : () -> !emitc.lvalue<i32>
+    "emitc.member_call_opaque"(%arg0, %0) <{callee = "method"}> : (!emitc.opaque<"MyClass">, !emitc.lvalue<i32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

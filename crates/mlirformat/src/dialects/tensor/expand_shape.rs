@@ -122,5 +122,31 @@ mod tests {
 
 "#,
         }
+        accept expand_shape_cover_0 {
+            input: r#"func.func @tensor.expand_shape(%t1: tensor<?x10xf32>, %sz0: index) -> tensor<2x?x10xf32> {
+  %0 = tensor.expand_shape %t1 [[0, 1], [2]] output_shape [2, %sz0, 10]
+      : tensor<?x10xf32> into tensor<2x?x10xf32>
+
+  return %0 : tensor<2x?x10xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @tensor.expand_shape(%arg0: tensor<?x10xf32>, %arg1: index) -> tensor<2x?x10xf32> {
+    %expanded = tensor.expand_shape %arg0 [[0, 1], [2]] output_shape [2, %arg1, 10] : tensor<?x10xf32> into tensor<2x?x10xf32>
+    return %expanded : tensor<2x?x10xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<?x10xf32>, index) -> tensor<2x?x10xf32>, sym_name = "tensor.expand_shape"}> ({
+  ^bb0(%arg0: tensor<?x10xf32>, %arg1: index):
+    %0 = "tensor.expand_shape"(%arg0, %arg1) <{reassociation = [[0, 1], [2]], static_output_shape = array<i64: 2, -9223372036854775808, 10>}> : (tensor<?x10xf32>, index) -> tensor<2x?x10xf32>
+    "func.return"(%0) : (tensor<2x?x10xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

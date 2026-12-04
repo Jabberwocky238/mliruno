@@ -92,5 +92,36 @@ func.func @func(%arg0: !shape.value_shape, %arg1: !shape.value_shape) -> !shape.
 
 "#,
         }
+        accept meet_cover_0 {
+            input: r#"func.func @size_upper_bounded_by_constant(%a: !shape.size) -> !shape.size {
+  %0 = shape.const_size 5
+  %1 = shape.max %a, %0 : !shape.size, !shape.size -> !shape.size
+  %2 = shape.meet %0, %1, error="exceeded element-wise upper bound" :
+    !shape.size, !shape.size -> !shape.size
+  return %2 : !shape.size
+}
+"#,
+            custom: r#"module {
+  func.func @size_upper_bounded_by_constant(%arg0: !shape.size) -> !shape.size {
+    %c5 = shape.const_size 5
+    %0 = shape.max %arg0, %c5 : !shape.size, !shape.size -> !shape.size
+    %1 = shape.meet %c5, %0, error = "exceeded element-wise upper bound" : !shape.size, !shape.size -> !shape.size
+    return %1 : !shape.size
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!shape.size) -> !shape.size, sym_name = "size_upper_bounded_by_constant"}> ({
+  ^bb0(%arg0: !shape.size):
+    %0 = "shape.const_size"() <{value = 5 : index}> : () -> !shape.size
+    %1 = "shape.max"(%arg0, %0) : (!shape.size, !shape.size) -> !shape.size
+    %2 = "shape.meet"(%0, %1) <{error = "exceeded element-wise upper bound"}> : (!shape.size, !shape.size) -> !shape.size
+    "func.return"(%2) : (!shape.size) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

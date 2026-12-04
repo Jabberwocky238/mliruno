@@ -91,5 +91,29 @@ mod tests {
 
 "#,
         }
+        accept extui_cover_0 {
+            input: r#"func.func @test_extui_nneg(%arg0 : i32) -> i64 {
+  %0 = arith.extui %arg0 nneg : i32 to i64
+  return %0 : i64
+}
+"#,
+            custom: r#"module {
+  func.func @test_extui_nneg(%arg0: i32) -> i64 {
+    %0 = arith.extui %arg0 nneg : i32 to i64
+    return %0 : i64
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32) -> i64, sym_name = "test_extui_nneg"}> ({
+  ^bb0(%arg0: i32):
+    %0 = "arith.extui"(%arg0) <{nonNeg}> : (i32) -> i64
+    "func.return"(%0) : (i64) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

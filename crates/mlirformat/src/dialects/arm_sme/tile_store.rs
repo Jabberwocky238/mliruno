@@ -157,5 +157,32 @@ mod tests {
 "#,
             error: r#"'arm_sme.tile_store' op failed to verify that all of {valueToStore, base} have same element type"#,
         }
+        accept tile_store_cover_0 {
+            input: r#"func.func @arm_sme_tile_store_with_mask_ver_f32(%tile : vector<[4]x[4]xf32>, %dest : memref<?x?xf32>, %mask : vector<[4]x[4]xi1>) {
+  %c0 = arith.constant 0 : index
+  arm_sme.tile_store %tile, %dest[%c0, %c0], %mask layout<vertical> : memref<?x?xf32>, vector<[4]x[4]xf32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @arm_sme_tile_store_with_mask_ver_f32(%arg0: vector<[4]x[4]xf32>, %arg1: memref<?x?xf32>, %arg2: vector<[4]x[4]xi1>) {
+    %c0 = arith.constant 0 : index
+    arm_sme.tile_store %arg0, %arg1[%c0, %c0], %arg2 layout<vertical> : memref<?x?xf32>, vector<[4]x[4]xf32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<[4]x[4]xf32>, memref<?x?xf32>, vector<[4]x[4]xi1>) -> (), sym_name = "arm_sme_tile_store_with_mask_ver_f32"}> ({
+  ^bb0(%arg0: vector<[4]x[4]xf32>, %arg1: memref<?x?xf32>, %arg2: vector<[4]x[4]xi1>):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    "arm_sme.tile_store"(%arg0, %arg1, %0, %0, %arg2) <{layout = #arm_sme.layout<vertical>, operandSegmentSizes = array<i32: 1, 1, 2, 1>}> : (vector<[4]x[4]xf32>, memref<?x?xf32>, index, index, vector<[4]x[4]xi1>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

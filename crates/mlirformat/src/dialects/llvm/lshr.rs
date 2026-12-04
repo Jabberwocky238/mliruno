@@ -50,5 +50,71 @@ mod tests {
 
 "#,
         }
+        accept lshr_cover_0 {
+            input: r#"llvm.func @vector_ops(%arg0: vector<4xf32>, %arg1: vector<4xi1>, %arg2: vector<4xi64>) -> vector<4xf32> {
+  %0 = llvm.mlir.constant(dense<4.200000e+01> : vector<4xf32>) : vector<4xf32>
+  %1 = llvm.fadd %arg0, %0 : vector<4xf32>
+  %2 = llvm.select %arg1, %1, %arg0 : vector<4xi1>, vector<4xf32>
+  %3 = llvm.sdiv %arg2, %arg2 : vector<4xi64>
+  %4 = llvm.udiv %arg2, %arg2 : vector<4xi64>
+  %5 = llvm.srem %arg2, %arg2 : vector<4xi64>
+  %6 = llvm.urem %arg2, %arg2 : vector<4xi64>
+  %7 = llvm.fdiv %arg0, %0 : vector<4xf32>
+  %8 = llvm.frem %arg0, %0 : vector<4xf32>
+  %9 = llvm.and %arg2, %arg2 : vector<4xi64>
+  %10 = llvm.or %arg2, %arg2 : vector<4xi64>
+  %11 = llvm.xor %arg2, %arg2 : vector<4xi64>
+  %12 = llvm.shl %arg2, %arg2 : vector<4xi64>
+  %13 = llvm.lshr %arg2, %arg2 : vector<4xi64>
+  %14 = llvm.ashr %arg2, %arg2 : vector<4xi64>
+  llvm.return %1 : vector<4xf32>
+}
+"#,
+            custom: r#"module {
+  llvm.func @vector_ops(%arg0: vector<4xf32>, %arg1: vector<4xi1>, %arg2: vector<4xi64>) -> vector<4xf32> {
+    %0 = llvm.mlir.constant(dense<4.200000e+01> : vector<4xf32>) : vector<4xf32>
+    %1 = llvm.fadd %arg0, %0 : vector<4xf32>
+    %2 = llvm.select %arg1, %1, %arg0 : vector<4xi1>, vector<4xf32>
+    %3 = llvm.sdiv %arg2, %arg2 : vector<4xi64>
+    %4 = llvm.udiv %arg2, %arg2 : vector<4xi64>
+    %5 = llvm.srem %arg2, %arg2 : vector<4xi64>
+    %6 = llvm.urem %arg2, %arg2 : vector<4xi64>
+    %7 = llvm.fdiv %arg0, %0 : vector<4xf32>
+    %8 = llvm.frem %arg0, %0 : vector<4xf32>
+    %9 = llvm.and %arg2, %arg2 : vector<4xi64>
+    %10 = llvm.or %arg2, %arg2 : vector<4xi64>
+    %11 = llvm.xor %arg2, %arg2 : vector<4xi64>
+    %12 = llvm.shl %arg2, %arg2 : vector<4xi64>
+    %13 = llvm.lshr %arg2, %arg2 : vector<4xi64>
+    %14 = llvm.ashr %arg2, %arg2 : vector<4xi64>
+    llvm.return %1 : vector<4xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<vector<4xf32> (vector<4xf32>, vector<4xi1>, vector<4xi64>)>, linkage = #llvm.linkage<external>, sym_name = "vector_ops", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: vector<4xf32>, %arg1: vector<4xi1>, %arg2: vector<4xi64>):
+    %0 = "llvm.mlir.constant"() <{value = dense<4.200000e+01> : vector<4xf32>}> : () -> vector<4xf32>
+    %1 = "llvm.fadd"(%arg0, %0) <{fastmathFlags = #llvm.fastmath<none>}> : (vector<4xf32>, vector<4xf32>) -> vector<4xf32>
+    %2 = "llvm.select"(%arg1, %1, %arg0) <{fastmathFlags = #llvm.fastmath<none>}> : (vector<4xi1>, vector<4xf32>, vector<4xf32>) -> vector<4xf32>
+    %3 = "llvm.sdiv"(%arg2, %arg2) : (vector<4xi64>, vector<4xi64>) -> vector<4xi64>
+    %4 = "llvm.udiv"(%arg2, %arg2) : (vector<4xi64>, vector<4xi64>) -> vector<4xi64>
+    %5 = "llvm.srem"(%arg2, %arg2) : (vector<4xi64>, vector<4xi64>) -> vector<4xi64>
+    %6 = "llvm.urem"(%arg2, %arg2) : (vector<4xi64>, vector<4xi64>) -> vector<4xi64>
+    %7 = "llvm.fdiv"(%arg0, %0) <{fastmathFlags = #llvm.fastmath<none>}> : (vector<4xf32>, vector<4xf32>) -> vector<4xf32>
+    %8 = "llvm.frem"(%arg0, %0) <{fastmathFlags = #llvm.fastmath<none>}> : (vector<4xf32>, vector<4xf32>) -> vector<4xf32>
+    %9 = "llvm.and"(%arg2, %arg2) : (vector<4xi64>, vector<4xi64>) -> vector<4xi64>
+    %10 = "llvm.or"(%arg2, %arg2) : (vector<4xi64>, vector<4xi64>) -> vector<4xi64>
+    %11 = "llvm.xor"(%arg2, %arg2) : (vector<4xi64>, vector<4xi64>) -> vector<4xi64>
+    %12 = "llvm.shl"(%arg2, %arg2) <{overflowFlags = 0 : i32}> : (vector<4xi64>, vector<4xi64>) -> vector<4xi64>
+    %13 = "llvm.lshr"(%arg2, %arg2) : (vector<4xi64>, vector<4xi64>) -> vector<4xi64>
+    %14 = "llvm.ashr"(%arg2, %arg2) : (vector<4xi64>, vector<4xi64>) -> vector<4xi64>
+    "llvm.return"(%1) : (vector<4xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

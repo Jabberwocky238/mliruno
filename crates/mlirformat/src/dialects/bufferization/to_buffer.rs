@@ -108,5 +108,33 @@ mod tests {
 
 "#,
         }
+        accept to_buffer_cover_0 {
+            input: r#"func.func @tensor_cast_to_unranked_buffer(%arg0 : tensor<4x6x16x32xi8>) ->
+  memref<*xi8> {
+  %0 = tensor.cast %arg0 : tensor<4x6x16x32xi8> to tensor<*xi8>
+  %1 = bufferization.to_buffer %0 read_only : tensor<*xi8> to memref<*xi8>
+  return %1 : memref<*xi8>
+}
+"#,
+            custom: r#"module {
+  func.func @tensor_cast_to_unranked_buffer(%arg0: tensor<4x6x16x32xi8>) -> memref<*xi8> {
+    %cast = tensor.cast %arg0 : tensor<4x6x16x32xi8> to tensor<*xi8>
+    %0 = bufferization.to_buffer %cast read_only : tensor<*xi8> to memref<*xi8>
+    return %0 : memref<*xi8>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<4x6x16x32xi8>) -> memref<*xi8>, sym_name = "tensor_cast_to_unranked_buffer"}> ({
+  ^bb0(%arg0: tensor<4x6x16x32xi8>):
+    %0 = "tensor.cast"(%arg0) : (tensor<4x6x16x32xi8>) -> tensor<*xi8>
+    %1 = "bufferization.to_buffer"(%0) <{read_only}> : (tensor<*xi8>) -> memref<*xi8>
+    "func.return"(%1) : (memref<*xi8>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

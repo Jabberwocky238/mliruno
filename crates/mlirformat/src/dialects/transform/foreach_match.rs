@@ -164,5 +164,78 @@ mod cases {
 
 "#,
         }
+        accept foreach_match_cover_0 {
+            input: r#"module attributes { transform.with_named_sequence } {
+  func.func private @foo()
+  func.func private @bar()
+
+  transform.named_sequence @match(
+      %op: !transform.any_op {transform.readonly},
+      %func: !transform.any_op {transform.readonly}) -> (!transform.any_op) {
+    transform.yield %func : !transform.any_op
+  }
+
+  transform.named_sequence @return(
+      %func: !transform.any_op {transform.readonly}) -> (!transform.any_op) {
+    transform.yield %func : !transform.any_op
+  }
+
+  transform.named_sequence @__transform_main(%root: !transform.any_op) {
+    %func = transform.structured.match ops{["func.func"]} in %root : (!transform.any_op) -> !transform.any_op
+    %func2, %yielded = transform.foreach_match flatten_results restrict_root in %func, %func
+      @match -> @return
+      : (!transform.any_op, !transform.any_op) -> (!transform.any_op, !transform.any_op)
+    %num = transform.num_associations %yielded : (!transform.any_op) -> !transform.param<i64>
+    // 2 funcs are yielded for each of the 2 funcs = 4:
+    transform.debug.emit_param_as_remark %num : !transform.param<i64>
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module attributes {transform.with_named_sequence} {
+  func.func private @foo()
+  func.func private @bar()
+  transform.named_sequence @match(%arg0: !transform.any_op {transform.readonly}, %arg1: !transform.any_op {transform.readonly}) -> !transform.any_op {
+    transform.yield %arg1 : !transform.any_op
+  }
+  transform.named_sequence @return(%arg0: !transform.any_op {transform.readonly}) -> !transform.any_op {
+    transform.yield %arg0 : !transform.any_op
+  }
+  transform.named_sequence @__transform_main(%arg0: !transform.any_op) {
+    %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+    %updated_root, %yielded = transform.foreach_match restrict_root flatten_results in %0, %0 
+        @match -> @return : (!transform.any_op, !transform.any_op) -> (!transform.any_op, !transform.any_op)
+    %1 = transform.num_associations %yielded : (!transform.any_op) -> !transform.param<i64>
+    transform.debug.emit_param_as_remark %1 : !transform.param<i64>
+    transform.yield 
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "foo", sym_visibility = "private"}> ({
+  }) : () -> ()
+  "func.func"() <{function_type = () -> (), sym_name = "bar", sym_visibility = "private"}> ({
+  }) : () -> ()
+  "transform.named_sequence"() <{arg_attrs = [{transform.readonly}, {transform.readonly}], function_type = (!transform.any_op, !transform.any_op) -> !transform.any_op, sym_name = "match"}> ({
+  ^bb0(%arg2: !transform.any_op, %arg3: !transform.any_op):
+    "transform.yield"(%arg3) : (!transform.any_op) -> ()
+  }) : () -> ()
+  "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> !transform.any_op, sym_name = "return"}> ({
+  ^bb0(%arg1: !transform.any_op):
+    "transform.yield"(%arg1) : (!transform.any_op) -> ()
+  }) : () -> ()
+  "transform.named_sequence"() <{function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+  ^bb0(%arg0: !transform.any_op):
+    %0 = "transform.structured.match"(%arg0) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.any_op
+    %1:2 = "transform.foreach_match"(%0, %0) <{actions = [@return], flatten_results, matchers = [@match], restrict_root}> : (!transform.any_op, !transform.any_op) -> (!transform.any_op, !transform.any_op)
+    %2 = "transform.num_associations"(%1#1) : (!transform.any_op) -> !transform.param<i64>
+    "transform.debug.emit_param_as_remark"(%2) : (!transform.param<i64>) -> ()
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+}) {transform.with_named_sequence} : () -> ()
+
+"#,
+        }
     }
 }

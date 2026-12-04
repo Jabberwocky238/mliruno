@@ -44,5 +44,35 @@ mod cases {
 
 "#,
         }
+        accept intr_assume_cover_0 {
+            input: r#"llvm.func @assume_with_opbundles(%p: !llvm.ptr) {
+  %true = llvm.mlir.constant(true) : i1
+  %0 = llvm.mlir.constant(8 : i32) : i32
+  llvm.intr.assume %true ["align"(%p, %0 : !llvm.ptr, i32)] : i1
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @assume_with_opbundles(%arg0: !llvm.ptr) {
+    %0 = llvm.mlir.constant(true) : i1
+    %1 = llvm.mlir.constant(8 : i32) : i32
+    llvm.intr.assume %0 ["align"(%arg0, %1 : !llvm.ptr, i32)] : i1
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr)>, linkage = #llvm.linkage<external>, sym_name = "assume_with_opbundles", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    %0 = "llvm.mlir.constant"() <{value = true}> : () -> i1
+    %1 = "llvm.mlir.constant"() <{value = 8 : i32}> : () -> i32
+    "llvm.intr.assume"(%0, %arg0, %1) <{op_bundle_sizes = array<i32: 2>, op_bundle_tags = ["align"]}> : (i1, !llvm.ptr, i32) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

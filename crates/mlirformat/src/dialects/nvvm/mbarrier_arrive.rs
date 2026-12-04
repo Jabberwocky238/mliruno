@@ -80,5 +80,35 @@ mod cases {
 
 "#,
         }
+        accept mbarrier_arrive_cover_0 {
+            input: r#"llvm.func @mbarrier_arrive_ignore_retval(%count : i32, %barrier: !llvm.ptr<3>) {
+  // Result silently discarded (backward compatible form)
+  nvvm.mbarrier.arrive %barrier, %count : !llvm.ptr<3>
+  // Result explicitly captured
+  %0 = nvvm.mbarrier.arrive %barrier, %count : !llvm.ptr<3> -> i64
+
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @mbarrier_arrive_ignore_retval(%arg0: i32, %arg1: !llvm.ptr<3>) {
+    nvvm.mbarrier.arrive %arg1, %arg0 : !llvm.ptr<3>
+    %0 = nvvm.mbarrier.arrive %arg1, %arg0 : !llvm.ptr<3> -> i64
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (i32, ptr<3>)>, linkage = #llvm.linkage<external>, sym_name = "mbarrier_arrive_ignore_retval", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: i32, %arg1: !llvm.ptr<3>):
+    "nvvm.mbarrier.arrive"(%arg1, %arg0) <{relaxed = false, scope = #nvvm.mem_scope<cta>}> : (!llvm.ptr<3>, i32) -> ()
+    %0 = "nvvm.mbarrier.arrive"(%arg1, %arg0) <{relaxed = false, scope = #nvvm.mem_scope<cta>}> : (!llvm.ptr<3>, i32) -> i64
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

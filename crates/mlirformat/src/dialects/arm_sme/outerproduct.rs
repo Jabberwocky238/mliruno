@@ -151,5 +151,29 @@ mod tests {
 "#,
             error: r#"'arm_sme.outerproduct' op failed to verify that all of {lhs, rhs} have same type"#,
         }
+        accept outerproduct_cover_0 {
+            input: r#"func.func @arm_sme_outerproduct_with_masking(%vecA: vector<[4]xf32>, %vecB: vector<[4]xf32>, %maskA: vector<[4]xi1>, %maskB: vector<[4]xi1>) -> vector<[4]x[4]xf32> {
+  %result = arm_sme.outerproduct %vecA, %vecB masks(%maskA, %maskB) : vector<[4]xf32>, vector<[4]xf32>
+  return %result : vector<[4]x[4]xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @arm_sme_outerproduct_with_masking(%arg0: vector<[4]xf32>, %arg1: vector<[4]xf32>, %arg2: vector<[4]xi1>, %arg3: vector<[4]xi1>) -> vector<[4]x[4]xf32> {
+    %0 = arm_sme.outerproduct %arg0, %arg1 masks(%arg2, %arg3) : vector<[4]xf32>, vector<[4]xf32>
+    return %0 : vector<[4]x[4]xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<[4]xf32>, vector<[4]xf32>, vector<[4]xi1>, vector<[4]xi1>) -> vector<[4]x[4]xf32>, sym_name = "arm_sme_outerproduct_with_masking"}> ({
+  ^bb0(%arg0: vector<[4]xf32>, %arg1: vector<[4]xf32>, %arg2: vector<[4]xi1>, %arg3: vector<[4]xi1>):
+    %0 = "arm_sme.outerproduct"(%arg0, %arg1, %arg2, %arg3) <{kind = #arm_sme.kind<add>, operandSegmentSizes = array<i32: 1, 1, 1, 1, 0>}> : (vector<[4]xf32>, vector<[4]xf32>, vector<[4]xi1>, vector<[4]xi1>) -> vector<[4]x[4]xf32>
+    "func.return"(%0) : (vector<[4]x[4]xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

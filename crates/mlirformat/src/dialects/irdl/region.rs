@@ -165,5 +165,50 @@ mod tests {
 
 "#,
         }
+        accept region_cover_0 {
+            input: r#"irdl.dialect @example {
+  irdl.operation @op_with_regions {
+      %r0 = irdl.region
+      %r1 = irdl.region()
+      %v0 = irdl.is i32
+      %v1 = irdl.is i64
+      %r2 = irdl.region(%v0, %v1)
+      %r3 = irdl.region with size 3
+
+      irdl.regions(foo: %r0, bar: %r1, baz: %r2, qux: %r3)
+  }
+}
+"#,
+            custom: r#"module {
+  irdl.dialect @example {
+    irdl.operation @op_with_regions {
+      %0 = irdl.region
+      %1 = irdl.region()
+      %2 = irdl.is i32 
+      %3 = irdl.is i64 
+      %4 = irdl.region(%2, %3)
+      %5 = irdl.region with size 3
+      irdl.regions(foo: %0, bar: %1, baz: %4, qux: %5)
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "irdl.dialect"() <{sym_name = "example"}> ({
+    "irdl.operation"() <{sym_name = "op_with_regions"}> ({
+      %0 = "irdl.region"() : () -> !irdl.region
+      %1 = "irdl.region"() <{constrainedArguments}> : () -> !irdl.region
+      %2 = "irdl.is"() <{expected = i32}> : () -> !irdl.attribute
+      %3 = "irdl.is"() <{expected = i64}> : () -> !irdl.attribute
+      %4 = "irdl.region"(%2, %3) <{constrainedArguments}> : (!irdl.attribute, !irdl.attribute) -> !irdl.region
+      %5 = "irdl.region"() <{numberOfBlocks = 3 : i32}> : () -> !irdl.region
+      "irdl.regions"(%0, %1, %4, %5) <{names = ["foo", "bar", "baz", "qux"]}> : (!irdl.region, !irdl.region, !irdl.region, !irdl.region) -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

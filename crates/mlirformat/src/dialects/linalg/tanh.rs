@@ -140,5 +140,36 @@ mod tests {
 
 "#,
         }
+        accept tanh_cover_0 {
+            input: r#"func.func @tanh_tensor(%arg0: tensor<4x8x16xf32>) -> tensor<4x8x16xf32> {
+  %0 = tensor.empty() : tensor<4x8x16xf32>
+  %1 = linalg.tanh ins(%arg0 : tensor<4x8x16xf32>) outs(%0: tensor<4x8x16xf32>) -> tensor<4x8x16xf32>
+  return %1 : tensor<4x8x16xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @tanh_tensor(%arg0: tensor<4x8x16xf32>) -> tensor<4x8x16xf32> {
+    %0 = tensor.empty() : tensor<4x8x16xf32>
+    %1 = linalg.tanh ins(%arg0 : tensor<4x8x16xf32>) outs(%0 : tensor<4x8x16xf32>) -> tensor<4x8x16xf32>
+    return %1 : tensor<4x8x16xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<4x8x16xf32>) -> tensor<4x8x16xf32>, sym_name = "tanh_tensor"}> ({
+  ^bb0(%arg0: tensor<4x8x16xf32>):
+    %0 = "tensor.empty"() : () -> tensor<4x8x16xf32>
+    %1 = "linalg.tanh"(%arg0, %0) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg1: f32, %arg2: f32):
+      %2 = "math.tanh"(%arg1) <{fastmath = #arith.fastmath<none>}> : (f32) -> f32
+      "linalg.yield"(%2) : (f32) -> ()
+    }) : (tensor<4x8x16xf32>, tensor<4x8x16xf32>) -> tensor<4x8x16xf32>
+    "func.return"(%1) : (tensor<4x8x16xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

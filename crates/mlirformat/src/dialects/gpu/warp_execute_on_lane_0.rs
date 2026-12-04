@@ -177,5 +177,68 @@ mod tests {
 
 "#,
         }
+        accept warp_execute_on_lane_0_cover_0 {
+            input: r#"func.func @warp_execute_on_lane_0(%laneid: index) {
+  gpu.warp_execute_on_lane_0(%laneid)[32] {
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @warp_execute_on_lane_0(%arg0: index) {
+    gpu.warp_execute_on_lane_0(%arg0)[32] {
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index) -> (), sym_name = "warp_execute_on_lane_0"}> ({
+  ^bb0(%arg0: index):
+    "gpu.warp_execute_on_lane_0"(%arg0) <{warp_size = 32 : i64}> ({
+      "gpu.yield"() : () -> ()
+    }) : (index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept warp_execute_on_lane_0_cover_1 {
+            input: r#"func.func @warp_propagate_operand(%laneid: index, %v0: vector<4xf32>)
+  -> (vector<4xf32>) {
+  %r = gpu.warp_execute_on_lane_0(%laneid)[32]
+     args(%v0 : vector<4xf32>) -> (vector<4xf32>) {
+     ^bb0(%arg0 : vector<128xf32>) :
+    gpu.yield %arg0 : vector<128xf32>
+  }
+  return %r : vector<4xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @warp_propagate_operand(%arg0: index, %arg1: vector<4xf32>) -> vector<4xf32> {
+    %0 = gpu.warp_execute_on_lane_0(%arg0)[32] args(%arg1 : vector<4xf32>) -> (vector<4xf32>) {
+    ^bb0(%arg2: vector<128xf32>):
+      gpu.yield %arg2 : vector<128xf32>
+    }
+    return %0 : vector<4xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index, vector<4xf32>) -> vector<4xf32>, sym_name = "warp_propagate_operand"}> ({
+  ^bb0(%arg0: index, %arg1: vector<4xf32>):
+    %0 = "gpu.warp_execute_on_lane_0"(%arg0, %arg1) <{warp_size = 32 : i64}> ({
+    ^bb0(%arg2: vector<128xf32>):
+      "gpu.yield"(%arg2) : (vector<128xf32>) -> ()
+    }) : (index, vector<4xf32>) -> vector<4xf32>
+    "func.return"(%0) : (vector<4xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

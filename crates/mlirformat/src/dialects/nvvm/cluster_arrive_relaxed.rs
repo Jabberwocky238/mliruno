@@ -46,5 +46,31 @@ mod cases {
 
 "#,
         }
+        accept cluster_arrive_relaxed_cover_0 {
+            input: r#"func.func @llvm_nvvm_cluster_arrive_relaxed() {
+  nvvm.cluster.arrive.relaxed
+  nvvm.cluster.arrive.relaxed {aligned}
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  func.func @llvm_nvvm_cluster_arrive_relaxed() {
+    nvvm.cluster.arrive.relaxed
+    nvvm.cluster.arrive.relaxed {aligned}
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "llvm_nvvm_cluster_arrive_relaxed"}> ({
+    "nvvm.cluster.arrive.relaxed"() : () -> ()
+    "nvvm.cluster.arrive.relaxed"() <{aligned}> : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

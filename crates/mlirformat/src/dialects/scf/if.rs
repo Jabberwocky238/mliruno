@@ -162,5 +162,41 @@ mod tests {
 
 "#,
         }
+        accept if_cover_0 {
+            input: r#"func.func @ite(%pred: i1, %then: f32, %else: f32) -> f32 {
+  %0 = scf.if %pred -> f32 {
+    scf.yield %then : f32
+  } else {
+    scf.yield %else : f32
+  }
+  return %0 : f32
+}
+"#,
+            custom: r#"module {
+  func.func @ite(%arg0: i1, %arg1: f32, %arg2: f32) -> f32 {
+    %0 = scf.if %arg0 -> (f32) {
+      scf.yield %arg1 : f32
+    } else {
+      scf.yield %arg2 : f32
+    }
+    return %0 : f32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i1, f32, f32) -> f32, sym_name = "ite"}> ({
+  ^bb0(%arg0: i1, %arg1: f32, %arg2: f32):
+    %0 = "scf.if"(%arg0) ({
+      "scf.yield"(%arg1) : (f32) -> ()
+    }, {
+      "scf.yield"(%arg2) : (f32) -> ()
+    }) : (i1) -> f32
+    "func.return"(%0) : (f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

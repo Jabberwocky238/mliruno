@@ -129,5 +129,47 @@ func.func @test_scalar_in_serial() {
 
 "#,
         }
+        accept global_cover_0 {
+            input: r#"memref.global "private" @gv1 : memref<2xf32>
+"#,
+            custom: r#"module {
+  memref.global "private" @gv1 : memref<2xf32>
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "memref.global"() <{sym_name = "gv1", sym_visibility = "private", type = memref<2xf32>}> : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept global_cover_1 {
+            input: r#"memref.global constant @gscalarconst : memref<f32> = dense<1.0>
+"#,
+            custom: r#"module {
+  memref.global constant @gscalarconst : memref<f32> = dense<1.000000e+00>
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "memref.global"() <{constant, initial_value = dense<1.000000e+00> : tensor<f32>, sym_name = "gscalarconst", type = memref<f32>}> : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept global_cover_2 {
+            input: r#"memref.global "private" @gv4 : memref<f32> = dense<1.0> {alignment = 64}
+"#,
+            custom: r#"module {
+  memref.global "private" @gv4 : memref<f32> = dense<1.000000e+00> {alignment = 64 : i64}
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "memref.global"() <{alignment = 64 : i64, initial_value = dense<1.000000e+00> : tensor<f32>, sym_name = "gv4", sym_visibility = "private", type = memref<f32>}> : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

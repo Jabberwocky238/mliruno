@@ -223,5 +223,72 @@ func.func @too_small_column_size_f16(%arg0: memref<128x128xf16>,
 
 "#,
         }
+        accept device_async_wait_cover_0 {
+            input: r#"!t = !transform.any_op
+func.func @async_depth_2_peeled(%global: memref<?xf32>) {
+  %c0 = arith.constant 0 : index
+  %c98 = arith.constant 98 : index
+  %c100 = arith.constant 100 : index
+  %c4 = arith.constant 4 : index
+  %shared = memref.alloc(%c100) : memref<?xf32, #gpu.address_space<workgroup>>
+  %c0f = arith.constant 0.0 : f32
+  scf.for %i = %c0 to %c98 step %c4 {
+    %c96 = arith.constant 96 : index
+    %cond = arith.cmpi slt, %i, %c96 : index
+    %c2 = arith.constant 2 : index
+    %read_size = arith.select %cond, %c4, %c2 : index
+    %token = nvgpu.device_async_copy %global[%i], %shared[%i], 4, %read_size
+      : memref<?xf32> to memref<?xf32, #gpu.address_space<workgroup>>
+    nvgpu.device_async_wait %token
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @async_depth_2_peeled(%arg0: memref<?xf32>) {
+    %c0 = arith.constant 0 : index
+    %c98 = arith.constant 98 : index
+    %c100 = arith.constant 100 : index
+    %c4 = arith.constant 4 : index
+    %alloc = memref.alloc(%c100) : memref<?xf32, #gpu.address_space<workgroup>>
+    %cst = arith.constant 0.000000e+00 : f32
+    scf.for %arg1 = %c0 to %c98 step %c4 {
+      %c96 = arith.constant 96 : index
+      %0 = arith.cmpi slt, %arg1, %c96 : index
+      %c2 = arith.constant 2 : index
+      %1 = arith.select %0, %c4, %c2 : index
+      %2 = nvgpu.device_async_copy %arg0[%arg1], %alloc[%arg1], 4, %1 : memref<?xf32> to memref<?xf32, #gpu.address_space<workgroup>>
+      nvgpu.device_async_wait %2
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<?xf32>) -> (), sym_name = "async_depth_2_peeled"}> ({
+  ^bb0(%arg0: memref<?xf32>):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "arith.constant"() <{value = 98 : index}> : () -> index
+    %2 = "arith.constant"() <{value = 100 : index}> : () -> index
+    %3 = "arith.constant"() <{value = 4 : index}> : () -> index
+    %4 = "memref.alloc"(%2) <{operandSegmentSizes = array<i32: 1, 0>}> : (index) -> memref<?xf32, #gpu.address_space<workgroup>>
+    %5 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+    "scf.for"(%0, %1, %3) ({
+    ^bb0(%arg1: index):
+      %6 = "arith.constant"() <{value = 96 : index}> : () -> index
+      %7 = "arith.cmpi"(%arg1, %6) <{predicate = 2 : i64}> : (index, index) -> i1
+      %8 = "arith.constant"() <{value = 2 : index}> : () -> index
+      %9 = "arith.select"(%7, %3, %8) : (i1, index, index) -> index
+      %10 = "nvgpu.device_async_copy"(%4, %arg1, %arg0, %arg1, %9) <{dstElements = 4 : index, operandSegmentSizes = array<i32: 1, 1, 1, 1, 1>}> : (memref<?xf32, #gpu.address_space<workgroup>>, index, memref<?xf32>, index, index) -> !nvgpu.device.async.token
+      "nvgpu.device_async_wait"(%10) : (!nvgpu.device.async.token) -> ()
+      "scf.yield"() : () -> ()
+    }) : (index, index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

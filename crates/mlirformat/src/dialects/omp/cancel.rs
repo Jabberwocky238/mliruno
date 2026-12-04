@@ -154,5 +154,38 @@ mod tests {
 
 "#,
         }
+        accept cancel_cover_0 {
+            input: r#"llvm.func @cancel_parallel_if(%arg0 : i1) {
+  omp.parallel {
+    omp.cancel cancellation_construct_type(parallel) if(%arg0)
+    omp.terminator
+  }
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @cancel_parallel_if(%arg0: i1) {
+    omp.parallel {
+      omp.cancel cancellation_construct_type(parallel) if(%arg0)
+      omp.terminator
+    }
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (i1)>, linkage = #llvm.linkage<external>, sym_name = "cancel_parallel_if", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: i1):
+    "omp.parallel"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0>}> ({
+      "omp.cancel"(%arg0) <{cancel_directive = #omp<cancellationconstructtype parallel>}> : (i1) -> ()
+      "omp.terminator"() : () -> ()
+    }) : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

@@ -186,5 +186,84 @@ mod tests {
 "#,
             error: r#"'spirv.mlir.loop' op must have an entry block branching to the loop header block"#,
         }
+        accept mlir_loop_cover_0 {
+            input: r#"func.func @loop_yield(%count : i32) -> () {
+  %zero = spirv.Constant 0: i32
+  %one = spirv.Constant 1: i32
+  %var = spirv.Variable init(%zero) : !spirv.ptr<i32, Function>
+
+  %final_i = spirv.mlir.loop -> i32 {
+    spirv.Branch ^header(%zero: i32)
+
+  ^header(%i : i32):
+    %cmp = spirv.SLessThan %i, %count : i32
+    spirv.BranchConditional %cmp, ^body, ^merge
+
+  ^body:
+    spirv.Branch ^continue
+
+  ^continue:
+    %new_i = spirv.IAdd %i, %one : i32
+    spirv.Branch ^header(%new_i: i32)
+
+  ^merge:
+    spirv.mlir.merge %i : i32
+  }
+
+  spirv.Store "Function" %var, %final_i : i32
+
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @loop_yield(%arg0: i32) {
+    %cst0_i32 = spirv.Constant 0 : i32
+    %cst1_i32 = spirv.Constant 1 : i32
+    %0 = spirv.Variable init(%cst0_i32) : !spirv.ptr<i32, Function>
+    %1 = spirv.mlir.loop -> i32 {
+      spirv.Branch ^bb1(%cst0_i32 : i32)
+    ^bb1(%2: i32):  // 2 preds: ^bb0, ^bb3
+      %3 = spirv.SLessThan %2, %arg0 : i32
+      spirv.BranchConditional %3, ^bb2, ^bb4
+    ^bb2:  // pred: ^bb1
+      spirv.Branch ^bb3
+    ^bb3:  // pred: ^bb2
+      %4 = spirv.IAdd %2, %cst1_i32 : i32
+      spirv.Branch ^bb1(%4 : i32)
+    ^bb4:  // pred: ^bb1
+      spirv.mlir.merge %2 : i32
+    }
+    spirv.Store "Function" %0, %1 : i32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32) -> (), sym_name = "loop_yield"}> ({
+  ^bb0(%arg0: i32):
+    %0 = "spirv.Constant"() <{value = 0 : i32}> : () -> i32
+    %1 = "spirv.Constant"() <{value = 1 : i32}> : () -> i32
+    %2 = "spirv.Variable"(%0) <{storage_class = #spirv.storage_class<Function>}> : (i32) -> !spirv.ptr<i32, Function>
+    %3 = "spirv.mlir.loop"() <{loop_control = #spirv.loop_control<None>}> ({
+      "spirv.Branch"(%0)[^bb1] : (i32) -> ()
+    ^bb1(%4: i32):  // 2 preds: ^bb0, ^bb3
+      %5 = "spirv.SLessThan"(%4, %arg0) : (i32, i32) -> i1
+      "spirv.BranchConditional"(%5)[^bb2, ^bb4] <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (i1) -> ()
+    ^bb2:  // pred: ^bb1
+      "spirv.Branch"()[^bb3] : () -> ()
+    ^bb3:  // pred: ^bb2
+      %6 = "spirv.IAdd"(%4, %1) : (i32, i32) -> i32
+      "spirv.Branch"(%6)[^bb1] : (i32) -> ()
+    ^bb4:  // pred: ^bb1
+      "spirv.mlir.merge"(%4) : (i32) -> ()
+    }) : () -> i32
+    "spirv.Store"(%2, %3) : (!spirv.ptr<i32, Function>, i32) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

@@ -184,5 +184,30 @@ mod tests {
 
 "#,
         }
+        accept unpack_cover_0 {
+            input: r#"func.func @KCRSsr_to_KCRS_dynamic_with_dynamic_inner_tiles(%arg0: memref<?x?x?x?xf32>, %arg1: memref<?x?x?x?x8x?xf32>, %block : index) {
+  linalg.unpack %arg1 inner_dims_pos = [3, 2] inner_tiles = [8, %block] into %arg0
+    : memref<?x?x?x?x8x?xf32> -> memref<?x?x?x?xf32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @KCRSsr_to_KCRS_dynamic_with_dynamic_inner_tiles(%arg0: memref<?x?x?x?xf32>, %arg1: memref<?x?x?x?x8x?xf32>, %arg2: index) {
+    linalg.unpack %arg1 inner_dims_pos = [3, 2] inner_tiles = [8, %arg2] into %arg0 : memref<?x?x?x?x8x?xf32> -> memref<?x?x?x?xf32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<?x?x?x?xf32>, memref<?x?x?x?x8x?xf32>, index) -> (), sym_name = "KCRSsr_to_KCRS_dynamic_with_dynamic_inner_tiles"}> ({
+  ^bb0(%arg0: memref<?x?x?x?xf32>, %arg1: memref<?x?x?x?x8x?xf32>, %arg2: index):
+    "linalg.unpack"(%arg1, %arg0, %arg2) <{inner_dims_pos = array<i64: 3, 2>, static_inner_tiles = array<i64: 8, -9223372036854775808>}> {operandSegmentSizes = array<i32: 1, 1, 0, 1>} : (memref<?x?x?x?x8x?xf32>, memref<?x?x?x?xf32>, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

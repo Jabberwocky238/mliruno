@@ -137,5 +137,56 @@ mod tests {
 
 "#,
         }
+        accept raw_buffer_load_cover_0 {
+            input: r#"func.func @raw_buffer_load_scalar(%src : memref<f32>) -> f32 {
+  %0 = amdgpu.raw_buffer_load {indexOffset = 1 : i32} %src[] : memref<f32> -> f32
+  func.return %0 : f32
+}
+"#,
+            custom: r#"module {
+  func.func @raw_buffer_load_scalar(%arg0: memref<f32>) -> f32 {
+    %0 = amdgpu.raw_buffer_load {indexOffset = 1 : i32} %arg0[] : memref<f32> -> f32
+    return %0 : f32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<f32>) -> f32, sym_name = "raw_buffer_load_scalar"}> ({
+  ^bb0(%arg0: memref<f32>):
+    %0 = "amdgpu.raw_buffer_load"(%arg0) <{boundsCheck = true, indexOffset = 1 : i32, operandSegmentSizes = array<i32: 1, 0, 0>}> : (memref<f32>) -> f32
+    "func.return"(%0) : (f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept raw_buffer_load_cover_1 {
+            input: r#"func.func @unknown_load(%arg0: memref<4xf32>, %arg1: i32) -> f32 {
+  %c4_i32 = arith.constant 4 : i32
+  %0 = amdgpu.raw_buffer_load {boundsCheck = true} %arg0[%arg1] sgprOffset %c4_i32 : memref<4xf32>, i32 -> f32
+  func.return %0 : f32
+}
+"#,
+            custom: r#"module {
+  func.func @unknown_load(%arg0: memref<4xf32>, %arg1: i32) -> f32 {
+    %c4_i32 = arith.constant 4 : i32
+    %0 = amdgpu.raw_buffer_load %arg0[%arg1] sgprOffset %c4_i32 : memref<4xf32>, i32 -> f32
+    return %0 : f32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<4xf32>, i32) -> f32, sym_name = "unknown_load"}> ({
+  ^bb0(%arg0: memref<4xf32>, %arg1: i32):
+    %0 = "arith.constant"() <{value = 4 : i32}> : () -> i32
+    %1 = "amdgpu.raw_buffer_load"(%arg0, %arg1, %0) <{boundsCheck = true, operandSegmentSizes = array<i32: 1, 1, 1>}> : (memref<4xf32>, i32, i32) -> f32
+    "func.return"(%1) : (f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

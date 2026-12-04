@@ -161,5 +161,59 @@ mod tests {
 
 "#,
         }
+        accept reduce_cover_0 {
+            input: r#"func.func @reduction1(%arg0 : index, %arg1 : index, %arg2 : index,
+                 %arg3 : index, %arg4 : index) {
+  %step = arith.constant 1 : index
+  %zero = arith.constant 0.0 : f32
+  scf.parallel (%i0, %i1) = (%arg0, %arg1) to (%arg2, %arg3)
+                            step (%arg4, %step) init (%zero) -> (f32) {
+    %one = arith.constant 1.0 : f32
+    scf.reduce(%one : f32) {
+    ^bb0(%lhs : f32, %rhs: f32):
+      %res = arith.addf %lhs, %rhs : f32
+      scf.reduce.return %res : f32
+    }
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @reduction1(%arg0: index, %arg1: index, %arg2: index, %arg3: index, %arg4: index) {
+    %c1 = arith.constant 1 : index
+    %cst = arith.constant 0.000000e+00 : f32
+    %0 = scf.parallel (%arg5, %arg6) = (%arg0, %arg1) to (%arg2, %arg3) step (%arg4, %c1) init (%cst) -> f32 {
+      %cst_0 = arith.constant 1.000000e+00 : f32
+      scf.reduce(%cst_0 : f32) {
+      ^bb0(%arg7: f32, %arg8: f32):
+        %1 = arith.addf %arg7, %arg8 : f32
+        scf.reduce.return %1 : f32
+      }
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index, index, index, index, index) -> (), sym_name = "reduction1"}> ({
+  ^bb0(%arg0: index, %arg1: index, %arg2: index, %arg3: index, %arg4: index):
+    %0 = "arith.constant"() <{value = 1 : index}> : () -> index
+    %1 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+    %2 = "scf.parallel"(%arg0, %arg1, %arg2, %arg3, %arg4, %0, %1) <{operandSegmentSizes = array<i32: 2, 2, 2, 1>}> ({
+    ^bb0(%arg5: index, %arg6: index):
+      %3 = "arith.constant"() <{value = 1.000000e+00 : f32}> : () -> f32
+      "scf.reduce"(%3) ({
+      ^bb0(%arg7: f32, %arg8: f32):
+        %4 = "arith.addf"(%arg7, %arg8) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+        "scf.reduce.return"(%4) : (f32) -> ()
+      }) : (f32) -> ()
+    }) : (index, index, index, index, index, index, f32) -> f32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

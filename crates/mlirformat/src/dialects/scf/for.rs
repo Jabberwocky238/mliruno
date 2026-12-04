@@ -208,5 +208,37 @@ mod tests {
 
 "#,
         }
+        accept for_cover_0 {
+            input: r#"func.func @unsigned_loop(%arg0 : index, %arg1 : index, %arg2 : index) {
+  scf.for unsigned %i0 = %arg0 to %arg1 step %arg2 {
+    %c1 = arith.constant 1 : index
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @unsigned_loop(%arg0: index, %arg1: index, %arg2: index) {
+    scf.for unsigned %arg3 = %arg0 to %arg1 step %arg2 {
+      %c1 = arith.constant 1 : index
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index, index, index) -> (), sym_name = "unsigned_loop"}> ({
+  ^bb0(%arg0: index, %arg1: index, %arg2: index):
+    "scf.for"(%arg0, %arg1, %arg2) <{unsignedCmp}> ({
+    ^bb0(%arg3: index):
+      %0 = "arith.constant"() <{value = 1 : index}> : () -> index
+      "scf.yield"() : () -> ()
+    }) : (index, index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

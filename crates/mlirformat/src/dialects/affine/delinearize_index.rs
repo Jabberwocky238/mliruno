@@ -162,5 +162,29 @@ mod tests {
 "#,
             error: r#"'affine.delinearize_index' op should return an index for each basis element and up to one extra index"#,
         }
+        accept delinearize_index_cover_0 {
+            input: r#"func.func @delinearize(%linear_idx: index, %basis0: index, %basis1 :index) -> (index, index) {
+  %1:2 = affine.delinearize_index %linear_idx into (%basis0, %basis1) : index, index
+  return %1#0, %1#1 : index, index
+}
+"#,
+            custom: r#"module {
+  func.func @delinearize(%arg0: index, %arg1: index, %arg2: index) -> (index, index) {
+    %0:2 = affine.delinearize_index %arg0 into (%arg1, %arg2) : index, index
+    return %0#0, %0#1 : index, index
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index, index, index) -> (index, index), sym_name = "delinearize"}> ({
+  ^bb0(%arg0: index, %arg1: index, %arg2: index):
+    %0:2 = "affine.delinearize_index"(%arg0, %arg1, %arg2) <{static_basis = array<i64: -9223372036854775808, -9223372036854775808>}> : (index, index, index) -> (index, index)
+    "func.return"(%0#0, %0#1) : (index, index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

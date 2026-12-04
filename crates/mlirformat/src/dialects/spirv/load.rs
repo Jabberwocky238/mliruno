@@ -160,5 +160,57 @@ spirv.module Logical GLSL450 {
 "#,
             error: r#"'spirv.Load' op attribute 'memory_access' failed to satisfy constraint: valid SPIR-V MemoryAccess"#,
         }
+        accept load_cover_0 {
+            input: r#"func.func @load_none_access() -> () {
+  %0 = spirv.Variable : !spirv.ptr<f32, Function>
+  %1 = spirv.Load "Function" %0 ["None"] : f32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @load_none_access() {
+    %0 = spirv.Variable : !spirv.ptr<f32, Function>
+    %1 = spirv.Load "Function" %0 ["None"] : f32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "load_none_access"}> ({
+    %0 = "spirv.Variable"() <{storage_class = #spirv.storage_class<Function>}> : () -> !spirv.ptr<f32, Function>
+    %1 = "spirv.Load"(%0) <{memory_access = #spirv.memory_access<None>}> : (!spirv.ptr<f32, Function>) -> f32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept load_cover_1 {
+            input: r#"func.func @aligned_load() -> () {
+  %0 = spirv.Variable : !spirv.ptr<f32, Function>
+  %1 = spirv.Load "Function" %0 ["Aligned", 4] : f32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @aligned_load() {
+    %0 = spirv.Variable : !spirv.ptr<f32, Function>
+    %1 = spirv.Load "Function" %0 ["Aligned", 4] : f32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "aligned_load"}> ({
+    %0 = "spirv.Variable"() <{storage_class = #spirv.storage_class<Function>}> : () -> !spirv.ptr<f32, Function>
+    %1 = "spirv.Load"(%0) <{alignment = 4 : i32, memory_access = #spirv.memory_access<Aligned>}> : (!spirv.ptr<f32, Function>) -> f32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

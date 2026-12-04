@@ -87,5 +87,19 @@ mod tests {
 
 "#,
         }
+        accept include_cover_0 {
+            input: r#"emitc.include <"test.h">
+"#,
+            custom: r#"module {
+  emitc.include <"test.h">
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "emitc.include"() <{include = "test.h", is_standard_include}> : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

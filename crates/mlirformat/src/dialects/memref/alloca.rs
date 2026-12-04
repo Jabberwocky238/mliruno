@@ -125,5 +125,29 @@ mod tests {
 
 "#,
         }
+        accept alloca_cover_0 {
+            input: r#"func.func @alloca_dynamic(%n: index) -> memref<?x4xf32> {
+  %0 = memref.alloca(%n) : memref<?x4xf32>
+  return %0 : memref<?x4xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @alloca_dynamic(%arg0: index) -> memref<?x4xf32> {
+    %alloca = memref.alloca(%arg0) : memref<?x4xf32>
+    return %alloca : memref<?x4xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index) -> memref<?x4xf32>, sym_name = "alloca_dynamic"}> ({
+  ^bb0(%arg0: index):
+    %0 = "memref.alloca"(%arg0) <{operandSegmentSizes = array<i32: 1, 0>}> : (index) -> memref<?x4xf32>
+    "func.return"(%0) : (memref<?x4xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

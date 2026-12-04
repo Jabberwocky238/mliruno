@@ -124,5 +124,39 @@ mod tests {
 "#,
             error: r#"'spirv.module' op expects region #0 to have 0 or 1 blocks"#,
         }
+        accept module_cover_0 {
+            input: r#"spirv.module Logical GLSL450 {}
+"#,
+            custom: r#"module {
+  spirv.module Logical GLSL450 {
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.module"() <{addressing_model = #spirv.addressing_model<Logical>, memory_model = #spirv.memory_model<GLSL450>}> ({
+  ^bb0:
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept module_cover_1 {
+            input: r#"spirv.module @foo Logical GLSL450 {}
+"#,
+            custom: r#"module {
+  spirv.module @foo Logical GLSL450 {
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.module"() <{addressing_model = #spirv.addressing_model<Logical>, memory_model = #spirv.memory_model<GLSL450>, sym_name = "foo"}> ({
+  ^bb0:
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

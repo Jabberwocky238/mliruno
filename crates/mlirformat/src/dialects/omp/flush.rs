@@ -87,5 +87,41 @@ mod tests {
 
 "#,
         }
+        accept flush_cover_0 {
+            input: r#"func.func @omp_flush(%arg0 : memref<i32>) -> () {
+  // Test without data var
+  omp.flush
+
+  // Test with one data var
+  omp.flush(%arg0 : memref<i32>)
+
+  // Test with two data var
+  omp.flush(%arg0, %arg0: memref<i32>, memref<i32>)
+
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @omp_flush(%arg0: memref<i32>) {
+    omp.flush
+    omp.flush(%arg0 : memref<i32>)
+    omp.flush(%arg0, %arg0 : memref<i32>, memref<i32>)
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<i32>) -> (), sym_name = "omp_flush"}> ({
+  ^bb0(%arg0: memref<i32>):
+    "omp.flush"() : () -> ()
+    "omp.flush"(%arg0) : (memref<i32>) -> ()
+    "omp.flush"(%arg0, %arg0) : (memref<i32>, memref<i32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

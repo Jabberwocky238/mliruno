@@ -193,5 +193,144 @@ llvm.func @call_intrin_with_opbundle(%arg0 : !llvm.ptr) {
 
 "#,
         }
+        accept call_intrinsic_cover_0 {
+            input: r#"llvm.func @intrinsic_call_arg_attrs(%arg0: i32) -> i32 {
+  %0 = llvm.call_intrinsic "llvm.riscv.sha256sig0"(%arg0) : (i32 {llvm.signext}) -> (i32)
+  llvm.return %0 : i32
+}
+"#,
+            custom: r#"module {
+  llvm.func @intrinsic_call_arg_attrs(%arg0: i32) -> i32 {
+    %0 = llvm.call_intrinsic "llvm.riscv.sha256sig0"(%arg0) : (i32 {llvm.signext}) -> i32
+    llvm.return %0 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<i32 (i32)>, linkage = #llvm.linkage<external>, sym_name = "intrinsic_call_arg_attrs", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: i32):
+    %0 = "llvm.call_intrinsic"(%arg0) <{arg_attrs = [{llvm.signext}], fastmathFlags = #llvm.fastmath<none>, intrin = "llvm.riscv.sha256sig0", op_bundle_sizes = array<i32>, operandSegmentSizes = array<i32: 1, 0>}> : (i32) -> i32
+    "llvm.return"(%0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept call_intrinsic_cover_1 {
+            input: r#"#file = #llvm.di_file<"foo.mlir" in "/foo/">
+#variable = #llvm.di_local_variable<scope = #file>
+#variableAddr = #llvm.di_local_variable<scope = #file>
+#label = #llvm.di_label<scope = #file>
+
+func.func @inner_func_inlinable(%ptr : !llvm.ptr) -> i32 {
+  %0 = llvm.mlir.constant(42 : i32) : i32
+  %stack = llvm.intr.stacksave : !llvm.ptr
+  llvm.store %0, %ptr { alignment = 8 } : i32, !llvm.ptr
+  %1 = llvm.load %ptr { alignment = 8 } : !llvm.ptr -> i32
+  llvm.intr.dbg.value #variable = %0 : i32
+  llvm.intr.dbg.declare #variableAddr = %ptr : !llvm.ptr
+  llvm.intr.dbg.label #label
+  %byte = llvm.mlir.constant(43 : i8) : i8
+  %true = llvm.mlir.constant(1 : i1) : i1
+  "llvm.intr.memset"(%ptr, %byte, %0) <{isVolatile = true}> : (!llvm.ptr, i8, i32) -> ()
+  "llvm.intr.memmove"(%ptr, %ptr, %0) <{isVolatile = true}> : (!llvm.ptr, !llvm.ptr, i32) -> ()
+  "llvm.intr.memcpy"(%ptr, %ptr, %0) <{isVolatile = true}> : (!llvm.ptr, !llvm.ptr, i32) -> ()
+  llvm.intr.assume %true : i1
+  llvm.fence release
+  %2 = llvm.atomicrmw add %ptr, %0 monotonic : !llvm.ptr, i32
+  %3 = llvm.cmpxchg %ptr, %0, %1 acq_rel monotonic : !llvm.ptr, i32
+  llvm.inline_asm has_side_effects "foo", "bar" : () -> ()
+  llvm.cond_br %true, ^bb1, ^bb2
+^bb1:
+  llvm.unreachable
+^bb2:
+  llvm.intr.stackrestore %stack : !llvm.ptr
+  llvm.call_intrinsic "llvm.x86.sse41.round.ss"() : () -> (vector<8xf32>)
+  return %1 : i32
+}
+
+func.func @test_inline(%ptr : !llvm.ptr) -> i32 {
+  %0 = call @inner_func_inlinable(%ptr) : (!llvm.ptr) -> i32
+  return %0 : i32
+}
+"#,
+            custom: r#"#di_file = #llvm.di_file<"foo.mlir" in "/foo/">
+#di_label = #llvm.di_label<scope = #di_file>
+#di_local_variable = #llvm.di_local_variable<scope = #di_file>
+module {
+  func.func @inner_func_inlinable(%arg0: !llvm.ptr) -> i32 {
+    %0 = llvm.mlir.constant(42 : i32) : i32
+    %1 = llvm.intr.stacksave : !llvm.ptr
+    llvm.store %0, %arg0 {alignment = 8 : i64} : i32, !llvm.ptr
+    %2 = llvm.load %arg0 {alignment = 8 : i64} : !llvm.ptr -> i32
+    llvm.intr.dbg.value #di_local_variable = %0 : i32
+    llvm.intr.dbg.declare #di_local_variable = %arg0 : !llvm.ptr
+    llvm.intr.dbg.label #di_label
+    %3 = llvm.mlir.constant(43 : i8) : i8
+    %4 = llvm.mlir.constant(true) : i1
+    "llvm.intr.memset"(%arg0, %3, %0) <{isVolatile = true}> : (!llvm.ptr, i8, i32) -> ()
+    "llvm.intr.memmove"(%arg0, %arg0, %0) <{isVolatile = true}> : (!llvm.ptr, !llvm.ptr, i32) -> ()
+    "llvm.intr.memcpy"(%arg0, %arg0, %0) <{isVolatile = true}> : (!llvm.ptr, !llvm.ptr, i32) -> ()
+    llvm.intr.assume %4 : i1
+    llvm.fence release
+    %5 = llvm.atomicrmw add %arg0, %0 monotonic : !llvm.ptr, i32
+    %6 = llvm.cmpxchg %arg0, %0, %2 acq_rel monotonic : !llvm.ptr, i32
+    llvm.inline_asm has_side_effects "foo", "bar"  : () -> ()
+    llvm.cond_br %4, ^bb1, ^bb2
+  ^bb1:  // pred: ^bb0
+    llvm.unreachable
+  ^bb2:  // pred: ^bb0
+    llvm.intr.stackrestore %1 : !llvm.ptr
+    %7 = llvm.call_intrinsic "llvm.x86.sse41.round.ss"() : () -> vector<8xf32>
+    return %2 : i32
+  }
+  func.func @test_inline(%arg0: !llvm.ptr) -> i32 {
+    %0 = call @inner_func_inlinable(%arg0) : (!llvm.ptr) -> i32
+    return %0 : i32
+  }
+}
+
+"#,
+            generic: r#"#di_file = #llvm.di_file<"foo.mlir" in "/foo/">
+#di_label = #llvm.di_label<scope = #di_file>
+#di_local_variable = #llvm.di_local_variable<scope = #di_file>
+"builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr) -> i32, sym_name = "inner_func_inlinable"}> ({
+  ^bb0(%arg1: !llvm.ptr):
+    %1 = "llvm.mlir.constant"() <{value = 42 : i32}> : () -> i32
+    %2 = "llvm.intr.stacksave"() : () -> !llvm.ptr
+    "llvm.store"(%1, %arg1) <{alignment = 8 : i64, ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+    %3 = "llvm.load"(%arg1) <{alignment = 8 : i64, ordering = 0 : i64}> : (!llvm.ptr) -> i32
+    "llvm.intr.dbg.value"(%1) <{locationExpr = #llvm.di_expression<>, varInfo = #di_local_variable}> : (i32) -> ()
+    "llvm.intr.dbg.declare"(%arg1) <{locationExpr = #llvm.di_expression<>, varInfo = #di_local_variable}> : (!llvm.ptr) -> ()
+    "llvm.intr.dbg.label"() <{label = #di_label}> : () -> ()
+    %4 = "llvm.mlir.constant"() <{value = 43 : i8}> : () -> i8
+    %5 = "llvm.mlir.constant"() <{value = true}> : () -> i1
+    "llvm.intr.memset"(%arg1, %4, %1) <{isVolatile = true}> : (!llvm.ptr, i8, i32) -> ()
+    "llvm.intr.memmove"(%arg1, %arg1, %1) <{isVolatile = true}> : (!llvm.ptr, !llvm.ptr, i32) -> ()
+    "llvm.intr.memcpy"(%arg1, %arg1, %1) <{isVolatile = true}> : (!llvm.ptr, !llvm.ptr, i32) -> ()
+    "llvm.intr.assume"(%5) <{op_bundle_sizes = array<i32>}> : (i1) -> ()
+    "llvm.fence"() <{ordering = 5 : i64}> : () -> ()
+    %6 = "llvm.atomicrmw"(%arg1, %1) <{bin_op = 1 : i64, ordering = 2 : i64}> : (!llvm.ptr, i32) -> i32
+    %7 = "llvm.cmpxchg"(%arg1, %1, %3) <{failure_ordering = 2 : i64, success_ordering = 6 : i64}> : (!llvm.ptr, i32, i32) -> !llvm.struct<(i32, i1)>
+    "llvm.inline_asm"() <{asm_string = "foo", constraints = "bar", has_side_effects, tail_call_kind = #llvm.tailcallkind<none>}> : () -> ()
+    "llvm.cond_br"(%5)[^bb1, ^bb2] <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (i1) -> ()
+  ^bb1:  // pred: ^bb0
+    "llvm.unreachable"() : () -> ()
+  ^bb2:  // pred: ^bb0
+    "llvm.intr.stackrestore"(%2) : (!llvm.ptr) -> ()
+    %8 = "llvm.call_intrinsic"() <{fastmathFlags = #llvm.fastmath<none>, intrin = "llvm.x86.sse41.round.ss", op_bundle_sizes = array<i32>, operandSegmentSizes = array<i32: 0, 0>}> : () -> vector<8xf32>
+    "func.return"(%3) : (i32) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (!llvm.ptr) -> i32, sym_name = "test_inline"}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    %0 = "func.call"(%arg0) <{callee = @inner_func_inlinable}> : (!llvm.ptr) -> i32
+    "func.return"(%0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

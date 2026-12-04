@@ -217,5 +217,29 @@ mod tests {
 "#,
             error: r#"'arm_sme.fmopa_2way' op failed to verify that both `lhsMask` and `rhsMask` should be provided or neither"#,
         }
+        accept fmopa_2way_cover_0 {
+            input: r#"func.func @arm_sme_fmopa_2way_with_masking(%vecA: vector<[8]xf16>, %vecB: vector<[8]xf16>, %maskA: vector<[8]xi1>, %maskB: vector<[8]xi1>) -> vector<[4]x[4]xf32> {
+  %result = arm_sme.fmopa_2way %vecA, %vecB masks(%maskA, %maskB) : vector<[8]xf16>, vector<[8]xf16> into vector<[4]x[4]xf32>
+  return %result : vector<[4]x[4]xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @arm_sme_fmopa_2way_with_masking(%arg0: vector<[8]xf16>, %arg1: vector<[8]xf16>, %arg2: vector<[8]xi1>, %arg3: vector<[8]xi1>) -> vector<[4]x[4]xf32> {
+    %0 = arm_sme.fmopa_2way %arg0, %arg1 masks(%arg2, %arg3) : vector<[8]xf16>, vector<[8]xf16> into vector<[4]x[4]xf32>
+    return %0 : vector<[4]x[4]xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<[8]xf16>, vector<[8]xf16>, vector<[8]xi1>, vector<[8]xi1>) -> vector<[4]x[4]xf32>, sym_name = "arm_sme_fmopa_2way_with_masking"}> ({
+  ^bb0(%arg0: vector<[8]xf16>, %arg1: vector<[8]xf16>, %arg2: vector<[8]xi1>, %arg3: vector<[8]xi1>):
+    %0 = "arm_sme.fmopa_2way"(%arg0, %arg1, %arg2, %arg3) <{operandSegmentSizes = array<i32: 1, 1, 1, 1, 0>}> : (vector<[8]xf16>, vector<[8]xf16>, vector<[8]xi1>, vector<[8]xi1>) -> vector<[4]x[4]xf32>
+    "func.return"(%0) : (vector<[4]x[4]xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

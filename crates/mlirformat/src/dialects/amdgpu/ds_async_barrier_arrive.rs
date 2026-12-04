@@ -84,5 +84,29 @@ func.func @test_ds_barrier_ops_expand_shape(%barrier: memref<16x!amdgpu.ds_barri
 
 "#,
         }
+        accept ds_async_barrier_arrive_cover_0 {
+            input: r#"func.func @ds_async_barrier_arrive(%barrier: memref<!amdgpu.ds_barrier_state, #gpu.address_space<workgroup>>) {
+  amdgpu.ds_async_barrier_arrive %barrier[] : memref<!amdgpu.ds_barrier_state, #gpu.address_space<workgroup>>
+  func.return
+}
+"#,
+            custom: r#"module {
+  func.func @ds_async_barrier_arrive(%arg0: memref<!amdgpu.ds_barrier_state, #gpu.address_space<workgroup>>) {
+    amdgpu.ds_async_barrier_arrive %arg0[] : memref<!amdgpu.ds_barrier_state, #gpu.address_space<workgroup>>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<!amdgpu.ds_barrier_state, #gpu.address_space<workgroup>>) -> (), sym_name = "ds_async_barrier_arrive"}> ({
+  ^bb0(%arg0: memref<!amdgpu.ds_barrier_state, #gpu.address_space<workgroup>>):
+    "amdgpu.ds_async_barrier_arrive"(%arg0) : (memref<!amdgpu.ds_barrier_state, #gpu.address_space<workgroup>>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

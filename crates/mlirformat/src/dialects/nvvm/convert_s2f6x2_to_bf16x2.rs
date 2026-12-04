@@ -61,5 +61,31 @@ mod cases {
 
 "#,
         }
+        accept convert_s2f6x2_to_bf16x2_cover_0 {
+            input: r#"llvm.func @convert_s2f6x2_to_bf16x2_scale(%src : vector<2xi8>, %scale : i16) -> vector<2xbf16> {
+  %res = nvvm.convert.s2f6x2.to.bf16x2 %src, %scale : vector<2xi8> -> vector<2xbf16>
+  llvm.return %res : vector<2xbf16>
+}
+
+// 4. relu, with scale, no satfinite
+"#,
+            custom: r#"module {
+  llvm.func @convert_s2f6x2_to_bf16x2_scale(%arg0: vector<2xi8>, %arg1: i16) -> vector<2xbf16> {
+    %0 = nvvm.convert.s2f6x2.to.bf16x2 %arg0, %arg1 : vector<2xi8> -> vector<2xbf16>
+    llvm.return %0 : vector<2xbf16>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<vector<2xbf16> (vector<2xi8>, i16)>, linkage = #llvm.linkage<external>, sym_name = "convert_s2f6x2_to_bf16x2_scale", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: vector<2xi8>, %arg1: i16):
+    %0 = "nvvm.convert.s2f6x2.to.bf16x2"(%arg0, %arg1) <{relu = false, sat = #nvvm.sat_mode<none>}> : (vector<2xi8>, i16) -> vector<2xbf16>
+    "llvm.return"(%0) : (vector<2xbf16>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

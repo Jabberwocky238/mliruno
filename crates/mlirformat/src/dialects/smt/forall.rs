@@ -131,5 +131,151 @@ mod cases {
 
 "#,
         }
+        accept forall_cover_0 {
+            input: r#"func.func @quantifiers() {
+  %0 = smt.forall ["a", "b"] weight 2 attributes {smt.some_attr} {
+  ^bb0(%arg2: !smt.bool, %arg3: !smt.bool):
+    %1 = smt.eq %arg2, %arg3 : !smt.bool
+    smt.yield %1 : !smt.bool
+  } patterns {
+  ^bb0(%arg2: !smt.bool, %arg3: !smt.bool):
+    smt.yield %arg2, %arg3 : !smt.bool, !smt.bool
+  }, {
+  ^bb0(%arg2: !smt.bool, %arg3: !smt.bool):
+    smt.yield %arg2, %arg3 : !smt.bool, !smt.bool
+  }
+
+  %1 = smt.forall ["a", "b"] no_pattern attributes {smt.some_attr} {
+  ^bb0(%arg2: !smt.bool, %arg3: !smt.bool):
+    %2 = smt.eq %arg2, %arg3 : !smt.bool
+    smt.yield %2 : !smt.bool
+  }
+
+  %2 = smt.forall {
+    %3 = smt.constant true
+    smt.yield %3 : !smt.bool
+  }
+
+  %3 = smt.exists ["a", "b"] weight 2 attributes {smt.some_attr} {
+  ^bb0(%arg2: !smt.bool, %arg3: !smt.bool):
+    %4 = smt.eq %arg2, %arg3 : !smt.bool
+    smt.yield %4 : !smt.bool {smt.some_attr}
+  } patterns {
+  ^bb0(%arg2: !smt.bool, %arg3: !smt.bool):
+    smt.yield %arg2, %arg3 : !smt.bool, !smt.bool
+  }, {
+  ^bb0(%arg2: !smt.bool, %arg3: !smt.bool):
+    smt.yield %arg2, %arg3 : !smt.bool, !smt.bool
+  }
+
+  %4 = smt.exists no_pattern attributes {smt.some_attr} {
+  ^bb0(%arg2: !smt.bool, %arg3: !smt.bool):
+    %5 = smt.eq %arg2, %arg3 : !smt.bool
+    smt.yield %5 : !smt.bool {smt.some_attr}
+  }
+
+  %5 = smt.exists [] {
+    %6 = smt.constant true
+    smt.yield %6 : !smt.bool
+  }
+
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @quantifiers() {
+    %0 = smt.forall ["a", "b"] weight 2 attributes {smt.some_attr} {
+    ^bb0(%arg0: !smt.bool, %arg1: !smt.bool):
+      %6 = smt.eq %arg0, %arg1 : !smt.bool
+      smt.yield %6 : !smt.bool
+    } patterns {
+    ^bb0(%arg0: !smt.bool, %arg1: !smt.bool):
+      smt.yield %arg0, %arg1 : !smt.bool, !smt.bool
+    }, {
+    ^bb0(%arg0: !smt.bool, %arg1: !smt.bool):
+      smt.yield %arg0, %arg1 : !smt.bool, !smt.bool
+    }
+    %1 = smt.forall ["a", "b"] no_pattern attributes {smt.some_attr} {
+    ^bb0(%arg0: !smt.bool, %arg1: !smt.bool):
+      %6 = smt.eq %arg0, %arg1 : !smt.bool
+      smt.yield %6 : !smt.bool
+    }
+    %2 = smt.forall {
+      %true = smt.constant true
+      smt.yield %true : !smt.bool
+    }
+    %3 = smt.exists ["a", "b"] weight 2 attributes {smt.some_attr} {
+    ^bb0(%arg0: !smt.bool, %arg1: !smt.bool):
+      %6 = smt.eq %arg0, %arg1 : !smt.bool
+      smt.yield %6 : !smt.bool {smt.some_attr}
+    } patterns {
+    ^bb0(%arg0: !smt.bool, %arg1: !smt.bool):
+      smt.yield %arg0, %arg1 : !smt.bool, !smt.bool
+    }, {
+    ^bb0(%arg0: !smt.bool, %arg1: !smt.bool):
+      smt.yield %arg0, %arg1 : !smt.bool, !smt.bool
+    }
+    %4 = smt.exists no_pattern attributes {smt.some_attr} {
+    ^bb0(%arg0: !smt.bool, %arg1: !smt.bool):
+      %6 = smt.eq %arg0, %arg1 : !smt.bool
+      smt.yield %6 : !smt.bool {smt.some_attr}
+    }
+    %5 = smt.exists [] {
+      %true = smt.constant true
+      smt.yield %true : !smt.bool
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "quantifiers"}> ({
+    %0 = "smt.forall"() <{boundVarNames = ["a", "b"], weight = 2 : i32}> ({
+    ^bb0(%arg14: !smt.bool, %arg15: !smt.bool):
+      %11 = "smt.eq"(%arg14, %arg15) : (!smt.bool, !smt.bool) -> !smt.bool
+      "smt.yield"(%11) : (!smt.bool) -> ()
+    }, {
+    ^bb0(%arg12: !smt.bool, %arg13: !smt.bool):
+      "smt.yield"(%arg12, %arg13) : (!smt.bool, !smt.bool) -> ()
+    }, {
+    ^bb0(%arg10: !smt.bool, %arg11: !smt.bool):
+      "smt.yield"(%arg10, %arg11) : (!smt.bool, !smt.bool) -> ()
+    }) {smt.some_attr} : () -> !smt.bool
+    %1 = "smt.forall"() <{boundVarNames = ["a", "b"], noPattern, weight = 0 : i32}> ({
+    ^bb0(%arg8: !smt.bool, %arg9: !smt.bool):
+      %10 = "smt.eq"(%arg8, %arg9) : (!smt.bool, !smt.bool) -> !smt.bool
+      "smt.yield"(%10) : (!smt.bool) -> ()
+    }) {smt.some_attr} : () -> !smt.bool
+    %2 = "smt.forall"() <{weight = 0 : i32}> ({
+      %9 = "smt.constant"() <{value = true}> : () -> !smt.bool
+      "smt.yield"(%9) : (!smt.bool) -> ()
+    }) : () -> !smt.bool
+    %3 = "smt.exists"() <{boundVarNames = ["a", "b"], weight = 2 : i32}> ({
+    ^bb0(%arg6: !smt.bool, %arg7: !smt.bool):
+      %8 = "smt.eq"(%arg6, %arg7) : (!smt.bool, !smt.bool) -> !smt.bool
+      "smt.yield"(%8) {smt.some_attr} : (!smt.bool) -> ()
+    }, {
+    ^bb0(%arg4: !smt.bool, %arg5: !smt.bool):
+      "smt.yield"(%arg4, %arg5) : (!smt.bool, !smt.bool) -> ()
+    }, {
+    ^bb0(%arg2: !smt.bool, %arg3: !smt.bool):
+      "smt.yield"(%arg2, %arg3) : (!smt.bool, !smt.bool) -> ()
+    }) {smt.some_attr} : () -> !smt.bool
+    %4 = "smt.exists"() <{noPattern, weight = 0 : i32}> ({
+    ^bb0(%arg0: !smt.bool, %arg1: !smt.bool):
+      %7 = "smt.eq"(%arg0, %arg1) : (!smt.bool, !smt.bool) -> !smt.bool
+      "smt.yield"(%7) {smt.some_attr} : (!smt.bool) -> ()
+    }) {smt.some_attr} : () -> !smt.bool
+    %5 = "smt.exists"() <{boundVarNames = [], weight = 0 : i32}> ({
+      %6 = "smt.constant"() <{value = true}> : () -> !smt.bool
+      "smt.yield"(%6) : (!smt.bool) -> ()
+    }) : () -> !smt.bool
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

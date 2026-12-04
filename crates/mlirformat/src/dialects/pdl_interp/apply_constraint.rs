@@ -100,5 +100,72 @@ mod cases {
 
 "#,
         }
+        accept apply_constraint_cover_0 {
+            input: r#"module @patterns {
+  pdl_interp.func @matcher(%root : !pdl.operation) {
+    pdl_interp.apply_constraint "multi_entity_constraint"(%root, %root : !pdl.operation, !pdl.operation) -> ^pat, ^end
+
+  ^pat:
+    pdl_interp.apply_constraint "single_entity_constraint"(%root : !pdl.operation) -> ^pat2, ^end
+
+  ^pat2:
+    pdl_interp.record_match @rewriters::@success(%root : !pdl.operation) : benefit(1), loc([%root]) -> ^end
+
+  ^end:
+    pdl_interp.finalize
+  }
+
+  module @rewriters {
+    pdl_interp.func @success(%root : !pdl.operation) {
+      %op = pdl_interp.create_operation "test.replaced_by_pattern"
+      pdl_interp.erase %root
+      pdl_interp.finalize
+    }
+  }
+}
+"#,
+            custom: r#"module @patterns {
+  pdl_interp.func @matcher(%arg0: !pdl.operation) {
+    pdl_interp.apply_constraint "multi_entity_constraint"(%arg0, %arg0 : !pdl.operation, !pdl.operation) -> ^bb1, ^bb3
+  ^bb1:  // pred: ^bb0
+    pdl_interp.apply_constraint "single_entity_constraint"(%arg0 : !pdl.operation) -> ^bb2, ^bb3
+  ^bb2:  // pred: ^bb1
+    pdl_interp.record_match @rewriters::@success(%arg0 : !pdl.operation) : benefit(1), loc([%arg0]) -> ^bb3
+  ^bb3:  // 3 preds: ^bb0, ^bb1, ^bb2
+    pdl_interp.finalize
+  }
+  module @rewriters {
+    pdl_interp.func @success(%arg0: !pdl.operation) {
+      %0 = pdl_interp.create_operation "test.replaced_by_pattern" 
+      pdl_interp.erase %arg0
+      pdl_interp.finalize
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() <{sym_name = "patterns"}> ({
+  "pdl_interp.func"() <{function_type = (!pdl.operation) -> (), sym_name = "matcher"}> ({
+  ^bb0(%arg1: !pdl.operation):
+    "pdl_interp.apply_constraint"(%arg1, %arg1)[^bb1, ^bb3] <{isNegated = false, name = "multi_entity_constraint"}> : (!pdl.operation, !pdl.operation) -> ()
+  ^bb1:  // pred: ^bb0
+    "pdl_interp.apply_constraint"(%arg1)[^bb2, ^bb3] <{isNegated = false, name = "single_entity_constraint"}> : (!pdl.operation) -> ()
+  ^bb2:  // pred: ^bb1
+    "pdl_interp.record_match"(%arg1, %arg1)[^bb3] <{benefit = 1 : i16, operandSegmentSizes = array<i32: 1, 1>, rewriter = @rewriters::@success}> : (!pdl.operation, !pdl.operation) -> ()
+  ^bb3:  // 3 preds: ^bb0, ^bb1, ^bb2
+    "pdl_interp.finalize"() : () -> ()
+  }) : () -> ()
+  "builtin.module"() <{sym_name = "rewriters"}> ({
+    "pdl_interp.func"() <{function_type = (!pdl.operation) -> (), sym_name = "success"}> ({
+    ^bb0(%arg0: !pdl.operation):
+      %0 = "pdl_interp.create_operation"() <{inputAttributeNames = [], name = "test.replaced_by_pattern", operandSegmentSizes = array<i32: 0, 0, 0>}> : () -> !pdl.operation
+      "pdl_interp.erase"(%arg0) : (!pdl.operation) -> ()
+      "pdl_interp.finalize"() : () -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

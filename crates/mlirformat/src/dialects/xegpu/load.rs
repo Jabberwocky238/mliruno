@@ -211,5 +211,73 @@ mod tests {
 "#,
             error: r#"'xegpu.load' op contiguity = 4 (must divide the innermost offsets dim 6)"#,
         }
+        accept load_cover_0 {
+            input: r#"func.func @user_attr_preserved(%ptr: i64) -> vector<32xf32> {
+  %offsets = vector.step : vector<32xindex>
+  %mask = arith.constant dense<true> : vector<32xi1>
+  %v = xegpu.load %ptr[%offsets], %mask <{contiguity = 2 : i64}>
+      : i64, vector<32xindex>, vector<32xi1> -> vector<32xf32>
+  return %v : vector<32xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @user_attr_preserved(%arg0: i64) -> vector<32xf32> {
+    %0 = vector.step : vector<32xindex>
+    %cst = arith.constant dense<true> : vector<32xi1>
+    %1 = xegpu.load %arg0[%0], %cst <{contiguity = 2 : i64}> : i64, vector<32xindex>, vector<32xi1> -> vector<32xf32>
+    return %1 : vector<32xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i64) -> vector<32xf32>, sym_name = "user_attr_preserved"}> ({
+  ^bb0(%arg0: i64):
+    %0 = "vector.step"() : () -> vector<32xindex>
+    %1 = "arith.constant"() <{value = dense<true> : vector<32xi1>}> : () -> vector<32xi1>
+    %2 = "xegpu.load"(%arg0, %0, %1) <{contiguity = 2 : i64}> : (i64, vector<32xindex>, vector<32xi1>) -> vector<32xf32>
+    "func.return"(%2) : (vector<32xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept load_cover_1 {
+            input: r#"gpu.module @test {
+gpu.func @load_gather_i64_src_value_offset(%src: i64, %offset: vector<1xindex>, %dst: memref<1xf16>, %mask: vector<1xi1>) {
+  %0 = xegpu.load %src[%offset], %mask <{l1_hint = #xegpu.cache_hint<cached>, l2_hint = #xegpu.cache_hint<uncached>}>
+      : i64, vector<1xindex>, vector<1xi1> -> vector<1xf16>
+  %c0 = arith.constant 0 : index
+  vector.store %0, %dst[%c0] : memref<1xf16>, vector<1xf16>
+  gpu.return
+}
+}
+"#,
+            custom: r#"module {
+  gpu.module @test {
+    gpu.func @load_gather_i64_src_value_offset(%arg0: i64, %arg1: vector<1xindex>, %arg2: memref<1xf16>, %arg3: vector<1xi1>) {
+      %0 = xegpu.load %arg0[%arg1], %arg3 <{l1_hint = #xegpu.cache_hint<cached>, l2_hint = #xegpu.cache_hint<uncached>}> : i64, vector<1xindex>, vector<1xi1> -> vector<1xf16>
+      %c0 = arith.constant 0 : index
+      vector.store %0, %arg2[%c0] : memref<1xf16>, vector<1xf16>
+      gpu.return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "test"}> ({
+    "gpu.func"() <{function_type = (i64, vector<1xindex>, memref<1xf16>, vector<1xi1>) -> ()}> ({
+    ^bb0(%arg0: i64, %arg1: vector<1xindex>, %arg2: memref<1xf16>, %arg3: vector<1xi1>):
+      %0 = "xegpu.load"(%arg0, %arg1, %arg3) <{l1_hint = #xegpu.cache_hint<cached>, l2_hint = #xegpu.cache_hint<uncached>}> : (i64, vector<1xindex>, vector<1xi1>) -> vector<1xf16>
+      %1 = "arith.constant"() <{value = 0 : index}> : () -> index
+      "vector.store"(%0, %arg2, %1) : (vector<1xf16>, memref<1xf16>, index) -> ()
+      "gpu.return"() : () -> ()
+    }) {sym_name = "load_gather_i64_src_value_offset"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

@@ -145,5 +145,67 @@ mod cases {
 
 "#,
         }
+        accept expression_cover_0 {
+            input: r#"func.func @test_expression(%arg0: i32, %arg1: i32, %arg2: i32, %arg3: f32, %arg4: f32) -> i32 {
+  %c7 = "emitc.constant"() {value = 7 : i32} : () -> i32
+  %q = emitc.expression %arg1, %c7 : (i32, i32) -> i32 {
+    %a = emitc.rem %arg1, %c7 : (i32, i32) -> i32
+    emitc.yield %a : i32
+  }
+  %r = emitc.expression %arg0, %arg1, %arg2, %arg3, %arg4, %q noinline : (i32, i32, i32, f32, f32, i32) -> i32 {
+    %a = emitc.add %arg0, %arg1 : (i32, i32) -> i32
+    %b = emitc.call_opaque "bar" (%a, %arg2, %q) : (i32, i32, i32) -> (i32)
+    %c = emitc.mul %arg3, %arg4 : (f32, f32) -> f32
+    %d = emitc.cast %c : f32 to i32
+    %e = emitc.sub %b, %d : (i32, i32) -> i32
+    emitc.yield %e : i32
+  }
+  return %r : i32
+}
+"#,
+            custom: r#"module {
+  func.func @test_expression(%arg0: i32, %arg1: i32, %arg2: i32, %arg3: f32, %arg4: f32) -> i32 {
+    %0 = "emitc.constant"() <{value = 7 : i32}> : () -> i32
+    %1 = emitc.expression %arg1, %0 : (i32, i32) -> i32 {
+      %3 = rem %arg1, %0 : (i32, i32) -> i32
+      yield %3 : i32
+    }
+    %2 = emitc.expression %arg0, %arg1, %arg2, %arg3, %arg4, %1 : (i32, i32, i32, f32, f32, i32) -> i32 {
+      %3 = add %arg0, %arg1 : (i32, i32) -> i32
+      %4 = call_opaque "bar"(%3, %arg2, %1)  : (i32, i32, i32) -> i32
+      %5 = mul %arg3, %arg4 : (f32, f32) -> f32
+      %6 = cast %5 : f32 to i32
+      %7 = sub %4, %6 : (i32, i32) -> i32
+      yield %7 : i32
+    }
+    return %2 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32, i32, i32, f32, f32) -> i32, sym_name = "test_expression"}> ({
+  ^bb0(%arg0: i32, %arg1: i32, %arg2: i32, %arg3: f32, %arg4: f32):
+    %0 = "emitc.constant"() <{value = 7 : i32}> : () -> i32
+    %1 = "emitc.expression"(%arg1, %0) ({
+    ^bb0(%arg11: i32, %arg12: i32):
+      %8 = "emitc.rem"(%arg11, %arg12) : (i32, i32) -> i32
+      "emitc.yield"(%8) : (i32) -> ()
+    }) : (i32, i32) -> i32
+    %2 = "emitc.expression"(%arg0, %arg1, %arg2, %arg3, %arg4, %1) <{do_not_inline}> ({
+    ^bb0(%arg5: i32, %arg6: i32, %arg7: i32, %arg8: f32, %arg9: f32, %arg10: i32):
+      %3 = "emitc.add"(%arg5, %arg6) : (i32, i32) -> i32
+      %4 = "emitc.call_opaque"(%3, %arg7, %arg10) <{callee = "bar"}> : (i32, i32, i32) -> i32
+      %5 = "emitc.mul"(%arg8, %arg9) : (f32, f32) -> f32
+      %6 = "emitc.cast"(%5) : (f32) -> i32
+      %7 = "emitc.sub"(%4, %6) : (i32, i32) -> i32
+      "emitc.yield"(%7) : (i32) -> ()
+    }) : (i32, i32, i32, f32, f32, i32) -> i32
+    "func.return"(%2) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

@@ -124,5 +124,127 @@ mod cases {
 
 "#,
         }
+        accept tcgen05_st_cover_0 {
+            input: r#"llvm.func @nvvm_tcgen05_ld_16x256b_pack(
+  %tmemAddr : !llvm.ptr<6>,
+  %stv1     : vector<1 x i32>,
+  %stv2     : vector<2xi32>,
+  %stv4     : vector<4xi32>,
+  %stv8     : vector<8xi32>,
+  %stv16    : vector<16xi32>,
+  %stv32    : vector<32xi32>,
+  %stv64    : vector<64xi32>,
+  %stv128   : vector<128xi32>) {
+
+  nvvm.tcgen05.st %tmemAddr, %stv4 unpack { shape = #nvvm.tcgen05_ldst_shape<shape_16x256b>, num=1:i32 } : vector<4xi32>
+
+  nvvm.tcgen05.st %tmemAddr, %stv8 unpack { shape = #nvvm.tcgen05_ldst_shape<shape_16x256b>, num=2:i32 } : vector<8xi32>
+
+  nvvm.tcgen05.st %tmemAddr, %stv16 unpack { shape = #nvvm.tcgen05_ldst_shape<shape_16x256b>, num=4:i32 } : vector<16xi32>
+
+  nvvm.tcgen05.st %tmemAddr, %stv32 unpack { shape = #nvvm.tcgen05_ldst_shape<shape_16x256b>, num=8:i32 } : vector<32xi32>
+
+  nvvm.tcgen05.st %tmemAddr, %stv64 unpack { shape = #nvvm.tcgen05_ldst_shape<shape_16x256b>, num=16:i32 } : vector<64xi32>
+
+  nvvm.tcgen05.st %tmemAddr, %stv128 unpack { shape = #nvvm.tcgen05_ldst_shape<shape_16x256b>, num=32:i32 } : vector<128xi32>
+
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @nvvm_tcgen05_ld_16x256b_pack(%arg0: !llvm.ptr<6>, %arg1: vector<1xi32>, %arg2: vector<2xi32>, %arg3: vector<4xi32>, %arg4: vector<8xi32>, %arg5: vector<16xi32>, %arg6: vector<32xi32>, %arg7: vector<64xi32>, %arg8: vector<128xi32>) {
+    nvvm.tcgen05.st %arg0, %arg3 unpack {num = 1 : i32, shape = #nvvm.tcgen05_ldst_shape<shape_16x256b>} : vector<4xi32>
+    nvvm.tcgen05.st %arg0, %arg4 unpack {num = 2 : i32, shape = #nvvm.tcgen05_ldst_shape<shape_16x256b>} : vector<8xi32>
+    nvvm.tcgen05.st %arg0, %arg5 unpack {num = 4 : i32, shape = #nvvm.tcgen05_ldst_shape<shape_16x256b>} : vector<16xi32>
+    nvvm.tcgen05.st %arg0, %arg6 unpack {num = 8 : i32, shape = #nvvm.tcgen05_ldst_shape<shape_16x256b>} : vector<32xi32>
+    nvvm.tcgen05.st %arg0, %arg7 unpack {num = 16 : i32, shape = #nvvm.tcgen05_ldst_shape<shape_16x256b>} : vector<64xi32>
+    nvvm.tcgen05.st %arg0, %arg8 unpack {num = 32 : i32, shape = #nvvm.tcgen05_ldst_shape<shape_16x256b>} : vector<128xi32>
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr<6>, vector<1xi32>, vector<2xi32>, vector<4xi32>, vector<8xi32>, vector<16xi32>, vector<32xi32>, vector<64xi32>, vector<128xi32>)>, linkage = #llvm.linkage<external>, sym_name = "nvvm_tcgen05_ld_16x256b_pack", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr<6>, %arg1: vector<1xi32>, %arg2: vector<2xi32>, %arg3: vector<4xi32>, %arg4: vector<8xi32>, %arg5: vector<16xi32>, %arg6: vector<32xi32>, %arg7: vector<64xi32>, %arg8: vector<128xi32>):
+    "nvvm.tcgen05.st"(%arg0, %arg3) <{shape = #nvvm.tcgen05_ldst_shape<shape_16x256b>, unpack}> {num = 1 : i32} : (!llvm.ptr<6>, vector<4xi32>) -> ()
+    "nvvm.tcgen05.st"(%arg0, %arg4) <{shape = #nvvm.tcgen05_ldst_shape<shape_16x256b>, unpack}> {num = 2 : i32} : (!llvm.ptr<6>, vector<8xi32>) -> ()
+    "nvvm.tcgen05.st"(%arg0, %arg5) <{shape = #nvvm.tcgen05_ldst_shape<shape_16x256b>, unpack}> {num = 4 : i32} : (!llvm.ptr<6>, vector<16xi32>) -> ()
+    "nvvm.tcgen05.st"(%arg0, %arg6) <{shape = #nvvm.tcgen05_ldst_shape<shape_16x256b>, unpack}> {num = 8 : i32} : (!llvm.ptr<6>, vector<32xi32>) -> ()
+    "nvvm.tcgen05.st"(%arg0, %arg7) <{shape = #nvvm.tcgen05_ldst_shape<shape_16x256b>, unpack}> {num = 16 : i32} : (!llvm.ptr<6>, vector<64xi32>) -> ()
+    "nvvm.tcgen05.st"(%arg0, %arg8) <{shape = #nvvm.tcgen05_ldst_shape<shape_16x256b>, unpack}> {num = 32 : i32} : (!llvm.ptr<6>, vector<128xi32>) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept tcgen05_st_cover_1 {
+            input: r#"llvm.func @nvvm_tcgen05_ld_16x32bx2(
+  %tmemAddr : !llvm.ptr<6>,
+  %stv1     : vector<1 x i32>,
+  %stv2     : vector<2xi32>,
+  %stv4     : vector<4xi32>,
+  %stv8     : vector<8xi32>,
+  %stv16    : vector<16xi32>,
+  %stv32    : vector<32xi32>,
+  %stv64    : vector<64xi32>,
+  %stv128   : vector<128xi32>) {
+
+  %offset = llvm.mlir.constant(2:i64) : i64
+
+  nvvm.tcgen05.st %tmemAddr, %stv1, %offset { shape = #nvvm.tcgen05_ldst_shape<shape_16x32bx2>, num=1:i32 } : vector<1 x i32>
+
+  nvvm.tcgen05.st %tmemAddr, %stv2, %offset { shape = #nvvm.tcgen05_ldst_shape<shape_16x32bx2>, num=2:i32 } : vector<2xi32>
+
+  nvvm.tcgen05.st %tmemAddr, %stv4, %offset { shape = #nvvm.tcgen05_ldst_shape<shape_16x32bx2>, num=4:i32 } : vector<4xi32>
+
+  nvvm.tcgen05.st %tmemAddr, %stv8, %offset { shape = #nvvm.tcgen05_ldst_shape<shape_16x32bx2>, num=8:i32 } : vector<8xi32>
+
+  nvvm.tcgen05.st %tmemAddr, %stv16, %offset { shape = #nvvm.tcgen05_ldst_shape<shape_16x32bx2>, num=16:i32 } : vector<16xi32>
+
+  nvvm.tcgen05.st %tmemAddr, %stv32, %offset { shape = #nvvm.tcgen05_ldst_shape<shape_16x32bx2>, num=32:i32 } : vector<32xi32>
+
+  nvvm.tcgen05.st %tmemAddr, %stv64, %offset { shape = #nvvm.tcgen05_ldst_shape<shape_16x32bx2>, num=64:i32 } : vector<64xi32>
+
+  nvvm.tcgen05.st %tmemAddr, %stv128, %offset { shape = #nvvm.tcgen05_ldst_shape<shape_16x32bx2>, num=128:i32 } : vector<128xi32>
+
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @nvvm_tcgen05_ld_16x32bx2(%arg0: !llvm.ptr<6>, %arg1: vector<1xi32>, %arg2: vector<2xi32>, %arg3: vector<4xi32>, %arg4: vector<8xi32>, %arg5: vector<16xi32>, %arg6: vector<32xi32>, %arg7: vector<64xi32>, %arg8: vector<128xi32>) {
+    %0 = llvm.mlir.constant(2 : i64) : i64
+    nvvm.tcgen05.st %arg0, %arg1, %0 {num = 1 : i32, shape = #nvvm.tcgen05_ldst_shape<shape_16x32bx2>} : vector<1xi32>
+    nvvm.tcgen05.st %arg0, %arg2, %0 {num = 2 : i32, shape = #nvvm.tcgen05_ldst_shape<shape_16x32bx2>} : vector<2xi32>
+    nvvm.tcgen05.st %arg0, %arg3, %0 {num = 4 : i32, shape = #nvvm.tcgen05_ldst_shape<shape_16x32bx2>} : vector<4xi32>
+    nvvm.tcgen05.st %arg0, %arg4, %0 {num = 8 : i32, shape = #nvvm.tcgen05_ldst_shape<shape_16x32bx2>} : vector<8xi32>
+    nvvm.tcgen05.st %arg0, %arg5, %0 {num = 16 : i32, shape = #nvvm.tcgen05_ldst_shape<shape_16x32bx2>} : vector<16xi32>
+    nvvm.tcgen05.st %arg0, %arg6, %0 {num = 32 : i32, shape = #nvvm.tcgen05_ldst_shape<shape_16x32bx2>} : vector<32xi32>
+    nvvm.tcgen05.st %arg0, %arg7, %0 {num = 64 : i32, shape = #nvvm.tcgen05_ldst_shape<shape_16x32bx2>} : vector<64xi32>
+    nvvm.tcgen05.st %arg0, %arg8, %0 {num = 128 : i32, shape = #nvvm.tcgen05_ldst_shape<shape_16x32bx2>} : vector<128xi32>
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr<6>, vector<1xi32>, vector<2xi32>, vector<4xi32>, vector<8xi32>, vector<16xi32>, vector<32xi32>, vector<64xi32>, vector<128xi32>)>, linkage = #llvm.linkage<external>, sym_name = "nvvm_tcgen05_ld_16x32bx2", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr<6>, %arg1: vector<1xi32>, %arg2: vector<2xi32>, %arg3: vector<4xi32>, %arg4: vector<8xi32>, %arg5: vector<16xi32>, %arg6: vector<32xi32>, %arg7: vector<64xi32>, %arg8: vector<128xi32>):
+    %0 = "llvm.mlir.constant"() <{value = 2 : i64}> : () -> i64
+    "nvvm.tcgen05.st"(%arg0, %arg1, %0) <{shape = #nvvm.tcgen05_ldst_shape<shape_16x32bx2>}> {num = 1 : i32} : (!llvm.ptr<6>, vector<1xi32>, i64) -> ()
+    "nvvm.tcgen05.st"(%arg0, %arg2, %0) <{shape = #nvvm.tcgen05_ldst_shape<shape_16x32bx2>}> {num = 2 : i32} : (!llvm.ptr<6>, vector<2xi32>, i64) -> ()
+    "nvvm.tcgen05.st"(%arg0, %arg3, %0) <{shape = #nvvm.tcgen05_ldst_shape<shape_16x32bx2>}> {num = 4 : i32} : (!llvm.ptr<6>, vector<4xi32>, i64) -> ()
+    "nvvm.tcgen05.st"(%arg0, %arg4, %0) <{shape = #nvvm.tcgen05_ldst_shape<shape_16x32bx2>}> {num = 8 : i32} : (!llvm.ptr<6>, vector<8xi32>, i64) -> ()
+    "nvvm.tcgen05.st"(%arg0, %arg5, %0) <{shape = #nvvm.tcgen05_ldst_shape<shape_16x32bx2>}> {num = 16 : i32} : (!llvm.ptr<6>, vector<16xi32>, i64) -> ()
+    "nvvm.tcgen05.st"(%arg0, %arg6, %0) <{shape = #nvvm.tcgen05_ldst_shape<shape_16x32bx2>}> {num = 32 : i32} : (!llvm.ptr<6>, vector<32xi32>, i64) -> ()
+    "nvvm.tcgen05.st"(%arg0, %arg7, %0) <{shape = #nvvm.tcgen05_ldst_shape<shape_16x32bx2>}> {num = 64 : i32} : (!llvm.ptr<6>, vector<64xi32>, i64) -> ()
+    "nvvm.tcgen05.st"(%arg0, %arg8, %0) <{shape = #nvvm.tcgen05_ldst_shape<shape_16x32bx2>}> {num = 128 : i32} : (!llvm.ptr<6>, vector<128xi32>, i64) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

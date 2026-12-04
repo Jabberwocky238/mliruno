@@ -130,5 +130,41 @@ llvm.func @test_alloc_free_vector_2d_f32() -> () {
 
 "#,
         }
+        accept target_allocmem_cover_0 {
+            input: r#"func.func @omp_target_allocmem(%device: i32, %x: index, %y: index, %z: i32) {
+  %0 = omp.target_allocmem %device : i32, i64
+  %1 = omp.target_allocmem %device : i32, vector<16x16xf32> {uniq_name="uniq", bindc_name="bindc"}
+  %2 = omp.target_allocmem %device : i32, !llvm.ptr(%x, %y, %z : index, index, i32)
+  %3 = omp.target_allocmem %device : i32, !llvm.ptr, %x, %y
+  %4 = omp.target_allocmem %device : i32, !llvm.ptr(%x, %y, %z : index, index, i32), %x, %y
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @omp_target_allocmem(%arg0: i32, %arg1: index, %arg2: index, %arg3: i32) {
+    %0 = omp.target_allocmem %arg0 : i32, i64
+    %1 = omp.target_allocmem %arg0 : i32, vector<16x16xf32> {bindc_name = "bindc", uniq_name = "uniq"}
+    %2 = omp.target_allocmem %arg0 : i32, !llvm.ptr(%arg1, %arg2, %arg3 : index, index, i32)
+    %3 = omp.target_allocmem %arg0 : i32, !llvm.ptr, %arg1, %arg2
+    %4 = omp.target_allocmem %arg0 : i32, !llvm.ptr(%arg1, %arg2, %arg3 : index, index, i32), %arg1, %arg2
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32, index, index, i32) -> (), sym_name = "omp_target_allocmem"}> ({
+  ^bb0(%arg0: i32, %arg1: index, %arg2: index, %arg3: i32):
+    %0 = "omp.target_allocmem"(%arg0) <{in_type = i64, operandSegmentSizes = array<i32: 1, 0, 0>}> : (i32) -> i64
+    %1 = "omp.target_allocmem"(%arg0) <{bindc_name = "bindc", in_type = vector<16x16xf32>, operandSegmentSizes = array<i32: 1, 0, 0>, uniq_name = "uniq"}> : (i32) -> i64
+    %2 = "omp.target_allocmem"(%arg0, %arg1, %arg2, %arg3) <{in_type = !llvm.ptr, operandSegmentSizes = array<i32: 1, 3, 0>}> : (i32, index, index, i32) -> i64
+    %3 = "omp.target_allocmem"(%arg0, %arg1, %arg2) <{in_type = !llvm.ptr, operandSegmentSizes = array<i32: 1, 0, 2>}> : (i32, index, index) -> i64
+    %4 = "omp.target_allocmem"(%arg0, %arg1, %arg2, %arg3, %arg1, %arg2) <{in_type = !llvm.ptr, operandSegmentSizes = array<i32: 1, 3, 2>}> : (i32, index, index, i32, index, index) -> i64
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

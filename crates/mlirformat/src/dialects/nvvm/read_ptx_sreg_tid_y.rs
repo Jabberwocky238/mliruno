@@ -108,5 +108,61 @@ mod tests {
 
 "#,
         }
+        accept read_ptx_sreg_tid_y_cover_0 {
+            input: r#"func.func @nvvm_special_regs() -> i32 {
+  %0 = nvvm.read.ptx.sreg.tid.x : i32
+  %1 = nvvm.read.ptx.sreg.tid.y : i32
+  %2 = nvvm.read.ptx.sreg.tid.z : i32
+  %3 = nvvm.read.ptx.sreg.ntid.x : i32
+  %4 = nvvm.read.ptx.sreg.ntid.y : i32
+  %5 = nvvm.read.ptx.sreg.ntid.z : i32
+  %6 = nvvm.read.ptx.sreg.ctaid.x : i32
+  %7 = nvvm.read.ptx.sreg.ctaid.y : i32
+  %8 = nvvm.read.ptx.sreg.ctaid.z : i32
+  %9 = nvvm.read.ptx.sreg.nctaid.x : i32
+  %10 = nvvm.read.ptx.sreg.nctaid.y : i32
+  %11 = nvvm.read.ptx.sreg.nctaid.z : i32
+  llvm.return %0 : i32
+}
+"#,
+            custom: r#"module {
+  func.func @nvvm_special_regs() -> i32 {
+    %0 = nvvm.read.ptx.sreg.tid.x : i32
+    %1 = nvvm.read.ptx.sreg.tid.y : i32
+    %2 = nvvm.read.ptx.sreg.tid.z : i32
+    %3 = nvvm.read.ptx.sreg.ntid.x : i32
+    %4 = nvvm.read.ptx.sreg.ntid.y : i32
+    %5 = nvvm.read.ptx.sreg.ntid.z : i32
+    %6 = nvvm.read.ptx.sreg.ctaid.x : i32
+    %7 = nvvm.read.ptx.sreg.ctaid.y : i32
+    %8 = nvvm.read.ptx.sreg.ctaid.z : i32
+    %9 = nvvm.read.ptx.sreg.nctaid.x : i32
+    %10 = nvvm.read.ptx.sreg.nctaid.y : i32
+    %11 = nvvm.read.ptx.sreg.nctaid.z : i32
+    llvm.return %0 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> i32, sym_name = "nvvm_special_regs"}> ({
+    %0 = "nvvm.read.ptx.sreg.tid.x"() : () -> i32
+    %1 = "nvvm.read.ptx.sreg.tid.y"() : () -> i32
+    %2 = "nvvm.read.ptx.sreg.tid.z"() : () -> i32
+    %3 = "nvvm.read.ptx.sreg.ntid.x"() : () -> i32
+    %4 = "nvvm.read.ptx.sreg.ntid.y"() : () -> i32
+    %5 = "nvvm.read.ptx.sreg.ntid.z"() : () -> i32
+    %6 = "nvvm.read.ptx.sreg.ctaid.x"() : () -> i32
+    %7 = "nvvm.read.ptx.sreg.ctaid.y"() : () -> i32
+    %8 = "nvvm.read.ptx.sreg.ctaid.z"() : () -> i32
+    %9 = "nvvm.read.ptx.sreg.nctaid.x"() : () -> i32
+    %10 = "nvvm.read.ptx.sreg.nctaid.y"() : () -> i32
+    %11 = "nvvm.read.ptx.sreg.nctaid.z"() : () -> i32
+    "llvm.return"(%0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

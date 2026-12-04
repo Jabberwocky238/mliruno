@@ -129,5 +129,38 @@ mod tests {
 
 "#,
         }
+        accept intr_memset_inline_cover_0 {
+            input: r#"llvm.func @memset_test(%arg0: i32, %arg2: !llvm.ptr, %arg3: i8) {
+  %i1 = llvm.mlir.constant(false) : i1
+  "llvm.intr.memset"(%arg2, %arg3, %arg0) <{arg_attrs = [{llvm.align = 8 : i64}, {}, {}], isVolatile = false}> : (!llvm.ptr, i8, i32) -> ()
+  "llvm.intr.memset.inline"(%arg2, %arg3) <{arg_attrs = [{llvm.align = 8 : i64}, {}], isVolatile = true, len = 10 : i32}> : (!llvm.ptr, i8) -> ()
+  "llvm.intr.memset.inline"(%arg2, %arg3) <{isVolatile = true, len = 10 : i64}> : (!llvm.ptr, i8) -> ()
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @memset_test(%arg0: i32, %arg1: !llvm.ptr, %arg2: i8) {
+    %0 = llvm.mlir.constant(false) : i1
+    "llvm.intr.memset"(%arg1, %arg2, %arg0) <{arg_attrs = [{llvm.align = 8 : i64}, {}, {}], isVolatile = false}> : (!llvm.ptr, i8, i32) -> ()
+    "llvm.intr.memset.inline"(%arg1, %arg2) <{arg_attrs = [{llvm.align = 8 : i64}, {}], isVolatile = true, len = 10 : i32}> : (!llvm.ptr, i8) -> ()
+    "llvm.intr.memset.inline"(%arg1, %arg2) <{isVolatile = true, len = 10 : i64}> : (!llvm.ptr, i8) -> ()
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (i32, ptr, i8)>, linkage = #llvm.linkage<external>, sym_name = "memset_test", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: i32, %arg1: !llvm.ptr, %arg2: i8):
+    %0 = "llvm.mlir.constant"() <{value = false}> : () -> i1
+    "llvm.intr.memset"(%arg1, %arg2, %arg0) <{arg_attrs = [{llvm.align = 8 : i64}, {}, {}], isVolatile = false}> : (!llvm.ptr, i8, i32) -> ()
+    "llvm.intr.memset.inline"(%arg1, %arg2) <{arg_attrs = [{llvm.align = 8 : i64}, {}], isVolatile = true, len = 10 : i32}> : (!llvm.ptr, i8) -> ()
+    "llvm.intr.memset.inline"(%arg1, %arg2) <{isVolatile = true, len = 10 : i64}> : (!llvm.ptr, i8) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

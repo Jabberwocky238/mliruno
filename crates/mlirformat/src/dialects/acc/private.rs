@@ -324,5 +324,126 @@ func.func @test(%a: memref<10xf32>) {
 
 "#,
         }
+        accept private_cover_0 {
+            input: r#"acc.private.recipe @privatization_memref_i64 : memref<i64> init {
+^bb0(%arg0: memref<i64>):
+  %0 = memref.alloca() : memref<i64>
+  acc.yield %0 : memref<i64>
+} destroy {
+^bb0(%arg0: memref<i64>, %arg1: memref<i64>):
+  memref.dealloc %arg1 : memref<i64>
+  acc.terminator
+}
+
+
+func.func @private_i64(%arg0 : memref<i64>) {
+  %c16 = arith.constant 16 : index
+  %c1 = arith.constant 1 : index
+  %priv = acc.private varPtr(%arg0 : memref<i64>) recipe(@privatization_memref_i64) -> memref<i64> {implicit = true, name = ""}
+  acc.loop private(%priv : memref<i64>) control(%siv : index) = (%c1 : index) to (%c16 : index) step (%c1 : index) {
+    %iv_i64 = arith.index_cast %siv : index to i64
+    memref.store %iv_i64, %priv[] : memref<i64>
+    acc.yield
+  } attributes {independent = [#acc.device_type<none>]}
+  return
+}
+
+
+func.func @par_private_i64(%arg0 : memref<i64>) {
+  %c16 = arith.constant 16 : index
+  %c1 = arith.constant 1 : index
+  %priv = acc.private varPtr(%arg0 : memref<i64>) recipe(@privatization_memref_i64) -> memref<i64> {implicit = true, name = ""}
+  acc.parallel private(%priv : memref<i64>) {
+    acc.loop control(%siv : index) = (%c1 : index) to (%c16 : index) step (%c1 : index) {
+      %iv_i64 = arith.index_cast %siv : index to i64
+      memref.store %iv_i64, %priv[] : memref<i64>
+      acc.yield
+    } attributes {independent = [#acc.device_type<none>]}
+    acc.yield
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  acc.private.recipe @privatization_memref_i64 : memref<i64> init {
+  ^bb0(%arg0: memref<i64>):
+    %alloca = memref.alloca() : memref<i64>
+    acc.yield %alloca : memref<i64>
+  } destroy {
+  ^bb0(%arg0: memref<i64>, %arg1: memref<i64>):
+    memref.dealloc %arg1 : memref<i64>
+    acc.terminator
+  }
+  func.func @private_i64(%arg0: memref<i64>) {
+    %c16 = arith.constant 16 : index
+    %c1 = arith.constant 1 : index
+    %0 = acc.private varPtr(%arg0 : memref<i64>) recipe(@privatization_memref_i64) -> memref<i64> {implicit = true, name = ""}
+    acc.loop private(%0 : memref<i64>) control(%arg1 : index) = (%c1 : index) to (%c16 : index)  step (%c1 : index) {
+      %1 = arith.index_cast %arg1 : index to i64
+      memref.store %1, %0[] : memref<i64>
+      acc.yield
+    } attributes {independent = [#acc.device_type<none>]}
+    return
+  }
+  func.func @par_private_i64(%arg0: memref<i64>) {
+    %c16 = arith.constant 16 : index
+    %c1 = arith.constant 1 : index
+    %0 = acc.private varPtr(%arg0 : memref<i64>) recipe(@privatization_memref_i64) -> memref<i64> {implicit = true, name = ""}
+    acc.parallel private(%0 : memref<i64>) {
+      acc.loop control(%arg1 : index) = (%c1 : index) to (%c16 : index)  step (%c1 : index) {
+        %1 = arith.index_cast %arg1 : index to i64
+        memref.store %1, %0[] : memref<i64>
+        acc.yield
+      } attributes {independent = [#acc.device_type<none>]}
+      acc.yield
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "acc.private.recipe"() <{sym_name = "privatization_memref_i64", type = memref<i64>}> ({
+  ^bb0(%arg6: memref<i64>):
+    %8 = "memref.alloca"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<i64>
+    "acc.yield"(%8) : (memref<i64>) -> ()
+  }, {
+  ^bb0(%arg4: memref<i64>, %arg5: memref<i64>):
+    "memref.dealloc"(%arg5) : (memref<i64>) -> ()
+    "acc.terminator"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (memref<i64>) -> (), sym_name = "private_i64"}> ({
+  ^bb0(%arg2: memref<i64>):
+    %4 = "arith.constant"() <{value = 16 : index}> : () -> index
+    %5 = "arith.constant"() <{value = 1 : index}> : () -> index
+    %6 = "acc.private"(%arg2) <{dataClause = #acc<data_clause acc_private>, implicit = true, modifiers = #acc<data_clause_modifier none>, name = "", operandSegmentSizes = array<i32: 1, 0, 0, 0>, recipe = @privatization_memref_i64, structured = true, varType = i64}> : (memref<i64>) -> memref<i64>
+    "acc.loop"(%5, %4, %5, %6) <{independent = [#acc.device_type<none>], operandSegmentSizes = array<i32: 1, 1, 1, 0, 0, 0, 0, 0, 1, 0, 0>}> ({
+    ^bb0(%arg3: index):
+      %7 = "arith.index_cast"(%arg3) : (index) -> i64
+      "memref.store"(%7, %6) : (i64, memref<i64>) -> ()
+      "acc.yield"() : () -> ()
+    }) : (index, index, index, memref<i64>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (memref<i64>) -> (), sym_name = "par_private_i64"}> ({
+  ^bb0(%arg0: memref<i64>):
+    %0 = "arith.constant"() <{value = 16 : index}> : () -> index
+    %1 = "arith.constant"() <{value = 1 : index}> : () -> index
+    %2 = "acc.private"(%arg0) <{dataClause = #acc<data_clause acc_private>, implicit = true, modifiers = #acc<data_clause_modifier none>, name = "", operandSegmentSizes = array<i32: 1, 0, 0, 0>, recipe = @privatization_memref_i64, structured = true, varType = i64}> : (memref<i64>) -> memref<i64>
+    "acc.parallel"(%2) <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0>}> ({
+      "acc.loop"(%1, %0, %1) <{independent = [#acc.device_type<none>], operandSegmentSizes = array<i32: 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+      ^bb0(%arg1: index):
+        %3 = "arith.index_cast"(%arg1) : (index) -> i64
+        "memref.store"(%3, %2) : (i64, memref<i64>) -> ()
+        "acc.yield"() : () -> ()
+      }) : (index, index, index) -> ()
+      "acc.yield"() : () -> ()
+    }) : (memref<i64>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

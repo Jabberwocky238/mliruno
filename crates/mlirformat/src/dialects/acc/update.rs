@@ -137,5 +137,81 @@ mod tests {
 
 "#,
         }
+        accept update_cover_0 {
+            input: r#"func.func @testupdateop(%a: memref<f32>, %b: memref<f32>, %c: memref<f32>) -> () {
+  %i64Value = arith.constant 1 : i64
+  %i32Value = arith.constant 1 : i32
+  %idxValue = arith.constant 1 : index
+  %ifCond = arith.constant true
+  %0 = acc.update_device varPtr(%a : memref<f32>) -> memref<f32>
+  %1 = acc.update_device varPtr(%b : memref<f32>) -> memref<f32>
+  %2 = acc.update_device varPtr(%c : memref<f32>) -> memref<f32>
+  
+  acc.update async(%i64Value: i64) dataOperands(%0: memref<f32>)
+  acc.update async(%i32Value: i32) dataOperands(%0: memref<f32>)
+  acc.update async(%i32Value: i32) dataOperands(%0: memref<f32>)
+  acc.update async(%idxValue: index) dataOperands(%0: memref<f32>)
+  acc.update wait({devnum: %i64Value: i64, %i32Value : i32, %idxValue : index}) dataOperands(%0: memref<f32>)
+  acc.update if(%ifCond) dataOperands(%0: memref<f32>)
+  acc.update dataOperands(%0: memref<f32>)
+  acc.update dataOperands(%0, %1, %2 : memref<f32>, memref<f32>, memref<f32>)
+  acc.update async dataOperands(%0, %1, %2 : memref<f32>, memref<f32>, memref<f32>)
+  acc.update wait dataOperands(%0, %1, %2 : memref<f32>, memref<f32>, memref<f32>)
+  acc.update dataOperands(%0, %1, %2 : memref<f32>, memref<f32>, memref<f32>) attributes {ifPresent}
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @testupdateop(%arg0: memref<f32>, %arg1: memref<f32>, %arg2: memref<f32>) {
+    %c1_i64 = arith.constant 1 : i64
+    %c1_i32 = arith.constant 1 : i32
+    %c1 = arith.constant 1 : index
+    %true = arith.constant true
+    %0 = acc.update_device varPtr(%arg0 : memref<f32>) -> memref<f32>
+    %1 = acc.update_device varPtr(%arg1 : memref<f32>) -> memref<f32>
+    %2 = acc.update_device varPtr(%arg2 : memref<f32>) -> memref<f32>
+    acc.update async(%c1_i64 : i64) dataOperands(%0 : memref<f32>)
+    acc.update async(%c1_i32 : i32) dataOperands(%0 : memref<f32>)
+    acc.update async(%c1_i32 : i32) dataOperands(%0 : memref<f32>)
+    acc.update async(%c1 : index) dataOperands(%0 : memref<f32>)
+    acc.update wait({devnum: %c1_i64 : i64, %c1_i32 : i32, %c1 : index}) dataOperands(%0 : memref<f32>)
+    acc.update if(%true) dataOperands(%0 : memref<f32>)
+    acc.update dataOperands(%0 : memref<f32>)
+    acc.update dataOperands(%0, %1, %2 : memref<f32>, memref<f32>, memref<f32>)
+    acc.update async dataOperands(%0, %1, %2 : memref<f32>, memref<f32>, memref<f32>)
+    acc.update wait dataOperands(%0, %1, %2 : memref<f32>, memref<f32>, memref<f32>)
+    acc.update dataOperands(%0, %1, %2 : memref<f32>, memref<f32>, memref<f32>) attributes {ifPresent}
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<f32>, memref<f32>, memref<f32>) -> (), sym_name = "testupdateop"}> ({
+  ^bb0(%arg0: memref<f32>, %arg1: memref<f32>, %arg2: memref<f32>):
+    %0 = "arith.constant"() <{value = 1 : i64}> : () -> i64
+    %1 = "arith.constant"() <{value = 1 : i32}> : () -> i32
+    %2 = "arith.constant"() <{value = 1 : index}> : () -> index
+    %3 = "arith.constant"() <{value = true}> : () -> i1
+    %4 = "acc.update_device"(%arg0) <{dataClause = #acc<data_clause acc_update_device>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = f32}> : (memref<f32>) -> memref<f32>
+    %5 = "acc.update_device"(%arg1) <{dataClause = #acc<data_clause acc_update_device>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = f32}> : (memref<f32>) -> memref<f32>
+    %6 = "acc.update_device"(%arg2) <{dataClause = #acc<data_clause acc_update_device>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = f32}> : (memref<f32>) -> memref<f32>
+    "acc.update"(%0, %4) <{asyncOperandsDeviceType = [#acc.device_type<none>], operandSegmentSizes = array<i32: 0, 1, 0, 1>}> : (i64, memref<f32>) -> ()
+    "acc.update"(%1, %4) <{asyncOperandsDeviceType = [#acc.device_type<none>], operandSegmentSizes = array<i32: 0, 1, 0, 1>}> : (i32, memref<f32>) -> ()
+    "acc.update"(%1, %4) <{asyncOperandsDeviceType = [#acc.device_type<none>], operandSegmentSizes = array<i32: 0, 1, 0, 1>}> : (i32, memref<f32>) -> ()
+    "acc.update"(%2, %4) <{asyncOperandsDeviceType = [#acc.device_type<none>], operandSegmentSizes = array<i32: 0, 1, 0, 1>}> : (index, memref<f32>) -> ()
+    "acc.update"(%0, %1, %2, %4) <{hasWaitDevnum = [true], operandSegmentSizes = array<i32: 0, 0, 3, 1>, waitOnly = [], waitOperandsDeviceType = [#acc.device_type<none>], waitOperandsSegments = array<i32: 3>}> : (i64, i32, index, memref<f32>) -> ()
+    "acc.update"(%3, %4) <{operandSegmentSizes = array<i32: 1, 0, 0, 1>}> : (i1, memref<f32>) -> ()
+    "acc.update"(%4) <{operandSegmentSizes = array<i32: 0, 0, 0, 1>}> : (memref<f32>) -> ()
+    "acc.update"(%4, %5, %6) <{operandSegmentSizes = array<i32: 0, 0, 0, 3>}> : (memref<f32>, memref<f32>, memref<f32>) -> ()
+    "acc.update"(%4, %5, %6) <{asyncOnly = [#acc.device_type<none>], operandSegmentSizes = array<i32: 0, 0, 0, 3>}> : (memref<f32>, memref<f32>, memref<f32>) -> ()
+    "acc.update"(%4, %5, %6) <{operandSegmentSizes = array<i32: 0, 0, 0, 3>, waitOnly = [#acc.device_type<none>]}> : (memref<f32>, memref<f32>, memref<f32>) -> ()
+    "acc.update"(%4, %5, %6) <{ifPresent, operandSegmentSizes = array<i32: 0, 0, 0, 3>}> : (memref<f32>, memref<f32>, memref<f32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

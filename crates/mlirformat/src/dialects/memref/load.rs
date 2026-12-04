@@ -138,5 +138,53 @@ mod tests {
 
 "#,
         }
+        accept load_cover_0 {
+            input: r#"func.func @load(%memref: memref<1xf32>, %index: index) {
+    memref.load %memref[%index] :  memref<1xf32>
+    return
+}
+"#,
+            custom: r#"module {
+  func.func @load(%arg0: memref<1xf32>, %arg1: index) {
+    %0 = memref.load %arg0[%arg1] : memref<1xf32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<1xf32>, index) -> (), sym_name = "load"}> ({
+  ^bb0(%arg0: memref<1xf32>, %arg1: index):
+    %0 = "memref.load"(%arg0, %arg1) : (memref<1xf32>, index) -> f32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept load_cover_1 {
+            input: r#"func.func @load_with_alignment(%arg0 : memref<32xf32>, %arg1 : index) {
+  %1 = memref.load %arg0[%arg1] {alignment = 32} : memref<32xf32>
+  func.return
+}
+"#,
+            custom: r#"module {
+  func.func @load_with_alignment(%arg0: memref<32xf32>, %arg1: index) {
+    %0 = memref.load %arg0[%arg1] {alignment = 32 : i64} : memref<32xf32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<32xf32>, index) -> (), sym_name = "load_with_alignment"}> ({
+  ^bb0(%arg0: memref<32xf32>, %arg1: index):
+    %0 = "memref.load"(%arg0, %arg1) <{alignment = 32 : i64}> : (memref<32xf32>, index) -> f32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

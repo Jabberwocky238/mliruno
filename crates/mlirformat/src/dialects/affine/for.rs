@@ -265,5 +265,40 @@ func.func @no_upper_bound() {
 "#,
             error: r#"'affine.for' op expected upper bound map to have at least one result"#,
         }
+        accept for_cover_0 {
+            input: r#"func.func @for_empty_body_folder_iv_yield() -> index {
+  %c18 = arith.constant 18 : index
+  %10 = affine.for %arg3 = 0 to 114 iter_args(%arg4 = %c18) -> (index) {
+    affine.yield %arg3 : index
+  }
+  return %10 : index
+}
+"#,
+            custom: r#"module {
+  func.func @for_empty_body_folder_iv_yield() -> index {
+    %c18 = arith.constant 18 : index
+    %0 = affine.for %arg0 = 0 to 114 iter_args(%arg1 = %c18) -> (index) {
+      affine.yield %arg0 : index
+    }
+    return %0 : index
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<() -> (0)>
+#map1 = affine_map<() -> (114)>
+"builtin.module"() ({
+  "func.func"() <{function_type = () -> index, sym_name = "for_empty_body_folder_iv_yield"}> ({
+    %0 = "arith.constant"() <{value = 18 : index}> : () -> index
+    %1 = "affine.for"(%0) <{lowerBoundMap = #map, operandSegmentSizes = array<i32: 0, 0, 1>, step = 1 : index, upperBoundMap = #map1}> ({
+    ^bb0(%arg0: index, %arg1: index):
+      "affine.yield"(%arg0) : (index) -> ()
+    }) : (index) -> index
+    "func.return"(%1) : (index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

@@ -257,5 +257,172 @@ acc.compute_region launch(%arg0 = %c32) {
 "#,
             error: r#"'acc.compute_region' op expected 1 block arguments (launch + input), got 2"#,
         }
+        accept compute_region_cover_0 {
+            input: r#"func.func @compute_region_with_results() -> i32 {
+  %w0 = acc.par_width {par_dim = #acc.par_dim<thread_x>}
+  %0 = acc.compute_region launch(%arg0 = %w0) -> i32 {
+    %c0_i32 = arith.constant 0 : i32
+    acc.yield %c0_i32 : i32
+  } {origin = "acc.parallel"}
+  return %0 : i32
+}
+"#,
+            custom: r#"module {
+  func.func @compute_region_with_results() -> i32 {
+    %0 = acc.par_width {par_dim = #acc.par_dim<thread_x>}
+    %1 = acc.compute_region launch(%arg0 = %0) -> i32 {
+      %c0_i32 = arith.constant 0 : i32
+      acc.yield %c0_i32 : i32
+    } {origin = "acc.parallel"}
+    return %1 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> i32, sym_name = "compute_region_with_results"}> ({
+    %0 = "acc.par_width"() <{par_dim = #acc.par_dim<thread_x>}> : () -> index
+    %1 = "acc.compute_region"(%0) <{operandSegmentSizes = array<i32: 1, 0, 0>, origin = "acc.parallel"}> ({
+    ^bb0(%arg0: index):
+      %2 = "arith.constant"() <{value = 0 : i32}> : () -> i32
+      "acc.yield"(%2) : (i32) -> ()
+    }) : (index) -> i32
+    "func.return"(%1) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept compute_region_cover_1 {
+            input: r#"func.func @merge_duplicate_ins() -> i32 {
+  %c0 = arith.constant 0 : i32
+  %m = memref.alloca() : memref<i32>
+  memref.store %c0, %m[] : memref<i32>
+  acc.compute_region ins(%a = %m, %b = %m) : (memref<i32>, memref<i32>) {
+    %c1 = arith.constant 1 : i32
+    %v = memref.load %a[] : memref<i32>
+    %x = arith.addi %v, %c1 : i32
+    memref.store %x, %a[] : memref<i32>
+    acc.yield
+  } {origin = "acc.serial"}
+  %r = memref.load %m[] : memref<i32>
+  return %r : i32
+}
+"#,
+            custom: r#"module {
+  func.func @merge_duplicate_ins() -> i32 {
+    %c0_i32 = arith.constant 0 : i32
+    %alloca = memref.alloca() : memref<i32>
+    memref.store %c0_i32, %alloca[] : memref<i32>
+    acc.compute_region ins(%arg0 = %alloca, %arg1 = %alloca) : (memref<i32>, memref<i32>) {
+      %c1_i32 = arith.constant 1 : i32
+      %1 = memref.load %arg0[] : memref<i32>
+      %2 = arith.addi %1, %c1_i32 : i32
+      memref.store %2, %arg0[] : memref<i32>
+      acc.yield
+    } {origin = "acc.serial"}
+    %0 = memref.load %alloca[] : memref<i32>
+    return %0 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> i32, sym_name = "merge_duplicate_ins"}> ({
+    %0 = "arith.constant"() <{value = 0 : i32}> : () -> i32
+    %1 = "memref.alloca"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<i32>
+    "memref.store"(%0, %1) : (i32, memref<i32>) -> ()
+    "acc.compute_region"(%1, %1) <{operandSegmentSizes = array<i32: 0, 2, 0>, origin = "acc.serial"}> ({
+    ^bb0(%arg0: memref<i32>, %arg1: memref<i32>):
+      %3 = "arith.constant"() <{value = 1 : i32}> : () -> i32
+      %4 = "memref.load"(%arg0) : (memref<i32>) -> i32
+      %5 = "arith.addi"(%4, %3) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      "memref.store"(%5, %arg0) : (i32, memref<i32>) -> ()
+      "acc.yield"() : () -> ()
+    }) : (memref<i32>, memref<i32>) -> ()
+    %2 = "memref.load"(%1) : (memref<i32>) -> i32
+    "func.return"(%2) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept compute_region_cover_2 {
+            input: r#"func.func @compute_region_all_fields(%data: memref<1024xf32>,
+                                     %stream: !gpu.async.token) {
+  %c128 = arith.constant 128 : index
+  %c8 = arith.constant 8 : index
+  %copyin = acc.copyin varPtr(%data : memref<1024xf32>) -> memref<1024xf32>
+  acc.kernel_environment dataOperands(%copyin : memref<1024xf32>) {
+    %w0 = acc.par_width %c8 {par_dim = #acc.par_dim<block_x>}
+    %w1 = acc.par_width %c128 {par_dim = #acc.par_dim<thread_x>}
+    acc.compute_region stream(%stream : !gpu.async.token)
+        launch(%arg0 = %w0, %arg1 = %w1)
+        ins(%arg2 = %copyin) : (memref<1024xf32>) {
+      %c0 = arith.constant 0 : index
+      %c1 = arith.constant 1 : index
+      %c1024 = arith.constant 1024 : index
+      scf.parallel (%iv) = (%c0) to (%c1024) step (%c1) {
+        scf.reduce
+      } {acc.par_dims = #acc<par_dims[block_x, thread_x]>}
+      acc.yield
+    } {kernel_func_name = @compute_kernel, kernel_module_name = @device_module, origin = "acc.parallel"}
+  }
+  acc.delete accPtr(%copyin : memref<1024xf32>)
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @compute_region_all_fields(%arg0: memref<1024xf32>, %arg1: !gpu.async.token) {
+    %c128 = arith.constant 128 : index
+    %c8 = arith.constant 8 : index
+    %0 = acc.copyin varPtr(%arg0 : memref<1024xf32>) -> memref<1024xf32>
+    acc.kernel_environment dataOperands(%0 : memref<1024xf32>) {
+      %1 = acc.par_width %c8 {par_dim = #acc.par_dim<block_x>}
+      %2 = acc.par_width %c128 {par_dim = #acc.par_dim<thread_x>}
+      acc.compute_region stream(%arg1 : !gpu.async.token) launch(%arg2 = %1, %arg3 = %2) ins(%arg4 = %0) : (memref<1024xf32>) {
+        %c0 = arith.constant 0 : index
+        %c1 = arith.constant 1 : index
+        %c1024 = arith.constant 1024 : index
+        scf.parallel (%arg5) = (%c0) to (%c1024) step (%c1) {
+          scf.reduce 
+        } {acc.par_dims = #acc<par_dims[block_x, thread_x]>}
+        acc.yield
+      } {kernel_func_name = @compute_kernel, kernel_module_name = @device_module, origin = "acc.parallel"}
+    }
+    acc.delete accPtr(%0 : memref<1024xf32>)
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<1024xf32>, !gpu.async.token) -> (), sym_name = "compute_region_all_fields"}> ({
+  ^bb0(%arg0: memref<1024xf32>, %arg1: !gpu.async.token):
+    %0 = "arith.constant"() <{value = 128 : index}> : () -> index
+    %1 = "arith.constant"() <{value = 8 : index}> : () -> index
+    %2 = "acc.copyin"(%arg0) <{dataClause = #acc<data_clause acc_copyin>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = f32}> : (memref<1024xf32>) -> memref<1024xf32>
+    "acc.kernel_environment"(%2) <{operandSegmentSizes = array<i32: 1, 0, 0, 0>}> ({
+      %3 = "acc.par_width"(%1) <{par_dim = #acc.par_dim<block_x>}> : (index) -> index
+      %4 = "acc.par_width"(%0) <{par_dim = #acc.par_dim<thread_x>}> : (index) -> index
+      "acc.compute_region"(%3, %4, %2, %arg1) <{kernel_func_name = @compute_kernel, kernel_module_name = @device_module, operandSegmentSizes = array<i32: 2, 1, 1>, origin = "acc.parallel"}> ({
+      ^bb0(%arg2: index, %arg3: index, %arg4: memref<1024xf32>):
+        %5 = "arith.constant"() <{value = 0 : index}> : () -> index
+        %6 = "arith.constant"() <{value = 1 : index}> : () -> index
+        %7 = "arith.constant"() <{value = 1024 : index}> : () -> index
+        "scf.parallel"(%5, %7, %6) <{operandSegmentSizes = array<i32: 1, 1, 1, 0>}> ({
+        ^bb0(%arg5: index):
+          "scf.reduce"() : () -> ()
+        }) {acc.par_dims = #acc<par_dims[block_x, thread_x]>} : (index, index, index) -> ()
+        "acc.yield"() : () -> ()
+      }) : (index, index, memref<1024xf32>, !gpu.async.token) -> ()
+    }) : (memref<1024xf32>) -> ()
+    "acc.delete"(%2) <{dataClause = #acc<data_clause acc_delete>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0>, structured = true}> : (memref<1024xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

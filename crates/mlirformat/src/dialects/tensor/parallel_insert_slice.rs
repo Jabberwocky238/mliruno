@@ -241,5 +241,102 @@ func.func @shared_outs(%arg0: tensor<1xf32>, %ub: index) -> tensor<1xf32> {
 
 "#,
         }
+        accept parallel_insert_slice_cover_0 {
+            input: r#"func.func @rank_reducing_parallel_insert_of_collapse_shape(
+    %t: tensor<?x1x1x5xf32>, %d: tensor<?x?x?x?xf32>, %sz: index, %thr: index)
+  -> tensor<?x?x?x?xf32> {
+  %0 = tensor.collapse_shape %t [[0, 1], [2], [3]]
+      : tensor<?x1x1x5xf32> into tensor<?x1x5xf32>
+  %1 = scf.forall (%iv) in (%thr) shared_outs(%o = %d) -> (tensor<?x?x?x?xf32>) {
+    scf.forall.in_parallel {
+      tensor.parallel_insert_slice %0 into %o[0, 0, 0, 0][%sz, 1, 1, 5][1, 1, 1, 1]
+          : tensor<?x1x5xf32> into tensor<?x?x?x?xf32>
+    }
+  }
+  return %1 : tensor<?x?x?x?xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @rank_reducing_parallel_insert_of_collapse_shape(%arg0: tensor<?x1x1x5xf32>, %arg1: tensor<?x?x?x?xf32>, %arg2: index, %arg3: index) -> tensor<?x?x?x?xf32> {
+    %collapsed = tensor.collapse_shape %arg0 [[0, 1], [2], [3]] : tensor<?x1x1x5xf32> into tensor<?x1x5xf32>
+    %0 = scf.forall (%arg4) in (%arg3) shared_outs(%arg5 = %arg1) -> (tensor<?x?x?x?xf32>) {
+      scf.forall.in_parallel {
+        tensor.parallel_insert_slice %collapsed into %arg5[0, 0, 0, 0] [%arg2, 1, 1, 5] [1, 1, 1, 1] : tensor<?x1x5xf32> into tensor<?x?x?x?xf32>
+      }
+    }
+    return %0 : tensor<?x?x?x?xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<?x1x1x5xf32>, tensor<?x?x?x?xf32>, index, index) -> tensor<?x?x?x?xf32>, sym_name = "rank_reducing_parallel_insert_of_collapse_shape"}> ({
+  ^bb0(%arg0: tensor<?x1x1x5xf32>, %arg1: tensor<?x?x?x?xf32>, %arg2: index, %arg3: index):
+    %0 = "tensor.collapse_shape"(%arg0) <{reassociation = [[0, 1], [2], [3]]}> : (tensor<?x1x1x5xf32>) -> tensor<?x1x5xf32>
+    %1 = "scf.forall"(%arg3, %arg1) <{operandSegmentSizes = array<i32: 0, 1, 0, 1>, staticLowerBound = array<i64: 0>, staticStep = array<i64: 1>, staticUpperBound = array<i64: -9223372036854775808>}> ({
+    ^bb0(%arg4: index, %arg5: tensor<?x?x?x?xf32>):
+      "scf.forall.in_parallel"() ({
+        "tensor.parallel_insert_slice"(%0, %arg5, %arg2) <{operandSegmentSizes = array<i32: 1, 1, 0, 1, 0>, static_offsets = array<i64: 0, 0, 0, 0>, static_sizes = array<i64: -9223372036854775808, 1, 1, 5>, static_strides = array<i64: 1, 1, 1, 1>}> : (tensor<?x1x5xf32>, tensor<?x?x?x?xf32>, index) -> ()
+      }) : () -> ()
+    }) : (index, tensor<?x?x?x?xf32>) -> tensor<?x?x?x?xf32>
+    "func.return"(%1) : (tensor<?x?x?x?xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept parallel_insert_slice_cover_1 {
+            input: r#"func.func @canonicalize_parallel_insert_slice_indices(
+    %arg0 : tensor<1x5xf32>, %arg1: tensor<?x?xf32>,
+    %num_threads : index) -> tensor<?x?xf32>
+{
+  %cst = arith.constant 4.200000e+01 : f32
+  %c0 = arith.constant 0 : index
+  %c1 = arith.constant 1 : index
+
+  %2 = scf.forall (%tidx) in (%num_threads) shared_outs(%o = %arg1) -> (tensor<?x?xf32>) {
+    %3 = tensor.cast %arg0 : tensor<1x5xf32> to tensor<?x5xf32>
+    scf.forall.in_parallel {
+      tensor.parallel_insert_slice %3 into %o[%tidx, %c0] [%c1, 5] [%c1, %c1] : tensor<?x5xf32> into tensor<?x?xf32>
+    }
+  }
+  return %2 : tensor<?x?xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @canonicalize_parallel_insert_slice_indices(%arg0: tensor<1x5xf32>, %arg1: tensor<?x?xf32>, %arg2: index) -> tensor<?x?xf32> {
+    %cst = arith.constant 4.200000e+01 : f32
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %0 = scf.forall (%arg3) in (%arg2) shared_outs(%arg4 = %arg1) -> (tensor<?x?xf32>) {
+      %cast = tensor.cast %arg0 : tensor<1x5xf32> to tensor<?x5xf32>
+      scf.forall.in_parallel {
+        tensor.parallel_insert_slice %cast into %arg4[%arg3, %c0] [%c1, 5] [%c1, %c1] : tensor<?x5xf32> into tensor<?x?xf32>
+      }
+    }
+    return %0 : tensor<?x?xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<1x5xf32>, tensor<?x?xf32>, index) -> tensor<?x?xf32>, sym_name = "canonicalize_parallel_insert_slice_indices"}> ({
+  ^bb0(%arg0: tensor<1x5xf32>, %arg1: tensor<?x?xf32>, %arg2: index):
+    %0 = "arith.constant"() <{value = 4.200000e+01 : f32}> : () -> f32
+    %1 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %2 = "arith.constant"() <{value = 1 : index}> : () -> index
+    %3 = "scf.forall"(%arg2, %arg1) <{operandSegmentSizes = array<i32: 0, 1, 0, 1>, staticLowerBound = array<i64: 0>, staticStep = array<i64: 1>, staticUpperBound = array<i64: -9223372036854775808>}> ({
+    ^bb0(%arg3: index, %arg4: tensor<?x?xf32>):
+      %4 = "tensor.cast"(%arg0) : (tensor<1x5xf32>) -> tensor<?x5xf32>
+      "scf.forall.in_parallel"() ({
+        "tensor.parallel_insert_slice"(%4, %arg4, %arg3, %1, %2, %2, %2) <{operandSegmentSizes = array<i32: 1, 1, 2, 1, 2>, static_offsets = array<i64: -9223372036854775808, -9223372036854775808>, static_sizes = array<i64: -9223372036854775808, 5>, static_strides = array<i64: -9223372036854775808, -9223372036854775808>}> : (tensor<?x5xf32>, tensor<?x?xf32>, index, index, index, index, index) -> ()
+      }) : () -> ()
+    }) : (index, tensor<?x?xf32>) -> tensor<?x?xf32>
+    "func.return"(%3) : (tensor<?x?xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

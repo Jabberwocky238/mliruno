@@ -104,5 +104,42 @@ mod cases {
 
 "#,
         }
+        accept depthwise_conv_2d_nchw_chw_cover_0 {
+            input: r#"func.func @depthwise_conv_2d_nchw_chw(%input: tensor<?x?x?x?xf16>, %filter: tensor<?x?x?xf16>, %output: tensor<?x?x?x?xf32>) -> tensor<?x?x?x?xf32> {
+  %0 = linalg.depthwise_conv_2d_nchw_chw
+         {dilations = dense<[2,3]> : vector<2xi64>, strides = dense<[4,5]> : vector<2xi64>}
+         ins (%input, %filter: tensor<?x?x?x?xf16>, tensor<?x?x?xf16>)
+         outs (%output: tensor<?x?x?x?xf32>) -> tensor<?x?x?x?xf32>
+  return %0 : tensor<?x?x?x?xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @depthwise_conv_2d_nchw_chw(%arg0: tensor<?x?x?x?xf16>, %arg1: tensor<?x?x?xf16>, %arg2: tensor<?x?x?x?xf32>) -> tensor<?x?x?x?xf32> {
+    %0 = linalg.depthwise_conv_2d_nchw_chw {dilations = dense<[2, 3]> : vector<2xi64>, strides = dense<[4, 5]> : vector<2xi64>} ins(%arg0, %arg1 : tensor<?x?x?x?xf16>, tensor<?x?x?xf16>) outs(%arg2 : tensor<?x?x?x?xf32>) -> tensor<?x?x?x?xf32>
+    return %0 : tensor<?x?x?x?xf32>
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2, d3, d4, d5) -> (d0, d3, d1 * 4 + d4 * 2, d2 * 5 + d5 * 3)>
+#map1 = affine_map<(d0, d1, d2, d3, d4, d5) -> (d3, d4, d5)>
+#map2 = affine_map<(d0, d1, d2, d3, d4, d5) -> (d0, d3, d1, d2)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<?x?x?x?xf16>, tensor<?x?x?xf16>, tensor<?x?x?x?xf32>) -> tensor<?x?x?x?xf32>, sym_name = "depthwise_conv_2d_nchw_chw"}> ({
+  ^bb0(%arg0: tensor<?x?x?x?xf16>, %arg1: tensor<?x?x?xf16>, %arg2: tensor<?x?x?x?xf32>):
+    %0 = "linalg.depthwise_conv_2d_nchw_chw"(%arg0, %arg1, %arg2) <{dilations = dense<[2, 3]> : vector<2xi64>, operandSegmentSizes = array<i32: 2, 1>, strides = dense<[4, 5]> : vector<2xi64>}> ({
+    ^bb0(%arg3: f16, %arg4: f16, %arg5: f32):
+      %1 = "arith.extf"(%arg3) : (f16) -> f32
+      %2 = "arith.extf"(%arg4) : (f16) -> f32
+      %3 = "arith.mulf"(%1, %2) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %4 = "arith.addf"(%arg5, %3) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%4) : (f32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2]} : (tensor<?x?x?x?xf16>, tensor<?x?x?xf16>, tensor<?x?x?x?xf32>) -> tensor<?x?x?x?xf32>
+    "func.return"(%0) : (tensor<?x?x?x?xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

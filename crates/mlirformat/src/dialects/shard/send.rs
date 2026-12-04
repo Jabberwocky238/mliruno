@@ -58,5 +58,37 @@ func.func @send_empty_grid_axes(
 
 "#,
         }
+        accept send_cover_0 {
+            input: r#"shard.grid @grid0(shape = 2x2x4)
+func.func @send_dynamic_destination(
+    %arg0 : tensor<2xi8>,
+    %arg1 : index
+    ) -> tensor<2xi8> {
+  %0 = shard.send %arg0 on @grid0 grid_axes = [0, 2]
+    destination = [1, %arg1]
+    : (tensor<2xi8>, index) -> tensor<2xi8>
+  return %0 : tensor<2xi8>
+}
+"#,
+            custom: r#"module {
+  shard.grid @grid0(shape = 2x2x4)
+  func.func @send_dynamic_destination(%arg0: tensor<2xi8>, %arg1: index) -> tensor<2xi8> {
+    %send = shard.send %arg0 on @grid0 grid_axes = [0, 2] destination = [1, %arg1] : (tensor<2xi8>, index) -> tensor<2xi8>
+    return %send : tensor<2xi8>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "shard.grid"() <{shape = array<i64: 2, 2, 4>, sym_name = "grid0"}> : () -> ()
+  "func.func"() <{function_type = (tensor<2xi8>, index) -> tensor<2xi8>, sym_name = "send_dynamic_destination"}> ({
+  ^bb0(%arg0: tensor<2xi8>, %arg1: index):
+    %0 = "shard.send"(%arg0, %arg1) <{destination = array<i64: 1, -9223372036854775808>, grid = @grid0, grid_axes = array<i16: 0, 2>}> : (tensor<2xi8>, index) -> tensor<2xi8>
+    "func.return"(%0) : (tensor<2xi8>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

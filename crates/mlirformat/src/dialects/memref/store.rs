@@ -141,5 +141,54 @@ mod tests {
 
 "#,
         }
+        accept store_cover_0 {
+            input: r#"func.func @memref_store(%buff : memref<4x8xf32>, %v : f32, %i: index, %j: index) {
+  
+  memref.store %v, %buff[%i, %j] : memref<4x8xf32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @memref_store(%arg0: memref<4x8xf32>, %arg1: f32, %arg2: index, %arg3: index) {
+    memref.store %arg1, %arg0[%arg2, %arg3] : memref<4x8xf32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<4x8xf32>, f32, index, index) -> (), sym_name = "memref_store"}> ({
+  ^bb0(%arg0: memref<4x8xf32>, %arg1: f32, %arg2: index, %arg3: index):
+    "memref.store"(%arg1, %arg0, %arg2, %arg3) : (f32, memref<4x8xf32>, index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept store_cover_1 {
+            input: r#"func.func @store_with_alignment(%arg0 : memref<32xf32>, %arg1 : f32, %arg2 : index) {
+  memref.store %arg1, %arg0[%arg2] {alignment = 32} : memref<32xf32>
+  func.return
+}
+"#,
+            custom: r#"module {
+  func.func @store_with_alignment(%arg0: memref<32xf32>, %arg1: f32, %arg2: index) {
+    memref.store %arg1, %arg0[%arg2] {alignment = 32 : i64} : memref<32xf32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<32xf32>, f32, index) -> (), sym_name = "store_with_alignment"}> ({
+  ^bb0(%arg0: memref<32xf32>, %arg1: f32, %arg2: index):
+    "memref.store"(%arg1, %arg0, %arg2) <{alignment = 32 : i64}> : (f32, memref<32xf32>, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

@@ -165,5 +165,53 @@ mod tests {
 
 "#,
         }
+        accept extract_slice_cover_0 {
+            input: r#"func.func @extract_slice(%tensor: tensor<1xf32>, %offset: index) {
+    tensor.extract_slice %tensor[%offset] [1] [1] : tensor<1xf32> to tensor<1xf32>
+    return
+}
+"#,
+            custom: r#"module {
+  func.func @extract_slice(%arg0: tensor<1xf32>, %arg1: index) {
+    %extracted_slice = tensor.extract_slice %arg0[%arg1] [1] [1] : tensor<1xf32> to tensor<1xf32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<1xf32>, index) -> (), sym_name = "extract_slice"}> ({
+  ^bb0(%arg0: tensor<1xf32>, %arg1: index):
+    %0 = "tensor.extract_slice"(%arg0, %arg1) <{operandSegmentSizes = array<i32: 1, 1, 0, 0>, static_offsets = array<i64: -9223372036854775808>, static_sizes = array<i64: 1>, static_strides = array<i64: 1>}> : (tensor<1xf32>, index) -> tensor<1xf32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept extract_slice_cover_1 {
+            input: r#"func.func @extract_slice_dynamic(%tensor: tensor<?x4xf32>, %offset: index, %size: index, %stride: index) {
+    tensor.extract_slice %tensor[%offset, 0] [%size, 4] [%stride, 1] : tensor<?x4xf32> to tensor<?x4xf32>
+    return
+}
+"#,
+            custom: r#"module {
+  func.func @extract_slice_dynamic(%arg0: tensor<?x4xf32>, %arg1: index, %arg2: index, %arg3: index) {
+    %extracted_slice = tensor.extract_slice %arg0[%arg1, 0] [%arg2, 4] [%arg3, 1] : tensor<?x4xf32> to tensor<?x4xf32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<?x4xf32>, index, index, index) -> (), sym_name = "extract_slice_dynamic"}> ({
+  ^bb0(%arg0: tensor<?x4xf32>, %arg1: index, %arg2: index, %arg3: index):
+    %0 = "tensor.extract_slice"(%arg0, %arg1, %arg2, %arg3) <{operandSegmentSizes = array<i32: 1, 1, 1, 1>, static_offsets = array<i64: -9223372036854775808, 0>, static_sizes = array<i64: -9223372036854775808, 4>, static_strides = array<i64: -9223372036854775808, 1>}> : (tensor<?x4xf32>, index, index, index) -> tensor<?x4xf32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

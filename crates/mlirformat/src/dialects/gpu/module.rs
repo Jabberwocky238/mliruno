@@ -117,5 +117,25 @@ mod tests {
 
 "#,
         }
+        accept module_cover_0 {
+            input: r#"gpu.module @module_with_offload_handler <#gpu.select_object<0>> [#nvvm.target] {
+}
+
+// Test kernel attributes
+"#,
+            custom: r#"module {
+  gpu.module @module_with_offload_handler<#gpu.select_object<0 : i64>> [#nvvm.target] {
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{offloadingHandler = #gpu.select_object<0 : i64>, sym_name = "module_with_offload_handler", targets = [#nvvm.target]}> ({
+  ^bb0:
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

@@ -174,5 +174,128 @@ mod cases {
 
 "#,
         }
+        accept match_structured_init_cover_0 {
+            input: r#"module attributes { transform.with_named_sequence } {
+  transform.named_sequence @match_init(%arg0: !transform.any_op {transform.readonly})
+      -> (!transform.any_op, !transform.any_value, !transform.any_value, !transform.any_op) {
+    %outs:3 = transform.match.structured failures(suppress) %arg0
+      : (!transform.any_op) -> (!transform.any_value, !transform.any_value, !transform.any_op) {
+    ^bb0(%arg1: !transform.any_op):
+      %0 = transform.match.structured.init %arg1 [0] : (!transform.any_op) -> !transform.any_value
+      %1 = transform.match.structured.init %arg1 [all] : (!transform.any_op) -> !transform.any_value
+      %2 = transform.match.structured.init %arg1 [0] : (!transform.any_op) -> !transform.any_op
+      transform.match.structured.yield %0, %1, %2 : !transform.any_value, !transform.any_value, !transform.any_op
+    }
+    transform.yield %arg0, %outs#0, %outs#1, %outs#2 : !transform.any_op, !transform.any_value, !transform.any_value, !transform.any_op
+  }
+
+  transform.named_sequence @print_init(%arg0: !transform.any_op {transform.readonly},
+                                         %arg1: !transform.any_value {transform.readonly},
+                                         %arg2: !transform.any_value {transform.readonly},
+                                         %arg3: !transform.any_op {transform.readonly}) {
+    transform.debug.emit_remark_at %arg1, "output 0" : !transform.any_value
+    transform.debug.emit_remark_at %arg3, "output producer" : !transform.any_op
+    transform.debug.emit_remark_at %arg2, "all output" : !transform.any_value
+    transform.yield
+  }
+
+  transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.consumed}) {
+    transform.foreach_match in %arg0 @match_init -> @print_init : (!transform.any_op) -> !transform.any_op
+    transform.yield
+  }
+
+
+  func.func @payload(%f32: f32,
+            %tf32: tensor<?xf32>,
+            %tf32_2: tensor<?xf32>)
+            attributes { transform.target_tag = "start_here" }  {
+    %0 = linalg.fill ins(%f32: f32) outs(%tf32: tensor<?xf32>) -> tensor<?xf32>
+
+    linalg.generic {
+      indexing_maps = [affine_map<(d0) -> (d0)>, affine_map<(d0) -> (d0)>, affine_map<(d0) -> (d0)>],
+      iterator_types = ["parallel"]
+    } ins(%tf32: tensor<?xf32>) outs(%0, %tf32_2: tensor<?xf32>, tensor<?xf32>) {
+    ^bb0(%arg0: f32, %arg1: f32, %arg2: f32):
+      linalg.yield %arg0, %arg0 : f32, f32
+    } -> (tensor<?xf32>, tensor<?xf32>)
+    return
+  }
+}
+"#,
+            custom: r#"#map = affine_map<(d0) -> (d0)>
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @match_init(%arg0: !transform.any_op {transform.readonly}) -> (!transform.any_op, !transform.any_value, !transform.any_value, !transform.any_op) {
+    %0:3 = transform.match.structured failures(suppress) %arg0 : (!transform.any_op) -> (!transform.any_value, !transform.any_value, !transform.any_op) {
+    ^bb0(%arg1: !transform.any_op):
+      %1 = transform.match.structured.init %arg1[0] : (!transform.any_op) -> !transform.any_value
+      %2 = transform.match.structured.init %arg1[all] : (!transform.any_op) -> !transform.any_value
+      %3 = transform.match.structured.init %arg1[0] : (!transform.any_op) -> !transform.any_op
+      transform.match.structured.yield %1, %2, %3 : !transform.any_value, !transform.any_value, !transform.any_op
+    }
+    transform.yield %arg0, %0#0, %0#1, %0#2 : !transform.any_op, !transform.any_value, !transform.any_value, !transform.any_op
+  }
+  transform.named_sequence @print_init(%arg0: !transform.any_op {transform.readonly}, %arg1: !transform.any_value {transform.readonly}, %arg2: !transform.any_value {transform.readonly}, %arg3: !transform.any_op {transform.readonly}) {
+    transform.debug.emit_remark_at %arg1, "output 0" : !transform.any_value
+    transform.debug.emit_remark_at %arg3, "output producer" : !transform.any_op
+    transform.debug.emit_remark_at %arg2, "all output" : !transform.any_value
+    transform.yield 
+  }
+  transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.consumed}) {
+    %updated_root = transform.foreach_match in %arg0 
+        @match_init -> @print_init : (!transform.any_op) -> !transform.any_op
+    transform.yield 
+  }
+  func.func @payload(%arg0: f32, %arg1: tensor<?xf32>, %arg2: tensor<?xf32>) attributes {transform.target_tag = "start_here"} {
+    %0 = linalg.fill ins(%arg0 : f32) outs(%arg1 : tensor<?xf32>) -> tensor<?xf32>
+    %1:2 = linalg.generic {indexing_maps = [#map, #map, #map], iterator_types = ["parallel"]} ins(%arg1 : tensor<?xf32>) outs(%0, %arg2 : tensor<?xf32>, tensor<?xf32>) {
+    ^bb0(%in: f32, %out: f32, %out_0: f32):
+      linalg.yield %in, %in : f32, f32
+    } -> (tensor<?xf32>, tensor<?xf32>)
+    return
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0) -> (d0)>
+"builtin.module"() ({
+  "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (!transform.any_op, !transform.any_value, !transform.any_value, !transform.any_op), sym_name = "match_init"}> ({
+  ^bb0(%arg13: !transform.any_op):
+    %3:3 = "transform.match.structured"(%arg13) <{failure_propagation_mode = 2 : i32}> ({
+    ^bb0(%arg14: !transform.any_op):
+      %4 = "transform.match.structured.init"(%arg14) <{raw_position_list = array<i64: 0>}> : (!transform.any_op) -> !transform.any_value
+      %5 = "transform.match.structured.init"(%arg14) <{is_all, raw_position_list = array<i64>}> : (!transform.any_op) -> !transform.any_value
+      %6 = "transform.match.structured.init"(%arg14) <{raw_position_list = array<i64: 0>}> : (!transform.any_op) -> !transform.any_op
+      "transform.match.structured.yield"(%4, %5, %6) : (!transform.any_value, !transform.any_value, !transform.any_op) -> ()
+    }) : (!transform.any_op) -> (!transform.any_value, !transform.any_value, !transform.any_op)
+    "transform.yield"(%arg13, %3#0, %3#1, %3#2) : (!transform.any_op, !transform.any_value, !transform.any_value, !transform.any_op) -> ()
+  }) : () -> ()
+  "transform.named_sequence"() <{arg_attrs = [{transform.readonly}, {transform.readonly}, {transform.readonly}, {transform.readonly}], function_type = (!transform.any_op, !transform.any_value, !transform.any_value, !transform.any_op) -> (), sym_name = "print_init"}> ({
+  ^bb0(%arg9: !transform.any_op, %arg10: !transform.any_value, %arg11: !transform.any_value, %arg12: !transform.any_op):
+    "transform.debug.emit_remark_at"(%arg10) <{message = "output 0"}> : (!transform.any_value) -> ()
+    "transform.debug.emit_remark_at"(%arg12) <{message = "output producer"}> : (!transform.any_op) -> ()
+    "transform.debug.emit_remark_at"(%arg11) <{message = "all output"}> : (!transform.any_value) -> ()
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+  "transform.named_sequence"() <{arg_attrs = [{transform.consumed}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+  ^bb0(%arg8: !transform.any_op):
+    %2 = "transform.foreach_match"(%arg8) <{actions = [@print_init], matchers = [@match_init]}> : (!transform.any_op) -> !transform.any_op
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (f32, tensor<?xf32>, tensor<?xf32>) -> (), sym_name = "payload"}> ({
+  ^bb0(%arg0: f32, %arg1: tensor<?xf32>, %arg2: tensor<?xf32>):
+    %0 = "linalg.fill"(%arg0, %arg1) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg6: f32, %arg7: f32):
+      "linalg.yield"(%arg6) : (f32) -> ()
+    }) : (f32, tensor<?xf32>) -> tensor<?xf32>
+    %1:2 = "linalg.generic"(%arg1, %0, %arg2) <{indexing_maps = [#map, #map, #map], iterator_types = [#linalg.iterator_type<parallel>], operandSegmentSizes = array<i32: 1, 2>}> ({
+    ^bb0(%arg3: f32, %arg4: f32, %arg5: f32):
+      "linalg.yield"(%arg3, %arg3) : (f32, f32) -> ()
+    }) : (tensor<?xf32>, tensor<?xf32>, tensor<?xf32>) -> (tensor<?xf32>, tensor<?xf32>)
+    "func.return"() : () -> ()
+  }) {transform.target_tag = "start_here"} : () -> ()
+}) {transform.with_named_sequence} : () -> ()
+
+"#,
+        }
     }
 }

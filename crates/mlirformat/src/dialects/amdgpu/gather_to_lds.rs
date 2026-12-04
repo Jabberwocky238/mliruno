@@ -154,5 +154,66 @@ func.func @test_nop(%mem : memref<8192xf16, #amdgpu.address_space<fat_raw_buffer
 
 "#,
         }
+        accept gather_to_lds_cover_0 {
+            input: r#"func.func @global_load_to_rocdl_0d(%global : memref<f32>) {
+  %alloc = memref.alloc() : memref<f32, #gpu.address_space<workgroup>>
+
+
+
+  amdgpu.gather_to_lds %global[], %alloc[]
+    : f32, memref<f32>, memref<f32, #gpu.address_space<workgroup>>
+  func.return
+}
+"#,
+            custom: r#"module {
+  func.func @global_load_to_rocdl_0d(%arg0: memref<f32>) {
+    %alloc = memref.alloc() : memref<f32, #gpu.address_space<workgroup>>
+    amdgpu.gather_to_lds %arg0[], %alloc[] : f32, memref<f32>, memref<f32, #gpu.address_space<workgroup>>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<f32>) -> (), sym_name = "global_load_to_rocdl_0d"}> ({
+  ^bb0(%arg0: memref<f32>):
+    %0 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<f32, #gpu.address_space<workgroup>>
+    "amdgpu.gather_to_lds"(%arg0, %0) <{operandSegmentSizes = array<i32: 1, 0, 1, 0>, transferType = f32}> : (memref<f32>, memref<f32, #gpu.address_space<workgroup>>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept gather_to_lds_cover_1 {
+            input: r#"func.func @gather_to_lds_0d(%mem1 : memref<f16>, %smem1 : memref<f16, #gpu.address_space<workgroup>>) {
+  amdgpu.gather_to_lds async %mem1[], %smem1[] : vector<2xf16>, memref<f16>, memref<f16, #gpu.address_space<workgroup>>
+  rocdl.asyncmark
+  rocdl.wait.asyncmark 0
+  func.return
+}
+"#,
+            custom: r#"module {
+  func.func @gather_to_lds_0d(%arg0: memref<f16>, %arg1: memref<f16, #gpu.address_space<workgroup>>) {
+    amdgpu.gather_to_lds async %arg0[], %arg1[] : vector<2xf16>, memref<f16>, memref<f16, #gpu.address_space<workgroup>>
+    rocdl.asyncmark
+    rocdl.wait.asyncmark 0
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<f16>, memref<f16, #gpu.address_space<workgroup>>) -> (), sym_name = "gather_to_lds_0d"}> ({
+  ^bb0(%arg0: memref<f16>, %arg1: memref<f16, #gpu.address_space<workgroup>>):
+    "amdgpu.gather_to_lds"(%arg0, %arg1) <{async, operandSegmentSizes = array<i32: 1, 0, 1, 0>, transferType = vector<2xf16>}> : (memref<f16>, memref<f16, #gpu.address_space<workgroup>>) -> ()
+    "rocdl.asyncmark"() : () -> ()
+    "rocdl.wait.asyncmark"() <{count = 0 : i16}> : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

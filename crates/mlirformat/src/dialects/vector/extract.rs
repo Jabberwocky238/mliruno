@@ -112,5 +112,29 @@ mod tests {
 
 "#,
         }
+        accept extract_cover_0 {
+            input: r#"func.func @extract_dynamic(%arg0 : vector<4xf32>, %id : index) -> f32 {
+  %0 = vector.extract %arg0[%id] : f32 from vector<4xf32>
+  return %0: f32
+}
+"#,
+            custom: r#"module {
+  func.func @extract_dynamic(%arg0: vector<4xf32>, %arg1: index) -> f32 {
+    %0 = vector.extract %arg0[%arg1] : f32 from vector<4xf32>
+    return %0 : f32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<4xf32>, index) -> f32, sym_name = "extract_dynamic"}> ({
+  ^bb0(%arg0: vector<4xf32>, %arg1: index):
+    %0 = "vector.extract"(%arg0, %arg1) <{static_position = array<i64: -9223372036854775808>}> : (vector<4xf32>, index) -> f32
+    "func.return"(%0) : (f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

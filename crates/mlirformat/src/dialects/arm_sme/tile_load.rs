@@ -166,5 +166,32 @@ mod tests {
 "#,
             error: r#"'arm_sme.tile_load' op operand #0 must be 2D memref of any non-token type values, but got 'memref<?xf64>'"#,
         }
+        accept tile_load_cover_0 {
+            input: r#"func.func @arm_sme_tile_load_hor_pad_f64(%src : memref<?x?xf64>, %pad : f64, %mask : vector<[2]x[2]xi1>) {
+  %c0 = arith.constant 0 : index
+  %tile = arm_sme.tile_load %src[%c0, %c0], %pad, %mask : memref<?x?xf64>, vector<[2]x[2]xf64>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @arm_sme_tile_load_hor_pad_f64(%arg0: memref<?x?xf64>, %arg1: f64, %arg2: vector<[2]x[2]xi1>) {
+    %c0 = arith.constant 0 : index
+    %0 = arm_sme.tile_load %arg0[%c0, %c0], %arg1, %arg2 : memref<?x?xf64>, vector<[2]x[2]xf64>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<?x?xf64>, f64, vector<[2]x[2]xi1>) -> (), sym_name = "arm_sme_tile_load_hor_pad_f64"}> ({
+  ^bb0(%arg0: memref<?x?xf64>, %arg1: f64, %arg2: vector<[2]x[2]xi1>):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "arm_sme.tile_load"(%arg0, %0, %0, %arg1, %arg2) <{layout = #arm_sme.layout<horizontal>, operandSegmentSizes = array<i32: 1, 2, 1, 1>}> : (memref<?x?xf64>, index, index, f64, vector<[2]x[2]xi1>) -> vector<[2]x[2]xf64>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

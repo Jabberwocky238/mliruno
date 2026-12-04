@@ -118,5 +118,30 @@ mod tests {
 
 "#,
         }
+        accept softmax_cover_0 {
+            input: r#"func.func @softmax_memref(%arg0: memref<16x64x256xf32>, %arg1: memref<16x64x256xf32>) {
+  linalg.softmax
+    dimension(1) ins(%arg0 : memref<16x64x256xf32>) outs(%arg1 : memref<16x64x256xf32>)
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @softmax_memref(%arg0: memref<16x64x256xf32>, %arg1: memref<16x64x256xf32>) {
+    linalg.softmax dimension(1) ins(%arg0 : memref<16x64x256xf32>) outs(%arg1 : memref<16x64x256xf32>)
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<16x64x256xf32>, memref<16x64x256xf32>) -> (), sym_name = "softmax_memref"}> ({
+  ^bb0(%arg0: memref<16x64x256xf32>, %arg1: memref<16x64x256xf32>):
+    "linalg.softmax"(%arg0, %arg1) <{dimension = 1 : i64}> : (memref<16x64x256xf32>, memref<16x64x256xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

@@ -71,5 +71,29 @@ mod cases {
 
 "#,
         }
+        accept raw_buffer_atomic_cmpswap_cover_0 {
+            input: r#"func.func @raw_buffer_atomic_cmpswap_f32(%src : f32, %cmp : f32, %dst : memref<128x64x32x16xf32>, %offset : i32, %idx0 : i32, %idx1 : i32, %idx2 : i32, %idx3 : i32) {
+  amdgpu.raw_buffer_atomic_cmpswap {boundsCheck = true, indexOffset = 1 : i32} %src, %cmp -> %dst[%idx0, %idx1, %idx2, %idx3] sgprOffset %offset : f32 -> memref<128x64x32x16xf32>, i32, i32, i32, i32
+  func.return
+}
+"#,
+            custom: r#"module {
+  func.func @raw_buffer_atomic_cmpswap_f32(%arg0: f32, %arg1: f32, %arg2: memref<128x64x32x16xf32>, %arg3: i32, %arg4: i32, %arg5: i32, %arg6: i32, %arg7: i32) {
+    %0 = amdgpu.raw_buffer_atomic_cmpswap {indexOffset = 1 : i32} %arg0, %arg1 -> %arg2[%arg4, %arg5, %arg6, %arg7] sgprOffset %arg3 : f32 -> memref<128x64x32x16xf32>, i32, i32, i32, i32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32, f32, memref<128x64x32x16xf32>, i32, i32, i32, i32, i32) -> (), sym_name = "raw_buffer_atomic_cmpswap_f32"}> ({
+  ^bb0(%arg0: f32, %arg1: f32, %arg2: memref<128x64x32x16xf32>, %arg3: i32, %arg4: i32, %arg5: i32, %arg6: i32, %arg7: i32):
+    %0 = "amdgpu.raw_buffer_atomic_cmpswap"(%arg0, %arg1, %arg2, %arg4, %arg5, %arg6, %arg7, %arg3) <{boundsCheck = true, indexOffset = 1 : i32, operandSegmentSizes = array<i32: 1, 1, 1, 4, 1>}> : (f32, f32, memref<128x64x32x16xf32>, i32, i32, i32, i32, i32) -> f32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

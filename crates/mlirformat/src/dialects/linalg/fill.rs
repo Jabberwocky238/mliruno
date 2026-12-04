@@ -136,5 +136,32 @@ mod tests {
 
 "#,
         }
+        accept fill_cover_0 {
+            input: r#"func.func @generalize_fill_0d(%value: f32, %O: tensor<f32>) -> tensor<f32> {
+  %0 = linalg.fill ins(%value: f32) outs(%O : tensor<f32>) -> tensor<f32>
+  return %0: tensor<f32>
+}
+"#,
+            custom: r#"module {
+  func.func @generalize_fill_0d(%arg0: f32, %arg1: tensor<f32>) -> tensor<f32> {
+    %0 = linalg.fill ins(%arg0 : f32) outs(%arg1 : tensor<f32>) -> tensor<f32>
+    return %0 : tensor<f32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32, tensor<f32>) -> tensor<f32>, sym_name = "generalize_fill_0d"}> ({
+  ^bb0(%arg0: f32, %arg1: tensor<f32>):
+    %0 = "linalg.fill"(%arg0, %arg1) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg2: f32, %arg3: f32):
+      "linalg.yield"(%arg2) : (f32) -> ()
+    }) : (f32, tensor<f32>) -> tensor<f32>
+    "func.return"(%0) : (tensor<f32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

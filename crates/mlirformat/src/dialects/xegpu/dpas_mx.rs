@@ -192,5 +192,48 @@ mod tests {
 "#,
             error: r#"'xegpu.dpas_mx' op A operand must be at least a 2D vector."#,
         }
+        accept dpas_mx_cover_0 {
+            input: r#"// completeDpasMxLaneLayoutFromInstData: user supplies only inst_data on A/B/C-D;
+// lane info completed from shapes and scale layouts re-derived via
+// createScaleLayout. Matches the dpas_mx_f8e5m2 default-path result.
+gpu.module @test {
+func.func @complete_dpas_mx_inst_data(%arg0: vector<16x1024xf8E5M2>, %arg1: vector<1024x32xf8E5M2>,
+    %arg2: vector<16x32xf8E8M0FNU>, %arg3: vector<32x32xf8E8M0FNU>) {
+  %cst = arith.constant dense<0.000000e+00> : vector<16x32xbf16>
+  %0 = xegpu.dpas_mx %arg0, %arg1, %cst scale_a = %arg2 scale_b = %arg3 {
+      layout_a = #xegpu.layout<inst_data = [8, 32]>,
+      layout_a_scale = #xegpu.layout<inst_data = [8, 1]>,
+      layout_b = #xegpu.layout<inst_data = [32, 16]>,
+      layout_b_scale = #xegpu.layout<inst_data = [1, 16]>,
+      layout_cd = #xegpu.layout<inst_data = [8, 16]>}
+      : (vector<16x1024xf8E5M2>, vector<1024x32xf8E5M2>, vector<16x32xbf16>, vector<16x32xf8E8M0FNU>, vector<32x32xf8E8M0FNU>) -> vector<16x32xbf16>
+  return
+}
+}
+"#,
+            custom: r#"module {
+  gpu.module @test {
+    func.func @complete_dpas_mx_inst_data(%arg0: vector<16x1024xf8E5M2>, %arg1: vector<1024x32xf8E5M2>, %arg2: vector<16x32xf8E8M0FNU>, %arg3: vector<32x32xf8E8M0FNU>) {
+      %cst = arith.constant dense<0.000000e+00> : vector<16x32xbf16>
+      %0 = xegpu.dpas_mx %arg0, %arg1, %cst scale_a = %arg2 scale_b = %arg3 {layout_a = #xegpu.layout<inst_data = [8, 32]>, layout_a_scale = #xegpu.layout<inst_data = [8, 1]>, layout_b = #xegpu.layout<inst_data = [32, 16]>, layout_b_scale = #xegpu.layout<inst_data = [1, 16]>, layout_cd = #xegpu.layout<inst_data = [8, 16]>} : (vector<16x1024xf8E5M2>, vector<1024x32xf8E5M2>, vector<16x32xbf16>, vector<16x32xf8E8M0FNU>, vector<32x32xf8E8M0FNU>) -> vector<16x32xbf16>
+      return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "test"}> ({
+    "func.func"() <{function_type = (vector<16x1024xf8E5M2>, vector<1024x32xf8E5M2>, vector<16x32xf8E8M0FNU>, vector<32x32xf8E8M0FNU>) -> (), sym_name = "complete_dpas_mx_inst_data"}> ({
+    ^bb0(%arg0: vector<16x1024xf8E5M2>, %arg1: vector<1024x32xf8E5M2>, %arg2: vector<16x32xf8E8M0FNU>, %arg3: vector<32x32xf8E8M0FNU>):
+      %0 = "arith.constant"() <{value = dense<0.000000e+00> : vector<16x32xbf16>}> : () -> vector<16x32xbf16>
+      %1 = "xegpu.dpas_mx"(%arg0, %arg1, %0, %arg2, %arg3) <{layout_a = #xegpu.layout<inst_data = [8, 32]>, layout_a_scale = #xegpu.layout<inst_data = [8, 1]>, layout_b = #xegpu.layout<inst_data = [32, 16]>, layout_b_scale = #xegpu.layout<inst_data = [1, 16]>, layout_cd = #xegpu.layout<inst_data = [8, 16]>, operandSegmentSizes = array<i32: 1, 1, 1, 1, 1>}> : (vector<16x1024xf8E5M2>, vector<1024x32xf8E5M2>, vector<16x32xbf16>, vector<16x32xf8E8M0FNU>, vector<32x32xf8E8M0FNU>) -> vector<16x32xbf16>
+      "func.return"() : () -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

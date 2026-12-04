@@ -198,5 +198,39 @@ mod tests {
 
 "#,
         }
+        accept canonical_loop_cover_0 {
+            input: r#"func.func @omp_canonloop_pretty(%tc : i32) -> () {
+  omp.canonical_loop %iv : i32 in range(%tc) {
+    %newval = llvm.add %iv, %iv: i32
+    omp.terminator
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @omp_canonloop_pretty(%arg0: i32) {
+    omp.canonical_loop %iv : i32 in range(%arg0) {
+      %0 = llvm.add %iv, %iv : i32
+      omp.terminator
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32) -> (), sym_name = "omp_canonloop_pretty"}> ({
+  ^bb0(%arg0: i32):
+    "omp.canonical_loop"(%arg0) ({
+    ^bb0(%arg1: i32):
+      %0 = "llvm.add"(%arg1, %arg1) <{overflowFlags = 0 : i32}> : (i32, i32) -> i32
+      "omp.terminator"() : () -> ()
+    }) : (i32) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

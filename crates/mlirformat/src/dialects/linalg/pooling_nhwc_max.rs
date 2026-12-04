@@ -167,5 +167,39 @@ mod tests {
 
 "#,
         }
+        accept pooling_nhwc_max_cover_0 {
+            input: r#"func.func @pooling_nhwc_max_i1(%input: tensor<?x?x?x?xi1>, %filter: tensor<?x?xi1>, %output: tensor<?x?x?x?xi1>) -> tensor<?x?x?x?xi1> {
+  %0 = linalg.pooling_nhwc_max
+         {dilations = dense<1> : tensor<2xi64>, strides = dense<1> : tensor<2xi64>}
+         ins (%input, %filter: tensor<?x?x?x?xi1>, tensor<?x?xi1>)
+         outs (%output: tensor<?x?x?x?xi1>) -> tensor<?x?x?x?xi1>
+  return %0 : tensor<?x?x?x?xi1>
+}
+"#,
+            custom: r#"module {
+  func.func @pooling_nhwc_max_i1(%arg0: tensor<?x?x?x?xi1>, %arg1: tensor<?x?xi1>, %arg2: tensor<?x?x?x?xi1>) -> tensor<?x?x?x?xi1> {
+    %0 = linalg.pooling_nhwc_max {dilations = dense<1> : tensor<2xi64>, strides = dense<1> : tensor<2xi64>} ins(%arg0, %arg1 : tensor<?x?x?x?xi1>, tensor<?x?xi1>) outs(%arg2 : tensor<?x?x?x?xi1>) -> tensor<?x?x?x?xi1>
+    return %0 : tensor<?x?x?x?xi1>
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2, d3, d4, d5) -> (d0, d1 + d4, d2 + d5, d3)>
+#map1 = affine_map<(d0, d1, d2, d3, d4, d5) -> (d4, d5)>
+#map2 = affine_map<(d0, d1, d2, d3, d4, d5) -> (d0, d1, d2, d3)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<?x?x?x?xi1>, tensor<?x?xi1>, tensor<?x?x?x?xi1>) -> tensor<?x?x?x?xi1>, sym_name = "pooling_nhwc_max_i1"}> ({
+  ^bb0(%arg0: tensor<?x?x?x?xi1>, %arg1: tensor<?x?xi1>, %arg2: tensor<?x?x?x?xi1>):
+    %0 = "linalg.pooling_nhwc_max"(%arg0, %arg1, %arg2) <{dilations = dense<1> : tensor<2xi64>, operandSegmentSizes = array<i32: 2, 1>, strides = dense<1> : tensor<2xi64>}> ({
+    ^bb0(%arg3: i1, %arg4: i1, %arg5: i1):
+      %1 = "arith.maxsi"(%arg5, %arg3) : (i1, i1) -> i1
+      "linalg.yield"(%1) : (i1) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2]} : (tensor<?x?x?x?xi1>, tensor<?x?xi1>, tensor<?x?x?x?xi1>) -> tensor<?x?x?x?xi1>
+    "func.return"(%0) : (tensor<?x?x?x?xi1>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

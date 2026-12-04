@@ -113,5 +113,29 @@ mod tests {
 
 "#,
         }
+        accept reduction_cover_0 {
+            input: r#"func.func @reduction_mul(%v : vector<3xf32>, %s: f32) -> f32 {
+  %reduce = vector.reduction <mul>, %v, %s : vector<3xf32> into f32
+  return %reduce : f32
+}
+"#,
+            custom: r#"module {
+  func.func @reduction_mul(%arg0: vector<3xf32>, %arg1: f32) -> f32 {
+    %0 = vector.reduction <mul>, %arg0, %arg1 : vector<3xf32> into f32
+    return %0 : f32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<3xf32>, f32) -> f32, sym_name = "reduction_mul"}> ({
+  ^bb0(%arg0: vector<3xf32>, %arg1: f32):
+    %0 = "vector.reduction"(%arg0, %arg1) <{fastmath = #arith.fastmath<none>, kind = #vector.kind<mul>}> : (vector<3xf32>, f32) -> f32
+    "func.return"(%0) : (f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

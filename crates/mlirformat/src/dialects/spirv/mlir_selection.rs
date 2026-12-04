@@ -160,5 +160,86 @@ mod tests {
 "#,
             error: r#"'spirv.mlir.selection' op must have a selection header block"#,
         }
+        accept mlir_selection_cover_0 {
+            input: r#"func.func @selection_yield(%cond: i1) -> () {
+  %zero = spirv.Constant 0: i32
+  %var1 = spirv.Variable init(%zero) : !spirv.ptr<i32, Function>
+  %var2 = spirv.Variable init(%zero) : !spirv.ptr<i32, Function>
+
+  %yield:2 = spirv.mlir.selection -> i32, i32 {
+    spirv.BranchConditional %cond, ^then, ^else
+
+  ^then:
+    %one = spirv.Constant 1: i32
+    %three = spirv.Constant 3: i32
+    spirv.Branch ^merge(%one, %three : i32, i32)
+
+  ^else:
+    %two = spirv.Constant 2: i32
+    %four = spirv.Constant 4 : i32
+    spirv.Branch ^merge(%two, %four : i32, i32)
+
+  ^merge(%merged_1_2: i32, %merged_3_4: i32):
+    spirv.mlir.merge %merged_1_2, %merged_3_4 : i32, i32
+  }
+
+  spirv.Store "Function" %var1, %yield#0 : i32
+  spirv.Store "Function" %var2, %yield#1 : i32
+
+  spirv.Return
+}
+"#,
+            custom: r#"module {
+  func.func @selection_yield(%arg0: i1) {
+    %cst0_i32 = spirv.Constant 0 : i32
+    %0 = spirv.Variable init(%cst0_i32) : !spirv.ptr<i32, Function>
+    %1 = spirv.Variable init(%cst0_i32) : !spirv.ptr<i32, Function>
+    %2:2 = spirv.mlir.selection -> i32, i32 {
+      spirv.BranchConditional %arg0, ^bb1, ^bb2
+    ^bb1:  // pred: ^bb0
+      %cst1_i32 = spirv.Constant 1 : i32
+      %cst3_i32 = spirv.Constant 3 : i32
+      spirv.Branch ^bb3(%cst1_i32, %cst3_i32 : i32, i32)
+    ^bb2:  // pred: ^bb0
+      %cst2_i32 = spirv.Constant 2 : i32
+      %cst4_i32 = spirv.Constant 4 : i32
+      spirv.Branch ^bb3(%cst2_i32, %cst4_i32 : i32, i32)
+    ^bb3(%3: i32, %4: i32):  // 2 preds: ^bb1, ^bb2
+      spirv.mlir.merge %3, %4 : i32, i32
+    }
+    spirv.Store "Function" %0, %2#0 : i32
+    spirv.Store "Function" %1, %2#1 : i32
+    spirv.Return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i1) -> (), sym_name = "selection_yield"}> ({
+  ^bb0(%arg0: i1):
+    %0 = "spirv.Constant"() <{value = 0 : i32}> : () -> i32
+    %1 = "spirv.Variable"(%0) <{storage_class = #spirv.storage_class<Function>}> : (i32) -> !spirv.ptr<i32, Function>
+    %2 = "spirv.Variable"(%0) <{storage_class = #spirv.storage_class<Function>}> : (i32) -> !spirv.ptr<i32, Function>
+    %3:2 = "spirv.mlir.selection"() <{selection_control = #spirv.selection_control<None>}> ({
+      "spirv.BranchConditional"(%arg0)[^bb1, ^bb2] <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (i1) -> ()
+    ^bb1:  // pred: ^bb0
+      %4 = "spirv.Constant"() <{value = 1 : i32}> : () -> i32
+      %5 = "spirv.Constant"() <{value = 3 : i32}> : () -> i32
+      "spirv.Branch"(%4, %5)[^bb3] : (i32, i32) -> ()
+    ^bb2:  // pred: ^bb0
+      %6 = "spirv.Constant"() <{value = 2 : i32}> : () -> i32
+      %7 = "spirv.Constant"() <{value = 4 : i32}> : () -> i32
+      "spirv.Branch"(%6, %7)[^bb3] : (i32, i32) -> ()
+    ^bb3(%8: i32, %9: i32):  // 2 preds: ^bb1, ^bb2
+      "spirv.mlir.merge"(%8, %9) : (i32, i32) -> ()
+    }) : () -> (i32, i32)
+    "spirv.Store"(%1, %3#0) : (!spirv.ptr<i32, Function>, i32) -> ()
+    "spirv.Store"(%2, %3#1) : (!spirv.ptr<i32, Function>, i32) -> ()
+    "spirv.Return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

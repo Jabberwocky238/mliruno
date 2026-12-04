@@ -152,5 +152,29 @@ mod tests {
 "#,
             error: r#"'affine.linearize_index' op should be passed a basis element for each index except possibly the first"#,
         }
+        accept linearize_index_cover_0 {
+            input: r#"func.func @drop_unit_linearize_vector(%v0: vector<8xindex>, %v1: vector<8xindex>) -> vector<8xindex> {
+  %0 = affine.linearize_index disjoint [%v0, %v1] by (4, 1) : vector<8xindex>
+  return %0 : vector<8xindex>
+}
+"#,
+            custom: r#"module {
+  func.func @drop_unit_linearize_vector(%arg0: vector<8xindex>, %arg1: vector<8xindex>) -> vector<8xindex> {
+    %0 = affine.linearize_index disjoint [%arg0, %arg1] by (4, 1) : vector<8xindex>
+    return %0 : vector<8xindex>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<8xindex>, vector<8xindex>) -> vector<8xindex>, sym_name = "drop_unit_linearize_vector"}> ({
+  ^bb0(%arg0: vector<8xindex>, %arg1: vector<8xindex>):
+    %0 = "affine.linearize_index"(%arg0, %arg1) <{disjoint, operandSegmentSizes = array<i32: 2, 0>, static_basis = array<i64: 4, 1>}> : (vector<8xindex>, vector<8xindex>) -> vector<8xindex>
+    "func.return"(%0) : (vector<8xindex>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

@@ -296,5 +296,45 @@ func.func @affine_if_invalid_sym() {
 "#,
             error: r#"'affine.if' op region #0 should have no arguments"#,
         }
+        accept if_cover_0 {
+            input: r#"func.func @affine_if() -> f32 {
+  %zero = arith.constant 0.0 : f32
+  %0 = affine.if affine_set<() : ()> () -> f32 {
+    affine.yield %zero : f32
+  } else {
+    affine.yield %zero : f32
+  }
+  return %0 : f32
+}
+"#,
+            custom: r#"#set = affine_set<() : (0 == 0)>
+module {
+  func.func @affine_if() -> f32 {
+    %cst = arith.constant 0.000000e+00 : f32
+    %0 = affine.if #set() -> f32 {
+      affine.yield %cst : f32
+    } else {
+      affine.yield %cst : f32
+    }
+    return %0 : f32
+  }
+}
+
+"#,
+            generic: r#"#set = affine_set<() : (0 == 0)>
+"builtin.module"() ({
+  "func.func"() <{function_type = () -> f32, sym_name = "affine_if"}> ({
+    %0 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+    %1 = "affine.if"() <{condition = #set}> ({
+      "affine.yield"(%0) : (f32) -> ()
+    }, {
+      "affine.yield"(%0) : (f32) -> ()
+    }) : () -> f32
+    "func.return"(%1) : (f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

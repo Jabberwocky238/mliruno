@@ -93,5 +93,69 @@ func.func @async_tma_load_gpu_address_space(%tensorMap1d: !tensorMap1dgpuspace,
 
 "#,
         }
+        accept tma_async_load_cover_0 {
+            input: r#"!barrierType = !nvgpu.mbarrier.group<memorySpace = #gpu.address_space<workgroup>>
+!tokenType = !nvgpu.mbarrier.token
+!tensorMap1d = !nvgpu.tensormap.descriptor<tensor = memref<128xf32,3>,         swizzle=none,        l2promo = none,        oob = nan,  interleave = none>
+!tensorMap2d = !nvgpu.tensormap.descriptor<tensor = memref<32x8xf32,3>,       swizzle=swizzle_32b, l2promo = none,        oob = zero, interleave = none>
+!tensorMap3d = !nvgpu.tensormap.descriptor<tensor = memref<2x32x16xf32,3>,     swizzle=swizzle_64b, l2promo = l2promo_64b, oob = zero, interleave = none>
+!tensorMap4d = !nvgpu.tensormap.descriptor<tensor = memref<2x2x32x32xf32,3>,   swizzle=swizzle_128b,l2promo = l2promo_128b,oob = zero, interleave = none>
+!tensorMap5d = !nvgpu.tensormap.descriptor<tensor = memref<2x2x2x32x32xf32,3>, swizzle=none,        l2promo = none,        oob = zero, interleave = none>
+!mbarrier = !nvgpu.mbarrier.group<memorySpace = #gpu.address_space<workgroup>>
+!tensorMap1dgpuspace = !nvgpu.tensormap.descriptor<tensor = memref<128xf32, #gpu.address_space<workgroup>>,         swizzle=none,        l2promo = none,        oob = nan,  interleave = none>
+!lhsTensorMap = !nvgpu.tensormap.descriptor<tensor = memref<128x64xf16, 3>, swizzle = swizzle_128b, l2promo = none, oob = zero, interleave = none>
+!rhsTensorMap = !nvgpu.tensormap.descriptor<tensor = memref<64x64xf16, strided<[64, 1], offset: 8192>, 3>, swizzle = swizzle_128b, l2promo = none, oob = zero, interleave = none>
+!tensorMap = !nvgpu.tensormap.descriptor<tensor = memref<128x64xf16,3>, swizzle = swizzle_128b, l2promo=none, oob=zero, interleave=none>
+func.func @async_tma_load_multicast(
+  %tensorMap1d: !tensorMap1d, %tensorMap2d: !tensorMap2d,
+  %tensorMap3d: !tensorMap3d, %tensorMap4d: !tensorMap4d,
+  %tensorMap5d: !tensorMap5d, %buffer1d: memref<128xf32,3>,
+  %buffer2d: memref<32x8xf32,3>, %buffer3d: memref<2x32x16xf32,3>,
+  %buffer4d: memref<2x2x32x32xf32,3>, %buffer5d: memref<2x2x2x32x32xf32,3>,
+  %mbarrier: !mbarrier,
+  %multicastMask: i16) {
+  %c0 = arith.constant 0 : index
+  %crd0 = arith.constant 0 : index
+  %crd1 = arith.constant 0 : index
+  nvgpu.tma.async.load %tensorMap1d[%crd0], %mbarrier[%c0] to %buffer1d multicast_mask = %multicastMask : !tensorMap1d, !mbarrier -> memref<128xf32,3>
+  nvgpu.tma.async.load %tensorMap2d[%crd0, %crd1], %mbarrier[%c0] to %buffer2d multicast_mask = %multicastMask : !tensorMap2d, !mbarrier -> memref<32x8xf32,3>
+  nvgpu.tma.async.load %tensorMap3d[%crd0, %crd1, %crd0], %mbarrier[%c0] to %buffer3d multicast_mask = %multicastMask : !tensorMap3d, !mbarrier -> memref<2x32x16xf32,3>
+  nvgpu.tma.async.load %tensorMap4d[%crd0, %crd1, %crd1, %crd0], %mbarrier[%c0] to %buffer4d multicast_mask = %multicastMask : !tensorMap4d, !mbarrier -> memref<2x2x32x32xf32,3>
+  nvgpu.tma.async.load %tensorMap5d[%crd0, %crd1, %crd1, %crd0, %crd0], %mbarrier[%c0] to %buffer5d multicast_mask = %multicastMask : !tensorMap5d, !mbarrier -> memref<2x2x2x32x32xf32,3>
+  func.return
+}
+"#,
+            custom: r#"module {
+  func.func @async_tma_load_multicast(%arg0: !nvgpu.tensormap.descriptor<tensor = memref<128xf32, 3>, swizzle = none, l2promo = none, oob = nan, interleave = none>, %arg1: !nvgpu.tensormap.descriptor<tensor = memref<32x8xf32, 3>, swizzle = swizzle_32b, l2promo = none, oob = zero, interleave = none>, %arg2: !nvgpu.tensormap.descriptor<tensor = memref<2x32x16xf32, 3>, swizzle = swizzle_64b, l2promo = l2promo_64b, oob = zero, interleave = none>, %arg3: !nvgpu.tensormap.descriptor<tensor = memref<2x2x32x32xf32, 3>, swizzle = swizzle_128b, l2promo = l2promo_128b, oob = zero, interleave = none>, %arg4: !nvgpu.tensormap.descriptor<tensor = memref<2x2x2x32x32xf32, 3>, swizzle = none, l2promo = none, oob = zero, interleave = none>, %arg5: memref<128xf32, 3>, %arg6: memref<32x8xf32, 3>, %arg7: memref<2x32x16xf32, 3>, %arg8: memref<2x2x32x32xf32, 3>, %arg9: memref<2x2x2x32x32xf32, 3>, %arg10: !nvgpu.mbarrier.group<memorySpace = #gpu.address_space<workgroup>>, %arg11: i16) {
+    %c0 = arith.constant 0 : index
+    %c0_0 = arith.constant 0 : index
+    %c0_1 = arith.constant 0 : index
+    nvgpu.tma.async.load %arg0[%c0_0], %arg10[%c0] to %arg5 multicast_mask = %arg11 : <tensor = memref<128xf32, 3>, swizzle = none, l2promo = none, oob = nan, interleave = none>, <memorySpace = #gpu.address_space<workgroup>> -> memref<128xf32, 3>
+    nvgpu.tma.async.load %arg1[%c0_0, %c0_1], %arg10[%c0] to %arg6 multicast_mask = %arg11 : <tensor = memref<32x8xf32, 3>, swizzle = swizzle_32b, l2promo = none, oob = zero, interleave = none>, <memorySpace = #gpu.address_space<workgroup>> -> memref<32x8xf32, 3>
+    nvgpu.tma.async.load %arg2[%c0_0, %c0_1, %c0_0], %arg10[%c0] to %arg7 multicast_mask = %arg11 : <tensor = memref<2x32x16xf32, 3>, swizzle = swizzle_64b, l2promo = l2promo_64b, oob = zero, interleave = none>, <memorySpace = #gpu.address_space<workgroup>> -> memref<2x32x16xf32, 3>
+    nvgpu.tma.async.load %arg3[%c0_0, %c0_1, %c0_1, %c0_0], %arg10[%c0] to %arg8 multicast_mask = %arg11 : <tensor = memref<2x2x32x32xf32, 3>, swizzle = swizzle_128b, l2promo = l2promo_128b, oob = zero, interleave = none>, <memorySpace = #gpu.address_space<workgroup>> -> memref<2x2x32x32xf32, 3>
+    nvgpu.tma.async.load %arg4[%c0_0, %c0_1, %c0_1, %c0_0, %c0_0], %arg10[%c0] to %arg9 multicast_mask = %arg11 : <tensor = memref<2x2x2x32x32xf32, 3>, swizzle = none, l2promo = none, oob = zero, interleave = none>, <memorySpace = #gpu.address_space<workgroup>> -> memref<2x2x2x32x32xf32, 3>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!nvgpu.tensormap.descriptor<tensor = memref<128xf32, 3>, swizzle = none, l2promo = none, oob = nan, interleave = none>, !nvgpu.tensormap.descriptor<tensor = memref<32x8xf32, 3>, swizzle = swizzle_32b, l2promo = none, oob = zero, interleave = none>, !nvgpu.tensormap.descriptor<tensor = memref<2x32x16xf32, 3>, swizzle = swizzle_64b, l2promo = l2promo_64b, oob = zero, interleave = none>, !nvgpu.tensormap.descriptor<tensor = memref<2x2x32x32xf32, 3>, swizzle = swizzle_128b, l2promo = l2promo_128b, oob = zero, interleave = none>, !nvgpu.tensormap.descriptor<tensor = memref<2x2x2x32x32xf32, 3>, swizzle = none, l2promo = none, oob = zero, interleave = none>, memref<128xf32, 3>, memref<32x8xf32, 3>, memref<2x32x16xf32, 3>, memref<2x2x32x32xf32, 3>, memref<2x2x2x32x32xf32, 3>, !nvgpu.mbarrier.group<memorySpace = #gpu.address_space<workgroup>>, i16) -> (), sym_name = "async_tma_load_multicast"}> ({
+  ^bb0(%arg0: !nvgpu.tensormap.descriptor<tensor = memref<128xf32, 3>, swizzle = none, l2promo = none, oob = nan, interleave = none>, %arg1: !nvgpu.tensormap.descriptor<tensor = memref<32x8xf32, 3>, swizzle = swizzle_32b, l2promo = none, oob = zero, interleave = none>, %arg2: !nvgpu.tensormap.descriptor<tensor = memref<2x32x16xf32, 3>, swizzle = swizzle_64b, l2promo = l2promo_64b, oob = zero, interleave = none>, %arg3: !nvgpu.tensormap.descriptor<tensor = memref<2x2x32x32xf32, 3>, swizzle = swizzle_128b, l2promo = l2promo_128b, oob = zero, interleave = none>, %arg4: !nvgpu.tensormap.descriptor<tensor = memref<2x2x2x32x32xf32, 3>, swizzle = none, l2promo = none, oob = zero, interleave = none>, %arg5: memref<128xf32, 3>, %arg6: memref<32x8xf32, 3>, %arg7: memref<2x32x16xf32, 3>, %arg8: memref<2x2x32x32xf32, 3>, %arg9: memref<2x2x2x32x32xf32, 3>, %arg10: !nvgpu.mbarrier.group<memorySpace = #gpu.address_space<workgroup>>, %arg11: i16):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %2 = "arith.constant"() <{value = 0 : index}> : () -> index
+    "nvgpu.tma.async.load"(%arg5, %arg10, %arg0, %1, %0, %arg11) <{operandSegmentSizes = array<i32: 1, 1, 1, 1, 1, 1, 0>}> : (memref<128xf32, 3>, !nvgpu.mbarrier.group<memorySpace = #gpu.address_space<workgroup>>, !nvgpu.tensormap.descriptor<tensor = memref<128xf32, 3>, swizzle = none, l2promo = none, oob = nan, interleave = none>, index, index, i16) -> ()
+    "nvgpu.tma.async.load"(%arg6, %arg10, %arg1, %1, %2, %0, %arg11) <{operandSegmentSizes = array<i32: 1, 1, 1, 2, 1, 1, 0>}> : (memref<32x8xf32, 3>, !nvgpu.mbarrier.group<memorySpace = #gpu.address_space<workgroup>>, !nvgpu.tensormap.descriptor<tensor = memref<32x8xf32, 3>, swizzle = swizzle_32b, l2promo = none, oob = zero, interleave = none>, index, index, index, i16) -> ()
+    "nvgpu.tma.async.load"(%arg7, %arg10, %arg2, %1, %2, %1, %0, %arg11) <{operandSegmentSizes = array<i32: 1, 1, 1, 3, 1, 1, 0>}> : (memref<2x32x16xf32, 3>, !nvgpu.mbarrier.group<memorySpace = #gpu.address_space<workgroup>>, !nvgpu.tensormap.descriptor<tensor = memref<2x32x16xf32, 3>, swizzle = swizzle_64b, l2promo = l2promo_64b, oob = zero, interleave = none>, index, index, index, index, i16) -> ()
+    "nvgpu.tma.async.load"(%arg8, %arg10, %arg3, %1, %2, %2, %1, %0, %arg11) <{operandSegmentSizes = array<i32: 1, 1, 1, 4, 1, 1, 0>}> : (memref<2x2x32x32xf32, 3>, !nvgpu.mbarrier.group<memorySpace = #gpu.address_space<workgroup>>, !nvgpu.tensormap.descriptor<tensor = memref<2x2x32x32xf32, 3>, swizzle = swizzle_128b, l2promo = l2promo_128b, oob = zero, interleave = none>, index, index, index, index, index, i16) -> ()
+    "nvgpu.tma.async.load"(%arg9, %arg10, %arg4, %1, %2, %2, %1, %1, %0, %arg11) <{operandSegmentSizes = array<i32: 1, 1, 1, 5, 1, 1, 0>}> : (memref<2x2x2x32x32xf32, 3>, !nvgpu.mbarrier.group<memorySpace = #gpu.address_space<workgroup>>, !nvgpu.tensormap.descriptor<tensor = memref<2x2x2x32x32xf32, 3>, swizzle = none, l2promo = none, oob = zero, interleave = none>, index, index, index, index, index, index, i16) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

@@ -78,5 +78,32 @@ mod tests {
 
 "#,
         }
+        accept groupnonuniformfmin_cover_0 {
+            input: r#"spirv.func @non_uniform_fmin_cluster(%arg0: f32) -> f32 "None" {
+  %0 = spirv.Constant 16 : i32
+  %1 = spirv.GroupNonUniformFMin <Subgroup> <ClusteredReduce> %arg0 cluster_size(%0) : f32, i32 -> f32
+  spirv.ReturnValue %1 : f32
+}
+"#,
+            custom: r#"module {
+  spirv.func @non_uniform_fmin_cluster(%arg0: f32) -> f32 "None" {
+    %cst16_i32 = spirv.Constant 16 : i32
+    %0 = spirv.GroupNonUniformFMin <Subgroup> <ClusteredReduce> %arg0 cluster_size(%cst16_i32) : f32, i32 -> f32
+    spirv.ReturnValue %0 : f32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (f32) -> f32, sym_name = "non_uniform_fmin_cluster"}> ({
+  ^bb0(%arg0: f32):
+    %0 = "spirv.Constant"() <{value = 16 : i32}> : () -> i32
+    %1 = "spirv.GroupNonUniformFMin"(%arg0, %0) <{execution_scope = #spirv.scope<Subgroup>, group_operation = #spirv.group_operation<ClusteredReduce>}> : (f32, i32) -> f32
+    "spirv.ReturnValue"(%1) : (f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

@@ -190,5 +190,113 @@ mod tests {
 
 "#,
         }
+        accept copyout_cover_0 {
+            input: r#"func.func @test_with_explicit_copyin() {
+  %alloc = memref.alloca() : memref<100xf32>
+  %copyin = acc.copyin varPtr(%alloc : memref<100xf32>) -> memref<100xf32> {name = "explicit"}
+  acc.parallel dataOperands(%copyin : memref<100xf32>) {
+    %c0 = arith.constant 0 : index
+    %load = memref.load %alloc[%c0] : memref<100xf32>
+    acc.yield
+  }
+  acc.copyout accPtr(%copyin : memref<100xf32>) to varPtr(%alloc : memref<100xf32>) {name = "explicit"}
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @test_with_explicit_copyin() {
+    %alloca = memref.alloca() : memref<100xf32>
+    %0 = acc.copyin varPtr(%alloca : memref<100xf32>) -> memref<100xf32> {name = "explicit"}
+    acc.parallel dataOperands(%0 : memref<100xf32>) {
+      %c0 = arith.constant 0 : index
+      %1 = memref.load %alloca[%c0] : memref<100xf32>
+      acc.yield
+    }
+    acc.copyout accPtr(%0 : memref<100xf32>) to varPtr(%alloca : memref<100xf32>) {name = "explicit"}
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "test_with_explicit_copyin"}> ({
+    %0 = "memref.alloca"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<100xf32>
+    %1 = "acc.copyin"(%0) <{dataClause = #acc<data_clause acc_copyin>, implicit = false, modifiers = #acc<data_clause_modifier none>, name = "explicit", operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = f32}> : (memref<100xf32>) -> memref<100xf32>
+    "acc.parallel"(%1) <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1>}> ({
+      %2 = "arith.constant"() <{value = 0 : index}> : () -> index
+      %3 = "memref.load"(%0, %2) : (memref<100xf32>, index) -> f32
+      "acc.yield"() : () -> ()
+    }) : (memref<100xf32>) -> ()
+    "acc.copyout"(%1, %0) <{dataClause = #acc<data_clause acc_copyout>, implicit = false, modifiers = #acc<data_clause_modifier none>, name = "explicit", operandSegmentSizes = array<i32: 1, 1, 0, 0>, structured = true, varType = f32}> : (memref<100xf32>, memref<100xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept copyout_cover_1 {
+            input: r#"func.func @test_kernel_environment_with_async(%arg0: memref<1024xf32>) {
+  %c1 = arith.constant 1 : index
+  %c1024 = arith.constant 1024 : index
+  %async_val = arith.constant 1 : i32
+
+  %create = acc.create varPtr(%arg0 : memref<1024xf32>) async(%async_val : i32) -> memref<1024xf32>
+
+  // Kernel environment with async clause
+  acc.kernel_environment dataOperands(%create : memref<1024xf32>) async(%async_val : i32) {
+    gpu.launch blocks(%bx, %by, %bz) in (%grid_x = %c1, %grid_y = %c1, %grid_z = %c1)
+               threads(%tx, %ty, %tz) in (%block_x = %c1024, %block_y = %c1, %block_z = %c1) {
+      %f0 = arith.constant 0.0 : f32
+      memref.store %f0, %create[%tx] : memref<1024xf32>
+      gpu.terminator
+    }
+  }
+
+  acc.copyout accPtr(%create : memref<1024xf32>) async(%async_val : i32) to varPtr(%arg0 : memref<1024xf32>)
+
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @test_kernel_environment_with_async(%arg0: memref<1024xf32>) {
+    %c1 = arith.constant 1 : index
+    %c1024 = arith.constant 1024 : index
+    %c1_i32 = arith.constant 1 : i32
+    %0 = acc.create varPtr(%arg0 : memref<1024xf32>) async(%c1_i32 : i32) -> memref<1024xf32>
+    acc.kernel_environment dataOperands(%0 : memref<1024xf32>) async(%c1_i32 : i32) {
+      gpu.launch blocks(%arg1, %arg2, %arg3) in (%arg7 = %c1, %arg8 = %c1, %arg9 = %c1) threads(%arg4, %arg5, %arg6) in (%arg10 = %c1024, %arg11 = %c1, %arg12 = %c1) {
+        %cst = arith.constant 0.000000e+00 : f32
+        memref.store %cst, %0[%arg4] : memref<1024xf32>
+        gpu.terminator
+      }
+    }
+    acc.copyout accPtr(%0 : memref<1024xf32>) async(%c1_i32 : i32) to varPtr(%arg0 : memref<1024xf32>)
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<1024xf32>) -> (), sym_name = "test_kernel_environment_with_async"}> ({
+  ^bb0(%arg0: memref<1024xf32>):
+    %0 = "arith.constant"() <{value = 1 : index}> : () -> index
+    %1 = "arith.constant"() <{value = 1024 : index}> : () -> index
+    %2 = "arith.constant"() <{value = 1 : i32}> : () -> i32
+    %3 = "acc.create"(%arg0, %2) <{asyncOperandsDeviceType = [#acc.device_type<none>], dataClause = #acc<data_clause acc_create>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 1>, structured = true, varType = f32}> : (memref<1024xf32>, i32) -> memref<1024xf32>
+    "acc.kernel_environment"(%3, %2) <{operandSegmentSizes = array<i32: 1, 1, 0, 0>}> ({
+      "gpu.launch"(%0, %0, %0, %1, %0, %0) <{operandSegmentSizes = array<i32: 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0>}> ({
+      ^bb0(%arg1: index, %arg2: index, %arg3: index, %arg4: index, %arg5: index, %arg6: index, %arg7: index, %arg8: index, %arg9: index, %arg10: index, %arg11: index, %arg12: index):
+        %4 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+        "memref.store"(%4, %3, %arg4) : (f32, memref<1024xf32>, index) -> ()
+        "gpu.terminator"() : () -> ()
+      }) : (index, index, index, index, index, index) -> ()
+    }) : (memref<1024xf32>, i32) -> ()
+    "acc.copyout"(%3, %arg0, %2) <{asyncOperandsDeviceType = [#acc.device_type<none>], dataClause = #acc<data_clause acc_copyout>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 1, 0, 1>, structured = true, varType = f32}> : (memref<1024xf32>, memref<1024xf32>, i32) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

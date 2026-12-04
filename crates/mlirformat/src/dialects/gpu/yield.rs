@@ -122,5 +122,55 @@ mod tests {
 
 "#,
         }
+        accept yield_cover_0 {
+            input: r#"func.func @warp_scf_if_no_yield_distribute(%buffer: memref<128xindex>, %pred : i1)  {
+  %laneid = gpu.lane_id
+  %c0 = arith.constant 0 : index
+
+  gpu.warp_execute_on_lane_0(%laneid)[32] {
+    %seq = vector.step : vector<32xindex>
+    scf.if %pred {
+      vector.store %seq, %buffer[%c0] : memref<128xindex>, vector<32xindex>
+    }
+    gpu.yield
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @warp_scf_if_no_yield_distribute(%arg0: memref<128xindex>, %arg1: i1) {
+    %0 = gpu.lane_id
+    %c0 = arith.constant 0 : index
+    gpu.warp_execute_on_lane_0(%0)[32] {
+      %1 = vector.step : vector<32xindex>
+      scf.if %arg1 {
+        vector.store %1, %arg0[%c0] : memref<128xindex>, vector<32xindex>
+      }
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<128xindex>, i1) -> (), sym_name = "warp_scf_if_no_yield_distribute"}> ({
+  ^bb0(%arg0: memref<128xindex>, %arg1: i1):
+    %0 = "gpu.lane_id"() : () -> index
+    %1 = "arith.constant"() <{value = 0 : index}> : () -> index
+    "gpu.warp_execute_on_lane_0"(%0) <{warp_size = 32 : i64}> ({
+      %2 = "vector.step"() : () -> vector<32xindex>
+      "scf.if"(%arg1) ({
+        "vector.store"(%2, %arg0, %1) : (vector<32xindex>, memref<128xindex>, index) -> ()
+        "scf.yield"() : () -> ()
+      }, {
+      }) : (i1) -> ()
+      "gpu.yield"() : () -> ()
+    }) : (index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

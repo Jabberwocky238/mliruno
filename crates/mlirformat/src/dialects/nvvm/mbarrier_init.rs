@@ -137,5 +137,32 @@ llvm.func @mbarrier_inval_shared(%barrier: !llvm.ptr<3>) {
 
 "#,
         }
+        accept mbarrier_init_cover_0 {
+            input: r#"llvm.func @init_mbarrier(%barrier_gen : !llvm.ptr, %barrier : !llvm.ptr<3>, %count : i32, %pred : i1) {
+  nvvm.mbarrier.init %barrier, %count, predicate = %pred : !llvm.ptr<3>, i32, i1 
+  nvvm.mbarrier.init %barrier_gen, %count, predicate = %pred : !llvm.ptr, i32, i1
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @init_mbarrier(%arg0: !llvm.ptr, %arg1: !llvm.ptr<3>, %arg2: i32, %arg3: i1) {
+    nvvm.mbarrier.init %arg1, %arg2, predicate = %arg3 : !llvm.ptr<3>, i32, i1
+    nvvm.mbarrier.init %arg0, %arg2, predicate = %arg3 : !llvm.ptr, i32, i1
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr, ptr<3>, i32, i1)>, linkage = #llvm.linkage<external>, sym_name = "init_mbarrier", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr, %arg1: !llvm.ptr<3>, %arg2: i32, %arg3: i1):
+    "nvvm.mbarrier.init"(%arg1, %arg2, %arg3) : (!llvm.ptr<3>, i32, i1) -> ()
+    "nvvm.mbarrier.init"(%arg0, %arg2, %arg3) : (!llvm.ptr, i32, i1) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

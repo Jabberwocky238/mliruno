@@ -202,5 +202,181 @@ func.func @test_parallel_region() {
 
 "#,
         }
+        accept parallel_cover_0 {
+            input: r#"func.func @acc_num_gangs() {
+  %c2 = arith.constant 2 : i32
+  %c1 = arith.constant 1 : i32
+  acc.parallel num_gangs({%c2 : i32} [#acc.device_type<default>], {%c1 : i32, %c1 : i32, %c1 : i32} [#acc.device_type<nvidia>]) {
+  }
+
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @acc_num_gangs() {
+    %c2_i32 = arith.constant 2 : i32
+    %c1_i32 = arith.constant 1 : i32
+    acc.parallel num_gangs({%c2_i32 : i32} [#acc.device_type<default>], {%c1_i32 : i32, %c1_i32 : i32, %c1_i32 : i32} [#acc.device_type<nvidia>]) {
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "acc_num_gangs"}> ({
+    %0 = "arith.constant"() <{value = 2 : i32}> : () -> i32
+    %1 = "arith.constant"() <{value = 1 : i32}> : () -> i32
+    "acc.parallel"(%0, %1, %1, %1) <{numGangsDeviceType = [#acc.device_type<default>, #acc.device_type<nvidia>], numGangsSegments = array<i32: 1, 3>, operandSegmentSizes = array<i32: 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+    }) : (i32, i32, i32, i32) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept parallel_cover_1 {
+            input: r#"func.func @parallel_plain_wait_no_devnum(%buf: memref<1xi32>) {
+  %wait_queue = arith.constant 1 : i32
+  %dev = acc.copyin varPtr(%buf : memref<1xi32>) -> memref<1xi32>
+  acc.parallel wait({%wait_queue : i32} [#acc.device_type<none>])
+      dataOperands(%dev : memref<1xi32>) {
+    acc.yield
+  }
+  acc.copyout accPtr(%dev : memref<1xi32>) to varPtr(%buf : memref<1xi32>)
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @parallel_plain_wait_no_devnum(%arg0: memref<1xi32>) {
+    %c1_i32 = arith.constant 1 : i32
+    %0 = acc.copyin varPtr(%arg0 : memref<1xi32>) -> memref<1xi32>
+    acc.parallel dataOperands(%0 : memref<1xi32>) wait({%c1_i32 : i32}) {
+      acc.yield
+    }
+    acc.copyout accPtr(%0 : memref<1xi32>) to varPtr(%arg0 : memref<1xi32>)
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<1xi32>) -> (), sym_name = "parallel_plain_wait_no_devnum"}> ({
+  ^bb0(%arg0: memref<1xi32>):
+    %0 = "arith.constant"() <{value = 1 : i32}> : () -> i32
+    %1 = "acc.copyin"(%arg0) <{dataClause = #acc<data_clause acc_copyin>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = i32}> : (memref<1xi32>) -> memref<1xi32>
+    "acc.parallel"(%0, %1) <{hasWaitDevnum = [false], operandSegmentSizes = array<i32: 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1>, waitOnly = [], waitOperandsDeviceType = [#acc.device_type<none>], waitOperandsSegments = array<i32: 1>}> ({
+      "acc.yield"() : () -> ()
+    }) : (i32, memref<1xi32>) -> ()
+    "acc.copyout"(%1, %arg0) <{dataClause = #acc<data_clause acc_copyout>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 1, 0, 0>, structured = true, varType = i32}> : (memref<1xi32>, memref<1xi32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept parallel_cover_2 {
+            input: r#"func.func @test_parallel_if_atomic_capture(%x: memref<i32>, %v: memref<i32>, %cond: i1) {
+  %c1_i32 = arith.constant 1 : i32
+  acc.parallel if(%cond) {
+    acc.atomic.capture {
+      acc.atomic.update %x : memref<i32> {
+      ^bb0(%arg: i32):
+        %r = arith.addi %arg, %c1_i32 : i32
+        acc.yield %r : i32
+      }
+      acc.atomic.read %v = %x : memref<i32>, memref<i32>, i32
+    }
+    acc.yield
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @test_parallel_if_atomic_capture(%arg0: memref<i32>, %arg1: memref<i32>, %arg2: i1) {
+    %c1_i32 = arith.constant 1 : i32
+    acc.parallel if(%arg2) {
+      acc.atomic.capture {
+        acc.atomic.update %arg0 : memref<i32> {
+        ^bb0(%arg3: i32):
+          %0 = arith.addi %arg3, %c1_i32 : i32
+          acc.yield %0 : i32
+        }
+        acc.atomic.read %arg1 = %arg0 : memref<i32>, memref<i32>, i32
+      }
+      acc.yield
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<i32>, memref<i32>, i1) -> (), sym_name = "test_parallel_if_atomic_capture"}> ({
+  ^bb0(%arg0: memref<i32>, %arg1: memref<i32>, %arg2: i1):
+    %0 = "arith.constant"() <{value = 1 : i32}> : () -> i32
+    "acc.parallel"(%arg2) <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0>}> ({
+      "acc.atomic.capture"() ({
+        "acc.atomic.update"(%arg0) ({
+        ^bb0(%arg3: i32):
+          %1 = "arith.addi"(%arg3, %0) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+          "acc.yield"(%1) : (i32) -> ()
+        }) : (memref<i32>) -> ()
+        "acc.atomic.read"(%arg0, %arg1) <{element_type = i32}> : (memref<i32>, memref<i32>) -> ()
+        "acc.terminator"() : () -> ()
+      }) : () -> ()
+      "acc.yield"() : () -> ()
+    }) : (i1) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept parallel_cover_3 {
+            input: r#"func.func @parallel_fallback_none_async_wait(%buf: memref<1xi32>) {
+  %async_none = arith.constant 2 : i32
+  %wait_none = arith.constant 1 : i32
+  %dev = acc.copyin varPtr(%buf : memref<1xi32>) -> memref<1xi32>
+  acc.parallel
+      async(%async_none : i32 [#acc.device_type<none>])
+      wait({%wait_none : i32} [#acc.device_type<none>])
+      dataOperands(%dev : memref<1xi32>) {
+    acc.yield
+  }
+  acc.copyout accPtr(%dev : memref<1xi32>) to varPtr(%buf : memref<1xi32>)
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @parallel_fallback_none_async_wait(%arg0: memref<1xi32>) {
+    %c2_i32 = arith.constant 2 : i32
+    %c1_i32 = arith.constant 1 : i32
+    %0 = acc.copyin varPtr(%arg0 : memref<1xi32>) -> memref<1xi32>
+    acc.parallel dataOperands(%0 : memref<1xi32>) async(%c2_i32 : i32) wait({%c1_i32 : i32}) {
+      acc.yield
+    }
+    acc.copyout accPtr(%0 : memref<1xi32>) to varPtr(%arg0 : memref<1xi32>)
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<1xi32>) -> (), sym_name = "parallel_fallback_none_async_wait"}> ({
+  ^bb0(%arg0: memref<1xi32>):
+    %0 = "arith.constant"() <{value = 2 : i32}> : () -> i32
+    %1 = "arith.constant"() <{value = 1 : i32}> : () -> i32
+    %2 = "acc.copyin"(%arg0) <{dataClause = #acc<data_clause acc_copyin>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = i32}> : (memref<1xi32>) -> memref<1xi32>
+    "acc.parallel"(%0, %1, %2) <{asyncOperandsDeviceType = [#acc.device_type<none>], hasWaitDevnum = [false], operandSegmentSizes = array<i32: 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1>, waitOnly = [], waitOperandsDeviceType = [#acc.device_type<none>], waitOperandsSegments = array<i32: 1>}> ({
+      "acc.yield"() : () -> ()
+    }) : (i32, i32, memref<1xi32>) -> ()
+    "acc.copyout"(%2, %arg0) <{dataClause = #acc<data_clause acc_copyout>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 1, 0, 0>, structured = true, varType = i32}> : (memref<1xi32>, memref<1xi32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

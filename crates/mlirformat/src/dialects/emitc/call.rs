@@ -80,5 +80,40 @@ emitc.func @zero(%arg0: !emitc.ptr<i32>) attributes {specifiers = ["extern"]}
 
 "#,
         }
+        accept call_cover_0 {
+            input: r#"emitc.func @return_i32() -> i32 attributes {specifiers = ["static","inline"]} {
+  %0 = emitc.call_opaque "foo"(): () -> i32
+  emitc.return %0 : i32
+}
+emitc.func @call() -> i32 {
+  %0 = emitc.call @return_i32() : () -> (i32)
+  emitc.return %0 : i32
+}
+"#,
+            custom: r#"module {
+  emitc.func @return_i32() -> i32 attributes {specifiers = ["static", "inline"]} {
+    %0 = call_opaque "foo"()  : () -> i32
+    return %0 : i32
+  }
+  emitc.func @call() -> i32 {
+    %0 = call @return_i32() : () -> i32
+    return %0 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "emitc.func"() <{function_type = () -> i32, specifiers = ["static", "inline"], sym_name = "return_i32"}> ({
+    %1 = "emitc.call_opaque"() <{callee = "foo"}> : () -> i32
+    "emitc.return"(%1) : (i32) -> ()
+  }) : () -> ()
+  "emitc.func"() <{function_type = () -> i32, sym_name = "call"}> ({
+    %0 = "emitc.call"() <{callee = @return_i32}> : () -> i32
+    "emitc.return"(%0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

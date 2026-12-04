@@ -167,5 +167,30 @@ mod tests {
 
 "#,
         }
+        accept load_cover_0 {
+            input: r#"func.func @func_dim(%arg0: index, %arg1: memref<?xf32>) {
+  affine.load %arg1[%arg0] : memref<?xf32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @func_dim(%arg0: index, %arg1: memref<?xf32>) {
+    %0 = affine.load %arg1[%arg0] : memref<?xf32>
+    return
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0) -> (d0)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (index, memref<?xf32>) -> (), sym_name = "func_dim"}> ({
+  ^bb0(%arg0: index, %arg1: memref<?xf32>):
+    %0 = "affine.load"(%arg1, %arg0) <{map = #map}> : (memref<?xf32>, index) -> f32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

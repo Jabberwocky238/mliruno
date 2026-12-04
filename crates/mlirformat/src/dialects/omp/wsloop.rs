@@ -249,5 +249,137 @@ llvm.func @test_omp_wsloop_ordered(%lb : i64, %ub : i64, %step : i64) -> () {
 
 "#,
         }
+        accept wsloop_cover_0 {
+            input: r#"llvm.func @body(i64)
+llvm.func @test_omp_wsloop_auto(%lb : i64, %ub : i64, %step : i64) -> () {
+  omp.wsloop schedule(auto) {
+    omp.loop_nest (%iv) : i64 = (%lb) to (%ub) step (%step) {
+      llvm.call @body(%iv) : (i64) -> ()
+      omp.yield
+    }
+  }
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @body(i64)
+  llvm.func @test_omp_wsloop_auto(%arg0: i64, %arg1: i64, %arg2: i64) {
+    omp.wsloop schedule(auto) {
+      omp.loop_nest (%arg3) : i64 = (%arg0) to (%arg1) step (%arg2) {
+        llvm.call @body(%arg3) : (i64) -> ()
+        omp.yield
+      }
+    }
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (i64)>, linkage = #llvm.linkage<external>, sym_name = "body", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (i64, i64, i64)>, linkage = #llvm.linkage<external>, sym_name = "test_omp_wsloop_auto", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: i64, %arg1: i64, %arg2: i64):
+    "omp.wsloop"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0>, schedule_kind = #omp<schedulekind auto>}> ({
+      "omp.loop_nest"(%arg0, %arg1, %arg2) ({
+      ^bb0(%arg3: i64):
+        "llvm.call"(%arg3) <{CConv = #llvm.cconv<ccc>, TailCallKind = #llvm.tailcallkind<none>, callee = @body, fastmathFlags = #llvm.fastmath<none>, op_bundle_sizes = array<i32>, operandSegmentSizes = array<i32: 1, 0>}> : (i64) -> ()
+        "omp.yield"() : () -> ()
+      }) : (i64, i64, i64) -> ()
+    }) : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept wsloop_cover_1 {
+            input: r#"llvm.func @body(i64)
+llvm.func @test_omp_wsloop_guided_simd(%lb : i64, %ub : i64, %step : i64) -> () {
+  omp.wsloop schedule(guided, simd) {
+    omp.loop_nest (%iv) : i64 = (%lb) to (%ub) step (%step) {
+      llvm.call @body(%iv) : (i64) -> ()
+      omp.yield
+    }
+  }
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @body(i64)
+  llvm.func @test_omp_wsloop_guided_simd(%arg0: i64, %arg1: i64, %arg2: i64) {
+    omp.wsloop schedule(guided, none, simd) {
+      omp.loop_nest (%arg3) : i64 = (%arg0) to (%arg1) step (%arg2) {
+        llvm.call @body(%arg3) : (i64) -> ()
+        omp.yield
+      }
+    }
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (i64)>, linkage = #llvm.linkage<external>, sym_name = "body", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (i64, i64, i64)>, linkage = #llvm.linkage<external>, sym_name = "test_omp_wsloop_guided_simd", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: i64, %arg1: i64, %arg2: i64):
+    "omp.wsloop"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0>, schedule_kind = #omp<schedulekind guided>, schedule_mod = #omp<sched_mod none>, schedule_simd}> ({
+      "omp.loop_nest"(%arg0, %arg1, %arg2) ({
+      ^bb0(%arg3: i64):
+        "llvm.call"(%arg3) <{CConv = #llvm.cconv<ccc>, TailCallKind = #llvm.tailcallkind<none>, callee = @body, fastmathFlags = #llvm.fastmath<none>, op_bundle_sizes = array<i32>, operandSegmentSizes = array<i32: 1, 0>}> : (i64) -> ()
+        "omp.yield"() : () -> ()
+      }) : (i64, i64, i64) -> ()
+    }) : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept wsloop_cover_2 {
+            input: r#"llvm.func @body(i32)
+llvm.func @test_omp_wsloop_dynamic_chunk_var3(%lb : i32, %ub : i32, %step : i32, %chunk_size : i32) -> () {
+  omp.wsloop schedule(dynamic = %chunk_size : i32) {
+    omp.loop_nest (%iv) : i32 = (%lb) to (%ub) step (%step) {
+      llvm.call @body(%iv) : (i32) -> ()
+      omp.yield
+    }
+  }
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @body(i32)
+  llvm.func @test_omp_wsloop_dynamic_chunk_var3(%arg0: i32, %arg1: i32, %arg2: i32, %arg3: i32) {
+    omp.wsloop schedule(dynamic = %arg3 : i32) {
+      omp.loop_nest (%arg4) : i32 = (%arg0) to (%arg1) step (%arg2) {
+        llvm.call @body(%arg4) : (i32) -> ()
+        omp.yield
+      }
+    }
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (i32)>, linkage = #llvm.linkage<external>, sym_name = "body", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (i32, i32, i32, i32)>, linkage = #llvm.linkage<external>, sym_name = "test_omp_wsloop_dynamic_chunk_var3", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: i32, %arg1: i32, %arg2: i32, %arg3: i32):
+    "omp.wsloop"(%arg3) <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 1>, schedule_kind = #omp<schedulekind dynamic>}> ({
+      "omp.loop_nest"(%arg0, %arg1, %arg2) ({
+      ^bb0(%arg4: i32):
+        "llvm.call"(%arg4) <{CConv = #llvm.cconv<ccc>, TailCallKind = #llvm.tailcallkind<none>, callee = @body, fastmathFlags = #llvm.fastmath<none>, op_bundle_sizes = array<i32>, operandSegmentSizes = array<i32: 1, 0>}> : (i32) -> ()
+        "omp.yield"() : () -> ()
+      }) : (i32, i32, i32) -> ()
+    }) : (i32) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

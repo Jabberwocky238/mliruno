@@ -124,5 +124,78 @@ func.func @host_bind() {
 
 "#,
         }
+        accept routine_cover_0 {
+            input: r#"func.func @host_worker(%x: i32) {
+  return
+}
+acc.routine @routine_worker func(@host_worker) worker
+"#,
+            custom: r#"module {
+  func.func @host_worker(%arg0: i32) {
+    return
+  }
+  acc.routine @routine_worker func(@host_worker) worker 
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32) -> (), sym_name = "host_worker"}> ({
+  ^bb0(%arg0: i32):
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "acc.routine"() <{func_name = @host_worker, sym_name = "routine_worker", worker = [#acc.device_type<none>]}> : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept routine_cover_1 {
+            input: r#"module {
+  acc.routine @acc_routine_0 func(@nohost_vec) vector nohost
+  func.func @nohost_vec(%arg0: i32) attributes {acc.specialized_routine = #acc.specialized_routine<@acc_routine_0, <vector>, "nohost_vec">} {
+    return
+  }
+}
+"#,
+            custom: r#"module {
+  acc.routine @acc_routine_0 func(@nohost_vec) vector  nohost
+  func.func @nohost_vec(%arg0: i32) attributes {acc.specialized_routine = #acc.specialized_routine<@acc_routine_0, <vector>, "nohost_vec">} {
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "acc.routine"() <{func_name = @nohost_vec, nohost, sym_name = "acc_routine_0", vector = [#acc.device_type<none>]}> : () -> ()
+  "func.func"() <{function_type = (i32) -> (), sym_name = "nohost_vec"}> ({
+  ^bb0(%arg0: i32):
+    "func.return"() : () -> ()
+  }) {acc.specialized_routine = #acc.specialized_routine<@acc_routine_0, <vector>, "nohost_vec">} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept routine_cover_2 {
+            input: r#"func.func @device_func_gang_dim2() attributes {acc.specialized_routine = #acc.specialized_routine<@routine_gang_dim2, <gang_dim2>, "host_func_gang_dim2">} {
+  return
+}
+acc.routine @routine_gang_dim2 func(@device_func_gang_dim2) gang(dim: 2 : i64)
+"#,
+            custom: r#"module {
+  func.func @device_func_gang_dim2() attributes {acc.specialized_routine = #acc.specialized_routine<@routine_gang_dim2, <gang_dim2>, "host_func_gang_dim2">} {
+    return
+  }
+  acc.routine @routine_gang_dim2 func(@device_func_gang_dim2) gang(dim: 2 : i64)
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "device_func_gang_dim2"}> ({
+    "func.return"() : () -> ()
+  }) {acc.specialized_routine = #acc.specialized_routine<@routine_gang_dim2, <gang_dim2>, "host_func_gang_dim2">} : () -> ()
+  "acc.routine"() <{func_name = @device_func_gang_dim2, gang = [], gangDim = [2], gangDimDeviceType = [#acc.device_type<none>], sym_name = "routine_gang_dim2"}> : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

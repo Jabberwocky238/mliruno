@@ -158,5 +158,90 @@ mod tests {
 
 "#,
         }
+        accept insert_slice_cover_0 {
+            input: r#"func.func @out_of_bounds_insert_slice(%src: tensor<5xf32>, %dst: tensor<10xf32>) -> tensor<10xf32> {
+  %c10 = arith.constant 10 : index
+  %r = tensor.insert_slice %src into %dst[%c10] [5] [1] : tensor<5xf32> into tensor<10xf32>
+  return %r : tensor<10xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @out_of_bounds_insert_slice(%arg0: tensor<5xf32>, %arg1: tensor<10xf32>) -> tensor<10xf32> {
+    %c10 = arith.constant 10 : index
+    %inserted_slice = tensor.insert_slice %arg0 into %arg1[%c10] [5] [1] : tensor<5xf32> into tensor<10xf32>
+    return %inserted_slice : tensor<10xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<5xf32>, tensor<10xf32>) -> tensor<10xf32>, sym_name = "out_of_bounds_insert_slice"}> ({
+  ^bb0(%arg0: tensor<5xf32>, %arg1: tensor<10xf32>):
+    %0 = "arith.constant"() <{value = 10 : index}> : () -> index
+    %1 = "tensor.insert_slice"(%arg0, %arg1, %0) <{operandSegmentSizes = array<i32: 1, 1, 1, 0, 0>, static_offsets = array<i64: -9223372036854775808>, static_sizes = array<i64: 5>, static_strides = array<i64: 1>}> : (tensor<5xf32>, tensor<10xf32>, index) -> tensor<10xf32>
+    "func.return"(%1) : (tensor<10xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept insert_slice_cover_1 {
+            input: r#"func.func @out_of_bounds_insert_slice(%src: tensor<5xf32>, %dst: tensor<10xf32>, %sz: index) -> tensor<10xf32> {
+  %src2 = tensor.cast %src : tensor<5xf32> to tensor<?xf32>
+  %r = tensor.insert_slice %src2 into %dst[7] [%sz] [1] : tensor<?xf32> into tensor<10xf32>
+  return %r : tensor<10xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @out_of_bounds_insert_slice(%arg0: tensor<5xf32>, %arg1: tensor<10xf32>, %arg2: index) -> tensor<10xf32> {
+    %cast = tensor.cast %arg0 : tensor<5xf32> to tensor<?xf32>
+    %inserted_slice = tensor.insert_slice %cast into %arg1[7] [%arg2] [1] : tensor<?xf32> into tensor<10xf32>
+    return %inserted_slice : tensor<10xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<5xf32>, tensor<10xf32>, index) -> tensor<10xf32>, sym_name = "out_of_bounds_insert_slice"}> ({
+  ^bb0(%arg0: tensor<5xf32>, %arg1: tensor<10xf32>, %arg2: index):
+    %0 = "tensor.cast"(%arg0) : (tensor<5xf32>) -> tensor<?xf32>
+    %1 = "tensor.insert_slice"(%0, %arg1, %arg2) <{operandSegmentSizes = array<i32: 1, 1, 0, 1, 0>, static_offsets = array<i64: 7>, static_sizes = array<i64: -9223372036854775808>, static_strides = array<i64: 1>}> : (tensor<?xf32>, tensor<10xf32>, index) -> tensor<10xf32>
+    "func.return"(%1) : (tensor<10xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept insert_slice_cover_2 {
+            input: r#"func.func @insert_slice_to_copy(
+    %I : tensor<2x3xf32>, %O : tensor<?x?xf32>,
+    %off0 : index, %off1 : index,
+    %sz0 : index, %sz1 : index,
+    %st0 : index, %st1 : index) -> tensor<?x?xf32> {
+
+
+  %0 = tensor.insert_slice %I into %O[%off0, %off1] [2, 3] [%st0, %st1]
+    : tensor<2x3xf32> into tensor<?x?xf32>
+  return %0 : tensor<?x?xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @insert_slice_to_copy(%arg0: tensor<2x3xf32>, %arg1: tensor<?x?xf32>, %arg2: index, %arg3: index, %arg4: index, %arg5: index, %arg6: index, %arg7: index) -> tensor<?x?xf32> {
+    %inserted_slice = tensor.insert_slice %arg0 into %arg1[%arg2, %arg3] [2, 3] [%arg6, %arg7] : tensor<2x3xf32> into tensor<?x?xf32>
+    return %inserted_slice : tensor<?x?xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<2x3xf32>, tensor<?x?xf32>, index, index, index, index, index, index) -> tensor<?x?xf32>, sym_name = "insert_slice_to_copy"}> ({
+  ^bb0(%arg0: tensor<2x3xf32>, %arg1: tensor<?x?xf32>, %arg2: index, %arg3: index, %arg4: index, %arg5: index, %arg6: index, %arg7: index):
+    %0 = "tensor.insert_slice"(%arg0, %arg1, %arg2, %arg3, %arg6, %arg7) <{operandSegmentSizes = array<i32: 1, 1, 2, 0, 2>, static_offsets = array<i64: -9223372036854775808, -9223372036854775808>, static_sizes = array<i64: 2, 3>, static_strides = array<i64: -9223372036854775808, -9223372036854775808>}> : (tensor<2x3xf32>, tensor<?x?xf32>, index, index, index, index) -> tensor<?x?xf32>
+    "func.return"(%0) : (tensor<?x?xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

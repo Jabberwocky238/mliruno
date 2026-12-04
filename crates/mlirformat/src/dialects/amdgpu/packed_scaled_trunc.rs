@@ -57,5 +57,29 @@ mod cases {
 
 "#,
         }
+        accept packed_scaled_trunc_cover_0 {
+            input: r#"func.func @packed_scaled_trunc_into_f8e5m2_f32(%v: vector<2xf32>, %existing: vector<4xf8E5M2>, %scale: f32) -> vector<4xf8E5M2> {
+  %ret = amdgpu.packed_scaled_trunc %v into %existing[0], %scale : vector<2xf32> to vector<4xf8E5M2> into vector<4xf8E5M2>
+  func.return %ret : vector<4xf8E5M2>
+}
+"#,
+            custom: r#"module {
+  func.func @packed_scaled_trunc_into_f8e5m2_f32(%arg0: vector<2xf32>, %arg1: vector<4xf8E5M2>, %arg2: f32) -> vector<4xf8E5M2> {
+    %0 = amdgpu.packed_scaled_trunc %arg0 into %arg1[0], %arg2 : vector<2xf32> to vector<4xf8E5M2> into vector<4xf8E5M2>
+    return %0 : vector<4xf8E5M2>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<2xf32>, vector<4xf8E5M2>, f32) -> vector<4xf8E5M2>, sym_name = "packed_scaled_trunc_into_f8e5m2_f32"}> ({
+  ^bb0(%arg0: vector<2xf32>, %arg1: vector<4xf8E5M2>, %arg2: f32):
+    %0 = "amdgpu.packed_scaled_trunc"(%arg0, %arg2, %arg1) <{index = 0 : i32}> : (vector<2xf32>, f32, vector<4xf8E5M2>) -> vector<4xf8E5M2>
+    "func.return"(%0) : (vector<4xf8E5M2>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

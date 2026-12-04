@@ -129,5 +129,52 @@ mod tests {
 
 "#,
         }
+        accept alloc_cover_0 {
+            input: r#"func.func @dynamicNoRank(%arg0: index) {
+  %0 = memref.alloc(%arg0) : memref<?xindex>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @dynamicNoRank(%arg0: index) {
+    %alloc = memref.alloc(%arg0) : memref<?xindex>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index) -> (), sym_name = "dynamicNoRank"}> ({
+  ^bb0(%arg0: index):
+    %0 = "memref.alloc"(%arg0) <{operandSegmentSizes = array<i32: 1, 0>}> : (index) -> memref<?xindex>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept alloc_cover_1 {
+            input: r#"func.func @aligned_1d_alloc() -> memref<42xf32> {
+  %0 = memref.alloc() {alignment = 8} : memref<42xf32>
+  return %0 : memref<42xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @aligned_1d_alloc() -> memref<42xf32> {
+    %alloc = memref.alloc() {alignment = 8 : i64} : memref<42xf32>
+    return %alloc : memref<42xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> memref<42xf32>, sym_name = "aligned_1d_alloc"}> ({
+    %0 = "memref.alloc"() <{alignment = 8 : i64, operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<42xf32>
+    "func.return"(%0) : (memref<42xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

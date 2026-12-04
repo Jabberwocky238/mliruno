@@ -114,5 +114,29 @@ mod tests {
 
 "#,
         }
+        accept insert_cover_0 {
+            input: r#"func.func @insert_dynamic(%val: f32, %arg0 : vector<4xf32>, %id : index) -> vector<4xf32> {
+  %0 = vector.insert %val, %arg0[%id] : f32 into vector<4xf32>
+  return %0: vector<4xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @insert_dynamic(%arg0: f32, %arg1: vector<4xf32>, %arg2: index) -> vector<4xf32> {
+    %0 = vector.insert %arg0, %arg1 [%arg2] : f32 into vector<4xf32>
+    return %0 : vector<4xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32, vector<4xf32>, index) -> vector<4xf32>, sym_name = "insert_dynamic"}> ({
+  ^bb0(%arg0: f32, %arg1: vector<4xf32>, %arg2: index):
+    %0 = "vector.insert"(%arg0, %arg1, %arg2) <{static_position = array<i64: -9223372036854775808>}> : (f32, vector<4xf32>, index) -> vector<4xf32>
+    "func.return"(%0) : (vector<4xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

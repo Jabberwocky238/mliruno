@@ -130,5 +130,104 @@ mod tests {
 
 "#,
         }
+        accept attribute_cover_0 {
+            input: r#"pdl.pattern : benefit(1) {
+    %attr = attribute = 10
+    %type = pdl.apply_native_constraint "return_type_constr"(%attr: !pdl.attribute) : !pdl.type
+    %root = operation -> (%type : !pdl.type)
+    rewrite %root with "rewriter"
+}
+"#,
+            custom: r#"module {
+  pdl.pattern : benefit(1) {
+    %0 = attribute = 10 : i64
+    %1 = apply_native_constraint "return_type_constr"(%0 : !pdl.attribute) : !pdl.type
+    %2 = operation  -> (%1 : !pdl.type)
+    rewrite %2 with "rewriter"
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "pdl.pattern"() <{benefit = 1 : i16}> ({
+    %0 = "pdl.attribute"() <{value = 10 : i64}> : () -> !pdl.attribute
+    %1 = "pdl.apply_native_constraint"(%0) <{isNegated = false, name = "return_type_constr"}> : (!pdl.attribute) -> !pdl.type
+    %2 = "pdl.operation"(%1) <{attributeValueNames = [], operandSegmentSizes = array<i32: 0, 0, 1>}> : (!pdl.type) -> !pdl.operation
+    "pdl.rewrite"(%2) <{name = "rewriter", operandSegmentSizes = array<i32: 1, 0>}> ({
+    }) : (!pdl.operation) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept attribute_cover_1 {
+            input: r#"// Check that we don't treat the trailing location of a pdl.attribute as the
+// attribute value.
+
+pdl.pattern @attribute_with_loc : benefit(1) {
+  %attr = attribute loc("bar")
+
+  %root = operation {"attribute" = %attr}
+  rewrite %root with "rewriter"
+}
+"#,
+            custom: r#"module {
+  pdl.pattern @attribute_with_loc : benefit(1) {
+    %0 = attribute
+    %1 = operation  {"attribute" = %0}
+    rewrite %1 with "rewriter"
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "pdl.pattern"() <{benefit = 1 : i16, sym_name = "attribute_with_loc"}> ({
+    %0 = "pdl.attribute"() : () -> !pdl.attribute
+    %1 = "pdl.operation"(%0) <{attributeValueNames = ["attribute"], operandSegmentSizes = array<i32: 0, 1, 0>}> : (!pdl.attribute) -> !pdl.operation
+    "pdl.rewrite"(%1) <{name = "rewriter", operandSegmentSizes = array<i32: 1, 0>}> ({
+    }) : (!pdl.operation) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept attribute_cover_2 {
+            input: r#"module @attributes {
+  // Check the value of "attr".
+
+  // Check the type of "attr1".
+  pdl.pattern : benefit(1) {
+    %type = type : i64
+    %attr = attribute = 10 : i64
+    %attr1 = attribute : %type
+    %root = operation {"attr" = %attr, "attr1" = %attr1}
+    rewrite %root with "rewriter"
+  }
+}
+"#,
+            custom: r#"module @attributes {
+  pdl.pattern : benefit(1) {
+    %0 = type : i64
+    %1 = attribute = 10 : i64
+    %2 = attribute : %0
+    %3 = operation  {"attr" = %1, "attr1" = %2}
+    rewrite %3 with "rewriter"
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() <{sym_name = "attributes"}> ({
+  "pdl.pattern"() <{benefit = 1 : i16}> ({
+    %0 = "pdl.type"() <{constantType = i64}> : () -> !pdl.type
+    %1 = "pdl.attribute"() <{value = 10 : i64}> : () -> !pdl.attribute
+    %2 = "pdl.attribute"(%0) : (!pdl.type) -> !pdl.attribute
+    %3 = "pdl.operation"(%1, %2) <{attributeValueNames = ["attr", "attr1"], operandSegmentSizes = array<i32: 0, 2, 0>}> : (!pdl.attribute, !pdl.attribute) -> !pdl.operation
+    "pdl.rewrite"(%3) <{name = "rewriter", operandSegmentSizes = array<i32: 1, 0>}> ({
+    }) : (!pdl.operation) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

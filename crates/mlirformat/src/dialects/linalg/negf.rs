@@ -140,5 +140,36 @@ mod tests {
 
 "#,
         }
+        accept negf_cover_0 {
+            input: r#"func.func @negf_tensor(%arg0: tensor<4x8x16xf32>) -> tensor<4x8x16xf32> {
+  %0 = tensor.empty() : tensor<4x8x16xf32>
+  %1 = linalg.negf ins(%arg0 : tensor<4x8x16xf32>) outs(%0: tensor<4x8x16xf32>) -> tensor<4x8x16xf32>
+  return %1 : tensor<4x8x16xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @negf_tensor(%arg0: tensor<4x8x16xf32>) -> tensor<4x8x16xf32> {
+    %0 = tensor.empty() : tensor<4x8x16xf32>
+    %1 = linalg.negf ins(%arg0 : tensor<4x8x16xf32>) outs(%0 : tensor<4x8x16xf32>) -> tensor<4x8x16xf32>
+    return %1 : tensor<4x8x16xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<4x8x16xf32>) -> tensor<4x8x16xf32>, sym_name = "negf_tensor"}> ({
+  ^bb0(%arg0: tensor<4x8x16xf32>):
+    %0 = "tensor.empty"() : () -> tensor<4x8x16xf32>
+    %1 = "linalg.negf"(%arg0, %0) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg1: f32, %arg2: f32):
+      %2 = "arith.negf"(%arg1) <{fastmath = #arith.fastmath<none>}> : (f32) -> f32
+      "linalg.yield"(%2) : (f32) -> ()
+    }) : (tensor<4x8x16xf32>, tensor<4x8x16xf32>) -> tensor<4x8x16xf32>
+    "func.return"(%1) : (tensor<4x8x16xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

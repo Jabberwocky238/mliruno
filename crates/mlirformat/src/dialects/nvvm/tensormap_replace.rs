@@ -67,5 +67,84 @@ mod tests {
 "#,
             error: r#"'nvvm.tensormap.replace' op new_value_attr must be specified and must be a valid elemtype attribute for elemtype field"#,
         }
+        accept tensormap_replace_cover_0 {
+            input: r#"llvm.func @tensormap_replace_rank(%addr : !llvm.ptr<1>, %new_val : i32) {
+  nvvm.tensormap.replace field = rank, new_value = %new_val in %addr : !llvm.ptr<1>, i32
+
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @tensormap_replace_rank(%arg0: !llvm.ptr<1>, %arg1: i32) {
+    nvvm.tensormap.replace field = rank, new_value = %arg1 in %arg0 : !llvm.ptr<1>, i32
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr<1>, i32)>, linkage = #llvm.linkage<external>, sym_name = "tensormap_replace_rank", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr<1>, %arg1: i32):
+    "nvvm.tensormap.replace"(%arg0, %arg1) <{field = #nvvm<tensormap_field rank>}> : (!llvm.ptr<1>, i32) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept tensormap_replace_cover_1 {
+            input: r#"llvm.func @tensormap_replace_box_dim(%addr : !llvm.ptr<1>, %new_val : i32) {
+  nvvm.tensormap.replace field = box_dim[1], new_value = %new_val in %addr : !llvm.ptr<1>, i32
+
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @tensormap_replace_box_dim(%arg0: !llvm.ptr<1>, %arg1: i32) {
+    nvvm.tensormap.replace field = box_dim[1], new_value = %arg1 in %arg0 : !llvm.ptr<1>, i32
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr<1>, i32)>, linkage = #llvm.linkage<external>, sym_name = "tensormap_replace_box_dim", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr<1>, %arg1: i32):
+    "nvvm.tensormap.replace"(%arg0, %arg1) <{field = #nvvm<tensormap_field box_dim>, ord = 1 : i32}> : (!llvm.ptr<1>, i32) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept tensormap_replace_cover_2 {
+            input: r#"llvm.func @tensormap_replace_fill_mode(%addr : !llvm.ptr<1>) {
+  nvvm.tensormap.replace field = fill_mode, new_value = #nvvm.tensormap_fill_mode<zero> in %addr : !llvm.ptr<1>
+
+  nvvm.tensormap.replace field = fill_mode, new_value = #nvvm.tensormap_fill_mode<oob_nan> in %addr : !llvm.ptr<1>
+
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @tensormap_replace_fill_mode(%arg0: !llvm.ptr<1>) {
+    nvvm.tensormap.replace field = fill_mode, new_value = #nvvm.tensormap_fill_mode<zero> in %arg0 : !llvm.ptr<1>
+    nvvm.tensormap.replace field = fill_mode, new_value = #nvvm.tensormap_fill_mode<oob_nan> in %arg0 : !llvm.ptr<1>
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr<1>)>, linkage = #llvm.linkage<external>, sym_name = "tensormap_replace_fill_mode", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr<1>):
+    "nvvm.tensormap.replace"(%arg0) <{field = #nvvm<tensormap_field fill_mode>, new_value_attr = #nvvm.tensormap_fill_mode<zero>}> : (!llvm.ptr<1>) -> ()
+    "nvvm.tensormap.replace"(%arg0) <{field = #nvvm<tensormap_field fill_mode>, new_value_attr = #nvvm.tensormap_fill_mode<oob_nan>}> : (!llvm.ptr<1>) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

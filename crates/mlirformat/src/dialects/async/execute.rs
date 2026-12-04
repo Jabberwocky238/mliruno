@@ -204,5 +204,68 @@ mod tests {
 
 "#,
         }
+        accept execute_cover_0 {
+            input: r#"func.func @async_token_dependencies(%arg0: !async.token) -> !async.token {
+  %token = async.execute [%arg0] {
+    async.yield
+  }
+
+  return %token : !async.token
+}
+"#,
+            custom: r#"module {
+  func.func @async_token_dependencies(%arg0: !async.token) -> !async.token {
+    %token = async.execute [%arg0] {
+      async.yield
+    }
+    return %token : !async.token
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!async.token) -> !async.token, sym_name = "async_token_dependencies"}> ({
+  ^bb0(%arg0: !async.token):
+    %0 = "async.execute"(%arg0) <{operandSegmentSizes = array<i32: 1, 0>}> ({
+      "async.yield"() : () -> ()
+    }) : (!async.token) -> !async.token
+    "func.return"(%0) : (!async.token) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept execute_cover_1 {
+            input: r#"func.func @async_value_operands(%arg0: !async.value<f32>) -> !async.token {
+  %token, %results = async.execute (%arg0 as %arg1: !async.value<f32>) -> !async.value<f32> {
+    async.yield %arg1 : f32
+  }
+
+  return %token : !async.token
+}
+"#,
+            custom: r#"module {
+  func.func @async_value_operands(%arg0: !async.value<f32>) -> !async.token {
+    %token, %bodyResults = async.execute (%arg0 as %arg1: !async.value<f32>) -> !async.value<f32> {
+      async.yield %arg1 : f32
+    }
+    return %token : !async.token
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!async.value<f32>) -> !async.token, sym_name = "async_value_operands"}> ({
+  ^bb0(%arg0: !async.value<f32>):
+    %0:2 = "async.execute"(%arg0) <{operandSegmentSizes = array<i32: 0, 1>}> ({
+    ^bb0(%arg1: f32):
+      "async.yield"(%arg1) : (f32) -> ()
+    }) : (!async.value<f32>) -> (!async.token, !async.value<f32>)
+    "func.return"(%0#0) : (!async.token) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

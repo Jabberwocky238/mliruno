@@ -142,5 +142,36 @@ mod tests {
 
 "#,
         }
+        accept div_unsigned_cover_0 {
+            input: r#"func.func @div_unsigned_tensor(%arg0: tensor<4x8x16xi32>, %arg1: tensor<4x8x16xi32>) -> tensor<4x8x16xi32> {
+  %0 = tensor.empty() : tensor<4x8x16xi32>
+  %1 = linalg.div_unsigned ins(%arg0, %arg1 : tensor<4x8x16xi32>, tensor<4x8x16xi32>) outs(%0: tensor<4x8x16xi32>) -> tensor<4x8x16xi32>
+  return %1 : tensor<4x8x16xi32>
+}
+"#,
+            custom: r#"module {
+  func.func @div_unsigned_tensor(%arg0: tensor<4x8x16xi32>, %arg1: tensor<4x8x16xi32>) -> tensor<4x8x16xi32> {
+    %0 = tensor.empty() : tensor<4x8x16xi32>
+    %1 = linalg.div_unsigned ins(%arg0, %arg1 : tensor<4x8x16xi32>, tensor<4x8x16xi32>) outs(%0 : tensor<4x8x16xi32>) -> tensor<4x8x16xi32>
+    return %1 : tensor<4x8x16xi32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<4x8x16xi32>, tensor<4x8x16xi32>) -> tensor<4x8x16xi32>, sym_name = "div_unsigned_tensor"}> ({
+  ^bb0(%arg0: tensor<4x8x16xi32>, %arg1: tensor<4x8x16xi32>):
+    %0 = "tensor.empty"() : () -> tensor<4x8x16xi32>
+    %1 = "linalg.div_unsigned"(%arg0, %arg1, %0) <{operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg2: i32, %arg3: i32, %arg4: i32):
+      %2 = "arith.divui"(%arg2, %arg3) : (i32, i32) -> i32
+      "linalg.yield"(%2) : (i32) -> ()
+    }) : (tensor<4x8x16xi32>, tensor<4x8x16xi32>, tensor<4x8x16xi32>) -> tensor<4x8x16xi32>
+    "func.return"(%1) : (tensor<4x8x16xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

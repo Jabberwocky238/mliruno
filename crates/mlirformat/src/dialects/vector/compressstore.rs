@@ -147,5 +147,29 @@ mod tests {
 
 "#,
         }
+        accept compressstore_cover_0 {
+            input: r#"func.func @compress_store_op_with_alignment(%arg0: memref<?xindex>, %arg1: vector<11xi1>, %arg2: vector<11xindex>, %c0: index) {
+  vector.compressstore %arg0[%c0], %arg1, %arg2 { alignment = 8 } : memref<?xindex>, vector<11xi1>, vector<11xindex>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @compress_store_op_with_alignment(%arg0: memref<?xindex>, %arg1: vector<11xi1>, %arg2: vector<11xindex>, %arg3: index) {
+    vector.compressstore %arg0[%arg3], %arg1, %arg2 {alignment = 8 : i64} : memref<?xindex>, vector<11xi1>, vector<11xindex>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<?xindex>, vector<11xi1>, vector<11xindex>, index) -> (), sym_name = "compress_store_op_with_alignment"}> ({
+  ^bb0(%arg0: memref<?xindex>, %arg1: vector<11xi1>, %arg2: vector<11xindex>, %arg3: index):
+    "vector.compressstore"(%arg0, %arg3, %arg1, %arg2) <{alignment = 8 : i64}> : (memref<?xindex>, index, vector<11xi1>, vector<11xindex>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

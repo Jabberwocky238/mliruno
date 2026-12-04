@@ -221,5 +221,87 @@ gpu.func @store_scatter_i64_src_value_offset(%src: i64, %offset: vector<1xindex>
 "#,
             error: r#"'xegpu.store' op value elements must match chunk size 2"#,
         }
+        accept store_cover_0 {
+            input: r#"gpu.module @test {
+func.func @scatter_ops_coalesce_chunksize(%src: memref<512xf32>) {
+  %1 = arith.constant dense<1>: vector<16x32xi1>
+  %offset = arith.constant dense<12> : vector<16x32xindex>
+  %3 = xegpu.load %src[%offset], %1
+      : memref<512xf32>, vector<16x32xindex>, vector<16x32xi1> -> vector<16x32xf32>
+  xegpu.store %3, %src[%offset], %1 <{layout = #xegpu.layout<inst_data = [16, 16]>}>
+      : vector<16x32xf32>, memref<512xf32>, vector<16x32xindex>, vector<16x32xi1>
+  return
+}
+}
+"#,
+            custom: r#"module {
+  gpu.module @test {
+    func.func @scatter_ops_coalesce_chunksize(%arg0: memref<512xf32>) {
+      %cst = arith.constant dense<true> : vector<16x32xi1>
+      %cst_0 = arith.constant dense<12> : vector<16x32xindex>
+      %0 = xegpu.load %arg0[%cst_0], %cst  : memref<512xf32>, vector<16x32xindex>, vector<16x32xi1> -> vector<16x32xf32>
+      xegpu.store %0, %arg0[%cst_0], %cst <{layout = #xegpu.layout<inst_data = [16, 16]>}> : vector<16x32xf32>, memref<512xf32>, vector<16x32xindex>, vector<16x32xi1>
+      return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "test"}> ({
+    "func.func"() <{function_type = (memref<512xf32>) -> (), sym_name = "scatter_ops_coalesce_chunksize"}> ({
+    ^bb0(%arg0: memref<512xf32>):
+      %0 = "arith.constant"() <{value = dense<true> : vector<16x32xi1>}> : () -> vector<16x32xi1>
+      %1 = "arith.constant"() <{value = dense<12> : vector<16x32xindex>}> : () -> vector<16x32xindex>
+      %2 = "xegpu.load"(%arg0, %1, %0) : (memref<512xf32>, vector<16x32xindex>, vector<16x32xi1>) -> vector<16x32xf32>
+      "xegpu.store"(%2, %arg0, %1, %0) <{layout = #xegpu.layout<inst_data = [16, 16]>}> : (vector<16x32xf32>, memref<512xf32>, vector<16x32xindex>, vector<16x32xi1>) -> ()
+      "func.return"() : () -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept store_cover_1 {
+            input: r#"gpu.module @test {
+  // Self-derived sg layout: 256 threads / 16 = 16 subgroups, sg_data = 16.
+  gpu.func @store_scatter(%dest: memref<256xf16>) kernel attributes {known_block_size = array<i32: 256, 1, 1>} {
+    %val = arith.constant dense<25.5> : vector<256xf16>
+    %offset = arith.constant dense<0> : vector<256xindex>
+    %mask = arith.constant dense<1> : vector<256xi1>
+    xegpu.store %val, %dest[%offset], %mask {chunk_size = 1, l1_hint = #xegpu.cache_hint<cached>}
+      : vector<256xf16>, memref<256xf16>, vector<256xindex>, vector<256xi1>
+    gpu.return
+  }
+}
+"#,
+            custom: r#"module {
+  gpu.module @test {
+    gpu.func @store_scatter(%arg0: memref<256xf16>) kernel attributes {known_block_size = array<i32: 256, 1, 1>} {
+      %cst = arith.constant dense<2.550000e+01> : vector<256xf16>
+      %cst_0 = arith.constant dense<0> : vector<256xindex>
+      %cst_1 = arith.constant dense<true> : vector<256xi1>
+      xegpu.store %cst, %arg0[%cst_0], %cst_1 <{chunk_size = 1 : i64, l1_hint = #xegpu.cache_hint<cached>}> : vector<256xf16>, memref<256xf16>, vector<256xindex>, vector<256xi1>
+      gpu.return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "test"}> ({
+    "gpu.func"() <{function_type = (memref<256xf16>) -> (), kernel, known_block_size = array<i32: 256, 1, 1>}> ({
+    ^bb0(%arg0: memref<256xf16>):
+      %0 = "arith.constant"() <{value = dense<2.550000e+01> : vector<256xf16>}> : () -> vector<256xf16>
+      %1 = "arith.constant"() <{value = dense<0> : vector<256xindex>}> : () -> vector<256xindex>
+      %2 = "arith.constant"() <{value = dense<true> : vector<256xi1>}> : () -> vector<256xi1>
+      "xegpu.store"(%0, %arg0, %1, %2) <{chunk_size = 1 : i64, l1_hint = #xegpu.cache_hint<cached>}> : (vector<256xf16>, memref<256xf16>, vector<256xindex>, vector<256xi1>) -> ()
+      "gpu.return"() : () -> ()
+    }) {sym_name = "store_scatter"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

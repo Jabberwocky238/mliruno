@@ -116,5 +116,65 @@ mod tests {
 
 "#,
         }
+        accept atomic_rmw_cover_0 {
+            input: r#"gpu.module @kernels {
+  gpu.func @kernel(%memref: memref<i32>) kernel {
+    %c0 = arith.constant 0 : i32
+    %c1 = arith.constant 1 : i32
+    %c2 = arith.constant 2 : i32
+    %block = memref.atomic_rmw addi %c1, %memref[] : (i32, memref<i32>) -> i32
+    scf.while: () -> () {
+      %value = memref.atomic_rmw addi %c0, %memref[] : (i32, memref<i32>) -> i32
+      %cond = arith.cmpi slt, %value, %c2 : i32
+      scf.condition(%cond)
+    } do {
+      scf.yield
+    }
+    gpu.return
+  }
+}
+"#,
+            custom: r#"module {
+  gpu.module @kernels {
+    gpu.func @kernel(%arg0: memref<i32>) kernel {
+      %c0_i32 = arith.constant 0 : i32
+      %c1_i32 = arith.constant 1 : i32
+      %c2_i32 = arith.constant 2 : i32
+      %0 = memref.atomic_rmw addi %c1_i32, %arg0[] : (i32, memref<i32>) -> i32
+      scf.while : () -> () {
+        %1 = memref.atomic_rmw addi %c0_i32, %arg0[] : (i32, memref<i32>) -> i32
+        %2 = arith.cmpi slt, %1, %c2_i32 : i32
+        scf.condition(%2)
+      } do {
+        scf.yield
+      }
+      gpu.return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "kernels"}> ({
+    "gpu.func"() <{function_type = (memref<i32>) -> (), kernel}> ({
+    ^bb0(%arg0: memref<i32>):
+      %0 = "arith.constant"() <{value = 0 : i32}> : () -> i32
+      %1 = "arith.constant"() <{value = 1 : i32}> : () -> i32
+      %2 = "arith.constant"() <{value = 2 : i32}> : () -> i32
+      %3 = "memref.atomic_rmw"(%1, %arg0) <{kind = 1 : i64}> : (i32, memref<i32>) -> i32
+      "scf.while"() ({
+        %4 = "memref.atomic_rmw"(%0, %arg0) <{kind = 1 : i64}> : (i32, memref<i32>) -> i32
+        %5 = "arith.cmpi"(%4, %2) <{predicate = 2 : i64}> : (i32, i32) -> i1
+        "scf.condition"(%5) : (i1) -> ()
+      }, {
+        "scf.yield"() : () -> ()
+      }) : () -> ()
+      "gpu.return"() : () -> ()
+    }) {sym_name = "kernel"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

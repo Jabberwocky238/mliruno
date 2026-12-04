@@ -153,5 +153,65 @@ func.func @sparse_select(%arg0: f64) -> f64 {
 
 "#,
         }
+        accept yield_cover_0 {
+            input: r#"// Regression test for https://github.com/llvm/llvm-project/issues/177856:
+// sparse_tensor.foreach over a rank-0 (scalar) dense tensor must not crash.
+// The LoopEmitter called getValPosits() which invoked std::vector::back()
+// on an empty container because no loop levels were entered for rank-0.
+
+func.func @foreach_scalar_no_reduc(%arg0: tensor<i32>) {
+  sparse_tensor.foreach in %arg0 : tensor<i32> do {
+    ^bb0(%v: i32):
+  }
+  return
+}
+
+func.func @foreach_scalar_with_reduc(%arg0: tensor<i32>, %arg1: i32) -> i32 {
+  %ret = sparse_tensor.foreach in %arg0 init(%arg1): tensor<i32>, i32 -> i32
+  do {
+    ^bb0(%v: i32, %r: i32):
+      sparse_tensor.yield %v : i32
+  }
+  return %ret : i32
+}
+"#,
+            custom: r#"module {
+  func.func @foreach_scalar_no_reduc(%arg0: tensor<i32>) {
+    sparse_tensor.foreach in %arg0 : tensor<i32> do {
+    ^bb0(%arg1: i32):
+    }
+    return
+  }
+  func.func @foreach_scalar_with_reduc(%arg0: tensor<i32>, %arg1: i32) -> i32 {
+    %0 = sparse_tensor.foreach in %arg0 init(%arg1) : tensor<i32>, i32 -> i32 do {
+    ^bb0(%arg2: i32, %arg3: i32):
+      sparse_tensor.yield %arg2 : i32
+    }
+    return %0 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<i32>) -> (), sym_name = "foreach_scalar_no_reduc"}> ({
+  ^bb0(%arg4: tensor<i32>):
+    "sparse_tensor.foreach"(%arg4) ({
+    ^bb0(%arg5: i32):
+      "sparse_tensor.yield"() : () -> ()
+    }) : (tensor<i32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<i32>, i32) -> i32, sym_name = "foreach_scalar_with_reduc"}> ({
+  ^bb0(%arg0: tensor<i32>, %arg1: i32):
+    %0 = "sparse_tensor.foreach"(%arg0, %arg1) ({
+    ^bb0(%arg2: i32, %arg3: i32):
+      "sparse_tensor.yield"(%arg2) : (i32) -> ()
+    }) : (tensor<i32>, i32) -> i32
+    "func.return"(%0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

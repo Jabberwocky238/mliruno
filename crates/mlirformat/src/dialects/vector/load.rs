@@ -162,5 +162,32 @@ mod tests {
 
 "#,
         }
+        accept load_cover_0 {
+            input: r#"func.func @vector_load_aligned(%arg0 : memref<4xf32, #spirv.storage_class<StorageBuffer>>) -> vector<4xf32> {
+  %idx = arith.constant 0 : index
+  %0 = vector.load %arg0[%idx] { alignment = 8 } : memref<4xf32, #spirv.storage_class<StorageBuffer>>, vector<4xf32>
+  return %0: vector<4xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @vector_load_aligned(%arg0: memref<4xf32, #spirv.storage_class<StorageBuffer>>) -> vector<4xf32> {
+    %c0 = arith.constant 0 : index
+    %0 = vector.load %arg0[%c0] {alignment = 8 : i64} : memref<4xf32, #spirv.storage_class<StorageBuffer>>, vector<4xf32>
+    return %0 : vector<4xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<4xf32, #spirv.storage_class<StorageBuffer>>) -> vector<4xf32>, sym_name = "vector_load_aligned"}> ({
+  ^bb0(%arg0: memref<4xf32, #spirv.storage_class<StorageBuffer>>):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "vector.load"(%arg0, %0) <{alignment = 8 : i64}> : (memref<4xf32, #spirv.storage_class<StorageBuffer>>, index) -> vector<4xf32>
+    "func.return"(%1) : (vector<4xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

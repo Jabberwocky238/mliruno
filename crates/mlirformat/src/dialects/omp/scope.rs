@@ -191,5 +191,92 @@ llvm.func @scope_private(%x_ptr: !llvm.ptr) {
 
 "#,
         }
+        accept scope_cover_0 {
+            input: r#"// Scope with reduction: reduction vars initialized before scope body,
+// __kmpc_reduce / __kmpc_end_reduce emitted + scope barrier
+
+omp.declare_reduction @add_f32 : f32 init {
+^bb0(%arg0: f32):
+  %c = llvm.mlir.constant(0.0 : f32) : f32
+  omp.yield(%c : f32)
+} combiner {
+^bb0(%arg0: f32, %arg1: f32):
+  %r = llvm.fadd %arg0, %arg1 : f32
+  omp.yield(%r : f32)
+}
+
+llvm.func @scope_reduction(%ptr: !llvm.ptr) {
+  omp.parallel {
+    omp.scope reduction(@add_f32 %ptr -> %arg0 : !llvm.ptr) {
+      %c = llvm.mlir.constant(1.0 : f32) : f32
+      %v = llvm.load %arg0 : !llvm.ptr -> f32
+      %r = llvm.fadd %v, %c : f32
+      llvm.store %r, %arg0 : f32, !llvm.ptr
+      omp.terminator
+    }
+    omp.terminator
+  }
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  omp.declare_reduction @add_f32 : f32 init {
+  ^bb0(%arg0: f32):
+    %0 = llvm.mlir.constant(0.000000e+00 : f32) : f32
+    omp.yield(%0 : f32)
+  } combiner {
+  ^bb0(%arg0: f32, %arg1: f32):
+    %0 = llvm.fadd %arg0, %arg1 : f32
+    omp.yield(%0 : f32)
+  }
+  llvm.func @scope_reduction(%arg0: !llvm.ptr) {
+    omp.parallel {
+      omp.scope reduction(@add_f32 %arg0 -> %arg1 : !llvm.ptr) {
+        %0 = llvm.mlir.constant(1.000000e+00 : f32) : f32
+        %1 = llvm.load %arg1 : !llvm.ptr -> f32
+        %2 = llvm.fadd %1, %0 : f32
+        llvm.store %2, %arg1 : f32, !llvm.ptr
+        omp.terminator
+      }
+      omp.terminator
+    }
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "omp.declare_reduction"() <{sym_name = "add_f32", type = f32}> ({
+  }, {
+  ^bb0(%arg4: f32):
+    %4 = "llvm.mlir.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+    "omp.yield"(%4) : (f32) -> ()
+  }, {
+  ^bb0(%arg2: f32, %arg3: f32):
+    %3 = "llvm.fadd"(%arg2, %arg3) <{fastmathFlags = #llvm.fastmath<none>}> : (f32, f32) -> f32
+    "omp.yield"(%3) : (f32) -> ()
+  }, {
+  }, {
+  }, {
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr)>, linkage = #llvm.linkage<external>, sym_name = "scope_reduction", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    "omp.parallel"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0>}> ({
+      "omp.scope"(%arg0) <{operandSegmentSizes = array<i32: 0, 0, 0, 1>, reduction_byref = array<i1: false>, reduction_syms = [@add_f32]}> ({
+      ^bb0(%arg1: !llvm.ptr):
+        %0 = "llvm.mlir.constant"() <{value = 1.000000e+00 : f32}> : () -> f32
+        %1 = "llvm.load"(%arg1) <{ordering = 0 : i64}> : (!llvm.ptr) -> f32
+        %2 = "llvm.fadd"(%1, %0) <{fastmathFlags = #llvm.fastmath<none>}> : (f32, f32) -> f32
+        "llvm.store"(%2, %arg1) <{ordering = 0 : i64}> : (f32, !llvm.ptr) -> ()
+        "omp.terminator"() : () -> ()
+      }) : (!llvm.ptr) -> ()
+      "omp.terminator"() : () -> ()
+    }) : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

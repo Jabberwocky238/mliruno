@@ -88,5 +88,29 @@ func.func @scalar_ext(%v: f8E5M2) -> f16 {
 
 "#,
         }
+        accept extf_cover_0 {
+            input: r#"func.func @extf_f8E8M0FNU_to_f32_no_nan(%arg0 : f8E8M0FNU) -> f32 {
+    %0 = arith.extf %arg0 fastmath<nnan> : f8E8M0FNU to f32
+    return %0 : f32
+}
+"#,
+            custom: r#"module {
+  func.func @extf_f8E8M0FNU_to_f32_no_nan(%arg0: f8E8M0FNU) -> f32 {
+    %0 = arith.extf %arg0 fastmath<nnan> : f8E8M0FNU to f32
+    return %0 : f32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f8E8M0FNU) -> f32, sym_name = "extf_f8E8M0FNU_to_f32_no_nan"}> ({
+  ^bb0(%arg0: f8E8M0FNU):
+    %0 = "arith.extf"(%arg0) <{fastmath = #arith.fastmath<nnan>}> : (f8E8M0FNU) -> f32
+    "func.return"(%0) : (f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

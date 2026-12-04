@@ -148,5 +148,46 @@ module {
 "#,
             error: r#"'affine.max' op affine map expect at least one result"#,
         }
+        accept max_cover_0 {
+            input: r#"func.func @affine_max(%arg0 : index, %arg1 : index, %arg2 : index) {
+  %0 = affine.max affine_map<(d0)[s0] -> (1000, d0 + 512, s0)> (%arg0)[%arg1]
+  %1 = affine.max affine_map<(d0, d1)[s0] -> (d0 - d1, s0 + 512)> (%arg0, %arg1)[%arg2]
+  %2 = affine.max affine_map<()[s0, s1] -> (s0 - s1, 11)> ()[%arg1, %arg2]
+  %3 = affine.max affine_map<()[] -> (77, 78, 79)> ()[]
+  return
+}
+"#,
+            custom: r#"#map = affine_map<(d0)[s0] -> (1000, d0 + 512, s0)>
+#map1 = affine_map<(d0, d1)[s0] -> (d0 - d1, s0 + 512)>
+#map2 = affine_map<()[s0, s1] -> (s0 - s1, 11)>
+#map3 = affine_map<() -> (77, 78, 79)>
+module {
+  func.func @affine_max(%arg0: index, %arg1: index, %arg2: index) {
+    %0 = affine.max #map(%arg0)[%arg1]
+    %1 = affine.max #map1(%arg0, %arg1)[%arg2]
+    %2 = affine.max #map2()[%arg1, %arg2]
+    %3 = affine.max #map3()
+    return
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0)[s0] -> (1000, d0 + 512, s0)>
+#map1 = affine_map<(d0, d1)[s0] -> (d0 - d1, s0 + 512)>
+#map2 = affine_map<()[s0, s1] -> (s0 - s1, 11)>
+#map3 = affine_map<() -> (77, 78, 79)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (index, index, index) -> (), sym_name = "affine_max"}> ({
+  ^bb0(%arg0: index, %arg1: index, %arg2: index):
+    %0 = "affine.max"(%arg0, %arg1) <{map = #map}> : (index, index) -> index
+    %1 = "affine.max"(%arg0, %arg1, %arg2) <{map = #map1}> : (index, index, index) -> index
+    %2 = "affine.max"(%arg1, %arg2) <{map = #map2}> : (index, index) -> index
+    %3 = "affine.max"() <{map = #map3}> : () -> index
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

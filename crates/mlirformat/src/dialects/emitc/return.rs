@@ -124,5 +124,26 @@ emitc.file "file_two" {
 
 "#,
         }
+        accept return_cover_0 {
+            input: r#"emitc.func @bar(%arg0: i32) -> i32 {
+    emitc.return %arg0 : i32
+}
+"#,
+            custom: r#"module {
+  emitc.func @bar(%arg0: i32) -> i32 {
+    return %arg0 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "emitc.func"() <{function_type = (i32) -> i32, sym_name = "bar"}> ({
+  ^bb0(%arg0: i32):
+    "emitc.return"(%arg0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

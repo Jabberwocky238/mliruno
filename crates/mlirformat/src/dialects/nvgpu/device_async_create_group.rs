@@ -225,5 +225,19 @@ func.func @too_small_column_size_f16(%arg0: memref<128x128xf16>,
 
 "#,
         }
+        accept device_async_create_group_cover_0 {
+            input: r#"  %0 = nvgpu.device_async_create_group
+"#,
+            custom: r#"module {
+  %0 = nvgpu.device_async_create_group 
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  %0 = "nvgpu.device_async_create_group"() : () -> !nvgpu.device.async.token
+}) : () -> ()
+
+"#,
+        }
     }
 }

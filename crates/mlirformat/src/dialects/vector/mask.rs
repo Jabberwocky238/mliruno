@@ -154,5 +154,32 @@ mod tests {
 
 "#,
         }
+        accept mask_cover_0 {
+            input: r#"func.func @no_fold_empty_mask_scalar_result_with_passthru(
+    %mask : vector<1xi1>, %passthru : i32, %val : i32) -> i32 {
+  %result = vector.mask %mask, %passthru { vector.yield %val : i32 } : vector<1xi1> -> i32
+  return %result : i32
+}
+"#,
+            custom: r#"module {
+  func.func @no_fold_empty_mask_scalar_result_with_passthru(%arg0: vector<1xi1>, %arg1: i32, %arg2: i32) -> i32 {
+    %0 = vector.mask %arg0, %arg1 { vector.yield %arg2 : i32 } : vector<1xi1> -> i32
+    return %0 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<1xi1>, i32, i32) -> i32, sym_name = "no_fold_empty_mask_scalar_result_with_passthru"}> ({
+  ^bb0(%arg0: vector<1xi1>, %arg1: i32, %arg2: i32):
+    %0 = "vector.mask"(%arg0, %arg1) ({
+      "vector.yield"(%arg2) : (i32) -> ()
+    }) : (vector<1xi1>, i32) -> i32
+    "func.return"(%0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

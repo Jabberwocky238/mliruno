@@ -138,5 +138,32 @@ mod tests {
 
 "#,
         }
+        accept view_cover_0 {
+            input: r#"func.func @non_fold_view_same_source_dynamic_size(%0: memref<?xi8>, %arg0 : index) -> memref<?xi8> {
+  %c0 = arith.constant 0: index
+  %res = memref.view %0[%c0][%arg0] : memref<?xi8> to memref<?xi8>
+  return %res : memref<?xi8>
+}
+"#,
+            custom: r#"module {
+  func.func @non_fold_view_same_source_dynamic_size(%arg0: memref<?xi8>, %arg1: index) -> memref<?xi8> {
+    %c0 = arith.constant 0 : index
+    %view = memref.view %arg0[%c0][%arg1] : memref<?xi8> to memref<?xi8>
+    return %view : memref<?xi8>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<?xi8>, index) -> memref<?xi8>, sym_name = "non_fold_view_same_source_dynamic_size"}> ({
+  ^bb0(%arg0: memref<?xi8>, %arg1: index):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "memref.view"(%arg0, %0, %arg1) : (memref<?xi8>, index, index) -> memref<?xi8>
+    "func.return"(%1) : (memref<?xi8>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

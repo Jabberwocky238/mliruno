@@ -59,5 +59,53 @@ mod cases {
 
 "#,
         }
+        accept packed_trunc_2xfp8_cover_0 {
+            input: r#"func.func @packed_truncx2(%v: f32, %w: f32) -> vector<4xf8E4M3FN> {
+  %ret = amdgpu.packed_trunc_2xfp8 %v, %w into undef[word 0] : f32 to vector<4xf8E4M3FN>
+  func.return %ret : vector<4xf8E4M3FN>
+}
+"#,
+            custom: r#"module {
+  func.func @packed_truncx2(%arg0: f32, %arg1: f32) -> vector<4xf8E4M3FN> {
+    %0 = amdgpu.packed_trunc_2xfp8 %arg0, %arg1 into undef[word 0] : f32 to vector<4xf8E4M3FN>
+    return %0 : vector<4xf8E4M3FN>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32, f32) -> vector<4xf8E4M3FN>, sym_name = "packed_truncx2"}> ({
+  ^bb0(%arg0: f32, %arg1: f32):
+    %0 = "amdgpu.packed_trunc_2xfp8"(%arg0, %arg1) <{operandSegmentSizes = array<i32: 1, 1, 0>, wordIndex = 0 : i32}> : (f32, f32) -> vector<4xf8E4M3FN>
+    "func.return"(%0) : (vector<4xf8E4M3FN>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept packed_trunc_2xfp8_cover_1 {
+            input: r#"func.func @packed_truncx2_into(%v: f32, %w: f32, %existing: vector<4xf8E5M2>) -> vector<4xf8E5M2> {
+  %ret = amdgpu.packed_trunc_2xfp8 %v, %w into %existing[word 1] : f32 to vector<4xf8E5M2> into vector<4xf8E5M2>
+  func.return %ret : vector<4xf8E5M2>
+}
+"#,
+            custom: r#"module {
+  func.func @packed_truncx2_into(%arg0: f32, %arg1: f32, %arg2: vector<4xf8E5M2>) -> vector<4xf8E5M2> {
+    %0 = amdgpu.packed_trunc_2xfp8 %arg0, %arg1 into %arg2[word 1] : f32 to vector<4xf8E5M2> into vector<4xf8E5M2>
+    return %0 : vector<4xf8E5M2>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32, f32, vector<4xf8E5M2>) -> vector<4xf8E5M2>, sym_name = "packed_truncx2_into"}> ({
+  ^bb0(%arg0: f32, %arg1: f32, %arg2: vector<4xf8E5M2>):
+    %0 = "amdgpu.packed_trunc_2xfp8"(%arg0, %arg1, %arg2) <{operandSegmentSizes = array<i32: 1, 1, 1>, wordIndex = 1 : i32}> : (f32, f32, vector<4xf8E5M2>) -> vector<4xf8E5M2>
+    "func.return"(%0) : (vector<4xf8E5M2>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

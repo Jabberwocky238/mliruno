@@ -164,5 +164,55 @@ mod tests {
 "#,
             error: r#"'gpu.barrier' op named barriers require workgroup scope"#,
         }
+        accept barrier_cover_0 {
+            input: r#"// Only workgroup address space accesses required to be visible.
+gpu.barrier memfence [#gpu.address_space<workgroup>]
+// No memory accesses required to be visible.
+gpu.barrier memfence []
+// All memory accesses required to be visible.
+gpu.barrier
+"#,
+            custom: r#"module {
+  gpu.barrier memfence [#gpu.address_space<workgroup>]
+  gpu.barrier memfence []
+  gpu.barrier
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.barrier"() <{address_spaces = [#gpu.address_space<workgroup>], scope = #gpu.barrier_scope<workgroup>}> : () -> ()
+  "gpu.barrier"() <{address_spaces = [], scope = #gpu.barrier_scope<workgroup>}> : () -> ()
+  "gpu.barrier"() <{scope = #gpu.barrier_scope<workgroup>}> : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept barrier_cover_1 {
+            input: r#"func.func @initialize_named_barrier(%member_count : i32) {
+  %nb = gpu.initialize_named_barrier %member_count : i32 -> !gpu.named_barrier
+  gpu.barrier named(%nb : !gpu.named_barrier)
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @initialize_named_barrier(%arg0: i32) {
+    %0 = gpu.initialize_named_barrier %arg0 : i32 -> !gpu.named_barrier
+    gpu.barrier named(%0 : !gpu.named_barrier)
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32) -> (), sym_name = "initialize_named_barrier"}> ({
+  ^bb0(%arg0: i32):
+    %0 = "gpu.initialize_named_barrier"(%arg0) : (i32) -> !gpu.named_barrier
+    "gpu.barrier"(%0) <{scope = #gpu.barrier_scope<workgroup>}> : (!gpu.named_barrier) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

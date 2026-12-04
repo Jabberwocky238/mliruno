@@ -169,5 +169,42 @@ mod tests {
 
 "#,
         }
+        accept apply_registered_pass_cover_0 {
+            input: r#"module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg1: !transform.any_op) {
+    %1 = transform.structured.match ops{["func.func"]} in %arg1 : (!transform.any_op) -> !transform.any_op
+    %2 = transform.get_parent_op %1 { deduplicate } : (!transform.any_op) -> !transform.any_op
+    %multiple_symbol_names = transform.param.constant ["a","b"] -> !transform.any_param
+    transform.apply_registered_pass "symbol-privatize"
+        with options = { exclude = %multiple_symbol_names } to %2
+        : (!transform.any_op, !transform.any_param) -> !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg0: !transform.any_op) {
+    %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+    %1 = transform.get_parent_op %0 {deduplicate} : (!transform.any_op) -> !transform.any_op
+    %2 = transform.param.constant ["a", "b"] -> !transform.any_param
+    %3 = transform.apply_registered_pass "symbol-privatize" with options = {"exclude" = %2} to %1 : (!transform.any_op, !transform.any_param) -> !transform.any_op
+    transform.yield 
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "transform.named_sequence"() <{function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+  ^bb0(%arg0: !transform.any_op):
+    %0 = "transform.structured.match"(%arg0) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.any_op
+    %1 = "transform.get_parent_op"(%0) <{deduplicate, nth_parent = 1 : i64}> : (!transform.any_op) -> !transform.any_op
+    %2 = "transform.param.constant"() <{value = ["a", "b"]}> : () -> !transform.any_param
+    %3 = "transform.apply_registered_pass"(%1, %2) <{options = {exclude = #transform.param_operand<index = 0 : i64>}, pass_name = "symbol-privatize"}> : (!transform.any_op, !transform.any_param) -> !transform.any_op
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+}) {transform.with_named_sequence} : () -> ()
+
+"#,
+        }
     }
 }

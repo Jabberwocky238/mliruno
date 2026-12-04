@@ -145,5 +145,29 @@ mod cases {
 
 "#,
         }
+        accept dpp_cover_0 {
+            input: r#"func.func @row_bcast_dpp_f32(%arg0: f32, %arg1: f32) -> f32 {
+  %0 = amdgpu.dpp %arg0 %arg1 row_bcast_15 { bound_ctrl = true } : f32
+    return %0 : f32
+}
+"#,
+            custom: r#"module {
+  func.func @row_bcast_dpp_f32(%arg0: f32, %arg1: f32) -> f32 {
+    %0 = amdgpu.dpp %arg0 %arg1 row_bcast_15 {bound_ctrl = true} : f32
+    return %0 : f32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32, f32) -> f32, sym_name = "row_bcast_dpp_f32"}> ({
+  ^bb0(%arg0: f32, %arg1: f32):
+    %0 = "amdgpu.dpp"(%arg0, %arg1) <{bank_mask = 15 : i32, bound_ctrl = true, kind = #amdgpu<dpp_perm row_bcast_15>, row_mask = 15 : i32}> : (f32, f32) -> f32
+    "func.return"(%0) : (f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

@@ -430,5 +430,824 @@ llvm.func @taskloop_nogroup_inreduction(%x : !llvm.ptr, %lb : i32, %ub : i32, %s
 
 "#,
         }
+        accept taskloop_context_cover_0 {
+            input: r#"omp.private {type = private} @_QFtestEi_private_i32 : i32
+
+omp.private {type = firstprivate} @_QFtestEa_firstprivate_i32 : i32 copy {
+^bb0(%arg0: !llvm.ptr, %arg1: !llvm.ptr):
+  %0 = llvm.load %arg0 : !llvm.ptr -> i32
+  llvm.store %0, %arg1 : i32, !llvm.ptr
+  omp.yield(%arg1 : !llvm.ptr)
+}
+
+
+llvm.func @_QPtest() {
+  %0 = llvm.mlir.constant(1 : i64) : i64
+  %1 = llvm.alloca %0 x i32 {bindc_name = "i"} : (i64) -> !llvm.ptr
+  %3 = llvm.alloca %0 x i32 {bindc_name = "a"} : (i64) -> !llvm.ptr
+  %6 = llvm.mlir.constant(20 : i32) : i32
+  llvm.store %6, %3 : i32, !llvm.ptr
+  %7 = llvm.mlir.constant(1 : i32) : i32
+  %8 = llvm.mlir.constant(5 : i32) : i32
+  %9 = llvm.mlir.constant(1 : i32) : i32
+  omp.taskloop.context untied private(@_QFtestEa_firstprivate_i32 %3 -> %arg0, @_QFtestEi_private_i32 %1 -> %arg1 : !llvm.ptr, !llvm.ptr) {
+    omp.taskloop.wrapper {
+      omp.loop_nest (%arg2) : i32 = (%7) to (%8) inclusive step (%9) {
+        llvm.store %arg2, %arg1 : i32, !llvm.ptr
+        %10 = llvm.load %arg0 : !llvm.ptr -> i32
+        %11 = llvm.mlir.constant(1 : i32) : i32
+        %12 = llvm.add %10, %11 : i32
+        llvm.store %12, %arg0 : i32, !llvm.ptr
+        omp.yield
+      }
+    }
+    omp.terminator
+  } {omp.combined}
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  omp.private {type = private} @_QFtestEi_private_i32 : i32
+  omp.private {type = firstprivate} @_QFtestEa_firstprivate_i32 : i32 copy {
+  ^bb0(%arg0: !llvm.ptr, %arg1: !llvm.ptr):
+    %0 = llvm.load %arg0 : !llvm.ptr -> i32
+    llvm.store %0, %arg1 : i32, !llvm.ptr
+    omp.yield(%arg1 : !llvm.ptr)
+  }
+  llvm.func @_QPtest() {
+    %0 = llvm.mlir.constant(1 : i64) : i64
+    %1 = llvm.alloca %0 x i32 {bindc_name = "i"} : (i64) -> !llvm.ptr
+    %2 = llvm.alloca %0 x i32 {bindc_name = "a"} : (i64) -> !llvm.ptr
+    %3 = llvm.mlir.constant(20 : i32) : i32
+    llvm.store %3, %2 : i32, !llvm.ptr
+    %4 = llvm.mlir.constant(1 : i32) : i32
+    %5 = llvm.mlir.constant(5 : i32) : i32
+    %6 = llvm.mlir.constant(1 : i32) : i32
+    omp.taskloop.context untied private(@_QFtestEa_firstprivate_i32 %2 -> %arg0, @_QFtestEi_private_i32 %1 -> %arg1 : !llvm.ptr, !llvm.ptr) {
+      omp.taskloop.wrapper {
+        omp.loop_nest (%arg2) : i32 = (%4) to (%5) inclusive step (%6) {
+          llvm.store %arg2, %arg1 : i32, !llvm.ptr
+          %7 = llvm.load %arg0 : !llvm.ptr -> i32
+          %8 = llvm.mlir.constant(1 : i32) : i32
+          %9 = llvm.add %7, %8 : i32
+          llvm.store %9, %arg0 : i32, !llvm.ptr
+          omp.yield
+        }
+      }
+      omp.terminator
+    } {omp.combined}
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "omp.private"() <{data_sharing_type = #omp<data_sharing_type{type = private}>, sym_name = "_QFtestEi_private_i32", type = i32}> ({
+  }, {
+  }, {
+  }) : () -> ()
+  "omp.private"() <{data_sharing_type = #omp<data_sharing_type{type = firstprivate}>, sym_name = "_QFtestEa_firstprivate_i32", type = i32}> ({
+  }, {
+  ^bb0(%arg3: !llvm.ptr, %arg4: !llvm.ptr):
+    %10 = "llvm.load"(%arg3) <{ordering = 0 : i64}> : (!llvm.ptr) -> i32
+    "llvm.store"(%10, %arg4) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+    "omp.yield"(%arg4) : (!llvm.ptr) -> ()
+  }, {
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "_QPtest", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    %0 = "llvm.mlir.constant"() <{value = 1 : i64}> : () -> i64
+    %1 = "llvm.alloca"(%0) <{elem_type = i32}> {bindc_name = "i"} : (i64) -> !llvm.ptr
+    %2 = "llvm.alloca"(%0) <{elem_type = i32}> {bindc_name = "a"} : (i64) -> !llvm.ptr
+    %3 = "llvm.mlir.constant"() <{value = 20 : i32}> : () -> i32
+    "llvm.store"(%3, %2) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+    %4 = "llvm.mlir.constant"() <{value = 1 : i32}> : () -> i32
+    %5 = "llvm.mlir.constant"() <{value = 5 : i32}> : () -> i32
+    %6 = "llvm.mlir.constant"() <{value = 1 : i32}> : () -> i32
+    "omp.taskloop.context"(%2, %1) <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 2, 0>, private_syms = [@_QFtestEa_firstprivate_i32, @_QFtestEi_private_i32], untied}> ({
+    ^bb0(%arg0: !llvm.ptr, %arg1: !llvm.ptr):
+      "omp.taskloop.wrapper"() ({
+        "omp.loop_nest"(%4, %5, %6) <{loop_inclusive}> ({
+        ^bb0(%arg2: i32):
+          "llvm.store"(%arg2, %arg1) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+          %7 = "llvm.load"(%arg0) <{ordering = 0 : i64}> : (!llvm.ptr) -> i32
+          %8 = "llvm.mlir.constant"() <{value = 1 : i32}> : () -> i32
+          %9 = "llvm.add"(%7, %8) <{overflowFlags = 0 : i32}> : (i32, i32) -> i32
+          "llvm.store"(%9, %arg0) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+          "omp.yield"() : () -> ()
+        }) : (i32, i32, i32) -> ()
+      }) : () -> ()
+      "omp.terminator"() : () -> ()
+    }) {omp.combined} : (!llvm.ptr, !llvm.ptr) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept taskloop_context_cover_1 {
+            input: r#"omp.private {type = private} @_QFtestEi_private_i32 : i32
+
+omp.private {type = firstprivate} @_QFtestEa_firstprivate_i32 : i32 copy {
+^bb0(%arg0: !llvm.ptr, %arg1: !llvm.ptr):
+  %0 = llvm.load %arg0 : !llvm.ptr -> i32
+  llvm.store %0, %arg1 : i32, !llvm.ptr
+  omp.yield(%arg1 : !llvm.ptr)
+}
+
+
+llvm.func @_QPtest() {
+  %0 = llvm.mlir.constant(1 : i64) : i64
+  %1 = llvm.alloca %0 x i32 {bindc_name = "i"} : (i64) -> !llvm.ptr
+  %3 = llvm.alloca %0 x i32 {bindc_name = "a"} : (i64) -> !llvm.ptr
+  %6 = llvm.mlir.constant(20 : i32) : i32
+  llvm.store %6, %3 : i32, !llvm.ptr
+  %7 = llvm.mlir.constant(1 : i32) : i32
+  %8 = llvm.mlir.constant(5 : i32) : i32
+  %9 = llvm.mlir.constant(1 : i32) : i32
+  omp.taskloop.context mergeable private(@_QFtestEa_firstprivate_i32 %3 -> %arg0, @_QFtestEi_private_i32 %1 -> %arg1 : !llvm.ptr, !llvm.ptr) {
+    omp.taskloop.wrapper {
+      omp.loop_nest (%arg2) : i32 = (%7) to (%8) inclusive step (%9) {
+        llvm.store %arg2, %arg1 : i32, !llvm.ptr
+        %10 = llvm.load %arg0 : !llvm.ptr -> i32
+        %11 = llvm.mlir.constant(1 : i32) : i32
+        %12 = llvm.add %10, %11 : i32
+        llvm.store %12, %arg0 : i32, !llvm.ptr
+        omp.yield
+      }
+    }
+    omp.terminator
+  } {omp.combined}
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  omp.private {type = private} @_QFtestEi_private_i32 : i32
+  omp.private {type = firstprivate} @_QFtestEa_firstprivate_i32 : i32 copy {
+  ^bb0(%arg0: !llvm.ptr, %arg1: !llvm.ptr):
+    %0 = llvm.load %arg0 : !llvm.ptr -> i32
+    llvm.store %0, %arg1 : i32, !llvm.ptr
+    omp.yield(%arg1 : !llvm.ptr)
+  }
+  llvm.func @_QPtest() {
+    %0 = llvm.mlir.constant(1 : i64) : i64
+    %1 = llvm.alloca %0 x i32 {bindc_name = "i"} : (i64) -> !llvm.ptr
+    %2 = llvm.alloca %0 x i32 {bindc_name = "a"} : (i64) -> !llvm.ptr
+    %3 = llvm.mlir.constant(20 : i32) : i32
+    llvm.store %3, %2 : i32, !llvm.ptr
+    %4 = llvm.mlir.constant(1 : i32) : i32
+    %5 = llvm.mlir.constant(5 : i32) : i32
+    %6 = llvm.mlir.constant(1 : i32) : i32
+    omp.taskloop.context mergeable private(@_QFtestEa_firstprivate_i32 %2 -> %arg0, @_QFtestEi_private_i32 %1 -> %arg1 : !llvm.ptr, !llvm.ptr) {
+      omp.taskloop.wrapper {
+        omp.loop_nest (%arg2) : i32 = (%4) to (%5) inclusive step (%6) {
+          llvm.store %arg2, %arg1 : i32, !llvm.ptr
+          %7 = llvm.load %arg0 : !llvm.ptr -> i32
+          %8 = llvm.mlir.constant(1 : i32) : i32
+          %9 = llvm.add %7, %8 : i32
+          llvm.store %9, %arg0 : i32, !llvm.ptr
+          omp.yield
+        }
+      }
+      omp.terminator
+    } {omp.combined}
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "omp.private"() <{data_sharing_type = #omp<data_sharing_type{type = private}>, sym_name = "_QFtestEi_private_i32", type = i32}> ({
+  }, {
+  }, {
+  }) : () -> ()
+  "omp.private"() <{data_sharing_type = #omp<data_sharing_type{type = firstprivate}>, sym_name = "_QFtestEa_firstprivate_i32", type = i32}> ({
+  }, {
+  ^bb0(%arg3: !llvm.ptr, %arg4: !llvm.ptr):
+    %10 = "llvm.load"(%arg3) <{ordering = 0 : i64}> : (!llvm.ptr) -> i32
+    "llvm.store"(%10, %arg4) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+    "omp.yield"(%arg4) : (!llvm.ptr) -> ()
+  }, {
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "_QPtest", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    %0 = "llvm.mlir.constant"() <{value = 1 : i64}> : () -> i64
+    %1 = "llvm.alloca"(%0) <{elem_type = i32}> {bindc_name = "i"} : (i64) -> !llvm.ptr
+    %2 = "llvm.alloca"(%0) <{elem_type = i32}> {bindc_name = "a"} : (i64) -> !llvm.ptr
+    %3 = "llvm.mlir.constant"() <{value = 20 : i32}> : () -> i32
+    "llvm.store"(%3, %2) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+    %4 = "llvm.mlir.constant"() <{value = 1 : i32}> : () -> i32
+    %5 = "llvm.mlir.constant"() <{value = 5 : i32}> : () -> i32
+    %6 = "llvm.mlir.constant"() <{value = 1 : i32}> : () -> i32
+    "omp.taskloop.context"(%2, %1) <{mergeable, operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 2, 0>, private_syms = [@_QFtestEa_firstprivate_i32, @_QFtestEi_private_i32]}> ({
+    ^bb0(%arg0: !llvm.ptr, %arg1: !llvm.ptr):
+      "omp.taskloop.wrapper"() ({
+        "omp.loop_nest"(%4, %5, %6) <{loop_inclusive}> ({
+        ^bb0(%arg2: i32):
+          "llvm.store"(%arg2, %arg1) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+          %7 = "llvm.load"(%arg0) <{ordering = 0 : i64}> : (!llvm.ptr) -> i32
+          %8 = "llvm.mlir.constant"() <{value = 1 : i32}> : () -> i32
+          %9 = "llvm.add"(%7, %8) <{overflowFlags = 0 : i32}> : (i32, i32) -> i32
+          "llvm.store"(%9, %arg0) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+          "omp.yield"() : () -> ()
+        }) : (i32, i32, i32) -> ()
+      }) : () -> ()
+      "omp.terminator"() : () -> ()
+    }) {omp.combined} : (!llvm.ptr, !llvm.ptr) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept taskloop_context_cover_2 {
+            input: r#"omp.private {type = private} @_QFtestEi_private_i32 : i32
+
+omp.private {type = firstprivate} @_QFtestEa_firstprivate_i32 : i32 copy {
+^bb0(%arg0: !llvm.ptr, %arg1: !llvm.ptr):
+  %0 = llvm.load %arg0 : !llvm.ptr -> i32
+  llvm.store %0, %arg1 : i32, !llvm.ptr
+  omp.yield(%arg1 : !llvm.ptr)
+}
+
+
+llvm.func @_QPtest() {
+  %0 = llvm.mlir.constant(1 : i64) : i64
+  %1 = llvm.alloca %0 x i32 {bindc_name = "i"} : (i64) -> !llvm.ptr
+  %3 = llvm.alloca %0 x i32 {bindc_name = "a"} : (i64) -> !llvm.ptr
+  %6 = llvm.mlir.constant(20 : i32) : i32
+  llvm.store %6, %3 : i32, !llvm.ptr
+  %7 = llvm.mlir.constant(1 : i32) : i32
+  %8 = llvm.mlir.constant(5 : i32) : i32
+  %9 = llvm.mlir.constant(1 : i32) : i32
+  %true = llvm.mlir.constant(true) : i1
+  omp.taskloop.context final(%true) private(@_QFtestEa_firstprivate_i32 %3 -> %arg0, @_QFtestEi_private_i32 %1 -> %arg1 : !llvm.ptr, !llvm.ptr) {
+    omp.taskloop.wrapper {
+      omp.loop_nest (%arg2) : i32 = (%7) to (%8) inclusive step (%9) {
+        llvm.store %arg2, %arg1 : i32, !llvm.ptr
+        %10 = llvm.load %arg0 : !llvm.ptr -> i32
+        %11 = llvm.mlir.constant(1 : i32) : i32
+        %12 = llvm.add %10, %11 : i32
+        llvm.store %12, %arg0 : i32, !llvm.ptr
+        omp.yield
+      }
+    }
+    omp.terminator
+  } {omp.combined}
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  omp.private {type = private} @_QFtestEi_private_i32 : i32
+  omp.private {type = firstprivate} @_QFtestEa_firstprivate_i32 : i32 copy {
+  ^bb0(%arg0: !llvm.ptr, %arg1: !llvm.ptr):
+    %0 = llvm.load %arg0 : !llvm.ptr -> i32
+    llvm.store %0, %arg1 : i32, !llvm.ptr
+    omp.yield(%arg1 : !llvm.ptr)
+  }
+  llvm.func @_QPtest() {
+    %0 = llvm.mlir.constant(1 : i64) : i64
+    %1 = llvm.alloca %0 x i32 {bindc_name = "i"} : (i64) -> !llvm.ptr
+    %2 = llvm.alloca %0 x i32 {bindc_name = "a"} : (i64) -> !llvm.ptr
+    %3 = llvm.mlir.constant(20 : i32) : i32
+    llvm.store %3, %2 : i32, !llvm.ptr
+    %4 = llvm.mlir.constant(1 : i32) : i32
+    %5 = llvm.mlir.constant(5 : i32) : i32
+    %6 = llvm.mlir.constant(1 : i32) : i32
+    %7 = llvm.mlir.constant(true) : i1
+    omp.taskloop.context final(%7) private(@_QFtestEa_firstprivate_i32 %2 -> %arg0, @_QFtestEi_private_i32 %1 -> %arg1 : !llvm.ptr, !llvm.ptr) {
+      omp.taskloop.wrapper {
+        omp.loop_nest (%arg2) : i32 = (%4) to (%5) inclusive step (%6) {
+          llvm.store %arg2, %arg1 : i32, !llvm.ptr
+          %8 = llvm.load %arg0 : !llvm.ptr -> i32
+          %9 = llvm.mlir.constant(1 : i32) : i32
+          %10 = llvm.add %8, %9 : i32
+          llvm.store %10, %arg0 : i32, !llvm.ptr
+          omp.yield
+        }
+      }
+      omp.terminator
+    } {omp.combined}
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "omp.private"() <{data_sharing_type = #omp<data_sharing_type{type = private}>, sym_name = "_QFtestEi_private_i32", type = i32}> ({
+  }, {
+  }, {
+  }) : () -> ()
+  "omp.private"() <{data_sharing_type = #omp<data_sharing_type{type = firstprivate}>, sym_name = "_QFtestEa_firstprivate_i32", type = i32}> ({
+  }, {
+  ^bb0(%arg3: !llvm.ptr, %arg4: !llvm.ptr):
+    %11 = "llvm.load"(%arg3) <{ordering = 0 : i64}> : (!llvm.ptr) -> i32
+    "llvm.store"(%11, %arg4) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+    "omp.yield"(%arg4) : (!llvm.ptr) -> ()
+  }, {
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "_QPtest", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    %0 = "llvm.mlir.constant"() <{value = 1 : i64}> : () -> i64
+    %1 = "llvm.alloca"(%0) <{elem_type = i32}> {bindc_name = "i"} : (i64) -> !llvm.ptr
+    %2 = "llvm.alloca"(%0) <{elem_type = i32}> {bindc_name = "a"} : (i64) -> !llvm.ptr
+    %3 = "llvm.mlir.constant"() <{value = 20 : i32}> : () -> i32
+    "llvm.store"(%3, %2) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+    %4 = "llvm.mlir.constant"() <{value = 1 : i32}> : () -> i32
+    %5 = "llvm.mlir.constant"() <{value = 5 : i32}> : () -> i32
+    %6 = "llvm.mlir.constant"() <{value = 1 : i32}> : () -> i32
+    %7 = "llvm.mlir.constant"() <{value = true}> : () -> i1
+    "omp.taskloop.context"(%7, %2, %1) <{operandSegmentSizes = array<i32: 0, 0, 1, 0, 0, 0, 0, 0, 2, 0>, private_syms = [@_QFtestEa_firstprivate_i32, @_QFtestEi_private_i32]}> ({
+    ^bb0(%arg0: !llvm.ptr, %arg1: !llvm.ptr):
+      "omp.taskloop.wrapper"() ({
+        "omp.loop_nest"(%4, %5, %6) <{loop_inclusive}> ({
+        ^bb0(%arg2: i32):
+          "llvm.store"(%arg2, %arg1) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+          %8 = "llvm.load"(%arg0) <{ordering = 0 : i64}> : (!llvm.ptr) -> i32
+          %9 = "llvm.mlir.constant"() <{value = 1 : i32}> : () -> i32
+          %10 = "llvm.add"(%8, %9) <{overflowFlags = 0 : i32}> : (i32, i32) -> i32
+          "llvm.store"(%10, %arg0) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+          "omp.yield"() : () -> ()
+        }) : (i32, i32, i32) -> ()
+      }) : () -> ()
+      "omp.terminator"() : () -> ()
+    }) {omp.combined} : (i1, !llvm.ptr, !llvm.ptr) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept taskloop_context_cover_3 {
+            input: r#"omp.private {type = private} @_QFtestEi_private_i32 : i32
+
+omp.private {type = firstprivate} @_QFtestEa_firstprivate_i32 : i32 copy {
+^bb0(%arg0: !llvm.ptr, %arg1: !llvm.ptr):
+  %0 = llvm.load %arg0 : !llvm.ptr -> i32
+  llvm.store %0, %arg1 : i32, !llvm.ptr
+  omp.yield(%arg1 : !llvm.ptr)
+}
+
+
+llvm.func @_QPtest() {
+  %0 = llvm.mlir.constant(1 : i64) : i64
+  %1 = llvm.alloca %0 x i32 {bindc_name = "i"} : (i64) -> !llvm.ptr
+  %3 = llvm.alloca %0 x i32 {bindc_name = "a"} : (i64) -> !llvm.ptr
+  %6 = llvm.mlir.constant(20 : i32) : i32
+  llvm.store %6, %3 : i32, !llvm.ptr
+  %7 = llvm.mlir.constant(1 : i32) : i32
+  %8 = llvm.mlir.constant(5 : i32) : i32
+  %9 = llvm.mlir.constant(1 : i32) : i32
+  %c2_i32 = llvm.mlir.constant(2 : i32) : i32
+  omp.taskloop.context grainsize(%c2_i32: i32) private(@_QFtestEa_firstprivate_i32 %3 -> %arg0, @_QFtestEi_private_i32 %1 -> %arg1 : !llvm.ptr, !llvm.ptr) {
+    omp.taskloop.wrapper {
+      omp.loop_nest (%arg2) : i32 = (%7) to (%8) inclusive step (%9) {
+        llvm.store %arg2, %arg1 : i32, !llvm.ptr
+        %10 = llvm.load %arg0 : !llvm.ptr -> i32
+        %11 = llvm.mlir.constant(1 : i32) : i32
+        %12 = llvm.add %10, %11 : i32
+        llvm.store %12, %arg0 : i32, !llvm.ptr
+        omp.yield
+      }
+    }
+    omp.terminator
+  } {omp.combined}
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  omp.private {type = private} @_QFtestEi_private_i32 : i32
+  omp.private {type = firstprivate} @_QFtestEa_firstprivate_i32 : i32 copy {
+  ^bb0(%arg0: !llvm.ptr, %arg1: !llvm.ptr):
+    %0 = llvm.load %arg0 : !llvm.ptr -> i32
+    llvm.store %0, %arg1 : i32, !llvm.ptr
+    omp.yield(%arg1 : !llvm.ptr)
+  }
+  llvm.func @_QPtest() {
+    %0 = llvm.mlir.constant(1 : i64) : i64
+    %1 = llvm.alloca %0 x i32 {bindc_name = "i"} : (i64) -> !llvm.ptr
+    %2 = llvm.alloca %0 x i32 {bindc_name = "a"} : (i64) -> !llvm.ptr
+    %3 = llvm.mlir.constant(20 : i32) : i32
+    llvm.store %3, %2 : i32, !llvm.ptr
+    %4 = llvm.mlir.constant(1 : i32) : i32
+    %5 = llvm.mlir.constant(5 : i32) : i32
+    %6 = llvm.mlir.constant(1 : i32) : i32
+    %7 = llvm.mlir.constant(2 : i32) : i32
+    omp.taskloop.context grainsize(%7: i32) private(@_QFtestEa_firstprivate_i32 %2 -> %arg0, @_QFtestEi_private_i32 %1 -> %arg1 : !llvm.ptr, !llvm.ptr) {
+      omp.taskloop.wrapper {
+        omp.loop_nest (%arg2) : i32 = (%4) to (%5) inclusive step (%6) {
+          llvm.store %arg2, %arg1 : i32, !llvm.ptr
+          %8 = llvm.load %arg0 : !llvm.ptr -> i32
+          %9 = llvm.mlir.constant(1 : i32) : i32
+          %10 = llvm.add %8, %9 : i32
+          llvm.store %10, %arg0 : i32, !llvm.ptr
+          omp.yield
+        }
+      }
+      omp.terminator
+    } {omp.combined}
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "omp.private"() <{data_sharing_type = #omp<data_sharing_type{type = private}>, sym_name = "_QFtestEi_private_i32", type = i32}> ({
+  }, {
+  }, {
+  }) : () -> ()
+  "omp.private"() <{data_sharing_type = #omp<data_sharing_type{type = firstprivate}>, sym_name = "_QFtestEa_firstprivate_i32", type = i32}> ({
+  }, {
+  ^bb0(%arg3: !llvm.ptr, %arg4: !llvm.ptr):
+    %11 = "llvm.load"(%arg3) <{ordering = 0 : i64}> : (!llvm.ptr) -> i32
+    "llvm.store"(%11, %arg4) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+    "omp.yield"(%arg4) : (!llvm.ptr) -> ()
+  }, {
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "_QPtest", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    %0 = "llvm.mlir.constant"() <{value = 1 : i64}> : () -> i64
+    %1 = "llvm.alloca"(%0) <{elem_type = i32}> {bindc_name = "i"} : (i64) -> !llvm.ptr
+    %2 = "llvm.alloca"(%0) <{elem_type = i32}> {bindc_name = "a"} : (i64) -> !llvm.ptr
+    %3 = "llvm.mlir.constant"() <{value = 20 : i32}> : () -> i32
+    "llvm.store"(%3, %2) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+    %4 = "llvm.mlir.constant"() <{value = 1 : i32}> : () -> i32
+    %5 = "llvm.mlir.constant"() <{value = 5 : i32}> : () -> i32
+    %6 = "llvm.mlir.constant"() <{value = 1 : i32}> : () -> i32
+    %7 = "llvm.mlir.constant"() <{value = 2 : i32}> : () -> i32
+    "omp.taskloop.context"(%7, %2, %1) <{operandSegmentSizes = array<i32: 0, 0, 0, 1, 0, 0, 0, 0, 2, 0>, private_syms = [@_QFtestEa_firstprivate_i32, @_QFtestEi_private_i32]}> ({
+    ^bb0(%arg0: !llvm.ptr, %arg1: !llvm.ptr):
+      "omp.taskloop.wrapper"() ({
+        "omp.loop_nest"(%4, %5, %6) <{loop_inclusive}> ({
+        ^bb0(%arg2: i32):
+          "llvm.store"(%arg2, %arg1) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+          %8 = "llvm.load"(%arg0) <{ordering = 0 : i64}> : (!llvm.ptr) -> i32
+          %9 = "llvm.mlir.constant"() <{value = 1 : i32}> : () -> i32
+          %10 = "llvm.add"(%8, %9) <{overflowFlags = 0 : i32}> : (i32, i32) -> i32
+          "llvm.store"(%10, %arg0) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+          "omp.yield"() : () -> ()
+        }) : (i32, i32, i32) -> ()
+      }) : () -> ()
+      "omp.terminator"() : () -> ()
+    }) {omp.combined} : (i32, !llvm.ptr, !llvm.ptr) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept taskloop_context_cover_4 {
+            input: r#"omp.private {type = private} @_QFtestEi_private_i32 : i32
+
+omp.private {type = firstprivate} @_QFtestEa_firstprivate_i32 : i32 copy {
+^bb0(%arg0: !llvm.ptr, %arg1: !llvm.ptr):
+  %0 = llvm.load %arg0 : !llvm.ptr -> i32
+  llvm.store %0, %arg1 : i32, !llvm.ptr
+  omp.yield(%arg1 : !llvm.ptr)
+}
+
+
+llvm.func @_QPtest() {
+  %0 = llvm.mlir.constant(1 : i64) : i64
+  %1 = llvm.alloca %0 x i32 {bindc_name = "i"} : (i64) -> !llvm.ptr
+  %3 = llvm.alloca %0 x i32 {bindc_name = "a"} : (i64) -> !llvm.ptr
+  %6 = llvm.mlir.constant(20 : i32) : i32
+  llvm.store %6, %3 : i32, !llvm.ptr
+  %7 = llvm.mlir.constant(1 : i32) : i32
+  %8 = llvm.mlir.constant(5 : i32) : i32
+  %9 = llvm.mlir.constant(1 : i32) : i32
+  %c2_i32 = llvm.mlir.constant(2: i32) : i32
+  omp.taskloop.context num_tasks(%c2_i32 : i32) private(@_QFtestEa_firstprivate_i32 %3 -> %arg0, @_QFtestEi_private_i32 %1 -> %arg1 : !llvm.ptr, !llvm.ptr) {
+    omp.taskloop.wrapper {
+      omp.loop_nest (%arg2) : i32 = (%7) to (%8) inclusive step (%9) {
+        llvm.store %arg2, %arg1 : i32, !llvm.ptr
+        %10 = llvm.load %arg0 : !llvm.ptr -> i32
+        %11 = llvm.mlir.constant(1 : i32) : i32
+        %12 = llvm.add %10, %11 : i32
+        llvm.store %12, %arg0 : i32, !llvm.ptr
+        omp.yield
+      }
+    }
+    omp.terminator
+  } {omp.combined}
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  omp.private {type = private} @_QFtestEi_private_i32 : i32
+  omp.private {type = firstprivate} @_QFtestEa_firstprivate_i32 : i32 copy {
+  ^bb0(%arg0: !llvm.ptr, %arg1: !llvm.ptr):
+    %0 = llvm.load %arg0 : !llvm.ptr -> i32
+    llvm.store %0, %arg1 : i32, !llvm.ptr
+    omp.yield(%arg1 : !llvm.ptr)
+  }
+  llvm.func @_QPtest() {
+    %0 = llvm.mlir.constant(1 : i64) : i64
+    %1 = llvm.alloca %0 x i32 {bindc_name = "i"} : (i64) -> !llvm.ptr
+    %2 = llvm.alloca %0 x i32 {bindc_name = "a"} : (i64) -> !llvm.ptr
+    %3 = llvm.mlir.constant(20 : i32) : i32
+    llvm.store %3, %2 : i32, !llvm.ptr
+    %4 = llvm.mlir.constant(1 : i32) : i32
+    %5 = llvm.mlir.constant(5 : i32) : i32
+    %6 = llvm.mlir.constant(1 : i32) : i32
+    %7 = llvm.mlir.constant(2 : i32) : i32
+    omp.taskloop.context num_tasks(%7: i32) private(@_QFtestEa_firstprivate_i32 %2 -> %arg0, @_QFtestEi_private_i32 %1 -> %arg1 : !llvm.ptr, !llvm.ptr) {
+      omp.taskloop.wrapper {
+        omp.loop_nest (%arg2) : i32 = (%4) to (%5) inclusive step (%6) {
+          llvm.store %arg2, %arg1 : i32, !llvm.ptr
+          %8 = llvm.load %arg0 : !llvm.ptr -> i32
+          %9 = llvm.mlir.constant(1 : i32) : i32
+          %10 = llvm.add %8, %9 : i32
+          llvm.store %10, %arg0 : i32, !llvm.ptr
+          omp.yield
+        }
+      }
+      omp.terminator
+    } {omp.combined}
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "omp.private"() <{data_sharing_type = #omp<data_sharing_type{type = private}>, sym_name = "_QFtestEi_private_i32", type = i32}> ({
+  }, {
+  }, {
+  }) : () -> ()
+  "omp.private"() <{data_sharing_type = #omp<data_sharing_type{type = firstprivate}>, sym_name = "_QFtestEa_firstprivate_i32", type = i32}> ({
+  }, {
+  ^bb0(%arg3: !llvm.ptr, %arg4: !llvm.ptr):
+    %11 = "llvm.load"(%arg3) <{ordering = 0 : i64}> : (!llvm.ptr) -> i32
+    "llvm.store"(%11, %arg4) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+    "omp.yield"(%arg4) : (!llvm.ptr) -> ()
+  }, {
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "_QPtest", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    %0 = "llvm.mlir.constant"() <{value = 1 : i64}> : () -> i64
+    %1 = "llvm.alloca"(%0) <{elem_type = i32}> {bindc_name = "i"} : (i64) -> !llvm.ptr
+    %2 = "llvm.alloca"(%0) <{elem_type = i32}> {bindc_name = "a"} : (i64) -> !llvm.ptr
+    %3 = "llvm.mlir.constant"() <{value = 20 : i32}> : () -> i32
+    "llvm.store"(%3, %2) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+    %4 = "llvm.mlir.constant"() <{value = 1 : i32}> : () -> i32
+    %5 = "llvm.mlir.constant"() <{value = 5 : i32}> : () -> i32
+    %6 = "llvm.mlir.constant"() <{value = 1 : i32}> : () -> i32
+    %7 = "llvm.mlir.constant"() <{value = 2 : i32}> : () -> i32
+    "omp.taskloop.context"(%7, %2, %1) <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 1, 0, 2, 0>, private_syms = [@_QFtestEa_firstprivate_i32, @_QFtestEi_private_i32]}> ({
+    ^bb0(%arg0: !llvm.ptr, %arg1: !llvm.ptr):
+      "omp.taskloop.wrapper"() ({
+        "omp.loop_nest"(%4, %5, %6) <{loop_inclusive}> ({
+        ^bb0(%arg2: i32):
+          "llvm.store"(%arg2, %arg1) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+          %8 = "llvm.load"(%arg0) <{ordering = 0 : i64}> : (!llvm.ptr) -> i32
+          %9 = "llvm.mlir.constant"() <{value = 1 : i32}> : () -> i32
+          %10 = "llvm.add"(%8, %9) <{overflowFlags = 0 : i32}> : (i32, i32) -> i32
+          "llvm.store"(%10, %arg0) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+          "omp.yield"() : () -> ()
+        }) : (i32, i32, i32) -> ()
+      }) : () -> ()
+      "omp.terminator"() : () -> ()
+    }) {omp.combined} : (i32, !llvm.ptr, !llvm.ptr) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept taskloop_context_cover_5 {
+            input: r#"omp.private {type = private} @_QFtestEi_private_i32 : i32
+
+omp.private {type = firstprivate} @_QFtestEa_firstprivate_i32 : i32 copy {
+^bb0(%arg0: !llvm.ptr, %arg1: !llvm.ptr):
+  %0 = llvm.load %arg0 : !llvm.ptr -> i32
+  llvm.store %0, %arg1 : i32, !llvm.ptr
+  omp.yield(%arg1 : !llvm.ptr)
+}
+
+
+llvm.func @_QPtest() {
+  %0 = llvm.mlir.constant(1 : i64) : i64
+  %1 = llvm.alloca %0 x i32 {bindc_name = "i"} : (i64) -> !llvm.ptr
+  %3 = llvm.alloca %0 x i32 {bindc_name = "a"} : (i64) -> !llvm.ptr
+  %6 = llvm.mlir.constant(20 : i32) : i32
+  llvm.store %6, %3 : i32, !llvm.ptr
+  %7 = llvm.mlir.constant(1 : i32) : i32
+  %8 = llvm.mlir.constant(5 : i32) : i32
+  %9 = llvm.mlir.constant(1 : i32) : i32
+  %c1_i32 = llvm.mlir.constant(1 : i32) : i32
+  omp.taskloop.context priority(%c1_i32 : i32) private(@_QFtestEa_firstprivate_i32 %3 -> %arg0, @_QFtestEi_private_i32 %1 -> %arg1 : !llvm.ptr, !llvm.ptr) {
+    omp.taskloop.wrapper {
+      omp.loop_nest (%arg2) : i32 = (%7) to (%8) inclusive step (%9) {
+        llvm.store %arg2, %arg1 : i32, !llvm.ptr
+        %10 = llvm.load %arg0 : !llvm.ptr -> i32
+        %11 = llvm.mlir.constant(1 : i32) : i32
+        %12 = llvm.add %10, %11 : i32
+        llvm.store %12, %arg0 : i32, !llvm.ptr
+        omp.yield
+      }
+    }
+    omp.terminator
+  } {omp.combined}
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  omp.private {type = private} @_QFtestEi_private_i32 : i32
+  omp.private {type = firstprivate} @_QFtestEa_firstprivate_i32 : i32 copy {
+  ^bb0(%arg0: !llvm.ptr, %arg1: !llvm.ptr):
+    %0 = llvm.load %arg0 : !llvm.ptr -> i32
+    llvm.store %0, %arg1 : i32, !llvm.ptr
+    omp.yield(%arg1 : !llvm.ptr)
+  }
+  llvm.func @_QPtest() {
+    %0 = llvm.mlir.constant(1 : i64) : i64
+    %1 = llvm.alloca %0 x i32 {bindc_name = "i"} : (i64) -> !llvm.ptr
+    %2 = llvm.alloca %0 x i32 {bindc_name = "a"} : (i64) -> !llvm.ptr
+    %3 = llvm.mlir.constant(20 : i32) : i32
+    llvm.store %3, %2 : i32, !llvm.ptr
+    %4 = llvm.mlir.constant(1 : i32) : i32
+    %5 = llvm.mlir.constant(5 : i32) : i32
+    %6 = llvm.mlir.constant(1 : i32) : i32
+    %7 = llvm.mlir.constant(1 : i32) : i32
+    omp.taskloop.context priority(%7 : i32) private(@_QFtestEa_firstprivate_i32 %2 -> %arg0, @_QFtestEi_private_i32 %1 -> %arg1 : !llvm.ptr, !llvm.ptr) {
+      omp.taskloop.wrapper {
+        omp.loop_nest (%arg2) : i32 = (%4) to (%5) inclusive step (%6) {
+          llvm.store %arg2, %arg1 : i32, !llvm.ptr
+          %8 = llvm.load %arg0 : !llvm.ptr -> i32
+          %9 = llvm.mlir.constant(1 : i32) : i32
+          %10 = llvm.add %8, %9 : i32
+          llvm.store %10, %arg0 : i32, !llvm.ptr
+          omp.yield
+        }
+      }
+      omp.terminator
+    } {omp.combined}
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "omp.private"() <{data_sharing_type = #omp<data_sharing_type{type = private}>, sym_name = "_QFtestEi_private_i32", type = i32}> ({
+  }, {
+  }, {
+  }) : () -> ()
+  "omp.private"() <{data_sharing_type = #omp<data_sharing_type{type = firstprivate}>, sym_name = "_QFtestEa_firstprivate_i32", type = i32}> ({
+  }, {
+  ^bb0(%arg3: !llvm.ptr, %arg4: !llvm.ptr):
+    %11 = "llvm.load"(%arg3) <{ordering = 0 : i64}> : (!llvm.ptr) -> i32
+    "llvm.store"(%11, %arg4) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+    "omp.yield"(%arg4) : (!llvm.ptr) -> ()
+  }, {
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "_QPtest", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    %0 = "llvm.mlir.constant"() <{value = 1 : i64}> : () -> i64
+    %1 = "llvm.alloca"(%0) <{elem_type = i32}> {bindc_name = "i"} : (i64) -> !llvm.ptr
+    %2 = "llvm.alloca"(%0) <{elem_type = i32}> {bindc_name = "a"} : (i64) -> !llvm.ptr
+    %3 = "llvm.mlir.constant"() <{value = 20 : i32}> : () -> i32
+    "llvm.store"(%3, %2) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+    %4 = "llvm.mlir.constant"() <{value = 1 : i32}> : () -> i32
+    %5 = "llvm.mlir.constant"() <{value = 5 : i32}> : () -> i32
+    %6 = "llvm.mlir.constant"() <{value = 1 : i32}> : () -> i32
+    %7 = "llvm.mlir.constant"() <{value = 1 : i32}> : () -> i32
+    "omp.taskloop.context"(%7, %2, %1) <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 1, 2, 0>, private_syms = [@_QFtestEa_firstprivate_i32, @_QFtestEi_private_i32]}> ({
+    ^bb0(%arg0: !llvm.ptr, %arg1: !llvm.ptr):
+      "omp.taskloop.wrapper"() ({
+        "omp.loop_nest"(%4, %5, %6) <{loop_inclusive}> ({
+        ^bb0(%arg2: i32):
+          "llvm.store"(%arg2, %arg1) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+          %8 = "llvm.load"(%arg0) <{ordering = 0 : i64}> : (!llvm.ptr) -> i32
+          %9 = "llvm.mlir.constant"() <{value = 1 : i32}> : () -> i32
+          %10 = "llvm.add"(%8, %9) <{overflowFlags = 0 : i32}> : (i32, i32) -> i32
+          "llvm.store"(%10, %arg0) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+          "omp.yield"() : () -> ()
+        }) : (i32, i32, i32) -> ()
+      }) : () -> ()
+      "omp.terminator"() : () -> ()
+    }) {omp.combined} : (i32, !llvm.ptr, !llvm.ptr) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept taskloop_context_cover_6 {
+            input: r#"omp.private {type = private} @_QFtestEi_private_i32 : i32
+
+omp.private {type = firstprivate} @_QFtestEa_firstprivate_i32 : i32 copy {
+^bb0(%arg0: !llvm.ptr, %arg1: !llvm.ptr):
+  %0 = llvm.load %arg0 : !llvm.ptr -> i32
+  llvm.store %0, %arg1 : i32, !llvm.ptr
+  omp.yield(%arg1 : !llvm.ptr)
+}
+
+
+llvm.func @_QPtest() {
+  %0 = llvm.mlir.constant(1 : i64) : i64
+  %1 = llvm.alloca %0 x i32 {bindc_name = "i"} : (i64) -> !llvm.ptr
+  %3 = llvm.alloca %0 x i32 {bindc_name = "a"} : (i64) -> !llvm.ptr
+  %6 = llvm.mlir.constant(20 : i32) : i32
+  llvm.store %6, %3 : i32, !llvm.ptr
+  %7 = llvm.mlir.constant(1 : i32) : i32
+  %8 = llvm.mlir.constant(5 : i32) : i32
+  %9 = llvm.mlir.constant(1 : i32) : i32
+  %a_val = llvm.load %3 : !llvm.ptr -> i32
+  %c20 = llvm.mlir.constant(20 : i32) : i32
+  %cmp = llvm.icmp "slt" %a_val, %c20 : i32
+  omp.taskloop.context if(%cmp) private(@_QFtestEa_firstprivate_i32 %3 -> %arg0, @_QFtestEi_private_i32 %1 -> %arg1 : !llvm.ptr, !llvm.ptr) {
+    omp.taskloop.wrapper {
+      omp.loop_nest (%arg2) : i32 = (%7) to (%8) inclusive step (%9) {
+        llvm.store %arg2, %arg1 : i32, !llvm.ptr
+        %10 = llvm.load %arg0 : !llvm.ptr -> i32
+        %11 = llvm.mlir.constant(1 : i32) : i32
+        %12 = llvm.add %10, %11 : i32
+        llvm.store %12, %arg0 : i32, !llvm.ptr
+        omp.yield
+      }
+    }
+    omp.terminator
+  } {omp.combined}
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  omp.private {type = private} @_QFtestEi_private_i32 : i32
+  omp.private {type = firstprivate} @_QFtestEa_firstprivate_i32 : i32 copy {
+  ^bb0(%arg0: !llvm.ptr, %arg1: !llvm.ptr):
+    %0 = llvm.load %arg0 : !llvm.ptr -> i32
+    llvm.store %0, %arg1 : i32, !llvm.ptr
+    omp.yield(%arg1 : !llvm.ptr)
+  }
+  llvm.func @_QPtest() {
+    %0 = llvm.mlir.constant(1 : i64) : i64
+    %1 = llvm.alloca %0 x i32 {bindc_name = "i"} : (i64) -> !llvm.ptr
+    %2 = llvm.alloca %0 x i32 {bindc_name = "a"} : (i64) -> !llvm.ptr
+    %3 = llvm.mlir.constant(20 : i32) : i32
+    llvm.store %3, %2 : i32, !llvm.ptr
+    %4 = llvm.mlir.constant(1 : i32) : i32
+    %5 = llvm.mlir.constant(5 : i32) : i32
+    %6 = llvm.mlir.constant(1 : i32) : i32
+    %7 = llvm.load %2 : !llvm.ptr -> i32
+    %8 = llvm.mlir.constant(20 : i32) : i32
+    %9 = llvm.icmp "slt" %7, %8 : i32
+    omp.taskloop.context if(%9) private(@_QFtestEa_firstprivate_i32 %2 -> %arg0, @_QFtestEi_private_i32 %1 -> %arg1 : !llvm.ptr, !llvm.ptr) {
+      omp.taskloop.wrapper {
+        omp.loop_nest (%arg2) : i32 = (%4) to (%5) inclusive step (%6) {
+          llvm.store %arg2, %arg1 : i32, !llvm.ptr
+          %10 = llvm.load %arg0 : !llvm.ptr -> i32
+          %11 = llvm.mlir.constant(1 : i32) : i32
+          %12 = llvm.add %10, %11 : i32
+          llvm.store %12, %arg0 : i32, !llvm.ptr
+          omp.yield
+        }
+      }
+      omp.terminator
+    } {omp.combined}
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "omp.private"() <{data_sharing_type = #omp<data_sharing_type{type = private}>, sym_name = "_QFtestEi_private_i32", type = i32}> ({
+  }, {
+  }, {
+  }) : () -> ()
+  "omp.private"() <{data_sharing_type = #omp<data_sharing_type{type = firstprivate}>, sym_name = "_QFtestEa_firstprivate_i32", type = i32}> ({
+  }, {
+  ^bb0(%arg3: !llvm.ptr, %arg4: !llvm.ptr):
+    %13 = "llvm.load"(%arg3) <{ordering = 0 : i64}> : (!llvm.ptr) -> i32
+    "llvm.store"(%13, %arg4) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+    "omp.yield"(%arg4) : (!llvm.ptr) -> ()
+  }, {
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "_QPtest", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    %0 = "llvm.mlir.constant"() <{value = 1 : i64}> : () -> i64
+    %1 = "llvm.alloca"(%0) <{elem_type = i32}> {bindc_name = "i"} : (i64) -> !llvm.ptr
+    %2 = "llvm.alloca"(%0) <{elem_type = i32}> {bindc_name = "a"} : (i64) -> !llvm.ptr
+    %3 = "llvm.mlir.constant"() <{value = 20 : i32}> : () -> i32
+    "llvm.store"(%3, %2) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+    %4 = "llvm.mlir.constant"() <{value = 1 : i32}> : () -> i32
+    %5 = "llvm.mlir.constant"() <{value = 5 : i32}> : () -> i32
+    %6 = "llvm.mlir.constant"() <{value = 1 : i32}> : () -> i32
+    %7 = "llvm.load"(%2) <{ordering = 0 : i64}> : (!llvm.ptr) -> i32
+    %8 = "llvm.mlir.constant"() <{value = 20 : i32}> : () -> i32
+    %9 = "llvm.icmp"(%7, %8) <{predicate = 2 : i64}> : (i32, i32) -> i1
+    "omp.taskloop.context"(%9, %2, %1) <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 1, 0, 0, 0, 2, 0>, private_syms = [@_QFtestEa_firstprivate_i32, @_QFtestEi_private_i32]}> ({
+    ^bb0(%arg0: !llvm.ptr, %arg1: !llvm.ptr):
+      "omp.taskloop.wrapper"() ({
+        "omp.loop_nest"(%4, %5, %6) <{loop_inclusive}> ({
+        ^bb0(%arg2: i32):
+          "llvm.store"(%arg2, %arg1) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+          %10 = "llvm.load"(%arg0) <{ordering = 0 : i64}> : (!llvm.ptr) -> i32
+          %11 = "llvm.mlir.constant"() <{value = 1 : i32}> : () -> i32
+          %12 = "llvm.add"(%10, %11) <{overflowFlags = 0 : i32}> : (i32, i32) -> i32
+          "llvm.store"(%12, %arg0) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+          "omp.yield"() : () -> ()
+        }) : (i32, i32, i32) -> ()
+      }) : () -> ()
+      "omp.terminator"() : () -> ()
+    }) {omp.combined} : (i1, !llvm.ptr, !llvm.ptr) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

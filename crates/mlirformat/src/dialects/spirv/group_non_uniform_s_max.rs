@@ -73,5 +73,32 @@ mod tests {
 
 "#,
         }
+        accept groupnonuniformsmax_cover_0 {
+            input: r#"spirv.func @non_uniform_smax_cluster(%arg0: i32) -> i32 "None" {
+  %0 = spirv.Constant 16 : i32
+  %1 = spirv.GroupNonUniformSMax <Subgroup> <ClusteredReduce> %arg0 cluster_size(%0) : i32, i32 -> i32
+  spirv.ReturnValue %1 : i32
+}
+"#,
+            custom: r#"module {
+  spirv.func @non_uniform_smax_cluster(%arg0: i32) -> i32 "None" {
+    %cst16_i32 = spirv.Constant 16 : i32
+    %0 = spirv.GroupNonUniformSMax <Subgroup> <ClusteredReduce> %arg0 cluster_size(%cst16_i32) : i32, i32 -> i32
+    spirv.ReturnValue %0 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (i32) -> i32, sym_name = "non_uniform_smax_cluster"}> ({
+  ^bb0(%arg0: i32):
+    %0 = "spirv.Constant"() <{value = 16 : i32}> : () -> i32
+    %1 = "spirv.GroupNonUniformSMax"(%arg0, %0) <{execution_scope = #spirv.scope<Subgroup>, group_operation = #spirv.group_operation<ClusteredReduce>}> : (i32, i32) -> i32
+    "spirv.ReturnValue"(%1) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

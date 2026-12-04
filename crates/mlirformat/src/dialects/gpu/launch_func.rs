@@ -306,5 +306,102 @@ module attributes {gpu.container_module} {
 
 "#,
         }
+        accept launch_func_cover_0 {
+            input: r#"module attributes {gpu.container_module} {
+  gpu.binary @kernel_module  [#gpu.object<#nvvm.target, "BLOB">]
+  llvm.func @foo() {
+    %c1 = llvm.mlir.constant(1 : index) : i64
+    %c2 = llvm.mlir.constant(2 : index) : i64
+    %c3 = llvm.mlir.constant(3 : index) : i64
+    gpu.launch_func @kernel_module::@kernel
+        clusters in (%c1, %c1, %c1)
+        blocks in (%c2, %c2, %c2)
+        threads in (%c3, %c3, %c3) : i64
+    llvm.return
+  }
+}
+"#,
+            custom: r#"module attributes {gpu.container_module} {
+  gpu.binary @kernel_module  [#gpu.object<#nvvm.target, "BLOB">]
+  llvm.func @foo() {
+    %0 = llvm.mlir.constant(1 : index) : i64
+    %1 = llvm.mlir.constant(2 : index) : i64
+    %2 = llvm.mlir.constant(3 : index) : i64
+    gpu.launch_func  @kernel_module::@kernel clusters in (%0, %0, %0) blocks in (%1, %1, %1) threads in (%2, %2, %2) : i64 
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.binary"() <{objects = [#gpu.object<#nvvm.target, "BLOB">], offloadingHandler = #gpu.select_object, sym_name = "kernel_module"}> : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "foo", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    %0 = "llvm.mlir.constant"() <{value = 1 : index}> : () -> i64
+    %1 = "llvm.mlir.constant"() <{value = 2 : index}> : () -> i64
+    %2 = "llvm.mlir.constant"() <{value = 3 : index}> : () -> i64
+    "gpu.launch_func"(%1, %1, %1, %2, %2, %2, %0, %0, %0) <{kernel = @kernel_module::@kernel, operandSegmentSizes = array<i32: 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0>}> : (i64, i64, i64, i64, i64, i64, i64, i64, i64) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) {gpu.container_module} : () -> ()
+
+"#,
+        }
+        accept launch_func_cover_1 {
+            input: r#"module attributes {gpu.container_module} {
+  gpu.module @kernel_module [#nvvm.target] {
+    llvm.func @kernel() attributes {gpu.kernel} {
+      llvm.return
+    }
+  }
+
+  func.func @multi_dep_launch() {
+    %c1 = arith.constant 1 : index
+    %t0 = gpu.wait async
+    %t1 = gpu.wait async
+    // The event for the second dependency is created and recorded after
+    // its defining stream, then the primary stream waits on it.
+    %t2 = gpu.launch_func async [%t0, %t1] @kernel_module::@kernel
+        blocks in (%c1, %c1, %c1)
+        threads in (%c1, %c1, %c1)
+    gpu.wait [%t2]
+    return
+  }
+}
+"#,
+            custom: r#"module attributes {gpu.container_module} {
+  gpu.module @kernel_module [#nvvm.target] {
+    llvm.func @kernel() attributes {gpu.kernel} {
+      llvm.return
+    }
+  }
+  func.func @multi_dep_launch() {
+    %c1 = arith.constant 1 : index
+    %0 = gpu.wait async
+    %1 = gpu.wait async
+    %2 = gpu.launch_func async [%0, %1] @kernel_module::@kernel blocks in (%c1, %c1, %c1) threads in (%c1, %c1, %c1)  
+    gpu.wait [%2]
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "kernel_module", targets = [#nvvm.target]}> ({
+    "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "kernel", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+      "llvm.return"() : () -> ()
+    }) {gpu.kernel} : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = () -> (), sym_name = "multi_dep_launch"}> ({
+    %0 = "arith.constant"() <{value = 1 : index}> : () -> index
+    %1 = "gpu.wait"() : () -> !gpu.async.token
+    %2 = "gpu.wait"() : () -> !gpu.async.token
+    %3 = "gpu.launch_func"(%1, %2, %0, %0, %0, %0, %0, %0) <{kernel = @kernel_module::@kernel, operandSegmentSizes = array<i32: 2, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0>}> : (!gpu.async.token, !gpu.async.token, index, index, index, index, index, index) -> !gpu.async.token
+    "gpu.wait"(%3) : (!gpu.async.token) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) {gpu.container_module} : () -> ()
+
+"#,
+        }
     }
 }

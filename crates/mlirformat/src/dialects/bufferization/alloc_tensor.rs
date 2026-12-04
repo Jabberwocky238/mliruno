@@ -148,5 +148,29 @@ mod tests {
 
 "#,
         }
+        accept alloc_tensor_cover_0 {
+            input: r#"func.func @alloc_tensor_with_copy(%t: tensor<5xf32>) -> tensor<5xf32> {
+  %0 = bufferization.alloc_tensor() copy(%t) : tensor<5xf32>
+  return %0 : tensor<5xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @alloc_tensor_with_copy(%arg0: tensor<5xf32>) -> tensor<5xf32> {
+    %0 = bufferization.alloc_tensor() copy(%arg0) : tensor<5xf32>
+    return %0 : tensor<5xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<5xf32>) -> tensor<5xf32>, sym_name = "alloc_tensor_with_copy"}> ({
+  ^bb0(%arg0: tensor<5xf32>):
+    %0 = "bufferization.alloc_tensor"(%arg0) <{operandSegmentSizes = array<i32: 0, 1, 0>}> : (tensor<5xf32>) -> tensor<5xf32>
+    "func.return"(%0) : (tensor<5xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

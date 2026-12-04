@@ -114,5 +114,50 @@ mod tests {
 
 "#,
         }
+        accept insert_cover_0 {
+            input: r#"func.func @write_to_alloc_tensor_or_readonly_tensor(%arg0: tensor<i32>,
+                                                    %cond: i1, %val: i32)
+  -> tensor<i32>
+{
+  %3 = scf.if %cond -> (tensor<i32>) {
+    scf.yield %arg0 : tensor<i32>
+  } else {
+    %7 = bufferization.alloc_tensor() : tensor<i32>
+    %8 = tensor.insert %val into %7[] : tensor<i32>
+    scf.yield %8 : tensor<i32>
+  }
+  return %3 : tensor<i32>
+}
+"#,
+            custom: r#"module {
+  func.func @write_to_alloc_tensor_or_readonly_tensor(%arg0: tensor<i32>, %arg1: i1, %arg2: i32) -> tensor<i32> {
+    %0 = scf.if %arg1 -> (tensor<i32>) {
+      scf.yield %arg0 : tensor<i32>
+    } else {
+      %1 = bufferization.alloc_tensor() : tensor<i32>
+      %inserted = tensor.insert %arg2 into %1[] : tensor<i32>
+      scf.yield %inserted : tensor<i32>
+    }
+    return %0 : tensor<i32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<i32>, i1, i32) -> tensor<i32>, sym_name = "write_to_alloc_tensor_or_readonly_tensor"}> ({
+  ^bb0(%arg0: tensor<i32>, %arg1: i1, %arg2: i32):
+    %0 = "scf.if"(%arg1) ({
+      "scf.yield"(%arg0) : (tensor<i32>) -> ()
+    }, {
+      %1 = "bufferization.alloc_tensor"() <{operandSegmentSizes = array<i32: 0, 0, 0>}> : () -> tensor<i32>
+      %2 = "tensor.insert"(%arg2, %1) : (i32, tensor<i32>) -> tensor<i32>
+      "scf.yield"(%2) : (tensor<i32>) -> ()
+    }) : (i1) -> tensor<i32>
+    "func.return"(%0) : (tensor<i32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

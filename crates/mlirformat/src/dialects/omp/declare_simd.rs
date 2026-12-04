@@ -95,5 +95,150 @@ mod cases {
 
 "#,
         }
+        accept declare_simd_cover_0 {
+            input: r#"func.func @omp_declare_simd_inbranch() -> () {
+  omp.declare_simd inbranch
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @omp_declare_simd_inbranch() {
+    omp.declare_simd inbranch
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "omp_declare_simd_inbranch"}> ({
+    "omp.declare_simd"() <{inbranch, operandSegmentSizes = array<i32: 0, 0, 0, 0>}> : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept declare_simd_cover_1 {
+            input: r#"func.func @omp_declare_simd_simdlen() -> () {
+  omp.declare_simd simdlen(8)
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @omp_declare_simd_simdlen() {
+    omp.declare_simd simdlen(8)
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "omp_declare_simd_simdlen"}> ({
+    "omp.declare_simd"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0>, simdlen = 8 : i64}> : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept declare_simd_cover_2 {
+            input: r#"func.func @omp_declare_simd_notinbranch() -> () {
+  omp.declare_simd notinbranch
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @omp_declare_simd_notinbranch() {
+    omp.declare_simd notinbranch
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "omp_declare_simd_notinbranch"}> ({
+    "omp.declare_simd"() <{notinbranch, operandSegmentSizes = array<i32: 0, 0, 0, 0>}> : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept declare_simd_cover_3 {
+            input: r#"func.func @omp_declare_simd_linear_val(%iv: i32, %step: i32) -> () {
+  omp.declare_simd linear(val(%iv : i32 = %step : i32))
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @omp_declare_simd_linear_val(%arg0: i32, %arg1: i32) {
+    omp.declare_simd linear(val(%arg0 : i32 = %arg1 : i32))
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32, i32) -> (), sym_name = "omp_declare_simd_linear_val"}> ({
+  ^bb0(%arg0: i32, %arg1: i32):
+    "omp.declare_simd"(%arg0, %arg1) <{linear_modifiers = [#omp<linear_modifier(val)>], operandSegmentSizes = array<i32: 0, 1, 1, 0>}> : (i32, i32) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept declare_simd_cover_4 {
+            input: r#"func.func @omp_declare_simd_uniform(%a: f64, %b: f64,
+                                    %p0: memref<i32>, %p1: memref<i32>) -> () {
+  omp.declare_simd uniform(%p0 : memref<i32>, %p1 : memref<i32>)
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @omp_declare_simd_uniform(%arg0: f64, %arg1: f64, %arg2: memref<i32>, %arg3: memref<i32>) {
+    omp.declare_simd uniform(%arg2 : memref<i32>, %arg3 : memref<i32>)
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f64, f64, memref<i32>, memref<i32>) -> (), sym_name = "omp_declare_simd_uniform"}> ({
+  ^bb0(%arg0: f64, %arg1: f64, %arg2: memref<i32>, %arg3: memref<i32>):
+    "omp.declare_simd"(%arg2, %arg3) <{operandSegmentSizes = array<i32: 0, 0, 0, 2>}> : (memref<i32>, memref<i32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept declare_simd_cover_5 {
+            input: r#"func.func @omp_declare_simd_aligned(%a: f64, %b: f64,
+                                         %p0: memref<i32>, %p1: memref<i32>) -> () {
+  omp.declare_simd aligned(%p0 : memref<i32> -> 32 : i64,
+                           %p1 : memref<i32> -> 128 : i64)
+
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @omp_declare_simd_aligned(%arg0: f64, %arg1: f64, %arg2: memref<i32>, %arg3: memref<i32>) {
+    omp.declare_simd aligned(%arg2 : memref<i32> -> 32 : i64, %arg3 : memref<i32> -> 128 : i64)
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f64, f64, memref<i32>, memref<i32>) -> (), sym_name = "omp_declare_simd_aligned"}> ({
+  ^bb0(%arg0: f64, %arg1: f64, %arg2: memref<i32>, %arg3: memref<i32>):
+    "omp.declare_simd"(%arg2, %arg3) <{alignments = [32, 128], operandSegmentSizes = array<i32: 2, 0, 0, 0>}> : (memref<i32>, memref<i32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

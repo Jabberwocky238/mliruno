@@ -144,5 +144,53 @@ mod tests {
 
 "#,
         }
+        accept maskedload_cover_0 {
+            input: r#"func.func @vector_maskedload_rank0(%arg0: memref<f32>, %arg3: vector<1xi1>, %arg4: vector<1xf32>) -> vector<1xf32> {
+  %0 = vector.maskedload %arg0[], %arg3, %arg4 : memref<f32>, vector<1xi1>, vector<1xf32> into vector<1xf32>
+  return %0: vector<1xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @vector_maskedload_rank0(%arg0: memref<f32>, %arg1: vector<1xi1>, %arg2: vector<1xf32>) -> vector<1xf32> {
+    %0 = vector.maskedload %arg0[], %arg1, %arg2 : memref<f32>, vector<1xi1>, vector<1xf32> into vector<1xf32>
+    return %0 : vector<1xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<f32>, vector<1xi1>, vector<1xf32>) -> vector<1xf32>, sym_name = "vector_maskedload_rank0"}> ({
+  ^bb0(%arg0: memref<f32>, %arg1: vector<1xi1>, %arg2: vector<1xf32>):
+    %0 = "vector.maskedload"(%arg0, %arg1, %arg2) : (memref<f32>, vector<1xi1>, vector<1xf32>) -> vector<1xf32>
+    "func.return"(%0) : (vector<1xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept maskedload_cover_1 {
+            input: r#"func.func @masked_load_with_alignment(%arg0: memref<?xf32>, %arg1: vector<16xi1>, %arg2: vector<16xf32>, %arg3: index) -> vector<16xf32> {
+  %0 = vector.maskedload %arg0[%arg3], %arg1, %arg2 { alignment = 2 } : memref<?xf32>, vector<16xi1>, vector<16xf32> into vector<16xf32>
+  return %0 : vector<16xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @masked_load_with_alignment(%arg0: memref<?xf32>, %arg1: vector<16xi1>, %arg2: vector<16xf32>, %arg3: index) -> vector<16xf32> {
+    %0 = vector.maskedload %arg0[%arg3], %arg1, %arg2 {alignment = 2 : i64} : memref<?xf32>, vector<16xi1>, vector<16xf32> into vector<16xf32>
+    return %0 : vector<16xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<?xf32>, vector<16xi1>, vector<16xf32>, index) -> vector<16xf32>, sym_name = "masked_load_with_alignment"}> ({
+  ^bb0(%arg0: memref<?xf32>, %arg1: vector<16xi1>, %arg2: vector<16xf32>, %arg3: index):
+    %0 = "vector.maskedload"(%arg0, %arg3, %arg1, %arg2) <{alignment = 2 : i64}> : (memref<?xf32>, index, vector<16xi1>, vector<16xf32>) -> vector<16xf32>
+    "func.return"(%0) : (vector<16xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

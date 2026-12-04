@@ -205,5 +205,122 @@ llvm.func @omp_sections_with_clauses() -> () {
 
 "#,
         }
+        accept sections_cover_0 {
+            input: r#"llvm.func @sections_task_mod_no_reductions() {
+  "omp.sections"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0>, reduction_mod = #omp<reduction_modifier(task)>}> ({
+    "omp.section"() ({
+      "omp.terminator"() : () -> ()
+    }) : () -> ()
+    "omp.terminator"() : () -> ()
+  }) : () -> ()
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @sections_task_mod_no_reductions() {
+    omp.sections {
+      omp.section {
+        omp.terminator
+      }
+      omp.terminator
+    }
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "sections_task_mod_no_reductions", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    "omp.sections"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0>, reduction_mod = #omp<reduction_modifier(task)>}> ({
+      "omp.section"() ({
+        "omp.terminator"() : () -> ()
+      }) : () -> ()
+      "omp.terminator"() : () -> ()
+    }) : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept sections_cover_1 {
+            input: r#"omp.declare_reduction @add_i32 : i32
+init {
+^bb0(%arg0: i32):
+  %c0 = llvm.mlir.constant(0 : i32) : i32
+  omp.yield(%c0 : i32)
+}
+combiner {
+^bb0(%arg0: i32, %arg1: i32):
+  %s = llvm.add %arg0, %arg1 : i32
+  omp.yield(%s : i32)
+}
+
+llvm.func @sections_task_reduction(%x: !llvm.ptr) {
+  omp.sections reduction(mod: task, @add_i32 %x -> %prv : !llvm.ptr) {
+    omp.section {
+    ^bb0(%arg: !llvm.ptr):
+      omp.terminator
+    }
+    omp.terminator
+  }
+  llvm.return
+}
+
+// On a worksharing (sections) construct the modifier init uses is_ws = 1.
+"#,
+            custom: r#"module {
+  omp.declare_reduction @add_i32 : i32 init {
+  ^bb0(%arg0: i32):
+    %0 = llvm.mlir.constant(0 : i32) : i32
+    omp.yield(%0 : i32)
+  } combiner {
+  ^bb0(%arg0: i32, %arg1: i32):
+    %0 = llvm.add %arg0, %arg1 : i32
+    omp.yield(%0 : i32)
+  }
+  llvm.func @sections_task_reduction(%arg0: !llvm.ptr) {
+    omp.sections reduction(mod: task, @add_i32 %arg0 -> %arg1 : !llvm.ptr) {
+      omp.section {
+      ^bb0(%arg2: !llvm.ptr):
+        omp.terminator
+      }
+      omp.terminator
+    }
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "omp.declare_reduction"() <{sym_name = "add_i32", type = i32}> ({
+  }, {
+  ^bb0(%arg5: i32):
+    %1 = "llvm.mlir.constant"() <{value = 0 : i32}> : () -> i32
+    "omp.yield"(%1) : (i32) -> ()
+  }, {
+  ^bb0(%arg3: i32, %arg4: i32):
+    %0 = "llvm.add"(%arg3, %arg4) <{overflowFlags = 0 : i32}> : (i32, i32) -> i32
+    "omp.yield"(%0) : (i32) -> ()
+  }, {
+  }, {
+  }, {
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr)>, linkage = #llvm.linkage<external>, sym_name = "sections_task_reduction", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    "omp.sections"(%arg0) <{operandSegmentSizes = array<i32: 0, 0, 0, 1>, reduction_byref = array<i1: false>, reduction_mod = #omp<reduction_modifier(task)>, reduction_syms = [@add_i32]}> ({
+    ^bb0(%arg1: !llvm.ptr):
+      "omp.section"() ({
+      ^bb0(%arg2: !llvm.ptr):
+        "omp.terminator"() : () -> ()
+      }) : () -> ()
+      "omp.terminator"() : () -> ()
+    }) : (!llvm.ptr) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

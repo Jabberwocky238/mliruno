@@ -201,5 +201,37 @@ mod tests {
 
 "#,
         }
+        accept target_update_cover_0 {
+            input: r#"func.func @omp_target_update_data (%if_cond : i1, %device : si32, %map1: memref<?xi32>, %map2: memref<?xi32>) -> () {
+    %mapv_from = omp.map.info var_ptr(%map1 : memref<?xi32>, tensor<?xi32>) map_clauses(from) capture(ByRef) -> memref<?xi32> {name = ""}
+
+    %mapv_to = omp.map.info var_ptr(%map2 : memref<?xi32>, tensor<?xi32>) map_clauses(present, to) capture(ByRef) -> memref<?xi32> {name = ""}
+
+    omp.target_update if(%if_cond) device(%device : si32) nowait map_entries(%mapv_from , %mapv_to : memref<?xi32>, memref<?xi32>)
+    return
+}
+"#,
+            custom: r#"module {
+  func.func @omp_target_update_data(%arg0: i1, %arg1: si32, %arg2: memref<?xi32>, %arg3: memref<?xi32>) {
+    %0 = omp.map.info var_ptr(%arg2 : memref<?xi32>, tensor<?xi32>) map_clauses(from) capture(ByRef) -> memref<?xi32> {name = ""}
+    %1 = omp.map.info var_ptr(%arg3 : memref<?xi32>, tensor<?xi32>) map_clauses(present, to) capture(ByRef) -> memref<?xi32> {name = ""}
+    omp.target_update device(%arg1 : si32) if(%arg0) map_entries(%0, %1 : memref<?xi32>, memref<?xi32>) nowait
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i1, si32, memref<?xi32>, memref<?xi32>) -> (), sym_name = "omp_target_update_data"}> ({
+  ^bb0(%arg0: i1, %arg1: si32, %arg2: memref<?xi32>, %arg3: memref<?xi32>):
+    %0 = "omp.map.info"(%arg2) <{map_capture_type = #omp<variable_capture_kind(ByRef)>, map_type = #omp<clause_map_flags from>, name = "", operandSegmentSizes = array<i32: 1, 0, 0, 0>, partial_map = false, var_ptr_type = tensor<?xi32>}> : (memref<?xi32>) -> memref<?xi32>
+    %1 = "omp.map.info"(%arg3) <{map_capture_type = #omp<variable_capture_kind(ByRef)>, map_type = #omp<clause_map_flags to|present>, name = "", operandSegmentSizes = array<i32: 1, 0, 0, 0>, partial_map = false, var_ptr_type = tensor<?xi32>}> : (memref<?xi32>) -> memref<?xi32>
+    "omp.target_update"(%arg1, %arg0, %0, %1) <{nowait, operandSegmentSizes = array<i32: 0, 0, 1, 1, 2, 0>}> : (si32, i1, memref<?xi32>, memref<?xi32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

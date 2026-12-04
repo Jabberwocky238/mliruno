@@ -162,5 +162,31 @@ mod tests {
 
 "#,
         }
+        accept global_load_async_to_lds_cover_0 {
+            input: r#"func.func @global_load_async_to_lds_0d(%mem1 : memref<f32, #gpu.address_space<global>>, %smem1 : memref<f32, #gpu.address_space<workgroup>>) {
+  amdgpu.global_load_async_to_lds %mem1[], %smem1[]
+    : f32, memref<f32, #gpu.address_space<global>>,
+      memref<f32, #gpu.address_space<workgroup>>
+  func.return
+}
+"#,
+            custom: r#"module {
+  func.func @global_load_async_to_lds_0d(%arg0: memref<f32, #gpu.address_space<global>>, %arg1: memref<f32, #gpu.address_space<workgroup>>) {
+    amdgpu.global_load_async_to_lds %arg0[], %arg1[] : f32, memref<f32, #gpu.address_space<global>>, memref<f32, #gpu.address_space<workgroup>>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<f32, #gpu.address_space<global>>, memref<f32, #gpu.address_space<workgroup>>) -> (), sym_name = "global_load_async_to_lds_0d"}> ({
+  ^bb0(%arg0: memref<f32, #gpu.address_space<global>>, %arg1: memref<f32, #gpu.address_space<workgroup>>):
+    "amdgpu.global_load_async_to_lds"(%arg0, %arg1) <{operandSegmentSizes = array<i32: 1, 0, 1, 0, 0>, transferType = f32}> : (memref<f32, #gpu.address_space<global>>, memref<f32, #gpu.address_space<workgroup>>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

@@ -45,5 +45,34 @@ ml_program.func @compute(%arg0 : i32) -> i32 {
 
 "#,
         }
+        accept return_cover_0 {
+            input: r#"ml_program.global private mutable @global_mutable_undef : tensor<?xi32>
+ml_program.func @global_load_store() {
+  %0 = ml_program.global_load @global_mutable_undef : tensor<?xi32>
+  ml_program.global_store @global_mutable_undef = %0 : tensor<?xi32>
+  ml_program.return
+}
+"#,
+            custom: r#"module {
+  ml_program.global private mutable @global_mutable_undef : tensor<?xi32>
+  ml_program.func @global_load_store() {
+    %global_mutable_undef = ml_program.global_load @global_mutable_undef : tensor<?xi32>
+    ml_program.global_store @global_mutable_undef = %global_mutable_undef : tensor<?xi32>
+    ml_program.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "ml_program.global"() <{is_mutable, sym_name = "global_mutable_undef", sym_visibility = "private", type = tensor<?xi32>}> : () -> ()
+  "ml_program.func"() <{function_type = () -> (), sym_name = "global_load_store"}> ({
+    %0 = "ml_program.global_load"() <{global = @global_mutable_undef}> : () -> tensor<?xi32>
+    "ml_program.global_store"(%0) <{global = @global_mutable_undef}> : (tensor<?xi32>) -> ()
+    "ml_program.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

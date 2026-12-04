@@ -57,5 +57,67 @@ func.func @receive_no_source(
 
 "#,
         }
+        accept recv_cover_0 {
+            input: r#"shard.grid @grid0(shape = 2x2x4)
+func.func @receive_static_source(
+    %arg0 : tensor<2xi8>) -> tensor<2xi8> {
+  %0 = shard.recv %arg0 on @grid0 grid_axes = [0, 2]
+    source = [0, 1]
+    : (tensor<2xi8>) -> tensor<2xi8>
+  return %0 : tensor<2xi8>
+}
+"#,
+            custom: r#"module {
+  shard.grid @grid0(shape = 2x2x4)
+  func.func @receive_static_source(%arg0: tensor<2xi8>) -> tensor<2xi8> {
+    %recv = shard.recv %arg0 on @grid0 grid_axes = [0, 2] source = [0, 1] : (tensor<2xi8>) -> tensor<2xi8>
+    return %recv : tensor<2xi8>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "shard.grid"() <{shape = array<i64: 2, 2, 4>, sym_name = "grid0"}> : () -> ()
+  "func.func"() <{function_type = (tensor<2xi8>) -> tensor<2xi8>, sym_name = "receive_static_source"}> ({
+  ^bb0(%arg0: tensor<2xi8>):
+    %0 = "shard.recv"(%arg0) <{grid = @grid0, grid_axes = array<i16: 0, 2>, source = array<i64: 0, 1>}> : (tensor<2xi8>) -> tensor<2xi8>
+    "func.return"(%0) : (tensor<2xi8>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept recv_cover_1 {
+            input: r#"shard.grid @grid0(shape = 2x2x4)
+func.func @receive_dynamic_source(
+    %arg0 : tensor<2xi8>,
+    %arg1 : index
+    ) -> tensor<2xi8> {
+  %0 = shard.recv %arg0 on @grid0 grid_axes = [0, 2]
+    source = [1, %arg1]
+    : (tensor<2xi8>, index) -> tensor<2xi8>
+  return %0 : tensor<2xi8>
+}
+"#,
+            custom: r#"module {
+  shard.grid @grid0(shape = 2x2x4)
+  func.func @receive_dynamic_source(%arg0: tensor<2xi8>, %arg1: index) -> tensor<2xi8> {
+    %recv = shard.recv %arg0 on @grid0 grid_axes = [0, 2] source = [1, %arg1] : (tensor<2xi8>, index) -> tensor<2xi8>
+    return %recv : tensor<2xi8>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "shard.grid"() <{shape = array<i64: 2, 2, 4>, sym_name = "grid0"}> : () -> ()
+  "func.func"() <{function_type = (tensor<2xi8>, index) -> tensor<2xi8>, sym_name = "receive_dynamic_source"}> ({
+  ^bb0(%arg0: tensor<2xi8>, %arg1: index):
+    %0 = "shard.recv"(%arg0, %arg1) <{grid = @grid0, grid_axes = array<i16: 0, 2>, source = array<i64: 1, -9223372036854775808>}> : (tensor<2xi8>, index) -> tensor<2xi8>
+    "func.return"(%0) : (tensor<2xi8>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

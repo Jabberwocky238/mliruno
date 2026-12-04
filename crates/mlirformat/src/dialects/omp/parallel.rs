@@ -194,5 +194,222 @@ mod tests {
 
 "#,
         }
+        accept parallel_cover_0 {
+            input: r#"llvm.func @test_omp_parallel_num_threads_1(%arg0: i32) -> () {
+  omp.parallel num_threads(%arg0: i32) {
+    omp.barrier
+    omp.terminator
+  }
+
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @test_omp_parallel_num_threads_1(%arg0: i32) {
+    omp.parallel num_threads(%arg0 : i32) {
+      omp.barrier
+      omp.terminator
+    }
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (i32)>, linkage = #llvm.linkage<external>, sym_name = "test_omp_parallel_num_threads_1", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: i32):
+    "omp.parallel"(%arg0) <{operandSegmentSizes = array<i32: 0, 0, 0, 1, 0, 0>}> ({
+      "omp.barrier"() : () -> ()
+      "omp.terminator"() : () -> ()
+    }) : (i32) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept parallel_cover_1 {
+            input: r#"llvm.func @test_omp_parallel_if_1(%arg0: i32) -> () {
+
+  %0 = llvm.mlir.constant(0 : index) : i32
+  %1 = llvm.icmp "slt" %arg0, %0 : i32
+
+
+  omp.parallel if(%1) {
+    omp.barrier
+    omp.terminator
+  }
+
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @test_omp_parallel_if_1(%arg0: i32) {
+    %0 = llvm.mlir.constant(0 : index) : i32
+    %1 = llvm.icmp "slt" %arg0, %0 : i32
+    omp.parallel if(%1) {
+      omp.barrier
+      omp.terminator
+    }
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (i32)>, linkage = #llvm.linkage<external>, sym_name = "test_omp_parallel_if_1", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: i32):
+    %0 = "llvm.mlir.constant"() <{value = 0 : index}> : () -> i32
+    %1 = "llvm.icmp"(%arg0, %0) <{predicate = 2 : i64}> : (i32, i32) -> i1
+    "omp.parallel"(%1) <{operandSegmentSizes = array<i32: 0, 0, 1, 0, 0, 0>}> ({
+      "omp.barrier"() : () -> ()
+      "omp.terminator"() : () -> ()
+    }) : (i1) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept parallel_cover_2 {
+            input: r#"llvm.func @parallel_task_mod_no_reductions() {
+  "omp.parallel"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0>, reduction_mod = #omp<reduction_modifier(task)>}> ({
+    omp.terminator
+  }) : () -> ()
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @parallel_task_mod_no_reductions() {
+    omp.parallel {
+      omp.terminator
+    }
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "parallel_task_mod_no_reductions", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    "omp.parallel"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0>, reduction_mod = #omp<reduction_modifier(task)>}> ({
+      "omp.terminator"() : () -> ()
+    }) : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept parallel_cover_3 {
+            input: r#"llvm.func @test_omp_parallel_3() -> () {
+  omp.parallel proc_bind(master) {
+    omp.barrier
+    omp.terminator
+  }
+  omp.parallel proc_bind(close) {
+    omp.barrier
+    omp.terminator
+  }
+  omp.parallel proc_bind(spread) {
+    omp.barrier
+    omp.terminator
+  }
+
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @test_omp_parallel_3() {
+    omp.parallel proc_bind(master) {
+      omp.barrier
+      omp.terminator
+    }
+    omp.parallel proc_bind(close) {
+      omp.barrier
+      omp.terminator
+    }
+    omp.parallel proc_bind(spread) {
+      omp.barrier
+      omp.terminator
+    }
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "test_omp_parallel_3", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    "omp.parallel"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0>, proc_bind_kind = #omp<procbindkind master>}> ({
+      "omp.barrier"() : () -> ()
+      "omp.terminator"() : () -> ()
+    }) : () -> ()
+    "omp.parallel"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0>, proc_bind_kind = #omp<procbindkind close>}> ({
+      "omp.barrier"() : () -> ()
+      "omp.terminator"() : () -> ()
+    }) : () -> ()
+    "omp.parallel"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0>, proc_bind_kind = #omp<procbindkind spread>}> ({
+      "omp.barrier"() : () -> ()
+      "omp.terminator"() : () -> ()
+    }) : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept parallel_cover_4 {
+            input: r#"omp.private {type = private} @_QFEx_private_i32 : i32
+llvm.func @nested_task_with_deps() {
+  %0 = llvm.mlir.constant(1 : i64) : i64
+  %1 = llvm.alloca %0 x i32 {bindc_name = "x"} : (i64) -> !llvm.ptr
+  %2 = llvm.mlir.constant(1 : i64) : i64
+  omp.parallel private(@_QFEx_private_i32 %1 -> %arg0 : !llvm.ptr) {
+    omp.task depend(taskdependout -> %arg0 : !llvm.ptr) {
+      omp.terminator
+    }
+    omp.terminator
+  }
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  omp.private {type = private} @_QFEx_private_i32 : i32
+  llvm.func @nested_task_with_deps() {
+    %0 = llvm.mlir.constant(1 : i64) : i64
+    %1 = llvm.alloca %0 x i32 {bindc_name = "x"} : (i64) -> !llvm.ptr
+    %2 = llvm.mlir.constant(1 : i64) : i64
+    omp.parallel private(@_QFEx_private_i32 %1 -> %arg0 : !llvm.ptr) {
+      omp.task depend(taskdependout -> %arg0 : !llvm.ptr) {
+        omp.terminator
+      }
+      omp.terminator
+    }
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "omp.private"() <{data_sharing_type = #omp<data_sharing_type{type = private}>, sym_name = "_QFEx_private_i32", type = i32}> ({
+  }, {
+  }, {
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "nested_task_with_deps", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    %0 = "llvm.mlir.constant"() <{value = 1 : i64}> : () -> i64
+    %1 = "llvm.alloca"(%0) <{elem_type = i32}> {bindc_name = "x"} : (i64) -> !llvm.ptr
+    %2 = "llvm.mlir.constant"() <{value = 1 : i64}> : () -> i64
+    "omp.parallel"(%1) <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 1, 0>, private_syms = [@_QFEx_private_i32]}> ({
+    ^bb0(%arg0: !llvm.ptr):
+      "omp.task"(%arg0) <{depend_iterated_kinds = [], depend_kinds = [#omp<clause_task_depend(taskdependout)>], operandSegmentSizes = array<i32: 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0>}> ({
+        "omp.terminator"() : () -> ()
+      }) : (!llvm.ptr) -> ()
+      "omp.terminator"() : () -> ()
+    }) : (!llvm.ptr) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

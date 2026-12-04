@@ -69,5 +69,49 @@ mod cases {
 
 "#,
         }
+        accept class_cover_0 {
+            input: r#"emitc.class final @finalClass {
+  emitc.field @fieldName0 : !emitc.array<1xf32>
+  emitc.field @fieldName1 : !emitc.array<1xf32>
+  emitc.func @execute() {
+    %0 = "emitc.constant"() <{value = 0 : index}> : () -> !emitc.size_t
+    %1 = get_field @fieldName0 : !emitc.array<1xf32>
+    %2 = get_field @fieldName1 : !emitc.array<1xf32>
+    %3 = subscript %1[%0] : (!emitc.array<1xf32>, !emitc.size_t) -> !emitc.lvalue<f32>
+    return
+  }
+}
+"#,
+            custom: r#"module {
+  emitc.class final @finalClass {
+    emitc.field @fieldName0 : !emitc.array<1xf32>
+    emitc.field @fieldName1 : !emitc.array<1xf32>
+    emitc.func @execute() {
+      %0 = "emitc.constant"() <{value = 0 : index}> : () -> !emitc.size_t
+      %1 = get_field @fieldName0 : !emitc.array<1xf32>
+      %2 = get_field @fieldName1 : !emitc.array<1xf32>
+      %3 = subscript %1[%0] : (!emitc.array<1xf32>, !emitc.size_t) -> !emitc.lvalue<f32>
+      return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "emitc.class"() <{class_type = 0 : i32, final_specifier, sym_name = "finalClass"}> ({
+    "emitc.field"() <{sym_name = "fieldName0", type = !emitc.array<1xf32>}> : () -> ()
+    "emitc.field"() <{sym_name = "fieldName1", type = !emitc.array<1xf32>}> : () -> ()
+    "emitc.func"() <{function_type = () -> (), sym_name = "execute"}> ({
+      %0 = "emitc.constant"() <{value = 0 : index}> : () -> !emitc.size_t
+      %1 = "emitc.get_field"() <{field_name = @fieldName0}> : () -> !emitc.array<1xf32>
+      %2 = "emitc.get_field"() <{field_name = @fieldName1}> : () -> !emitc.array<1xf32>
+      %3 = "emitc.subscript"(%1, %0) : (!emitc.array<1xf32>, !emitc.size_t) -> !emitc.lvalue<f32>
+      "emitc.return"() : () -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

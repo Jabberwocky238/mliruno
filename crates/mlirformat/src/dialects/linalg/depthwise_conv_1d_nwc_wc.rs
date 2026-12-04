@@ -239,5 +239,106 @@ module attributes {transform.with_named_sequence} {
 
 "#,
         }
+        accept depthwise_conv_1d_nwc_wc_cover_0 {
+            input: r#"func.func private @printMemrefI32(%ptr : tensor<*xi32>)
+func.func @conv() {
+  // Define input/output tensors
+  %input_init = tensor.empty() : tensor<1x8x6xi32>
+  %output_init = tensor.empty() : tensor<1x7x6xi32>
+
+  %five = arith.constant 5 : i32
+  %zero = arith.constant 0 : i32
+  %input = linalg.fill ins(%five : i32) outs(%input_init : tensor<1x8x6xi32>) -> tensor<1x8x6xi32>
+  %output = linalg.fill ins(%zero : i32) outs(%output_init : tensor<1x7x6xi32>) -> tensor<1x7x6xi32>
+
+  // Define the filter tensor
+  %filter = arith.constant dense<[
+    [ 1,  2, 3, 4, 5, 6],
+    [ 11, 12, 13, 14, 15, 16]
+  ]> : tensor<2x6xi32>
+
+  // static sizes -> dynamic sizes
+  %input_dyn = tensor.cast %input_init : tensor<1x8x6xi32> to tensor<1x8x?xi32>
+  %output_dyn = tensor.cast %output : tensor<1x7x6xi32> to tensor<1x7x?xi32>
+  %filter_dyn = tensor.cast %filter : tensor<2x6xi32> to tensor<2x?xi32>
+
+  // Run the convolution
+  %res = linalg.depthwise_conv_1d_nwc_wc
+    ins(%input_dyn, %filter_dyn : tensor<1x8x?xi32>, tensor<2x?xi32>)
+    outs(%output_dyn : tensor<1x7x?xi32>) -> tensor<1x7x?xi32>
+
+  // Print the results
+  vector.print str "SVE: START OF TEST OUTPUT\n"
+
+  %xf = tensor.cast %res : tensor<1x7x?xi32> to tensor<*xi32>
+  call @printMemrefI32(%xf) : (tensor<*xi32>) -> ()
+
+  vector.print str "SVE: END OF TEST OUTPUT\n"
+
+  return
+}
+"#,
+            custom: r#"module {
+  func.func private @printMemrefI32(tensor<*xi32>)
+  func.func @conv() {
+    %0 = tensor.empty() : tensor<1x8x6xi32>
+    %1 = tensor.empty() : tensor<1x7x6xi32>
+    %c5_i32 = arith.constant 5 : i32
+    %c0_i32 = arith.constant 0 : i32
+    %2 = linalg.fill ins(%c5_i32 : i32) outs(%0 : tensor<1x8x6xi32>) -> tensor<1x8x6xi32>
+    %3 = linalg.fill ins(%c0_i32 : i32) outs(%1 : tensor<1x7x6xi32>) -> tensor<1x7x6xi32>
+    %cst = arith.constant dense<[[1, 2, 3, 4, 5, 6], [11, 12, 13, 14, 15, 16]]> : tensor<2x6xi32>
+    %cast = tensor.cast %0 : tensor<1x8x6xi32> to tensor<1x8x?xi32>
+    %cast_0 = tensor.cast %3 : tensor<1x7x6xi32> to tensor<1x7x?xi32>
+    %cast_1 = tensor.cast %cst : tensor<2x6xi32> to tensor<2x?xi32>
+    %4 = linalg.depthwise_conv_1d_nwc_wc ins(%cast, %cast_1 : tensor<1x8x?xi32>, tensor<2x?xi32>) outs(%cast_0 : tensor<1x7x?xi32>) -> tensor<1x7x?xi32>
+    vector.print str "SVE: START OF TEST OUTPUT\0A"
+    %cast_2 = tensor.cast %4 : tensor<1x7x?xi32> to tensor<*xi32>
+    call @printMemrefI32(%cast_2) : (tensor<*xi32>) -> ()
+    vector.print str "SVE: END OF TEST OUTPUT\0A"
+    return
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2, d3) -> (d0, d1 + d3, d2)>
+#map1 = affine_map<(d0, d1, d2, d3) -> (d3, d2)>
+#map2 = affine_map<(d0, d1, d2, d3) -> (d0, d1, d2)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<*xi32>) -> (), sym_name = "printMemrefI32", sym_visibility = "private"}> ({
+  }) : () -> ()
+  "func.func"() <{function_type = () -> (), sym_name = "conv"}> ({
+    %0 = "tensor.empty"() : () -> tensor<1x8x6xi32>
+    %1 = "tensor.empty"() : () -> tensor<1x7x6xi32>
+    %2 = "arith.constant"() <{value = 5 : i32}> : () -> i32
+    %3 = "arith.constant"() <{value = 0 : i32}> : () -> i32
+    %4 = "linalg.fill"(%2, %0) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg5: i32, %arg6: i32):
+      "linalg.yield"(%arg5) : (i32) -> ()
+    }) : (i32, tensor<1x8x6xi32>) -> tensor<1x8x6xi32>
+    %5 = "linalg.fill"(%3, %1) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg3: i32, %arg4: i32):
+      "linalg.yield"(%arg3) : (i32) -> ()
+    }) : (i32, tensor<1x7x6xi32>) -> tensor<1x7x6xi32>
+    %6 = "arith.constant"() <{value = dense<[[1, 2, 3, 4, 5, 6], [11, 12, 13, 14, 15, 16]]> : tensor<2x6xi32>}> : () -> tensor<2x6xi32>
+    %7 = "tensor.cast"(%0) : (tensor<1x8x6xi32>) -> tensor<1x8x?xi32>
+    %8 = "tensor.cast"(%5) : (tensor<1x7x6xi32>) -> tensor<1x7x?xi32>
+    %9 = "tensor.cast"(%6) : (tensor<2x6xi32>) -> tensor<2x?xi32>
+    %10 = "linalg.depthwise_conv_1d_nwc_wc"(%7, %9, %8) <{operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg0: i32, %arg1: i32, %arg2: i32):
+      %12 = "arith.muli"(%arg0, %arg1) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      %13 = "arith.addi"(%arg2, %12) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      "linalg.yield"(%13) : (i32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2]} : (tensor<1x8x?xi32>, tensor<2x?xi32>, tensor<1x7x?xi32>) -> tensor<1x7x?xi32>
+    "vector.print"() <{punctuation = #vector.punctuation<newline>, stringLiteral = "SVE: START OF TEST OUTPUT\0A"}> : () -> ()
+    %11 = "tensor.cast"(%10) : (tensor<1x7x?xi32>) -> tensor<*xi32>
+    "func.call"(%11) <{callee = @printMemrefI32}> : (tensor<*xi32>) -> ()
+    "vector.print"() <{punctuation = #vector.punctuation<newline>, stringLiteral = "SVE: END OF TEST OUTPUT\0A"}> : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

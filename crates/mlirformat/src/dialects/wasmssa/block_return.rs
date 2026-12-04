@@ -77,5 +77,57 @@ mod cases {
 
 "#,
         }
+        accept block_return_cover_0 {
+            input: r#"wasmssa.func @func_1(%arg0 : !wasmssa<local ref to i32>) -> i32 {
+  %cond = wasmssa.local_get %arg0 : ref to i32
+  %var = wasmssa.local of type i32
+  %zero = wasmssa.const 0
+  wasmssa.if %cond : {
+    %c1 = wasmssa.const 1 : i32
+    wasmssa.local_set %var : ref to i32 to %c1 : i32
+    wasmssa.block_return
+  } >^bb1
+ ^bb1:
+  %res = wasmssa.local_get %var : ref to i32
+  wasmssa.return %res : i32
+}
+"#,
+            custom: r#"module {
+  wasmssa.func @func_1(%arg0: !wasmssa<local ref to i32>) -> i32 {
+    %0 = wasmssa.local_get %arg0 : ref to i32
+    %1 = wasmssa.local of type i32
+    %2 = wasmssa.const 0 : i64
+    wasmssa.if %0 : {
+      %4 = wasmssa.const 1 : i32
+      wasmssa.local_set %1 : ref to i32 to %4 : i32
+      wasmssa.block_return
+    } > ^bb1
+  ^bb1:  // pred: ^bb0
+    %3 = wasmssa.local_get %1 : ref to i32
+    wasmssa.return %3 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "wasmssa.func"() <{functionType = (i32) -> i32, sym_name = "func_1"}> ({
+  ^bb0(%arg0: !wasmssa<local ref to i32>):
+    %0 = "wasmssa.local_get"(%arg0) : (!wasmssa<local ref to i32>) -> i32
+    %1 = "wasmssa.local"() <{type = i32}> : () -> !wasmssa<local ref to i32>
+    %2 = "wasmssa.const"() <{value = 0 : i64}> : () -> i64
+    "wasmssa.if"(%0)[^bb1] ({
+      %4 = "wasmssa.const"() <{value = 1 : i32}> : () -> i32
+      "wasmssa.local_set"(%1, %4) : (!wasmssa<local ref to i32>, i32) -> ()
+      "wasmssa.block_return"() : () -> ()
+    }, {
+    }) : (i32) -> ()
+  ^bb1:  // pred: ^bb0
+    %3 = "wasmssa.local_get"(%1) : (!wasmssa<local ref to i32>) -> i32
+    "wasmssa.return"(%3) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

@@ -69,5 +69,26 @@ mod cases {
 
 "#,
         }
+        accept arm_graph_cover_0 {
+            input: r#"spirv.ARM.Graph @interface_var(%arg: !spirv.arm.tensor<1xf32> {spirv.interface_var_abi = #spirv.interface_var_abi<(0, 0)>}) -> (
+    !spirv.arm.tensor<1xf32> {spirv.interface_var_abi = #spirv.interface_var_abi<(0, 1)>}
+) { spirv.ARM.GraphOutputs %arg : !spirv.arm.tensor<1xf32> }
+"#,
+            custom: r#"module {
+  spirv.ARM.Graph @interface_var(%arg0: !spirv.arm.tensor<1xf32> {spirv.interface_var_abi = #spirv.interface_var_abi<(0, 0)>}) -> (!spirv.arm.tensor<1xf32> {spirv.interface_var_abi = #spirv.interface_var_abi<(0, 1)>}) {
+    spirv.ARM.GraphOutputs %arg0 : !spirv.arm.tensor<1xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.ARM.Graph"() <{arg_attrs = [{spirv.interface_var_abi = #spirv.interface_var_abi<(0, 0)>}], function_type = (!spirv.arm.tensor<1xf32>) -> !spirv.arm.tensor<1xf32>, res_attrs = [{spirv.interface_var_abi = #spirv.interface_var_abi<(0, 1)>}], sym_name = "interface_var"}> ({
+  ^bb0(%arg0: !spirv.arm.tensor<1xf32>):
+    "spirv.ARM.GraphOutputs"(%arg0) : (!spirv.arm.tensor<1xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

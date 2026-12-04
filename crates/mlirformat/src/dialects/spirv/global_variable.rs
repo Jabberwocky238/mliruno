@@ -191,5 +191,87 @@ mod tests {
 "#,
             error: r#"'spirv.GlobalVariable' op storage class cannot be 'Function'"#,
         }
+        accept globalvariable_cover_0 {
+            input: r#"spirv.SpecConstant @sc = 4.0 : f32
+spirv.GlobalVariable @var initializer(@sc) : !spirv.ptr<f32, Private>
+"#,
+            custom: r#"module {
+  spirv.SpecConstant @sc = 4.000000e+00 : f32
+  spirv.GlobalVariable @var initializer(@sc) : !spirv.ptr<f32, Private>
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.SpecConstant"() <{default_value = 4.000000e+00 : f32, sym_name = "sc"}> : () -> ()
+  "spirv.GlobalVariable"() <{initializer = @sc, sym_name = "var", type = !spirv.ptr<f32, Private>}> : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept globalvariable_cover_1 {
+            input: r#"spirv.module Logical GLSL450 {
+  spirv.GlobalVariable @foo built_in("GlobalInvocationId") : !spirv.ptr<vector<3xi32>, Input>
+}
+"#,
+            custom: r#"module {
+  spirv.module Logical GLSL450 {
+    spirv.GlobalVariable @foo built_in("GlobalInvocationId") : !spirv.ptr<vector<3xi32>, Input>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.module"() <{addressing_model = #spirv.addressing_model<Logical>, memory_model = #spirv.memory_model<GLSL450>}> ({
+    "spirv.GlobalVariable"() <{built_in = "GlobalInvocationId", sym_name = "foo", type = !spirv.ptr<vector<3xi32>, Input>}> : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept globalvariable_cover_2 {
+            input: r#"spirv.module Logical GLSL450 requires #spirv.vce<v1.0, [Shader, Linkage], []> {
+  spirv.GlobalVariable @var {location = 0 : i32} : !spirv.ptr<vector<4xf32>, Input>
+}
+"#,
+            custom: r#"module {
+  spirv.module Logical GLSL450 requires #spirv.vce<v1.0, [Shader, Linkage], []> {
+    spirv.GlobalVariable @var {location = 0 : i32} : !spirv.ptr<vector<4xf32>, Input>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.module"() <{addressing_model = #spirv.addressing_model<Logical>, memory_model = #spirv.memory_model<GLSL450>, vce_triple = #spirv.vce<v1.0, [Shader, Linkage], []>}> ({
+    "spirv.GlobalVariable"() <{location = 0 : i32, sym_name = "var", type = !spirv.ptr<vector<4xf32>, Input>}> : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept globalvariable_cover_3 {
+            input: r#"spirv.module Logical GLSL450 requires #spirv.vce<v1.0, [Shader, Linkage], []> {
+  spirv.GlobalVariable @var1 {
+    linkage_attributes=#spirv.linkage_attributes<
+      linkage_name="outSideGlobalVar1",
+      linkage_type=<Import>
+    >
+  } : !spirv.ptr<f32, Private>
+}
+"#,
+            custom: r#"module {
+  spirv.module Logical GLSL450 requires #spirv.vce<v1.0, [Shader, Linkage], []> {
+    spirv.GlobalVariable @var1 {linkage_attributes = #spirv.linkage_attributes<linkage_name = "outSideGlobalVar1", linkage_type = <Import>>} : !spirv.ptr<f32, Private>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.module"() <{addressing_model = #spirv.addressing_model<Logical>, memory_model = #spirv.memory_model<GLSL450>, vce_triple = #spirv.vce<v1.0, [Shader, Linkage], []>}> ({
+    "spirv.GlobalVariable"() <{linkage_attributes = #spirv.linkage_attributes<linkage_name = "outSideGlobalVar1", linkage_type = <Import>>, sym_name = "var1", type = !spirv.ptr<f32, Private>}> : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

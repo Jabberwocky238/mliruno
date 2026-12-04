@@ -169,5 +169,111 @@ func.func @caller() {
 "#,
             error: r#"'spirv.FunctionCall' op callee function 'f_undefined' not found in nearest symbol table"#,
         }
+        accept functioncall_cover_0 {
+            input: r#"spirv.module Logical GLSL450 {
+  spirv.func @callee() -> i32 "None" {
+    %0 = spirv.Constant 42 : i32
+    spirv.ReturnValue %0 : i32
+  }
+
+  spirv.func @calling_single_block_retval_func() -> i32 "None" {
+    %0 = spirv.FunctionCall @callee() : () -> (i32)
+    spirv.ReturnValue %0 : i32
+  }
+}
+"#,
+            custom: r#"module {
+  spirv.module Logical GLSL450 {
+    spirv.func @callee() -> i32 "None" {
+      %cst42_i32 = spirv.Constant 42 : i32
+      spirv.ReturnValue %cst42_i32 : i32
+    }
+    spirv.func @calling_single_block_retval_func() -> i32 "None" {
+      %0 = spirv.FunctionCall @callee() : () -> i32
+      spirv.ReturnValue %0 : i32
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.module"() <{addressing_model = #spirv.addressing_model<Logical>, memory_model = #spirv.memory_model<GLSL450>}> ({
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = () -> i32, sym_name = "callee"}> ({
+      %1 = "spirv.Constant"() <{value = 42 : i32}> : () -> i32
+      "spirv.ReturnValue"(%1) : (i32) -> ()
+    }) : () -> ()
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = () -> i32, sym_name = "calling_single_block_retval_func"}> ({
+      %0 = "spirv.FunctionCall"() <{callee = @callee}> : () -> i32
+      "spirv.ReturnValue"(%0) : (i32) -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept functioncall_cover_1 {
+            input: r#"spirv.module Logical GLSL450 {
+  spirv.func @callee(%cond : i1) -> () "None" {
+    spirv.mlir.selection {
+      spirv.BranchConditional %cond, ^then, ^merge
+    ^then:
+      spirv.Return
+    ^merge:
+      spirv.mlir.merge
+    }
+    spirv.Return
+  }
+
+  spirv.func @calling_selection_ret_func() "None" {
+    %0 = spirv.Constant true
+    spirv.FunctionCall @callee(%0) : (i1) -> ()
+    spirv.Return
+  }
+}
+"#,
+            custom: r#"module {
+  spirv.module Logical GLSL450 {
+    spirv.func @callee(%arg0: i1) "None" {
+      spirv.mlir.selection {
+        spirv.BranchConditional %arg0, ^bb1, ^bb2
+      ^bb1:  // pred: ^bb0
+        spirv.Return
+      ^bb2:  // pred: ^bb0
+        spirv.mlir.merge
+      }
+      spirv.Return
+    }
+    spirv.func @calling_selection_ret_func() "None" {
+      %true = spirv.Constant true
+      spirv.FunctionCall @callee(%true) : (i1) -> ()
+      spirv.Return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.module"() <{addressing_model = #spirv.addressing_model<Logical>, memory_model = #spirv.memory_model<GLSL450>}> ({
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (i1) -> (), sym_name = "callee"}> ({
+    ^bb0(%arg0: i1):
+      "spirv.mlir.selection"() <{selection_control = #spirv.selection_control<None>}> ({
+        "spirv.BranchConditional"(%arg0)[^bb1, ^bb2] <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (i1) -> ()
+      ^bb1:  // pred: ^bb0
+        "spirv.Return"() : () -> ()
+      ^bb2:  // pred: ^bb0
+        "spirv.mlir.merge"() : () -> ()
+      }) : () -> ()
+      "spirv.Return"() : () -> ()
+    }) : () -> ()
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = () -> (), sym_name = "calling_selection_ret_func"}> ({
+      %0 = "spirv.Constant"() <{value = true}> : () -> i1
+      "spirv.FunctionCall"(%0) <{callee = @callee}> : (i1) -> ()
+      "spirv.Return"() : () -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

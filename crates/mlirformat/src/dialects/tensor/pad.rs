@@ -224,5 +224,42 @@ mod tests {
 
 "#,
         }
+        accept pad_cover_0 {
+            input: r#"func.func @tensor_pad_nofold(%t1: tensor<?x?xindex>, %padding: index)
+    -> tensor<?x?xindex> {
+  %c0 = arith.constant 0 : index
+  %0 = tensor.pad %t1 nofold low[0, %c0] high[%c0, 0] {
+  ^bb0(%arg0: index, %arg1: index):
+    tensor.yield %padding : index
+  } : tensor<?x?xindex> to tensor<?x?xindex>
+  return %0: tensor<?x?xindex>
+}
+"#,
+            custom: r#"module {
+  func.func @tensor_pad_nofold(%arg0: tensor<?x?xindex>, %arg1: index) -> tensor<?x?xindex> {
+    %c0 = arith.constant 0 : index
+    %padded = tensor.pad %arg0 nofold low[0, %c0] high[%c0, 0] {
+    ^bb0(%arg2: index, %arg3: index):
+      tensor.yield %arg1 : index
+    } : tensor<?x?xindex> to tensor<?x?xindex>
+    return %padded : tensor<?x?xindex>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<?x?xindex>, index) -> tensor<?x?xindex>, sym_name = "tensor_pad_nofold"}> ({
+  ^bb0(%arg0: tensor<?x?xindex>, %arg1: index):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "tensor.pad"(%arg0, %0, %0) <{nofold, operandSegmentSizes = array<i32: 1, 1, 1>, static_high = array<i64: -9223372036854775808, 0>, static_low = array<i64: 0, -9223372036854775808>}> ({
+    ^bb0(%arg2: index, %arg3: index):
+      "tensor.yield"(%arg1) : (index) -> ()
+    }) : (tensor<?x?xindex>, index, index) -> tensor<?x?xindex>
+    "func.return"(%1) : (tensor<?x?xindex>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

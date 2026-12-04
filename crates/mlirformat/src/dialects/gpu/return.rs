@@ -97,5 +97,33 @@ mod tests {
 
 "#,
         }
+        accept return_cover_0 {
+            input: r#"gpu.module @test_module_34 {
+
+  gpu.func @memref_signature(%m: memref<2xf32>, %f: f32) -> (memref<2xf32>, f32) {
+    gpu.return %m, %f : memref<2xf32>, f32
+  }
+}
+"#,
+            custom: r#"module {
+  gpu.module @test_module_34 {
+    gpu.func @memref_signature(%arg0: memref<2xf32>, %arg1: f32) -> (memref<2xf32>, f32) {
+      gpu.return %arg0, %arg1 : memref<2xf32>, f32
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "test_module_34"}> ({
+    "gpu.func"() <{function_type = (memref<2xf32>, f32) -> (memref<2xf32>, f32)}> ({
+    ^bb0(%arg0: memref<2xf32>, %arg1: f32):
+      "gpu.return"(%arg0, %arg1) : (memref<2xf32>, f32) -> ()
+    }) {sym_name = "memref_signature"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

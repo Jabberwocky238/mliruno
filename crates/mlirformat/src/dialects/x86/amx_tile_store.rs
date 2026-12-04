@@ -134,5 +134,53 @@ mod tests {
 
 "#,
         }
+        accept amx_tile_store_cover_0 {
+            input: r#"func.func @tloadstore(%stride: index,
+    %arg0: memref<?xbf16>,
+    %arg1: memref<?x?xbf16>,
+    %arg2: memref<?x?xbf16, strided<[64, 1]>>) {
+  %0 = arith.constant 0 : index
+  %c64 = arith.constant 64 : index
+  %1 = x86.amx.tile_load %arg0[%0], %stride : memref<?xbf16> into !x86.amx.tile<16x32xbf16>
+  %2 = x86.amx.tile_load %arg1[%0, %0], %stride : memref<?x?xbf16> into !x86.amx.tile<16x32xbf16>
+  %3 = x86.amx.tile_load %arg2[%0, %0] : memref<?x?xbf16, strided<[64, 1]>> into !x86.amx.tile<16x32xbf16>
+  x86.amx.tile_store %arg0[%0], %3, %stride : memref<?xbf16>, !x86.amx.tile<16x32xbf16>
+  x86.amx.tile_store %arg1[%0, %0], %1, %stride : memref<?x?xbf16>, !x86.amx.tile<16x32xbf16>
+  x86.amx.tile_store %arg2[%0, %0], %2 : memref<?x?xbf16, strided<[64, 1]>>, !x86.amx.tile<16x32xbf16>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @tloadstore(%arg0: index, %arg1: memref<?xbf16>, %arg2: memref<?x?xbf16>, %arg3: memref<?x?xbf16, strided<[64, 1]>>) {
+    %c0 = arith.constant 0 : index
+    %c64 = arith.constant 64 : index
+    %0 = x86.amx.tile_load %arg1[%c0], %arg0 : memref<?xbf16> into !x86.amx.tile<16x32xbf16>
+    %1 = x86.amx.tile_load %arg2[%c0, %c0], %arg0 : memref<?x?xbf16> into !x86.amx.tile<16x32xbf16>
+    %2 = x86.amx.tile_load %arg3[%c0, %c0] : memref<?x?xbf16, strided<[64, 1]>> into !x86.amx.tile<16x32xbf16>
+    x86.amx.tile_store %arg1[%c0], %2, %arg0 : memref<?xbf16>, !x86.amx.tile<16x32xbf16>
+    x86.amx.tile_store %arg2[%c0, %c0], %0, %arg0 : memref<?x?xbf16>, !x86.amx.tile<16x32xbf16>
+    x86.amx.tile_store %arg3[%c0, %c0], %1 : memref<?x?xbf16, strided<[64, 1]>>, !x86.amx.tile<16x32xbf16>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index, memref<?xbf16>, memref<?x?xbf16>, memref<?x?xbf16, strided<[64, 1]>>) -> (), sym_name = "tloadstore"}> ({
+  ^bb0(%arg0: index, %arg1: memref<?xbf16>, %arg2: memref<?x?xbf16>, %arg3: memref<?x?xbf16, strided<[64, 1]>>):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "arith.constant"() <{value = 64 : index}> : () -> index
+    %2 = "x86.amx.tile_load"(%arg1, %0, %arg0) <{operandSegmentSizes = array<i32: 1, 1, 1>}> : (memref<?xbf16>, index, index) -> !x86.amx.tile<16x32xbf16>
+    %3 = "x86.amx.tile_load"(%arg2, %0, %0, %arg0) <{operandSegmentSizes = array<i32: 1, 2, 1>}> : (memref<?x?xbf16>, index, index, index) -> !x86.amx.tile<16x32xbf16>
+    %4 = "x86.amx.tile_load"(%arg3, %0, %0) <{operandSegmentSizes = array<i32: 1, 2, 0>}> : (memref<?x?xbf16, strided<[64, 1]>>, index, index) -> !x86.amx.tile<16x32xbf16>
+    "x86.amx.tile_store"(%arg1, %0, %4, %arg0) <{operandSegmentSizes = array<i32: 1, 1, 1, 1>}> : (memref<?xbf16>, index, !x86.amx.tile<16x32xbf16>, index) -> ()
+    "x86.amx.tile_store"(%arg2, %0, %0, %2, %arg0) <{operandSegmentSizes = array<i32: 1, 2, 1, 1>}> : (memref<?x?xbf16>, index, index, !x86.amx.tile<16x32xbf16>, index) -> ()
+    "x86.amx.tile_store"(%arg3, %0, %0, %3) <{operandSegmentSizes = array<i32: 1, 2, 1, 0>}> : (memref<?x?xbf16, strided<[64, 1]>>, index, index, !x86.amx.tile<16x32xbf16>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

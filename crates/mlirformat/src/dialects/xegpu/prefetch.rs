@@ -207,5 +207,28 @@ func.func @prefetch_1d(%arg0: memref<256xf16>){
 "#,
             error: r#"'xegpu.prefetch' op operand #0 must be 1D memref of 1-bit signless integer or 4-bit signless integer or 8-bit signless integer or 16-bit signless integer or 32-bit signless integer or 64-bit signless integer or 1-bit signed integer or 8-bit signed integer or 16-bit signed integer or 32-bit signed integer or 64-bit signed integer or 1-bit unsigned integer or 8-bit unsigned integer or 16-bit unsigned integer or 32-bit unsigned integer or 64-bit unsigned integer or f4E2M1FN type or f8E4M3FN type or f8E5M2 type or f8E8M0FNU type or 16-bit float or 32-bit float or 64-bit float or bfloat16 type or tf32 type values or 64-bit unsigned integer or 32-bit unsigned integer or 64-bit signless integer or 32-bit signless integer, but got 'memref<4x4xf32>'"#,
         }
+        accept prefetch_cover_0 {
+            input: r#"  %a = memref.alloc() : memref<1024xf32>
+  %0 = arith.constant dense<[0, 16, 32, 64]> : vector<4xindex>
+  xegpu.prefetch %a[%0] {l1_hint = #xegpu.cache_hint<cached>,
+                         l2_hint = #xegpu.cache_hint<cached>,
+                         l3_hint = #xegpu.cache_hint<cached>}
+    : memref<1024xf32>, vector<4xindex>
+"#,
+            custom: r#"module {
+  %alloc = memref.alloc() : memref<1024xf32>
+  %cst = arith.constant dense<[0, 16, 32, 64]> : vector<4xindex>
+  xegpu.prefetch %alloc[%cst] <{l1_hint = #xegpu.cache_hint<cached>, l2_hint = #xegpu.cache_hint<cached>, l3_hint = #xegpu.cache_hint<cached>}> : memref<1024xf32>, vector<4xindex>
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  %0 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<1024xf32>
+  %1 = "arith.constant"() <{value = dense<[0, 16, 32, 64]> : vector<4xindex>}> : () -> vector<4xindex>
+  "xegpu.prefetch"(%0, %1) <{l1_hint = #xegpu.cache_hint<cached>, l2_hint = #xegpu.cache_hint<cached>, l3_hint = #xegpu.cache_hint<cached>}> : (memref<1024xf32>, vector<4xindex>) -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

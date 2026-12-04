@@ -50,5 +50,39 @@ mod tests {
 
 "#,
         }
+        accept sdiv_cover_0 {
+            input: r#"func.func @no_speculate_sdiv(
+    %num: i32, %denom: i32, %lb: index, %ub: index, %step: index) {
+  scf.for %i = %lb to %ub step %step {
+    %val = llvm.sdiv %num, %denom : i32
+  }
+
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @no_speculate_sdiv(%arg0: i32, %arg1: i32, %arg2: index, %arg3: index, %arg4: index) {
+    scf.for %arg5 = %arg2 to %arg3 step %arg4 {
+      %0 = llvm.sdiv %arg0, %arg1 : i32
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32, i32, index, index, index) -> (), sym_name = "no_speculate_sdiv"}> ({
+  ^bb0(%arg0: i32, %arg1: i32, %arg2: index, %arg3: index, %arg4: index):
+    "scf.for"(%arg2, %arg3, %arg4) ({
+    ^bb0(%arg5: index):
+      %0 = "llvm.sdiv"(%arg0, %arg1) : (i32, i32) -> i32
+      "scf.yield"() : () -> ()
+    }) : (index, index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

@@ -144,5 +144,32 @@ func.func @invalid_call_operandtype() {
 "#,
             error: r#"'func.call' op operand type mismatch: expected operand type 'i32', but provided 'f32' for operand number 0"#,
         }
+        accept call_cover_0 {
+            input: r#"func.func private @opaque() -> (i32, i32)
+func.func @split_handle() {
+  func.call @opaque() : () -> (i32, i32)
+  return
+}
+"#,
+            custom: r#"module {
+  func.func private @opaque() -> (i32, i32)
+  func.func @split_handle() {
+    %0:2 = call @opaque() : () -> (i32, i32)
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (i32, i32), sym_name = "opaque", sym_visibility = "private"}> ({
+  }) : () -> ()
+  "func.func"() <{function_type = () -> (), sym_name = "split_handle"}> ({
+    %0:2 = "func.call"() <{callee = @opaque}> : () -> (i32, i32)
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

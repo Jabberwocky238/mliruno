@@ -110,5 +110,35 @@ mod tests {
 
 "#,
         }
+        accept extract_cover_0 {
+            input: r#"func.func @extract_from_tensor.from_elements_0d(%element : index) -> index {
+  %c0 = arith.constant 0 : index
+  %tensor = tensor.from_elements %element : tensor<index>
+  %extracted_element = tensor.extract %tensor[] : tensor<index>
+  return %extracted_element : index
+}
+"#,
+            custom: r#"module {
+  func.func @extract_from_tensor.from_elements_0d(%arg0: index) -> index {
+    %c0 = arith.constant 0 : index
+    %from_elements = tensor.from_elements %arg0 : tensor<index>
+    %extracted = tensor.extract %from_elements[] : tensor<index>
+    return %extracted : index
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index) -> index, sym_name = "extract_from_tensor.from_elements_0d"}> ({
+  ^bb0(%arg0: index):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "tensor.from_elements"(%arg0) : (index) -> tensor<index>
+    %2 = "tensor.extract"(%1) : (tensor<index>) -> index
+    "func.return"(%2) : (index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

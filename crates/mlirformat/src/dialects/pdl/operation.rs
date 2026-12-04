@@ -258,5 +258,124 @@ mod tests {
 
 "#,
         }
+        accept operation_cover_0 {
+            input: r#"// We can match the results as so:
+%result = pdl.type
+%otherResults = pdl.types
+%op = pdl.operation "foo.op" -> (%result, %otherResults : !pdl.type, !pdl.range<type>)
+"#,
+            custom: r#"module {
+  %0 = pdl.type
+  %1 = pdl.types
+  %2 = pdl.operation "foo.op"  -> (%0, %1 : !pdl.type, !pdl.range<type>)
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  %0 = "pdl.type"() : () -> !pdl.type
+  %1 = "pdl.types"() : () -> !pdl.range<type>
+  %2 = "pdl.operation"(%0, %1) <{attributeValueNames = [], opName = "foo.op", operandSegmentSizes = array<i32: 0, 0, 2>}> : (!pdl.type, !pdl.range<type>) -> !pdl.operation
+}) : () -> ()
+
+"#,
+        }
+        accept operation_cover_1 {
+            input: r#"pdl.pattern @apply_rewrite_with_no_results : benefit(1) {
+  %root = operation
+  rewrite %root {
+    apply_native_rewrite "NativeRewrite"(%root : !pdl.operation)
+  }
+}
+"#,
+            custom: r#"module {
+  pdl.pattern @apply_rewrite_with_no_results : benefit(1) {
+    %0 = operation 
+    rewrite %0 {
+      apply_native_rewrite "NativeRewrite"(%0 : !pdl.operation)
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "pdl.pattern"() <{benefit = 1 : i16, sym_name = "apply_rewrite_with_no_results"}> ({
+    %0 = "pdl.operation"() <{attributeValueNames = [], operandSegmentSizes = array<i32: 0, 0, 0>}> : () -> !pdl.operation
+    "pdl.rewrite"(%0) <{operandSegmentSizes = array<i32: 1, 0>}> ({
+      "pdl.apply_native_rewrite"(%0) <{name = "NativeRewrite"}> : (!pdl.operation) -> ()
+    }) : (!pdl.operation) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept operation_cover_2 {
+            input: r#"module @external {
+  pdl.pattern : benefit(1) {
+    %input = operand
+    %root = operation "foo.op"(%input : !pdl.value)
+    rewrite %root with "rewriter"(%input : !pdl.value)
+  }
+}
+"#,
+            custom: r#"module @external {
+  pdl.pattern : benefit(1) {
+    %0 = operand
+    %1 = operation "foo.op"(%0 : !pdl.value) 
+    rewrite %1 with "rewriter"(%0 : !pdl.value)
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() <{sym_name = "external"}> ({
+  "pdl.pattern"() <{benefit = 1 : i16}> ({
+    %0 = "pdl.operand"() : () -> !pdl.value
+    %1 = "pdl.operation"(%0) <{attributeValueNames = [], opName = "foo.op", operandSegmentSizes = array<i32: 1, 0, 0>}> : (!pdl.value) -> !pdl.operation
+    "pdl.rewrite"(%1, %0) <{name = "rewriter", operandSegmentSizes = array<i32: 1, 1>}> ({
+    }) : (!pdl.operation, !pdl.value) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept operation_cover_3 {
+            input: r#"module @operation_attributes {
+  pdl.pattern : benefit(1) {
+    %attr = attribute
+    %root = operation "foo.op" {"attr" = %attr}
+    rewrite %root {
+      %attr1 = attribute = true
+      %newOp = operation "foo.op" {"attr" = %attr, "attr1" = %attr1}
+      erase %root
+    }
+  }
+}
+"#,
+            custom: r#"module @operation_attributes {
+  pdl.pattern : benefit(1) {
+    %0 = attribute
+    %1 = operation "foo.op"  {"attr" = %0}
+    rewrite %1 {
+      %2 = attribute = true
+      %3 = operation "foo.op"  {"attr" = %0, "attr1" = %2}
+      erase %1
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() <{sym_name = "operation_attributes"}> ({
+  "pdl.pattern"() <{benefit = 1 : i16}> ({
+    %0 = "pdl.attribute"() : () -> !pdl.attribute
+    %1 = "pdl.operation"(%0) <{attributeValueNames = ["attr"], opName = "foo.op", operandSegmentSizes = array<i32: 0, 1, 0>}> : (!pdl.attribute) -> !pdl.operation
+    "pdl.rewrite"(%1) <{operandSegmentSizes = array<i32: 1, 0>}> ({
+      %2 = "pdl.attribute"() <{value = true}> : () -> !pdl.attribute
+      %3 = "pdl.operation"(%0, %2) <{attributeValueNames = ["attr", "attr1"], opName = "foo.op", operandSegmentSizes = array<i32: 0, 2, 0>}> : (!pdl.attribute, !pdl.attribute) -> !pdl.operation
+      "pdl.erase"(%1) : (!pdl.operation) -> ()
+    }) : (!pdl.operation) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }
