@@ -4,26 +4,32 @@
 //! of whole integers splittable), each partition a new alloca `<name>.sroa.<k>` (`k` the
 //! number of slices before it) of the type its loads and stores use, or the alloca itself when
 //! the partition is all of it in its own type; a `memset` becomes a store of its byte repeated
-//! into each partition it covers, lifetime markers go; then all the new allocas promoted to SSA
-//! values ([`super::mem2reg`]) in one go. An alloca nothing uses is removed.
+//! into each partition it covers, a `memcpy` a load of each partition's bytes from the other
+//! side and a store of it (`<partition>.<offset>.copyload`, the other side's address
+//! `<partition>.<offset>.<other>.sroa_idx`; an alloca there is looked at again), lifetime
+//! markers go; then all the new allocas promoted to SSA values ([`super::mem2reg`]) in one go.
+//! An alloca nothing uses is removed.
 //!
 //! Only allocas whose every partition SROA would promote, reached through constant
 //! `getelementptr`s by loads and stores (not volatile, not atomic) of a scalar type and
-//! `memset`s of a constant byte and length: each partition's loads and stores over all of it and
-//! of one type, a partition only a `memset` covers of a native integer (or float, or pointer)
-//! type. Others are left as they are. Not (yet): `memcpy`, loads and stores of several types
-//! or sizes over the same bytes (integer widening, vectors), phis and selects of pointers into
-//! an alloca, aggregate loads and stores.
+//! `memset`s / `memcpy`s of a constant length (a `memset` of a constant byte) over whole
+//! partitions: each partition's loads and stores over all of it and of one type, a partition
+//! only a `memset` or `memcpy` covers of a native integer (or float, or pointer) type. Others
+//! are left as they are. Not (yet): `memmove`, loads and stores of several types or sizes over
+//! the same bytes (integer widening, vectors), phis and selects of pointers into an alloca,
+//! aggregate loads and stores.
 
 use alloc::boxed::Box;
+use alloc::collections::BTreeSet;
 use alloc::format;
+use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
 use super::mem2reg::promote_these;
 use super::{Context, FunctionPass};
 use crate::codegen::{Layout, Shape};
-use crate::ir::{BlockId, ConstKind, Constant, FloatKind, Function, Inst, InstId, Op, Type, Value};
+use crate::ir::{BlockId, ConstExpr, ConstKind, Constant, FloatKind, Function, GepFlags, Inst, InstId, Op, Type, Value};
 
 pub struct Sroa;
 
@@ -43,6 +49,8 @@ enum Kind {
     Store,
     /// A `memset` of this byte.
     MemSet(u8),
+    /// A `memcpy` into the alloca (`true`) or out of it.
+    MemCpy(bool),
     Lifetime,
 }
 
@@ -84,28 +92,101 @@ enum Plan {
     Split(Vec<Slice>, Vec<(Part, Type)>, Vec<InstId>),
 }
 
+/// The users of each instruction (in program order, a new one last) and its block, kept as
+/// SROA adds and removes instructions.
+struct State {
+    users: Vec<Vec<(InstId, usize)>>,
+    block: Vec<Option<BlockId>>,
+    dead: Vec<bool>,
+    names: BTreeSet<String>,
+}
+
+impl State {
+    fn users(&self, i: InstId) -> impl DoubleEndedIterator<Item = (InstId, usize)> + '_ {
+        self.users[i.0 as usize].iter().copied().filter(|u| !self.dead[u.0.0 as usize])
+    }
+
+    /// Puts `inst` before `at`.
+    fn insert(&mut self, f: &mut Function, at: InstId, inst: Inst) -> InstId {
+        let i = f.new_inst(inst);
+        let n = f.insts.len();
+        self.users.resize(n, Vec::new());
+        self.block.resize(n, None);
+        self.dead.resize(n, false);
+        let Some(b) = self.block[at.0 as usize] else { unreachable!() };
+        let k = f.block(b).insts.iter().position(|&x| x == at).unwrap_or(0);
+        f.block_mut(b).insts.insert(k, i);
+        self.block[i.0 as usize] = Some(b);
+        for (k, a) in f.inst(i).args.iter().enumerate() {
+            if let Value::Inst(d) = a {
+                self.users[d.0 as usize].push((i, k));
+            }
+        }
+        i
+    }
+
+    fn remove(&mut self, f: &mut Function, i: InstId) {
+        if core::mem::replace(&mut self.dead[i.0 as usize], true) {
+            return;
+        }
+        if let Some(b) = self.block[i.0 as usize] {
+            f.remove(b, i);
+        }
+    }
+
+    fn name(&mut self, f: &mut Function, base: &str) -> String {
+        f.unique_name(base, &mut self.names)
+    }
+}
+
+/// The alloca a pointer is into (through constant geps), if one.
+fn alloca_of(f: &Function, v: &Value) -> Option<InstId> {
+    let mut v = v.clone();
+    while let Value::Inst(i) = v {
+        match &f.inst(i).op {
+            Op::Alloca { .. } => return Some(i),
+            Op::Gep { .. } if f.inst(i).args[1..].iter().all(|a| a.as_const().is_some()) => v = f.inst(i).args[0].clone(),
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// The name of a value, as LLVM's `getName` (empty for a numbered one or a constant).
+fn name_of(f: &Function, v: &Value) -> String {
+    match v {
+        Value::Inst(i) => f.inst(*i).name.clone().unwrap_or_default(),
+        Value::Arg(k) => f.params.get(*k as usize).and_then(|p| p.name.clone()).unwrap_or_default(),
+        Value::Const(_) => String::new(),
+    }
+}
+
+/// LLVM's `commonAlignment`.
+fn common_align(a: u64, off: u64) -> u64 {
+    if off == 0 { a } else { a.min(1 << off.trailing_zeros()) }
+}
+
 pub fn run(f: &mut Function, layout: &Layout) -> bool {
     let Some(entry) = f.entry() else { return false };
     let insts = &f.block(entry).insts;
     let mut work: Vec<InstId> = insts[..insts.len().saturating_sub(1)].iter().copied().filter(|&i| matches!(f.inst(i).op, Op::Alloca { .. })).collect();
-    let mut users: Vec<Vec<(InstId, usize)>> = vec![Vec::new(); f.insts.len()];
-    let mut block: Vec<Option<BlockId>> = vec![None; f.insts.len()];
+    let n = f.insts.len();
+    let mut st = State { users: vec![Vec::new(); n], block: vec![None; n], dead: vec![false; n], names: f.names() };
     for (b, i) in f.walk() {
-        block[i.0 as usize] = Some(b);
+        st.block[i.0 as usize] = Some(b);
         for (k, a) in f.inst(i).args.iter().enumerate() {
             if let Value::Inst(d) = a {
-                users[d.0 as usize].push((i, k));
+                st.users[d.0 as usize].push((i, k));
             }
         }
     }
-    let mut names = f.names();
     let mut promotable: Vec<InstId> = Vec::new();
     let mut changed = false;
     while let Some(a) = work.pop() {
-        let (slices, parts, geps) = match plan(f, layout, &users, a) {
+        let (slices, parts, geps) = match plan(f, layout, &st, &promotable, a) {
             Plan::Leave => continue,
             Plan::Dead => {
-                f.remove(entry, a);
+                st.remove(f, a);
                 changed = true;
                 continue;
             }
@@ -115,20 +196,19 @@ pub fn run(f: &mut Function, layout: &Layout) -> bool {
         let Op::Alloca { elem, align, addrspace } = f.inst(a).op.clone() else { unreachable!() };
         let base = f.inst(a).name.clone().unwrap_or_default();
         let mut reused = false;
-        // the stores each memset becomes, by the memset
-        let mut sets: Vec<(InstId, Vec<Inst>)> = Vec::new();
         for (p, ty) in &parts {
             let part = if *ty == elem && p.begin == 0 {
                 reused = true;
                 a
             } else {
-                let name = f.unique_name(&format!("{base}.sroa.{}", p.si), &mut names);
-                // LLVM's `commonAlignment` of the alloca's and the offset
-                let align = align.map(|x| if p.begin == 0 { x } else { x.min(1 << p.begin.trailing_zeros()) });
-                let new = f.new_inst(Inst { op: Op::Alloca { elem: ty.clone(), align, addrspace }, ty: Type::Ptr(addrspace), args: Vec::new(), name: Some(name) });
-                let at = f.block(entry).insts.iter().position(|&x| x == a).unwrap_or(0);
-                f.block_mut(entry).insts.insert(at, new);
-                new
+                let name = st.name(f, &format!("{base}.sroa.{}", p.si));
+                let align = align.map(|x| common_align(x, p.begin));
+                st.insert(f, a, Inst { op: Op::Alloca { elem: ty.clone(), align, addrspace }, ty: Type::Ptr(addrspace), args: Vec::new(), name: Some(name) })
+            };
+            let part_name = f.inst(part).name.clone().unwrap_or_default();
+            let part_align = match f.inst(part).op {
+                Op::Alloca { align, .. } => align,
+                _ => None,
             };
             for s in p.slices() {
                 let s = &slices[s];
@@ -136,10 +216,39 @@ pub fn run(f: &mut Function, layout: &Layout) -> bool {
                     Kind::Load | Kind::Store => f.inst_mut(s.inst).args[s.operand] = Value::Inst(part),
                     Kind::MemSet(byte) => {
                         let Some(v) = splat(ty, byte) else { unreachable!() };
-                        let store = Inst { op: Op::Store { align: None, volatile: false, atomic: None }, ty: Type::Void, args: vec![Value::Const(v), Value::Inst(part)], name: None };
-                        match sets.iter_mut().find(|x| x.0 == s.inst) {
-                            Some(x) => x.1.push(store),
-                            None => sets.push((s.inst, vec![store])),
+                        st.insert(f, s.inst, Inst { op: Op::Store { align: part_align, volatile: false, atomic: None }, ty: Type::Void, args: vec![Value::Const(v), Value::Inst(part)], name: None });
+                    }
+                    Kind::MemCpy(into) => {
+                        // LLVM's `visitMemTransferInst`: a load of the other side and a store
+                        // of it, named after the partition and where the memcpy was
+                        let prefix = format!("{part_name}.{}.", s.begin);
+                        let k = if into { 2 } else { 1 };
+                        let other = f.inst(s.inst).args[k].clone();
+                        let other_align = match &f.inst(s.inst).op {
+                            Op::Call(c) => c.attrs.args.get(k - 1).and_then(|x| x.align()).unwrap_or(1),
+                            _ => 1,
+                        };
+                        let off = p.begin - s.begin;
+                        let other_align = common_align(other_align, off);
+                        let adj = if off == 0 {
+                            other.clone()
+                        } else if let Value::Const(c) = &other {
+                            Value::Const(Constant { ty: c.ty.clone(), kind: ConstKind::Expr(Box::new(ConstExpr::Gep { flags: GepFlags { inbounds: true, ..Default::default() }, elem: Type::Int(8), base: c.clone(), indices: vec![Constant::int(64, u128::from(off))] })) })
+                        } else {
+                            let name = st.name(f, &format!("{prefix}{}.sroa_idx", name_of(f, &other)));
+                            let g = Inst { op: Op::Gep { elem: Type::Int(8), flags: GepFlags { inbounds: true, ..Default::default() } }, ty: f.value_type(&other), args: vec![other.clone(), Value::Const(Constant::int(64, u128::from(off)))], name: Some(name) };
+                            Value::Inst(st.insert(f, s.inst, g))
+                        };
+                        let (from, to) = if into { (adj, Value::Inst(part)) } else { (Value::Inst(part), adj) };
+                        let from_align = if into { Some(other_align) } else { part_align };
+                        let name = st.name(f, &format!("{prefix}copyload"));
+                        let l = st.insert(f, s.inst, Inst { op: Op::Load { align: from_align, volatile: false, atomic: None }, ty: ty.clone(), args: vec![from], name: Some(name) });
+                        let to_align = if into { part_align } else { Some(other_align) };
+                        st.insert(f, s.inst, Inst { op: Op::Store { align: to_align, volatile: false, atomic: None }, ty: Type::Void, args: vec![Value::Inst(l), to], name: None });
+                        if let Some(o) = alloca_of(f, &other)
+                            && !work.contains(&o)
+                        {
+                            work.push(o);
                         }
                     }
                     Kind::Lifetime => {}
@@ -147,28 +256,16 @@ pub fn run(f: &mut Function, layout: &Layout) -> bool {
             }
             promotable.push(part);
         }
-        for (m, stores) in sets {
-            let Some(b) = block[m.0 as usize] else { continue };
-            for st in stores {
-                let s = f.new_inst(st);
-                let at = f.block(b).insts.iter().position(|&x| x == m).unwrap_or(0);
-                f.block_mut(b).insts.insert(at, s);
-            }
-        }
         for s in &slices {
-            if matches!(s.kind, Kind::MemSet(_) | Kind::Lifetime)
-                && let Some(b) = block[s.inst.0 as usize]
-            {
-                f.remove(b, s.inst);
+            if matches!(s.kind, Kind::MemSet(_) | Kind::MemCpy(_) | Kind::Lifetime) {
+                st.remove(f, s.inst);
             }
         }
         for g in geps {
-            if let Some(b) = block[g.0 as usize] {
-                f.remove(b, g);
-            }
+            st.remove(f, g);
         }
         if !reused {
-            f.remove(entry, a);
+            st.remove(f, a);
         }
     }
     if !promotable.is_empty() {
@@ -352,10 +449,10 @@ fn partitions(slices: &[Slice]) -> Vec<Part> {
 
 /// The slices of `a` (LLVM's `AllocaSlices`), its partitions and their types, if every use is
 /// one this SROA handles and every partition one it promotes.
-fn plan(f: &Function, layout: &Layout, users: &[Vec<(InstId, usize)>], a: InstId) -> Plan {
+fn plan(f: &Function, layout: &Layout, st: &State, promotable: &[InstId], a: InstId) -> Plan {
     let inst = f.inst(a);
     let Op::Alloca { elem, .. } = &inst.op else { return Plan::Leave };
-    if users[a.0 as usize].is_empty() {
+    if st.users(a).next().is_none() {
         return Plan::Dead;
     }
     if let Some(n) = inst.args.first()
@@ -372,10 +469,11 @@ fn plan(f: &Function, layout: &Layout, users: &[Vec<(InstId, usize)>], a: InstId
     }
     let mut slices: Vec<Slice> = Vec::new();
     let mut geps: Vec<InstId> = Vec::new();
-    let mut work: Vec<(InstId, u64)> = vec![(a, 0)];
+    // the uses, visited as LLVM's `PtrUseVisitor` does: depth first, in program order
+    let mut work: Vec<(InstId, usize, u64)> = st.users(a).rev().map(|(u, k)| (u, k, 0)).collect();
     let int = |v: &Value| v.as_const().and_then(super::fold::int).map(|x| x.1);
-    while let Some((p, off)) = work.pop() {
-        for &(u, k) in &users[p.0 as usize] {
+    while let Some((u, k, off)) = work.pop() {
+        {
             let ui = f.inst(u);
             let (kind, ty, len) = match (&ui.op, k) {
                 (Op::Load { volatile: false, atomic: None, .. }, 0) => (Kind::Load, ui.ty.clone(), None),
@@ -388,12 +486,24 @@ fn plan(f: &Function, layout: &Layout, users: &[Vec<(InstId, usize)>], a: InstId
                         return Plan::Leave;
                     }
                     geps.push(u);
-                    work.push((u, o));
+                    work.extend(st.users(u).rev().map(|(x, j)| (x, j, o)));
                     continue;
                 }
-                (Op::Call(_), 1) => {
+                (Op::Call(_), 1 | 2) => {
                     let Value::Const(Constant { kind: ConstKind::Global(callee), .. }) = &ui.args[0] else { return Plan::Leave };
-                    if callee.starts_with("llvm.lifetime.start") || callee.starts_with("llvm.lifetime.end") {
+                    if callee.starts_with("llvm.memcpy.") && ui.args.len() == 5 && int(&ui.args[4]) == Some(0) {
+                        let Some(len) = int(&ui.args[3]) else { return Plan::Leave };
+                        let other = &ui.args[3 - k];
+                        // the other side: not this alloca, not one already promoted, a
+                        // global or not a constant
+                        let o = alloca_of(f, other);
+                        if len == 0 || o == Some(a) || o.is_some_and(|o| promotable.contains(&o)) || matches!(other.as_const(), Some(c) if !matches!(c.kind, ConstKind::Global(_))) {
+                            return Plan::Leave;
+                        }
+                        (Kind::MemCpy(k == 1), Type::Void, Some(u64::try_from(len).unwrap_or(u64::MAX).min(size - off)))
+                    } else if k != 1 {
+                        return Plan::Leave;
+                    } else if callee.starts_with("llvm.lifetime.start") || callee.starts_with("llvm.lifetime.end") {
                         (Kind::Lifetime, Type::Void, Some(size - off))
                     } else if callee.starts_with("llvm.memset.") && ui.args.len() == 5 && int(&ui.args[4]) == Some(0) {
                         let (Some(byte), Some(len)) = (int(&ui.args[2]), int(&ui.args[3])) else { return Plan::Leave };
@@ -457,6 +567,7 @@ fn plan(f: &Function, layout: &Layout, users: &[Vec<(InstId, usize)>], a: InstId
     for p in partitions(&slices) {
         let mut ty: Option<Type> = None;
         let mut bytes: Vec<u8> = Vec::new();
+        let mut copies = false;
         for s in p.slices() {
             let s = &slices[s];
             match s.kind {
@@ -466,7 +577,9 @@ fn plan(f: &Function, layout: &Layout, users: &[Vec<(InstId, usize)>], a: InstId
                     }
                     ty = Some(s.ty.clone());
                 }
+                Kind::MemSet(_) | Kind::MemCpy(_) if s.begin > p.begin || s.end < p.end => return Plan::Leave,
                 Kind::MemSet(b) => bytes.push(b),
+                Kind::MemCpy(_) => copies = true,
                 Kind::Lifetime => {}
             }
         }
@@ -474,7 +587,7 @@ fn plan(f: &Function, layout: &Layout, users: &[Vec<(InstId, usize)>], a: InstId
             Some(t) => t,
             // only memsets and lifetime markers: a native scalar, which the store a memset
             // becomes and promotion take away
-            None if !bytes.is_empty() => match type_part(layout, elem, p.begin, p.end - p.begin) {
+            None if !bytes.is_empty() || copies => match type_part(layout, elem, p.begin, p.end - p.begin) {
                 Ok(Some(t)) if layout.legal_int(bits(layout, &t)) => t,
                 Ok(None) if layout.legal_int((p.end - p.begin) * 8) => Type::Int(((p.end - p.begin) * 8) as u32),
                 _ => return Plan::Leave,
@@ -497,6 +610,11 @@ mod tests {
     #[test]
     fn split() {
         check("sroa", include_str!("../../tests/opt/sroa/split.ll"), include_str!("../../tests/opt/sroa/split.expected.ll"));
+    }
+
+    #[test]
+    fn memcpy() {
+        check("sroa", include_str!("../../tests/opt/sroa/memcpy.ll"), include_str!("../../tests/opt/sroa/memcpy.expected.ll"));
     }
 
     #[test]
