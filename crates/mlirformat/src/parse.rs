@@ -313,7 +313,7 @@ impl<'a, 'd> Parser<'a, 'd> {
     /// Whether the last block of `r` ends in an op of `IsTerminator`
     pub fn ends_in_terminator(&self, r: RegionId) -> bool {
         let last = self.ir.blocks(r).last().and_then(|&b| self.ir.node(b).ops.last());
-        last.is_some_and(|op| self.opt.op_info(&op.name).is_some_and(|i| i.has(crate::traits::Trait::IsTerminator)))
+        last.is_some_and(|op| self.opt.traits(&op.name).is_some_and(|t| t.set.is_terminator))
     }
 
     /// Gives `r` an empty block labeled `label` when it has none (as MLIR does for an op whose
@@ -1223,8 +1223,8 @@ impl<'a, 'd> Parser<'a, 'd> {
         if properties.is_none() {
             // without `<{...}>`, the op's inherent attributes in the dictionary are its properties,
             // as MLIR reads them
-            let inherent = self.opt.op_info(&name).map_or(&[][..], |i| i.inherent);
-            let (mut props, rest): (Vec<NamedAttr<'a>>, Vec<NamedAttr<'a>>) = attributes.into_iter().partition(|a| inherent.contains(&&*a.name));
+            let spec = self.opt.spec(&name);
+            let (mut props, rest): (Vec<NamedAttr<'a>>, Vec<NamedAttr<'a>>) = attributes.into_iter().partition(|a| spec.is_some_and(|s| s.is_inherent(&a.name)));
             attributes = rest;
             if !props.is_empty() {
                 props.sort_by(|a, b| a.name.cmp(&b.name));
@@ -2598,10 +2598,10 @@ impl Format<'_> {
                         Role::Region => {
                             let region = p.region()?;
                             // the terminator MLIR's printer leaves out where nothing is to it
-                            if let Some(t) = p.opt.op_info(self.schema.name).and_then(|i| i.implicit_terminator())
+                            if let Some(t) = p.opt.traits(self.schema.name).and_then(|t| t.implicit_terminator_name())
                                 && !p.ends_in_terminator(region)
                             {
-                                p.close_region(region, &t);
+                                p.close_region(region, t);
                             }
                             Content::of(&region).or_else(|e| p.err(e.0))?.into()
                         }

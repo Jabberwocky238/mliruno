@@ -657,11 +657,6 @@ pub trait Dialect: Send + Sync {
     fn ops(&self) -> Vec<Template>;
 
     #[inline]
-    fn op_infos(&self) -> Vec<crate::OpInfo> {
-        crate::OpInfos::upstream().of_dialect(self.namespace())
-    }
-
-    #[inline]
     fn parse_params<'a>(&self, kind: SymKind, name: &str, p: &mut Parser<'a, '_>) -> Option<R<Vec<Attribute<'a>>>> {
         let _ = (kind, name, p);
         None

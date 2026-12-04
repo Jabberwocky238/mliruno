@@ -22,7 +22,6 @@ pub struct MlirOpt {
     dialects: BTreeMap<&'static str, Loaded>,
     ops: BTreeMap<&'static str, Template>,
     formats: BTreeMap<&'static str, Arc<Format<'static>>>,
-    infos: crate::OpInfos,
     /// The `custom<..>` directives plugins brought, by name
     directives: BTreeMap<String, crate::directives::Directive>,
     /// The rules plugins brought for their dialects
@@ -33,11 +32,6 @@ impl MlirOpt {
     #[inline]
     pub fn dialect(&self, ns: &str) -> Option<&dyn Dialect> {
         self.dialects.get(ns).map(|d| &*d.dialect)
-    }
-
-    #[inline]
-    pub fn op_info(&self, name: &str) -> Option<&crate::OpInfo> {
-        self.infos.op_info(name)
     }
 
     /// The spec of the op struct registered for `name`: its fields, traits and effects
@@ -54,7 +48,7 @@ impl MlirOpt {
 
     #[inline]
     pub fn knows_dialect(&self, ns: &str) -> bool {
-        self.infos.knows_dialect(ns)
+        self.dialects.contains_key(ns)
     }
 
     #[inline]
@@ -68,18 +62,12 @@ impl MlirOpt {
     }
 
     #[inline]
-    pub fn infos_mut(&mut self) -> &mut crate::OpInfos {
-        &mut self.infos
-    }
-
-    #[inline]
     pub const fn new() -> Self {
-        Self { dialects: BTreeMap::new(), ops: BTreeMap::new(), formats: BTreeMap::new(), infos: crate::OpInfos::new(), directives: BTreeMap::new(), rules: Vec::new() }
+        Self { dialects: BTreeMap::new(), ops: BTreeMap::new(), formats: BTreeMap::new(), directives: BTreeMap::new(), rules: Vec::new() }
     }
 
     pub fn upstream() -> Self {
         let mut opt = Self::new();
-        opt.infos = crate::OpInfos::upstream();
         opt.load(arith::ArithDialect)
             .load(func::FuncDialect)
             .load(cf::CfDialect)
@@ -165,10 +153,6 @@ impl MlirOpt {
         for t in templates {
             self.inject(t);
         }
-        for info in dialect.op_infos() {
-            self.infos.insert(info);
-        }
-        self.infos.dialect(ns);
         self.dialects.insert(ns, Loaded { dialect: Arc::new(dialect), ops });
         self
     }

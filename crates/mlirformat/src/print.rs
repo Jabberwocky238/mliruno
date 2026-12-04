@@ -1825,8 +1825,8 @@ impl Format<'_> {
                         }
                         Role::Region => {
                             let r = v.regions(f)?.first().ok_or_else(|| Error(format!("no region `{}`", f.name)))?;
-                            match p.opt.op_info(self.schema.name).and_then(|i| i.implicit_terminator()) {
-                                Some(t) => p.region_implicit(*r, &t),
+                            match p.opt.traits(self.schema.name).and_then(|t| t.implicit_terminator_name()) {
+                                Some(t) => p.region_implicit(*r, t),
                                 None => p.region(*r, true),
                             }
                             .map_err(io)?
