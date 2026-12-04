@@ -36,6 +36,7 @@ impl Parse for Conv2dNchwFchwQ<'_> {
     fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
         #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
         let mut n = Named::parse(p)?;
+        n.memoize(Self::spec().name);
         let all = n.attrs.clone();
         let strides = n.take("strides");
         let dilations = n.take("dilations");

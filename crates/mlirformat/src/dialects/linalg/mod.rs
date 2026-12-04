@@ -27,6 +27,7 @@ use mlirformat::BlockId;
 mod _syntax;
 pub use _syntax::*;
 mod _types;
+mod _maps;
 pub use _types::*;
 mod abs;
 pub use abs::*;

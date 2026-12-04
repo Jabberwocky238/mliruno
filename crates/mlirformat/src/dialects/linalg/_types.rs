@@ -1,5 +1,6 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::{AffineExpr, AffineMap};
 
 // ---- from linalg.gen.rs ----
 
@@ -316,6 +317,36 @@ impl<'a> Named<'a> {
             [t] => write!(p, " -> {t}"),
             ts => write!(p, " -> ({})", Sep(ts, ", ")),
         }
+    }
+
+    /// The op `name`'s indexing maps put in its attributes as MLIR's `getIndexingMaps` memoizes
+    /// them (`linalg.memoized_indexing_maps`): its symbols bound to `strides` / `dilations` (1 where
+    /// they are not given), each map simplified
+    pub fn memoize(&mut self, name: &str) {
+        const KEY: &str = "linalg.memoized_indexing_maps";
+        let Some((_, maps, binds)) = super::_maps::MEMOIZED.iter().find(|(n, ..)| *n == name) else { return };
+        if self.attrs.iter().any(|a| a.name == KEY) {
+            return;
+        }
+        let value = |attr: &str, k: usize| -> i64 {
+            let text = match self.attrs.iter().find(|a| a.name == attr).and_then(|a| a.value.as_ref()) {
+                Some(v) => alloc::format!("{v}"),
+                None => return 1,
+            };
+            let body = text.strip_prefix("dense<").and_then(|b| b.split_once('>')).map_or("", |(b, _)| b).trim();
+            match body.strip_prefix('[').and_then(|b| b.strip_suffix(']')) {
+                Some(list) => list.split(',').nth(k).and_then(|v| v.trim().parse().ok()).unwrap_or(1),
+                None => body.parse().unwrap_or(1),
+            }
+        };
+        let syms: Vec<AffineExpr> = binds.iter().enumerate().map(|(k, b)| b.map_or(AffineExpr::Sym(k as u32), |(a, i)| AffineExpr::Const(value(a, i)))).collect();
+        let mut out = Vec::new();
+        for m in maps.iter() {
+            let Some(m) = AffineMap::parse(m) else { return };
+            let results = m.results.iter().map(|e| e.replace(&[], &syms).simplify(m.dims, 0)).collect();
+            out.push(Attribute::from(&AffineMap { dims: m.dims, syms: 0, results }));
+        }
+        self.attrs.push(NamedAttr { name: Str::Borrowed(KEY), value: Some(Attribute::Array(out)) });
     }
 
     pub fn parse(p: &mut Parser<'a, '_>) -> R<Self> {
