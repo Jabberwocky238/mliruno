@@ -28,6 +28,43 @@ mlirtarget（导出），两条线互相独立，并删除 mlirbytecode。
 5. 每个阶段有一个验收脚本 `scripts/accept/p<N>.sh`，输出每一项 `ok` / `FAIL` 和数字，退出码为 0 当且仅当
    全部通过。
 
+### crate 之间的依赖：用版本号，不用 workspace
+
+为了让各 crate 能各自迭代、互不打断，crate 之间的依赖一律写**发布的版本号**，从 crates.io 取：
+
+```toml
+# crates/mlirpass/Cargo.toml
+mlirformat = { version = "=0.13.0", default-features = false, features = ["std", "all-dialects"] }
+```
+
+- 版本号写成精确版本（`=0.13.0`）：下游用的是哪个版本，由下游自己决定，上游发布新版本不会自动改变下游。
+- 不写 `xxx.workspace = true`，也不写 `path = "../xxx"`。根 `Cargo.toml` 的 `[workspace.dependencies]` 中不再列出本仓库的 crate；
+  各 crate 的 `version`、`edition`、`license` 写在自己的 `Cargo.toml` 中，不用 `*.workspace = true`。
+- 例外 1：一个 crate 和它自己的过程宏子 crate（`mlirformat` ↔ `mlirformat-macros`、`mlirpass` ↔ `mlirpass-macros`、
+  `moremath` ↔ `moremath-macros`）一起发布，用 `path` 加精确版本（`version = "=0.13.0"`）。
+- 例外 2：只为测试存在、不发布的 crate（`tests/test_dialect`、`tests/test_passes`、`fuzz`）依赖哪个版本，跟随使用它的那个 crate：
+  被 mlirformat 自己的测试使用时用 `path` 指向本地 mlirformat，以免出现两个不同的 mlirformat。
+- 一个 crate 改了对外接口，先发布新版本；下游 crate 升级依赖的版本号是一次单独的修改，在那次修改里适配。
+- 因此各阶段的“下游不回退”指：下游 crate **升级到本阶段发布的新版本之后**，它的验收仍然通过；本阶段进行中，下游继续用旧版本，
+  不受影响。
+- 验收脚本检查：除上述例外，所有 `Cargo.toml` 中不出现指向本仓库 crate 的 `path =` 和 `workspace = true`。
+
+**版本号只前进小版本**：本 SPEC 涉及的全部修改（各个阶段），每个 crate 只允许前进第三位（`x.y.Z`），第一、二位不变。
+起点（写 SPEC 时各 crate 的版本）：
+
+| crate | 起点版本 | 允许的范围 |
+|---|---|---|
+| mliruno（根包） | 0.1.0 | 0.1.x |
+| moremath / moremath-macros | 0.2.3 | 0.2.x |
+| mlirformat / mlirformat-macros | 0.13.0 | 0.13.x |
+| mlirpass | 0.16.0 | 0.16.x |
+| mlirpass-macros | 0.6.0 | 0.6.x |
+| mlirllvm | 0.1.0 | 0.1.x |
+| mlirtarget | 0.1.0 | 0.1.x |
+
+对 `0.y.z` 的 crate，按 Cargo 的语义第三位的前进本应是兼容修改，而这里的修改大多不兼容；正因如此，下游必须用精确版本（`=0.13.1`），
+升级由下游显式完成。验收脚本检查每个 crate 的版本与上表的起点相比只有第三位变大。
+
 ### 一直有效的工程规则
 
 - 不创建 git worktree，也不把仓库复制到别的目录；所有修改都在当前工作目录里进行。
@@ -35,6 +72,8 @@ mlirtarget（导出），两条线互相独立，并删除 mlirbytecode。
 - 不接受未注册的 op：没有 `allowUnknownOperations` / `allow-unregistered-dialect` 模式，也没有把未知文本
   原样保留的兜底。
 - 一个 crate 不用 `pub use` 重新导出别的 crate 的东西。
+- **不增加新的 crate**：各阶段只在现有 crate（moremath、mlirformat、mlirpass、mlirllvm、mlirtarget、根包 `mliruno`，以及现有的
+  `tests/test_dialect`、`tests/test_passes`、fuzz）之内移动、合并、删除代码。
 - 构造 op 用 `X { 必需字段, ..Default::default() }` 或者先 default 再赋值，不写超长的位置参数 `new`。
 
 ---
@@ -134,15 +173,15 @@ interface 自带的校验（④，规则来自各 op 自己的实现）→ op �
 - memory effect 在 td 里是声明式的（操作数上的 `MemRead` / `MemWrite`，结果上的 `MemAlloc`），所以也由过程宏声明：
   `#[mlir::op(..., effects(...))]`。由脚本从 `traits.gen.rs` 的 `effects` 迁过来，不再有按 op 名字查的 effect 表。
 
-### 不是 MLIR 方言的：隔离出去
+### 不是 MLIR 方言的：直接删除
 
-`glsl`（GLSL 源码方言）和 `nir`（Mesa 的 NIR 操作码）不是 MLIR 23.1.5 的方言，从 mlirformat 中移除：
+`glsl`（GLSL 源码方言）和 `nir`（Mesa 的 NIR 操作码）不是 MLIR 23.1.5 的方言，**直接删除，不保留，也不隔离成别的 crate**：
 
-- 各自成为一个独立的插件 crate（例如 `crates/mlirglsl`、`crates/mlirnir`，名字可以再定），只通过 mlirformat 的
-  `Plugin` 和公开接口注册方言，与 `tests/test_dialect` 的做法相同。
-- `MlirOpt::upstream()` 不再包含它们。现在用到它们的下游（mlirbytecode 6 个文件、mlirpass 11 个、mlirtarget 3 个，
-  以及 `dialect.glsl` / `dialect.nir` feature）改为依赖这两个插件 crate 并显式注册。
-- 没有任何下游使用的部分直接删除。
+- mlirformat 中的 `glsl`、`nir` 方言（`src/dialects/glsl.rs`、`nir.gen.rs`）及生成它们的 `scripts/nir_opcodes.py`。
+- 下游所有用到它们的代码一起删除：mlirbytecode（6 个文件，含 `types/glsl/`）、mlirpass（11 个文件：`convert-glsl-to-spirv`、
+  `glsl-link`、`glsl-default-block` 等 pass，NIR 的代数规则 `NirRules` 与 `scripts/nir_algebraic.py`，`tests/glsl*`）、
+  mlirtarget（3 个文件，含 `GlslReader`），以及 `dialect.glsl`、`dialect.nir`、`target.glsl` feature。
+- GLSL 作为**输出**仍然存在：第三阶段 mlirtarget 的 glsl target 从 spirv 方言写出 GLSL 源码；它不需要 glsl 方言。
 
 ### 删除
 
@@ -426,7 +465,7 @@ src/dialects/
 - 关掉某个方言后，读到它的 op 报 `unregistered op`（每个方言一个测试用例）。
 - mlirformat 的 `Cargo.toml` 中不出现 `mlirpass`；mlirpass 的 feature 中不出现 `mlirformat/dialect.`。
 - `cargo build -p mlirformat --no-default-features`（`tests/nostd`）通过。
-- glsl、nir 两个插件 crate 各自构建通过，并有测试证明经 `Plugin` 注册后能读写它们的方言。
+- 整个仓库中不再有 glsl 方言、nir 方言及依赖它们的 pass、feature、测试和脚本。
 
 **P1-9 下游不回退**
 
@@ -517,8 +556,7 @@ interface 的**声明**在 mlirformat（第一阶段），interface 的**实现*
 | 与方言无关的 pass：canonicalize、cse、inline、sccp、licm、mem2reg、sroa、symbol-dce、remove-dead-values 等 | `mlir/Transforms` | |
 | 方言之间的降级：scf→cf、arith→spirv、func→emitc 等；`*-to-llvm`（到 llvm / nvvm / rocdl / xevm 方言）在第三阶段从 mlirllvm 迁入 | `mlir/Conversion` | MLIR → LLVM IR、SPIR-V 二进制、MLIR bytecode、GLSL 源码等导出（mlirtarget）；LLVM IR 及机器码（mlirllvm） |
 
-不是 MLIR 方言的 glsl、nir 已在第一阶段从 mlirformat 隔离成插件 crate；它们在 mlirpass 中的 pass、pattern、测试、脚本
-（`dialect.glsl`、`dialect.nir`、`target.glsl`、`scripts/nir_algebraic.py`、`tests/glsl*`）一起搬进那两个插件 crate。
+不是 MLIR 方言的 glsl、nir 在第一阶段连同它们在 mlirpass 中的 pass、pattern、测试、脚本一起删除。
 
 ### 现在的结构有什么问题
 
@@ -544,8 +582,8 @@ interface 的**声明**在 mlirformat（第一阶段），interface 的**实现*
 
 ### 搬到 mliruno 根目录：fuzz 和 benches
 
-- `crates/mlirpass/fuzz/` → `mliruno/fuzz/`：随机生成合法 IR，与 `mlir-opt` 对拍。仍是一个不发布的独立 crate。
-- 所有性能测量集中到 `mliruno/benches/`：
+- `crates/mlirpass/fuzz/` → `mliruno/fuzz/`：随机生成合法 IR，与 `mlir-opt` 对拍。它是现有的 crate，只是换位置，不发布。
+- 所有性能测量集中到 `mliruno/benches/`，作为根包 `mliruno` 的 `[[bench]]` 和脚本目录，不新建 crate：
   - fuzz 的 `bench` 子命令（`fuzz/src/bench.rs`）拆出来，放进 `benches/`；fuzz 只负责对拍。
   - `crates/mlirpass/BENCHMARK.md` 移到 `benches/`，并写明每组数字用哪条命令、在哪个提交上测得，能重测。
   - 根目录现有的 `scripts/bench/`（黑盒对比 `mlir-opt` / clang 的 `bench.py` 和 `programs/`）也并入 `benches/`。
@@ -604,7 +642,7 @@ crates/mlirpass/
 - 每个方言一个 `"dialect.<name>"`，与 mlirformat 的方言一一对应，写法与第一阶段相同；两个库的 feature 互不转发，mlirpass
   依赖 mlirformat 时显式写 `all-dialects`。
 - 降级 pass 由源方言和目标方言两个 feature 同时打开时编译（`arith_to_spirv` 需要 `dialect.arith` 和 `dialect.spirv`）。
-  `target.spirv`、`target.emitc` 不再需要，删除；`target.glsl` 随 glsl 插件搬走。
+  `target.spirv`、`target.emitc` 不再需要，删除；`target.glsl` 已在第一阶段删除。
 - 与方言无关的 pass 总是编译。
 
 ### 校验接上
@@ -833,8 +871,12 @@ crates/mlirllvm/src/intrinsics/
 |---|---|---|
 | LLVM IR（`.ll` 文本） | llvm 方言（及 nvvm / rocdl 等能翻成 LLVM IR 的方言） | `mlir-translate --mlir-to-llvmir` 23.1.5 |
 | SPIR-V 二进制 | `spirv.module` | `mlir-translate --serialize-spirv` 23.1.5 |
-| GLSL 4.50 源码 | `spirv.module`（现在的 `SpirvGlsl`） | 用 Vulkan / OpenGL 实际运行结果核对 |
+| GLSL 源码（glsl target） | spirv 方言（`spirv.module`） | 用 Vulkan / OpenGL 实际运行结果核对 |
 | GPU 机器码（agx、apple9、rdna2 …） | 上游方言的 IR（见下） | 用实际硬件或驱动运行结果核对（现有 `tests/agx`、`tests/rdna2` 等的做法） |
+
+**target 只从 MLIR 方言出发**：每个 target 的输入是上游方言的 IR。target 之间的转换（例如 SPIR-V 二进制 → GLSL、GLSL → SPIR-V）
+和反向读取（把某种 target 的产物读回 IR）暂时不在设计范围内。现在的 `SpirvGlsl` 作为“SPIR-V 转 GLSL”的组件删除，
+GLSL 输出改为 `src/targets/glsl/`：spirv 方言 → GLSL 源码。
 
 每种输出一个目录；每个方言的 op 怎么导出，放在 `<输出>/<方言>/` 下，一个 op 一个文件（与 mlirformat、mlirpass 一致），文件里有单元测试，
 期望来自上表的参照。
@@ -856,7 +898,7 @@ crates/mlirllvm/src/intrinsics/
 | 动态加载插件（`plugin::load`、`--load-plugin`、`build.rs` 的 `PLUGIN_ABI`） | mlirtarget | 随命令行程序到根包 |
 | `Backend` / `Backends`、`object/`（ELF、Mach-O、COFF） | mlirtarget | mlirllvm 的 `src/object/`（3A） |
 | `passes()`、`interfaces()`、`registry.gen.rs` | mlirtarget | 删除 |
-| `GlslReader`（读 GLSL 源码成 IR） | mlirtarget | 第一阶段的 glsl 插件 crate（读入不是导出） |
+| `GlslReader`（读 GLSL 源码成 IR） | mlirtarget | 删除（反向读取不在设计范围内） |
 | 要跑 pass 的测试：`tests/passes.rs`、`tests/vulkan.rs`、`tests/gl.rs`、`tests/spirv_glsl.rs` | mlirtarget | mliruno 根的 `tests/` |
 
 ### 命令行程序：根包的 `main`
@@ -869,7 +911,7 @@ crates/mlirllvm/src/intrinsics/
 - **只做两件事**，分别对应上游的两个工具（用子命令或程序名区分）：
   - `mlir-opt`：读 MLIR 文本，跑 pass（mlirpass 的 `Invocation`），输出 MLIR 文本。参数与 `mlir-opt` 23.1.5 一致
     （`--pass-pipeline`、`--split-input-file`、`-verify-diagnostics`、`--mlir-print-op-generic` 等）。
-  - `mlir-translate`：读 MLIR 文本，用 mlirtarget 导出：`--mlir-to-llvmir`（`.ll`）、`--serialize-spirv`，以及 SPIR-V → GLSL、
+  - `mlir-translate`：读 MLIR 文本，用 mlirtarget 导出：`--mlir-to-llvmir`（`.ll`）、`--serialize-spirv`，以及 glsl target、
     GPU target。参数与 `mlir-translate` 23.1.5 一致。
 - **不再做**：读 `.ll` / `.bc` / `.mlirbc`；`--emit=obj|llvm|bc|mlirbc`、`--target`、`-O0..-O3`。`.mlirbc` 和 `.bc` 已删除；
   `.ll` → 目标文件（`llc` 的功能）归 mlirllvm，由 mlirllvm 自己的二进制提供（它只依赖 moremath）。
@@ -885,7 +927,7 @@ crates/mlirllvm/src/intrinsics/
 | `types/llvmir/` 中读写 `.ll` 文本 | mlirllvm 的 `src/ir/`（3A） |
 | `types/llvmir/export.rs` 中 llvm 方言 → LLVM IR | mlirtarget（3B），输出 `.ll` 文本 |
 | `types/spirv/` 中写 SPIR-V 二进制 | mlirtarget（3B） |
-| `types/glsl/`：GLSL 源码读写 | 第一阶段的 glsl 插件 crate |
+| `types/glsl/`：GLSL 源码读写 | 删除；GLSL 输出由 mlirtarget 的 glsl target 负责（从 spirv 方言） |
 | `Binaries`、`Read`、`Write`、`Plugin`、`Registry` | 删除；导出格式的注册用 mlirtarget 的 `Registry` |
 | LLVM IR → llvm 方言（`import.rs`）、bitcode（`.bc`）、MLIR bytecode（`.mlirbc`，读和写）、读 SPIR-V 二进制 | 本阶段不迁移，随 mlirbytecode 删除；以后需要时另行加入。删掉的功能列进“第三阶段记录” |
 
@@ -909,7 +951,7 @@ crates/mlirllvm/src/intrinsics/
 - codegen 中不再按 intrinsic 名字的字符串分支（没有 `intrinsic()` 那样的 `match head`）；处理 intrinsic 只通过 `Intrinsics` 注册表。
 - 每个 intrinsic 的签名、属性与 `Intrinsics.td` 的参照文件一致。
 - 读 `.ll` 时未注册的 intrinsic 报错；测试覆盖这一点。
-- 扩展：一个测试插件经 `Plugin` 注册一个新 intrinsic，含它的 `.ll` 能编译成目标文件并运行出正确结果。
+- 扩展：mlirllvm 的测试中经 `Plugin` 注册一个新 intrinsic（不新建 crate），含它的 `.ll` 能编译成目标文件并运行出正确结果。
 
 **P3A-3 入口是 LLVM IR**
 
@@ -962,7 +1004,7 @@ crates/mlirllvm/src/intrinsics/
 
 ### 待确认
 
-1. SPIR-V → GLSL 源码（`SpirvGlsl`）留在 mlirtarget，还是随 glsl 插件 crate 走。
+（暂无。）
 
 ### 第三阶段记录
 
