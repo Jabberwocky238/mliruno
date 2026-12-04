@@ -483,7 +483,6 @@ pub(super) fn bare(text: &str) -> String {
     text.chars().filter(|c| !c.is_whitespace()).collect()
 }
 
-#[cfg(any())] // phase 4 2c: gated
 impl Spirv {
     /// The parameters of an image type's text `!spirv.image<T, Dim, Depth, Arrayed, MS, Sampled,
     /// Format>`, or of the image of a `!spirv.sampled_image<..>`, without whitespace
@@ -718,7 +717,7 @@ impl Spirv {
                 }
                 _ => String::from(t),
             };
-            let read = |text: &str| Parser::read(text, |p| p.ty()).ok().and_then(|ty| Self::struct_members(&ty).map(|ms| ms.iter().map(|m| m.to_string()).collect::<Vec<_>>()));
+            let read = |text: &str| crate::parse::Parser::<'_, '_, crate::parse::NoOps>::read(text, |p| p.ty()).ok().and_then(|ty| Self::struct_members(&ty).map(|ms| ms.iter().map(|m| m.to_string()).collect::<Vec<_>>()));
             return Some(match read(&literal) {
                 Some(ms) if literal.contains('(') => (Some(ms.len()), ms),
                 _ => (None, Vec::new()),
@@ -917,7 +916,7 @@ impl Spirv {
     pub(super) fn struct_members<'t>(t: &'t Type<'_>) -> Option<Vec<Type<'t>>> {
         let crate::Extended { name, body: Some(body), .. } = t.extended()? else { return None };
         (name == "spirv.struct").then_some(())?;
-        Parser::read(body, |p| {
+        crate::parse::Parser::<'_, '_, crate::parse::NoOps>::read(body, |p| {
             p.expect("<")?;
             p.expect("(")?;
             let mut out = Vec::new();
@@ -945,10 +944,11 @@ impl Spirv {
 
     /// `extractValueFromConstOp`: the integer of the `spirv.Constant` of a value (`Err`: not
     /// one, `Ok(None)`: not known)
-    pub(super) fn constant(v: &VerifyCx<'_, '_>, value: crate::ValueId) -> Result<Option<i64>, ()> {
+    pub(super) fn constant<'a, O: crate::Registry<'a>>(v: &crate::VerifyCx<'_, 'a, O>, value: crate::ValueId) -> Result<Option<i64>, ()> {
         match v.producer(value) {
+            // a block argument
             None => Ok(None),
-            Some(Some(op)) if op.name == "spirv.Constant" => match crate::op::prop(op, "value") {
+            Some(op) if v.ssa().name(op) == "spirv.Constant" => match v.ssa().op(op).prop("value") {
                 Some(Attribute::Int { lit, .. }) => Ok(lit.trim().parse().ok()),
                 _ => Err(()),
             },
@@ -956,7 +956,7 @@ impl Spirv {
         }
     }
 
-    pub(super) fn cluster_size(v: &VerifyCx<'_, '_>, value: crate::ValueId) -> Result<(), String> {
+    pub(super) fn cluster_size<'a, O: crate::Registry<'a>>(v: &crate::VerifyCx<'_, 'a, O>, value: crate::ValueId) -> Result<(), String> {
         match Self::constant(v, value) {
             Err(()) => Err("cluster size operand must come from a constant op".into()),
             Ok(Some(k)) if k <= 0 || k & (k - 1) != 0 => Err("cluster size operand must be a power of two".into()),
@@ -1066,11 +1066,10 @@ impl Spirv {
         a == b || bare(a) == bare(b)
     }
 
-    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     /// The function type of a `spirv.func`
-    pub(super) fn function_type<'t>(f: &'t Operation<'_>) -> Option<&'t crate::FunctionType<'t>> {
-        match crate::op::prop(f, "function_type")? {
-            Attribute::Type(Type::Function(ft)) => Some(&**ft),
+    pub(super) fn function_type<'a, O: crate::Registry<'a>>(ssa: &mlircontext::SSA<'a, O>, f: mlircontext::OpId) -> Option<crate::FunctionType<'a>> {
+        match ssa.op(f).prop("function_type")? {
+            Attribute::Type(Type::Function(ft)) => Some(*ft),
             _ => None,
         }
     }

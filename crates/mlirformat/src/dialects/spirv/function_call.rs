@@ -403,7 +403,7 @@ impl<'a> crate::VerifyOp<'a> for FunctionCallOp<'a> {
                 let Some(f) = v.nearest_symbol(name).filter(|f| v.ssa().name(*f) == "spirv.func") else {
                     return Err(alloc::format!("callee function '{name}' not found in nearest symbol table"));
                 };
-                let Some(ft) = Rules::function_type(f) else { return Ok(()) };
+                let Some(ft) = Rules::function_type(v.ssa(), f) else { return Ok(()) };
                 if ft.inputs.len() != ins.len() {
                     return Err(alloc::format!("has incorrect number of operands for callee: expected {}, but provided {}", ft.inputs.len(), ins.len()));
                 }

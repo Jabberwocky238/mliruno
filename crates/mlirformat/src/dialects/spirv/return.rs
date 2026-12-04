@@ -31,7 +31,7 @@ impl<'a> crate::VerifyOp<'a> for ReturnOp<'a> {
     fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
             let __inputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().operands(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
-            let Some(ft) = v.parents().iter().rev().find(|p| p.name == "spirv.func").and_then(|f| Rules::function_type(f)) else { return Ok(()) };
+            let Some(ft) = v.parents().iter().find(|p| v.ssa().name(**p) == "spirv.func").and_then(|f| Rules::function_type(v.ssa(), *f)) else { return Ok(()) };
             if v.ssa().name(op) == "spirv.Return" {
                 if !ft.results.is_empty() {
                     return Err("cannot be used in functions returning value".into());
