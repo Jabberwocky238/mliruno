@@ -100,7 +100,7 @@ impl<'a> crate::VerifyOp<'a> for VariableOp<'a> {
     fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
             if let Some(init) = v.ssa().operands(op).first()
-                && matches!(v.producer(*init), Some(p) if !p.is_some_and(|p| matches!(&*p.name, "spirv.Constant" | "spirv.mlir.referenceof" | "spirv.mlir.addressof")))
+                && v.producer(*init).is_none_or(|p| !matches!(v.ssa().name(p), "spirv.Constant" | "spirv.mlir.referenceof" | "spirv.mlir.addressof"))
             {
                 return Err("initializer must be the result of a constant or spirv.GlobalVariable op".into());
             }

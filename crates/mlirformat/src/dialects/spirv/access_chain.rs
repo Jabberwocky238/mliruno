@@ -108,12 +108,12 @@ impl<'a> crate::VerifyOp<'a> for AccessChainOp<'a> {
                 index = 0;
                 if t.trim_start().starts_with("!spirv.struct<") {
                     match v.producer(*ix) {
-                        None => return Ok(()),
-                        Some(None) => return Err("index must be an integer spirv.Constant to access element of spirv.struct".into()),
-                        Some(Some(p)) => match Rules::constant(v, *ix) {
+                        // a block argument
+                        None => return Err("index must be an integer spirv.Constant to access element of spirv.struct".into()),
+                        Some(p) => match Rules::constant(v, *ix) {
                             Ok(Some(c)) => index = c,
                             Ok(None) => return Ok(()),
-                            Err(()) => return Err(alloc::format!("index must be an integer spirv.Constant to access element of spirv.struct, but provided {}", p.name)),
+                            Err(()) => return Err(alloc::format!("index must be an integer spirv.Constant to access element of spirv.struct, but provided {}", v.ssa().name(p))),
                         },
                     }
                     if index < 0 || n.is_some_and(|n| index as usize >= n) {

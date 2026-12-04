@@ -227,8 +227,8 @@ impl<'a> crate::VerifyOp<'a> for ReferenceOfOp<'a> {
                 let name = r.last().map_or("", |n| n.trim_matches('"'));
                 let found = v.nearest_symbol(name);
                 let ty = match found {
-                    Some(c) if c.name == "spirv.SpecConstant" => crate::op::prop(c, "default_value").and_then(attr_type),
-                    Some(c) if c.name == "spirv.SpecConstantComposite" => match crate::op::prop(c, "type") {
+                    Some(c) if v.ssa().name(c) == "spirv.SpecConstant" => v.ssa().op(c).prop("default_value").and_then(|a| attr_type(&a)),
+                    Some(c) if v.ssa().name(c) == "spirv.SpecConstantComposite" => match v.ssa().op(c).prop("type") {
                         Some(Attribute::Type(t)) => Some(t.to_string()),
                         _ => None,
                     },

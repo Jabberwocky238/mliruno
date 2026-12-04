@@ -285,7 +285,8 @@ impl<'a> crate::VerifyOp<'a> for SUDotAccSatOp<'a> {
             let (ins, outs) = (&__inputs, &__outputs);
             if typed {
                 let (Some(f), Some(r)) = (ins.first(), outs.first()) else { return Ok(()) };
-                let format = crate::Op::prop(self, "format").as_ref();
+                let __format = crate::Op::prop(self, "format");
+                let format = __format.as_ref();
                 if let Type::Integer { width, .. } = f {
                     let Some(fmt) = format else { return Err("requires Packed Vector Format attribute for integer vector operands".into()) };
                     if *width != 32 {

@@ -90,7 +90,7 @@ impl<'a> crate::VerifyOp<'a> for FuncOp<'a> {
             }
             if let (Some(ir), Some(r)) = (Some(v.ssa()), v.ssa().regions(op).first())
                 && let Some(b) = ir.blocks(*r).first()
-                && ir.node(*b).args.len() != ft.inputs.len()
+                && ir.args(*b).len() != ft.inputs.len()
             {
                 return Err(alloc::format!("entry block must have {} arguments to match function signature", ft.inputs.len()));
             }
