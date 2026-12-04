@@ -21,6 +21,9 @@ pub struct DomTree {
     order: Vec<Option<u32>>,
     /// Each block's predecessors (once per edge), by `BlockId`.
     preds: Vec<Vec<BlockId>>,
+    /// Each reachable block's interval in a depth-first walk of the tree: it dominates the
+    /// blocks whose intervals lie in its own.
+    dfs: Vec<(u32, u32)>,
 }
 
 impl DomTree {
@@ -78,7 +81,33 @@ impl DomTree {
                 }
             }
         }
-        DomTree { idom, rpo, order, preds }
+        // a block's children in reverse post-order, then a depth-first numbering of the tree
+        let mut children: Vec<Vec<BlockId>> = vec![Vec::new(); n];
+        for &b in rpo.iter().skip(1) {
+            if let Some(d) = idom[b.0 as usize] {
+                children[d.0 as usize].push(b);
+            }
+        }
+        let mut dfs = vec![(0, 0); n];
+        if let Some(&entry) = rpo.first() {
+            let mut clock = 0;
+            let mut stack = vec![(entry, 0usize)];
+            dfs[entry.0 as usize].0 = clock;
+            while let Some((b, k)) = stack.last_mut() {
+                let b = *b;
+                if let Some(&c) = children[b.0 as usize].get(*k) {
+                    *k += 1;
+                    clock += 1;
+                    dfs[c.0 as usize].0 = clock;
+                    stack.push((c, 0));
+                } else {
+                    clock += 1;
+                    dfs[b.0 as usize].1 = clock;
+                    stack.pop();
+                }
+            }
+        }
+        DomTree { idom, rpo, order, preds, dfs }
     }
 
     pub fn is_reachable(&self, b: BlockId) -> bool {
@@ -99,16 +128,8 @@ impl DomTree {
         if !self.is_reachable(a) {
             return false;
         }
-        let mut x = b;
-        loop {
-            if x == a {
-                return true;
-            }
-            match self.idom(x) {
-                Some(d) => x = d,
-                None => return false,
-            }
-        }
+        let (x, y) = (self.dfs[a.0 as usize], self.dfs[b.0 as usize]);
+        x.0 <= y.0 && y.1 <= x.1
     }
 
     /// The reachable blocks in reverse post-order.

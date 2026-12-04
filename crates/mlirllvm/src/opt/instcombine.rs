@@ -16,13 +16,14 @@
 
 use alloc::boxed::Box;
 use alloc::collections::BTreeSet;
+use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
 use super::dom::DomTree;
 use super::fold;
-use super::known::{Known, known, sign_bits};
+use super::known::{Branches, Cx, Known, known, known_at, sign_bits};
 use super::simplify::{Query, RECURSION, removable, simplify};
 use super::{Context, FunctionPass};
 use crate::codegen::{Layout, constant_bytes};
@@ -86,6 +87,8 @@ struct Combiner<'f> {
     changed: bool,
     /// The function's names, once a new one is made (LLVM's symbol table).
     names: Option<BTreeSet<String>>,
+    /// The conditional branches visited, with their blocks (LLVM's `DomConditionCache`).
+    branches: Branches,
 }
 
 fn int_of(v: &Value) -> Option<(u32, u128)> {
@@ -130,6 +133,7 @@ impl<'f> Combiner<'f> {
             at: InstId(0),
             changed: false,
             names: None,
+            branches: Branches::default(),
         }
     }
 
@@ -829,6 +833,16 @@ impl<'f> Combiner<'f> {
         let Type::Int(w) = ty else {
             return Act::Nothing;
         };
+        // SimplifyDemandedInstructionBits: a fully known result is a constant
+        if matches!(
+            op,
+            BinOp::And | BinOp::Or | BinOp::Xor | BinOp::Shl | BinOp::LShr | BinOp::AShr
+        ) {
+            let k = self.known(&Value::Inst(i));
+            if k.is_constant() {
+                return self.replace(i, Value::Const(Constant::int(w, k.one)));
+            }
+        }
         let (x, y) = (self.arg(i, 0), self.arg(i, 1));
         let c = int_of(&y).map(|(_, v)| v);
         let new = |op: BinOp, flags: Flags, a: Value, b: Value| {
@@ -856,6 +870,20 @@ impl<'f> Combiner<'f> {
                     nf.int.nsw = flags.int.nsw;
                     nf.int.nuw = flags.int.nuw;
                     return new(BinOp::Shl, nf, x, konst(1));
+                }
+                // -A + B -> B - A; A + -B -> A - B
+                let neg = |v: &Value| {
+                    self.bin_of(v).and_then(|(op, _, d)| {
+                        (op == BinOp::Sub
+                            && int_of(&self.arg(d, 0)).is_some_and(|(_, z)| z == 0))
+                        .then(|| self.arg(d, 1))
+                    })
+                };
+                if let Some(a) = neg(&x) {
+                    return new(BinOp::Sub, Flags::default(), y, a);
+                }
+                if let Some(b) = neg(&y) {
+                    return new(BinOp::Sub, Flags::default(), x, b);
                 }
                 let (l, r) = (self.known(&x), self.known(&y));
                 // A + B -> A | B when they have no bit set in common
@@ -909,6 +937,83 @@ impl<'f> Combiner<'f> {
                     nf.int.nuw = flags.int.nuw;
                     nf.int.nsw = flags.int.nsw && k != w - 1;
                     return new(BinOp::Shl, nf, x, konst(u128::from(k)));
+                }
+                Act::Nothing
+            }
+            BinOp::SDiv => {
+                let Some(c) = c else {
+                    return Act::Nothing;
+                };
+                let nsw = Flags {
+                    int: crate::ir::IntFlags {
+                        nsw: true,
+                        ..Default::default()
+                    },
+                    ..Flags::default()
+                };
+                let exact = Flags {
+                    int: crate::ir::IntFlags {
+                        exact: true,
+                        ..Default::default()
+                    },
+                    ..Flags::default()
+                };
+                // sdiv X, -1 -> -X
+                if c == ones(w) {
+                    return new(BinOp::Sub, nsw, konst(0), x);
+                }
+                // X / INT_MIN -> zext (X == INT_MIN)
+                if c == min_signed {
+                    let cmp = self.build(
+                        Op::ICmp(IPred::Eq, false),
+                        Type::I1,
+                        vec![x, konst(min_signed)],
+                        "",
+                    );
+                    return Act::New(Box::new(Inst {
+                        op: Op::Cast(CastOp::ZExt, Flags::default()),
+                        ty,
+                        args: vec![cmp],
+                        name: None,
+                    }));
+                }
+                let neg = truncate(c.wrapping_neg(), w);
+                if flags.int.exact {
+                    // sdiv exact X, 1<<C -> ashr exact X, C
+                    if c.is_power_of_two() && c < min_signed {
+                        return new(BinOp::AShr, exact, x, konst(u128::from(c.trailing_zeros())));
+                    }
+                    // sdiv exact X, -1<<C -> -(ashr exact X, C)
+                    if neg.is_power_of_two() {
+                        let name = format!(
+                            "{}.neg",
+                            self.f.inst(i).name.as_deref().unwrap_or("")
+                        );
+                        let a = self.build(
+                            Op::Bin(BinOp::AShr, exact),
+                            ty,
+                            vec![x, konst(u128::from(neg.trailing_zeros()))],
+                            &name,
+                        );
+                        return new(BinOp::Sub, nsw, konst(0), a);
+                    }
+                }
+                let k = self.known(&x);
+                // the dividend a multiple of the power of two: exact
+                if !flags.int.exact
+                    && (c.is_power_of_two() || neg.is_power_of_two())
+                    && k.trailing_zeros() >= c.trailing_zeros()
+                {
+                    let mut nf = flags;
+                    nf.int.exact = true;
+                    self.set_flags(i, nf);
+                    return Act::Same;
+                }
+                // both non-negative: udiv
+                if k.sign_bit_zero() && c < min_signed {
+                    let mut nf = Flags::default();
+                    nf.int.exact = flags.int.exact;
+                    return new(BinOp::UDiv, nf, x, y);
                 }
                 Act::Nothing
             }
@@ -1118,8 +1223,19 @@ impl<'f> Combiner<'f> {
         }
     }
 
+    /// The known bits of `v` at the instruction visited.
     fn known(&self, v: &Value) -> Known {
-        known(self.f, v, 0)
+        match self.block.get(self.at.0 as usize).copied().flatten() {
+            Some(block) => {
+                let cx = Cx {
+                    dt: &self.dt,
+                    block,
+                    branches: &self.branches,
+                };
+                known_at(self.f, v, 0, Some(&cx))
+            }
+            None => known(self.f, v, 0),
+        }
     }
 
     /// The end of `visitAdd` and `visitSub`: `nsw` and `nuw` where it cannot wrap.
@@ -1433,6 +1549,9 @@ impl<'f> Combiner<'f> {
                 }
             }
         }
+        // DC.registerBranch
+        let b = self.block[i.0 as usize].unwrap();
+        self.branches.register(self.f, b, i);
         Act::Nothing
     }
 
@@ -1636,6 +1755,15 @@ mod tests {
             "instcombine",
             include_str!("../../tests/opt/instcombine/minmax.ll"),
             include_str!("../../tests/opt/instcombine/minmax.expected.ll"),
+        );
+    }
+
+    #[test]
+    fn dominating_conditions() {
+        check(
+            "instcombine",
+            include_str!("../../tests/opt/instcombine/dom.ll"),
+            include_str!("../../tests/opt/instcombine/dom.expected.ll"),
         );
     }
 }

@@ -1,9 +1,156 @@
 //! Known bits of integer values (LLVM's `KnownBits` and the part of `computeKnownBits` for
-//! scalar integer instructions, without the context: no dominating conditions, no assumes,
-//! no range metadata).
+//! scalar integer instructions), with what the conditions of the branches dominating a
+//! context say ([`known_at`], LLVM's `computeKnownBitsFromContext` with a `DomConditionCache`);
+//! no assumes, no range metadata.
 
+use super::dom::DomTree;
 use super::fold;
-use crate::ir::{BinOp, CastOp, Function, InstId, Op, Type, Value};
+use super::range::Range;
+use alloc::collections::BTreeMap;
+use alloc::vec::Vec;
+use crate::ir::{BinOp, BlockId, CastOp, Function, IPred, InstId, Op, Type, Value};
+
+/// Where known bits are asked for (LLVM's `SimplifyQuery` with a context instruction and a
+/// `DomConditionCache`): the context's block, and the conditional branches seen so far (each
+/// with its block).
+#[derive(Clone, Copy)]
+pub(super) struct Cx<'a> {
+    pub(super) dt: &'a DomTree,
+    pub(super) block: BlockId,
+    pub(super) branches: &'a Branches,
+}
+
+/// The conditional branches seen so far, each with its block, by the values their conditions
+/// say something of (LLVM's `DomConditionCache` and `findValuesAffectedByCondition`).
+#[derive(Default)]
+pub(super) struct Branches {
+    of: BTreeMap<(bool, u32), Vec<(BlockId, InstId)>>,
+}
+
+impl Branches {
+    /// Adds the branch `br` ending `b`.
+    pub(super) fn register(&mut self, f: &Function, b: BlockId, br: InstId) {
+        let mut vs = Vec::new();
+        affected(f, &f.inst(br).args[0], 0, &mut vs);
+        for v in vs {
+            let list = self.of.entry(v).or_default();
+            if !list.contains(&(b, br)) {
+                list.push((b, br));
+            }
+        }
+    }
+
+    fn of(&self, v: &Value) -> &[(BlockId, InstId)] {
+        key(v).and_then(|k| self.of.get(&k)).map_or(&[], Vec::as_slice)
+    }
+}
+
+fn key(v: &Value) -> Option<(bool, u32)> {
+    match v {
+        Value::Inst(i) => Some((false, i.0)),
+        Value::Arg(a) => Some((true, *a)),
+        Value::Const(_) => None,
+    }
+}
+
+/// The values a branch on `cond` may say something of (LLVM's `findValuesAffectedByCondition`
+/// for a branch).
+fn affected(f: &Function, cond: &Value, depth: u32, out: &mut Vec<(bool, u32)>) {
+    // addValueAffectedByCondition: `v`, and what a trunc or ptrtoint of it is of
+    let mut add = |v: &Value| {
+        let mut push = |v: &Value| {
+            if let Some(k) = key(v)
+                && !out.contains(&k)
+            {
+                out.push(k);
+            }
+        };
+        push(v);
+        if let Value::Inst(i) = v
+            && let Op::Cast(CastOp::Trunc | CastOp::PtrToInt, _) = f.inst(*i).op
+        {
+            push(&f.inst(*i).args[0]);
+        }
+    };
+    let Value::Inst(c) = cond else { return };
+    let inst = f.inst(*c);
+    let int = |v: &Value| v.as_const().and_then(fold::int).is_some();
+    // `v` as `op x, y`
+    let bin = |v: &Value| match v {
+        Value::Inst(i) => match f.inst(*i).op {
+            Op::Bin(op, fl) => Some((op, fl, &f.inst(*i).args[0], &f.inst(*i).args[1])),
+            _ => None,
+        },
+        _ => None,
+    };
+    match &inst.op {
+        Op::Bin(BinOp::And | BinOp::Or, _) | Op::Select(_) if inst.ty == Type::I1 => {
+            if depth >= MAX_DEPTH {
+                return;
+            }
+            let logical = match inst.op {
+                Op::Select(_) => {
+                    let c = |k: usize| inst.args[k].as_const().and_then(fold::int);
+                    matches!(c(2), Some((1, 0))) || matches!(c(1), Some((1, 1)))
+                }
+                _ => true,
+            };
+            if logical {
+                affected(f, &inst.args[0], depth + 1, out);
+                let other = match inst.op {
+                    Op::Select(_) if matches!(inst.args[2].as_const().and_then(fold::int), Some((1, 0))) => &inst.args[1],
+                    Op::Select(_) => &inst.args[2],
+                    _ => &inst.args[1],
+                };
+                affected(f, other, depth + 1, out);
+            }
+        }
+        Op::ICmp(pred, _) => {
+            let (a, b) = (&inst.args[0], &inst.args[1]);
+            let rhs_c = int(b);
+            if matches!(pred, IPred::Eq | IPred::Ne) {
+                add(a);
+                if rhs_c && let Some((op, _, x, y)) = bin(a) {
+                    match op {
+                        BinOp::Shl | BinOp::LShr | BinOp::AShr if int(y) => add(x),
+                        BinOp::And | BinOp::Or | BinOp::Sub => {
+                            add(x);
+                            add(y);
+                        }
+                        _ => {}
+                    }
+                }
+            } else if rhs_c {
+                add(a);
+                if let Some((op, fl, x, y)) = bin(a) {
+                    // (A + C1) u< C2
+                    if (op == BinOp::Add || (op == BinOp::Or && fl.int.disjoint)) && int(y) {
+                        add(x);
+                    }
+                    if matches!(pred, IPred::Ugt | IPred::Uge | IPred::Ult | IPred::Ule) {
+                        if op == BinOp::And || op == BinOp::Or || (op == BinOp::Add && fl.int.nuw) {
+                            add(x);
+                            add(y);
+                        }
+                        if op == BinOp::Sub && fl.int.nuw {
+                            add(x);
+                        }
+                    }
+                }
+            }
+        }
+        Op::Cast(CastOp::Trunc, _) => add(&inst.args[0]),
+        Op::Bin(BinOp::Xor, _) if depth < MAX_DEPTH && inst.args[1].as_const().and_then(fold::int).is_some_and(|(w, x)| x == mask(w)) => {
+            affected(f, &inst.args[0], depth + 1, out)
+        }
+        _ => {}
+    }
+}
+
+/// How many of the branches whose conditions say something of a value are looked at, the
+/// latest seen first: LLVM looks at them all, which is quadratic in a long chain of compares
+/// of one value.
+const CONDITION_BUDGET: usize = 32;
 
 /// How deep the operands are looked at (LLVM's `MaxAnalysisRecursionDepth`).
 const MAX_DEPTH: u32 = 6;
@@ -189,6 +336,20 @@ fn width(f: &Function, v: &Value) -> Option<u32> {
 
 /// What is known of the bits of `v`, an integer (LLVM's `computeKnownBits`).
 pub(super) fn known(f: &Function, v: &Value, depth: u32) -> Known {
+    known_at(f, v, depth, None)
+}
+
+/// [`known`], with what the conditions of the branches dominating `cx` say of each value
+/// looked at.
+pub(super) fn known_at(f: &Function, v: &Value, depth: u32, cx: Option<&Cx<'_>>) -> Known {
+    let k = compute(f, v, depth, cx);
+    match cx {
+        Some(cx) if depth < MAX_DEPTH && matches!(v, Value::Inst(_) | Value::Arg(_)) && width(f, v).is_some() => context(f, v, k, depth, cx),
+        _ => k,
+    }
+}
+
+fn compute(f: &Function, v: &Value, depth: u32, cx: Option<&Cx<'_>>) -> Known {
     let Some(w) = width(f, v) else {
         return Known::unknown(1);
     };
@@ -205,7 +366,7 @@ pub(super) fn known(f: &Function, v: &Value, depth: u32) -> Known {
         return Known::unknown(w);
     }
     let inst = f.inst(*i);
-    let a = |k: usize| known(f, &inst.args[k], depth + 1);
+    let a = |k: usize| known_at(f, &inst.args[k], depth + 1, cx);
     let m = mask(w);
     match &inst.op {
         Op::Bin(BinOp::And, _) => {
@@ -300,7 +461,7 @@ pub(super) fn known(f: &Function, v: &Value, depth: u32) -> Known {
             }
         }
         Op::Select(_) => a(1).meet(&a(2)),
-        Op::Phi { .. } => phi(f, *i, w, depth),
+        Op::Phi { .. } => phi(f, *i, w, depth, cx),
         _ => Known::unknown(w),
     }
 }
@@ -333,7 +494,7 @@ fn recurrence(f: &Function, p: InstId) -> Option<(InstId, Value, Value)> {
 
 /// The known bits of a `phi` (LLVM's `computeKnownBits`, its `PHI` case, without what the
 /// branches into it say).
-fn phi(f: &Function, p: InstId, w: u32, depth: u32) -> Known {
+fn phi(f: &Function, p: InstId, w: u32, depth: u32, cx: Option<&Cx<'_>>) -> Known {
     let mut k = Known::unknown(w);
     if let Some((bo, start, step)) = recurrence(f, p) {
         let Op::Bin(op, flags) = f.inst(bo).op else {
@@ -343,7 +504,7 @@ fn phi(f: &Function, p: InstId, w: u32, depth: u32) -> Known {
         match op {
             BinOp::LShr | BinOp::AShr | BinOp::Shl | BinOp::UDiv | BinOp::URem => {
                 if first || op == BinOp::URem {
-                    let s = known(f, &start, depth + 1);
+                    let s = known_at(f, &start, depth + 1, cx);
                     match op {
                         BinOp::Shl => k.zero |= mask(s.trailing_zeros()),
                         BinOp::AShr => {
@@ -355,8 +516,8 @@ fn phi(f: &Function, p: InstId, w: u32, depth: u32) -> Known {
                 }
             }
             BinOp::Add | BinOp::Sub | BinOp::And | BinOp::Or | BinOp::Mul => {
-                let s = known(f, &start, depth + 1);
-                let t = known(f, &step, depth + 1);
+                let s = known_at(f, &start, depth + 1, cx);
+                let t = known_at(f, &step, depth + 1, cx);
                 k.zero |= mask(s.trailing_zeros().min(t.trailing_zeros()));
                 if flags.int.nsw {
                     let sign = 1u128 << (w - 1);
@@ -379,9 +540,11 @@ fn phi(f: &Function, p: InstId, w: u32, depth: u32) -> Known {
     if inst.args.is_empty() || depth >= MAX_DEPTH - 1 || !k.is_unknown() {
         return k;
     }
-    // what every incoming value has, each looked at shallowly
+    // what every incoming value has, each looked at shallowly (at the end of the block it
+    // comes from)
+    let Op::Phi { blocks, .. } = &inst.op else { unreachable!() };
     let mut out: Option<Known> = None;
-    for a in &inst.args {
+    for (a, &from) in inst.args.iter().zip(blocks) {
         if *a == Value::Inst(p) {
             continue;
         }
@@ -390,7 +553,8 @@ fn phi(f: &Function, p: InstId, w: u32, depth: u32) -> Known {
         {
             return k;
         }
-        let x = known(f, a, MAX_DEPTH - 1);
+        let at = cx.map(|c| Cx { block: from, ..*c });
+        let x = known_at(f, a, MAX_DEPTH - 1, at.as_ref());
         let m = match out {
             None => x,
             Some(o) => o.meet(&x),
@@ -401,6 +565,219 @@ fn phi(f: &Function, p: InstId, w: u32, depth: u32) -> Known {
         out = Some(m);
     }
     out.unwrap_or(k)
+}
+
+/// Whether the edge `src` to `dst` dominates `b` (LLVM's `dominates(BasicBlockEdge, BB)`).
+fn edge_dominates(dt: &DomTree, src: BlockId, dst: BlockId, b: BlockId) -> bool {
+    if !dt.dominates(dst, b) {
+        return false;
+    }
+    let mut seen = false;
+    for &p in dt.preds(dst) {
+        if p == src {
+            if seen {
+                return false;
+            }
+            seen = true;
+        } else if !dt.dominates(dst, p) {
+            return false;
+        }
+    }
+    true
+}
+
+/// LLVM's `computeKnownBitsFromContext`, its dominating conditions: `k` with what each branch
+/// whose edge dominates the context says of `v`; nothing known when they disagree.
+fn context(f: &Function, v: &Value, mut k: Known, depth: u32, cx: &Cx<'_>) -> Known {
+    for &(b, br) in cx.branches.of(v).iter().rev().take(CONDITION_BUDGET) {
+        if f.terminator(b) != Some(br) {
+            continue;
+        }
+        let Op::CondBr(t, e) = f.inst(br).op else { continue };
+        let cond = &f.inst(br).args[0];
+        if edge_dominates(cx.dt, b, t, cx.block) {
+            from_cond(f, v, cond, false, depth, &mut k);
+        }
+        if edge_dominates(cx.dt, b, e, cx.block) {
+            from_cond(f, v, cond, true, depth, &mut k);
+        }
+    }
+    if k.zero & k.one != 0 {
+        return Known::unknown(k.w);
+    }
+    k
+}
+
+/// LLVM's `computeKnownBitsFromCond`: what `cond` (or, `invert`ed, its negation) holding says
+/// of `v`, added to `k`.
+fn from_cond(f: &Function, v: &Value, cond: &Value, invert: bool, depth: u32, k: &mut Known) {
+    let Value::Inst(c) = cond else { return };
+    let inst = f.inst(*c);
+    // a logical and / or
+    let logical = match &inst.op {
+        Op::Bin(BinOp::And, _) if inst.ty == Type::I1 => Some(true),
+        Op::Bin(BinOp::Or, _) if inst.ty == Type::I1 => Some(false),
+        Op::Select(_) if inst.ty == Type::I1 && matches!(inst.args[2].as_const().and_then(fold::int), Some((1, 0))) => Some(true),
+        Op::Select(_) if inst.ty == Type::I1 && matches!(inst.args[1].as_const().and_then(fold::int), Some((1, 1))) => Some(false),
+        _ => None,
+    };
+    if depth < MAX_DEPTH
+        && let Some(and) = logical
+    {
+        let (a, b) = match inst.op {
+            Op::Select(_) if and => (&inst.args[0], &inst.args[1]),
+            Op::Select(_) => (&inst.args[0], &inst.args[2]),
+            _ => (&inst.args[0], &inst.args[1]),
+        };
+        let (mut k2, mut k3) = (Known::unknown(k.w), Known::unknown(k.w));
+        from_cond(f, v, a, invert, depth + 1, &mut k2);
+        from_cond(f, v, b, invert, depth + 1, &mut k3);
+        let both = if invert { !and } else { and };
+        let m = if both { Known { w: k.w, zero: k2.zero | k3.zero, one: k2.one | k3.one } } else { k2.meet(&k3) };
+        k.zero |= m.zero;
+        k.one |= m.one;
+        return;
+    }
+    match &inst.op {
+        Op::ICmp(pred, _) => {
+            let pred = if invert { pred.inverse() } else { *pred };
+            let (l, r) = (&inst.args[0], &inst.args[1]);
+            // icmp pred (trunc v), C
+            if let Value::Inst(t) = l
+                && let Op::Cast(CastOp::Trunc, fl) = f.inst(*t).op
+                && f.inst(*t).args[0] == *v
+                && let Some(tw) = width(f, l)
+            {
+                let mut d = Known::unknown(tw);
+                from_cmp(f, l, pred, l, r, &mut d);
+                k.zero |= d.zero | if fl.int.nuw { mask(k.w) & !mask(tw) } else { 0 };
+                k.one |= d.one;
+                return;
+            }
+            from_cmp(f, v, pred, l, r, k);
+        }
+        Op::Cast(CastOp::Trunc, fl) if inst.args[0] == *v && inst.ty == Type::I1 => {
+            if invert {
+                k.zero |= 1;
+            } else {
+                k.one |= 1;
+            }
+            if fl.int.nuw {
+                k.zero |= mask(k.w) & !1;
+            }
+        }
+        Op::Bin(BinOp::Xor, _) if depth < MAX_DEPTH && inst.args[1].as_const().and_then(fold::int).is_some_and(|(w, x)| x == mask(w)) => {
+            from_cond(f, v, &inst.args[0], !invert, depth + 1, k);
+        }
+        _ => {}
+    }
+}
+
+/// LLVM's `computeKnownBitsFromCmp`: what `l pred r` (`r` a constant) says of `v`.
+fn from_cmp(f: &Function, v: &Value, pred: IPred, l: &Value, r: &Value, k: &mut Known) {
+    let Some((cw, c)) = r.as_const().and_then(fold::int) else { return };
+    let w = k.w;
+    if cw != w && *l == *v {
+        return;
+    }
+    let m = mask(w);
+    // l as `op v, y` (either way round when `commutes`): y
+    let other = |op: BinOp, commutes: bool| -> Option<Value> {
+        let Value::Inst(i) = l else { return None };
+        let inst = f.inst(*i);
+        let Op::Bin(o, _) = inst.op else { return None };
+        if o != op {
+            return None;
+        }
+        if inst.args[0] == *v {
+            Some(inst.args[1].clone())
+        } else if commutes && inst.args[1] == *v {
+            Some(inst.args[0].clone())
+        } else {
+            None
+        }
+    };
+    let flags = |op: BinOp| match l {
+        Value::Inst(i) => match f.inst(*i).op {
+            Op::Bin(o, fl) if o == op => Some(fl),
+            _ => None,
+        },
+        _ => None,
+    };
+    let int = |x: &Value| x.as_const().and_then(fold::int).map(|(_, x)| x);
+    match pred {
+        IPred::Eq => {
+            if *l == *v {
+                k.zero |= !c & m;
+                k.one |= c;
+            } else if let Some(y) = other(BinOp::And, true) {
+                k.one |= c;
+                if let Some(mk) = int(&y) {
+                    k.zero |= !c & mk & m;
+                }
+            } else if let Some(y) = other(BinOp::Or, true) {
+                k.zero |= !c & m;
+                if let Some(mk) = int(&y) {
+                    k.one |= c & !mk & m;
+                }
+            } else if let Some(s) = other(BinOp::Shl, false).as_ref().and_then(int)
+                && s < u128::from(w)
+            {
+                k.zero |= (!c & m) >> s;
+                k.one |= c >> s;
+            } else if let Some(s) = other(BinOp::LShr, false).or_else(|| other(BinOp::AShr, false)).as_ref().and_then(int)
+                && s < u128::from(w)
+            {
+                k.zero |= ((!c & m) << s) & m;
+                k.one |= (c << s) & m;
+            }
+        }
+        IPred::Ne => {
+            if c == 0
+                && let Some(b) = other(BinOp::And, false).as_ref().and_then(int)
+                && b.is_power_of_two()
+            {
+                k.one |= b;
+            }
+        }
+        _ => {
+            let offset = if *l == *v {
+                Some(None)
+            } else if let Some(o) = other(BinOp::Add, false).as_ref().and_then(int) {
+                Some(Some(o))
+            } else if flags(BinOp::Or).is_some_and(|fl| fl.int.disjoint)
+                && let Some(o) = other(BinOp::Or, false).as_ref().and_then(int)
+            {
+                Some(Some(o))
+            } else {
+                None
+            };
+            if let Some(off) = offset {
+                let mut range = Range::allowed_icmp(pred, &Range::single(w, c));
+                if let Some(o) = off {
+                    range = range.sub(&Range::single(w, o));
+                }
+                if !range.is_empty() {
+                    let (lo, hi) = (range.umin(), range.umax());
+                    let diff = lo ^ hi;
+                    let low = if diff == 0 { 0 } else { mask(128 - diff.leading_zeros()) };
+                    k.zero |= !lo & m & !low;
+                    k.one |= lo & !low;
+                }
+            }
+            let high_of = |n: u32| m & !(m >> n.min(w));
+            let lead_ones = |x: u128| ((!x & m) << (128 - w)).leading_zeros().min(w);
+            let lead_zeros = |x: u128| (x << (128 - w)).leading_zeros().min(w);
+            if matches!(pred, IPred::Ugt | IPred::Uge) && (other(BinOp::And, true).is_some() || (flags(BinOp::Sub).is_some_and(|fl| fl.int.nuw) && other(BinOp::Sub, false).is_some())) {
+                let x = c.wrapping_add(u128::from(pred == IPred::Ugt)) & m;
+                k.one |= high_of(lead_ones(x));
+            }
+            if matches!(pred, IPred::Ult | IPred::Ule) && (other(BinOp::Or, true).is_some() || (flags(BinOp::Add).is_some_and(|fl| fl.int.nuw) && other(BinOp::Add, true).is_some())) {
+                let x = c.wrapping_sub(u128::from(pred == IPred::Ult)) & m;
+                k.zero |= high_of(lead_zeros(x));
+            }
+        }
+    }
 }
 
 /// The top `n` bits of a `w`-bit integer.
