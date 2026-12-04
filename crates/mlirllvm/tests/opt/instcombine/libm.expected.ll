@@ -45,6 +45,34 @@ define void @identities(double %x) {
   ret void
 }
 
+; Function Attrs: nounwind
+define void @absolute(i32 %x, i64 %y) #0 {
+  call void @usei(i32 17) #0
+  %b = call i32 @llvm.abs.i32(i32 %x, i1 true)
+  call void @usei(i32 %b) #0
+  %c = call i64 @llvm.abs.i64(i64 %y, i1 true)
+  call void @usel(i64 %c) #0
+  %d = call i32 @callee(i32 %x)
+  call void @usei(i32 %d) #0
+  ret void
+}
+
+; Function Attrs: nounwind
+define internal i32 @callee(i32 %x) #0 {
+  ret i32 %x
+}
+
+define void @roots(float %x, double %y) {
+  %sqrtf = call float @sqrtf(float noundef 2.000000e+00)
+  %sqrtf1 = call float @sqrtf(float %x)
+  call void @usef(float %sqrtf1)
+  %c = call double @sqrt(double %y)
+  %u = fptrunc double %c to float
+  call void @usef(float %u)
+  %d = call double @sqrt(double 1.000000e-01)
+  ret void
+}
+
 declare double @log(double)
 
 declare double @log10(double)
@@ -57,18 +85,38 @@ declare void @use(double)
 
 declare void @usef(float)
 
-; Function Attrs: nocallback nocreateundeforpoison nofree nosync nounwind speculatable willreturn memory(none)
-declare double @llvm.log.f64(double) #0
+declare void @usei(i32)
+
+declare void @usel(i64)
+
+declare i32 @abs(i32)
+
+declare i64 @labs(i64)
+
+declare double @sqrt(double)
 
 ; Function Attrs: nocallback nocreateundeforpoison nofree nosync nounwind speculatable willreturn memory(none)
-declare double @llvm.log10.f64(double) #0
+declare double @llvm.log.f64(double) #1
 
 ; Function Attrs: nocallback nocreateundeforpoison nofree nosync nounwind speculatable willreturn memory(none)
-declare float @llvm.log2.f32(float) #0
+declare double @llvm.log10.f64(double) #1
+
+; Function Attrs: nocallback nocreateundeforpoison nofree nosync nounwind speculatable willreturn memory(none)
+declare float @llvm.log2.f32(float) #1
 
 declare double @exp2(double)
 
 ; Function Attrs: nocallback nocreateundeforpoison nofree nosync nounwind speculatable willreturn memory(none)
-declare double @llvm.exp2.f64(double) #0
+declare double @llvm.exp2.f64(double) #1
 
-attributes #0 = { nocallback nocreateundeforpoison nofree nosync nounwind speculatable willreturn memory(none) }
+; Function Attrs: nocallback nofree nosync nounwind speculatable willreturn memory(none)
+declare i32 @llvm.abs.i32(i32, i1 immarg) #2
+
+; Function Attrs: nocallback nofree nosync nounwind speculatable willreturn memory(none)
+declare i64 @llvm.abs.i64(i64, i1 immarg) #2
+
+declare float @sqrtf(float)
+
+attributes #0 = { nounwind }
+attributes #1 = { nocallback nocreateundeforpoison nofree nosync nounwind speculatable willreturn memory(none) }
+attributes #2 = { nocallback nofree nosync nounwind speculatable willreturn memory(none) }

@@ -207,7 +207,8 @@ impl Pipeline<'_, '_> {
                     Pass::Module(_) => None,
                 })
                 .collect();
-            // the definitions out, the declarations left for the passes to see
+            // the definitions out, the declarations and the definitions' headers (their types and
+            // attributes) left for the passes to see
             let mut fs = Vec::new();
             let mut defined = Vec::new();
             for f in core::mem::take(&mut m.functions) {
@@ -215,6 +216,7 @@ impl Pipeline<'_, '_> {
                 if f.is_declaration() {
                     m.functions.push(f);
                 } else {
+                    m.functions.push(header(&f));
                     fs.push(f);
                 }
             }
@@ -236,13 +238,36 @@ impl Pipeline<'_, '_> {
                 moremath::Executor::execute(x, tasks)
             };
             let (mut decls, mut defs) = (core::mem::take(&mut m.functions).into_iter(), fs.into_iter());
-            m.functions = defined.iter().filter_map(|&d| if d { defs.next() } else { decls.next() }).collect();
+            m.functions = defined
+                .iter()
+                .filter_map(|&d| {
+                    let decl = decls.next();
+                    if d { defs.next() } else { decl }
+                })
+                .collect();
             for f in declared.into_iter().flatten() {
                 m.declare(f);
             }
             declare_intrinsics(m);
             m.renumber_groups();
         }
+    }
+}
+
+/// A definition's header, the function without its body: what a pass on another function sees
+/// of it.
+fn header(f: &Function) -> Function {
+    Function {
+        name: f.name.clone(),
+        linkage: f.linkage.clone(),
+        prefix: f.prefix.clone(),
+        ret: f.ret.clone(),
+        ret_attrs: f.ret_attrs.clone(),
+        params: f.params.clone(),
+        vararg: f.vararg,
+        suffix: f.suffix.clone(),
+        groups: f.groups.clone(),
+        ..Function::default()
     }
 }
 

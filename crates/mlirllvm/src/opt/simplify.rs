@@ -964,6 +964,8 @@ impl Query<'_> {
                     (CastOp::BitCast, CastOp::BitCast) => true,
                     // zext / sext then trunc back
                     (CastOp::ZExt | CastOp::SExt, CastOp::Trunc) => true,
+                    // fpext then fptrunc back
+                    (CastOp::FPExt, CastOp::FPTrunc) => true,
                     (CastOp::IntToPtr, CastOp::PtrToInt) => false,
                     (CastOp::Trunc, CastOp::ZExt) => ff.int.nuw,
                     (CastOp::Trunc, CastOp::SExt) => ff.int.nsw,

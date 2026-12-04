@@ -52,11 +52,46 @@ define void @identities(double %x) {
   ret void
 }
 
+define void @absolute(i32 %x, i64 %y) #1 {
+  %a = call i32 @abs(i32 -17)
+  call void @usei(i32 %a)
+  %b = call i32 @abs(i32 %x)
+  call void @usei(i32 %b)
+  %c = call i64 @labs(i64 %y)
+  call void @usel(i64 %c)
+  %d = call i32 @callee(i32 %x)
+  call void @usei(i32 %d)
+  ret void
+}
+
+define internal i32 @callee(i32 %x) #1 {
+  ret i32 %x
+}
+
+define void @roots(float %x, double %y) {
+  %a = call double @sqrt(double noundef 2.000000e+00)
+  %e = fpext float %x to double
+  %b = call double @sqrt(double %e)
+  %t = fptrunc double %b to float
+  call void @usef(float %t)
+  %c = call double @sqrt(double %y)
+  %u = fptrunc double %c to float
+  call void @usef(float %u)
+  %d = call double @sqrt(double 1.000000e-01)
+  ret void
+}
+
 declare double @log(double)
 declare double @log10(double)
 declare float @log2f(float)
 declare double @pow(double, double)
 declare void @use(double)
 declare void @usef(float)
+declare void @usei(i32)
+declare void @usel(i64)
+declare i32 @abs(i32)
+declare i64 @labs(i64)
+declare double @sqrt(double)
 
 attributes #0 = { memory(none) }
+attributes #1 = { nounwind }

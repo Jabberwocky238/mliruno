@@ -1,7 +1,8 @@
 //! The C library's math functions in `instcombine` (LLVM's `LibCallSimplifier`), the part of it
 //! there is: `log` / `log2` / `log10` of what cannot set `errno` as the intrinsic
 //! (`optimizeLog`); `pow` of a constant base of a power of two as `exp2` (`replacePowWithExp`),
-//! of an exponent of -1, 0, 1, 2 (`optimizePow`).
+//! of an exponent of -1, 0, 1, 2 (`optimizePow`); `sqrt` of a `float` wanted as one as `sqrtf`
+//! (`optimizeSqrt`); `abs` as a `select` (`optimizeAbs`).
 //!
 //! Not (yet): the folds of fast-math calls (`log(pow(x, y))`, `pow(exp(x), y)`, `powi`), `ldexp`,
 //! `exp10`, `sqrt`, a known floating-point class but of a constant.
@@ -12,7 +13,7 @@ use alloc::vec;
 use super::super::effects;
 use super::super::fold;
 use super::Combiner;
-use crate::ir::{BinOp, Flags, InstId, Op, Type, Value};
+use crate::ir::{BinOp, Constant, Flags, InstId, Op, Type, Value};
 
 impl Combiner<'_> {
     /// The suffix of `ty`'s intrinsics (`f64`, `f32`).
@@ -61,6 +62,68 @@ impl Combiner<'_> {
         let base = lib.trim_end_matches('f');
         let name = format!("llvm.{base}.{}", Self::float_suffix(&ty)?);
         Some(self.math_call(i, &name, vec![x], ""))
+    }
+
+    /// LLVM's `optimizeSqrt`, the part of it there is: `optimizeUnaryDoubleFP` (precise) of a
+    /// call all of whose uses are truncations to `float`, of an argument a `float` holds, as
+    /// `sqrtf` (`(double) sqrtf((float) x)`).
+    pub(super) fn sqrt(&mut self, i: InstId) -> Option<Value> {
+        let float = Type::Float(crate::ir::FloatKind::Float);
+        if self.users_of(i).iter().any(|&u| !(matches!(self.f.inst(u).op, Op::Cast(crate::ir::CastOp::FPTrunc, _)) && self.f.inst(u).ty == float)) {
+            return None;
+        }
+        // valueHasFloatPrecision
+        let x = self.arg(i, 1);
+        let narrow = match &x {
+            Value::Inst(d) if matches!(self.f.inst(*d).op, Op::Cast(crate::ir::CastOp::FPExt, _)) && self.f.value_type(&self.arg(*d, 0)) == float => self.arg(*d, 0),
+            Value::Const(c) => {
+                let v = fold::float(c)?;
+                let f = v as f32;
+                if f64::from(f) != v && !v.is_nan() {
+                    return None;
+                }
+                Value::Const(Constant::f32(f))
+            }
+            _ => return None,
+        };
+        // not in `sqrtf` itself
+        if self.f.name == "sqrtf" {
+            return None;
+        }
+        let fty = Type::Function(alloc::boxed::Box::new(crate::ir::FunctionType { ret: float.clone(), params: vec![float.clone()], vararg: false }));
+        self.at = i;
+        let (fmf, attrs) = match &self.f.inst(i).op {
+            Op::Call(c) => (c.fmf, c.attrs.clone()),
+            _ => return None,
+        };
+        let r = self.emit_call_named(i, "sqrtf", fty, vec![narrow], "sqrtf");
+        if let Value::Inst(n) = r
+            && let Op::Call(c) = &mut self.f.inst_mut(n).op
+        {
+            // emitUnaryFloatFnCall: the call's attributes, its flags not
+            c.fmf = fmf;
+            c.attrs = attrs;
+            c.tail = crate::ir::Tail::None;
+        }
+        Some(self.build(Op::Cast(crate::ir::CastOp::FPExt, Flags::default()), Type::Float(crate::ir::FloatKind::Double), vec![r], ""))
+    }
+
+    /// LLVM's `optimizeAbs`: `abs(x)` as `x < 0 ? -x : x` (the negation `nsw`).
+    pub(super) fn abs_call(&mut self, i: InstId) -> Option<Value> {
+        let x = self.arg(i, 1);
+        let ty = self.f.inst(i).ty.clone();
+        let w = ty.int_bits()?;
+        if let Some(v) = x.as_const().and_then(Constant::as_signed) {
+            // the builder's folds: a constant
+            return Some(Value::Const(Constant::int(w, v.unsigned_abs())));
+        }
+        self.at = i;
+        let zero = Value::Const(Constant::int(w, 0));
+        let neg = self.build(Op::ICmp(crate::ir::IPred::Slt, Default::default()), Type::I1, vec![x.clone(), zero.clone()], "");
+        let mut nf = Flags::default();
+        nf.int.nsw = true;
+        let negx = self.build(Op::Bin(BinOp::Sub, nf), ty.clone(), vec![zero, x.clone()], "neg");
+        Some(self.build(Op::Select(Default::default()), ty, vec![neg, negx, x], ""))
     }
 
     /// LLVM's `optimizePow`, the part of it there is.

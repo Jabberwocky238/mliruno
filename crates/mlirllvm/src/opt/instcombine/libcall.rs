@@ -26,8 +26,8 @@ use crate::ir::{
 };
 
 /// The library functions known, with their prototypes: the parameters and the result
-/// (`isValidProtoForLibFunc`); `S` is `size_t`, `P` a pointer, `I` an `int`, `D` a `double`,
-/// `F` a `float`.
+/// (`isValidProtoForLibFunc`); `S` is `size_t`, `P` a pointer, `I` an `int`, `L` a `long` (as
+/// wide as a pointer), `Q` a `long long`, `D` a `double`, `F` a `float`.
 const KNOWN: &[(&str, &str, char, bool)] = &[
     ("printf", "P", 'I', true),
     ("puts", "P", 'I', false),
@@ -47,6 +47,10 @@ const KNOWN: &[(&str, &str, char, bool)] = &[
     ("log10", "D", 'D', false),
     ("log10f", "F", 'F', false),
     ("pow", "DD", 'D', false),
+    ("sqrt", "D", 'D', false),
+    ("abs", "I", 'I', false),
+    ("labs", "L", 'L', false),
+    ("llabs", "Q", 'Q', false),
     ("powf", "FF", 'F', false),
 ];
 
@@ -84,6 +88,8 @@ impl Combiner<'_> {
         let fits = |t: &Type, k: char| match k {
             'P' => t.is_ptr(),
             'S' => *t == size,
+            'L' => *t == size,
+            'Q' => *t == Type::Int(64),
             'D' => *t == Type::Float(crate::ir::FloatKind::Double),
             'F' => *t == Type::Float(crate::ir::FloatKind::Float),
             _ => *t == Type::Int(32),
@@ -312,6 +318,8 @@ impl Combiner<'_> {
             "__snprintf_chk" => self.snprintf_chk(i),
             "log" | "logf" | "log2" | "log2f" | "log10" | "log10f" => self.log(i, lib),
             "pow" | "powf" => self.pow(i),
+            "sqrt" => self.sqrt(i),
+            "abs" | "labs" | "llabs" => self.abs_call(i),
             _ => None,
         }
     }
