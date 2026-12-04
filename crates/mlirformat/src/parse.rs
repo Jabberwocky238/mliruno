@@ -463,7 +463,7 @@ impl<'a, 'd> Parser<'a, 'd> {
     }
 
     #[inline]
-    #[cfg(feature = "dialect.quant")]
+    #[cfg(any(feature = "dialect.quant", feature = "dialect.spirv", feature = "dialect.xegpu"))]
     pub(crate) fn skip(&mut self, n: usize) {
         self.pos = (self.pos + n).min(self.src.len());
     }
