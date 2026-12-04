@@ -30,10 +30,10 @@ pub struct OpArgs {
     /// `asm_name = "alloc"`: the name the custom form gives the first result (MLIR's
     /// `getAsmResultNames`)
     asm_name: Option<LitStr>,
-    /// `asm_names = f`: `fn(&Operation<'_>) -> Vec<Option<String>>`, each result's name where one
+    /// `asm_names = f`: `fn f<'a, O: Registry<'a>>(op: &Self, ssa: &SSA<'a, O>, id: OpId) -> AsmNamed`, each result's name where one
     /// starts a group
     asm_names: Option<syn::Path>,
-    /// `asm_arg_names = f`: `fn(&Operation<'_>, region, args) -> Vec<Option<String>>`, the names of
+    /// `asm_arg_names = f`: `fn f<'a, O: Registry<'a>>(op: &Self, ssa: &SSA<'a, O>, id: OpId, region, args) -> AsmNamed`, the names of
     /// a region's entry arguments (MLIR's `getAsmBlockArgumentNames`)
     asm_arg_names: Option<syn::Path>,
     /// `default_dialect = "pdl"`: the dialect whose ops the op's regions name without it (MLIR's
@@ -233,16 +233,8 @@ impl OpArgs {
             Some(n) => quote!(::core::option::Option::Some(#n)),
             None => quote!(::core::option::Option::None),
         };
-        let asm_names = match &self.asm_names {
-            Some(f) => quote!(::core::option::Option::Some(#f as fn(&::mlirformat::Operation<'_>) -> ::mlirformat::AsmNamed)),
-            None => quote!(::core::option::Option::None),
-        };
         let dialect = match &self.default_dialect {
             Some(d) => quote!(::core::option::Option::Some(#d)),
-            None => quote!(::core::option::Option::None),
-        };
-        let asm_args = match &self.asm_arg_names {
-            Some(f) => quote!(::core::option::Option::Some(#f as fn(&::mlirformat::Operation<'_>, usize, usize) -> ::mlirformat::AsmNamed)),
             None => quote!(::core::option::Option::None),
         };
         quote! {
@@ -272,7 +264,7 @@ impl OpArgs {
                 use ::mlirformat::{OdsMatch::{Same, With}, OdsWhat as What, OdsXf as Xf};
                 &[#((#match_names, #match_values)),*]
             },
-            asm: ::mlirformat::AsmNames { name: #asm_name, results: #asm_names, args: #asm_args, dialect: #dialect },
+            asm: ::mlirformat::AsmNames { name: #asm_name, dialect: #dialect },
         }
     }
 }
@@ -798,6 +790,21 @@ impl OpArgs {
             (Some(f), false) => (quote!(#f), true),
             (None, false) => (quote!(""), false),
         };
+        let named = {
+            let results = self.asm_names.as_ref().map(|f| quote! {
+                #[inline]
+                fn result_names<__O: ::mlirformat::Registry<#lt>>(&self, ssa: &::mlircontext::SSA<#lt, __O>, op: ::mlircontext::OpId) -> ::mlirformat::AsmNamed {
+                    #f(self, ssa, op)
+                }
+            });
+            let args = self.asm_arg_names.as_ref().map(|f| quote! {
+                #[inline]
+                fn arg_names<__O: ::mlirformat::Registry<#lt>>(&self, ssa: &::mlircontext::SSA<#lt, __O>, op: ::mlircontext::OpId, region: usize, args: usize) -> ::mlirformat::AsmNamed {
+                    #f(self, ssa, op, region, args)
+                }
+            });
+            quote!(#results #args)
+        };
         let hand = if self.custom {
             quote! {
                 #[inline]
@@ -806,8 +813,8 @@ impl OpArgs {
                 }
 
                 #[inline]
-                fn print<__O: ::mlirformat::Registry<#lt>>(&self, ssa: &::mlircontext::SSA<#lt, __O>, op: ::mlircontext::OpId, p: &mut ::mlirformat::Printer<'_, '_>) -> ::core::fmt::Result {
-                    <Self as ::mlirformat::Print<#lt>>::print(self, ssa, op, p)
+                fn print<__O: ::mlirformat::Registry<#lt>>(&self, op: ::mlircontext::OpId, p: &mut ::mlirformat::Printer<'_, '_, #lt, __O>) -> ::core::fmt::Result {
+                    <Self as ::mlirformat::Print<#lt>>::print(self, op, p)
                 }
             }
         } else {
@@ -941,6 +948,8 @@ impl OpArgs {
                 }
 
                 #hand
+
+                #named
 
                 #verify
             }

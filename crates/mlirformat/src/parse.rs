@@ -128,7 +128,13 @@ impl<'a> crate::Registry<'a> for NoOps {
     fn set_prop(&mut self, _: &str, _: Option<Attribute<'a>>) -> Result<bool, Error> {
         match *self {}
     }
-    fn print<O: crate::Registry<'a>>(&self, _: &SSA<'a, O>, _: OpId, _: &mut crate::Printer<'_, '_>) -> fmt::Result {
+    fn print<O: crate::Registry<'a>>(&self, _: OpId, _: &mut crate::Printer<'_, '_, 'a, O>) -> fmt::Result {
+        match *self {}
+    }
+    fn result_names<O: crate::Registry<'a>>(&self, _: &SSA<'a, O>, _: OpId) -> crate::AsmNamed {
+        match *self {}
+    }
+    fn arg_names<O: crate::Registry<'a>>(&self, _: &SSA<'a, O>, _: OpId, _: usize, _: usize) -> crate::AsmNamed {
         match *self {}
     }
     fn verify<O: crate::Registry<'a>>(&self, _: &crate::VerifyCx<'_, 'a, O>, _: OpId) -> Result<(), crate::Invalid> {

@@ -139,9 +139,10 @@ pub trait Parse<'a>: Sized {
     fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)>;
 }
 
-/// How an op of a syntax of its own prints, from its properties and the SSA around it
+/// How an op of a syntax of its own prints, from its properties and the SSA the printer reads
+/// (`p.ssa()`)
 pub trait Print<'a> {
-    fn print<O: Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, p: &mut Printer<'_, '_>) -> fmt::Result;
+    fn print<O: Registry<'a>>(&self, op: OpId, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result;
 }
 
 /// How an op reads and prints (`#[mlir::op]` writes it): its fields as the format names them (its
@@ -177,36 +178,16 @@ pub struct FormatSpec {
 /// Names of values, each `None` where it has none of its own
 pub type AsmNamed = Vec<Option<String>>;
 
-/// The names the custom form gives an op's values (MLIR's `OpAsmOpInterface`): mlir-opt prints
-/// them in place of numbers, `%alloc`, `%c0_i32`, `^bb0(%in: f32, %out: f32)`
+/// The names the custom form gives an op's values (MLIR's `OpAsmOpInterface`) that its
+/// declaration tells: mlir-opt prints them in place of numbers (`%alloc`). Names that depend on
+/// the op (`%c0_i32`, `^bb0(%in: f32, %out: f32)`) are its `Op::result_names` / `Op::arg_names`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct AsmNames {
     /// The name of the first result
     pub name: Option<&'static str>,
-    /// Each result's name, where one starts a group of results (`getAsmResultNames`)
-    pub results: Option<fn(&Operation<'_>) -> AsmNamed>,
-    /// The names of the entry arguments of the op's region (its index, how many it has)
-    /// (`getAsmBlockArgumentNames`)
-    pub args: Option<fn(&Operation<'_>, usize, usize) -> AsmNamed>,
     /// The dialect whose ops the op's regions name without it (`getDefaultDialect`): `pdl` for
     /// `pdl.pattern`, whose body writes `operation` for `pdl.operation`
     pub dialect: Option<&'static str>,
-}
-
-impl AsmNames {
-    /// The names `op`'s results take: its own (`results`), else its first result's (`name`)
-    pub fn of_results(&self, op: &Operation<'_>) -> AsmNamed {
-        match (self.results, self.name) {
-            (Some(f), _) => f(op),
-            (None, Some(n)) if !op.results.is_empty() => alloc::vec![Some(String::from(n))],
-            _ => Vec::new(),
-        }
-    }
-
-    /// The names the entry arguments of `op`'s region `region` (`args` of them) take
-    pub fn of_args(&self, op: &Operation<'_>, region: usize, args: usize) -> AsmNamed {
-        self.args.map_or_else(Vec::new, |f| f(op, region, args))
-    }
 }
 
 impl FormatSpec {
@@ -336,8 +317,26 @@ pub trait Op<'a>: mlircontext::Op + Default + 'a {
 
     /// Its custom form printed: by its format, or its own `Print`
     #[inline]
-    fn print<O: Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, p: &mut Printer<'_, '_>) -> fmt::Result {
-        crate::print::by_format(self, ssa, op, p)
+    fn print<O: Registry<'a>>(&self, op: OpId, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
+        crate::print::by_format(self, op, p)
+    }
+
+    /// The names its results take where they start a group (MLIR's `getAsmResultNames`): its
+    /// declaration's (`asm_name`), or its own (`asm_names = f`)
+    #[inline]
+    fn result_names<O: Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> AsmNamed {
+        match Self::FORMAT.asm.name {
+            Some(n) if !ssa.results(op).is_empty() => alloc::vec![Some(String::from(n))],
+            _ => Vec::new(),
+        }
+    }
+
+    /// The names the entry arguments of its region `region` (`args` of them) take (MLIR's
+    /// `getAsmBlockArgumentNames`; `asm_arg_names = f`)
+    #[inline]
+    fn arg_names<O: Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, region: usize, args: usize) -> AsmNamed {
+        let _ = (ssa, op, region, args);
+        Vec::new()
     }
 
     /// Its own checks before its regions' (`#[mlir::op(.., verifier)]`: its `VerifyOp`)
@@ -374,7 +373,13 @@ pub trait Registry<'a>: mlircontext::Registry + 'a {
     fn set_prop(&mut self, name: &str, a: Option<Attribute<'a>>) -> Result<bool, Error>;
 
     /// The op's custom form printed
-    fn print<O: Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, p: &mut Printer<'_, '_>) -> fmt::Result;
+    fn print<O: Registry<'a>>(&self, op: OpId, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result;
+
+    /// The op's `Op::result_names`
+    fn result_names<O: Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> AsmNamed;
+
+    /// The op's `Op::arg_names`
+    fn arg_names<O: Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, region: usize, args: usize) -> AsmNamed;
 
     fn verify<O: Registry<'a>>(&self, cx: &VerifyCx<'_, 'a, O>, op: OpId) -> Result<(), Invalid>;
 

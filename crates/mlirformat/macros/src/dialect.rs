@@ -123,11 +123,12 @@ pub fn expand(args: Args, e: ItemEnum) -> syn::Result<Ts> {
         return ::core::option::Option::Some(<#t as ::mlirformat::Op<#lt>>::from_props(f).map(|op| Self::#v(::mlirformat::__Box::new(op))));
     }));
     let arms = |call: Ts| -> Vec<Ts> { ops.iter().map(|(v, t)| quote!(Self::#v(x) => <#t as ::mlirformat::Op<#lt>>::#call)).collect() };
+    let (results_named, args_named) = (arms(quote!(result_names(x, ssa, op))), arms(quote!(arg_names(x, ssa, op, region, args))));
     let (props, prop, set_prop, print, verify, verify_regions) = (
         arms(quote!(props(x))),
         arms(quote!(prop(x, name))),
         arms(quote!(set_prop(x, name, a))),
-        arms(quote!(print(x, ssa, op, p))),
+        arms(quote!(print(x, op, p))),
         arms(quote!(verify(x, cx, op))),
         arms(quote!(verify_regions(x, cx, op))),
     );
@@ -186,8 +187,16 @@ pub fn expand(args: Args, e: ItemEnum) -> syn::Result<Ts> {
                 match self { #(#set_prop,)* }
             }
 
-            fn print<__O: ::mlirformat::Registry<#lt>>(&self, ssa: &::mlircontext::SSA<#lt, __O>, op: ::mlircontext::OpId, p: &mut ::mlirformat::Printer<'_, '_>) -> ::core::fmt::Result {
+            fn print<__O: ::mlirformat::Registry<#lt>>(&self, op: ::mlircontext::OpId, p: &mut ::mlirformat::Printer<'_, '_, #lt, __O>) -> ::core::fmt::Result {
                 match self { #(#print,)* }
+            }
+
+            fn result_names<__O: ::mlirformat::Registry<#lt>>(&self, ssa: &::mlircontext::SSA<#lt, __O>, op: ::mlircontext::OpId) -> ::mlirformat::AsmNamed {
+                match self { #(#results_named,)* }
+            }
+
+            fn arg_names<__O: ::mlirformat::Registry<#lt>>(&self, ssa: &::mlircontext::SSA<#lt, __O>, op: ::mlircontext::OpId, region: usize, args: usize) -> ::mlirformat::AsmNamed {
+                match self { #(#args_named,)* }
             }
 
             fn verify<__O: ::mlirformat::Registry<#lt>>(&self, cx: &::mlirformat::VerifyCx<'_, #lt, __O>, op: ::mlircontext::OpId) -> ::core::result::Result<(), ::mlirformat::Invalid> {
