@@ -1445,7 +1445,7 @@ const ALIASED: &[(&str, &str, bool)] = &[
 /// written by it, the definitions first (by depth, types first, then by name, then as first met;
 /// the second `map` is `map1`)
 fn realias(text: &str, read: &[(String, String)], visits: Option<&str>) -> String {
-    let canonical = |t: &str| canonical_di(&llvm_params(&canonical_dlti(&canonical_quant(&canonical_llvm(&canonical_block_scaled(&canonical_dialect_types(&canonical_smt_bv(&canonical_hex_params(&canonical_fastmath(&canonical_dims(&canonical_affine(&canonical_struct_params(&canonical_locs(&canonical_strings(&one_line(&expand(t, read, 0)))))))))))))))));
+    let canonical = |t: &str| canonical_di(&llvm_params(&canonical_dlti(&canonical_quant(&canonical_llvm(&canonical_block_scaled(&canonical_dialect_types(&canonical_smt_bv(&canonical_attr_params(&canonical_hex_params(&canonical_fastmath(&canonical_dims(&canonical_affine(&canonical_struct_params(&canonical_locs(&canonical_strings(&one_line(&expand(t, read, 0))))))))))))))))));
     let body = canonical(text);
     // where they are first met: in the order MLIR's alias walk visits them (the generic form), else
     // as written
@@ -2316,6 +2316,25 @@ fn canonical_strings(text: &str) -> String {
         i = end;
     }
     out
+}
+
+/// The dialect attributes whose parameter is an attribute (`#gpu.select_object<1>`): an integer
+/// without a type there typed `i64`, as MLIR prints the attribute
+fn canonical_attr_params(text: &str) -> String {
+    const OPEN: [&str; 1] = ["#gpu.select_object<"];
+    let mut text = String::from(text);
+    for open in OPEN {
+        let mut i = 0;
+        while let Some(k) = text[i..].find(open) {
+            let at = i + k + open.len();
+            i = at;
+            let n = text[at..].bytes().take_while(|c| c.is_ascii_digit() || *c == b'-').count();
+            if n > 0 && text[at + n..].starts_with('>') {
+                text.insert_str(at + n, " : i64");
+            }
+        }
+    }
+    text
 }
 
 /// `#smt.bv<v> : !smt.bv<w>` with `v` signed in `w` bits, as MLIR prints the value (`15` of 4
