@@ -18,7 +18,7 @@ autotests = false
 mlircontext = { version = "=0.1.6", default-features = false }
 # The ops, their dialects and registries, reading, printing and verifying. Its dialect features are
 # not forwarded from ours (SPEC): all of them, explicitly.
-mlirformat = { version = "=0.13.1", default-features = false, features = ["all-dialects"] }
+mlirformat = { version = "=0.13.2", default-features = false, features = ["all-dialects"] }
 thiserror = { version = "2", default-features = false }
 # What runs tasks: a pipeline runs on any `moremath::Executor`.
 moremath = { version = "=0.2.3", default-features = false, features = ["alloc"] }

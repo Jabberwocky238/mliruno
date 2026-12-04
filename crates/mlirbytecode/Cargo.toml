@@ -11,7 +11,7 @@ categories = ["compilers", "encoding", "no-std"]
 exclude = ["tests"]
 
 [dependencies]
-mlirformat = { version = "=0.13.1", default-features = false }
+mlirformat = { version = "=0.13.2", default-features = false }
 moremath = { version = "=0.2.3", default-features = false, features = ["alloc"] }
 
 [features]
