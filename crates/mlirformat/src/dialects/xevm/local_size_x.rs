@@ -101,5 +101,28 @@ mod tests {
 
 "#,
         }
+        accept local_size_x_hand_cover_0 {
+            input: r#"llvm.func @f() -> i32 {
+  %0 = xevm.local_size.x range <i32, 0, 64> : i32
+  llvm.return %0 : i32
+}
+"#,
+            custom: r#"module {
+  llvm.func @f() -> i32 {
+    %0 = xevm.local_size.x range <i32, 0, 64> : i32
+    llvm.return %0 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<i32 ()>, linkage = #llvm.linkage<external>, sym_name = "f", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    %0 = "xevm.local_size.x"() <{range = #llvm.constant_range<i32, 0, 64>}> : () -> i32
+    "llvm.return"(%0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }
