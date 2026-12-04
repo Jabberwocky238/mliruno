@@ -3711,7 +3711,8 @@ impl Format<'_> {
         Ok(match f.role {
             // a property of its default value is as good as none (MLIR's non-default check)
             Role::Prop { .. } => v.prop(f)?.is_some_and(|a| f.default_attr().is_none_or(|d| *a != d)),
-            Role::Region if f.variadic => return Err(format!("`{}`: a region list as an anchor", f.name).into()),
+            // a region list: present where it has a region (MLIR's `!regions.empty()`)
+            Role::Region if f.variadic => !v.regions(f)?.is_empty(),
             Role::Region => v.regions(f)?.iter().any(|r| !p.region_empty(*r)),
             Role::Operand { .. } => !v.values(f)?.is_empty(),
             Role::Type { .. } => !v.types(f)?.is_empty(),
