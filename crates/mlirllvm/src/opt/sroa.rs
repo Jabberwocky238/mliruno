@@ -65,6 +65,8 @@ struct Slice {
     kind: Kind,
     /// What a load or store reads or writes.
     ty: Type,
+    /// A volatile load or store: the partition is not promoted.
+    volatile: bool,
 }
 
 /// A partition (LLVM's `Partition`): its bytes, the slices that start in it (`si..sj`) and
@@ -380,7 +382,7 @@ pub fn run(f: &mut Function, layout: &Layout) -> bool {
                     format!("{part_name}.{}.{old}", s.begin)
                 };
                 if !promote {
-                    rewrite_unpromoted(f, &mut st, s, p, part, part_align, &mut work);
+                    rewrite_unpromoted(f, &mut st, s, p, part, part_align, &mut work, &mut split);
                     continue;
                 }
                 match s.kind {
@@ -460,6 +462,9 @@ pub fn run(f: &mut Function, layout: &Layout) -> bool {
             }
             if *promote {
                 promotable.push(part);
+            } else if part != a && !work.contains(&part) {
+                // not promoted: looked at again, for what splitting this one shows
+                work.push(part);
             }
         }
         for s in &slices {
@@ -509,9 +514,35 @@ fn adjusted(f: &mut Function, st: &mut State, at: InstId, other: &Value, off: u6
 /// A slice of a partition not promoted (only `memcpy`s and lifetime markers cover it) made
 /// one of the new alloca `part`: a `memcpy` of the partition's bytes between it and the other
 /// side, a lifetime marker of it.
-fn rewrite_unpromoted(f: &mut Function, st: &mut State, s: &Slice, p: &Part, part: InstId, part_align: Option<u64>, work: &mut Vec<InstId>) {
+#[allow(clippy::too_many_arguments)]
+fn rewrite_unpromoted(f: &mut Function, st: &mut State, s: &Slice, p: &Part, part: InstId, part_align: Option<u64>, work: &mut Vec<InstId>, gone: &mut Vec<InstId>) {
     let mut call = f.inst(s.inst).clone();
     match s.kind {
+        // a new load or store of the new alloca (LLVM's `visitLoadInst` / `visitStoreInst`), a
+        // load named `<partition>.<offset>.<old name>`
+        Kind::Load | Kind::Store => {
+            let mut inst = call;
+            inst.args[s.operand] = Value::Inst(part);
+            match &mut inst.op {
+                Op::Load { align, .. } | Op::Store { align, .. } => *align = part_align,
+                _ => unreachable!(),
+            }
+            if s.kind == Kind::Load {
+                let part_name = f.inst(part).name.clone().unwrap_or_default();
+                let old = f.inst(s.inst).name.clone().unwrap_or_default();
+                inst.name = Some(st.name(f, &format!("{part_name}.{}.{old}", s.begin)));
+            }
+            let n = st.insert(f, s.inst, inst);
+            if s.kind == Kind::Load {
+                st.replace(f, s.inst, &Value::Inst(n));
+            }
+            gone.push(s.inst);
+        }
+        // the whole of the alloca, kept: a memcpy of all of it stays as it is
+        Kind::MemCpy(_) if s.begin == p.begin && s.end == p.end && alloca_of(f, &call.args[s.operand]) == Some(part) => {
+            call.args[s.operand] = Value::Inst(part);
+            st.insert(f, s.inst, call);
+        }
         Kind::MemCpy(into) => {
             let part_name = f.inst(part).name.clone().unwrap_or_default();
             let prefix = format!("{part_name}.{}.", s.begin);
@@ -938,8 +969,8 @@ fn plan(f: &Function, layout: &Layout, st: &State, promotable: &[InstId], a: Ins
         {
             let ui = f.inst(u);
             let (kind, ty, len) = match (&ui.op, k) {
-                (Op::Load { volatile: false, atomic: None, .. }, 0) => (Kind::Load, ui.ty.clone(), None),
-                (Op::Store { volatile: false, atomic: None, .. }, 1) => (Kind::Store, f.value_type(&ui.args[0]), None),
+                (Op::Load { atomic: None, .. }, 0) => (Kind::Load, ui.ty.clone(), None),
+                (Op::Store { atomic: None, .. }, 1) => (Kind::Store, f.value_type(&ui.args[0]), None),
                 (Op::Gep { elem: ge, .. }, 0) => {
                     let idx: Option<Vec<i64>> = ui.args[1..].iter().map(|x| x.as_const().and_then(super::fold::int).map(|(w, v)| crate::ir::sign_extend(v, w) as i64)).collect();
                     let Some(Ok((d, _))) = idx.map(|idx| layout.offset(ge, &idx)) else { return Plan::Leave };
@@ -992,12 +1023,13 @@ fn plan(f: &Function, layout: &Layout, st: &State, promotable: &[InstId], a: Ins
                     n
                 }
             };
+            let volatile = matches!(f.inst(u).op, Op::Load { volatile: true, .. } | Op::Store { volatile: true, .. });
             // loads and stores of whole integers may be split (LLVM's `handleLoadOrStore`)
             let splittable = match kind {
-                Kind::Load | Kind::Store => matches!(ty, Type::Int(w) if w % 8 == 0),
+                Kind::Load | Kind::Store => !volatile && matches!(ty, Type::Int(w) if w % 8 == 0),
                 _ => true,
             };
-            slices.push(Slice { inst: u, operand: k, begin: off, end: off + n, splittable, kind, ty });
+            slices.push(Slice { inst: u, operand: k, begin: off, end: off + n, splittable, kind, ty, volatile });
         }
     }
     if slices.is_empty() {
@@ -1088,6 +1120,15 @@ fn plan(f: &Function, layout: &Layout, st: &State, promotable: &[InstId], a: Ins
             }
             promote = false;
         }
+        // a volatile load or store: not promoted, its loads and stores (all of it, of its type)
+        // made again of the new alloca
+        if p.slices().any(|k| slices[k].volatile) {
+            let whole = |s: &Slice| s.begin == p.begin && s.end == p.end && s.ty == ty;
+            if !bytes.is_empty() || p.slices().any(|k| matches!(slices[k].kind, Kind::Load | Kind::Store) && !whole(&slices[k])) {
+                return Plan::Leave;
+            }
+            promote = false;
+        }
         // only memsets and memcpys: a native scalar, which promotion takes away
         if promote && !accesses && (!bytes.is_empty() || copies) && !layout.legal_int(bits(layout, &ty)) {
             return Plan::Leave;
@@ -1115,6 +1156,7 @@ fn plan(f: &Function, layout: &Layout, st: &State, promotable: &[InstId], a: Ins
     if let [(p, ty, false)] = parts.as_slice()
         && p.begin == 0
         && ty == elem
+        && !slices.iter().any(|s| matches!(s.kind, Kind::Load | Kind::Store))
     {
         return Plan::Leave;
     }
@@ -1158,5 +1200,10 @@ mod tests {
     #[test]
     fn unpromoted() {
         check("sroa", include_str!("../../tests/opt/sroa/unpromoted.ll"), include_str!("../../tests/opt/sroa/unpromoted.expected.ll"));
+    }
+
+    #[test]
+    fn volatile() {
+        check("sroa", include_str!("../../tests/opt/sroa/volatile.ll"), include_str!("../../tests/opt/sroa/volatile.expected.ll"));
     }
 }
