@@ -13,3 +13,34 @@ pub struct FenceSyncRestrictOp<'a> {
     #[attr(dialect = "nvvm.mem_order")]
     pub order: Attribute<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept fence_sync_restrict_written {
+            input: r#"func.func @f() {
+  "nvvm.fence.sync_restrict"() <{order = #nvvm.mem_order<acquire>}> : () -> ()
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f() {
+    nvvm.fence.sync_restrict {order = #nvvm.mem_order<acquire>}
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
+    "nvvm.fence.sync_restrict"() <{order = #nvvm.mem_order<acquire>}> : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

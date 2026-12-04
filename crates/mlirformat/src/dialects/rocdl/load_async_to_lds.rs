@@ -45,3 +45,35 @@ pub struct LoadAsyncToLDSOp<'a> {
     #[dtype(is = "!llvm.ptr<3>", strip = "llvm.ptr")]
     pub lds_ptr_ty: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept load_async_to_lds_written {
+            input: r#"func.func @f(%a0: !llvm.ptr<3>, %a1: !llvm.ptr<3>) {
+  "rocdl.load.async.to.lds"(%a0, %a1) <{size = 0 : i32, offset = 0 : i32}> : (!llvm.ptr<3>, !llvm.ptr<3>) -> ()
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !llvm.ptr<3>, %arg1: !llvm.ptr<3>) {
+    rocdl.load.async.to.lds %arg0, %arg1, 0, 0, 0 : !llvm.ptr<3>, !llvm.ptr<3>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr<3>, !llvm.ptr<3>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !llvm.ptr<3>, %arg1: !llvm.ptr<3>):
+    "rocdl.load.async.to.lds"(%arg0, %arg1) <{aux = 0 : i32, offset = 0 : i32, size = 0 : i32}> : (!llvm.ptr<3>, !llvm.ptr<3>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

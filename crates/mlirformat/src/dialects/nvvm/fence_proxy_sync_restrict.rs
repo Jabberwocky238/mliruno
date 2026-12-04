@@ -18,3 +18,34 @@ pub struct FenceProxySyncRestrictOp<'a> {
     #[attr(name = "toProxy", dialect = "nvvm.proxy_kind", default = "<async>")]
     pub to_proxy: Option<Attribute<'a>>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept fence_proxy_sync_restrict_written {
+            input: r#"func.func @f() {
+  "nvvm.fence.proxy.sync_restrict"() <{order = #nvvm.mem_order<acquire>}> : () -> ()
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f() {
+    nvvm.fence.proxy.sync_restrict {order = #nvvm.mem_order<acquire>}
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
+    "nvvm.fence.proxy.sync_restrict"() <{fromProxy = #nvvm.proxy_kind<generic>, order = #nvvm.mem_order<acquire>, toProxy = #nvvm.proxy_kind<async>}> : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

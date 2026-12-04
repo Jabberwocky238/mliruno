@@ -16,3 +16,34 @@ pub struct BarrierSignalIsfirstOp<'a> {
     #[dtype(is = i1)]
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept s_barrier_signal_isfirst_written {
+            input: r#"func.func @f() {
+  %r = "rocdl.s.barrier.signal.isfirst"() <{id = 0 : i32}> : () -> i1
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f() {
+    %0 = rocdl.s.barrier.signal.isfirst id = 0 -> i1
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
+    %0 = "rocdl.s.barrier.signal.isfirst"() <{id = 0 : i32}> : () -> i1
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

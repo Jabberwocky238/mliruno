@@ -15,6 +15,49 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from op_cases import FMT, run, tests_block  # noqa: E402
+sys.path.insert(0, str(Path(__file__).parents[1] / "restructure"))
+from annotate_ods import top  # noqa: E402
+import subprocess  # noqa: E402
+
+# files someone has changed and not committed: not written into
+BUSY = set(subprocess.run(["git", "diff", "--name-only"], capture_output=True, text=True, cwd=Path(__file__).parents[2]).stdout.split())
+
+
+def value_of(c):
+    """A value an ODS constraint (as `ods(..)` writes it) admits, or None"""
+    c = c.strip()
+    m = re.match(r"C::Int \{ width: (\d+),.*?cases: (None|Some\(&\[(-?\d+))", c)
+    if m:
+        return f"{m[3] or 0} : i{m[1]}"
+    simple = {"C::AnyInt": "0 : i64", "C::Index": "0 : index", "C::Bool": "false", "C::Str": '"x"', "C::Unit": "unit", "C::TypeArray": "[i32]", "C::FlatSymbolRef": "@f", "C::SymbolRef": "@f"}
+    if c in simple:
+        return simple[c]
+    if c.startswith("C::Type("):
+        return "i32"
+    m = re.match(r"C::Float\((\d+)\)", c)
+    if m:
+        return f"0.0 : f{m[1]}"
+    m = re.match(r"C::DenseArray \{ elem: (?:OdsElem|Elem)::(Int|AnyInt|Float)\((\d+)\),.*?min: (None|Some\((\d+)\))", c)
+    if m:
+        v = m[4] or "0"
+        return f"array<{'f' if m[1] == 'Float' else 'i'}{m[2]}: {v}{'.0' if m[1] == 'Float' else ''}>"
+    m = re.match(r"C::Elements \{ elem: (?:OdsElem|Elem)::(Int|AnyInt|Float)\((\d+)\), shape: (None|Some\(&\[([\d, ]*)\]\))", c)
+    if m:
+        shape = "x".join(x.strip() for x in (m[4] or "1").split(","))
+        return f"dense<0{'.0' if m[1] == 'Float' else ''}> : tensor<{shape}x{'f' if m[1] == 'Float' else 'i'}{m[2]}>"
+    m = re.match(r'C::DialectCases\("([^"]+)", Pick::OneOf\(&\["([^"]+)"', c)
+    if m:
+        return f"#{m[1]}<{m[2]}>"
+    m = re.match(r'C::Dialect\("([^"]+)"\)', c)
+    if m:
+        return f"#{m[1]}<none>"
+    m = re.match(r"C::AnyOf\(&\[(.*)\]\)$", c, re.S)
+    if m:
+        for alt in top(m[1]):
+            v = value_of(alt)
+            if v:
+                return v
+    return None
 
 TYPES = ["i32", "i64", "i1", "f32", "f16", "index", "vector<4xf32>", "vector<4xi32>", "!llvm.ptr", "memref<4xf32>", "tensor<4xf32>", "i8", "f64", "vector<2xf16>", "!llvm.ptr<1>", "!llvm.ptr<3>"]
 
@@ -33,6 +76,22 @@ def decl(text, name):
     results = re.search(r"results\(([^)]*)\)", head)
     results = [r.strip() for r in results[1].split(",") if r.strip()] if results else []
     fields = re.findall(r"((?:#\[[^\n]*\]\s*)*)pub (\w+): ([^,\n]+),", body)
+    ods = {}
+    m = re.search(r"\bods\((.*)\)(?:, kinds\(|\)\]$|, \w+\()", head)
+    om = re.search(r"\bods\(", head)
+    if om:
+        depth, i = 0, om.end() - 1
+        while i < len(head):
+            if head[i] == "(":
+                depth += 1
+            elif head[i] == ")":
+                depth -= 1
+                if depth == 0:
+                    break
+            i += 1
+        for part in top(head[om.end():i]):
+            k, _, v = part.partition(" = ")
+            ods[k.strip().strip('"')] = v
     operands, regions, succs, required, rtypes = [], 0, 0, [], {}
     for attrs, ident, ty in fields:
         if "#[slot" in attrs:
@@ -43,33 +102,47 @@ def decl(text, name):
             succs += 1
         elif "#[attr" in attrs:
             if not ty.startswith("Option<") and ty.strip() != "bool":
-                required.append(ident)
+                n = re.search(r'name = "([^"]+)"', attrs)
+                required.append(n[1] if n else ident)
         elif ident in results:
             rtypes[ident] = ty.startswith("Vec<")
-    return operands, [rtypes.get(r, False) for r in results], regions, succs, required
+    segs = ("AttrSizedOperandSegments" in head, "AttrSizedResultSegments" in head)
+    values = {}
+    for r in required:
+        v = value_of(ods.get(r, ""))
+        if v is None:
+            return None
+        values[r] = v
+    return operands, [rtypes.get(r, False) for r in results], regions, succs, values, segs
 
 
-def attempt(name, operands, results, regions, ty):
+def attempt(name, operands, results, regions, ty, props=None, segs=(False, False)):
     n_in = len(operands)
+    props = dict(props or {})
+    if segs[0]:
+        props["operandSegmentSizes"] = "array<i32: " + ", ".join("1" for _ in operands) + ">"
+    if segs[1]:
+        props["resultSegmentSizes"] = "array<i32: " + ", ".join("1" for _ in results) + ">"
     args = ", ".join(f"%a{i}: {ty}" for i in range(n_in))
     vals = ", ".join(f"%a{i}" for i in range(n_in))
     res = len(results)
     lhs = "" if res == 0 else (f"%r = " if res == 1 else f"%r:{res} = ")
     regs = " (" + ", ".join("{\n  }" for _ in range(regions)) + ")" if regions else ""
     fn = f"({', '.join([ty] * n_in)}) -> ({', '.join([ty] * res)})" if res != 1 else f"({', '.join([ty] * n_in)}) -> {ty}"
-    return f'func.func @f({args}) {{\n  {lhs}"{name}"({vals}){regs} : {fn}\n  return\n}}\n'
+    pr = " <{" + ", ".join(f"{k} = {v}" for k, v in props.items()) + "}>" if props else ""
+    return f'func.func @f({args}) {{\n  {lhs}"{name}"({vals}){pr}{regs} : {fn}\n  return\n}}\n'
 
 
 def case_for(item):
     name, path = item
     d = decl(path.read_text(), name)
     if d is None:
-        return name, None, "no struct"
-    operands, results, regions, succs, required = d
-    if required or succs or any(operands) or any(results):
-        return name, None, "a required property, a successor or a variadic group"
+        return name, None, "no struct, or a property no value of its constraint fills"
+    operands, results, regions, succs, props, segs = d
+    if succs:
+        return name, None, "a successor"
     for ty in TYPES if (operands or results) else ["i32"]:
-        text = attempt(name, operands, results, regions, ty)
+        text = attempt(name, operands, results, regions, ty, props, segs)
         rc, custom, _ = run([], text)
         if rc:
             continue
@@ -89,7 +162,7 @@ def main():
         if f.name.startswith("_") or f.name == "mod.rs":
             continue
         t = f.read_text()
-        if "mlir_cases!" in t:
+        if "mlir_cases!" in t or str(f.relative_to(Path(__file__).parents[2])) in BUSY:
             continue
         for m in re.finditer(r'#\[mlir::op\("([^"]+)"', t):
             if not opts.dialect or m[1].split(".")[0] in opts.dialect:

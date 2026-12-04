@@ -15,3 +15,34 @@ pub struct SWaitcntOp<'a> {
     #[attr(int = "i32")]
     pub bitfield: Attribute<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept s_waitcnt_written {
+            input: r#"func.func @f() {
+  "rocdl.s.waitcnt"() <{bitfield = 0 : i32}> : () -> ()
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f() {
+    rocdl.s.waitcnt 0
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
+    "rocdl.s.waitcnt"() <{bitfield = 0 : i32}> : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

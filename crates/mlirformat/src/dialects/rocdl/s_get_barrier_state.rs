@@ -16,3 +16,34 @@ pub struct GetBarrierStateOp<'a> {
     #[dtype(is = i32)]
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept s_get_barrier_state_written {
+            input: r#"func.func @f() {
+  %r = "rocdl.s.get.barrier.state"() <{id = 0 : i32}> : () -> i32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f() {
+    %0 = rocdl.s.get.barrier.state id = 0 -> i32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
+    %0 = "rocdl.s.get.barrier.state"() <{id = 0 : i32}> : () -> i32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

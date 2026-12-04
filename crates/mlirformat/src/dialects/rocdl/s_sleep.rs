@@ -14,3 +14,34 @@ pub struct SSleepOp<'a> {
     #[attr(int = "i32")]
     pub count: Attribute<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept s_sleep_written {
+            input: r#"func.func @f() {
+  "rocdl.s.sleep"() <{count = 0 : i32}> : () -> ()
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f() {
+    rocdl.s.sleep 0
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
+    "rocdl.s.sleep"() <{count = 0 : i32}> : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

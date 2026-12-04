@@ -19,3 +19,34 @@ pub struct FenceProxyReleaseOp<'a> {
     #[attr(name = "toProxy", dialect = "nvvm.proxy_kind", default = "<tensormap>")]
     pub to_proxy: Option<Attribute<'a>>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept fence_proxy_release_written {
+            input: r#"func.func @f() {
+  "nvvm.fence.proxy.release"() <{scope = #nvvm.mem_scope<cta>}> : () -> ()
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f() {
+    nvvm.fence.proxy.release <cta>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
+    "nvvm.fence.proxy.release"() <{fromProxy = #nvvm.proxy_kind<generic>, scope = #nvvm.mem_scope<cta>, toProxy = #nvvm.proxy_kind<tensormap>}> : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

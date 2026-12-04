@@ -15,3 +15,34 @@ pub struct AllocNbarrierOp<'a> {
     #[attr(int = "i64")]
     pub nbarrier_num: Attribute<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept alloc_nbarrier_written {
+            input: r#"func.func @f() {
+  "xegpu.alloc_nbarrier"() <{nbarrier_num = 0 : i64}> : () -> ()
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f() {
+    xegpu.alloc_nbarrier 0
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
+    "xegpu.alloc_nbarrier"() <{nbarrier_num = 0 : i64}> : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

@@ -20,3 +20,35 @@ pub struct BarrierSignalVarOp<'a> {
     #[dtype(is = "!llvm.ptr<3>", strip = "llvm.ptr")]
     pub ptr_ty: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept s_barrier_signal_var_written {
+            input: r#"func.func @f(%a0: !llvm.ptr<3>) {
+  "rocdl.s.barrier.signal.var"(%a0) <{memberCnt = 0 : i32}> : (!llvm.ptr<3>) -> ()
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !llvm.ptr<3>) {
+    rocdl.s.barrier.signal.var %arg0 member_cnt = 0 : !llvm.ptr<3>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr<3>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !llvm.ptr<3>):
+    "rocdl.s.barrier.signal.var"(%arg0) <{memberCnt = 0 : i32}> : (!llvm.ptr<3>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

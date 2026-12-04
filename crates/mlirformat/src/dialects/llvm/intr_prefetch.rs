@@ -15,3 +15,35 @@ pub struct Prefetch<'a> {
     pub cache: Attribute<'a>,
     pub addr_ty: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept intr_prefetch_written {
+            input: r#"func.func @f(%a0: !llvm.ptr) {
+  "llvm.intr.prefetch"(%a0) <{rw = 0 : i32, hint = 0 : i32, cache = 0 : i32}> : (!llvm.ptr) -> ()
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !llvm.ptr) {
+    "llvm.intr.prefetch"(%arg0) <{cache = 0 : i32, hint = 0 : i32, rw = 0 : i32}> : (!llvm.ptr) -> ()
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    "llvm.intr.prefetch"(%arg0) <{cache = 0 : i32, hint = 0 : i32, rw = 0 : i32}> : (!llvm.ptr) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

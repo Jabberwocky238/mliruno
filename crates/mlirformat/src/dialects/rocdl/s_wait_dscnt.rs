@@ -18,3 +18,34 @@ pub struct WaitDscntOp<'a> {
     #[attr(int = "i16")]
     pub count: Attribute<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept s_wait_dscnt_written {
+            input: r#"func.func @f() {
+  "rocdl.s.wait.dscnt"() <{count = 0 : i16}> : () -> ()
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f() {
+    rocdl.s.wait.dscnt 0
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
+    "rocdl.s.wait.dscnt"() <{count = 0 : i16}> : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

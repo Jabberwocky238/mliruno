@@ -20,3 +20,35 @@ pub struct CvtF32Bf8Op<'a> {
     pub src_a_ty: Type<'a>,
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept cvt_f32_bf8_written {
+            input: r#"func.func @f(%a0: i32) {
+  %r = "rocdl.cvt.f32.bf8"(%a0) <{byteSel = 0 : i32}> : (i32) -> i32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: i32) {
+    %0 = rocdl.cvt.f32.bf8 %arg0[0] : i32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: i32):
+    %0 = "rocdl.cvt.f32.bf8"(%arg0) <{byteSel = 0 : i32}> : (i32) -> i32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

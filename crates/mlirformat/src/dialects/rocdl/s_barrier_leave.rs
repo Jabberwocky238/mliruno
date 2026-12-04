@@ -14,3 +14,34 @@ pub struct BarrierLeaveOp<'a> {
     #[attr(int = "i16")]
     pub id: Attribute<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept s_barrier_leave_written {
+            input: r#"func.func @f() {
+  "rocdl.s.barrier.leave"() <{id = 0 : i16}> : () -> ()
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f() {
+    rocdl.s.barrier.leave id = 0
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
+    "rocdl.s.barrier.leave"() <{id = 0 : i16}> : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}
