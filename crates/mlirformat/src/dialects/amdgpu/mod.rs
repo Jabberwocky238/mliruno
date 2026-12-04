@@ -11,6 +11,8 @@ use mlirformat::Type;
 use mlirformat::ValueId;
 use mlirformat::__Vec as Vec;
 
+mod _verify;
+pub(crate) use _verify::Amdgpu as Rules;
 mod dot;
 pub use dot::*;
 mod dpp;
