@@ -4,8 +4,12 @@
 //! What LLVM would fold to a constant expression (arithmetic on a global's address), to a
 //! NaN (whose payload a target may not keep), or on vectors, is left alone: `None`.
 
+use alloc::vec::Vec;
+
+use crate::codegen::{Layout, constant_bytes};
 use crate::ir::{
-    BinOp, CastOp, ConstKind, Constant, FPred, FloatKind, IPred, Type, sign_extend, truncate,
+    BinOp, CastOp, ConstExpr, ConstKind, Constant, FPred, FloatKind, IPred, Module, Type,
+    sign_extend, truncate,
 };
 
 /// An integer constant's width and bits (`zeroinitializer` of an integer too).
@@ -598,4 +602,55 @@ fn libm(r: f64, args: &[f64]) -> Option<f64> {
 #[cfg(not(feature = "std"))]
 fn libm_call(_: &str, _: &[Constant], _: &Type) -> Option<Constant> {
     None
+}
+
+/// What a load of a `ty` from `p` reads, `p` a constant global (at a constant offset) that is
+/// definitive (LLVM's `ConstantFoldLoadFromConstPtr`).
+pub(super) fn load(module: &Module, layout: &Layout, p: &Constant, ty: &Type) -> Option<Constant> {
+    let mut c = p.clone();
+    let mut off: i64 = 0;
+    let name = loop {
+        match c.kind {
+            ConstKind::Global(name) => break name,
+            ConstKind::Expr(e) => match *e {
+                ConstExpr::Gep {
+                    elem,
+                    base,
+                    indices,
+                    ..
+                } => {
+                    let idx: Vec<i64> = indices
+                        .iter()
+                        .map(|x| x.as_signed().map(|v| v as i64))
+                        .collect::<Option<_>>()?;
+                    off += layout.offset(&elem, &idx).ok()?.0;
+                    c = base;
+                }
+                _ => return None,
+            },
+            _ => return None,
+        }
+    };
+    let g = module.globals.iter().find(|g| g.name == name)?;
+    let definitive = matches!(
+        g.linkage.as_deref(),
+        None | Some("private" | "internal" | "linkonce_odr" | "weak_odr")
+    );
+    if !g.constant || !definitive {
+        return None;
+    }
+    let init = g.init.as_ref()?;
+    let ty = ty.clone();
+    let n = layout.store_size(&ty).ok()?;
+    let bytes = constant_bytes(init, layout, u64::try_from(off).ok()?, n)?;
+    let mut v = 0u128;
+    for (k, b) in bytes.iter().enumerate().take(16) {
+        v |= u128::from(*b) << (8 * k);
+    }
+    match ty {
+        Type::Int(w) if w <= 128 => Some(Constant::int(w, truncate(v, w))),
+        Type::Float(k @ (FloatKind::Float | FloatKind::Double)) => Some(Constant::float(k, v)),
+        Type::Ptr(a) if v == 0 => Some(Constant::null(a)),
+        _ => None,
+    }
 }

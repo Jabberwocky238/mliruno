@@ -15,6 +15,7 @@ use super::fold;
 use super::poison::Facts;
 use crate::ir::{
     BinOp, CastOp, ConstKind, Constant, Flags, Function, IPred, Inst, InstId, Op, Type, Value,
+    truncate,
 };
 
 /// LLVM's `RecursionLimit`.
@@ -355,6 +356,18 @@ impl Query<'_> {
                 }
                 if is_ones(&b) {
                     return Some(a);
+                }
+                // and (shl X, C), M -> shl X, C when M keeps all it may set; lshr the same
+                if let (Some((w, m)), Some(x)) = (konst(&b).and_then(fold::int), self.def(&a))
+                    && let Op::Bin(sh @ (BinOp::Shl | BinOp::LShr), _) = x.op
+                    && let Some((_, c)) = konst(&x.args[1]).and_then(fold::int)
+                    && c < u128::from(w)
+                {
+                    let lost = truncate(!m, w);
+                    let lost = if sh == BinOp::Shl { lost >> c } else { truncate(lost << c, w) };
+                    if lost == 0 {
+                        return Some(a);
+                    }
                 }
                 // x & ~x
                 if self.as_not(&a).is_some_and(|x| same(x, &b))
@@ -962,7 +975,7 @@ const PURE_INTRINSICS: &[&str] = &[
     "fmuladd", "ctpop", "ctlz", "cttz", "bswap", "abs", "smin", "smax", "umin", "umax", "fshl",
     "fshr", "sadd.with.overflow", "uadd.with.overflow", "ssub.with.overflow",
     "usub.with.overflow", "smul.with.overflow", "umul.with.overflow", "sadd.sat", "uadd.sat",
-    "ssub.sat", "usub.sat",
+    "ssub.sat", "usub.sat", "threadlocal.address",
 ];
 
 /// Whether a call is of one of [`PURE_INTRINSICS`].

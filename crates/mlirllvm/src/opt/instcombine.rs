@@ -26,9 +26,9 @@ use super::fold;
 use super::known::{Branches, Cx, Known, known, known_at, sign_bits};
 use super::simplify::{Query, RECURSION, removable, simplify};
 use super::{Context, FunctionPass};
-use crate::codegen::{Layout, constant_bytes};
+use crate::codegen::Layout;
 use crate::ir::{
-    BinOp, BlockId, CastOp, ConstExpr, ConstKind, Constant, Flags, FloatKind, Function, IPred,
+    BinOp, BlockId, CastOp, ConstKind, Constant, Flags, Function, IPred,
     Inst, InstId, Module, Op, Type, Value, sign_extend, truncate,
 };
 
@@ -1220,55 +1220,10 @@ impl<'f> Combiner<'f> {
         if changed { Act::Same } else { Act::Nothing }
     }
 
-    /// What a load from a constant global reads (LLVM's `ConstantFoldLoadFromConstPtr`).
+    /// What a load from a constant global reads.
     fn load_constant(&self, i: InstId) -> Option<Constant> {
         let inst = self.f.inst(i);
-        let mut c = inst.args[0].as_const()?.clone();
-        let mut off: i64 = 0;
-        let name = loop {
-            match c.kind {
-                ConstKind::Global(name) => break name,
-                ConstKind::Expr(e) => match *e {
-                    ConstExpr::Gep {
-                        elem,
-                        base,
-                        indices,
-                        ..
-                    } => {
-                        let idx: Vec<i64> = indices
-                            .iter()
-                            .map(|x| x.as_signed().map(|v| v as i64))
-                            .collect::<Option<_>>()?;
-                        off += self.layout.offset(&elem, &idx).ok()?.0;
-                        c = base;
-                    }
-                    _ => return None,
-                },
-                _ => return None,
-            }
-        };
-        let g = self.module.globals.iter().find(|g| g.name == name)?;
-        let definitive = matches!(
-            g.linkage.as_deref(),
-            None | Some("private" | "internal" | "linkonce_odr" | "weak_odr")
-        );
-        if !g.constant || !definitive {
-            return None;
-        }
-        let init = g.init.as_ref()?;
-        let ty = inst.ty.clone();
-        let n = self.layout.store_size(&ty).ok()?;
-        let bytes = constant_bytes(init, self.layout, u64::try_from(off).ok()?, n)?;
-        let mut v = 0u128;
-        for (k, b) in bytes.iter().enumerate().take(16) {
-            v |= u128::from(*b) << (8 * k);
-        }
-        match ty {
-            Type::Int(w) if w <= 128 => Some(Constant::int(w, truncate(v, w))),
-            Type::Float(k @ (FloatKind::Float | FloatKind::Double)) => Some(Constant::float(k, v)),
-            Type::Ptr(a) if v == 0 => Some(Constant::null(a)),
-            _ => None,
-        }
+        fold::load(self.module, self.layout, inst.args[0].as_const()?, &inst.ty)
     }
 
     /// The known bits of `v` at the instruction visited.

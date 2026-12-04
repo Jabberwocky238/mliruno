@@ -15,11 +15,11 @@ use core::hash::{Hash, Hasher};
 
 use super::dom::DomTree;
 use super::poison::Facts;
-use super::simplify::{Query, removable, simplify};
+use super::simplify::{Query, pure_call, removable, simplify};
 use super::uses::Uses;
 use super::{Context, FunctionPass};
 use crate::codegen::Layout;
-use crate::ir::{BinOp, BlockId, CastOp, ConstKind, Constant, Function, IPred, Inst, InstId, Op, Type, Value};
+use crate::ir::{BinOp, BlockId, CastOp, ConstKind, Constant, Function, IPred, Inst, InstId, Module, Op, Type, Value};
 
 pub struct EarlyCse;
 
@@ -29,14 +29,17 @@ impl FunctionPass for EarlyCse {
     }
 
     fn run(&self, f: &mut Function, cx: &Context<'_>) -> bool {
-        run(f, &cx.layout)
+        run(f, cx.module, &cx.layout)
     }
 }
 
 /// An instruction that is only its operands (LLVM's `SimpleValue::canHandle`).
-fn simple(op: &Op) -> bool {
-    matches!(
-        op,
+/// What EarlyCSE takes for a value (LLVM's `SimpleValue::canHandle`): arithmetic, compares,
+/// casts and the like, and calls that touch no memory.
+fn simple(inst: &Inst) -> bool {
+    pure_call(inst)
+        || matches!(
+        &inst.op,
         Op::Cast(..) | Op::FNeg(_) | Op::Bin(..) | Op::ICmp(..) | Op::FCmp(..) | Op::Select(_) | Op::ExtractElement | Op::InsertElement | Op::ShuffleVector(_) | Op::ExtractValue(_) | Op::InsertValue(_) | Op::Freeze
     )
 }
@@ -132,6 +135,7 @@ struct LoadValue {
 
 struct Cse<'a> {
     dt: &'a DomTree,
+    module: &'a Module,
     layout: &'a Layout,
     uses: Uses,
     /// LLVM's `AvailableValues`: an instruction, and the value an equal one is.
@@ -148,7 +152,7 @@ struct Cse<'a> {
     changed: bool,
 }
 
-pub fn run(f: &mut Function, layout: &Layout) -> bool {
+pub fn run(f: &mut Function, module: &Module, layout: &Layout) -> bool {
     let dt = DomTree::of(f);
     let Some(entry) = f.entry() else { return false };
     let mut children: Vec<Vec<BlockId>> = vec![Vec::new(); f.blocks.len()];
@@ -157,7 +161,7 @@ pub fn run(f: &mut Function, layout: &Layout) -> bool {
             children[d.0 as usize].push(b);
         }
     }
-    let mut cse = Cse { dt: &dt, layout, uses: Uses::of(f), values: Vec::new(), buckets: BTreeMap::new(), keys: Vec::new(), loads: Vec::new(), geps: Vec::new(), generation: 0, changed: false };
+    let mut cse = Cse { dt: &dt, module, layout, uses: Uses::of(f), values: Vec::new(), buckets: BTreeMap::new(), keys: Vec::new(), loads: Vec::new(), geps: Vec::new(), generation: 0, changed: false };
     // a node, the scopes' sizes to go back to, the generation its children start at, the
     // children left
     struct Node {
@@ -432,7 +436,7 @@ impl Cse<'_> {
             if let Some((x, y)) = parts {
                 for v in [x, y] {
                     if let Value::Inst(o) = v
-                        && simple(&f.inst(*o).op)
+                        && simple(f.inst(*o))
                         && !visited.contains(o)
                     {
                         visited.push(*o);
@@ -455,7 +459,7 @@ impl Cse<'_> {
             && let Op::CondBr(tb, fb) = f.inst(t).op
             && tb != fb
             && let Value::Inst(c) = f.inst(t).args[0]
-            && simple(&f.inst(c).op)
+            && simple(f.inst(c))
         {
             self.branch_condition(f, c, p, b, tb == b);
         }
@@ -470,7 +474,15 @@ impl Cse<'_> {
                 continue;
             }
             let q = Query { f, dt: self.dt, at: i };
-            if let Some(v) = simplify(&q, i) {
+            // simplifyLoadInst: a load from a constant global's initializer
+            let folded = simplify(&q, i).or_else(|| match &f.inst(i).op {
+                Op::Load { volatile: false, atomic: None, .. } => {
+                    let inst = f.inst(i);
+                    super::fold::load(self.module, self.layout, inst.args[0].as_const()?, &inst.ty).map(Value::Const)
+                }
+                _ => None,
+            });
+            if let Some(v) = folded {
                 if !self.uses.unused(i) {
                     self.uses.replace(f, i, &v);
                     self.changed = true;
@@ -485,7 +497,7 @@ impl Cse<'_> {
             if may_throw(inst) {
                 last_store = None;
             }
-            if simple(&inst.op) {
+            if simple(inst) {
                 if let Some(v) = self.lookup_value(f, i) {
                     self.replace(f, i, &v, true);
                     continue;
@@ -593,7 +605,7 @@ fn is_true_mask(v: &Value) -> bool {
 
 /// Whether an instruction may unwind (a call or invoke; `resume`).
 fn may_throw(inst: &Inst) -> bool {
-    matches!(inst.op, Op::Call(_) | Op::Invoke { .. } | Op::Resume)
+    !pure_call(inst) && matches!(inst.op, Op::Call(_) | Op::Invoke { .. } | Op::Resume)
 }
 
 fn unordered_access(volatile: bool, atomic: &Option<crate::ir::Atomic>) -> bool {
@@ -602,6 +614,9 @@ fn unordered_access(volatile: bool, atomic: &Option<crate::ir::Atomic>) -> bool 
 
 /// LLVM's `mayReadFromMemory`.
 fn may_read(inst: &Inst) -> bool {
+    if pure_call(inst) {
+        return false;
+    }
     match &inst.op {
         Op::Load { .. } | Op::Call(_) | Op::Invoke { .. } | Op::AtomicRmw { .. } | Op::CmpXchg { .. } | Op::Fence(_) | Op::VaArg => true,
         Op::Store { volatile, atomic, .. } => !unordered_access(*volatile, atomic),
@@ -611,6 +626,9 @@ fn may_read(inst: &Inst) -> bool {
 
 /// LLVM's `mayWriteToMemory`.
 fn may_write(inst: &Inst) -> bool {
+    if pure_call(inst) {
+        return false;
+    }
     match &inst.op {
         Op::Store { .. } | Op::Call(_) | Op::Invoke { .. } | Op::AtomicRmw { .. } | Op::CmpXchg { .. } | Op::Fence(_) | Op::VaArg => true,
         Op::Load { volatile, atomic, .. } => !unordered_access(*volatile, atomic),
@@ -693,5 +711,10 @@ mod tests {
     #[test]
     fn conditions() {
         check("early-cse", include_str!("../../tests/opt/early-cse/branch.ll"), include_str!("../../tests/opt/early-cse/branch.expected.ll"));
+    }
+
+    #[test]
+    fn constants() {
+        check("early-cse", include_str!("../../tests/opt/early-cse/constants.ll"), include_str!("../../tests/opt/early-cse/constants.expected.ll"));
     }
 }
