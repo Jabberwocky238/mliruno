@@ -87,7 +87,7 @@ impl Layout {
         Ok(raw.div_ceil(a) * a)
     }
 
-    fn store_size(&self, t: &Type) -> Result<u64, Error> {
+    pub(crate) fn store_size(&self, t: &Type) -> Result<u64, Error> {
         Ok(match self.shape(t)? {
             Shape::Int(w) => u64::from(w).div_ceil(8),
             Shape::Float(k) => u64::from(k.bits()) / 8,

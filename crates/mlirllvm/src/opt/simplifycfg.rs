@@ -55,7 +55,7 @@ pub fn run(f: &mut Function) -> bool {
 /// Each block's predecessors, once per edge, in block order ([`Function::predecessors`]): made
 /// when first asked for, dropped when the edges change.
 #[derive(Default)]
-struct Preds(Option<Vec<Vec<BlockId>>>);
+pub(super) struct Preds(Option<Vec<Vec<BlockId>>>);
 
 impl Preds {
     fn of(&mut self, f: &Function, b: BlockId) -> Vec<BlockId> {
@@ -70,7 +70,7 @@ impl Preds {
         }
     }
 
-    fn clear(&mut self) {
+    pub(super) fn clear(&mut self) {
         self.0 = None;
     }
 }
@@ -453,7 +453,7 @@ fn phi_blocks(i: &Inst) -> &[BlockId] {
 
 /// LLVM's `MergeBlockIntoPredecessor`: `b` into the one block that jumps to it, when that
 /// jumps nowhere else.
-fn merge_into_predecessor(f: &mut Function, b: BlockId, cache: &mut Preds) -> bool {
+pub(super) fn merge_into_predecessor(f: &mut Function, b: BlockId, cache: &mut Preds) -> bool {
     let ps = cache.of(f, b);
     let Some(&p) = ps.first() else { return false };
     if ps.iter().any(|&x| x != p) || p == b {

@@ -13,6 +13,7 @@
 mod dom;
 mod earlycse;
 mod fold;
+mod gvn;
 mod instsimplify;
 mod licm;
 mod loops;
@@ -33,6 +34,7 @@ use crate::codegen::{Layout, OptLevel};
 use crate::ir::{Error, Function, Module};
 
 pub use earlycse::EarlyCse;
+pub use gvn::Gvn;
 pub use instsimplify::InstSimplify;
 pub use licm::Licm;
 pub use mem2reg::Mem2Reg;
@@ -102,6 +104,7 @@ impl<'p> Passes<'p> {
         p.register(Pass::Function(Box::new(Licm)));
         p.register(Pass::Function(Box::new(TailCallElim)));
         p.register(Pass::Function(Box::new(Sccp)));
+        p.register(Pass::Function(Box::new(Gvn)));
         p
     }
 
@@ -128,7 +131,9 @@ impl<'p> Passes<'p> {
         let names: &[&str] = match level {
             OptLevel::O0 => &[],
             // instsimplify stands in for instcombine until there is one
-            OptLevel::O1 | OptLevel::O2 | OptLevel::O3 => &["mem2reg", "early-cse", "tailcallelim", "simplifycfg", "licm", "sccp", "instsimplify", "simplifycfg"],
+            OptLevel::O1 => &["mem2reg", "early-cse", "tailcallelim", "simplifycfg", "licm", "sccp", "instsimplify", "simplifycfg"],
+            // and GVN after the loop passes, as LLVM's O2 and O3 have it
+            OptLevel::O2 | OptLevel::O3 => &["mem2reg", "early-cse", "tailcallelim", "simplifycfg", "licm", "gvn", "sccp", "instsimplify", "simplifycfg"],
         };
         Pipeline { steps: names.iter().filter_map(|n| self.get(n)).collect() }
     }

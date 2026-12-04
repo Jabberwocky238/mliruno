@@ -43,7 +43,7 @@ fn simple(op: &Op) -> bool {
 
 /// `op` without the flags that only make poison (or fast-math ones): what two instructions
 /// equal when defined share.
-fn unflagged(op: &Op) -> Op {
+pub(super) fn unflagged(op: &Op) -> Op {
     let mut op = op.clone();
     match &mut op {
         Op::Bin(_, f) | Op::Cast(_, f) => *f = Default::default(),
@@ -61,7 +61,7 @@ fn identical(a: &Inst, b: &Inst) -> bool {
 }
 
 /// `b`'s flags kept only where `a` has them too (LLVM's `andIRFlags`).
-fn and_flags(b: &mut Op, a: &Op) {
+pub(super) fn and_flags(b: &mut Op, a: &Op) {
     let fmf = |x: &mut crate::ir::FastMath, y: &crate::ir::FastMath| {
         x.reassoc &= y.reassoc;
         x.nnan &= y.nnan;
@@ -618,7 +618,7 @@ fn may_write(inst: &Inst) -> bool {
     }
 }
 
-fn fswapped(p: crate::ir::FPred) -> crate::ir::FPred {
+pub(super) fn fswapped(p: crate::ir::FPred) -> crate::ir::FPred {
     use crate::ir::FPred::*;
     match p {
         Ogt => Olt,
@@ -633,7 +633,7 @@ fn fswapped(p: crate::ir::FPred) -> crate::ir::FPred {
     }
 }
 
-fn finverse(p: crate::ir::FPred) -> crate::ir::FPred {
+pub(super) fn finverse(p: crate::ir::FPred) -> crate::ir::FPred {
     use crate::ir::FPred::*;
     match p {
         False => True,
@@ -656,7 +656,7 @@ fn finverse(p: crate::ir::FPred) -> crate::ir::FPred {
 }
 
 /// FNV-1a, for [`Cse::bucket`].
-struct Fnv(u64);
+pub(super) struct Fnv(u64);
 
 impl Default for Fnv {
     fn default() -> Fnv {
