@@ -1079,6 +1079,10 @@ fn canonical_attr<'a>(a: &Attribute<'a>) -> Attribute<'a> {
         // MLIR keeps a map's expressions, not their text: dims and symbols renamed in order,
         // the expressions as its builder simplifies them
         Attribute::Str { lit, ty } => Attribute::Str { lit: Str::Owned(escaped(lit)), ty: ty.clone() },
+        Attribute::Builtin { name, body, ty: Some(ty) } if name == "sparse" => match canonical_sparse_elements(body, ty) {
+            Some(b) => Attribute::Builtin { name: name.clone(), body: Str::Owned(b), ty: Some(ty.clone()) },
+            None => a.clone(),
+        },
         Attribute::Builtin { name, .. } if name == "affine_map" => crate::AffineMap::try_from(a).map_or_else(|()| a.clone(), |m| Attribute::from(&m)),
         Attribute::Builtin { name, .. } if name == "affine_set" => crate::IntegerSet::try_from(a).map_or_else(|()| a.clone(), |s| Attribute::from(&s)),
         Attribute::Int { ty: Some(_), .. } | Attribute::Float { ty: Some(_), .. } | Attribute::Builtin { ty: Some(_), .. } => {
@@ -1086,6 +1090,48 @@ fn canonical_attr<'a>(a: &Attribute<'a>) -> Attribute<'a> {
         }
         _ => a.clone(),
     }
+}
+
+/// The body `<indices, values>` of a `sparse` elements attribute of type `ty` as MLIR prints it:
+/// its lists on one line with `, `, its values as numbers of the element type print, one value
+/// alone where they are all the same (a splat)
+fn canonical_sparse_elements(body: &str, ty: &Type<'_>) -> Option<String> {
+    let Type::Shaped(s) = ty else { return None };
+    let inner = body.trim().strip_prefix('<')?.strip_suffix('>')?;
+    let [indices, values] = top_level_split(inner)[..] else { return None };
+    let scalar = |x: &str| -> Option<String> {
+        Some(match &*s.elem {
+            Type::Float(k) => crate::ApFloat::parse(*k, x).filter(|_| crate::ApFloat::supported(*k))?.print(),
+            Type::Integer { width: 1, .. } => String::from(x),
+            Type::Integer { .. } | Type::Index => x.parse::<i128>().ok()?.to_string(),
+            _ => return None,
+        })
+    };
+    // a nested list again, its scalars through `f`
+    fn list(text: &str, f: &dyn Fn(&str) -> Option<String>, scalars: &mut Vec<String>) -> Option<String> {
+        let t = text.trim();
+        match t.strip_prefix('[').and_then(|x| x.strip_suffix(']')) {
+            Some(items) if items.trim().is_empty() => Some(String::from("[]")),
+            Some(items) => {
+                let parts = top_level_split(items).into_iter().map(|x| list(x, f, scalars)).collect::<Option<Vec<_>>>()?;
+                Some(format!("[{}]", parts.join(", ")))
+            }
+            None => {
+                let v = f(t)?;
+                scalars.push(v.clone());
+                Some(v)
+            }
+        }
+    }
+    let int = |x: &str| x.parse::<i128>().ok().map(|v| v.to_string());
+    let indices = list(indices, &int, &mut Vec::new())?;
+    let mut scalars = Vec::new();
+    let values = list(values, &scalar, &mut scalars)?;
+    let values = match scalars.first() {
+        Some(first) if scalars.iter().all(|x| x == first) => first.clone(),
+        _ => values,
+    };
+    Some(format!("<{indices}, {values}>"))
 }
 
 /// `name` as MLIR's `sanitizeIdentifier` makes it a value name: a leading digit gets a `_`, a
