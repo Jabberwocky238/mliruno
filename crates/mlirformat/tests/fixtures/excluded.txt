@@ -99,8 +99,13 @@ generic/Affine__scalrep.mlir	0	foo,memop,terminate,terminator,test.affine_scope,
 generic/Affine__simplify-min-max-ops.mlir	0	test.value_with_bounds
 generic/Affine__simplify-structures.mlir	0	bar,foo
 generic/Affine__simplify-with-bounds.mlir	13	test.value_with_bounds
-generic/Affine__slicing-utils.mlir	5	test.isolated_graph_region
-generic/Affine__slicing-utils.mlir	6	test.isolated_graph_region
+generic/Affine__slicing-utils.mlir	0	slicing-test-op
+generic/Affine__slicing-utils.mlir	1	slicing-test-op
+generic/Affine__slicing-utils.mlir	2	slicing-test-op
+generic/Affine__slicing-utils.mlir	3	slicing-test-op
+generic/Affine__slicing-utils.mlir	4	slicing-test-op
+generic/Affine__slicing-utils.mlir	5	slicing-test-op,test.isolated_graph_region
+generic/Affine__slicing-utils.mlir	6	slicing-test-op,test.isolated_graph_region
 generic/Affine__transform-op-simplify-bounded-affine-ops.mlir	0	test.some_op
 generic/Affine__transform-op-simplify-bounded-affine-ops.mlir	1	test.thread_id,test.workgroup_id
 generic/Affine__transform-op-simplify-min-max-ops.mlir	0	test.value_with_bounds
@@ -1271,6 +1276,7 @@ generic/Shape__canonicalize.mlir	79	consume.witness
 generic/Shape__canonicalize.mlir	95	consume.witness,test.source
 generic/Shape__canonicalize.mlir	103	use
 generic/Shape__canonicalize.mlir	118	use
+generic/Shape__ops.mlir	0	shape.unknown_shape
 generic/Shape__outline-shape-computation.mlir	0	test.abs,test.concat
 generic/Shape__outline-shape-computation.mlir	1	test.abs,test.concat
 generic/Shape__outline-shape-computation.mlir	2	test.abs,test.negate,test.nonzero
@@ -1829,8 +1835,13 @@ upstream/Affine__scalrep.mlir	0	foo,memop,terminate,terminator,test.affine_scope
 upstream/Affine__simplify-min-max-ops.mlir	0	test.value_with_bounds
 upstream/Affine__simplify-structures.mlir	0	bar,foo
 upstream/Affine__simplify-with-bounds.mlir	13	test.value_with_bounds
-upstream/Affine__slicing-utils.mlir	5	test.isolated_graph_region
-upstream/Affine__slicing-utils.mlir	6	test.isolated_graph_region
+upstream/Affine__slicing-utils.mlir	0	slicing-test-op
+upstream/Affine__slicing-utils.mlir	1	slicing-test-op
+upstream/Affine__slicing-utils.mlir	2	slicing-test-op
+upstream/Affine__slicing-utils.mlir	3	slicing-test-op
+upstream/Affine__slicing-utils.mlir	4	slicing-test-op
+upstream/Affine__slicing-utils.mlir	5	slicing-test-op,test.isolated_graph_region
+upstream/Affine__slicing-utils.mlir	6	slicing-test-op,test.isolated_graph_region
 upstream/Affine__transform-op-simplify-bounded-affine-ops.mlir	0	test.some_op
 upstream/Affine__transform-op-simplify-bounded-affine-ops.mlir	1	test.thread_id,test.workgroup_id
 upstream/Affine__transform-op-simplify-min-max-ops.mlir	0	test.value_with_bounds
@@ -2981,6 +2992,7 @@ upstream/Shape__canonicalize.mlir	79	consume.witness
 upstream/Shape__canonicalize.mlir	95	consume.witness,test.source
 upstream/Shape__canonicalize.mlir	103	use
 upstream/Shape__canonicalize.mlir	118	use
+upstream/Shape__ops.mlir	0	shape.unknown_shape
 upstream/Shape__outline-shape-computation.mlir	0	test.abs,test.concat
 upstream/Shape__outline-shape-computation.mlir	1	test.abs,test.concat
 upstream/Shape__outline-shape-computation.mlir	2	test.abs,test.negate,test.nonzero

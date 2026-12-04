@@ -40,14 +40,19 @@ STRING = re.compile(r'"(?:[^"\\]|\\.)*"')
 COMMENT = re.compile(r"//.*")
 GENERIC_OP = re.compile(r'"([A-Za-z_][\w$]*\.[\w$.]+)"\(')
 # an op of no dialect (`"foo"() : () -> index`): where an op starts, after `=` or at a line's start
-BARE_OP = re.compile(r'(?:=\s*|^\s*)"([A-Za-z_][\w$]*)"\(', re.M)
+BARE_OP = re.compile(r'(?:=\s*|^\s*)"([A-Za-z_][\w$-]*)"\(', re.M)
 CUSTOM_OP = re.compile(r'(?:=\s*|^\s*)([A-Za-z_][\w$]*\.[\w$.]+)\b', re.M)
 DIALECT_VALUE = re.compile(r'(?<![\w"%^@])([#!])([A-Za-z_]\w*)\.\w')
 
 
+# ops of an upstream dialect's namespace that the dialect does not define (mlir-opt reads them only
+# with --allow-unregistered-dialect): MLIR 23.1.5's ShapeOps.td has no `unknown_shape`
+UNDEFINED_OPS = {"shape.unknown_shape"}
+
+
 def foreign_op(name: str) -> bool:
     ns, rest = name.split(".", 1)
-    if ns not in UPSTREAM:
+    if ns not in UPSTREAM or name in UNDEFINED_OPS:
         return True
     # the test library's transform extensions: only mlir-opt's test build registers them
     return ns == "transform" and any(s == "test" or s.startswith("test_") for s in rest.split("."))
