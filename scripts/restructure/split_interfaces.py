@@ -10,7 +10,12 @@
 The old registry (`Implementations`, `Cast`, `implement!`) and the blanket
 `impl<T: Op> OpInterface for T` are dropped.
 
-Usage: split_interfaces.py [--check]   (from anywhere; paths are taken from this file's place)
+It also gives `Op` the `interfaces()` that reaches `as_interface` from `dyn Op`, drops the imports
+only the registry used, and declares the module in lib.rs.
+
+Usage: split_interfaces.py               (from anywhere; paths are taken from this file's place)
+       split_interfaces.py --check <before>   (P1-3: rerun on commit <before> in memory, compare
+                                               with the move commit; scripts/restructure/replay.py)
 """
 import os
 import re
@@ -227,23 +232,48 @@ def plan(src):
     return rest, out
 
 
+OP_EDITS = [
+    # `dyn Op` reaches `as_interface` through the op's `OpInterface`
+    ("    fn type_key(&self) -> TypeId;\n", "    fn type_key(&self) -> TypeId;\n\n    /// The op as its [`OpInterface`](crate::OpInterface), to see it as an interface\n    /// ([`cast`](crate::cast)); `#[mlir::op]` writes it\n    fn interfaces(&self) -> &dyn crate::OpInterface<'a>;\n"),
+    # what only the registry used
+    ("use core::any::Any;\n", ""),
+    ("use crate::ApInt;\n", ""),
+    ("use crate::OpId;\n", ""),
+    ("use crate::AffineMap;\n", ""),
+]
+LIB = os.path.join(SRC, "lib.rs")
+LIB_EDITS = [("pub use op::*;\n", "pub use op::*;\npub use interfaces::*;\n"), ("mod op;\n", "mod op;\nmod interfaces;\n")]
+
+
+def edited(text, edits, what):
+    for old, new in edits:
+        if text.count(old) != 1:
+            raise SystemExit(f"split_interfaces: {what}: {old.strip()!r} is not there once")
+        text = text.replace(old, new, 1)
+    return text
+
+
 def main():
-    check = "--check" in sys.argv[1:]
+    if "--check" in sys.argv[1:]:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import replay
+        sys.exit(replay.check(__file__, sys.argv))
     src = open(OP).read()
     if BEGIN not in src:
         # already split: --check compares nothing, a rerun does nothing
         print("split_interfaces: op.rs has no interfaces section (already split)")
         return
     rest, out = plan(src)
-    if check:
-        print(f"split_interfaces: would write {len(out)} files, op.rs {len(src)} -> {len(rest)} bytes")
-        return
+    rest = edited(rest, OP_EDITS, "op.rs")
+    lib = edited(open(LIB).read(), LIB_EDITS, "lib.rs")
     os.makedirs(OUT, exist_ok=True)
     for f, text in out.items():
         with open(os.path.join(OUT, f), "w") as h:
             h.write(text)
     with open(OP, "w") as h:
         h.write(rest)
+    with open(LIB, "w") as h:
+        h.write(lib)
     print(f"split_interfaces: wrote {len(out)} files")
 
 

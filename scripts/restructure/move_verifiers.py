@@ -27,6 +27,9 @@ def main():
         t = t.replace("pub(super) ", "pub(crate) ")
         if d == "spirv":
             t = t.replace("mod enums;", "use super::_enums as enums;")
+            # _enums.rs (a sibling now, not a child) builds its SpirvEnum values
+            for f in ("mnemonic: &'static str", "name: &'static str", "bits: bool", "cases: &'static [(&'static str, u32)]"):
+                t = t.replace(f"\n    {f},", f"\n    pub(crate) {f},", 1)
         dst.write_text(t)
         m = SRC / "dialects" / d / "mod.rs"
         mt = m.read_text()
@@ -58,4 +61,9 @@ def main():
 
 
 if __name__ == "__main__":
+    import sys as _sys
+    if "--check" in _sys.argv:  # P1-3: rerun on <before> in memory, compare with the move commit (replay.py)
+        _sys.path.insert(0, __import__("os").path.dirname(__import__("os").path.abspath(__file__)))
+        from replay import check as _check
+        _sys.exit(_check(__file__, _sys.argv))
     main()
