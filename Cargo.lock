@@ -54,14 +54,6 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 [[package]]
 name = "mlirbytecode"
 version = "0.1.0"
-dependencies = [
- "mlirformat 0.13.1",
- "moremath 0.2.3 (registry+https://github.com/rust-lang/crates.io-index)",
-]
-
-[[package]]
-name = "mlirbytecode"
-version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "42760198f32b08998408b784d922b98408ac8cf0f4f87b325657102f1db1637e"
 dependencies = [
@@ -105,12 +97,12 @@ dependencies = [
 
 [[package]]
 name = "mlirformat"
-version = "0.13.1"
+version = "0.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1e82ace2f43d0f2bf738b06b5a6b4dca18e6ae6d9e681c7530f1702c73f7adb8"
+checksum = "2e36ef215f9e1d7726d5bd64b600f62e69fc582643a0306ecec28abcce871423"
 dependencies = [
  "mlircontext 0.1.6 (registry+https://github.com/rust-lang/crates.io-index)",
- "mlirformat-macros 0.13.2",
+ "mlirformat-macros 0.13.4",
  "moremath 0.2.3 (registry+https://github.com/rust-lang/crates.io-index)",
  "serde",
  "smallvec",
@@ -119,10 +111,10 @@ dependencies = [
 
 [[package]]
 name = "mlirformat"
-version = "0.13.2"
+version = "0.13.3"
 dependencies = [
  "mlircontext 0.1.6 (registry+https://github.com/rust-lang/crates.io-index)",
- "mlirformat-macros 0.13.4",
+ "mlirformat-macros 0.13.5",
  "moremath 0.2.3 (registry+https://github.com/rust-lang/crates.io-index)",
  "serde",
  "smallvec",
@@ -142,9 +134,9 @@ dependencies = [
 
 [[package]]
 name = "mlirformat-macros"
-version = "0.13.2"
+version = "0.13.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2e42aa4ee811805f8aa215a059f79357a8ee505d0540502c87d770116b5fbdcd"
+checksum = "86baf9b367442090c26fe762080c1929b1c05153255f9db805729b9fdaea8fb0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -153,7 +145,7 @@ dependencies = [
 
 [[package]]
 name = "mlirformat-macros"
-version = "0.13.4"
+version = "0.13.5"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -187,7 +179,7 @@ name = "mlirpass"
 version = "0.16.0"
 dependencies = [
  "mlircontext 0.1.6 (registry+https://github.com/rust-lang/crates.io-index)",
- "mlirformat 0.13.1",
+ "mlirformat 0.13.2",
  "moremath 0.2.3 (registry+https://github.com/rust-lang/crates.io-index)",
  "thiserror",
 ]
@@ -199,7 +191,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "699a911e2e5c21c67d25de390be31b9205a894b8df90ade9d1ecfac3c02a43f0"
 dependencies = [
  "libm",
- "mlirbytecode 0.1.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "mlirbytecode",
  "mlirformat 0.11.1",
  "mlirpass-macros 0.6.0",
  "moremath 0.2.3 (registry+https://github.com/rust-lang/crates.io-index)",
@@ -233,36 +225,31 @@ name = "mlirtarget"
 version = "0.1.0"
 dependencies = [
  "libm",
- "mlirbytecode 0.1.0",
- "mlirformat 0.13.1",
- "mlirllvm 0.1.0 (registry+https://github.com/rust-lang/crates.io-index)",
- "mlirpass 0.16.0",
- "mliruno-test-dialect",
- "mliruno-test-passes",
+ "mlirformat 0.13.2",
  "moremath 0.2.3 (registry+https://github.com/rust-lang/crates.io-index)",
  "serde",
  "smallvec",
  "thiserror",
- "tikv-jemallocator",
 ]
 
 [[package]]
 name = "mliruno"
 version = "0.1.0"
 dependencies = [
- "mlirbytecode 0.1.0",
- "mlirformat 0.13.1",
+ "mlirformat 0.13.2",
  "mlirllvm 0.1.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "mlirpass 0.16.0",
+ "mlirtarget",
  "mliruno-test-dialect",
  "moremath 0.2.3 (registry+https://github.com/rust-lang/crates.io-index)",
+ "tikv-jemallocator",
 ]
 
 [[package]]
 name = "mliruno-test-dialect"
 version = "0.1.0"
 dependencies = [
- "mlirformat 0.13.1",
+ "mlirformat 0.13.2",
  "mlirpass 0.16.0",
 ]
 
@@ -270,7 +257,7 @@ dependencies = [
 name = "mliruno-test-passes"
 version = "0.1.0"
 dependencies = [
- "mlirformat 0.13.1",
+ "mlirformat 0.13.2",
  "mlirpass 0.16.0",
  "mliruno-test-dialect",
 ]

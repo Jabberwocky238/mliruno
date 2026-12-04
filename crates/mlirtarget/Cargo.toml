@@ -4,106 +4,35 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository = "https://github.com/Jabberwocky238/mliruno"
-description = "What mlirpass compiles to: EmitC, SPIR-V binaries, GLSL source and CPU machine code, and the lowerings into them"
+description = "MLIR exported: LLVM IR text, SPIR-V binaries, GLSL source and GPU machine code, from mlirformat's IR"
 
 [dependencies]
 mlirformat = { version = "=0.13.2", default-features = false }
-mlirpass.workspace = true
-mlirllvm = { version = "=0.1.0", default-features = false }
 serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
 thiserror = { version = "2", default-features = false }
 libm = "0.2"
 smallvec = { version = "1.15", default-features = false, features = ["union", "const_generics"] }
 moremath = { version = "=0.2.3", default-features = false, features = ["alloc"] }
 
-# MLIR's `test` dialect, which the fixtures' `test.*` ops are read with: a plugin, never in src.
-[dev-dependencies]
-mliruno-test-dialect = { path = "../../tests/test_dialect" }
-mliruno-test-passes = { path = "../../tests/test_passes" }
-
-# The command line's global allocator: glibc malloc fragments on the exact-length lists the parser
-# allocates. The library leaves the allocator to the program that links it.
-[target.'cfg(not(target_env = "msvc"))'.dependencies]
-tikv-jemallocator = { version = "0.7", optional = true }
-
 [features]
-default = ["std", "cli", "all-dialects", "all-targets"]
-std = ["mlirllvm/std", "mlirpass/std", "mlirformat/std", "moremath/std", "serde/std", "thiserror/std"]
-# The `mlirpass` command line, every pass of mlirpass, mlirllvm and this crate, with jemalloc as
-# its allocator (not on MSVC).
-cli = ["std", "dep:tikv-jemallocator"]
-# One feature per dialect, as mlirpass's: its lowerings into the targets here.
-all-dialects = ["dialect.acc", "dialect.affine", "dialect.amdgpu", "dialect.arith", "dialect.bufferization", "dialect.cf", "dialect.complex", "dialect.emitc", "dialect.func", "dialect.gpu", "dialect.index", "dialect.linalg", "dialect.llvm", "dialect.math", "dialect.memref", "dialect.ml_program", "dialect.mpi", "dialect.nvgpu", "dialect.nvvm", "dialect.omp", "dialect.ptr", "dialect.quant", "dialect.scf", "dialect.shape", "dialect.sparse_tensor", "dialect.spirv", "dialect.tensor", "dialect.tosa", "dialect.ub", "dialect.vector", "dialect.x86", "dialect.xegpu", "dialect.xevm"]
-"dialect.acc" = ["mlirllvm/dialect.acc"]
-"dialect.affine" = ["mlirllvm/dialect.affine", "dialect.arith"]
-"dialect.amdgpu" = ["mlirllvm/dialect.amdgpu", "dialect.memref"]
-"dialect.arith" = ["mlirllvm/dialect.arith"]
-"dialect.bufferization" = ["mlirllvm/dialect.bufferization", "dialect.memref"]
-"dialect.cf" = ["mlirllvm/dialect.cf"]
-"dialect.complex" = ["mlirllvm/dialect.complex", "dialect.arith"]
-"dialect.emitc" = ["mlirllvm/dialect.emitc"]
-"dialect.func" = ["mlirllvm/dialect.func"]
-"dialect.gpu" = ["mlirllvm/dialect.gpu", "dialect.arith", "dialect.memref"]
-"dialect.index" = ["mlirllvm/dialect.index", "dialect.arith"]
-"dialect.linalg" = ["mlirllvm/dialect.linalg", "dialect.arith", "dialect.affine", "dialect.memref", "dialect.tensor"]
-"dialect.llvm" = ["mlirllvm/dialect.llvm"]
-"dialect.math" = ["mlirllvm/dialect.math", "dialect.arith", "dialect.vector"]
-"dialect.memref" = ["mlirllvm/dialect.memref", "dialect.arith", "dialect.affine"]
-"dialect.ml_program" = ["mlirllvm/dialect.ml_program"]
-"dialect.mpi" = ["mlirllvm/dialect.mpi", "dialect.arith"]
-"dialect.nvgpu" = ["mlirllvm/dialect.nvgpu", "dialect.nvvm", "dialect.memref", "dialect.scf", "dialect.arith"]
-"dialect.nvvm" = ["mlirllvm/dialect.nvvm"]
-"dialect.omp" = ["mlirllvm/dialect.omp"]
-"dialect.ptr" = ["mlirllvm/dialect.ptr"]
-"dialect.quant" = ["mlirllvm/dialect.quant"]
-"dialect.scf" = ["mlirllvm/dialect.scf"]
-"dialect.shape" = ["mlirllvm/dialect.shape", "dialect.arith"]
-"dialect.sparse_tensor" = ["mlirllvm/dialect.sparse_tensor"]
-"dialect.spirv" = ["mlirllvm/dialect.spirv"]
-"dialect.tensor" = ["mlirllvm/dialect.tensor", "dialect.arith", "dialect.affine"]
-"dialect.tosa" = ["mlirllvm/dialect.tosa"]
-"dialect.ub" = ["mlirllvm/dialect.ub"]
-"dialect.vector" = ["mlirllvm/dialect.vector", "dialect.affine", "dialect.arith", "dialect.memref", "dialect.ub"]
-"dialect.x86" = ["mlirllvm/dialect.x86", "dialect.memref"]
-"dialect.xegpu" = ["mlirllvm/dialect.xegpu", "dialect.xevm", "dialect.vector", "dialect.memref", "dialect.arith", "dialect.index", "dialect.scf", "dialect.gpu"]
-"dialect.xevm" = ["mlirllvm/dialect.xevm"]
-# One feature per target. The conversions into spirv and emitc are mlirpass's; what is emitted
-# from them (SPIR-V's GLSL source, `SpirvGlsl`) is here.
-all-targets = ["target.emitc", "target.spirv", "target.x86_64", "target.aarch64", "target.x86", "target.mips32", "target.mips64", "target.riscv32", "target.gpu"]
-"target.emitc" = ["mlirllvm/target.emitc", "dialect.emitc"]
-"target.spirv" = ["mlirllvm/target.spirv", "dialect.spirv"]
-# CPU machine code: mlirllvm's (`codegen`).
-"target.x86_64" = ["mlirllvm/target.x86_64", "dialect.llvm"]
-"target.aarch64" = ["mlirllvm/target.aarch64", "dialect.llvm"]
-"target.x86" = ["mlirllvm/target.x86", "dialect.llvm"]
-"target.mips32" = ["mlirllvm/target.mips32", "dialect.llvm"]
-"target.mips64" = ["mlirllvm/target.mips64", "dialect.llvm"]
-"target.riscv32" = ["mlirllvm/target.riscv32", "dialect.llvm"]
-# GPU machine code: the instruction-set dialects no upstream MLIR has (`dialects`: Apple G13 `apple9`, Apple
-# AGX `agx`, AMD RDNA2 `rdna2`, `image`, `isa`, from Mesa's data) and their machine code and images (`binary`).
+default = ["std", "all-targets"]
+std = ["mlirformat/std", "moremath/std", "serde/std", "thiserror/std"]
+# LLVM IR text (`LlvmIrFormat`) is always in: the llvm dialect it reads is mlirformat's.
+all-targets = ["target.spirv", "target.gpu"]
+# SPIR-V binaries (`SpirvWriter`) and GLSL source (`SpirvGlsl`) from the spirv dialect.
+"target.spirv" = ["mlirformat/dialect.spirv"]
+# GPU machine code for what no upstream MLIR has a dialect for (Apple G13 `apple9`, Apple AGX
+# `agx`, AMD RDNA2 `rdna2`, `image`, `isa`, from Mesa's data) and their images (`binary`).
 "target.gpu" = []
 
-[[bin]]
-name = "mlirpass"
-path = "src/main.rs"
-required-features = ["cli"]
-
-# The fixtures run every dialect's and backend's passes.
+# `mlir-translate --serialize-spirv`'s bytes, word for word.
 [[test]]
-name = "passes"
-required-features = ["all-dialects", "all-targets"]
+name = "spirv_serialize"
+required-features = ["target.spirv"]
 
 [[test]]
 name = "spirv_binary"
 required-features = ["target.spirv"]
-
-[[test]]
-name = "spirv_glsl"
-required-features = ["all-dialects", "target.spirv"]
-
-[[test]]
-name = "vulkan"
-required-features = ["all-dialects", "target.spirv"]
 
 # Apple AGX: USC instructions against Mesa's disassembler cases, structs against Mesa's agx_pack.
 [[test]]
