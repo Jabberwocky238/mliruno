@@ -1832,6 +1832,8 @@ pub struct Verifier<'x> {
     opaque: usize,
     /// The op of each value verified so far (`None`: a block's argument)
     producers: BTreeMap<ValueId, Option<&'x Operation<'x>>>,
+    /// The ops whose regions hold the op verified, the innermost last
+    parents: Vec<&'x Operation<'x>>,
 }
 
 impl<'x> Verifier<'x> {
@@ -1839,6 +1841,12 @@ impl<'x> Verifier<'x> {
     #[inline]
     pub(crate) fn ir(&self) -> Option<&'x Ir<'x>> {
         self.ir
+    }
+
+    /// The ops whose regions hold the op verified, the innermost last
+    #[inline]
+    pub(crate) fn parents(&self) -> &[&'x Operation<'x>] {
+        &self.parents
     }
 
     /// MLIR's `getDefiningOp` of a value verified before: `Some(None)` of a block's argument,
@@ -1850,7 +1858,7 @@ impl<'x> Verifier<'x> {
 
     #[inline]
     pub fn new(opt: &'x MlirOpt) -> Self {
-        Self { opt, ir: None, attr_aliases: Vec::new(), type_aliases: Vec::new(), loc_aliases: Vec::new(), scopes: alloc::vec![Vec::new()], floor: 0, forward: alloc::vec![Vec::new()], opaque: 0, producers: BTreeMap::new() }
+        Self { opt, ir: None, attr_aliases: Vec::new(), type_aliases: Vec::new(), loc_aliases: Vec::new(), scopes: alloc::vec![Vec::new()], floor: 0, forward: alloc::vec![Vec::new()], opaque: 0, producers: BTreeMap::new(), parents: Vec::new() }
     }
 
     #[inline]
@@ -2380,6 +2388,20 @@ impl<'x> Verify<'x> for Operation<'x> {
                 }
             }
         }
+        // ODS's `NSuccessors` / `AtLeastNSuccessors`, of an op of successors
+        if let Some(schema) = v.opt.template(&self.name).map(|t| (t.schema)()) {
+            let succ: Vec<&crate::op::Field> = schema.fields.iter().filter(|f| matches!(f.role, crate::op::Role::Successor)).collect();
+            let fixed = succ.iter().filter(|f| !f.variadic).count();
+            let (n, at_least) = (self.successors.len(), succ.iter().any(|f| f.variadic));
+            if !succ.is_empty() && (n < fixed || (!at_least && n != fixed)) {
+                let why = match (at_least, fixed) {
+                    (true, k) => format!("requires at least {k} successors but found {n}"),
+                    (false, 1) => format!("requires 1 successor but found {n}"),
+                    (false, k) => format!("requires {k} successors but found {n}"),
+                };
+                return Err(Invalid::DialectOp { op: self.name.to_string(), why });
+            }
+        }
         self.properties.verify(v)?;
         self.attributes.verify(v)?;
         self.ty.verify(v)?;
@@ -2416,7 +2438,10 @@ impl<'x> Verify<'x> for Operation<'x> {
                 return Err(Invalid::DialectOp { op: self.name.to_string(), why });
             }
         }
-        v.regions(self.regions.iter().copied(), isolated, false)?;
+        v.parents.push(self);
+        let walked = v.regions(self.regions.iter().copied(), isolated, false);
+        v.parents.pop();
+        walked?;
         let counts = self.results.len();
         let given: Vec<Cow<'x, Type<'x>>> = self.ty.results.iter().map(Cow::Borrowed).collect();
         let typed = counts == given.len();

@@ -478,6 +478,55 @@ impl Spirv {
                 return Err("operands must have the same number of elements".into());
             }
         }
+        Self::functions(v, op)
+    }
+
+    /// The function type of a `spirv.func`
+    fn function_type<'t>(f: &'t Operation<'_>) -> Option<&'t crate::FunctionType<'t>> {
+        match crate::op::prop(f, "function_type")? {
+            Attribute::Type(Type::Function(ft)) => Some(&**ft),
+            _ => None,
+        }
+    }
+
+    /// `spirv.func`'s `verifyBody`, and `spirv.Unreachable`'s entry-block check
+    fn functions(v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), String> {
+        match &*op.name {
+            "spirv.func" => {
+                let Some(ft) = Self::function_type(op) else { return Ok(()) };
+                if ft.results.len() > 1 {
+                    return Err("cannot have more than one result".into());
+                }
+                if let (Some(ir), Some(r)) = (v.ir(), op.regions.first())
+                    && let Some(b) = ir.blocks(*r).first()
+                    && ir.node(*b).args.len() != ft.inputs.len()
+                {
+                    return Err(alloc::format!("entry block must have {} arguments to match function signature", ft.inputs.len()));
+                }
+            }
+            "spirv.Return" | "spirv.ReturnValue" => {
+                let Some(ft) = v.parents().iter().rev().find(|p| p.name == "spirv.func").and_then(|f| Self::function_type(f)) else { return Ok(()) };
+                if op.name == "spirv.Return" {
+                    if !ft.results.is_empty() {
+                        return Err("cannot be used in functions returning value".into());
+                    }
+                } else if ft.results.len() != 1 {
+                    return Err(alloc::format!("returns 1 value but enclosing function requires {} results", ft.results.len()));
+                } else if let Some(t) = op.ty.inputs.first().filter(|_| op.ty.inputs.len() == op.operands.len())
+                    && *t != ft.results[0]
+                {
+                    return Err(alloc::format!(" return value's type ({t}) mismatch with function's result type ({})", ft.results[0]));
+                }
+            }
+            "spirv.Unreachable" => {
+                let (Some(ir), Some(p)) = (v.ir(), v.parents().last()) else { return Ok(()) };
+                let entry = p.regions.iter().filter_map(|r| ir.blocks(*r).first()).any(|b| ir.node(*b).ops.iter().any(|o| core::ptr::eq(o, op)));
+                if entry {
+                    return Err("cannot be used in reachable block".into());
+                }
+            }
+            _ => {}
+        }
         Ok(())
     }
 }
