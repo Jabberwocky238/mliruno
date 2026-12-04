@@ -430,7 +430,6 @@ impl<'a> crate::Print<'a> for CompositeInsertOp<'a> {
     }
 }
 
-#[cfg(any())] // phase 4 2c: gated
 impl<'a> Parse<'a> for CompositeInsertOp<'a> {
     fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let object = p.value()?;
@@ -448,7 +447,6 @@ impl<'a> Parse<'a> for CompositeInsertOp<'a> {
     }
 }
 
-#[cfg(any())] // phase 4 2c: gated
 impl<'a> crate::VerifyOp<'a> for CompositeInsertOp<'a> {
     fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
@@ -575,12 +573,3 @@ mod tests {
     }
 }
 
-// phase 4 2c: gated placeholder
-impl<'a> crate::Parse<'a> for CompositeInsertOp<'a> {
-    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
-        p.err("`CompositeInsertOp`: its custom form is not read yet (phase 4 2c)")
-    }
-}
-
-// phase 4 2c: gated placeholder
-impl<'a> crate::VerifyOp<'a> for CompositeInsertOp<'a> {}
