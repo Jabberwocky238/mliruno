@@ -72,7 +72,7 @@ pub use plugin::Plugin;
 pub use directives::{never_ahead, Directive};
 pub use parser::{Slots, View};
 
-pub use traits::{Effect, EffectKind, EffectOn, Effects, OpInfo, OpInfos, Trait};
+pub use traits::{Effect, EffectKind, EffectOn, Effects, OpInfo, OpInfos, OpRef, OpTraits, Trait, TraitSet, Traits};
 pub use values::*;
 pub use verifier::{ods, DialectRules, Invalid, Verifier, Verify};
 

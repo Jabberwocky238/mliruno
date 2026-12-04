@@ -327,6 +327,24 @@ pub struct OpSpec {
     pub format: &'static str,
     pub custom: bool,
     pub segments: Segments,
+    /// What `#[mlir::op(.., traits(..), effects(..))]` declares
+    pub traits: crate::Traits,
+}
+
+impl OpSpec {
+    /// The names of the op's inherent attributes: its property fields, and the sizes of its
+    /// variadic groups where it carries them
+    pub fn inherent(&self) -> impl Iterator<Item = &'static str> + '_ {
+        let props = self.fields.iter().filter(|f| matches!(f.role, Role::Prop { .. })).map(|f| f.name);
+        let segs = [(self.segments.operands, "operandSegmentSizes"), (self.segments.results, "resultSegmentSizes")].into_iter().filter(|(on, _)| *on).map(|(_, n)| n);
+        props.chain(segs)
+    }
+
+    /// Whether `name` is one of the op's inherent attributes
+    #[inline]
+    pub fn is_inherent(&self, name: &str) -> bool {
+        self.inherent().any(|n| n == name)
+    }
 }
 
 /// Which sizes of its variadic groups an op carries as properties: `operandSegmentSizes`
@@ -378,6 +396,9 @@ pub unsafe trait Op<'a>: Print + Send + Sync + 'a {
         Self: Sized;
 
     fn name(&self) -> &str;
+
+    /// What `#[mlir::op]` declares of the op's traits and effects ([`OpTraits::TRAITS`](crate::OpTraits))
+    fn traits(&self) -> crate::Traits;
 
     fn type_key(&self) -> TypeId;
 

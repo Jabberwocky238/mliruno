@@ -11,11 +11,185 @@ pub struct OpArgs {
     custom: bool,
     /// `segments = "operands" | "results" | "both" | "none"`: which `*SegmentSizes` the op carries
     segments: Option<LitStr>,
+    /// `traits(IsTerminator, SingleBlockImplicitTerminator = Yield, HasParent = [A, B])`
+    traits: Vec<TraitArg>,
+    /// `effects(read(operand = 0), alloc(result = 0, resource = "R"))`, `effects(custom)`;
+    /// `None`: not declared (unknown)
+    effects: Option<Effects>,
+}
+
+/// One trait of `traits(..)`: a name, and the parameter of one that takes one
+struct TraitArg {
+    name: Ident,
+    value: Option<TraitValue>,
+}
+
+enum TraitValue {
+    /// `= Op` (a path to an op struct)
+    Op(syn::Path),
+    /// `= [A, B]` (op structs) or `= [90, 100]` (numbers)
+    List(Vec<syn::Expr>),
+}
+
+enum Effects {
+    Custom,
+    Known(Vec<EffectArg>),
+}
+
+struct EffectArg {
+    kind: Ident,
+    on: Ts,
+    resource: String,
+}
+
+impl Parse for TraitArg {
+    fn parse(input: ParseStream) -> syn::Result<Self> {
+        let name: Ident = input.parse()?;
+        let value = if input.parse::<Option<Token![=]>>()?.is_some() {
+            if input.peek(syn::token::Bracket) {
+                let c;
+                syn::bracketed!(c in input);
+                Some(TraitValue::List(Punctuated::<syn::Expr, Token![,]>::parse_terminated(&c)?.into_iter().collect()))
+            } else {
+                Some(TraitValue::Op(input.parse()?))
+            }
+        } else {
+            None
+        };
+        Ok(Self { name, value })
+    }
+}
+
+impl Parse for EffectArg {
+    fn parse(input: ParseStream) -> syn::Result<Self> {
+        let kind: Ident = input.parse()?;
+        let c;
+        syn::parenthesized!(c in input);
+        let (mut on, mut resource) = (None, String::from("DefaultResource"));
+        while !c.is_empty() {
+            let key: Ident = c.parse()?;
+            match key.to_string().as_str() {
+                "op" => on = Some(quote!(::mlirformat::EffectOn::Op)),
+                "operand" | "result" => {
+                    c.parse::<Token![=]>()?;
+                    let n: syn::LitInt = c.parse()?;
+                    let n = n.base10_parse::<u32>()?;
+                    on = Some(if key == "operand" { quote!(::mlirformat::EffectOn::Operand(#n)) } else { quote!(::mlirformat::EffectOn::Result(#n)) });
+                }
+                "resource" => {
+                    c.parse::<Token![=]>()?;
+                    resource = c.parse::<LitStr>()?.value();
+                }
+                _ => return Err(Error::new(key.span(), "expected `op`, `operand = N`, `result = N` or `resource = \"..\"`")),
+            }
+            if c.parse::<Option<Token![,]>>()?.is_none() {
+                break;
+            }
+        }
+        let on = on.ok_or_else(|| Error::new(kind.span(), "an effect is on `op`, `operand = N` or `result = N`"))?;
+        Ok(Self { kind, on, resource })
+    }
+}
+
+/// `IsIsolatedFromAbove` → `is_isolated_from_above`: the field of `TraitSet`
+fn snake(name: &str) -> String {
+    let mut out = String::new();
+    let chars: Vec<char> = name.chars().collect();
+    for (i, c) in chars.iter().enumerate() {
+        if c.is_ascii_uppercase() {
+            let prev_lower = i > 0 && (chars[i - 1].is_ascii_lowercase() || chars[i - 1].is_ascii_digit());
+            let next_lower = chars.get(i + 1).is_some_and(|n| n.is_ascii_lowercase());
+            let prev_upper = i > 0 && chars[i - 1].is_ascii_uppercase();
+            if i > 0 && (prev_lower || (prev_upper && next_lower)) {
+                out.push('_');
+            }
+            out.push(c.to_ascii_lowercase());
+        } else {
+            out.push(*c);
+        }
+    }
+    out
+}
+
+impl OpArgs {
+    /// The `Traits` const of the op: `traits(..)` and `effects(..)` as written
+    fn traits_const(&self) -> syn::Result<Ts> {
+        let op_ref = |p: &syn::Path| quote!(<#p<'static> as ::mlirformat::Op<'static>>::spec as ::mlirformat::OpRef);
+        let op_list = |name: &Ident, v: &Option<TraitValue>| -> syn::Result<Vec<Ts>> {
+            match v {
+                Some(TraitValue::List(xs)) => xs
+                    .iter()
+                    .map(|x| match x {
+                        syn::Expr::Path(p) => Ok(op_ref(&p.path)),
+                        _ => Err(Error::new_spanned(x, "expected an op struct")),
+                    })
+                    .collect(),
+                Some(TraitValue::Op(p)) => Ok(vec![op_ref(p)]),
+                None => Err(Error::new(name.span(), format!("`{name}` takes `= [Op, ..]`"))),
+            }
+        };
+        let (mut flags, mut implicit, mut parents, mut ancestor, mut one_of, mut sm) = (Vec::new(), quote!(::core::option::Option::None), Vec::new(), quote!(::core::option::Option::None), Vec::new(), Vec::new());
+        for t in &self.traits {
+            let n = t.name.to_string();
+            match n.as_str() {
+                "SingleBlockImplicitTerminator" | "HasAncestor" => {
+                    let Some(TraitValue::Op(p)) = &t.value else { return Err(Error::new(t.name.span(), format!("`{n}` takes `= Op`"))) };
+                    let r = op_ref(p);
+                    let slot = if n == "HasAncestor" { &mut ancestor } else { &mut implicit };
+                    *slot = quote!(::core::option::Option::Some(#r));
+                }
+                "HasParent" => parents = op_list(&t.name, &t.value)?,
+                "AtMostOneChildOf" => one_of = op_list(&t.name, &t.value)?,
+                "NVVMRequiresSM" => {
+                    let Some(TraitValue::List(xs)) = &t.value else { return Err(Error::new(t.name.span(), "`NVVMRequiresSM` takes `= [N, ..]`")) };
+                    sm = xs.iter().map(|x| quote!(#x)).collect();
+                }
+                _ => {
+                    if t.value.is_some() {
+                        return Err(Error::new(t.name.span(), format!("`{n}` takes no parameter")));
+                    }
+                    flags.push(Ident::new(&snake(&n), t.name.span()));
+                }
+            }
+        }
+        let effects = match &self.effects {
+            None => quote!(::mlirformat::Effects::Unknown),
+            Some(Effects::Custom) => quote!(::mlirformat::Effects::Custom),
+            Some(Effects::Known(list)) => {
+                let items = list
+                    .iter()
+                    .map(|e| {
+                        let kind = match e.kind.to_string().as_str() {
+                            "read" => quote!(Read),
+                            "write" => quote!(Write),
+                            "alloc" => quote!(Allocate),
+                            "free" => quote!(Free),
+                            _ => return Err(Error::new(e.kind.span(), "an effect is `read`, `write`, `alloc` or `free`")),
+                        };
+                        let (on, resource) = (&e.on, &e.resource);
+                        Ok(quote!(::mlirformat::Effect { kind: ::mlirformat::EffectKind::#kind, on: #on, resource: #resource }))
+                    })
+                    .collect::<syn::Result<Vec<_>>>()?;
+                quote!(::mlirformat::Effects::Known(&[#(#items),*]))
+            }
+        };
+        Ok(quote! {
+            ::mlirformat::Traits {
+                set: ::mlirformat::TraitSet { #(#flags: true,)* ..::mlirformat::TraitSet::EMPTY },
+                implicit_terminator: #implicit,
+                parents: &[#(#parents),*],
+                ancestor: #ancestor,
+                at_most_one_child_of: &[#(#one_of),*],
+                requires_sm: &[#(#sm),*],
+                effects: #effects,
+            }
+        })
+    }
 }
 
 impl Parse for OpArgs {
     fn parse(input: ParseStream) -> syn::Result<Self> {
-        let mut a = Self { name: input.parse()?, format: None, results: Vec::new(), custom: false, segments: None };
+        let mut a = Self { name: input.parse()?, format: None, results: Vec::new(), custom: false, segments: None, traits: Vec::new(), effects: None };
         while input.parse::<Option<Token![,]>>()?.is_some() && !input.is_empty() {
             let key: Ident = input.parse()?;
             match key.to_string().as_str() {
@@ -29,11 +203,26 @@ impl Parse for OpArgs {
                     a.results = Punctuated::<Ident, Token![,]>::parse_terminated(&c)?.into_iter().collect();
                 }
                 "custom" => a.custom = true,
+                "traits" => {
+                    let c;
+                    syn::parenthesized!(c in input);
+                    a.traits = Punctuated::<TraitArg, Token![,]>::parse_terminated(&c)?.into_iter().collect();
+                }
+                "effects" => {
+                    let c;
+                    syn::parenthesized!(c in input);
+                    a.effects = Some(if c.peek(Ident) && c.fork().parse::<Ident>().is_ok_and(|i| i == "custom") {
+                        c.parse::<Ident>()?;
+                        Effects::Custom
+                    } else {
+                        Effects::Known(Punctuated::<EffectArg, Token![,]>::parse_terminated(&c)?.into_iter().collect())
+                    });
+                }
                 "segments" => {
                     input.parse::<Token![=]>()?;
                     a.segments = Some(input.parse()?);
                 }
-                _ => return Err(Error::new(key.span(), "expected `format = \"...\"`, `results(...)`, `segments = \"...\"` or `custom`")),
+                _ => return Err(Error::new(key.span(), "expected `format = \"...\"`, `results(...)`, `segments = \"...\"`, `traits(..)`, `effects(..)` or `custom`")),
             }
         }
         Ok(a)
@@ -381,12 +570,13 @@ impl OpArgs {
             Some(_) => return Err(Error::new(self.segments.as_ref().map_or(name.span(), LitStr::span), "`segments` is \"operands\", \"results\", \"both\" or \"none\"")),
         };
         let static_ty = quote!(#ty<'static>);
+        let traits = self.traits_const()?;
         let op_impl = quote! {
             // SAFETY: `type_key` is the struct's of `'static`; the struct is `Op` of its own lifetime alone
             unsafe impl #ig ::mlirformat::Op<#lt> for #ty #tg #wc {
                 #[inline]
                 fn spec() -> &'static ::mlirformat::OpSpec {
-                    const { &::mlirformat::OpSpec { name: #name, keys: &[#(#keys),*], fields: &[#(#fields),*], format: #format, custom: #custom, segments: ::mlirformat::Segments { operands: #seg_operands, results: #seg_results } } }
+                    const { &::mlirformat::OpSpec { name: #name, keys: &[#(#keys),*], fields: &[#(#fields),*], format: #format, custom: #custom, segments: ::mlirformat::Segments { operands: #seg_operands, results: #seg_results }, traits: <#static_ty as ::mlirformat::OpTraits>::TRAITS } }
                 }
 
                 #[inline]
@@ -407,6 +597,11 @@ impl OpArgs {
                 #[inline]
                 fn name(&self) -> &str {
                     #name
+                }
+
+                #[inline]
+                fn traits(&self) -> ::mlirformat::Traits {
+                    <Self as ::mlirformat::OpTraits>::TRAITS
                 }
 
                 #[inline]
@@ -478,6 +673,10 @@ impl OpArgs {
             #item
 
             #op_impl
+
+            impl #ig ::mlirformat::OpTraits for #ty #tg #wc {
+                const TRAITS: ::mlirformat::Traits = #traits;
+            }
 
             impl #ig ::mlirformat::__serde::Serialize for #ty #tg #wc {
                 #[inline]
