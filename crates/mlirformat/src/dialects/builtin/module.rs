@@ -51,8 +51,8 @@ impl<'a> crate::Print<'a> for ModuleOp<'a> {
     }
 }
 
-impl Parse for ModuleOp<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for ModuleOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, mlircontext::OperationState<'a>)> {
         let sym_name = if p.at(b'@') { Some(p.sym_name()?) } else { None };
         let mut attrs: Vec<NamedAttr<'_>> = if p.eat_kw("attributes") { p.dict()? } else { Vec::new() };
         let sym_visibility = attrs.iter().position(|a| a.name == "sym_visibility").and_then(|i| match attrs.remove(i).value {
@@ -60,9 +60,11 @@ impl Parse for ModuleOp<'_> {
             _ => None,
         });
         let body = p.region_in(Some("builtin"))?;
-        p.ensure_block(body, "bb0");
+        p.ensure_block(body);
         let loc = p.opt_loc()?;
-        Self::owned(ModuleOp { sym_name, sym_visibility, body, attrs, loc }, p)
+        let op = ModuleOp { sym_name, sym_visibility, ..Default::default() };
+        let state = ModuleOp::state(p, ModuleOpParts { body, __lifetime: core::marker::PhantomData }, attrs, loc);
+        Ok((op, state))
     }
 }
 

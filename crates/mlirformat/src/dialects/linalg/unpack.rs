@@ -63,7 +63,7 @@ use super::*;
 #[mlir::op(
     "linalg.unpack",
     asm_name = "unpack",
-    custom,
+    format = "$source (`outer_dims_perm` `=` $outer_dims_perm^)? `inner_dims_pos` `=` $inner_dims_pos `inner_tiles` `=` custom<DynamicIndexList>($inner_tiles, $static_inner_tiles) `into` $dest attr-dict `:` type($source) `->` type($dest)",
     results(result),
     traits(ConditionallySpeculatable),
     effects(custom),
@@ -133,11 +133,13 @@ pub struct UnPackOp<'a> {
 }
 
 /// The syntax of `linalg.unpack` (ODS `assemblyFormat` of its `Linalg_RelayoutOp`)
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 const FORMAT: &str = "$source (`outer_dims_perm` `=` $outer_dims_perm^)? `inner_dims_pos` `=` $inner_dims_pos `inner_tiles` `=` custom<DynamicIndexList>($inner_tiles, $static_inner_tiles) `into` $dest attr-dict `:` type($source) `->` type($dest)";
 
 /// MLIR reads `linalg.pack` and `linalg.unpack` with one parser, which sets `operandSegmentSizes`
 /// (`1, 1, <padding>, <tiles>`): `linalg.unpack` has no such property, so it stays a discardable
 /// attribute the generic form shows
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl crate::op::Parse for UnPackOp<'_> {
     fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
         let format = crate::Format::new(FORMAT, crate::Schema::of::<UnPackOp<'static>>()).or_else(|e| p.err(e.0))?;

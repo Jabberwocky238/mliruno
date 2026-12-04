@@ -74,17 +74,19 @@ impl<'a> crate::Print<'a> for FunctionLibraryOp<'a> {
     }
 }
 
-impl Parse for FunctionLibraryOp<'_> {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+impl<'a> Parse<'a> for FunctionLibraryOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, mlircontext::OperationState<'a>)> {
         let sym_name = Attribute::str(&p.sym_name()?);
         let mut attrs: Vec<NamedAttr<'_>> = if p.eat_kw("attributes") { p.dict()? } else { Vec::new() };
         let sym_visibility = attrs.iter().position(|a| a.name == "sym_visibility").and_then(|i| attrs.remove(i).value);
         let body = p.region()?;
-        p.ensure_block(body, "bb0");
+        p.ensure_block(body);
         p.expect_lit("mapping")?;
         let mapping = p.attr()?;
         let loc = p.opt_loc()?;
-        Self::owned(FunctionLibraryOp { sym_name, sym_visibility, mapping, body, attrs, loc }, p)
+        let op = FunctionLibraryOp { sym_name, sym_visibility, mapping, ..Default::default() };
+        let state = FunctionLibraryOp::state(p, FunctionLibraryOpParts { body, __lifetime: core::marker::PhantomData }, attrs, loc);
+        Ok((op, state))
     }
 }
 
