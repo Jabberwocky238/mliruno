@@ -1273,8 +1273,10 @@ GLSL 输出改为 `src/targets/glsl/`：spirv 方言 → GLSL 源码。
   `--load-pass-plugin` / `--load-dialect-plugin`；运行时加载插件（`plugin::load`、`plugin!`、`HostAlloc`、`PLUGIN_ABI`）。
 - 未完成（不在本次范围）：mlirtarget 的 `src/dialects/`（agx、apple9、rdna2、image、isa 仍是 `#[mlir::op]` 方言）改为 target；
   导出入口改为读 `SSA`（mlirtarget 仍写在 mlirformat 0.13.1 的 `Ir` / `Operation` 上）；根 `opt` 等 mlirpass 的 pass 运行入口
-  （`Invocation`）移植好后才能构建；`scripts/accept/m2.sh` 的 `.ll` 路径改用 mlirllvm 的二进制（3A）；mlirpass `legacy/` 中
+  （`Invocation`）移植好后才能构建；mlirpass `legacy/` 中
   SPIR-V pass 用到的 `EnumSpec` / `OpSpec` 与 `SpirvBinary`（第二、四阶段移植时处理）。
+- `scripts/accept/m2.sh` 的 `.ll` 路径改用 mlirllvm 的二进制（`-S`，LLVM 23 的 `opt` 校验）、去掉 bitcode，mlirbytecode 的 llvmir
+  测试换成 mlirllvm 的 `ll_corpus`（jw238-59，`0e7fe3a5`）。
 
 ---
 
