@@ -1755,7 +1755,7 @@ mod tests {
 
     use crate::codegen::Legal;
     use crate::intrinsics::Intrinsics;
-    use crate::intrinsics::testing::{arm64, expect, riscv32, x86_64};
+    use crate::intrinsics::{arm64, expect, riscv32, x86_64};
     use crate::ir;
 
     /// `src`'s functions read, their intrinsics lowered and legalized for `legal`: written.
@@ -1827,6 +1827,6 @@ mod tests {
     #[test]
     fn a_kept_intrinsic_works_on_each_piece() {
         let src = "declare <4 x double> @llvm.sqrt.v4f64(<4 x double>)\ndefine void @t(ptr %p) {\n  %1 = load <4 x double>, ptr %p, align 8\n  %2 = call <4 x double> @llvm.sqrt.v4f64(<4 x double> %1)\n  store <4 x double> %2, ptr %p\n  ret void\n}\n";
-        expect("legal::a_kept_intrinsic_works_on_each_piece", &legalized(src, &crate::intrinsics::testing::arm64_neon()), "func t() {\nbb0(%0: ptr):\n  %1: <2 x double> = load align 8 %0\n  %2: ptr = gep +16 %0\n  %3: <2 x double> = load align 8 %2\n  %4: <2 x double> = sqrt %1\n  %5: <2 x double> = sqrt %3\n  store align 16 %4, %0\n  %6: ptr = gep +16 %0\n  store align 16 %5, %6\n  ret\n}\n");
+        expect("legal::a_kept_intrinsic_works_on_each_piece", &legalized(src, &crate::intrinsics::arm64_neon()), "func t() {\nbb0(%0: ptr):\n  %1: <2 x double> = load align 8 %0\n  %2: ptr = gep +16 %0\n  %3: <2 x double> = load align 8 %2\n  %4: <2 x double> = sqrt %1\n  %5: <2 x double> = sqrt %3\n  store align 16 %4, %0\n  %6: ptr = gep +16 %0\n  store align 16 %5, %6\n  ret\n}\n");
     }
 }

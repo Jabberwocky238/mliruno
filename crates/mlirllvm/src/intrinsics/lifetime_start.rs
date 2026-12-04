@@ -39,7 +39,7 @@ impl Intrinsic for LifetimeStart {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::intrinsics::testing::{check_err, checked, expect, lower, matches_reference, x86_64};
+    use crate::intrinsics::{check_err, checked, expect, lower, matches_reference, x86_64};
 
     #[test]
     fn reference() {

@@ -36,7 +36,7 @@ impl Intrinsic for Umin {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::intrinsics::testing::{expect, lower, matches_reference, x86_64};
+    use crate::intrinsics::{expect, lower, matches_reference, x86_64};
 
     #[test]
     fn reference() {

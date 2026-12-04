@@ -34,7 +34,7 @@ impl Intrinsic for VaEnd {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::intrinsics::testing::{checked, expect, lower, matches_reference, x86_64};
+    use crate::intrinsics::{checked, expect, lower, matches_reference, x86_64};
 
     #[test]
     fn reference() {

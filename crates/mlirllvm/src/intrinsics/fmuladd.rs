@@ -49,7 +49,7 @@ impl Intrinsic for Fmuladd {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::intrinsics::testing::{arm64_neon, arm64, expect, lower, matches_reference, x86_64};
+    use crate::intrinsics::{arm64_neon, arm64, expect, lower, matches_reference, x86_64};
 
     #[test]
     fn reference() {

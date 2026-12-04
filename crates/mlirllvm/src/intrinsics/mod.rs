@@ -770,7 +770,10 @@ fn builtin<'i>() -> Vec<Box<dyn Intrinsic + 'i>> {
 }
 
 #[cfg(test)]
-pub(crate) mod testing;
+mod testing;
+
+#[cfg(test)]
+pub(crate) use testing::{arm64, arm64_neon, check_err, checked, expect, lower, lower_err, matches_reference, riscv32, x86_64};
 
 #[cfg(test)]
 mod tests {
@@ -780,7 +783,7 @@ mod tests {
     use alloc::vec::Vec;
 
     use super::{Expand, Intrinsic, Intrinsics, Lowering, Prop, Sig};
-    use crate::intrinsics::testing::{check_err, expect, matches_reference, x86_64};
+    use crate::intrinsics::{check_err, expect, matches_reference, x86_64};
     use crate::ir::{self, BinOp, Error};
 
     /// Every intrinsic `src/codegen/legal/lower.rs` handled is registered (`scripts/intrinsics.list`).

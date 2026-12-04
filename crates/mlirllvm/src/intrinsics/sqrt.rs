@@ -44,7 +44,7 @@ impl Intrinsic for Sqrt {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::intrinsics::testing::{arm64_neon, arm64, expect, lower, lower_err, matches_reference, riscv32, x86_64};
+    use crate::intrinsics::{arm64_neon, arm64, expect, lower, lower_err, matches_reference, riscv32, x86_64};
 
     #[test]
     fn reference() {

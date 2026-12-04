@@ -34,7 +34,7 @@ impl Intrinsic for Exp10 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::intrinsics::testing::{expect, lower, lower_err, matches_reference, x86_64};
+    use crate::intrinsics::{expect, lower, lower_err, matches_reference, x86_64};
 
     #[test]
     fn reference() {

@@ -43,7 +43,7 @@ impl Intrinsic for NeonSaddv {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::intrinsics::testing::{arm64, expect, lower, matches_reference};
+    use crate::intrinsics::{arm64, expect, lower, matches_reference};
 
     #[test]
     fn reference() {

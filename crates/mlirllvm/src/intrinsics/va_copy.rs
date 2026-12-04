@@ -46,7 +46,7 @@ impl Intrinsic for VaCopy {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::intrinsics::testing::{arm64, expect, lower, matches_reference, x86_64};
+    use crate::intrinsics::{arm64, expect, lower, matches_reference, x86_64};
 
     #[test]
     fn reference() {

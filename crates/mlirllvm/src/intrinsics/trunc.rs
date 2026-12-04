@@ -40,7 +40,7 @@ impl Intrinsic for Trunc {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::intrinsics::testing::{arm64, expect, lower, lower_err, matches_reference, riscv32, x86_64};
+    use crate::intrinsics::{arm64, expect, lower, lower_err, matches_reference, riscv32, x86_64};
 
     #[test]
     fn reference() {
