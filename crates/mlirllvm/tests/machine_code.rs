@@ -42,13 +42,13 @@ fn check(triple: &str, codes: Vec<(String, Vec<u8>)>, same: &[(&str, &str)]) {
 #[test]
 #[cfg(feature = "target.x86_64")]
 fn x86_64() {
-    check("x86_64", mlirllvm::codegen::X86_64Emit::encodings(), &[]);
+    check("x86_64", mlirllvm::X86_64Emit::encodings(), &[]);
 }
 
 #[test]
 #[cfg(feature = "target.x86")]
 fn x86() {
-    check("i686", mlirllvm::codegen::X86Emit::encodings(), &[]);
+    check("i686", mlirllvm::X86Emit::encodings(), &[]);
 }
 
 /// The codegen-only MIPS instructions and the one each is encoded as: a 64-bit register twin
@@ -68,7 +68,7 @@ fn mips_twins(codes: &[(String, Vec<u8>)]) -> Vec<(String, String)> {
 #[test]
 #[cfg(feature = "target.mips32")]
 fn mips32() {
-    let codes = mlirllvm::codegen::Mips32Emit::encodings();
+    let codes = mlirllvm::Mips32Emit::encodings();
     let same = mips_twins(&codes);
     check("mipsel -mcpu=mips32r2", codes, &same.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect::<Vec<_>>());
 }
@@ -76,7 +76,7 @@ fn mips32() {
 #[test]
 #[cfg(feature = "target.mips64")]
 fn mips64() {
-    let codes = mlirllvm::codegen::Mips64Emit::encodings();
+    let codes = mlirllvm::Mips64Emit::encodings();
     let same = mips_twins(&codes);
     check("mips64el -mcpu=mips64r2", codes, &same.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect::<Vec<_>>());
 }
@@ -84,7 +84,7 @@ fn mips64() {
 #[test]
 #[cfg(feature = "target.riscv32")]
 fn riscv32() {
-    check("riscv32", mlirllvm::codegen::Riscv32Emit::encodings(), &[]);
+    check("riscv32", mlirllvm::Riscv32Emit::encodings(), &[]);
 }
 
 /// Machine code in executable memory, with its calls resolved.
@@ -94,11 +94,11 @@ struct Mapped {
 }
 
 impl Mapped {
-    fn new(bytes: &[u8], relocs: &[mlirllvm::codegen::MachineReloc], symbols: &[(&str, usize)]) -> Mapped {
+    fn new(bytes: &[u8], relocs: &[mlirllvm::MachineReloc], symbols: &[(&str, usize)]) -> Mapped {
         let mut bytes = bytes.to_vec();
         for r in relocs {
             // A JIT's code (`CodeModel::Large`): absolute addresses, wherever the code is.
-            assert_eq!(r.kind, mlirllvm::codegen::RelocKind::Abs64, "{r:?}");
+            assert_eq!(r.kind, mlirllvm::RelocKind::Abs64, "{r:?}");
             let (_, addr) = symbols.iter().find(|(n, _)| *n == r.symbol).unwrap_or_else(|| panic!("no symbol {}", r.symbol));
             r.apply(&mut bytes, 0, *addr as u64, false);
         }
@@ -129,8 +129,8 @@ extern "C" fn hypot(x: f64, y: f64) -> f64 {
 }
 
 /// What the legalizer is given for this machine (the object writer's targets').
-fn host_legal() -> mlirllvm::codegen::Legal {
-    use mlirllvm::codegen::{Legal, Pairs, VaList};
+fn host_legal() -> mlirllvm::Legal {
+    use mlirllvm::{Legal, Pairs, VaList};
     let aarch64 = cfg!(target_arch = "aarch64");
     let apple = cfg!(target_vendor = "apple");
     let va_list = match (aarch64, apple) {
@@ -142,24 +142,24 @@ fn host_legal() -> mlirllvm::codegen::Legal {
 }
 
 /// The legalized functions of the LLVM IR `src` for this machine.
-fn legalized(src: &str) -> Vec<mlirllvm::codegen::lir::Function> {
-    let intrinsics = mlirllvm::intrinsics::Intrinsics::builtin();
+fn legalized(src: &str) -> Vec<mlirllvm::LegalFunction> {
+    let intrinsics = mlirllvm::Intrinsics::builtin();
     let legal = host_legal();
-    let mut m = mlirllvm::ir::parse(src).unwrap_or_else(|e| panic!("{e}"));
+    let mut m = mlirllvm::parse(src).unwrap_or_else(|e| panic!("{e}"));
     intrinsics.check(&mut m).unwrap();
     intrinsics.lower(&mut m, &legal).unwrap();
-    mlirllvm::codegen::legalize(&m, &legal, &intrinsics).unwrap_or_else(|e| panic!("{e}"))
+    mlirllvm::legalize(&m, &legal, &intrinsics).unwrap_or_else(|e| panic!("{e}"))
 }
 
 /// Every function of `run.ll`, compiled at `level` for this machine and mapped.
-fn compiled(level: mlirllvm::codegen::OptLevel) -> Vec<(String, Mapped)> {
-    use mlirllvm::codegen::Emit;
+fn compiled(level: mlirllvm::OptLevel) -> Vec<(String, Mapped)> {
+    use mlirllvm::Emit;
     let fs = legalized(include_str!("machine_code/run.ll"));
     let symbols = [("twice", twice as *const () as usize), ("hypot", hypot as *const () as usize)];
     #[cfg(target_arch = "x86_64")]
-    let codes = mlirllvm::codegen::X86_64Emit { level, code_model: mlirllvm::codegen::CodeModel::Large, darwin: cfg!(target_vendor = "apple") }.emit(&fs, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{level:?}: {}", e.0));
+    let codes = mlirllvm::X86_64Emit { level, code_model: mlirllvm::CodeModel::Large, darwin: cfg!(target_vendor = "apple") }.emit(&fs, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{level:?}: {}", e.0));
     #[cfg(all(target_arch = "aarch64", feature = "target.aarch64"))]
-    let codes = mlirllvm::codegen::AArch64Emit { level, code_model: mlirllvm::codegen::CodeModel::Large, apple: cfg!(target_vendor = "apple") }.emit(&fs, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{level:?}: {}", e.0));
+    let codes = mlirllvm::AArch64Emit { level, code_model: mlirllvm::CodeModel::Large, apple: cfg!(target_vendor = "apple") }.emit(&fs, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{level:?}: {}", e.0));
     codes
         .into_iter()
         .map(|c| (c.name.clone(), Mapped::new(&c.bytes, &c.relocs, &symbols)))
@@ -169,13 +169,13 @@ fn compiled(level: mlirllvm::codegen::OptLevel) -> Vec<(String, Mapped)> {
 #[test]
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 fn runs() {
-    use mlirllvm::codegen::OptLevel;
+    use mlirllvm::OptLevel;
     for level in [OptLevel::O0, OptLevel::O1, OptLevel::O2, OptLevel::O3] {
         run_all(level);
     }
 }
 
-fn run_all(level: mlirllvm::codegen::OptLevel) {
+fn run_all(level: mlirllvm::OptLevel) {
     let map = compiled(level);
     let f = |name: &str| map.iter().find(|(n, _)| n == name).unwrap_or_else(|| panic!("{level:?}: no function {name}")).1.at;
     unsafe {
@@ -247,7 +247,7 @@ fn run_all(level: mlirllvm::codegen::OptLevel) {
 #[test]
 #[cfg(feature = "target.aarch64")]
 fn aarch64() {
-    check("aarch64", mlirllvm::codegen::AArch64Emit::encodings(), &[]);
+    check("aarch64", mlirllvm::AArch64Emit::encodings(), &[]);
 }
 
 /// Assembles `asm` with llvm-mc (`--show-encoding`).
@@ -302,11 +302,11 @@ const SLOT_B: i32 = -208;
 
 /// `harness(ctx, x) = 2 * b + (jumped)` around the stencil with hole 0 = `k`.
 fn stitched(k: i64) -> Option<Mapped> {
-    use mlirllvm::codegen::{HoleKind, Stencil, Stencils};
+    use mlirllvm::{HoleKind, Stencil, Stencils};
     #[cfg(target_arch = "x86_64")]
     let (triple, emit, pre, small, post) = (
         "x86_64",
-        mlirllvm::codegen::X86_64Emit { level: mlirllvm::codegen::OptLevel::O2, code_model: mlirllvm::codegen::CodeModel::Large, darwin: cfg!(target_vendor = "apple") },
+        mlirllvm::X86_64Emit { level: mlirllvm::OptLevel::O2, code_model: mlirllvm::CodeModel::Large, darwin: cfg!(target_vendor = "apple") },
         "push rbp\nmov rbp, rsp\npush rbx\npush r12\npush r13\npush r14\npush r15\nsub rsp, 256\nmov r15, rdi\nmov qword ptr [rbp - 200], rsi\nmov qword ptr [rbp - 216], 1\n",
         "mov qword ptr [rbp - 216], 0\n",
         "mov rax, qword ptr [rbp - 208]\nadd rax, rax\nadd rax, qword ptr [rbp - 216]\nlea rsp, [rbp - 40]\npop r15\npop r14\npop r13\npop r12\npop rbx\npop rbp\nret\n",
@@ -314,12 +314,12 @@ fn stitched(k: i64) -> Option<Mapped> {
     #[cfg(target_arch = "aarch64")]
     let (triple, emit, pre, small, post) = (
         "aarch64",
-        mlirllvm::codegen::AArch64Emit { level: mlirllvm::codegen::OptLevel::O2, code_model: mlirllvm::codegen::CodeModel::Large, apple: cfg!(target_vendor = "apple") },
+        mlirllvm::AArch64Emit { level: mlirllvm::OptLevel::O2, code_model: mlirllvm::CodeModel::Large, apple: cfg!(target_vendor = "apple") },
         "stp x29, x30, [sp, #-16]!\nmov x29, sp\nsub sp, sp, #256\nstp x19, x20, [sp]\nstp x21, x22, [sp, #16]\nstr x23, [sp, #32]\nmov x23, x0\nstur x1, [x29, #-200]\nmov x9, #1\nstur x9, [x29, #-216]\n",
         "stur xzr, [x29, #-216]\n",
         "ldur x0, [x29, #-208]\nldur x9, [x29, #-216]\nadd x0, x9, x0, lsl #1\nldp x19, x20, [sp]\nldp x21, x22, [sp, #16]\nldr x23, [sp, #32]\nmov sp, x29\nldp x29, x30, [sp], #16\nret\n",
     );
-    let stencils = Stencils::compile(STENCIL, &host_legal(), &mlirllvm::intrinsics::Intrinsics::builtin(), &emit).unwrap();
+    let stencils = Stencils::compile(STENCIL, &host_legal(), &mlirllvm::Intrinsics::builtin(), &emit).unwrap();
     let s: &Stencil = stencils.get("scale").unwrap();
     let mut code = assemble(triple, pre)?;
     let start = s.stamp(&mut code);
@@ -360,31 +360,31 @@ fn stencils() {
 #[test]
 #[cfg(any(feature = "target.x86", feature = "target.mips32", feature = "target.mips64", feature = "target.riscv32"))]
 fn cross() {
-    use mlirllvm::codegen::{Emit, Optimism};
-    type Compile = fn(&[mlirllvm::codegen::lir::Function], Optimism) -> Result<Vec<mlirllvm::codegen::MachineCode>, mlirllvm::ir::Error>;
-    use mlirllvm::codegen::{Legal, Pairs, VaList};
+    use mlirllvm::{Emit, Optimism};
+    type Compile = fn(&[mlirllvm::LegalFunction], Optimism) -> Result<Vec<mlirllvm::MachineCode>, mlirllvm::Error>;
+    use mlirllvm::{Legal, Pairs, VaList};
     let i686 = Legal { ptr_bits: 32, reg_bits: 32, soft_float: false, va_list: VaList::Pointer { slot: 4, max_align: 4 }, pairs: Pairs::None, promote: true, pack_v2f32: false, fma: false, hw_math: false, vectors: false };
     let mipsel = Legal { va_list: VaList::Pointer { slot: 4, max_align: 8 }, pairs: Pairs::All, ..i686 };
     let mips64el = Legal { ptr_bits: 64, reg_bits: 64, va_list: VaList::Pointer { slot: 8, max_align: 16 }, ..mipsel };
     let riscv32 = Legal { soft_float: true, pairs: Pairs::Variadic, ..mipsel };
     let targets: &[(&str, &str, &Legal, Compile)] = &[
         #[cfg(feature = "target.x86")]
-        ("x86", "i686", &i686, |fs, optimism| mlirllvm::codegen::X86Emit { optimism }.emit(fs, &moremath::ThreadSingle)),
+        ("x86", "i686", &i686, |fs, optimism| mlirllvm::X86Emit { optimism }.emit(fs, &moremath::ThreadSingle)),
         #[cfg(feature = "target.mips32")]
-        ("mips32", "mipsel -mcpu=mips32r2", &mipsel, |fs, optimism| mlirllvm::codegen::Mips32Emit { optimism }.emit(fs, &moremath::ThreadSingle)),
+        ("mips32", "mipsel -mcpu=mips32r2", &mipsel, |fs, optimism| mlirllvm::Mips32Emit { optimism }.emit(fs, &moremath::ThreadSingle)),
         #[cfg(feature = "target.mips64")]
-        ("mips64", "mips64el -mcpu=mips64r2", &mips64el, |fs, optimism| mlirllvm::codegen::Mips64Emit { optimism }.emit(fs, &moremath::ThreadSingle)),
+        ("mips64", "mips64el -mcpu=mips64r2", &mips64el, |fs, optimism| mlirllvm::Mips64Emit { optimism }.emit(fs, &moremath::ThreadSingle)),
         #[cfg(feature = "target.riscv32")]
-        ("riscv32", "riscv32", &riscv32, |fs, optimism| mlirllvm::codegen::Riscv32Emit { optimism }.emit(fs, &moremath::ThreadSingle)),
+        ("riscv32", "riscv32", &riscv32, |fs, optimism| mlirllvm::Riscv32Emit { optimism }.emit(fs, &moremath::ThreadSingle)),
     ];
     let modules = [("run", include_str!("machine_code/run.ll")), ("run32", include_str!("machine_code/run32.ll")), ("run32f", include_str!("machine_code/run32f.ll"))];
-    let intrinsics = mlirllvm::intrinsics::Intrinsics::builtin();
+    let intrinsics = mlirllvm::Intrinsics::builtin();
     for (module, src) in modules {
         for (&(name, triple, legal, compile), optimism) in targets.iter().flat_map(|t| [(t, Optimism::O0), (t, Optimism::O1), (t, Optimism::O2), (t, Optimism::O3)]) {
-            let fs = mlirllvm::ir::parse(src).and_then(|mut m| {
+            let fs = mlirllvm::parse(src).and_then(|mut m| {
                 intrinsics.check(&mut m)?;
                 intrinsics.lower(&mut m, legal)?;
-                mlirllvm::codegen::legalize(&m, legal, &intrinsics)
+                mlirllvm::legalize(&m, legal, &intrinsics)
             });
             let got = fs.and_then(|fs| compile(&fs, optimism));
             let codes = got.unwrap_or_else(|e| panic!("{name} {optimism:?}: {module}: {}", e.0));

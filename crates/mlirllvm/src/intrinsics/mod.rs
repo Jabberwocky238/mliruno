@@ -338,7 +338,7 @@ pub trait Intrinsic: Send + Sync {
 
     /// What a call of it kept for the target ([`Lowering::Keep`]) is in the legalized function:
     /// the instruction the backends select; `None` when it is never kept.
-    fn machine(&self) -> Option<crate::codegen::lir::Op> {
+    fn machine(&self) -> Option<crate::codegen::LegalOp> {
         None
     }
 

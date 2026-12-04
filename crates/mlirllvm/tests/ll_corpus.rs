@@ -26,9 +26,9 @@ fn every_file_reads_and_writes_back() {
     let mut bad = Vec::new();
     for p in &all {
         let src = std::fs::read_to_string(p).unwrap();
-        let r = mlirllvm::ir::parse(&src).map_err(|e| format!("read: {e}")).and_then(|m| {
+        let r = mlirllvm::parse(&src).map_err(|e| format!("read: {e}")).and_then(|m| {
             let text = m.to_string();
-            let again = mlirllvm::ir::parse(&text).map_err(|e| format!("read back: {e}"))?;
+            let again = mlirllvm::parse(&text).map_err(|e| format!("read back: {e}"))?;
             if again.to_string() != text {
                 return Err(String::from("written again differently"));
             }
@@ -47,8 +47,8 @@ fn every_file_reads_and_writes_back() {
 
 /// What `object`'s targets give the legalizer, by the corpus's directory names (`<format>-<arch>`);
 /// AArch64 with its NEON vectors kept (what `-O1` and up select).
-fn legal(dir: &str) -> Option<mlirllvm::codegen::Legal> {
-    use mlirllvm::codegen::{Legal, Pairs, VaList};
+fn legal(dir: &str) -> Option<mlirllvm::Legal> {
+    use mlirllvm::{Legal, Pairs, VaList};
     let (format, arch) = dir.split_once('-')?;
     let (bits, va_list, pairs) = match (format, arch) {
         ("elf" | "macho", "x86_64") => (64, VaList::Struct { size: 24 }, Pairs::None),
@@ -71,17 +71,17 @@ fn every_file_legalizes_for_its_target() {
     let mut all = Vec::new();
     files(Path::new(&dir), &mut all);
     all.sort();
-    let intrinsics = mlirllvm::intrinsics::Intrinsics::builtin();
+    let intrinsics = mlirllvm::Intrinsics::builtin();
     let mut bad = Vec::new();
     let mut functions = 0;
     for p in &all {
         let target = p.parent().and_then(|d| d.file_name()).and_then(|d| d.to_str()).unwrap_or("");
         let Some(legal) = legal(target) else { continue };
         let src = std::fs::read_to_string(p).unwrap();
-        let r = mlirllvm::ir::parse(&src).map_err(|e| format!("read: {e}")).and_then(|mut m| {
+        let r = mlirllvm::parse(&src).map_err(|e| format!("read: {e}")).and_then(|mut m| {
             intrinsics.check(&mut m).map_err(|e| format!("check: {e}"))?;
             intrinsics.lower(&mut m, &legal).map_err(|e| format!("intrinsics: {e}"))?;
-            let fs = mlirllvm::codegen::legalize(&m, &legal, &intrinsics).map_err(|e| format!("legalize: {e}"))?;
+            let fs = mlirllvm::legalize(&m, &legal, &intrinsics).map_err(|e| format!("legalize: {e}"))?;
             functions += fs.len();
             Ok(())
         });

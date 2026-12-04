@@ -12,9 +12,7 @@ use std::io::{Read, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
-use mlirllvm::codegen::OptLevel;
-use mlirllvm::intrinsics::Intrinsics;
-use mlirllvm::{Target, compile, write};
+use mlirllvm::{Intrinsics, OptLevel, Target, compile, write};
 
 /// What the command line asks for.
 struct Args {
@@ -88,7 +86,7 @@ fn run(args: Args) -> Result<(), String> {
         Some(path) => std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?,
     };
     let name = args.input.as_deref().unwrap_or("<stdin>");
-    let m = mlirllvm::ir::parse(&src).map_err(|e| format!("{name}: {e}"))?;
+    let m = mlirllvm::parse(&src).map_err(|e| format!("{name}: {e}"))?;
     let triple = args.triple.as_deref().or(m.triple.as_deref()).ok_or("no -mtriple and no target triple in the module")?;
     let target = Target::parse(triple).map_err(|e| e.0)?;
     let intrinsics = Intrinsics::builtin();
@@ -96,7 +94,7 @@ fn run(args: Args) -> Result<(), String> {
         let mut m = m.clone();
         let legal = target.legal();
         intrinsics.check(&mut m).and_then(|()| intrinsics.lower(&mut m, &legal)).map_err(|e| format!("{name}: {e}"))?;
-        for f in mlirllvm::codegen::legalize(&m, &legal, &intrinsics).map_err(|e| format!("{name}: {e}"))? {
+        for f in mlirllvm::legalize(&m, &legal, &intrinsics).map_err(|e| format!("{name}: {e}"))? {
             eprintln!("{f}");
         }
     }

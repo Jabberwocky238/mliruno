@@ -5,7 +5,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::codegen::lir::{Math, Op};
+use crate::codegen::{LegalOp as Op, Math};
 use super::{Expand, Intrinsic, Lowering, Prop, Sig};
 use crate::ir::Error;
 

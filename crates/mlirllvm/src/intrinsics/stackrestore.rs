@@ -3,7 +3,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::codegen::lir::{Op};
+use crate::codegen::LegalOp as Op;
 use super::{Expand, Intrinsic, Lowering, Prop, Sig};
 use crate::ir::Error;
 
