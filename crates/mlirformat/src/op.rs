@@ -1687,6 +1687,10 @@ impl MlirOpt {
         opt.load(acc::AccDialect);
         #[cfg(feature = "dialect.acc")]
         opt.rules(crate::dialects::acc::Rules);
+        #[cfg(feature = "dialect.async")]
+        opt.rules(crate::dialects::r#async::Rules);
+        #[cfg(feature = "dialect.async")]
+        opt.rules(crate::dialects::r#async::Rules);
         #[cfg(feature = "dialect.irdl")]
         opt.load(irdl::IrdlDialect);
         #[cfg(feature = "dialect.ml_program")]

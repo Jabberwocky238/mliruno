@@ -675,6 +675,25 @@ struct Layout {
     exp: u32,
     mant: u32,
     nan_only: bool,
+    /// The exponent's bias (the IEEE one for the IEEE-like formats)
+    bias: i32,
+    /// A sign bit (all formats but `f8E8M0FNU`)
+    signed: bool,
+    /// How the format's other encodings are read
+    mode: Mode,
+}
+
+/// The encodings of a float format that are not plain numbers, as LLVM's APFloat semantics have them
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    /// Infinities and NaNs at the top exponent (`nan_only`: a NaN at all ones, no infinity)
+    Ieee,
+    /// `*FNUZ`: one NaN, the sign bit alone; no infinity, no negative zero
+    Fnuz,
+    /// `f4E2M1FN`, `f6E*FN`: every encoding a finite number
+    Finite,
+    /// `f8E8M0FNU`: powers of two, all ones the NaN; no zero
+    E8M0,
 }
 
 impl Layout {
@@ -688,14 +707,55 @@ impl Layout {
             FloatKind::F8E5M2 => Self::ieee(5, 2),
             FloatKind::F8E4M3 => Self::ieee(4, 3),
             FloatKind::F8E3M4 => Self::ieee(3, 4),
-            FloatKind::F8E4M3FN => Self { exp: 4, mant: 3, nan_only: true },
+            FloatKind::F8E4M3FN => Self { nan_only: true, ..Self::ieee(4, 3) },
+            FloatKind::F8E5M2FNUZ => Self { bias: 16, mode: Mode::Fnuz, ..Self::ieee(5, 2) },
+            FloatKind::F8E4M3FNUZ => Self { bias: 8, mode: Mode::Fnuz, ..Self::ieee(4, 3) },
+            FloatKind::F8E4M3B11FNUZ => Self { bias: 11, mode: Mode::Fnuz, ..Self::ieee(4, 3) },
+            FloatKind::F6E3M2FN => Self { mode: Mode::Finite, ..Self::ieee(3, 2) },
+            FloatKind::F6E2M3FN => Self { mode: Mode::Finite, ..Self::ieee(2, 3) },
+            FloatKind::F4E2M1FN => Self { mode: Mode::Finite, ..Self::ieee(2, 1) },
+            FloatKind::F8E8M0FNU => Self { signed: false, mode: Mode::E8M0, ..Self::ieee(8, 0) },
             _ => return None,
         })
     }
 
     #[inline]
     const fn ieee(exp: u32, mant: u32) -> Self {
-        Self { exp, mant, nan_only: false }
+        Self { exp, mant, nan_only: false, bias: (1 << (exp - 1)) - 1, signed: true, mode: Mode::Ieee }
+    }
+
+    /// The NaN of a format with one (`None` for the finite-only formats)
+    fn nan_bits(self) -> Option<u64> {
+        match self.mode {
+            Mode::Ieee if self.nan_only => Some(self.all_ones()),
+            Mode::Ieee => Some((((1u64 << self.exp) - 1) << self.mant) | (1 << (self.mant - 1))),
+            Mode::Fnuz => Some(1 << (self.exp + self.mant)),
+            Mode::Finite => None,
+            Mode::E8M0 => Some(self.all_ones()),
+        }
+    }
+
+    /// `x` in a non-IEEE format: the nearest of its numbers, ties to the even encoding
+    fn round_by_search(self, x: f64) -> u64 {
+        if x.is_nan() || (x.is_infinite() && self.mode != Mode::Finite) {
+            return self.nan_bits().unwrap_or(0);
+        }
+        let mut best: Option<(u64, f64)> = None;
+        for bits in 0..(1u64 << self.width()) {
+            let v = self.to_f64(bits);
+            if v.is_nan() || (v == 0.0 && v.is_sign_negative() != x.is_sign_negative() && self.mode != Mode::Fnuz) {
+                continue;
+            }
+            let d = (v - x).abs();
+            let better = match best {
+                None => true,
+                Some((b, bd)) => d < bd || (d == bd && bits & 1 == 0 && b & 1 == 1),
+            };
+            if better {
+                best = Some((bits, d));
+            }
+        }
+        best.map_or(0, |(b, _)| b)
     }
 
     #[inline]
@@ -705,12 +765,12 @@ impl Layout {
 
     #[inline]
     fn bias(self) -> i32 {
-        (1 << (self.exp - 1)) - 1
+        self.bias
     }
 
     #[inline]
     fn width(self) -> u32 {
-        1 + self.exp + self.mant
+        u32::from(self.signed) + self.exp + self.mant
     }
 
     #[inline]
@@ -719,6 +779,9 @@ impl Layout {
     }
 
     fn round(self, x: f64) -> u64 {
+        if self.mode != Mode::Ieee {
+            return self.round_by_search(x);
+        }
         let b = x.to_bits();
         let top = (b >> 63) << (self.exp + self.mant);
         let emax = (1u64 << self.exp) - 1;
@@ -777,11 +840,20 @@ impl Layout {
     }
 
     fn to_f64(self, bits: u64) -> f64 {
-        let sign = (bits >> (self.exp + self.mant)) & 1;
+        let sign = if self.signed { (bits >> (self.exp + self.mant)) & 1 } else { 0 };
         let e = ((bits >> self.mant) & ((1 << self.exp) - 1)) as i32;
         let m = bits & ((1 << self.mant) - 1);
         let emax = (1i32 << self.exp) - 1;
-        let mag = if self.nan_only && e == emax && m == (1 << self.mant) - 1 {
+        let finite_top = matches!(self.mode, Mode::Fnuz | Mode::Finite);
+        let mag = if self.mode == Mode::E8M0 {
+            if e == emax { f64::NAN } else { libm_exp2(e - self.bias()) }
+        } else if self.mode == Mode::Fnuz && bits == 1 << (self.exp + self.mant) {
+            return f64::NAN;
+        } else if finite_top && e == 0 {
+            m as f64 * libm_exp2(1 - self.bias() - self.mant as i32)
+        } else if finite_top {
+            (m | (1 << self.mant)) as f64 * libm_exp2(e - self.bias() - self.mant as i32)
+        } else if self.nan_only && e == emax && m == (1 << self.mant) - 1 {
             f64::NAN
         } else if e == emax && !self.nan_only {
             if m == 0 { f64::INFINITY } else { f64::from_bits(0x7ff8_0000_0000_0000 | (m << (52 - self.mant))) }
@@ -857,7 +929,7 @@ impl ApFloat {
 
     #[inline]
     pub fn is_negative(self) -> bool {
-        (self.bits >> (self.layout().width() - 1)) & 1 == 1
+        self.layout().signed && (self.bits >> (self.layout().width() - 1)) & 1 == 1
     }
 
     #[inline]
@@ -868,6 +940,11 @@ impl ApFloat {
     #[inline]
     pub fn largest(kind: FloatKind, negative: bool) -> Self {
         let l = Layout::of(kind).expect("unsupported float format");
+        if l.mode != Mode::Ieee {
+            let top = l.round_by_search(if negative { -f64::MAX } else { f64::MAX });
+            let top = if l.to_f64(top).is_nan() { top - 1 } else { top };
+            return Self { kind, bits: top };
+        }
         let magnitude = if l.nan_only { l.all_ones() - 1 } else { (((1u64 << l.exp) - 2) << l.mant) | ((1u64 << l.mant) - 1) };
         Self { kind, bits: magnitude | (u64::from(negative) << (l.exp + l.mant)) }
     }
@@ -875,8 +952,8 @@ impl ApFloat {
     #[inline]
     pub fn nan(kind: FloatKind) -> Self {
         let l = Layout::of(kind).expect("unsupported float format");
-        if l.nan_only {
-            return Self { kind, bits: l.all_ones() };
+        if l.nan_only || l.mode != Mode::Ieee {
+            return Self { kind, bits: l.nan_bits().unwrap_or(0) };
         }
         Self { kind, bits: (((1u64 << l.exp) - 1) << l.mant) | (1 << (l.mant - 1)) }
     }
@@ -884,7 +961,7 @@ impl ApFloat {
     #[inline]
     pub fn quieted(self) -> Self {
         let l = self.layout();
-        if l.nan_only {
+        if l.nan_only || l.mode != Mode::Ieee {
             return self;
         }
         Self { kind: self.kind, bits: self.bits | (1 << (l.mant - 1)) }
@@ -928,6 +1005,10 @@ impl ApFloat {
 
     #[inline]
     pub fn neg(self) -> Self {
+        let l = self.layout();
+        if !l.signed || (l.mode == Mode::Fnuz && (self.is_zero() || self.is_nan())) {
+            return self;
+        }
         Self { kind: self.kind, bits: self.bits ^ (1 << (self.layout().width() - 1)) }
     }
 
@@ -945,6 +1026,9 @@ impl ApFloat {
         let l = self.layout();
         let e = ((self.bits >> l.mant) & ((1 << l.exp) - 1)) as i32;
         let m = (self.bits & ((1 << l.mant) - 1)) as u128;
+        if l.mode == Mode::E8M0 {
+            return (1, e - l.bias());
+        }
         if e == 0 { (m, 1 - l.bias() - l.mant as i32) } else { (m | (1 << l.mant), e - l.bias() - l.mant as i32) }
     }
 

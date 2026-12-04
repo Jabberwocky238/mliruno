@@ -1833,6 +1833,12 @@ pub struct Verifier<'x> {
 }
 
 impl<'x> Verifier<'x> {
+    /// The IR the ops verified point at, where it is known
+    #[inline]
+    pub(crate) fn ir(&self) -> Option<&'x Ir<'x>> {
+        self.ir
+    }
+
     #[inline]
     pub fn new(opt: &'x MlirOpt) -> Self {
         Self { opt, ir: None, attr_aliases: Vec::new(), type_aliases: Vec::new(), loc_aliases: Vec::new(), scopes: alloc::vec![Vec::new()], floor: 0, forward: alloc::vec![Vec::new()], opaque: 0 }

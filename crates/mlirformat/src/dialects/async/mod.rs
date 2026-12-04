@@ -22,6 +22,8 @@ use mlirformat::Attribute;
 use mlirformat::BlockId;
 use mlirformat::Str;
 
+mod _verify;
+pub(crate) use _verify::Async as Rules;
 mod add_to_group;
 pub use add_to_group::*;
 mod r#await;
