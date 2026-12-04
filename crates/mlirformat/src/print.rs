@@ -1213,9 +1213,16 @@ fn realias(text: &str, read: &[(String, String)], visits: Option<&str>) -> Strin
     let mut found: Vec<(usize, usize, &str, bool)> = Vec::new();
     let mut i = 0;
     let bytes = scan.as_bytes();
+    // the custom form: the attributes of a named region argument (`%arg0: t {..}`) are not met by
+    // MLIR's alias walk (`printRegionArgument` visits its type only)
+    let skip_to = |i: usize| -> Option<usize> { (visits.is_none() && bytes[i] == b'{' && region_arg_attrs_at(&scan, i)).then(|| brace_end(bytes, i)).flatten() };
     while i < bytes.len() {
         if bytes[i] == b'"' {
             i = string_end(bytes, i);
+            continue;
+        }
+        if let Some(end) = skip_to(i) {
+            i = end;
             continue;
         }
         if let Some((prefix, alias, ty)) = ALIASED.iter().find(|(p, ..)| scan[i..].starts_with(p)) {
@@ -1293,6 +1300,58 @@ fn realias(text: &str, read: &[(String, String)], visits: Option<&str>) -> Strin
     }
     out.push_str(&swap(&body, None));
     out
+}
+
+/// Whether the `{` at `i` opens the attributes of a named region argument: `%name: type {`
+fn region_arg_attrs_at(text: &str, i: usize) -> bool {
+    let before = text[..i].trim_end_matches(' ');
+    let line = &before[before.rfind('\n').map_or(0, |k| k + 1)..];
+    // back over the type (balanced brackets), to `: ` and the argument's name
+    let b = line.as_bytes();
+    let mut k = b.len();
+    let mut depth = 0i32;
+    while k > 0 {
+        let c = b[k - 1];
+        match c {
+            b'>' | b')' | b']' => depth += 1,
+            b'<' | b'(' | b'[' => {
+                if depth == 0 {
+                    return false;
+                }
+                depth -= 1;
+            }
+            b' ' | b',' | b'{' | b'}' if depth == 0 => break,
+            _ => {}
+        }
+        k -= 1;
+    }
+    let Some(head) = line[..k].strip_suffix(' ').and_then(|h| h.strip_suffix(':')) else { return false };
+    let name_at = head.rfind('%').filter(|n| head[n + 1..].bytes().all(|c| c.is_ascii_alphanumeric() || b"_$.-#".contains(&c)));
+    name_at.is_some_and(|n| n + 1 < head.len())
+}
+
+/// `i` at a `{`: the index after its `}`
+fn brace_end(b: &[u8], i: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut j = i;
+    while j < b.len() {
+        match b[j] {
+            b'"' => {
+                j = string_end(b, j);
+                continue;
+            }
+            b'{' => depth += 1,
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(j + 1);
+                }
+            }
+            _ => {}
+        }
+        j += 1;
+    }
+    None
 }
 
 /// The attributes and types of `ops` in the order MLIR's alias walk (`DummyAliasOperationPrinter`)
