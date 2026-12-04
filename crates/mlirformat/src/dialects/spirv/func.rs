@@ -156,5 +156,33 @@ mod tests {
 "#,
             error: r#"'spirv.func' op entry block must have 1 arguments to match function signature"#,
         }
+        accept func_cover_0 {
+            input: r#""builtin.module"() ({
+  "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (f32) -> (), sym_name = "f32_to_tf32", res_attrs = []}> ({
+  ^bb0(%arg0: f32):
+    %0 = "spirv.INTEL.RoundFToTF32"(%arg0) : (f32) -> f32
+    "spirv.Return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  spirv.func @f32_to_tf32(%arg0: f32) "None" {
+    %0 = spirv.INTEL.RoundFToTF32 %arg0 : f32 to f32
+    spirv.Return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (f32) -> (), res_attrs = [], sym_name = "f32_to_tf32"}> ({
+  ^bb0(%arg0: f32):
+    %0 = "spirv.INTEL.RoundFToTF32"(%arg0) : (f32) -> f32
+    "spirv.Return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

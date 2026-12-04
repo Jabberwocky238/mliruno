@@ -308,5 +308,67 @@ mod tests {
 
 "#,
         }
+        accept create_cover_3 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<f32>, i1) -> (), sym_name = "testenterdataop"}> ({
+  ^bb0(%arg0: memref<f32>, %arg1: i1):
+    %0 = "acc.create"(%arg0) <{dataClause = #acc<data_clause acc_create>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = f32, asyncOnly = []}> : (memref<f32>) -> memref<f32>
+    "acc.enter_data"(%arg1, %0) <{operandSegmentSizes = array<i32: 1, 0, 0, 0, 1>}> : (i1, memref<f32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @testenterdataop(%arg0: memref<f32>, %arg1: i1) {
+    %0 = acc.create varPtr(%arg0 : memref<f32>) async() -> memref<f32>
+    acc.enter_data if(%arg1) dataOperands(%0 : memref<f32>)
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<f32>, i1) -> (), sym_name = "testenterdataop"}> ({
+  ^bb0(%arg0: memref<f32>, %arg1: i1):
+    %0 = "acc.create"(%arg0) <{asyncOnly = [], dataClause = #acc<data_clause acc_create>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = f32}> : (memref<f32>) -> memref<f32>
+    "acc.enter_data"(%arg1, %0) <{operandSegmentSizes = array<i32: 1, 0, 0, 0, 1>}> : (i1, memref<f32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept create_cover_4 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<f32>, i1) -> (), sym_name = "testenterdataop"}> ({
+  ^bb0(%arg0: memref<f32>, %arg1: i1):
+    %0 = "acc.create"(%arg0, %arg0) <{dataClause = #acc<data_clause acc_create>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 1, 0, 0>, structured = true, varType = f32}> : (memref<f32>, memref<f32>) -> memref<f32>
+    "acc.enter_data"(%arg1, %0) <{operandSegmentSizes = array<i32: 1, 0, 0, 0, 1>}> : (i1, memref<f32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @testenterdataop(%arg0: memref<f32>, %arg1: i1) {
+    %0 = acc.create varPtr(%arg0 : memref<f32>) varPtrPtr(%arg0 : memref<f32>) -> memref<f32>
+    acc.enter_data if(%arg1) dataOperands(%0 : memref<f32>)
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<f32>, i1) -> (), sym_name = "testenterdataop"}> ({
+  ^bb0(%arg0: memref<f32>, %arg1: i1):
+    %0 = "acc.create"(%arg0, %arg0) <{dataClause = #acc<data_clause acc_create>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 1, 0, 0>, structured = true, varType = f32}> : (memref<f32>, memref<f32>) -> memref<f32>
+    "acc.enter_data"(%arg1, %0) <{operandSegmentSizes = array<i32: 1, 0, 0, 0, 1>}> : (i1, memref<f32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

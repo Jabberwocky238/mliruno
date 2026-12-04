@@ -670,5 +670,105 @@ llvm.func @target_map_single_private() attributes {fir.internal_name = "_QPtarge
 
 "#,
         }
+        accept target_cover_9 {
+            input: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "omp_target_region_host_device", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    "omp.target"() <{kernel_type = #omp<kernel_type(generic)>, operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>, in_reduction_syms = []}> ({
+      "omp.terminator"() : () -> ()
+    }) : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) {llvm.target_triple = "x86_64-unknown-linux-gnu", omp.is_target_device = true} : () -> ()
+
+"#,
+            custom: r#"module attributes {llvm.target_triple = "x86_64-unknown-linux-gnu", omp.is_target_device = true} {
+  llvm.func @omp_target_region_host_device() {
+    omp.target kernel_type(generic) {
+      omp.terminator
+    }
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "omp_target_region_host_device", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    "omp.target"() <{in_reduction_syms = [], kernel_type = #omp<kernel_type(generic)>, operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+      "omp.terminator"() : () -> ()
+    }) : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) {llvm.target_triple = "x86_64-unknown-linux-gnu", omp.is_target_device = true} : () -> ()
+
+"#,
+        }
+        accept target_cover_10 {
+            input: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (i1)>, linkage = #llvm.linkage<external>, sym_name = "target_if_variable", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: i1):
+    "omp.target"(%arg0, %arg0) <{kernel_type = #omp<kernel_type(generic)>, operandSegmentSizes = array<i32: 0, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0>}> ({
+      "omp.terminator"() : () -> ()
+    }) : (i1, i1) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) {llvm.target_triple = "spirv64-intel", omp.is_gpu = true, omp.is_target_device = true, omp.target_triples = ["spirv64-intel"]} : () -> ()
+
+"#,
+            custom: r#"module attributes {llvm.target_triple = "spirv64-intel", omp.is_gpu = true, omp.is_target_device = true, omp.target_triples = ["spirv64-intel"]} {
+  llvm.func @target_if_variable(%arg0: i1) {
+    omp.target kernel_type(generic) allocate() if(%arg0) {
+      omp.terminator
+    }
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (i1)>, linkage = #llvm.linkage<external>, sym_name = "target_if_variable", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: i1):
+    "omp.target"(%arg0, %arg0) <{kernel_type = #omp<kernel_type(generic)>, operandSegmentSizes = array<i32: 0, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0>}> ({
+      "omp.terminator"() : () -> ()
+    }) : (i1, i1) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) {llvm.target_triple = "spirv64-intel", omp.is_gpu = true, omp.is_target_device = true, omp.target_triples = ["spirv64-intel"]} : () -> ()
+
+"#,
+        }
+        accept target_cover_11 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<i32>, memref<i32>) -> (), sym_name = "omp_target_depend"}> ({
+  ^bb0(%arg0: memref<i32>, %arg1: memref<i32>):
+    "omp.target"(%arg0, %arg1, %arg0, %arg0) <{depend_iterated_kinds = [], depend_kinds = [#omp<clause_task_depend(taskdependin)>, #omp<clause_task_depend(taskdependin)>, #omp<clause_task_depend(taskdependinout)>], kernel_type = #omp<kernel_type(generic)>, operandSegmentSizes = array<i32: 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0>}> ({
+      "omp.terminator"() : () -> ()
+    }) : (memref<i32>, memref<i32>, memref<i32>, memref<i32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @omp_target_depend(%arg0: memref<i32>, %arg1: memref<i32>) {
+    omp.target kernel_type(generic) depend(taskdependin -> %arg0 : memref<i32>, taskdependin -> %arg1 : memref<i32>, taskdependinout -> %arg0 : memref<i32>) is_device_ptr(%arg0 : memref<i32>) {
+      omp.terminator
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<i32>, memref<i32>) -> (), sym_name = "omp_target_depend"}> ({
+  ^bb0(%arg0: memref<i32>, %arg1: memref<i32>):
+    "omp.target"(%arg0, %arg1, %arg0, %arg0) <{depend_iterated_kinds = [], depend_kinds = [#omp<clause_task_depend(taskdependin)>, #omp<clause_task_depend(taskdependin)>, #omp<clause_task_depend(taskdependinout)>], kernel_type = #omp<kernel_type(generic)>, operandSegmentSizes = array<i32: 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0>}> ({
+      "omp.terminator"() : () -> ()
+    }) : (memref<i32>, memref<i32>, memref<i32>, memref<i32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

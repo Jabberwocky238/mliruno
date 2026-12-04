@@ -81,5 +81,36 @@ mod cases {
 
 "#,
         }
+        accept intr_masked_compressstore_cover_1 {
+            input: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr, vector<7xi1>, vector<7xf32>)>, linkage = #llvm.linkage<external>, sym_name = "masked_expand_compress_intrinsics", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr, %arg1: vector<7xi1>, %arg2: vector<7xf32>):
+    %0 = "llvm.intr.masked.expandload"(%arg0, %arg1, %arg2) : (!llvm.ptr, vector<7xi1>, vector<7xf32>) -> vector<7xf32>
+    "llvm.intr.masked.compressstore"(%0, %arg0, %arg1) <{res_attrs = []}> : (vector<7xf32>, !llvm.ptr, vector<7xi1>) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  llvm.func @masked_expand_compress_intrinsics(%arg0: !llvm.ptr, %arg1: vector<7xi1>, %arg2: vector<7xf32>) {
+    %0 = "llvm.intr.masked.expandload"(%arg0, %arg1, %arg2) : (!llvm.ptr, vector<7xi1>, vector<7xf32>) -> vector<7xf32>
+    "llvm.intr.masked.compressstore"(%0, %arg0, %arg1) <{res_attrs = []}> : (vector<7xf32>, !llvm.ptr, vector<7xi1>) -> ()
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr, vector<7xi1>, vector<7xf32>)>, linkage = #llvm.linkage<external>, sym_name = "masked_expand_compress_intrinsics", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr, %arg1: vector<7xi1>, %arg2: vector<7xf32>):
+    %0 = "llvm.intr.masked.expandload"(%arg0, %arg1, %arg2) : (!llvm.ptr, vector<7xi1>, vector<7xf32>) -> vector<7xf32>
+    "llvm.intr.masked.compressstore"(%0, %arg0, %arg1) <{res_attrs = []}> : (vector<7xf32>, !llvm.ptr, vector<7xi1>) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

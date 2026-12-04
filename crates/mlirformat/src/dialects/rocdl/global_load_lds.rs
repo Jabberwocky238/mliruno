@@ -50,5 +50,89 @@ mod cases {
 
 "#,
         }
+        accept global_load_lds_cover_0 {
+            input: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr<1>, ptr<3>)>, linkage = #llvm.linkage<external>, sym_name = "rocdl.global.load.lds", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr<1>, %arg1: !llvm.ptr<3>):
+    "rocdl.global.load.lds"(%arg0, %arg1) <{aux = 0 : i32, offset = 0 : i32, size = 4 : i32, alias_scopes = []}> : (!llvm.ptr<1>, !llvm.ptr<3>) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  llvm.func @rocdl.global.load.lds(%arg0: !llvm.ptr<1>, %arg1: !llvm.ptr<3>) {
+    rocdl.global.load.lds %arg0, %arg1, 4, 0, 0 {alias_scopes = []}
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr<1>, ptr<3>)>, linkage = #llvm.linkage<external>, sym_name = "rocdl.global.load.lds", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr<1>, %arg1: !llvm.ptr<3>):
+    "rocdl.global.load.lds"(%arg0, %arg1) <{alias_scopes = [], aux = 0 : i32, offset = 0 : i32, size = 4 : i32}> : (!llvm.ptr<1>, !llvm.ptr<3>) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept global_load_lds_cover_1 {
+            input: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr<1>, ptr<3>)>, linkage = #llvm.linkage<external>, sym_name = "rocdl.global.load.lds", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr<1>, %arg1: !llvm.ptr<3>):
+    "rocdl.global.load.lds"(%arg0, %arg1) <{aux = 0 : i32, offset = 0 : i32, size = 4 : i32, noalias_scopes = []}> : (!llvm.ptr<1>, !llvm.ptr<3>) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  llvm.func @rocdl.global.load.lds(%arg0: !llvm.ptr<1>, %arg1: !llvm.ptr<3>) {
+    rocdl.global.load.lds %arg0, %arg1, 4, 0, 0 {noalias_scopes = []}
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr<1>, ptr<3>)>, linkage = #llvm.linkage<external>, sym_name = "rocdl.global.load.lds", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr<1>, %arg1: !llvm.ptr<3>):
+    "rocdl.global.load.lds"(%arg0, %arg1) <{aux = 0 : i32, noalias_scopes = [], offset = 0 : i32, size = 4 : i32}> : (!llvm.ptr<1>, !llvm.ptr<3>) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept global_load_lds_cover_2 {
+            input: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr<1>, ptr<3>)>, linkage = #llvm.linkage<external>, sym_name = "rocdl.global.load.lds", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr<1>, %arg1: !llvm.ptr<3>):
+    "rocdl.global.load.lds"(%arg0, %arg1) <{aux = 0 : i32, offset = 0 : i32, size = 4 : i32, tbaa = []}> : (!llvm.ptr<1>, !llvm.ptr<3>) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  llvm.func @rocdl.global.load.lds(%arg0: !llvm.ptr<1>, %arg1: !llvm.ptr<3>) {
+    rocdl.global.load.lds %arg0, %arg1, 4, 0, 0 {tbaa = []}
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr<1>, ptr<3>)>, linkage = #llvm.linkage<external>, sym_name = "rocdl.global.load.lds", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr<1>, %arg1: !llvm.ptr<3>):
+    "rocdl.global.load.lds"(%arg0, %arg1) <{aux = 0 : i32, offset = 0 : i32, size = 4 : i32, tbaa = []}> : (!llvm.ptr<1>, !llvm.ptr<3>) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

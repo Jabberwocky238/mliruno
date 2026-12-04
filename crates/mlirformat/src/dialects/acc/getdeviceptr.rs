@@ -233,5 +233,132 @@ mod tests {
 
 "#,
         }
+        accept getdeviceptr_cover_2 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr) -> (), sym_name = "test_getdeviceptr_opaque_ptr"}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    %0 = "acc.getdeviceptr"(%arg0) <{dataClause = #acc<data_clause acc_getdeviceptr>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = !llvm.ptr, asyncOnly = []}> : (!llvm.ptr) -> !llvm.ptr
+    %1 = "acc.declare_enter"(%0) : (!llvm.ptr) -> !acc.declare_token
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @test_getdeviceptr_opaque_ptr(%arg0: !llvm.ptr) {
+    %0 = acc.getdeviceptr varPtr(%arg0 : !llvm.ptr) async() -> !llvm.ptr
+    %1 = acc.declare_enter dataOperands(%0 : !llvm.ptr)
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr) -> (), sym_name = "test_getdeviceptr_opaque_ptr"}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    %0 = "acc.getdeviceptr"(%arg0) <{asyncOnly = [], dataClause = #acc<data_clause acc_getdeviceptr>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = !llvm.ptr}> : (!llvm.ptr) -> !llvm.ptr
+    %1 = "acc.declare_enter"(%0) : (!llvm.ptr) -> !acc.declare_token
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept getdeviceptr_cover_3 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr) -> (), sym_name = "test_getdeviceptr_opaque_ptr"}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    %0 = "acc.getdeviceptr"(%arg0) <{dataClause = #acc<data_clause acc_getdeviceptr>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = !llvm.ptr, asyncOperandsDeviceType = []}> : (!llvm.ptr) -> !llvm.ptr
+    %1 = "acc.declare_enter"(%0) : (!llvm.ptr) -> !acc.declare_token
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @test_getdeviceptr_opaque_ptr(%arg0: !llvm.ptr) {
+    %0 = acc.getdeviceptr varPtr(%arg0 : !llvm.ptr) async() -> !llvm.ptr
+    %1 = acc.declare_enter dataOperands(%0 : !llvm.ptr)
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr) -> (), sym_name = "test_getdeviceptr_opaque_ptr"}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    %0 = "acc.getdeviceptr"(%arg0) <{asyncOperandsDeviceType = [], dataClause = #acc<data_clause acc_getdeviceptr>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = !llvm.ptr}> : (!llvm.ptr) -> !llvm.ptr
+    %1 = "acc.declare_enter"(%0) : (!llvm.ptr) -> !acc.declare_token
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept getdeviceptr_cover_4 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr) -> (), sym_name = "test_getdeviceptr_opaque_ptr"}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    %0 = "acc.getdeviceptr"(%arg0, %arg0) <{dataClause = #acc<data_clause acc_getdeviceptr>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 1, 0, 0>, structured = true, varType = !llvm.ptr}> : (!llvm.ptr, !llvm.ptr) -> !llvm.ptr
+    %1 = "acc.declare_enter"(%0) : (!llvm.ptr) -> !acc.declare_token
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @test_getdeviceptr_opaque_ptr(%arg0: !llvm.ptr) {
+    %0 = acc.getdeviceptr varPtr(%arg0 : !llvm.ptr) varPtrPtr(%arg0 : !llvm.ptr) -> !llvm.ptr
+    %1 = acc.declare_enter dataOperands(%0 : !llvm.ptr)
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr) -> (), sym_name = "test_getdeviceptr_opaque_ptr"}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    %0 = "acc.getdeviceptr"(%arg0, %arg0) <{dataClause = #acc<data_clause acc_getdeviceptr>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 1, 0, 0>, structured = true, varType = !llvm.ptr}> : (!llvm.ptr, !llvm.ptr) -> !llvm.ptr
+    %1 = "acc.declare_enter"(%0) : (!llvm.ptr) -> !acc.declare_token
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept getdeviceptr_cover_5 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<f32>, i1) -> (), sym_name = "testexitdataop"}> ({
+  ^bb0(%arg0: memref<f32>, %arg1: i1):
+    %0 = "acc.getdeviceptr"(%arg0, %arg1) <{dataClause = #acc<data_clause acc_getdeviceptr>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 1>, structured = true, varType = f32}> : (memref<f32>, i1) -> memref<f32>
+    "acc.exit_data"(%arg1, %0) <{operandSegmentSizes = array<i32: 1, 0, 0, 0, 1>}> : (i1, memref<f32>) -> ()
+    "acc.delete"(%0) <{dataClause = #acc<data_clause acc_delete>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0>, structured = true}> : (memref<f32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @testexitdataop(%arg0: memref<f32>, %arg1: i1) {
+    %0 = acc.getdeviceptr varPtr(%arg0 : memref<f32>) async() -> memref<f32>
+    acc.exit_data if(%arg1) dataOperands(%0 : memref<f32>)
+    acc.delete accPtr(%0 : memref<f32>)
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<f32>, i1) -> (), sym_name = "testexitdataop"}> ({
+  ^bb0(%arg0: memref<f32>, %arg1: i1):
+    %0 = "acc.getdeviceptr"(%arg0, %arg1) <{dataClause = #acc<data_clause acc_getdeviceptr>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 1>, structured = true, varType = f32}> : (memref<f32>, i1) -> memref<f32>
+    "acc.exit_data"(%arg1, %0) <{operandSegmentSizes = array<i32: 1, 0, 0, 0, 1>}> : (i1, memref<f32>) -> ()
+    "acc.delete"(%0) <{dataClause = #acc<data_clause acc_delete>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0>, structured = true}> : (memref<f32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

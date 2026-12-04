@@ -454,5 +454,182 @@ func.func @test_parallel_region() {
 
 "#,
         }
+        accept parallel_cover_6 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "test_scalar_in_parallel"}> ({
+    %0 = "memref.alloca"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<f32>
+    "acc.parallel"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>, asyncOnly = []}> ({
+      %1 = "memref.load"(%0) : (memref<f32>) -> f32
+      "acc.yield"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @test_scalar_in_parallel() {
+    %alloca = memref.alloca() : memref<f32>
+    acc.parallel async() {
+      %0 = memref.load %alloca[] : memref<f32>
+      acc.yield
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "test_scalar_in_parallel"}> ({
+    %0 = "memref.alloca"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<f32>
+    "acc.parallel"() <{asyncOnly = [], operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+      %1 = "memref.load"(%0) : (memref<f32>) -> f32
+      "acc.yield"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept parallel_cover_7 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "test_scalar_in_parallel"}> ({
+    %0 = "memref.alloca"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<f32>
+    "acc.parallel"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>, numWorkersDeviceType = []}> ({
+      %1 = "memref.load"(%0) : (memref<f32>) -> f32
+      "acc.yield"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @test_scalar_in_parallel() {
+    %alloca = memref.alloca() : memref<f32>
+    acc.parallel num_workers() {
+      %0 = memref.load %alloca[] : memref<f32>
+      acc.yield
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "test_scalar_in_parallel"}> ({
+    %0 = "memref.alloca"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<f32>
+    "acc.parallel"() <{numWorkersDeviceType = [], operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+      %1 = "memref.load"(%0) : (memref<f32>) -> f32
+      "acc.yield"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept parallel_cover_8 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "test_scalar_in_parallel"}> ({
+    %0 = "memref.alloca"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<f32>
+    "acc.parallel"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>, vectorLengthDeviceType = []}> ({
+      %1 = "memref.load"(%0) : (memref<f32>) -> f32
+      "acc.yield"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @test_scalar_in_parallel() {
+    %alloca = memref.alloca() : memref<f32>
+    acc.parallel vector_length() {
+      %0 = memref.load %alloca[] : memref<f32>
+      acc.yield
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "test_scalar_in_parallel"}> ({
+    %0 = "memref.alloca"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<f32>
+    "acc.parallel"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>, vectorLengthDeviceType = []}> ({
+      %1 = "memref.load"(%0) : (memref<f32>) -> f32
+      "acc.yield"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept parallel_cover_9 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<i32>, memref<i32>, i1) -> (), sym_name = "test_parallel_if_atomic_capture"}> ({
+  ^bb0(%arg0: memref<i32>, %arg1: memref<i32>, %arg2: i1):
+    %0 = "arith.constant"() <{value = 1 : i32}> : () -> i32
+    "acc.parallel"(%arg2, %arg2) <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0>}> ({
+      "acc.atomic.capture"() ({
+        "acc.atomic.update"(%arg0) ({
+        ^bb0(%arg3: i32):
+          %1 = "arith.addi"(%arg3, %0) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+          "acc.yield"(%1) : (i32) -> ()
+        }) : (memref<i32>) -> ()
+        "acc.atomic.read"(%arg0, %arg1) <{element_type = i32}> : (memref<i32>, memref<i32>) -> ()
+        "acc.terminator"() : () -> ()
+      }) : () -> ()
+      "acc.yield"() : () -> ()
+    }) : (i1, i1) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @test_parallel_if_atomic_capture(%arg0: memref<i32>, %arg1: memref<i32>, %arg2: i1) {
+    %c1_i32 = arith.constant 1 : i32
+    acc.parallel self(%arg2) if(%arg2) {
+      acc.atomic.capture {
+        acc.atomic.update %arg0 : memref<i32> {
+        ^bb0(%arg3: i32):
+          %0 = arith.addi %arg3, %c1_i32 : i32
+          acc.yield %0 : i32
+        }
+        acc.atomic.read %arg1 = %arg0 : memref<i32>, memref<i32>, i32
+      }
+      acc.yield
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<i32>, memref<i32>, i1) -> (), sym_name = "test_parallel_if_atomic_capture"}> ({
+  ^bb0(%arg0: memref<i32>, %arg1: memref<i32>, %arg2: i1):
+    %0 = "arith.constant"() <{value = 1 : i32}> : () -> i32
+    "acc.parallel"(%arg2, %arg2) <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0>}> ({
+      "acc.atomic.capture"() ({
+        "acc.atomic.update"(%arg0) ({
+        ^bb0(%arg3: i32):
+          %1 = "arith.addi"(%arg3, %0) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+          "acc.yield"(%1) : (i32) -> ()
+        }) : (memref<i32>) -> ()
+        "acc.atomic.read"(%arg0, %arg1) <{element_type = i32}> : (memref<i32>, memref<i32>) -> ()
+        "acc.terminator"() : () -> ()
+      }) : () -> ()
+      "acc.yield"() : () -> ()
+    }) : (i1, i1) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

@@ -191,5 +191,43 @@ mod tests {
 
 "#,
         }
+        accept func_cover_1 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "foo", sym_visibility = "private", arg_attrs = []}> ({
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func private @foo()
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{arg_attrs = [], function_type = () -> (), sym_name = "foo", sym_visibility = "private"}> ({
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept func_cover_2 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "foo", sym_visibility = "private", res_attrs = []}> ({
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func private @foo()
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), res_attrs = [], sym_name = "foo", sym_visibility = "private"}> ({
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

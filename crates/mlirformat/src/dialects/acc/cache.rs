@@ -177,5 +177,107 @@ mod cases {
 
 "#,
         }
+        accept cache_cover_2 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<i32>) -> (), sym_name = "cache"}> ({
+  ^bb0(%arg0: memref<i32>):
+    %0 = "arith.constant"() <{value = 0 : i32}> : () -> i32
+    %1 = "acc.cache"(%arg0) <{dataClause = #acc<data_clause acc_cache>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = i32, asyncOnly = []}> : (memref<i32>) -> memref<i32>
+    "memref.store"(%0, %1) : (i32, memref<i32>) -> ()
+    "func.return"() : () -> ()
+  }) {acc.routine_info = #acc.routine_info<[@acc_routine_cache]>} : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @cache(%arg0: memref<i32>) attributes {acc.routine_info = #acc.routine_info<[@acc_routine_cache]>} {
+    %c0_i32 = arith.constant 0 : i32
+    %0 = acc.cache varPtr(%arg0 : memref<i32>) async() -> memref<i32>
+    memref.store %c0_i32, %0[] : memref<i32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<i32>) -> (), sym_name = "cache"}> ({
+  ^bb0(%arg0: memref<i32>):
+    %0 = "arith.constant"() <{value = 0 : i32}> : () -> i32
+    %1 = "acc.cache"(%arg0) <{asyncOnly = [], dataClause = #acc<data_clause acc_cache>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = i32}> : (memref<i32>) -> memref<i32>
+    "memref.store"(%0, %1) : (i32, memref<i32>) -> ()
+    "func.return"() : () -> ()
+  }) {acc.routine_info = #acc.routine_info<[@acc_routine_cache]>} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept cache_cover_3 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<i32>) -> (), sym_name = "cache"}> ({
+  ^bb0(%arg0: memref<i32>):
+    %0 = "arith.constant"() <{value = 0 : i32}> : () -> i32
+    %1 = "acc.cache"(%arg0) <{dataClause = #acc<data_clause acc_cache>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = i32, asyncOperandsDeviceType = []}> : (memref<i32>) -> memref<i32>
+    "memref.store"(%0, %1) : (i32, memref<i32>) -> ()
+    "func.return"() : () -> ()
+  }) {acc.routine_info = #acc.routine_info<[@acc_routine_cache]>} : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @cache(%arg0: memref<i32>) attributes {acc.routine_info = #acc.routine_info<[@acc_routine_cache]>} {
+    %c0_i32 = arith.constant 0 : i32
+    %0 = acc.cache varPtr(%arg0 : memref<i32>) async() -> memref<i32>
+    memref.store %c0_i32, %0[] : memref<i32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<i32>) -> (), sym_name = "cache"}> ({
+  ^bb0(%arg0: memref<i32>):
+    %0 = "arith.constant"() <{value = 0 : i32}> : () -> i32
+    %1 = "acc.cache"(%arg0) <{asyncOperandsDeviceType = [], dataClause = #acc<data_clause acc_cache>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = i32}> : (memref<i32>) -> memref<i32>
+    "memref.store"(%0, %1) : (i32, memref<i32>) -> ()
+    "func.return"() : () -> ()
+  }) {acc.routine_info = #acc.routine_info<[@acc_routine_cache]>} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept cache_cover_4 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<i32>) -> (), sym_name = "cache"}> ({
+  ^bb0(%arg0: memref<i32>):
+    %0 = "arith.constant"() <{value = 0 : i32}> : () -> i32
+    %1 = "acc.cache"(%arg0, %arg0) <{dataClause = #acc<data_clause acc_cache>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 1, 0, 0>, structured = true, varType = i32}> : (memref<i32>, memref<i32>) -> memref<i32>
+    "memref.store"(%0, %1) : (i32, memref<i32>) -> ()
+    "func.return"() : () -> ()
+  }) {acc.routine_info = #acc.routine_info<[@acc_routine_cache]>} : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @cache(%arg0: memref<i32>) attributes {acc.routine_info = #acc.routine_info<[@acc_routine_cache]>} {
+    %c0_i32 = arith.constant 0 : i32
+    %0 = acc.cache varPtr(%arg0 : memref<i32>) varPtrPtr(%arg0 : memref<i32>) -> memref<i32>
+    memref.store %c0_i32, %0[] : memref<i32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<i32>) -> (), sym_name = "cache"}> ({
+  ^bb0(%arg0: memref<i32>):
+    %0 = "arith.constant"() <{value = 0 : i32}> : () -> i32
+    %1 = "acc.cache"(%arg0, %arg0) <{dataClause = #acc<data_clause acc_cache>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 1, 0, 0>, structured = true, varType = i32}> : (memref<i32>, memref<i32>) -> memref<i32>
+    "memref.store"(%0, %1) : (i32, memref<i32>) -> ()
+    "func.return"() : () -> ()
+  }) {acc.routine_info = #acc.routine_info<[@acc_routine_cache]>} : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

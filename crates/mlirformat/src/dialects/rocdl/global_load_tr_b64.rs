@@ -64,5 +64,89 @@ mod cases {
 
 "#,
         }
+        accept global_load_tr_b64_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr<1>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !llvm.ptr<1>):
+    %0 = "rocdl.global.load.tr.b64"(%arg0) <{alias_scopes = []}> : (!llvm.ptr<1>) -> !llvm.ptr<1>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !llvm.ptr<1>) {
+    %0 = rocdl.global.load.tr.b64 %arg0 {alias_scopes = []} : !llvm.ptr<1> -> !llvm.ptr<1>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr<1>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !llvm.ptr<1>):
+    %0 = "rocdl.global.load.tr.b64"(%arg0) <{alias_scopes = []}> : (!llvm.ptr<1>) -> !llvm.ptr<1>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept global_load_tr_b64_cover_1 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr<1>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !llvm.ptr<1>):
+    %0 = "rocdl.global.load.tr.b64"(%arg0) <{noalias_scopes = []}> : (!llvm.ptr<1>) -> !llvm.ptr<1>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !llvm.ptr<1>) {
+    %0 = rocdl.global.load.tr.b64 %arg0 {noalias_scopes = []} : !llvm.ptr<1> -> !llvm.ptr<1>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr<1>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !llvm.ptr<1>):
+    %0 = "rocdl.global.load.tr.b64"(%arg0) <{noalias_scopes = []}> : (!llvm.ptr<1>) -> !llvm.ptr<1>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept global_load_tr_b64_cover_2 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr<1>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !llvm.ptr<1>):
+    %0 = "rocdl.global.load.tr.b64"(%arg0) <{tbaa = []}> : (!llvm.ptr<1>) -> !llvm.ptr<1>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !llvm.ptr<1>) {
+    %0 = rocdl.global.load.tr.b64 %arg0 {tbaa = []} : !llvm.ptr<1> -> !llvm.ptr<1>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr<1>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !llvm.ptr<1>):
+    %0 = "rocdl.global.load.tr.b64"(%arg0) <{tbaa = []}> : (!llvm.ptr<1>) -> !llvm.ptr<1>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

@@ -153,5 +153,61 @@ emitc.file "file_two" {
 
 "#,
         }
+        accept func_cover_0 {
+            input: r#""builtin.module"() ({
+  "emitc.func"() <{function_type = (!emitc.array<1xf32>) -> (), sym_name = "foo", res_attrs = []}> ({
+  ^bb0(%arg0: !emitc.array<1xf32>):
+    "emitc.call_opaque"(%arg0) <{callee = "bar"}> : (!emitc.array<1xf32>) -> ()
+    "emitc.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  emitc.func @foo(%arg0: !emitc.array<1xf32>) {
+    call_opaque "bar"(%arg0)  : (!emitc.array<1xf32>) -> ()
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "emitc.func"() <{function_type = (!emitc.array<1xf32>) -> (), res_attrs = [], sym_name = "foo"}> ({
+  ^bb0(%arg0: !emitc.array<1xf32>):
+    "emitc.call_opaque"(%arg0) <{callee = "bar"}> : (!emitc.array<1xf32>) -> ()
+    "emitc.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept func_cover_1 {
+            input: r#""builtin.module"() ({
+  "emitc.func"() <{function_type = (!emitc.array<1xf32>) -> (), sym_name = "foo", specifiers = []}> ({
+  ^bb0(%arg0: !emitc.array<1xf32>):
+    "emitc.call_opaque"(%arg0) <{callee = "bar"}> : (!emitc.array<1xf32>) -> ()
+    "emitc.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  emitc.func @foo(%arg0: !emitc.array<1xf32>) attributes {specifiers = []} {
+    call_opaque "bar"(%arg0)  : (!emitc.array<1xf32>) -> ()
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "emitc.func"() <{function_type = (!emitc.array<1xf32>) -> (), specifiers = [], sym_name = "foo"}> ({
+  ^bb0(%arg0: !emitc.array<1xf32>):
+    "emitc.call_opaque"(%arg0) <{callee = "bar"}> : (!emitc.array<1xf32>) -> ()
+    "emitc.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

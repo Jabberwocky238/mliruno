@@ -157,5 +157,71 @@ module @named_inclusion_in_named attributes { transform.with_named_sequence } {
 
 "#,
         }
+        accept include_cover_0 {
+            input: r#""builtin.module"() ({
+  "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "print_message"}> ({
+  }) : () -> ()
+  "transform.named_sequence"() <{function_type = (!transform.any_op) -> (), sym_name = "reference_other_module"}> ({
+  ^bb0(%arg0: !transform.any_op):
+    "transform.include"(%arg0) <{failure_propagation_mode = 1 : i32, target = @print_message, arg_attrs = []}> : (!transform.any_op) -> ()
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+}) {transform.with_named_sequence} : () -> ()
+
+"#,
+            custom: r#"module attributes {transform.with_named_sequence} {
+  transform.named_sequence @print_message(!transform.any_op {transform.readonly})
+  transform.named_sequence @reference_other_module(%arg0: !transform.any_op) {
+    transform.include @print_message failures(propagate) (%arg0) {arg_attrs = []} : (!transform.any_op) -> ()
+    transform.yield 
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "print_message"}> ({
+  }) : () -> ()
+  "transform.named_sequence"() <{function_type = (!transform.any_op) -> (), sym_name = "reference_other_module"}> ({
+  ^bb0(%arg0: !transform.any_op):
+    "transform.include"(%arg0) <{arg_attrs = [], failure_propagation_mode = 1 : i32, target = @print_message}> : (!transform.any_op) -> ()
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+}) {transform.with_named_sequence} : () -> ()
+
+"#,
+        }
+        accept include_cover_1 {
+            input: r#""builtin.module"() ({
+  "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "print_message"}> ({
+  }) : () -> ()
+  "transform.named_sequence"() <{function_type = (!transform.any_op) -> (), sym_name = "reference_other_module"}> ({
+  ^bb0(%arg0: !transform.any_op):
+    "transform.include"(%arg0) <{failure_propagation_mode = 1 : i32, target = @print_message, res_attrs = []}> : (!transform.any_op) -> ()
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+}) {transform.with_named_sequence} : () -> ()
+
+"#,
+            custom: r#"module attributes {transform.with_named_sequence} {
+  transform.named_sequence @print_message(!transform.any_op {transform.readonly})
+  transform.named_sequence @reference_other_module(%arg0: !transform.any_op) {
+    transform.include @print_message failures(propagate) (%arg0) {res_attrs = []} : (!transform.any_op) -> ()
+    transform.yield 
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "print_message"}> ({
+  }) : () -> ()
+  "transform.named_sequence"() <{function_type = (!transform.any_op) -> (), sym_name = "reference_other_module"}> ({
+  ^bb0(%arg0: !transform.any_op):
+    "transform.include"(%arg0) <{failure_propagation_mode = 1 : i32, res_attrs = [], target = @print_message}> : (!transform.any_op) -> ()
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+}) {transform.with_named_sequence} : () -> ()
+
+"#,
+        }
     }
 }

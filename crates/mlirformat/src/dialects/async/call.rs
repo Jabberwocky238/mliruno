@@ -70,5 +70,93 @@ async.func @async_func_nested_assert() -> !async.token {
 
 "#,
         }
+        accept call_cover_0 {
+            input: r#""builtin.module"() ({
+  "async.func"() <{function_type = () -> !async.token, sym_name = "async_func_assert"}> ({
+    %1 = "arith.constant"() <{value = false}> : () -> i1
+    "cf.assert"(%1) <{msg = "error"}> : (i1) -> ()
+    "async.return"() : () -> ()
+  }) : () -> ()
+  "async.func"() <{function_type = () -> !async.token, sym_name = "async_func_nested_assert"}> ({
+    %0 = "async.call"() <{callee = @async_func_assert, arg_attrs = []}> : () -> !async.token
+    "async.await"(%0) : (!async.token) -> ()
+    "async.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  async.func @async_func_assert() -> !async.token {
+    %false = arith.constant false
+    cf.assert %false, "error"
+    return
+  }
+  async.func @async_func_nested_assert() -> !async.token {
+    %0 = call @async_func_assert() {arg_attrs = []} : () -> !async.token
+    await %0 : !async.token
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "async.func"() <{function_type = () -> !async.token, sym_name = "async_func_assert"}> ({
+    %1 = "arith.constant"() <{value = false}> : () -> i1
+    "cf.assert"(%1) <{msg = "error"}> : (i1) -> ()
+    "async.return"() : () -> ()
+  }) : () -> ()
+  "async.func"() <{function_type = () -> !async.token, sym_name = "async_func_nested_assert"}> ({
+    %0 = "async.call"() <{arg_attrs = [], callee = @async_func_assert}> : () -> !async.token
+    "async.await"(%0) : (!async.token) -> ()
+    "async.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept call_cover_1 {
+            input: r#""builtin.module"() ({
+  "async.func"() <{function_type = () -> !async.token, sym_name = "async_func_assert"}> ({
+    %1 = "arith.constant"() <{value = false}> : () -> i1
+    "cf.assert"(%1) <{msg = "error"}> : (i1) -> ()
+    "async.return"() : () -> ()
+  }) : () -> ()
+  "async.func"() <{function_type = () -> !async.token, sym_name = "async_func_nested_assert"}> ({
+    %0 = "async.call"() <{callee = @async_func_assert, res_attrs = []}> : () -> !async.token
+    "async.await"(%0) : (!async.token) -> ()
+    "async.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  async.func @async_func_assert() -> !async.token {
+    %false = arith.constant false
+    cf.assert %false, "error"
+    return
+  }
+  async.func @async_func_nested_assert() -> !async.token {
+    %0 = call @async_func_assert() {res_attrs = []} : () -> !async.token
+    await %0 : !async.token
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "async.func"() <{function_type = () -> !async.token, sym_name = "async_func_assert"}> ({
+    %1 = "arith.constant"() <{value = false}> : () -> i1
+    "cf.assert"(%1) <{msg = "error"}> : (i1) -> ()
+    "async.return"() : () -> ()
+  }) : () -> ()
+  "async.func"() <{function_type = () -> !async.token, sym_name = "async_func_nested_assert"}> ({
+    %0 = "async.call"() <{callee = @async_func_assert, res_attrs = []}> : () -> !async.token
+    "async.await"(%0) : (!async.token) -> ()
+    "async.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

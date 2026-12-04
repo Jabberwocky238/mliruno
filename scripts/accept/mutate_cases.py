@@ -74,6 +74,24 @@ class Site:
         return out + g[at:]
 
 
+# values tried for a property no `ods(..)` value is known for
+GUESSES = ["0 : i64", "0 : i32", "1 : i64", "0 : index", "true", '"x"', "@f", "[]", "array<i64>", "array<i32>", "array<i64: 0>", "{}", "i32", "f32", "0.0 : f32", "dense<0> : tensor<1xi32>"]
+
+
+def entry_args(g, site):
+    """(value, type) of the entry block of the region that holds the op, one of each type, the
+    nearest block first"""
+    head = g[:site.ops[0]]
+    out, seen = [], set()
+    for m in reversed(list(re.finditer(r"\^bb\d+\(([^)]*)\):", head))):
+        for part in vc.top_split(m[1]):
+            v, _, t = part.partition(": ")
+            if t and t not in seen:
+                seen.add(t)
+                out.append((v.strip(), t.strip()))
+    return out[:8]
+
+
 def props_of(site):
     if not site.props:
         return {}
@@ -122,6 +140,19 @@ def mutations(g, name, d, missing, ods):
                 ns = sizes[:i] + [0] + sizes[i + 1:]
                 np["operandSegmentSizes"] = "array<i32: " + ", ".join(map(str, ns)) + ">"
             yield (k, item), site.with_(", ".join(nv), show_props(np) if site.props else None, ", ".join(nt))
+        elif item == "not empty" and sizes and len(sizes) == len(operands):
+            gi = [i for i, (n, _) in enumerate(operands) if n == k]
+            if not gi or sizes[gi[0]] != 0:
+                continue
+            i = gi[0]
+            at = sum(sizes[:i])
+            for v, t in entry_args(g, site):
+                nv, nt = vals[:at] + [v] + vals[at:], tys[:at] + [t] + tys[at:]
+                np = dict(p)
+                if "operandSegmentSizes" in np:
+                    ns = sizes[:i] + [1] + sizes[i + 1:]
+                    np["operandSegmentSizes"] = "array<i32: " + ", ".join(map(str, ns)) + ">"
+                yield (k, item), site.with_(", ".join(nv), show_props(np) if site.props else None, ", ".join(nt))
         elif item == "unset" and k in p and site.props:
             np = {a: b for a, b in p.items() if a != k}
             if np:
@@ -130,14 +161,15 @@ def mutations(g, name, d, missing, ods):
                 g2 = site.g[:site.props[0] - 3] + site.g[site.props[1] + 2:]
                 yield (k, item), g2
         elif item == "set" and k not in p:
-            v = value_of(ods.get(k, "")) if k in ods else None
-            np = dict(p)
-            np[k] = v  # None: a unit
-            if site.props:
-                yield (k, item), site.with_(props=show_props(np))
-            else:
-                at = site.ops[1] + 1
-                yield (k, item), site.g[:at] + " <{" + show_props(np) + "}>" + site.g[at:]
+            first = value_of(ods.get(k, "")) if k in ods else None
+            for v in ([first] if first else []) + [None] + GUESSES:
+                np = dict(p)
+                np[k] = v  # None: a unit
+                if site.props:
+                    yield (k, item), site.with_(props=show_props(np))
+                else:
+                    at = site.ops[1] + 1
+                    yield (k, item), site.g[:at] + " <{" + show_props(np) + "}>" + site.g[at:]
 
 
 def work(item):
@@ -147,15 +179,16 @@ def work(item):
     for g in gens:
         have |= vc.ticks(g, name, d)
     missing = vc.checklist(d) - have
-    missing = {m for m in missing if m[1] in ("empty", "unset", "set")}
+    missing = {m for m in missing if m[1] in ("empty", "not empty", "unset", "set")}
     if not missing:
         return path, name, []
     ods = ods_of(text, name)
-    added = []
+    added, tries = [], {}
     for g in gens:
         for want, text2 in mutations(g, name, d, missing, ods):
-            if want not in missing:
+            if want not in missing or tries.get(want, 0) >= 24:
                 continue
+            tries[want] = tries.get(want, 0) + 1
             got = up.takes(text2, name)
             if not got:
                 continue

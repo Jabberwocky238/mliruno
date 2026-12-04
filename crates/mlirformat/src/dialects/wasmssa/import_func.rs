@@ -119,5 +119,125 @@ wasmssa.return %0 : i32
 
 "#,
         }
+        accept import_func_cover_0 {
+            input: r#""builtin.module"() ({
+  "wasmssa.func"() <{exported, functionType = (i32) -> i32, sym_name = "callee"}> ({
+  ^bb0(%arg1: !wasmssa<local ref to i32>):
+    %3 = "wasmssa.local_get"(%arg1) : (!wasmssa<local ref to i32>) -> i32
+    "wasmssa.return"(%3) : (i32) -> ()
+  }) : () -> ()
+  "wasmssa.func"() <{exported, functionType = (i32) -> i32, sym_name = "caller"}> ({
+  ^bb0(%arg0: !wasmssa<local ref to i32>):
+    %1 = "wasmssa.local_get"(%arg0) : (!wasmssa<local ref to i32>) -> i32
+    %2 = "wasmssa.call"(%1) <{callee = @callee}> : (i32) -> i32
+    "wasmssa.return"(%2) : (i32) -> ()
+  }) : () -> ()
+  "wasmssa.import_func"() <{importName = "foo", moduleName = "my_module", sym_name = "func_0", type = () -> i32, arg_attrs = []}> {sym_visibility = "nested"} : () -> ()
+  "wasmssa.func"() <{exported, functionType = () -> i32, sym_name = "user_of_func0"}> ({
+    %0 = "wasmssa.call"() <{callee = @func_0}> : () -> i32
+    "wasmssa.return"(%0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  wasmssa.func exported @callee(%arg0: !wasmssa<local ref to i32>) -> i32 {
+    %0 = wasmssa.local_get %arg0 : ref to i32
+    wasmssa.return %0 : i32
+  }
+  wasmssa.func exported @caller(%arg0: !wasmssa<local ref to i32>) -> i32 {
+    %0 = wasmssa.local_get %arg0 : ref to i32
+    %1 = wasmssa.call @callee(%0) : (i32) -> i32
+    wasmssa.return %1 : i32
+  }
+  wasmssa.import_func "foo" from "my_module" as @func_0 {arg_attrs = [], sym_visibility = "nested", type = () -> i32}
+  wasmssa.func exported @user_of_func0() -> i32 {
+    %0 = wasmssa.call @func_0 : () -> i32
+    wasmssa.return %0 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "wasmssa.func"() <{exported, functionType = (i32) -> i32, sym_name = "callee"}> ({
+  ^bb0(%arg1: !wasmssa<local ref to i32>):
+    %3 = "wasmssa.local_get"(%arg1) : (!wasmssa<local ref to i32>) -> i32
+    "wasmssa.return"(%3) : (i32) -> ()
+  }) : () -> ()
+  "wasmssa.func"() <{exported, functionType = (i32) -> i32, sym_name = "caller"}> ({
+  ^bb0(%arg0: !wasmssa<local ref to i32>):
+    %1 = "wasmssa.local_get"(%arg0) : (!wasmssa<local ref to i32>) -> i32
+    %2 = "wasmssa.call"(%1) <{callee = @callee}> : (i32) -> i32
+    "wasmssa.return"(%2) : (i32) -> ()
+  }) : () -> ()
+  "wasmssa.import_func"() <{arg_attrs = [], importName = "foo", moduleName = "my_module", sym_name = "func_0", type = () -> i32}> {sym_visibility = "nested"} : () -> ()
+  "wasmssa.func"() <{exported, functionType = () -> i32, sym_name = "user_of_func0"}> ({
+    %0 = "wasmssa.call"() <{callee = @func_0}> : () -> i32
+    "wasmssa.return"(%0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept import_func_cover_1 {
+            input: r#""builtin.module"() ({
+  "wasmssa.func"() <{exported, functionType = (i32) -> i32, sym_name = "callee"}> ({
+  ^bb0(%arg1: !wasmssa<local ref to i32>):
+    %3 = "wasmssa.local_get"(%arg1) : (!wasmssa<local ref to i32>) -> i32
+    "wasmssa.return"(%3) : (i32) -> ()
+  }) : () -> ()
+  "wasmssa.func"() <{exported, functionType = (i32) -> i32, sym_name = "caller"}> ({
+  ^bb0(%arg0: !wasmssa<local ref to i32>):
+    %1 = "wasmssa.local_get"(%arg0) : (!wasmssa<local ref to i32>) -> i32
+    %2 = "wasmssa.call"(%1) <{callee = @callee}> : (i32) -> i32
+    "wasmssa.return"(%2) : (i32) -> ()
+  }) : () -> ()
+  "wasmssa.import_func"() <{importName = "foo", moduleName = "my_module", sym_name = "func_0", type = () -> i32, res_attrs = []}> {sym_visibility = "nested"} : () -> ()
+  "wasmssa.func"() <{exported, functionType = () -> i32, sym_name = "user_of_func0"}> ({
+    %0 = "wasmssa.call"() <{callee = @func_0}> : () -> i32
+    "wasmssa.return"(%0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  wasmssa.func exported @callee(%arg0: !wasmssa<local ref to i32>) -> i32 {
+    %0 = wasmssa.local_get %arg0 : ref to i32
+    wasmssa.return %0 : i32
+  }
+  wasmssa.func exported @caller(%arg0: !wasmssa<local ref to i32>) -> i32 {
+    %0 = wasmssa.local_get %arg0 : ref to i32
+    %1 = wasmssa.call @callee(%0) : (i32) -> i32
+    wasmssa.return %1 : i32
+  }
+  wasmssa.import_func "foo" from "my_module" as @func_0 {res_attrs = [], sym_visibility = "nested", type = () -> i32}
+  wasmssa.func exported @user_of_func0() -> i32 {
+    %0 = wasmssa.call @func_0 : () -> i32
+    wasmssa.return %0 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "wasmssa.func"() <{exported, functionType = (i32) -> i32, sym_name = "callee"}> ({
+  ^bb0(%arg1: !wasmssa<local ref to i32>):
+    %3 = "wasmssa.local_get"(%arg1) : (!wasmssa<local ref to i32>) -> i32
+    "wasmssa.return"(%3) : (i32) -> ()
+  }) : () -> ()
+  "wasmssa.func"() <{exported, functionType = (i32) -> i32, sym_name = "caller"}> ({
+  ^bb0(%arg0: !wasmssa<local ref to i32>):
+    %1 = "wasmssa.local_get"(%arg0) : (!wasmssa<local ref to i32>) -> i32
+    %2 = "wasmssa.call"(%1) <{callee = @callee}> : (i32) -> i32
+    "wasmssa.return"(%2) : (i32) -> ()
+  }) : () -> ()
+  "wasmssa.import_func"() <{importName = "foo", moduleName = "my_module", res_attrs = [], sym_name = "func_0", type = () -> i32}> {sym_visibility = "nested"} : () -> ()
+  "wasmssa.func"() <{exported, functionType = () -> i32, sym_name = "user_of_func0"}> ({
+    %0 = "wasmssa.call"() <{callee = @func_0}> : () -> i32
+    "wasmssa.return"(%0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

@@ -332,5 +332,24 @@ llvm.mlir.global private constant @y(dense<1.0> : tensor<8xf32>) { alignment = 3
 
 "#,
         }
+        accept mlir_global_cover_6 {
+            input: r#""builtin.module"() ({
+  "llvm.mlir.global"() <{addr_space = 0 : i32, global_type = !llvm.array<1 x f32>, linkage = #llvm.linkage<internal>, sym_name = "test", unnamed_addr = 0 : i64, value = dense<-0.000000e+00> : tensor<1xf32>, visibility_ = 0 : i64, dbg_exprs = []}> ({
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  llvm.mlir.global internal @test(dense<-0.000000e+00> : tensor<1xf32>) {addr_space = 0 : i32, dbg_exprs = []} : !llvm.array<1 x f32>
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.mlir.global"() <{addr_space = 0 : i32, dbg_exprs = [], global_type = !llvm.array<1 x f32>, linkage = #llvm.linkage<internal>, sym_name = "test", unnamed_addr = 0 : i64, value = dense<-0.000000e+00> : tensor<1xf32>, visibility_ = 0 : i64}> ({
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

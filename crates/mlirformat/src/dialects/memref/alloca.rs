@@ -149,5 +149,31 @@ mod tests {
 
 "#,
         }
+        accept alloca_cover_1 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "alloca"}> ({
+    %0 = "memref.alloca"() <{operandSegmentSizes = array<i32: 0, 0>, alignment = 1 : i64}> : () -> memref<2xf32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @alloca() {
+    %alloca = memref.alloca() {alignment = 1 : i64} : memref<2xf32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "alloca"}> ({
+    %0 = "memref.alloca"() <{alignment = 1 : i64, operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<2xf32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

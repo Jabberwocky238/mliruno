@@ -63,5 +63,107 @@ mod cases {
 
 "#,
         }
+        accept raw_ptr_buffer_atomic_umin_cover_0 {
+            input: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<i32 (ptr<8>, i32, i32, i32)>, linkage = #llvm.linkage<external>, sym_name = "rocdl.raw.ptr.buffer.atomic.i32", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr<8>, %arg1: i32, %arg2: i32, %arg3: i32):
+    %0 = "llvm.mlir.constant"() <{value = 0 : i32}> : () -> i32
+    %1 = "rocdl.raw.ptr.buffer.atomic.smax"(%arg3, %arg0, %arg1, %arg2) <{aux = 0 : i32}> : (i32, !llvm.ptr<8>, i32, i32) -> i32
+    %2 = "rocdl.raw.ptr.buffer.atomic.umin"(%arg3, %arg0, %arg1, %arg2) <{aux = 0 : i32, alias_scopes = []}> : (i32, !llvm.ptr<8>, i32, i32) -> i32
+    "llvm.return"(%2) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  llvm.func @rocdl.raw.ptr.buffer.atomic.i32(%arg0: !llvm.ptr<8>, %arg1: i32, %arg2: i32, %arg3: i32) -> i32 {
+    %0 = llvm.mlir.constant(0 : i32) : i32
+    %1 = rocdl.raw.ptr.buffer.atomic.smax %arg3, %arg0, %arg1, %arg2, 0 : i32
+    %2 = rocdl.raw.ptr.buffer.atomic.umin %arg3, %arg0, %arg1, %arg2, 0 {alias_scopes = []} : i32
+    llvm.return %2 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<i32 (ptr<8>, i32, i32, i32)>, linkage = #llvm.linkage<external>, sym_name = "rocdl.raw.ptr.buffer.atomic.i32", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr<8>, %arg1: i32, %arg2: i32, %arg3: i32):
+    %0 = "llvm.mlir.constant"() <{value = 0 : i32}> : () -> i32
+    %1 = "rocdl.raw.ptr.buffer.atomic.smax"(%arg3, %arg0, %arg1, %arg2) <{aux = 0 : i32}> : (i32, !llvm.ptr<8>, i32, i32) -> i32
+    %2 = "rocdl.raw.ptr.buffer.atomic.umin"(%arg3, %arg0, %arg1, %arg2) <{alias_scopes = [], aux = 0 : i32}> : (i32, !llvm.ptr<8>, i32, i32) -> i32
+    "llvm.return"(%2) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept raw_ptr_buffer_atomic_umin_cover_1 {
+            input: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<i32 (ptr<8>, i32, i32, i32)>, linkage = #llvm.linkage<external>, sym_name = "rocdl.raw.ptr.buffer.atomic.i32", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr<8>, %arg1: i32, %arg2: i32, %arg3: i32):
+    %0 = "llvm.mlir.constant"() <{value = 0 : i32}> : () -> i32
+    %1 = "rocdl.raw.ptr.buffer.atomic.smax"(%arg3, %arg0, %arg1, %arg2) <{aux = 0 : i32}> : (i32, !llvm.ptr<8>, i32, i32) -> i32
+    %2 = "rocdl.raw.ptr.buffer.atomic.umin"(%arg3, %arg0, %arg1, %arg2) <{aux = 0 : i32, noalias_scopes = []}> : (i32, !llvm.ptr<8>, i32, i32) -> i32
+    "llvm.return"(%2) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  llvm.func @rocdl.raw.ptr.buffer.atomic.i32(%arg0: !llvm.ptr<8>, %arg1: i32, %arg2: i32, %arg3: i32) -> i32 {
+    %0 = llvm.mlir.constant(0 : i32) : i32
+    %1 = rocdl.raw.ptr.buffer.atomic.smax %arg3, %arg0, %arg1, %arg2, 0 : i32
+    %2 = rocdl.raw.ptr.buffer.atomic.umin %arg3, %arg0, %arg1, %arg2, 0 {noalias_scopes = []} : i32
+    llvm.return %2 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<i32 (ptr<8>, i32, i32, i32)>, linkage = #llvm.linkage<external>, sym_name = "rocdl.raw.ptr.buffer.atomic.i32", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr<8>, %arg1: i32, %arg2: i32, %arg3: i32):
+    %0 = "llvm.mlir.constant"() <{value = 0 : i32}> : () -> i32
+    %1 = "rocdl.raw.ptr.buffer.atomic.smax"(%arg3, %arg0, %arg1, %arg2) <{aux = 0 : i32}> : (i32, !llvm.ptr<8>, i32, i32) -> i32
+    %2 = "rocdl.raw.ptr.buffer.atomic.umin"(%arg3, %arg0, %arg1, %arg2) <{aux = 0 : i32, noalias_scopes = []}> : (i32, !llvm.ptr<8>, i32, i32) -> i32
+    "llvm.return"(%2) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept raw_ptr_buffer_atomic_umin_cover_2 {
+            input: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<i32 (ptr<8>, i32, i32, i32)>, linkage = #llvm.linkage<external>, sym_name = "rocdl.raw.ptr.buffer.atomic.i32", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr<8>, %arg1: i32, %arg2: i32, %arg3: i32):
+    %0 = "llvm.mlir.constant"() <{value = 0 : i32}> : () -> i32
+    %1 = "rocdl.raw.ptr.buffer.atomic.smax"(%arg3, %arg0, %arg1, %arg2) <{aux = 0 : i32}> : (i32, !llvm.ptr<8>, i32, i32) -> i32
+    %2 = "rocdl.raw.ptr.buffer.atomic.umin"(%arg3, %arg0, %arg1, %arg2) <{aux = 0 : i32, tbaa = []}> : (i32, !llvm.ptr<8>, i32, i32) -> i32
+    "llvm.return"(%2) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  llvm.func @rocdl.raw.ptr.buffer.atomic.i32(%arg0: !llvm.ptr<8>, %arg1: i32, %arg2: i32, %arg3: i32) -> i32 {
+    %0 = llvm.mlir.constant(0 : i32) : i32
+    %1 = rocdl.raw.ptr.buffer.atomic.smax %arg3, %arg0, %arg1, %arg2, 0 : i32
+    %2 = rocdl.raw.ptr.buffer.atomic.umin %arg3, %arg0, %arg1, %arg2, 0 {tbaa = []} : i32
+    llvm.return %2 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<i32 (ptr<8>, i32, i32, i32)>, linkage = #llvm.linkage<external>, sym_name = "rocdl.raw.ptr.buffer.atomic.i32", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr<8>, %arg1: i32, %arg2: i32, %arg3: i32):
+    %0 = "llvm.mlir.constant"() <{value = 0 : i32}> : () -> i32
+    %1 = "rocdl.raw.ptr.buffer.atomic.smax"(%arg3, %arg0, %arg1, %arg2) <{aux = 0 : i32}> : (i32, !llvm.ptr<8>, i32, i32) -> i32
+    %2 = "rocdl.raw.ptr.buffer.atomic.umin"(%arg3, %arg0, %arg1, %arg2) <{aux = 0 : i32, tbaa = []}> : (i32, !llvm.ptr<8>, i32, i32) -> i32
+    "llvm.return"(%2) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

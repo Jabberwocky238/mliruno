@@ -147,5 +147,28 @@ mod tests {
 "#,
             error: r#"'async.func' op result type must be async value type or async token type, but got 'f32'"#,
         }
+        accept func_cover_0 {
+            input: r#""builtin.module"() ({
+  "async.func"() <{function_type = () -> !async.token, sym_name = "async_func_empty", arg_attrs = []}> ({
+    "async.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  async.func @async_func_empty() -> !async.token {
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "async.func"() <{arg_attrs = [], function_type = () -> !async.token, sym_name = "async_func_empty"}> ({
+    "async.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

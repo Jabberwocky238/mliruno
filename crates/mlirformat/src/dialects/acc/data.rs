@@ -255,5 +255,390 @@ mod tests {
 
 "#,
         }
+        accept data_cover_1 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<10xf32>, index) -> (), sym_name = "test"}> ({
+  ^bb0(%arg0: memref<10xf32>, %arg1: index):
+    %0 = "acc.create"(%arg0) <{dataClause = #acc<data_clause acc_create>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = tensor<10xf32>}> : (memref<10xf32>) -> memref<10xf32>
+    "acc.data"(%0) <{operandSegmentSizes = array<i32: 0, 0, 0, 1>, asyncOnly = []}> ({
+      %1 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+      "memref.store"(%1, %arg0, %arg1) : (f32, memref<10xf32>, index) -> ()
+      "acc.serial"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+        %2 = "memref.load"(%arg0, %arg1) : (memref<10xf32>, index) -> f32
+        "acc.yield"() : () -> ()
+      }) : () -> ()
+      "acc.terminator"() : () -> ()
+    }) : (memref<10xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @test(%arg0: memref<10xf32>, %arg1: index) {
+    %0 = acc.create varPtr(%arg0 : memref<10xf32>) varType(tensor<10xf32>) -> memref<10xf32>
+    acc.data async() dataOperands(%0 : memref<10xf32>) {
+      %cst = arith.constant 0.000000e+00 : f32
+      memref.store %cst, %arg0[%arg1] : memref<10xf32>
+      acc.serial {
+        %1 = memref.load %arg0[%arg1] : memref<10xf32>
+        acc.yield
+      }
+      acc.terminator
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<10xf32>, index) -> (), sym_name = "test"}> ({
+  ^bb0(%arg0: memref<10xf32>, %arg1: index):
+    %0 = "acc.create"(%arg0) <{dataClause = #acc<data_clause acc_create>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = tensor<10xf32>}> : (memref<10xf32>) -> memref<10xf32>
+    "acc.data"(%0) <{asyncOnly = [], operandSegmentSizes = array<i32: 0, 0, 0, 1>}> ({
+      %1 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+      "memref.store"(%1, %arg0, %arg1) : (f32, memref<10xf32>, index) -> ()
+      "acc.serial"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+        %2 = "memref.load"(%arg0, %arg1) : (memref<10xf32>, index) -> f32
+        "acc.yield"() : () -> ()
+      }) : () -> ()
+      "acc.terminator"() : () -> ()
+    }) : (memref<10xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept data_cover_2 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<10xf32>, index) -> (), sym_name = "test"}> ({
+  ^bb0(%arg0: memref<10xf32>, %arg1: index):
+    %0 = "acc.create"(%arg0) <{dataClause = #acc<data_clause acc_create>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = tensor<10xf32>}> : (memref<10xf32>) -> memref<10xf32>
+    "acc.data"(%arg1, %0) <{operandSegmentSizes = array<i32: 0, 1, 0, 1>}> ({
+      %1 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+      "memref.store"(%1, %arg0, %arg1) : (f32, memref<10xf32>, index) -> ()
+      "acc.serial"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+        %2 = "memref.load"(%arg0, %arg1) : (memref<10xf32>, index) -> f32
+        "acc.yield"() : () -> ()
+      }) : () -> ()
+      "acc.terminator"() : () -> ()
+    }) : (index, memref<10xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @test(%arg0: memref<10xf32>, %arg1: index) {
+    %0 = acc.create varPtr(%arg0 : memref<10xf32>) varType(tensor<10xf32>) -> memref<10xf32>
+    acc.data async() dataOperands(%0 : memref<10xf32>) {
+      %cst = arith.constant 0.000000e+00 : f32
+      memref.store %cst, %arg0[%arg1] : memref<10xf32>
+      acc.serial {
+        %1 = memref.load %arg0[%arg1] : memref<10xf32>
+        acc.yield
+      }
+      acc.terminator
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<10xf32>, index) -> (), sym_name = "test"}> ({
+  ^bb0(%arg0: memref<10xf32>, %arg1: index):
+    %0 = "acc.create"(%arg0) <{dataClause = #acc<data_clause acc_create>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = tensor<10xf32>}> : (memref<10xf32>) -> memref<10xf32>
+    "acc.data"(%arg1, %0) <{operandSegmentSizes = array<i32: 0, 1, 0, 1>}> ({
+      %1 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+      "memref.store"(%1, %arg0, %arg1) : (f32, memref<10xf32>, index) -> ()
+      "acc.serial"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+        %2 = "memref.load"(%arg0, %arg1) : (memref<10xf32>, index) -> f32
+        "acc.yield"() : () -> ()
+      }) : () -> ()
+      "acc.terminator"() : () -> ()
+    }) : (index, memref<10xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept data_cover_3 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<10xf32>, index) -> (), sym_name = "test"}> ({
+  ^bb0(%arg0: memref<10xf32>, %arg1: index):
+    %0 = "acc.create"(%arg0) <{dataClause = #acc<data_clause acc_create>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = tensor<10xf32>}> : (memref<10xf32>) -> memref<10xf32>
+    "acc.data"(%0) <{operandSegmentSizes = array<i32: 0, 0, 0, 1>, asyncOperandsDeviceType = []}> ({
+      %1 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+      "memref.store"(%1, %arg0, %arg1) : (f32, memref<10xf32>, index) -> ()
+      "acc.serial"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+        %2 = "memref.load"(%arg0, %arg1) : (memref<10xf32>, index) -> f32
+        "acc.yield"() : () -> ()
+      }) : () -> ()
+      "acc.terminator"() : () -> ()
+    }) : (memref<10xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @test(%arg0: memref<10xf32>, %arg1: index) {
+    %0 = acc.create varPtr(%arg0 : memref<10xf32>) varType(tensor<10xf32>) -> memref<10xf32>
+    acc.data async() dataOperands(%0 : memref<10xf32>) {
+      %cst = arith.constant 0.000000e+00 : f32
+      memref.store %cst, %arg0[%arg1] : memref<10xf32>
+      acc.serial {
+        %1 = memref.load %arg0[%arg1] : memref<10xf32>
+        acc.yield
+      }
+      acc.terminator
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<10xf32>, index) -> (), sym_name = "test"}> ({
+  ^bb0(%arg0: memref<10xf32>, %arg1: index):
+    %0 = "acc.create"(%arg0) <{dataClause = #acc<data_clause acc_create>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = tensor<10xf32>}> : (memref<10xf32>) -> memref<10xf32>
+    "acc.data"(%0) <{asyncOperandsDeviceType = [], operandSegmentSizes = array<i32: 0, 0, 0, 1>}> ({
+      %1 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+      "memref.store"(%1, %arg0, %arg1) : (f32, memref<10xf32>, index) -> ()
+      "acc.serial"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+        %2 = "memref.load"(%arg0, %arg1) : (memref<10xf32>, index) -> f32
+        "acc.yield"() : () -> ()
+      }) : () -> ()
+      "acc.terminator"() : () -> ()
+    }) : (memref<10xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept data_cover_4 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<10xf32>, index) -> (), sym_name = "test"}> ({
+  ^bb0(%arg0: memref<10xf32>, %arg1: index):
+    %0 = "acc.create"(%arg0) <{dataClause = #acc<data_clause acc_create>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = tensor<10xf32>}> : (memref<10xf32>) -> memref<10xf32>
+    "acc.data"(%0) <{operandSegmentSizes = array<i32: 0, 0, 0, 1>, hasWaitDevnum = []}> ({
+      %1 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+      "memref.store"(%1, %arg0, %arg1) : (f32, memref<10xf32>, index) -> ()
+      "acc.serial"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+        %2 = "memref.load"(%arg0, %arg1) : (memref<10xf32>, index) -> f32
+        "acc.yield"() : () -> ()
+      }) : () -> ()
+      "acc.terminator"() : () -> ()
+    }) : (memref<10xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @test(%arg0: memref<10xf32>, %arg1: index) {
+    %0 = acc.create varPtr(%arg0 : memref<10xf32>) varType(tensor<10xf32>) -> memref<10xf32>
+    acc.data dataOperands(%0 : memref<10xf32>) wait() {
+      %cst = arith.constant 0.000000e+00 : f32
+      memref.store %cst, %arg0[%arg1] : memref<10xf32>
+      acc.serial {
+        %1 = memref.load %arg0[%arg1] : memref<10xf32>
+        acc.yield
+      }
+      acc.terminator
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<10xf32>, index) -> (), sym_name = "test"}> ({
+  ^bb0(%arg0: memref<10xf32>, %arg1: index):
+    %0 = "acc.create"(%arg0) <{dataClause = #acc<data_clause acc_create>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = tensor<10xf32>}> : (memref<10xf32>) -> memref<10xf32>
+    "acc.data"(%0) <{hasWaitDevnum = [], operandSegmentSizes = array<i32: 0, 0, 0, 1>}> ({
+      %1 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+      "memref.store"(%1, %arg0, %arg1) : (f32, memref<10xf32>, index) -> ()
+      "acc.serial"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+        %2 = "memref.load"(%arg0, %arg1) : (memref<10xf32>, index) -> f32
+        "acc.yield"() : () -> ()
+      }) : () -> ()
+      "acc.terminator"() : () -> ()
+    }) : (memref<10xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept data_cover_5 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<10xf32>, index) -> (), sym_name = "test"}> ({
+  ^bb0(%arg0: memref<10xf32>, %arg1: index):
+    %0 = "acc.create"(%arg0) <{dataClause = #acc<data_clause acc_create>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = tensor<10xf32>}> : (memref<10xf32>) -> memref<10xf32>
+    "acc.data"(%0) <{operandSegmentSizes = array<i32: 0, 0, 0, 1>, waitOnly = []}> ({
+      %1 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+      "memref.store"(%1, %arg0, %arg1) : (f32, memref<10xf32>, index) -> ()
+      "acc.serial"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+        %2 = "memref.load"(%arg0, %arg1) : (memref<10xf32>, index) -> f32
+        "acc.yield"() : () -> ()
+      }) : () -> ()
+      "acc.terminator"() : () -> ()
+    }) : (memref<10xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @test(%arg0: memref<10xf32>, %arg1: index) {
+    %0 = acc.create varPtr(%arg0 : memref<10xf32>) varType(tensor<10xf32>) -> memref<10xf32>
+    acc.data dataOperands(%0 : memref<10xf32>) wait() {
+      %cst = arith.constant 0.000000e+00 : f32
+      memref.store %cst, %arg0[%arg1] : memref<10xf32>
+      acc.serial {
+        %1 = memref.load %arg0[%arg1] : memref<10xf32>
+        acc.yield
+      }
+      acc.terminator
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<10xf32>, index) -> (), sym_name = "test"}> ({
+  ^bb0(%arg0: memref<10xf32>, %arg1: index):
+    %0 = "acc.create"(%arg0) <{dataClause = #acc<data_clause acc_create>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = tensor<10xf32>}> : (memref<10xf32>) -> memref<10xf32>
+    "acc.data"(%0) <{operandSegmentSizes = array<i32: 0, 0, 0, 1>, waitOnly = []}> ({
+      %1 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+      "memref.store"(%1, %arg0, %arg1) : (f32, memref<10xf32>, index) -> ()
+      "acc.serial"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+        %2 = "memref.load"(%arg0, %arg1) : (memref<10xf32>, index) -> f32
+        "acc.yield"() : () -> ()
+      }) : () -> ()
+      "acc.terminator"() : () -> ()
+    }) : (memref<10xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept data_cover_6 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<10xf32>, index) -> (), sym_name = "test"}> ({
+  ^bb0(%arg0: memref<10xf32>, %arg1: index):
+    %0 = "acc.create"(%arg0) <{dataClause = #acc<data_clause acc_create>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = tensor<10xf32>}> : (memref<10xf32>) -> memref<10xf32>
+    "acc.data"(%arg1, %0) <{operandSegmentSizes = array<i32: 0, 0, 1, 1>}> ({
+      %1 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+      "memref.store"(%1, %arg0, %arg1) : (f32, memref<10xf32>, index) -> ()
+      "acc.serial"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+        %2 = "memref.load"(%arg0, %arg1) : (memref<10xf32>, index) -> f32
+        "acc.yield"() : () -> ()
+      }) : () -> ()
+      "acc.terminator"() : () -> ()
+    }) : (index, memref<10xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @test(%arg0: memref<10xf32>, %arg1: index) {
+    %0 = acc.create varPtr(%arg0 : memref<10xf32>) varType(tensor<10xf32>) -> memref<10xf32>
+    acc.data dataOperands(%0 : memref<10xf32>) wait() {
+      %cst = arith.constant 0.000000e+00 : f32
+      memref.store %cst, %arg0[%arg1] : memref<10xf32>
+      acc.serial {
+        %1 = memref.load %arg0[%arg1] : memref<10xf32>
+        acc.yield
+      }
+      acc.terminator
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<10xf32>, index) -> (), sym_name = "test"}> ({
+  ^bb0(%arg0: memref<10xf32>, %arg1: index):
+    %0 = "acc.create"(%arg0) <{dataClause = #acc<data_clause acc_create>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = tensor<10xf32>}> : (memref<10xf32>) -> memref<10xf32>
+    "acc.data"(%arg1, %0) <{operandSegmentSizes = array<i32: 0, 0, 1, 1>}> ({
+      %1 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+      "memref.store"(%1, %arg0, %arg1) : (f32, memref<10xf32>, index) -> ()
+      "acc.serial"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+        %2 = "memref.load"(%arg0, %arg1) : (memref<10xf32>, index) -> f32
+        "acc.yield"() : () -> ()
+      }) : () -> ()
+      "acc.terminator"() : () -> ()
+    }) : (index, memref<10xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept data_cover_7 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<10xf32>, index) -> (), sym_name = "test"}> ({
+  ^bb0(%arg0: memref<10xf32>, %arg1: index):
+    %0 = "acc.create"(%arg0) <{dataClause = #acc<data_clause acc_create>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = tensor<10xf32>}> : (memref<10xf32>) -> memref<10xf32>
+    "acc.data"(%0) <{operandSegmentSizes = array<i32: 0, 0, 0, 1>, waitOperandsDeviceType = []}> ({
+      %1 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+      "memref.store"(%1, %arg0, %arg1) : (f32, memref<10xf32>, index) -> ()
+      "acc.serial"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+        %2 = "memref.load"(%arg0, %arg1) : (memref<10xf32>, index) -> f32
+        "acc.yield"() : () -> ()
+      }) : () -> ()
+      "acc.terminator"() : () -> ()
+    }) : (memref<10xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @test(%arg0: memref<10xf32>, %arg1: index) {
+    %0 = acc.create varPtr(%arg0 : memref<10xf32>) varType(tensor<10xf32>) -> memref<10xf32>
+    acc.data dataOperands(%0 : memref<10xf32>) wait() {
+      %cst = arith.constant 0.000000e+00 : f32
+      memref.store %cst, %arg0[%arg1] : memref<10xf32>
+      acc.serial {
+        %1 = memref.load %arg0[%arg1] : memref<10xf32>
+        acc.yield
+      }
+      acc.terminator
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<10xf32>, index) -> (), sym_name = "test"}> ({
+  ^bb0(%arg0: memref<10xf32>, %arg1: index):
+    %0 = "acc.create"(%arg0) <{dataClause = #acc<data_clause acc_create>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = tensor<10xf32>}> : (memref<10xf32>) -> memref<10xf32>
+    "acc.data"(%0) <{operandSegmentSizes = array<i32: 0, 0, 0, 1>, waitOperandsDeviceType = []}> ({
+      %1 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+      "memref.store"(%1, %arg0, %arg1) : (f32, memref<10xf32>, index) -> ()
+      "acc.serial"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+        %2 = "memref.load"(%arg0, %arg1) : (memref<10xf32>, index) -> f32
+        "acc.yield"() : () -> ()
+      }) : () -> ()
+      "acc.terminator"() : () -> ()
+    }) : (memref<10xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

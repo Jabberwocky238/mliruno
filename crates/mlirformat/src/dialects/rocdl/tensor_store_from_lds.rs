@@ -82,5 +82,98 @@ mod cases {
 
 "#,
         }
+        accept tensor_store_from_lds_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<4xi32>, vector<8xi32>, vector<4xi32>, vector<4xi32>, vector<8xi32>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: vector<4xi32>, %arg1: vector<8xi32>, %arg2: vector<4xi32>, %arg3: vector<4xi32>, %arg4: vector<8xi32>):
+    "rocdl.tensor.load.to.lds"(%arg0, %arg1, %arg2, %arg3, %arg4) <{cachePolicy = 0 : i32}> : (vector<4xi32>, vector<8xi32>, vector<4xi32>, vector<4xi32>, vector<8xi32>) -> ()
+    "rocdl.tensor.store.from.lds"(%arg0, %arg1, %arg2, %arg3, %arg4) <{cachePolicy = 0 : i32, alias_scopes = []}> : (vector<4xi32>, vector<8xi32>, vector<4xi32>, vector<4xi32>, vector<8xi32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: vector<4xi32>, %arg1: vector<8xi32>, %arg2: vector<4xi32>, %arg3: vector<4xi32>, %arg4: vector<8xi32>) {
+    rocdl.tensor.load.to.lds %arg0, %arg1, %arg2, %arg3, %arg4, 0 : vector<4xi32>, vector<8xi32>
+    rocdl.tensor.store.from.lds %arg0, %arg1, %arg2, %arg3, %arg4, 0 {alias_scopes = []} : vector<4xi32>, vector<8xi32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<4xi32>, vector<8xi32>, vector<4xi32>, vector<4xi32>, vector<8xi32>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: vector<4xi32>, %arg1: vector<8xi32>, %arg2: vector<4xi32>, %arg3: vector<4xi32>, %arg4: vector<8xi32>):
+    "rocdl.tensor.load.to.lds"(%arg0, %arg1, %arg2, %arg3, %arg4) <{cachePolicy = 0 : i32}> : (vector<4xi32>, vector<8xi32>, vector<4xi32>, vector<4xi32>, vector<8xi32>) -> ()
+    "rocdl.tensor.store.from.lds"(%arg0, %arg1, %arg2, %arg3, %arg4) <{alias_scopes = [], cachePolicy = 0 : i32}> : (vector<4xi32>, vector<8xi32>, vector<4xi32>, vector<4xi32>, vector<8xi32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept tensor_store_from_lds_cover_1 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<4xi32>, vector<8xi32>, vector<4xi32>, vector<4xi32>, vector<8xi32>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: vector<4xi32>, %arg1: vector<8xi32>, %arg2: vector<4xi32>, %arg3: vector<4xi32>, %arg4: vector<8xi32>):
+    "rocdl.tensor.load.to.lds"(%arg0, %arg1, %arg2, %arg3, %arg4) <{cachePolicy = 0 : i32}> : (vector<4xi32>, vector<8xi32>, vector<4xi32>, vector<4xi32>, vector<8xi32>) -> ()
+    "rocdl.tensor.store.from.lds"(%arg0, %arg1, %arg2, %arg3, %arg4) <{cachePolicy = 0 : i32, noalias_scopes = []}> : (vector<4xi32>, vector<8xi32>, vector<4xi32>, vector<4xi32>, vector<8xi32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: vector<4xi32>, %arg1: vector<8xi32>, %arg2: vector<4xi32>, %arg3: vector<4xi32>, %arg4: vector<8xi32>) {
+    rocdl.tensor.load.to.lds %arg0, %arg1, %arg2, %arg3, %arg4, 0 : vector<4xi32>, vector<8xi32>
+    rocdl.tensor.store.from.lds %arg0, %arg1, %arg2, %arg3, %arg4, 0 {noalias_scopes = []} : vector<4xi32>, vector<8xi32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<4xi32>, vector<8xi32>, vector<4xi32>, vector<4xi32>, vector<8xi32>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: vector<4xi32>, %arg1: vector<8xi32>, %arg2: vector<4xi32>, %arg3: vector<4xi32>, %arg4: vector<8xi32>):
+    "rocdl.tensor.load.to.lds"(%arg0, %arg1, %arg2, %arg3, %arg4) <{cachePolicy = 0 : i32}> : (vector<4xi32>, vector<8xi32>, vector<4xi32>, vector<4xi32>, vector<8xi32>) -> ()
+    "rocdl.tensor.store.from.lds"(%arg0, %arg1, %arg2, %arg3, %arg4) <{cachePolicy = 0 : i32, noalias_scopes = []}> : (vector<4xi32>, vector<8xi32>, vector<4xi32>, vector<4xi32>, vector<8xi32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept tensor_store_from_lds_cover_2 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<4xi32>, vector<8xi32>, vector<4xi32>, vector<4xi32>, vector<8xi32>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: vector<4xi32>, %arg1: vector<8xi32>, %arg2: vector<4xi32>, %arg3: vector<4xi32>, %arg4: vector<8xi32>):
+    "rocdl.tensor.load.to.lds"(%arg0, %arg1, %arg2, %arg3, %arg4) <{cachePolicy = 0 : i32}> : (vector<4xi32>, vector<8xi32>, vector<4xi32>, vector<4xi32>, vector<8xi32>) -> ()
+    "rocdl.tensor.store.from.lds"(%arg0, %arg1, %arg2, %arg3, %arg4) <{cachePolicy = 0 : i32, tbaa = []}> : (vector<4xi32>, vector<8xi32>, vector<4xi32>, vector<4xi32>, vector<8xi32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: vector<4xi32>, %arg1: vector<8xi32>, %arg2: vector<4xi32>, %arg3: vector<4xi32>, %arg4: vector<8xi32>) {
+    rocdl.tensor.load.to.lds %arg0, %arg1, %arg2, %arg3, %arg4, 0 : vector<4xi32>, vector<8xi32>
+    rocdl.tensor.store.from.lds %arg0, %arg1, %arg2, %arg3, %arg4, 0 {tbaa = []} : vector<4xi32>, vector<8xi32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<4xi32>, vector<8xi32>, vector<4xi32>, vector<4xi32>, vector<8xi32>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: vector<4xi32>, %arg1: vector<8xi32>, %arg2: vector<4xi32>, %arg3: vector<4xi32>, %arg4: vector<8xi32>):
+    "rocdl.tensor.load.to.lds"(%arg0, %arg1, %arg2, %arg3, %arg4) <{cachePolicy = 0 : i32}> : (vector<4xi32>, vector<8xi32>, vector<4xi32>, vector<4xi32>, vector<8xi32>) -> ()
+    "rocdl.tensor.store.from.lds"(%arg0, %arg1, %arg2, %arg3, %arg4) <{cachePolicy = 0 : i32, tbaa = []}> : (vector<4xi32>, vector<8xi32>, vector<4xi32>, vector<4xi32>, vector<8xi32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

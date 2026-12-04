@@ -878,5 +878,73 @@ func.func @testkernelspriv(%a: memref<10xf32>, %b: memref<10xf32>, %c: memref<10
 
 "#,
         }
+        accept kernels_cover_8 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<5xi32>, i1) -> (), sym_name = "test_kernels_if"}> ({
+  ^bb0(%arg0: memref<5xi32>, %arg1: i1):
+    %0 = "arith.constant"() <{value = 1 : i32}> : () -> i32
+    %1 = "arith.constant"() <{value = 1 : index}> : () -> index
+    %2 = "arith.constant"() <{value = 5 : index}> : () -> index
+    %3 = "acc.copyin"(%arg0) <{dataClause = #acc<data_clause acc_copyin>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = i32}> : (memref<5xi32>) -> memref<5xi32>
+    %4 = "acc.create"(%arg0) <{dataClause = #acc<data_clause acc_copyout>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = i32}> : (memref<5xi32>) -> memref<5xi32>
+    "acc.kernels"(%arg1, %arg1, %3, %4) <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 2>}> ({
+      "scf.for"(%1, %2, %1) ({
+      ^bb0(%arg2: index):
+        "memref.store"(%0, %arg0, %arg2) : (i32, memref<5xi32>, index) -> ()
+        "scf.yield"() : () -> ()
+      }) : (index, index, index) -> ()
+      "acc.terminator"() : () -> ()
+    }) : (i1, i1, memref<5xi32>, memref<5xi32>) -> ()
+    "acc.delete"(%4) <{dataClause = #acc<data_clause acc_delete>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0>, structured = true}> : (memref<5xi32>) -> ()
+    "acc.copyout"(%3, %arg0) <{dataClause = #acc<data_clause acc_copyout>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 1, 0, 0>, structured = true, varType = i32}> : (memref<5xi32>, memref<5xi32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @test_kernels_if(%arg0: memref<5xi32>, %arg1: i1) {
+    %c1_i32 = arith.constant 1 : i32
+    %c1 = arith.constant 1 : index
+    %c5 = arith.constant 5 : index
+    %0 = acc.copyin varPtr(%arg0 : memref<5xi32>) -> memref<5xi32>
+    %1 = acc.create varPtr(%arg0 : memref<5xi32>) -> memref<5xi32> {dataClause = #acc<data_clause acc_copyout>}
+    acc.kernels dataOperands(%0, %1 : memref<5xi32>, memref<5xi32>) self(%arg1) if(%arg1) {
+      scf.for %arg2 = %c1 to %c5 step %c1 {
+        memref.store %c1_i32, %arg0[%arg2] : memref<5xi32>
+      }
+      acc.terminator
+    }
+    acc.delete accPtr(%1 : memref<5xi32>)
+    acc.copyout accPtr(%0 : memref<5xi32>) to varPtr(%arg0 : memref<5xi32>)
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<5xi32>, i1) -> (), sym_name = "test_kernels_if"}> ({
+  ^bb0(%arg0: memref<5xi32>, %arg1: i1):
+    %0 = "arith.constant"() <{value = 1 : i32}> : () -> i32
+    %1 = "arith.constant"() <{value = 1 : index}> : () -> index
+    %2 = "arith.constant"() <{value = 5 : index}> : () -> index
+    %3 = "acc.copyin"(%arg0) <{dataClause = #acc<data_clause acc_copyin>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = i32}> : (memref<5xi32>) -> memref<5xi32>
+    %4 = "acc.create"(%arg0) <{dataClause = #acc<data_clause acc_copyout>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = i32}> : (memref<5xi32>) -> memref<5xi32>
+    "acc.kernels"(%arg1, %arg1, %3, %4) <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 2>}> ({
+      "scf.for"(%1, %2, %1) ({
+      ^bb0(%arg2: index):
+        "memref.store"(%0, %arg0, %arg2) : (i32, memref<5xi32>, index) -> ()
+        "scf.yield"() : () -> ()
+      }) : (index, index, index) -> ()
+      "acc.terminator"() : () -> ()
+    }) : (i1, i1, memref<5xi32>, memref<5xi32>) -> ()
+    "acc.delete"(%4) <{dataClause = #acc<data_clause acc_delete>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0>, structured = true}> : (memref<5xi32>) -> ()
+    "acc.copyout"(%3, %arg0) <{dataClause = #acc<data_clause acc_copyout>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 1, 0, 0>, structured = true, varType = i32}> : (memref<5xi32>, memref<5xi32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

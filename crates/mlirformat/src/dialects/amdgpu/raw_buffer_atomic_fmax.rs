@@ -106,5 +106,39 @@ mod tests {
 
 "#,
         }
+        accept raw_buffer_atomic_fmax_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f64, memref<?xf64>, i32) -> (), sym_name = "atomic_fmax_f64"}> ({
+  ^bb0(%arg0: f64, %arg1: memref<?xf64>, %arg2: i32):
+    "gpu.printf"() <{format = "Begin\0A"}> : () -> ()
+    %0 = "amdgpu.raw_buffer_atomic_fmax"(%arg0, %arg1, %arg2, %arg2) <{boundsCheck = true, operandSegmentSizes = array<i32: 1, 1, 1, 1>}> : (f64, memref<?xf64>, i32, i32) -> f64
+    "gpu.printf"() <{format = "End\0A"}> : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @atomic_fmax_f64(%arg0: f64, %arg1: memref<?xf64>, %arg2: i32) {
+    gpu.printf "Begin\0A"
+    %0 = amdgpu.raw_buffer_atomic_fmax %arg0 -> %arg1[%arg2] sgprOffset %arg2 : f64 -> memref<?xf64>, i32
+    gpu.printf "End\0A"
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f64, memref<?xf64>, i32) -> (), sym_name = "atomic_fmax_f64"}> ({
+  ^bb0(%arg0: f64, %arg1: memref<?xf64>, %arg2: i32):
+    "gpu.printf"() <{format = "Begin\0A"}> : () -> ()
+    %0 = "amdgpu.raw_buffer_atomic_fmax"(%arg0, %arg1, %arg2, %arg2) <{boundsCheck = true, operandSegmentSizes = array<i32: 1, 1, 1, 1>}> : (f64, memref<?xf64>, i32, i32) -> f64
+    "gpu.printf"() <{format = "End\0A"}> : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

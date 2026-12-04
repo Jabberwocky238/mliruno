@@ -127,5 +127,33 @@ mod tests {
 
 "#,
         }
+        accept named_sequence_cover_0 {
+            input: r#""builtin.module"() ({
+  "transform.named_sequence"() <{function_type = (!transform.any_op) -> (), sym_name = "__transform_main", sym_visibility = "private", res_attrs = []}> ({
+  ^bb0(%arg0: !transform.any_op):
+    "transform.print"(%arg0) <{name = "in self-contained"}> : (!transform.any_op) -> ()
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+}) {transform.with_named_sequence} : () -> ()
+
+"#,
+            custom: r#"module attributes {transform.with_named_sequence} {
+  transform.named_sequence private @__transform_main(%arg0: !transform.any_op) {
+    transform.print %arg0 {name = "in self-contained"} : !transform.any_op
+    transform.yield 
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "transform.named_sequence"() <{function_type = (!transform.any_op) -> (), res_attrs = [], sym_name = "__transform_main", sym_visibility = "private"}> ({
+  ^bb0(%arg0: !transform.any_op):
+    "transform.print"(%arg0) <{name = "in self-contained"}> : (!transform.any_op) -> ()
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+}) {transform.with_named_sequence} : () -> ()
+
+"#,
+        }
     }
 }

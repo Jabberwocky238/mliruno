@@ -170,5 +170,205 @@ mod tests {
 
 "#,
         }
+        accept intr_memcpy_inline_cover_1 {
+            input: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<i32 (ptr)>, linkage = #llvm.linkage<external>, sym_name = "basic_memcpy_inline", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    %0 = "llvm.mlir.constant"() <{value = 1 : i32}> : () -> i32
+    %1 = "llvm.alloca"(%0) <{elem_type = i32}> : (i32) -> !llvm.ptr
+    %2 = "llvm.mlir.constant"() <{value = false}> : () -> i1
+    "llvm.intr.memcpy.inline"(%1, %arg0) <{isVolatile = false, len = 4 : i32, access_groups = []}> : (!llvm.ptr, !llvm.ptr) -> ()
+    %3 = "llvm.load"(%1) <{ordering = 0 : i64}> : (!llvm.ptr) -> i32
+    "llvm.return"(%3) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  llvm.func @basic_memcpy_inline(%arg0: !llvm.ptr) -> i32 {
+    %0 = llvm.mlir.constant(1 : i32) : i32
+    %1 = llvm.alloca %0 x i32 : (i32) -> !llvm.ptr
+    %2 = llvm.mlir.constant(false) : i1
+    "llvm.intr.memcpy.inline"(%1, %arg0) <{access_groups = [], isVolatile = false, len = 4 : i32}> : (!llvm.ptr, !llvm.ptr) -> ()
+    %3 = llvm.load %1 : !llvm.ptr -> i32
+    llvm.return %3 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<i32 (ptr)>, linkage = #llvm.linkage<external>, sym_name = "basic_memcpy_inline", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    %0 = "llvm.mlir.constant"() <{value = 1 : i32}> : () -> i32
+    %1 = "llvm.alloca"(%0) <{elem_type = i32}> : (i32) -> !llvm.ptr
+    %2 = "llvm.mlir.constant"() <{value = false}> : () -> i1
+    "llvm.intr.memcpy.inline"(%1, %arg0) <{access_groups = [], isVolatile = false, len = 4 : i32}> : (!llvm.ptr, !llvm.ptr) -> ()
+    %3 = "llvm.load"(%1) <{ordering = 0 : i64}> : (!llvm.ptr) -> i32
+    "llvm.return"(%3) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept intr_memcpy_inline_cover_2 {
+            input: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<i32 (ptr)>, linkage = #llvm.linkage<external>, sym_name = "basic_memcpy_inline", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    %0 = "llvm.mlir.constant"() <{value = 1 : i32}> : () -> i32
+    %1 = "llvm.alloca"(%0) <{elem_type = i32}> : (i32) -> !llvm.ptr
+    %2 = "llvm.mlir.constant"() <{value = false}> : () -> i1
+    "llvm.intr.memcpy.inline"(%1, %arg0) <{isVolatile = false, len = 4 : i32, alias_scopes = []}> : (!llvm.ptr, !llvm.ptr) -> ()
+    %3 = "llvm.load"(%1) <{ordering = 0 : i64}> : (!llvm.ptr) -> i32
+    "llvm.return"(%3) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  llvm.func @basic_memcpy_inline(%arg0: !llvm.ptr) -> i32 {
+    %0 = llvm.mlir.constant(1 : i32) : i32
+    %1 = llvm.alloca %0 x i32 : (i32) -> !llvm.ptr
+    %2 = llvm.mlir.constant(false) : i1
+    "llvm.intr.memcpy.inline"(%1, %arg0) <{alias_scopes = [], isVolatile = false, len = 4 : i32}> : (!llvm.ptr, !llvm.ptr) -> ()
+    %3 = llvm.load %1 : !llvm.ptr -> i32
+    llvm.return %3 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<i32 (ptr)>, linkage = #llvm.linkage<external>, sym_name = "basic_memcpy_inline", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    %0 = "llvm.mlir.constant"() <{value = 1 : i32}> : () -> i32
+    %1 = "llvm.alloca"(%0) <{elem_type = i32}> : (i32) -> !llvm.ptr
+    %2 = "llvm.mlir.constant"() <{value = false}> : () -> i1
+    "llvm.intr.memcpy.inline"(%1, %arg0) <{alias_scopes = [], isVolatile = false, len = 4 : i32}> : (!llvm.ptr, !llvm.ptr) -> ()
+    %3 = "llvm.load"(%1) <{ordering = 0 : i64}> : (!llvm.ptr) -> i32
+    "llvm.return"(%3) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept intr_memcpy_inline_cover_3 {
+            input: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<i32 (ptr)>, linkage = #llvm.linkage<external>, sym_name = "basic_memcpy_inline", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    %0 = "llvm.mlir.constant"() <{value = 1 : i32}> : () -> i32
+    %1 = "llvm.alloca"(%0) <{elem_type = i32}> : (i32) -> !llvm.ptr
+    %2 = "llvm.mlir.constant"() <{value = false}> : () -> i1
+    "llvm.intr.memcpy.inline"(%1, %arg0) <{isVolatile = false, len = 4 : i32, noalias_scopes = []}> : (!llvm.ptr, !llvm.ptr) -> ()
+    %3 = "llvm.load"(%1) <{ordering = 0 : i64}> : (!llvm.ptr) -> i32
+    "llvm.return"(%3) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  llvm.func @basic_memcpy_inline(%arg0: !llvm.ptr) -> i32 {
+    %0 = llvm.mlir.constant(1 : i32) : i32
+    %1 = llvm.alloca %0 x i32 : (i32) -> !llvm.ptr
+    %2 = llvm.mlir.constant(false) : i1
+    "llvm.intr.memcpy.inline"(%1, %arg0) <{isVolatile = false, len = 4 : i32, noalias_scopes = []}> : (!llvm.ptr, !llvm.ptr) -> ()
+    %3 = llvm.load %1 : !llvm.ptr -> i32
+    llvm.return %3 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<i32 (ptr)>, linkage = #llvm.linkage<external>, sym_name = "basic_memcpy_inline", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    %0 = "llvm.mlir.constant"() <{value = 1 : i32}> : () -> i32
+    %1 = "llvm.alloca"(%0) <{elem_type = i32}> : (i32) -> !llvm.ptr
+    %2 = "llvm.mlir.constant"() <{value = false}> : () -> i1
+    "llvm.intr.memcpy.inline"(%1, %arg0) <{isVolatile = false, len = 4 : i32, noalias_scopes = []}> : (!llvm.ptr, !llvm.ptr) -> ()
+    %3 = "llvm.load"(%1) <{ordering = 0 : i64}> : (!llvm.ptr) -> i32
+    "llvm.return"(%3) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept intr_memcpy_inline_cover_4 {
+            input: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<i32 (ptr)>, linkage = #llvm.linkage<external>, sym_name = "basic_memcpy_inline", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    %0 = "llvm.mlir.constant"() <{value = 1 : i32}> : () -> i32
+    %1 = "llvm.alloca"(%0) <{elem_type = i32}> : (i32) -> !llvm.ptr
+    %2 = "llvm.mlir.constant"() <{value = false}> : () -> i1
+    "llvm.intr.memcpy.inline"(%1, %arg0) <{isVolatile = false, len = 4 : i32, res_attrs = []}> : (!llvm.ptr, !llvm.ptr) -> ()
+    %3 = "llvm.load"(%1) <{ordering = 0 : i64}> : (!llvm.ptr) -> i32
+    "llvm.return"(%3) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  llvm.func @basic_memcpy_inline(%arg0: !llvm.ptr) -> i32 {
+    %0 = llvm.mlir.constant(1 : i32) : i32
+    %1 = llvm.alloca %0 x i32 : (i32) -> !llvm.ptr
+    %2 = llvm.mlir.constant(false) : i1
+    "llvm.intr.memcpy.inline"(%1, %arg0) <{isVolatile = false, len = 4 : i32, res_attrs = []}> : (!llvm.ptr, !llvm.ptr) -> ()
+    %3 = llvm.load %1 : !llvm.ptr -> i32
+    llvm.return %3 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<i32 (ptr)>, linkage = #llvm.linkage<external>, sym_name = "basic_memcpy_inline", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    %0 = "llvm.mlir.constant"() <{value = 1 : i32}> : () -> i32
+    %1 = "llvm.alloca"(%0) <{elem_type = i32}> : (i32) -> !llvm.ptr
+    %2 = "llvm.mlir.constant"() <{value = false}> : () -> i1
+    "llvm.intr.memcpy.inline"(%1, %arg0) <{isVolatile = false, len = 4 : i32, res_attrs = []}> : (!llvm.ptr, !llvm.ptr) -> ()
+    %3 = "llvm.load"(%1) <{ordering = 0 : i64}> : (!llvm.ptr) -> i32
+    "llvm.return"(%3) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept intr_memcpy_inline_cover_5 {
+            input: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<i32 (ptr)>, linkage = #llvm.linkage<external>, sym_name = "basic_memcpy_inline", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    %0 = "llvm.mlir.constant"() <{value = 1 : i32}> : () -> i32
+    %1 = "llvm.alloca"(%0) <{elem_type = i32}> : (i32) -> !llvm.ptr
+    %2 = "llvm.mlir.constant"() <{value = false}> : () -> i1
+    "llvm.intr.memcpy.inline"(%1, %arg0) <{isVolatile = false, len = 4 : i32, tbaa = []}> : (!llvm.ptr, !llvm.ptr) -> ()
+    %3 = "llvm.load"(%1) <{ordering = 0 : i64}> : (!llvm.ptr) -> i32
+    "llvm.return"(%3) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  llvm.func @basic_memcpy_inline(%arg0: !llvm.ptr) -> i32 {
+    %0 = llvm.mlir.constant(1 : i32) : i32
+    %1 = llvm.alloca %0 x i32 : (i32) -> !llvm.ptr
+    %2 = llvm.mlir.constant(false) : i1
+    "llvm.intr.memcpy.inline"(%1, %arg0) <{isVolatile = false, len = 4 : i32, tbaa = []}> : (!llvm.ptr, !llvm.ptr) -> ()
+    %3 = llvm.load %1 : !llvm.ptr -> i32
+    llvm.return %3 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<i32 (ptr)>, linkage = #llvm.linkage<external>, sym_name = "basic_memcpy_inline", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    %0 = "llvm.mlir.constant"() <{value = 1 : i32}> : () -> i32
+    %1 = "llvm.alloca"(%0) <{elem_type = i32}> : (i32) -> !llvm.ptr
+    %2 = "llvm.mlir.constant"() <{value = false}> : () -> i1
+    "llvm.intr.memcpy.inline"(%1, %arg0) <{isVolatile = false, len = 4 : i32, tbaa = []}> : (!llvm.ptr, !llvm.ptr) -> ()
+    %3 = "llvm.load"(%1) <{ordering = 0 : i64}> : (!llvm.ptr) -> i32
+    "llvm.return"(%3) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

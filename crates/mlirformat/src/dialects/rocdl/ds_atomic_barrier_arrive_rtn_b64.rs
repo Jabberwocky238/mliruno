@@ -60,5 +60,89 @@ mod cases {
 
 "#,
         }
+        accept ds_atomic_barrier_arrive_rtn_b64_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr<3>, i64) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !llvm.ptr<3>, %arg1: i64):
+    %0 = "rocdl.ds.atomic.barrier.arrive.rtn.b64"(%arg0, %arg1) <{alias_scopes = []}> : (!llvm.ptr<3>, i64) -> i64
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !llvm.ptr<3>, %arg1: i64) {
+    %0 = rocdl.ds.atomic.barrier.arrive.rtn.b64 %arg0, %arg1 {alias_scopes = []} : !llvm.ptr<3>, i64 -> i64
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr<3>, i64) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !llvm.ptr<3>, %arg1: i64):
+    %0 = "rocdl.ds.atomic.barrier.arrive.rtn.b64"(%arg0, %arg1) <{alias_scopes = []}> : (!llvm.ptr<3>, i64) -> i64
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept ds_atomic_barrier_arrive_rtn_b64_cover_1 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr<3>, i64) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !llvm.ptr<3>, %arg1: i64):
+    %0 = "rocdl.ds.atomic.barrier.arrive.rtn.b64"(%arg0, %arg1) <{noalias_scopes = []}> : (!llvm.ptr<3>, i64) -> i64
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !llvm.ptr<3>, %arg1: i64) {
+    %0 = rocdl.ds.atomic.barrier.arrive.rtn.b64 %arg0, %arg1 {noalias_scopes = []} : !llvm.ptr<3>, i64 -> i64
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr<3>, i64) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !llvm.ptr<3>, %arg1: i64):
+    %0 = "rocdl.ds.atomic.barrier.arrive.rtn.b64"(%arg0, %arg1) <{noalias_scopes = []}> : (!llvm.ptr<3>, i64) -> i64
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept ds_atomic_barrier_arrive_rtn_b64_cover_2 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr<3>, i64) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !llvm.ptr<3>, %arg1: i64):
+    %0 = "rocdl.ds.atomic.barrier.arrive.rtn.b64"(%arg0, %arg1) <{tbaa = []}> : (!llvm.ptr<3>, i64) -> i64
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !llvm.ptr<3>, %arg1: i64) {
+    %0 = rocdl.ds.atomic.barrier.arrive.rtn.b64 %arg0, %arg1 {tbaa = []} : !llvm.ptr<3>, i64 -> i64
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr<3>, i64) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !llvm.ptr<3>, %arg1: i64):
+    %0 = "rocdl.ds.atomic.barrier.arrive.rtn.b64"(%arg0, %arg1) <{tbaa = []}> : (!llvm.ptr<3>, i64) -> i64
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

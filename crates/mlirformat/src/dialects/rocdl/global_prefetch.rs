@@ -52,5 +52,89 @@ mod cases {
 
 "#,
         }
+        accept global_prefetch_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr<1>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !llvm.ptr<1>):
+    "rocdl.global.prefetch"(%arg0) <{cachePolicy = 0 : i32, alias_scopes = []}> : (!llvm.ptr<1>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !llvm.ptr<1>) {
+    rocdl.global.prefetch %arg0, 0 {alias_scopes = []} : !llvm.ptr<1>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr<1>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !llvm.ptr<1>):
+    "rocdl.global.prefetch"(%arg0) <{alias_scopes = [], cachePolicy = 0 : i32}> : (!llvm.ptr<1>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept global_prefetch_cover_1 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr<1>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !llvm.ptr<1>):
+    "rocdl.global.prefetch"(%arg0) <{cachePolicy = 0 : i32, noalias_scopes = []}> : (!llvm.ptr<1>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !llvm.ptr<1>) {
+    rocdl.global.prefetch %arg0, 0 {noalias_scopes = []} : !llvm.ptr<1>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr<1>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !llvm.ptr<1>):
+    "rocdl.global.prefetch"(%arg0) <{cachePolicy = 0 : i32, noalias_scopes = []}> : (!llvm.ptr<1>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept global_prefetch_cover_2 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr<1>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !llvm.ptr<1>):
+    "rocdl.global.prefetch"(%arg0) <{cachePolicy = 0 : i32, tbaa = []}> : (!llvm.ptr<1>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !llvm.ptr<1>) {
+    rocdl.global.prefetch %arg0, 0 {tbaa = []} : !llvm.ptr<1>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr<1>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !llvm.ptr<1>):
+    "rocdl.global.prefetch"(%arg0) <{cachePolicy = 0 : i32, tbaa = []}> : (!llvm.ptr<1>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

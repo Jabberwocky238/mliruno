@@ -78,5 +78,89 @@ mod cases {
 
 "#,
         }
+        accept raw_ptr_buffer_load_async_lds_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr<8>, !llvm.ptr<3>, i32, i32, i32, i32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !llvm.ptr<8>, %arg1: !llvm.ptr<3>, %arg2: i32, %arg3: i32, %arg4: i32, %arg5: i32):
+    "rocdl.raw.ptr.buffer.load.async.lds"(%arg0, %arg1, %arg2, %arg3, %arg4, %arg5) <{aux = 0 : i32, alias_scopes = []}> : (!llvm.ptr<8>, !llvm.ptr<3>, i32, i32, i32, i32) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !llvm.ptr<8>, %arg1: !llvm.ptr<3>, %arg2: i32, %arg3: i32, %arg4: i32, %arg5: i32) {
+    rocdl.raw.ptr.buffer.load.async.lds %arg0, %arg1, %arg2, %arg3, %arg4, %arg5, 0 {alias_scopes = []}
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr<8>, !llvm.ptr<3>, i32, i32, i32, i32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !llvm.ptr<8>, %arg1: !llvm.ptr<3>, %arg2: i32, %arg3: i32, %arg4: i32, %arg5: i32):
+    "rocdl.raw.ptr.buffer.load.async.lds"(%arg0, %arg1, %arg2, %arg3, %arg4, %arg5) <{alias_scopes = [], aux = 0 : i32}> : (!llvm.ptr<8>, !llvm.ptr<3>, i32, i32, i32, i32) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept raw_ptr_buffer_load_async_lds_cover_1 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr<8>, !llvm.ptr<3>, i32, i32, i32, i32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !llvm.ptr<8>, %arg1: !llvm.ptr<3>, %arg2: i32, %arg3: i32, %arg4: i32, %arg5: i32):
+    "rocdl.raw.ptr.buffer.load.async.lds"(%arg0, %arg1, %arg2, %arg3, %arg4, %arg5) <{aux = 0 : i32, noalias_scopes = []}> : (!llvm.ptr<8>, !llvm.ptr<3>, i32, i32, i32, i32) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !llvm.ptr<8>, %arg1: !llvm.ptr<3>, %arg2: i32, %arg3: i32, %arg4: i32, %arg5: i32) {
+    rocdl.raw.ptr.buffer.load.async.lds %arg0, %arg1, %arg2, %arg3, %arg4, %arg5, 0 {noalias_scopes = []}
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr<8>, !llvm.ptr<3>, i32, i32, i32, i32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !llvm.ptr<8>, %arg1: !llvm.ptr<3>, %arg2: i32, %arg3: i32, %arg4: i32, %arg5: i32):
+    "rocdl.raw.ptr.buffer.load.async.lds"(%arg0, %arg1, %arg2, %arg3, %arg4, %arg5) <{aux = 0 : i32, noalias_scopes = []}> : (!llvm.ptr<8>, !llvm.ptr<3>, i32, i32, i32, i32) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept raw_ptr_buffer_load_async_lds_cover_2 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr<8>, !llvm.ptr<3>, i32, i32, i32, i32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !llvm.ptr<8>, %arg1: !llvm.ptr<3>, %arg2: i32, %arg3: i32, %arg4: i32, %arg5: i32):
+    "rocdl.raw.ptr.buffer.load.async.lds"(%arg0, %arg1, %arg2, %arg3, %arg4, %arg5) <{aux = 0 : i32, tbaa = []}> : (!llvm.ptr<8>, !llvm.ptr<3>, i32, i32, i32, i32) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !llvm.ptr<8>, %arg1: !llvm.ptr<3>, %arg2: i32, %arg3: i32, %arg4: i32, %arg5: i32) {
+    rocdl.raw.ptr.buffer.load.async.lds %arg0, %arg1, %arg2, %arg3, %arg4, %arg5, 0 {tbaa = []}
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr<8>, !llvm.ptr<3>, i32, i32, i32, i32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !llvm.ptr<8>, %arg1: !llvm.ptr<3>, %arg2: i32, %arg3: i32, %arg4: i32, %arg5: i32):
+    "rocdl.raw.ptr.buffer.load.async.lds"(%arg0, %arg1, %arg2, %arg3, %arg4, %arg5) <{aux = 0 : i32, tbaa = []}> : (!llvm.ptr<8>, !llvm.ptr<3>, i32, i32, i32, i32) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

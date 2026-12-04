@@ -102,5 +102,33 @@ mod cases {
 
 "#,
         }
+        accept mbcnt_hi_cover_1 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32, i32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: i32, %arg1: i32):
+    %0 = "rocdl.mbcnt.hi"(%arg0, %arg1) <{arg_attrs = []}> : (i32, i32) -> i32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: i32, %arg1: i32) {
+    %0 = rocdl.mbcnt.hi %arg0, %arg1 {arg_attrs = []} : (i32, i32) -> i32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32, i32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: i32, %arg1: i32):
+    %0 = "rocdl.mbcnt.hi"(%arg0, %arg1) <{arg_attrs = []}> : (i32, i32) -> i32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

@@ -159,5 +159,34 @@ mod tests {
 
 "#,
         }
+        accept func_cover_1 {
+            input: r#""builtin.module"() ({
+  "wasmssa.func"() <{functionType = () -> f64, sym_name = "promote_f32_to_f64", arg_attrs = []}> ({
+    %0 = "wasmssa.const"() <{value = 3.140000e+00 : f32}> : () -> f32
+    %1 = "wasmssa.promote"(%0) : (f32) -> f64
+    "wasmssa.return"(%1) : (f64) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  wasmssa.func @promote_f32_to_f64() -> f64 {
+    %0 = wasmssa.const 3.140000e+00 : f32
+    %1 = wasmssa.promote %0 : f32 to f64
+    wasmssa.return %1 : f64
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "wasmssa.func"() <{arg_attrs = [], functionType = () -> f64, sym_name = "promote_f32_to_f64"}> ({
+    %0 = "wasmssa.const"() <{value = 3.140000e+00 : f32}> : () -> f32
+    %1 = "wasmssa.promote"(%0) : (f32) -> f64
+    "wasmssa.return"(%1) : (f64) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

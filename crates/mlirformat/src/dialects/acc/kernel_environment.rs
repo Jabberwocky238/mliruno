@@ -350,5 +350,62 @@ mod tests {
 
 "#,
         }
+        accept kernel_environment_cover_3 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32, i32, i32) -> (), sym_name = "kernel_environment_canonicalization"}> ({
+  ^bb0(%arg0: i32, %arg1: i32, %arg2: i32):
+    "acc.kernel_environment"(%arg0) <{operandSegmentSizes = array<i32: 0, 0, 1, 0>}> ({
+    ^bb0:
+    }) : (i32) -> ()
+    "acc.kernel_environment"(%arg0, %arg1) <{operandSegmentSizes = array<i32: 0, 0, 0, 2>}> ({
+    ^bb0:
+    }) : (i32, i32) -> ()
+    "acc.kernel_environment"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0>, waitOnly}> ({
+    ^bb0:
+    }) : () -> ()
+    "acc.kernel_environment"(%arg2) <{operandSegmentSizes = array<i32: 0, 0, 0, 1>}> ({
+    ^bb0:
+    }) : (i32) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @kernel_environment_canonicalization(%arg0: i32, %arg1: i32, %arg2: i32) {
+    acc.kernel_environment wait_devnum(%arg0 : i32) {
+    }
+    acc.kernel_environment wait(%arg0, %arg1 : i32, i32) {
+    }
+    acc.kernel_environment wait {
+    }
+    acc.kernel_environment wait(%arg2 : i32) {
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32, i32, i32) -> (), sym_name = "kernel_environment_canonicalization"}> ({
+  ^bb0(%arg0: i32, %arg1: i32, %arg2: i32):
+    "acc.kernel_environment"(%arg0) <{operandSegmentSizes = array<i32: 0, 0, 1, 0>}> ({
+    ^bb0:
+    }) : (i32) -> ()
+    "acc.kernel_environment"(%arg0, %arg1) <{operandSegmentSizes = array<i32: 0, 0, 0, 2>}> ({
+    ^bb0:
+    }) : (i32, i32) -> ()
+    "acc.kernel_environment"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0>, waitOnly}> ({
+    ^bb0:
+    }) : () -> ()
+    "acc.kernel_environment"(%arg2) <{operandSegmentSizes = array<i32: 0, 0, 0, 1>}> ({
+    ^bb0:
+    }) : (i32) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

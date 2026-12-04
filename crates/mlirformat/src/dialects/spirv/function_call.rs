@@ -275,5 +275,75 @@ func.func @caller() {
 
 "#,
         }
+        accept functioncall_cover_2 {
+            input: r#""builtin.module"() ({
+  "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = () -> (), sym_name = "callee"}> ({
+    "spirv.Return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = () -> (), sym_name = "caller"}> ({
+    "spirv.FunctionCall"() <{callee = @callee, arg_attrs = []}> : () -> ()
+    "spirv.Return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  spirv.func @callee() "None" {
+    spirv.Return
+  }
+  func.func @caller() {
+    spirv.FunctionCall @callee() {arg_attrs = []} : () -> ()
+    spirv.Return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = () -> (), sym_name = "callee"}> ({
+    "spirv.Return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = () -> (), sym_name = "caller"}> ({
+    "spirv.FunctionCall"() <{arg_attrs = [], callee = @callee}> : () -> ()
+    "spirv.Return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept functioncall_cover_3 {
+            input: r#""builtin.module"() ({
+  "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = () -> (), sym_name = "callee"}> ({
+    "spirv.Return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = () -> (), sym_name = "caller"}> ({
+    "spirv.FunctionCall"() <{callee = @callee, res_attrs = []}> : () -> ()
+    "spirv.Return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  spirv.func @callee() "None" {
+    spirv.Return
+  }
+  func.func @caller() {
+    spirv.FunctionCall @callee() {res_attrs = []} : () -> ()
+    spirv.Return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = () -> (), sym_name = "callee"}> ({
+    "spirv.Return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = () -> (), sym_name = "caller"}> ({
+    "spirv.FunctionCall"() <{callee = @callee, res_attrs = []}> : () -> ()
+    "spirv.Return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

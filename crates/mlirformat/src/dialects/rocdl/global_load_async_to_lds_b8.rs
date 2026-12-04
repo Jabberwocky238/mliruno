@@ -60,5 +60,89 @@ mod cases {
 
 "#,
         }
+        accept global_load_async_to_lds_b8_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr<1>, !llvm.ptr<3>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !llvm.ptr<1>, %arg1: !llvm.ptr<3>):
+    "rocdl.global.load.async.to.lds.b8"(%arg0, %arg1) <{aux = 0 : i32, offset = 0 : i32, alias_scopes = []}> : (!llvm.ptr<1>, !llvm.ptr<3>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !llvm.ptr<1>, %arg1: !llvm.ptr<3>) {
+    rocdl.global.load.async.to.lds.b8 %arg0, %arg1, 0, 0 {alias_scopes = []} : !llvm.ptr<1>, !llvm.ptr<3>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr<1>, !llvm.ptr<3>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !llvm.ptr<1>, %arg1: !llvm.ptr<3>):
+    "rocdl.global.load.async.to.lds.b8"(%arg0, %arg1) <{alias_scopes = [], aux = 0 : i32, offset = 0 : i32}> : (!llvm.ptr<1>, !llvm.ptr<3>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept global_load_async_to_lds_b8_cover_1 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr<1>, !llvm.ptr<3>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !llvm.ptr<1>, %arg1: !llvm.ptr<3>):
+    "rocdl.global.load.async.to.lds.b8"(%arg0, %arg1) <{aux = 0 : i32, offset = 0 : i32, noalias_scopes = []}> : (!llvm.ptr<1>, !llvm.ptr<3>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !llvm.ptr<1>, %arg1: !llvm.ptr<3>) {
+    rocdl.global.load.async.to.lds.b8 %arg0, %arg1, 0, 0 {noalias_scopes = []} : !llvm.ptr<1>, !llvm.ptr<3>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr<1>, !llvm.ptr<3>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !llvm.ptr<1>, %arg1: !llvm.ptr<3>):
+    "rocdl.global.load.async.to.lds.b8"(%arg0, %arg1) <{aux = 0 : i32, noalias_scopes = [], offset = 0 : i32}> : (!llvm.ptr<1>, !llvm.ptr<3>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept global_load_async_to_lds_b8_cover_2 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr<1>, !llvm.ptr<3>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !llvm.ptr<1>, %arg1: !llvm.ptr<3>):
+    "rocdl.global.load.async.to.lds.b8"(%arg0, %arg1) <{aux = 0 : i32, offset = 0 : i32, tbaa = []}> : (!llvm.ptr<1>, !llvm.ptr<3>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !llvm.ptr<1>, %arg1: !llvm.ptr<3>) {
+    rocdl.global.load.async.to.lds.b8 %arg0, %arg1, 0, 0 {tbaa = []} : !llvm.ptr<1>, !llvm.ptr<3>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr<1>, !llvm.ptr<3>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !llvm.ptr<1>, %arg1: !llvm.ptr<3>):
+    "rocdl.global.load.async.to.lds.b8"(%arg0, %arg1) <{aux = 0 : i32, offset = 0 : i32, tbaa = []}> : (!llvm.ptr<1>, !llvm.ptr<3>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

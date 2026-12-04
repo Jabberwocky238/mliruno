@@ -63,5 +63,89 @@ mod cases {
 
 "#,
         }
+        accept cluster_load_async_to_lds_b128_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr<1>, !llvm.ptr<3>, i32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !llvm.ptr<1>, %arg1: !llvm.ptr<3>, %arg2: i32):
+    "rocdl.cluster.load.async.to.lds.b128"(%arg0, %arg1, %arg2) <{cpol = 0 : i32, offset = 0 : i32, alias_scopes = []}> : (!llvm.ptr<1>, !llvm.ptr<3>, i32) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !llvm.ptr<1>, %arg1: !llvm.ptr<3>, %arg2: i32) {
+    rocdl.cluster.load.async.to.lds.b128 %arg0, %arg1, 0, 0, %arg2 {alias_scopes = []} : !llvm.ptr<1>, !llvm.ptr<3>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr<1>, !llvm.ptr<3>, i32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !llvm.ptr<1>, %arg1: !llvm.ptr<3>, %arg2: i32):
+    "rocdl.cluster.load.async.to.lds.b128"(%arg0, %arg1, %arg2) <{alias_scopes = [], cpol = 0 : i32, offset = 0 : i32}> : (!llvm.ptr<1>, !llvm.ptr<3>, i32) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept cluster_load_async_to_lds_b128_cover_1 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr<1>, !llvm.ptr<3>, i32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !llvm.ptr<1>, %arg1: !llvm.ptr<3>, %arg2: i32):
+    "rocdl.cluster.load.async.to.lds.b128"(%arg0, %arg1, %arg2) <{cpol = 0 : i32, offset = 0 : i32, noalias_scopes = []}> : (!llvm.ptr<1>, !llvm.ptr<3>, i32) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !llvm.ptr<1>, %arg1: !llvm.ptr<3>, %arg2: i32) {
+    rocdl.cluster.load.async.to.lds.b128 %arg0, %arg1, 0, 0, %arg2 {noalias_scopes = []} : !llvm.ptr<1>, !llvm.ptr<3>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr<1>, !llvm.ptr<3>, i32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !llvm.ptr<1>, %arg1: !llvm.ptr<3>, %arg2: i32):
+    "rocdl.cluster.load.async.to.lds.b128"(%arg0, %arg1, %arg2) <{cpol = 0 : i32, noalias_scopes = [], offset = 0 : i32}> : (!llvm.ptr<1>, !llvm.ptr<3>, i32) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept cluster_load_async_to_lds_b128_cover_2 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr<1>, !llvm.ptr<3>, i32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !llvm.ptr<1>, %arg1: !llvm.ptr<3>, %arg2: i32):
+    "rocdl.cluster.load.async.to.lds.b128"(%arg0, %arg1, %arg2) <{cpol = 0 : i32, offset = 0 : i32, tbaa = []}> : (!llvm.ptr<1>, !llvm.ptr<3>, i32) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !llvm.ptr<1>, %arg1: !llvm.ptr<3>, %arg2: i32) {
+    rocdl.cluster.load.async.to.lds.b128 %arg0, %arg1, 0, 0, %arg2 {tbaa = []} : !llvm.ptr<1>, !llvm.ptr<3>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr<1>, !llvm.ptr<3>, i32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !llvm.ptr<1>, %arg1: !llvm.ptr<3>, %arg2: i32):
+    "rocdl.cluster.load.async.to.lds.b128"(%arg0, %arg1, %arg2) <{cpol = 0 : i32, offset = 0 : i32, tbaa = []}> : (!llvm.ptr<1>, !llvm.ptr<3>, i32) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

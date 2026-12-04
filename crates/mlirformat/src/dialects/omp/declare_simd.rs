@@ -240,5 +240,31 @@ mod cases {
 
 "#,
         }
+        accept declare_simd_cover_6 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "omp_declare_simd"}> ({
+    "omp.declare_simd"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0>, linear_var_types = []}> : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @omp_declare_simd() {
+    omp.declare_simd {linear_var_types = []}
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "omp_declare_simd"}> ({
+    "omp.declare_simd"() <{linear_var_types = [], operandSegmentSizes = array<i32: 0, 0, 0, 0>}> : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }
