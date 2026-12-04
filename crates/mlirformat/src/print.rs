@@ -370,10 +370,11 @@ impl<'p, 'd> Printer<'p, 'd> {
             })
             .collect();
         let visits = generic.then(|| alias_walk(src, &ops, implicit));
-        self.write_str(&realias(&body, &read, visits.as_deref()))?;
+        let text = realias(&body, &read, visits.as_deref());
+        self.write_str(&text)?;
         for item in &m.items {
             if let Item::Metadata { body } = item {
-                writeln!(self, "\n{{-#{body}#-}}")?;
+                writeln!(self, "\n{{-#{}#-}}", reprint_metadata(body, &text))?;
             }
         }
         Ok(())
@@ -2270,6 +2271,98 @@ fn canonical_dims(text: &str) -> String {
 
 /// The dialect types whose text a dialect reads and prints again (`!spirv.ptr<f32,Private>` as
 /// `!spirv.ptr<f32, Private>`), innermost first
+/// An entry of a file's metadata `{-# .. #-}`: a map of named entries, or a value as written
+enum Meta {
+    Map(Vec<(String, Meta)>),
+    Leaf(String),
+}
+
+impl Meta {
+    /// The entries of `text` from `at`, up to its `}` (or its end), comments left out
+    fn map(text: &str, at: &mut usize) -> Option<Vec<(String, Meta)>> {
+        let b = text.as_bytes();
+        let skip = |at: &mut usize| loop {
+            while *at < b.len() && (b[*at].is_ascii_whitespace() || b[*at] == b',') {
+                *at += 1;
+            }
+            if text[*at..].starts_with("//") {
+                *at += text[*at..].find('\n').unwrap_or(b.len() - *at);
+            } else {
+                break;
+            }
+        };
+        let mut out = Vec::new();
+        loop {
+            skip(at);
+            if *at >= b.len() || b[*at] == b'}' {
+                *at += 1;
+                return Some(out);
+            }
+            let colon = *at + text[*at..].find(':')?;
+            let key = text[*at..colon].trim().to_string();
+            *at = colon + 1;
+            skip(at);
+            if b.get(*at) == Some(&b'{') {
+                *at += 1;
+                out.push((key, Meta::Map(Self::map(text, at)?)));
+            } else {
+                let start = *at;
+                while *at < b.len() && b[*at] != b',' && b[*at] != b'}' && b[*at] != b'\n' {
+                    *at = if b[*at] == b'"' { string_end(b, *at) } else { *at + 1 };
+                }
+                out.push((key, Meta::Leaf(text[start..*at].trim().to_string())));
+            }
+        }
+    }
+
+    fn write(entries: &[(String, Meta)], depth: usize, out: &mut String) {
+        for (k, (key, v)) in entries.iter().enumerate() {
+            out.push_str(if k > 0 { ",\n" } else { "\n" });
+            out.push_str(&" ".repeat(2 * depth));
+            out.push_str(key);
+            out.push_str(": ");
+            match v {
+                Meta::Leaf(s) => out.push_str(s),
+                Meta::Map(xs) => {
+                    out.push('{');
+                    Self::write(xs, depth + 1, out);
+                    out.push('\n');
+                    out.push_str(&" ".repeat(2 * depth));
+                    out.push('}');
+                }
+            }
+        }
+    }
+}
+
+/// A file's metadata as MLIR writes it: without its comments, two spaces a level, a blob's hex in
+/// upper case, the builtin dialect's resources in the order `text` (the IR printed) uses them
+fn reprint_metadata(body: &str, text: &str) -> String {
+    let mut at = 0;
+    let Some(mut entries) = Meta::map(body, &mut at) else { return String::from(body) };
+    let use_at = |key: &str| text.find(&format!("dense_resource<{key}>")).unwrap_or(usize::MAX);
+    for (name, v) in &mut entries {
+        let Meta::Map(dialects) = v else { continue };
+        for (d, v) in dialects.iter_mut() {
+            let Meta::Map(blobs) = v else { continue };
+            for (_, b) in blobs.iter_mut() {
+                if let Meta::Leaf(s) = b
+                    && let Some(hex) = s.strip_prefix("\"0x")
+                {
+                    *s = format!("\"0x{}", hex.to_ascii_uppercase());
+                }
+            }
+            if name == "dialect_resources" && d == "builtin" {
+                blobs.sort_by_key(|(k, _)| use_at(k));
+            }
+        }
+    }
+    let mut out = String::new();
+    Meta::write(&entries, 1, &mut out);
+    out.push('\n');
+    out
+}
+
 /// A dialect's attribute or type written `#ns<body>` / `!ns<body>` in the pretty form `#ns.body`
 /// where MLIR prints it so (its `isDialectSymbolSimpleEnoughForPrettyForm`: a letter, then
 /// letters, digits, `.` and `_`, then nothing or `<..>`)
