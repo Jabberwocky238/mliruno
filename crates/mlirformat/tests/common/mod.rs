@@ -3,13 +3,20 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+#[cfg(any())] // phase 4: gated (old IR: Operation/Ir/MlirOpt), to port onto the SSA
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+#[cfg(any())] // phase 4: gated (old IR: Operation/Ir/MlirOpt), to port onto the SSA
 use mlirformat::{Ir, MlirOpt, Module, Operation, Read, Role};
+#[cfg(any())] // phase 4: gated (old IR: Operation/Ir/MlirOpt), to port onto the SSA
 use mlircontext::{Attribute, FunctionType, NamedAttr, Str, Type};
+
+mod upstream;
+pub use upstream::Upstream;
 
 pub struct Fixtures;
 
+#[cfg(any())] // phase 4: gated (old IR: Operation/Ir/MlirOpt), to port onto the SSA
 /// An op as a tree, its values and blocks by the names they are written with: what two parses
 /// of the same text agree on
 #[derive(Debug, Clone, PartialEq)]
@@ -25,6 +32,7 @@ pub struct Tree<'a> {
     pub loc: Option<Str<'a>>,
 }
 
+#[cfg(any())] // phase 4: gated (old IR: Operation/Ir/MlirOpt), to port onto the SSA
 #[derive(Debug, Clone, PartialEq)]
 pub struct Block<'a> {
     pub label: Option<String>,
@@ -32,6 +40,7 @@ pub struct Block<'a> {
     pub ops: Vec<Tree<'a>>,
 }
 
+#[cfg(any())] // phase 4: gated (old IR: Operation/Ir/MlirOpt), to port onto the SSA
 impl<'a> Tree<'a> {
     pub fn of(op: &Operation<'a>, ir: &Ir<'a>) -> Self {
         let names = &ir.names;
@@ -74,6 +83,7 @@ impl<'a> Tree<'a> {
     }
 }
 
+#[cfg(any())] // phase 4: gated (old IR: Operation/Ir/MlirOpt), to port onto the SSA
 /// An op of a parsed chunk, with the IR it points into
 #[derive(Clone, Copy)]
 pub struct At<'x, 'a> {
@@ -151,6 +161,7 @@ impl Fixtures {
         out
     }
 
+    #[cfg(any())] // phase 4: gated (old IR: Operation/Ir/MlirOpt), to port onto the SSA
     fn walk<'x, 'a>(ir: &'x Ir<'a>, ops: &'x [Operation<'a>], parent: Option<&'x Operation<'a>>, visible: bool, f: &mut impl FnMut(At<'x, 'a>, Option<&'x Operation<'a>>, bool)) {
         for op in ops {
             f(At { op, ir }, parent, visible);
@@ -160,6 +171,7 @@ impl Fixtures {
         }
     }
 
+    #[cfg(any())] // phase 4: gated (old IR: Operation/Ir/MlirOpt), to port onto the SSA
     fn first_diff(a: &Tree<'_>, b: &Tree<'_>) -> String {
         let (x, y) = (format!("{a:#?}"), format!("{b:#?}"));
         let mut field = String::from("?");
@@ -177,10 +189,12 @@ impl Fixtures {
         format!("{field} | 行数不同 {} vs {}", x.lines().count(), y.lines().count())
     }
 
+    #[cfg(any())] // phase 4: gated (old IR: Operation/Ir/MlirOpt), to port onto the SSA
     fn bare(op: &Operation<'_>) -> bool {
         op.operands.is_empty() && op.results.is_empty() && op.attributes.is_empty() && op.regions.is_empty()
     }
 
+    #[cfg(any())] // phase 4: gated (old IR: Operation/Ir/MlirOpt), to port onto the SSA
     fn generic_only(opt: &MlirOpt, ir: &Ir<'_>, op: &Operation<'_>) -> bool {
         let text = opt.print(op, Some(ir), &[], &moremath::ThreadSingle).unwrap();
         let body = if op.results.is_empty() { text.as_str() } else { text.split_once(" = ").map_or(text.as_str(), |(_, b)| b) };
@@ -197,10 +211,12 @@ impl Fixtures {
         Self::sample(&Self::at("generic"))
     }
 
+    #[cfg(any())] // phase 4: gated (old IR: Operation/Ir/MlirOpt), to port onto the SSA
     pub fn map<T: Send>(f: impl Fn(&Path, At<'_, '_>, Option<&Operation<'_>>, bool, &str, &[(String, String)]) -> Option<T> + Sync) -> Vec<T> {
         Self::map_in(&MlirOpt::upstream(), &Self::files(), f)
     }
 
+    #[cfg(any())] // phase 4: gated (old IR: Operation/Ir/MlirOpt), to port onto the SSA
     /// [`Self::map`] over `files` (of `generic/`), read with `opt`
     pub fn map_in<T: Send>(opt: &MlirOpt, files: &[PathBuf], f: impl Fn(&Path, At<'_, '_>, Option<&Operation<'_>>, bool, &str, &[(String, String)]) -> Option<T> + Sync) -> Vec<T> {
         let next = AtomicUsize::new(0);
@@ -234,6 +250,7 @@ impl Fixtures {
         per_file.into_iter().flat_map(|(_, out)| out).collect()
     }
 
+    #[cfg(any())] // phase 4: gated (old IR: Operation/Ir/MlirOpt), to port onto the SSA
     /// The chunk read with the upstream dialects; none where it holds an op of none of them,
     /// which reads as an error
     pub fn module<'s>(opt: &MlirOpt, path: &Path, chunk: &'s str) -> Option<Module<'s>> {
@@ -244,6 +261,7 @@ impl Fixtures {
         }
     }
 
+    #[cfg(any())] // phase 4: gated (old IR: Operation/Ir/MlirOpt), to port onto the SSA
     pub fn each(mut f: impl FnMut(&Path, At<'_, '_>, bool, &str)) {
         let opt = MlirOpt::upstream();
         for path in Self::files() {
@@ -257,6 +275,7 @@ impl Fixtures {
         }
     }
 
+    #[cfg(any())] // phase 4: gated (old IR: Operation/Ir/MlirOpt), to port onto the SSA
     pub fn check_dialect(opt: &MlirOpt, ns: &str) {
         let verdicts = Self::map(|path, at, parent, visible, custom, aliases| {
             (at.op.name.split_once('.').map(|(n, _)| n) == Some(ns)).then(|| (path.file_name().unwrap().to_string_lossy().into_owned(), Self::judge(opt, at, parent, visible, custom, aliases)))
@@ -284,6 +303,7 @@ impl Fixtures {
         assert!(failures.is_empty(), "{} failures:\n{}", failures.len(), failures.join("\n"));
     }
 
+    #[cfg(any())] // phase 4: gated (old IR: Operation/Ir/MlirOpt), to port onto the SSA
     pub fn judge(opt: &MlirOpt, at: At<'_, '_>, parent: Option<&Operation<'_>>, visible: bool, custom: &str, aliases: &[(String, String)]) -> Verdict {
         let (op, ir) = (at.op, at.ir);
         if opt.template(&op.name).is_none() {
@@ -328,8 +348,10 @@ impl Fixtures {
     }
 }
 
+#[cfg(any())] // phase 4: gated (old IR: Operation/Ir/MlirOpt), to port onto the SSA
 pub struct Elided;
 
+#[cfg(any())] // phase 4: gated (old IR: Operation/Ir/MlirOpt), to port onto the SSA
 impl Elided {
     pub fn normalize(op: &mut Tree<'_>, aliases: &[(String, String)]) {
         // discardable segment sizes, which printers leave out

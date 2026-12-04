@@ -18,10 +18,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use common::Fixtures;
-use mlirformat::*;
-use mlircontext::*;
-use mlircontext::*;
+use common::{Fixtures, Upstream};
+use mlircontext::SSA;
 
 const STACK: usize = 256 << 20;
 
@@ -86,14 +84,22 @@ fn each_file(files: &[PathBuf], check: impl Fn(&Path, &mut Vec<String>) + Sync) 
     f
 }
 
-fn print(opt: &MlirOpt, m: &Module<'_>, generic: bool) -> Result<String, String> {
-    let mut out = String::new();
-    let p = Printer::text(&mut out, opt);
-    let mut p = if generic { p.generic_form() } else { p };
-    p.module(m).map_err(|_| "the printer failed".to_string())?;
+/// A chunk read with every upstream dialect, and the attribute aliases it defines
+type Read<'a> = (SSA<'a, Upstream<'a>>, Vec<(String, String)>);
+
+fn parse(src: &str) -> Result<Read<'_>, String> {
+    mlirformat::parse::<Upstream<'_>>(src).map_err(|e| e.to_string())
+}
+
+fn print((ssa, aliases): &Read<'_>, generic: bool) -> Result<String, String> {
+    let mut out = mlirformat::print(ssa, aliases, generic).map_err(|_| "the printer failed".to_string())?;
     // the `\n` mlir-opt writes after a chunk's module
     out.push('\n');
     Ok(out)
+}
+
+fn verify((ssa, _): &Read<'_>) -> Result<(), String> {
+    mlirformat::verify(ssa).map_err(|e| e.to_string())
 }
 
 /// The first line where `got` and `want` differ, both sides
@@ -127,7 +133,6 @@ fn report(name: &str, label: &str, compared: usize, failures: &[String]) {
 /// P1-4: every chunk of `tests/corpus/generic/`, read and printed generic, is its own bytes
 #[test]
 fn p1_4_generic_form_bytes() {
-    let opt = MlirOpt::upstream();
     let excluded = Fixtures::excluded();
     let compared = AtomicUsize::new(0);
     let failures = each_file(&files("generic"), |path, fail| {
@@ -140,7 +145,7 @@ fn p1_4_generic_form_bytes() {
             }
             compared.fetch_add(1, Ordering::Relaxed);
             let src = want.strip_suffix('\n').unwrap_or(want);
-            let got = opt.parse(src, &moremath::ThreadSingle).map_err(|e| format!("parse: {e}")).and_then(|m| print(&opt, &m, true));
+            let got = parse(src).map_err(|e| format!("parse: {e}")).and_then(|m| print(&m, true));
             match got {
                 Ok(got) if got == want => {}
                 Ok(got) => fail.push(format!("{file}#{k}: {}", diff(&got, want))),
@@ -155,7 +160,6 @@ fn p1_4_generic_form_bytes() {
 /// form a fixed point, verify accepts it
 #[test]
 fn p1_5_custom_form_bytes() {
-    let opt = MlirOpt::upstream();
     let excluded = Fixtures::excluded();
     let compared = AtomicUsize::new(0);
     let failures = each_file(&files("upstream"), |path, fail| {
@@ -173,23 +177,23 @@ fn p1_5_custom_form_bytes() {
             compared.fetch_add(1, Ordering::Relaxed);
             let src = src.trim_start_matches('-');
             let one = || -> Result<(), String> {
-                let m = opt.parse(src, &moremath::ThreadSingle).map_err(|e| format!("parse: {e}"))?;
-                let got = print(&opt, &m, false)?;
+                let m = parse(src).map_err(|e| format!("parse: {e}"))?;
+                let got = print(&m, false)?;
                 if got != custom[k] {
                     dump(&file, k, "custom", &got, custom[k]);
                     return Err(format!("custom {}", diff(&got, custom[k])));
                 }
-                let g = print(&opt, &m, true)?;
+                let g = print(&m, true)?;
                 if g != generic[k] {
                     dump(&file, k, "generic", &g, generic[k]);
                     return Err(format!("generic {}", diff(&g, generic[k])));
                 }
-                let again = opt.parse(&got, &moremath::ThreadSingle).map_err(|e| format!("reparse: {e}"))?;
-                let back = print(&opt, &again, false)?;
+                let again = parse(&got).map_err(|e| format!("reparse: {e}"))?;
+                let back = print(&again, false)?;
                 if back != got {
                     return Err(format!("not a fixed point {}", diff(&back, &got)));
                 }
-                opt.verify(&m).map_err(|e| format!("verify: {e}"))
+                verify(&m).map_err(|e| format!("verify: {e}"))
             };
             if let Err(e) = one() {
                 fail.push(format!("{file}#{k}: {}", e.lines().next().unwrap_or("")));
@@ -203,7 +207,6 @@ fn p1_5_custom_form_bytes() {
 /// verifier rejects, how many parse or verify rejects here (not below the phase's baseline)
 #[test]
 fn p1_6_rejections() {
-    let opt = MlirOpt::upstream();
     let excluded = Fixtures::excluded();
     let (parse_total, verify_total, verify_refused) = (AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0));
     let failures = each_file(&files("upstream"), |path, fail| {
@@ -219,13 +222,13 @@ fn p1_6_rejections() {
             match stage {
                 Rejected::Parse => {
                     parse_total.fetch_add(1, Ordering::Relaxed);
-                    if opt.parse(src, &moremath::ThreadSingle).is_ok() {
+                    if parse(src).is_ok() {
                         fail.push(format!("{file}#{k}: mlir-opt does not read it, this crate does"));
                     }
                 }
                 Rejected::Verify => {
                     verify_total.fetch_add(1, Ordering::Relaxed);
-                    if opt.parse(src, &moremath::ThreadSingle).is_err() || opt.parse(src, &moremath::ThreadSingle).is_ok_and(|m| opt.verify(&m).is_err()) {
+                    if parse(src).is_err() || parse(src).is_ok_and(|m| verify(&m).is_err()) {
                         verify_refused.fetch_add(1, Ordering::Relaxed);
                     }
                 }
