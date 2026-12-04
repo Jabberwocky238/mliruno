@@ -75,6 +75,8 @@ pub struct Printer<'p, 'd> {
     par: Option<(&'d dyn Fork, &'d (dyn Source + Sync))>,
     /// Values written with another's name: a region's entry arguments shadowing its op's operands
     shadow: Vec<(ValueId, ValueId)>,
+    /// Every op in MLIR's generic form (`--mlir-print-op-generic`)
+    generic: bool,
 }
 
 type Run<'t> = Box<dyn FnOnce() -> Result<String, fmt::Error> + Send + 't>;
@@ -133,7 +135,7 @@ impl<'p, 'd> Printer<'p, 'd> {
 
     #[inline]
     fn into(out: Sink<'p>, opt: &'d MlirOpt) -> Self {
-        Self { out, indent: 0, opt, default_ns: Some("builtin"), aliases: Vec::new(), source: None, par: None, shadow: Vec::new() }
+        Self { out, indent: 0, opt, default_ns: Some("builtin"), aliases: Vec::new(), source: None, par: None, shadow: Vec::new(), generic: false }
     }
 
     /// The printer reading `source`: what the ops printed point at
@@ -141,6 +143,14 @@ impl<'p, 'd> Printer<'p, 'd> {
     #[inline]
     pub fn with_source(mut self, source: &'d dyn Source) -> Self {
         self.source = Some(source);
+        self
+    }
+
+    /// The printer writing every op in MLIR's generic form, as `mlir-opt --mlir-print-op-generic`
+    #[must_use]
+    #[inline]
+    pub fn generic_form(mut self) -> Self {
+        self.generic = true;
         self
     }
 
@@ -152,7 +162,7 @@ impl<'p, 'd> Printer<'p, 'd> {
 
     #[inline]
     pub fn fork<'q>(&self, out: &'q mut dyn Write) -> Printer<'q, 'd> {
-        Printer { out: Sink::Write(out), indent: self.indent, opt: self.opt, default_ns: self.default_ns, aliases: self.aliases.clone(), source: self.source, par: self.par, shadow: self.shadow.clone() }
+        Printer { out: Sink::Write(out), indent: self.indent, opt: self.opt, default_ns: self.default_ns, aliases: self.aliases.clone(), source: self.source, par: self.par, shadow: self.shadow.clone(), generic: self.generic }
     }
 
     pub(crate) fn attempt(&mut self, f: impl FnOnce(&mut Printer<'_, 'd>) -> Option<fmt::Result>) -> Option<fmt::Result> {
@@ -164,7 +174,7 @@ impl<'p, 'd> Printer<'p, 'd> {
             }
             Sink::Write(_) => (&mut aside, None),
         };
-        let mut q = Printer { out: Sink::Text(text), indent: self.indent, opt: self.opt, default_ns: self.default_ns, aliases: self.aliases.clone(), source: self.source, par: self.par, shadow: self.shadow.clone() };
+        let mut q = Printer { out: Sink::Text(text), indent: self.indent, opt: self.opt, default_ns: self.default_ns, aliases: self.aliases.clone(), source: self.source, par: self.par, shadow: self.shadow.clone(), generic: self.generic };
         let done = f(&mut q).and_then(Result::ok);
         match (done, at) {
             (Some(()), Some(_)) => Some(Ok(())),
@@ -233,7 +243,7 @@ impl<'p, 'd> Printer<'p, 'd> {
     /// The text `v` is written as, `%x` or `%x#1`
     pub fn value_text(&self, v: ValueId) -> String {
         let mut out = String::new();
-        let mut q = Printer { out: Sink::Text(&mut out), indent: 0, opt: self.opt, default_ns: None, aliases: Vec::new(), source: self.source, par: None, shadow: self.shadow.clone() };
+        let mut q = Printer { out: Sink::Text(&mut out), indent: 0, opt: self.opt, default_ns: None, aliases: Vec::new(), source: self.source, par: None, shadow: self.shadow.clone(), generic: self.generic };
         let _ = q.value(v);
         out
     }
@@ -285,8 +295,8 @@ impl<'p, 'd> Printer<'p, 'd> {
 
     pub fn module(&mut self, m: &Module<'_>) -> fmt::Result {
         if self.source.is_none() {
-            let opt = self.opt;
-            let mut q = Printer { out: Sink::Write(self), indent: 0, opt, default_ns: Some("builtin"), aliases: Vec::new(), source: Some(&m.ir), par: None, shadow: Vec::new() };
+            let (opt, generic) = (self.opt, self.generic);
+            let mut q = Printer { out: Sink::Write(self), indent: 0, opt, default_ns: Some("builtin"), aliases: Vec::new(), source: Some(&m.ir), par: None, shadow: Vec::new(), generic };
             return q.items(m);
         }
         self.items(m)
@@ -313,7 +323,7 @@ impl<'p, 'd> Printer<'p, 'd> {
 
     /// `op` without its results, as an op holding it prints it (`vector.mask %m { op }`)
     pub fn op_body(&mut self, op: &Operation<'_>) -> fmt::Result {
-        match self.opt.template(&op.name).and_then(|t| (t.print)(op, self)) {
+        match self.opt.template(&op.name).filter(|_| !self.generic).and_then(|t| (t.print)(op, self)) {
             Some(r) => r,
             None => self.generic(op),
         }
@@ -521,13 +531,13 @@ impl<'p, 'd> Printer<'p, 'd> {
 
     fn ops_apart(&mut self, (x, src): (&'d dyn Fork, &'d (dyn Source + Sync)), b: BlockId, n: usize, elide: Option<&str>) -> fmt::Result {
         let step = n.div_ceil(x.threads() * 4).max(1);
-        let (indent, opt, default_ns, aliases, shadow) = (self.indent, self.opt, self.default_ns, &self.aliases, &self.shadow);
+        let (indent, opt, default_ns, aliases, shadow, generic) = (self.indent, self.opt, self.default_ns, &self.aliases, &self.shadow, self.generic);
         let runs: Vec<Run<'_>> = (0..n)
             .step_by(step)
             .map(|from| {
                 Box::new(move || {
                     let mut out = String::new();
-                    let mut p = Printer { out: Sink::Text(&mut out), indent, opt, default_ns, aliases: aliases.clone(), source: Some(src), par: None, shadow: shadow.clone() };
+                    let mut p = Printer { out: Sink::Text(&mut out), indent, opt, default_ns, aliases: aliases.clone(), source: Some(src), par: None, shadow: shadow.clone(), generic };
                     p.ops_from(src, b, from..(from + step).min(n), n, elide)?;
                     Ok(out)
                 }) as Run<'_>
