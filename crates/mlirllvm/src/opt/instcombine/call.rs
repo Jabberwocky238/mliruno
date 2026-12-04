@@ -11,6 +11,13 @@ use super::{Act, Combiner};
 use super::super::simplify::pure_call;
 use crate::ir::{Attr, CastOp, ConstKind, Constant, Function, InstId, Op, Type, Value};
 
+/// The intrinsics whose first two arguments commute (`Commutative` in LLVM's `Intrinsics.td`).
+const COMMUTATIVE: &[&str] = &[
+    "smax", "smin", "umax", "umin", "fma", "fmuladd", "sadd.with.overflow", "uadd.with.overflow",
+    "smul.with.overflow", "umul.with.overflow", "sadd.sat", "uadd.sat", "maxnum", "minnum",
+    "maximum", "minimum", "maximumnum", "minimumnum",
+];
+
 /// LLVM's `MaxAnalysisRecursionDepth`.
 const MAX_DEPTH: u32 = 6;
 
@@ -106,6 +113,35 @@ impl Combiner<'_> {
             }
         }
         Act::Nothing
+    }
+
+    /// LLVM's `canonicalizeConstantArg0ToArg1` for a commutative intrinsic: a constant first
+    /// argument (and its attributes) swapped with the second.
+    pub(super) fn constant_to_rhs(&mut self, i: InstId) -> bool {
+        let inst = self.f.inst(i);
+        let Value::Const(Constant { kind: ConstKind::Global(n), .. }) = &inst.args[0] else {
+            return false;
+        };
+        let commutative = n
+            .strip_prefix("llvm.")
+            .and_then(|r| r.rsplit_once('.'))
+            .is_some_and(|(base, _)| COMMUTATIVE.contains(&base));
+        if !commutative
+            || inst.args.len() < 3
+            || inst.args[1].as_const().is_none()
+            || inst.args[2].as_const().is_some()
+        {
+            return false;
+        }
+        let inst = self.f.inst_mut(i);
+        inst.args.swap(1, 2);
+        if let Op::Call(c) = &mut inst.op {
+            while c.attrs.args.len() < 2 {
+                c.attrs.args.push(Default::default());
+            }
+            c.attrs.args.swap(0, 1);
+        }
+        true
     }
 
     fn param_has(&self, i: InstId, k: usize, keyword: &str) -> bool {

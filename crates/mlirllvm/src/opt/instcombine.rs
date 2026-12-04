@@ -628,6 +628,10 @@ impl<'f> Combiner<'f> {
             Op::ICmp(..) => self.icmp(i),
             Op::CondBr(..) => self.cond_br(i),
             Op::Cast(op @ (CastOp::ZExt | CastOp::SExt), flags) => self.ext(i, op, flags),
+            Op::FNeg(fmf) => match simplify(&self.query(i), i) {
+                Some(v) => self.replace(i, v),
+                None => self.fneg(i, fmf),
+            },
             Op::Cast(CastOp::Trunc, _) => match simplify(&self.query(i), i) {
                 Some(v) => self.replace(i, v),
                 None => self.trunc(i),
@@ -662,6 +666,7 @@ impl<'f> Combiner<'f> {
                 Value::Const(Constant { kind: ConstKind::Global(n), .. }) if n.starts_with("llvm.stackrestore.") => self.stack_restore(i),
                 _ => match simplify(&self.query(i), i) {
                     Some(v) => self.replace(i, v),
+                    None if self.constant_to_rhs(i) => Act::Same,
                     None => self.call_args(i),
                 },
             },
@@ -1828,6 +1833,15 @@ mod tests {
             "instcombine",
             include_str!("../../tests/opt/instcombine/trunc.ll"),
             include_str!("../../tests/opt/instcombine/trunc.expected.ll"),
+        );
+    }
+
+    #[test]
+    fn negation() {
+        check(
+            "instcombine",
+            include_str!("../../tests/opt/instcombine/fneg.ll"),
+            include_str!("../../tests/opt/instcombine/fneg.expected.ll"),
         );
     }
 

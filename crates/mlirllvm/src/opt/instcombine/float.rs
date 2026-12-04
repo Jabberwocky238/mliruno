@@ -1,7 +1,9 @@
 //! Floating point in `instcombine`, the part of it there is: a division by a power of two is a
 //! multiplication by its inverse (`foldFDivConstantDivisor`); a multiplication that cannot make
 //! a NaN gets `nnan` (`SimplifyDemandedInstructionFPClass`, its `fmul`); `sitofp` of what is not
-//! negative is `uitofp nneg` (`visitSIToFP`); `-X * C` is `X * -C`.
+//! negative is `uitofp nneg` (`visitSIToFP`); `-X * C` is `X * -C`; an `fneg` of a
+//! multiplication or division by a constant goes into the constant, one of another product or
+//! quotient onto an operand (`visitFNeg`).
 //!
 //! Not (yet): the rest of `KnownFPClass` (phis, selects, intrinsics, `nofpclass`), `ninf`.
 
@@ -11,7 +13,7 @@ use alloc::vec;
 use super::super::known::known;
 use super::{Act, Combiner};
 use crate::ir::{
-    BinOp, CastOp, ConstKind, Constant, Flags, Inst, InstId, Op, Type, Value, classify,
+    BinOp, CastOp, ConstKind, Constant, FastMath, Flags, Inst, InstId, Op, Type, Value, classify,
     exact_inverse, max_exponent,
 };
 
@@ -35,6 +37,25 @@ impl Combiner<'_> {
     pub(super) fn float_binary(&mut self, i: InstId, op: BinOp, flags: Flags) -> Act {
         match op {
             BinOp::FDiv => self.fdiv_constant(i, flags),
+            // (-A) + B -> B - A; A + (-B) -> A - B
+            BinOp::FAdd => {
+                let negated = |s: &Self, v: &Value| match v {
+                    Value::Inst(d) if matches!(s.f.inst(*d).op, Op::FNeg(_)) => Some(s.arg(*d, 0)),
+                    _ => None,
+                };
+                let (l, r) = (self.arg(i, 0), self.arg(i, 1));
+                let (a, b) = match (negated(self, &l), negated(self, &r)) {
+                    (Some(a), _) => (r, a),
+                    (None, Some(b)) => (l, b),
+                    _ => return Act::Nothing,
+                };
+                Act::New(Box::new(Inst {
+                    op: Op::Bin(BinOp::FSub, flags),
+                    ty: self.f.inst(i).ty.clone(),
+                    args: vec![a, b],
+                    name: None,
+                }))
+            }
             // -X * C -> X * -C
             BinOp::FMul
                 if let Value::Inst(d) = self.arg(i, 0)
@@ -138,13 +159,100 @@ impl Combiner<'_> {
         }
     }
 
+    /// LLVM's `visitFNeg` after `simplifyFNegInst`: `foldFNegIntoConstant`, `-(X - Y)` with
+    /// `nsz`, `hoistFNegAboveFMulFDiv`.
+    pub(super) fn fneg(&mut self, i: InstId, fmf: FastMath) -> Act {
+        let Value::Inst(d) = self.arg(i, 0) else {
+            return Act::Nothing;
+        };
+        if self.users[d.0 as usize].len() != 1 {
+            return Act::Nothing;
+        }
+        let ty = self.f.inst(i).ty.clone();
+        let Op::Bin(op, flags) = self.f.inst(d).op else {
+            return Act::Nothing;
+        };
+        let (x, y) = (self.arg(d, 0), self.arg(d, 1));
+        let neg = |c: &Value| c.as_const().and_then(super::super::fold::fneg);
+        let of = |m: FastMath| Flags {
+            fmf: m,
+            ..Flags::default()
+        };
+        let new = |op: BinOp, m: FastMath, a: Value, b: Value| {
+            Act::New(Box::new(Inst {
+                op: Op::Bin(op, of(m)),
+                ty: ty.clone(),
+                args: vec![a, b],
+                name: None,
+            }))
+        };
+        let o = flags.fmf;
+        match op {
+            // -(X * C) -> X * -C
+            BinOp::FMul if let Some(c) = neg(&y) => {
+                let m = FastMath {
+                    reassoc: fmf.reassoc && o.reassoc,
+                    arcp: fmf.arcp && o.arcp,
+                    contract: fmf.contract && o.contract,
+                    afn: fmf.afn && o.afn,
+                    nnan: fmf.nnan || o.nnan,
+                    nsz: fmf.nsz || o.nsz,
+                    ninf: fmf.ninf && o.ninf,
+                };
+                return new(BinOp::FMul, m, x, Value::Const(c));
+            }
+            // -(X / C) -> X / -C; -(C / X) -> -C / X
+            BinOp::FDiv if neg(&y).is_some() || neg(&x).is_some() => {
+                let m = FastMath {
+                    nsz: fmf.nsz && o.nsz,
+                    ninf: fmf.ninf && o.ninf,
+                    ..fmf
+                };
+                return match neg(&y) {
+                    Some(c) => new(BinOp::FDiv, m, x, Value::Const(c)),
+                    None => new(
+                        BinOp::FDiv,
+                        m,
+                        Value::Const(neg(&x).expect("a constant")),
+                        y,
+                    ),
+                };
+            }
+            // -(X + C) -> -C - X, with nsz
+            BinOp::FAdd
+                if fmf.nsz
+                    && let Some(c) = neg(&y) =>
+            {
+                return new(BinOp::FSub, fmf, Value::Const(c), x);
+            }
+            // -(X - Y) -> Y - X, with nsz
+            BinOp::FSub if fmf.nsz => return new(BinOp::FSub, fmf, y, x),
+            _ => {}
+        }
+        // hoistFNegAboveFMulFDiv: into the right of a product, the left of a quotient
+        match op {
+            BinOp::FMul => {
+                let n = self.build(Op::FNeg(fmf), ty.clone(), vec![y], "");
+                new(BinOp::FMul, fmf, x, n)
+            }
+            BinOp::FDiv => {
+                let n = self.build(Op::FNeg(fmf), ty.clone(), vec![x], "");
+                new(BinOp::FDiv, fmf, n, y)
+            }
+            _ => Act::Nothing,
+        }
+    }
+
     /// `sitofp` of what is not negative: `uitofp nneg`.
     pub(super) fn sitofp(&mut self, i: InstId) -> Act {
         let x = self.arg(i, 0);
         if !known(self.f, &x, 0).sign_bit_zero() {
             return Act::Nothing;
         }
-        let flags = Flags { nneg: true, ..Default::default() };
+        let flags = Flags {
+            nneg: true,
+            ..Default::default()
+        };
         Act::New(Box::new(Inst {
             op: Op::Cast(CastOp::UIToFP, flags),
             ty: self.f.inst(i).ty.clone(),
