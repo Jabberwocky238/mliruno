@@ -99,7 +99,8 @@ if want P1-8; then
   grep -q 'mlirpass' crates/mlirformat/Cargo.toml && st=1
   grep -q 'mlirformat/dialect\.' crates/mlirpass/Cargo.toml && st=1
   (cd crates/mlirformat/tests/nostd && cargo build --no-default-features) > "$LOG/p1-8-nostd.txt" 2>&1 || st=1
-  for c in mlirglsl mlirnir; do cargo test -p $c > "$LOG/p1-8-$c.txt" 2>&1 || st=1; done
+  # no glsl / nir dialect anywhere in the repository
+  git grep -n -E '"(glsl|nir)\.|\b(GlslDialect|NirDialect|dialect\.glsl|dialect\.nir|target\.glsl)\b' -- ':!SPEC.md' > "$LOG/p1-8-glsl-nir.txt" && st=1
   result P1-8 $st "single-dialect builds failing: $bad"
 fi
 

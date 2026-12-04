@@ -8,8 +8,6 @@ description = "What mlirpass compiles to: EmitC, SPIR-V binaries, GLSL source an
 
 [dependencies]
 mlirformat.workspace = true
-# The GLSL plugin dialect, for `target.glsl`.
-mlirglsl = { workspace = true, optional = true }
 mlirpass.workspace = true
 mlirllvm.workspace = true
 mlirbytecode.workspace = true
@@ -70,14 +68,11 @@ all-dialects = ["dialect.acc", "dialect.affine", "dialect.amdgpu", "dialect.arit
 "dialect.x86" = ["mlirllvm/dialect.x86", "dialect.memref"]
 "dialect.xegpu" = ["mlirllvm/dialect.xegpu", "dialect.xevm", "dialect.vector", "dialect.memref", "dialect.arith", "dialect.index", "dialect.scf", "dialect.gpu"]
 "dialect.xevm" = ["mlirllvm/dialect.xevm"]
-"dialect.glsl" = ["dep:mlirglsl", "mlirllvm/dialect.glsl", "target.spirv"]
-"dialect.nir" = ["mlirllvm/dialect.nir"]
 # One feature per target. The conversions into spirv and emitc are mlirpass's; what is emitted
 # from them (SPIR-V's GLSL source, `SpirvGlsl`) is here.
-all-targets = ["target.emitc", "target.spirv", "target.glsl", "target.x86_64", "target.aarch64", "target.x86", "target.mips32", "target.mips64", "target.riscv32", "target.gpu"]
+all-targets = ["target.emitc", "target.spirv", "target.x86_64", "target.aarch64", "target.x86", "target.mips32", "target.mips64", "target.riscv32", "target.gpu"]
 "target.emitc" = ["mlirllvm/target.emitc", "dialect.emitc"]
 "target.spirv" = ["mlirllvm/target.spirv", "dialect.spirv"]
-"target.glsl" = ["mlirllvm/target.glsl", "dialect.glsl", "target.spirv"]
 # CPU machine code: mlirllvm's (`codegen`).
 "target.x86_64" = ["mlirllvm/target.x86_64", "dialect.llvm"]
 "target.aarch64" = ["mlirllvm/target.aarch64", "dialect.llvm"]
@@ -101,16 +96,11 @@ required-features = ["all-dialects", "all-targets"]
 
 [[test]]
 name = "spirv_binary"
-required-features = ["target.glsl"]
+required-features = ["target.spirv"]
 
 [[test]]
 name = "spirv_glsl"
-required-features = ["all-dialects", "target.glsl"]
-
-# The same shaders through the local OpenGL: as GLSL source, and as the SPIR-V convert-glsl-to-spirv makes (ARB_gl_spirv).
-[[test]]
-name = "gl"
-required-features = ["target.glsl"]
+required-features = ["all-dialects", "target.spirv"]
 
 [[test]]
 name = "vulkan"

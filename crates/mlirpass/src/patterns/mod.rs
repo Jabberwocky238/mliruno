@@ -13,8 +13,6 @@ mod cf;
 mod complex;
 #[cfg(feature = "dialect.func")]
 mod func;
-#[cfg(feature = "dialect.nir")]
-mod nir;
 #[cfg(feature = "dialect.gpu")]
 mod gpu;
 #[cfg(feature = "dialect.index")]
@@ -81,8 +79,6 @@ pub use fastmath::Fmf;
 pub use reshape::{reassoc_of, Reshape, ComposeCollapseOfExpand, ComposeExpandOfCollapse, ComposeReassociative, Reassoc, Shapes};
 #[cfg(feature = "dialect.affine")]
 pub use affine::*;
-#[cfg(feature = "dialect.nir")]
-pub use nir::*;
 #[cfg(feature = "dialect.amdgpu")]
 pub use amdgpu::*;
 #[cfg(feature = "dialect.arith")]

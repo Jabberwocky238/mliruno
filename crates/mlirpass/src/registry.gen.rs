@@ -25,12 +25,6 @@ impl crate::Passes {
         p.register::<crate::ConvertFuncToEmitc>(); // convert-func-to-emitc
         #[cfg(all(all(feature = "dialect.func", any(feature = "target.spirv", feature = "target.emitc")), feature = "target.spirv"))]
         p.register::<crate::ConvertFuncToSpirv>(); // convert-func-to-spirv
-        #[cfg(all(feature = "dialect.glsl", feature = "target.spirv", feature = "dialect.arith", feature = "dialect.math", feature = "dialect.vector", feature = "dialect.scf", feature = "dialect.func"))]
-        p.register::<crate::ConvertGlslToSpirv>(); // convert-glsl-to-spirv
-        #[cfg(all(feature = "dialect.glsl", feature = "target.spirv", feature = "dialect.arith", feature = "dialect.math", feature = "dialect.vector", feature = "dialect.scf", feature = "dialect.func"))]
-        p.register::<crate::GlslDefaultBlock>(); // glsl-default-block
-        #[cfg(all(feature = "dialect.glsl", feature = "target.spirv", feature = "dialect.arith", feature = "dialect.math", feature = "dialect.vector", feature = "dialect.scf", feature = "dialect.func"))]
-        p.register::<crate::GlslLink>(); // glsl-link
         #[cfg(all(feature = "dialect.gpu", all(feature = "target.spirv", feature = "dialect.func", feature = "dialect.scf", feature = "dialect.vector")))]
         p.register::<crate::ConvertGpuToSpirv>(); // convert-gpu-to-spirv
         #[cfg(feature = "dialect.gpu")]

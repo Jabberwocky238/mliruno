@@ -54,13 +54,10 @@ all-dialects = ["dialect.acc", "dialect.affine", "dialect.amdgpu", "dialect.arit
 "dialect.x86" = ["mlirpass/dialect.x86", "dialect.memref"]
 "dialect.xegpu" = ["mlirpass/dialect.xegpu", "dialect.xevm", "dialect.vector", "dialect.memref", "dialect.arith", "dialect.index", "dialect.scf", "dialect.gpu"]
 "dialect.xevm" = ["mlirpass/dialect.xevm"]
-"dialect.glsl" = ["mlirpass/dialect.glsl", "dialect.spirv"]
-"dialect.nir" = ["mlirpass/dialect.nir"]
 # mlirpass's conversions into spirv and emitc; CPU machine code from the llvm dialect (`codegen`).
-all-targets = ["target.emitc", "target.spirv", "target.glsl", "target.x86_64", "target.aarch64", "target.x86", "target.mips32", "target.mips64", "target.riscv32"]
+all-targets = ["target.emitc", "target.spirv", "target.x86_64", "target.aarch64", "target.x86", "target.mips32", "target.mips64", "target.riscv32"]
 "target.emitc" = ["mlirpass/target.emitc", "dialect.emitc"]
 "target.spirv" = ["mlirpass/target.spirv", "dialect.spirv", "dep:mlirbytecode"]
-"target.glsl" = ["mlirpass/target.glsl", "dialect.glsl", "target.spirv"]
 # CPU machine code from the llvm dialect: whole functions and a JIT's stencils (`StencilEmit`).
 "target.x86_64" = ["dialect.llvm"]
 "target.aarch64" = ["dialect.llvm"]

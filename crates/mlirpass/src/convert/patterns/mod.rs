@@ -1,7 +1,3 @@
-#[cfg(all(feature = "dialect.glsl", feature = "target.spirv", feature = "dialect.arith", feature = "dialect.math", feature = "dialect.vector", feature = "dialect.scf", feature = "dialect.func"))]
-mod glsl;
-#[cfg(all(feature = "dialect.glsl", feature = "target.spirv", feature = "dialect.arith", feature = "dialect.math", feature = "dialect.vector", feature = "dialect.scf", feature = "dialect.func"))]
-pub use glsl::*;
 #[cfg(all(feature = "dialect.arith", any(feature = "target.spirv", feature = "target.emitc")))]
 mod arith;
 #[cfg(all(feature = "dialect.arith", any(feature = "target.spirv", feature = "target.emitc")))]

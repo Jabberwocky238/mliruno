@@ -2,11 +2,9 @@
 //! `Write` traits, the pool, the trees) is at the crate's root.
 
 mod bytecode;
-mod glsl;
 mod llvmir;
 mod spirv;
 
 pub use bytecode::{BytecodeFormat, Prop, PropKind};
-pub use glsl::GlslFormat;
 pub use llvmir::{LlvmBitcodeFormat, LlvmIrFormat};
 pub use spirv::*;

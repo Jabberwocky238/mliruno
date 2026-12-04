@@ -47,9 +47,6 @@ members = [
     "crates/mlirpass/macros",
     "crates/mlirllvm",
     "crates/mlirtarget",
-    # The dialects that are not MLIR's, as plugin crates of mlirformat.
-    "crates/mlirglsl",
-    "crates/mlirnir",
     # MLIR's `test` dialect as a plugin crate, for the tests alone (never published).
     "tests/test_dialect",
     # What the `test` dialect brings to mlirpass, as a plugin crate (never published).
@@ -74,8 +71,6 @@ license = "MIT"
 moremath = { path = "crates/moremath", version = "0.2.3", default-features = false }
 moremath-macros = { path = "crates/moremath/macros", version = "=0.2.3" }
 mlirformat = { path = "crates/mlirformat", version = "0.13.0", default-features = false }
-mlirglsl = { path = "crates/mlirglsl", version = "0.1.0" }
-mlirnir = { path = "crates/mlirnir", version = "0.1.0" }
 mlirbytecode = { path = "crates/mlirbytecode", version = "0.1.0" }
 mlirpass = { path = "crates/mlirpass", version = "0.16.0", default-features = false }
 mlirpass-macros = { path = "crates/mlirpass/macros", version = "0.6.0" }

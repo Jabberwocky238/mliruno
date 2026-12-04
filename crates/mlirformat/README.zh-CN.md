@@ -259,9 +259,6 @@ let text   = opt.print_in(&module, &module.ir, &exec)?;
 格式引擎表达不了的 op 保留通用形式，那仍然是合法的 MLIR。`tests/dialects.rs` 把每个自定义形式与
 `mlir-opt` 23.1.5 逐一核对。
 
-有两个方言不在 `upstream()` 中，需要手动加载：`opt.load(nir::NirDialect)`（Mesa NIR 的 ALU 操作码）
-和 `opt.load(glsl::GlslDialect)`（以 MLIR 表示的 GLSL ES 1.00 / 3.00）。
-
 ### 自定义指令
 
 上游把 ODS `custom<X>(...)` 指令的语法留给 C++ 实现；`src/syntax.rs` 改为在这里为每个指令声明一次：

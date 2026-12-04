@@ -18,7 +18,6 @@
 - `llvm`
 - `emitc`
 - `spirv`：SPIR-V 二进制的写出和读入，和 `mlir-translate` 一样。
-- `glsl`：GLSL 源码的读入和写出。
 - `x86_64`、`aarch64`：机器码。
 
 GPU 自家的机器码不在这里：[detour](https://github.com/0x00-Community/detour) 以插件方式加入它的 GPU 方言和下降
@@ -72,7 +71,6 @@ MLIR 行为对齐 **MLIR 23.1.5**（llvm-project `llvmorg-23.1.5`）：每个 pa
 - `target.<backend>`：到 spirv / emitc 的转换（`src/convert`：`passes/`、`patterns/` 按方言分，如
   `convert/patterns/arith/to_spirv.rs` 需要 `dialect.arith` 和 `target.spirv`），以及它们共用的东西（`convert/spirv`、
   `convert/emitc`）。
-- GLSL 源码方言（`dialect.glsl`）不在 `all-dialects` 里；`target.glsl` 会打开它。
 
 每个 feature 的说明、缺省与否、编进来的 pass，见 [README.md 的 feature 表](README.md#features)（由
 `scripts/features.py` 从 `Cargo.toml` 和 `src/registry.gen.rs` 生成）。

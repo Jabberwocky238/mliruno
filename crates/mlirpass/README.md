@@ -18,7 +18,7 @@ which owns the syntax, the dialects and MLIR bytecode (MLIR text ⇄ IR ⇄ type
 > pass. The sections below on targets describe those crates.
 
 Six targets: the four of upstream MLIR's `mlir/lib/Target` — `llvm`, `emitc`, `spirv` (SPIR-V binaries
-written and read as `mlir-translate` does) and `glsl` (GLSL source read and written) — and CPU machine
+written and read as `mlir-translate` does) — and CPU machine
 code from the llvm dialect, `x86_64` and `aarch64` (below). GPUs' own machine code is not here:
 [detour](https://github.com/0x00-Community/detour) adds its GPU dialects and lowerings as plugins
 (`MlirOpt::load`, `Passes::with`).
@@ -69,7 +69,6 @@ The default build has every upstream dialect and every backend (`all-dialects`,
 - `target.<backend>`: the conversions into spirv / emitc (`src/convert`: `passes/`, `patterns/` by
   dialect, as `convert/patterns/arith/to_spirv.rs` needs `dialect.arith` and `target.spirv`) and what
   they share (`convert/spirv`, `convert/emitc`).
-- The GLSL source dialect (`dialect.glsl`) is not in `all-dialects`; `target.glsl` turns it on.
 
 A pass is listed under the feature that compiles it in, with the others it needs too
 (`scripts/features.py` writes the table from `Cargo.toml` and `src/registry.gen.rs`):
@@ -79,7 +78,7 @@ A pass is listed under the feature that compiles it in, with the others it needs
 |---|---|---|
 | `std` | yes | the standard library (without it the crate is `no_std` and needs `alloc`), threads (moremath's `ThreadMulti`, the default `Exec`), mlirformat's `std` |
 | `all-dialects` | yes | every upstream `dialect.*` below (not the GPU instruction sets) |
-| `all-targets` | no | `target.emitc`, `target.spirv` and `target.glsl` |
+| `all-targets` | no | `target.emitc` and `target.spirv` |
 | `dialect.acc` | yes | `acc`: its op interfaces, folds and patterns |
 | `dialect.affine` | yes | `affine`: its op interfaces, folds and patterns; turns on `dialect.arith`; passes: `convert-affine-for-to-gpu`, `lower-affine` |
 | `dialect.amdgpu` | yes | `amdgpu`: its op interfaces, folds and patterns; turns on `dialect.memref`; passes: `convert-arith-to-amdgpu` (with `dialect.vector`) |
@@ -114,10 +113,7 @@ A pass is listed under the feature that compiles it in, with the others it needs
 | `dialect.x86` | yes | `x86`: its op interfaces, folds and patterns; turns on `dialect.memref` |
 | `dialect.xegpu` | yes | `xegpu`: its op interfaces, folds and patterns; turns on `dialect.xevm`, `dialect.vector`, `dialect.memref`, `dialect.arith`, `dialect.index`, `dialect.scf`, `dialect.gpu`; passes: `convert-vector-to-xegpu` |
 | `dialect.xevm` | yes | `xevm`: its op interfaces, folds and patterns |
-| `dialect.glsl` | no | GLSL (ES 1.00 / 3.00) shaders: the `glsl` dialect is mlirformat's (`glsl.shader`, its globals, loads / stores, constructors, built-in functions, derivatives, texture sampling, `discard`; the rest of a shader is `func` / `arith` / `math` / `vector` / `scf`, aggregates and samplers `!spirv.*` types), GLSL source is read and written with `target.glsl`; the passes lower it: `convert-glsl-to-spirv{client=opengl}` keeps what Mesa's GLSL compiler computes, checked pixel for pixel against the local OpenGL (`tests/gl.rs`) (not an upstream dialect); turns on `dialect.spirv`; passes: `convert-glsl-to-spirv` (with `target.spirv`, `dialect.math`, `dialect.scf`, `dialect.func`), `glsl-default-block` (with `target.spirv`, `dialect.math`, `dialect.scf`, `dialect.func`), `glsl-link` (with `target.spirv`, `dialect.math`, `dialect.scf`, `dialect.func`) |
-| `dialect.nir` | no | Mesa's NIR ALU opcodes (mlirformat's `nir` dialect, generated from Mesa 25.2.8's `nir_opcodes.py`) and the algebraic rules of Mesa's `nir_opt_algebraic` / `_before_ffma` / `_late` / `_distribute_src_mods`, written by `scripts/nir_algebraic.py` from `nir_opt_algebraic.py` as Mesa's own parser reads it (`NirRules`) (not an upstream dialect) |
 | `target.emitc` | no | dialect → `emitc`: the EmitC type converter; turns on `dialect.emitc`; passes: `convert-to-emitc` |
-| `target.glsl` | no | the GLSL source dialect's passes with the conversion into spirv (`GlslFormat` is mlirbytecode's, `GlslReader` and `SpirvGlsl` mlirtarget's); turns on `dialect.glsl`, `target.spirv` |
 | `target.spirv` | no | target env, type converter, dialect → `spirv`, the spirv dialect's own transforms; a body written as a SPIR-V binary (`SpirvBinary`, with mlirbytecode's `SpirvWriter`); turns on `dialect.spirv`; passes: `convert-spirv-cf-to-cf`, `convert-spirv-entry-points`, `decorate-spirv-composite-type-layout`, `spirv-attach-target`, `spirv-canonicalize-gl`, `spirv-lower-abi-attrs`, `spirv-promote-to-replicated-constants`, `spirv-rewrite-inserts`, `spirv-unify-aliased-resource`, `spirv-update-vce`, `spirv-webgpu-prepare` |
 
 Always compiled in, whatever the features: `canonicalize`, `cse`, `inline`, `loop-invariant-code-motion`, `mem2reg`, `optimize`, `reconcile-unrealized-casts`, `remove-dead-values`, `sccp`, `sroa`, `strip-debuginfo`, `symbol-dce`, `symbol-privatize`.

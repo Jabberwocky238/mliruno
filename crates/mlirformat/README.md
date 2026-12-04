@@ -277,9 +277,6 @@ let text   = opt.print_in(&module, &module.ir, &exec)?;
 An op whose syntax the format engine cannot express stays in the generic form, which is still
 valid MLIR. `tests/dialects.rs` checks every custom form against `mlir-opt` 23.1.5.
 
-Two dialects are not in `upstream()` and must be loaded by hand: `opt.load(nir::NirDialect)`
-(Mesa NIR's ALU opcodes) and `opt.load(glsl::GlslDialect)` (GLSL ES 1.00 / 3.00 as MLIR).
-
 ### Custom directives
 
 Upstream leaves the syntax of an ODS `custom<X>(...)` directive to C++. `src/syntax.rs`

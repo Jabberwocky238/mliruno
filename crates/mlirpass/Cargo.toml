@@ -14,9 +14,6 @@ exclude = ["tests", "fuzz"]
 [dependencies]
 mlirpass-macros.workspace = true
 mlirformat.workspace = true
-# The dialects that are not MLIR's, as plugins: `dialect.glsl`, `dialect.nir`.
-mlirglsl = { workspace = true, optional = true }
-mlirnir = { workspace = true, optional = true }
 # SPIR-V's op and enum tables (`EnumSpec`, `OpSpec`) and its binary writer, for the lowerings into spirv.
 mlirbytecode = { workspace = true, optional = true }
 serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
@@ -71,16 +68,11 @@ all-dialects = ["dialect.acc", "dialect.affine", "dialect.amdgpu", "dialect.arit
 "dialect.x86" = ["dialect.memref"]
 "dialect.xegpu" = ["dialect.xevm", "dialect.vector", "dialect.memref", "dialect.arith", "dialect.index", "dialect.scf", "dialect.gpu"]
 "dialect.xevm" = []
-# GLSL (ES 1.00 / 3.00) shaders: mlirformat's glsl dialect, lowered by the passes here.
-"dialect.glsl" = ["dep:mlirglsl", "dialect.spirv"]
 # The conversions into a dialect outside MLIR's core (upstream `Conversion/*ToSPIRV`, `*ToEmitC`),
 # with what they share: SPIR-V's target environment and type converter, EmitC's type converter.
-all-targets = ["target.emitc", "target.spirv", "target.glsl"]
+all-targets = ["target.emitc", "target.spirv"]
 "target.emitc" = ["dialect.emitc"]
 "target.spirv" = ["dialect.spirv", "dep:mlirbytecode"]
-"target.glsl" = ["dialect.glsl", "target.spirv"]
-# Mesa's NIR ALU opcodes (mlirformat's nir dialect): the algebraic rules of nir_opt_algebraic, as Mesa's drivers apply them.
-"dialect.nir" = ["dep:mlirnir"]
 
 [dev-dependencies]
 # Executable memory for the machine code tests.
@@ -89,8 +81,4 @@ libc = "0.2"
 [[test]]
 name = "asm_names"
 required-features = ["all-dialects"]
-
-[[test]]
-name = "glsl"
-required-features = ["dialect.glsl"]
 

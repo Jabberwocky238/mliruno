@@ -23,10 +23,7 @@ BEGIN, END = "<!-- features -->", "<!-- /features -->"
 WHAT = {
     "std": "the standard library (without it the crate is `no_std` and needs `alloc`), threads (moremath's `ThreadMulti`, the default `Exec`), mlirformat's `std`",
     "all-dialects": "every upstream `dialect.*` below (not the GPU instruction sets)",
-    "all-targets": "`target.emitc`, `target.spirv` and `target.glsl`",
-    "target.glsl": "the GLSL source dialect's passes with the conversion into spirv (`GlslFormat` is mlirbytecode's, `GlslReader` and `SpirvGlsl` mlirtarget's)",
-    "dialect.nir": "Mesa's NIR ALU opcodes (mlirformat's `nir` dialect, generated from Mesa 25.2.8's `nir_opcodes.py`) and the algebraic rules of Mesa's `nir_opt_algebraic` / `_before_ffma` / `_late` / `_distribute_src_mods`, written by `scripts/nir_algebraic.py` from `nir_opt_algebraic.py` as Mesa's own parser reads it (`NirRules`) (not an upstream dialect)",
-    "dialect.glsl": "GLSL (ES 1.00 / 3.00) shaders: the `glsl` dialect is mlirformat's (`glsl.shader`, its globals, loads / stores, constructors, built-in functions, derivatives, texture sampling, `discard`; the rest of a shader is `func` / `arith` / `math` / `vector` / `scf`, aggregates and samplers `!spirv.*` types), GLSL source is read and written with `target.glsl`; the passes lower it: `convert-glsl-to-spirv{client=opengl}` keeps what Mesa's GLSL compiler computes, checked pixel for pixel against the local OpenGL (`tests/gl.rs`) (not an upstream dialect)",
+    "all-targets": "`target.emitc` and `target.spirv`",
     "target.emitc": "dialect → `emitc`: the EmitC type converter",
     "target.spirv": "target env, type converter, dialect → `spirv`, the spirv dialect's own transforms; a body written as a SPIR-V binary (`SpirvBinary`, with mlirbytecode's `SpirvWriter`)",
 }
