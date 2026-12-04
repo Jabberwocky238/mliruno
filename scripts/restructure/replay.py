@@ -334,6 +334,8 @@ MOVES = [
     ("spirv_tosa_formats.py", "ec5a624b"),
     ("llvm_lowerings_to_mlirpass.py", "8f07fe47"),
     ("default_dialects.py", "253b31e7"),
+    ("split_leftover_ops.py", "516a8ccb"),
+    ("drop_tblgen_headers.py", "e2f0bc17"),
 ]
 
 # the files a move commit changed beyond its script: (script, move) -> paths. 253b31e7 also holds
