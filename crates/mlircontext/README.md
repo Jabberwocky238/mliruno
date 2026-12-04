@@ -37,7 +37,7 @@ it.
 
 | | |
 | --- | --- |
-| make | `create(T { .. }, New::default().operand(v).result(ty).region())`, `insert(op, At::End(block))`, `detach`, `move_op`, `erase`, `replace_op` |
+| make | `create(T { .. }, OperationState::default().operand(v).result(ty).region())`, `insert(op, At::End(block))`, `detach`, `move_op`, `erase`, `replace_op` |
 | change | `set_operand`, `set_operand_group`, `replace_all_uses`, `replace_uses_if`, `set_successor`, `add_block`, `add_arg`, `erase_arg`, `split_block`, `splice`, `splice_region`, `clone_op` (with a `Mapping`) |
 | read | `get::<T>(op)`, `operands`, `operand_group`, `results`, `successors`, `regions`, `uses`, `def`, `defining_op`, `parent_op`, `block_ops`, `preorder`, `postorder` |
 | apart | `fork` / `absorb` (parts read apart, taken into one IR), `lend` / `unlend` (an isolated op changed apart, on any thread, and taken back) |

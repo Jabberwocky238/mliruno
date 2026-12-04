@@ -16,7 +16,6 @@ use crate::op::Op;
 use crate::ir::Operation;
 use crate::op::Role;
 use crate::Str;
-use crate::op::Template;
 use crate::Type;
 use crate::parse::Parser;
 use crate::parse::R;

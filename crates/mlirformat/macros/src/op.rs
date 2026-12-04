@@ -718,7 +718,7 @@ impl OpArgs {
         let hand = if self.custom {
             quote! {
                 #[inline]
-                fn parse<__O: ::mlirformat::Registry<#lt>>(p: &mut ::mlirformat::Parser<#lt, '_, __O>) -> ::mlirformat::R<(Self, ::mlircontext::New<#lt>)> {
+                fn parse<__O: ::mlirformat::Registry<#lt>>(p: &mut ::mlirformat::Parser<#lt, '_, __O>) -> ::mlirformat::R<(Self, ::mlircontext::OperationState<#lt>)> {
                     <Self as ::mlirformat::Parse<#lt>>::parse(p)
                 }
 

@@ -2,7 +2,7 @@
 
 mod toy;
 
-use mlircontext::{Contains, New, Registry, Type, SSA};
+use mlircontext::{Contains, OperationState, Registry, Type, SSA};
 use toy::*;
 
 #[test]
@@ -53,7 +53,7 @@ fn fold_adds<'a, O: Registry + Contains<Add> + Contains<Const>>(ssa: &mut SSA<'a
         let c = |v| ssa.defining_op(v).and_then(|d| ssa.get::<Const>(d)).map(|c| c.value);
         let (Some(a), Some(b)) = (c(ssa.operand(op, 0)), c(ssa.operand(op, 1))) else { continue };
         let ty = ssa.value_type(ssa.result(op, 0)).clone();
-        let k = ssa.create(Const { value: a + b }, New::default().result(ty));
+        let k = ssa.create(Const { value: a + b }, OperationState::default().result(ty));
         ssa.insert(k, mlircontext::At::Before(op));
         let r = ssa.result(k, 0);
         ssa.replace_op(op, &[r]);
@@ -65,15 +65,15 @@ fn fold_adds<'a, O: Registry + Contains<Add> + Contains<Const>>(ssa: &mut SSA<'a
 fn adds<'a, O: Registry + Contains<Add> + Contains<Const> + Contains<Ret>>(ssa: &mut SSA<'a, O>) {
     let top = ssa.top();
     let i32 = Type::int(32);
-    let a = ssa.create(Const { value: 2 }, New::default().result(i32.clone()));
-    let b = ssa.create(Const { value: 5 }, New::default().result(i32.clone()));
+    let a = ssa.create(Const { value: 2 }, OperationState::default().result(i32.clone()));
+    let b = ssa.create(Const { value: 5 }, OperationState::default().result(i32.clone()));
     ssa.insert(a, mlircontext::At::End(top));
     ssa.insert(b, mlircontext::At::End(top));
     let (va, vb) = (ssa.result(a, 0), ssa.result(b, 0));
-    let s = ssa.create(Add, New::default().operand(va).operand(vb).result(i32));
+    let s = ssa.create(Add, OperationState::default().operand(va).operand(vb).result(i32));
     ssa.insert(s, mlircontext::At::End(top));
     let vs = ssa.result(s, 0);
-    let r = ssa.create(Ret, New::default().operands([vs]));
+    let r = ssa.create(Ret, OperationState::default().operands([vs]));
     ssa.insert(r, mlircontext::At::End(top));
 }
 
@@ -96,13 +96,13 @@ fn one_pass_on_every_set_that_has_its_ops() {
 #[test]
 fn groups_are_checked() {
     let mut ssa: SSA<'_, Mine<'_>> = SSA::new();
-    let e = ssa.try_create_op(Mine::from_op(Add), New::default().result(Type::int(1))).unwrap_err();
+    let e = ssa.try_create_op(Mine::from_op(Add), OperationState::default().result(Type::int(1))).unwrap_err();
     assert_eq!(e.to_string(), "'toy.add' has 2 operand groups, not 0");
-    let k = ssa.create(Const { value: 0 }, New::default().result(Type::int(1)));
+    let k = ssa.create(Const { value: 0 }, OperationState::default().result(Type::int(1)));
     let v = ssa.result(k, 0);
-    let e = ssa.try_create_op(Mine::from_op(Maybe), New::default().operands([v, v])).unwrap_err();
+    let e = ssa.try_create_op(Mine::from_op(Maybe), OperationState::default().operands([v, v])).unwrap_err();
     assert_eq!(e.to_string(), "operand group 'x' of 'other.maybe' cannot have 2");
-    let m = ssa.create(Maybe, New::default().operands([]));
+    let m = ssa.create(Maybe, OperationState::default().operands([]));
     assert_eq!(ssa.operand_group(m, 0), &[]);
     ssa.set_operand_group(m, 0, &[v]);
     assert_eq!(ssa.operand_group(m, 0), &[v]);

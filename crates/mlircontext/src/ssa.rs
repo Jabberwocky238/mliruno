@@ -238,10 +238,11 @@ pub enum At {
     After(OpId),
 }
 
-/// What an op is made with besides its struct: a group of each of its operands, result types,
-/// successors and regions (how many), its discardable attributes and its location
+/// What an op is made with besides its struct (MLIR's `OperationState`): a group of each of its
+/// operands, result types, successors and regions (how many), its discardable attributes and its
+/// location
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct New<'a> {
+pub struct OperationState<'a> {
     pub operands: Vec<Vec<ValueId>>,
     pub results: Vec<Vec<Type<'a>>>,
     pub successors: Vec<Vec<BlockId>>,
@@ -250,7 +251,7 @@ pub struct New<'a> {
     pub loc: Option<Str<'a>>,
 }
 
-impl<'a> New<'a> {
+impl<'a> OperationState<'a> {
     /// A group of one operand
     pub fn operand(mut self, v: ValueId) -> Self {
         self.operands.push(alloc::vec![v]);
@@ -439,7 +440,7 @@ impl<'a, O: Registry> SSA<'a, O> {
     /// # Panics
     ///
     /// If the groups are not those `T` declares
-    pub fn create<T>(&mut self, op: T, new: New<'a>) -> OpId
+    pub fn create<T>(&mut self, op: T, new: OperationState<'a>) -> OpId
     where
         O: Contains<T>,
     {
@@ -447,7 +448,7 @@ impl<'a, O: Registry> SSA<'a, O> {
     }
 
     /// As [`create`](Self::create), the op already in the set
-    pub fn create_op(&mut self, op: O, new: New<'a>) -> OpId {
+    pub fn create_op(&mut self, op: O, new: OperationState<'a>) -> OpId {
         match self.try_create_op(op, new) {
             Ok(id) => id,
             Err(e) => panic!("{e}"),
@@ -455,7 +456,7 @@ impl<'a, O: Registry> SSA<'a, O> {
     }
 
     /// As [`create_op`](Self::create_op), the groups checked
-    pub fn try_create_op(&mut self, op: O, new: New<'a>) -> Result<OpId, SsaError> {
+    pub fn try_create_op(&mut self, op: O, new: OperationState<'a>) -> Result<OpId, SsaError> {
         let spec = op.spec();
         let mut sizes = SmallVec::new();
         let mut check = |part: Part, lens: Vec<usize>| -> Result<(), SsaError> {
@@ -1304,7 +1305,7 @@ impl<'a, O: Registry> SSA<'a, O> {
     fn clone_tree(&mut self, op: OpId, map: &mut Mapping) -> OpId {
         let n = self.node(op);
         let spec = n.op.spec();
-        let mut new = New { attrs: n.attrs.clone(), loc: n.loc.clone(), ..New::default() };
+        let mut new = OperationState { attrs: n.attrs.clone(), loc: n.loc.clone(), ..OperationState::default() };
         let take = |part: Part, n: &OpNode<'a, O>| -> Vec<usize> {
             let first = part.first(spec);
             n.sizes[first..first + part.groups(spec).len()].iter().map(|s| *s as usize).collect()

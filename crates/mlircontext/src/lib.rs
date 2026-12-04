@@ -28,7 +28,7 @@ mod values;
 pub use data::{Attribute, BlockId, Dim, Extended, FloatKind, FunctionType, Id, NamedAttr, OpId, RegionId, Shaped, ShapedKind, Signedness, Str, Type, ValueId};
 pub use diag::{Diagnostic, Diagnostics, Severity};
 pub use op::{Arity, Contains, Group, Op, OpSpec, Registry};
-pub use ssa::{At, BlockOps, Def, Ids, Mapping, New, Part, Preorder, Resource, SsaError, Use, SSA};
+pub use ssa::{At, BlockOps, Def, Ids, Mapping, OperationState, Part, Preorder, Resource, SsaError, Use, SSA};
 pub use values::{AffineBin, AffineExpr, AffineMap, ApFloat, ApInt, Const, Error, IntegerSet, IntoStatic, Loc, Reborrow, Scalar, Sep, Signature, StridedLayout, Untyped, WideFloat, UNKNOWN_LOC};
 pub use traits::{Effect, EffectKind, EffectOn, Effects, OpRef, OpTraits, TraitSet, Traits};
 

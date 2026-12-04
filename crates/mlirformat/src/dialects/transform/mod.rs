@@ -11,7 +11,6 @@ use crate::ir::Operation;
 use crate::op::Parse;
 use crate::op::Print;
 use crate::Str;
-use crate::op::Template;
 use crate::Type;
 use crate::mlir;
 use crate::ValueId;

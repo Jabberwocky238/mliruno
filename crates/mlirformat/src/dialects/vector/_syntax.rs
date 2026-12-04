@@ -5,7 +5,7 @@ use super::*;
 /// contraction, outer product and mask
 mod by_hand {
     use crate::{AffineExpr, AffineMap};
-    use crate::{ir::Operation, Attribute, Dim, FunctionType, NamedAttr, Shaped, ShapedKind, Type, op::Template, Str};
+    use crate::{ir::Operation, Attribute, Dim, FunctionType, NamedAttr, Shaped, ShapedKind, Type, Str};
     use crate::op::{self as hand, by_hand, map_attr, map_shown, map_text, minor_identity, named, prop, segments, split, visible};
     use crate::parse::{Parser, R};
     use crate::print::Printer;

@@ -11,7 +11,6 @@ use crate::Attribute;
 use crate::FunctionType;
 use crate::NamedAttr;
 use crate::ir::Operation;
-use crate::op::Template;
 use crate::Type;
 use crate::nvvm;
 use crate::parse::Parser;

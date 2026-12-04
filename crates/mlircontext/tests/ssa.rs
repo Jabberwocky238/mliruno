@@ -2,7 +2,7 @@
 
 mod toy;
 
-use mlircontext::{At, BlockId, Def, Mapping, New, OpId, Str, Type, ValueId, SSA};
+use mlircontext::{At, BlockId, Def, Mapping, OperationState, OpId, Str, Type, ValueId, SSA};
 use moremath::{Executor, ThreadMulti, ThreadSingle};
 use toy::*;
 
@@ -90,15 +90,15 @@ fn i32<'a>() -> Type<'a> {
 
 /// A function of one block, a constant and a return in it
 fn func<'a>(ssa: &mut Ir<'a>, name: &'a str, at: BlockId) -> OpId {
-    let f = ssa.create(Func { name: Str::from(name) }, New::default().region());
+    let f = ssa.create(Func { name: Str::from(name) }, OperationState::default().region());
     ssa.insert(f, At::End(at));
     let r = ssa.region(f, 0);
     let b = ssa.add_block(r);
     ssa.add_arg(b, i32(), None);
-    let k = ssa.create(Const { value: 1 }, New::default().result(i32()));
+    let k = ssa.create(Const { value: 1 }, OperationState::default().result(i32()));
     ssa.insert(k, At::End(b));
     let v = ssa.result(k, 0);
-    let ret = ssa.create(Ret, New::default().operands([v]));
+    let ret = ssa.create(Ret, OperationState::default().operands([v]));
     ssa.insert(ret, At::End(b));
     f
 }
@@ -121,20 +121,20 @@ fn change(ssa: &mut Ir<'_>, f: OpId, rng: &mut Rng) {
     };
     match rng.below(14) {
         0 | 1 => {
-            let k = ssa.create(Const { value: rng.below(100) as i64 }, New::default().result(i32()));
+            let k = ssa.create(Const { value: rng.below(100) as i64 }, OperationState::default().result(i32()));
             let at = place(ssa, rng);
             ssa.insert(k, at);
         }
         2 | 3 => {
             let (Some(a), Some(b)) = (rng.pick(&values), rng.pick(&values)) else { return };
-            let s = ssa.create(Add, New::default().operand(a).operand(b).result(i32()));
+            let s = ssa.create(Add, OperationState::default().operand(a).operand(b).result(i32()));
             let at = place(ssa, rng);
             ssa.insert(s, at);
         }
         4 => {
             let args: Vec<ValueId> = (0..rng.below(4)).filter_map(|_| rng.pick(&values)).collect();
             let n = rng.below(3);
-            let c = ssa.create(Call { callee: Str::from("g") }, New::default().operands(args).results((0..n).map(|_| i32())));
+            let c = ssa.create(Call { callee: Str::from("g") }, OperationState::default().operands(args).results((0..n).map(|_| i32())));
             let at = place(ssa, rng);
             ssa.insert(c, at);
         }
@@ -166,7 +166,7 @@ fn change(ssa: &mut Ir<'_>, f: OpId, rng: &mut Rng) {
             let b = ssa.add_block(r);
             ssa.add_arg(b, i32(), None);
             let (Some(src), Some(v)) = (rng.pick(&blocks), rng.pick(&values)) else { return };
-            let br = ssa.create(Br, New::default().operands([v]).successor(b));
+            let br = ssa.create(Br, OperationState::default().operands([v]).successor(b));
             ssa.insert(br, At::End(src));
         }
         10 => {
@@ -190,7 +190,7 @@ fn change(ssa: &mut Ir<'_>, f: OpId, rng: &mut Rng) {
         _ => {
             let (Some(c), Some(t), Some(e)) = (rng.pick(&values), rng.pick(&blocks), rng.pick(&blocks)) else { return };
             let args: Vec<ValueId> = (0..rng.below(3)).filter_map(|_| rng.pick(&values)).collect();
-            let cb = ssa.create(CondBr, New::default().operand(c).operands(args).operands([]).successor(t).successor(e));
+            let cb = ssa.create(CondBr, OperationState::default().operand(c).operands(args).operands([]).successor(t).successor(e));
             let at = place(ssa, rng);
             ssa.insert(cb, at);
             if rng.below(2) == 0 {
@@ -282,13 +282,13 @@ fn only_isolated_ops_are_lent() {
     let mut ssa: Ir<'_> = SSA::new();
     let top = ssa.top();
     let f = func(&mut ssa, "f", top);
-    let k = ssa.create(Const { value: 1 }, New::default().result(i32()));
+    let k = ssa.create(Const { value: 1 }, OperationState::default().result(i32()));
     ssa.insert(k, At::End(top));
     assert!(ssa.lend(k).is_err(), "it has a result");
     // a function using a value from outside
     let v = ssa.result(k, 0);
     let body = ssa.blocks(ssa.region(f, 0))[0];
-    let m = ssa.create(Mark::default(), New::default().operands([v]));
+    let m = ssa.create(Mark::default(), OperationState::default().operands([v]));
     ssa.insert(m, At::Start(body));
     assert!(ssa.lend(f).is_err());
     ssa.erase(m);
@@ -336,7 +336,7 @@ fn clone_maps_what_it_makes() {
     let f = func(&mut ssa, "f", top);
     let body = ssa.blocks(ssa.region(f, 0))[0];
     let b2 = ssa.add_block(ssa.region(f, 0));
-    let br = ssa.create(Br, New::default().operands([]).successor(b2));
+    let br = ssa.create(Br, OperationState::default().operands([]).successor(b2));
     ssa.insert(br, At::Start(body));
     let mut map = Mapping::new();
     let g = ssa.clone_op(f, &mut map);
@@ -357,18 +357,18 @@ fn clone_maps_what_it_makes() {
 fn forward_uses_are_defined_later() {
     let mut ssa: Ir<'_> = SSA::new();
     let top = ssa.top();
-    let f = ssa.create(Func { name: Str::from("f") }, New::default().region());
+    let f = ssa.create(Func { name: Str::from("f") }, OperationState::default().region());
     ssa.insert(f, At::End(top));
     let r = ssa.region(f, 0);
     let entry = ssa.add_block(r);
     // `cf.br ^later(%x)` before `^later` and `%x` are read
     let later = ssa.create_block();
     let x = ssa.forward(i32());
-    let br = ssa.create(Br, New::default().operands([x]).successor(later));
+    let br = ssa.create(Br, OperationState::default().operands([x]).successor(later));
     ssa.insert(br, At::End(entry));
     assert_eq!(ssa.undefined().collect::<Vec<_>>(), [x]);
     ssa.move_block(later, r, 1);
-    let k = ssa.create(Const { value: 4 }, New::default().result(i32()));
+    let k = ssa.create(Const { value: 4 }, OperationState::default().result(i32()));
     ssa.insert(k, At::End(later));
     let v = ssa.result(k, 0);
     ssa.define(x, v);
@@ -386,9 +386,9 @@ fn a_region_read_before_its_op() {
     let top = ssa.top();
     let r = ssa.create_region();
     let b = ssa.add_block(r);
-    let k = ssa.create(Const { value: 1 }, New::default().result(i32()));
+    let k = ssa.create(Const { value: 1 }, OperationState::default().result(i32()));
     ssa.insert(k, At::End(b));
-    let f = ssa.create(Func { name: Str::from("f") }, New::default().region());
+    let f = ssa.create(Func { name: Str::from("f") }, OperationState::default().region());
     ssa.insert(f, At::End(top));
     let body = ssa.region(f, 0);
     ssa.splice_region(r, body, 0);

@@ -35,7 +35,7 @@ mlircontext 只有这些 trait。由 mlirformat 的宏写出它们：`#[mlir::op
 
 | | |
 | --- | --- |
-| 建立 | `create(T { .. }, New::default().operand(v).result(ty).region())`、`insert(op, At::End(block))`、`detach`、`move_op`、`erase`、`replace_op` |
+| 建立 | `create(T { .. }, OperationState::default().operand(v).result(ty).region())`、`insert(op, At::End(block))`、`detach`、`move_op`、`erase`、`replace_op` |
 | 修改 | `set_operand`、`set_operand_group`、`replace_all_uses`、`replace_uses_if`、`set_successor`、`add_block`、`add_arg`、`erase_arg`、`split_block`、`splice`、`splice_region`、`clone_op`（带 `Mapping`） |
 | 查询 | `get::<T>(op)`、`operands`、`operand_group`、`results`、`successors`、`regions`、`uses`、`def`、`defining_op`、`parent_op`、`block_ops`、`preorder`、`postorder` |
 | 拆分 | `fork` / `absorb`（分开读入的几块合成一份 IR）、`lend` / `unlend`（把一个 isolated op 拆出去，在任意线程上修改后合并回来） |

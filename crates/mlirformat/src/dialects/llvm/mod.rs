@@ -15,7 +15,6 @@ use crate::FunctionType;
 use crate::ir::Operation;
 use crate::ShapedKind;
 use crate::Str;
-use crate::op::Template;
 use crate::Type;
 use crate::llvm;
 use crate::parse::Parser;

@@ -7,7 +7,7 @@
 #[allow(unused_imports)]
 use crate::{AffineBin, AffineExpr, AffineMap, ApFloat, ApInt, Attribute, BlockId, Const, Dim, Error, Extended, FloatKind, FunctionType, Id, IntegerSet, IntoStatic, Loc, NamedAttr, OpId, Reborrow, RegionId, Scalar, Sep, Shaped, ShapedKind, Signature, Signedness, Str, StridedLayout, Type, UNKNOWN_LOC, Untyped, ValueId, WideFloat};
 use crate::ir::*;
-use mlircontext::{Contains, New, SSA};
+use mlircontext::{Contains, OperationState, SSA};
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
@@ -136,7 +136,7 @@ pub use crate::dialects::vcix;
 /// How an op of a syntax of its own (`#[mlir::op(.., custom)]`) reads: its properties, and its
 /// groups and their types as the SSA is to take them
 pub trait Parse<'a>: Sized {
-    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, New<'a>)>;
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)>;
 }
 
 /// How an op of a syntax of its own prints, from its properties and the SSA around it
@@ -251,7 +251,7 @@ pub trait Op<'a>: mlircontext::Op + Default + 'a {
 
     /// Its custom form read: by its format, or its own `Parse`
     #[inline]
-    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, New<'a>)> {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         crate::parse::by_format::<Self, O>(p)
     }
 
@@ -283,7 +283,7 @@ pub trait Registry<'a>: mlircontext::Registry + 'a {
     fn format_of(name: &str) -> Option<&'static FormatSpec>;
 
     /// The custom form of op `name` read (`None`: the registry has no op of the name)
-    fn parse_custom<O: Registry<'a>>(name: &str, p: &mut Parser<'a, '_, O>) -> Option<R<(Self, New<'a>)>>;
+    fn parse_custom<O: Registry<'a>>(name: &str, p: &mut Parser<'a, '_, O>) -> Option<R<(Self, OperationState<'a>)>>;
 
     /// Op `name` from its properties (the generic form; `None`: no op of the name)
     fn from_props(name: &str, f: &mut Fields) -> Option<Result<Self, Error>>;

@@ -164,7 +164,7 @@ pub fn expand(args: Args, e: ItemEnum) -> syn::Result<Ts> {
                 ::core::option::Option::None
             }
 
-            fn parse_custom<__O: ::mlirformat::Registry<#lt>>(name: &str, p: &mut ::mlirformat::Parser<#lt, '_, __O>) -> ::core::option::Option<::mlirformat::R<(Self, ::mlircontext::New<#lt>)>> {
+            fn parse_custom<__O: ::mlirformat::Registry<#lt>>(name: &str, p: &mut ::mlirformat::Parser<#lt, '_, __O>) -> ::core::option::Option<::mlirformat::R<(Self, ::mlircontext::OperationState<#lt>)>> {
                 #(#parse)*
                 ::core::option::Option::None
             }
