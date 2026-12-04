@@ -1243,7 +1243,7 @@ const ALIASED: &[(&str, &str, bool)] = &[
 /// written by it, the definitions first (by depth, types first, then by name, then as first met;
 /// the second `map` is `map1`)
 fn realias(text: &str, read: &[(String, String)], visits: Option<&str>) -> String {
-    let canonical = |t: &str| llvm_params(&canonical_dlti(&canonical_quant(&canonical_llvm(&canonical_block_scaled(&canonical_dialect_types(&canonical_dims(&canonical_affine(&canonical_locs(&one_line(&expand(t, read, 0)))))))))));
+    let canonical = |t: &str| llvm_params(&canonical_dlti(&canonical_quant(&canonical_llvm(&canonical_block_scaled(&canonical_dialect_types(&canonical_dims(&canonical_affine(&canonical_di(&canonical_locs(&one_line(&expand(t, read, 0))))))))))));
     let body = canonical(text);
     // where they are first met: in the order MLIR's alias walk visits them (the generic form), else
     // as written
@@ -1306,7 +1306,7 @@ fn realias(text: &str, read: &[(String, String)], visits: Option<&str>) -> Strin
         i += 1;
     }
     if found.is_empty() {
-        return body;
+        return renumber_distinct(&body);
     }
     // distinct texts in first-met order, each with its depth (1 + its deepest aliased part)
     let mut texts: Vec<(&str, &str, bool, usize)> = Vec::new();
@@ -1365,6 +1365,37 @@ fn realias(text: &str, read: &[(String, String)], visits: Option<&str>) -> Strin
         out.push('\n');
     }
     out.push_str(&swap(&body, None));
+    renumber_distinct(&out)
+}
+
+/// `text` with each `distinct[n]` numbered in the order it is first written (MLIR's printer gives a
+/// distinct attribute its id as it prints it)
+fn renumber_distinct(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut ids: Vec<&str> = Vec::new();
+    let mut out = String::new();
+    let (mut i, mut from) = (0, 0);
+    while i < bytes.len() {
+        if bytes[i] == b'"' {
+            i = string_end(bytes, i);
+            continue;
+        }
+        if text[i..].starts_with("distinct[") && !(i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || b"_$.#".contains(&bytes[i - 1])))
+            && let Some(close) = text[i..].find(']').map(|k| i + k)
+        {
+            let id = &text[i + "distinct[".len()..close];
+            let k = ids.iter().position(|x| *x == id).unwrap_or_else(|| {
+                ids.push(id);
+                ids.len() - 1
+            });
+            out.push_str(&text[from..i]);
+            out.push_str(&format!("distinct[{k}]"));
+            (i, from) = (close + 1, close + 1);
+            continue;
+        }
+        i += 1;
+    }
+    out.push_str(&text[from..]);
     out
 }
 
@@ -2186,6 +2217,49 @@ fn loc_instance(s: &str) -> Option<(String, &str)> {
         return Some((name.to_string(), r));
     }
     None
+}
+
+/// The LLVM debug-info attributes' optional scalar parameters (`OptionalParameter<"bool">`,
+/// `<"unsigned">`, .. in LLVMAttrDefs.td): not printed at their zero value
+const DI_OPTIONAL: [&str; 17] = [
+    "alignInBits", "arg", "column", "emissionKind", "flags", "isDebugInfoForProfiling", "isDecl", "isDefined", "isLocalToUnit", "isOptimized", "isRecSelf", "line",
+    "nameTableKind", "offsetInBits", "scopeLine", "sizeInBits", "subprogramFlags",
+];
+
+/// `text` with each `#llvm.di_*<..>` written without the optional parameters at their zero value
+/// (`isOptimized = false`, `emissionKind = None`, `line = 0`)
+fn canonical_di(text: &str) -> String {
+    const PREFIX: &str = "#llvm.di_";
+    let bytes = text.as_bytes();
+    let mut out = String::new();
+    let (mut i, mut from) = (0, 0);
+    while i < bytes.len() {
+        if bytes[i] == b'"' {
+            i = string_end(bytes, i);
+            continue;
+        }
+        if text[i..].starts_with(PREFIX)
+            && let Some(open) = text[i..].find(|c: char| !(c.is_ascii_alphanumeric() || "#._".contains(c))).map(|k| i + k)
+            && bytes[open] == b'<'
+            && let Some(end) = angle_end(bytes, open)
+        {
+            let inner = canonical_di(&text[open + 1..end - 1]);
+            let zero = |k: &str, v: &str| DI_OPTIONAL.contains(&k) && matches!((k, v), (_, "false" | "0") | ("emissionKind", "None") | ("nameTableKind", "Default") | ("flags", "Zero" | "\"Zero\""));
+            let kept: Vec<&str> = top_level_split(&inner)
+                .into_iter()
+                .map(str::trim)
+                .filter(|e| !e.split_once('=').is_some_and(|(k, v)| zero(k.trim(), v.trim())))
+                .collect();
+            out.push_str(&text[from..=open]);
+            out.push_str(&kept.join(", "));
+            out.push('>');
+            (i, from) = (end, end);
+            continue;
+        }
+        i += 1;
+    }
+    out.push_str(&text[from..]);
+    out
 }
 
 fn one_line(text: &str) -> String {
