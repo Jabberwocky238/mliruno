@@ -1834,6 +1834,8 @@ pub struct Verifier<'x> {
     producers: BTreeMap<ValueId, Option<&'x Operation<'x>>>,
     /// The ops whose regions hold the op verified, the innermost last
     parents: Vec<&'x Operation<'x>>,
+    /// The items of the module verified (its implicit `builtin.module`'s ops)
+    top: &'x [Item<'x>],
 }
 
 impl<'x> Verifier<'x> {
@@ -1852,6 +1854,14 @@ impl<'x> Verifier<'x> {
         }
     }
 
+    /// The ops of the module verified, outside any op (those of its implicit `builtin.module`)
+    pub(crate) fn top_ops(&self) -> impl Iterator<Item = &'x Operation<'x>> {
+        self.top.iter().filter_map(|i| match i {
+            Item::Op(op) => Some(op),
+            _ => None,
+        })
+    }
+
     #[inline]
     pub(crate) fn parents(&self) -> &[&'x Operation<'x>] {
         &self.parents
@@ -1866,7 +1876,7 @@ impl<'x> Verifier<'x> {
 
     #[inline]
     pub fn new(opt: &'x MlirOpt) -> Self {
-        Self { opt, ir: None, attr_aliases: Vec::new(), type_aliases: Vec::new(), loc_aliases: Vec::new(), scopes: alloc::vec![Vec::new()], floor: 0, forward: alloc::vec![Vec::new()], opaque: 0, producers: BTreeMap::new(), parents: Vec::new() }
+        Self { opt, ir: None, attr_aliases: Vec::new(), type_aliases: Vec::new(), loc_aliases: Vec::new(), scopes: alloc::vec![Vec::new()], floor: 0, forward: alloc::vec![Vec::new()], opaque: 0, producers: BTreeMap::new(), parents: Vec::new(), top: &[] }
     }
 
     #[inline]
@@ -2227,6 +2237,7 @@ fn check_parent(opt: &MlirOpt, child: &Operation<'_>, parent: &str) -> Result<()
 impl<'x> Verify<'x> for Module<'x> {
     fn verify(&'x self, v: &mut Verifier<'x>) -> Result<(), Invalid> {
         v.ir = Some(&self.ir);
+        v.top = &self.items;
         // the ops of the implicit module are in a `builtin.module`
         for item in &self.items {
             if let Item::Op(op) = item {

@@ -165,12 +165,176 @@ impl Tosa {
         Ok(())
     }
 
+    /// The dims of a ranked tensor, `None` for a dynamic one
+    fn dims(t: &Type<'_>) -> Option<Vec<Option<i64>>> {
+        match t {
+            Type::Shaped(s) => s.shape.as_ref().map(|ds| ds.iter().map(|d| match d {
+                crate::ir::Dim::Static(k) | crate::ir::Dim::Scalable(k) => Some(*k),
+                crate::ir::Dim::Dynamic => None,
+            }).collect()),
+            _ => None,
+        }
+    }
+
+    /// `n` known where unknown, else the two compared: `Err` where both known and different
+    fn unify(n: &mut Option<i64>, other: Option<i64>) -> Result<(), i64> {
+        match (*n, other) {
+            (None, o) => {
+                *n = o;
+                Ok(())
+            }
+            (Some(a), Some(b)) if a != b => Err(b),
+            _ => Ok(()),
+        }
+    }
+
+    /// `tosa.gather` and `tosa.scatter`'s checks of their dimensions
+    fn gather_scatter(op: &Operation<'_>) -> Result<(), String> {
+        let ins = &op.ty.inputs;
+        let dim = |t: Option<&Type<'_>>, i: usize| t.and_then(Self::dims).and_then(|d| d.get(i).copied());
+        let ranked = |t: Option<&Type<'_>>| t.and_then(Self::dims).is_some_and(|d| d.len() >= 2);
+        let outs = op.ty.results.first();
+        let mismatch = |what: &str, i: usize, n: i64, got: i64| format!("requires {what} dimension {i} to have size {n}, got {got}");
+        if op.name == "tosa.gather" {
+            let (values, indices) = (ins.first(), ins.get(1));
+            let (mut n, mut w, c) = (dim(values, 0).flatten(), None, dim(values, 2).flatten());
+            if ranked(indices) {
+                w = dim(indices, 1).flatten();
+                Self::unify(&mut n, dim(indices, 0).flatten()).map_err(|got| mismatch("indices", 0, n.unwrap_or(0), got))?;
+            }
+            if ranked(outs) {
+                for (i, want) in [(0, n), (1, w), (2, c)] {
+                    if let (Some(a), Some(b)) = (want, dim(outs, i).flatten())
+                        && a != b
+                    {
+                        return Err(mismatch("output", i, a, b));
+                    }
+                }
+            }
+        } else {
+            let (values, indices, input) = (ins.first(), ins.get(1), ins.get(2));
+            let (mut n, mut k, mut w, mut c) = (dim(values, 0).flatten(), dim(values, 1).flatten(), None, dim(values, 2).flatten());
+            if ranked(indices) {
+                w = dim(indices, 1).flatten();
+                Self::unify(&mut n, dim(indices, 0).flatten()).map_err(|got| mismatch("indices", 0, n.unwrap_or(0), got))?;
+            }
+            if ranked(input) {
+                let (n0, w0, c0) = (n, w, c);
+                Self::unify(&mut n, dim(input, 0).flatten()).map_err(|got| mismatch("input", 0, n0.unwrap_or(0), got))?;
+                Self::unify(&mut w, dim(input, 1).flatten()).map_err(|got| mismatch("input", 1, w0.unwrap_or(0), got))?;
+                Self::unify(&mut c, dim(input, 2).flatten()).map_err(|got| mismatch("input", 2, c0.unwrap_or(0), got))?;
+            }
+            if ranked(outs) {
+                if let (Some(a), Some(b)) = (n, dim(outs, 0).flatten())
+                    && a != b
+                {
+                    return Err(mismatch("values_out", 0, a, b));
+                }
+                let k0 = k;
+                Self::unify(&mut k, dim(outs, 1).flatten()).map_err(|got| mismatch("values_out", 1, k0.unwrap_or(0), got))?;
+                if let (Some(a), Some(b)) = (c, dim(outs, 2).flatten())
+                    && a != b
+                {
+                    return Err(mismatch("values_out", 2, a, b));
+                }
+            }
+            if let (Some(k), Some(w)) = (k, w)
+                && k < w
+            {
+                return Err(format!("requires dimensions K >= W, got K={k} and W={w}"));
+            }
+        }
+        Ok(())
+    }
+
+    /// `verifyVariableOpErrorIf`: the `tosa.variable` of the name, in the nearest symbol table,
+    /// and its element type
+    fn variable(v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), String> {
+        let Some(ir) = v.ir() else { return Ok(()) };
+        // (a `SymbolNameAttr`: a string)
+        let wanted = match crate::op::prop(op, "name") {
+            Some(Attribute::Str { lit, .. }) => lit.trim_matches('"'),
+            Some(Attribute::SymbolRef(name)) => name.last().map_or("", |n| n.trim_matches('"')),
+            _ => return Ok(()),
+        };
+        let is = |o: &&Operation<'_>| o.name == "tosa.variable" && matches!(crate::op::prop(o, "sym_name"), Some(Attribute::Str { lit, .. }) if lit.trim_matches('"') == wanted);
+        // the nearest symbol table: an op's, or the implicit module
+        let found = match v.parents().iter().rev().find(|p| v.opt.traits(&p.name).is_some_and(|t| t.set.symbol_table)) {
+            Some(table) => table.regions.iter().flat_map(|r| ir.blocks(*r)).flat_map(|b| &ir.node(*b).ops).find(is),
+            None => v.top_ops().find(is),
+        };
+        let Some(var) = found else { return Err(format!("'{wanted}' has not been declared by 'tosa.variable'")) };
+        let (what, t) = if op.name == "tosa.variable_read" { ("output1", op.ty.results.first()) } else { ("input1", op.ty.inputs.first()) };
+        if let (Some(Attribute::Type(elem)), Some(Type::Shaped(s))) = (crate::op::prop(var, "type"), t)
+            && *s.elem != *elem
+        {
+            return Err(format!("require same element type for '{what}' ({}) and the input tensor ({elem})", s.elem));
+        }
+        Ok(())
+    }
+
+    fn more(v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), String> {
+        let typed = op.ty.inputs.len() == op.operands.len() && op.ty.results.len() == op.results.len();
+        if !typed {
+            return Ok(());
+        }
+        fn elem<'t>(t: Option<&'t Type<'t>>) -> Option<&'t Type<'t>> {
+            match t {
+                Some(Type::Shaped(s)) => Some(&*s.elem),
+                _ => None,
+            }
+        }
+        match &*op.name {
+            "tosa.avg_pool2d" => {
+                if let (Some(a), Some(b)) = (elem(op.ty.inputs.first()), elem(op.ty.results.first()))
+                    && a != b
+                {
+                    return Err(format!("expect input and output to have same element type, got '{a}' and '{b}'"));
+                }
+            }
+            "tosa.concat" => {
+                if op.operands.is_empty() {
+                    return Err("expect at least one input".into());
+                }
+                let axis = match crate::op::prop(op, "axis") {
+                    Some(Attribute::Int { lit, .. }) => lit.trim().parse::<i64>().ok(),
+                    _ => None,
+                };
+                if let (Some(axis), Some(r)) = (axis, op.ty.inputs.iter().find_map(Self::rank))
+                    && (axis < 0 || axis >= r as i64)
+                {
+                    return Err(format!("expect axis to be within range 0 < axis < rank(input1[firstRankedTensorIdx]), got {axis}"));
+                }
+            }
+            "tosa.gather" | "tosa.scatter" => Self::gather_scatter(op)?,
+            "tosa.variable_read" | "tosa.variable_write" => Self::variable(v, op)?,
+            "tosa.reshape_block_scaled" if crate::op::operand_groups(v, op).and_then(|g| g.first().copied()) == Some(0) => return Err("requires at least one input".into()),
+            "tosa.row_gather_block_scaled" => {
+                if let Some(n) = crate::op::operand_groups(v, op).and_then(|g| g.first().copied())
+                    && !matches!(n, 1 | 2)
+                {
+                    return Err(format!("expects values tensor list length to be 1 or 2, got {n}"));
+                }
+            }
+            "tosa.rescale" => {
+                if matches!(crate::op::prop(op, "per_channel"), Some(Attribute::Bool(true) | Attribute::Unit))
+                    && op.ty.inputs.first().and_then(Self::rank) == Some(0)
+                {
+                    return Err("requires input to be at least rank 1 when per_channel is true, but got rank 0".into());
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
     fn op_why(v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), String> {
         if SAME_RANKS.contains(&&*op.name) {
             Self::same_ranks(op)?;
         }
         Self::windows(op)?;
         Self::ranks(op)?;
+        Self::more(v, op)?;
         Self::control(v, op)
     }
 }
