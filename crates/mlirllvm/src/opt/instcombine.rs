@@ -15,7 +15,7 @@
 //! canonical forms ([`gep`]); min / max `select`s as intrinsics ([`select`]).
 
 use alloc::boxed::Box;
-use alloc::collections::BTreeSet;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
@@ -32,6 +32,7 @@ use crate::ir::{
     Inst, InstId, Module, Op, Type, Value, sign_extend, truncate,
 };
 
+mod aggregate;
 mod alloca;
 mod call;
 mod compare;
@@ -105,6 +106,8 @@ struct Combiner<'f> {
     names: Option<BTreeSet<String>>,
     /// The conditional branches visited, with their blocks (LLVM's `DomConditionCache`).
     branches: Branches,
+    /// Each block's incoming blocks in the order of its first phi visited (LLVM's `PredOrder`).
+    pred_order: BTreeMap<BlockId, Vec<BlockId>>,
 }
 
 fn int_of(v: &Value) -> Option<(u32, u128)> {
@@ -161,6 +164,7 @@ impl<'f> Combiner<'f> {
             changed: false,
             names: None,
             branches: Branches::default(),
+            pred_order: BTreeMap::new(),
         }
     }
 
@@ -732,6 +736,15 @@ impl<'f> Combiner<'f> {
                     None if self.constant_to_rhs(i) => Act::Same,
                     None => self.call_base(i),
                 },
+            },
+            Op::Invoke { .. } => self.invoke(i),
+            Op::Phi { .. } => match simplify(&self.query(i), i) {
+                Some(v) => self.replace(i, v),
+                None => self.phi(i).unwrap_or(Act::Nothing),
+            },
+            Op::InsertValue(_) => match simplify(&self.query(i), i) {
+                Some(v) => self.replace(i, v),
+                None => self.insert_value(i),
             },
             _ => match simplify(&self.query(i), i) {
                 Some(v) => self.replace(i, v),

@@ -279,7 +279,7 @@ fn split_aggregates(f: &mut Function, layout: &Layout, st: &mut State, a: InstId
             Op::Store { align, volatile: false, atomic: None } if k == 1 && fields(layout, &f.value_type(&inst.args[0])).is_some() => {
                 let v = inst.args[0].clone();
                 let ty = f.value_type(&v);
-                let name = format!("{}.fca", name_of(f, &v));
+                let name = format!("{}.fca", f.value_name(&v));
                 let mut sp = Splitter { at: u, ptr: inst.args[1].clone(), base: ty.clone(), align: *align, agg: v, load: false };
                 sp.emit(f, layout, st, &ty, &mut Vec::new(), &name);
                 st.remove(f, u);
@@ -304,15 +304,6 @@ fn alloca_of(f: &Function, v: &Value) -> Option<InstId> {
         }
     }
     None
-}
-
-/// The name of a value, as LLVM's `getName` (empty for a numbered one or a constant).
-fn name_of(f: &Function, v: &Value) -> String {
-    match v {
-        Value::Inst(i) => f.inst(*i).name.clone().unwrap_or_default(),
-        Value::Arg(k) => f.params.get(*k as usize).and_then(|p| p.name.clone()).unwrap_or_default(),
-        Value::Const(_) => String::new(),
-    }
 }
 
 /// LLVM's `commonAlignment`.
@@ -527,7 +518,7 @@ fn adjusted(f: &mut Function, st: &mut State, at: InstId, other: &Value, off: u6
     if let Value::Const(c) = other {
         return Value::Const(Constant { ty: c.ty.clone(), kind: ConstKind::Expr(Box::new(ConstExpr::Gep { flags, elem: Type::Int(8), base: c.clone(), indices: vec![Constant::int(64, u128::from(off))] })) });
     }
-    let name = st.name(f, &format!("{prefix}{}.sroa_idx", name_of(f, other)));
+    let name = st.name(f, &format!("{prefix}{}.sroa_idx", f.value_name(other)));
     let g = Inst { op: Op::Gep { elem: Type::Int(8), flags }, ty: f.value_type(other), args: vec![other.clone(), Value::Const(Constant::int(64, u128::from(off)))], name: Some(name) };
     Value::Inst(st.insert(f, at, g))
 }

@@ -60,6 +60,14 @@ impl Combiner<'_> {
         Act::Nothing
     }
 
+    /// LLVM's `visitInvokeInst`, the part of `visitCallBase` there is: the allocation's result
+    /// and the pointer arguments known not to be null marked.
+    pub(super) fn invoke(&mut self, i: InstId) -> Act {
+        let mut changed = self.alloc_site(i);
+        changed |= self.call_args(i);
+        if changed { Act::Same } else { Act::Nothing }
+    }
+
     /// Marks the call's pointer arguments known not to be null `nonnull`.
     fn call_args(&mut self, i: InstId) -> bool {
         let n = self.f.inst(i).args.len();
@@ -76,7 +84,7 @@ impl Combiner<'_> {
         if marks.is_empty() {
             return false;
         }
-        let Op::Call(c) = &mut self.f.inst_mut(i).op else {
+        let (Op::Call(c) | Op::Invoke { call: c, .. }) = &mut self.f.inst_mut(i).op else {
             return false;
         };
         for k in marks {
@@ -215,7 +223,7 @@ impl Combiner<'_> {
     /// LLVM's `paramHasAttr`: on the call, or on the callee's declaration.
     pub(super) fn param_has(&self, i: InstId, k: usize, keyword: &str) -> bool {
         let inst = self.f.inst(i);
-        let Op::Call(c) = &inst.op else {
+        let (Op::Call(c) | Op::Invoke { call: c, .. }) = &inst.op else {
             return false;
         };
         if c.attrs.args.get(k).is_some_and(|a| a.get(keyword).is_some()) {
@@ -252,8 +260,8 @@ impl Combiner<'_> {
     }
 
     /// LLVM's `isKnownNonNullFromDominatingCondition` at the instruction visited: a load or
-    /// store through it, or a `nonnull` argument of a call, dominating; or a comparison of it
-    /// with null whose branch's not-null edge dominates.
+    /// store through it, or a non-null argument of a call or invoke, dominating; or a
+    /// comparison of it with null whose branch's not-null edge dominates.
     fn non_null_dominated(&self, v: &Value) -> bool {
         let users: Vec<InstId> = match v {
             Value::Inst(d) => self.users_of(*d),
@@ -279,10 +287,19 @@ impl Combiner<'_> {
         for u in users.into_iter().take(DOM_CONDITIONS_MAX_USES) {
             let inst = self.f.inst(u);
             match &inst.op {
-                Op::Call(_) => {
-                    let nonnull = (1..inst.args.len())
-                        .any(|k| inst.args[k] == *v && self.param_has(u, k - 1, "nonnull"));
-                    if nonnull && self.inst_dominates(u, ctx) {
+                // `paramHasNonNullAttr` (not of undef or poison): `nonnull noundef`, or
+                // `dereferenceable` where null is no object; an invoke from its normal edge
+                Op::Call(_) | Op::Invoke { .. } => {
+                    let nonnull = (1..inst.args.len()).any(|k| {
+                        inst.args[k] == *v
+                            && ((self.param_has(u, k - 1, "nonnull") && self.param_has(u, k - 1, "noundef"))
+                                || (!null_defined && self.param_has(u, k - 1, "dereferenceable")))
+                    });
+                    let dominates = match inst.op {
+                        Op::Invoke { normal, .. } => self.block[u.0 as usize].is_some_and(|b| self.edge_dominates(b, normal, cb)),
+                        _ => self.inst_dominates(u, ctx),
+                    };
+                    if nonnull && dominates {
                         return true;
                     }
                 }

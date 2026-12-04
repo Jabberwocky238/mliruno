@@ -84,7 +84,7 @@ fn elements(c: &Constant) -> Option<Vec<Constant>> {
 }
 
 /// `c` with `v` at `idx` (LLVM's `ConstantFoldInsertValueInstruction`).
-fn insert_const(c: &Constant, v: &Constant, idx: &[u32]) -> Option<Constant> {
+pub(super) fn insert_const(c: &Constant, v: &Constant, idx: &[u32]) -> Option<Constant> {
     let Some((&k, rest)) = idx.split_first() else { return Some(v.clone()) };
     let mut es = elements(c)?;
     let e = es.get_mut(k as usize)?;

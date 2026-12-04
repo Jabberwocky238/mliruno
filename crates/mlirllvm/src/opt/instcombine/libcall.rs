@@ -214,7 +214,7 @@ impl Combiner<'_> {
             _ => None,
         };
         let callee_nonnull = decl.is_some_and(|g| g.ret_attrs.get("nonnull").is_some());
-        let Op::Call(c) = &self.f.inst(i).op else {
+        let (Op::Call(c) | Op::Invoke { call: c, .. }) = &self.f.inst(i).op else {
             return false;
         };
         // getAllocAlignment: the argument marked `allocalign`
@@ -232,7 +232,7 @@ impl Combiner<'_> {
         let align = align_arg
             .and_then(|k| constant(self, k))
             .filter(|a| a.is_power_of_two() && *a < 1 << 32);
-        let Op::Call(c) = &mut self.f.inst_mut(i).op else {
+        let (Op::Call(c) | Op::Invoke { call: c, .. }) = &mut self.f.inst_mut(i).op else {
             return false;
         };
         let mut changed = false;

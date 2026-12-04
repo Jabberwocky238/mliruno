@@ -302,6 +302,15 @@ impl Function {
         self.block_mut(b).insts.retain(|&x| x != i);
     }
 
+    /// The name of `v`, as LLVM's `getName` (empty for a numbered one or a constant).
+    pub(crate) fn value_name(&self, v: &Value) -> String {
+        match v {
+            Value::Inst(i) => self.inst(*i).name.clone().unwrap_or_default(),
+            Value::Arg(k) => self.params.get(*k as usize).and_then(|p| p.name.clone()).unwrap_or_default(),
+            Value::Const(_) => String::new(),
+        }
+    }
+
     /// The names of the function's parameters, blocks and instructions, as its symbol table has
     /// them (what is in no block is gone).
     pub fn names(&self) -> BTreeSet<String> {
