@@ -2719,7 +2719,20 @@ fn canonical_nested_builtin(text: &str) -> String {
                 && let Some(end) = angle_end(b, name)
             {
                 let body = &text[name + 1..end - 1];
-                let parts = top_level_split(body);
+                let mut parts = top_level_split(body);
+                // `!xegpu.tensor_desc<shape, encoding, layout>`: its encoding before its layout
+                if &text[i + 1..name] == "xegpu.tensor_desc" && parts.len() > 2 {
+                    parts[1..].sort_by_key(|x| x.trim().starts_with("#xegpu.layout"));
+                    let joined = parts.iter().map(|x| x.trim()).collect::<Vec<_>>().join(", ");
+                    if joined != body {
+                        out.push_str(&text[from..name + 1]);
+                        out.push_str(&joined);
+                        out.push('>');
+                        from = end;
+                    }
+                    i = if from == end { end } else { name + 1 };
+                    continue;
+                }
                 let loose = body.as_bytes().windows(2).any(|w| w[0] == b',' && w[1] != b' ');
                 if loose && parts.len() > 1 && parts.iter().all(|x| !x.trim().starts_with('!') && Type::try_from(x.trim()).is_ok()) {
                     out.push_str(&text[from..name + 1]);
