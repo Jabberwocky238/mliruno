@@ -23,6 +23,7 @@ use alloc::collections::BTreeSet;
 use alloc::format;
 use alloc::vec::Vec;
 
+pub(crate) use data::constant_bytes;
 pub use data::{DataKind, DataReloc, Linkage, MachineData, ModuleData};
 pub use layout::{Layout, Shape};
 

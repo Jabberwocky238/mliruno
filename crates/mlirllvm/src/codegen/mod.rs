@@ -26,6 +26,7 @@ mod x86_64;
 
 use alloc::vec::Vec;
 
+pub(crate) use legal::constant_bytes;
 pub use legal::{legalize, DataKind, DataReloc, Layout, Legal, Linkage, MachineData, ModuleData, Pairs, Shape, VaList};
 pub use lir::{Function as LegalFunction, Math, Op as LegalOp};
 pub use machine::{CodeModel, MachineCode, MachineReloc, RelocKind};

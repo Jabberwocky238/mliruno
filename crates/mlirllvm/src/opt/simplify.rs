@@ -8,6 +8,8 @@
 //! associative operation (`(a + b) + c`); a `phi` of one value. Not (yet): known bits, ranges,
 //! a dominating condition, threading over a `select` or `phi`.
 
+use alloc::vec::Vec;
+
 use super::dom::DomTree;
 use super::fold;
 use super::poison::Facts;
@@ -47,8 +49,44 @@ pub fn simplify(q: &Query<'_>, i: InstId) -> Option<Value> {
             facts.not_poison(&a[0], Some(i)).then(|| a[0].clone())
         }
         Op::ExtractValue(idx) => q.extract_value(&a[0], idx),
+        Op::InsertValue(idx) => insert_value(&a[0], &a[1], idx),
         _ => None,
     }
+}
+
+/// The elements of a constant aggregate of a literal type.
+fn elements(c: &Constant) -> Option<Vec<Constant>> {
+    let tys: Vec<Type> = match &c.ty {
+        Type::Struct { fields, .. } => fields.clone(),
+        Type::Array(n, e) => alloc::vec![(**e).clone(); usize::try_from(*n).ok()?],
+        _ => return None,
+    };
+    match &c.kind {
+        ConstKind::Aggregate(es) => Some(es.clone()),
+        ConstKind::Zero => Some(tys.into_iter().map(|t| Constant { kind: zero_kind(&t), ty: t }).collect()),
+        k @ (ConstKind::Undef | ConstKind::Poison) => Some(tys.into_iter().map(|t| Constant { kind: k.clone(), ty: t }).collect()),
+        _ => None,
+    }
+}
+
+/// `c` with `v` at `idx` (LLVM's `ConstantFoldInsertValueInstruction`).
+fn insert_const(c: &Constant, v: &Constant, idx: &[u32]) -> Option<Constant> {
+    let Some((&k, rest)) = idx.split_first() else { return Some(v.clone()) };
+    let mut es = elements(c)?;
+    let e = es.get_mut(k as usize)?;
+    *e = insert_const(e, v, rest)?;
+    Some(Constant { ty: c.ty.clone(), kind: ConstKind::Aggregate(es) })
+}
+
+/// LLVM's `simplifyInsertValueInst`: of constants, or of `poison`.
+fn insert_value(agg: &Value, v: &Value, idx: &[u32]) -> Option<Value> {
+    if let (Some(a), Some(c)) = (konst(agg), konst(v)) {
+        return insert_const(a, c, idx).map(Value::Const);
+    }
+    if is_poison(v) {
+        return Some(agg.clone());
+    }
+    None
 }
 
 fn zero(ty: &Type) -> Option<Value> {
@@ -901,7 +939,7 @@ impl Query<'_> {
 }
 
 /// The kind of the zero of `ty`: an integer's 0, else `zeroinitializer` / `null`.
-fn zero_kind(ty: &Type) -> ConstKind {
+pub(super) fn zero_kind(ty: &Type) -> ConstKind {
     match ty {
         Type::Int(_) => ConstKind::Int(0),
         Type::Ptr(_) => ConstKind::Null,

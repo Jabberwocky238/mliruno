@@ -29,7 +29,7 @@ use alloc::vec::Vec;
 use super::mem2reg::promote_these;
 use super::{Context, FunctionPass};
 use crate::codegen::{Layout, Shape};
-use crate::ir::{BlockId, ConstExpr, ConstKind, Constant, FloatKind, Function, GepFlags, Inst, InstId, Op, Type, Value};
+use crate::ir::{BinOp, BlockId, CastOp, ConstExpr, ConstKind, Constant, FloatKind, Function, GepFlags, Inst, InstId, Op, Type, Value};
 
 pub struct Sroa;
 
@@ -132,11 +132,161 @@ impl State {
         if let Some(b) = self.block[i.0 as usize] {
             f.remove(b, i);
         }
+        if let Some(n) = &f.inst(i).name {
+            self.names.remove(n);
+        }
     }
 
     fn name(&mut self, f: &mut Function, base: &str) -> String {
         f.unique_name(base, &mut self.names)
     }
+
+    /// Every use of `old` becomes `new` (LLVM's `replaceAllUsesWith`).
+    fn replace(&mut self, f: &mut Function, old: InstId, new: &Value) {
+        let users = core::mem::take(&mut self.users[old.0 as usize]);
+        for (u, k) in users {
+            if self.dead[u.0 as usize] {
+                continue;
+            }
+            f.inst_mut(u).args[k] = new.clone();
+            if let Value::Inst(n) = new {
+                self.users[n.0 as usize].push((u, k));
+            }
+        }
+    }
+}
+
+/// The fields of an aggregate type (`None` for a single value).
+fn fields(layout: &Layout, ty: &Type) -> Option<Vec<Type>> {
+    match layout.shape(ty).ok()? {
+        Shape::Struct(fs, _) => Some(fs),
+        Shape::Array(n, e) => Some(vec![e; n as usize]),
+        _ => None,
+    }
+}
+
+/// Field `k` of a constant aggregate, if it folds.
+fn const_field(layout: &Layout, c: &Constant, k: usize) -> Option<Constant> {
+    let ty = fields(layout, &c.ty)?.get(k)?.clone();
+    let kind = match &c.kind {
+        ConstKind::Aggregate(es) => return es.get(k).cloned(),
+        ConstKind::Str(bytes) => ConstKind::Int(u128::from(*bytes.get(k)?)),
+        ConstKind::Zero => super::simplify::zero_kind(&ty),
+        k @ (ConstKind::Undef | ConstKind::Poison) => k.clone(),
+        _ => return None,
+    };
+    Some(Constant { ty, kind })
+}
+
+/// What splitting an aggregate load or store emits for one field: the access, its type, the
+/// indices of the field, its name.
+struct Splitter {
+    at: InstId,
+    ptr: Value,
+    base: Type,
+    align: Option<u64>,
+    /// The load's value being built, or the stored value.
+    agg: Value,
+    load: bool,
+}
+
+impl Splitter {
+    /// LLVM's `OpSplitter::emitSplitOps`.
+    fn emit(&mut self, f: &mut Function, layout: &Layout, st: &mut State, ty: &Type, idx: &mut Vec<u32>, name: &str) {
+        if let Some(fs) = fields(layout, ty) {
+            for (k, ft) in fs.iter().enumerate() {
+                idx.push(k as u32);
+                self.emit(f, layout, st, ft, idx, &format!("{name}.{k}"));
+                idx.pop();
+            }
+            return;
+        }
+        let path: Vec<i64> = core::iter::once(0).chain(idx.iter().map(|&k| i64::from(k))).collect();
+        let off = layout.offset(&self.base, &path).map_or(0, |o| o.0 as u64);
+        let align = self.align.map(|a| common_align(a, off));
+        let gep_args: Vec<Value> = core::iter::once(self.ptr.clone()).chain(path.iter().map(|&k| Value::Const(Constant::int(32, k as u128)))).collect();
+        let ptr_ty = f.value_type(&self.ptr);
+        let gep = |st: &mut State, f: &mut Function| {
+            let n = st.name(f, &format!("{name}.gep"));
+            let g = Inst { op: Op::Gep { elem: self.base.clone(), flags: GepFlags { inbounds: true, ..Default::default() } }, ty: ptr_ty.clone(), args: gep_args.clone(), name: Some(n) };
+            Value::Inst(st.insert(f, self.at, g))
+        };
+        if self.load {
+            let g = gep(st, f);
+            let n = st.name(f, &format!("{name}.load"));
+            let l = st.insert(f, self.at, Inst { op: Op::Load { align, volatile: false, atomic: None }, ty: ty.clone(), args: vec![g], name: Some(n) });
+            let n = st.name(f, &format!("{name}.insert"));
+            let i = Inst { op: Op::InsertValue(idx.clone()), ty: self.base.clone(), args: vec![self.agg.clone(), Value::Inst(l)], name: Some(n) };
+            self.agg = Value::Inst(st.insert(f, self.at, i));
+        } else {
+            let folded = match &self.agg {
+                Value::Const(c) => idx.iter().try_fold(c.clone(), |c, &k| const_field(layout, &c, k as usize)).map(Value::Const),
+                _ => None,
+            };
+            let v = match folded {
+                Some(v) => v,
+                None => {
+                    let n = st.name(f, &format!("{name}.extract"));
+                    let e = Inst { op: Op::ExtractValue(idx.clone()), ty: ty.clone(), args: vec![self.agg.clone()], name: Some(n) };
+                    Value::Inst(st.insert(f, self.at, e))
+                }
+            };
+            let g = gep(st, f);
+            st.insert(f, self.at, Inst { op: Op::Store { align, volatile: false, atomic: None }, ty: Type::Void, args: vec![v, g], name: None });
+        }
+    }
+}
+
+/// LLVM's `AggLoadStoreRewriter`: each load and store of an aggregate through `a` (through
+/// geps, phis, selects) split into one of each field.
+fn split_aggregates(f: &mut Function, layout: &Layout, st: &mut State, a: InstId) -> bool {
+    let Op::Alloca { elem, .. } = &f.inst(a).op else { return false };
+    if st.users(a).next().is_none() || f.inst(a).args.first().is_some_and(|n| n.as_const().and_then(super::fold::int).map(|x| x.1) != Some(1)) {
+        return false;
+    }
+    if !layout.size(elem).is_ok_and(|s| s > 0) {
+        return false;
+    }
+    let mut changed = false;
+    let mut visited: BTreeSet<InstId> = BTreeSet::new();
+    let mut queue: Vec<(InstId, usize)> = Vec::new();
+    let enqueue = |st: &State, i: InstId, visited: &mut BTreeSet<InstId>, queue: &mut Vec<(InstId, usize)>| {
+        for (u, k) in st.users(i).rev() {
+            if visited.insert(u) {
+                queue.push((u, k));
+            }
+        }
+    };
+    enqueue(st, a, &mut visited, &mut queue);
+    while let Some((u, k)) = queue.pop() {
+        if st.dead[u.0 as usize] {
+            continue;
+        }
+        let inst = f.inst(u);
+        match &inst.op {
+            Op::Load { align, volatile: false, atomic: None } if fields(layout, &inst.ty).is_some() => {
+                let ty = inst.ty.clone();
+                let name = format!("{}.fca", inst.name.clone().unwrap_or_default());
+                let mut sp = Splitter { at: u, ptr: inst.args[0].clone(), base: ty.clone(), align: *align, agg: Value::Const(Constant::poison(ty.clone())), load: true };
+                sp.emit(f, layout, st, &ty, &mut Vec::new(), &name);
+                st.replace(f, u, &sp.agg);
+                st.remove(f, u);
+                changed = true;
+            }
+            Op::Store { align, volatile: false, atomic: None } if k == 1 && fields(layout, &f.value_type(&inst.args[0])).is_some() => {
+                let v = inst.args[0].clone();
+                let ty = f.value_type(&v);
+                let name = format!("{}.fca", name_of(f, &v));
+                let mut sp = Splitter { at: u, ptr: inst.args[1].clone(), base: ty.clone(), align: *align, agg: v, load: false };
+                sp.emit(f, layout, st, &ty, &mut Vec::new(), &name);
+                st.remove(f, u);
+                changed = true;
+            }
+            Op::Gep { .. } | Op::Phi { .. } | Op::Select(_) | Op::Cast(CastOp::BitCast | CastOp::AddrSpaceCast, _) => enqueue(st, u, &mut visited, &mut queue),
+            _ => {}
+        }
+    }
+    changed
 }
 
 /// The alloca a pointer is into (through constant geps), if one.
@@ -183,6 +333,7 @@ pub fn run(f: &mut Function, layout: &Layout) -> bool {
     let mut promotable: Vec<InstId> = Vec::new();
     let mut changed = false;
     while let Some(a) = work.pop() {
+        changed |= split_aggregates(f, layout, &mut st, a);
         let (slices, parts, geps) = match plan(f, layout, &st, &promotable, a) {
             Plan::Leave => continue,
             Plan::Dead => {
@@ -196,6 +347,8 @@ pub fn run(f: &mut Function, layout: &Layout) -> bool {
         let Op::Alloca { elem, align, addrspace } = f.inst(a).op.clone() else { unreachable!() };
         let base = f.inst(a).name.clone().unwrap_or_default();
         let mut reused = false;
+        // the loads and stores rewritten as new ones
+        let mut split: Vec<InstId> = Vec::new();
         for (p, ty) in &parts {
             let part = if *ty == elem && p.begin == 0 {
                 reused = true;
@@ -213,7 +366,38 @@ pub fn run(f: &mut Function, layout: &Layout) -> bool {
             for s in p.slices() {
                 let s = &slices[s];
                 match s.kind {
-                    Kind::Load | Kind::Store => f.inst_mut(s.inst).args[s.operand] = Value::Inst(part),
+                    Kind::Load | Kind::Store if s.begin >= p.begin && s.end <= p.end && s.ty == *ty => f.inst_mut(s.inst).args[s.operand] = Value::Inst(part),
+                    Kind::Load => {
+                        // a load of another type, or a piece of a wider integer load
+                        let prefix = format!("{part_name}.{}.", s.begin);
+                        let lname = f.inst(s.inst).name.clone().map(|n| st.name(f, &format!("{prefix}{n}")));
+                        let l = st.insert(f, s.inst, Inst { op: Op::Load { align: part_align, volatile: false, atomic: None }, ty: ty.clone(), args: vec![Value::Inst(part)], name: lname });
+                        if s.begin >= p.begin && s.end <= p.end {
+                            let v = convert(f, &mut st, s.inst, Value::Inst(l), &s.ty);
+                            st.replace(f, s.inst, &v);
+                            split.push(s.inst);
+                        } else {
+                            let narrow = Type::Int(((p.end - p.begin) * 8) as u32);
+                            let v = convert(f, &mut st, s.inst, Value::Inst(l), &narrow);
+                            insert_integer(f, &mut st, s.inst, v, p.begin - s.begin, &format!("{prefix}insert"));
+                            if !split.contains(&s.inst) {
+                                split.push(s.inst);
+                            }
+                        }
+                    }
+                    Kind::Store => {
+                        let prefix = format!("{part_name}.{}.", s.begin);
+                        let mut v = f.inst(s.inst).args[0].clone();
+                        if s.begin < p.begin || s.end > p.end {
+                            let narrow = Type::Int(((p.end - p.begin) * 8) as u32);
+                            v = extract_integer(f, &mut st, s.inst, v, &narrow, p.begin - s.begin, &format!("{prefix}extract"));
+                        }
+                        let v = convert(f, &mut st, s.inst, v, ty);
+                        st.insert(f, s.inst, Inst { op: Op::Store { align: part_align, volatile: false, atomic: None }, ty: Type::Void, args: vec![v, Value::Inst(part)], name: None });
+                        if !split.contains(&s.inst) {
+                            split.push(s.inst);
+                        }
+                    }
                     Kind::MemSet(byte) => {
                         let Some(v) = splat(ty, byte) else { unreachable!() };
                         st.insert(f, s.inst, Inst { op: Op::Store { align: part_align, volatile: false, atomic: None }, ty: Type::Void, args: vec![Value::Const(v), Value::Inst(part)], name: None });
@@ -261,6 +445,14 @@ pub fn run(f: &mut Function, layout: &Layout) -> bool {
                 st.remove(f, s.inst);
             }
         }
+        for i in split {
+            // what still uses a split load (the innermost insert) takes undef
+            if matches!(f.inst(i).op, Op::Load { .. }) {
+                let undef = Value::Const(Constant::undef(f.inst(i).ty.clone()));
+                st.replace(f, i, &undef);
+            }
+            st.remove(f, i);
+        }
         for g in geps {
             st.remove(f, g);
         }
@@ -272,6 +464,139 @@ pub fn run(f: &mut Function, layout: &Layout) -> bool {
         promote_these(f, promotable);
     }
     changed
+}
+
+/// `v` as a `ty` of the same size (LLVM's `convertValue`): itself, or a cast before `at`.
+fn convert(f: &mut Function, st: &mut State, at: InstId, v: Value, ty: &Type) -> Value {
+    let from = f.value_type(&v);
+    if from == *ty {
+        return v;
+    }
+    let op = match (&from, ty) {
+        (Type::Ptr(_), Type::Int(_)) => CastOp::PtrToInt,
+        (Type::Int(_), Type::Ptr(_)) => CastOp::IntToPtr,
+        _ => CastOp::BitCast,
+    };
+    if let Value::Const(c) = &v
+        && let Some(c) = super::fold::cast(op, c, ty)
+    {
+        return Value::Const(c);
+    }
+    Value::Inst(st.insert(f, at, Inst { op: Op::Cast(op, Default::default()), ty: ty.clone(), args: vec![v], name: None }))
+}
+
+/// A binary operation before `at`, folded if of constants.
+fn binary(f: &mut Function, st: &mut State, at: InstId, op: BinOp, ty: &Type, [a, b]: [Value; 2], name: &str) -> Value {
+    if let (Some(x), Some(y)) = (a.as_const(), b.as_const())
+        && let Some(c) = super::fold::bin(op, x, y)
+    {
+        return Value::Const(c);
+    }
+    let name = st.name(f, name);
+    Value::Inst(st.insert(f, at, Inst { op: Op::Bin(op, Default::default()), ty: ty.clone(), args: vec![a, b], name: Some(name) }))
+}
+
+/// A cast before `at`, folded if of a constant.
+fn cast(f: &mut Function, st: &mut State, at: InstId, op: CastOp, v: Value, ty: &Type, name: &str) -> Value {
+    if let Value::Const(c) = &v
+        && let Some(c) = super::fold::cast(op, c, ty)
+    {
+        return Value::Const(c);
+    }
+    let name = st.name(f, name);
+    Value::Inst(st.insert(f, at, Inst { op: Op::Cast(op, Default::default()), ty: ty.clone(), args: vec![v], name: Some(name) }))
+}
+
+/// LLVM's `extractInteger`: the `ty` at byte `off` of `v` (little endian), before `at`.
+fn extract_integer(f: &mut Function, st: &mut State, at: InstId, v: Value, ty: &Type, off: u64, name: &str) -> Value {
+    let wide = f.value_type(&v);
+    let Type::Int(w) = wide else { unreachable!() };
+    let mut v = v;
+    if off > 0 {
+        v = binary(f, st, at, BinOp::LShr, &wide, [v, Value::Const(Constant::int(w, u128::from(off * 8)))], &format!("{name}.shift"));
+    }
+    if *ty != wide {
+        v = cast(f, st, at, CastOp::Trunc, v, ty, &format!("{name}.trunc"));
+    }
+    v
+}
+
+/// LLVM's `insertInteger` as a split load does it: `v` put at byte `off` of what the load `l`
+/// is, right after it; what used `l` uses the result, and the result uses `l` (the bytes not
+/// yet put).
+fn insert_integer(f: &mut Function, st: &mut State, l: InstId, v: Value, off: u64, name: &str) {
+    let Some(b) = st.block[l.0 as usize] else { return };
+    let insts = &f.block(b).insts;
+    let at = insts[insts.iter().position(|&x| x == l).unwrap() + 1];
+    let before: Vec<(InstId, usize)> = st.users(l).collect();
+    let wide = f.inst(l).ty.clone();
+    let (Type::Int(w), Type::Int(n)) = (wide.clone(), f.value_type(&v)) else { unreachable!() };
+    let mut v = v;
+    if n != w {
+        v = cast(f, st, at, CastOp::ZExt, v, &wide, &format!("{name}.ext"));
+    }
+    let sh = off * 8;
+    if sh > 0 {
+        v = binary(f, st, at, BinOp::Shl, &wide, [v, Value::Const(Constant::int(w, u128::from(sh)))], &format!("{name}.shift"));
+    }
+    if sh > 0 || n < w {
+        let low = if n >= 128 { u128::MAX } else { (1u128 << n) - 1 };
+        let mask = crate::ir::truncate(!(low << sh), w);
+        let old = binary(f, st, at, BinOp::And, &wide, [Value::Inst(l), Value::Const(Constant::int(w, mask))], &format!("{name}.mask"));
+        v = binary(f, st, at, BinOp::Or, &wide, [old, v], &format!("{name}.insert"));
+    }
+    for (u, k) in before {
+        f.inst_mut(u).args[k] = v.clone();
+        if let Value::Inst(d) = &v {
+            st.users[d.0 as usize].push((u, k));
+        }
+    }
+    st.users[l.0 as usize].retain(|(u, _)| !st.dead[u.0 as usize] && f.inst(*u).args.contains(&Value::Inst(l)));
+}
+
+/// Whether a `from` converts to a `to` (LLVM's `canConvertValue`, for scalars).
+fn convertible(layout: &Layout, from: &Type, to: &Type) -> bool {
+    if from == to {
+        return true;
+    }
+    if !scalar(from) || !scalar(to) || matches!((from, to), (Type::Int(_), Type::Int(_))) {
+        return false;
+    }
+    if bits(layout, from) != bits(layout, to) {
+        return false;
+    }
+    match (from, to) {
+        (Type::Ptr(a), Type::Ptr(b)) => a == b,
+        _ => true,
+    }
+}
+
+/// LLVM's `findCommonType` over the slices that start a partition: the type all its loads and
+/// stores over all of it have, if one, and the widest integer of them.
+fn common_type(slices: &[Slice], p: &Part) -> (Option<Type>, Option<Type>) {
+    if p.si == p.sj {
+        return (None, None);
+    }
+    let first = slices[p.si].begin;
+    let (mut ty, mut common, mut int): (Option<Type>, bool, Option<u32>) = (None, true, None);
+    for s in &slices[p.si..p.sj] {
+        if !matches!(s.kind, Kind::Load | Kind::Store) || s.begin != first || s.end != p.end {
+            continue;
+        }
+        if let Type::Int(w) = s.ty
+            && w % 8 == 0
+            && u64::from(w / 8) <= p.end - first
+            && int.is_none_or(|i| i < w)
+        {
+            int = Some(w);
+        }
+        if ty.as_ref().is_some_and(|t| *t != s.ty) {
+            common = false;
+        } else {
+            ty = Some(s.ty.clone());
+        }
+    }
+    (if common { ty } else { None }, int.map(Type::Int))
 }
 
 /// A type a partition with loads and stores may be promoted as (no aggregates or vectors).
@@ -565,36 +890,61 @@ fn plan(f: &Function, layout: &Layout, st: &State, promotable: &[InstId], a: Ins
     slices.sort_by_key(|s| (s.begin, s.splittable, core::cmp::Reverse(s.end)));
     let mut parts = Vec::new();
     for p in partitions(&slices) {
-        let mut ty: Option<Type> = None;
-        let mut bytes: Vec<u8> = Vec::new();
-        let mut copies = false;
+        let len = p.end - p.begin;
+        let (mut bytes, mut copies, mut accesses) = (Vec::new(), false, false);
         for s in p.slices() {
             let s = &slices[s];
             match s.kind {
-                Kind::Load | Kind::Store => {
-                    if s.begin != p.begin || s.end != p.end || ty.as_ref().is_some_and(|t| *t != s.ty) {
-                        return Plan::Leave;
-                    }
-                    ty = Some(s.ty.clone());
-                }
+                Kind::Load | Kind::Store => accesses = true,
                 Kind::MemSet(_) | Kind::MemCpy(_) if s.begin > p.begin || s.end < p.end => return Plan::Leave,
                 Kind::MemSet(b) => bytes.push(b),
                 Kind::MemCpy(_) => copies = true,
                 Kind::Lifetime => {}
             }
         }
+        // LLVM's `selectPartitionType`
+        let (common, widest) = common_type(&slices, &p);
+        let mut ty = common.filter(|t| layout.size(t).is_ok_and(|n| n >= len));
+        if ty.is_none() {
+            match type_part(layout, elem, p.begin, len) {
+                Ok(t) => ty = t,
+                Err(()) if accesses || !bytes.is_empty() || copies => return Plan::Leave,
+                Err(()) => {}
+            }
+        }
+        if ty.is_none() {
+            ty = widest.filter(|t| layout.size(t).is_ok_and(|n| n >= len));
+        }
+        if ty.is_none() && layout.legal_int(len * 8) {
+            ty = Some(Type::Int((len * 8) as u32));
+        }
         let ty = match ty {
             Some(t) => t,
-            // only memsets and lifetime markers: a native scalar, which the store a memset
-            // becomes and promotion take away
-            None if !bytes.is_empty() || copies => match type_part(layout, elem, p.begin, p.end - p.begin) {
-                Ok(Some(t)) if layout.legal_int(bits(layout, &t)) => t,
-                Ok(None) if layout.legal_int((p.end - p.begin) * 8) => Type::Int(((p.end - p.begin) * 8) as u32),
-                _ => return Plan::Leave,
-            },
+            None if accesses || !bytes.is_empty() || copies => return Plan::Leave,
             None if p.begin == 0 && p.end == size => elem.clone(),
-            None => Type::Array(p.end - p.begin, Box::new(Type::Int(8))),
+            None => Type::Array(len, Box::new(Type::Int(8))),
         };
+        if (accesses || !bytes.is_empty() || copies) && !scalar(&ty) {
+            return Plan::Leave;
+        }
+        // only memsets and memcpys: a native scalar, which promotion takes away
+        if !accesses && (!bytes.is_empty() || copies) && !layout.legal_int(bits(layout, &ty)) {
+            return Plan::Leave;
+        }
+        for s in p.slices() {
+            let s = &slices[s];
+            if !matches!(s.kind, Kind::Load | Kind::Store) {
+                continue;
+            }
+            let ok = if s.begin >= p.begin && s.end <= p.end {
+                s.begin == p.begin && s.end == p.end && convertible(layout, &s.ty, &ty)
+            } else {
+                s.splittable && s.begin <= p.begin && s.end >= p.end && convertible(layout, &Type::Int((len * 8) as u32), &ty)
+            };
+            if !ok {
+                return Plan::Leave;
+            }
+        }
         if bytes.iter().any(|&b| splat(&ty, b).is_none()) {
             return Plan::Leave;
         }
@@ -615,6 +965,16 @@ mod tests {
     #[test]
     fn memcpy() {
         check("sroa", include_str!("../../tests/opt/sroa/memcpy.ll"), include_str!("../../tests/opt/sroa/memcpy.expected.ll"));
+    }
+
+    #[test]
+    fn aggregates() {
+        check("sroa", include_str!("../../tests/opt/sroa/fca.ll"), include_str!("../../tests/opt/sroa/fca.expected.ll"));
+    }
+
+    #[test]
+    fn split_integers() {
+        check("sroa", include_str!("../../tests/opt/sroa/widen.ll"), include_str!("../../tests/opt/sroa/widen.expected.ll"));
     }
 
     #[test]

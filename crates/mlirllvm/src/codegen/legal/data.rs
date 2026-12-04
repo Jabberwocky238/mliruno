@@ -151,6 +151,18 @@ fn global(g: &Global, layout: &Layout) -> Result<Option<MachineData>, Error> {
     Ok(Some(MachineData { name: g.name.clone(), bytes, size, align, kind, linkage: Linkage::of(g.linkage.as_deref()), relocs: img.relocs }))
 }
 
+/// The `n` bytes at `off` of a constant, if no address is among them (what a load from a
+/// constant global reads).
+pub(crate) fn constant_bytes(c: &Constant, layout: &Layout, off: u64, n: u64) -> Option<Vec<u8>> {
+    let img = img(c, layout).ok()?;
+    let ptr = layout.ptr_bytes;
+    if img.relocs.iter().any(|r| r.offset < off + n && off < r.offset + ptr) {
+        return None;
+    }
+    let (a, b) = (usize::try_from(off).ok()?, usize::try_from(off + n).ok()?);
+    img.bytes.get(a..b).map(<[u8]>::to_vec)
+}
+
 /// The bytes of a scalar of `t` with `bits`.
 fn scalar_bytes(bits: u128, t: &Type, layout: &Layout) -> Result<Vec<u8>, Error> {
     let n = layout.size(t)? as usize;

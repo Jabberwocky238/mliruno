@@ -21,12 +21,13 @@ use alloc::vec::Vec;
 
 use super::dom::DomTree;
 use super::fold;
-use super::known::{Known, known};
+use super::known::{Known, known, sign_bits};
 use super::simplify::{Query, RECURSION, removable, simplify};
 use super::{Context, FunctionPass};
+use crate::codegen::{Layout, constant_bytes};
 use crate::ir::{
-    BinOp, BlockId, CastOp, Constant, Flags, Function, IPred, Inst, InstId, Op, Type, Value,
-    sign_extend, truncate,
+    BinOp, BlockId, CastOp, ConstExpr, ConstKind, Constant, Flags, FloatKind, Function, IPred,
+    Inst, InstId, Module, Op, Type, Value, sign_extend, truncate,
 };
 
 pub struct InstCombine;
@@ -36,19 +37,19 @@ impl FunctionPass for InstCombine {
         "instcombine"
     }
 
-    fn run(&self, f: &mut Function, _: &Context<'_>) -> bool {
-        run(f)
+    fn run(&self, f: &mut Function, cx: &Context<'_>) -> bool {
+        run(f, cx.module, &cx.layout)
     }
 }
 
 /// LLVM's `MaxSinkNumUsers`.
 const MAX_SINK_USERS: usize = 32;
 
-pub fn run(f: &mut Function) -> bool {
+pub fn run(f: &mut Function, module: &Module, layout: &Layout) -> bool {
     if f.is_declaration() {
         return false;
     }
-    let mut c = Combiner::new(f);
+    let mut c = Combiner::new(f, module, layout);
     let prepared = c.prepare();
     let ran = c.run();
     prepared | ran
@@ -65,6 +66,8 @@ enum Act {
 
 struct Combiner<'f> {
     f: &'f mut Function,
+    module: &'f Module,
+    layout: &'f Layout,
     dt: DomTree,
     /// Each instruction's users, once per use, the newest last.
     users: Vec<Vec<InstId>>,
@@ -95,7 +98,7 @@ fn ones(w: u32) -> u128 {
 }
 
 impl<'f> Combiner<'f> {
-    fn new(f: &'f mut Function) -> Combiner<'f> {
+    fn new(f: &'f mut Function, module: &'f Module, layout: &'f Layout) -> Combiner<'f> {
         let dt = DomTree::of(f);
         let n = f.insts.len();
         let mut users = vec![Vec::new(); n];
@@ -110,6 +113,8 @@ impl<'f> Combiner<'f> {
         }
         Combiner {
             f,
+            module,
+            layout,
             dt,
             users,
             block,
@@ -600,6 +605,14 @@ impl<'f> Combiner<'f> {
             Op::ICmp(..) => self.icmp(i),
             Op::CondBr(..) => self.cond_br(i),
             Op::Cast(op @ (CastOp::ZExt | CastOp::SExt), flags) => self.ext(i, op, flags),
+            Op::Load {
+                volatile: false,
+                atomic: None,
+                ..
+            } => match self.load_constant(i) {
+                Some(c) => self.replace(i, Value::Const(c)),
+                None => Act::Nothing,
+            },
             Op::Store { .. }
             | Op::Ret
             | Op::Br(_)
@@ -905,6 +918,28 @@ impl<'f> Combiner<'f> {
                 };
                 new(BinOp::And, Flags::default(), x, konst(c - 1))
             }
+            BinOp::Shl | BinOp::LShr | BinOp::AShr => self.shift_flags(i, op, flags, &x, &y, w),
+            BinOp::And => {
+                // what the mask clears is known to be clear already
+                if let Some(c) = c
+                    && (!self.known(&x).zero & ones(w)) & !c == 0
+                {
+                    return self.replace(i, x);
+                }
+                Act::Nothing
+            }
+            BinOp::Or => {
+                if !flags.int.disjoint {
+                    let (l, r) = (self.known(&x), self.known(&y));
+                    if (l.zero | r.zero) == ones(w) {
+                        let mut nf = flags;
+                        nf.int.disjoint = true;
+                        self.set_flags(i, nf);
+                        return Act::Same;
+                    }
+                }
+                Act::Nothing
+            }
             BinOp::Xor => {
                 // foldNot: not (cmp) -> the inverse cmp, if it has no other use
                 if c == Some(ones(w))
@@ -1017,6 +1052,57 @@ impl<'f> Combiner<'f> {
         if changed { Act::Same } else { Act::Nothing }
     }
 
+    /// What a load from a constant global reads (LLVM's `ConstantFoldLoadFromConstPtr`).
+    fn load_constant(&self, i: InstId) -> Option<Constant> {
+        let inst = self.f.inst(i);
+        let mut c = inst.args[0].as_const()?.clone();
+        let mut off: i64 = 0;
+        let name = loop {
+            match c.kind {
+                ConstKind::Global(name) => break name,
+                ConstKind::Expr(e) => match *e {
+                    ConstExpr::Gep {
+                        elem,
+                        base,
+                        indices,
+                        ..
+                    } => {
+                        let idx: Vec<i64> = indices
+                            .iter()
+                            .map(|x| x.as_signed().map(|v| v as i64))
+                            .collect::<Option<_>>()?;
+                        off += self.layout.offset(&elem, &idx).ok()?.0;
+                        c = base;
+                    }
+                    _ => return None,
+                },
+                _ => return None,
+            }
+        };
+        let g = self.module.globals.iter().find(|g| g.name == name)?;
+        let definitive = matches!(
+            g.linkage.as_deref(),
+            None | Some("private" | "internal" | "linkonce_odr" | "weak_odr")
+        );
+        if !g.constant || !definitive {
+            return None;
+        }
+        let init = g.init.as_ref()?;
+        let ty = inst.ty.clone();
+        let n = self.layout.store_size(&ty).ok()?;
+        let bytes = constant_bytes(init, self.layout, u64::try_from(off).ok()?, n)?;
+        let mut v = 0u128;
+        for (k, b) in bytes.iter().enumerate().take(16) {
+            v |= u128::from(*b) << (8 * k);
+        }
+        match ty {
+            Type::Int(w) if w <= 128 => Some(Constant::int(w, truncate(v, w))),
+            Type::Float(k @ (FloatKind::Float | FloatKind::Double)) => Some(Constant::float(k, v)),
+            Type::Ptr(a) if v == 0 => Some(Constant::null(a)),
+            _ => None,
+        }
+    }
+
     fn known(&self, v: &Value) -> Known {
         known(self.f, v, 0)
     }
@@ -1026,7 +1112,8 @@ impl<'f> Combiner<'f> {
         let w = l.w;
         let mut nf = flags;
         if !flags.int.nsw {
-            nf.int.nsw = (l.sign_bits() > 1 && r.sign_bits() > 1) || {
+            let (x, y) = (self.arg(i, 0), self.arg(i, 1));
+            nf.int.nsw = (sign_bits(self.f, &x, 0) > 1 && sign_bits(self.f, &y, 0) > 1) || {
                 let (lmin, lmax) = (sign_extend(l.smin(), w), sign_extend(l.smax(), w));
                 let (rmin, rmax) = (sign_extend(r.smin(), w), sign_extend(r.smax(), w));
                 let (lo, hi) = if add {
@@ -1062,6 +1149,53 @@ impl<'f> Combiner<'f> {
                 }
             }
         }
+        Act::Same
+    }
+
+    /// LLVM's `setShiftFlags`.
+    fn shift_flags(
+        &mut self,
+        i: InstId,
+        op: BinOp,
+        flags: Flags,
+        x: &Value,
+        y: &Value,
+        w: u32,
+    ) -> Act {
+        let mut nf = flags;
+        if op == BinOp::Shl {
+            if flags.int.nuw && flags.int.nsw {
+                return Act::Nothing;
+            }
+        } else {
+            if flags.int.exact {
+                return Act::Nothing;
+            }
+            if let Some((BinOp::Shl, _, d)) = self.bin_of(x)
+                && self.arg(d, 1) == *y
+            {
+                nf.int.exact = true;
+                self.set_flags(i, nf);
+                return Act::Same;
+            }
+        }
+        let cnt = self.known(y);
+        let max = u32::try_from(cnt.max()).unwrap_or(u32::MAX).min(w - 1);
+        let k = self.known(x);
+        if op == BinOp::Shl {
+            if !flags.int.nuw && max <= k.leading_zeros() {
+                nf.int.nuw = true;
+            }
+            if !flags.int.nsw && (max < k.sign_bits() || max < sign_bits(self.f, x, 0)) {
+                nf.int.nsw = true;
+            }
+        } else {
+            nf.int.exact = max <= k.trailing_zeros();
+        }
+        if nf == flags {
+            return Act::Nothing;
+        }
+        self.set_flags(i, nf);
         Act::Same
     }
 
@@ -1451,6 +1585,15 @@ mod tests {
             "instcombine",
             include_str!("../../tests/opt/instcombine/known.ll"),
             include_str!("../../tests/opt/instcombine/known.expected.ll"),
+        );
+    }
+
+    #[test]
+    fn memory_and_masks() {
+        check(
+            "instcombine",
+            include_str!("../../tests/opt/instcombine/memory.ll"),
+            include_str!("../../tests/opt/instcombine/memory.expected.ll"),
         );
     }
 

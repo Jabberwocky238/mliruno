@@ -407,3 +407,142 @@ fn phi(f: &Function, p: InstId, w: u32, depth: u32) -> Known {
 fn high(w: u32, n: u32) -> u128 {
     mask(w) & !(mask(w) >> n.min(w))
 }
+
+/// How many top bits of `v`, an integer, are known to equal its sign bit (LLVM's
+/// `ComputeNumSignBits`, for scalar integer instructions): at least 1.
+pub(super) fn sign_bits(f: &Function, v: &Value, depth: u32) -> u32 {
+    let Some(w) = width(f, v) else { return 1 };
+    if depth >= MAX_DEPTH {
+        return 1;
+    }
+    let mut first = 1;
+    if let Value::Inst(i) = v {
+        let inst = f.inst(*i);
+        let s = |k: usize| sign_bits(f, &inst.args[k], depth + 1);
+        let c = |k: usize| inst.args[k].as_const().and_then(fold::int).map(|x| x.1);
+        let src_w = |k: usize| width(f, &inst.args[k]).unwrap_or(w);
+        match &inst.op {
+            Op::Cast(CastOp::SExt, _) => return s(0) + (w - src_w(0)),
+            Op::Bin(BinOp::SDiv, _) => {
+                if let Some(d) = c(1).filter(|&d| d != 0 && (d >> (w - 1)) & 1 == 0) {
+                    return w.min(s(0) + (127 - d.leading_zeros()));
+                }
+            }
+            Op::Bin(BinOp::SRem, _) => {
+                let mut t = s(0);
+                if let Some(d) = c(1).filter(|&d| d != 0 && (d >> (w - 1)) & 1 == 0) {
+                    let ceil = if d <= 1 {
+                        0
+                    } else {
+                        128 - (d - 1).leading_zeros()
+                    };
+                    t = t.max(w - ceil);
+                }
+                return t;
+            }
+            Op::Bin(BinOp::AShr, _) => {
+                let t = s(0);
+                match c(1) {
+                    Some(k) if k >= u128::from(w) => {}
+                    Some(k) => return (t + k as u32).min(w),
+                    None => return t,
+                }
+            }
+            Op::Bin(BinOp::Shl, _) => {
+                if let Some(k) = c(1).filter(|&k| k < u128::from(w)) {
+                    let x = &inst.args[0];
+                    let zext = x
+                        .as_inst()
+                        .filter(|d| matches!(f.inst(*d).op, Op::Cast(CastOp::ZExt, _)));
+                    let t = match zext {
+                        Some(d)
+                            if k >= u128::from(w - width(f, &f.inst(d).args[0]).unwrap_or(w)) =>
+                        {
+                            let xw = width(f, &f.inst(d).args[0]).unwrap_or(w);
+                            sign_bits(f, &f.inst(d).args[0], depth + 1) + (w - xw)
+                        }
+                        _ => s(0),
+                    };
+                    if k < u128::from(t) {
+                        return t - k as u32;
+                    }
+                }
+            }
+            Op::Bin(BinOp::And | BinOp::Or | BinOp::Xor, _) => {
+                let t = s(0);
+                if t != 1 {
+                    first = t.min(s(1));
+                }
+            }
+            Op::Select(_) => {
+                let t = s(1);
+                if t != 1 {
+                    return t.min(s(2));
+                }
+            }
+            Op::Bin(BinOp::Add, _) => {
+                let t = s(0);
+                if t != 1 {
+                    if c(1) == Some(mask(w)) {
+                        let k = known(f, &inst.args[0], depth + 1);
+                        if (k.zero | 1) & mask(w) == mask(w) {
+                            return w;
+                        }
+                        if k.sign_bit_zero() {
+                            return t;
+                        }
+                    }
+                    let t2 = s(1);
+                    if t2 != 1 {
+                        return t.min(t2) - 1;
+                    }
+                }
+            }
+            Op::Bin(BinOp::Sub, _) => {
+                let t2 = s(1);
+                if t2 != 1 {
+                    if c(0) == Some(0) {
+                        let k = known(f, &inst.args[1], depth + 1);
+                        if (k.zero | 1) & mask(w) == mask(w) {
+                            return w;
+                        }
+                        if k.sign_bit_zero() {
+                            return t2;
+                        }
+                    }
+                    let t = s(0);
+                    if t != 1 {
+                        return t.min(t2) - 1;
+                    }
+                }
+            }
+            Op::Bin(BinOp::Mul, _) => {
+                let a = s(0);
+                if a != 1 {
+                    let b = s(1);
+                    if b != 1 {
+                        let valid = (w - a + 1) + (w - b + 1);
+                        return if valid > w { 1 } else { w - valid + 1 };
+                    }
+                }
+            }
+            Op::Phi { .. } if (1..=4).contains(&inst.args.len()) => {
+                let mut t = w;
+                for a in &inst.args {
+                    if t == 1 {
+                        return 1;
+                    }
+                    t = t.min(sign_bits(f, a, depth + 1));
+                }
+                return t;
+            }
+            Op::Cast(CastOp::Trunc, _) => {
+                let t = s(0);
+                let d = src_w(0) - w;
+                return if t > d { t - d } else { 1 };
+            }
+            _ => {}
+        }
+    }
+    first.max(known(f, v, depth).sign_bits())
+}
