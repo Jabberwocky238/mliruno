@@ -17,7 +17,7 @@ use super::*;
 /// the cvt instruction.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#data-movement-and-conversion-instructions-cvt)
-#[mlir::op("nvvm.convert.f16x2.to.f8x2", format = "$a attr-dict `:` type($a) `->` type($dst) `(` $dstTy `)`", results(dst))]
+#[mlir::op("nvvm.convert.f16x2.to.f8x2", format = "$a attr-dict `:` type($a) `->` type($dst) `(` $dstTy `)`", results(dst), ods("relu" = C::Bool, "dstTy" = C::Type(None)), kinds(operands = [K::Vector]))]
 pub struct ConvertF16x2ToF8x2Op<'a> {
     #[slot(a_ty)]
     pub a: ValueId,

@@ -19,7 +19,7 @@ use super::*;
 /// ```
 ///
 /// Generic form only (directive `custom<SPIRV_I32_1DArmTensor>`).
-#[mlir::op("spirv.Tosa.MaxPool2D", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("spirv.Tosa.MaxPool2D", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("nan_mode" = C::DialectCases("spirv.tosa_ext_nan_propagation_mode_type", Pick::OneOf(&["Propagate", "Ignore"]))))]
 pub struct TosaMaxPool2DOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

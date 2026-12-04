@@ -8,7 +8,7 @@ use super::*;
 /// ```mlir
 /// %a = wasmssa.extend_i32_s %b to i64
 /// ```
-#[mlir::op("wasmssa.extend_i32_u", format = "$input `to` type($result) attr-dict", results(result))]
+#[mlir::op("wasmssa.extend_i32_u", format = "$input `to` type($result) attr-dict", results(result), kinds(operands = [K::Integer], results = [K::Integer]))]
 pub struct ExtendUI32Op<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

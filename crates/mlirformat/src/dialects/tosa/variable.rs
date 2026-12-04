@@ -5,7 +5,7 @@ use super::*;
 ///
 /// Defines a new TOSA variable. This is a persistent mutable value across multiple
 /// TOSA graph invocations. Modifications are expressed using read/write semantics.
-#[mlir::op("tosa.variable", format = "$sym_name attr-dict custom<VariableOpTypeOrInitialValue>($var_shape, $type, $initial_value)", traits(TosaOp, TosaResolvableShapeOperands))]
+#[mlir::op("tosa.variable", format = "$sym_name attr-dict custom<VariableOpTypeOrInitialValue>($var_shape, $type, $initial_value)", traits(TosaOp, TosaResolvableShapeOperands), ods("sym_name" = C::Str, "var_shape" = C::Elements { elem: Elem::Index, shape: None }, "type" = C::Type(None)))]
 pub struct VariableOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,

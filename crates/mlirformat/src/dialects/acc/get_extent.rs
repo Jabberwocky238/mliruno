@@ -11,7 +11,7 @@ use super::*;
 /// ```mlir
 /// %extent = acc.get_extent %bounds : (!acc.data_bounds_ty) -> index
 /// ```
-#[mlir::op("acc.get_extent", format = "$bounds attr-dict `:` `(` type($bounds) `)` `->` type($result)", results(result), effects())]
+#[mlir::op("acc.get_extent", format = "$bounds attr-dict `:` `(` type($bounds) `)` `->` type($result)", results(result), effects(), kinds(results = [K::Index]))]
 pub struct GetExtentOp<'a> {
     #[slot(bounds_ty)]
     pub bounds: ValueId,

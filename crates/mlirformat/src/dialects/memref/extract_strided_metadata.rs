@@ -43,7 +43,7 @@ use super::*;
 ///       strides: [%strides#0, %strides#1]
 ///     : memref<f32> to memref<?x?xf32, strided<[?, ?], offset:?>>
 /// ```
-#[mlir::op("memref.extract_strided_metadata", format = "$source `:` type($source) `->` type($base_buffer, $offset, $sizes, $strides) attr-dict", results(base_buffer, offset, sizes, strides), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("memref.extract_strided_metadata", format = "$source `:` type($source) `->` type($base_buffer, $offset, $sizes, $strides) attr-dict", results(base_buffer, offset, sizes, strides), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::MemRef]))]
 pub struct ExtractStridedMetadataOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

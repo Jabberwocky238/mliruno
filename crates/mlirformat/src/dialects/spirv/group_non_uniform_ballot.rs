@@ -20,7 +20,7 @@ use super::*;
 /// ```mlir
 /// %0 = spirv.GroupNonUniformBallot <Subgroup> %predicate : vector<4xi32>
 /// ```
-#[mlir::op("spirv.GroupNonUniformBallot", format = "$execution_scope $predicate attr-dict `:` type($result)", results(result))]
+#[mlir::op("spirv.GroupNonUniformBallot", format = "$execution_scope $predicate attr-dict `:` type($result)", results(result), ods("execution_scope" = C::DialectCases("spirv.scope", Pick::OneOf(&["CrossDevice", "Device", "Workgroup", "Subgroup", "Invocation", "QueueFamily", "ShaderCallKHR"]))), kinds(operands = [K::Bool], results = [K::Vector]))]
 pub struct GroupNonUniformBallotOp<'a> {
     #[slot(predicate_ty)]
     pub predicate: ValueId,

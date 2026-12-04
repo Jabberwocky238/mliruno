@@ -1,6 +1,6 @@
 use super::*;
 
-#[mlir::op("math.expm1", format = "$operand (`fastmath` `` $fastmath^)? attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects())]
+#[mlir::op("math.expm1", format = "$operand (`fastmath` `` $fastmath^)? attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects(), ods("fastmath" = C::Dialect("arith.fastmath")))]
 pub struct ExpM1Op<'a> {
     #[slot(result)]
     pub operand: ValueId,

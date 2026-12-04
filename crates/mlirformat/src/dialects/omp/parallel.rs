@@ -45,7 +45,7 @@ use super::*;
 /// which is available in the accumulator after they all complete.
 ///
 /// Generic form only (directive `custom<PrivateReductionRegion>`).
-#[mlir::op("omp.parallel", traits(AttrSizedOperandSegments, AutomaticAllocationScope, HasRecursiveMemoryEffects))]
+#[mlir::op("omp.parallel", traits(AttrSizedOperandSegments, AutomaticAllocationScope, HasRecursiveMemoryEffects), ods("private_needs_barrier" = C::Unit, "proc_bind_kind" = C::DialectCases("omp.procbindkind", Pick::OneOf(&["primary", "master", "close", "spread"])), "reduction_mod" = C::DialectCases("omp.reduction_modifier", Pick::OneOf(&["defaultmod", "inscan", "task"])), "reduction_byref" = C::DenseArray { elem: Elem::Int(1), order: None, min: None }))]
 pub struct ParallelOp<'a> {
     #[slot(allocate_vars_ty)]
     pub allocate_vars: Vec<ValueId>,

@@ -38,7 +38,7 @@ use super::*;
 ///     { unsignedA = 0 : i1, unsignedB = 1 : i1, clamp = 0 : i1 }
 ///     : vector<8xf8E4M3FNUZ>, vector<16xf8E4M3FNUZ>, vector<4xf32>
 /// ```
-#[mlir::op("amdgpu.sparse_wmma", format = "custom<MNKDimensionList>($m, $n, $k) $sourceA `*` $sourceB `+` $destC `sparse` `(` $sparseIdx `:` type($sparseIdx) `)` attr-dict `:` type($sourceA) `,` type($sourceB) `,` type($destC)", results(dest_d), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("amdgpu.sparse_wmma", format = "custom<MNKDimensionList>($m, $n, $k) $sourceA `*` $sourceB `+` $destC `sparse` `(` $sparseIdx `:` type($sparseIdx) `)` attr-dict `:` type($sourceA) `,` type($sourceB) `,` type($destC)", results(dest_d), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("unsignedA" = C::Unit, "unsignedB" = C::Unit, "reuseA" = C::Unit, "reuseB" = C::Unit, "clamp" = C::Unit, "wave64" = C::Unit))]
 pub struct SparseWMMAOp<'a> {
     #[slot(source_a_ty, name = "sourceA")]
     pub source_a: ValueId,

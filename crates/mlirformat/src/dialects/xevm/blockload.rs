@@ -25,7 +25,7 @@ use super::*;
 ///                   <{cache_control=#xevm.load_cache_control<L1uc_L2uc_L3uc>}>
 ///                 : (!llvm.ptr<1>) -> vector<4xi16>
 /// ```
-#[mlir::op("xevm.blockload", format = "$ptr prop-dict attr-dict `:` functional-type($ptr, $res)", results(res), effects(read(operand = 0)))]
+#[mlir::op("xevm.blockload", format = "$ptr prop-dict attr-dict `:` functional-type($ptr, $res)", results(res), effects(read(operand = 0)), ods("cache_control" = C::DialectCases("xevm.load_cache_control", Pick::OneOf(&["Use_Default", "L1uc_L2uc_L3uc", "L1uc_L2uc_L3c", "L1uc_L2c_L3uc", "L1uc_L2c_L3c", "L1c_L2uc_L3uc", "L1c_L2uc_L3c", "L1c_L2c_L3uc", "L1c_L2c_L3c", "L1s_L2uc_L3uc", "L1s_L2uc_L3c", "L1s_L2c_L3uc", "L1s_L2c_L3c", "ir"]))))]
 pub struct BlockLoadOp<'a> {
     #[slot(ptr_ty)]
     pub ptr: ValueId,

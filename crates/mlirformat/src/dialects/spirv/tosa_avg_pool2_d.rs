@@ -21,7 +21,7 @@ use super::*;
 /// ```
 ///
 /// Generic form only (directive `custom<SPIRV_I32_1DArmTensor>`).
-#[mlir::op("spirv.Tosa.AvgPool2D", results(output), effects())]
+#[mlir::op("spirv.Tosa.AvgPool2D", results(output), effects(), ods("acc_type" = C::DialectCases("spirv.tosa_ext_acc_type", Pick::OneOf(&["INT32", "FP16", "FP32", "INT48"]))))]
 pub struct TosaAvgPool2DOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

@@ -2,7 +2,7 @@
 use super::*;
 
 #[doc = "`linalg.contract`。"]
-#[mlir::op("linalg.contract", custom, results(result_tensors), traits(AttrSizedOperandSegments, ConditionallySpeculatable, HasRecursiveMemoryEffects, LinalgOp, SingleBlock, SingleBlockImplicitTerminator = Yield), effects(custom))]
+#[mlir::op("linalg.contract", custom, results(result_tensors), traits(AttrSizedOperandSegments, ConditionallySpeculatable, HasRecursiveMemoryEffects, LinalgOp, SingleBlock, SingleBlockImplicitTerminator = Yield), effects(custom), ods("cast" = C::DialectCases("linalg.type_fn", Pick::OneOf(&["cast_signed", "cast_unsigned"]))))]
 pub struct Contract<'a> {
     #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,

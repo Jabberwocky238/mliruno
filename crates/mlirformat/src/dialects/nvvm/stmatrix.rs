@@ -7,7 +7,7 @@ use super::*;
 /// location indicated by the address operand $ptr in shared memory.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#warp-level-matrix-store-instruction-stmatrix)
-#[mlir::op("nvvm.stmatrix", format = "$ptr `,` $sources attr-dict `:` type($ptr, $sources)")]
+#[mlir::op("nvvm.stmatrix", format = "$ptr `,` $sources attr-dict `:` type($ptr, $sources)", ods("layout" = C::DialectCases("nvvm.mma_layout", Pick::OneOf(&["row", "col"])), "eltType" = C::DialectCases("nvvm.ld_st_matrix_elt_type", Pick::OneOf(&["b16", "b8", "b8x16.b6x16_p32", "b8x16.b4x16_p64"]))))]
 pub struct StMatrixOp<'a> {
     #[slot(ptr_ty)]
     pub ptr: ValueId,

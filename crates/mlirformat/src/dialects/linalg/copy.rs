@@ -2,7 +2,7 @@
 use super::*;
 
 #[doc = "`linalg.copy`（OpDSL）。"]
-#[mlir::op("linalg.copy", custom, results(result_tensors))]
+#[mlir::op("linalg.copy", custom, results(result_tensors), ods("cast" = C::DialectCases("linalg.type_fn", Pick::OneOf(&["cast_signed", "cast_unsigned"]))))]
 pub struct Copy<'a> {
     #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,

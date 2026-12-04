@@ -3,7 +3,7 @@ use super::*;
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vector.reduce.fmul", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultElementType), effects())]
+#[mlir::op("llvm.intr.vector.reduce.fmul", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultElementType), effects(), ods("fastmathFlags" = C::Dialect("llvm.fastmath")), kinds(operands = [K::Float, K::Vector]))]
 pub struct vector_reduce_fmul<'a> {
     #[slot(start_value_ty)]
     pub start_value: ValueId,

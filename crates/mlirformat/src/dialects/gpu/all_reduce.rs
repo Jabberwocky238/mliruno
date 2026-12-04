@@ -29,7 +29,7 @@ use super::*;
 ///
 /// If `uniform` flag is set either none or all work items of a workgroup
 /// need to execute this op in convergence.
-#[mlir::op("gpu.all_reduce", format = "custom<AllReduceOperation>($op) $value (`uniform` $uniform^)? $body attr-dict `:` functional-type($value, $result)", results(result), traits(IsIsolatedFromAbove, SameOperandsAndResultType))]
+#[mlir::op("gpu.all_reduce", format = "custom<AllReduceOperation>($op) $value (`uniform` $uniform^)? $body attr-dict `:` functional-type($value, $result)", results(result), traits(IsIsolatedFromAbove, SameOperandsAndResultType), ods("op" = C::DialectCases("gpu.all_reduce_op", Pick::OneOf(&["add", "mul", "minui", "minsi", "minnumf", "maxui", "maxsi", "maxnumf", "and", "or", "xor", "minimumf", "maximumf"])), "uniform" = C::Unit))]
 pub struct AllReduceOp<'a> {
     #[slot(result)]
     pub value: ValueId,

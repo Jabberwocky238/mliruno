@@ -18,7 +18,7 @@ use super::*;
 ///
 /// This operator is defined to represent the high level concept of input
 /// transformation (B^T x d x B) in the Winograd Conv2D algorithm.
-#[mlir::op("linalg.winograd_input_transform", format = "attr-dict `fmr` `(` $fmr `)` `ins` `(` $input `:` type($input) `)` `outs` `(` $output `:` type($output) `)` `->` type($result)", results(result))]
+#[mlir::op("linalg.winograd_input_transform", format = "attr-dict `fmr` `(` $fmr `)` `ins` `(` $input `:` type($input) `)` `outs` `(` $output `:` type($output) `)` `->` type($result)", results(result), ods("fmr" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: Some(&[0, 1, 2]) }), kinds(operands = [K::Tensor, K::Tensor], results = [K::Tensor]))]
 pub struct WinogradInputTransformOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

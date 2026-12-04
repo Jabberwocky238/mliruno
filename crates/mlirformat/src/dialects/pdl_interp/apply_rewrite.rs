@@ -21,7 +21,7 @@ use super::*;
 /// // from the matcher.
 /// pdl_interp.apply_rewrite "rewriter"(%root : !pdl.operation, %value : !pdl.value)
 /// ```
-#[mlir::op("pdl_interp.apply_rewrite", format = "$name (`(` $args^ `:` type($args) `)`)? (`:` type($results)^)? attr-dict", results(results))]
+#[mlir::op("pdl_interp.apply_rewrite", format = "$name (`(` $args^ `:` type($args) `)`)? (`:` type($results)^)? attr-dict", results(results), ods("name" = C::Str))]
 pub struct ApplyRewriteOp<'a> {
     #[slot(args_ty)]
     pub args: Vec<ValueId>,

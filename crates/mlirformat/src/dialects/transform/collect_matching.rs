@@ -19,7 +19,7 @@ use super::*;
 ///
 /// The operation succeeds unless the matcher sequence produced a definite
 /// failure for any invocation.
-#[mlir::op("transform.collect_matching", format = "$matcher `in` $root attr-dict `:` functional-type($root, $results)", results(results), effects(custom))]
+#[mlir::op("transform.collect_matching", format = "$matcher `in` $root attr-dict `:` functional-type($root, $results)", results(results), effects(custom), ods("matcher" = C::SymbolRef))]
 pub struct CollectMatchingOp<'a> {
     #[slot(root_ty)]
     pub root: ValueId,

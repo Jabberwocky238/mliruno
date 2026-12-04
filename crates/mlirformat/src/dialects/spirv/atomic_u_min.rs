@@ -27,7 +27,7 @@ use super::*;
 /// %0 = spirv.AtomicUMin <Device> <None> %pointer, %value :
 ///                     !spirv.ptr<i32, StorageBuffer>
 /// ```
-#[mlir::op("spirv.AtomicUMin", format = "$memory_scope $semantics $pointer `,` $value attr-dict `:` type($pointer)", results(result), traits(UnsignedOp))]
+#[mlir::op("spirv.AtomicUMin", format = "$memory_scope $semantics $pointer `,` $value attr-dict `:` type($pointer)", results(result), traits(UnsignedOp), ods("memory_scope" = C::DialectCases("spirv.scope", Pick::OneOf(&["CrossDevice", "Device", "Workgroup", "Subgroup", "Invocation", "QueueFamily", "ShaderCallKHR"])), "semantics" = C::Dialect("spirv.memory_semantics")), kinds(operands = [K::Any, K::Integer], results = [K::Integer]))]
 pub struct AtomicUMinOp<'a> {
     #[slot(pointer_ty)]
     pub pointer: ValueId,

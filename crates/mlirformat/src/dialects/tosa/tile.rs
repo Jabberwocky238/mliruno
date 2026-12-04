@@ -4,7 +4,7 @@ use super::*;
 /// `tosa.tile`: Tile operator.
 ///
 /// Replicates input1 multiples times along each dimension.
-#[mlir::op("tosa.tile", format = "$input1 `,` $multiples attr-dict `:` functional-type($input1 $multiples, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands), effects())]
+#[mlir::op("tosa.tile", format = "$input1 `,` $multiples attr-dict `:` functional-type($input1 $multiples, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands), effects(), kinds(operands = [K::Tensor, K::Any], results = [K::Tensor]))]
 pub struct TileOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,

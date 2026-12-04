@@ -19,7 +19,7 @@ use super::*;
 ///   %0 = x86.amx.tile_muli %a zext, %b zext, %c
 ///     : !x86.amx.tile<16x64xi8>, !x86.amx.tile<16x64xi8>, !x86.amx.tile<16x16xi32>
 /// ```
-#[mlir::op("x86.amx.tile_muli", format = "$lhs (`zext` $isZextLhs^)? `,` $rhs (`zext` $isZextRhs^)? `,` $acc attr-dict `:` qualified(type($lhs)) `,` qualified(type($rhs)) `,` qualified(type($acc))", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, X86IntrinsicOp), effects())]
+#[mlir::op("x86.amx.tile_muli", format = "$lhs (`zext` $isZextLhs^)? `,` $rhs (`zext` $isZextRhs^)? `,` $acc attr-dict `:` qualified(type($lhs)) `,` qualified(type($rhs)) `,` qualified(type($acc))", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, X86IntrinsicOp), effects(), ods("isZextLhs" = C::Unit, "isZextRhs" = C::Unit))]
 pub struct TileMulIOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,

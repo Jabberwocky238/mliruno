@@ -65,7 +65,7 @@ use super::*;
 /// event before the task data environment is created.
 ///
 /// Generic form only (directive `custom<AffinityClause>`).
-#[mlir::op("omp.task", traits(AttrSizedOperandSegments, AutomaticAllocationScope))]
+#[mlir::op("omp.task", traits(AttrSizedOperandSegments, AutomaticAllocationScope), ods("in_reduction_byref" = C::DenseArray { elem: Elem::Int(1), order: None, min: None }, "mergeable" = C::Unit, "private_needs_barrier" = C::Unit, "untied" = C::Unit))]
 pub struct TaskOp<'a> {
     #[slot(iterated_ty)]
     pub iterated: Vec<ValueId>,

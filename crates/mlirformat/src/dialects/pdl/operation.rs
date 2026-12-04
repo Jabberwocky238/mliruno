@@ -96,7 +96,7 @@ use super::*;
 /// %otherResults = pdl.types
 /// %op = pdl.operation "foo.op" -> (%result, %otherResults : !pdl.type, !pdl.range<type>)
 /// ```
-#[mlir::op("pdl.operation", format = "($opName^)? (`(` $operandValues^ `:` type($operandValues) `)`)? custom<OperationOpAttributes>($attributeValues, $attributeValueNames) (`->` `(` $typeValues^ `:` type($typeValues) `)`)? attr-dict", results(op), traits(AttrSizedOperandSegments))]
+#[mlir::op("pdl.operation", format = "($opName^)? (`(` $operandValues^ `:` type($operandValues) `)`)? custom<OperationOpAttributes>($attributeValues, $attributeValueNames) (`->` `(` $typeValues^ `:` type($typeValues) `)`)? attr-dict", results(op), traits(AttrSizedOperandSegments), ods("opName" = C::Str))]
 pub struct OperationOp<'a> {
     #[slot(operand_values_ty, name = "operandValues")]
     pub operand_values: Vec<ValueId>,

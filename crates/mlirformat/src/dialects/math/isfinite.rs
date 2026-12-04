@@ -1,6 +1,6 @@
 use super::*;
 
-#[mlir::op("math.isfinite", format = "$operand (`fastmath` `` $fastmath^)? attr-dict `:` type($operand)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, Scalarizable, Tensorizable, Vectorizable), effects())]
+#[mlir::op("math.isfinite", format = "$operand (`fastmath` `` $fastmath^)? attr-dict `:` type($operand)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, Scalarizable, Tensorizable, Vectorizable), effects(), ods("fastmath" = C::Dialect("arith.fastmath")))]
 pub struct IsFiniteOp<'a> {
     #[slot(ty)]
     pub operand: ValueId,

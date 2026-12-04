@@ -11,7 +11,7 @@ use super::*;
 ///
 /// `allocator` specifies the memory allocator to be used for allocations
 /// associated with the construct on which the clause appears.
-#[mlir::op("omp.allocate_dir", format = "`(` $varList `:` type($varList) `)` oilist( `align` `(` $align `)` | `allocator` `(` $allocator `:` type($allocator) `)` ) attr-dict", traits(AttrSizedOperandSegments))]
+#[mlir::op("omp.allocate_dir", format = "`(` $varList `:` type($varList) `)` oilist( `align` `(` $align `)` | `allocator` `(` $allocator `:` type($allocator) `)` ) attr-dict", traits(AttrSizedOperandSegments), ods("align" = C::Int { width: 64, sign: Sign::Signless, min: Some(1), cases: None }))]
 pub struct AllocateDirOp<'a> {
     #[slot(var_list_ty, name = "varList")]
     pub var_list: Vec<ValueId>,

@@ -115,7 +115,7 @@ use super::*;
 /// ```
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("vector.contract", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("vector.contract", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("kind" = C::DialectCases("vector.kind", Pick::OneOf(&["add", "mul", "minui", "minsi", "minnumf", "maxui", "maxsi", "maxnumf", "and", "or", "xor", "maximumf", "minimumf"])), "fastmath" = C::Dialect("arith.fastmath")), kinds(operands = [K::Vector, K::Vector, K::Any]))]
 pub struct ContractionOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,

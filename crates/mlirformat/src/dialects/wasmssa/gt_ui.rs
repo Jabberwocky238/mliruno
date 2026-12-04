@@ -8,7 +8,7 @@ use super::*;
 /// ```mlir
 /// %a = wasmssa.gt_ui %b %c : i32
 /// ```
-#[mlir::op("wasmssa.gt_ui", format = "$lhs $rhs `:` type($lhs) `->` type($result) attr-dict", results(result))]
+#[mlir::op("wasmssa.gt_ui", format = "$lhs $rhs `:` type($lhs) `->` type($result) attr-dict", results(result), kinds(results = [K::Integer]))]
 pub struct GtUIOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,

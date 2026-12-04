@@ -6,7 +6,7 @@ use super::*;
 /// Receive tensor from device `source`, which is defined by its in-group
 /// multi-index. The groups are defined by `grid_axes`.
 /// The content of input tensor is ignored.
-#[mlir::op("shard.recv", format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? (`source` `=` custom<DynamicIndexList>($source_dynamic, $source)^)? attr-dict `:` functional-type($input $source_dynamic, $result)", results(result))]
+#[mlir::op("shard.recv", format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? (`source` `=` custom<DynamicIndexList>($source_dynamic, $source)^)? attr-dict `:` functional-type($input $source_dynamic, $result)", results(result), ods("grid" = C::FlatSymbolRef, "grid_axes" = C::DenseArray { elem: Elem::Int(16), order: None, min: None }, "source" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }), kinds(results = [K::Tensor]))]
 pub struct RecvOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

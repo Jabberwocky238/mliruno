@@ -7,7 +7,7 @@ use super::*;
 /// `srcSelIndex`, to f32, multiplying it by the exponent of `scale`.
 ///
 /// The bytes are stored in an `i32`, not a `<4 x i8>`.
-#[mlir::op("rocdl.cvt.scalef32.f32.fp8", format = "attr-dict $src `[` $srcSelIndex `]` `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("rocdl.cvt.scalef32.f32.fp8", format = "attr-dict $src `[` $srcSelIndex `]` `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("srcSelIndex" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Integer, K::Float], results = [K::Float]))]
 pub struct CvtScaleF32F32Fp8Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,

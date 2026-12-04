@@ -33,7 +33,7 @@ use super::*;
 ///    `or`, `xor`
 /// *  Floating point types: `add`, `mul`, `minnumf`, `maxnumf`, `minimumf`,
 ///    `maximumf`
-#[mlir::op("gpu.subgroup_reduce", format = "custom<AllReduceOperation>($op) $value (`uniform` $uniform^)? (`cluster` `(` `size` `=` $cluster_size^ (`,` `stride` `=` $cluster_stride^)? `)`)? attr-dict `:` functional-type($value, $result)", results(result), traits(SameOperandsAndResultType), effects())]
+#[mlir::op("gpu.subgroup_reduce", format = "custom<AllReduceOperation>($op) $value (`uniform` $uniform^)? (`cluster` `(` `size` `=` $cluster_size^ (`,` `stride` `=` $cluster_stride^)? `)`)? attr-dict `:` functional-type($value, $result)", results(result), traits(SameOperandsAndResultType), effects(), ods("op" = C::DialectCases("gpu.all_reduce_op", Pick::OneOf(&["add", "mul", "minui", "minsi", "minnumf", "maxui", "maxsi", "maxnumf", "and", "or", "xor", "minimumf", "maximumf"])), "uniform" = C::Unit, "cluster_size" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "cluster_stride" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }))]
 pub struct SubgroupReduceOp<'a> {
     #[slot(result)]
     pub value: ValueId,

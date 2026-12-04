@@ -15,7 +15,7 @@ use super::*;
 /// %2 = spirv.LogicalNot %0 : i1
 /// %2 = spirv.LogicalNot %0 : vector<4xi1>
 /// ```
-#[mlir::op("spirv.LogicalNot", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultShape, SameTypeOperands, UsableInSpecConstantOp), effects())]
+#[mlir::op("spirv.LogicalNot", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultShape, SameTypeOperands, UsableInSpecConstantOp), effects(), kinds(operands = [K::BoolLike], results = [K::BoolLike]))]
 pub struct LogicalNotOp<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,

@@ -1,7 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
 
-#[mlir::op("gpu.launch", custom, results(async_token), traits(AffineScope, AttrSizedOperandSegments, AutomaticAllocationScope, HasRecursiveMemoryEffects))]
+#[mlir::op("gpu.launch", custom, results(async_token), traits(AffineScope, AttrSizedOperandSegments, AutomaticAllocationScope, HasRecursiveMemoryEffects), ods("cooperative" = C::Unit, "module" = C::FlatSymbolRef, "function" = C::FlatSymbolRef, "workgroup_attributions" = C::Int { width: 64, sign: Sign::Signless, min: Some(0), cases: None }))]
 pub struct LaunchOp<'a> {
     #[slot(async_dependencies_ty, name = "asyncDependencies")]
     pub async_dependencies: Vec<ValueId>,

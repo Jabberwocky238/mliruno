@@ -25,7 +25,7 @@ use super::*;
 /// ```mlir
 /// bufferization.dealloc_tensor %tensor : tensor<1024x1024xf64, #CSR>
 /// ```
-#[mlir::op("bufferization.dealloc_tensor", format = "$tensor attr-dict `:` type($tensor)")]
+#[mlir::op("bufferization.dealloc_tensor", format = "$tensor attr-dict `:` type($tensor)", kinds(operands = [K::Tensor]))]
 pub struct DeallocTensorOp<'a> {
     #[slot(tensor_ty)]
     pub tensor: ValueId,

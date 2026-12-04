@@ -29,7 +29,7 @@ use super::*;
 /// ```mlir
 /// spirv.ImageWrite %0, %1, %2 : !spirv.image<f32, Dim2D, NoDepth, NonArrayed, SingleSampled, NoSampler, Rgba16>, vector<2xsi32>, vector<4xf32>
 /// ```
-#[mlir::op("spirv.ImageWrite", format = "$image `,` $coordinate `,` $texel custom<ImageOperands>($image_operands) ( `,` $operand_arguments^)? attr-dict `:` type($image) `,` type($coordinate) `,` type($texel) ( `,` type($operand_arguments)^)?")]
+#[mlir::op("spirv.ImageWrite", format = "$image `,` $coordinate `,` $texel custom<ImageOperands>($image_operands) ( `,` $operand_arguments^)? attr-dict `:` type($image) `,` type($coordinate) `,` type($texel) ( `,` type($operand_arguments)^)?", ods("image_operands" = C::Dialect("spirv.image_operands")))]
 pub struct ImageWriteOp<'a> {
     #[slot(image_ty)]
     pub image: ValueId,

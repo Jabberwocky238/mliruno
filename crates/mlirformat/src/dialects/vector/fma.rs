@@ -16,7 +16,7 @@ use super::*;
 /// ```mlir
 /// %3 = vector.fma %0, %1, %2: vector<8x16xf32>
 /// ```
-#[mlir::op("vector.fma", format = "$lhs `,` $rhs `,` $acc attr-dict `:` type($lhs)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, Scalarizable, Tensorizable, Vectorizable), effects())]
+#[mlir::op("vector.fma", format = "$lhs `,` $rhs `,` $acc attr-dict `:` type($lhs)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, Scalarizable, Tensorizable, Vectorizable), effects(), kinds(operands = [K::Vector, K::Vector, K::Vector], results = [K::Vector]))]
 pub struct FMAOp<'a> {
     #[slot(result)]
     pub lhs: ValueId,

@@ -3,7 +3,7 @@ use super::*;
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("arm_sve.intr.convert.from.svbool", results(res))]
+#[mlir::op("arm_sve.intr.convert.from.svbool", results(res), kinds(operands = [K::Vector]))]
 pub struct ConvertFromSvboolIntrOp<'a> {
     #[slot(svbool_ty)]
     pub svbool: ValueId,

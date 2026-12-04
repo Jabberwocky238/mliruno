@@ -5,7 +5,7 @@ use super::*;
 ///
 /// Verify input1 and input2 are equal. If allow_broadcast is set, shapes which
 /// are broadcast compatible are allowed.
-#[mlir::op("tosa.assert_equal_shape", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, )", traits(TosaOp, TosaResolvableShapeOperands, TosaShapeOperator, TosaShapeOperatorWithSameRanks))]
+#[mlir::op("tosa.assert_equal_shape", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, )", traits(TosaOp, TosaResolvableShapeOperands, TosaShapeOperator, TosaShapeOperatorWithSameRanks), ods("allow_broadcast" = C::Bool))]
 pub struct AssertEqualShapeOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,

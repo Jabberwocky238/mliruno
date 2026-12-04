@@ -33,7 +33,7 @@ use super::*;
 ///   %res = llvm.call @foo(%value) : i64 -> f32
 /// }
 /// ```
-#[mlir::op("llvm.mlir.ifunc", format = "custom<LLVMLinkage>($linkage) ($visibility_^)? ($unnamed_addr^)? $sym_name `:` $i_func_type `,` $resolver_type $resolver attr-dict", traits(IsIsolatedFromAbove))]
+#[mlir::op("llvm.mlir.ifunc", format = "custom<LLVMLinkage>($linkage) ($visibility_^)? ($unnamed_addr^)? $sym_name `:` $i_func_type `,` $resolver_type $resolver attr-dict", traits(IsIsolatedFromAbove), ods("sym_name" = C::Str, "i_func_type" = C::Type(None), "resolver" = C::FlatSymbolRef, "resolver_type" = C::Type(None), "dso_local" = C::Unit, "address_space" = C::Int { width: 32, sign: Sign::Signless, min: Some(0), cases: None }, "unnamed_addr" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: Some(&[0, 1, 2]) }, "visibility_" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: Some(&[0, 1, 2]) }))]
 pub struct IFuncOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,

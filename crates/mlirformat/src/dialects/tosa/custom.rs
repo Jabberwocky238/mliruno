@@ -29,7 +29,7 @@ use super::*;
 ///        "custom_test", implementation_attrs = ""}: (tensor<10xi32>) ->
 ///        (tensor<10xi32>)
 /// ```
-#[mlir::op("tosa.custom", format = "$input_list attr-dict `:` functional-type($input_list, $output_list)", results(output_list), traits(TosaOp, TosaResolvableShapeOperands))]
+#[mlir::op("tosa.custom", format = "$input_list attr-dict `:` functional-type($input_list, $output_list)", results(output_list), traits(TosaOp, TosaResolvableShapeOperands), ods("operator_name" = C::Str, "domain_name" = C::Str, "implementation_attrs" = C::Str))]
 pub struct CustomOp<'a> {
     #[slot(input_list_ty)]
     pub input_list: Vec<ValueId>,

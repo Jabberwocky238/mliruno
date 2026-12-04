@@ -11,7 +11,7 @@ use super::*;
 /// avoid wider than necessary types.
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("tosa.apply_scale", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, Scalarizable, Tensorizable, TosaOp, TosaResolvableShapeOperands, Vectorizable), effects())]
+#[mlir::op("tosa.apply_scale", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, Scalarizable, Tensorizable, TosaOp, TosaResolvableShapeOperands, Vectorizable), effects(), ods("rounding_mode" = C::DialectCases("tosa.rounding_mode", Pick::OneOf(&["SINGLE_ROUND", "INEXACT_ROUND", "DOUBLE_ROUND"]))))]
 pub struct ApplyScaleOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,

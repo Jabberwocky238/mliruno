@@ -3,7 +3,7 @@ use super::*;
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.annotation", results(res))]
+#[mlir::op("llvm.intr.annotation", results(res), kinds(operands = [K::Integer, K::Any, K::Any, K::Integer], results = [K::Integer]))]
 pub struct Annotation<'a> {
     #[slot(res)]
     pub integer: ValueId,

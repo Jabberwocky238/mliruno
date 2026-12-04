@@ -10,7 +10,7 @@ use super::*;
 /// Each implementation may choose an appropriate TABLE given the scale and zero
 /// point of the input data. Eight or sixteen bit precision tables may be used
 /// based on the input tensor to the sigmoid function.
-#[mlir::op("tosa.sigmoid", format = "$input attr-dict `:` functional-type($input, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ResultsBroadcastableShape, SameOperandsAndResultElementType, SameOperandsAndResultRank, SameOperandsAndResultShape, TosaElementwiseOperator, TosaOp, TosaResolvableShapeOperands), effects())]
+#[mlir::op("tosa.sigmoid", format = "$input attr-dict `:` functional-type($input, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ResultsBroadcastableShape, SameOperandsAndResultElementType, SameOperandsAndResultRank, SameOperandsAndResultShape, TosaElementwiseOperator, TosaOp, TosaResolvableShapeOperands), effects(), kinds(operands = [K::Tensor], results = [K::Tensor]))]
 pub struct SigmoidOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

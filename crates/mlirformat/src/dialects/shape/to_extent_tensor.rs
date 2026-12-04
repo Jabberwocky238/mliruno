@@ -8,7 +8,7 @@ use super::*;
 /// extents of the shape.
 ///
 /// If the shape represents an error, this op's behavior is undefined.
-#[mlir::op("shape.to_extent_tensor", format = "$input attr-dict `:` type($input) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("shape.to_extent_tensor", format = "$input attr-dict `:` type($input) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(results = [K::Tensor]))]
 pub struct ToExtentTensorOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

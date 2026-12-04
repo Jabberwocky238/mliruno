@@ -9,7 +9,7 @@ use super::*;
 ///
 /// This operation is not pure. Undefined behaviour may occur if the accumulated
 /// result overflows.
-#[mlir::op("tosa.conv2d", format = "$input `,` $weight `,` $bias `,` $input_zp `,` $weight_zp attr-dict `:` functional-type($input $weight $bias $input_zp $weight_zp, $output)", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects())]
+#[mlir::op("tosa.conv2d", format = "$input `,` $weight `,` $bias `,` $input_zp `,` $weight_zp attr-dict `:` functional-type($input $weight $bias $input_zp $weight_zp, $output)", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects(), ods("local_bound" = C::Bool), kinds(operands = [K::Tensor, K::Tensor, K::Tensor, K::Any, K::Any], results = [K::Tensor]))]
 pub struct Conv2DOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

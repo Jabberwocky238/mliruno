@@ -17,7 +17,7 @@ use super::*;
 /// ```mlir
 /// %0 = spirv.VectorTimesScalar %vector, %scalar : vector<4xf32>
 /// ```
-#[mlir::op("spirv.VectorTimesScalar", format = "$vector `,` $scalar attr-dict `:` `(` qualified(type($vector)) `,` qualified(type($scalar)) `)` `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("spirv.VectorTimesScalar", format = "$vector `,` $scalar attr-dict `:` `(` qualified(type($vector)) `,` qualified(type($scalar)) `)` `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector, K::Any], results = [K::Vector]))]
 pub struct VectorTimesScalarOp<'a> {
     #[slot(vector_ty)]
     pub vector: ValueId,

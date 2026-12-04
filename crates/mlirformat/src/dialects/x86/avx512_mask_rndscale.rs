@@ -13,7 +13,7 @@ use super::*;
 /// Round packed floating-point elements in `a` to the number of fraction bits
 /// specified by `imm`, and store the results in `dst` using writemask `k`
 /// (elements are copied from src when the corresponding mask bit is not set).
-#[mlir::op("x86.avx512.mask.rndscale", format = "$src `,` $k `,` $a `,` $imm `,` $rounding attr-dict `:` type($dst)", results(dst), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, X86IntrinsicOp), effects())]
+#[mlir::op("x86.avx512.mask.rndscale", format = "$src `,` $k `,` $a `,` $imm `,` $rounding attr-dict `:` type($dst)", results(dst), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, X86IntrinsicOp), effects(), kinds(operands = [K::Vector, K::Integer, K::Vector, K::Any, K::Integer], results = [K::Vector]))]
 pub struct MaskRndScaleOp<'a> {
     #[slot(dst)]
     pub src: ValueId,

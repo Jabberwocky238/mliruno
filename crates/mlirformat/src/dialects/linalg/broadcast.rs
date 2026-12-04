@@ -2,7 +2,7 @@
 use super::*;
 
 #[doc = "`linalg.broadcast`。"]
-#[mlir::op("linalg.broadcast", custom, results(result), traits(ConditionallySpeculatable, HasRecursiveMemoryEffects, LinalgOp, SingleBlock, SingleBlockImplicitTerminator = Yield), effects(custom))]
+#[mlir::op("linalg.broadcast", custom, results(result), traits(ConditionallySpeculatable, HasRecursiveMemoryEffects, LinalgOp, SingleBlock, SingleBlockImplicitTerminator = Yield), effects(custom), ods("dimensions" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }))]
 pub struct Broadcast<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

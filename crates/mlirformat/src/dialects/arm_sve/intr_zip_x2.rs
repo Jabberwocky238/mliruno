@@ -3,7 +3,7 @@ use super::*;
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("arm_sve.intr.zip.x2", results(res))]
+#[mlir::op("arm_sve.intr.zip.x2", results(res), kinds(operands = [K::Vector, K::Vector]))]
 pub struct ZipX2IntrOp<'a> {
     #[slot(v1_ty)]
     pub v1: ValueId,

@@ -72,7 +72,7 @@ use super::*;
 ///   %result = xegpu.load_nd %tdesc[0, 0, 0] <{l1_hint = #xegpu.cache_hint<cached>}>
 ///     : !xegpu.tensor_desc<4x8x16xf16> -> vector<4x8x16xf16>
 /// ```
-#[mlir::op("xegpu.load_nd", format = "$TensorDesc `` custom<DynamicIndexList>($offsets, $const_offsets) prop-dict attr-dict `:` qualified(type($TensorDesc)) `->` type($value)", results(value), effects(read(op)))]
+#[mlir::op("xegpu.load_nd", format = "$TensorDesc `` custom<DynamicIndexList>($offsets, $const_offsets) prop-dict attr-dict `:` qualified(type($TensorDesc)) `->` type($value)", results(value), effects(read(op)), ods("const_offsets" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }, "packed" = C::Unit, "transpose" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }, "l1_hint" = C::DialectCases("xegpu.cache_hint", Pick::OneOf(&["cached", "uncached", "streaming", "read_invalidate", "write_back", "write_through"])), "l2_hint" = C::DialectCases("xegpu.cache_hint", Pick::OneOf(&["cached", "uncached", "streaming", "read_invalidate", "write_back", "write_through"])), "l3_hint" = C::DialectCases("xegpu.cache_hint", Pick::OneOf(&["cached", "uncached", "streaming", "read_invalidate", "write_back", "write_through"]))), kinds(results = [K::Vector]))]
 pub struct LoadNdOp<'a> {
     #[slot(tensor_desc_ty, name = "TensorDesc")]
     pub tensor_desc: ValueId,

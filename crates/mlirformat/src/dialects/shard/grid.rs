@@ -36,7 +36,7 @@ use super::*;
 /// // is unknown
 /// shard.grid @grid3(shape = ?x?)
 /// ```
-#[mlir::op("shard.grid", format = "$sym_name `(` `shape` `=` custom<DimensionList>($shape) `)` attr-dict", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("shard.grid", format = "$sym_name `(` `shape` `=` custom<DimensionList>($shape) `)` attr-dict", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("sym_name" = C::Str, "shape" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }))]
 pub struct GridOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,

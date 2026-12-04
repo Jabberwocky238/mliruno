@@ -27,7 +27,7 @@ use super::*;
 /// priority when `cacheLevel` is L2.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#data-movement-and-conversion-instructions-prefetch-prefetchu)
-#[mlir::op("nvvm.prefetch", format = "(`level` `=` $cacheLevel^ (`uniform` $uniform^)? `,`)? (`tensormap` $tensormap^ (`in_param_space` $in_param_space^)? `,`)? (`evict_priority` `=` $evictPriority^ `,`)? $addr (`,` `predicate` `=` $predicate^)? attr-dict `:` type($addr, $predicate)")]
+#[mlir::op("nvvm.prefetch", format = "(`level` `=` $cacheLevel^ (`uniform` $uniform^)? `,`)? (`tensormap` $tensormap^ (`in_param_space` $in_param_space^)? `,`)? (`evict_priority` `=` $evictPriority^ `,`)? $addr (`,` `predicate` `=` $predicate^)? attr-dict `:` type($addr, $predicate)", ods("cacheLevel" = C::Dialect("nvvm.prefetch_cache_level"), "evictPriority" = C::Dialect("nvvm.cache_eviction_priority"), "tensormap" = C::Unit, "uniform" = C::Unit, "in_param_space" = C::Unit))]
 pub struct PrefetchOp<'a> {
     #[slot(addr_ty)]
     pub addr: ValueId,

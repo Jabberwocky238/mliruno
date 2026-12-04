@@ -7,7 +7,7 @@ use super::*;
 /// cluster memory.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#data-movement-and-conversion-instructions-cp-async-bulk)
-#[mlir::op("nvvm.cp.async.bulk.shared.cluster.shared.cta", format = "$dstMem `,` $srcMem `,` $mbar `,` $size attr-dict `:` type($dstMem) `,` type($srcMem)")]
+#[mlir::op("nvvm.cp.async.bulk.shared.cluster.shared.cta", format = "$dstMem `,` $srcMem `,` $mbar `,` $size attr-dict `:` type($dstMem) `,` type($srcMem)", kinds(operands = [K::Any, K::Any, K::Any, K::Integer]))]
 pub struct CpAsyncBulkSharedCTAToSharedClusterOp<'a> {
     #[slot(dst_mem_ty, name = "dstMem")]
     pub dst_mem: ValueId,

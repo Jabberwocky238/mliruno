@@ -8,7 +8,7 @@ use super::*;
 /// before doing so.
 ///
 /// The byte to convert is chosen by `srcSelIndex`.
-#[mlir::op("rocdl.cvt.scalef32.pk.f32.fp4", format = "attr-dict $src `[` $srcSelIndex `]` `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("rocdl.cvt.scalef32.pk.f32.fp4", format = "attr-dict $src `[` $srcSelIndex `]` `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("srcSelIndex" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Integer, K::Float], results = [K::Vector]))]
 pub struct CvtScaleF32PkF32Fp4Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,

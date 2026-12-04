@@ -26,7 +26,7 @@ use super::*;
 ///   %d = xevm.mma %a, %b, %c { shape=<m=8, n=16, k=16>, types=<d=f32, a=f16, b=f16, c=f32> }
 ///          : (vector<8xi16>, vector<8xi32>, vector<8xf32>) -> vector<8xf32>
 /// ```
-#[mlir::op("xevm.mma", format = "$a `,` $b (`,` $c^)? ` ` `{` `shape` `=` $shape `,` `types` `=` $types `}` attr-dict `:` functional-type($a $b $c, $d)", results(d))]
+#[mlir::op("xevm.mma", format = "$a `,` $b (`,` $c^)? ` ` `{` `shape` `=` $shape `,` `types` `=` $types `}` attr-dict `:` functional-type($a $b $c, $d)", results(d), kinds(results = [K::Vector]))]
 pub struct MMAOp<'a> {
     #[slot(a_ty)]
     pub a: ValueId,

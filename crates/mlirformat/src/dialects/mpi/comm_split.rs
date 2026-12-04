@@ -10,7 +10,7 @@ use super::*;
 ///
 /// This operation can optionally return an `!mpi.retval` value that can be used
 /// to check for errors.
-#[mlir::op("mpi.comm_split", format = "`(` $comm `,` $color `,` $key `)` attr-dict `:` type($retval, $newcomm)", results(retval, newcomm), effects(read(op), write(op)))]
+#[mlir::op("mpi.comm_split", format = "`(` $comm `,` $color `,` $key `)` attr-dict `:` type($retval, $newcomm)", results(retval, newcomm), effects(read(op), write(op)), kinds(operands = [K::Any, K::Integer, K::Integer]))]
 pub struct CommSplitOp<'a> {
     #[slot(comm_ty)]
     pub comm: ValueId,

@@ -27,7 +27,7 @@ use super::*;
 /// ```mlir
 /// %2 = vector.scalable.insert %0, %1[5] : vector<4xf32> into vector<[16]xf32>
 /// ```
-#[mlir::op("vector.scalable.insert", format = "$valueToStore `,` $dest `[` $pos `]` attr-dict `:` type($valueToStore) `into` type($dest)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("vector.scalable.insert", format = "$valueToStore `,` $dest `[` $pos `]` attr-dict `:` type($valueToStore) `into` type($dest)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("pos" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Vector, K::Vector], results = [K::Vector]))]
 pub struct ScalableInsertOp<'a> {
     #[slot(value_to_store_ty, name = "valueToStore")]
     pub value_to_store: ValueId,

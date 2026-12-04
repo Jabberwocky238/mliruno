@@ -51,7 +51,7 @@ use super::*;
 /// %0 = nvgpu.device_async_copy %src[%c0, %c0], %dst[%c0, %c0, %c0], 4 :
 ///   memref<4x5xf32> to memref<2x7x5xf32, 3>
 /// ```
-#[mlir::op("nvgpu.device_async_copy", format = "$src `[` $srcIndices `]` `,` $dst `[` $dstIndices `]` `,` $dstElements (`,` $srcElements^)? attr-dict `:` type($src) `to` type($dst)", results(async_token), traits(AttrSizedOperandSegments), effects(write(operand = 0), read(operand = 2)))]
+#[mlir::op("nvgpu.device_async_copy", format = "$src `[` $srcIndices `]` `,` $dst `[` $dstIndices `]` `,` $dstElements (`,` $srcElements^)? attr-dict `:` type($src) `to` type($dst)", results(async_token), traits(AttrSizedOperandSegments), effects(write(operand = 0), read(operand = 2)), ods("dstElements" = C::Index, "bypassL1" = C::Unit))]
 pub struct DeviceAsyncCopyOp<'a> {
     #[slot(dst_ty)]
     pub dst: ValueId,

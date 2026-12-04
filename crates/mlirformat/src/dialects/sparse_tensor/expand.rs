@@ -33,7 +33,7 @@ use super::*;
 /// %values, %filled, %added, %count = sparse_tensor.expand %tensor
 ///   : tensor<4x4xf64, #CSR> to memref<?xf64>, memref<?xi1>, memref<?xindex>
 /// ```
-#[mlir::op("sparse_tensor.expand", format = "$tensor attr-dict `:` type($tensor) `to` type($values) `,` type($filled) `,` type($added)", results(values, filled, added, count))]
+#[mlir::op("sparse_tensor.expand", format = "$tensor attr-dict `:` type($tensor) `to` type($values) `,` type($filled) `,` type($added)", results(values, filled, added, count), kinds(operands = [K::Tensor], results = [K::Any, K::MemRef, K::MemRef, K::Index]))]
 pub struct ExpandOp<'a> {
     #[slot(tensor_ty)]
     pub tensor: ValueId,

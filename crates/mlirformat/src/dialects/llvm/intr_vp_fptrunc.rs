@@ -3,7 +3,7 @@ use super::*;
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vp.fptrunc", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("llvm.intr.vp.fptrunc", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector, K::Vector, K::Integer]))]
 pub struct VPFPTruncOp<'a> {
     #[slot(src_ty)]
     pub src: ValueId,

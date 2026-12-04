@@ -18,7 +18,7 @@ use super::*;
 /// // (using the InferTypeOpInterface).
 /// %op = pdl_interp.create_operation "foo.op"(%arg0 : !pdl.value) {"attrA" = %attr0} -> <inferred>
 /// ```
-#[mlir::op("pdl_interp.create_operation", format = "$name (`(` $inputOperands^ `:` type($inputOperands) `)`)? `` custom<CreateOperationOpAttributes>($inputAttributes, $inputAttributeNames) custom<CreateOperationOpResults>($inputResultTypes, type($inputResultTypes), $inferredResultTypes) attr-dict", results(result_op), traits(AttrSizedOperandSegments))]
+#[mlir::op("pdl_interp.create_operation", format = "$name (`(` $inputOperands^ `:` type($inputOperands) `)`)? `` custom<CreateOperationOpAttributes>($inputAttributes, $inputAttributeNames) custom<CreateOperationOpResults>($inputResultTypes, type($inputResultTypes), $inferredResultTypes) attr-dict", results(result_op), traits(AttrSizedOperandSegments), ods("name" = C::Str, "inferredResultTypes" = C::Unit))]
 pub struct CreateOperationOp<'a> {
     #[slot(input_operands_ty, name = "inputOperands")]
     pub input_operands: Vec<ValueId>,

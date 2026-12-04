@@ -16,7 +16,7 @@ use super::*;
 /// This transform produces a silenceable failure if any of the operand indices
 /// exceeds the number of operands in the target. It reads the target handle and
 /// produces the result handle.
-#[mlir::op("transform.get_operand", format = "$target `[`custom<TransformMatchDims>($raw_position_list, $is_inverted, $is_all)`]` attr-dict `:` functional-type($target, $result)", results(result), traits(NavigationTransformOpTrait), effects(custom))]
+#[mlir::op("transform.get_operand", format = "$target `[`custom<TransformMatchDims>($raw_position_list, $is_inverted, $is_all)`]` attr-dict `:` functional-type($target, $result)", results(result), traits(NavigationTransformOpTrait), effects(custom), ods("raw_position_list" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }, "is_inverted" = C::Unit, "is_all" = C::Unit))]
 pub struct GetOperandOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

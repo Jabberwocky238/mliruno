@@ -2,7 +2,7 @@
 use super::*;
 
 #[doc = "`linalg.pooling_nwc_min`（OpDSL）。"]
-#[mlir::op("linalg.pooling_nwc_min", custom, results(result_tensors))]
+#[mlir::op("linalg.pooling_nwc_min", custom, results(result_tensors), ods("strides" = C::Elements { elem: Elem::Int(64), shape: Some(&[1]) }, "dilations" = C::Elements { elem: Elem::Int(64), shape: Some(&[1]) }))]
 pub struct PoolingNwcMin<'a> {
     #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,

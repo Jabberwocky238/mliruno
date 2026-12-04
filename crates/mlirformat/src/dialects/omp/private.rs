@@ -71,7 +71,7 @@ use super::*;
 ///
 /// The `data_sharing_type` attribute specifies whether privatizer corresponds
 /// to a `private` or a `firstprivate` clause.
-#[mlir::op("omp.private", format = "$data_sharing_type $sym_name `:` $type (`init` $init_region^)? (`copy` $copy_region^)? (`dealloc` $dealloc_region^)? attr-dict", traits(IsIsolatedFromAbove))]
+#[mlir::op("omp.private", format = "$data_sharing_type $sym_name `:` $type (`init` $init_region^)? (`copy` $copy_region^)? (`dealloc` $dealloc_region^)? attr-dict", traits(IsIsolatedFromAbove), ods("sym_name" = C::Str, "data_sharing_type" = C::DialectCases("omp.data_sharing_type", Pick::OneOf(&["private", "firstprivate"]))))]
 pub struct PrivateClauseOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,

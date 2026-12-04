@@ -29,7 +29,7 @@ use super::*;
 /// ```
 ///
 /// For lane `k`, returns the value from lane `(k + cst1) % width`.
-#[mlir::op("gpu.rotate", format = "$value `,` $offset `,` $width attr-dict `:` type($value)", results(rotate_result, valid), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("gpu.rotate", format = "$value `,` $offset `,` $width attr-dict `:` type($value)", results(rotate_result, valid), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(results = [K::Any, K::Integer]))]
 pub struct RotateOp<'a> {
     #[slot(rotate_result)]
     pub value: ValueId,

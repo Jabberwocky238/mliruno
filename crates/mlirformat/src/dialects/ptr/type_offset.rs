@@ -15,7 +15,7 @@ use super::*;
 /// // Return the offset between two memref descriptors stored in memory
 /// %1 = ptr.type_offset memref<12 x f64> : i32
 /// ```
-#[mlir::op("ptr.type_offset", format = "$elementType attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("ptr.type_offset", format = "$elementType attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("elementType" = C::Type(None)))]
 pub struct TypeOffsetOp<'a> {
     #[attr(name = "elementType")]
     pub element_type: Attribute<'a>,

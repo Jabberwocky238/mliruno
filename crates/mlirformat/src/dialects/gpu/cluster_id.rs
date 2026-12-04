@@ -16,7 +16,7 @@ use super::*;
 /// greater than `upper_bound` causes undefined behavior.
 ///
 /// There is an implicit upper bound of `kMaxDim` (currently uint32_t::max).
-#[mlir::op("gpu.cluster_id", format = "$dimension (`upper_bound` $upper_bound^)? attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("gpu.cluster_id", format = "$dimension (`upper_bound` $upper_bound^)? attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("dimension" = C::DialectCases("gpu.dim", Pick::OneOf(&["x", "y", "z"])), "upper_bound" = C::Index), kinds(results = [K::Index]))]
 pub struct ClusterIdOp<'a> {
     #[attr(dialect = "gpu<dim")]
     pub dimension: Attribute<'a>,

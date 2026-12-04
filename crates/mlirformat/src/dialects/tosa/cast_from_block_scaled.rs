@@ -10,7 +10,7 @@ use super::*;
 /// Note: This operation is deprecated. It will be removed in the future.
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("tosa.cast_from_block_scaled", results(output_data), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands), effects())]
+#[mlir::op("tosa.cast_from_block_scaled", results(output_data), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands), effects(), ods("block_size" = C::DialectCases("tosa.block_size", Pick::OneOf(&["BLOCK_SIZE_1", "BLOCK_SIZE_32"]))), kinds(operands = [K::Tensor, K::Tensor], results = [K::Tensor]))]
 pub struct CastFromBlockScaledOp<'a> {
     #[slot(input_data_ty)]
     pub input_data: ValueId,

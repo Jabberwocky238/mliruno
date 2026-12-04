@@ -17,7 +17,7 @@ use super::*;
 /// %4 = spirv.FUnordGreaterThanEqual %0, %1 : f32
 /// %5 = spirv.FUnordGreaterThanEqual %2, %3 : vector<4xf32>
 /// ```
-#[mlir::op("spirv.FUnordGreaterThanEqual", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultShape, SameTypeOperands), effects())]
+#[mlir::op("spirv.FUnordGreaterThanEqual", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultShape, SameTypeOperands), effects(), kinds(results = [K::BoolLike]))]
 pub struct FUnordGreaterThanEqualOp<'a> {
     #[slot(operand1_ty)]
     pub operand1: ValueId,

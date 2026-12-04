@@ -2,7 +2,7 @@
 use super::*;
 
 #[doc = "`linalg.conv_3d_ncdhw_fcdhw`（OpDSL）。"]
-#[mlir::op("linalg.conv_3d_ncdhw_fcdhw", custom, results(result_tensors))]
+#[mlir::op("linalg.conv_3d_ncdhw_fcdhw", custom, results(result_tensors), ods("strides" = C::Elements { elem: Elem::Int(64), shape: Some(&[3]) }, "dilations" = C::Elements { elem: Elem::Int(64), shape: Some(&[3]) }))]
 pub struct Conv3dNcdhwFcdhw<'a> {
     #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,

@@ -1,7 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
 
-#[mlir::op("llvm.intr.coro.id", format = "$align `,` $promise `,` $coroaddr `,` $fnaddrs attr-dict `:` functional-type($align $promise $coroaddr $fnaddrs, $res)", results(res), traits(TokenProducerTrait))]
+#[mlir::op("llvm.intr.coro.id", format = "$align `,` $promise `,` $coroaddr `,` $fnaddrs attr-dict `:` functional-type($align $promise $coroaddr $fnaddrs, $res)", results(res), traits(TokenProducerTrait), kinds(operands = [K::Integer, K::Any, K::Any, K::Any]))]
 pub struct CoroIdOp<'a> {
     #[slot(align_ty)]
     pub align: ValueId,

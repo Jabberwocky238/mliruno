@@ -50,7 +50,7 @@ use super::*;
 ///   operation as anchor for operands A, B, and the accumulator/result, enabling users to assign layouts
 ///   that govern distribution at the subgroup and/or lane level. Only valid at workgroup and subgroup
 ///   level.
-#[mlir::op("xegpu.dpas_mx", format = "$a `,` $b (`,` $acc^)? (`scale_a` `=` $scale_a^)? (`scale_b` `=` $scale_b^)? attr-dict `:` functional-type($a $b $acc $scale_a $scale_b, $result)", results(result), traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable), effects())]
+#[mlir::op("xegpu.dpas_mx", format = "$a `,` $b (`,` $acc^)? (`scale_a` `=` $scale_a^)? (`scale_b` `=` $scale_b^)? attr-dict `:` functional-type($a $b $acc $scale_a $scale_b, $result)", results(result), traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable), effects(), kinds(results = [K::Vector]))]
 pub struct DpasMxOp<'a> {
     #[slot(a_ty)]
     pub a: ValueId,

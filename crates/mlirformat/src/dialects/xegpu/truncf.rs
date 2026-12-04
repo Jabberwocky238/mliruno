@@ -12,7 +12,7 @@ use super::*;
 /// ```mlir
 ///   %res = xegpu.truncf %src : vector<16xf16> -> vector<16xf8E5M2>
 /// ```
-#[mlir::op("xegpu.truncf", format = "$source attr-dict `:` qualified(type($source)) `->` qualified(type($result))", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("xegpu.truncf", format = "$source attr-dict `:` qualified(type($source)) `->` qualified(type($result))", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector], results = [K::Vector]))]
 pub struct TruncfOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

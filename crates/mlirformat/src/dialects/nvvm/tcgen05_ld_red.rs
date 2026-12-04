@@ -49,7 +49,7 @@ use super::*;
 /// ```
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#tcgen05-instructions-tcgen05-ld)
-#[mlir::op("nvvm.tcgen05.ld.red", format = "$op $addr (`,` $offset^)? attr-dict `:` type($data) `,` type($redVal)", results(data, red_val), traits(NVVMRequiresSM = [1013, 1103, 1012, 1032, 1102]))]
+#[mlir::op("nvvm.tcgen05.ld.red", format = "$op $addr (`,` $offset^)? attr-dict `:` type($data) `,` type($redVal)", results(data, red_val), traits(NVVMRequiresSM = [1013, 1103, 1012, 1032, 1102]), ods("shape" = C::DialectCases("nvvm.tcgen05_ldst_shape", Pick::OneOf(&["shape_16x64b", "shape_16x128b", "shape_16x256b", "shape_32x32b", "shape_16x32bx2"])), "op" = C::DialectCases("nvvm.reduction_kind", Pick::OneOf(&["add", "and", "max", "min", "or", "umax", "umin", "xor", "fmin", "fmax"])), "abs" = C::Unit, "nan" = C::Unit), kinds(results = [K::Vector, K::Any]))]
 pub struct Tcgen05LdRedOp<'a> {
     #[slot(addr_ty)]
     pub addr: ValueId,

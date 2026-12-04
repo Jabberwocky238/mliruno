@@ -19,7 +19,7 @@ use super::*;
 /// %1 = sparse_tensor.positions %0 { level = 1 : index }
 ///    : tensor<64x64xf64, #CSR> to memref<?xindex>
 /// ```
-#[mlir::op("sparse_tensor.positions", format = "$tensor attr-dict `:` type($tensor) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("sparse_tensor.positions", format = "$tensor attr-dict `:` type($tensor) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Tensor], results = [K::MemRef]))]
 pub struct ToPositionsOp<'a> {
     #[slot(tensor_ty)]
     pub tensor: ValueId,

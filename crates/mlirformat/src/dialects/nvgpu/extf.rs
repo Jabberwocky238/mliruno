@@ -20,7 +20,7 @@ use super::*;
 /// %r = nvgpu.extf %in : vector<4xf8E5M2> to vector<4xf32>
 /// %r = nvgpu.extf %in : f8E4M3FN to f32
 /// ```
-#[mlir::op("nvgpu.extf", format = "$in attr-dict `:` type($in) `to` type($out)", results(out), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("nvgpu.extf", format = "$in attr-dict `:` type($in) `to` type($out)", results(out), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("rnd" = C::DialectCases("nvvm.fp_rnd_mode", Pick::OneOf(&["none", "rn", "rm", "rp", "rz", "rna", "rs"])), "relu" = C::Bool))]
 pub struct ExtfOp<'a> {
     #[slot(in_ty, name = "in")]
     pub in_: ValueId,

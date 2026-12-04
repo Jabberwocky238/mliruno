@@ -10,7 +10,7 @@ use super::*;
 /// and `CLUSTER` are the only allowed values for `scope`.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#parallel-synchronization-and-communication-instructions-mbarrier-expect-tx)
-#[mlir::op("nvvm.mbarrier.expect_tx", format = "$addr `,` $txcount attr-dict `:` qualified(type($addr)) `,` qualified(type($txcount))")]
+#[mlir::op("nvvm.mbarrier.expect_tx", format = "$addr `,` $txcount attr-dict `:` qualified(type($addr)) `,` qualified(type($txcount))", ods("scope" = C::DialectCases("nvvm.mem_scope", Pick::OneOf(&["cta", "cluster", "gpu", "sys"]))), kinds(operands = [K::Any, K::Integer]))]
 pub struct MBarrierExpectTxOp<'a> {
     #[slot(addr_ty)]
     pub addr: ValueId,

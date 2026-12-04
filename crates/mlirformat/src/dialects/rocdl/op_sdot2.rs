@@ -11,7 +11,7 @@ use super::*;
 /// %r = rocdl.sdot2 %a, %b, %c {clamp = true} :
 ///      (vector<2xi16>, vector<2xi16>, i32) -> i32
 /// ```
-#[mlir::op("rocdl.sdot2", format = "$a `,` $b `,` $c attr-dict `:` functional-type($a $b $c, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("rocdl.sdot2", format = "$a `,` $b `,` $c attr-dict `:` functional-type($a $b $c, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("clamp" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Vector, K::Vector, K::Any]))]
 pub struct sdot2<'a> {
     #[slot(a_ty)]
     pub a: ValueId,

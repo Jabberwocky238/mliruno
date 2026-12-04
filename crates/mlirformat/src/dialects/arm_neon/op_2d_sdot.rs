@@ -11,7 +11,7 @@ use super::*;
 /// ```text
 /// res[i] := a[i] + dot_product(b[i, ...], c[i, ...])
 /// ```
-#[mlir::op("arm_neon.2d.sdot", format = "$a `,` $b `,` $c attr-dict `:` type($b) `,` type($c) `to` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("arm_neon.2d.sdot", format = "$a `,` $b `,` $c attr-dict `:` type($b) `,` type($c) `to` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector, K::Vector, K::Vector], results = [K::Vector]))]
 pub struct Sdot2dOp<'a> {
     #[slot(res)]
     pub a: ValueId,

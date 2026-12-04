@@ -14,7 +14,7 @@ use super::*;
 /// must be uniform and within the subgroup size. The result is poison if the
 /// lane index is invalid, non subgroup-uniform, or if the source lane is not
 /// active.
-#[mlir::op("gpu.subgroup_broadcast", format = "$src `,` $broadcast_type ($lane^)? attr-dict `:` type($result)", results(result), traits(ConditionallySpeculatable, Elementwise, Scalarizable, Tensorizable, Vectorizable), effects())]
+#[mlir::op("gpu.subgroup_broadcast", format = "$src `,` $broadcast_type ($lane^)? attr-dict `:` type($result)", results(result), traits(ConditionallySpeculatable, Elementwise, Scalarizable, Tensorizable, Vectorizable), effects(), ods("broadcast_type" = C::DialectCases("gpu.broadcast", Pick::OneOf(&["first_active_lane", "specific_lane"]))))]
 pub struct SubgroupBroadcastOp<'a> {
     #[slot(result)]
     pub src: ValueId,

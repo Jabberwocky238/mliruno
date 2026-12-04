@@ -16,7 +16,7 @@ use super::*;
 /// ```mlir
 /// %0 = spirv.mlir.addressof @global_var : !spirv.ptr<f32, Input>
 /// ```
-#[mlir::op("spirv.mlir.addressof", format = "$variable attr-dict `:` type($pointer)", results(pointer), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("spirv.mlir.addressof", format = "$variable attr-dict `:` type($pointer)", results(pointer), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("variable" = C::FlatSymbolRef))]
 pub struct AddressOfOp<'a> {
     pub variable: Attribute<'a>,
     pub pointer: Type<'a>,

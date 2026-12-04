@@ -36,7 +36,7 @@ use super::*;
 /// If the value of the memref's offset is not uniform (independent of the lane/thread ID),
 /// this will lead to substantially decreased performance due to the need for
 /// a waterfall loop on the base address of the buffer resource.
-#[mlir::op("amdgpu.fat_raw_buffer_cast", format = "$source oilist (`validBytes` `(` $validBytes `)` | `cacheSwizzleStride` `(` $cacheSwizzleStride `)` | `boundsCheck` `(` $boundsCheck `)` | `resetOffset` $resetOffset ) attr-dict `:` type($source) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable), effects())]
+#[mlir::op("amdgpu.fat_raw_buffer_cast", format = "$source oilist (`validBytes` `(` $validBytes `)` | `cacheSwizzleStride` `(` $cacheSwizzleStride `)` | `boundsCheck` `(` $boundsCheck `)` | `resetOffset` $resetOffset ) attr-dict `:` type($source) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable), effects(), ods("boundsCheck" = C::Bool, "resetOffset" = C::Unit), kinds(results = [K::MemRef]))]
 pub struct FatRawBufferCastOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

@@ -2,7 +2,7 @@
 use super::*;
 
 #[doc = "`linalg.pooling_nchw_max`（OpDSL）。"]
-#[mlir::op("linalg.pooling_nchw_max", custom, results(result_tensors))]
+#[mlir::op("linalg.pooling_nchw_max", custom, results(result_tensors), ods("strides" = C::Elements { elem: Elem::Int(64), shape: Some(&[2]) }, "dilations" = C::Elements { elem: Elem::Int(64), shape: Some(&[2]) }))]
 pub struct PoolingNchwMax<'a> {
     #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,

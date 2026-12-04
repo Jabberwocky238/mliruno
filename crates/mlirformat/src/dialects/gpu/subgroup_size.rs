@@ -14,7 +14,7 @@ use super::*;
 /// undefined behavior. When no `upper_bound` is specified, range analyses and
 /// similar machinery assume the default bound of `kMaxSubgroupSize`, currently
 /// 128.
-#[mlir::op("gpu.subgroup_size", format = "(`upper_bound` $upper_bound^)? attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("gpu.subgroup_size", format = "(`upper_bound` $upper_bound^)? attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("upper_bound" = C::Index), kinds(results = [K::Index]))]
 pub struct SubgroupSizeOp<'a> {
     #[attr(int = "index")]
     pub upper_bound: Option<Attribute<'a>>,

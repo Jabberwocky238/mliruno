@@ -10,7 +10,7 @@ use super::*;
 /// ```mlir
 /// %a = wasmssa.call @func_0 : () -> i32
 /// ```
-#[mlir::op("wasmssa.call", format = "$callee (`(`$operands^`)`)? attr-dict `:` functional-type($operands, $results)", results(results))]
+#[mlir::op("wasmssa.call", format = "$callee (`(`$operands^`)`)? attr-dict `:` functional-type($operands, $results)", results(results), ods("callee" = C::FlatSymbolRef))]
 pub struct FuncCallOp<'a> {
     #[slot(operands_ty)]
     pub operands: Vec<ValueId>,

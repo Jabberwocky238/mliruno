@@ -11,7 +11,7 @@ use super::*;
 /// ```mlir
 /// %ub = acc.get_upperbound %bounds : (!acc.data_bounds_ty) -> index
 /// ```
-#[mlir::op("acc.get_upperbound", format = "$bounds attr-dict `:` `(` type($bounds) `)` `->` type($result)", results(result), effects())]
+#[mlir::op("acc.get_upperbound", format = "$bounds attr-dict `:` `(` type($bounds) `)` `->` type($result)", results(result), effects(), kinds(results = [K::Index]))]
 pub struct GetUpperboundOp<'a> {
     #[slot(bounds_ty)]
     pub bounds: ValueId,

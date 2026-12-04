@@ -12,7 +12,7 @@ use super::*;
 /// Produces a silenceable failure if the length of the parameter payload does
 /// not match the length of the target payload. Does not consume the provided
 /// handles.
-#[mlir::op("transform.annotate", format = "$target $name attr-dict (`=` $param^)?`:` type($target) (`,` type($param)^)?", effects(custom))]
+#[mlir::op("transform.annotate", format = "$target $name attr-dict (`=` $param^)?`:` type($target) (`,` type($param)^)?", effects(custom), ods("name" = C::Str))]
 pub struct AnnotateOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

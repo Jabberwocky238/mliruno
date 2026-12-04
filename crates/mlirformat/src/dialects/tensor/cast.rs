@@ -22,7 +22,7 @@ use super::*;
 /// %4 = tensor.cast %3 : tensor<4x?xf32> to tensor<?x?xf32>
 /// %5 = tensor.cast %4 : tensor<?x?xf32> to tensor<*xf32>
 /// ```
-#[mlir::op("tensor.cast", format = "$source attr-dict `:` type($source) `to` type($dest)", results(dest), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("tensor.cast", format = "$source attr-dict `:` type($source) `to` type($dest)", results(dest), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Tensor], results = [K::Tensor]))]
 pub struct CastOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

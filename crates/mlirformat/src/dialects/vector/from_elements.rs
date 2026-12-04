@@ -28,7 +28,7 @@ use super::*;
 /// %3 = vector.from_elements %f1, %f2, %f3, %f4, %f5, %f6 : vector<3x1x2xf32>
 /// // [[[%f1, %f2]], [[%f3, %f4]], [[%f5, %f6]]]
 /// ```
-#[mlir::op("vector.from_elements", format = "$elements attr-dict `:` type($dest)", results(dest), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("vector.from_elements", format = "$elements attr-dict `:` type($dest)", results(dest), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(results = [K::Vector]))]
 pub struct FromElementsOp<'a> {
     #[slot(elements_ty)]
     pub elements: Vec<ValueId>,

@@ -59,7 +59,7 @@ use super::*;
 /// %1 = vector.gather %base[%i, %j][%v], %mask, %pass_thru
 ///    : memref<16x16xf32>, vector<16xi32>, vector<16xi1>, vector<16xf32> into vector<16xf32>
 /// ```
-#[mlir::op("vector.gather", format = "$base `[` $offsets `]` `[` $indices `]` `,` $mask `,` $pass_thru attr-dict `:` type($base) `,` type($indices) `,` type($mask) `,` type($pass_thru) `into` type($result)", results(result), effects(read(operand = 0)))]
+#[mlir::op("vector.gather", format = "$base `[` $offsets `]` `[` $indices `]` `,` $mask `,` $pass_thru attr-dict `:` type($base) `,` type($indices) `,` type($mask) `,` type($pass_thru) `into` type($result)", results(result), effects(read(operand = 0)), kinds(results = [K::Vector]))]
 pub struct GatherOp<'a> {
     #[slot(base_ty)]
     pub base: ValueId,

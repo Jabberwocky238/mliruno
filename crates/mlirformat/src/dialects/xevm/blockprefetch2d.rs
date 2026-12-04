@@ -26,7 +26,7 @@ use super::*;
 ///       v_blocks=1 : i32, cache_control=#xevm.load_cache_control<L1uc_L2uc_L3uc>}>
 ///     : (!llvm.ptr<1>, i32, i32, i32, i32, i32)
 /// ```
-#[mlir::op("xevm.blockprefetch2d", format = "$ptr `,` $base_width `,` $base_height `,` $base_pitch `,` $x `,` $y prop-dict attr-dict `:` `(` qualified(type($ptr)) `,` qualified(type($base_width)) `,` qualified(type($base_height)) `,` qualified(type($base_pitch)) `,` qualified(type($x)) `,` qualified(type($y)) `)`")]
+#[mlir::op("xevm.blockprefetch2d", format = "$ptr `,` $base_width `,` $base_height `,` $base_pitch `,` $x `,` $y prop-dict attr-dict `:` `(` qualified(type($ptr)) `,` qualified(type($base_width)) `,` qualified(type($base_height)) `,` qualified(type($base_pitch)) `,` qualified(type($x)) `,` qualified(type($y)) `)`", ods("elem_size_in_bits" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "tile_width" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "tile_height" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "v_blocks" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "cache_control" = C::DialectCases("xevm.load_cache_control", Pick::OneOf(&["Use_Default", "L1uc_L2uc_L3uc", "L1uc_L2uc_L3c", "L1uc_L2c_L3uc", "L1uc_L2c_L3c", "L1c_L2uc_L3uc", "L1c_L2uc_L3c", "L1c_L2c_L3uc", "L1c_L2c_L3c", "L1s_L2uc_L3uc", "L1s_L2uc_L3c", "L1s_L2c_L3uc", "L1s_L2c_L3c", "ir"]))), kinds(operands = [K::Any, K::Integer, K::Integer, K::Integer, K::Integer, K::Integer]))]
 pub struct BlockPrefetch2dOp<'a> {
     #[slot(ptr_ty)]
     pub ptr: ValueId,

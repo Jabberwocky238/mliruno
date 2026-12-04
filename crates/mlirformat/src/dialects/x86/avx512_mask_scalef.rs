@@ -13,7 +13,7 @@ use super::*;
 /// Scale the packed floating-point elements in `a` using values from `b`, and
 /// store the results in `dst` using writemask `k` (elements are copied from src
 /// when the corresponding mask bit is not set).
-#[mlir::op("x86.avx512.mask.scalef", format = "$src `,` $a `,` $b `,` $k `,` $rounding attr-dict `:` type($dst)", results(dst), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, X86IntrinsicOp), effects())]
+#[mlir::op("x86.avx512.mask.scalef", format = "$src `,` $a `,` $b `,` $k `,` $rounding attr-dict `:` type($dst)", results(dst), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, X86IntrinsicOp), effects(), kinds(operands = [K::Vector, K::Vector, K::Vector, K::Any, K::Integer], results = [K::Vector]))]
 pub struct MaskScaleFOp<'a> {
     #[slot(dst)]
     pub src: ValueId,

@@ -8,7 +8,7 @@ use super::*;
 /// `sync_restrict` restricts `acquire` memory semantics to `shared_cluster` and
 /// `release` memory semantics to `shared_cta` with cluster scope.
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#parallel-synchronization-and-communication-instructions-membar)
-#[mlir::op("nvvm.fence.sync_restrict", format = "attr-dict")]
+#[mlir::op("nvvm.fence.sync_restrict", format = "attr-dict", ods("order" = C::DialectCases("nvvm.mem_order", Pick::OneOf(&["acquire", "release"]))))]
 pub struct FenceSyncRestrictOp<'a> {
     #[attr(dialect = "nvvm.mem_order")]
     pub order: Attribute<'a>,

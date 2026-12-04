@@ -16,7 +16,7 @@ use super::*;
 ///
 /// Source:
 /// https://developer.arm.com/documentation/100987/0000
-#[mlir::op("arm_sve.ummla", format = "$acc `,` $src1 `,` $src2 attr-dict `:` type($src1) `to` type($dst)", results(dst), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("arm_sve.ummla", format = "$acc `,` $src1 `,` $src2 attr-dict `:` type($src1) `to` type($dst)", results(dst), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector, K::Vector, K::Vector], results = [K::Vector]))]
 pub struct UmmlaOp<'a> {
     #[slot(dst)]
     pub acc: ValueId,

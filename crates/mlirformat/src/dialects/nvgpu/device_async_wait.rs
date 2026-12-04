@@ -17,7 +17,7 @@ use super::*;
 /// ```mlir
 /// nvgpu.device_async_wait %0
 /// ```
-#[mlir::op("nvgpu.device_async_wait", format = "$asyncDependencies attr-dict")]
+#[mlir::op("nvgpu.device_async_wait", format = "$asyncDependencies attr-dict", ods("numGroups" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }))]
 pub struct DeviceAsyncWaitOp<'a> {
     #[slot(async_dependencies_ty, name = "asyncDependencies")]
     pub async_dependencies: ValueId,

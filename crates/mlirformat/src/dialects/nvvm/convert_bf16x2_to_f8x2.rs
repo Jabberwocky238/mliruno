@@ -16,7 +16,7 @@ use super::*;
 /// respectively.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#data-movement-and-conversion-instructions-cvt)
-#[mlir::op("nvvm.convert.bf16x2.to.f8x2", format = "$src attr-dict `:` type($src) `->` type($dst) `(` $dstTy `)`", results(dst))]
+#[mlir::op("nvvm.convert.bf16x2.to.f8x2", format = "$src attr-dict `:` type($src) `->` type($dst) `(` $dstTy `)`", results(dst), ods("rnd" = C::DialectCases("nvvm.fp_rnd_mode", Pick::OneOf(&["none", "rn", "rm", "rp", "rz", "rna", "rs"])), "sat" = C::DialectCases("nvvm.sat_mode", Pick::OneOf(&["none", "satfinite", "sat"])), "relu" = C::Bool), kinds(operands = [K::Vector]))]
 pub struct ConvertBF16x2ToF8x2Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,

@@ -46,7 +46,7 @@ use super::*;
 /// ```
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#tcgen05-instructions-tcgen05-st)
-#[mlir::op("nvvm.tcgen05.st", format = "$tmemAddr `,` $val (`,` $offset^)? (`unpack` $unpack^)? attr-dict `:` type($val)", traits(NVVMRequiresSM = [1002, 1012, 1102]))]
+#[mlir::op("nvvm.tcgen05.st", format = "$tmemAddr `,` $val (`,` $offset^)? (`unpack` $unpack^)? attr-dict `:` type($val)", traits(NVVMRequiresSM = [1002, 1012, 1102]), ods("unpack" = C::Unit, "shape" = C::DialectCases("nvvm.tcgen05_ldst_shape", Pick::OneOf(&["shape_16x64b", "shape_16x128b", "shape_16x256b", "shape_32x32b", "shape_16x32bx2"]))))]
 pub struct Tcgen05StOp<'a> {
     #[slot(tmem_addr_ty, name = "tmemAddr")]
     pub tmem_addr: ValueId,

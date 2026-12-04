@@ -1,6 +1,6 @@
 use super::*;
 
-#[mlir::op("arith.divsi", format = "$lhs `,` $rhs (`exact` $isExact^)? attr-dict `:` type($result)", results(result), traits(ConditionallySpeculatable, Elementwise, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects())]
+#[mlir::op("arith.divsi", format = "$lhs `,` $rhs (`exact` $isExact^)? attr-dict `:` type($result)", results(result), traits(ConditionallySpeculatable, Elementwise, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects(), ods("isExact" = C::Unit))]
 pub struct DivSI<'a> {
     #[slot(result)]
     pub lhs: ValueId,

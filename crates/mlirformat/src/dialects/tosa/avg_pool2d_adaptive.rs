@@ -9,7 +9,7 @@ use super::*;
 /// average, only the number of valid input tensor values, but not padding, are
 /// used to calculate the divisor. Compared to avg_pool2d, the kernel/stride/
 /// pad values are provided as inputs.
-#[mlir::op("tosa.avg_pool2d_adaptive", format = "$input `,` $input_zp `,` $output_zp `,` $kernel `,` $stride `,` $pad attr-dict `:` functional-type($input $input_zp $output_zp $kernel $stride $pad, $output)", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects())]
+#[mlir::op("tosa.avg_pool2d_adaptive", format = "$input `,` $input_zp `,` $output_zp `,` $kernel `,` $stride `,` $pad attr-dict `:` functional-type($input $input_zp $output_zp $kernel $stride $pad, $output)", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects(), kinds(operands = [K::Tensor, K::Any, K::Any, K::Any, K::Any, K::Any], results = [K::Tensor]))]
 pub struct AvgPool2dAdaptiveOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

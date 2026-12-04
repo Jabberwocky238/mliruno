@@ -20,7 +20,7 @@ use super::*;
 /// ```mlir
 /// %0 = spirv.CL.printf %fmt %1, %2  : !spirv.ptr<i8, UniformConstant>, i32, i32 -> i32
 /// ```
-#[mlir::op("spirv.CL.printf", format = "$format ( $arguments^)? attr-dict `:` type($format) ( `,` type($arguments)^)? `->` type($result)", results(result))]
+#[mlir::op("spirv.CL.printf", format = "$format ( $arguments^)? attr-dict `:` type($format) ( `,` type($arguments)^)? `->` type($result)", results(result), kinds(results = [K::Integer]))]
 pub struct CLPrintfOp<'a> {
     #[slot(format_ty)]
     pub format: ValueId,

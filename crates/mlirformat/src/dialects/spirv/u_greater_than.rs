@@ -17,7 +17,7 @@ use super::*;
 /// %4 = spirv.UGreaterThan %0, %1 : i32
 /// %5 = spirv.UGreaterThan %2, %3 : vector<4xi32>
 /// ```
-#[mlir::op("spirv.UGreaterThan", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultShape, SameTypeOperands, UnsignedOp, UsableInSpecConstantOp), effects())]
+#[mlir::op("spirv.UGreaterThan", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultShape, SameTypeOperands, UnsignedOp, UsableInSpecConstantOp), effects(), kinds(results = [K::BoolLike]))]
 pub struct UGreaterThanOp<'a> {
     #[slot(operand1_ty)]
     pub operand1: ValueId,

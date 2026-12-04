@@ -17,7 +17,7 @@ use super::*;
 /// ```mlir
 /// %0 = emitc.member_call_opaque %receiver "method" (%arg0, %arg1) : !emitc.opaque<"MyClass">, (i32, i32) -> i32
 /// ```
-#[mlir::op("emitc.member_call_opaque", format = "$receiver $callee `(` $arg_operands `)` prop-dict attr-dict `:` type($receiver) `,` functional-type($arg_operands, $result)", results(result))]
+#[mlir::op("emitc.member_call_opaque", format = "$receiver $callee `(` $arg_operands `)` prop-dict attr-dict `:` type($receiver) `,` functional-type($arg_operands, $result)", results(result), ods("callee" = C::Str))]
 pub struct MemberCallOpaqueOp<'a> {
     #[slot(receiver_ty)]
     pub receiver: ValueId,

@@ -100,7 +100,7 @@ use super::*;
 /// //                             \
 /// //            expect tensor<2x8xf32> because CeilDiv(9, 8) = 2
 /// ```
-#[mlir::op("linalg.pack", format = "$source (`padding_value` `(` $padding_value^ `:` type($padding_value) `)`)? (`outer_dims_perm` `=` $outer_dims_perm^)? `inner_dims_pos` `=` $inner_dims_pos `inner_tiles` `=` custom<DynamicIndexList>($inner_tiles, $static_inner_tiles) `into` $dest attr-dict `:` type($source) `->` type($dest)", results(result), traits(AttrSizedOperandSegments, ConditionallySpeculatable), effects(custom))]
+#[mlir::op("linalg.pack", format = "$source (`padding_value` `(` $padding_value^ `:` type($padding_value) `)`)? (`outer_dims_perm` `=` $outer_dims_perm^)? `inner_dims_pos` `=` $inner_dims_pos `inner_tiles` `=` custom<DynamicIndexList>($inner_tiles, $static_inner_tiles) `into` $dest attr-dict `:` type($source) `->` type($dest)", results(result), traits(AttrSizedOperandSegments, ConditionallySpeculatable), effects(custom), ods("outer_dims_perm" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }, "inner_dims_pos" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }, "static_inner_tiles" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }))]
 pub struct PackOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

@@ -44,7 +44,7 @@ use super::*;
 /// ```
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("spirv.module", traits(IsIsolatedFromAbove, NoRegionArguments, NoTerminator, SingleBlock, SymbolTable))]
+#[mlir::op("spirv.module", traits(IsIsolatedFromAbove, NoRegionArguments, NoTerminator, SingleBlock, SymbolTable), ods("addressing_model" = C::DialectCases("spirv.addressing_model", Pick::OneOf(&["Logical", "Physical32", "Physical64", "PhysicalStorageBuffer64"])), "memory_model" = C::DialectCases("spirv.memory_model", Pick::OneOf(&["Simple", "GLSL450", "OpenCL", "Vulkan"])), "sym_name" = C::Str))]
 pub struct ModuleOp<'a> {
     #[attr(dialect = "spirv.addressing_model")]
     pub addressing_model: Attribute<'a>,

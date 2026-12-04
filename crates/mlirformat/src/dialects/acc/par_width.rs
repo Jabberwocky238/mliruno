@@ -20,7 +20,7 @@ use super::*;
 /// // Unknown width (to be computed later)
 /// %w2 = acc.par_width {par_dim = #acc.par_dim<block_x>}
 /// ```
-#[mlir::op("acc.par_width", format = "($launchArg^)? attr-dict", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("acc.par_width", format = "($launchArg^)? attr-dict", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(results = [K::Index]))]
 pub struct ParWidthOp<'a> {
     #[slot(launch_arg_ty, name = "launchArg")]
     pub launch_arg: Vec<ValueId>,

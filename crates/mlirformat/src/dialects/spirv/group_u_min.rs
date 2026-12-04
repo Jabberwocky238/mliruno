@@ -23,7 +23,7 @@ use super::*;
 /// ```mlir
 /// %0 = spirv.GroupUMin <Workgroup> <Reduce> %value : i32
 /// ```
-#[mlir::op("spirv.GroupUMin", format = "$execution_scope $group_operation $x attr-dict `:` type($x)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("spirv.GroupUMin", format = "$execution_scope $group_operation $x attr-dict `:` type($x)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("execution_scope" = C::DialectCases("spirv.scope", Pick::OneOf(&["CrossDevice", "Device", "Workgroup", "Subgroup", "Invocation", "QueueFamily", "ShaderCallKHR"])), "group_operation" = C::DialectCases("spirv.group_operation", Pick::OneOf(&["Reduce", "InclusiveScan", "ExclusiveScan", "ClusteredReduce", "PartitionedReduceNV", "PartitionedInclusiveScanNV", "PartitionedExclusiveScanNV"]))))]
 pub struct GroupUMinOp<'a> {
     #[slot(result)]
     pub x: ValueId,

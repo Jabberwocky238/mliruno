@@ -11,7 +11,7 @@ use super::*;
 /// // Generic form
 /// %out = "tosa.const_shape"() {values = dense<0> : tensor<4xindex>} : () -> !tosa.shape<4>
 /// ```
-#[mlir::op("tosa.const_shape", format = " attr-dict `:` functional-type(, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike, TosaOp, TosaResolvableShapeOperands, TosaShapeOperator), effects())]
+#[mlir::op("tosa.const_shape", format = " attr-dict `:` functional-type(, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike, TosaOp, TosaResolvableShapeOperands, TosaShapeOperator), effects(), ods("values" = C::Elements { elem: Elem::Index, shape: None }))]
 pub struct ConstShapeOp<'a> {
     pub values: Attribute<'a>,
     #[dtype(strip = "tosa.shape")]

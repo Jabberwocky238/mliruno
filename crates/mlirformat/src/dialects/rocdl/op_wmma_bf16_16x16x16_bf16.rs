@@ -10,7 +10,7 @@ use super::*;
 /// %r = rocdl.wmma.f16.16x16x16.f16 %a, %b, %c {opsel = false} :
 ///   (vector<16xf16>, vector<16xf16>, vector<16xf16>) -> vector<16xf16>
 /// ```
-#[mlir::op("rocdl.wmma.bf16.16x16x16.bf16", format = "$a `,` $b `,` $c attr-dict `:` functional-type($a $b $c, $res)", results(res))]
+#[mlir::op("rocdl.wmma.bf16.16x16x16.bf16", format = "$a `,` $b `,` $c attr-dict `:` functional-type($a $b $c, $res)", results(res), ods("opsel" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }))]
 pub struct wmma_bf16_16x16x16_bf16<'a> {
     #[slot(a_ty)]
     pub a: ValueId,

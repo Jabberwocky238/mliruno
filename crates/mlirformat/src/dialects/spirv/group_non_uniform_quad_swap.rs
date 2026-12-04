@@ -46,7 +46,7 @@ use super::*;
 /// %0 = spirv.GroupNonUniformQuadSwap <Subgroup> <Horizontal> %value : f32
 /// %1 = spirv.GroupNonUniformQuadSwap <Subgroup> <Vertical> %value : vector<4xf32>
 /// ```
-#[mlir::op("spirv.GroupNonUniformQuadSwap", format = "$execution_scope $direction $value attr-dict `:` type($value)", results(result))]
+#[mlir::op("spirv.GroupNonUniformQuadSwap", format = "$execution_scope $direction $value attr-dict `:` type($value)", results(result), ods("execution_scope" = C::DialectCases("spirv.scope", Pick::OneOf(&["CrossDevice", "Device", "Workgroup", "Subgroup", "Invocation", "QueueFamily", "ShaderCallKHR"])), "direction" = C::DialectCases("spirv.quad_swap_direction", Pick::OneOf(&["Horizontal", "Vertical", "Diagonal"]))))]
 pub struct GroupNonUniformQuadSwapOp<'a> {
     #[slot(result)]
     pub value: ValueId,

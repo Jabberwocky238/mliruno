@@ -18,7 +18,7 @@ use super::*;
 /// %4 = spirv.Ordered %0, %1 : f32
 /// %5 = spirv.Ordered %2, %3 : vector<4xf32>
 /// ```
-#[mlir::op("spirv.Ordered", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative, SameOperandsAndResultShape, SameTypeOperands), effects())]
+#[mlir::op("spirv.Ordered", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative, SameOperandsAndResultShape, SameTypeOperands), effects(), kinds(results = [K::BoolLike]))]
 pub struct OrderedOp<'a> {
     #[slot(operand1_ty)]
     pub operand1: ValueId,

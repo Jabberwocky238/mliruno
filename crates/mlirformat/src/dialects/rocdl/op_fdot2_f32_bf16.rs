@@ -11,7 +11,7 @@ use super::*;
 /// %r = rocdl.fdot2.f32.bf16 %a, %b, %c {clamp = true} :
 ///      (vector<2xbf16>, vector<2xbf16>, f32) -> f32
 /// ```
-#[mlir::op("rocdl.fdot2.f32.bf16", format = "$a `,` $b `,` $c attr-dict `:` functional-type($a $b $c, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("rocdl.fdot2.f32.bf16", format = "$a `,` $b `,` $c attr-dict `:` functional-type($a $b $c, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("clamp" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Vector, K::Vector, K::Any]))]
 pub struct fdot2_f32_bf16<'a> {
     #[slot(a_ty)]
     pub a: ValueId,

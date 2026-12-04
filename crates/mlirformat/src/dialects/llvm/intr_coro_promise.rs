@@ -1,7 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
 
-#[mlir::op("llvm.intr.coro.promise", format = "$handle `,` $align `,` $from attr-dict `:` functional-type($handle $align $from, $res)", results(res))]
+#[mlir::op("llvm.intr.coro.promise", format = "$handle `,` $align `,` $from attr-dict `:` functional-type($handle $align $from, $res)", results(res), kinds(operands = [K::Any, K::Integer, K::Integer]))]
 pub struct CoroPromiseOp<'a> {
     #[slot(handle_ty)]
     pub handle: ValueId,

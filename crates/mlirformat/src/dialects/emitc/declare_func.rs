@@ -33,7 +33,7 @@ use super::*;
 ///   return v1;
 /// }
 /// ```
-#[mlir::op("emitc.declare_func", format = "$sym_name attr-dict")]
+#[mlir::op("emitc.declare_func", format = "$sym_name attr-dict", ods("sym_name" = C::FlatSymbolRef))]
 pub struct DeclareFuncOp<'a> {
     pub sym_name: Attribute<'a>,
 }

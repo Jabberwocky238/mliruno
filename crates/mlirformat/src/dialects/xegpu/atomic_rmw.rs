@@ -30,7 +30,7 @@ use super::*;
 /// - `layout`: [optional] An attribute that identifies the operation as an anchor,
 ///   enabling users to assign a layout that governs distribution at the subgroup
 ///   and/or lane level. Only valid at workgroup and subgroup levels.
-#[mlir::op("xegpu.atomic_rmw", format = "$kind $tensorDesc `,` $mask `,` $value attr-dict `:` qualified(type($tensorDesc)) `,` type($mask) `,` type($value) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(read(op), write(op)))]
+#[mlir::op("xegpu.atomic_rmw", format = "$kind $tensorDesc `,` $mask `,` $value attr-dict `:` qualified(type($tensorDesc)) `,` type($mask) `,` type($value) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(read(op), write(op)), ods("kind" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: Some(&[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]) }), kinds(operands = [K::Any, K::Vector, K::Vector], results = [K::Vector]))]
 pub struct AtomicRMWOp<'a> {
     #[slot(tensor_desc_ty, name = "tensorDesc")]
     pub tensor_desc: ValueId,

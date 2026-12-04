@@ -12,7 +12,7 @@ use super::*;
 /// ```mlir
 /// %result = pdl_interp.get_result 1 of %op
 /// ```
-#[mlir::op("pdl_interp.get_result", format = "$index `of` $inputOp attr-dict", results(value), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("pdl_interp.get_result", format = "$index `of` $inputOp attr-dict", results(value), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("index" = C::Int { width: 32, sign: Sign::Signless, min: Some(0), cases: None }))]
 pub struct GetResultOp<'a> {
     #[slot(input_op_ty, name = "inputOp")]
     pub input_op: ValueId,

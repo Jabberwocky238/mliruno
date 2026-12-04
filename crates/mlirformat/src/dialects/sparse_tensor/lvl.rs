@@ -34,7 +34,7 @@ use super::*;
 /// %c3 = arith.constant 3 : index
 /// %y = sparse_tensor.lvl %A, %c3 : tensor<4x?xf32, #BSR>
 /// ```
-#[mlir::op("sparse_tensor.lvl", format = "attr-dict $source `,` $index `:` type($source)", results(result), traits(ConditionallySpeculatable), effects())]
+#[mlir::op("sparse_tensor.lvl", format = "attr-dict $source `,` $index `:` type($source)", results(result), traits(ConditionallySpeculatable), effects(), kinds(operands = [K::Tensor, K::Index], results = [K::Index]))]
 pub struct LvlOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

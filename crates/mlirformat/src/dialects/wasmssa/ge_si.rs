@@ -8,7 +8,7 @@ use super::*;
 /// ```mlir
 /// %a = wasmssa.ge_si %b %c : i32
 /// ```
-#[mlir::op("wasmssa.ge_si", format = "$lhs $rhs `:` type($lhs) `->` type($result) attr-dict", results(result))]
+#[mlir::op("wasmssa.ge_si", format = "$lhs $rhs `:` type($lhs) `->` type($result) attr-dict", results(result), kinds(results = [K::Integer]))]
 pub struct GeSIOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,

@@ -43,7 +43,7 @@ use super::*;
 /// `%offset = [offset_y, offset_x]`, and `%border = [border_y, border_x]`;
 /// for example, `%scale = [2, 1, 3, 2]` means "double height and scale width
 /// by 3/2".
-#[mlir::op("spirv.Tosa.Resize", format = "`mode` `=` $mode `,` $input `,` $scale `,` $offset `,` $border attr-dict `:` qualified(type($input)) `,` qualified(type($scale)) `,` qualified(type($offset)) `,` qualified(type($border)) `->` qualified(type($output))", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("spirv.Tosa.Resize", format = "`mode` `=` $mode `,` $input `,` $scale `,` $offset `,` $border attr-dict `:` qualified(type($input)) `,` qualified(type($scale)) `,` qualified(type($offset)) `,` qualified(type($border)) `->` qualified(type($output))", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("mode" = C::DialectCases("spirv.tosa_ext_resize_mode_type", Pick::OneOf(&["NearestNeighbor", "Bilinear"]))))]
 pub struct TosaResizeOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

@@ -23,7 +23,7 @@ use super::*;
 /// See the following link for more details on the meaning of `alignment`,
 /// `volatile_`, `nontemporal`, `invariant_group`, `ordering`, and `syncscope`:
 /// https://llvm.org/docs/LangRef.html#store-instruction
-#[mlir::op("ptr.store", format = "(`volatile` $volatile_^)? $value `,` $ptr (`atomic` (`syncscope` `(` $syncscope^ `)`)? $ordering^)? oilist( `nontemporal` $nontemporal | `invariant_group` $invariantGroup | `alignment` `=` $alignment ) attr-dict `:` type($value) `,` qualified(type($ptr))", effects(custom))]
+#[mlir::op("ptr.store", format = "(`volatile` $volatile_^)? $value `,` $ptr (`atomic` (`syncscope` `(` $syncscope^ `)`)? $ordering^)? oilist( `nontemporal` $nontemporal | `invariant_group` $invariantGroup | `alignment` `=` $alignment ) attr-dict `:` type($value) `,` qualified(type($ptr))", effects(custom), ods("volatile_" = C::Unit, "nontemporal" = C::Unit, "invariantGroup" = C::Unit, "syncscope" = C::Str))]
 pub struct StoreOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,

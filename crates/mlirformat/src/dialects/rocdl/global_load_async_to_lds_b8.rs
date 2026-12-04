@@ -12,7 +12,7 @@ use super::*;
 /// // Async 8-bit load from global to LDS.
 /// rocdl.global.load.async.to.lds.b8 %src, %dst, 0, 0 : !llvm.ptr<1>, !llvm.ptr<3>
 /// ```
-#[mlir::op("rocdl.global.load.async.to.lds.b8", format = "$globalPtr `,` $ldsPtr `,` $offset `,` custom<CachePolicy>($aux) attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))", effects(read(operand = 0), write(operand = 1)))]
+#[mlir::op("rocdl.global.load.async.to.lds.b8", format = "$globalPtr `,` $ldsPtr `,` $offset `,` custom<CachePolicy>($aux) attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))", effects(read(operand = 0), write(operand = 1)), ods("offset" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "aux" = C::AnyOf(&[C::Dialect("rocdl.gfx12_cache_policy"), C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }])))]
 pub struct GlobalLoadAsyncToLDSB8Op<'a> {
     #[slot(global_ptr_ty, name = "globalPtr")]
     pub global_ptr: ValueId,

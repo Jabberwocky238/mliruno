@@ -28,7 +28,7 @@ use super::*;
 ///              !nvgpu.warpgroup.accumulator<fragmented = vector<64x128xf32>>,
 ///              !nvgpu.warpgroup.accumulator<fragmented = vector<64x128xf32>>
 /// ```
-#[mlir::op("nvgpu.warpgroup.mma", format = "$descriptorA`,` $descriptorB`,` $matrixC attr-dict `:` type($descriptorA) `,` type($descriptorB) `,` type($matrixC) `->` type($matrixD)", results(matrix_d))]
+#[mlir::op("nvgpu.warpgroup.mma", format = "$descriptorA`,` $descriptorB`,` $matrixC attr-dict `:` type($descriptorA) `,` type($descriptorB) `,` type($matrixC) `->` type($matrixD)", results(matrix_d), ods("waitGroup" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }, "transposeA" = C::Unit, "transposeB" = C::Unit))]
 pub struct WarpgroupMmaOp<'a> {
     #[slot(descriptor_a_ty, name = "descriptorA")]
     pub descriptor_a: ValueId,

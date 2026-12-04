@@ -26,7 +26,7 @@ use super::*;
 /// ```mlir
 /// %c = shape.meet %a, %b, error="<reason>" : !shape.shape, !shape.shape -> !shape.shape
 /// ```
-#[mlir::op("shape.meet", format = "$arg0 `,` $arg1 (`,` `error` `=` $error^)? attr-dict `:` type($arg0) `,` type($arg1) `->` type($result)", results(result), traits(IsCommutative))]
+#[mlir::op("shape.meet", format = "$arg0 `,` $arg1 (`,` `error` `=` $error^)? attr-dict `:` type($arg0) `,` type($arg1) `->` type($result)", results(result), traits(IsCommutative), ods("error" = C::Str))]
 pub struct MeetOp<'a> {
     #[slot(arg0_ty)]
     pub arg0: ValueId,

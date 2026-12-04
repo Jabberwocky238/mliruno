@@ -10,7 +10,7 @@ use super::*;
 ///
 /// This operation can optionally return an `!mpi.retval` value that can be used
 /// to check for errors.
-#[mlir::op("mpi.irecv", format = "`(` $ref `,` $tag `,` $source `,` $comm`)` attr-dict `:` type($ref) `,` type($tag) `,` type($source)`->` type($retval, $req)", results(retval, req), effects(read(op), write(op), write(operand = 0)))]
+#[mlir::op("mpi.irecv", format = "`(` $ref `,` $tag `,` $source `,` $comm`)` attr-dict `:` type($ref) `,` type($tag) `,` type($source)`->` type($retval, $req)", results(retval, req), effects(read(op), write(op), write(operand = 0)), kinds(operands = [K::MemRef, K::Integer, K::Integer, K::Any]))]
 pub struct IRecvOp<'a> {
     #[slot(ref_ty, name = "ref")]
     pub ref_: ValueId,

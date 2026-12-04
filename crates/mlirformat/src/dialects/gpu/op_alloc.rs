@@ -21,7 +21,7 @@ use super::*;
 /// ```mlir
 /// %memref, %token = gpu.alloc async [%dep] host_shared (%width) : memref<64x?xf32, 1>
 /// ```
-#[mlir::op("gpu.alloc", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) (` ` `host_shared` $hostShared^)? ` ` `(` $dynamicSizes `)` (`` `[` $symbolOperands^ `]`)? attr-dict `:` type($memref)", results(memref, async_token), traits(AttrSizedOperandSegments), effects(alloc(result = 0)))]
+#[mlir::op("gpu.alloc", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) (` ` `host_shared` $hostShared^)? ` ` `(` $dynamicSizes `)` (`` `[` $symbolOperands^ `]`)? attr-dict `:` type($memref)", results(memref, async_token), traits(AttrSizedOperandSegments), effects(alloc(result = 0)), ods("hostShared" = C::Unit))]
 pub struct AllocOp<'a> {
     #[slot(async_dependencies_ty, name = "asyncDependencies")]
     pub async_dependencies: Vec<ValueId>,

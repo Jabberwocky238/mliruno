@@ -16,7 +16,7 @@ use super::*;
 /// For more information, see PTX ISA:
 /// - [floating point fused multiply-add](https://docs.nvidia.com/cuda/parallel-thread-execution/#floating-point-instructions-fma)
 /// - [half-precision floating point fused multiply-add](https://docs.nvidia.com/cuda/parallel-thread-execution/#half-precision-floating-point-instructions-fma)
-#[mlir::op("nvvm.fma", format = "$a `,` $b `,` $c attr-dict `:` type($a)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
+#[mlir::op("nvvm.fma", format = "$a `,` $b `,` $c attr-dict `:` type($a)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects(), ods("rnd" = C::DialectCases("nvvm.fp_rnd_mode", Pick::OneOf(&["none", "rm", "rn", "rp", "rz"])), "sat" = C::DialectCases("nvvm.sat_mode", Pick::OneOf(&["none", "sat"])), "ftz" = C::Bool, "relu" = C::Bool, "oob" = C::Bool))]
 pub struct FmaOp<'a> {
     #[slot(res)]
     pub a: ValueId,

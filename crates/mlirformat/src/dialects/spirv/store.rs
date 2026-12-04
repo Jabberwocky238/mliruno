@@ -2,7 +2,7 @@
 use super::*;
 
 /// `spirv.Store "Function" %ptr, %value ["Aligned", 4] : f32 {..}`
-#[mlir::op("spirv.Store", custom)]
+#[mlir::op("spirv.Store", custom, ods("memory_access" = C::Dialect("spirv.memory_access")))]
 pub struct StoreOp<'a> {
     #[slot(ptr_ty)]
     pub ptr: crate::ValueId,

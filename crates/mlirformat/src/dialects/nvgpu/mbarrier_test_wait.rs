@@ -10,7 +10,7 @@ use super::*;
 /// ```mlir
 ///   %isComplete = nvgpu.mbarrier.test.wait %barrier, %token : !nvgpu.mbarrier.barrier<memorySpace = #gpu.address_space<workgroup>>, !nvgpu.mbarrier.token
 /// ```
-#[mlir::op("nvgpu.mbarrier.test.wait", format = "$barriers `[` $mbarId `]` `,` $token attr-dict `:` type($barriers) `,` type($token)", results(wait_complete))]
+#[mlir::op("nvgpu.mbarrier.test.wait", format = "$barriers `[` $mbarId `]` `,` $token attr-dict `:` type($barriers) `,` type($token)", results(wait_complete), kinds(operands = [K::Any, K::Any, K::Index], results = [K::Integer]))]
 pub struct MBarrierTestWaitOp<'a> {
     #[slot(barriers_ty)]
     pub barriers: ValueId,

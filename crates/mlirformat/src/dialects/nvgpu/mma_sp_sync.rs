@@ -22,7 +22,7 @@ use super::*;
 /// nvgpu.mma.sp.sync (%a, %b, %c) metadata (%meta) {mmaShape = [16, 8, 32]} :
 ///   (vector<4x2xf16>, vector<2x2xf16>, vector<2x2xf16>) -> vector<2x2xf16>
 /// ```
-#[mlir::op("nvgpu.mma.sp.sync", format = "`(` $matrixA`,` $matrixB`,` $matrixC `)` `metadata` `(` $sparseMetadata `)` attr-dict `:` `(` type($matrixA) `,` type($matrixB) `,` type($matrixC) `)` `->` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("nvgpu.mma.sp.sync", format = "`(` $matrixA`,` $matrixB`,` $matrixC `)` `metadata` `(` $sparseMetadata `)` attr-dict `:` `(` type($matrixA) `,` type($matrixB) `,` type($matrixC) `)` `->` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("sparsitySelector" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "tf32Enabled" = C::Unit), kinds(operands = [K::Vector, K::Vector, K::Vector, K::Vector], results = [K::Vector]))]
 pub struct MmaSparseSyncOp<'a> {
     #[slot(matrix_a_ty, name = "matrixA")]
     pub matrix_a: ValueId,

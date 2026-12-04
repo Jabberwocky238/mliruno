@@ -3,7 +3,7 @@ use super::*;
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("arm_sme.intr.ld1d.horiz")]
+#[mlir::op("arm_sme.intr.ld1d.horiz", ods("tile_id" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Vector, K::Any, K::Integer]))]
 pub struct aarch64_sme_ld1d_horiz<'a> {
     #[slot(predicate_ty)]
     pub predicate: ValueId,

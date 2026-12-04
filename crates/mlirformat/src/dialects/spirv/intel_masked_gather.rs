@@ -27,7 +27,7 @@ use super::*;
 ///           : vector<4x!spirv.ptr<f32, CrossWorkgroup>>, i32,
 ///             vector<4xi1>, vector<4xf32> -> vector<4xf32>
 /// ```
-#[mlir::op("spirv.INTEL.MaskedGather", format = "$ptr_vector `,` $alignment `,` $mask `,` $fill_empty attr-dict `:` type($ptr_vector) `,` type($alignment) `,` type($mask) `,` type($fill_empty) `->` type($result)", results(result))]
+#[mlir::op("spirv.INTEL.MaskedGather", format = "$ptr_vector `,` $alignment `,` $mask `,` $fill_empty attr-dict `:` type($ptr_vector) `,` type($alignment) `,` type($mask) `,` type($fill_empty) `->` type($result)", results(result), kinds(operands = [K::Vector, K::Integer, K::Vector, K::Vector], results = [K::Vector]))]
 pub struct INTELMaskedGatherOp<'a> {
     #[slot(ptr_vector_ty)]
     pub ptr_vector: ValueId,

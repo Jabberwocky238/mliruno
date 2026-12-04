@@ -10,7 +10,7 @@ use super::*;
 /// the return value.
 ///
 /// The bytes are stored as an `i32` and not a `<4 x i8>`.
-#[mlir::op("rocdl.cvt.scalef32.f16.fp8", format = "attr-dict $src `[` $srcSelIndex `]` `,` $scale `->` $oldVdst `[` $dstLoHiSel `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("rocdl.cvt.scalef32.f16.fp8", format = "attr-dict $src `[` $srcSelIndex `]` `,` $scale `->` $oldVdst `[` $dstLoHiSel `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("srcSelIndex" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "dstLoHiSel" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Vector, K::Integer, K::Float], results = [K::Vector]))]
 pub struct CvtScaleF32F16Fp8Op<'a> {
     #[slot(old_vdst_ty, name = "oldVdst")]
     pub old_vdst: ValueId,

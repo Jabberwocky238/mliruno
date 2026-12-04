@@ -53,7 +53,7 @@ use super::*;
 /// ```
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("spirv.func", traits(AutomaticAllocationScope, IsIsolatedFromAbove))]
+#[mlir::op("spirv.func", traits(AutomaticAllocationScope, IsIsolatedFromAbove), ods("function_type" = C::Type(Some(TypeOf::Function)), "sym_name" = C::Str, "function_control" = C::Dialect("spirv.function_control")))]
 pub struct FuncOp<'a> {
     pub function_type: Attribute<'a>,
     pub arg_attrs: Option<Attribute<'a>>,

@@ -40,7 +40,7 @@ use super::*;
 /// %r = spirv.UDotAccSat %a, %b, %acc, <PackedVectorFormat4x8Bit> : i32 -> i64
 /// %r = spirv.UDotAccSat %a, %b, %acc : vector<4xi8> -> i32
 /// ```
-#[mlir::op("spirv.UDotAccSat", format = "$vector1 `,` $vector2 `,` $accumulator ( `,` $format^)? attr-dict `:` type($vector1) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, UnsignedOp), effects())]
+#[mlir::op("spirv.UDotAccSat", format = "$vector1 `,` $vector2 `,` $accumulator ( `,` $format^)? attr-dict `:` type($vector1) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, UnsignedOp), effects(), ods("format" = C::DialectCases("spirv.packed_vector_format", Pick::OneOf(&["PackedVectorFormat4x8Bit"]))), kinds(operands = [K::Any, K::Any, K::Integer], results = [K::Integer]))]
 pub struct UDotAccSatOp<'a> {
     #[slot(vector1_ty)]
     pub vector1: ValueId,

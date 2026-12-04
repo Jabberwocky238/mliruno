@@ -19,7 +19,7 @@ use super::*;
 /// immediately regardless of the mode. The objects associated with the results
 /// of this operation are the same as those associated with the operands of the
 /// `transform.yield` in the referenced named sequence.
-#[mlir::op("transform.include", format = "$target `failures` `(` $failure_propagation_mode `)``(` $operands `)` attr-dict `:` functional-type($operands, $results)", results(results), effects(custom))]
+#[mlir::op("transform.include", format = "$target `failures` `(` $failure_propagation_mode `)``(` $operands `)` attr-dict `:` functional-type($operands, $results)", results(results), effects(custom), ods("target" = C::SymbolRef, "failure_propagation_mode" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: Some(&[1, 2]) }))]
 pub struct IncludeOp<'a> {
     #[slot(operands_ty)]
     pub operands: Vec<ValueId>,

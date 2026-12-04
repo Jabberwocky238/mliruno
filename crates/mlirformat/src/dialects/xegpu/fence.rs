@@ -9,7 +9,7 @@ use super::*;
 ///     "slm" means the share local memory.
 /// 2. `Fence_scope` describes the scope of fence. "Workgroup" means that the scope would be
 ///     within each workgroup. "GPU" means the scope would be across workgroups within the GPU.
-#[mlir::op("xegpu.fence", format = "`memory_kind` `=` $memory_kind `,` `fence_scope` `=` $fence_scope attr-dict")]
+#[mlir::op("xegpu.fence", format = "`memory_kind` `=` $memory_kind `,` `fence_scope` `=` $fence_scope attr-dict", ods("memory_kind" = C::DialectCases("xegpu.memory_space", Pick::OneOf(&["global", "slm"])), "fence_scope" = C::DialectCases("xegpu.fence_scope", Pick::OneOf(&["workgroup", "gpu"]))))]
 pub struct FenceOp<'a> {
     #[attr(dialect = "xegpu<memory_space")]
     pub memory_kind: Attribute<'a>,

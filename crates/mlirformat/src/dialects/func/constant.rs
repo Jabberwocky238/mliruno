@@ -1,6 +1,6 @@
 use super::*;
 
-#[mlir::op("func.constant", format = "$value attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike), effects())]
+#[mlir::op("func.constant", format = "$value attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike), effects(), ods("value" = C::FlatSymbolRef))]
 pub struct Constant<'a> {
     pub value: Attribute<'a>,
     pub result: Type<'a>,

@@ -14,7 +14,7 @@ use super::*;
 /// Contiguously store the active integer/floating-point elements in `a` (those
 /// with their respective bit set in writemask `k`) to `dst`, and pass through the
 /// remaining elements from `src`.
-#[mlir::op("x86.avx512.mask.compress", format = "$k `,` $a (`,` $src^)? attr-dict `:` type($dst) (`,` type($src)^)?", results(dst), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, X86IntrinsicOp), effects())]
+#[mlir::op("x86.avx512.mask.compress", format = "$k `,` $a (`,` $src^)? attr-dict `:` type($dst) (`,` type($src)^)?", results(dst), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, X86IntrinsicOp), effects(), kinds(results = [K::Vector]))]
 pub struct MaskCompressOp<'a> {
     #[slot(k_ty)]
     pub k: ValueId,

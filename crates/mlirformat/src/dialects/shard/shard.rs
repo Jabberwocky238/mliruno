@@ -97,7 +97,7 @@ use super::*;
 ///     ...
 ///   }
 /// ```
-#[mlir::op("shard.shard", format = "$src `to` $sharding (`annotate_for_users` $annotate_for_users^)? attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("shard.shard", format = "$src `to` $sharding (`annotate_for_users` $annotate_for_users^)? attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("annotate_for_users" = C::Unit), kinds(operands = [K::Tensor, K::Any], results = [K::Tensor]))]
 pub struct ShardOp<'a> {
     #[slot(result)]
     pub src: ValueId,

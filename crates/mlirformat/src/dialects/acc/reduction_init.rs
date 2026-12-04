@@ -10,7 +10,7 @@ use super::*;
 ///
 /// The var operand is the original/shared reduction variable. The
 /// reduction_operator specifies the reduction kind (e.g. add, mul).
-#[mlir::op("acc.reduction_init", format = "$var $reductionOperator `:` type($result) $region attr-dict", results(result), traits(HasRecursiveMemoryEffects, SameOperandsAndResultType, SingleBlock, SingleBlockImplicitTerminator = YieldOp))]
+#[mlir::op("acc.reduction_init", format = "$var $reductionOperator `:` type($result) $region attr-dict", results(result), traits(HasRecursiveMemoryEffects, SameOperandsAndResultType, SingleBlock, SingleBlockImplicitTerminator = YieldOp), ods("reductionOperator" = C::DialectCases("acc.reduction_operator", Pick::OneOf(&["none", "add", "mul", "max", "min", "iand", "ior", "xor", "eqv", "neqv", "land", "lor", "maximumf", "minimumf", "maxnumf", "minnumf"]))))]
 pub struct ReductionInitOp<'a> {
     #[slot(result)]
     pub var: ValueId,

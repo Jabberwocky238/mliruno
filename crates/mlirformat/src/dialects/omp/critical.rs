@@ -9,7 +9,7 @@ use super::*;
 /// The optional `name` argument of critical constructs is used to identify
 /// them. Unnamed critical constructs behave as though an identical name was
 /// specified.
-#[mlir::op("omp.critical", format = "(`(` $name^ `)`)? $region attr-dict")]
+#[mlir::op("omp.critical", format = "(`(` $name^ `)`)? $region attr-dict", ods("name" = C::FlatSymbolRef))]
 pub struct CriticalOp<'a> {
     pub name: Option<Attribute<'a>>,
     pub region: RegionId,

@@ -20,7 +20,7 @@ use super::*;
 /// %res = nvgpu.mma.sync (%matrixA, %matrixB, %matrixC) {mmaShape = [16, 8, 16]} :
 ///     (vector<4x2xf16>, vector<2x2xf16>, vector<2x2xf32>) -> vector<2x2xf32>
 /// ```
-#[mlir::op("nvgpu.mma.sync", format = "`(` $matrixA`,` $matrixB`,` $matrixC `)` attr-dict `:` `(` type($matrixA) `,` type($matrixB) `,` type($matrixC) `)` `->` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("nvgpu.mma.sync", format = "`(` $matrixA`,` $matrixB`,` $matrixC `)` attr-dict `:` `(` type($matrixA) `,` type($matrixB) `,` type($matrixC) `)` `->` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("tf32Enabled" = C::Unit), kinds(operands = [K::Vector, K::Vector, K::Vector], results = [K::Vector]))]
 pub struct MmaSyncOp<'a> {
     #[slot(matrix_a_ty, name = "matrixA")]
     pub matrix_a: ValueId,

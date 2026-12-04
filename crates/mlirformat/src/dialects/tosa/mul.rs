@@ -9,7 +9,7 @@ use super::*;
 ///
 /// This operation is not pure. Undefined behaviour may occur if the specifed
 /// shift is out of range or the result overflows.
-#[mlir::op("tosa.mul", format = "$input1 `,` $input2 `,` $shift attr-dict `:` functional-type($input1 $input2 $shift, $output)", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects())]
+#[mlir::op("tosa.mul", format = "$input1 `,` $input2 `,` $shift attr-dict `:` functional-type($input1 $input2 $shift, $output)", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects(), kinds(operands = [K::Tensor, K::Tensor, K::Any], results = [K::Tensor]))]
 pub struct MulOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,

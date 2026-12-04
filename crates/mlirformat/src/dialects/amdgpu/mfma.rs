@@ -38,7 +38,7 @@ use super::*;
 ///     { abid = 1 : i32, cbsz = 1 : i32, blocks = 2 : i32 }
 ///     blgp = bcast_second_32 : f32, f32, vector<32xf32>
 /// ```
-#[mlir::op("amdgpu.mfma", format = "custom<MNKDimensionList>($m, $n, $k) $sourceA `*` $sourceB `+` $destC attr-dict `blgp` `=` $blgp `:` type($sourceA) `,` type($sourceB) `,` type($destC)", results(dest_d), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("amdgpu.mfma", format = "custom<MNKDimensionList>($m, $n, $k) $sourceA `*` $sourceB `+` $destC attr-dict `blgp` `=` $blgp `:` type($sourceA) `,` type($sourceB) `,` type($destC)", results(dest_d), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("cbsz" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "abid" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "blgp" = C::Dialect("rocdl.mfma_perm_b"), "reducePrecision" = C::Unit, "negateA" = C::Unit, "negateB" = C::Unit, "negateC" = C::Unit))]
 pub struct MFMAOp<'a> {
     #[slot(source_a_ty, name = "sourceA")]
     pub source_a: ValueId,

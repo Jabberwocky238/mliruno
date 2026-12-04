@@ -37,7 +37,7 @@ use super::*;
 /// %2 = memref.view %0[%offset_1024][%size0, %size1] :
 ///   memref<2048xi8> to memref<?x4x?xf32>
 /// ```
-#[mlir::op("memref.view", format = "$source `[` $byte_shift `]` `` `[` $sizes `]` attr-dict `:` type($source) `to` qualified(type($result))", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("memref.view", format = "$source `[` $byte_shift `]` `` `[` $sizes `]` attr-dict `:` type($source) `to` qualified(type($result))", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(results = [K::MemRef]))]
 pub struct ViewOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

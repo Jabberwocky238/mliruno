@@ -22,7 +22,7 @@ use super::*;
 /// spirv.FunctionCall @f_void(%arg0) : (i32) ->  ()
 /// %0 = spirv.FunctionCall @f_iadd(%arg0, %arg1) : (i32, i32) -> i32
 /// ```
-#[mlir::op("spirv.FunctionCall", format = "$callee `(` $arguments `)` attr-dict `:` functional-type($arguments, $return_value)", results(return_value))]
+#[mlir::op("spirv.FunctionCall", format = "$callee `(` $arguments `)` attr-dict `:` functional-type($arguments, $return_value)", results(return_value), ods("callee" = C::FlatSymbolRef))]
 pub struct FunctionCallOp<'a> {
     #[slot(arguments_ty)]
     pub arguments: Vec<ValueId>,

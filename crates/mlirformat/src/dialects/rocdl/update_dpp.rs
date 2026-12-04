@@ -1,7 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
 
-#[mlir::op("rocdl.update.dpp", format = "attr-dict $old `,` $src `with` $dppCtrl `,` $rowMask `,` $bankMask `,` $boundCtrl `:` type($src)", results(res))]
+#[mlir::op("rocdl.update.dpp", format = "attr-dict $old `,` $src `with` $dppCtrl `,` $rowMask `,` $bankMask `,` $boundCtrl `:` type($src)", results(res), ods("dppCtrl" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "rowMask" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "bankMask" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "boundCtrl" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }))]
 pub struct DPPUpdateOp<'a> {
     #[slot(res)]
     pub old: ValueId,

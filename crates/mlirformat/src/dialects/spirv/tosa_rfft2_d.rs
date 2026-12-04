@@ -22,7 +22,7 @@ use super::*;
 /// %1 = spirv.CompositeExtract %0[0 : i32] : !spirv.struct<(!spirv.arm.tensor<1x32x17xf32>, !spirv.arm.tensor<1x32x17xf32>)>
 /// %2 = spirv.CompositeExtract %0[1 : i32] : !spirv.struct<(!spirv.arm.tensor<1x32x17xf32>, !spirv.arm.tensor<1x32x17xf32>)>
 /// ```
-#[mlir::op("spirv.Tosa.RFFT2D", format = "`local_bound` `=` $local_bound `,` $input_real attr-dict `:` qualified(type($input_real)) `->` qualified(type($output))", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("spirv.Tosa.RFFT2D", format = "`local_bound` `=` $local_bound `,` $input_real attr-dict `:` qualified(type($input_real)) `->` qualified(type($output))", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("local_bound" = C::Bool))]
 pub struct TosaRFFT2DOp<'a> {
     #[slot(input_real_ty)]
     pub input_real: ValueId,

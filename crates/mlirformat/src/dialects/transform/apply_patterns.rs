@@ -29,7 +29,7 @@ use super::*;
 /// This transform also produces a silenceable failure if the pattern
 /// application did not converge within the default number of
 /// iterations/rewrites of the greedy pattern rewrite driver.
-#[mlir::op("transform.apply_patterns", format = "`to` $target $patterns attr-dict `:` type($target)", traits(HasOnlyGraphRegion, NoTerminator, ReportTrackingListenerFailuresOpTrait, SingleBlock, TransformEachOpTrait), effects(custom))]
+#[mlir::op("transform.apply_patterns", format = "`to` $target $patterns attr-dict `:` type($target)", traits(HasOnlyGraphRegion, NoTerminator, ReportTrackingListenerFailuresOpTrait, SingleBlock, TransformEachOpTrait), effects(custom), ods("apply_cse" = C::Unit, "max_iterations" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }, "max_num_rewrites" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }))]
 pub struct ApplyPatternsOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

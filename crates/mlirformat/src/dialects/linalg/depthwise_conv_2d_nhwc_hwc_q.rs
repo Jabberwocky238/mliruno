@@ -2,7 +2,7 @@
 use super::*;
 
 #[doc = "`linalg.depthwise_conv_2d_nhwc_hwc_q`（OpDSL）。"]
-#[mlir::op("linalg.depthwise_conv_2d_nhwc_hwc_q", custom, results(result_tensors))]
+#[mlir::op("linalg.depthwise_conv_2d_nhwc_hwc_q", custom, results(result_tensors), ods("strides" = C::Elements { elem: Elem::Int(64), shape: Some(&[2]) }, "dilations" = C::Elements { elem: Elem::Int(64), shape: Some(&[2]) }))]
 pub struct DepthwiseConv2dNhwcHwcQ<'a> {
     #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,

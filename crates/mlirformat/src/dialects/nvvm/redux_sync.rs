@@ -13,7 +13,7 @@ use super::*;
 /// NaN.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#parallel-synchronization-and-communication-instructions-redux-sync)
-#[mlir::op("nvvm.redux.sync", format = "$kind $val `,` $mask_and_clamp attr-dict `:` type($val) `->` type($res)", results(res), traits(NVVMRequiresSM = [800]))]
+#[mlir::op("nvvm.redux.sync", format = "$kind $val `,` $mask_and_clamp attr-dict `:` type($val) `->` type($res)", results(res), traits(NVVMRequiresSM = [800]), ods("kind" = C::DialectCases("nvvm.reduction_kind", Pick::OneOf(&["add", "and", "max", "min", "or", "umax", "umin", "xor", "fmin", "fmax"])), "abs" = C::Bool, "nan" = C::Bool), kinds(operands = [K::Any, K::Integer]))]
 pub struct ReduxOp<'a> {
     #[slot(res)]
     pub val: ValueId,

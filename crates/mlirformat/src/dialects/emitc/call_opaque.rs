@@ -19,7 +19,7 @@ use super::*;
 /// // Generic form of the same operation.
 /// %0 = "emitc.call_opaque"() {callee = "foo"} : () -> i32
 /// ```
-#[mlir::op("emitc.call_opaque", format = "$callee `(` $arg_operands `)` prop-dict attr-dict `:` functional-type($arg_operands, $result)", results(result))]
+#[mlir::op("emitc.call_opaque", format = "$callee `(` $arg_operands `)` prop-dict attr-dict `:` functional-type($arg_operands, $result)", results(result), ods("callee" = C::Str))]
 pub struct CallOpaqueOp<'a> {
     #[slot(arg_operands_ty)]
     pub arg_operands: Vec<ValueId>,

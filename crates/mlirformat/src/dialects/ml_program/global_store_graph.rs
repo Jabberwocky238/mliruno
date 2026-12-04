@@ -19,7 +19,7 @@ use super::*;
 /// %token = ml_program.global_store @foobar = %0 : tensor<?xi32>
 ///   ordering (%in_token -> !ml_program.token) : tensor<?xi32>
 /// ```
-#[mlir::op("ml_program.global_store_graph", format = "$global `=` $value `` custom<TokenOrdering>($consumeTokens, type($produceToken)) `:` type($value) attr-dict", results(produce_token), effects(read(operand = 0)))]
+#[mlir::op("ml_program.global_store_graph", format = "$global `=` $value `` custom<TokenOrdering>($consumeTokens, type($produceToken)) `:` type($value) attr-dict", results(produce_token), effects(read(operand = 0)), ods("global" = C::SymbolRef))]
 pub struct GlobalStoreGraphOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,

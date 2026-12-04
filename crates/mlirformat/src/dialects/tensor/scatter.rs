@@ -99,7 +99,7 @@ use super::*;
 ///       memref<? x memref<4xf32>>
 ///     some_side_effecting_op_writing_into %v, ...: memref<? x memref<4xf32>>
 /// ```
-#[mlir::op("tensor.scatter", format = "$source `into` $dest `[` $indices `]` `scatter_dims` `(` $scatter_dims `)` (`unique` $unique^)? attr-dict `:` functional-type($source $dest $indices, $result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("tensor.scatter", format = "$source `into` $dest `[` $indices `]` `scatter_dims` `(` $scatter_dims `)` (`unique` $unique^)? attr-dict `:` functional-type($source $dest $indices, $result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("scatter_dims" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }, "unique" = C::Unit), kinds(operands = [K::Tensor, K::Tensor, K::Tensor], results = [K::Tensor]))]
 pub struct ScatterOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

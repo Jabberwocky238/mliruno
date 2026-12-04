@@ -21,7 +21,7 @@ use super::*;
 /// %12 = vector.insert %4, %10[2, %b] : vector<16xf32> into vector<4x8x16xf32>
 /// %13 = vector.insert %20, %1[-1, %c] : f32 into vector<4x16xf32>
 /// ```
-#[mlir::op("vector.insert", format = "$valueToStore `,` $dest custom<DynamicIndexList>($dynamic_position, $static_position) attr-dict `:` type($valueToStore) `into` type($dest)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("vector.insert", format = "$valueToStore `,` $dest custom<DynamicIndexList>($dynamic_position, $static_position) attr-dict `:` type($valueToStore) `into` type($dest)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("static_position" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }), kinds(results = [K::Vector]))]
 pub struct InsertOp<'a> {
     #[slot(value_to_store_ty, name = "valueToStore")]
     pub value_to_store: ValueId,

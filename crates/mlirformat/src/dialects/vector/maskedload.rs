@@ -41,7 +41,7 @@ use super::*;
 /// load operation. It must be a positive power of 2. The operation must access
 /// memory at an address aligned to this boundary. Violating this requirement
 /// triggers immediate undefined behavior.
-#[mlir::op("vector.maskedload", format = "$base `[` $indices `]` `,` $mask `,` $pass_thru attr-dict `:` type($base) `,` type($mask) `,` type($pass_thru) `into` type($result)", results(result), effects(read(operand = 0)))]
+#[mlir::op("vector.maskedload", format = "$base `[` $indices `]` `,` $mask `,` $pass_thru attr-dict `:` type($base) `,` type($mask) `,` type($pass_thru) `into` type($result)", results(result), effects(read(operand = 0)), kinds(results = [K::Vector]))]
 pub struct MaskedLoadOp<'a> {
     #[slot(base_ty)]
     pub base: ValueId,

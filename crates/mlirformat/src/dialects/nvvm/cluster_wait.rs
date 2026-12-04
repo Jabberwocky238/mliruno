@@ -8,7 +8,7 @@ use super::*;
 /// generates the .aligned version of the PTX instruction.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#parallel-synchronization-and-communication-instructions-barrier-cluster)
-#[mlir::op("nvvm.cluster.wait", format = "attr-dict", traits(NVVMRequiresSM = [900]))]
+#[mlir::op("nvvm.cluster.wait", format = "attr-dict", traits(NVVMRequiresSM = [900]), ods("aligned" = C::Unit))]
 pub struct ClusterWaitOp<'a> {
     pub aligned: bool,
 }

@@ -18,7 +18,7 @@ use super::*;
 ///
 /// This operator is defined to represent the high level concept of filter
 /// transformation (G x g x G^T) in the Winograd Conv2D algorithm.
-#[mlir::op("linalg.winograd_filter_transform", format = "attr-dict `fmr` `(` $fmr `)` `ins` `(` $filter `:` type($filter) `)` `outs` `(` $output `:` type($output) `)` `->` type($result)", results(result))]
+#[mlir::op("linalg.winograd_filter_transform", format = "attr-dict `fmr` `(` $fmr `)` `ins` `(` $filter `:` type($filter) `)` `outs` `(` $output `:` type($output) `)` `->` type($result)", results(result), ods("fmr" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: Some(&[0, 1, 2]) }), kinds(operands = [K::Tensor, K::Tensor], results = [K::Tensor]))]
 pub struct WinogradFilterTransformOp<'a> {
     #[slot(filter_ty)]
     pub filter: ValueId,

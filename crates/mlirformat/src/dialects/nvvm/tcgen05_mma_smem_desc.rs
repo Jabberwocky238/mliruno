@@ -39,7 +39,7 @@ use super::*;
 ///                                       %baseOffset, %leadingDimMode, %swizzleMode) : (i32, i32, i32, i8, i1, i8) -> i64
 /// ```
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#tcgen05-shared-memory-descriptor)
-#[mlir::op("nvvm.tcgen05.mma_smem_desc", format = "`(` $startAddr `,` $leadingDimOffset `,` $strideDimOffset `,` $baseOffset `,` $leadingDimMode `,` $swizzleMode `)` attr-dict `:` `(` qualified(type($startAddr)) `,` qualified(type($leadingDimOffset)) `,` qualified(type($strideDimOffset)) `,` qualified(type($baseOffset)) `,` qualified(type($leadingDimMode)) `,` qualified(type($swizzleMode)) `)` `->` type($res)", results(res))]
+#[mlir::op("nvvm.tcgen05.mma_smem_desc", format = "`(` $startAddr `,` $leadingDimOffset `,` $strideDimOffset `,` $baseOffset `,` $leadingDimMode `,` $swizzleMode `)` attr-dict `:` `(` qualified(type($startAddr)) `,` qualified(type($leadingDimOffset)) `,` qualified(type($strideDimOffset)) `,` qualified(type($baseOffset)) `,` qualified(type($leadingDimMode)) `,` qualified(type($swizzleMode)) `)` `->` type($res)", results(res), kinds(operands = [K::Integer, K::Integer, K::Integer, K::Integer, K::Integer, K::Integer], results = [K::Integer]))]
 pub struct Tcgen05MmaSmemDescOp<'a> {
     #[slot(start_addr_ty, name = "startAddr")]
     pub start_addr: ValueId,

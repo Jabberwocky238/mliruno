@@ -63,7 +63,7 @@ use super::*;
 ///                            l3_hint = #xegpu.cache_hint<uncached>}>
 ///         : memref<128xf32>, vector<1xindex>, vector<1xi1> -> vector<8xf32>
 /// ```
-#[mlir::op("xegpu.load", format = "$source `[` $offsets `]` `,` $mask prop-dict attr-dict `:` qualified(type($source)) `,` qualified(type($offsets)) `,` qualified(type($mask)) `->` type($value)", results(value), effects(read(op)))]
+#[mlir::op("xegpu.load", format = "$source `[` $offsets `]` `,` $mask prop-dict attr-dict `:` qualified(type($source)) `,` qualified(type($offsets)) `,` qualified(type($mask)) `->` type($value)", results(value), effects(read(op)), ods("chunk_size" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }, "l1_hint" = C::DialectCases("xegpu.cache_hint", Pick::OneOf(&["cached", "uncached", "streaming", "read_invalidate", "write_back", "write_through"])), "l2_hint" = C::DialectCases("xegpu.cache_hint", Pick::OneOf(&["cached", "uncached", "streaming", "read_invalidate", "write_back", "write_through"])), "l3_hint" = C::DialectCases("xegpu.cache_hint", Pick::OneOf(&["cached", "uncached", "streaming", "read_invalidate", "write_back", "write_through"])), "contiguity" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }))]
 pub struct LoadGatherOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

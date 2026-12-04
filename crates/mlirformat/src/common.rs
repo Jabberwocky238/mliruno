@@ -329,6 +329,12 @@ pub struct OpSpec {
     pub segments: Segments,
     /// What `#[mlir::op(.., traits(..), effects(..))]` declares
     pub traits: crate::Traits,
+    /// The ODS constraint of each inherent attribute (`#[mlir::op(.., ods(..))]`)
+    pub ods: &'static [(&'static str, crate::OdsAttr<'static>)],
+    /// The kind of each operand's and result's type ODS asks for (`#[mlir::op(.., kinds(..))]`);
+    /// `None`: not checked
+    pub operand_kinds: Option<&'static [crate::OdsKind]>,
+    pub result_kinds: Option<&'static [crate::OdsKind]>,
 }
 
 impl OpSpec {

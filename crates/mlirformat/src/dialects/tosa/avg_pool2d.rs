@@ -11,7 +11,7 @@ use super::*;
 ///
 /// This operation is not pure. Undefined behaviour may occur if the accumulated
 /// result overflows.
-#[mlir::op("tosa.avg_pool2d", format = "$input `,` $input_zp `,` $output_zp attr-dict `:` functional-type($input $input_zp $output_zp, $output)", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects())]
+#[mlir::op("tosa.avg_pool2d", format = "$input `,` $input_zp `,` $output_zp attr-dict `:` functional-type($input $input_zp $output_zp, $output)", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects(), kinds(operands = [K::Tensor, K::Any, K::Any], results = [K::Tensor]))]
 pub struct AvgPool2dOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

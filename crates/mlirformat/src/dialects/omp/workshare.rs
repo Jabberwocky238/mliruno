@@ -15,7 +15,7 @@ use super::*;
 /// The optional `nowait` attribute, when present, eliminates the implicit
 /// barrier at the end of the construct, so the parent operation can make
 /// progress even if the child operation has not completed yet.
-#[mlir::op("omp.workshare", format = "oilist( `nowait` $nowait ) $region attr-dict", traits(HasRecursiveMemoryEffects))]
+#[mlir::op("omp.workshare", format = "oilist( `nowait` $nowait ) $region attr-dict", traits(HasRecursiveMemoryEffects), ods("nowait" = C::Unit))]
 pub struct WorkshareOp<'a> {
     pub nowait: bool,
     pub region: RegionId,

@@ -32,7 +32,7 @@ use super::*;
 /// ```mlir
 /// %tile_update = arm_sme.load_tile_slice %base[%c0], %mask, %tile, %tile_slice_index layout<vertical> : memref<?x?xi128>, vector<[1]xi1>, vector<[1]x[1]xi128>
 /// ```
-#[mlir::op("arm_sme.load_tile_slice", format = "$base `[` $indices `]` `,` $mask `,` $tile `,` $tile_slice_index (`layout` `` $layout^)? attr-dict `:` type($base) `,` type($mask) `,` type($result)", results(result), effects(read(operand = 0)))]
+#[mlir::op("arm_sme.load_tile_slice", format = "$base `[` $indices `]` `,` $mask `,` $tile `,` $tile_slice_index (`layout` `` $layout^)? attr-dict `:` type($base) `,` type($mask) `,` type($result)", results(result), effects(read(operand = 0)), ods("layout" = C::DialectCases("arm_sme.layout", Pick::OneOf(&["horizontal", "vertical"]))))]
 pub struct LoadTileSliceOp<'a> {
     #[slot(base_ty)]
     pub base: ValueId,

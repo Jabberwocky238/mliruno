@@ -19,7 +19,7 @@ use super::*;
 /// For more information, see PTX ISA:
 /// - [floating point addition](https://docs.nvidia.com/cuda/parallel-thread-execution/#floating-point-instructions-add)
 /// - [half-precision floating point addition](https://docs.nvidia.com/cuda/parallel-thread-execution/#half-precision-floating-point-instructions-add)
-#[mlir::op("nvvm.addf", format = "$lhs `,` $rhs attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative, SameOperandsAndResultType), effects())]
+#[mlir::op("nvvm.addf", format = "$lhs `,` $rhs attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative, SameOperandsAndResultType), effects(), ods("rnd" = C::DialectCases("nvvm.fp_rnd_mode", Pick::OneOf(&["none", "rm", "rn", "rp", "rz"])), "sat" = C::DialectCases("nvvm.sat_mode", Pick::OneOf(&["none", "sat"])), "ftz" = C::Bool))]
 pub struct AddFOp<'a> {
     #[slot(res)]
     pub lhs: ValueId,

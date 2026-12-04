@@ -9,7 +9,7 @@ use super::*;
 /// ```mlir
 /// %init = amdgpu.ds_barrier_state_init_count %state : !amdgpu.ds_barrier_state -> i32
 /// ```
-#[mlir::op("amdgpu.ds_barrier_state_init_count", format = "$state attr-dict `:` type($state) `->` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("amdgpu.ds_barrier_state_init_count", format = "$state attr-dict `:` type($state) `->` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(results = [K::Integer]))]
 pub struct DsBarrierStateInitCountOp<'a> {
     #[slot(state_ty)]
     pub state: ValueId,

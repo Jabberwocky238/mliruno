@@ -1,7 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
 
-#[mlir::op("llvm.intr.atan2", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
+#[mlir::op("llvm.intr.atan2", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects(), ods("fastmathFlags" = C::Dialect("llvm.fastmath")))]
 pub struct ATan2Op<'a> {
     #[slot(res)]
     pub a: ValueId,

@@ -10,7 +10,7 @@ use super::*;
 /// ```mlir
 /// %stride = acc.get_stride %bounds : (!acc.data_bounds_ty) -> index
 /// ```
-#[mlir::op("acc.get_stride", format = "$bounds attr-dict `:` `(` type($bounds) `)` `->` type($result)", results(result), effects())]
+#[mlir::op("acc.get_stride", format = "$bounds attr-dict `:` `(` type($bounds) `)` `->` type($result)", results(result), effects(), kinds(results = [K::Index]))]
 pub struct GetStrideOp<'a> {
     #[slot(bounds_ty)]
     pub bounds: ValueId,

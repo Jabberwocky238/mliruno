@@ -3,7 +3,7 @@ use super::*;
 
 // ---- from vector_ops.rs ----
 
-#[mlir::op("vector.shuffle", custom, results(vector), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("vector.shuffle", custom, results(vector), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("mask" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }), kinds(operands = [K::Vector, K::Vector], results = [K::Vector]))]
 pub struct Shuffle<'a> {
     #[slot(v1_ty)]
     pub v1: ValueId,

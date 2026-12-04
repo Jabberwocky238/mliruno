@@ -24,7 +24,7 @@ use super::*;
 ///
 /// The optional `mem_alignment` is used to specify the alignment for each
 /// element. If not set, the `DataLayout` defaults will be used instead.
-#[mlir::op("omp.free_shared_mem", format = "` ` `[` $mem_array_size `x` $mem_elem_type `:` `(` type($mem_array_size) `)` oilist( `align` `(` $mem_alignment `)` ) `]` $heapref `:` type($heapref) attr-dict", effects(free(op), free(operand = 3)))]
+#[mlir::op("omp.free_shared_mem", format = "` ` `[` $mem_array_size `x` $mem_elem_type `:` `(` type($mem_array_size) `)` oilist( `align` `(` $mem_alignment `)` ) `]` $heapref `:` type($heapref) attr-dict", effects(free(op), free(operand = 3)), ods("mem_elem_type" = C::Type(None), "mem_alignment" = C::Int { width: 64, sign: Sign::Signless, min: Some(1), cases: None }), kinds(operands = [K::Integer, K::Any]))]
 pub struct FreeSharedMemOp<'a> {
     #[slot(mem_array_size_ty)]
     pub mem_array_size: ValueId,

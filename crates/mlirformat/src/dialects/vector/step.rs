@@ -20,7 +20,7 @@ use super::*;
 /// %2 = vector.step : vector<258xi8>    // [0, 1, .., 255, 0, 1]
 /// %3 = vector.step : vector<[4]xindex> // [0, 1, .., <vscale * 4 - 1>]
 /// ```
-#[mlir::op("vector.step", format = "attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("vector.step", format = "attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(results = [K::Vector]))]
 pub struct StepOp<'a> {
     pub result: Type<'a>,
 }

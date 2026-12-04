@@ -36,7 +36,7 @@ use super::*;
 ///   !spirv.sampled_image<!spirv.image<f32, Cube, NoDepth, NonArrayed, SingleSampled, NeedSampler, Unknown>>,
 ///   vector<3xf32> -> vector<4xf32>
 /// ```
-#[mlir::op("spirv.ImageSampleImplicitLod", format = "$sampled_image `,` $coordinate custom<ImageOperands>($image_operands) ( `,` $operand_arguments^)? attr-dict `:` type($sampled_image) `,` type($coordinate) ( `,` type($operand_arguments)^)? `->` type($result)", results(result))]
+#[mlir::op("spirv.ImageSampleImplicitLod", format = "$sampled_image `,` $coordinate custom<ImageOperands>($image_operands) ( `,` $operand_arguments^)? attr-dict `:` type($sampled_image) `,` type($coordinate) ( `,` type($operand_arguments)^)? `->` type($result)", results(result), ods("image_operands" = C::Dialect("spirv.image_operands")))]
 pub struct ImageSampleImplicitLodOp<'a> {
     #[slot(sampled_image_ty)]
     pub sampled_image: ValueId,

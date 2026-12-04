@@ -21,7 +21,7 @@ use super::*;
 /// ```
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("ml_program.subgraph", traits(HasOnlyGraphRegion, IsIsolatedFromAbove, SingleBlock))]
+#[mlir::op("ml_program.subgraph", traits(HasOnlyGraphRegion, IsIsolatedFromAbove, SingleBlock), ods("sym_name" = C::Str, "function_type" = C::Type(Some(TypeOf::Function)), "sym_visibility" = C::Str))]
 pub struct SubgraphOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,

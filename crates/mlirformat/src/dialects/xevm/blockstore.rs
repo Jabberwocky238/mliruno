@@ -26,7 +26,7 @@ use super::*;
 ///     <{cache_control=#xevm.store_cache_control<L1uc_L2uc_L3uc>}>
 ///     : (!llvm.ptr<1>, vector<4xi16>)
 /// ```
-#[mlir::op("xevm.blockstore", format = "$ptr `,` $val prop-dict attr-dict `:` `(` qualified(type($ptr)) `,` qualified(type($val)) `)`", effects(write(operand = 0)))]
+#[mlir::op("xevm.blockstore", format = "$ptr `,` $val prop-dict attr-dict `:` `(` qualified(type($ptr)) `,` qualified(type($val)) `)`", effects(write(operand = 0)), ods("cache_control" = C::DialectCases("xevm.store_cache_control", Pick::OneOf(&["Use_Default", "L1uc_L2uc_L3uc", "L1uc_L2uc_L3wb", "L1uc_L2wb_L3uc", "L1uc_L2wb_L3wb", "L1wt_L2uc_L3uc", "L1wt_L2uc_L3wb", "L1wt_L2wb_L3uc", "L1wt_L2wb_L3wb", "L1s_L2uc_L3uc", "L1s_L2uc_L3wb", "L1s_L2wb_L3uc", "L1s_L2wb_L3wb", "L1wb_L2uc_L3uc", "L1wb_L2wb_L3uc", "L1wb_L2uc_L3wb"]))))]
 pub struct BlockStoreOp<'a> {
     #[slot(ptr_ty)]
     pub ptr: ValueId,

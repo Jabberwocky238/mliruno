@@ -63,7 +63,7 @@ use super::*;
 ///                            l3_hint = #xegpu.cache_hint<write_through>}>
 ///         : vector<8xf32>, memref<256xf32>, vector<1xindex>, vector<1xi1>
 /// ```
-#[mlir::op("xegpu.store", format = "$value `,` $dest `[` $offsets `]` `,` $mask prop-dict attr-dict `:` qualified(type($value)) `,` qualified(type($dest)) `,` qualified(type($offsets)) `,` qualified(type($mask))", effects(write(op)))]
+#[mlir::op("xegpu.store", format = "$value `,` $dest `[` $offsets `]` `,` $mask prop-dict attr-dict `:` qualified(type($value)) `,` qualified(type($dest)) `,` qualified(type($offsets)) `,` qualified(type($mask))", effects(write(op)), ods("chunk_size" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }, "l1_hint" = C::DialectCases("xegpu.cache_hint", Pick::OneOf(&["cached", "uncached", "streaming", "read_invalidate", "write_back", "write_through"])), "l2_hint" = C::DialectCases("xegpu.cache_hint", Pick::OneOf(&["cached", "uncached", "streaming", "read_invalidate", "write_back", "write_through"])), "l3_hint" = C::DialectCases("xegpu.cache_hint", Pick::OneOf(&["cached", "uncached", "streaming", "read_invalidate", "write_back", "write_through"])), "contiguity" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }))]
 pub struct StoreScatterOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,

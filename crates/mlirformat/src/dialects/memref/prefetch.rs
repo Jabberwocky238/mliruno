@@ -2,7 +2,7 @@
 use super::*;
 
 /// `memref.prefetch %m[%i, ..], read|write, locality<3>, data|instr {attrs} : t` (MemRefOps.cpp)
-#[mlir::op("memref.prefetch", custom, effects(write(operand = 0)))]
+#[mlir::op("memref.prefetch", custom, effects(write(operand = 0)), ods("isWrite" = C::Bool, "isDataCache" = C::Bool))]
 pub struct PrefetchOp<'a> {
     #[slot(memref_ty)]
     pub memref: ValueId,

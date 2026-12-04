@@ -17,7 +17,7 @@ use super::*;
 /// ```mlir
 /// %dst = x86.avx10.dot.i8 %w, %a, %b : vector<64xi8> -> vector<16xi32>
 /// ```
-#[mlir::op("x86.avx10.dot.i8", format = "$w `,` $a `,` $b attr-dict `:` type($a) `->` type($w)", results(dst), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, X86IntrinsicOp), effects())]
+#[mlir::op("x86.avx10.dot.i8", format = "$w `,` $a `,` $b attr-dict `:` type($a) `->` type($w)", results(dst), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, X86IntrinsicOp), effects(), kinds(operands = [K::Vector, K::Vector, K::Vector], results = [K::Vector]))]
 pub struct AVX10DotInt8Op<'a> {
     #[slot(dst)]
     pub w: ValueId,

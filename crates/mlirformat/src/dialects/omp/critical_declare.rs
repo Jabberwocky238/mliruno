@@ -12,7 +12,7 @@ use super::*;
 /// optimization.
 ///
 /// Generic form only (directive `custom<SynchronizationHint>`).
-#[mlir::op("omp.critical.declare")]
+#[mlir::op("omp.critical.declare", ods("sym_name" = C::Str, "hint" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }))]
 pub struct CriticalDeclareOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,

@@ -2,7 +2,7 @@
 use super::*;
 
 #[doc = "`affine.apply #map(%i)[%n]`: the map applied to its operands."]
-#[mlir::op("affine.apply", custom, results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("affine.apply", custom, results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(results = [K::Index]))]
 pub struct Apply<'a> {
     #[slot(operands_ty, name = "mapOperands")]
     pub map_operands: Vec<ValueId>,

@@ -30,7 +30,7 @@ use super::*;
 ///             layout = #xegpu.layout<sg_layout = [4, 8], sg_data = [32, 16]> }>
 ///       : vector<128x128xf16>, !xegpu.mem_desc<128x128xf16>>, index, index
 /// ```
-#[mlir::op("xegpu.store_matrix", format = "$data `,` $mem_desc `` custom<DynamicIndexList>($offsets, $const_offsets) prop-dict attr-dict `` `:` type($data, $mem_desc, $offsets)", effects(write(op)))]
+#[mlir::op("xegpu.store_matrix", format = "$data `,` $mem_desc `` custom<DynamicIndexList>($offsets, $const_offsets) prop-dict attr-dict `` `:` type($data, $mem_desc, $offsets)", effects(write(op)), ods("const_offsets" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }, "subgroup_block_io" = C::Unit))]
 pub struct StoreMatrixOp<'a> {
     #[slot(data_ty)]
     pub data: ValueId,

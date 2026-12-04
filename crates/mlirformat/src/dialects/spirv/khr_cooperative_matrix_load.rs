@@ -46,7 +46,7 @@ use super::*;
 ///      : !spirv.ptr<f32, StorageBuffer>, i64
 ///          -> !spirv.KHR.coopmatrix<8x8xf32, Subgroup, MatrixAcc>
 /// ```
-#[mlir::op("spirv.KHR.CooperativeMatrixLoad", format = "$pointer `,` $stride `,` $matrix_layout ( `,` $memory_operand^)? ( `,` $alignment^)? attr-dict `:` qualified(type($pointer)) `,` qualified(type($stride)) `->` type($result)", results(result))]
+#[mlir::op("spirv.KHR.CooperativeMatrixLoad", format = "$pointer `,` $stride `,` $matrix_layout ( `,` $memory_operand^)? ( `,` $alignment^)? attr-dict `:` qualified(type($pointer)) `,` qualified(type($stride)) `->` type($result)", results(result), ods("matrix_layout" = C::DialectCases("spirv.coop_matrix_layout_khr", Pick::OneOf(&["RowMajor", "ColumnMajor"])), "memory_operand" = C::Dialect("spirv.memory_access")), kinds(operands = [K::Any, K::Integer]))]
 pub struct KHRCooperativeMatrixLoadOp<'a> {
     #[slot(pointer_ty)]
     pub pointer: ValueId,

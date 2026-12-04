@@ -29,7 +29,7 @@ use super::*;
 /// // Mutable global with an undefined initial value.
 /// ml_program.global mutable @foobar : tensor<?xi32>
 /// ```
-#[mlir::op("ml_program.global", format = "custom<SymbolVisibility>($sym_visibility) (`mutable` $is_mutable^)? $sym_name `` custom<TypedInitialValue>($type, $value) attr-dict")]
+#[mlir::op("ml_program.global", format = "custom<SymbolVisibility>($sym_visibility) (`mutable` $is_mutable^)? $sym_name `` custom<TypedInitialValue>($type, $value) attr-dict", ods("sym_name" = C::Str, "type" = C::Type(None), "is_mutable" = C::Unit, "sym_visibility" = C::Str))]
 pub struct GlobalOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,

@@ -1,7 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
 
-#[mlir::op("scf.execute_region", custom, results(result), traits(HasRecursiveMemoryEffects))]
+#[mlir::op("scf.execute_region", custom, results(result), traits(HasRecursiveMemoryEffects), ods("no_inline" = C::Unit))]
 pub struct ExecuteRegion<'a> {
     pub no_inline: bool,
     pub region: RegionId,

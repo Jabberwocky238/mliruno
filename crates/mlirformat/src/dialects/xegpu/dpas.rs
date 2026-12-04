@@ -70,7 +70,7 @@ use super::*;
 ///   %d = xegpu.dpas %a, %b, %c
 ///       : vector<4x8x16xf16>, vector<4x16x16xf16>, vector<4x8x16xf32> -> vector<4x8x16xf32>
 /// ```
-#[mlir::op("xegpu.dpas", format = "$lhs `,` $rhs (`,` $acc^)? attr-dict `:` type($lhs)`,` type($rhs) (`,` type($acc)^)? `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("xegpu.dpas", format = "$lhs `,` $rhs (`,` $acc^)? attr-dict `:` type($lhs)`,` type($rhs) (`,` type($acc)^)? `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(results = [K::Vector]))]
 pub struct DpasOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,

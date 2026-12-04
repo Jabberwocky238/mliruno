@@ -20,7 +20,7 @@ use super::*;
 /// when `isCTAOnly` is true.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#data-movement-and-conversion-instructions-cp-async-bulk-tensor)
-#[mlir::op("nvvm.cp.async.bulk.tensor.shared.cluster.global", format = "$dstMem `,` $tmaDescriptor `,` $mbar `,` `box` `[`$coordinates `]` (`im2col` `[` $im2colOffsets^ `]` )? (`multicast_mask` `=` $multicastMask^)? (`l2_cache_hint` `=` $l2CacheHint^)? (`predicate` `=` $predicate^)? attr-dict `:` type($dstMem) `,` type($tmaDescriptor)", traits(AttrSizedOperandSegments, NVVMRequiresSM = [900]))]
+#[mlir::op("nvvm.cp.async.bulk.tensor.shared.cluster.global", format = "$dstMem `,` $tmaDescriptor `,` $mbar `,` `box` `[`$coordinates `]` (`im2col` `[` $im2colOffsets^ `]` )? (`multicast_mask` `=` $multicastMask^)? (`l2_cache_hint` `=` $l2CacheHint^)? (`predicate` `=` $predicate^)? attr-dict `:` type($dstMem) `,` type($tmaDescriptor)", traits(AttrSizedOperandSegments, NVVMRequiresSM = [900]), ods("mode" = C::DialectCases("nvvm.tma_load_mode", Pick::OneOf(&["tile", "im2col", "im2col_w", "im2col_w_128", "tile_gather4"])), "isCTAOnly" = C::Bool, "group" = C::DialectCases("nvvm.cta_group", Pick::OneOf(&["cta_1", "cta_2"]))))]
 pub struct CpAsyncBulkTensorGlobalToSharedClusterOp<'a> {
     #[slot(dst_mem_ty, name = "dstMem")]
     pub dst_mem: ValueId,

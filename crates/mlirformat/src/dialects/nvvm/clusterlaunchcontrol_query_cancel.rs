@@ -16,7 +16,7 @@ use super::*;
 /// cancel request succeeded.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#parallel-synchronization-and-communication-instructions-clusterlaunchcontrol-query-cancel)
-#[mlir::op("nvvm.clusterlaunchcontrol.query.cancel", format = "`query` `=` $query_type `,` $try_cancel_response attr-dict `:` type($res)", results(res), traits(NVVMRequiresSM = [1000]))]
+#[mlir::op("nvvm.clusterlaunchcontrol.query.cancel", format = "`query` `=` $query_type `,` $try_cancel_response attr-dict `:` type($res)", results(res), traits(NVVMRequiresSM = [1000]), ods("query_type" = C::Dialect("nvvm.cluster_launch_control_query_type")), kinds(operands = [K::Integer]))]
 pub struct ClusterLaunchControlQueryCancelOp<'a> {
     #[slot(try_cancel_response_ty)]
     pub try_cancel_response: ValueId,

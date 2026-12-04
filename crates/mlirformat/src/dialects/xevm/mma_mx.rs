@@ -23,7 +23,7 @@ use super::*;
 ///   * `c` - (optional) vector of matrix C elements.
 ///   * `shape` - the shape of the matrices, specified as `M`, `N`, and `K` values.
 ///   * `types` - the data types of the matrices, specified as `D`, `A`, `B`, and optionally `C`.
-#[mlir::op("xevm.mma_mx", format = "$a `,` $b `,` $scale_a `,` $scale_b (`,` $c^)? ` ` `{` `shape` `=` $shape `,` `types` `=` $types `}` attr-dict `:` functional-type($a $b $scale_a $scale_b $c, $d)", results(d))]
+#[mlir::op("xevm.mma_mx", format = "$a `,` $b `,` $scale_a `,` $scale_b (`,` $c^)? ` ` `{` `shape` `=` $shape `,` `types` `=` $types `}` attr-dict `:` functional-type($a $b $scale_a $scale_b $c, $d)", results(d), kinds(results = [K::Vector]))]
 pub struct MMAMxOp<'a> {
     #[slot(a_ty)]
     pub a: ValueId,

@@ -11,7 +11,7 @@ use super::*;
 /// is out of bounds for the output data type.
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("tosa.argmax", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects())]
+#[mlir::op("tosa.argmax", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects(), ods("axis" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "nan_mode" = C::DialectCases("tosa.nan_mode", Pick::OneOf(&["PROPAGATE", "IGNORE"]))), kinds(operands = [K::Tensor], results = [K::Tensor]))]
 pub struct ArgMaxOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

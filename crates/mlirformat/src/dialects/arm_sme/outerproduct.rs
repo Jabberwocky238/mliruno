@@ -31,7 +31,7 @@ use super::*;
 /// %result = arm_sme.outerproduct $lhs, $rhs acc($accumulator) masks($lhsMask, $rhsMask)
 ///             : vector<[4]xf32>, vector<[4]xf32>
 /// ```
-#[mlir::op("arm_sme.outerproduct", format = "$lhs `,` $rhs oilist( `kind` `` $kind | `acc` `` `(` $acc `)` | `masks` `` `(` $lhsMask `,` $rhsMask `)` ) attr-dict `:` type($lhs) `,` type($rhs)", results(result), traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable), effects())]
+#[mlir::op("arm_sme.outerproduct", format = "$lhs `,` $rhs oilist( `kind` `` $kind | `acc` `` `(` $acc `)` | `masks` `` `(` $lhsMask `,` $rhsMask `)` ) attr-dict `:` type($lhs) `,` type($rhs)", results(result), traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable), effects(), ods("kind" = C::DialectCases("arm_sme.kind", Pick::OneOf(&["add", "sub"]))))]
 pub struct OuterProductOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,

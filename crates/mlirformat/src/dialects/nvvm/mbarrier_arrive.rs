@@ -34,7 +34,7 @@ use super::*;
 ///   and does not provide any ordering or visibility guarantees.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#parallel-synchronization-and-communication-instructions-mbarrier-arrive)
-#[mlir::op("nvvm.mbarrier.arrive", format = "$addr (`,` $count^)? attr-dict `:` type($addr) (`->` type($res)^)?", results(res))]
+#[mlir::op("nvvm.mbarrier.arrive", format = "$addr (`,` $count^)? attr-dict `:` type($addr) (`->` type($res)^)?", results(res), ods("scope" = C::DialectCases("nvvm.mem_scope", Pick::OneOf(&["cta", "cluster", "gpu", "sys"])), "relaxed" = C::Bool))]
 pub struct MBarrierArriveOp<'a> {
     #[slot(addr_ty)]
     pub addr: ValueId,

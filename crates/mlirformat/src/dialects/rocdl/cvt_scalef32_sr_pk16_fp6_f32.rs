@@ -5,7 +5,7 @@ use super::*;
 ///
 /// Convert 8 packed f32 values to packed fp6, multiplying by the exponent part of `scale`
 /// before doing so and apply stochastic rounding. This op is for gfx1250+ arch.
-#[mlir::op("rocdl.cvt.scalef32.sr.pk16.fp6.f32", format = "attr-dict $src `,` $seed `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("rocdl.cvt.scalef32.sr.pk16.fp6.f32", format = "attr-dict $src `,` $seed `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector, K::Integer, K::Float], results = [K::Vector]))]
 pub struct CvtScaleF32SrPk16Fp6F32Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,

@@ -25,7 +25,7 @@ use super::*;
 /// gpu.subgroup_mma_store_matrix %D, %sg[%i,%j] : { leadDimension = 32 : i32}
 ///                 : !gpu.mma_matrix<16x16xf16, "COp">, memref<32x32xf16, 3>
 /// ```
-#[mlir::op("gpu.subgroup_mma_store_matrix", format = "$src`,` $dstMemref`[`$indices`]` attr-dict `:` type($src)`,` type($dstMemref)", effects(write(op), write(operand = 1)))]
+#[mlir::op("gpu.subgroup_mma_store_matrix", format = "$src`,` $dstMemref`[`$indices`]` attr-dict `:` type($src)`,` type($dstMemref)", effects(write(op), write(operand = 1)), ods("leadDimension" = C::Index, "transpose" = C::Unit))]
 pub struct SubgroupMmaStoreMatrixOp<'a> {
     #[slot(src_ty)]
     pub src: ValueId,

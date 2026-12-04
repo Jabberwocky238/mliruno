@@ -3,7 +3,7 @@ use super::*;
 
 /// `wasmssa.import_global "name" from "module" as @g mutable : i32` (WasmSSAOps.cpp): no
 /// attribute dictionary (an op with more is generic)
-#[mlir::op("wasmssa.import_global", custom)]
+#[mlir::op("wasmssa.import_global", custom, ods("sym_name" = C::Str, "moduleName" = C::Str, "importName" = C::Str, "isMutable" = C::Unit))]
 pub struct GlobalImportOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,

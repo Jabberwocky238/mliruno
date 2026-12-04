@@ -15,7 +15,7 @@ use super::*;
 ///
 /// This operation may optionally return an !mpi.retval value, which can be
 /// used for error checking.
-#[mlir::op("mpi.allgather", format = "`(` $sendbuf `,` $recvbuf `,` $comm `)` attr-dict `:` type($sendbuf) `,` type($recvbuf) (`->` type($retval)^)?", results(retval), effects(read(operand = 0), write(operand = 1)))]
+#[mlir::op("mpi.allgather", format = "`(` $sendbuf `,` $recvbuf `,` $comm `)` attr-dict `:` type($sendbuf) `,` type($recvbuf) (`->` type($retval)^)?", results(retval), effects(read(operand = 0), write(operand = 1)), kinds(operands = [K::MemRef, K::MemRef, K::Any]))]
 pub struct AllGatherOp<'a> {
     #[slot(sendbuf_ty)]
     pub sendbuf: ValueId,

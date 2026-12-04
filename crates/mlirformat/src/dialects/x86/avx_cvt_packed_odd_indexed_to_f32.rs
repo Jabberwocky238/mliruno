@@ -14,7 +14,7 @@ use super::*;
 /// %dst = x86.avx.cvt.packed.odd.indexed_to_f32 %a : memref<16xbf16> -> vector<8xf32>
 /// %dst = x86.avx.cvt.packed.odd.indexed_to_f32 %a : memref<16xf16> -> vector<8xf32>
 /// ```
-#[mlir::op("x86.avx.cvt.packed.odd.indexed_to_f32", format = "$a attr-dict`:` type($a)`->` type($dst)", results(dst), traits(X86IntrinsicOp), effects(read(op)))]
+#[mlir::op("x86.avx.cvt.packed.odd.indexed_to_f32", format = "$a attr-dict`:` type($a)`->` type($dst)", results(dst), traits(X86IntrinsicOp), effects(read(op)), kinds(operands = [K::MemRef], results = [K::Vector]))]
 pub struct CvtPackedOddIndexedToF32Op<'a> {
     #[slot(a_ty)]
     pub a: ValueId,

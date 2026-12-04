@@ -22,7 +22,7 @@ use super::*;
 /// // Get all of the operands from an operation.
 /// %operands = pdl_interp.get_operands of %op : !pdl.range<value>
 /// ```
-#[mlir::op("pdl_interp.get_operands", format = "($index^)? `of` $inputOp `:` type($value) attr-dict", results(value), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("pdl_interp.get_operands", format = "($index^)? `of` $inputOp `:` type($value) attr-dict", results(value), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("index" = C::Int { width: 32, sign: Sign::Signless, min: Some(0), cases: None }))]
 pub struct GetOperandsOp<'a> {
     #[slot(input_op_ty, name = "inputOp")]
     pub input_op: ValueId,

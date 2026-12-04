@@ -19,7 +19,7 @@ use super::*;
 ///   llvm.return %4 : i64
 /// }
 /// ```
-#[mlir::op("llvm.dso_local_equivalent", format = "$function_name attr-dict `:` qualified(type($res))", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike), effects())]
+#[mlir::op("llvm.dso_local_equivalent", format = "$function_name attr-dict `:` qualified(type($res))", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike), effects(), ods("function_name" = C::FlatSymbolRef))]
 pub struct DSOLocalEquivalentOp<'a> {
     pub function_name: Attribute<'a>,
     pub res: Type<'a>,

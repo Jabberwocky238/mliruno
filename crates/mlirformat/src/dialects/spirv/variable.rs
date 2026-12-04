@@ -2,7 +2,7 @@
 use super::*;
 
 /// `spirv.Variable init(%v) bind(0, 1) {..} : !spirv.ptr<f32, Function>`
-#[mlir::op("spirv.Variable", custom, results(pointer))]
+#[mlir::op("spirv.Variable", custom, results(pointer), ods("storage_class" = C::DialectCases("spirv.storage_class", Pick::OneOf(&["UniformConstant", "Input", "Uniform", "Output", "Workgroup", "CrossWorkgroup", "Private", "Function", "Generic", "PushConstant", "AtomicCounter", "Image", "StorageBuffer", "CallableDataKHR", "IncomingCallableDataKHR", "RayPayloadKHR", "HitAttributeKHR", "IncomingRayPayloadKHR", "ShaderRecordBufferKHR", "PhysicalStorageBuffer", "TaskPayloadWorkgroupEXT", "CodeSectionINTEL", "DeviceOnlyINTEL", "HostOnlyINTEL"]))))]
 pub struct VariableOp<'a> {
     #[slot(initializer_ty)]
     pub initializer: Vec<crate::ValueId>,

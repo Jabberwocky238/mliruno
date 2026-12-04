@@ -12,7 +12,7 @@ use super::*;
 /// ```mlir
 ///   %token = nvgpu.mbarrier.arrive.noComplete %barrier, %count : !nvgpu.mbarrier.barrier<memorySpace = #gpu.address_space<workgroup>> -> !nvgpu.mbarrier.token
 /// ```
-#[mlir::op("nvgpu.mbarrier.arrive.nocomplete", format = "$barriers `[` $mbarId `]` `,` $count attr-dict `:` type($barriers) `->` type($token)", results(token))]
+#[mlir::op("nvgpu.mbarrier.arrive.nocomplete", format = "$barriers `[` $mbarId `]` `,` $count attr-dict `:` type($barriers) `->` type($token)", results(token), kinds(operands = [K::Any, K::Index, K::Index]))]
 pub struct MBarrierArriveNoCompleteOp<'a> {
     #[slot(barriers_ty)]
     pub barriers: ValueId,

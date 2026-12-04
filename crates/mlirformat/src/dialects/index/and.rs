@@ -1,6 +1,6 @@
 use super::*;
 
-#[mlir::op("index.and", format = "$lhs `,` $rhs attr-dict", results(ty), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative), effects())]
+#[mlir::op("index.and", format = "$lhs `,` $rhs attr-dict", results(ty), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative), effects(), kinds(operands = [K::Index, K::Index], results = [K::Index]))]
 pub struct AndOp<'a> {
     #[slot(ty)]
     pub lhs: ValueId,

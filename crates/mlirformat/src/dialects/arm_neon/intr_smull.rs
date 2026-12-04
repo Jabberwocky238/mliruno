@@ -10,7 +10,7 @@ use super::*;
 ///
 /// Source:
 /// https://developer.arm.com/architectures/instruction-sets/simd-isas/neon/intrinsics
-#[mlir::op("arm_neon.intr.smull", format = "$a `,` $b attr-dict `:` type($a) `to` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("arm_neon.intr.smull", format = "$a `,` $b attr-dict `:` type($a) `to` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector, K::Vector], results = [K::Vector]))]
 pub struct SMullOp<'a> {
     #[slot(a_ty)]
     pub a: ValueId,

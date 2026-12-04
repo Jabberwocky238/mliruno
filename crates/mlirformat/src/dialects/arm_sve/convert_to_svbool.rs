@@ -28,7 +28,7 @@ use super::*;
 /// represented as `vector<[16]xi1>`. Smaller SVE predicate types
 /// (`vector<[1|2|4|8]xi1>`) must be converted to a `svbool` before they can be
 /// stored.
-#[mlir::op("arm_sve.convert_to_svbool", format = "$source attr-dict `:` type($source)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("arm_sve.convert_to_svbool", format = "$source attr-dict `:` type($source)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector], results = [K::Vector]))]
 pub struct ConvertToSvboolOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

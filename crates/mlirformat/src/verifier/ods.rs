@@ -1,11 +1,9 @@
 //! The ODS constraints checked of an op: its inherent attributes' ([`C`]) and its operands' and
-//! results' kinds ([`K`]). Upstream ops' come from ODS (`ods.gen.rs`); a plugin's dialect gives
-//! its own ops' through [`DialectRules`](super::DialectRules).
+//! results' kinds ([`K`]). An op declares its own on its `#[mlir::op(.., ods(..), kinds(..))]`;
+//! a plugin's dialect may also give its ops' through [`DialectRules`](super::DialectRules).
 
 use crate::{Attribute, Signedness, Type};
 
-#[path = "ods.gen.rs"]
-mod table;
 
 /// The signedness an integer constraint takes
 #[derive(Debug, Clone, Copy)]
@@ -106,10 +104,6 @@ impl K {
             _ => false,
         }
     }
-
-    pub(super) fn of_op(name: &str) -> (Option<&'static [K]>, Option<&'static [K]>) {
-        table::KINDS.binary_search_by(|(n, _, _)| (*n).cmp(name)).map_or((None, None), |i| (table::KINDS[i].1, table::KINDS[i].2))
-    }
 }
 
 fn value(lit: &str) -> Option<i128> {
@@ -199,9 +193,5 @@ impl C<'_> {
             C::AnyOf(cs) => cs.iter().any(|c| c.admits_unit()),
             _ => false,
         }
-    }
-
-    pub(super) fn of_op(name: &str) -> &'static [(&'static str, C<'static>)] {
-        table::OPS.binary_search_by(|(n, _)| (*n).cmp(name)).map_or(&[], |i| table::OPS[i].1)
     }
 }

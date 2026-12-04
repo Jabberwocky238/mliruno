@@ -10,7 +10,7 @@ use super::*;
 /// a definite failure.
 /// The return handle points to the consuming operations operations, which can
 /// be empty.
-#[mlir::op("transform.get_consumers_of_result", format = "$target `[` $result_number `]` attr-dict `:` functional-type($target, $consumers)", results(consumers), traits(NavigationTransformOpTrait), effects(custom))]
+#[mlir::op("transform.get_consumers_of_result", format = "$target `[` $result_number `]` attr-dict `:` functional-type($target, $consumers)", results(consumers), traits(NavigationTransformOpTrait), effects(custom), ods("result_number" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }))]
 pub struct GetConsumersOfResult<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

@@ -1,6 +1,6 @@
 use super::*;
 
-#[mlir::op("arith.shrui", format = "$lhs `,` $rhs (`exact` $isExact^)? attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects())]
+#[mlir::op("arith.shrui", format = "$lhs `,` $rhs (`exact` $isExact^)? attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable), effects(), ods("isExact" = C::Unit))]
 pub struct ShRUI<'a> {
     #[slot(result)]
     pub lhs: ValueId,

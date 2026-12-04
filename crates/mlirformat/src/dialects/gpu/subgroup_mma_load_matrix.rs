@@ -30,7 +30,7 @@ use super::*;
 ///  %0 = gpu.subgroup_mma_load_matrix src[%i,%j] : {leadDimension = 32 : i32}
 ///       : memref<32x32xf16, 3>, !gpu.mma_matrix<16x16xf16, "AOp">
 /// ```
-#[mlir::op("gpu.subgroup_mma_load_matrix", format = "$srcMemref`[`$indices`]` attr-dict `:` type($srcMemref) `->` type($res)", results(res), effects(read(op), read(operand = 0)))]
+#[mlir::op("gpu.subgroup_mma_load_matrix", format = "$srcMemref`[`$indices`]` attr-dict `:` type($srcMemref) `->` type($res)", results(res), effects(read(op), read(operand = 0)), ods("leadDimension" = C::Index, "transpose" = C::Unit))]
 pub struct SubgroupMmaLoadMatrixOp<'a> {
     #[slot(src_memref_ty, name = "srcMemref")]
     pub src_memref: ValueId,

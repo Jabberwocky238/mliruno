@@ -22,7 +22,7 @@ use super::*;
 /// ```mlir
 /// spirv.MemoryBarrier "Device", "Acquire|UniformMemory"
 /// ```
-#[mlir::op("spirv.MemoryBarrier", format = "$memory_scope `,` $memory_semantics attr-dict")]
+#[mlir::op("spirv.MemoryBarrier", format = "$memory_scope `,` $memory_semantics attr-dict", ods("memory_scope" = C::DialectCases("spirv.scope", Pick::OneOf(&["CrossDevice", "Device", "Workgroup", "Subgroup", "Invocation", "QueueFamily", "ShaderCallKHR"])), "memory_semantics" = C::Dialect("spirv.memory_semantics")))]
 pub struct MemoryBarrierOp<'a> {
     #[attr(dialect = "spirv.scope")]
     pub memory_scope: Attribute<'a>,

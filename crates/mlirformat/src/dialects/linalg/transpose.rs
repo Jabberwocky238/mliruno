@@ -2,7 +2,7 @@
 use super::*;
 
 #[doc = "`linalg.transpose`。"]
-#[mlir::op("linalg.transpose", custom, results(result), traits(ConditionallySpeculatable, HasRecursiveMemoryEffects, LinalgOp, SingleBlock, SingleBlockImplicitTerminator = Yield), effects(custom))]
+#[mlir::op("linalg.transpose", custom, results(result), traits(ConditionallySpeculatable, HasRecursiveMemoryEffects, LinalgOp, SingleBlock, SingleBlockImplicitTerminator = Yield), effects(custom), ods("permutation" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }))]
 pub struct Transpose<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

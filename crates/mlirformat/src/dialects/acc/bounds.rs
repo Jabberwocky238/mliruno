@@ -43,7 +43,7 @@ use super::*;
 /// ```mlir
 /// acc.bounds lb(1) ub(9) extent(9) startIdx(1) stride(1)
 /// ```
-#[mlir::op("acc.bounds", format = "oilist( `lowerbound` `(` $lowerbound `:` type($lowerbound) `)` | `upperbound` `(` $upperbound `:` type($upperbound) `)` | `extent` `(` $extent `:` type($extent) `)` | `stride` `(` $stride `:` type($stride) `)` | `startIdx` `(` $startIdx `:` type($startIdx) `)` ) attr-dict", results(result), traits(AttrSizedOperandSegments), effects())]
+#[mlir::op("acc.bounds", format = "oilist( `lowerbound` `(` $lowerbound `:` type($lowerbound) `)` | `upperbound` `(` $upperbound `:` type($upperbound) `)` | `extent` `(` $extent `:` type($extent) `)` | `stride` `(` $stride `:` type($stride) `)` | `startIdx` `(` $startIdx `:` type($startIdx) `)` ) attr-dict", results(result), traits(AttrSizedOperandSegments), effects(), ods("strideInBytes" = C::Bool))]
 pub struct DataBoundsOp<'a> {
     #[slot(lowerbound_ty)]
     pub lowerbound: Vec<ValueId>,

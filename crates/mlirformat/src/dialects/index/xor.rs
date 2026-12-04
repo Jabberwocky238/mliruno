@@ -1,6 +1,6 @@
 use super::*;
 
-#[mlir::op("index.xor", format = "$lhs `,` $rhs attr-dict", results(ty), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative), effects())]
+#[mlir::op("index.xor", format = "$lhs `,` $rhs attr-dict", results(ty), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative), effects(), kinds(operands = [K::Index, K::Index], results = [K::Index]))]
 pub struct XOrOp<'a> {
     #[slot(ty)]
     pub lhs: ValueId,

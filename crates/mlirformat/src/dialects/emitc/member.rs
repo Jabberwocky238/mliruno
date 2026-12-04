@@ -18,7 +18,7 @@ use super::*;
 /// ```
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("emitc.member", results(result))]
+#[mlir::op("emitc.member", results(result), ods("member" = C::Str))]
 pub struct MemberOp<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,

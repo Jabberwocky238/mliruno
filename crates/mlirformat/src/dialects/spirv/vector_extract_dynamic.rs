@@ -21,7 +21,7 @@ use super::*;
 /// ```text
 /// %2 = spirv.VectorExtractDynamic %0[%1] : vector<8xf32>, i32
 /// ```
-#[mlir::op("spirv.VectorExtractDynamic", format = "$vector `[` $index `]` attr-dict `:` type($vector) `,` type($index)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("spirv.VectorExtractDynamic", format = "$vector `[` $index `]` attr-dict `:` type($vector) `,` type($index)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector, K::Integer]))]
 pub struct VectorExtractDynamicOp<'a> {
     #[slot(vector_ty)]
     pub vector: ValueId,

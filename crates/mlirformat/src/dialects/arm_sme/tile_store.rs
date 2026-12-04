@@ -33,7 +33,7 @@ use super::*;
 /// ```mlir
 /// arm_sme.tile_store %tile, %base[%c0, %c0], %mask layout<vertical> : vector<[4]x[4]xf32>, memref<?x?xf32>
 /// ```
-#[mlir::op("arm_sme.tile_store", format = "$valueToStore `,` $base `[` $indices `]` (`,` $mask^)? (`layout` `` $layout^)?attr-dict `:` type($base) `,` type($valueToStore)", traits(AttrSizedOperandSegments), effects(write(operand = 1)))]
+#[mlir::op("arm_sme.tile_store", format = "$valueToStore `,` $base `[` $indices `]` (`,` $mask^)? (`layout` `` $layout^)?attr-dict `:` type($base) `,` type($valueToStore)", traits(AttrSizedOperandSegments), effects(write(operand = 1)), ods("layout" = C::DialectCases("arm_sme.layout", Pick::OneOf(&["horizontal", "vertical"]))))]
 pub struct TileStoreOp<'a> {
     #[slot(value_to_store_ty, name = "valueToStore")]
     pub value_to_store: ValueId,

@@ -15,7 +15,7 @@ use super::*;
 /// %0 = spirv.MatrixTimesVector %matrix, %vector :
 ///     !spirv.matrix<3 x vector<2xf32>>, vector<3xf32> -> vector<2xf32>
 /// ```
-#[mlir::op("spirv.MatrixTimesVector", format = "$matrix `,` $vector attr-dict `:` type($matrix) `,` type($vector) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("spirv.MatrixTimesVector", format = "$matrix `,` $vector attr-dict `:` type($matrix) `,` type($vector) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Any, K::Vector], results = [K::Vector]))]
 pub struct MatrixTimesVectorOp<'a> {
     #[slot(matrix_ty)]
     pub matrix: ValueId,

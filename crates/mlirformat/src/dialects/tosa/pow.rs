@@ -9,7 +9,7 @@ use super::*;
 ///
 /// This operation is not pure. Undefined behaviour may occur if specified
 /// exponent is negative.
-#[mlir::op("tosa.pow", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output), traits(ResultsBroadcastableShape, SameOperandsAndResultElementType, SameOperandsAndResultRank, TosaElementwiseOperator, TosaOp, TosaResolvableShapeOperands), effects())]
+#[mlir::op("tosa.pow", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output), traits(ResultsBroadcastableShape, SameOperandsAndResultElementType, SameOperandsAndResultRank, TosaElementwiseOperator, TosaOp, TosaResolvableShapeOperands), effects(), kinds(operands = [K::Tensor, K::Tensor], results = [K::Tensor]))]
 pub struct PowOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,

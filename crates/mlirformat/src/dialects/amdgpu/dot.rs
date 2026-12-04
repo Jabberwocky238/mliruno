@@ -35,7 +35,7 @@ use super::*;
 /// %r5 = amdgpu.dot %a * %b + %c
 ///     : vector<4xf8E4M3FN>, vector<4xf8E5M2>, f32
 /// ```
-#[mlir::op("amdgpu.dot", format = "$sourceA `*` $sourceB `+` $destC attr-dict `:` type($sourceA) `,` type($sourceB) `,` type($destC)", results(dest_d), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("amdgpu.dot", format = "$sourceA `*` $sourceB `+` $destC attr-dict `:` type($sourceA) `,` type($sourceB) `,` type($destC)", results(dest_d), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("unsignedA" = C::Unit, "unsignedB" = C::Unit, "clamp" = C::Unit))]
 pub struct DotOp<'a> {
     #[slot(source_a_ty, name = "sourceA")]
     pub source_a: ValueId,

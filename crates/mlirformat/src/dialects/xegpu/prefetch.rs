@@ -70,7 +70,7 @@ use super::*;
 ///                          offset_align_byte = 2}
 ///     : i64, vector<1xindex>
 /// ```
-#[mlir::op("xegpu.prefetch", format = "$source `[` $offsets `]` prop-dict attr-dict `:` qualified(type($source)) `,` qualified(type($offsets))")]
+#[mlir::op("xegpu.prefetch", format = "$source `[` $offsets `]` prop-dict attr-dict `:` qualified(type($source)) `,` qualified(type($offsets))", ods("l1_hint" = C::DialectCases("xegpu.cache_hint", Pick::OneOf(&["cached", "uncached", "streaming", "read_invalidate", "write_back", "write_through"])), "l2_hint" = C::DialectCases("xegpu.cache_hint", Pick::OneOf(&["cached", "uncached", "streaming", "read_invalidate", "write_back", "write_through"])), "l3_hint" = C::DialectCases("xegpu.cache_hint", Pick::OneOf(&["cached", "uncached", "streaming", "read_invalidate", "write_back", "write_through"])), "offset_align_byte" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }))]
 pub struct PrefetchOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

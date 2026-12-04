@@ -13,7 +13,7 @@ use super::*;
 /// bit in the 16-bit immediate operand controls an event.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#miscellaneous-instructions-pmevent)
-#[mlir::op("nvvm.pmevent", format = "attr-dict (`id` `=` $eventId^)? (`mask` `=` $maskedEventId^)?")]
+#[mlir::op("nvvm.pmevent", format = "attr-dict (`id` `=` $eventId^)? (`mask` `=` $maskedEventId^)?", ods("maskedEventId" = C::Int { width: 16, sign: Sign::Signless, min: None, cases: None }, "eventId" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }))]
 pub struct PMEventOp<'a> {
     #[attr(name = "maskedEventId", int = "i16")]
     pub masked_event_id: Option<Attribute<'a>>,

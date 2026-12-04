@@ -19,7 +19,7 @@ use super::*;
 /// indices are out of range.
 ///
 /// Generic form only (directive `operands`).
-#[mlir::op("tosa.row_gather_block_scaled", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects())]
+#[mlir::op("tosa.row_gather_block_scaled", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects(), ods("block_size" = C::DialectCases("tosa.block_size", Pick::OneOf(&["BLOCK_SIZE_1", "BLOCK_SIZE_32"]))))]
 pub struct RowGatherBlockScaledOp<'a> {
     #[slot(values_ty)]
     pub values: Vec<ValueId>,

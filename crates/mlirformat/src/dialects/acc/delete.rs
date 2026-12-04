@@ -27,7 +27,7 @@ use super::*;
 /// The async values attached to the data exit operation imply that the data
 /// action applies to all device types specified by the device_type clauses
 /// using the activity queues on these devices as defined by the async values.
-#[mlir::op("acc.delete", format = "custom<AccVar>($accVar, type($accVar)) (`bounds` `(` $bounds^ `)` )? (`async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly)^)? attr-dict", traits(AttrSizedOperandSegments), effects(custom))]
+#[mlir::op("acc.delete", format = "custom<AccVar>($accVar, type($accVar)) (`bounds` `(` $bounds^ `)` )? (`async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly)^)? attr-dict", traits(AttrSizedOperandSegments), effects(custom), ods("dataClause" = C::DialectCases("acc.data_clause", Pick::OneOf(&["acc_copyin", "acc_copyin_readonly", "acc_copy", "acc_copyout", "acc_copyout_zero", "acc_present", "acc_create", "acc_create_zero", "acc_delete", "acc_attach", "acc_detach", "acc_no_create", "acc_private", "acc_firstprivate", "acc_deviceptr", "acc_getdeviceptr", "acc_update_host", "acc_update_self", "acc_update_device", "acc_use_device", "acc_reduction", "acc_declare_device_resident", "acc_declare_link", "acc_cache", "acc_cache_readonly"])), "structured" = C::Bool, "implicit" = C::Bool, "modifiers" = C::Dialect("acc.data_clause_modifier"), "name" = C::Str))]
 pub struct DeleteOp<'a> {
     #[slot(acc_var_ty, name = "accVar")]
     pub acc_var: ValueId,

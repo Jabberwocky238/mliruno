@@ -3,7 +3,7 @@ use super::*;
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vector.reduce.umin", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultElementType), effects())]
+#[mlir::op("llvm.intr.vector.reduce.umin", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultElementType), effects(), kinds(operands = [K::Vector]))]
 pub struct vector_reduce_umin<'a> {
     #[slot(in_ty, name = "in")]
     pub in_: ValueId,

@@ -98,7 +98,7 @@ use super::*;
 /// |          |            |   .eqv.  |    .true.   |
 /// |          |            |  .neqv.  |   .false.   |
 /// -------------------------------------------------|
-#[mlir::op("acc.reduction.recipe", format = "$sym_name `:` $type attr-dict-with-keyword `reduction_operator` $reductionOperator `init` $initRegion `combiner` $combinerRegion (`destroy` $destroyRegion^)?", traits(AutomaticAllocationScope, IsIsolatedFromAbove))]
+#[mlir::op("acc.reduction.recipe", format = "$sym_name `:` $type attr-dict-with-keyword `reduction_operator` $reductionOperator `init` $initRegion `combiner` $combinerRegion (`destroy` $destroyRegion^)?", traits(AutomaticAllocationScope, IsIsolatedFromAbove), ods("sym_name" = C::Str, "type" = C::Type(None), "reductionOperator" = C::DialectCases("acc.reduction_operator", Pick::OneOf(&["none", "add", "mul", "max", "min", "iand", "ior", "xor", "eqv", "neqv", "land", "lor", "maximumf", "minimumf", "maxnumf", "minnumf"]))))]
 pub struct ReductionRecipeOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,

@@ -22,7 +22,7 @@ use super::*;
 /// ```mlir
 /// %0 = spirv.ImageFetch %1, %2 : !spirv.image<f32, Dim2D, NoDepth, NonArrayed, SingleSampled, NeedSampler, R32f>, vector<2xsi32> -> vector<4xf32>
 /// ```
-#[mlir::op("spirv.ImageFetch", format = "$image `,` $coordinate custom<ImageOperands>($image_operands) ( `,` $operand_arguments^)? attr-dict `:` type($image) `,` type($coordinate) ( `,` type($operand_arguments)^)? `->` type($result)", results(result))]
+#[mlir::op("spirv.ImageFetch", format = "$image `,` $coordinate custom<ImageOperands>($image_operands) ( `,` $operand_arguments^)? attr-dict `:` type($image) `,` type($coordinate) ( `,` type($operand_arguments)^)? `->` type($result)", results(result), ods("image_operands" = C::Dialect("spirv.image_operands")))]
 pub struct ImageFetchOp<'a> {
     #[slot(image_ty)]
     pub image: ValueId,

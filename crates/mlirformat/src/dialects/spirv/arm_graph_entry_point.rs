@@ -2,7 +2,7 @@
 use super::*;
 
 /// `spirv.ARM.GraphEntryPoint @graph, @var1, @var2`
-#[mlir::op("spirv.ARM.GraphEntryPoint", custom)]
+#[mlir::op("spirv.ARM.GraphEntryPoint", custom, ods("fn" = C::FlatSymbolRef))]
 pub struct GraphEntryPointARMOp<'a> {
     #[attr(name = "fn")]
     pub fn_: Attribute<'a>,

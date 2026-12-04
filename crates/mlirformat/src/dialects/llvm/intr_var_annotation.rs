@@ -3,7 +3,7 @@ use super::*;
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.var.annotation")]
+#[mlir::op("llvm.intr.var.annotation", kinds(operands = [K::Any, K::Any, K::Any, K::Integer, K::Any]))]
 pub struct VarAnnotation<'a> {
     #[slot(val_ty)]
     pub val: ValueId,

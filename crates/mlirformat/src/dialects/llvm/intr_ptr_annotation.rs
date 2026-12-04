@@ -3,7 +3,7 @@ use super::*;
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.ptr.annotation", results(res))]
+#[mlir::op("llvm.intr.ptr.annotation", results(res), kinds(operands = [K::Any, K::Any, K::Any, K::Integer, K::Any]))]
 pub struct PtrAnnotation<'a> {
     #[slot(res)]
     pub ptr: ValueId,

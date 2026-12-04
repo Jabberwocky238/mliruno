@@ -18,7 +18,7 @@ use super::*;
 /// as the type of the scale-factor currently.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#data-movement-and-conversion-instructions-cvt)
-#[mlir::op("nvvm.convert.f32x2.to.s2f6x2", format = "$a `,` $b (`,` $scaleFactor^)? attr-dict `:` type($dst)", results(dst))]
+#[mlir::op("nvvm.convert.f32x2.to.s2f6x2", format = "$a `,` $b (`,` $scaleFactor^)? attr-dict `:` type($dst)", results(dst), ods("relu" = C::Bool))]
 pub struct ConvertF32x2ToS2F6x2Op<'a> {
     #[slot(a_ty)]
     pub a: ValueId,

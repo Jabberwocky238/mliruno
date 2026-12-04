@@ -18,7 +18,7 @@ use super::*;
 /// %b = tensor.collapse_shape %a [[0, 1], [2]]
 ///     : tensor<?x?x?xf32> into tensor<?x?xf32>
 /// ```
-#[mlir::op("tensor.collapse_shape", format = "$src $reassociation attr-dict `:` type($src) `into` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("tensor.collapse_shape", format = "$src $reassociation attr-dict `:` type($src) `into` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Tensor], results = [K::Tensor]))]
 pub struct CollapseShapeOp<'a> {
     #[slot(src_ty)]
     pub src: ValueId,

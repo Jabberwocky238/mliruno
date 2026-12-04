@@ -12,7 +12,7 @@ use super::*;
 ///
 /// This operation is not pure. Undefined behaviour may occur if the specified
 /// indices are out of range.
-#[mlir::op("tosa.row_gather", format = "$values `,` $indices `,` $row_count attr-dict `:` functional-type($values $indices $row_count, $output)", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects())]
+#[mlir::op("tosa.row_gather", format = "$values `,` $indices `,` $row_count attr-dict `:` functional-type($values $indices $row_count, $output)", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects(), kinds(operands = [K::Tensor, K::Any, K::Any], results = [K::Tensor]))]
 pub struct RowGatherOp<'a> {
     #[slot(values_ty)]
     pub values: ValueId,

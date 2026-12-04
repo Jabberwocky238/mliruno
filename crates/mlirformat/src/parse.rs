@@ -2844,7 +2844,7 @@ impl Format<'_> {
                 // a string, a symbol reference or a dialect attribute: an attribute, where it is
                 // one the field takes (not the symbol after a visibility, not a string where a
                 // symbol reference goes)
-                Role::Prop { int: None, .. } if p.at(b'"') || p.at(b'@') || p.at(b'#') => p.bare_attr().is_ok_and(|a| crate::verifier::admits_attr(self.schema.name, n, &a)),
+                Role::Prop { int: None, .. } if p.at(b'"') || p.at(b'@') || p.at(b'#') => p.bare_attr().is_ok_and(|a| crate::verifier::admits_attr(p.opt, self.schema.name, n, &a)),
                 // an integer property: its number
                 Role::Prop { int: Some(_), .. } if { p.ws(); p.peek().is_some_and(|c| c.is_ascii_digit() || c == b'-') } => true,
                 // a bare word, not the name of the op on the next line (`pdl.rewrite`)

@@ -31,7 +31,7 @@ use super::*;
 ///   inline-ptx.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#parallel-synchronization-and-communication-instructions-mbarrier-arrive-drop)
-#[mlir::op("nvvm.mbarrier.arrive.expect_tx", format = "$addr `,` $txcount (`,` `predicate` `=` $predicate^)? attr-dict `:` type($addr, $txcount, $predicate) (`->` type($res)^)?", results(res))]
+#[mlir::op("nvvm.mbarrier.arrive.expect_tx", format = "$addr `,` $txcount (`,` `predicate` `=` $predicate^)? attr-dict `:` type($addr, $txcount, $predicate) (`->` type($res)^)?", results(res), ods("scope" = C::DialectCases("nvvm.mem_scope", Pick::OneOf(&["cta", "cluster", "gpu", "sys"])), "relaxed" = C::Bool))]
 pub struct MBarrierArriveExpectTxOp<'a> {
     #[slot(addr_ty)]
     pub addr: ValueId,

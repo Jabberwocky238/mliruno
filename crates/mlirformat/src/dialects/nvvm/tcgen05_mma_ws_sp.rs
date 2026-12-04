@@ -24,7 +24,7 @@ use super::*;
 /// Other attributes and operands are similar to that of tcgen05.mma.ws Op
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#tcgen05-mma-instructions-mma-ws-sp)
-#[mlir::op("nvvm.tcgen05.mma.ws.sp", format = "$matrixD `,` $matrixA `,` $matrixB `,` $idesc `,` $enableInputD `,` $sparseMetadata (`,` $zeroColMask^)? attr-dict `:` `(` type($matrixD, $matrixA, $matrixB, $idesc, $enableInputD, $sparseMetadata, $zeroColMask) `)`", traits(NVVMRequiresSM = [1002, 1012, 1102]))]
+#[mlir::op("nvvm.tcgen05.mma.ws.sp", format = "$matrixD `,` $matrixA `,` $matrixB `,` $idesc `,` $enableInputD `,` $sparseMetadata (`,` $zeroColMask^)? attr-dict `:` `(` type($matrixD, $matrixA, $matrixB, $idesc, $enableInputD, $sparseMetadata, $zeroColMask) `)`", traits(NVVMRequiresSM = [1002, 1012, 1102]), ods("kind" = C::DialectCases("nvvm.tcgen05_mma_kind", Pick::OneOf(&["f16", "tf32", "f8f6f4", "i8"])), "collectorBBuffer" = C::DialectCases("nvvm.tcgen05_mma_collectorb", Pick::OneOf(&["b0", "b1", "b2", "b3"])), "collectorOp" = C::DialectCases("nvvm.tcgen05_mma_collectorop", Pick::OneOf(&["discard", "lastuse", "fill", "use"]))))]
 pub struct Tcgen05MMAWsSparseOp<'a> {
     #[slot(matrix_d_ty, name = "matrixD")]
     pub matrix_d: ValueId,

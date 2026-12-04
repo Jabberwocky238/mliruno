@@ -26,7 +26,7 @@ use super::*;
 /// ```mlir
 /// spirv.ControlBarrierWait <Workgroup> <Device> <Acquire|UniformMemory>
 /// ```
-#[mlir::op("spirv.INTEL.ControlBarrierWait", format = "$execution_scope $memory_scope $memory_semantics attr-dict")]
+#[mlir::op("spirv.INTEL.ControlBarrierWait", format = "$execution_scope $memory_scope $memory_semantics attr-dict", ods("execution_scope" = C::DialectCases("spirv.scope", Pick::OneOf(&["CrossDevice", "Device", "Workgroup", "Subgroup", "Invocation", "QueueFamily", "ShaderCallKHR"])), "memory_scope" = C::DialectCases("spirv.scope", Pick::OneOf(&["CrossDevice", "Device", "Workgroup", "Subgroup", "Invocation", "QueueFamily", "ShaderCallKHR"])), "memory_semantics" = C::Dialect("spirv.memory_semantics")))]
 pub struct INTELControlBarrierWaitOp<'a> {
     #[attr(dialect = "spirv.scope")]
     pub execution_scope: Attribute<'a>,

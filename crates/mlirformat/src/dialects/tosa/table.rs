@@ -20,7 +20,7 @@ use super::*;
 ///
 /// This operation is not pure. Undefined behaviour may occur if the calculated
 /// slope is out of range.
-#[mlir::op("tosa.table", format = "$input1 `,` $table attr-dict `:` functional-type($input1 $table, $output)", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects())]
+#[mlir::op("tosa.table", format = "$input1 `,` $table attr-dict `:` functional-type($input1 $table, $output)", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects(), kinds(operands = [K::Tensor, K::Tensor], results = [K::Tensor]))]
 pub struct TableOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,

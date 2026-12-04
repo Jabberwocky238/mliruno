@@ -15,7 +15,7 @@ use super::*;
 /// `nvvm.mbarrier.test.wait` Op.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#parallel-synchronization-and-communication-instructions-mbarrier-test-wait-try-wait)
-#[mlir::op("nvvm.mbarrier.try_wait", format = "$addr `,` $stateOrPhase (`,` $ticks^)? attr-dict `:` type($addr, $stateOrPhase, $ticks) `->` type($res)", results(res))]
+#[mlir::op("nvvm.mbarrier.try_wait", format = "$addr `,` $stateOrPhase (`,` $ticks^)? attr-dict `:` type($addr, $stateOrPhase, $ticks) `->` type($res)", results(res), ods("scope" = C::DialectCases("nvvm.mem_scope", Pick::OneOf(&["cta", "cluster", "gpu", "sys"])), "relaxed" = C::Bool), kinds(results = [K::Integer]))]
 pub struct MBarrierTryWaitOp<'a> {
     #[slot(addr_ty)]
     pub addr: ValueId,

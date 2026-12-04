@@ -3,7 +3,7 @@ use super::*;
 
 // ---- from bufferization_ops.rs ----
 
-#[mlir::op("bufferization.materialize_in_destination", custom, results(result), effects(custom))]
+#[mlir::op("bufferization.materialize_in_destination", custom, results(result), effects(custom), ods("restrict" = C::Unit, "writable" = C::Unit), kinds(operands = [K::Tensor, K::Any]))]
 pub struct MaterializeInDestination<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

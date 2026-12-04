@@ -22,7 +22,7 @@ use super::*;
 ///
 /// The optional `mem_alignment` is used to specify the alignment for each
 /// element. If not set, the `DataLayout` defaults will be used instead.
-#[mlir::op("omp.alloc_shared_mem", format = "$mem_array_size `x` $mem_elem_type `:` `(` type($mem_array_size) `)` oilist( `align` `(` $mem_alignment `)` ) `->` qualified(type($result)) attr-dict", results(result), effects(alloc(op)))]
+#[mlir::op("omp.alloc_shared_mem", format = "$mem_array_size `x` $mem_elem_type `:` `(` type($mem_array_size) `)` oilist( `align` `(` $mem_alignment `)` ) `->` qualified(type($result)) attr-dict", results(result), effects(alloc(op)), ods("mem_elem_type" = C::Type(None), "mem_alignment" = C::Int { width: 64, sign: Sign::Signless, min: Some(1), cases: None }), kinds(operands = [K::Integer]))]
 pub struct AllocSharedMemOp<'a> {
     #[slot(mem_array_size_ty)]
     pub mem_array_size: ValueId,

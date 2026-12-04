@@ -3,7 +3,7 @@ use super::*;
 
 /// `emitc.if %c { .. } else { .. } {attrs}` (EmitC.cpp): the `emitc.yield`s left out, the else
 /// region where it has a block
-#[mlir::op("emitc.if", custom, traits(HasRecursiveMemoryEffects, NoRegionArguments, SingleBlock, SingleBlockImplicitTerminator = crate::dialects::emitc::YieldOp))]
+#[mlir::op("emitc.if", custom, traits(HasRecursiveMemoryEffects, NoRegionArguments, SingleBlock, SingleBlockImplicitTerminator = crate::dialects::emitc::YieldOp), kinds(operands = [K::Integer]))]
 pub struct IfOp<'a> {
     #[slot(condition_ty)]
     pub condition: crate::ValueId,

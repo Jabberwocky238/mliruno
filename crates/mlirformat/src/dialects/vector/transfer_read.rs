@@ -186,7 +186,7 @@ use super::*;
 /// ```
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("vector.transfer_read", results(vector), traits(AttrSizedOperandSegments, ConditionallySpeculatable), effects(custom))]
+#[mlir::op("vector.transfer_read", results(vector), traits(AttrSizedOperandSegments, ConditionallySpeculatable), effects(custom), kinds(results = [K::Vector]))]
 pub struct TransferReadOp<'a> {
     #[slot(base_ty)]
     pub base: ValueId,

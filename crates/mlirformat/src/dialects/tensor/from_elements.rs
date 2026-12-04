@@ -17,7 +17,7 @@ use super::*;
 ///
 /// [[%a, %b, %c]
 ///  [%d, %e, %f]]
-#[mlir::op("tensor.from_elements", format = "$elements attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("tensor.from_elements", format = "$elements attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(results = [K::Tensor]))]
 pub struct FromElementsOp<'a> {
     #[slot(elements_ty)]
     pub elements: Vec<ValueId>,

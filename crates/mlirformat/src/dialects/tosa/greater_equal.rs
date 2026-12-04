@@ -4,7 +4,7 @@ use super::*;
 /// `tosa.greater_equal`: Returns the truth value of (input1 >= input2) element-wise.
 ///
 /// Elementwise comparison operation.
-#[mlir::op("tosa.greater_equal", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ResultsBroadcastableShape, SameOperandsAndResultRank, SameOperandsElementType, TosaElementwiseOperator, TosaOp, TosaResolvableShapeOperands), effects())]
+#[mlir::op("tosa.greater_equal", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ResultsBroadcastableShape, SameOperandsAndResultRank, SameOperandsElementType, TosaElementwiseOperator, TosaOp, TosaResolvableShapeOperands), effects(), kinds(operands = [K::Tensor, K::Tensor], results = [K::Tensor]))]
 pub struct GreaterEqualOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,

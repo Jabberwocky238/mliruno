@@ -15,7 +15,7 @@ use super::*;
 /// ```mlir
 ///   nvgpu.mbarrier.try_wait.parity %barrier, %phaseParity, %ticks : !nvgpu.mbarrier.barrier<memorySpace = #gpu.address_space<workgroup>>
 /// ```
-#[mlir::op("nvgpu.mbarrier.try_wait.parity", format = "$barriers `[` $mbarId `]` `,` $phaseParity `,` $ticks attr-dict `:` type($barriers)")]
+#[mlir::op("nvgpu.mbarrier.try_wait.parity", format = "$barriers `[` $mbarId `]` `,` $phaseParity `,` $ticks attr-dict `:` type($barriers)", kinds(operands = [K::Any, K::Integer, K::Index, K::Index]))]
 pub struct MBarrierTryWaitParityOp<'a> {
     #[slot(barriers_ty)]
     pub barriers: ValueId,

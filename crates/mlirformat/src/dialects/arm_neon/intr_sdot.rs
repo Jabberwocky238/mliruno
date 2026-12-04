@@ -9,7 +9,7 @@ use super::*;
 ///
 /// Source:
 /// https://developer.arm.com/architectures/instruction-sets/simd-isas/neon/intrinsics
-#[mlir::op("arm_neon.intr.sdot", format = "$a `,` $b `,` $c attr-dict `:` type($b) `,` type($c) `to` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("arm_neon.intr.sdot", format = "$a `,` $b `,` $c attr-dict `:` type($b) `,` type($c) `to` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector, K::Vector, K::Vector], results = [K::Vector]))]
 pub struct SdotOp<'a> {
     #[slot(res)]
     pub a: ValueId,

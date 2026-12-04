@@ -13,7 +13,7 @@ use super::*;
 /// // Wait for data-sharing counter to drain.
 /// rocdl.s.wait.dscnt 0
 /// ```
-#[mlir::op("rocdl.s.wait.dscnt", format = "$count attr-dict")]
+#[mlir::op("rocdl.s.wait.dscnt", format = "$count attr-dict", ods("count" = C::Int { width: 16, sign: Sign::Signless, min: None, cases: None }))]
 pub struct WaitDscntOp<'a> {
     #[attr(int = "i16")]
     pub count: Attribute<'a>,

@@ -12,7 +12,7 @@ use super::*;
 /// result overflows.
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("tosa.matmul_t_block_scaled", results(output_data), traits(TosaOp, TosaResolvableShapeOperands), effects())]
+#[mlir::op("tosa.matmul_t_block_scaled", results(output_data), traits(TosaOp, TosaResolvableShapeOperands), effects(), ods("block_size" = C::DialectCases("tosa.block_size", Pick::OneOf(&["BLOCK_SIZE_1", "BLOCK_SIZE_32"]))), kinds(results = [K::Tensor]))]
 pub struct MatmulTBlockScaledOp<'a> {
     #[slot(a_data_ty)]
     pub a_data: ValueId,

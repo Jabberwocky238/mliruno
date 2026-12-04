@@ -6,7 +6,7 @@ use super::*;
 /// The `arm_sve.masked.addi` operation takes one scalable vector mask
 /// and two scalable vector operands, and perform integer addition on active lanes. Inactive lanes will keep the value of
 /// the first operand.
-#[mlir::op("arm_sve.masked.addi", format = "$mask `,` $src1 `,` $src2 attr-dict `:` type($mask) `,` type($res)", results(res), traits(IsCommutative))]
+#[mlir::op("arm_sve.masked.addi", format = "$mask `,` $src1 `,` $src2 attr-dict `:` type($mask) `,` type($res)", results(res), traits(IsCommutative), kinds(operands = [K::Vector, K::Vector, K::Vector], results = [K::Vector]))]
 pub struct ScalableMaskedAddIOp<'a> {
     #[slot(mask_ty)]
     pub mask: ValueId,

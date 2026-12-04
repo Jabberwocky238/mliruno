@@ -29,7 +29,7 @@ use super::*;
 ///         2 | 1    1    0
 ///         3 | 0    0    0
 /// ```
-#[mlir::op("vector.create_mask", format = "$mask_dim_sizes attr-dict `:` qualified(type($result))", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("vector.create_mask", format = "$mask_dim_sizes attr-dict `:` qualified(type($result))", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(results = [K::Vector]))]
 pub struct CreateMaskOp<'a> {
     #[slot(mask_dim_sizes_ty)]
     pub mask_dim_sizes: Vec<ValueId>,

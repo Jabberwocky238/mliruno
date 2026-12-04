@@ -16,7 +16,7 @@ use super::*;
 /// ```mlir
 /// amdgpu.global_prefetch %src[%i, %j] RT SE speculative : memref<64x64xf16, #gpu.address_space<global>>
 /// ```
-#[mlir::op("amdgpu.global_prefetch", format = "$src `[` $indices `]` $temporalHint $cacheScope (`speculative` $speculative^)? attr-dict `:` qualified(type($src))", effects(write(op), read(op)))]
+#[mlir::op("amdgpu.global_prefetch", format = "$src `[` $indices `]` $temporalHint $cacheScope (`speculative` $speculative^)? attr-dict `:` qualified(type($src))", effects(write(op), read(op)), ods("temporalHint" = C::Dialect("amdgpu.load_temporal_hint"), "cacheScope" = C::Dialect("amdgpu.cache_scope"), "speculative" = C::Unit))]
 pub struct GlobalPrefetchOp<'a> {
     #[slot(src_ty)]
     pub src: ValueId,

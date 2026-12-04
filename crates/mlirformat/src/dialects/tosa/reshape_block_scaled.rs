@@ -11,7 +11,7 @@ use super::*;
 /// and their scale in a block for block-scaled content.
 ///
 /// Generic form only (directive `operands`).
-#[mlir::op("tosa.reshape_block_scaled", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands), effects())]
+#[mlir::op("tosa.reshape_block_scaled", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands), effects(), ods("block_size" = C::DialectCases("tosa.block_size", Pick::OneOf(&["BLOCK_SIZE_1", "BLOCK_SIZE_32"]))))]
 pub struct ReshapeBlockScaledOp<'a> {
     #[slot(input_ty)]
     pub input: Vec<ValueId>,

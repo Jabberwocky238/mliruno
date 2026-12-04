@@ -30,7 +30,7 @@ use super::*;
 ///   `bound_ctrl = true`: Use zero as input if source is from a disabled lane
 ///
 /// Note: Lowering is only supported on gfx950 and up.
-#[mlir::op("amdgpu.permlane_swap", format = "$src $row_length attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("amdgpu.permlane_swap", format = "$src $row_length attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("row_length" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "fetch_inactive" = C::Bool, "bound_ctrl" = C::Bool))]
 pub struct PermlaneSwapOp<'a> {
     #[slot(result)]
     pub src: ValueId,

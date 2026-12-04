@@ -9,7 +9,7 @@ use super::*;
 /// output tensor.
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("tosa.max_pool2d", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands), effects())]
+#[mlir::op("tosa.max_pool2d", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands), effects(), ods("nan_mode" = C::DialectCases("tosa.nan_mode", Pick::OneOf(&["PROPAGATE", "IGNORE"]))), kinds(operands = [K::Tensor], results = [K::Tensor]))]
 pub struct MaxPool2dOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

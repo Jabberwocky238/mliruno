@@ -12,7 +12,7 @@ use super::*;
 /// the cvt instruction.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#data-movement-and-conversion-instructions-cvt)
-#[mlir::op("nvvm.convert.f32x2.to.f4x2", format = "$a `,` $b attr-dict `:` type($dst) `(` $dstTy `)`", results(dst))]
+#[mlir::op("nvvm.convert.f32x2.to.f4x2", format = "$a `,` $b attr-dict `:` type($dst) `(` $dstTy `)`", results(dst), ods("relu" = C::Bool, "dstTy" = C::Type(None)), kinds(operands = [K::Float, K::Float], results = [K::Integer]))]
 pub struct ConvertF32x2ToF4x2Op<'a> {
     #[slot(a_ty)]
     pub a: ValueId,

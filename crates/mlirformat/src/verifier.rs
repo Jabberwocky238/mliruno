@@ -352,7 +352,8 @@ impl<'x> Verify<'x> for Operation<'x> {
             Some(Attribute::Dict(xs)) => xs.as_slice(),
             _ => &[],
         };
-        let mut constraints: &[(&str, ods::C<'_>)] = ods::C::of_op(&self.name);
+        let spec = v.opt.spec(&self.name);
+        let mut constraints: &[(&str, ods::C<'_>)] = spec.map_or(&[], |s| s.ods);
         if constraints.is_empty()
             && let Some(d) = dialect
         {
@@ -367,7 +368,7 @@ impl<'x> Verify<'x> for Operation<'x> {
                 return Err(Invalid::AttrConstraint { op: self.name.to_string(), attr: (*name).into() });
             }
         }
-        let (ins, outs) = match ods::K::of_op(&self.name) {
+        let (ins, outs) = match spec.map_or((None, None), |s| (s.operand_kinds, s.result_kinds)) {
             (None, None) => dialect.map_or((None, None), |d| d.value_kinds(&self.name)),
             ks => ks,
         };
@@ -568,6 +569,6 @@ impl MlirOpt {
 
 /// Whether attribute `a` meets the ODS constraint of attribute `name` of op `op` (true where MLIR's
 /// ODS has none), for a parser deciding whether an optional attribute is there
-pub(crate) fn admits_attr(op: &str, name: &str, a: &Attribute<'_>) -> bool {
-    ods::C::of_op(op).iter().find(|(n, _)| *n == name).is_none_or(|(_, c)| c.admits(Some(a)))
+pub(crate) fn admits_attr(opt: &MlirOpt, op: &str, name: &str, a: &Attribute<'_>) -> bool {
+    opt.spec(op).map_or(&[][..], |s| s.ods).iter().find(|(n, _)| *n == name).is_none_or(|(_, c)| c.admits(Some(a)))
 }

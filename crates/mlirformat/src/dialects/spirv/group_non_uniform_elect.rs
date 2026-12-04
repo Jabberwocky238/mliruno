@@ -12,7 +12,7 @@ use super::*;
 /// ```mlir
 /// %0 = spirv.GroupNonUniformElect <Workgroup> : i1
 /// ```
-#[mlir::op("spirv.GroupNonUniformElect", format = "$execution_scope attr-dict `:` type($result)", results(result))]
+#[mlir::op("spirv.GroupNonUniformElect", format = "$execution_scope attr-dict `:` type($result)", results(result), ods("execution_scope" = C::DialectCases("spirv.scope", Pick::OneOf(&["CrossDevice", "Device", "Workgroup", "Subgroup", "Invocation", "QueueFamily", "ShaderCallKHR"]))), kinds(results = [K::Bool]))]
 pub struct GroupNonUniformElectOp<'a> {
     #[attr(dialect = "spirv.scope")]
     pub execution_scope: Attribute<'a>,

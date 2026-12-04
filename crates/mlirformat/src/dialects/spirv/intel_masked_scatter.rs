@@ -24,7 +24,7 @@ use super::*;
 ///           : vector<4x!spirv.ptr<f32, CrossWorkgroup>>, i32,
 ///             vector<4xi1>, vector<4xf32>
 /// ```
-#[mlir::op("spirv.INTEL.MaskedScatter", format = "$ptr_vector `,` $alignment `,` $mask `,` $input_vector attr-dict `:` type($ptr_vector) `,` type($alignment) `,` type($mask) `,` type($input_vector)")]
+#[mlir::op("spirv.INTEL.MaskedScatter", format = "$ptr_vector `,` $alignment `,` $mask `,` $input_vector attr-dict `:` type($ptr_vector) `,` type($alignment) `,` type($mask) `,` type($input_vector)", kinds(operands = [K::Vector, K::Integer, K::Vector, K::Vector]))]
 pub struct INTELMaskedScatterOp<'a> {
     #[slot(ptr_vector_ty)]
     pub ptr_vector: ValueId,

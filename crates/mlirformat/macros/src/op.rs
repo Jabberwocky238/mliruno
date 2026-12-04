@@ -16,6 +16,11 @@ pub struct OpArgs {
     /// `effects(read(operand = 0), alloc(result = 0, resource = "R"))`, `effects(custom)`;
     /// `None`: not declared (unknown)
     effects: Option<Effects>,
+    /// `ods("name" = C::Int { .. }, ..)`: the ODS constraint of each inherent attribute
+    ods: Vec<(LitStr, syn::Expr)>,
+    /// `kinds(operands = [K::Integer, ..], results = [K::Index])`: the kind of each operand's and
+    /// result's type ODS asks for
+    kinds: (Option<Vec<syn::Expr>>, Option<Vec<syn::Expr>>),
 }
 
 /// One trait of `traits(..)`: a name, and the parameter of one that takes one
@@ -185,11 +190,39 @@ impl OpArgs {
             }
         })
     }
+
+    /// The `ods` and `kinds` of the op, as `OpSpec` fields
+    fn ods_fields(&self) -> Ts {
+        let names = self.ods.iter().map(|(k, _)| k);
+        let values = self.ods.iter().map(|(_, v)| v);
+        let kinds = |k: &Option<Vec<syn::Expr>>| match k {
+            Some(v) => quote!(::core::option::Option::Some(&[#(#v),*])),
+            None => quote!(::core::option::Option::None),
+        };
+        let (ins, outs) = (kinds(&self.kinds.0), kinds(&self.kinds.1));
+        quote! {
+            ods: {
+                #[allow(unused_imports)]
+                use ::mlirformat::{OdsAttr as C, OdsElem as Elem, OdsKind as K, OdsOrder as Order, OdsPick as Pick, OdsSign as Sign, OdsTypeOf as TypeOf};
+                &[#((#names, #values)),*]
+            },
+            operand_kinds: {
+                #[allow(unused_imports)]
+                use ::mlirformat::OdsKind as K;
+                #ins
+            },
+            result_kinds: {
+                #[allow(unused_imports)]
+                use ::mlirformat::OdsKind as K;
+                #outs
+            },
+        }
+    }
 }
 
 impl Parse for OpArgs {
     fn parse(input: ParseStream) -> syn::Result<Self> {
-        let mut a = Self { name: input.parse()?, format: None, results: Vec::new(), custom: false, segments: None, traits: Vec::new(), effects: None };
+        let mut a = Self { name: input.parse()?, format: None, results: Vec::new(), custom: false, segments: None, traits: Vec::new(), effects: None, ods: Vec::new(), kinds: (None, None) };
         while input.parse::<Option<Token![,]>>()?.is_some() && !input.is_empty() {
             let key: Ident = input.parse()?;
             match key.to_string().as_str() {
@@ -207,6 +240,38 @@ impl Parse for OpArgs {
                     let c;
                     syn::parenthesized!(c in input);
                     a.traits = Punctuated::<TraitArg, Token![,]>::parse_terminated(&c)?.into_iter().collect();
+                }
+                "ods" => {
+                    let c;
+                    syn::parenthesized!(c in input);
+                    while !c.is_empty() {
+                        let k: LitStr = c.parse()?;
+                        c.parse::<Token![=]>()?;
+                        let v: syn::Expr = c.parse()?;
+                        a.ods.push((k, v));
+                        if c.parse::<Option<Token![,]>>()?.is_none() {
+                            break;
+                        }
+                    }
+                }
+                "kinds" => {
+                    let c;
+                    syn::parenthesized!(c in input);
+                    while !c.is_empty() {
+                        let k: Ident = c.parse()?;
+                        c.parse::<Token![=]>()?;
+                        let l;
+                        syn::bracketed!(l in c);
+                        let v: Vec<syn::Expr> = Punctuated::<syn::Expr, Token![,]>::parse_terminated(&l)?.into_iter().collect();
+                        match k.to_string().as_str() {
+                            "operands" => a.kinds.0 = Some(v),
+                            "results" => a.kinds.1 = Some(v),
+                            _ => return Err(Error::new(k.span(), "expected `operands = [..]` or `results = [..]`")),
+                        }
+                        if c.parse::<Option<Token![,]>>()?.is_none() {
+                            break;
+                        }
+                    }
                 }
                 "effects" => {
                     let c;
@@ -590,12 +655,13 @@ impl OpArgs {
         };
         let static_ty = quote!(#ty<'static>);
         let traits = self.traits_const()?;
+        let ods_fields = self.ods_fields();
         let op_impl = quote! {
             // SAFETY: `type_key` is the struct's of `'static`; the struct is `Op` of its own lifetime alone
             unsafe impl #ig ::mlirformat::Op<#lt> for #ty #tg #wc {
                 #[inline]
                 fn spec() -> &'static ::mlirformat::OpSpec {
-                    const { &::mlirformat::OpSpec { name: #name, keys: &[#(#keys),*], fields: &[#(#fields),*], format: #format, custom: #custom, segments: ::mlirformat::Segments { operands: #seg_operands, results: #seg_results }, traits: <#static_ty as ::mlirformat::OpTraits>::TRAITS } }
+                    const { &::mlirformat::OpSpec { name: #name, keys: &[#(#keys),*], fields: &[#(#fields),*], format: #format, custom: #custom, segments: ::mlirformat::Segments { operands: #seg_operands, results: #seg_results }, traits: <#static_ty as ::mlirformat::OpTraits>::TRAITS, #ods_fields } }
                 }
 
                 #[inline]

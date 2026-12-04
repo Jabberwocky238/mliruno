@@ -17,7 +17,7 @@ use super::*;
 /// %true = shape.is_broadcastable [2,2], [3,1,2]
 /// %false = shape.is_broadcastable [2,2], [3,2]
 /// ```
-#[mlir::op("shape.is_broadcastable", format = "$shapes attr-dict `:` type($shapes)", results(result), traits(IsCommutative))]
+#[mlir::op("shape.is_broadcastable", format = "$shapes attr-dict `:` type($shapes)", results(result), traits(IsCommutative), kinds(results = [K::Integer]))]
 pub struct IsBroadcastableOp<'a> {
     #[slot(shapes_ty)]
     pub shapes: Vec<ValueId>,

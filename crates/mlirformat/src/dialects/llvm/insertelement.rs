@@ -2,7 +2,7 @@
 use super::*;
 
 /// `llvm.insertelement`: Insert an element into an LLVM vector.
-#[mlir::op("llvm.insertelement", format = "$value `,` $vector `[` $position `:` type($position) `]` attr-dict `:` type($vector)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("llvm.insertelement", format = "$value `,` $vector `[` $position `:` type($position) `]` attr-dict `:` type($vector)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector, K::Any, K::Integer], results = [K::Vector]))]
 pub struct InsertElementOp<'a> {
     #[slot(res)]
     pub vector: ValueId,

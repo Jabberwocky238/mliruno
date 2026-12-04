@@ -34,7 +34,7 @@ use super::*;
 /// - collectorOp is a Tcgen05MMACollectorOp attribute with matrix B as the collector buffer
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#tcgen05-mma-instructions-mma-ws)
-#[mlir::op("nvvm.tcgen05.mma.ws", format = "$matrixD `,` $matrixA `,` $matrixB `,` $idesc `,` $enableInputD (`,` $zeroColMask^)? attr-dict `:` `(` type($matrixD, $matrixA, $matrixB, $idesc, $enableInputD, $zeroColMask) `)`", traits(NVVMRequiresSM = [1002, 1012, 1102]))]
+#[mlir::op("nvvm.tcgen05.mma.ws", format = "$matrixD `,` $matrixA `,` $matrixB `,` $idesc `,` $enableInputD (`,` $zeroColMask^)? attr-dict `:` `(` type($matrixD, $matrixA, $matrixB, $idesc, $enableInputD, $zeroColMask) `)`", traits(NVVMRequiresSM = [1002, 1012, 1102]), ods("kind" = C::DialectCases("nvvm.tcgen05_mma_kind", Pick::OneOf(&["f16", "tf32", "f8f6f4", "i8"])), "collectorBBuffer" = C::DialectCases("nvvm.tcgen05_mma_collectorb", Pick::OneOf(&["b0", "b1", "b2", "b3"])), "collectorOp" = C::DialectCases("nvvm.tcgen05_mma_collectorop", Pick::OneOf(&["discard", "lastuse", "fill", "use"]))))]
 pub struct Tcgen05MMAWsOp<'a> {
     #[slot(matrix_d_ty, name = "matrixD")]
     pub matrix_d: ValueId,

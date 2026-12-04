@@ -1,6 +1,6 @@
 use super::*;
 
-#[mlir::op("complex.re", format = "$complex (`fastmath` `` $fastmath^)? attr-dict `:` type($complex)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise), effects())]
+#[mlir::op("complex.re", format = "$complex (`fastmath` `` $fastmath^)? attr-dict `:` type($complex)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise), effects(), ods("fastmath" = C::Dialect("arith.fastmath")), kinds(results = [K::Float]))]
 pub struct ReOp<'a> {
     #[slot(ty)]
     pub complex: ValueId,

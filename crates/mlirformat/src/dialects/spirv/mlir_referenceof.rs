@@ -17,7 +17,7 @@ use super::*;
 /// ```
 ///
 /// TODO Add support for composite specialization constants.
-#[mlir::op("spirv.mlir.referenceof", format = "$spec_const attr-dict `:` type($reference)", results(reference), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("spirv.mlir.referenceof", format = "$spec_const attr-dict `:` type($reference)", results(reference), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("spec_const" = C::FlatSymbolRef))]
 pub struct ReferenceOfOp<'a> {
     pub spec_const: Attribute<'a>,
     pub reference: Type<'a>,

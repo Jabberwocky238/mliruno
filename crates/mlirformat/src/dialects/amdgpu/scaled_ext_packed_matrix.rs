@@ -70,7 +70,7 @@ use super::*;
 /// all other combinations are reserved.
 ///
 /// Available on gfx1250+.
-#[mlir::op("amdgpu.scaled_ext_packed_matrix", format = "attr-dict $source `scale` `(` $scale `)` `blockSize` `(` $blockSize `)` `firstScaleLane` `(` $firstScaleLane`)` `firstScaleByte` `(` $firstScaleByte `)` `:` type($source) `,` type($scale) `->` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("amdgpu.scaled_ext_packed_matrix", format = "attr-dict $source `scale` `(` $scale `)` `blockSize` `(` $blockSize `)` `firstScaleLane` `(` $firstScaleLane`)` `firstScaleByte` `(` $firstScaleByte `)` `:` type($source) `,` type($scale) `->` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Any, K::Vector]))]
 pub struct ScaledExtPackedMatrixOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

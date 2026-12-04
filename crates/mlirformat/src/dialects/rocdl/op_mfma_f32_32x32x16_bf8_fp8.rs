@@ -10,7 +10,7 @@ use super::*;
 /// ```mlir
 /// %r0 = mfma.f32.32x32x16.bf8.fp8 %a0, %b0, %c0, 0, 0, none : (i64, i64, vector<16xf32>) -> vector<16xf32>
 /// ```
-#[mlir::op("rocdl.mfma.f32.32x32x16.bf8.fp8", format = "$a `,` $b `,` $c `,` $cbsz `,` $abid `,` $blgp attr-dict `:` functional-type($a $b $c, $res)", results(res))]
+#[mlir::op("rocdl.mfma.f32.32x32x16.bf8.fp8", format = "$a `,` $b `,` $c `,` $cbsz `,` $abid `,` $blgp attr-dict `:` functional-type($a $b $c, $res)", results(res), ods("cbsz" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "abid" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "blgp" = C::Dialect("rocdl.mfma_perm_b")), kinds(operands = [K::Any, K::Any, K::Vector], results = [K::Vector]))]
 pub struct mfma_f32_32x32x16_bf8_fp8<'a> {
     #[slot(a_ty)]
     pub a: ValueId,

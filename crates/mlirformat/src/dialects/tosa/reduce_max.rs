@@ -6,7 +6,7 @@ use super::*;
 /// Reduce a tensor along the given axis with a maximum operation.
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("tosa.reduce_max", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands), effects())]
+#[mlir::op("tosa.reduce_max", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands), effects(), ods("axis" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "nan_mode" = C::DialectCases("tosa.nan_mode", Pick::OneOf(&["PROPAGATE", "IGNORE"]))), kinds(operands = [K::Tensor], results = [K::Tensor]))]
 pub struct ReduceMaxOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

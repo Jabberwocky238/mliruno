@@ -7,7 +7,7 @@ use super::*;
 /// The two values to be converted are selected from the low or high half
 /// of `src` (a packed vector represented as an `i32`)
 /// on the basis of `srcLoHiSel`.
-#[mlir::op("rocdl.cvt.scalef32.pk.f32.fp8", format = "attr-dict $src `[` $srcLoHiSel `]` `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("rocdl.cvt.scalef32.pk.f32.fp8", format = "attr-dict $src `[` $srcLoHiSel `]` `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("srcLoHiSel" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Integer, K::Float], results = [K::Vector]))]
 pub struct CvtScaleF32PkF32Fp8Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,

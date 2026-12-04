@@ -1,6 +1,6 @@
 use super::*;
 
-#[mlir::op("index.shl", format = "$lhs `,` $rhs attr-dict", results(ty), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("index.shl", format = "$lhs `,` $rhs attr-dict", results(ty), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Index, K::Index], results = [K::Index]))]
 pub struct ShlOp<'a> {
     #[slot(ty)]
     pub lhs: ValueId,

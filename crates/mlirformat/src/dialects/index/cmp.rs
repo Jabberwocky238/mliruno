@@ -1,6 +1,6 @@
 use super::*;
 
-#[mlir::op("index.cmp", custom, results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("index.cmp", custom, results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("pred" = C::DialectCases("index.cmp_predicate", Pick::OneOf(&["eq", "ne", "slt", "sle", "sgt", "sge", "ult", "ule", "ugt", "uge"]))), kinds(operands = [K::Index, K::Index], results = [K::Integer]))]
 pub struct CmpOp<'a> {
     pub pred: Attribute<'a>,
     #[slot(ty)]

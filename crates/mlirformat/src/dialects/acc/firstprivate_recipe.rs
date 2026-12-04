@@ -69,7 +69,7 @@ use super::*;
 /// acc.parallel firstprivate(@firstprivate_memref -> %a : memref<10x20xf32>) {
 /// }
 /// ```
-#[mlir::op("acc.firstprivate.recipe", format = "$sym_name `:` $type attr-dict-with-keyword `init` $initRegion `copy` $copyRegion (`destroy` $destroyRegion^)?", traits(AutomaticAllocationScope, IsIsolatedFromAbove))]
+#[mlir::op("acc.firstprivate.recipe", format = "$sym_name `:` $type attr-dict-with-keyword `init` $initRegion `copy` $copyRegion (`destroy` $destroyRegion^)?", traits(AutomaticAllocationScope, IsIsolatedFromAbove), ods("sym_name" = C::Str, "type" = C::Type(None)))]
 pub struct FirstprivateRecipeOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,

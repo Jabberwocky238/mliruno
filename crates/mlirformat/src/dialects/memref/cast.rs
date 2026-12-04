@@ -49,7 +49,7 @@ use super::*;
 /// // Erase rank information.
 /// %5 = memref.cast %1 : memref<4x?xf32> to memref<*xf32>
 /// ```
-#[mlir::op("memref.cast", format = "$source attr-dict `:` type($source) `to` type($dest)", results(dest), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, MemRefsNormalizable, SameOperandsAndResultShape), effects())]
+#[mlir::op("memref.cast", format = "$source attr-dict `:` type($source) `to` type($dest)", results(dest), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, MemRefsNormalizable, SameOperandsAndResultShape), effects(), kinds(operands = [K::MemRef], results = [K::MemRef]))]
 pub struct CastOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

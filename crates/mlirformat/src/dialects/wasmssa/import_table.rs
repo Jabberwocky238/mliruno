@@ -11,7 +11,7 @@ use super::*;
 /// // Import the table `table` from `my_module` as @table_0
 /// wasmssa.import_table "table" from "my_module" as @table_0 {type = !wasmssa<tabletype !wasmssa.funcref [2:]>}
 /// ```
-#[mlir::op("wasmssa.import_table", format = "$importName `from` $moduleName `as` $sym_name attr-dict")]
+#[mlir::op("wasmssa.import_table", format = "$importName `from` $moduleName `as` $sym_name attr-dict", ods("sym_name" = C::Str, "moduleName" = C::Str, "importName" = C::Str))]
 pub struct TableImportOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,

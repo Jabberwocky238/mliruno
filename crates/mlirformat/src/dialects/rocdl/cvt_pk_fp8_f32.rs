@@ -11,7 +11,7 @@ use super::*;
 /// // Pack two f32 values into fp8 in the low word of old.
 /// %0 = rocdl.cvt.pk.fp8.f32 %a, %b -> %old[false] : i32
 /// ```
-#[mlir::op("rocdl.cvt.pk.fp8.f32", format = "attr-dict $srcA `,` $srcB `->` $old `[` $wordSel `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("rocdl.cvt.pk.fp8.f32", format = "attr-dict $srcA `,` $srcB `->` $old `[` $wordSel `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("wordSel" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Float, K::Float, K::Integer]))]
 pub struct CvtPkFp8F32Op<'a> {
     #[slot(src_a_ty, name = "srcA")]
     pub src_a: ValueId,

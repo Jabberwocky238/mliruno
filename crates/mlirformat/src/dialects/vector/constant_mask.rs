@@ -33,7 +33,7 @@ use super::*;
 ///         2 | 1    1    0
 ///         3 | 0    0    0
 /// ```
-#[mlir::op("vector.constant_mask", format = "$mask_dim_sizes attr-dict `:` qualified(type($result))", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("vector.constant_mask", format = "$mask_dim_sizes attr-dict `:` qualified(type($result))", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("mask_dim_sizes" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }), kinds(results = [K::Vector]))]
 pub struct ConstantMaskOp<'a> {
     #[attr(dense = "i64")]
     pub mask_dim_sizes: Attribute<'a>,

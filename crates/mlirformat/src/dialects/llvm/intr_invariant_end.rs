@@ -1,7 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
 
-#[mlir::op("llvm.intr.invariant.end", format = "$start `,` $size `,` $ptr attr-dict `:` qualified(type($ptr))")]
+#[mlir::op("llvm.intr.invariant.end", format = "$start `,` $size `,` $ptr attr-dict `:` qualified(type($ptr))", ods("size" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }))]
 pub struct InvariantEndOp<'a> {
     #[slot(start_ty)]
     pub start: ValueId,

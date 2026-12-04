@@ -3,7 +3,7 @@ use super::*;
 
 /// `omp.unroll_partial(%cli) {unroll_factor = 4 : i64}` (OpenMPDialect.cpp): the factor among the
 /// attributes
-#[mlir::op("omp.unroll_partial", custom)]
+#[mlir::op("omp.unroll_partial", custom, ods("unroll_factor" = C::Int { width: 64, sign: Sign::Signless, min: Some(1), cases: None }))]
 pub struct UnrollPartialOp<'a> {
     #[slot(applyee_ty)]
     pub applyee: ValueId,

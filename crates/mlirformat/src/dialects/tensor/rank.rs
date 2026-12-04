@@ -11,7 +11,7 @@ use super::*;
 /// %0 = tensor.rank %arg0 : tensor<*xf32>
 /// %1 = tensor.rank %arg1 : tensor<?x?xf32>
 /// ```
-#[mlir::op("tensor.rank", format = "$tensor attr-dict `:` type($tensor)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("tensor.rank", format = "$tensor attr-dict `:` type($tensor)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Tensor], results = [K::Index]))]
 pub struct RankOp<'a> {
     #[slot(tensor_ty)]
     pub tensor: ValueId,

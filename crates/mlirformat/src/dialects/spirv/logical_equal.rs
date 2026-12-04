@@ -17,7 +17,7 @@ use super::*;
 /// %2 = spirv.LogicalEqual %0, %1 : i1
 /// %2 = spirv.LogicalEqual %0, %1 : vector<4xi1>
 /// ```
-#[mlir::op("spirv.LogicalEqual", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative, SameOperandsAndResultShape, SameTypeOperands, UsableInSpecConstantOp), effects())]
+#[mlir::op("spirv.LogicalEqual", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative, SameOperandsAndResultShape, SameTypeOperands, UsableInSpecConstantOp), effects(), kinds(operands = [K::BoolLike, K::BoolLike], results = [K::BoolLike]))]
 pub struct LogicalEqualOp<'a> {
     #[slot(operand1_ty)]
     pub operand1: ValueId,

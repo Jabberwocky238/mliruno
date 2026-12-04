@@ -24,7 +24,7 @@ use super::*;
 ///
 /// See the following link for more details:
 /// https://llvm.org/docs/LangRef.html#load-instruction
-#[mlir::op("llvm.load", format = "(`volatile` $volatile_^)? $addr (`atomic` (`syncscope` `(` $syncscope^ `)`)? $ordering^)? (`invariant` $invariant^)? (`invariant_group` $invariantGroup^)? (`dereferenceable` `` $dereferenceable^)? attr-dict `:` qualified(type($addr)) `->` type($res)", results(res), effects(custom))]
+#[mlir::op("llvm.load", format = "(`volatile` $volatile_^)? $addr (`atomic` (`syncscope` `(` $syncscope^ `)`)? $ordering^)? (`invariant` $invariant^)? (`invariant_group` $invariantGroup^)? (`dereferenceable` `` $dereferenceable^)? attr-dict `:` qualified(type($addr)) `->` type($res)", results(res), effects(custom), ods("alignment" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }, "volatile_" = C::Unit, "nontemporal" = C::Unit, "invariant" = C::Unit, "invariantGroup" = C::Unit, "ordering" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: Some(&[0, 1, 2, 4, 5, 6, 7]) }, "syncscope" = C::Str))]
 pub struct LoadOp<'a> {
     #[slot(addr_ty)]
     pub addr: ValueId,

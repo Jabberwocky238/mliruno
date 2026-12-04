@@ -29,7 +29,7 @@ use super::*;
 /// ```mlir
 /// %0 = spirv.KHR.SubgroupBallot %predicate : vector<4xi32>
 /// ```
-#[mlir::op("spirv.KHR.SubgroupBallot", format = "$predicate attr-dict `:` type($result)", results(result))]
+#[mlir::op("spirv.KHR.SubgroupBallot", format = "$predicate attr-dict `:` type($result)", results(result), kinds(operands = [K::Bool], results = [K::Vector]))]
 pub struct KHRSubgroupBallotOp<'a> {
     #[slot(predicate_ty)]
     pub predicate: ValueId,

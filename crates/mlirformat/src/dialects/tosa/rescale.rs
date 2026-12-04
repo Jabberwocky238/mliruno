@@ -40,7 +40,7 @@ use super::*;
 /// | signed 8 to unsigned 8 | int8  | uint8  |  false         |  true           |
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("tosa.rescale", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects())]
+#[mlir::op("tosa.rescale", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects(), ods("scale32" = C::Bool, "rounding_mode" = C::DialectCases("tosa.rounding_mode", Pick::OneOf(&["SINGLE_ROUND", "INEXACT_ROUND", "DOUBLE_ROUND"])), "per_channel" = C::Bool, "input_unsigned" = C::Bool, "output_unsigned" = C::Bool), kinds(operands = [K::Tensor, K::Tensor, K::Tensor, K::Any, K::Any], results = [K::Tensor]))]
 pub struct RescaleOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

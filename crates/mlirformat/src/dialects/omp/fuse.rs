@@ -22,7 +22,7 @@ use super::*;
 /// by a loop fusion. The `first` attribute is the first loop of the sequence
 /// that will be affected and the `count` attribute is the number of loops that
 /// are affected by the loop fusion.
-#[mlir::op("omp.fuse", format = "custom<LoopTransformClis>($generatees, $applyees) oilist( `looprange` `(` `first` `=` $first `,` `count` `=` $count `)` ) attr-dict", traits(AttrSizedOperandSegments))]
+#[mlir::op("omp.fuse", format = "custom<LoopTransformClis>($generatees, $applyees) oilist( `looprange` `(` `first` `=` $first `,` `count` `=` $count `)` ) attr-dict", traits(AttrSizedOperandSegments), ods("first" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }, "count" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }))]
 pub struct FuseOp<'a> {
     #[slot(generatees_ty)]
     pub generatees: Vec<ValueId>,

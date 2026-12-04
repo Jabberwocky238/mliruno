@@ -16,7 +16,7 @@ use super::*;
 /// // Async load from global pointer to LDS (address space 1 only).
 /// rocdl.load.async.to.lds %global, %shared, 4, 0, 0 : !llvm.ptr<1>, !llvm.ptr<3>
 /// ```
-#[mlir::op("rocdl.global.load.async.lds", format = "$globalPtr `,` $ldsPtr `,` $size `,` $offset `,` custom<CachePolicy>($aux) attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))", effects(read(operand = 0), write(operand = 1)))]
+#[mlir::op("rocdl.global.load.async.lds", format = "$globalPtr `,` $ldsPtr `,` $size `,` $offset `,` custom<CachePolicy>($aux) attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))", effects(read(operand = 0), write(operand = 1)), ods("size" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "offset" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "aux" = C::AnyOf(&[C::Dialect("rocdl.pre_gfx12_cache_policy"), C::Dialect("rocdl.gfx942_cache_policy"), C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }])))]
 pub struct GlobalLoadAsyncLDSOp<'a> {
     #[slot(global_ptr_ty, name = "globalPtr")]
     pub global_ptr: ValueId,

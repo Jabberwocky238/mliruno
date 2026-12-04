@@ -17,7 +17,7 @@ use super::*;
 /// %4 = spirv.ULessThan %0, %1 : i32
 /// %5 = spirv.ULessThan %2, %3 : vector<4xi32>
 /// ```
-#[mlir::op("spirv.ULessThan", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultShape, SameTypeOperands, UnsignedOp, UsableInSpecConstantOp), effects())]
+#[mlir::op("spirv.ULessThan", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultShape, SameTypeOperands, UnsignedOp, UsableInSpecConstantOp), effects(), kinds(results = [K::BoolLike]))]
 pub struct ULessThanOp<'a> {
     #[slot(operand1_ty)]
     pub operand1: ValueId,

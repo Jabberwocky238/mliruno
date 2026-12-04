@@ -2,7 +2,7 @@
 use super::*;
 
 /// `spirv.mlir.loop control(Unroll) -> i32 { .. }`
-#[mlir::op("spirv.mlir.loop", custom, results(results))]
+#[mlir::op("spirv.mlir.loop", custom, results(results), ods("loop_control" = C::Dialect("spirv.loop_control")))]
 pub struct LoopOp<'a> {
     #[attr(dialect = "spirv.loop_control")]
     pub loop_control: Attribute<'a>,

@@ -40,7 +40,7 @@ use super::*;
 /// (see [vector.transfer_read](../Vector/#vectortransfer_read-mlirvectortransferreadop)).
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("affine.vector_load", results(result), traits(MemRefsNormalizable), effects(read(operand = 0)))]
+#[mlir::op("affine.vector_load", results(result), traits(MemRefsNormalizable), effects(read(operand = 0)), kinds(results = [K::Vector]))]
 pub struct AffineVectorLoadOp<'a> {
     #[slot(memref_ty)]
     pub memref: ValueId,

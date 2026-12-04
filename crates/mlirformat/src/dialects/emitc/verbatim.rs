@@ -48,7 +48,7 @@ use super::*;
 /// typedef float f32;
 /// #pragma my var=v1 property
 /// ```
-#[mlir::op("emitc.verbatim", format = "$value (`args` $fmtArgs^ `:` type($fmtArgs))? attr-dict")]
+#[mlir::op("emitc.verbatim", format = "$value (`args` $fmtArgs^ `:` type($fmtArgs))? attr-dict", ods("value" = C::Str))]
 pub struct VerbatimOp<'a> {
     #[slot(fmt_args_ty, name = "fmtArgs")]
     pub fmt_args: Vec<ValueId>,

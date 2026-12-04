@@ -18,7 +18,7 @@ use super::*;
 /// %0 = spirv.OuterProduct %vector1, %vector2 :
 ///     vector<3xf32>, vector<2xf32> -> !spirv.matrix<2 x vector<3xf32>>
 /// ```
-#[mlir::op("spirv.OuterProduct", format = "$vector1 `,` $vector2 attr-dict `:` type($vector1) `,` type($vector2) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("spirv.OuterProduct", format = "$vector1 `,` $vector2 attr-dict `:` type($vector1) `,` type($vector2) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector, K::Vector]))]
 pub struct OuterProductOp<'a> {
     #[slot(vector1_ty)]
     pub vector1: ValueId,

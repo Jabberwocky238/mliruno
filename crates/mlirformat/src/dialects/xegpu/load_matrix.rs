@@ -34,7 +34,7 @@ use super::*;
 ///       : !xegpu.mem_desc<128x128xf16, #xegpu.mem_layout<stride = [1, 128], block = [16, 16]>>
 ///       , index, index -> vector<128x128xf16>
 /// ```
-#[mlir::op("xegpu.load_matrix", format = "$mem_desc `` custom<DynamicIndexList>($offsets, $const_offsets) prop-dict attr-dict `` `:` type($mem_desc, $offsets) `->` qualified(type($res))", results(res), effects(read(op)))]
+#[mlir::op("xegpu.load_matrix", format = "$mem_desc `` custom<DynamicIndexList>($offsets, $const_offsets) prop-dict attr-dict `` `:` type($mem_desc, $offsets) `->` qualified(type($res))", results(res), effects(read(op)), ods("const_offsets" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }, "subgroup_block_io" = C::Unit))]
 pub struct LoadMatrixOp<'a> {
     #[slot(mem_desc_ty)]
     pub mem_desc: ValueId,

@@ -9,7 +9,7 @@ use super::*;
 /// thread to block until all prior `tcgen05.st` operations issued by the
 /// executing thread have completed.
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#tcgen05-instructions-tcgen05-wait)
-#[mlir::op("nvvm.tcgen05.wait", format = "$kind attr-dict", traits(NVVMRequiresSM = [1002, 1012, 1102]))]
+#[mlir::op("nvvm.tcgen05.wait", format = "$kind attr-dict", traits(NVVMRequiresSM = [1002, 1012, 1102]), ods("kind" = C::DialectCases("nvvm.tcgen05_wait", Pick::OneOf(&["load", "store"]))))]
 pub struct Tcgen05WaitOp<'a> {
     #[attr(dialect = "nvvm.tcgen05_wait")]
     pub kind: Attribute<'a>,

@@ -11,7 +11,7 @@ use super::*;
 /// `deduplicate` is set, do not add the given Payload IR operation, value, or
 /// parameter more than once to the final list regardless of it coming from the
 /// same or different handles. Consumes the operands and produces a new handle.
-#[mlir::op("transform.merge_handles", format = "(`deduplicate` $deduplicate^)? $handles attr-dict `:` type($result)", results(result), traits(SameOperandsAndResultType), effects(custom))]
+#[mlir::op("transform.merge_handles", format = "(`deduplicate` $deduplicate^)? $handles attr-dict `:` type($result)", results(result), traits(SameOperandsAndResultType), effects(custom), ods("deduplicate" = C::Unit))]
 pub struct MergeHandlesOp<'a> {
     #[slot(result)]
     pub handles: Vec<ValueId>,

@@ -26,7 +26,7 @@ use super::*;
 /// ```mlir
 /// %0 = spirv.GL.UnpackSnorm4x8 %1 : i32 -> vector<4xf32>
 /// ```
-#[mlir::op("spirv.GL.UnpackSnorm4x8", format = "attr-dict $operand `:` type($operand) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("spirv.GL.UnpackSnorm4x8", format = "attr-dict $operand `:` type($operand) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Integer], results = [K::Vector]))]
 pub struct GLUnpackSnorm4x8Op<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,

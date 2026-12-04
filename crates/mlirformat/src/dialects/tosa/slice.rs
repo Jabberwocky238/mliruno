@@ -6,7 +6,7 @@ use super::*;
 /// Extracts a slice of input1, beginning at the start coordinates,
 /// and extending for size elements in each direction.
 /// No data conversion happens during a slice operation.
-#[mlir::op("tosa.slice", format = "$input1 `,` $start `,` $size attr-dict `:` functional-type($input1 $start $size, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands), effects())]
+#[mlir::op("tosa.slice", format = "$input1 `,` $start `,` $size attr-dict `:` functional-type($input1 $start $size, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands), effects(), kinds(operands = [K::Tensor, K::Any, K::Any], results = [K::Tensor]))]
 pub struct SliceOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,

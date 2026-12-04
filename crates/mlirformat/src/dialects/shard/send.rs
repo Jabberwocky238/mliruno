@@ -5,7 +5,7 @@ use super::*;
 ///
 /// Send input tensor to device `destination`, which is defined by its in-group
 /// multi-index. The groups are defined by `grid_axes`.
-#[mlir::op("shard.send", format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? `destination` `=` custom<DynamicIndexList>($destination_dynamic, $destination) attr-dict `:` functional-type($input $destination_dynamic, $result)", results(result))]
+#[mlir::op("shard.send", format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? `destination` `=` custom<DynamicIndexList>($destination_dynamic, $destination) attr-dict `:` functional-type($input $destination_dynamic, $result)", results(result), ods("grid" = C::FlatSymbolRef, "grid_axes" = C::DenseArray { elem: Elem::Int(16), order: None, min: None }, "destination" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }), kinds(results = [K::Tensor]))]
 pub struct SendOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

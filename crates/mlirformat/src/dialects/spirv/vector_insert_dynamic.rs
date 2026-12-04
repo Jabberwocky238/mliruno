@@ -23,7 +23,7 @@ use super::*;
 /// %scalar = ... : f32
 /// %2 = spirv.VectorInsertDynamic %scalar, %0[%1] : vector<8xf32>, i32
 /// ```
-#[mlir::op("spirv.VectorInsertDynamic", format = "$component `,` $vector `[` $index `]` attr-dict `:` type($vector) `,` type($index)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("spirv.VectorInsertDynamic", format = "$component `,` $vector `[` $index `]` attr-dict `:` type($vector) `,` type($index)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector, K::Any, K::Integer], results = [K::Vector]))]
 pub struct VectorInsertDynamicOp<'a> {
     #[slot(result)]
     pub vector: ValueId,

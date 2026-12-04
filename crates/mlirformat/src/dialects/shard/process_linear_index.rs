@@ -9,7 +9,7 @@ use super::*;
 /// ```
 /// if `@grid` has shape `(10, 20, 30)`, a device with multi
 /// index `(1, 2, 3)` will have linear index `3 + 30*2 + 20*30*1`.
-#[mlir::op("shard.process_linear_index", format = "`on` $grid attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("shard.process_linear_index", format = "`on` $grid attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("grid" = C::FlatSymbolRef), kinds(results = [K::Index]))]
 pub struct ProcessLinearIndexOp<'a> {
     pub grid: Attribute<'a>,
     #[dtype(is = index)]

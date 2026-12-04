@@ -3,7 +3,7 @@ use super::*;
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vp.reduce.smin", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("llvm.intr.vp.reduce.smin", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Integer, K::Vector, K::Vector, K::Integer]))]
 pub struct VPReduceSMinOp<'a> {
     #[slot(satrt_value_ty)]
     pub satrt_value: ValueId,

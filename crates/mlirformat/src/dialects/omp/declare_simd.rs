@@ -44,7 +44,7 @@ use super::*;
 /// a single SIMD loop.
 ///
 /// Generic form only (directive `custom<AlignedClause>`).
-#[mlir::op("omp.declare_simd", traits(AttrSizedOperandSegments))]
+#[mlir::op("omp.declare_simd", traits(AttrSizedOperandSegments), ods("inbranch" = C::Unit, "notinbranch" = C::Unit, "simdlen" = C::Int { width: 64, sign: Sign::Signless, min: Some(1), cases: None }))]
 pub struct DeclareSimdOp<'a> {
     #[slot(aligned_vars_ty)]
     pub aligned_vars: Vec<ValueId>,

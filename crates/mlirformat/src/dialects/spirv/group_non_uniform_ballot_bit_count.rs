@@ -30,7 +30,7 @@ use super::*;
 /// ```mlir
 /// %count = spirv.GroupNonUniformBallotBitCount <Subgroup> <Reduce> %val : vector<4xi32> -> i32
 /// ```
-#[mlir::op("spirv.GroupNonUniformBallotBitCount", format = "$execution_scope $group_operation $value attr-dict `:` type($value) `->` type($result)", results(result))]
+#[mlir::op("spirv.GroupNonUniformBallotBitCount", format = "$execution_scope $group_operation $value attr-dict `:` type($value) `->` type($result)", results(result), ods("execution_scope" = C::DialectCases("spirv.scope", Pick::OneOf(&["CrossDevice", "Device", "Workgroup", "Subgroup", "Invocation", "QueueFamily", "ShaderCallKHR"])), "group_operation" = C::DialectCases("spirv.group_operation", Pick::OneOf(&["Reduce", "InclusiveScan", "ExclusiveScan", "ClusteredReduce", "PartitionedReduceNV", "PartitionedInclusiveScanNV", "PartitionedExclusiveScanNV"]))), kinds(operands = [K::Vector]))]
 pub struct GroupNonUniformBallotBitCountOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,

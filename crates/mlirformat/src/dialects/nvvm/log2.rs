@@ -6,7 +6,7 @@ use super::*;
 /// Computes a fast approximation of the base-2 logarithm of the input
 /// value. The `ftz` attribute, when set, flushes subnormal inputs and
 /// results to sign-preserving zero.
-#[mlir::op("nvvm.log2", format = "$src attr-dict `:` type($src)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
+#[mlir::op("nvvm.log2", format = "$src attr-dict `:` type($src)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects(), ods("ftz" = C::Bool), kinds(operands = [K::Float], results = [K::Float]))]
 pub struct Log2Op<'a> {
     #[slot(res)]
     pub src: ValueId,

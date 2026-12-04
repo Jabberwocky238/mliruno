@@ -38,7 +38,7 @@ use super::*;
 ///   pdl.replace %root2 with %op2
 /// }
 /// ```
-#[mlir::op("pdl.rewrite", format = "($root^)? (`with` $name^ (`(` $externalArgs^ `:` type($externalArgs) `)`)?)? ($bodyRegion^)? attr-dict-with-keyword", traits(AttrSizedOperandSegments, HasParent = [PatternOp], IsTerminator, NoRegionArguments, NoTerminator, SingleBlock))]
+#[mlir::op("pdl.rewrite", format = "($root^)? (`with` $name^ (`(` $externalArgs^ `:` type($externalArgs) `)`)?)? ($bodyRegion^)? attr-dict-with-keyword", traits(AttrSizedOperandSegments, HasParent = [PatternOp], IsTerminator, NoRegionArguments, NoTerminator, SingleBlock), ods("name" = C::Str))]
 pub struct RewriteOp<'a> {
     #[slot(root_ty)]
     pub root: Vec<ValueId>,

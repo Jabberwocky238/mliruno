@@ -29,7 +29,7 @@ use super::*;
 /// %0 = spirv.EXT.AtomicFAdd <Device> <None> %pointer, %value :
 ///                        !spirv.ptr<f32, StorageBuffer>
 /// ```
-#[mlir::op("spirv.EXT.AtomicFAdd", format = "$memory_scope $semantics $pointer `,` $value attr-dict `:` type($pointer)", results(result))]
+#[mlir::op("spirv.EXT.AtomicFAdd", format = "$memory_scope $semantics $pointer `,` $value attr-dict `:` type($pointer)", results(result), ods("memory_scope" = C::DialectCases("spirv.scope", Pick::OneOf(&["CrossDevice", "Device", "Workgroup", "Subgroup", "Invocation", "QueueFamily", "ShaderCallKHR"])), "semantics" = C::Dialect("spirv.memory_semantics")))]
 pub struct EXTAtomicFAddOp<'a> {
     #[slot(pointer_ty)]
     pub pointer: ValueId,

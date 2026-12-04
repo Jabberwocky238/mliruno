@@ -8,7 +8,7 @@ use super::*;
 /// ```mlir
 /// %x = shape.const_size 10
 /// ```
-#[mlir::op("shape.const_size", format = "$value attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike), effects())]
+#[mlir::op("shape.const_size", format = "$value attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike), effects(), ods("value" = C::Index))]
 pub struct ConstSizeOp<'a> {
     #[attr(int = "index")]
     pub value: Attribute<'a>,

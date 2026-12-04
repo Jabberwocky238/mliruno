@@ -3,7 +3,7 @@ use super::*;
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.experimental.vp.strided.store")]
+#[mlir::op("llvm.intr.experimental.vp.strided.store", kinds(operands = [K::Vector, K::Any, K::Integer, K::Vector, K::Integer]))]
 pub struct VPStridedStoreOp<'a> {
     #[slot(val_ty)]
     pub val: ValueId,

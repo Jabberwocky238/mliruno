@@ -35,7 +35,7 @@ use super::*;
 /// that they operate on, so the target op is guaranteed to still exist. The
 /// target handle is invalidated because a pass may arbitrarily modify the body
 /// of targeted ops.
-#[mlir::op("transform.apply_registered_pass", format = "$pass_name (`with` `options` `=` custom<ApplyRegisteredPassOptions>($options, $dynamic_options)^)? `to` $target attr-dict `:` functional-type($target $dynamic_options, $result)", results(result), effects(custom))]
+#[mlir::op("transform.apply_registered_pass", format = "$pass_name (`with` `options` `=` custom<ApplyRegisteredPassOptions>($options, $dynamic_options)^)? `to` $target attr-dict `:` functional-type($target $dynamic_options, $result)", results(result), effects(custom), ods("pass_name" = C::Str))]
 pub struct ApplyRegisteredPassOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

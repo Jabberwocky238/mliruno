@@ -12,7 +12,7 @@ use super::*;
 /// }
 /// llvm.mlir.global internal constant @has_any_comdat(1 : i64) comdat(@__llvm_comdat::@any) : i64
 /// ```
-#[mlir::op("llvm.comdat", format = "$sym_name $body attr-dict", traits(NoRegionArguments, NoTerminator, SymbolTable))]
+#[mlir::op("llvm.comdat", format = "$sym_name $body attr-dict", traits(NoRegionArguments, NoTerminator, SymbolTable), ods("sym_name" = C::Str))]
 pub struct ComdatOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,

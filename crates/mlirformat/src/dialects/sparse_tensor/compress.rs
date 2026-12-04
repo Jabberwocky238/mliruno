@@ -23,7 +23,7 @@ use super::*;
 /// %result = sparse_tensor.compress %values, %filled, %added, %count into %tensor[%i]
 ///   : memref<?xf64>, memref<?xi1>, memref<?xindex>, tensor<4x4xf64, #CSR>
 /// ```
-#[mlir::op("sparse_tensor.compress", format = "$values `,` $filled `,` $added `,` $count `into` $tensor `[` $lvlCoords `]` attr-dict `:` type($values) `,` type($filled) `,` type($added) `,` type($tensor)", results(result))]
+#[mlir::op("sparse_tensor.compress", format = "$values `,` $filled `,` $added `,` $count `into` $tensor `[` $lvlCoords `]` attr-dict `:` type($values) `,` type($filled) `,` type($added) `,` type($tensor)", results(result), kinds(results = [K::Tensor]))]
 pub struct CompressOp<'a> {
     #[slot(values_ty)]
     pub values: ValueId,

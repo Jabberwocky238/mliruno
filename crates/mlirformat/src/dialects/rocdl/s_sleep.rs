@@ -9,7 +9,7 @@ use super::*;
 /// // Sleep for a minimum duration.
 /// rocdl.s.sleep 0
 /// ```
-#[mlir::op("rocdl.s.sleep", format = "attr-dict $count")]
+#[mlir::op("rocdl.s.sleep", format = "attr-dict $count", ods("count" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }))]
 pub struct SSleepOp<'a> {
     #[attr(int = "i32")]
     pub count: Attribute<'a>,

@@ -19,7 +19,7 @@ use super::*;
 /// ```mlir
 /// %0 = ml_program.global_load @foobar : tensor<?xi32>
 /// ```
-#[mlir::op("ml_program.global_load", format = "$global `:` type($result) attr-dict", results(result), effects(read(operand = 0)))]
+#[mlir::op("ml_program.global_load", format = "$global `:` type($result) attr-dict", results(result), effects(read(operand = 0)), ods("global" = C::SymbolRef))]
 pub struct GlobalLoadOp<'a> {
     pub global: Attribute<'a>,
     pub result: Type<'a>,

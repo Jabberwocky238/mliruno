@@ -19,7 +19,7 @@ use super::*;
 /// %1 = spirv.CompositeExtract %0[0 : i32] : !spirv.struct<(!spirv.arm.tensor<1x32x32xf32>, !spirv.arm.tensor<1x32x32xf32>)>
 /// %2 = spirv.CompositeExtract %0[1 : i32] : !spirv.struct<(!spirv.arm.tensor<1x32x32xf32>, !spirv.arm.tensor<1x32x32xf32>)>
 /// ```
-#[mlir::op("spirv.Tosa.FFT2D", format = "`inverse` `=` $inverse `,` `local_bound` `=` $local_bound `,` $input_real `,` $input_imag attr-dict `:` qualified(type($input_real)) `,` qualified(type($input_imag)) `->` qualified(type($output))", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("spirv.Tosa.FFT2D", format = "`inverse` `=` $inverse `,` `local_bound` `=` $local_bound `,` $input_real `,` $input_imag attr-dict `:` qualified(type($input_real)) `,` qualified(type($input_imag)) `->` qualified(type($output))", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("inverse" = C::Bool, "local_bound" = C::Bool))]
 pub struct TosaFFT2DOp<'a> {
     #[slot(input_real_ty)]
     pub input_real: ValueId,

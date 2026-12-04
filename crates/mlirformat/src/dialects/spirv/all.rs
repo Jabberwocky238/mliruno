@@ -14,7 +14,7 @@ use super::*;
 /// ```mlir
 /// %result = spirv.All %vector : vector<4xi1>
 /// ```
-#[mlir::op("spirv.All", format = "$vector attr-dict `:` type($vector)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("spirv.All", format = "$vector attr-dict `:` type($vector)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector], results = [K::Bool]))]
 pub struct AllOp<'a> {
     #[slot(vector_ty)]
     pub vector: ValueId,

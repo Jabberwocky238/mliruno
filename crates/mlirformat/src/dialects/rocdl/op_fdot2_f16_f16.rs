@@ -12,7 +12,7 @@ use super::*;
 /// ```mlir
 /// %r = rocdl.fdot2.f16.f16 %a, %b, %c : (vector<2xf16>, vector<2xf16>, f16) -> f16
 /// ```
-#[mlir::op("rocdl.fdot2.f16.f16", format = "$a `,` $b `,` $c attr-dict `:` functional-type($a $b $c, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("rocdl.fdot2.f16.f16", format = "$a `,` $b `,` $c attr-dict `:` functional-type($a $b $c, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector, K::Vector, K::Any]))]
 pub struct fdot2_f16_f16<'a> {
     #[slot(a_ty)]
     pub a: ValueId,

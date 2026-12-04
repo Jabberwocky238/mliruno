@@ -15,7 +15,7 @@ use super::*;
 /// // Code emitted for the operation above.
 /// bool v2 = !v1;
 /// ```
-#[mlir::op("emitc.logical_not", format = "$operand attr-dict `:` qualified(type($operand))", results(result))]
+#[mlir::op("emitc.logical_not", format = "$operand attr-dict `:` qualified(type($operand))", results(result), kinds(results = [K::Integer]))]
 pub struct LogicalNotOp<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,

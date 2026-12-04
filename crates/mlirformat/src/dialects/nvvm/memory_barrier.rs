@@ -8,7 +8,7 @@ use super::*;
 /// operations requested by this thread following the membar instruction.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#parallel-synchronization-and-communication-instructions-membar)
-#[mlir::op("nvvm.memory.barrier", format = "$scope attr-dict")]
+#[mlir::op("nvvm.memory.barrier", format = "$scope attr-dict", ods("scope" = C::DialectCases("nvvm.mem_scope", Pick::OneOf(&["cta", "cluster", "gpu", "sys"]))))]
 pub struct MembarOp<'a> {
     #[attr(dialect = "nvvm.mem_scope")]
     pub scope: Attribute<'a>,

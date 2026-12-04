@@ -31,7 +31,7 @@ use super::*;
 ///       cache_control=#xevm.load_cache_control<Default>}>
 ///     : (!llvm.ptr<1>, i32, i32, i32, i32, i32, vector<8xi32>)
 /// ```
-#[mlir::op("xevm.blockstore2d", format = "$ptr `,` $base_width `,` $base_height `,` $base_pitch `,` $x `,` $y `,` $stored_val prop-dict attr-dict `:` `(` qualified(type($ptr)) `,` qualified(type($base_width)) `,` qualified(type($base_height)) `,` qualified(type($base_pitch)) `,` qualified(type($x)) `,` qualified(type($y)) `,` qualified(type($stored_val)) `)`", effects(write(operand = 0)))]
+#[mlir::op("xevm.blockstore2d", format = "$ptr `,` $base_width `,` $base_height `,` $base_pitch `,` $x `,` $y `,` $stored_val prop-dict attr-dict `:` `(` qualified(type($ptr)) `,` qualified(type($base_width)) `,` qualified(type($base_height)) `,` qualified(type($base_pitch)) `,` qualified(type($x)) `,` qualified(type($y)) `,` qualified(type($stored_val)) `)`", effects(write(operand = 0)), ods("elem_size_in_bits" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "tile_width" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "tile_height" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "cache_control" = C::DialectCases("xevm.store_cache_control", Pick::OneOf(&["Use_Default", "L1uc_L2uc_L3uc", "L1uc_L2uc_L3wb", "L1uc_L2wb_L3uc", "L1uc_L2wb_L3wb", "L1wt_L2uc_L3uc", "L1wt_L2uc_L3wb", "L1wt_L2wb_L3uc", "L1wt_L2wb_L3wb", "L1s_L2uc_L3uc", "L1s_L2uc_L3wb", "L1s_L2wb_L3uc", "L1s_L2wb_L3wb", "L1wb_L2uc_L3uc", "L1wb_L2wb_L3uc", "L1wb_L2uc_L3wb"]))), kinds(operands = [K::Any, K::Integer, K::Integer, K::Integer, K::Integer, K::Integer, K::Vector]))]
 pub struct BlockStore2dOp<'a> {
     #[slot(ptr_ty)]
     pub ptr: ValueId,

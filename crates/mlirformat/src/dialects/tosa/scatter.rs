@@ -14,7 +14,7 @@ use super::*;
 ///
 /// This operation is not pure. Undefined behaviour may occur if the specified
 /// indices are out of range or duplicate indices are provided.
-#[mlir::op("tosa.scatter", format = "$values_in `,` $indices `,` $input attr-dict `:` functional-type($values_in $indices $input, $values_out)", results(values_out), traits(TosaOp, TosaResolvableShapeOperands), effects())]
+#[mlir::op("tosa.scatter", format = "$values_in `,` $indices `,` $input attr-dict `:` functional-type($values_in $indices $input, $values_out)", results(values_out), traits(TosaOp, TosaResolvableShapeOperands), effects(), kinds(operands = [K::Tensor, K::Any, K::Tensor], results = [K::Tensor]))]
 pub struct ScatterOp<'a> {
     #[slot(values_in_ty)]
     pub values_in: ValueId,

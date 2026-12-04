@@ -9,7 +9,7 @@ use super::*;
 /// with respect to the prior tcgen05 and execution ordering operations.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#tensorcore-5th-generation-instructions-tcgen05-fence)
-#[mlir::op("nvvm.tcgen05.fence", format = "$kind attr-dict", traits(NVVMRequiresSM = [1002, 1012, 1102]))]
+#[mlir::op("nvvm.tcgen05.fence", format = "$kind attr-dict", traits(NVVMRequiresSM = [1002, 1012, 1102]), ods("kind" = C::DialectCases("nvvm.tcgen05_fence", Pick::OneOf(&["before", "after"]))))]
 pub struct Tcgen05FenceOp<'a> {
     #[attr(dialect = "nvvm.tcgen05_fence")]
     pub kind: Attribute<'a>,

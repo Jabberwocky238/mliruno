@@ -10,7 +10,7 @@ use super::*;
 /// element of `a` is stored in the upper 4 bits of `dst`.
 /// The `relu` attribute, when set, lowers to the '.relu' variant of
 /// the cvt instruction.
-#[mlir::op("nvvm.convert.bf16x2.to.f4x2", format = "$src attr-dict `:` type($src) `->` type($dst) `(` $dstTy `)`", results(dst))]
+#[mlir::op("nvvm.convert.bf16x2.to.f4x2", format = "$src attr-dict `:` type($src) `->` type($dst) `(` $dstTy `)`", results(dst), ods("relu" = C::Bool), kinds(operands = [K::Vector], results = [K::Integer]))]
 pub struct ConvertBF16x2ToF4x2Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,

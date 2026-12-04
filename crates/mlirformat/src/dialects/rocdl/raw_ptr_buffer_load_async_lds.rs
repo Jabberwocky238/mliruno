@@ -16,7 +16,7 @@ use super::*;
 /// // Async buffer load to LDS via buffer resource pointer.
 /// rocdl.raw.ptr.buffer.load.async.lds %rsrc, %ldsPtr, %size, %voffset, %soffset, %offset, 0
 /// ```
-#[mlir::op("rocdl.raw.ptr.buffer.load.async.lds", format = "$rsrc `,` $ldsPtr `,` $size `,` $voffset `,` $soffset `,` $offset `,` custom<CachePolicy>($aux) attr-dict", effects(read(operand = 0), write(operand = 1)))]
+#[mlir::op("rocdl.raw.ptr.buffer.load.async.lds", format = "$rsrc `,` $ldsPtr `,` $size `,` $voffset `,` $soffset `,` $offset `,` custom<CachePolicy>($aux) attr-dict", effects(read(operand = 0), write(operand = 1)), ods("aux" = C::AnyOf(&[C::Dialect("rocdl.pre_gfx12_cache_policy"), C::Dialect("rocdl.gfx942_cache_policy"), C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }])), kinds(operands = [K::Any, K::Any, K::Integer, K::Integer, K::Integer, K::Integer]))]
 pub struct RawPtrBufferLoadAsyncLdsOp<'a> {
     #[slot(rsrc_ty)]
     pub rsrc: ValueId,

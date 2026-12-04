@@ -13,7 +13,7 @@ use super::*;
 /// subgroup cause undefined behavior. In the abscence of `upper_bound`,
 /// the lane id is still assumed to be non-negative and less than the
 /// target-independent `kMaxSubgroupSize` (currently 128).
-#[mlir::op("gpu.lane_id", format = "(`upper_bound` $upper_bound^)? attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("gpu.lane_id", format = "(`upper_bound` $upper_bound^)? attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("upper_bound" = C::Index), kinds(results = [K::Index]))]
 pub struct LaneIdOp<'a> {
     #[attr(int = "index")]
     pub upper_bound: Option<Attribute<'a>>,

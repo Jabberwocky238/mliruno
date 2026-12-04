@@ -13,7 +13,7 @@ use super::*;
 /// // Wait for store counter to drain.
 /// rocdl.s.wait.storecnt 0
 /// ```
-#[mlir::op("rocdl.s.wait.storecnt", format = "$count attr-dict")]
+#[mlir::op("rocdl.s.wait.storecnt", format = "$count attr-dict", ods("count" = C::Int { width: 16, sign: Sign::Signless, min: None, cases: None }))]
 pub struct WaitStorecntOp<'a> {
     #[attr(int = "i16")]
     pub count: Attribute<'a>,

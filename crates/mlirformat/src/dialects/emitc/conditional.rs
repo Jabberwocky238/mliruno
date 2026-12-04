@@ -23,7 +23,7 @@ use super::*;
 /// int32_t v5 = 11;
 /// int32_t v6 = v3 ? v4 : v5;
 /// ```
-#[mlir::op("emitc.conditional", format = "$condition `,` $true_value `,` $false_value attr-dict `:` type($result)", results(result))]
+#[mlir::op("emitc.conditional", format = "$condition `,` $true_value `,` $false_value attr-dict `:` type($result)", results(result), kinds(operands = [K::Integer, K::Any, K::Any]))]
 pub struct ConditionalOp<'a> {
     #[slot(condition_ty)]
     pub condition: ValueId,

@@ -3,7 +3,7 @@ use super::*;
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("arm_sve.intr.fmul", results(res))]
+#[mlir::op("arm_sve.intr.fmul", results(res), kinds(operands = [K::Vector, K::Vector, K::Vector]))]
 pub struct ScalableMaskedMulFIntrOp<'a> {
     #[slot(operand0_ty)]
     pub operand0: ValueId,

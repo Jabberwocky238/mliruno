@@ -26,7 +26,7 @@ use super::*;
 /// %0 = spirv.GroupNonUniformAllEqual <Subgroup> %scalar_value : f32, i1
 /// %1 = spirv.GroupNonUniformAllEqual <Subgroup> %vector_value : vector<4xf32>, i1
 /// ```
-#[mlir::op("spirv.GroupNonUniformAllEqual", format = "$execution_scope $value attr-dict `:` type($value) `,` type($result)", results(result))]
+#[mlir::op("spirv.GroupNonUniformAllEqual", format = "$execution_scope $value attr-dict `:` type($value) `,` type($result)", results(result), ods("execution_scope" = C::DialectCases("spirv.scope", Pick::OneOf(&["CrossDevice", "Device", "Workgroup", "Subgroup", "Invocation", "QueueFamily", "ShaderCallKHR"]))), kinds(results = [K::Bool]))]
 pub struct GroupNonUniformAllEqualOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,

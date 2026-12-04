@@ -3,7 +3,7 @@ use super::*;
 
 // ---- from linalg_ops.rs ----
 
-#[mlir::op("linalg.generic", custom, results(result_tensors), traits(AttrSizedOperandSegments, ConditionallySpeculatable, HasRecursiveMemoryEffects, LinalgOp, SingleBlock, SingleBlockImplicitTerminator = Yield), effects(custom))]
+#[mlir::op("linalg.generic", custom, results(result_tensors), traits(AttrSizedOperandSegments, ConditionallySpeculatable, HasRecursiveMemoryEffects, LinalgOp, SingleBlock, SingleBlockImplicitTerminator = Yield), effects(custom), ods("doc" = C::Str, "library_call" = C::Str))]
 pub struct Generic<'a> {
     #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,

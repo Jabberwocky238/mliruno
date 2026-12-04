@@ -13,7 +13,7 @@ use super::*;
 /// ```mlir
 /// %x = memref.get_global @foo : memref<2xf32>
 /// ```
-#[mlir::op("memref.get_global", format = "$name `:` type($result) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("memref.get_global", format = "$name `:` type($result) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("name" = C::FlatSymbolRef), kinds(results = [K::MemRef]))]
 pub struct GetGlobalOp<'a> {
     pub name: Attribute<'a>,
     pub result: Type<'a>,

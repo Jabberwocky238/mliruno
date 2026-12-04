@@ -9,7 +9,7 @@ use super::*;
 /// will not cause the barrier to complete its current phase.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#parallel-synchronization-and-communication-instructions-mbarrier-arrive-drop)
-#[mlir::op("nvvm.mbarrier.arrive_drop.nocomplete", format = "$addr `,` $count attr-dict `:` qualified(type($addr)) `,` qualified(type($count)) `->` type($res)", results(res))]
+#[mlir::op("nvvm.mbarrier.arrive_drop.nocomplete", format = "$addr `,` $count attr-dict `:` qualified(type($addr)) `,` qualified(type($count)) `->` type($res)", results(res), kinds(operands = [K::Any, K::Integer], results = [K::Integer]))]
 pub struct MBarrierArriveDropNocompleteOp<'a> {
     #[slot(addr_ty)]
     pub addr: ValueId,

@@ -2,7 +2,7 @@
 use super::*;
 
 /// `spirv.SpecConstantComposite @sym (@a, @b) : !spirv.array<2 x i32>`
-#[mlir::op("spirv.SpecConstantComposite", custom)]
+#[mlir::op("spirv.SpecConstantComposite", custom, ods("type" = C::Type(None), "sym_name" = C::Str))]
 pub struct SpecConstantCompositeOp<'a> {
     #[attr(name = "type")]
     pub type_: Attribute<'a>,

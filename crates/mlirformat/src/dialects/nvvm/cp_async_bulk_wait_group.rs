@@ -13,7 +13,7 @@ use super::*;
 /// from their source locations.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#data-movement-and-conversion-instructions-cp-async-bulk-wait-group)
-#[mlir::op("nvvm.cp.async.bulk.wait_group", format = "$group attr-dict", traits(NVVMRequiresSM = [900]))]
+#[mlir::op("nvvm.cp.async.bulk.wait_group", format = "$group attr-dict", traits(NVVMRequiresSM = [900]), ods("read" = C::Unit))]
 pub struct CpAsyncBulkWaitGroupOp<'a> {
     #[attr(int = "i32")]
     pub group: Attribute<'a>,

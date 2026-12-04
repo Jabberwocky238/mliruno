@@ -11,7 +11,7 @@ use super::*;
 /// // Cluster broadcast 64-bit load to LDS.
 /// rocdl.cluster.load.async.to.lds.b64 %src, %dst, 0, 0, %mask : !llvm.ptr<1>, !llvm.ptr<3>
 /// ```
-#[mlir::op("rocdl.cluster.load.async.to.lds.b64", format = "$globalPtr `,` $ldsPtr `,` $offset `,` custom<CachePolicy>($cpol) `,` $mask attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))", effects(read(operand = 0), write(operand = 1)))]
+#[mlir::op("rocdl.cluster.load.async.to.lds.b64", format = "$globalPtr `,` $ldsPtr `,` $offset `,` custom<CachePolicy>($cpol) `,` $mask attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))", effects(read(operand = 0), write(operand = 1)), ods("offset" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "cpol" = C::AnyOf(&[C::Dialect("rocdl.gfx12_cache_policy"), C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }])), kinds(operands = [K::Any, K::Any, K::Integer]))]
 pub struct ClusterLoadAsyncToLDSB64Op<'a> {
     #[slot(global_ptr_ty, name = "globalPtr")]
     pub global_ptr: ValueId,

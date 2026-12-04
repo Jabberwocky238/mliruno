@@ -19,7 +19,7 @@ use super::*;
 /// emitc.field @fieldName0 : !emitc.array<1xf32> = dense<0.0> {
 ///   emitc.opaque = "input_tensor"}
 /// ```
-#[mlir::op("emitc.field", format = "$sym_name `:` custom<EmitCFieldOpTypeAndInitialValue>($type, $initial_value) attr-dict")]
+#[mlir::op("emitc.field", format = "$sym_name `:` custom<EmitCFieldOpTypeAndInitialValue>($type, $initial_value) attr-dict", ods("sym_name" = C::Str, "type" = C::Type(None)))]
 pub struct FieldOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,

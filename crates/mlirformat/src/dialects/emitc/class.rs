@@ -31,7 +31,7 @@ use super::*;
 ///   }
 /// }
 /// ```
-#[mlir::op("emitc.class", format = "($class_type^)? (`final` $final_specifier^)? $sym_name attr-dict-with-keyword $body", traits(AutomaticAllocationScope, HasOnlyGraphRegion, IsIsolatedFromAbove, NoTerminator, SingleBlock, SymbolTable))]
+#[mlir::op("emitc.class", format = "($class_type^)? (`final` $final_specifier^)? $sym_name attr-dict-with-keyword $body", traits(AutomaticAllocationScope, HasOnlyGraphRegion, IsIsolatedFromAbove, NoTerminator, SingleBlock, SymbolTable), ods("sym_name" = C::Str, "final_specifier" = C::Unit, "class_type" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: Some(&[0, 1, 2]) }))]
 pub struct ClassOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,

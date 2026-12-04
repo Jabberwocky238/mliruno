@@ -4,7 +4,7 @@ use super::*;
 /// `rocdl.cvt.scale.pk16.f32.fp6`: Scales 16 fp6 and converts them to 16 f32.
 ///
 /// Available on gfx1250+.
-#[mlir::op("rocdl.cvt.scale.pk16.f32.fp6", format = "attr-dict $src `,` $scale `[` $scaleSel `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("rocdl.cvt.scale.pk16.f32.fp6", format = "attr-dict $src `,` $scale `[` $scaleSel `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("scaleSel" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Vector, K::Integer], results = [K::Vector]))]
 pub struct CvtPkScalePk16F32Fp6Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,

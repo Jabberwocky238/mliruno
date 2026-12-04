@@ -49,7 +49,7 @@ use super::*;
 /// %c1 = arith.constant 1 : index
 /// %1 = xegpu.create_nd_tdesc %0, shape:[%h, %w], strides:[%w, %c1]: ui64 -> TensorDesc<8x16xf32>
 /// ```
-#[mlir::op("xegpu.create_nd_tdesc", format = "$source `` (`,` `shape` `:` custom<DynamicIndexList>($shape, $const_shape)^ `,` `strides``:` custom<DynamicIndexList>($strides, $const_strides))? attr-dict `:` type($source) `->` qualified(type($TensorDesc))", results(tensor_desc), traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable), effects())]
+#[mlir::op("xegpu.create_nd_tdesc", format = "$source `` (`,` `shape` `:` custom<DynamicIndexList>($shape, $const_shape)^ `,` `strides``:` custom<DynamicIndexList>($strides, $const_strides))? attr-dict `:` type($source) `->` qualified(type($TensorDesc))", results(tensor_desc), traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable), effects(), ods("const_shape" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }, "const_strides" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }))]
 pub struct CreateNdDescOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

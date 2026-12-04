@@ -2,7 +2,7 @@
 use super::*;
 
 #[doc = "`linalg.conv_1d_nwc_wcf`（OpDSL）。"]
-#[mlir::op("linalg.conv_1d_nwc_wcf", custom, results(result_tensors))]
+#[mlir::op("linalg.conv_1d_nwc_wcf", custom, results(result_tensors), ods("strides" = C::Elements { elem: Elem::Int(64), shape: Some(&[1]) }, "dilations" = C::Elements { elem: Elem::Int(64), shape: Some(&[1]) }))]
 pub struct Conv1dNwcWcf<'a> {
     #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,

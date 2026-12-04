@@ -36,7 +36,7 @@ use super::*;
 /// }>
 /// %t1 = sparse_tensor.reinterpret_map %t0 : tensor<6x12xi32, #BSR> to tensor<3x4x2x3xi32, #DSDD>
 /// ```
-#[mlir::op("sparse_tensor.reinterpret_map", format = "$source attr-dict `:` type($source) `to` type($dest)", results(dest), effects())]
+#[mlir::op("sparse_tensor.reinterpret_map", format = "$source attr-dict `:` type($source) `to` type($dest)", results(dest), effects(), kinds(operands = [K::Tensor], results = [K::Tensor]))]
 pub struct ReinterpretMapOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

@@ -1,6 +1,6 @@
 use super::*;
 
-#[mlir::op("complex.tanh", format = "$complex (`fastmath` `` $fastmath^)? attr-dict `:` type($complex)", results(ty), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType), effects())]
+#[mlir::op("complex.tanh", format = "$complex (`fastmath` `` $fastmath^)? attr-dict `:` type($complex)", results(ty), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultType), effects(), ods("fastmath" = C::Dialect("arith.fastmath")))]
 pub struct TanhOp<'a> {
     #[slot(ty)]
     pub complex: ValueId,

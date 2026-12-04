@@ -7,7 +7,7 @@ use super::*;
 /// dividing by the exponent in `scale`. The bytes are packed into
 /// a 16-bit value which is inserted into `oldVdst` at the `dstLoHiSel`
 /// position, with the entire updated vector being returned.
-#[mlir::op("rocdl.cvt.scalef32.pk.bf8.f32", format = "attr-dict $src0 `,` $src1 `,` $scale `->` $oldVdst `[` $dstLoHiSel `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("rocdl.cvt.scalef32.pk.bf8.f32", format = "attr-dict $src0 `,` $src1 `,` $scale `->` $oldVdst `[` $dstLoHiSel `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("dstLoHiSel" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Vector, K::Float, K::Float, K::Float], results = [K::Vector]))]
 pub struct CvtScaleF32PkBf8F32Op<'a> {
     #[slot(old_vdst_ty, name = "oldVdst")]
     pub old_vdst: ValueId,

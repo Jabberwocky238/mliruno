@@ -35,7 +35,7 @@ use super::*;
 /// %0 = spirv.VectorShuffle [1: i32, 3: i32, 5: i32] %vector1, %vector2 :
 ///   vector<4xf32>, vector<2xf32> -> vector<3xf32>
 /// ```
-#[mlir::op("spirv.VectorShuffle", format = "attr-dict $components $vector1 `,` $vector2 `:` type($vector1) `,` type($vector2) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("spirv.VectorShuffle", format = "attr-dict $components $vector1 `,` $vector2 `:` type($vector1) `,` type($vector2) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector, K::Vector], results = [K::Vector]))]
 pub struct VectorShuffleOp<'a> {
     #[slot(vector1_ty)]
     pub vector1: ValueId,

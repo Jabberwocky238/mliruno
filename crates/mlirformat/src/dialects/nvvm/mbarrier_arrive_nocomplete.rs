@@ -26,7 +26,7 @@ use super::*;
 ///   Must be in the valid range as specified in the *mbarrier object* contents.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#parallel-synchronization-and-communication-instructions-mbarrier-arrive)
-#[mlir::op("nvvm.mbarrier.arrive.nocomplete", format = "$addr `,` $count attr-dict `:` qualified(type($addr)) `,` qualified(type($count)) `->` type($res)", results(res))]
+#[mlir::op("nvvm.mbarrier.arrive.nocomplete", format = "$addr `,` $count attr-dict `:` qualified(type($addr)) `,` qualified(type($count)) `->` type($res)", results(res), kinds(operands = [K::Any, K::Integer], results = [K::Integer]))]
 pub struct MBarrierArriveNocompleteOp<'a> {
     #[slot(addr_ty)]
     pub addr: ValueId,

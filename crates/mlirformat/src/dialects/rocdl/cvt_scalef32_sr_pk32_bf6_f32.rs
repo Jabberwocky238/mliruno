@@ -6,7 +6,7 @@ use super::*;
 /// Convert 32 packed f32 values to packed bf6, dividing by the exponent part of `scale`
 /// before doing so and applying random rounding derived from
 /// `seed`.
-#[mlir::op("rocdl.cvt.scalef32.sr.pk32.bf6.f32", format = "attr-dict $src `,` $seed `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("rocdl.cvt.scalef32.sr.pk32.bf6.f32", format = "attr-dict $src `,` $seed `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector, K::Integer, K::Float], results = [K::Vector]))]
 pub struct CvtScaleF32SrPk32Bf6F32Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,

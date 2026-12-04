@@ -12,7 +12,7 @@ use super::*;
 /// // Async 64-bit store from LDS to global.
 /// rocdl.global.store.async.from.lds.b64 %dst, %src, 0, 0 : !llvm.ptr<1>, !llvm.ptr<3>
 /// ```
-#[mlir::op("rocdl.global.store.async.from.lds.b64", format = "$globalPtr `,` $ldsPtr `,` $offset `,` custom<CachePolicy>($aux) attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))", effects(write(operand = 0), read(operand = 1)))]
+#[mlir::op("rocdl.global.store.async.from.lds.b64", format = "$globalPtr `,` $ldsPtr `,` $offset `,` custom<CachePolicy>($aux) attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))", effects(write(operand = 0), read(operand = 1)), ods("offset" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "aux" = C::AnyOf(&[C::Dialect("rocdl.gfx12_cache_policy"), C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }])))]
 pub struct GlobalStoreAsyncFromLDSB64Op<'a> {
     #[slot(global_ptr_ty, name = "globalPtr")]
     pub global_ptr: ValueId,

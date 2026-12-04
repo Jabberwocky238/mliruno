@@ -2,7 +2,7 @@
 use super::*;
 
 #[doc = "`linalg.conv_2d_nchw_fchw`（OpDSL）。"]
-#[mlir::op("linalg.conv_2d_nchw_fchw", custom, results(result_tensors))]
+#[mlir::op("linalg.conv_2d_nchw_fchw", custom, results(result_tensors), ods("strides" = C::Elements { elem: Elem::Int(64), shape: Some(&[2]) }, "dilations" = C::Elements { elem: Elem::Int(64), shape: Some(&[2]) }))]
 pub struct Conv2dNchwFchw<'a> {
     #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,

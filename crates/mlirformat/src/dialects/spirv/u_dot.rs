@@ -35,7 +35,7 @@ use super::*;
 /// %r = spirv.UDot %a, %b, <PackedVectorFormat4x8Bit> : i32 -> i64
 /// %r = spirv.UDot %a, %b : vector<4xi8> -> i32
 /// ```
-#[mlir::op("spirv.UDot", format = "$vector1 `,` $vector2 ( `,` $format^)? attr-dict `:` type($vector1) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative, UnsignedOp), effects())]
+#[mlir::op("spirv.UDot", format = "$vector1 `,` $vector2 ( `,` $format^)? attr-dict `:` type($vector1) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative, UnsignedOp), effects(), ods("format" = C::DialectCases("spirv.packed_vector_format", Pick::OneOf(&["PackedVectorFormat4x8Bit"]))), kinds(results = [K::Integer]))]
 pub struct UDotOp<'a> {
     #[slot(vector1_ty)]
     pub vector1: ValueId,

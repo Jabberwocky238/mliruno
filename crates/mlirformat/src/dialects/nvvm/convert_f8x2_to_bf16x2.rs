@@ -35,7 +35,7 @@ use super::*;
 /// %res3 = nvvm.convert.f8x2.to.bf16x2 %src, %scaleFactor
 ///     : vector<2xi8> (f8E4M3FN) -> vector<2xbf16>
 /// ```
-#[mlir::op("nvvm.convert.f8x2.to.bf16x2", format = "$src (`,` $scaleFactor^)? attr-dict `:` type($src) `(` $srcType `)` `->` type($dst)", results(dst))]
+#[mlir::op("nvvm.convert.f8x2.to.bf16x2", format = "$src (`,` $scaleFactor^)? attr-dict `:` type($src) `(` $srcType `)` `->` type($dst)", results(dst), ods("sat" = C::DialectCases("nvvm.sat_mode", Pick::OneOf(&["none", "satfinite"])), "relu" = C::Bool), kinds(results = [K::Vector]))]
 pub struct ConvertF8x2ToBF16x2Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,

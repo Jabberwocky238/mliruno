@@ -18,7 +18,7 @@ use super::*;
 /// ```
 ///
 /// Note: This requires SME or SVE2.1 (`+sme` or `+sve2p1` in LLVM target features).
-#[mlir::op("arm_sve.psel", format = "$p1 `,` $p2 `[` $index `]` attr-dict `:` type($p1) `,` type($p2)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("arm_sve.psel", format = "$p1 `,` $p2 `[` $index `]` attr-dict `:` type($p1) `,` type($p2)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector, K::Vector, K::Index], results = [K::Vector]))]
 pub struct PselOp<'a> {
     #[slot(result)]
     pub p1: ValueId,

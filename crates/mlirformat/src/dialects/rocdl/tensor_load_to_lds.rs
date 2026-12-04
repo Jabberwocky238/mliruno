@@ -18,7 +18,7 @@ use super::*;
 /// // Tensor store from LDS to global memory using 4 descriptor groups.
 /// rocdl.tensor.store.from.lds %dg0, %dg1, %dg2, %dg3, %dg4, 0 : vector<4xi32>, vector<8xi32>
 /// ```
-#[mlir::op("rocdl.tensor.load.to.lds", format = "$dgroup0 `,` $dgroup1 `,` $dgroup2 `,` $dgroup3 `,` $dgroup4 `,` custom<CachePolicy>($cachePolicy) attr-dict `:` type($dgroup0) `,` type($dgroup1)")]
+#[mlir::op("rocdl.tensor.load.to.lds", format = "$dgroup0 `,` $dgroup1 `,` $dgroup2 `,` $dgroup3 `,` $dgroup4 `,` custom<CachePolicy>($cachePolicy) attr-dict `:` type($dgroup0) `,` type($dgroup1)", ods("cachePolicy" = C::AnyOf(&[C::Dialect("rocdl.gfx12_cache_policy"), C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }])), kinds(operands = [K::Vector, K::Vector, K::Vector, K::Vector, K::Vector]))]
 pub struct TensorLoadToLDSOp<'a> {
     #[slot(dgroup0_ty)]
     pub dgroup0: ValueId,

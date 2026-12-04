@@ -32,7 +32,7 @@ use super::*;
 /// The optional `nowait` attribute, when present, eliminates the implicit
 /// barrier at the end of the construct, so the parent operation can make
 /// progress even if the child operation has not completed yet.
-#[mlir::op("omp.target_enter_data", format = "oilist( `depend` `(` custom<DependVarList>($depend_vars, type($depend_vars), $depend_kinds, $depend_iterated, type($depend_iterated), $depend_iterated_kinds) `)` | `device` `(` $device `:` type($device) `)` | `if` `(` $if_expr `)` | `map_entries` `(` $map_vars `:` type($map_vars) `)` | `map_iterated` `(` $map_iterated `:` type($map_iterated) `)` | `nowait` $nowait ) attr-dict", traits(AttrSizedOperandSegments))]
+#[mlir::op("omp.target_enter_data", format = "oilist( `depend` `(` custom<DependVarList>($depend_vars, type($depend_vars), $depend_kinds, $depend_iterated, type($depend_iterated), $depend_iterated_kinds) `)` | `device` `(` $device `:` type($device) `)` | `if` `(` $if_expr `)` | `map_entries` `(` $map_vars `:` type($map_vars) `)` | `map_iterated` `(` $map_iterated `:` type($map_iterated) `)` | `nowait` $nowait ) attr-dict", traits(AttrSizedOperandSegments), ods("nowait" = C::Unit))]
 pub struct TargetEnterDataOp<'a> {
     #[slot(depend_vars_ty)]
     pub depend_vars: Vec<ValueId>,

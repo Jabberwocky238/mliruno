@@ -15,7 +15,7 @@ use super::*;
 /// The `sat` attribute determines saturation behavior.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#data-movement-and-conversion-instructions-cvt)
-#[mlir::op("nvvm.convert.f32x2.to.f16x2", format = "$src_hi `,` $src_lo (`,` $random_bits^)? attr-dict `:` type($dst)", results(dst), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("nvvm.convert.f32x2.to.f16x2", format = "$src_hi `,` $src_lo (`,` $random_bits^)? attr-dict `:` type($dst)", results(dst), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("rnd" = C::DialectCases("nvvm.fp_rnd_mode", Pick::OneOf(&["none", "rn", "rm", "rp", "rz", "rna", "rs"])), "sat" = C::DialectCases("nvvm.sat_mode", Pick::OneOf(&["none", "satfinite", "sat"])), "relu" = C::Bool), kinds(results = [K::Vector]))]
 pub struct ConvertF32x2ToF16x2Op<'a> {
     #[slot(src_hi_ty)]
     pub src_hi: ValueId,

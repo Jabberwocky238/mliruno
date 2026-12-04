@@ -64,7 +64,7 @@ use super::*;
 ///   xegpu.store_nd %value, %tdesc[0, 0, 0] <{l1_hint = #xegpu.cache_hint<write_back>}>
 ///     : vector<4x8x16xf16>, !xegpu.tensor_desc<4x8x16xf16>
 /// ```
-#[mlir::op("xegpu.store_nd", format = "$value `,` $TensorDesc `` custom<DynamicIndexList>($offsets, $const_offsets) prop-dict attr-dict `:` type($value) `,` qualified(type($TensorDesc))", effects(write(op)))]
+#[mlir::op("xegpu.store_nd", format = "$value `,` $TensorDesc `` custom<DynamicIndexList>($offsets, $const_offsets) prop-dict attr-dict `:` type($value) `,` qualified(type($TensorDesc))", effects(write(op)), ods("const_offsets" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }, "l1_hint" = C::DialectCases("xegpu.cache_hint", Pick::OneOf(&["cached", "uncached", "streaming", "read_invalidate", "write_back", "write_through"])), "l2_hint" = C::DialectCases("xegpu.cache_hint", Pick::OneOf(&["cached", "uncached", "streaming", "read_invalidate", "write_back", "write_through"])), "l3_hint" = C::DialectCases("xegpu.cache_hint", Pick::OneOf(&["cached", "uncached", "streaming", "read_invalidate", "write_back", "write_through"]))))]
 pub struct StoreNdOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,

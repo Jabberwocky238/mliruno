@@ -9,7 +9,7 @@ use super::*;
 /// // Leave a named barrier by id.
 /// rocdl.s.barrier.leave id = 1
 /// ```
-#[mlir::op("rocdl.s.barrier.leave", format = "`id` `=` $id attr-dict")]
+#[mlir::op("rocdl.s.barrier.leave", format = "`id` `=` $id attr-dict", ods("id" = C::Int { width: 16, sign: Sign::Signless, min: None, cases: None }))]
 pub struct BarrierLeaveOp<'a> {
     #[attr(int = "i16")]
     pub id: Attribute<'a>,

@@ -3,7 +3,7 @@ use super::*;
 
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("llvm.invoke", results(result), traits(AttrSizedOperandSegments, IsTerminator))]
+#[mlir::op("llvm.invoke", results(result), traits(AttrSizedOperandSegments, IsTerminator), ods("var_callee_type" = C::Type(Some(TypeOf::LlvmFunction)), "callee" = C::FlatSymbolRef, "branch_weights" = C::DenseArray { elem: Elem::Int(32), order: None, min: None }, "op_bundle_sizes" = C::DenseArray { elem: Elem::Int(32), order: None, min: None }))]
 pub struct InvokeOp<'a> {
     #[slot(callee_operands_ty)]
     pub callee_operands: Vec<ValueId>,

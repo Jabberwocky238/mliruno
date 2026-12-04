@@ -76,7 +76,7 @@ use super::*;
 ///   !spirv.coopmatrix<16x4xi32, Subgroup, MatrixB> ->
 ///     !spirv.coopmatrix<8x4xi32, Subgroup, MatrixAcc>
 /// ```
-#[mlir::op("spirv.KHR.CooperativeMatrixMulAdd", format = "$a `,` $b `,` $c ( `,` $matrix_operands^)? attr-dict `:` type($a) `,` type($b) `->` type($c)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("spirv.KHR.CooperativeMatrixMulAdd", format = "$a `,` $b `,` $c ( `,` $matrix_operands^)? attr-dict `:` type($a) `,` type($b) `->` type($c)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("matrix_operands" = C::Dialect("spirv.cooperative_matrix_operands_khr")))]
 pub struct KHRCooperativeMatrixMulAddOp<'a> {
     #[slot(a_ty)]
     pub a: ValueId,

@@ -10,7 +10,7 @@ use super::*;
 /// ```mlir
 /// %lb = acc.get_lowerbound %bounds : (!acc.data_bounds_ty) -> index
 /// ```
-#[mlir::op("acc.get_lowerbound", format = "$bounds attr-dict `:` `(` type($bounds) `)` `->` type($result)", results(result), effects())]
+#[mlir::op("acc.get_lowerbound", format = "$bounds attr-dict `:` `(` type($bounds) `)` `->` type($result)", results(result), effects(), kinds(results = [K::Index]))]
 pub struct GetLowerboundOp<'a> {
     #[slot(bounds_ty)]
     pub bounds: ValueId,

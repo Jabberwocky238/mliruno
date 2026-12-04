@@ -10,7 +10,7 @@ use super::*;
 /// sequence that contains the fence.proxy.acquire proxy fence operation
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#parallel-synchronization-and-communication-instructions-membar)
-#[mlir::op("nvvm.fence.proxy.release", format = "$scope (`from_proxy` `=` $fromProxy^)? (`to_proxy` `=` $toProxy^)? attr-dict")]
+#[mlir::op("nvvm.fence.proxy.release", format = "$scope (`from_proxy` `=` $fromProxy^)? (`to_proxy` `=` $toProxy^)? attr-dict", ods("scope" = C::DialectCases("nvvm.mem_scope", Pick::OneOf(&["cta", "cluster", "gpu", "sys"])), "fromProxy" = C::DialectCases("nvvm.proxy_kind", Pick::OneOf(&["alias", "async", "async.global", "async.shared", "tensormap", "generic"])), "toProxy" = C::DialectCases("nvvm.proxy_kind", Pick::OneOf(&["alias", "async", "async.global", "async.shared", "tensormap", "generic"]))))]
 pub struct FenceProxyReleaseOp<'a> {
     #[attr(dialect = "nvvm.mem_scope")]
     pub scope: Attribute<'a>,

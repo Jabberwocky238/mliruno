@@ -51,7 +51,7 @@ use super::*;
 /// bufferization. If there are non-bufferizable ops in the IR and
 /// `allowUnknownOps` is set, they may be part of the resulting IR and not fold
 /// away. However, such IR is no longer bufferizable with One-Shot Bufferize.
-#[mlir::op("bufferization.to_tensor", format = "$buffer (`restrict` $restrict^)? (`writable` $writable^)? attr-dict `:` type($buffer) `to` type($result)", results(result), traits(SameOperandsAndResultElementType, SameOperandsAndResultShape), effects(read(operand = 0)))]
+#[mlir::op("bufferization.to_tensor", format = "$buffer (`restrict` $restrict^)? (`writable` $writable^)? attr-dict `:` type($buffer) `to` type($result)", results(result), traits(SameOperandsAndResultElementType, SameOperandsAndResultShape), effects(read(operand = 0)), ods("restrict" = C::Unit, "writable" = C::Unit))]
 pub struct ToTensorOp<'a> {
     #[slot(buffer_ty)]
     pub buffer: ValueId,

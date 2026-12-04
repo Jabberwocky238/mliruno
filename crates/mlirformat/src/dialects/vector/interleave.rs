@@ -27,7 +27,7 @@ use super::*;
 /// %3 = vector.interleave %g, %h : vector<[4]xi32> -> vector<[8]xi32>
 /// %4 = vector.interleave %i, %j : vector<2x4x[2]xf64> -> vector<2x4x[4]xf64>
 /// ```
-#[mlir::op("vector.interleave", format = "$lhs `,` $rhs attr-dict `:` type($lhs) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("vector.interleave", format = "$lhs `,` $rhs attr-dict `:` type($lhs) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector, K::Vector], results = [K::Vector]))]
 pub struct InterleaveOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,

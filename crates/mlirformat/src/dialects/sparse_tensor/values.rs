@@ -18,7 +18,7 @@ use super::*;
 /// ```mlir
 /// %1 = sparse_tensor.values %0 : tensor<64x64xf64, #CSR> to memref<?xf64>
 /// ```
-#[mlir::op("sparse_tensor.values", format = "$tensor attr-dict `:` type($tensor) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("sparse_tensor.values", format = "$tensor attr-dict `:` type($tensor) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Tensor], results = [K::MemRef]))]
 pub struct ToValuesOp<'a> {
     #[slot(tensor_ty)]
     pub tensor: ValueId,

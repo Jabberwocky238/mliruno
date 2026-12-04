@@ -14,7 +14,7 @@ use super::*;
 /// ```
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("tosa.const", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike, TosaOp, TosaResolvableShapeOperands), effects())]
+#[mlir::op("tosa.const", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike, TosaOp, TosaResolvableShapeOperands), effects(), kinds(results = [K::Tensor]))]
 pub struct ConstOp<'a> {
     pub values: Attribute<'a>,
     pub output: Type<'a>,

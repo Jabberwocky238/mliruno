@@ -39,7 +39,7 @@ use super::*;
 /// `%multiplier = [1073741824]`, `%shift = [30]`, `%input_zp = [0]`, and
 /// `%output_zp = [128]` mean "apply one global rescale to every element, then
 /// store the result using output zero point 128".
-#[mlir::op("spirv.Tosa.Rescale", format = "`scale32` `=` $scale32 `,` `rounding_mode` `=` $rounding_mode `,` `per_channel` `=` $per_channel `,` `input_unsigned` `=` $input_unsigned `,` `output_unsigned` `=` $output_unsigned `,` $input `,` $multiplier `,` $shift `,` $input_zp `,` $output_zp attr-dict `:` qualified(type($input)) `,` qualified(type($multiplier)) `,` qualified(type($shift)) `,` qualified(type($input_zp)) `,` qualified(type($output_zp)) `->` qualified(type($output))", results(output), effects())]
+#[mlir::op("spirv.Tosa.Rescale", format = "`scale32` `=` $scale32 `,` `rounding_mode` `=` $rounding_mode `,` `per_channel` `=` $per_channel `,` `input_unsigned` `=` $input_unsigned `,` `output_unsigned` `=` $output_unsigned `,` $input `,` $multiplier `,` $shift `,` $input_zp `,` $output_zp attr-dict `:` qualified(type($input)) `,` qualified(type($multiplier)) `,` qualified(type($shift)) `,` qualified(type($input_zp)) `,` qualified(type($output_zp)) `->` qualified(type($output))", results(output), effects(), ods("scale32" = C::Bool, "rounding_mode" = C::DialectCases("spirv.tosa_ext_rounding_mode_type", Pick::OneOf(&["SingleRound", "InexactRound", "DoubleRound"])), "per_channel" = C::Bool, "input_unsigned" = C::Bool, "output_unsigned" = C::Bool))]
 pub struct TosaRescaleOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

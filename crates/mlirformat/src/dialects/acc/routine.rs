@@ -22,7 +22,7 @@ use super::*;
 /// `device_type` information. They should only be accessed by the extra
 /// provided getters. If modified, the corresponding `device_type` attributes
 /// must be modified as well.
-#[mlir::op("acc.routine", format = "$sym_name `func` `(` $func_name `)` oilist ( `bind` `(` custom<BindName>($bindIdName, $bindStrName ,$bindIdNameDeviceType, $bindStrNameDeviceType) `)` | `gang` `` custom<RoutineGangClause>($gang, $gangDim, $gangDimDeviceType) | `worker` custom<DeviceTypeArrayAttr>($worker) | `vector` custom<DeviceTypeArrayAttr>($vector) | `seq` custom<DeviceTypeArrayAttr>($seq) | `nohost` $nohost | `implicit` $implicit ) attr-dict-with-keyword", traits(IsIsolatedFromAbove))]
+#[mlir::op("acc.routine", format = "$sym_name `func` `(` $func_name `)` oilist ( `bind` `(` custom<BindName>($bindIdName, $bindStrName ,$bindIdNameDeviceType, $bindStrNameDeviceType) `)` | `gang` `` custom<RoutineGangClause>($gang, $gangDim, $gangDimDeviceType) | `worker` custom<DeviceTypeArrayAttr>($worker) | `vector` custom<DeviceTypeArrayAttr>($vector) | `seq` custom<DeviceTypeArrayAttr>($seq) | `nohost` $nohost | `implicit` $implicit ) attr-dict-with-keyword", traits(IsIsolatedFromAbove), ods("sym_name" = C::Str, "func_name" = C::SymbolRef, "nohost" = C::Unit, "implicit" = C::Unit))]
 pub struct RoutineOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,

@@ -1,6 +1,6 @@
 use super::*;
 
-#[mlir::op("func.call", format = "$callee `(` $operands `)` attr-dict `:` functional-type($operands, $results)", results(results), traits(MemRefsNormalizable))]
+#[mlir::op("func.call", format = "$callee `(` $operands `)` attr-dict `:` functional-type($operands, $results)", results(results), traits(MemRefsNormalizable), ods("callee" = C::FlatSymbolRef, "no_inline" = C::Unit))]
 pub struct Call<'a> {
     pub callee: Attribute<'a>,
     #[slot(arg_types)]

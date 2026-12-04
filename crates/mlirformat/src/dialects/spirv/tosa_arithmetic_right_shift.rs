@@ -21,7 +21,7 @@ use super::*;
 /// If an element of `%shift` is `3`, the matching element of `%input1` is
 /// shifted right by 3 bits; because this is an arithmetic shift, the sign bit
 /// is preserved.
-#[mlir::op("spirv.Tosa.ArithmeticRightShift", format = "`round` `=` $round `,` $input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output), effects())]
+#[mlir::op("spirv.Tosa.ArithmeticRightShift", format = "`round` `=` $round `,` $input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output), effects(), ods("round" = C::Bool))]
 pub struct TosaArithmeticRightShiftOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,

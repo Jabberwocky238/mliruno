@@ -14,7 +14,7 @@ use super::*;
 /// i8 element in the vector with 2 MSB bits padded with zeros.
 /// The `relu` attribute, when set, lowers to the '.relu' variant of
 /// the cvt instruction.
-#[mlir::op("nvvm.convert.bf16x2.to.f6x2", format = "$src attr-dict `:` type($src) `->` type($dst) `(` $dstTy `)`", results(dst))]
+#[mlir::op("nvvm.convert.bf16x2.to.f6x2", format = "$src attr-dict `:` type($src) `->` type($dst) `(` $dstTy `)`", results(dst), ods("relu" = C::Bool), kinds(operands = [K::Vector]))]
 pub struct ConvertBF16x2ToF6x2Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,

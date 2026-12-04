@@ -9,7 +9,7 @@ use super::*;
 /// ```mlir
 /// %pending = amdgpu.ds_barrier_state_pending_count %state : !amdgpu.ds_barrier_state -> i32
 /// ```
-#[mlir::op("amdgpu.ds_barrier_state_pending_count", format = "$state attr-dict `:` type($state) `->` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("amdgpu.ds_barrier_state_pending_count", format = "$state attr-dict `:` type($state) `->` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(results = [K::Integer]))]
 pub struct DsBarrierStatePendingCountOp<'a> {
     #[slot(state_ty)]
     pub state: ValueId,

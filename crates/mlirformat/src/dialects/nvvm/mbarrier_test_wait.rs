@@ -53,7 +53,7 @@ use super::*;
 ///    between `mbarrier.arrive` and this wait.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#parallel-synchronization-and-communication-instructions-mbarrier-test-wait-try-wait)
-#[mlir::op("nvvm.mbarrier.test.wait", format = "$addr `,` $stateOrPhase attr-dict `:` qualified(type($addr)) `,` qualified(type($stateOrPhase)) `->` type($res)", results(res))]
+#[mlir::op("nvvm.mbarrier.test.wait", format = "$addr `,` $stateOrPhase attr-dict `:` qualified(type($addr)) `,` qualified(type($stateOrPhase)) `->` type($res)", results(res), ods("scope" = C::DialectCases("nvvm.mem_scope", Pick::OneOf(&["cta", "cluster", "gpu", "sys"])), "relaxed" = C::Bool), kinds(results = [K::Integer]))]
 pub struct MBarrierTestWaitOp<'a> {
     #[slot(addr_ty)]
     pub addr: ValueId,

@@ -31,7 +31,7 @@ use super::*;
 /// bool v5 = v1 == v2;
 /// std::valarray<bool> v6 = v3 < v4;
 /// ```
-#[mlir::op("emitc.cmp", format = "$predicate `,` $lhs `,` $rhs attr-dict `:` functional-type($lhs $rhs, $result)", results(result))]
+#[mlir::op("emitc.cmp", format = "$predicate `,` $lhs `,` $rhs attr-dict `:` functional-type($lhs $rhs, $result)", results(result), ods("predicate" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: Some(&[0, 1, 2, 3, 4, 5, 6]) }))]
 pub struct CmpOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,

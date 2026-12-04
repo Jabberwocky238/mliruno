@@ -34,7 +34,7 @@ use super::*;
 /// Note that this operation cannot be marked as Pure since two operations (even
 /// with the same identifier string) could then be CSEd, leading to incorrect
 /// behavior.
-#[mlir::op("smt.declare_fun", format = "($namePrefix^)? attr-dict `:` qualified(type($result))", results(result), effects(alloc(result = 0)))]
+#[mlir::op("smt.declare_fun", format = "($namePrefix^)? attr-dict `:` qualified(type($result))", results(result), effects(alloc(result = 0)), ods("namePrefix" = C::Str))]
 pub struct DeclareFunOp<'a> {
     #[attr(name = "namePrefix")]
     pub name_prefix: Option<Attribute<'a>>,

@@ -37,7 +37,7 @@ use super::*;
 ///   llvm.return %0 : !llvm.ptr
 /// }
 /// ```
-#[mlir::op("llvm.mlir.addressof", format = "$global_name attr-dict `:` qualified(type($res))", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike), effects())]
+#[mlir::op("llvm.mlir.addressof", format = "$global_name attr-dict `:` qualified(type($res))", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike), effects(), ods("global_name" = C::FlatSymbolRef))]
 pub struct AddressOfOp<'a> {
     pub global_name: Attribute<'a>,
     pub res: Type<'a>,

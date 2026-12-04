@@ -40,7 +40,7 @@ use super::*;
 /// ```mlir
 /// %tile = arm_sme.tile_load %base[%c0, %c0], %pad, %mask : memref<?x?xf32>, vector<[4]x[4]xf32>
 /// ```
-#[mlir::op("arm_sme.tile_load", format = "$base `[` $indices `]` (`,` $padding `,` $mask^)? (`layout` `` $layout^)?attr-dict `:` type($base) `,` type($result)", results(result), traits(AttrSizedOperandSegments), effects(read(operand = 0)))]
+#[mlir::op("arm_sme.tile_load", format = "$base `[` $indices `]` (`,` $padding `,` $mask^)? (`layout` `` $layout^)?attr-dict `:` type($base) `,` type($result)", results(result), traits(AttrSizedOperandSegments), effects(read(operand = 0)), ods("layout" = C::DialectCases("arm_sme.layout", Pick::OneOf(&["horizontal", "vertical"]))))]
 pub struct TileLoadOp<'a> {
     #[slot(base_ty)]
     pub base: ValueId,

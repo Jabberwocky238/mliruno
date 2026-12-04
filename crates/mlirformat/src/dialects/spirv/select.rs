@@ -25,7 +25,7 @@ use super::*;
 /// %3 = spirv.Select %0, %1, %2 : i1, vector<3xi32>
 /// %3 = spirv.Select %0, %1, %2 : vector<3xi1>, vector<3xf32>
 /// ```
-#[mlir::op("spirv.Select", format = "$condition `,` $true_value `,` $false_value attr-dict `:` type($condition) `,` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, UsableInSpecConstantOp), effects())]
+#[mlir::op("spirv.Select", format = "$condition `,` $true_value `,` $false_value attr-dict `:` type($condition) `,` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, UsableInSpecConstantOp), effects(), kinds(operands = [K::BoolLike, K::Any, K::Any]))]
 pub struct SelectOp<'a> {
     #[slot(condition_ty)]
     pub condition: ValueId,

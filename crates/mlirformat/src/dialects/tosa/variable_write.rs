@@ -4,7 +4,7 @@ use super::*;
 /// `tosa.variable_write`: write_buffer operator
 ///
 /// Assigns a value to the pseudo-buffer resource holding a persistent mutable tensor.
-#[mlir::op("tosa.variable_write", format = "$name attr-dict `,` $input1 `:` type($input1)", traits(TosaOp, TosaResolvableShapeOperands))]
+#[mlir::op("tosa.variable_write", format = "$name attr-dict `,` $input1 `:` type($input1)", traits(TosaOp, TosaResolvableShapeOperands), ods("name" = C::Str), kinds(operands = [K::Tensor]))]
 pub struct VariableWriteOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,

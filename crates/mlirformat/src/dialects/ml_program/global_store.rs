@@ -19,7 +19,7 @@ use super::*;
 /// ```mlir
 /// ml_program.global_store @foobar = %0 : tensor<?xi32>
 /// ```
-#[mlir::op("ml_program.global_store", format = "$global `=` $value `:` type($value) attr-dict", effects(write(operand = 0)))]
+#[mlir::op("ml_program.global_store", format = "$global `=` $value `:` type($value) attr-dict", effects(write(operand = 0)), ods("global" = C::SymbolRef))]
 pub struct GlobalStoreOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,

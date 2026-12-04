@@ -23,7 +23,7 @@ use super::*;
 /// ```mlir
 /// %1 = vector.scalable.extract %0[5] : vector<4xf32> from vector<[16]xf32>
 /// ```
-#[mlir::op("vector.scalable.extract", format = "$source `[` $pos `]` attr-dict `:` type($result) `from` type($source)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("vector.scalable.extract", format = "$source `[` $pos `]` attr-dict `:` type($result) `from` type($source)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("pos" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Vector], results = [K::Vector]))]
 pub struct ScalableExtractOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

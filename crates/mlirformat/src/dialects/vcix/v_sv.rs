@@ -14,7 +14,7 @@ use super::*;
 /// |sf.vc.v.fv|0010--|0|vs2|fs1|101|vd|vector vd|scalar fs1, vector vs2|
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("vcix.v.sv", results(res))]
+#[mlir::op("vcix.v.sv", results(res), ods("opcode" = C::AnyOf(&[C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }])), kinds(results = [K::Vector]))]
 pub struct BinaryOp<'a> {
     #[slot(vs2_ty)]
     pub vs2: ValueId,

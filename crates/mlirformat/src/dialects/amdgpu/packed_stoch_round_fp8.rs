@@ -13,7 +13,7 @@ use super::*;
 /// sub-registers, and so the conversion intrinsics (which are currently the
 /// only way to work with 8-bit float types) take packed vectors of 4 8-bit
 /// values.
-#[mlir::op("amdgpu.packed_stoch_round_fp8", format = "attr-dict $source `+` $stochiasticParam `into` ($existing^):(`undef`)? `[` $storeIndex `]` `:` type($source) `to` type($res) (`into` type($existing)^)?", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("amdgpu.packed_stoch_round_fp8", format = "attr-dict $source `+` $stochiasticParam `into` ($existing^):(`undef`)? `[` $storeIndex `]` `:` type($source) `to` type($res) (`into` type($existing)^)?", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(results = [K::Vector]))]
 pub struct PackedStochRoundFp8Op<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

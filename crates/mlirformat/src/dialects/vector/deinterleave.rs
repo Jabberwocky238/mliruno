@@ -30,7 +30,7 @@ use super::*;
 /// %10, %11 = vector.deinterleave %f
 ///            : vector<2x4x[6]xf64> -> vector<2x4x[3]xf64>
 /// ```
-#[mlir::op("vector.deinterleave", format = "$source attr-dict `:` type($source) `->` type($res1)", results(res1, res2), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("vector.deinterleave", format = "$source attr-dict `:` type($source) `->` type($res1)", results(res1, res2), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector], results = [K::Vector, K::Vector]))]
 pub struct DeinterleaveOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

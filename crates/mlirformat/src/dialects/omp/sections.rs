@@ -33,7 +33,7 @@ use super::*;
 /// which is available in the accumulator after they all complete.
 ///
 /// Generic form only (directive `custom<PrivateReductionRegion>`).
-#[mlir::op("omp.sections", traits(AttrSizedOperandSegments))]
+#[mlir::op("omp.sections", traits(AttrSizedOperandSegments), ods("nowait" = C::Unit, "private_needs_barrier" = C::Unit, "reduction_mod" = C::DialectCases("omp.reduction_modifier", Pick::OneOf(&["defaultmod", "inscan", "task"])), "reduction_byref" = C::DenseArray { elem: Elem::Int(1), order: None, min: None }))]
 pub struct SectionsOp<'a> {
     #[slot(allocate_vars_ty)]
     pub allocate_vars: Vec<ValueId>,

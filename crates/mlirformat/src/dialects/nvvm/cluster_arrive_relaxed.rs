@@ -13,7 +13,7 @@ use super::*;
 /// `cluster.arrive`.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#parallel-synchronization-and-communication-instructions-barrier-cluster)
-#[mlir::op("nvvm.cluster.arrive.relaxed", format = "attr-dict", traits(NVVMRequiresSM = [900]))]
+#[mlir::op("nvvm.cluster.arrive.relaxed", format = "attr-dict", traits(NVVMRequiresSM = [900]), ods("aligned" = C::Unit))]
 pub struct ClusterArriveRelaxedOp<'a> {
     pub aligned: bool,
 }

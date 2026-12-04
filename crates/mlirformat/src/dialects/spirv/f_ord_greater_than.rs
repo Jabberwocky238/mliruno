@@ -17,7 +17,7 @@ use super::*;
 /// %4 = spirv.FOrdGreaterThan %0, %1 : f32
 /// %5 = spirv.FOrdGreaterThan %2, %3 : vector<4xf32>
 /// ```
-#[mlir::op("spirv.FOrdGreaterThan", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultShape, SameTypeOperands), effects())]
+#[mlir::op("spirv.FOrdGreaterThan", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultShape, SameTypeOperands), effects(), kinds(results = [K::BoolLike]))]
 pub struct FOrdGreaterThanOp<'a> {
     #[slot(operand1_ty)]
     pub operand1: ValueId,

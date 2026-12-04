@@ -37,7 +37,7 @@ use super::*;
 /// // Externally visible constant variable.
 /// memref.global constant @c : memref<2xi32> = dense<[1, 4]>
 /// ```
-#[mlir::op("memref.global", format = "($sym_visibility^)? (`constant` $constant^)? $sym_name `:` custom<GlobalMemrefOpTypeAndInitialValue>($type, $initial_value) attr-dict")]
+#[mlir::op("memref.global", format = "($sym_visibility^)? (`constant` $constant^)? $sym_name `:` custom<GlobalMemrefOpTypeAndInitialValue>($type, $initial_value) attr-dict", ods("sym_name" = C::Str, "sym_visibility" = C::Str, "constant" = C::Unit))]
 pub struct GlobalOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,

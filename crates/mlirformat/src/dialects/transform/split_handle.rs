@@ -25,7 +25,7 @@ use super::*;
 /// anything. It also succeeds if `handle` is empty and
 /// `pass_through_empty_handle` is set to "true", regardless of
 /// `fail_on_payload_too_small`.
-#[mlir::op("transform.split_handle", format = "$handle attr-dict `:` functional-type($handle, $results)", results(results), traits(FunctionalStyleTransformOpTrait), effects(custom))]
+#[mlir::op("transform.split_handle", format = "$handle attr-dict `:` functional-type($handle, $results)", results(results), traits(FunctionalStyleTransformOpTrait), effects(custom), ods("pass_through_empty_handle" = C::Bool, "fail_on_payload_too_small" = C::Bool, "overflow_result" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }))]
 pub struct SplitHandleOp<'a> {
     #[slot(handle_ty)]
     pub handle: ValueId,

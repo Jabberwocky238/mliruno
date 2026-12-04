@@ -16,7 +16,7 @@ use super::*;
 /// %2 = spirv.IsNan %0: f32
 /// %3 = spirv.IsNan %1: vector<4xf32>
 /// ```
-#[mlir::op("spirv.IsNan", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultShape, SameTypeOperands), effects())]
+#[mlir::op("spirv.IsNan", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultShape, SameTypeOperands), effects(), kinds(results = [K::BoolLike]))]
 pub struct IsNanOp<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,

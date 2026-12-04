@@ -9,7 +9,7 @@ use super::*;
 /// // Query named barrier state by pointer.
 /// %0 = rocdl.s.get.named.barrier.state %ptr : !llvm.ptr<3> -> i32
 /// ```
-#[mlir::op("rocdl.s.get.named.barrier.state", format = "$ptr attr-dict `:` qualified(type($ptr)) `->` type($res)", results(res))]
+#[mlir::op("rocdl.s.get.named.barrier.state", format = "$ptr attr-dict `:` qualified(type($ptr)) `->` type($res)", results(res), kinds(results = [K::Integer]))]
 pub struct GetNamedBarrierStateOp<'a> {
     #[slot(ptr_ty)]
     pub ptr: ValueId,

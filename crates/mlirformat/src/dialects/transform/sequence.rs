@@ -50,7 +50,7 @@ use super::*;
 /// The body of the sequence terminates with an implicit or explicit
 /// `transform.yield` op. The operands of the terminator are returned as the
 /// results of the sequence op.
-#[mlir::op("transform.sequence", format = "custom<SequenceOpOperands>($root, type($root), $extra_bindings, type($extra_bindings)) (`->` type($results)^)? `failures` `(` $failure_propagation_mode `)` attr-dict-with-keyword $body", results(results), traits(AttrSizedOperandSegments, PossibleTopLevelTransformOpTrait, SingleBlock, SingleBlockImplicitTerminator = YieldOp), effects(custom))]
+#[mlir::op("transform.sequence", format = "custom<SequenceOpOperands>($root, type($root), $extra_bindings, type($extra_bindings)) (`->` type($results)^)? `failures` `(` $failure_propagation_mode `)` attr-dict-with-keyword $body", results(results), traits(AttrSizedOperandSegments, PossibleTopLevelTransformOpTrait, SingleBlock, SingleBlockImplicitTerminator = YieldOp), effects(custom), ods("failure_propagation_mode" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: Some(&[1, 2]) }))]
 pub struct SequenceOp<'a> {
     #[slot(root_ty)]
     pub root: Vec<ValueId>,

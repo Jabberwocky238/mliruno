@@ -10,7 +10,7 @@ use super::*;
 /// %r = rocdl.wmma.f32.16x16x64.fp8_fp8 %a, %b, %c, modC = none :
 ///   (vector<16xi32>, vector<16xi32>, vector<8xf32>) -> vector<8xf32>
 /// ```
-#[mlir::op("rocdl.wmma.bf16.16x16x32.bf16", format = "$a `,` $b `,` $c `,` `modC` `=` $modC attr-dict `:` functional-type($a $b $c, $res)", results(res))]
+#[mlir::op("rocdl.wmma.bf16.16x16x32.bf16", format = "$a `,` $b `,` $c `,` `modC` `=` $modC attr-dict `:` functional-type($a $b $c, $res)", results(res), ods("modC" = C::Dialect("rocdl.wmma_c_modifier"), "reuseA" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }, "reuseB" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }))]
 pub struct wmma_bf16_16x16x32_bf16<'a> {
     #[slot(a_ty)]
     pub a: ValueId,

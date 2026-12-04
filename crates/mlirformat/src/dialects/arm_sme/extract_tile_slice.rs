@@ -19,7 +19,7 @@ use super::*;
 /// ```mlir
 /// %slice = arm_sme.extract_tile_slice %tile[%tile_slice_index] layout<vertical> : vector<[2]xf64> from vector<[2]x[2]xf64>
 /// ```
-#[mlir::op("arm_sme.extract_tile_slice", format = "$tile `[` $tile_slice_index `]` (`layout` `` $layout^)? attr-dict `:` type($result) `from` type($tile)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("arm_sme.extract_tile_slice", format = "$tile `[` $tile_slice_index `]` (`layout` `` $layout^)? attr-dict `:` type($result) `from` type($tile)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("layout" = C::DialectCases("arm_sme.layout", Pick::OneOf(&["horizontal", "vertical"]))), kinds(operands = [K::Any, K::Index], results = [K::Vector]))]
 pub struct ExtractTileSliceOp<'a> {
     #[slot(tile_ty)]
     pub tile: ValueId,

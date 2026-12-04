@@ -23,7 +23,7 @@ use super::*;
 /// ```mlir
 /// %0 = spirv.GroupNonUniformShuffleUp <Subgroup> %val, %delta : f32, i32
 /// ```
-#[mlir::op("spirv.GroupNonUniformShuffleUp", format = "$execution_scope $value `,` $delta attr-dict `:` type($value) `,` type($delta)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("spirv.GroupNonUniformShuffleUp", format = "$execution_scope $value `,` $delta attr-dict `:` type($value) `,` type($delta)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("execution_scope" = C::DialectCases("spirv.scope", Pick::OneOf(&["CrossDevice", "Device", "Workgroup", "Subgroup", "Invocation", "QueueFamily", "ShaderCallKHR"]))), kinds(operands = [K::Any, K::Integer]))]
 pub struct GroupNonUniformShuffleUpOp<'a> {
     #[slot(result)]
     pub value: ValueId,

@@ -15,7 +15,7 @@ use super::*;
 /// specified by `k1` and `k2`. A match in corresponding elements of `a` and
 /// `b` is indicated by a set bit in the corresponding bit of the mask
 /// registers.
-#[mlir::op("x86.avx512.vp2intersect", format = "$a `,` $b attr-dict `:` type($a)", results(k1, k2), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, X86IntrinsicOp), effects())]
+#[mlir::op("x86.avx512.vp2intersect", format = "$a `,` $b attr-dict `:` type($a)", results(k1, k2), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, X86IntrinsicOp), effects(), kinds(operands = [K::Vector, K::Vector], results = [K::Vector, K::Vector]))]
 pub struct Vp2IntersectOp<'a> {
     #[slot(a_ty)]
     pub a: ValueId,

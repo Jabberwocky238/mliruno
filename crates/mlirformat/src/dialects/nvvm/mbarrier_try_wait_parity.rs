@@ -51,7 +51,7 @@ use super::*;
 /// the specified phase is reached.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#parallel-synchronization-and-communication-instructions-mbarrier-test-wait-try-wait)
-#[mlir::op("nvvm.mbarrier.try_wait.parity", format = "$addr `,` $phase `,` $ticks attr-dict `:` qualified(type($addr)) `,` qualified(type($phase)) `,` qualified(type($ticks))")]
+#[mlir::op("nvvm.mbarrier.try_wait.parity", format = "$addr `,` $phase `,` $ticks attr-dict `:` qualified(type($addr)) `,` qualified(type($phase)) `,` qualified(type($ticks))", kinds(operands = [K::Any, K::Integer, K::Integer]))]
 pub struct MBarrierTryWaitParityOp<'a> {
     #[slot(addr_ty)]
     pub addr: ValueId,

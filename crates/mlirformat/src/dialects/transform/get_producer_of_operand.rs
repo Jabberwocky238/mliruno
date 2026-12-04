@@ -9,7 +9,7 @@ use super::*;
 /// a block argument), the transform produces a silenceable failure.
 /// The return handle points to only the subset of successfully produced
 /// computational operations, which can be empty.
-#[mlir::op("transform.get_producer_of_operand", format = "$target `[` $operand_number `]` attr-dict `:` functional-type($target, $producer)", results(producer), traits(NavigationTransformOpTrait), effects(custom))]
+#[mlir::op("transform.get_producer_of_operand", format = "$target `[` $operand_number `]` attr-dict `:` functional-type($target, $producer)", results(producer), traits(NavigationTransformOpTrait), effects(custom), ods("operand_number" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }))]
 pub struct GetProducerOfOperand<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

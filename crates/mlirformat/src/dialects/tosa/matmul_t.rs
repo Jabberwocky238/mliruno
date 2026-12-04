@@ -7,7 +7,7 @@ use super::*;
 /// `N x H x C`. `B` matrix is of shape `D x W x C`. This is effectively a
 /// matrix multiply of `A` by the transposed `B` matrix. If the batched
 /// dimension of input `B` is of size 1, the `B` matrix is broadcast.
-#[mlir::op("tosa.matmul_t", format = "$a `,` $b `,` $a_zp `,` $b_zp attr-dict `:` functional-type($a $b $a_zp $b_zp, $output)", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects())]
+#[mlir::op("tosa.matmul_t", format = "$a `,` $b `,` $a_zp `,` $b_zp attr-dict `:` functional-type($a $b $a_zp $b_zp, $output)", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects(), kinds(operands = [K::Tensor, K::Tensor, K::Any, K::Any], results = [K::Tensor]))]
 pub struct MatMulTOp<'a> {
     #[slot(a_ty)]
     pub a: ValueId,

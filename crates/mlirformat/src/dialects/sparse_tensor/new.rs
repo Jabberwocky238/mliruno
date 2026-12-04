@@ -21,7 +21,7 @@ use super::*;
 /// ```mlir
 /// sparse_tensor.new %source : !Source to tensor<1024x1024xf64, #CSR>
 /// ```
-#[mlir::op("sparse_tensor.new", format = "$source attr-dict `:` type($source) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("sparse_tensor.new", format = "$source attr-dict `:` type($source) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(results = [K::Tensor]))]
 pub struct NewOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

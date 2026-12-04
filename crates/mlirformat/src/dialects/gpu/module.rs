@@ -38,7 +38,7 @@ use super::*;
 ///     ...
 /// }
 /// ```
-#[mlir::op("gpu.module", format = "$sym_name (`<` $offloadingHandler^ `>`)? ($targets^)? attr-dict-with-keyword $bodyRegion", traits(HasDefaultDLTIDataLayout, HasOnlyGraphRegion, IsIsolatedFromAbove, NoRegionArguments, NoTerminator, SingleBlock, SymbolTable))]
+#[mlir::op("gpu.module", format = "$sym_name (`<` $offloadingHandler^ `>`)? ($targets^)? attr-dict-with-keyword $bodyRegion", traits(HasDefaultDLTIDataLayout, HasOnlyGraphRegion, IsIsolatedFromAbove, NoRegionArguments, NoTerminator, SingleBlock, SymbolTable), ods("sym_name" = C::Str))]
 pub struct GPUModuleOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,

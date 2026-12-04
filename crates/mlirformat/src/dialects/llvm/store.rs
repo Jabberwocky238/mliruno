@@ -24,7 +24,7 @@ use super::*;
 ///
 /// See the following link for more details:
 /// https://llvm.org/docs/LangRef.html#store-instruction
-#[mlir::op("llvm.store", format = "(`volatile` $volatile_^)? $value `,` $addr (`atomic` (`syncscope` `(` $syncscope^ `)`)? $ordering^)? (`invariant_group` $invariantGroup^)? attr-dict `:` type($value) `,` qualified(type($addr))", effects(custom))]
+#[mlir::op("llvm.store", format = "(`volatile` $volatile_^)? $value `,` $addr (`atomic` (`syncscope` `(` $syncscope^ `)`)? $ordering^)? (`invariant_group` $invariantGroup^)? attr-dict `:` type($value) `,` qualified(type($addr))", effects(custom), ods("alignment" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }, "volatile_" = C::Unit, "nontemporal" = C::Unit, "invariantGroup" = C::Unit, "ordering" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: Some(&[0, 1, 2, 4, 5, 6, 7]) }, "syncscope" = C::Str))]
 pub struct StoreOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,

@@ -22,7 +22,7 @@ use super::*;
 /// ```
 ///
 /// Generic form only (directive `custom<SPIRV_I32_1DArmTensor>`).
-#[mlir::op("spirv.Tosa.Conv2D", results(output), effects())]
+#[mlir::op("spirv.Tosa.Conv2D", results(output), effects(), ods("acc_type" = C::DialectCases("spirv.tosa_ext_acc_type", Pick::OneOf(&["INT32", "FP16", "FP32", "INT48"])), "local_bound" = C::Bool))]
 pub struct TosaConv2DOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

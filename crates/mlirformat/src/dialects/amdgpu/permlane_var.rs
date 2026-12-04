@@ -24,7 +24,7 @@ use super::*;
 /// ```
 ///
 /// Note: Lowering is only supported on GFX12+.
-#[mlir::op("amdgpu.permlane_var", format = "$src `,` $selector attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("amdgpu.permlane_var", format = "$src `,` $selector attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("cross" = C::Bool, "fetch_inactive" = C::Bool, "bound_ctrl" = C::Bool), kinds(operands = [K::Any, K::Integer]))]
 pub struct PermlaneVarOp<'a> {
     #[slot(result)]
     pub src: ValueId,

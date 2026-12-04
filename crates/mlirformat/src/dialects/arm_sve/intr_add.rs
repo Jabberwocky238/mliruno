@@ -3,7 +3,7 @@ use super::*;
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("arm_sve.intr.add", results(res))]
+#[mlir::op("arm_sve.intr.add", results(res), kinds(operands = [K::Vector, K::Vector, K::Vector]))]
 pub struct ScalableMaskedAddIIntrOp<'a> {
     #[slot(operand0_ty)]
     pub operand0: ValueId,

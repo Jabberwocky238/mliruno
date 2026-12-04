@@ -28,7 +28,7 @@ use super::*;
 ///
 /// In this example, @op_with_attr is defined as a type with a single
 /// parameter, which is an `IntegerAttr`, as constrained by the C++ predicate.
-#[mlir::op("irdl.c_pred", format = "$pred ` ` attr-dict", results(output))]
+#[mlir::op("irdl.c_pred", format = "$pred ` ` attr-dict", results(output), ods("pred" = C::Str))]
 pub struct CPredOp<'a> {
     pub pred: Attribute<'a>,
     #[dtype(is = "!irdl.attribute")]

@@ -19,7 +19,7 @@ use super::*;
 /// ```mlir
 /// %nb = spirv.NamedBarrierInitialize %subgroup_count : i32 -> !spirv.named_barrier
 /// ```
-#[mlir::op("spirv.NamedBarrierInitialize", format = "$subgroup_count attr-dict `:` type($subgroup_count) `->` type($result)", results(result))]
+#[mlir::op("spirv.NamedBarrierInitialize", format = "$subgroup_count attr-dict `:` type($subgroup_count) `->` type($result)", results(result), kinds(operands = [K::Integer]))]
 pub struct NamedBarrierInitializeOp<'a> {
     #[slot(subgroup_count_ty)]
     pub subgroup_count: ValueId,

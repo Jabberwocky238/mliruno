@@ -7,7 +7,7 @@ use super::*;
 /// group (any of the async runtime values) is in the error state. It is the
 /// caller responsibility to check error state after the call to `await` or
 /// resuming after `await_and_resume`.
-#[mlir::op("async.runtime.is_error", format = "$operand attr-dict `:` type($operand)", results(is_error))]
+#[mlir::op("async.runtime.is_error", format = "$operand attr-dict `:` type($operand)", results(is_error), kinds(results = [K::Integer]))]
 pub struct RuntimeIsErrorOp<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,

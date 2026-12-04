@@ -21,7 +21,7 @@ use super::*;
 /// ```mlir
 /// %tile_update = arm_sme.insert_tile_slice %vector, %tile[%tile_slice_index] layout<vertical> : vector<[2]xf64> into vector<[2]x[2]xf64>
 /// ```
-#[mlir::op("arm_sme.insert_tile_slice", format = "$vector `,` $tile `[` $tile_slice_index `]` (`layout` `` $layout^)? attr-dict `:` type($vector) `into` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("arm_sme.insert_tile_slice", format = "$vector `,` $tile `[` $tile_slice_index `]` (`layout` `` $layout^)? attr-dict `:` type($vector) `into` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("layout" = C::DialectCases("arm_sme.layout", Pick::OneOf(&["horizontal", "vertical"]))), kinds(operands = [K::Vector, K::Any, K::Index]))]
 pub struct InsertTileSliceOp<'a> {
     #[slot(vector_ty)]
     pub vector: ValueId,

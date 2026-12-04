@@ -33,7 +33,7 @@ use super::*;
 /// //     of 3x4 matrix |0.0, 0.0, 2.2, 3.3|
 /// //                   |0.0, 0.0, 0.0, 0.0|
 /// ```
-#[mlir::op("sparse_tensor.assemble", format = "` ` `(` $levels `)` `,` $values attr-dict `:` `(` type($levels) `)` `,` type($values) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("sparse_tensor.assemble", format = "` ` `(` $levels `)` `,` $values attr-dict `:` `(` type($levels) `)` `,` type($values) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(results = [K::Tensor]))]
 pub struct AssembleOp<'a> {
     #[slot(levels_ty)]
     pub levels: Vec<ValueId>,

@@ -7,7 +7,7 @@ use super::*;
 /// necessary. Rank of input tensors must match.
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("tosa.maximum", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative, ResultsBroadcastableShape, SameOperandsAndResultElementType, SameOperandsAndResultRank, TosaElementwiseOperator, TosaOp, TosaResolvableShapeOperands), effects())]
+#[mlir::op("tosa.maximum", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative, ResultsBroadcastableShape, SameOperandsAndResultElementType, SameOperandsAndResultRank, TosaElementwiseOperator, TosaOp, TosaResolvableShapeOperands), effects(), ods("nan_mode" = C::DialectCases("tosa.nan_mode", Pick::OneOf(&["PROPAGATE", "IGNORE"]))), kinds(operands = [K::Tensor, K::Tensor], results = [K::Tensor]))]
 pub struct MaximumOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,

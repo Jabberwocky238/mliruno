@@ -10,7 +10,7 @@ use super::*;
 /// ```mlir
 /// spirv.KHR.AssumeTrue %arg
 /// ```
-#[mlir::op("spirv.KHR.AssumeTrue", format = "$condition attr-dict")]
+#[mlir::op("spirv.KHR.AssumeTrue", format = "$condition attr-dict", kinds(operands = [K::Bool]))]
 pub struct KHRAssumeTrueOp<'a> {
     #[slot(condition_ty)]
     pub condition: ValueId,

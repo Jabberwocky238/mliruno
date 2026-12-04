@@ -27,7 +27,7 @@ use super::*;
 ///   pdlModule.registerRewriteFunction("myNativeFunc", myNativeFunc);
 /// }
 /// ```
-#[mlir::op("pdl.apply_native_rewrite", format = "$name (`(` $args^ `:` type($args) `)`)? (`:` type($results)^)? attr-dict", results(results), traits(HasParent = [RewriteOp]))]
+#[mlir::op("pdl.apply_native_rewrite", format = "$name (`(` $args^ `:` type($args) `)`)? (`:` type($results)^)? attr-dict", results(results), traits(HasParent = [RewriteOp]), ods("name" = C::Str))]
 pub struct ApplyNativeRewriteOp<'a> {
     #[slot(args_ty)]
     pub args: Vec<ValueId>,

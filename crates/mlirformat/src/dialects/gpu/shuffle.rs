@@ -52,7 +52,7 @@ use super::*;
 /// ```
 ///
 /// Broadcasts the value from lane 0 to all lanes.
-#[mlir::op("gpu.shuffle", format = "$mode $value `,` $offset `,` $width attr-dict `:` type($value)", results(shuffle_result, valid), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("gpu.shuffle", format = "$mode $value `,` $offset `,` $width attr-dict `:` type($value)", results(shuffle_result, valid), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("mode" = C::DialectCases("gpu.shuffle_mode", Pick::OneOf(&["xor", "up", "down", "idx"]))), kinds(operands = [K::Any, K::Integer, K::Integer], results = [K::Any, K::Integer]))]
 pub struct ShuffleOp<'a> {
     #[slot(shuffle_result)]
     pub value: ValueId,

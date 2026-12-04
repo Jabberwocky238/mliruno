@@ -6,7 +6,7 @@ use super::*;
 /// Creates a shape from a 1D integral tensor of extents. The rank of the
 /// resulting shape equals the number of elements in the tensor, and the
 /// extents match the values of the elements.
-#[mlir::op("shape.from_extent_tensor", format = "$input attr-dict `:` type($input)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("shape.from_extent_tensor", format = "$input attr-dict `:` type($input)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Tensor]))]
 pub struct FromExtentTensorOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

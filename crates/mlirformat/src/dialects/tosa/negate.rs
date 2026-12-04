@@ -7,7 +7,7 @@ use super::*;
 ///
 /// This operation is not pure. Undefined behaviour may occur if the calculated
 /// result underflows or overflows.
-#[mlir::op("tosa.negate", format = "$input1 `,` $input1_zp `,` $output_zp attr-dict `:` functional-type($input1 $input1_zp $output_zp, $output)", results(output), traits(TosaElementwiseOperator, TosaOp, TosaResolvableShapeOperands), effects())]
+#[mlir::op("tosa.negate", format = "$input1 `,` $input1_zp `,` $output_zp attr-dict `:` functional-type($input1 $input1_zp $output_zp, $output)", results(output), traits(TosaElementwiseOperator, TosaOp, TosaResolvableShapeOperands), effects(), kinds(operands = [K::Tensor, K::Any, K::Any], results = [K::Tensor]))]
 pub struct NegateOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,

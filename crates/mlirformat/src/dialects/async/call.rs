@@ -13,7 +13,7 @@ use super::*;
 /// ```mlir
 /// %2 = async.call @my_add(%0, %1) : (f32, f32) -> !async.value<f32>
 /// ```
-#[mlir::op("async.call", format = "$callee `(` $operands `)` attr-dict `:` functional-type($operands, $result)", results(result))]
+#[mlir::op("async.call", format = "$callee `(` $operands `)` attr-dict `:` functional-type($operands, $result)", results(result), ods("callee" = C::FlatSymbolRef))]
 pub struct CallOp<'a> {
     #[slot(operands_ty)]
     pub operands: Vec<ValueId>,

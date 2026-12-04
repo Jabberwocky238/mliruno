@@ -21,7 +21,7 @@ use super::*;
 ///   acc.delete accPtr(%1 : !llvm.ptr) {dataClause = #acc<data_clause create>}
 /// }
 /// ```
-#[mlir::op("acc.global_dtor", format = "$sym_name $region attr-dict-with-keyword", traits(IsIsolatedFromAbove))]
+#[mlir::op("acc.global_dtor", format = "$sym_name $region attr-dict-with-keyword", traits(IsIsolatedFromAbove), ods("sym_name" = C::Str))]
 pub struct GlobalDestructorOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,

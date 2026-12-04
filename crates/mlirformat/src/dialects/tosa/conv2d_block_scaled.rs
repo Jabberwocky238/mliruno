@@ -11,7 +11,7 @@ use super::*;
 /// result overflows.
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("tosa.conv2d_block_scaled", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects())]
+#[mlir::op("tosa.conv2d_block_scaled", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects(), ods("block_size" = C::DialectCases("tosa.block_size", Pick::OneOf(&["BLOCK_SIZE_1", "BLOCK_SIZE_32"]))), kinds(operands = [K::Any, K::Any, K::Any, K::Any, K::Tensor, K::Any, K::Any, K::Any], results = [K::Tensor]))]
 pub struct Conv2DBlockScaledOp<'a> {
     #[slot(input_data_ty)]
     pub input_data: ValueId,

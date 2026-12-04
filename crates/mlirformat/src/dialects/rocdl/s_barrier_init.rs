@@ -9,7 +9,7 @@ use super::*;
 /// // Initialize a named barrier with member count.
 /// rocdl.s.barrier.init %ptr member_cnt = 1 : !llvm.ptr<3>
 /// ```
-#[mlir::op("rocdl.s.barrier.init", format = "$ptr `member_cnt` `=` $memberCnt attr-dict `:` qualified(type($ptr))")]
+#[mlir::op("rocdl.s.barrier.init", format = "$ptr `member_cnt` `=` $memberCnt attr-dict `:` qualified(type($ptr))", ods("memberCnt" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }))]
 pub struct BarrierInitOp<'a> {
     #[slot(ptr_ty)]
     pub ptr: ValueId,

@@ -30,7 +30,7 @@ use super::*;
 /// ```mlir
 /// %0 = spirv.BitFieldSExtract %base, %offset, %count : vector<3xi32>, i8, i8
 /// ```
-#[mlir::op("spirv.BitFieldSExtract", format = "$base `,` $offset `,` $count attr-dict `:` type($base) `,` type($offset) `,` type($count)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SignedOp), effects())]
+#[mlir::op("spirv.BitFieldSExtract", format = "$base `,` $offset `,` $count attr-dict `:` type($base) `,` type($offset) `,` type($count)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SignedOp), effects(), kinds(operands = [K::Any, K::Integer, K::Integer]))]
 pub struct BitFieldSExtractOp<'a> {
     #[slot(result)]
     pub base: ValueId,

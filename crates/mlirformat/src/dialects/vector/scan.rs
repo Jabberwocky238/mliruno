@@ -16,7 +16,7 @@ use super::*;
 /// %1:2 = vector.scan <add>, %0, %acc {inclusive = false, reduction_dim = 1 : i64} :
 ///   vector<4x8x16x32xf32>, vector<4x16x32xf32>
 /// ```
-#[mlir::op("vector.scan", format = "$kind `,` $source `,` $initial_value attr-dict `:` type($source) `,` type($initial_value)", results(dest, accumulated_value), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("vector.scan", format = "$kind `,` $source `,` $initial_value attr-dict `:` type($source) `,` type($initial_value)", results(dest, accumulated_value), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("kind" = C::DialectCases("vector.kind", Pick::OneOf(&["add", "mul", "minui", "minsi", "minnumf", "maxui", "maxsi", "maxnumf", "and", "or", "xor", "maximumf", "minimumf"])), "reduction_dim" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }, "inclusive" = C::Bool), kinds(operands = [K::Vector, K::Vector], results = [K::Vector, K::Vector]))]
 pub struct ScanOp<'a> {
     #[slot(dest)]
     pub source: ValueId,

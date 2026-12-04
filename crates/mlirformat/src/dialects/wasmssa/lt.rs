@@ -8,7 +8,7 @@ use super::*;
 /// ```mlir
 /// %a = wasmssa.lt %b %c : i32
 /// ```
-#[mlir::op("wasmssa.lt", format = "$lhs $rhs `:` type($lhs) `->` type($result) attr-dict", results(result))]
+#[mlir::op("wasmssa.lt", format = "$lhs $rhs `:` type($lhs) `->` type($result) attr-dict", results(result), kinds(results = [K::Integer]))]
 pub struct LtOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,

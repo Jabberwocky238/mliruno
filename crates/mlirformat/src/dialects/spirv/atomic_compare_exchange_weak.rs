@@ -16,7 +16,7 @@ use super::*;
 ///                                    %pointer, %value, %comparator
 ///                                    : !spirv.ptr<i32, WorkGroup>
 /// ```
-#[mlir::op("spirv.AtomicCompareExchangeWeak", format = "$memory_scope $equal_semantics $unequal_semantics $pointer `,` $value `,` $comparator attr-dict `:` type($pointer)", results(result))]
+#[mlir::op("spirv.AtomicCompareExchangeWeak", format = "$memory_scope $equal_semantics $unequal_semantics $pointer `,` $value `,` $comparator attr-dict `:` type($pointer)", results(result), ods("memory_scope" = C::DialectCases("spirv.scope", Pick::OneOf(&["CrossDevice", "Device", "Workgroup", "Subgroup", "Invocation", "QueueFamily", "ShaderCallKHR"])), "equal_semantics" = C::Dialect("spirv.memory_semantics"), "unequal_semantics" = C::Dialect("spirv.memory_semantics")), kinds(operands = [K::Any, K::Integer, K::Integer], results = [K::Integer]))]
 pub struct AtomicCompareExchangeWeakOp<'a> {
     #[slot(pointer_ty)]
     pub pointer: ValueId,

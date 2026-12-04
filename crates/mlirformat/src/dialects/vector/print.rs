@@ -45,7 +45,7 @@ use super::*;
 /// ```mlir
 /// vector.print str "Hello, World!"
 /// ```
-#[mlir::op("vector.print", format = "($source^ `:` type($source))? oilist( `str` $stringLiteral | `punctuation` $punctuation) attr-dict", effects(write(op)))]
+#[mlir::op("vector.print", format = "($source^ `:` type($source))? oilist( `str` $stringLiteral | `punctuation` $punctuation) attr-dict", effects(write(op)), ods("punctuation" = C::DialectCases("vector.punctuation", Pick::OneOf(&["no_punctuation", "newline", "comma", "open", "close"]))))]
 pub struct PrintOp<'a> {
     #[slot(source_ty)]
     pub source: Vec<ValueId>,

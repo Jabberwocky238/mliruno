@@ -8,7 +8,7 @@ use super::*;
 /// same named barrier, and the `participant_thread_num` specifies the total
 /// number of threads associated with the nbarrier. It returns an object of
 /// NbarrierType representing the barrier
-#[mlir::op("xegpu.init_nbarrier", format = "$nbarrier_id `,` $participant_thread_num attr-dict `:` type($nbarrier_id) `,` type($participant_thread_num) `->` qualified(type($result))", results(result))]
+#[mlir::op("xegpu.init_nbarrier", format = "$nbarrier_id `,` $participant_thread_num attr-dict `:` type($nbarrier_id) `,` type($participant_thread_num) `->` qualified(type($result))", results(result), kinds(operands = [K::Integer, K::Integer]))]
 pub struct InitNbarrierOp<'a> {
     #[slot(nbarrier_id_ty)]
     pub nbarrier_id: ValueId,
