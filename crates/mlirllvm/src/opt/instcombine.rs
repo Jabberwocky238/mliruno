@@ -1838,7 +1838,7 @@ impl<'f> Combiner<'f> {
         let Type::Int(w) = self.f.value_type(x) else {
             return None;
         };
-        if w > 127 {
+        if w > 128 {
             return None;
         }
         // not by the dominating conditions (getWithoutDomCondCache): what a signed compare
@@ -1862,6 +1862,44 @@ impl<'f> Combiner<'f> {
         if let Some(b) = compare(pred, &l, &r) {
             return Some(self.replace(i, Value::Const(Constant::bool(b))));
         }
+        let signed = pred.is_signed();
+        // the bounds as i128: of 128 bits, only the samesign part below
+        if w < 128
+            && let Some(a) = self.icmp_bounds(pred, x, y, &l, &r, w)
+        {
+            return Some(a);
+        }
+        let same_sign =
+            (l.sign_bit_zero() && r.sign_bit_zero()) || (l.sign_bit_one() && r.sign_bit_one());
+        let Op::ICmp(_, samesign) = self.f.inst(i).op else {
+            return None;
+        };
+        let unsigned = matches!(pred, IPred::Ugt | IPred::Uge | IPred::Ult | IPred::Ule);
+        if same_sign && (signed || (unsigned && !samesign)) {
+            let p = match pred {
+                IPred::Sgt => IPred::Ugt,
+                IPred::Sge => IPred::Uge,
+                IPred::Slt => IPred::Ult,
+                IPred::Sle => IPred::Ule,
+                p => p,
+            };
+            self.f.inst_mut(i).op = Op::ICmp(p, true);
+            return Some(Act::Same);
+        }
+        None
+    }
+
+    /// `foldICmpUsingKnownBits` by the operands' bounds (of fewer than 128 bits).
+    fn icmp_bounds(&mut self, pred: IPred, x: &Value, y: &Value, l: &Known, r: &Known, w: u32) -> Option<Act> {
+        let new = |p: IPred, a: Value, b: Value| {
+            Some(Act::New(Box::new(Inst {
+                op: Op::ICmp(p, false),
+                ty: Type::I1,
+                args: vec![a, b],
+                name: None,
+            })))
+        };
+        let konst = |v: u128| Value::Const(Constant::int(w, truncate(v, w)));
         let signed = pred.is_signed();
         let s = |v: u128| if signed { sign_extend(v, w) } else { v as i128 };
         let (min0, max0) = if signed {
@@ -1906,23 +1944,6 @@ impl<'f> Combiner<'f> {
             IPred::Sge | IPred::Uge if min1 == max0 => return new(IPred::Eq, x.clone(), y.clone()),
             IPred::Sle | IPred::Ule if max1 == min0 => return new(IPred::Eq, x.clone(), y.clone()),
             _ => {}
-        }
-        let same_sign =
-            (l.sign_bit_zero() && r.sign_bit_zero()) || (l.sign_bit_one() && r.sign_bit_one());
-        let Op::ICmp(_, samesign) = self.f.inst(i).op else {
-            return None;
-        };
-        let unsigned = matches!(pred, IPred::Ugt | IPred::Uge | IPred::Ult | IPred::Ule);
-        if same_sign && (signed || (unsigned && !samesign)) {
-            let p = match pred {
-                IPred::Sgt => IPred::Ugt,
-                IPred::Sge => IPred::Uge,
-                IPred::Slt => IPred::Ult,
-                IPred::Sle => IPred::Ule,
-                p => p,
-            };
-            self.f.inst_mut(i).op = Op::ICmp(p, true);
-            return Some(Act::Same);
         }
         None
     }

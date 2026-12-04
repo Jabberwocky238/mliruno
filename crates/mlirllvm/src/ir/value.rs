@@ -123,7 +123,86 @@ pub struct GepFlags {
     pub nuw: bool,
 }
 
+/// Whether `c` is all zeros as LLVM sees it (`isNullValue`): `zeroinitializer` it prints as.
+fn all_zero(c: &Constant) -> bool {
+    match &c.kind {
+        ConstKind::Int(v) | ConstKind::Float(v) => *v == 0,
+        ConstKind::Null | ConstKind::Zero => true,
+        ConstKind::Str(s) => s.iter().all(|&b| b == 0),
+        ConstKind::Aggregate(es) => es.iter().all(all_zero),
+        ConstKind::Splat(e) => all_zero(e),
+        _ => false,
+    }
+}
+
+/// Whether `c` is all `undef` (`poison`: all `poison`), which LLVM makes one `undef` / `poison`.
+fn all_of(c: &Constant, poison: bool) -> bool {
+    match &c.kind {
+        ConstKind::Undef => !poison,
+        ConstKind::Poison => poison,
+        ConstKind::Aggregate(es) => !es.is_empty() && es.iter().all(|e| all_of(e, poison)),
+        ConstKind::Splat(e) => all_of(e, poison),
+        _ => false,
+    }
+}
+
+/// The form LLVM makes an aggregate or vector constant take (`ConstantArray::get`,
+/// `ConstantStruct::get`, `ConstantVector::get`): all zeros `zeroinitializer`, all `undef` or all
+/// `poison` that, a vector of one integer, float or null repeated a `splat`, an `i8` array a
+/// string.
+fn canonical(c: &Constant) -> Option<ConstKind> {
+    let vector = matches!(c.ty, Type::Vector { .. });
+    match &c.kind {
+        ConstKind::Aggregate(_) | ConstKind::Splat(_) | ConstKind::Str(_) => {}
+        _ => return None,
+    }
+    if all_zero(c) {
+        // a vector of null pointers is a splat of null
+        let ptrs = vector && matches!(&c.ty, Type::Vector { elem, .. } if matches!(**elem, Type::Ptr(_)));
+        if !ptrs {
+            return Some(ConstKind::Zero);
+        }
+    }
+    if all_of(c, false) {
+        return Some(ConstKind::Undef);
+    }
+    if all_of(c, true) {
+        return Some(ConstKind::Poison);
+    }
+    let ConstKind::Aggregate(es) = &c.kind else { return None };
+    let first = es.first()?;
+    match &c.ty {
+        Type::Vector { .. }
+            if matches!(first.kind, ConstKind::Int(_) | ConstKind::Float(_) | ConstKind::Null)
+                && es.iter().all(|e| e == first) =>
+        {
+            Some(ConstKind::Splat(Box::new(first.clone())))
+        }
+        Type::Array(_, e) if **e == Type::Int(8) => {
+            let bytes: Option<Vec<u8>> = es.iter().map(|e| match e.kind {
+                ConstKind::Int(v) => Some(v as u8),
+                _ => None,
+            }).collect();
+            bytes.map(ConstKind::Str)
+        }
+        _ => None,
+    }
+}
+
 impl Constant {
+    /// The kind LLVM gives the aggregate or vector constant (`canonical`), if not this one's.
+    pub(crate) fn canonical_kind(&self) -> Option<ConstKind> {
+        canonical(self)
+    }
+
+    /// The constant in the form LLVM makes it take (`canonical`).
+    pub(crate) fn canonical(self) -> Self {
+        match canonical(&self) {
+            Some(kind) => Self { ty: self.ty, kind },
+            None => self,
+        }
+    }
+
     /// An integer of `width` bits: `v` truncated to them.
     pub fn int(width: u32, v: u128) -> Self {
         Self { ty: Type::Int(width), kind: ConstKind::Int(truncate(v, width)) }

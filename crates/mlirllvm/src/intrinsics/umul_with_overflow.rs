@@ -48,7 +48,7 @@ mod tests {
 
     #[test]
     fn of_a_vector() {
-        expect("llvm.umul.with.overflow::of_a_vector", &lower("declare { <2 x i32>, <2 x i1> } @llvm.umul.with.overflow.v2i32(<2 x i32>, <2 x i32>)\n\ndefine { <2 x i32>, <2 x i1> } @t(<2 x i32> %a, <2 x i32> %b) {\n  %1 = call { <2 x i32>, <2 x i1> } @llvm.umul.with.overflow.v2i32(<2 x i32> %a, <2 x i32> %b)\n  ret { <2 x i32>, <2 x i1> } %1\n}\n", &x86_64()), "define { <2 x i32>, <2 x i1> } @t(<2 x i32> %a, <2 x i32> %b) {\n  %1 = mul <2 x i32> %a, %b\n  %2 = icmp ne <2 x i32> %a, splat (i32 0)\n  %3 = select <2 x i1> %2, <2 x i32> %a, <2 x i32> splat (i32 1)\n  %4 = udiv <2 x i32> %1, %3\n  %5 = icmp ne <2 x i32> %4, %b\n  %6 = and <2 x i1> %2, %5\n  %7 = insertvalue { <2 x i32>, <2 x i1> } poison, <2 x i32> %1, 0\n  %8 = insertvalue { <2 x i32>, <2 x i1> } %7, <2 x i1> %6, 1\n  ret { <2 x i32>, <2 x i1> } %8\n}\n");
+        expect("llvm.umul.with.overflow::of_a_vector", &lower("declare { <2 x i32>, <2 x i1> } @llvm.umul.with.overflow.v2i32(<2 x i32>, <2 x i32>)\n\ndefine { <2 x i32>, <2 x i1> } @t(<2 x i32> %a, <2 x i32> %b) {\n  %1 = call { <2 x i32>, <2 x i1> } @llvm.umul.with.overflow.v2i32(<2 x i32> %a, <2 x i32> %b)\n  ret { <2 x i32>, <2 x i1> } %1\n}\n", &x86_64()), "define { <2 x i32>, <2 x i1> } @t(<2 x i32> %a, <2 x i32> %b) {\n  %1 = mul <2 x i32> %a, %b\n  %2 = icmp ne <2 x i32> %a, zeroinitializer\n  %3 = select <2 x i1> %2, <2 x i32> %a, <2 x i32> splat (i32 1)\n  %4 = udiv <2 x i32> %1, %3\n  %5 = icmp ne <2 x i32> %4, %b\n  %6 = and <2 x i1> %2, %5\n  %7 = insertvalue { <2 x i32>, <2 x i1> } poison, <2 x i32> %1, 0\n  %8 = insertvalue { <2 x i32>, <2 x i1> } %7, <2 x i1> %6, 1\n  ret { <2 x i32>, <2 x i1> } %8\n}\n");
     }
 
     #[test]

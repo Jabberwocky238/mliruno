@@ -829,6 +829,9 @@ impl fmt::Display for Function {
 
 /// A constant without its type.
 pub fn write_const(f: &mut impl Write, c: &Constant) -> fmt::Result {
+    if let Some(kind) = c.canonical_kind() {
+        return write_const(f, &Constant { ty: c.ty.clone(), kind });
+    }
     match &c.kind {
         ConstKind::Int(v) => match c.ty {
             Type::Int(1) => f.write_str(if *v != 0 { "true" } else { "false" }),

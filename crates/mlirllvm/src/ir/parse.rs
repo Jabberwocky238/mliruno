@@ -858,21 +858,21 @@ impl Parser {
                 }
                 _ => err(format!("a float {s} of type {ty}")),
             },
-            Tok::CStr(b) => c(ConstKind::Str(b)),
+            Tok::CStr(b) => c(Constant { ty: ty.clone(), kind: ConstKind::Str(b) }.canonical().kind),
             Tok::Meta(_) => {
                 self.at -= 1;
                 self.metadata_value();
                 c(ConstKind::Metadata)
             }
-            Tok::Punct('[') => c(ConstKind::Aggregate(self.typed_constants(']')?)),
-            Tok::Punct('{') => c(ConstKind::Aggregate(self.typed_constants('}')?)),
+            Tok::Punct('[') => c(Constant { ty: ty.clone(), kind: ConstKind::Aggregate(self.typed_constants(']')?) }.canonical().kind),
+            Tok::Punct('{') => c(Constant { ty: ty.clone(), kind: ConstKind::Aggregate(self.typed_constants('}')?) }.canonical().kind),
             Tok::Punct('<') => {
                 if self.eat('{') {
                     let v = self.typed_constants('}')?;
                     self.expect('>')?;
-                    c(ConstKind::Aggregate(v))
+                    c(Constant { ty: ty.clone(), kind: ConstKind::Aggregate(v) }.canonical().kind)
                 } else {
-                    c(ConstKind::Aggregate(self.typed_constants('>')?))
+                    c(Constant { ty: ty.clone(), kind: ConstKind::Aggregate(self.typed_constants('>')?) }.canonical().kind)
                 }
             }
             Tok::Word(w) => match w.as_str() {
@@ -974,7 +974,7 @@ impl Parser {
                     self.expect('(')?;
                     let e = self.typed_constant()?;
                     self.expect(')')?;
-                    c(ConstKind::Splat(Box::new(e)))
+                    c(Constant { ty: ty.clone(), kind: ConstKind::Splat(Box::new(e)) }.canonical().kind)
                 }
                 w => err(format!("unknown constant `{w}`")),
             },

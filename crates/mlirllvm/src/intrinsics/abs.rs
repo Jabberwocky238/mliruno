@@ -54,6 +54,6 @@ mod tests {
 
     #[test]
     fn of_a_vector() {
-        expect("llvm.abs::of_a_vector", &lower("declare <4 x i16> @llvm.abs.v4i16(<4 x i16>, i1)\n\ndefine <4 x i16> @t(<4 x i16> %a) {\n  %1 = call <4 x i16> @llvm.abs.v4i16(<4 x i16> %a, i1 true)\n  ret <4 x i16> %1\n}\n", &x86_64()), "define <4 x i16> @t(<4 x i16> %a) {\n  %1 = sub <4 x i16> splat (i16 0), %a\n  %2 = icmp slt <4 x i16> %a, splat (i16 0)\n  %3 = select <4 x i1> %2, <4 x i16> %1, <4 x i16> %a\n  ret <4 x i16> %3\n}\n");
+        expect("llvm.abs::of_a_vector", &lower("declare <4 x i16> @llvm.abs.v4i16(<4 x i16>, i1)\n\ndefine <4 x i16> @t(<4 x i16> %a) {\n  %1 = call <4 x i16> @llvm.abs.v4i16(<4 x i16> %a, i1 true)\n  ret <4 x i16> %1\n}\n", &x86_64()), "define <4 x i16> @t(<4 x i16> %a) {\n  %1 = sub <4 x i16> zeroinitializer, %a\n  %2 = icmp slt <4 x i16> %a, zeroinitializer\n  %3 = select <4 x i1> %2, <4 x i16> %1, <4 x i16> %a\n  ret <4 x i16> %3\n}\n");
     }
 }
