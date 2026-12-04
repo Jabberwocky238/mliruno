@@ -500,6 +500,8 @@ mod xegpu_set_anchor_layout;
 pub use xegpu_set_anchor_layout::*;
 mod xegpu_set_gpu_launch_threads;
 pub use xegpu_set_gpu_launch_threads::*;
+mod _verify;
+pub(crate) use _verify::Transform as Rules;
 mod r#yield;
 pub use r#yield::*;
 

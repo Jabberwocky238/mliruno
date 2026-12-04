@@ -2037,6 +2037,8 @@ impl MlirOpt {
         opt.rules(crate::dialects::sparse_tensor::Rules);
         #[cfg(feature = "dialect.transform")]
         opt.load(transform::TransformDialect);
+        #[cfg(feature = "dialect.transform")]
+        opt.rules(crate::dialects::transform::Rules);
         #[cfg(feature = "dialect.vcix")]
         opt.load(vcix::VcixDialect);
         #[cfg(feature = "dialect.wasmssa")]
