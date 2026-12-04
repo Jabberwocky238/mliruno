@@ -33,7 +33,9 @@ use crate::ir::{
 };
 
 mod alloca;
+mod call;
 mod gep;
+mod memcpy;
 mod select;
 
 pub struct InstCombine;
@@ -638,8 +640,19 @@ impl<'f> Combiner<'f> {
             | Op::Ret
             | Op::Br(_)
             | Op::Switch { .. }
-            | Op::Unreachable
-            | Op::Call(_) => Act::Nothing,
+            | Op::Unreachable => Act::Nothing,
+            Op::Call(_) => match &self.f.inst(i).args[0] {
+                Value::Const(Constant { kind: ConstKind::Global(n), .. })
+                    if n.starts_with("llvm.memcpy.p") || n.starts_with("llvm.memmove.p") =>
+                {
+                    let n = n.clone();
+                    self.mem_transfer(i, &n)
+                }
+                _ => match simplify(&self.query(i), i) {
+                    Some(v) => self.replace(i, v),
+                    None => self.call_args(i),
+                },
+            },
             _ => match simplify(&self.query(i), i) {
                 Some(v) => self.replace(i, v),
                 None => Act::Nothing,
@@ -1775,6 +1788,15 @@ mod tests {
             "instcombine",
             include_str!("../../tests/opt/instcombine/alloca.ll"),
             include_str!("../../tests/opt/instcombine/alloca.expected.ll"),
+        );
+    }
+
+    #[test]
+    fn mem_transfer() {
+        check(
+            "instcombine",
+            include_str!("../../tests/opt/instcombine/memcpy.ll"),
+            include_str!("../../tests/opt/instcombine/memcpy.expected.ll"),
         );
     }
 }

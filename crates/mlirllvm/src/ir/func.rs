@@ -35,11 +35,74 @@ pub enum Attr {
     Other(String),
 }
 
+/// LLVM's order of the attribute kinds (`Attribute::AttrKind`), the one it writes them in.
+const ORDER: &[&str] = &[
+    "allocalign", "allocptr", "alwaysinline", "builtin", "cold", "convergent",
+    "coro_only_destroy_when_complete", "coro_elide_safe", "dead_on_unwind",
+    "disable_sanitizer_instrumentation", "flatten", "fn_ret_thunk_extern", "hot",
+    "hybrid_patchable", "immarg", "inreg", "inlinehint", "jumptable", "minsize", "mustprogress",
+    "naked", "nest", "noalias", "nobuiltin", "nocallback", "nocf_check", "nocreateundeforpoison",
+    "nodivergencesource", "noduplicate", "noext", "nofree", "noipa", "noimplicitfloat", "noinline",
+    "nomerge", "nooutline", "noprofile", "norecurse", "noredzone", "noreturn", "nosanitize_bounds",
+    "nosanitize_coverage", "nosync", "noundef", "nounwind", "nonlazybind", "nonnull",
+    "null_pointer_is_valid", "optforfuzzing", "optdebug", "optsize", "optnone",
+    "presplitcoroutine", "readnone", "readonly", "returned", "returns_twice", "signext",
+    "safestack", "sanitize_address", "sanitize_alloc_token", "sanitize_hwaddress",
+    "sanitize_memtag", "sanitize_memory", "sanitize_numerical_stability", "sanitize_realtime",
+    "sanitize_realtime_blocking", "sanitize_thread", "sanitize_type", "shadowcallstack",
+    "skipprofile", "speculatable", "speculative_load_hardening", "ssp", "sspreq", "sspstrong",
+    "strictfp", "swiftasync", "swifterror", "swiftself", "willreturn", "writable", "writeonly",
+    "zeroext", "byref", "byval", "elementtype", "inalloca", "preallocated", "sret", "align",
+    "allockind", "allocsize", "captures", "dead_on_return", "denormal_fpenv", "dereferenceable",
+    "dereferenceable_or_null", "memory", "nofpclass", "alignstack", "uwtable", "vscale_range",
+    "range", "initializes",
+];
+
+impl Attr {
+    /// The attribute's keyword (`align` of `align 8`, `dereferenceable` of
+    /// `dereferenceable(4)`).
+    fn keyword(&self) -> &str {
+        match self {
+            Attr::SignExt => "signext",
+            Attr::ZeroExt => "zeroext",
+            Attr::InReg => "inreg",
+            Attr::NoUndef => "noundef",
+            Attr::Align(_) => "align",
+            Attr::SRet(_) => "sret",
+            Attr::ByVal(_) => "byval",
+            Attr::Other(w) => w.split(['(', ' ', '=']).next().unwrap_or(w),
+        }
+    }
+
+    /// Its place in LLVM's order; a string attribute's after all.
+    fn rank(&self) -> usize {
+        let k = self.keyword();
+        ORDER.iter().position(|w| *w == k).unwrap_or(ORDER.len())
+    }
+}
+
 /// A parameter's or result's attributes, in the order they are written.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ParamAttrs(pub Vec<Attr>);
 
 impl ParamAttrs {
+    /// `a` added where LLVM writes it, in place of one of its kind.
+    pub fn add(&mut self, a: Attr) {
+        let k = a.keyword();
+        if let Some(old) = self.0.iter_mut().find(|x| x.keyword() == k) {
+            *old = a;
+            return;
+        }
+        let r = a.rank();
+        let at = self.0.iter().position(|x| x.rank() > r).unwrap_or(self.0.len());
+        self.0.insert(at, a);
+    }
+
+    /// The attribute of the kind of `keyword`, if any.
+    pub fn get(&self, keyword: &str) -> Option<&Attr> {
+        self.0.iter().find(|x| x.keyword() == keyword)
+    }
+
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
