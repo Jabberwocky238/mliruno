@@ -75,5 +75,52 @@ mod cases {
 
 "#,
         }
+        accept branch_if_variant6_hand_cover_0 {
+            input: r#"wasmssa.func @f() -> i32 {
+  wasmssa.block : {
+    %a = wasmssa.const 1 : i32
+    %c = wasmssa.const 2 : i32
+    wasmssa.branch_if %c to level 0 with args(%a : i32) else ^bb1
+  ^bb1:
+    %b = wasmssa.const 3 : i32
+    wasmssa.block_return %b : i32
+  }> ^bb1
+^bb1(%r: i32):
+  wasmssa.return %r : i32
+}
+"#,
+            custom: r#"module {
+  wasmssa.func @f() -> i32 {
+    wasmssa.block : {
+      %1 = wasmssa.const 1 : i32
+      %2 = wasmssa.const 2 : i32
+      wasmssa.branch_if %2 to level 0 with args(%1 : i32) else ^bb1
+    ^bb1:  // pred: ^bb0
+      %3 = wasmssa.const 3 : i32
+      wasmssa.block_return %3 : i32
+    }> ^bb1
+  ^bb1(%0: i32):  // pred: ^bb0
+    wasmssa.return %0 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "wasmssa.func"() <{functionType = () -> i32, sym_name = "f"}> ({
+    "wasmssa.block"()[^bb1] ({
+      %1 = "wasmssa.const"() <{value = 1 : i32}> : () -> i32
+      %2 = "wasmssa.const"() <{value = 2 : i32}> : () -> i32
+      "wasmssa.branch_if"(%2, %1)[^bb1] <{exitLevel = 0 : ui32}> : (i32, i32) -> ()
+    ^bb1:  // pred: ^bb0
+      %3 = "wasmssa.const"() <{value = 3 : i32}> : () -> i32
+      "wasmssa.block_return"(%3) : (i32) -> ()
+    }) : () -> ()
+  ^bb1(%0: i32):  // pred: ^bb0
+    "wasmssa.return"(%0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

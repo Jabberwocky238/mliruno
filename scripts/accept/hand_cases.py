@@ -287,6 +287,15 @@ VARIANTS5 = {
     'transform.alternatives': 'module attributes {transform.with_named_sequence} {\n  transform.named_sequence @__transform_main(%arg0: !transform.any_op) {\n    %0 = transform.alternatives %arg0 : !transform.any_op -> !transform.any_op {\n    ^bb0(%a: !transform.any_op):\n      transform.yield %a : !transform.any_op\n    }\n    transform.yield\n  }\n}\n',
     'transform.match.structured.init': 'module attributes {transform.with_named_sequence} {\n  transform.named_sequence @m(%op: !transform.any_op {transform.readonly}) {\n    transform.match.structured %op : !transform.any_op {\n    ^bb0(%s: !transform.any_op):\n      "transform.match.structured.init"(%s) <{raw_position_list = array<i64: 0>}> : (!transform.any_op) -> ()\n      transform.match.structured.yield\n    }\n    transform.yield\n  }\n}\n',
 }
+# a seventh case of an op, by what the checklist still misses: `<op>_variant6_hand`
+VARIANTS6 = {
+ "omp.taskloop.context": "func.func @f(%lb: index, %ub: index, %step: index, %n: i64) {\n  omp.taskloop.context num_tasks(strict, %n: i64) {\n    omp.taskloop.wrapper {\n      omp.loop_nest (%iv) : index = (%lb) to (%ub) step (%step) {\n        omp.yield\n      }\n    }\n    omp.terminator\n  } {omp.combined}\n  return\n}\n",
+ "llvm.invoke": "llvm.func @__gxx_personality_v0(...) -> i32\nllvm.func @g(!llvm.ptr, ...)\nllvm.func @f(%p: !llvm.ptr, %x: i32) attributes {personality = @__gxx_personality_v0} {\n  llvm.invoke @g(%p, %x) to ^bb1 unwind ^bb2 vararg(!llvm.func<void (ptr, ...)>) : (!llvm.ptr, i32) -> ()\n^bb1:\n  llvm.return\n^bb2:\n  %0 = llvm.landingpad cleanup : !llvm.struct<(ptr, i32)>\n  llvm.return\n}\n",
+ "spirv.func": "spirv.module Logical GLSL450 {\n  spirv.func @f(%a: !spirv.ptr<f32, Function> {spirv.decoration = #spirv.decoration<RelaxedPrecision>}) \"None\" {\n    spirv.Return\n  }\n}\n",
+ "wasmssa.branch_if": "wasmssa.func @f() -> i32 {\n  wasmssa.block : {\n    %a = wasmssa.const 1 : i32\n    %c = wasmssa.const 2 : i32\n    wasmssa.branch_if %c to level 0 with args(%a : i32) else ^bb1\n  ^bb1:\n    %b = wasmssa.const 3 : i32\n    wasmssa.block_return %b : i32\n  }> ^bb1\n^bb1(%r: i32):\n  wasmssa.return %r : i32\n}\n",
+ "xegpu.create_nd_tdesc": "gpu.module @m {\n  gpu.func @f(%p: i64) {\n    %0 = xegpu.create_nd_tdesc %p, shape : [16, 32], strides : [32, 1] : i64 -> !xegpu.tensor_desc<8x16xf32>\n    gpu.return\n  }\n}\n",
+ "ml_program.global_load_graph": "ml_program.global private mutable @g : tensor<?xi32>\nml_program.subgraph @f(%t: !ml_program.token) -> (tensor<?xi32>, !ml_program.token) {\n  %0, %t2 = ml_program.global_load_graph @g ordering(%t -> !ml_program.token) : tensor<?xi32>\n  ml_program.output %0, %t2 : tensor<?xi32>, !ml_program.token\n}\n",
+}
 
 def op_files():
     out = {}
@@ -307,7 +316,7 @@ def main():
     opts = ap.parse_args()
     files = op_files()
     wrote, refused = 0, {}
-    for name, text, suffix in [(n, x, "") for n, x in INPUTS.items()] + [(n, x, "_variant") for n, x in VARIANTS.items()] + [(n, x, "_variant2") for n, x in VARIANTS2.items()] + [(n, x, "_variant3") for n, x in VARIANTS3.items()] + [(n, x, "_variant4") for n, x in VARIANTS4.items()] + [(n, x, "_variant5") for n, x in VARIANTS5.items()]:
+    for name, text, suffix in [(n, x, "") for n, x in INPUTS.items()] + [(n, x, "_variant") for n, x in VARIANTS.items()] + [(n, x, "_variant2") for n, x in VARIANTS2.items()] + [(n, x, "_variant3") for n, x in VARIANTS3.items()] + [(n, x, "_variant4") for n, x in VARIANTS4.items()] + [(n, x, "_variant5") for n, x in VARIANTS5.items()] + [(n, x, "_variant6") for n, x in VARIANTS6.items()]:
         if name not in files or (opts.only and name not in opts.only):
             continue
         rc, custom, err = run([], text)

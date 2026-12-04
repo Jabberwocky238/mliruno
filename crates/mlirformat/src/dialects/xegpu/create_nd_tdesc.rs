@@ -253,5 +253,35 @@ func.func @complete_prefetch_nd_inst_data(%arg0: memref<8x32xf32>) {
 
 "#,
         }
+        accept create_nd_tdesc_variant6_hand_cover_0 {
+            input: r#"gpu.module @m {
+  gpu.func @f(%p: i64) {
+    %0 = xegpu.create_nd_tdesc %p, shape : [16, 32], strides : [32, 1] : i64 -> !xegpu.tensor_desc<8x16xf32>
+    gpu.return
+  }
+}
+"#,
+            custom: r#"module {
+  gpu.module @m {
+    gpu.func @f(%arg0: i64) {
+      %0 = xegpu.create_nd_tdesc %arg0, shape : [16, 32], strides : [32, 1] : i64 -> !xegpu.tensor_desc<8x16xf32>
+      gpu.return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "m"}> ({
+    "gpu.func"() <{function_type = (i64) -> ()}> ({
+    ^bb0(%arg0: i64):
+      %0 = "xegpu.create_nd_tdesc"(%arg0) <{const_shape = array<i64: 16, 32>, const_strides = array<i64: 32, 1>, operandSegmentSizes = array<i32: 1, 0, 0>}> : (i64) -> !xegpu.tensor_desc<8x16xf32>
+      "gpu.return"() : () -> ()
+    }) {sym_name = "f"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

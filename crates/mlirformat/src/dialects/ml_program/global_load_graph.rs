@@ -75,5 +75,32 @@ ml_program.subgraph @global_load_store_tokens() -> (tensor<?xi32>, !ml_program.t
 
 "#,
         }
+        accept global_load_graph_variant6_hand_cover_0 {
+            input: r#"ml_program.global private mutable @g : tensor<?xi32>
+ml_program.subgraph @f(%t: !ml_program.token) -> (tensor<?xi32>, !ml_program.token) {
+  %0, %t2 = ml_program.global_load_graph @g ordering(%t -> !ml_program.token) : tensor<?xi32>
+  ml_program.output %0, %t2 : tensor<?xi32>, !ml_program.token
+}
+"#,
+            custom: r#"module {
+  ml_program.global private mutable @g : tensor<?xi32>
+  ml_program.subgraph @f(%arg0: !ml_program.token) -> (tensor<?xi32>, !ml_program.token) {
+    %result, %produceToken = ml_program.global_load_graph @g ordering(%arg0 -> !ml_program.token) : tensor<?xi32>
+    ml_program.output %result, %produceToken : tensor<?xi32>, !ml_program.token
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "ml_program.global"() <{is_mutable, sym_name = "g", sym_visibility = "private", type = tensor<?xi32>}> : () -> ()
+  "ml_program.subgraph"() <{function_type = (!ml_program.token) -> (tensor<?xi32>, !ml_program.token), sym_name = "f"}> ({
+  ^bb0(%arg0: !ml_program.token):
+    %0:2 = "ml_program.global_load_graph"(%arg0) <{global = @g}> : (!ml_program.token) -> (tensor<?xi32>, !ml_program.token)
+    "ml_program.output"(%0#0, %0#1) : (tensor<?xi32>, !ml_program.token) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

@@ -430,5 +430,49 @@ llvm.func @f(%fp: !llvm.ptr, %x: i32) attributes {personality = @__gxx_personali
 
 "#,
         }
+        accept invoke_variant6_hand_cover_0 {
+            input: r#"llvm.func @__gxx_personality_v0(...) -> i32
+llvm.func @g(!llvm.ptr, ...)
+llvm.func @f(%p: !llvm.ptr, %x: i32) attributes {personality = @__gxx_personality_v0} {
+  llvm.invoke @g(%p, %x) to ^bb1 unwind ^bb2 vararg(!llvm.func<void (ptr, ...)>) : (!llvm.ptr, i32) -> ()
+^bb1:
+  llvm.return
+^bb2:
+  %0 = llvm.landingpad cleanup : !llvm.struct<(ptr, i32)>
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @__gxx_personality_v0(...) -> i32
+  llvm.func @g(!llvm.ptr, ...)
+  llvm.func @f(%arg0: !llvm.ptr, %arg1: i32) attributes {personality = @__gxx_personality_v0} {
+    llvm.invoke @g(%arg0, %arg1) to ^bb1 unwind ^bb2 vararg(!llvm.func<void (ptr, ...)>) : (!llvm.ptr, i32) -> ()
+  ^bb1:  // pred: ^bb0
+    llvm.return
+  ^bb2:  // pred: ^bb0
+    %0 = llvm.landingpad cleanup : !llvm.struct<(ptr, i32)>
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<i32 (...)>, linkage = #llvm.linkage<external>, sym_name = "__gxx_personality_v0", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr, ...)>, linkage = #llvm.linkage<external>, sym_name = "g", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr, i32)>, linkage = #llvm.linkage<external>, personality = @__gxx_personality_v0, sym_name = "f", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr, %arg1: i32):
+    "llvm.invoke"(%arg0, %arg1)[^bb1, ^bb2] <{CConv = #llvm.cconv<ccc>, callee = @g, op_bundle_sizes = array<i32>, operandSegmentSizes = array<i32: 2, 0, 0, 0>, var_callee_type = !llvm.func<void (ptr, ...)>}> : (!llvm.ptr, i32) -> ()
+  ^bb1:  // pred: ^bb0
+    "llvm.return"() : () -> ()
+  ^bb2:  // pred: ^bb0
+    %0 = "llvm.landingpad"() <{cleanup}> : () -> !llvm.struct<(ptr, i32)>
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }
