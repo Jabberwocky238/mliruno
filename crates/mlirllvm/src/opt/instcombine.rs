@@ -39,6 +39,7 @@ mod compare;
 mod demanded;
 mod libcall;
 mod libm;
+mod logic;
 mod float;
 mod gep;
 mod into_phi;
@@ -1390,7 +1391,12 @@ impl<'f> Combiner<'f> {
                 if let Some(a) = self.and_bool(i) {
                     return a;
                 }
-                self.bin_into_phi(i).unwrap_or(Act::Nothing)
+                if let Some(c) = c
+                    && let Some(a) = self.and_through_constant(i, c, w)
+                {
+                    return a;
+                }
+                self.bin_into_phi(i).or_else(|| self.casted_logic(i)).unwrap_or(Act::Nothing)
             }
             BinOp::Or => {
                 if !flags.int.disjoint {
@@ -1405,7 +1411,7 @@ impl<'f> Combiner<'f> {
                 if let Some(a) = self.signum(i, w) {
                     return a;
                 }
-                self.bin_into_phi(i).unwrap_or(Act::Nothing)
+                self.bin_into_phi(i).or_else(|| self.casted_logic(i)).unwrap_or(Act::Nothing)
             }
             BinOp::Xor => {
                 // foldNot: not (cmp) -> the inverse cmp, if it has no other use
@@ -1417,7 +1423,7 @@ impl<'f> Combiner<'f> {
                     self.f.inst_mut(d).op = Op::ICmp(pred.inverse(), samesign);
                     return self.replace(i, x);
                 }
-                self.bin_into_phi(i).unwrap_or(Act::Nothing)
+                self.bin_into_phi(i).or_else(|| self.casted_logic(i)).unwrap_or(Act::Nothing)
             }
             _ => Act::Nothing,
         }
@@ -1791,6 +1797,11 @@ impl<'f> Combiner<'f> {
         let us = &self.users[i.0 as usize];
         if us.len() == 1 && matches!(self.f.inst(us[0]).op, Op::Cast(CastOp::Trunc, _)) {
             return Act::Nothing;
+        }
+        if op == CastOp::ZExt
+            && let Some(a) = self.zext_evaluated(i)
+        {
+            return a;
         }
         if let Some(a) = self.ext_sign(i, op) {
             return a;

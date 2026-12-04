@@ -23,9 +23,11 @@ pub enum Shape {
 
 pub struct Layout {
     pub ptr_bytes: u64,
-    /// ABI alignment of integers by width (`i64:32` on i386), of floats.
-    ints: BTreeMap<u32, u64>,
-    floats: BTreeMap<u32, u64>,
+    /// ABI and preferred alignments of integers by width (`i64:32:64` on i386), of floats.
+    ints: BTreeMap<u32, (u64, u64)>,
+    floats: BTreeMap<u32, (u64, u64)>,
+    /// The preferred alignment of structs (`a:0:64`).
+    struct_pref: u64,
     /// The native integer widths (`n32:64`).
     legal: Vec<u32>,
     /// The module's named structs' bodies.
@@ -36,16 +38,22 @@ impl Layout {
     /// The layout `spec` (`e-m:o-i64:64-i128:128-n32:64-S128`) gives a target of `ptr_bits`, for
     /// a module of the named types `types`.
     pub fn new(spec: &str, ptr_bits: u32, types: &[(String, Option<Type>)]) -> Layout {
-        let mut ints: BTreeMap<u32, u64> = [(1, 1), (8, 1), (16, 2), (32, 4), (64, 8), (128, 16)].into_iter().collect();
-        let mut floats: BTreeMap<u32, u64> = [(16, 2), (32, 4), (64, 8), (80, 16), (128, 16)].into_iter().collect();
+        let mut ints: BTreeMap<u32, (u64, u64)> = [(1, 1), (8, 1), (16, 2), (32, 4), (64, 8), (128, 16)].into_iter().map(|(w, a)| (w, (a, a))).collect();
+        let mut floats: BTreeMap<u32, (u64, u64)> = [(16, 2), (32, 4), (64, 8), (80, 16), (128, 16)].into_iter().map(|(w, a)| (w, (a, a))).collect();
+        let mut struct_pref = 8;
         let mut ptr_bytes = u64::from(ptr_bits / 8);
         let mut legal = Vec::new();
         // LLVM's own default under a layout string is `i64:32:64` (what i386's leaves as it is)
         if !spec.is_empty() {
-            ints.insert(64, 4);
+            ints.insert(64, (4, 8));
         }
         for part in spec.split('-') {
-            let bits = |s: &str| s.split(':').nth(1).and_then(|a| a.parse::<u64>().ok()).map(|b| b / 8);
+            // the ABI alignment, and the preferred one (the ABI one when not given)
+            let bits = |s: &str| {
+                let at = |k: usize| s.split(':').nth(k).and_then(|a| a.parse::<u64>().ok()).map(|b| b / 8);
+                let abi = at(1)?;
+                Some((abi, at(2).unwrap_or(abi)))
+            };
             if let Some(rest) = part.strip_prefix('i')
                 && let Some(w) = rest.split(':').next().and_then(|w| w.parse::<u32>().ok())
                 && let Some(a) = bits(rest)
@@ -60,6 +68,10 @@ impl Layout {
                 && !rest.starts_with('i')
             {
                 legal = rest.split(':').filter_map(|w| w.parse::<u32>().ok()).collect();
+            } else if let Some(rest) = part.strip_prefix('a')
+                && let Some((_, pref)) = bits(rest)
+            {
+                struct_pref = pref;
             } else if let Some(rest) = part.strip_prefix("p:")
                 && let Some(s) = rest.split(':').next().and_then(|s| s.parse::<u64>().ok())
             {
@@ -67,7 +79,7 @@ impl Layout {
             }
         }
         let named = types.iter().filter_map(|(n, t)| Some((n.clone(), t.clone()?))).collect();
-        Layout { ptr_bytes, ints, floats, legal, named }
+        Layout { ptr_bytes, ints, floats, struct_pref, legal, named }
     }
 
     /// Whether integers of `bits` are native (LLVM's `isLegalInteger`).
@@ -121,24 +133,39 @@ impl Layout {
         })
     }
 
+    /// The ABI alignment of `t` (`getABITypeAlign`).
     pub fn align(&self, t: &Type) -> Result<u64, Error> {
+        self.alignment(t, true)
+    }
+
+    /// The preferred alignment of `t` (`getPrefTypeAlign`).
+    pub(crate) fn pref_align(&self, t: &Type) -> Result<u64, Error> {
+        self.alignment(t, false)
+    }
+
+    /// LLVM's `getAlignment`: the ABI alignment, or the preferred one.
+    fn alignment(&self, t: &Type, abi: bool) -> Result<u64, Error> {
+        let pick = |&(a, p): &(u64, u64)| if abi { a } else { p };
         Ok(match self.shape(t)? {
-            Shape::Int(w) => self.ints.range(w..).next().map(|(_, a)| *a).unwrap_or_else(|| self.ints.values().copied().max().unwrap_or(8)),
-            Shape::Float(k) => self.floats.get(&k.bits()).copied().unwrap_or(u64::from(k.bits()) / 8),
+            Shape::Int(w) => self.ints.range(w..).next().or_else(|| self.ints.iter().next_back()).map(|(_, a)| pick(a)).unwrap_or(8),
+            Shape::Float(k) => self.floats.get(&k.bits()).map(pick).unwrap_or(u64::from(k.bits()) / 8),
             Shape::Ptr => self.ptr_bytes,
             Shape::Void => 1,
             Shape::Struct(fields, packed) => {
-                if packed {
+                if packed && abi {
                     1
                 } else {
-                    let mut a = 1;
-                    for f in &fields {
-                        a = a.max(self.align(f)?);
+                    // the struct's own alignment is its fields' ABI ones
+                    let mut a = if abi { 1 } else { self.struct_pref };
+                    if !packed {
+                        for f in &fields {
+                            a = a.max(self.align(f)?);
+                        }
                     }
                     a
                 }
             }
-            Shape::Array(_, e) => self.align(&e)?,
+            Shape::Array(_, e) => self.alignment(&e, abi)?,
             Shape::Vector(..) => self.store_size(t)?.next_power_of_two().max(1),
         })
     }

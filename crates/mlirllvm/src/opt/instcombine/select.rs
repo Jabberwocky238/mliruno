@@ -486,6 +486,16 @@ impl Combiner<'_> {
             return a;
         }
         let (c, t, e) = (self.arg(i, 0), self.arg(i, 1), self.arg(i, 2));
+        // select (not C), T, F -> select C, F, T (not of a logical and / or)
+        if let Some((BinOp::Xor, _, d)) = self.bin_of(&c)
+            && int_of(&self.arg(d, 1)).is_some_and(|(w, k)| k == super::ones(w))
+            && !self.logical(i)
+        {
+            let x = self.arg(d, 0);
+            self.replace_operand(i, 0, x);
+            self.f.inst_mut(i).args.swap(1, 2);
+            return Act::Same;
+        }
         let ty = self.f.inst(i).ty.clone();
         let Value::Inst(ci) = c else {
             return Act::Nothing;

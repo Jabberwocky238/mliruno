@@ -287,7 +287,93 @@ impl Combiner<'_> {
         }
     }
 
-    /// LLVM's `EvaluateInDifferentType` (to a narrower integer type).
+    /// The part of LLVM's `visitZExt`: the expression extended computed in the wider type
+    /// (`canEvaluateZExtd`, `EvaluateInDifferentType`), then its high bits cleared if they may
+    /// not be zero.
+    pub(super) fn zext_evaluated(&mut self, i: InstId) -> Option<Act> {
+        let src = self.arg(i, 0);
+        let (Type::Int(sw), Type::Int(dw)) = (self.f.value_type(&src), self.f.inst(i).ty.clone()) else {
+            return None;
+        };
+        if !self.should_change(sw, dw) {
+            return None;
+        }
+        let clear = self.can_zext(&src, dw)?;
+        let res = self.evaluate(&src, dw, &mut BTreeMap::new());
+        let kept = sw - clear;
+        if self.known(&res).zero & high_bits(dw, kept) == high_bits(dw, kept) {
+            return Some(self.replace(i, res));
+        }
+        Some(Act::New(alloc::boxed::Box::new(Inst {
+            op: Op::Bin(BinOp::And, Flags::default()),
+            ty: Type::Int(dw),
+            args: alloc::vec![res, Value::Const(Constant::int(dw, truncate(u128::MAX, kept)))],
+            name: None,
+        })))
+    }
+
+    /// LLVM's `canEvaluateZExtd`: the bits at the top of the value to clear, if `v` can be
+    /// computed as an integer of `w` bits.
+    fn can_zext(&self, v: &Value, w: u32) -> Option<u32> {
+        let i = match v {
+            Value::Const(c) => return int_of(&Value::Const(c.clone())).map(|_| 0),
+            Value::Arg(_) => return None,
+            Value::Inst(i) => *i,
+        };
+        let inst = self.f.inst(i);
+        // canAlwaysEvaluateInType
+        if matches!(inst.op, Op::Cast(CastOp::ZExt | CastOp::SExt | CastOp::Trunc, _))
+            && self.f.value_type(&inst.args[0]) == Type::Int(w)
+        {
+            return Some(0);
+        }
+        if self.users[i.0 as usize].len() != 1 {
+            return None;
+        }
+        let Type::Int(vw) = inst.ty else {
+            return None;
+        };
+        match &inst.op {
+            Op::Cast(CastOp::ZExt | CastOp::SExt | CastOp::Trunc, _) => Some(0),
+            Op::Bin(op @ (BinOp::And | BinOp::Or | BinOp::Xor | BinOp::Add | BinOp::Sub | BinOp::Mul), _) => {
+                let clear = self.can_zext(&inst.args[0], w)?;
+                let tmp = self.can_zext(&inst.args[1], w)?;
+                if clear == 0 && tmp == 0 {
+                    return Some(0);
+                }
+                // the bits to clear are zero on the other side
+                if tmp == 0
+                    && matches!(op, BinOp::And | BinOp::Or | BinOp::Xor)
+                    && self.known(&inst.args[1]).zero & high_bits(vw, vw - clear) == high_bits(vw, vw - clear)
+                {
+                    return Some(if *op == BinOp::And { 0 } else { clear });
+                }
+                None
+            }
+            Op::Bin(BinOp::Shl, _) => {
+                let (_, k) = int_of(&inst.args[1])?;
+                let clear = self.can_zext(&inst.args[0], w)?;
+                Some(u32::try_from(u128::from(clear).saturating_sub(k)).unwrap_or(0))
+            }
+            Op::Bin(BinOp::LShr, _) => {
+                let (_, k) = int_of(&inst.args[1])?;
+                let clear = self.can_zext(&inst.args[0], w)?;
+                Some(u32::try_from((u128::from(clear) + k).min(u128::from(vw))).unwrap_or(vw))
+            }
+            Op::Select(_) => {
+                let tmp = self.can_zext(&inst.args[1], w)?;
+                let clear = self.can_zext(&inst.args[2], w)?;
+                (tmp == clear).then_some(clear)
+            }
+            Op::Phi { .. } => {
+                let clear = self.can_zext(inst.args.first()?, w)?;
+                inst.args[1..].iter().all(|a| self.can_zext(a, w) == Some(clear)).then_some(clear)
+            }
+            _ => None,
+        }
+    }
+
+    /// LLVM's `EvaluateInDifferentType`, unsigned.
     fn evaluate(&mut self, v: &Value, w: u32, done: &mut BTreeMap<InstId, Value>) -> Value {
         let i = match v {
             Value::Const(c) => {
@@ -387,5 +473,15 @@ impl Combiner<'_> {
             done.insert(i, Value::Inst(n));
         }
         Value::Inst(n)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::check;
+
+    #[test]
+    fn zext_in_the_wide_type() {
+        check("instcombine", include_str!("../../../tests/opt/instcombine/zextwide.ll"), include_str!("../../../tests/opt/instcombine/zextwide.expected.ll"));
     }
 }

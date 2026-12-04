@@ -352,9 +352,9 @@ pub fn run(f: &mut Function, layout: &Layout) -> bool {
                 a
             } else {
                 let name = st.name(f, &format!("{base}.sroa.{}", p.si));
-                // no more than the type's own: the type's (LLVM's `IsUnconstrained`)
-                let align = align.map(|x| common_align(x, p.begin)).map(|x| match layout.align(ty) {
-                    Ok(t) if x <= t => t,
+                // no more than the type's ABI one: the type's preferred one (LLVM's `IsUnconstrained`)
+                let align = align.map(|x| common_align(x, p.begin)).map(|x| match (layout.align(ty), layout.pref_align(ty)) {
+                    (Ok(t), Ok(pref)) if x <= t => pref,
                     _ => x,
                 });
                 st.insert(f, a, Inst { op: Op::Alloca { elem: ty.clone(), align, addrspace }, ty: Type::Ptr(addrspace), args: Vec::new(), name: Some(name) })
@@ -1264,5 +1264,10 @@ mod tests {
     #[test]
     fn vectors() {
         check("sroa", include_str!("../../tests/opt/sroa/vector.ll"), include_str!("../../tests/opt/sroa/vector.expected.ll"));
+    }
+
+    #[test]
+    fn preferred_alignment() {
+        check("sroa", include_str!("../../tests/opt/sroa/prefalign.ll"), include_str!("../../tests/opt/sroa/prefalign.expected.ll"));
     }
 }
