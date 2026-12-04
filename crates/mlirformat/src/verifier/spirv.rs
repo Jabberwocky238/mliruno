@@ -20,7 +20,6 @@ keywords! {
     }
 }
 
-#[path = "spirv.gen.rs"]
 mod enums;
 
 pub(super) struct SpirvEnum {
