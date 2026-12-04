@@ -29,7 +29,7 @@ fn nusw(f: GepFlags) -> bool {
 
 /// The type a `getelementptr` index after one into `t` steps over, and whether `t` is a struct
 /// (LLVM's `gep_type_iterator`): `None` for an index into what is not an aggregate.
-fn step(layout: &Layout, t: &Type, idx: &Value) -> Option<(Type, bool)> {
+pub(super) fn step(layout: &Layout, t: &Type, idx: &Value) -> Option<(Type, bool)> {
     match layout.shape(t).ok()? {
         Shape::Struct(fields, _) => {
             let (_, k) = idx.as_const().and_then(fold::int)?;
@@ -144,7 +144,7 @@ pub(super) fn canonical(module: &Module, layout: &Layout, c: &Constant) -> Optio
 impl Combiner<'_> {
     /// LLVM's `CreateGEP` through the `InstSimplifyFolder`: the pointer when that is all it
     /// is, a constant of constants, else a new instruction.
-    fn build_gep(
+    pub(super) fn build_gep(
         &mut self,
         elem: Type,
         ptr: Value,
@@ -430,6 +430,12 @@ impl Combiner<'_> {
                 flags,
             };
             self.changed = true;
+        }
+        if let Value::Inst(src) = ptr
+            && matches!(self.f.inst(src).op, Op::Gep { .. })
+            && let Some(a) = self.gep_of_gep(i, src, w)
+        {
+            return a;
         }
         // an exact division or shift as the index: the element's size folded into it, an i8
         // step (gep T* X, V / sizeof(T) -> gep i8* X, V)

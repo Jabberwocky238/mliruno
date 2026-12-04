@@ -42,6 +42,7 @@ mod libm;
 mod logic;
 mod float;
 mod gep;
+mod gep_of_gep;
 mod into_phi;
 mod memcpy;
 mod negator;

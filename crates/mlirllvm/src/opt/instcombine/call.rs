@@ -298,6 +298,47 @@ impl Combiner<'_> {
         self.non_null_operator(v, depth) || self.non_null_dominated(v)
     }
 
+    /// Whether some index of a gep surely moves it (the walk of `isGEPKnownNonNull`): a struct
+    /// field not at its start, a constant not zero, a value with a bit known set.
+    fn gep_offset_non_zero(&self, elem: &Type, idx: &[Value], mut depth: u32) -> bool {
+        let mut t = elem.clone();
+        for (k, a) in idx.iter().enumerate() {
+            let size = if k == 0 {
+                self.layout.size(&t).ok()
+            } else {
+                let Some((next, is_struct)) = super::gep::step(self.layout, &t, a) else { return false };
+                if is_struct {
+                    let Some((_, n)) = a.as_const().and_then(super::super::fold::int) else { return false };
+                    let Ok((off, _)) = self.layout.offset(&t, &[0, n as i64]) else { return false };
+                    if off > 0 {
+                        return true;
+                    }
+                    t = next;
+                    continue;
+                }
+                t = next;
+                self.layout.size(&t).ok()
+            };
+            if size == Some(0) {
+                continue;
+            }
+            if let Some((_, c)) = a.as_const().and_then(super::super::fold::int) {
+                if c != 0 {
+                    return true;
+                }
+                continue;
+            }
+            if depth >= MAX_DEPTH {
+                continue;
+            }
+            depth += 1;
+            if matches!(self.f.value_type(a), Type::Int(_)) && self.known(a).min() != 0 {
+                return true;
+            }
+        }
+        false
+    }
+
     /// Whether instruction `a` dominates `b`.
     fn inst_dominates(&self, a: InstId, b: InstId) -> bool {
         let (Some(ab), Some(bb)) = (self.block[a.0 as usize], self.block[b.0 as usize]) else {
@@ -471,9 +512,15 @@ impl Combiner<'_> {
                     Op::Cast(CastOp::BitCast, _) if depth < MAX_DEPTH => {
                         self.non_null(&inst.args[0], depth + 1)
                     }
-                    Op::Gep { flags, .. } if depth < MAX_DEPTH => {
-                        (flags.nuw || (flags.inbounds && space0 && !self.null_defined()))
-                            && self.non_null(&inst.args[0], depth + 1)
+                    Op::Gep { flags, elem } if depth < MAX_DEPTH => {
+                        // `isGEPKnownNonNull`: null only from null by a zero offset
+                        if !(flags.nuw || (flags.inbounds && space0 && !self.null_defined())) {
+                            return false;
+                        }
+                        if self.non_null(&inst.args[0], depth + 1) {
+                            return true;
+                        }
+                        self.gep_offset_non_zero(elem, &inst.args[1..], depth + 1)
                     }
                     _ => false,
                 }
