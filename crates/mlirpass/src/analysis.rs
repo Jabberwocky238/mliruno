@@ -244,16 +244,17 @@ impl Dominance {
     }
 }
 
-// ---- moved here as it was from crates/mlirpass/src/legacy/layout.rs, to port onto SSA<O> ----
+// ---- memref layouts, reshapes, the data layout (upstream `MemRefUtils`, `DataLayoutInterfaces`) ----
 
-use alloc::collections::BTreeMap;
+/// The discardable attribute `name` of `op` (the data layout spec a module carries)
+fn discardable<'a, O: Registry>(ssa: &SSA<'a, O>, op: OpId, name: &str) -> Option<Attribute<'a>> {
+    ssa.attrs(op).iter().find(|a| a.name.as_ref() == name).and_then(|a| a.value.clone())
+}
+
 use alloc::string::String;
-use alloc::vec::Vec;
 
-use mlirformat::llvm_types::LlvmType;
-use mlirformat::{Attribute, Dim, Shaped, ShapedKind, StridedLayout, Type};
-
-use crate::{Body, OpId};
+use mlircontext::{Attribute, Dim, Shaped, ShapedKind, StridedLayout, Type};
+use mlirformat::llvm::LlvmType;
 
 pub trait MemrefLayout {
     fn strides_and_offset(&self) -> Option<(Vec<i64>, i64)>;
@@ -560,10 +561,10 @@ pub struct DataLayout {
 }
 
 impl DataLayout {
-    pub fn closest(body: &Body<'_>, op: OpId) -> Self {
+    pub fn closest<O: Registry>(body: &SSA<'_, O>, op: OpId) -> Self {
         let mut at = Some(op);
         while let Some(o) = at {
-            if let Some(Attribute::Extended { ext, .. }) = body[o].get("dlti.dl_spec") {
+            if let Some(Attribute::Extended { ext, .. }) = discardable(body, o, "dlti.dl_spec") {
                 return Self::of_spec(ext.body.as_deref().unwrap_or(""));
             }
             at = body.parent_op(o);
@@ -571,10 +572,10 @@ impl DataLayout {
         Self::default()
     }
 
-    pub fn index_bitwidth(body: &Body<'_>, op: OpId) -> u32 {
+    pub fn index_bitwidth<O: Registry>(body: &SSA<'_, O>, op: OpId) -> u32 {
         let mut at = Some(op);
         while let Some(o) = at {
-            if let Some(bits) = body[o].get("dlti.dl_spec").as_ref().and_then(Self::spec_index) {
+            if let Some(bits) = discardable(body, o, "dlti.dl_spec").as_ref().and_then(Self::spec_index) {
                 return bits;
             }
             at = body.parent_op(o);
@@ -729,4 +730,22 @@ impl<'a> MemrefReshape<'a> for Shaped<'a> {
         out.resize(shape.len(), 1);
         Some(Reshaped::memref(self, shape, Some(StridedLayout { strides: out, offset })))
     }
+}
+
+/// Whether a `memref.cast` from `src` to `dst` can be folded into its user: same element type and
+/// rank, and `src` no less static than `dst` in shape, strides and offset (upstream
+/// `memref::CastOp::canFoldIntoConsumerOp`; copied from the legacy patterns, which still use it)
+pub fn memref_cast_foldable(src: &Type<'_>, dst: &Type<'_>) -> bool {
+    let (Type::Shaped(s), Type::Shaped(d)) = (src, dst) else { return false };
+    if s.kind != ShapedKind::MemRef || d.kind != s.kind || s.elem != d.elem {
+        return false;
+    }
+    let (Some(ss), Some(ds)) = (&s.shape, &d.shape) else { return false };
+    if ss.len() != ds.len() {
+        return false;
+    }
+    let (Some((sst, so)), Some((dst_, doff))) = (s.strides_and_offset(), d.strides_and_offset()) else { return false };
+    let more_static = |a: i64, b: i64| a == Dim::DYNAMIC && b != Dim::DYNAMIC;
+    let dim = |x: &Dim| if let Dim::Static(n) = x { *n } else { Dim::DYNAMIC };
+    !(ss.iter().zip(ds).any(|(a, b)| more_static(dim(a), dim(b))) || more_static(so, doff) || sst.iter().zip(&dst_).any(|(a, b)| more_static(*a, *b)))
 }
