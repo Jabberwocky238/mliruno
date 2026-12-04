@@ -182,7 +182,7 @@ impl Combiner<'_> {
     }
 
     /// LLVM's `CreateSExt` / `CreateZExt` / `CreateTrunc` (a constant folded).
-    fn build_cast(&mut self, op: CastOp, flags: Flags, v: Value, ty: &Type) -> Value {
+    pub(super) fn build_cast(&mut self, op: CastOp, flags: Flags, v: Value, ty: &Type) -> Value {
         if let Some(c) = v.as_const()
             && let Some(r) = fold::cast(op, c, ty)
         {

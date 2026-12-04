@@ -4,12 +4,15 @@
 //! else uses does nothing; one of 1, 2, 4 or 8 bytes is a load and a store; a `memmove` from a
 //! constant global is a `memcpy`.
 //!
-//! Not (yet): `memset`, the atomic and `.inline` forms, null pointers, a global's preferred
+//! A `memset` likewise (`SimplifyAnyMemSet`): its alignment, constant memory or an `undef`
+//! fill, a store of 1, 2, 4 or 8 bytes.
+//!
+//! Not (yet): the atomic and `.inline` forms, null pointers, a global's preferred
 //! alignment where it has none written.
 
 use alloc::vec;
 
-use super::{Act, Combiner};
+use super::{Act, Combiner, is_undef};
 use crate::ir::{Attr, CastOp, ConstKind, Constant, Inst, InstId, Op, Type, Value};
 
 /// LLVM's `MaxAnalysisRecursionDepth`, for the alignment of a pointer.
@@ -111,6 +114,49 @@ impl Combiner<'_> {
             self.changed = true;
         }
         Act::Nothing
+    }
+
+    /// A call of `llvm.memset.*` not of no bytes nor volatile (LLVM's `SimplifyAnyMemSet`): the
+    /// destination's known alignment into its `align`; one into constant memory, or of an
+    /// `undef`, does nothing; one of 1, 2, 4 or 8 bytes of a constant is a store.
+    pub(super) fn mem_set(&mut self, i: InstId) -> Option<Act> {
+        let known = self.known_align(&self.arg(i, 1), 0);
+        let have = self.param_align(i, 0);
+        if have.is_none_or(|a| a < known) {
+            self.set_param_align(i, 0, known);
+            return Some(Act::Same);
+        }
+        if self.constant_memory(&self.arg(i, 1)) || is_undef(&self.arg(i, 2)) {
+            self.set_arg(i, 3, Value::Const(Constant::int(self.len_width(i), 0)));
+            return Some(Act::Same);
+        }
+        let n = self.arg(i, 3).as_int()?;
+        let fill = self.arg(i, 2);
+        let (Some(c), Type::Int(8)) = (fill.as_int(), self.f.value_type(&fill)) else {
+            return None;
+        };
+        if !matches!(n, 1 | 2 | 4 | 8) {
+            return None;
+        }
+        let byte = c & 0xff;
+        let splat = (0..n).fold(0u128, |a, _| (a << 8) | byte);
+        let store = Inst {
+            op: Op::Store {
+                align: Some(have.unwrap_or(1)),
+                volatile: false,
+                atomic: None,
+            },
+            ty: Type::Void,
+            args: vec![
+                Value::Const(Constant::int(n as u32 * 8, splat)),
+                self.arg(i, 1),
+            ],
+            name: None,
+        };
+        let s = self.insert(store, i);
+        self.push(s);
+        self.set_arg(i, 3, Value::Const(Constant::int(self.len_width(i), 0)));
+        Some(Act::Same)
     }
 
     /// LLVM's `annotateNonNullAndDereferenceable` of both pointers: `noundef nonnull` when the

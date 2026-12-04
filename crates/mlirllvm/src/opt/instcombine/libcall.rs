@@ -103,7 +103,7 @@ impl Combiner<'_> {
     /// LLVM's `annotateDereferenceableBytes`.
     fn annotate_bytes(&mut self, i: InstId, k: usize, n: u64) {
         let defined = self.null_defined_at(i, k);
-        let nonnull = self.param_attrs(i, k).get("nonnull").is_some();
+        let nonnull = self.param_has(i, k, "nonnull");
         let mut bytes = n;
         if !defined || nonnull {
             bytes = bytes.max(self.param_bytes(i, k, "dereferenceable_or_null"));
@@ -121,8 +121,10 @@ impl Combiner<'_> {
 
     /// LLVM's `annotateNonNullNoUndefBasedOnAccess`.
     fn annotate_access(&mut self, i: InstId, k: usize) {
-        self.param_attrs(i, k).add(Attr::NoUndef);
-        if self.param_attrs(i, k).get("nonnull").is_none() {
+        if !self.param_has(i, k, "noundef") {
+            self.param_attrs(i, k).add(Attr::NoUndef);
+        }
+        if !self.param_has(i, k, "nonnull") {
             if self.null_defined_at(i, k) {
                 return;
             }
@@ -246,6 +248,12 @@ impl Combiner<'_> {
     /// LLVM's `LibCallSimplifier::optimizeCall` of a library function: the call's value, or
     /// `None`; the arguments marked in passing.
     pub(super) fn libcall(&mut self, i: InstId) -> Option<Value> {
+        // the memory intrinsics: their arguments marked (optimizeMemSet / MemCpy / MemMove)
+        if let Some(ks) = self.mem_intrinsic(i) {
+            let size = self.arg(i, 3);
+            self.annotate_sized(i, ks, &size);
+            return None;
+        }
         let lib = self.library(i)?;
         match lib {
             "printf" => {
@@ -273,6 +281,59 @@ impl Combiner<'_> {
             "strcmp" => self.strcmp(i),
             "memcmp" => self.memcmp(i),
             _ => None,
+        }
+    }
+
+    /// The pointer arguments of `llvm.memset` / `llvm.memcpy` / `llvm.memmove` called by `i`,
+    /// a call they may be simplified in.
+    fn mem_intrinsic(&self, i: InstId) -> Option<&'static [usize]> {
+        let inst = self.f.inst(i);
+        let Op::Call(c) = &inst.op else {
+            return None;
+        };
+        let Value::Const(Constant {
+            kind: ConstKind::Global(name),
+            ..
+        }) = &inst.args[0]
+        else {
+            return None;
+        };
+        if !c.cc.is_empty()
+            || matches!(c.tail, Tail::MustTail | Tail::NoTail)
+            || c.attrs.func.iter().any(|a| a == "nobuiltin")
+        {
+            return None;
+        }
+        if name.starts_with("llvm.memset.p") {
+            Some(&[0])
+        } else if name.starts_with("llvm.memcpy.p") || name.starts_with("llvm.memmove.p") {
+            Some(&[0, 1])
+        } else {
+            None
+        }
+    }
+
+    /// LLVM's `annotateNonNullAndDereferenceable` of arguments `ks` accessed for `size` bytes.
+    fn annotate_sized(&mut self, i: InstId, ks: &[usize], size: &Value) {
+        if let Some((_, n)) = int_of(size) {
+            for &k in ks {
+                self.annotate_access(i, k);
+            }
+            for &k in ks {
+                self.annotate_bytes(i, k, u64::try_from(n).unwrap_or(u64::MAX));
+            }
+        } else if self.known(size).one != 0 {
+            for &k in ks {
+                self.annotate_access(i, k);
+            }
+            if let Some(d) = size.as_inst()
+                && matches!(self.f.inst(d).op, Op::Select(_))
+                && let (Some((_, x)), Some((_, y))) = (int_of(&self.arg(d, 1)), int_of(&self.arg(d, 2)))
+            {
+                for &k in ks {
+                    self.annotate_bytes(i, k, u64::try_from(x.min(y)).unwrap_or(u64::MAX));
+                }
+            }
         }
     }
 
@@ -341,15 +402,13 @@ impl Combiner<'_> {
     /// LLVM's `optimizeMemCmp`, the part of `optimizeMemCmpBCmpCommon` there is.
     fn memcmp(&mut self, i: InstId) -> Option<Value> {
         let (l, r) = (self.arg(i, 1), self.arg(i, 2));
-        let (_, n) = int_of(&self.arg(i, 3))?;
-        // annotateNonNullAndDereferenceable of a constant size
-        for k in [0, 1] {
-            self.annotate_access(i, k);
+        let size = self.arg(i, 3);
+        self.annotate_sized(i, &[0, 1], &size);
+        if l == r {
+            return Some(Value::Const(Constant::int(32, 0)));
         }
-        for k in [0, 1] {
-            self.annotate_bytes(i, k, u64::try_from(n).unwrap_or(u64::MAX));
-        }
-        if l == r || n == 0 {
+        let (_, n) = int_of(&size)?;
+        if n == 0 {
             return Some(Value::Const(Constant::int(32, 0)));
         }
         // optimizeMemCmpConstantSize: one byte

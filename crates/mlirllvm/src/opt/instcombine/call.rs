@@ -196,14 +196,23 @@ impl Combiner<'_> {
         true
     }
 
-    fn param_has(&self, i: InstId, k: usize, keyword: &str) -> bool {
-        let Op::Call(c) = &self.f.inst(i).op else {
+    /// LLVM's `paramHasAttr`: on the call, or on the callee's declaration.
+    pub(super) fn param_has(&self, i: InstId, k: usize, keyword: &str) -> bool {
+        let inst = self.f.inst(i);
+        let Op::Call(c) = &inst.op else {
             return false;
         };
-        c.attrs
-            .args
-            .get(k)
-            .is_some_and(|a| a.get(keyword).is_some())
+        if c.attrs.args.get(k).is_some_and(|a| a.get(keyword).is_some()) {
+            return true;
+        }
+        let Value::Const(Constant { kind: ConstKind::Global(n), .. }) = &inst.args[0] else {
+            return false;
+        };
+        self.module
+            .functions
+            .iter()
+            .find(|g| g.name == *n)
+            .is_some_and(|g| g.params.get(k).is_some_and(|p| p.attrs.get(keyword).is_some()))
     }
 
     fn null_defined(&self) -> bool {

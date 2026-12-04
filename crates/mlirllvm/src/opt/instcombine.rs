@@ -662,7 +662,24 @@ impl<'f> Combiner<'f> {
                     if n.starts_with("llvm.memcpy.p") || n.starts_with("llvm.memmove.p") =>
                 {
                     let n = n.clone();
-                    self.mem_transfer(i, &n)
+                    match self.mem_transfer(i, &n) {
+                        // then visitCallBase, if it is still there and not volatile
+                        Act::Nothing if !self.dead[i.0 as usize] && self.arg(i, 4).as_int() == Some(0) => self.call_base(i),
+                        a => a,
+                    }
+                }
+                Value::Const(Constant { kind: ConstKind::Global(n), .. }) if n.starts_with("llvm.memset.") => {
+                    if self.arg(i, 3).as_int() == Some(0) {
+                        self.erase(i);
+                        return Act::Nothing;
+                    }
+                    if self.arg(i, 4).as_int() != Some(0) {
+                        return Act::Nothing;
+                    }
+                    if let Some(a) = self.mem_set(i) {
+                        return a;
+                    }
+                    self.call_base(i)
                 }
                 Value::Const(Constant { kind: ConstKind::Global(n), .. }) if n.starts_with("llvm.stackrestore.") => self.stack_restore(i),
                 Value::Const(Constant { kind: ConstKind::Global(n), .. }) if n.starts_with("llvm.va_end.") => self.va_end(i),
@@ -1105,6 +1122,30 @@ impl<'f> Combiner<'f> {
                 };
                 new(BinOp::And, Flags::default(), x, konst(c - 1))
             }
+            // visitLShr: lshr (zext iM X to iN), C --> zext (lshr X, C) to iN
+            BinOp::LShr
+                if let Some(c) = c
+                    && let Some(d) = x.as_inst()
+                    && self.users[d.0 as usize].len() == 1
+                    && let Op::Cast(CastOp::ZExt, _) = self.f.inst(d).op
+                    && let Type::Int(xw) = self.f.value_type(&self.arg(d, 0))
+                    && u128::from(xw) > c
+                    && self.should_change(w, xw) =>
+            {
+                let a = self.arg(d, 0);
+                let v = self.build(
+                    Op::Bin(BinOp::LShr, Flags::default()),
+                    Type::Int(xw),
+                    vec![a, Value::Const(Constant::int(xw, c))],
+                    "",
+                );
+                Act::New(Box::new(Inst {
+                    op: Op::Cast(CastOp::ZExt, Flags::default()),
+                    ty,
+                    args: vec![v],
+                    name: None,
+                }))
+            }
             BinOp::Shl | BinOp::LShr | BinOp::AShr => self.shift_flags(i, op, flags, &x, &y, w),
             BinOp::And | BinOp::Or
                 if w == 1
@@ -1118,6 +1159,9 @@ impl<'f> Combiner<'f> {
                     && (!self.known(&x).zero & ones(w)) & !c == 0
                 {
                     return self.replace(i, x);
+                }
+                if let Some(a) = self.and_neg_bit(i) {
+                    return a;
                 }
                 self.and_bool(i).unwrap_or(Act::Nothing)
             }
@@ -1213,6 +1257,24 @@ impl<'f> Combiner<'f> {
         }
         if let Some(a) = self.icmp_known(i, pred, &x, &y) {
             return a;
+        }
+        // foldICmpSubConstant: (C1 - Y) == C --> Y == C1 - C; X - Y == 0 --> X == Y (no phi
+        // using the subtraction)
+        if matches!(pred, IPred::Eq | IPred::Ne)
+            && let Some((w, c)) = int_of(&y)
+            && let Some((BinOp::Sub, _, d)) = self.bin_of(&x)
+        {
+            let (a, b) = (self.arg(d, 0), self.arg(d, 1));
+            if let Some((_, k)) = int_of(&a) {
+                return new(pred, b, Value::Const(Constant::int(w, truncate(k.wrapping_sub(c), w))));
+            }
+            if c == 0
+                && !self.users[d.0 as usize]
+                    .iter()
+                    .any(|&u| matches!(self.f.inst(u).op, Op::Phi { .. }))
+            {
+                return new(pred, a, b);
+            }
         }
         // foldIRemByPowerOfTwoToBitTest: (X % 2^k) ==/!= 0 -> (X & (2^k - 1)) ==/!= 0
         if matches!(pred, IPred::Eq | IPred::Ne)
@@ -1910,6 +1972,15 @@ mod tests {
             "instcombine",
             include_str!("../../tests/opt/instcombine/memcpy.ll"),
             include_str!("../../tests/opt/instcombine/memcpy.expected.ll"),
+        );
+    }
+
+    #[test]
+    fn narrow() {
+        check(
+            "instcombine",
+            include_str!("../../tests/opt/instcombine/narrow.ll"),
+            include_str!("../../tests/opt/instcombine/narrow.expected.ll"),
         );
     }
 }

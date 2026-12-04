@@ -2,6 +2,8 @@
 //! truncates computed in the narrower type, when every value of it can be
 //! (`canEvaluateTruncated`, `EvaluateInDifferentType`), or, failing that, in twice that width.
 //!
+//! Then LLVM's `narrowBinOp`.
+//!
 //! Not (yet): `SimplifyDemandedInstructionBits`, the folds of `trunc` to `i1`, of shifts, of
 //! `abs` and the min / max intrinsics, the cast-of-cast and select / phi folds of
 //! `commonCastTransforms`.
@@ -14,6 +16,11 @@ use super::{Act, Combiner, int_of};
 use crate::ir::{
     BinOp, CastOp, Constant, Flags, Inst, InstId, Op, Type, Value, max_exponent, truncate,
 };
+
+/// The bits of a `w`-bit integer from bit `from` up.
+fn high_bits(w: u32, from: u32) -> u128 {
+    !truncate(u128::MAX, from) & truncate(u128::MAX, w)
+}
 
 /// What the walk of an expression found (LLVM's `TypeEvaluationHelper`).
 #[derive(Default)]
@@ -31,7 +38,7 @@ impl Combiner<'_> {
     }
 
     /// LLVM's `shouldChangeType` of integer widths.
-    fn should_change(&self, from: u32, to: u32) -> bool {
+    pub(super) fn should_change(&self, from: u32, to: u32) -> bool {
         let legal = |w: u32| w == 1 || self.layout.legal_int(u64::from(w));
         if to < from && self.desirable(to) {
             return true;
@@ -63,7 +70,109 @@ impl Combiner<'_> {
                 name: None,
             }));
         }
-        Act::Nothing
+        if let Some(a) = self.narrow_bin_op(i, &src, sw, dw) {
+            return a;
+        }
+        // what the truncation is known to drop: nothing signed (nsw), zeros (nuw)
+        let Op::Cast(_, mut flags) = self.f.inst(i).op else {
+            return Act::Nothing;
+        };
+        let before = flags;
+        if !flags.int.nsw && sw - sign_bits(self.f, &src, 0) < dw {
+            flags.int.nsw = true;
+        }
+        if !flags.int.nuw && self.known(&src).zero & high_bits(sw, dw) == high_bits(sw, dw) {
+            flags.int.nuw = true;
+        }
+        if flags == before {
+            return Act::Nothing;
+        }
+        self.f.inst_mut(i).op = Op::Cast(CastOp::Trunc, flags);
+        Act::Same
+    }
+
+    /// LLVM's `narrowBinOp`: `trunc (binop X, C)` as `binop (trunc X), C'` (and with an operand
+    /// extended from the narrow type, that operand); `trunc (shr (trunc A), C)` as
+    /// `trunc (shr A, C)` when the bits shifted in go.
+    fn narrow_bin_op(&mut self, i: InstId, src: &Value, sw: u32, dw: u32) -> Option<Act> {
+        if !self.should_change(sw, dw) {
+            return None;
+        }
+        let d = src.as_inst()?;
+        let Op::Bin(op, flags) = self.f.inst(d).op else {
+            return None;
+        };
+        if self.users[d.0 as usize].len() != 1 {
+            return None;
+        }
+        let (b0, b1) = (self.arg(d, 0), self.arg(d, 1));
+        let narrow = Type::Int(dw);
+        let bin = |op: BinOp, l: Value, r: Value| {
+            Act::New(alloc::boxed::Box::new(Inst {
+                op: Op::Bin(op, Flags::default()),
+                ty: Type::Int(dw),
+                args: alloc::vec![l, r],
+                name: None,
+            }))
+        };
+        let konst = |v: &Value| int_of(v).map(|(_, c)| Value::Const(Constant::int(dw, truncate(c, dw))));
+        let ext_of = |s: &Self, v: &Value| {
+            let e = v.as_inst()?;
+            match s.f.inst(e).op {
+                Op::Cast(CastOp::ZExt | CastOp::SExt, _) if s.f.value_type(&s.arg(e, 0)) == Type::Int(dw) => Some(s.arg(e, 0)),
+                _ => None,
+            }
+        };
+        match op {
+            BinOp::And | BinOp::Or | BinOp::Xor | BinOp::Add | BinOp::Sub | BinOp::Mul => {
+                if let Some(c) = konst(&b0) {
+                    let x = self.build_cast(CastOp::Trunc, Flags::default(), b1, &narrow);
+                    return Some(bin(op, c, x));
+                }
+                if let Some(c) = konst(&b1) {
+                    let x = self.build_cast(CastOp::Trunc, Flags::default(), b0, &narrow);
+                    return Some(bin(op, x, c));
+                }
+                if let Some(x) = ext_of(self, &b0) {
+                    let y = self.build_cast(CastOp::Trunc, Flags::default(), b1, &narrow);
+                    return Some(bin(op, x, y));
+                }
+                if let Some(x) = ext_of(self, &b1) {
+                    let y = self.build_cast(CastOp::Trunc, Flags::default(), b0, &narrow);
+                    return Some(bin(op, y, x));
+                }
+                None
+            }
+            BinOp::LShr | BinOp::AShr => {
+                let t = b0.as_inst()?;
+                let Op::Cast(CastOp::Trunc, _) = self.f.inst(t).op else {
+                    return None;
+                };
+                let (_, c) = int_of(&b1)?;
+                if c > u128::from(sw - dw) {
+                    return None;
+                }
+                let a = self.arg(t, 0);
+                let Type::Int(aw) = self.f.value_type(&a) else {
+                    return None;
+                };
+                let mut nf = Flags::default();
+                nf.int.exact = flags.int.exact;
+                let name = self.f.inst(d).name.clone().unwrap_or_default();
+                let shift = self.build(Op::Bin(op, nf), Type::Int(aw), alloc::vec![a, Value::Const(Constant::int(aw, c))], &name);
+                Some(if aw == dw {
+                    self.replace(i, shift)
+                } else {
+                    Act::New(alloc::boxed::Box::new(Inst {
+                        op: Op::Cast(CastOp::Trunc, Flags::default()),
+                        ty: narrow,
+                        args: alloc::vec![shift],
+                        name: None,
+                    }))
+                })
+            }
+            _ => None,
+        }
     }
 
     /// LLVM's `canEvaluateTruncated`.

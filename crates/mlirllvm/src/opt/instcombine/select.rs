@@ -43,6 +43,39 @@ fn suffix(t: &Type) -> Option<String> {
 }
 
 impl Combiner<'_> {
+    /// `visitAnd`'s `(-(X & 1)) & Y` as `(-(X & 1)) == 0 ? 0 : Y` (the negation of one use).
+    pub(super) fn and_neg_bit(&mut self, i: InstId) -> Option<Act> {
+        let ty = self.f.inst(i).ty.clone();
+        let Type::Int(w) = ty else {
+            return None;
+        };
+        let (x, y) = (self.arg(i, 0), self.arg(i, 1));
+        for (neg, other) in [(&x, &y), (&y, &x)] {
+            let Some(n) = neg.as_inst() else { continue };
+            if self.users[n.0 as usize].len() != 1
+                || !matches!(self.f.inst(n).op, Op::Bin(BinOp::Sub, _))
+                || int_of(&self.arg(n, 0)).is_none_or(|(_, c)| c != 0)
+            {
+                continue;
+            }
+            let Some(a) = self.arg(n, 1).as_inst() else { continue };
+            if !matches!(self.f.inst(a).op, Op::Bin(BinOp::And, _))
+                || int_of(&self.arg(a, 1)).is_none_or(|(_, c)| c != 1)
+            {
+                continue;
+            }
+            let zero = Value::Const(Constant::int(w, 0));
+            let cmp = self.build(Op::ICmp(IPred::Eq, false), Type::I1, vec![neg.clone(), zero.clone()], "");
+            return Some(Act::New(Box::new(Inst {
+                op: Op::Select(Default::default()),
+                ty,
+                args: vec![cmp, zero, other.clone()],
+                name: None,
+            })));
+        }
+        None
+    }
+
     /// `visitAnd`'s `and` of a bool extended, either way round: `sext(A) & B` is
     /// `A ? B : 0`, `~sext(A) & B` is `A ? 0 : B`, `zext(A) & B` (the `zext` of one use)
     /// `A ? (B & 1) : 0`.
