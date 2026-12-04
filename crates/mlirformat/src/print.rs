@@ -1198,11 +1198,13 @@ fn canonical_affine(text: &str) -> String {
             continue;
         }
         let after_word = i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || b"_$.".contains(&bytes[i - 1]));
-        let kind = ["affine_map<", "affine_set<"].into_iter().find(|p| !after_word && text[i..].starts_with(p));
+        let kind = ["affine_map<", "affine_set<", "#sparse_tensor.encoding<"].into_iter().find(|p| !after_word && text[i..].starts_with(p));
         if let Some(prefix) = kind {
             if let Some(end) = angle_end(bytes, i + prefix.len() - 1) {
                 let inner = &text[i + prefix.len() - 1..end];
-                let printed = if prefix == "affine_map<" { crate::AffineMap::parse(inner).map(|m| format!("affine_map<{m}>")) } else { crate::IntegerSet::parse(inner).map(|s| format!("affine_set<{s}>")) };
+                let printed = if prefix == "#sparse_tensor.encoding<" {
+                    canonical_sparse(&text[i + prefix.len()..end - 1]).map(|b| format!("#sparse_tensor.encoding<{b}>"))
+                } else if prefix == "affine_map<" { crate::AffineMap::parse(inner).map(|m| format!("affine_map<{m}>")) } else { crate::IntegerSet::parse(inner).map(|s| format!("affine_set<{s}>")) };
                 // MLIR's own output need not be what it prints once it reads it again: a sum whose
                 // right side starts with a negation (`a + -(x) + b`, nested to the right) reads
                 // back nested to the left (`a - (x) + b`); such a text is kept as written
@@ -1220,6 +1222,105 @@ fn canonical_affine(text: &str) -> String {
     }
     out.push_str(&text[from..]);
     out
+}
+
+/// `parts` split at its commas outside brackets, each trimmed
+fn top_level_split(text: &str) -> Vec<&str> {
+    let (mut out, mut depth, mut from) = (Vec::new(), 0i32, 0);
+    let b = text.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'"' => {
+                i = string_end(b, i);
+                continue;
+            }
+            b'(' | b'[' | b'{' | b'<' => depth += 1,
+            b')' | b']' | b'}' | b'>' if !(b[i] == b'>' && i > 0 && b[i - 1] == b'-') => depth -= 1,
+            b',' if depth == 0 => {
+                out.push(text[from..i].trim());
+                from = i + 1;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    out.push(text[from..].trim());
+    out
+}
+
+/// The body `{ map = .., posWidth = .. }` of a `#sparse_tensor.encoding` as MLIR's
+/// `SparseTensorEncodingAttr::print` writes it: the map's dims and symbols renamed in order, its
+/// level expressions simplified, each level type `: <type>`; the widths where not 0, then the
+/// explicit and implicit values. `None` where it is not read here (dim slices)
+fn canonical_sparse(body: &str) -> Option<String> {
+    // the text as read may hold comments (`// 2x4 blocks`) and line breaks
+    let body: String = body.lines().map(|l| l.find("//").map_or(l, |c| &l[..c])).collect::<Vec<_>>().join(" ");
+    let inner = body.trim().strip_prefix('{')?.strip_suffix('}')?;
+    let (mut map, mut pos, mut crd, mut explicit, mut implicit) = (None, None, None, None, None);
+    for part in top_level_split(inner) {
+        let (k, v) = part.split_once('=')?;
+        let v = v.trim();
+        match k.trim() {
+            "map" => map = Some(v),
+            "posWidth" => pos = Some(v.parse::<u32>().ok()?),
+            "crdWidth" => crd = Some(v.parse::<u32>().ok()?),
+            "explicitVal" => explicit = Some(v),
+            "implicitVal" => implicit = Some(v),
+            _ => return None,
+        }
+    }
+    let map = map?.trim();
+    // `{l0, l1}` names the levels; `l0 = d0 : dense` binds one
+    let map = if map.starts_with('{') { map[map.find('}')? + 1..].trim() } else { map };
+    let (syms, rest) = match map.strip_prefix('[') {
+        Some(r) => {
+            let close = r.find(']')?;
+            (Some(&r[..close]), r[close + 1..].trim())
+        }
+        None => (None, map),
+    };
+    let (dims, levels) = rest.split_once("->")?;
+    let dims = dims.trim().strip_prefix('(')?.strip_suffix(')')?;
+    if dims.contains(':') {
+        return None;
+    }
+    let levels = levels.trim().strip_prefix('(')?.strip_suffix(')')?;
+    let mut exprs = Vec::new();
+    let mut types = Vec::new();
+    for l in top_level_split(levels) {
+        let (e, ty) = l.rsplit_once(" : ").or_else(|| l.rsplit_once(':'))?;
+        let e = match e.split_once('=') {
+            Some((name, e)) if name.trim().starts_with('l') => e,
+            _ => e,
+        };
+        exprs.push(e.trim());
+        let ty: String = ty.chars().filter(|c| !c.is_whitespace()).collect();
+        types.push(ty.replace(',', ", "));
+    }
+    let syms_text = syms.map(|s| format!("[{s}]")).unwrap_or_default();
+    let m = crate::AffineMap::parse(&format!("({dims}){syms_text} -> ({})", exprs.join(", ")))?;
+    let mut out = String::from("{ map = ");
+    if m.syms > 0 {
+        out += &format!("[{}]", (0..m.syms).map(|i| format!("s{i}")).collect::<Vec<_>>().join(", "));
+    }
+    out += &format!("({}) -> (", (0..m.dims).map(|i| format!("d{i}")).collect::<Vec<_>>().join(", "));
+    out += &m.results.iter().zip(&types).map(|(e, t)| format!("{e} : {t}")).collect::<Vec<_>>().join(", ");
+    out.push(')');
+    if let Some(w) = pos.filter(|w| *w != 0) {
+        out += &format!(", posWidth = {w}");
+    }
+    if let Some(w) = crd.filter(|w| *w != 0) {
+        out += &format!(", crdWidth = {w}");
+    }
+    if let Some(v) = explicit {
+        out += &format!(", explicitVal = {v}");
+    }
+    if let Some(v) = implicit {
+        out += &format!(", implicitVal = {v}");
+    }
+    out += " }";
+    Some(out)
 }
 
 fn expand(text: &str, read: &[(String, String)], level: usize) -> String {
