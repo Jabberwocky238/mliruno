@@ -25,6 +25,8 @@ use mlirformat::BlockId;
 use mlirformat::RegionId;
 
 mod _syntax;
+mod _verify;
+pub(crate) use _verify::Vector as Rules;
 pub use _syntax::*;
 mod bitcast;
 pub use bitcast::*;

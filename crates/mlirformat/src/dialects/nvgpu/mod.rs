@@ -11,6 +11,8 @@ use mlirformat::Type;
 use mlirformat::ValueId;
 use mlirformat::__Vec as Vec;
 
+mod _verify;
+pub(crate) use _verify::Nvgpu as Rules;
 mod device_async_copy;
 pub use device_async_copy::*;
 mod device_async_create_group;

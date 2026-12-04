@@ -1902,6 +1902,8 @@ impl MlirOpt {
         opt.rules(crate::dialects::llvm::Rules);
         #[cfg(feature = "dialect.memref")]
         opt.load(memref::MemrefDialect);
+        #[cfg(feature = "dialect.memref")]
+        opt.rules(crate::dialects::memref::Rules);
         #[cfg(feature = "dialect.pdl")]
         opt.load(pdl::PdlDialect);
         #[cfg(feature = "dialect.scf")]
@@ -1922,6 +1924,8 @@ impl MlirOpt {
         opt.rules(crate::dialects::tosa::Rules);
         #[cfg(feature = "dialect.vector")]
         opt.load(vector::VectorDialect);
+        #[cfg(feature = "dialect.vector")]
+        opt.rules(crate::dialects::vector::Rules);
         #[cfg(feature = "dialect.x86")]
         opt.load(x86::X86Dialect);
         #[cfg(feature = "dialect.arm_neon")]
@@ -1934,6 +1938,8 @@ impl MlirOpt {
         opt.load(arm_sme::ArmSmeDialect);
         #[cfg(feature = "dialect.nvgpu")]
         opt.load(nvgpu::NvgpuDialect);
+        #[cfg(feature = "dialect.nvgpu")]
+        opt.rules(crate::dialects::nvgpu::Rules);
         #[cfg(feature = "dialect.nvvm")]
         opt.load(nvvm::NvvmDialect);
         #[cfg(feature = "dialect.nvvm")]
@@ -5526,6 +5532,43 @@ pub fn asm_leaf(a: &Attribute<'_>) -> Option<String> {
 pub fn operand_segments(op: &Operation<'_>) -> Option<Vec<usize>> {
     match prop(op, "operandSegmentSizes")? {
         Attribute::DenseArray { values, .. } => values.iter().map(|v| v.trim().parse().ok()).collect(),
+        _ => None,
+    }
+}
+
+/// The size of each of `op`'s operand groups: by `operandSegmentSizes`, or where at most one
+/// group is variadic (`None`: not known)
+pub(crate) fn operand_groups(v: &crate::Verifier<'_>, op: &Operation<'_>) -> Option<Vec<usize>> {
+    if let Some(sizes) = operand_segments(op) {
+        return Some(sizes);
+    }
+    let schema = (v.opt.template(&op.name)?.schema)();
+    let fields: Vec<bool> = schema.fields.iter().filter(|f| matches!(f.role, Role::Operand { .. })).map(|f| f.variadic).collect();
+    let fixed = fields.iter().filter(|x| !**x).count();
+    match fields.iter().filter(|x| **x).count() {
+        0 => (fixed == op.operands.len()).then(|| alloc::vec![1; fields.len()]),
+        1 => {
+            let rest = op.operands.len().checked_sub(fixed)?;
+            Some(fields.iter().map(|x| if *x { rest } else { 1 }).collect())
+        }
+        _ => None,
+    }
+}
+
+/// Where operand group `memref` (of one value) is a ranked memref and group `indices` does not
+/// have as many values as its rank: the rank and the count
+pub(crate) fn index_count_mismatch(v: &crate::Verifier<'_>, op: &Operation<'_>, memref: usize, indices: usize) -> Option<(usize, usize)> {
+    if op.ty.inputs.len() != op.operands.len() {
+        return None;
+    }
+    let sizes = operand_groups(v, op)?;
+    let (1, n) = (*sizes.get(memref)?, *sizes.get(indices)?) else { return None };
+    let at: usize = sizes[..memref].iter().sum();
+    match op.ty.inputs.get(at)? {
+        crate::Type::Shaped(s) if s.kind == crate::ShapedKind::MemRef => {
+            let rank = s.shape.as_ref()?.len();
+            (rank != n).then_some((rank, n))
+        }
         _ => None,
     }
 }
