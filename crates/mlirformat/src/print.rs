@@ -2874,8 +2874,32 @@ fn canonical_wasm_limits(text: &str) -> String {
     out
 }
 
+/// The kernel table of a `#gpu.object` as MLIR prints it: `kernels = <[..]>`, its type left out,
+/// its kernels sorted by name (`KernelTableAttr::get`)
+fn canonical_gpu_kernels(text: &str) -> String {
+    const LONG: &str = "kernels = #gpu.kernel_table<";
+    if !text.contains("kernels = ") {
+        return String::from(text);
+    }
+    let text = text.replace(LONG, "kernels = <");
+    let (mut out, mut rest) = (String::new(), text.as_str());
+    while let Some(k) = rest.find("kernels = <[") {
+        let open = k + "kernels = ".len();
+        let Some(end) = angle_end(rest.as_bytes(), open) else { break };
+        out.push_str(&rest[..open]);
+        let inner = &rest[open + 2..end - 2];
+        let mut kernels = top_level_split(inner);
+        let name = |k: &str| k.split('"').nth(1).map(String::from).unwrap_or_default();
+        kernels.sort_by_key(|k| name(k));
+        out.push_str(&format!("<[{}]>", kernels.join(", ")));
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
 fn canonical_dialect_types(text: &str) -> String {
-    let text = &canonical_wasm_limits(&canonical_nested_builtin(text));
+    let text = &canonical_gpu_kernels(&canonical_wasm_limits(&canonical_nested_builtin(text)));
     #[cfg(feature = "dialect.spirv")]
     {
         let mut text = String::from(text);

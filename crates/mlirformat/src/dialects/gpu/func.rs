@@ -75,9 +75,6 @@ impl Print for Func<'_> {
         let (Type::Function(ty), Some(Some(Attribute::Str { lit: name, .. })), Some(workgroups)) = (&self.function_type, self.attr("sym_name"), self.workgroups()) else {
             return self.print_generic(p);
         };
-        if workgroups == 0 && self.workgroup_attributions.is_some() {
-            return self.print_generic(p);
-        };
         let args = p.entry_args(self.body).unwrap_or_default();
         if args.len() < ty.inputs.len() + workgroups {
             return self.print_generic(p);

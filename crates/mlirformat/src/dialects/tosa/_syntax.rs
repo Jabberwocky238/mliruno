@@ -180,7 +180,7 @@ pub(super) fn parse_while<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
     hand::bind_entry(p, cond, names, &tys);
     p.expect_lit("do")?;
     let body = p.region()?;
-    let dict = p.opt_dict()?;
+    let dict = if p.eat_kw("attributes") { p.dict()? } else { Vec::new() };
     let (properties, attributes) = split(p, "tosa.while_loop", Vec::new(), dict);
     let loc = p.opt_loc()?;
     Ok(Operation { name: "tosa.while_loop".into(), operands: inputs, properties, attributes, regions: alloc::vec![cond, body], ty: FunctionType { inputs: tys, results }, loc, ..Operation::default() })
@@ -196,13 +196,16 @@ pub(super) fn print_while(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option
     }
     Some((|| {
         p.op_name(&op.name)?;
-        p.write_char(' ')?;
-        hand::write_bindings(p, *cond, &op.operands).unwrap_or(Err(fmt::Error))?;
+        // (`printInitializationList` writes nothing of no inputs)
+        if !op.operands.is_empty() {
+            p.write_char(' ')?;
+            hand::write_bindings(p, *cond, &op.operands).unwrap_or(Err(fmt::Error))?;
+        }
         write!(p, " : {} ", Signature(&op.ty.inputs, &op.ty.results))?;
         p.region(*cond, false)?;
         p.write_str(" do ")?;
         p.region(*body, body_args)?;
-        p.attr_dict("", &attrs, &[])?;
+        p.attr_dict("attributes ", &attrs, &[])?;
         p.loc(&op.loc)
     })())
 }
